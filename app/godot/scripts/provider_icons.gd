@@ -1,12 +1,13 @@
 extends RefCounted
-## Vector provider marks. Aliases keep old accounts visually consistent.
+## Provider marks. Aliases keep old accounts visually consistent.
 const ALIASES := {
 	"115": "115", "115_open": "115", "baidu": "baidu",
 	"aliyun": "aliyun", "aliyun_open": "aliyun", "quark": "quark", "quark_open": "quark",
 	"onedrive": "onedrive", "webdav": "webdav", "emby": "emby", "jellyfin": "jellyfin",
-	"plex": "plex", "stash": "stash", "xbvr": "xbvr", "thunder": "thunder", "guangya": "guangya",
+	"plex": "plex", "stash": "stash", "xbvr": "xbvr", "fnos": "fnos", "thunder": "thunder", "guangya": "guangya",
 }
 const DISPLAY_NAMES := {
+	"fnos": "FN Media",
 	"115": "115", "baidu": "Baidu Netdisk", "aliyun": "Aliyun Drive", "quark": "Quark Netdisk",
 	"123_open": "123 Cloud Drive", "onedrive": "OneDrive", "webdav": "WebDAV", "thunder": "Thunder Cloud Drive (Beta)", "guangya": "GuangYaPan",
 	"emby": "Emby", "jellyfin": "Jellyfin", "plex": "Plex", "stash": "Stash", "xbvr": "XBVR",
@@ -23,12 +24,13 @@ const TEXTURES := {
 	"provider_webdav": preload("res://assets/provider-icons/webdav.svg"),
 	"provider_emby": preload("res://assets/provider-icons/emby.svg"),
 	"provider_jellyfin": preload("res://assets/provider-icons/jellyfin.svg"),
+	"provider_fnos": preload("res://assets/provider-icons/fnos.png"),
 	"provider_plex": preload("res://assets/provider-icons/plex.svg"),
 	"provider_stash": preload("res://assets/provider-icons/stash.svg"),
 	"provider_xbvr": preload("res://assets/provider-icons/xbvr.svg"),
 }
 const MARK_SCALE := {"provider_xbvr": 1.8}
-const COLORED := ["provider_emby", "provider_jellyfin", "provider_plex", "provider_stash", "provider_xbvr"]
+const COLORED := ["provider_emby", "provider_jellyfin", "provider_plex", "provider_stash", "provider_xbvr", "provider_fnos"]
 # Keep this mark white on dark themes; light themes use the brand palette below.
 const WHITE_ON_DARK := ["provider_thunder", "provider_guangya"]
 # Readable color adaptations of the retained white vectors, not replacement artwork.

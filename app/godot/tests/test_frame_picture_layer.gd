@@ -20,6 +20,7 @@ class Host extends RefCounted:
 		copied.append([slot, texture])
 		return true
 	func release_layer_image(_slot: int, _mipmaps: bool) -> bool: return true
+	func set_mpv_rgba_frames(_enabled: bool) -> void: pass
 	func close_mpv_video(_id: int) -> void: pass
 	func detach_mpv_pair(_id: int, _token: int) -> void: pass
 
@@ -92,6 +93,23 @@ func _run() -> void:
 	video._binding.ticket = _frame(9)
 	video._layer_blocked_uri = ""
 	check(not video._frame_picture_wanted(), "A file the surface can take reopens there instead")
+	# AirPlay / DLNA casts never decode into the surface: their RGBA frames go to the picture layer too.
+	video.cast_token = 3
+	check(video._cast_frame_copy_allowed(false), "A cast on a runtime with layers decodes RGBA frames for the picture layer")
+	check(not video._cast_frame_copy_allowed(true), "A layer session keeps its own surface")
+	video._cast_frame_copy = true
+	check(video._frame_picture_wanted(), "A cast's RGBA frame is shown on the picture layer")
+	video._binding.ticket.color_target = "external"
+	check(not video._frame_picture_wanted(), "A cast's decoder image stays in the eye buffers")
+	video._binding.ticket = _frame(9)
+	video.cast_token = 0
+	check(not video._cast_frame_copy_allowed(false) and not video._frame_picture_wanted(), "An ended cast stops using the copy")
+	video.cast_token = 3
+	var no_layers := video.video_layer
+	video.video_layer = VideoLayer.new(null) # QIYU: the layer bind fails, available() is false
+	check(not video._cast_frame_copy_allowed(false), "Without layers (QIYU) a cast keeps the decoder image in the eye buffers")
+	video.video_layer = no_layers
+	video.cast_token = 0; video._cast_frame_copy = false
 	video._layer_blocked_uri = video.local_uri
 	video.alpha_requested = true
 	check(not video._frame_picture_wanted(), "Alpha keeps its eye-buffer shader")

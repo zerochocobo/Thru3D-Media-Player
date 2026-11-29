@@ -1,12 +1,13 @@
-"""Rebuild the transparent provider SVGs from the retained vector sources.
+"""Rebuild the transparent provider icons from the retained artwork.
 
 Sources and modification notes: third_party/provider-icons/SOURCES.md.
-No network or raster/image-generation dependency is needed.
+The FN Media raster uses Pillow for transparent padding.
 """
 from pathlib import Path
 import copy
 import re
 import xml.etree.ElementTree as ET
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "third_party/provider-icons"
@@ -91,11 +92,21 @@ def rebuild(name, bounds):
     (OUTPUT / (name + ".svg")).write_text(ET.tostring(svg, encoding="unicode") + "\n", encoding="utf-8")
 
 
+def rebuild_fnos():
+    with Image.open(SOURCE / "fnos-brand.png") as mark:
+        # Match the 104/128 visible extent of the other marks without resizing the original.
+        side = round(max(mark.size) * 128 / 104)
+        canvas = Image.new("RGBA", (side, side))
+        canvas.paste(mark, ((side - mark.width) // 2, (side - mark.height) // 2))
+        canvas.save(OUTPUT / "fnos.png")
+
+
 if __name__ == "__main__":
     for name, bounds in BOUNDS.items():
         rebuild(name, bounds)
+    rebuild_fnos()
     notice = (SOURCE / "SOURCES.md").read_text(encoding="utf-8")
     for license_file in sorted(SOURCE.glob("LICENSE-*.txt")):
         notice += "\n\n" + license_file.name + "\n\n" + license_file.read_text(encoding="utf-8")
     (ROOT / "third_party/player-licenses/provider-icons.txt").write_text(notice, encoding="utf-8")
-    print(f"Prepared {len(BOUNDS)} transparent provider icons in {OUTPUT}")
+    print(f"Prepared {len(BOUNDS) + 1} transparent provider icons in {OUTPUT}")

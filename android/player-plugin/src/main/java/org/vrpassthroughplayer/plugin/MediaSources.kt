@@ -383,15 +383,21 @@ internal class MediaSources(
     }
 
     fun cachedArchive(uri: String): Boolean = streams().cachedArchive(uri)
-    fun pdfSmbSource(uri: String, cancellation: CloudCancellation): PdfNetworkSource =
-        PdfSmbSource.open(uri, cancellation, smb::pdfStream, ::releasePhotoStream, ::hasPhotoStream)
+    fun pdfSource(uri: String, cancellation: CloudCancellation, hint: JSONObject): PdfNetworkSource =
+        when (android.net.Uri.parse(uri).scheme) {
+            "usb" -> usb.documentSource(uri, cancellation)
+            "smb" -> PdfSmbSource.open(uri, cancellation, smb::pdfStream, ::releasePhotoStream, ::hasPhotoStream)
+            "cloud" -> {
+                CloudLibrary.start(context() ?: error("PDF_UNAVAILABLE"))
+                CloudLibrary.pdfSource(uri, cancellation, hint)
+            }
+            else -> error("PDF_UNAVAILABLE")
+        }
     fun hasPhotoStream(uri: String): Boolean = server?.hasSource(uri) == true
-    /** A book on a network share, cloud drive or DLNA server, read once from start to end by the reading mode. */
+    /** Reading mode makes a seekable local copy of a book from a stream. */
     fun bookSource(uri: String, cancellation: CloudCancellation): PdfNetworkSource {
-        val app = context() ?: error("BOOK_UNAVAILABLE")
         return when (android.net.Uri.parse(uri).scheme) {
-            "smb" -> pdfSmbSource(uri, cancellation)
-            "cloud" -> { CloudLibrary.start(app); CloudLibrary.pdfSource(uri, cancellation) }
+            "usb", "smb", "cloud" -> pdfSource(uri, cancellation, JSONObject())
             "dlna", "http", "https" -> {
                 val address = if (uri.startsWith("dlna://")) dlna.playable(uri) else uri
                 val source = HttpRangeStreamSource.remote(java.net.URI(address)).boundedRanges(1024*1024L)

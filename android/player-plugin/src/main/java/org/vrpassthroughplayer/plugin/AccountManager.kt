@@ -57,7 +57,7 @@ internal class AccountManager(private val host: () -> Activity?) {
     @Synchronized fun open(kind: String, provider: String, accountId: String, raw: String): Int {
         if (closed || kind !in setOf("cloud", "server", "dav", "discover") || raw.length > 4096) return -1
         if (kind == "cloud" && provider !in CloudDrive.PROVIDERS && !(BuildConfig.DEBUG && provider in CloudDrive.TRIAL_PROVIDERS) && !(provider == CloudDrive.P115 && accountId.isNotEmpty())) return -1
-        if (kind == "server" && provider !in setOf("emby", "jellyfin", "stash", "xbvr", "plex")) return -1
+        if (kind == "server" && provider !in setOf("emby", "jellyfin", "fnos", "stash", "xbvr", "plex")) return -1
         cancel(session?.id ?: 0)
         val s = Session(ids.incrementAndGet(), kind, provider, accountId)
         session = s
@@ -346,11 +346,11 @@ internal class AccountManager(private val host: () -> Activity?) {
     private fun saveServer(s: Session, app: Context) {
         val old = s.old
         val candidate = MediaServerAccount(old?.id ?: UUID.randomUUID().toString(), s.value("name").trim().take(80).ifBlank { providerName(s.provider) },
-            MediaServerAccount.address(s.value("base")), "", s.provider, old?.userId ?: "", s.value("username").trim())
+            MediaServerAccount.address(s.value("base"), s.provider), "", s.provider, old?.userId ?: "", s.value("username").trim())
         val secret = s.value("password")
         val sameLogin = old != null && old.base == candidate.base && old.username == candidate.username && secret.isEmpty()
         if (s.provider == "plex") mediaRequire(sameLogin, "Server authentication required")
-        val authenticated = if (s.provider in setOf("emby", "jellyfin")) {
+        val authenticated = if (s.provider in setOf("emby", "jellyfin", "fnos")) {
             if (sameLogin) candidate.copy(key = old!!.key) else MediaServerHttp(candidate).use { http ->
                 s.http = http; check(!s.cancelled); EmbyClient(candidate, http).login(candidate.username, secret)
             }
@@ -467,5 +467,5 @@ internal class AccountManager(private val host: () -> Activity?) {
         session = null
     }
     @Synchronized fun close() { closed = true; cancel(session?.id ?: 0); worker.shutdownNow() }
-    private fun providerName(provider: String) = mapOf("stash" to "Stash", "emby" to "Emby", "jellyfin" to "Jellyfin", "xbvr" to "XBVR", "plex" to "Plex")[provider] ?: provider
+    private fun providerName(provider: String) = mapOf("stash" to "Stash", "emby" to "Emby", "jellyfin" to "Jellyfin", "fnos" to "FN Media", "xbvr" to "XBVR", "plex" to "Plex")[provider] ?: provider
 }

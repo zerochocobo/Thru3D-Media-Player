@@ -2,6 +2,54 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.3",
+      "date": "2026-11-29",
+      "title": {
+        "zh": "飞牛影视与投屏画质",
+        "zh_Hant": "飛牛影視與投放畫質",
+        "en": "FN Media and sharper casting",
+        "ja": "飛牛メディアとキャスト画質"
+      },
+      "items": [
+        {
+          "id": "fn-media-server",
+          "text": {
+            "zh": "新增飞牛影视。在「媒体服务器」中可通过局域网搜索或手动添加飞牛影视，登录后可浏览海报墙、电影和分季剧集，并播放兼容原片。",
+            "zh_Hant": "新增飛牛影視。在「媒體伺服器」中可搜尋區域網路或手動加入飛牛影視。登入後可瀏覽海報牆、電影和依季排列的影集，並播放相容的原始影片。",
+            "en": "Add FN Media (fnOS) under Media Servers. Discover it on your local network or add it manually, then sign in to browse posters, movies, and TV seasons and play compatible original videos.",
+            "ja": "メディアサーバーに「飛牛メディア（fnOS）」を追加しました。ローカルネットワークで検索するか手動で追加し、ログインするとポスター、映画、シーズン別のエピソードを閲覧し、対応する元の動画を再生できます。"
+          }
+        },
+        {
+          "id": "airplay-dlna-cast-2d-picture-quality",
+          "text": {
+            "zh": "改善 AirPlay 和 DLNA 的 2D 投屏画质。在支持合成层显示的设备上，减少画面二次缩放造成的模糊。",
+            "zh_Hant": "改善 AirPlay 和 DLNA 的 2D 投放畫質。在支援合成圖層顯示的裝置上，減少畫面二次縮放造成的模糊。",
+            "en": "Improve AirPlay and DLNA picture quality in 2D casting. On devices that support composition layers, the picture avoids an extra scaling step that can make it look soft.",
+            "ja": "AirPlayとDLNAの2Dキャスト画質を改善しました。コンポジションレイヤーに対応した端末では、余分な拡大縮小による映像のぼやけを抑えます。"
+          }
+        },
+        {
+          "id": "managed-usb-pdf-opening",
+          "text": {
+            "zh": "修复播放器管理的 U 盘和读卡器中的 PDF 无法打开的问题。可直接分页浏览，也可在「书籍」分类中用书籍阅读器打开。",
+            "zh_Hant": "修復播放器管理的 USB 隨身碟和讀卡機中的 PDF 無法開啟的問題。可直接分頁瀏覽，也可在「書籍」分類中使用書籍閱讀器開啟。",
+            "en": "Fix opening PDFs on USB drives and card readers managed by the player. Browse the PDF by page or select it under Books to open it in the book reader.",
+            "ja": "プレーヤーが管理するUSBメモリーやカードリーダーからPDFを開けない問題を修正しました。ページ単位で閲覧でき、「書籍」から選ぶとブックリーダーで開けます。"
+          }
+        },
+        {
+          "id": "scene-atmosphere-mood-light-controls",
+          "text": {
+            "zh": "修复魔法阁楼中点击「环境氛围」或「屏幕氛围光」误触发屏幕摆放或重置的问题。两个入口现在各自打开对应的设置页。",
+            "zh_Hant": "修復魔法閣樓中點選「環境氛圍」或「螢幕氛圍光」誤觸發螢幕擺放或重設的問題。兩個入口現在各自開啟對應的設定頁。",
+            "en": "Fix Wizard’s Attic scene menu entries for Atmosphere and Screen mood light triggering screen placement or reset. Both entries now open their own settings pages.",
+            "ja": "魔法使いの屋根裏のシーンメニューで「雰囲気」や「画面ムードライト」を選ぶと画面配置やリセットが誤って起動する問題を修正しました。それぞれの設定ページが開くようになりました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.2",
       "date": "2026-11-29",
       "title": {

@@ -393,7 +393,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun audio_preview_status(): String = musicPreview.status()
     @UsedByGodot fun stop_audio_preview() = musicPreview.stop()
 
-    private val pdfs = PdfBridge({ activity?.applicationContext }, sources::pdfSmbSource) { id, json ->
+    private val pdfs = PdfBridge({ activity?.applicationContext }, sources::pdfSource) { id, json ->
         if (!closed.get()) emitSignal("archive_ready", id, json)
     }
     @UsedByGodot fun pdf_open(uri: String): Int = if (closed.get()) -1 else pdfs.open(sources.nextId(), uri)
@@ -1106,6 +1106,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun retry_layer_interpolation() { LayerCopy.retries.incrementAndGet() }
     /** Picture quality mode for the files opened next (see [MpvVideoBridge.pictureQuality]). */
     @UsedByGodot fun set_layer_picture_quality(enabled: Boolean) { mpv.pictureQuality = enabled }
+    @UsedByGodot fun set_mpv_rgba_frames(enabled: Boolean) { mpv.rgbaFramesNext = enabled }
     /** Its sharpening and colour grade, applied from the next video frame (see [LayerCopy.picture]). */
     @UsedByGodot fun set_layer_copy_picture(values: FloatArray): Boolean {
         if (closed.get() || values.size < 13 || values.any { !it.isFinite() }) return false

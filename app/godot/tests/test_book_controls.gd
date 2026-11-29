@@ -10,7 +10,15 @@ var failures: Array[String] = []
 class Platform extends Object:
 	signal book_ready(id: int, payload: String)
 	signal book_page(id: int, page: int, path: String)
-	func book_open(_uri: String, _style: String) -> int: return 7
+	var opened_book := ""
+	var opened_pdf := ""
+	func book_open(uri: String, _style: String) -> int:
+		opened_book = uri
+		return 7
+	func pdf_open(uri: String) -> int:
+		opened_pdf = uri
+		return 8
+	func pdf_close(_session: String) -> void: pass
 	func book_close(_session: int) -> void: pass
 	func book_render(_session: int, _page: int, _edge: int) -> bool: return true
 
@@ -26,6 +34,25 @@ func _run() -> void:
 	var platform := Platform.new()
 	app.platform_plugin = platform
 	var book: Node3D = app.book
+
+	var usb_pdf := {"uri": "usb://a3cdad42-3825-4f3a-b4d9-c7cb8bc57a9e/0-2048/A%20B.pdf", "title": "A B.pdf", "kind": "pdf"}
+	var menu = app.recent_menu
+	var previous_platform: Object = menu.platform
+	var previous_section: int = menu.section
+	menu.platform = platform
+	menu.section = menu.Section.LOCAL
+	menu.media_filter = 0
+	menu._choose(usb_pdf)
+	check(platform.opened_pdf == usb_pdf.uri and platform.opened_book.is_empty(), "A managed USB PDF opens as pages under All")
+	menu.archives.close()
+	platform.opened_pdf = ""
+	menu.media_filter = menu.BOOK_FILTER
+	menu._choose(usb_pdf)
+	check(book.active and platform.opened_book == usb_pdf.uri and platform.opened_pdf.is_empty(), "Choosing the same USB PDF under Books opens the book reader")
+	app._close_book_quietly()
+	menu.media_filter = 0
+	menu.section = previous_section
+	menu.platform = previous_platform
 
 	app._open_book("smb://shelf/novel.epub", "novel.epub")
 	check(book.active and not book.failed(), "A book on its way is open and not failed")

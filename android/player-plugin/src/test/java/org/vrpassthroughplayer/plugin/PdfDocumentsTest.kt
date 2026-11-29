@@ -99,6 +99,22 @@ class PdfDocumentsTest {
             assertEquals(3, opened.size)
         } finally { docs.close() }
     }
+    @Test fun managedUsbFileReachesRendererWithItsOriginalEscapedPath() {
+        val uri = "usb://a3cdad42-3825-4f3a-b4d9-c7cb8bc57a9e/0-2048/Books/A%20%23%25%3F.PDF"
+        val results = LinkedBlockingQueue<String>()
+        val opened = LinkedBlockingQueue<String>()
+        val sheet = Sheet()
+        PdfDocuments({ path, _, _ -> opened.add(path); sheet }) { _, result -> results.add(result) }.use { docs ->
+            docs.open(7, uri)
+            assertEquals("ready", JSONObject(results.poll(3, TimeUnit.SECONDS)!!).getString("state"))
+            assertEquals(uri, opened.poll())
+            docs.resolve("pdfpage://7/2", 1024)
+            assertEquals(listOf(2 to 1024), sheet.renders)
+            docs.release("7")
+            assertTrue(sheet.closed.await(3, TimeUnit.SECONDS))
+        }
+    }
+
     @Test fun obsoleteQueuedPrefetchNeverRendersOrClosesTheSharedDocument() {
         val sheet = Sheet(); val ready = CountDownLatch(1)
         val docs = PdfDocuments({ _, _, _ -> sheet }) { _, _ -> ready.countDown() }

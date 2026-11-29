@@ -76,18 +76,23 @@ internal class MediaServerDiscovery(
         if (identity?.status == 200 && plex) return Found(address, "plex", "Plex")
         return null
     }
-    fun identify(address: String): Found? {
-        val info = request(address, "/System/Info/Public") ?: return null
+    private fun mediaBrowser(address: String, info: Response): Found? {
         val data = runCatching { JSONObject(info.text) }.getOrNull()
         if (data != null && data.has("Id") && data.has("Version")) {
             val product = data.optString("ProductName")
             val provider = when {
+                isFnOs(data) -> "fnos"
                 product.contains("Jellyfin", true) -> "jellyfin"
                 product.contains("Emby", true) || (data.optJSONArray("LocalAddresses") != null && data.optJSONArray("RemoteAddresses") != null) -> "emby"
                 else -> ""
             }
             return Found(address, provider, data.optString("ServerName").take(80))
         }
+        return null
+    }
+    fun identify(address: String): Found? {
+        val info = request(address, "/System/Info/Public") ?: return null
+        mediaBrowser(address, info)?.let { return it }
         identifyPlex(address)?.let { return it }
         val graph = request(address, "/graphql", JSONObject().put("query", "query { version { version } }").toString())
         val version = runCatching { JSONObject(graph?.text.orEmpty()).getJSONObject("data").getJSONObject("version").getString("version") }.getOrNull()
@@ -123,10 +128,15 @@ internal class MediaServerDiscovery(
                 }
             } catch (_: Exception) { } finally { socket.close(); udp = null }
         })
-        for (port in listOf(32400, 8096, 9999)) for (host in subnet.hosts()) tasks.add(Callable {
-            if (!closed) (if (port == 32400) identifyPlex("http://$host:$port") else identify("http://$host:$port"))?.let(::publish)
+        for (host in subnet.hosts()) for (port in listOf(8005, 32400, 8096, 9999)) tasks.add(Callable {
+            val base = "http://$host:$port"
+            if (!closed) when (port) {
+                8005 -> request(base, "/System/Info/Public")?.let { mediaBrowser(base, it) }?.takeIf { it.provider.isNotEmpty() }
+                32400 -> identifyPlex(base)
+                else -> identify(base)
+            }?.let(::publish)
         })
-        try { pool.invokeAll(tasks, 12, TimeUnit.SECONDS) } finally { close() }
+        try { pool.invokeAll(tasks, 20, TimeUnit.SECONDS) } finally { close() }
         return found.size
     }
     override fun close() {
@@ -134,6 +144,8 @@ internal class MediaServerDiscovery(
         pool.shutdownNow()
     }
     companion object {
+        fun isFnOs(info: JSONObject) = info.optString("OperatingSystem").equals("fnOS", true) &&
+            info.optString("ProductName").contains("Jellyfin", true)
         fun advertised(raw: String, sender: String, subnet: Subnet): String? = runCatching {
             val uri = URI(raw)
             // Numeric, on-link, originating host only. Never probe an arbitrary advertised URL.

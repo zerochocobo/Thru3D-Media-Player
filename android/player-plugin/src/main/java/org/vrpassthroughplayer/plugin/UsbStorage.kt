@@ -298,8 +298,10 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
     }
     fun source(uri:String): StreamSource = object:StreamSource {
         private val opened=mount(uri)
-        private val probe=try { UsbFsNative.open(opened.volume,opened.path.toByteArray(Charsets.UTF_8)) } catch(e:Exception) { release(opened); throw e }
-        override val size=UsbFsNative.size(probe).also { UsbFsNative.closeFile(probe) }
+        override val size = try {
+            val probe = UsbFsNative.open(opened.volume, opened.path.toByteArray(Charsets.UTF_8))
+            try { UsbFsNative.size(probe) } finally { UsbFsNative.closeFile(probe) }
+        } catch (error: Exception) { release(opened); throw error }
         private val sourceClosed=AtomicBoolean(false)
         override fun open():StreamSource.Reader {
             check(!sourceClosed.get() && opened.session.active) { "USB access stopped" }
@@ -310,6 +312,17 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             }
         }
         override fun close() { if(sourceClosed.compareAndSet(false,true)) release(opened) }
+    }
+    /** A cached PDF block still belongs to the particular USB session that supplied it. */
+    fun documentSource(uri: String, cancellation: CloudCancellation): PdfNetworkSource {
+        val device = session(uri)
+        val generation = device.generation.get()
+        val validate = {
+            check(!closed && !cancellation.cancelled && device.active && !device.stopping &&
+                device.generation.get() == generation) { "USB access stopped" }
+        }
+        validate()
+        return PdfNetworkSource(source(uri), validate)
     }
     fun siblings(uri:String):JSONArray = directory(uri.substringBeforeLast('/'),false)
     fun subtitleIdentity(uri:String):String {

@@ -449,6 +449,13 @@ var _network_interleave_compat := false
 var _network_interleave_next := false
 var _keep_interleave_during_close := false
 var _eye_buffer_only := false # the next open stays on the eye-buffer path (one-shot)
+## A cast source (AirPlay, DLNA) never decodes into the layer surface. Where the runtime shows layers it
+## decodes RGBA frames and each is copied into the picture layer (_frame_picture_wanted), as 2D->3D's pair
+## is, instead of being drawn into the eye buffers. Runtimes without layers (QIYU) keep the decoder image.
+var _cast_frame_copy := false
+func _cast_frame_copy_allowed(layer: bool) -> bool:
+	return cast_token > 0 and not layer and layer_enabled and video_layer != null and video_layer.available() \
+		and PlatformMethods.supports(platform, "set_mpv_rgba_frames") and PlatformMethods.supports(platform, "copy_layer_texture")
 ## This file left the layer for a shader effect: back on the layer once the effect is off again.
 var _layer_return_uri := ""
 ## This file cannot use the layer (Dolby Vision Profile 5, software decode): no automatic return.
@@ -1116,6 +1123,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		and video_layer != null and video_layer.available():
 		_layer_return_uri = uri
 	_eye_buffer_only = false
+	_cast_frame_copy = _cast_frame_copy_allowed(layer)
+	if PlatformMethods.supports(platform, "set_mpv_rgba_frames"): platform.set_mpv_rgba_frames(_cast_frame_copy)
 	_layer_session = false
 	_frame_picture_failed = false
 	_fisheye_failed = false
@@ -5930,7 +5939,7 @@ func _frame_picture_wanted() -> bool:
 	return not _frame_picture_failed and not ticket.is_empty() and not _binding.layer and not _binding.warped \
 		and int(ticket.get("session_id", 0)) == media.session_id and media.state != "failed" \
 		and str(ticket.get("color_target", "")) != "external" and int(ticket.get("color_texture_id", 0)) > 0 \
-		and not local_uri.is_empty() and local_uri == _layer_blocked_uri \
+		and not local_uri.is_empty() and (local_uri == _layer_blocked_uri or (_cast_frame_copy and cast_token > 0)) \
 		and layer_enabled and video_layer.available() and not alpha_requested and not depth_requested and not packed_file \
 		and (_frame_quality() or video_layer.grades(color_grade)) and video_layer.supports_surface(self) \
 		and PlatformMethods.supports(platform, "copy_layer_texture")

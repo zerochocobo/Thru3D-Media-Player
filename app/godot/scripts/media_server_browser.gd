@@ -164,6 +164,11 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 		menu.status = "Headset only"; return
 	var body := {"action": action_name, "server_id": str(server.get("id", "")), "generation": generation}
 	body.merge(extra, true)
+	if action_name == "browse" and server.get("provider") == "fnos" and body.get("mode") == "folders" and not folder_path.is_empty():
+		var parent: Dictionary = folder_path.back()
+		if parent.get("id") == body.get("parent_id") and parent.get("type") in ["Series", "Season"]:
+			body.parent_type = parent.type
+			body.series_id = parent.get("series_id", "")
 	var id: int = menu.platform.media_server_request(JSON.stringify(body))
 	if id > 0:
 		pending[id] = body

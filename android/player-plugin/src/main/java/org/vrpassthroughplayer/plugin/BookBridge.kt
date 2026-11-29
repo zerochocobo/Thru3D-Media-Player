@@ -174,7 +174,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
         return target
     }
 
-    /** A book on a share, cloud drive or media server: fetched whole into the cache before it is read. */
+    /** Copy a stream-backed book to the local file required by its parser. */
     private fun download(uri: String, owner: Session): File {
         val network = remote(uri, owner.cancellation)
         network.use { input ->
@@ -196,6 +196,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
                         output.write(buffer, 0, read)
                         offset += read
                     }
+                    input.validate()
                 }
             }
             return target

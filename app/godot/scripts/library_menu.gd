@@ -3320,7 +3320,9 @@ func _choose(row: Dictionary) -> void:
 	if not bool(row.get("enabled", true)): return
 	if archives.browsing: archives.choose(row); return
 	if row.get("archive_password_book", false): archives.manage(); return
-	if (not image_picker_mode or preload("res://scripts/pdf_pages.gd").named(str(row.get("uri", "")), str(row.get("title", "")))) and not voice_picker_mode and not audio_import_mode and not subtitle_picker_mode and not row.get("folder", false) and row.get("kind", "") != "folder" and row.has("uri") and (row.get("kind", "") in ["archive", "pdf"] or archives.named(str(row.uri), str(row.get("title", "")))):
+	var pdf_file := preload("res://scripts/pdf_pages.gd").named(str(row.get("uri", "")), str(row.get("title", "")))
+	var book_pdf: bool = pdf_file and _file_browsing_plain() and (media_filter == BOOK_FILTER or row.get("kind", "") == "book")
+	if not book_pdf and (not image_picker_mode or pdf_file) and not voice_picker_mode and not audio_import_mode and not subtitle_picker_mode and not row.get("folder", false) and row.get("kind", "") != "folder" and row.has("uri") and (row.get("kind", "") in ["archive", "pdf"] or archives.named(str(row.uri), str(row.get("title", "")))):
 		_save_folder_position(row); archives.open(row); return
 	_browse_return_restore = false
 	_browse_activity()
@@ -3446,6 +3448,8 @@ func _choose(row: Dictionary) -> void:
 		_save_folder_position(row)
 		collections.selected_location = preload("res://scripts/media_location.gd").capture(self, row)
 		collections.selected_entry = row.duplicate(true)
+		# dismiss() clears the filter before the player receives chosen.
+		if book_pdf: collections.selected_entry.kind = "book"
 		if _guide_experience_visit and experience_open():
 			_sample_hint = {"uri": row.uri, "action": row.get("experience_action", "")}
 		remember_playback_context(str(row.uri))

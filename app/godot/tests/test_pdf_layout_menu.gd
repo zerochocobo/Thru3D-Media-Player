@@ -44,8 +44,9 @@ func run() -> void:
 		host.paths.append(path)
 	var library: Node3D = app.recent_menu
 	library.section = library.Section.LOCAL
-	library._local_entries = [{"title": "book.PDF", "uri": "file:///book.PDF", "kind": "pdf"}]
-	library.refresh(); library._choose(library.rows[0])
+	var uri := "usb://a3cdad42-3825-4f3a-b4d9-c7cb8bc57a9e/0-2048/book.PDF"
+	library._local_entries = [{"title": "book.PDF", "uri": uri, "kind": "pdf"}]
+	library.refresh(); library._choose(library.rows.filter(func(row): return row.get("uri") == uri)[0])
 	await process_frame; await process_frame; library.archives.tick()
 	check(library.archives.browsing and library.rows.size() == 8, "Main opens the PDF browser")
 	library._choose(library.rows[0]); await settle(app.photo)

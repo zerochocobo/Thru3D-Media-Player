@@ -130,7 +130,7 @@ internal class MpvVideoBridge(
     /** Normal playback shows the decoder image as well: no 8K RGBA render or bridge copy per frame.
      * A capped output width keeps MPV's scaled RGBA path, whose size the cap chose. */
     private fun normalDirect(session: Session) = !session.inference && session.normalFastPath && session.host.maxWidth == 0 &&
-        !session.host.debugRgba && !debugBorrowDisabled && !debugDirectDisabled && !debugNormalDirectDisabled
+        !session.host.debugRgba && !session.host.rgbaFrames && !debugBorrowDisabled && !debugDirectDisabled && !debugNormalDirectDisabled
     @Volatile private var debugNormalDirectDisabled = false
     /** Debug A/B only: normal playback renders and copies MPV's RGBA color instead of the decoder image. */
     internal fun debugNormalDirect(enabled: Boolean) { if (BuildConfig.DEBUG) debugNormalDirectDisabled = !enabled }
@@ -165,6 +165,9 @@ internal class MpvVideoBridge(
                 .invoke(null, "debug.vrpp.mpv.normal_direct") == "0"
         } catch (_: Throwable) { false }
         private val openNs = System.nanoTime()
+        /** Cast sources (AirPlay, DLNA) where the compositor can show pictures: MPV renders RGBA frames so
+         * Godot copies each one into the picture layer instead of sampling the decoder image in the eye buffers. */
+        @Volatile var rgbaFrames = false
         @Volatile var loadingPhase = "connecting"
         @Volatile var remote = Uri.parse(uri).scheme !in setOf("file", "content")
         fun elapsedMs() = (System.nanoTime() - openNs) / 1_000_000
@@ -376,6 +379,8 @@ internal class MpvVideoBridge(
     /** Picture quality mode for the files opened next: plain layer playback goes through the layer copy,
      * which sharpens and grades it (LayerCopy). Alpha and 2D to 3D are unaffected. */
     @Volatile var pictureQuality = false
+    /** RGBA frames instead of the decoder image for the source opened next (Host.rgbaFrames). Set per open. */
+    @Volatile var rgbaFramesNext = false
     /** Memory saver (low-memory headsets or the user's choice), for sources opened from now on: Alpha
      * holds packed copies instead of decoder buffers and keeps a smaller network cache. */
     @Volatile var memorySaver = false
@@ -443,6 +448,7 @@ internal class MpvVideoBridge(
         // Alpha on the layer takes the mode too, except with the memory saver: its packed copies are 8-bit
         // and made before their delay, away from where the head will look.
         host.quality = pictureQuality && host.layerRequested && !(alpha && memorySaver)
+        host.rgbaFrames = rgbaFramesNext && !host.layerRequested
         host.discPlaylist = discPlaylist
         host.networkLease = preparedView?.url
         host.interleaveCheckStarted = preparedView != null

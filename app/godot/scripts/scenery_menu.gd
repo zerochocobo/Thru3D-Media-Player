@@ -79,9 +79,9 @@ const ATMOSPHERE_AMOUNT := 10320
 const ATMOSPHERE_SOUND := 10321
 const MoodLight := preload("res://scripts/passthrough_relight_model.gd")
 ## The scene page ends in a row of ways into what goes with the scene.
-const ENTRY_ATMOSPHERE := 10126
-const ENTRY_MOOD := 10127
-const MOOD_OPEN := 10128
+## Numbered apart from every button above: a shared number sends the press to the other page.
+const ENTRY_ATMOSPHERE := 10130
+const ENTRY_MOOD := 10131
 const ENTRY_ROW := .12
 const ENTRY_HEIGHT := .075
 const SUB_ROW := .13
@@ -624,7 +624,7 @@ func _scene_height() -> float:
 	return height
 
 ## What goes with the scene, each showing how it stands: the scene's own settings, the weather
-## around the viewer, and the screen's glow. The glow switches in place; its arrow opens the rest.
+## around the viewer, and the screen's glow. Each opens its own page.
 func _draw_entries(y: float) -> void:
 	var entries: Array=[{"target":ADJUST,"icon":"settings","text":I18n.t("Adjust")+" · "+_selected_title(),
 		"enabled":_state.get("choice","") not in ["dark","passthrough"] or _scene_active()}]
@@ -636,24 +636,21 @@ func _draw_entries(y: float) -> void:
 		entries.append({"target":ENTRY_ATMOSPHERE,"icon":str(shown.icon),"text":I18n.t("Atmosphere")+" · "+I18n.t(str(shown.label)),"on":not chosen.is_empty()})
 	if _state.has("mood_light"):
 		var lit: bool=_state.mood_light.on
-		entries.append({"target":ENTRY_MOOD,"icon":"ambient_light","text":I18n.t("Screen mood light")+" · "+I18n.t("On" if lit else "Off"),"on":lit,"more":MOOD_OPEN})
+		entries.append({"target":ENTRY_MOOD,"icon":"ambient_light","text":I18n.t("Screen mood light")+" · "+I18n.t("On" if lit else "Off"),"on":lit})
 	var gap:=.025
 	var width:=(RIGHT-LEFT-gap*2)/3.0
 	for i in entries.size():
 		var entry: Dictionary=entries[i]
 		var left:=LEFT+i*(width+gap)
-		var more:=int(entry.get("more",NONE))
-		var body:=width-(ENTRY_HEIGHT+.01 if more!=NONE else 0.0)
 		var enabled: bool=entry.get("enabled",true)
-		_button(int(entry.target),"",Vector2(left+body*.5,y),Vector2(body,ENTRY_HEIGHT),enabled)
+		_button(int(entry.target),"",Vector2(left+width*.5,y),Vector2(width,ENTRY_HEIGHT),enabled)
 		var button: Dictionary=_buttons.back()
 		var on: bool=entry.get("on",false)
 		var ink:=ACCENT if on else UiTheme.color("label") if enabled else UiTheme.color("disabled_ink")
-		_icon(str(entry.icon),Vector3(-body*.5+.04,0,.006),.036,ink,button.node)
-		_left(str(entry.text),Vector2(-body*.5+.075,0),TEXT_AUX,body-.075-(.02 if more!=NONE else .05),ink,button.node)
+		_icon(str(entry.icon),Vector3(-width*.5+.04,0,.006),.036,ink,button.node)
+		_left(str(entry.text),Vector2(-width*.5+.075,0),TEXT_AUX,width-.125,ink,button.node)
 		_tips[int(entry.target)]=str(entry.text)
-		if more!=NONE: _glyph(more,"next",Vector2(left+width-ENTRY_HEIGHT*.5,y),ENTRY_HEIGHT,true,I18n.t("Screen mood light"))
-		else: _icon("next",Vector3(body*.5-.03,0,.006),.026,ink if enabled else UiTheme.color("disabled_ink"),button.node)
+		_icon("next",Vector3(width*.5-.03,0,.006),.026,ink if enabled else UiTheme.color("disabled_ink"),button.node)
 
 ## The screen's glow, for videos and browser pages alike: a switch, then its range and brightness,
 ## and whether a video's edge dissolves into it.
@@ -992,9 +989,7 @@ func _activate(target: int) -> void:
 		else: page+=1 if target==NEXT else -1
 		refresh(); return
 	if target==ENTRY_ATMOSPHERE: view="atmosphere"; refresh(); return
-	if target==MOOD_OPEN: view="mood"; refresh(); return
-	if target==ENTRY_MOOD:
-		command.emit("adjust",{"mode":mode,"key":"mood_light","value":not bool(_state.get("mood_light",{}).get("on",false))}); refresh(); return
+	if target==ENTRY_MOOD: view="mood"; refresh(); return
 	if target>=ATMOSPHERE and target<=ATMOSPHERE+Atmosphere.THEMES.size():
 		command.emit("atmosphere",{"mode":mode,"key":"theme","value":"" if target==ATMOSPHERE else str(Atmosphere.THEMES[target-ATMOSPHERE-1].id)}); refresh(); return
 	if target==ATMOSPHERE_AMOUNT:

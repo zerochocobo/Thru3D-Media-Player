@@ -4,6 +4,13 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.3 — 2026-11-29
+
+- Add FN Media (fnOS) under Media Servers. Discover it on your local network or add it manually, then sign in to browse posters, movies, and TV seasons and play compatible original videos.
+- Improve AirPlay and DLNA picture quality in 2D casting. On devices that support composition layers, the picture avoids an extra scaling step that can make it look soft.
+- Fix opening PDFs on USB drives and card readers managed by the player. Browse the PDF by page or select it under Books to open it in the book reader.
+- Fix Wizard’s Attic scene menu entries for Atmosphere and Screen mood light triggering screen placement or reset. Both entries now open their own settings pages.
+
 ## 0.19.2 — 2026-11-29
 
 - Decorate imported scenes, panoramas, black backgrounds and passthrough with GLB or FBX models and JPG, PNG or WebP images. Use the controllers to move, rotate and resize objects. Each scene or background saves its own layout.

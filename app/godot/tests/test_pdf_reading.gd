@@ -102,8 +102,9 @@ func run() -> void:
 	library.section=Library.Section.LOCAL; library.media_filter=2
 	library._local_entries=[{"title":"book.PDF","uri":"file:///book.PDF","kind":"pdf"},{"title":"movie.mp4","uri":"file:///movie.mp4"}]
 	library.refresh()
-	check(library.rows.size()==1 and library.rows[0].kind=="pdf" and library.rows[0].icon=="folder","PDF remains visible as container in image filter")
-	library._choose(library.rows[0]); await opened(library)
+	var files: Array = library.rows.filter(func(row): return row.has("uri"))
+	check(files.size()==1 and files[0].kind=="pdf" and files[0].icon=="folder","PDF remains visible as container in image filter")
+	library._choose(files[0]); await opened(library)
 	check(library.archives.browsing and library.rows.size()==3 and host.reads.is_empty(),"Directory opens without rasterizing all pages")
 	check(catalog.list_recent().is_empty(),"Browsing PDF without reading does not add history")
 	check(library.rows[0].pdf_page==0 and library.rows[2].pdf_page==2,"PDF follows page order")

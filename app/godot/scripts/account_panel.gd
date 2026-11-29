@@ -88,6 +88,8 @@ func start(type: String, selected_provider: String = "", id: String = "", defaul
 	if session > 0: menu.platform.account_cancel(session)
 	web_cancel(); web_texture = null; prompt = null; choices = null; selected.clear()
 	provider = selected_provider
+	if type == "server" and provider == "fnos" and not defaults.has("name"):
+		defaults = defaults.merged({"name": provider_name(provider)})
 	session = menu.platform.account_open(type, provider, id, JSON.stringify(defaults))
 	view = "discover" if type == "discover" else ("dav" if type == "dav" else "form")
 	fields.assign(["name", "base", "username", "password"] if type == "server" or (type == "cloud" and provider == "webdav") else ["name", "username", "password"])
@@ -207,7 +209,7 @@ func rows() -> Array[Dictionary]:
 				result.append(row)
 		else:
 			result.append({"title": I18n.t("Search local network"), "icon": "refresh", "account_discover": true})
-			for p in ["emby", "jellyfin", "plex", "stash", "xbvr"]: result.append({"title": provider_name(p), "icon": menu.Icons.provider(p, "server"), "account_provider": p})
+			for p in ["emby", "jellyfin", "plex", "stash", "xbvr", "fnos"]: result.append({"title": provider_name(p), "icon": menu.Icons.provider(p, "server"), "account_provider": p})
 	elif view == "accounts":
 		for item in items: result.append({"title": str(item.name), "detail": provider_name(str(item.provider)), "icon": menu.Icons.provider(str(item.provider), "server" if kind == "server" else "cloud"), "account_edit": item})
 	elif view == "discover":

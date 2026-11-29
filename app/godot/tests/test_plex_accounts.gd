@@ -14,9 +14,10 @@ func _run() -> void:
 	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform); menu.toggle(); menu.section = Menu.Section.MEDIA_SERVER
 	var panel: RefCounted = menu.account_panel
 	panel.open("server")
-	check(menu.rows.size() == 6 and menu.rows.any(func(row): return row.get("account_provider", "") == "plex"), "Plex appears alongside existing server providers")
-	var choices: Array = menu._buttons.filter(func(button): return button.target >= Menu.ROW_BASE + 1 and button.target <= Menu.ROW_BASE + 5)
-	check(choices.size() == 5 and choices.all(func(button): return button.rect.position.y > -0.3), "all five choices stay above network discovery")
+	check(menu.rows.any(func(row): return row.get("account_provider") == "fnos" and row.get("icon") == "provider_fnos"), "FN Media uses its official service mark in the chooser")
+	check(menu.rows.size() == 7 and menu.rows.any(func(row): return row.get("account_provider", "") == "plex"), "Plex appears alongside existing server providers")
+	var choices: Array = menu._buttons.filter(func(button): return button.target >= Menu.ROW_BASE + 1 and button.target <= Menu.ROW_BASE + 6)
+	check(choices.size() == 6 and choices.all(func(button): return button.rect.position.y > -0.3), "all six choices stay above network discovery")
 	panel.start("server", "plex")
 	check(panel.fields == ["name", "base"] and panel.field == "base", "Plex has an optional address and no password collection")
 	check(menu._buttons.any(func(button): return button.target == Accounts.BASE + 27), "Plex offers official account authorization")

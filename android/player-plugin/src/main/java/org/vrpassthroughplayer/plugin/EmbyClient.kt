@@ -33,6 +33,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         excludes = if (account.provider == "emby") listOf("tags") else emptyList(), unclassified = listOf("genres", "tags"))
         .put("home_layout", "libraries").put("artwork", true).put("photos", true)
     fun login(username: String, password: String): MediaServerAccount {
+        if (account.provider == "fnos") mediaRequire(MediaServerDiscovery.isFnOs(get("System/Info/Public")), "Wrong server type")
         val auth = get("Users/AuthenticateByName", body = JSONObject().put("Username", username).put("Pw", password))
         val token = auth.getString("AccessToken")
         mediaRequire(token.isNotBlank(), "Server authentication required")
@@ -43,7 +44,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val product = info.optString("ProductName").lowercase()
         mediaRequire(!(account.provider == "emby" && product.contains("jellyfin")) &&
             !(account.provider == "jellyfin" && product.contains("emby")), "Wrong server type")
-        get("Users/${user()}/Items", mapOf("Limit" to 1, "Recursive" to true, "IncludeItemTypes" to "Movie,Episode,Video"))
+        if (account.provider == "fnos") {
+            mediaRequire(MediaServerDiscovery.isFnOs(info), "Wrong server type")
+            get("Users/${user()}/Views").getJSONArray("Items")
+        } else get("Users/${user()}/Items", mapOf("Limit" to 1, "Recursive" to true, "IncludeItemTypes" to "Movie,Episode,Video"))
         return info.optString("Version")
     }
     override fun home(request: JSONObject): JSONObject {
@@ -133,6 +137,9 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     }
     override fun browse(request: JSONObject): JSONObject {
         val page = request.optInt("page", 1).coerceIn(1, 100000)
+        if (account.provider == "fnos" && request.optString("mode") == "folders" && request.optString("parent_type") in setOf("Series", "Season")) {
+            return fnosChildren(request, page)
+        }
         val args = browseArgs(request)
         val missing = request.optString("unclassified")
         if (missing.isNotBlank()) {
@@ -142,6 +149,29 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val result = get("Users/${user()}/Items", args)
         return JSONObject().put("entries", JSONArray(result.getJSONArray("Items").objects().map(::summary)))
             .put("total", result.getInt("TotalRecordCount")).put("page", page)
+    }
+    private fun fnosChildren(request: JSONObject, page: Int): JSONObject {
+        val parent = mediaId(request.getString("parent_id"))
+        val seasons = request.getString("parent_type") == "Series"
+        val series = if (seasons) parent else mediaId(request.getString("series_id"))
+        val args = linkedMapOf<String, Any>("UserId" to user())
+        val start = (page - 1) * 48
+        if (!seasons) {
+            args["SeasonId"] = parent
+            args["StartIndex"] = start
+            // fnOS reports the size of this page as its total. A lookahead keeps the next page reachable.
+            args["Limit"] = 49
+        }
+        val path = if (seasons) "Seasons" else "Episodes"
+        val result = get("Shows/$series/$path", args)
+        val items = result.getJSONArray("Items").objects()
+        // The seasons endpoint returns all seasons even when sent a limit and offset.
+        val window = if (seasons) items.drop(start) else items
+        val total = if (seasons) items.size else maxOf(result.optInt("TotalRecordCount"), start + items.size)
+        val entries = window.take(48).map { item ->
+            summary(item).put("series_id", series).apply { if (!seasons) put("season_id", parent) }
+        }
+        return JSONObject().put("entries", JSONArray(entries)).put("total", total).put("page", page)
     }
     override fun folderArtwork(id: String): JSONObject {
         val result = get("Users/${user()}/Items", mapOf("ParentId" to mediaId(id), "Recursive" to false,
@@ -301,7 +331,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             .put("images", artwork).put("backdrops", backdrops(data, artwork))
             .put("preview_backdrops", JSONArray(artwork.objects().filter { it.optString("image_type") == "Backdrop" }))
         var hasAdditionalParts = false
-        if (result.optInt("part_count") > 1 || partMarker.containsMatchIn(result.optString("basename"))) {
+        if (account.provider != "fnos" && (result.optInt("part_count") > 1 || partMarker.containsMatchIn(result.optString("basename")))) {
             val additional = additionalParts(id)
             hasAdditionalParts = additional.any { it.getString("Id") != id }
             val parts = (listOf(data) + additional).distinctBy { it.getString("Id") }.map { raw ->
@@ -477,7 +507,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         mediaRequire(tag.length <= 256 && width in 64..1024, "Invalid server request")
         val args = if (original) linkedMapOf<String, Any>() else linkedMapOf<String, Any>("maxWidth" to width, "maxHeight" to width, "quality" to 85)
         if (tag.isNotBlank()) args["tag"] = tag
-        return account.endpoint("Items/${mediaId(id)}/Images/$type/$index?" + mediaQuery(args))
+        val suffix = if (account.provider == "fnos" && index == 0) "" else "/$index"
+        return account.endpoint("Items/${mediaId(id)}/Images/$type$suffix?" + mediaQuery(args))
     }
     private fun basename(path: String): String = if (path.startsWith("http://", true) || path.startsWith("https://", true))
         runCatching { URI(path).path.orEmpty().substringAfterLast('/') }.getOrDefault("")

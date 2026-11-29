@@ -35,6 +35,19 @@ func _run() -> void:
 	var menu: Node3D = main.scenery_menu
 	check(menu._state.get("atmosphere", {}).get("theme", "") == "rain", "Menu reads the global theme", menu._state.get("atmosphere"))
 	check(menu._buttons.any(func(item): return item.target == menu.ENTRY_ATMOSPHERE), "The scene page shows the way in to the themes")
+	# Two buttons sharing a number open whichever is tested first: the themes once opened the attic's screen page.
+	var numbers := {}
+	var constants: Dictionary = menu.get_script().get_script_constant_map()
+	for constant in constants:
+		var number = constants[constant]
+		if typeof(number) != TYPE_INT or number < 10100 or number >= 10400: continue
+		check(not numbers.has(number), "Every scene menu button has its own number", [constant, numbers.get(number)])
+		numbers[number] = constant
+	if menu._state.has("mood_light"):
+		var lit: bool = menu._state.mood_light.on
+		menu._activate(menu.ENTRY_MOOD)
+		check(menu.view == "mood" and menu._state.mood_light.on == lit, "The mood light entry opens its page and leaves the light as it was")
+		menu.navigate_back()
 	menu._activate(menu.ENTRY_ATMOSPHERE)
 	check(menu.view == "atmosphere" and menu._buttons.any(func(item): return item.target == menu.ATMOSPHERE + 2), "Its page draws the theme row")
 	menu._activate(menu.ATMOSPHERE + 2)

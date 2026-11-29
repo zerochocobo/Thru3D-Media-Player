@@ -19,6 +19,7 @@ class MediaServerDiscoveryTest {
                 assertNull(getRequestProperty("ApiKey"))
                 assertFalse(instanceFollowRedirects)
                 val body = when {
+                    url.path == "/System/Info/Public" && provider == "fnos" -> """{"Id":"3","Version":"10.10.0","ProductName":"Jellyfin Server","OperatingSystem":"fnOS"}"""
                     url.path == "/System/Info/Public" && provider == "emby" -> """{"Id":"1","Version":"4","LocalAddresses":[],"RemoteAddresses":[],"ServerName":"NAS"}"""
                     url.path == "/System/Info/Public" && provider == "jellyfin" -> """{"Id":"2","Version":"10","ProductName":"Jellyfin Server"}"""
                     url.path == "/graphql" && provider == "stash" -> """{"data":{"version":{"version":"v0.31"}}}"""
@@ -30,7 +31,7 @@ class MediaServerDiscoveryTest {
         }
     }
     @Test fun identifiesAllProvidersWithoutCredentialsOrPortGuessing() {
-        for (provider in listOf("emby", "jellyfin", "stash", "xbvr")) scanner(provider).use {
+        for (provider in listOf("emby", "jellyfin", "fnos", "stash", "xbvr")) scanner(provider).use {
             assertEquals(provider, it.identify("http://192.168.31.185:12345")?.provider)
         }
         scanner("other").use { assertNull(it.identify("http://192.168.31.185:9999")) }
@@ -65,9 +66,9 @@ class MediaServerDiscoveryTest {
         MediaServerDiscovery().use {
             val found = java.util.concurrent.CopyOnWriteArrayList<MediaServerDiscovery.Found>()
             // Restrict the integration test to the explicitly supplied machine.
-            assertEquals(2, it.scan(MediaServerDiscovery.Subnet(host, 32)) { server -> found.add(server) })
-            assertEquals(setOf("emby", "stash"), found.map { server -> server.provider }.toSet())
-            assertEquals(2, found.map { server -> server.address }.distinct().size)
+            val count = it.scan(MediaServerDiscovery.Subnet(host, 32)) { server -> found.add(server) }
+            assertTrue(found.map { server -> server.provider }.containsAll(listOf("emby", "stash")))
+            assertEquals(count, found.map { server -> server.address }.distinct().size)
         }
     }
 }

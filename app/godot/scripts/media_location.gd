@@ -21,6 +21,9 @@ static func clean(value: Variant) -> Dictionary:
 		for item in value[key].slice(0, 64):
 			if item is Dictionary and item.get("id") is String and item.get("title", "") is String:
 				var folder := {"id": str(item.id).left(8192), "title": str(item.get("title", "")).left(256)}
+				if result.get("type") == "server" and item.get("type") in ["Series", "Season"]:
+					folder.type = item.type
+					folder.series_id = str(item.get("series_id", "")).left(64)
 				var cloud_id: Variant = item.get("cloud_id")
 				if result.get("type") == "cloud" and cloud_id is String and not cloud_id.is_empty() and cloud_id.length() <= 2048 and not cloud_id.contains("\n") and not cloud_id.contains("\r") and not cloud_id.contains("://"):
 					folder["cloud_id"] = cloud_id
@@ -79,7 +82,10 @@ static func capture(menu: Node, row: Dictionary) -> Dictionary:
 			var path: Array = menu.server_browser.folder_path.duplicate(true)
 			var parent := str(node.get("season_id", node.get("parent_id", node.get("series_id", ""))))
 			if not parent.is_empty() and (path.is_empty() or str(path.back().id) != parent):
-				path.append({"id": parent, "title": str(node.get("series_title", parent))})
+				var ancestor := {"id": parent, "title": str(node.get("series_title", parent))}
+				if menu.server_browser.server.get("provider") == "fnos" and parent == str(node.get("season_id", "")) and not str(node.get("series_id", "")).is_empty():
+					ancestor.type = "Season"; ancestor.series_id = node.series_id
+				path.append(ancestor)
 			return clean({"type": "server", "server_id": str(menu.server_browser.server.get("id", "")), "library_id": menu.server_browser.library_id,
 				"folder_path": path, "item_id": str(node.get("id", ""))})
 	return infer(str(row.get("uri", "")))

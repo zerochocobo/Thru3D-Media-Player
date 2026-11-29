@@ -2,10 +2,11 @@
 
 Prepared 2026-10-26 for identifying connected services in Thru3D. These are
 third-party product marks; the WebDAV pictogram is original to this project.
-The retained `.svg` files are source material, not runtime downloads.
+The retained SVG and PNG files provide the original artwork.
 
 | Mark | Retained source | Upstream source / credit |
 | --- | --- | --- |
+| FN Media (飞牛影视) | `fnos-brand.png` | Blue tile with the white horn mark from the [fnOS website](https://fnnas.com/), supplied as an embedded 276 × 277 PNG. Menu preparation adds transparent padding around the original pixels. |
 | 115 | `115.svg` | [115 official website](https://115.com/), [official SVG](https://w.115.com/m_r/web/static/images/icon_logo_cloud_darkblue.svg) |
 | Emby | `emby.svg` | [Simple Icons / Emby](https://github.com/simple-icons/simple-icons/blob/develop/icons/emby.svg), CC0-1.0 |
 | Jellyfin | `jellyfin.svg` | [Jellyfin UX / flat icon](https://github.com/jellyfin/jellyfin-ux/blob/master/logos/SVG/jellyfin-icon--flat-on-dark.svg), CC BY-SA 4.0 |
