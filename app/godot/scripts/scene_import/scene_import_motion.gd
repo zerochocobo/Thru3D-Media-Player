@@ -74,6 +74,11 @@ func home() -> void:
 	suspend()
 	if _scene: _scene.transform = _home
 
+## The scene was resized: the place to come back to keeps `entry` (scene space) where it was.
+func resize_home(entry: Vector3, factor: float) -> void:
+	var kept := _home * entry
+	_home = Transform3D(Basis.from_scale(Vector3.ONE * factor), kept - kept * factor) * _home
+
 ## Where the viewer is now becomes the place to come back to.
 func mark_home(shift: Vector3 = Vector3.ZERO) -> void:
 	if _scene: _home = _scene.transform.translated(shift)
@@ -130,9 +135,11 @@ func _segment(a: Vector3, b: Vector3) -> Dictionary:
 
 ## Whether a viewer can stand at `point` (scene space): head room above, nothing through the body.
 func _standable(point: Vector3) -> bool:
-	if not _segment(point + Vector3.UP * 0.3, point + Vector3.UP * HEADROOM).is_empty(): return false
-	var chest := point + Vector3.UP * BODY_HEIGHT
-	for side in [Vector3(BODY, 0, 0), Vector3(0, 0, BODY)]:
+	# The viewer keeps their own size in a scene shown larger or smaller.
+	var metre := 1.0 / _scene.global_basis.get_scale().x
+	if not _segment(point + Vector3.UP * 0.3 * metre, point + Vector3.UP * HEADROOM * metre).is_empty(): return false
+	var chest := point + Vector3.UP * BODY_HEIGHT * metre
+	for side in [Vector3(BODY * metre, 0, 0), Vector3(0, 0, BODY * metre)]:
 		if not _segment(chest - side, chest + side).is_empty(): return false
 	return true
 

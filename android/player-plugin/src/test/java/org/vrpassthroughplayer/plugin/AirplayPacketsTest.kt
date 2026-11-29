@@ -105,4 +105,17 @@ class AirplayPacketsTest {
         assertTrue(AirplayPackets.nals(byteArrayOf(0,0,0,1)).isEmpty())
         assertTrue(AirplayPackets.nals(byteArrayOf(0,0,1)).isEmpty())
     }
+    @Test fun aGopLongerThanTheBudgetIsNotResumableUntilTheNextIdr() {
+        val queue = AirplayPackets(32)
+        assertFalse(queue.resumable())
+        assertTrue(queue.offer(packet(0,0,0,1,0x67,1,0,0,0,1,0x68,2,0,0,1,0x65,3)))
+        assertTrue(queue.resumable())
+        queue.take(true)
+        repeat(5) { queue.offer(packet(0,0,1,0x41,it)); queue.take(true) }
+        // The live decoder is still fine, but parking now could not restart it.
+        assertTrue(queue.videoReady()); assertFalse(queue.resumable()); assertEquals(0, queue.replayBytes())
+        queue.park(); assertFalse(queue.videoReady())
+        queue.offer(packet(0,0,1,0x65,9))
+        assertTrue(queue.resumable()); assertTrue(queue.videoReady())
+    }
 }

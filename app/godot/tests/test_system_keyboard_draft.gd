@@ -1,0 +1,136 @@
+extends SceneTree
+## Godot 4.7.2 replays system keyboard edits as Backspace/character keys at Godot's own caret.
+## A caret moved inside the system keyboard's field never reaches Godot, so the draft must
+## follow the Android field (user, 2026-11-29: ABC001_LR_180 → ABC001_TB_360 saved garbled).
+const SystemInput := preload("res://scripts/system_text_input.gd")
+var checks := 0
+var failures: Array[String] = []
+
+class Field:
+	extends Object
+	var text := ""
+	var caret := 0
+	var revision := 0
+	var ready := true
+	func system_keyboard_draft() -> String:
+		return JSON.stringify({"ready": ready, "revision": revision, "text": text, "caret": caret})
+	## One Android onTextChanged: replace `before` units at `start` with `inserted`.
+	func edit(start: int, before: int, inserted: String) -> void:
+		text = text.left(start) + inserted + text.substr(start + before)
+		caret = start + inserted.length(); revision += 1
+
+## Like the headset's JNISingleton: only has_java_method tells which Java methods exist.
+class JavaField:
+	extends Field
+	var registered := true
+	func has_java_method(method: String) -> bool: return registered and method == "system_keyboard_draft"
+
+func check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok: failures.append(label)
+
+func key(code: Key, unicode_value: int = 0) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code; event.unicode = unicode_value; event.pressed = true
+	root.push_input(event)
+	event = event.duplicate(); event.pressed = false; root.push_input(event)
+
+## What GodotTextInputWrapper sends for that edit: Backspaces and characters, no caret.
+func android_edit(field: Field, start: int, before: int, inserted: String) -> void:
+	field.edit(start, before, inserted)
+	for index in before: key(KEY_BACKSPACE)
+	for index in inserted.length(): key(KEY_NONE, inserted.unicode_at(index))
+	await process_frame
+
+func _initialize() -> void: call_deferred("run")
+
+func run() -> void:
+	var host := Control.new(); root.add_child(host)
+	var input := SystemInput.new(host)
+	var field := Field.new()
+	input.draft_source = field
+	var state := {"draft": "", "submitted": ""}
+	field.text = "old session"; field.revision = 4
+	input.begin("file_rename", "ABC001_LR_180", 160, func(value): state.draft = value,
+		func(value): state.submitted = value, Callable(), Callable(), true)
+	await process_frame
+	# showKeyboard copies the session text into the Android field.
+	field.text = "ABC001_LR_180"; field.caret = field.text.length(); field.revision += 1
+	await android_edit(field, 7, 0, "T")
+	await android_edit(field, 8, 0, "B")
+	await android_edit(field, 9, 2, "")
+	check(state.draft == "ABC001_TB_180", "Edits at a caret moved in the system field land there: %s" % state.draft)
+	await android_edit(field, 10, 0, "36")
+	await android_edit(field, 12, 2, "")
+	check(state.draft == "ABC001_TB_360" and input.editor.text == "ABC001_TB_360", "The 3D draft matches the system field: %s" % state.draft)
+	check(input.editor.caret_column == 12, "Godot's caret follows the system field's caret")
+	# Paste/clear replaces the draft; the stale system field must not undo it.
+	input.set_text("file_rename", "Pasted")
+	check(state.draft == "Pasted" and input.editor.text == "Pasted", "Paste/clear survives a system field holding older text: %s" % state.draft)
+	await process_frame
+	# The keyboard reopens with the pasted text, then the user keeps editing there.
+	field.edit(0, field.text.length(), "Pasted")
+	await android_edit(field, 0, 0, "1")
+	check(state.draft == "1Pasted", "Editing after paste follows the reopened field: %s" % state.draft)
+	field.edit(0, field.text.length(), "ABC001_TB_360")
+	key(KEY_NONE, "!".unicode_at(0))
+	await process_frame
+	key(KEY_ENTER)
+	await process_frame
+	check(state.submitted == "ABC001_TB_360", "Submit saves what the system keyboard showed: %s" % state.submitted)
+
+	# A stale field from an earlier session is never adopted before this session's text arrives.
+	field.text = "stale"; field.revision = 20
+	input.begin("file_rename", "Name", 160, func(value): state.draft = value,
+		func(value): state.submitted = value, Callable(), Callable(), true)
+	await process_frame
+	key(KEY_NONE, "X".unicode_at(0))
+	await process_frame
+	check(state.draft == "NameX", "Without a newer system field edit Godot's own keys stand: %s" % state.draft)
+	check(input.finish("file_rename", "") == "NameX", "Finish keeps Godot's draft when the field never changed")
+
+	# The watcher attaches on first use; its first capture is the opening field.
+	field.ready = false
+	input.begin("file_rename", "Clip", 160, func(value): state.draft = value,
+		func(value): state.submitted = value, Callable(), Callable(), true)
+	await process_frame
+	field.ready = true; field.text = "Clip"; field.caret = 4; field.revision = 1
+	await android_edit(field, 0, 0, "A")
+	check(state.draft == "AClip", "A just-attached watcher still corrects the first edit: %s" % state.draft)
+	input.cancel()
+
+	# The headset's plugin is asked through has_java_method, not Object.has_method.
+	var java := JavaField.new()
+	input.draft_source = java
+	java.text = "Name"; java.caret = 4; java.revision = 1
+	input.begin("file_rename", "Name", 160, func(value): state.draft = value,
+		func(value): state.submitted = value, Callable(), Callable(), true)
+	await process_frame
+	await android_edit(java, 0, 0, "A")
+	check(state.draft == "AName", "A registered Java method is used: %s" % state.draft)
+	input.cancel()
+	java.registered = false; java.text = "Name"; java.revision = 5
+	input.begin("file_rename", "Name", 160, func(value): state.draft = value,
+		func(value): state.submitted = value, Callable(), Callable(), true)
+	await process_frame
+	await android_edit(java, 0, 0, "A")
+	check(state.draft == "NameA", "A plugin without the Java method keeps engine editing: %s" % state.draft)
+	input.cancel()
+	java.free()
+
+	# No Android source (desktop): plain engine editing is unchanged.
+	input.draft_source = null
+	input.begin("file_rename", "Desk", 160, func(value): state.draft = value,
+		func(value): state.submitted = value, Callable(), Callable(), true)
+	await process_frame
+	input.editor.caret_column = 0
+	key(KEY_NONE, "Z".unicode_at(0))
+	await process_frame
+	check(state.draft == "ZDesk", "Desktop editing keeps the engine caret: %s" % state.draft)
+	input.cancel()
+	field.free()
+
+	if failures.is_empty(): print("System keyboard draft checks passed: %d" % checks)
+	else:
+		for failure in failures: push_error(failure)
+	quit(0 if failures.is_empty() else 1)

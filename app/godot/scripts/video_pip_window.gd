@@ -48,6 +48,8 @@ var _resize_handles := {}
 var _resize_hover := {}
 var _resize_active := -1
 var _resize_available := true
+const REFUSE_SECONDS := 0.9
+var refused_target := -1
 
 func show_image(texture: Texture2D) -> void:
 	if not image_mode: _video_size = size
@@ -212,8 +214,16 @@ func _draw() -> void:
 	set_draw_order(draw_order)
 
 func _surface_color(button: Dictionary, color: Color) -> Color:
+	if button.target == refused_target: return UiTheme.color("danger")
 	if _held_buttons.values().has(button.target): return UiTheme.color("pip_held")
 	return color
+
+## Briefly tint a toolbar button when its action could not run right now.
+func refuse(target: int) -> void:
+	refused_target = target; _update_highlights()
+	if not is_inside_tree(): return
+	get_tree().create_timer(REFUSE_SECONDS).timeout.connect(func():
+		if is_instance_valid(self) and refused_target == target: refused_target = -1; _update_highlights())
 
 func _update_highlights() -> void:
 	super._update_highlights()

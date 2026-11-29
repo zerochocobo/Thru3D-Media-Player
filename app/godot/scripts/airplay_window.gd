@@ -252,13 +252,24 @@ func _live_action(_slot: int, operation: String, value: float) -> void:
 func _open_player() -> void:
 	if player_mode or epoch <= 0 or not Methods.supports(platform, "airplay_receiver_open_player"): return
 	if host.cast_session.busy_editor(): return
+	# Parking drops the live decoder; without a retained GOP neither the player nor this
+	# window can restart until the sender's next IDR, so keep the window playing instead.
+	if not status.get("resumable", true):
+		print("AirPlay player refused epoch=%d reason=no_retained_gop" % epoch)
+		_refuse_expand(); return
 	# Stop the PiP producer before the ordinary player claims the same sender's stream.
-	if not _park_display(): return
-	if not platform.airplay_receiver_open_player(epoch): return
+	if not _park_display(): _refuse_expand(); return
+	if not platform.airplay_receiver_open_player(epoch):
+		print("AirPlay player refused epoch=%d reason=open_failed" % epoch)
+		_refuse_expand(); return
 	player_mode = true; _player_opening = true; _player_deadline = Time.get_ticks_msec() + 15000
 	pip.cancel_interaction()
 	for window in pip.windows.values(): window.visible = false
 	host.cast_session.open_mirror(player_uri(), epoch)
+
+## The expand press did nothing; flash its button so the press is not silently lost.
+func _refuse_expand() -> void:
+	for window in pip.windows.values(): window.refuse(10)
 
 func return_to_pip() -> void:
 	if not player_mode: return

@@ -62,6 +62,9 @@ internal class AirplayPackets(private val limit: Int = 2 * 1024 * 1024) {
         return replay.peekLast()?.ns ?: 0
     }
     @Synchronized fun videoReady() = config.isNotEmpty() && (if (parked) replayValid else !waitingKey)
+    /** Whether a park now could restart a decoder without waiting for the sender's next IDR. */
+    @Synchronized fun resumable() = config.isNotEmpty() && replayValid
+    @Synchronized fun replayBytes() = replayBytes
     @Synchronized fun discontinuity(video: Boolean) {
         val iterator = packets.iterator()
         while (iterator.hasNext()) { val packet = iterator.next(); if (packet.video == video) { bytes -= packet.data.size; iterator.remove() } }

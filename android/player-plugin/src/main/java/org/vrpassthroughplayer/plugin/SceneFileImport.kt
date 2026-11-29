@@ -24,10 +24,10 @@ internal class SceneFileImport(
     @Volatile private var bytes = 0L
     @Volatile private var length = -1L
 
-    @Synchronized fun start(uri: String, title: String): Int {
+    @Synchronized fun start(uri: String, title: String, allowed: Set<String> = extensions): Int {
         if (closed || active != 0) return -1
         val extension = title.substringAfterLast('.', "").lowercase()
-        if (extension !in extensions) return -1
+        if (extension !in allowed) return -1
         val id = ids.incrementAndGet(); active = id; bytes = 0; length = -1
         worker.execute {
             var resolved = ""
@@ -101,6 +101,8 @@ internal class SceneFileImport(
     companion object {
         /** glTF binary, FBX, and the names Unity scene bundles travel under. */
         val extensions = setOf("glb", "fbx", "unity3d", "assetbundle", "bundle", "ab", "vrcw", "omission")
+        /** What a viewer can stand in a scene: a model to hold, or a picture. */
+        val props = setOf("glb", "fbx", "jpg", "jpeg", "png", "webp")
         const val MAX_BYTES = 768L * 1024 * 1024
         private const val RESERVE_BYTES = 512L * 1024 * 1024
         private const val CANCELLED = "SCENE_CANCELLED"

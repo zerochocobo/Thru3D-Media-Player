@@ -291,6 +291,9 @@ var atmosphere: Node
 var scenery_menu: Node3D
 ## Viewer-imported scenes (experimental; null when the feature is off).
 var scene_import: Node
+## Decorating: the viewer's own models and pictures standing in a scene, and the node that holds them.
+var scene_decor: Node
+var scene_props: Node
 var view_follow := ViewFollow.new()
 var temporary_passthrough := false
 var vr_passthrough_menu: Node3D
@@ -841,6 +844,11 @@ func _ready() -> void:
 		add_child(scene_import)
 		scene_import.setup(self)
 		scenery_menu.scene_import = scene_import
+		scene_decor = preload("res://scripts/scene_import/scene_decor.gd").new()
+		add_child(scene_decor)
+		scene_decor.setup(self)
+		scene_props = scene_decor.props
+		scenery_menu.scene_decor = scene_decor
 	if Engine.has_singleton("QuestPlayer"):
 		platform_plugin = Engine.get_singleton("QuestPlayer")
 		if PlatformMethods.supports(platform_plugin, "crash_trail"): DiagnosticLog.trail_sink = platform_plugin
@@ -1099,6 +1107,8 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 	if action == "trigger_click": _book_trigger.erase(hand)
 	if hand_lock.blocked(hand):
 		controller_bindings.cancel_hand(hand); return "blocked.hand_lock"
+	if action == "grip_click" and scene_props and scene_props.release(hand):
+		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action); return "handled.scene_prop_release"
 	if action == "grip_click" and _grip_tap.erase(hand): _reveal_ray(hand)
 	if action == "trigger_click" and _cottage_release(hand):
 		controller_bindings.release(hand,action); return "handled.cottage_release"
@@ -1229,6 +1239,15 @@ func _on_pointer_release(action: String, hand: String) -> void:
 	menu.release_pointer(hand, ray[0] if ray != null else Vector3.ZERO,
 		ray[1] if ray != null else Vector3.ZERO, ray != null)
 
+## A grip while decorating takes the thing under this hand, unless the hand points at a menu.
+## A second grip joins the hand already holding wherever it points.
+func _decor_grip(hand: String) -> bool:
+	if scene_decor == null or not scene_decor.decorating: return false
+	var menu := _active_menu()
+	var ray: Variant = _ray(hand)
+	if not scene_props.holding() and menu and ray != null and menu.has_method("ray_hit") and not menu.ray_hit(ray[0], ray[1]).is_empty(): return false
+	return scene_props.press(hand)
+
 func _on_controller_button(action: String, hand: String = "") -> void:
 	# A real controller click hands aiming back to the controllers at once.
 	if not _external_press and action in ControllerBindings.BUTTONS: _external_used_ms = -HEAD_POINTER_IDLE_MS
@@ -1282,6 +1301,11 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 			if not interface_move.capture.is_empty(): interface_move.capture["vr_adjusting"] = true
 		_controller_consumed[hand + "/" + action] = true
 		return "handled.immersive_reset"
+	# A or X changes what the stick does to the thing in hand; the picture over it changes with it.
+	if action == "ax_button" and first_press and not _active_menu() and scene_decor and scene_decor.switch_sticks():
+		_controller_consumed[hand + "/" + action] = true
+		if playback_status_overlay: playback_status_overlay.refresh()
+		return "handled.decor_sticks"
 	if action == "ax_button" and hand == "right_hand" and _beach_easter_egg_press(hand, first_press):
 		_controller_consumed[hand + "/" + action] = true; return "handled.beach_easter_egg"
 	if action == "ax_button" and hand == "right_hand" and _cinema_interaction_owns():
@@ -1301,6 +1325,9 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 			_controller_consumed[hand + "/" + action] = true; return "handled.trigger_move"
 		_move_host().suspend(); _show_player_menu()
 		_controller_consumed[hand + "/" + action] = true; return "handled.cinema_menu"
+	if action == "grip_click" and first_press and _decor_grip(hand):
+		_grip_tap.erase(hand)
+		_controller_consumed[hand + "/" + action] = true; return "handled.scene_prop_grab"
 	if action == "grip_click" and first_press and _beach_screen_grab(hand):
 		_grip_tap.erase(hand)
 		_controller_consumed[hand + "/" + action] = true; return "handled.beach_screen_grab"
@@ -1308,6 +1335,10 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		video.captures.stop()
 		_controller_consumed[hand + "/" + action] = true
 		return "handled.stop_recording"
+	# B ends decorating before anything else it would step back from.
+	if action == "by_button" and first_press and not _active_menu() and scene_decor and scene_decor.back():
+		_controller_consumed[hand + "/" + action] = true
+		return "handled.decor_back"
 	if action == "by_button" and first_press and _cinema_interaction_owns() and not _active_menu():
 		_cinema_return_to_playback()
 		_controller_consumed[hand + "/" + action] = true
@@ -2156,6 +2187,8 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 		_update_menu_pointer("left_hand"); _update_menu_pointer("right_hand")
 		stick_controls.suspend(); immersive_sticks.suspend()
 		return "routed.keyboard"
+	if scene_props and scene_props.holding():
+		scene_props.sticks(left, right, delta); stick_controls.suspend(); immersive_sticks.suspend(); return "routed.scene_prop"
 	if _vr_passthrough_active(): return "blocked.temporary_passthrough"
 	if _immersive_zoom_pending and ((left.length() < 0.3 and right.length() < 0.3) or not _immersive_adjustment_context()):
 		_immersive_zoom_pending = false
@@ -2940,6 +2973,8 @@ func _input_feedback_visible() -> bool:
 	if _grab.has("rotate") or (is_instance_valid(screen_rotation_control) and screen_rotation_control._hover.values().has(ScreenRotationControl.ROTATE)): return true
 	# Cinema seat/move mode is an explicit interactive scene, separate from watching;
 	# so is a disc menu, whose buttons are pointed at on the screen.
+	# Decorating is done with the hands: they and their rays show for as long as it lasts.
+	if scene_decor != null and scene_decor.decorating: return true
 	return _active_menu() != null or _cinema_interaction_owns() or (video != null and video.disc.menu_session)
 
 func _update_controller_feedback(delta: float) -> void:
@@ -3007,9 +3042,15 @@ func _update_controller_feedback(delta: float) -> void:
 		# shows its ray to the exact spot, so corners and the panel can be found.
 		var screen_aim: Variant = _beach_screen_aim(hand, ray, menu)
 		if screen_aim != null: point = screen_aim; world_pointer = true
+		# Decorating: each hand's ray shows what its grip would take, and ends on it.
+		var decorating: bool = menu == null and scene_decor != null and scene_decor.decorating
+		if decorating:
+			var taken: Variant = scene_props.aim(hand)
+			world_pointer = true
+			if taken != null: point = taken
 		alphas[hand] = controller_feedback.update_hand(hand, pose, ray, point, engaged, menu != null, delta,
 			world_pointer, ({"position": head.origin, "direction": -head.basis.z} if head is Transform3D else _controller_activity(hand)) if pose != null and feedback_visible else {}, false, pointer_engaged,
-			feedback_visible or screen_aim != null or revealed, photo_active or screen_aim != null)
+			feedback_visible or screen_aim != null or revealed, photo_active or screen_aim != null or decorating)
 		if revealed and not feedback_visible and float(alphas[hand]) <= 0.0: _ray_reveal.erase(hand)
 		if menu and not photo_active and pose != null:
 			_menu_touched_ms = maxi(_menu_touched_ms, Time.get_ticks_msec() - int(controller_feedback.activity_age(hand) * 1000.0))
@@ -7381,7 +7422,9 @@ func _tick_cottage(delta: float) -> void:
 	if not cottage.visible: return
 	var has_picture := _cottage_picture_active()
 	cottage.set_film(has_picture)
-	var watching := has_picture and _film_playing()
+	# Same rule as the cinema: a seek passes through buffering and paused, so the lights wait
+	# for a real stop instead of rising and falling with every jump.
+	var watching := has_picture and _film_dark()
 	cottage.fade_lights(_cottage_screen.limits.play_dim if watching else 1., delta)
 	for hand in ControllerBindings.HANDS:
 		var ray: Variant = _ray(hand)
@@ -7485,6 +7528,7 @@ func _update_background() -> void:
 		# A scene without a sky takes the panorama its viewer chose for it.
 		elif scene_import.panorama(): display.set_scenery(scene_import.panorama(), 0.0)
 	_sync_scene_import_menu_overlays()
+	if scene_decor: scene_decor.present(hide_scenery or photo_active or (puzzle_game != null and puzzle_game.active), wants_passthrough)
 	var passthrough: bool = wants_passthrough and display.supports_passthrough()
 	if display.applied_passthrough != passthrough or display.requested_passthrough != passthrough:
 		display.set_passthrough(passthrough)
@@ -7536,6 +7580,7 @@ func _session_controls_state() -> Dictionary:
 		"passthrough_supported": display.supports_passthrough(),
 		"passthrough": _vr_passthrough_active() if _vr_video_present() and not _person_passthrough() else display.applied_passthrough, "alpha": _person_passthrough(),
 		"cinema_visible": _cinema_scene_active() and not photo_active, "cinema_moving": _cinema_interaction_owns(),
+		"decorating": scene_decor != null and scene_decor.decorating,
 		"scene_move": scene_import.stance() if scene_import != null and scene_import.movable() and not photo_active else "",
 		"cinema_light_tip": _beach_time_tip() if _beach_active() else _cinema_light_tip(),
 		"cinema_lights": {"auto": "auto", "day": "on", "night": "off"}[_beach_time_mode()] if _beach_active() else str(settings.get_value("appearance", "cinema_lights", "auto"))}
@@ -7564,6 +7609,10 @@ func _on_session_control(operation: String) -> void:
 		var modes := ["auto", "on", "off"]
 		var current := modes.find(str(settings.get_value("appearance", "cinema_lights", "auto")))
 		_on_setting_changed("cinema_lights", modes[(current + 1) % modes.size()])
+		_refresh_session_controls(); return
+	if operation == "decor_exit":
+		if scene_decor: scene_decor.back()
+		if playback_status_overlay: playback_status_overlay.refresh()
 		_refresh_session_controls(); return
 	if operation.begins_with("scene_"):
 		if scene_import == null or not scene_import.movable() or photo_active: return
@@ -8132,6 +8181,9 @@ func _playback_status_caption() -> Dictionary:
 	var lock_caption := screen_edit_lock.caption()
 	if not lock_caption.is_empty():
 		return {"caption": I18n.t(lock_caption), "fps_visible": fps_overlay != null and fps_overlay.visible}
+	var decor_caption: Array = scene_decor.caption() if scene_decor and _input_focused() else []
+	if not decor_caption.is_empty():
+		return {"caption": "\n".join(PackedStringArray(decor_caption.map(func(line): return I18n.t(str(line))))), "fps_visible": fps_overlay != null and fps_overlay.visible}
 	var move_caption := _scene_move_caption()
 	if not move_caption.is_empty():
 		return {"caption": move_caption, "fps_visible": fps_overlay != null and fps_overlay.visible}

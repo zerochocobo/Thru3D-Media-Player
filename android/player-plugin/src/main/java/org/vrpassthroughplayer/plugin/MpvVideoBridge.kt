@@ -508,6 +508,13 @@ internal class MpvVideoBridge(
                             MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
                         }
                         try { MpvSourceNative.probeDisc(probe, input, playlist) }
+                        catch (failure: IllegalStateException) {
+                            // Unreadable volume: say what the input actually held (format markers only).
+                            if (host.closing || stopped || failure.message?.startsWith("Disc preflight ") != true) throw failure
+                            val check = DiscVolumeCheck.inspect(input)
+                            android.util.Log.w("QuestMpvIso", check)
+                            throw IllegalStateException("${failure.message}; $check", failure)
+                        }
                         finally {
                             synchronized(host) { host.discProbe = 0 }
                             MpvSourceNative.closeDiscProbe(probe)

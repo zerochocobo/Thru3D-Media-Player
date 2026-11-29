@@ -50,7 +50,8 @@ func _run() -> void:
 	menu.library = library
 	menu.scene_import = Pictures.new()
 	viewport.add_child(menu.scene_import)
-	menu.state_provider = func(_mode): return {"selected": "dark", "choice": "dark", "status": "", "busy": false, "scene_import": scenes.duplicate(true)}
+	var drawn := {}
+	menu.state_provider = func(_mode): return {"selected": "dark", "choice": "dark", "status": "", "busy": false, "scene_import": scenes.duplicate(true), "scene_decor": {"load": drawn.duplicate()}}
 	menu.command.connect(func(operation, value): commands.append([operation, value]))
 	viewport.add_child(menu)
 	menu.position = Vector3(0, 0, -2.2)
@@ -96,11 +97,40 @@ func _run() -> void:
 	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_screen_light", "value": 1.0}], "Its screen light is a setting")
 	menu._choice_changed("scene_screen_pin", true)
 	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_screen_pin", "value": true}], "Pinning the screen in the scene is a switch there")
+	menu._choice_changed("scene_size", 50.0)
+	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_size", "value": 50.0}], "So is how large the scene is shown")
 	# The most rows a scene shows: baked lighting and a panorama behind a scene without a sky.
 	scenes.own_sky = false
 	scenes.screen_pinned = true
 	menu.refresh()
 	await save_frame(viewport, camera, menu, output.path_join("adjust-full.png"))
+	# Whatever rows a scene has, none meets the buttons under them or the edge of the page.
+	for combination in [[false, true], [true, true], [false, false], [true, false]]:
+		scenes.baked = combination[0]
+		scenes.own_sky = combination[1]
+		menu.refresh()
+		var lowest := INF
+		for button in menu._buttons:
+			if menu.choices.targets.has(button.target): lowest = minf(lowest, button.rect.position.y)
+		var buttons_top := -INF
+		for button in menu._buttons:
+			if button.target in [menu.CURRENT, menu.SET_ENTRY]: buttons_top = maxf(buttons_top, button.rect.end.y)
+		var count: int = menu._scene_adjust_rows().size()
+		_check(lowest - buttons_top >= 0.03 and buttons_top < lowest, "%d rows stand clear of the buttons (%.3f)" % [count, lowest - buttons_top])
+		await save_frame(viewport, camera, menu, output.path_join("adjust-rows-%d-%s.png" % [count, "baked" if combination[0] else "plain"]))
+		# Asked for more than plays smoothly, the page says so above its rows and still clears its buttons.
+		drawn.merge({"scene": 380000, "items": 960000, "total": 1340000, "smooth": 1000000, "over": 340000}, true)
+		menu.refresh()
+		lowest = INF
+		for button in menu._buttons:
+			if menu.choices.targets.has(button.target): lowest = minf(lowest, button.rect.position.y)
+		buttons_top = -INF
+		for button in menu._buttons:
+			if button.target in [menu.CURRENT, menu.SET_ENTRY]: buttons_top = maxf(buttons_top, button.rect.end.y)
+		_check(lowest - buttons_top >= 0.03, "%d rows under the warning stand clear of the buttons (%.3f)" % [count, lowest - buttons_top])
+		await save_frame(viewport, camera, menu, output.path_join("adjust-over-%d-%s.png" % [count, "baked" if combination[0] else "plain"]))
+		drawn.clear()
+
 	menu._activate(menu.CURRENT)
 	_check(commands.back() == ["scene_home", "global"], "Return to start goes back to where the scene put the viewer")
 	menu.navigate_back()

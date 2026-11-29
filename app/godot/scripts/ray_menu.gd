@@ -28,6 +28,8 @@ const CINEMA_LIGHTS := -1004
 const SCENERY := -1005
 ## Beside the stance button in the viewer's own scene: straight to that scene's settings.
 const SCENE_SETTINGS := -1006
+## Last on the right while the viewer is decorating: steps out of it.
+const DECOR_EXIT := -1007
 ## In the viewer's own scene the movement button opens these, counted down from SCENE_STANCE:
 ## three ways to watch in place, two ways to move, and making this spot the scene's entry point.
 const SCENE_STANCE := -1010
@@ -489,6 +491,10 @@ func _activate_footer(target: int) -> bool:
 		scenery_requested.emit(); return true
 	if target == SCENE_SETTINGS:
 		session_control_requested.emit("scene_settings"); return true
+	if target == DECOR_EXIT:
+		session_control_requested.emit("decor_exit")
+		refresh_session_controls(true)
+		return true
 	if _scene_stance_target(target):
 		session_control_requested.emit("scene_" + str(SCENE_STANCES[SCENE_STANCE - target][0]))
 		refresh_session_controls(true)
@@ -585,7 +591,7 @@ func _set_button_enabled(button: Dictionary, enabled: bool) -> void:
 ## by the largest step that still fits beside what is around it.
 func _grow_captions() -> void:
 	_captions_queued = false
-	var changed := false
+	var changed: Array[Node] = []
 	for button in _buttons:
 		if button.has("caption_grown"): continue
 		button["caption_grown"] = true
@@ -610,9 +616,9 @@ func _grow_captions() -> void:
 				caption.font_size = roundi(caption.font_size * grow)
 				for mark: Node3D in moved.marks: mark.position.x += before.size.x * (grow - 1.0)
 				caption.set_meta("caption_grow", grow)
-				changed = true
+				changed.append(node); changed.append_array(moved.marks)
 				break
-	if changed: composition_changed.emit()
+	if not changed.is_empty(): _repainted(changed)
 
 const CAPTION_STEPS := [CAPTION_GROW, 1.10, 1.07, 1.04]
 
@@ -747,7 +753,7 @@ func refresh_session_controls(force: bool = false) -> void:
 	if not force and state == _footer_state: return
 	_footer_state = state.duplicate()
 	for index in range(_buttons.size() - 1, -1, -1):
-		if _buttons[index].target in [FOLLOW, TEMP_PASSTHROUGH, FREE_MOVEMENT, CINEMA_LIGHTS, SCENERY, SCENE_SETTINGS, app_actions.STATUS] or _scene_stance_target(_buttons[index].target):
+		if _buttons[index].target in [FOLLOW, TEMP_PASSTHROUGH, FREE_MOVEMENT, CINEMA_LIGHTS, SCENERY, SCENE_SETTINGS, DECOR_EXIT, app_actions.STATUS] or _scene_stance_target(_buttons[index].target):
 			_buttons[index].node.free()
 			_buttons.remove_at(index)
 	var show_passthrough: bool = state.get("passthrough_visible", false)
@@ -763,6 +769,11 @@ func refresh_session_controls(force: bool = false) -> void:
 	_icon("panorama",Vector3(-.053,0,.006),.034,scenery_ink,scenery_button)
 	_label(I18n.t("Scene"),Vector3(.024,0,.006),TEXT_BODY,scenery_button).modulate=scenery_ink
 	_buttons.back().node.material_override.set_shader_parameter("corner_radius", FOOTER_DIAMETER * .5)
+	# Whatever else stands to the right of Scene takes two places; this one comes after them.
+	if state.get("decorating", false):
+		var taken := 2 if state.get("cinema_visible", false) or not str(state.get("scene_move", "")).is_empty() else 0
+		_footer_button(DECOR_EXIT, "decor_exit", Vector2(scene_centre.x + .09 + FOOTER_GAP + FOOTER_DIAMETER * .5 + taken * (FOOTER_DIAMETER + FOOTER_GAP), _footer_centre.y),
+			true, true, I18n.t("Exit decorating"))
 	if state.get("cinema_visible", false):
 		# Keep cinema controls beside Scene, clear of the music entry on the left.
 		var cinema_left:=scene_centre.x+.09+FOOTER_GAP
@@ -983,28 +994,37 @@ func _pointer(hand: String) -> Dictionary:
 	_pointers[hand] = {"line": line, "dot": dot}
 	return _pointers[hand]
 
+## Menus whose captures can follow single nodes (the library) repaint only the planes a highlight
+## or caption change touched; [_repaint_batch], while an Array, gathers them for one repaint.
+var partial_repaints := false
+var _repaint_batch: Variant = null
+func _repainted(nodes: Array) -> void:
+	if _repaint_batch is Array: _repaint_batch.append_array(nodes)
+	elif partial_repaints: composition_nodes_changed.emit(nodes)
+	else: composition_changed.emit()
+
 func _update_highlights() -> void:
-	var changed := false
+	var changed: Array[Node] = []
 	# Runs for each hand every frame while a menu is open: build the hovered set once.
 	var hovered_targets: Array = _hover.values()
 	for button in _buttons:
 		var hovered: bool = button.enabled and hovered_targets.has(button.target)
 		for mark: Node3D in button.get("hover_marks", []):
-			if mark.visible != hovered: mark.visible = hovered; changed = true
+			if mark.visible != hovered: mark.visible = hovered; changed.append(mark)
 		if button.has("select_arrow"):
 			var ink: Color = (ACCENT if hovered and button.has("hover_labels") else button.foreground) if button.enabled else MUTED
 			if button.select_arrow.material_override.albedo_color != ink:
-				button.select_arrow.material_override.albedo_color = ink; changed = true
+				button.select_arrow.material_override.albedo_color = ink; changed.append(button.select_arrow)
 		if button.has("select_surface"):
 			var fill := UiTheme.color("hover") if hovered else TILE
 			if not button.enabled: fill = UiTheme.color("disabled")
 			if button.select_surface.material_override.get_shader_parameter("surface_color") != fill:
-				button.select_surface.material_override.set_shader_parameter("surface_color", fill); changed = true
+				button.select_surface.material_override.set_shader_parameter("surface_color", fill); changed.append(button.select_surface)
 		if button.has("hover_labels"):
 			var ink: Color = ACCENT if hovered else button.foreground
 			if not button.enabled: ink = button.get("disabled_ink", MUTED)
 			for caption: Label3D in button.hover_labels:
-				if caption.modulate != ink: caption.modulate = ink; changed = true
+				if caption.modulate != ink: caption.modulate = ink; changed.append(caption)
 			continue
 		var color: Color = button.base_color
 		# Callers may change an initially primary button into a selected/quiet tile.
@@ -1015,9 +1035,9 @@ func _update_highlights() -> void:
 		color = _surface_color(button, color)
 		if button.node.material_override.get_shader_parameter("surface_color") != color:
 			button.node.material_override.set_shader_parameter("surface_color", color)
-			changed = true
+			changed.append(button.node)
 	_update_tooltip()
-	if changed: composition_changed.emit()
+	if not changed.is_empty(): _repainted(changed)
 
 ## Menus with state-driven surfaces (current section, active toggles) decide them here, inside the
 ## single highlight write: a colour reapplied after this pass would differ from it on every pass and

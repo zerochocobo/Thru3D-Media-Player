@@ -33,6 +33,8 @@ var voice_picker_mode := false
 ## Single scene file pick; rides on the voice picker's single-file browsing.
 signal scene_file_selected(uri: String, title: String, bytes: int)
 signal scene_picker_cancelled
+## A model or scene file was pressed while browsing: the scene menu asks what to do with it.
+signal model_file_chosen(uri: String, title: String, bytes: int)
 var scene_picker_mode := false
 var _image_picker_dlna_retry := {}
 signal subtitle_picker_cancelled
@@ -217,6 +219,8 @@ const MEDIA_FILTERS := ["All", "Video", "Images"]
 const FOLDER_FILTER := 3 # Keep existing video/image filter IDs and saved positions stable.
 const MUSIC_FILTER := 5
 const BOOK_FILTER := 4 # Books open in the reading mode; they are their own kind of file.
+const MODEL_FILTER := 6 # GLB/FBX and other scene files, listed only while browsing folders.
+const LAST_FILTER := MODEL_FILTER
 const ImageInfo := preload("res://scripts/image_info.gd")
 const DirectoryArtwork := preload("res://scripts/library_directory_artwork.gd")
 const ThumbnailPrefetch := preload("res://scripts/library_thumbnail_prefetch.gd")
@@ -286,7 +290,7 @@ var _media_filter_location := ""
 var media_browse_intent := 0
 var media_filter := 0:
 	set(value):
-		media_filter=clampi(value,0,MUSIC_FILTER)
+		media_filter=clampi(value,0,LAST_FILTER)
 		_media_filter_location=_media_filter_scope()
 var status := ""                   # English; shown through I18n
 var _pending := {}                 # request id -> kind
@@ -624,6 +628,10 @@ func dismiss() -> void:
 		else: image_picker_cancelled.emit()
 	composition_layout_changed.emit()
 
+## Ordinary browsing: no picker is choosing a file for something else.
+func _file_browsing_plain() -> bool:
+	return not (image_picker_mode or audio_import_mode or subtitle_picker_mode or voice_picker_mode or scene_picker_mode)
+
 func _voice_sample_source(row: Dictionary) -> bool:
 	if scene_picker_mode: return row.get("kind", "") == "scene"
 	return row.get("kind", "video") in ["video", "audio"]
@@ -789,6 +797,7 @@ func _on_choice_changed(key: String, value: Variant) -> void:
 
 func _ready() -> void:
 	super()
+	partial_repaints = true
 	experience.prepare()
 	choices.changed.connect(_on_choice_changed)
 	choices.previewed.connect(func(key, value):
@@ -1216,13 +1225,22 @@ func _row_index(slot: int) -> int:
 	var first := _first_line() * _cols()
 	return first + posmod(slot - first, _drawn_slots()) if _recycled() else first + slot
 
+## A hidden mark at the height of the rows' raised buttons. A regather keeps that plane for the list
+## even while no row on it has buttons (an empty or picture-only type), so a later switch to rows
+## with buttons joins it instead of regathering the whole menu.
+func _plane_probe() -> MeshInstance3D:
+	var probe := _quad(Vector2(0.075, 0.075), Vector3(0, LIST_TOP, 0.026), TILE, 14)
+	probe.visible = false
+	probe.set_meta("list_plane_probe", true)
+	return probe
+
 ## Draws row [index] and remembers what it added, so recycling can free exactly that row.
 func _draw_recorded_row(index: int) -> void:
 	var buttons := _buttons.size(); var children := _list.get_child_count()
 	var decorations := _decorations.size(); var labels := _labels.size()
 	_draw_row(index)
 	_row_records[index] = {"buttons": _buttons.slice(buttons), "nodes": _list.get_children().slice(children)
-		+ _decorations.slice(decorations) + _labels.slice(labels)}
+		+ _decorations.slice(decorations) + _labels.slice(labels), "row": rows[index]}
 
 func _free_recorded_row(index: int) -> void:
 	var record: Dictionary = _row_records[index]
@@ -1312,6 +1330,7 @@ func _place_list() -> void:
 	if full:
 		# Rows drawn without a button of their own (captions beside a field) hide by their line.
 		for child in _list.get_children():
+			if child.has_meta("list_plane_probe"): continue
 			var line := roundf((LIST_TOP - child.position.y) / pitch) - fraction
 			child.visible = line > -0.35 and line < last_line
 	collections.update_hover()
@@ -1498,6 +1517,7 @@ func _visible_media_row(row: Dictionary) -> bool:
 		2: return kind in ["image", "pdf"] or (kind == "archive" and not image_picker_mode)
 		BOOK_FILTER: return kind in ["book", "pdf"]
 		MUSIC_FILTER: return kind == "audio"
+		MODEL_FILTER: return kind == "scene"
 		FOLDER_FILTER: return not _favorite_folder_filter()
 	return true
 
@@ -1507,6 +1527,7 @@ func _sync_media_filter() -> void:
 	elif not _media_filter_location.is_empty() and _media_filter_location!=_media_filter_scope(): media_filter=0
 	if media_filter == FOLDER_FILTER and not _favorite_folder_filter(): media_filter = 0
 	if media_filter == MUSIC_FILTER and not directory_music.directory() and not _favorite_folder_filter(): media_filter = 0
+	if media_filter == MODEL_FILTER and not directory_music.directory(): media_filter = 0
 
 func _favorite_folder_filter() -> bool:
 	return not archives.browsing and section == Section.RECENT and collections.home_tab == 1
@@ -1576,17 +1597,22 @@ func refresh_rows() -> void:
 	_rebuild_rows()
 	if _page_chrome() != _drawn_chrome or not _rows_redrawable():
 		_draw(); _align_playback_panel(); return
-	_redraw_file_rows()
+	# What changed is repainted once, on the planes holding it; the rest of the menu keeps its capture.
+	_repaint_batch = []
+	if not _reflow_rows(): _redraw_file_rows()
 	for button in _buttons:
-		if button.target < FILTER_BASE or button.target > FILTER_BASE + MUSIC_FILTER: continue
-		var lit: bool = button.target == FILTER_BASE + media_filter
-		button.base_color = SELECTED if lit else TILE
-		button.foreground = ACCENT if lit else UiTheme.color("text")
-		button.node.get_child(0).modulate = button.foreground
+		if button.target == CLEAR_HISTORY and button.node.visible == rows.is_empty():
+			button.node.visible = not rows.is_empty(); _repaint_batch.append(button.node)
+		if button.target < FILTER_BASE or button.target > FILTER_BASE + LAST_FILTER: continue
+		_paint_filter(button, button.target == FILTER_BASE + media_filter)
+		_repaint_batch.append(button.node)
 	if _tips.has(CLEAR_HISTORY): _tips[CLEAR_HISTORY] = _clear_history_tip()
-	if section in [Section.RECENT, Section.CLOUD]: _redraw_pager()
+	if section == Section.CLOUD or (section == Section.RECENT and not _update_recent_pager()): _redraw_pager()
 	if section == Section.CLOUD: _sync_cloud_busy()
 	_update_highlights()
+	var changed: Array = _repaint_batch.filter(func(node): return is_instance_valid(node))
+	_repaint_batch = null
+	composition_nodes_changed.emit(changed)
 	_align_playback_panel()
 
 func _rows_redrawable() -> bool:
@@ -1609,7 +1635,7 @@ func _page_chrome() -> Array:
 	# changed in place; selection footers are not, so a page loading under one redraws the page.
 	if directory_music.selecting or file_actions.needs_footer() or collections.has_selection(): chrome.append(_cloud_busy)
 	if section == Section.RECENT:
-		chrome.append_array([collections.home_tab, rows.is_empty()])
+		chrome.append(collections.home_tab)
 	if section == Section.CLOUD:
 		chrome.append_array([_cloud_stack.size(), cloud_pagination.mode, cloud_error.detail])
 	return chrome
@@ -1787,6 +1813,165 @@ func _redraw_file_rows() -> void:
 	_draw_rows()
 	composition_layout_changed.emit()
 
+## A file-type switch reflows the drawn list in place (2026-11-28). Quest 3 spent 11-22 ms rebuilding
+## the drawn rows of a recent-files list and then about 6 ms regathering every plane of the menu,
+## and taking rows out of the tree and back costs as much as drawing them. So the list node stays:
+## a drawn row whose entry comes back moves to its new index, its targets, tooltips and owed card
+## actions following it to the new slot; the other rows are freed, and new ones are drawn into the
+## planes the list already has, as scrolling does. Returns false, changing nothing, when the list
+## cannot be reflowed and must be redrawn.
+func _reflow_rows() -> bool:
+	if not _recycled() or not is_instance_valid(_list) or file_actions.editing \
+			or file_actions.list_management() or file_actions.has_selection() or collections.has_selection() \
+			or directory_music.selecting or status != "":
+		return false
+	var drawn := {}
+	var owned := {}
+	for index in _row_records:
+		var record: Dictionary = _row_records[index]
+		if not record.has("row") or record.nodes.any(func(node): return not is_instance_valid(node) or node.get_parent() != _list): return false
+		if record.buttons.filter(func(button): return _row_target(button.target)).size() != 1: return false
+		for node in record.nodes: owned[node] = true
+		var key: int = record.row.hash()
+		if not drawn.has(key): drawn[key] = []
+		drawn[key].append(index)
+	# The list holds only its rows (the empty-list dash aside); anything else is not this layout's.
+	for node in _list.get_children():
+		if node.has_meta("list_plane_probe"): owned[node] = true
+	if _list.get_children().any(func(node): return not owned.has(node) and not (node is Label3D and node.text == "—")): return false
+	# An empty list still holds its dash, which leads the new rows to the list's planes.
+	var sibling: Node3D = _row_records.values()[0].nodes[0] if not _row_records.is_empty() else null
+	if not sibling and _list.get_child_count() > 0: sibling = _list.get_child(0)
+	if not sibling: return false
+	# A row's tip would follow a moved row; the filter icon's tip stays put, and hiding it would
+	# regather the menu the reflow exists to spare.
+	if _hover.values().any(func(target): return _row_target(target)): _hide_tooltip()
+	var first := _first_line() * _cols()
+	var last := mini(rows.size(), first + _drawn_slots())
+	var kept := {}
+	for index in range(first, last):
+		for candidate: int in drawn.get(rows[index].hash(), []):
+			if _row_records[candidate].row == rows[index]:
+				kept[index] = candidate; drawn[rows[index].hash()].erase(candidate); break
+	# Rows that do not come back give up their targets now; their nodes stay until the new rows
+	# have joined the list's planes, which are found through them.
+	var doomed: Array = []
+	var removed := {}
+	var used := {}
+	for old in kept.values(): used[old] = true
+	for old in _row_records.keys():
+		if used.has(old): continue
+		var record: Dictionary = _row_records[old]
+		for button: Dictionary in record.buttons:
+			removed[button.target] = true; _tips.erase(button.target); _buttons.erase(button)
+		doomed.append_array(record.nodes.filter(func(node): return node.get_parent() == _list))
+	for child in _list.get_children():
+		if not owned.has(child): doomed.append(child)
+	var records := {}
+	var tips := {}
+	var owed := {}
+	for index in kept:
+		var old: int = kept[index]
+		var record: Dictionary = _row_records[old]
+		var old_slot: int = record.buttons.filter(func(button): return _row_target(button.target))[0].target - ROW_BASE
+		var slot := _row_slot(index)
+		var shift := slot - old_slot
+		var offset := _row_offset(index) - _row_offset(old)
+		var keys: Array = record.buttons.map(func(button): return int(button.target))
+		for base in collections.CARD_ACTIONS: keys.append(base + old_slot)
+		for key in keys:
+			if _tips.has(key): tips[key + shift] = _tips[key]
+			_tips.erase(key)
+		for button: Dictionary in record.buttons:
+			removed[button.target] = true
+			button.target += shift
+			if button.has("list_row"): button.list_row += shift
+			if button.has("collection_hover"): button.collection_hover += shift
+			button.rect.position += offset
+		for node: Node3D in record.nodes: node.position += Vector3(offset.x, offset.y, 0)
+		record.row = rows[index]
+		records[index] = record
+		owed[index] = [collections.take_pending_actions(ROW_BASE + old_slot), slot, offset]
+	for hand in _hover:
+		if removed.has(_hover[hand]): _hover[hand] = NONE
+	collections.forget_pending_actions()
+	_tips.merge(tips, true)
+	for index in owed: collections.move_pending_actions(owed[index][0], owed[index][1], owed[index][2], _list)
+	_row_records = records
+	audio_preview_seek.clear_layout()
+	_audio_preview_rows.clear(); _subtitle_task_buttons.clear()
+	var added: Array[Node] = []
+	set_meta("composition_adopting", true)
+	for index in range(first, last):
+		if records.has(index): continue
+		_draw_recorded_row(index)
+		added.append_array(_row_records[index].nodes)
+	if rows.is_empty() and status.is_empty():
+		var empty := _label("—", Vector3(0.19, 0.0, 0.004), 30, _list)
+		empty.modulate = MUTED
+		added.append(empty)
+	set_meta("composition_adopting", false)
+	if not added.is_empty(): composition_nodes_added.emit(added, sibling)
+	# Their planes repaint first: a plane they leave empty has nothing else leading to it.
+	if not doomed.is_empty(): composition_nodes_changed.emit(doomed)
+	for node in doomed:
+		_decorations.erase(node)
+		if node is Label3D: _labels.erase(node)
+		node.free()
+	# The scrollbar follows the new length: freed, resized, or drawn into the plane beside it.
+	var bar: Array = _buttons.filter(func(button): return button.target == SCROLLBAR)
+	# A bar that goes repaints its plane first: once freed, nothing leads to that plane.
+	var gone: Array = bar.map(func(button): return button.node) + ([_bar_thumb] if is_instance_valid(_bar_thumb) else [])
+	if not gone.is_empty() and (_max_scroll() <= 0 or bar.size() != 1 or not is_instance_valid(_bar_thumb)):
+		composition_nodes_changed.emit(gone)
+	if _max_scroll() <= 0:
+		for button in bar: _buttons.erase(button); button.node.free()
+		if is_instance_valid(_bar_thumb): _decorations.erase(_bar_thumb); _bar_thumb.free()
+		_bar_thumb = null
+	elif is_instance_valid(_bar_thumb) and bar.size() == 1:
+		_bar_thumb.mesh.size.y = _bar_span().y * float(_lines()) / _line_count()
+		_bar_thumb.material_override.set_shader_parameter("surface_size", _bar_thumb.mesh.size)
+	else:
+		for button in bar: _buttons.erase(button); button.node.free()
+		if is_instance_valid(_bar_thumb): _decorations.erase(_bar_thumb); _bar_thumb.free()
+		var filter: Array = _buttons.filter(func(button): return button.target == FILTER_BASE + media_filter)
+		set_meta("composition_adopting", true)
+		_draw_scrollbar()
+		set_meta("composition_adopting", false)
+		var scrollbar: Array[Node] = [_buttons.back().node, _bar_thumb]
+		if filter.is_empty(): composition_layout_changed.emit()
+		else: composition_nodes_added.emit(scrollbar, filter[0].node)
+	_repainted([_list] + ([_bar_thumb] if is_instance_valid(_bar_thumb) else []))
+	_place_list()
+	return true
+
+## Scrollbar: the thumb shows position and length; pointing at the track jumps there.
+func _draw_scrollbar() -> void:
+	var top := _bar_span().x
+	var height := _bar_span().y
+	var bar_x := 0.925 if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content() else 0.835
+	_button(SCROLLBAR, "", Vector2(bar_x, top - height * 0.5), Vector2(0.04, height))
+	var thumb := height * float(_lines()) / _line_count()
+	_bar_thumb = _decoration(Vector2(0.012, thumb), Vector2(bar_x, top - thumb * 0.5), MUTED)
+	_bar_thumb.material_override.render_priority = 13
+
+## Where row [index] sits in a recycled list, from the list's origin.
+func _row_offset(index: int) -> Vector2:
+	if _grid(): return Vector2((index % COLS) * GRID_PITCH.x, -(index / COLS) * GRID_PITCH.y)
+	return Vector2(0, -index * _pitch())
+
+## The recent-files pager changes its count and arrows in place; false when it is not drawn.
+func _update_recent_pager() -> bool:
+	if archives.browsing or section != Section.RECENT: return false
+	var count: Array = _pager_nodes.filter(func(node): return is_instance_valid(node) and node is Label3D)
+	var arrows: Array = _buttons.filter(func(button): return button.target in [RECENT_PREVIOUS, RECENT_NEXT])
+	if count.size() != 1 or arrows.size() != 2: return false
+	count[0].text = "%d / %d" % [_recent_page + 1, _recent_page_count()]
+	for button in arrows:
+		_set_button_enabled(button, _recent_page > 0 if button.target == RECENT_PREVIOUS else _recent_page + 1 < _recent_page_count())
+	_repainted(count + arrows.map(func(button): return button.node))
+	return true
+
 func refresh() -> void:
 	if release_notes.opened: _draw(); return
 	subtitle_filter.prepare()
@@ -1806,7 +1991,7 @@ func _update_highlights() -> void:
 		elif media and button.base_color != ACCENT: button["hover_color"] = UiTheme.color("media_hover")
 		else: button.erase("hover_color")
 	super._update_highlights()
-	var changed := false
+	var changed: Array[Node] = []
 	var focused_artwork := {}
 	var hovered_targets := _hover.values()
 	for button in _buttons:
@@ -1817,7 +2002,7 @@ func _update_highlights() -> void:
 		if button.has("hover_picture"):
 			button.media_hovered = hovered
 			button.hover_picture.material_override.set_shader_parameter("hovered", hovered)
-			changed = true; continue
+			changed.append(button.hover_picture); continue
 		if not button.node is MeshInstance3D: continue # Text-only dismiss regions have no frame.
 		var material = button.node.material_override
 		if not material is ShaderMaterial: continue
@@ -1825,14 +2010,14 @@ func _update_highlights() -> void:
 		if shader != SURFACE and shader != server_browser.gallery.BUTTON_OUTLINE: continue
 		button["media_hovered"] = hovered
 		if material.get_shader_parameter("hovered") != hovered:
-			material.set_shader_parameter("hovered", hovered); changed = true
+			material.set_shader_parameter("hovered", hovered); changed.append(button.node)
 	if media and focused_artwork.is_empty():
 		for region in _hover_regions:
 			if hovered_targets.has(region.target) and region.has("artwork"):
 				focused_artwork = region.artwork
 				break
 	server_browser.artwork.focus = focused_artwork
-	if changed: composition_changed.emit()
+	if not changed.is_empty(): _repainted(changed)
 
 func refresh_music_quick_controls() -> void:
 	if web_browser.active(): return
@@ -2765,7 +2950,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 	if archives.named(str(entry.get("uri", "")), str(entry.title)):
 		row.kind = "pdf" if preload("res://scripts/pdf_pages.gd").named(str(entry.get("uri", "")), str(entry.title)) else "archive"; row.icon = "folder"
 	if entry.get("kind", "") == "book" or preload("res://scripts/book_reader.gd").named(str(entry.get("uri", "")), str(entry.title)):
-		row.kind = "book"; row.icon = "bookmark"
+		row.kind = "book"; row.icon = "book"
 	if entry.get("kind", "") == "audio" or AudioCatalog.supported(str(entry.title)):
 		row.kind = "audio"; row.icon = "music"
 	if entry.get("kind", "") == "scene" or preload("res://scripts/scene_import/scene_import_library.gd").supported(str(entry.title)):
@@ -2780,7 +2965,10 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		# The index stands for the disc: renaming or deleting it alone would break the folder.
 		row.title = DiscTitles.folder_title(row.uri, "DVD"); row.icon = "disc"
 		row.can_delete = false; row.can_rename = false
-	if (row.kind == "scene" and not scene_picker_mode) or (row.kind == "subtitle" and not subtitle_picker_mode):
+	if row.kind == "subtitle" and not subtitle_picker_mode:
+		row.enabled = false; row.can_delete = false
+	# A scene file opens the question of what to do with it; other pickers have no use for one.
+	if row.kind == "scene" and not scene_picker_mode and not _file_browsing_plain():
 		row.enabled = false; row.can_delete = false
 	if section == Section.DLNA and row.has("id") and not _dlna_server.is_empty():
 		var declared := str(entry.get("thumbnail_uri", ""))
@@ -3112,8 +3300,9 @@ func _activate(target: int) -> void:
 		_go_to(target - CRUMB_BASE)
 	elif target in [SIBLING_PREVIOUS, SIBLING_NEXT]:
 		_open_sibling(-1 if target == SIBLING_PREVIOUS else 1)
-	elif target >= FILTER_BASE and target <= FILTER_BASE + MUSIC_FILTER:
+	elif target >= FILTER_BASE and target <= FILTER_BASE + LAST_FILTER:
 		if image_picker_mode or voice_picker_mode: return
+		if target == FILTER_BASE + MODEL_FILTER and not directory_music.directory(): return
 		if target == FILTER_BASE + FOLDER_FILTER and not _favorite_folder_filter(): return
 		if target == FILTER_BASE + BOOK_FILTER and not directory_music.directory() and not preload("res://scripts/book_reader.gd").offered(): return
 		_change_media_filter(target - FILTER_BASE)
@@ -3209,6 +3398,9 @@ func _choose(row: Dictionary) -> void:
 		_confirm = ""
 		refresh()
 		return
+	if row.get("kind") == "scene" and _file_browsing_plain() and row.has("uri") and not str(row.uri).is_empty():
+		_save_folder_position(row)
+		model_file_chosen.emit(str(row.uri), str(row.get("title", "")), int(row.get("size", -1))); return
 	if not subtitle_picker_mode and row.get("kind") in ["subtitle", "scene"]: return
 	if directory_music.choose(row): return
 	if collections.choose(row): return
@@ -4095,8 +4287,10 @@ func _draw() -> void:
 		_tips[USB_STORAGE] = I18n.t("USB storage")
 	if not archives.browsing and section != Section.SETTINGS and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode: collections.draw_header()
 	elif archives.browsing and not image_picker_mode: collections.draw_folder_header(false)
-	if not archives.browsing and section == Section.RECENT and collections.home_tab == 0 and not rows.is_empty():
+	if not archives.browsing and section == Section.RECENT and collections.home_tab == 0:
+		# Drawn hidden over an empty list, so a file type with nothing in it shows it in place.
 		_button(CLEAR_HISTORY, "", _action_position(0.80), Vector2(0.09, 0.065), true, "trash")
+		_buttons.back().node.visible = not rows.is_empty()
 		_tips[CLEAR_HISTORY] = _clear_history_tip()
 	if not archives.browsing and section == Section.DLNA:
 		if not subtitle_picker_mode and not image_picker_mode and not audio_import_mode and not voice_picker_mode and PlatformMethods.supports(platform, "dlna_receiver_enable"):
@@ -4178,12 +4372,18 @@ func _draw() -> void:
 		# Folders list their songs; the favourites keep songs too.
 		if directory_music.directory() or _favorite_folder_filter(): filters.insert(filters.find(BOOK_FILTER), MUSIC_FILTER)
 		if not directory_music.directory() and not preload("res://scripts/book_reader.gd").offered(): filters.erase(BOOK_FILTER)
+		if directory_music.directory(): filters.append(MODEL_FILTER)
+		# File types are icons with tooltips (a row of captions ran long in every language); All keeps its word.
 		for position in filters.size():
 			var i: int = filters[position]
-			var pitch := 0.165 if filters.has(MUSIC_FILTER) else 0.18
-			_button(FILTER_BASE + i, I18n.t("Folders" if i == FOLDER_FILTER else "Books" if i == BOOK_FILTER else "Music" if i == MUSIC_FILTER else MEDIA_FILTERS[i]), Vector2(0.72 - (filters.size() - 1 - position) * pitch, -0.515), Vector2(pitch - 0.01, 0.06))
-			set_label_size(_buttons.back().node.get_child(0), 17)
-			_lit(media_filter == i)
+			var x := 0.75 - (filters.size() - 1 - position) * FILTER_PITCH
+			if i == 0:
+				_button(FILTER_BASE, I18n.t("All"), Vector2(x + (FILTER_PITCH - FILTER_ALL_WIDTH) * 0.5, -0.515), Vector2(FILTER_ALL_WIDTH - 0.012, 0.065))
+				set_label_size(_buttons.back().node.get_child(0), 17)
+			else:
+				_button(FILTER_BASE + i, "", Vector2(x, -0.515), Vector2(FILTER_PITCH - 0.012, 0.065), true, str(FILTER_SPECS[i][0]))
+				_tips[FILTER_BASE + i] = I18n.t(str(FILTER_SPECS[i][1]))
+			_paint_filter(_buttons.back(), media_filter == i)
 	var cloud_paging := not archives.browsing and section == Section.CLOUD and not _cloud_stack.is_empty()
 	_draw_pager()
 	var line := _label(_fit_title(_footer_status(), "", 0.46 if audio_import_mode else 0.67, 17), Vector3(-0.45, -0.66 if cloud_paging and file_actions.has_selection() else -0.58 if cloud_paging or file_actions.folder() else -0.52, 0.004), 17)
@@ -4293,6 +4493,7 @@ func _draw_rows() -> void:
 	_list = Node3D.new()
 	add_child(_list)
 	_decorations.append(_list)
+	_list.add_child(_plane_probe())
 	_bar_thumb = null
 	_row_records.clear()
 	var first := _first_line() * _cols()
@@ -4300,14 +4501,7 @@ func _draw_rows() -> void:
 		if _recycled(): _draw_recorded_row(i)
 		else: _draw_row(i)
 	if _max_scroll() > 0:
-		# Scrollbar: the thumb shows position and length; pointing at the track jumps there.
-		var top := _bar_span().x
-		var height := _bar_span().y
-		var bar_x := 0.925 if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content() else 0.835
-		_button(SCROLLBAR, "", Vector2(bar_x, top - height * 0.5), Vector2(0.04, height))
-		var thumb := height * float(_lines()) / _line_count()
-		_bar_thumb = _decoration(Vector2(0.012, thumb), Vector2(bar_x, top - thumb * 0.5), MUTED)
-		_bar_thumb.material_override.render_priority = 13
+		_draw_scrollbar()
 		if section == Section.SETTINGS:
 			# Follow the last visible row, reserving clearance for the entire bob cycle.
 			# Decorative only: no registered button or ray blocker can steal its input.
@@ -4966,6 +5160,21 @@ func _thumbnail_frame(area: MeshInstance3D, picture: Texture2D) -> ShaderMateria
 	return frame
 
 ## The current choice is lit by colour (dark green tile, accent text), not a solid accent fill.
+## Index = filter id: icon, tooltip.
+const FILTER_SPECS := [["", "All"], ["video", "Video"], ["image", "Images"], ["folder", "Folders"],
+	["book", "Books"], ["music", "Music"], ["cube", "3D model"]]
+const FILTER_PITCH := 0.09
+const FILTER_ALL_WIDTH := 0.14
+
+## The chosen file type wears the selected tile and accent ink; the others the plain ones.
+func _paint_filter(button: Dictionary, lit: bool) -> void:
+	button.base_color = SELECTED if lit else TILE
+	button.foreground = ACCENT if lit else UiTheme.color("text")
+	for child in button.node.get_children():
+		if child is Label3D: child.modulate = button.foreground
+		elif child is MeshInstance3D and child.material_override is BaseMaterial3D: child.material_override.albedo_color = button.foreground
+	if lit: button.node.material_override.set_shader_parameter("surface_color", SELECTED)
+
 func _lit(selected: bool) -> void:
 	if not selected:
 		return

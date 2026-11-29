@@ -43,3 +43,7 @@ The Scene menu offers six environment themes and optional screen mood light. Amb
 ## 0.19.0 Wizard’s Attic
 
 Wizard’s Attic (魔法阁楼 / 魔法閣樓 / 魔法使いの屋根裏; internal ID magic_cottage) is first among the eight built-in scenes. Fresh installs use it by default; existing installs retain their scene, and legacy settings without a saved background retain cinema. Seated wand interactions include the Star Mirror, plants, potions and window defense. Runtime scripts/shaders and source build/test tools are included. Full meshes, textures, audio and Blender masters remain outside public Git; see [external resources](EXTERNAL_RESOURCES.md). Room lighting is baked; device-specific observations do not establish untested headset acceptance.
+
+## 0.19.2 scene decoration
+
+Caller-supplied models and images can decorate imported scenes, panoramas, black and passthrough backgrounds with persistent per-context layouts. Built-in 3D scenes remain excluded. Imported scenes have per-scene 25% to 200% sizing. See [SCENE_DECOR.md](SCENE_DECOR.md) for controls, input formats and budget limits.

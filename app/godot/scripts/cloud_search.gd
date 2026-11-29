@@ -145,7 +145,7 @@ func rows() -> Array[Dictionary]:
 		if subtitle_context and (item.get("container", false) or not menu.SubtitleSources.supported(str(item.get("title", "")))): continue
 		var location := str(item.get("relative_path", "")).get_base_dir().trim_prefix("/")
 		var kind := "folder" if item.get("container", false) else str(item.get("kind", "video"))
-		var icon: String = {"audio": "music", "scene": "cube", "book": "bookmark", "archive": "folder", "pdf": "folder"}.get(kind, kind)
+		var icon: String = {"audio": "music", "scene": "cube", "book": "book", "archive": "folder", "pdf": "folder"}.get(kind, kind)
 		result.append({"title": str(item.title), "detail": location, "icon": icon, "kind": kind, "enabled": subtitle_context or kind not in ["scene", "subtitle"], "folder": item.get("container", false), "search_result": item})
 	return result
 func choose(row: Dictionary) -> bool:

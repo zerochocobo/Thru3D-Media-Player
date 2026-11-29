@@ -68,7 +68,8 @@ func run() -> void:
 	menu.view_mode = "list"; menu.refresh()
 	check(menu.rows.size() == 7 and button(menu, Directory.MULTI).is_empty(), "Mixed folder shows all files and no bulk control")
 	for row in menu.rows:
-		if row.kind in ["scene", "subtitle"]:
+		# A model file asks whether to open it as a scene or place it (2026-11-29); a subtitle stays inert.
+		if row.kind == "subtitle":
 			check(not row.enabled, "Attachment is visible and disabled")
 			menu._choose(row)
 	check(menu.visible and audio.current.is_empty(), "Display-only items do not open a viewer")

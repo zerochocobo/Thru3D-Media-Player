@@ -49,7 +49,13 @@ func _run() -> void:
 	var base: BaseMaterial3D=w.room_materials.keys()[0]
 	main._tick_cottage(1.)
 	check(is_equal_approx(w.light_fraction,.25) and is_equal_approx(w.skies[1].get_shader_parameter("brightness"),.25) and w.room_materials[base].albedo_color.r < base.albedo_color.r,"Playback dims room materials and windows")
+	main.video.media.state="buffering"
+	main._tick_cottage(1.)
+	check(is_equal_approx(w.light_fraction,.25),"A seek's buffering keeps the room dim")
 	main.video.media.state="paused"
+	main._tick_cottage(1.)
+	check(is_equal_approx(w.light_fraction,.25),"A brief pause does not raise the room lights")
+	main._cinema_lights_idle_since=Time.get_ticks_msec()-main.CINEMA_LIGHTS_UP_DELAY_MS-1
 	main._tick_cottage(1.)
 	check(is_equal_approx(w.light_fraction,1.),"Paused film restores room lights")
 	main.video.media.state="playing"
@@ -93,6 +99,13 @@ func _run() -> void:
 	main._recenter()
 	check(w.film_pose.is_equal_approx(custom),"Recentering follows the room without applying ordinary screen defaults")
 	main.settings.erase_section_key("screen","default_view")
+	# A drag that runs into the floor or walls tips the screen; the attic stands it back up facing the seat.
+	main.video.set_flat_world_pose(w.room.global_transform*Transform3D(Basis(Vector3.RIGHT,deg_to_rad(-80.)),Vector3(.14,.38,-2.8)))
+	main._sync_cinema_screen()
+	var stood: Transform3D=main._cottage_screen.local_pose
+	check(stood.basis.y.is_equal_approx(Vector3.UP) and absf(w.film_pose.basis.z.y)<.001 and stood.basis.z.dot(w.SEAT-stood.origin)>0.,"Tipped screen stands upright facing the seat",stood)
+	main.video.set_flat_world_pose(w.room.global_transform*custom)
+	main._sync_cinema_screen()
 	main._on_playback_adjustment("screen_scale",75.)
 	main._on_playback_adjustment("screen_distance",3.)
 	main._on_playback_adjustment("screen_rotation",28.)

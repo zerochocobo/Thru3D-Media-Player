@@ -8,6 +8,7 @@ static var SELECTED: Color:
 const TextInput := preload("res://scripts/system_text_input.gd")
 const SceneBudget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
+const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
 const BUILTINS := [["magic_cottage","Wizard's Attic"],["cinema","Grand cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
 	["night","Milky Way panorama"],["dark","Dark background"],["passthrough","Passthrough"]]
 const PREVIEWS := ["magic_cottage","cinema","private_beach","belfast","morning","night"]
@@ -58,6 +59,17 @@ var gallery_page := 0
 var gallery_anchor := ""
 var gallery_placed := false
 var scene_import: Node
+## The viewer's own models and pictures standing in a scene; absent where scenes cannot be imported.
+var scene_decor: Node
+## The model file pressed in the file browser, while the menu asks what to do with it: {uri, title, bytes}.
+var model_file := {}
+const DECOR := 10139
+## A scene's settings page: from its top to the first row, between rows, and from the last row to
+## its bottom (room for a slider's reading, the two buttons and their margin); never taller than this.
+const ADJUST_HEAD := .25
+const ADJUST_ROW := .13
+const ADJUST_FOOT := .27
+const ADJUST_TALLEST := 1.16
 var screen_edit := preload("res://scripts/environments/private_beach_screen_edit.gd").new()
 const MODE := 10200
 ## Atmosphere row: off, then the catalog's themes; how much falls; its recording on or off.
@@ -155,6 +167,18 @@ func show_added_scene() -> void:
 	choices.reset()
 	mode="global"; view="scene"; modal=""; bulk=false; selected.clear(); page=0; _followed=""
 	refresh()
+
+## After a thing is picked for decorating: its page, where its card and progress show.
+func show_decor() -> void:
+	choices.reset()
+	mode="global"; view="decor"; modal=""; bulk=false; selected.clear(); page=0
+	refresh()
+
+## A model file was pressed in the file browser: ask whether it is the scene or a thing in it.
+func ask_model(file: Dictionary) -> void:
+	choices.reset()
+	model_file=file
+	mode="global"; view="scene"; modal="model_file"; bulk=false; selected.clear(); refresh()
 
 ## Asked from the stance row under any menu: straight to the confirmation, over the scene's own page.
 func ask_entry() -> void:
@@ -271,6 +295,8 @@ func finish_import(result: Dictionary) -> void:
 
 func dismiss() -> void:
 	var was_visible:=visible
+	# Closing the menu on a notice is having read it.
+	if modal=="decor_notice": modal=""; command.emit("decor_notice_seen","")
 	editor.cancel(); choices.reset(); _drag.clear(); super()
 	if was_visible: close_requested.emit()
 
@@ -284,6 +310,8 @@ func navigate_back() -> bool:
 	elif modal=="requirements": modal=_help_return; _help_return=""
 	elif modal=="issues": modal=""
 	elif modal=="add": modal=""
+	elif modal=="model_file": dismiss(); return true
+	elif modal=="decor_notice": modal=""; command.emit("decor_notice_seen","")
 	elif not modal.is_empty(): modal = ""; selected.clear()
 	elif view=="beach_screen": view="adjust"; screen_edit.values.clear()
 	elif view=="cottage_screen": view="adjust"
@@ -304,6 +332,10 @@ func _process(delta: float) -> void:
 func refresh() -> void:
 	if not is_instance_valid(library): return
 	_state = state_provider.call(mode) if state_provider.is_valid() else {}
+	# A thing that could not be placed is said on the page it was asked from, over whatever else is up.
+	var noticed: Variant = _state.get("scene_decor",{}).get("notice",{}) if _state.get("scene_decor") is Dictionary else {}
+	if noticed is Dictionary and not noticed.is_empty() and modal!="decor_notice": choices.reset(); view="decor"; modal="decor_notice"
+	elif modal=="decor_notice" and (not noticed is Dictionary or noticed.is_empty()): modal=""
 	if view=="beach_screen" and _state.get("choice","")!="private_beach":
 		view="scene"; screen_edit.values.clear()
 	if view=="cottage_screen" and not _state.has("cottage_screen"): view="scene"
@@ -315,14 +347,15 @@ func _draw() -> void:
 	_spinner=null
 	var height:=1.42
 	if modal.is_empty() and view=="scene": height=_scene_height()
-	elif not modal.is_empty(): height=1.02 if modal=="requirements" else .82 if modal=="issues" else .76 if modal=="delete" else .58
+	elif not modal.is_empty(): height=1.02 if modal=="requirements" else .82 if modal=="issues" else .76 if modal=="delete" else .66 if modal=="model_file" else .70 if modal=="decor_notice" else .58
 	elif view in ["manage","review"]:
 		var count: int=library.reviews.size() if view=="review" else _custom_rows(true).size()
 		height=.46+clampi(ceili(count/3.0),1,2)*.30
 	elif view=="gallery": height=GalleryView.HEIGHT
+	elif view=="decor": height=DecorView.height(self)
 	elif view=="atmosphere": height=.44
 	elif view=="mood": height=.40+(3*SUB_ROW if _state.get("mood_light",{}).get("on",false) else 0.0)
-	elif view=="adjust": height=(.74+(.12 if _scene_state().get("baked",false) else 0.0)+(0.0 if _scene_state().get("own_sky",true) else .12)) if _scene_active() else 1.0 if _state.get("choice","")=="cinema" else .87 if _state.get("choice","")=="private_beach" else .62
+	elif view=="adjust": height=_scene_adjust_height() if _scene_active() else 1.0 if _state.get("choice","")=="cinema" else .87 if _state.get("choice","")=="private_beach" else .62
 	elif view=="beach_screen": height=1.12
 	elif view=="cottage_screen": height=.96
 	elif view in ["import","import_error"]: height=.82
@@ -340,6 +373,11 @@ func _draw() -> void:
 	elif modal=="issues": title=I18n.t("Images not added")
 	elif modal=="add": title=I18n.t("Add")
 	elif modal=="entry": title=I18n.t("Set as entry point")
+	elif modal=="decor_add": title=I18n.t("Add")
+	elif modal=="decor_delete": title=I18n.t("Remove")
+	elif modal=="model_file": title=I18n.t("3D model")
+	elif modal=="decor_notice": title=I18n.t("Cannot be placed")
+	elif view=="decor": title=I18n.t("Decorate")
 	elif view=="gallery": title=I18n.t("Scene gallery")
 	elif view=="atmosphere": title=I18n.t("Atmosphere")
 	elif view=="mood": title=I18n.t("Screen mood light")
@@ -362,6 +400,10 @@ func _draw() -> void:
 	elif modal=="issues": _draw_import_failure()
 	elif modal == "delete": _draw_delete()
 	elif modal == "add": _draw_add()
+	elif modal == "decor_add": DecorView.draw_add(self)
+	elif modal == "decor_delete": DecorView.draw_delete(self)
+	elif modal == "model_file": DecorView.draw_model_file(self)
+	elif modal == "decor_notice": DecorView.draw_notice(self)
 	elif modal == "entry":
 		_left(I18n.t("Start here, facing this way, whenever this scene opens."),Vector2(LEFT,_top-.24),TEXT_BODY)
 		_left(I18n.t("The scene's picture is retaken from this view."),Vector2(LEFT,_top-.32),TEXT_BODY,1.30,MUTED)
@@ -377,13 +419,14 @@ func _draw() -> void:
 	elif view == "cottage_screen": _draw_cottage_screen()
 	elif view in ["import","import_error"]: _draw_import()
 	elif view == "gallery": GalleryView.draw(self)
+	elif view == "decor": DecorView.draw(self)
 	elif view == "atmosphere": _draw_atmosphere(_top-.25)
 	elif view == "mood": _draw_mood_light(_top-.25)
 	else: _draw_cards()
 	if view not in ["import","import_error","beach_screen","cottage_screen"] and modal not in ["requirements","issues"]:
 		# Why images were turned down belongs with the lists of scenes, not on a scene's own page.
 		var show_issues: bool=modal.is_empty() and view in ["scene","manage","review"] and not library.import_progress.get("errors",[]).is_empty()
-		var status:=_scene_status()
+		var status:=DecorView.status(self) if view=="decor" or modal=="model_file" else _scene_status()
 		if status.is_empty(): status=_notice if not _notice.is_empty() else I18n.t(str(_state.get("status","")))
 		_left(status,Vector2(LEFT,_bottom+.055),TEXT_AUX,.65 if not modal.is_empty() else .94 if show_issues else 1.30,MUTED)
 		if show_issues: _button(ISSUES,I18n.t("View reasons"),Vector2(.52,_bottom+.055),Vector2(.30,.06))
@@ -529,6 +572,17 @@ func _draw_cards() -> void:
 		_rule(entry_rule)
 		_draw_entries(entry_rule-ENTRY_ROW*.5)
 		var extra_y:=entry_rule-ENTRY_ROW-EXTRA_ROW*.5+.01
+		if DecorView.offered(self):
+			var decor_width:=(RIGHT-LEFT-.05)/3.0
+			var decor_x:=RIGHT-decor_width*.5 if not library.reviews.is_empty() or _state.get("can_import",false) else LEFT+decor_width*.5
+			_button(DECOR,"",Vector2(decor_x,extra_y),Vector2(decor_width,ENTRY_HEIGHT))
+			var decor_button: Node3D=_buttons.back().node
+			var decor_on: bool=DecorView.state(self).get("decorating",false)
+			var decor_ink:=ACCENT if decor_on else UiTheme.color("label")
+			_icon("cube",Vector3(-decor_width*.5+.04,0,.006),.036,decor_ink,decor_button)
+			_left(DecorView.entry_text(self),Vector2(-decor_width*.5+.075,0),TEXT_AUX,decor_width-.125,decor_ink,decor_button)
+			_icon("next",Vector3(decor_width*.5-.03,0,.006),.026,decor_ink,decor_button)
+			_tips[DECOR]=I18n.t("Put your own models and pictures in this scene")
 		if not library.reviews.is_empty(): _button(REVIEW,I18n.t("Review")+" (%d)"%library.reviews.size(),Vector2(LEFT+.26,extra_y),Vector2(.52,.065))
 		elif _state.get("can_import",false): _button(CURRENT,I18n.t("Use current panorama"),Vector2(LEFT+.35,extra_y),Vector2(.70,.065),not _state.get("busy",false))
 	else:
@@ -566,7 +620,7 @@ func _scene_height() -> float:
 	for item in BUILTINS: if library.allowed(mode,item[0]): count+=1
 	var height:=SCENE_RULE.x+SCENE_RULE.w+SCENE_CARD.y+(_builtin_rows(count)-1)*SCENE_PITCH.y+SCENE_RULE.w
 	height+=SCENE_RULE.z+SCENE_CARD.y*.5+SCENE_RULE.w+ENTRY_ROW+SCENE_FOOTER.y
-	if not library.reviews.is_empty() or _state.get("can_import",false): height+=EXTRA_ROW
+	if not library.reviews.is_empty() or _state.get("can_import",false) or DecorView.offered(self): height+=EXTRA_ROW
 	return height
 
 ## What goes with the scene, each showing how it stands: the scene's own settings, the weather
@@ -764,32 +818,64 @@ func _draw_delete() -> void:
 	_button(BACK,I18n.t("Cancel"),Vector2(.16,_bottom+.10),Vector2(.30,.075))
 	_danger(CONFIRM,I18n.t("Remove"),Vector2(.51,_bottom+.10),Vector2(.30,.075),not _state.get("busy",false))
 
+## The settings of the viewer's own scene, in order: what each row is called and what it holds. The
+## page is laid out from this list, so a row added here needs no other change.
+func _scene_adjust_rows() -> Array:
+	var scenes:=_scene_state()
+	var rows: Array=[]
+	var names: Array=[]
+	rows.append({"key":"scene_screen_light","value":scenes.get("screen_light",.7),"choices":[{"value":0.0,"label":"Off"},{"value":.35,"label":"Low"},{"value":.7,"label":"Medium"},{"value":1.0,"label":"High"}]})
+	rows.append({"key":"scene_play_dim","value":scenes.get("play_dim",1.0),"choices":[{"value":1.0,"label":"100%"},{"value":.5,"label":"50%"},{"value":.25,"label":"25%"},{"value":.1,"label":"10%"}]})
+	# Some scenes arrive with everything too big or too small for a person standing in them.
+	rows.append({"key":"scene_size","value":roundf(float(scenes.get("size",1.0))*100.0),"slider":true,"span":Vector3(25,200,5),"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true,"ticks":[50,100,150]})
+	names=["Screen ambient light","Scene brightness during playback","Scene size"]
+	if scenes.get("baked",false):
+		rows.append({"key":"scene_bake","value":scenes.get("bake",1.0),"choices":[{"value":0.0,"label":"Off"},{"value":.5,"label":"50%"},{"value":1.0,"label":"100%"}]})
+		names.append("Baked lighting")
+	rows.append({"key":"scene_screen_pin","value":scenes.get("screen_pinned",false),"choices":[],"switch":true,"hint":"The screen stays here while you walk"})
+	names.append("Pin screen in scene")
+	if not scenes.get("own_sky",true):
+		# A scene that came without a sky can have any panorama behind it.
+		var skies: Array=[{"value":"","label":"Dark background"}]
+		for item in BUILTINS:
+			if item[0] in ["belfast","morning","night"]: skies.append({"value":item[0],"label":item[1]})
+		for row in library.rows(): skies.append({"value":str(row.id),"label":str(row.title)})
+		var behind:=str(scenes.get("backdrop",""))
+		rows.append({"key":"scene_backdrop","value":behind if skies.any(func(option): return option.value==behind) else "","choices":skies})
+		names.append("Background")
+	var result: Array=[]
+	for index in rows.size(): result.append([names[index],rows[index]])
+	return result
+
+## Rows of a scene's settings stand this far apart, closing up only when there are so many that
+## the page would outgrow the menu.
+func _scene_adjust_height() -> float:
+	var count:=_scene_adjust_rows().size()
+	return ADJUST_HEAD+_scene_adjust_lead()+maxf(0.0,count-1.0)*_scene_adjust_step(count)+ADJUST_FOOT
+
+## What the scene and the things put in it ask of the headset: {scene, items, total, smooth, over}.
+func _scene_load() -> Dictionary:
+	var decor: Variant=_state.get("scene_decor")
+	return decor.get("load",{}) if decor is Dictionary else {}
+
+## Room above the rows for the line that says the headset is being asked for too much.
+func _scene_adjust_lead() -> float:
+	return DecorView.WARNING if int(_scene_load().get("over",0))>0 else 0.0
+
+func _scene_adjust_step(count: int) -> float:
+	return minf(ADJUST_ROW,(ADJUST_TALLEST-ADJUST_HEAD-_scene_adjust_lead()-ADJUST_FOOT)/maxf(1.0,count-1.0))
+
 func _draw_adjust() -> void:
 	var choice:=str(_state.get("choice",""))
 	var rows: Array=[]
 	var names: Array=["Direction","Brightness"]
 	if _scene_active():
-		var scenes:=_scene_state()
-		rows=[{"key":"scene_screen_light","value":scenes.get("screen_light",.7),"choices":[{"value":0.0,"label":"Off"},{"value":.35,"label":"Low"},{"value":.7,"label":"Medium"},{"value":1.0,"label":"High"}]}]
-		rows.append({"key":"scene_play_dim","value":scenes.get("play_dim",1.0),"choices":[{"value":1.0,"label":"100%"},{"value":.5,"label":"50%"},{"value":.25,"label":"25%"},{"value":.1,"label":"10%"}]})
-		names=["Screen ambient light","Scene brightness during playback"]
+		names=[]
+		for item in _scene_adjust_rows():
+			names.append(item[0]); rows.append(item[1])
 		_button(CURRENT,I18n.t("Return to start"),Vector2(-.04,_bottom+.13),Vector2(.46,.075))
 		_button(SET_ENTRY,I18n.t("Set as entry point"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
 		_tips[SET_ENTRY]=I18n.t("Start here, facing this way, whenever this scene opens.")
-		if scenes.get("baked",false):
-			rows.append({"key":"scene_bake","value":scenes.get("bake",1.0),"choices":[{"value":0.0,"label":"Off"},{"value":.5,"label":"50%"},{"value":1.0,"label":"100%"}]})
-			names.append("Baked lighting")
-		rows.append({"key":"scene_screen_pin","value":scenes.get("screen_pinned",false),"choices":[],"switch":true,"hint":"The screen stays here while you walk"})
-		names.append("Pin screen in scene")
-		if not scenes.get("own_sky",true):
-			# A scene that came without a sky can have any panorama behind it.
-			var skies: Array=[{"value":"","label":"Dark background"}]
-			for item in BUILTINS:
-				if item[0] in ["belfast","morning","night"]: skies.append({"value":item[0],"label":item[1]})
-			for row in library.rows(): skies.append({"value":str(row.id),"label":str(row.title)})
-			var behind:=str(scenes.get("backdrop",""))
-			rows.append({"key":"scene_backdrop","value":behind if skies.any(func(option): return option.value==behind) else "","choices":skies})
-			names.append("Background")
 	elif choice=="cinema":
 		rows=[{"key":"cinema_lights","value":_state.get("cinema_lights","auto"),"choices":[{"value":"auto","label":"Auto lights"},{"value":"on","label":"Lights on"},{"value":"off","label":"Lights off"}]},
 			{"key":"cinema_interaction","value":_state.get("cinema_interaction","watch"),"choices":[{"value":"watch","label":"Watch"},{"value":"move","label":"Free movement"}]},
@@ -822,9 +908,11 @@ func _draw_adjust() -> void:
 		names.append("Scene brightness during playback")
 		_button(COTTAGE_SCREEN,I18n.t("Screen placement"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
 	# Five rows (a baked scene without a sky) close up to leave the buttons below their room.
-	var step:=.13 if rows.size()<=4 else .115
+	var step:=_scene_adjust_step(rows.size()) if _scene_active() else .13 if rows.size()<=4 else .115
+	var lead:=_scene_adjust_lead() if _scene_active() else 0.0
+	if lead>0.0: DecorView.warn(self,DecorView.load_text(_scene_load())+" · "+DecorView.over_text(_scene_load()),_top-.215)
 	for i in rows.size():
-		var y:=_top-.25-i*step
+		var y:=_top-.25-lead-i*step
 		_left(I18n.t(names[i]),Vector2(LEFT,y),TEXT_BODY,.43)
 		choices.field(null,rows[i],Vector2(.61 if rows[i].get("switch",false) else .25,y),.11 if rows[i].get("switch",false) else .82,.07)
 	if choice in ["cinema","private_beach"] and not _state.get("cinema_ready",true):
@@ -883,6 +971,8 @@ func _activate(target: int) -> void:
 	if target==BEACH_APPLY: command.emit("apply_beach_screen",screen_edit.candidate()); refresh(); return
 	if target==BEACH_RESET: screen_edit.reset(_state.beach_screen_default); refresh(); return
 	if target==CLOSE: dismiss(); return
+	if DecorView.activate(self,target): return
+	if target==DECOR: view="decor"; page=0; bulk=false; selected.clear(); refresh(); return
 	if target==BACK: navigate_back(); return
 	if target==ADD_SCENE and not is_instance_valid(scene_import): return
 	if target in [ADD_IMAGE,ADD_SCENE]:
@@ -975,7 +1065,7 @@ func press_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: bool
 	if tracked and _screen_lock_target(int(ray_hit(origin,direction).get("target",NONE))): command.emit("screen_lock_notice", hand); return true
 	if choices.press(hand,origin,direction,tracked): return true
 	var hit:=ray_hit(origin,direction) if tracked else {}
-	if modal.is_empty() and view in ["scene","manage","review","gallery"] and not hit.is_empty() and hit.point.y<_top-.17 and hit.point.y>_bottom+.17:
+	if modal.is_empty() and view in ["scene","manage","review","gallery","decor"] and not hit.is_empty() and hit.point.y<_top-.17 and hit.point.y>_bottom+.17:
 		var id: String=str(_cards[int(hit.target)-CARD].id) if int(hit.target)>=CARD and int(hit.target)<CARD+_cards.size() else ""
 		_drag={"hand":hand,"target":int(hit.target),"id":id,"y":hit.point.y,"page":page,"moved":false}; return true
 	return super(hand,origin,direction,tracked)

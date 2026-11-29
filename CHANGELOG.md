@@ -4,6 +4,20 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.2 — 2026-11-29
+
+- Decorate imported scenes, panoramas, black backgrounds and passthrough with GLB or FBX models and JPG, PNG or WebP images. Use the controllers to move, rotate and resize objects. Each scene or background saves its own layout.
+- The decoration menu shows triangle counts for individual models, the scene and its placed objects. You can still place objects above the recommended count, with a warning about possible frame drops. The app explains when a model exceeds the loading limit.
+- Select a GLB or FBX file in the library to open it as a scene or place it in the current scene if it supports decoration. The dialog explains each option and why it may be unavailable.
+- Resize imported scenes from 25% to 200% of their original size in Scene Settings. The size is saved per scene.
+- Use the new 3D Model filter in library folders to find GLB, FBX and other scene files.
+- File-type filters use icons with hover labels, with All shown as text. The list updates in place when switching types, and books use a book icon throughout.
+- When a disc image fails its initial check, the player rechecks the header and volume identification data to help diagnose the issue from logs.
+- Fixed Wizard’s Attic lighting briefly brightening when seeking or buffering after a jump. The room stays dim until playback stops.
+- Fixed the Wizard’s Attic screen tipping when dragged against walls or the floor. The screen stays upright when dragged. Severely tilted saved placements are restored to face the seat.
+- Fixed a black screen when trying to expand some AirPlay streams. If the stream is temporarily unable to switch to the player, playback stays in the small window and the expand button flashes.
+- Fixed misplaced edits when moving the cursor within a file name, web address or other text in the system keyboard. Confirming now keeps the text shown in the keyboard’s field.
+
 ## 0.19.1 — 2026-11-28
 
 - Add the Monochrome Film picture plugin with Standard, Film Noir and Soft styles and adjustable grain. Settings are saved per video and work with 2D-to-3D playback.

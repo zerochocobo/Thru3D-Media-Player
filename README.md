@@ -6,11 +6,14 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.1** (Android versionCode **132**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.2** (Android versionCode **134**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- Scene decoration: place your GLB/FBX models or JPG/PNG/WebP images in imported scenes, panoramas, black and passthrough backgrounds. Move, rotate and scale objects with the controllers; each context keeps its own layout. Built-in 3D scenes are excluded. See [decoration and model limits](docs/SCENE_DECOR.md).
+- Open compatible models as a scene or place them in the current scene from the library’s 3D Model filter. Imported scenes have a remembered 25%–200% size control.
 
 - Monochrome Film picture plugin with Standard, Film Noir and Soft styles, adjustable grain and per-video memory, including 2D-to-3D playback. See [picture plugins](docs/PICTURE_PLUGINS.md).
 - Reading paper/image backgrounds, page-turn animation and sound options, narration voice preview and saved cloned voices. Five original wand choices are shared with Wizard’s Attic when reading there; model/material assets are supplied separately.

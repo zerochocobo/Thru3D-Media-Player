@@ -241,7 +241,7 @@ func _make_capture(pixels: Vector2i, cull: int, layer_name: String, hole_priorit
 	hole.material_override = material; hole.visible = false
 	origin.add_child(hole)
 	return {"index": -1, "raw": raw, "camera": camera, "submit": submit, "copy": copy, "layer": layer,
-		"hole": hole, "key": "", "used": false, "relative": Transform3D.IDENTITY, "rect": Rect2(),
+		"hole": hole, "key": "", "used": false, "lists": {}, "relative": Transform3D.IDENTITY, "rect": Rect2(),
 		"nodes": [], "rank": Vector2.ZERO, "tail": 0, "empty": false}
 
 func _renew_submits() -> void:
@@ -391,16 +391,20 @@ func _node_added(node: Node) -> void:
 ## (no such slot, text bands) falls back to a full collect.
 ## Recycled rows join the planes their list already spans: each node takes the plane at its own
 ## height (row buttons are raised onto a plane of their own). A node fitting none regroups all.
+## A plane keeps serving its list after the list empties (a file type with nothing in it), so
+## the rows coming back find it until the menu is regathered.
 func adopt(nodes: Array, sibling: Node3D) -> void:
 	var list := sibling.get_parent() if is_instance_valid(sibling) else null
 	if geometry_dirty or not banded.is_empty() or not list:
 		invalidate(); return
 	originals = originals.filter(func(item): return is_instance_valid(item.node))
 	var planes: Array = []
+	var id := list.get_instance_id()
 	for slot in slots:
 		if not slot.used: continue
 		slot.nodes = slot.nodes.filter(func(node): return is_instance_valid(node))
-		if slot.nodes.any(func(node): return list.is_ancestor_of(node)): planes.append(slot)
+		if slot.lists.has(id) or slot.nodes.any(func(node): return list.is_ancestor_of(node)):
+			slot.lists[id] = true; planes.append(slot)
 	var visuals: Array = []
 	for node in nodes: _adoptable(node, visuals)
 	var root_inverse := _root_pose().affine_inverse()
@@ -629,7 +633,7 @@ func _collect() -> void:
 	for group in groups.slice(0, MAX_GROUPS):
 		var key := "%s:%d:%d:%d:%d:%d:%d" % [group.region, int(group.popup), int(group.tooltip), roundi(group.normal.x * 50), roundi(group.normal.y * 50), roundi(group.normal.z * 50), roundi(group.first / PLANE_GAP)]
 		group["key"] = key
-	for slot in slots: slot.used = false; slot.nodes = []
+	for slot in slots: slot.used = false; slot.nodes = []; slot.lists = {}
 	banded = {}
 	# Slot pixel sizes are fixed, so each surface takes the free slot whose shape fits it best.
 	# Each plane on the page has its own render bit, whichever slot captures it.
@@ -930,7 +934,7 @@ func _hide_slot(slot: Dictionary) -> void:
 func _hide() -> void:
 	banded = {}
 	for slot in slots + bands:
-		slot.used = false; slot.nodes = []
+		slot.used = false; slot.nodes = []; slot.lists = {}
 		_hide_slot(slot)
 	# The cached placement no longer describes the layers; place them again on the next update.
 	_any_placed = false; _place_pending = true

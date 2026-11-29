@@ -16,7 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class AirplayMirror(private val render: (Runnable) -> Unit, private val captions: AirplayCaptions) {
     private val thread = HandlerThread("Thru3D-Airplay-Mirror").apply { start() }
     private val worker = Handler(thread.looper)
-    private val packets = AirplayPackets()
+    // AirPlay senders key-frame only on format changes, so a parked window can come back
+    // only from the retained GOP; 2 MB ran out within seconds of a 1920x1920 stream.
+    private val packets = AirplayPackets(16 * 1024 * 1024)
     private val lock = Any()
     private val pending = AtomicBoolean(false)
     private val scheduled = AtomicBoolean(false)
@@ -191,7 +193,7 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
         if (id > 0 && now >= nextDiagnosticMs) {
             nextDiagnosticMs = now + 5000
             // Numeric pipeline state only; no sender identity, PIN, keys or media payload.
-            Log.i("Thru3D-Airplay", "Mirror pipeline epoch=$id target=${width}x$height video_packets=${receivedVideo.get()} audio_packets=${receivedAudio.get()} config_bytes=${packets.config.size} ready=${packets.videoReady()} attached=$attached output=${decodedWidth}x$decodedHeight frames=$frames video_inputs=$videoInputs submitted_frames=$submittedFrames slot=$layerSlot direct=$direct video_error=${error.isNotEmpty()} audio_bytes=$audioBytes suspended=$suspended")
+            Log.i("Thru3D-Airplay", "Mirror pipeline epoch=$id target=${width}x$height video_packets=${receivedVideo.get()} audio_packets=${receivedAudio.get()} config_bytes=${packets.config.size} ready=${packets.videoReady()} resumable=${packets.resumable()} replay_bytes=${packets.replayBytes()} attached=$attached output=${decodedWidth}x$decodedHeight frames=$frames video_inputs=$videoInputs submitted_frames=$submittedFrames slot=$layerSlot direct=$direct video_error=${error.isNotEmpty()} audio_bytes=$audioBytes suspended=$suspended")
         }
         if (attached && !direct && scheduled.compareAndSet(false, true)) render(Runnable {
             try {
@@ -208,7 +210,7 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
             .put("frames", frames).put("submitted_frames", submittedFrames).put("video_inputs", videoInputs)
             .put("revision", revision).put("released", completed).put("muted", muted).put("error", error)
             .put("target_width", width).put("target_height", height).put("layer_slot", layerSlot)
-            .put("video_ready", packets.videoReady()).put("on_layer", direct).put("suspended", suspended).put("audio_error", audioError).put("audio_bytes", audioBytes)
+            .put("video_ready", packets.videoReady()).put("resumable", packets.resumable()).put("on_layer", direct).put("suspended", suspended).put("audio_error", audioError).put("audio_bytes", audioBytes)
             .put("transform", org.json.JSONArray(matrix.map { it.toDouble() })) }
     }
     private fun feedVideo(p: AirplayPackets.Packet): Boolean {

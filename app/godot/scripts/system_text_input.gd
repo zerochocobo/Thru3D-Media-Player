@@ -1,6 +1,7 @@
 extends RefCounted
 const ChineseInput := preload("res://scripts/chinese_input.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
+const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const CUSTOM_CONTEXTS := ["cloud_search", "media_server_search", "web_library_search", "web_library_title", "subtitle_filter",
 	"voice-name", "background_name", "file_rename", "playlist_name", "smb_name", "smb_user", "account_name", "account_username", "archive_password"]
 const OPENXR_CUSTOM_CONTEXTS := ["smb_user", "file_rename", "playlist_name"]
@@ -19,6 +20,10 @@ var submitted: Callable
 var cancelled: Callable
 var custom := false
 var current: Callable
+## Android's system keyboard field holds the real draft; see SystemKeyboardDraft.kt.
+var draft_source: Object
+var draft_base := -1
+var draft_adopted := false
 
 ## QIYU shows no system IME in VR (user, 2026-11-19: web sign-in fields took no input): every
 ## field uses the in-app keyboard there, without its switch to the invisible system keyboard.
@@ -65,6 +70,9 @@ func begin(tag: String, value: String, limit: int, on_change: Callable, on_submi
 	editor.max_length = clampi(limit, 1, 4096)
 	editor.text = clean(value, editor.max_length)
 	editor.caret_column = editor.text.length()
+	draft_base = -1; draft_adopted = false
+	if not custom:
+		draft_base = _draft_base()
 	editor.size = Vector2(640, 56)
 	editor.position = (host.get_viewport().get_visible_rect().size - editor.size) * 0.5
 	generation += 1
@@ -91,6 +99,7 @@ func use_system_keyboard() -> bool:
 	if current.is_valid() and not current.call(): cancel(); return false
 	ChineseInput.close(keyboard_id())
 	custom = false
+	draft_base = _draft_base()
 	editor.apply_ime()
 	editor.release_focus()
 	editor.virtual_keyboard_enabled = true
@@ -110,6 +119,8 @@ func set_text(tag: String, value: String) -> void:
 	editor.cancel_ime()
 	editor.text = clean(value, editor.max_length)
 	editor.caret_column = editor.text.length()
+	# The system field still holds the old text until the keyboard reopens with this one.
+	if not custom: draft_base = _draft_base(); draft_adopted = false
 	_changed(editor.text)
 	if custom:
 		if ChineseInput.active() and ChineseInput.popup.owner_id == keyboard_id(): ChineseInput.popup.ime.clear(); ChineseInput.popup.refresh()
@@ -123,6 +134,7 @@ func set_text(tag: String, value: String) -> void:
 func finish(tag: String, fallback: String) -> String:
 	if not active(tag): return fallback
 	editor.apply_ime()
+	if draft_adopted: _adopt_android_draft()
 	var value := clean(editor.text, editor.max_length)
 	_end()
 	return value
@@ -141,6 +153,7 @@ func _end() -> void:
 	ChineseInput.close(keyboard_id())
 	context = ""; generation += 1
 	custom = false
+	draft_base = -1; draft_adopted = false
 	changed = Callable(); submitted = Callable(); cancelled = Callable()
 	current = Callable()
 	if is_instance_valid(editor):
@@ -155,7 +168,37 @@ func _end() -> void:
 	if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): DisplayServer.virtual_keyboard_hide()
 
 func _changed(value: String) -> void:
-	if active() and value == editor.text and changed.is_valid(): changed.call(clean(value, editor.max_length))
+	if not active(): return
+	# Engine keys arrive at Godot's caret; take the system field's text whenever it moved on.
+	if _adopt_android_draft(): value = editor.text
+	if value == editor.text and changed.is_valid(): changed.call(clean(value, editor.max_length))
+
+func _android_draft() -> Dictionary:
+	if draft_source == null:
+		if not OS.has_feature("android") or not Engine.has_singleton("QuestPlayer"): return {}
+		draft_source = Engine.get_singleton("QuestPlayer")
+	# Object.has_method cannot see a JNISingleton's Java methods on the headset.
+	if not PlatformMethods.supports(draft_source, "system_keyboard_draft"): return {}
+	var draft = JSON.parse_string(str(draft_source.call("system_keyboard_draft")))
+	return draft if draft is Dictionary else {}
+
+## Only edits after this session showed its text count. Until the watcher is attached its first
+## capture is the field as the keyboard opens, so any revision is current.
+func _draft_base() -> int:
+	var draft := _android_draft()
+	if draft.is_empty(): return -1
+	return int(draft.revision) if draft.get("ready", false) else 0
+
+func _adopt_android_draft() -> bool:
+	if custom or draft_base < 0 or not is_instance_valid(editor): return false
+	var draft := _android_draft()
+	if not draft.get("ready", false) or int(draft.revision) <= draft_base: return false
+	draft_adopted = true
+	var text := clean(str(draft.text), editor.max_length)
+	if text == editor.text: return false
+	editor.text = text
+	editor.caret_column = clampi(int(draft.caret), 0, text.length())
+	return true
 
 func _submitted(_value: String) -> void:
 	if not active(): return

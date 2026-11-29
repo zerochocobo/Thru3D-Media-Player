@@ -17,6 +17,9 @@ var _picker_pose := Transform3D.IDENTITY
 var _picker_compact := false
 var _dialog: FileDialog
 var _scene_dialog: FileDialog
+var _prop_dialog: FileDialog
+## What the open file picker is choosing for: "" (a scene or panorama) or "prop" (a thing to put in the scene).
+var _picker_purpose := ""
 var _migrations := {}
 var _epochs := {}
 var _targets := {}
@@ -45,6 +48,7 @@ func setup(owner: Node, target: Node3D) -> void:
 	app.recent_menu.background_picker_cancelled.connect(_picker_cancelled)
 	app.recent_menu.scene_file_selected.connect(_scene_file_selected)
 	app.recent_menu.scene_picker_cancelled.connect(_picker_cancelled)
+	app.recent_menu.model_file_chosen.connect(offer_model)
 	for mode in library.visible_modes():
 		var background: Node=_background(mode.id)
 		var section: String=mode.section
@@ -84,8 +88,15 @@ func open(_source: Node3D = null) -> void:
 	app.photo_hands.cancel(); app.photo_swipe.cancel(); app.memory_swipe.cancel()
 	if app.photo: app.photo.gallery.cancel_all()
 	if app.cinema_environment: app.cinema_environment.suspend()
+	if is_instance_valid(app.get("scene_decor")): app.scene_decor.let_go()
 	app._place_menu(menu,true)
 	menu.open("image" if _source==app.photo_menu or app.photo_active else "global")
+
+## A model file pressed in the file browser: the scene menu asks whether it is the scene or a thing in it.
+func offer_model(uri: String,title: String,bytes: int = -1) -> void:
+	if _picker or not is_instance_valid(app.get("scene_import")): return
+	if not menu.visible: open()
+	menu.ask_model({"uri":uri,"title":title,"bytes":bytes})
 
 func close() -> void:
 	if _picker: return
@@ -246,6 +257,7 @@ func snapshot(mode: String) -> Dictionary:
 	state.merge({"selected":selected,"pending":pending,"choice":background.choice,"yaw":background.yaw,"brightness":background.brightness,
 		"busy":library.busy or not _pending.is_empty(),"status":status,"can_import":app.photo_active and app.photo.can_background(),"catalog":library.assets,"reviews":library.reviews,"import_progress":library.import_progress},true)
 	if is_instance_valid(app.get("scene_import")): state["scene_import"]=app.scene_import.snapshot()
+	if is_instance_valid(app.get("scene_decor")) and mode=="global": state["scene_decor"]=app.scene_decor.snapshot()
 	if is_instance_valid(app.get("atmosphere")): state["atmosphere"]=app.atmosphere.snapshot(mode)
 	# One light for videos and browser pages; pictures have none.
 	if mode=="global" and app.has_method("mood_light_state"): state["mood_light"]=app.mood_light_state()
@@ -271,6 +283,19 @@ func _command(operation: String,value: Variant) -> void:
 		"gallery_get": app.scene_import.gallery_get(str(value))
 		"gallery_cancel": app.scene_import.gallery_cancel(str(value))
 		"gallery_anchor": app.scene_import.gallery_anchor(str(value))
+		"decor_put":
+			# The thing arrives in front of the viewer: the menu gets out of its way.
+			if app.scene_decor.put(str(value)): menu.dismiss()
+		"decor_add": _begin_prop_import(str(value))
+		"decor_take_back": app.scene_decor.take_back(str(value))
+		"decor_remove": app.scene_decor.remove(value)
+		"decor_notice_seen": app.scene_decor.seen_notice()
+		"decor_enter":
+			if app.scene_decor.enter(str(value)): menu.show_added_scene()
+		"model_as_scene":
+			app.scene_import.add(str(value.uri),str(value.title),int(value.get("bytes",-1))); menu.show_added_scene()
+		"model_as_prop":
+			app.scene_decor.add_files([value]); menu.show_decor()
 		"home": app._on_setting_changed("cinema_home",true)
 		"edit_beach_screen":
 			if app.background.choice=="private_beach" and app.beach_environment.is_ready:
@@ -284,12 +309,16 @@ func _command(operation: String,value: Variant) -> void:
 				if value.has(library.bindings[mode].get("id","")) and library.valid_mode(mode): select(mode,library.fallback(mode))
 		"adjust":
 			var mode:=str(value.mode); var key:=str(value.key)
-			if key=="mood_light": app._on_setting_changed("passthrough_relight",bool(value.value))
+			if key=="decor_mode":
+				app.scene_decor.set_decorating(bool(value.value))
+				if app.scene_decor.decorating: menu.dismiss()
+			elif key=="mood_light": app._on_setting_changed("passthrough_relight",bool(value.value))
 			elif key in ["ambient_range","ambient_brightness"]: app._on_playback_adjustment(key,float(value.value))
 			elif key=="ambient_soft_edge": app._on_setting_changed(key,bool(value.value))
 			elif key=="scene_screen_light": app.scene_import.set_screen_light(float(value.value))
 			elif key=="scene_bake": app.scene_import.set_bake(float(value.value))
 			elif key=="scene_play_dim": app.scene_import.set_play_dim(float(value.value))
+			elif key=="scene_size": app.scene_import.set_size(float(value.value)/100.0)
 			elif key=="scene_backdrop": app.scene_import.set_backdrop(str(value.value))
 			elif key=="scene_screen_pin": app.scene_import.set_screen_pinned(bool(value.value))
 			elif key=="attic_wand": app._on_setting_changed(key,value.value)
@@ -342,9 +371,34 @@ func _begin_scene_import() -> void:
 	if picker.get_parent()!=app: picker.reparent(app,true)
 	picker.set_compact(false); app._place_menu(picker,true); picker.visible=true; picker.refresh()
 
+## Opens the file picker for a thing to put in the scene: a model, or pictures.
+func _begin_prop_import(kind: String) -> void:
+	if _picker or not is_instance_valid(app.get("scene_decor")) or app.scene_decor.library.busy: return
+	if use_native_dialogs:
+		if not _prop_dialog:
+			_prop_dialog=FileDialog.new(); _prop_dialog.use_native_dialog=true; _prop_dialog.access=FileDialog.ACCESS_FILESYSTEM
+			_prop_dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILES
+			_prop_dialog.files_selected.connect(func(paths):
+				var files: Array=[]
+				for path in paths: files.append({"uri":str(path),"title":str(path).get_file(),"bytes":FileAccess.get_size(str(path))})
+				app.scene_decor.add_files(files); menu.show_decor())
+			add_child(_prop_dialog)
+		_prop_dialog.filters=PackedStringArray(["*.glb,*.fbx;3D model"] if kind=="model" else ["*.jpg,*.jpeg,*.png,*.webp;Picture"])
+		_prop_dialog.popup_centered_ratio(.75); return
+	_picker=true; _picker_purpose="prop"; menu.visible=false
+	var picker: Node3D=app.recent_menu
+	_picker_parent=picker.get_parent(); _picker_pose=picker.transform; _picker_compact=picker.compact
+	if kind=="model": picker.begin_scene_picker()
+	else: picker.begin_background_picker()
+	if picker.get_parent()!=app: picker.reparent(app,true)
+	picker.set_compact(false); app._place_menu(picker,true); picker.visible=true; picker.refresh()
+
 func _scene_file_selected(uri: String,title: String,bytes: int = -1) -> void:
 	if not _picker: return
+	var purpose:=_picker_purpose
 	_return_from_picker()
+	if purpose=="prop":
+		app.scene_decor.add_files([{"uri":uri,"title":title,"bytes":bytes}]); menu.show_decor(); return
 	if is_instance_valid(app.get("scene_import")): app.scene_import.add(uri,title,bytes)
 	menu.show_added_scene()
 
@@ -353,11 +407,15 @@ func _return_from_picker() -> void:
 	picker.visible=false
 	if is_instance_valid(_picker_parent) and picker.get_parent()!=_picker_parent: picker.reparent(_picker_parent,false)
 	picker.set_compact(_picker_compact); picker.transform=_picker_pose
-	_picker=false; menu.visible=true; menu.refresh(); app.stick_controls.suspend()
+	_picker=false; _picker_purpose=""; menu.visible=true; menu.refresh(); app.stick_controls.suspend()
 
 func _files_selected(files: Array) -> void:
 	if not _picker: return
-	_return_from_picker(); _import_files(files)
+	var purpose:=_picker_purpose
+	_return_from_picker()
+	if purpose=="prop":
+		app.scene_decor.add_files(files); menu.show_decor(); return
+	_import_files(files)
 
 func _import_files(files: Array) -> void:
 	if files.is_empty(): return

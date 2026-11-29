@@ -52,6 +52,31 @@ func page(menu: Node3D) -> Array:
 	items.sort()
 	return items
 
+## Tooltips and owed card actions of the drawn rows, by target and slot.
+func row_state(menu: Node3D) -> Array:
+	var keys := {}
+	for button in menu._buttons:
+		if not menu._row_target(button.target): continue
+		var slot: int = button.target - Library.ROW_BASE
+		for base in [Library.ROW_BASE] + menu.collections.CARD_ACTIONS: keys[base + slot] = true
+	for button in menu._buttons:
+		if button.target >= Library.ROW_BASE: keys[button.target] = true
+	var items: Array = []
+	for key in keys: items.append(str([key, menu._tips.get(key, "")]))
+	for row_id in menu.collections._pending_actions:
+		var pending: Dictionary = menu.collections._pending_actions[row_id]
+		items.append(str(["owed", row_id, pending.args[0], pending.args[1].get("uri", ""), pending.args[2].snappedf(0.0001), pending.parent == menu._list]))
+	items.sort()
+	return items
+
+var carried := 0
+func row_nodes(menu: Node3D) -> Dictionary:
+	var nodes := {}
+	for index in menu._row_records:
+		for button in menu._row_records[index].buttons:
+			if menu._row_target(button.target): nodes[str(menu.rows[index].get("uri", index))] = button.node
+	return nodes
+
 func side_column(menu: Node3D) -> Node:
 	return menu._side.get_child(0) if menu._side.get_child_count() > 0 else null
 
@@ -62,13 +87,20 @@ func sweep(menu: Node3D, tag: String, values: Array, settle: Callable = Callable
 	for value in values:
 		if not menu._buttons.any(func(button): return button.target == Library.FILTER_BASE + value): continue
 		var side := side_column(menu)
+		var before := row_nodes(menu)
 		click(menu, Library.FILTER_BASE + value)
 		if settle.is_valid(): settle.call()
+		var after := row_nodes(menu)
+		for uri in after: if before.has(uri) and is_instance_valid(before[uri]) and before[uri] == after[uri]: carried += 1
 		check(menu.media_filter == value, "%s/filter %d switches the file type" % [tag, value])
 		if is_instance_valid(side) and side_column(menu) == side: kept += 1
 		var fast := page(menu)
+		var fast_state := row_state(menu)
 		menu.refresh()
 		var full := page(menu)
+		var full_state := row_state(menu)
+		check(fast_state == full_state, "%s/filter %d keeps the tooltips and owed actions a full redraw makes: %s vs %s" % [tag, value,
+			fast_state.filter(func(item): return not full_state.has(item)).slice(0, 3), full_state.filter(func(item): return not fast_state.has(item)).slice(0, 3)])
 		check(fast == full, "%s/filter %d draws what a full redraw draws: %s vs %s" % [tag, value,
 			fast.filter(func(item): return not full.has(item)).slice(0, 3), full.filter(func(item): return not fast.has(item)).slice(0, 3)])
 	return kept
@@ -134,13 +166,26 @@ func recent_and_cloud() -> void:
 		var menu: Node3D = Library.new(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
 		root.add_child(menu); menu.set_process(false); menu.visible = true
 		menu.catalog = recent; menu.section = Library.Section.RECENT; menu.view_mode = view; menu.refresh()
+		carried = 0
 		var kept := sweep(menu, "recent/" + view, [1, 2, 0, 2, 1, 0])
+		check(carried >= 8, "recent/%s switches carry the rows that stay: %d" % [view, carried])
 		check(kept == 6, "recent/%s switches keep the navigation column: %d of 6" % [view, kept])
 		check(str(menu._tips.get(menu.CLEAR_HISTORY, "")) == "Clear history", "recent/%s clear tip follows the type" % view)
 		click(menu, Library.FILTER_BASE + 2)
 		check(str(menu._tips.get(menu.CLEAR_HISTORY, "")) == "Clear image history", "recent/%s clear tip names images" % view)
 		menu.free()
 	card_actions(recent)
+	for view in ["list", "grid"]: reflow_planes(recent, view)
+	# What a headset's history holds: progress bars, books, PDFs and archives beside the clips.
+	var mixed := Recent.new("user://library-filter-redraw-mixed/%d" % Time.get_ticks_usec())
+	for i in 7:
+		mixed.opened("file:///Clips/clip%d.mp4" % i, "Clip %d" % i, false)
+		if i % 2 == 0: mixed.progress("file:///Clips/clip%d.mp4" % i, 60000 * (i + 1), 600000)
+	for i in 3: mixed.opened("smb://nas/Photos/shot%d.jpg" % i, "Shot %d" % i, false, "image")
+	for i in 3: mixed.opened("file:///Books/book%d.epub" % i, "Book %d" % i, false, "book")
+	mixed.opened("file:///Books/manual.pdf", "Manual", false, "pdf")
+	mixed.opened("file:///Comics/set.zip", "Set", false, "archive")
+	for view in ["list", "grid"]: reflow_planes(mixed, view)
 	var cloud := Cloud.new()
 	var menu: Node3D = Library.new(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
 	root.add_child(menu); menu.set_process(false); menu.attach_platform(cloud); menu.visible = true
@@ -223,4 +268,85 @@ func card_actions(recent: RefCounted) -> void:
 	menu._set_scroll(menu._max_scroll())
 	if menu._recycled() and menu._first_line() > 0:
 		check(actions.call(1).is_empty() or not menu._row_records.has(1), "A recycled card takes its actions along")
+	# A card a type switch carries to another slot makes its actions there, as a fresh card would.
+	menu._set_scroll(0.0); menu.media_filter = 0; menu.refresh()
+	var photos: Array = menu.rows.filter(func(row): return str(row.get("uri", "")).ends_with(".jpg"))
+	var first_photo: int = menu.rows.find(photos[1])
+	var moved: Node3D = menu._buttons.filter(func(button): return button.target == Library.ROW_BASE + first_photo)[0].node
+	click(menu, Library.FILTER_BASE + 2)
+	var carried_tile: Array = menu._buttons.filter(func(button): return button.node == moved)
+	check(first_photo > 0 and carried_tile.size() == 1 and carried_tile[0].target == Library.ROW_BASE + 1, "The second photo card is carried from slot %d to slot 1" % first_photo)
+	var placed := func() -> Array:
+		var tile0: Node3D = menu._buttons.filter(func(button): return button.target == Library.ROW_BASE + 1)[0].node
+		menu.update_pointer("right_hand", tile0.to_global(Vector3(0, -0.08, 0.6)), -tile0.global_basis.z, true)
+		var result: Array = actions.call(1).map(func(button): return str([button.target, button.enabled, menu._tips.get(button.target, ""),
+			(tile0.global_transform.affine_inverse() * button.node.global_position).snappedf(0.0001), button.rect.size]))
+		menu.update_pointer("right_hand", Vector3.ZERO, Vector3.FORWARD, false)
+		result.sort()
+		return result
+	var carried_actions: Array = placed.call()
+	menu.refresh()
+	var fresh_actions: Array = placed.call()
+	check(carried_actions.size() == 3 and carried_actions == fresh_actions, "A carried card's actions match a fresh card's: %s vs %s" % [carried_actions, fresh_actions])
+	capture.shutdown("test_complete"); capture.queue_free(); world.queue_free()
+
+## A type switch reflows the list inside the planes it already has: no regathering of the menu,
+## every list node on the plane of its render bit, inside the plane's captured rectangle.
+func reflow_planes(recent: RefCounted, view: String) -> void:
+	var world := Node3D.new(); root.add_child(world)
+	var camera := Camera3D.new(); world.add_child(camera)
+	var menu: Node3D = Library.new(); menu.collections.store = Favorites.new("user://library-filter-redraw-favorites")
+	world.add_child(menu); menu.set_process(false); menu.visible = true; menu.position.z = -1.4
+	menu.catalog = recent; menu.section = Library.Section.RECENT; menu.view_mode = view; menu.media_filter = 0; menu.refresh()
+	var capture := Capture.new(); world.add_child(capture)
+	capture.configure(world, camera, null, [menu], false, true); capture.set_process(false)
+	# The pointer is drawn with the first press; let its regathering settle before watching.
+	var filter_node: Node3D = menu._buttons.filter(func(button): return button.target == Library.FILTER_BASE)[0].node
+	menu.update_pointer("right_hand", filter_node.to_global(Vector3(0, 0, 1)), -filter_node.global_basis.z, true)
+	capture.update()
+	var scrollbars := {}
+	var repainted := []
+	var offered: Array = menu._buttons.map(func(button): return button.target - Library.FILTER_BASE).filter(func(value): return value >= 0 and value <= Library.LAST_FILTER)
+	var values: Array = []
+	for value in offered: values.append_array([value, 0] if value else [])
+	values.append_array(offered); values.reverse()
+	for value in values:
+		# As on the headset: the ray rests on the icon and its tooltip shows; holding the trigger
+		# puts the tip away. Both regather before the release switches the file type.
+		var icon: Node3D = menu._buttons.filter(func(button): return button.target == Library.FILTER_BASE + value)[0].node
+		menu.pointer_held = Callable()
+		menu.update_pointer("right_hand", icon.to_global(Vector3(0, 0, 1)), -icon.global_basis.z, true)
+		capture.update()
+		menu.pointer_held = func(_hand: String) -> bool: return true
+		menu.update_pointer("right_hand", icon.to_global(Vector3(0, 0, 1)), -icon.global_basis.z, true)
+		capture.update()
+		var list: Node3D = menu._list
+		var same: bool = menu.media_filter == value
+		var held: Array = capture.slots.filter(func(slot): return slot.used and slot.nodes.any(func(node): return is_instance_valid(node) and list.is_ancestor_of(node))).map(func(slot): return slot.index)
+		click(menu, Library.FILTER_BASE + value)
+		check(same or held.all(func(index): return capture._partial.has(index)),
+			"%s/filter %d repaints every plane its old rows were on: %s of %s" % [view, value, capture._partial, held])
+		check(menu._list == list and not capture.geometry_dirty, "%s/filter %d reflows without regathering the menu" % [view, value])
+		var used: int = capture.slots.filter(func(slot): return slot.used).size()
+		check(not capture.dirty and (same or not capture._partial.is_empty()) and capture._partial.size() < used,
+			"%s/filter %d repaints only the planes it changed: %d of %d" % [view, value, capture._partial.size(), used])
+		repainted.append(capture._partial.size())
+		capture.update()
+		var misplaced := []
+		for node in menu._list.find_children("*", "VisualInstance3D", true, false):
+			if node.has_meta("menu_eye_buffer") or not node.is_visible_in_tree(): continue
+			var holders: Array = capture.slots.filter(func(slot): return slot.used and slot.nodes.has(node))
+			if holders.size() != 1 or holders[0].camera.cull_mask != node.layers: misplaced.append(node.name); continue
+			var slot: Dictionary = holders[0]
+			var local: Vector3 = (slot.relative.affine_inverse() * (capture._root_pose().affine_inverse() * node.global_transform)).origin
+			if not slot.rect.grow(0.001).has_point(Vector2(local.x, local.y)): misplaced.append(str(node.name) + " outside")
+		check(misplaced.is_empty(), "%s/filter %d puts every list node on its plane: %s" % [view, value, misplaced.slice(0, 4)])
+		var bar: Array = menu._buttons.filter(func(button): return button.target == Library.SCROLLBAR)
+		var bar_nodes: Array = bar.map(func(button): return button.node) + ([menu._bar_thumb] if is_instance_valid(menu._bar_thumb) else [])
+		scrollbars[bar.size()] = scrollbars.get(bar.size(), 0) + 1
+		check(bar.size() == (1 if menu._max_scroll() > 0 else 0) and bar_nodes.size() == bar.size() * 2
+			and bar_nodes.all(func(node): return capture.slots.filter(func(slot): return slot.used and slot.nodes.has(node) and slot.camera.cull_mask == node.layers).size() == 1),
+			"%s/filter %d keeps a scrollbar exactly when the list scrolls, on its plane" % [view, value])
+	print("%s repainted planes per switch: %s" % [view, repainted])
+	if view == "list": check(scrollbars.size() == 2, "%s switches both add and drop the scrollbar: %s" % [view, scrollbars])
 	capture.shutdown("test_complete"); capture.queue_free(); world.queue_free()

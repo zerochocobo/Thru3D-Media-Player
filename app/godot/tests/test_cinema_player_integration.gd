@@ -479,6 +479,10 @@ func _auto_light_routes() -> void:
 	main.video.media.state = "idle"
 	main._sync_cinema_lights()
 	check(not main.cinema_environment.lights_on, "Auto keeps the house dark while a requested film is still opening")
+	main.video.media.state = "buffering"; main._cinema_lights_idle_since = Time.get_ticks_msec() - main.CINEMA_LIGHTS_UP_DELAY_MS - 1
+	main._sync_cinema_lights()
+	check(not main.cinema_environment.lights_on and main._film_dark() and not main._film_playing(),
+		"A seek's buffering keeps the house dark although the film is not reported as playing")
 	main.video.media.state = "paused"
 	main._sync_cinema_lights()
 	check(not main.cinema_environment.lights_on, "A brief stop does not flash the house lights")

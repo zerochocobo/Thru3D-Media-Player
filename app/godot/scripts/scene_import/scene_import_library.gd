@@ -50,6 +50,8 @@ func load_catalog() -> void:
 			"added": int(entry.get("added", 0)), "summary": entry.get("summary", {}) if entry.get("summary") is Dictionary else {}}
 		if _entry_valid(entry.get("entry")): entries[str(id)]["entry"] = entry.entry
 		if entry.get("backdrop") is String and not str(entry.backdrop).is_empty(): entries[str(id)]["backdrop"] = str(entry.backdrop).left(64)
+		if (entry.get("size") is float or entry.get("size") is int) and is_finite(entry.size) and not is_equal_approx(clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y), 1.0):
+			entries[str(id)]["size"] = clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y)
 		if entry.get("origin") is String and not str(entry.origin).is_empty(): entries[str(id)]["origin"] = str(entry.origin).left(64)
 		if _screen_valid(entry.get("screen")):
 			entries[str(id)]["screen"] = entry.screen
@@ -62,6 +64,25 @@ static func _entry_valid(value: Variant) -> bool:
 func entry(id: String) -> Variant:
 	var saved: Variant = entries.get(id, {}).get("entry")
 	return Transform3D(Basis(Vector3.UP, float(saved[3])), Vector3(saved[0], saved[1], saved[2])) if _entry_valid(saved) else null
+
+## How large the viewer shows a scene, as a share of the size it was modelled at: some arrive
+## with everything too big or too small for a person standing in them.
+const SIZE_RANGE := Vector2(0.25, 2.0)
+
+func size(id: String) -> float:
+	return clampf(float(entries.get(id, {}).get("size", 1.0)), SIZE_RANGE.x, SIZE_RANGE.y)
+
+func set_size(id: String, value: float) -> bool:
+	if not entries.has(id) or not is_finite(value): return false
+	var previous := size(id)
+	value = clampf(value, SIZE_RANGE.x, SIZE_RANGE.y)
+	if is_equal_approx(value, previous): return true
+	if is_equal_approx(value, 1.0): entries[id].erase("size")
+	else: entries[id]["size"] = value
+	if save_catalog(): return true
+	if is_equal_approx(previous, 1.0): entries[id].erase("size")
+	else: entries[id]["size"] = previous
+	return false
 
 ## The panorama the viewer put behind a scene that has no sky of its own; empty for none.
 func backdrop(id: String) -> String:

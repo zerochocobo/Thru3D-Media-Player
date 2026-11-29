@@ -1,0 +1,594 @@
+extends Node3D
+## Things a viewer puts in a scene: models and pictures they hold, turn, resize and leave
+## standing, over whatever is behind them (an imported scene, a panorama, the dark background
+## or passthrough). A model is the same file a scene is, read by the same loader under a much
+## smaller budget. This node sits at the origin of the place being decorated, so each thing's
+## own transform is its place there. See docs/design/SCENE_DECOR_CN.md.
+const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
+const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
+const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
+const CACHE := "user://scene_props/cache"
+## A render layer of their own, so the two lamps below light props and nothing else.
+const LAYER := 1 << 5
+## One model, and everything out at once. The viewer's own scanned figures run 95-150 thousand
+## triangles with 4K textures, and some close to a million. High is measured on Quest 3 (600
+## thousand triangles at 2048 textures: 9 ms of GPU, full rate; 900 thousand: 10 ms, still full
+## rate; 1.29 million: 69 frames a second; inside an imported scene 960 thousand ran at 58).
+## `smooth_triangles` is that line: what plays at full rate, scene and all. Passing it is the
+## viewer's choice, not a refusal: someone walking round a scene with no film on would rather have
+## the model than the frame rate, so the menus say how far over they are and let them. Low's line
+## is a guess that lets one or two ordinary figures in. `triangles` and `total_triangles` are only
+## there to keep the headset from running out of memory; draw calls are not a reason to refuse.
+const LIMITS := {
+	Budget.LOW: {"triangles": 2000000, "batches": 100000, "texture_bytes": 32 * 1024 * 1024, "texture_size": 1024,
+		"sky_width": 4096, "lights": 0, "file_bytes": 64 * 1024 * 1024, "total_triangles": 2000000, "smooth_triangles": 320000, "count": 6,
+		"images": 8, "image_size": 1024},
+	Budget.HIGH: {"triangles": 4000000, "batches": 100000, "texture_bytes": 64 * 1024 * 1024, "texture_size": 2048,
+		"sky_width": 4096, "lights": 0, "file_bytes": 128 * 1024 * 1024, "total_triangles": 4000000, "smooth_triangles": 1000000, "count": 8,
+		"images": 12, "image_size": 2048},
+}
+## A new model arrives this long on its longest side, a picture this long, this far ahead and this far below the eyes.
+const ARRIVAL_SIZE := 0.4
+const ARRIVAL_PICTURE := 0.6
+const ARRIVAL_AHEAD := 0.6
+const ARRIVAL_DROP := 0.25
+## Longest side, in metres, a prop can be squeezed or stretched to.
+const SIZE_RANGE := Vector2(0.03, 30.0)
+## A hand this close to a prop's surface takes it; otherwise the hand's ray picks, this far out.
+const TOUCH := 0.08
+const RAY_REACH := 12.0
+## Stick on the holding hand: forward and back as a share of the distance per second, sideways in turns per second.
+const PUSH_RATE := 1.5
+const SPIN_RATE := 0.5
+const HOLD_RANGE := Vector2(0.0, 15.0)
+## The other thing the stick does, once A has switched it: sideways resizes (doublings a second), forward and back tips it over.
+const SIZE_RATE := 1.0
+const TILT_RATE := 0.4
+## What the holding hand's stick does: "move" turns and sends away, "shape" resizes and tips.
+const STICK_MODES := ["move", "shape"]
+const HANDS := ["left_hand", "right_hand"]
+## Both faces of the box draw, so what shows is about twice this.
+const HALO := Color(0.35, 0.72, 1.0, 0.07)
+## The two pictures over a prop saying what the stick does now: sideways on the left, forward and back on the right.
+const HINT_GLYPHS := {
+	"turn": '<path d="M18.9 9.4A9 4 0 1 0 20.5 13.4M17 14.1L20.5 13.4 20.5 17M12 1.5V5.5M12 18.5V22.5"/>',
+	"push": '<path d="M12 3V21M8.5 6.5L12 3 15.5 6.5M6.5 15.5L12 21 17.5 15.5"/>',
+	"size": '<path d="M5 19L19 5M12.5 5H19V11.5M5 12.5V19H11.5"/>',
+	"tilt": '<g transform="rotate(-90 12 12)"><path d="M18.9 9.4A9 4 0 1 0 20.5 13.4M17 14.1L20.5 13.4 20.5 17M12 1.5V5.5M12 18.5V22.5"/></g>',
+}
+const HINTS := {"move": ["turn", "push"], "shape": ["size", "tilt"]}
+## After them, the key that changes the stick's job: A under the right thumb, X under the left.
+const HINT_KEYS := {"left_hand": '<path d="M-2.6 -3.4L2.6 3.4M2.6 -3.4L-2.6 3.4"/>', "right_hand": '<path d="M-2.8 3.4L0 -3.6 2.8 3.4M-1.7 1H1.7"/>'}
+const HINT_SHAPE := Vector2(70.0, 24.0)
+## The hint's height as a share of its distance from the eyes, so it reads the same near and far.
+const HINT_SIZE := 0.05
+
+## The list of things, or what is being read, changed.
+signal changed
+## Something was moved, resized, added by hand or taken away: the arrangement is worth saving.
+signal arranged
+## A hand should feel something: a prop came under it (light) or was taken (firm).
+signal felt(hand: String, strength: float)
+var app: Node
+## Grips take props only while the viewer is decorating.
+var active := false
+var busy := false
+var cache_dir := CACHE
+var error := ""
+## The numbers behind the last refusal: {triangles, limit, out, total_limit}; empty when it was not about size.
+var refused := {}
+## {node, id, kind, title, longest (metres at scale 1), radius (same), extent, triangles, batches, texture_bytes, cached}
+var items: Array[Dictionary] = []
+## The prop taken last, for the menu's actions on "this one"; empty when it is gone.
+var selected := {}
+var stick_mode := "move"
+## hand -> {item, offset}: the prop's transform in the hand's space, kept while the hand holds it.
+var _holds := {}
+## Both hands on one prop: {item, start, middle, along, apart}.
+var _pair := {}
+var _hover := {}
+var _halo := MeshInstance3D.new()
+var _hint := MeshInstance3D.new()
+var _hint_textures := {}
+var _hinted := {}
+var _key := DirectionalLight3D.new()
+var _fill := DirectionalLight3D.new()
+var _dim := 1.0
+var _generation := 0
+## The worker reading a picture; -1 when none. One at a time: `busy` holds the next back.
+var _picture_task := -1
+## Tests stand in for the controllers through these: (hand) -> Transform3D or null, (hand) -> [origin, direction] or null.
+var pose_source := Callable()
+var ray_source := Callable()
+## () -> Transform3D or null: the viewer's head, which the hint turns to face.
+var head_source := Callable()
+
+func setup(owner: Node) -> void:
+	app = owner
+	for lamp in [_key, _fill]:
+		lamp.light_cull_mask = LAYER
+		lamp.shadow_enabled = false
+		lamp.light_specular = 0.0
+		lamp.visible = false
+		add_child(lamp)
+	_key.rotation_degrees = Vector3(-50, 30, 0)
+	_fill.rotation_degrees = Vector3(25, -150, 0)
+	var box := BoxMesh.new()
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow.albedo_color = HALO
+	glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	box.material = glow
+	_halo.mesh = box
+	_halo.visible = false
+	_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_halo)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(HINT_SHAPE.x / HINT_SHAPE.y, 1.0)
+	var face := StandardMaterial3D.new()
+	face.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	face.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	face.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	# Over the prop it speaks for, never behind it.
+	face.no_depth_test = true
+	face.render_priority = 100
+	quad.material = face
+	_hint.mesh = quad
+	_hint.visible = false
+	_hint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_hint)
+
+## A bench can stand in its own numbers to find where a headset gives way.
+var limit_override := {}
+
+func limits(tier: String) -> Dictionary:
+	return limit_override if not limit_override.is_empty() else LIMITS.get(tier, LIMITS[Budget.LOW])
+
+func triangles() -> int:
+	var total := 0
+	for item in items: total += int(item.triangles)
+	return total
+
+func count(kind: String) -> int:
+	return items.filter(func(item: Dictionary) -> bool: return str(item.kind) == kind).size()
+
+## Reads `path` in the background. With `local` it goes where it stood (this node's space);
+## without, in front of `head` (the viewer's head, in the world). `id` names it in the library.
+func add(path: String, tier: String, head: Transform3D, id: String = "", kind: String = "model", local: Variant = null) -> void:
+	if busy: return
+	error = ""
+	refused = {}
+	if kind == "model" and Unity.is_bundle(path): error = "Unity scene bundles cannot be placed"
+	elif kind == "model" and count("model") >= int(limits(tier).count): error = "Too many models out at once"
+	elif kind == "image" and count("image") >= int(limits(tier).images): error = "Too many pictures out at once"
+	if not error.is_empty():
+		changed.emit()
+		return
+	busy = true
+	var generation := _generation
+	var options := {"tier": tier, "head": head, "id": id, "local": local}
+	if kind == "image":
+		var edge := int(limits(tier).image_size)
+		_picture_task = WorkerThreadPool.add_task(func() -> void:
+			var image := Image.load_from_file(path)
+			if image != null and not image.is_empty():
+				var longest := maxi(image.get_width(), image.get_height())
+				if longest > edge: image.resize(maxi(1, image.get_width() * edge / longest), maxi(1, image.get_height() * edge / longest), Image.INTERPOLATE_LANCZOS)
+				if image.is_compressed(): image.decompress()
+				image.generate_mipmaps()
+			_pictured.call_deferred(image, path, options, generation))
+		return
+	var loader := Loader.new()
+	loader.finished.connect(func(result: Dictionary) -> void: _loaded(result, options, generation))
+	# A tier name of its own keeps a prop's cache entry apart from the same file used as a scene.
+	loader.start(path, "prop-" + tier, {"limits": limits(tier), "cull": false, "cache_dir": cache_dir})
+
+func _loaded(result: Dictionary, options: Dictionary, generation: int) -> void:
+	if generation != _generation:
+		# Cleared while it was read: it belongs to a place the viewer has left.
+		if result.has("root"): (result.root as Node).free()
+		return
+	busy = false
+	var tier := str(options.tier)
+	if result.has("error"):
+		error = str(result.error)
+		changed.emit()
+		return
+	var root: Node3D = result.root
+	var info: Dictionary = result.info
+	var stats: Dictionary = info.stats
+	# A scene over budget loses its far objects; a prop has no far, so it is turned away whole.
+	# Judged against the limits as they are now: a cached reading carries the verdict of the day it was made.
+	var over: Array = ["triangles", "batches", "texture_bytes"].filter(func(name: String) -> bool: return int(stats[name]) > int(limits(tier)[name]))
+	if not over.is_empty(): error = "Model is too detailed to place"
+	elif triangles() + int(stats.triangles) > int(limits(tier).total_triangles): error = "No room left for this model"
+	if not error.is_empty() and (error == "No room left for this model" or over.has("triangles")):
+		refused = {"triangles": int(stats.triangles), "limit": int(limits(tier).triangles), "out": triangles(), "total_limit": int(limits(tier).total_triangles)}
+	var bounds: AABB = stats.bounds
+	var longest := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+	if error.is_empty() and longest <= 0.0: error = "Model has nothing to show"
+	if not error.is_empty():
+		root.free()
+		changed.emit()
+		return
+	# The holder's origin is the model's middle, so turning and resizing happen about it.
+	var holder := Node3D.new()
+	root.position -= bounds.get_center()
+	holder.add_child(root)
+	for node in root.find_children("*", "VisualInstance3D", true, false): (node as VisualInstance3D).layers |= LAYER
+	_arrive(holder, {"kind": "model", "title": str(info.get("name", "")), "longest": longest, "radius": bounds.size.length() * 0.5, "extent": bounds.size,
+		"triangles": int(stats.triangles), "batches": int(stats.batches), "texture_bytes": int(stats.texture_bytes),
+		"cached": bool(result.get("cached", false))}, options, ARRIVAL_SIZE)
+
+func _pictured(image: Image, path: String, options: Dictionary, generation: int) -> void:
+	# The pool keeps a finished task until it is collected.
+	if _picture_task >= 0: WorkerThreadPool.wait_for_task_completion(_picture_task)
+	_picture_task = -1
+	if generation != _generation: return
+	busy = false
+	if image == null or image.is_empty():
+		error = "Picture could not be read"
+		changed.emit()
+		return
+	var size := Vector2(image.get_width(), image.get_height()) / float(maxi(image.get_width(), image.get_height()))
+	var surface := StandardMaterial3D.new()
+	surface.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	surface.cull_mode = BaseMaterial3D.CULL_DISABLED
+	surface.albedo_texture = ImageTexture.create_from_image(image)
+	surface.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if image.detect_alpha() != Image.ALPHA_NONE: surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	surface.albedo_color = Color(_dim, _dim, _dim)
+	var quad := QuadMesh.new()
+	quad.size = size
+	quad.material = surface
+	var picture := MeshInstance3D.new()
+	picture.mesh = quad
+	picture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var holder := Node3D.new()
+	holder.add_child(picture)
+	_arrive(holder, {"kind": "image", "title": path.get_file().get_basename(), "longest": 1.0, "radius": size.length() * 0.5, "extent": Vector3(size.x, size.y, 0.02),
+		"triangles": 2, "batches": 1, "texture_bytes": image.get_width() * image.get_height() * 4 * 4 / 3, "cached": false, "surface": surface}, options, ARRIVAL_PICTURE)
+
+func _arrive(holder: Node3D, item: Dictionary, options: Dictionary, arrival: float) -> void:
+	holder.name = "Prop%d" % get_child_count()
+	add_child(holder)
+	if options.local is Transform3D: holder.transform = options.local
+	else:
+		var head: Transform3D = options.head
+		var ahead := -head.basis.z
+		ahead.y = 0.0
+		ahead = ahead.normalized() if ahead.length() > 0.2 else Vector3.FORWARD
+		# glTF models and pictures face +Z: that side is turned to the viewer.
+		holder.global_transform = Transform3D(Basis.looking_at(ahead).scaled(Vector3.ONE * (arrival / float(item.longest))),
+			head.origin + ahead * ARRIVAL_AHEAD + Vector3.DOWN * ARRIVAL_DROP)
+	item["node"] = holder
+	item["id"] = str(options.id)
+	items.append(item)
+	if not options.local is Transform3D:
+		selected = item
+		arranged.emit()
+	_light()
+	changed.emit()
+
+func clear() -> void:
+	_generation += 1
+	# A picture still being read is let finish, so the next read never overlaps it.
+	if _picture_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_picture_task)
+		_picture_task = -1
+	busy = false
+	_holds.clear()
+	_pair.clear()
+	_hover.clear()
+	selected = {}
+	_halo.visible = false
+	_hint.visible = false
+	for item in items: (item.node as Node).queue_free()
+	items.clear()
+	_light()
+	changed.emit()
+
+## Takes one prop away for good.
+func remove(item: Dictionary) -> void:
+	if not items.has(item): return
+	for hand in _holds.keys():
+		if _holds[hand].item == item: _holds.erase(hand)
+	_pair.clear()
+	if selected == item: selected = {}
+	items.erase(item)
+	(item.node as Node).queue_free()
+	_light()
+	arranged.emit()
+	changed.emit()
+
+## Every copy of a thing that left the library.
+func remove_id(id: String) -> void:
+	for item in items.filter(func(row: Dictionary) -> bool: return str(row.id) == id): remove(item)
+
+## Where everything stands, for the library: [{item, at}] in this node's space.
+func layout(pack: Callable) -> Array:
+	var rows: Array = []
+	for item in items:
+		if not str(item.id).is_empty(): rows.append({"item": str(item.id), "at": pack.call((item.node as Node3D).transform)})
+	return rows
+
+## Longest side of a prop as it stands now, in metres.
+func size_of(item: Dictionary) -> float:
+	return float(item.longest) * (item.node as Node3D).global_basis.get_scale().x
+
+func resize(item: Dictionary, metres: float) -> void:
+	var node: Node3D = item.node
+	node.global_basis = node.global_basis.orthonormalized().scaled(Vector3.ONE * (clampf(metres, SIZE_RANGE.x, SIZE_RANGE.y) / float(item.longest)))
+
+func holding() -> bool:
+	return not _holds.is_empty()
+
+## The prop a hand would take: the one it touches, else the nearest one its ray crosses.
+func pick(hand: String) -> Dictionary:
+	var pose: Variant = _pose(hand)
+	var best := {}
+	var nearest := INF
+	if pose is Transform3D:
+		for item in items:
+			var gap := ((item.node as Node3D).global_position - (pose as Transform3D).origin).length() - _reach(item)
+			if gap <= TOUCH and gap < nearest:
+				nearest = gap
+				best = item
+	if not best.is_empty(): return best
+	var ray: Variant = _ray(hand)
+	if not ray is Array: return {}
+	for item in items:
+		var to_centre: Vector3 = (item.node as Node3D).global_position - ray[0]
+		var along := to_centre.dot((ray[1] as Vector3).normalized())
+		if along < 0.0 or along > RAY_REACH: continue
+		if to_centre.length_squared() - along * along <= _reach(item) * _reach(item) and along < nearest:
+			nearest = along
+			best = item
+	return best
+
+func _reach(item: Dictionary) -> float:
+	return float(item.radius) * (item.node as Node3D).global_basis.get_scale().x
+
+## A grip went down. True when it took a prop (or joined the other hand on one), so nothing else acts on it.
+func press(hand: String) -> bool:
+	if not active or not visible: return false
+	var pose: Variant = _pose(hand)
+	if not pose is Transform3D or _holds.has(hand): return false
+	var other: String = HANDS[1 - HANDS.find(hand)]
+	# With one hand already holding, the second grip anywhere joins it: stretching needs no aim.
+	var item: Dictionary = _holds[other].item if _holds.has(other) else pick(hand)
+	if item.is_empty(): return false
+	_holds[hand] = {"item": item, "offset": (pose as Transform3D).affine_inverse() * (item.node as Node3D).global_transform}
+	if _holds.size() == 2: _begin_pair(item)
+	selected = item
+	_hover.clear()
+	_halo.visible = false
+	felt.emit(hand, 0.45)
+	changed.emit()
+	return true
+
+func release(hand: String) -> bool:
+	if not _holds.erase(hand): return false
+	_pair.clear()
+	# The hand that stays keeps the prop where the two left it.
+	for staying in _holds:
+		var pose: Variant = _pose(staying)
+		if pose is Transform3D: _holds[staying].offset = (pose as Transform3D).affine_inverse() * (_holds[staying].item.node as Node3D).global_transform
+	felt.emit(hand, 0.2)
+	arranged.emit()
+	return true
+
+func drop_all() -> void:
+	var held := not _holds.is_empty()
+	_holds.clear()
+	_pair.clear()
+	if held: arranged.emit()
+
+func _begin_pair(item: Dictionary) -> void:
+	var left: Variant = _pose(HANDS[0])
+	var right: Variant = _pose(HANDS[1])
+	if not left is Transform3D or not right is Transform3D: return
+	var across: Vector3 = (right as Transform3D).origin - (left as Transform3D).origin
+	_pair = {"item": item, "start": (item.node as Node3D).global_transform, "middle": ((left as Transform3D).origin + (right as Transform3D).origin) * 0.5,
+		"along": across.normalized() if across.length() > 0.01 else Vector3.RIGHT, "apart": maxf(across.length(), 0.01)}
+
+## A or X while decorating: the stick changes between its two jobs. Returns the mode now on.
+func switch_sticks() -> String:
+	stick_mode = STICK_MODES[(STICK_MODES.find(stick_mode) + 1) % STICK_MODES.size()]
+	for hand in HANDS: felt.emit(hand, 0.25)
+	changed.emit()
+	return stick_mode
+
+## Sticks while a prop is held by one hand. "move": that hand's stick sends it away or brings it
+## in, and turns it. "shape": sideways makes it larger or smaller, forward and back tips it over.
+func sticks(left: Vector2, right: Vector2, delta: float) -> void:
+	if _holds.size() != 1: return
+	var hand: String = _holds.keys()[0]
+	var stick := left if hand == HANDS[0] else right
+	var hold: Dictionary = _holds[hand]
+	var offset: Transform3D = hold.offset
+	if stick_mode == "shape":
+		var grip: Variant = _pose(hand)
+		if absf(stick.x) > 0.3:
+			var now := float(hold.item.longest) * offset.basis.get_scale().x
+			offset.basis = offset.basis.scaled(Vector3.ONE * (clampf(now * pow(2.0, stick.x * SIZE_RATE * delta), SIZE_RANGE.x, SIZE_RANGE.y) / now))
+		if absf(stick.y) > 0.3 and grip is Transform3D:
+			# About the level line across the viewer's sight of it: forward tips its top away.
+			var hands_basis := (grip as Transform3D).basis.orthonormalized()
+			var centre: Vector3 = (grip as Transform3D) * offset.origin
+			var head: Variant = _head()
+			var sight: Vector3 = centre - ((head as Transform3D).origin if head is Transform3D else (grip as Transform3D).origin)
+			sight.y = 0.0
+			var across := Vector3.UP.cross(sight.normalized()) if sight.length() > 0.01 else hands_basis.x
+			offset.basis = Basis((hands_basis.inverse() * across).normalized(), stick.y * TILT_RATE * TAU * delta) * offset.basis
+		hold.offset = offset
+		return
+	if absf(stick.y) > 0.3:
+		var distance := offset.origin.length()
+		var outward := offset.origin / distance if distance > 0.02 else Vector3.FORWARD
+		offset.origin = outward * clampf(distance + stick.y * PUSH_RATE * maxf(distance, 0.3) * delta, HOLD_RANGE.x, HOLD_RANGE.y)
+	var pose: Variant = _pose(hand)
+	if absf(stick.x) > 0.3 and pose is Transform3D:
+		# About the world's upright through the prop's middle, whatever way the hand is turned.
+		var upright := ((pose as Transform3D).basis.orthonormalized().inverse() * Vector3.UP).normalized()
+		offset.basis = Basis(upright, -stick.x * SPIN_RATE * TAU * delta) * offset.basis
+	hold.offset = offset
+
+func _process(_delta: float) -> void:
+	follow()
+	_point()
+
+## Moves held props with the hands. Public so a test can step it.
+func follow() -> void:
+	if _holds.is_empty(): return
+	if _holds.size() == 2 and not _pair.is_empty():
+		var left: Variant = _pose(HANDS[0])
+		var right: Variant = _pose(HANDS[1])
+		if not left is Transform3D or not right is Transform3D: return
+		var across: Vector3 = (right as Transform3D).origin - (left as Transform3D).origin
+		if across.length() < 0.01: return
+		var item: Dictionary = _pair.item
+		var start: Transform3D = _pair.start
+		var began := float(item.longest) * start.basis.get_scale().x
+		var factor := clampf(across.length() / float(_pair.apart), SIZE_RANGE.x / began, SIZE_RANGE.y / began)
+		var turn := Basis(Quaternion(_pair.along as Vector3, across.normalized()))
+		var middle: Vector3 = ((left as Transform3D).origin + (right as Transform3D).origin) * 0.5
+		(item.node as Node3D).global_transform = Transform3D(turn * start.basis * factor, middle + turn * (start.origin - (_pair.middle as Vector3)) * factor)
+		return
+	for hand in _holds:
+		var pose: Variant = _pose(hand)
+		if pose is Transform3D: (_holds[hand].item.node as Node3D).global_transform = (pose as Transform3D) * (_holds[hand].offset as Transform3D)
+
+## Shows which prop a grip would take, and lets the hand feel it come under. Public so a test can step it.
+func _point() -> void:
+	var shown := {}
+	var by: String = HANDS[1]
+	if active and visible and _holds.is_empty():
+		for hand in HANDS:
+			var item := pick(hand)
+			if _hover.get(hand, {}) != item:
+				_hover[hand] = item
+				if not item.is_empty(): felt.emit(hand, 0.12)
+			if shown.is_empty() and not item.is_empty():
+				shown = item
+				by = hand
+	elif not _hover.is_empty(): _hover.clear()
+	_halo.visible = not shown.is_empty()
+	if not shown.is_empty():
+		var node: Node3D = shown.node
+		_halo.global_transform = Transform3D(node.global_basis * Basis.from_scale((shown.extent as Vector3) * 1.04 + Vector3.ONE * 0.001), node.global_position)
+	if active and visible and not _holds.is_empty(): _show_hint(_holds.values()[0].item, _holds.keys()[0])
+	else: _show_hint(shown, by)
+
+## The prop the hint stands over right now; empty when it shows nothing. For tests and the debug report.
+func hinted() -> Dictionary:
+	return _hinted if _hint.visible else {}
+
+## Says over `item` what the stick does to it in the mode that is on, and which key on `hand` changes that.
+func _show_hint(item: Dictionary, hand: String) -> void:
+	var head: Variant = _head() if not item.is_empty() else null
+	_hint.visible = head is Transform3D
+	if not _hint.visible: return
+	_hinted = item
+	var picture := stick_mode + "/" + hand
+	if not _hint_textures.has(picture): _hint_textures[picture] = _hint_texture(HINTS[stick_mode], hand)
+	((_hint.mesh as QuadMesh).material as StandardMaterial3D).albedo_texture = _hint_textures[picture]
+	var node: Node3D = item.node
+	var eye: Vector3 = (head as Transform3D).origin
+	var away := (node.global_position - eye).length()
+	# How far the prop stands above its middle as it is turned now; a towering one keeps the hint in view.
+	var extent: Vector3 = item.extent
+	var rise := (absf(node.global_basis.x.y) * extent.x + absf(node.global_basis.y.y) * extent.y + absf(node.global_basis.z.y) * extent.z) * 0.5
+	var at := node.global_position + Vector3.UP * (minf(rise, away * 0.4) + away * HINT_SIZE)
+	var facing := eye - at
+	if facing.length() < 0.01:
+		_hint.visible = false
+		return
+	var size := clampf(facing.length() * HINT_SIZE, 0.02, 3.0)
+	_hint.global_transform = Transform3D(Basis.looking_at(-facing.normalized(), Vector3.UP).scaled(Vector3.ONE * size), at)
+
+func _hint_texture(glyphs: Array, hand: String) -> Texture2D:
+	var marks := ""
+	for index in glyphs.size():
+		marks += '<g transform="translate(%d 3) scale(0.75)" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">%s</g>' % [5 + index * 20, HINT_GLYPHS[glyphs[index]]]
+	# Two arrows chasing each other, then the key in its ring, in the accent the plate is edged with.
+	marks += '<g fill="none" stroke="#7cc8ff" stroke-linecap="round" stroke-linejoin="round"><path d="M46.5 9.5H51.5M49.7 7.5L51.7 9.5 49.7 11.5M51.5 14.5H46.5M48.3 12.5L46.3 14.5 48.3 16.5" stroke-width="1.1"/><circle cx="59.5" cy="12" r="6.6" stroke-width="1.2"/><g transform="translate(59.5 12)" stroke-width="1.5">%s</g></g>' % HINT_KEYS[hand]
+	var image := Image.new()
+	if image.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="560" height="192" viewBox="0 0 70 24"><rect x="0.6" y="0.6" width="68.8" height="22.8" rx="11.4" fill="#0b1118" fill-opacity="0.8" stroke="#5cb8ff" stroke-opacity="0.7" stroke-width="0.7"/><path d="M24 7V17M44.5 7V17" stroke="white" stroke-opacity="0.25" stroke-width="0.6"/>%s</svg>' % marks) != OK: return null
+	image.fix_alpha_edges()
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+## Where a hand's ray should end: the middle of what it holds, the near side of what it points
+## at, or null for nothing.
+func aim(hand: String) -> Variant:
+	if _holds.has(hand): return (_holds[hand].item.node as Node3D).global_position
+	var item: Dictionary = _hover.get(hand, {})
+	if item.is_empty() or not _holds.is_empty(): return null
+	var centre: Vector3 = (item.node as Node3D).global_position
+	var ray: Variant = _ray(hand)
+	if not ray is Array: return centre
+	var direction: Vector3 = (ray[1] as Vector3).normalized()
+	var along := (centre - (ray[0] as Vector3)).dot(direction)
+	var inside := _reach(item) * _reach(item) - ((centre - (ray[0] as Vector3)).length_squared() - along * along)
+	if along <= 0.0 or inside < 0.0: return centre
+	var near := along - sqrt(inside)
+	return (ray[0] as Vector3) + direction * near if near > 0.02 else centre
+
+## The prop under a hand's grip right now; empty when none. For tests and the debug report.
+func hovered(hand: String) -> Dictionary:
+	return _hover.get(hand, {})
+
+## The share of full brightness everything shows at: props dim with their scene for a film.
+func set_dim(level: float) -> void:
+	if is_equal_approx(level, _dim): return
+	_dim = clampf(level, 0.0, 1.0)
+	for item in items:
+		if item.has("surface"): (item.surface as StandardMaterial3D).albedo_color = Color(_dim, _dim, _dim)
+	_light()
+
+## The two lamps make up for what the surroundings do not give: all of it over passthrough or a
+## dark background, little in a scene that already has ambient light.
+func _light() -> void:
+	var surroundings: Environment = app.get("display").environment if app and app.get("display") else null
+	var ambient := 0.0
+	if surroundings and surroundings.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR:
+		ambient = clampf(surroundings.ambient_light_energy * surroundings.ambient_light_color.get_luminance(), 0.0, 1.0)
+	_key.light_energy = lerpf(1.1, 0.4, ambient) * _dim
+	_fill.light_energy = lerpf(0.4, 0.0, ambient) * _dim
+	var lit := count("model") > 0
+	_key.visible = lit
+	_fill.visible = lit and _fill.light_energy > 0.02
+
+func relight() -> void:
+	_light()
+
+func _pose(hand: String) -> Variant:
+	if not pose_source.is_null(): return pose_source.call(hand)
+	var tracker := XRServer.get_tracker(hand) as XRPositionalTracker
+	if tracker == null or not tracker.has_pose("grip") or app == null: return null
+	var grip := tracker.get_pose("grip")
+	if not grip.has_tracking_data or grip.tracking_confidence == XRPose.XR_TRACKING_CONFIDENCE_NONE: return null
+	return ((app.get("xr_origin") as Node3D).global_transform * grip.get_adjusted_transform()).orthonormalized()
+
+func _ray(hand: String) -> Variant:
+	if not ray_source.is_null(): return ray_source.call(hand)
+	return app._controller_ray(hand) if app and app.has_method("_controller_ray") else null
+
+func _head() -> Variant:
+	if not head_source.is_null(): return head_source.call()
+	var camera: Variant = app.get("xr_camera") if app else null
+	return (camera as Node3D).global_transform if camera is Node3D and (camera as Node3D).is_inside_tree() else null
+
+func snapshot() -> Dictionary:
+	var rows := []
+	for item in items:
+		var node: Node3D = item.node
+		rows.append({"id": item.id, "kind": item.kind, "title": item.title, "size": size_of(item), "triangles": item.triangles, "batches": item.batches,
+			"texture_bytes": item.texture_bytes, "cached": item.cached, "position": [node.global_position.x, node.global_position.y, node.global_position.z]})
+	return {"props": rows, "triangles": triangles(), "busy": busy, "error": error, "active": active, "held": _holds.keys(), "stick_mode": stick_mode, "hinted": str(hinted().get("id", "")), "key": _key.light_energy, "fill": _fill.light_energy if _fill.visible else 0.0}
+
+func _exit_tree() -> void:
+	if _picture_task >= 0: WorkerThreadPool.wait_for_task_completion(_picture_task)
+	_picture_task = -1

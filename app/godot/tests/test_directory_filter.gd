@@ -76,6 +76,19 @@ func run() -> void:
 	var anchor := menu.capture_position()
 	click(menu, menu.SubtitleFilter.OPEN); menu.subtitle_filter.apply("44"); click(menu, menu.SubtitleFilter.OPEN)
 	check(is_equal_approx(menu.scroll, menu.Presentation.position(menu.rows, anchor, 1)), "Close restores unfiltered scroll anchor")
+	click(menu, menu.SubtitleFilter.OPEN); click(menu, menu.SubtitleFilter.OPEN)
+	menu._smb_entries = [{"id":"share/props","title":"Props","container":true}, {"uri":"smb://saved/share/a.mp4","title":"a.mp4"},
+		{"uri":"smb://saved/share/statue.glb","title":"statue.glb"}, {"uri":"smb://saved/share/room.fbx","title":"room.fbx"}]
+	menu.media_filter = 0; menu.refresh()
+	var icons: Array = menu._buttons.filter(func(button): return button.target >= Library.FILTER_BASE and button.target <= Library.FILTER_BASE + Library.LAST_FILTER)
+	icons.sort_custom(func(a,b): return a.rect.position.x < b.rect.position.x)
+	check(icons.back().target == Library.FILTER_BASE + Library.MODEL_FILTER, "A folder ends its file types with 3D models")
+	check(icons.slice(1).all(func(button): return button.node.get_children().all(func(child): return not child is Label3D or child.text.is_empty()) and not str(menu._tips.get(button.target, "")).is_empty()),
+		"File types are icons whose names are tooltips")
+	check(icons[0].target == Library.FILTER_BASE and icons[0].node.get_child(0).text == menu.I18n.t("All"), "All keeps its word")
+	click(menu, Library.FILTER_BASE + Library.MODEL_FILTER)
+	check(menu.media_filter == Library.MODEL_FILTER and menu.rows.map(func(row): return row.title) in [["Props", "room.fbx", "statue.glb"], ["Props", "statue.glb", "room.fbx"]],
+		"3D models list the folder's model files and its folders: %s" % [menu.rows.map(func(row): return row.title)])
 	var store := Favorites.new("user://directory-filter-favorites")
 	for spec in [["folder", "folder://fixture"], ["video", "file:///film.mp4"], ["image", "file:///photo.jpg"]]:
 		store.entries[store.key_for(spec[1])] = {"uri":spec[1],"kind":spec[0],"title":spec[0],"added":1}
@@ -89,6 +102,7 @@ func run() -> void:
 	check(menu.rows.size() == 1 and menu.rows[0].has("unlock_favorites"), "Folder filter never hides unlock entry")
 	store.locked = false; menu.collections.switch_tab(0)
 	check(menu.media_filter == 0 and not menu._buttons.any(func(button):return button.target == Library.FILTER_BASE + 3), "Recent list has no folder-only category")
+	check(not menu._buttons.any(func(button):return button.target == Library.FILTER_BASE + Library.MODEL_FILTER), "Recent list has no 3D model category")
 	menu.free(); await process_frame
 	for failure in failures: push_error(failure)
 	print("Directory filter checks=%d failures=%d" % [checks,failures.size()])

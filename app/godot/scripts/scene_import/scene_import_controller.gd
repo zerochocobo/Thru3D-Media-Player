@@ -14,6 +14,8 @@ const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
 const Panorama := preload("res://scripts/app_background.gd")
 ## The card that stands for a file still being copied in.
 const ADDING := "adding"
+## On a lamp: the reach it was made with, before the scene's size was applied.
+const LIGHT_REACH := "scene_reach"
 const SECTION := "scene_import"
 const BAKE_STEPS := [1.0, 0.5, 0.0]
 const THUMBNAIL_SIZE := Vector2i(384, 216)
@@ -146,7 +148,7 @@ func snapshot() -> Dictionary:
 		"stage": stage, "stage_progress": snappedf(fraction, 0.01) if fraction >= 0.0 else -1.0,
 		"error": error if not error.is_empty() else library.error, "bake": bake, "tier": tier(), "screen_light": screen_light,
 		"gallery": {"rows": gallery.snapshot(library.origins()), "anchor": str(app.settings.get_value(SECTION, "gallery_anchor", ""))},
-		"baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "own_sky": _sky != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": motion.prepared or motion.mode == Motion.FIXED}
+		"baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "own_sky": _sky != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": motion.prepared or motion.mode == Motion.FIXED}
 
 func add(uri: String, title: String, bytes: int = -1) -> void:
 	error = ""
@@ -211,6 +213,17 @@ func remove(ids: Array) -> void:
 	if ids.has(active_id) or ids.has(pending_id): deactivate()
 	for id in ids: _thumbnails.erase(str(id))
 	library.remove(ids)
+	# What the viewer had standing in those scenes goes with them.
+	var decor: Variant = app.get("scene_decor")
+	if decor != null: decor.forget_scenes(ids)
+
+## The scene on show as a place to put things in: where its own space sits in the world; null when none shows.
+func space() -> Variant:
+	return _root.global_transform if _shown and _root != null else null
+
+## The share of its own brightness the scene shows at now (down while a film plays).
+func dimmed() -> float:
+	return _dimmed if _shown else 1.0
 
 func activate(id: String) -> void:
 	if not library.entries.has(id) or not pending_id.is_empty(): return
@@ -250,7 +263,9 @@ func _loaded(result: Dictionary, id: String) -> void:
 	# A place the viewer picked for this scene comes before the one the scene or its layout gives.
 	var chosen: Variant = library.entry(id)
 	_spawn = chosen if chosen is Transform3D else (info.layout.spawn as Transform3D).orthonormalized()
-	_root.transform = facing * _spawn.affine_inverse()
+	var size := library.size(id)
+	_root.transform = facing * Transform3D(Basis.from_scale(Vector3.ONE * size), Vector3.ZERO) * _spawn.affine_inverse()
+	_size_lights(size)
 	_root.visible = false
 	app.add_child(_root)
 	_sky_tint = (_sky.sky_material as ShaderMaterial).get_shader_parameter("tint") if _sky and _sky.sky_material is ShaderMaterial else null
@@ -266,6 +281,41 @@ func _loaded(result: Dictionary, id: String) -> void:
 	if not result.get("cached", false): library.note_summary(id, tier(), info)
 	app._update_background()
 	_capture_thumbnail(id)
+
+## How large the scene is shown now, as a share of the size it was modelled at.
+func size() -> float:
+	return _root.global_basis.get_scale().x if _root != null else 1.0
+
+## Shows the scene larger or smaller about the floor under the viewer, and remembers it for this scene.
+func set_size(value: float) -> bool:
+	if not _shown or not library.entries.has(active_id): return false
+	if not library.set_size(active_id, value):
+		error = "Could not save scene library"
+		return false
+	error = ""
+	var factor := library.size(active_id) / size()
+	if is_equal_approx(factor, 1.0): return true
+	var under := _feet() + Vector3.UP * _raised
+	_root.global_transform = Transform3D(Basis.from_scale(Vector3.ONE * factor), under - under * factor) * _root.global_transform
+	motion.resize_home(_spawn.origin, factor)
+	_size_lights(size())
+	_pin_applied = []
+	_place_screen()
+	return true
+
+## A lamp's reach is in metres whatever its node's scale: it is kept in step with the scene's size.
+func _size_lights(size: float) -> void:
+	for light in _root.find_children("*", "Light3D", true, false):
+		var reach := "omni_range" if light is OmniLight3D else "spot_range" if light is SpotLight3D else ""
+		if reach.is_empty(): continue
+		if not light.has_meta(LIGHT_REACH): light.set_meta(LIGHT_REACH, light.get(reach))
+		light.set(reach, float(light.get_meta(LIGHT_REACH)) * size)
+
+## A place kept in the scene's space, out in the world: where it is, turned as it was, never resized.
+func _out(place: Transform3D) -> Transform3D:
+	var pose := _root.global_transform * place
+	pose.basis = pose.basis.orthonormalized()
+	return pose
 
 ## The scene menu chose a background: an imported scene only lives on the dark one it set itself.
 func background_selected() -> void:
@@ -321,7 +371,7 @@ func _place_screen() -> void:
 	if video == null or app.get("photo_active") or video.geometry != Geometry.Geometry.FLAT or not video.has_method("set_flat_world_pose"): return
 	if screen_pinned():
 		# Kept by the middle of its bottom edge, so a resized screen still stands where it stood.
-		var pose: Transform3D = _root.global_transform * (_pin as Transform3D)
+		var pose := _out(_pin as Transform3D)
 		pose.origin += pose.basis.y * _screen_height(video) * 0.5
 		video.set_flat_world_pose(pose)
 		_pin_applied = [_root.global_transform, video._flat.size, video.screen_rotation, video.global_transform * video.flat_pose]
@@ -338,9 +388,11 @@ static func _screen_height(video: Node) -> float:
 func _probe_screen(id: String) -> void:
 	# Lying, the viewer looks up: a screen ahead at floor level would be out of sight.
 	if _screen_task >= 0 or _root == null or posture == "lie": return
-	var eye := _spawn.origin + Vector3.UP * eye_height()
+	# Worked out in the scene's own space, where the viewer's metre is this long.
+	var metre := 1.0 / size()
+	var eye := _spawn.origin + Vector3.UP * eye_height() * metre
 	var heading := Basis(Vector3.UP, _spawn.basis.get_euler().y)
-	var reach := maxf(float(app.video.screen_distance), Layout.SCREEN_NEAREST) + Layout.SCREEN_WALL_GAP
+	var reach := (maxf(float(app.video.screen_distance), Layout.SCREEN_NEAREST) + Layout.SCREEN_WALL_GAP) * metre
 	var jobs := Layout.probe_jobs(_root, eye, heading, reach)
 	var generation := _screen_generation
 	_screen_task = WorkerThreadPool.add_task(func() -> void:
@@ -355,7 +407,8 @@ func _probed(id: String, generation: int, eye: Vector3, heading: Basis, free: fl
 		if _root != null and generation != _screen_generation and library.screen_pin(active_id) == null: _probe_screen(active_id)
 		return
 	var video: Node = app.get("video")
-	var place := Layout.default_screen(eye, _spawn.origin.y, heading, float(video.screen_distance), free, _screen_height(video))
+	var metre := 1.0 / size()
+	var place := Layout.default_screen(eye, _spawn.origin.y, heading, float(video.screen_distance) * metre, free, _screen_height(video) * metre)
 	_follow_place = place
 	_place_following()
 	if _calibrated: _follow_place = null
@@ -364,7 +417,7 @@ func _probed(id: String, generation: int, eye: Vector3, heading: Basis, free: fl
 func _place_following() -> void:
 	var video: Node = app.get("video")
 	if video == null or app.get("photo_active") or video.geometry != Geometry.Geometry.FLAT or screen_pinned(): return
-	var pose: Transform3D = _root.global_transform * (_follow_place as Transform3D)
+	var pose := _out(_follow_place as Transform3D)
 	pose.origin += pose.basis.y * _screen_height(video) * 0.5
 	video.set_flat_world_pose(pose)
 	# Following from here on, not from where the last scene had it.
@@ -709,7 +762,7 @@ func _capture_thumbnail(id: String, retake: bool = false) -> void:
 	app.add_child(viewport)
 	var eyes := eye_height(POSTURES[library.entry_pose(id) % POSTURES.size()]) if library.entry(id) is Transform3D else EYE_HEIGHT
 	# The scene may be raised for the viewer's posture; the picture is taken from the entry point itself.
-	camera.global_transform = scene.global_transform * _spawn * Transform3D(Basis.IDENTITY, Vector3(0, eyes, 0))
+	camera.global_transform = _out(_spawn * Transform3D(Basis.IDENTITY, Vector3(0, eyes / size(), 0)))
 	camera.current = true
 	for frame in 3: await get_tree().process_frame
 	await RenderingServer.frame_post_draw

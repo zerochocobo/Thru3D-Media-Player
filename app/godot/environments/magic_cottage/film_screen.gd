@@ -43,6 +43,18 @@ func attach(config: ConfigFile) -> void:
 	var roll: Variant = config.get_value(SECTION, "rotation", 0.)
 	angle = float(roll) if (roll is float or roll is int) and is_finite(float(roll)) else 0.
 
+## The attic's screen always stands upright and only turns about the vertical. A drag that ran into the
+## walls used to keep the pitch it picked up on the way, so the screen tipped further each time until it
+## lay on the floor. A screen saved tipped past usefulness turns to face the seat.
+static func upright(basis: Basis, origin: Vector3) -> Basis:
+	var back := basis.z
+	back.y = 0.
+	if back.length() < .35:
+		back = SEAT - origin
+		back.y = 0.
+	if back.length() < .001: back = Vector3.BACK
+	return Basis.looking_at(-back.normalized(), Vector3.UP)
+
 func mark_changed() -> void:
 	dirty = true
 	changed_at = Time.get_ticks_msec()
@@ -60,6 +72,10 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile) -> void:
 		if not is_equal_approx(video.screen_rotation, last_angle):
 			angle = video.screen_rotation
 			mark_changed()
+	var standing := upright(local_pose.basis, local_pose.origin)
+	if not standing.is_equal_approx(local_pose.basis):
+		local_pose.basis = standing
+		mark_changed()
 	var base: Vector2 = video._screen_base
 	var fit := minf(4.5 / maxf(.01, base.x), 2.55 / maxf(.01, base.y))
 	var oriented := local_pose.basis * Basis(Vector3.FORWARD, deg_to_rad(angle))

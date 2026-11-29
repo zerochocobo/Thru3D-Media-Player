@@ -129,9 +129,24 @@ func draw_list_row(slot: int, row: Dictionary, centre: Vector2, parent: Node3D) 
 ## A grid card's hover actions are made the first time it is pointed at (2026-11-28): three
 ## buttons on every card were most of the cost of redrawing a page of recent files.
 var _pending_actions := {}
+const CARD_ACTIONS := [PLAY_ROW, DIRECTORY_ROW, REMOVE_ROW]
 
 func forget_pending_actions() -> void:
 	_pending_actions.clear()
+
+## A card carried to another slot by a file-type switch (library_menu._reflow_rows): what it
+## has not made yet is made at its new slot and place. Its tooltips, set ahead under CARD_ACTIONS,
+## are moved by the menu.
+func take_pending_actions(row_id: int) -> Dictionary:
+	var pending: Dictionary = _pending_actions.get(row_id, {})
+	_pending_actions.erase(row_id)
+	return pending
+
+func move_pending_actions(pending: Dictionary, slot: int, offset: Vector2, parent: Node3D) -> void:
+	if pending.is_empty(): return
+	pending.args[0] = slot; pending.args[2] = pending.args[2] + offset
+	pending.parent = parent; pending.args[5] = parent
+	_pending_actions[menu.ROW_BASE + slot] = pending
 
 func _card_actions(slot: int, row: Dictionary, centre: Vector2, folder: bool, location: Dictionary, parent: Node3D) -> void:
 	var spacing := 0.05 if folder else 0.085
@@ -159,7 +174,7 @@ func make_actions(row_id: int) -> void:
 	var buttons: int = menu._buttons.size()
 	var children: int = pending.parent.get_child_count()
 	menu.set_meta("composition_adopting", true)
-	pending.make.call()
+	_card_actions.callv(pending.args)
 	menu.set_meta("composition_adopting", false)
 	menu.adopt_row_nodes(row_id - menu.ROW_BASE, menu._buttons.slice(buttons), pending.parent.get_children().slice(children), pending.tile)
 
@@ -278,7 +293,7 @@ func home_rows() -> Array[Dictionary]:
 		row.kind = str(entry.get("kind", "image" if menu.ImageInfo.is_image(str(entry.get("uri", "")), str(entry.get("title", ""))) else "video"))
 		if row.kind == "folder": row.title = Location.folder_title(location_for(row), str(entry.get("title", "")))
 		elif row.kind in ["archive", "pdf"] and location_for(row).get("type") == "archive": row.title = Location.folder_title(location_for(row), str(entry.get("title", "")))
-		row.icon = "folder" if row.kind in ["folder", "archive", "pdf"] else {"image": "image", "book": "bookmark", "audio": "music"}.get(row.kind, "video")
+		row.icon = "folder" if row.kind in ["folder", "archive", "pdf"] else {"image": "image", "book": "book", "audio": "music"}.get(row.kind, "video")
 		row.detail = ""; row.position_ms = int(entry.get("position_ms", 0)); row.duration_ms = int(entry.get("duration_ms", -1))
 		if home_tab == 1 and store.protected:
 			var recent: Dictionary = entry.get("private", {}).get("recent", {})
@@ -339,7 +354,7 @@ func decorate_row(slot: int, row: Dictionary, centre: Vector2, grid: bool, paren
 		if not folder: menu._tips[DIRECTORY_ROW + slot] = menu.I18n.t("Open location" if not location.is_empty() else "Location unavailable")
 		menu._tips[REMOVE_ROW + slot] = menu.I18n.t(_remove_tip(row))
 		_pending_actions[menu.ROW_BASE + slot] = {"tile": tile.back().node if not tile.is_empty() else null,
-			"parent": parent, "make": _card_actions.bind(slot, row, centre, folder, location, parent)}
+			"parent": parent, "args": [slot, row, centre, folder, location, parent]}
 	else:
 		_row_button(SELECT_ROW, slot, Vector2(-0.48 if menu.compact else -0.405, centre.y), "check" if selection.has(str(row.uri)) else "checkbox", "Select", true, parent)
 		if not folder: _row_button(DIRECTORY_ROW, slot, Vector2(0.37 if menu.compact else 0.65, centre.y), "folder", "Open location", not location.is_empty(), parent)

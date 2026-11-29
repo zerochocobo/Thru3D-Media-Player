@@ -32,6 +32,7 @@ import javax.microedition.khronos.opengles.GL10
 class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     private val closed = AtomicBoolean(false)
     private val systemVolume = SystemMediaVolume { activity?.applicationContext }
+    private val keyboardDraft = SystemKeyboardDraft { activity }
     @UsedByGodot fun system_media_volume(): String = systemVolume.status()
     @UsedByGodot fun set_system_media_volume(percent: Double, showUi: Boolean): Long = systemVolume.set(percent, showUi)
     @Volatile private var signalsReady = false
@@ -1217,6 +1218,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (!closed.get()) emitSignal("scene_file_imported", id, json)
     }
     @UsedByGodot fun import_scene_file(uri: String, title: String): Int = if (closed.get()) -1 else sceneFiles.start(uri, title)
+    /** The same copy for a thing to put in a scene; it answers through scene_file_imported as well. */
+    @UsedByGodot fun import_prop_file(uri: String, title: String): Int = if (closed.get()) -1 else sceneFiles.start(uri, title, SceneFileImport.props)
     @UsedByGodot fun cancel_scene_file_import(id: Int) = sceneFiles.cancel(id)
     @UsedByGodot fun scene_file_import_progress(id: Int): Double = sceneFiles.progress(id)
     internal fun requestMpvPlayerCommand(json: String): Int {
@@ -1364,7 +1367,11 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     override fun onMainDestroy() { close() }
     override fun onGodotTerminating() { close() }
 
+    /** The system keyboard's own text and caret; see [SystemKeyboardDraft]. */
+    @UsedByGodot fun system_keyboard_draft(): String = keyboardDraft.read()
+
     private fun close() {
+        keyboardDraft.close()
         artworkPlayer.close()
         CrashRecords.cleanExit()
         webVideoResolver.close()

@@ -7,6 +7,7 @@ const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
+const Props := preload("res://scripts/scene_import/scene_props.gd")
 var _host: Node
 var _root: Node3D
 var _busy := false
@@ -24,6 +25,8 @@ func run(host: Node, command: Dictionary) -> void:
 			_library(label, command)
 		"gallery":
 			_gallery(label, command)
+		"prop":
+			_prop(label, command)
 		"look":
 			if _root: Unity.set_look(_root, float(command.get("exposure", 1.0)), float(command.get("bake", 1.0)))
 			_report(label, {"look": _root != null})
@@ -55,6 +58,7 @@ func _library(label: String, command: Dictionary) -> void:
 			while not is_equal_approx(scenes.screen_light, float(command.get("level", 0.7))): scenes.cycle_screen_light()
 		"remove": scenes.remove([id])
 		"pin": scenes.set_screen_pinned(bool(command.get("on", true)))
+		"size": scenes.set_size(float(command.get("value", 1.0)))
 		# Stands in for a teleport: the scene moves under the viewer by `offset`.
 		"shift":
 			var offset: Variant = command.get("offset")
@@ -99,6 +103,106 @@ func _gallery(label: String, command: Dictionary) -> void:
 	var entry: Dictionary = scenes.library.entries.get(str(card.get("id", "")), {})
 	_report(label, {"card": card, "seconds": (Time.get_ticks_msec() - started) / 1000.0, "active": scenes.active_id, "scene_error": scenes.error,
 		"entry": entry.get("entry"), "backdrop": entry.get("backdrop", ""), "title": entry.get("title", ""), "thumb": FileAccess.file_exists(scenes.library.thumbnail_path(str(card.get("id", ""))))})
+
+## Things put in a scene, driven the way the menu and the hands drive them. step =
+##   add (uri, name: copy a file in and put it out) | put (title) | mode (on) | take (which) |
+##   remove (title) | enter (title) | menu (on: the scene menu's decorating page) |
+##   raw (path, count, tier: copies straight from a file, unsaved, for load benches) | clear |
+##   size (metres) | limits (any of the budget's numbers, for benches past the budget) |
+##   pose (left, right: [x, y, z] in the head's space or null; ray: bool) to stand in for the
+##   controllers, or pose with neither to give them back | press, release (hand) |
+##   stick (left, right: [x, y], seconds) | state.
+func _prop(label: String, command: Dictionary) -> void:
+	var decor: Node = _host.get("scene_decor")
+	if decor == null:
+		_report(label, {"error": "decorating is off"})
+		return
+	var props: Node3D = decor.props
+	var wanted := str(command.get("title", ""))
+	var id := ""
+	for row in decor.library.rows():
+		if str(row.title) == wanted: id = str(row.id)
+	var started := Time.get_ticks_msec()
+	var head: Transform3D = (_host.xr_camera as Node3D).global_transform
+	match str(command.get("step", "state")):
+		"add": decor.add_files([{"uri": str(command.get("uri", "")), "title": str(command.get("name", "")), "bytes": int(command.get("bytes", -1))}])
+		"put": decor.put(id)
+		"mode": decor.set_decorating(bool(command.get("on", true)))
+		"take": decor.take_back(str(command.get("which", "selected")))
+		"remove": decor.remove([id])
+		"enter": decor.enter(id)
+		"menu":
+			if bool(command.get("on", true)) != bool(_host.scenery_menu.visible): _host.scenery.open()
+			if _host.scenery_menu.visible: _host.scenery_menu.show_decor()
+		"raw":
+			Platform.configure()
+			decor.set_decorating(true)
+			var tier := str(command.get("tier", decor.tier()))
+			for copy in clampi(int(command.get("count", 1)), 1, 32):
+				props.add(str(command.get("path", "")), tier, head)
+				while props.busy: await get_tree().process_frame
+				if not str(props.error).is_empty(): break
+				# Copies stand in rows of four, so each can be seen and taken.
+				(props.items[-1].node as Node3D).global_position += head.basis.x * 0.5 * (copy % 4 - 1.5) + Vector3.UP * 0.5 * (copy / 4) - head.basis.z * 0.4
+		"clear": props.clear()
+		"size":
+			for item in props.items: props.resize(item, float(command.get("metres", Props.ARRIVAL_SIZE)))
+		"limits":
+			var limits: Dictionary = (Props.LIMITS[decor.tier()] as Dictionary).duplicate()
+			for key in limits:
+				if command.has(key): limits[key] = int(command[key])
+			props.limit_override = limits
+		"pose":
+			var hands := {}
+			for side in ["left", "right"]:
+				var at: Variant = command.get(side)
+				if at is Array and at.size() == 3: hands[side + "_hand"] = head * Transform3D(Basis.IDENTITY, Vector3(at[0], at[1], at[2]))
+			var rays: bool = command.get("ray", false)
+			props.pose_source = (func(hand: String) -> Variant: return hands.get(hand)) if not hands.is_empty() else Callable()
+			props.ray_source = (func(hand: String) -> Variant:
+				var pose: Variant = hands.get(hand)
+				return [pose.origin, -pose.basis.z] if rays and pose is Transform3D else null) if not hands.is_empty() else Callable()
+		"press": command["pressed"] = _host._decor_grip(str(command.get("hand", "right_hand")))
+		"release": command["released"] = props.release(str(command.get("hand", "right_hand")))
+		"switch": command["switched"] = decor.switch_sticks()
+		"stick":
+			var left: Variant = command.get("left", [0, 0])
+			var right: Variant = command.get("right", [0, 0])
+			var until := Time.get_ticks_msec() + int(float(command.get("seconds", 0.5)) * 1000.0)
+			while Time.get_ticks_msec() < until:
+				props.sticks(Vector2(left[0], left[1]), Vector2(right[0], right[1]), get_process_delta_time())
+				await get_tree().process_frame
+	# Let a copy and every read finish before reporting, within a bound.
+	var deadline := Time.get_ticks_msec() + int(command.get("wait_ms", 120000))
+	await get_tree().process_frame
+	while (decor.library.busy or not decor._adds.is_empty() or not decor._queue.is_empty() or props.busy or decor._entering) and Time.get_ticks_msec() < deadline: await get_tree().process_frame
+	for frame in 8: await get_tree().process_frame
+	var state: Dictionary = props.snapshot()
+	state["decor"] = decor.snapshot()
+	state["seconds"] = (Time.get_ticks_msec() - started) / 1000.0
+	state["memory"] = _memory()
+	state["background"] = str(_host.background.choice)
+	state["saved"] = decor.library.placed(str(decor.place))
+	for key in ["pressed", "released", "switched"]:
+		if command.has(key): state[key] = command[key]
+	# Where the real controllers are, as the hands would be read without a stand-in.
+	var tracked := {}
+	var stand_in: Callable = props.pose_source
+	props.pose_source = Callable()
+	for hand in Props.HANDS:
+		var pose: Variant = props._pose(hand)
+		tracked[hand] = var_to_str((head.affine_inverse() * (pose as Transform3D)).origin) if pose is Transform3D else "untracked"
+	props.pose_source = stand_in
+	state["hands_from_head"] = tracked
+	# Each thing as the viewer sees it: [right, up, back] of the head, then its longest side.
+	var seen := []
+	for item in props.items:
+		var at: Vector3 = head.affine_inverse() * (item.node as Node3D).global_position
+		seen.append([snappedf(at.x, 0.001), snappedf(at.y, 0.001), snappedf(at.z, 0.001), snappedf(props.size_of(item), 0.001)])
+	state["from_head"] = seen
+	var scenes: Node = _host.get("scene_import")
+	state["scene"] = str(scenes.active_id) if scenes else ""
+	_report(label, state)
 
 func _clear() -> void:
 	if _root:

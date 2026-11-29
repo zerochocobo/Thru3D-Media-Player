@@ -2,6 +2,117 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.2",
+      "date": "2026-11-29",
+      "title": {
+        "zh": "场景装饰与资料库浏览",
+        "zh_Hant": "場景裝飾與資料庫瀏覽",
+        "en": "Scene decoration and library browsing",
+        "ja": "シーンの装飾とライブラリの改善"
+      },
+      "items": [
+        {
+          "id": "scene-decoration",
+          "text": {
+            "zh": "新增场景装饰。在场景菜单的「装饰」中添加 GLB、FBX 模型或 JPG、PNG、WebP 图片。可用手柄移动、旋转和缩放摆件，导入场景、全景、纯黑和透视背景各自保存布置。",
+            "zh_Hant": "新增場景裝飾。在場景選單的「裝飾」中加入 GLB、FBX 模型或 JPG、PNG、WebP 圖片。可用控制器移動、旋轉和縮放擺件，匯入場景、全景、純黑和透視背景各自儲存布置。",
+            "en": "Decorate imported scenes, panoramas, black backgrounds and passthrough with GLB or FBX models and JPG, PNG or WebP images. Use the controllers to move, rotate and resize objects. Each scene or background saves its own layout.",
+            "ja": "インポートしたシーン、パノラマ、黒背景、パススルーにGLB・FBXモデルやJPG・PNG・WebP画像を配置できます。コントローラーで移動・回転・拡大縮小でき、配置はシーンや背景ごとに保存されます。"
+          }
+        },
+        {
+          "id": "scene-model-triangle-counts",
+          "text": {
+            "zh": "新增模型面数与性能提示。装饰页可查看单个模型、场景和摆件的面数。超过流畅参考值时仍可摆放，并提示可能掉帧。超过加载上限时会说明原因。",
+            "zh_Hant": "新增模型面數與效能提示。裝飾頁可查看單個模型、場景和擺件的面數。超過流暢參考值時仍可擺放，並提示可能掉幀。超過載入上限時會說明原因。",
+            "en": "The decoration menu shows triangle counts for individual models, the scene and its placed objects. You can still place objects above the recommended count, with a warning about possible frame drops. The app explains when a model exceeds the loading limit.",
+            "ja": "装飾メニューでモデルごと、シーン、配置済みアイテムのポリゴン数を確認できます。推奨値を超えても配置でき、フレームレートが下がる可能性を表示します。読み込み上限を超えた場合は理由が表示されます。"
+          }
+        },
+        {
+          "id": "open-model-from-library",
+          "text": {
+            "zh": "新增模型文件入口。在资料库点选 GLB、FBX，可作为独立场景打开，也可放进支持装饰的当前场景。选项会说明用途和不可用的原因。",
+            "zh_Hant": "新增模型檔案入口。在資料庫選取 GLB、FBX，可作為獨立場景開啟，也可放入支援裝飾的目前場景。選項會說明用途和無法使用的原因。",
+            "en": "Select a GLB or FBX file in the library to open it as a scene or place it in the current scene if it supports decoration. The dialog explains each option and why it may be unavailable.",
+            "ja": "ライブラリでGLB・FBXファイルを選び、シーンとして開いたり、装飾に対応した現在のシーンに配置したりできます。ダイアログには各選択肢の使い方と、利用できない場合の理由が表示されます。"
+          }
+        },
+        {
+          "id": "imported-scene-size",
+          "text": {
+            "zh": "新增导入场景大小调节。在场景设置中可调为原尺寸的 25%–200%，按场景记忆。",
+            "zh_Hant": "新增匯入場景大小調整。在場景設定中可調為原始大小的 25%–200%，依場景記憶。",
+            "en": "Resize imported scenes from 25% to 200% of their original size in Scene Settings. The size is saved per scene.",
+            "ja": "シーン設定でインポートしたシーンを元のサイズの25～200%に調整でき、倍率はシーンごとに保存されます。"
+          }
+        },
+        {
+          "id": "library-model-filter",
+          "text": {
+            "zh": "新增「3D 模型」筛选。浏览资料库文件夹时，可快速找到 GLB、FBX 等场景文件。",
+            "zh_Hant": "新增「3D 模型」篩選。瀏覽資料庫資料夾時，可快速找到 GLB、FBX 等場景檔案。",
+            "en": "Use the new 3D Model filter in library folders to find GLB, FBX and other scene files.",
+            "ja": "ライブラリのフォルダーで新しい「3Dモデル」フィルターを使うと、GLB・FBXなどのシーンファイルを探しやすくなります。"
+          }
+        },
+        {
+          "id": "library-file-type-icons-and-switching",
+          "text": {
+            "zh": "改善资料库类型切换。各类型使用图标，指向后显示名称。「全部」保留文字。切换时列表就地更新，书籍统一使用书本图标。",
+            "zh_Hant": "改善資料庫類型切換。各類型使用圖示，指向後顯示名稱。「全部」保留文字。切換時清單就地更新，書籍統一使用書本圖示。",
+            "en": "File-type filters use icons with hover labels, with All shown as text. The list updates in place when switching types, and books use a book icon throughout.",
+            "ja": "ファイル種類のフィルターはアイコンで表示され、指すと名前が表示されます。「すべて」は文字で表示され、種類を切り替えると一覧がその場で更新されます。書籍には本のアイコンを使用します。"
+          }
+        },
+        {
+          "id": "disc-image-open-diagnostics",
+          "text": {
+            "zh": "改善光盘镜像打开失败的诊断。预检失败时会复查镜像头部和卷识别信息，便于通过日志排查。",
+            "zh_Hant": "改善光碟映像開啟失敗的診斷。預檢失敗時會複查映像開頭和磁碟區識別資訊，便於透過記錄排查。",
+            "en": "When a disc image fails its initial check, the player rechecks the header and volume identification data to help diagnose the issue from logs.",
+            "ja": "ディスクイメージの事前確認に失敗したときに、ヘッダーとボリューム識別情報を再確認し、ログから原因を調べやすくしました。"
+          }
+        },
+        {
+          "id": "attic-seek-dimming",
+          "text": {
+            "zh": "修复魔法阁楼观影时拖动进度或跳转缓冲导致房间变亮的问题。灯光会保持调暗，直到播放停止。",
+            "zh_Hant": "修復魔法閣樓觀影時拖曳進度或跳轉緩衝導致房間變亮的問題。燈光會保持調暗，直到播放停止。",
+            "en": "Fixed Wizard’s Attic lighting briefly brightening when seeking or buffering after a jump. The room stays dim until playback stops.",
+            "ja": "魔法使いの屋根裏でシークや移動後のバッファリング時に部屋が明るくなる問題を修正しました。再生が停止するまで照明を暗く保ちます。"
+          }
+        },
+        {
+          "id": "attic-upright-screen-dragging",
+          "text": {
+            "zh": "修复魔法阁楼的屏幕拖到墙边或地面时逐渐倾斜的问题。拖动时屏幕保持直立，已保存的严重倾斜位置会自动恢复朝向座位。",
+            "zh_Hant": "修復魔法閣樓的螢幕拖到牆邊或地面時逐漸傾斜的問題。拖曳時螢幕保持直立，已儲存的嚴重傾斜位置會自動恢復朝向座位。",
+            "en": "Fixed the Wizard’s Attic screen tipping when dragged against walls or the floor. The screen stays upright when dragged. Severely tilted saved placements are restored to face the seat.",
+            "ja": "魔法使いの屋根裏でスクリーンを壁や床までドラッグすると傾いていく問題を修正しました。移動中も画面は直立し、大きく傾いた状態で保存されていた画面は座席の方を向くように戻ります。"
+          }
+        },
+        {
+          "id": "airplay-expand-preserve-window",
+          "text": {
+            "zh": "修复部分 AirPlay 小窗尝试展开时黑屏的问题。镜像暂时无法切换到播放器时会继续在小窗播放，展开按钮会闪烁提示。",
+            "zh_Hant": "修復部分 AirPlay 小視窗嘗試展開時黑畫面的問題。鏡像暫時無法切換到播放器時會繼續在小視窗播放，展開按鈕會閃爍提示。",
+            "en": "Fixed a black screen when trying to expand some AirPlay streams. If the stream is temporarily unable to switch to the player, playback stays in the small window and the expand button flashes.",
+            "ja": "一部のAirPlayミラーリングで拡大を試みると画面が暗転する問題を修正しました。プレイヤーへの切り替えが一時的にできない場合は、小窓で再生を続け、拡大ボタンが点滅します。"
+          }
+        },
+        {
+          "id": "system-keyboard-inline-edits",
+          "text": {
+            "zh": "修复系统键盘编辑错位。把光标移到文件名、网址等文字中间修改时，确认后会保留键盘输入框中的编辑结果。",
+            "zh_Hant": "修復系統鍵盤編輯錯位。將游標移到檔案名稱、網址等文字中間修改時，確認後會保留鍵盤輸入框中的編輯結果。",
+            "en": "Fixed misplaced edits when moving the cursor within a file name, web address or other text in the system keyboard. Confirming now keeps the text shown in the keyboard’s field.",
+            "ja": "システムキーボードでファイル名やURLなどの途中にカーソルを移して編集すると、修正箇所がずれる問題を修正しました。確定後はキーボードの入力欄に表示された内容が反映されます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.1",
       "date": "2026-11-28",
       "title": {

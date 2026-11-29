@@ -16,7 +16,8 @@ class Bridge extends "res://tests/test_cast_listening.gd".Host:
 	func dlna_receiver_detach() -> void: pass
 	func airplay_receiver_poll() -> String: return JSON.stringify({"active": 7, "player_active": live})
 	func airplay_receiver_open_player(epoch: int) -> bool: live = epoch == 7; return live
-	func airplay_receiver_suspend(_epoch: int) -> bool: live = false; return true
+	var suspends := 0
+	func airplay_receiver_suspend(_epoch: int) -> bool: live = false; suspends += 1; return true
 	func airplay_receiver_disconnect(_epoch: int) -> void: disconnects += 1
 	func airplay_receiver_captions(epoch: int, language: String) -> bool: speech.append([epoch, language]); return epoch == 7
 	func airplay_receiver_caption_status(_epoch: int) -> String: return JSON.stringify(live_report)
@@ -52,6 +53,14 @@ func run() -> void:
 	var size: Vector2 = window.size
 	video.open_local("http://192.0.2.1/ordinary.mp4", "Ordinary", 0, false)
 	video.requested_play = false; video.control.observe(42000, 120000)
+	var suspends: int = bridge.suspends
+	mirror.status = {"resumable": false}
+	mirror._open_player()
+	check(not mirror.player_mode and bridge.suspends == suspends and window.visible, "No retained GOP keeps the PiP playing instead of parking it")
+	check(window.refused_target == 10, "Refused expansion flashes the expand button")
+	await create_timer(window.REFUSE_SECONDS + 0.1).timeout
+	check(window.refused_target == -1, "Refusal flash clears by itself")
+	mirror.status = {"resumable": true}
 	mirror._open_player()
 	check(mirror.player_mode and bridge.live and not window.visible, "PiP transfers its sender to the normal player")
 	check(video.local_uri == "airplayvideo://7" and video.cast_token == 7 and owner.player_menu == owner.video_menu, "AirPlay uses the same video display and menu as DLNA")
