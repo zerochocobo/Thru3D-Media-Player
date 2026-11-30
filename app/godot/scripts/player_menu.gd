@@ -2024,7 +2024,7 @@ func _refresh_depth() -> void:
 	var span := _depth_span()
 	var strength := float(_state.get("depth_strength", _depth_default())) if _state.get("depth_requested", false) else 0.0
 	var fraction := DepthStrength.to_fraction(strength, _depth_track_maximum())
-	var boost := clampf(strength - DepthStrength.MAX, 0.0, 1.0) if _depth_boost_available() and _depth_boost else 0.0
+	var boost := clampf((strength - DepthStrength.MAX) / (DepthStrength.VIDEO_MAX - DepthStrength.MAX), 0.0, 1.0) if _depth_boost_available() and _depth_boost else 0.0
 	var height := span.y - span.x
 	_depth_fill.visible = fraction > 0
 	_depth_fill.mesh.size.y = maxf(0.001, height * fraction)
@@ -2052,7 +2052,7 @@ func _set_depth_at(y: float) -> void:
 	var fraction := (y - span.x) / (span.y - span.x)
 	var strength := DepthStrength.from_fraction(fraction, _depth_track_maximum())
 	if _depth_boost_available() and _depth_boost and y > span.y:
-		strength = DepthStrength.clamp_value(DepthStrength.MAX + (y - span.y) / BOOST_HEIGHT, DepthStrength.VIDEO_MAX)
+		strength = DepthStrength.clamp_value(DepthStrength.MAX + (y - span.y) / BOOST_HEIGHT * (DepthStrength.VIDEO_MAX - DepthStrength.MAX), DepthStrength.VIDEO_MAX)
 	if fraction < 0.02: strength = 0.0 # Small bottom dead zone makes Off easy to reach.
 	var level := roundi(strength * 100)
 	if level == _depth_sent: return
@@ -2541,7 +2541,8 @@ func _draw_panel() -> void:
 	var alpha_fps: bool = section == 1 and _enabled("alpha")
 	var depth_position_setting: bool = section == 1 and _cast_allowed(DepthPosition.KEY)
 	var height := 0.12 + tile_rows * 0.105 + (0.175 + ((0.085 + (0.355 if _alpha_expanded else 0.0)) if alpha_fps else 0.0) if section == 1 else 0.36)
-	var depth_rows: Array = DEPTH_GROUP_SETTINGS.filter(_cast_allowed) if section == 1 else []
+	# Steady edges is for edge stretching only: with the layered fill its row leaves, title and all.
+	var depth_rows: Array = DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch")) if section == 1 else []
 	var depth_foreground_setting: bool = section == 1 and _cast_allowed(DepthForeground.KEY)
 	var depth_group: bool = depth_position_setting or depth_foreground_setting or not depth_rows.is_empty()
 	if depth_group: height += 0.085 + ((depth_rows.size() + (1 if depth_position_setting else 0) + (1 if depth_foreground_setting else 0)) * 0.085 if _depth_expanded else 0.0)
@@ -2937,12 +2938,10 @@ func _setting_choices(operation: String) -> Dictionary:
 			if _state.get("depth_render", "stretch") != "stretch": return {}
 			return DepthEdgeSteady.choice(bool(_state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT)))
 		"depth_edge_fade":
-			# Set with the stretch limit of the near map, like steady edges: stretch only.
-			if _state.get("depth_render", "stretch") != "stretch": return {}
 			return DepthEdgeFade.choice(bool(_state.get("depth_edge_fade", DepthEdgeFade.DEFAULT)))
 		"depth_render":
 			return {"key": "depth_render", "value": _state.get("depth_render", "stretch"), "choices": [
-				{"value": "fill", "label": "Fill gaps", "hint": "Fills the background behind moving edges"},
+				{"value": "fill", "label": "Layered fill", "hint": "Fills the background behind moving edges"},
 				{"value": "stretch", "label": "Stretch edges", "hint": "Stretches edges, like spatial photos"}]}
 		"audio":
 			if not _enabled("audio") or _state.get("audio_options", []).is_empty(): return {}
@@ -3462,7 +3461,8 @@ func _enabled(operation: String) -> bool:
 		"depth": return has_video and not _state.get("spatial_video", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("stereo", false)
 		"depth_strength": return _can_depth()
 		"depth_render": return has_video
-		"depth_edge_steady", "depth_edge_fade": return has_video and _state.get("depth_render", "stretch") == "stretch"
+		"depth_edge_steady": return has_video and _state.get("depth_render", "stretch") == "stretch"
+		"depth_edge_fade": return has_video
 		"depth_text_protection": return false
 		"subtitles": return has_video
 		"capabilities": return _state.get("capabilities_available", false)
@@ -3493,7 +3493,7 @@ func _caption_text(operation: String) -> String:
 		"depth_edge_steady": return "On" if _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT) else "Off"
 		"depth_edge_fade": return "On" if _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT) else "Off"
 		"hdr_to_sdr": return "Off" if _state.get("hdr_to_sdr", HdrToSdr.ON) == HdrToSdr.OFF else "On"
-		"depth_render": return "Fill gaps" if _state.get("depth_render", "stretch") == "fill" else "Stretch edges"
+		"depth_render": return "Layered fill" if _state.get("depth_render", "stretch") == "fill" else "Stretch edges"
 		"stop": return "Close video"
 		"stereo": return ("TB" if _state.get("top_bottom", false) else "SBS") if _state.get("stereo", false) else "2D"
 		"stereo_view": return StereoView.MODES[clampi(int(_state.get("viewing_eye", 0)), 0, 2)]

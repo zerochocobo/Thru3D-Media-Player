@@ -68,6 +68,10 @@ var display_preferences_path := "user://settings/server_views.cfg"
 var _location_pending := {}
 # Same-run navigation only; never written to history or account preferences.
 var _section_return := {}
+## A multi-part film started without its detail page waits for the part list,
+## so previous/next stay within its parts instead of the surrounding library.
+var _play_after_detail := {}
+const PART_MARKER := "(?i)(?:^|[ ._-])(?:cd|part|pt|disc|disk)[ ._-]?[0-9]{1,9}(?=[ ._-]|$)"
 
 func leave_section() -> void:
 	if menu.section != menu.Section.MEDIA_SERVER or not _section_return.is_empty(): return
@@ -135,6 +139,7 @@ func cancel() -> void:
 	_location_pending.clear()
 	sort_query.clear()
 	gallery.capture.clear()
+	_play_after_detail = {}
 	generation += 1
 	for id in pending.keys():
 		# A sent DELETE may finish after navigation. Keep its result for local cleanup.
@@ -222,6 +227,8 @@ func receive(id: int, payload: String) -> bool:
 		return true
 	if not data is Dictionary or int(data.get("generation", -1)) != generation or data.get("server_id", "") != expected.server_id: return true
 	if expected.action not in ["cover", "folder_artwork"]: busy = false
+	if expected.action == "detail" and not _play_after_detail.is_empty() and str(expected.get("scene_id", "")) == str(_play_after_detail.node.get("id", "")):
+		_play_with_parts(data.get("detail", {}) if data.get("state") == "ready" else {}); return true
 	if data.get("state") != "ready":
 		if expected.action == "cover": failed_covers[_request_image_key(expected)] = true
 		elif expected.action == "folder_artwork": _cache_folder_artwork(str(expected.scene_id), {})
@@ -705,12 +712,37 @@ func choose(row: Dictionary) -> void:
 	elif row.has("edit_server"): cancel(); menu.account_panel.open("server", true)
 	menu.refresh()
 
-func _play(node: Dictionary, position: int) -> void:
+func _play(node: Dictionary, position: int, load_parts: bool = true) -> void:
+	if load_parts and _needs_parts(node):
+		cancel(); _play_after_detail = {"node": node.duplicate(true), "position": position}
+		request("detail", {"scene_id": str(node.id)}); menu.refresh(); return
 	menu.collections.selected_location = preload("res://scripts/media_location.gd").capture(menu, node)
 	menu.collections.selected_entry = node.duplicate(true)
 	selection = node.duplicate(true); selection.start_ms = position
 	menu.remember_playback_context()
 	menu.dismiss(); menu.chosen.emit(str(node.uri), str(node.get("title", "Video")))
+
+func _needs_parts(node: Dictionary) -> bool:
+	if node.get("kind", "video") == "image" or str(node.get("id", "")).is_empty() or server.get("provider") == "fnos": return false
+	var uri := str(node.get("uri", ""))
+	if detail.get("parts", []).any(func(part): return part.get("uri", "") == uri or part.get("versions", []).any(func(version): return version.get("uri", "") == uri)): return false
+	if int(node.get("part_count", 1)) > 1: return true
+	var marker := RegEx.create_from_string(PART_MARKER)
+	return marker.search(str(node.get("basename", ""))) != null or marker.search(str(node.get("title", ""))) != null
+
+func _play_with_parts(loaded: Dictionary) -> void:
+	var node: Dictionary = _play_after_detail.node; var position: int = _play_after_detail.position
+	_play_after_detail = {}; menu.status = ""
+	var parts: Array = loaded.get("parts", [])
+	var chosen := {}
+	for part in parts:
+		if str(part.get("id", "")) == str(node.id): chosen = part; break
+	if chosen.is_empty() and not parts.is_empty() and str(loaded.get("id", "")) == str(node.id): chosen = parts[0]
+	if chosen.is_empty(): _play(node, position, false); return
+	# The current view stays as it was; only the part list feeds the playback queue.
+	detail = loaded; gallery.selected_versions.clear()
+	var playing: Dictionary = gallery.version_node(chosen)
+	_play(playing, position if position >= 0 else int(playing.get("position_ms", -1)))
 
 func open_actor(actor: Dictionary) -> void:
 	_remember(); actor_name = str(actor.get("name", "")); labels.clear(); folder_path.clear()

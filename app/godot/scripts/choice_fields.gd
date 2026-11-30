@@ -234,7 +234,7 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sliders[target] = {"span": row.span, "left": left, "width": rail_width, "fill": fill, "knob": knob,
 		"label": label, "unit": row.unit, "node": node, "signed": row.get("signed", false), "decimals": row.get("decimals", 1),
-		"value_labels": row.get("value_labels", [])}
+		"value_labels": row.get("value_labels", []), "times": float(row.get("times", 0.0))}
 	if row.has("nudge_step"):
 		for index in 2:
 			var step := float(row.nudge_step) * (-1 if index == 0 else 1)
@@ -283,6 +283,9 @@ func _refresh_slider(target: int, value: float) -> void:
 	# Stepped levels read as their names (Off, Low...) rather than numbers.
 	var names: Array = slider.get("value_labels", [])
 	if not names.is_empty(): slider.label.text = menu.I18n.t(str(names[clampi(roundi((value - slider.span.x) / slider.span.z), 0, names.size() - 1)]))
+	# A share of something else also reads as the product, e.g. "80% · ×4.0".
+	var times: float = slider.get("times", 0.0)
+	if times > 0.0: slider.label.text += " · ×" + _short_number(times * value / 100.0)
 	if slider.has("reset"):
 		slider.reset.enabled = not same(value, slider.reset_value)
 		if slider.get("reset_when_changed", false): slider.reset.node.visible = slider.reset.enabled
@@ -337,6 +340,12 @@ static func trim_range(value: Vector2, edge: int, position: float, span: Vector3
 	if edge == 0: value.x = clampf(number, span.x, value.y - gap)
 	else: value.y = clampf(number, value.x + gap, span.y)
 	return value
+
+static func _short_number(value: float) -> String:
+	if value >= 10.0: return "%.0f" % value
+	if value >= 1.0: return "%.1f" % value
+	if value >= 0.1: return "%.2f" % value
+	return "%.3f" % value
 
 func _preview_slider(point: Vector3) -> void:
 	var span: Vector3 = capture.item.span

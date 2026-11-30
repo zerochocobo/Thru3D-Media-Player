@@ -1,6 +1,7 @@
 extends SceneTree
 ## Packs the exported workshop for the player.
-## Args: <workshop.glb | existing workshop.res> <destination .res>
+## Args: <workshop.glb | existing workshop.res> <destination .res> [skin .json]
+## A skin (tools/magic_cottage/skins) names other textures for the surface slots and other glow colours.
 ## Either input goes through the same finishing pass, so the shipped resource can be
 ## refreshed without Blender as well as rebuilt from the master.
 ##
@@ -23,8 +24,10 @@ const LIGHT_LIFT := 2.0
 const EMBER_LIFT := 3.0
 # The brew glows teal on its own; glass, brass and glaze use the sheen shader.
 const BREW_LIFT := 1.8
+const Film := preload("res://environments/magic_cottage/film_screen.gd")
 const SHEEN := preload("res://environments/magic_cottage/room_sheen.gdshader")
-const HELD := ["Settle", "Jug", "Dose0", "Dose1", "Dose2", "Dose3", "Dose4", "Dose5"]
+# The planter is lifted to the hand and seen from every side, so it is never turned to the seat.
+const HELD := ["Settle", "Jug", "Planter", "Dose0", "Dose1", "Dose2", "Dose3", "Dose4", "Dose5"]
 const SEAT := Vector3(0, 1.15, 1.82)
 # Seated head room: lean, turn and look up from the cushion.
 const HEAD := [Vector3.ZERO, Vector3(-.3, 0, 0), Vector3(.3, 0, 0), Vector3(0, .25, 0), Vector3(0, -.2, 0),
@@ -33,10 +36,12 @@ const HEAD := [Vector3.ZERO, Vector3(-.3, 0, 0), Vector3(.3, 0, 0), Vector3(0, .
 const LIFT := Vector3(0, -.95, 0)
 
 var hall: Node3D
+var skin := {}
 var space: PhysicsDirectSpaceState3D
 
 func _initialize() -> void:
 	var paths := OS.get_cmdline_user_args()
+	if paths.size() > 2: skin = JSON.parse_string(FileAccess.get_file_as_string(paths[2]))
 	if paths[0].ends_with(".res") or paths[0].ends_with(".tres"):
 		hall = (load(paths[0]) as PackedScene).instantiate()
 	else:
@@ -69,14 +74,45 @@ func _pack(destination: String) -> void:
 	for node in hall.get_children():
 		if node is MeshInstance3D:
 			turned += finish(node, materials)
+	# A skin's front wall has its own frames, sills and drapes: the film screen stops before them.
+	if not skin.is_empty(): hall.set_meta("screen_front", front_map())
 	hall.get_parent().remove_child(hall)
 	var packed := PackedScene.new()
 	var err := packed.pack(hall)
 	if err == OK:
 		err = ResourceSaver.save(packed, destination, ResourceSaver.FLAG_COMPRESS)
-	print("WORKSHOP PACK ", error_string(err), " ", hall.get_child_count(), " nodes, ", turned, " triangles turned to the seat")
+	var triangles := 0
+	for node in hall.get_children():
+		if node is MeshInstance3D:
+			for surface in node.mesh.get_surface_count(): triangles += node.mesh.surface_get_array_index_len(surface) / 3
+	print("WORKSHOP PACK ", error_string(err), " ", hall.get_child_count(), " nodes, ", triangles, " triangles, ", turned, " of them turned to the seat")
 	hall.free()
 	quit(err)
+
+## How far each patch of the front wall reaches into the room (see film_screen.gd front_depth).
+func front_map() -> PackedFloat32Array:
+	var depth := PackedFloat32Array()
+	depth.resize(Film.FRONT_COLS * Film.FRONT_ROWS)
+	depth.fill(Film.FRONT_NONE)
+	for node in hall.get_children():
+		if not node is MeshInstance3D: continue
+		for s in node.mesh.get_surface_count():
+			var arrays: Array = node.mesh.surface_get_arrays(s)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			for t in index.size() / 3:
+				var a: Vector3 = node.transform * points[index[t * 3]]
+				var b: Vector3 = node.transform * points[index[t * 3 + 1]]
+				var c: Vector3 = node.transform * points[index[t * 3 + 2]]
+				var lo := a.min(b).min(c)
+				var hi := a.max(b).max(c)
+				# Only what belongs to the wall: nothing reaching back into the room, and not the floor.
+				if hi.z > Film.FRONT_ZONE or lo.z < -5.3 or hi.y < .05: continue
+				for row in range(Film.front_cell(lo.y, Film.FRONT_ROWS, 0.), Film.front_cell(hi.y, Film.FRONT_ROWS, 0.) + 1):
+					for col in range(Film.front_cell(lo.x, Film.FRONT_COLS, Film.FRONT_LEFT), Film.front_cell(hi.x, Film.FRONT_COLS, Film.FRONT_LEFT) + 1):
+						var at := row * Film.FRONT_COLS + col
+						depth[at] = maxf(depth[at], hi.z)
+	return depth
 
 func seen(from: Vector3, point: Vector3) -> bool:
 	var direction := (point - from).normalized()
@@ -114,7 +150,9 @@ func face_seat(item: MeshInstance3D, arrays: Array, eyes: Array[Vector3]) -> int
 	for t in index.size() / 3:
 		var a := index[t * 3]; var b := index[t * 3 + 1]; var c := index[t * 3 + 2]
 		var centre := (points[a] + points[b] + points[c]) / 3.
-		var face := normals[a] + normals[b] + normals[c]
+		# The side the triangle is drawn from. Smoothed corner normals lean over a rim and used to
+		# turn half of its triangles, which left a sawtooth edge seen from anywhere but the seat.
+		var face := (points[c] - points[a]).cross(points[b] - points[a])
 		var visible := false
 		for eye in eyes:
 			if face.dot(eye - centre) >= 0.: continue
@@ -159,9 +197,18 @@ func room_material(material: Material, held: bool, materials: Dictionary) -> Mat
 	copy.vertex_color_use_as_albedo = true
 	var lift := srgb(EMBER_LIFT if copy.resource_name == "ember" else BREW_LIFT if copy.resource_name == "brew" else LIGHT_LIFT)
 	copy.albedo_color = Color(copy.albedo_color.r * lift, copy.albedo_color.g * lift, copy.albedo_color.b * lift, copy.albedo_color.a)
-	if TEXTURES.has(copy.resource_name): copy.albedo_texture = load(TEXTURES[copy.resource_name])
+	if skin.get("textures", {}).has(copy.resource_name): copy.albedo_texture = skin_texture(skin.textures[copy.resource_name])
+	elif TEXTURES.has(copy.resource_name): copy.albedo_texture = load(TEXTURES[copy.resource_name])
+	if copy.resource_name == "ember" and skin.has("ember"): copy.emission = Color(skin.ember[0], skin.ember[1], skin.ember[2])
 	materials[key] = copy
 	return copy
+
+## A skin texture is a project resource, or for a prototype a file beside the exported model.
+func skin_texture(path: String) -> Texture2D:
+	if path.begins_with("res://"): return load(path)
+	var image := Image.load_from_file(OS.get_cmdline_user_args()[0].get_base_dir().path_join(path))
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
 
 ## Material colours are sRGB; this is the value whose linear brightness is the given gain.
 static func srgb(linear: float) -> float:

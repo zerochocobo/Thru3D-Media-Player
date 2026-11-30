@@ -905,7 +905,7 @@ func _menu_and_capture_routes() -> void:
 		"All cinema menus opt into chair occlusion protection")
 	main.recent_menu.section = main.recent_menu.Section.SETTINGS
 	main.recent_menu.tab = main.recent_menu.CONTROLS_TAB
-	main.recent_menu.controls_page.mode = 0; main.recent_menu.scroll = 0; main.recent_menu.refresh()
+	main.recent_menu.controls_page.mode = main.recent_menu.ControlsPage.MAPPING; main.recent_menu.scroll = 0; main.recent_menu.refresh()
 	var scroll: float = main.recent_menu.scroll
 	before = main.video.audio_volume
 	main._process_sticks(Vector2(0, -0.99), Vector2.ZERO, 0.3)

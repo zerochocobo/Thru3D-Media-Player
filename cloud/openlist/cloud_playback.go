@@ -205,7 +205,11 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		link = common.ProxyRange(c, link, lease.file.GetSize())
 	}
 	writer := &playbackStatusWriter{ResponseWriter: c.Writer}
-	err = common.Proxy(writer, c.Request, link, lease.file)
+	if link.Concurrency == 0 && link.PartSize == 0 && link.RangeReader == nil && hedgedPlayback(storage) {
+		err = proxyPlaybackBody(writer, c.Request, link, lease.file)
+	} else {
+		err = common.Proxy(writer, c.Request, link, lease.file)
+	}
 	if err == nil && writer.failed != 0 {
 		err = cloudnet.HttpStatusCodeError(writer.failed)
 	}

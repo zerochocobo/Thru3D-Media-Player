@@ -398,8 +398,8 @@ object WebBrowserDepthBridge {
             var packed = false
             var depthReady = false
             if (near != null && strength > 0f && depthEnabled) {
-                // Steady and flat frame edges follow the player's preferences, edge stretching only (as in the player).
-                val fade = MpvVideoBridge.depthFade && !fill
+                // Steady edges (edge stretching only) and flat frame edges follow the player's preferences.
+                val fade = MpvVideoBridge.depthFade
                 val view = Limit(.0175f * strength, MpvVideoBridge.depthSteady && !fill, fade, if (fade) convergence else .35f, foreground, convergence)
                 if (!maskUploaded) {
                     // The upload limits (and steadies, and fades) the map itself: set all three first.

@@ -46,4 +46,10 @@ Wizard’s Attic (魔法阁楼 / 魔法閣樓 / 魔法使いの屋根裏; intern
 
 ## 0.19.2 scene decoration
 
-Caller-supplied models and images can decorate imported scenes, panoramas, black and passthrough backgrounds with persistent per-context layouts. Built-in 3D scenes remain excluded. Imported scenes have per-scene 25% to 200% sizing. See [SCENE_DECOR.md](SCENE_DECOR.md) for controls, input formats and budget limits.
+Caller-supplied models and images can decorate imported scenes, panoramas, black and passthrough backgrounds with persistent per-context layouts. Built-in 3D scenes remain excluded. Imported scenes initially offered per-scene 25% to 200% sizing; 0.19.4 replaces this with coarse/fine controls spanning 1/40×–40× and a reset button. See [SCENE_DECOR.md](SCENE_DECOR.md) for controls, input formats and budget limits.
+
+## 0.19.4 alternate attic styles
+
+Eleven alternate room styles retain the seat, screen, planter and jug while changing the room shell, furnishings, lighting and outdoor view. Cycle them with the crystal ball, return to the attic with the small orb, or select a remembered style in Scene Settings. Point at the planter and hold the trigger to inspect it, then release to return it. The runtime catalog, view shaders and procedural build recipes are public. Packed rooms, material textures, previews and Blender masters remain separately supplied; these source files do not supply the complete scene payload.
+
+Build an individual style with `python tools/magic_cottage/bake_skin.py <name>` and publish prepared assets with its `--publish` option. Use Blender, Godot, Pillow/NumPy and the separately prepared attic master and texture sources; generated intermediates stay under build/. Choose your own licensed CJK font with COTTAGE_CJK_FONT when generating the Jiangnan study; font files and baked glyph meshes are not included in this public source. See [external resources](EXTERNAL_RESOURCES.md).

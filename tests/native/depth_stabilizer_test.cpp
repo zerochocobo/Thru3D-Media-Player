@@ -109,6 +109,127 @@ int main() {
         std::printf("wall level flicker: stabilized var %.5f, per-frame var %.5f\n", var_s, var_r);
         check(var_s < 0.5 * var_r, "VVPS halves the wall's level flicker");
     }
+    // The scene is the unit of depth: a relative model re-scales and re-offsets its answer from frame
+    // to frame while the picture does not change. The frame-to-frame filter follows part of it; the
+    // scene lock (the default) keeps the shot's map, and a cut starts the next shot from its own.
+    {
+        auto travel = [&](float hold, bool lock_default) {
+            DepthStabilizer s(w, h);
+            if (!lock_default) s.set_still_hold(hold);
+            scene(1.f, 7);
+            float lo = 1.f, hi = 0.f, wall_lo = 1.f, wall_hi = 0.f;
+            for (int f = 0; f < 120; ++f) {
+                depth(0.f, 1);
+                // The model keeps the layout and changes its ruler: gain 0.6-1.4, offset +-0.5.
+                const float gain = 1.f + 0.4f * std::sin(f * 2.f * 3.14159265f / 36.f), shift = 0.5f * std::sin(f * 2.f * 3.14159265f / 50.f);
+                for (size_t p = 0; p < n; ++p) inv[p] = inv[p] * gain + shift;
+                // Half-way up the frame the far background stands at 0.5 * 80 / h of the band.
+                s.process(inv.data(), rgb.data(), 1, near.data());
+                if (f >= 24) {
+                    lo = std::min(lo, near[150 * w + 30]); hi = std::max(hi, near[150 * w + 30]);
+                    wall_lo = std::min(wall_lo, near[80 * w + 126]); wall_hi = std::max(wall_hi, near[80 * w + 126]);
+                }
+            }
+            return std::max(hi - lo, wall_hi - wall_lo);
+        };
+        const float locked = travel(0.f, true), filtered = travel(0.f, false);
+        std::printf("model re-scaling a still shot: scene lock travels %.4f, frame-to-frame filter %.4f\n", locked, filtered);
+        check(locked < 0.01f, "scene lock: a still shot keeps its map while the model re-scales its answer");
+        // A cut ends the scene: the next shot is not held to the old one's map or scale.
+        DepthStabilizer s(w, h);
+        scene(1.f, 7);
+        for (int f = 0; f < 30; ++f) { depth(0.f, 1); s.process(inv.data(), rgb.data(), 1, near.data()); }
+        scene(0.4f, 99);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) inv[y * w + x] = 10.f + 30.f * x / w; // another layout, another scale
+        s.process(inv.data(), rgb.data(), 1, near.data());
+        check(s.last_cut(), "another shot is a cut");
+        check(near[80 * w + 8] < 0.1f && near[80 * w + w - 8] > 0.9f, "scene lock: the next shot takes its own map and scale at once");
+    }
+    // A near-black shot: its hue and saturation are noise and change wholesale from frame to frame,
+    // its picture does not. That is not the end of a scene.
+    {
+        DepthStabilizer s(w, h);
+        auto t = texture(w, h, 7);
+        int cut_count = 0;
+        for (int f = 0; f < 40; ++f) {
+            // 4-5 of 255, the tint turning from red to blue every other frame.
+            for (size_t p = 0; p < n; ++p) {
+                const float v = 0.016f + 0.004f * t[p];
+                rgb[p] = f % 2 ? v : v * 0.3f; rgb[n + p] = v * 0.5f; rgb[2 * n + p] = f % 2 ? v * 0.3f : v;
+            }
+            depth(0.f, 1);
+            s.process(inv.data(), rgb.data(), 1, near.data());
+            if (s.last_cut()) ++cut_count;
+        }
+        check(cut_count == 0, "a near-black shot whose tint flickers is not cut");
+    }
+    // A slow wall wobble (a period of 2 s at 24 fps) passes the default hold; the still hold steadies it
+    // further, and lets go when the picture fades to another level without a cut.
+    {
+        auto wall_range = [&](float hold) {
+            DepthStabilizer s(w, h);
+            s.set_still_hold(hold);
+            scene(1.f, 7);
+            float lo = 1.f, hi = 0.f;
+            for (int f = 0; f < 144; ++f) {
+                const float wob = 0.25f * std::sin(f * 2.f * 3.14159265f / 48.f);
+                for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+                    inv[y * w + x] = x < w / 2 ? 2.f + wob : 1.f + 2.f * y / h;
+                s.process(inv.data(), rgb.data(), 1, near.data());
+                if (f >= 48) { lo = std::min(lo, near[70 * w + 60]); hi = std::max(hi, near[70 * w + 60]); }
+            }
+            return hi - lo;
+        };
+        const float plain = wall_range(0.f), held = wall_range(0.03f);
+        std::printf("slow wall wobble: default range %.4f, still hold %.4f\n", plain, held);
+        check(held < 0.6f * plain, "still hold steadies a slow wobble the default passes");
+        // Fade: the picture dims by 1/255 a frame (below the per-frame gate) while the wall's depth
+        // steps; the held base must follow once the picture has left the one it was computed from.
+        DepthStabilizer s(w, h);
+        s.set_still_hold(0.03f);
+        auto t = texture(w, h, 7);
+        float after = 0;
+        for (int f = 0; f < 80; ++f) {
+            const float shade = 1.f - std::min(f, 60) / 255.f * 1.6f;
+            for (size_t p = 0; p < n; ++p) { rgb[p] = (0.2f + 0.6f * t[p]) * shade; rgb[n + p] = 0.3f * t[p] * shade; rgb[2 * n + p] = 0.5f * shade; }
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+                inv[y * w + x] = x < w / 2 ? (f < 20 ? 2.f : 2.6f) : 1.f + 2.f * y / h;
+            s.process(inv.data(), rgb.data(), 1, near.data());
+            if (f == 19) after = near[70 * w + 60];
+        }
+        check(!s.last_cut() && s.cuts() == 0, "a slow fade is not a cut");
+        check(near[70 * w + 60] > after + 0.12f, "still hold lets go when the picture fades away from the held one");
+    }
+    // A frame with no depth in it (the model answers a black frame with one value) repeats the
+    // previous map and keeps the shot's history; a real map after it continues as if it had not been.
+    {
+        DepthStabilizer s(w, h), control(w, h);
+        scene(1.f, 7);
+        std::vector<float> before(n), flat(n, 0.f), expected(n);
+        for (int f = 0; f < 12; ++f) {
+            depth(0.02f, 40 + f);
+            if (f == 8) {
+                s.process(flat.data(), rgb.data(), 1, near.data());
+                double same = 0;
+                for (size_t p = 0; p < n; ++p) same = std::max(same, double(std::fabs(near[p] - before[p])));
+                check(same == 0, "a flat model output repeats the previous map");
+                check(s.flat_frames() == 1 && !s.last_cut(), "a flat model output is counted and is not a cut");
+                continue; // the control never sees this frame
+            }
+            s.process(inv.data(), rgb.data(), f == 9 ? 2 : 1, near.data());
+            before = near;
+            control.process(inv.data(), rgb.data(), f == 9 ? 2 : 1, expected.data());
+        }
+        double error = 0;
+        for (size_t p = 0; p < n; ++p) error = std::max(error, double(std::fabs(near[p] - expected[p])));
+        check(error < 1e-5, "the shot's history survives a flat frame");
+        // The first frame of a shot has nothing to repeat: flat stays flat.
+        DepthStabilizer first(w, h);
+        first.process(flat.data(), rgb.data(), 1, near.data());
+        double top = 0;
+        for (size_t p = 0; p < n; ++p) top = std::max(top, double(near[p]));
+        check(top == 0 && first.flat_frames() == 0, "a flat first frame is an empty map");
+    }
     // Scene cut: a different shot resets (and is reported).
     {
         DepthStabilizer s(w, h);

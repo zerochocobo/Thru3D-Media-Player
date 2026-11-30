@@ -4919,6 +4919,11 @@ func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 	var scale_row := _choice_row("Render scale", "display_quality", int(settings.get("display_quality", Quality.DEFAULT)),
 		quality_choices, true, "Restart to apply" if settings.get("display_quality_pending", false) else "")
 	scale_row.info = Quality.SCALE_INFO; entries.append(scale_row)
+	if qiyu:
+		var lift_row := _choice_row("Shadow lift", "qiyu_shadow_lift", bool(settings.get("qiyu_shadow_lift", false)),
+			[{"value": false, "label": "Off", "hint": "Same tones as the system player"}, {"value": true, "label": "On", "hint": "Brighter shadows and midtones, lower contrast"}])
+		lift_row.info = "Brightens dark scenes on this headset at the cost of contrast."
+		entries.append(lift_row)
 	var refresh_choices: Array = []
 	for cap in Quality.refresh_choices(bool(settings.get("low_end_gpu", false))):
 		refresh_choices.append({"value": cap, "label": Quality.REFRESH_NAMES[cap], "hint": Quality.REFRESH_HINTS[cap]})
@@ -4990,7 +4995,7 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	auto_3d.title = I18n.t(VideoAuto3D.TITLE); auto_3d.info = VideoAuto3D.HINT
 	entries.append(auto_3d)
 	entries.append(_choice_row("2D to 3D effect", "depth_render", str(settings.get("depth_render", "stretch")),
-		[{"value": "fill", "label": "Fill gaps", "hint": "Fills the background behind moving edges"},
+		[{"value": "fill", "label": "Layered fill", "hint": "Fills the background behind moving edges"},
 		{"value": "stretch", "label": "Stretch edges", "hint": "Stretches edges, like spatial photos"}], true))
 	var steady := DepthEdgeSteady.choice(bool(settings.get(DepthEdgeSteady.KEY, DepthEdgeSteady.DEFAULT)))
 	steady.title = I18n.t(DepthEdgeSteady.TITLE); steady.info = DepthEdgeSteady.HINT
@@ -4998,7 +5003,7 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	if str(settings.get("depth_render", "stretch")) == "stretch": entries.append(steady)
 	var fade := DepthEdgeFade.choice(bool(settings.get(DepthEdgeFade.KEY, DepthEdgeFade.DEFAULT)))
 	fade.title = I18n.t(DepthEdgeFade.TITLE); fade.info = DepthEdgeFade.HINT
-	if str(settings.get("depth_render", "stretch")) == "stretch": entries.append(fade)
+	entries.append(fade)
 	var position_script := preload("res://scripts/depth_position.gd")
 	var position := position_script.row(settings.get("depth_position_default", 0), "depth_position_default")
 	position.title = I18n.t(position_script.TITLE); position.info = position.hint; position.erase("hint")

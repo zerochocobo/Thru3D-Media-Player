@@ -1,7 +1,8 @@
 extends RefCounted
-## Shared parallax scale. Video boost extends the normal 100% rail to 200%; photos keep their own mapping.
+## Shared parallax scale. Video boost extends the normal 100% rail to 250% over the same boost length (300% split the tops of heads in the headset,
+## 400% deforms more in fast motion; both tried on 2026-11-30); photos keep their own mapping.
 const MAX := 1.0
-const VIDEO_MAX := 2.0
+const VIDEO_MAX := 2.5
 const PHOTO_MAX := 2.0 # photo_limit_gradient keeps 200% hole fills clean
 const DEFAULT := 1.0
 const VIDEO_DEFAULT := 0.5

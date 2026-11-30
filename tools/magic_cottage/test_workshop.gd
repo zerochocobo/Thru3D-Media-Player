@@ -81,8 +81,11 @@ func run() -> void:
 	w.align_to(pose)
 	w.tick(.01,w.archive.last_ms,pose)
 	var hand:="right_hand"
-	for id in ["Atlas","Herbal","Journal","Jug","Dose0","Dose1","Dose2","Dose3","Dose4","Dose5","Kettle","Plant"]:
+	for id in ["Atlas","Herbal","Journal","Jug","Dose0","Dose1","Dose2","Dose3","Dose4","Dose5","Plant"]:
 		check(w.target(ray(w,id))==id,"seated clear target "+id+" got "+w.target(ray(w,id)))
+	check(w.target(ray(w,"Kettle"))=="" and w.target(ray(w,"Kettle"),"Kettle")=="Kettle","the cauldron answers only an ingredient carried to it")
+	w.aim(hand,ray(w,"Kettle"),.016)
+	check(not w.hovered.has(hand) and not w.focus_lamps[hand].visible,"an empty wand on the cauldron shows no focus")
 	var pulses: Array = []
 	w.pulse.connect(func(h: String, strength: float, seconds: float): pulses.append([h,strength,seconds]))
 	w.aim(hand,ray(w,"Atlas"),.016)

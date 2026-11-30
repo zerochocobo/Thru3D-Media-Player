@@ -5,6 +5,7 @@ const Binding := preload("res://scripts/pair_texture_binding.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
+const I18n := preload("res://scripts/i18n.gd")
 var geometry := 0
 var stereo_sbs := false
 var top_bottom := false
@@ -103,7 +104,7 @@ func tick() -> void:
 		window.image_material.shader = load("res://shaders/airplay_mirror.gdshader")
 		window.image_material.set_shader_parameter("video_texture", texture)
 		window.image_material.set_shader_parameter("decode_srgb", QiyuController.runtime and QiyuController.page_decode)
-		window.image_material.set_shader_parameter("decode_gamma", QiyuController.DISPLAY_GAMMA)
+		window.image_material.set_shader_parameter("decode_gamma", QiyuController.display_gamma())
 		window.source_muted = bool(data.get("muted", false))
 		window.set_compositor(layer != null); window.frame.visible = false; window.refresh()
 	if epoch > 0 and pip.windows.has(1):
@@ -256,7 +257,8 @@ func _open_player() -> void:
 	# window can restart until the sender's next IDR, so keep the window playing instead.
 	if not status.get("resumable", true):
 		print("AirPlay player refused epoch=%d reason=no_retained_gop" % epoch)
-		_refuse_expand(); return
+		# Only the sender can supply a new key frame; restarting the mirror does that.
+		_refuse_expand(I18n.t("Restart mirroring on the phone, then try again")); return
 	# Stop the PiP producer before the ordinary player claims the same sender's stream.
 	if not _park_display(): _refuse_expand(); return
 	if not platform.airplay_receiver_open_player(epoch):
@@ -268,8 +270,8 @@ func _open_player() -> void:
 	host.cast_session.open_mirror(player_uri(), epoch)
 
 ## The expand press did nothing; flash its button so the press is not silently lost.
-func _refuse_expand() -> void:
-	for window in pip.windows.values(): window.refuse(10)
+func _refuse_expand(reason: String = "") -> void:
+	for window in pip.windows.values(): window.refuse(10, reason)
 
 func return_to_pip() -> void:
 	if not player_mode: return

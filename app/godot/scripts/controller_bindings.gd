@@ -147,6 +147,31 @@ func assign(id: String, value: Variant, advanced: bool = false, replace_conflict
 	reset_inputs()
 	return {"ok": true}
 
+## Key-first editing: the key comes to hold [id] alone, and [id] keeps its other keys. Actions it
+## would displace outside [context] are not on the page being edited, so they need [force].
+func place(id: String, value: Variant, context: String, force: bool = false) -> Dictionary:
+	if is_fixed(id): return {"ok": false, "error": "Unsupported binding"}
+	var candidate := clean_binding(value, id)
+	if candidate.is_empty(): return {"ok": false, "error": "Unsupported binding"}
+	var collisions := conflicts(id, candidate)
+	var outside: Array = collisions.filter(func(other): return not applies(definition(other).scope, context))
+	if not outside.is_empty() and not force: return {"ok": false, "conflicts": outside}
+	for other in collisions:
+		overrides[other] = bindings(other).filter(func(old): return not (old.hand == candidate.hand and (old.input == candidate.input and old.modifiers == candidate.modifiers or old.input in candidate.modifiers or candidate.input in old.modifiers)))
+	var updated: Array = bindings(id)
+	if candidate not in updated: updated.append(candidate)
+	overrides[id] = updated
+	reset_inputs()
+	return {"ok": true}
+
+## Empties one key in [context]; an action shared by both video projections leaves both.
+func vacate(value: Dictionary, context: String) -> void:
+	for item in _definitions:
+		if is_fixed(item.id) or not applies(item.scope, context): continue
+		var kept: Array = bindings(item.id).filter(func(old): return not (old.hand == value.hand and old.input == value.input and old.modifiers == value.modifiers))
+		if kept.size() != bindings(item.id).size(): overrides[item.id] = kept
+	reset_inputs()
+
 func clear(id: String, advanced: bool = false) -> void:
 	if is_fixed(id): return
 	overrides[id] = bindings(id).filter(func(b): return b.modifiers.is_empty() if advanced else not b.modifiers.is_empty())

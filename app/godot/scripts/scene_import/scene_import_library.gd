@@ -52,6 +52,7 @@ func load_catalog() -> void:
 		if entry.get("backdrop") is String and not str(entry.backdrop).is_empty(): entries[str(id)]["backdrop"] = str(entry.backdrop).left(64)
 		if (entry.get("size") is float or entry.get("size") is int) and is_finite(entry.size) and not is_equal_approx(clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y), 1.0):
 			entries[str(id)]["size"] = clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y)
+			if entry.get("size_stop") is float or entry.get("size_stop") is int: entries[str(id)]["size_stop"] = clampi(int(entry.size_stop), 0, SIZE_STOPS.size() - 1)
 		if entry.get("origin") is String and not str(entry.origin).is_empty(): entries[str(id)]["origin"] = str(entry.origin).left(64)
 		if _screen_valid(entry.get("screen")):
 			entries[str(id)]["screen"] = entry.screen
@@ -66,22 +67,50 @@ func entry(id: String) -> Variant:
 	return Transform3D(Basis(Vector3.UP, float(saved[3])), Vector3(saved[0], saved[1], saved[2])) if _entry_valid(saved) else null
 
 ## How large the viewer shows a scene, as a share of the size it was modelled at: some arrive
-## with everything too big or too small for a person standing in them.
-const SIZE_RANGE := Vector2(0.25, 2.0)
+## with everything far too big or too small for a person standing in them. The size is a coarse
+## stop times a fine share; the stop is kept so the coarse row stays where the viewer left it.
+const SIZE_STOPS: Array[float] = [0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0]
+const SIZE_STOP_NAMES: Array[String] = ["1/20", "1/10", "1/5", "1/2", "×1", "×2", "×5", "×10", "×20"]
+const SIZE_FINE := Vector2(0.5, 2.0)
+const SIZE_RANGE := Vector2(0.025, 40.0)
+const ONE_STOP := 4
 
 func size(id: String) -> float:
 	return clampf(float(entries.get(id, {}).get("size", 1.0)), SIZE_RANGE.x, SIZE_RANGE.y)
 
-func set_size(id: String, value: float) -> bool:
+## The coarse stop a scene's size sits on: the one saved with it, else the nearest on a log scale.
+func size_stop(id: String) -> int:
+	var saved: Variant = entries.get(id, {}).get("size_stop")
+	if saved is int or saved is float:
+		var stop := clampi(int(saved), 0, SIZE_STOPS.size() - 1)
+		var share := size(id) / SIZE_STOPS[stop]
+		if share >= SIZE_FINE.x - 0.001 and share <= SIZE_FINE.y + 0.001: return stop
+	return nearest_stop(size(id))
+
+static func nearest_stop(value: float) -> int:
+	var best := ONE_STOP
+	for index in SIZE_STOPS.size():
+		if absf(log(value / SIZE_STOPS[index])) < absf(log(value / SIZE_STOPS[best])) - 0.0001: best = index
+	return best
+
+## The fine share of a scene's size, against its coarse stop.
+func size_fine(id: String) -> float:
+	return clampf(size(id) / SIZE_STOPS[size_stop(id)], SIZE_FINE.x, SIZE_FINE.y)
+
+## Saves a size; `stop` is the coarse stop it was set from, or -1 to take the nearest.
+func set_size(id: String, value: float, stop: int = -1) -> bool:
 	if not entries.has(id) or not is_finite(value): return false
-	var previous := size(id)
+	var previous: Dictionary = entries[id].duplicate()
 	value = clampf(value, SIZE_RANGE.x, SIZE_RANGE.y)
-	if is_equal_approx(value, previous): return true
-	if is_equal_approx(value, 1.0): entries[id].erase("size")
-	else: entries[id]["size"] = value
+	stop = clampi(stop, 0, SIZE_STOPS.size() - 1) if stop >= 0 else nearest_stop(value)
+	if is_equal_approx(value, size(id)) and stop == size_stop(id): return true
+	if is_equal_approx(value, 1.0) and stop == ONE_STOP:
+		entries[id].erase("size"); entries[id].erase("size_stop")
+	else:
+		entries[id]["size"] = value
+		entries[id]["size_stop"] = stop
 	if save_catalog(): return true
-	if is_equal_approx(previous, 1.0): entries[id].erase("size")
-	else: entries[id]["size"] = previous
+	entries[id] = previous
 	return false
 
 ## The panorama the viewer put behind a scene that has no sky of its own; empty for none.

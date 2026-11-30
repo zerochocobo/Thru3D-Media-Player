@@ -319,20 +319,21 @@ func _run() -> void:
 	menu.release_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
 	check(click(menu, Menu.DEPTH_BOOST) and video.depth_strength == 1.0 and is_instance_valid(menu._depth_boost_fill), "Boost expands the rail without changing strength")
 	check(press_at(menu, Menu.DEPTH_X, Menu.DEPTH_SPAN.y, "left_hand"), "Capture expanded depth rail")
-	for sample in [[1.25, .021875], [1.5, .02625], [1.75, .030625], [2.0, .035]]:
-		var y: float = Menu.DEPTH_SPAN.y + Menu.BOOST_HEIGHT * (sample[0] - 1.0)
+	# The boost rail keeps its length: 100% to the video maximum (250%) lies along it.
+	for sample in [[1.3, .02275], [1.6, .028], [2.2, .0385], [2.5, .04375]]:
+		var y: float = Menu.DEPTH_SPAN.y + Menu.BOOST_HEIGHT * (sample[0] - 1.0) / 1.5
 		menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, y, 1)), -menu.global_basis.z, true)
 		check(is_equal_approx(video.depth_strength, sample[0]) and menu._depth_label.text == "%d%%" % roundi(sample[0] * 100)
 			and is_equal_approx(menu._depth_knob.position.y, y) and menu._depth_label.modulate == Menu.WARNING
 			and host.calls.back()[0] == "depth_view" and is_equal_approx(host.calls.back()[2], sample[1])
 			and is_equal_approx(float(video.material.get_shader_parameter("depth_shift")), sample[1]), "Boost position, label and real bridge/shader parallax are linear at " + str(sample[0]))
-	check(not click(menu, Menu.DEPTH_OFF, "right_hand") and not click(menu, Menu.DEPTH_BOOST, "right_hand") and video.depth_strength == 2.0, "Other hand cannot turn off or collapse a captured 3D rail")
+	check(not click(menu, Menu.DEPTH_OFF, "right_hand") and not click(menu, Menu.DEPTH_BOOST, "right_hand") and video.depth_strength == 2.5, "Other hand cannot turn off or collapse a captured 3D rail")
 	menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, Menu.DEPTH_SPAN.y + Menu.BOOST_HEIGHT + .2, 1)), -menu.global_basis.z, true)
-	check(video.depth_strength == 2.0, "Enhanced drag clamps at 200%")
+	check(video.depth_strength == 2.5, "Enhanced drag clamps at 250%")
 	check(host.calls.filter(func(call): return call[0] == "revise").size() == revisions, "Nonzero drag never restarts depth inference or playback")
 	menu.release_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
-	check(click(menu, Menu.DEPTH_OFF) and not video.depth_requested and video.depth_strength == 2.0 and not menu._depth_open, "X closes enhanced 3D and retains 200%")
-	check(click(menu,112) and video.depth_requested and video.depth_strength == 2.0 and menu._depth_open and is_instance_valid(menu._depth_boost_fill), "One 3D click restores 200% with the orange extension open")
+	check(click(menu, Menu.DEPTH_OFF) and not video.depth_requested and video.depth_strength == 2.5 and not menu._depth_open, "X closes enhanced 3D and retains 250%")
+	check(click(menu,112) and video.depth_requested and video.depth_strength == 2.5 and menu._depth_open and is_instance_valid(menu._depth_boost_fill), "One 3D click restores 250% with the orange extension open")
 	check(click(menu, Menu.DEPTH_BOOST) and video.depth_strength == 1.0 and not is_instance_valid(menu._depth_boost_fill), "Turning boost off returns to 100% and removes the extension")
 	press_at(menu, Menu.DEPTH_X, Menu.DEPTH_SPAN.y, "left_hand")
 	menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, Menu.DEPTH_SPAN.x - .2, 1)), -menu.global_basis.z, true)

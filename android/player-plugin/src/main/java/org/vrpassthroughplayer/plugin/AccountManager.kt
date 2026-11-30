@@ -268,7 +268,9 @@ internal class AccountManager(private val host: () -> Activity?) {
     private fun loginThunder(s: Session) {
         val auth = s.thunder ?: error("No login session")
         OpenListBackend.start(context())
-        val result = CloudLoginFailure.at(CloudLoginFailure.Stage.REQUEST) { auth.login(s.value("username"), s.value("password")) }
+        val result = try { CloudLoginFailure.at(CloudLoginFailure.Stage.REQUEST) { auth.login(s.value("username"), s.value("password")) } }
+            catch (e: Exception) { ThunderLoginTrace.record("login_failed ${e.javaClass.simpleName} retry=${s.web != null}"); throw e }
+        ThunderLoginTrace.record("login_result credential=${result.has("credential")} challenge=${result.optJSONObject("challenge")?.optString("kind") ?: "none"} retry=${s.web != null}")
         if (result.has("credential")) {
             CloudLibrary.connectThunder(result.getJSONObject("credential"), s.value("name").ifBlank { CloudDrive.providerName(CloudDrive.THUNDER) },
                 s.accountId.ifEmpty { null }, { block -> commit(s, block) })
@@ -280,7 +282,7 @@ internal class AccountManager(private val host: () -> Activity?) {
                 s.web?.close()
                 s.state = "web"
                 s.web = ThunderWebLogin(host, challenge) { answer ->
-                    task(s) { auth.verified(answer); loginThunder(s) }
+                    task(s) { auth.verified(answer); loginThunder(s) }.also { ThunderLoginTrace.record("retry_scheduled=$it") }
                 }
                 s.web!!.open()
             }

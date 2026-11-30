@@ -83,7 +83,7 @@ const PHOTO_FILL_BASE := 446 # + index in FILL_MODES
 const PHOTO_STEADY_ON := 466
 const PHOTO_STEADY_OFF := 467
 const FILL_MODES := [
-	["fill", "Fill gaps", "Fills the background behind moving edges"],
+	["fill", "Layered fill", "Fills the background behind moving edges"],
 	["stretch", "Stretch edges", "Stretches edges, like spatial photos"],
 ]
 const PHOTO_INSPECT := 402

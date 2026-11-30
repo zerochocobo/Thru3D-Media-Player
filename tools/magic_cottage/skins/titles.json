@@ -1,0 +1,13 @@
+{
+  "starship": {"en": "Starship Lounge", "zh-CN": "星舰舱", "zh-TW": "星艦艙", "ja": "星間船ラウンジ"},
+  "snow_cabin": {"en": "Snow Cabin", "zh-CN": "雪中木屋", "zh-TW": "雪中木屋", "ja": "雪の山小屋"},
+  "city_loft": {"en": "City Loft", "zh-CN": "都市顶层", "zh-TW": "都市頂層", "ja": "シティロフト"},
+  "tea_house": {"en": "Tea House", "zh-CN": "和风茶室", "zh-TW": "和風茶室", "ja": "茶室"},
+  "deep_sea": {"en": "Deep-Sea Saloon", "zh-CN": "深海观景舱", "zh-TW": "深海觀景艙", "ja": "深海サロン"},
+  "captains_cabin": {"en": "Captain's Cabin", "zh-CN": "船长室", "zh-TW": "船長室", "ja": "船長室"},
+  "desert_tent": {"en": "Desert Tent", "zh-CN": "沙漠夜帐", "zh-TW": "沙漠夜帳", "ja": "砂漠の天幕"},
+  "sun_temple": {"en": "Sun Temple", "zh-CN": "太阳神殿", "zh-TW": "太陽神殿", "ja": "太陽の神殿"},
+  "tree_house": {"en": "Tree House", "zh-CN": "森林树屋", "zh-TW": "森林樹屋", "ja": "ツリーハウス"},
+  "crystal_cave": {"en": "Crystal Cave", "zh-CN": "水晶洞窟", "zh-TW": "水晶洞窟", "ja": "水晶の洞窟"},
+  "scholar_studio": {"en": "Jiangnan Study", "zh-CN": "江南书斋", "zh-TW": "江南書齋", "ja": "江南の書斎"}
+}

@@ -6,23 +6,25 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.3** (Android versionCode **136**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.4** (Android versionCode **138**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
 
+- Controller settings grouped by activity and left/right controller buttons, with separate layers for combinations and existing custom bindings preserved. Roaming and decoration pages show fixed controls.
+
 - FN Media (fnOS) servers: local discovery or manual setup, sign-in, poster browsing, movies and season-based episodes, with compatible original-video playback. See [media servers](docs/MEDIA_SERVERS.md).
 
 - Scene decoration: place your GLB/FBX models or JPG/PNG/WebP images in imported scenes, panoramas, black and passthrough backgrounds. Move, rotate and scale objects with the controllers; each context keeps its own layout. Built-in 3D scenes are excluded. See [decoration and model limits](docs/SCENE_DECOR.md).
-- Open compatible models as a scene or place them in the current scene from the library’s 3D Model filter. Imported scenes have a remembered 25%–200% size control.
+- Open compatible models as a scene or place them in the current scene from the library’s 3D Model filter. Imported scenes have a remembered coarse and fine size controls spanning 1/40×–40×, with a reset button.
 
 - Monochrome Film picture plugin with Standard, Film Noir and Soft styles, adjustable grain and per-video memory, including 2D-to-3D playback. See [picture plugins](docs/PICTURE_PLUGINS.md).
 - Reading paper/image backgrounds, page-turn animation and sound options, narration voice preview and saved cloned voices. Five original wand choices are shared with Wizard’s Attic when reading there; model/material assets are supplied separately.
 - Media-server poster hover previews and optional automatic animated-cover playback; VR180/360° zoom out to about 0.25× and an imported scene capacity of 256.
 
 - Spatial reading for compatible EPUB, MOBI, AZW3, TXT and PDF from local, SMB, cloud and DLNA sources, with controller/hand page turns, bookmarks, search, read-aloud, typography and per-book reading time. See [reading source scope](docs/BOOK_SOURCE.md).
-- Wizard’s Attic: a seated wand scene with a Star Mirror, plants, potions and window defense. Fresh installs use it by default; existing scene choices are retained. Scene assets are supplied separately. See [scenery](docs/SCENERY.md).
+- Wizard’s Attic: a seated wand scene with a Star Mirror, plants, potions and window defense. Fresh installs use it by default; existing scene choices are retained. Eleven alternate styles can be selected in Scene Settings or cycled with the crystal ball. Scene assets are supplied separately. See [scenery](docs/SCENERY.md).
 - Play songs from library folders, add several songs to playlists, and filter Favorites by books or music.
 - Screen-adjustment ground grids, interpolation frame-rate readouts, and independent cloud-account browsing and cancellation.
 - Offline experience-folder implementation; demo videos, photos and sample books are separate assets. See [external resources](docs/EXTERNAL_RESOURCES.md).
@@ -37,7 +39,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 - GuangYaPan cloud sign-in, browsing and compatible media playback directly on the headset.
 - APNG and animated WebP media-server artwork, with hover playback, full-size previews and animated detail backgrounds.
-- Optional Flat frame edges for video and webpage 2D-to-3D in Stretch edges mode; off by default, without changing photos.
+- Flat frame edges for video and webpage 2D-to-3D in Stretch edges and Layered fill modes; on by default for new settings, without changing photos.
 
 - Optional browser Picture Quality Mode for focused regions or whole pages, with sharpening and denoising settings independent of video playback.
 - Optional Bilibili on-demand Playback Beta VR danmaku, with surround and vertical-text rain modes, transparency and picture-occlusion controls.
@@ -106,8 +108,8 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Adaptive photo/portrait neighbour caching, bounded large-image processing and contextual photo controls; eligible mono/stereo 360° AI passthrough.
 - Expanded still/animated image formats and camera RAW, plus Emby/Jellyfin photo albums; see [format and decoder scope](docs/IMAGE_FORMATS.md).
 - Browser region focus and in-headset cloud login windows, PGS tint choices, optional VR gauges and a credited Milky Way panorama.
-- Video 3D boost up to 200%, optional background retention during passthrough and frame-preserving mode changes.
-- ZipDepth video 2D-to-3D with Fill gaps/Stretch edges choices, linear strength and a 50% recommendation; still-photo depth stays independent. See [model preparation](docs/MODELS.md).
+- Video 3D boost up to 250% in the playback controls, optional background retention during passthrough and frame-preserving mode changes.
+- ZipDepth video 2D-to-3D with Layered fill/Stretch edges choices, shot-aware depth stabilization, linear strength and a 50% recommendation. Layered fill also supports photos; still-photo depth stays independent. See [model preparation](docs/MODELS.md).
 - Portrait passthrough for compatible flat stereo videos, continuous photo portrait navigation and stable stereo-photo page transitions.
 - A separate Bilibili Play (Beta) route using the current logged-in browser session and observed media requests; account, site and format limits apply.
 - Supported unencrypted DVD ISOs and local or SMB DVD-Video folders with title/chapter selection and controller-ray disc menus; pinned source recipes and limits are in [disc playback](docs/BLURAY.md).

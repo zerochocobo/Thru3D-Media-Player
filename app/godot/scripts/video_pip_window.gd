@@ -49,6 +49,7 @@ var _resize_hover := {}
 var _resize_active := -1
 var _resize_available := true
 const REFUSE_SECONDS := 0.9
+const REFUSE_REASON_SECONDS := 4.0
 var refused_target := -1
 
 func show_image(texture: Texture2D) -> void:
@@ -218,12 +219,20 @@ func _surface_color(button: Dictionary, color: Color) -> Color:
 	if _held_buttons.values().has(button.target): return UiTheme.color("pip_held")
 	return color
 
-## Briefly tint a toolbar button when its action could not run right now.
-func refuse(target: int) -> void:
-	refused_target = target; _update_highlights()
+## Briefly tint a toolbar button when its action could not run right now. A reason replaces
+## that button's tooltip for a few seconds; the pointer is still on the button just pressed.
+func refuse(target: int, reason: String = "") -> void:
+	refused_target = target
+	var original: Variant = _tips.get(target)
+	if not reason.is_empty(): _tips[target] = reason
+	_update_highlights()
 	if not is_inside_tree(): return
 	get_tree().create_timer(REFUSE_SECONDS).timeout.connect(func():
 		if is_instance_valid(self) and refused_target == target: refused_target = -1; _update_highlights())
+	if reason.is_empty(): return
+	get_tree().create_timer(REFUSE_REASON_SECONDS).timeout.connect(func():
+		if is_instance_valid(self) and _tips.get(target) == reason:
+			_tips[target] = original; _update_highlights())
 
 func _update_highlights() -> void:
 	super._update_highlights()

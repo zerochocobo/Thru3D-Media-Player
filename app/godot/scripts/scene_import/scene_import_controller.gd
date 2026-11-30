@@ -148,7 +148,7 @@ func snapshot() -> Dictionary:
 		"stage": stage, "stage_progress": snappedf(fraction, 0.01) if fraction >= 0.0 else -1.0,
 		"error": error if not error.is_empty() else library.error, "bake": bake, "tier": tier(), "screen_light": screen_light,
 		"gallery": {"rows": gallery.snapshot(library.origins()), "anchor": str(app.settings.get_value(SECTION, "gallery_anchor", ""))},
-		"baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "own_sky": _sky != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": motion.prepared or motion.mode == Motion.FIXED}
+		"baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "size_stop": library.size_stop(active_id), "size_fine": library.size_fine(active_id), "own_sky": _sky != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": motion.prepared or motion.mode == Motion.FIXED}
 
 func add(uri: String, title: String, bytes: int = -1) -> void:
 	error = ""
@@ -286,10 +286,15 @@ func _loaded(result: Dictionary, id: String) -> void:
 func size() -> float:
 	return _root.global_basis.get_scale().x if _root != null else 1.0
 
+## Sets the size from its coarse stop and fine share (see the library's SIZE_STOPS).
+func set_size_parts(stop: int, fine: float) -> bool:
+	stop = clampi(stop, 0, library.SIZE_STOPS.size() - 1)
+	return set_size(library.SIZE_STOPS[stop] * clampf(fine, library.SIZE_FINE.x, library.SIZE_FINE.y), stop)
+
 ## Shows the scene larger or smaller about the floor under the viewer, and remembers it for this scene.
-func set_size(value: float) -> bool:
+func set_size(value: float, stop: int = -1) -> bool:
 	if not _shown or not library.entries.has(active_id): return false
-	if not library.set_size(active_id, value):
+	if not library.set_size(active_id, value, stop):
 		error = "Could not save scene library"
 		return false
 	error = ""

@@ -12,11 +12,21 @@ static var runtime := false
 ## QIYU draws menus in the eye buffer and decodes its washed-out pictures (pages, video, photos,
 ## AirPlay); both always on since the user feedback of 2026-11-19, so no longer settings.
 static var page_decode := true
-## Decoded pictures are first lifted by this exponent on their encoded values (black and white stay
-## put). The decode alone left video dark: the QIYU tester lowered contrast and raised the shadow lift on
-## every video (2026-11-23), and a QIYU streaming client (moonproX, ALVR on the QiYu SDK) settled on the
-## same 0.65 on encoded values for this display.
+## Decoded pictures may first be lifted by this exponent on their encoded values (black and white stay
+## put). The decode alone left video dark for one QIYU tester (2026-11-23), and a QIYU streaming client
+## (moonproX, ALVR on the QiYu SDK) settled on the same 0.65; another user found the lifted picture
+## foggy next to the system player and MoonVR (log 3EWTGMDX, 2026-11-29), so it is a setting, off by default.
 const DISPLAY_GAMMA := 0.65
+const SHADOW_LIFT_KEY := "qiyu_shadow_lift"
+static var shadow_lift := false
+
+static func load_shadow_lift(settings: ConfigFile) -> void:
+	shadow_lift = bool(settings.get_value("video", SHADOW_LIFT_KEY, false))
+
+## The exponent the decode applies: DISPLAY_GAMMA with the shadow lift on, otherwise none. Never on
+## other headsets, whatever a settings file holds.
+static func display_gamma() -> float:
+	return DISPLAY_GAMMA if runtime and shadow_lift else 1.0
 ## Godot turns off the GPU's sRGB encode on write only through GL_EXT_sRGB_write_control. With it the
 ## decoded pictures land in the 8-bit eye buffer as linear values, which keep few dark levels (user,
 ## 2026-11-21: dark hair blurred until shadows were lifted), so they are dithered. Without it the GPU

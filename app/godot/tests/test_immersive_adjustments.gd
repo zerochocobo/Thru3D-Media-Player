@@ -268,8 +268,12 @@ func _run() -> void:
 		check(Memory.new()._recover_saved_value(invalid).geometry == 1, "Bad display offset does not erase valid projection")
 	var library := preload("res://scripts/library_menu.gd").new()
 	var guide := preload("res://scripts/controls_page.gd").new(library)
-	var fixed: Array = guide.items().filter(func(row): return row.get("fixed", "") in ["Left grip + stick ← / →", "Left grip + stick ↑ / ↓", "Right grip + stick ↑ / ↓", "Right grip + stick ← / →", "Either grip + same stick press"])
-	check(fixed.size() == 5 and fixed.all(func(row): return not row.has("id")), "All five fixed operations are instructions, not editable bindings")
+	guide.scene = 1; guide.layer = "grip"
+	var fixed := [guide.slot("left_hand", "stick_left"), guide.slot("left_hand", "stick_up"), guide.slot("right_hand", "stick_up"), guide.slot("right_hand", "stick_left"), guide.slot("left_hand", "primary_click"), guide.slot("right_hand", "primary_click")]
+	check(fixed.all(func(row): return row.get("locked", false) and row.text != "—") and guide.guide("video_immersive", "grip", "left_hand", "stick_right") == "Horizontal position"
+		and guide.guide("video_immersive", "grip", "left_hand", "stick_down") == "Vertical position" and guide.guide("video_immersive", "grip", "right_hand", "stick_down") == "Depth / zoom"
+		and guide.guide("video_immersive", "grip", "right_hand", "stick_right") == "Stereo horizontal alignment" and guide.guide("video_immersive", "grip", "right_hand", "primary_click") == "Reset VR adjustments",
+		"All five fixed operations are instructions, not editable bindings")
 	var feedback := Controls.new()
 	feedback.show_feedback("view_horizontal", .12, "movie", 1000)
 	check(feedback.feedback_snapshot("movie", 1000)[0].value == 12 and feedback.feedback_snapshot("movie", 1000)[0].span == Vector2(-50, 50), "Position gauge uses the settings percentage scale")

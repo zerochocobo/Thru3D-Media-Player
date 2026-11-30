@@ -1,6 +1,6 @@
 # External scene and experience resources
 
-This is a source release. Runtime code follows frozen 0.19.0 Release inputs. Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
+This is a source release. Runtime code follows the frozen 0.19.4 Release inputs. Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
 
 ## Wizard’s Attic
 
@@ -74,3 +74,7 @@ Earlier requirements in [MODELS.md](MODELS.md) still apply. Supply these payload
 ## 0.19.1 wand payloads
 
 Supply `res://assets/wands/wands.res` and `res://assets/wands/wands.png` separately. Public tools/wands/build_wands.py and pack_wands.gd retain the generation/packing source; Blender masters, mesh libraries and the material atlas are excluded. Five small menu pictures are runtime UI previews, separate from the full model/texture payload.
+
+## 0.19.4 attic-style payloads
+
+Supply the eleven catalogued styles under `res://environments/magic_cottage/skins/<style>/`: each needs `room.res`, its material JPG files and `preview.jpg`, with matching Godot imports. These 67 additional room, texture and preview files are excluded. The catalog, view shaders and procedural Blender/packing recipes are included. See [scenery preparation](SCENERY.md) for the build entry point, separately supplied master/texture requirements and CJK font selection. Imported personal models, pictures, layouts and source collections remain private runtime data.

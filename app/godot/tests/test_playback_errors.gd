@@ -297,6 +297,17 @@ func _run() -> void:
 		"size_supported": true, "rate_supported": false, "exceeded": true}})
 	check(rate_only.reason == "output_timeout", "The report keeps the observed output error")
 	check(Errors.message(rate_only) == "视频 HEVC 8192×4096 59.94fps 超出本机硬件解码能力（最高 8192×4320 48fps）。", "The user still sees the advertised limit: " + Errors.message(rate_only))
+	# 5BTCCMEE: the same start with nothing buffered never fed the decoder, so the limit is not the cause.
+	var starved := rate_only.duplicate(true)
+	starved.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 1105.0, "paused_for_cache": false}
+	starved = Errors.clean(starved)
+	check(Errors.message(starved) == Errors.REASONS.network_timeout, "An empty cache blames reading, not the decoder: " + Errors.message(starved))
+	var buffered := rate_only.duplicate(true)
+	buffered.output_wait = {"cache_seconds": 2.5, "cache_bytes_per_second": 30000000.0, "paused_for_cache": false}
+	check(Errors.message(Errors.clean(buffered)) == "视频 HEVC 8192×4096 59.94fps 超出本机硬件解码能力（最高 8192×4320 48fps）。", "Buffered data keeps the decoder limit")
+	var unmeasured := rate_only.duplicate(true)
+	unmeasured.output_wait = {"cache_bytes_per_second": 0, "paused_for_cache": false}
+	check(Errors.message(Errors.clean(unmeasured)) == "视频 HEVC 8192×4096 59.94fps 超出本机硬件解码能力（最高 8192×4320 48fps）。", "Without a cache duration the limit message stays")
 	rate_only.reason = "video_output_failed"
 	check("48fps" in Errors.message(rate_only), "A video output failure past the limit names it too")
 	rate_only.decoder.exceeded = false

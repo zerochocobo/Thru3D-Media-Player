@@ -26,6 +26,8 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
     private val touchOnly: Boolean = false,
     initialDesktop: Boolean = desktopOnly,
     private val verification: GeckoLoginVerification? = null,
+    /** Step names and page addresses for opt-in diagnostics; callers strip queries before recording. */
+    private val trace: (String, String?) -> Unit = { _, _ -> },
     private val navigate: (String, Boolean) -> String?) {
     val id = UUID.randomUUID().toString()
     private val ui = Handler(Looper.getMainLooper())
@@ -83,6 +85,7 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
                     if (load.placeholder(request.uri)) return GeckoResult.fromValue(
                         if (load.allowPlaceholderRequest()) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
                     val next = permitted(request.uri, true)
+                    if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) trace("popup", request.uri)
                     if (next != null && (next != request.uri || request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW)) {
                         // Login popups stay in the same session and under the same policy.
                         dispatch { current.loadUri(next) }
@@ -99,13 +102,14 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
                 override fun onLoadError(s: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
                     if (load.placeholder(uri)) return null
                     loadErrorCategory = error.category; loadErrorCode = error.code
+                    trace("load_error category=${error.category} code=${error.code}", uri)
                     failed = true; loading = false; publish(); return null
                 }
             }
             current.progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(s: GeckoSession, url: String) {
                     if (load.placeholder(url)) return
-                    load.started(url)
+                    load.started(url); trace("page_start", url)
                     navigation++; cancelTouch(); hideInput(); progress = 0; loading = true
                     loadErrorCategory = 0; loadErrorCode = 0
                     if (checkNavigation(s, url)) failed = false
@@ -113,11 +117,11 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
                 }
                 override fun onProgressChange(s: GeckoSession, value: Int) { progress = value; publish() }
                 // Redirects and policy-consumed OAuth callbacks may stop a load successfully for us.
-                override fun onPageStop(s: GeckoSession, success: Boolean) { loading = false; publish() }
+                override fun onPageStop(s: GeckoSession, success: Boolean) { loading = false; trace("page_stop ok=$success", null); publish() }
             }
             current.contentDelegate = object : GeckoSession.ContentDelegate {
-                override fun onCrash(s: GeckoSession) { failed = true; releaseDisplay(); publish() }
-                override fun onKill(s: GeckoSession) { failed = true; releaseDisplay(); publish() }
+                override fun onCrash(s: GeckoSession) { trace("content_crash", null); failed = true; releaseDisplay(); publish() }
+                override fun onKill(s: GeckoSession) { trace("content_killed", null); failed = true; releaseDisplay(); publish() }
             }
             current.permissionDelegate = object : GeckoSession.PermissionDelegate {
                 override fun onContentPermissionRequest(s: GeckoSession, permission: GeckoSession.PermissionDelegate.ContentPermission) = GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
@@ -157,9 +161,13 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
             if (verification == null) permitted(url, true)?.let { load.open(it) }
             else verification.attach(runtime, current) { success ->
                 dispatch {
+                    trace("verification_attach ok=$success", null)
                     if (success) permitted(url, true)?.let { load.open(it) }
                     else failed = true
-                    bindDisplay(); publish()
+                    // The display may already be bound while the extension installed;
+                    // bindDisplay() then returns early, so hand the address over here.
+                    if (display == null) bindDisplay() else loadWhenReady()
+                    publish()
                 }
             }
             bindDisplay()
@@ -237,6 +245,7 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
     }
     private fun cancelTouch() { if (downTime != 0L) pointer("cancel", lastX / (width - 1).coerceAtLeast(1), lastY / (height - 1).coerceAtLeast(1)); downTime = 0L }
     fun pause(value: Boolean) = dispatch {
+        if (paused != value) trace("paused=$value", null)
         paused = value
         if (value) { cancelTouch(); hideInput(); session?.setFocused(false); session?.setActive(false) }
         else { session?.setActive(display != null); session?.setFocused(display != null); loadWhenReady() }

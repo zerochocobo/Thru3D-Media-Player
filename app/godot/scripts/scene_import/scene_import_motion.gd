@@ -27,6 +27,8 @@ const MAX_SHAPE_INDICES := 3000000
 
 var mode := FIXED
 var fly_speed := 3.0
+## How far the scene reaches corner to corner, in its own units.
+var _extent := 60.0
 ## True once the scene's triangles can be tested; landings wait for it.
 var prepared := false
 var _scene: Node3D
@@ -44,7 +46,8 @@ func attach(scene: Node3D, bounds: AABB) -> void:
 	detach()
 	_scene = scene
 	_home = scene.transform
-	fly_speed = clampf(bounds.size.length() / 20.0, 2.0, 12.0)
+	_extent = bounds.size.length()
+	_fit_fly_speed()
 	if mode != FIXED: _prepare()
 
 func detach() -> void:
@@ -78,6 +81,12 @@ func home() -> void:
 func resize_home(entry: Vector3, factor: float) -> void:
 	var kept := _home * entry
 	_home = Transform3D(Basis.from_scale(Vector3.ONE * factor), kept - kept * factor) * _home
+	_fit_fly_speed()
+
+## Flying crosses the scene as it is shown in about the same time, whatever size it is shown at.
+func _fit_fly_speed() -> void:
+	var shown := _scene.global_basis.get_scale().x if _scene != null and _scene.is_inside_tree() else 1.0
+	fly_speed = clampf(_extent * shown / 20.0, clampf(2.0 * shown, 0.3, 2.0), 12.0)
 
 ## Where the viewer is now becomes the place to come back to.
 func mark_home(shift: Vector3 = Vector3.ZERO) -> void:

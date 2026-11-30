@@ -171,8 +171,9 @@ func menu_inputs() -> void:
 		check(absf(menu.global_basis.x.normalized().y) < 0.00001, "Disabling follow removes head roll from the menu")
 		main._recenter()
 		check(not main.interface_move.placements.has(main._menu_key(menu)) and default_controls(menu, main.head_pose), "In-app recenter also restores viewer-facing controls without roll")
-	var rows := library.controls_page.items()
-	check(rows.any(func(row): return row.get("fixed", "") == "Grip + stick ↑ / ↓") and rows.any(func(row): return row.get("fixed", "") == "Trigger + stick ↑ / ↓"), "Button guide includes both distance combinations")
+	var guide := preload("res://scripts/controls_page.gd")
+	check(guide.guide("video_flat", "grip", "left_hand", "stick_up") == "Push away" and guide.guide("video_flat", "grip", "left_hand", "stick_down") == "Pull closer"
+		and guide.guide("photo", "trigger", "right_hand", "stick_up") == "Push away", "Button guide includes both distance combinations")
 	var saved := ConfigFile.new(); saved.load(main.settings_path)
 	check(not saved.has_section("interface") and not saved.has_section("placements"), "Head-relative positions are never written to disk")
 	library.free(); menu.free(); video.free(); main.free()

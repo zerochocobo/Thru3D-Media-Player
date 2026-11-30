@@ -83,4 +83,13 @@ class ThunderAuthTest {
         }
         assertTrue(runCatching { auth.login("fixture", "fixture-password") }.isFailure)
     }
+    @Test fun verificationTraceKeepsAddressShapeButNoValues() {
+        val callback = ThunderLoginTrace.describe("xlaccsdk01://xunlei.com/callback?state=harbor&captcha_token=secret-token#x=secret-frag")
+        assertEquals("url=xlaccsdk01://xunlei.com/callback q=state,captcha_token f=x", callback)
+        val page = ThunderLoginTrace.describe("https://i.xunlei.com/xlcaptcha/android.html?creditkey=secret-credit")
+        assertEquals("url=https://i.xunlei.com/xlcaptcha/android.html q=creditkey f=-", page)
+        assertEquals("url=about:opaque", ThunderLoginTrace.describe("about:blank"))
+        assertEquals("url=none", ThunderLoginTrace.describe(null))
+        for (text in listOf(callback, page)) assertFalse(text.contains("secret"))
+    }
 }

@@ -28,6 +28,27 @@ class GeckoLoginLoadTest {
         assertEquals(listOf(target), events)
     }
 
+    @Test fun addressHandedOverAfterVerificationLoadsOnTheAlreadyBoundDisplay() {
+        // Thunder review: the display binds while the verification extension installs;
+        // the address arrives later and must load without waiting for a new Surface.
+        val state = GeckoLoginLoad()
+        val events = mutableListOf<String>()
+        state.ready(true, false, events::add) { events.add("reload") }
+        state.open(target)
+        state.ready(true, false, events::add) { events.add("reload") }
+        assertEquals(listOf(target), events)
+        state.ready(true, false, events::add) { events.add("reload") }
+        assertEquals(listOf(target), events)
+    }
+
+    @Test fun verificationCallbackHandsTheAddressToAnAlreadyBoundDisplay() {
+        val source = listOf("src/main/java/org/vrpassthroughplayer/plugin/GeckoLoginSession.kt",
+            "android/web-browser/src/main/java/org/vrpassthroughplayer/plugin/GeckoLoginSession.kt")
+            .map { java.io.File(it) }.first { it.isFile }.readText()
+        val callback = source.substringAfter("verification.attach(runtime, current)").take(600)
+        assertTrue(callback.contains("if (display == null) bindDisplay() else loadWhenReady()"))
+    }
+
     @Test fun pauseAndDisplayLossDoNotLoseTheInitialRequestOrReplayAForm() {
         val state = GeckoLoginLoad()
         val events = mutableListOf<String>()

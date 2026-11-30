@@ -7,9 +7,8 @@ const I18n := preload("res://scripts/i18n.gd")
 static var INK: Color:
 	get: return UiTheme.color("text")
 const MODE := 7000
-const FILTER := 7010
 const RESET_ALL := 7011
-const SWAP := 7057
+const REPLACE := 7057
 const CANCEL := 7058
 const CLEAR_KEY := 7059
 const MODES := ["Controllers", "Gestures", "Combinations", "Key mapping"]
@@ -17,7 +16,18 @@ const MAPPING := 3
 const REPLAY := 7070
 const PINCH_HAND := 7071
 const PINCH_HANDS := ["left_hand", "right_hand", "both"]
-const BINDING_KEY := "control_binding/"
+const SCENE := 7100
+const LAYER := 7110
+const SLOT := 7200
+const SLOT_SPAN := 16
+const SLOT_KEY := "control_slot/"
+const SCENES := [{"title": "Flat video", "context": "video_flat"}, {"title": "Immersive video", "context": "video_immersive"},
+	{"title": "Images", "context": "photo"}, {"title": "Scene roaming", "context": "roam"}, {"title": "Scene decor", "context": "decor"}]
+const LAYER_TITLES := {"single": "Single key", "grip": "Hold grip", "trigger": "Hold trigger", "chord": "Grip + trigger",
+	"walk": "Walk", "fly": "Fly", "turn": "Rotate + distance", "scale": "Scale + tilt"}
+## Rows of one controller, top to bottom; the right hand has no menu button.
+const INPUTS := ["trigger_click", "grip_click", "by_button", "ax_button", "stick_up", "stick_down", "stick_left", "stick_right", "primary_click", "menu_button"]
+const SCOPE_LABELS := {"panel": "This panel", "media": "Picture + controls", "all": "All interfaces"}
 const SCOPE_KEY := "control_move_scope"
 const COMBINATION_BASE_ACTIONS := ["volume_up", "volume_down", "library_video"]
 const GESTURES := [
@@ -33,7 +43,8 @@ var external := ExternalInput.new()
 ## Standard controller slot waiting for an external key; "" when not capturing.
 var capture_slot := ""
 var mode := 0
-var all_actions := false
+var scene := 0
+var layer := "single"
 var selected_gesture := 0
 var pending: Dictionary = {}
 var selection: Dictionary = {}
@@ -62,45 +73,113 @@ func capture(source: String) -> bool:
 
 func items() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	if mode == 1:
-		result.assign(GESTURES); return result
-	if mode == MAPPING:
+	if mode == 1: result.assign(GESTURES)
+	elif mode == MAPPING:
 		for slot in ExternalInput.slots():
 			result.append({"slot": slot, "title": ExternalInput.slot_name(slot),
 				"scope": "Left hand" if slot.begins_with("left_hand") else "Right hand"})
-		return result
-	if mode == 0:
-		for fixed in [{"title": "Menu selection", "fixed": "Ray + trigger", "scope": "Menus"},
-			{"title": "Show / hide controls", "fixed": "Menu / trigger tap", "scope": "All media"},
-			{"title": "Hands / controllers", "fixed": "Shown with controls", "scope": "All media"},
-			{"title": "Resize picture", "fixed": "Corner + trigger", "scope": "Flat media"},
-			{"title": "Back", "fixed": "B / Y", "scope": "Menus"},
-			{"title": "Close video and return", "fixed": "B / Y", "scope": "Video"}]: result.append(fixed)
-	for item in bindings.definitions():
-		if mode == 0 and not all_actions and item.defaults.is_empty() and not item.id.begins_with("move_"): continue
-		if mode == 2 and (item.hold or (not item.defaults.is_empty() and item.id not in COMBINATION_BASE_ACTIONS) or item.id in ["flat_volume_up", "flat_volume_down"]): continue
-		var row: Dictionary = item.duplicate()
-		if bindings.is_fixed(item.id): row["fixed"] = bindings.label(item.id)
-		result.append(row)
-	if mode == 0:
-		result.append({"title": "Horizontal position", "fixed": "Left grip + stick ← / →", "scope": "Immersive video"})
-		result.append({"title": "Vertical position", "fixed": "Left grip + stick ↑ / ↓", "scope": "Immersive video"})
-		result.append({"title": "Depth / zoom", "fixed": "Right grip + stick ↑ / ↓", "scope": "Immersive video"})
-		result.append({"title": "Stereo horizontal alignment", "fixed": "Right grip + stick ← / →", "scope": "Stereo VR video"})
-		result.append({"title": "Reset VR adjustments", "fixed": "Either grip + same stick press", "scope": "Immersive video"})
-		result.append({"title": "Shrink / enlarge", "fixed": "Grip + stick ← / →", "scope": "Flat video"})
-		result.append({"title": "Shrink / enlarge", "fixed": "Grip + stick ← / →", "scope": "Flat photos"})
-		result.append({"title": "Shrink / enlarge", "fixed": "Grip + stick ← / →", "scope": "Browser"})
-		result.append({"title": "Push away / pull closer", "fixed": "Grip + stick ↑ / ↓", "scope": "Interfaces / flat media"})
-		result.append({"title": "Push away / pull closer", "fixed": "Trigger + stick ↑ / ↓", "scope": "Flat photos"})
-		var ranks := {"play": 0, "Show / hide controls": 1, "Menu selection": 2, "Back": 3, "Close video and return": 4,
-			"back10": 5, "forward10": 6, "flat_zoom_in": 7, "flat_zoom_out": 8, "zoom_in": 9, "zoom_out": 10,
-			"volume_up": 11, "volume_down": 12, "Hands / controllers": 13, "Resize picture": 14, "Shrink / enlarge": 20, "Push away / pull closer": 21,
-			"Horizontal position": 15, "Vertical position": 16, "Depth / zoom": 17, "Stereo horizontal alignment": 18, "Reset VR adjustments": 19}
-		var order: Array = bindings.definitions().map(func(item): return item.id)
-		result.sort_custom(func(a, b): return int(ranks.get(a.get("id", a.title), 30 + order.find(a.get("id", "")))) < int(ranks.get(b.get("id", b.title), 30 + order.find(b.get("id", "")))))
-		result.append({"title": "Movement range", "move_scope": true, "scope": "All media"})
 	return result
+
+func context() -> String: return SCENES[scene].context
+
+## Layers of the chosen scene: what each key does alone, and while grip or trigger is held.
+func layers() -> Array:
+	match context():
+		"roam": return ["walk", "fly"]
+		"decor": return ["turn", "scale"]
+		"photo": return ["single", "grip", "trigger", "chord"]
+	return ["single", "grip", "chord"]
+
+func chord() -> bool: return mode == 0 and layer == "chord"
+
+func wanted(hand: String, input: String) -> Dictionary:
+	return Bindings.bind(hand, input, Bindings.MODIFIERS if chord() else [])
+
+static func key_name(input: String, hand: String) -> String:
+	if input == "menu_button": return I18n.t("Menu button")
+	return I18n.t("Stick") + " " + Bindings.input_name(input, hand) if input in Bindings.AXES else Bindings.input_name(input, hand)
+
+static func key_label(binding: Dictionary) -> String:
+	return I18n.t("Left" if binding.hand == "left_hand" else "Right") + " · " + Bindings.input_name(binding.input, binding.hand)
+
+## What a key does where the player decides it, not the user; "" where the user may choose or
+## the key does nothing. "|" joins two jobs of one key.
+static func guide(context: String, layer: String, hand: String, input: String) -> String:
+	if input == "menu_button":
+		return "Show / hide controls" if hand == "left_hand" and layer in ["single", "walk", "fly", "turn", "scale"] else ""
+	var keys := {}
+	match layer:
+		"single":
+			if context != "photo": keys = {"trigger_click": "Select|Show controls", "by_button": "Back|Close video"}
+		"grip":
+			keys = {"stick_left": "Shrink", "stick_right": "Enlarge", "stick_up": "Push away", "stick_down": "Pull closer"}
+			if context == "video_immersive":
+				var across := "Horizontal position" if hand == "left_hand" else "Stereo horizontal alignment"
+				var along := "Vertical position" if hand == "left_hand" else "Depth / zoom"
+				keys = {"stick_left": across, "stick_right": across, "stick_up": along, "stick_down": along, "primary_click": "Reset VR adjustments"}
+			keys["grip_click"] = "Hold"
+		"trigger": keys = {"trigger_click": "Hold", "stick_up": "Push away", "stick_down": "Pull closer"}
+		"chord": keys = {"grip_click": "Hold", "trigger_click": "Hold"}
+		"walk", "fly":
+			keys = {"trigger_click": "Show controls", "by_button": "Back to viewing", "grip_click": "Same as viewing", "ax_button": "Same as viewing",
+				"primary_click": "Same as viewing", "stick_left": "Turn left", "stick_right": "Turn right",
+				"stick_up": "Teleport" if layer == "walk" else "Fly forward", "stick_down": "Turn around" if layer == "walk" else "Fly backward"}
+		"turn", "scale":
+			var turning := layer == "turn"
+			var across := "Rotate item" if turning else "Scale item"
+			keys = {"trigger_click": "Select", "grip_click": "Grab item", "by_button": "Exit decorating", "ax_button": "Switch stick use",
+				"stick_left": across, "stick_right": across, "stick_up": "Push item away" if turning else "Tilt item",
+				"stick_down": "Pull item closer" if turning else "Tilt item"}
+	return keys.get(input, "")
+
+## Actions of this scene bound to the key in the shown layer.
+func holders(hand: String, input: String) -> Array:
+	var binding := wanted(hand, input)
+	var result: Array = []
+	for item in bindings.definitions():
+		if Bindings.applies(item.scope, context()) and binding in bindings.bindings(item.id): result.append(item.id)
+	return result
+
+## Actions the key may take here, one entry per name: ids that only differ by projection or by a
+## legacy second key share it. `value` is the id a choice binds.
+func options(hand: String, input: String) -> Array:
+	var binding := wanted(hand, input)
+	var groups: Array = []
+	if input == "menu_button" or layer not in ["single", "chord"]: return groups
+	for item in bindings.definitions():
+		if Bindings.is_fixed(item.id) or not Bindings.applies(item.scope, context()): continue
+		if chord() and (item.hold or (not item.defaults.is_empty() and item.id not in COMBINATION_BASE_ACTIONS) or item.id in ["flat_volume_up", "flat_volume_down"]): continue
+		if bindings.clean_binding(binding, item.id).is_empty(): continue
+		var here: bool = binding in bindings.bindings(item.id)
+		var exact: bool = item.scope == context()
+		var keys: Array = bindings.bindings(item.id).filter(func(value): return value.modifiers.is_empty() != chord()).map(func(value): return key_label(value))
+		var known: Array = groups.filter(func(group): return group.title == item.title)
+		if known.is_empty():
+			groups.append({"value": item.id, "title": item.title, "keys": keys, "here": here, "exact": exact})
+			continue
+		var group: Dictionary = known[0]
+		for key in keys:
+			if key not in group.keys: group.keys.append(key)
+		if (here and not group.here) or (exact and not group.here and not group.exact): group.value = item.id
+		group.here = group.here or here; group.exact = group.exact or exact
+	return groups
+
+func slot(hand: String, input: String) -> Dictionary:
+	if input == "menu_button" and hand != "left_hand": return {}
+	if input == "grip_click" and layer == "single":
+		return {"text": I18n.t("Move") + " · " + I18n.t(SCOPE_LABELS.get(bindings.move_scope, "This panel")), "scope": true}
+	var fixed := guide(context(), layer, hand, input)
+	if not fixed.is_empty():
+		return {"text": " / ".join(Array(fixed.split("|")).map(func(part): return I18n.t(part))), "locked": true}
+	if options(hand, input).is_empty(): return {"text": "—", "locked": true, "empty": true}
+	var titles: Array = []
+	for id in holders(hand, input):
+		var title := I18n.t(bindings.definition(id).title)
+		if title not in titles: titles.append(title)
+	if not titles.is_empty(): return {"text": " / ".join(titles)}
+	# Plain B / Y still steps back while nothing else claims it.
+	if input == "by_button" and layer == "single": return {"text": I18n.t("Back")}
+	return {"text": I18n.t("Unassigned"), "empty": true}
 
 func action(target: int) -> bool:
 	if not active(): return false
@@ -108,9 +187,12 @@ func action(target: int) -> bool:
 		bindings.pinch_hand = PINCH_HANDS[target - PINCH_HAND]
 		save(); menu.refresh(); return true
 	if target in range(MODE, MODE + MODES.size()):
+		if target - MODE == 2: return true
 		menu.choices.reset(); mode = target - MODE; menu.scroll = 0; reset(); menu.refresh(); return true
-	if target == FILTER:
-		menu.choices.reset(); all_actions = not all_actions; menu.scroll = 0; reset(); menu.refresh(); return true
+	if mode == 0 and target in range(SCENE, SCENE + SCENES.size()):
+		menu.choices.reset(); scene = target - SCENE; layer = layers()[0]; reset(); menu.refresh(); return true
+	if mode == 0 and target in range(LAYER, LAYER + layers().size()):
+		menu.choices.reset(); layer = layers()[target - LAYER]; reset(); menu.refresh(); return true
 	if target == RESET_ALL:
 		menu.choices.reset()
 		if notice != "Restore all bindings?": reset(); notice = "Restore all bindings?"; menu._draw(); return true
@@ -121,103 +203,74 @@ func action(target: int) -> bool:
 		external.clear(capture_slot); save(); reset(); menu.refresh(); return true
 	if target == CANCEL:
 		menu.choices.reset(); reset(); menu.refresh(); return true
-	if target == SWAP and not pending.is_empty() and pending.can_swap:
-		if bindings.swap_binding(str(pending.id), pending.binding, mode == 2).ok: save(); reset()
-		menu.refresh(); return true
+	if target == REPLACE and not pending.is_empty():
+		if bindings.place(str(pending.id), pending.binding, context(), true).ok: save()
+		reset(); menu.refresh(); return true
 	if target == REPLAY:
 		if is_instance_valid(demo): demo.show_phase(0)
 		return true
-	if target >= menu.ROW_BASE and target < menu.ROW_BASE + menu._drawn_slots():
+	if mode == 0 and target >= SLOT and target < SLOT + 2 * SLOT_SPAN:
+		if modal(): return true
+		var index := (target - SLOT) % SLOT_SPAN
+		if index >= INPUTS.size(): return true
+		var hand: String = Bindings.HANDS[(target - SLOT) / SLOT_SPAN]
+		var state := slot(hand, INPUTS[index])
+		if state.is_empty() or state.get("locked", false): return true
+		# Build only this key's choices, and keep just one dialog alive.
+		selection = scope_field() if state.has("scope") else pick_field(hand, INPUTS[index])
+		menu.choices.opened = str(selection.key); menu.choices.offset = 0
+		menu._fling = 0.0; menu.refresh(); return true
+	if mode != 0 and target >= menu.ROW_BASE and target < menu.ROW_BASE + menu._drawn_slots():
 		if modal(): return true
 		var index: int = menu._first_line() + target - menu.ROW_BASE
 		var rows := items()
 		if index >= rows.size(): return true
 		if mode == 1:
 			selected_gesture = index; menu._draw(); return true
-		var row: Dictionary = rows[index]
-		if row.has("fixed"): return true
-		if row.has("slot"):
-			capture_slot = row.slot; notice = ""; menu.refresh(); return true
-		# Build only this row's choices, and keep just one dialog alive.
-		selection = scope_field() if row.has("move_scope") else binding_field(row.id)
-		menu.choices.opened = str(selection.key); menu.choices.offset = 0
-		menu._fling = 0.0; menu.refresh(); return true
+		capture_slot = rows[index].slot; notice = ""; menu.refresh(); return true
 	return false
 
 func choose(key: String, value: Variant) -> bool:
 	if not active(): return false
-	if not pending.is_empty(): return key == SCOPE_KEY or key.begins_with(BINDING_KEY)
+	if not pending.is_empty(): return key == SCOPE_KEY or key.begins_with(SLOT_KEY)
 	if key == SCOPE_KEY:
 		if value in ["panel", "media", "all"]: bindings.move_scope = value; save()
 		reset(); return true
-	if not key.begins_with(BINDING_KEY): return false
-	var id := key.trim_prefix(BINDING_KEY)
-	if bindings.definition(id).is_empty() or bindings.is_fixed(id): return true
+	if not key.begins_with(SLOT_KEY): return false
+	var parts: PackedStringArray = key.trim_prefix(SLOT_KEY).split("/")
 	reset()
-	if not value is String: return true
+	if parts.size() != 2 or parts[0] not in Bindings.HANDS or not value is String: return true
+	var binding := wanted(parts[0], parts[1])
 	if value == "__clear":
-		bindings.clear(id, mode == 2); save(); return true
-	if value == "__default":
-		if bindings.restore_one(id): save()
-		else: notice = "Default binding is in use"
-		return true
-	var parts: PackedStringArray = value.split("/")
-	if parts.size() != 2: return true
-	commit(id, Bindings.bind(parts[0], parts[1], Bindings.MODIFIERS if mode == 2 else []))
+		bindings.vacate(binding, context()); save(); return true
+	var result := bindings.place(value, binding, context())
+	if result.ok: save()
+	# The key also serves another scene: taking it there needs a second look.
+	elif result.has("conflicts"): pending = {"id": value, "binding": binding, "conflicts": result.conflicts}
 	return true
-
-func commit(id: String, candidate: Dictionary) -> void:
-	var result := bindings.assign(id, candidate, mode == 2)
-	if result.ok:
-		# One selection replaces the chord; retain any independent basic binding.
-		if mode == 2:
-			bindings.overrides[id] = bindings.bindings(id).filter(func(binding): return binding.modifiers.is_empty() or binding == candidate)
-		save(); reset()
-	else:
-		notice = result.get("error", "Binding in use")
-		if result.has("conflicts"):
-			pending = {"id": id, "binding": candidate, "conflicts": result.conflicts,
-				"can_swap": bindings.swap_binding(id, candidate, mode == 2, false).ok}
-			notice = "Binding in use"
 
 func save() -> void:
 	if mode == MAPPING: menu.setting_changed.emit("external_bindings", external.snapshot())
 	else: menu.setting_changed.emit("controller_bindings", bindings.snapshot())
 
-func combination_hint() -> String:
-	return I18n.t("Grip + trigger") + (" + ?" if I18n.language == "en" else "＋?")
-
-func binding_summary(id: String) -> String:
-	if mode != 2: return bindings.label(id, false)
-	var current: Array = bindings.bindings(id).filter(func(binding): return not binding.modifiers.is_empty())
-	return I18n.t("Unassigned") if current.is_empty() else " / ".join(current.map(func(binding): return I18n.t("Right hand" if binding.hand == "right_hand" else "Left hand") + " · " + Bindings.input_name(binding.input, binding.hand)))
-
 func scope_field() -> Dictionary:
 	return {"key": SCOPE_KEY, "value": bindings.move_scope, "choices": [
 		{"value": "panel", "label": "This panel"}, {"value": "media", "label": "Picture + controls"}, {"value": "all", "label": "All interfaces"}], "heading": "Movement range", "all_visible": true}
 
-func binding_field(id: String) -> Dictionary:
-	if bindings.is_fixed(id): return {}
-	var item := bindings.definition(id)
-	var advanced := mode == 2
-	var options: Array = [{"value": "__clear", "label": "Unassigned"}]
-	if not advanced: options.append({"value": "__default", "label": "Restore defaults"})
-	var inputs: Array = ["trigger_click"] if item.hold else (Bindings.BUTTONS + Bindings.AXES)
-	if advanced: inputs = ["ax_button", "by_button", "primary_click"] + Bindings.AXES
-	for hand in ["right_hand", "left_hand"]:
-		for input in inputs:
-			# Reserved inputs (plain B/Y navigates back) are not offered; chords stay independent of ordinary buttons.
-			var candidate := Bindings.bind(hand, input, Bindings.MODIFIERS if advanced else [])
-			if bindings.clean_binding(candidate, id).is_empty(): continue
-			var caption := Bindings.input_name(input, hand)
-			if input in Bindings.AXES: caption = I18n.t("Stick direction") + " " + caption
-			options.append({"value": hand + "/" + input, "label": caption, "hand": hand})
-	var current: Array = bindings.bindings(id).filter(func(binding): return not binding.modifiers.is_empty() if advanced else binding.modifiers.is_empty())
-	var value := "__clear" if current.is_empty() else "__multiple"
-	if current.size() == 1: value = current[0].hand + "/" + current[0].input
-	return {"key": BINDING_KEY + id, "value": value, "choices": options,
-		"heading": item.title, "context": Bindings.scope_name(item.scope), "all_visible": true,
-		"prefix": combination_hint() if advanced else ""}
+## Free actions come first: they are the ones a key list cannot show. An action already on a key
+## names it only as a hover tip, so the list stays a list of names.
+func pick_field(hand: String, input: String) -> Dictionary:
+	var current := "__clear"
+	var free: Array = []
+	var bound: Array = []
+	for group in options(hand, input):
+		if group.here: current = group.value
+		if group.keys.is_empty(): free.append({"value": group.value, "label": I18n.t(group.title)})
+		else: bound.append({"value": group.value, "label": I18n.t(group.title), "hint": " / ".join(group.keys)})
+	var heading: String = I18n.t(SCENES[scene].title) + " · " + I18n.t("Left hand" if hand == "left_hand" else "Right hand") + " " + key_name(input, hand)
+	if chord(): heading += " · " + I18n.t("Grip + trigger")
+	return {"key": SLOT_KEY + hand + "/" + input, "value": current, "all_visible": true, "heading": heading,
+		"choices": [{"value": "__clear", "label": "Unassigned"}] + free + bound}
 
 func draw() -> void:
 	demo = null
@@ -225,11 +278,20 @@ func draw() -> void:
 	if not selection.is_empty():
 		if menu.choices.opened == str(selection.key):
 			menu.choices.present(selection, Vector2.ZERO, Vector2(-0.55, 0.37))
-			draw_selection(); menu._update_highlights(); return
+			if str(selection.key).begins_with(SLOT_KEY): draw_picker()
+			else: draw_selection()
+			menu._update_highlights(); return
 		selection.clear()
-	for i in MODES.size():
-		menu._button(MODE + i, I18n.t(MODES[i]), Vector2(-0.38 + i * 0.25, 0.35), Vector2(0.235, 0.065), true, "", mode == i)
+	var tabs := [0, 1, MAPPING]
+	for i in tabs.size():
+		menu._button(MODE + tabs[i], I18n.t(MODES[tabs[i]]), Vector2(-0.38 + i * 0.25, 0.35), Vector2(0.235, 0.065), true, "", mode == tabs[i])
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
+	if mode != 1: menu._glyph(RESET_ALL, "refresh", Vector2(0.77, 0.35), 0.065, true, I18n.t("Restore defaults"))
+	if mode == 0:
+		draw_controllers()
+		menu.choices.finish()
+		if not pending.is_empty(): draw_conflict()
+		menu._update_highlights(); return
 	if mode == 1:
 		label("Picture gesture hand", Vector2(-0.51, 0.265), 18, INK, menu, 0.49)
 		for i in PINCH_HANDS.size():
@@ -237,23 +299,13 @@ func draw() -> void:
 				Vector2(0.10 + i * 0.25, 0.265), Vector2(0.235, 0.06), true, "", bindings.pinch_hand == PINCH_HANDS[i])
 			menu._tips[PINCH_HAND + i] = I18n.t("Pinch to move the picture or show controls")
 			menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
-	if mode != 1:
-		menu._glyph(RESET_ALL, "refresh", Vector2(0.77, 0.35), 0.065, true, I18n.t("Restore defaults"))
-		if mode == 0 and pending.is_empty():
-			menu._button(FILTER, I18n.t("All actions" if not all_actions else "Common actions"), Vector2(0.59, -0.50), Vector2(0.36, 0.06))
-			menu.set_label_size(menu._buttons.back().node.get_child(0), menu.TEXT_BODY)
-		if mode == MAPPING:
-			# Connected keyboards and gamepads light up; the list itself always shows the mapping.
-			for index in 2:
-				var kind: String = ["keyboard", "gamepad"][index]
-				menu._icon(kind, Vector3(0.58 + index * 0.085, 0.35, 0.006), 0.055, menu.ACCENT if external.connected(kind) else Color(menu.MUTED, 0.45))
-			header("Standard controller", Vector2(-0.365, 0.235), 0.42)
-			header("External input", Vector2(0.24, 0.235), 0.49)
-		else:
-			header("Context", Vector2(-0.48, 0.235))
-			header("Action", Vector2(-0.245, 0.235))
-			var binding_title := I18n.t("Binding") + (" · " + combination_hint() if mode == 2 else "")
-			header(binding_title, Vector2(0.24, 0.235), 0.49, false)
+	else:
+		# Connected keyboards and gamepads light up; the list itself always shows the mapping.
+		for index in 2:
+			var kind: String = ["keyboard", "gamepad"][index]
+			menu._icon(kind, Vector3(0.58 + index * 0.085, 0.35, 0.006), 0.055, menu.ACCENT if external.connected(kind) else Color(menu.MUTED, 0.45))
+		header("Standard controller", Vector2(-0.365, 0.235), 0.42)
+		header("External input", Vector2(0.24, 0.235), 0.49)
 	var rows := items()
 	menu._list = Node3D.new(); menu.add_child(menu._list); menu._decorations.append(menu._list)
 	for slot in mini(menu._drawn_slots(), rows.size() - menu._first_line()):
@@ -267,32 +319,18 @@ func draw() -> void:
 			label(row.title, Vector2(-0.205, 0.015), 18, menu._buttons.back().foreground if selected else INK, node, 0.41)
 			label(row.scope, Vector2(-0.205, -0.020), 16, menu._buttons.back().foreground if selected else INK, node, 0.41)
 		else:
-			menu._text_button(target, "", Vector2(0.12, y), Vector2(1.28, 0.087), not row.has("fixed") and not modal(), menu._list)
+			# A mapping row is not a dropdown: choosing it waits for the next external key.
+			menu._text_button(target, "", Vector2(0.12, y), Vector2(1.28, 0.087), not modal(), menu._list)
 			var button: Dictionary = menu._buttons.back()
-			var node: Node3D = menu._buttons.back().node
-			if row.has("scope"):
-				label(Bindings.scope_name(row.scope) if row.has("id") else I18n.t(row.scope), Vector2(-0.60, 0), 18, INK, node, 0.19, false)
-			label(row.title, Vector2(-0.365, 0), 18, INK, node, 0.39)
-			if row.has("fixed"):
-				label(row.fixed, Vector2(0.12, 0), 18, INK, node, 0.49)
-			else:
-				var text: String
-				if row.has("slot"): text = external.summary(row.slot)
-				elif row.has("move_scope"): text = I18n.t({"panel": "This panel", "media": "Picture + controls", "all": "All interfaces"}.get(bindings.move_scope, "This panel"))
-				else: text = binding_summary(row.id)
-				var value := label(text, Vector2(0.12, 0), menu.TEXT_BODY, INK, node, 0.49, false)
-				button.hover_labels.append(value)
-				# A mapping row is not a dropdown: choosing it waits for the next external key.
-				if not row.has("slot"): menu._select_face(button, value, Vector2(0.347, 0), Vector2(0.49, 0.059))
-				if value.text != text: menu._tips[target] = text
-				if not row.has("slot"): button["choice_key"] = SCOPE_KEY if row.has("move_scope") else BINDING_KEY + row.id
+			label(I18n.t(row.scope), Vector2(-0.60, 0), 18, INK, button.node, 0.19, false)
+			label(row.title, Vector2(-0.365, 0), 18, INK, button.node, 0.39)
+			var text: String = external.summary(row.slot)
+			var value := label(text, Vector2(0.12, 0), menu.TEXT_BODY, INK, button.node, 0.49, false)
+			button.hover_labels.append(value)
+			if value.text != text: menu._tips[target] = text
 	if mode == 1: draw_gesture()
 	elif not notice.is_empty() and pending.is_empty():
 		label(notice, Vector2(-0.48, -0.50), menu.TEXT_AUX, menu.ACCENT, menu, 0.64)
-	elif mode == 0 and pending.is_empty():
-		label("Grip + same-hand stick", Vector2(-0.48, -0.50), menu.TEXT_AUX, menu.MUTED, menu, 0.80)
-	elif mode == 2 and pending.is_empty():
-		label("Same hand · either order", Vector2(-0.48, -0.50), menu.TEXT_AUX, menu.MUTED, menu, 0.80)
 	if menu._max_scroll() > 0:
 		var span: Vector2 = menu._bar_span()
 		menu._button(menu.SCROLLBAR, "", Vector2(0.82, span.x - span.y / 2), Vector2(0.035, span.y), not modal())
@@ -300,39 +338,121 @@ func draw() -> void:
 		menu._bar_thumb = menu._decoration(Vector2(0.01, height), Vector2(0.82, span.x - height / 2), menu.MUTED)
 	menu._place_list()
 	menu.choices.finish()
-	if not pending.is_empty(): draw_conflict()
 	if not capture_slot.is_empty(): draw_capture()
 	menu._update_highlights()
 
-func draw_selection() -> void:
-	var scope := str(selection.key) == SCOPE_KEY
-	var count: int = maxi(selection.choices.filter(func(option): return option.get("hand", "") == "left_hand").size(), selection.choices.filter(func(option): return option.get("hand", "") == "right_hand").size())
-	var prefix := str(selection.get("prefix", ""))
-	var body_top := 0.187 - (0.055 if not prefix.is_empty() else 0.0)
-	var footer_y := body_top - count * 0.069 - 0.035
-	var bottom := 0.0 if scope else footer_y - 0.057
-	var width := 0.66 if scope else 1.20
-	var panel: MeshInstance3D = menu._decoration(Vector2(width, 0.37 - bottom), Vector2(0.12, (0.37 + bottom) / 2), menu.PANEL)
-	panel.position.z = 0.028; panel.material_override.render_priority = 30
-	var title := I18n.t(selection.heading)
-	if not scope: title = str(selection.context) + " · " + title
-	selection_label(title, Vector2(0.12, 0.323), width - 0.15, menu.TEXT_TITLE, true)
-	if scope:
-		for index in selection.choices.size():
-			menu.choices.option(selection.choices[index], Vector2(0.12, 0.235 - index * 0.075), Vector2(0.56, 0.06))
+## Scene first, then both controllers, then what each key does there.
+func draw_controllers() -> void:
+	var free := pending.is_empty()
+	for i in SCENES.size():
+		menu._button(SCENE + i, I18n.t(SCENES[i].title), Vector2(-0.39 + i * 0.26, 0.262), Vector2(0.25, 0.06), free)
+		chip(i == scene)
+	if not notice.is_empty() and free:
+		label(notice, Vector2(-0.48, -0.505), menu.TEXT_AUX, menu.ACCENT, menu, 0.64)
 	else:
-		if not prefix.is_empty(): selection_label(prefix, Vector2(0.12, 0.268), 1.04, 18)
-		for column in 2:
-			var hand: String = Bindings.HANDS[column]
-			var x := -0.185 + column * 0.61
-			selection_label(I18n.t("Left hand" if column == 0 else "Right hand"), Vector2(x, body_top + 0.068), 0.50, 18)
-			var options: Array = selection.choices.filter(func(option): return option.get("hand", "") == hand)
-			for index in options.size():
-				menu.choices.option(options[index], Vector2(x, body_top - index * 0.069), Vector2(0.53, 0.059))
-		var footer: Array = selection.choices.filter(func(option): return not option.has("hand"))
-		for index in footer.size():
-			menu.choices.option(footer[index], Vector2(0.12 + (index - (footer.size() - 1) / 2.0) * 0.55, footer_y), Vector2(0.51, 0.059))
-	menu._glyph(CANCEL, "close", Vector2(0.12 + width / 2 - 0.04, 0.323), 0.045, true, I18n.t("Cancel"))
+		var names: Array = layers().map(func(id): return I18n.t(LAYER_TITLES[id]))
+		var widths: Array = names.map(func(text): return maxf(0.13, menu.ui_font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18 * menu.TEXT_RASTER_SCALE).x * menu.TEXT_PIXEL_SIZE + 0.07))
+		var left := 0.13 + 0.006
+		for width in widths: left -= (width + 0.012) / 2
+		for i in names.size():
+			menu._button(LAYER + i, names[i], Vector2(left + widths[i] / 2, -0.505), Vector2(widths[i], 0.056), free)
+			chip(layers()[i] == layer)
+			left += widths[i] + 0.012
+	for column in 2:
+		var hand: String = Bindings.HANDS[column]
+		var side := -1.0 if column == 0 else 1.0
+		var centre := 0.13 + side * 0.43
+		header("Left hand" if column == 0 else "Right hand", Vector2(centre - 0.035 if column == 0 else centre - 0.005, 0.192), 0.3)
+		var marks := draw_controller(hand, 0.13 + side * 0.105, side)
+		for index in INPUTS.size():
+			var input: String = INPUTS[index]
+			var state := slot(hand, input)
+			if state.is_empty(): continue
+			var y := 0.133 - index * 0.0625
+			var target: int = SLOT + column * SLOT_SPAN + index
+			# Fixed rows cannot show a tip, so a long name steps down a size before it is cut.
+			var size := 18 if menu._fit_title(str(state.text), "", 0.235, 18) == str(state.text) else 14
+			var text: String = menu._fit_title(str(state.text), "", 0.235, size)
+			menu._button(target, text, Vector2(centre + side * 0.07, y), Vector2(0.30, 0.054), free and not state.get("locked", false))
+			var button: Dictionary = menu._buttons.back()
+			var caption: Label3D = button.node.get_child(0)
+			menu.set_label_size(caption, size)
+			caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			caption.position.x = -0.132
+			if state.get("empty", false): caption.modulate = menu.MUTED
+			if text != str(state.text): menu._tips[target] = str(state.text)
+			if state.get("locked", false):
+				if not state.get("empty", false): menu._icon("lock", Vector3(0.125, 0, 0.004), 0.028, menu.MUTED, button.node)
+			else:
+				menu._icon("chevron_down", Vector3(0.125, 0, 0.004), 0.034, button.foreground, button.node)
+				button["hover_marks"] = marks.get("stick" if input.begins_with("stick_") or input == "primary_click" else input, [])
+			# Key names stay whole in every language: a long one steps down before it is cut.
+			var name_size := 16 if fit_bold(key_name(input, hand), 0.15, 16) == key_name(input, hand) else 13
+			var badge: Label3D = menu._label(fit_bold(key_name(input, hand), 0.15, name_size), Vector3(centre - side * 0.16, y, 0.008), name_size)
+			badge.font = menu.ui_bold_font(); badge.modulate = INK
+
+func chip(selected: bool) -> void:
+	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
+	menu._lit(selected)
+
+## Generic outline shared by every headset; a hovered row lights its key. Returns the lit
+## overlays by input.
+func draw_controller(hand: String, x: float, side: float) -> Dictionary:
+	var y := -0.12
+	var marks := {}
+	shape(Vector2(0.066, 0.27), Vector2(x + side * 0.012, y - 0.115), 0.033, Color(menu.MUTED, 0.30), 12)
+	shape(Vector2(0.17, 0.17), Vector2(x, y + 0.06), 0.085, Color(menu.MUTED, 0.42), 13)
+	marks["trigger_click"] = key(Vector2(0.075, 0.034), Vector2(x - side * 0.01, y + 0.162), 0.012)
+	marks["grip_click"] = key(Vector2(0.026, 0.095), Vector2(x - side * 0.028, y - 0.085), 0.012)
+	var stick := Vector2(x - side * 0.030, y + 0.088)
+	marks["stick"] = key(Vector2(0.066, 0.066), stick, 0.033)
+	shape(Vector2(0.040, 0.040), stick, 0.020, menu.PANEL, 16)
+	marks["by_button"] = key(Vector2(0.038, 0.038), Vector2(x + side * 0.040, y + 0.070), 0.019, Bindings.input_name("by_button", hand))
+	marks["ax_button"] = key(Vector2(0.038, 0.038), Vector2(x + side * 0.022, y + 0.018), 0.019, Bindings.input_name("ax_button", hand))
+	if hand == "left_hand": marks["menu_button"] = key(Vector2(0.022, 0.022), Vector2(x - side * 0.035, y + 0.020), 0.011)
+	return marks
+
+func key(size: Vector2, centre: Vector2, radius: float, text: String = "") -> Array:
+	var node := shape(size, centre, radius, Color(INK, 0.55), 14)
+	var lit := shape(size, centre, radius, menu.ACCENT, 15)
+	lit.visible = false
+	if not text.is_empty():
+		var caption: Label3D = menu._label(text, Vector3(0, 0, 0.004), 13, node)
+		caption.font = menu.ui_bold_font(); caption.render_priority = 17; caption.modulate = menu.PANEL
+	return [lit]
+
+func shape(size: Vector2, centre: Vector2, radius: float, color: Color, priority: int) -> MeshInstance3D:
+	var node: MeshInstance3D = menu._decoration(size, centre, color)
+	node.position.z = 0.003 + (priority - 12) * 0.0012
+	node.material_override.render_priority = priority
+	node.material_override.set_shader_parameter("corner_radius", radius)
+	return node
+
+func draw_picker() -> void:
+	var rows := ceili(selection.choices.size() / 3.0)
+	var bottom := 0.215 - rows * 0.069 - 0.02
+	var panel: MeshInstance3D = menu._decoration(Vector2(1.26, 0.37 - bottom), Vector2(0.12, (0.37 + bottom) / 2), menu.PANEL)
+	panel.position.z = 0.028; panel.material_override.render_priority = 30
+	selection_label(str(selection.heading), Vector2(0.12, 0.323), 1.0, menu.TEXT_TITLE, true)
+	for index in selection.choices.size():
+		var option: Dictionary = selection.choices[index].duplicate()
+		var full := I18n.t(str(option.label))
+		option.label = menu._fit_title(full, "", 0.365, 17)
+		menu.choices.option(option, Vector2(-0.285 + (index / rows) * 0.405, 0.235 - (index % rows) * 0.069), Vector2(0.395, 0.059))
+		menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
+		if option.label != full: menu._tips[menu._buttons.back().target] = full + ("   " + str(option.hint) if option.has("hint") else "")
+	menu._glyph(CANCEL, "close", Vector2(0.12 + 0.63 - 0.04, 0.323), 0.045, true, I18n.t("Cancel"))
+	var close: Dictionary = menu._buttons.back()
+	close.node.position.z = 0.045; close.node.material_override.render_priority = 33
+	close.node.get_child(1).material_override.render_priority = 34
+
+func draw_selection() -> void:
+	var panel: MeshInstance3D = menu._decoration(Vector2(0.66, 0.37), Vector2(0.12, 0.185), menu.PANEL)
+	panel.position.z = 0.028; panel.material_override.render_priority = 30
+	selection_label(I18n.t(selection.heading), Vector2(0.12, 0.323), 0.51, menu.TEXT_TITLE, true)
+	for index in selection.choices.size():
+		menu.choices.option(selection.choices[index], Vector2(0.12, 0.235 - index * 0.075), Vector2(0.56, 0.06))
+	menu._glyph(CANCEL, "close", Vector2(0.12 + 0.33 - 0.04, 0.323), 0.045, true, I18n.t("Cancel"))
 	var close: Dictionary = menu._buttons.back()
 	close.node.position.z = 0.045; close.node.material_override.render_priority = 33
 	close.node.get_child(1).material_override.render_priority = 34
@@ -360,17 +480,15 @@ func header(text: String, point: Vector2, width: float = 0.6, translate: bool = 
 	caption.font = menu.ui_bold_font()
 
 func draw_conflict() -> void:
-	for button in menu._buttons:
-		if menu.choices.targets.has(button.target) or menu._row_target(button.target): button.enabled = false
 	var panel: MeshInstance3D = menu._decoration(Vector2(1.12, 0.54), Vector2(0.12, -0.04), menu.PANEL)
 	panel.position.z = 0.034; panel.material_override.render_priority = 30
 	conflict_label(I18n.t("Binding conflict"), 0.16, menu.TEXT_TITLE)
-	conflict_label(I18n.t(bindings.definition(pending.id).title) + " · " + bindings.label(pending.id, mode == 2), 0.09, 18)
-	var occupied: String = " / ".join(pending.conflicts.map(func(id): return I18n.t(bindings.definition(id).title)))
-	conflict_label(occupied + " · " + Bindings.describe(pending.binding), 0.025, 18)
-	conflict_label(I18n.t("Swap these bindings?" if pending.can_swap else "Choose another button"), -0.07, 18)
+	conflict_label(I18n.t(bindings.definition(pending.id).title) + " · " + key_label(pending.binding), 0.09, 18)
+	var occupied: String = " / ".join(pending.conflicts.map(func(id): return Bindings.scope_name(bindings.definition(id).scope) + " · " + I18n.t(bindings.definition(id).title)))
+	conflict_label(occupied, 0.025, 18)
+	conflict_label(I18n.t("The other scene loses this key. Continue?"), -0.07, 18)
 	for index in 2:
-		menu._button([CANCEL, SWAP][index], I18n.t(["Cancel", "Swap bindings"][index]), Vector2(-0.09 + index * 0.42, -0.205), Vector2(0.38, 0.065), index == 0 or pending.can_swap)
+		menu._button([CANCEL, REPLACE][index], I18n.t(["Cancel", "Replace"][index]), Vector2(-0.09 + index * 0.42, -0.205), Vector2(0.38, 0.065))
 		var button: Dictionary = menu._buttons.back()
 		button.node.position.z = 0.045; button.node.material_override.render_priority = 31
 		var text: Label3D = button.node.get_child(0)

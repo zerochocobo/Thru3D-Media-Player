@@ -79,3 +79,9 @@ Flat frame edges is off by default and eases left/right video or webpage depth t
 ## 0.18.11 preview and interaction changes
 
 New library previews can crop to fill (default) or preserve the whole picture. Grip briefly reveals a playback pointer for moving/corner-resizing the screen, then fades when idle. Panel edges, selections, thumbnail rounding and text adapt to the current palette. Render-path, 120 Hz recovery and zero-parallax control redraw changes preserve the release's stated device scope; QIYU A091 decoder behavior still requires the recorded retest.
+
+## 0.19.4 controls and layered fill
+
+Controller settings start with an activity, then a left/right controller button and an individual/combo layer. Existing custom bindings keep their storage format; roaming and decoration pages show fixed controls. Selecting an action replaces that button's prior action, with confirmation when another video context would also lose a binding.
+
+Video and photo conversion offer Layered fill alongside Stretch edges. Video playback controls reach 250%, with the same boost-slider space. Video/web Flat frame edges now works in both modes and defaults on for new settings; saved choices are retained. Shot-based video/web depth stabilization reduces drift in still areas. QIYU alone exposes an off-by-default Shadow Lift switch under Display > Rendering and Performance; other runtimes retain their brightness path. Host checks do not establish visual quality, comfort or frame rate on every device.

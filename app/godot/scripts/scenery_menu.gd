@@ -3,6 +3,7 @@ extends "res://scripts/ray_menu.gd"
 signal close_requested
 signal command(operation: String, value: Variant)
 const Fields := preload("res://scripts/choice_fields.gd")
+const SceneLibrary := preload("res://scripts/scene_import/scene_import_library.gd")
 static var SELECTED: Color:
 	get: return UiTheme.color("selected")
 const TextInput := preload("res://scripts/system_text_input.gd")
@@ -48,7 +49,9 @@ const SET_ENTRY := 10124
 const GALLERY := 10125
 const COTTAGE_SCREEN := 10126
 const COTTAGE_RESET := 10127
+const SIZE_RESET := 10128
 const CottageFilm := preload("res://environments/magic_cottage/film_screen.gd")
+const AtticSkins := preload("res://environments/magic_cottage/skins/catalog.gd")
 const Wand := preload("res://scripts/book_wand.gd")
 const ADDING_CARD := "adding"
 var _followed := ""
@@ -824,8 +827,13 @@ func _scene_adjust_rows() -> Array:
 	rows.append({"key":"scene_screen_light","value":scenes.get("screen_light",.7),"choices":[{"value":0.0,"label":"Off"},{"value":.35,"label":"Low"},{"value":.7,"label":"Medium"},{"value":1.0,"label":"High"}]})
 	rows.append({"key":"scene_play_dim","value":scenes.get("play_dim",1.0),"choices":[{"value":1.0,"label":"100%"},{"value":.5,"label":"50%"},{"value":.25,"label":"25%"},{"value":.1,"label":"10%"}]})
 	# Some scenes arrive with everything too big or too small for a person standing in them.
-	rows.append({"key":"scene_size","value":roundf(float(scenes.get("size",1.0))*100.0),"slider":true,"span":Vector3(25,200,5),"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true,"ticks":[50,100,150]})
-	names=["Screen ambient light","Scene brightness during playback","Scene size"]
+	# A coarse row steps from 1/20 to ×20; the fine row scales that stop by 50%–200%.
+	var stops: Array[String]=SceneLibrary.SIZE_STOP_NAMES
+	rows.append({"key":"scene_size_coarse","value":int(scenes.get("size_stop",SceneLibrary.ONE_STOP)),"slider":true,"span":Vector3(0,stops.size()-1,1),"unit":"","decimals":0,
+		"nudge_step":1,"nudge_sides":true,"value_labels":stops,"ticks":[SceneLibrary.ONE_STOP]})
+	rows.append({"key":"scene_size_fine","value":roundf(float(scenes.get("size_fine",1.0))*100.0),"slider":true,"span":Vector3(SceneLibrary.SIZE_FINE.x*100,SceneLibrary.SIZE_FINE.y*100,1),"unit":"%","decimals":0,
+		"nudge_step":1,"nudge_sides":true,"ticks":[100],"times":SceneLibrary.SIZE_STOPS[clampi(int(scenes.get("size_stop",SceneLibrary.ONE_STOP)),0,stops.size()-1)]})
+	names=["Screen ambient light","Scene brightness during playback","Adjust scene size","Fine-tune scene size"]
 	if scenes.get("baked",false):
 		rows.append({"key":"scene_bake","value":scenes.get("bake",1.0),"choices":[{"value":0.0,"label":"Off"},{"value":.5,"label":"50%"},{"value":1.0,"label":"100%"}]})
 		names.append("Baked lighting")
@@ -894,6 +902,14 @@ func _draw_adjust() -> void:
 			for style in Wand.STYLES: wands.append({"value":style,"label":Wand.NAMES[style],"picture":Wand.picture(style)})
 			rows.append({"key":"attic_wand","value":_state.attic_wand,"choices":wands,"swatches":true})
 			names.append("Wand")
+		if _state.has("attic_style") and not AtticSkins.SKINS.is_empty():
+			# The attic and each of its skins, as the view from the seat.
+			var styles: Array=[{"value":"","label":"Wizard's Attic","picture":load("res://backgrounds/previews/magic_cottage.jpg")}]
+			for id in AtticSkins.SKINS:
+				var titles: Dictionary=AtticSkins.SKINS[id].titles
+				styles.append({"value":id,"label":titles.get(I18n.language,titles.en),"picture":load("res://environments/magic_cottage/skins/%s/preview.jpg"%id)})
+			rows.append({"key":"attic_style","value":_state.attic_style,"choices":styles,"swatches":true})
+			names.append("Style")
 	elif choice not in ["dark","passthrough"]:
 		rows=[{"key":"background_yaw", "value":_state.get("yaw", 0), "slider":true, "span":Vector3(0, 359, 1),
 			"unit":"°", "decimals":0, "nudge_step":1, "nudge_sides":true, "wrap":true, "ticks":range(0, 360, 45)},
@@ -912,6 +928,9 @@ func _draw_adjust() -> void:
 		var y:=_top-.25-lead-i*step
 		_left(I18n.t(names[i]),Vector2(LEFT,y),TEXT_BODY,.43)
 		choices.field(null,rows[i],Vector2(.61 if rows[i].get("switch",false) else .25,y),.11 if rows[i].get("switch",false) else .82,.07)
+		# Between the name and the − key: puts the scene back at the size it was modelled at.
+		if rows[i].key=="scene_size_coarse":
+			_glyph(SIZE_RESET,"refresh",Vector2(-.205,y),.06,not is_equal_approx(float(_scene_state().get("size",1.0)),1.0),I18n.t("Reset scene size"))
 	if choice in ["cinema","private_beach"] and not _state.get("cinema_ready",true):
 		for button in _buttons:
 			if not choices.targets.has(button.target): continue
@@ -963,6 +982,7 @@ func _activate(target: int) -> void:
 	if choices.action(target): return
 	if target==COTTAGE_SCREEN: view="cottage_screen"; choices.reset(); refresh(); return
 	if target==COTTAGE_RESET: _choice_changed("cottage_reset", true); return
+	if target==SIZE_RESET: _choice_changed("scene_size",100.0); refresh(); return
 	if target in [BEACH_APPLY,BEACH_RESET] and has_pointer_capture(): return
 	if target==BEACH_SCREEN: command.emit("edit_beach_screen",null); return
 	if target==BEACH_APPLY: command.emit("apply_beach_screen",screen_edit.candidate()); refresh(); return

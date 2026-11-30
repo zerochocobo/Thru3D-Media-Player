@@ -39,6 +39,18 @@ var _waiting := false
 ## a screenshot) cancels the utterance without finishing it, and the paragraph is read again.
 var _quiet_since := 0
 const QUIET_RETRY_MS := 2000
+## A paragraph the voice cannot get through (a synthesis error, no sound at all, stuck preparing) is
+## tried this many times, then passed over: one bad paragraph must not end an hour of reading.
+const ATTEMPTS := 3
+## Paragraphs passed over in a row before reading gives up: then the voice itself is not working.
+const SKIP_LIMIT := 3
+## Still preparing this long after being handed a paragraph: the voice is stuck, not slow.
+const STALL_MS := 20000
+var _attempts := 0
+var _skipped := 0
+var _spoken_at := 0
+## The last status from the voice, for the diagnostic log.
+var _status := {}
 var _session := 0
 var _layout := 0
 ## Reading one paragraph only, to hear the chosen voice: stops by itself when it is done.
@@ -160,7 +172,7 @@ func start(page: int = -1, paragraph: int = 0) -> bool:
 
 func stop(release: bool = true) -> void:
 	var was := on
-	on = false; cursor = -1; blocks = []; index = 0; _waiting = false; audition = false
+	on = false; cursor = -1; blocks = []; index = 0; _waiting = false; audition = false; _attempts = 0; _skipped = 0
 	reader.show_reading(-1, [])
 	var platform: Object = reader.platform
 	if was and is_instance_valid(platform) and Methods.supports(platform, "comic_reader_stop"): platform.comic_reader_stop()
@@ -186,8 +198,8 @@ func _speak() -> void:
 	if index >= blocks.size(): _next_page(); return
 	var row: Dictionary = blocks[index]
 	if not reader.platform.comic_reader_read(_epoch, 0, int(row.id), voice(), 1.0):
-		stop(); reader.tell("Read aloud could not start"); return
-	_waiting = true; _quiet_since = 0
+		_log("book_narration_stop", "rejected"); stop(); reader.tell("Read aloud could not start"); return
+	_waiting = true; _quiet_since = 0; _spoken_at = Time.get_ticks_msec()
 	# The words carried over from the page just read are on the next page: the leaf turns as the voice
 	# reaches them, not after the sentence has ended there.
 	var over: bool = row.get("next", false) and cursor + 1 < reader.count
@@ -219,7 +231,7 @@ func _next_page() -> void:
 		else: reader.tell("The end of the book")
 		stop(); return
 	# The voice has reached a page that is not open: turn the leaf, and read on as it falls.
-	if not _shown(next) and not _turn_ahead(): stop(); return
+	if not _shown(next) and not _turn_ahead(): _log("book_narration_stop", "turn"); stop(); return
 	_load(next)
 
 func tick() -> void:
@@ -244,18 +256,48 @@ func tick() -> void:
 	var status: Variant = JSON.parse_string(str(reader.platform.comic_reader_status(_epoch, _revision)))
 	if not status is Dictionary: return
 	_revision = int(status.get("revision", _revision))
+	_status = status
 	speech_state = str(status.get("speech", ""))
 	var finished := int(status.get("finished", 0))
-	if str(status.get("speech", "")) == "error":
-		stop(); reader.tell("Read aloud could not start"); return
 	if _waiting and finished > _finished:
-		_finished = finished; _waiting = false
+		_finished = finished; _waiting = false; _attempts = 0; _skipped = 0
 		if audition: stop(); reader._refresh_bar(); return
 		index += 1
 		_speak()
 		return
+	if speech_state == "error":
+		if not _waiting or audition: stop(); reader.tell("Read aloud could not start"); return
+		_retry("error", finished); return
+	if _waiting and speech_state == "preparing" and now - _spoken_at > STALL_MS:
+		_retry("stalled", finished); return
 	if _waiting and speech_state == "idle":
+		# Losing audio focus cancels an utterance unfinished; so does a paragraph that makes no sound.
 		if _quiet_since == 0: _quiet_since = now
-		elif now - _quiet_since > QUIET_RETRY_MS: _finished = finished; _speak()
+		elif now - _quiet_since > QUIET_RETRY_MS: _retry("quiet", finished)
 	else:
 		_quiet_since = 0
+
+## The paragraph did not get read: try it again, and after a few tries read on from the next one.
+func _retry(reason: String, finished: int) -> void:
+	_finished = finished; _attempts += 1
+	if _attempts < ATTEMPTS:
+		_log("book_narration_retry", reason); _speak(); return
+	_attempts = 0; _skipped += 1
+	if _skipped >= SKIP_LIMIT:
+		_log("book_narration_stop", reason); stop(); reader.tell("Read aloud could not start"); return
+	_log("book_narration_skip", reason)
+	index += 1
+	_speak()
+
+## Where and why reading faltered. The words themselves stay out of the log: only their size and how
+## many of them are letters, which tells a paragraph of dashes or symbols from an ordinary one.
+func _log(event: String, reason: String) -> void:
+	var text := str((blocks[index] as Dictionary).get("text", "")) if index >= 0 and index < blocks.size() and blocks[index] is Dictionary else ""
+	var letters := 0
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if (code >= 0x30 and code <= 0x39) or (code >= 0x41 and code <= 0x5A) or (code >= 0x61 and code <= 0x7A) or code >= 0x3040: letters += 1
+	DiagnosticLog.record(event, {"reason": reason, "page": cursor, "paragraph": index, "paragraphs": blocks.size(),
+		"attempt": _attempts, "skipped": _skipped, "chars": text.length(), "letters": letters, "language": language(),
+		"voice": "custom" if voice().begins_with("custom:") else voice(), "speed": SPEEDS[speed], "speech": speech_state,
+		"speech_error": str(_status.get("speech_error", "")), "preparation_error": str(_status.get("preparation_error", ""))})

@@ -169,7 +169,7 @@ func apply(material: ShaderMaterial) -> void:
 		material.set_shader_parameter("grade_mono_tone", Vector4(mono[5], mono[6], mono[7], mono[8]))
 		material.set_shader_parameter("grade_mono_grain", Vector3(mono[9], mono[10], 0.0))
 	material.set_shader_parameter("display_decode", QiyuController.runtime and QiyuController.page_decode)
-	material.set_shader_parameter("display_gamma", QiyuController.DISPLAY_GAMMA)
+	material.set_shader_parameter("display_gamma", QiyuController.display_gamma())
 	material.set_shader_parameter("display_dither", QiyuController.runtime and QiyuController.page_decode and QiyuController.linear_eye_buffer)
 	material.set_shader_parameter("grade_gain", gain())
 	material.set_shader_parameter("grade_gamma", Vector3(p.red_gamma, p.green_gamma, p.blue_gamma) * p.gamma)

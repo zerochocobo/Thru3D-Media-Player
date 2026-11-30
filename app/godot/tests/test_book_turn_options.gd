@@ -15,6 +15,7 @@ class Platform extends Object:
 	var voices_known := ["Xiaoyu", "Yuewen", "Lingyu", "Zhiming", "Junhao", "custom:01234567-89ab-cdef-0123-456789abcdef"]
 	var configured := ""
 	var spoken: Array = []
+	var speech := "speaking"
 	func book_open(_uri: String, _style: String) -> int: return 7
 	func book_close(_session: int) -> void: pass
 	func book_render(_session: int, _page: int, _edge: int) -> bool: return true
@@ -30,7 +31,7 @@ class Platform extends Object:
 	func comic_reader_speech_enabled(_on: bool) -> void: pass
 	func comic_reader_read(_epoch: int, _slot: int, id: int, voice: String, _volume: float) -> bool:
 		spoken.append([id, voice]); return true
-	func comic_reader_status(_epoch: int, _revision: int) -> String: return JSON.stringify({"finished": finished, "speech": "speaking", "revision": 1})
+	func comic_reader_status(_epoch: int, _revision: int) -> String: return JSON.stringify({"finished": finished, "speech": speech, "revision": 1})
 	func comic_reader_stop() -> void: pass
 	func comic_reader_clear() -> void: pass
 
@@ -128,6 +129,34 @@ func _run() -> void:
 	platform.finished += 1; narration._poll_at = 0; narration.tick(); book._process(0.016)
 	check(narration.cursor == 3 and narration.index == 0 and book.page == 3, "Reading goes on with the next page, without a second turn")
 	narration.stop()
+
+	# A paragraph the voice cannot get through is tried again, then passed over; reading goes on.
+	book.go_to(2); platform.spoken.clear()
+	platform.pages[3] = []
+	for id in 6: platform.pages[3].append({"id": id, "text": "第%d段。" % id, "eligible": true})
+	narration.start()
+	platform.speech = "error"
+	for attempt in narration.ATTEMPTS:
+		narration._poll_at = 0; narration.tick()
+	check(narration.on and narration.index == 1 and platform.spoken.size() == narration.ATTEMPTS + 1,
+		"A paragraph that fails to be voiced is tried again, then reading goes on with the next (%d, %d)" % [narration.index, platform.spoken.size()])
+	platform.speech = "speaking"; platform.finished += 1; narration._poll_at = 0; narration.tick()
+	check(narration.on and narration.index == 2 and narration._skipped == 0, "A paragraph read through clears the count")
+	# One that never makes a sound (the voice goes quiet without finishing) is passed over the same way.
+	platform.speech = "idle"
+	for attempt in narration.ATTEMPTS:
+		narration._poll_at = 0; narration._quiet_since = Time.get_ticks_msec() - narration.QUIET_RETRY_MS - 1; narration.tick()
+	check(narration.on and narration.cursor == 3 and narration.index == 0, "A silent paragraph does not hold reading forever")
+	# Stuck preparing.
+	platform.speech = "preparing"; narration._spoken_at -= narration.STALL_MS + 1
+	narration._poll_at = 0; narration.tick()
+	check(narration.on and narration._attempts == 1, "A voice stuck preparing is tried again")
+	# When nothing can be voiced, reading stops instead of racing through the book.
+	platform.speech = "error"
+	for attempt in narration.ATTEMPTS * narration.SKIP_LIMIT:
+		narration._poll_at = 0; narration.tick()
+	check(not narration.on, "Reading stops when paragraph after paragraph cannot be voiced")
+	platform.speech = "speaking"
 
 	# Cloned voices are offered beside the presets, and an audition reads one paragraph and stops.
 	var mine := "custom:01234567-89ab-cdef-0123-456789abcdef"

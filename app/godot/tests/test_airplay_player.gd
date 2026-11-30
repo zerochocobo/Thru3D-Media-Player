@@ -58,8 +58,11 @@ func run() -> void:
 	mirror._open_player()
 	check(not mirror.player_mode and bridge.suspends == suspends and window.visible, "No retained GOP keeps the PiP playing instead of parking it")
 	check(window.refused_target == 10, "Refused expansion flashes the expand button")
+	check(window._tips.get(10) == mirror.I18n.t("Restart mirroring on the phone, then try again"), "Missing key frame tells the user how to recover")
 	await create_timer(window.REFUSE_SECONDS + 0.1).timeout
 	check(window.refused_target == -1, "Refusal flash clears by itself")
+	await create_timer(window.REFUSE_REASON_SECONDS - window.REFUSE_SECONDS).timeout
+	check(window._tips.get(10) != mirror.I18n.t("Restart mirroring on the phone, then try again"), "Recovery hint returns to the button's own tooltip")
 	mirror.status = {"resumable": true}
 	mirror._open_player()
 	check(mirror.player_mode and bridge.live and not window.visible, "PiP transfers its sender to the normal player")

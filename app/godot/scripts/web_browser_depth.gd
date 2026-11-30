@@ -43,5 +43,5 @@ func change(key: String, value: Variant) -> void:
 func rows() -> Array:
 	return [{"key": "strength", "value": strength * 100.0, "slider": true,
 		"span": Vector3(0, 200, 1), "unit": "%", "decimals": 0, "reset_value": 50.0}, Position.row(position, "position"), Foreground.row(foreground, "foreground"),
-		{"key": "render_mode", "value": render_mode, "choices": [{"value": "stretch", "label": "Stretch edges"}, {"value": "fill", "label": "Fill gaps"}]},
+		{"key": "render_mode", "value": render_mode, "choices": [{"value": "stretch", "label": "Stretch edges"}, {"value": "fill", "label": "Layered fill"}]},
 		{"key": "matte", "value": matte, "choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}]}]

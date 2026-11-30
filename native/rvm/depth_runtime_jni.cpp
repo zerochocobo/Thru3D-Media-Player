@@ -5,6 +5,7 @@
 // DepthStabilizer turns it into the 0..1 near map exactly as PTMediaServer's realtime path does
 // (scene cut, smoothed percentile band, VVPS base/detail stabilizer, foreground dilation).
 #include "depth_stabilizer.h"
+#include "depth_input_lift.h"
 #include "picture_bars.h"
 #include "photo_depth.h"
 #include "mnn_gpu.h"
@@ -151,6 +152,9 @@ struct Depth final {
     double upload_ms = 0, dispatch_ms = 0, readback_ms = 0;
     std::unique_ptr<quest::DepthStabilizer> stabilizer;
     quest::PictureBars bars; // video only: burned-in letterbox of the model input (GPU stage)
+    quest::DepthInputLift lift; // video only: exposure of the model input (GPU stage)
+    int lift_enabled = -1;      // -1: not read yet
+    float input_gain = 1.f;
     uint64_t frames = 0, cuts = 0;
     std::mutex operation;
     std::mutex post; // Stabilizer state: CPU stage, may overlap the next inference.
@@ -240,7 +244,15 @@ struct Depth final {
         const auto start = std::chrono::steady_clock::now();
         const size_t plane = static_cast<size_t>(width) * height;
         std::memcpy(src_host->host<float>(), rgb, plane * 3 * sizeof(float));
-        if (video) bars.apply(src_host->host<float>(), width, height);
+        if (video) {
+            const auto picture = bars.apply(src_host->host<float>(), width, height);
+            if (lift_enabled < 0) {
+                // Research A/B, off by default: adb shell setprop debug.vrpp.depth.input_lift 1 (see DepthInputLift).
+                char value[PROP_VALUE_MAX] = {};
+                lift_enabled = __system_property_get("debug.vrpp.depth.input_lift", value) > 0 && value[0] == '1';
+            }
+            if (lift_enabled) input_gain = lift.apply(src_host->host<float>(), width, height, picture[0], picture[1], picture[2], picture[3]);
+        }
         src->copyFromHostTensor(src_host.get());
         const auto uploaded = std::chrono::steady_clock::now();
         require(net->runSession(session) == MNN::NO_ERROR, "MNN depth inference failed");
@@ -283,6 +295,10 @@ struct Depth final {
             char value[PROP_VALUE_MAX] = {};
             if (__system_property_get("debug.vrpp.depth.stab_speed", value) > 0 && std::strtof(value, nullptr) > 0) speed = std::strtof(value, nullptr);
             stabilizer->set_speed(speed);
+            // A/B of the scene lock (on by default): adb shell setprop debug.vrpp.depth.still_hold 0 restores the
+            // frame-to-frame filter; another value is the hold rate (see set_still_hold).
+            char hold[PROP_VALUE_MAX] = {};
+            if (__system_property_get("debug.vrpp.depth.still_hold", hold) > 0) stabilizer->set_still_hold(std::strtof(hold, nullptr));
         }
         stabilizer->set_content(cx, cy, cw, ch);
         if (reset) stabilizer->reset();
@@ -495,7 +511,7 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_infer(JNIEnv* env, jclass, jlong
         std::ostringstream json;
         json << "{\"state\":\"" << (depth->closed.load() ? "stale" : "ready") << "\",\"depth_ms\":" << depth->last_ms
              << ",\"picture\":[" << picture[0] << ',' << picture[1] << ',' << picture[2] << ',' << picture[3] << ']'
-             << ",\"stages\":{" << infer_stages(*depth) << "}}";
+             << ",\"input_gain\":" << depth->input_gain << ",\"stages\":{" << infer_stages(*depth) << "}}";
         return env->NewStringUTF(json.str().c_str());
     } catch (const std::exception& error) { fail(env, error.what()); return nullptr; }
 }
@@ -514,7 +530,8 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_stabilize(JNIEnv* env, jclass, j
         std::ostringstream json;
         json << "{\"state\":\"" << (depth->closed.load() ? "stale" : "ready") << "\",\"stabilize_ms\":" << depth->stabilize_ms
              << ",\"shift_x\":" << depth->stabilizer->last_dx() << ",\"shift_y\":" << depth->stabilizer->last_dy()
-             << ",\"frames\":" << depth->frames << ",\"stages\":{" << stabilize_stages(*depth) << "},\"cuts\":" << depth->cuts << '}';
+             << ",\"frames\":" << depth->frames << ",\"stages\":{" << stabilize_stages(*depth) << "},\"cuts\":" << depth->cuts
+             << ",\"flat_frames\":" << depth->stabilizer->flat_frames() << '}';
         return env->NewStringUTF(json.str().c_str());
     } catch (const std::exception& error) { fail(env, error.what()); return nullptr; }
 }

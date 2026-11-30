@@ -2,6 +2,8 @@ extends Node3D
 signal film_library_requested
 ## Haptic feedback for one controller: strength 0..1 and duration in seconds.
 signal pulse(hand: String, strength: float, seconds: float)
+## The room took another style ("" is the attic itself); the player remembers it.
+signal style_changed(style: String)
 const Discovery := preload("discovery.gd")
 const Specimen := preload("specimen.gd")
 const Folio := preload("folio.gd")
@@ -11,6 +13,11 @@ const WandSpells := preload("wand_spells.gd")
 const Apparitions := preload("room_apparitions.gd")
 const SpellSurfaces := preload("spell_surfaces.gd")
 const SkyShader := preload("observatory.gdshader")
+const Skins := preload("skins/catalog.gd")
+const BallShader := preload("crystal_ball.gdshader")
+# The crystal ball stands by the sitter's right hand, clear of the screen wherever it is moved.
+const BALL := Vector3(1.66,1.0,1.15)
+const HOME_BALL := Vector3(1.48,.72,1.06)
 const Clock := preload("res://scripts/session_usage.gd")
 const ARCH := Vector3(0,2.325,-4.97)
 const SOIL := Vector3(4.05,1.523,-3.64)
@@ -69,6 +76,8 @@ var movie := false
 var brightness := 1.
 var film_pose := Transform3D(Basis.IDENTITY, Vector3(0,1.75,-4.725))
 var film_size := Vector2(4.5, 2.55)
+## How far a skin's front wall reaches into the room (film_screen.gd); empty in the attic.
+var screen_front := PackedFloat32Array()
 var light_fraction := 1.
 var room_materials := {}
 var room_shaders := {}
@@ -77,6 +86,19 @@ var kettle_marks := Node3D.new()
 var bookmark: MeshInstance3D
 var bookmark_time := 0.
 var pending_spell := -1
+var skin := {}
+var attic_targets := {}
+var style := ""
+var next_style := ""
+var unseen_styles: Array = []
+var swap := {}
+var skin_fade := 1.
+var ball: MeshInstance3D
+var home_ball: MeshInstance3D
+var ball_metal: Array = []
+var pot_hand := ""
+var pot_goal := Vector3.ZERO
+var pot_shift := Vector3.ZERO
 
 func _ready() -> void:
 	used_tint.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -102,6 +124,8 @@ func _ready() -> void:
 	targets["Plant"] = [SOIL,.31]
 	targets["Kettle"] = [BROTH,.47]
 	targets["MirrorSeal"] = [Vector3(-2.70,1.19,-4.66),.22]
+	attic_targets = targets.duplicate()
+	build_crystal_ball()
 	var atlas: Texture2D = load("res://environments/magic_cottage/star-atlas.jpg")
 	for pos in [ARCH,Vector3(-3.50,1.99,-5.18),Vector3(3.50,1.99,-5.18)]:
 		var surface := MeshInstance3D.new()
@@ -151,6 +175,9 @@ func _ready() -> void:
 	archive.load_journals()
 	archive.enter(Clock.milliseconds(),wall())
 	redraw_plant()
+	var wanted := style
+	style = ""
+	set_style(wanted)
 	if OS.is_debug_build(): diagnose()
 
 ## Debug builds only: [debug] cottage_* keys in the player's settings strip one cost at a time for
@@ -166,6 +193,141 @@ func diagnose() -> void:
 			if node is MeshInstance3D and node.material_override is ShaderMaterial and skies.has(node.material_override): node.material_override = flat
 	if bool(config.get_value("debug","cottage_no_room",false)): models.visible = false
 	print("COTTAGE_DIAGNOSE ", {"flat_sky":config.get_value("debug","cottage_flat_sky",false),"no_room":not models.visible})
+
+## The ball that changes the room, and beside it a small one holding the attic: the way home.
+func build_crystal_ball() -> void:
+	var metal := StandardMaterial3D.new()
+	metal.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	metal.albedo_color = Color(.30,.21,.10)
+	ball_metal = [metal,metal.duplicate()]
+	room_materials[metal] = ball_metal[1]
+	for part in [[BALL,.16,.22],[HOME_BALL,.095,.13]]:
+		var at: Vector3 = part[0]
+		var stem := MeshInstance3D.new()
+		var post := CylinderMesh.new()
+		post.top_radius = .022
+		post.bottom_radius = .034
+		post.height = at.y-float(part[1])*.8
+		post.radial_segments = 10
+		stem.mesh = post
+		stem.position = Vector3(at.x,post.height*.5,at.z)
+		stem.material_override = ball_metal[1]
+		room.add_child(stem)
+		var foot := MeshInstance3D.new()
+		var disc := CylinderMesh.new()
+		disc.top_radius = float(part[2])*.55
+		disc.bottom_radius = float(part[2])
+		disc.height = .035
+		disc.radial_segments = 16
+		foot.mesh = disc
+		foot.position = Vector3(at.x,.018,at.z)
+		foot.material_override = ball_metal[1]
+		room.add_child(foot)
+		var glass := MeshInstance3D.new()
+		var sphere := SphereMesh.new()
+		sphere.radius = part[1]
+		sphere.height = float(part[1])*2.
+		sphere.radial_segments = 24
+		sphere.rings = 12
+		glass.mesh = sphere
+		glass.position = at
+		var mat := ShaderMaterial.new()
+		mat.shader = BallShader
+		glass.material_override = mat
+		room.add_child(glass)
+		if at == BALL:
+			ball = glass
+			ball.set_meta("stand",[stem,foot])
+		else:
+			home_ball = glass
+			home_ball.set_meta("stand",[stem,foot])
+			mat.set_shader_parameter("scene",load("res://backgrounds/previews/magic_cottage.jpg"))
+
+func style_room(id: String) -> String:
+	return "res://environments/magic_cottage/skins/%s/room.res" % id
+
+## The next room the ball will open: every skin once, in a random order, before any repeats.
+func pick_next_style() -> void:
+	unseen_styles.erase(style)
+	if unseen_styles.is_empty():
+		unseen_styles = Skins.SKINS.keys()
+		unseen_styles.erase(style)
+	next_style = "" if unseen_styles.is_empty() else str(unseen_styles.pick_random())
+	var shown := not Skins.SKINS.is_empty()
+	ball.visible = shown
+	for part in ball.get_meta("stand"): part.visible = shown
+	if next_style != "": ball.material_override.set_shader_parameter("scene",load("res://environments/magic_cottage/skins/%s/preview.jpg" % next_style))
+	home_ball.visible = style != ""
+	for part in home_ball.get_meta("stand"): part.visible = style != ""
+	targets.erase("Ball")
+	targets.erase("Home")
+	if shown and next_style != "": targets["Ball"] = [BALL,.19]
+	if style != "": targets["Home"] = [HOME_BALL,.125]
+
+## Dims the room, changes it and lights it again. "" is the attic.
+func choose_style(id: String) -> void:
+	if not swap.is_empty() or id == style or (id != "" and not Skins.SKINS.has(id)): return
+	swap = {"to":id}
+	if id != "": ResourceLoader.load_threaded_request(style_room(id))
+	sound.cue("attune",BALL,-8.,1.,2)
+
+## Changes the room at once.
+func set_style(id: String) -> void:
+	if id != "" and not Skins.SKINS.has(id): id = ""
+	if id == "":
+		if not skin.is_empty(): apply_skin({})
+	else:
+		var path := style_room(id)
+		var scene: PackedScene = ResourceLoader.load_threaded_get(path) if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED else load(path)
+		apply_skin({"scene":scene,"view":Skins.SKINS[id].view,"targets":Skins.SKINS[id].targets})
+	var changed := id != style
+	style = id
+	pick_next_style()
+	if changed: style_changed.emit(style)
+
+## Restyles the same hall in place: another packed room with the same nodes, another view through
+## the windows, and only the listed things left to play with. An empty skin is the attic itself.
+## The plant, its clock and the film screen carry over.
+func apply_skin(next: Dictionary) -> void:
+	for hand in ["left_hand","right_hand"]: cancel(hand)
+	pot_shift = Vector3.ZERO
+	if volume.visible: volume.close(true)
+	reset_spell()
+	open_shelf = ""
+	skin = next
+	var scene: PackedScene = skin.get("scene", load("res://environments/magic_cottage/workshop.res"))
+	room.remove_child(models)
+	models.queue_free()
+	models = scene.instantiate()
+	room.add_child(models)
+	room.move_child(models, 0)
+	screen_front = PackedFloat32Array() if skin.is_empty() else models.get_meta("screen_front", PackedFloat32Array())
+	room_materials.clear()
+	room_materials[ball_metal[0]] = ball_metal[1]
+	room_shaders.clear()
+	var hidden: Array = skin.get("hidden", [])
+	# A skin with a hall of its own has no bookshelf or hearth: stand-ins keep their names
+	# answering, and what the skin did keep is taken from where it now stands.
+	for id in homes:
+		if models.has_node(id): continue
+		var absent := MeshInstance3D.new()
+		absent.name = id
+		absent.position = homes[id]
+		models.add_child(absent)
+	for node in models.get_children(): homes[str(node.name)] = node.position
+	for node in models.get_children():
+		if node is MeshInstance3D: prepare_room_materials(node)
+		node.visible = str(node.name) != "Recipe" and not hidden.has(str(node.name))
+	targets = attic_targets.duplicate()
+	if skin.has("targets"):
+		for id in attic_targets:
+			if not skin.targets.has(id): targets.erase(id)
+	var view := str(skin.get("view", ""))
+	var outdoors: Shader = SkyShader if view == "" else load("res://environments/magic_cottage/views/%s.gdshader" % view)
+	for mat in skies: mat.shader = outdoors
+	kettle_marks.visible = skin.is_empty()
+	pick_next_style()
+	apply_room_light()
 
 func wall() -> int:
 	return int(Time.get_unix_time_from_system())
@@ -208,6 +370,7 @@ func near_target(ray: Array) -> Array:
 	var best := GUIDE_ANGLE
 	var found := []
 	for id in targets:
+		if id=="Kettle": continue
 		var center: Vector3 = targets[id][0]+node_offset(id)
 		var v := center-Vector3(r[0])
 		var depth := v.dot(r[1])
@@ -317,6 +480,8 @@ func target(ray: Array, only := "") -> String:
 	var found := ""
 	for id in targets:
 		if only!="" and only!=id: continue
+		# The cauldron only answers an ingredient carried to it; pressing it alone does nothing.
+		if id=="Kettle" and only!="Kettle": continue
 		var center: Vector3 = targets[id][0]+node_offset(id)
 		var v := center-Vector3(r[0])
 		var depth := v.dot(r[1])
@@ -343,6 +508,8 @@ func refresh_shelf() -> void:
 ## The scene object that glows for a target, or null (the movie surface and empty space have none).
 func hover_node(id: String) -> GeometryInstance3D:
 	if id=="Plant": return plant
+	if id=="Ball": return ball
+	if id=="Home": return home_ball
 	if id=="" or not homes.has(id): return null
 	return models.get_node(id) as GeometryInstance3D
 
@@ -409,6 +576,11 @@ func press(hand: String,ray: Variant) -> bool:
 		if not is_finite(idle_mirror(ray)): return false
 		owners[hand] = "film_library"
 		return true
+	if id=="Ball" or id=="Home":
+		choose_style(next_style if id=="Ball" else "")
+		pulse.emit(hand,.35,.05)
+		owners[hand] = true
+		return true
 	if id=="Jug" or id.begins_with("Dose"):
 		if id.begins_with("Dose") and (dose_busy(int(id.right(1))) or flying.size()+archive.batch.size()>=3):
 			owners[hand] = true
@@ -431,14 +603,43 @@ func press(hand: String,ray: Variant) -> bool:
 	elif BOOKS.has(id):
 		open_book(id)
 		pulse.emit(hand,.25,.04)
+	elif id=="Plant":
+		if not grab_pot(hand,ray): return false
 	elif id=="Coffer": sound.cue("coffer",homes.Coffer)
 	elif id=="MirrorSeal": scene_time = (floorf(scene_time/8.)+1.)*8.
 	else: return false
 	owners[hand] = true
 	return true
 
+## The trigger on the plant brings pot and plant to that hand for a close look, like everything else
+## picked up here; letting go sends them back to the bench. The other hand can still water it there.
+func grab_pot(hand: String, ray: Variant) -> bool:
+	if not visible or ray == null or pot_hand != "" or volume.visible or owners.has(hand) or held.has(hand): return false
+	if target(ray,"Plant") != "Plant": return false
+	pot_hand = hand
+	set_hover(hand,"")
+	pulse.emit(hand,.30,.04)
+	return true
+
+func release_pot(hand: String) -> bool:
+	if hand != pot_hand: return false
+	pot_hand = ""
+	pot_goal = Vector3.ZERO
+	pulse.emit(hand,.15,.02)
+	return true
+
 func aim(hand: String,ray: Variant,delta: float) -> void:
 	if not wands.has(hand): return
+	if hand == pot_hand:
+		if ray == null or not visible: release_pot(hand)
+		else:
+			# Held a forearm's length out, a little below the line of sight.
+			var reach := local_ray(ray)
+			pot_goal = Vector3(reach[0])+Vector3(reach[1])*.38+Vector3(0,-.10,0)-SOIL-node_offset("Plant")
+			wands[hand].visible = false
+			focus_lamps[hand].visible = false
+			beams[hand].visible = false
+			return
 	if ray==null or not visible:
 		cancel(hand)
 		return
@@ -525,6 +726,7 @@ func release(hand: String,ray: Variant) -> bool:
 	if open_films:
 		if ray!=null and is_finite(idle_mirror(ray)) and target(ray)=="": film_library_requested.emit()
 		return true
+	if release_pot(hand): return true
 	volume.release_hand(hand,ray==null)
 	if spell == WandSpells.FISH:
 		if ray == null: magic.untrack(hand)
@@ -574,6 +776,7 @@ func deposit(id: int) -> void:
 		if volume.visible and volume.kind=="Recipe": volume.rebuild(wall(),result.new)
 
 func cancel(hand: String) -> void:
+	release_pot(hand)
 	volume.release_hand(hand,true)
 	if magic: magic.untrack(hand)
 	owners.erase(hand)
@@ -653,7 +856,17 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 	if pose!=null: eye = pose
 	scene_time += delta
 	bookmark_time = maxf(0.,bookmark_time-delta)
-	bookmark.visible = bookmark_time>0.
+	bookmark.visible = bookmark_time>0. and skin.is_empty()
+	if not swap.is_empty():
+		skin_fade = move_toward(skin_fade,0.,delta*3.)
+		if skin_fade <= 0. and (swap.to == "" or ResourceLoader.load_threaded_get_status(style_room(swap.to)) != ResourceLoader.THREAD_LOAD_IN_PROGRESS):
+			var to: String = swap.to
+			swap = {}
+			set_style(to)
+		apply_room_light()
+	elif skin_fade < 1.:
+		skin_fade = move_toward(skin_fade,1.,delta*2.)
+		apply_room_light()
 	if bookmark.visible:
 		bookmark.position = Vector3(homes.Journal)+node_offset("Journal")+Vector3(.14,.32+.038*sin(scene_time*3.),0)
 	if spell!=-2 and not (spell >= WandSpells.FIRE and volume.visible):
@@ -678,7 +891,11 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 			if id in ["Shell","Lead","MirrorSeal","Kettle","Fire"]: continue
 			var rise := drop if id=="Settle" else .79+.12*sin(age*1.2+float(str(id).length()))
 			models.get_node(id).position=Vector3(homes[id])+Vector3.UP*lift*rise
-	plant.position=SOIL+node_offset("Plant")
+	pot_shift = pot_shift.lerp(pot_goal,1.-exp(-delta*9.))
+	if pot_hand == "" and pot_shift.length() < .002: pot_shift = Vector3.ZERO
+	plant.position=SOIL+node_offset("Plant")+pot_shift
+	if models.has_node("Planter"): models.get_node("Planter").position = Vector3(homes["Planter"])+node_offset("Plant")+pot_shift
+	if targets.has("Plant"): targets["Plant"][0] = SOIL+pot_shift
 	kettle_marks.position=node_offset("Kettle")
 	if wall_ivy.visible:
 		ivy_growth.set_shader_parameter("height",4.50*smoothstep(0.,3.65,age)*(1.-smoothstep(6.2,8.,age)))
@@ -743,7 +960,8 @@ func fade_lights(target_fraction: float, delta: float) -> void:
 	apply_room_light()
 
 func apply_room_light() -> void:
-	var level := brightness * light_fraction
+	# A change of style passes through the dark.
+	var level := brightness * light_fraction * skin_fade
 	# Matches the dimming the room had when its colour and its real-time lights both followed the level.
 	var baked := pow(level, 1.23)
 	# A fireball burst warms nearby stone the way its old point light did, now through the materials.
@@ -755,6 +973,8 @@ func apply_room_light() -> void:
 		material.emission_energy_multiplier = base.emission_energy_multiplier * level
 	for mat: ShaderMaterial in room_shaders.values(): mat.set_shader_parameter("room_light", Vector3(baked*tint.r, baked*tint.g, baked*tint.b))
 	for mat in skies: mat.set_shader_parameter("brightness", level)
+	for glass in [ball,home_ball]:
+		if glass: glass.material_override.set_shader_parameter("room_light", brightness * light_fraction)
 	ivy_growth.set_shader_parameter("room_light",level)
 	plant.material_override.set_shader_parameter("room_light",level)
 	if show_fx: show_fx.set_room_light(level)

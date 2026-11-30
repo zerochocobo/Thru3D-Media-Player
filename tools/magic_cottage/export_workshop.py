@@ -22,6 +22,21 @@ WHITE=float(os.environ.get("COTTAGE_LIGHT_WHITE","3.0"))
 # Bounce the bake misses under the roof and behind furniture; keeps beams from going black.
 AMBIENT=float(os.environ.get("COTTAGE_LIGHT_AMBIENT","0.25"))
 BAKED=OUT/"baked-light.blend"
+# A skin restyles the same hall: other surface colours, texture slots and light colour over the
+# baked irradiance (tools/magic_cottage/skins/<name>.json). Geometry and node names stay the same.
+SKIN=json.loads(Path(os.environ["COTTAGE_SKIN"]).read_text(encoding="utf-8")) if os.environ.get("COTTAGE_SKIN") else {}
+KINDS=["rock","oak","plain","ember","cloth","brew","sheen","wall","floor","fabric","metal"]
+MOOD=SKIN.get("light",{})
+EXPOSURE=float(MOOD.get("exposure",EXPOSURE))
+WHITE=float(MOOD.get("white",WHITE))
+AMBIENT=np.array(MOOD.get("ambient",[AMBIENT]*3),np.float32)
+# A skin with a hall of its own (build_starship.py) bakes its own light and keeps it beside its model.
+if SKIN.get("own_light"): BAKED=OUT/"skins"/SKIN["name"]/"baked-light.blend"
+
+def styled(table,name):
+    """The skin's entry for a Blender material: exact name first, then the longest prefix."""
+    found=[key for key in SKIN.get(table,{}) if name.startswith(key)]
+    return SKIN[table][max(found,key=len)] if found else None
 
 # Polished surfaces get a rim and glint in the headset (room_sheen.gdshader).
 SHEEN=("Antique crown glass","Hammered brass","Woad-blue salt glaze","Tidal star mirror")
@@ -32,7 +47,11 @@ def shipped(obj):
     return not col.startswith("Wand") and not obj.name.startswith(SKIP)
 
 def tone(irradiance):
-    x=(irradiance+AMBIENT)*EXPOSURE
+    # The bake holds the attic's candle and hearth colour. A skin can pull it toward neutral and
+    # give it another colour without baking again.
+    grey=irradiance@np.array([.2126,.7152,.0722],np.float32)
+    irradiance=irradiance+(grey[:,None]-irradiance)*float(MOOD.get("desaturate",0))
+    x=(irradiance*np.array(MOOD.get("tint",[1,1,1]),np.float32)+AMBIENT)*EXPOSURE
     return .5*x/(1+x/WHITE)
 
 def bake_light():
@@ -55,11 +74,12 @@ def bake_light():
         o.data.color_attributes.active_color=attr
         o.select_set(True)
     # The player's hearth lamp, which the Blender renders never had, so the brew lights the floor.
-    hearth=bpy.data.lights.new("Hearth glow (baked)","POINT")
-    hearth.energy, hearth.color, hearth.shadow_soft_size = 140, (1, .58, .30), .25
-    lamp=bpy.data.objects.new("Hearth glow (baked)",hearth)
-    lamp.location=(3.72,.94,1.13)
-    scene.collection.objects.link(lamp)
+    if not SKIN.get("own_light"):
+        hearth=bpy.data.lights.new("Hearth glow (baked)","POINT")
+        hearth.energy, hearth.color, hearth.shadow_soft_size = 140, (1, .58, .30), .25
+        lamp=bpy.data.objects.new("Hearth glow (baked)",hearth)
+        lamp.location=(3.72,.94,1.13)
+        scene.collection.objects.link(lamp)
     prefs=bpy.context.preferences.addons["cycles"].preferences
     prefs.compute_device_type=os.environ.get("COTTAGE_CYCLES_DEVICE","OPTIX")
     prefs.get_devices()
@@ -90,10 +110,19 @@ pivot={}
 labels={"Fabric":"Shell","Glazing":"Lead","South wall":"Settle","West wall":"Library",
         "East wall | herbalist":"Dresser","East wall | singing":"Coffer","Front wall":"MirrorSeal",
         "Manuscript | Star":"Atlas","Manuscript | Moonbell":"Herbal","Manuscript | Projection":"Journal"}
+# The planter and what is fixed to it are their own node: the sitter can lift the pot to look at the plant.
+from mathutils import Vector
+pot=scene.objects.get("Moonbell | thrown planter")
+pot_box=[pot.matrix_world@Vector(c) for c in pot.bound_box] if pot else []
+def on_planter(obj):
+    if not pot_box: return False
+    c=sum((obj.matrix_world@Vector(c) for c in obj.bound_box),Vector())/8
+    return all(min(p[i] for p in pot_box)-.03<=c[i]<=max(p[i] for p in pot_box)+.03 for i in range(3))
 for obj in scene.objects:
     if not shipped(obj): continue
     col=obj.users_collection[0].name
     group=next((v for k,v in labels.items() if col.startswith(k)),col if col in {"Jug","Kettle","Fire","Recipe"} or col.startswith("Dose") else "Shell")
+    if on_planter(obj): group="Planter"
     ev=obj.evaluated_get(graph)
     mesh=ev.to_mesh()
     if mesh is None or not len(mesh.polygons):
@@ -116,8 +145,10 @@ for obj in scene.objects:
     name=mat.name if mat else ""
     kind="oak" if name in ("Hewn oak","Worn oak","Roof underside") else "rock" if name.startswith(("Arch stone","Limewashed")) else "ember" if name in ("Wick flame","Peat fire") else "brew" if name=="Luminous decoction" else "sheen" if name in SHEEN else "plain"
     if name=="Madder coverlet": kind="cloth"
+    kind=styled("kinds",name) or kind
     rgb=np.array(mat.diffuse_color[:3] if mat else (.36,.32,.25))
-    if kind in ("rock","oak"): rgb=np.minimum(1,rgb*(2.35 if kind=="rock" else 2.85))
+    if styled("colours",name): rgb=np.array(styled("colours",name))
+    elif kind in ("rock","oak"): rgb=np.minimum(1,rgb*(2.35 if kind=="rock" else 2.85))
     light=np.ones((len(loop),3),np.float32)
     baked=mesh.color_attributes.get("Baked light")
     if baked is not None and kind not in ("ember","brew"):
@@ -133,6 +164,13 @@ for obj in scene.objects:
             raw=np.maximum(raw,behind)
         lights.append(raw.max(axis=1))
         light=tone(raw)
+    # A skin can lay another floor: the flagstones share their stone with the walls, so the
+    # walked-on faces are picked out by height and facing.
+    floor=SKIN.get("floor") if kind=="rock" else None
+    low=np.zeros(len(loop),bool)
+    if floor:
+        low=((n.reshape(-1,3,3).mean(axis=1)[:,2]>.7)&(p.reshape(-1,3,3)[:,:,2].max(axis=1)<.15)).repeat(3)
+        rgb=np.where(low[:,None],np.array(floor["colour"]),rgb)
     shade=np.minimum(1,rgb*light).round(3)
     axis=np.abs(n.reshape(-1,3,3).mean(axis=1)).argmax(axis=1).repeat(3)
     u=np.where(axis==0,p[:,1],p[:,0])
@@ -144,7 +182,8 @@ for obj in scene.objects:
         textile_uv=uv.reshape(-1,2)[loop]
         u,v=textile_uv[:,0],1-textile_uv[:,1]
     data=np.column_stack((p[:,0],p[:,2],-p[:,1],n[:,0],n[:,2],-n[:,1],u,v,shade)).astype("<f4")
-    parts[group][kind].append(data)
+    if low.any(): parts[group][floor["kind"]].append(data[low])
+    if not low.all(): parts[group][kind].append(data[~low])
     ev.to_mesh_clear()
 
 doc={"asset":{"version":"2.0","generator":"Thru3D workshop bake"},"scene":0,"scenes":[{"nodes":[]}],"nodes":[],"meshes":[],"materials":[],"buffers":[],"bufferViews":[],"accessors":[],"textures":[],"images":[]}
@@ -161,7 +200,7 @@ def acc(arr,kind,typ,bounds=False):
     doc["accessors"].append(ent)
     return len(doc["accessors"])-1
 
-for kind,file in [("rock","rock_boulder_dry_diff_2k.jpg"),("oak","wood_table_001_diff_2k.jpg"),("plain",None),("ember",None),("cloth","coverlet.jpg"),("brew",None),("sheen",None)]:
+for kind,file in [("rock","rock_boulder_dry_diff_2k.jpg"),("oak","wood_table_001_diff_2k.jpg"),("plain",None),("ember",None),("cloth","coverlet.jpg"),("brew",None),("sheen",None),("wall",None),("floor",None),("fabric",None),("metal",None)]:
     pbr={"metallicFactor":.1,"roughnessFactor":.84}
     mat={"name":kind,"doubleSided":True,"pbrMetallicRoughness":pbr}
     if file:
@@ -181,7 +220,7 @@ for group,surfaces in parts.items():
         data[:,:3]-=centre
         verts,idx=np.unique(data.round(5),axis=0,return_inverse=True)
         attrs={key:acc(np.ascontiguousarray(verts[:,a:b]),typ,5126,key=="POSITION") for key,a,b,typ in [("POSITION",0,3,"VEC3"),("NORMAL",3,6,"VEC3"),("TEXCOORD_0",6,8,"VEC2"),("COLOR_0",8,11,"VEC3")]}
-        prim.append({"attributes":attrs,"indices":acc(idx.astype("<u4").ravel(),"SCALAR",5125),"material":["rock","oak","plain","ember","cloth","brew","sheen"].index(kind)})
+        prim.append({"attributes":attrs,"indices":acc(idx.astype("<u4").ravel(),"SCALAR",5125),"material":KINDS.index(kind)})
     doc["scenes"][0]["nodes"].append(len(doc["nodes"]))
     doc["nodes"].append({"name":group,"mesh":len(doc["meshes"]),"translation":centre.tolist()})
     doc["meshes"].append({"name":group,"primitives":prim})
@@ -189,6 +228,9 @@ doc["buffers"]=[{"byteLength":len(blob)}]
 js=json.dumps(doc,separators=(",",":")).encode()
 js+=b" "*((-len(js))%4)
 dest=OUT/"workshop.glb"
+if SKIN:
+    dest=OUT/"skins"/SKIN["name"]/"workshop.glb"
+    dest.parent.mkdir(parents=True,exist_ok=True)
 with dest.open("wb") as f:
     f.write(struct.pack("<4sII",b"glTF",2,28+len(js)+len(blob)))
     f.write(struct.pack("<I4s",len(js),b"JSON")+js)

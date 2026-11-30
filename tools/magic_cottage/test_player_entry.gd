@@ -144,10 +144,7 @@ func _run() -> void:
 	main._sync_cinema_screen()
 	check(w.film_pose.is_equal_approx(watched) and is_equal_approx(main._cottage_screen.factor,.75),"Screen lock guards rotation and resize inside cottage")
 	main.screen_edit_lock.set_locked(false)
-	main.scenery_menu._choice_changed("cottage_far",6.6)
-	main.scenery_menu._activate(main.scenery_menu.COTTAGE_RESET)
-	check(w.film_pose.origin.is_equal_approx(main._cottage_screen.HOME.origin) and is_zero_approx(main.video.screen_rotation),"Reset returns film to the front arch")
-	main.scenery_menu.navigate_back()
+	_test_arch_reset_and_corners()
 	for hand in ["left_hand","right_hand"]:
 		var p: Vector3=w.room.to_global(w.targets.Jug[0])
 		var origin: Vector3=main.xr_camera.global_position
@@ -189,3 +186,77 @@ func _run() -> void:
 	main.scenery.select("global","dark")
 	for i in 4: await process_frame
 	await _finish()
+
+func _test_arch_reset_and_corners() -> void:
+	var w: Node3D = main.cottage
+	var film = main._cottage_screen
+	var head: Vector3 = main._head_pose().origin
+	main._show_full_library()
+	main.recent_menu._activate_footer(main.recent_menu.SCENERY)
+	var menu = main.scenery_menu
+	menu.view = "cottage_screen"
+	menu.refresh()
+	var button = menu._buttons.filter(func(item): return item.target == menu.COTTAGE_RESET)[0]
+	main.rays.right_hand = [head, (button.node.global_position - head).normalized()]
+	main._update_menu_pointer("right_hand")
+	main._on_controller_button("trigger_click", "right_hand")
+	main._on_controller_release("trigger_click", "right_hand")
+	check(w.film_pose.is_equal_approx(film.HOME) and is_equal_approx(w.film_size.x, 4.5) and is_zero_approx(main.video.screen_rotation),
+		"One menu click restores the arch pose and fitted picture beyond the five-metre user limit",
+		[w.film_pose, film.HOME, w.film_size, main.video.screen_rotation])
+	_close_menus()
+	film.detach(main.settings, main.settings_path)
+	main.settings.load(main.settings_path)
+	main._sync_cinema_screen()
+	check(w.film_pose.is_equal_approx(film.HOME) and is_equal_approx(film.factor, 1.) and is_equal_approx(film.limits.far, 5.),
+		"Reopening keeps the screen at the arch and preserves personal limits")
+	var layer := preload("res://scripts/video_layer.gd").new(null)
+	for corner in [1, 3]:
+		var maximum := 135. if corner == 1 else 115.
+		main._on_setting_changed("cottage_maximum", maximum)
+		main._reset_picture()
+		main._show_player_menu()
+		main.player_menu.global_position.x += 3.
+		var start: Transform3D = main.video.panel.global_transform
+		var local_corner: Vector3 = main.video.screen_corner(corner)
+		main.rays.right_hand = [head, (start * local_corner - head).normalized()]
+		main._on_controller_button("trigger_click", "right_hand")
+		check(main._grab.has("resize"), "Controller captures attic corner %d" % corner)
+		for target in [1.7, 1.1, .25]:
+			main.rays.right_hand = [head, (start * (local_corner * target) - head).normalized()]
+			var width := 4.5 * clampf(target, .45, maximum / 100.)
+			var stable := true
+			for tick in 4:
+				main._sync_cinema_screen()
+				main._update_grab()
+				var quad := layer.layer_values(main.video, main.xr_origin)
+				stable = stable and quad.size() >= layer.STRIDE and is_equal_approx(quad[13], width)
+				stable = stable and is_equal_approx(main.video._flat.size.x, width) and w.film_size.is_equal_approx(main.video._flat.size)
+				stable = stable and (w.room.global_transform * w.film_pose).is_equal_approx(main.video.panel.global_transform)
+			check(stable, "Corner %d at %.0f%% stops or reverses with matching mesh, layer and hit bounds" % [corner, target * 100.])
+		main._on_controller_release("trigger_click", "right_hand")
+		_close_menus()
+		check(is_equal_approx(w.film_pose.origin.z, film.HOME.origin.z), "Resizing at the arch preserves its depth")
+	main._on_playback_adjustment("screen_distance", 4.)
+	main._push_screen(20.)
+	main._sync_cinema_screen()
+	check(is_equal_approx(film.SEAT.z - w.film_pose.origin.z, 5.), "Manual depth movement respects the original far limit after reset")
+	# A push against the far limit is taken back in the same frame, as the frame's input pass does.
+	main._push_screen(.4)
+	main._sync_cottage_film()
+	check(is_equal_approx(film.SEAT.z - (w.room.global_transform.affine_inverse() * main.video.panel.global_transform).origin.z, 5.), "A push held at the far limit never reaches the display")
+	# In a skin the screen stops before that room's own front wall and returns in the attic.
+	main._on_setting_changed("cottage_reset", true)
+	main._sync_cinema_screen()
+	var Skins := preload("res://environments/magic_cottage/skins/catalog.gd")
+	for id in Skins.SKINS:
+		w.set_style(id)
+		main._sync_cinema_screen()
+		var half := Vector3(w.film_size.x, w.film_size.y, 0.) * .5
+		check(w.screen_front.size() == film.FRONT_COLS * film.FRONT_ROWS, "Skin %s knows its front wall" % id)
+		check(w.film_pose.origin.z >= film.front_depth(w.film_pose.origin, half) - .0001 and w.film_pose.origin.z >= film.HOME.origin.z - .0001 and w.film_pose.origin.z < -3.7,
+			"The screen at the arch stands clear of the wall in %s" % id, w.film_pose.origin.z)
+	w.set_style("")
+	main._sync_cinema_screen()
+	check(w.film_pose.is_equal_approx(film.HOME) and film.at_arch_depth, "Back in the attic the screen is at its arch again", w.film_pose.origin)
+	main._reset_picture()

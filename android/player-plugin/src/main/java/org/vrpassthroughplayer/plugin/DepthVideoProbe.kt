@@ -71,6 +71,8 @@ internal class DepthVideoProbe(
     private val intervalNs = debugIntervalMs() * 1_000_000L
     private var count = 0L
     @Volatile private var cuts = 0L
+    @Volatile private var flatFrames = 0L // maps repeated because the model's output was flat
+    @Volatile private var inputGain = 1.0 // exposure gain of the model input (dark pictures)
     private var lastInferred = -1L // post thread only: source frame of the previous stabilized map
     private var inferred = 0L
     private val dims = DepthNative.PROFILE.split('x').map { it.toInt() }
@@ -247,11 +249,11 @@ internal class DepthVideoProbe(
         val elapsed = now - windowStartNs
         if (elapsed < LOG_INTERVAL_NS) return null
         val seconds = elapsed / 1e9
-        val line = "video depth maps_per_s=%.1f frames_per_s=%.1f behind_avg=%s behind_max=%d latency_ms=%.0f infer_ms=%.0f stabilize_ms=%.0f replaced=%d cuts=%d profile=%s ready=%b error=%s frame=%d hold_ms=%.0f held_own=%d held_late=%d".format(
+        val line = "video depth maps_per_s=%.1f frames_per_s=%.1f behind_avg=%s behind_max=%d latency_ms=%.0f infer_ms=%.0f stabilize_ms=%.0f replaced=%d cuts=%d profile=%s ready=%b error=%s frame=%d hold_ms=%.0f held_own=%d held_late=%d input_gain=%.2f flat=%d".format(
             Locale.US, (inferred - windowUpdates) / seconds, windowFrames / seconds,
             if (windowShown > 0) "%.1f".format(Locale.US, windowBehind.toDouble() / windowShown) else "-",
             windowBehindMax, latencyMs, inferMs, stabilizeMs, replaced, cuts, DepthNative.PROFILE, handle > 0, error.ifEmpty { "-" }, frameId,
-            holdMs, heldOwn, heldLate)
+            holdMs, heldOwn, heldLate, inputGain, flatFrames)
         windowStartNs = now; windowUpdates = inferred
         windowFrames = 0; windowShown = 0; windowBehind = 0; windowBehindMax = 0
         return line
@@ -287,6 +289,7 @@ internal class DepthVideoProbe(
             }
             inferMs = inferMs * 0.9 + (System.nanoTime() - started) / 1e6 * 0.1
             inferStages = kernel.optJSONObject("stages")?.toString() ?: "{}"
+            inputGain = kernel.optDouble("input_gain", inputGain)
             if (kernel.optString("state") != "ready") return
             kernel.optJSONArray("picture")?.takeIf { it.length() == 4 && it.getInt(2) > 0 && it.getInt(3) > 0 }?.let { picture ->
                 // Bars burned into the frame (filled before inference) are no more picture than the letterbox.
@@ -334,6 +337,7 @@ internal class DepthVideoProbe(
             latencyMs = latencyMs * 0.9 + (now - job.submittedNs) / 1e6 * 0.1
             stabilizeMs = stabilizeMs * 0.9 + kernel.optDouble("stabilize_ms", 0.0) * 0.1
             cuts = kernel.optLong("cuts", cuts)
+            flatFrames = kernel.optLong("flat_frames", flatFrames)
             postStages = kernel.optJSONObject("stages")?.toString() ?: "{}"
             if (kernel.optString("state") != "ready") return
             val updated = synchronized(lock) {

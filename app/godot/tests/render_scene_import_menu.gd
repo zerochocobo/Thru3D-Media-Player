@@ -97,8 +97,25 @@ func _run() -> void:
 	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_screen_light", "value": 1.0}], "Its screen light is a setting")
 	menu._choice_changed("scene_screen_pin", true)
 	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_screen_pin", "value": true}], "Pinning the screen in the scene is a switch there")
-	menu._choice_changed("scene_size", 50.0)
-	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_size", "value": 50.0}], "So is how large the scene is shown")
+	menu._choice_changed("scene_size_coarse", 7)
+	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_size_coarse", "value": 7}], "So is how large the scene is shown, in coarse stops")
+	menu._choice_changed("scene_size_fine", 80.0)
+	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_size_fine", "value": 80.0}], "and finely")
+	scenes.size_stop = 7
+	scenes.size_fine = 0.8
+	scenes.size = 8.0
+	menu.refresh()
+	var shown: Array = []
+	for slider in menu.choices.sliders.values(): shown.append(str(slider.label.text))
+	_check(shown.has("×10") and shown.has("80% · ×8.0"), "The coarse stop reads as a factor and the fine share as the size it makes (%s)" % [shown])
+	_check(menu._buttons.any(func(button): return button.target == menu.SIZE_RESET and button.enabled), "A resized scene can be put back to its own size")
+	menu._activate(menu.SIZE_RESET)
+	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_size", "value": 100.0}], "which sets it to 100%")
+	scenes.size = 1.0
+	scenes.size_stop = 4
+	scenes.size_fine = 1.0
+	menu.refresh()
+	_check(menu._buttons.any(func(button): return button.target == menu.SIZE_RESET and not button.enabled), "At its own size there is nothing to put back")
 	# The most rows a scene shows: baked lighting and a panorama behind a scene without a sky.
 	scenes.own_sky = false
 	scenes.screen_pinned = true
@@ -117,6 +134,15 @@ func _run() -> void:
 			if button.target in [menu.CURRENT, menu.SET_ENTRY]: buttons_top = maxf(buttons_top, button.rect.end.y)
 		var count: int = menu._scene_adjust_rows().size()
 		_check(lowest - buttons_top >= 0.03 and buttons_top < lowest, "%d rows stand clear of the buttons (%.3f)" % [count, lowest - buttons_top])
+		# A slider's value sits above its rail: it must stay under the row above it.
+		var controls: Array = menu._buttons.filter(func(button): return menu.choices.targets.has(button.target))
+		for slider in menu.choices.sliders.values():
+			var label: Label3D = slider.label
+			if not label.visible or label.position.y <= 0.0: continue
+			var top: float = (label.global_position.y - menu.global_position.y) + 0.018
+			var own_y: float = slider.node.global_position.y - menu.global_position.y
+			for button in controls:
+				if button.rect.position.y > own_y + 0.01: _check(top <= button.rect.position.y + 0.002, "%d rows: a slider's value stays under the row above (%.3f > %.3f)" % [count, top, button.rect.position.y])
 		await save_frame(viewport, camera, menu, output.path_join("adjust-rows-%d-%s.png" % [count, "baked" if combination[0] else "plain"]))
 		# Asked for more than plays smoothly, the page says so above its rows and still clears its buttons.
 		drawn.merge({"scene": 380000, "items": 960000, "total": 1340000, "smooth": 1000000, "over": 340000}, true)

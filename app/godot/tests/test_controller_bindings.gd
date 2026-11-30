@@ -35,16 +35,28 @@ func run() -> void:
 	check(bindings.pinch_hand == "right_hand", "Existing settings without a gesture hand default to right")
 	var page_menu := Node3D.new()
 	var page := preload("res://scripts/controls_page.gd").new(page_menu)
-	var ordinary := page.items().filter(func(item): return item.has("id")).map(func(item): return item.id)
-	check("drag_video" not in ordinary and "drag_photo" in ordinary, "Video trigger dragging is removed while photo dragging remains configurable")
-	check(page.items().filter(func(item): return item.get("fixed", "") == "Trigger + stick ↑ / ↓").all(func(item): return item.scope == "Flat photos"), "Trigger movement help applies only to photos")
-	check(page.items().any(func(item): return item.title == "Close video and return" and item.get("fixed", "") == "B / Y" and item.scope == "Video"), "Controls explain the fixed video Back shortcut")
-	check(page.items().any(func(item): return item.title == "Shrink / enlarge" and item.get("fixed", "") == "Grip + stick ← / →" and item.scope == "Flat video" and not item.has("id")), "Flat grip resizing is fixed, outside editable bindings")
-	check(page.items().any(func(item): return item.title == "Shrink / enlarge" and item.get("fixed", "") == "Grip + stick ← / →" and item.scope == "Flat photos" and not item.has("id")), "Photo grip resizing is fixed, outside editable bindings")
-	check(page.items().any(func(item): return item.title == "Shrink / enlarge" and item.get("fixed", "") == "Grip + stick ← / →" and item.scope == "Browser" and not item.has("id")), "Browser grip resizing is fixed, outside editable bindings")
-	page.mode = 2
-	var combinations := page.items().map(func(item): return item.id)
-	check(combinations.filter(func(id): return id in ordinary).size() == 3 and ["volume_up", "volume_down", "library_video"].all(func(id): return id in combinations), "Video volume and library expose optional combinations alongside their ordinary bindings")
+	page.scene = 0
+	check(page.options("left_hand", "trigger_click").is_empty() and "trigger" not in page.layers(), "Video trigger dragging is removed and video has no held-trigger layer")
+	page.scene = 2
+	check(page.options("left_hand", "trigger_click").any(func(option): return option.value == "drag_photo"), "Photo dragging remains configurable on the trigger")
+	check("trigger" in page.layers() and page.guide("photo", "trigger", "right_hand", "stick_up") == "Push away" and page.guide("photo", "trigger", "right_hand", "stick_down") == "Pull closer", "Trigger movement help applies only to photos")
+	check(page.guide("video_flat", "single", "right_hand", "by_button") == "Back|Close video", "Controls explain the fixed video Back shortcut")
+	for context in ["video_flat", "photo"]:
+		check(page.guide(context, "grip", "left_hand", "stick_left") == "Shrink" and page.guide(context, "grip", "right_hand", "stick_right") == "Enlarge", "Grip resizing is shown on the held-grip layer: " + context)
+	page.layer = "grip"
+	check(Bindings.HANDS.all(func(hand): return page.INPUTS.all(func(input): return page.options(hand, input).is_empty())), "The held-grip layer is fixed, outside editable bindings")
+	# Every action any key may take as a grip + trigger combination, across the three media scenes.
+	var chord_ids := func() -> Array:
+		var ids: Array = []
+		for scene in 3:
+			page.scene = scene; page.layer = "chord"
+			for hand in Bindings.HANDS:
+				for input in page.INPUTS:
+					for option in page.options(hand, input):
+						if option.value not in ids: ids.append(option.value)
+		return ids
+	var combinations: Array = chord_ids.call()
+	check(["volume_up", "volume_down", "library_video"].all(func(id): return id in combinations), "Video volume and library expose optional combinations alongside their ordinary bindings")
 	check(["play", "back10", "forward10", "zoom_in", "reset_video", "projection_video", "photo_next", "library_photo"].all(func(id): return id not in combinations), "Other standard operations remain absent from combinations")
 	check(["subtitles", "narration_toggle", "passthrough_video", "grade_next", "subtitle_next", "audio_next"].all(func(id): return id in combinations), "Combinations retain the supplementary operations including narration")
 	check(bindings.bindings("narration_toggle").is_empty(), "Narration does not claim an existing default button")
@@ -57,17 +69,18 @@ func run() -> void:
 		check(reloaded.resolve(hand, "by_button", "photo").is_empty(), "Narration chord does not apply to photos")
 	check(["turn_180_video", "turn_180_photo", "previous_video", "next_video"].all(func(id): return id in combinations and bindings.bindings(id).is_empty()), "360 turns and video navigation are optional combinations without new defaults")
 	page.bindings.clear("play")
-	check(not page.items().any(func(item): return item.id == "play"), "Clearing a standard binding does not reinsert it in combinations")
+	check("play" not in chord_ids.call(), "Clearing a standard binding does not reinsert it in combinations")
 	page.bindings.restore_all()
 	page.bindings.assign("play", Bindings.bind("right_hand", "by_button", Bindings.MODIFIERS), true)
 	var prior := page.bindings.snapshot()
-	page.items()
+	chord_ids.call()
 	check(page.bindings.snapshot() == prior, "Filtering leaves existing custom bindings intact")
 	page_menu.free()
 	check(bindings.resolve("right_hand", "ax_button", "video_flat") == "play", "Quest/PICO semantic A preserves play")
 	check(bindings.resolve("left_hand", "ax_button", "video_flat") == "library_video", "Left X stays the library")
 	check(bindings.resolve("right_hand", "ax_button", "photo") == "photo_close" and bindings.resolve("left_hand", "ax_button", "photo") == "library_photo", "Photo A closes the expanded view and left X opens the library")
-	check("photo_close" in ordinary and "photo_close" not in combinations, "The new close key appears in ordinary global controller settings")
+	page.scene = 2; page.layer = "single"
+	check(page.holders("right_hand", "ax_button") == ["photo_close"] and "photo_close" not in combinations, "The new close key appears in ordinary global controller settings")
 	check(bindings.resolve("right_hand", "stick_up", "video_flat") == "flat_zoom_in", "Flat right up scales the screen")
 	check(bindings.resolve("right_hand", "stick_up", "video_immersive") == "zoom_in", "Immersive right up is zoom")
 	for hand in Bindings.HANDS:
@@ -83,20 +96,30 @@ func run() -> void:
 				check(not bindings.assign(item.id, Bindings.bind(hand, "grip_click"), false, true).ok, "Reserved grip rejects " + item.id)
 	check(bindings.snapshot() == fixed_before, "Rejected assignments leave the entire map intact")
 	page_menu = Node3D.new(); page = preload("res://scripts/controls_page.gd").new(page_menu)
-	check(page.items().filter(func(item): return item.get("id", "") in Bindings.FIXED_ACTIONS).all(func(item): return item.has("fixed") and item.fixed == page.bindings.label(item.id)), "Settings display both movement bindings as fixed rows")
-	page.all_actions = true
-	for item in page.items():
-		if not item.has("id"): continue
-		var field := page.binding_field(item.id)
-		check(field.is_empty() if bindings.is_fixed(item.id) else field.choices.all(func(option): return not str(option.value).ends_with("/grip_click")), "Grip is unavailable to other action editors")
+	for scene in 3:
+		page.scene = scene
+		for layer in ["single", "chord"]:
+			page.layer = layer
+			for hand in Bindings.HANDS:
+				check(page.options(hand, "grip_click").is_empty(), "Grip is unavailable to other action editors")
+				for input in page.INPUTS:
+					check(page.options(hand, input).all(func(option): return not Bindings.is_fixed(option.value)), "Fixed movement is never offered to a key")
+		page.layer = "single"
+		check(Bindings.HANDS.all(func(hand): return page.slot(hand, "grip_click").has("scope") and not page.slot(hand, "grip_click").has("locked")), "Both grips show movement and open only its range")
 	page_menu.free()
 	for language in ["zh", "zh_Hant", "ja"]:
 		var catalog: Dictionary = preload("res://scripts/i18n.gd").translations[language]
 		for item in bindings.definitions(): check(catalog.has(item.title), "Translated action: " + language + "/" + item.title)
 		for item in preload("res://scripts/controls_page.gd").GESTURES:
 			for field in ["title", "scope", "hint"]: check(catalog.has(item[field]), "Translated gesture: " + language + "/" + item[field])
-		for text in ["Restore defaults", "Grip + trigger", "Target button", "Stick direction", "Controllers", "Gestures", "Combinations", "Movement range", "Unassigned", "Cancel", "Shrink / enlarge", "Grip + stick ← / →", "Grip + same-hand stick"]:
-			check(catalog.has(text), "Translated editor: " + language + "/" + text)
+		var Page := preload("res://scripts/controls_page.gd")
+		var texts: Array = ["Restore defaults", "Grip + trigger", "Controllers", "Gestures", "Key mapping", "Movement range", "Unassigned", "Cancel", "Replace", "Move", "Stick", "Menu button", "Back", "Binding conflict", "The other scene loses this key. Continue?"]
+		texts.append_array(Page.SCENES.map(func(item): return item.title)); texts.append_array(Page.LAYER_TITLES.values()); texts.append_array(Page.SCOPE_LABELS.values())
+		for context in Page.SCENES.map(func(item): return item.context):
+			for layer in Page.LAYER_TITLES:
+				for hand in Bindings.HANDS:
+					for input in Page.INPUTS: texts.append_array(Array(Page.guide(context, layer, hand, input).split("|", false)))
+		for text in texts: check(catalog.has(text), "Translated editor: " + language + "/" + text)
 	check(not bindings.assign("play", Bindings.bind("right_hand", "menu_button")).ok, "System/menu recovery key cannot be rebound")
 	check(not bindings.assign("play", Bindings.bind("right_hand", "ax_button", ["trigger_click"]), true).ok, "Chords require both grip and trigger")
 	var choice := Bindings.bind("right_hand", "by_button", ["grip_click", "trigger_click"])
@@ -712,16 +735,14 @@ func tap_ui(main: Node3D, menu: Node3D, target: int) -> bool:
 		return true
 	return false
 
-func dropdown(main: Node3D, menu: Node3D, key: String, value: String) -> bool:
-	if not tap_ui(main, menu, choice_target(menu, key, null, "open")): return false
-	if menu.choices.opened != key: return false
-	if menu.choices.popup.get("all_visible", false): return tap_ui(main, menu, choice_target(menu, key, value))
-	for index in menu.choices.popup.choices.size():
-		if menu.choices.popup.choices[index].value != value: continue
-		menu.choices.offset = index
-		menu._draw()
-		return tap_ui(main, menu, choice_target(menu, key, value))
-	return false
+func slot_target(menu: Node3D, hand: String, input: String) -> int:
+	return menu.ControlsPage.SLOT + Bindings.HANDS.find(hand) * menu.ControlsPage.SLOT_SPAN + menu.ControlsPage.INPUTS.find(input)
+
+## Opens one key's dialog with the ray and picks an action (or "__clear") in it.
+func pick(main: Node3D, menu: Node3D, hand: String, input: String, value: String) -> bool:
+	if not tap_ui(main, menu, slot_target(menu, hand, input)): return false
+	var key := "control_slot/" + hand + "/" + input
+	return menu.choices.opened == key and tap_ui(main, menu, choice_target(menu, key, value))
 
 ## Back uses the same production dispatch on either hand; no left controller is required.
 func back_navigation() -> void:
@@ -772,16 +793,17 @@ func back_navigation() -> void:
 		check(library._dlna_servers.any(func(server): return str(server.id) == "found1"), "Discovery finishing after Back fills the server list")
 		# Layered settings and file operations return without confirming or cancelling committed I/O.
 		library.section = Library.Section.SETTINGS; library.tab = Library.CONTROLS_TAB; library.refresh()
-		library.controls_page.selection = library.controls_page.binding_field("play")
-		library.choices.opened = "control_binding/play"; library.refresh()
+		library.controls_page.mode = 0; library.controls_page.scene = 0; library.controls_page.layer = "single"; library.refresh()
+		library.controls_page.action(slot_target(library, "right_hand", "ax_button"))
+		check(library.choices.opened == "control_slot/right_hand/ax_button", "A key's choices are open for Back")
 		tap(main, "by_button", hand)
 		check(library.visible and library.section == Library.Section.SETTINGS and library.choices.opened.is_empty(), "Back closes the dropdown and retains settings")
 		var bindings_before: Dictionary = library.controls_page.bindings.snapshot()
-		library.controls_page.commit("play", Bindings.bind("left_hand", "ax_button")); library.refresh()
+		library.controls_page.choose("control_slot/right_hand/stick_up", "mute"); library.refresh()
 		check(not library.controls_page.pending.is_empty(), "A real binding conflict is available for Back cancellation")
 		tap(main, "by_button", hand)
 		check(library.controls_page.pending.is_empty() and library.controls_page.bindings.snapshot() == bindings_before
-			and library.visible and library.section == Library.Section.SETTINGS, "Back cancels a binding swap without accepting it or leaving settings")
+			and library.visible and library.section == Library.Section.SETTINGS, "Back cancels a pending replacement without accepting it or leaving settings")
 		tap(main, "by_button", hand)
 		check(library.visible and library.section == Library.Section.RECENT, "Back from settings retains the main library")
 		library.section = Library.Section.LOCAL; library._local_stack = [{"id": "/disk", "title": "Disk"}]
@@ -991,64 +1013,62 @@ func runtime() -> void:
 	main._place_screen()
 	check((video.global_transform * video.flat_pose).is_equal_approx(screen), "Media replacement retains the moved screen placement")
 	menu.dismiss(); library.section = library.Section.SETTINGS; library.tab = library.CONTROLS_TAB; library.visible = true; library.refresh()
-	library.controls_page.mode = 0; library.refresh()
-	check(not library.text_snapshot().contains("Press to record") and not library.controls_page.action(7052), "Removed recording entry cannot arm input interception")
-	check(library.choices.targets.is_empty() and library.choices.popup.is_empty() and library.controls_page.selection.is_empty(), "Resting controller list allocates no choice controls or option data")
-	check(library._buttons.filter(func(button): return library._row_target(button.target)).all(func(button): return not button.node is MeshInstance3D and button.node.get_children().filter(func(child): return child is Label3D).all(func(child): return not child.text.is_empty())), "Controller table preserves text columns and one row input target")
-	check(library._buttons.filter(func(button): return button.has("choice_key")).all(func(button): return button.hover_labels.size() == 1 and button.has("select_surface") and button.has("select_arrow")), "Editable bindings use the shared filled select and vector arrow")
-	check(library._buttons.filter(func(button): return library._row_target(button.target) and not button.has("choice_key")).all(func(button): return not button.has("select_surface") and not button.has("select_arrow")), "Fixed bindings remain plain text")
-	var play_row := choice_target(library, "control_binding/play", null, "open")
-	main.rays.right_hand = [library._buttons.filter(func(button): return button.target == play_row)[0].node.to_global(Vector3(0, 0, 1)), -library.global_basis.z]
+	var page: RefCounted = library.controls_page
+	var Page := library.ControlsPage
+	var translate := preload("res://scripts/i18n.gd")
+	page.mode = 0; page.scene = 0; page.layer = "single"; library.refresh()
+	check(not library.text_snapshot().contains("Press to record") and not page.action(7052), "Removed recording entry cannot arm input interception")
+	check(library.choices.targets.is_empty() and library.choices.popup.is_empty() and page.selection.is_empty(), "Resting controllers allocate no choice controls or option data")
+	var key_rows := func(): return library._buttons.filter(func(button): return button.target >= Page.SLOT and button.target < Page.SLOT + 2 * Page.SLOT_SPAN)
+	check(key_rows.call().size() == 19 and library.rows.is_empty() and library._max_scroll() == 0, "Both controllers list every key on one page")
+	check(key_rows.call().filter(func(button): return not button.enabled).all(func(button): return not button.has("hover_marks")), "Fixed keys carry no editor affordance")
+	var play_row := slot_target(library, "right_hand", "ax_button")
+	var play_button: Dictionary = library._buttons.filter(func(button): return button.target == play_row)[0]
+	main.rays.right_hand = [play_button.node.to_global(Vector3(0, 0, 1)), -library.global_basis.z]
 	library.update_pointer("right_hand", main.rays.right_hand[0], main.rays.right_hand[1], true)
-	check(library._buttons.filter(func(button): return button.target == play_row)[0].hover_labels[0].modulate == library.ACCENT and library.choices.targets.is_empty(), "Hover highlights the editable value without opening options")
-	main._on_controller_button("trigger_click", "right_hand")
-	check(library.choices.opened.is_empty() and not library._drag.is_empty(), "Text row waits for trigger release so a drag can scroll")
-	main._on_controller_release("trigger_click", "left_hand")
-	check(library.choices.opened.is_empty(), "Other hand cannot open a pressed text row")
-	main._on_controller_release("trigger_click", "right_hand")
-	check(library.choices.opened == "control_binding/play" and library.choices.targets.values().all(func(item): return item.get("kind") != "open"), "Release creates only the selected action's choices")
+	check(play_button.hover_marks.all(func(mark): return mark.visible) and library.choices.targets.is_empty(), "Hover lights the key on the outline without opening options")
+	check(tap_ui(main, library, play_row) and library.choices.opened == "control_slot/right_hand/ax_button" and library.choices.targets.values().all(func(item): return item.get("kind") != "open"), "A key creates only its own choices")
 	check(library.choices.targets.values().filter(func(item): return item.get("kind") == "choose").size() == library.choices.popup.choices.size()
-		and library.choices.targets.values().all(func(item): return item.get("kind") != "scroll"), "Every physical button and both utility options are visible together")
+		and library.choices.targets.values().all(func(item): return item.get("kind") != "scroll"), "Every action of the scene is visible together")
 	var frozen_scroll: float = library.scroll
 	library.stick_scroll(-0.99, 0.3)
-	check(library.scroll == frozen_scroll and library._buttons.filter(func(button): return library._row_target(button.target)).all(func(button): return not button.enabled), "Dialog scroll cannot move or activate the underlying function list")
-	check(tap_ui(main, library, library.ControlsPage.CANCEL) and library.choices.targets.is_empty() and library.controls_page.selection.is_empty(), "Dialog close releases its option controls and data")
+	check(library.scroll == frozen_scroll and key_rows.call().is_empty(), "Dialog scroll cannot move or activate the key rows")
+	check(tap_ui(main, library, Page.CANCEL) and library.choices.targets.is_empty() and page.selection.is_empty(), "Dialog close releases its option controls and data")
 	before = host.calls.size()
-	main.controller_bindings.clear("projection_video")
-	check(dropdown(main, library, "control_binding/play", "left_hand/primary_click"), "Ray dropdown selects a free physical button")
-	check(main.controller_bindings.resolve("left_hand", "primary_click", "video_flat") == "play" and host.calls.size() == before, "Dropdown saves a free binding without executing playback")
+	check(pick(main, library, "left_hand", "primary_click", "play"), "Ray picks an action for a key")
+	check(main.controller_bindings.resolve("left_hand", "primary_click", "video_flat") == "play" and main.controller_bindings.resolve("right_hand", "ax_button", "video_flat") == "play"
+		and main.controller_bindings.bindings("projection_video").is_empty() and host.calls.size() == before, "The key takes the action, the action keeps its other key, the displaced one is unassigned and nothing plays")
 	var persisted := ConfigFile.new(); persisted.load(main.settings_path)
-	check(persisted.get_value("input", "controller_bindings") == main.controller_bindings.snapshot(), "Dropdown binding is persisted")
-	check(tap_ui(main, library, choice_target(library, "control_binding/play", null, "open")), "Binding options reopen")
-	check(choice_target(library, "control_binding/play", "left_hand/ax_button") != -1 and choice_target(library, "control_binding/play", "right_hand/by_button") == -1 and choice_target(library, "control_binding/play", "left_hand/by_button") == -1, "Remappable occupied X remains selectable while fixed B/Y are absent")
-	check(choice_target(library, "control_binding/play", "left_hand/grip_click") == -1 and choice_target(library, "control_binding/play", "right_hand/grip_click") == -1, "Both reserved grips are absent from the dropdown")
-	check(main.controller_bindings.resolve("left_hand", "primary_click", "video_flat") == "play", "Filtering keeps the current mapping")
-	check(tap_ui(main, library, library.ControlsPage.CANCEL), "Ray cancellation returns to the same list")
-	check(dropdown(main, library, "control_binding/play", "left_hand/ax_button") and not library.controls_page.pending.is_empty(), "Occupied editable binding still requires confirmation")
-	check(main.controller_bindings.resolve("left_hand", "primary_click", "video_flat") == "play", "Pending swap preserves both mappings")
-	check(tap_ui(main, library, library.ControlsPage.CANCEL) and library.controls_page.pending.is_empty(), "Ray cancellation leaves the mappings intact")
-	check(dropdown(main, library, "control_binding/play", "left_hand/ax_button") and library.text_snapshot().contains(preload("res://scripts/i18n.gd").t("Swap these bindings?")), "Editable X opens the existing swap prompt")
-	check(tap_ui(main, library, library.ControlsPage.SWAP), "Ray confirms the exchange")
-	check(main.controller_bindings.resolve("left_hand", "ax_button", "video_flat") == "play" and main.controller_bindings.resolve("left_hand", "primary_click", "video_flat") == "library_video", "Confirmed swap gives each action the other's key")
-	check(dropdown(main, library, "control_binding/play", "__default") and main.controller_bindings.resolve("right_hand", "ax_button", "video_flat") == "play", "Dropdown restores an individual default")
-	check(dropdown(main, library, "control_binding/play", "__clear") and main.controller_bindings.bindings("play").is_empty(), "Dropdown can clear the binding")
-	dropdown(main, library, "control_binding/play", "__default")
-	check(main.controller_bindings.restore_one("library_video"), "Restore the library's ordinary X before combination checks")
-	library.controls_page.mode = 2; library.scroll = 0; library.refresh()
-	check(library.choices.targets.is_empty() and library.controls_page.selection.is_empty(), "Resting combinations also allocate no option controls")
-	check(dropdown(main, library, "control_binding/subtitles", "right_hand/by_button"), "Combinations open one choice dialog from their text row")
-	check(dropdown(main, library, "control_binding/subtitles", "left_hand/ax_button"), "A second choice replaces the previous combination")
+	check(persisted.get_value("input", "controller_bindings") == main.controller_bindings.snapshot(), "The picked binding is persisted")
+	check(tap_ui(main, library, slot_target(library, "left_hand", "primary_click")), "Key choices reopen")
+	var stick_key := "control_slot/left_hand/primary_click"
+	check(choice_target(library, stick_key, "play") != -1 and choice_target(library, stick_key, "move_video") == -1 and choice_target(library, stick_key, "photo_next") == -1, "A key offers this scene's actions and never the fixed movement")
+	check(tap_ui(main, library, Page.CANCEL), "Ray cancellation returns to the controllers")
+	check(not tap_ui(main, library, slot_target(library, "right_hand", "by_button")) and not tap_ui(main, library, slot_target(library, "right_hand", "trigger_click")), "Fixed B and trigger open no editor")
+	check(pick(main, library, "right_hand", "stick_up", "mute") and not page.pending.is_empty(), "A key that also serves VR video asks before taking it")
+	check(main.controller_bindings.resolve("right_hand", "stick_up", "video_flat") == "flat_zoom_in" and main.controller_bindings.resolve("right_hand", "stick_up", "video_immersive") == "zoom_in", "Pending replacement preserves both mappings")
+	check(tap_ui(main, library, Page.CANCEL) and page.pending.is_empty(), "Ray cancellation leaves the mappings intact")
+	check(pick(main, library, "right_hand", "stick_up", "mute") and library.text_snapshot().contains(translate.t("The other scene loses this key. Continue?")), "The prompt names the other scene's loss")
+	check(tap_ui(main, library, Page.REPLACE), "Ray confirms the replacement")
+	check(main.controller_bindings.resolve("right_hand", "stick_up", "video_flat") == "mute" and main.controller_bindings.resolve("right_hand", "stick_up", "video_immersive") == "mute", "Confirmed replacement gives the key to the action in both video scenes")
+	check(pick(main, library, "right_hand", "stick_up", "__clear") and main.controller_bindings.bindings("mute").is_empty(), "A key can be emptied")
+	check(pick(main, library, "left_hand", "primary_click", "__clear") and main.controller_bindings.bindings("play") == [Bindings.bind("right_hand", "ax_button")], "Emptying one key leaves the action's other key")
+	check(main.controller_bindings.restore_one("zoom_in") and main.controller_bindings.restore_one("flat_zoom_in"), "Restore both zooms before combination checks")
+	page.layer = "chord"; library.scroll = 0; library.refresh()
+	check(library.choices.targets.is_empty() and page.selection.is_empty(), "Resting combinations also allocate no option controls")
+	check(pick(main, library, "right_hand", "by_button", "subtitles"), "A combination key opens one choice dialog")
+	check(pick(main, library, "left_hand", "ax_button", "subtitles"), "An action may take a second combination")
 	var chords: Array = main.controller_bindings.bindings("subtitles").filter(func(binding): return not binding.modifiers.is_empty())
-	check(chords.size() == 1 and chords[0] == Bindings.bind("left_hand", "ax_button", Bindings.MODIFIERS), "Single dropdown keeps one grip+trigger combination")
-	check(dropdown(main, library, "control_binding/subtitles", "__clear"), "Combination dropdown clears without affecting base controls")
+	check(chords == [Bindings.bind("right_hand", "by_button", Bindings.MODIFIERS), Bindings.bind("left_hand", "ax_button", Bindings.MODIFIERS)], "Each combination key holds the action it was given")
+	check(pick(main, library, "right_hand", "by_button", "__clear") and pick(main, library, "left_hand", "ax_button", "__clear") and main.controller_bindings.bindings("subtitles").is_empty(), "Emptying combination keys leaves base controls alone")
 	for id in ["volume_up", "volume_down", "library_video"]:
 		var input: String = {"volume_up": "stick_up", "volume_down": "stick_down", "library_video": "ax_button"}[id]
 		var basic: Array = main.controller_bindings.bindings(id)
-		check(library.controls_page.binding_summary(id) == preload("res://scripts/i18n.gd").t("Unassigned"), "New video combination starts unassigned: " + id)
-		check(dropdown(main, library, "control_binding/" + id, "right_hand/" + input), "Ray dropdown configures the right-hand video combination: " + id)
+		check(page.holders("right_hand", input).is_empty(), "New video combination starts unassigned: " + id)
+		check(pick(main, library, "right_hand", input, id), "Ray configures the right-hand video combination: " + id)
 		check(main.controller_bindings.bindings(id) == basic + [Bindings.bind("right_hand", input, Bindings.MODIFIERS)], "Combination preserves the independent ordinary binding: " + id)
-		check(dropdown(main, library, "control_binding/" + id, "__clear") and main.controller_bindings.bindings(id) == basic, "Clearing the video combination preserves ordinary controls: " + id)
-		check(dropdown(main, library, "control_binding/" + id, "right_hand/" + input), "Video combination can be selected again: " + id)
+		check(pick(main, library, "right_hand", input, "__clear") and main.controller_bindings.bindings(id) == basic, "Clearing the video combination preserves ordinary controls: " + id)
+		check(pick(main, library, "right_hand", input, id), "Video combination can be selected again: " + id)
 	var video_chords := main.controller_bindings.snapshot()
 	persisted.load(main.settings_path)
 	var reloaded := Bindings.new(); reloaded.restore(persisted.get_value("input", "controller_bindings"))
@@ -1057,11 +1077,11 @@ func runtime() -> void:
 	for context in ["video_flat", "video_immersive"]:
 		check(reloaded.resolve("right_hand", "stick_up", context) == "volume_up" and reloaded.resolve("right_hand", "stick_down", context) == "volume_down" and reloaded.resolve("right_hand", "ax_button", context) == "library_video", "Video combinations resolve independently of zoom and play: " + context)
 	check(reloaded.resolve("right_hand", "stick_up", "photo") == "photo_zoom_in" and reloaded.resolve("right_hand", "stick_down", "photo") == "photo_zoom_out" and reloaded.resolve("right_hand", "ax_button", "photo") == "photo_close", "Video combinations leave photo bindings unchanged")
-	library.controls_page.mode = 0; library.refresh(); library.scroll = library._max_scroll(); library.refresh()
-	check(dropdown(main, library, "control_move_scope", "all") and main.controller_bindings.move_scope == "all", "Movement range uses its own compact list dropdown")
+	page.layer = "single"; library.refresh()
+	check(tap_ui(main, library, slot_target(library, "left_hand", "grip_click")) and library.choices.opened == "control_move_scope"
+		and tap_ui(main, library, choice_target(library, "control_move_scope", "all")) and main.controller_bindings.move_scope == "all", "Movement range opens from the grip key")
 	library.scroll = 0; library.refresh()
-	var opener := choice_target(library, "control_binding/play", null, "open")
-	check(tap_ui(main, library, opener) and library.choices.opened == "control_binding/play", "Dropdown still opens after repeated changes")
+	check(tap_ui(main, library, play_row) and library.choices.opened == "control_slot/right_hand/ax_button", "Dialog still opens after repeated changes")
 	var list_scroll: float = library.scroll
 	main._process_sticks(Vector2.ZERO, Vector2(0, -0.99), 0.3)
 	check(library.scroll == list_scroll and library.choices.offset == 0, "All-visible dialog consumes sticks without scrolling, selecting or moving the function list")

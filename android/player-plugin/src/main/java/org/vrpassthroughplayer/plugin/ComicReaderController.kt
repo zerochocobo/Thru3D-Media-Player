@@ -44,6 +44,8 @@ internal class ComicReaderController(private val context: ()->Context?,private v
     private val requested=HashSet<Int>()
     private var state="idle"
     private var speechState="idle"
+    /** Why the last utterance failed, as a short code; never the words. Shown in release logs too. */
+    private var speechError=""
     private var voice="Xiaoyu"
     private var language="auto"
     @Volatile private var speed=1.0
@@ -214,7 +216,8 @@ internal class ComicReaderController(private val context: ()->Context?,private v
         val cached=prefetch.snapshot()
         val keys=pages.flatMap {(page,data)->val rows=data.optJSONArray("blocks") ?: JSONArray();(0 until rows.length()).mapNotNull {selected(document,page,rows.getJSONObject(it).optInt("id",-1))?.key}}
         val j=JSONObject().put("ready_audio",prefetch.readyCount(keys)).put("audio_bytes",cached.second).put("first_audio_ms",firstAudioMs).put("hover_audio_ms",hoverAudioMs).put("warm_hit",warmHit).put("epoch",document).put("revision",revision).put("state",state).put("speech",speechState).put("finished",finished)
-        if(BuildConfig.DEBUG)j.put("preparation_error",prefetch.lastFailure).put("tts_runtime",runtime.stats())
+        j.put("speech_error",speechError).put("preparation_error",prefetch.lastFailure)
+        if(BuildConfig.DEBUG)j.put("tts_runtime",runtime.stats())
             .put("ocr_cache_hits",cacheHits).put("ocr_cache_pages",pageCache.size()).put("ahead_ready",aheadReady).put("ahead_audio_ready",prefetch.readyCount(aheadAudioKeys)).put("all_ready_audio",cached.first)
             .put("ocr_preparation_ms",JSONObject().put("verify",ocrVerifyMs).put("load",ocrLoadMs))
         if(epoch!=document)return j.toString()
@@ -239,7 +242,7 @@ internal class ComicReaderController(private val context: ()->Context?,private v
     private fun play(request: ComicSpeechPrefetch.Request,volume: Double,epoch: Long): Boolean {
         cancelSpeech();val token=speechToken.get()
         val tempo=speed
-        synchronized(lock){triggerAt=System.nanoTime();firstAudioMs=-1;hoverAudioMs=-1;warmHit=prefetch.ready(request.key);if(hoverKey!=request.key)hoverAt=triggerAt}
+        synchronized(lock){triggerAt=System.nanoTime();speechError="";firstAudioMs=-1;hoverAudioMs=-1;warmHit=prefetch.ready(request.key);if(hoverKey!=request.key)hoverAt=triggerAt}
         val buffer=prefetch.prepare(request,true)
         speechWorker.execute {
             fun active()=!closed&&allowed()&&document==epoch&&speechToken.get()==token
@@ -252,7 +255,8 @@ internal class ComicReaderController(private val context: ()->Context?,private v
                     val counted=object:VoicePreviewStream.Output by sink {
                         override fun finish(samples: Int){sink.finish(samples);synchronized(lock){if(speechToken.get()==token)finished++}}
                     }
-                    VoicePreviewStream(::active,counted,9600).use {stream->
+                    val output=VoicePreviewStream(::active,counted,9600)
+                    output.use {stream->
                         fun drain(){
                             for(chunk in pcm.chunks){
                                 var at=0
@@ -264,9 +268,11 @@ internal class ComicReaderController(private val context: ()->Context?,private v
                         buffer.read(::active){pcm.push(it);drain()}
                         pcm.finish();drain();stream.complete()
                     }
+                    // Nothing to hear (a paragraph of symbols) is still read to its end: the book reads on.
+                    if(!output.started&&active())synchronized(lock){if(speechToken.get()==token)finished++}
                 } finally {pcm.close()}
                 if(active())speechStatus("idle")
-            } catch(_: Throwable){if(active())speechStatus("error")}
+            } catch(error: Throwable){if(active()){synchronized(lock){speechError=(error.message ?: error.javaClass.simpleName).take(80)};speechStatus("error")}}
         }
         return true
     }
@@ -286,7 +292,7 @@ internal class ComicReaderController(private val context: ()->Context?,private v
         override fun start(){
             synchronized(focusLock){check(active());audioAllowed=false;wantsAudio=true};audioChanged()
             val deadline=System.nanoTime()+2_000_000_000L
-            while(!audioAllowed){check(active()&&System.nanoTime()<deadline);Thread.sleep(10)}
+            while(!audioAllowed){check(active()&&System.nanoTime()<deadline){"audio_focus_timeout"};Thread.sleep(10)}
             val value=AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
                 .setBufferSizeInBytes(max(76800,AudioTrack.getMinBufferSize(48000,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_FLOAT))).setTransferMode(AudioTrack.MODE_STREAM).build()
@@ -303,7 +309,7 @@ internal class ComicReaderController(private val context: ()->Context?,private v
             while(at<pcm.size){check(active()&&audioAllowed);val n=value.write(pcm,at,minOf(4096,pcm.size-at),AudioTrack.WRITE_BLOCKING);check(n>0);at+=n
                 if(first){check(active());first=false;value.play()};measure(value)}}
         override fun finish(samples: Int){val value=track ?: return;val deadline=System.nanoTime()+35_000_000_000L
-            while((value.playbackHeadPosition.toLong() and 0xffffffffL)<samples/2){check(active()&&System.nanoTime()<deadline);measure(value);Thread.sleep(10)};measure(value)}
+            while((value.playbackHeadPosition.toLong() and 0xffffffffL)<samples/2){check(active()&&System.nanoTime()<deadline){"voice_drain_timeout"};measure(value);Thread.sleep(10)};measure(value)}
         override fun close(){synchronized(outputLock){if(stopped)return;stopped=true;track?.let {value->runCatching {value.pause();value.flush();value.release()};if(audio===value)audio=null};track=null}
             synchronized(focusLock){if(speechToken.get()==token)wantsAudio=false};audioChanged()}
     }

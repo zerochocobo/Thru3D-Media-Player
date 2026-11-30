@@ -11,16 +11,39 @@ internal class ThunderWebLogin(host: () -> Activity?, private val challenge: JSO
     private var completed = false
     private val review = challenge.optJSONObject("review")?.let { data ->
         require(ThunderAuth.allowed(data.getString("reviewurl")))
-        GeckoLoginVerification(data) { answer -> finish(answer) }
+        GeckoLoginVerification(data, { answer -> finish(answer) }) { event, url -> ThunderLoginTrace.record(event, url) }
     }
-    private val gecko = GeckoLoginSession(host, verification = review) { url, main ->
-        if (closed) null else if (main && challenge.getString("kind") == "captcha" && callback(url) != null) {
-            finish(callback(url)!!); null
-        } else if (ThunderAuth.allowed(url)) url else null
+    private val kind = challenge.getString("kind")
+    private val gecko = GeckoLoginSession(host, verification = review,
+        trace = { event, url -> ThunderLoginTrace.record(event, url) }) { url, main -> route(url, main) }
+    init {
+        require(ThunderAuth.allowed(challenge.getString("url")))
+        ThunderLoginTrace.record("challenge kind=$kind review=${review != null}", challenge.getString("url"))
     }
-    init { require(ThunderAuth.allowed(challenge.getString("url"))) }
+    private fun route(url: String, main: Boolean): String? {
+        val answer = if (closed || !main || kind != "captcha") null else callback(url)
+        val next = when {
+            closed -> null
+            answer != null -> { finish(answer); null }
+            ThunderAuth.allowed(url) -> url
+            else -> null
+        }
+        val outcome = when { closed -> "closed"; answer != null -> "callback"; next != null -> "allow"; else -> "deny" }
+        ThunderLoginTrace.record("nav main=$main $outcome${callbackShape(url)}", url)
+        return next
+    }
+    /** Why an address that looks like the app callback was not taken as one. */
+    private fun callbackShape(raw: String): String = runCatching {
+        if (!raw.startsWith("xlaccsdk01:", ignoreCase = true)) return ""
+        val uri = URI(raw)
+        val values = uri.rawQuery.orEmpty().split('&').map { it.split('=', limit = 2) }.filter { it.size == 2 }.associate { it[0] to it[1] }
+        " cb_host=${uri.host == "xunlei.com"} cb_path=${uri.path == "/callback"} state=${when (values["state"]) { null -> "none"; "harbor" -> "ok"; else -> "other" }}" +
+            " token=${values.containsKey("captcha_token")} frag_token=${uri.rawFragment.orEmpty().contains("captcha_token")}"
+    }.getOrDefault(" cb_unparsable")
     private fun finish(answer: JSONObject) {
-        if (!closed && !completed && verified(answer)) { completed = true; gecko.pause(true) }
+        val accepted = !closed && !completed && verified(answer)
+        ThunderLoginTrace.record("answer accepted=$accepted closed=$closed completed=$completed fields=${answer.keys().asSequence().joinToString(",")}")
+        if (accepted) { completed = true; gecko.pause(true) }
     }
     private fun callback(raw: String): JSONObject? = runCatching {
         val uri = URI(raw)

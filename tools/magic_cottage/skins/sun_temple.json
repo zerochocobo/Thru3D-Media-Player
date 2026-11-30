@@ -1,0 +1,43 @@
+{
+  "name": "sun_temple",
+  "view": "sun_temple",
+  "own_light": true,
+  "kinds": {
+    "Sandstone": "rock",
+    "Painted relief": "wall",
+    "Stone flag": "rock",
+    "Painted frieze": "oak",
+    "Throne gold": "sheen",
+    "Star ceiling": "fabric",
+    "Gilding": "sheen",
+    "Bronze": "sheen",
+    "Basalt": "sheen",
+    "Flame": "ember",
+    "Charcoal": "ember"
+  },
+  "colours": {
+    "Sandstone": [0.94, 0.93, 0.92],
+    "Sandstone architrave": [0.86, 0.85, 0.85],
+    "Sandstone column": [1.0, 0.96, 0.90],
+    "Painted relief": [1.0, 0.97, 0.92],
+    "Stone flag": [0.60, 0.59, 0.66],
+    "Star ceiling": [1.0, 1.0, 1.0],
+    "Gilding": [0.74, 0.52, 0.16],
+    "Throne gold": [0.66, 0.45, 0.13],
+    "Throne gold shade": [0.34, 0.21, 0.06],
+    "Painted frieze": [1.0, 0.97, 0.92],
+    "Flame deep": [0.50, 0.12, 0.02],
+    "Bronze": [0.34, 0.21, 0.10],
+    "Basalt": [0.13, 0.13, 0.16],
+    "Flame": [0.56, 0.28, 0.05],
+    "Flame heart": [0.66, 0.50, 0.18],
+    "Charcoal": [0.26, 0.05, 0.015],
+    "Unglazed clay": [0.80, 0.74, 0.60],
+    "Dark earth": [0.16, 0.11, 0.08],
+    "Woad-blue salt glaze": [0.12, 0.50, 0.52]
+  },
+  "ember": [0.70, 0.26, 0.04],
+  "light": {"ambient": [0.045, 0.040, 0.080], "exposure": 4.5},
+  "textures": {"rock": "ashlar.jpg", "wall": "relief.jpg", "oak": "frieze.jpg", "fabric": "ceiling.jpg"},
+  "targets": ["Jug", "Plant"]
+}

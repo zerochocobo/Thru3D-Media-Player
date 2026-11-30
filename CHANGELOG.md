@@ -4,6 +4,28 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.4 — 2026-11-30
+
+- Wizard’s Attic adds eleven styles, including Starship, Snow Cabin, and a Jiangnan study. Use the crystal ball by your seat to cycle through them and the small orb to restore the original attic. You can also pick a style in Scene Settings. Your last choice is saved.
+- Point at the planter and hold the trigger to bring it closer for a look. Release the trigger to return it to its spot.
+- Choose Layered fill for 2D-to-3D video and photos. Filled areas blend more naturally at the outer edge while preserving the depth difference around foreground objects.
+- QIYU adds a Shadow Lift switch under Display → Rendering and Performance. It is off by default.
+- Controller settings now start with the activity. Select a button on either controller to assign an action. Individual buttons and combinations have separate layers. Existing custom bindings are preserved, and the roaming and decoration pages show their fixed controls.
+- Video 3D Strength can now reach 250% in the playback controls, using the same slider space for the boost range.
+- Flat frame edges is now on by default for both Stretch edges and Layered fill in 2D-to-3D video and web playback.
+- Improve 2D-to-3D depth stability in videos and web pages. Depth stays more consistent within a shot, reducing drift in areas that stay still.
+- Imported scenes now offer coarse and fine size controls. Together they span 1/40× to 40× of the original size. A reset button restores the original size.
+- The below-screen subtitles setting now carries over when you change videos or restart the player.
+- Improve WebDAV playback startup, seeking, and reopening. If a reused connection stops responding, the player tries a fresh connection. A timeout with an empty buffer is now reported as a read timeout.
+- When AirPlay mirroring cannot switch from the small window to the player, the prompt tells you to restart mirroring on your phone and try again.
+- Fix resetting and dragging the attic screen. It returns to the arch at its standard size in one step, stays steady at the drag limits, and clears the front wall when you change styles.
+- Fix jagged edges on the attic planter and cauldron opening, and stop the cauldron from taking aim focus when you’re not holding an ingredient.
+- Fix a thin line at the right edge of some videos in 2D-to-3D mode, including some portrait AirPlay streams.
+- Fix 115 cloud drive sign-in refresh getting stuck. If the server does not respond, the refresh times out after 30 seconds so it cannot block later requests for that account indefinitely.
+- Fix Previous and Next jumping to another title when a multi-part Emby movie was opened from Continue Watching or the playback menu.
+- Fix book read-aloud getting stuck on individual paragraphs. It retries a failed paragraph and continues with the next one if the retries fail.
+- Fix the verification page sometimes failing to open during Thunder Cloud Drive sign-in.
+
 ## 0.19.3 — 2026-11-29
 
 - Add FN Media (fnOS) under Media Servers. Discover it on your local network or add it manually, then sign in to browse posters, movies, and TV seasons and play compatible original videos.

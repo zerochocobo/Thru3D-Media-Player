@@ -57,23 +57,15 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 		check(view.get_texture().get_image().save_png(output.path_join("settings_%s_alignment_tooltip.png" % language)) == OK, "Render controller tooltip " + language)
 		menu._hover.clear(); menu._update_tooltip(); state.viewing_eye = 0; state.immersive_adjustment_gauges = true
-		menu.visible = false; library.visible = true; library.controls_page.mode = 0; library.refresh()
-		var rows := library.controls_page.items()
-		var start := rows.find(rows.filter(func(row): return row.get("fixed", "") == "Left grip + stick ← / →")[0])
-		library.scroll = start; library.refresh()
+		menu.visible = false; library.visible = true; library.controls_page.mode = 0; library.controls_page.scene = 1; library.controls_page.layer = "grip"; library.refresh()
 		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 		check(view.get_texture().get_image().save_png(output.path_join("instructions_%s.png" % language)) == OK, "Render fixed instructions " + language)
 		var shown := "\n".join(library.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree()).map(func(label): return label.text))
 		for title in ["Horizontal position", "Vertical position", "Depth / zoom", "Stereo horizontal alignment", "Reset VR adjustments"]:
 			check(shown.contains(I18n.t(title)), "Fixed instruction visible " + language + " " + title)
-		var fixed_count := 0
-		for button in library._buttons:
-			if button.target < Library.ROW_BASE or button.target >= Library.ROW_BASE + library._drawn_slots(): continue
-			var index: int = library._first_line() + button.target - Library.ROW_BASE
-			if index < rows.size() and rows[index].get("fixed", "") in ["Left grip + stick ← / →", "Left grip + stick ↑ / ↓", "Right grip + stick ↑ / ↓", "Right grip + stick ← / →", "Either grip + same stick press"]:
-				fixed_count += 1
-				check(not button.enabled and not button.has("choice_key"), "Fixed instruction cannot be rebound " + language)
-		check(fixed_count == 5, "All fixed controls fit one scrolled page " + language)
+		var Page := Library.ControlsPage
+		var fixed: Array = library._buttons.filter(func(button): return button.target >= Page.SLOT and button.target < Page.SLOT + 2 * Page.SLOT_SPAN)
+		check(fixed.size() == 19 and fixed.all(func(button): return not button.enabled), "Fixed instructions fit one page and cannot be rebound " + language)
 		library.visible = false; menu.visible = false
 		for key in Controls.TITLES:
 			var meter := Controls.new()

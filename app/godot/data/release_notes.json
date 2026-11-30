@@ -2,6 +2,192 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.4",
+      "date": "2026-11-30",
+      "title": {
+        "zh": "阁楼新风格与 3D 画面改进",
+        "zh_Hant": "閣樓新風格與 3D 畫面改善",
+        "en": "New attic styles and 3D picture improvements",
+        "ja": "屋根裏の新スタイルと3D映像の改善"
+      },
+      "items": [
+        {
+          "id": "attic-style-switching",
+          "text": {
+            "zh": "新增魔法阁楼十一套风格，包括星舰舱、雪中木屋和江南书斋。用座位旁的水晶球切换，用小球回到默认阁楼，也可在场景设置中指定。自动记忆上次风格。",
+            "zh_Hant": "新增魔法閣樓十一套風格，包括星艦艙、雪中木屋和江南書齋。用座位旁的水晶球切換，用小球回到預設閣樓，也可在場景設定中指定。自動記憶上次風格。",
+            "en": "Wizard’s Attic adds eleven styles, including Starship, Snow Cabin, and a Jiangnan study. Use the crystal ball by your seat to cycle through them and the small orb to restore the original attic. You can also pick a style in Scene Settings. Your last choice is saved.",
+            "ja": "魔法使いの屋根裏に、宇宙船、雪の山小屋、江南の書斎など11種類のスタイルを追加しました。座席横の水晶玉で切り替え、小さな球で元の屋根裏に戻れます。シーン設定からも選べ、最後のスタイルを記憶します。"
+          }
+        },
+        {
+          "id": "attic-grab-planter",
+          "text": {
+            "zh": "新增花盆拿取。指向花盆并按住扳机键可拉近观察，松开后自动归位。",
+            "zh_Hant": "新增花盆拿取。指向花盆並按住扳機鍵可拉近觀察，放開後自動歸位。",
+            "en": "Point at the planter and hold the trigger to bring it closer for a look. Release the trigger to return it to its spot.",
+            "ja": "鉢植えを指してトリガーを押し続けると、手元で観察できます。離すと元の位置に戻ります。"
+          }
+        },
+        {
+          "id": "layered-fill-video-and-photos",
+          "text": {
+            "zh": "新增分层补洞。视频和图片 2D 转 3D 可选择「分层补洞」，补洞外缘过渡更自然，并保留前景轮廓的视差。",
+            "zh_Hant": "新增分層補洞。影片和圖片 2D 轉 3D 可選擇「分層補洞」，補洞外緣過渡更自然，並保留前景輪廓的視差。",
+            "en": "Choose Layered fill for 2D-to-3D video and photos. Filled areas blend more naturally at the outer edge while preserving the depth difference around foreground objects.",
+            "ja": "動画と写真の2Dから3Dへの変換に「レイヤー穴埋め」を追加しました。穴埋め領域の外縁を自然になじませながら、手前の物体の輪郭にある視差を保ちます。"
+          }
+        },
+        {
+          "id": "qiyu-shadow-lift-setting",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "新增奇遇专属「暗部提亮」开关。在「显示 → 渲染与性能」中调整，默认关闭。",
+            "zh_Hant": "新增奇遇專屬「暗部提亮」開關。在「顯示 → 算繪與效能」中調整，預設關閉。",
+            "en": "QIYU adds a Shadow Lift switch under Display → Rendering and Performance. It is off by default.",
+            "ja": "QIYU専用の「暗部を明るくする」設定を「表示」内のレンダリングとパフォーマンスに追加しました。初期設定はオフです。"
+          }
+        },
+        {
+          "id": "controller-settings-by-scene-and-key",
+          "text": {
+            "zh": "改善手柄设置。先选使用场景，再点左右手柄上的按键分配功能。单键和组合键分层显示，保留已有自定义映射。场景漫游和装饰页可查看固定键位。",
+            "zh_Hant": "改善控制器設定。先選使用場景，再點選左右控制器上的按鍵分配功能。單鍵和組合鍵分層顯示，保留既有自訂映射。場景漫遊和裝飾頁可查看固定按鍵。",
+            "en": "Controller settings now start with the activity. Select a button on either controller to assign an action. Individual buttons and combinations have separate layers. Existing custom bindings are preserved, and the roaming and decoration pages show their fixed controls.",
+            "ja": "コントローラー設定で場面を選び、左右のコントローラーのボタンに機能を割り当てます。単独操作と組み合わせ操作はレイヤーで切り替えられ、既存のカスタム割り当ても引き継ぎます。シーン移動と装飾のページでは固定の操作を確認できます。"
+          }
+        },
+        {
+          "id": "video-3d-strength-300-percent",
+          "text": {
+            "zh": "提高视频 3D 强度上限。播放栏可调到 250%，加强段沿用原来的滑动范围。",
+            "zh_Hant": "提高影片 3D 強度上限。播放控制列可調到 250%，加強段沿用原本的滑動範圍。",
+            "en": "Video 3D Strength can now reach 250% in the playback controls, using the same slider space for the boost range.",
+            "ja": "再生操作バーの動画3D強度を250%まで上げられます。強調範囲のスライダーの長さは従来どおりです。"
+          }
+        },
+        {
+          "id": "flat-frame-edges-layered-fill",
+          "text": {
+            "zh": "改善画框边缘平整。视频和网页 2D 转 3D 中，「边缘拉伸」和「分层补洞」均默认开启「画框边缘平整」。",
+            "zh_Hant": "改善畫框邊緣平整。影片和網頁 2D 轉 3D 中，「邊緣拉伸」和「分層補洞」均預設開啟「畫框邊緣平整」。",
+            "en": "Flat frame edges is now on by default for both Stretch edges and Layered fill in 2D-to-3D video and web playback.",
+            "ja": "動画とウェブページの2Dから3Dへの変換で、端を伸ばす方式と「レイヤー穴埋め」の両方で「画面端を平坦に」が初期設定でオンになります。"
+          }
+        },
+        {
+          "id": "stabilize-still-depth-within-shot",
+          "text": {
+            "zh": "改善 2D 转 3D 深度稳定性。视频和网页使用同一套稳定算法，在同一镜头内减少静止区域的前后晃动。",
+            "zh_Hant": "改善 2D 轉 3D 深度穩定性。影片和網頁使用同一套穩定演算法，在同一鏡頭內減少靜止區域的前後晃動。",
+            "en": "Improve 2D-to-3D depth stability in videos and web pages. Depth stays more consistent within a shot, reducing drift in areas that stay still.",
+            "ja": "動画とウェブページの2Dから3Dへの変換で深度を安定させました。同じカット内で静止している部分の奥行きが前後に揺れるのを抑えます。"
+          }
+        },
+        {
+          "id": "imported-scene-coarse-fine-scale",
+          "text": {
+            "zh": "改善导入场景缩放。可分别粗调和细调，合计支持原尺寸的 1/40 到 40 倍，也可一键恢复原尺寸。",
+            "zh_Hant": "改善匯入場景縮放。可分別粗調和微調，合計支援原始大小的 1/40 到 40 倍，也可一鍵恢復原始大小。",
+            "en": "Imported scenes now offer coarse and fine size controls. Together they span 1/40× to 40× of the original size. A reset button restores the original size.",
+            "ja": "インポートしたシーンのサイズを粗調整と微調整で変更できます。元の1/40～40倍に対応し、リセットボタンで元のサイズに戻せます。"
+          }
+        },
+        {
+          "id": "below-screen-subtitles-global-memory",
+          "text": {
+            "zh": "改善屏下字幕记忆。开启或关闭一次后，切换影片或重启播放器都会沿用上次选择。",
+            "zh_Hant": "改善螢幕下方字幕記憶。開啟或關閉一次後，切換影片或重新啟動播放器都會沿用上次選擇。",
+            "en": "The below-screen subtitles setting now carries over when you change videos or restart the player.",
+            "ja": "画面下の字幕設定を、動画の切り替えやプレーヤーの再起動後も引き継ぎます。"
+          }
+        },
+        {
+          "id": "webdav-stalled-reused-connection",
+          "text": {
+            "zh": "改善 WebDAV 起播、跳转和重新打开的稳定性。复用的连接无响应时会尝试新连接。缓冲为空的超时现在提示为读取超时。",
+            "zh_Hant": "改善 WebDAV 開始播放、跳轉和重新開啟的穩定性。重用的連線無回應時會嘗試新連線。緩衝為空的逾時現在提示為讀取逾時。",
+            "en": "Improve WebDAV playback startup, seeking, and reopening. If a reused connection stops responding, the player tries a fresh connection. A timeout with an empty buffer is now reported as a read timeout.",
+            "ja": "WebDAVの再生開始、シーク、開き直しの安定性を改善しました。再利用した接続が応答しない場合は新しい接続を試みます。バッファーが空のときは読み取りタイムアウトと表示します。"
+          }
+        },
+        {
+          "id": "airplay-expand-restart-hint",
+          "text": {
+            "zh": "改善 AirPlay 小窗展开提示。当前镜像无法交给播放器时，会提示在手机上重新开始镜像后再试。",
+            "zh_Hant": "改善 AirPlay 小視窗展開提示。目前的鏡像無法交給播放器時，會提示在手機上重新開始鏡像後再試。",
+            "en": "When AirPlay mirroring cannot switch from the small window to the player, the prompt tells you to restart mirroring on your phone and try again.",
+            "ja": "AirPlayミラーリングを小窓からプレーヤーに切り替えられない場合、スマートフォンでミラーリングを開始し直すよう案内します。"
+          }
+        },
+        {
+          "id": "attic-screen-reset-and-drag",
+          "text": {
+            "zh": "修复阁楼幕布复位和拖动。幕布可一键回到拱门并恢复标准画幅，拖到边界时保持稳定，换风格后会避开前墙。",
+            "zh_Hant": "修復閣樓幕布重設和拖曳。幕布可一鍵返回拱門並恢復標準畫幅，拖到邊界時保持穩定，切換風格後會避開前牆。",
+            "en": "Fix resetting and dragging the attic screen. It returns to the arch at its standard size in one step, stays steady at the drag limits, and clears the front wall when you change styles.",
+            "ja": "屋根裏のスクリーンのリセットとドラッグを修正しました。標準サイズでアーチに戻せるようにし、移動の上限での表示を安定させ、スタイル変更時に前壁へのめり込みを防ぎます。"
+          }
+        },
+        {
+          "id": "attic-planter-cauldron-interaction",
+          "text": {
+            "zh": "修复阁楼花盆和炉口的边缘锯齿，以及未拿材料时炉子抢占瞄准的问题。",
+            "zh_Hant": "修復閣樓花盆和爐口的邊緣鋸齒，以及未拿材料時爐子搶佔瞄準的問題。",
+            "en": "Fix jagged edges on the attic planter and cauldron opening, and stop the cauldron from taking aim focus when you’re not holding an ingredient.",
+            "ja": "屋根裏の鉢植えや大釜の縁のギザつきと、材料を持っていないときに大釜が照準を奪う問題を修正しました。"
+          }
+        },
+        {
+          "id": "stereo-video-edge-padding-line",
+          "text": {
+            "zh": "修复部分视频开启 2D 转 3D 后右侧出现细线的问题，包括部分 AirPlay 竖屏投屏。",
+            "zh_Hant": "修復部分影片開啟 2D 轉 3D 後右側出現細線的問題，包括部分 AirPlay 直向投放。",
+            "en": "Fix a thin line at the right edge of some videos in 2D-to-3D mode, including some portrait AirPlay streams.",
+            "ja": "一部の縦向きAirPlay映像などで、2Dから3Dに変換すると画面右端に細い線が出る問題を修正しました。"
+          }
+        },
+        {
+          "id": "115-token-refresh-timeout",
+          "text": {
+            "zh": "修复 115 网盘续签可能卡住的问题。服务器无响应时，续签会在 30 秒后超时，避免同一账号的后续操作一直等待。",
+            "zh_Hant": "修復 115 網路磁碟續簽可能卡住的問題。伺服器無回應時，續簽會在 30 秒後逾時，避免同一帳號的後續操作一直等待。",
+            "en": "Fix 115 cloud drive sign-in refresh getting stuck. If the server does not respond, the refresh times out after 30 seconds so it cannot block later requests for that account indefinitely.",
+            "ja": "115クラウドストレージのログイン更新が止まる問題を修正しました。サーバーが応答しない場合は30秒でタイムアウトし、同じアカウントの後続操作が待ち続けるのを防ぎます。"
+          }
+        },
+        {
+          "id": "emby-multipart-playback-queue",
+          "text": {
+            "zh": "修复从「继续观看」或播放小菜单打开 Emby 分段影片时，「上一集」「下一集」误跳到其他影片的问题。",
+            "zh_Hant": "修復從「繼續觀看」或播放小選單開啟 Emby 分段影片時，「上一集」「下一集」誤跳到其他影片的問題。",
+            "en": "Fix Previous and Next jumping to another title when a multi-part Emby movie was opened from Continue Watching or the playback menu.",
+            "ja": "Embyの分割映画を「視聴を続ける」や再生メニューから開いたとき、「前へ」「次へ」で別の作品に移動する問題を修正しました。"
+          }
+        },
+        {
+          "id": "book-read-aloud-retry-and-skip",
+          "text": {
+            "zh": "修复书籍朗读卡在个别段落的问题。该段会自动重试，仍然失败时跳到下一段继续朗读。",
+            "zh_Hant": "修復書籍朗讀卡在個別段落的問題。該段會自動重試，仍然失敗時跳到下一段繼續朗讀。",
+            "en": "Fix book read-aloud getting stuck on individual paragraphs. It retries a failed paragraph and continues with the next one if the retries fail.",
+            "ja": "書籍の読み上げが特定の段落で止まる問題を修正しました。失敗した段落は再試行し、それでも読めない場合は次の段落から読み上げを続けます。"
+          }
+        },
+        {
+          "id": "thunder-login-verification-page",
+          "text": {
+            "zh": "修复迅雷云盘登录时，部分情况下验证页无法打开的问题。",
+            "zh_Hant": "修復迅雷雲盤登入時，部分情況下驗證頁無法開啟的問題。",
+            "en": "Fix the verification page sometimes failing to open during Thunder Cloud Drive sign-in.",
+            "ja": "迅雷クラウドドライブへのログイン時に、認証ページが開かないことがある問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.3",
       "date": "2026-11-29",
       "title": {

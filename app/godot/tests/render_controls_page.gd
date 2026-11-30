@@ -2,6 +2,7 @@ extends SceneTree
 const Menu := preload("res://scripts/library_menu.gd")
 const Bindings := preload("res://scripts/controller_bindings.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const Page := preload("res://scripts/controls_page.gd")
 var failures: Array[String] = []
 var checks := 0
 var widget_counts := {}
@@ -25,76 +26,66 @@ func run() -> void:
 	var menu := Menu.new(); camera.add_child(menu)
 	menu.settings_provider = func(): return {"version": "0.6.1"}
 	menu.toggle(); menu.section = Menu.Section.SETTINGS
+	var page: Page = menu.controls_page
 	for language in ["zh", "en", "zh_Hant", "ja"]:
 		I18n.use(language)
 		menu.tab = Menu.VIDEO_TAB; menu.refresh()
 		check(menu.rows.any(func(row): return row.get("video_settings_group", "") == "subtitles"), "Video contains a subtitle group: " + language)
 		check(not menu._buttons.any(func(button): return button.target == Menu.TAB_BASE + Menu.SUBTITLES_TAB), "Separate subtitle tab is absent: " + language)
 		await shot(viewport, menu, output.path_join(language + "-video.png"))
-		menu.tab = Menu.CONTROLS_TAB; menu.controls_page.mode = 0; menu.scroll = 0; menu.refresh()
-		var visible_text := "\n".join(menu.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree()).map(func(label): return label.text))
-		check(visible_text.contains(I18n.t("Close video and return")) and visible_text.contains("B / Y"), "Video Back shortcut is visible on the first controls page: " + language)
+		menu.tab = Menu.CONTROLS_TAB; page.mode = 0; page.scene = 0; page.layer = "single"; menu.scroll = 0; menu.refresh()
+		var visible_text := shown(menu)
+		check(visible_text.contains(I18n.t("Back") + " / " + I18n.t("Close video")), "Video Back shortcut is visible on the first controls page: " + language)
+		check(visible_text.contains(I18n.t("Play / pause")) and visible_text.contains(I18n.t("Open media library")), "Both controllers show their default actions: " + language)
 		if language == "zh": widget_counts["controllers"] = count_widgets(menu)
-		check(menu.choices.targets.is_empty() and menu.controls_page.selection.is_empty(), "Controller text list has no dormant selectors: " + language)
-		check_headers(menu)
+		check(menu.choices.targets.is_empty() and page.selection.is_empty(), "Resting controllers allocate no selectors: " + language)
+		check(menu.rows.is_empty() and menu._max_scroll() == 0, "Both controllers fit one page without scrolling: " + language)
 		await shot(viewport, menu, output.path_join(language + "-controllers.png"))
-		var play: Dictionary = menu._buttons.filter(func(button): return button.get("choice_key", "") == "control_binding/play")[0]
-		menu.update_pointer("right_hand", play.node.to_global(Vector3(0.40, 0, 1)), -menu.global_basis.z, true)
-		check(play.hover_labels[0].modulate == menu.ACCENT and menu.choices.targets.is_empty(), "Editable text highlights without a selector: " + language)
+		for scene in Page.SCENES.size():
+			page.action(Page.SCENE + scene)
+			check(page.layer == page.layers()[0], "A scene opens on its first layer: " + language)
+			for index in page.layers().size():
+				page.action(Page.LAYER + index)
+				var slots: Array = menu._buttons.filter(func(button): return button.target >= Page.SLOT and button.target < Page.SLOT + 2 * Page.SLOT_SPAN)
+				check(slots.size() == 19, "Ten left and nine right keys are listed: %s/%s/%s" % [language, page.context(), page.layer])
+				check(page.context() in ["video_flat", "video_immersive", "photo"] or slots.all(func(button): return not button.enabled), "Roaming and decorating keys are shown locked: " + language)
+				await shot(viewport, menu, output.path_join("%s-%s-%s.png" % [language, page.context(), page.layer]))
+		page.action(Page.SCENE)
+		var play := slot_button(menu, "right_hand", "ax_button")
+		menu.update_pointer("right_hand", play.node.to_global(Vector3(0.05, 0, 1)), -menu.global_basis.z, true)
+		check(not play.hover_marks.is_empty() and play.hover_marks.all(func(mark): return mark.visible), "A hovered row lights its key on the outline: " + language)
 		await shot(viewport, menu, output.path_join(language + "-controllers-hover.png"))
 		menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
-		menu.scroll = 8; menu._draw()
-		await shot(viewport, menu, output.path_join(language + "-controllers-scrolled.png"))
-		menu.scroll = menu.rows.find(menu.rows.filter(func(row): return row.get("id") == "move_video")[0]); menu.refresh()
-		check(menu._buttons.all(func(button): return button.target != 7052), "No recording button remains")
-		check(menu.rows.filter(func(row): return row.get("id", "") in Bindings.FIXED_ACTIONS).all(func(row): return row.has("fixed") and row.fixed == menu.controls_page.bindings.label(row.id)), "Both movement rows display fixed left/right grips")
-		check(not menu._buttons.any(func(button): return button.get("choice_key", "") in ["control_binding/move_video", "control_binding/move_photo"]), "Fixed movement has no reassignment dropdown")
-		check(not Array(menu.text_snapshot().split("\n")).any(func(text): return text in ["video", "photo"]), "Fixed movement context uses the translated video/photo names")
-		await shot(viewport, menu, output.path_join(language + "-move-binding.png"))
-		menu.scroll = menu.rows.find(menu.rows.filter(func(row): return row.title == "Hands / controllers")[0]); menu.refresh()
-		visible_text = "\n".join(menu.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree()).map(func(label): return label.text))
-		check(visible_text.contains(I18n.t("Shown with controls")) and visible_text.contains(I18n.t("Corner + trigger")), "Panel visibility and corner resize guides are visible: " + language)
-		await shot(viewport, menu, output.path_join(language + "-ray-resize.png"))
-		menu.scroll = menu.rows.find(menu.rows.filter(func(row): return row.get("id", "") == "flat_zoom_in")[0]); menu.refresh()
-		visible_text = "\n".join(menu.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree()).map(func(label): return label.text))
-		check(visible_text.contains(I18n.t("Flat video")) and visible_text.contains(I18n.t("Zoom in")) and visible_text.contains(I18n.t("Zoom out")) and visible_text.contains(I18n.t("Right") + " · ▲"), "Flat video zoom and its current right-stick binding are visible: " + language)
-		await shot(viewport, menu, output.path_join(language + "-video-zoom.png"))
-		menu.scroll = menu.rows.find(menu.rows.filter(func(row): return row.title == "Shrink / enlarge")[0]); menu.refresh()
-		visible_text = "\n".join(menu.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree()).map(func(label): return label.text))
-		check(visible_text.contains(I18n.t("Shrink / enlarge")) and visible_text.contains(I18n.t("Grip + stick ← / →")) and visible_text.contains(I18n.t("Grip + stick ↑ / ↓")), "Fixed flat grip size and distance are visible together: " + language)
-		check(visible_text.contains(I18n.t("Flat video")) and visible_text.contains(I18n.t("Flat photos")), "Fixed grip resize guide names both video and photos: " + language)
-		var photo_row: Dictionary = menu._buttons.filter(func(button): return button.target == menu.ROW_BASE + 1)[0]
-		check(not photo_row.enabled and not photo_row.has("choice_key"), "Photo grip resizing has no reassignment control: " + language)
-		menu.controls_page.action(menu.ROW_BASE + 1)
-		check(menu.controls_page.selection.is_empty() and menu.choices.opened.is_empty(), "Photo resize guide cannot open a binding editor: " + language)
-		var fixed_row: Dictionary = menu._buttons.filter(func(button): return button.target == menu.ROW_BASE)[0]
-		check(not fixed_row.enabled and not fixed_row.has("choice_key"), "Grip resizing has no binding editor: " + language)
-		menu.controls_page.action(menu.ROW_BASE)
-		check(menu.controls_page.selection.is_empty() and menu.choices.opened.is_empty(), "Fixed grip row cannot open reassignment: " + language)
-		await shot(viewport, menu, output.path_join(language + "-flat-grip.png"))
-		menu.choices.reset(); menu.controls_page.reset(); menu.scroll = menu._max_scroll(); menu.refresh()
-		open_dropdown(menu, "control_move_scope")
+		var trigger := slot_button(menu, "left_hand", "trigger_click")
+		page.action(trigger.target)
+		check(not trigger.enabled and page.selection.is_empty() and menu.choices.opened.is_empty(), "A fixed key opens no editor: " + language)
+		open_picker(menu, "left_hand", "grip_click", Page.SCOPE_KEY)
 		await shot(viewport, menu, output.path_join(language + "-move-scope.png"))
-		menu.choices.reset(); menu.controls_page.mode = 0; menu.scroll = 0; menu.refresh()
-		open_dropdown(menu, "control_binding/play")
-		check(menu.choices.popup.choices.all(func(option): return not str(option.value).ends_with("/grip_click")), "Other action dropdowns omit both grips")
+		menu.choices.reset(); page.reset(); menu.refresh()
+		open_picker(menu, "right_hand", "ax_button", "control_slot/right_hand/ax_button")
+		check(menu.choices.popup.value == "play" and menu.choices.popup.choices[1].value == "subtitles", "The key's action is selected and free actions lead the list: " + language)
 		await shot(viewport, menu, output.path_join(language + "-binding-dropdown.png"))
-		await pointer_shot(viewport, camera, menu, "right_hand/ax_button", output.path_join(language + "-binding-pointer.png"), language == "zh")
-		menu.choices.reset(); menu.controls_page.choose("control_binding/play", "left_hand/ax_button"); menu.refresh()
-		check(not menu.controls_page.pending.is_empty() and menu.text_snapshot().contains(I18n.t("Swap these bindings?")), "Duplicate binding visibly requires confirmation")
+		await pointer_shot(viewport, camera, menu, "mute", output.path_join(language + "-binding-pointer.png"), language == "zh")
+		menu.choices.reset(); page.choose("control_slot/right_hand/ax_button", "mute"); menu.refresh()
+		check(page.bindings.resolve("right_hand", "ax_button", "video_flat") == "mute" and page.bindings.bindings("play").is_empty(), "Choosing an action replaces the key's old one: " + language)
+		check(shown(menu).contains(I18n.t("Mute")) and page.pending.is_empty(), "The key shows its new action at once: " + language)
+		page.choose("control_slot/right_hand/stick_up", "mute"); menu.refresh()
+		check(not page.pending.is_empty() and page.pending.conflicts == ["zoom_in"] and menu.text_snapshot().contains(I18n.t("Binding conflict")), "Taking a key from the other video scene asks first: " + language)
 		await shot(viewport, menu, output.path_join(language + "-binding-conflict.png"))
-		menu.controls_page.action(menu.ControlsPage.CANCEL)
-		menu.choices.reset(); menu.controls_page.reset(); menu.controls_page.mode = 2; menu.scroll = 0; menu.refresh()
+		var kept: Dictionary = page.bindings.snapshot()
+		page.action(Page.CANCEL)
+		check(page.pending.is_empty() and page.bindings.snapshot() == kept, "Cancelling leaves every binding as it was: " + language)
+		page.bindings.restore_all(); menu.choices.reset(); page.reset(); page.layer = "chord"; menu.refresh()
 		if language == "zh": widget_counts["combinations"] = count_widgets(menu)
-		check(menu.choices.targets.is_empty() and menu.controls_page.selection.is_empty(), "Combination text list has no dormant selectors: " + language)
-		check_headers(menu)
+		check(menu.choices.targets.is_empty() and page.selection.is_empty(), "Resting combinations allocate no selectors: " + language)
 		await shot(viewport, menu, output.path_join(language + "-combinations-list.png"))
-		visible_text = "\n".join(menu.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree()).map(func(label): return label.text))
-		check(["Volume up", "Volume down", "Open media library"].all(func(text): return visible_text.contains(I18n.t(text))), "Video volume and file actions are visible on the combinations first page: " + language)
-		open_dropdown(menu, "control_binding/subtitles")
+		open_picker(menu, "left_hand", "stick_up", "control_slot/left_hand/stick_up")
+		check(str(page.selection.heading).ends_with(I18n.t("Grip + trigger")), "The dialog names the held keys: " + language)
+		var offered: Array = page.selection.choices.map(func(option): return option.value)
+		check("volume_up" in offered and "library_video" in offered and "subtitles" in offered and "play" not in offered, "Combinations offer volume, library and the unbound actions: " + language)
 		await shot(viewport, menu, output.path_join(language + "-combination.png"))
-		check(str(menu.controls_page.selection.prefix).ends_with("?") and str(menu.controls_page.selection.prefix) == menu.controls_page.combination_hint(), "Dialog identifies the missing third chord input")
-		await pointer_shot(viewport, camera, menu, "left_hand/stick_up", output.path_join(language + "-combination-pointer.png"))
+		await pointer_shot(viewport, camera, menu, "subtitles", output.path_join(language + "-combination-pointer.png"))
+		page.layer = "single"
 		menu.choices.reset(); menu.controls_page.reset(); menu.controls_page.mode = 3; menu.scroll = 0; menu.refresh()
 		check_headers(menu)
 		await shot(viewport, menu, output.path_join(language + "-key-mapping.png"))
@@ -193,19 +184,22 @@ func grip_frames(viewport: SubViewport, camera: Camera3D, menu: Node3D, output: 
 	await shot(viewport, menu, output.path_join("zh-follow-head-tilted.png"), false)
 	main.free()
 
-func open_dropdown(menu: Node3D, key: String) -> void:
-	for button in menu._buttons:
-		if button.get("choice_key", "") == key:
-			menu.controls_page.action(button.target)
-			check(menu.choices.opened == key and menu.choices.popup.choices.size() >= 3, "Text row opens one selection dialog: " + key)
-			check(menu.choices.targets.size() == menu.choices.popup.choices.size() and menu.choices.targets.values().all(func(item): return item.kind == "choose"), "All choices are shown without scroll controls: " + key)
-			check(not menu._buttons.any(func(item): return item.has("choice_key")), "Dialog retires the underlying list's hit areas: " + key)
-			for item in menu._buttons:
-				if not menu.choices.targets.has(item.target): continue
-				check(item.node.visible and menu.ray_hit(item.node.to_global(Vector3(0, 0, 1)), -menu.global_basis.z).get("target", -1) == item.target, "Every visible choice has a distinct usable ray target")
-				check(item.rect.position.y >= -0.55 and item.rect.end.y <= 0.37 and item.rect.position.x >= -0.50 and item.rect.end.x <= 0.74, "Dialog choice remains inside the menu")
-			return
-	check(false, "Editable text row missing: " + key)
+func shown(menu: Node3D) -> String:
+	return "\n".join(menu.find_children("*", "Label3D", true, false).filter(func(label): return label.is_visible_in_tree()).map(func(label): return label.text))
+
+func slot_button(menu: Node3D, hand: String, input: String) -> Dictionary:
+	var target: int = Page.SLOT + Bindings.HANDS.find(hand) * Page.SLOT_SPAN + Page.INPUTS.find(input)
+	return menu._buttons.filter(func(button): return button.target == target)[0]
+
+func open_picker(menu: Node3D, hand: String, input: String, key: String) -> void:
+	menu.controls_page.action(slot_button(menu, hand, input).target)
+	check(menu.choices.opened == key and menu.choices.popup.choices.size() >= 3, "A key opens one selection dialog: " + key)
+	check(menu.choices.targets.size() == menu.choices.popup.choices.size() and menu.choices.targets.values().all(func(item): return item.kind == "choose"), "All choices are shown without scroll controls: " + key)
+	check(not menu._buttons.any(func(item): return item.target >= Page.SLOT and item.target < Page.SLOT + 2 * Page.SLOT_SPAN), "Dialog retires the key rows' hit areas: " + key)
+	for item in menu._buttons:
+		if not menu.choices.targets.has(item.target): continue
+		check(item.node.visible and menu.ray_hit(item.node.to_global(Vector3(0, 0, 1)), -menu.global_basis.z).get("target", -1) == item.target, "Every visible choice has a distinct usable ray target")
+		check(item.rect.position.y >= -0.55 and item.rect.end.y <= 0.37 and item.rect.position.x >= -0.50 and item.rect.end.x <= 0.74, "Dialog choice remains inside the menu")
 
 func count_widgets(menu: Node3D) -> Dictionary:
 	var counts := {"nodes": 0, "meshes": 0, "labels": 0, "hit_targets": menu._buttons.size(), "choice_targets": menu.choices.targets.size()}
@@ -220,11 +214,9 @@ func count_node(node: Node, counts: Dictionary) -> void:
 	for child in node.get_children(): count_node(child, counts)
 
 func check_headers(menu: Node3D) -> void:
-	var expected: Array[String] = [I18n.t("Context"), I18n.t("Action"), I18n.t("Binding") + (" · " + menu.controls_page.combination_hint() if menu.controls_page.mode == 2 else "")]
-	if menu.controls_page.mode == 3: expected = [I18n.t("Standard controller"), I18n.t("External input")]
+	var expected: Array[String] = [I18n.t("Standard controller"), I18n.t("External input")]
 	var headers: Array = menu._labels.filter(func(caption): return caption.text in expected)
-	check(headers.size() == expected.size() and headers.all(func(caption): return caption.font_size == menu.TEXT_TITLE * menu.TEXT_RASTER_SCALE and caption.modulate == menu.ControlsPage.INK and caption.font == menu.ui_bold_font()), "Both tables use white bold headers distinct from body text")
-	if menu.controls_page.mode == 2: check(expected[2].ends_with("?"), "Combination table includes the missing third input")
+	check(headers.size() == expected.size() and headers.all(func(caption): return caption.font_size == menu.TEXT_TITLE * menu.TEXT_RASTER_SCALE and caption.modulate == menu.ControlsPage.INK and caption.font == menu.ui_bold_font()), "The mapping table uses white bold headers distinct from body text")
 
 func amber_pixels(image: Image, point: Vector2, radius: int) -> int:
 	var result := 0
@@ -237,7 +229,7 @@ func amber_pixels(image: Image, point: Vector2, radius: int) -> int:
 func pointer_shot(viewport: SubViewport, camera: Camera3D, menu: Node3D, value: String, path: String, reproduce_old: bool = false) -> void:
 	var target: int = menu.choices.targets.keys().filter(func(key): return menu.choices.targets[key].get("value", "") == value)[0]
 	var button: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
-	var aim: Vector3 = button.node.to_global(Vector3(0.18, 0, 0))
+	var aim: Vector3 = button.node.to_global(Vector3(0.12, 0, 0))
 	var origin: Vector3 = aim + menu.global_basis * Vector3(0.25, 0.13, 0.6)
 	menu.update_pointer("right_hand", origin, aim - origin, true)
 	check(menu._hover.right_hand == target, "Angled dialog ray hits the chosen input")

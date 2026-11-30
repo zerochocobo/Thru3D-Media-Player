@@ -151,8 +151,6 @@ func capture_cast_view() -> Dictionary:
 	for key in ["geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "screen_rotation", "viewing_eye", "stereo_horizontal", "stereo_vertical", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
 		result[key] = get(key)
 	result.tracks = _capture_track_choices()
-	result.subtitle_below_screen = subtitle_below_screen
-	result._subtitle_layout_user_changed = _subtitle_layout_user_changed
 	return result
 
 func restore_cast_view(value: Dictionary) -> void:
@@ -282,9 +280,9 @@ var _subtitle_material: ShaderMaterial
 var caption: Label3D
 const DepthSubtitles := preload("res://scripts/depth_subtitles.gd")
 var _depth_subtitles: Node3D
-var subtitle_below_screen := false # Explicit opt-in; legacy installations keep their original layout.
+var subtitle_below_screen := false
+# Older versions stored this per file. Keep their records accessible for privacy cleanup.
 var subtitle_layout_memory := preload("res://scripts/file_subtitle_layout_memory.gd").new()
-var _subtitle_layout_user_changed := false
 const ColorGrade := preload("res://scripts/color_grade.gd")
 var color_grade := ColorGrade.new()
 const SubtitleDepth := preload("res://scripts/subtitle_depth.gd")
@@ -1081,7 +1079,6 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		_open_picture(uri, restore_mode and cast_token == 0 and not _web_handoff and not metadata.get("external_temporary", false),
 			OS.is_debug_build() and bool(metadata.get("picture_diagnostic", false)))
 	server_playback.begin(uri)
-	if not pip.reopening: _restore_subtitle_layout(uri, restore_mode)
 	var saved_whisper := whisper_memory.lookup(uri) if restore_mode else {}
 	audio_whisper = 1 if saved_whisper.get("enabled", false) else 0
 	audio_boost_saved = int(saved_whisper.get("boost", 0))
@@ -1257,7 +1254,6 @@ func close_video() -> void:
 		picture_memory.save()
 	if track_memory.dirty:
 		track_memory.save()
-	if subtitle_layout_memory.dirty: subtitle_layout_memory.save()
 	if subtitle_timing.dirty:
 		subtitle_timing.save()
 	if subtitle_encoding.dirty: subtitle_encoding.save()
@@ -1316,8 +1312,6 @@ func close_video() -> void:
 		_picture_eligible = false
 		_picture_pending = true
 		_picture_edited = false
-		subtitle_below_screen = false
-		_subtitle_layout_user_changed = false
 	_web_handoff = false
 	_mode_user_changed = false
 	_mode_memory_cleared = false
@@ -1352,8 +1346,6 @@ func discard_file_settings() -> void:
 	_video_aspect_dirty = false
 	_mode_user_changed = true
 	_apply_geometry()
-	_subtitle_layout_user_changed = true # A late USB identity must not restore a cleared choice.
-	set_subtitle_below_screen(false)
 	_encoding_choices.clear()
 	# A late successful conversion may remain active, but cannot undo an explicit clear.
 	if not _encoding_pending.is_empty(): _encoding_pending.persist = false
@@ -3248,7 +3240,6 @@ func _on_state(id: int, payload: String) -> void:
 	if media.frame_counter > 0: _restore_capture_layout()
 	var subtitle_identity := str(report.get("subtitle_memory_id", ""))
 	if not subtitle_identity.is_empty(): _restore_usb_mode(subtitle_identity)
-	if not subtitle_identity.is_empty(): _restore_usb_subtitle_layout(subtitle_identity)
 	if track_memory.register_usb_identity(local_uri, subtitle_identity):
 		subtitle_timing.register_usb_identity(local_uri, subtitle_identity)
 		subtitle_encoding.register_usb_identity(local_uri, subtitle_identity)
@@ -3754,26 +3745,6 @@ func depth_subtitles_available() -> bool:
 
 func depth_subtitles_below() -> bool:
 	return subtitle_below_screen and depth_subtitles_available()
-
-func _restore_subtitle_layout(uri: String, restore: bool = true) -> void:
-	_subtitle_layout_user_changed = false
-	subtitle_below_screen = bool(subtitle_layout_memory.lookup(uri).get("below_screen", false)) if restore else false
-
-func remember_subtitle_layout(enabled: bool) -> void:
-	_subtitle_layout_user_changed = true
-	set_subtitle_below_screen(enabled)
-	if not _remember_file: return # Cast/diagnostic sources have no persistent file-settings session.
-	if subtitle_layout_memory.remember(local_uri, {"below_screen": enabled}) and not subtitle_layout_memory.save():
-		Log.record("file_subtitle_layout_save_failed", {"error": subtitle_layout_memory.last_error})
-
-func _restore_usb_subtitle_layout(identity: String) -> void:
-	var early := subtitle_layout_memory.lookup(local_uri)
-	if not subtitle_layout_memory.register_usb_identity(local_uri, identity): return
-	# Explicit choices made before stable USB identification win, even when persistence is off.
-	if _subtitle_layout_user_changed:
-		if not early.is_empty() and subtitle_layout_memory.remember(local_uri, early): subtitle_layout_memory.save()
-	elif _remember_file:
-		set_subtitle_below_screen(bool(subtitle_layout_memory.lookup(local_uri).get("below_screen", false)))
 
 func set_subtitle_below_screen(enabled: bool) -> void:
 	if subtitle_below_screen == enabled: return

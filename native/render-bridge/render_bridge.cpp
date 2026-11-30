@@ -29,6 +29,7 @@
 #include <unordered_map>
 #include <vector>
 #include "frame_gpu_timing.h"
+#include "ease_fill_shaders.h"
 
 namespace {
 void check_gl(const char* operation) {
@@ -588,6 +589,7 @@ uniform vec2 uv_scale;
 uniform ivec2 size;
 uniform int photo_rotation; // Still-only virtual clockwise turns; video always sets zero.
 uniform vec2 footprint; // quarter output pixel in source UV when the pair is scaled down, else zero
+uniform vec2 source_size; // visible source pixels: taps stay half a texel inside (a padded decoder buffer)
 uniform bool source_alpha_enabled;
 uniform sampler2D source_alpha;
 uniform vec4 alpha_content;
@@ -605,12 +607,13 @@ vec4 colour(ivec2 o, vec4 m) {
         vec2 q = clamp(alpha_content.xy + p * alpha_content.zw, half_pixel, 1.0 - half_pixel);
         a = texture(source_alpha, q).r;
     }
-    vec3 rgb = texture(source, p * uv_scale).rgb;
+    vec2 lo = vec2(0.5) / source_size, hi = vec2(1.0) - lo;
+    vec3 rgb = texture(source, clamp(p, lo, hi) * uv_scale).rgb;
     if (footprint.x > 0.0 || footprint.y > 0.0)
-        rgb = 0.25 * (texture(source, (p - footprint) * uv_scale).rgb
-            + texture(source, (p + vec2(footprint.x, -footprint.y)) * uv_scale).rgb
-            + texture(source, (p + vec2(-footprint.x, footprint.y)) * uv_scale).rgb
-            + texture(source, (p + footprint) * uv_scale).rgb);
+        rgb = 0.25 * (texture(source, clamp(p - footprint, lo, hi) * uv_scale).rgb
+            + texture(source, clamp(p + vec2(footprint.x, -footprint.y), lo, hi) * uv_scale).rgb
+            + texture(source, clamp(p + vec2(-footprint.x, footprint.y), lo, hi) * uv_scale).rgb
+            + texture(source, clamp(p + footprint, lo, hi) * uv_scale).rgb);
     return vec4(rgb * a, a);
 }
 void main() {
@@ -700,6 +703,7 @@ uniform vec4 content;   // model = content.xy + uv * content.zw
 uniform float shift;    // eye-width fraction between nearest and farthest
 uniform float convergence;
 uniform vec2 footprint; // quarter output pixel in source UV when the pair is scaled down, else zero
+uniform vec2 source_size; // visible source pixels: taps stay half a texel inside (a padded decoder buffer)
 uniform bool four_taps;
 uniform int photo_rotation; // Still-only virtual clockwise turns (as warp_frame_body); video sets zero.
 uniform int text_count;
@@ -728,11 +732,12 @@ vec3 colour(vec2 p) {
     if (photo_rotation == 1) p = vec2(p.y, 1.0-p.x);
     else if (photo_rotation == 2) p = vec2(1.0)-p;
     else if (photo_rotation == 3) p = vec2(1.0-p.y, p.x);
-    if (!four_taps || (footprint.x <= 0.0 && footprint.y <= 0.0)) return texture(source, p * uv_scale).rgb;
-    return 0.25 * (texture(source, (p - footprint) * uv_scale).rgb
-        + texture(source, (p + vec2(footprint.x, -footprint.y)) * uv_scale).rgb
-        + texture(source, (p + vec2(-footprint.x, footprint.y)) * uv_scale).rgb
-        + texture(source, (p + footprint) * uv_scale).rgb);
+    vec2 lo = vec2(0.5) / source_size, hi = vec2(1.0) - lo;
+    if (!four_taps || (footprint.x <= 0.0 && footprint.y <= 0.0)) return texture(source, clamp(p, lo, hi) * uv_scale).rgb;
+    return 0.25 * (texture(source, clamp(p - footprint, lo, hi) * uv_scale).rgb
+        + texture(source, clamp(p + vec2(footprint.x, -footprint.y), lo, hi) * uv_scale).rgb
+        + texture(source, clamp(p + vec2(-footprint.x, footprint.y), lo, hi) * uv_scale).rgb
+        + texture(source, clamp(p + footprint, lo, hi) * uv_scale).rgb);
 }
 void main() {
     ivec2 o = ivec2(gl_FragCoord.xy);
@@ -779,13 +784,14 @@ uniform vec2 uv_scale;
 uniform ivec2 model;
 uniform vec4 content;   // model = content.xy + uv * content.zw
 uniform vec2 footprint; // one model texel in picture UV
+uniform vec2 source_size; // visible source pixels: taps stay half a texel inside (a padded decoder buffer)
 out vec4 result;
 void main() {
     vec2 m = gl_FragCoord.xy / vec2(model);
     vec2 p = clamp((m - content.xy) / content.zw, vec2(0.0), vec2(1.0));
     vec3 sum = vec3(0.0);
     for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i)
-        sum += texture(source, clamp(p + (vec2(float(i), float(j)) + 0.5) * footprint * 0.25 - footprint * 0.5, vec2(0.0), vec2(1.0)) * uv_scale).rgb;
+        sum += texture(source, clamp(p + (vec2(float(i), float(j)) + 0.5) * footprint * 0.25 - footprint * 0.5, vec2(0.5) / source_size, vec2(1.0) - vec2(0.5) / source_size) * uv_scale).rgb;
     float g = dot(sum / 16.0, vec3(0.2126, 0.7152, 0.0722));
     float d = texture(near_map, vec2(m.x * 0.5, m.y)).r;
     result = vec4(g, d, g * g, g * d);
@@ -918,6 +924,34 @@ struct EglImageApi {
 };
 const EglImageApi& egl_image() { static const EglImageApi api; return api; }
 // GPU time of the 2D->3D passes (EXT_disjoint_timer_query), for stats only.
+// A turned still for the layered fill: the colour turned to the viewer's upright (as warp_frame_body's
+// colour() reads it), and the finished pair's eyes turned back to the stored orientation (as its main()).
+static const char* photo_turn_fragment = R"(#version 300 es
+precision highp float;
+uniform sampler2D source; uniform int turns; uniform ivec2 size;
+out vec4 result;
+void main() {
+    vec2 p = gl_FragCoord.xy / vec2(size);
+    if (turns == 1) p = vec2(p.y, 1.0 - p.x);
+    else if (turns == 2) p = vec2(1.0) - p;
+    else if (turns == 3) p = vec2(1.0 - p.y, p.x);
+    result = texture(source, p);
+})";
+static const char* photo_unturn_fragment = R"(#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D source; uniform int turns; uniform ivec2 size; // size: one turned eye
+out vec4 result;
+void main() {
+    ivec2 o = ivec2(gl_FragCoord.xy);
+    int original_width = (turns % 2 == 1) ? size.y : size.x;
+    int eye = o.x / original_width;
+    ivec2 p = ivec2(o.x - eye * original_width, o.y);
+    if (turns == 1) p = ivec2(size.x - 1 - p.y, p.x);
+    else if (turns == 2) p = size - ivec2(1) - p;
+    else if (turns == 3) p = ivec2(p.y, size.y - 1 - p.x);
+    result = texelFetch(source, p + ivec2(eye * size.x, 0), 0);
+})";
+
 struct TimerApi {
     PFNGLGENQUERIESEXTPROC gen = nullptr;
     PFNGLBEGINQUERYEXTPROC begin = nullptr;
@@ -1145,6 +1179,17 @@ struct Bridge final {
     GLuint fill_run_prog = 0, fill_rows_prog = 0, warp_map2 = 0;
     int fill_v2 = -1; GLuint fill_window_prog = 0, fill_map_prog = 0, fill_window = 0;
     int warp_time = -1; double warp_time_map = 0, warp_time_frame = 0; int warp_time_maps = 0, warp_time_frames = 0;
+    // Layered fill (ease_fill_shaders.h, docs/design/LAYERED_FILL_CN.md): the video and still fill since 2026-11-30.
+    // A hard parallax cut on the contour, the hole taken up by the far side's own picture where it is flat.
+    // `setprop debug.vrpp.fill.ease 0` keeps the backward-map fill for A/B (read once per bridge).
+    int ease_on = -1; bool ease_failed = false;
+    GLuint photo_turn_prog = 0, photo_unturn_prog = 0; // a turned still, into and out of the layered fill
+    GLuint ease_window_2d = 0, ease_window_oes = 0, ease_lift_prog = 0, ease_down_prog = 0, ease_across_prog = 0, ease_reach_prog = 0;
+    GLuint ease_frame_2d = 0, ease_frame_oes = 0, ease_edges_2d = 0, ease_edges_oes = 0;
+    GLuint ease_raw = 0, ease_window = 0, ease_lifted = 0, ease_down = 0, ease_across = 0, ease_highs = 0, ease_fbo = 0, ease_mark = 0;
+    std::vector<unsigned char> ease_near; // near map the lifted maps were built from
+    float ease_half = -1.f, ease_convergence = -1.f;
+    uint64_t ease_frames = 0, ease_maps = 0;
     // Video 2D->3D: the near texture's falls are limited for the parallax being shown, as
     // photo_limit_gradient. Steeper falls make the video shader's fixed-point lookup (edge stretch)
     // fold back, and the warp's hole fill reach across the silhouette (fill); both repeat the
@@ -1168,6 +1213,27 @@ struct Bridge final {
         const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
         if (edge_fade) quest::near_edge_fade(plane.data(), w, cx, cy, cw, ch, near_limit_shift, edge_plane);
         quest::photo_limit_gradient(plane.data(), w, h, cx, cy, cw, ch, half);
+        std::vector<unsigned char> result(packed);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            const auto value = static_cast<unsigned char>(std::lround(std::clamp(plane[static_cast<size_t>(y)*w+x], 0.f, 1.f) * 255.f));
+            result[static_cast<size_t>(y)*w*2+x] = value; result[static_cast<size_t>(y)*w*2+w+x] = value;
+        }
+        return result;
+    }
+    // limited_near without the gradient limit: the layered fill cuts at the map's steps itself, a limited
+    // step would reach it as a ramp wider than its snap window.
+    std::vector<unsigned char> curved_near(const std::vector<unsigned char>& packed) const {
+        const int w = input_width, h = input_height;
+        std::vector<float> plane(static_cast<size_t>(w) * h);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+            plane[static_cast<size_t>(y)*w+x] = foreground_table[packed[static_cast<size_t>(y)*w*2+x]];
+        if (edge_fade && near_limit_shift > 0.f) {
+            const int cx = std::clamp(static_cast<int>(std::lround(content_rect[0] * w)), 0, w - 1);
+            const int cy = std::clamp(static_cast<int>(std::lround(content_rect[1] * h)), 0, h - 1);
+            const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
+            const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
+            quest::near_edge_fade(plane.data(), w, cx, cy, cw, ch, near_limit_shift, edge_plane);
+        }
         std::vector<unsigned char> result(packed);
         for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
             const auto value = static_cast<unsigned char>(std::lround(std::clamp(plane[static_cast<size_t>(y)*w+x], 0.f, 1.f) * 255.f));
@@ -1261,6 +1327,12 @@ struct Bridge final {
         for (GLuint prog : {fill_window_prog, fill_map_prog, fill_run_prog, fill_rows_prog}) if (prog) glDeleteProgram(prog);
         if (fill_window) glDeleteTextures(1, &fill_window);
         if (warp_map2) glDeleteTextures(1, &warp_map2);
+        for (GLuint prog : {ease_window_2d, ease_window_oes, ease_lift_prog, ease_down_prog, ease_across_prog, ease_reach_prog,
+                            ease_frame_2d, ease_frame_oes, ease_edges_2d, ease_edges_oes, photo_turn_prog, photo_unturn_prog})
+            if (prog) glDeleteProgram(prog);
+        for (GLuint texture : {ease_raw, ease_window, ease_lifted, ease_down, ease_across, ease_highs}) if (texture) glDeleteTextures(1, &texture);
+        if (ease_fbo) glDeleteFramebuffers(1, &ease_fbo);
+        if (ease_mark) glDeleteRenderbuffers(1, &ease_mark);
         for (GLuint prog : {warp_clear_prog, warp_scatter_prog, warp_keep_prog, warp_classify_prog, warp_frame_2d_prog, warp_frame_oes_prog,
                             stretch_2d_prog, stretch_oes_prog})
             if (prog) glDeleteProgram(prog);
@@ -1629,6 +1701,7 @@ struct Bridge final {
             glUniform2i(glGetUniformLocation(pack, "model"), w, h);
             glUniform4fv(glGetUniformLocation(pack, "content"), 1, content_rect.data());
             glUniform2f(glGetUniformLocation(pack, "footprint"), 1.f / (w * content_rect[2]), 1.f / (h * content_rect[3]));
+            glUniform2f(glGetUniformLocation(pack, "source_size"), static_cast<float>(width), static_cast<float>(height));
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glBindSampler(0, 0);
             // 1-4: the two boxes, twice.
@@ -1876,6 +1949,7 @@ struct Bridge final {
             glUniform1f(glGetUniformLocation(prog, "shift"), shift);
             glUniform1f(glGetUniformLocation(prog, "convergence"), convergence);
             glUniform2f(glGetUniformLocation(prog, "footprint"), W < width ? 0.25f / W : 0.f, H < height ? 0.25f / H : 0.f);
+            glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
             const auto& regions = slot.text_regions;
             glUniform1i(glGetUniformLocation(prog, "text_count"), static_cast<int>(regions.size() / 4));
             if (!regions.empty()) glUniform4fv(glGetUniformLocation(prog, "text_regions"), static_cast<GLsizei>(regions.size() / 4), regions.data());
@@ -1900,11 +1974,178 @@ struct Bridge final {
         while (glGetError() != GL_NO_ERROR) {}
         return warp_failed ? 0 : slot.warp;
     }
+    // The layered fill's pair of the held colour (ease_fill_shaders.h). Per new near map (or parallax): the
+    // window, the lifted near of both eyes at a third of the eye size, its fade down the rows and the reach
+    // highs. Per frame: the plain pass on every texel, marking in the depth buffer the texels beside a
+    // contour, and the precise pass where the depth test lets it (see the shaders for why two passes).
+    GLuint ease_pair(Slot& slot, float shift, float convergence) {
+        const int W = warp_width, H = warp_height, LW = std::max(2, W / 3), LH = std::max(2, H / 3);
+        const float half = shift * 0.5f * W; // px each eye moves between nearest and farthest
+        if (!ease_frame_oes) {
+            ease_window_2d = program((std::string(warp_frame_2d) + ease_window_body).c_str());
+            ease_window_oes = program((std::string(warp_frame_oes) + ease_window_body).c_str());
+            ease_lift_prog = program(ease_lift_fragment); ease_down_prog = program(ease_down_fragment);
+            ease_across_prog = program(ease_across_fragment); ease_reach_prog = program(ease_reach_fragment);
+            ease_frame_2d = program((std::string(warp_frame_2d) + ease_frame_body).c_str());
+            ease_edges_2d = program((std::string(warp_frame_2d) + "#define PRECISE\n" + ease_frame_body).c_str());
+            ease_edges_oes = program((std::string(warp_frame_oes) + "#define PRECISE\n" + ease_frame_body).c_str());
+            ease_frame_oes = program((std::string(warp_frame_oes) + ease_frame_body).c_str());
+        }
+        if (!ease_raw) { // apart from the programs: a still's bridge is lent those (lend_programs)
+            image(ease_raw, input_width * 2, input_height, GL_R8); image(ease_window, input_width, input_height);
+            image(ease_lifted, LW, LH); image(ease_down, LW, LH); image(ease_across, LW, LH); image(ease_highs, LW, LH);
+            glGenFramebuffers(1, &ease_fbo); glGenRenderbuffers(1, &ease_mark);
+            glBindRenderbuffer(GL_RENDERBUFFER, ease_mark); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, W * 2, H);
+            if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Layered fill allocation GL error");
+        }
+        if (!slot.warp) {
+            image(slot.warp, W * 2, H);
+            if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Layered fill pair allocation GL error");
+        }
+        const auto bind = [](int unit, GLuint texture) { glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(unit)); glBindTexture(GL_TEXTURE_2D, texture); glActiveTexture(GL_TEXTURE0); };
+        const auto source = [&](GLuint prog) { // the picture on unit 0
+            if (slot.decoder_texture) {
+                glBindTexture(GL_TEXTURE_EXTERNAL_OES, slot.decoder_texture);
+                glUniform2f(glGetUniformLocation(prog, "uv_scale"), slot.uv_scale[0], slot.uv_scale[1]);
+            } else {
+                glBindTexture(GL_TEXTURE_2D, slot.source());
+                glUniform2f(glGetUniformLocation(prog, "uv_scale"), 1.f, 1.f);
+            }
+            glUniform1i(glGetUniformLocation(prog, "source"), 0);
+        };
+        const auto model = [&](GLuint prog) {
+            glUniform2i(glGetUniformLocation(prog, "model"), input_width, input_height);
+            glUniform4fv(glGetUniformLocation(prog, "content"), 1, content_rect.data());
+            // bias 0.5: at 0.3 (the near side grown) a rim of the background went with every near thing, in stairs at large parallax
+            glUniform1f(glGetUniformLocation(prog, "tau"), 0.035f); glUniform1f(glGetUniformLocation(prog, "bias"), 0.5f);
+        };
+        const float rho = 2.f;
+        if (slot.near != ease_near || half != ease_half || convergence != ease_convergence) {
+            map_timer.start();
+            const float columns = content_rect[2] * input_width / W; // model columns per pair px
+            glBindTexture(GL_TEXTURE_2D, ease_raw);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, input_width * 2, input_height, GL_RED, GL_UNSIGNED_BYTE, curved_near(slot.near).data());
+            // window: only the model rows and columns the picture covers
+            target(ease_window, input_width, input_height);
+            const int sx = static_cast<int>(std::floor(content_rect[0] * input_width)), sy = static_cast<int>(std::floor(content_rect[1] * input_height));
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(sx, sy, std::min(input_width, static_cast<int>(std::ceil((content_rect[0] + content_rect[2]) * input_width))) - sx,
+                      std::min(input_height, static_cast<int>(std::ceil((content_rect[1] + content_rect[3]) * input_height))) - sy);
+            GLuint prog = slot.decoder_texture ? ease_window_oes : ease_window_2d;
+            glUseProgram(prog); source(prog); model(prog); bind(1, ease_raw);
+            glUniform1i(glGetUniformLocation(prog, "near_map"), 1);
+            glUniform1i(glGetUniformLocation(prog, "win"), std::max(1, static_cast<int>(std::ceil(8.f * columns))));
+            glUniform1i(glGetUniformLocation(prog, "reach"), static_cast<int>(std::ceil((1.f + rho * (half + 1.f)) * columns)) + 1);
+            glUniform1f(glGetUniformLocation(prog, "eps"), 0.022f);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glDisable(GL_SCISSOR_TEST);
+            const auto sized = [&](GLuint p) {
+                glUniform2f(glGetUniformLocation(p, "out_size"), static_cast<float>(LW), static_cast<float>(LH));
+                glUniform1f(glGetUniformLocation(p, "eye_w"), static_cast<float>(W)); glUniform1f(glGetUniformLocation(p, "eye_h"), static_cast<float>(H));
+                glUniform1f(glGetUniformLocation(p, "half_px"), half);
+            };
+            target(ease_lifted, LW, LH);
+            glUseProgram(ease_lift_prog); model(ease_lift_prog); sized(ease_lift_prog);
+            glBindTexture(GL_TEXTURE_2D, ease_raw); bind(1, ease_window);
+            glUniform1i(glGetUniformLocation(ease_lift_prog, "near_map"), 0); glUniform1i(glGetUniformLocation(ease_lift_prog, "window"), 1);
+            glUniform1f(glGetUniformLocation(ease_lift_prog, "rho"), rho); glUniform1f(glGetUniformLocation(ease_lift_prog, "rim"), 1.f);
+            glUniform1f(glGetUniformLocation(ease_lift_prog, "step0"), 0.03f); glUniform1f(glGetUniformLocation(ease_lift_prog, "grow"), 0.f);
+            // 1.2 model rows up and down: where the model draws the top of a head (Wild Robot at 250%: the robot's head cut flat without it).
+            glUniform1f(glGetUniformLocation(ease_lift_prog, "rise"), 1.2f * H / std::max(1.f, content_rect[3] * input_height));
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            target(ease_down, LW, LH);
+            glUseProgram(ease_down_prog); model(ease_down_prog); sized(ease_down_prog);
+            glBindTexture(GL_TEXTURE_2D, ease_lifted); bind(1, ease_window);
+            glUniform1i(glGetUniformLocation(ease_down_prog, "lifted"), 0); glUniform1i(glGetUniformLocation(ease_down_prog, "window"), 1);
+            glUniform1f(glGetUniformLocation(ease_down_prog, "pin"), 0.35f);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            target(ease_across, LW, LH);
+            glUseProgram(ease_across_prog); sized(ease_across_prog);
+            glBindTexture(GL_TEXTURE_2D, ease_down); bind(1, ease_lifted);
+            glUniform1i(glGetUniformLocation(ease_across_prog, "lifted"), 0); glUniform1i(glGetUniformLocation(ease_across_prog, "bands"), 1);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            target(ease_highs, LW, LH);
+            glUseProgram(ease_reach_prog); sized(ease_reach_prog);
+            glBindTexture(GL_TEXTURE_2D, ease_across);
+            glUniform1i(glGetUniformLocation(ease_reach_prog, "lifted"), 0);
+            glUniform2i(glGetUniformLocation(ease_reach_prog, "reach"), static_cast<int>(std::ceil(half * (1.f - convergence) * LW / W)) + 2,
+                        static_cast<int>(std::ceil(half * convergence * LW / W)) + 2);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            map_timer.stop();
+            if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Layered fill map GL error");
+            ease_near = slot.near; ease_half = half; ease_convergence = convergence; ease_maps++; warp_maps++;
+        }
+        frame_timer.start();
+        glBindFramebuffer(GL_FRAMEBUFFER, ease_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, slot.warp, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, ease_mark);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) throw std::runtime_error("Layered fill pair framebuffer incomplete");
+        glViewport(0, 0, W * 2, H); glBindVertexArray(vao);
+        bind(1, ease_across); bind(2, ease_highs); bind(3, ease_raw); bind(4, ease_window);
+        glEnable(GL_DEPTH_TEST);
+        for (int pass = 0; pass < 2; ++pass) {
+            const GLuint prog = pass == 0 ? (slot.decoder_texture ? ease_frame_oes : ease_frame_2d) : (slot.decoder_texture ? ease_edges_oes : ease_edges_2d);
+            glUseProgram(prog); source(prog); model(prog);
+            glUniform1i(glGetUniformLocation(prog, "lifted"), 1); glUniform1i(glGetUniformLocation(prog, "highs"), 2);
+            glUniform1i(glGetUniformLocation(prog, "near_map"), 3); glUniform1i(glGetUniformLocation(prog, "window"), 4);
+            glUniform2f(glGetUniformLocation(prog, "lifted_size"), static_cast<float>(LW), static_cast<float>(LH));
+            glUniform2i(glGetUniformLocation(prog, "size"), W, H);
+            glUniform1f(glGetUniformLocation(prog, "shift"), shift); glUniform1f(glGetUniformLocation(prog, "convergence"), convergence);
+            glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
+            // 0: every texel, writing the mark. 1: the triangle lies at 0.5, so only marked texels (1) pass.
+            glDepthFunc(pass == 0 ? GL_ALWAYS : GL_LESS); glDepthMask(pass == 0 ? GL_TRUE : GL_FALSE);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+        glDisable(GL_DEPTH_TEST); glDepthMask(GL_TRUE);
+        const GLenum mark = GL_DEPTH_ATTACHMENT; glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &mark);
+        frame_timer.stop();
+        if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Layered fill GL error");
+        if (slot.alpha_fence) glDeleteSync(slot.alpha_fence);
+        slot.alpha_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (!slot.alpha_fence) throw std::runtime_error("Layered fill fence unavailable");
+        glFlush();
+        ease_frames++; warp_frames++;
+        return slot.warp;
+    }
     GLuint warp(jlong token, float shift, float convergence, GLuint matte = 0, const float* matte_content = nullptr) {
         current(); auto& slot = find(token);
         if (slot.phase != Phase::held || (!slot.alpha_fence && !slot.alpha_valid) || slot.near.empty())
             throw std::runtime_error("2D->3D warp requires a held color with a fresh near map");
         if (warp_failed || layout != 0) return 0;
+        if (ease_on < 0) {
+            char value[PROP_VALUE_MAX] = {};
+            ease_on = __system_property_get("debug.vrpp.fill.ease", value) > 0 && std::strcmp(value, "0") == 0 ? 0 : 1;
+        }
+        if (ease_on == 1 && !ease_failed && !matte && slot.text_regions.empty()) {
+            // The layered fill, at the edge-stretching pair size (so 4K sources have it too).
+            video_warp_size();
+            GLuint pair = 0;
+            {
+                State state;
+                GLint units[4][2] = {}, depth_func = GL_LESS, renderbuffer = 0, scissor[4] = {}; GLboolean depth_mask = GL_TRUE;
+                for (int i = 0; i < 4; ++i) {
+                    glActiveTexture(GL_TEXTURE1 + static_cast<GLenum>(i)); glGetIntegerv(GL_TEXTURE_BINDING_2D, &units[i][0]);
+                    glGetIntegerv(GL_SAMPLER_BINDING, &units[i][1]); glBindSampler(static_cast<GLuint>(i + 1), 0);
+                }
+                glActiveTexture(GL_TEXTURE0);
+                glGetIntegerv(GL_DEPTH_FUNC, &depth_func); glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+                glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer); glGetIntegerv(GL_SCISSOR_BOX, scissor);
+                try { pair = ease_pair(slot, shift, convergence); }
+                catch (const std::exception& failure) {
+                    ease_failed = true; pair = 0;
+                    __android_log_print(ANDROID_LOG_WARN, "QuestRenderBridge", "Layered fill unavailable, the backward-map fill stays: %s", failure.what());
+                }
+                for (int i = 0; i < 4; ++i) {
+                    glActiveTexture(GL_TEXTURE1 + static_cast<GLenum>(i)); glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(units[i][0]));
+                    glBindSampler(static_cast<GLuint>(i + 1), static_cast<GLuint>(units[i][1]));
+                }
+                glActiveTexture(GL_TEXTURE0);
+                glDepthFunc(static_cast<GLenum>(depth_func)); glDepthMask(depth_mask);
+                glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(renderbuffer)); glScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+                while (glGetError() != GL_NO_ERROR) {}
+            }
+            if (pair) return pair;
+        }
         if (width > 2560 || height > 2160) {
             // 4K: off by default since 5e94fee4 (the compute fill at a 2560 pair showed 38 of 60 fps).
             // `setprop debug.vrpp.fill.4k 1` warps at the edge-stretching pair size for A/B.
@@ -1958,6 +2199,37 @@ struct Bridge final {
             std::fclose(file);
         }
     }
+    // A still's layered fill: ease_pair at the still's own size. A turned still is turned into a texture of
+    // its own first (the fill works along the viewer's rows) and each eye turned back afterwards, so the
+    // pair is stored in the original orientation as render_warp stores it.
+    GLuint photo_layered(Slot& slot, float half, float convergence, int turns, int w, int h) {
+        warp_width = width; warp_height = height;
+        GLuint turned = 0;
+        struct Lent { GLuint& texture; Slot& slot; ~Lent() { slot.borrowed = 0; if (texture) glDeleteTextures(1, &texture); } } lent{turned, slot};
+        if (turns) {
+            if (!photo_turn_prog) photo_turn_prog = program(photo_turn_fragment);
+            image(turned, width, height); target(turned, width, height);
+            glUseProgram(photo_turn_prog); glBindTexture(GL_TEXTURE_2D, slot.color);
+            glUniform1i(glGetUniformLocation(photo_turn_prog, "source"), 0); glUniform1i(glGetUniformLocation(photo_turn_prog, "turns"), turns);
+            glUniform2i(glGetUniformLocation(photo_turn_prog, "size"), width, height);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Photo layered fill turn GL error");
+            slot.borrowed = turned;
+        }
+        glBindVertexArray(vao);
+        ease_pair(slot, 2.f * half / width, convergence);
+        if (turns) {
+            if (!photo_unturn_prog) photo_unturn_prog = program(photo_unturn_fragment);
+            GLuint upright = 0; image(upright, w * 2, h); target(upright, w * 2, h);
+            glUseProgram(photo_unturn_prog); glBindTexture(GL_TEXTURE_2D, slot.warp);
+            glUniform1i(glGetUniformLocation(photo_unturn_prog, "source"), 0); glUniform1i(glGetUniformLocation(photo_unturn_prog, "turns"), turns);
+            glUniform2i(glGetUniformLocation(photo_unturn_prog, "size"), width, height);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glDeleteTextures(1, &slot.warp); slot.warp = upright;
+            if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Photo layered fill upright GL error");
+        }
+        return slot.warp;
+    }
     // Still edge stretching: the video stretch view's inverse warp (stretch_frame_body) over the still's
     // gradient-limited near map, at the pair's full size. Holes never open, so nothing is filled.
     GLuint photo_stretch(Slot& slot, float half, float convergence, int photo_rotation) {
@@ -1981,6 +2253,7 @@ struct Bridge final {
         glUniform2f(glGetUniformLocation(prog, "uv_scale"), 1.f, 1.f);
         glUniform1i(glGetUniformLocation(prog, "four_taps"), 0);
         glUniform2f(glGetUniformLocation(prog, "footprint"), 0.f, 0.f);
+        glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
         glUniform2i(glGetUniformLocation(prog, "size"), width, height);
         glUniform2i(glGetUniformLocation(prog, "model"), input_width, input_height);
         glUniform4fv(glGetUniformLocation(prog, "content"), 1, content_rect.data());
@@ -2195,6 +2468,7 @@ struct Bridge final {
         glUniform2i(glGetUniformLocation(prog, "size"), W_, H_);
         glUniform1i(glGetUniformLocation(prog, "photo_rotation"), photo_rotation);
         glUniform2f(glGetUniformLocation(prog, "footprint"), W_ < width ? 0.25f / W_ : 0.f, H_ < height ? 0.25f / H_ : 0.f);
+        glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
         glUniform1i(glGetUniformLocation(prog, "source_alpha_enabled"), matte ? 1 : 0);
         glUniform1i(glGetUniformLocation(prog, "source_alpha"), 2);
         if (matte) {
@@ -2287,7 +2561,7 @@ struct PhotoGpu final {
     EGLContext context = EGL_NO_CONTEXT, shared_with = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
     bool sharing = false;
-    std::array<GLuint, 7> programs{}; // Bridge warp and stretch programs, see keep_programs
+    std::array<GLuint, 19> programs{}; // Bridge warp, stretch and layered fill programs, see keep_programs
     struct Pair { GLuint texture = 0; int width = 0, height = 0; EGLContext group = EGL_NO_CONTEXT; GLsync used = nullptr; int busy = 0; };
     std::mutex pairs_mutex; // Godot's thread copies pairs while the worker makes the next one
     std::map<jint, Pair> pairs; // by token, oldest first
@@ -2388,11 +2662,20 @@ void lend_programs(Bridge& bridge) {
     bridge.warp_clear_prog = p[0]; bridge.warp_scatter_prog = p[1]; bridge.warp_keep_prog = p[2];
     bridge.warp_classify_prog = p[3]; bridge.warp_frame_2d_prog = p[4]; bridge.warp_frame_oes_prog = p[5];
     bridge.stretch_2d_prog = p[6];
+    bridge.ease_window_2d = p[7]; bridge.ease_window_oes = p[8]; bridge.ease_lift_prog = p[9]; bridge.ease_down_prog = p[10];
+    bridge.ease_across_prog = p[11]; bridge.ease_reach_prog = p[12]; bridge.ease_frame_2d = p[13]; bridge.ease_frame_oes = p[14];
+    bridge.ease_edges_2d = p[15]; bridge.ease_edges_oes = p[16]; bridge.photo_turn_prog = p[17]; bridge.photo_unturn_prog = p[18];
 }
 void keep_programs(Bridge& bridge) {
     photo_gpu.programs = {bridge.warp_clear_prog, bridge.warp_scatter_prog, bridge.warp_keep_prog,
                           bridge.warp_classify_prog, bridge.warp_frame_2d_prog, bridge.warp_frame_oes_prog,
-                          bridge.stretch_2d_prog};
+                          bridge.stretch_2d_prog,
+                          bridge.ease_window_2d, bridge.ease_window_oes, bridge.ease_lift_prog, bridge.ease_down_prog,
+                          bridge.ease_across_prog, bridge.ease_reach_prog, bridge.ease_frame_2d, bridge.ease_frame_oes,
+                          bridge.ease_edges_2d, bridge.ease_edges_oes, bridge.photo_turn_prog, bridge.photo_unturn_prog};
+    bridge.ease_window_2d = bridge.ease_window_oes = bridge.ease_lift_prog = bridge.ease_down_prog = bridge.ease_across_prog = 0;
+    bridge.ease_reach_prog = bridge.ease_frame_2d = bridge.ease_frame_oes = bridge.ease_edges_2d = bridge.ease_edges_oes = 0;
+    bridge.photo_turn_prog = bridge.photo_unturn_prog = 0;
     bridge.warp_clear_prog = bridge.warp_scatter_prog = bridge.warp_keep_prog = 0;
     bridge.warp_classify_prog = bridge.warp_frame_2d_prog = bridge.warp_frame_oes_prog = bridge.stretch_2d_prog = 0;
 }
@@ -2451,11 +2734,15 @@ jint photo_stereo(const unsigned char* rgba, int w, int h, const float* near, in
     const int ch = std::clamp(static_cast<int>(std::lround(rotated_rect[3] * rmh)), 1, rmh - cy);
     const std::vector<float> unlimited(limited);
     quest::photo_limit_gradient(limited.data(), rmw, rmh, cx, cy, cw, ch, half * rotated_rect[2] * rmw / rw);
-    std::vector<float> right(limited);
+    // The hole fill is the layered fill (as video's, 2026-11-30): it takes the near map with its falls
+    // as they are. debug.vrpp.fill.ease 0, or a failure, keeps the compute fill over the limited map.
+    char ease_value[PROP_VALUE_MAX] = {};
+    bool layered = !stretch && !(__system_property_get("debug.vrpp.fill.ease", ease_value) > 0 && std::strcmp(ease_value, "0") == 0);
+    std::vector<float> right(layered ? unlimited : limited);
     // Steady edges guide the map with the still's own colour, which is not turned: upright stills only;
     // edge stretching only (with the hole fill the snapped steps follow texture and shred).
     bridge.steady = steady && stretch && turns == 0;
-    bridge.upload_alpha(1, limited.data(), right.data());
+    bridge.upload_alpha(1, layered ? unlimited.data() : limited.data(), right.data());
     if (!stretch) {
         std::vector<unsigned char> bytes(unlimited.size());
         for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<unsigned char>(std::lround(std::clamp(unlimited[i], 0.f, 1.f) * 255.f));
@@ -2465,8 +2752,21 @@ jint photo_stereo(const unsigned char* rgba, int w, int h, const float* near, in
     }
     lap("near");
     // Use render_warp directly: the video width cap is a realtime budget, not a still-photo cap.
+    if (layered) {
+        try { bridge.photo_layered(slot, half, convergence, turns, w, h); }
+        catch (const std::exception& failure) {
+            __android_log_print(ANDROID_LOG_WARN, "QuestPhotoStereo", "Layered fill unavailable, the compute fill stays: %s", failure.what());
+            layered = false;
+            while (glGetError() != GL_NO_ERROR) {}
+            if (slot.warp) { glDeleteTextures(1, &slot.warp); slot.warp = 0; }
+            if (slot.alpha_fence) { glDeleteSync(slot.alpha_fence); slot.alpha_fence = nullptr; }
+            slot.alpha_valid = false;
+            right = limited;
+            bridge.upload_alpha(1, limited.data(), right.data());
+        }
+    }
     if (stretch) bridge.photo_stretch(slot, half, convergence, turns);
-    else bridge.render_warp(slot, 0.035f * strength, convergence, half, turns);
+    else if (!layered) bridge.render_warp(slot, 0.035f * strength, convergence, half, turns);
     lap("warp");
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, w * 2, h, GL_RGBA, GL_UNSIGNED_BYTE, output);
@@ -2481,8 +2781,8 @@ jint photo_stereo(const unsigned char* rgba, int w, int h, const float* near, in
         photo_gpu.pairs[token] = {slot.warp, w * 2, h, photo_gpu.shared_with, nullptr, 0};
         slot.warp = 0; // the registry owns it now; the readback above finished its writes
     }
-    __android_log_print(ANDROID_LOG_INFO, "QuestPhotoStereo", "%dx%d %s %s pair=%d passes=[%s]", w, h, stretch ? "stretch" : "fill", steps, token,
-                        stretch ? "" : bridge.photo_passes.c_str());
+    __android_log_print(ANDROID_LOG_INFO, "QuestPhotoStereo", "%dx%d %s %s pair=%d passes=[%s]", w, h, stretch ? "stretch" : layered ? "layered" : "fill", steps, token,
+                        stretch || layered ? "" : bridge.photo_passes.c_str());
     return token;
 }
 } // namespace
@@ -2918,6 +3218,7 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_stats(JNIEnv* env, jclass
             ",\"retire_pending_polls\":" + std::to_string(b.retire_pending_polls) + ",\"slot_exhaustions\":" + std::to_string(b.slot_exhaustions) + ",\"borrowed_captures\":" + std::to_string(b.borrows) + ",\"decoder_captures\":" + std::to_string(b.decoder_captures) +
             ",\"zero_copy\":" + (b.zero_copy ? "true" : "false") + ",\"zero_copy_commits\":" + std::to_string(b.zero_copy_commits) +
             ",\"warp_frames\":" + std::to_string(b.warp_frames) + ",\"warp_maps\":" + std::to_string(b.warp_maps) +
+            ",\"ease_frames\":" + std::to_string(b.ease_frames) + ",\"ease_maps\":" + std::to_string(b.ease_maps) +
             ",\"warp_half_shift_px\":" + std::to_string(b.map_half) +
             ",\"warp_failed\":" + (b.warp_failed ? "true" : "false") +
             ",\"warp_map_gpu_ms\":" + std::to_string(b.map_timer.ms) + ",\"warp_frame_gpu_ms\":" + std::to_string(b.frame_timer.ms) +
@@ -3030,7 +3331,10 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_edgeFade(JNIEnv* env, jcl
     try {
         if (!std::isfinite(plane) || plane < 0.f || plane > 1.f) throw std::runtime_error("Invalid edge fade plane");
         std::lock_guard<std::mutex> guard(registry_mutex); auto& bridge = find(id);
-        bridge.edge_fade = enabled == JNI_TRUE; bridge.edge_plane = plane; return JNI_TRUE;
+        const bool on = enabled == JNI_TRUE;
+        // The fill maps are built from the faded map: a changed choice rebuilds them for a held frame too.
+        if (on != bridge.edge_fade || (on && plane != bridge.edge_plane)) { bridge.map_half = -1.f; bridge.ease_half = -1.f; }
+        bridge.edge_fade = on; bridge.edge_plane = plane; return JNI_TRUE;
     } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
 }
 extern "C" JNIEXPORT jint JNICALL

@@ -1,0 +1,39 @@
+{
+  "name": "deep_sea",
+  "view": "deep_sea",
+  "own_light": true,
+  "kinds": {
+    "Vault plate": "rock",
+    "Bulkhead plate": "rock",
+    "Mahogany": "oak",
+    "Oxblood damask": "fabric",
+    "Saloon carpet": "fabric",
+    "Parquet": "floor",
+    "Saloon brass": "sheen",
+    "Steam copper": "sheen",
+    "Gas mantle": "brew",
+    "Specimen spirit": "brew",
+    "Woad-blue salt glaze": "sheen"
+  },
+  "colours": {
+    "Vault plate": [0.20, 0.42, 0.31],
+    "Bulkhead plate": [0.15, 0.36, 0.38],
+    "Painted iron": [0.07, 0.11, 0.10],
+    "Saloon brass": [0.50, 0.35, 0.13],
+    "Steam copper": [0.46, 0.22, 0.12],
+    "Mahogany": [0.62, 0.27, 0.16],
+    "Oxblood damask": [0.66, 0.12, 0.10],
+    "Parquet": [0.80, 0.56, 0.32],
+    "Saloon carpet": [0.16, 0.50, 0.54],
+    "Carpet border": [0.50, 0.37, 0.14],
+    "Cognac leather": [0.50, 0.21, 0.08],
+    "Gas mantle": [1.0, 0.80, 0.45],
+    "Specimen spirit": [0.14, 0.42, 0.22],
+    "Dial face": [0.86, 0.80, 0.62],
+    "Unglazed clay": [0.62, 0.34, 0.22],
+    "Woad-blue salt glaze": [0.48, 0.25, 0.13]
+  },
+  "light": {"ambient": [0.05, 0.07, 0.07], "exposure": 4.5},
+  "textures": {"rock": "rock.jpg", "oak": "oak.jpg", "floor": "floor.jpg", "fabric": "fabric.jpg"},
+  "targets": ["Jug", "Plant"]
+}

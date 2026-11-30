@@ -8,11 +8,12 @@ function harness(url = 'https://i.xunlei.com/xlcaptcha/android.html') {
   const sent = []; let receive, disconnect, tick, connected = 0, supplied;
   const page = {reviewCb(value) { supplied = value; }};
   const window = {wrappedJSObject: page}; window.top = window;
-  const port = {postMessage(value) {sent.push(value);}, onMessage: {addListener(fn) {receive = fn;}}, onDisconnect: {addListener(fn) {disconnect = fn;}}};
+  const traces = [];
+  const port = {postMessage(value) { (value.type === 'trace' ? traces : sent).push(value); }, onMessage: {addListener(fn) {receive = fn;}}, onDisconnect: {addListener(fn) {disconnect = fn;}}};
   vm.runInNewContext(source, {location: {href: url}, window, cloneInto: value => value,
     setInterval(fn) { tick = fn; return 1; }, clearInterval() {},
     browser: {runtime: {connectNative() {connected++; return port;}}}});
-  return {sent, page, receive: value => receive(value), disconnect: () => disconnect(), tick: () => tick(), connected: () => connected, supplied: () => supplied};
+  return {sent, traces, page, receive: value => receive(value), disconnect: () => disconnect(), tick: () => tick(), connected: () => connected, supplied: () => supplied};
 }
 test('ordinary pages receive no bridge; bound native challenge initializes official review', () => {
   const h = harness(); assert.equal(h.page.XLJSWebViewBridge, undefined);
@@ -32,4 +33,13 @@ test('only a successful review produces a one-shot result; disconnect revokes it
   const cancelled = harness(); cancelled.receive({type: 'review', review: {}}); cancelled.tick(); cancelled.disconnect();
   cancelled.page.XLJSWebViewBridge.sendMessage('nativeRecvOperationResult', JSON.stringify({roCommand:'android_review',roErrorCode:'0',roData:{creditkey:'late'}}));
   assert.equal(cancelled.sent.length, 1);
+});
+test('diagnostic steps carry labels only, never review data or the credit key', () => {
+  const h = harness(); h.receive({type: 'review', review: {creditkey: 'fixture-credit'}}); h.tick();
+  h.page.XLJSWebViewBridge.sendMessage('nativeRecvOperationResult', JSON.stringify({roCommand: 'android_review', roErrorCode: '0', roData: {creditkey: 'secret-credit'}}), '');
+  const text = h.traces.map(value => value.event).join(' | ');
+  assert.match(text, /review_received/); assert.match(text, /bridge_installed/); assert.match(text, /review_cb tick=1/);
+  assert.match(text, /send name=nativeRecvOperationResult raw=string/); assert.match(text, /result cmd=android_review err=0 key=string len=13/);
+  assert.doesNotMatch(text, /secret-credit|fixture-credit/);
+  for (const value of h.traces) assert.match(value.event, /^[A-Za-z0-9_.=:, -]{1,160}$/);
 });

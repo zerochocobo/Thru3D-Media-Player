@@ -436,6 +436,7 @@ func _ready() -> void:
 	if gpu_adapter.is_empty(): gpu_adapter = RenderingServer.get_video_adapter_name()
 	low_end_gpu = Quality.is_low_end_gpu(gpu_adapter)
 	if not desktop and Engine.has_singleton("QuestPlayer"): QiyuController.register(Engine.get_singleton("QuestPlayer"))
+	QiyuController.load_shadow_lift(settings)
 	display.render_scale = Quality.render_scale(display_quality, low_end_gpu, QiyuController.runtime)
 	_apply_memory_mode(null)
 	# Older GPUs (Quest 2, Neo3) take the cheaper 2x pass.
@@ -2001,6 +2002,9 @@ func _process(delta: float) -> void:
 	_update_corner_hover()
 	_update_flat_grab_stick(left, right, delta)
 	_process_sticks(left, right, delta)
+	# Sticks, drags and grips above may have pushed the attic's picture past its limits. Bring it
+	# back before this frame is drawn: left for the next frame, it showed through the wall and blinked.
+	if _cottage_screen.attached and _cottage_picture_active(): _sync_cottage_film()
 	_update_controller_feedback(delta)
 
 var adjustment_grid := ScreenAdjustmentGrid.new()
@@ -3159,7 +3163,12 @@ func _begin_grab(hand: String, keep_controls: bool = false) -> void:
 	var point: Variant = _viewer().screen_point(ray[0], ray[1]) if corner >= 0 else null
 	if point != null and Vector2(point.x, point.y).length() > 0.05:
 		_grab["resize"] = {"corner": corner, "start_length": Vector2(point.x, point.y).length(), "start_scale": _viewer().screen_scale}
-		if _cinema_picture_resizable():
+		if _cottage_picture_active():
+			# The room can shift a growing picture away from the floor or a wall.
+			# Measure the ray from the original centre throughout this drag.
+			_grab.resize["cottage_plane"] = cottage.room.global_transform.affine_inverse() * video.panel.global_transform
+			_grab.resize["start_factor"] = _cottage_screen.factor
+		elif _cinema_picture_resizable():
 			var capture := CinemaPictureResize.begin(video, corner, ray, _cinema_picture_size(), CINEMA_PICTURE_DROP,
 				float(settings.get_value("appearance", "cinema_curve_degrees", video.screen_curve)))
 			if capture.is_empty(): _grab.erase("resize")
@@ -3217,6 +3226,15 @@ func _update_grab() -> void:
 		_grab["lock_blocked"] = true
 		return
 	if _grab.has("resize"):
+		if _grab.resize.has("cottage_plane"):
+			if not _cottage_picture_active():
+				_grab.clear()
+				return
+			var inverse: Transform3D = (cottage.room.global_transform * _grab.resize.cottage_plane).affine_inverse()
+			var hit: Variant = Plane(Vector3.BACK, 0.).intersects_ray(inverse * Vector3(ray[0]), inverse.basis * Vector3(ray[1]))
+			if hit != null:
+				_sync_cottage_film(float(_grab.resize.start_factor) * Vector2(hit.x, hit.y).length() / float(_grab.resize.start_length))
+			return
 		if _grab.resize.has("scene_picture"):
 			if not _cinema_picture_resizable():
 				_grab.clear(); video.set_corner_hover(-1); stick_controls.suspend()
@@ -5220,6 +5238,7 @@ func _close_current_media(restore_browser: bool = true) -> void:
 
 func _restore_subtitle_settings() -> void:
 	video.subtitle_auto_load = bool(settings.get_value("subtitles", "auto_load", true))
+	video.subtitle_below_screen = bool(settings.get_value("subtitles", "below_screen", false))
 	video.subtitle_distance = float(settings.get_value("subtitles", "distance", 5.0))
 	video.subtitle_follow_view = bool(settings.get_value("subtitles", "follow_view", false))
 	video.subtitle_follow_horizontal_offset = video.SubtitleDepth.restore_follow(settings, false)
@@ -5378,6 +5397,7 @@ func _library_settings() -> Dictionary:
 		ScreenAdjustmentGrid.MEDIA_KEY: ScreenAdjustmentGrid.load_media(settings),
 		"grid_in_3d_scenes": settings.get_value("ui", "grid_in_3d_scenes", false),
 		"qiyu": QiyuController.runtime,
+		QiyuController.SHADOW_LIFT_KEY: QiyuController.shadow_lift,
 		"bar_transparency": float(settings.get_value("ui", "bar_transparency", 14.0)),
 		"library_backdrop": str(settings.get_value("ui", "library_backdrop", "slideshow")),
 		ServerPlayback.INTERVAL_KEY: ServerPlayback.load_interval(settings),
@@ -5447,6 +5467,11 @@ func _sync_airplay_password() -> void:
 		platform_plugin.airplay_receiver_require_password(bool(settings.get_value("casting", "airplay_require_password", false)))
 
 func _on_setting_changed(key: String, value: Variant) -> void:
+	if key == "attic_style":
+		if cottage: cottage.choose_style(str(value))
+		else:
+			settings.set_value("magic_cottage", "style", str(value)); settings.save(settings_path)
+		return
 	if key == "attic_wand":
 		var style: String = BookReader.Wand.valid_style(str(value))
 		settings.set_value("appearance", "attic_wand", style); settings.save(settings_path)
@@ -5457,7 +5482,12 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		var option := key.trim_prefix("cottage_")
 		if option != "play_dim" and screen_edit_lock.deny("", "cottage_screen"): return
 		if _cottage_screen.change(settings, option, value):
-			if _cottage_picture_active(): _sync_cinema_screen()
+			if _cottage_picture_active():
+				if option == "reset":
+					_grab.clear()
+					if interface_move.capture.get("targets", []).any(func(target): return target.node == video):
+						interface_move.cancel()
+				_sync_cinema_screen()
 			settings.save(settings_path)
 		return
 	if key == UiTheme.CUSTOM_KEY:
@@ -5632,6 +5662,11 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			# Apply at next startup: live OpenXR resizing fails to free GLES3 targets on Quest.
 			settings.set_value("video", "display_quality", display_quality)
 			settings.save(settings_path)
+		"qiyu_shadow_lift": # QiyuController.SHADOW_LIFT_KEY
+			QiyuController.shadow_lift = bool(value)
+			settings.set_value("video", QiyuController.SHADOW_LIFT_KEY, QiyuController.shadow_lift)
+			settings.save(settings_path)
+			if video: video.color_grade.apply(video.material)
 		"refresh_cap":
 			if Quality.REFRESH_CAPS.has(int(value)):
 				settings.set_value("video", "refresh_cap", int(value))
@@ -6102,7 +6137,10 @@ func _on_player_setting(key: String, value: Variant) -> void:
 			settings.set_value("subtitles", "auto_load", video.subtitle_auto_load)
 			settings.save(settings_path)
 		"subtitle_below_screen":
-			if video.depth_subtitles_available(): video.remember_subtitle_layout(bool(value))
+			if video.depth_subtitles_available():
+				video.set_subtitle_below_screen(bool(value))
+				settings.set_value("subtitles", "below_screen", video.subtitle_below_screen)
+				settings.save(settings_path)
 		"subtitle_encoding":
 			if value is Dictionary and not video.set_subtitle_encoding(value):
 				if is_instance_valid(player_menu): player_menu.refresh()
@@ -7002,6 +7040,14 @@ func _cottage_picture_active() -> bool:
 	return cottage != null and cottage.visible and cottage.aligned and video != null and not photo_active \
 		and not portrait_screen.active and video.geometry == Geometry.Geometry.FLAT and video.has_active_presentation()
 
+func _sync_cottage_film(requested_factor := -1.) -> void:
+	var frame: Transform3D = cottage.room.global_transform
+	_cottage_screen.front = cottage.screen_front
+	_cottage_screen.sync(video, frame, settings, requested_factor)
+	cottage.film_pose = frame.affine_inverse() * video.panel.global_transform
+	cottage.film_size = video._flat.size
+	_cottage_screen.flush(settings, settings_path)
+
 func _sync_cinema_screen() -> void:
 	if video: video.set_curve_modes_available(_curve_modes_available())
 	var beach_fixed: bool = _beach_active() and not photo_active and video != null and video.geometry==Geometry.Geometry.FLAT and not portrait_screen.active
@@ -7059,10 +7105,7 @@ func _sync_cinema_screen() -> void:
 		if cinema_screen_border: cinema_screen_border.update(Vector2.ZERO, 0.0)
 		return
 	if cottage_fixed:
-		_cottage_screen.sync(video, cottage.room.global_transform, settings)
-		cottage.film_pose = cottage.room.global_transform.affine_inverse() * video.panel.global_transform
-		cottage.film_size = video._flat.size
-		_cottage_screen.flush(settings, settings_path)
+		_sync_cottage_film()
 		if cinema_screen_border: cinema_screen_border.update(Vector2.ZERO, 0.)
 		return
 	var screen: Dictionary = cinema_environment.snapshot().get("screen", {})
@@ -7384,6 +7427,9 @@ func _sync_cottage(selected: bool, shown: bool, create := true) -> void:
 		cottage.film_library_requested.connect(_open_cottage_films)
 		cottage.pulse.connect(_cottage_pulse)
 		cottage.wand_style = _attic_wand()
+		cottage.style = _attic_style()
+		cottage.style_changed.connect(func(style: String):
+			settings.set_value("magic_cottage", "style", style); settings.save(settings_path))
 		add_child(cottage)
 	cottage.present(shown)
 	cottage.set_brightness(background.brightness)
@@ -7409,6 +7455,10 @@ func _open_cottage_films() -> void:
 	_show_full_library()
 	if recent_menu is LibraryMenu and recent_menu.section in [LibraryMenu.Section.WEB, LibraryMenu.Section.SETTINGS]:
 		recent_menu._activate(LibraryMenu.NAV_BASE + LibraryMenu.Section.RECENT)
+
+## The attic's last style: "" is the attic itself, otherwise one of its skins.
+func _attic_style() -> String:
+	return str(settings.get_value("magic_cottage", "style", ""))
 
 ## The attic's wand; a book read in the attic uses it too, so the wand stays put when a book is opened.
 func _attic_wand() -> String:

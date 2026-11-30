@@ -31,8 +31,8 @@ func _initialize() -> void:
 	boosted.set_value("photo", "depth_strength", 1.5)
 	check(not DepthStrength.migrate_video_scale(boosted) and is_equal_approx(DepthStrength.load_preference(boosted, false), 1.8), "Boosted video strength survives restart without another migration")
 	check(is_equal_approx(DepthStrength.load_preference(boosted, true), 1.5), "Photo preference remains independent of video boost")
-	boosted.set_value("video", "depth_strength", 3.0)
-	check(DepthStrength.load_preference(boosted, false) == 2.0, "Video preference clamps at 200%")
+	boosted.set_value("video", "depth_strength", 5.0)
+	check(DepthStrength.load_preference(boosted, false) == 2.5, "Video preference clamps at 250%")
 	# The player bar's Settings page offers the same global video choice, edge stretching by default.
 	var menu: Node = load("res://scripts/player_menu.gd").new()
 	menu._state = {"has_video": true}

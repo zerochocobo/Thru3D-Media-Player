@@ -40,12 +40,15 @@ internal class ComicNarrationSession(private val runtime: SharedNarrationEngine)
     companion object {
         fun speechSegments(text: String,language: String): List<String> {
             require(text.isNotBlank()&&text.codePointCount(0,text.length)<=2000)
-            if(language!="ja")return segments(text).map {spokenText(it,language)}
+            if(language!="ja")return spoken(segments(text).map {spokenText(it,language)})
             // Morphology needs the whole utterance, before a fixed-size cut can
             // split a compound word or remove the kana that disambiguates it.
             val prepared=ComicJapaneseReading.prepare(spokenText(text,language))
-            return splitSegments(prepared.text,prepared.wordEnds,true).map {spokenText(it,language)}
+            return spoken(splitSegments(prepared.text,prepared.wordEnds,true).map {spokenText(it,language)})
         }
+        /** A cut through a long run of dashes or dots can leave a piece with nothing to say, on which the
+         * voice never ends: such a piece is left out (unless nothing else is left). */
+        private fun spoken(chunks: List<String>)=chunks.filter {chunk->chunk.any {it.isLetterOrDigit()}}.ifEmpty {chunks}
         fun spokenText(text: String,language: String): String {
             val value=NarrationPolicy.speechText(text,language)
             // A kana-by-kana chant is one utterance. Keep every kana and its

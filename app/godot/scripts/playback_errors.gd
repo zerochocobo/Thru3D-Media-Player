@@ -95,6 +95,11 @@ static func message(report: Dictionary) -> String:
 	# limit; the user is still told the limit, since reopening the same video cannot help.
 	var decoder_info = report.get("decoder", {})
 	var over_limit: bool = decoder_info is Dictionary and decoder_info.get("exceeded", false) == true 		and reason in ["output_timeout", "video_output_failed"]
+	# An output timeout with nothing buffered means no video data reached the decoder, so
+	# the decoder's limit cannot be the cause (5BTCCMEE: 8K59.94 over WebDAV, 0 s cached).
+	var wait_info = report.get("output_wait", {})
+	if over_limit and reason == "output_timeout" and wait_info is Dictionary 		and (wait_info.get("cache_seconds", -1.0) is int or wait_info.get("cache_seconds", -1.0) is float) 		and float(wait_info.get("cache_seconds", -1.0)) == 0.0:
+		return REASONS.network_timeout
 	if (reason == "decoder_capacity_exceeded" or over_limit) and not video.is_empty():
 		var limit := _limit_text(report.get("decoder", {}))
 		if limit.is_empty(): return I18n.t("This device has no hardware decoder for video %s.") % video

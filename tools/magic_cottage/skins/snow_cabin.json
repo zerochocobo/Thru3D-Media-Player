@@ -1,0 +1,33 @@
+{
+  "name": "snow_cabin",
+  "view": "snow_cabin",
+  "own_light": true,
+  "kinds": {
+    "Pine log": "oak",
+    "Pine board": "wall",
+    "Fieldstone": "rock",
+    "Plaid wool": "fabric",
+    "Hearth rug": "fabric",
+    "Hearth flame": "ember",
+    "Lantern glass": "brew",
+    "Flame core": "brew",
+    "Fairy light": "brew"
+  },
+  "colours": {
+    "Pine log": [0.80, 0.86, 0.84],
+    "Pine board": [0.70, 0.77, 0.78],
+    "Fieldstone": [0.84, 0.82, 0.78],
+    "Plaid wool": [1.0, 1.0, 1.0],
+    "Hearth rug": [0.50, 0.44, 0.40],
+    "Hearth flame": [1.0, 0.42, 0.08],
+    "Flame core": [0.58, 0.48, 0.22],
+    "Lantern glass": [0.56, 0.36, 0.14],
+    "Fairy light": [0.56, 0.42, 0.20],
+    "Unglazed clay": [0.55, 0.24, 0.12],
+    "Woad-blue salt glaze": [0.55, 0.10, 0.07]
+  },
+  "light": {"ambient": [0.07, 0.09, 0.13], "exposure": 7.0},
+  "textures": {"rock": "rock.jpg", "oak": "oak.jpg", "wall": "wall.jpg", "fabric": "fabric.jpg"},
+  "ember": [0.60, 0.22, 0.04],
+  "targets": ["Jug", "Plant"]
+}

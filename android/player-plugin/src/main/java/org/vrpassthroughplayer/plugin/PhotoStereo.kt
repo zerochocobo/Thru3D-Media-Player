@@ -42,13 +42,13 @@ internal object PhotoStereo {
      * edge stretching only, as in video. */
     @Volatile var steady = true
     /** [fast]: a pair warped from the fast model's map, which a later quality map replaces.
-     * [stretch]: edge stretching instead of the hole fill. [steady]: off adds "h" (v9: holes stretched by position). */
+     * [stretch]: edge stretching instead of the hole fill. [steady]: off adds "l" (the layered fill since 2026-11-30; "h" was the fill before it). */
     fun cachePrefix(strength: Float, rotation: Int, convergence: Float = 0.35f, fast: Boolean = false, stretch: Boolean = false, pages: Boolean = false,
                     steady: Boolean = true): String {
         require(strength.isFinite() && strength in 0f..2f)
         require(validRotation(rotation))
         require(convergence.isFinite() && convergence in 0f..1f)
-        return "stereo-v9${if (fast) "f" else ""}${if (stretch) "s" else ""}${if (pages) "p" else ""}${if (steady) "" else "h"}-r$rotation-${(strength*100).roundToInt()}-c${(convergence*10000).roundToInt()}-"
+        return "stereo-v9${if (fast) "f" else ""}${if (stretch) "s" else ""}${if (pages) "p" else ""}${if (steady) "" else "l"}-r$rotation-${(strength*100).roundToInt()}-c${(convergence*10000).roundToInt()}-"
     }
 
     /** The last still's eye-sized colour: the quality refinement, strength and fill changes of the same

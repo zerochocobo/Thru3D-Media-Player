@@ -393,6 +393,60 @@ func TestPlayer115CancelsDirectoryAndPlaybackAtTransport(t *testing.T) {
 	}
 }
 
+func TestPlayer115DetachedRefreshHasItsOwnLimit(t *testing.T) {
+	previous := refreshTimeout
+	refreshTimeout = 200 * time.Millisecond
+	defer func() { refreshTimeout = previous }()
+	refreshing, ended := make(chan struct{}), make(chan error, 1)
+	d := listingDriver(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "passportapi.115.com" {
+			close(refreshing)
+			<-r.Context().Done() // a server that never answers
+			ended <- r.Context().Err()
+			return nil, r.Context().Err()
+		}
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		return listingResponse(r, `{"state":false,"code":40140125,"message":"access token expired"}`), nil
+	})
+	saved := make(chan string, 1)
+	d.client.SetRefreshToken("old-refresh").SetOnRefreshToken(func(_, refresh string) { saved <- refresh })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := d.PlayerListPage(ctx, &Obj{Fid: "0", Fc: "0"}, 0, "source")
+		done <- err
+	}()
+	select {
+	case <-refreshing:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expired access token did not start a refresh")
+	}
+	cancel()
+	select {
+	case err := <-ended:
+		if err != context.DeadlineExceeded {
+			t.Fatal("refresh ended by", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a detached refresh to a silent server never ended, so the account stays held")
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("listing succeeded without a refresh")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("listing did not return after the refresh limit")
+	}
+	select {
+	case refresh := <-saved:
+		t.Fatal("a timed-out refresh saved a token", refresh)
+	default:
+	}
+}
+
 func TestPlayer115RefreshOutlivesCancelledCaller(t *testing.T) {
 	refreshing, release := make(chan struct{}), make(chan struct{})
 	d := listingDriver(func(r *http.Request) (*http.Response, error) {

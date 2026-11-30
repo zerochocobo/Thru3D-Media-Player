@@ -49,6 +49,14 @@ class ComicNarrationSessionTest {
         assertEquals(listOf("Mei","Xiaoyu",clone),voices)
         reader.close();runtime.close()
     }
+    @Test fun piecesWithNothingToSayAreNotSentToTheVoice() {
+        // A book's long run of dashes or dots, cut at the segment size, used to reach synthesis on its own.
+        val text="“你——"+"—".repeat(40)+"……………………………………………………”他说不出话来。"
+        val chunks=ComicNarrationSession.speechSegments(text,"zh")
+        assertTrue(chunks.isNotEmpty()&&chunks.all {chunk->chunk.any {it.isLetterOrDigit()}})
+        assertTrue(chunks.joinToString("").contains("他说不出话来"))
+        assertEquals(1,ComicNarrationSession.speechSegments("……","zh").size)
+    }
     @Test fun kanaChantsAndShortDialogueKeepContextAndNeverLeaveSingleGlyphTails() {
         val chant="さ！し！は！ら！リ！の！"
         assertEquals(listOf(chant),ComicNarrationSession.segments(chant))

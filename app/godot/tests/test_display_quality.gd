@@ -3,6 +3,7 @@ const Quality := preload("res://scripts/display_quality.gd")
 const Main := preload("res://scripts/main.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const Palette := preload("res://scripts/watch_palette.gd")
+const QiyuController := preload("res://scripts/qiyu_controller.gd")
 class HostProbe extends RefCounted:
 	var requests: Array[bool] = []
 	func finish_app(restart: bool) -> void: requests.append(restart)
@@ -26,6 +27,8 @@ func _run() -> void:
 	check(Quality.output_width(Quality.AUTO_OUTPUT, true) == 4096 and Quality.output_width(Quality.AUTO_OUTPUT, false) == 0, "Auto output follows tier")
 	check(Quality.output_width(0, true) == 0 and Quality.output_width(5760, true) == 5760, "Explicit output width is respected")
 	check(Quality.output_width(Quality.AUTO_OUTPUT, false, true) == 4096 and Quality.output_width(0, true, true) == 0 and Quality.output_width(5760, false, true) == 5760, "QIYU auto is 4096; 5760 and the source width stay a choice")
+	check(Quality.render_scale(Quality.AUTO, true, true) == 1.25 and Quality.render_scale(4, true, true) == 1.5, "QIYU auto renders at x1.25; an explicit scale is respected")
+	check(Quality.output_width(Quality.AUTO_OUTPUT, true) == 4096 and Quality.render_scale(Quality.AUTO, true) == 1.0, "Other headsets keep their auto output and scale")
 	check(Quality.load_memory_choice(settings) == Quality.MEMORY_AUTO, "Memory mode defaults to auto")
 	check(not Quality.memory_saver(Quality.MEMORY_AUTO, false, 7757) and not Quality.memory_saver(Quality.MEMORY_AUTO, false, 0),
 		"Auto keeps standard memory on Quest 3 class RAM or when RAM is unknown")
@@ -89,7 +92,7 @@ func _run() -> void:
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "overlays")[0])
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "rendering")[0])
 	var rows: Array = main.recent_menu.rows.filter(func(row): return row.has("key") and row.key not in ["watch_color", "scene_body_height"])
-	check(rows.map(func(row): return row.key) == ["color_theme", "hand_model", "playback_menu_depth", "display_quality", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "stick_seek_overlay"],
+	check(rows.map(func(row): return row.key) == ["color_theme", "hand_model", "playback_menu_depth", "display_quality", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
 		"Expanded groups show each setting in order")
 	var fields := {}
 	for row in rows: fields[row.key] = row
@@ -100,8 +103,13 @@ func _run() -> void:
 		"Render scale, refresh, supersampling and sharpness retain their choices and defaults")
 	check(fields.playback_menu_depth.choices.size() == 3 and fields.playback_menu_depth.value == "default",
 		"Experimental VR control bar depth keeps the original choices and default")
-	check(rows.back().key == "stick_seek_overlay" and rows.back().value and not rows.back().get("switch", false) and rows.back().choices.size() == 2,
-		"Thumbstick progress visibility is the final Display row and defaults on")
+	check(fields.stick_seek_overlay.value and not fields.stick_seek_overlay.get("switch", false) and fields.stick_seek_overlay.choices.size() == 2
+		and rows.find(fields.stick_seek_overlay) + 1 == rows.find(fields.grid_media),
+		"Thumbstick progress visibility precedes the grid rows and defaults on")
+	check(fields.grid_media.value == "video" and fields.grid_media.choices.size() == 3,
+		"Screen-adjustment grid defaults to videos with off/video/video-photo choices")
+	check(rows.back().key == "grid_in_3d_scenes" and not fields.grid_in_3d_scenes.value and fields.grid_in_3d_scenes.choices.size() == 2,
+		"Grid scene scope is the final Display row and defaults to non-3D scenes")
 	var refresh_values: Array = fields.refresh_cap.choices.map(func(option): return option.value)
 	var expected_caps: Array = Quality.refresh_choices(main.low_end_gpu)
 	check(refresh_values == expected_caps and fields.refresh_cap.choices.all(func(option): return str(option.label).contains("Hz") and not str(option.get("hint", "")).is_empty()),
@@ -208,6 +216,23 @@ func _run() -> void:
 		"XR2 Gen1 class GPU starts AI passthrough at 15 FPS with the 256 model and marks them as its defaults")
 	main._on_setting_changed("memory_mode", Quality.MEMORY_STANDARD)
 	check(not main.memory_saver and Quality.load_memory_choice(main.settings) == Quality.MEMORY_STANDARD, "Standard memory overrides the device and persists")
+	check(not main.recent_menu._display_rendering_rows(main._library_settings()).any(func(row): return row.get("key", "") == "qiyu_shadow_lift"), "Shadow lift is only offered on QIYU")
+	var was_runtime := QiyuController.runtime
+	QiyuController.runtime = true
+	main.video.color_grade.apply(main.video.material)
+	check(not QiyuController.shadow_lift and is_equal_approx(float(main.video.material.get_shader_parameter("display_gamma")), 1.0), "QIYU shadow lift starts off: decode only")
+	var lift_rows: Array = main.recent_menu._display_rendering_rows(main._library_settings()).filter(func(row): return row.get("key", "") == "qiyu_shadow_lift")
+	check(lift_rows.size() == 1 and lift_rows[0].value == false and lift_rows[0].choices.size() == 2, "QIYU offers shadow lift, off")
+	main._on_setting_changed("qiyu_shadow_lift", true)
+	check(QiyuController.shadow_lift and bool(main.settings.get_value("video", "qiyu_shadow_lift")) and is_equal_approx(float(main.video.material.get_shader_parameter("display_gamma")), QiyuController.DISPLAY_GAMMA), "Shadow lift applies at once and persists")
+	QiyuController.runtime = false
+	main.video.color_grade.apply(main.video.material)
+	check(is_equal_approx(QiyuController.display_gamma(), 1.0) and not bool(main.video.material.get_shader_parameter("display_decode"))
+		and is_equal_approx(float(main.video.material.get_shader_parameter("display_gamma")), 1.0), "A saved shadow lift never reaches other headsets")
+	QiyuController.runtime = true
+	main._on_setting_changed("qiyu_shadow_lift", false)
+	check(is_equal_approx(float(main.video.material.get_shader_parameter("display_gamma")), 1.0), "Shadow lift turns off at once")
+	QiyuController.runtime = was_runtime
 	main.recent_menu.dismiss(); main.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(fresh_path)
