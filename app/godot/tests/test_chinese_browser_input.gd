@@ -50,6 +50,7 @@ func run() -> void:
 		settings_menu.queue_free()
 		await process_frame
 	await check_saved_choice()
+	check_vr700_runtime()
 	await exercise_browser(true, "zh", true)
 	await exercise_browser(false, "zh", false)
 	await exercise_browser(false, "en", false)
@@ -161,3 +162,18 @@ func check_saved_choice() -> void:
 		check(not saved.has_section_key("ui", "quest_chinese_keyboard"), "OpenXR does not write the Quest app preference")
 	menu.queue_free(); main.free()
 	await process_frame
+
+## The QIYU Dream Pro (iQIYI-A7-P) and the iQIYI-A7-B run Monado "Lenovo VR700", not QIYIVR, and show no system IME in VR.
+func check_vr700_runtime() -> void:
+	const SystemTextInput := preload("res://scripts/system_text_input.gd")
+	const Qiyu := preload("res://scripts/qiyu_controller.gd")
+	check(Qiyu.vr700_runtime("Monado: Lenovo VR700"), "The VR700 runtime hides the system IME")
+	for name in ["Monado: QIYIVR", "Oculus Quest3", "PICO 4 Ultra", ""]:
+		check(not Qiyu.vr700_runtime(name), "Other runtimes keep the system IME: " + name)
+	Chinese.android = true; Chinese.quest = false; Chinese.pico = false
+	Chinese.configure(false); Chinese.configure_browser("system")
+	check(not SystemTextInput.uses_custom("web_browser") and Chinese.browser_choice_available(), "Generic OpenXR keeps the system address keyboard and the web choice")
+	Qiyu.vr700 = true
+	check(SystemTextInput.system_keyboard_hidden() and SystemTextInput.uses_custom("web_browser") and SystemTextInput.uses_custom("smb_host"), "VR700 edits the address and other fields with the in-app keyboard")
+	check(not Chinese.browser_choice_available() and Chinese.browser_enabled(), "VR700 web pages use the in-app keyboard even after a saved system choice")
+	Qiyu.vr700 = false; Chinese.configure_browser("builtin")

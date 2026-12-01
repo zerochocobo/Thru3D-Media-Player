@@ -50,6 +50,24 @@ static func initialize() -> void:
 	provider = Provider.new()
 	api.register_composition_layer_provider(provider)
 
+## Whether the runtime draws a bent page itself: "cylinder" (left/right) or "equirect" (a sphere).
+## Godot's own layer nodes report whether each layer extension was enabled.
+static var _shapes := {}
+static func shape_supported(kind: String) -> bool:
+	if _shapes.has(kind): return _shapes[kind]
+	if not api or not provider or not api.is_running(): return false
+	if not _shapes.has(kind):
+		var probe: OpenXRCompositionLayer = OpenXRCompositionLayerCylinder.new() if kind == "cylinder" else OpenXRCompositionLayerEquirect.new()
+		_shapes[kind] = probe.is_natively_supported()
+		probe.free()
+	return _shapes[kind]
+
+## The layer shape for a page bent in [mode] (web_browser_bend.gd); "" when it has to be drawn in the
+## eye buffer instead: no layer bends up/down, and a runtime may lack the other two.
+static func shape_kind(mode: String) -> String:
+	var kind := "cylinder" if mode == "horizontal" else "equirect" if mode == "spherical" else ""
+	return kind if not kind.is_empty() and shape_supported(kind) else ""
+
 func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Rect2(0, 0, 1, 1), edge_limit: int = 1536, matte: bool = false, enhance: bool = false) -> bool:
 	if not api or not provider or not api.is_running(): return false
 	id = window; pixels = size; source_pixels = size; session = api.get_session()
@@ -155,17 +173,25 @@ func configure_effect(strength: float, position: float, identity: String, fill: 
 	effect_state = str(info.get("state", "preparing")) if info is Dictionary else "preparing"
 	return _effect_error
 
-func present(pose: Transform3D, size: Vector2, crop: Rect2) -> bool:
+## [shape]: {} for a flat page, or {"mode", "radius"} for one bent about its centre at [pose].
+func present(pose: Transform3D, size: Vector2, crop: Rect2, shape: Dictionary = {}) -> bool:
 	if not surface or not api or not api.is_running() or api.get_session() != session:
 		hide(); return false
 	# Match OpenXRCompositionLayer's world -> XROrigin -> reference-frame transform.
+	var kind := 0.0
+	var radius := 0.0
+	if not shape.is_empty():
+		# The layer is placed by the centre of its cylinder or sphere, the page's middle along -Z.
+		kind = 1.0 if shape.mode == "horizontal" else 2.0
+		radius = float(shape.radius)
+		pose = pose * Transform3D(Basis.IDENTITY, Vector3(0, 0, radius))
 	var local := XRServer.get_reference_frame().affine_inverse() * XRServer.world_origin.affine_inverse() * pose
 	var q := local.basis.orthonormalized().get_rotation_quaternion()
 	var begin := Vector2i((crop.position * Vector2(pixels)).round())
 	var end := Vector2i((crop.end * Vector2(pixels)).round())
 	if stereo: begin = Vector2i.ZERO; end = pixels
 	var values := PackedFloat32Array([local.origin.x, local.origin.y, local.origin.z,
-		q.x, q.y, q.z, q.w, size.x, size.y, begin.x, begin.y, end.x - begin.x, end.y - begin.y, flip_mode])
+		q.x, q.y, q.z, q.w, size.x, size.y, begin.x, begin.y, end.x - begin.x, end.y - begin.y, flip_mode, kind, radius])
 	var space := api.get_play_space()
 	if values != _sent or space != _space or _address == 0:
 		_address = bridge.updateEyeAlpha(id, space, values, 1, alpha) if stereo else bridge.update(id, space, values)

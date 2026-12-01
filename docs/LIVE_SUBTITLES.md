@@ -28,11 +28,11 @@ Durable eligible jobs/caches follow the independent per-file settings policy (al
 
 An optional second text track has its own selection/timing and narration preference. The existing single-track route stays authoritative; bitmap tracks and active live recognition have separate availability limits. This is not hard-subtitle OCR or two arbitrary subtitle renderers. 3D text protection is hidden and forced off in this release, including persisted enabled settings.
 
-## Below-screen placement (0.16.3)
+## Below-screen placement
 
-Eligible flat and curved 2D, SBS/TB and spatial video can place text or bitmap subtitles below the screen. The opt-in control is last in subtitle styles and defaults off. It is remembered per file under the independent file-settings privacy policy and follows flat-video mode changes; immersive projection retains its existing subtitle route. It reuses track timing/styles and is separate from disabled 3D text protection or hard-subtitle detection.
+Eligible flat and curved 2D, SBS/TB and spatial video can place text or bitmap subtitles below the screen. The toggle is last in subtitle styles and defaults off. Since 0.19.4, your last choice carries over when you change videos or restart the player, regardless of per-file privacy settings. Compatible playback modes reuse the existing track timing and styles. Immersive projection uses its own subtitle layout.
 
-屏下字幕默认关闭并逐片保存，适用于兼容平面／曲面2D、SBS／TB与空间视频；沉浸投影沿用原路径。它不是本版关闭的3D文字保护或硬字幕OCR。
+屏下字幕开关位于字幕样式末尾，默认关闭，适用于兼容的平面／曲面 2D、SBS／TB 与空间视频。从 0.19.4 起，换片或重启播放器后沿用上次选择，与逐片配置隐私设置无关。兼容模式沿用原有的字幕同步与样式。沉浸投影使用自己的字幕布局。
 
 ## Ephemeral cast captions (0.16.5)
 

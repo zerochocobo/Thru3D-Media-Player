@@ -202,6 +202,39 @@ class MediaServerClientTest {
             assertEquals(listOf("bytes=0-0","bytes=100-163","bytes=164-227"),ranges.toList())
         }
     }
+    @Test fun capturedFileRetriesAnInconsistentSingleByteProbeAndValidatesTheRetry() {
+        val bytes = ByteArray(2048) { (it % 251).toByte() }
+        for (validRetry in listOf(true, false)) {
+            val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+            Fixture { _, headers, _ ->
+                val range = headers.getValue("range")
+                requests.add(range)
+                val (start, end) = range.removePrefix("bytes=").split('-').map(String::toInt)
+                val bad = end == 0 || !validRetry
+                val body = if (bad) bytes else bytes.copyOfRange(start, end + 1)
+                Reply(206, "Content-Range: bytes $start-$end/${bytes.size}\r\n", body)
+            }.use { fixture ->
+                fun source() = HttpRangeStreamSource(MediaServerAccount("web-video", "Video", fixture.url, ""), retryInvalidProbe = true) {
+                    MediaStreamLink(URI(fixture.url), "file", remote = true)
+                }
+                if (validRetry) {
+                    source().boundedRanges(8).use { current ->
+                        assertEquals(bytes.size.toLong(), current.size)
+                        current.open().use { reader ->
+                            val buffer = ByteArray(8)
+                            assertEquals(buffer.size, reader.read(1200L, buffer, buffer.size))
+                            assertArrayEquals(bytes.copyOfRange(1200, 1208), buffer)
+                        }
+                    }
+                    assertEquals(listOf("bytes=0-0", "bytes=0-1023", "bytes=1200-1207"), requests.toList())
+                } else {
+                    assertEquals("Invalid byte range", assertThrows(MediaServerFailure::class.java) { source() }.code)
+                    assertEquals(listOf("bytes=0-0", "bytes=0-1023"), requests.toList())
+                }
+            }
+        }
+    }
+
     @Test fun archiveHttpLocalRangesDoNotOverfetchTheBoundedEnd() {
         val ranges=java.util.concurrent.CopyOnWriteArrayList<String>()
         Fixture {_,headers,_->

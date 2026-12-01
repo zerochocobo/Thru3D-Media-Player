@@ -210,6 +210,23 @@ bool slot_fence_complete(const Slot& slot) {
     return result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED;
 }
 
+// Adapted from JZW5614's Dream Pro community fork (https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro,
+// d47eb9d5b): the JNI acquire takes the newest ready slot even before its producer fence signals and makes the
+// owner context wait on the GPU instead of skipping the frame. On for QIYU's VR700 runtime only (main.gd ->
+// setAcquireWait); Quest 2 showed neither gain nor cost (2026-11-30). debug.vrpp.mpv.acquire_wait=1/0 overrides.
+std::atomic<bool> acquire_wait_runtime{false};
+bool acquire_wait_enabled() {
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.vrpp.mpv.acquire_wait", value) > 0) return value[0] == '1';
+    return acquire_wait_runtime.load();
+}
+thread_local bool in_acquire_jni = false;
+struct AcquireJniScope final {
+    const bool previous = in_acquire_jni;
+    AcquireJniScope() { in_acquire_jni = true; }
+    ~AcquireJniScope() { in_acquire_jni = previous; }
+};
+
 // MPV ordinary APIs belong exclusively to control_thread. Render APIs and all
 // producer GL operations belong exclusively to render_thread. Neither a callback
 // nor the render thread waits for a control-thread operation to return.
@@ -248,6 +265,8 @@ struct Source final {
     std::atomic<uint64_t> dimensions{0}, last_epoch{0}, epoch_floor{0};
     std::atomic<int> source_rotation{0}; // output-frame rotation; RGBA bakes it once, decoder images do not
     std::atomic<uint64_t> rendered{0}, skipped{0}, published{0}, acquired{0}, released{0};
+    std::atomic<uint64_t> ready_server_waits{0};
+    const bool acquire_wait = acquire_wait_enabled();
     std::atomic<uint64_t> superseded_decoder_images{0}, decoder_recycle_waits{0};
     std::atomic<uint64_t> producer_render_us{0}, producer_slow_renders{0}; // frame renders on the producer thread
     std::atomic<uint64_t> seeks_started{0}, seeks_completed{0}, invalid_frames{0};
@@ -266,6 +285,9 @@ struct Source final {
     std::atomic<int> max_output_width{0};
     // Direct mode (Alpha): publish MPV's exported MediaCodec images; no full-resolution RGBA render.
     std::atomic<bool> direct{false};
+    // Normal playback: export the decoder image only where the output cap leaves it full size;
+    // a wider source keeps the scaled RGBA render. Alpha exports at full size whatever the cap.
+    std::atomic<bool> direct_keeps_cap{false};
     std::atomic<bool> dolby_profile5{false};
     // MediaCodec decoders that opened with Profile 5 RPU parsing (one per decoder init).
     std::atomic<int> dolby_rpu_decoders{0};
@@ -1579,7 +1601,9 @@ struct Source final {
                 // A decoder image can only be exported once. An explicit portrait effect refresh
                 // renders the retained source into a new full-size immutable colour lease instead.
                 if (texture_redraw) force_texture_redraw.store(false);
-                const bool direct_render = quest::can_export_decoder_image(direct.load(), texture_redraw, rotation,
+                const bool direct_requested = direct.load() &&
+                    !(direct_keeps_cap.load() && quest::output_cap_shrinks(width, height, rotation, max_output_width.load()));
+                const bool direct_render = quest::can_export_decoder_image(direct_requested, texture_redraw, rotation,
                     hardware_decoding.load(), needs_color_conversion());
                 if (direct_render) { out_width = 16; out_height = 8; } // MPV still selects and times the frame
                 if (target->color && (target->out_width != out_width || target->out_height != out_height)) {
@@ -1758,9 +1782,16 @@ struct Source final {
         for (auto& slot : slots) if (slot.phase == Phase::ready && slot.token > last_acquired_token &&
                                     slot.ticket.source_epoch >= epoch_floor.load() &&
                                     (slot.allow_repeat || slot.ticket.frame_id != last_acquired_id || slot.ticket.source_epoch != last_acquired_epoch)) {
-            if (slot_fence_complete(slot) && (!newest || slot.token > newest->token)) newest = &slot;
+            if ((!newest || slot.token > newest->token) && ((acquire_wait && in_acquire_jni) || slot_fence_complete(slot))) newest = &slot;
         }
         if (!newest) return "";
+        if (acquire_wait && in_acquire_jni && !slot_fence_complete(*newest)) {
+            // Phase::ready is published under frames_mutex only after the producer flushes
+            // this fence. Wait in the owner context before sampling the selected frame.
+            glWaitSync(newest->fence, 0, GL_TIMEOUT_IGNORED);
+            require(glGetError() == GL_NO_ERROR, "MPV GPU wait for flushed producer fence failed");
+            ready_server_waits.fetch_add(1, std::memory_order_relaxed);
+        }
         glDeleteSync(newest->fence); newest->fence = nullptr;
         require(glIsTexture(newest->color), "MPV shared texture is invisible in Godot context");
         newest->phase = Phase::acquired; last_acquired_token = newest->token; acquired.fetch_add(1);
@@ -1895,6 +1926,7 @@ struct Source final {
             ",\"rendered\":" + std::to_string(rendered.load()) + ",\"published\":" + std::to_string(published.load()) +
             ",\"skipped\":" + std::to_string(skipped.load()) + ",\"acquired\":" + std::to_string(acquired.load()) +
             ",\"released\":" + std::to_string(released.load()) + ",\"held_slots\":" + std::to_string(held) +
+            ",\"ready_server_waits\":" + std::to_string(ready_server_waits.load(std::memory_order_relaxed)) +
             ",\"superseded_decoder_images\":" + std::to_string(superseded_decoder_images.load()) +
             ",\"decoder_recycle_waits\":" + std::to_string(decoder_recycle_waits.load()) +
             ",\"producer_render_us\":" + std::to_string(producer_render_us.load()) +
@@ -2126,7 +2158,10 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_acquire(JNIEnv* env, jclass, jlong handle) {
-    try { return env->NewStringUTF(find(handle)->acquire_frame().c_str()); }
+    try {
+        const AcquireJniScope scope;
+        return env->NewStringUTF(find(handle)->acquire_frame().c_str());
+    }
     catch (const std::exception& failure) { error(env, failure); return nullptr; }
 }
 extern "C" JNIEXPORT jboolean JNICALL
@@ -2371,6 +2406,11 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setDirect(JNIEnv* env, jclas
     catch (const std::exception& failure) { error(env, failure); }
 }
 extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setDirectKeepsCap(JNIEnv* env, jclass, jlong handle, jboolean enabled) {
+    try { find(handle)->direct_keeps_cap.store(enabled == JNI_TRUE); }
+    catch (const std::exception& failure) { error(env, failure); }
+}
+extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setFrameCap(JNIEnv* env, jclass, jlong handle, jint fps) {
     try {
         require(fps >= 0 && fps <= 240, "MPV frame cap out of range");
@@ -2424,6 +2464,11 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_requestClose(JNIEnv* env, jc
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setPrivacy(JNIEnv*, jclass, jboolean enabled) {
     playback_privacy.store(enabled == JNI_TRUE);
+}
+// Sources opened afterwards take it (see acquire_wait_enabled).
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setAcquireWait(JNIEnv*, jclass, jboolean enabled) {
+    acquire_wait_runtime.store(enabled == JNI_TRUE);
 }
 // Compositor cadence for layer playback (patch 0006): one predicted display time on the OpenXR
 // clock (CLOCK_MONOTONIC on Android runtimes) and the refresh period. MediaCodec releases then

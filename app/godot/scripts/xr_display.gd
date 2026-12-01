@@ -127,9 +127,19 @@ func _apply_requested_mode() -> bool:
 	status_changed.emit()
 	return true
 
+## Window passthrough: the camera runs (alpha blend) but the scenery stays, drawn by the backdrop;
+## only the window's hole in the eye buffers lets the room through.
+var keep_scenery := false
+
+func set_keep_scenery(enabled: bool) -> void:
+	if enabled == keep_scenery: return
+	keep_scenery = enabled
+	if environment: _set_background(applied_passthrough)
+
 func _set_background(transparent: bool) -> void:
 	# Browser pages remain native underlays when their entire menu is hidden.
 	var layer := (video_layer or menu_layers or browser_layer or book_layers) and not preview
+	var keep := transparent and keep_scenery and backdrop != null
 	viewport.transparent_bg = transparent or layer
 	environment.sky = null if transparent or layer else scenery
 	environment.sky_rotation = scenery_rotation
@@ -138,7 +148,7 @@ func _set_background(transparent: bool) -> void:
 	environment.background_mode = Environment.BG_SKY if scenery and not transparent and not layer else Environment.BG_COLOR
 	environment.background_color = Color(0, 0, 0, 0) if transparent or layer else Color(0.035, 0.045, 0.06, 1.0)
 	if backdrop:
-		backdrop.visible = layer and not transparent
+		backdrop.visible = (layer and not transparent) or keep
 		backdrop.material_override = _spatial_backdrop if _spatial_backdrop else _panorama_backdrop
 		var material := backdrop.material_override as ShaderMaterial
 		material.set_shader_parameter("orientation", Basis.from_euler(scenery_rotation).inverse())
@@ -270,6 +280,7 @@ func _apply_refresh() -> void:
 	if debug_refresh > 0.0: rate = debug_refresh
 	if rate <= 0.0 or is_equal_approx(rate, _requested_refresh): return
 	_requested_refresh = rate; _requested_ms = Time.get_ticks_msec()
+	if _refresh_fixed(): return
 	if not is_equal_approx(rate, xr.display_refresh_rate): set_refresh_rate(rate)
 
 ## Called every frame: repeats the last request while the runtime reports another rate.
@@ -277,8 +288,27 @@ func check_refresh() -> void:
 	if _requested_refresh <= 0.0 or not (xr is OpenXRInterface) or not xr.is_initialized() or preview: return
 	if is_equal_approx(xr.display_refresh_rate, _requested_refresh): return
 	if Time.get_ticks_msec() - _requested_ms < REFRESH_RETRY_MS: return
+	if _refresh_fixed(): return
 	_requested_ms = Time.get_ticks_msec()
 	set_refresh_rate(_requested_refresh)
+
+## A runtime whose current rate is missing from its own list cannot be switched: the Dream Pro (A7-P / A7-B)
+## Monado (VR700/SXR) lists only 90 Hz, shows 72, and every request reset its frame pacer for a
+## second before SXR pulled it back to 72 - one reset every 2 s for a whole session (5C4MDV2Y,
+## 2026-11-30). Quest and PICO always report a listed rate; 0 (not known yet) keeps requesting.
+static func refresh_unswitchable(current: float, available: Array) -> bool:
+	if not is_finite(current) or current <= 0.0 or available.is_empty(): return false
+	return not available.any(func(rate): return absf(float(rate) - current) < 0.5)
+
+var _refresh_fixed_logged := false
+func _refresh_fixed() -> bool:
+	var current: float = xr.display_refresh_rate
+	var available := available_refresh_rates()
+	if not refresh_unswitchable(current, available): return false
+	if not _refresh_fixed_logged:
+		_refresh_fixed_logged = true
+		DiagnosticLog.record("xr_refresh_fixed", {"current": current, "available": available, "requested": _requested_refresh})
+	return true
 
 func available_refresh_rates() -> Array:
 	if not (xr is OpenXRInterface) or not xr.is_initialized() or preview: return []

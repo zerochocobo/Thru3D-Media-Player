@@ -80,6 +80,30 @@ func _run() -> void:
 	_check(menu.view == "gallery" and menu._cards.size() == GalleryView.PER_PAGE, "The gallery shows eight scenes a page")
 	_check(commands.back() == ["gallery_anchor", str(newest_first[0].slug)], "Where the viewer is in the gallery is noted by its first scene")
 	await save_frame(viewport, camera, menu, output.path_join("gallery.png"))
+	_check(gallery.rows.all(func(row): return row.category != "" and GalleryView.CATEGORIES.has(row.category)), "Every shipped scene has a browse category")
+	for film in GalleryView.FILMS:
+		_check(not GalleryView.film_rows(gallery.rows,film).is_empty(), "Movie collection has scenes: " + film)
+	menu._activate(GalleryView.CATEGORY)
+	await save_frame(viewport,camera,menu,output.path_join("categories.png"))
+	menu._activate(GalleryView.OPTION+1)
+	_check(menu._cards.all(func(card): return card.category=="home"), "The home filter only shows home interiors")
+	menu._activate(menu.NEXT)
+	menu._activate(GalleryView.FILM_PICKS)
+	await save_frame(viewport, camera, menu, output.path_join("movie-picks.png"))
+	menu._activate(GalleryView.OPTION+5)
+	_check(menu._cards.size()==3 and menu._cards[0].slug=="backrooms_vr", "Horror picks use editorial order across browse categories")
+	_press(menu,"backrooms_vr")
+	_check(commands.back()==["gallery_get","backrooms_vr"], "A movie pick uses the same download action")
+	menu.navigate_back(); menu.navigate_back()
+	_check(menu.view=="gallery" and menu.gallery_category=="home" and menu.page==1, "Back from a film restores category and page")
+	for language in ["zh_Hant","en","ja"]:
+		I18n.use(language); menu.refresh()
+		var category: Dictionary = menu._buttons.filter(func(button): return button.target==GalleryView.CATEGORY)[0]
+		var picks: Dictionary = menu._buttons.filter(func(button): return button.target==GalleryView.FILM_PICKS)[0]
+		_check(not category.rect.intersects(picks.rect) and menu._tips[GalleryView.CATEGORY]==I18n.t("Home interiors"), "The translated category and film selectors fit: "+language)
+		await save_frame(viewport,camera,menu,output.path_join("gallery-%s.png"%language))
+	I18n.use("zh")
+	menu._activate(GalleryView.CATEGORY); menu._activate(GalleryView.OPTION)
 
 	var first := str(newest_first[0].slug)
 	var second := str(newest_first[1].slug)
@@ -91,13 +115,67 @@ func _run() -> void:
 	# One on show, one here, one coming down, one waiting, one that failed, one withdrawn.
 	installed[first] = "a1"
 	installed[second] = "b2"
-	scenes.rows = [{"id": "a1", "title": "x", "added": 1, "summary": {}}, {"id": "b2", "title": "y", "added": 2, "summary": {}}]
+	scenes.rows = [{"id": "a1", "origin": first, "title": "x", "added": 1, "summary": {}}, {"id": "b2", "origin": second, "title": "y", "added": 2, "summary": {}}]
 	scenes.active = "a1"
 	gallery.states[third] = {"state": Gallery.QUEUED}
 	gallery.states[fourth] = {"state": Gallery.FAILED, "error": "No connection"}
 	gallery.states[fifth] = {"state": Gallery.WITHDRAWN}
 	menu.refresh()
 	await save_frame(viewport, camera, menu, output.path_join("gallery-states.png"))
+	var personal: RefCounted = menu.collection_view
+	var star: Dictionary = menu._buttons.filter(func(button): return button.target==personal.STARS+1)[0]
+	var origin: Vector3 = star.node.global_position + Vector3.BACK*.5
+	var direction := Vector3.FORWARD
+	menu.update_pointer("left_hand",origin,direction,true)
+	_check(menu.ray_hit(origin,direction).get("target")==personal.STARS+1 and personal.stars[1].node.visible, "Hover reveals a separately hittable star")
+	var sent_before_star := commands.size()
+	menu.press_pointer("left_hand",origin,direction,true); menu.release_pointer("left_hand",origin,direction,true)
+	_check(library.collection.favorites==["gallery:"+second] and sent_before_star==commands.size(), "Pressing the star only favorites the scene")
+	menu.navigate_back(); menu._activate(personal.FILTER); menu._activate(personal.OPTION+1)
+	_check(menu.personal_filter()=="favorites" and menu._cards.back().id=="b2", "The local favorites filter sees the same gallery scene")
+	menu._activate(menu.CARD+menu._cards.size()-1)
+	_check(commands.back()==["scene_select","b2"], "A favorited scene opens its local copy")
+	var cinema := menu._cards.find_custom(func(row): return row.get("builtin",false) and row.id=="cinema")
+	menu._activate(personal.STARS+cinema)
+	var favorite_cards: Array = menu._cards.filter(func(row): return row.id=="cinema")
+	_check(favorite_cards.size()==2 and library.collection.favorites.front()=="builtin:cinema", "A built-in favorite is also available in the personal row")
+	await save_frame(viewport,camera,menu,output.path_join("my-favorites.png"))
+	menu._activate(personal.STARS+cinema)
+	menu._activate(menu.MANAGE); menu._activate(menu.BULK); menu._activate(menu.SELECT_ALL); menu._activate(personal.TAGS)
+	menu._activate(personal.NEW_TAG); menu.editor.cancel(); menu.draft="睡前"; menu._activate(menu.SAVE)
+	var tag: String = library.collection.tag_named("睡前")
+	_check(not tag.is_empty() and library.collection.tags[tag].members.size()==2, "Creating a tag for a batch tags both scenes")
+	_check(library.collection.name_tag("","客厅",["gallery:"+second]),"One scene can belong to another personal tag")
+	menu.refresh()
+	var option: int=personal.OPTION+personal.options.find(tag)
+	menu._activate(option); menu._activate(option)
+	_check(library.collection.tags[tag].members.size()==2, "Batch removal and assignment can be repeated")
+	_check(library.collection.tags[library.collection.tag_named("客厅")].members==["gallery:"+second],"Bulk tagging leaves other memberships intact")
+	await save_frame(viewport,camera,menu,output.path_join("personal-tags.png"))
+	menu._activate(personal.EDIT_TAGS); menu._activate(personal.OPTION+personal.options.find(tag)); menu._activate(personal.RENAME_TAG)
+	menu.editor.cancel(); menu.draft="晚间"; menu._activate(menu.SAVE)
+	var restored := Library.new()
+	restored.directory=library.directory; restored.load_catalog()
+	_check(restored.collection.tag_named("晚间")==tag and restored.collection.tags[tag].members.size()==2 and restored.collection.filters.global=="favorites" and restored.collection.favorites==["gallery:"+second], "Tags, members, favorite order and filter survive a restart")
+	restored.collection.persist = func(): return true
+	restored.collection.toggle_favorite("scene:one")
+	restored.collection.toggle_members(tag,["scene:one"])
+	restored.collection.sync_scenes({"one":{"origin":second}})
+	_check(restored.collection.favorites==["gallery:"+second] and restored.collection.tags[tag].members==["gallery:"+second],"Reconciles a previously imported gallery copy and removes deleted memberships")
+	restored.collection.persist = func(): return false
+	_check(not restored.collection.toggle_favorite("builtin:cinema") and not restored.collection.favorites.has("builtin:cinema"),"Failed save rolls back the favorite")
+	restored.free()
+	menu._activate(personal.OPTION+personal.options.find(tag)); menu._activate(personal.DELETE_TAG); menu._activate(menu.CONFIRM)
+	_check(not library.collection.tags.has(tag) and library.collection.tags.size()==1 and scenes.rows.size()==2, "Deleting one tag keeps the scenes and other tags")
+	menu.open("global"); menu._activate(personal.FILTER)
+	var home_tag: String = library.collection.tag_named("客厅")
+	menu._activate(personal.OPTION+personal.options.find(home_tag))
+	_check(menu.personal_filter()==home_tag and menu._cards.back().id=="b2","Picking a custom tag shows just its members in My scenes")
+	menu.show_added_scene()
+	_check(menu.personal_filter()=="" and menu._cards.back().id=="a1","Import temporarily reveals the unfiltered list")
+	menu.open("global")
+	_check(menu.personal_filter()==home_tag,"Reopening restores the user's chosen tag after import")
+	menu.open("global"); menu._activate(personal.FILTER); menu._activate(personal.OPTION); menu._activate(menu.GALLERY)
 	_press(menu, second)
 	_check(commands.back() == ["scene_select", "b2"], "A scene already here opens")
 	_press(menu, third)

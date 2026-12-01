@@ -86,6 +86,10 @@ func check_png_backgrounds(main: Node, viewport: SubViewport) -> void:
 		var saved := str(main.photo_background.custom_path)
 		var header := preload("res://scripts/image_info.gd").read_header(saved)
 		check(header.width == header.height * 2, "Stored sky is one complete 2:1 eye %d" % index)
+		if item[1] or geometry == 1:
+			check(header.codec == "rgba", "Projected sky persists upload-ready pixels without PNG encoding %d" % index)
+		else:
+			check(FileAccess.get_sha256(saved) == FileAccess.get_sha256(source), "Mono sky keeps the original file bytes %d" % index)
 		var sky_image: Image = main.photo_background._custom.get_image()
 		var color := sky_image.get_pixel(sky_image.get_width()/2,sky_image.get_height()/2)
 		check(color.is_equal_approx(Color.BLUE if item[3] else Color.RED), "Sky respects selected left eye and swap %d" % index)
@@ -93,7 +97,7 @@ func check_png_backgrounds(main: Node, viewport: SubViewport) -> void:
 		restored.directory = main.photo_background.directory; restored.choice = "custom"
 		restored.set_library_asset(saved,main.photo_background.custom_title,main.photo_background.custom_orientation)
 		root.add_child(restored); await settle(restored)
-		check(restored.error.is_empty() and restored.ready_sky()!=null and restored._custom.get_size() == main.photo_background._custom.get_size(), "Normalized PNG sky reloads without cropping twice %d" % index)
+		check(restored.error.is_empty() and restored.ready_sky()!=null and restored._custom.get_size() == main.photo_background._custom.get_size(), "Stored sky reloads without cropping twice %d" % index)
 		restored.free()
 		check(FileAccess.file_exists(source), "PNG source survives import %d" % index)
 	# Legacy consumer ownership remains safe; modal confirmation is covered by scenery integration.

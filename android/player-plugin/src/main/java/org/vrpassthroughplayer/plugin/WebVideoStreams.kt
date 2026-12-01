@@ -56,7 +56,8 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
             }
             // Deliberately fail an expired lease. Refresh must first prove byte identity; silently
             // reusing old cached bytes for a different representation can corrupt playback.
-            val source = HttpRangeStreamSource(MediaServerAccount("web-video", "Web video", "http://127.0.0.1", "")) {
+            val source = HttpRangeStreamSource(MediaServerAccount("web-video", "Web video", "http://127.0.0.1", ""),
+                retryInvalidProbe = track.formatId == "captured-file") {
                 MediaStreamLink(track.url, "${descriptor.page.id}:${track.formatId}", remote = true, headers = track.headers)
             }
             // Some Bilibili CDN edges accept finite ranges but ignore an open-ended range.

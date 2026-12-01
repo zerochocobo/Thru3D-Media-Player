@@ -29,6 +29,7 @@ var _rotation := 0
 var _rotate_at := 0
 var _plan_at := 0
 var _scrolling := false
+var _pointed := {}
 
 func _init(browser: RefCounted) -> void:
 	_owner = weakref(browser)
@@ -106,6 +107,7 @@ func _wanted(browser: RefCounted, now: int) -> Array:
 		_last_focus = ""
 		_rebind_until = 0
 	if _scrolling or not _visible(pointed): pointed = {}
+	_pointed = pointed
 	var background := _visible(autoplay)
 	if browser.view == "picture": return [autoplay] if background else []
 	if not auto_covers:
@@ -159,12 +161,21 @@ func _select(browser: RefCounted, now: int) -> void:
 	var busy := 0
 	for slot in _wanted(browser, now):
 		var track: Track = _tracks.get(slot.key)
+		var due := now if browser.view == "picture" else now + DWELL_MS
+		# Without a pointer only natively animated images play; a backdrop swap needs hover.
+		var own_only := not is_same(slot, _pointed)
+		if track != null:
+			if own_only and not track.narrow():
+				track.close(menu)
+				_tracks.erase(slot.key)
+				track = null
+			elif not own_only: track.widen(due)
 		if track == null or not track.finished:
 			if busy >= MAX_PLAYING: continue
 			busy += 1
 		if track == null:
 			if not Methods.supports(menu.platform, "media_artwork_start"): continue
-			track = Track.new(slot, now if browser.view == "picture" else now + DWELL_MS)
+			track = Track.new(slot, due, own_only)
 		else: track.rebind(menu, slot)
 		kept[slot.key] = track
 	for key in _tracks:

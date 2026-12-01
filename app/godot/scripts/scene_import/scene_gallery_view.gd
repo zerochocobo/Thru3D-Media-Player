@@ -8,6 +8,59 @@ const ROWS := 2
 const PER_PAGE := COLUMNS * ROWS
 const HEIGHT := 0.83
 const FIRST_ROW := 0.30
+const CATEGORIES := {"": "All scenes", "home": "Home interiors", "public": "Public places", "outdoors": "Outdoors", "scifi": "Sci-fi", "spooky": "Spooky"}
+const FILMS := {"romance": "Romance", "cozy": "Cozy at home", "action": "Martial arts & action", "family": "Family films", "scifi": "Sci-fi adventure", "horror": "Horror films"}
+const CATEGORY := 13100
+const FILM_PICKS := 13101
+const OPTION := 13110
+
+static func film_rows(rows: Array, film: String) -> Array:
+	var picks := rows.filter(func(row): return row.get("film_picks", {}).has(film))
+	picks.sort_custom(func(a, b): return int(a.film_picks[film]) < int(b.film_picks[film]))
+	return picks
+
+static func draw_categories(menu: Node) -> void:
+	var keys := CATEGORIES.keys()
+	for i in keys.size():
+		menu._button(OPTION + i, I18n.t(CATEGORIES[keys[i]]), Vector2((i % 3 - 1) * .45, menu._top - .25 - (i / 3) * .13),
+			Vector2(.42, .095), true, "", menu.gallery_category == keys[i])
+
+static func draw_films(menu: Node) -> void:
+	var rows: Array = state(menu).get("rows", [])
+	menu._cards.clear()
+	for i in FILMS.size():
+		var film: String = FILMS.keys()[i]
+		var picks := film_rows(rows, film)
+		var size := Vector2(.425, .245)
+		menu._button(OPTION + i, "", Vector2((i % 3 - 1) * .455, menu._top - .29 - (i / 3) * .26), size, not picks.is_empty())
+		var node: Node3D = menu._buttons.back().node
+		if not picks.is_empty() and is_instance_valid(menu.scene_import):
+			var picture: Texture2D = menu.scene_import.gallery_preview(str(picks[0].slug))
+			if picture:
+				var cover: MeshInstance3D = menu._quad(Vector2(.409,.181), Vector3(0,.023,.006), Color.WHITE, 12)
+				cover.material_override = menu._material(Color.WHITE, 12)
+				cover.material_override.albedo_texture = picture
+				cover.material_override.uv1_scale = Vector3(1,.79,1)
+				cover.material_override.uv1_offset = Vector3(0,.105,0)
+				node.add_child(cover)
+		menu._left(I18n.t(FILMS[film]), Vector2(-.19,-.094), menu.TEXT_BODY, .38, menu.UiTheme.color("label"), node)
+
+static func action(menu: Node, target: int) -> bool:
+	if target == CATEGORY:
+		menu.modal = "gallery_categories"
+	elif target == FILM_PICKS:
+		menu.view = "gallery_films"
+	elif target >= OPTION and target < OPTION + CATEGORIES.size() and menu.modal == "gallery_categories":
+		menu.gallery_category = CATEGORIES.keys()[target - OPTION]
+		menu.modal = ""
+		menu.page = 0
+	elif target >= OPTION and target < OPTION + FILMS.size() and menu.view == "gallery_films":
+		menu.gallery_film = FILMS.keys()[target - OPTION]
+		menu.view = "gallery_pick"
+		menu.page = 0
+	else: return false
+	menu.refresh()
+	return true
 
 static func state(menu: Node) -> Dictionary:
 	var gallery: Variant = menu._scene_state().get("gallery")
@@ -30,6 +83,15 @@ static func page_of(rows: Array, slug: String) -> int:
 
 static func draw(menu: Node) -> void:
 	var rows: Array = state(menu).get("rows", [])
+	var browse: bool = menu.view == "gallery"
+	if browse:
+		var label := I18n.t(CATEGORIES.get(menu.gallery_category, "All scenes"))
+		menu.dropdown_button(CATEGORY, label, Vector2(.00, menu._top-.10), .32)
+		menu._button(FILM_PICKS, I18n.t("Movie picks"), Vector2(.38,menu._top-.10), Vector2(.37,.075))
+		if not menu.gallery_category.is_empty():
+			rows = rows.filter(func(row): return row.get("category") == menu.gallery_category)
+	else:
+		rows = film_rows(rows, menu.gallery_film)
 	var pages := maxi(1, ceili(rows.size() / float(PER_PAGE)))
 	if not menu.gallery_placed:
 		# First visit since the app started: the page last left on, wherever its scene now sits;
@@ -42,7 +104,7 @@ static func draw(menu: Node) -> void:
 				if not using.is_empty() and str(card.get("id", "")) == using: noted = str(card.slug)
 		menu.page = page_of(rows, noted)
 	menu.page = clampi(menu.page, 0, pages - 1)
-	menu.gallery_page = menu.page
+	if browse: menu.gallery_page = menu.page
 	menu._cards.clear()
 	var chosen: String = menu._chosen()
 	var line := ""
@@ -57,10 +119,11 @@ static func draw(menu: Node) -> void:
 		if str(card.state) == Gallery.WITHDRAWN and str(card.entry).is_empty() and line.is_empty(): line = I18n.t("Withdrawn for copyright or other reasons")
 	menu._paging(pages, menu._bottom + 0.12)
 	var first: String = str(menu._cards[0].slug) if not menu._cards.is_empty() else ""
-	if first != menu.gallery_anchor:
+	if browse and menu.gallery_category.is_empty() and first != menu.gallery_anchor:
 		menu.gallery_anchor = first
 		menu.command.emit("gallery_anchor", first)
 	# Beside the paging: why a card is greyed. The credit of the scene in use is the menu's corner line.
+	if rows.is_empty(): line = I18n.t("No scenes in this collection")
 	menu._left(line, Vector2(menu.LEFT + 0.40, menu._bottom + 0.12), menu.TEXT_AUX, 0.92, menu.MUTED)
 
 static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, chosen: String) -> void:
@@ -90,7 +153,7 @@ static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, chos
 		node.add_child(image)
 	else: menu._icon("cube", Vector3(0, layout.image_y, 0.007), 0.065, menu.MUTED, node)
 	var ink: Color = menu.MUTED if gone else menu.UiTheme.color("label")
-	menu._left(title(card), layout.caption, menu.TEXT_AUX, layout.caption_width, ink, node)
+	menu._left(title(card), layout.caption, menu.TEXT_AUX, layout.caption_width - (.042 if installed else 0.0), ink, node)
 	menu._tips[menu.CARD + index] = title(card) + " · " + credit(card)
 	if kind == Gallery.LOADING:
 		menu._loading_overlay(node, layout, "%d%%" % roundi(float(card.progress) * 100.0))
@@ -120,6 +183,8 @@ static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, chos
 		var megabytes := "%d MB" % maxi(1, ceili(float(card.bytes) / 1048576.0))
 		_chip(menu, node, size, layout, "info" if kind == Gallery.FAILED else "download", megabytes, kind == Gallery.FAILED)
 		if kind == Gallery.FAILED: menu._tips[menu.CARD + index] = I18n.t(str(card.error)) + " · " + title(card)
+	if installed:
+		menu.collection_view.draw_star(menu, index, point, size, layout.caption.y, "gallery:" + str(card.slug))
 
 ## The small label in a card's top-left corner.
 static func _chip(menu: Node, node: Node3D, size: Vector2, layout: Dictionary, icon: String, text: String, alarm: bool = false) -> void:

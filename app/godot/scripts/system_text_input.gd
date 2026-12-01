@@ -3,8 +3,8 @@ const ChineseInput := preload("res://scripts/chinese_input.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const CUSTOM_CONTEXTS := ["cloud_search", "media_server_search", "web_library_search", "web_library_title", "subtitle_filter",
-	"voice-name", "background_name", "file_rename", "playlist_name", "smb_name", "smb_user", "account_name", "account_username", "archive_password"]
-const OPENXR_CUSTOM_CONTEXTS := ["smb_user", "file_rename", "playlist_name"]
+	"voice-name", "background_name", "scene_tag", "file_rename", "playlist_name", "smb_name", "smb_user", "account_name", "account_username", "archive_password"]
+const OPENXR_CUSTOM_CONTEXTS := ["smb_user", "file_rename", "playlist_name", "scene_tag"]
 const LATIN_CONTEXTS := ["smb_user", "account_username", "archive_password"]
 ## Addresses start in Latin wherever the in-app keyboard edits them.
 const ADDRESS_CONTEXTS := ["web_browser", "web_home", "web_video", "web_library_url", "smb_host", "dlna_host", "dlna_port"]
@@ -27,7 +27,7 @@ var draft_adopted := false
 
 ## QIYU shows no system IME in VR (user, 2026-11-19: web sign-in fields took no input): every
 ## field uses the in-app keyboard there, without its switch to the invisible system keyboard.
-static func system_keyboard_hidden() -> bool: return QiyuController.runtime
+static func system_keyboard_hidden() -> bool: return ChineseInput.system_ime_hidden()
 
 static func uses_custom(tag: String) -> bool:
 	if system_keyboard_hidden(): return true

@@ -11,8 +11,6 @@ from collections import Counter
 ROOT = Path(__file__).resolve().parents[1]
 PATTERN = re.compile(r"CompressFormat\s*\.\s*PNG|\bsave_png(?:_to_buffer)?\s*\(|\b(?:png_write\w*|stbi_write_png\w*)\s*\(")
 EXCEPTIONS = {
-    # Persistent, user-selected background/creation assets; not per-load bridge files.
-    "app/godot/scripts/app_background.gd": ['if image.save_png(path) != OK: return {}'],
     # The reader's paper picture: made once when chosen, kept in the app's files for the book pages to print.
     "app/godot/scripts/book_paper_picture.gd": ['return texture.save_png(PATH) == OK'],
     "app/godot/scripts/puzzle/puzzle_store.gd": [
@@ -62,7 +60,8 @@ def self_test():
     assert violations('new.gd', 'image.save_png_to_buffer()')
     assert violations('new.cpp', 'stbi_write_png(path, w, h, 4, pixels, stride);')
     assert not violations('new.gd', 'image.load_png_from_buffer(bytes)')
-    path = 'app/godot/scripts/app_background.gd'
+    assert violations('app/godot/scripts/app_background.gd', 'if image.save_png(path) != OK: return {}')
+    path = 'app/godot/scripts/book_paper_picture.gd'
     allowed = EXCEPTIONS[path][0]
     assert not violations(path, allowed)
     assert violations(path, allowed + '\n' + allowed)

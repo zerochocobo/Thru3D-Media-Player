@@ -10,6 +10,15 @@ class InputMain extends "res://scripts/main.gd":
 	var commits: Array[float] = []
 	func _ray(hand: String) -> Variant: return super(hand) if hand == "mouse" else rays.get(hand)
 	func _save_playback_adjustments() -> void: commits.append(video.screen_rotation)
+	var roaming: RefCounted
+	func _move_host() -> Object: return roaming
+
+class Roam extends RefCounted:
+	var interaction := "move"
+	var polls := 0
+	func suspend() -> void: pass
+	func cancel_pointer(_hand: String) -> void: pass
+	func poll_sticks(_left: Vector2, _right: Vector2, _delta: float) -> void: polls += 1
 
 func _initialize() -> void: call_deferred("run")
 func check(ok: bool, message: String) -> void:
@@ -72,6 +81,50 @@ func run() -> void:
 		var count := main.commits.size()
 		main._on_controller_release("trigger_click", "right_hand")
 		check(video.screen_rotation == angle and main.commits.size() == count and main._grab.is_empty(), "A click without dragging does not rotate or commit")
+	# Bindable quarter turns: no default key, offered to flat video only, usable from grip + trigger.
+	main.rays.clear(); main._update_screen_rotation_control(); video.set_screen_rotation(0)
+	var keys: RefCounted = main.controller_bindings
+	check(["rotate_left", "rotate_right"].all(func(id): return keys.definition(id).scope == "video_flat" and keys.bindings(id).is_empty()), "Rotation actions start without a key and belong to flat video")
+	check(main._shortcut_block_reason("rotate_right") == "", "A flat video accepts the rotation shortcut")
+	var saves := main.commits.size()
+	main._execute_shortcut("rotate_right")
+	check(video.screen_rotation == 90 and main.commits == main.commits.slice(0, saves) + [90.0], "One press turns the picture a quarter clockwise and saves it")
+	main._execute_shortcut("rotate_left"); main._execute_shortcut("rotate_left")
+	check(video.screen_rotation == -90, "The other action turns it back the other way")
+	video.set_screen_rotation(100); main._execute_shortcut("rotate_right")
+	check(absf(video.screen_rotation) == 180, "A press lands on the next quarter turn")
+	main._execute_shortcut("rotate_right")
+	check(video.screen_rotation == -90, "Turning continues past upside-down")
+	var chord: Dictionary = keys.bind("right_hand", "stick_right", keys.MODIFIERS)
+	check(keys.place("rotate_right", chord, "video_flat").get("ok", false), "The grip + trigger combination takes the rotation")
+	for modifier in keys.MODIFIERS: keys.press("right_hand", modifier)
+	check(keys.resolve("right_hand", "stick_right", "video_flat") == "rotate_right" and keys.resolve("right_hand", "stick_right", "video_immersive") != "rotate_right", "The combination turns flat video only")
+	for modifier in keys.MODIFIERS: keys.release("right_hand", modifier)
+	main.settings.set_value("screen", "edit_locked", true); saves = main.commits.size()
+	main._execute_shortcut("rotate_left")
+	check(video.screen_rotation == -90 and main.commits.size() == saves, "A locked screen ignores the rotation shortcut")
+	main.settings.set_value("screen", "edit_locked", false)
+	# Walking through a scene owns the plain keys; the viewer's own combination still turns the screen.
+	var roam := Roam.new(); main.roaming = roam; video.set_screen_rotation(0); menu.dismiss()
+	check(main._route_controller_button("ax_button", "right_hand") == "blocked.cinema_movement", "The fixture walks: plain A is kept from playback")
+	main._on_controller_release("ax_button", "right_hand")
+	check(main._shortcut_allowed("move_video") and not main._shortcut_allowed("play"), "Walking still lets the grip take hold of the screen")
+	main._on_controller_button("grip_click", "right_hand")
+	check(main._route_controller_button("trigger_click", "right_hand") == "routed.chord_modifier" and not menu.visible, "With grip held, the trigger completes the combination without calling the controls")
+	main._process_stick_input(Vector2.ZERO, Vector2.ZERO, 1.0 / 72.0)
+	saves = main.commits.size()
+	check(main._process_stick_input(Vector2.ZERO, Vector2(1, 0), 1.0 / 72.0) == "routed.cinema_chord" and video.screen_rotation == 90 and main.commits.size() == saves + 1,
+		"The combination's stick turns the screen while walking")
+	main._process_stick_input(Vector2.ZERO, Vector2(1, 0), 1.0 / 72.0)
+	check(video.screen_rotation == 90 and roam.polls == 0, "One turn per push, and the push does not walk")
+	main._process_stick_input(Vector2(1, 0), Vector2.ZERO, 1.0 / 72.0)
+	check(video.screen_rotation == 90 and roam.polls == 0, "The other hand's stick waits while the combination is held")
+	main._on_controller_release("trigger_click", "right_hand"); main._on_controller_release("grip_click", "right_hand")
+	main._process_stick_input(Vector2.ZERO, Vector2.ZERO, 1.0 / 72.0)
+	main._process_stick_input(Vector2.ZERO, Vector2(1, 0), 1.0 / 72.0)
+	check(video.screen_rotation == 90 and roam.polls > 0, "Released, the stick walks again")
+	main.roaming = null
+	video.set_screen_rotation(0)
 	check(video.subtitle_transform().basis.is_equal_approx(Basis.IDENTITY), "Rotation leaves subtitles upright")
 	video.set_screen_rotation(0)
 	menu.visible = true; menu.section = 0; menu._adjustment = ""; menu.refresh()

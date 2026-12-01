@@ -99,6 +99,9 @@ internal class LocalStreamServer : Closeable {
     fun cachedArchive(url: String): Boolean = token(url)?.let { sources[it] is CachedRarSource } == true
     fun progress(url: String): TransferMeter.Snapshot? = token(url)?.let { meters[it]?.snapshot() }
     fun failure(url: String): PlaybackFailure? = token(url)?.let { diagnostics[it]?.failure() }
+    /** Upstream request state of a remote source (OriginReadState), empty for other sources. */
+    fun readState(url: String): Map<String, Long> =
+        token(url)?.let { sources[it]?.readSnapshot()?.filterKeys { key -> key.startsWith("origin_") } } ?: emptyMap()
     fun shareReadAhead(url: String) { token(url)?.let { key -> sources[key]?.shareReadAhead { meters[key]?.add(it) } } }
     fun listeningInput(url: String): ListeningInput? {
         val key=token(url) ?: return null

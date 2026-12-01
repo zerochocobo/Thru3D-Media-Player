@@ -2752,12 +2752,17 @@ func background_issue() -> String:
 	if loading: return rules.LOADING
 	if not error.is_empty(): return rules.READ
 	if _texture == null or _size.x <= 0 or _size.y <= 0: return rules.OPEN
-	if _metadata.get("raw_rgba", false): return rules.EXPORT
+	var sampled := not str(_metadata.get("background_original", "")).is_empty()
+	if _metadata.get("raw_rgba", false) and not sampled: return rules.EXPORT
+	var size := _size
+	if sampled:
+		size = Vector2(_metadata.width, _metadata.height)
+		if int(_metadata.get("orientation", 1)) >= 5: size = Vector2(size.y, size.x)
 	if not Info.panorama_rect(_metadata).is_equal_approx(Vector4(0,0,1,1)): return rules.CROP
-	if not rules.size_issue(_size).is_empty(): return rules.DIMENSIONS
+	if not rules.size_issue(size).is_empty(): return rules.DIMENSIONS
 	if geometry not in [1,3]:
-		return rules.PROJECTION if rules.source_supported(_size,3,stereo_sbs,top_bottom) or rules.source_supported(_size,1,stereo_sbs,top_bottom) else rules.RATIO
-	if not rules.source_supported(_size,geometry,stereo_sbs,top_bottom): return rules.LAYOUT
+		return rules.PROJECTION if rules.source_supported(size,3,stereo_sbs,top_bottom) or rules.source_supported(size,1,stereo_sbs,top_bottom) else rules.RATIO
+	if not rules.source_supported(size,geometry,stereo_sbs,top_bottom): return rules.LAYOUT
 	return ""
 
 func can_spatial() -> bool:
@@ -2864,7 +2869,7 @@ func _process_spatial() -> void:
 	material.set_shader_parameter("spatial_hidden",_spatial.visible and _spatial.coverage>0.999)
 
 func background_source() -> Dictionary:
-	return {"path": _metadata.get("path", ""), "orientation": _metadata.get("orientation", 1),
+	return {"path": _metadata.get("background_original", _metadata.get("path", "")), "orientation": _metadata.get("orientation", 1),
 		"geometry": geometry, "stereo": stereo_sbs, "top_bottom": top_bottom, "swap_eyes": swap_eyes} if can_background() else {}
 
 ## Cancel queued/preloaded files from a removed volume while keeping an unrelated displayed photo.

@@ -10,6 +10,8 @@ import java.nio.ByteBuffer
 internal object MpvSourceNative {
     @JvmStatic external fun captureOwner(handle: Long): Long
     @JvmStatic external fun setPrivacy(enabled: Boolean)
+    /** QIYU VR700 runtime: acquire waits on the GPU for a flushed producer fence (mpv_source.cpp). */
+    @JvmStatic external fun setAcquireWait(enabled: Boolean)
     /** Compositor cadence for layer releases; false without the MPV vsync patch. */
     @JvmStatic external fun setVsync(displayNs: Long, periodNs: Long, latchLeadNs: Long): Boolean
     private val loaded = try { System.loadLibrary("quest_mpv"); true } catch (_: UnsatisfiedLinkError) { false }
@@ -83,6 +85,8 @@ internal object MpvSourceNative {
     @JvmStatic external fun setFrameCap(handle: Long, fps: Int)
     /** Direct mode: publish MediaCodec images; Profile 5 always retains converted SDR RGBA. */
     @JvmStatic external fun setDirect(handle: Long, enabled: Boolean)
+    /** Direct mode falls back to MPV's scaled RGBA for frames the output width cap would shrink (normal playback). */
+    @JvmStatic external fun setDirectKeepsCap(handle: Long, enabled: Boolean)
     /** Re-render a retained paused frame; its original frame ID/PTS/epoch remain unchanged. */
     @JvmStatic external fun requestFrame(handle: Long)
     /** Paused portrait redraw: decoder AImages cannot be exported twice; render an owned texture. */

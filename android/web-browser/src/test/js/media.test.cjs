@@ -15,8 +15,9 @@ function fixture(count = 1, blob = true, options = {}) {
     emit(name) { (this.events[name] || []).forEach(f => f()); }, pause() { this.paused = true; },
     play() { this.playCalls = (this.playCalls || 0) + 1; if (!options.deferPlay) { this.paused = false; this.emit('play'); } return Promise.resolve(); } }));
   const document = { nodeType: 9, querySelector: selector => selector === '#live-player video' && options.biliLive ? videos[0] :
-    options.canonical ? {href: options.canonical} : null, querySelectorAll(s) { return s === 'video' ? videos : s === '*'?options.customHosts||[]:s === 'rbup-video-tv-streaming'?options.shadowHosts||[]:s === 'script:not([src])' ? options.scripts || [] : []; }, fullscreenElement: options.fullscreen === false ? null : videos[0] };
+    options.canonical ? {href: options.canonical} : null, querySelectorAll(s) { return s === 'dl8-video' ? options.spatialPlayers || [] : s === 'video' ? videos : s === '*'?options.customHosts||[]:s === 'rbup-video-tv-streaming'?options.shadowHosts||[]:s === 'script:not([src])' ? options.scripts || [] : []; }, fullscreenElement: options.fullscreen === false ? null : videos[0] };
   if(options.siteState)document.defaultView={wrappedJSObject:options.siteState};
+  if(options.elementFromPoint)document.elementFromPoint=options.elementFromPoint;
   if (options.biliLive) {
     const video = videos[0];
     video.duration = Infinity;
@@ -35,6 +36,15 @@ function fixture(count = 1, blob = true, options = {}) {
     browser: { runtime: { connectNative: () => native, connect: () => network } }, MutationObserver: class { constructor(callback) { observers.push(callback); } observe(root) {observedRoots.push(root);} disconnect() {} },
     performance: { now: () => 100 }, PerformanceObserver: class {constructor(callback){resourceObservers.push(callback);} observe(){}},
     setTimeout(f) { timers.push(f); }, addEventListener(name, f) { (events[name] ||= []).push(f); } });
+  if (options.detachedSpatial) {
+    const video = videos.pop();
+    context.HTMLVideoElement = class {};
+    context.XPCNativeWrapper = value => value;
+    Object.setPrototypeOf(video, context.HTMLVideoElement.prototype);
+    Object.assign(video, {isConnected:false, ownerDocument:document, nodeType:1, matches:s=>s==='video',
+      querySelectorAll:s=>s===':scope > source[src]' ? options.detachedSpatial : []});
+    options.spatialPlayers[0].wrappedJSObject = {contentElement:video};
+  }
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../main/assets/web-browser/bilibili.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../main/assets/web-browser/plex.js'), 'utf8'), context);
   if(options.tencent)vm.runInContext(fs.readFileSync(path.join(__dirname,'../../main/assets/web-browser/tencent.js'),'utf8')+';globalThis.tencent=Thru3DTencent;',context);
@@ -71,11 +81,11 @@ function fixture(count = 1, blob = true, options = {}) {
     vm.runInContext(fs.readFileSync(path.join(__dirname,'../../main/assets/web-browser/niconico.js'),'utf8'),context);
   }
   const navigationEvents = {};
-  if (options.twitch || options.mango || options.odysee || options.instagram || options.tiktok) {
+  if (options.twitch || options.mango || options.odysee || options.instagram || options.tiktok || options.spatialPlayers) {
     context.window = { navigation: { addEventListener(name, fn) { (navigationEvents[name] ||= []).push(fn); } } };
     context.window.top = context.window;
     context.innerWidth = 1600; context.innerHeight = 1000;
-    videos[0].getBoundingClientRect = () => ({left:100,top:100,right:900,bottom:700,width:800,height:600});
+    if (videos[0]) videos[0].getBoundingClientRect = () => ({left:100,top:100,right:900,bottom:700,width:800,height:600});
     for (const site of ['twitch','mango']) if (options[site]) {
       vm.runInContext(fs.readFileSync(path.join(__dirname,'../../main/assets/web-browser/'+site+'.js'),'utf8'),context);
     }
@@ -121,6 +131,7 @@ function fixture(count = 1, blob = true, options = {}) {
   }
   if(options.redbull)context.Thru3DRedBull={documentPage:value=>value.startsWith('https://www.redbull.tv/'),read:()=>null,binding:()=>null};
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../../main/assets/web-browser/direct-return.js'),'utf8'),context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../../main/assets/web-browser/spatial-player.js'),'utf8'),context);
   vm.runInContext(script, context);
   const flush = () => { for (let n = 0; timers.length && n < 10; n++) timers.splice(0).forEach(f => f()); };
   const report = () => native.messages.filter(m => m.type === 'media').at(-1)?.videos;
@@ -135,6 +146,103 @@ function fixture(count = 1, blob = true, options = {}) {
     resources(entries) { resourceObservers.forEach(f=>f({getEntries:()=>entries})); },
     emit(name,value={}) { (events[name] || []).forEach(f=>f(value)); } };
 }
+
+test('only a playing declared spatial file on its detail page requests automatic handoff', () => {
+  const page = 'https://astalavr.com/videos/demo/example';
+  const attrs = {src:'https://cdn.test/movie.mp4', type:'video/mp4; codecs="avc1"', format:'STEREO_180_TB'};
+  const source = {src:attrs.src, getAttribute:key => attrs[key] || null};
+  const player = {getAttribute:() => 'STEREO_360_LR', querySelectorAll:() => [source]};
+  const f = fixture(1, false, {page, spatialPlayers:[player], fullscreen:false});
+  const current = () => { f.native.onMessage.fire({action:'snapshot'}); return f.report()[0]; };
+  assert.equal(current().layout, 'STEREO_180_TB');
+  assert.equal(current().spatial_playing, true);
+  const v = f.videos[0];
+  v.paused = true; assert.equal(current().spatial_playing, false); v.paused = false;
+  v.mediaKeys = {}; assert.equal(current().spatial_playing, false); v.mediaKeys = null;
+  v.currentSrc += '?preview'; assert.equal(current().spatial_playing, false); v.currentSrc = source.src;
+  attrs.compatibility = '2d'; assert.equal(current().spatial_playing, false); delete attrs.compatibility;
+  f.location.href = 'https://astalavr.com/'; assert.equal(current().spatial_playing, false);
+  f.location.href = page.replace('.com/', '.com.example/'); assert.equal(current().spatial_playing, false);
+});
+
+test('a spatial component without a visible video offers its declared HLS for manual playback', () => {
+  const page = 'https://astalavr.com/videos/demo/example';
+  const attrs = {src:'https://cdn.test/movie.m3u8', type:'application/vnd.apple.mpegurl'};
+  const player = {getAttribute:() => 'STEREO_180_LR', querySelectorAll:() => [{src:attrs.src, getAttribute:key => attrs[key] || null}]};
+  const f = fixture(0, false, {page, spatialPlayers:[player], fullscreen:false});
+  const item = f.report()[0];
+  assert.equal(item.source, attrs.src);
+  assert.equal(item.layout, 'STEREO_180_LR');
+  assert.equal(item.playing, false);
+  assert.match(item.id, /^spatial-/);
+  attrs.src = 'https://cdn.test/next.m3u8';
+  f.native.onMessage.fire({action:'snapshot'});
+  assert.notEqual(item.id, f.report()[0].id);
+});
+
+test('one toolbar press initializes only the visible play control on the current spatial cover', () => {
+  const page = 'https://astalavr.com/videos/demo/example';
+  const attrs = {src:'https://cdn.test/movie.mp4', type:'video/mp4'};
+  const source = {src:attrs.src, getAttribute:k=>attrs[k] || null};
+  let clicks = 0, covered = true;
+  const button = {getBoundingClientRect:()=>({left:20,top:20,width:50,height:50}),
+    contains:target=>target===button, click:()=>clicks++};
+  const player = {getAttribute:()=>'STEREO_180_LR', querySelectorAll:s=>s==='button.dl8-play-button'?[button]:[source]};
+  const f = fixture(0, false, {page, spatialPlayers:[player], elementFromPoint:()=>covered?null:button});
+  const prepare = (url=page)=>f.native.onMessage.fire({action:'prepare_spatial', page:url, token:21});
+  prepare();
+  f.native.onMessage.fire({action:'network_policy',enabled:true}); f.flush();
+  prepare();
+  assert.equal(clicks, 0);
+  covered = false;
+  prepare(page+'/other');
+  assert.equal(clicks, 0);
+  prepare(); prepare();
+  assert.equal(clicks, 1);
+});
+
+test('Delight keeps playing a detached video with the source nodes moved onto it', () => {
+  const page = 'https://astalavr.com/videos/demo/example';
+  const player = {getAttribute:()=>'STEREO_180_LR', querySelectorAll:()=>[]};
+  const sources = ['movie','other-quality'].map(name => {
+    const src = 'https://cdn.test/' + name + '.mp4';
+    return {src, getAttribute:key=>({src,type:'video/mp4'})[key] || null};
+  });
+  const f = fixture(1, false, {page, spatialPlayers:[player], detachedSpatial:sources, fullscreen:false});
+  const video = player.wrappedJSObject.contentElement;
+  const item = f.report()[0];
+  assert.equal(item.spatial_playing, true);
+  assert.equal(item.layout, 'STEREO_180_LR');
+  f.native.onMessage.fire({action:'pause_media',token:1});
+  assert.equal(video.paused, true);
+  f.native.onMessage.fire({action:'release_pause_media',token:1,play:false});
+  const restore = time=>f.native.onMessage.fire({action:'restore_direct',id:item.id,epoch:item.network_epoch,source:item.source,time,play:false});
+  restore(46);
+  assert.equal(video.currentTime, 46);
+  player.wrappedJSObject.contentElement = null;
+  restore(70);
+  assert.equal(video.currentTime, 46);
+  f.native.onMessage.fire({action:'snapshot'});
+  assert.equal(f.report().length, 0);
+});
+
+test('only a manifest observed for the current shadow player supplies its stereo layout', () => {
+  const page = 'https://astalavr.com/videos/demo/example';
+  const attrs = {src:'https://cdn.test/current.m3u8', type:'application/x-mpegURL'};
+  const player = {getAttribute:() => 'STEREO_360_TB', closest:() => player,
+    querySelectorAll:() => [{src:attrs.src, getAttribute:key => attrs[key] || null}]};
+  const f = fixture(1, true, {page, spatialPlayers:[player], fullscreen:false});
+  f.videos[0].getRootNode = () => ({host:player});
+  f.native.onMessage.fire({action:'network_policy', enabled:true}); f.flush();
+  assert.equal(f.report()[0].layout, '');
+  f.network.onMessage.fire({type:'network', page, candidates:[{url:attrs.src, kind:'hls', at:f.clock.now, headers:{}}]});
+  f.flush();
+  assert.equal(f.report()[0].layout, 'STEREO_360_TB');
+  assert.equal(f.report()[0].spatial_playing, false);
+  f.videos[0].getRootNode = () => ({});
+  f.native.onMessage.fire({action:'snapshot'});
+  assert.equal(f.report()[0].layout, '');
+});
 
 test('Mango autoplay publishes the new observation route before the next periodic report', () => {
   const home='https://www.mgtv.com/b/822501/24669848.html',next='https://www.mgtv.com/b/822501/24661392.html';

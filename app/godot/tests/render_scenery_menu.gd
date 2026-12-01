@@ -109,7 +109,7 @@ func _run() -> void:
 	save_frame(viewport,camera,menu,output.path_join("import-error-ratio.png"))
 	var large:=output.path_join("large-error.png")
 	var bytes:=FileAccess.get_file_as_bytes(ordinary)
-	for pair in [[16,16384],[20,8192]]:
+	for pair in [[16,16385],[20,8192]]:
 		for i in range(4): bytes[pair[0]+i]=(pair[1]>>(24-8*i))&255
 	FileAccess.open(large,FileAccess.WRITE).store_buffer(bytes)
 	library.import_files([{"uri":large,"title":"超大全景.png"}])

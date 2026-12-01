@@ -23,6 +23,7 @@ internal object WebVideoDirectFile {
         val track = WebVideoTrack("captured-file", uri, headers, extension, "unknown", "unknown",
             media.optInt("width"), media.optInt("height"), 0.0)
         return WebVideoDescriptor(page, media.optString("title").take(1024), track, null,
-            media.optDouble("duration", 0.0).takeIf { it.isFinite() && it >= 0 } ?: 0.0)
+            media.optDouble("duration", 0.0).takeIf { it.isFinite() && it >= 0 } ?: 0.0,
+            projection = WebVideoPageProjection.parse(media.optString("layout")))
     }
 }

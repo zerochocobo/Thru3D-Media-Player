@@ -15,9 +15,20 @@ const FRONT_CELL := .2
 const FRONT_LEFT := -4.6
 const FRONT_ZONE := -3.8
 const FRONT_NONE := -99.
-## Empty in the attic itself, whose arch is known.
+# The roof as a grid of heights over the floor between the front wall and the seat: the underside of
+# the lowest rafter, vault or hanging lamp in each cell. The same columns as the front wall, rows of
+# OVER_STEP from z = OVER_BACK toward the seat. Written by pack_workshop.gd for each skin.
+const OVER_ROWS := 70
+const OVER_STEP := .1
+const OVER_BACK := -5.
+const OVER_FROM := 2.
+const OVER_NONE := 99.
+## Both empty in the attic itself, whose arch and roof are known.
 var front := PackedFloat32Array()
+var over := PackedFloat32Array()
 var shown_pose := HOME
+## The size drawn: the chosen size, or less where this room's roof comes down over the picture.
+var shown_factor := 1.
 var attached := false
 var dirty := false
 var changed_at := 0
@@ -53,8 +64,12 @@ func attach(config: ConfigFile) -> void:
 		local_pose = saved.orthonormalized()
 	var size: Variant = config.get_value(SECTION, "scale", 1.)
 	factor = float(size) if (size is float or size is int) and is_finite(float(size)) else 1.
+	shown_factor = factor
 	var roll: Variant = config.get_value(SECTION, "rotation", 0.)
 	angle = float(roll) if (roll is float or roll is int) and is_finite(float(roll)) else 0.
+
+static func over_row(z: float) -> int:
+	return clampi(int(floor((z - OVER_BACK) / OVER_STEP)), 0, OVER_ROWS - 1)
 
 static func front_cell(value: float, count: int, start: float) -> int:
 	return clampi(int(floor((value - start) / FRONT_CELL)), 0, count - 1)
@@ -67,6 +82,20 @@ func front_depth(pos: Vector3, extents: Vector3) -> float:
 		for col in range(front_cell(pos.x - extents.x, FRONT_COLS, FRONT_LEFT), front_cell(pos.x + extents.x, FRONT_COLS, FRONT_LEFT) + 1):
 			depth = maxf(depth, front[row * FRONT_COLS + col])
 	return maxf(depth + .03, -4.87)
+
+## The lowest the roof comes over a picture standing at pos, reaching `half` to either side along `right`.
+func headroom(pos: Vector3, right: Vector3, half: float) -> float:
+	if over.size() != FRONT_COLS * OVER_ROWS: return OVER_NONE
+	var low := OVER_NONE
+	var steps := int(ceil(half * 2. / (FRONT_CELL * .5))) + 1
+	for i in steps + 1:
+		var at := pos + right * lerpf(-half, half, i / float(steps))
+		var col := front_cell(at.x, FRONT_COLS, FRONT_LEFT)
+		# Only what stands on the seat's side of the picture: an arch or a window head behind it hides nothing.
+		var first := over_row(at.z) + 1
+		for row in range(first, mini(first + 3, OVER_ROWS)):
+			low = minf(low, over[row * FRONT_COLS + col])
+	return low
 
 ## The attic's screen always stands upright and only turns about the vertical. A drag that ran into the
 ## walls used to keep the pitch it picked up on the way, so the screen tipped further each time until it
@@ -94,7 +123,8 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 			local_pose = moved
 			mark_changed()
 		if not is_equal_approx(video.screen_scale, last_scale):
-			factor *= video.screen_scale / last_scale
+			# From the size on show, so a picture held down by the roof answers the first step.
+			factor = shown_factor * video.screen_scale / last_scale
 			mark_changed()
 		if not is_equal_approx(video.screen_rotation, last_angle):
 			angle = video.screen_rotation
@@ -126,11 +156,30 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 	shown_pose = local_pose
 	shown_pose.origin.z = maxf(pos.z, front_depth(pos, extents) + extents.z)
 	pos = shown_pose.origin
+	# Under a low roof the picture first comes down, then draws smaller, so its top corners stay in
+	# the room. Like the depth above this is only what is shown: the chosen size comes back elsewhere.
+	shown_factor = factor
+	var across := oriented.x.normalized()
+	var span := Vector2(half_extents.x, half_extents.z).length()
+	var roof := minf(4.64, headroom(pos, across, span * factor) - .04)
+	if half_extents.y * factor * 2. > roof - .08:
+		# A narrower picture reaches under a higher part of the roof: the largest size that fits.
+		var fits := .2
+		var fails := factor
+		for attempt in 7:
+			var size_tried := (fits + fails) * .5
+			if half_extents.y * size_tried * 2. <= minf(4.64, headroom(pos, across, span * size_tried) - .04) - .08: fits = size_tried
+			else: fails = size_tried
+		shown_factor = fits
+		roof = minf(4.64, headroom(pos, across, span * fits) - .04)
+		extents = half_extents * shown_factor
+	pos.y = clampf(pos.y, .08 + extents.y, maxf(.08 + extents.y, roof - extents.y))
+	shown_pose.origin = pos
 	last_world = frame * shown_pose
 	last_frame = frame
 	last_uri = video.local_uri
 	last_session = video.media.session_id
-	last_scale = fit * factor
+	last_scale = fit * shown_factor
 	last_angle = angle
 	video.cinema.enabled = false
 	video.screen_preset = ""

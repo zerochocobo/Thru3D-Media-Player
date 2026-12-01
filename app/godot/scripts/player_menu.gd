@@ -1,4 +1,5 @@
 extends "res://scripts/ray_menu.gd"
+const FrameTimer := preload("res://scripts/frame_section_timer.gd")
 
 var _sample_uri := ""
 var _sample_icon := ""
@@ -436,6 +437,28 @@ var _panel_status: Label3D
 var _info: Label3D
 const VALUES_REFRESH_MS := 250
 var _refresh_ms := 0
+
+## When the next periodic value pass is due. Each rebuilds the whole player state (about 4 ms of the
+## main thread on Quest 3 during 8K playback): four a second each pushed a frame past its slot while the
+## bar showed. The bar moves a whole second at a time during playback, so steady playback refreshes when
+## the shown second changes; seek feedback, previews, loading and notices keep the quick pace.
+func _next_values_ms(now: int) -> int:
+	if not values_steady(): return now + VALUES_REFRESH_MS
+	var speed := float(_state.get("playback_speed", 1.0))
+	var position := int(_state.get("position_ms", 0))
+	# Just after the next whole second of the video, as the bar shows it; at most a second away.
+	return now + clampi(int(ceil((1000 - posmod(position, 1000)) / speed)) + 20, VALUES_REFRESH_MS, 1000)
+
+## Whether the periodic value pass is due (main's per-frame change handler follows it in steady playback).
+func values_due() -> bool:
+	return Time.get_ticks_msec() >= _refresh_ms
+
+## The last state read was plain playback: no seek feedback or preview, loading caption or notice.
+func values_steady() -> bool:
+	var speed := float(_state.get("playback_speed", 1.0))
+	return bool(_state.get("playing", false)) and str(_state.get("playback_state", "")) == "playing" \
+		and str(_state.get("loading_caption", "")).is_empty() and (_state.get("seek_feedback", {}) as Dictionary).is_empty() \
+		and _seek_preview < 0 and _favorite_notice.is_empty() and speed > 0.0 and is_finite(speed)
 var _title: Label3D
 var _elapsed: Label3D
 var _duration: Label3D
@@ -775,12 +798,23 @@ func show_playback_error() -> void:
 	_failure_open = true
 	refresh()
 
+## Exported diagnostics (playback windows): full redraws of the bar and the CPU they and the periodic
+## value passes took, in microseconds. Monotonic counters.
+var redraws := 0
+var redraw_usec := 0
+var values_usec := 0
+
 func refresh_values() -> void:
+	var started := Time.get_ticks_usec()
+	_refresh_values()
+	values_usec += Time.get_ticks_usec() - started
+
+func _refresh_values() -> void:
 	composition_values_changed.emit()
 	if not visible:
 		return
-	_refresh_ms = Time.get_ticks_msec() + VALUES_REFRESH_MS # a fresh state needs no periodic pass
 	_state = _read_state()
+	_refresh_ms = _next_values_ms(Time.get_ticks_msec()) # a fresh state needs no periodic pass
 	if _drop_replaced_picture_controls():
 		refresh(); return
 	refresh_hand_lock_icon(bool(_state.get("hand_locked", false)))
@@ -870,6 +904,11 @@ func refresh_values() -> void:
 	_sync_adjust_clear()
 
 func _process(_delta: float) -> void:
+	var _ft := FrameTimer.start()
+	_process_menu()
+	FrameTimer.stop("menu.player_process", _ft)
+
+func _process_menu() -> void:
 	_apply_held_choice()
 	_sync_adjust_clear()
 	_process_capture_hover()
@@ -880,6 +919,12 @@ func _process(_delta: float) -> void:
 		refresh_values()
 
 func _draw() -> void:
+	var started := Time.get_ticks_usec()
+	_draw_menu()
+	redraws += 1
+	redraw_usec += Time.get_ticks_usec() - started
+
+func _draw_menu() -> void:
 	if not _state.get("danmaku", {}).get("available", false) or section != 0:
 		_danmaku_open = false
 	if _volume_source != str(_state.get("source_uri", "")):

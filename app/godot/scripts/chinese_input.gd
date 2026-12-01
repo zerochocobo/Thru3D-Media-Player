@@ -28,9 +28,12 @@ static func app_setting_key() -> String:
 static func enabled() -> bool: return selected and available()
 ## Generic Android OpenXR runtimes may not composite the system IME in VR.
 ## QIYU shows no system IME in VR: its pages always use the in-app keyboard (system_text_input.gd).
-static func browser_choice_available() -> bool: return is_generic_openxr() and not QiyuController.runtime
+## Neither does the QIYU Dream Pro (iQIYI-A7-P / A7-B, memory variants) on its Monado "Lenovo VR700" (user, 2026-11-30: the browser address opened
+## no input), which is not the QIYU runtime; set from the OpenXR system name at startup.
+static func system_ime_hidden() -> bool: return QiyuController.runtime or QiyuController.vr700
+static func browser_choice_available() -> bool: return is_generic_openxr() and not system_ime_hidden()
 static func browser_enabled() -> bool:
-	if QiyuController.runtime: return true
+	if system_ime_hidden(): return true
 	if browser_choice_available(): return browser_keyboard == "builtin"
 	return _quest_available() and selected
 static func active() -> bool: return is_instance_valid(popup) and popup.visible

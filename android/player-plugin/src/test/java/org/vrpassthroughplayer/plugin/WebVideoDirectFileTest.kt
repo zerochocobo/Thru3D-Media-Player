@@ -29,6 +29,18 @@ class WebVideoDirectFileTest {
         assertNotNull(WebVideoDirectFile.descriptor("https://example/watch", media().put("width", 0).put("height", 0)))
     }
 
+    @Test fun exactFileCarriesItsDeclaredProjectionIntoNativePlayback() {
+        for ((layout, modes) in mapOf("STEREO_180_LR" to (1 to 2), "STEREO_360_TB" to (3 to 1), "MONO_360" to (3 to 0))) {
+            val descriptor = WebVideoDirectFile.descriptor("https://example/watch", media().put("layout", layout))!!
+            assertEquals(modes.first, descriptor.publicJson().getInt("geometry"))
+            assertEquals(modes.second, descriptor.publicJson().getInt("stereo_mode"))
+        }
+        assertNull(WebVideoDirectFile.descriptor("https://example/watch", media().put("layout", "unknown"))!!.projection)
+        val declared = media().put("id", "spatial-1").put("width", 0).put("height", 0).put("layout", "STEREO_180_LR")
+        assertEquals(8192, WebVideoBrowserCapture.maximumHeight(declared, true, false))
+        assertEquals(2160, WebVideoBrowserCapture.maximumHeight(declared.put("layout", ""), true, false))
+    }
+
     @Test fun nativeInputGateAcceptsOnlyOpaqueCaptureHandlesAndKeepsExistingSources() {
         val valid = "webvideo://capture/" + "a1".repeat(32)
         assertTrue(MpvInputUri.accepts(valid))

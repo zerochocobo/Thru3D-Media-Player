@@ -69,6 +69,9 @@ const HISTORY := BASE + 28
 ## Sends the log of the Beta failure the address bar shows (library_menu.request_quick_diagnostic).
 ## BASE + 30..33 are the window's move/resize handles (web_browser_window.gd), which take the press first.
 const FAILURE_LOG := BASE + 29
+## Pick mode's toolbar switch and its copy button (BASE + 30..35 belong to the window and footer).
+const PICK := BASE + 36
+const COPY := BASE + 37
 const WEB := BASE + 20
 const KEY := BASE + 100
 const KEY_CONTROL := BASE + 40
@@ -92,6 +95,9 @@ var hand := ""
 var point := Vector2(0.5, 0.5)
 var _pointer_button := ""
 var _page_dragging := false
+## The current press began in pick mode: nothing reaches the page until it becomes a drag or a click.
+var _picking_press := false
+var _notice_serial := 0
 var _hover_sent_ms := -HOVER_INTERVAL_MS
 var _scroll_hover_until := 0
 var windows := {}
@@ -134,7 +140,10 @@ var handoff_start_ms := 0
 var handoff_beta := false
 ## The legacy button pauses the page before it resolves, instead of once the player is ready.
 var pause_on_handoff := false
+## Floating pages bend left/right towards the viewer by this arc in degrees (0 flat).
+var curve := 0.0
 var beta_button_seen := {}
+var spatial_auto_page := {}
 var handoff_waiting_pause := false
 var handoff_started_ms := 0
 var handoff_context := {}
@@ -151,6 +160,62 @@ var _status_raw := ""
 var library := preload("res://scripts/web_browser_library_panel.gd").new(self)
 var start_page := preload("res://scripts/web_browser_start_page.gd").new(self)
 var history := preload("res://scripts/web_browser_history_panel.gd").new(self)
+var prompts := preload("res://scripts/web_browser_prompt_panel.gd").new(self)
+## A few seconds in the address bar when a download starts or ends ({text, until}).
+var download_notice := {}
+var _download_seen := {}
+var _download_raw := ""
+const DOWNLOAD_NOTICE_MS := 4000
+
+func downloads_running() -> int:
+	return data.get("downloads", []).filter(func(item): return str(item.get("state", "")) == "running").size()
+func _download_states() -> Array:
+	return data.get("downloads", []).map(func(item): return [item.get("id"), item.get("state")])
+## Notices for downloads that began or finished since the last poll; the open list follows progress.
+func _track_downloads() -> void:
+	var list: Array = data.get("downloads", [])
+	var raw := str(list)
+	if raw == _download_raw: return
+	_download_raw = raw
+	var notice := ""
+	for item in list:
+		var id := int(item.get("id", 0))
+		var state := str(item.get("state", ""))
+		var seen: String = _download_seen.get(id, "")
+		if seen == state: continue
+		var name := str(item.get("name", ""))
+		if seen.is_empty() and state == "running": notice = I18n.t("Downloading: %s") % name
+		elif state == "done" and seen in ["", "running"]: notice = I18n.t("Downloaded: %s") % name
+		elif state == "failed": notice = I18n.t("Download failed") + " · " + name
+		_download_seen[id] = state
+	if not notice.is_empty():
+		download_notice = {"text": notice, "until": Time.get_ticks_msec() + DOWNLOAD_NOTICE_MS}
+		refresh_windows()
+	elif history.opened and history.mode == "downloads": refresh_windows()
+const PAGE_NOTICES := {"copy_empty": "No text selected", "pick_nothing": "Nothing to save here",
+	"save_failed": "Unable to save the file", "download_busy": "Too many downloads at once"}
+## The native browser's one-off results (copied, nothing selected, cannot save) as an address-bar notice.
+func _track_page_notice() -> void:
+	var value: Variant = data.get("page_notice", {})
+	if not value is Dictionary: return
+	var serial := int(value.get("serial", 0))
+	if serial <= _notice_serial: return
+	var first := _notice_serial == 0 and serial > 0 and not opened
+	_notice_serial = serial
+	if first: return
+	var kind := str(value.get("kind", ""))
+	var text := I18n.t("Copied %d characters") % int(value.get("count", 0)) if kind == "copied" else I18n.t(PAGE_NOTICES.get(kind, ""))
+	if text.is_empty(): return
+	download_notice = {"text": text, "until": Time.get_ticks_msec() + DOWNLOAD_NOTICE_MS}
+	refresh_windows()
+## Plays a finished download in the player, as choosing it in the library would.
+func play_download(item: Dictionary) -> void:
+	var path := str(item.get("path", ""))
+	if path.is_empty(): return
+	var uri := "file://" + path.uri_encode().replace("%2F", "/")
+	menu.remember_playback_context(uri)
+	menu.dismiss()
+	menu.chosen.emit(uri, str(item.get("name", "")))
 var focus_regions := {} # Session-local, follows a tab when moved to another window.
 var video_regions := {} # The focus region a tab got from "focus video", while it is still the one shown.
 var video_locate_request := 0
@@ -170,6 +235,11 @@ func _release_orphan_windows() -> void:
 		if is_instance_valid(item): item.queue_free()
 	windows.clear()
 static func default_clarity(low: bool) -> String: return "low" if low else "high"
+## Headset-specific default before a saved choice: QIYU A091 "high"; the community VR700
+## runtime (Dream Pro, A7-B) "medium", since it composites at 80% of the panel and "low" blurs pages
+## (GYZHJ2X4, 2026-12-01). "" falls back to default_clarity().
+static func vendor_clarity(qiyu_runtime: bool, vr700: bool) -> String:
+	return "high" if qiyu_runtime else ("medium" if vr700 else "")
 
 ## low_end is the GPU tier (window count, 3D budget); clarity picks the page raster.
 func configure_quality(value: bool, choice: String = "") -> void:
@@ -294,6 +364,10 @@ func tick() -> void:
 		if not parsed is Dictionary: return
 		_status_raw = raw; data = parsed
 	_record_webpage_playback()
+	_track_downloads()
+	_track_page_notice()
+	if not download_notice.is_empty() and Time.get_ticks_msec() >= int(download_notice.until):
+		download_notice.clear(); refresh_windows()
 	var next_focus := int(data.get("focused_window", 1))
 	if focused_window != next_focus:
 		cancel(); menu.system_text_input.cancel("web_browser")
@@ -306,6 +380,8 @@ func tick() -> void:
 	var ids := live_window_ids()
 	var tabs: Array = data.get("tab_list", [])
 	if not tabs.is_empty():
+		for id in spatial_auto_page.keys():
+			if not tabs.any(func(item): return int(item.id) == id): spatial_auto_page.erase(id)
 		for id in focus_regions.keys():
 			if not tabs.any(func(item): return int(item.id) == id): focus_regions.erase(id); video_regions.erase(id)
 	if opening and data.get("active", false) and not ids.is_empty(): opening = false
@@ -336,6 +412,27 @@ func tick() -> void:
 	if not menu.system_text_input.active("web_browser"):
 		draft = "" if data.get("url", "") == "about:blank" else str(data.get("url", ""))
 	_poll_beta_button()
+	if handoff and handoff_context.has("prepare_token"):
+		var selection := str(data.get("direct_selection", ""))
+		if direct_target(data, selection).get("spatial_file", false):
+			handoff_context.erase("prepare_token")
+			handoff_context.direct = true
+			handoff_context.selection = selection
+			spatial_auto_page[handoff_tab] = [handoff_navigation, str(data.url).get_slice("?", 0).get_slice("#", 0)]
+			_begin_beta_pause()
+		elif Time.get_ticks_msec() - handoff_started_ms > 20000:
+			menu.web_video.result = {"error_code": "browser_playback_required"}
+			_handoff_failed()
+		elif data.get("videos", []).any(func(item): return str(item.get("id", "")).begins_with("spatial-")):
+			_video_command("prepare_spatial", handoff_context)
+	if not handoff and playback_return.is_empty() and data.get("active", false):
+		var selection := str(data.get("direct_selection", ""))
+		if not selection.is_empty() and direct_target(data, selection).get("spatial_playing", false):
+			var tab := int(data.tab_id)
+			var page := [data.navigation, str(data.url).get_slice("?", 0).get_slice("#", 0)]
+			if spatial_auto_page.get(tab) != page:
+				_begin_handoff(false, selection)
+				if handoff: spatial_auto_page[tab] = page
 	if handoff and Time.get_ticks_msec() - handoff_started_ms > (30000 if handoff_beta else 90000):
 		menu.web_video.result = {"error_code": "timeout"}
 		_handoff_failed()
@@ -352,7 +449,7 @@ func tick() -> void:
 		elif Time.get_ticks_msec() - pause_started > 5000:
 			menu.web_video.result = {"error_code": "browser_pause_timeout"}
 			_handoff_failed()
-	if handoff and not handoff_waiting_pause and menu.web_video.pending == 0:
+	if handoff and not handoff_context.has("prepare_token") and not handoff_waiting_pause and menu.web_video.pending == 0:
 		if menu.web_video.result.get("state", "") == "ready":
 			if pause_started == 0:
 				handoff_start_ms = _playhead(true)
@@ -381,9 +478,9 @@ func tick() -> void:
 	# Only fields the chrome draws. Window states also carry each video's advancing time;
 	# comparing those rebuilt every browser window four times a second during playback.
 	var chrome: Array = data.get("windows", []).map(func(item): return [item.get("id"), item.get("tab_id"), item.get("url"),
-		item.get("title"), item.get("back"), item.get("forward"), item.get("error"), item.get("error_reason"), item.get("http_status"), item.get("editing"), item.get("loading"), item.get("start_page"), item.get("network_capture_available"), item.get("network_capture_enabled"), beta_site_available(item), beta_media_ready(item)])
+		item.get("title"), item.get("back"), item.get("forward"), item.get("error"), item.get("error_reason"), item.get("http_status"), item.get("editing"), item.get("loading"), item.get("start_page"), item.get("network_capture_available"), item.get("network_capture_enabled"), beta_site_available(item), beta_media_ready(item), item.get("prompt", {}).get("id", 0), item.get("element", {}).get("id", 0)])
 	var signature := str([draft, data.get("back"), data.get("forward"), data.get("error"), handoff_error, menu.diagnostic_quick,
-		chrome, not (cinema_provider.call() if cinema_provider.is_valid() else {}).is_empty(), data.get("tab_list", []), data.get("operation_error", ""), data.get("loading"), data.get("start_page"), data.get("videos", []).size(), data.get("direct_selection", ""), data.get("native_supported", false), handoff, handoff_beta, data.get("editing", false), data.get("network_capture_available"), data.get("network_capture_enabled"), beta_site_available(data), beta_media_ready(data), menu.web_video.result.get("state", "")])
+		chrome, not (cinema_provider.call() if cinema_provider.is_valid() else {}).is_empty(), data.get("tab_list", []), data.get("operation_error", ""), data.get("loading"), data.get("start_page"), data.get("videos", []).size(), data.get("direct_selection", ""), data.get("native_supported", false), _download_states(), handoff, handoff_beta, data.get("editing", false), data.get("network_capture_available"), data.get("network_capture_enabled"), beta_site_available(data), beta_media_ready(data), menu.web_video.result.get("state", "")])
 	if signature != _signature and hand.is_empty():
 		# Do not consume changes while the page owns the pointer: release must redraw
 		# even if media readiness and the rest of the native snapshot stay unchanged.
@@ -510,13 +607,16 @@ func direct_target(current: Dictionary, selection: String) -> Dictionary:
 
 func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 	var direct := false
+	var spatial_auto := not beta and not selection.is_empty()
+	if spatial_auto and not Methods.supports(menu.platform, "web_video_open_captured"): return
 	if not beta and not str(data.get("direct_selection", "")).is_empty() and Methods.supports(menu.platform, "web_video_open_captured"):
 		var fresh: Variant = JSON.parse_string(menu.platform.web_browser_status())
 		if not fresh is Dictionary or int(fresh.get("focused_window", 1)) != focused_window: return
 		for key in ["url", "tab_id", "navigation", "direct_selection"]:
 			if fresh.get(key) != data.get(key): return
 		selection = str(fresh.get("direct_selection", ""))
-		if direct_target(fresh, selection).is_empty(): return
+		var target := direct_target(fresh, selection)
+		if target.is_empty() or (spatial_auto and (not fresh.get("active", false) or not target.get("spatial_playing", false))): return
 		direct = true
 	if beta:
 		# The button snapshot can be one poll behind a sidebar navigation or media change.
@@ -620,6 +720,12 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 		"was_playing": data.get("videos", []).any(func(item): return (selection.is_empty() or str(item.get("selection", "")) == selection) and item.get("playing", false))}
 	handoff_context.position_ms = _playhead()
 	menu.web_video.address = str(data.get("url", ""))
+	if not beta and not direct and data.get("spatial_cover", false):
+		if menu.web_video.pending > 0: menu.web_video.close()
+		menu.web_video.result = {}
+		handoff_context.prepare_token = _next_pause_token()
+		handoff = true
+		return
 	if beta or direct or pause_on_handoff:
 		# The selected button always uses its current, explicitly selected source.
 		if menu.web_video.pending > 0: menu.web_video.close()
@@ -660,6 +766,15 @@ func _cancel_handoff() -> void:
 	menu.web_video.close()
 	if pause_started > 0: _video_command("resume_tab", handoff_context.merged({"restore_paused": true}, true))
 	handoff = false; handoff_waiting_pause = false; pause_started = 0; handoff_context = {}
+
+## The handoff button reads Cancel while it works. Pressing it is the user's choice,
+## not a failure: no failure panel and no send-log prompt.
+func _user_cancel_handoff() -> void:
+	if handoff_context.get("bilibili", false):
+		DiagnosticLog.trail("web_beta.cancelled", "code=user waiting_pause=%s" % handoff_waiting_pause)
+	_cancel_handoff()
+	handoff_error.clear()
+	menu.web_video.result = {}
 
 func _handoff_failed() -> void:
 	var code := str(menu.web_video.result.get("error_code", ""))
@@ -864,7 +979,12 @@ func tab_command(command: String, id: int = 0, destination: int = 0) -> void:
 func draw() -> void: refresh_windows()
 func overlay_open(id: int) -> bool:
 	return (tabs_open and focused_window == id) or history.active(id)
+## The page's own dialog or pick mode's element menu: drawn over the page, which stays shown.
+func dialog_open(id: int) -> bool: return prompts.active(id)
 func draw_window(host: Node) -> void:
+	_draw_window_body(host)
+	if prompts.active(host.window_id): prompts.draw(host)
+func _draw_window_body(host: Node) -> void:
 	var current := window_state(host.window_id)
 	var address: String = draft if focused_window == host.window_id else str(current.get("url", ""))
 	var on_screen: bool = host.on_screen()
@@ -898,10 +1018,12 @@ func draw_window(host: Node) -> void:
 		status = str(handoff_error.message)
 		failure_log = handoff_error.has("report")
 	elif not issue.is_empty():
-		var messages := {"tab_limit": "Maximum 4 tabs", "tabs_busy": "Close a tab to free memory", "window_limit": "Window limit reached",
+		var messages := {"download_busy": "Too many downloads at once", "tab_limit": "Maximum 4 tabs", "tabs_busy": "Close a tab to free memory", "window_limit": "Window limit reached",
 			"invalid_address": "Invalid address", "bookmark_limit": "Bookmark limit reached", "storage_failed": "Unable to save changes"}
 		status = I18n.t(messages.get(issue, "Unable to open page"))
 	elif status.is_empty(): status = load_status(current)
+	if status.is_empty() and host.window_id == focused_window and Time.get_ticks_msec() < int(download_notice.get("until", 0)):
+		status = str(download_notice.text)
 	var caption: String = status if not status.is_empty() else address if not address.is_empty() else I18n.t("Enter URL")
 	# A shown Beta failure keeps a send-log button at the bar's end; the address narrows by one tool.
 	var address_width := 0.416 if failure_log else 0.544
@@ -910,8 +1032,9 @@ func draw_window(host: Node) -> void:
 	if failure_log: _draw_failure_log(host)
 	host._button(PASTE, "", Vector2(0.406, host.NAV_Y), host.TOOL_SIZE, true, "paste")
 	host._tips[PASTE] = I18n.t("Paste")
-	host._button(HISTORY, "", Vector2(0.534, host.NAV_Y), host.TOOL_SIZE, true, "history")
-	host._tips[HISTORY] = I18n.t("Browsing history")
+	var downloading := downloads_running()
+	host._button(HISTORY, "", Vector2(0.534, host.NAV_Y), host.TOOL_SIZE, true, "download" if downloading > 0 else "history", downloading > 0)
+	host._tips[HISTORY] = I18n.t("Downloads") + " · %d" % downloading if downloading > 0 else I18n.t("Browsing history")
 	# Native canonicalisation matches storage (e.g. Emby's #!/home route), not the URL draft.
 	var bookmark_url := str(current.get("bookmark_url", str(current.get("url", "")).split("#", true, 1)[0]))
 	for spec in [[4, 0.662, "star_filled" if saved.get("bookmarks", []).any(func(entry): return str(entry.url) == bookmark_url) else "star", "Bookmark"],
@@ -961,6 +1084,9 @@ func beta_available(current: Dictionary) -> bool:
 func toolbar_tools(host: Node, current: Dictionary) -> Array:
 	var result: Array = []
 	if not host.cinema().is_empty(): result.append(BASE + 8)
+	if not start_page.active(host.window_id):
+		result.append(PICK)
+		if host.picking: result.append(COPY)
 	result.append(BASE + 17)
 	if current.get("editing", false): result.append(KEY_CONTROL + 7)
 	elif current.get("network_capture_available", false): result.append(BASE + 15)
@@ -969,23 +1095,24 @@ func toolbar_tools(host: Node, current: Dictionary) -> Array:
 
 func draw_toolbar_tools(host: Node, current: Dictionary) -> void:
 	var entries := toolbar_tools(host, current)
-	var icons := {BASE + 8: "floating_window" if host.on_screen() else "cinema_screen",
+	var icons := {PICK: "text_select", COPY: "copy", BASE + 8: "floating_window" if host.on_screen() else "cinema_screen",
 		BASE + 19: "close" if host.selecting else "expand" if host.is_focused() else "region_focus",
 		BASE + 16: "depth", BASE + 17: "settings",
 		KEY_CONTROL + 7: "keyboard_hide", BASE + 15: "media_detect", host.MOVE: ""}
-	var tips := {BASE + 8: "Floating window" if host.on_screen() else "Cinema screen",
+	var tips := {PICK: "Pick mode", COPY: "Copy selected text", BASE + 8: "Floating window" if host.on_screen() else "Cinema screen",
 		BASE + 19: "Cancel selection" if host.selecting else "Exit focus" if host.is_focused() else "Focus free region",
 		BASE + 16: "2D to 3D effect", BASE + 17: "Settings",
 		KEY_CONTROL + 7: "Close keyboard", BASE + 15: "Media detection on this site", host.MOVE: "Move window"}
 	for i in entries.size():
 		var target: int = entries[i]
-		var selected: bool = host.depth.enabled if target == BASE + 16 else host.depth_settings if target == BASE + 17 else (host.is_focused() or host.selecting) if target == BASE + 19 else current.get("network_capture_enabled", false) if target == BASE + 15 else false
+		var selected: bool = host.picking if target == PICK else host.depth.enabled if target == BASE + 16 else host.depth_settings if target == BASE + 17 else (host.is_focused() or host.selecting) if target == BASE + 19 else current.get("network_capture_enabled", false) if target == BASE + 15 else false
 		host._button(target, "", Vector2(0.79 - (entries.size() - 1 - i) * 0.128, host.PLAY_Y), host.TOOL_SIZE, not start_page.active(host.window_id) if target == BASE + 19 else true, icons[target], selected)
 		host._tips[target] = I18n.t(tips[target])
 		if target == BASE + 16:
 			if not host.depth.error.is_empty(): host._tips[target] += "\n" + I18n.t(host.depth.error)
 			elif host.depth.enabled: host._tips[target] += "\n" + I18n.t("3D on" if host.depth.state == "ready" else "Preparing 3D")
 		if target == BASE + 15: host._tips[target] += " · " + I18n.t("On" if selected else "Off") + "\n" + I18n.t("Replay the video after enabling")
+		if target == PICK: host._tips[target] += "\n" + I18n.t("Drag to select text; click a picture, video or link to save it")
 		if target == host.MOVE:
 			for x in [-0.012, 0.012]:
 				for y in [-0.024, 0.0, 0.024]:
@@ -1112,6 +1239,7 @@ func draw_window_targets(host: Node) -> void:
 func action(target: int) -> bool:
 	if not Distribution.web_browser_enabled(): return false
 	if library.action(target): return true
+	if prompts.action(target): return true
 	if history.action(target): return true
 	if start_page.action(target): return true
 	if active() and target == HISTORY:
@@ -1119,9 +1247,24 @@ func action(target: int) -> bool:
 		ChineseInput.close("browser"); _keyboard_target.clear()
 		menu.platform.web_browser_action("blur")
 		if handoff: _cancel_handoff()
-		history.opened = not history.opened; history.page = 0; history.scroll_step = 0.0
+		var was_open: bool = history.opened
+		history.reset()
+		if not was_open:
+			if downloads_running() > 0: history.open_downloads()
+			else: history.opened = true
 		tabs_open = false; window_action.clear(); saved_poll = 0
 		refresh_windows(); return true
+	if active() and target == PICK:
+		cancel()
+		if windows.has(focused_window):
+			windows[focused_window].picking = not windows[focused_window].picking
+			# The page stops following links and running click handlers while picking.
+			menu.platform.web_browser_command(JSON.stringify({"action": "pick_mode", "window": focused_window,
+				"on": windows[focused_window].picking}))
+		refresh_windows(); return true
+	if active() and target == COPY:
+		menu.platform.web_browser_command(JSON.stringify({"action": "copy_selection", "window": focused_window}))
+		next_poll = 0; return true
 	if active() and target == FAILURE_LOG:
 		var entry := failure_log_state()
 		if entry.has("action"): menu.request_quick_diagnostic(str(handoff_error.failure_id), str(entry.action), handoff_error.report)
@@ -1197,7 +1340,7 @@ func action(target: int) -> bool:
 		6:
 			if handoff and handoff_beta: return true
 			if handoff:
-				_handoff_failed(); menu.refresh()
+				_user_cancel_handoff(); menu.refresh()
 			else:
 				if not data.get("native_supported", false): return true
 				_begin_handoff()
@@ -1206,7 +1349,7 @@ func action(target: int) -> bool:
 			if handoff:
 				# A page-only experiment still needs a working Cancel while pending.
 				if not handoff_beta or int(handoff_context.get("window", 0)) != focused_window: return true
-				_handoff_failed(); menu.refresh()
+				_user_cancel_handoff(); menu.refresh()
 			else:
 				if not beta_available(window_state(focused_window)): return true
 				_begin_handoff(true); menu.refresh()
@@ -1276,6 +1419,10 @@ func press(owner: String, origin: Vector3, direction: Vector3, tracked: bool, bu
 	var id := int(hit.get("window", 1))
 	var page: Node = windows.get(id)
 	if page == null: return false
+	# A dialog over the page is dismissed by clicking beside it, as any popup is; the page gets nothing.
+	if prompts.active(id):
+		if button == "trigger_click": prompts.dismiss(id)
+		return true
 	if button == "ax_button":
 		# Leave browser chrome, including focus selection and choice popups, on the trigger.
 		if not hit.get("enabled", true) or page.selecting or not page.depth_choices.opened.is_empty(): return false
@@ -1287,7 +1434,10 @@ func press(owner: String, origin: Vector3, direction: Vector3, tracked: bool, bu
 	_pointer_button = button
 	_page_dragging = false
 	page.show_press(point)
-	_pointer("down", point); return true
+	# Pick mode waits: a drag becomes a text selection, a click a right click (the element menu).
+	_picking_press = page.picking and button == "trigger_click"
+	if not _picking_press: _pointer("down", point)
+	return true
 func _within_tap_slop(origin: Vector3, location: Vector2) -> bool:
 	# Until a drag starts, point is the original touch-down position.
 	var page: Node = windows[pointer_window]
@@ -1300,8 +1450,9 @@ func move(owner: String, origin: Vector3, direction: Vector3, tracked: bool) -> 
 		if projected == null: cancel(); return
 		if not _page_dragging and _within_tap_slop(origin, projected): return
 		if projected.distance_squared_to(point) < 1.0e-8: return
+		if _picking_press and not _page_dragging: _pointer("select_down", point)
 		_page_dragging = true
-		point = projected; _pointer("move", point)
+		point = projected; _pointer("select_move" if _picking_press else "move", point)
 	elif hand.is_empty() and tracked:
 		var hit: Dictionary = input_host().ray_hit(origin, direction)
 		if int(hit.get("target", -1)) == WEB:
@@ -1323,6 +1474,11 @@ func release(owner: String, origin: Vector3, direction: Vector3, tracked: bool, 
 	var projected: Variant = windows[pointer_window].page_point(origin, direction) if tracked else null
 	if projected == null:
 		cancel(); return true
+	if _picking_press:
+		if _page_dragging: _pointer("select_up", projected.clamp(Vector2.ZERO, Vector2.ONE))
+		elif _within_tap_slop(origin, projected): _pointer("context", point)
+		hand = ""; _pointer_button = ""; _picking_press = false
+		return true
 	if not _page_dragging and _within_tap_slop(origin, projected):
 		projected = point
 	elif not Rect2(Vector2.ZERO, Vector2.ONE).has_point(projected):
@@ -1334,11 +1490,14 @@ func release(owner: String, origin: Vector3, direction: Vector3, tracked: bool, 
 	_pointer("up", point); hand = ""; _pointer_button = ""
 	return true
 func cancel() -> void:
-	if not hand.is_empty() and supported(): _pointer("cancel", point)
-	hand = ""; _pointer_button = ""
+	if not hand.is_empty() and supported():
+		if not _picking_press: _pointer("cancel", point)
+		elif _page_dragging: _pointer("select_up", point)
+	hand = ""; _pointer_button = ""; _picking_press = false
 func scroll(amount: float, delta: float) -> bool:
 	if library.active() and not library.modal.is_empty(): return true
 	if not active(): return false
+	if prompts.active(focused_window): prompts.scroll(focused_window, amount, delta); return true
 	if history.active(focused_window): history.scroll(amount, delta); return true
 	if tabs_open: return true
 	if windows.has(focused_window) and windows[focused_window].selecting: return true

@@ -9,6 +9,11 @@ const PlatformMethods := preload("res://scripts/platform_methods.gd")
 
 ## The instance runs on the QIYU factory runtime (it enabled XR_QIYU_passthrough).
 static var runtime := false
+## QIYU headsets on the community Monado "Lenovo VR700" runtime instead (Dream Pro iQIYI-A7-P / A7-B,
+## memory variants; logs TEJS3GZY, 5C4MDV2Y, 2026-11-30): no XR_QIYU_passthrough, so not [runtime],
+## and only the QIYU policies proven there follow this flag. Set from the OpenXR system name.
+static var vr700 := false
+static func vr700_runtime(system_name: String) -> bool: return system_name.to_lower().contains("vr700")
 ## QIYU draws menus in the eye buffer and decodes its washed-out pictures (pages, video, photos,
 ## AirPlay); both always on since the user feedback of 2026-11-19, so no longer settings.
 static var page_decode := true

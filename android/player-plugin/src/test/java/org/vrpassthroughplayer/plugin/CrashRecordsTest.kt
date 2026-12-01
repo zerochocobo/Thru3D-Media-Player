@@ -40,6 +40,18 @@ class CrashRecordsTest {
         assertTrue(previous.clean); assertFalse(previous.foreground)
     }
 
+    @Test fun pauseAndResumeAreStepsSoAResumeCrashCanBeTimed() {
+        val file = File(directory, "trail.bin")
+        CrashTrail.open(file, pid = 1)
+        CrashTrail.foreground(false); CrashTrail.foreground(true)
+        CrashTrail.mark("gl.resume_draw", "held=3")
+        CrashTrail.detach() // dies right after coming back
+        val previous = CrashTrail.open(file, pid = 2)!!
+        assertTrue(previous.foreground); assertFalse(previous.clean)
+        assertEquals(listOf("app.pause", "app.resume", "gl.resume_draw held=3"),
+            previous.lines.map { it.substringAfter("] ") })
+    }
+
     @Test fun exportedBetaStepsSurviveUnrelatedActivityAndStayBounded() {
         assertTrue(DiagnosticLogs.webBetaSection().contains("(none recorded)"))
         CrashTrail.open(File(directory, "trail.bin"), pid = 1)

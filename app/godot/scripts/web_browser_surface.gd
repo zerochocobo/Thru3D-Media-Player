@@ -16,6 +16,7 @@ const LOW_END_PIXELS := Vector2i(1920, 1200)
 const HOLE := preload("res://shaders/web_browser_hole.gdshader")
 const Layer := preload("res://scripts/web_browser_layer.gd")
 const Page := preload("res://scripts/web_browser_page.gd")
+const Bend := preload("res://scripts/web_browser_bend.gd")
 var target: WeakRef
 var platform: Object
 var layer: RefCounted
@@ -41,6 +42,10 @@ var preparation_api: Object
 var _trail_at := 0
 var _trail_sent := ""
 var _quad := Vector2.ZERO
+var _flat_mesh: QuadMesh
+var _hole_material: ShaderMaterial
+var _bent_mesh: ArrayMesh
+var _bent_key := []
 ## Why the layer's effect thread is being stopped ("idle" or "recovery"); empty when it is not.
 var _stopping := ""
 
@@ -95,18 +100,19 @@ func _ready() -> void:
 	# Allocate the producer in _process once the session is running. Opening while
 	# XR is resuming must not permanently disable this window's processing.
 	hole = MeshInstance3D.new()
-	hole.mesh = QuadMesh.new()
-	var material := ShaderMaterial.new(); material.shader = HOLE; material.render_priority = 25
-	hole.material_override = material; hole.visible = false
+	_flat_mesh = QuadMesh.new()
+	hole.mesh = _flat_mesh
+	_hole_material = ShaderMaterial.new(); _hole_material.shader = HOLE; _hole_material.render_priority = 25
+	hole.material_override = _hole_material; hole.visible = false
 	hole.set_meta("menu_eye_buffer", true); add_child(hole)
 	var menu: Node = target.get_ref()
 	if menu: menu.set_meta("menu_browser_layer", true)
 
 func _create_layer() -> void:
 	# No Android-surface swapchains (QIYU factory runtime): the page goes into the eye buffer.
-	var page := Page.needed()
-	layer = Page.new() if page else Layer.new()
 	var menu: Node = target.get_ref() if target else null
+	var page := _eye_page(menu)
+	layer = Page.new() if page else Layer.new()
 	var convert: bool = menu != null and (menu.depth.enabled or menu.depth.matte) and not menu.selecting
 	var matte: bool = menu != null and menu.depth.matte and not menu.selecting
 	var crop: Rect2 = menu.focus_crop() if menu else Rect2(0, 0, 1, 1)
@@ -119,12 +125,31 @@ func _create_layer() -> void:
 	if page:
 		# The page keeps updating this material: a menu overlay must not swap in a copy.
 		hole.material_override = layer.material; hole.set_meta("menu_overlay_own", true)
+	else:
+		hole.material_override = _hole_material; hole.remove_meta("menu_overlay_own")
 	if menu: menu.set_meta("menu_browser_layer", true)
 
 ## A 2D page goes through the picture quality thread while the mode is on; there is no such thread on
 ## runtimes that put the page in the eye buffer.
 static func _enhanced_2d(menu: Node, conversion: bool) -> bool:
-	return not conversion and menu.picture_enhanced() and not Page.needed()
+	return not conversion and menu.picture_enhanced() and not _eye_page(menu)
+
+## The page is drawn in the eye buffer: the runtime has no layer for it.
+static func _eye_page(_menu: Node) -> bool:
+	return Page.needed()
+
+## The eye buffer's hole (or eye-buffer page) in the page's shape.
+func _shape_hole(size: Vector2, shape: Dictionary) -> void:
+	if shape.is_empty():
+		_bent_mesh = null; _bent_key = []
+		if not _flat_mesh: _flat_mesh = hole.mesh if hole.mesh is QuadMesh else QuadMesh.new()
+		if hole.mesh != _flat_mesh: hole.mesh = _flat_mesh
+		_flat_mesh.size = size
+		return
+	var key := [size, shape.mode, shape.radius]
+	if key != _bent_key or not _bent_mesh:
+		_bent_key = key; _bent_mesh = Bend.mesh(size, shape.radius, shape.mode)
+	if hole.mesh != _bent_mesh: hole.mesh = _bent_mesh
 
 func present(value: bool, bounds: Rect2) -> void:
 	shown = value; rect = bounds
@@ -187,7 +212,7 @@ func _process(_delta: float) -> void:
 		menu.picture_failed = true; status = "picture_" + layer.picture_error
 	var enhance := _enhanced_2d(menu, conversion)
 	if layer and not preparation_pending and (layer.stereo != conversion or layer.alpha != matte or (conversion and layer.source_crop != menu.focus_crop())
-			or (not conversion and layer.quality != enhance)):
+			or (not conversion and layer.quality != enhance) or (layer is Page) != _eye_page(menu)):
 		if attached:
 			if not _release_for_transition(): status="surface_switch_pending";return
 		if not layer.destroy(true): status = "surface_switch_pending"; return
@@ -268,9 +293,10 @@ func _process(_delta: float) -> void:
 			attached = bool(bridge.attachWindow(window_id, surface, pixels.x, pixels.y, generation))
 			if JavaClassWrapper.get_exception(): attached = false; status = "surface_attach_failed"
 	if attached and int(state.get("generation", 0)) == generation and state.get("attached", false):
-		var ready: bool = layer.present(layout.pose, layout.size, menu.focus_crop())
+		var shape: Dictionary = menu.page_shape(layout.size)
+		var ready: bool = layer.present(layout.pose, layout.size, menu.focus_crop(), shape)
 		_quad = layout.size
-		hole.mesh.size = layout.size
+		_shape_hole(layout.size, shape)
 		hole.visible = ready
 	else:
 		layer.hide(); hole.visible = false

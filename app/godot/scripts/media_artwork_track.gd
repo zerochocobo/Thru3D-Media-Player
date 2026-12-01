@@ -5,6 +5,8 @@ var request := 0
 var session := 0
 var texture: ImageTexture
 var finished := false
+## Unpointed auto-play shows only the card's own image; other originals wait for a pointer.
+var primary_only := false
 var _candidate := 0
 var _candidates: Array
 var _lookup_done := false
@@ -13,10 +15,28 @@ var _token := 0
 var _native_handle := 0
 var _due: int
 
-func _init(binding: Dictionary, due: int) -> void:
+func _init(binding: Dictionary, due: int, own_image_only := false) -> void:
 	slot = binding
-	_candidates = binding.candidates.duplicate()
+	primary_only = own_image_only
+	_candidates = binding.candidates.slice(0, 1) if primary_only else binding.candidates.duplicate()
 	_due = due
+
+## Returns false when the track already moved past the card's own image.
+func narrow() -> bool:
+	if primary_only: return true
+	if _candidate > 0: return false
+	primary_only = true
+	_candidates.resize(mini(_candidates.size(), 1))
+	return true
+
+func widen(due: int) -> void:
+	if not primary_only: return
+	primary_only = false
+	_candidates = slot.candidates.duplicate()
+	# A still own image moves on to the alternates; a playing or ended one stays as it is.
+	if finished and _candidate > 0:
+		finished = false
+		_due = maxi(_due, due)
 
 func _show(menu: Node, value: Texture2D, restoring: bool = false) -> void:
 	if not is_instance_valid(slot.surface): return
@@ -74,7 +94,7 @@ func tick(browser: RefCounted, stills: Dictionary, listings: Dictionary, now: in
 				if request <= 0: finished = true
 				return
 			_candidate += 1
-		if not _lookup_done and not slot.lookup.is_empty():
+		if not primary_only and not _lookup_done and not slot.lookup.is_empty():
 			_lookup_done = true
 			var cached: Dictionary = listings.get(slot.key, {})
 			if int(cached.get("expires", 0)) > now:
@@ -97,7 +117,7 @@ func tick(browser: RefCounted, stills: Dictionary, listings: Dictionary, now: in
 		_native_handle = 0
 		_candidate += 1
 		# Try another original if this animation has a valid header but cannot decode.
-		finished = _candidate >= _candidates.size() and (_lookup_done or slot.lookup.is_empty())
+		finished = _candidate >= _candidates.size() and (primary_only or _lookup_done or slot.lookup.is_empty())
 		return
 	var token := int(frame.get("token", 0))
 	if token > 0 and token != _token:

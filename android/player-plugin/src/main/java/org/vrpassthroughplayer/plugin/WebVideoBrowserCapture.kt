@@ -11,6 +11,9 @@ internal object WebVideoBrowserCapture {
      * must not silently reject an 8K media-server source. Actual decode remains device-owned. */
     fun maximumHeight(media: JSONObject?, browserQuality: Boolean, diagnostics: Boolean): Int {
         if (media != null && serverPage(media.optString("frame"), media) != null) return 8192
+        // The VR component can declare the full file before Gecko has decoded its dimensions.
+        if (browserQuality && media != null && media.optString("id").startsWith("spatial-") &&
+            WebVideoPageProjection.parse(media.optString("layout")) != null) return 8192
         if (browserQuality) return maxOf(2160, minOf(media?.optInt("width") ?: 0, media?.optInt("height") ?: 0)).coerceAtMost(8192)
         return if (diagnostics && media?.optInt("diagnostic_max_height") == 2160) 2160 else 1080
     }

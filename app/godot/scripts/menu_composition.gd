@@ -1,4 +1,5 @@
 extends Node
+const FrameTimer := preload("res://scripts/frame_section_timer.gd")
 ## High-density menus on OpenXR quad layers. Every flat surface of the visible 3D menu (main panel,
 ## angled side column, raised popups) is captured orthographically into its own quad layer, so the
 ## compositor resolves stereo parallax and head motion: a surface re-renders only when its content
@@ -436,7 +437,9 @@ func _adoptable(node: Node, visuals: Array) -> void:
 func _process(_delta: float) -> void:
 	# Frame rate cannot identify menu-layer faults; playback and style edits can also stall.
 	# Keep the fixed swapchains and capture density through slow frames.
+	var _ft := FrameTimer.start()
 	update()
+	FrameTimer.stop("menu.composition", _ft)
 
 ## Debug comparison: pauses the layers and restores the eye-buffer menu without freeing them.
 func set_active(on: bool) -> void:

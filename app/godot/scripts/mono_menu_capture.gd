@@ -46,7 +46,8 @@ var _signature_poses: Dictionary[int, Transform3D] = {}
 var _checked_ms := 0
 var _tail := 0
 
-func configure(viewer: Camera3D, compositor: Node, provider: Callable, low: bool, host_capture: bool = false) -> void:
+## eye_buffer: no native equirect layer, the projection surface instead (QIYU VR700 runtime, see main.gd).
+func configure(viewer: Camera3D, compositor: Node, provider: Callable, low: bool, host_capture: bool = false, eye_buffer: bool = false) -> void:
 	eye = viewer; composition = compositor; source_provider = provider; low_end = low
 	force_capture = host_capture
 	var probe := OpenXRCompositionLayerEquirect.new()
@@ -56,6 +57,7 @@ func configure(viewer: Camera3D, compositor: Node, provider: Callable, low: bool
 	if native_supported:
 		var info: Dictionary = xr.get_system_info()
 		native_supported = native_runtime(str(info.get("XRRuntimeName", "")), str(info.get("OpenXRSystemName", "")), OS.has_feature("pico"))
+	if eye_buffer: native_supported = false
 	DiagnosticLog.record("mono_menu_path", {"native": native_supported})
 	# See MenuComposition: a session stop must not leave the layer's render target for the next one.
 	if native_supported and not xr.session_stopping.is_connected(_renew_submit):

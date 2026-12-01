@@ -4,6 +4,10 @@ const Rules := preload("res://scripts/panorama_background_rules.gd")
 signal changed
 signal custom_saved(path: String, title: String, orientation: int)
 const Info := preload("res://scripts/image_info.gd")
+const RawPixels := preload("res://scripts/raw_image.gd")
+# A normalized stereo sky contains at most one eye of the maximum packed image.
+const MAX_EYE_PIXELS := Rules.MAX_PIXELS / 2
+const MAX_STORED_BYTES := 16 + MAX_EYE_PIXELS * 4
 const CinemaFeature := preload("res://scripts/environments/cinema_feature.gd")
 const BELFAST := "res://backgrounds/belfast_sunset_puresky.jpg"
 const MORNING := "res://backgrounds/kloppenheim_06_puresky.jpg"
@@ -129,7 +133,8 @@ func import_photo(source: Dictionary, title: String) -> bool:
 func _start_custom(path: String, orientation: int, copy: bool, title: String, source: Dictionary = {}) -> bool:
 	# Open before dispatch: an Android photo cache may be unlinked on the next selection.
 	var input := FileAccess.open(path, FileAccess.READ)
-	if not input or input.get_length() > Rules.MAX_BYTES:
+	var limit := MAX_STORED_BYTES if not copy or source.get("stored_panorama", false) else Rules.MAX_BYTES
+	if not input or input.get_length() > limit:
 		error = Rules.READ if not input else Rules.FILE_SIZE; changed.emit(); return false
 	var destination := directory.path_join("custom_%d_%d.image" % [int(Time.get_unix_time_from_system()), Time.get_ticks_usec()]) if copy else path
 	_job = {"path": destination, "orientation": orientation, "copy": copy, "title": title, "generation": _generation}
@@ -148,7 +153,7 @@ func _start_custom(path: String, orientation: int, copy: bool, title: String, so
 static func _read_custom(input: FileAccess, job: Dictionary) -> Dictionary:
 	var path := str(job.path)
 	var source_bytes := input.get_length()
-	if job.copy:
+	if job.copy and not job.get("snapshot_ready", false):
 		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 		var output := FileAccess.open(path, FileAccess.WRITE)
 		if not output: return {}
@@ -161,15 +166,21 @@ static func _read_custom(input: FileAccess, job: Dictionary) -> Dictionary:
 		if output.get_error()!=OK: return {}
 		output.close()
 	input.close()
-	var header := Info.read_header(path)
-	var issue := Rules.file_issue(source_bytes, header)
+	var stored: bool = not job.copy or job.source.get("stored_panorama", false)
+	var header := panorama_header(path, stored)
+	var issue := panorama_file_issue(source_bytes, header, stored)
 	if not issue.is_empty(): return {"error": issue}
-	var data := FileAccess.get_file_as_bytes(path)
-	var image := Image.new()
-	var result := image.load_jpg_from_buffer(data) if header.codec == "jpg" else (image.load_png_from_buffer(data) if header.codec == "png" else image.load_webp_from_buffer(data))
-	if result != OK: return {"error": Rules.DECODE}
-	Info.orient(image, int(job.orientation))
 	var half_sky: bool = job.copy and int(job.get("geometry", 3)) == 1
+	var target_edge := 0
+	if job.copy and not job.get("mipmaps",true) and not job.stereo and not half_sky:
+		target_edge = 1024 # The library keeps the original bytes; only the card needs pixels.
+	elif half_sky:
+		target_edge = 8192 if job.stereo else 4096
+	var decoded := _decode_panorama(path, header, source_bytes, target_edge)
+	if decoded.has("error"): return decoded
+	var image: Image = decoded.get("image")
+	if not image or image.is_empty(): return {"error": Rules.DECODE}
+	Info.orient(image, int(job.orientation))
 	if job.copy and not source_supported(image.get_size(), int(job.get("geometry", 3)), job.stereo, job.top_bottom): return {}
 	if job.copy and job.stereo:
 		# Application skies are mono. Match the viewer's left eye, including swapped pairs.
@@ -202,10 +213,58 @@ static func _read_custom(input: FileAccess, job: Dictionary) -> Dictionary:
 		panorama.blit_rect(image, Rect2i(0, 0, edge, edge), Vector2i(edge / 2, 0))
 		image = panorama
 	if job.copy and (job.stereo or half_sky):
-		if image.save_png(path) != OK: return {}
+		# Persist the projected pixels once. They are ready for texture upload on reopen.
+		image.convert(Image.FORMAT_RGBA8)
+		if not RawPixels.write(image, path, Rules.MAX_EDGE, MAX_EYE_PIXELS): return {"error":Rules.SAVE}
 	if absf(float(image.get_width()) / image.get_height() - 2.0) > 0.02: return {}
-	if job.get("mipmaps",true): image.generate_mipmaps()
+	# Both PanoramaSkyMaterial and the XR layer backdrop use linear base-level sampling.
+	if job.get("mipmaps",true) and image.get_width() <= 8192: image.generate_mipmaps()
 	return {"image": image, "orientation": 1 if job.copy and (job.stereo or half_sky) else int(job.orientation)}
+
+static func panorama_header(path: String, stored: bool) -> Dictionary:
+	if stored:
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file:
+			var raw := RawPixels.header(file.get_buffer(16), file.get_length(), Rules.MAX_EDGE, MAX_EYE_PIXELS)
+			if not raw.is_empty(): return raw
+	return Info.read_header(path)
+
+static func panorama_file_issue(bytes: int, header: Dictionary, stored: bool) -> String:
+	if stored and header.get("codec") == "rgba":
+		return "" if source_supported(Vector2(header.width,header.height), 3, false, false) else Rules.RATIO
+	return Rules.file_issue(bytes, header)
+
+static func _decode_panorama(path: String, header: Dictionary, bytes: int, target_edge: int) -> Dictionary:
+	if header.codec == "rgba":
+		return {"image":RawPixels.read(path, Rules.MAX_EDGE, MAX_EYE_PIXELS)}
+	var large: bool = maxi(header.width, header.height) > 8192 or int(header.width) * int(header.height) > 32 * 1024 * 1024
+	if large and Engine.has_singleton("QuestPlayer"):
+		var plugin := Engine.get_singleton("QuestPlayer")
+		if target_edge == 0 and FileAccess.file_exists(path + ".etc2") and plugin.panorama_texture_fits(header.width, header.height):
+			var cache := FileAccess.open(path + ".etc2", FileAccess.READ)
+			var expected := ceili(float(header.width) / 4) * ceili(float(header.height) / 4) * 8
+			if cache and cache.get_length() == expected:
+				var blocks := cache.get_buffer(expected)
+				if blocks.size() == expected:
+					return {"image":Image.create_from_data(header.width, header.height, false, Image.FORMAT_ETC2_RGB8, blocks)}
+		if not decoder_memory_fits(header,plugin): return {"error":Rules.MEMORY}
+		var sample := int(plugin.panorama_decode_sample(header.width, header.height, bytes + int(header.get("jpeg_coefficient_bytes", 0)), target_edge))
+		if sample > 1:
+			var temporary := str(plugin.sampled_panorama_file(ProjectSettings.globalize_path(path), sample))
+			if temporary.is_empty(): return {"error":Rules.DECODE}
+			var sampled := preload("res://scripts/raw_image.gd").read(temporary)
+			DirAccess.remove_absolute(temporary)
+			return {"image":sampled}
+	var data := FileAccess.get_file_as_bytes(path)
+	var image := Image.new()
+	var result := image.load_jpg_from_buffer(data) if header.codec == "jpg" else (image.load_png_from_buffer(data) if header.codec == "png" else image.load_webp_from_buffer(data))
+	return {"image":image} if result == OK else {"error":Rules.DECODE}
+
+static func decoder_memory_fits(header: Dictionary, plugin: Object) -> bool:
+	var coefficients := int(header.get("jpeg_coefficient_bytes", 0))
+	if coefficients == 0 or not preload("res://scripts/platform_methods.gd").supports(plugin,"background_resource_policy"): return true
+	var policy: Variant = JSON.parse_string(plugin.background_resource_policy())
+	return policy is Dictionary and int(policy.get("spare_bytes", 0)) >= coefficients + 96 * 1024 * 1024
 
 static func source_supported(size: Vector2, geometry: int, stereo: bool, top_bottom: bool) -> bool:
 	return Rules.source_supported(size, geometry, stereo, top_bottom)
@@ -230,6 +289,8 @@ func _process(_delta: float) -> void:
 		_thread = null
 		if result.has("image") and (_job.copy or int(_job.generation) == _generation):
 			_custom = ImageTexture.create_from_image(result.image)
+			if _custom and OS.is_debug_build():
+				print("[PANORAMA_SCENE] texture %dx%d bytes=%d compressed=%s" % [_custom.get_width(), _custom.get_height(), result.image.get_data_size(), result.image.is_compressed()])
 			_custom_source = _job.source
 			if _job.copy:
 				var previous := custom_path

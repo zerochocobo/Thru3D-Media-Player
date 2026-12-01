@@ -9,6 +9,8 @@ class Platform extends Fixture.Platform:
 		web_id += 1; web_state = {"id": web_id, "state": "resolving", "uri": url}; return web_id
 	func web_video_status() -> String: return JSON.stringify(web_state)
 	func web_video_cancel() -> void: web_cancelled += 1
+	var stale_pages: Array[String] = []
+	func web_video_needs_resolve(uri: String) -> bool: return uri in stale_pages
 var checks := 0
 var failures: Array[String] = []
 func check(value: bool, message: String) -> void:
@@ -47,6 +49,26 @@ func _run() -> void:
 	for entry in [["browser_video_identity_unavailable", "未取得当前视频信息"], ["browser_audio_missing", "未采集到音轨"], ["browser_pause_timeout", "无法暂停网页视频"], ["protected_content", "加密视频"]]:
 		menu.web_video.result = {"error_code": entry[0]}
 		check(menu.web_video.error_hint().begins_with(entry[1]), "Specific capture failure has an actionable localized cause")
+	# A history entry for a video page whose stream session ended (restart) is resolved again, then played.
+	var page := "https://www.bilibili.com/video/BV1tkrWYoEaH/"
+	platform.stale_pages = [page]
+	chosen.clear(); menu.toggle()
+	menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
+	menu._choose({"uri": page, "title": "历史条目"})
+	check(chosen.is_empty() and menu.visible and menu.section == Menu.Section.WEB and menu.web_video.pending == platform.web_id and menu.web_video.autoplay,
+		"A stale history page resolves on the web section instead of reaching the player")
+	platform.web_state = {"id": platform.web_id, "state": "ready", "uri": page, "title": "历史条目"}
+	menu.web_video.tick()
+	check(chosen == [[page, "历史条目"]] and not menu.web_video.autoplay, "The re-resolved history page plays without another click")
+	menu.toggle(); menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
+	menu._choose({"uri": page, "title": "历史条目"})
+	platform.web_state = {"id": platform.web_id, "state": "error", "error_code": "site_rejected"}
+	chosen.clear(); menu.web_video.tick()
+	check(chosen.is_empty() and menu.visible and menu.rows.back().get("enabled", true) == false, "A failed re-resolve stays on the page with its reason")
+	platform.stale_pages = []
+	menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
+	menu._choose({"uri": page, "title": "历史条目"})
+	check(chosen == [[page, "历史条目"]], "A page whose stream session is still alive plays directly")
 	menu.free(); platform.free()
 	print("Web video panel: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: push_error(failure)

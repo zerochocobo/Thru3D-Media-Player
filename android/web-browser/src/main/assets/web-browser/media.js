@@ -5,6 +5,12 @@
   const videos = new Map();
   const encrypted = new WeakSet();
   let nextId = 0;
+  let spatialDeclaration = null;
+  let spatialPrepareToken = 0;
+  const spatialDocument = () => typeof Thru3DSpatialPlayer !== 'undefined' &&
+    Thru3DSpatialPlayer.detail(location.href) && window === window.top;
+  const currentVideo = video => video.isConnected || (spatialDocument() &&
+    video === Thru3DSpatialPlayer.contentVideo(document.querySelectorAll('dl8-video')));
   let closed = false;
   let scheduled = false;
   let suspended = false;
@@ -12,7 +18,7 @@
   let pauseLease = null, lastPauseToken = 0;
   const resuming = new WeakMap();
   const directReturn = Thru3DDirectReturn.create({
-    valid:saved => !closed && saved.page===location.href && saved.video.isConnected &&
+    valid:saved => !closed && saved.page===location.href && currentVideo(saved.video) &&
       saved.video.currentSrc===saved.source && mediaEpoch.get(saved.video)?.id===saved.epoch &&
       !encrypted.has(saved.video) && !saved.video.mediaKeys,
     available:() => !closed && !suspended && !pauseLease && !document.hidden,
@@ -168,7 +174,7 @@
     Thru3DTwitch.handoffPage(left) === Thru3DTwitch.handoffPage(right);
   const holdPaused = video => {
     if (pauseLease && !sameHeldPage(pauseLease.page, location.href)) pauseLease = null;
-    if (!pauseLease || !video.isConnected) return;
+    if (!pauseLease || !currentVideo(video)) return;
     if (!pauseLease.videos.has(video)) pauseLease.videos.set(video, {
       source: video.currentSrc, epoch: mediaEpoch.get(video)?.id,
       playing: !video.paused && !video.ended || resuming.has(video) || pauseLease.playingIds.has(String(videos.get(video)))
@@ -1099,6 +1105,7 @@
   };
   const syncNetworkPage = () => {
     if (networkPage === location.href) return false;
+    spatialDeclaration = null;
     odyseeReturnPause = null;
     if (pauseLease && !sameHeldPage(pauseLease.page, location.href)) pauseLease = null;
     if (twitchEnabled && sameHeldPage(networkPage, location.href)) {
@@ -1135,6 +1142,11 @@
       bilibiliInitial = Thru3DBilibili.initial(document, location.href);
     }
     const items = [];
+    const spatialPage = spatialDocument();
+    const spatialPlayers = spatialPage ? document.querySelectorAll('dl8-video') : [];
+    if (spatialPlayers.length === 1) observeShadow(spatialPlayers[0].openOrClosedShadowRoot || spatialPlayers[0].shadowRoot);
+    const spatialContent = spatialPage ? Thru3DSpatialPlayer.contentVideo(spatialPlayers) : null;
+    if (spatialContent && !videos.has(spatialContent)) observe(spatialContent);
     const biliRoom = bilibiliEnabled && typeof Thru3DBilibili !== 'undefined' && Thru3DBilibili.liveRoom(location.href);
     const pageTencent=tencentEnabled?Thru3DTencent.pageState(document.defaultView?.wrappedJSObject,tencentEnvelopes,location.href):{status:0,data:null,shape:[]};
     // A matched current page result supersedes older/prefetched responses, even
@@ -1145,23 +1157,27 @@
     let bilibiliTarget = null;
     const tencentTargets = [],mangoTargets=[],youkuTargets=[],niconicoTargets=[],twitchTargets=[],tiktokTargets=[],instagramTargets=[],tedTargets=[],redbullTargets=[],streamableTargets=[],redditTargets=[],naverTargets=[],archiveTargets=[],odyseeTargets=[],dailymotionTargets=[],iqiyiTargets=[],douyinTargets=[];
     const pageIqiyi=iqiyiEnabled?Thru3DIqiyi.capture(document.defaultView?.wrappedJSObject,location.href,document):null;
-    const live = [...videos.keys()].filter(v => v.isConnected && !v.ended && (v.currentSrc || v.readyState > 0));
+    const ordered = [...videos].filter(([v]) => {
+      if (v.isConnected || v === spatialContent) return true;
+      videos.delete(v);
+      return false;
+    });
+    const live = ordered.map(([v]) => v).filter(v => !v.ended && (v.currentSrc || v.readyState > 0));
     if(niconicoEnabled&&typeof Thru3DNiconicoPlayer!=='undefined'&&typeof Thru3DNiconicoPlayer.declaration==='function'){
       const declared=live.filter(v=>!encrypted.has(v)&&v.videoWidth>0&&Thru3DNiconico.visible(v))
         .map(v=>Thru3DNiconicoPlayer.declaration(v,document)).filter(Boolean);
       const selected=declared.length===1?declared[0]:null;
       if(JSON.stringify(selected)!==JSON.stringify(niconicoRendered)){niconicoRendered=selected;networkContext();}
     }
-    const ordered = [...videos].filter(([v])=>{if (v.isConnected) return true; videos.delete(v); return false;});
     if (weiboEnabled || naverEnabled || redditEnabled) {
       const visible = new Map(ordered.map(([v])=>[v,Thru3DWeibo.visible(v)]));
       ordered.sort(([a],[b]) => Number((naverEnabled?naverChoice:redditEnabled?redditChoice:weiboChoice)?.video === b) - Number((naverEnabled?naverChoice:redditEnabled?redditChoice:weiboChoice)?.video === a) || Number(visible.get(b)) - Number(visible.get(a)));
     }
     for (const [video, id] of ordered) {
-      if (!video.isConnected) { videos.delete(video); continue; }
       if (items.length >= 16) break;
       const protectedMedia = encrypted.has(video) || !!video.mediaKeys;
-      const owner = video.closest?.("dl8-video");
+      const owner = video === spatialContent ? spatialPlayers[0] : video.closest?.("dl8-video");
+      const spatial = spatialPage && !protectedMedia ? Thru3DSpatialPlayer.current(video, spatialPlayers, networkEnabled ? network : [], spatialContent) : null;
       const server = serverState.get(video);
       const epoch = mediaEpoch.get(video);
       const direct = serverSource(video.currentSrc || '', network.find(c=>c.url === video.currentSrc)?.headers);
@@ -1433,7 +1449,10 @@
         bilibili_status: bilibiliStatus, bilibili_response_api: bilibiliResponseApi,
         bilibili_binding: biliBinding, bilibili_api_count: bilibiliData.length,
         bilibili_view_count: bilibiliViews.length,
-        layout: owner?.getAttribute("format") || "",
+        layout: spatialPage ? spatial?.layout || Thru3DSpatialPlayer.manifestLayout(video, spatialPlayers, requests) : owner?.getAttribute("format") || "",
+        spatial_file: !!spatial?.immersiveFile && video.readyState >= 1 && video.videoWidth > 0 && video.videoHeight > 0,
+        spatial_playing: !!spatial?.immersiveFile && !document.hidden && !video.paused && !video.ended &&
+          video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0,
         time: (Number.isFinite(video.currentTime) ? video.currentTime : 0) + (resource && Number.isFinite(resource.offset) ? resource.offset : 0),
         duration: Number.isFinite(video.duration) ? video.duration : 0,
         playback: (() => {
@@ -1481,15 +1500,28 @@
     // acknowledges pause before the native handoff.
     if (!items.some(item => item.source || item.protected)) for (const player of document.querySelectorAll("dl8-video")) {
       if (items.length >= 16) break;
-      const source = player.querySelector('source[type="video/mp4"], source[type="video/webm"]');
-      if (!source || !/^https?:\/\//i.test(source.src || "")) continue;
-      items.push({ id: "declared-" + items.length, width: 0, height: 0, source: source.src,
+      let declaration;
+      if (spatialPage) {
+        if (spatialPlayers.length !== 1 || live.length) break;
+        declaration = Thru3DSpatialPlayer.declared(player, networkEnabled ? network : []);
+      } else {
+        const source = player.querySelector('source[type="video/mp4"], source[type="video/webm"]');
+        if (source && /^https?:\/\//i.test(source.src || '')) declaration = {
+          source: source.src, layout: source.getAttribute('format') || player.getAttribute('format') || ''
+        };
+      }
+      if (!declaration) continue;
+      if (spatialPage && (spatialDeclaration?.player !== player || spatialDeclaration.source !== declaration.source ||
+          spatialDeclaration.layout !== declaration.layout)) {
+        spatialDeclaration = {player, source: declaration.source, layout: declaration.layout, id: 'spatial-' + ++nextId};
+      }
+      items.push({ id: spatialPage ? spatialDeclaration.id : "declared-" + items.length, width: 0, height: 0, source: declaration.source,
         fullscreen: fullscreen(player),
         protected: false, frame: location.href, agent: navigator.userAgent,
-        layout: source.getAttribute("format") || player.getAttribute("format") || "",
+        layout: declaration.layout, network: declaration.network,
         time: 0, duration: 0, playing: false });
     }
-    const controlled = [...videos.keys()].filter(v => v.isConnected && (v.currentSrc || v.readyState > 0));
+    const controlled = ordered.map(([v]) => v).filter(v => v.currentSrc || v.readyState > 0);
     const report = { type: "media", videos: items,
       ...(typeof snapshotRequest==='string' && /^[A-Za-z0-9_-]{1,64}$/.test(snapshotRequest) ? {snapshot_request:snapshotRequest} : {}),
       ...(mangoEnabled?{mango_capture:mangoCapture}:{}),
@@ -1576,6 +1608,8 @@
   };
   const mutation = new MutationObserver((records) => {
     for (const record of records) for (const node of record.addedNodes) observe(node);
+    if (spatialDocument() && records.some(record => record.target?.closest?.('dl8-video') ||
+      [...record.addedNodes].some(node => node.matches?.('dl8-video') || node.querySelector?.('dl8-video')))) changed();
     directReturn.sync();
   });
   mutation.observe(document, { childList: true, subtree: true });
@@ -1607,6 +1641,51 @@
   };
   for (const delay of [0, 2000, 5000, 10000]) setTimeout(() => scanShadows(document), delay);
   addEventListener("pointerdown", () => setTimeout(() => scanShadows(document), 1000), true);
+  // Pick mode: the page sees drags (text selection) and right clicks (the element menu), but no click
+  // may follow a link or run the page's own click handlers.
+  let pickMode = false;
+  const pickBlock = (event) => {
+    if (!pickMode || !event.isTrusted) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  for (const type of ["click", "auxclick", "dblclick"]) addEventListener(type, pickBlock, true);
+  // Pick mode's click: the picture, video or link under a point given as a fraction of the visible page.
+  // Same-origin frames are entered; a background picture counts when nothing else is there.
+  const pickAt = (fx, fy) => {
+    const view = window.visualViewport;
+    let x = (view ? view.offsetLeft : 0) + fx * (view ? view.width : innerWidth);
+    let y = (view ? view.offsetTop : 0) + fy * (view ? view.height : innerHeight);
+    let doc = document;
+    for (let depth = 0; depth < 4; depth++) {
+      const stack = doc.elementsFromPoint(x, y);
+      const top = stack[0];
+      if (!top) return null;
+      if (top.localName === 'iframe' || top.localName === 'frame') {
+        let inner = null;
+        try { inner = top.contentDocument; } catch (_) {}
+        if (inner) {
+          const box = top.getBoundingClientRect();
+          x -= box.left + top.clientLeft; y -= box.top + top.clientTop; doc = inner;
+          continue;
+        }
+      }
+      const media = stack.slice(0, 16).find((element) => /^(img|video|audio)$/.test(element.localName));
+      const link = top.closest?.('a[href], area[href]') || media?.closest?.('a[href], area[href]') || null;
+      let kind = media ? (media.localName === 'img' ? 'image' : media.localName) : 'none';
+      let source = media ? (media.currentSrc || media.src || '') : '';
+      if (media && media.localName === 'video' && !/^https?:/i.test(source) && media.poster && !link) { kind = 'image'; source = media.poster; }
+      if (!media) {
+        for (const element of stack.slice(0, 4)) {
+          const found = /url\(["']?([^"')]+)["']?\)/.exec(getComputedStyle(element).backgroundImage || '');
+          if (found) { kind = 'image'; source = new URL(found[1], doc.baseURI).href; break; }
+        }
+      }
+      return { kind, source, link: link ? link.href : '', text: link ? (link.textContent || '').trim().slice(0, 2000) : '',
+        title: (media && (media.alt || media.title)) || (link && link.title) || '' };
+    }
+    return null;
+  };
   let documentStatus = 0;
   const sendDocumentStatus = () => {
     if (!closed && documentStatus) try { port.postMessage({ type: "document_status", page: location.href, status: documentStatus }); } catch (_) {}
@@ -1617,7 +1696,15 @@
     const connection = port;
     sendDocumentStatus(); // a bfcache reconnect keeps the document's status
     port.onMessage.addListener((message) => {
-    if (message?.action === "page_beta_visibility") {
+    if (message?.action === "prepare_spatial") {
+      if (!spatialDocument() || message.page !== location.href || !networkEnabled || suspended || pauseLease || document.hidden ||
+          !Number.isSafeInteger(message.token) || message.token <= spatialPrepareToken) return;
+      const players = document.querySelectorAll('dl8-video');
+      if (players.length !== 1 || players[0] !== spatialDeclaration?.player ||
+          !Thru3DSpatialPlayer.declared(players[0], network) ||
+          [...videos.keys()].some(v => encrypted.has(v) || v.mediaKeys || (currentVideo(v) && v.currentSrc))) return;
+      if (Thru3DSpatialPlayer.startCover(players[0], document)) spatialPrepareToken = message.token;
+    } else if (message?.action === "page_beta_visibility") {
       // Presentation only: never change network policy, media epochs or ready state.
       if (typeof Thru3DPlayButton !== 'undefined') Thru3DPlayButton.setPresentationVisible(message.visible === true);
     } else if (message?.action === "network_policy") {
@@ -1730,7 +1817,7 @@
       send();
     } else if (message?.action === "restore_direct") {
       const video = [...videos.keys()].find(v => String(videos.get(v)) === String(message.id));
-      if (!video || !video.isConnected || encrypted.has(video) || video.mediaKeys ||
+      if (!video || !currentVideo(video) || encrypted.has(video) || video.mediaKeys ||
           mediaEpoch.get(video)?.id !== message.epoch || video.currentSrc !== message.source ||
           !/^https?:\/\//i.test(video.currentSrc) || !Number.isFinite(message.time) || message.time < 0) return;
       directReturn.clear();
@@ -1763,7 +1850,7 @@
       pauseLease = null;
       if (message.play === true && !suspended && sameHeldPage(saved.page, location.href)) {
         for (const [video, old] of saved.videos) {
-          if (!old.playing || !video.isConnected || video.currentSrc !== old.source || mediaEpoch.get(video)?.id !== old.epoch) continue;
+          if (!old.playing || !currentVideo(video) || video.currentSrc !== old.source || mediaEpoch.get(video)?.id !== old.epoch) continue;
           resuming.set(video, saved.token);
           const completed = () => { if (resuming.get(video) === saved.token) resuming.delete(video); changed(); };
           try { Promise.resolve(video.play()).then(completed, completed); } catch (_) { completed(); }
@@ -1784,6 +1871,25 @@
       // Returning to the browser allows user-initiated playback; never auto-play it.
       suspended = false;
       send();
+    } else if (message?.action === "selection_text" && Number.isSafeInteger(message.request) && message.request > 0) {
+      // Pick mode's copy: this frame's selected text, or the selected part of a focused text field.
+      // Password fields are never read.
+      let text = '';
+      try {
+        text = String(window.getSelection?.() || '');
+        const field = document.activeElement;
+        if (!text && field && (field.tagName === 'TEXTAREA' || (field.tagName === 'INPUT' &&
+            /^(text|search|url|email|tel|number)$/i.test(field.type || 'text'))) && field.selectionStart !== field.selectionEnd) {
+          text = field.value.substring(field.selectionStart, field.selectionEnd);
+        }
+      } catch (_) {}
+      try { port.postMessage({ type: "selection_text_result", request: message.request, text: text.slice(0, 100000) }); } catch (_) {}
+    } else if (message?.action === "pick_at" && Number.isSafeInteger(message.request) && message.request > 0) {
+      let found = null;
+      try { found = pickAt(Number(message.x) || 0, Number(message.y) || 0); } catch (_) {}
+      try { port.postMessage({ type: "pick_at_result", request: message.request, ...(found || { kind: 'none' }) }); } catch (_) {}
+    } else if (message?.action === "pick_mode") {
+      pickMode = message.on === true;
     } else if (message?.action === "locate_video" && Number.isSafeInteger(message.request) && message.request > 0) {
       const found = typeof Thru3DVideoFocus !== 'undefined' ? Thru3DVideoFocus.locate(window, videos.keys()) : { videos: [] };
       try { port.postMessage({ type: "locate_video_result", request: message.request, ...found }); } catch (_) {}

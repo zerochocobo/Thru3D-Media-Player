@@ -6,18 +6,22 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.4** (Android versionCode **138**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.5** (Android versionCode **140**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- Window passthrough with a remembered frame in compatible video, library, browser and image modes. See [passthrough controls](docs/VR_PASSTHROUGH.md).
+- Horizontally curved browser pages (0–180°) on compatible runtimes, a download list and selection mode for text, compatible media and links. Blob streams cannot be saved. See [browser controls](docs/WEB_BROWSER.md).
+- Scene Gallery categories and movie-themed recommendations, My Scenes favorites/personal tags with batch editing, and up to 16K panorama scene import on compatible devices.
 
 - Controller settings grouped by activity and left/right controller buttons, with separate layers for combinations and existing custom bindings preserved. Roaming and decoration pages show fixed controls.
 
 - FN Media (fnOS) servers: local discovery or manual setup, sign-in, poster browsing, movies and season-based episodes, with compatible original-video playback. See [media servers](docs/MEDIA_SERVERS.md).
 
 - Scene decoration: place your GLB/FBX models or JPG/PNG/WebP images in imported scenes, panoramas, black and passthrough backgrounds. Move, rotate and scale objects with the controllers; each context keeps its own layout. Built-in 3D scenes are excluded. See [decoration and model limits](docs/SCENE_DECOR.md).
-- Open compatible models as a scene or place them in the current scene from the library’s 3D Model filter. Imported scenes have a remembered coarse and fine size controls spanning 1/40×–40×, with a reset button.
+- Open compatible models as a scene or place them in the current scene from the library’s 3D Model filter. Imported scenes have remembered coarse and fine size controls spanning 1/40×–40×, with a reset button.
 
 - Monochrome Film picture plugin with Standard, Film Noir and Soft styles, adjustable grain and per-video memory, including 2D-to-3D playback. See [picture plugins](docs/PICTURE_PLUGINS.md).
 - Reading paper/image backgrounds, page-turn animation and sound options, narration voice preview and saved cloned voices. Five original wand choices are shared with Wizard’s Attic when reading there; model/material assets are supplied separately.
@@ -101,7 +105,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Unified scenery previews and a shared private panorama library with independent global/photo choices; optional default video 3D and last-mode reuse. See [scenery](docs/SCENERY.md).
 - Live captions for eligible seekable DLNA casts, subtitle filename filtering and privacy-controlled Emby/Jellyfin playback reporting.
 
-- Optional below-screen subtitles remembered per video; temporary immersive-video passthrough with a paused single-source-eye globe and head-following exit. See [temporary passthrough](docs/VR_PASSTHROUGH.md).
+- Optional below-screen subtitles are off by default. Your choice carries over when you change videos or restart the player. Temporary immersive-video passthrough pauses playback in a single-source-eye globe with a head-following exit. See [temporary passthrough](docs/VR_PASSTHROUGH.md).
 - A global switch controls filename-triggered passthrough.
 
 - Optional dual text subtitles with independent timing/narration selection; compatible external Android video opening with scoped URI access. See [external playback](docs/EXTERNAL_PLAYBACK.md).
@@ -224,3 +228,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Stereo/left-view/right-view video display and per-video horizontal/vertical alignment. Both eyes display the selected logical view in single-view mode; it does not disable one panel or alter headset IPD.
 
 [Source and controls guide](docs/SOURCE_GUIDE.md) · [Build](docs/BUILD.md) · [Licensing](docs/LICENSING.md)
+
+## Community contributions
+
+For QIYU Dream Pro running the community VR700 runtime, the menu rendering and video frame synchronization adaptations include contributions from [JZW5614 (姜二二)](https://github.com/JZW5614), from the [Dream Pro community fork](https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro). This credit applies to those Dream Pro (VR700) adaptations. Earlier contributions and subsequent changes are recorded in the [changelog](CHANGELOG.md).

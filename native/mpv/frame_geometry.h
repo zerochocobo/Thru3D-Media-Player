@@ -23,6 +23,10 @@ inline ColorSize frame_color_size(int width, int height, int rotation, int width
     }
     return {width, height};
 }
+// Whether the output width cap makes MPV's RGBA smaller than the displayed source.
+inline bool output_cap_shrinks(int width, int height, int rotation, int width_cap) {
+    return frame_color_size(width, height, rotation, width_cap).width != frame_color_size(width, height, rotation, 0).width;
+}
 inline double frame_pixel_aspect(double par, int rotation) {
     return quarter_turn(rotation) ? 1.0 / par : par;
 }

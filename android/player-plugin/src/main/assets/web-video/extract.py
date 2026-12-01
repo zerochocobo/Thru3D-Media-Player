@@ -37,8 +37,11 @@ class SpatialHtmlParser(HTMLParser):
             self.active = {"title": attrs.get("title", "Video"), "formats": [], "layout": attrs.get("format", "")}
             self.players.append(self.active)
         elif tag == "source" and self.active is not None and len(self.active["formats"]) < 32:
-            url = urljoin(self.page, attrs.get("src", ""))
-            kind = attrs.get("type", "")
+            src = (attrs.get("src") or "").strip()
+            if not src or attrs.get("compatibility") == "2d":
+                return
+            url = urljoin(self.page, src)
+            kind = (attrs.get("type") or "").partition(";")[0].strip().lower()
             if urlsplit(url).scheme not in ("http", "https") or kind not in ("video/mp4", "video/webm", "application/x-mpegurl", "application/vnd.apple.mpegurl"):
                 return
             self.active["formats"].append({"format_id": str(len(self.active["formats"])), "url": url,

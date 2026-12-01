@@ -288,6 +288,8 @@ internal class PhotoBridge(
                     "bytes=${source.length()} budget=${pixelBudget / 1_000_000}MP cached=${files.size}")
                 var output = source
                 if (sample > 1) {
+                    // The viewer gets a bounded preview. Scene import must hash and copy the original.
+                    metadata.put("background_original", source.path)
                     val bitmap = BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: error("PHOTO_DECODE_FAILED")
                     try {
                         output = File(directory, "preview.t3di")

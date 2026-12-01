@@ -26,6 +26,10 @@ var _request := 0
 var _connected: Object
 var _textures := {}
 var _recovered := false
+var collection := preload("res://scripts/scene_collection.gd").new()
+
+func _init() -> void:
+	collection.persist = save_catalog
 
 func visible_modes() -> Array:
 	return MODES.filter(func(mode): return not mode.hidden)
@@ -55,6 +59,10 @@ func image_path(id: String) -> String:
 func thumbnail_path(id: String) -> String:
 	return directory.path_join(id + ".jpg") if valid_id(id) else ""
 
+func _remove_asset_files(id: String) -> void:
+	for path in [image_path(id), thumbnail_path(id), image_path(id) + ".etc2"]:
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
+
 func load_catalog() -> void:
 	for suffix in ["catalog.json", "catalog.bak"]:
 		var path:=directory.path_join(suffix)
@@ -75,6 +83,7 @@ func load_catalog() -> void:
 			if binding is Dictionary and binding.get("id") is String:
 				bindings[str(mode)]={"id":str(binding.id),"yaw":fposmod(float(binding.get("yaw",0)),360),"brightness":clampf(float(binding.get("brightness",1)),.5,1.25)}
 		_recovered=suffix=="catalog.bak"
+		collection.restore(value.get("collection", {}))
 		return
 
 func save_catalog() -> bool:
@@ -84,7 +93,7 @@ func save_catalog() -> bool:
 	var backup := directory.path_join("catalog.bak")
 	var file := FileAccess.open(pending, FileAccess.WRITE)
 	if not file: return false
-	file.store_string(JSON.stringify({"version":1,"assets":assets,"bindings":bindings})); file.flush()
+	file.store_string(JSON.stringify({"version":1,"assets":assets,"bindings":bindings,"collection":collection.snapshot()})); file.flush()
 	var ok := file.get_error() == OK; file.close()
 	if not ok: return false
 	if FileAccess.file_exists(path):
@@ -149,7 +158,7 @@ func skip_reviews(ids: Array) -> void:
 	for id in ids:
 		if not reviews.has(id): continue
 		reviews.erase(id); _textures.erase(id)
-		if not assets.has(id): DirAccess.remove_absolute(image_path(id)); DirAccess.remove_absolute(thumbnail_path(id))
+		if not assets.has(id): _remove_asset_files(id)
 	changed.emit()
 
 func rename_asset(id: String, title: String) -> bool:
@@ -163,18 +172,24 @@ func rename_asset(id: String, title: String) -> bool:
 func remove_assets(ids: Array) -> bool:
 	if busy: return false
 	var old_assets := assets.duplicate(true); var old_bindings := bindings.duplicate(true)
+	var old_collection := collection.snapshot().duplicate(true)
+	var removed_keys := {}
 	for id in ids:
 		if not assets.has(id): continue
 		assets.erase(id)
+		removed_keys["image:" + str(id)] = ""
 		for mode in bindings:
 			if bindings[mode].get("id", "") == id: bindings[mode].id = fallback(mode)
-	if not save_catalog(): assets = old_assets; bindings = old_bindings; return false
+	collection.remap_members(removed_keys)
+	if not save_catalog():
+		assets = old_assets; bindings = old_bindings; collection.restore(old_collection)
+		return false
 	# Publish reference changes before unlinking private assets. No original paths are retained.
 	changed.emit()
 	for id in ids:
 		if not old_assets.has(id) or assets.has(id): continue
 		_textures.erase(id)
-		DirAccess.remove_absolute(image_path(str(id))); DirAccess.remove_absolute(thumbnail_path(str(id)))
+		_remove_asset_files(str(id))
 	return true
 
 func import_source(source: Dictionary, title: String, mode: String = "", activate: bool = false) -> bool:
@@ -215,7 +230,7 @@ func _process(_delta: float) -> void:
 				accepted=true; imported.emit(id, str(_job.mode), bool(_job.activate))
 			else:
 				assets.erase(id); error = Rules.SAVE
-				DirAccess.remove_absolute(image_path(id)); DirAccess.remove_absolute(thumbnail_path(id))
+				_remove_asset_files(id)
 		else: error = str(result.get("error", Rules.DECODE))
 		_finish_import_job(accepted,needs_review,str(result.get("id","")),existed)
 	if not _job.is_empty() or _thread: return
@@ -265,7 +280,8 @@ func _start_copy(source: Dictionary,pinned: FileAccess = null) -> void:
 
 func _copy(input: FileAccess, source: Dictionary, title: String) -> Dictionary:
 	var bytes := input.get_length()
-	if bytes > Rules.MAX_BYTES: return {"error":Rules.FILE_SIZE}
+	var limit := Background.MAX_STORED_BYTES if source.get("stored_panorama",false) else Rules.MAX_BYTES
+	if bytes > limit: return {"error":Rules.FILE_SIZE}
 	if bytes <= 0: return {"error":Rules.FORMAT}
 	if DirAccess.make_dir_recursive_absolute(directory)!=OK: return {"error":Rules.SAVE}
 	# Hash precisely the bytes in our private snapshot, in one pass. The source may be
@@ -283,14 +299,15 @@ func _copy(input: FileAccess, source: Dictionary, title: String) -> Dictionary:
 	output.flush(); ok=ok and output.get_error()==OK; output.close(); input.close()
 	if not ok: DirAccess.remove_absolute(snapshot); return {"error":Rules.SAVE}
 	var result:=_decode_snapshot(snapshot,source,title,bytes,hash.finish().hex_encode())
-	DirAccess.remove_absolute(snapshot)
+	if FileAccess.file_exists(snapshot): DirAccess.remove_absolute(snapshot)
 	return result
 
 func _decode_snapshot(path: String,source: Dictionary,title: String,bytes: int,digest: String) -> Dictionary:
 	var input:=FileAccess.open(path,FileAccess.READ)
 	if not input: return {"error":Rules.READ}
-	var header := Info.read_header(path)
-	var issue := Rules.file_issue(bytes,header)
+	var private_source: bool = source.get("stored_panorama", false)
+	var header := Background.panorama_header(path, private_source)
+	var issue := Background.panorama_file_issue(bytes, header, private_source)
 	if not issue.is_empty(): return {"error":issue}
 	var size := Vector2(header.width,header.height)
 	var orientation := int(source.get("orientation", header.get("orientation",1)))
@@ -305,21 +322,25 @@ func _decode_snapshot(path: String,source: Dictionary,title: String,bytes: int,d
 	var id := (str(bytes)+":"+digest+":"+JSON.stringify(recipe)).sha256_text()
 	var entry: Dictionary={"title":title.get_basename().left(80),"bytes":bytes,"sha256":digest,"recipe":recipe,
 		"orientation":1 if stereo or geometry==1 else orientation,"created":int(Time.get_unix_time_from_system()),"geometry":geometry}
+	var prepare_texture: bool = header.codec != "rgba" and not stereo and geometry == 3 and orientation == 1 and size.x > 8192 \
+		and Methods.supports(platform, "prepare_panorama_texture") \
+		and platform.panorama_texture_fits(int(size.x), int(size.y)) and Background.decoder_memory_fits(header, platform)
 	if FileAccess.file_exists(image_path(id)) and FileAccess.file_exists(thumbnail_path(id)):
+		if prepare_texture: platform.prepare_panorama_texture(ProjectSettings.globalize_path(image_path(id)))
 		return {"id":id,"entry":entry,"review":review}
 	if DirAccess.make_dir_recursive_absolute(directory) != OK: return {}
-	var partial := directory.path_join(id + ".pending")
-	var job := {"path":partial,"orientation":orientation,"copy":true,"title":title,"generation":0,"source":source,
+	# Reuse the private snapshot we already hashed. A mono sky can be renamed straight into place.
+	var job := {"path":path,"orientation":orientation,"copy":true,"snapshot_ready":true,"title":title,"generation":0,"source":source,
 		"geometry":geometry,"stereo":stereo,"top_bottom":top_bottom,"swap_eyes":bool(source.get("swap_eyes",false)),"mipmaps":false}
 	var decoded := Background._read_custom(input,job)
-	if not decoded.has("image"): DirAccess.remove_absolute(partial); return {"error":str(decoded.get("error",Rules.DECODE))}
+	if not decoded.has("image"): return {"error":str(decoded.get("error",Rules.DECODE))}
 	var image: Image = decoded.image
 	image.clear_mipmaps(); image.resize(512,256,Image.INTERPOLATE_LANCZOS)
 	var stored: bool=FileAccess.file_exists(image_path(id))
-	if image.save_jpg(thumbnail_path(id),0.85) != OK or (not stored and DirAccess.rename_absolute(partial,image_path(id)) != OK):
-		DirAccess.remove_absolute(partial); DirAccess.remove_absolute(thumbnail_path(id)); return {"error":Rules.SAVE}
-	if stored: DirAccess.remove_absolute(partial)
+	if image.save_jpg(thumbnail_path(id),0.85) != OK or (not stored and DirAccess.rename_absolute(path,image_path(id)) != OK):
+		DirAccess.remove_absolute(thumbnail_path(id)); return {"error":Rules.SAVE}
 	entry.orientation=int(decoded.orientation)
+	if prepare_texture: platform.prepare_panorama_texture(ProjectSettings.globalize_path(image_path(id)))
 	return {"id":id,"entry":entry,"review":review}
 
 func _release_request() -> void:

@@ -136,7 +136,7 @@ func configure_effect(strength: float, position: float, identity: String, fill: 
 	effect_state = str(info.get("state", "preparing")) if info is Dictionary else "preparing"
 	return _effect_error
 
-func present(_pose: Transform3D, _size: Vector2, crop: Rect2) -> bool:
+func present(_pose: Transform3D, _size: Vector2, crop: Rect2, _shape: Dictionary = {}) -> bool:
 	if _token == 0 or not Layer.api or not Layer.api.is_running() or Layer.api.get_session() != session: return false
 	var frame := str(bridge.frame(id, _token))
 	if JavaClassWrapper.get_exception() or frame.is_empty(): return false

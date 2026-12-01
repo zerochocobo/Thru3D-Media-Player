@@ -38,6 +38,10 @@ internal class MediaSources(
     fun externalPlayback(request: ExternalPlaybackRequest, startMs: Int): String = externalVideo.receive(request, startMs)
     fun rememberWebVideo(descriptor: WebVideoDescriptor) = webVideo.remember(descriptor)
     fun webVideoProjection(uri: String): String = webVideo.descriptor(uri)?.projection?.toString() ?: "{}"
+    /** A video page kept in the history whose stream session is gone (restart, or one of more than 16).
+     * True exactly when directPlayable would refuse it with "Resolve this video from the browser". */
+    fun webVideoNeedsResolve(uri: String): Boolean =
+        webVideo.descriptor(uri) == null && !uri.startsWith("webvideo:") && runCatching { WebVideoPage.parse(uri) }.isSuccess
     private val smb by lazy { SmbLibrary(context() ?: error("Activity unavailable")) { streams() } }
     fun smbThumbnail(uri: String): StreamSource.Reader = smb.thumbnailReader(uri)
     fun dlnaThumbnail(server: String, url: String): DlnaThumbnailReader? = dlna.thumbnailReader(server, url)
@@ -66,6 +70,7 @@ internal class MediaSources(
     fun releasePhotoStream(uri: String) { if (uri.isNotEmpty()) { mediaServers.release(uri); usb.forgetStream(uri); server?.revoke(uri) } }
     fun streamProgress(uri: String): TransferMeter.Snapshot? = server?.progress(uri)
     fun streamFailure(uri: String): PlaybackFailure? = server?.failure(uri)
+    fun streamReadState(uri: String): Map<String, Long> = server?.readState(uri) ?: emptyMap()
     fun prepareListening(uri: String) { server?.shareReadAhead(uri) }
     fun retainListeningAudio(uri: String, ranges: LongArray) { server?.retainAudio(uri,ranges) }
     fun listeningInput(uri: String): ListeningInput? = server?.listeningInput(uri)

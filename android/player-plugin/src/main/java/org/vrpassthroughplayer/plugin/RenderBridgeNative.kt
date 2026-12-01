@@ -6,6 +6,8 @@ import java.nio.ByteBuffer
 /** Every call is made on Godot's GL thread with the creating EGL context current. */
 internal object RenderBridgeNative {
     init { System.loadLibrary("quest_render_bridge") }
+    /** QIYU VR700 runtime: owned opaque copies publish in GL command order (render_bridge.cpp). */
+    @JvmStatic external fun setOrderedPublication(enabled: Boolean)
     /** Worker-only still-image path. RGBA row 0 is top, near is mono RF; output is packed SBS RGBA.
      * Reuses video's forward warp, z-buffer, hole fill, rim and sliver cleanup. Returns elapsed us.
      * stretch: video's edge stretching instead of the hole fill. basis: the width the parallax follows (0: width).

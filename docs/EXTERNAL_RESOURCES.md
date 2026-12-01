@@ -1,6 +1,6 @@
 # External scene and experience resources
 
-This is a source release. Runtime code follows the frozen 0.19.4 Release inputs. Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
+This is a source release. Runtime code follows the frozen 0.19.5 Release inputs. Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
 
 ## Wizard’s Attic
 

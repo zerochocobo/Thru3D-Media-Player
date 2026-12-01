@@ -1,11 +1,11 @@
 extends RefCounted
 ## The import limits and the help text share these rules.
 const MAX_BYTES := 256 * 1024 * 1024
-const MAX_EDGE := 8192
-const MAX_PIXELS := 32 * 1024 * 1024
+const MAX_EDGE := 16384
+const MAX_PIXELS := MAX_EDGE * 8192
 const FORMAT := "Use a JPG, PNG or WebP panorama."
 const FILE_SIZE := "Keep each background file within 256 MiB."
-const DIMENSIONS := "Reduce this image to ≤8192 px per side and ≤33.5 MP before adding it."
+const DIMENSIONS := "Reduce this image to ≤16384 px per side and ≤134.2 MP before adding it."
 const RATIO := "Use a full 360° panorama (2:1) or VR180 image (1:1)."
 const CROP := "Use the complete panorama; cropped panoramas cannot be backgrounds."
 const PROJECTION := "For panoramic images, switch to 360° or VR180 in the projection controls first."
@@ -14,6 +14,7 @@ const EXPORT := "Export this image as JPG, PNG or WebP, then reopen it."
 const READ := "Could not read the image. Reopen it or choose another file."
 const SAVE := "Could not save the background. Check free storage and try again."
 const DECODE := "Could not decode the image. Re-export it as JPG, PNG or WebP."
+const MEMORY := "Not enough memory for this panorama. Close the current photo or video and try again."
 const LOADING := "Wait for the image to finish loading."
 const OPEN := "Open a panorama before setting a background."
 

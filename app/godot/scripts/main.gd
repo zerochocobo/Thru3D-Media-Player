@@ -1,11 +1,14 @@
 extends Node3D
+const FrameTimer := preload("res://scripts/frame_section_timer.gd")
 
 const MediaUri := preload("res://scripts/media_uri.gd")
+const WebBrowserBend := preload("res://scripts/web_browser_bend.gd")
 const PlaybackErrors := preload("res://scripts/playback_errors.gd")
 const ScreenPresets := preload("res://scripts/screen_presets.gd")
 const UiTheme := preload("res://scripts/ui_theme.gd")
 
 const DisplayController := preload("res://scripts/xr_display.gd")
+const PassthroughWindow := preload("res://scripts/passthrough_window.gd")
 const Board := preload("res://scripts/calibration_board.gd")
 const Favorites := preload("res://scripts/favorite_store.gd")
 const Privacy := preload("res://scripts/media_privacy.gd")
@@ -296,6 +299,11 @@ var scene_decor: Node
 var scene_props: Node
 var view_follow := ViewFollow.new()
 var temporary_passthrough := false
+## Debug only: a stand-in ray for unattended checks of the drawing guide.
+var _window_debug_aim := Vector3.ZERO
+var _window_view: Node3D
+## Window passthrough: the room only through a window drawn on the picture (passthrough_window.gd).
+var passthrough_window := PassthroughWindow.new()
 var vr_passthrough_menu: Node3D
 var _vr_source_key := ""
 var _vr_source_immersive := false
@@ -444,6 +452,14 @@ func _ready() -> void:
 	# Debug A/B only: MSAA takes effect at startup (Quest ignores a later change).
 	if OS.is_debug_build() and settings.has_section_key("debug", "eye_msaa"): display.eye_msaa = int(settings.get_value("debug", "eye_msaa"))
 	display.configure(get_viewport(), world.environment, XRServer.find_interface("OpenXR"), desktop)
+	if not desktop and display.xr and display.xr.is_initialized():
+		QiyuController.vr700 = QiyuController.vr700_runtime(str(display.xr.get_system_info().get("OpenXRSystemName", "")))
+		if QiyuController.vr700:
+			DiagnosticLog.record("qiyu_vr700", {"system": str(display.xr.get_system_info().get("OpenXRSystemName", ""))})
+			# Eye-buffer copy publication and MPV acquire sync from JZW5614's Dream Pro fork
+			# (https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro); only here, see mpv_source.cpp.
+			if Engine.has_singleton("QuestPlayer") and PlatformMethods.supports(Engine.get_singleton("QuestPlayer"), "set_vr700_sync"):
+				Engine.get_singleton("QuestPlayer").set_vr700_sync(true)
 	# QIYU's STAGE space disagrees with its own view poses once the user sets a floor height (head
 	# -1.09 m, eyes +0.98 m; user log 2026-11-18). LOCAL ignores that setting; XrFloor then adds
 	# the standing eye height exactly as on first boot, which the user reported correct.
@@ -529,6 +545,8 @@ func _ready() -> void:
 	vr_passthrough_menu.exit_requested.connect(_leave_vr_passthrough)
 	video.vr_passthrough.failed.connect(_vr_passthrough_failed)
 	video.vr_passthrough.exit_ready.connect(_complete_vr_passthrough_exit)
+	video.passthrough_window = passthrough_window
+	_load_passthrough_windows()
 	photo = PhotoDisplay.new()
 	photo.comic.preferences.load_settings(settings)
 	photo.comic.preferences.save(settings)
@@ -739,7 +757,11 @@ func _ready() -> void:
 	# QIYU's Monado composites any extra layer through a scratch image at its recommended 1440 view
 	# size before distortion, and has no layer filter settings: quad menus are resampled twice. In
 	# the eye buffer they ride the single-projection fast path at the raised QIYU render scale.
-	menu_composition.eye_buffer_only = QiyuController.runtime
+	# The VR700 runtime does the same: on the Dream Pro the control bar's quad layer cut playback
+	# from 55 to 15 FPS (log TEJS3GZY). Menus there in the eye buffer, and the mono playback menu
+	# below without its equirect layer, keep the single projection layer: adapted from JZW5614's
+	# Dream Pro community fork, https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro (d47eb9d5b).
+	menu_composition.eye_buffer_only = QiyuController.runtime or QiyuController.vr700
 	menu_composition.configure(origin, camera, display, [recent_menu, video_menu, photo_menu, music_menu, scenery_menu], low_end_gpu)
 	menu_composition.register_companion(vr_passthrough_menu)
 	if not display.preview: book.layers.configure(origin, display, low_end_gpu)
@@ -757,14 +779,15 @@ func _ready() -> void:
 			menu.set_scene_overlay(true)
 	ChineseInput.head_provider = _head_pose
 	ChineseInput.on_open = _on_chinese_keyboard_opened
-	recent_menu.web_browser.configure_quality(low_end_gpu, str(settings.get_value("web", "clarity", "high" if QiyuController.runtime else "")))
+	recent_menu.web_browser.configure_quality(low_end_gpu, str(settings.get_value("web", "clarity", recent_menu.web_browser.vendor_clarity(QiyuController.runtime, QiyuController.vr700))))
 	recent_menu.web_browser.picture_quality = bool(settings.get_value("web", "picture_quality", false))
 	recent_menu.web_browser.pause_on_handoff = bool(settings.get_value("web", "pause_on_handoff", false))
+	recent_menu.web_browser.curve = WebBrowserBend.normalize_degrees(settings.get_value("web", "curve_degrees", 0.0))
 	# The browser keeps its own look where the player's old shared defaults were saved; videos no longer read it.
 	web_picture = Video.PictureMemory.new().load_defaults(settings)
 	recent_menu.web_browser.picture_provider = func() -> Variant: return web_picture
-	if QiyuController.runtime:
-		DiagnosticLog.record("qiyu_display", {"menu_eye_buffer": menu_composition.eye_buffer_only,
+	if QiyuController.runtime or QiyuController.vr700:
+		DiagnosticLog.record("qiyu_display", {"vr700": QiyuController.vr700, "menu_eye_buffer": menu_composition.eye_buffer_only,
 			"menu_layers": menu_composition.enabled, "menu_fallback": menu_composition.fallback_reason,
 			"menus_over_scene": _menus_over_scene,
 			"page_color": QiyuController.page_decode, "web_clarity": recent_menu.web_browser.clarity,
@@ -782,7 +805,7 @@ func _ready() -> void:
 	screen_edit_lock.setup()
 	hand_lock.setup()
 	mono_menu_capture = MonoMenuCapture.new(); add_child(mono_menu_capture)
-	mono_menu_capture.configure(camera, menu_composition, _mono_playback_menu, low_end_gpu)
+	mono_menu_capture.configure(camera, menu_composition, _mono_playback_menu, low_end_gpu, false, QiyuController.vr700)
 	background = Background.new()
 	if not settings.has_section_key("appearance", "background"):
 		# New installs open in the attic; installs from before it keep the grand cinema they were given.
@@ -844,6 +867,7 @@ func _ready() -> void:
 		scene_import = scene_import_script.new()
 		add_child(scene_import)
 		scene_import.setup(self)
+		scenery.watch_scene_library(scene_import.library)
 		scenery_menu.scene_import = scene_import
 		scene_decor = preload("res://scripts/scene_import/scene_decor.gd").new()
 		add_child(scene_decor)
@@ -1108,6 +1132,12 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 	if action == "trigger_click": _book_trigger.erase(hand)
 	if hand_lock.blocked(hand):
 		controller_bindings.cancel_hand(hand); return "blocked.hand_lock"
+	if passthrough_window.drawing() and passthrough_window.draw_hand == hand and action == "trigger_click":
+		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action)
+		_finish_window_draw(hand); return "handled.passthrough_window_draw"
+	if passthrough_window.drawing():
+		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action)
+		return "routed.passthrough_window_draw_release"
 	if action == "grip_click" and scene_props and scene_props.release(hand):
 		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action); return "handled.scene_prop_release"
 	if action == "grip_click" and _grip_tap.erase(hand): _reveal_ray(hand)
@@ -1270,6 +1300,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		if action == "trigger_click" and controller_bindings.press(hand, action): _on_pointer_button(action, hand)
 		_controller_consumed[hand + "/" + action] = true
 		return "routed.temporary_passthrough"
+	if passthrough_window.drawing(): return _route_window_draw(action, hand)
 	if _watch_owned and hand == "right_hand" and action != "menu_button":
 		_controller_consumed[hand + "/" + action] = true; return "blocked.wrist_watch"
 	if puzzle_game and puzzle_game.active:
@@ -1309,7 +1340,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		return "handled.decor_sticks"
 	if action == "ax_button" and hand == "right_hand" and _beach_easter_egg_press(hand, first_press):
 		_controller_consumed[hand + "/" + action] = true; return "handled.beach_easter_egg"
-	if action == "ax_button" and hand == "right_hand" and _cinema_interaction_owns():
+	if action == "ax_button" and hand == "right_hand" and _cinema_interaction_owns() and not _chord_held(hand):
 		return "blocked.cinema_movement"
 	# Hold the trigger to take a prop, including while walking. Empty-space
 	# presses still retrieve the menu; the corresponding release drops the prop.
@@ -1321,7 +1352,8 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if action == "trigger_click" and first_press and _beach_scene_press(hand):
 		_controller_consumed[hand + "/" + action] = true; return "handled.beach_scene"
 	# Free movement uses an otherwise unclaimed trigger to retrieve controls.
-	if action == "trigger_click" and first_press and _cinema_interaction_owns() and not _cinema_input_blocked():
+	# With this hand's grip held for a configured combination, the trigger is its second key.
+	if action == "trigger_click" and first_press and _cinema_interaction_owns() and not _cinema_input_blocked() and not _chord_held(hand):
 		if _trigger_move_press(hand):
 			_controller_consumed[hand + "/" + action] = true; return "handled.trigger_move"
 		_move_host().suspend(); _show_player_menu()
@@ -1340,7 +1372,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if action == "by_button" and first_press and not _active_menu() and scene_decor and scene_decor.back():
 		_controller_consumed[hand + "/" + action] = true
 		return "handled.decor_back"
-	if action == "by_button" and first_press and _cinema_interaction_owns() and not _active_menu():
+	if action == "by_button" and first_press and _cinema_interaction_owns() and not _active_menu() and not _chord_held(hand):
 		_cinema_return_to_playback()
 		_controller_consumed[hand + "/" + action] = true
 		return "handled.cinema_watch"
@@ -1518,7 +1550,9 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 	if _vr_passthrough_active(): return "temporary_passthrough"
 	if not photo_active and video and video.get("pip") and video.pip.blocked(): return "pip"
 	if wrist_watch and (not wrist_watch.logic.scrub.is_empty() or not wrist_watch.logic.pressed.is_empty()): return "wrist_watch"
-	if _cinema_interaction_owns() and not _active_menu(): return "cinema_movement"
+	# Walking owns the plain keys. A grip + trigger combination is the viewer's own and still runs,
+	# and the grip still takes hold of the screen it points at, as it does with the controls shown.
+	if _cinema_interaction_owns() and not _active_menu() and not chord and not id.begins_with("move_"): return "cinema_movement"
 	if not _input_focused(): return "not_focused"
 	if not _inspect_blocked.is_empty(): return "inspect_release_guard"
 	if photo_active and ((photo.inspect and id not in ["photo_close", "move_photo"]) or photo.gallery.has_capture() or not photo_hands.owners.is_empty()): return "photo_capture"
@@ -1535,6 +1569,7 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 	if id == "play": return "" if video != null and video.cast_allows("play") and not video.local_uri.is_empty() and video.media.accepts(video.media.session_id) else "no_active_video"
 	if id in ["turn_180_video", "turn_180_photo"]:
 		return "" if _has_open_media() and _viewer().geometry == Geometry.Geometry.EQUIRECT_360 else "requires_360_media"
+	if id in ["rotate_left", "rotate_right"]: return "" if _quarter_turn_allowed() else "screen_rotation_unavailable"
 	if id in ["previous_video", "next_video"]:
 		if video and video.cast_token > 0: return "" if _has_open_media() and video.cast_allows(id) else "cast_navigation_unavailable"
 		return "" if _has_open_media() and not _adjacent_video(-1 if id == "previous_video" else 1).is_empty() else "no_adjacent_video"
@@ -1582,8 +1617,23 @@ func _execute_shortcut(id: String, hand: String = "right_hand", amount: float = 
 		"subtitle_next": video.cycle_subtitle_track(1)
 		"eyes": video.toggle_eye_order()
 		"alpha": _on_menu_action("alpha")
+		"rotate_left", "rotate_right":
+			# Sticks execute without asking first, so the conditions are checked here as well.
+			if _quarter_turn_allowed() and not screen_edit_lock.deny(hand, "rotate"):
+				video.set_screen_rotation(roundf(video.screen_rotation / 90.0) * 90.0 + (90.0 if id == "rotate_right" else -90.0))
+				_save_playback_adjustments()
 	if player_menu and player_menu.visible and not photo_active:
 		_menu_touched_ms = Time.get_ticks_msec(); player_menu.refresh_values()
+
+## The corner arrows' own conditions, except that a held grip (the combination) does not stop it.
+func _quarter_turn_allowed() -> bool:
+	if photo_active or video == null or video.geometry != Geometry.Geometry.FLAT or video.local_uri.is_empty(): return false
+	return not video.cinema.active(video) and not _cinema_video_locked() and video.cast_allows("screen_rotation")
+
+## Grip and trigger both down on a hand that has a combination configured.
+func _chord_held(hand: String) -> bool:
+	if not ControllerBindings.MODIFIERS.all(func(mod): return controller_bindings.down[hand].has(mod)): return false
+	return controller_bindings.is_modifier(hand, "grip_click", _controller_context())
 
 func _axis_binding(hand: String, input: String) -> Dictionary:
 	var id := ""
@@ -1904,6 +1954,11 @@ func _on_system_recentered() -> void:
 var subtitle_tasks: RefCounted
 
 func _process(delta: float) -> void:
+	var _ft_all := FrameTimer.start()
+	_process_main(delta)
+	FrameTimer.stop("main.process_total", _ft_all)
+
+func _process_main(delta: float) -> void:
 	hand_lock.sync_context()
 	preload("res://scripts/session_usage.gd").suspend("xr", not _input_focused())
 	if cottage: _tick_cottage(delta)
@@ -1914,6 +1969,7 @@ func _process(delta: float) -> void:
 	cast_session.tick()
 	if is_instance_valid(airplay_session): airplay_session.tick()
 	_poll_external_video()
+	_tick_window_passthrough()
 	if _vr_passthrough_active():
 		adjustment_grid.hide()
 		_sync_vr_passthrough_menu()
@@ -2093,6 +2149,9 @@ func _playback_diagnostic_sample() -> Dictionary:
 		"path": "L" if video.video_layer_shown else "E:" + video.layer_block_reason(),
 		"menu": "" if menu == null else "player" if menu == player_menu else "library" if recent_menu and recent_menu.visible else "other",
 		"menu_layers": display.menu_layers, "menu_layer_repaints": (menu_composition.repaints if is_instance_valid(menu_composition) else 0) + (mono_menu_capture.captures if is_instance_valid(mono_menu_capture) else 0),
+		"menu_redraws": player_menu.redraws if player_menu is PlayerMenu else 0,
+		"menu_redraw_us": player_menu.redraw_usec if player_menu is PlayerMenu else 0,
+		"menu_values_us": player_menu.values_usec if player_menu is PlayerMenu else 0,
 		"refresh": display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0,
 		"cap": Quality.load_refresh_cap(settings, low_end_gpu), "performance": display.performance_levels,
 		"foveation": display.foveation_level, "relief": display.scene_relief, "render_scale": display.render_scale,
@@ -2263,6 +2322,14 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 		_update_controls_visibility(menu)
 		return "blocked.menu_capture" if _menu_captured(menu) else "routed.menu_scroll"
 	if _cinema_interaction_owns():
+		# A hand holding grip + trigger gives its stick to the configured combination; walking waits.
+		var chord_hands: Array = ControllerBindings.HANDS.filter(_chord_held)
+		if not chord_hands.is_empty() and _input_focused():
+			_suspend_cinema_move_stick(); _move_host().suspend()
+			var combined := stick_controls.poll_mapped(left if "left_hand" in chord_hands else Vector2.ZERO, right if "right_hand" in chord_hands else Vector2.ZERO, _axis_binding)
+			_apply_stick_actions(combined.filter(func(action): return action.operation == "shortcut" and _is_chord(action.id, action.hand, action.input)), delta)
+			if menu: _update_controls_visibility(menu)
+			return "routed.cinema_chord"
 		var waiting := _cinema_stick_waiting_for_neutral
 		if not _cinema_input_blocked(): _process_cinema_move_stick(left + _trigger_fly(), right, delta)
 		stick_controls.suspend()
@@ -2971,6 +3038,7 @@ func _hand_models_visible() -> bool:
 	return not display.applied_passthrough
 
 func _input_feedback_visible() -> bool:
+	if passthrough_window.drawing(): return true
 	if is_instance_valid(screen_edit_lock.control) and screen_edit_lock.control.visible: return true
 	# Photos remain interactive even when their controls are closed.
 	if photo_active: return true
@@ -4583,7 +4651,7 @@ func _on_photo_action(operation: String) -> void:
 		var choice := operation.trim_prefix("photo_scenery_")
 		if choice == "global_custom":
 			if background.has_custom():
-				photo_background.import_photo({"path": background.custom_path, "orientation": background.custom_orientation, "geometry": 3}, background.custom_title)
+				photo_background.import_photo({"path": background.custom_path, "orientation": background.custom_orientation, "geometry": 3, "stored_panorama":true}, background.custom_title)
 			return
 		if choice == "import":
 			_import_photo_background(); return
@@ -5641,6 +5709,8 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 				browser.clarity = str(value)
 				settings.set_value("web", "clarity", browser.clarity); settings.save(settings_path)
 				for window in browser.windows.values(): window.refresh()
+		"web_curve":
+			settings.set_value("web", "curve_degrees", WebBrowserBend.normalize_degrees(value)); settings.save(settings_path)
 		"web_pause_on_handoff":
 			settings.set_value("web", "pause_on_handoff", bool(value)); settings.save(settings_path)
 			if recent_menu: recent_menu.web_browser.pause_on_handoff = bool(value)
@@ -6506,7 +6576,7 @@ func _apply_stick_actions(actions: Array[Dictionary], delta: float = 1.0 / 72.0)
 	for action in mapped:
 		if interface_move.pending(): interface_move.cancel()
 		if action.id in ["back10", "forward10", "back20", "forward20"] and not photo_active:
-			if _shortcut_allowed(action.id):
+			if _shortcut_allowed(action.id, _is_chord(action.id, str(action.get("hand", "")), str(action.get("input", "")))):
 				_begin_stick_seek(str(action.get("hand", "right_hand")), str(action.get("input", "stick_right")),
 					SeekStep.milliseconds(settings) * (-1 if str(action.id).begins_with("back") else 1), action.id)
 			else:
@@ -6602,6 +6672,11 @@ func _toggle_display() -> void:
 	_save_report()
 
 func _on_video_changed() -> void:
+	var _ft := FrameTimer.start()
+	_on_video_changed_now()
+	FrameTimer.stop("main.video_changed", _ft)
+
+func _on_video_changed_now() -> void:
 	_sync_vr_media_entry()
 	if not _video_queue_wait.is_empty() and not _valid_video_queue_wait(): _cancel_video_queue_wait()
 	_sync_background_audio()
@@ -6618,8 +6693,10 @@ func _on_video_changed() -> void:
 	_queue_report()
 	# Every presented frame reports a change (24-60 a second while the video is in the eye buffers,
 	# as with 2D->3D). A value refresh rebuilds the whole player state and has the menu layers compare
-	# their capture, ~3 ms on Quest 3; the controls refresh themselves every 250 ms and on input.
-	if player_menu and player_menu.visible and Time.get_ticks_msec() >= _player_values_due:
+	# their capture, ~3 ms on Quest 3. In steady playback the bar's own once-a-second pace stands
+	# (PlayerMenu._next_values_ms); seeks, loading and the like refresh at the quick pace from here too.
+	if player_menu and player_menu.visible and Time.get_ticks_msec() >= _player_values_due \
+			and (player_menu.values_due() or not player_menu.values_steady()):
 		_player_values_due = Time.get_ticks_msec() + PLAYER_VALUES_MS
 		player_menu.refresh_values()
 	if recent_menu: recent_menu.refresh_alpha_sizes() # first-use compile of the Alpha model sizes
@@ -7043,6 +7120,7 @@ func _cottage_picture_active() -> bool:
 func _sync_cottage_film(requested_factor := -1.) -> void:
 	var frame: Transform3D = cottage.room.global_transform
 	_cottage_screen.front = cottage.screen_front
+	_cottage_screen.over = cottage.screen_over
 	_cottage_screen.sync(video, frame, settings, requested_factor)
 	cottage.film_pose = frame.affine_inverse() * video.panel.global_transform
 	cottage.film_size = video._flat.size
@@ -7579,7 +7657,10 @@ func _update_background() -> void:
 		elif scene_import.panorama(): display.set_scenery(scene_import.panorama(), 0.0)
 	_sync_scene_import_menu_overlays()
 	if scene_decor: scene_decor.present(hide_scenery or photo_active or (puzzle_game != null and puzzle_game.active), wants_passthrough)
-	var passthrough: bool = wants_passthrough and display.supports_passthrough()
+	# Window passthrough runs the camera beneath everything but keeps the scenery; only its hole shows the room.
+	var window_on: bool = passthrough_window.on()
+	display.set_keep_scenery(window_on and not wants_passthrough)
+	var passthrough: bool = (wants_passthrough or window_on) and display.supports_passthrough()
 	if display.applied_passthrough != passthrough or display.requested_passthrough != passthrough:
 		display.set_passthrough(passthrough)
 	portrait_screen.finish(self)
@@ -7588,11 +7669,11 @@ func _update_background() -> void:
 	var scene_shown: bool = _cinema_scene_active() or (scene_import != null and scene_import.movable() \
 		and video != null and video.geometry != Geometry.Geometry.FLAT)
 	if video: video.set_cinema_alpha_overlay(alpha and keep_background and scene_shown and not photo_active)
-	if photo: photo.transparent_background = display.applied_passthrough and not display.preview
+	if photo: photo.transparent_background = display.applied_passthrough and not display.keep_scenery and not display.preview
 	if video:
 		# A native Surface mask cannot recover scenery erased from the projection.
 		# Mixed image/video windows are independently excluded by direct_compatible().
-		video.pip.compositor.surface_background = display.applied_passthrough and not display.preview \
+		video.pip.compositor.surface_background = display.applied_passthrough and not display.keep_scenery and not display.preview \
 			and not photo_active and not _cinema_scene_active() and not (puzzle_game and puzzle_game.active)
 	_refresh_session_controls()
 	_background_updating = false
@@ -7628,7 +7709,10 @@ func _session_controls_state() -> Dictionary:
 	return {"follow": view_follow.enabled, "follow_enabled": not _cinema_scene_active() or photo_active,
 		"passthrough_visible": _active_background() != null and (_active_background().choice != "passthrough" or _vr_video_present()),
 		"passthrough_supported": display.supports_passthrough(),
-		"passthrough": _vr_passthrough_active() if _vr_video_present() and not _person_passthrough() else display.applied_passthrough, "alpha": _person_passthrough(),
+		"passthrough": passthrough_window.on() or (_vr_passthrough_active() if _vr_video_present() and not _person_passthrough() else display.applied_passthrough and not display.keep_scenery),
+		"alpha": _person_passthrough(),
+		"passthrough_mode": _passthrough_mode(), "passthrough_window": passthrough_window.on(),
+		"passthrough_redraw": _window_passthrough_possible(),
 		"cinema_visible": _cinema_scene_active() and not photo_active, "cinema_moving": _cinema_interaction_owns(),
 		"decorating": scene_decor != null and scene_decor.decorating,
 		"scene_move": scene_import.stance() if scene_import != null and scene_import.movable() and not photo_active else "",
@@ -7690,7 +7774,18 @@ func _on_session_control(operation: String) -> void:
 	if operation == "follow" and screen_edit_lock.locked() and video.cinema.active(video):
 		screen_edit_lock.deny("", "screen_cinema"); return
 	_menu_touched_ms = Time.get_ticks_msec()
-	if operation == "temporary_passthrough":
+	if operation in ["passthrough_mode_full", "passthrough_mode_window"]:
+		# Choosing a mode only decides what the passthrough button does next.
+		settings.set_value("passthrough", "mode", "window" if operation == "passthrough_mode_window" else "full")
+		settings.save(settings_path)
+	elif operation == "passthrough_redraw":
+		if _window_passthrough_possible(): _begin_window_passthrough(true)
+	elif operation == "temporary_passthrough" and passthrough_window.on():
+		_end_window_passthrough()
+	elif operation == "temporary_passthrough" and _passthrough_mode() == "window" and not temporary_passthrough \
+			and _window_passthrough_possible():
+		_begin_window_passthrough(false)
+	elif operation == "temporary_passthrough":
 		if _vr_video_present() and not _person_passthrough():
 			_enter_vr_passthrough(); return
 		if _person_passthrough() or not _active_background() or _active_background().choice == "passthrough" or not display.supports_passthrough(): return
@@ -7739,6 +7834,94 @@ func _on_session_control(operation: String) -> void:
 
 func _vr_video_present() -> bool:
 	return not photo_active and video != null and video.geometry != Geometry.Geometry.FLAT and video.has_active_presentation()
+
+func _passthrough_mode() -> String:
+	return "window" if str(settings.get_value("passthrough", "mode", "full")) == "window" else "full"
+
+## Window passthrough needs a playing video to draw on; elsewhere the button stays full passthrough.
+func _window_passthrough_possible() -> bool:
+	return _window_target() != null
+
+## What the window is drawn on: the playing video, or, anywhere else the button shows (library,
+## scene menu, browser, photos, puzzles), a sphere round the viewer.
+func _window_target() -> Node3D:
+	if not display.supports_passthrough() or _person_passthrough() or _vr_passthrough_active(): return null
+	if not photo_active and not (puzzle_game and puzzle_game.active) and video != null \
+		and video.has_active_presentation() and video.panel != null: return video
+	if not is_instance_valid(_window_view):
+		_window_view = PassthroughWindow.FreeView.new()
+		add_child(_window_view)
+	return _window_view
+
+func _load_passthrough_windows() -> void:
+	for kind in ["plane", "sphere", "free"]:
+		if not settings.has_section_key("passthrough", "window_" + kind): continue
+		var known: Variant = settings.get_value("passthrough", "window_" + kind)
+		if known is Rect2 and known.has_area(): passthrough_window.saved[kind] = known
+
+func _begin_window_passthrough(redraw: bool) -> void:
+	var target := _window_target()
+	if target == null: return
+	if target == _window_view:
+		var head: Variant = _head_pose()
+		if head is Transform3D: _window_view.place(head)
+	passthrough_window.begin(target, redraw)
+	if passthrough_window.drawing():
+		for hand in ControllerBindings.HANDS: _cancel_pointer(hand)
+		interface_move.cancel(); _grab.clear(); _video_control_tap.clear()
+		stick_controls.suspend(); immersive_sticks.suspend()
+	# Over a video the whole view is the canvas and its menus step aside; elsewhere the menus stay
+	# (the window is drawn round them, and the browser keeps its page).
+	if passthrough_window.drawing() and target == video:
+		for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu]:
+			if menu: menu.dismiss()
+	Log.record("passthrough_window", {"stage": passthrough_window.stage, "kind": passthrough_window.kind, "redraw": redraw})
+	_update_background()
+
+func _end_window_passthrough() -> void:
+	if not passthrough_window.on(): return
+	passthrough_window.end()
+	Log.record("passthrough_window", {"stage": "off"})
+	_update_background()
+
+func _finish_window_draw(hand: String) -> void:
+	if not passthrough_window.release(hand, _head_pose()): return
+	settings.set_value("passthrough", "window_" + passthrough_window.kind, passthrough_window.rect)
+	settings.save(settings_path)
+	Log.record("passthrough_window", {"stage": "shown", "kind": passthrough_window.kind,
+		"rect": [passthrough_window.rect.position.x, passthrough_window.rect.position.y, passthrough_window.rect.size.x, passthrough_window.rect.size.y]})
+	stick_controls.suspend()
+	if passthrough_window.kind != "free": _show_player_menu()
+
+## Drawing owns both hands: the trigger draws, B cancels, everything else waits.
+func _route_window_draw(action: String, hand: String) -> String:
+	if action == "trigger_click" and controller_bindings.press(hand, action):
+		var ray: Variant = _ray(hand)
+		if ray != null: passthrough_window.press(hand, ray[0], ray[1])
+	elif action == "by_button" and controller_bindings.press(hand, action):
+		var still := passthrough_window.cancel_draw()
+		if not still: Log.record("passthrough_window", {"stage": "off", "cancelled": true})
+		_update_background()
+		if still and passthrough_window.kind != "free": _show_player_menu()
+	_controller_consumed[hand + "/" + action] = true
+	return "routed.passthrough_window_draw"
+
+func _tick_window_passthrough() -> void:
+	if not passthrough_window.on(): return
+	if _window_target() != passthrough_window.surface or not passthrough_window.valid_for(passthrough_window.surface):
+		_end_window_passthrough(); return
+	if passthrough_window.drawing():
+		var rays := {}
+		for hand in ControllerBindings.HANDS: rays[hand] = _ray(hand) if _input_focused() else null
+		var head: Variant = _head_pose()
+		if _window_debug_aim != Vector3.ZERO and head is Transform3D:
+			rays["right_hand"] = [(head as Transform3D).origin + Vector3(0.15, -0.2, 0.0), _window_debug_aim.normalized()]
+		var held: String = passthrough_window.draw_hand
+		if not held.is_empty() and rays.get(held) != null: passthrough_window.drag(rays[held][0], rays[held][1])
+		passthrough_window.draw_guide(self, rays, (head as Transform3D).origin if head is Transform3D else Vector3.INF)
+		stick_controls.suspend(); immersive_sticks.suspend()
+	else:
+		passthrough_window.draw_guide(self, {})
 
 func _vr_passthrough_active() -> bool:
 	return video != null and video.vr_passthrough.active()
@@ -8331,13 +8514,17 @@ func _apply_alpha_edge(key: String, value: Variant) -> void:
 	settings.set_value("video", key, clampf(roundf(float(value)), 0.0, 100.0))
 	if video: video.set_alpha_edge(_alpha_edge_value("alpha_feather"), _alpha_edge_value("alpha_shrink"))
 
+## Headsets whose passthrough cameras are black and white keep the scene behind Alpha passthrough.
+## The QIYU Dream Pro (iQIYI-A7-P / A7-B, memory variants) is one too, and its community VR700
+## runtime shows no camera passthrough at all (user, 2026-11-30): any VR700 runtime keeps it too.
 static func _alpha_keep_background_default(model: String) -> bool:
 	var name := model.to_lower().replace(" ", "").replace("-", "").replace("_", "")
-	return name in ["quest2", "oculusquest2", "metaquest2", "neo3", "piconeo3", "piconeo3link", "piconeo3pro", "piconeo3proeye"]
+	return name in ["quest2", "oculusquest2", "metaquest2", "neo3", "piconeo3", "piconeo3link", "piconeo3pro", "piconeo3proeye", "iqiyia7p", "iqiyia7b"]
 
 func _alpha_keep_background() -> bool:
 	if settings.has_section_key("alpha", "keep_background"):
 		return bool(settings.get_value("alpha", "keep_background"))
+	if QiyuController.vr700: return true
 	var model := str(android_report.get("model", ""))
 	return _alpha_keep_background_default(OS.get_model_name() if model.is_empty() else model)
 
@@ -8608,6 +8795,21 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 	elif operation == "alpha_blend_probe" and OS.is_debug_build():
 		video.alpha_probe = int(command.get("value", 0))
 		video._alpha_probe_uploaded = false
+	elif operation == "passthrough_window" and OS.is_debug_build():
+		# Unattended checks: {"rect": [x, y, w, h]} shows that window (panel-local metres, or yaw/pitch
+		# radians on a sphere); {"draw": true} starts drawing; {"off": true} ends it.
+		# {"aim": [x, y, z]} points a stand-in right-hand ray from the head while drawing.
+		var aim: Array = command.get("aim", [])
+		_window_debug_aim = Vector3(float(aim[0]), float(aim[1]), float(aim[2])) if aim.size() == 3 else Vector3.ZERO
+		if command.get("off", false): _end_window_passthrough()
+		elif _window_passthrough_possible():
+			var values: Array = command.get("rect", [])
+			if values.size() == 4: passthrough_window.saved[PassthroughWindow.kind_of(_window_target())] = Rect2(float(values[0]), float(values[1]), float(values[2]), float(values[3]))
+			_begin_window_passthrough(bool(command.get("draw", false)))
+		print("PASSTHROUGH_WINDOW ", JSON.stringify({"stage": passthrough_window.stage, "kind": passthrough_window.kind,
+			"rect": [passthrough_window.rect.position.x, passthrough_window.rect.position.y, passthrough_window.rect.size.x, passthrough_window.rect.size.y],
+			"applied": display.applied_passthrough, "keep_scenery": display.keep_scenery,
+			"mask": video.video_layer.window_mask_applied if video.video_layer else false, "alpha_blend": video.video_layer.alpha_blend if video.video_layer else false}))
 	elif operation == "layer_order" and OS.is_debug_build() and video.video_layer and video.video_layer._provider:
 		video.video_layer._provider.debug_order = int(command.get("value", 0))
 	elif operation == "scene_nodes" and OS.is_debug_build():

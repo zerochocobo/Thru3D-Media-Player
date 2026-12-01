@@ -111,3 +111,9 @@ Douyin uses the original video audio path to avoid affected page loudness proces
 ## 0.18.11 URL-based handoff
 
 Pause web video while resolving is off by default. With it enabled, the URL-based route pauses first and starts native playback at that position. Reloading the same video element no longer causes a false video-changed error on that route. Strict capture/source checks for captured-stream handoff remain. Current Quest 3 validation does not establish ad-account, Quest 2 or PICO acceptance.
+
+## 0.19.5 curvature, downloads and selection
+
+Web settings offer a shared horizontal Screen curve angle from 0 to 180 degrees. Cylinder-capable composition layers bend the page; unsupported runtimes stay flat, the header stays flat, focused-region drawing temporarily flattens the page, and the cinema far screen is unchanged. Open web settings from the browser home page beside History and Bookmarks.
+
+The download list shows progress, cancellation and opening compatible files under Download/Thru3D. Selection mode selects/copies text, saves compatible media, and opens/copies links; Blob streams cannot be saved. Prompts and menus use dialogs over the page. Eligible spatial web video handoff retains its projection/stereo layout; canceling is not reported as failure, and compatible recent web videos can be resolved again. Downloads, cookies, credentials, saved selections and private browsing data are runtime user data and are excluded from public source.

@@ -32,6 +32,10 @@
     ],
     "posture": "stand",
     "backdrop": ""
+   },
+   "category": "spooky",
+   "film_picks": {
+    "horror": 3
    }
   },
   {
@@ -65,7 +69,8 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "backrooms_vr",
@@ -98,6 +103,10 @@
     ],
     "posture": "stand",
     "backdrop": ""
+   },
+   "category": "spooky",
+   "film_picks": {
+    "horror": 1
    }
   },
   {
@@ -131,6 +140,10 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
+   },
+   "category": "public",
+   "film_picks": {
+    "action": 2
    }
   },
   {
@@ -164,7 +177,8 @@
     ],
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "bedroom",
@@ -197,7 +211,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "eloiza_e_ze_newton",
@@ -230,7 +245,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "environment_final",
@@ -263,7 +279,8 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "indoor_basketball_court",
@@ -296,7 +313,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "library",
@@ -329,7 +347,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "luiz_ieda_salao_cafe",
@@ -362,7 +381,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "modern_bathroom",
@@ -395,7 +415,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "modular_classroom_preview",
@@ -428,7 +449,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "night_club_lorem_ipsum_map",
@@ -461,7 +483,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "pool",
@@ -494,7 +517,8 @@
     ],
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "private_detectives_office",
@@ -521,7 +545,8 @@
    "preset": {
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "pub_interior",
@@ -554,7 +579,8 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "resto_ni_teo",
@@ -587,7 +613,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "sitting_room_with_baked_textures",
@@ -620,7 +647,8 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "small_modern_kitchen",
@@ -647,7 +675,8 @@
    "preset": {
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "station",
@@ -680,7 +709,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "studio_room",
@@ -713,7 +743,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "the_grange_dining_room",
@@ -740,7 +771,8 @@
    "preset": {
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "throne_room",
@@ -773,7 +805,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "tropical_island",
@@ -800,6 +833,10 @@
    "preset": {
     "posture": "stand",
     "backdrop": ""
+   },
+   "category": "outdoors",
+   "film_picks": {
+    "family": 2
    }
   },
   {
@@ -833,7 +870,8 @@
     ],
     "posture": "stand",
     "backdrop": "night"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "vr_theater",
@@ -860,7 +898,8 @@
    "preset": {
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "theater_weekend_club_2",
@@ -893,7 +932,8 @@
     ],
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "studio_apartment_baked",
@@ -926,7 +966,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "vr_apartment_loft_baked",
@@ -959,7 +1000,8 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "winter_loft",
@@ -992,6 +1034,10 @@
     ],
     "posture": "stand",
     "backdrop": ""
+   },
+   "category": "home",
+   "film_picks": {
+    "cozy": 2
    }
   },
   {
@@ -1025,7 +1071,8 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "minimalistic_modern_bedroom",
@@ -1058,7 +1105,8 @@
     ],
     "posture": "stand",
     "backdrop": "night"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "neon_bedroom",
@@ -1091,7 +1139,8 @@
     ],
     "posture": "stand",
     "backdrop": "night"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "loft_bedroom",
@@ -1124,7 +1173,8 @@
     ],
     "posture": "stand",
     "backdrop": "night"
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "dining_room_kitchen_baked",
@@ -1157,7 +1207,8 @@
     ],
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "home"
   },
   {
    "slug": "cozy_living_room_baked",
@@ -1190,6 +1241,10 @@
     ],
     "posture": "stand",
     "backdrop": ""
+   },
+   "category": "home",
+   "film_picks": {
+    "cozy": 1
    }
   },
   {
@@ -1223,6 +1278,10 @@
     ],
     "posture": "stand",
     "backdrop": ""
+   },
+   "category": "home",
+   "film_picks": {
+    "cozy": 3
    }
   },
   {
@@ -1256,6 +1315,10 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
+   },
+   "category": "home",
+   "film_picks": {
+    "family": 3
    }
   },
   {
@@ -1289,6 +1352,10 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
+   },
+   "category": "outdoors",
+   "film_picks": {
+    "family": 1
    }
   },
   {
@@ -1322,7 +1389,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "outdoors"
   },
   {
    "slug": "persian_garden_afternoon",
@@ -1355,6 +1423,10 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
+   },
+   "category": "outdoors",
+   "film_picks": {
+    "romance": 2
    }
   },
   {
@@ -1388,7 +1460,8 @@
     ],
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "outdoors"
   },
   {
    "slug": "beach_homestead",
@@ -1421,6 +1494,10 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
+   },
+   "category": "outdoors",
+   "film_picks": {
+    "romance": 3
    }
   },
   {
@@ -1454,6 +1531,11 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
+   },
+   "category": "spooky",
+   "film_picks": {
+    "action": 3,
+    "horror": 2
    }
   },
   {
@@ -1487,6 +1569,10 @@
     ],
     "posture": "stand",
     "backdrop": ""
+   },
+   "category": "scifi",
+   "film_picks": {
+    "scifi": 1
    }
   },
   {
@@ -1520,6 +1606,10 @@
     ],
     "posture": "stand",
     "backdrop": "night"
+   },
+   "category": "scifi",
+   "film_picks": {
+    "scifi": 2
    }
   },
   {
@@ -1553,6 +1643,10 @@
     ],
     "posture": "stand",
     "backdrop": "night"
+   },
+   "category": "scifi",
+   "film_picks": {
+    "scifi": 3
    }
   },
   {
@@ -1586,7 +1680,8 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
-   }
+   },
+   "category": "spooky"
   },
   {
    "slug": "chinese_siheyuan_courtyard",
@@ -1619,6 +1714,10 @@
     ],
     "posture": "stand",
     "backdrop": "belfast"
+   },
+   "category": "home",
+   "film_picks": {
+    "action": 1
    }
   },
   {
@@ -1652,6 +1751,10 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
+   },
+   "category": "public",
+   "film_picks": {
+    "romance": 1
    }
   },
   {
@@ -1685,7 +1788,8 @@
     ],
     "posture": "stand",
     "backdrop": "morning"
-   }
+   },
+   "category": "public"
   },
   {
    "slug": "stylized_mangrove_greenhouse",
@@ -1718,7 +1822,8 @@
     ],
     "posture": "stand",
     "backdrop": ""
-   }
+   },
+   "category": "outdoors"
   }
  ]
 }

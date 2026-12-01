@@ -3,6 +3,7 @@ extends "res://scripts/ray_menu.gd"
 const Move := preload("res://scripts/interface_move.gd")
 const Surface := preload("res://scripts/web_browser_surface.gd")
 const Focus := preload("res://scripts/web_browser_focus.gd")
+const Bend := preload("res://scripts/web_browser_bend.gd")
 const RECT := Rect2(-0.59, -0.48, 1.44, 0.90)
 const HEADER := Rect2(-0.60, 0.42, 1.46, 0.416)
 const TOOL_SIZE := Vector2(0.12, 0.12)
@@ -35,11 +36,16 @@ const MIN_DISPLAY := RECT.size * 0.6
 # A floating window: about 31° wide at the 8 m distance limit. Push it away for a larger view.
 const MAX_DISPLAY := Vector2(4.5, 4.5)
 const GRIP_ZOOM_RATE := 0.5 # natural-log scale per second at full deflection (≈1.6×)
-const RESIZE_OFFSET := Vector2(0.09, 0.09)
-const RESIZE_EDGE_SIZE := Vector2(0.14, 0.26)
-const RESIZE_CORNER_SIZE := Vector2(0.18, 0.18)
+# Grip targets hug the frame: wide enough to aim at, without pushing the footer away from the page.
+const RESIZE_OFFSET := Vector2(0.05, 0.05)
+const RESIZE_EDGE_SIZE := Vector2(0.08, 0.26)
+const RESIZE_CORNER_SIZE := Vector2(0.11, 0.11)
+## How far the visible grip marks sit outside the page edge.
+const RESIZE_MARK_GAP := 0.025
 var page_size := RECT.size
 var selecting := false
+## Pick mode: a page drag selects text and a click opens the menu for the picture, video or link under it.
+var picking := false
 var depth := preload("res://scripts/web_browser_depth.gd").new()
 var depth_settings := false
 ## The settings popup's 2D to 3D group, collapsed whenever the popup opens (like the player's).
@@ -410,6 +416,22 @@ func page_layout() -> Dictionary:
 	var layout := full_page_layout()
 	layout.size = Focus.fitted(layout.size, Vector2(Surface.pixels_at(render_size(), browser.pixel_units)), focus_crop())
 	return layout
+## The floating page's bend for a page of [size]: {} when flat, else {"mode", "radius"} in the units of
+## [size]. Pages bend left/right only, on the compositor's cylinder layer: drawn in the eye buffer a
+## bent page covered the menus (an up/down page hid the settings popup for good). Without that layer
+## the page stays flat. The far cinema screen stays flat, and so does the page while a region is drawn.
+func page_shape(size: Vector2) -> Dictionary:
+	if browser.curve <= 0.0 or on_screen() or selecting or size.x <= 0.0 or size.y <= 0.0: return {}
+	if Surface.Page.needed() or Surface.Layer.shape_kind("horizontal").is_empty(): return {}
+	return {"mode": "horizontal", "radius": Bend.radius(size, browser.curve, "horizontal")}
+## Puts a small flat control, drawn at its place beside the flat page, on the bent page's surface.
+func _bend_node(node: Node3D) -> void:
+	var shown := display_rect()
+	var shape := page_shape(shown.size)
+	if shape.is_empty(): return
+	var centre := shown.get_center()
+	var frame := Bend.frame(Vector2(node.position.x, node.position.y) - centre, shape.radius, shape.mode)
+	node.transform = Transform3D(Basis.IDENTITY, Vector3(centre.x, centre.y, 0)) * frame * Transform3D(node.basis, Vector3(0, 0, node.position.z))
 func toggle_focus() -> void:
 	end_drag(); _video_locate = {}; _video_missing_until = 0
 	if selecting: selecting = false
@@ -511,7 +533,9 @@ func _update_feedback() -> void:
 	if not error.is_empty() and error != _feedback_error:
 		_progress_value = 1.0; _progress_until = now + 900
 	_was_loading = loading; _feedback_error = error
-	_feedback_rect(_progress, Rect2(-size.x / 2, -size.y / 2 - 0.004, size.x * _progress_value, 0.004))
+	# Under a bent page its lower edge is an arc: the bar runs along the flat toolbar's edge instead.
+	var shape := page_shape(page)
+	_feedback_rect(_progress, Rect2(-size.x / 2, -size.y / 2 - 0.004 if shape.is_empty() else size.y / 2, size.x * _progress_value, 0.004))
 	_progress.material_override.set_shader_parameter("surface_color", UiTheme.color("browser_error") if not error.is_empty() else ACCENT)
 	_progress.visible = toolbar_shown and (loading or now < _progress_until)
 	var press: MeshInstance3D = _feedback.get_node("press")
@@ -522,6 +546,7 @@ func _update_feedback() -> void:
 	press.material_override.set_shader_parameter("corner_radius", diameter / 2)
 	press.material_override.set_shader_parameter("surface_color", Color(ACCENT, remaining * 0.8))
 	press.visible = remaining > 0 and not selecting
+	press.transform = Transform3D(Basis.IDENTITY, press.position) if shape.is_empty() else Bend.frame(centre, shape.radius, shape.mode) * Transform3D(Basis.IDENTITY, Vector3(0, 0, press.position.z))
 	if not selecting or not selection.has_area():
 		for index in 8: _feedback.get_node("selection" + str(index)).visible = false
 		return
@@ -540,9 +565,17 @@ func _update_feedback() -> void:
 		mesh.visible = mesh.visible and selecting and selection.has_area()
 func page_world_point(uv: Vector2) -> Vector3:
 	var layout := page_layout()
-	return layout.pose * Vector3((uv.x - 0.5) * layout.size.x, (0.5 - uv.y) * layout.size.y, 0.0)
+	var at := Vector2((uv.x - 0.5) * layout.size.x, (0.5 - uv.y) * layout.size.y)
+	var shape := page_shape(layout.size)
+	return layout.pose * (Vector3(at.x, at.y, 0.0) if shape.is_empty() else Bend.bend(at, shape.radius, shape.mode))
 func page_point(origin: Vector3, direction: Vector3) -> Variant:
 	var layout := page_layout()
+	var shape := page_shape(layout.size)
+	if not shape.is_empty():
+		var inverse: Transform3D = layout.pose.affine_inverse()
+		var bent: Variant = Bend.hit(inverse * origin, inverse.basis * direction, shape.radius, shape.mode)
+		if bent == null: return null
+		return Vector2(bent.x / layout.size.x + 0.5, 0.5 - bent.y / layout.size.y)
 	# The page is its own XR surface, outside the mono toolbar capture.
 	var point: Variant = project_pointer(origin, direction, global_transform.affine_inverse() * layout.pose, false)
 	if point == null: return null
@@ -664,11 +697,18 @@ func _depth_preview(key: String, value: Variant) -> void:
 	if key == "strength": depth.strength = float(value) / 100.0
 	elif key == "position": depth.position = depth.Position.normalize(value)
 	elif key == "foreground": depth.foreground = depth.Foreground.normalize(value)
+	elif key == "web_curve": browser.curve = Bend.normalize_degrees(value)
 	elif key == "web_picture_sharpness": browser.picture_preview = {"picture_sharpness": float(value) / 100.0}
 	elif key == "web_picture_denoise": browser.picture_preview = {"picture_denoise": int(value)}
 
 func _depth_changed(key: String, value: Variant) -> void:
 	if key in ["web_picture_sharpness", "web_picture_denoise"]: browser.picture_preview = {}
+	if key == "web_curve":
+		# One curve for every browser window, like the page clarity.
+		browser.curve = Bend.normalize_degrees(value)
+		browser.menu.setting_changed.emit(key, value)
+		for peer in browser.windows.values(): peer.refresh()
+		return
 	if key in ["web_clarity", "web_pause_on_handoff", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise"]:
 		browser.menu.setting_changed.emit(key, value); refresh(); return
 	depth.change(key, float(value) / 100.0 if key == "strength" else value)
@@ -685,7 +725,8 @@ func _draw_depth_settings() -> void:
 	var first_node := get_child_count()
 	const PITCH := 0.11
 	var group_y := 0.20
-	var pause_y := group_y - PITCH * (6 if depth_expanded else 1) - 0.02
+	var curve_y := group_y - PITCH * (6 if depth_expanded else 1) - 0.02
+	var pause_y := curve_y - PITCH
 	var clarity_y := pause_y - PITCH
 	var bottom := clarity_y - 0.13
 	var panel := _quad(Vector2(0.98, 0.375 - bottom), Vector3(0.13, (0.375 + bottom) / 2, 0.028), PANEL, 30)
@@ -720,6 +761,14 @@ func _draw_depth_settings() -> void:
 			for button in _buttons.slice(first):
 				button.node.position.z += 0.038
 				_depth_overlay_priority(button.node)
+	# Screen curve: the page bends left/right by this arc (0 flat).
+	var curve_title := _label(I18n.t("Screen curve"), Vector3(-0.30, curve_y, 0.04), 20)
+	curve_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; curve_title.render_priority = 32
+	var curve_first := _buttons.size()
+	depth_choices.field(null, {"key": "web_curve", "value": roundf(browser.curve), "slider": true, "span": Vector3(0, Bend.MAX_DEGREES, 1),
+		"unit": "°", "decimals": 0, "ticks": Bend.TICKS}, Vector2(0.30, curve_y), 0.48, 0.055)
+	for button in _buttons.slice(curve_first):
+		button.node.position.z += 0.038; _depth_overlay_priority(button.node)
 	var pause_title := _label(I18n.t("Pause page while opening player"), Vector3(-0.30, pause_y, 0.04), 20)
 	pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; pause_title.render_priority = 32
 	var pause_first := _buttons.size()
@@ -790,7 +839,7 @@ func _draw_picture_settings() -> void:
 ## clear it the same way, and the footer's strength rail clears the open popup (effect controls).
 const PICTURE_HOLD_MS := 250
 const PICTURE_HOLD_KEYS := ["web_picture_quality", "web_picture_sharpness", "web_picture_denoise"]
-const DEPTH_HOLD_KEYS := ["strength", "position", "foreground"]
+const DEPTH_HOLD_KEYS := ["strength", "position", "foreground", "web_curve"]
 var _picture_nodes: Array[Node3D] = []
 ## The open popup's nodes (picture or settings), which a hold clears.
 var _hold_nodes: Array[Node3D] = []
@@ -859,6 +908,24 @@ func local_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 			footer.point = to_local(effect_controls.to_global(footer.point)); footer.footer = true; hit = footer
 	if not hit.is_empty(): hit.window = window_id
 	return hit
+## A bent page takes the ray on its own surface; its flat hit tile stands in for it everywhere else.
+func _nearest_hit(origin: Vector3, direction: Vector3, surfaces: Array, best: Dictionary = {}) -> Dictionary:
+	var layout := page_layout()
+	var shape := page_shape(layout.size)
+	if shape.is_empty(): return super(origin, direction, surfaces, best)
+	var tile: Variant = null
+	var others: Array = []
+	for item in surfaces:
+		if int(item.target) == WEB: tile = item
+		else: others.append(item)
+	best = super(origin, direction, others, best)
+	if tile == null or not visible or not tile.node.is_visible_in_tree() or not (tile.enabled or tile.get("hover_disabled", false)): return best
+	var inverse: Transform3D = layout.pose.affine_inverse()
+	var bent: Variant = Bend.hit(inverse * origin, inverse.basis * direction, shape.radius, shape.mode)
+	if bent == null or absf(bent.x) > layout.size.x / 2 or absf(bent.y) > layout.size.y / 2: return best
+	if bent.z > ray_max_distance or (not best.is_empty() and bent.z >= float(best.distance)): return best
+	var world: Vector3 = layout.pose * Bend.bend(Vector2(bent.x, bent.y), shape.radius, shape.mode)
+	return {"target": WEB, "point": to_local(world), "distance": bent.z, "enabled": tile.enabled}
 func ray_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	var hit := local_hit(origin, direction)
 	if browser:
@@ -890,8 +957,11 @@ func draw_frame_panels() -> void:
 	var header := toolbar_bounds()
 	# The side and bottom strips wrap the shown page under the toolbar.
 	var page := display_rect()
+	var bent := not page_shape(page.size).is_empty()
 	for bounds in [header, Rect2(page.position.x - 0.01, page.position.y - 0.02, page.size.x + 0.02, 0.02),
 		Rect2(page.position.x - 0.01, page.position.y, 0.01, page.size.y), Rect2(page.end.x, page.position.y, 0.01, page.size.y)]:
+		# The flat side and bottom strips cannot follow a bent page: it goes without them.
+		if bent and bounds != header: continue
 		var centre: Vector2 = bounds.get_center()
 		var panel := _quad(bounds.size, Vector3(centre.x, centre.y, 0), PANEL, 10)
 		panel.material_override.set_shader_parameter("corner_radius", 0.004)
@@ -908,6 +978,7 @@ func draw_frame_panels() -> void:
 func draw_resize_handles(hover_only: bool = false) -> void:
 	# All three hit regions stay outside the webpage, including its fullscreen button.
 	var page := display_rect()
+	var first_grip := _buttons.size()
 	for spec in [[RESIZE_RIGHT, Vector2(page.end.x + RESIZE_OFFSET.x, page.get_center().y), RESIZE_EDGE_SIZE],
 		[RESIZE_BOTTOM, Vector2(page.get_center().x, page.position.y - RESIZE_OFFSET.y), Vector2(RESIZE_EDGE_SIZE.y, RESIZE_EDGE_SIZE.x)],
 		[RESIZE, Vector2(page.end.x + RESIZE_OFFSET.x + 0.01, page.position.y - RESIZE_OFFSET.y - 0.01), RESIZE_CORNER_SIZE]]:
@@ -921,7 +992,7 @@ func draw_resize_handles(hover_only: bool = false) -> void:
 		tile.base_color = Color(0, 0, 0, 0); tile.node.material_override.set_shader_parameter("surface_color", tile.base_color)
 		# Keep the visible grips by the frame; the generous transparent targets
 		# extend outward so aiming need not be as precise as the glyph itself.
-		var mark_offset := Vector2(-0.065, 0) if spec[0] == RESIZE_RIGHT else Vector2(0, 0.065) if spec[0] == RESIZE_BOTTOM else Vector2(-RESIZE_OFFSET.x - 0.01, RESIZE_OFFSET.y + 0.01)
+		var mark_offset := Vector2(RESIZE_MARK_GAP - RESIZE_OFFSET.x, 0) if spec[0] == RESIZE_RIGHT else Vector2(0, RESIZE_OFFSET.y - RESIZE_MARK_GAP) if spec[0] == RESIZE_BOTTOM else Vector2(-RESIZE_OFFSET.x - 0.01, RESIZE_OFFSET.y + 0.01)
 		var marks := [Vector4(0, 0, 0.008, 0.12)] if spec[0] == RESIZE_RIGHT else [Vector4(0, 0, 0.12, 0.008)] if spec[0] == RESIZE_BOTTOM else [Vector4(0.025, 0, 0.009, 0.06), Vector4(0, -0.025, 0.06, 0.009)]
 		for edge in marks:
 			var mark := _quad(Vector2(edge.z, edge.w), Vector3(edge.x + mark_offset.x, edge.y + mark_offset.y, 0.005), UiTheme.color("browser_mark"), 12)
@@ -930,9 +1001,10 @@ func draw_resize_handles(hover_only: bool = false) -> void:
 				mark.visible = false; tile.get_or_add("hover_marks", []).append(mark)
 	# The corner glyph hugs both edges. Extend the same target along those edges
 	# without putting a rectangular hit area over the website's fullscreen button.
-	for bounds in [Rect2(page.end.x + 0.01, page.position.y - 0.02, 0.08, 0.10),
-		Rect2(page.end.x - 0.08, page.position.y - 0.10, 0.09, 0.08)]:
+	for bounds in [Rect2(page.end.x + 0.01, page.position.y - 0.02, 0.07, 0.09),
+		Rect2(page.end.x - 0.08, page.position.y - 0.09, 0.09, 0.07)]:
 		_text_button(RESIZE, "", bounds.get_center(), bounds.size)
+	for button in _buttons.slice(first_grip): _bend_node(button.node)
 func end_drag() -> void:
 	drag.clear(); title_move.cancel()
 func dismiss() -> void:

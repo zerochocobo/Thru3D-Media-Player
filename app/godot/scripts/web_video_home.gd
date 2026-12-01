@@ -5,6 +5,8 @@ const I18n := preload("res://scripts/i18n.gd")
 const Sites := preload("res://scripts/web_video_sites.gd")
 const BASE := 985000
 const PASTE := BASE + 8
+## Opens the browser with its settings popup shown.
+const SETTINGS := BASE + 9
 const SITE_BASE := BASE + 100
 const COLUMNS := 3
 const ROWS := 5
@@ -66,17 +68,19 @@ func draw() -> bool:
 	var destination: Dictionary = menu.web_browser.data
 	var url: String = str(destination.get("url", "about:blank"))
 	var title: String = str(destination.get("title", "")).strip_edges()
-	# One compact row: resume on the left, bookmarks/history as icons aligned with Open.
-	menu._button(BASE + 2, "", Vector2(-0.01, 0.135), Vector2(1.0, 0.10))
+	# One compact row: resume on the left, bookmarks/history/settings as icons aligned with Open.
+	menu._button(BASE + 2, "", Vector2(-0.08, 0.135), Vector2(0.86, 0.10))
 	var resume: Node3D = menu._buttons.back().node
-	menu._icon("globe", Vector3(-0.455, 0, 0.006), 0.036, menu.MUTED, resume)
+	menu._icon("globe", Vector3(-0.385, 0, 0.006), 0.036, menu.MUTED, resume)
 	var page_name: String = title if not title.is_empty() else (I18n.t("New tab") if url in ["", "about:blank"] else menu.web_browser.library.display_address(url))
-	_caption(menu._fit_title(I18n.t("Continue browsing") + " · " + page_name, "", 0.86, 19), Vector2(-0.41, 0), 19, UiTheme.color("web_resume"), resume).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_caption(menu._fit_title(I18n.t("Continue browsing") + " · " + page_name, "", 0.72, 19), Vector2(-0.34, 0), 19, UiTheme.color("web_resume"), resume).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	menu._tips[BASE + 2] = url if not url.is_empty() else I18n.t("New tab")
-	menu._button(BASE + 3, "", Vector2(0.585, 0.135), Vector2(0.12, 0.10), true, "bookmark")
+	menu._button(BASE + 3, "", Vector2(0.445, 0.135), Vector2(0.12, 0.10), true, "bookmark")
 	menu._tips[BASE + 3] = I18n.t("Bookmarks")
-	menu._button(BASE + 4, "", Vector2(0.725, 0.135), Vector2(0.12, 0.10), true, "history")
+	menu._button(BASE + 4, "", Vector2(0.585, 0.135), Vector2(0.12, 0.10), true, "history")
 	menu._tips[BASE + 4] = I18n.t("Browsing history")
+	menu._button(SETTINGS, "", Vector2(0.725, 0.135), Vector2(0.12, 0.10), true, "settings")
+	menu._tips[SETTINGS] = I18n.t("Settings")
 	var order := visible_sites()
 	var pages := ceili(Sites.ordered_indexes(I18n.language).size() / float(PAGE_SIZE))
 	var paged := expanded and pages > 1
@@ -125,6 +129,15 @@ func action(target: int) -> bool:
 		if not text.is_empty():
 			if menu.system_text_input.active("web_home"): menu.system_text_input.set_text("web_home", text)
 			else: _edited(text)
+		return true
+	if target == SETTINGS:
+		# The settings live on the browser window: open it with the popup up.
+		var browser: RefCounted = menu.web_browser
+		browser.open()
+		var window: Node = browser.windows.get(browser.focused_window, browser.windows.get(1))
+		if window:
+			window.depth_settings = true; window.picture_settings = false; window.depth_expanded = false
+			window.depth_choices.reset(); window.refresh()
 		return true
 	if target < BASE or target > BASE + 7: return false
 	match target - BASE:

@@ -61,6 +61,9 @@ var _locate := true
 var gallery_page := 0
 var gallery_anchor := ""
 var gallery_placed := false
+var gallery_category := ""
+var gallery_film := ""
+var collection_view := preload("res://scripts/scene_collection_view.gd").new()
 var scene_import: Node
 ## The viewer's own models and pictures standing in a scene; absent where scenes cannot be imported.
 var scene_decor: Node
@@ -88,8 +91,7 @@ const ENTRY_MOOD := 10131
 const ENTRY_ROW := .12
 const ENTRY_HEIGHT := .075
 const SUB_ROW := .13
-const RENAMES := 400000
-const REMOVES := 600000
+var reveal_import_mode := ""
 var library: Node
 var state_provider: Callable
 var mode := "global"
@@ -166,9 +168,10 @@ func _custom_rows(everywhere: bool = false) -> Array:
 	return rows
 
 ## After a scene file is picked: the main page, where its card leads the viewer's scenes.
-func show_added_scene() -> void:
+func show_added_scene(reveal_import: bool = true) -> void:
 	choices.reset()
 	mode="global"; view="scene"; modal=""; bulk=false; selected.clear(); page=0; _followed=""
+	if reveal_import: reveal_import_mode = mode
 	refresh()
 
 ## After a thing is picked for decorating: its page, where its card and progress show.
@@ -271,6 +274,7 @@ func begin_beach_screen(head: Transform3D) -> void:
 
 func open(value: String) -> void:
 	choices.reset()
+	reveal_import_mode = ""
 	mode = value if library.valid_mode(value) else "global"
 	view = "scene"; page = 0; modal = ""; bulk = false; selected.clear(); _notice=""
 	_help_return=""; _issue_index=0; _locate=true
@@ -282,6 +286,7 @@ func begin_import() -> void:
 
 func finish_import(result: Dictionary) -> void:
 	modal=""; bulk=false; selected.clear(); page=0
+	if int(result.get("added",0))+int(result.get("existing",0))>0 or not library.reviews.is_empty(): reveal_import_mode = mode
 	if not library.reviews.is_empty():
 		view="review"; selected=library.reviews.keys().duplicate()
 	elif int(result.get("added",0))+int(result.get("existing",0))>0:
@@ -310,6 +315,7 @@ func allows_playback_sticks() -> bool: return false
 func navigate_back() -> bool:
 	if editor.active(): editor.cancel(); return true
 	if not choices.capture.is_empty() or not choices.opened.is_empty(): choices.reset()
+	elif collection_view.back(self): pass
 	elif modal=="requirements": modal=_help_return; _help_return=""
 	elif modal=="issues": modal=""
 	elif modal=="add": modal=""
@@ -318,6 +324,8 @@ func navigate_back() -> bool:
 	elif not modal.is_empty(): modal = ""; selected.clear()
 	elif view=="beach_screen": view="adjust"; screen_edit.values.clear()
 	elif view=="cottage_screen": view="adjust"
+	elif view == "gallery_pick": view = "gallery_films"; page = 0
+	elif view == "gallery_films": view = "gallery"; page = gallery_page
 	elif view != "scene": view = "scene"; bulk = false; selected.clear(); page = 0; _locate=true
 	else: return false
 	refresh(); return true
@@ -347,6 +355,7 @@ func refresh() -> void:
 
 func _draw() -> void:
 	_clear_layout(); choices.begin(mode + view + modal)
+	collection_view.stars.clear()
 	_spinner=null
 	var height:=1.42
 	if modal.is_empty() and view=="scene": height=_scene_height()
@@ -354,7 +363,7 @@ func _draw() -> void:
 	elif view in ["manage","review"]:
 		var count: int=library.reviews.size() if view=="review" else _custom_rows(true).size()
 		height=.46+clampi(ceili(count/3.0),1,2)*.30
-	elif view=="gallery": height=GalleryView.HEIGHT
+	elif view in ["gallery","gallery_pick","gallery_films"]: height=GalleryView.HEIGHT
 	elif view=="decor": height=DecorView.height(self)
 	elif view=="atmosphere": height=.44
 	elif view=="mood": height=.40+(3*SUB_ROW if _state.get("mood_light",{}).get("on",false) else 0.0)
@@ -363,6 +372,9 @@ func _draw() -> void:
 	elif view=="cottage_screen": height=.96
 	elif view in ["import","import_error"]: height=.82
 	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"): height=.87
+	if modal in ["collection_tags","collection_filter","collection_edit"]:
+		var count: int = library.collection.tags.size() + (3 if modal=="collection_filter" else 0)
+		height=.455 + .102 * (clampi(ceili(count/2.0),1,3)-1)
 	_top=height/2; _bottom=-_top
 	_set_backdrop(Vector2(1.50,height))
 	var header_y:=_top-.10
@@ -370,7 +382,9 @@ func _draw() -> void:
 	var back:=view!="scene" or not modal.is_empty()
 	if back: _glyph(BACK,"up",Vector2(-.65,header_y),.07,true,I18n.t("Back"))
 	var title:=I18n.t("Scene")
-	if modal=="delete": title=I18n.t("Remove")
+	if modal.begins_with("collection_"): title=collection_view.title(self)
+	elif modal=="gallery_categories": title=I18n.t("All scenes")
+	elif modal=="delete": title=I18n.t("Remove")
 	elif modal=="rename": title=I18n.t("Rename")
 	elif modal=="requirements": title=I18n.t("Format requirements")
 	elif modal=="issues": title=I18n.t("Images not added")
@@ -382,6 +396,8 @@ func _draw() -> void:
 	elif modal=="decor_notice": title=I18n.t("Cannot be placed")
 	elif view=="decor": title=I18n.t("Decorate")
 	elif view=="gallery": title=I18n.t("Scene gallery")
+	elif view=="gallery_films": title=I18n.t("Movie picks")
+	elif view=="gallery_pick": title=I18n.t(GalleryView.FILMS.get(gallery_film,"Movie picks"))
 	elif view=="atmosphere": title=I18n.t("Atmosphere")
 	elif view=="mood": title=I18n.t("Screen mood light")
 	elif view=="manage": title=I18n.t("Manage my scenes")
@@ -389,17 +405,19 @@ func _draw() -> void:
 	elif view=="adjust": title=_selected_title()
 	elif view in ["beach_screen","cottage_screen"]: title=I18n.t("Screen placement")
 	elif view in ["import","import_error"]: title=I18n.t("Add panorama")
-	_left(title,Vector2(-.54 if back else LEFT,header_y),TEXT_PAGE_TITLE,.80).font=ui_bold_font()
+	_left(title,Vector2(-.54 if back else LEFT,header_y),TEXT_PAGE_TITLE,.36 if view=="gallery" and modal.is_empty() else .80).font=ui_bold_font()
 	if modal.is_empty() and view == "scene":
 		var modes: Array = library.visible_modes()
 		for i in modes.size():
 			_button(MODE+i,I18n.t(modes[i].label),Vector2(.12+i*.29,header_y),Vector2(.27,.065),true,"",modes[i].id==mode)
-	elif modal.is_empty():
+	elif modal.is_empty() and view not in ["gallery","gallery_films","gallery_pick"]:
 		for descriptor in library.visible_modes():
 			if descriptor.id==mode:
 				var scope_label:=_label(I18n.t(descriptor.label),Vector3(.51,header_y,.009),TEXT_AUX)
 				scope_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT; scope_label.modulate=MUTED
-	if modal=="requirements": _draw_requirements()
+	if modal.begins_with("collection_"): collection_view.draw(self)
+	elif modal=="gallery_categories": GalleryView.draw_categories(self)
+	elif modal=="requirements": _draw_requirements()
 	elif modal=="issues": _draw_import_failure()
 	elif modal == "delete": _draw_delete()
 	elif modal == "add": _draw_add()
@@ -421,7 +439,8 @@ func _draw() -> void:
 	elif view == "beach_screen": _draw_beach_screen()
 	elif view == "cottage_screen": _draw_cottage_screen()
 	elif view in ["import","import_error"]: _draw_import()
-	elif view == "gallery": GalleryView.draw(self)
+	elif view in ["gallery","gallery_pick"]: GalleryView.draw(self)
+	elif view == "gallery_films": GalleryView.draw_films(self)
 	elif view == "decor": DecorView.draw(self)
 	elif view == "atmosphere": _draw_atmosphere(_top-.25)
 	elif view == "mood": _draw_mood_light(_top-.25)
@@ -487,9 +506,9 @@ func _draw_requirements() -> void:
 		["Lights and animation",I18n.t("≤%d lights · No animation")%int(limits.lights)]] if scene else [
 		["File format","JPG / JPEG · PNG · WebP"],
 		["Per-eye projection","360° · 2:1   /   VR180 · 1:1"],
-		["Resolution limit",I18n.t("≤8192 px per side · ≤33.5 MP")],
+		["Resolution limit",I18n.t("≤16384 px per side · ≤134.2 MP")],
 		["File size",I18n.t("≤256 MiB per image")],
-		["Example","4096 × 2048 · 8192 × 4096"]]
+		["Example","12288 × 6144 · 16384 × 8192"]]
 	for i in rows.size():
 		var y:=_top-.27-i*.105
 		_left(I18n.t(rows[i][0]),Vector2(LEFT,y),TEXT_BODY,.34,MUTED)
@@ -527,12 +546,13 @@ func _draw_cards() -> void:
 		_rule(_top-SCENE_RULE.x)
 		# The built-in scenes say so on their cards; the viewer's own follow under their heading.
 		var builtin_y:=_top-SCENE_RULE.x-SCENE_RULE.w-SCENE_CARD.y*.5
-		var rows: Array = _custom_rows()
+		var rows: Array = collection_view.filtered(self, _custom_rows(), _cards)
 		var custom_rule:=builtin_y-(_builtin_rows(builtin_count)-1)*SCENE_PITCH.y-SCENE_CARD.y*.5-SCENE_RULE.w
 		_rule(custom_rule)
 		var label_y:=custom_rule-SCENE_RULE.y
 		var custom_y:=custom_rule-SCENE_RULE.z
-		_left(I18n.t("My scenes") + " · %d" % rows.size(),Vector2(LEFT,label_y),TEXT_BODY,.28)
+		var filter := personal_filter()
+		dropdown_button(collection_view.FILTER, collection_view.filter_name(self,filter), Vector2(LEFT+.15,label_y),.30)
 		_button(MANAGE,I18n.t("Manage"),Vector2(.52,label_y),Vector2(.30,.065))
 		# More scenes to add to these come from the gallery: its way in sits with the viewer's own scenes, left of Manage.
 		var gallery_shown: bool=mode=="global" and not GalleryView.state(self).get("rows",[]).is_empty()
@@ -563,6 +583,8 @@ func _draw_cards() -> void:
 		for i in builtin_count: _card(_cards[i],i,_scene_slot(i%SCENE_COLUMNS,builtin_y-(i/SCENE_COLUMNS)*SCENE_PITCH.y),SCENE_CARD)
 		var start := _cards.size() - mini(per_page,rows.size()-page*per_page)
 		for i in range(start,_cards.size()): _card(_cards[i],i,_scene_slot(i-start,custom_y),SCENE_CARD)
+		if rows.is_empty() and not filter.is_empty():
+			_left(I18n.t("Star a scene to see it here" if filter=="favorites" else "No scenes in this collection"),Vector2(-.30,custom_y),TEXT_BODY,.95,MUTED)
 		# The add card follows the backgrounds on this page, settling in the last column once it fills.
 		_button(ADD,"",_scene_slot(_cards.size()-start,custom_y),SCENE_CARD,not _state.get("busy",false))
 		var add_card: Node3D=_buttons.back().node
@@ -606,6 +628,7 @@ func _draw_cards() -> void:
 			else: _button(SELECT_ALL,I18n.t("Select all"),Vector2(.13,_top-.23),Vector2(.32,.065))
 		if view!="review": _button(BULK,I18n.t("Done" if bulk else "Select multiple"),Vector2(.51,_top-.23),Vector2(.32,.065),not _state.get("busy",false))
 		if bulk and view!="review": _danger(REMOVE,I18n.t("Remove selected"),Vector2(.47,_bottom+.12),Vector2(.40,.07),not selected.is_empty() and not _state.get("busy",false))
+		if bulk and view=="manage": _button(collection_view.TAGS,I18n.t("Tags"),Vector2(.05,_bottom+.12),Vector2(.34,.07),not selected.is_empty())
 		for i in range(page*6,mini(_cards.size(),page*6+6)):
 			var slot:=i-page*6
 			_card(_cards[i],i,Vector2(-.47+(slot%3)*.47,_top-.42-(slot/3)*.30))
@@ -733,7 +756,8 @@ func _card(item: Dictionary,index: int,point: Vector2,size: Vector2 = CARD_SIZE)
 	var caption:=str(item.title)
 	if view=="review": caption+=" · "+("VR180" if item.get("geometry",3)==1 else "360°")
 	var has_actions:=view=="manage" and not bulk
-	_left(caption,layout.caption,TEXT_AUX,layout.caption_width-(.12 if has_actions else 0.0),UiTheme.color("label"),node)
+	var can_star:=view=="scene" and id!=ADDING_CARD and id not in BUILTIN_PLAIN
+	_left(caption,layout.caption,TEXT_AUX,layout.caption_width-(.04 if has_actions or can_star else 0.0),UiTheme.color("label"),node)
 	_tips[CARD+index]=str(item.title)
 	if id=="night" and item.get("builtin",false): _tips[CARD+index]+=" · "+MILKY_WAY_CREDIT+I18n.t("Preview adapted")
 	var kind_right:=-size.x*.5+.01
@@ -764,16 +788,8 @@ func _card(item: Dictionary,index: int,point: Vector2,size: Vector2 = CARD_SIZE)
 		var badge:=_quad(Vector2(.035,.035),Vector3(layout.badge.x,layout.badge.y,.012),ACCENT,14)
 		badge.material_override.set_shader_parameter("corner_radius",.0175); node.add_child(badge)
 		_icon("check",Vector3(layout.badge.x,layout.badge.y,.015),.024,UiTheme.color("scene_check"),node).material_override.render_priority=16
-	if has_actions:
-		for action in [[RENAMES+index,"edit",.11,"Rename"],[REMOVES+index,"trash",.18,"Remove"]]:
-			var centre:=point+Vector2(float(action[2]),-.114)
-			_glyph(int(action[0]),str(action[1]),centre,.047,true,I18n.t(str(action[3])))
-			_buttons.back().rect=Rect2(centre-Vector2.ONE*.030,Vector2.ONE*.060)
-			_buttons.back().node.position.z=.017
-			_buttons.back().node.material_override.render_priority=14
-			_buttons.back().node.material_override.set_shader_parameter("surface_color",Color(TILE,0))
-			for child in _buttons.back().node.get_children():
-				if child is MeshInstance3D: child.material_override.render_priority=15
+	if has_actions: collection_view.draw_more(self,index,point+Vector2(size.x*.5-.035,layout.caption.y))
+	if can_star: collection_view.draw_star(self,index,point,size,layout.caption.y,library.collection.key(item))
 	if view == "manage" and not item.get("modes",[]).is_empty():
 		var names: Array=[]
 		for binding in item.modes:
@@ -807,6 +823,20 @@ func _paging(pages: int,y: float,x: float = -.63) -> void:
 	_glyph(PREVIOUS,"previous",Vector2(x,y),.06,page>0)
 	_glyph(NEXT,"next",Vector2(x+.20,y),.06,page<pages-1)
 	_label("%d / %d"%[page+1,pages],Vector3(x+.10,y,.009),TEXT_AUX)
+
+func personal_filter() -> String:
+	return "" if reveal_import_mode == mode else str(library.collection.filters.get(mode,""))
+
+func dropdown_button(target: int, caption: String, centre: Vector2, width: float) -> void:
+	_button(target,"",centre,Vector2(width,.066))
+	var node: Node3D=_buttons.back().node
+	_left(caption,Vector2(-width*.5+.018,0),TEXT_AUX,width-.074,UiTheme.color("label"),node)
+	_icon("chevron_down",Vector3(width*.5-.028,0,.007),.027,UiTheme.color("label"),node)
+	_tips[target]=caption
+
+func _update_highlights() -> void:
+	super()
+	collection_view.highlight(self)
 
 func _draw_delete() -> void:
 	_left(I18n.t("Remove selected scenes?"),Vector2(LEFT,_top-.24),TEXT_TITLE)
@@ -988,6 +1018,7 @@ func _activate(target: int) -> void:
 	if target==BEACH_APPLY: command.emit("apply_beach_screen",screen_edit.candidate()); refresh(); return
 	if target==BEACH_RESET: screen_edit.reset(_state.beach_screen_default); refresh(); return
 	if target==CLOSE: dismiss(); return
+	if collection_view.action(self,target) or GalleryView.action(self,target): return
 	if DecorView.activate(self,target): return
 	if target==DECOR: view="decor"; page=0; bulk=false; selected.clear(); refresh(); return
 	if target==BACK: navigate_back(); return
@@ -1041,9 +1072,6 @@ func _activate(target: int) -> void:
 		if not images.is_empty(): command.emit("remove",images)
 		if not scenes.is_empty(): command.emit("scene_remove",scenes)
 		modal=""; selected.clear(); bulk=false
-	elif target>=RENAMES and target<RENAMES+_cards.size():
-		rename_id=str(_cards[target-RENAMES].id); draft=str(_cards[target-RENAMES].title); modal="rename"; _edit_name()
-	elif target>=REMOVES and target<REMOVES+_cards.size(): selected=[str(_cards[target-REMOVES].id)]; modal="delete"
 	elif target==EDIT: _edit_name()
 	elif target==SAVE: _save_name()
 	elif target>=CARD and target<CARD+_cards.size():
@@ -1052,7 +1080,7 @@ func _activate(target: int) -> void:
 			if selected.has(id): selected.erase(id)
 			else: selected.append(id)
 		elif id==ADDING_CARD: return
-		elif view=="gallery": GalleryView.activate(self,_cards[target-CARD])
+		elif view in ["gallery","gallery_pick"]: GalleryView.activate(self,_cards[target-CARD])
 		elif _cards[target-CARD].get("scene",false): command.emit("scene_select",id)
 		else: command.emit("select",{"mode":mode,"id":id})
 	refresh()
@@ -1080,8 +1108,8 @@ func press_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: bool
 	if tracked and _screen_lock_target(int(ray_hit(origin,direction).get("target",NONE))): command.emit("screen_lock_notice", hand); return true
 	if choices.press(hand,origin,direction,tracked): return true
 	var hit:=ray_hit(origin,direction) if tracked else {}
-	if modal.is_empty() and view in ["scene","manage","review","gallery","decor"] and not hit.is_empty() and hit.point.y<_top-.17 and hit.point.y>_bottom+.17:
-		var id: String=str(_cards[int(hit.target)-CARD].id) if int(hit.target)>=CARD and int(hit.target)<CARD+_cards.size() else ""
+	if modal.is_empty() and view in ["scene","manage","review","gallery","gallery_pick","decor"] and not hit.is_empty() and hit.point.y<_top-.17 and hit.point.y>_bottom+.17:
+		var id := _card_at_target(int(hit.target))
 		_drag={"hand":hand,"target":int(hit.target),"id":id,"y":hit.point.y,"page":page,"moved":false}; return true
 	return super(hand,origin,direction,tracked)
 
@@ -1101,9 +1129,14 @@ func release_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: bo
 	var drag:=_drag.duplicate(); _drag.clear()
 	var hit:=ray_hit(origin,direction) if tracked else {}
 	if not drag.moved and int(hit.get("target",NONE))==int(drag.target):
-		var index: int=int(drag.target)-CARD
-		if not str(drag.get("id","")).is_empty() and (index<0 or index>=_cards.size() or str(_cards[index].id)!=str(drag.id)): return
+		if not str(drag.get("id","")).is_empty() and _card_at_target(int(drag.target))!=str(drag.id): return
 		_activate(int(drag.target))
+
+func _card_at_target(target: int) -> String:
+	for first: int in [CARD,collection_view.STARS,collection_view.MORE]:
+		var index := target-first
+		if index>=0 and index<_cards.size(): return str(_cards[index].id)
+	return ""
 
 func cancel_pointer(hand: String) -> void:
 	choices.cancel(hand)

@@ -59,7 +59,8 @@ internal class CloudStreamSource(
         }
     }
     fun readAheadStats(): Map<String, Long>? = sharedReadAhead?.stats()
-    override fun readSnapshot(): Map<String,Long> = sharedReadAhead?.readSnapshot() ?: emptyMap()
+    private val origin = OriginReadState()
+    override fun readSnapshot(): Map<String,Long> = origin.snapshot() + (sharedReadAhead?.readSnapshot() ?: emptyMap())
     override fun retainAudio(spans: List<AudioReadSpan>) { sharedReadAhead?.retainAudio(spans) }
     private var archivePacer: ArchiveRangePacer? = null
     private var completeRanges = false
@@ -165,6 +166,7 @@ internal class CloudStreamSource(
                     try {
                         count = input!!.read(buffer, 0, minOf(length.toLong(), end - offset + 1).toInt())
                         if (count <= 0) throw PlaybackFailureException(PlaybackFailure("stream_interrupted", "reading", "Upstream stream ended before the requested range"))
+                        origin.bytesRead()
                         break
                     } catch (error: IOException) {
                         if (archivePacer != null || attempt != 0 || closed || done || originRetired || Thread.currentThread().isInterrupted) throw error
@@ -172,6 +174,7 @@ internal class CloudStreamSource(
                         // paused. Resume at the first byte not returned to the
                         // caller; never restart or duplicate already read audio.
                         disconnect()
+                        origin.bodyRetried()
                         openRange(offset)
                     }
                 }
@@ -184,6 +187,7 @@ internal class CloudStreamSource(
                 val wasCancelled = closed || done || Thread.currentThread().isInterrupted
                 close()
                 if (wasCancelled) throw cancelled()
+                origin.failed()
                 throw if (error is PlaybackFailureException) error else PlaybackFailureException(PlaybackFailure.from(error, "reading"), error)
             }
         }
@@ -216,7 +220,9 @@ internal class CloudStreamSource(
                     request.setRequestProperty("Range", if(windowBytes==Long.MAX_VALUE && archivePacer==null)"bytes=$offset-" else "bytes=$offset-$requestedEnd")
                     if (archivePacer != null && linkConnection != null && target.host == "127.0.0.1")
                         request.setRequestProperty("X-Thru3D-Archive-Read", "1")
-                    val status = request.responseCode
+                    origin.requestStarted(offset)
+                    var responded = 0
+                    val status = try { request.responseCode.also { responded = it } } finally { origin.requestEnded(responded) }
                     if (status in setOf(301, 302, 303, 307, 308)) {
                         val location = request.getHeaderField("Location") ?: throw PlaybackFailureException(PlaybackFailure("invalid_response", "reading", "Redirect has no Location header", httpStatus = status))
                         target = target.resolve(location)

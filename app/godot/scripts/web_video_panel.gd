@@ -7,6 +7,8 @@ var address := ""
 var pending := 0
 var result := {}
 var next_poll := 0
+## Set when a remembered page is resolved again: play as soon as it is ready.
+var autoplay := false
 var home := preload("res://scripts/web_video_home.gd").new(self)
 
 func _init(owner: Node) -> void: menu = owner
@@ -86,8 +88,17 @@ func choose(row: Dictionary) -> bool:
 				menu.chosen.emit(uri, title)
 	return true
 
+## A page from the history or favourites whose stream session is gone is resolved again
+## instead of reaching the player, which can only refuse it.
+func needs_resolve(uri: String) -> bool:
+	if not supported() or not (uri.begins_with("https://") or uri.begins_with("http://")): return false
+	return Methods.supports(menu.platform, "web_video_needs_resolve") and bool(menu.platform.web_video_needs_resolve(uri))
+
+func reopen(uri: String) -> void:
+	address = uri; resolve(); autoplay = pending > 0
+
 func _changed(value: String) -> void:
-	address = value
+	address = value; autoplay = false
 	if pending > 0: close()
 	result = {}; menu.refresh()
 func _submitted(value: String) -> void:
@@ -116,9 +127,12 @@ func tick() -> void:
 	if data.get("state", "") not in ["ready", "error"]: return
 	result = data; pending = 0
 	if data.get("state", "") == "ready": address = str(data.uri)
+	var play: bool = autoplay and data.get("state", "") == "ready"
+	autoplay = false
+	if play: choose({"web_video": "play"}); return
 	menu.refresh()
 func close() -> void:
 	menu.system_text_input.cancel("web_home")
 	menu.system_text_input.cancel("web_video")
 	if pending > 0 and supported(): menu.platform.web_video_cancel()
-	pending = 0
+	pending = 0; autoplay = false

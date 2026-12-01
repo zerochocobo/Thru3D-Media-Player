@@ -36,6 +36,17 @@ const SCENE_STANCE := -1010
 const SCENE_STANCES := [["stand", "standing", "Stand"], ["sit", "seated", "Sit"], ["lie", "lying", "Lie down"],
 	["walk", "walking", "Free movement"], ["fly", "fly", "Fly"], ["entry", "entry_point", "Set as entry point"]]
 var _scene_stances_open := false
+## Resting the ray on the passthrough button lays its modes out beneath it; choosing one only
+## decides what the button does next. Redraw draws a new window at once.
+const PASSTHROUGH_FULL := -1020
+const PASSTHROUGH_WINDOW := -1021
+const PASSTHROUGH_REDRAW := -1022
+const PASSTHROUGH_CHOICES := [PASSTHROUGH_FULL, PASSTHROUGH_WINDOW, PASSTHROUGH_REDRAW]
+const PASSTHROUGH_DWELL_MS := 450
+const PASSTHROUGH_GRACE_MS := 600
+var _passthrough_choices_open := false
+var _passthrough_hover_since := -1
+var _passthrough_left_at := -1
 const LIGHT_ICONS := {"auto": "light_auto", "on": "light", "off": "light_off"}
 const LIGHT_TIPS := {"auto": "Auto lights: off while a film plays, on when it stops", "on": "Lights on", "off": "Lights off"}
 const FOOTER_DIAMETER := 0.09
@@ -301,6 +312,7 @@ func toggle() -> void:
 func dismiss() -> void:
 	if music_quick: music_quick.reset()
 	_scene_stances_open = false
+	_passthrough_choices_open = false; _passthrough_hover_since = -1; _passthrough_left_at = -1
 	visible = false
 	clear_pointer_visuals()
 
@@ -423,6 +435,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		if generation != _buttons_generation and tracked: button_hit = ray_hit(origin, direction)
 	var hit := _pointer_hit_over(origin, direction, button_hit) if tracked else {}
 	_hover[hand] = int(hit.get("target", NONE))
+	_sync_passthrough_choices()
 	var valid := tracked and origin.is_finite() and direction.is_finite() and direction.length_squared() > 0.000001
 	var endpoint := Vector3.ZERO
 	if valid and not hit.is_empty(): endpoint = to_global(hit.point)
@@ -499,6 +512,12 @@ func _activate_footer(target: int) -> bool:
 		session_control_requested.emit("scene_" + str(SCENE_STANCES[SCENE_STANCE - target][0]))
 		refresh_session_controls(true)
 		return true
+	if target in PASSTHROUGH_CHOICES:
+		session_control_requested.emit({PASSTHROUGH_FULL: "passthrough_mode_full", PASSTHROUGH_WINDOW: "passthrough_mode_window",
+			PASSTHROUGH_REDRAW: "passthrough_redraw"}[target])
+		if target == PASSTHROUGH_REDRAW: _passthrough_choices_open = false
+		refresh_session_controls(true)
+		return true
 	if target not in [FOLLOW, TEMP_PASSTHROUGH, FREE_MOVEMENT, CINEMA_LIGHTS]: return false
 	var state := _session_controls()
 	if target == CINEMA_LIGHTS:
@@ -512,6 +531,28 @@ func _activate_footer(target: int) -> bool:
 		session_control_requested.emit("temporary_passthrough")
 	refresh_session_controls(true)
 	return true
+
+## The ray resting on the passthrough button opens its choices; leaving both for a moment closes them.
+func _sync_passthrough_choices() -> void:
+	var now := Time.get_ticks_msec()
+	var targets: Array = _hover.values()
+	var on_button := targets.has(TEMP_PASSTHROUGH)
+	var on_choices := _passthrough_choices_open and targets.any(func(target): return target in PASSTHROUGH_CHOICES)
+	if on_button and not _passthrough_choices_open:
+		var button := _buttons.filter(func(item): return item.target == TEMP_PASSTHROUGH)
+		if button.is_empty() or not button[0].enabled: _passthrough_hover_since = -1; return
+		if _passthrough_hover_since < 0: _passthrough_hover_since = now
+		if now - _passthrough_hover_since >= PASSTHROUGH_DWELL_MS:
+			_passthrough_choices_open = true; _passthrough_left_at = -1
+			refresh_session_controls(true)
+		return
+	if not on_button: _passthrough_hover_since = -1
+	if not _passthrough_choices_open: return
+	if on_button or on_choices: _passthrough_left_at = -1; return
+	if _passthrough_left_at < 0: _passthrough_left_at = now
+	elif now - _passthrough_left_at >= PASSTHROUGH_GRACE_MS:
+		_passthrough_choices_open = false; _passthrough_left_at = -1
+		refresh_session_controls(true)
 
 func _scene_stance_target(target: int) -> bool:
 	return target <= SCENE_STANCE and target > SCENE_STANCE - SCENE_STANCES.size()
@@ -753,7 +794,7 @@ func refresh_session_controls(force: bool = false) -> void:
 	if not force and state == _footer_state: return
 	_footer_state = state.duplicate()
 	for index in range(_buttons.size() - 1, -1, -1):
-		if _buttons[index].target in [FOLLOW, TEMP_PASSTHROUGH, FREE_MOVEMENT, CINEMA_LIGHTS, SCENERY, SCENE_SETTINGS, DECOR_EXIT, app_actions.STATUS] or _scene_stance_target(_buttons[index].target):
+		if _buttons[index].target in [FOLLOW, TEMP_PASSTHROUGH, FREE_MOVEMENT, CINEMA_LIGHTS, SCENERY, SCENE_SETTINGS, DECOR_EXIT, app_actions.STATUS] or _buttons[index].target in PASSTHROUGH_CHOICES or _scene_stance_target(_buttons[index].target):
 			_buttons[index].node.free()
 			_buttons.remove_at(index)
 	var show_passthrough: bool = state.get("passthrough_visible", false)
@@ -811,10 +852,24 @@ func refresh_session_controls(force: bool = false) -> void:
 		var alpha: bool = state.get("alpha", false)
 		# Unsupported stays visible but disabled, so a missing runtime capability is not mistaken for a missing feature.
 		var supported: bool = state.get("passthrough_supported", true)
-		_footer_button(TEMP_PASSTHROUGH, "passthrough", Vector2(follow_left + FOOTER_DIAMETER * 1.5 + FOOTER_GAP, _footer_centre.y),
-			state.get("passthrough", false) and supported, supported and not alpha, I18n.t("Passthrough unavailable on this headset right now" if not supported
+		var window_mode: bool = state.get("passthrough_mode", "full") == "window"
+		var on: bool = state.get("passthrough", false)
+		var choices: bool = _passthrough_choices_open and supported and not alpha
+		var centre := Vector2(follow_left + FOOTER_DIAMETER * 1.5 + FOOTER_GAP, _footer_centre.y)
+		var tip := "" if choices else I18n.t("Passthrough unavailable on this headset right now" if not supported
 			else "Cannot switch during person passthrough" if alpha else
-			("Disable temporary passthrough" if state.get("passthrough", false) else "Enable temporary passthrough")))
+			("Disable window passthrough" if state.get("passthrough_window", false) else "Disable temporary passthrough") if on
+			else ("Enable window passthrough" if window_mode else "Enable temporary passthrough"))
+		_tips.erase(TEMP_PASSTHROUGH)
+		_footer_button(TEMP_PASSTHROUGH, "passthrough_window" if window_mode and not (on and not state.get("passthrough_window", false)) else "passthrough",
+			centre, on and supported, supported and not alpha, tip)
+		if choices:
+			var pitch := FOOTER_DIAMETER + FOOTER_GAP
+			var row := centre.y - pitch
+			_footer_button(PASSTHROUGH_FULL, "passthrough", Vector2(centre.x - pitch * 0.5, row), not window_mode, true, I18n.t("Full passthrough"))
+			_footer_button(PASSTHROUGH_WINDOW, "passthrough_window", Vector2(centre.x + pitch * 0.5, row), window_mode, true, I18n.t("Window passthrough"))
+			if window_mode and state.get("passthrough_redraw", false):
+				_footer_button(PASSTHROUGH_REDRAW, "edit", Vector2(centre.x + pitch * 1.5, row), false, true, I18n.t("Redraw passthrough window"))
 	_buttons_generation += 1
 	_update_highlights()
 	composition_layout_changed.emit()

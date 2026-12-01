@@ -49,6 +49,8 @@ const PATHS := {
 	"site_youku": '<path d="M3 5L9 12V20M15 4L22 12 15 20M9 12L14 6" stroke-width="3"/>',
 	"site_iqiyi": '<rect x="2" y="5" width="20" height="14" rx="4"/><path d="M6 9V15M18 9V15M13 14L15 16"/><rect x="9" y="9" width="6" height="6" rx="2"/>',
 	"player_supported": '<rect x="2" y="3" width="20" height="15" rx="3"/><path d="M8 22H16M12 18V22"/><path d="M10 7L16 10.5 10 14Z" fill="white" stroke="none"/>',
+	"copy": '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5A2 2 0 0 0 14 3H5A2 2 0 0 0 3 5V14A2 2 0 0 0 5 16H8"/>',
+	"text_select": '<path d="M8 3C10 3 12 4 12 6V18C12 20 10 21 8 21M16 3C14 3 12 4 12 6M16 21C14 21 12 20 12 18M9 12H15"/>',
 	"paste": '<rect x="5" y="4" width="14" height="18" rx="2"/><path d="M9 2H15V6H9ZM8 11H16M8 15H16M8 19H13"/>',
 	"translate": '<path d="M2 5H14M8 2V5M5 5Q5 12 13 16M12 5Q11 12 3 17M14 22L18 12 22 22M15.5 18H20.5"/>',
 	"pair_previous": '<path d="M6 10V3H21V20H14M10 3V10M11 16H2M6 12L2 16 6 20"/>',
@@ -103,6 +105,8 @@ const PATHS := {
 	# A frame whose corners carry the mask (official packed Alpha), unlike the live-matting person.
 	"packed_mask": '<rect x="2" y="4" width="20" height="16" rx="1.5"/><path d="M2 8H6V4M18 4V8H22M2 16H6V20M18 20V16H22"/><circle cx="12" cy="10" r="2.2"/><path d="M8 17Q12 12.5 16 17"/>',
 	"passthrough": '<path d="M3 8V3H8M16 3H21V8M21 16V21H16M8 21H3V16M4 12Q12 3 20 12Q12 21 4 12Z"/><circle cx="12" cy="12" r="2.5"/>',
+	# The same eye inside a small dashed frame: only a drawn window shows the room.
+	"passthrough_window": '<path d="M2 6V2H6M10 2H14M18 2H22V6M22 10V14M22 18V22H18M14 22H10M6 22H2V18M2 14V10"/><path d="M6 12Q12 6.5 18 12Q12 17.5 6 12Z"/><circle cx="12" cy="12" r="1.8"/>',
 	"dice": '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="7" cy="7" r="1"/><circle cx="17" cy="7" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="7" cy="17" r="1"/><circle cx="17" cy="17" r="1"/>',
 	"photo_batch": '<path d="M3 9V21H15M7 4H17A2 2 0 0 1 19 6V11M7 4V17H11M9 11L12 8 15 11M22 17A5 5 0 1 1 20.5 13.5M22 12V16H18"/>',
 	"photo_layout": '<rect x="8" y="5" width="8" height="14"/><path d="M2 8H5V16H2ZM19 8H22V16H19Z"/>',

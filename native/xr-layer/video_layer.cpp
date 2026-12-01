@@ -1232,25 +1232,74 @@ GLuint fisheye_program(bool external) {
         // Picture quality mode: RCAS inside window (centre and half size in one eye's picture; no size: all
         // of it), its neighbours reach away, and the player's grade. amount and boost 0: no sharpening.
         "uniform vec4 window; uniform vec2 reach; uniform float amount; uniform float boost;\n"
+        // Native passthrough: the source's own mask (DeoVR six-block layout, side by side) cuts the picture
+        // out, as video_rvm_pair_oes.gdshader's packed path does in the eye buffers. packed_size is the mask's
+        // full size in pixels, alpha_edge the player's feather/shrink remap ((0, 1): unchanged).
+        "uniform int packed; uniform vec2 packed_size; uniform vec2 alpha_edge;\n"
         "out vec4 result;\n"
         GRADE_GLSL
         RCAS_GLSL
         "vec3 to_linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }\n"
-        "void lens(float longitude, float latitude, float eye, out vec3 colour) {\n"
-        "  vec4 result; colour = vec3(0.0); // outside the lens the shared mapping leaves, and this stays black\n" + kFisheyeLens +
+        "vec3 to_encoded(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }\n"
+        "vec2 packed_texel(vec2 m) {\n"
+        "  float half_w = packed_size.x * 0.5, quarter_w = packed_size.x * 0.25, half_h = packed_size.y * 0.5;\n"
+        "  float y = m.y < half_h ? source_size.y - half_h + m.y : m.y - half_h;\n"
+        "  float x = m.x < half_w ? source_size.x * 0.5 - half_w * 0.5 + m.x\n"
+        "    : (m.x < half_w + quarter_w ? source_size.x - quarter_w + m.x - half_w : m.x - half_w - quarter_w);\n"
+        "  return (vec2(x, y) + vec2(0.5)) / source_size;\n"
+        "}\n"
+        "ivec2 packed_segment(vec2 m) {\n"
+        "  float half_w = packed_size.x * 0.5;\n"
+        "  return ivec2(m.x < half_w ? 0 : (m.x < half_w + packed_size.x * 0.25 ? 1 : 2), m.y < packed_size.y * 0.5 ? 0 : 1);\n"
+        "}\n"
+        "float packed_sample(vec2 m) { return texture(source, packed_texel(m) * uv_scale).r; }\n"
+        // Bilinear between mask texels of this eye. Inside one block the blocks are only shifted, so one
+        // filtered tap at the shifted point is the same mix; across a block border take the four texels.
+        "float packed_mask(vec2 full_uv, float eye) {\n"
+        "  vec2 p = clamp(full_uv * packed_size - vec2(0.5), vec2(0.0), packed_size - vec2(1.0));\n"
+        "  float eye_start = eye * packed_size.x * 0.5;\n"
+        "  p.x = clamp(p.x, eye_start, eye_start + packed_size.x * 0.5 - 1.0);\n"
+        "  vec2 a = floor(p), b = min(a + vec2(1.0), packed_size - vec2(1.0)), f = fract(p);\n"
+        "  if (packed_segment(a) == packed_segment(b)) return texture(source, packed_texel(p) * uv_scale).r;\n"
+        "  return mix(mix(packed_sample(a), packed_sample(vec2(b.x, a.y)), f.x), mix(packed_sample(vec2(a.x, b.y)), packed_sample(b), f.x), f.y);\n"
+        "}\n"
+        // The blocks' own pixels carry mask, not picture.
+        "bool reserved_color(vec2 full_uv) {\n"
+        "  vec2 p = full_uv * source_size;\n"
+        "  float half_w = packed_size.x * 0.5, quarter_w = packed_size.x * 0.25, half_h = packed_size.y * 0.5;\n"
+        "  float center_x = source_size.x * 0.5 - half_w * 0.5;\n"
+        "  return (p.y < half_h || p.y >= source_size.y - half_h)\n"
+        "    && (p.x < quarter_w || p.x >= source_size.x - quarter_w || (p.x >= center_x && p.x < center_x + half_w));\n"
+        "}\n"
+        "void lens(float longitude, float latitude, float eye, out vec3 colour, out float alpha) {\n"
+        // Outside the lens: black, and transparent when cut out by the source's mask.
+        "  vec4 result; colour = vec3(0.0); alpha = packed == 1 ? 0.0 : 1.0;\n" + kFisheyeLens +
+        // The mask first: most of a cut-out picture is transparent and needs no colour read.
+        "  if (packed == 1) {\n"
+        "    if (reserved_color(p)) return;\n"
+        "    alpha = clamp((packed_mask(p, eye) - alpha_edge.x) / max(alpha_edge.y - alpha_edge.x, 0.001), 0.0, 1.0);\n"
+        "    if (alpha <= 0.0) return;\n"
+        "  }\n"
         "  colour = texture(source, p * uv_scale).rgb; }\n"
-        "vec3 seen(vec2 local, float eye) { vec3 c; lens((local.x - 0.5) * span.x, (0.5 - local.y) * span.y, eye, c); return c; }\n"
+        "vec3 seen(vec2 local, float eye) { vec3 c; float a; lens((local.x - 0.5) * span.x, (0.5 - local.y) * span.y, eye, c, a); return c; }\n"
         "void main() {\n"
         "  vec2 uv = gl_FragCoord.xy / target; // row 0 is the picture's top, as for every GL picture here\n"
         "  float eye = 0.0; vec2 local = uv;\n"
         "  if (frame_layout == 1) { eye = step(0.5, uv.x); local.x = uv.x * 2.0 - eye; }\n"
         "  else if (frame_layout == 2) { eye = step(0.5, uv.y); local.y = uv.y * 2.0 - eye; }\n"
-        "  vec3 c = seen(local, eye);\n"
+        "  vec3 c; float alpha;\n"
+        "  lens((local.x - 0.5) * span.x, (0.5 - local.y) * span.y, eye, c, alpha);\n"
         "  float weight = amount + boost <= 0.0 ? 0.0 : window.z <= 0.0 ? 1.0 : 1.0 - smoothstep(0.7, 1.0, length((local - window.xy) / window.zw));\n"
         "  if (weight > 0.0) c = mix(c, rcas(c, seen(local - vec2(0.0, reach.y), eye), seen(local - vec2(reach.x, 0.0), eye),\n"
         "    seen(local + vec2(reach.x, 0.0), eye), seen(local + vec2(0.0, reach.y), eye), amount, boost), weight);\n"
+        "  if (packed == 1 && alpha <= 0.0) { result = vec4(0.0); return; }\n"
         "  c = grade(c);\n"
-        "  result = vec4(raw_output == 1 ? c : to_linear(c), 1.0);\n"
+        "  if (packed == 1 && alpha < 1.0) {\n"
+        // Premultiplied in light, as the compositor blends: scaling encoded values would darken the soft edge.
+        "    vec3 light = to_linear(c) * alpha;\n"
+        "    result = vec4(raw_output == 1 ? to_encoded(light) : light, alpha);\n"
+        "  } else if (raw_output == 1) result = vec4(c, 1.0);\n"
+        "  else result = vec4(to_linear(c), 1.0);\n"
         "}\n";
     const GLuint vs = compile(GL_VERTEX_SHADER, vertex), fs = compile(GL_FRAGMENT_SHADER, fragment.c_str());
     if (!vs || !fs) { if (vs) glDeleteShader(vs); if (fs) glDeleteShader(fs); return 0; }
@@ -1264,7 +1313,9 @@ GLuint fisheye_program(bool external) {
 
 /** Draws the fisheye frame [texture] (GL_TEXTURE_2D, or the decoder's external image) remapped into the
  * whole acquired image of [slot]. params: layout, half_eyes, fov degrees, span x, span y (radians),
- * source width, source height, UV scale x, UV scale y.
+ * source width, source height, UV scale x, UV scale y; optionally then native passthrough: 1 to cut the
+ * picture out by the source's six-block mask, the mask's width and height, and the edge remap's low and high
+ * (the picture then carries premultiplied alpha, transparent outside the lens).
  * look (null: none) is picture quality mode: staged (1: the remap goes to a texture of the next two
  * values' width and height, which enhance_frame denoises, enlarges, sharpens and grades into the image),
  * the sharpening as on the layer copy, the window's centre and half size in one eye's picture (no size:
@@ -1287,8 +1338,9 @@ jboolean remap_fisheye(JNIEnv* env, jint slot, jint texture, jboolean external, 
         log(ANDROID_LOG_WARN, "remapFisheye: texture " + std::to_string(texture) + " not usable (acquired " + std::to_string(p.acquired) + ")");
         return JNI_FALSE;
     }
-    float v[9] = {};
-    env->GetFloatArrayRegion(params, 0, 9, v);
+    float v[14] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    env->GetFloatArrayRegion(params, 0, env->GetArrayLength(params) >= 14 ? 14 : 9, v);
+    const bool packed = v[9] > 0.5f && v[10] >= 4.0f && v[11] >= 2.0f;
     const GLenum kind = external == JNI_TRUE ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
     while (glGetError() != GL_NO_ERROR) {}
     GLenum status = GL_FRAMEBUFFER_COMPLETE;
@@ -1353,6 +1405,9 @@ jboolean remap_fisheye(JNIEnv* env, jint slot, jint texture, jboolean external, 
             glUniform2f(glGetUniformLocation(program, "span"), v[3], v[4]);
             glUniform2f(glGetUniformLocation(program, "source_size"), v[5], v[6]);
             glUniform2f(glGetUniformLocation(program, "uv_scale"), v[7], v[8]);
+            glUniform1i(glGetUniformLocation(program, "packed"), packed ? 1 : 0);
+            glUniform2f(glGetUniformLocation(program, "packed_size"), packed ? v[10] : 4.0f, packed ? v[11] : 2.0f);
+            glUniform2f(glGetUniformLocation(program, "alpha_edge"), v[12], v[13]);
             // Without sRGB write encoding the frame's encoded values go in as they are (as copyTexture
             // copies them), saving a per-pixel decode and the hardware re-encode.
             // The staged texture holds encoded values whatever the context does for sRGB images.

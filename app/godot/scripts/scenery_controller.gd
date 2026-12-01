@@ -37,6 +37,7 @@ func setup(owner: Node, target: Node3D) -> void:
 	menu.library=library; menu.state_provider=snapshot
 	menu.command.connect(_command); menu.close_requested.connect(close)
 	library.changed.connect(func():
+		if app.photo and app.photo.panorama_tiles: app.photo.panorama_tiles.scene_import_busy = library.busy
 		if menu.visible: menu.refresh()
 		if app.photo_menu.visible: app.photo_menu.refresh_values())
 	library.imported.connect(_imported)
@@ -60,11 +61,15 @@ func setup(owner: Node, target: Node3D) -> void:
 			var path:=str(app.settings.get_value(section,"custom_path",""))
 			if background._owns_custom(path) and FileAccess.file_exists(path):
 				_migrations[mode.id]=path
-				library.import_source({"path":path,"orientation":int(app.settings.get_value(section,"custom_orientation",1)),"geometry":3},str(app.settings.get_value(section,"custom_title","Panorama")),"activate/"+str(mode.id)+"/0",true)
+				library.import_source({"path":path,"orientation":int(app.settings.get_value(section,"custom_orientation",1)),"geometry":3,"stored_panorama":true},str(app.settings.get_value(section,"custom_title","Panorama")),"activate/"+str(mode.id)+"/0",true)
 			else:
 				library.bind(mode.id,background.choice if library.allowed(mode.id,background.choice) else library.fallback(mode.id),background.yaw,background.brightness)
 		else:
 			library.bind(mode.id,choice if library.allowed(mode.id,choice) else library.fallback(mode.id),background.yaw,background.brightness)
+
+func watch_scene_library(scenes: Node) -> void:
+	if scenes.catalog_loaded: library.collection.sync_scenes(scenes.entries)
+	scenes.added.connect(func(_id, _fresh): library.collection.sync_scenes(scenes.entries))
 
 func _environment(id: String) -> Node:
 	if app.has_method("environment_for_background"): return app.environment_for_background(id)
@@ -164,7 +169,7 @@ func _process(_delta: float) -> void:
 		var section: String = library.mode_definition(mode).section
 		var saved_yaw: float = library.bindings.get(mode, {}).get("yaw", _background(mode).yaw)
 		candidate.yaw = fposmod(float(app.settings.get_value(section, "background_yaw", saved_yaw)), 360.0)
-		if failed: _error="Background unavailable"; _delete.clear()
+		if failed: _error=candidate.error if not candidate.error.is_empty() else "Background unavailable"; _delete.clear()
 		elif library.bind(mode,str(job.id),candidate.yaw,candidate.brightness):
 			_background(mode).adopt(candidate); _persist(mode)
 			app._update_background(); committed=true
@@ -277,7 +282,9 @@ func _command(operation: String,value: Variant) -> void:
 		"add": _begin_import()
 		"scene_add": _begin_scene_import()
 		"scene_select": app.scene_import.activate(str(value))
-		"scene_remove": app.scene_import.remove(value)
+		"scene_remove":
+			app.scene_import.remove(value)
+			if not library.collection.sync_scenes(app.scene_import.library.entries): _error="Could not save background"
 		"scene_rename": app.scene_import.library.rename(str(value.id),str(value.title))
 		"scene_home": app.scene_import.home()
 		"scene_set_entry": app.scene_import.set_entry()
@@ -292,7 +299,7 @@ func _command(operation: String,value: Variant) -> void:
 		"decor_remove": app.scene_decor.remove(value)
 		"decor_notice_seen": app.scene_decor.seen_notice()
 		"decor_enter":
-			if app.scene_decor.enter(str(value)): menu.show_added_scene()
+			if app.scene_decor.enter(str(value)): menu.show_added_scene(false)
 		"model_as_scene":
 			app.scene_import.add(str(value.uri),str(value.title),int(value.get("bytes",-1))); menu.show_added_scene()
 		"model_as_prop":

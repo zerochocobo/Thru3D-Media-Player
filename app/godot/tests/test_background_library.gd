@@ -71,13 +71,23 @@ func _run() -> void:
 	check(library.error==Rules.FORMAT,"Unsupported background files explain which formats to use")
 	var too_large:=base.path_join("large.png")
 	var large_header:=FileAccess.get_file_as_bytes(source)
-	for pair in [[16,16384],[20,8192]]:
+	for pair in [[16,16385],[20,8192]]:
 		for i in range(4): large_header[pair[0]+i]=(pair[1]>>(24-8*i))&255
 	FileAccess.open(too_large,FileAccess.WRITE).store_buffer(large_header)
 	library.import_files([{"uri":too_large,"title":"Large.png"}]); await _wait(library)
 	check(library.error==Rules.DIMENSIONS,"Oversized images explain how to reduce resolution before pixel decoding")
 	check(Rules.file_issue(Rules.MAX_BYTES+1,{})==Rules.FILE_SIZE,"Oversized files explain the file-size limit")
-	check(Rules.size_issue(Vector2(8192,4096)).is_empty() and Rules.size_issue(Vector2(8192,8192))==Rules.DIMENSIONS,"An 8K panorama fits while an 8K square exceeds the total-pixel limit")
+	for width in [8192, 12288, 16384]:
+		check(Rules.size_issue(Vector2(width,width/2)).is_empty(),"%d-wide full panorama fits" % width)
+	check(Rules.size_issue(Vector2(16384,8193))==Rules.DIMENSIONS,"An extra row exceeds the 16K pixel budget")
+	# JPEG start-of-frame header for the 16384x8192, 4:4:4 progressive test photo.
+	var frame := PackedByteArray([0xff,0xd8,0xff,0xc2, 0,17,8, 0x20,0,0x40,0,3, 1,0x11,0, 2,0x11,1, 3,0x11,1])
+	frame.resize(30)
+	check(Catalog.Info.inspect_header(frame).jpeg_coefficient_bytes == 768 * 1024 * 1024,"16K progressive JPEG reserves all three full-resolution coefficient planes")
+	frame[13] = 0x22
+	check(Catalog.Info.inspect_header(frame).jpeg_coefficient_bytes == 384 * 1024 * 1024,"4:2:0 chroma requires one quarter as many coefficients per chroma plane")
+	frame[3] = 0xc0
+	check(not Catalog.Info.inspect_header(frame).has("jpeg_coefficient_bytes"),"Baseline JPEG can decode without progressive coefficient planes")
 	var menu:=Menu.new(); menu.library=library; menu.state_provider=func(_mode): return {"selected":id,"choice":"custom","busy":false}
 	root.add_child(menu); menu.open("image")
 	var scene_height: float=menu._backdrop.mesh.size.y
@@ -113,10 +123,16 @@ func _run() -> void:
 	check(menu._tips.get(menu.TEMP_PASSTHROUGH,"")==menu.I18n.t("Passthrough unavailable on this headset right now"),"Unsupported passthrough explains itself")
 	check(menu._activate_footer(menu.TEMP_PASSTHROUGH) and requests.is_empty(),"Unsupported passthrough ignores activation")
 	check(library.remove_assets([id]),"Remove selected background")
-	check(library.bindings.global.id=="cinema" and library.bindings.image.id=="belfast","All mode references fall back")
+	check(library.bindings.global.id==library.fallback("global") and library.bindings.image.id==library.fallback("image"),"All mode references fall back")
 	check(FileAccess.file_exists(source) and FileAccess.file_exists(duplicate),"Original files remain")
 	check(not FileAccess.file_exists(library.image_path(id)),"Only private asset is removed")
 	check(not library.valid_id("../../source"),"Asset IDs cannot escape library")
+	var projected := base.path_join("normalized.image")
+	check(preload("res://scripts/raw_image.gd").write(image, projected),"A private normalized sky stores raw pixels")
+	library.import_files([{"uri":projected,"title":"Renamed raw file.jpg"}]); await _wait(library)
+	check(library.error == Rules.FORMAT,"A raw pixel file cannot enter through the public image picker")
+	library.import_source({"path":projected,"geometry":3,"stored_panorama":true},"Saved sky"); await _wait(library)
+	check(library.error.is_empty() and library.import_progress.added == 1,"A previously saved raw sky can migrate into the scene library")
 	var catalog:=library.directory.path_join("catalog.json")
 	FileAccess.open(catalog,FileAccess.WRITE).store_string("broken")
 	var recovery:=Catalog.new(); recovery.directory=library.directory; recovery.load_catalog()

@@ -426,6 +426,11 @@ class CloudStreamSourceTest {
                     }
                     assertArrayEquals(payload,result.toByteArray())
                 }
+                // Timeout diagnostics: two requests, one body resume, none still waiting.
+                val read=source.readSnapshot()
+                assertEquals(2L,read["origin_requests"]);assertEquals(1L,read["origin_body_retries"])
+                assertEquals(0L,read["origin_waiting"]);assertEquals(3L,read["origin_offset"])
+                assertEquals(206L,read["origin_status"]);assertTrue(read.getValue("origin_idle_ms")>=0)
             }
             assertEquals(2,requests.get());assertEquals(1,resolutions.get())
         } finally {upstream.stop(0)}

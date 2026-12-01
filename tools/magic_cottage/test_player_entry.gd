@@ -256,7 +256,17 @@ func _test_arch_reset_and_corners() -> void:
 		check(w.screen_front.size() == film.FRONT_COLS * film.FRONT_ROWS, "Skin %s knows its front wall" % id)
 		check(w.film_pose.origin.z >= film.front_depth(w.film_pose.origin, half) - .0001 and w.film_pose.origin.z >= film.HOME.origin.z - .0001 and w.film_pose.origin.z < -3.7,
 			"The screen at the arch stands clear of the wall in %s" % id, w.film_pose.origin.z)
+		# The roof of a skin holds a large picture down, and at the usual size leaves it alone.
+		check(w.screen_over.size() == film.FRONT_COLS * film.OVER_ROWS and is_equal_approx(w.film_size.x, 4.5) and is_equal_approx(w.film_pose.origin.y, 1.75),
+			"The usual picture fits under the roof of %s" % id, [w.film_size, w.film_pose.origin])
+		main._on_playback_adjustment("screen_scale", 160.)
+		main._sync_cinema_screen()
+		var top: float = w.film_pose.origin.y + w.film_size.y * .5
+		check(top <= film.headroom(w.film_pose.origin, Vector3.RIGHT, w.film_size.x * .5) - .039 and w.film_pose.origin.y - w.film_size.y * .5 >= .079 and w.film_size.x > 4.5,
+			"The largest picture stays under the roof of %s" % id, [w.film_size, w.film_pose.origin])
+		main._on_playback_adjustment("screen_scale", 100.)
+		main._sync_cinema_screen()
 	w.set_style("")
 	main._sync_cinema_screen()
-	check(w.film_pose.is_equal_approx(film.HOME) and film.at_arch_depth, "Back in the attic the screen is at its arch again", w.film_pose.origin)
+	check(w.film_pose.is_equal_approx(film.HOME) and film.at_arch_depth and is_equal_approx(w.film_size.x, 4.5), "Back in the attic the screen is at its arch again", w.film_pose.origin)
 	main._reset_picture()

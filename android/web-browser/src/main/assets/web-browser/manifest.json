@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Thru3D video handoff",
-  "version": "2.35",
+  "version": "2.41",
   "browser_specific_settings": {
     "gecko": {
       "id": "web-video@thru3d.local"
@@ -121,6 +121,7 @@
         "danmaku.js",
         "direct-return.js",
         "video-focus.js",
+        "spatial-player.js",
         "media.js"
       ],
       "run_at": "document_start",

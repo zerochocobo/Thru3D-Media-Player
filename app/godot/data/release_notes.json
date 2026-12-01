@@ -2,6 +2,201 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.5",
+      "date": "2026-12-01",
+      "title": {
+        "zh": "窗口透视、网页曲面屏与场景馆更新",
+        "zh_Hant": "窗口透視、網頁曲面螢幕與場景館更新",
+        "en": "Window passthrough, curved browser pages, and Scene Gallery",
+        "ja": "ウィンドウパススルー・ブラウザーの曲面表示・シーンギャラリー"
+      },
+      "items": [
+        {
+          "id": "temporary-window-passthrough",
+          "text": {
+            "zh": "新增窗口透视。悬停「临时透视」切换模式，点击后画框并记住位置。兼容头显可在视频、媒体库、网页及图像模式使用。",
+            "zh_Hant": "新增窗口透視。指向「臨時透視」切換模式，點選後框選並記住位置。相容頭戴裝置可在影片、媒體庫、網頁及圖像模式使用。",
+            "en": "Added Window passthrough. Hover over Temporary passthrough to switch modes, then press it to draw a window. The app remembers its position. Available on supported headsets in video playback, the media library, the browser, and image modes.",
+            "ja": "ウィンドウパススルーを追加。「一時パススルー」にポインターを合わせてモードを切り替え、押して範囲を描きます。位置は保存されます。対応ヘッドセットでは動画、メディアライブラリ、ブラウザー、画像モードで使えます。"
+          }
+        },
+        {
+          "id": "web-browser-curve",
+          "text": {
+            "zh": "浏览器新增水平曲面屏。兼容头显可在网页设置的「屏幕曲面」中调整 0–180°。",
+            "zh_Hant": "瀏覽器新增水平曲面螢幕。相容頭戴裝置可在網頁設定的「螢幕曲面」調整 0–180°。",
+            "en": "The browser now supports horizontally curved pages on compatible headsets. Adjust the angle from 0° to 180° with Screen curve in web settings.",
+            "ja": "対応ヘッドセットでブラウザーの横方向の曲面表示を追加。ウェブ設定の「画面の曲率」で0～180°に調整できます。"
+          }
+        },
+        {
+          "id": "web-browser-home-settings",
+          "text": {
+            "zh": "浏览器首页新增网页设置按钮，可从书签和历史旁直接打开设置。",
+            "zh_Hant": "瀏覽器首頁新增網頁設定按鈕，可從書籤和歷史記錄旁直接開啟設定。",
+            "en": "Open web settings directly from the new button beside Bookmarks and History on the browser home page.",
+            "ja": "ブラウザーのホームに設定ボタンを追加。ブックマークや履歴の横からウェブ設定を直接開けます。"
+          }
+        },
+        {
+          "id": "scene-gallery-categories-and-film-picks",
+          "text": {
+            "zh": "场景馆新增五类场景和六组「观影推荐」，可按类型或片单浏览。",
+            "zh_Hant": "場景館新增五類場景和六組「觀影推薦」，可依類型或片單瀏覽。",
+            "en": "Scene Gallery now has five scene categories and six movie-themed recommendation lists.",
+            "ja": "シーンギャラリーに5つのカテゴリと、映画に合わせた6つのおすすめリストを追加しました。"
+          }
+        },
+        {
+          "id": "my-scenes-favorites-and-tags",
+          "text": {
+            "zh": "「我的场景」新增收藏和个人标签，支持筛选未分类场景和批量改标签。",
+            "zh_Hant": "「我的場景」新增收藏和個人標籤，可篩選未分類場景並批次編輯標籤。",
+            "en": "My Scenes now supports favorites and personal tags. Filter untagged scenes and edit tags for multiple scenes at once.",
+            "ja": "「マイシーン」にお気に入りと自分用のタグを追加。未分類のシーンの絞り込みやタグの一括編集ができます。"
+          }
+        },
+        {
+          "id": "sixteen-k-panorama-scenes",
+          "text": {
+            "zh": "兼容设备可导入最长边达 16K 的 JPG、PNG 或 WebP 全景图作为场景。",
+            "zh_Hant": "相容裝置可匯入最長邊達 16K 的 JPG、PNG 或 WebP 全景圖作為場景。",
+            "en": "On compatible headsets, import JPG, PNG, or WebP panoramas up to 16K on the longest side as scenes.",
+            "ja": "対応ヘッドセットでは、長辺が最大16KのJPG、PNG、WebPパノラマをシーンとして取り込めます。"
+          }
+        },
+        {
+          "id": "flat-video-quarter-turn-bindings",
+          "text": {
+            "zh": "平面视频新增顺时针、逆时针 90° 旋转，可绑定单键或握持键＋扳机键，按片记忆。",
+            "zh_Hant": "平面影片新增順時針、逆時針 90° 旋轉，可綁定單鍵或握持鍵＋扳機鍵，依影片記憶。",
+            "en": "Bind 90° clockwise or counterclockwise rotation for flat videos to a single button or a grip + trigger combination. Rotation is remembered per video.",
+            "ja": "平面動画を時計回り・反時計回りに90°回転する操作を、単独ボタンやグリップ＋トリガーの組み合わせに割り当てられます。角度は動画ごとに保存されます。"
+          }
+        },
+        {
+          "id": "web-browser-downloads",
+          "text": {
+            "zh": "浏览器新增下载列表，可查看进度、取消下载或打开已下载的兼容媒体，保存到 Download/Thru3D。",
+            "zh_Hant": "瀏覽器新增下載清單，可查看進度、取消下載或開啟已下載的相容媒體，檔案儲存在 Download/Thru3D。",
+            "en": "The browser download list shows progress and lets you cancel downloads or open compatible downloaded media. Files are saved to Download/Thru3D.",
+            "ja": "ブラウザーにダウンロード一覧を追加。進捗の確認、キャンセル、対応するダウンロード済みメディアの再生ができます。保存先は Download/Thru3D です。"
+          }
+        },
+        {
+          "id": "browser-pick-mode",
+          "text": {
+            "zh": "浏览器新增选取模式，可划选复制文字、保存兼容媒体、打开或复制链接。Blob 串流无法保存。",
+            "zh_Hant": "瀏覽器新增選取模式，可選取並複製文字、儲存相容媒體、開啟或複製連結。Blob 串流無法儲存。",
+            "en": "Browser selection mode lets you select and copy text, save compatible media, and open or copy links. Blob streams cannot be saved.",
+            "ja": "ブラウザーの選択モードでテキストの選択・コピー、対応メディアの保存、リンクを開く・コピーする操作ができます。Blobストリームは保存できません。"
+          }
+        },
+        {
+          "id": "native-fisheye-alpha-composition",
+          "text": {
+            "zh": "改善带原生透视遮罩的鱼眼视频播放，兼容模式可用合成层降低渲染负载。Quest 3 已实测。",
+            "zh_Hant": "改善帶有原生透視遮罩的魚眼影片播放，相容模式可用合成層降低算繪負載。已在 Quest 3 實測。",
+            "en": "Fisheye videos with a built-in passthrough mask can use a compositor layer in compatible modes to reduce rendering load. Tested on Quest 3.",
+            "ja": "透過マスク付き魚眼動画の再生を改善。対応するモードではコンポジションレイヤーで描画の負荷を抑えます。Quest 3で実機確認済みです。"
+          }
+        },
+        {
+          "id": "video-output-cap-direct-playback",
+          "text": {
+            "zh": "改善普通视频的播放效率，片源无需缩小时可直接使用解码画面，减少复制开销。Quest 3 已实测。",
+            "zh_Hant": "改善一般影片的播放效率，片源無須縮小時可直接使用解碼畫面，減少複製成本。已在 Quest 3 實測。",
+            "en": "Regular video playback can use decoded frames directly when the output limit does not require downscaling, reducing copy overhead. Tested on Quest 3.",
+            "ja": "通常の動画再生を効率化。出力上限で縮小する必要がない場合はデコードした映像を直接使い、コピーの負荷を抑えます。Quest 3で実機確認済みです。"
+          }
+        },
+        {
+          "id": "web-spatial-video-projection",
+          "text": {
+            "zh": "改善网页空间视频转内置播放。兼容视频可从封面启动，并保留 180°／360° 投影与立体布局。",
+            "zh_Hant": "改善網頁空間影片轉由內建播放器播放。相容影片可從封面啟動，並保留 180°／360° 投影與立體配置。",
+            "en": "Compatible spatial videos can open in the built-in player from their web cover, keeping their 180° or 360° projection and stereo layout.",
+            "ja": "対応するウェブの空間動画はカバーから内蔵プレーヤーで再生でき、180°・360°の投影方式と立体映像の配置を引き継ぎます。"
+          }
+        },
+        {
+          "id": "media-server-native-animated-covers",
+          "text": {
+            "zh": "改善媒体服务器动态封面。自动播放仅播放动图海报，指向静态海报仍可预览动态背景。",
+            "zh_Hant": "改善媒體伺服器動態封面。自動播放只播放動畫海報，指向靜態海報仍可預覽動態背景。",
+            "en": "Media server cover autoplay now applies only to animated posters. Point at a still poster to preview its animated backdrop.",
+            "ja": "メディアサーバーでアニメーション付きポスターだけを自動再生します。静止ポスターにポインターを合わせると、動く背景をプレビューできます。"
+          }
+        },
+        {
+          "id": "network-range-probe-retry",
+          "text": {
+            "zh": "改善网络视频读取。服务器首次返回的字节范围不一致时自动重试。",
+            "zh_Hant": "改善網路影片讀取。伺服器首次回傳的位元組範圍不一致時自動重試。",
+            "en": "Network video reads now retry if the server first returns an inconsistent byte range.",
+            "ja": "ネットワーク動画の読み込みを改善。サーバーが最初に返すバイト範囲に不整合がある場合、自動で再試行します。"
+          }
+        },
+        {
+          "id": "thru3d-dlna-virtual-open",
+          "text": {
+            "zh": "缩短通过 DLNA 打开 Thru3D 媒体服务器虚拟视频的等待。",
+            "zh_Hant": "縮短透過 DLNA 開啟 Thru3D 媒體伺服器虛擬影片的等待。",
+            "en": "Open virtual videos from Thru3D Media Server over DLNA with less startup delay.",
+            "ja": "DLNA経由でThru3D Media Serverの仮想動画を開く際の待ち時間を短縮しました。"
+          }
+        },
+        {
+          "id": "dream-pro-vr700-community-adaptation",
+          "scope": [
+            "openxr"
+          ],
+          "text": {
+            "zh": "改善奇遇 Dream Pro（VR700）兼容性，含内置键盘、菜单绘制和视频帧同步，网页清晰度默认「中」。感谢姜二二（JZW5614）贡献菜单和同步适配。https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro",
+            "zh_Hant": "改善奇遇 Dream Pro（VR700）相容性，含內建鍵盤、選單繪製和影片影格同步，網頁清晰度預設為「中」。感謝姜二二（JZW5614）貢獻選單和同步適配。https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro",
+            "en": "Improve QIYU Dream Pro (VR700) compatibility through the in-app keyboard, menu rendering, and video frame synchronization. Browser clarity defaults to Medium. Thanks to JZW5614 for the menu and synchronization adaptations. https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro",
+            "ja": "QIYU Dream Pro（VR700）で内蔵キーボード、メニュー描画、動画フレーム同期の互換性を改善しました。ウェブ画質の初期設定は「中」です。メニューと同期の移植に協力したJZW5614に感謝します。 https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro"
+          }
+        },
+        {
+          "id": "web-native-prompts-and-resize",
+          "text": {
+            "zh": "修复网页菜单和提示框显示异常，改为在页面上弹出对话框，并缩小窗口缩放热区。",
+            "zh_Hant": "修正網頁選單和提示視窗顯示異常，改在頁面上方顯示對話框，並縮小視窗縮放感應區。",
+            "en": "Fix display issues with web menus and prompts by opening them in dialogs over the page. The window resize hit areas are smaller to prevent accidental resizing.",
+            "ja": "ウェブのメニューや確認メッセージが正常に表示されない問題を修正。ページ上のダイアログに表示し、意図せずサイズが変わらないようウィンドウのリサイズ判定を狭めました。"
+          }
+        },
+        {
+          "id": "web-handoff-cancel-and-recent-reopen",
+          "text": {
+            "zh": "修复取消网页转内置播放时误报失败，最近播放可重新解析兼容网页视频。",
+            "zh_Hant": "修正取消網頁轉內建播放時誤報失敗，最近播放可重新解析相容的網頁影片。",
+            "en": "Canceling a handoff from the browser no longer reports a failure. Reopen compatible web videos from Recently Played to resolve them again.",
+            "ja": "ウェブ動画の引き継ぎをキャンセルした際の誤ったエラー表示を修正。対応するウェブ動画は「最近の再生」から再解析できます。"
+          }
+        },
+        {
+          "id": "attic-skins-screen-clearance",
+          "text": {
+            "zh": "修复魔法阁楼换肤后放大幕布被屋顶遮挡的问题，幕布会自动调整位置和显示尺寸。",
+            "zh_Hant": "修正魔法閣樓換膚後放大布幕時被屋頂遮擋的問題，布幕會自動調整位置和顯示大小。",
+            "en": "Fix roofs clipping enlarged screens in Wizard's Attic styles. The screen automatically adjusts its position and displayed size to fit.",
+            "ja": "魔法使いの屋根裏でスタイル変更後にスクリーンを拡大すると屋根で隠れる問題を修正。スクリーンの位置と表示サイズを自動調整します。"
+          }
+        },
+        {
+          "id": "scene-roaming-screen-controls",
+          "text": {
+            "zh": "修复场景漫游时屏幕组合键失效。隐藏控制栏时也能用握持键直接抓取屏幕。",
+            "zh_Hant": "修正場景漫遊時螢幕組合鍵失效。隱藏控制列時也能用握持鍵直接抓取螢幕。",
+            "en": "Fix screen shortcuts while roaming a scene. You can also grip the screen directly while the controls are hidden.",
+            "ja": "シーン内の移動中にスクリーン操作の組み合わせが効かない問題を修正。操作バーを隠した状態でもグリップでスクリーンを直接つかめます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.4",
       "date": "2026-11-30",
       "title": {

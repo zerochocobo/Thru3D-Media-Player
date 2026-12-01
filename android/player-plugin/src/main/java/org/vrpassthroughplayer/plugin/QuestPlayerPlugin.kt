@@ -42,6 +42,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     // Signals from pause until the first draw with a context wait here and go out in order.
     private val heldSignals = ArrayDeque<Pair<String, Array<out Any?>>>()
     private var holdSignals = false
+    @Volatile private var drawWithoutContextMarked = true
     @Volatile private var playbackPrivacyConfigured = false
     internal fun externalPlaybackProbeHostReady(): Boolean =
         signalsReady && playbackPrivacyConfigured && !closed.get() && activity?.hasWindowFocus() == true
@@ -238,7 +239,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
                     val item = videos.optJSONObject(it)
                     item != null && !item.optBoolean("protected") && (item.optBoolean("server_media") || item.optBoolean("network_media") && !item.optBoolean("direct_ready"))
                 }
-                state.put("native_supported", state.optString("direct_selection").isNotEmpty() || server || runCatching { WebVideoPage.parse(state.optString("url")) }.isSuccess)
+                val page = runCatching { WebVideoPage.parse(state.optString("url")) }.getOrNull()
+                state.put("native_supported", state.optString("direct_selection").isNotEmpty() || server || page != null)
+                state.put("spatial_cover", page?.site == "web" && state.optBoolean("network_capture_enabled"))
             }.toString()
         }.getOrDefault("{}")
     }
@@ -357,6 +360,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun web_video_status(): String = if (closed.get()) "{}" else webVideoResolver.snapshot()
     @UsedByGodot fun web_video_projection(uri: String): String = if (closed.get()) "{}" else sources.webVideoProjection(uri)
     @UsedByGodot fun web_video_cancel() = webVideoResolver.cancel()
+    @UsedByGodot fun web_video_needs_resolve(uri: String): Boolean = !closed.get() && sources.webVideoNeedsResolve(uri)
     @UsedByGodot fun bilibili_danmaku_fetch(cid: String, segment: Int): Int = bilibiliDanmaku.fetch(cid, segment)
     @UsedByGodot fun bilibili_danmaku_poll(id: Int): String = bilibiliDanmaku.poll(id)
     @UsedByGodot fun bilibili_danmaku_cancel(id: Int) = bilibiliDanmaku.cancel(id)
@@ -366,7 +370,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         sources::releaseMediaStream, sources::sidecarSubtitles, sources::streamProgress, sources::streamFailure,
         sources::subtitleFiles, sources::openSubtitleFile, sources::subtitleIdentity, sources::enableInterleaveCache,
         sources::finishIsoPreflight, sources::voiceReference, sources::openSubtitleUri, sources::playbackView, sources::prepareListening, sources::retainListeningAudio, sources::listeningInput,
-        webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer)
+        webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState)
     private val backgroundAudio = BackgroundAudioImport({ activity?.applicationContext }, sources::audioDownload, sources::releasePhotoStream) { id, json ->
         if (!closed.get()) emitSignal("background_audio_imported", id, json)
     }
@@ -481,6 +485,42 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         return if (backgroundImages.open(id, uri)) id else -1
     }
     @UsedByGodot fun release_background_image(id: Int) = backgroundImages.release(id)
+    @Volatile private var panoramaTextureLimit = 8192
+    @UsedByGodot fun panorama_texture_fits(width: Int, height: Int): Boolean =
+        maxOf(width, height) <= panoramaTextureLimit &&
+            BackgroundResourceBudget.snapshot(activity?.applicationContext).spare >= width.toLong() * height * 2
+    @UsedByGodot fun prepare_panorama_texture(path: String): Boolean {
+        val cache = activity?.cacheDir ?: return false
+        return PanoramaSceneTexture.prepare(File(path), cache) { closed.get() }
+    }
+
+    // Called by the scene worker before allocating pixels. Keep the compressed source on disk.
+    @UsedByGodot fun panorama_decode_sample(width: Int, height: Int, bytes: Long, targetEdge: Int): Int {
+        val pixels = width.toLong() * height
+        val spare = BackgroundResourceBudget.snapshot(activity?.applicationContext).spare
+        val edge = if (targetEdge > 0) targetEdge else panoramaTextureLimit
+        var sample = 1
+        // Allow for decoded pixels, a driver staging copy and the resident texture during upload.
+        while (sample < 32 && (maxOf(width, height) > edge * sample ||
+                (pixels * 12 / (sample * sample) + bytes > spare && sample < 4))) sample *= 2
+        return sample
+    }
+
+    @UsedByGodot fun sampled_panorama_file(path: String, sample: Int): String {
+        val cache = activity?.cacheDir ?: return ""
+        if (sample !in setOf(2, 4, 8, 16, 32)) return ""
+        return runCatching {
+            val bitmap = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }) ?: return ""
+            try {
+                val file = File.createTempFile("panorama-", ".t3di", cache)
+                try { BitmapTransfer.write(file, bitmap) } catch (e: Throwable) { file.delete(); throw e }
+                file.path
+            } finally { bitmap.recycle() }
+        }.getOrDefault("")
+    }
     @UsedByGodot fun preload_photo(uri: String): Int {
         if (closed.get()) return -1
         val id = requestId.incrementAndGet()
@@ -744,6 +784,11 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun mpv_supported(): Boolean = !closed.get() && mpv.supported()
     @UsedByGodot fun set_mpv_output_width(width: Int) { if (width in 0..8192) mpv.outputWidthCap = width }
     @UsedByGodot fun set_mpv_memory_saver(enabled: Boolean) { mpv.memorySaver = enabled }
+    /** QIYU's VR700 runtime (Dream Pro): the two eye-buffer sync shortcuts from JZW5614's community fork. */
+    @UsedByGodot fun set_vr700_sync(enabled: Boolean) {
+        runCatching { MpvSourceNative.setAcquireWait(enabled) }
+        runCatching { RenderBridgeNative.setOrderedPublication(enabled) }
+    }
     /** Diagnostic log: "save", "share", "upload", "stop" or "recent" ([full]: every line, not the compact log);
      * the result arrives as "diagnostic_log". */
     @UsedByGodot fun diagnostic_log(action: String, header: String, full: Boolean) {
@@ -1288,13 +1333,20 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     private fun releaseHeldSignals() = synchronized(heldSignals) {
+        // The crash trail gets the first draw with a context after a pause, so a resume crash can be
+        // placed before or after it (the protection only holds signals until this point).
+        if (holdSignals) CrashTrail.mark("gl.resume_draw", "held=${heldSignals.size}")
         holdSignals = false
         // Queued under the lock so a signal sent meanwhile cannot overtake the held ones.
         while (heldSignals.isNotEmpty()) heldSignals.removeFirst().let { super.emitSignal(it.first, *it.second) }
     }
 
     override fun onGLDrawFrame(gl: GL10?) {
-        if (EGL14.eglGetCurrentContext() == EGL14.EGL_NO_CONTEXT) return
+        if (EGL14.eglGetCurrentContext() == EGL14.EGL_NO_CONTEXT) {
+            // Once per pause: Godot drew a frame while no context was current.
+            if (!drawWithoutContextMarked) { drawWithoutContextMarked = true; CrashTrail.mark("gl.draw_no_context") }
+            return
+        }
         releaseHeldSignals()
         repeat(16) { controlledRenderTasks.poll()?.run() ?: return@repeat }
         if (!closed.get()) { media.draw(); controlled.draw(); mpv.draw() }
@@ -1354,6 +1406,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
             .put("renderer", GLES30.glGetString(GLES30.GL_RENDERER))
             .put("version", GLES30.glGetString(GLES30.GL_VERSION))
         val count = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, count, 0)
+        if (count[0] > 0) panoramaTextureLimit = count[0]
         GLES30.glGetIntegerv(GLES30.GL_NUM_EXTENSIONS, count, 0)
         val extensions = JSONArray()
         for (index in 0 until count[0]) extensions.put(GLES30.glGetStringi(GLES30.GL_EXTENSIONS, index))
@@ -1363,7 +1417,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
 
     // Android can resume before Godot registers the plugin's native signals.
     override fun onGodotSetupCompleted() { activity?.let { CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
-    override fun onMainPause() { synchronized(heldSignals) { holdSignals = true }; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
+    override fun onMainPause() { synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
     override fun onMainResume() { CrashRecords.foreground(true); if (!closed.get()) { activity?.volumeControlStream = AudioManager.STREAM_MUSIC; listeningTasks.foreground(true); readingPages.foreground(true); dlnaForeground(true); systemVolume.foreground(true); musicPlayback.foreground(true); musicPreview.foreground(true); accounts.pause(false); panoramaBrowser.foreground(true); media.resume(); controlled.resume(); mpv.resume(); if (signalsReady) { sources.refreshLocalStorage(); emitSignal("android_lifecycle", "resume") } } }
     override fun onMainDestroy() { close() }
     override fun onGodotTerminating() { close() }

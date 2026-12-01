@@ -14,6 +14,8 @@ const SLIDER_X := 0.225
 const ENTER_MS := 120
 const LEAVE_MS := 650
 const GLOBAL_CENTRE := Vector2(0, -0.14)
+## Page bottom to the footer's centre: clears the bottom resize grip (0.01–0.09 m below) by 0.02 m.
+const PAGE_GAP := 0.17
 # PlayerMenu._draw_depth: the normal 0–100% rail rises from the icon;
 # Boost adds the separate amber 100–200% segment above it.
 const RAIL := Vector2(0.16, 0.40)
@@ -77,7 +79,12 @@ func sync(now: int = -1) -> void:
 	var factor: float = float(layout.size.x) / host.page_size.x
 	# Stay under the page actually shown, including a reshaped focused window.
 	layout = host.page_layout()
-	var pose: Transform3D = layout.pose * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * factor), Vector3(0, -layout.size.y / 2 - 0.24 * factor, 0.03 * factor))
+	# Just below the bottom resize grip (window RESIZE_OFFSET + half RESIZE_EDGE_SIZE.x), with a small gap.
+	var below := Vector2(0, -layout.size.y / 2 - PAGE_GAP * factor)
+	# Under a bent page the bar follows its lower edge, tilted with it.
+	var shape: Dictionary = host.page_shape(layout.size)
+	var place: Transform3D = Transform3D(Basis.IDENTITY, Vector3(below.x, below.y, 0)) if shape.is_empty() else host.Bend.frame(below, shape.radius, shape.mode)
+	var pose: Transform3D = layout.pose * place * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * factor), Vector3(0, 0, 0.03 * factor))
 	if host.on_screen():
 		var bounds := near_menu_bounds()
 		pose = host.global_transform * Transform3D(Basis.IDENTITY, Vector3(bounds.get_center().x,bounds.position.y-0.12,0.03))

@@ -51,6 +51,17 @@ static func inspect_header(b: PackedByteArray) -> Dictionary:
 			if length < 2 or at + length > b.size(): break
 			if marker in [0xc0, 0xc1, 0xc2] and length >= 8:
 				info.height = _u16(b, at + 3); info.width = _u16(b, at + 5)
+				# Even a small region of a progressive JPEG can require the decoder to
+				# retain the DCT coefficients of every component across the whole image.
+				if marker == 0xc2:
+					var components := int(b[at + 7])
+					var blocks := 0; var max_h := 1; var max_v := 1
+					if components in range(1, 5) and length >= 8 + 3 * components:
+						for i in components:
+							var sampling := int(b[at + 9 + i * 3])
+							var h := sampling >> 4; var v := sampling & 15
+							blocks += h * v; max_h = maxi(max_h, h); max_v = maxi(max_v, v)
+					info["jpeg_coefficient_bytes"] = ceili(float(info.width) / (8 * max_h)) * ceili(float(info.height) / (8 * max_v)) * blocks * 128
 			if marker == 0xe1 and length >= 16 and b.slice(at + 2, at + 6).get_string_from_ascii() == "Exif":
 				var tiff := at + 8
 				var little := b[tiff] == 0x49

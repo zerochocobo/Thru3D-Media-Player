@@ -33,6 +33,11 @@ func run() -> void:
 			# The row's label starts at -0.30 and its switch sits at 0.50.
 			if width>0.72: failures.append("Pause label reaches its switch "+language)
 			await capture("settings-%s-%s"%[language,"expanded" if expanded else "collapsed"])
+		# The screen curve slider at 60 degrees.
+		browser.curve=60.0
+		host.depth_settings=true; host.depth_expanded=false; host.refresh()
+		await capture("settings-%s-curve"%language)
+		browser.curve=0.0
 	menu.free(); platform.free(); view.free()
 	for failure in failures: push_error(failure)
 	print("Browser settings menu render: %d images, %d failures"%[count,failures.size()])

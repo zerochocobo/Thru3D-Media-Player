@@ -98,23 +98,32 @@ func _run() -> void:
 	check(main.background.choice=="dark","Late import cannot override a newer selection")
 	main.scenery_menu.view="manage"; main.scenery_menu.refresh()
 	var index: int=main.scenery_menu._cards.find_custom(func(item): return item.id==id)
-	var rename_target: int=main.scenery_menu.RENAMES+index
-	var rename_button: Dictionary=main.scenery_menu._buttons.filter(func(item): return item.target==rename_target)[0]
+	var more_target: int=main.scenery_menu.collection_view.MORE+index
+	var rename_button: Dictionary=main.scenery_menu._buttons.filter(func(item): return item.target==more_target)[0]
 	var ray_origin: Vector3=rename_button.node.global_position+rename_button.node.global_basis.z*.4
 	var ray_direction: Vector3=-rename_button.node.global_basis.z
 	var hit: Dictionary=main.scenery_menu.ray_hit(ray_origin,ray_direction)
-	check(int(hit.get("target",-1))==rename_target,"Inline rename ray target sits in front of its card")
+	check(int(hit.get("target",-1))==more_target,"More actions ray target sits in front of its card")
 	main.scenery_menu.press_pointer("left_hand",ray_origin,ray_direction,true)
 	main.scenery_menu.release_pointer("left_hand",ray_origin,ray_direction,true)
-	check(main.scenery_menu.modal=="rename","Ray click opens rename rather than switching scene")
+	check(main.scenery_menu.modal=="collection_more","Ray click opens actions without switching scene")
+	main.scenery_menu._activate(main.scenery_menu.RENAME)
+	check(main.scenery_menu.modal=="rename","Rename opens the scene name editor")
 	main.scenery_menu.editor.cancel(); main.scenery_menu._activate(main.scenery_menu.BACK)
-	main.scenery_menu._activate(main.scenery_menu.REMOVES+index)
+	var panorama_key := "image:"+id
+	scenery.library.collection.toggle_favorite(panorama_key)
+	scenery.library.collection.name_tag("","睡前",[panorama_key])
+	main.scenery_menu._activate(more_target)
+	main.scenery_menu._activate(main.scenery_menu.REMOVE)
 	check(scenery.library.assets.has(id),"Remove opens confirmation without deleting")
 	main.scenery_menu._activate(main.scenery_menu.BACK)
 	check(scenery.library.assets.has(id),"Cancel preserves selected asset")
-	main.scenery_menu._activate(main.scenery_menu.REMOVES+index)
+	main.scenery_menu._activate(more_target)
+	main.scenery_menu._activate(main.scenery_menu.REMOVE)
 	main.scenery_menu._activate(main.scenery_menu.CONFIRM); await wait_for(scenery)
 	check(not scenery.library.assets.has(id) and main.photo_background.choice=="belfast","Confirmed remove restores the referenced mode")
+	var sleep_tag: String=scenery.library.collection.tag_named("睡前")
+	check(not scenery.library.collection.favorites.has(panorama_key) and scenery.library.collection.tags[sleep_tag].members.is_empty(),"Removing a panorama clears its favorite and tag membership")
 	check(FileAccess.file_exists(source),"Manager never deletes original image")
 	main.scenery_menu.dismiss()
 	main._show_full_library()

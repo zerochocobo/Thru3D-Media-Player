@@ -29,6 +29,15 @@ class CookieBoundaryTest(unittest.TestCase):
         self.assertNotIn("width", formats[0])
         self.assertGreater(formats[0]["quality"], formats[1]["quality"])
 
+    def test_spatial_sources_accept_mime_parameters_and_skip_empty_and_2d_alternates(self):
+        parser = extract.SpatialHtmlParser("https://example.test/videos/demo")
+        parser.feed('<dl8-video format="STEREO_360_LR"><source type="video/mp4">'
+                    '<source src="preview.mp4" type="video/mp4" compatibility="2d">'
+                    '<source src="/main.m3u8" type="application/x-mpegURL; charset=utf-8" format="STEREO_180_TB"></dl8-video>')
+        [source] = parser.players[0]["formats"]
+        self.assertEqual(("https://example.test/main.m3u8", "m3u8_native", "STEREO_180_TB"),
+                         (source["url"], source["protocol"], source["web_layout"]))
+
     def test_paired_weibo_login_does_not_include_unrelated_account_domains(self):
         jar = YoutubeDLCookieJar()
         items = [dict(self.cookie(), domain=domain, hostOnly=False) for domain in (".weibo.com", ".weibo.cn", ".qq.com", ".weibo.com.evil.test")]

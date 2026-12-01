@@ -19,6 +19,7 @@ var _clock := 0.0
 var _thread: Thread
 var _tile_job := {}
 var error := ""
+var scene_import_busy := false
 
 func configure(info: Dictionary, host: Object) -> void:
 	clear()
@@ -36,7 +37,7 @@ func clear() -> void:
 	tiles.clear(); source=""; error=""; visible=false
 func _exit_tree() -> void: clear()
 func active() -> bool:
-	return not source.is_empty() and photo!=null and photo.panel.visible and photo.geometry==3 and not photo.stereo_sbs \
+	return not scene_import_busy and not source.is_empty() and photo!=null and photo.panel.visible and photo.geometry==3 and not photo.stereo_sbs \
 		and not photo.loading and not photo._transition_active and not photo.gallery.overview() \
 		and Methods.supports(platform,"panorama_regions_open")
 static func core_rect(size: Vector2i, cell: Vector2i) -> Rect2i:

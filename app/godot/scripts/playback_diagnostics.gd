@@ -7,7 +7,7 @@ const WINDOW_MS := 10000
 ## Changes inside a shorter window join it and mark it mixed: held seeks must not flood the log.
 const MIN_WINDOW_MS := 2000
 const STATE_KEYS := ["path", "menu", "menu_layers", "refresh", "cap", "performance", "foveation", "relief", "render_scale", "inference", "picture"]
-const COUNTERS := ["decoder_drops", "vo_drops", "vo_late", "menu_layer_repaints", "copy_failed"]
+const COUNTERS := ["decoder_drops", "vo_drops", "vo_late", "menu_layer_repaints", "menu_redraws", "menu_redraw_us", "menu_values_us", "copy_failed"]
 ## The layer copy's last size and cost (picture quality mode): what each video frame cost on the GPU.
 const LATEST_KEYS := ["copy_out", "copy_gpu_ms", "copy_draw_ms", "copy_window", "copy_deep"]
 ## Counts already collected by libmpv, the bridge and its post-draw callback in Release.

@@ -8,6 +8,10 @@ int main() {
     check(portrait.width == 2160 && portrait.height == 3840);
     const auto capped = quest::frame_color_size(3840, 2160, 270, 1920);
     check(capped.width == 1920 && capped.height == 3412);
+    // Normal playback keeps the decoder image unless the cap would shrink it (QIYU Auto is 4096).
+    check(!quest::output_cap_shrinks(1920, 1080, 0, 4096) && !quest::output_cap_shrinks(4096, 2048, 0, 4096));
+    check(quest::output_cap_shrinks(8192, 4096, 0, 4096) && quest::output_cap_shrinks(3840, 2160, 90, 1920));
+    check(!quest::output_cap_shrinks(8192, 4096, 0, 0) && !quest::output_cap_shrinks(2160, 3840, 90, 3840));
     const auto upside_down = quest::frame_color_size(3840, 2160, 180, 0);
     check(upside_down.width == 3840 && upside_down.height == 2160);
     check(quest::frame_pixel_aspect(2.0, 90) == 0.5 && quest::frame_pixel_aspect(2.0, 180) == 2.0);

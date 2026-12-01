@@ -27,7 +27,7 @@ class Layer extends RefCounted:
 	var asynchronous := false
 	var stop_ready := false
 	var quality := false
-	func present(_pose: Transform3D,_size: Vector2,_crop: Rect2) -> bool: shown += 1;return true
+	func present(_pose: Transform3D,_size: Vector2,_crop: Rect2,_shape: Dictionary = {}) -> bool: shown += 1;return true
 	func hide() -> void: pass
 	func input_surface() -> JavaObject: return null
 	func configure_effect(_strength: float,_position: float,_identity: String,_fill: bool,_depth: bool,_foreground: float = 0.0) -> String: return ""

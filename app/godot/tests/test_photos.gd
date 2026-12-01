@@ -128,6 +128,14 @@ func _run() -> void:
 	await settle(photo)
 	check(photo.index == 0 and photo.queue.size() == 3 and photo.geometry == 0 and not photo.stereo_sbs, "Photo queue excludes videos; wide photo is flat mono")
 	check(photo.catalog.lookup(entries[0].uri).get("kind") == "image", "Photo recent entry persists its type")
+	var original_metadata: Dictionary = photo._metadata
+	photo.geometry = 3
+	photo._metadata = {"raw_rgba":true, "path":"preview.t3di", "background_original":"station.jpg", "width":16384, "height":8192}
+	check(photo.background_source().get("path") == "station.jpg", "A sampled 16K panorama sets the original as the background")
+	photo._metadata.width = 16385
+	check(photo.background_issue() == preload("res://scripts/panorama_background_rules.gd").DIMENSIONS, "The scene limit checks original dimensions even with a small preview")
+	photo._metadata = original_metadata
+	photo.geometry = 0
 	photo.navigate(-1); await settle(photo)
 	check(photo.index == 2 and photo._transition_direction == -1, "First photo wraps backward to last with a left entry")
 	photo.navigate(1); await settle(photo)
@@ -172,6 +180,7 @@ func _run() -> void:
 	library.catalog = photo.catalog
 	root.add_child(library)
 	library.section = library.Section.LOCAL
+	library._local_stack = [{"title":"Pictures","id":"pictures"}]
 	library._local_entries = [{"title":"Folder", "id":"folder", "container":true}, {"title":"Clip.mp4", "uri":"file://clip.mp4"}, {"title":"No extension", "uri":"https://host/object/5", "kind":"image"}]
 	library.refresh()
 	check(library.image_queue().size() == 1 and library.is_image_uri("https://host/object/5"), "Extensionless DLNA images retain their explicit media type")

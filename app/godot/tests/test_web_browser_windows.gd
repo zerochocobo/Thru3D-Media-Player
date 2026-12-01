@@ -34,6 +34,9 @@ func run() -> void:
 		check(browser.pixel_units == browser.CLARITY_UNITS[clarity] and browser.low_end, "A saved clarity overrides the GPU default only for the raster")
 		check(surface.pixels * app_units[clarity] == Vector2i(1440, 900) * 60, "Every clarity starts with the same 1440x900 CSS layout")
 		surface.free()
+	check(browser.vendor_clarity(true, false) == "high" and browser.vendor_clarity(false, true) == "medium" and browser.vendor_clarity(false, false) == "", "QIYU A091 defaults to high, the VR700 runtime to medium, others to the GPU default")
+	browser.configure_quality(true, browser.vendor_clarity(false, true))
+	check(browser.clarity == "medium" and browser.low_end, "A VR700 low-end GPU still starts browser pages at medium")
 	browser.configure_quality(false, "bogus")
 	check(browser.clarity == "high", "An unknown saved clarity falls back to the GPU default")
 	# Gecko keeps its first density; a new choice waits for the next start.
@@ -276,7 +279,7 @@ func verify_resize_limits(window: Node3D) -> void:
 					if mark is MeshInstance3D:
 						var origin: Vector3 = mark.global_position + pose.basis.z.normalized() * 0.3
 						check(window.local_hit(origin, -pose.basis.z).get("target") == handle.target, "Every visible grip belongs to its enlarged hit area")
-			check(button.rect.size.x >= 0.14 and button.rect.size.y >= 0.14, "Resize targets have a generous minimum width and height")
+			check(button.rect.size.x >= 0.10 and button.rect.size.y >= 0.10, "Resize targets stay easy to aim at (at least 0.10 m)")
 			# Probe near all four edges, including well outside the old 5 cm target.
 			for offset in [Vector2(-0.38, 0), Vector2(0.38, 0), Vector2(0, -0.38), Vector2(0, 0.38)]:
 				var point: Vector2 = button.rect.get_center() + button.rect.size * offset

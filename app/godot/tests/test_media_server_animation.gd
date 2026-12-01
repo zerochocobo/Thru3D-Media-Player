@@ -367,20 +367,37 @@ func _test_previews(menu: Node3D, platform: Platform, poster: Texture2D) -> void
 	now += 1100
 
 	anim.auto_covers = true
-	anim.tick(now + 550); anim.tick(now + 800)
-	for track in anim._tracks.values():
-		platform.answer(track.request, {"path": "webp" if track.slot.key == slot.key else "png"})
-	anim.tick(now + 850)
+	# Card 0 has a still poster and an animated backdrop; the others have animated posters.
+	var asked := {}
+	for step in 4:
+		anim.tick(now + 550 + step * 250)
+		for track in anim._tracks.values():
+			if track.request > 0 and not asked.has(track.request):
+				asked[track.request] = platform.requests[track.request]
+				platform.answer(track.request, {"path": "png"})
+	anim.tick(now + 1400)
+	check(asked.values().all(func(r): return r.get("image_type") == "Primary" and r.get("action") != "preview_backdrops"),
+		"auto-play without a pointer only probes each card's own poster")
 	check(platform.sessions.size() == anim.MAX_PLAYING and platform.peak == anim.MAX_PLAYING, "visible cards play without a pointer within the decoder budget")
+	check(_bound_image(slot) == poster, "a still poster is not swapped to its animated backdrop without a pointer")
 	for track in anim._tracks.values():
-		check(track.texture != null and _bound_image(track.slot) == track.texture, "each visible card receives its own texture")
-	var fourth: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.ROW_BASE + 3)[0]
+		if track.session > 0: check(track.texture != null and _bound_image(track.slot) == track.texture, "each visible card receives its own texture")
+	_aim(menu, Vector2(point.x, point.y))
+	anim.tick(now + 1410); anim.tick(now + 1660)
+	check(platform.requests[platform.next].image_index == 7, "pointing at a still-poster card still reaches its animated backdrop")
+	platform.answer(platform.next, {"path": "webp"})
+	anim.tick(now + 1670)
+	check(_bound_image(slot) != poster, "hover swaps in the animated backdrop under auto-play")
+	menu.cancel_pointer("right_hand"); anim.tick(now + 1680)
+	check(_bound_image(slot) == poster, "leaving the card returns the backdrop swap to the still poster")
+	now += 1200
+	var fourth: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.ROW_BASE + 5)[0]
 	var fourth_point: Vector3 = menu.to_local(fourth.node.global_position)
 	_aim(menu, Vector2(fourth_point.x, fourth_point.y))
 	anim.tick(now + 860); anim.tick(now + 1110)
-	check(platform.requests[platform.next].scene_id == "preview3", "pointing to a fourth card gives it priority")
+	check(platform.requests[platform.next].scene_id == "preview5", "pointing to a card outside the budget gives it priority")
 	platform.answer(platform.next, {"path": "png"})
-	check(platform.sessions.size() == anim.MAX_PLAYING, "preemption releases the old decoder before starting the new one")
+	check(platform.sessions.has(platform.current) and platform.peak == anim.MAX_PLAYING, "preemption releases the old decoder before starting the new one")
 	menu.cancel_pointer("right_hand")
 	menu._set_scroll(2)
 	anim.tick(now + 1300)

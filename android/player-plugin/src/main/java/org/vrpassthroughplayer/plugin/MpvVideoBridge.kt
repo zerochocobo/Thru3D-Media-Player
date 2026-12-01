@@ -46,6 +46,7 @@ internal class MpvVideoBridge(
     private val listeningInput: (String) -> ListeningInput? = { null },
     private val awaitBrowserRelease: () -> Boolean = { true },
     private val openAirplay: (String) -> ParcelFileDescriptor? = { null },
+    private val networkReadState: (String) -> Map<String, Long> = { emptyMap() },
 ) {
     private val worker = RvmWorkers.video
     private val subtitleWorker = Executors.newSingleThreadExecutor { Thread(it, "QuestSubtitleFiles") }
@@ -128,10 +129,16 @@ internal class MpvVideoBridge(
     private fun direct(session: Session) = if (session.alpha) session.vulkan && !debugBorrowDisabled && !debugDirectDisabled &&
         !debugZeroCopyDisabled else normalDirect(session)
     /** Normal playback shows the decoder image as well: no 8K RGBA render or bridge copy per frame.
-     * A capped output width keeps MPV's scaled RGBA path, whose size the cap chose. */
-    private fun normalDirect(session: Session) = !session.inference && session.normalFastPath && session.host.maxWidth == 0 &&
+     * With an output width cap, only sources wider than the cap get MPV's scaled RGBA (native
+     * setDirectKeepsCap); narrower ones keep the decoder image, which the cap would not have changed.
+     * QIYU and XR2 Gen1 Auto is 4096: a 4K60 file copied every frame at full size (DZHSPUM9, FBMQHG6G). */
+    private fun normalDirect(session: Session) = !session.inference && session.normalFastPath &&
         !session.host.debugRgba && !session.host.rgbaFrames && !debugBorrowDisabled && !debugDirectDisabled && !debugNormalDirectDisabled
     @Volatile private var debugNormalDirectDisabled = false
+    private fun applyDirect(handle: Long, session: Session) {
+        MpvSourceNative.setDirectKeepsCap(handle, !session.alpha)
+        MpvSourceNative.setDirect(handle, direct(session))
+    }
     /** Debug A/B only: normal playback renders and copies MPV's RGBA color instead of the decoder image. */
     internal fun debugNormalDirect(enabled: Boolean) { if (BuildConfig.DEBUG) debugNormalDirectDisabled = !enabled }
     private var audioFocus: MpvAudioFocus? = null // worker only
@@ -649,7 +656,7 @@ internal class MpvVideoBridge(
                                 host.subtitleCommand = maxOf(host.subtitleCommand, serial)
                             }
                             MpvSourceNative.setFrameCap(host.handle, frameCap(session))
-                            MpvSourceNative.setDirect(host.handle, direct(session))
+                            applyDirect(host.handle, session)
                             // Native creation stays paused until focus policy has
                             // run off the Godot GL thread.
                             refreshPlayback()
@@ -702,6 +709,8 @@ internal class MpvVideoBridge(
         return JSONObject().put("remote", host.remote).put("phase", host.loadingPhase)
             .put("elapsed_ms", host.elapsedMs()).apply {
                 if (progress != null) put("bytes", progress.bytes).put("bytes_per_second", progress.bytesPerSecond)
+                // Whether a first frame waits on response headers, a stopped body, or a retry.
+                host.networkLease?.let(networkReadState)?.takeIf { it.isNotEmpty() }?.let { put("read", JSONObject(it)) }
                 // A cold Alpha model compiles for 40 s (Quest 3S) to minutes (PICO Neo3) and holds the first frame.
                 if (session.alpha && session.model?.isReady() == false) put("alpha_model_preparing", true)
             }.toString()
@@ -780,7 +789,7 @@ internal class MpvVideoBridge(
         val depthModel = if (depth) old.depthModel?.handOff() else null
         sessions[next] = session; dispose(old, false); prepareModel(session, depthModel)
         if (host.handle > 0) MpvSourceNative.setFrameCap(host.handle, frameCap(session))
-        if (host.handle > 0) MpvSourceNative.setDirect(host.handle, direct(session))
+        if (host.handle > 0) applyDirect(host.handle, session)
         if (host.handle > 0 && positionMs < 0 && (redecodeMs < 0 || !MpvSourceNative.seek(host.handle, redecodeMs, true)))
             MpvSourceNative.requestFrame(host.handle)
         return next

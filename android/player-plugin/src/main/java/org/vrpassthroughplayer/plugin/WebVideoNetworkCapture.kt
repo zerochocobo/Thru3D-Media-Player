@@ -526,7 +526,8 @@ internal class WebVideoNetworkCapture(
             val sample = read(target(base, init ?: first, "file"), true).second
             val container = WebVideoContainer.parse(sample) ?: WebVideoContainer.transportStream(sample) ?: error("Unknown HLS tracks")
             require(container.video != "none" && container.audio != "none") // A leaf may be just one half of a master.
-            return info(media, listOf(format(base, container.video, container.audio, media.optInt("width"), media.optInt("height"))))
+            return info(media, listOf(format(base, container.video, container.audio, media.optInt("width"), media.optInt("height"))
+                .put("web_layout", media.optString("layout").take(64))))
         }
         require(lines.none { it.startsWith("#EXT-X-SESSION-KEY:") || it.startsWith("#EXT-X-DEFINE:") })
         val audios = lines.filter { it.startsWith("#EXT-X-MEDIA:") }.map(::attrs).filter { it["TYPE"] == "AUDIO" }

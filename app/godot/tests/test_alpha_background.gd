@@ -54,9 +54,9 @@ func drag(main: Node3D, surface: Node3D, label: String) -> void:
 
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
-	for model in ["Quest 2", "Oculus Quest 2", "Meta Quest2", "Pico Neo 3", "PICO Neo3", "PICO Neo3 Pro Eye", "PICO Neo3 Link", "Neo3"]:
+	for model in ["Quest 2", "Oculus Quest 2", "Meta Quest2", "Pico Neo 3", "PICO Neo3", "PICO Neo3 Pro Eye", "PICO Neo3 Link", "Neo3", "iQIYI-A7-P", "iQIYI-A7-B"]:
 		check(Main._alpha_keep_background_default(model), "Monochrome headset default: " + model)
-	for model in ["Quest 3", "Quest 3S", "Quest Pro", "Quest 20", "PICO 4", "PICO 4 Ultra", "PICO Neo 4", "", "Generic OpenXR"]:
+	for model in ["Quest 3", "Quest 3S", "Quest Pro", "Quest 20", "PICO 4", "PICO 4 Ultra", "PICO Neo 4", "", "Generic OpenXR", "A091"]:
 		check(not Main._alpha_keep_background_default(model), "Other headset default: " + model)
 	var config := ConfigFile.new()
 	config.set_value("appearance", "background", "dark")
@@ -65,6 +65,11 @@ func run() -> void:
 	var main := InputMain.new(); main.settings_path = output.path_join("settings.cfg")
 	main.display = SupportedDisplay.new(); root.add_child(main)
 	main.set_process(false); main.video.set_process(false); main.photo.set_process(false); main.report_timer.stop()
+	if not main.settings.has_section_key("alpha", "keep_background"):
+		var vr700 := preload("res://scripts/qiyu_controller.gd")
+		var before: bool = vr700.vr700; vr700.vr700 = true
+		check(main._alpha_keep_background(), "The VR700 runtime keeps the scene by default, whatever the model name")
+		vr700.vr700 = before
 	main.video.platform = HostTest.Host.new()
 	main.video.history_enabled = false; main.video._remember_file = false
 	main.video.local_uri = "file:///alpha-background-test.mp4"

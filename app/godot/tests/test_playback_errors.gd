@@ -256,6 +256,14 @@ func _run() -> void:
 	check(video._recover and video._recover_ms == 29780 and not menu.visible, "A decoder restart that loses queued frames reopens too")
 	video._recover = false; video.local_uri = "smb://saved/ordinary.mkv"
 	video.media.begin(12); video._waiting_first = true; video._output_deadline_ms = 500
+	# H9AANRYT: the timeout record says whether the bytes the picture needed were arriving.
+	video._loading_started_ms = 100; video._loading_progress_ms = 0
+	video._loading_status = {"phase": "reading", "bytes": 5000, "read": {"origin_body_retries": 1, "origin_idle_ms": 20000}}
+	video.media.playback = {"details": {"cache_duration": "0.000000", "cache_speed": "0", "codec": "h264", "snapshot_sequence": 7}}
+	var reading: Dictionary = video._wait_timeout_reading(30600)
+	check(reading.waited_ms == 30500 and reading.progress_ago_ms == -1 and reading.bytes == 5000 and reading.cache_seconds == 0.0
+		and reading.cache_bytes_per_second == 0.0 and reading.codec_known and reading.read.origin_body_retries == 1, "A first-frame timeout records its read state")
+	video._loading_status = {}; video.media.playback = {}
 	video._check_playback_timeout(499)
 	check(video.media.error.is_empty(), "Output can still arrive before its deadline")
 	video._check_playback_timeout(500)

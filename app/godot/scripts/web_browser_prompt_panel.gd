@@ -1,0 +1,218 @@
+extends RefCounted
+## The page's own dialogs, which Gecko hands to us: a `<select>` list, alert() and confirm().
+## Drawn as a dialog over the page, which stays visible; the page waits until it is answered.
+const I18n := preload("res://scripts/i18n.gd")
+const BASE := 986800
+const CLOSE := BASE
+const PREVIOUS := BASE + 1
+const NEXT := BASE + 2
+const DONE := BASE + 3
+const CANCEL := BASE + 4
+const ROW := BASE + 10
+const PAGE_SIZE := 6
+var owner: WeakRef
+## Per window: {prompt id, page shown, ticks in a multiple list}.
+var _views := {}
+var scroll_step := 0.0
+
+func _init(browser: RefCounted) -> void: owner = weakref(browser)
+
+## Pick mode's element menu: what each action is called and drawn with.
+const ELEMENT_ACTIONS := {"save_image": ["Save image", "download"], "save_video": ["Save video", "download"],
+	"save_audio": ["Save audio", "download"], "open_link": ["Open link", "external_link"],
+	"save_link": ["Save link target", "download"], "copy_link": ["Copy link", "copy"],
+	"copy_source": ["Copy media address", "copy"], "copy_link_text": ["Copy link text", "copy"]}
+
+func prompt(id: int) -> Dictionary:
+	var browser: RefCounted = owner.get_ref()
+	if not browser or not browser.active(): return {}
+	var state: Dictionary = browser.window_state(id)
+	var value: Variant = state.get("prompt", {})
+	if value is Dictionary and int(value.get("id", 0)) > 0: return value
+	# The page's own dialog first; otherwise the element a pick-mode click landed on.
+	var element: Variant = state.get("element", {})
+	if not element is Dictionary or int(element.get("id", 0)) <= 0: return {}
+	var items := []
+	for action in element.get("actions", []):
+		if ELEMENT_ACTIONS.has(str(action)):
+			items.append({"id": str(action), "label": I18n.t(ELEMENT_ACTIONS[str(action)][0]), "icon": ELEMENT_ACTIONS[str(action)][1],
+				"selected": false, "disabled": false, "group": false, "depth": 0, "tip": str(element.get("address", ""))})
+	return {"id": int(element.id), "kind": "element", "title": str(element.get("title", "")), "message": "", "items": items}
+func active(id: int) -> bool: return not prompt(id).is_empty()
+
+func _view(id: int) -> Dictionary:
+	var current := prompt(id)
+	var view: Dictionary = _views.get(id, {})
+	var key := str(current.get("kind", "")) + ":" + str(int(current.get("id", 0)))
+	if str(view.get("prompt", "")) != key:
+		var ticked := {}
+		var items: Array = current.get("items", [])
+		var first := 0
+		for index in items.size():
+			if items[index].get("selected", false):
+				ticked[str(items[index].id)] = true
+				if ticked.size() == 1: first = index
+		# Open on the page holding the current choice.
+		view = {"prompt": key, "page": first / PAGE_SIZE, "ticked": ticked}
+		_views[id] = view
+	return view
+
+func page_count(id: int) -> int:
+	return maxi(1, ceili(prompt(id).get("items", []).size() / float(PAGE_SIZE)))
+
+func turn(id: int, amount: int) -> void:
+	var view := _view(id)
+	view.page = clampi(int(view.page) + amount, 0, page_count(id) - 1)
+	owner.get_ref().refresh_windows()
+
+func scroll(id: int, amount: float, delta: float) -> void:
+	if not is_finite(amount) or not is_finite(delta) or absf(amount) <= 0.2:
+		scroll_step = 0.0; return
+	if scroll_step * amount > 0: scroll_step = 0.0
+	scroll_step -= amount * delta * 4.0
+	if absf(scroll_step) >= 1.0:
+		turn(id, 1 if scroll_step > 0 else -1); scroll_step = 0.0
+
+## A dialog over the page, which stays visible behind it (the settings popup's way of drawing).
+const PANEL_Z := 0.028
+const CONTENT_Z := 0.04
+const PITCH := 0.115
+func draw(host: Node) -> void:
+	var current := prompt(host.window_id)
+	var view := _view(host.window_id)
+	var kind := str(current.get("kind", ""))
+	var items: Array = current.get("items", [])
+	var bounds: Rect2 = host.page_rect()
+	var centre := bounds.get_center()
+	var width := clampf(bounds.size.x * 0.62, 0.72, 0.96)
+	var count := page_count(host.window_id)
+	var page := clampi(int(view.page), 0, count - 1)
+	view.page = page
+	var multiple := kind == "multiple"
+	var dialog := kind in ["alert", "confirm"]
+	var rows := 0 if dialog else mini(PAGE_SIZE, items.size() - page * PAGE_SIZE)
+	var footer := dialog or count > 1 or multiple
+	var height := 0.13 + (0.24 if dialog else rows * PITCH) + (0.13 if footer else 0.0) + 0.03
+	# A long list keeps clear of the toolbar: it hangs from the page's top edge instead.
+	var top := minf(centre.y + height / 2, bounds.position.y + bounds.size.y - 0.01)
+	var left := centre.x - width / 2
+	var first_node: int = host.get_child_count()
+	var panel: MeshInstance3D = host._quad(Vector2(width, height), Vector3(centre.x, top - height / 2, PANEL_Z), host.PANEL, 30)
+	host.add_child(panel); host._decorations.append(panel); host._pointer_panels.append(panel)
+	var heading_text := str(current.get("title", ""))
+	if heading_text.is_empty() and kind in ["single", "multiple"]: heading_text = str(current.get("message", ""))
+	if heading_text.is_empty() and kind == "element": heading_text = I18n.t("Pick mode")
+	var heading: Label3D = host._label(host._fit_title(heading_text, "", width - 0.18, 24), Vector3(left + 0.04, top - 0.065, CONTENT_Z), 24)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	host._button(CLOSE, "", Vector2(left + width - 0.06, top - 0.065), Vector2(0.08, 0.08), true, "close")
+	host._buttons.back().node.position.z = CONTENT_Z
+	host._tips[CLOSE] = I18n.t("Cancel")
+	var bottom := top - height + 0.08
+	if dialog:
+		var message: Label3D = host._label(str(current.get("message", "")), Vector3(centre.x, top - 0.13 - 0.12, CONTENT_Z), 22)
+		message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		message.width = (width - 0.10) / message.pixel_size
+		var buttons := [[DONE, "Confirm"]] if kind == "alert" else [[CANCEL, "Cancel"], [DONE, "Confirm"]]
+		for index in buttons.size():
+			var x := centre.x + (index - (buttons.size() - 1) / 2.0) * 0.34
+			host._button(buttons[index][0], I18n.t(buttons[index][1]), Vector2(x, bottom), Vector2(0.30, 0.09), true, "", buttons[index][0] == DONE)
+			host._buttons.back().node.position.z = CONTENT_Z
+		_raise(host, first_node, panel)
+		return
+	var row_width := width - 0.06
+	for index in rows:
+		var item: Dictionary = items[page * PAGE_SIZE + index]
+		var target := ROW + index
+		var ticked: bool = view.ticked.has(str(item.id))
+		var indent := 0.05 * mini(int(item.get("depth", 0)), 3)
+		var y := top - 0.13 - PITCH / 2 - index * PITCH
+		if item.get("group", false):
+			var caption: Label3D = host._label(host._fit_title(str(item.label), "", row_width - 0.06, 20), Vector3(left + 0.05 + indent, y, CONTENT_Z), 20)
+			caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; caption.modulate = host.MUTED
+			continue
+		host._button(target, "", Vector2(centre.x, y), Vector2(row_width, 0.10), not item.get("disabled", false), "", ticked and not multiple)
+		var row: Dictionary = host._buttons.back()
+		row.node.position.z = CONTENT_Z
+		var ink: Color = row.foreground if not item.get("disabled", false) else host.MUTED
+		var start := -row_width / 2 + 0.04 + indent
+		if multiple:
+			host._icon("check" if ticked else "checkbox", Vector3(start, 0, 0.006), 0.04, host.ACCENT if ticked else ink, row.node)
+			start += 0.06
+		elif item.has("icon"):
+			host._icon(str(item.icon), Vector3(start + 0.01, 0, 0.006), 0.045, host.ACCENT, row.node)
+			start += 0.07
+		var label: Label3D = host._label(host._fit_title(str(item.label), "", row_width / 2 - start - 0.03, 22), Vector3(start, 0, 0.006), 22, row.node)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = ink
+		host._tips[target] = str(item.get("tip", "")) if not str(item.get("tip", "")).is_empty() else str(item.label)
+	if count > 1:
+		host._button(PREVIOUS, "", Vector2(left + 0.08, bottom), Vector2(0.09, 0.09), page > 0, "previous")
+		host._buttons.back().node.position.z = CONTENT_Z
+		host._label("%d/%d" % [page + 1, count], Vector3(left + 0.20, bottom, CONTENT_Z), 20)
+		host._button(NEXT, "", Vector2(left + 0.32, bottom), Vector2(0.09, 0.09), page + 1 < count, "next")
+		host._buttons.back().node.position.z = CONTENT_Z
+	if multiple:
+		host._button(DONE, I18n.t("Done"), Vector2(left + width - 0.17, bottom), Vector2(0.26, 0.09), true, "", true)
+		host._buttons.back().node.position.z = CONTENT_Z
+	_raise(host, first_node, panel)
+
+## Above the page's eye-buffer hole, as the settings popup is; the panel stays under its contents.
+func _raise(host: Node, first_node: int, panel: Node) -> void:
+	for index in range(first_node, host.get_child_count()):
+		var node := host.get_child(index)
+		if node != panel: _raise_tree(host, node)
+func _raise_tree(host: Node, node: Node) -> void:
+	# Measured from a button's own priority (11), so icons and text keep drawing over their row.
+	if (node is MeshInstance3D and node.material_override) or node is Label3D: host._depth_overlay_priority(node, 31, 11)
+	for child in node.get_children(): _raise_tree(host, child)
+
+## Answers the focused window's prompt; true when the target belongs to this panel.
+func action(target: int) -> bool:
+	if target < BASE or target >= ROW + PAGE_SIZE: return false
+	var browser: RefCounted = owner.get_ref()
+	var id: int = browser.focused_window
+	var current := prompt(id)
+	if current.is_empty(): return true
+	var view := _view(id)
+	var kind := str(current.get("kind", ""))
+	match target:
+		PREVIOUS: turn(id, -1)
+		NEXT: turn(id, 1)
+		CLOSE, CANCEL: _answer(id, current, "dismiss", [])
+		DONE:
+			if kind == "multiple": _answer(id, current, "confirm", view.ticked.keys())
+			else: _answer(id, current, "confirm", [])
+		_:
+			var items: Array = current.get("items", [])
+			var index := int(view.page) * PAGE_SIZE + target - ROW
+			if index >= items.size() or items[index].get("disabled", false) or items[index].get("group", false): return true
+			var key := str(items[index].id)
+			if kind == "multiple":
+				if view.ticked.has(key): view.ticked.erase(key)
+				else: view.ticked[key] = true
+				browser.refresh_windows()
+			else: _answer(id, current, "confirm", [key])
+	return true
+
+func dismiss(id: int) -> void:
+	var current := prompt(id)
+	if current.is_empty(): return
+	_answer(id, current, "dismiss", [])
+	owner.get_ref().refresh_windows()
+
+func _answer(id: int, current: Dictionary, response: String, ids: Array) -> void:
+	var browser: RefCounted = owner.get_ref()
+	var state: Dictionary = browser.window_state(id)
+	var field := "element" if current.get("kind") == "element" else "prompt"
+	if field == "element":
+		browser.menu.platform.web_browser_command(JSON.stringify({"action": "element_action", "window": id,
+			"tab": int(state.get("tab_id", 0)), "element": int(current.id), "choice": str(ids[0]) if response == "confirm" and not ids.is_empty() else "dismiss"}))
+	else:
+		browser.menu.platform.web_browser_command(JSON.stringify({"action": "prompt", "window": id,
+			"tab": int(state.get("tab_id", 0)), "prompt": int(current.id), "response": response, "ids": ids}))
+	# Hide it now; the next status poll confirms the browser took the answer.
+	state.erase(field)
+	if int(data_focus(browser)) == id: browser.data.erase(field)
+	_views.erase(id); scroll_step = 0.0
+	browser.next_poll = 0; browser.refresh_windows()
+
+static func data_focus(browser: RefCounted) -> int: return int(browser.data.get("focused_window", 1))

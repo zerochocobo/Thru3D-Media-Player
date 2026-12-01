@@ -74,10 +74,10 @@ func run() -> void:
 	check(not platform.browser.playing and not platform.browser_commands.back().was_playing,
 		"Resolution failure leaves an originally paused webpage paused")
 	start(); menu.web_browser.action(menu.web_browser.BASE + 18)
-	check(not menu.web_browser.handoff and platform.browser_commands.back().action == "resume_tab",
-		"Cancel while waiting for pause releases only this handoff")
+	check(not menu.web_browser.handoff and platform.browser_commands.back().action == "resume_tab" and menu.web_browser.handoff_error.is_empty(),
+		"Cancel while waiting for pause releases only this handoff and is not reported as a failure")
 	start(); paused(); menu.web_browser.action(menu.web_browser.BASE + 18)
-	check(menu.web_video.pending == 0 and platform.browser.playing, "Cancel during extraction resumes prior playback")
+	check(menu.web_video.pending == 0 and platform.browser.playing and menu.web_browser.handoff_error.is_empty(), "Cancel during extraction resumes prior playback without a failure panel")
 	start(); var before := platform.beta_requests
 	menu.web_browser.pause_started = Time.get_ticks_msec() - 5001; poll()
 	check(not menu.web_browser.handoff and platform.beta_requests == before and platform.browser.playing,

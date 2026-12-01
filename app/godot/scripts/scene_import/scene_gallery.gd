@@ -76,6 +76,7 @@ func load_catalog(path: String = CATALOG) -> void:
 			"title_zh_hant": str(item.get("title_zh_hant", "")).left(80), "title_ja": str(item.get("title_ja", "")).left(80),
 			"work": str(item.get("work", item.get("title", slug))).left(120), "author": str(item.get("author", "")).left(80),
 			"license": str(item.get("license", "")).left(24), "source": str(item.get("source", "")).left(200), "tiers": tiers,
+			"category": str(item.get("category", "")), "film_picks": item.get("film_picks", {}) if item.get("film_picks") is Dictionary else {},
 			"preset": item.get("preset") if item.get("preset") is Dictionary else {}})
 
 func row(slug: String) -> Dictionary:
@@ -138,6 +139,7 @@ func snapshot(installed: Dictionary) -> Array:
 		var bytes := 0
 		for tier in item.tiers.values(): bytes = maxi(bytes, int(tier.bytes))
 		cards.append({"slug": item.slug, "title": item.title, "title_zh": item.title_zh, "title_zh_hant": item.title_zh_hant, "title_ja": item.title_ja, "work": item.work, "author": item.author, "license": item.license, "bytes": bytes,
+			"category": item.get("category", ""), "film_picks": item.get("film_picks", {}),
 			"id": str(installed.get(item.slug, "")), "state": kind, "error": str(state.get("error", "")),
 			"progress": snappedf(progress(item.slug), 0.01) if kind == LOADING else 0.0})
 	# New scenes are appended to the catalogue. Show them first across all pages.

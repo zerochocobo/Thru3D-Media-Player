@@ -75,7 +75,11 @@ func _pack(destination: String) -> void:
 		if node is MeshInstance3D:
 			turned += finish(node, materials)
 	# A skin's front wall has its own frames, sills and drapes: the film screen stops before them.
-	if not skin.is_empty(): hall.set_meta("screen_front", front_map())
+	# and its own rafters, vault or tent overhead, which a large film must stay under. The attic keeps
+	# the limits film_screen.gd has always had: its roof clears the largest picture.
+	if not skin.is_empty():
+		hall.set_meta("screen_front", front_map())
+		hall.set_meta("screen_over", over_map())
 	hall.get_parent().remove_child(hall)
 	var packed := PackedScene.new()
 	var err := packed.pack(hall)
@@ -113,6 +117,49 @@ func front_map() -> PackedFloat32Array:
 						var at := row * Film.FRONT_COLS + col
 						depth[at] = maxf(depth[at], hi.z)
 	return depth
+
+## The underside of whatever hangs over each patch of floor before the seat (see film_screen.gd headroom).
+func over_map() -> PackedFloat32Array:
+	var height := PackedFloat32Array()
+	height.resize(Film.FRONT_COLS * Film.OVER_ROWS)
+	height.fill(Film.OVER_NONE)
+	for node in hall.get_children():
+		if not node is MeshInstance3D or str(node.name) in HELD: continue
+		for s in node.mesh.get_surface_count():
+			var arrays: Array = node.mesh.surface_get_arrays(s)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			for t in index.size() / 3:
+				var a: Vector3 = node.transform * points[index[t * 3]]
+				var b: Vector3 = node.transform * points[index[t * 3 + 1]]
+				var c: Vector3 = node.transform * points[index[t * 3 + 2]]
+				var lo := a.min(b).min(c)
+				var hi := a.max(b).max(c)
+				# The side a triangle is drawn from, as in face_seat. Only undersides: the top of a tall
+				# bookcase is furniture beside the picture, not a roof over it.
+				var normal := (c - a).cross(b - a)
+				if hi.y < Film.OVER_FROM or normal.length() < 1e-9 or normal.normalized().y > -.2: continue
+				# Twice the triangle's area on the floor plan.
+				var plan := (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+				for row in range(Film.over_row(lo.z), Film.over_row(hi.z) + 1):
+					for col in range(Film.front_cell(lo.x, Film.FRONT_COLS, Film.FRONT_LEFT), Film.front_cell(hi.x, Film.FRONT_COLS, Film.FRONT_LEFT) + 1):
+						var x0 := Film.FRONT_LEFT + col * Film.FRONT_CELL
+						var z0 := Film.OVER_BACK + row * Film.OVER_STEP
+						var low := Film.OVER_NONE
+						# The triangle's own height where it crosses the cell: at the cell's corners and
+						# centre that it covers, and at its own corners that lie in the cell.
+						for k in 9:
+							var x := x0 + Film.FRONT_CELL * .5 * (k % 3)
+							var z := z0 + Film.OVER_STEP * .5 * (k / 3)
+							var wb := ((x - a.x) * (c.z - a.z) - (z - a.z) * (c.x - a.x)) / plan
+							var wc := ((b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x)) / plan
+							if wb >= -.02 and wc >= -.02 and wb + wc <= 1.02: low = minf(low, a.y + (b.y - a.y) * wb + (c.y - a.y) * wc)
+						for corner in [a, b, c]:
+							if corner.x >= x0 and corner.x <= x0 + Film.FRONT_CELL and corner.z >= z0 and corner.z <= z0 + Film.OVER_STEP: low = minf(low, corner.y)
+						if low < Film.OVER_FROM: continue
+						var at := row * Film.FRONT_COLS + col
+						height[at] = minf(height[at], low)
+	return height
 
 func seen(from: Vector3, point: Vector3) -> bool:
 	var direction := (point - from).normalized()

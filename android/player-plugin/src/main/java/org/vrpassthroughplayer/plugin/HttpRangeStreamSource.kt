@@ -16,6 +16,7 @@ internal data class MediaStreamLink(val url: URI, val identity: String,
 internal class HttpRangeStreamSource(
     account: MediaServerAccount,
     private val externalVideo: Boolean = false,
+    retryInvalidProbe: Boolean = false,
     private val resolve: (MediaServerHttp) -> MediaStreamLink,
 ) : StreamSource {
     private val http = MediaServerHttp(account)
@@ -28,6 +29,8 @@ internal class HttpRangeStreamSource(
     private var firstBody: HttpURLConnection? = null
     @Volatile private var closed = false
     private val readers = ConcurrentHashMap.newKeySet<RemoteReader>()
+    private val origin = OriginReadState()
+    override fun readSnapshot(): Map<String, Long> = origin.snapshot()
     private var rangeWindow = Long.MAX_VALUE
     private var archivePacer: ArchiveRangePacer? = null
     fun forArchiveReading(): HttpRangeStreamSource { archivePacer = ArchiveRangePacer(); return this }
@@ -37,15 +40,25 @@ internal class HttpRangeStreamSource(
     init {
         try {
             link = resolve(http)
-            val c = open(link, "bytes=0-0")
-            try {
-                val range = responseRange(c, 0, 0, probe = true)
-                size = range.third
-                wholeFileResponse = c.responseCode == 200
-                // A full response may be large or single-use. Hand this very body to the first reader.
-                if (wholeFileResponse) firstBody = c
-            } finally { if (firstBody !== c) release(c) }
+            size = try {
+                probeSize(0)
+            } catch (error: MediaServerFailure) {
+                if (!retryInvalidProbe || error.code != "Invalid byte range") throw error
+                // Some media CDNs report a one-byte range but send a full chunk only for 0-0.
+                // Discard it and require a consistent response to a different bounded range.
+                probeSize(1023)
+            }
+            wholeFileResponse = firstBody != null
         } catch (e: Exception) { http.close(); remoteHttp.close(); throw e }
+    }
+    private fun probeSize(end: Long): Long {
+        val c = open(link, "bytes=0-$end")
+        try {
+            val range = responseRange(c, 0, end, probe = true)
+            // A full response may be large or single-use. Hand this very body to the first reader.
+            if (c.responseCode == 200) firstBody = c
+            return range.third
+        } finally { if (firstBody !== c) release(c) }
     }
     @Synchronized private fun takeFirstBody(): HttpURLConnection? = firstBody.also { firstBody = null }
 
@@ -130,16 +143,23 @@ internal class HttpRangeStreamSource(
                 var c: HttpURLConnection? = null
                 val requestedEnd = minOf(rangeEnd, offset + minOf(rangeWindow, size-offset)-1)
                 val rangeRequest = if (rangeWindow == Long.MAX_VALUE && archivePacer == null) "bytes=$offset-" else "bytes=$offset-$requestedEnd"
+                origin.requestStarted(offset)
+                var responded = 0
                 try {
-                    archivePacer?.await { closed || done }
-                    c = (if (wholeFileResponse) takeFirstBody() else null) ?: open(selected, rangeRequest)
-                }
-                catch (e: MediaServerFailure) {
-                    if (e.code !in setOf("Server authentication required", "Remote media access denied")) throw e
-                    selected = current(selected)
-                    archivePacer?.await { closed || done }
-                    c = open(selected, rangeRequest)
-                }
+                    try {
+                        archivePacer?.await { closed || done }
+                        c = (if (wholeFileResponse) takeFirstBody() else null) ?: open(selected, rangeRequest)
+                    }
+                    catch (e: MediaServerFailure) {
+                        if (e.code !in setOf("Server authentication required", "Remote media access denied")) throw e
+                        selected = current(selected)
+                        archivePacer?.await { closed || done }
+                        c = open(selected, rangeRequest)
+                    }
+                    responded = c!!.responseCode
+                } catch (e: Exception) {
+                    c?.let(::release); origin.failed(); throw e
+                } finally { origin.requestEnded(responded) }
                 val opened = c!!
                 try {
                     val range = responseRange(opened, offset, requestedEnd)
@@ -164,6 +184,7 @@ internal class HttpRangeStreamSource(
             }
             val n = input!!.read(buffer, 0, minOf(length.toLong(), end - offset + 1).toInt())
             mediaRequire(n > 0, "Stream interrupted")
+            origin.bytesRead()
             next = offset + n
             return n
         }

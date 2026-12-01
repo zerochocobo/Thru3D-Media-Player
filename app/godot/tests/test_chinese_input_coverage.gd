@@ -219,12 +219,20 @@ func backgrounds(custom: bool, label: String) -> void:
 	var library := Backgrounds.new(); library.directory = directory.path_join(label + "/backgrounds"); root.add_child(library)
 	library.assets["fixture"] = {"title": "Before", "added": 1, "geometry": 3}
 	var menu := Scenery.new(); menu.library = library; root.add_child(menu); menu.open("image")
-	menu.view = "manage"; menu.refresh(); menu._activate(Scenery.RENAMES); await process_frame
+	menu.view = "manage"; menu.refresh(); menu._activate(menu.collection_view.MORE); menu._activate(Scenery.RENAME); await process_frame
 	popup(custom, "Background rename")
 	insert(menu.editor, "日落全景", custom)
 	if custom: Chinese.popup._activate(6)
 	else: menu._activate(Scenery.SAVE)
 	check(library.assets.fixture.title == "日落全景" and menu.modal.is_empty(), "Background Chinese rename saved")
+	menu._activate(menu.collection_view.MORE); menu._activate(menu.collection_view.TAGS)
+	menu._activate(menu.collection_view.NEW_TAG); await process_frame
+	popup(custom, "Scene tag")
+	insert(menu.editor, "睡前", custom)
+	if custom: Chinese.popup._activate(6)
+	else: menu._activate(Scenery.SAVE)
+	var tag: String = library.collection.tag_named("睡前")
+	check(not tag.is_empty() and library.collection.tags[tag].members == ["image:fixture"], "Chinese scene tag saved and assigned")
 	menu.free(); library.free()
 
 func openxr_names(custom: bool) -> void:

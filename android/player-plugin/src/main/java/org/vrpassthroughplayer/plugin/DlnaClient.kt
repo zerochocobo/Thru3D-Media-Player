@@ -499,6 +499,9 @@ internal object DlnaClient {
     /** Header-only servers can advertise the default track without DIDL subtitle resources. */
     fun captionHeader(video: String): JSONArray {
         val url = httpUri(video) ?: return JSONArray()
+        // Thru3D Media Server lists a virtual file's captions in its DIDL, and a HEAD there
+        // makes the server lay out the whole file first (seconds on a large source).
+        if (url.rawPath.orEmpty().startsWith("/passthrough_seek/")) return JSONArray()
         val connection = url.toURL().openConnection() as HttpURLConnection
         connection.connectTimeout = 3000; connection.readTimeout = 5000
         connection.requestMethod = "HEAD"

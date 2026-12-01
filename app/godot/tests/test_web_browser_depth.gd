@@ -48,7 +48,7 @@ func run() -> void:
 	footer.observe_ray("right",page_origin,page_direction,true,2000); footer.observe_ray("right",page_origin,page_direction,true,2125)
 	var effect_buttons: Array = footer._buttons.filter(func(b): return b.target in [footer.FOCUS,footer.MATTE,footer.DEPTH])
 	check(effect_buttons.map(func(b): return b.target) == [footer.FOCUS,footer.MATTE,footer.DEPTH], "Focus, person passthrough and 2D to 3D share the lower controls in order")
-	check(host.to_local(footer.global_position).y + 0.06 < host.page_rect().position.y - 0.16, "Effect icons remain below the bottom resize target")
+	check(host.to_local(footer.global_position).y + 0.06 < host.page_rect().position.y - (host.RESIZE_OFFSET.y + host.RESIZE_EDGE_SIZE.x / 2), "Effect icons remain below the bottom resize target")
 	footer.observe_ray("left",page_origin,page_direction,true,2200)
 	footer.observe_ray("right",page_origin,page_direction,false,3000)
 	check(footer.visible, "Either tracked hand can keep the controls visible")
@@ -66,11 +66,11 @@ func run() -> void:
 	host.release_pointer("left",resize_start,page_direction,true)
 	host.page_size=old_size;host.global_transform=old_pose;host.refresh();footer.sync()
 	host._activate(browser.BASE + 17)
-	check(host.depth_settings and not host.depth_expanded and host.depth_choices.sliders.is_empty()
-		and host.depth_choices.targets.values().all(func(item): return item.key in ["web_clarity", "web_pause_on_handoff"]), "Settings open with the 2D to 3D group collapsed")
+	check(host.depth_settings and not host.depth_expanded and host.depth_choices.sliders.values().size() == 1
+		and host.depth_choices.targets.values().all(func(item): return item.key in ["web_curve", "web_clarity", "web_pause_on_handoff"]), "Settings open with the 2D to 3D group collapsed")
 	host._activate(host.DEPTH_GROUP)
-	check(host.depth_expanded and host.depth_choices.sliders.values().size() == 3
-		and host.depth_choices.sliders.keys().map(func(t): return host.depth_choices.targets[t].key) == ["strength", "position", "foreground"],
+	check(host.depth_expanded and host.depth_choices.sliders.values().size() == 4
+		and host.depth_choices.sliders.keys().map(func(t): return host.depth_choices.targets[t].key) == ["strength", "position", "foreground", "web_curve"],
 		"The 2D to 3D group holds strength, convergence and foreground scale")
 	var dialog_close: Dictionary = host._buttons.filter(func(b): return b.target == browser.BASE + 17 and b.node.position.z > 0.03)[0]
 	var close_icon: MeshInstance3D = dialog_close.node.get_children().filter(func(n): return n is MeshInstance3D)[0]

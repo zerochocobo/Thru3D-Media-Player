@@ -89,7 +89,8 @@ internal object CrashTrail {
         }
     }
 
-    fun foreground(value: Boolean) = setFlag(FOREGROUND, value)
+    /** Also a step, so a crash right after coming back shows how many ms after "app.resume" it was. */
+    fun foreground(value: Boolean) { setFlag(FOREGROUND, value); mark(if (value) "app.resume" else "app.pause") }
     fun cleanExit() = setFlag(CLEAN, true)
 
     private fun setFlag(flag: Int, value: Boolean) {

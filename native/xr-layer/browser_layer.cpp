@@ -9,14 +9,26 @@
 #include "layer_layout.h"
 
 namespace {
+// A flat page, or one bent round a cylinder (left/right) or over a sphere by longitude and latitude.
+struct Shape {
+    XrCompositionLayerQuad quad{};
+    XrCompositionLayerCylinderKHR cylinder{};
+    XrCompositionLayerEquirect2KHR equirect{};
+    int type = 0;
+    void* address() { return type == 1 ? static_cast<void*>(&cylinder) : type == 2 ? static_cast<void*>(&equirect) : static_cast<void*>(&quad); }
+};
+// The three layer structures share their leading members (flags, space, visibility, image, pose).
+template <class F> void each(Shape& shape, F apply) {
+    if (shape.type == 1) apply(shape.cylinder); else if (shape.type == 2) apply(shape.equirect); else apply(shape.quad);
+}
 struct BrowserLayer {
     XrSession session = XR_NULL_HANDLE;
     XrSwapchain swapchain = XR_NULL_HANDLE;
     PFN_xrDestroySwapchain destroy = nullptr;
     jobject surface = nullptr;
     int width = 0, height = 0;
-    XrCompositionLayerQuad quad{};
-    std::array<XrCompositionLayerQuad, 2> eyes{};
+    Shape whole;
+    std::array<Shape, 2> eyes{};
     XrCompositionLayerImageLayoutFB layout{};
 };
 // Accessed only on Godot's frame thread, like VideoLayer's provider addresses.
@@ -87,27 +99,47 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_producerSize(JNIEnv*, 
     return true;
 }
 
-// xyz, quaternion xyzw, size xy, crop xywh in top-left producer pixels, image-layout mode.
+// xyz, quaternion xyzw, size xy, crop xywh in top-left producer pixels, image-layout mode; then, for a
+// bent page, shape (1 cylinder, 2 sphere) and radius: xyz is then the centre of the cylinder or sphere,
+// the page's middle along its -Z, and size xy the page's width and height along the surface.
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(JNIEnv* env, jclass, jint id, jlong space, jfloatArray values) {
     auto* layer = slot(id);
-    if (!layer || !layer->swapchain || !space || !values || env->GetArrayLength(values) != 14) return 0;
-    std::array<float, 14> v{}; env->GetFloatArrayRegion(values, 0, 14, v.data());
+    const auto count = values ? env->GetArrayLength(values) : 0;
+    if (!layer || !layer->swapchain || !space || (count != 14 && count != 16)) return 0;
+    std::array<float, 16> v{}; env->GetFloatArrayRegion(values, 0, count, v.data());
     if (env->ExceptionCheck()) return 0;
     for (auto f : v) if (!std::isfinite(f)) return 0;
     if (v[7] <= 0 || v[8] <= 0 || !quest::image_rect_valid(v.data() + 9, layer->width, layer->height)) return 0;
     const float norm = std::sqrt(v[3]*v[3] + v[4]*v[4] + v[5]*v[5] + v[6]*v[6]);
     if (norm < 0.001f) return 0;
-    auto& quad = layer->quad;
-    quad = {}; quad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
-    quad.space = reinterpret_cast<XrSpace>(static_cast<uintptr_t>(space));
-    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-    quad.pose = {{v[3]/norm, v[4]/norm, v[5]/norm, v[6]/norm}, {v[0], v[1], v[2]}};
-    quad.size = {v[7], v[8]};
-    quad.subImage.swapchain = layer->swapchain;
-    quad.subImage.imageRect = quest::browser_image_rect(v.data() + 9);
-    quad.next = quest::image_layout_next(layer->layout, v[13], nullptr);
-    return static_cast<jlong>(reinterpret_cast<uintptr_t>(&quad));
+    const int type = static_cast<int>(v[14]);
+    const float radius = v[15];
+    constexpr float kPi = 3.14159265358979f;
+    if (type < 0 || type > 2 || (type != 0 && radius <= 0.001f)) return 0;
+    if (type == 1 && v[7] / radius > kPi * 2) return 0;
+    if (type == 2 && (v[7] / radius > kPi * 2 || v[8] / radius > kPi)) return 0;
+    auto& shape = layer->whole;
+    shape = {}; shape.type = type;
+    shape.quad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
+    shape.quad.size = {v[7], v[8]};
+    shape.cylinder.type = XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR;
+    shape.cylinder.radius = radius; shape.cylinder.centralAngle = type == 1 ? v[7] / radius : 0; shape.cylinder.aspectRatio = v[7] / v[8];
+    shape.equirect.type = XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR;
+    shape.equirect.radius = radius;
+    if (type == 2) {
+        shape.equirect.centralHorizontalAngle = v[7] / radius;
+        shape.equirect.upperVerticalAngle = v[8] / radius / 2; shape.equirect.lowerVerticalAngle = -v[8] / radius / 2;
+    }
+    each(shape, [&](auto& target) {
+        target.space = reinterpret_cast<XrSpace>(static_cast<uintptr_t>(space));
+        target.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        target.pose = {{v[3]/norm, v[4]/norm, v[5]/norm, v[6]/norm}, {v[0], v[1], v[2]}};
+        target.subImage.swapchain = layer->swapchain;
+        target.subImage.imageRect = quest::browser_image_rect(v.data() + 9);
+        target.next = quest::image_layout_next(layer->layout, v[13], nullptr);
+    });
+    return static_cast<jlong>(reinterpret_cast<uintptr_t>(shape.address()));
 }
 
 // Processed browser producer packs both eyes into a single Android Surface.
@@ -117,22 +149,24 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_updateEye(JNIEnv* env,
     auto address = Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(env, cls, id, space, values);
     if (!address) return 0;
     auto* layer = slot(id);
-    const auto& rect = layer->quad.subImage.imageRect;
-    if (rect.extent.width % 2 != 0) return 0;
-    auto& quad = layer->eyes[static_cast<size_t>(eye - 1)];
-    quad = layer->quad;
-    quad.eyeVisibility = eye == 1 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT;
-    quad.subImage.imageRect.extent.width /= 2;
-    quad.subImage.imageRect.offset.x += (eye - 1) * quad.subImage.imageRect.extent.width;
-    return static_cast<jlong>(reinterpret_cast<uintptr_t>(&quad));
+    auto& shape = layer->eyes[static_cast<size_t>(eye - 1)];
+    shape = layer->whole;
+    bool even = true;
+    each(shape, [&](auto& target) {
+        auto& rect = target.subImage.imageRect;
+        even = rect.extent.width % 2 == 0;
+        target.eyeVisibility = eye == 1 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT;
+        rect.extent.width /= 2;
+        rect.offset.x += (eye - 1) * rect.extent.width;
+    });
+    return even ? static_cast<jlong>(reinterpret_cast<uintptr_t>(shape.address())) : 0;
 }
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_updateEyeAlpha(JNIEnv* env, jclass cls, jint id, jlong space, jfloatArray values, jint eye, jboolean alpha) {
     auto address = Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_updateEye(env,cls,id,space,values,eye);
     if (address && alpha) {
-        auto* quad = reinterpret_cast<XrCompositionLayerQuad*>(static_cast<uintptr_t>(address));
         // Browser effects write premultiplied RGBA, including feathered human silhouettes.
-        quad->layerFlags |= XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        each(slot(id)->eyes[static_cast<size_t>(eye - 1)], [](auto& target) { target.layerFlags |= XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; });
     }
     return address;
 }

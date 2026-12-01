@@ -13,6 +13,7 @@ const MAX_BYTES := 768 * 1024 * 1024
 var directory := "user://scene_import"
 var platform: Object
 var entries := {}
+var catalog_loaded := false
 var busy := false
 var error := ""
 var adding := ""
@@ -36,11 +37,13 @@ func thumbnail_path(id: String) -> String:
 
 func load_catalog() -> void:
 	entries.clear()
+	catalog_loaded = false
 	var parser := JSON.new()
 	var file := FileAccess.open(directory.path_join("library.json"), FileAccess.READ)
 	if file == null or file.get_length() > 1024 * 1024 or parser.parse(file.get_as_text()) != OK or not parser.data is Dictionary: return
 	var saved: Variant = parser.data.get("entries")
 	if not saved is Dictionary: return
+	catalog_loaded = true
 	for id in saved:
 		var entry: Variant = saved[id]
 		# Only names this library could have written, and only files that are still there.

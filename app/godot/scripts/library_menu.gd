@@ -3444,6 +3444,11 @@ func _choose(row: Dictionary) -> void:
 		server_browser.choose(row)
 		return
 	if row.has("uri") and not str(row.uri).is_empty():
+		if Distribution.web_browser_enabled() and web_video.needs_resolve(str(row.uri)):
+			# Show the resolve on the web page section, where Cancel and any error already live.
+			if section != Section.WEB: _activate(NAV_BASE + Section.WEB)
+			web_video.reopen(str(row.uri)); refresh()
+			return
 		directory_artwork.select(str(row.uri), str(row.get("thumb_scope", "")), row.get("thumb_item", {}))
 		_save_folder_position(row)
 		collections.selected_location = preload("res://scripts/media_location.gd").capture(self, row)

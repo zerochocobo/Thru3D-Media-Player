@@ -78,6 +78,7 @@ var film_pose := Transform3D(Basis.IDENTITY, Vector3(0,1.75,-4.725))
 var film_size := Vector2(4.5, 2.55)
 ## How far a skin's front wall reaches into the room (film_screen.gd); empty in the attic.
 var screen_front := PackedFloat32Array()
+var screen_over := PackedFloat32Array()
 var light_fraction := 1.
 var room_materials := {}
 var room_shaders := {}
@@ -302,6 +303,7 @@ func apply_skin(next: Dictionary) -> void:
 	room.add_child(models)
 	room.move_child(models, 0)
 	screen_front = PackedFloat32Array() if skin.is_empty() else models.get_meta("screen_front", PackedFloat32Array())
+	screen_over = PackedFloat32Array() if skin.is_empty() else models.get_meta("screen_over", PackedFloat32Array())
 	room_materials.clear()
 	room_materials[ball_metal[0]] = ball_metal[1]
 	room_shaders.clear()

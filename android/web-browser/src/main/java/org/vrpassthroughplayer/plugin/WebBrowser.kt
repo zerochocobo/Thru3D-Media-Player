@@ -41,6 +41,9 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     var translate: (String) -> String = { it }
     companion object {
         private const val EXTENSION_ID = "web-video@thru3d.local"
+        private const val CONTEXT_WAIT_MS = 600L
+        private const val PICK_CLICK_GUARD_MS = 1500L
+        private const val SELECTION_WAIT_MS = 700L
         private const val NATIVE_APP = "thru3d_video"
         // Gecko owns a profile separate from Android WebView; account login pages share it.
         // A process has one runtime; recreating an Activity closes its sessions, not Gecko itself.
@@ -71,6 +74,9 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     // debuggable build can force it via a file.
                     if (!hardwareAv1() || forcedNoAv1(owner)) for (pref in listOf("media.av1.enabled", "media.webrtc.codec.video.av1.enabled"))
                         GeckoPreferenceController.setGeckoPref(pref, false, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
+                    // Right clicks only come from pick mode: a page that cancels contextmenu must not
+                    // hide what the user asked to save.
+                    GeckoPreferenceController.setGeckoPref("dom.event.contextmenu.enabled", false, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
                 }
         }
         private fun hardwareAv1(): Boolean = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
@@ -160,6 +166,14 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         var httpStatus = 0
         var httpStatusUrl = ""
         val mediaTrace = mutableMapOf<WebExtension.Port, MediaTrace>()
+        /** The page's open `<select>` list, alert() or confirm(), drawn by Godot until answered. */
+        var prompt: WebBrowserPrompt? = null
+        /** Pick mode: what the last click landed on, offered as a menu until chosen. */
+        var element: WebBrowserPick.Element? = null
+        /** A pick-mode right click is on its way; only then does Gecko's context menu open ours. */
+        var contextArmed = 0L
+        /** When the last pick-mode right click was sent; a link it lands on must not load. */
+        var pickClickAt = 0L
     }
     private class MediaTrace(val videos: Int, val playing: Int, val ready: Long, val error: Long,
         val activeFrames: Map<Long, WebBrowserVideoFrames>)
@@ -190,6 +204,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private var extensionState = "pending"
     private class Window(val id: Int) {
         var tab = 0
+        /** Pick mode is on in this window: its page swallows clicks (see media.js). */
+        var picking = false
         var display: GeckoDisplay? = null
         var owner: Tab? = null
         var drawCallback: Runnable? = null
@@ -215,6 +231,21 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private fun displayed(tab: Tab): Boolean = active && tab.awake && window(tab.window).tab == tab.id
     private var active = false
     private var downTime = 0L
+    /** Pick mode's held left button (a text selection drag), separate from touch input. */
+    private var mouseDownTime = 0L
+    private class SelectionRead(val tab: Tab, val navigation: Long, val request: Long, val ports: Set<WebExtension.Port>) {
+        val texts = mutableMapOf<WebExtension.Port, String>()
+    }
+    private var selectionRead: SelectionRead? = null
+    private var selectionSerial = 0L
+    /** Pick mode's current click: the request the page's top frame answers with what lies under it. */
+    private var pickRequest = 0L
+    /** One-off result for Godot's address bar: copied, nothing selected, cannot save. */
+    private var pageNotice = JSONObject()
+    private var noticeSerial = 0L
+    private fun notice(kind: String, count: Int = 0) {
+        pageNotice = JSONObject().put("serial", ++noticeSerial).put("kind", kind).put("count", count); publish()
+    }
     private var input: BrowserInput? = null
     @Volatile private var customKeyboard = false
     private val keyboardSession = WebBrowserKeyboardSession()
@@ -224,6 +255,9 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private var networkPolicy: WebBrowserNetworkPolicy? = null
     private var recordHistory = false
     @Volatile private var libraryState = "{\"bookmarks\":[],\"history\":[]}"
+    private val downloads = WebBrowserDownloads(WebBrowserDownloads.MediaStoreSink { activity()?.applicationContext }) {
+        ui.post { if (!closed.get()) publish() }
+    }
     private val libraryRequest = java.util.concurrent.atomic.AtomicInteger()
     private val historyWriter = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "BrowserHistory").apply { isDaemon = true } }
     @Volatile private var libraryResult = "{}"
@@ -525,6 +559,18 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         val message = pageBetaVisibility(tab)
         tab.ports.keys.forEach { port -> runCatching { port.postMessage(message) } }
     }
+    private fun pickMode(tab: Tab) = JSONObject().put("action", "pick_mode")
+        .put("on", windows.firstOrNull { it.id == tab.window && it.tab == tab.id }?.picking == true)
+    private fun sendPickMode(tab: Tab) {
+        val message = pickMode(tab)
+        tab.ports.keys.forEach { runCatching { it.postMessage(message) } }
+    }
+    private fun setPicking(id: Int, on: Boolean) {
+        val slot = windows.firstOrNull { it.id == id } ?: return
+        if (slot.picking == on) return
+        slot.picking = on
+        tabs.firstOrNull { it.id == slot.tab }?.let(::sendPickMode)
+    }
     private fun networkPolicy(tab: Tab) = JSONObject().put("action", "network_policy").put("enabled", networkEnabled(tab))
             .put("tencent",WebBrowserTencent.enabled(tab.url)).put("mango",WebBrowserMango.enabled(tab.url)).put("youku",WebBrowserYouku.enabled(tab.url)).put("iqiyi",WebBrowserIqiyi.enabled(tab.url)).put("niconico",WebBrowserNiconico.observing(tab.url)).put("twitch",WebBrowserTwitch.enabled(tab.url)).put("tiktok",WebBrowserTikTok.observing(tab.url)).put("instagram",WebBrowserInstagram.observing(tab.url)).put("ted",WebBrowserTed.observing(tab.url)).put("redbull",WebBrowserRedBull.observing(tab.url)).put("naver",WebBrowserNaver.observing(tab.url)).put("reddit",WebBrowserReddit.observing(tab.url)).put("streamable",WebBrowserStreamable.observing(tab.url)).put("archive",WebBrowserArchive.observing(tab.url)).put("odysee",WebBrowserOdysee.observing(tab.url)).put("dailymotion",WebBrowserDailymotion.observing(tab.url)).put("dailymotion_owner",tab.url.takeIf{WebBrowserDailymotion.observing(it)}.orEmpty())
             .put("bilibili", bilibiliEnabled(tab)).put("douyin", douyinEnabled(tab)).put("weibo", WebBrowserWeibo.document(tab.url)).put("diagnostics", mediaDiagnosticsEnabled())
@@ -640,6 +686,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                         media.optJSONObject(i)?.put("bilibili_ready", false)
                         media.optJSONObject(i)?.put("douyin_ready", false)
                         media.optJSONObject(i)?.put("weibo_ready", false)
+                        media.optJSONObject(i)?.put("spatial_playing", false)
                     }
                     // Single-page sites change location without onPageStart. Leaving the page
                     // that held a focused field ends its unsent-input protection; otherwise one
@@ -677,6 +724,11 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
 
                 val newWindow = request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW
                 if (!WebBrowserAddress.navigable(request.uri) || (newWindow && !request.hasUserGesture)) {
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                // A pick-mode click only opens our element menu; it never follows the link under it.
+                if (request.hasUserGesture && !request.isRedirect && tab.pickClickAt > 0 &&
+                    SystemClock.uptimeMillis() - tab.pickClickAt < PICK_CLICK_GUARD_MS) {
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
 
             }
@@ -827,6 +879,22 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 if (!ownsSession(tab, session)) return
                 tab.render.contentfulPaint(); WebBrowserTrail.mark("web.paint", "contentful tab=${tab.id} nav=${tab.navigation}")
             }
+            override fun onContextMenu(session: GeckoSession, screenX: Int, screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement) {
+                // Only a pick-mode click opens our menu; a long touch keeps the page's own behaviour.
+                if (!ownsSession(tab, session) || tab.contextArmed == 0L || SystemClock.uptimeMillis() - tab.contextArmed > CONTEXT_WAIT_MS) return
+                tab.contextArmed = 0
+                val picked = WebBrowserPick.element(tab.id, tab.navigation, tab.url, element.type, element.srcUri,
+                    element.linkUri, element.linkText, element.title, element.altText)
+                if (picked == null) { notice("pick_nothing"); return }
+                tab.element = picked; publish()
+            }
+            override fun onExternalResponse(session: GeckoSession, response: org.mozilla.geckoview.WebResponse) {
+                if (!ownsSession(tab, session) || closed.get()) { runCatching { response.body?.close() }; return }
+                val started = downloads.start(response.uri, response.headers, response.body)
+                WebBrowserTrail.mark("web.download", "${if (started) "start" else "refused"} tab=${tab.id} host=${WebBrowserTrail.host(response.uri)}")
+                if (!started) { operationError = "download_busy"; publish() }
+            }
             override fun onPaintStatusReset(session: GeckoSession) {
                 if (!ownsSession(tab, session)) return
                 tab.render.paintReset(); WebBrowserTrail.mark("web.paint", "reset tab=${tab.id} nav=${tab.navigation}")
@@ -845,8 +913,37 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
         }
         // Camera/microphone and other permissions retain Gecko's default rejection behavior.
+        session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onChoicePrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.ChoicePrompt) =
+                openPrompt(tab, session, prompt) { WebBrowserPrompt.choice(prompt) }
+            override fun onAlertPrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.AlertPrompt) =
+                openPrompt(tab, session, prompt) { WebBrowserPrompt.alert(prompt) }
+            override fun onButtonPrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.ButtonPrompt) =
+                openPrompt(tab, session, prompt) { WebBrowserPrompt.button(prompt) }
+        }
 
             }
+
+    private fun openPrompt(tab: Tab, session: GeckoSession, prompt: GeckoSession.PromptDelegate.BasePrompt,
+        create: () -> WebBrowserPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+        if (!ownsSession(tab, session) || !tab.awake || closed.get()) return GeckoResult.fromValue(prompt.dismiss())
+        tab.prompt?.dismiss()
+        val pending = create()
+        tab.prompt = pending
+        prompt.delegate = object : GeckoSession.PromptDelegate.PromptInstanceDelegate {
+            // The page closed it (navigation, script, or the select lost focus).
+            override fun onPromptDismiss(prompt: GeckoSession.PromptDelegate.BasePrompt) {
+                if (tab.prompt === pending) { tab.prompt = null; publish() }
+            }
+        }
+        WebBrowserTrail.mark("web.prompt", "open tab=${tab.id} kind=${pending.json.optString("kind")}")
+        publish()
+        return pending.result
+    }
+    private fun closePrompt(tab: Tab) {
+        val pending = tab.prompt ?: return
+        tab.prompt = null; pending.dismiss()
+    }
 
     private fun bindExtension(tab: Tab) {
         val installed = extension ?: return
@@ -872,6 +969,23 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                                 tab.restoreThroughScript = false
                                 if (data.optBoolean("retry")) restoreMedia(tab) else tab.restorePosition = null
                             }
+                            return
+                        }
+                        if (data.optString("type") == "pick_at_result") {
+                            if (!port.sender.isTopLevel || data.optLong("request") != pickRequest || tab.contextArmed == 0L ||
+                                SystemClock.uptimeMillis() - tab.contextArmed > CONTEXT_WAIT_MS) return
+                            tab.contextArmed = 0
+                            val picked = WebBrowserPick.element(tab.id, tab.navigation, tab.url, WebBrowserPick.kind(data.optString("kind")),
+                                data.optString("source"), data.optString("link"), data.optString("text"), data.optString("title"), null)
+                            if (picked == null) { notice("pick_nothing"); return }
+                            tab.element = picked; publish()
+                            return
+                        }
+                        if (data.optString("type") == "selection_text_result") {
+                            val read = selectionRead ?: return
+                            if (read.tab !== tab || port !in read.ports || data.optLong("request") != read.request) return
+                            read.texts[port] = data.optString("text")
+                            if (read.texts.size == read.ports.size) finishSelection(read)
                             return
                         }
                         if (data.optString("type") == "locate_video_result") {
@@ -993,6 +1107,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                                 .digest((item.optString("source") + "\n" + directFile.getString("url")).toByteArray())
                                 .joinToString("") { "%02x".format(it) }
                             safe.put(JSONObject().put("direct_ready", direct).put("width", item.optInt("width").coerceIn(0, 32768))
+                                .put("spatial_file", direct && port.sender.isTopLevel && item.optString("frame") == tab.url && item.optBoolean("spatial_file"))
+                                .put("spatial_playing", direct && port.sender.isTopLevel && item.optString("frame") == tab.url && item.optBoolean("spatial_playing"))
                                 .put("playback", WebBrowserCaptureDiagnostics.playback(item))
                                 .put("id", id).put("fullscreen", item.optBoolean("fullscreen") || server && item.optBoolean("server_play"))
                                 .put("server_play", server && item.optBoolean("server_play"))
@@ -1212,6 +1328,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 port.postMessage(JSONObject().put("action", if (displayed(tab)) "resume" else "suspend"))
                 port.postMessage(pageBetaVisibility(tab))
                 port.postMessage(networkPolicy(tab))
+                port.postMessage(pickMode(tab))
                 if (tab.pauseToken > 0) port.postMessage(JSONObject().put("action", "pause_media").put("token", tab.pauseToken))
             }
         }, NATIVE_APP)
@@ -1269,6 +1386,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     }
 
     private fun beginNavigation(tab: Tab, url: String) {
+        closePrompt(tab)
+        tab.element = null; tab.contextArmed = 0
         if (url != "about:blank") tab.startPage = false
         tab.errorReason = ""
         tab.loading = url != "about:blank"
@@ -1372,6 +1491,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         if (slot.id == focusedWindow) attachInput(tab)
         tab.ports.keys.forEach { runCatching { it.postMessage(JSONObject().put("action", "resume")) } }
         sendPageBetaVisibility(tab)
+        sendPickMode(tab)
     }
     private fun releaseDisplay(slot: Window) {
         val old = slot.display; val owner = slot.owner; val draw = slot.drawCallback
@@ -1590,6 +1710,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     }
     private fun clearDocument(tab: Tab) {
         invalidatePlaybackHold(tab)
+        closePrompt(tab)
         tab.loading = false
         tab.navigation++
         tab.ports.keys.toList().forEach { runCatching { it.disconnect() } }
@@ -1716,6 +1837,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             tabs.removeAll(removed.toSet())
             removed.forEach { tab ->
                 invalidatePlaybackHold(tab)
+                closePrompt(tab)
                 val wasAwake = tab.awake; tab.awake = false
                 unlinkSession(tab)
                 tab.ports.keys.toList().forEach { runCatching { it.disconnect() } }; tab.ports.clear()
@@ -1776,6 +1898,14 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 if (tab.pageBetaVisibility.update(request, id, tab.id, tab.navigation)) sendPageBetaVisibility(tab)
             }
             "bookmark" -> bookmarkWithPreview(id, request)
+            "prepare_spatial" -> {
+                val tab = current() ?: return@dispatch
+                if (!active || tab.window != id || tab.id != request.optInt("tab") || tab.navigation != request.optLong("navigation") ||
+                    tab.url != request.optString("origin") || !networkEnabled(tab)) return@dispatch
+                val port = tab.ports.entries.singleOrNull { it.value == tab.navigation && it.key.sender.isTopLevel }?.key ?: return@dispatch
+                runCatching { port.postMessage(JSONObject().put("action", "prepare_spatial").put("page", tab.url)
+                    .put("token", request.getLong("prepare_token"))) }
+            }
             "network_capture" -> {
                 val tab = tabs.firstOrNull { it.id == window(id).tab } ?: return@dispatch
                 networkPolicy()?.set(tab.url, request.optBoolean("enabled"))
@@ -1796,6 +1926,33 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 ports.forEach { runCatching { it.postMessage(JSONObject().put("action", "locate_video").put("request", number)) } }
             }
             "resume_retained_page" -> resumeRetainedPage(request)
+            "pick_mode" -> setPicking(id, request.optBoolean("on"))
+            "copy_selection" -> tabs.firstOrNull { it.id == window(id).tab }?.let(::copySelection)
+            "element_action" -> {
+                val tab = tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id } ?: return@dispatch
+                val element = tab.element ?: return@dispatch
+                if (element.id != request.optLong("element")) return@dispatch
+                tab.element = null
+                val action = request.optString("choice")
+                if (element.navigation == tab.navigation && action in element.actions()) when (action) {
+                    "save_image", "save_video", "save_audio" -> saveAddress(element.source, element.page)
+                    "save_link" -> saveAddress(element.link, element.page)
+                    "copy_link" -> copyText(element.link)
+                    "copy_source" -> copyText(element.source)
+                    "copy_link_text" -> copyText(element.linkText)
+                    "open_link" -> navigate(element.link)
+                }
+            }
+            "download_cancel" -> downloads.cancel(request.optInt("download"))
+            "download_clear" -> downloads.clear()
+            "prompt" -> {
+                val tab = tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id } ?: return@dispatch
+                val pending = tab.prompt ?: return@dispatch
+                if (pending.id != request.optLong("prompt")) return@dispatch
+                if (request.optString("response") == "confirm" && !pending.answer(request)) return@dispatch
+                if (request.optString("response") != "confirm") pending.dismiss()
+                tab.prompt = null; publish()
+            }
             "release_retained_page" -> {
                 if (playbackHold.release(holdOwner(request))) {
                     syncPlaybackPriority()
@@ -1936,13 +2093,16 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     }
     fun windowPointer(windowId: Int, command: String, x: Float, y: Float, scroll: Float) = dispatch {
         if (windowId !in 1..windowLimit) return@dispatch
-        if (command == "down") focusWindow(windowId)
+        if (command in setOf("down", "select_down", "context")) focusWindow(windowId)
+        if (command == "down") setPicking(windowId, false)
+        else if (command == "select_down" || command == "context") setPicking(windowId, true)
         if (windowId == focusedWindow) pointer(command, x, y, scroll)
     }
 
     fun pointer(command: String, x: Float, y: Float, scroll: Float) = dispatch {
         if (!active || window().display == null || !x.isFinite() || !y.isFinite() || !scroll.isFinite()) return@dispatch
         val tab = current() ?: return@dispatch
+        if (command in setOf("select_down", "select_move", "select_up", "context")) { mouseButton(tab, command, x, y); return@dispatch }
         if (command == "down") { tab.session.setFocused(true); input?.requestFocus() }
         val now = SystemClock.uptimeMillis()
         val code = when (command) {
@@ -1966,6 +2126,88 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             if (mouse) tab.session.panZoomController.onMotionEvent(event) else tab.session.panZoomController.onTouchEvent(event)
         } finally { event.recycle() }
         if (code == MotionEvent.ACTION_UP || code == MotionEvent.ACTION_CANCEL) downTime = 0
+    }
+
+    /** Pick mode: a real mouse. Its held left button selects text like a desktop browser instead of
+     * scrolling; a right click asks Gecko what is under the pointer (onContextMenu). */
+    private fun mouseButton(tab: Tab, command: String, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        fun send(action: Int, buttons: Int, down: Long) {
+            val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
+            val coordinates = MotionEvent.PointerCoords().apply {
+                this.x = x.coerceIn(0f, 1f) * (window().width - 1); this.y = y.coerceIn(0f, 1f) * (window().height - 1)
+                pressure = if (buttons != 0) 1f else 0f; size = 1f
+            }
+            val event = MotionEvent.obtain(down, now, action, 1, arrayOf(properties), arrayOf(coordinates),
+                0, buttons, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+            // GeckoView routes a mouse-tool touch event with a button held to its mouse path (PanZoomController).
+            try { tab.session.panZoomController.onTouchEvent(event) } finally { event.recycle() }
+        }
+        when (command) {
+            "select_down" -> {
+                tab.session.setFocused(true)
+                if (mouseDownTime > 0) send(MotionEvent.ACTION_UP, MotionEvent.BUTTON_PRIMARY, mouseDownTime)
+                mouseDownTime = now; send(MotionEvent.ACTION_DOWN, MotionEvent.BUTTON_PRIMARY, now)
+            }
+            "select_move" -> if (mouseDownTime > 0) send(MotionEvent.ACTION_MOVE, MotionEvent.BUTTON_PRIMARY, mouseDownTime)
+            "select_up" -> if (mouseDownTime > 0) { tab.pickClickAt = now; send(MotionEvent.ACTION_UP, MotionEvent.BUTTON_PRIMARY, mouseDownTime); mouseDownTime = 0 }
+            "context" -> {
+                tab.session.setFocused(true)
+                tab.element = null; tab.contextArmed = now; tab.pickClickAt = now
+                val top = tab.ports.filter { (port, navigation) -> navigation == tab.navigation && port.sender.isTopLevel }.keys
+                val request = ++pickRequest
+                val message = JSONObject().put("action", "pick_at").put("request", request)
+                    .put("x", x.coerceIn(0f, 1f).toDouble()).put("y", y.coerceIn(0f, 1f).toDouble())
+                top.forEach { runCatching { it.postMessage(message) } }
+                val navigation = tab.navigation
+                // The page answers within a frame or two; silence means nothing there to pick.
+                ui.postDelayed({
+                    if (tab.contextArmed == now && tab.navigation == navigation) { tab.contextArmed = 0; notice("pick_nothing") }
+                }, CONTEXT_WAIT_MS)
+            }
+        }
+    }
+
+    private fun copyText(text: String) {
+        val clipboard = activity()?.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        if (clipboard == null || text.isEmpty()) { notice("copy_empty"); return }
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Thru3D", text))
+        notice("copied", text.codePointCount(0, text.length))
+    }
+
+    /** Asks every frame of the page for its selected text (the extension's getSelection()), then copies the longest. */
+    private fun copySelection(tab: Tab) {
+        val ports = tab.ports.filterValues { it == tab.navigation }.keys.toSet()
+        if (!tab.awake || ports.isEmpty()) { notice("copy_empty"); return }
+        val read = SelectionRead(tab, tab.navigation, ++selectionSerial, ports)
+        selectionRead = read
+        ports.forEach { runCatching { it.postMessage(JSONObject().put("action", "selection_text").put("request", read.request)) } }
+        ui.postDelayed({ finishSelection(read) }, SELECTION_WAIT_MS)
+    }
+    private fun finishSelection(read: SelectionRead) {
+        if (selectionRead !== read) return
+        selectionRead = null
+        if (closed.get() || read.tab.navigation != read.navigation) return
+        val text = WebBrowserPick.chooseSelection(read.texts.values)
+        if (text.isEmpty()) notice("copy_empty") else copyText(text)
+    }
+
+    /** Saves a picture, video or link target through the page's own cookies, into the downloads list. */
+    private fun saveAddress(address: String, page: String) {
+        WebBrowserPick.dataUri(address)?.let { (mime, bytes) ->
+            if (!downloads.start("", mapOf("content-type" to mime), java.io.ByteArrayInputStream(bytes))) notice("download_busy")
+            return
+        }
+        val engine = runtime
+        if (engine == null || !WebBrowserPick.web(address)) { notice("save_failed"); return }
+        val builder = org.mozilla.geckoview.WebRequest.Builder(address)
+        if (WebBrowserPick.web(page)) builder.referrer(page)
+        org.mozilla.geckoview.GeckoWebExecutor(engine).fetch(builder.build()).accept({ response ->
+            ui.post {
+                if (response == null || response.statusCode !in 200..299) { runCatching { response?.body?.close() }; notice("save_failed") }
+                else if (closed.get() || !downloads.start(response.uri, response.headers, response.body)) notice("download_busy")
+            }
+        }, { ui.post { notice("save_failed") } })
     }
 
     private fun installKeyboardDelegate(tab: Tab) {
@@ -2369,6 +2611,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("error", tab?.error.orEmpty())
             .put("error_reason", tab?.takeIf { it.error == "page_load_failed" }?.errorReason.orEmpty())
             .put("http_status", tab?.takeIf { it.httpStatusUrl == it.url.substringBefore('#') }?.httpStatus ?: 0)
+            .put("element", tab?.element?.takeIf { it.navigation == tab.navigation }?.json() ?: JSONObject())
+            .put("prompt", tab?.prompt?.let { JSONObject(it.json.toString()).put("id", it.id) } ?: JSONObject())
             .put("editing", tab?.editing == true).put("videos", videos).put("fullscreen", tab?.fullScreen == true)
             .put("keyboard_visible", active && tab != null && current() === tab && tab.keyboardVisible)
             .put("custom_keyboard", customKeyboard && tab != null && keyboardSession.target?.tab == tab.id && tab.keyboardVisible)
@@ -2408,7 +2652,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("focused_window", focusedWindow).put("windows", slots).put("tab_list", entries)
             .put("operation_error", operationError).put("live_tabs", tabs.count { it.awake })
             .put("max_windows", windowLimit).put("max_live_tabs", windowLimit).put("layout_revision", layoutRevision)
-            .put("extension", extensionState).put("tabs", tabs.size).toString()
+            .put("extension", extensionState).put("tabs", tabs.size).put("downloads", downloads.snapshot()).put("page_notice", pageNotice).toString()
     }
 
     /** Only for process exit/restart: Gecko cannot be started again in this process.
@@ -2466,6 +2710,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         bookmarkShare.close()
+        downloads.close()
         WebBrowserSurfaceBridge.remove(this)
         val cleanup = Runnable {
             cookies.close()

@@ -618,6 +618,23 @@ class DlnaLibraryTest {
         }
     }
 
+    @Test fun thru3dVirtualFilesTakeCaptionsFromDidlWithoutAHeadProbe() {
+        CaptionFixture().use { f ->
+            f.directoryResource = "/passthrough_seek/movie.mp4.alpha.seek.mp4?mode=alpha"
+            f.parentCaptions = false; f.header = true; f.mode = "empty"
+            val library = f.library(); val uri = f.browse(library)
+            assertTrue(library.subtitles(uri).isEmpty())
+            assertEquals(0, f.requests.count { it == "head" })
+        }
+        CaptionFixture().use { f ->
+            f.directoryResource = "/passthrough_seek/movie.mp4.alpha.seek.mp4?mode=alpha"
+            f.mode = "empty"
+            val library = f.library(); val uri = f.browse(library)
+            assertEquals(1, f.tracks(library, uri).size)
+            assertEquals(0, f.requests.count { it == "head" })
+        }
+    }
+
     @Test fun completeMetadataAndHttpFailureKeepTheirExistingFastPaths() {
         CaptionFixture().use { f ->
             val library = f.library(); val uri = f.browse(library)

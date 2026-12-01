@@ -32,6 +32,10 @@ func _initialize() -> void:
 	if not is_equal_approx(Display.menu_refresh_rate([60.0, 90.0]), 90.0): failures.append("Menus skip rates below 72 Hz")
 	checks += 1
 	if Display.menu_refresh_rate([]) != 0.0: failures.append("No reported rates leave the rate alone")
+	setting(Display.refresh_unswitchable(72.0, [90.0]), "A shown rate missing from the runtime's list stops requests (iQIYI-A7-B)")
+	setting(not Display.refresh_unswitchable(72.0, QUEST3) and not Display.refresh_unswitchable(90.0, PICO), "Quest and PICO rates stay switchable")
+	setting(not Display.refresh_unswitchable(72.0000076293945, [72.0, 90.0]), "A slightly off reading still matches its listed rate")
+	setting(not Display.refresh_unswitchable(0.0, [90.0]) and not Display.refresh_unswitchable(72.0, []), "An unknown rate or empty list keeps requesting")
 	# The setting: 72 Hz by default; low-end GPUs never offer or keep 120 Hz.
 	var settings := ConfigFile.new()
 	setting(Quality.load_refresh_cap(settings, false) == 72, "Default cap is 72 Hz")

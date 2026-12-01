@@ -321,6 +321,14 @@ func show(surface: Node3D, origin: XROrigin3D, source: int = SURFACE, size := Ve
 	if not surface.cylinder_layer_compatible(): return false
 	var values := layer_values(surface, origin, source, size, stereo, inset, pano, blend, processed)
 	if values.size() / STRIDE > capacity(): return false
+	# Window passthrough: an opaque picture becomes masked over the window mask beneath it. Without
+	# room for the mask the video shows as before (the window then shows the video, not the room).
+	window_mask_applied = window_mask_owner == surface and not window_mask.is_empty() and blend == OPAQUE and alpha_blend \
+		and values.size() / STRIDE + extras.size() + 1 <= capacity()
+	if window_mask_applied:
+		for start in range(0, values.size(), STRIDE): values[start + 27] = MASKED
+		extras = extras.duplicate()
+		extras.push_front({"values": window_mask, "order": MASK_ORDER})
 	var orders := PackedInt32Array()
 	for i in values.size() / STRIDE: orders.append(ORDER)
 	# Callers reserve complete eye pairs before preparing them. Reject an overfull
@@ -339,6 +347,46 @@ func show_overlays(owner: Object, extras: Array) -> bool:
 		values.append_array(extra.values); orders.append(int(extra.order))
 	_owner = owner
 	return _apply(extras.size(), values, orders)
+
+## Window passthrough (PassthroughWindow): one mask layer for both eyes, set by its surface each frame.
+var window_mask := PackedFloat32Array()
+var window_mask_owner: Object
+## Whether the last show() put the mask beneath the video.
+var window_mask_applied := false
+
+## The window mask's layer: the flat screen's own quad or cylinder, or a whole sphere about the panel
+## (it only has to cover the video), showing [image] pixels of the mask slot.
+func window_mask_values(surface: Node3D, origin: Node3D, image: Vector2) -> PackedFloat32Array:
+	var panel: MeshInstance3D = surface.panel
+	var pose := origin.global_transform.affine_inverse() * panel.global_transform
+	var scale := pose.basis.get_scale()
+	pose.basis = pose.basis.orthonormalized()
+	var type := 0
+	var shape := PackedFloat32Array()
+	if surface.geometry == Geometry.Geometry.FLAT:
+		var size: Vector2 = surface._flat.size * Vector2(scale.x, scale.y)
+		if surface.screen_curve <= 0.0:
+			shape = PackedFloat32Array([size.x, size.y])
+		else:
+			type = 1
+			var radius: float = surface._curve_radius() * scale.x
+			pose.origin += pose.basis * Vector3(0, 0, radius)
+			shape = PackedFloat32Array([radius, size.x / radius, size.x / size.y])
+	else:
+		type = 2
+		shape = PackedFloat32Array([surface.SPHERE_RADIUS * scale.x, TAU, PI * 0.5, -PI * 0.5])
+	var quat := pose.basis.get_rotation_quaternion()
+	var values := PackedFloat32Array([float(type), 0.0, pose.origin.x, pose.origin.y, pose.origin.z, quat.x, quat.y, quat.z, quat.w,
+		0.0, 0.0, image.x, image.y])
+	values.append_array(shape)
+	values.resize(STRIDE)
+	values[17] = 1.0 if _flip else -1.0 # GL pictures are top-first
+	values[18] = 0 # no compositor filters: they widen the soft edge into a halo
+	values[19] = PICTURE
+	values[20] = 1.0; values[21] = 1.0; values[22] = 1.0
+	values[26] = MAGNIFIER_SLOT
+	values[27] = MASK_WRITE | SOURCE_ALPHA
+	return values
 
 ## One quad over a picture slot, posed in the origin's space ([pose] places its centre), [size] metres,
 ## showing [rect] (pixels) of the slot's [image]: subtitles, the magnifier. eye 0 both, 1 left, 2 right.

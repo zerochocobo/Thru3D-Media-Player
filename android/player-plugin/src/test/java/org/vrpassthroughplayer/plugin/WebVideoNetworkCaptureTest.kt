@@ -711,8 +711,9 @@ class WebVideoNetworkCaptureTest {
     @Test fun extensionlessHlsLeafMustContainBothAudioAndVideo() {
         val root = "https://cdn.test/list"; val init = "https://cdn.test/init.mp4"
         val playlist = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:10,\nsegment.m4s\n#EXT-X-ENDLIST\n".toByteArray()
-        val m = media(candidate(root, "hls"))
-        assertNotNull(resolver(mapOf(root to playlist, init to mp4())).resolve(page, m))
+        val m = media(candidate(root, "hls")).put("layout", "STEREO_180_TB")
+        val result = resolver(mapOf(root to playlist, init to mp4())).resolve(page, m)!!
+        assertEquals("STEREO_180_TB", WebVideoFormats.select(page, result) { true }.video.pageLayout)
         assertNull(resolver(mapOf(root to playlist, init to mp4(audio = false))).resolve(page, m))
     }
     @Test fun staticDashBaseUrlPairsValidatedWholeTracksAndRejectsProtectedOrSegmentedManifests() {

@@ -22,6 +22,9 @@ class Host extends RefCounted:
 		calls.append(["revise", id, stereo, alpha, profile, position])
 		return 0
 
+class FisheyeHost extends Host:
+	func remap_layer_fisheye(_slot: int, _texture: int, _external: bool, _params: PackedFloat32Array) -> bool: return true
+
 class Layers extends "res://scripts/video_layer.gd":
 	func update_session() -> void: pass
 	func available() -> bool: return true
@@ -182,6 +185,23 @@ func _run() -> void:
 	layered.set_packed_mask(false)
 	check(layered._layer_presentation(), "Disabling native mask allows the normal layer again")
 	layered.video_layer = null; layered._layer_session = false; layered.free()
+	# Fisheye has no layer shape: its remap draws the lens into a picture layer, and cuts the mask out there.
+	var fish_video := LayerVideo.new(); root.add_child(fish_video); fish_video.set_process(false)
+	fish_video.platform = FisheyeHost.new(); _open(fish_video, "SLR_CallOnHer_4096p_FISHEYE190_alpha.mp4")
+	fish_video.video_layer = Layers.new(null); fish_video.media.frame_counter = 1
+	fish_video.media.last_pair = {"pts_us": 12000000}; fish_video._apply_packed()
+	check(fish_video.geometry == Geometry.Geometry.FISHEYE and fish_video.packed_mask_on() and fish_video._packed_mask_shown(),
+		"An Alpha-marked fisheye shows its source mask")
+	check(fish_video._fisheye_layer_config() and fish_video.layer_capable(), "The mask no longer keeps fisheye off the remapped picture layer")
+	fish_video.alpha_over_scenery = true
+	check(not fish_video._fisheye_layer_config(), "Over a 3D scene the cut-out stays in the eye buffers")
+	fish_video.alpha_over_scenery = false
+	fish_video.set_packed_mask(false)
+	check(fish_video._fisheye_layer_config() and not fish_video._packed_mask_shown(), "With the mask off it is a plain fisheye picture")
+	fish_video.set_packed_mask(true)
+	fish_video.media.format.unapplied_rotation_degrees = 90
+	check(not fish_video._packed_mask_shown(), "Rotated frames carry no usable mask on the layer either")
+	fish_video.video_layer = null; fish_video.free()
 	print("Packed mask checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)

@@ -1,4 +1,5 @@
 extends "res://scripts/media_surface.gd"
+const FrameTimer := preload("res://scripts/frame_section_timer.gd")
 var source_location := {}
 const MediaUri := preload("res://scripts/media_uri.gd")
 const StreamProjection := preload("res://scripts/stream_projection.gd")
@@ -22,6 +23,7 @@ var _loading_poll_ms := 0
 var _loading_started_ms := 0
 var _buffering_started_ms := 0
 var _loading_bytes := -1
+var _loading_progress_ms := 0 # Last poll that saw new bytes during this wait; 0 = none yet.
 const State := preload("res://scripts/mpv_media_state.gd")
 const Thumbnails := preload("res://scripts/thumbnail_cache.gd")
 const Binding := preload("res://scripts/pair_texture_binding.gd")
@@ -1187,6 +1189,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		_loading_status = {"remote": Loading.remote(uri), "phase": "connecting"}
 		_loading_poll_ms = 0
 		_loading_bytes = -1
+		_loading_progress_ms = 0
 		_set_backend_playing(id, false)
 		picker_error = ""
 	changed.emit()
@@ -1399,7 +1402,7 @@ func _request_revision(position_ms: int = -1, mode: String = "", source_reset: b
 	_set_backend_playing(media.session_id, false)
 	_waiting_first = true
 	_output_deadline_ms = Time.get_ticks_msec() + OUTPUT_TIMEOUT_MS
-	_loading_started_ms = Time.get_ticks_msec(); _loading_poll_ms = 0
+	_loading_started_ms = Time.get_ticks_msec(); _loading_poll_ms = 0; _loading_progress_ms = 0
 	subtitles.clear()
 	dual_subtitles.state.clear()
 	bitmap_subtitles.clear(material)
@@ -3027,8 +3030,7 @@ func _clear_incompatible_packed_mask() -> void:
 
 ## The same source-space six-tile mask works with either 180 or fisheye projection.
 func _apply_packed() -> void:
-	var shown := packed_mask_on() and packed_mask_available() and not media.last_pair.is_empty() \
-		and Geometry.packed_frame_compatible(media.format, stereo_sbs)
+	var shown := _packed_mask_shown()
 	material.set_shader_parameter("packed_alpha", shown)
 	if shown:
 		material.set_shader_parameter("packed_size", Vector2(Geometry.packed_dimensions(int(media.format.width), int(media.format.height))))
@@ -3118,6 +3120,11 @@ func _remember_mode(user_change: bool = true) -> void:
 		Log.record("file_mode_save_failed", {"error": mode_memory.last_error})
 
 func _on_pair(id: int, payload: String) -> void:
+	var _ft := FrameTimer.start()
+	_on_pair_now(id, payload)
+	FrameTimer.stop("video.on_pair", _ft)
+
+func _on_pair_now(id: int, payload: String) -> void:
 	if not media.accepts(id):
 		return
 	var pair: Variant = JSON.parse_string(payload)
@@ -3396,9 +3403,25 @@ func _check_playback_timeout(now_ms: int) -> void:
 		"bound_session": int(_binding.ticket.get("session_id", 0)), "bound_frozen": _is_frozen(),
 		"source_epoch": media.playback.get("last_source_epoch", 0), "epoch_floor": media.playback.get("epoch_floor", 0),
 		"seek_render_failure_floor": media.playback.get("seek_render_failure_floor", 0),
-		"seek_render_retries": media.playback.get("seek_render_retries", 0)})
+		"seek_render_retries": media.playback.get("seek_render_retries", 0)}.merged(_wait_timeout_reading(now_ms)))
 	_on_error(id, JSON.stringify({"code": code, "stage": "reading" if code == "MPV_BUFFER_TIMEOUT" else "output"}))
 	if platform: platform.close_mpv_video(id)
+
+## Timeout diagnostics: whether the bytes the picture needs were arriving. Numbers only.
+func _wait_timeout_reading(now_ms: int) -> Dictionary:
+	var details: Dictionary = media.playback.get("details", {})
+	var reading := {"waited_ms": now_ms - _loading_started_ms,
+		"progress_ago_ms": now_ms - _loading_progress_ms if _loading_progress_ms > 0 else -1,
+		"loading_phase": str(_loading_status.get("phase", "")), "codec_known": not str(details.get("codec", "")).is_empty(),
+		"paused_for_cache": str(details.get("paused_for_cache", "")), "status_sequence": details.get("snapshot_sequence", -1)}
+	for field in [["bytes", "bytes"], ["bytes_per_second", "bytes_per_second"]]:
+		if _loading_status.has(field[0]): reading[field[1]] = _loading_status[field[0]]
+	for field in [["cache_duration", "cache_seconds"], ["cache_speed", "cache_bytes_per_second"], ["position_seconds", "position_seconds"]]:
+		var value := str(details.get(field[0], ""))
+		if value.is_valid_float(): reading[field[1]] = float(value)
+	var origin: Variant = _loading_status.get("read", {})
+	if origin is Dictionary and not origin.is_empty(): reading["read"] = origin
+	return reading
 
 ## Sound can keep playing while the picture and MPV's clock stand still (decoder or audio-clock
 ## stall). Reopen once at the shown position, keeping every choice, instead of freezing for good.
@@ -3500,6 +3523,7 @@ func _poll_loading(now_ms: int) -> void:
 		progressing = rate.is_valid_float() and float(rate) > 0
 	_loading_bytes = bytes
 	if progressing:
+		_loading_progress_ms = now_ms
 		if _opening_deadline_ms > 0: _opening_deadline_ms = now_ms + OPEN_TIMEOUT_MS
 		if _output_deadline_ms > 0: _output_deadline_ms = now_ms + OUTPUT_TIMEOUT_MS
 		if _buffering_deadline_ms > 0: _buffering_deadline_ms = now_ms + OUTPUT_TIMEOUT_MS
@@ -4155,6 +4179,11 @@ func playback_end_ready() -> bool:
 		and (not alpha_requested or final_pair.get("inference_ran", false) or final_pair.get("color_target") == "layer")
 
 func _process(_delta: float) -> void:
+	var _ft := FrameTimer.start()
+	_process_frame(_delta)
+	FrameTimer.stop("video.process", _ft)
+
+func _process_frame(_delta: float) -> void:
 	if video_layer: video_layer.sync_qiyu_passthrough()
 	_send_color_levels()
 	# Monochrome film's grain where the eye buffers grade: a new pattern each frame.
@@ -4194,12 +4223,16 @@ func _process(_delta: float) -> void:
 		_center_on_view()
 	if not _pending_revision.is_empty():
 		_try_revision()
+	var _ft := FrameTimer.start()
 	_present_pending()
+	FrameTimer.stop("video.present", _ft)
 	pip.sync()
 	_tick_autofocus(_delta)
 	_tick_subtitle_follow(_delta)
 	_poll_subtitles()
+	_ft = FrameTimer.start()
 	_update_layer()
+	FrameTimer.stop("video.update_layer", _ft)
 	check_upscale_load()
 	danmaku.tick(self, _delta)
 	mode_transition.finish_frame()
@@ -4381,7 +4414,21 @@ func toggle_pip_slot(slot: int, head: Transform3D) -> void:
 ## Fisheye settings the remapped picture layer can show exactly (the layer applies eyes, alignment,
 ## grading and filters); anything else stays in the eye buffers.
 func _fisheye_layer_config() -> bool:
-	return geometry == Geometry.Geometry.FISHEYE and not _fisheye_failed and layer_enabled and video_layer != null 		and video_layer.available() and video_layer.supports(Geometry.Geometry.HALF_EQUIRECT, false) 		and not alpha_requested and not depth_requested and not packed_file and (_fisheye_quality() or video_layer.grades(color_grade)) 		and int(media.format.get("source_rotation_degrees", 0)) == 0 and PlatformMethods.supports(platform, "remap_layer_fisheye")
+	return geometry == Geometry.Geometry.FISHEYE and not _fisheye_failed and layer_enabled and video_layer != null 		and video_layer.available() and video_layer.supports(Geometry.Geometry.HALF_EQUIRECT, false) 		and not alpha_requested and not depth_requested and _fisheye_packed_layer() and (_fisheye_quality() or video_layer.grades(color_grade)) 		and int(media.format.get("source_rotation_degrees", 0)) == 0 and PlatformMethods.supports(platform, "remap_layer_fisheye")
+
+## Native passthrough on the remapped fisheye layer: the remap cuts the picture out by the source's own
+## mask into a picture with alpha, so the 8K frame is not drawn into both eye buffers every refresh (Quest 3,
+## 8K60 fisheye: 62 of 72 fps there, GPU 94%). Over a 3D scene the cut-out stays in the eye buffers to sit
+## in the scene; picture quality mode's draws keep no alpha.
+func _fisheye_packed_layer() -> bool:
+	if not packed_file: return true
+	if not packed_mask_on(): return true # the mask unused: a plain fisheye picture
+	return not alpha_over_scenery and not _fisheye_quality()
+
+## The source's six-block mask cuts the picture out (see _apply_packed).
+func _packed_mask_shown() -> bool:
+	return packed_mask_on() and packed_mask_available() and not media.last_pair.is_empty() \
+		and Geometry.packed_frame_compatible(media.format, stereo_sbs)
 
 func _fisheye_picture_wanted() -> bool:
 	var ticket := _binding.ticket
@@ -4432,6 +4479,10 @@ func _show_fisheye_picture(origin: XROrigin3D, extras: Array) -> bool:
 	var layout := 0 if not stereo_sbs else (2 if top_bottom else 1)
 	var params := PackedFloat32Array([layout, 1.0 if stereo_sbs and stereo_half else 0.0, float(fisheye_fov),
 		span.x, span.y, size.x, size.y, float(scale[0]), float(scale[1])])
+	var cut_out := _packed_mask_shown() and not quality
+	if cut_out:
+		var mask := Geometry.packed_dimensions(size.x, size.y)
+		params.append_array(PackedFloat32Array([1.0, mask.x, mask.y, alpha_edge.x, alpha_edge.y]))
 	if token != _picture_token or params != _fisheye_parameters or _fisheye_generation != video_layer.generation \
 		or Vector2i(video_layer.picture_size) != picture or look != _fisheye_look:
 		if not platform.create_layer_image(VideoLayer.PICTURE_SLOT, picture.x, picture.y, 1, false):
@@ -4458,7 +4509,7 @@ func _show_fisheye_picture(origin: XROrigin3D, extras: Array) -> bool:
 	if _fisheye_session != media.session_id: return false
 	_check_fisheye_load()
 	return video_layer.show(self, origin, VideoLayer.PICTURE, Vector2(picture), -1, Vector2.ZERO, Vector4(0, 0, 1, 1),
-		VideoLayer.OPAQUE, extras)
+		VideoLayer.SOURCE_ALPHA if cut_out else VideoLayer.OPAQUE, extras)
 
 ## Remapped picture size: each view [span] radians at [density] pixels per degree, never denser than
 ## the source's own view, laid out as the source (side by side, above each other, or mono).
@@ -5398,6 +5449,7 @@ func _update_layer() -> void:
 	var masked := alpha_probe > 0 and origin != null and video_layer.alpha_blend and geometry == Geometry.Geometry.FLAT and _alpha_probe_layers(origin, layer_size, extras)
 	if not masked and alpha_requested and _layer_session and origin != null and video_layer.alpha_blend:
 		masked = _alpha_mask_layers(origin, layer_size, extras)
+	_sync_window_mask(origin, masked)
 	# Reserve main eyes and subtitles/masks before allocating complete PiP eye pairs.
 	var main_layers := 0
 	if _layer_session or _layer_seek_hold or _frame_picture or _fisheye_picture or _binding.warped:
@@ -5447,6 +5499,48 @@ func _update_layer() -> void:
 	# A picture layer replaces the video shader too. Keep captions above its hole when
 	# their own layer is unavailable, and restore the shader overlay on video-layer failure.
 	_sync_subtitle_surface()
+
+## Window passthrough (set by main): its mask goes into the mask slot whenever the window changes,
+## and VideoLayer.show() puts it beneath whichever opaque picture this video shows on the layer.
+var passthrough_window: RefCounted
+var _window_mask_revision := -1
+var _window_mask_logged := ""
+
+func _sync_window_mask(origin: XROrigin3D, alpha_masked: bool) -> void:
+	var window: RefCounted = passthrough_window
+	var wanted: bool = window != null and window.on() and origin != null and not alpha_masked and window.rect.has_area() \
+		and window.valid_for(self)
+	if wanted and not video_layer.alpha_blend:
+		# No compositor blending on this runtime: the window shows the room only off the video layer.
+		if _window_mask_logged != "unsupported": DiagnosticLog.record("passthrough_window_mask", {"state": "unsupported"})
+		_window_mask_logged = "unsupported"
+		wanted = false
+	if not wanted:
+		if video_layer.window_mask_owner == self:
+			video_layer.window_mask = PackedFloat32Array(); video_layer.window_mask_owner = null
+		_window_mask_revision = -1
+		return
+	var mask: Dictionary = window.mask()
+	var size: Vector2i = mask.size
+	if _window_mask_revision != int(mask.revision):
+		var image: Image = mask.image
+		var texture := ImageTexture.create_from_image(image)
+		var uploaded: bool = platform.create_layer_image(VideoLayer.MAGNIFIER_SLOT, size.x, size.y, 1, false) \
+			and platform.acquire_layer_image(VideoLayer.MAGNIFIER_SLOT) > 0
+		if uploaded:
+			uploaded = platform.copy_layer_texture(VideoLayer.MAGNIFIER_SLOT, RenderingServer.texture_get_native_handle(texture.get_rid()))
+			uploaded = platform.release_layer_image(VideoLayer.MAGNIFIER_SLOT, false) and uploaded
+		if not uploaded:
+			if _window_mask_logged != "upload_failed": DiagnosticLog.record("passthrough_window_mask", {"state": "upload_failed"})
+			_window_mask_logged = "upload_failed"
+			video_layer.window_mask = PackedFloat32Array(); video_layer.window_mask_owner = null
+			return
+		_window_mask_revision = int(mask.revision)
+		if _window_mask_logged != "uploaded":
+			DiagnosticLog.record("passthrough_window_mask", {"state": "uploaded", "size": [size.x, size.y], "kind": window.kind})
+			_window_mask_logged = "uploaded"
+	video_layer.window_mask = video_layer.window_mask_values(self, origin, Vector2(size))
+	video_layer.window_mask_owner = self
 
 ## Plan B: RVM's mask (drawn by the bridge over the frame layout into the mask slot) as layers of the
 ## video's own shape and eyes beneath it; their rects scale from the nominal surface to the mask's size.

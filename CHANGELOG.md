@@ -4,6 +4,29 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.5 — 2026-12-01
+
+- Added Window passthrough. Hover over Temporary passthrough to switch modes, then press it to draw a window. The app remembers its position. Available on supported headsets in video playback, the media library, the browser, and image modes.
+- The browser now supports horizontally curved pages on compatible headsets. Adjust the angle from 0° to 180° with Screen curve in web settings.
+- Open web settings directly from the new button beside Bookmarks and History on the browser home page.
+- Scene Gallery now has five scene categories and six movie-themed recommendation lists.
+- My Scenes now supports favorites and personal tags. Filter untagged scenes and edit tags for multiple scenes at once.
+- On compatible headsets, import JPG, PNG, or WebP panoramas up to 16K on the longest side as scenes.
+- Bind 90° clockwise or counterclockwise rotation for flat videos to a single button or a grip + trigger combination. Rotation is remembered per video.
+- The browser download list shows progress and lets you cancel downloads or open compatible downloaded media. Files are saved to Download/Thru3D.
+- Browser selection mode lets you select and copy text, save compatible media, and open or copy links. Blob streams cannot be saved.
+- Fisheye videos with a built-in passthrough mask can use a compositor layer in compatible modes to reduce rendering load. Tested on Quest 3.
+- Regular video playback can use decoded frames directly when the output limit does not require downscaling, reducing copy overhead. Tested on Quest 3.
+- Compatible spatial videos can open in the built-in player from their web cover, keeping their 180° or 360° projection and stereo layout.
+- Media server cover autoplay now applies only to animated posters. Point at a still poster to preview its animated backdrop.
+- Network video reads now retry if the server first returns an inconsistent byte range.
+- Open virtual videos from Thru3D Media Server over DLNA with less startup delay.
+- Improve QIYU Dream Pro (VR700) compatibility through the in-app keyboard, menu rendering, and video frame synchronization. Browser clarity defaults to Medium. The menu rendering and video frame synchronization adaptations for this runtime were contributed by [JZW5614 (姜二二)](https://github.com/JZW5614), from the [Dream Pro community fork](https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro).
+- Fix display issues with web menus and prompts by opening them in dialogs over the page. The window resize hit areas are smaller to prevent accidental resizing.
+- Canceling a handoff from the browser no longer reports a failure. Reopen compatible web videos from Recently Played to resolve them again.
+- Fix roofs clipping enlarged screens in Wizard's Attic styles. The screen automatically adjusts its position and displayed size to fit.
+- Fix screen shortcuts while roaming a scene. You can also grip the screen directly while the controls are hidden.
+
 ## 0.19.4 — 2026-11-30
 
 - Wizard’s Attic adds eleven styles, including Starship, Snow Cabin, and a Jiangnan study. Use the crystal ball by your seat to cycle through them and the small orb to restore the original attic. You can also pick a style in Scene Settings. Your last choice is saved.

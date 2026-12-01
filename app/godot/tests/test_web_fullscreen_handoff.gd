@@ -101,11 +101,53 @@ func run() -> void:
 	await manual_return_checks(main, video)
 	await server_play_checks()
 	await direct_file_checks()
+	spatial_play_checks()
+	spatial_cover_checks()
 	video.free(); main.free(); menu.free(); platform.free(); await process_frame
 	await format_checks()
 	print("Web fullscreen remains in browser: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)
+
+func spatial_cover_checks() -> void:
+	var url := "https://astalavr.com/videos/demo/cover"
+	platform.browser.merge({"url": url, "tab_id": 1, "navigation": 62, "focused_window": 1, "active": true,
+		"playing": false, "native_supported": true, "pause_confirmed": false, "spatial_cover": true, "direct_selection": "", "videos": []}, true)
+	menu.visible = true; menu.section = Menu.Section.WEB
+	menu.web_browser.open(url); poll()
+	menu.web_browser.action(menu.web_browser.BASE + 6); poll()
+	check(menu.web_browser.handoff and menu.web_video.pending == 0, "A toolbar press before the cover loads waits for its player")
+	platform.browser.videos = [{"id": "spatial-3"}]; poll()
+	check(platform.commands.back().action == "prepare_spatial" and platform.commands.back().origin == url,
+		"The pending toolbar press asks only its original page to initialize")
+	var file := {"id": "1", "selection": "doc:cover", "direct_ready": true, "spatial_file": false, "playing": false}
+	platform.browser.direct_selection = file.selection; platform.browser.videos = [file]; poll()
+	check(not menu.web_browser.handoff_waiting_pause, "An unrelated captured file cannot complete a cover handoff")
+	file.spatial_file = true; poll()
+	check(menu.web_browser.handoff_waiting_pause, "The site's selected spatial file can remain paused")
+	platform.browser.pause_confirmed = true; poll()
+	check(platform.direct_requests.back() == [url, file.selection], "One cover press opens the observed file without a second click")
+	menu.web_browser._user_cancel_handoff()
+
+func spatial_play_checks() -> void:
+	var url := "https://astalavr.com/videos/demo/example"
+	var selected_file := {"id": "1", "selection": "doc:spatial", "direct_ready": true, "time": 6.25}
+	platform.browser.merge({"url": url, "tab_id": 1, "navigation": 61, "focused_window": 1, "active": true,
+		"playing": false, "pause_confirmed": false, "direct_selection": selected_file.selection, "videos": [selected_file]}, true)
+	menu.web_browser.open(url); poll()
+	check(not menu.web_browser.handoff, "A spatial preload keeps the browser open")
+	selected_file.merge({"playing": true, "spatial_playing": true}, true)
+	platform.browser.playing = true; poll()
+	check(menu.web_browser.handoff_waiting_pause, "A decoded spatial file starts the existing direct handoff")
+	selected_file.playing = false; selected_file.spatial_playing = false
+	platform.browser.playing = false; platform.browser.pause_confirmed = true; poll()
+	check(platform.direct_requests.back() == [url, selected_file.selection], "Automatic playback opens the exact spatial file after pause")
+	resolve_ready()
+	check(menu.collections.selected_entry.get("start_ms") == 6250, "Spatial playback starts at the page position")
+	menu.web_browser.restore_playback(false, 9000)
+	selected_file.playing = true; selected_file.spatial_playing = true
+	platform.browser.active = true; platform.browser.playing = true; poll()
+	check(not menu.web_browser.handoff, "Resuming the retained webpage does not take it over again")
 
 func direct_file_checks() -> void:
 	platform.browser.merge({"url": "https://generic.test/watch", "tab_id": 1, "navigation": 50,
