@@ -37,6 +37,7 @@
 #include "picture_glsl.h"
 #include "layer_copy.h"
 #include "anime4k.h"
+#include "chroma_layer.h"
 
 namespace {
 constexpr int kMaxLayers = 16; // hard storage bound; the caller also budgets every runtime/provider layer
@@ -2198,4 +2199,21 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_maskVersion(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(mutex);
     return static_cast<jlong>(mask_version);
+}
+
+/** ChromaKey passthrough on the picture swapchain: draws [texture] (GL_TEXTURE_2D or decoder external)
+ * into the acquired image of [slot] with YCbCr chroma keying, bounded edge despill, optional colour
+ * grade, and linear-light premultiplied alpha (see chroma_layer.h). */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawChroma(JNIEnv* env, jclass, jint slot, jint texture,
+        jboolean external, jfloatArray params, jfloatArray grade) {
+    std::lock_guard<std::mutex> lock(mutex);
+    Picture* target = picture(slot);
+    if (!target || !target->acquired || texture <= 0 || !params || env->GetArrayLength(params) < 14) return JNI_FALSE;
+    jfloat values[14] = {};
+    env->GetFloatArrayRegion(params, 0, 14, values);
+    jfloat grade_values[kGradeAll] = {};
+    const bool graded = read_grade(env, grade, grade_values);
+    return chroma_layer::draw(target->acquired, target->width, target->height, static_cast<GLuint>(texture),
+                              external == JNI_TRUE, values, graded ? grade_values : nullptr) ? JNI_TRUE : JNI_FALSE;
 }

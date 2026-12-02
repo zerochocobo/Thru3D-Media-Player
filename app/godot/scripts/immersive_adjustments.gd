@@ -17,7 +17,9 @@ var feedback := {}
 var feedback_source := ""
 
 ## Keep one changing axis per hand visible; simultaneous hands get separate gauges.
-func show_feedback(key: String, value: float, identity: String, now: int = Time.get_ticks_msec()) -> void:
+## [locked]: space lock suspends this axis; the gauge says so instead of showing a value that
+## does not move.
+func show_feedback(key: String, value: float, identity: String, now: int = Time.get_ticks_msec(), locked := false) -> void:
 	if not TITLES.has(key) or not is_finite(value): return
 	if feedback_source != identity: feedback.clear()
 	feedback_source = identity
@@ -28,7 +30,7 @@ func show_feedback(key: String, value: float, identity: String, now: int = Time.
 		var alignment := preload("res://scripts/stereo_view.gd").HORIZONTAL
 		span = Vector2(alignment.x, alignment.y)
 	else: value *= 100.0
-	feedback[key] = {"key": key, "title": TITLES[key], "value": value, "span": span, "time": now}
+	feedback[key] = {"key": key, "title": TITLES[key], "value": value, "span": span, "time": now, "locked": locked}
 
 func clear_feedback() -> void:
 	feedback.clear(); feedback_source = ""

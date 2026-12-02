@@ -192,4 +192,9 @@ const AVInputFormat *avformat_thru3d_mkv_header_format(void)
             flags = once(flags, '-Dlibmpv=true -Dcplayer=false',
                          '-Dlibmpv=true -Dcplayer=false -Dlibbluray=disabled')
             mpv_script.write_text(flags)
+        # libdvdnav is in the prefix for FFmpeg's disc demuxer only. Left on auto,
+        # MPV's own DVD stream claims local .iso paths ahead of that demuxer.
+        if '-Ddvdnav=disabled' not in flags:
+            flags = once(flags, '-Dlibbluray=disabled', '-Dlibbluray=disabled -Ddvdnav=disabled')
+            mpv_script.write_text(flags)
     print('Pinned MVC codec, decoder and UDF/SSIF demux source verified', flush=True)

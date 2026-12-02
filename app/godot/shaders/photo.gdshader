@@ -9,6 +9,8 @@ uniform float stereo_blend = 1.0;
 uniform bool photo_stereo = false;
 uniform bool portrait_enabled = false;
 uniform sampler2D portrait_texture : filter_linear_mipmap, repeat_disable;
+// The mask shares the photo's own packing (a stereo or VR180/360 photo), not the generated pair's.
+uniform bool portrait_native = false;
 uniform bool native_stereo = false;
 uniform float spatial_disparity = 0.0;
 uniform vec2 generated_size = vec2(1.0);
@@ -123,8 +125,11 @@ void fragment() {
 		ALPHA = outside ? 0.0 : color.a * fade.x * fade.y;
 	}
 	if (portrait_enabled) {
-		vec2 mask_uv = clamp(color_uv(shown), vec2(0.5) / generated_size, vec2(1.0) - vec2(0.5) / generated_size);
-		mask_uv.x = (mask_uv.x + float(eye_index)) * 0.5;
+		vec2 mask_uv = color_uv(shown);
+		if (!portrait_native) {
+			mask_uv = clamp(mask_uv, vec2(0.5) / generated_size, vec2(1.0) - vec2(0.5) / generated_size);
+			mask_uv.x = (mask_uv.x + float(eye_index)) * 0.5;
+		}
 		ALPHA *= outside ? 0.0 : smoothstep(0.02, 0.98, texture(portrait_texture, mask_uv).r);
 	}
 	// OCR masks must cover the source ink even at the image's soft outer edge.

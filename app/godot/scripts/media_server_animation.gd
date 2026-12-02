@@ -43,7 +43,8 @@ func begin_layout() -> void:
 func binding(node: Dictionary, surface: MeshInstance3D, poster: Texture2D, card := true) -> Dictionary:
 	var browser = _owner.get_ref()
 	var req: Dictionary = browser._image_request(node)
-	if str(req.scene_id).is_empty(): return {}
+	# Chapter stills are server-generated frames, never animated originals.
+	if str(req.scene_id).is_empty() or req.get("image_type") == "Chapter": return {}
 	if req.has("max_width") and browser.server.get("provider") in ["emby", "jellyfin"]:
 		req.max_width = 512
 	var image_key: String = browser._request_image_key(req)

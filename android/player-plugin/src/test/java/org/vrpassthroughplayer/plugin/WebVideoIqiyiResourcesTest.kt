@@ -51,9 +51,45 @@ class WebVideoIqiyiResourcesTest {
         assertThrows(Exception::class.java) { WebVideoIqiyiResources(m,manifest) }
         assertThrows(Exception::class.java) { WebVideoIqiyiResources(plan(),manifest.replace(tail,tail+"&other=resource")) }
     }
+    @Test fun finalContiguousBytesAreFetchedWithinTheSameSelectedFileRange() {
+        val m=plan()
+        m.getJSONArray("files").getJSONObject(1).put("end",564)
+        val last=m.getJSONArray("requests").getJSONObject(1)
+        val end="https://declared.test/tail.ts?start=376&end=564&contentlength=188&sd=10000&qd_tvid=42"
+        last.put("end",564).put("terminal_url",end)
+        WebVideoIqiyiResources(m,manifest).use { resources ->
+            val uri=URI(tail)
+            assertEquals(564L,resources.expected(uri))
+            val target=resources.target(uri,{emptyMap()}) { endpoint,_,_ ->
+                endpoint to """{"uri":"/tail.ts","d":[{"URL":"https://cdn.test/tail.ts?issued=A%2bB%3D&qd_tvid=42"}]}""".toByteArray()
+            }
+            assertEquals("issued=A%2bB%3D&qd_tvid=42&start=0&end=564&contentlength=564",target.rawQuery)
+        }
+        for(bad in listOf(end.replace("start=376","start=377"),end.replace("tail.ts","other.ts"),end.replace("qd_tvid=42","qd_tvid=43"))) {
+            last.put("terminal_url",bad)
+            assertThrows(Exception::class.java) { WebVideoIqiyiResources(m,manifest) }
+        }
+    }
     @Test fun byteSelectorsLeaveAllOtherRawSignatureParametersUntouched() {
         val uri=URI("https://cdn.test/file.ts?key=A%2bB%3D&start=0&end=188&contentlength=188&qd_tvid=42")
         assertEquals("https://cdn.test/file.ts?key=A%2bB%3D&start=188&end=752&contentlength=564&qd_tvid=42",WebVideoIqiyiResources.rangeUrl(uri,188,752).toString())
         assertThrows(Exception::class.java) { WebVideoIqiyiResources.rangeUrl(URI(uri.toString()+"&start=1"),0,188) }
+    }
+    @Test fun repeatedProgrammeSelectorsSurviveDispatchAndRangeConstruction() {
+        val repeatedFirst=first+"&qd_tvid=42&qd_tvid=42"
+        val m=plan()
+        val file=m.getJSONArray("files").getJSONObject(0)
+        file.put("url",file.getString("url")+"&qd_tvid=42")
+        m.getJSONArray("requests").getJSONObject(0).put("url",repeatedFirst)
+        val response="""{"uri":"/first.ts","d":[{"URL":"https://cdn.test/first.ts?qd_tvid=42&key=A%2bB%3D&qd_tvid=42"}]}"""
+        WebVideoIqiyiResources(m,manifest.replace(first,repeatedFirst)).use { resources ->
+            val target=resources.target(URI(repeatedFirst),{emptyMap()}) { endpoint,_,_ ->
+                assertTrue(endpoint.rawQuery.startsWith("issued=A%2bB%3D&qd_tvid=42&qd_tvid=42&"))
+                endpoint to response.toByteArray()
+            }
+            assertEquals("qd_tvid=42&key=A%2bB%3D&qd_tvid=42&start=0&end=188&contentlength=188",target.rawQuery)
+        }
+        file.put("url",file.getString("url")+"&qd_tvid=43")
+        assertThrows(Exception::class.java) { WebVideoIqiyiResources(m,manifest.replace(first,repeatedFirst)) }
     }
 }

@@ -6,11 +6,15 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.5** (Android versionCode **140**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.6** (Android versionCode **142**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- Optional green/blue-screen ChromaKey passthrough, with tolerance, edge smoothing and spill suppression; mutually exclusive with the built-in Alpha-mask mode. See [passthrough](docs/VR_PASSTHROUGH.md).
+- VR video Space lock fixes the viewing sphere in space as you move. Position, zoom and focus controls show their locked state; it is off by default. See [viewing controls](docs/INPUT_AND_VIEWING.md).
+- Emby/Jellyfin chapter thumbnails, seek-bar markers, chapter jumps and current-chapter information, plus Emby BIF/Jellyfin Trickplay seek previews with chapter-image fallback. See [media servers](docs/MEDIA_SERVERS.md).
 
 - Window passthrough with a remembered frame in compatible video, library, browser and image modes. See [passthrough controls](docs/VR_PASSTHROUGH.md).
 - Horizontally curved browser pages (0–180°) on compatible runtimes, a download list and selection mode for text, compatible media and links. Blob streams cannot be saved. See [browser controls](docs/WEB_BROWSER.md).
@@ -223,7 +227,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 - Native stereo HEIC/HEIF spatial photos and iPhone MV-HEVC spatial video playback; spatial video can use the supported people-passthrough path. Spatial-photo output is sRGB, not a native HDR claim.
 - Side thumbnails, one-to-three-row Photo Wall and Memory Fragments, with asynchronous loading feedback, expanded-photo dragging and remembered layouts.
-- Portrait passthrough for selected ordinary flat photos, with 0–200% stereo strength. Native stereo/panorama photos and overview grids are outside this portrait path.
+- AI portrait passthrough for compatible flat, VR180, fisheye and 360° panorama photos, including supported side-by-side/top-bottom images, with 0–200% stereo strength. Photo Wall and overview grids retain their own presentation.
 - Session-scoped head following for flat videos, single photos/portraits and menus; an independent environment-passthrough footer control. No permanent spatial-anchor or full-wall head-lock claim.
 - Stereo/left-view/right-view video display and per-video horizontal/vertical alignment. Both eyes display the selected logical view in single-view mode; it does not disable one panel or alter headset IPD.
 
@@ -232,3 +236,5 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 ## Community contributions
 
 For QIYU Dream Pro running the community VR700 runtime, the menu rendering and video frame synchronization adaptations include contributions from [JZW5614 (姜二二)](https://github.com/JZW5614), from the [Dream Pro community fork](https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro). This credit applies to those Dream Pro (VR700) adaptations. Earlier contributions and subsequent changes are recorded in the [changelog](CHANGELOG.md).
+
+[@tanlidoushen](https://github.com/tanlidoushen) contributed ideas and samples for media-server animated covers, chapter thumbnails and seek previews. See the [sample project](https://github.com/tanlidoushen/thru3d-animated-samples).

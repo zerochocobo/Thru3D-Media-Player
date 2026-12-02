@@ -39,8 +39,7 @@ internal class WebVideoNetworkCapture(
             return width <= 0 || height <= 0 || track.width >= width && track.height >= height
         }
         fun page(url: String, media: JSONObject): WebVideoPage? = runCatching {
-            require(media.optBoolean("network_enabled") && !media.optBoolean("protected") && WebBrowserNetworkMedia.address(url.substringBefore('#')) != null)
-            require(WebBrowserNetworkMedia.address(media.optString("source")) != null || WebBrowserNetworkMedia.candidates(media).length() > 0)
+            require(WebBrowserNetworkMedia.canTransfer(url, media))
             // Generic pages may put an access token in any part of the URL. Keep their identity
             // opaque; the existing handoff context retains the actual originating browser tab.
             val key = "$url\n${media.optString("frame")}\n${media.optString("id")}\n${media.optLong("network_epoch")}"
@@ -278,6 +277,26 @@ internal class WebVideoNetworkCapture(
         requests.put(JSONObject().put("url",base.toString()).put("kind","hls").put("headers",common))
         inlineManifests[base] = body; bodies[base] = base to body.toByteArray(Charsets.UTF_8)
         resolve(page, JSONObject(media.toString()).put("source", "").put("network",requests), null, true, true)
+    }.getOrNull()
+
+    /** Accept the selected, complete leaf only if its bytes still match Gecko's response. */
+    internal fun resolveObservedClearHls(media: JSONObject, leaf: URI, digest: String): JSONObject? = runCatching {
+        require(!media.optBoolean("protected") && loadObserved(media, false)?.length() == 1)
+        val selected = resources.getValue(leaf)
+        require(selected.kind == "hls")
+        val (finalUri, bytes) = read(selected, false)
+        require(finalUri.toString() == leaf.toString() && bytes.size in 1..(768 * 1024))
+        val actual = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        require(actual == digest)
+        val body = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
+        require(body.lineSequence().map(String::trimStart).none {
+            it.startsWith("#EXT-X-KEY") || it.startsWith("#EXT-X-SESSION-KEY")
+        })
+        currentHlsLeaves(media, mapOf(selected to (selected to body)), retainManifest = true).also { info ->
+            val track = info.getJSONArray("formats").getJSONObject(0)
+            require(track.getString("vcodec").substringBefore('.') in setOf("avc1", "hevc", "hvc1", "hev1") &&
+                track.getString("acodec") == "mp4a.40.2")
+        }
     }.getOrNull()
 
     /** A validated received Naver JSON-MPD timeline translated to HLS for our existing

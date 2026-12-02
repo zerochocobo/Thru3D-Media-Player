@@ -83,7 +83,7 @@ internal class PhotoBridge(
     // Requests whose depth map may be kept between openings (history policy, decided by the caller).
     private val keptDepth: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     fun keepDepth(id: Int, allowed: Boolean) { if (allowed && !closed) keptDepth.add(id) else keptDepth.remove(id) }
-    private class PortraitJob(val id: Int, val token: Int, val source: PhotoSource, val strength: Float, val background: Boolean, val rotation: Int) {
+    private class PortraitJob(val id: Int, val token: Int, val source: PhotoSource, val strength: Float, val background: Boolean, val rotation: Int, val layout: Int) {
         @Volatile var cancelled = false
     }
     private val portraitJobs = ConcurrentHashMap<Int, PortraitJob>()
@@ -615,9 +615,12 @@ internal class PhotoBridge(
         budget.admits(BackgroundResourceBudget.photoPeak(bounds.outWidth, bounds.outHeight, includeModel))
     }.getOrDefault(false)
 
-    /** Still matting never consumes gallery previews or shares recurrent state with video. */
-    fun portrait(id: Int, token: Int, strength: Float, background: Boolean = false, rotation: Int = 0): Boolean {
-        if (token <= 0 || !strength.isFinite() || strength !in 0f..2f || !PhotoStereo.validRotation(rotation)) return false
+    /** Still matting never consumes gallery previews or shares recurrent state with video.
+     * [layout] >= 0: the photo already holds its eyes (0 mono panorama, 1 side by side, 2 top and
+     * bottom); each eye is matted from its own pixels, with no depth or generated pair. */
+    fun portrait(id: Int, token: Int, strength: Float, background: Boolean = false, rotation: Int = 0, layout: Int = -1): Boolean {
+        if (token <= 0 || !strength.isFinite() || strength !in 0f..2f || !PhotoStereo.validRotation(rotation) || layout !in -1..2) return false
+        if (layout >= 0 && (background || rotation != 0)) return false
         val job = synchronized(PhotoCache.lock) {
             if (closed || (!background && (preload || current.get() != id))) return false
             val source = files[id] ?: return false
@@ -625,7 +628,7 @@ internal class PhotoBridge(
             if (background && (source.animation || !allowBackground(source.file))) return false
             if (background && portraitJobs.values.any { !it.background && !it.cancelled }) return false
             portraitJobs.entries.filter { !background || it.value.background }.forEach { it.value.cancelled = true; portraitJobs.remove(it.key) }
-            PortraitJob(id, token, source.retain(), strength, background, rotation).also {
+            PortraitJob(id, token, source.retain(), strength, background, rotation, layout).also {
                 portraitJobs[token] = it; portraitSources[it] = source
             }
         }
@@ -642,7 +645,9 @@ internal class PhotoBridge(
                 if (background && !allowBackground(job.source.file)) throw BackgroundPressure()
                 snapshot=job.source.effectSnapshot(::checkJob)
                 val app = context() ?: error("PHOTO_UNAVAILABLE")
-                val result = PhotoPortrait.prepare(app, snapshot?:job.source.file, job.strength, token, ::checkJob,job.rotation)
+                val file = snapshot?:job.source.file
+                val result = if (job.layout >= 0) PhotoPortrait.prepareNative(app, file, job.layout, token, ::checkJob)
+                    else PhotoPortrait.prepare(app, file, job.strength, token, ::checkJob,job.rotation)
                 synchronized(PhotoCache.lock) {
                     checkJob()
                     emit(if (background) "photo_preload_portrait" else "photo_portrait", id, result.put("token",token).put("state","ready")

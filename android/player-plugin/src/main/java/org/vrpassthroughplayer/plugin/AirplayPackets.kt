@@ -13,6 +13,7 @@ internal class AirplayPackets(private val limit: Int = 2 * 1024 * 1024) {
     private var replayBytes = 0
     private var replayValid = false
     private var parked = false
+    private var videoOnly = false
     @Synchronized fun offer(p: Packet): Boolean {
         if (p.data.isEmpty() || p.data.size > limit) return false
         if (p.video) {
@@ -40,7 +41,7 @@ internal class AirplayPackets(private val limit: Int = 2 * 1024 * 1024) {
             if (bytes + p.data.size > limit) { packets.clear(); bytes = 0; waitingKey = true }
             if (waitingKey && !key) return false
             waitingKey = false
-        } else if (parked || waitingKey || p.codec !in listOf(0, 4, 8)) return false
+        } else if (parked || videoOnly || waitingKey || p.codec !in listOf(0, 4, 8)) return false
         if (bytes + p.data.size > limit) return false
         packets.addLast(p); bytes += p.data.size; return true
     }
@@ -54,7 +55,16 @@ internal class AirplayPackets(private val limit: Int = 2 * 1024 * 1024) {
         return null
     }
     /** Keep a bounded latest GOP in RAM so headset sleep can stop XR writes without dropping TCP. */
-    @Synchronized fun park() { parked = true; packets.clear(); bytes = 0; waitingKey = true }
+    @Synchronized fun park() { parked = true; videoOnly = false; packets.clear(); bytes = 0; waitingKey = true }
+    /** Nothing is shown or heard, but the decoder keeps following the stream: video only. */
+    @Synchronized fun idle() {
+        parked = false; videoOnly = true
+        val iterator = packets.iterator()
+        while (iterator.hasNext()) { val next = iterator.next(); if (!next.video) { bytes -= next.data.size; iterator.remove() } }
+    }
+    @Synchronized fun live() { videoOnly = false }
+    /** The retained GOP for a second consumer that must start at its key frame; empty when it is gone. */
+    @Synchronized fun replaySnapshot(): List<Packet> = if (replayValid && config.isNotEmpty()) ArrayList(replay) else emptyList()
     @Synchronized fun resume(): Long {
         if (!parked) return 0
         parked = false
@@ -70,7 +80,7 @@ internal class AirplayPackets(private val limit: Int = 2 * 1024 * 1024) {
         while (iterator.hasNext()) { val packet = iterator.next(); if (packet.video == video) { bytes -= packet.data.size; iterator.remove() } }
         if (video) { waitingKey = true; replay.clear(); replayBytes = 0; replayValid = false }
     }
-    @Synchronized fun clear() { packets.clear(); bytes = 0; config = ByteArray(0); sps = ByteArray(0); pps = ByteArray(0); waitingKey = true; replay.clear(); replayBytes = 0; replayValid = false; parked = false }
+    @Synchronized fun clear() { packets.clear(); bytes = 0; config = ByteArray(0); sps = ByteArray(0); pps = ByteArray(0); waitingKey = true; replay.clear(); replayBytes = 0; replayValid = false; parked = false; videoOnly = false }
     @Synchronized fun sizeBytes() = bytes
     @Synchronized fun retainedBytes() = bytes + replayBytes
     /** Reopen only the video producer from its latest GOP; leave queued audio in order. */

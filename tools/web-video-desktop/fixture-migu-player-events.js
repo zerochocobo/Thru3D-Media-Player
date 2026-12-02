@@ -109,7 +109,9 @@ const Thru3DFixtureMiguEvents = (() => {
     return requests.filter(r => r?.kind === 'hls' && Number.isFinite(r.at) && Date.now() - r.at >= 0 && Date.now() - r.at <= 90000)
       .slice(-24).flatMap(r => {
         const final = compare(r.url);if (!final) return [];
-        return [{candidate_index:requests.indexOf(r),final, original: compare(r.original_url), age_ms: Math.round(Date.now() - r.at)}];
+        return [{candidate_index:requests.indexOf(r),
+          ...(Number.isInteger(r.route_index)&&r.route_index>=0&&r.route_index<32?{route_index:r.route_index}:{}),
+          final, original: compare(r.original_url), age_ms: Math.round(Date.now() - r.at)}];
       });
   }
 

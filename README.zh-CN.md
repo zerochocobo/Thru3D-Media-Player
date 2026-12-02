@@ -6,11 +6,15 @@
 
 面向 Meta Quest 和 PICO 的独立 VR/MR 媒体播放器，可直接在头显中观看视频和照片、浏览媒体库，并使用支持内容的透视与立体效果。
 
-当前源码版本：**0.19.5**，Android versionCode **140**；另提供实验性的标准 OpenXR Android 导出目标。
+当前源码版本：**0.19.6**，Android versionCode **142**；另提供实验性的标准 OpenXR Android 导出目标。
 
 最低兼容目标为 **Quest 2、PICO Neo3**。源码和构建兼容不等于所有机型的性能、显示及交互均已实机验收。
 
 ## 功能
+
+- 可选绿幕／蓝幕 ChromaKey 色键透视，支持容差、边缘平滑、去色边，与片源 Alpha 遮罩模式互斥，见[透视说明](docs/VR_PASSTHROUGH.md)。
+- VR 视频空间锁定：走动时观影球体留在空间中，位置、缩放与对焦控件显示锁定状态；默认关闭，见[观看控制](docs/INPUT_AND_VIEWING.md)。
+- Emby／Jellyfin 章节缩略图、进度条刻度、章节跳转及当前章节信息，支持 Emby BIF／Jellyfin Trickplay 预览图与章节图回退，见[媒体服务器](docs/MEDIA_SERVERS.md)。
 
 - 窗口透视：在兼容的视频、媒体库、网页和图像模式中画框并记住位置，见[透视控制](docs/VR_PASSTHROUGH.md)。
 - 网页水平曲面屏（0–180°）、下载列表及选取模式，可复制文字、保存兼容媒体或操作链接；Blob 串流无法保存，见[浏览器说明](docs/WEB_BROWSER.md)。
@@ -223,7 +227,7 @@
 
 - HEIC/HEIF原生立体空间照片与iPhone MV-HEVC空间视频；空间视频可使用支持的人物透视路径，空间照片输出sRGB，不宣称原生HDR。
 - 两侧小图、1～3 行照片墙和记忆碎片，异步加载反馈、展开拖动及布局记忆。
-- 普通平面照片人像透视、0～200%立体强度；原生立体/全景和多图总览不进入该人像路径。
+- 兼容平面、VR180、鱼眼、360° 全景及左右／上下并排立体图片的 AI 人像透视，支持 0～200% 立体强度；照片墙和总览沿用各自显示方式。
 - 平面视频、单图/人像及菜单的会话内头显跟随，独立环境透视开关；不宣称永久空间锚点或整面照片墙随头锁定。
 - 视频双眼/左视角/右视角和逐片水平/垂直校正；单视角由双眼显示同一逻辑视角，不关闭另一块屏幕或改变头显IPD。
 
@@ -232,3 +236,5 @@
 ## 社区贡献
 
 奇遇 Dream Pro 使用社区 VR700 运行时时，菜单绘制和视频帧同步适配包含[姜二二（JZW5614）](https://github.com/JZW5614)的贡献，来源：[Dream Pro 社区项目](https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro)。此项致谢范围为 Dream Pro（VR700）的上述适配。此前贡献及后续调整保留在[更新日志](CHANGELOG.zh-CN.md)中。
+
+[@tanlidoushen](https://github.com/tanlidoushen) 为媒体服务器动态封面、章节缩略图和进度条预览图提供思路及样例，见[样例项目](https://github.com/tanlidoushen/thru3d-animated-samples)。

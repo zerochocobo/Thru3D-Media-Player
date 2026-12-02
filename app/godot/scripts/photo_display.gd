@@ -118,6 +118,9 @@ var auto_portrait := false # Continue the user's choice within this album, inclu
 var _portrait_auto_due := false
 var _portrait_switching := false # Keep the isolated presentation while the next source prepares.
 var portrait_error := ""
+# The photo already holds its eyes (SBS/TB) or is a VR180/360 picture: the cutout masks its own
+# pixels in their own packing, with no generated 3D.
+var _portrait_native := false
 var _portrait_texture: Texture2D
 ## The mask's level 0 bytes (R8, the pair's size): the picture layer's cutout is drawn from it.
 var _portrait_mask := PackedByteArray()
@@ -570,7 +573,7 @@ func autoplay_ready() -> bool:
 		or _transition_active or _reveal_seconds > 0 or placeholder_visible() or _rotation_preview or inspect \
 		or gallery.overview() or gallery.returning or gallery.has_capture() or not _presentation_effects_ready(): return false
 	if gallery.focus >= 0 and gallery.progress < 1.0: return false
-	if portrait_requested and (not is_equal_approx(_portrait_strength, depth_strength) or not _portrait_pending_depth.is_empty()): return false
+	if portrait_requested and not _portrait_native and (not is_equal_approx(_portrait_strength, depth_strength) or not _portrait_pending_depth.is_empty()): return false
 	if spatial_requested and (not is_instance_valid(_spatial) or not _spatial.prepared or not _spatial.visible): return false
 	if panorama_tiles.active() and panorama_tiles.wanted.any(func(cell): return not panorama_tiles.tiles.has(cell)): return false
 	if not _upload.is_empty(): return false
@@ -1503,9 +1506,12 @@ func _prepare_cached_effect(target: int, neighbors: Array[int]) -> bool:
 	var cost: Dictionary = resource_budget.photo_cost(width, height, not resource_budget.policy.get("photo_model_ready", false))
 	# The next picture in the reading direction skips the settle after a page turn: that turn's own
 	# frame stall delayed it ~0.5 s, and measured inference left stale frames at the idle level.
-	# Sustained overload (frame_budget) and memory admission still apply.
+	# Sustained overload (late frames or CPU) and memory admission still apply. A GPU above its 30%
+	# reserve with frames on time does not hold it: the same GPU runs this inference the moment the
+	# reader turns the page. Held back, forward pages in ZQXDV3WP (Quest 3, 3381x3542 eye buffers,
+	# GPU p95 0.87) waited ~2.3 s for on-demand 3D instead of ~0.25 s for a prepared pair.
 	var forward: bool = not neighbors.is_empty() and target == neighbors[0] \
-		and resource_budget.reason in ["frame_stall", "settling", "ready"]
+		and (resource_budget.reason in ["frame_stall", "settling", "ready"] or resource_budget.gpu_reserve_only)
 	if cost.is_empty() or not (resource_budget.can_start(int(cost.peak), int(cost.resident)) \
 		or (forward and resource_budget.can_continue(int(cost.peak), int(cost.resident)))): return false
 	var bytes: int = render_cache.total_memory()
@@ -2091,6 +2097,7 @@ func _apply_geometry() -> void:
 		target.set_shader_parameter("stereo_blend", _blend if _blend_previous != null and _blend_request == _display_request else 1.0)
 		target.set_shader_parameter("portrait_enabled", portrait_enabled and not _rotation_preview)
 		target.set_shader_parameter("portrait_texture", _portrait_texture)
+		target.set_shader_parameter("portrait_native", _portrait_native)
 		target.set_shader_parameter("generated_size", Vector2(_stereo_texture.get_width() / 2.0, _stereo_texture.get_height()) if _stereo_texture else Vector2.ONE)
 	_update_inspect()
 
@@ -3016,10 +3023,17 @@ func _exit_tree() -> void:
 
 func can_portrait() -> bool:
 	var selected: bool = gallery.mode in [Gallery.Layout.SINGLE, Gallery.Layout.SIDES, Gallery.Layout.MAGAZINE] or (gallery.focus == index and gallery.progress >= 1 and not gallery.returning)
-	return selected and not spatial_requested and not loading and _texture != null and geometry == 0 and not stereo_sbs \
-		and not _metadata.get("magazine_unregistered", false) \
-		and not _metadata.get("native_stereo",false) and _display_request > 0 \
-		and Methods.supports(platform,"prepare_photo_3d") and Methods.supports(platform,"prepare_photo_portrait")
+	if not selected or spatial_requested or loading or _texture == null or _display_request <= 0 \
+		or _metadata.get("magazine_unregistered", false) or _metadata.get("native_stereo",false): return false
+	if _native_portrait_source(): return Methods.supports(platform,"prepare_photo_portrait_native")
+	return Methods.supports(platform,"prepare_photo_3d") and Methods.supports(platform,"prepare_photo_portrait")
+
+## A stereo or VR180/360 photo is cut out eye by eye from its own pixels (a VR180 screenshot).
+func _native_portrait_source() -> bool:
+	return stereo_sbs or geometry != Geometry.Geometry.FLAT
+
+func _native_portrait_layout() -> int:
+	return (2 if top_bottom else 1) if stereo_sbs else 0
 
 func _invalidate_portrait_mask() -> void:
 	if Methods.supports(platform,"cancel_photo_portrait"): platform.cancel_photo_portrait(_portrait_epoch)
@@ -3044,6 +3058,8 @@ func set_portrait(enabled: bool, automatic: bool = false) -> bool:
 	_invalidate_portrait_mask(); portrait_error = ""
 	if not enabled:
 		portrait_requested = false; portrait_enabled = false
+		if _portrait_native: _portrait_texture = null; _portrait_mask = PackedByteArray()
+		_portrait_native = false
 		set_screen_curve(_portrait_curve); _apply_geometry()
 		gallery.synchronize(); gallery._refresh_visibility()
 		changed.emit(); return true
@@ -3051,6 +3067,11 @@ func set_portrait(enabled: bool, automatic: bool = false) -> bool:
 	_portrait_curve = screen_curve
 	portrait_requested = true; portrait_enabled = false; set_screen_curve(0)
 	gallery.visible = false; panel.visible = true; set_target_feedback(0)
+	_portrait_native = _native_portrait_source()
+	if _portrait_native:
+		_portrait_texture = null; _portrait_mask = PackedByteArray(); _portrait_strength = -1.0
+		var requested := _request_portrait_mask()
+		_apply_geometry(); changed.emit(); return requested
 	if not automatic: depth_strength = DepthStrength.remembered(depth_strength,DepthStrength.PHOTO_MAX)
 	if not set_depth(true):
 		set_portrait(false, true); portrait_error = "3D unavailable"; changed.emit(); return false
@@ -3058,6 +3079,13 @@ func set_portrait(enabled: bool, automatic: bool = false) -> bool:
 	_apply_geometry(); changed.emit(); return accepted
 
 func _request_portrait_mask() -> bool:
+	if portrait_requested and _portrait_native:
+		if _portrait_texture != null: portrait_enabled = true
+		elif _portrait_sent_epoch != _portrait_epoch:
+			_portrait_sent_epoch = _portrait_epoch
+			if not platform.prepare_photo_portrait_native(_display_request, _portrait_epoch, _native_portrait_layout()):
+				set_portrait(false, true); portrait_error = "Portrait unavailable"; changed.emit(); return false
+		return true
 	if not portrait_requested or _depth_busy or _depth_rebuild_seconds > 0: return true
 	if not depth_error.is_empty():
 		set_portrait(false, true); portrait_error = "3D unavailable"; changed.emit(); return false
@@ -3089,10 +3117,13 @@ func _on_portrait(id: int, payload: String) -> void:
 	if not result is Dictionary or not portrait_requested or id != _display_request or int(result.get("token",-1)) != _portrait_epoch: return
 	if result.get("state") != "ready":
 		set_portrait(false, true); portrait_error = "No person detected" if result.get("error") == "PHOTO_NO_PERSON" else "Portrait unavailable"; changed.emit(); return
+	# The compositor layer premultiplies the photo by a mask of its own size.
+	if _portrait_native and _full_image != null: result["layer_size"] = [_full_image.get_width(), _full_image.get_height()]
 	_portrait_next = {"id":id,"token":_portrait_epoch,"payload":result}
 
 static func _read_portrait(result: Dictionary) -> Dictionary:
 	var w := int(result.get("width",0)); var h := int(result.get("height",0))
+	if result.get("format") == "r8_native": return _read_native_portrait(result, w, h)
 	if result.get("format") != "r8_sbs" or result.get("strategy") != "video_soft_shift_gpu" or w < 2 or w % 2 != 0 \
 		or w > 8192 or h < 1 or h > 4096 or w*h > 16*1024*1024: return {}
 	var strength := float(result.get("strength",-1))
@@ -3103,6 +3134,26 @@ static func _read_portrait(result: Dictionary) -> Dictionary:
 	var image := Image.create_from_data(w,h,false,Image.FORMAT_R8,mask)
 	image.generate_mipmaps()
 	return {"image":image,"strength":strength,"mask":mask,"rotation":int(result.get("rotation", 0))}
+
+## A native cutout: the mask in the photo's own packing, plus the same mask at the photo's size for
+## the compositor layer (bilinear, off the main thread; without it the eye buffers show the cutout).
+static func _read_native_portrait(result: Dictionary, w: int, h: int) -> Dictionary:
+	if w < 1 or h < 1 or w > 8192 or h > 8192 or w*h > 16*1024*1024 or int(result.get("layout", -1)) not in [0, 1, 2]: return {}
+	var file := FileAccess.open(str(result.get("path","")),FileAccess.READ)
+	if not file or file.get_length() != w*h: return {}
+	var mask := file.get_buffer(w*h)
+	var data := {"native": true, "layout": int(result.layout), "layer_mask": PackedByteArray()}
+	var layer: Variant = result.get("layer_size")
+	if layer is Array and layer.size() == 2:
+		var lw := int(layer[0]); var lh := int(layer[1])
+		if lw > 0 and lh > 0 and lw <= 16384 and lh <= 16384 and lw*lh <= 64*1024*1024:
+			var full := Image.create_from_data(w,h,false,Image.FORMAT_R8,mask)
+			full.resize(lw, lh, Image.INTERPOLATE_BILINEAR)
+			data.layer_mask = full.get_data()
+	var image := Image.create_from_data(w,h,false,Image.FORMAT_R8,mask)
+	image.generate_mipmaps()
+	data["image"] = image
+	return data
 
 func _process_portrait() -> void:
 	if _rotation_preview: return
@@ -3118,7 +3169,14 @@ func _process_portrait() -> void:
 					if _valid_cached_portrait(data, entry.get("depth_data", {})): entry.depth_data["portrait_data"] = data
 					elif data.is_empty() or is_equal_approx(float(data.get("strength", -1)), depth_strength): entry["portrait_failed"] = true
 				_trim_depth_cache()
-		elif portrait_requested and id == _display_request and int(_portrait_job.token) == _portrait_epoch:
+		elif portrait_requested and _portrait_native and id == _display_request and int(_portrait_job.token) == _portrait_epoch:
+			if not data.get("native", false) or int(data.get("layout", -1)) != _native_portrait_layout():
+				set_portrait(false, true); portrait_error = "Portrait unavailable"
+			else:
+				_portrait_texture = ImageTexture.create_from_image(data.image); _portrait_mask = data.layer_mask
+				_portrait_strength = -1.0; portrait_enabled = true; _portrait_serial += 1
+			_apply_geometry(); changed.emit()
+		elif portrait_requested and not _portrait_native and id == _display_request and int(_portrait_job.token) == _portrait_epoch:
 			var pair: Image = _portrait_pending_depth.get("stereo_image",_display_depth_data.get("stereo_image"))
 			if data.is_empty() or not _rotation_matches(data) or pair == null or data.image.get_size() != pair.get_size() or not is_equal_approx(float(data.strength),depth_strength):
 				set_portrait(false, true); portrait_error = "Portrait unavailable"
@@ -3145,6 +3203,13 @@ func _layer_possible(projection: int) -> bool:
 
 ## What the layer shows now: the generated stereo pair while 3D is on, else the photo itself.
 func _layer_source() -> Dictionary:
+	if portrait_requested and _portrait_native:
+		# The photo's own eyes times their mask, in the photo's own packing.
+		if not portrait_enabled or not transparent_background or _full_image == null or not Methods.supports(platform, "copy_layer_band_masked") \
+			or _portrait_mask.size() != _full_image.get_width() * _full_image.get_height():
+			return {}
+		return {"key": "portrait-native:%d:%d" % [_display_request, _portrait_serial], "image": _full_image, "mask": _portrait_mask,
+			"stereo": -1, "blend": VideoLayer.SOURCE_ALPHA}
 	if portrait_requested:
 		# The cutout: the pair times its mask, premultiplied, over passthrough.
 		var pair: Image = _display_depth_data.get("stereo_image")

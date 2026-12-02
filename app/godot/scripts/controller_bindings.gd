@@ -67,7 +67,8 @@ func _init() -> void:
 		entry("alpha", "Person passthrough", "video", []),
 		# A quarter turn per press, as the arrows at the screen's lower-left corner give.
 		entry("rotate_left", "Rotate counterclockwise", "video_flat", []),
-		entry("rotate_right", "Rotate clockwise", "video_flat", [])]
+		entry("rotate_right", "Rotate clockwise", "video_flat", []),
+		entry("space_lock_toggle", "Toggle space lock", "video_immersive", [])]
 
 static func bind(hand: String, input: String, modifiers: Array = []) -> Dictionary:
 	return {"hand": hand, "input": input, "modifiers": modifiers.duplicate()}

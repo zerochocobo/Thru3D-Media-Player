@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * A snapshot survives focus loss; cancelled sessions cannot commit late authentication results. */
 internal class AccountManager(private val host: () -> Activity?) {
     private val ids = AtomicInteger()
+    private val connectSerials = AtomicInteger()
     private val worker = Executors.newFixedThreadPool(2) { Thread(it, "PlayerAccount") }
     @Volatile private var session: Session? = null
     @Volatile private var closed = false
@@ -43,6 +44,8 @@ internal class AccountManager(private val host: () -> Activity?) {
         var thunder: ThunderAuth? = null
         @Volatile var http: MediaServerHttp? = null
         @Volatile var discovery: MediaServerDiscovery? = null
+        /** The latest media-server sign-in attempt, for the form's diagnostics. */
+        @Volatile var connect: MediaServerConnectTrace? = null
         var web: AccountWebLogin? = null
         @Volatile var plex: PlexAuth? = null
         var plexPin: PlexAuth.Pin? = null
@@ -113,6 +116,7 @@ internal class AccountManager(private val host: () -> Activity?) {
                 .put("has_password", (s.old?.key?.isNotEmpty() == true || RemoteWebDav.retainsSavedLogin(s.savedWebDavLogin, s.value("base"), s.value("username")))).put("result", s.result)
                 .put("editing_account", s.accountId.isNotEmpty())
             if (s.errorCode.isNotEmpty()) value.put("error_code", s.errorCode)
+            s.connect?.let { value.put("connect", it.snapshot()) }
             s.challenge?.let { c ->
                 value.put("prompt", android.util.Base64.encodeToString(c.prompt, android.util.Base64.NO_WRAP))
                     .put("choices", android.util.Base64.encodeToString(c.choices, android.util.Base64.NO_WRAP))
@@ -233,6 +237,7 @@ internal class AccountManager(private val host: () -> Activity?) {
                 synchronized(s) { if (!s.cancelled) {
                     if (e is MediaServerFailure && e.httpStatus > 0) s.result.put("http_status", e.httpStatus)
                     if (e is CloudLoginFailure) s.errorCode = e.code
+                    s.connect?.takeIf { it.failure === e }?.let { s.errorCode = it.errorCode(e) }
                     s.error = when (e) {
                         is MediaServerFailure -> e.code
                         is CloudLoginFailure -> when (e.reason) {
@@ -346,22 +351,35 @@ internal class AccountManager(private val host: () -> Activity?) {
     }
 
     private fun saveServer(s: Session, app: Context) {
+        val trace = MediaServerConnectTrace(connectSerials.incrementAndGet(), s.provider)
+        s.connect = trace
+        try { saveServer(s, app, trace) } catch (e: Exception) { trace.failed(e, s.cancelled); throw e }
+    }
+
+    private fun saveServer(s: Session, app: Context, trace: MediaServerConnectTrace) {
         val old = s.old
+        val raw = s.value("base")
+        trace.address(raw, null)
+        val address = MediaServerAccount.normalize(raw, s.provider)
+        trace.address(raw, address)
         val candidate = MediaServerAccount(old?.id ?: UUID.randomUUID().toString(), s.value("name").trim().take(80).ifBlank { providerName(s.provider) },
-            MediaServerAccount.address(s.value("base"), s.provider), "", s.provider, old?.userId ?: "", s.value("username").trim())
+            address.base, "", s.provider, old?.userId ?: "", s.value("username").trim())
         val secret = s.value("password")
         val sameLogin = old != null && old.base == candidate.base && old.username == candidate.username && secret.isEmpty()
+        trace.sameLogin = sameLogin
         if (s.provider == "plex") mediaRequire(sameLogin, "Server authentication required")
         val authenticated = if (s.provider in setOf("emby", "jellyfin", "fnos")) {
             if (sameLogin) candidate.copy(key = old!!.key) else MediaServerHttp(candidate).use { http ->
-                s.http = http; check(!s.cancelled); EmbyClient(candidate, http).login(candidate.username, secret)
+                s.http = http; check(!s.cancelled); EmbyClient(candidate, http).login(candidate.username, secret, trace::step)
             }
         } else candidate.copy(key = if (sameLogin) old!!.key else secret)
+        trace.step("probe")
         MediaServerHttp(authenticated).use { http -> s.http = http; check(!s.cancelled); mediaClient(authenticated, http).probe() }
         s.http = null
+        trace.step("save")
         commit(s) { synchronized(MediaServerStore) {
             check(old == null || MediaServerStore.get(app, old.id) == old)
-            MediaServerStore.save(app, authenticated); s.state = "done"; s.inputs.values.forEach { it.clear() }
+            MediaServerStore.save(app, authenticated); trace.succeeded(); s.state = "done"; s.inputs.values.forEach { it.clear() }
         } }
     }
 

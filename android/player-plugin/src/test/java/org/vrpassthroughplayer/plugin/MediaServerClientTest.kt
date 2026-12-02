@@ -289,6 +289,8 @@ class MediaServerClientTest {
                 verify(authorization.contains("DeviceId=\"device\""), "stable device identity")
                 if (path.endsWith("/Users/AuthenticateByName")) {
                     verify(!authorization.contains("Token="), "token sent on login")
+                } else if (path.endsWith("/System/Info/Public")) {
+                    // Public on both servers; sign-in reads it before it has a token.
                 } else if (provider == "jellyfin") {
                     verify(headers["x-emby-token"] == null, "legacy Jellyfin token header")
                     // Jellyfin 12 disables legacy authentication: metadata alone is not authentication.

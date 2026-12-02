@@ -143,8 +143,14 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                     return@submit
                 }
                 val app = context() ?: error("Activity unavailable")
-                val sourcePage = (if (selection.isNotEmpty()) publicPage?.takeIf { it.site == "bilibili" } ?: WebVideoDouyinCapture.page(url,media) ?: WebVideoIqiyiCapture.page(url,media) ?: WebVideoDailymotionCapture.page(url,media) ?: WebVideoOdyseeCapture.page(url,media) ?: WebVideoArchiveCapture.page(url,media) ?: WebVideoNaverCapture.page(url,media) ?: WebVideoRedditCapture.page(url,media) ?: WebVideoStreamableCapture.page(url,media) ?: WebVideoRedBullCapture.page(url,media) ?: WebVideoTedCapture.page(url,media) ?: WebVideoInstagramCapture.page(url,media) ?: WebVideoTikTokCapture.page(url,media) ?: WebVideoTwitchCapture.page(url,media) ?: WebVideoNiconicoCapture.page(url,media) ?: WebVideoYoukuCapture.page(url,media) ?: WebVideoMangoCapture.page(url,media) ?: WebVideoTencentCapture.page(url,media) ?: WebVideoWeiboCapture.page(url, media) else publicPage ?: media?.let { WebVideoBrowserCapture.serverPage(url, it) ?: WebVideoNetworkCapture.page(url, it) })
-                    ?: throw ExtractionFailure("unsupported_page")
+                val sourcePage = (if (selection.isNotEmpty()) publicPage?.takeIf { it.site == "bilibili" } ?: WebVideoDouyinCapture.page(url,media) ?: WebVideoIqiyiCapture.page(url,media) ?: WebVideoDailymotionCapture.page(url,media) ?: WebVideoOdyseeCapture.page(url,media) ?: WebVideoArchiveCapture.page(url,media) ?: WebVideoNaverCapture.page(url,media) ?: WebVideoRedditCapture.page(url,media) ?: WebVideoStreamableCapture.page(url,media) ?: WebVideoRedBullCapture.page(url,media) ?: WebVideoTedCapture.page(url,media) ?: WebVideoInstagramCapture.page(url,media) ?: WebVideoTikTokCapture.page(url,media) ?: WebVideoTwitchCapture.page(url,media) ?: WebVideoNiconicoCapture.page(url,media) ?: WebVideoYoukuCapture.page(url,media) ?: WebVideoCctvCapture.page(url,media) ?: WebVideoMiguCapture.page(url,media) ?: WebVideoMangoCapture.page(url,media) ?: WebVideoTencentCapture.page(url,media) ?: WebVideoWeiboCapture.page(url, media) else publicPage ?: media?.let { WebVideoBrowserCapture.serverPage(url, it) ?: WebVideoNetworkCapture.page(url, it) })
+                    ?: run {
+                        if (selection.isEmpty() && (media != null || browserPage()?.second == url)) {
+                            attempt.stage = "browser_capture"
+                            throw unavailableCapture("current_video", media ?: JSONObject())
+                        }
+                        throw ExtractionFailure("unsupported_page")
+                    }
                 val pgc = sourcePage.site == "bilibili" && sourcePage.id.matches(Regex("(?:ep|ss)[1-9][0-9]{0,19}:1"))
                 val page = if (pgc) WebVideoBilibiliCapture.episodePage(sourcePage, media)
                     ?: throw ExtractionFailure("browser_playback_required") else sourcePage
@@ -157,6 +163,10 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                     media.optString("capture_identity") == selection && WebVideoWeiboCapture.page(url,media) == page
                 val tencentEnabled = bilibiliBeta && selection.isNotEmpty() && page.site == "tencent" && media != null &&
                     media.optString("capture_identity") == selection && WebVideoTencentCapture.page(url,media) == page
+                val cctvEnabled = bilibiliBeta && selection.isNotEmpty() && page.site == "cctv" && media != null &&
+                    media.optString("capture_identity") == selection && WebVideoCctvCapture.page(url,media) == page
+                val miguEnabled = bilibiliBeta && selection.isNotEmpty() && page.site == "migu" && media != null &&
+                    media.optString("capture_identity") == selection && WebVideoMiguCapture.page(url,media) == page
                 val mangoEnabled = bilibiliBeta && selection.isNotEmpty() && page.site == "mgtv" && media != null &&
                     media.optString("capture_identity") == selection && WebVideoMangoCapture.page(url,media) == page
                 val youkuEnabled = bilibiliBeta && selection.isNotEmpty() && page.site == "youku" && media != null &&
@@ -187,9 +197,9 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                     media.optString("capture_identity")==selection && WebVideoDailymotionCapture.page(url,media)==page
                 val iqiyiEnabled = bilibiliBeta && selection.isNotEmpty() && page.site == "iqiyi" && media != null &&
                     media.optString("capture_identity") == selection && WebVideoIqiyiCapture.page(url,media) == page
-                if (bilibiliBeta && !bilibiliEnabled && !douyinEnabled && !weiboEnabled && !tencentEnabled && !mangoEnabled && !youkuEnabled && !iqiyiEnabled && !niconicoEnabled && !twitchEnabled && !tiktokEnabled && !instagramEnabled && !tedEnabled && !redbullEnabled && !naverEnabled && !redditEnabled && !streamableEnabled && !archiveEnabled && !odyseeEnabled && !dailymotionEnabled)
+                if (bilibiliBeta && !bilibiliEnabled && !douyinEnabled && !weiboEnabled && !tencentEnabled && !mangoEnabled && !miguEnabled && !cctvEnabled && !youkuEnabled && !iqiyiEnabled && !niconicoEnabled && !twitchEnabled && !tiktokEnabled && !instagramEnabled && !tedEnabled && !redbullEnabled && !naverEnabled && !redditEnabled && !streamableEnabled && !archiveEnabled && !odyseeEnabled && !dailymotionEnabled)
                     throw ExtractionFailure("browser_playback_required")
-                val browserQuality = networkEnabled || bilibiliEnabled || douyinEnabled || weiboEnabled || tencentEnabled || mangoEnabled || youkuEnabled || iqiyiEnabled || niconicoEnabled || twitchEnabled || tiktokEnabled || instagramEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled
+                val browserQuality = networkEnabled || bilibiliEnabled || douyinEnabled || weiboEnabled || tencentEnabled || mangoEnabled || miguEnabled || cctvEnabled || youkuEnabled || iqiyiEnabled || niconicoEnabled || twitchEnabled || tiktokEnabled || instagramEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled
                 // The browser already selected this quality using the user's site session.
                 // Do not force its member/4K stream through the extractor's default 1080p cap.
                 val maxHeight = WebVideoBrowserCapture.maximumHeight(media, browserQuality, BuildConfig.DEBUG)
@@ -204,7 +214,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                     readBrowserResource(uri, headers, prefix, attempt, deadline)
                 }, capabilities)
                 attempt.stage = "browser_capture"
-                var route = if(dailymotionEnabled) "browser_dailymotion" else if(instagramEnabled) "browser_instagram" else if(odyseeEnabled) "browser_odysee" else if(archiveEnabled) "browser_archive" else if(naverEnabled) "browser_naver" else if(redditEnabled) "browser_reddit" else if(streamableEnabled) "browser_streamable" else if(redbullEnabled) "browser_redbull" else if(tedEnabled) "browser_ted" else if(tiktokEnabled) "browser_tiktok" else if(twitchEnabled) "browser_twitch" else if(niconicoEnabled) "browser_niconico" else if (iqiyiEnabled) "browser_iqiyi" else if (youkuEnabled) "browser_youku" else if (mangoEnabled) "browser_mgtv" else if (tencentEnabled) "browser_tencent" else if (weiboEnabled) "browser_weibo" else if (douyinEnabled) "browser_douyin" else if (bilibiliEnabled) "browser_bilibili" else if (networkEnabled) "browser_network" else "browser_direct"
+                var route = if(dailymotionEnabled) "browser_dailymotion" else if(instagramEnabled) "browser_instagram" else if(odyseeEnabled) "browser_odysee" else if(archiveEnabled) "browser_archive" else if(naverEnabled) "browser_naver" else if(redditEnabled) "browser_reddit" else if(streamableEnabled) "browser_streamable" else if(redbullEnabled) "browser_redbull" else if(tedEnabled) "browser_ted" else if(tiktokEnabled) "browser_tiktok" else if(twitchEnabled) "browser_twitch" else if(niconicoEnabled) "browser_niconico" else if (iqiyiEnabled) "browser_iqiyi" else if (youkuEnabled) "browser_youku" else if (cctvEnabled) "browser_cctv" else if (miguEnabled) "browser_migu" else if (mangoEnabled) "browser_mgtv" else if (tencentEnabled) "browser_tencent" else if (weiboEnabled) "browser_weibo" else if (douyinEnabled) "browser_douyin" else if (bilibiliEnabled) "browser_bilibili" else if (networkEnabled) "browser_network" else "browser_direct"
                 val session by lazy { attempt.stage = "session"; cookies(page.url) }
                 val legacy = if (!browserQuality || media.optBoolean("server")) media?.let {
                     WebVideoBrowserCapture.formats(it, if (it.optBoolean("server")) org.json.JSONArray() else session) { uri, headers ->
@@ -233,6 +243,8 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                     else if (douyinEnabled) WebVideoDouyinCapture.resolve(page, media, network)
                     else if (weiboEnabled) WebVideoWeiboCapture.resolve(page, media, network)
                     else if (tencentEnabled) WebVideoTencentCapture.resolve(page,media,network)
+                    else if (cctvEnabled) WebVideoCctvCapture.resolve(page,media,network)
+                    else if (miguEnabled) WebVideoMiguCapture.resolve(page,media,network)
                     else if (mangoEnabled) WebVideoMangoCapture.resolve(page,media,network)
                     else if(twitchEnabled) WebVideoTwitchCapture.resolve(page,media,network)
                     else if(tiktokEnabled) WebVideoTikTokCapture.resolve(page,media,network)
@@ -346,6 +358,10 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                     if(niconicoEnabled && !WebVideoNiconicoCapture.keeps(page,media,latest,selected.video))
                         throw ExtractionFailure("browser_stream_changed")
                     if (youkuEnabled && !WebVideoYoukuCapture.keeps(page,media,latest,selected.video))
+                        throw ExtractionFailure("browser_stream_changed")
+                    if (cctvEnabled && !WebVideoCctvCapture.keeps(page,media,latest,selected.video))
+                        throw ExtractionFailure("browser_stream_changed")
+                    if (miguEnabled && !WebVideoMiguCapture.keeps(page,media,latest,selected.video))
                         throw ExtractionFailure("browser_stream_changed")
                     if (mangoEnabled && !WebVideoMangoCapture.keeps(page,media,latest,selected.video))
                         throw ExtractionFailure("browser_stream_changed")

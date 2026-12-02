@@ -18,9 +18,9 @@ class WebBrowserIqiyiTest {
         assertEquals(plan.toString(),WebBrowserIqiyi.resourcePlan(item,page)!!.toString())
         packed.put("rows",encoded+"[]")
         assertNull(WebBrowserIqiyi.metadata(item,page))
-        val text=plan.getString("playlist");assertTrue(text.length>256*1024)
-        assertEquals(436,plan.getJSONArray("requests").length())
-        for(i in 0 until 436) {
+        val text=plan.getString("playlist");assertTrue(text.length>512*1024)
+        assertEquals(956,plan.getJSONArray("requests").length())
+        for(i in 0 until 956) {
             val expected="https://declared.test/current.ts?start=${i*188}&end=${(i+1)*188}&contentlength=188&sd=${i*1000}&qd_tvid=42&issued=UNIT%2bEXACT%3D&opaque=${"ab".repeat(256)}"
             assertEquals(expected,plan.getJSONArray("requests").getJSONObject(i).getString("url"))
             assertTrue(text.contains(expected+"\n"))
@@ -29,7 +29,7 @@ class WebBrowserIqiyiTest {
     @Test fun corruptOrAmbiguousPackedTimelinesCannotPassTheNormalParser() {
         val edits:List<(JSONObject)->Unit> = listOf(
             { it.put("playlist","#EXTM3U") },
-            { it.getJSONObject("playlist_delta").put("chars",512*1024+1) },
+            { it.getJSONObject("playlist_delta").put("chars",768*1024+1) },
             { it.getJSONObject("playlist_delta").put("chars","300000") },
             { it.getJSONObject("playlist_delta").put("version",1.0) },
             { it.getJSONObject("playlist_delta").getJSONArray("rows").getJSONArray(0).put(0,1) },
@@ -42,6 +42,40 @@ class WebBrowserIqiyiTest {
             val item=largeWire();edit(item.getJSONObject("iqiyi"));assertNull(WebBrowserIqiyi.metadata(item,item.getString("frame")))
         }
     }
+    @Test fun reusesALargeDeclarationOnlyWhileTheCompleteTimelineAndCurrentElementStillMatch() {
+        val original = largeWire()
+        val address = original.getString("frame")
+        val declaration = original.getJSONObject("iqiyi")
+        val revision = declaration.getString("revision")
+        val packed = declaration.getJSONObject("playlist_delta")
+        packed.put("version", 2).put("rows", packed.getJSONArray("rows").toString())
+        assertNotNull(WebBrowserIqiyi.metadata(original, address))
+
+        val report = JSONObject(original.toString()).put("time", 12.5)
+        assertNotNull(WebBrowserIqiyi.metadata(report, address))
+        report.put("protected", true)
+        assertNull(WebBrowserIqiyi.metadata(report, address))
+        report.put("protected", false).put("iqiyi_source", "blob:other")
+        assertNull(WebBrowserIqiyi.metadata(report, address))
+        report.put("iqiyi_source", original.getString("iqiyi_source"))
+
+        val altered = report.getJSONObject("iqiyi")
+        assertEquals(revision, altered.getString("revision"))
+        val alteredPacked = altered.getJSONObject("playlist_delta")
+        alteredPacked.put("version", 2.0)
+        assertNull(WebBrowserIqiyi.metadata(report, address))
+        alteredPacked.put("version", 2)
+        val size = alteredPacked.getInt("chars")
+        alteredPacked.put("chars", size.toDouble())
+        assertNull(WebBrowserIqiyi.metadata(report, address))
+        alteredPacked.put("chars", size)
+        val rows = JSONArray(alteredPacked.getString("rows"))
+        rows.getJSONArray(0).put(2, "#EXBADU")
+        alteredPacked.put("rows", rows.toString())
+        assertNull(WebBrowserIqiyi.metadata(report, address))
+        assertEquals(956, WebBrowserIqiyi.resourcePlan(original, address)!!.getJSONArray("requests").length())
+    }
+
     private fun url(start: Int,end: Int,host: String="new-cdn.test")="https://$host/current.ts?start=$start&end=$end&contentlength=${end-start}&sd=${if(start>=188)2000 else 0}&qd_tvid=42&signature=EXACT"
     private fun record(start: Int,end: Int,cookie: String)=JSONObject().put("url",url(start,end)).put("kind","segment")
         .put("at",System.currentTimeMillis()).put("mime","application/octet-stream").put("headers",JSONObject().put("cookie",cookie))
@@ -97,6 +131,26 @@ class WebBrowserIqiyiTest {
         m.getJSONObject("iqiyi").getJSONArray("dispatchers").getJSONObject(0).put("end",188)
         assertNull(WebBrowserIqiyi.resourcePlan(m,page))
     }
+    @Test fun repeatedProgrammeSelectorsMustAgreeAndKeepTheExactResourceAddresses() {
+        val m=item();val data=m.getJSONObject("iqiyi")
+        val originalPlaylist=data.getString("playlist")
+        val repeatedPlaylist=originalPlaylist.replace("qd_tvid=42", "qd_tvid=42&qd_tvid=42")
+        val dispatcher=url(0,752,"declared.test")+"&qd_tvid=42"
+        data.put("playlist",repeatedPlaylist).put("dispatch_duration_ms",10000).put("dispatch_status","selected_level")
+            .put("dispatchers",JSONArray().put(JSONObject().put("url",dispatcher).put("source_id","current").put("start",0).put("end",752)))
+        val plan=WebBrowserIqiyi.resourcePlan(m,page)!!
+        assertEquals(dispatcher,plan.getJSONArray("files").getJSONObject(0).getString("url"))
+        assertTrue(plan.getString("playlist").contains("qd_tvid=42&qd_tvid=42&signature=EXACT"))
+
+        data.put("playlist",repeatedPlaylist.replace("&qd_tvid=42&signature", "&qd_tvid=43&signature"))
+        assertNull(WebBrowserIqiyi.metadata(m,page))
+        data.put("playlist",repeatedPlaylist.replace("start=188", "start=188&start=188"))
+        assertNull(WebBrowserIqiyi.metadata(m,page))
+        data.put("playlist",repeatedPlaylist.replace("qd_tvid=42", "qd_tvid=43"))
+        assertNull(WebBrowserIqiyi.metadata(m,page))
+        data.put("playlist",repeatedPlaylist).getJSONArray("dispatchers").getJSONObject(0).put("url",dispatcher+"&qd_tvid=43")
+        assertNull(WebBrowserIqiyi.resourcePlan(m,page))
+    }
     @Test fun sdkTimeAnchorsNormalizeRoundedExtinfWithoutChangingRangeUrls() {
         val m=item();m.getJSONObject("iqiyi").put("dispatch_duration_ms",10000).put("dispatch_status","selected_level")
             .put("dispatchers",JSONArray().put(JSONObject().put("url",url(0,752,"declared.test")).put("source_id","current").put("start",0).put("end",752)))
@@ -145,6 +199,31 @@ class WebBrowserIqiyiTest {
             }
             data.put("playlist",playlist).put("sdk_duration_ms",dispatchMs+1)
             assertNull(WebBrowserIqiyi.resourcePlan(m,page))
+        }
+    }
+    @Test fun zeroExtinfAtTheExactEndRetainsTheFinalContiguousBytesWithoutAddingPlaybackTime() {
+        val item=item();val data=item.getJSONObject("iqiyi")
+        val previous=url(188,752,"declared.test")
+        val terminal=url(752,940,"declared.test").replace("sd=2000","sd=9367")
+        val body="#EXTM3U\n#EXTINF:2,\n${url(0,188,"declared.test")}\n#EXTINF:7,\n$previous\n#EXTINF:0,\n$terminal\n#EXT-X-ENDLIST\n"
+        data.put("playlist",body).put("dispatch_duration_ms",9367).put("sdk_duration_ms",9367)
+            .put("dispatch_status","selected_level").put("dispatchers",JSONArray().put(JSONObject()
+                .put("url",url(0,940,"declared.test")).put("source_id","current").put("start",0).put("end",940)))
+        val plan=WebBrowserIqiyi.resourcePlan(item,page)!!
+        val requests=plan.getJSONArray("requests")
+        assertEquals(2,requests.length())
+        val last=requests.getJSONObject(1)
+        assertEquals(previous,last.getString("url"))
+        assertEquals(940L,last.getLong("end"))
+        assertEquals(terminal,last.getString("terminal_url"))
+        val normalized=plan.getString("playlist")
+        assertFalse(normalized.contains(terminal))
+        val lastDuration=normalized.lineSequence().last { it.startsWith("#EXTINF:") }.substringAfter(':').substringBefore(',').toDouble()
+        assertEquals(7.367,lastDuration,1e-9)
+        assertNull(WebBrowserIqiyi.plan(item,page))
+        for(altered in listOf(terminal.replace("start=752","start=753"),terminal.replace("declared.test","other.test"),terminal.replace("sd=9367","sd=9368"))) {
+            data.put("playlist",body.replace(terminal,altered))
+            assertNull(WebBrowserIqiyi.resourcePlan(item,page))
         }
     }
     @Test fun zeroExtinfNeedsASubsecondSpanOnTheCurrentSdkTimeline() {

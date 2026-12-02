@@ -12,20 +12,23 @@ function fixture(){
 }
 
 test('large complete declarations use the checked JS-to-JVM lossless transport vector',()=>{
-  const f=largeFixture(),data=context.capture(f.view,page,f.dom);
-  assert.equal(data.ready,true);assert.ok(context.bind(f.video,data));
+  const f=largeFixture(956),data=context.capture(f.view,page,f.dom);
+  assert.equal(data.ready,true,data.status);assert.ok(context.bind(f.video,data));
   const wire=vm.runInContext('Thru3DIqiyi.transport',context)(data);
-  assert.ok(f.playlist.length>256*1024);assert.ok(f.playlist.length<512*1024);
+  assert.ok(f.playlist.length>512*1024);assert.ok(f.playlist.length<768*1024);
   assert.equal(wire.playlist,undefined);assert.equal(wire.playlist_delta.chars,f.playlist.length);
   assert.ok(JSON.stringify(wire).length<128*1024);
   const vector=JSON.parse(fs.readFileSync(__dirname+'/../resources/iqiyi-large-wire.json','utf8'));
   const expected=vector.iqiyi.playlist_delta;
   vector.iqiyi.playlist_delta={...expected,version:2,rows:JSON.stringify(expected.rows)};
   assert.deepEqual(JSON.parse(JSON.stringify(wire)),vector.iqiyi);
-  assert.equal(context.matches(data,{kind:'segment',url:f.url(435),at:Date.now()}),true);
+  assert.equal(context.matches(data,{kind:'segment',url:f.url(955),at:Date.now()}),true);
   const old=wire.playlist_delta;f.track.m3u8=f.playlist.replace('UNIT%2bEXACT','CHANGED%2bEXACT');
   const next=context.capture(f.view,page,f.dom),updated=vm.runInContext('Thru3DIqiyi.transport',context)(next);
   assert.notEqual(updated.playlist_delta,old);assert.notEqual(next.revision,data.revision);
+  const record={kind:'segment',url:f.url(955).replace('UNIT%2bEXACT','CHANGED%2bEXACT'),at:Date.now()};
+  assert.equal(context.matches(data,record),false);
+  assert.equal(context.matches(next,record),true);
 });
 
 test('a long declaration and scoped request history fit in the same Android media report',()=>{
@@ -58,9 +61,9 @@ test('a long declaration and scoped request history fit in the same Android medi
 });
 
 test('packing never truncates an oversized declaration or hides a protected tail',()=>{
-  const f=largeFixture();f.track.m3u8=f.playlist+'#EXT-X-KEY:METHOD=SAMPLE-AES,URI="PRIVATE"\n';
+  const f=largeFixture(956);f.track.m3u8=f.playlist+'#EXT-X-KEY:METHOD=SAMPLE-AES,URI="PRIVATE"\n';
   assert.equal(context.capture(f.view,page,f.dom).status,'protected_manifest');
-  f.track.m3u8='#EXTM3U\n#'+'x'.repeat(512*1024);
+  f.track.m3u8='#EXTM3U\n#'+'x'.repeat(768*1024);
   assert.equal(context.capture(f.view,page,f.dom).status,'oversize_playlist');
 });
 test('captures exactly the website-selected decoded item and track, but never grants protection clearance',()=>{
@@ -250,6 +253,25 @@ test('rounded playlist totals can differ when the last declared segment ends at 
   }
 });
 
+test('a zero-duration end marker anchors a rounded timeline only when its bytes are adjacent',()=>{
+  const f=fixture();
+  const head='https://declared.test/currentfile.ts?start=0&end=188&contentlength=188&sd=0';
+  const end='https://declared.test/currentfile.ts?start=188&end=376&contentlength=188&sd=24367';
+  const playlist=`#EXTM3U\n#EXTINF:24,\n${head}\n#EXTINF:0,\n${end}\n#EXT-X-ENDLIST`;
+  f.track.duration=24;f.info.duration=24367;
+  f.track.m3u8=playlist;
+  f.view.playback.playingPlayback._mvInfo={tvid:'42',levelInfoArr:[{vid:'currentstream',bid:500,duration:24367,
+    fragmentList:[{sourceID:'currentfile',sPos:0,ePos:376,dispatchUrl:'//dispatch.test/currentfile.ts?issued=private'}]}]};
+  const data=context.capture(f.view,page,f.dom);
+  assert.equal(data.playlist_end_ms,24367);
+  assert.ok(context.bind(f.video,data));
+  for(const altered of [end.replace('start=188','start=189'),end.replace('contentlength=188','contentlength=187'),
+    end.replace('declared.test','other.test'),end.replace('sd=24367','sd=24368')]){
+    f.track.m3u8=playlist.replace(end,altered);
+    assert.equal(context.bind(f.video,context.capture(f.view,page,f.dom)),null);
+  }
+});
+
 function controllable(){
   const f=fixture();f.track.m3u8='#EXTM3U\n#EXTINF:25,\nhttps://declared.test/currentfile.ts?start=0&end=188&contentlength=188&sd=0\n#EXT-X-ENDLIST';
   const playback=f.view.playback;
@@ -263,6 +285,16 @@ test('retained return uses the bound SDK seek in milliseconds without keyframe s
   f.calls.length=0;assert.equal(context.restore(f.view,f.video,f.data,12,true),true);
   assert.deepEqual(f.calls,['pause',['seek',12000,false],'play']);assert.equal(f.video.paused,false);
 });
+test('paused episode returns stop before the selected outro without changing a requested resume',()=>{
+  const f=controllable();
+  Object.assign(f.data,{dispatch_duration_ms:24367,sdk_duration_ms:24367,playlist_end_ms:24367,playlist_duration:24});
+  assert.equal(context.restore(f.view,f.video,f.data,24.8,false),true);
+  assert.ok(Math.abs(f.calls[1][1]-21930.3)<.0001);
+  assert.equal(f.video.paused,true);
+  f.calls.length=0;
+  assert.equal(context.restore(f.view,f.video,f.data,24.8,true),true);
+  assert.deepEqual(f.calls,['pause',['seek',24800,false],'play']);
+});
 test('SDK return cannot invoke getters, another programme or detached/replaced media',()=>{
   for(const mutate of [f=>{f.info.id='next';},f=>{f.info.type='Ad';},f=>{delete f.view.playback._element;},f=>{f.video.isConnected=false;},f=>{f.video.currentSrc='blob:other';}]){
     const f=controllable();mutate(f);assert.equal(context.restore(f.view,f.video,f.data,20,false),false);assert.deepEqual(f.calls,[]);
@@ -270,4 +302,77 @@ test('SDK return cannot invoke getters, another programme or detached/replaced m
   for(const value of [NaN,Infinity,-1,26]){const f=controllable();assert.equal(context.restore(f.view,f.video,f.data,value,false),false);assert.deepEqual(f.calls,[]);}
   const f=controllable();let getters=0;Object.defineProperty(f.view.playback,'seek',{get(){getters++;return ()=>{};}});
   assert.equal(context.restore(f.view,f.video,f.data,20,false),false);assert.equal(getters,0);assert.deepEqual(f.calls,[]);
+});
+
+function feedFixture() {
+  const cards=[];
+  const rect=top=>({left:1,right:1600,top,bottom:top+764});
+  const root={getBoundingClientRect:()=>rect(65),querySelectorAll:()=>cards.map(card=>card.video)};
+  function card(index, programme, top) {
+    const item=largeFixture(24);
+    const sdk=item.view.playback, active=sdk.playingPlayback, video=item.video;
+    const track={...item.track,m3u8:item.playlist.replaceAll('qd_tvid=42','qd_tvid='+programme)};
+    active._info.id=active._mvInfo.tvid=programme;
+    active._mvInfo.videoList=[track];
+    const fragment=active._mvInfo.levelInfoArr[0].fragmentList[0];
+    fragment.dispatchUrl=fragment.dispatchUrl.replace('qd_tvid=42','qd_tvid='+programme);
+    video.currentSrc='blob:feed-'+index;
+    video.currentTime=1;
+    const slot={video,sdk,track,top,calls:[]};
+    const owner={getAttribute:name=>name==='data-index'?String(index):null};
+    video.getBoundingClientRect=()=>rect(slot.top);
+    video.closest=selector=>selector==='.iq-multi-video-item'?owner:selector.startsWith('#mainFeedPlayerBox')?root:null;
+    sdk.pause=()=>{slot.calls.push('pause');video.paused=true;};
+    sdk.seek=(time,snap)=>{slot.calls.push(['seek',time,snap]);video.currentTime=time/1000;return time;};
+    cards.push(slot);
+    return slot;
+  }
+  const first=card(0,'42',65),second=card(1,'43',829),preload=card(2,'44',829);
+  const view={QiyiPlayerProphetData:{tvId:'42'},playback:first.sdk};
+  const dom={querySelector:()=>root,defaultView:{innerWidth:1600,innerHeight:876,getComputedStyle:()=>({visibility:'visible',opacity:'1'})}};
+  return {first,second,preload,view,dom};
+}
+
+test('the visible feed keeps its own playable SDK as the global advances, including same-document return',()=>{
+  const {first,second,preload,view,dom}=feedFixture();
+  const address=page+'?playertype=immersiveShort';
+  first.video.readyState=0;
+  assert.equal(context.capture(view,address,dom).status,'not_decoded');
+  first.video.readyState=4;
+  view.playback=second.sdk;
+  const initial=context.capture(view,address,dom);
+  assert.equal(initial.tvid,'42');assert.equal(initial.feed,true);
+  assert.ok(context.bind(first.video,initial));assert.equal(context.bind(second.video,initial),null);
+  assert.equal(context.bind({...first.video},initial),null);
+  assert.equal(context.restore(view,first.video,initial,16,false),true);
+  assert.deepEqual(first.calls,['pause',['seek',16000,false],'pause']);
+  assert.deepEqual(second.calls,[]);
+
+  first.top=-699;second.top=65;view.playback=preload.sdk;
+  const current=context.capture(view,address,dom);
+  assert.equal(current.tvid,'43');assert.equal(current.page,initial.page);
+  assert.notEqual(current.revision,initial.revision);
+  assert.ok(context.bind(second.video,current));assert.equal(context.bind(preload.video,current),null);
+  const request={kind:'segment',at:Date.now(),url:'https://cdn.test/current.ts?qd_tvid=43&token=UNIT'};
+  assert.equal(context.matches(current,request),true);
+  for(const url of [request.url.replace('qd_tvid=43&',''),request.url.replace('43','44'),request.url+'&qd_tvid=42']){
+    assert.equal(context.matches(current,{...request,url}),false);
+  }
+  assert.equal(context.restore(view,second.video,current,12,false),true);
+  assert.deepEqual(second.calls,['pause',['seek',12000,false],'pause']);assert.deepEqual(preload.calls,[]);
+});
+
+test('an ambiguous foreground, replaced feed programme on an old blob, and protection all prevent binding',()=>{
+  const {first,second,preload,view,dom}=feedFixture();
+  second.top=65;
+  assert.equal(context.capture(view,page,dom).status,'wrong_element');
+  first.top=-699;view.playback=second.sdk;
+  assert.ok(context.bind(second.video,context.capture(view,page,dom)));
+  view.playback=preload.sdk;
+  preload.sdk._element=second.video;
+  assert.equal(context.capture(view,page,dom).status,'wrong_item');
+  second.video.currentSrc='blob:feed-replaced';
+  assert.equal(context.capture(view,page,dom).tvid,'44');
+  second.video.mediaKeys={};
+  assert.equal(context.capture(view,page,dom).status,'not_decoded');
 });

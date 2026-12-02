@@ -34,6 +34,10 @@ var _native_status := 0.0
 var _native_updates := 0
 var gpu_source := "unavailable"
 var reason := "starting"
+## frame_budget with frames delivered on time and CPU inside its reserve: only the GPU's 30% reserve
+## is missing. A raised eye buffer (3381x3542 per eye on one Quest 3, 2026-12-01) sits here for
+## the whole photo session, so callers may let work the reader is about to wait for anyway proceed.
+var gpu_reserve_only := false
 
 func tick(owner: Node, delta: float, enabled: bool) -> void:
 	if not enabled or not Methods.supports(owner.platform, "background_resource_policy"):
@@ -131,6 +135,7 @@ func observe(cpu_ms: float, gpu_ms: float, frame_ms: float, target_ms: float, de
 		if preview_job_active and _preview_baseline_ms > 0.0:
 			stall_ms = minf(75.0, maxf(target_ms * 2.2, _preview_baseline_ms * 1.8))
 	if not valid or not policy.get("work", false) or frame_ms > stall_ms:
+		gpu_reserve_only = false
 		reason = "gpu_unavailable" if not frame_cadence_only and (not is_finite(gpu_ms) or gpu_ms <= 0.0) else ("resources" if not policy.get("work", false) else "frame_stall")
 		_cpu.clear(); _gpu.clear(); _frames.clear(); _assess_seconds = 0.0
 		defer_work(); return
@@ -139,8 +144,9 @@ func observe(cpu_ms: float, gpu_ms: float, frame_ms: float, target_ms: float, de
 		_cpu.remove_at(0); _gpu.remove_at(0); _frames.remove_at(0)
 	_assess_seconds += delta; samples += 1
 	if _cpu.size() < MIN_SAMPLES or _assess_seconds < 0.25: return
-	var safe := _preview_cadence_ok(target_ms) if frame_cadence_only else (
-		_p95(_frames) <= 1.25 and _p95(_cpu) <= 1.0 - frame_reserve and _p95(_gpu) <= 1.0 - frame_reserve)
+	var frames_cpu_ok := not frame_cadence_only and _p95(_frames) <= 1.25 and _p95(_cpu) <= 1.0 - frame_reserve
+	var safe := _preview_cadence_ok(target_ms) if frame_cadence_only else (frames_cpu_ok and _p95(_gpu) <= 1.0 - frame_reserve)
+	gpu_reserve_only = not safe and frames_cpu_ok
 	if safe:
 		stable += _assess_seconds; reason = "ready" if stable >= stable_seconds and cooldown <= 0 else "settling"
 	else:
@@ -180,7 +186,7 @@ func resident_limit(current_bytes: int) -> int:
 	return mini(int(policy.get("cache_limit", 0)), current_bytes + int(policy.get("spare_bytes", 0)) / 4)
 
 func report() -> Dictionary:
-	return {"reason":reason,"gpu_source":gpu_source,"frame_cadence_only":frame_cadence_only,"stable_s":snappedf(stable,.01),"cooldown_s":snappedf(cooldown,.01),
+	return {"reason":reason,"gpu_source":gpu_source,"frame_cadence_only":frame_cadence_only,"stable_s":snappedf(stable,.01),"gpu_reserve_only":gpu_reserve_only,"cooldown_s":snappedf(cooldown,.01),
 		"preview_baseline_ms":snappedf(_preview_baseline_ms,.01),
 		"native_status":_native_status,"native_updates":_native_updates,
 		"samples":samples,"cpu_p95":_p95(_cpu) if not _cpu.is_empty() else 0,"gpu_p95":_p95(_gpu) if not _gpu.is_empty() else 0,
@@ -202,7 +208,7 @@ func stop_measurement() -> void:
 
 func stop() -> void:
 	stop_measurement()
-	policy = {}; poll_at = 0; stable = 0.0; samples = 0; cooldown = 0.0
+	policy = {}; poll_at = 0; stable = 0.0; samples = 0; cooldown = 0.0; gpu_reserve_only = false
 	_cpu.clear(); _gpu.clear(); _frames.clear(); _assess_seconds = 0.0
 	_last_frame_usec = 0
 	_preview_baseline_ms = 0.0

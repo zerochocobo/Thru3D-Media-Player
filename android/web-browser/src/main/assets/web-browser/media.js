@@ -261,6 +261,104 @@
     Object.assign(mangoButton.overlay.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
     mangoButton.host.hidden=!Thru3DPlayButton.visible(target.video);mangoButton.enabled(true);
   };
+  const cctvPage = () => typeof Thru3DCctv !== 'undefined' && window===window.top && Thru3DCctv.page(location.href);
+  let cctvEnabled = !!cctvPage(), cctvActionEnabled = false, cctvGraph = [];
+  let cctvButton = null, cctvChoice = null, cctvClick = 0;
+  const currentCctv = video => {
+    if (!cctvEnabled || !video) return null;
+    const data = Thru3DCctv.binding(document,video,cctvGraph,v=>encrypted.has(v) || !!v.mediaKeys);
+    const request = data && network.find(r=>r.kind==='hls' && r.url===data.manifest &&
+      r.original_url===r.url && Object.keys(r.headers || {}).length>0);
+    return request ? {data,request} : null;
+  };
+  const syncCctvButton = target => {
+    const mount = document.fullscreenElement || document.body;
+    if (!cctvActionEnabled || !target?.video.isConnected || !mount || suspended) {
+      cctvButton?.dispose(); cctvButton = null; return;
+    }
+    const old = cctvButton?.target;
+    if (!old || !cctvButton.host.isConnected || cctvButton.overlay.parentElement!==mount || old.video!==target.video || old.revision!==target.revision) {
+      cctvButton?.dispose();
+      const overlay = document.createElement('span');
+      overlay.dataset.thru3dPlayOverlay = 'cctv';
+      overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:2147482990;';
+      mount.append(overlay);
+      const activate = () => {
+        const chosen = cctvButton?.target;
+        if (closed || suspended || pauseLease || !cctvActionEnabled || !chosen ||
+            mediaEpoch.get(chosen.video)?.id!==chosen.epoch || chosen.video.currentSrc!==chosen.source ||
+            currentCctv(chosen.video)?.data.revision!==chosen.revision) return;
+        cctvChoice = {...chosen,at:Date.now(),request:++cctvClick};
+        changed();
+      };
+      const control = Thru3DPlayButton.create(document,overlay,'cctv',activate);
+      cctvButton = {...control,overlay,target,activate,dispose(){control.dispose();overlay.remove();}};
+    } else cctvButton.target = target;
+    const rect = target.video.getBoundingClientRect();
+    Object.assign(cctvButton.overlay.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
+    cctvButton.enabled(true);
+  };
+  if (cctvEnabled) {
+    const actionEvent = event => event.isTrusted && cctvButton?.interactive() && (event.composedPath?.() || []).includes(cctvButton.host);
+    for (const name of ['pointerdown','mousedown','touchstart','pointerup','mouseup','touchend']) addEventListener(name,event=>{
+      if (actionEvent(event)) event.stopImmediatePropagation();
+    },true);
+    addEventListener('click',event=>{
+      if (!actionEvent(event)) return;
+      event.preventDefault(); event.stopImmediatePropagation(); cctvButton.activate();
+    },true);
+  }
+  const miguPage = () => typeof Thru3DMigu !== 'undefined' && window===window.top && Thru3DMigu.page(location.href);
+  let miguEnabled = !!miguPage(), miguActionEnabled = false, miguGraph = [];
+  let miguTracker = null, miguButton = null, miguChoice = null, miguClick = 0;
+  const currentMigu = (video, live) => {
+    if (!miguEnabled || !video) return null;
+    const data = miguTracker?.binding(video, live, miguGraph, v=>encrypted.has(v) || !!v.mediaKeys);
+    const request = data && network.find(r=>r.kind==='hls' && r.url===data.manifest &&
+      r.original_url===r.url && Object.keys(r.headers || {}).length>0);
+    return request ? {data, request} : null;
+  };
+  const syncMiguButton = target => {
+    if (typeof Thru3DPlayButton === 'undefined') return;
+    const box = target && Thru3DMigu.playerBox(target.video,miguPage());
+    const mount = document.fullscreenElement || document.body;
+    if (!miguActionEnabled || !target?.video.isConnected || !box || !mount || suspended) {
+      miguButton?.dispose(); miguButton = null; return;
+    }
+    const old = miguButton?.target;
+    if (!old || !miguButton.host.isConnected || miguButton.overlay.parentElement!==mount || old.video!==target.video || old.revision!==target.revision) {
+      miguButton?.dispose();
+      const overlay = document.createElement('span');
+      overlay.dataset.thru3dPlayOverlay = 'migu';
+      overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:2147482990;';
+      mount.append(overlay);
+      const activate = () => {
+        const chosen = miguButton?.target;
+        if (closed || suspended || pauseLease || !miguActionEnabled || !chosen ||
+            mediaEpoch.get(chosen.video)?.id!==chosen.epoch || chosen.video.currentSrc!==chosen.source) return;
+        const live = Array.from(box.querySelectorAll('video')).slice(0,12);
+        if (currentMigu(chosen.video,live)?.data.revision!==chosen.revision) return;
+        miguChoice = {...chosen,at:Date.now(),request:++miguClick};
+        changed();
+      };
+      const control = Thru3DPlayButton.create(document,overlay,'migu',activate);
+      miguButton = {...control,overlay,target,activate,dispose(){control.dispose();overlay.remove();}};
+    } else miguButton.target = target;
+    const rect = target.video.getBoundingClientRect();
+    Object.assign(miguButton.overlay.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
+    miguButton.host.hidden = !Thru3DPlayButton.visible(target.video);
+    miguButton.enabled(true);
+  };
+  if (miguEnabled) {
+    const actionEvent = event => event.isTrusted && miguButton?.interactive() && (event.composedPath?.() || []).includes(miguButton.host);
+    for (const name of ['pointerdown','mousedown','touchstart','pointerup','mouseup','touchend']) addEventListener(name,event=>{
+      if (actionEvent(event)) event.stopImmediatePropagation();
+    },true);
+    addEventListener('click',event=>{
+      if (!actionEvent(event)) return;
+      event.preventDefault(); event.stopImmediatePropagation(); miguButton.activate();
+    },true);
+  }
   let youkuEnabled = typeof Thru3DYouku !== 'undefined' && !!Thru3DYouku.page(location.href), youkuActionEnabled=false, youkuData=[], youkuCapture={};
   let youkuButton = null, youkuChoice = null, youkuClick = 0;
   const youkuActionEvent = event => event.isTrusted && youkuButton && youkuButton.interactive() && (event.composedPath?.() || []).includes(youkuButton.host);
@@ -700,6 +798,9 @@
   };
   let iqiyiEnabled = typeof Thru3DIqiyi !== 'undefined' && !!Thru3DIqiyi.page(location.href), iqiyiActionEnabled=false;
   let iqiyiButton = null, iqiyiChoice = null, iqiyiClick = 0;
+  const observeIqiyiFeed = () => {
+    if (iqiyiEnabled) Thru3DIqiyi.observeFeedPlayer(document.defaultView?.wrappedJSObject,document);
+  };
   const iqiyiActionEvent = event => event.isTrusted && iqiyiButton && iqiyiButton.interactive() && (event.composedPath?.() || []).includes(iqiyiButton.host);
   // Iqiyi player installs document-wide gesture handlers. Reserve only events on
   // our own shadow action, before those handlers can capture or cancel the click.
@@ -713,7 +814,7 @@
   const syncIqiyiButton = target => {
     if (typeof Thru3DPlayButton === 'undefined') return;
     // Keep the action outside Iqiyi player's managed child tree and event root.
-    const box = target?.video.closest?.('#outlayer');
+    const box = target && Thru3DIqiyi.playerBox(target.video);
     const mount=document.fullscreenElement||document.body;
     if (!iqiyiEnabled || !iqiyiActionEnabled || !target?.video.isConnected || !box || !mount) {iqiyiButton?.dispose();iqiyiButton=null;return;}
     const old=iqiyiButton?.target;
@@ -723,7 +824,9 @@
       overlay.style.cssText='position:fixed;pointer-events:none;z-index:2147482990;';mount.append(overlay);
       const activate=()=>{
         const current=iqiyiButton?.target;
-        if(closed||suspended||pauseLease||!current||!iqiyiEnabled||!iqiyiActionEnabled||current.page!==location.href||current.video.currentSrc!==current.source||mediaEpoch.get(current.video)?.id!==current.epoch)return;
+        if(closed||suspended||pauseLease||!current||!iqiyiEnabled||!iqiyiActionEnabled||current.page!==location.href||current.video.currentSrc!==current.source||mediaEpoch.get(current.video)?.id!==current.epoch||encrypted.has(current.video))return;
+        const selected=Thru3DIqiyi.binding(current.video,Thru3DIqiyi.capture(document.defaultView?.wrappedJSObject,location.href,document));
+        if(!selected||selected.id+':'+selected.revision!==current.key||selected.feed&&!network.some(item=>Thru3DIqiyi.matches(selected,item)))return;
         iqiyiReturnPause=null;iqiyiChoice={...current,at:Date.now(),request:++iqiyiClick};changed();
       };
       const control=Thru3DPlayButton.create(document,overlay,'iqiyi',activate);
@@ -1019,12 +1122,12 @@
   };
   const networkContext = (reset = false) => {
     traceNaverNetwork('context',reset);
-    try { networkPort?.postMessage({ type: "context", page: location.href, enabled: networkEnabled, bilibili: bilibiliEnabled, douyin: douyinEnabled, weibo: weiboEnabled, tencent:tencentEnabled, mango:mangoEnabled, youku:youkuEnabled, iqiyi:iqiyiEnabled, niconico:niconicoEnabled, niconico_rendered:niconicoRendered, twitch:twitchEnabled, tiktok:tiktokEnabled, instagram:instagramEnabled, ted:tedEnabled, redbull:redbullEnabled, streamable:streamableEnabled, reddit:redditEnabled,naver:naverEnabled, archive:archiveEnabled, odysee:odyseeEnabled, dailymotion:dailymotionEnabled, reset }); } catch (_) {}
+    try { networkPort?.postMessage({ type: "context", page: location.href, enabled: networkEnabled, bilibili: bilibiliEnabled, douyin: douyinEnabled, weibo: weiboEnabled, tencent:tencentEnabled, mango:mangoEnabled, migu:miguEnabled, cctv:cctvEnabled, youku:youkuEnabled, iqiyi:iqiyiEnabled, niconico:niconicoEnabled, niconico_rendered:niconicoRendered, twitch:twitchEnabled, tiktok:tiktokEnabled, instagram:instagramEnabled, ted:tedEnabled, redbull:redbullEnabled, streamable:streamableEnabled, reddit:redditEnabled,naver:naverEnabled, archive:archiveEnabled, odysee:odyseeEnabled, dailymotion:dailymotionEnabled, reset }); } catch (_) {}
   };
   const mediaEpoch = new WeakMap();
   const connectNetwork = () => {
     network = [];
-    tencentData = [];mangoData=[];mangoCapture={};
+    tencentData = [];mangoData=[];mangoCapture={};miguGraph=[];cctvGraph=[];
     youkuData=[];youkuCapture={};niconicoData=[];niconicoCapture={};twitchData=[];twitchCapture={};tiktokCapture={};instagramCapture={};tedCapture={};dailymotionBodies=[];dailymotionCapture={};naverData=[];
     tencentCapture = {};tencentShape=[];tencentEnvelopes=[];
     douyinData = [];
@@ -1047,6 +1150,8 @@
       douyinApiPaths = Array.isArray(message.douyin_api_paths) ? message.douyin_api_paths.slice(0,32) : [];
       bilibiliData = Array.isArray(message.bilibili) ? message.bilibili.slice(0, 4) : [];
       bilibiliViews = Array.isArray(message.bilibili_views) ? message.bilibili_views.slice(0, 4) : [];
+      cctvGraph = Array.isArray(message.cctv) ? message.cctv.slice(0,8) : [];
+      miguGraph = Array.isArray(message.migu) ? message.migu.slice(0,8) : [];
       mangoData = Array.isArray(message.mango)?message.mango.slice(0,8):[];mangoCapture=message.mango_capture||{};
       youkuData = Array.isArray(message.youku)?message.youku.slice(0,8):[];youkuCapture=message.youku_capture||{};
       niconicoData=Array.isArray(message.niconico)?message.niconico.slice(0,8):[];niconicoCapture=message.niconico_capture||{};
@@ -1059,7 +1164,7 @@
       bilibiliStatus = message.bilibili_status || 'idle'; bilibiliResponseApi = message.bilibili_response_api === true;
       changed();
     });
-    networkPort.onDisconnect.addListener(() => { if (connection === networkPort) { network = []; mangoData=[];mangoCapture={};youkuData=[];youkuCapture={};niconicoData=[];niconicoCapture={};twitchData=[];twitchCapture={};tiktokCapture={};instagramCapture={};tedCapture={};dailymotionBodies=[];dailymotionCapture={};naverData=[];tencentData = [];tencentCapture={};tencentShape=[];tencentEnvelopes=[]; douyinData = []; bilibiliData = []; bilibiliViews = []; bilibiliInitial = null; changed(); } });
+    networkPort.onDisconnect.addListener(() => { if (connection === networkPort) { network = []; mangoData=[];mangoCapture={};miguGraph=[];cctvGraph=[];youkuData=[];youkuCapture={};niconicoData=[];niconicoCapture={};twitchData=[];twitchCapture={};tiktokCapture={};instagramCapture={};tedCapture={};dailymotionBodies=[];dailymotionCapture={};naverData=[];tencentData = [];tencentCapture={};tencentShape=[];tencentEnvelopes=[]; douyinData = []; bilibiliData = []; bilibiliViews = []; bilibiliInitial = null; changed(); } });
     networkContext();
   };
   // Both clients put the access token and selected media version on their video URL.
@@ -1114,11 +1219,13 @@
       return true;
     }
     if (twitchEnabled && Thru3DTwitch.page(networkPage) !== Thru3DTwitch.page(location.href)) twitchActionEnabled = false;
-    networkPage = location.href; network = []; mangoChoice=null;mangoData=[];mangoCapture={};weiboChoice = null;tencentChoice=null;tencentData=[];tencentCapture={};tencentShape=[];tencentEnvelopes=[];
+    networkPage = location.href; network = []; miguChoice=null;miguGraph=[];cctvChoice=null;cctvGraph=[]; mangoChoice=null;mangoData=[];mangoCapture={};weiboChoice = null;tencentChoice=null;tencentData=[];tencentCapture={};tencentShape=[];tencentEnvelopes=[];
     youkuChoice=null;youkuData=[];youkuCapture={};niconicoChoice=null;niconicoData=[];niconicoCapture={};twitchChoice=null;twitchData=[];twitchCapture={};tiktokChoice=null;tiktokCapture={};instagramChoice=null;instagramCapture={};tedChoice=null;tedCapture={};redbullChoice=null;redbullCapture={};streamableChoice=null;streamableCapture={};redditChoice=null;redditCapture={};naverChoice=null;naverCapture={};archiveChoice=null;archiveCapture={};odyseeChoice=null;odyseeCapture={};
     twitchEnabled = isTwitchClip();
     twitchButton?.dispose(); twitchButton = null;
     mangoButton?.dispose(); mangoButton = null;
+    cctvButton?.dispose(); cctvButton = null;
+    miguButton?.dispose(); miguButton = null;
     tiktokButton?.dispose(); tiktokButton = null;
     instagramButton?.dispose(); instagramButton = null;
     instagramRestore = null; instagramReturnPause = null;
@@ -1155,7 +1262,7 @@
     const currentTencentShape=[{path:'diagnostic.page_state.code',kind:'number',sample:pageTencent.status},
       {path:'diagnostic.observed_envelopes.code',kind:'number',sample:tencentEnvelopes.length},...pageTencent.shape,...tencentShape];
     let bilibiliTarget = null;
-    const tencentTargets = [],mangoTargets=[],youkuTargets=[],niconicoTargets=[],twitchTargets=[],tiktokTargets=[],instagramTargets=[],tedTargets=[],redbullTargets=[],streamableTargets=[],redditTargets=[],naverTargets=[],archiveTargets=[],odyseeTargets=[],dailymotionTargets=[],iqiyiTargets=[],douyinTargets=[];
+    const tencentTargets = [],mangoTargets=[],miguTargets=[],cctvTargets=[],youkuTargets=[],niconicoTargets=[],twitchTargets=[],tiktokTargets=[],instagramTargets=[],tedTargets=[],redbullTargets=[],streamableTargets=[],redditTargets=[],naverTargets=[],archiveTargets=[],odyseeTargets=[],dailymotionTargets=[],iqiyiTargets=[],douyinTargets=[];
     const pageIqiyi=iqiyiEnabled?Thru3DIqiyi.capture(document.defaultView?.wrappedJSObject,location.href,document):null;
     const ordered = [...videos].filter(([v]) => {
       if (v.isConnected || v === spatialContent) return true;
@@ -1324,6 +1431,22 @@
       if(tencent)tencentTargets.push({video,source:currentSource,epoch:epoch.id,key:tencent.id+':'+tencent.revision,page:tencent.page});
       const tencentClicked=!!tencent&&tencentChoice?.video===video&&tencentChoice.source===currentSource&&tencentChoice.epoch===epoch.id&&
         tencentChoice.key===tencent.id+':'+tencent.revision&&Date.now()-tencentChoice.at<15000;
+      const cctvBinding = !protectedMedia ? currentCctv(video) : null;
+      const cctv = cctvBinding?.data;
+      if (cctv) {
+        if (!requests.some(r=>r.url===cctv.manifest)) requests = [cctvBinding.request,...requests].slice(0,24);
+        cctvTargets.push({video,source:currentSource,epoch:epoch.id,revision:cctv.revision});
+      }
+      const cctvClicked = !!cctv && cctvChoice?.video===video && cctvChoice.source===currentSource &&
+        cctvChoice.epoch===epoch.id && cctvChoice.revision===cctv.revision && Date.now()-cctvChoice.at<15000;
+      const miguBinding = !protectedMedia ? currentMigu(video,live) : null;
+      const migu = miguBinding?.data || null;
+      if (migu) {
+        requests = [miguBinding.request];
+        miguTargets.push({video,source:currentSource,epoch:epoch.id,revision:migu.revision});
+      } else if (miguEnabled) requests = [];
+      const miguClicked = !!migu && miguChoice?.video===video && miguChoice.source===currentSource &&
+        miguChoice.epoch===epoch.id && miguChoice.revision===migu.revision && Date.now()-miguChoice.at<15000;
       const mango=mangoEnabled&&!protectedMedia?Thru3DMango.binding(video,mangoData,requests,location.href,live.filter(v=>!encrypted.has(v))):null;
       if(mango)mangoTargets.push({video,source:currentSource,epoch:epoch.id,key:mango.id+':'+mango.revision,page:mango.page});
       const mangoClicked=!!mango&&mangoChoice?.video===video&&mangoChoice.source===currentSource&&mangoChoice.epoch===epoch.id&&
@@ -1383,7 +1506,7 @@
       if(niconico)niconicoTargets.push({video,source:currentSource,epoch:epoch.id,key:niconico.id+':'+niconico.revision,page:niconico.page});
       const niconicoClicked=!!niconico&&niconicoChoice?.video===video&&niconicoChoice.source===currentSource&&niconicoChoice.epoch===epoch.id&&
         niconicoChoice.key===niconico.id+':'+niconico.revision&&Date.now()-niconicoChoice.at<15000;
-      const iqiyi=iqiyiEnabled&&!protectedMedia?Thru3DIqiyi.binding(video,pageIqiyi):null;
+      const iqiyi=iqiyiEnabled&&!protectedMedia&&(!pageIqiyi?.feed||requests.length)?Thru3DIqiyi.binding(video,pageIqiyi):null;
       if(iqiyi)iqiyiTargets.push({video,source:currentSource,epoch:epoch.id,key:iqiyi.id+':'+iqiyi.revision,page:iqiyi.page});
       const iqiyiClicked=!!iqiyi&&iqiyiChoice?.video===video&&iqiyiChoice.source===currentSource&&iqiyiChoice.epoch===epoch.id&&
         iqiyiChoice.key===iqiyi.id+':'+iqiyi.revision&&Date.now()-iqiyiChoice.at<15000;
@@ -1416,6 +1539,8 @@
         bilibili_source: biliMatched || biliLive?.ready ? currentSource : "",
         bilibili_ready: biliReady || !!biliLive?.ready,
         bilibili_request: biliClicked || biliLiveClicked ? bilibiliChoice.request : 0,
+        ...(cctv ? {cctv,cctv_ready:true,cctv_source:currentSource,cctv_request:cctvClicked?cctvChoice.request:0} : {}),
+        ...(migu ? {migu,migu_ready:true,migu_source:currentSource,migu_request:miguClicked?miguChoice.request:0} : {}),
         mango,mango_ready:!!mango,mango_request:mangoClicked?mangoChoice.request:0,
         youku,youku_ready:!!youku,youku_request:youkuClicked?youkuChoice.request:0,
         twitch,twitch_ready:!!twitch,twitch_request:twitchClicked?twitchChoice.request:0,
@@ -1468,6 +1593,8 @@
     syncBilibiliButton(bilibiliTarget);
     syncTencentButton(tencentTargets.length===1?tencentTargets[0]:null);
     syncMangoButton(mangoTargets.length===1?mangoTargets[0]:null);
+    syncCctvButton(cctvTargets.length===1?cctvTargets[0]:null);
+    syncMiguButton(miguTargets.length===1?miguTargets[0]:null);
     syncYoukuButton(youkuTargets.length===1?youkuTargets[0]:null);
     syncNiconicoButton(niconicoTargets.length===1?niconicoTargets[0]:null);
     syncTwitchButton(twitchTargets.length===1?twitchTargets[0]:null);
@@ -1561,6 +1688,7 @@
       mediaEpoch.set(video, { id: nextId, since: Date.now() - 3000, loaded: !!video.currentSrc || video.readyState > 0 });
       serverState.set(video, { started: typeof performance !== 'undefined' ? performance.now() : 0, intent: false, key: '' });
       video.addEventListener('loadstart', () => {
+        observeIqiyiFeed();
         clearBilibiliFrame(video);
         const epoch = mediaEpoch.get(video);
         const reloading = odyseeReturnPause?.video === video && odyseeReturnPause.loading;
@@ -1604,7 +1732,7 @@
       holdPaused(video);
     }
     // Feeds and comments mutate constantly; only a new <video> changes the report.
-    if (added) changed();
+    if (added) { observeIqiyiFeed(); changed(); }
   };
   const mutation = new MutationObserver((records) => {
     for (const record of records) for (const node of record.addedNodes) observe(node);
@@ -1723,6 +1851,12 @@
       if (tencentPolicyAt === null) tencentPolicyAt = performance.now();
       const tencent = message.tencent === true && typeof Thru3DTencent !== 'undefined' && !!Thru3DTencent.page(location.href);
       if (tencent !== tencentEnabled) { tencentEnabled=tencent;tencentData=[];tencentCapture={};tencentShape=[];tencentEnvelopes=[];network=[];networkContext(true);changed(); }
+      const cctv = message.cctv===true && !!cctvPage();
+      cctvActionEnabled = cctv;
+      if (cctv!==cctvEnabled) { cctvEnabled=cctv;cctvGraph=[];cctvChoice=null;networkContext(true);changed(); }
+      const migu = message.migu===true && !!miguPage();
+      miguActionEnabled = migu;
+      if (migu!==miguEnabled) { miguEnabled=migu;miguGraph=[];miguChoice=null;networkContext(true);changed(); }
       const mango=message.mango===true&&typeof Thru3DMango!=='undefined'&&!!Thru3DMango.page(location.href);
       mangoActionEnabled=mango;
       if(mango!==mangoEnabled){mangoEnabled=mango;mangoData=[];mangoCapture={};network=[];networkContext(true);changed();}
@@ -1977,6 +2111,27 @@
       if(!Thru3DIqiyi.restore(document.defaultView?.wrappedJSObject,video,target,Math.min(message.time,video.duration),message.play===true))return;
       if(message.play!==true)video.pause();
       send();
+    } else if (message?.action === "restore_cctv") {
+      const video = [...videos].find(([,id])=>String(id)===message.id)?.[0], epoch = video && mediaEpoch.get(video);
+      const target = epoch?.id===message.epoch && currentCctv(video)?.data;
+      if (!target || target.page!==message.page || target.revision!==message.revision ||
+          !Number.isFinite(message.time) || message.time<0) return;
+      suspended = false;
+      try { video.currentTime=Math.min(message.time,video.duration); } catch (_) { return; }
+      if (message.play===true) { try { Promise.resolve(video.play()).catch(()=>{}); } catch (_) {} }
+      else video.pause();
+      send();
+    } else if (message?.action === "restore_migu") {
+      const video = [...videos].find(([,id])=>String(id)===message.id)?.[0], epoch = video && mediaEpoch.get(video);
+      const target = epoch?.id===message.epoch && currentMigu(video,[...videos.keys()])?.data;
+      if (!target || target.page!==message.page || target.revision!==message.revision) return;
+      suspended = false;
+      if (Number.isFinite(message.time) && message.time>=0) {
+        try { video.currentTime=Math.min(message.time,video.duration); } catch (_) {}
+      }
+      if (message.play===true) { try { Promise.resolve(video.play()).catch(()=>{}); } catch (_) {} }
+      else video.pause();
+      send();
     } else if (message?.action === "restore_mango") {
       const video=[...videos].find(([,id])=>String(id)===message.id)?.[0],epoch=video&&mediaEpoch.get(video);
       const target=video&&epoch?.id===message.epoch&&Thru3DMango.binding(video,mangoData,network.filter(c=>c.at>=epoch.since),location.href,[...videos.keys()].filter(v=>!encrypted.has(v)));
@@ -2133,6 +2288,8 @@
       directReturn.clear();
       closed = true; pauseLease = null; weiboChoice = null; bilibiliChoice=null;mangoChoice=null;
       mangoButton?.dispose();mangoButton=null;
+      cctvButton?.dispose();cctvButton=null;cctvChoice=null;
+      miguButton?.dispose();miguButton=null;miguChoice=null;
       youkuButton?.dispose();youkuButton=null;youkuChoice=null;
       niconicoButton?.dispose();niconicoButton=null;niconicoChoice=null;niconicoReturnPause=null;
       twitchButton?.dispose();twitchButton=null;twitchChoice=null;
@@ -2168,13 +2325,14 @@
   if(typeof Thru3DTencent!=='undefined'&&Thru3DTencent.page(location.href)){
     addEventListener('scroll',changed,{passive:true,capture:true});addEventListener('resize',changed,{passive:true});
   }
-  if ((tiktokDocument || instagramDocument) && window === window.top) {
+  if ((tiktokDocument || instagramDocument || iqiyiEnabled) && window === window.top) {
     addEventListener('scroll',changed,{passive:true,capture:true});
     addEventListener('resize',changed,{passive:true});
   }
+  if (miguEnabled) miguTracker = Thru3DMigu.tracker(document,changed);
   connected();
   connectNetwork();
-  if ((typeof Thru3DTwitch !== 'undefined' && Thru3DTwitch.documentPage(location.href) || mangoEnabled || tiktokDocument || instagramDocument || odyseeEnabled) && window === window.top) {
+  if ((typeof Thru3DTwitch !== 'undefined' && Thru3DTwitch.documentPage(location.href) || mangoEnabled || miguEnabled || cctvEnabled || tiktokDocument || instagramDocument || odyseeEnabled) && window === window.top) {
     const syncPlaybackRoute = () => { if (!closed && syncNetworkPage()) changed(); };
     window.navigation?.addEventListener('currententrychange', syncPlaybackRoute);
     addEventListener('popstate', syncPlaybackRoute);

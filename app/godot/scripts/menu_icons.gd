@@ -48,6 +48,7 @@ const PATHS := {
 	"site_mango": '<rect x="2" y="3" width="20" height="18" rx="6"/><path d="M6 17V8L12 14 18 8V17" stroke-width="2.8"/>',
 	"site_youku": '<path d="M3 5L9 12V20M15 4L22 12 15 20M9 12L14 6" stroke-width="3"/>',
 	"site_iqiyi": '<rect x="2" y="5" width="20" height="14" rx="4"/><path d="M6 9V15M18 9V15M13 14L15 16"/><rect x="9" y="9" width="6" height="6" rx="2"/>',
+	"site_migu": '<path d="M3 17V7L8 13 12 7 16 13 21 7V17" stroke-width="2.4"/><path d="M5 20H19"/>',
 	"player_supported": '<rect x="2" y="3" width="20" height="15" rx="3"/><path d="M8 22H16M12 18V22"/><path d="M10 7L16 10.5 10 14Z" fill="white" stroke="none"/>',
 	"copy": '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5A2 2 0 0 0 14 3H5A2 2 0 0 0 3 5V14A2 2 0 0 0 5 16H8"/>',
 	"text_select": '<path d="M8 3C10 3 12 4 12 6V18C12 20 10 21 8 21M16 3C14 3 12 4 12 6M16 21C14 21 12 20 12 18M9 12H15"/>',

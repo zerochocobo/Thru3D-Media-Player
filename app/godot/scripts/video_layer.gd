@@ -492,9 +492,12 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 			pose.basis = pose.basis * Basis(Vector3.UP, -(pano.x + pano.z * 0.5 - 0.5) * TAU)
 		shape = PackedFloat32Array([surface.SPHERE_RADIUS * scale.x, span, upper, lower])
 	# Stereo focus: (radius, half eye separation) in metres for native stereo spheres; zero when off.
+	# Space lock gives every sphere (mono, generated pairs too) one layer per eye about that eye's
+	# place beside the anchor: see MpvVideoDisplay.stereo_focus_shape.
+	var locked: bool = type == 2 and surface.has_method("space_locked_view") and surface.space_locked_view()
 	var focus: Vector2 = surface.stereo_focus_shape() * XRServer.world_scale \
-		if type == 2 and sbs and not processed and surface.has_method("stereo_focus_shape") else Vector2.ZERO
-	for eye in ([0] if not sbs else [1, 2]):
+		if type == 2 and (locked or (sbs and not processed)) and surface.has_method("stereo_focus_shape") else Vector2.ZERO
+	for eye in ([0] if not sbs and not locked else [1, 2]):
 		var source := 0
 		if sbs:
 			var view: int = eye - 1 if viewing == 0 else viewing - 1

@@ -38,7 +38,7 @@ func clear() -> void:
 func _exit_tree() -> void: clear()
 func active() -> bool:
 	return not scene_import_busy and not source.is_empty() and photo!=null and photo.panel.visible and photo.geometry==3 and not photo.stereo_sbs \
-		and not photo.loading and not photo._transition_active and not photo.gallery.overview() \
+		and not photo.loading and not photo._transition_active and not photo.gallery.overview() and not photo.portrait_requested \
 		and Methods.supports(platform,"panorama_regions_open")
 static func core_rect(size: Vector2i, cell: Vector2i) -> Rect2i:
 	var start:=cell*TILE

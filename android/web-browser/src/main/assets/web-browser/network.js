@@ -51,6 +51,8 @@
       bilibili: [...(state.biliResponses?.values() || [])], bilibili_requested: [...(state.biliRequests?.keys() || [])].filter(k => !k.startsWith('view:')),
       bilibili_views: [...(state.biliViews?.values() || [])],
       douyin: [...(state.douyinData?.values() || [])],
+      ...(state.cctv ? {cctv:cctvResponses?.graphs(state) || []} : {}),
+      ...(state.migu ? {migu:miguResponses?.graphs(state) || []} : {}),
       mango: [...(state.mangoData?.values() || [])],mango_capture:{status:state.mangoStatus||'idle',metadata:!!state.mangoMeta,clear:state.mangoMeta?.clear===true,
         id:state.mangoMeta?.id||'',duration:state.mangoMeta?.duration||0,declared_dispatches:state.mangoDeclared?.length||0,manifests:state.mangoManifests?.size||0,
         declared_files:state.mangoFiles?.length||0,
@@ -75,6 +77,8 @@
       douyin: typeof Thru3DDouyin !== 'undefined' && Thru3DDouyin.documentPage(s.url),
       weibo: typeof Thru3DWeibo !== 'undefined' && Thru3DWeibo.documentPage(s.url),
       tencent: typeof Thru3DTencent !== 'undefined' && !!Thru3DTencent.page(s.url),
+      cctv: s.frameId===0 && typeof Thru3DCctv!=='undefined' && !!Thru3DCctv.page(s.url),
+      migu: s.frameId===0 && typeof Thru3DMigu!=='undefined' && !!Thru3DMigu.page(s.url),
       mango: typeof Thru3DMango !== 'undefined' && !!Thru3DMango.page(s.url),
       youku: typeof Thru3DYouku !== 'undefined' && !!Thru3DYouku.page(s.url),
       niconico: typeof Thru3DNiconico !== 'undefined' && s.frameId===0 && Thru3DNiconico.documentPage(s.url),
@@ -113,6 +117,8 @@
       const douyin = message.douyin === true && typeof Thru3DDouyin !== 'undefined' && Thru3DDouyin.documentPage(message.page);
       const weibo = message.weibo === true && typeof Thru3DWeibo !== 'undefined' && Thru3DWeibo.documentPage(message.page);
       const tencent = message.tencent === true && typeof Thru3DTencent !== 'undefined' && !!Thru3DTencent.page(message.page);
+      const cctv = message.cctv===true && s.frameId===0 && typeof Thru3DCctv!=='undefined' && !!Thru3DCctv.page(message.page);
+      const migu = message.migu === true && s.frameId===0 && typeof Thru3DMigu!=='undefined' && !!Thru3DMigu.page(message.page);
       const mango = message.mango === true && typeof Thru3DMango !== 'undefined' && !!Thru3DMango.page(message.page);
       const youku = message.youku === true && typeof Thru3DYouku !== 'undefined' && !!Thru3DYouku.page(message.page);
       const niconico = message.niconico === true && s.frameId===0 && typeof Thru3DNiconico !== 'undefined' && Thru3DNiconico.documentPage(message.page);
@@ -128,12 +134,14 @@
       const archive = message.archive === true && s.frameId===0 && typeof Thru3DArchive !== 'undefined' && Thru3DArchive.documentPage(message.page);
       const odysee = message.odysee === true && s.frameId===0 && typeof Thru3DOdysee !== 'undefined' && Thru3DOdysee.documentPage(message.page);
       const dailymotion=message.dailymotion===true&&typeof Thru3DDailymotion!=='undefined'&&Thru3DDailymotion.frame(message.page)&&Thru3DDailymotion.documentPage(state.parentPage);
-      if (message.page !== state.page || message.reset === true || (message.enabled === true) !== state.enabled || bili !== state.bilibili || douyin !== state.douyin || weibo !== state.weibo || tencent !== state.tencent || mango !== state.mango || youku !== state.youku || iqiyi !== state.iqiyi || niconico !== state.niconico || twitch !== state.twitch || tiktok !== state.tiktok || instagram !== state.instagram || ted !== state.ted || redbull !== state.redbull || naver !== state.naver || reddit !== state.reddit || streamable !== state.streamable || archive !== state.archive || odysee !== state.odysee || dailymotion!==state.dailymotion) {
+      if (message.page !== state.page || message.reset === true || (message.enabled === true) !== state.enabled || bili !== state.bilibili || douyin !== state.douyin || weibo !== state.weibo || tencent !== state.tencent || mango !== state.mango || migu !== state.migu || cctv !== state.cctv || youku !== state.youku || iqiyi !== state.iqiyi || niconico !== state.niconico || twitch !== state.twitch || tiktok !== state.tiktok || instagram !== state.instagram || ted !== state.ted || redbull !== state.redbull || naver !== state.naver || reddit !== state.reddit || streamable !== state.streamable || archive !== state.archive || odysee !== state.odysee || dailymotion!==state.dailymotion) {
         // Bilibili can preload the next part before pushState. Retain only this document's
         // bounded observations; the content script must bind CID to the current part map.
         const sameBili = bili && state.bilibili && Thru3DBilibili.sameDocumentPage(message.page, state.page);
         const sameDouyin = douyin && state.douyin;
         const sameTencent = tencent && state.tencent;
+        const sameMigu = migu && state.migu && message.page === state.page;
+        const sameCctv = cctv && state.cctv && message.page === state.page;
         const sameMango = mango && state.mango && Thru3DMango.page(message.page)?.id===Thru3DMango.page(state.page)?.id;
         const sameYouku = youku && state.youku && Thru3DYouku.page(message.page)?.id===Thru3DYouku.page(state.page)?.id;
         const sameNiconico=niconico&&state.niconico; // Same owned port/document; graphs remain keyed by actual API video ID.
@@ -156,25 +164,35 @@
         if (!sameBili) { responses?.cancel(state); state.biliStatus = 'idle'; state.biliResponses = new Map(); state.biliRequests = new Map(); state.biliViews = new Map(); }
         if (!sameDouyin) { douyinResponses?.cancel(state); state.douyinData = new Map(); state.douyinApiPaths = new Set(); }
         if (!sameTencent) { tencentResponses?.cancel(state); state.tencentData = new Map();state.tencentEnvelopes=new Map(); }
+        if (!sameMigu) miguResponses?.cancel(state);
+        if (!sameCctv) cctvResponses?.cancel(state);
         if (!sameMango) mangoResponses?.cancel(state,mango&&state.mango?message.page:'');
         if (!sameYouku) youkuResponses?.cancel(state);
         if (!sameNiconico) niconicoResponses?.cancel(state);
         if (!sameTwitch) twitchResponses?.cancel(state,twitchDocument);
         if (!sameNaver) naverResponses?.cancel(state);
         const sameLiveRoom = liveRoom && liveRoom === state.biliLiveRoom && message.page === state.page;
-        if (!sameLiveRoom && !sameBili && !sameDouyin && !sameTencent && !sameMango && !sameYouku && !sameIqiyi && !sameNiconico && !sameTwitch && !sameTikTok && !sameInstagram && !sameTed && !sameRedBull && !sameNaver && !sameReddit && !sameStreamable && !sameArchive && !sameOdysee && !sameDailymotion) state.items.clear();
+        if (!sameLiveRoom && !sameBili && !sameDouyin && !sameTencent && !sameMango && !sameYouku && !sameIqiyi && !sameNiconico && !sameMigu && !sameTwitch && !sameTikTok && !sameInstagram && !sameTed && !sameRedBull && !sameNaver && !sameReddit && !sameStreamable && !sameArchive && !sameOdysee && !sameDailymotion) {
+          // The same CCTV graph still needs the exact request for its selected playlist.
+          const keepCctvPlaylist = address => sameCctv && Thru3DCctv.resource(address, '.m3u8');
+          for (const [id, item] of state.items) {
+            if (!keepCctvPlaylist(item.url)) state.items.delete(id);
+          }
+          for (const [id, request] of pending) {
+            if (request.state === state && !keepCctvPlaylist(request.url)) pending.delete(id);
+          }
+        }
         state.biliLiveRoom = liveRoom;
         state.bilibili = bili;
         state.douyin = douyin;
         state.weibo = weibo;
         state.tencent = tencent;
-        state.mango = mango;
+        state.mango = mango; state.migu = migu; state.cctv = cctv;
         state.youku = youku;state.iqiyi=iqiyi;state.niconico=niconico;state.twitch=twitch;state.tiktok=tiktok;state.instagram=instagram;state.ted=ted;state.redbull=redbull;state.naver=naver;state.reddit=reddit;state.streamable=streamable;state.archive=archive;state.odysee=odysee;
         if(message.page!==state.page||message.enabled!==true&&message.dailymotion!==true)dailymotionResponses?.cancel(state);
         state.page = message.page; state.enabled = message.enabled === true;state.dailymotion=dailymotion;
         if(mango&&!sameMango)mangoResponses?.attach(state);
         if(sameNiconico)niconicoResponses?.observeMedia(state);
-        if (!sameLiveRoom && !sameBili && !sameDouyin && !sameTencent && !sameMango && !sameYouku && !sameIqiyi && !sameNiconico && !sameTwitch && !sameTikTok && !sameInstagram && !sameTed && !sameRedBull && !sameNaver && !sameReddit && !sameStreamable && !sameArchive && !sameOdysee && !sameDailymotion) for (const [request, value] of pending) if (value.state === state) pending.delete(request);
         publish(state);
       }
       if(state.niconico)niconicoResponses?.observeRendered(state,message.niconico_rendered);
@@ -184,6 +202,8 @@
       douyinResponses?.cancel(state);
       tencentResponses?.cancel(state);
       mangoResponses?.cancel(state);
+      miguResponses?.cancel(state);
+      cctvResponses?.cancel(state);
       youkuResponses?.cancel(state);
       niconicoResponses?.cancel(state);
       twitchResponses?.cancel(state);
@@ -251,13 +271,21 @@
       (d.documentId&&state.document||d.documentUrl?.split('#')[0]===state.documentPage.split('#')[0]);
     const sameIqiyi = state?.iqiyi && typeof Thru3DIqiyi !== 'undefined' && !!Thru3DIqiyi.page(d.documentUrl) &&
       (d.documentId && state.document || d.documentUrl?.split('#')[0] === state.documentPage.split('#')[0]);
-    if (!state || !(state.enabled || state.bilibili || state.douyin || state.weibo || state.tencent || state.mango || state.youku || state.iqiyi || state.niconico || state.twitch || state.tiktok || state.instagram || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion || plex) || d.tabId < 0 || (d.documentId && state.document && d.documentId !== state.document) ||
+    if (!state || !(state.enabled || state.bilibili || state.douyin || state.weibo || state.tencent || state.mango || state.migu || state.cctv || state.youku || state.iqiyi || state.niconico || state.twitch || state.tiktok || state.instagram || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion || plex) || d.tabId < 0 || (d.documentId && state.document && d.documentId !== state.document) ||
         (d.documentUrl && d.documentUrl.split('#')[0] !== state.page.split('#')[0] && !sameBili && !sameDouyin && !sameWeibo && !sameTencent && !sameMango && !sameYouku && !sameIqiyi && !sameNiconico && !sameTwitch && !sameTikTok && !sameInstagram && !sameTed && !sameRedBull && !sameNaver && !sameReddit && !sameStreamable && !sameArchive && !sameOdysee)) return null;
     return state;
   };
   const responses = typeof Thru3DBilibiliResponses === 'undefined' ? null : Thru3DBilibiliResponses(stateFor, publish);
   const tencentResponses = typeof Thru3DTencentResponses === 'undefined' ? null : Thru3DTencentResponses(stateFor,publish,d=>frames.has(key(d)));
   const mangoResponses = typeof Thru3DMangoResponses === 'undefined' ? null : Thru3DMangoResponses(stateFor,publish,d=>frames.has(key(d)));
+  const cctvResponses = typeof Thru3DCctvResponses === 'undefined' ? null : Thru3DCctvResponses(d=>{
+    const state = frames.get(key(d));
+    return d.frameId===0 && state?.cctv && d.documentUrl===state.page ? stateFor(d) : null;
+  },publish);
+  const miguResponses = typeof Thru3DMiguResponses === 'undefined' ? null : Thru3DMiguResponses(d=>{
+    const state=frames.get(key(d));
+    return d.frameId===0 && state?.migu && d.documentUrl===state.page ? stateFor(d) : null;
+  },publish);
   const youkuResponses = typeof Thru3DYoukuResponses === 'undefined' ? null : Thru3DYoukuResponses(stateFor,publish,d=>frames.has(key(d)));
   const niconicoResponses=typeof Thru3DNiconicoResponses==='undefined'?null:Thru3DNiconicoResponses(stateFor,publish,d=>frames.has(key(d)));
   const twitchResponses=typeof Thru3DTwitchResponses==='undefined'?null:Thru3DTwitchResponses(stateFor,publish,d=>frames.has(key(d)));
@@ -402,17 +430,19 @@
       if (type !== 'hls') return;
     }
     if (!type || type === "segment" && !(state.tencent || state.mango || state.iqiyi || state.niconico || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion)) return;
+    if(state.cctv && !state.enabled && (type!=='hls' || !Thru3DCctv.resource(u.href,'.m3u8')))return;
+    if(state.migu && !state.enabled && (type!=='hls' || !Thru3DMigu.manifest(u.href)))return;
     if(state.niconico&&type!=="hls"&&!niconicoResponses?.resource(state,d.url))return;
     // Bilibili's paused cover can load a cached alternate audio URL without any
     // onSendHeaders event. It cannot replace a replayable request with empty headers:
     // the CDN rejects that native request (403). Keep the earlier exact observation;
     // never borrow headers from another URL, or extend its lifetime from a cache hit.
-    if ((state.bilibili || state.douyin || state.weibo || state.tencent || state.mango || state.youku || state.iqiyi || state.niconico || state.twitch || state.tiktok || state.instagram || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion) && !(request?.state === state && request.url === d.url && request.sent === true)) return;
+    if ((state.bilibili || state.douyin || state.weibo || state.tencent || state.mango || state.migu || state.cctv || state.youku || state.iqiyi || state.niconico || state.twitch || state.tiktok || state.instagram || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion) && !(request?.state === state && request.url === d.url && request.sent === true)) return;
     // A cached response can have no onSendHeaders. Do not invent Cookie/Authorization.
     const safe = request?.state === state && request.url === d.url ? request.headers : {};
     // Plex Web sends its token in a request header. With generic capture disabled,
     // retain only a successful, authenticated library request from this exact frame.
-    if (!(state.biliLiveRoom || state.enabled || state.bilibili || state.douyin || state.weibo || state.tencent || state.mango || state.youku || state.iqiyi || state.niconico || state.twitch || state.tiktok || state.instagram || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion) &&
+    if (!(state.biliLiveRoom || state.enabled || state.bilibili || state.douyin || state.weibo || state.tencent || state.mango || state.migu || state.cctv || state.youku || state.iqiyi || state.niconico || state.twitch || state.tiktok || state.instagram || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion) &&
         !(typeof Thru3DPlex !== 'undefined' && Thru3DPlex.source(d.url, state.page, safe))) return;
     const c = { url: d.url, kind: type, mime, headers: safe, at: Date.now(), cookies: [],
       original_url: request?.state === state ? request.original : d.url,

@@ -307,6 +307,26 @@ void gl_video_screenshot(struct gl_video *p, struct vo_frame *frame,
 
 void gl_video_screenshot(struct gl_video *p, struct vo_frame *frame,
 """)
+    # gpu-dumb-mode (our SDR RGBA render) kept texture_w/h at the image size while
+    # AImageReader maps the whole decoder buffer: an H.264 1080 wide picture sits in a
+    # 1088 wide buffer, so the crop spanned the padding and squeezed it into the right
+    # edge (a green line on iPhone mirroring). The full path takes the reference plane's
+    # size in pass_read_video; take it here too. Software planes are image sized: no change.
+    edited[p] = replace_once(edited[p],
+        '    pass_get_images(p, &p->image, img, off);\n\n'
+        '    struct gl_transform transform;\n'
+        '    compute_src_transform(p, &transform);\n',
+        '    pass_get_images(p, &p->image, img, off);\n\n'
+        '    for (int n = 0; n < p->plane_count; n++) {\n'
+        '        if (img[n].type != PLANE_RGB && img[n].type != PLANE_LUMA &&\n'
+        '            img[n].type != PLANE_XYZ)\n'
+        '            continue;\n'
+        '        p->texture_w = img[n].w;\n'
+        '        p->texture_h = img[n].h;\n'
+        '        break;\n'
+        '    }\n\n'
+        '    struct gl_transform transform;\n'
+        '    compute_src_transform(p, &transform);\n')
     p = "video/out/gpu/libmpv_gpu.c"
     edited[p] = replace_once(edited[p], '        quest->flags |= QUEST_MPV_RENDER_VALID;\n    }\n',
         '        quest->flags |= QUEST_MPV_RENDER_VALID;\n'

@@ -90,7 +90,7 @@ func direct_compatible(count: int = -1) -> bool:
 	if not Methods.supports(video.platform, "render_pip_feather_mask"): return false
 	if manager.video_windows().size() != manager.windows.size(): return false
 	if layer.runtime_image_size.x < Edges.MASK_TILE + 4 or layer.runtime_image_size.y < (Edges.MASK_TILE + 4) * 3: return false
-	if video.geometry != 0 or video.alpha_requested or video.depth_requested or video.packed_file: return false
+	if video.geometry != 0 or video.alpha_requested or video.depth_requested or video.packed_file or _chroma_wanted(video): return false
 	# A Surface sub-image can crop, but cannot rotate pixels inside a fixed quad.
 	# Use the existing shared-frame sampler, including when opening the first slot.
 	if not manager.PipWindow.flat_sampling_basis(video.panel).is_equal_approx(Basis.IDENTITY): return false
@@ -190,9 +190,12 @@ func release() -> void:
 	_avoid_main.clear(); _avoid_generation = -1
 	main_cost_fallback = false
 
+static func _chroma_wanted(video: Node3D) -> bool:
+	return video != null and video.has_method("chroma_wanted") and video.chroma_wanted()
+
 func needs_main() -> bool:
 	var video: Node3D = manager.owner
-	if video.portrait_requested(): return false
+	if video.portrait_requested() or _chroma_wanted(video): return false
 	var material: ShaderMaterial = video._binding.material
 	return enabled and not manager.video_windows().is_empty() and material != null and not video._binding.layer and (
 		(material.get_shader_parameter("alpha_enabled") == true and material.get_shader_parameter("depth_enabled") != true)
@@ -203,6 +206,7 @@ func needs_main() -> bool:
 ## while its opaque PiP windows remain on their own compositor layers.
 func prefers_main() -> bool:
 	var video: Node3D = manager.owner
+	if _chroma_wanted(video): return false
 	var material: ShaderMaterial = video._binding.material
 	return enabled and not manager.video_windows().is_empty() and video.geometry in [1, 3] and material != null \
 		and not video._binding.layer and not video._binding.warped \

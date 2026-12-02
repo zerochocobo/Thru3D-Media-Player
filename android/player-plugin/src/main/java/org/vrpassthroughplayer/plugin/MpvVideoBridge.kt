@@ -131,9 +131,15 @@ internal class MpvVideoBridge(
     /** Normal playback shows the decoder image as well: no 8K RGBA render or bridge copy per frame.
      * With an output width cap, only sources wider than the cap get MPV's scaled RGBA (native
      * setDirectKeepsCap); narrower ones keep the decoder image, which the cap would not have changed.
-     * QIYU and XR2 Gen1 Auto is 4096: a 4K60 file copied every frame at full size (DZHSPUM9, FBMQHG6G). */
-    private fun normalDirect(session: Session) = !session.inference && session.normalFastPath &&
+     * QIYU and XR2 Gen1 Auto is 4096: a 4K60 file copied every frame at full size (DZHSPUM9, FBMQHG6G).
+     * Not on QIYU's VR700 runtime ([decoderImageOff]): there every decoder-image clip held the whole app to the
+     * video rate (30/60 fps files at 5-12 app FPS) while the copy path ran 8K60 at 58 (Dream Pro A7-P MHUCH5AQ, 0.19.5). */
+    private fun normalDirect(session: Session) = !session.inference && session.normalFastPath && !decoderImageOff &&
         !session.host.debugRgba && !session.host.rgbaFrames && !debugBorrowDisabled && !debugDirectDisabled && !debugNormalDirectDisabled
+    /** QIYU VR700 runtime (QuestPlayerPlugin.set_vr700_sync): normal playback always takes MPV's RGBA copy.
+     * Sessions opened afterwards take it; debug.vrpp.mpv.vr700_direct=1 before launch keeps the decoder image for A/B. */
+    @Volatile internal var decoderImageOff = false
+        set(value) { field = value && debugProperty("debug.vrpp.mpv.vr700_direct") != "1" }
     @Volatile private var debugNormalDirectDisabled = false
     private fun applyDirect(handle: Long, session: Session) {
         MpvSourceNative.setDirectKeepsCap(handle, !session.alpha)

@@ -4,6 +4,23 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.6 — 2026-12-02
+
+- Added chroma key passthrough. Select ChromaKey under Native passthrough in the playback mode menu to remove green or blue backgrounds and adjust tolerance, edge smoothing, and spill suppression. Alpha and ChromaKey are mutually exclusive.
+- Added Space lock for VR videos. The image stays fixed in space as you walk, and position, zoom, and focus controls show that they are locked. It is off by default. Enable it in screen settings or assign a controller shortcut. Verified on Quest 3.
+- AI portrait passthrough on supported headsets now works with VR180, fisheye, and 360° panorama photos, plus side-by-side and top-bottom stereo images.
+- Emby and Jellyfin now show chapter thumbnails, markers on the seek bar, and a chapter list. See the current chapter and jump directly to another.
+- Point at the seek bar to preview Emby BIF or Jellyfin Trickplay images, with server chapter images as a fallback. Thanks to [@tanlidoushen](https://github.com/tanlidoushen) for the ideas and samples behind chapter thumbnails, seek previews, and media-server animated covers; see the [sample project](https://github.com/tanlidoushen/thru3d-animated-samples).
+- Added Migu Video to Featured Sites. Play (Beta) supports compatible Migu on-demand videos and public sports highlights, along with more iQIYI long-form and feed videos.
+- Improved AirPlay mirroring. Select Player to open it as soon as the image is ready, or select it again to cancel. A successful switch is remembered for the next mirror while the headset is idle. Closing the player restores the small window for next time. Returning to the small window also takes less time. Verified in local tests.
+- The app can prepare the next photo's 3D effect when performance allows, reducing the wait when turning pages.
+- Emby and Jellyfin setup accepts host addresses and addresses copied from the web app. Connection errors give more specific feedback.
+- Adjusted regular video output on QIYU Dream Pro (VR700) to address frame drops on some videos. Retesting on this headset is pending.
+- Fixed playback buttons appearing for incompatible web videos, freezes on some long iQIYI videos, and unexpected episode changes when returning to the page.
+- Fixed some videos getting stuck loading after seeking back to the beginning.
+- Fixed a thin line along the edge of some videos during 2D-to-3D conversion or casting.
+- Fixed some MVC 3D Blu-ray ISO images failing to open.
+
 ## 0.19.5 — 2026-12-01
 
 - Added Window passthrough. Hover over Temporary passthrough to switch modes, then press it to draw a window. The app remembers its position. Available on supported headsets in video playback, the media library, the browser, and image modes.

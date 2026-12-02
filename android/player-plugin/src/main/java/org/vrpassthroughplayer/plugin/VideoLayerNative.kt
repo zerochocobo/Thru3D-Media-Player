@@ -149,4 +149,6 @@ internal object VideoLayerNative {
     @JvmStatic external fun qiyuPassthroughLayer(enabled: Boolean): Long
     @JvmStatic external fun layerCount(): Int
     @JvmStatic external fun layerAddress(index: Int): Long
+    /** ChromaKey passthrough drawn into the acquired image of [slot] (params: 14 floats, see chroma_layer.h). */
+    @JvmStatic external fun drawChroma(slot: Int, texture: Int, external: Boolean, params: FloatArray, grade: FloatArray?): Boolean
 }

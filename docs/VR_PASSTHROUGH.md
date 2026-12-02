@@ -9,3 +9,7 @@ From0.16.7 the paused globe samples a single source eye for both eyes, reducing 
 ## 0.19.5 window passthrough
 
 Hover over Temporary passthrough to select global or window mode. In window mode, click to draw a frame, click again to close it, or use Redraw to replace the remembered frame. B cancels drawing. The frame has a minimum angular size and stays at its chosen position rather than following the gaze. It is available in compatible video, library, browser and image modes; video may continue playing. Portrait passthrough is mutually exclusive. Compositor-layer video masking requires the runtime's alpha-blend extension: unsupported runtimes may leave the video visible inside the frame. This source does not establish Quest 2 or PICO acceptance.
+
+## 0.19.6 ChromaKey
+
+The playback mode menu groups Alpha and ChromaKey under Native passthrough. They are mutually exclusive, and selecting the active mode again turns it off. Alpha still requires a compatible source mask/projection. ChromaKey removes green or blue backgrounds and opens a side panel with tolerance, edge smoothing and spill suppression; choices follow per-file memory. The implementation includes Godot and compositor-layer paths, source shaders and synthetic pixel tests. AI photo portrait passthrough also supports compatible VR180, fisheye, 360° and side-by-side/top-bottom photos. Runtime/device capabilities still determine availability.

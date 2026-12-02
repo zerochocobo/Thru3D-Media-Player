@@ -62,7 +62,8 @@ const Thru3DFixtureMiguTrace = (() => {
     if (!sample(state.page)) return null;
     const saved = bags.get(state);
     const bag = saved?.page === state.page ? saved : null;
-    const leaves = [...(bag?.leaves.values() || [])].map(leaf => {
+    const urls=[...(bag?.requests||[])];
+    const leaves = [...(bag?.leaves.entries() || [])].map(([url,leaf]) => {
       const ranges = [];
       let received = 0;
       for (const [url, [start, end]] of leaf.segments) {
@@ -71,9 +72,8 @@ const Thru3DFixtureMiguTrace = (() => {
         if (ranges.at(-1)?.[1] === start) ranges.at(-1)[1] = end;
         else if (ranges.length < 16) ranges.push([start, end]);
       }
-      return {duration: leaf.duration, segments: leaf.segments.size, received, ranges};
+      return {request_index:urls.indexOf(url),duration:leaf.duration,segments:leaf.segments.size,received,ranges};
     });
-    const urls=[...(bag?.requests||[])];
     return {response_filter: typeof browser.webRequest.filterResponseData === 'function', route_hls: bag?.requests.size || 0, leaves,
       responses:[...(bag?.responses||new Map())].map(([url,data])=>({request_index:urls.indexOf(url),...data})),
       redirects:(bag?.redirects||[]).map(r=>({from_request_index:urls.indexOf(r.from),to_request_index:urls.indexOf(r.to),status:r.status,
@@ -159,10 +159,15 @@ const Thru3DFixtureMiguTrace = (() => {
   function observed(tab, page) {
     const state = documents.get(tab);
     if (!sample(page) || !state || state.page !== page || state.documentPage !== page) return null;
+    const routeUrls=[...(bags.get(state)?.requests||[])];
     return {trace: snapshot(state), requests: [...state.items.values()].filter(r => r.kind === 'hls').slice(-24)
-      .map(r => ({kind: r.kind, url: r.url, original_url: r.original_url, at: r.at})),
+      .map(r => {
+        const originalIndex = routeUrls.indexOf(r.original_url);
+        return {kind:r.kind,url:r.url,original_url:r.original_url,at:r.at,
+          route_index:originalIndex>=0?originalIndex:routeUrls.indexOf(r.url)};
+      }),
       body_declarations:[...(bags.get(state)?.bodyLinks||new Map())].flatMap(([from,links])=>links.urls.map(url=>({
-        from_request_index:[...bags.get(state).requests].indexOf(from),format:links.kind,url}))).slice(0,128)};
+        from_request_index:routeUrls.indexOf(from),format:links.kind,url}))).slice(0,128)};
   }
   return {install, snapshot, observed, bodyLinks};
 })();

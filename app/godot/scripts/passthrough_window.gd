@@ -102,7 +102,8 @@ func cancel_draw() -> bool:
 ## The picture the window belongs to is gone or changed shape.
 func valid_for(target: Node3D) -> bool:
 	return on() and target != null and is_instance_valid(surface) and target == surface and str(target.local_uri) == uri \
-		and kind_of(target) == kind and target.has_active_presentation()
+		and kind_of(target) == kind and target.has_active_presentation() \
+		and (not target.has_method("chroma_active") or not target.chroma_active())
 
 ## Where a world ray meets the window's surface, in window coordinates; null when it misses.
 func hit(origin: Vector3, direction: Vector3) -> Variant:

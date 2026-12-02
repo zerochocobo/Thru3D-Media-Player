@@ -126,4 +126,24 @@ class WebVideoDirectFileTest {
         assertEquals(9, network.getInt("file"))
         for (key in listOf("hls", "dash", "source_matches")) assertEquals(0, network.getInt(key))
     }
+
+    @Test fun activeGenericPageWithoutTransferableVideoReportsCaptureFailure() {
+        val page = "https://watch.example.test/view"
+        val current = JSONObject().put("blob", true).put("network_enabled", true)
+        WebVideoResolver({ android.content.ContextWrapper(null) }, { fail("Unexpected transfer") },
+            browserMedia = { address -> current.takeIf { address == page } }, browserPage = { 7 to page }).use { resolver ->
+            fun failed(address: String): JSONObject {
+                resolver.begin(address)
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (JSONObject(resolver.snapshot()).optString("state") == "resolving" && System.nanoTime() < deadline) Thread.sleep(5)
+                return JSONObject(resolver.snapshot())
+            }
+            val captured = failed(page)
+            assertEquals("browser_playback_required", captured.optString("error_code"))
+            assertEquals("browser_capture", captured.optString("stage"))
+            assertEquals("current_video", captured.getJSONObject("capture").getString("step"))
+            assertEquals("blob", captured.getJSONObject("capture").getString("source_kind"))
+            assertEquals("unsupported_page", failed("https://elsewhere.example.test/view").optString("error_code"))
+        }
+    }
 }

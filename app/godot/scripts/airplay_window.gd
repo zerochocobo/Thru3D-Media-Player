@@ -36,6 +36,13 @@ var _display_diagnostic_at := 0
 var player_mode := false
 var _player_opening := false
 var _player_deadline := 0
+## The player was asked for while no key frame could restart the picture; it opens at the
+## sender's next one (a restarted mirror included). Also how a remembered choice enters.
+var _player_pending := false
+var _choice_epoch := 0
+var _open_failures := 0
+var _keep_choice := false
+const WAITING_HINT := "Restart mirroring on the phone; the player opens by itself"
 
 func player_uri() -> String:
 	return "airplayvideo://" + str(epoch)
@@ -82,10 +89,10 @@ func tick() -> void:
 			return_to_pip()
 			return
 		if active != epoch or not data.get("foreground", true) or not data.get("player_active", false):
-			host._close_current_media()
+			_end_player()
 			return
 		if host.video.media.state == "failed" or host.video.media.state == "ended" or not host.video.requested_play or (_player_opening and Time.get_ticks_msec() >= _player_deadline):
-			host._close_current_media()
+			_end_player()
 		elif host.video.media.frame_counter > 0: _player_opening = false
 		return
 	if epoch > 0 and active != epoch and not _clear(): return
@@ -115,6 +122,14 @@ func tick() -> void:
 		var values: Array = data.get("transform", [])
 		if values.size() == 16:
 			window.image_material.set_shader_parameter("surface_transform", Projection(Vector4(values[0], values[1], values[2], values[3]), Vector4(values[4], values[5], values[6], values[7]), Vector4(values[8], values[9], values[10], values[11]), Vector4(values[12], values[13], values[14], values[15])))
+		if window.frame.visible and data.get("resumable", false):
+			if _choice_epoch != epoch:
+				# Once per mirror, and only into an idle headset: never over something being watched.
+				_choice_epoch = epoch; _open_failures = 0
+				if _remembered() and not _watching(): _player_pending = true
+			if _player_pending: _open_player(true)
+		var armed := 10 if _player_pending else -1
+		if window.armed_target != armed: window.armed_target = armed; window._update_highlights()
 	var pin: String = str(data.get("pin", ""))
 	var can_prompt: bool = not host.cast_session._typing() and not host.recent_menu.has_pointer_capture() \
 		and not (host.player_menu and host.player_menu.has_pointer_capture()) \
@@ -250,20 +265,32 @@ func _live_action(_slot: int, operation: String, value: float) -> void:
 	if operation == "mute" and supported(): platform.airplay_receiver_muted(value > 0.5)
 	if operation == "player": _open_player.call_deferred()
 
-func _open_player() -> void:
+## `quiet` is the deferred entry from tick(): nobody pressed anything just now, so nothing flashes.
+func _open_player(quiet: bool = false) -> void:
 	if player_mode or epoch <= 0 or not Methods.supports(platform, "airplay_receiver_open_player"): return
 	if host.cast_session.busy_editor(): return
 	# Parking drops the live decoder; without a retained GOP neither the player nor this
 	# window can restart until the sender's next IDR, so keep the window playing instead.
 	if not status.get("resumable", true):
-		print("AirPlay player refused epoch=%d reason=no_retained_gop" % epoch)
+		if quiet: return
+		# A second press while waiting takes the request back.
+		_player_pending = not _player_pending
+		print("AirPlay player refused epoch=%d reason=no_retained_gop pending=%s" % [epoch, _player_pending])
 		# Only the sender can supply a new key frame; restarting the mirror does that.
-		_refuse_expand(I18n.t("Restart mirroring on the phone, then try again")); return
+		if _player_pending: _refuse_expand(I18n.t(WAITING_HINT))
+		return
 	# Stop the PiP producer before the ordinary player claims the same sender's stream.
-	if not _park_display(): _refuse_expand(); return
+	if not _park_display():
+		if not quiet: _refuse_expand()
+		return
 	if not platform.airplay_receiver_open_player(epoch):
-		print("AirPlay player refused epoch=%d reason=open_failed" % epoch)
-		_refuse_expand(); return
+		print("AirPlay player refused epoch=%d reason=open_failed quiet=%s" % [epoch, quiet])
+		_open_failures += 1
+		if _open_failures >= 3: _player_pending = false
+		if not quiet: _refuse_expand()
+		return
+	if _player_pending or quiet: print("AirPlay player opened epoch=%d deferred=%s" % [epoch, quiet])
+	_player_pending = false; _remember(true)
 	player_mode = true; _player_opening = true; _player_deadline = Time.get_ticks_msec() + 15000
 	pip.cancel_interaction()
 	for window in pip.windows.values(): window.visible = false
@@ -273,14 +300,37 @@ func _open_player() -> void:
 func _refuse_expand(reason: String = "") -> void:
 	for window in pip.windows.values(): window.refuse(10, reason)
 
-func return_to_pip() -> void:
+## `chosen`: the user closed the player, so the next mirror starts as a window again.
+## A sender that stopped, a failed open or another source taking over keeps the choice.
+func return_to_pip(chosen: bool = false) -> void:
 	if not player_mode: return
+	if chosen and not _keep_choice: _remember(false)
 	player_mode = false; _player_opening = false
 	if Methods.supports(platform, "airplay_receiver_captions"): platform.airplay_receiver_captions(epoch, "")
 	platform.airplay_receiver_suspend(epoch)
 	for window in pip.windows.values(): window.visible = true
 
+func _end_player() -> void:
+	_keep_choice = true
+	host._close_current_media()
+	_keep_choice = false
+
+func _remembered() -> bool:
+	var settings: Variant = host.get("settings")
+	return settings is ConfigFile and bool(settings.get_value("casting", "airplay_open_player", false))
+
+func _remember(value: bool) -> void:
+	var settings: Variant = host.get("settings")
+	if not settings is ConfigFile or _remembered() == value: return
+	settings.set_value("casting", "airplay_open_player", value); settings.save(host.settings_path)
+
+func _watching() -> bool:
+	if host.photo_active or host.video.media.accepts(host.video.media.session_id): return true
+	var browser: Variant = host.recent_menu.get("web_browser")
+	return browser != null and browser.active()
+
 func disconnect_sender() -> void:
+	_player_pending = false
 	var old := epoch; dismissed_epoch = old; pairing_code = ""
 	if old > 0 and supported(): platform.airplay_receiver_disconnect(old)
 	_clear()
@@ -309,6 +359,7 @@ func _resume_display() -> void:
 	_presenting = true
 
 func close() -> void:
+	_player_pending = false
 	return_to_pip()
 	if epoch > 0 and supported(): platform.airplay_receiver_disconnect(epoch)
 	_clear()

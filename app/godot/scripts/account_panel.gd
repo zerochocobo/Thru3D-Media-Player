@@ -33,6 +33,8 @@ var web_point := Vector2.ZERO
 var web_time := 0.0
 var poll_time := 0.0
 var revision := -1
+## The last media-server sign-in attempt already written to the diagnostic log.
+var _connect_recorded := 0
 var challenge_revision := -1
 var paused := false
 var license_lines: Array[String] = []
@@ -54,8 +56,11 @@ func supported() -> bool: return Methods.supports(menu.platform, "account_open")
 func close() -> void:
 	_end_field_input()
 	if session > 0:
+		var attempt: Dictionary = data.get("connect", {})
+		if str(attempt.get("outcome", "")) == "running": _record_connect(attempt, "closed_while_connecting")
 		preload("res://scripts/diagnostic_log.gd").record("account_session_closed", {"provider": provider, "view": view,
-			"paused": paused, "source": get_stack().slice(0, 5).map(func(frame): return str(frame.get("function", "")))})
+			"paused": paused, "busy": bool(data.get("busy", false)),
+			"source": get_stack().slice(0, 5).map(func(frame): return str(frame.get("function", "")))})
 	if active(): menu.scroll = 0.0
 	web_cancel()
 	if session > 0 and menu.platform: menu.platform.account_cancel(session)
@@ -113,6 +118,8 @@ func poll() -> void:
 	var previous_wait := int(data.get("sms_wait", 0))
 	var previous_pairing_expired := bool(data.get("pairing_expired", false))
 	data = parsed
+	var attempt: Dictionary = data.get("connect", {})
+	if not attempt.is_empty() and str(attempt.get("outcome", "")) != "running": _record_connect(attempt)
 	var state := str(data.get("state", "form"))
 	if state == "done":
 		var source := kind
@@ -158,6 +165,15 @@ func tick(delta: float) -> void:
 				else: web_texture.update(image)
 				if is_instance_valid(web_node): web_node.material_override.albedo_texture = web_texture
 				menu.composition_changed.emit()
+
+## The plugin reports the address only by its shape (scheme, port, path prefix, kind of host); see MediaServerConnectTrace.kt.
+func _record_connect(attempt: Dictionary, outcome: String = "") -> void:
+	var serial := int(attempt.get("serial", 0))
+	if serial <= 0 or serial == _connect_recorded: return
+	_connect_recorded = serial
+	var details := attempt.duplicate(true)
+	if not outcome.is_empty(): details.outcome = outcome
+	preload("res://scripts/diagnostic_log.gd").record("media_server_connect", details)
 
 func lifecycle(state: String) -> void:
 	paused = state == "pause"

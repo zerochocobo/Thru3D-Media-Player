@@ -2,6 +2,7 @@ package org.vrpassthroughplayer.plugin
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONArray
 import org.json.JSONObject
 
 class WebBrowserMediaPolicyTest {
@@ -27,6 +28,22 @@ class WebBrowserMediaPolicyTest {
         main.remove("bilibili")
         assertSame(preview, WebBrowserMediaPolicy.extractionCandidate(listOf(preview, main)))
         assertNull(WebBrowserMediaPolicy.extractionCandidate(emptyList()))
+    }
+    @Test fun legacyHandoffRequiresCaptureForTheCurrentVideo() {
+        val page = "https://watch.example.test/view"
+        val main = JSONObject().put("playing", true).put("blob", true).put("network_enabled", true)
+            .put("width", 1280).put("height", 720)
+        val manifest = JSONObject().put("kind", "hls").put("url", "https://media.example.test/current.m3u8")
+        val preview = JSONObject().put("network_enabled", true).put("network", JSONArray().put(manifest))
+        val current = WebBrowserMediaPolicy.extractionCandidate(listOf(preview, main))
+        assertSame(main, current)
+        assertFalse(WebBrowserMediaPolicy.legacyCaptureAvailable(page, current))
+        main.put("network", JSONArray().put(JSONObject(manifest.toString()).put("kind", "segment")))
+        assertFalse(WebBrowserMediaPolicy.legacyCaptureAvailable(page, current))
+        main.put("network", JSONArray().put(manifest))
+        assertTrue(WebBrowserMediaPolicy.legacyCaptureAvailable(page, current))
+        main.put("protected", true)
+        assertFalse(WebBrowserMediaPolicy.legacyCaptureAvailable(page, current))
     }
     @Test fun subscriptionPlaybackUsesOnlyItsOwnSecureOrigins() {
         for (host in listOf("www.netflix.com", "www.disneyplus.com", "www.primevideo.com", "www.max.com",

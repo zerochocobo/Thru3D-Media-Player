@@ -156,6 +156,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                                     .previewBackdrops(req.getString("scene_id")))
                             "candidates" -> client.candidates(req)
                             "detail" -> JSONObject().put("detail", client.detail(req.getString("scene_id")))
+                            "preview" -> client.preview(req)
                             "cover", "cover_animation" -> cover(app, account, client, http, req, posterGeneration)
                             else -> throw MediaServerFailure("Invalid server request")
                         }

@@ -280,7 +280,7 @@ func receive(id: int, payload: String) -> bool:
 			gallery.image_start = 0; gallery.actor_start = 0; gallery.selected_image = 0
 			gallery.part_start = 0; gallery.selected_part = 0
 			gallery.selected_versions.clear()
-			gallery.detail_start = 0; gallery.tag_start = 0; gallery.overview_start = 0
+			gallery.detail_start = 0; gallery.tag_start = 0; gallery.overview_start = 0; gallery.chapter_start = 0
 			var resume_part := false
 			var local_detail: Dictionary = menu.Presentation.local_record(menu.catalog, str(detail.get("uri", "")))
 			if not local_detail.is_empty(): detail.position_ms = int(local_detail.get("position_ms", 0))

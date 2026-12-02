@@ -64,6 +64,9 @@ var view_horizontal := 0.0
 var view_vertical := 0.0
 const ZOOM_LIMITS := ImmersiveAdjustments.ZOOM_LIMITS
 var _view_basis := Basis.IDENTITY # World orientation captured once, independent of later head turns.
+const SpaceLock := preload("res://scripts/space_lock.gd")
+## Only video turns this on (main); photos never lock.
+var space_lock := SpaceLock.new()
 var _applied_geometry := Geometry.Geometry.FLAT
 
 func initialize_surface(shader: Shader) -> void:
@@ -145,14 +148,42 @@ func _display_aspect(source_aspect: float) -> float:
 ## Picture-relative offsets must also apply here so frame updates cannot undo them.
 func _center_on_view() -> void:
 	panel.global_basis = _view_basis * Basis(Vector3.UP, view_yaw) * Basis(Vector3.RIGHT, view_pitch) * Basis(Vector3.FORWARD, deg_to_rad(screen_rotation))
+	var eyes: Vector3
 	if view_camera and view_camera.is_inside_tree():
-		panel.global_position = view_camera.global_position
+		eyes = view_camera.global_position
+		if space_locked_view():
+			if space_lock.anchor == null: _capture_space_lock(eyes)
+			panel.global_position = space_lock.centre(eyes)
+		else: panel.global_position = eyes
 	else:
 		panel.position = Vector3(0, 1.6, 0)
-	var offset := panel.global_basis * Vector3(view_horizontal, view_vertical, -view_zoom) * SPHERE_RADIUS
-	var eyes := panel.global_position
-	panel.global_position += offset
-	_set_viewer_seat(panel.to_local(eyes) if panel.is_inside_tree() else -Vector3(view_horizontal, view_vertical, -view_zoom) * SPHERE_RADIUS)
+		eyes = panel.global_position
+	panel.global_position += panel.global_basis * view_offset() * SPHERE_RADIUS
+	_set_viewer_seat(panel.to_local(eyes) if panel.is_inside_tree() else -view_offset() * SPHERE_RADIUS)
+
+## Space lock holds an immersive sphere where the head was; flat screens are unaffected.
+func space_locked_view() -> bool:
+	return space_lock.enabled and geometry != Geometry.Geometry.FLAT
+
+## The viewer's offset from the sphere's centre set by position and depth / zoom (fractions of the
+## radius). Space lock suspends it: the head's own movement takes its place.
+func view_offset() -> Vector3:
+	return Vector3.ZERO if space_locked_view() else Vector3(view_horizontal, view_vertical, -view_zoom)
+
+## Metres the locked picture appears to be from the viewer, and whether a later automatic
+## measurement may still replace it.
+func _space_lock_radius() -> Dictionary:
+	return {"metres": SpaceLock.DEFAULT_RADIUS, "pending": false}
+
+func _capture_space_lock(head: Vector3) -> void:
+	var chosen := _space_lock_radius()
+	space_lock.capture(head, float(chosen.metres), bool(chosen.pending))
+
+func set_space_lock(enabled: bool) -> void:
+	if space_lock.enabled == enabled: return
+	space_lock.enabled = enabled
+	space_lock.release()
+	if geometry != Geometry.Geometry.FLAT: _center_on_view()
 
 ## Zoomed out past the radius, the viewer stands outside the sphere: the shaders then skip the
 ## near side, so a 360 picture shows only the far bowl (nothing between the eyes and the picture).
@@ -512,5 +543,7 @@ func reset_view(reset_adjustments: bool = true) -> void:
 		_view_basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, asin(clampf(forward.y, -1.0, 1.0)))
 	else:
 		_view_basis = Basis.IDENTITY
+	# Recentering also moves the lock to where the head is now.
+	space_lock.release()
 	if geometry != Geometry.Geometry.FLAT:
 		_center_on_view()

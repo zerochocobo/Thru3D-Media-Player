@@ -12,9 +12,9 @@ func check(ok: bool, message: String) -> void:
 func _initialize() -> void: call_deferred("_run")
 func _run() -> void:
 	for locale in ["zh", "zh_Hant", "zh-CN", "zh-TW"]:
-		check(Sites.ordered_indexes(locale).slice(0, 8) == [0, 1, 2, 3, 4, 5, 17, 18], "Chinese sites and YouTube lead for " + locale)
+		check(Sites.ordered_indexes(locale).slice(0, 9) == [0, 1, 2, 3, 4, 5, 17, 18, 24], "Chinese sites and YouTube lead for " + locale)
 	for locale in ["en", "ja", "ko"]:
-		check(Sites.ordered_indexes(locale).slice(-7) == [0, 2, 3, 4, 5, 17, 18], "International sites lead for " + locale)
+		check(Sites.ordered_indexes(locale).slice(-8) == [0, 2, 3, 4, 5, 17, 18, 24], "International sites lead for " + locale)
 	check(Sites.ordered_indexes("ja").slice(0, 2) == [1, 16], "YouTube and Niconico lead for Japanese")
 	var future := [{"languages": ["zh"]}, {"languages": []}, {"languages": ["ja"]}, {"languages": ["ko"]}]
 	check(Sites.ordered_indexes("ja-JP", future) == [2, 1, 3, 0], "Japanese audience sites precede international and Chinese sites")
@@ -42,7 +42,14 @@ func _run() -> void:
 		var labels: Array = card.node.get_children().filter(func(node): return node is Label3D and not node.text.is_empty())
 		check(labels.size() == 1 and is_zero_approx(labels[0].position.y) and labels[0].horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT, "Site name sits beside the icon")
 		check(menu._tips[card.target] == I18n.t(site.name) + "\n" + (I18n.t("Play in player (Beta)") if Sites.supports_beta(site) else I18n.t(Home.NATIVE_TIP) if Sites.supports_native(site) else str(site.url)), "Hover describes the correct playback path or site address")
-	check(not Sites.supports_beta(Sites.FEATURED[17]) and Sites.supports_native(Sites.FEATURED[17]), "iQIYI local-only Beta does not earn a catalogue badge or remove its original entry")
+	check(Sites.supports_beta(Sites.FEATURED[17]) and Sites.supports_native(Sites.FEATURED[17]), "iQIYI gets a Beta badge after Quest playback and retained return")
+	var migu: Dictionary = Sites.FEATURED[24]
+	check(Sites.supports_beta(migu) and not Sites.supports_beta_url(migu.url), "Migu badge leaves page-level availability to the active video")
+	menu.web_video.home.action(Home.SITE_BASE + 24)
+	check(menu.web_browser.opened and platform.browser.url == migu.url, "Migu Featured card opens its site")
+	menu.web_browser.close()
+	check(not Sites.FEATURED.any(func(site): return site.name == "CCTV" or "tv.cctv.com" in site.url), "CCTV is absent from the Featured catalogue")
+	check(not Sites.BETA_PLAYBACK.has("CCTV"), "CCTV has no Featured Beta badge")
 	check(not Sites.supports_beta(Sites.FEATURED[5]) and Sites.supports_native(Sites.FEATURED[5]), "Youku incomplete current device acceptance does not earn a catalogue Beta badge")
 	check(Sites.supports_beta(Sites.FEATURED[16]), "Niconico ordinary homepage selection and retained-return device evidence earns its Beta badge")
 	check(not Sites.supports_beta(Sites.FEATURED[12]) and not Sites.supports_beta_url("https://clips.twitch.tv/PublicClip"), "Twitch clip support does not advertise the whole site")

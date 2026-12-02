@@ -71,7 +71,7 @@ func render_menu(output: String) -> void:
 		for geometry in ([0, 1, 2, 3] if language == "zh" else [1]):
 			state.geometry = geometry; menu.refresh()
 			var native: Array = menu._buttons.filter(func(b): return b.target == Menu.MODE_PACKED)
-			check(native.size() == (1 if geometry in [1, 2] else 0), "Visibility " + str(geometry))
+			check(native.size() == 1 and native[0].enabled == (geometry in [1, 2]), "Alpha mode shown, usable on 180 and fisheye only: " + str(geometry))
 			if not native.is_empty():
 				var caption: Label3D = native[0].node.get_child(0)
 				check(menu.text_width(caption.text, menu.TEXT_BODY) <= native[0].rect.size.x - 0.012, "Native label fits " + language)

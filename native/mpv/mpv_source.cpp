@@ -436,12 +436,15 @@ struct Source final {
     /** Layer mode: announce the frame now on the surface (a new epoch after each seek). */
     void publish_layer(mpv_handle* core, bool restart) {
         double position = 0;
-        if (mpv_get_property(core, "time-pos", MPV_FORMAT_DOUBLE, &position) < 0 || !std::isfinite(position) || position < 0) return;
+        if (mpv_get_property(core, "time-pos", MPV_FORMAT_DOUBLE, &position) < 0 || !std::isfinite(position)) return;
         if (software_layer) {
             double shown = 0;
             if (mpv_get_property(core, "video-pts", MPV_FORMAT_DOUBLE, &shown) >= 0 && std::isfinite(shown) && shown >= 0)
                 position = shown;
         }
+        // The 200 ms poll compares MPV's own value: a paused source just before zero is not a new frame.
+        const double reported = position;
+        position = quest::shown_position(position);
         if (!dimensions.load()) return;
         // Profile 5 shows wrong on the layer (green IPT-PQ): never announce it, so Godot reopens on
         // the eye buffers before any of these frames is shown. A rotated source keeps its coded
@@ -454,7 +457,7 @@ struct Source final {
         layer_pts_us = static_cast<int64_t>(std::llround(position * 1e6));
         ++layer_frame; layer_token = ++token_sequence; published.fetch_add(1); rendered.fetch_add(1);
         int64_t unset = -1; first_published_us.compare_exchange_strong(unset, startup_us());
-        layer_published_at = std::chrono::steady_clock::now(); layer_published_position = position;
+        layer_published_at = std::chrono::steady_clock::now(); layer_published_position = reported;
     }
     void owner() const {
         require(eglGetCurrentDisplay() == display && eglGetCurrentContext() == owner_context &&
@@ -1675,6 +1678,7 @@ struct Source final {
                 require(!dolby_profile5.load() || !(ticket.flags & QUEST_MPV_HAS_IMAGE) ||
                         (ticket.flags & QUEST_MPV_DOVI_PROFILE5),
                         "Dolby Vision Profile 5 frame is missing conversion metadata");
+                if (ticket.flags & QUEST_MPV_PTS_VALID) ticket.media_pts_us = quest::shown_pts_us(ticket.media_pts_us);
                 const uint64_t required = QUEST_MPV_HAS_IMAGE | QUEST_MPV_PTS_VALID | QUEST_MPV_RENDER_VALID;
                 const bool valid = (ticket.flags & required) == required && ticket.source_epoch > 0 &&
                     ticket.frame_id > 0 && ticket.media_pts_us >= 0 && ticket.media_pts_us <= std::numeric_limits<int64_t>::max()/1000;

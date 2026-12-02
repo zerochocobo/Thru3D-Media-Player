@@ -15,9 +15,11 @@ class WebVideoNetworkCaptureTest {
         val fixture=listOf(java.io.File("../$relative"),java.io.File(relative),java.io.File("android/$relative")).single { it.isFile }
         val m=JSONObject(fixture.readText());val p=WebVideoPage.parse(m.getString("frame"))
         val plan=WebBrowserIqiyi.resourcePlan(m,p.url)!!;val body=plan.getString("playlist");plan.remove("playlist")
-        assertTrue(body.length>256*1024);assertTrue(plan.toString().length>256*1024)
+        assertTrue(body.length>512*1024)
+        assertTrue(body.length+plan.toString().length>1024*1024)
         val reads=mutableListOf<URI>()
-        fun resolve(input: JSONObject=m,bytes: ByteArray=mp4(width=1440,duration=436),duration: Double=436.0) =
+        val seconds=m.getInt("duration")
+        fun resolve(input: JSONObject=m,bytes: ByteArray=mp4(width=1440,duration=seconds),duration: Double=seconds.toDouble()) =
             resolver(emptyMap()).resolveDeclaredHls(p,input,URI(p.url),body,duration) { uri,_,_ ->
             reads.add(uri);uri to bytes
         }
@@ -26,12 +28,12 @@ class WebVideoNetworkCaptureTest {
         assertThrows(IllegalStateException::class.java) { WebVideoFormats.select(p,plain){true} }
         info.getJSONArray("formats").getJSONObject(0).put("browser_iqiyi",plan)
         val selected=WebVideoFormats.select(p,info){true};assertEquals(body,selected.video.browserManifest)
-        assertEquals(436,selected.video.browserIqiyi!!.getJSONArray("requests").length())
-        assertNotNull(resolve(JSONObject(m.toString()).put("duration",437)))
-        assertNull(resolve(JSONObject(m.toString()).put("duration",437.1)))
-        assertNull(resolve(JSONObject(m.toString()).put("duration",437),duration=437.0))
+        assertEquals(956,selected.video.browserIqiyi!!.getJSONArray("requests").length())
+        assertNotNull(resolve(JSONObject(m.toString()).put("duration",seconds+1)))
+        assertNull(resolve(JSONObject(m.toString()).put("duration",seconds+1.1)))
+        assertNull(resolve(JSONObject(m.toString()).put("duration",seconds+1),duration=seconds+1.0))
         assertNull(resolve(JSONObject(m.toString()).put("protected",true)))
-        assertNull(resolve(bytes=mp4(width=1440,duration=436,protected=true)))
+        assertNull(resolve(bytes=mp4(width=1440,duration=seconds,protected=true)))
         val wrong=JSONObject(plan.toString());wrong.getJSONArray("requests").getJSONObject(0).put("file",99)
         info.getJSONArray("formats").getJSONObject(0).put("browser_iqiyi",wrong)
         assertThrows(IllegalStateException::class.java) { WebVideoFormats.select(p,info){true} }
@@ -574,6 +576,146 @@ class WebVideoNetworkCaptureTest {
         assertEquals(URI(first),selected.url)
         assertEquals(String(hls("first")),selected.browserManifest)
         assertEquals(listOf(URI(first), URI(second), URI(firstSegment)), reads.map { it.first })
+    }
+
+    @Test fun miguKeepsTheExactGeckoLeafAndRejectsChangedBytesBeforeProbingASegment() {
+        val document = "https://www.miguvideo.com/p/detail/965328159"
+        val programme = "965414783"
+        val declared = "http://root.miguvideo.com/call.m3u8?ProgramID=$programme&sig=EXACT%2b"
+        val root = declared.replace("http:", "https:") + "&crossdomain=www.miguvideo.com"
+        val leaf = "https://cdn.miguvideo.com/leaf.m3u8?ProgramID=$programme&sig=OBSERVED"
+        val segment = "https://cdn.miguvideo.com/main.ts"
+        val source = "blob:https://www.miguvideo.com/fixture"
+        fun witness(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes).joinToString("") { "%02x".format(it) }
+        val body = "#EXTM3U\n#EXTINF:10,\nmain.ts\n#EXT-X-ENDLIST\n"
+        val bytes = body.toByteArray()
+        val input = media(candidate(leaf, "hls", JSONObject().put("Referer",document).put("Authorization","leaf-only")))
+            .put("frame",document).put("migu_enabled",true).put("migu_ready",true).put("blob",true)
+            .put("migu_source",source).put("capture_identity","selected")
+            .put("migu",JSONObject().put("page",document).put("id",programme).put("owner","wPlayer").put("source",source)
+                .put("width",1920).put("height",1080).put("duration",10).put("root",root).put("declared",declared)
+                .put("manifest",leaf).put("digest",witness(bytes)).put("revision","1:${witness(bytes)}"))
+        val page = WebVideoMiguCapture.page(document,input)!!
+        val reads = mutableListOf<Pair<URI,Map<String,String>>>()
+        val info = WebVideoMiguCapture.resolve(page,input,resolver(mapOf(leaf to bytes,segment to mp4()),reads))!!
+        val track = WebVideoFormats.select(page,info){true}.video
+        assertEquals(body,track.browserManifest)
+        assertEquals(URI(leaf),track.url)
+        assertEquals(listOf(URI(leaf),URI(segment)),reads.map { it.first })
+        assertEquals("leaf-only",reads.first().second["authorization"])
+        assertFalse(reads.last().second.containsKey("authorization"))
+        assertTrue(WebVideoMiguCapture.keeps(page,input,input,track))
+        val modified = body.replace("main.ts","other.ts").toByteArray()
+        reads.clear()
+        assertNull(WebVideoMiguCapture.resolve(page,input,resolver(mapOf(leaf to modified),reads)))
+        assertEquals(listOf(URI(leaf)),reads.map { it.first })
+        val protected = body.replace("#EXTINF", "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF").toByteArray()
+        val changed = JSONObject(input.toString())
+        changed.getJSONObject("migu").put("digest",witness(protected)).put("revision","2:${witness(protected)}")
+        assertNull(WebVideoMiguCapture.resolve(page,changed,resolver(mapOf(leaf to protected))))
+        assertFalse(WebVideoMiguCapture.keeps(page,input,changed,track))
+        changed.getJSONObject("migu").put("root",root.replace("EXACT","OTHER"))
+        assertNull(WebVideoMiguCapture.page(document,changed))
+
+        val event = "https://www.miguvideo.com/p/live/120000588491"
+        val highlight = JSONObject(input.toString()).put("frame",event)
+        val binding = highlight.getJSONObject("migu").put("page",event).put("owner","sport-live")
+        assertNull(WebVideoMiguCapture.page(event,highlight))
+        binding.put("play_type","vod").put("whole",true)
+        val sportsPage = WebVideoMiguCapture.page(event,highlight)!!
+        assertEquals(event,sportsPage.url)
+        assertEquals(programme,sportsPage.id)
+        for (whole in listOf(false,"true")) {
+            binding.put("whole",whole)
+            assertNull(WebVideoMiguCapture.page(event,highlight))
+        }
+        binding.put("whole",true).put("play_type","live")
+        assertNull(WebVideoMiguCapture.page(event,highlight))
+    }
+
+    @Test fun miguSportsFallbackRequiresTheActiveSignedAvcLeaf() {
+        val document = "https://www.miguvideo.com/p/live/120000588491"
+        val programme = "969969916"
+        val declared = "http://root.miguvideo.com/main.m3u8?ProgramID=$programme&videocodec=h265&sig=MAIN"
+        val root = "https://root.miguvideo.com/fallback.m3u8?ProgramID=$programme&videocodec=h264&sig=BACKUP"
+        val leaf = "https://cdn.miguvideo.com/leaf.m3u8?ProgramID=$programme&videocodec=h264&sig=SELECTED"
+        val segment = "https://cdn.miguvideo.com/main.ts"
+        val source = "blob:https://www.miguvideo.com/fixture"
+        val bytes = "#EXTM3U\n#EXTINF:10,\nmain.ts\n#EXT-X-ENDLIST\n".toByteArray()
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val input = media(candidate(leaf, "hls", JSONObject().put("Referer", document)))
+            .put("frame", document).put("migu_enabled", true).put("migu_ready", true).put("blob", true)
+            .put("migu_source", source).put("capture_identity", "selected").put("width", 854).put("height", 480)
+        val evidence = JSONObject().put("page", document).put("owner", "sport-live").put("play_type", "vod").put("whole", true)
+            .put("id", programme).put("source", source).put("width", 854).put("height", 480).put("duration", 10)
+            .put("declared", declared).put("root", root).put("manifest", leaf).put("digest", digest).put("revision", "1:$digest")
+        input.put("migu", evidence)
+        assertNull(WebVideoMiguCapture.page(document, input))
+        evidence.put("h264_leaf", leaf.replace("SELECTED", "OTHER"))
+        assertNull(WebVideoMiguCapture.page(document, input))
+        evidence.put("h264_leaf", leaf)
+        val page = WebVideoMiguCapture.page(document, input)!!
+        val reads = mutableListOf<Pair<URI, Map<String, String>>>()
+        val info = WebVideoMiguCapture.resolve(page, input, resolver(mapOf(leaf to bytes, segment to mp4(width = 854, height = 480)), reads))!!
+        assertEquals(URI(leaf), WebVideoFormats.select(page, info) { true }.video.url)
+        assertEquals(listOf(URI(leaf), URI(segment)), reads.map { it.first })
+        assertNull(WebVideoMiguCapture.resolve(page, input, resolver(mapOf(leaf to bytes, segment to mp4()))))
+    }
+
+    @Test fun cctvUsesOnlyTheWebPlayersSelectedLeafAmongEqualResolutions() =
+        assertCctvSelectedLeaf("c01.v.cntv.cn")
+
+    @Test fun cctvResolvesTheExactObservedAlternativeCdn() =
+        assertCctvSelectedLeaf("dh5wx.cntv.kfcbest.com")
+
+    private fun assertCctvSelectedLeaf(host: String) {
+        val document = "https://tv.cctv.com/2026/11/24/VIDEPxX4pqvUa6rTpxl7yoQ8261124.shtml"
+        val id = "a".repeat(32)
+        val directory = "https://$host/hls/$id/"
+        val root = directory + "root.m3u8?maxbr=2000"
+        val other = directory + "other-720p.m3u8"
+        val leaf = directory + "current-720p.m3u8"
+        val source = "blob:https://tv.cctv.com/current"
+        val body = "#EXTM3U\n#EXTINF:10,\nmain.ts\n#EXT-X-ENDLIST\n"
+        val bytes = body.toByteArray()
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val headers = JSONObject().put("Referer",document)
+        val input = media(candidate(other,"hls",headers),candidate(root,"hls",headers),candidate(leaf,"hls",headers))
+            .put("frame",document).put("cctv_enabled",true).put("cctv_ready",true).put("blob",true)
+            .put("cctv_source",source).put("capture_identity","selected")
+            .put("cctv",JSONObject().put("id",id).put("page",document).put("source",source).put("root",root).put("manifest",leaf)
+                .put("width",1920).put("height",1080).put("duration",10).put("digest",digest).put("revision","1:$digest"))
+        val page = WebVideoCctvCapture.page(document,input)!!
+        val reads = mutableListOf<Pair<URI,Map<String,String>>>()
+        val info = WebVideoCctvCapture.resolve(page,input,resolver(mapOf(leaf to bytes,directory+"main.ts" to mp4()),reads))!!
+        val track = WebVideoFormats.select(page,info){true}.video
+        assertEquals(URI(leaf),track.url)
+        assertEquals(listOf(URI(leaf),URI(directory+"main.ts")),reads.map { it.first })
+        assertTrue(WebVideoCctvCapture.keeps(page,input,input,track))
+        val changed = JSONObject(input.toString())
+        changed.getJSONObject("cctv").put("manifest",other)
+        assertFalse(WebVideoCctvCapture.keeps(page,input,changed,track))
+        changed.getJSONObject("cctv").put("manifest",leaf.replace(id,"b".repeat(32)))
+        assertNull(WebVideoCctvCapture.page(document,changed))
+        val lookalike = leaf.replace(host,"$host.example.test")
+        changed.getJSONObject("cctv").put("manifest",lookalike)
+        changed.put("network",JSONArray().put(candidate(lookalike,"hls",headers)))
+        assertNull(WebVideoCctvCapture.page(document,changed))
+    }
+
+    @Test fun cctvSoftwareDecodeIsLimitedToAvcHlsUpTo720p() {
+        val cctv = WebVideoPage("cctv", "fixture", "https://tv.cctv.com/programme")
+        fun descriptor(page: WebVideoPage = cctv, videoCodec: String = "avc1.64001f", width: Int = 1280,
+                       height: Int = 720, transport: String = "hls"): WebVideoDescriptor =
+            WebVideoDescriptor(page, "Programme", WebVideoTrack("selected", URI("https://media.example/stream"),
+                emptyMap(), "mp4", videoCodec, "aac", width, height, 25.0, transport = transport), null, 120.0)
+        assertTrue(WebVideoCctvCapture.requiresSoftwareDecode(descriptor()))
+        assertTrue(WebVideoCctvCapture.requiresSoftwareDecode(descriptor(width = 640, height = 360)))
+        assertFalse(WebVideoCctvCapture.requiresSoftwareDecode(descriptor(page = cctv.copy(site = "migu"))))
+        assertFalse(WebVideoCctvCapture.requiresSoftwareDecode(descriptor(videoCodec = "hvc1")))
+        assertFalse(WebVideoCctvCapture.requiresSoftwareDecode(descriptor(width = 1920, height = 1080)))
+        assertFalse(WebVideoCctvCapture.requiresSoftwareDecode(descriptor(transport = "file")))
     }
 
     private val page = WebVideoPage("browser", "fixture", "webvideo://capture/fixture")

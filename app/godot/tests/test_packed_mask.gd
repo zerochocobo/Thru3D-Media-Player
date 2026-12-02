@@ -92,14 +92,14 @@ func _run() -> void:
 	check(not packed.is_empty() and packed.enabled and menu._tips.get(Menu.MODE_PACKED, "") == "Use the video's own Alpha mask",
 		"The mode panel offers the source mask with its tooltip")
 	var fish := button(menu, Menu.MODE_PROJECTION + 2)
-	check(fish.rect.end.x + 0.10 <= packed.rect.position.x and is_equal_approx(fish.rect.get_center().y, packed.rect.get_center().y),
+	check(fish.rect.end.x + 0.10 <= packed.rect.position.x and packed.rect.position.y >= fish.rect.position.y - 0.002 and packed.rect.end.y <= fish.rect.end.y + 0.002,
 		"The independent switch sits to the right of fisheye with a visible group gap")
 	check(menu.text_snapshot().contains("Native passthrough") and not menu._lit_modes.has(Menu.MODE_PACKED), "Source mask has a visible caption and is not a projection choice")
 	check(tap(menu, Menu.MODE_PACKED) and video.packed_mask_on() and not video.alpha_requested and menu._mode_open,
 		"Turning it on uses the file's mask, stops live matting and keeps the panel open")
 	check(host.calls.any(func(call): return call[0] == "revise" and call[3] == false), "Live matting is revised off")
 	menu.refresh()
-	check(button(menu, Menu.MODE_PACKED).node.get_child(1).get_child(0).position.x > 0, "The mask switch knob shows it is on")
+	check(button(menu, Menu.MODE_PACKED).base_color == Menu.SELECTED, "The Alpha mode shows it is on")
 	menu._mode_open = false; menu.refresh()
 	check(not button(menu, 104).enabled and not menu._enabled("alpha"), "The bar's passthrough button is greyed out while the file's mask is in use")
 	menu._mode_open = true; menu.refresh()
@@ -118,7 +118,7 @@ func _run() -> void:
 	check(video.packed_mask_on(), "Returning to fisheye does not reset the mask")
 	for projection in [0, 3]:
 		video.set_projection(projection); menu.refresh()
-		check(not video.packed_mask_on() and video.material.get_shader_parameter("packed_alpha") == false and button(menu, Menu.MODE_PACKED).is_empty(),
+		check(not video.packed_mask_on() and video.material.get_shader_parameter("packed_alpha") == false and not button(menu, Menu.MODE_PACKED).enabled,
 			"Hidden mode stops the mask: " + str(projection))
 		for g in 4: check(is_equal_approx(button(menu, Menu.MODE_PROJECTION + g).rect.get_center().x, positions[g]), "Projection positions stay fixed when switch hides")
 		video.set_packed_mask(true)

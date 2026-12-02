@@ -234,7 +234,23 @@
                         && src.hdr.max_luma > dst.hdr.max_luma;
  
      if (detect_peak && !p->hdr_peak_ssbo) {
-@@ -3668,6 +3681,25 @@
+@@ -3160,6 +3173,15 @@
+     struct image img[4];
+     struct gl_transform off[4];
+     pass_get_images(p, &p->image, img, off);
++
++    for (int n = 0; n < p->plane_count; n++) {
++        if (img[n].type != PLANE_RGB && img[n].type != PLANE_LUMA &&
++            img[n].type != PLANE_XYZ)
++            continue;
++        p->texture_w = img[n].w;
++        p->texture_h = img[n].h;
++        break;
++    }
+ 
+     struct gl_transform transform;
+     compute_src_transform(p, &transform);
+@@ -3668,6 +3690,25 @@
  
      p->frames_rendered++;
      pass_report_performance(p);

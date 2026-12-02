@@ -4,6 +4,7 @@ const UiTheme := preload("res://scripts/ui_theme.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const BUTTON_OUTLINE := preload("res://shaders/menu_outline.gdshader")
 const HOVER_PICTURE := preload("res://shaders/media_picture.gdshader")
+const Naming := preload("res://scripts/media_naming.gd")
 static var FAVORITE_COLOR: Color:
 	get: return UiTheme.color("favorite")
 const ACTORS_VISIBLE := 5
@@ -18,6 +19,8 @@ const ACTOR := 8000
 const PART := 10000
 const RECENT := 12000
 const TAG := 14000
+const CHAPTER := 16000
+const CHAPTERS_VISIBLE := 4
 var _owner: WeakRef
 var browser: RefCounted:
 	get: return _owner.get_ref()
@@ -32,19 +35,21 @@ var selected_part := 0
 var selected_versions := {}
 var detail_start := 0
 var tag_start := 0
+var chapter_start := 0
 var overview_start := 0
 var detail_strip := "parts"
 var _overview_text := ""
 var _overview_language := ""
 var _overview_lines: Array[String] = []
 var capture := {}
+var _eye_textures := {}
 var stick_at := 0
 
 func _init(owner: RefCounted) -> void: _owner = weakref(owner)
 func home() -> bool: return browser.view == "home" and browser.capabilities.get("home_layout", "") == "libraries"
 func rich_detail() -> bool: return browser.view == "detail" and browser.capabilities.get("artwork", false)
 func fixed() -> bool: return home() or rich_detail() or browser.view in ["picture", "overview"]
-func state() -> Dictionary: return {"library_start": library_start, "recent_start": recent_start, "home_strip": home_strip, "image_start": image_start, "actor_start": actor_start, "selected_image": selected_image, "part_start": part_start, "selected_part": selected_part, "selected_versions": selected_versions.duplicate(), "detail_start": detail_start, "tag_start": tag_start, "overview_start": overview_start}
+func state() -> Dictionary: return {"library_start": library_start, "recent_start": recent_start, "home_strip": home_strip, "image_start": image_start, "actor_start": actor_start, "selected_image": selected_image, "part_start": part_start, "selected_part": selected_part, "selected_versions": selected_versions.duplicate(), "detail_start": detail_start, "tag_start": tag_start, "chapter_start": chapter_start, "overview_start": overview_start}
 func restore(value: Dictionary) -> void:
 	library_start = int(value.get("library_start", 0)); image_start = int(value.get("image_start", 0))
 	recent_start = int(value.get("recent_start", 0)); home_strip = str(value.get("home_strip", "libraries"))
@@ -52,11 +57,43 @@ func restore(value: Dictionary) -> void:
 	part_start = int(value.get("part_start", 0)); selected_part = int(value.get("selected_part", 0))
 	selected_versions = value.get("selected_versions", {}).duplicate()
 	detail_start = int(value.get("detail_start", 0)); tag_start = int(value.get("tag_start", 0)); overview_start = int(value.get("overview_start", 0))
+	chapter_start = int(value.get("chapter_start", 0))
 func libraries() -> Array: return browser.home_data.get("libraries", [])
 func recent() -> Array: return browser.home_recent_entries()
 func images() -> Array: return browser.detail.get("images", [])
 func actors() -> Array: return browser.detail.get("actors", [])
 func parts() -> Array: return browser.detail.get("parts", [])
+## Chapters of the part and version that Play would open; a lone chapter is not a choice.
+func chapters() -> Array:
+	var markers: Array = playback_node().get("markers", [])
+	return markers if markers.size() > 1 else []
+func chapter_picture(chapter: Dictionary) -> Dictionary:
+	return {"cover_image": chapter.image.merged({"max_width": 320})} if chapter.get("image") is Dictionary else {}
+
+## Chapter stills are whole frames; a stereo film shows only its left eye.
+func chapter_eye() -> Dictionary:
+	var node := playback_node()
+	var name := str(node.get("basename", ""))
+	var layout: Dictionary = Naming.complete(Naming.from_metadata(name, node), int(node.get("width", 0)), int(node.get("height", 0)), {}, name)
+	if not layout.stereo: return {}
+	return {"top_bottom": layout.top_bottom, "second": layout.swap, "half": layout.stereo_half}
+
+func eye_texture(texture: Texture2D, eye: Dictionary) -> Texture2D:
+	if eye.is_empty() or texture == null: return texture
+	var key := [texture.get_instance_id(), eye.top_bottom, eye.second, eye.half]
+	if _eye_textures.has(key): return _eye_textures[key]
+	var image := texture.get_image()
+	if image == null or image.is_empty(): return texture
+	var size := image.get_size()
+	var part := Vector2i(size.x, size.y / 2) if eye.top_bottom else Vector2i(size.x / 2, size.y)
+	if part.x < 2 or part.y < 2: return texture
+	var start := Vector2i(0, part.y if eye.second else 0) if eye.top_bottom else Vector2i(part.x if eye.second else 0, 0)
+	var cropped := image.get_region(Rect2i(start, part))
+	# A half-packed eye was squeezed into its half; restore the frame's shape.
+	if eye.half: cropped.resize(size.x, size.y, Image.INTERPOLATE_BILINEAR)
+	if _eye_textures.size() >= 32: _eye_textures.clear()
+	_eye_textures[key] = ImageTexture.create_from_image(cropped)
+	return _eye_textures[key]
 func base_playback_node() -> Dictionary:
 	return parts()[clampi(selected_part, 0, parts().size() - 1)] if parts().size() > 1 else browser.detail
 func versions() -> Array: return base_playback_node().get("versions", [])
@@ -91,6 +128,9 @@ func priority_nodes() -> Array:
 		nodes.append_array(browser.backdrop.nodes())
 		if "parts" in visible_sections():
 			for part in parts().slice(part_start, part_start + 2): nodes.append(part_picture(part))
+		if "chapters" in visible_sections():
+			for chapter in chapters().slice(chapter_start, chapter_start + CHAPTERS_VISIBLE):
+				if not chapter_picture(chapter).is_empty(): nodes.append(chapter_picture(chapter))
 		if "images" in visible_sections():
 			for item in images().slice(image_start, image_start + 3): nodes.append({"cover_image": item.merged({"max_width": 512})})
 		if "actors" in visible_sections():
@@ -126,7 +166,12 @@ func action(target: int) -> bool:
 	if rich_detail() and target >= ACTOR and target < ACTOR + actors().size():
 		browser.open_actor(actors()[target - ACTOR]); return true
 	if rich_detail() and target >= PART and target < PART + parts().size():
-		selected_part = target - PART; browser.menu.refresh(); return true
+		selected_part = target - PART; chapter_start = 0; browser.menu.refresh(); return true
+	if rich_detail() and target >= CHAPTER and target < CHAPTER + chapters().size():
+		browser._play(playback_node(), int(chapters()[target - CHAPTER].position_ms)); return true
+	if rich_detail() and extra in [60, 61]:
+		chapter_start = clampi(chapter_start + (-CHAPTERS_VISIBLE if extra == 60 else CHAPTERS_VISIBLE), 0, maxi(0, chapters().size() - CHAPTERS_VISIBLE))
+		browser.menu.refresh(); return true
 	if rich_detail() and target == browser.ACTION + 59:
 		browser.open_versions(); return true
 	if rich_detail() and target >= PHOTO and target < PHOTO + images().size():
@@ -167,7 +212,7 @@ func stick_scroll(x: float, delta: float) -> void:
 	if rich_detail():
 		if capture.is_empty() and is_finite(x) and absf(x) >= 0.55 and Time.get_ticks_msec() >= stick_at:
 			stick_at = Time.get_ticks_msec() + 220
-			var actions: Array = {"parts": [41, 42], "actors": [34, 35], "images": [32, 33], "tags": [52, 53]}.get(detail_strip, [41, 42])
+			var actions: Array = {"parts": [41, 42], "chapters": [60, 61], "actors": [34, 35], "images": [32, 33], "tags": [52, 53]}.get(detail_strip, [41, 42])
 			action(browser.ACTION + int(actions[1 if x > 0 else 0]))
 		return
 	if (not home() and not rich_detail()) or not capture.is_empty() or not is_finite(x) or absf(x) < 0.55: return
@@ -238,12 +283,12 @@ func _label(text: String, position: Vector2, size: int = 17) -> Label3D:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	return label
 
-func _picture(node: Dictionary, center: Vector2, area: Vector2, parent: Node3D = null) -> void:
+func _picture(node: Dictionary, center: Vector2, area: Vector2, parent: Node3D = null, eye := {}) -> void:
 	var menu: Node = browser.menu
 	var picture: MeshInstance3D = menu._quad(area, Vector3(center.x, center.y, 0.005), menu.TILE, 12)
 	if parent: parent.add_child(picture)
 	else: menu.add_child(picture); menu._decorations.append(picture)
-	var texture: Texture2D = browser.image_texture(node)
+	var texture: Texture2D = eye_texture(browser.image_texture(node), eye)
 	if texture:
 		var material = menu._material(Color.WHITE, 12); material.albedo_texture = texture
 		picture.material_override = material; browser._fit_picture(picture, texture, area)
@@ -364,7 +409,7 @@ func draw_detail() -> void:
 		menu._tips[browser.DETAIL_MORE] = I18n.t("More options")
 	for strip in visible_sections():
 		var y := section_y(strip)
-		_label(I18n.t({"parts": "Parts", "actors": "Performers", "images": "Images"}[strip]), Vector2(-0.46, y + 0.145), 18)
+		_label(I18n.t({"parts": "Parts", "chapters": "Chapters", "actors": "Performers", "images": "Images"}[strip]), Vector2(-0.46, y + 0.145), 18)
 		match strip:
 			"parts":
 				for i in range(part_start, mini(parts().size(), part_start + 2)):
@@ -378,6 +423,21 @@ func draw_detail() -> void:
 				if parts().size() > 2:
 					menu._button(browser.ACTION + 41, "‹", Vector2(-0.027, y), Vector2(0.04, 0.06), part_start > 0)
 					menu._button(browser.ACTION + 42, "›", Vector2(0.755, y), Vector2(0.04, 0.06), part_start + 2 < parts().size())
+			"chapters":
+				chapter_start = clampi(chapter_start, 0, maxi(0, chapters().size() - CHAPTERS_VISIBLE))
+				var eye := chapter_eye()
+				for i in range(chapter_start, mini(chapters().size(), chapter_start + CHAPTERS_VISIBLE)):
+					var chapter: Dictionary = chapters()[i]
+					menu._button(CHAPTER + i, "", Vector2(-0.36 + (i - chapter_start) * 0.333, y), Vector2(0.30, 0.255))
+					var card: MeshInstance3D = menu._buttons.back().node
+					var picture := chapter_picture(chapter)
+					if picture.is_empty(): menu._icon("seek_forward", Vector3(0, 0.024, 0.008), 0.06, menu.MUTED, card)
+					else: _picture(picture, Vector2(0, 0.024), Vector2(0.278, 0.157), card, eye)
+					var name := str(chapter.get("title", "")).strip_edges()
+					var caption: String = browser._time(int(chapter.position_ms)) + ("  " + name if not name.is_empty() else "")
+					var label: Label3D = menu._label(menu._fit_title(caption, "", 0.27, 16), Vector3(0, -0.092, 0.008), 16, card)
+					label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; menu._tips[CHAPTER + i] = caption
+				_arrows(60, 61, y, chapter_start, chapters().size(), CHAPTERS_VISIBLE)
 			"actors":
 				for i in range(actor_start, mini(actors().size(), actor_start + ACTORS_VISIBLE)):
 					var actor: Dictionary = actors()[i]; var x := -0.37 + (i - actor_start) * 0.265
@@ -411,6 +471,7 @@ func draw_picture() -> void:
 func sections() -> Array:
 	var result: Array = []
 	if parts().size() > 1: result.append("parts")
+	if not chapters().is_empty(): result.append("chapters")
 	if not actors().is_empty(): result.append("actors")
 	if not images().is_empty(): result.append("images")
 	return result
@@ -474,9 +535,9 @@ func detail_press(hand: String, origin: Vector3, direction: Vector3, tracked: bo
 	var strip := detail_strip_at(point)
 	if strip.is_empty(): return false
 	var hit: Dictionary = browser.menu.ray_hit(origin, direction); var target := int(hit.get("target", -1))
-	var minimum: int = {"parts": PART, "actors": ACTOR, "images": PHOTO, "tags": TAG}.get(strip, 99999)
+	var minimum: int = {"parts": PART, "chapters": CHAPTER, "actors": ACTOR, "images": PHOTO, "tags": TAG}.get(strip, 99999)
 	if target >= 0 and target < minimum: return false
-	var start: int = {"parts": part_start, "actors": actor_start, "images": image_start, "tags": tag_start}.get(strip, 0)
+	var start: int = {"parts": part_start, "chapters": chapter_start, "actors": actor_start, "images": image_start, "tags": tag_start}.get(strip, 0)
 	capture = {"hand": hand, "x": float(point.x), "y": float(point.y), "start": start, "vertical_start": overview_start if browser.view == "overview" else detail_start, "target": target, "moved": false, "strip": strip, "axis": ""}
 	return true
 
@@ -485,7 +546,7 @@ func detail_move(hand: String, origin: Vector3, direction: Vector3, tracked: boo
 	if capture.is_empty():
 		if point != null:
 			var strip := detail_strip_at(point)
-			if strip in ["parts", "actors", "images", "tags"]: detail_strip = strip
+			if strip in ["parts", "chapters", "actors", "images", "tags"]: detail_strip = strip
 		return
 	if capture.get("hand", "") != hand: return
 	if not tracked: capture.clear(); return
@@ -498,10 +559,11 @@ func detail_move(hand: String, origin: Vector3, direction: Vector3, tracked: boo
 		if browser.view == "overview": overview_start = clampi(int(capture.vertical_start) + roundi(vertical / overview_line_height()), 0, maxi(0, overview_lines().size() - OVERVIEW_PAGE_LINES))
 		else: detail_start = clampi(int(capture.vertical_start) + roundi(vertical / 0.18), 0, maxi(0, sections().size() - 2))
 	else:
-		var limits := {"parts": parts().size() - 2, "actors": actors().size() - ACTORS_VISIBLE, "images": images().size() - 3, "tags": tags().size() - 4}
+		var limits := {"parts": parts().size() - 2, "chapters": chapters().size() - CHAPTERS_VISIBLE, "actors": actors().size() - ACTORS_VISIBLE, "images": images().size() - 3, "tags": tags().size() - 4}
 		var next := clampi(int(capture.start) + roundi(travel / (0.265 if capture.strip == "actors" else 0.30)), 0, maxi(0, int(limits.get(capture.strip, 0))))
 		match capture.strip:
 			"parts": part_start = next
+			"chapters": chapter_start = next
 			"actors": actor_start = next
 			"images": image_start = next
 			"tags": tag_start = next

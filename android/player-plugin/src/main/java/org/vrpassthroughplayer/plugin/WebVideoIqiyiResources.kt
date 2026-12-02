@@ -24,7 +24,7 @@ internal class WebVideoIqiyiResources(plan: JSONObject,manifest: String) : Close
         files=(0 until rows.length()).map { i ->
             val f=rows.getJSONObject(i);val u=address(f.getString("url"));val id=f.getString("source_id")
             require(id.matches(Regex("[A-Za-z0-9_-]{1,160}")) && u.rawPath.substringAfterLast('/')=="$id.$ff")
-            val q=query(u);require(q["qd_tvid"]==null || q["qd_tvid"]==tvid)
+            val q=WebBrowserIqiyi.parseResourceQuery(u);require(q["qd_tvid"]==null || q["qd_tvid"]==tvid)
             val start=f.getLong("start");val end=f.getLong("end");require(start>=0 && end>start)
             File(u,id,start,end)
         }
@@ -32,7 +32,19 @@ internal class WebVideoIqiyiResources(plan: JSONObject,manifest: String) : Close
         val list=(0 until parts.length()).map { i ->
             val p=parts.getJSONObject(i);val uri=address(p.getString("url"));val file=p.getInt("file");val start=p.getLong("start");val end=p.getLong("end")
             require(file in files.indices && start>=files[file].start && end<=files[file].end && end>start && end-start<=16*1024*1024)
-            val q=query(uri);require(q["start"]==start.toString() && q["end"]==end.toString() && q["contentlength"]==(end-start).toString())
+            val q=WebBrowserIqiyi.parseResourceQuery(uri)
+            val declaredEnd=q["end"]?.toLongOrNull() ?: error("Missing range end")
+            require(q["start"]==start.toString() && q["end"]==declaredEnd.toString() && declaredEnd>start &&
+                q["contentlength"]==(declaredEnd-start).toString())
+            if(p.has("terminal_url")) {
+                val tail=address(p.getString("terminal_url"))
+                val tailQuery=WebBrowserIqiyi.parseResourceQuery(tail)
+                require(i==parts.length()-1 && declaredEnd<end && end==files[file].end && tail.scheme==uri.scheme &&
+                    tail.rawAuthority==uri.rawAuthority && tail.rawPath==uri.rawPath &&
+                    tailQuery["start"]==declaredEnd.toString() && tailQuery["end"]==end.toString() &&
+                    tailQuery["contentlength"]==(end-declaredEnd).toString() &&
+                    (tailQuery["qd_tvid"]==null || tailQuery["qd_tvid"]==tvid))
+            } else require(declaredEnd==end)
             require(uri.rawPath==files[file].url.rawPath)
             Request(uri,file,start,end)
         }
@@ -57,7 +69,7 @@ internal class WebVideoIqiyiResources(plan: JSONObject,manifest: String) : Close
             require(returned.rawPath.substringAfterLast('/')=="${file.id}.$ff")
             val nodes=payload.getJSONArray("d");require(nodes.length() in 1..16)
             val selected=(0 until nodes.length()).mapNotNull { i -> runCatching {
-                val u=address(nodes.getJSONObject(i).getString("URL"));val q=query(u)
+                val u=address(nodes.getJSONObject(i).getString("URL"));val q=WebBrowserIqiyi.parseResourceQuery(u)
                 require(u.scheme=="https" && u.rawPath.substringAfterLast('/')=="${file.id}.$ff" && (q["qd_tvid"]==null || q["qd_tvid"]==tvid));u
             }.getOrNull() }.firstOrNull() ?: error("Wrong dispatched file")
             synchronized(resolved) { check(!closed);resolved[file.url]=selected }
@@ -68,20 +80,12 @@ internal class WebVideoIqiyiResources(plan: JSONObject,manifest: String) : Close
     override fun close() { synchronized(resolved) { closed=true;resolved.clear() } }
     companion object {
         private fun address(value: String): URI = WebBrowserNetworkMedia.address(value) ?: error("Invalid resource address")
-        private fun query(uri: URI): Map<String,String> {
-            val result=LinkedHashMap<String,String>()
-            for(raw in uri.rawQuery.orEmpty().split('&').filter(String::isNotEmpty)) {
-                val name=URLDecoder.decode(raw.substringBefore('='),"UTF-8");require(name !in result)
-                result[name]=URLDecoder.decode(raw.substringAfter('=',""),"UTF-8")
-            }
-            return result
-        }
         internal fun dispatchUrl(uri: URI): URI {
-            val q=query(uri);val extra=listOf("pv" to "0.1","cross-domain" to "1","mss" to "3").filter { it.first !in q }
+            val q=WebBrowserIqiyi.parseResourceQuery(uri);val extra=listOf("pv" to "0.1","cross-domain" to "1","mss" to "3").filter { it.first !in q }
             return URI(uri.toString()+if(extra.isEmpty()) "" else (if(uri.rawQuery.isNullOrEmpty()) "?" else "&")+extra.joinToString("&") { "${it.first}=${it.second}" })
         }
         internal fun rangeUrl(uri: URI,start: Long,end: Long): URI {
-            require(start>=0 && end>start);query(uri)
+            require(start>=0 && end>start);WebBrowserIqiyi.parseResourceQuery(uri)
             val replacements=linkedMapOf("start" to start.toString(),"end" to end.toString(),"contentlength" to (end-start).toString())
             val parts=uri.rawQuery.orEmpty().split('&').filter(String::isNotEmpty).map { raw ->
                 val name=URLDecoder.decode(raw.substringBefore('='),"UTF-8")

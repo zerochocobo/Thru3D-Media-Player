@@ -32,12 +32,24 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         filters = listOf("watched", "min_rating"), favoriteScope = "server", tree = true,
         excludes = if (account.provider == "emby") listOf("tags") else emptyList(), unclassified = listOf("genres", "tags"))
         .put("home_layout", "libraries").put("artwork", true).put("photos", true)
-    fun login(username: String, password: String): MediaServerAccount {
-        if (account.provider == "fnos") mediaRequire(MediaServerDiscovery.isFnOs(get("System/Info/Public")), "Wrong server type")
-        val auth = get("Users/AuthenticateByName", body = JSONObject().put("Username", username).put("Pw", password))
-        val token = auth.getString("AccessToken")
+    fun login(username: String, password: String, step: (String) -> Unit = {}): MediaServerAccount {
+        // Like the official apps, read the public server info first: an address that is not the server's API
+        // (a web page, a NAS sign-in gateway, the wrong port) fails here instead of on the credential POST.
+        step("info")
+        val info = try { get("System/Info/Public") } catch (_: org.json.JSONException) { throw MediaServerFailure("Check server address") }
+        mediaRequire(info.has("Id") || info.has("Version") || info.has("ServerName"), "Check server address")
+        val product = info.optString("ProductName").lowercase()
+        if (account.provider == "fnos") mediaRequire(MediaServerDiscovery.isFnOs(info), "Wrong server type")
+        else mediaRequire(!(account.provider == "emby" && product.contains("jellyfin")) &&
+            !(account.provider == "jellyfin" && product.contains("emby")), "Wrong server type")
+        step("auth")
+        val auth = try { get("Users/AuthenticateByName", body = JSONObject().put("Username", username).put("Pw", password)) }
+            catch (_: org.json.JSONException) { throw MediaServerFailure("Invalid server response") }
+        val token = auth.optString("AccessToken")
         mediaRequire(token.isNotBlank(), "Server authentication required")
-        return account.copy(key = token, userId = mediaId(auth.getJSONObject("User").getString("Id")), username = username)
+        val user = auth.optJSONObject("User")?.optString("Id").orEmpty()
+        mediaRequire(user.isNotEmpty(), "Invalid server response")
+        return account.copy(key = token, userId = mediaId(user), username = username)
     }
     override fun probe(): String {
         val info = get("System/Info/Public")
@@ -421,7 +433,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return JSONObject().put("deleted", true).put("scene_id", id)
     }
     private fun playableDetail(data: JSONObject): JSONObject {
-        val result = summary(data).put("markers", chapterMarkers(data))
+        val result = summary(data).let { it.put("markers", chapterMarkers(data, it.getString("id"))) }
         val sources = data.optJSONArray("MediaSources") ?: return result
         if (sources.length() <= 1) return result
         mediaRequire(sources.length() <= 128, "Server response too large")
@@ -436,15 +448,19 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
                 .put("basename", basename(source.optString("Path").ifBlank { source.optString("FileName") }))
                 .put("duration_ms", source.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
                 .put("width", video?.optInt("Width") ?: 0).put("height", video?.optInt("Height") ?: 0)
-                .put("video_3d_format", source.optString("Video3DFormat")).put("markers", chapterMarkers(source))
+                .put("video_3d_format", source.optString("Video3DFormat")).put("markers", chapterMarkers(source, source.optString("ItemId").ifBlank { sourceId }))
                 // The item's server progress does not identify which version was watched.
                 .put("position_ms", 0)
         }
         if (versions.size > 1) result.put("versions", JSONArray(versions))
         return result
     }
-    private fun chapterMarkers(data: JSONObject) = JSONArray((data.optJSONArray("Chapters") ?: JSONArray()).objects().take(500).map {
-        JSONObject().put("title", it.optString("Name").take(150)).put("position_ms", it.optLong("StartPositionTicks").coerceAtLeast(0) / 10000)
+    // A chapter image is addressed by its position in the item's chapter list.
+    private fun chapterMarkers(data: JSONObject, itemId: String) = JSONArray((data.optJSONArray("Chapters") ?: JSONArray()).objects().take(500).mapIndexed { index, chapter ->
+        JSONObject().put("title", chapter.optString("Name").take(150)).put("position_ms", chapter.optLong("StartPositionTicks").coerceAtLeast(0) / 10000).apply {
+            val tag = chapter.optString("ImageTag")
+            if (tag.isNotBlank() && itemId.isNotBlank()) put("image", imageNode(itemId, "Chapter", chapter.optInt("ChapterIndex", index), tag))
+        }
     })
     private val partMarker = Regex("(?:^|[ ._-])((?:cd|part|pt|disc|disk)[ ._-]?([0-9]{1,9}))(?=[ ._-]|$)", RegexOption.IGNORE_CASE)
     private val fileVideoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts", "vob", "3gp")
@@ -501,9 +517,78 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val raw = http.bytes(account.endpoint("Items/$id/Images"), 1024 * 1024)
         return JSONArray(String(raw, Charsets.UTF_8)).objects().take(128)
     }
+    override fun preview(request: JSONObject): JSONObject {
+        val id = mediaId(request.getString("scene_id")); val source = request.optString("source_id")
+        val position = request.optLong("position_ms").coerceAtLeast(0)
+        mediaRequire(source.length <= 128, "Invalid server request")
+        return when (account.provider) {
+            "jellyfin" -> tilePreview(id, source, position)
+            "emby" -> bifPreview(id, source, position)
+            else -> MediaServerPreview.unavailable()
+        }
+    }
+    /** Part of a file; null when the server ignores the range for anything but the start of the file. */
+    private fun slice(uri: URI, from: Long, length: Int): ByteArray? {
+        val connection = http.open(uri, range = "bytes=$from-${from + length - 1}")
+        try {
+            if (connection.responseCode != 206 && from != 0L) return null
+            return connection.inputStream.use { stream ->
+                val result = ByteArray(length); var at = 0
+                while (at < length) { val n = stream.read(result, at, length - at); if (n < 0) break; at += n }
+                if (at == length) result else result.copyOf(at)
+            }
+        } finally { http.release(connection) }
+    }
+    private inline fun <T : Any> previewSet(key: String, load: () -> T?): Any {
+        MediaServerPreview.known(key)?.let { return it }
+        val loaded: Any = try { load() ?: MediaServerPreview.None } catch (e: MediaServerFailure) {
+            // A server without stills answers 404; cancellation and sign-in problems say nothing about the video.
+            if (e.code in setOf("Request cancelled", "Server authentication required", "Server unavailable")) throw e
+            MediaServerPreview.None
+        }
+        MediaServerPreview.remember(key, loaded)
+        return loaded
+    }
+    /** Emby keeps every still of a video in one BIF file: read its index once, then one still at a time. */
+    private fun bifPreview(id: String, source: String, position: Long): JSONObject {
+        // Each version of an Emby video is an item of its own, named in the version's source id.
+        val item = if (source.isEmpty()) id else Regex("mediasource_(\\d{1,20})").matchEntire(source)?.groupValues?.get(1) ?: return MediaServerPreview.unavailable()
+        val uri = account.endpoint("Videos/$item/index.bif?Width=${MediaServerPreview.WIDTH}")
+        val bif = previewSet("${account.id}/bif/$item") {
+            val (count, interval) = slice(uri, 0, MediaServerPreview.BIF_HEADER)?.let(MediaServerPreview::bifHeader) ?: return@previewSet null
+            if (count == 0) return@previewSet null
+            slice(uri, MediaServerPreview.BIF_HEADER.toLong(), (count + 1) * 8)?.let { MediaServerPreview.bifIndex(it, count, interval) }
+        } as? MediaServerPreview.Bif ?: return MediaServerPreview.unavailable()
+        val index = MediaServerPreview.bifFrame(bif, position)
+        val size = bif.offsets[index + 1] - bif.offsets[index]
+        mediaRequire(size in 1..1024 * 1024, "Server response too large")
+        val jpeg = slice(uri, bif.offsets[index], size.toInt())?.takeIf { it.size.toLong() == size } ?: return MediaServerPreview.unavailable()
+        return MediaServerPreview.frame(index, bif.times.size, bif.times[index], bif.times.getOrElse(index + 1) { bif.times[index] + 86400000L }, jpeg)
+    }
+    /** Jellyfin lays its stills out on sheets of tiles: fetch the sheet a position falls on and cut its tile out. */
+    private fun tilePreview(id: String, source: String, position: Long): JSONObject {
+        val tiles = previewSet("${account.id}/tiles/$id/$source") {
+            val all = get("Users/${user()}/Items/$id", mapOf("Fields" to "Trickplay")).optJSONObject("Trickplay") ?: return@previewSet null
+            val key = when {
+                source.isNotEmpty() -> source.takeIf { all.has(it) }
+                all.has(id) -> id
+                else -> all.keys().asSequence().firstOrNull()
+            } ?: return@previewSet null
+            val widths = all.optJSONObject(key) ?: return@previewSet null
+            val width = widths.keys().asSequence().mapNotNull { it.toIntOrNull() }.minByOrNull { kotlin.math.abs(it - MediaServerPreview.WIDTH) } ?: return@previewSet null
+            MediaServerPreview.tiles(key, widths.optJSONObject(width.toString()) ?: return@previewSet null)
+        } as? MediaServerPreview.Tiles ?: return MediaServerPreview.unavailable()
+        val index = (position / tiles.interval).coerceIn(0, tiles.count - 1L).toInt()
+        val perSheet = tiles.columns * tiles.rows; val sheet = index / perSheet; val cell = index % perSheet
+        val address = "Videos/$id/Trickplay/${tiles.width}/$sheet.jpg?" + mediaQuery(mapOf("MediaSourceId" to tiles.source))
+        val key = "${account.id}/$address"
+        val bytes = MediaServerPreview.tile(key) ?: http.bytes(account.endpoint(address), 8 * 1024 * 1024).also { MediaServerPreview.rememberTile(key, it) }
+        val jpeg = MediaServerPreview.crop(bytes, cell % tiles.columns * tiles.width, cell / tiles.columns * tiles.height, tiles.width, tiles.height)
+        return MediaServerPreview.frame(index, tiles.count, index * tiles.interval, (index + 1) * tiles.interval, jpeg)
+    }
     override fun cover(id: String): URI = account.endpoint("Items/${mediaId(id)}/Images/Primary?maxWidth=512&quality=85")
     override fun image(id: String, type: String, index: Int, tag: String, width: Int, original: Boolean): URI {
-        mediaRequire(type in setOf("Primary", "Thumb", "Backdrop", "Screenshot", "Art", "Banner") && index in 0..9999, "Cover unavailable")
+        mediaRequire(type in setOf("Primary", "Thumb", "Backdrop", "Screenshot", "Art", "Banner", "Chapter") && index in 0..9999, "Cover unavailable")
         mediaRequire(tag.length <= 256 && width in 64..1024, "Invalid server request")
         val args = if (original) linkedMapOf<String, Any>() else linkedMapOf<String, Any>("maxWidth" to width, "maxHeight" to width, "quality" to 85)
         if (tag.isNotBlank()) args["tag"] = tag

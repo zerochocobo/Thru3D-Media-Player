@@ -10,12 +10,16 @@ import java.util.concurrent.ConcurrentHashMap
 /** Errors crossing into Godot are codes, never server bodies or credential-bearing URLs. */
 internal class MediaServerFailure(val code: String, val httpStatus: Int = 0, val transportError: String = "",
     /** For an HTTP status failure: "none", "same_host" or "other_host" (host and port) — never the address itself. */
-    val redirect: String = "") : Exception(code)
+    val redirect: String = "",
+    /** For a refused redirect: the kind of host it pointed to (see MediaServerConnectTrace.hostKind). */
+    val redirectHost: String = "") : Exception(code)
 internal fun redirectKind(redirects: Int, from: URI, to: URI): String =
     if (redirects == 0) "none" else if (from.host.equals(to.host, true) && from.port == to.port) "same_host" else "other_host"
 internal fun mediaRequire(value: Boolean, code: String = "Invalid server response") {
     if (!value) throw MediaServerFailure(code)
 }
+
+internal data class MediaServerAddress(val base: String, val fixups: List<String>)
 
 internal data class MediaServerAccount(val id: String, val name: String, val base: String, val key: String,
     val provider: String = "stash", val userId: String = "", val username: String = "") {
@@ -29,18 +33,39 @@ internal data class MediaServerAccount(val id: String, val name: String, val bas
             uri.rawUserInfo == null && uri.fragment == null
     }
     companion object {
-        fun address(raw: String, provider: String = ""): String {
-            val input = raw.trim()
-            val bareHost = provider == "fnos" && !input.contains("://")
-            val uri = try { URI(if (bareHost) "http://$input" else input) } catch (_: Exception) { throw MediaServerFailure("Invalid server address") }
+        fun address(raw: String, provider: String = ""): String = normalize(raw, provider).base
+        /** What a sign-in form accepts, plus which corrections were applied (fixed names, for diagnostics). */
+        fun normalize(raw: String, provider: String = ""): MediaServerAddress {
+            var input = raw.trim()
+            val fixups = ArrayList<String>()
+            // Emby and Jellyfin apps take a bare host (and port) and assume http on 8096.
+            val mediaBrowser = provider == "emby" || provider == "jellyfin"
+            val bareHost = (provider == "fnos" || mediaBrowser) && !input.contains("://")
+            if (bareHost) fixups.add("scheme_added")
+            if (mediaBrowser && input.contains('#')) {
+                // An address copied from the web app ends in #!/home or #/home.html; the API never takes a fragment.
+                input = input.substringBefore('#'); fixups.add("fragment_removed")
+            }
+            var uri = try { URI(if (bareHost) "http://$input" else input) } catch (_: Exception) { throw MediaServerFailure("Invalid server address") }
             mediaRequire(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
                 uri.rawQuery == null && uri.fragment == null && uri.port in -1..65535, "Invalid server address")
-            if (provider == "fnos" && uri.scheme == "http" && uri.port == -1 && uri.path.trim('/').isEmpty() &&
-                (bareHost || uri.host.matches(Regex("[0-9.]+")))) {
-                return URI("http", null, uri.host, 8005, null, null, null).toASCIIString()
+            if (mediaBrowser) {
+                // .../web/index.html is the web app beside the API root (the same root under a /emby proxy prefix).
+                val path = uri.rawPath.orEmpty()
+                val api = path.replace(WEB_APP, "")
+                if (api != path) {
+                    uri = URI(uri.scheme + "://" + uri.rawAuthority + api); fixups.add("web_path_removed")
+                }
             }
-            return uri.toASCIIString().trimEnd('/')
+            val defaultPort = when (provider) { "fnos" -> 8005; "emby", "jellyfin" -> 8096; else -> -1 }
+            if (defaultPort > 0 && uri.scheme == "http" && uri.port == -1 && uri.path.trim('/').isEmpty() &&
+                (bareHost || (provider == "fnos" && uri.host.matches(Regex("[0-9.]+"))))) {
+                fixups.add("port_defaulted")
+                return MediaServerAddress(URI("http", null, uri.host, defaultPort, null, null, null).toASCIIString(), fixups)
+            }
+            return MediaServerAddress(uri.toASCIIString().trimEnd('/'), fixups)
         }
+        private val WEB_APP = Regex("""/web(/index\.html)?/*$""", RegexOption.IGNORE_CASE)
     }
 }
 
@@ -135,10 +160,15 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                 }
                 val status = c.responseCode
                 if (status in setOf(301, 302, 303, 307, 308)) {
+                    val next = c.getHeaderField("Location")?.let { target.resolve(it) }
+                    fun refused(code: String) = MediaServerFailure(code, status,
+                        redirect = if (next == null) "" else redirectKind(redirects + 1, uri, next), redirectHost = MediaServerConnectTrace.hostKind(next?.host))
                     // Do not replay POST credentials through ambiguous redirect semantics.
-                    mediaRequire(method == "GET" && json == null, "Check server address")
-                    val location = c.getHeaderField("Location") ?: throw MediaServerFailure("Invalid server response")
-                    target = target.resolve(location); release(c)
+                    if (method != "GET" || json != null) throw refused("Check server address")
+                    if (next == null) throw refused("Invalid server response")
+                    // A sign-in wall (a NAS vendor's remote-access gateway) sends API calls to its own site.
+                    if (!account.accepts(next)) throw refused("Media address differs from server")
+                    target = next; release(c)
                 } else {
                     val redirect = redirectKind(redirects, uri, target)
                     if (status == 401 || status == 403) throw MediaServerFailure("Server authentication required", status, redirect = redirect)
@@ -191,6 +221,8 @@ internal interface MediaLibraryClient {
         return cover(id)
     }
     fun coverFallback(id: String): MediaCover? = null
+    /** One seek-bar still for a position, from stills the server prepared in advance. */
+    fun preview(request: JSONObject): JSONObject = MediaServerPreview.unavailable()
     fun photo(id: String): MediaStreamLink = throw MediaServerFailure("Photo unavailable")
     fun stream(id: String): MediaStreamLink
     fun stream(id: String, sourceId: String): MediaStreamLink {

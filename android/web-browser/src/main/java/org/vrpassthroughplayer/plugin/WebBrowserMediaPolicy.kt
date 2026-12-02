@@ -14,6 +14,8 @@ internal object WebBrowserMediaPolicy {
                     data.optString("page") == it.optString("frame") && Regex("[1-9][0-9]{0,19}").matches(data.optString("cid"))
                 } == true || WebBrowserBilibiliLive.metadata(it, it.optString("frame")) != null) ||
                 it.optBoolean("tencent_enabled") && it.optBoolean("tencent_ready") && WebBrowserTencent.metadata(it,it.optString("frame")) != null ||
+                it.optBoolean("cctv_enabled") && WebBrowserCctv.metadata(it,it.optString("frame")) != null ||
+                it.optBoolean("migu_enabled") && it.optBoolean("migu_ready") && WebBrowserMigu.metadata(it,it.optString("frame")) != null ||
                 it.optBoolean("mango_enabled") && it.optBoolean("mango_ready") && WebBrowserMango.metadata(it,it.optString("frame")) != null ||
                 it.optBoolean("niconico_enabled") && it.optBoolean("niconico_ready") && WebBrowserNiconico.metadata(it,it.optString("frame")) != null ||
                 it.optBoolean("twitch_enabled") && it.optBoolean("twitch_ready") && WebBrowserTwitch.metadata(it,it.optString("frame")) != null ||
@@ -36,9 +38,15 @@ internal object WebBrowserMediaPolicy {
         compareBy<JSONObject> { !it.optBoolean("protected") &&
             (it.optBoolean("bilibili_enabled") && it.optJSONObject("bilibili") != null || it.optBoolean("douyin_enabled") && it.optJSONObject("douyin") != null ||
                 it.optBoolean("tencent_enabled") && it.optJSONObject("tencent") != null || it.optBoolean("mango_enabled") && it.optJSONObject("mango") != null ||
+                it.optBoolean("migu_enabled") && it.optJSONObject("migu") != null ||
                 it.optBoolean("niconico_enabled") && it.optJSONObject("niconico") != null || it.optBoolean("twitch_enabled") && it.optJSONObject("twitch") != null || it.optBoolean("tiktok_enabled") && it.optJSONObject("tiktok") != null || it.optBoolean("instagram_enabled") && it.optJSONObject("instagram") != null || it.optBoolean("ted_enabled") && it.optJSONObject("ted") != null || it.optBoolean("redbull_enabled") && it.optJSONObject("redbull") != null || it.optBoolean("naver_enabled") && it.optJSONObject("naver") != null || it.optBoolean("reddit_enabled") && it.optJSONObject("reddit") != null || it.optBoolean("streamable_enabled") && it.optJSONObject("streamable") != null || it.optBoolean("archive_enabled") && it.optJSONObject("archive") != null || it.optBoolean("odysee_enabled") && it.optJSONObject("odysee") != null || it.optBoolean("dailymotion_enabled") && it.optJSONObject("dailymotion") != null || it.optBoolean("youku_enabled") && it.optJSONObject("youku") != null || it.optBoolean("iqiyi_enabled") && it.optJSONObject("iqiyi") != null) }
             .thenBy { it.optBoolean("fullscreen") }.thenBy { it.optBoolean("playing") }
             .thenBy { it.optLong("width") * it.optLong("height") })
+
+    /** A transferable thumbnail must never advertise native playback for the current video. */
+    fun legacyCaptureAvailable(page: String, current: JSONObject?): Boolean = current != null &&
+        !current.optBoolean("protected") && (current.optBoolean("server") ||
+            WebBrowserNetworkMedia.canTransfer(page, current) && WebBrowserDirectFile.resource(current) == null)
     private val sites = listOf(
         listOf("netflix.com"), listOf("primevideo.com", "amazon.com"), listOf("disneyplus.com"), listOf("max.com", "hbomax.com"),
         listOf("hulu.com"), listOf("paramountplus.com"), listOf("apple.com"), listOf("plex.tv"),

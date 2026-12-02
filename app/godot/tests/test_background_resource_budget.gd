@@ -42,11 +42,20 @@ func run() -> void:
 	prime(budget, policy)
 	for i in range(90): budget.observe(2, 8, 11.1, 1000.0 / 90.0, 1.0 / 90.0)
 	check(not budget.can_start(1), "Thirty percent GPU frame reserve is enforced")
+	check(budget.reason == "frame_budget" and budget.gpu_reserve_only and budget.report().gpu_reserve_only,
+		"A GPU above its reserve with frames on time is reported apart from late frames")
+	prime(budget, policy)
+	for i in range(90): budget.observe(2, 8, 15.0, 1000.0 / 90.0, 1.0 / 90.0)
+	check(budget.reason == "frame_budget" and not budget.gpu_reserve_only, "Late frames are not a GPU-reserve-only state")
 	prime(budget, policy)
 	for i in range(90): budget.observe(8, 2, 11.1, 1000.0 / 90.0, 1.0 / 90.0)
 	check(not budget.can_start(1), "CPU reserve is enforced independently")
-	prime(budget, policy); budget.observe(2, 2, 25, 1000.0 / 90.0, 1.0 / 90.0)
+	check(not budget.gpu_reserve_only, "A CPU above its reserve is not a GPU-reserve-only state")
+	prime(budget, policy)
+	for i in range(90): budget.observe(2, 8, 11.1, 1000.0 / 90.0, 1.0 / 90.0)
+	budget.observe(2, 8, 25, 1000.0 / 90.0, 1.0 / 90.0)
 	check(not budget.can_start(1), "Missed frame starts a cooldown")
+	check(not budget.gpu_reserve_only, "A stalled frame clears the GPU-reserve-only state")
 	check(budget.can_continue(1) and not budget.can_continue(int(policy.spare_bytes), 1),
 		"An admitted picture's next upload stage checks memory, not the settle its own upload reset")
 	for i in range(20): budget.observe(2, 2, 11.1, 1000.0 / 90.0, 1.0 / 90.0)
@@ -113,6 +122,12 @@ func photo_cache(entries: Array[Dictionary]) -> void:
 	photo.resource_budget.reason = "frame_budget"
 	photo._pump_depth_prefetch()
 	check(host.background_depth.is_empty(), "Sustained frame overload still holds the next photo's 3D")
+	photo.resource_budget.gpu_reserve_only = true
+	photo._pump_depth_prefetch()
+	check(host.background_depth.size() == 1 and photo._prefetch_depth_request == photo._prefetched[1].id,
+		"A GPU above its reserve with frames on time still prepares the next photo's 3D")
+	photo._cancel_depth_prefetch()
+	photo.resource_budget.gpu_reserve_only = false
 	photo.resource_budget.reason = "frame_stall"
 	photo._pump_depth_prefetch()
 	check(host.background_depth.size() == 1, "A page turn's own frame stall does not delay the next photo's 3D")

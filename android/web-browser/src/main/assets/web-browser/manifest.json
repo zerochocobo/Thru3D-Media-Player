@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Thru3D video handoff",
-  "version": "2.41",
+  "version": "2.52",
   "browser_specific_settings": {
     "gecko": {
       "id": "web-video@thru3d.local"
@@ -63,6 +63,11 @@
       "weibo.js",
       "mango.js",
       "mango-response.js",
+      "migu.js",
+      "migu-response.js",
+      "clear-hls.js",
+      "cctv.js",
+      "cctv-response.js",
       "youku.js",
       "youku-response.js",
       "tencent.js",
@@ -115,6 +120,8 @@
         "play-button.js",
         "weibo.js",
         "mango.js",
+        "migu.js",
+        "cctv.js",
         "youku.js",
         "tencent.js",
         "plex.js",

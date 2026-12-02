@@ -33,6 +33,10 @@ signal screen_lock_blocked(hand: String)
 const ScreenLockMenu := preload("res://scripts/screen_lock_menu.gd")
 var screen_lock_ui := ScreenLockMenu.new(self)
 
+signal space_lock_blocked(hand: String)
+const SpaceLockMenu := preload("res://scripts/space_lock_menu.gd")
+var space_lock_ui := SpaceLockMenu.new(self)
+
 func flash_screen_lock() -> void:
 	screen_lock_ui.flash_until = Time.get_ticks_msec() + 1500
 	refresh_values()
@@ -129,6 +133,12 @@ const MODE_LENS := 150
 ## The video's own Alpha mask: a separate switch beside the projection choices.
 const MODE_PACKED := 158
 const MODE_REUSE := 159
+const MODE_CHROMA := 170
+const MODE_CHROMA_GREEN := 171
+const MODE_CHROMA_BLUE := 172
+const MODE_CHROMA_SIMILARITY := 174
+const MODE_CHROMA_SMOOTHNESS := 175
+const MODE_CHROMA_DESPILL := 176
 const VideoModeDefault := preload("res://scripts/video_mode_default.gd")
 const VOLUME := 160
 ## Volume slider over the sound icon: track span (bottom, top) and its x; the lowest steps mute.
@@ -150,6 +160,7 @@ const DEPTH_X := 0.32
 const DEPTH_SPAN := Vector2(0.2, 0.44)
 const LENS_FOVS := [180, 190, 200, 220]
 ## Timeline width: the slim bar while watching, the full width in the expanded panel.
+const TimelinePoints := preload("res://scripts/timeline_points.gd")
 const BAR_SEEK := 0.82
 const SUBTITLE_ROW := 300
 const SUBTITLE_UP := 290
@@ -198,6 +209,8 @@ const VR_ZOOM := 612
 const VR_RESET := 613
 const VR_GAUGES_ON := 614
 const VR_GAUGES_OFF := 615
+const VR_SPACE_LOCK_ON := 640
+const VR_SPACE_LOCK_OFF := 641
 const SPATIAL_DISPARITY := 487
 const SPATIAL_FOV := 488
 const STEREO_FOCUS := 489
@@ -270,6 +283,7 @@ const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const PICTURE_QUALITY_HINT := "Sharper picture, with gamma and saturation adjustable. Uses more battery and the headset runs warmer. Turn off 2D to 3D first. The picture pauses briefly when switching."
 const PICTURE_QUALITY_BLOCKERS := {"alpha": "Unavailable while AI portrait passthrough is on", "3d": "Unavailable while 2D to 3D is on",
+	"chroma": "Unavailable while Chroma key passthrough is on",
 	"alpha_background": "Unavailable for AI portrait passthrough while Keep background during passthrough is on", "alpha_flat": "Unavailable for AI portrait passthrough on flat video", "alpha_memory": "Unavailable for AI portrait passthrough while Memory is set to Saver",
 	"alpha_fisheye": "Unavailable for AI portrait passthrough on fisheye video",
 	"source": "Unavailable for this video"}
@@ -399,7 +413,7 @@ func _style_control_bar() -> void:
 	_backdrop.material_override.set_shader_parameter("keep_opacity", true)
 	_backdrop.material_override.set_shader_parameter("surface_color", Color(PANEL, 1.0 - bar_transparency / 100.0))
 	_glyph(SPACE_LOCK, "lock" if space_locked() else "unlock", Vector2(0.535, 0.10), 0.065, true,
-		I18n.t("Unlock spatial position" if space_locked() else "Lock spatial position"))
+		I18n.t("Unpin control bar position" if space_locked() else "Pin control bar position"))
 	_buttons.back().foreground = UiTheme.color("active_ink") if space_locked() else MUTED
 	if _state.get("hand_lock_available", false):
 		var hand_locked: bool = _state.get("hand_locked", false)
@@ -423,6 +437,11 @@ func show_bar_appearance() -> void:
 var _seek_hand := ""
 var _seek_start := -1
 var _seek_preview := -1
+## Where each hand's ray rests on the seek bar without pressing, in whole seconds.
+var _seek_hover := {}
+var _chapter_fit := ["", ""]
+var _seek_card := preload("res://scripts/seek_card.gd").new()
+var point_pictures := preload("res://scripts/timeline_point_pictures.gd").new()
 var _grade_page := 0
 var _adjust_hand := ""
 var _adjust_target := -1
@@ -552,6 +571,8 @@ func _draw_popup(draw: Callable) -> void:
 	if (_layout_eye == null and not cinema_world_anchor) or not _settings_popup(): return
 	var method := draw.get_method()
 	var key := str([method, section, _adjustment])
+	if method == "_draw_modes":
+		key += str([_state.get("chroma_requested", false), int(_state.get("geometry", 0))])
 	var anchor_rect := Rect2()
 	if method == "_draw_subtitles" and not clone_panel.opened:
 		anchor_rect = _subtitle_panel_bounds
@@ -877,10 +898,7 @@ func _refresh_values() -> void:
 			_style_sound(button)
 			_tips[109] = _volume_tip()
 		if bar and button.target == 112: _tips[112] = _depth_tip()
-	if is_instance_valid(_status):
-		_status.text = _seek_status()
-		_status.visible = not _status.text.is_empty()
-		_status.modulate.a = 1.0 if _listening_preparing() else float(_state.get("seek_feedback", {}).get("alpha", 1.0))
+	_refresh_status()
 	if is_instance_valid(_panel_status):
 		_panel_status.text = _status_text()
 	if is_instance_valid(_info):
@@ -1273,10 +1291,9 @@ func _draw_bar() -> void:
 	if not _state.get("cast", {}).get("live_mirror", false): _seek_bar(-0.08)
 	# Transient seek feedback must leave the bookmark endpoints readable.
 	var has_markers: bool = not _state.get("bookmarks", []).is_empty()
-	_status = _label(_seek_status(), Vector3(0, -0.044 if has_markers else -0.15, 0.004), 14 if has_markers else 20)
-	_status.modulate = ACCENT
-	_status.modulate.a = 1.0 if _listening_preparing() else float(_state.get("seek_feedback", {}).get("alpha", 1.0))
-	_status.visible = not _status.text.is_empty()
+	_status = _label("", Vector3(0, -0.044 if has_markers else -0.15, 0.004), 14 if has_markers else 20)
+	_refresh_status()
+	_refresh_seek_card()
 	# Floating actions above the bar.
 	_round(PIP, "pip", Vector2(-0.28, 0.215), 0.08, bool(_state.get("has_video", false)) and bool(_state.get("pip_available", true)), int(_state.get("pip_count", 0)) > 0,
 		I18n.t("Finish recording to open picture in picture" if not _state.get("pip_available", true) and _state.get("capture", {}).get("recording", false) else "Picture in picture"))
@@ -2228,6 +2245,7 @@ func _plane_point(origin: Vector3, direction: Vector3, target: int = NONE) -> Va
 
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	if tracked and screen_lock_ui.blocked(int(ray_hit(origin, direction).get("target", -1)), hand): return true
+	if tracked and space_lock_ui.blocked(int(ray_hit(origin, direction).get("target", -1)), hand): return true
 	if has_expanded_library() and not _controls_pointer_capture():
 		if expanded_library.has_pointer_capture() or (tracked and ray_hit(origin, direction).get("library", false)):
 			super.update_pointer(hand, origin, direction, false)
@@ -2354,6 +2372,8 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		else:
 			var seek_point: Variant = _plane_point(origin, direction, SEEK)
 			if seek_point != null: _seek_preview = _seek_at(float(seek_point.x))
+			if _seek_card_possible(): _refresh_status(); _refresh_seek_card()
+	_track_seek_hover(hand, origin, direction, tracked)
 	if hand == _volume_hand and (not visible or not tracked): _volume_hand = ""
 	if hand == _adjust_hand:
 		if not visible or not tracked:
@@ -2399,6 +2419,7 @@ func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _track
 		var target := _seek_preview
 		_seek_hand = ""
 		_seek_preview = -1
+		_refresh_seek_card()
 		if _tracked and visible and _can_seek() and target >= 0: seek_requested.emit(target)
 	if hand == _adjust_hand: _finish_adjustment()
 	if hand == _depth_hand: _finish_depth_drag()
@@ -2410,7 +2431,7 @@ func _bar_key() -> String:
 		_state.get("narration_voice_kind", "preset"), _state.get("narration_custom_voice", ""), _state.get("narration_personal_voices", []), _state.get("narration_voice_warning", ""), _state.get("narration_preview_status", ""), _state.get("narration_clone_state", {}).get("revision", 0)]) + _base_bar_key()
 
 func _base_bar_key() -> String:
-	return str([_state.get("reuse_last_mode", false), _state.get("subtitle_task", {}), _state.get("subtitle_task_mode"), _state.get("listening_cache_complete"), _state.get("listening_translation_complete")]) + str([_state.get("listening_visible", _state.get("listening_available", false)), _state.get("listening_unavailable_hint", ""), _state.get("listening_available", false), _state.get("listening_enabled", false), _state.get("listening_source", "ja"), _state.get("listening_target", ""), _state.get("listening_lead", 12), _state.get("listening_state", "off")]) + str([_state.get("cast", {}), cast_state]) + str([_state.get("screen_scene_locked", false), _state.get("cinema_lights", "auto")]) + _capture_key() + str([_state.get("pip_slots", []), _state.get("pip_count", 0), _state.get("pip_available", true), int(_state.get("audio_whisper", 0)) > 0, _state.get("volume_writable", true), _state.get("whisper_available", false), _state.get("clone_voice", false), _state.get("geometry", 0), _state.get("has_video", false),
+	return str([_state.get("reuse_last_mode", false), _state.get("chroma_requested", false), _state.get("chroma_available", false), _state.get("chroma_recording_blocked", false), _state.get("chroma_preset", "green"), _state.get("subtitle_task", {}), _state.get("subtitle_task_mode"), _state.get("listening_cache_complete"), _state.get("listening_translation_complete")]) + str([_state.get("listening_visible", _state.get("listening_available", false)), _state.get("listening_unavailable_hint", ""), _state.get("listening_available", false), _state.get("listening_enabled", false), _state.get("listening_source", "ja"), _state.get("listening_target", ""), _state.get("listening_lead", 12), _state.get("listening_state", "off")]) + str([_state.get("cast", {}), cast_state]) + str([_state.get("screen_scene_locked", false), _state.get("cinema_lights", "auto")]) + _capture_key() + str([_state.get("pip_slots", []), _state.get("pip_count", 0), _state.get("pip_available", true), int(_state.get("audio_whisper", 0)) > 0, _state.get("volume_writable", true), _state.get("whisper_available", false), _state.get("clone_voice", false), _state.get("geometry", 0), _state.get("has_video", false),
 		_state.get("spatial_video", false), _state.get("portrait_requested", false), _state.get("subtitle_below_screen", false), _state.get("subtitle_below_available", false), _state.get("error", ""),
 		_state.get("dual_subtitles_available", false), _state.get("dual_subtitles_enabled", false), _state.get("subtitle_edit_secondary", false), _state.get("secondary_subtitle_track", 0), _state.get("secondary_subtitle_delay", 0.0),
 		_state.get("source_uri", ""), disc_titles.available(), _subtitle_tracks(), _state.get("subtitle_track", 0), bookmarks.key(), _state.get("audio_options", []), _state.get("audio_track_id", -1), _state.get("audio_delay", 0.0), _state.get("audio_timing_key", ""),
@@ -2448,6 +2469,8 @@ func _draw_modes() -> void:
 	var fisheye := not fixed and int(_state.get("geometry", 0)) == 2
 	var native_control := _supports_native_passthrough()
 	var reuse_control := _supports_reuse_last_mode()
+	var chroma_control := native_control and not fixed
+	var chroma_on := chroma_control and bool(_state.get("chroma_requested", false))
 	# The lens row sits under the layouts: the panel rises to clear the floating round buttons.
 	var top := 0.61 if fisheye else 0.47
 	if half_choices: top = 0.465 if fisheye else 0.365
@@ -2464,7 +2487,11 @@ func _draw_modes() -> void:
 	if fixed:
 		height += 0.08
 		centre_y += 0.04
-	var panel := _quad(Vector2(1.22 if native_control or reuse_control else 1.06, height), Vector3(0, centre_y, 0.001), Color(PANEL, 0.94), 10)
+	var projection := 0 if fixed else int(_state.get("geometry", 0))
+	var chip_width := _passthrough_chip_width()
+	var extra := maxf(0.0, PASSTHROUGH_LEFT + 2.0 * chip_width + 0.01 - 0.58) if chroma_control else 0.0
+	var width := (1.22 if native_control or reuse_control else 1.06) + extra
+	var panel := _quad(Vector2(width, height), Vector3(extra / 2.0, centre_y, 0.001), Color(PANEL, 0.94), 10)
 	_pointer_panels.append(panel)
 	panel.material_override.set_shader_parameter("corner_radius", 0.04)
 	add_child(panel)
@@ -2478,15 +2505,15 @@ func _draw_modes() -> void:
 		reason.modulate = MUTED
 		var reason_width := text_width(reason.text, 17)
 		_icon("lock", Vector3(0.48 - reason_width - 0.025, top + 0.185, 0.006), 0.028, MUTED)
-	var projection := 0 if fixed else int(_state.get("geometry", 0))
 	var names := ["Flat", "180°", "Fisheye", "360°"]
 	var icons := ["screen", "dome", "fisheye", "panorama"]
 	var projection_order := [0, 1, 3, 2]
 	for column in projection_order.size():
 		var g: int = projection_order[column]
 		_mode_tile(MODE_PROJECTION + g, I18n.t(names[g]), icons[g], Vector2((-0.48 if native_control else -0.3) + column * 0.2, top + 0.075), projection == g, not fixed)
-	if native_control and not fixed and projection in [1, 2]:
-		_draw_native_passthrough(Vector2(0.45, top + 0.075))
+	if chroma_control:
+		_decoration(Vector2(0.002, 0.08), Vector2(0.265, top + 0.075), Color(MUTED, 0.35))
+		_draw_passthrough_modes(top, chip_width, projection in [1, 2])
 	var stereo: bool = fixed or _state.get("stereo", false)
 	var depth: bool = _state.get("depth_requested", false)
 	var tb: bool = stereo and _state.get("top_bottom", false)
@@ -2510,11 +2537,72 @@ func _draw_modes() -> void:
 			_button(MODE_LENS + i, "%d°" % LENS_FOVS[i], Vector2(-0.4 + i * 0.2, lens_y), Vector2(0.18, lens_height))
 			if int(_state.get("fisheye_fov", 180)) == LENS_FOVS[i]:
 				_buttons.back().base_color = SELECTED
+	if chroma_on: _draw_chroma_panel(Vector2(extra / 2.0 + width / 2.0, centre_y + height / 2.0))
 	if reuse_control: _draw_reuse_mode(reuse_y)
 	for button in _buttons:
 		if locked.has(button.target):
 			var half: Vector2 = button.rect.size / 2
 			_icon("lock", Vector3(half.x - 0.022, half.y - 0.022, 0.005), 0.026, ACCENT, button.node)
+
+## "Native passthrough" offers two modes right of the projections: Alpha (the video's own mask, 180 and
+## fisheye) and ChromaKey. They exclude each other; tapping the lit one turns it off. Hardly anyone
+## uses ChromaKey, so its settings open in a side panel only while it is on.
+const PASSTHROUGH_LEFT := 0.315
+const CHROMA_PANEL_SIZE := Vector2(0.62, 0.40)
+
+func _passthrough_chip_width() -> float:
+	return maxf(0.14, maxf(text_width("Alpha", TEXT_AUX), text_width("ChromaKey", TEXT_AUX)) + 0.04)
+
+func _draw_passthrough_modes(top: float, chip_width: float, packed_projection: bool) -> void:
+	var centre_x := PASSTHROUGH_LEFT + chip_width + 0.005
+	var heading := _label(_fit_title(I18n.t("Native passthrough"), "", 2.0 * chip_width + 0.01, TEXT_BODY), Vector3(centre_x, top + 0.104, 0.004), TEXT_BODY)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var chips_y := top + 0.047
+	var alpha_enabled := packed_projection and bool(_state.get("has_video", false)) and bool(_state.get("packed_mask_available", false))
+	_button(MODE_PACKED, "Alpha", Vector2(PASSTHROUGH_LEFT + chip_width / 2.0, chips_y), Vector2(chip_width, 0.046), alpha_enabled)
+	set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
+	if alpha_enabled and bool(_state.get("packed_mask", false)): _buttons.back().base_color = SELECTED
+	_tips[MODE_PACKED] = I18n.t("Use the video's own Alpha mask" if alpha_enabled else "Requires full side-by-side video")
+	var chroma_enabled := bool(_state.get("chroma_available", false))
+	_button(MODE_CHROMA, "ChromaKey", Vector2(PASSTHROUGH_LEFT + chip_width * 1.5 + 0.01, chips_y), Vector2(chip_width, 0.046), chroma_enabled)
+	set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
+	if bool(_state.get("chroma_requested", false)): _buttons.back().base_color = SELECTED
+	_tips[MODE_CHROMA] = I18n.t("Stop recording to change passthrough" if _state.get("chroma_recording_blocked", false) else "Chroma key passthrough")
+
+## Opens beside the mode panel, top edges aligned: screen colour, then the three keying sliders.
+func _draw_chroma_panel(top_right: Vector2) -> void:
+	var size := CHROMA_PANEL_SIZE
+	var centre := Vector2(top_right.x + 0.02 + size.x / 2.0, top_right.y - size.y / 2.0)
+	var panel := _quad(size, Vector3(centre.x, centre.y, 0.001), Color(PANEL, 0.94), 10)
+	_pointer_panels.append(panel)
+	panel.material_override.set_shader_parameter("corner_radius", 0.04)
+	add_child(panel)
+	_decorations.append(panel)
+	var available := bool(_state.get("chroma_available", false))
+	var blue := str(_state.get("chroma_preset", "green")) == "blue"
+	var y := centre.y + size.y / 2.0 - 0.07
+	for i in 2:
+		var target := MODE_CHROMA_BLUE if i == 1 else MODE_CHROMA_GREEN
+		_button(target, _fit_title(I18n.t("Blue screen" if i == 1 else "Green screen"), "", 0.18, TEXT_BODY), Vector2(centre.x + (0.14 if i == 1 else -0.14), y), Vector2(0.27, 0.07), available)
+		var node: MeshInstance3D = _buttons.back().node
+		node.get_child(0).position.x = 0.02
+		var swatch := _quad(Vector2(0.03, 0.03), Vector3(-0.095, 0, 0.004), Color(0.0, 0.35, 1.0) if i == 1 else Color(0.0, 0.8, 0.25), 13)
+		swatch.material_override.set_shader_parameter("corner_radius", 0.008)
+		node.add_child(swatch)
+		if (i == 1) == blue: _buttons.back().base_color = SELECTED
+	var geometry := {
+		"title_x": centre.x - 0.285, "title_size": TEXT_BODY,
+		"value_x": centre.x + 0.005, "value_size": TEXT_AUX,
+		"left": centre.x + 0.03, "width": 0.18, "hit": 0.05, "height": 0.06,
+		"thickness": 0.007, "knob": 0.021, "reset_x": centre.x + 0.26, "reset_size": 0.046
+	}
+	var rows := [[MODE_CHROMA_SIMILARITY, "chroma_similarity", "Similarity", Vector3(5.0, 90.0, 1.0)],
+		[MODE_CHROMA_SMOOTHNESS, "chroma_smoothness", "Edge smoothness", Vector3(1.0, 35.0, 1.0)],
+		[MODE_CHROMA_DESPILL, "chroma_despill", "Despill", Vector3(0.0, 100.0, 1.0)]]
+	for row in rows:
+		y -= 0.095
+		_adjustment_row(row[0], row[1], _fit_title(I18n.t(row[2]), "", 0.2, TEXT_BODY), row[3], y, geometry)
+	_refresh_adjustments()
 
 func _draw_reuse_mode(y: float) -> void:
 	var on := bool(_state.get("reuse_last_mode", false))
@@ -2534,26 +2622,6 @@ func _draw_reuse_mode(y: float) -> void:
 	knob.material_override.set_shader_parameter("corner_radius", 0.014)
 	rail.add_child(knob)
 	_tips[MODE_REUSE] = I18n.t(_reuse_mode_hint())
-
-func _draw_native_passthrough(centre: Vector2) -> void:
-	_decoration(Vector2(0.002, 0.08), Vector2(0.265, centre.y), Color(MUTED, 0.35))
-	var enabled := bool(_state.get("has_video", false)) and bool(_state.get("packed_mask_available", false))
-	var on := bool(_state.get("packed_mask", false))
-	_button(MODE_PACKED, "", centre, Vector2(0.26, 0.10), enabled)
-	var button: Dictionary = _buttons.back()
-	button.base_color = Color(TILE, 0.0)
-	var caption: Label3D = button.node.get_child(0)
-	caption.text = I18n.t("Native passthrough")
-	set_label_size(caption, TEXT_BODY)
-	caption.position.y = 0.029
-	var rail := _quad(Vector2(0.09, 0.038), Vector3(0, -0.019, 0.004), SELECTED if on else TILE, 13)
-	rail.material_override.set_shader_parameter("corner_radius", 0.019)
-	button.node.add_child(rail)
-	var knob := _quad(Vector2(0.028, 0.028), Vector3(0.024 if on else -0.024, 0, 0.002), ACCENT if on else MUTED, 14)
-	knob.material_override.set_shader_parameter("corner_radius", 0.014)
-	if not enabled: knob.material_override.set_shader_parameter("surface_color", Color(MUTED, 0.4))
-	rail.add_child(knob)
-	_tips[MODE_PACKED] = I18n.t("Use the video's own Alpha mask" if enabled else "Requires full side-by-side video")
 
 func _mode_tile(target: int, text: String, icon: String, centre: Vector2, current: bool, enabled: bool = true) -> void:
 	var height := (0.08 if target in [MODE_STEREO + 2, MODE_STEREO + 3] else 0.1) if _supports_half_layouts() else 0.13
@@ -2940,7 +3008,7 @@ func _settings_key() -> String:
 		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
-		_state.get("immersive_adjustment_gauges", true), _state.get("video_auto_3d", false),
+		_state.get("immersive_adjustment_gauges", true), _state.get("space_lock", false), _state.get("video_auto_3d", false),
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
 		_state.get("cottage_film_limits", {}), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
 		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false),
@@ -3042,12 +3110,71 @@ func _refresh_progress() -> void:
 		_seek_origin.position.x = -BAR_SEEK / 2 + BAR_SEEK * clampf(float(feedback.origin_ms) / maxf(1.0, duration), 0.0, 1.0)
 		_seek_origin.material_override.set_shader_parameter("surface_color", Color(MUTED, float(feedback.alpha)))
 
+## The line's resting content is the current chapter; notices, loading captions and seek
+## feedback take it over and hand it back when they end.
+func _refresh_status() -> void:
+	if not is_instance_valid(_status): return
+	var text := _seek_status()
+	var transient := not text.is_empty()
+	if not transient: text = _chapter_caption()
+	_status.text = text
+	_status.visible = not text.is_empty()
+	_status.modulate = ACCENT if transient else UiTheme.color("label")
+	if transient: _status.modulate.a = 1.0 if _listening_preparing() else float(_state.get("seek_feedback", {}).get("alpha", 1.0))
+
+## Dragging the bar names the chapter under the pointer; otherwise the one being played.
+func _chapter_caption() -> String:
+	var points: Array = _state.get("timeline_points", [])
+	if points.is_empty() or not _state.get("has_video", false): return ""
+	var position := _pointed_position()
+	if position < 0: position = int(_state.get("position_ms", 0))
+	# Fitting measures the text; the chapter changes far less often than the position.
+	var title := str(TimelinePoints.at(points, position).get("title", ""))
+	if title != _chapter_fit[0]: _chapter_fit = [title, _fit_title(title, "", 0.9, 20)]
+	return _chapter_fit[1]
+
+## The bar position under a dragging or resting ray; -1 when no ray is on the bar.
+func _pointed_position() -> int:
+	if _seek_preview >= 0: return _seek_preview
+	return int(_seek_hover.values()[0]) if not _seek_hover.is_empty() else -1
+
+## Only a video with chapters or one played from a media server can have a still to show;
+## every other video skips the hover tracking altogether.
+func _seek_card_possible() -> bool:
+	return not _state.get("timeline_points", []).is_empty() or str(_state.get("source_uri", "")).begins_with("medialib://")
+
+func _track_seek_hover(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	var pointed := -1
+	if tracked and visible and _seek_hand.is_empty() and int(_hover.get(hand, NONE)) == SEEK and _can_seek() and _seek_card_possible():
+		var point: Variant = _plane_point(origin, direction, SEEK)
+		if point != null: pointed = _seek_at(float(point.x)); pointed -= pointed % 1000
+	if pointed == int(_seek_hover.get(hand, -1)): return
+	if pointed < 0: _seek_hover.erase(hand)
+	else: _seek_hover[hand] = pointed
+	_refresh_status(); _refresh_seek_card()
+
+## The still for the pointed position where the server prepared them; otherwise the still of the
+## chapter under the pointer. With neither there is no card.
+func _refresh_seek_card() -> void:
+	var position := _pointed_position()
+	var texture: Texture2D = null
+	if position >= 0 and is_instance_valid(_progress) and _seek_card_possible():
+		if not point_pictures.arrived.is_connected(_refresh_seek_card): point_pictures.arrived.connect(_refresh_seek_card)
+		var uri := str(_state.get("source_uri", "")); var eye: Dictionary = point_pictures.eye(_state)
+		texture = point_pictures.preview(uri, position, eye)
+		var picture: Variant = TimelinePoints.at(_state.get("timeline_points", []), position).get("image")
+		if texture == null and picture is Dictionary: texture = point_pictures.texture(uri, picture, eye)
+	_seek_card.show(self, texture, position, int(_state.get("duration_ms", 0)))
+
 func _seek_status() -> String:
 	if not _favorite_notice.is_empty(): return I18n.t(_favorite_notice)
 	var feedback: Dictionary = _state.get("seek_feedback", {})
 	var caption := str(_state.get("loading_caption", ""))
+	var points: Array = _state.get("timeline_points", [])
 	if feedback.is_empty(): return caption
 	var text := "%s → %s   %s" % [SeekFeedback.time(feedback.origin_ms), SeekFeedback.time(feedback.target_ms), SeekFeedback.offset(feedback.delta_ms)]
+	var chapter := str(TimelinePoints.at(points, int(feedback.target_ms)).get("title", ""))
+	if not chapter.is_empty(): text += "   " + _fit_title(chapter, "", 0.45, 20)
 	if feedback.phase == "waiting" or (_listening_preparing() and not caption.is_empty()): text += " · " + (caption if not caption.is_empty() else "…")
 	return text
 
@@ -3057,6 +3184,7 @@ func _time(milliseconds: int) -> String:
 
 func _activate_hit(hit: Dictionary) -> void:
 	if screen_lock_ui.blocked(int(hit.target), str(hit.get("hand", ""))): return
+	if space_lock_ui.blocked(int(hit.target), str(hit.get("hand", ""))): return
 	if int(hit.target) == SEEK:
 		if _can_seek():
 			var fraction := clampf((float(hit.point.x) + BAR_SEEK / 2) / BAR_SEEK, 0.0, 1.0)
@@ -3067,6 +3195,7 @@ func _activate_hit(hit: Dictionary) -> void:
 func _activate(target: int) -> void:
 	_consume_sample_control(target)
 	if screen_lock_ui.blocked(target): return
+	if space_lock_ui.blocked(target): return
 	if section == 0 and _subtitle_open and target == SUBTITLE_CACHE_DELETE:
 		setting_requested.emit("listening_cache_delete", true); refresh(); return
 	if section == 0 and _subtitle_open and target in [SUBTITLE_GENERATE, SUBTITLE_TASK_CANCEL, SUBTITLE_TASKS]:
@@ -3183,7 +3312,8 @@ func _activate(target: int) -> void:
 	if _activate_depth_off(target): return
 	if _state.get("spatial_video", false) and (target in range(MODE_PROJECTION, MODE_PROJECTION + 4) \
 		or target in [MODE_STEREO, MODE_STEREO + 1, MODE_STEREO + 3, MODE_STEREO + 4, MODE_STEREO + 5, MODE_STEREO + 6] \
-		or target in range(MODE_LENS, MODE_LENS + LENS_FOVS.size()) or target == MODE_PACKED): return
+		or target in range(MODE_LENS, MODE_LENS + LENS_FOVS.size()) or target == MODE_PACKED \
+		or target in [MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL]): return
 	if choices.action(target): return
 	if target >= EYE_BUFFER_NOTE and target < EYE_BUFFER_NOTE + 1000: return
 	bookmarks.reset()
@@ -3310,7 +3440,8 @@ func _activate(target: int) -> void:
 		_toggle_depth_slider()
 		return
 	_close_depth_slider()
-	if target not in [MODE, MODE_PACKED, MODE_REUSE] and (target < MODE_PROJECTION or target >= MODE_LENS + LENS_FOVS.size()):
+	if target not in [MODE, MODE_PACKED, MODE_REUSE, MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL] \
+		and (target < MODE_PROJECTION or target >= MODE_LENS + LENS_FOVS.size()):
 		_mode_open = false
 	if target != 109:
 		_volume_open = false
@@ -3325,6 +3456,14 @@ func _activate(target: int) -> void:
 	elif target == MODE_REUSE:
 		if not _supports_reuse_last_mode(): return
 		setting_requested.emit("reuse_last_mode", not bool(_state.get("reuse_last_mode", false)))
+		refresh()
+	elif target == MODE_CHROMA:
+		if not _supports_native_passthrough() or not _state.get("chroma_available", false): return
+		action_requested.emit("chroma_key")
+		refresh()
+	elif target in [MODE_CHROMA_GREEN, MODE_CHROMA_BLUE]:
+		if not _supports_native_passthrough() or not _state.get("chroma_requested", false): return
+		setting_requested.emit("chroma_preset", "blue" if target == MODE_CHROMA_BLUE else "green")
 		refresh()
 	elif _lit_modes.has(target):
 		action_requested.emit("lock_mode")
@@ -3426,7 +3565,7 @@ func _draw_capture_action() -> void:
 
 func show_favorite_feedback(message: String) -> void:
 	_favorite_notice = message; _favorite_notice_until = Time.get_ticks_msec() + 2500
-	if is_instance_valid(_status): _status.text = I18n.t(message); _status.visible = true
+	_refresh_status()
 
 func _update_highlights() -> void:
 	super._update_highlights()
@@ -3621,7 +3760,8 @@ const ADJUST_CLEAR_MS := 250
 ## and stereo alignment, its matte and its shape. Placing the screen, playback pace and the menu's
 ## own look keep the menu.
 const ADJUST_CLEAR_KEYS := ["picture_sharpness", "alpha_feather", "alpha_shrink", "stereo_horizontal", "stereo_vertical", "stereo_focus",
-	"screen_curve", "video_aspect_factor", "edge_feather_strength"]
+	"screen_curve", "video_aspect_factor", "edge_feather_strength",
+	"chroma_similarity", "chroma_smoothness", "chroma_despill"]
 ## The menu comes back when the held hand's ray has not been routed here for this long.
 const ADJUST_CLEAR_LOST_MS := 400
 var _adjust_pressed_ms := 0
@@ -3944,9 +4084,18 @@ func _draw_adjustments() -> void:
 		return
 func _draw_immersive_settings() -> void:
 	var stereo: bool = _state.get("stereo", false)
-	var top := _settings_frame(0.81 if stereo else 0.72)
+	var top := _settings_frame(0.90 if stereo else 0.81)
 	_draw_settings_tabs(top - 0.055)
 	var y := top - 0.16
+	var locked: bool = _state.get("space_lock", false)
+	var lock_title := _label(I18n.t("Space lock"), Vector3(-0.50, y, 0.004), TEXT_BODY)
+	lock_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	for option in [{"target": VR_SPACE_LOCK_ON, "value": true}, {"target": VR_SPACE_LOCK_OFF, "value": false}]:
+		_button(option.target, I18n.t("On" if option.value else "Off"), Vector2(0.16 + (-0.1685 if option.value else 0.1685), y), Vector2(0.323, 0.055))
+		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+		_buttons.back().base_color = SELECTED if locked == option.value else TILE
+		_tips[option.target] = I18n.t("The picture stays where it is as your head moves. Position and depth / zoom pause while it is on; recenter to lock again where you are.")
+	y -= 0.09
 	var title := _label(I18n.t("Show gauges while adjusting"), Vector3(-0.50, y, 0.004), TEXT_BODY)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	for option in [{"target": VR_GAUGES_ON, "value": true}, {"target": VR_GAUGES_OFF, "value": false}]:
@@ -3964,6 +4113,7 @@ func _draw_immersive_settings() -> void:
 			"view_zoom": "Hold right Grip and move the right stick up / down to adjust depth / zoom. Center the stick before changing axes."
 		}[row[1]])
 		_slider_tick(row[0], 0.0, "0", y)
+		if locked: _tips[row[0]] = I18n.t("Space lock is on: your head's position sets this.")
 		y -= 0.09
 	if stereo:
 		_adjustment_row(ALIGNMENT_HORIZONTAL, "stereo_horizontal", "Stereo horizontal alignment", StereoView.HORIZONTAL, y)
@@ -4012,14 +4162,23 @@ func _draw_stereo_view() -> void:
 			var heading := _label(I18n.t("Stereo focus"), Vector3(-0.50, top - 0.53, 0.004), TEXT_BODY)
 			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			heading.modulate = MUTED
+			# Space lock freezes the focus it locked with; recentering takes the current one.
+			var space_locked: bool = _state.get("space_lock", false)
 			for i in FOCUS_MODES.size():
-				_button(STEREO_FOCUS_MODE + i, I18n.t(FOCUS_MODES[i]), Vector2(-0.335 + i * 0.335, top - 0.61), Vector2(0.32, 0.06), _enabled("stereo_view"))
+				_button(STEREO_FOCUS_MODE + i, I18n.t(FOCUS_MODES[i]), Vector2(-0.335 + i * 0.335, top - 0.61), Vector2(0.32, 0.06), _enabled("stereo_view") and not space_locked)
 				set_label_size(_buttons.back().node.get_child(0), 18)
 				if focus_mode == i: _buttons.back().base_color = SELECTED
-			_tips[STEREO_FOCUS_MODE + 1] = I18n.t("Whatever you look at stays steady as your head moves.")
+				if space_locked:
+					_buttons.back()["hover_disabled"] = true
+					_tips[STEREO_FOCUS_MODE + i] = I18n.t("Space lock keeps the focus it locked with. Recenter to lock again with the current focus.")
+			if not space_locked: _tips[STEREO_FOCUS_MODE + 1] = I18n.t("Whatever you look at stays steady as your head moves.")
 			if focus_mode == 2:
 				_adjustment_row(STEREO_FOCUS, "stereo_focus", "Focus distance", FOCUS_SPAN, top - 0.70)
 				_tips[STEREO_FOCUS] = I18n.t("Things at this distance stay steady as your head moves.")
+				if space_locked:
+					_adjust_rows[STEREO_FOCUS].button.enabled = false
+					_adjust_rows[STEREO_FOCUS].button["hover_disabled"] = true
+					_tips[STEREO_FOCUS] = I18n.t("Space lock keeps the focus it locked with. Recenter to lock again with the current focus.")
 		_button(ALIGNMENT_RESET, I18n.t("Reset alignment"), Vector2(0, top - 0.545 - focus), Vector2(0.36, 0.055), _enabled("stereo_view"))
 		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 		if spatial:
@@ -4089,6 +4248,7 @@ func _adjustment_default(key: String) -> Variant:
 		"screen_curve": 0.0,
 		"view_horizontal": 0.0, "view_vertical": 0.0, "view_zoom": 0.0,
 		"screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": 30.0, "alpha_feather": 100.0, "alpha_shrink": 40.0,
+		"chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0,
 		"stereo_horizontal": 0.0, "stereo_vertical": 0.0, "stereo_focus": FOCUS_DEFAULT}.get(key)
 
 func _activate_slider_reset(target: int) -> bool:
@@ -4159,7 +4319,7 @@ func _refresh_adjustments() -> void:
 	for row in _adjust_rows.values():
 		var distance: bool = row.key in ["subtitle_distance", "screen_distance", "portrait_distance"]
 		var position: bool = row.key == "subtitle_position"
-		var defaults := {"screen_curve": 0.0, "screen_scale": 100.0, "cinema_picture_size": 100.0, "screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": 30.0, "alpha_feather": 100.0, "alpha_shrink": 40.0, "stereo_horizontal": 0.0, "stereo_vertical": 0.0}
+		var defaults := {"screen_curve": 0.0, "screen_scale": 100.0, "cinema_picture_size": 100.0, "screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": 30.0, "alpha_feather": 100.0, "alpha_shrink": 40.0, "chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0, "stereo_horizontal": 0.0, "stereo_vertical": 0.0}
 		defaults["bar_transparency"] = 14.0
 		defaults["danmaku_transparency"] = 0.0
 		defaults["picture_sharpness"] = 50.0
@@ -4195,7 +4355,7 @@ func _refresh_adjustments() -> void:
 		elif row.key in [DepthPosition.KEY, DepthForeground.KEY]: row.label.text = "%+.0f" % value if value != 0 else "0"
 		elif row.key == "video_aspect_factor": row.label.text = "%.3f×" % value
 		elif row.key == "alpha_fps": row.label.text = "%d FPS" % roundi(value)
-		elif row.key in ["alpha_feather", "alpha_shrink", "bar_transparency", "danmaku_transparency"]: row.label.text = "%d%%" % roundi(value)
+		elif row.key in ["alpha_feather", "alpha_shrink", "chroma_similarity", "chroma_smoothness", "chroma_despill", "bar_transparency", "danmaku_transparency"]: row.label.text = "%d%%" % roundi(value)
 		elif row.key in ["stereo_horizontal", "stereo_vertical"]: row.label.text = "%+.2f%%" % value if value != 0 else "0.00%"
 		elif row.key == "stereo_focus": row.label.text = "%.2f m" % value
 		elif row.key in Surface.ImmersiveAdjustments.KEYS: row.label.text = "%+.1f%%" % value if value != 0 else "0.0%"
@@ -4218,9 +4378,11 @@ func _refresh_adjustments() -> void:
 		button.node.visible = shown
 		button.node.get_child(0).text = button.reset_caption if shown else ""
 	screen_lock_ui.apply()
+	space_lock_ui.apply()
 
 func _set_adjustment_at(x: float) -> void:
 	if screen_lock_ui.blocked(_adjust_target, _adjust_hand): return
+	if space_lock_ui.blocked(_adjust_target, _adjust_hand): return
 	if not _adjust_rows.has(_adjust_target): return
 	var row: Dictionary = _adjust_rows[_adjust_target]
 	var value := clampf(snappedf(lerpf(row.span.x, row.span.y, clampf((x - row.left) / row.width, 0, 1)), row.span.z), row.span.x, row.span.y)
@@ -4244,6 +4406,8 @@ func _activate_adjustment(target: int) -> void:
 		_adjustment = ""
 	elif _adjustment == "screen" and target == VIDEO_ASPECT_LOCK:
 		setting_requested.emit("video_aspect_locked", not _state.get("video_aspect_locked", false))
+	elif _adjustment == "screen" and target in [VR_SPACE_LOCK_ON, VR_SPACE_LOCK_OFF] and int(_state.get("geometry", 0)) != 0:
+		setting_requested.emit("space_lock", target == VR_SPACE_LOCK_ON)
 	elif _adjustment == "screen" and target in [VR_GAUGES_ON, VR_GAUGES_OFF] and int(_state.get("geometry", 0)) != 0:
 		setting_requested.emit("immersive_adjustment_gauges", target == VR_GAUGES_ON)
 	elif _adjustment == "screen" and target == VR_RESET:

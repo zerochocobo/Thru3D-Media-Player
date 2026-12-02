@@ -51,6 +51,8 @@ var _resize_available := true
 const REFUSE_SECONDS := 0.9
 const REFUSE_REASON_SECONDS := 4.0
 var refused_target := -1
+## A toolbar button whose action is waiting for its moment; stays lit until this is -1 again.
+var armed_target := -1
 
 func show_image(texture: Texture2D) -> void:
 	if not image_mode: _video_size = size
@@ -216,7 +218,7 @@ func _draw() -> void:
 
 func _surface_color(button: Dictionary, color: Color) -> Color:
 	if button.target == refused_target: return UiTheme.color("danger")
-	if _held_buttons.values().has(button.target): return UiTheme.color("pip_held")
+	if _held_buttons.values().has(button.target) or button.target == armed_target: return UiTheme.color("pip_held")
 	return color
 
 ## Briefly tint a toolbar button when its action could not run right now. A reason replaces

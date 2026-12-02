@@ -12,6 +12,7 @@ function fixture(cookies = []) {
   const context = vm.createContext({ browser, URL, Date: { now: () => now }, setTimeout(f) { timers.set(++next, f); return next; }, clearTimeout(id) { timers.delete(id); } });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../main/assets/web-browser/bilibili.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../main/assets/web-browser/douyin.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../main/assets/web-browser/cctv.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../main/assets/web-browser/plex.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../main/assets/web-browser/weibo.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../main/assets/web-browser/mango.js'), 'utf8'), context);
@@ -38,6 +39,44 @@ function fixture(cookies = []) {
   const flush = () => { const batch = [...timers.values()]; timers.clear(); batch.forEach(f => f()); };
   return { connect, request, flush, browser, archive: vm.runInContext('Thru3DArchive',context), advance(ms) { now += ms; } };
 }
+
+test('CCTV keeps completed and in-flight playlist requests across the same-page policy reset', () => {
+  const f = fixture();
+  const page = 'https://tv.cctv.com/2026/11/24/VIDEPxX4pqvUa6rTpxl7yoQ8261124.shtml';
+  const nextPage = 'https://tv.cctv.com/2026/11/03/VIDEsntwcL4IH3ulEkbz2WGV261103.shtml';
+  const directory = `https://example.v.cntv.cn/asp/hls/${'a'.repeat(32)}/`;
+  const completed = directory + 'full-a.m3u8';
+  const inFlight = directory + 'full-b.m3u8';
+  const player = f.connect(1, 0, page, false);
+  const policy = (page, cctv, enabled) => player.port.onMessage.fire({type:'context', page, cctv, enabled, reset:true});
+  const headers = [{name:'User-Agent', value:'test Gecko'}];
+  const playlist = [{name:'Content-Type', value:'application/vnd.apple.mpegurl'}];
+  policy(page, true, true);
+  f.request(completed, {documentUrl:page, requestHeaders:headers, responseHeaders:playlist});
+  f.request('https://preview.test/unrelated.mp4', {documentUrl:page, requestHeaders:headers});
+  const request = {tabId:1, frameId:0, documentId:'doc-1-0', documentUrl:page, method:'GET',
+    type:'xmlhttprequest', requestId:'cctv-in-flight', url:inFlight, requestHeaders:headers};
+  f.browser.webRequest.onSendHeaders.fire(request);
+  f.flush();
+  assert.equal(player.last().length, 2);
+
+  policy(page, true, false);
+  assert.deepEqual(player.last().map(item => item.url), [completed]);
+  f.browser.webRequest.onHeadersReceived.fire({...request, statusCode:200, responseHeaders:playlist});
+  f.browser.webRequest.onCompleted.fire(request);
+  f.flush();
+  assert.deepEqual(player.last().map(item => [item.url, item.headers['user-agent']]),
+    [[completed, 'test Gecko'], [inFlight, 'test Gecko']]);
+
+  policy(nextPage, true, false);
+  assert.deepEqual(player.last(), []);
+  policy(page, true, false);
+  f.request(completed, {documentUrl:page, requestHeaders:headers, responseHeaders:playlist});
+  f.flush();
+  assert.equal(player.last().length, 1);
+  policy(page, false, false);
+  assert.deepEqual(player.last(), []);
+});
 
 test('Bilibili Live keeps only real top-level playlist requests and discards them on room change', () => {
   const f = fixture();

@@ -136,6 +136,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         var weiboSelection = ""
         val bilibiliClicks = mutableMapOf<WebExtension.Port, Long>()
         val tencentClicks = mutableMapOf<WebExtension.Port, Long>()
+        val miguClicks = mutableMapOf<WebExtension.Port, Long>()
+        val cctvClicks = mutableMapOf<WebExtension.Port, Long>()
         val mangoClicks = mutableMapOf<WebExtension.Port, Long>()
         val youkuClicks = mutableMapOf<WebExtension.Port, Long>()
         val niconicoClicks = mutableMapOf<WebExtension.Port, Long>()
@@ -324,16 +326,16 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     fun mediaForExtraction(url: String): JSONObject? {
         return mediaForSelectedExtraction(url, "")
     }
+    private fun extractionSources(tab: Tab): List<JSONObject> =
+        tab.sources.values.flatMap { list -> (0 until list.length()).map { list.getJSONObject(it) } }
+
     fun mediaForSelectedExtraction(url: String, selection: String): JSONObject? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val result = java.util.concurrent.CompletableFuture<JSONObject?>()
         ui.post {
             val tab = current()
-            val candidates = ArrayList<JSONObject>()
-            if (!closed.get() && active && tab != null && (tab.url == url || selection.isNotEmpty() &&
-                WebBrowserTwitch.sameHandoffPage(tab.url, url))) tab.sources.values.forEach { list ->
-                for (i in 0 until list.length()) candidates.add(list.getJSONObject(i))
-            }
+            val candidates = if (!closed.get() && active && tab != null && (tab.url == url || selection.isNotEmpty() &&
+                WebBrowserTwitch.sameHandoffPage(tab.url, url))) extractionSources(tab) else emptyList()
             val chosen = if (selection.isEmpty()) WebBrowserMediaPolicy.extractionCandidate(candidates)
                 else WebBrowserMediaPolicy.selectedCandidate(candidates, selection)
             result.complete(chosen?.let { JSONObject(it.toString()).put("title", tab?.title.orEmpty()) })
@@ -572,7 +574,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         tabs.firstOrNull { it.id == slot.tab }?.let(::sendPickMode)
     }
     private fun networkPolicy(tab: Tab) = JSONObject().put("action", "network_policy").put("enabled", networkEnabled(tab))
-            .put("tencent",WebBrowserTencent.enabled(tab.url)).put("mango",WebBrowserMango.enabled(tab.url)).put("youku",WebBrowserYouku.enabled(tab.url)).put("iqiyi",WebBrowserIqiyi.enabled(tab.url)).put("niconico",WebBrowserNiconico.observing(tab.url)).put("twitch",WebBrowserTwitch.enabled(tab.url)).put("tiktok",WebBrowserTikTok.observing(tab.url)).put("instagram",WebBrowserInstagram.observing(tab.url)).put("ted",WebBrowserTed.observing(tab.url)).put("redbull",WebBrowserRedBull.observing(tab.url)).put("naver",WebBrowserNaver.observing(tab.url)).put("reddit",WebBrowserReddit.observing(tab.url)).put("streamable",WebBrowserStreamable.observing(tab.url)).put("archive",WebBrowserArchive.observing(tab.url)).put("odysee",WebBrowserOdysee.observing(tab.url)).put("dailymotion",WebBrowserDailymotion.observing(tab.url)).put("dailymotion_owner",tab.url.takeIf{WebBrowserDailymotion.observing(it)}.orEmpty())
+            .put("tencent",WebBrowserTencent.enabled(tab.url)).put("mango",WebBrowserMango.enabled(tab.url)).put("migu",WebBrowserMigu.page(tab.url)!=null).put("cctv",WebBrowserCctv.page(tab.url)).put("youku",WebBrowserYouku.enabled(tab.url)).put("iqiyi",WebBrowserIqiyi.enabled(tab.url)).put("niconico",WebBrowserNiconico.observing(tab.url)).put("twitch",WebBrowserTwitch.enabled(tab.url)).put("tiktok",WebBrowserTikTok.observing(tab.url)).put("instagram",WebBrowserInstagram.observing(tab.url)).put("ted",WebBrowserTed.observing(tab.url)).put("redbull",WebBrowserRedBull.observing(tab.url)).put("naver",WebBrowserNaver.observing(tab.url)).put("reddit",WebBrowserReddit.observing(tab.url)).put("streamable",WebBrowserStreamable.observing(tab.url)).put("archive",WebBrowserArchive.observing(tab.url)).put("odysee",WebBrowserOdysee.observing(tab.url)).put("dailymotion",WebBrowserDailymotion.observing(tab.url)).put("dailymotion_owner",tab.url.takeIf{WebBrowserDailymotion.observing(it)}.orEmpty())
             .put("bilibili", bilibiliEnabled(tab)).put("douyin", douyinEnabled(tab)).put("weibo", WebBrowserWeibo.document(tab.url)).put("diagnostics", mediaDiagnosticsEnabled())
             .put("douyin_playback_log", DouyinPlaybackLog.document(tab.url))
             .put("redbull_prefer_avc", WebBrowserRedBull.preferAvc(tab.url))
@@ -820,7 +822,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 tab.navigation++; tab.pauseToken = 0; tab.pauseReports.clear()
                 tab.weiboRequest = 0; tab.weiboSelection = ""; tab.weiboClicks.clear()
                 tab.betaRequest = 0; tab.betaSelection = ""; tab.bilibiliClicks.clear()
-                tab.tencentClicks.clear();tab.mangoClicks.clear();tab.youkuClicks.clear();tab.niconicoClicks.clear();tab.twitchClicks.clear();tab.tiktokClicks.clear();tab.instagramClicks.clear();tab.instagramReturns.clear();tab.tedClicks.clear();tab.redbullClicks.clear();tab.naverClicks.clear();tab.naverReturns.clear();tab.redditClicks.clear();tab.streamableClicks.clear();tab.archiveClicks.clear();tab.odyseeClicks.clear();tab.dailymotionClicks.clear();tab.iqiyiClicks.clear();tab.douyinClicks.clear()
+                tab.tencentClicks.clear();tab.mangoClicks.clear();tab.miguClicks.clear();tab.cctvClicks.clear();tab.youkuClicks.clear();tab.niconicoClicks.clear();tab.twitchClicks.clear();tab.tiktokClicks.clear();tab.instagramClicks.clear();tab.instagramReturns.clear();tab.tedClicks.clear();tab.redbullClicks.clear();tab.naverClicks.clear();tab.naverReturns.clear();tab.redditClicks.clear();tab.streamableClicks.clear();tab.archiveClicks.clear();tab.odyseeClicks.clear();tab.dailymotionClicks.clear();tab.iqiyiClicks.clear();tab.douyinClicks.clear()
                 tab.media.clear(); tab.mediaTrace.clear(); tab.sources.clear(); tab.fullScreen = false; tab.editor = null; tab.editing = false; tab.keyboardVisible = false
                 tab.error = ""; tab.progress = 0; tab.httpStatus = 0
                 if (errorPage) { tab.error = "page_load_failed"; tab.errorReason = failedReason; tab.loading = false }
@@ -1033,6 +1035,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                             val douyinEnabled = douyinEnabled(tab)
                             val weiboEnabled = WebBrowserWeibo.document(tab.url)
                             val tencentEnabled = WebBrowserTencent.enabled(tab.url)
+                            val cctvEnabled = port.sender.isTopLevel && WebBrowserCctv.page(tab.url)
+                            val miguEnabled = WebBrowserMigu.page(tab.url)!=null
                             val mangoEnabled = WebBrowserMango.enabled(tab.url)
                             val youkuEnabled = WebBrowserYouku.enabled(tab.url)
                             val iqiyiEnabled = WebBrowserIqiyi.enabled(tab.url)
@@ -1048,7 +1052,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                             val archiveEnabled = WebBrowserArchive.observing(tab.url)
                             val odyseeEnabled = WebBrowserOdysee.observing(tab.url)
                             val dailymotionEnabled = WebBrowserDailymotion.enabled(tab.url)
-                            val network = if (networkEnabled || bilibiliEnabled || douyinEnabled || weiboEnabled || tencentEnabled || mangoEnabled || youkuEnabled || iqiyiEnabled || niconicoEnabled || twitchEnabled || tiktokEnabled || instagramEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled) WebBrowserNetworkMedia.candidates(item,includeSegments=tencentEnabled || mangoEnabled || iqiyiEnabled || niconicoEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled) else JSONArray()
+                            val network = if (networkEnabled || bilibiliEnabled || douyinEnabled || weiboEnabled || tencentEnabled || mangoEnabled || miguEnabled || cctvEnabled || youkuEnabled || iqiyiEnabled || niconicoEnabled || twitchEnabled || tiktokEnabled || instagramEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled) WebBrowserNetworkMedia.candidates(item,includeSegments=tencentEnabled || mangoEnabled || iqiyiEnabled || niconicoEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled) else JSONArray()
                             val bilibili = item.optJSONObject("bilibili")?.takeIf { bilibiliEnabled &&
                                 !item.optBoolean("protected") && it.toString().length <= 96 * 1024 && it.optString("page") == tab.url }
                             val biliLive = if (bilibiliEnabled && port.sender.isTopLevel && item.optString("frame") == port.sender.url)
@@ -1060,6 +1064,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                             val douyin = WebBrowserDouyin.metadata(item, tab.url, douyinEnabled)
                             val weibo = WebBrowserWeibo.metadata(item, tab.url)
                             val tencent = if(tencentEnabled) WebBrowserTencent.metadata(item,tab.url) else null
+                            val cctv = if (cctvEnabled) WebBrowserCctv.metadata(item,tab.url) else null
+                            val migu = if(miguEnabled) WebBrowserMigu.metadata(item,tab.url) else null
                             val mango = if(mangoEnabled) WebBrowserMango.metadata(item,tab.url) else null
                             val youku = if(youkuEnabled) WebBrowserYouku.metadata(item,tab.url) else null
                             val niconico=if(niconicoEnabled)WebBrowserNiconico.metadata(item,tab.url) else null
@@ -1080,6 +1086,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                             } ?: biliLive?.let { "live:${it.optString("room")}:${it.optInt("quality")}:${it.optInt("revision")}" }.orEmpty()
                             var captureIdentity = "${tab.id}:${tab.navigation}:${System.identityHashCode(port)}:$id:${item.optLong("network_epoch")}:${tab.bilibiliProbe}:${tab.douyinCaptureEnabled}:${weibo?.optString("page").orEmpty()}:$biliIdentity" +
                                 (tencent?.let { ":tencent:${it.optString("id")}:${it.optString("revision")}" } ?: "") +
+                                (cctv?.let { ":cctv:${it.optString("id")}:${it.optString("revision")}" } ?: "") +
+                                (migu?.let { ":migu:${it.optString("id")}:${it.optString("revision")}" } ?: "") +
                                 (mango?.let { ":mango:${it.optString("id")}:${it.optString("revision")}" } ?: "") +
                                 (youku?.let { ":youku:${it.optString("id")}:${it.optString("revision")}" } ?: "") +
                                 (niconico?.let { ":niconico:${it.optString("id")}:${it.optString("revision")}" } ?: "") +
@@ -1096,8 +1104,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                                 (dailymotion?.let { ":dailymotion:${it.optString("id")}:${it.optString("revision")}" } ?: "") +
                                 (iqiyi?.let { ":iqiyi:${it.optString("id")}:${it.optString("revision")}" } ?: "") +
                                 (douyin?.let { ":douyin:${it.optString("id")}:${it.optString("revision")}" } ?: "")
-                            val directAllowed = networkEnabled && !server && !listOf(bilibiliEnabled, douyinEnabled, weiboEnabled,
-                                tencentEnabled, mangoEnabled, youkuEnabled, iqiyiEnabled, niconicoEnabled, twitchEnabled, tiktokEnabled,
+                            val directAllowed = networkEnabled && !server && cctv == null && !listOf(bilibiliEnabled, douyinEnabled, weiboEnabled,
+                                tencentEnabled, mangoEnabled, miguEnabled, youkuEnabled, iqiyiEnabled, niconicoEnabled, twitchEnabled, tiktokEnabled,
                                 instagramEnabled, tedEnabled, redbullEnabled, naverEnabled, redditEnabled, streamableEnabled,
                                 archiveEnabled, odyseeEnabled, dailymotionEnabled).any { it }
                             val directFile = WebBrowserDirectFile.resource(JSONObject(item.toString())
@@ -1120,6 +1128,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                                 .put("weibo_page", weibo?.optString("page").orEmpty())
                                 .put("tencent_ready",tencent != null && item.optBoolean("tencent_ready"))
                                 .put("tencent_page",tencent?.optString("page").orEmpty())
+                                .put("cctv_ready",cctv != null)
+                                .put("migu_ready",migu != null && item.optBoolean("migu_ready"))
                                 .put("mango_ready",mango != null && item.optBoolean("mango_ready"))
                                 .put("youku_ready",youku != null && item.optBoolean("youku_ready"))
                                 .put("niconico_ready",niconico!=null && item.optBoolean("niconico_ready")).put("niconico_page",niconico?.optString("page").orEmpty())
@@ -1141,7 +1151,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                                 .put("mango_capture", if (mangoEnabled) WebBrowserMango.captureDiagnostics(data)
                                     .put("frame_matches", item.optString("frame") == tab.url).put("binding_valid", mango != null) else null)
                                 .put("mango_page",mango?.let { "https://www.mgtv.com/b/${it.optString("id")}.html" }.orEmpty())
-                                .put("selection", if (weibo != null || bilibili != null || biliLive != null || tencent != null || mango != null || youku != null || iqiyi != null || douyin != null || niconico != null || twitch != null || tiktok != null || instagram != null || ted != null || redbull != null || naver != null || reddit != null || streamable != null || archive != null || odysee != null || dailymotion != null || direct) captureIdentity else "")
+                                .put("selection", if (weibo != null || bilibili != null || biliLive != null || tencent != null || mango != null || migu != null || cctv != null || youku != null || iqiyi != null || douyin != null || niconico != null || twitch != null || tiktok != null || instagram != null || ted != null || redbull != null || naver != null || reddit != null || streamable != null || archive != null || odysee != null || dailymotion != null || direct) captureIdentity else "")
                                 .put("network_media", networkEnabled && (network.length() > 0 || !item.optBoolean("protected") && WebBrowserNetworkMedia.address(item.optString("source")) != null))
                                 .put("media_epoch", "${System.identityHashCode(port)}:$id:${item.optLong("network_epoch")}")
                                 .put("protected", item.optBoolean("protected"))
@@ -1160,6 +1170,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                                     .put("douyin_enabled", douyinEnabled).put("douyin", douyin).put("douyin_source",if(douyin!=null)item.optString("douyin_source") else "")
                                     .put("weibo_enabled", weiboEnabled).put("weibo", weibo)
                                     .put("tencent_enabled",tencentEnabled).put("tencent",tencent)
+                                    .put("cctv_enabled",cctvEnabled).put("cctv",cctv).put("cctv_source",cctv?.optString("source").orEmpty())
+                                    .put("migu_enabled",miguEnabled).put("migu",migu).put("migu_source",if(migu!=null)item.optString("migu_source") else "")
                                     .put("mango_enabled",mangoEnabled).put("mango",mango)
                                     .put("youku_enabled",youkuEnabled).put("youku",youku)
                                     .put("niconico_enabled",niconicoEnabled).put("niconico",niconico).put("niconico_source",if(niconico!=null)item.optString("niconico_source") else "")
@@ -1197,6 +1209,18 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                                 if (tencent != null && item.optBoolean("tencent_ready") && tencentClick > (tab.tencentClicks[port] ?: 0) &&
                                     tencentClick in 1..Int.MAX_VALUE.toLong() && active && current() === tab && tab.pauseToken == 0L) {
                                     tab.tencentClicks[port] = tencentClick
+                                    tab.betaRequest = ++nextBetaRequest; tab.betaSelection = captureIdentity
+                                }
+                                val cctvClick = item.optLong("cctv_request")
+                                if (cctv != null && cctvClick > (tab.cctvClicks[port] ?: 0) &&
+                                    cctvClick in 1..Int.MAX_VALUE.toLong() && active && current() === tab && tab.pauseToken == 0L) {
+                                    tab.cctvClicks[port] = cctvClick
+                                    tab.betaRequest = ++nextBetaRequest; tab.betaSelection = captureIdentity
+                                }
+                                val miguClick = item.optLong("migu_request")
+                                if (migu != null && item.optBoolean("migu_ready") && miguClick > (tab.miguClicks[port] ?: 0) &&
+                                    miguClick in 1..Int.MAX_VALUE.toLong() && active && current() === tab && tab.pauseToken == 0L) {
+                                    tab.miguClicks[port] = miguClick
                                     tab.betaRequest = ++nextBetaRequest; tab.betaSelection = captureIdentity
                                 }
                                 val mangoClick = item.optLong("mango_request")
@@ -1321,7 +1345,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     override fun onDisconnect(port: WebExtension.Port) {
                         tab.ports.remove(port); tab.media.remove(port); tab.mediaTrace.remove(port); tab.sources.remove(port); tab.pauseReports.remove(port); tab.weiboClicks.remove(port)
                         tab.bilibiliClicks.remove(port)
-                        tab.tencentClicks.remove(port);tab.mangoClicks.remove(port);tab.youkuClicks.remove(port);tab.niconicoClicks.remove(port);tab.twitchClicks.remove(port);tab.tiktokClicks.remove(port);tab.instagramClicks.remove(port);tab.instagramReturns.entries.removeAll{it.value.first===port};tab.tedClicks.remove(port);tab.redbullClicks.remove(port);tab.naverClicks.remove(port);tab.naverReturns.entries.removeAll{it.value.first===port};tab.redditClicks.remove(port);tab.streamableClicks.remove(port);tab.archiveClicks.remove(port);tab.odyseeClicks.remove(port);tab.dailymotionClicks.remove(port);tab.iqiyiClicks.remove(port);tab.douyinClicks.remove(port)
+                        tab.tencentClicks.remove(port);tab.mangoClicks.remove(port);tab.miguClicks.remove(port);tab.cctvClicks.remove(port);tab.youkuClicks.remove(port);tab.niconicoClicks.remove(port);tab.twitchClicks.remove(port);tab.tiktokClicks.remove(port);tab.instagramClicks.remove(port);tab.instagramReturns.entries.removeAll{it.value.first===port};tab.tedClicks.remove(port);tab.redbullClicks.remove(port);tab.naverClicks.remove(port);tab.naverReturns.entries.removeAll{it.value.first===port};tab.redditClicks.remove(port);tab.streamableClicks.remove(port);tab.archiveClicks.remove(port);tab.odyseeClicks.remove(port);tab.dailymotionClicks.remove(port);tab.iqiyiClicks.remove(port);tab.douyinClicks.remove(port)
                         updateFullscreen(tab); publish()
                     }
                 })
@@ -1964,14 +1988,14 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     }
                 }
             }
-            "restore_weibo", "restore_tencent", "restore_mango", "restore_youku", "restore_iqiyi", "restore_douyin", "restore_niconico", "restore_twitch", "restore_tiktok", "restore_instagram", "restore_ted", "restore_redbull", "restore_naver", "restore_reddit", "restore_streamable", "restore_archive", "restore_odysee", "restore_dailymotion" -> {
+            "restore_weibo", "restore_tencent", "restore_mango", "restore_migu", "restore_cctv", "restore_youku", "restore_iqiyi", "restore_douyin", "restore_niconico", "restore_twitch", "restore_tiktok", "restore_instagram", "restore_ted", "restore_redbull", "restore_naver", "restore_reddit", "restore_streamable", "restore_archive", "restore_odysee", "restore_dailymotion" -> {
                 val tab = tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id } ?: return@dispatch
                 val action = request.optString("action")
                 val origin = request.optString("origin")
                 if (!tab.awake || window(id).tab != tab.id || tab.navigation != request.optLong("navigation", -1) ||
                     (if (action == "restore_twitch") !WebBrowserTwitch.sameHandoffPage(tab.url, origin) else tab.url != origin)) return@dispatch
                 val selection = request.optString("selection")
-                val kind=when(action) { "restore_tencent" -> "tencent"; "restore_mango" -> "mango"; "restore_youku" -> "youku"; "restore_niconico" -> "niconico"; "restore_twitch" -> "twitch"; "restore_tiktok" -> "tiktok"; "restore_instagram" -> "instagram"; "restore_ted" -> "ted"; "restore_redbull" -> "redbull"; "restore_naver" -> "naver"; "restore_reddit" -> "reddit"; "restore_streamable" -> "streamable"; "restore_archive" -> "archive"; "restore_odysee" -> "odysee"; "restore_dailymotion" -> "dailymotion"; "restore_iqiyi" -> "iqiyi"; "restore_douyin" -> "douyin"; else -> "weibo" }
+                val kind=when(action) { "restore_tencent" -> "tencent"; "restore_mango" -> "mango"; "restore_migu" -> "migu"; "restore_cctv" -> "cctv"; "restore_youku" -> "youku"; "restore_niconico" -> "niconico"; "restore_twitch" -> "twitch"; "restore_tiktok" -> "tiktok"; "restore_instagram" -> "instagram"; "restore_ted" -> "ted"; "restore_redbull" -> "redbull"; "restore_naver" -> "naver"; "restore_reddit" -> "reddit"; "restore_streamable" -> "streamable"; "restore_archive" -> "archive"; "restore_odysee" -> "odysee"; "restore_dailymotion" -> "dailymotion"; "restore_iqiyi" -> "iqiyi"; "restore_douyin" -> "douyin"; else -> "weibo" }
                 if(kind=="naver"){
                     val witness=tab.naverReturns.remove(selection) ?: return@dispatch
                     if(witness.first !in tab.ports)return@dispatch
@@ -2571,6 +2595,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         tab?.media?.values?.flatMap { list -> (0 until list.length()).map { list.getJSONObject(it) } }
             ?.sortedByDescending { it.optBoolean("weibo_selected") }?.take(16)?.forEach(videos::put)
         return JSONObject().put("direct_selection", WebBrowserDirectFile.selection((0 until videos.length()).map { videos.getJSONObject(it) }))
+            .put("legacy_capture_available", tab != null && WebBrowserMediaPolicy.legacyCaptureAvailable(tab.url,
+                WebBrowserMediaPolicy.extractionCandidate(extractionSources(tab))))
             .put("tab_id", tab?.id ?: 0).put("navigation", tab?.navigation ?: 0)
             .put("network_capture_available", tab != null && WebBrowserNetworkPolicy.available(tab.url))
             .put("network_capture_enabled", tab != null && networkEnabled(tab))
@@ -2578,6 +2604,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("douyin_beta_available", tab != null && douyinEnabled(tab))
             .put("weibo_beta_available", tab != null && WebBrowserWeibo.document(tab.url))
             .put("tencent_beta_available",tab != null && WebBrowserTencent.enabled(tab.url))
+            .put("cctv_beta_available",tab != null && WebBrowserCctv.page(tab.url))
+            .put("migu_beta_available",tab != null && WebBrowserMigu.page(tab.url)!=null)
             .put("mango_beta_available",tab != null && WebBrowserMango.enabled(tab.url))
             .put("youku_beta_available",tab != null && WebBrowserYouku.enabled(tab.url))
             .put("niconico_beta_available",tab != null && WebBrowserNiconico.enabled(tab.url))

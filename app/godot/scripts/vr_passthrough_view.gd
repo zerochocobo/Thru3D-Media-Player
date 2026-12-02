@@ -45,7 +45,7 @@ func held() -> bool: return stage == "held"
 func available() -> bool:
 	return not active() and video.geometry != Geometry.Geometry.FLAT and video.has_active_presentation() \
 		and video.panel != null and video.panel.visible and not video._binding.ticket.is_empty() \
-		and not video.alpha_wanted() and not video.alpha_enabled and not video._waiting_first \
+		and not video.alpha_wanted() and not video.alpha_enabled and (not video.has_method("chroma_wanted") or not video.chroma_wanted()) and not video._waiting_first \
 		and video._pending_revision.is_empty() and not video.mode_transition.active() \
 		and video.captures.recording.is_empty()
 

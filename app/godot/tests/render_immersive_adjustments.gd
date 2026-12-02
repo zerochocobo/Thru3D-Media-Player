@@ -51,6 +51,23 @@ func _run() -> void:
 		state.immersive_adjustment_gauges = false; state.stereo = true; menu.refresh()
 		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 		check(view.get_texture().get_image().save_png(output.path_join("settings_%s_gauges_off.png" % language)) == OK, "Render disabled gauge preference " + language)
+		state.space_lock = true; menu.refresh()
+		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+		check(view.get_texture().get_image().save_png(output.path_join("settings_%s_space_lock.png" % language)) == OK, "Render space lock " + language)
+		check(menu.text_width(I18n.t("Space lock"), menu.TEXT_BODY) < .33, "Space lock caption fits before the switch " + language)
+		for target in [Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM]:
+			check(not menu._adjust_rows[target].button.enabled, "Space lock pauses slider " + language + str(target))
+		state.stereo_focus_mode = 2; menu._adjustment = "stereo_view"; menu.refresh()
+		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+		check(not menu._adjust_rows[Menu.STEREO_FOCUS].knob.visible, "Space lock pauses the focus distance " + language)
+		check(view.get_texture().get_image().save_png(output.path_join("stereo_%s_space_lock.png" % language)) == OK, "Render locked focus " + language)
+		state.erase("stereo_focus_mode"); menu._adjustment = "screen"; menu.refresh()
+		var lock_meter := Controls.new(); lock_meter.show_feedback("view_zoom", .4, "movie", 1000, true)
+		feedback = lock_meter.feedback_snapshot("movie", 1000); overlay.visible = true; menu.visible = false; overlay.refresh()
+		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+		check(overlay.rows[0].clock.text.contains(I18n.t("Space lock")) and not overlay.rows[0].thumb.visible, "Locked gauge names the lock " + language)
+		check(view.get_texture().get_image().save_png(output.path_join("gauge_%s_space_lock.png" % language)) == OK, "Render locked gauge " + language)
+		feedback = []; overlay.refresh(); menu.visible = true; state.space_lock = false; menu.refresh()
 		state.viewing_eye = 1; menu.refresh()
 		menu._hover = {"right": Menu.ALIGNMENT_HORIZONTAL}; menu._update_tooltip()
 		check(not menu._adjust_rows[Menu.ALIGNMENT_HORIZONTAL].button.enabled and menu._tooltip.visible, "Unavailable alignment still explains its requirements " + language)

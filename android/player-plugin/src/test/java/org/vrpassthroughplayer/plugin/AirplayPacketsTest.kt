@@ -5,6 +5,37 @@ import org.junit.Test
 
 class AirplayPacketsTest {
     private fun packet(vararg data: Int) = AirplayPackets.Packet(true, data.map { it.toByte() }.toByteArray(), 1_000_000, 264)
+    @Test fun idleKeepsVideoFlowingToTheDecoderAndDropsAudio() {
+        val queue = AirplayPackets(128)
+        queue.offer(packet(0,0,1,0x67,1,0,0,1,0x68,1))
+        val key = packet(0,0,1,0x65,1)
+        val audio = AirplayPackets.Packet(false, byteArrayOf(1), 1_500_000, 8)
+        queue.offer(key); queue.offer(audio)
+        queue.idle()
+        assertTrue(queue.videoReady())
+        assertFalse(queue.offer(audio.copy(ns = 2_500_000)))
+        val next = packet(0,0,1,0x41,2).copy(ns = 2_000_000)
+        assertTrue(queue.offer(next))
+        assertSame(key, queue.take(true)); assertSame(next, queue.take(true)); assertNull(queue.take(false))
+        assertEquals(0L, queue.resume())
+        assertEquals(listOf(key, next), queue.replaySnapshot())
+        assertNull(queue.take(true))
+        queue.live()
+        assertTrue(queue.offer(audio.copy(ns = 3_000_000)))
+    }
+    @Test fun anOversizedGopLeavesNothingForASecondConsumerButIdleDecodingContinues() {
+        val queue = AirplayPackets(16)
+        queue.offer(packet(0,0,1,0x67,1,0,0,1,0x68,1))
+        queue.offer(packet(0,0,1,0x65,1))
+        while (queue.take() != null) { }
+        queue.idle()
+        repeat(4) { index -> queue.offer(packet(0,0,1,0x41,index)); queue.take(true) }
+        assertTrue(queue.replaySnapshot().isEmpty()); assertFalse(queue.resumable())
+        val late = packet(0,0,1,0x41,9)
+        assertTrue(queue.offer(late)); assertSame(late, queue.take(true)); assertTrue(queue.videoReady())
+        queue.park()
+        assertFalse(queue.videoReady())
+    }
     @Test fun rotationReplaysTheLatestVideoGopAndKeepsPendingAudioOrdered() {
         val queue = AirplayPackets(128)
         queue.offer(packet(0,0,1,0x67,1,0,0,1,0x68,1))

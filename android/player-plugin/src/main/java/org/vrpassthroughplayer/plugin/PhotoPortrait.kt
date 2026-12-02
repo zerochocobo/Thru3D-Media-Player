@@ -92,6 +92,91 @@ internal object PhotoPortrait {
         return metadata(target,w,h,rotation)
     }
 
+    /** Where each matted share of an already-stereo or panoramic photo lies, in the photo's own packing
+     * (layout 0 mono, 1 side by side, 2 top and bottom). A wide eye (a 360 panorama) is cut into
+     * square-ish shares so a person is not squeezed into a sliver of the model input. The mask is
+     * one [EDGE] square per share in the same grid, so its UV is the photo's UV. */
+    internal class NativePlan(val tiles: List<PhotoDepthInput.Tile>, val cells: List<Pair<Int, Int>>, val columns: Int, val rows: Int) {
+        val width get() = columns * EDGE
+        val height get() = rows * EDGE
+    }
+
+    internal fun nativePlan(width: Int, height: Int, layout: Int): NativePlan {
+        require(width > 0 && height > 0 && layout in 0..2)
+        val eyeWidth = if (layout == 1) width / 2f else width.toFloat()
+        val eyeHeight = if (layout == 2) height / 2f else height.toFloat()
+        val across = (eyeWidth / eyeHeight).roundToInt().coerceIn(1, 4)
+        val tiles = mutableListOf<PhotoDepthInput.Tile>()
+        val cells = mutableListOf<Pair<Int, Int>>()
+        for (eye in 0 until if (layout == 0) 1 else 2) {
+            val left = if (layout == 1) eye * 0.5f else 0f
+            val span = if (layout == 1) 0.5f else 1f
+            val top = if (layout == 2) eye * 0.5f else 0f
+            val bottom = if (layout == 2) top + 0.5f else 1f
+            for (share in 0 until across) {
+                tiles += PhotoDepthInput.Tile(left + span * share / across, top, if (share == across - 1) left + span else left + span * (share + 1) / across, bottom)
+                cells += (if (layout == 1) eye * across + share else share) to (if (layout == 2) eye else 0)
+            }
+        }
+        return NativePlan(tiles, cells, if (layout == 1) across * 2 else across, if (layout == 2) 2 else 1)
+    }
+
+    /** A photo that already holds both eyes, or a VR180/360 picture: each eye is matted from its own
+     * pixels. No depth and no generated pair; the mask follows the photo's own packing. */
+    fun prepareNative(context: Context, source: File, layout: Int, token: Int, check: () -> Unit): JSONObject {
+        val bounds = PhotoBitmap.bounds(source)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "PHOTO_DECODE_FAILED" }
+        val (w,h) = if (PhotoBitmap.orientation(source) in 5..8) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
+        val plan = nativePlan(w, h, layout)
+        val directory = File(source.parentFile,"portrait").apply { mkdirs() }
+        val target = File(directory,"native-v1-l$layout-${plan.width}x${plan.height}.r8")
+        if (target.length() == plan.width.toLong()*plan.height) return nativeMetadata(target, plan, layout)
+        check()
+        val inputs = PhotoDepthInput.prepareTiles(source, EDGE, EDGE, plan.tiles)
+        val mask = ByteArray(plan.width*plan.height)
+        var foreground = 0
+        RvmNative.configureGpu(RvmWarmup.cacheDirectory(context).absolutePath,RvmNative.fp16())
+        val runtime = ModelPreparationGate.run {
+            check(); RvmRuntime.prepare(context.assets,true,"512x512",token.toLong(),1)
+        }
+        runtime.use {
+            for (first in inputs.indices step 2) {
+                check()
+                val pair = listOf(first, minOf(first + 1, inputs.size - 1))
+                val right = ByteBuffer.allocateDirect(inputs[pair[1]].rgb.capacity()).order(ByteOrder.LITTLE_ENDIAN)
+                right.put(inputs[pair[1]].rgb.duplicate()); right.rewind()
+                val alphas = List(2) { ByteBuffer.allocateDirect(EDGE*EDGE*4).order(ByteOrder.LITTLE_ENDIAN) }
+                val report = it.process(1,first.toLong(),0,inputs[first].rgb,right,alphas[0],alphas[1],0,true)
+                require(report.optString("state") == "ready")
+                for (side in pair.distinct().indices) {
+                    val (column, row) = plan.cells[pair[side]]
+                    val alpha = alphas[side]; alpha.rewind()
+                    for (y in 0 until EDGE) {
+                        val offset = (row*EDGE + y)*plan.width + column*EDGE
+                        for (x in 0 until EDGE) {
+                            val value = alpha.float
+                            val byte = alphaByte(if (value.isFinite()) value.coerceIn(0f,1f) else 0f)
+                            if (byte > 89) foreground++
+                            mask[offset + x] = byte.toByte()
+                        }
+                    }
+                }
+            }
+        }
+        require(foreground >= 26) { "PHOTO_NO_PERSON" }
+        check()
+        val temporary = File(directory,"native-$token.tmp")
+        try {
+            temporary.writeBytes(mask)
+            check(); require(temporary.renameTo(target))
+        } finally { temporary.delete() }
+        return nativeMetadata(target, plan, layout)
+    }
+
+    private fun nativeMetadata(file: File, plan: NativePlan, layout: Int) = JSONObject()
+        .put("path",file.path).put("width",plan.width).put("height",plan.height)
+        .put("format","r8_native").put("layout",layout)
+
     internal fun retainRecentMattes(directory: File, current: File) {
         // A 0..200% drag must not accumulate 201 full-resolution mattes on disk.
         directory.listFiles()?.filter { it.name.startsWith("matte-") && it.extension == "r8" && it != current }

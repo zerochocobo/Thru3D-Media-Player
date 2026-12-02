@@ -12,6 +12,11 @@ object WebBrowserNetworkMedia {
         URI(value).also { require(it.scheme in setOf("http", "https") && !it.host.isNullOrEmpty() && it.rawUserInfo == null && it.fragment == null) }
     }.getOrNull()
 
+    fun canTransfer(page: String, item: JSONObject): Boolean =
+        item.optBoolean("network_enabled") && !item.optBoolean("protected") &&
+            address(page.substringBefore('#')) != null &&
+            (address(item.optString("source")) != null || candidates(item).length() > 0)
+
     fun candidates(item: JSONObject, includeSegments: Boolean = false): JSONArray {
         val result = JSONArray()
         if (item.optBoolean("protected")) return result

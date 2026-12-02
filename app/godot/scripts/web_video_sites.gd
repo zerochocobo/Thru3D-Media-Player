@@ -27,6 +27,7 @@ const FEATURED := [
 	{"name": "Internet Archive", "url": "https://archive.org/details/movies", "icon": "site_archive", "color": Color("d9dde3"), "languages": []},
 	{"name": "Odysee", "url": "https://odysee.com/", "icon": "site_odysee", "color": Color("ed77bc"), "languages": []},
 	{"name": "Naver Clip", "url": "https://m.naver.com/shorts/", "icon": "site_naver_clip", "color": Color("9d78ff"), "languages": ["ko"]},
+	{"name": "Migu Video", "url": "https://www.miguvideo.com/", "icon": "site_migu", "color": Color("67c8ff"), "languages": ["zh"], "region": "CN"},
 ]
 
 # Positive sample evidence, not a promise for every video/account/quality on a site.
@@ -34,11 +35,10 @@ const FEATURED := [
 # Beta compatibility follows the current decoded stream; protected content stays in the page.
 const NATIVE_PLAYBACK := ["Bilibili", "YouTube", "Weibo", "Tencent Video", "Mango TV", "Youku",
 	"Twitch", "TikTok", "Instagram Reels", "TED", "Niconico", "iQIYI", "Douyin", "Dailymotion", "Streamable", "Internet Archive", "Odysee"]
-# Catalogue badges require the ordinary featured-site journey, not a fixed detail sample.
-# These foreign entries have ordinary Featured selection, real device
-# playback/seek and retained-page return evidence from 2026-11-10/11.
-# Other foreign badges remain withdrawn; fixed detail samples do not qualify.
+# Foreign badges use an ordinary Featured journey with device playback, seek and return.
+# Verified Chinese playback routes retain their per-site availability checks.
 const BETA_PLAYBACK := ["Bilibili", "Weibo", "Tencent Video", "Mango TV", "Douyin",
+	"iQIYI", "Migu Video",
 	"Niconico", "TikTok", "Instagram Reels", "Internet Archive", "TED", "Dailymotion"]
 const BETA_ICON := "play" # Same triangle as the page's Play Beta action.
 # Only Chinese sites retain a URL-only presentation fallback. Foreign Beta

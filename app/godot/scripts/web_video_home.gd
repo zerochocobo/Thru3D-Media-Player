@@ -108,10 +108,11 @@ func draw() -> bool:
 			menu._icon(str(site.icon), Vector3(-0.158, 0, 0.009), 0.044, site_ink, card.node)
 			var native_playback := Sites.supports_native(site)
 			var beta_playback := Sites.supports_beta(site)
+			var has_playback_badge := native_playback or beta_playback
 			var name := I18n.t(site.name)
-			var label := _caption(menu._fit_title(name, "", 0.244 if native_playback else 0.292, 18), Vector2(-0.116, 0), 18, UiTheme.color("web_caption"), card.node)
+			var label := _caption(menu._fit_title(name, "", 0.244 if has_playback_badge else 0.292, 18), Vector2(-0.116, 0), 18, UiTheme.color("web_caption"), card.node)
 			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			if native_playback:
+			if has_playback_badge:
 				var badge: Node = menu._icon(Sites.BETA_ICON if beta_playback else "player_supported", Vector3(0.166, 0, 0.009), 0.03, UiTheme.color("web_supported"), card.node)
 				badge.name = "PlayBetaBadge" if beta_playback else "NativePlaybackBadge"
 			menu._tips[SITE_BASE + index] = name + "\n" + (I18n.t("Play in player (Beta)") if beta_playback else I18n.t(NATIVE_TIP) if native_playback else str(site.url))

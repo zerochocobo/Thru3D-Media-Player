@@ -17,6 +17,8 @@ const EDIT_B := 2017
 const LOOP_UP := 2019
 const LOOP_DOWN := 2020
 const PANEL_UNDO := 2021
+const TAB_BOOKMARKS := 2022
+const TAB_POINTS := 2023
 const ROW := 2100
 const GROUP := 2300
 const DELETE_ROW := 2900
@@ -28,9 +30,12 @@ const LOOP_BAND := 3500
 const LOOP_EXPORT := 4100
 const ROWS := 5
 const LANE_Y := -0.142
+const BAR_Y := -0.08
+const TICK_PITCH := 0.008
 const Timeline := preload("res://scripts/timeline_markers.gd")
 const MIN_LOOP_MS := preload("res://scripts/bookmark_store.gd").MIN_LOOP_MS
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
+const Points := preload("res://scripts/timeline_points.gd")
 var menu: Node3D
 var opened := false
 var offset := 0
@@ -46,13 +51,15 @@ var loop_offset := 0
 var scroll_column := "markers"
 var picker := ""
 var editing: Dictionary = {}
+## The left column lists personal bookmarks or the source's own points (chapters).
+var listing := "bookmarks"
 
 func _init(owner: Node3D) -> void:
 	menu = owner
 
 func reset() -> void:
 	opened = false; offset = 0; subset.clear(); capture.clear(); scroll = 0.0
-	loop_offset = 0; scroll_column = "markers"; picker = ""; editing.clear()
+	loop_offset = 0; scroll_column = "markers"; picker = ""; editing.clear(); listing = "bookmarks"
 
 func notify(text: String, marker_id: String = "") -> void:
 	notice = text
@@ -64,8 +71,18 @@ func _markers() -> Array:
 	var all: Array = menu._state.get("bookmarks", [])
 	return all if subset.is_empty() else all.filter(func(item): return item.id in subset)
 
+func _points() -> Array:
+	var duration := int(menu._state.get("duration_ms", 0))
+	return menu._state.get("timeline_points", []).filter(func(item): return int(item.position_ms) < duration)
+
+## Loop endpoints and grouped markers are bookmarks; otherwise an empty bookmark list yields to chapters.
+func _listing_points() -> bool:
+	if not picker.is_empty() or not subset.is_empty() or _points().is_empty(): return false
+	return listing == "points" or menu._state.get("bookmarks", []).is_empty()
+
 func _entries(column: String = "markers") -> Array:
-	return menu._state.get("bookmark_loops", []) if column == "loops" else _markers()
+	if column == "loops": return menu._state.get("bookmark_loops", [])
+	return _points() if _listing_points() else _markers()
 
 func _rows(column: String) -> int:
 	return 3 if column == "loops" and not editing.is_empty() else ROWS
@@ -119,7 +136,15 @@ func _scope() -> String:
 	return str(menu._state.get("bookmark_scope", ""))
 
 func list_visible() -> bool:
-	return not menu._state.get("bookmarks", []).is_empty() or menu._state.get("bookmark_undo", false)
+	return not menu._state.get("bookmarks", []).is_empty() or menu._state.get("bookmark_undo", false) or not _points().is_empty()
+
+## Chapters mark the bar itself and take no pointer: the seek control keeps its whole width.
+func _draw_ticks() -> void:
+	if menu._state.get("cast", {}).get("live_mirror", false): return
+	for group in Timeline.groups(_points(), int(menu._state.get("duration_ms", 0)), menu.BAR_SEEK, TICK_PITCH):
+		if int(group.markers[0].position_ms) <= 0: continue
+		var tick: MeshInstance3D = menu._decoration(Vector2(0.003, 0.017), Vector2(group.x, BAR_Y), menu.MUTED)
+		tick.material_override.render_priority = 13
 
 func draw() -> void:
 	if scope != _scope():
@@ -139,6 +164,7 @@ func draw() -> void:
 	if Time.get_ticks_msec() < notice_until and not inline_notice:
 		menu._label(notice, Vector3(0, 0.152, 0.005), 14)
 	_draw_ranges()
+	_draw_ticks()
 	var groups := Timeline.groups(all, int(menu._state.get("duration_ms", 0)), menu.BAR_SEEK)
 	for index in groups.size():
 		var group: Dictionary = groups[index]
@@ -206,8 +232,15 @@ func _draw_list() -> void:
 	var panel = menu._quad(Vector2(1.12, 0.57), Vector3(0, 0.565, 0.001), menu.PANEL, 10)
 	menu._pointer_panels.append(panel)
 	menu.add_child(panel); menu._decorations.append(panel)
-	var marker_heading = menu._label(menu.I18n.t("Bookmarks"), Vector3(-0.36, 0.8, 0.01), 20)
-	if not picker.is_empty(): marker_heading.modulate = menu.ACCENT
+	if picker.is_empty() and subset.is_empty() and not _points().is_empty():
+		for option in [[TAB_BOOKMARKS, "Bookmarks", -0.44, false], [TAB_POINTS, "Chapters", -0.285, true]]:
+			menu._button(option[0], menu.I18n.t(option[1]), Vector2(option[2], 0.8), Vector2(0.145, 0.05))
+			menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
+			menu._buttons.back().base_color = menu.SELECTED if _listing_points() == option[3] else menu.TILE
+			targets[option[0]] = {"kind": "listing", "listing": "points" if option[3] else "bookmarks"}
+	else:
+		var marker_heading = menu._label(menu.I18n.t("Bookmarks"), Vector3(-0.36, 0.8, 0.01), 20)
+		if not picker.is_empty(): marker_heading.modulate = menu.ACCENT
 	menu._label(menu.I18n.t("Loop segments"), Vector3(0.12, 0.8, 0.01), 20)
 	menu._glyph(NEW_LOOP, "plus", Vector2(0.4, 0.8), 0.055, editing.is_empty() and menu._state.get("bookmark_seekable", false) and menu._state.get("bookmarks", []).size() >= 2, menu.I18n.t("New loop segment"))
 	menu._glyph(CLOSE, "close", Vector2(0.505, 0.8), 0.055, true, menu.I18n.t("Close"))
@@ -226,6 +259,19 @@ func _draw_markers() -> void:
 	if not subset.is_empty():
 		menu._glyph(ALL_MARKERS, "back", Vector2(-0.51, 0.8), 0.045, true, menu.I18n.t("All bookmarks"))
 	if entries.is_empty(): menu._label(menu.I18n.t("No bookmarks"), Vector3(-0.35, 0.6, 0.01), 16).modulate = menu.MUTED
+	if _listing_points():
+		# Source points are read-only: one wide row each, time then name, no delete.
+		var current := str(Points.at(entries, int(menu._state.get("position_ms", 0))).get("id", ""))
+		for row in mini(ROWS, entries.size() - offset):
+			var item: Dictionary = entries[offset + row]
+			var caption: String = menu._time(int(item.position_ms)) + ("  " + str(item.title) if not str(item.title).is_empty() else "")
+			menu._button(ROW + row, menu._fit_title(caption, "", 0.31, 16), Vector2(-0.335, 0.7 - row * 0.066), Vector2(0.33, 0.058), menu._state.get("bookmark_seekable", false))
+			menu.set_label_size(menu._buttons.back().node.get_child(0), 16)
+			if item.id == current: menu._buttons.back().base_color = menu.SELECTED
+			menu._tips[ROW + row] = caption
+			targets[ROW + row] = {"kind": "seek", "id": item.id, "column": "markers"}
+		_draw_paging("markers", entries.size(), offset, ROWS)
+		return
 	for row in mini(ROWS, entries.size() - offset):
 		var item: Dictionary = entries[offset + row]
 		var y := 0.7 - row * 0.066
@@ -395,6 +441,8 @@ func _activate(target: int, item: Dictionary, media_scope: String) -> void:
 		if item.column == "loops": loop_offset += int(item.step)
 		else: offset += int(item.step)
 		menu.refresh()
+	elif item.get("kind") == "listing":
+		listing = str(item.listing); offset = 0; scroll_column = "markers"; menu.refresh()
 	elif item.get("kind") == "seek_mode":
 		menu.bookmark_mode_requested.emit(str(item.mode), media_scope); menu.refresh()
 	elif item.get("kind") == "delete":
@@ -488,4 +536,5 @@ func key() -> Array:
 		menu._state.get("seek_mode", SeekPolicy.SPEED), menu._state.get("bookmark_seek_mode", SeekPolicy.GLOBAL),
 		menu._state.get("bookmark_loop", {}), menu._state.get("bookmark_loop_active", false),
 		menu._state.get("capture", {}).get("loop_available", false), menu._state.get("capture", {}).get("clip_busy", false), menu._state.get("capture", {}).get("loop_exports", {}),
-		Time.get_ticks_msec() < notice_until]
+		Time.get_ticks_msec() < notice_until, menu._state.get("timeline_points", []).size(),
+		str(Points.at(_points(), int(menu._state.get("position_ms", 0))).get("id", "")) if opened else ""]

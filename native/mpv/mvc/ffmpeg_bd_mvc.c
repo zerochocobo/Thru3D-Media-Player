@@ -481,7 +481,14 @@ static int open_transport(BdMvc *s)
     s->inner->max_analyze_duration = 15000000;
     s->inner->skip_estimate_duration_from_pts = 1;
     s->inner->codec_whitelist = av_strdup(s->is_mvc ? "dca,ac3,eac3,mlp,truehd,pcm_bluray,pgssub" : "h264,hevc,mpeg2video,vc1,dca,ac3,eac3,mlp,truehd,pcm_bluray,pgssub");
-    if (s->title_stream) {
+    if (s->is_mvc) {
+        /* An SSIF can begin with many seconds of dependent-view packets.
+           Probe at the base M2TS's first sector for the base and audio PMT.
+           Rewind below so those initial dependent pictures still get paired. */
+        int64_t base_start = ssif_position(s, s->base, 0);
+        if (base_start < 0) return (int)base_start;
+        if (avio_seek(s->stream_io, base_start, SEEK_SET) < 0) return AVERROR(EIO);
+    } else if (s->title_stream) {
         /* Probe where the audio starts, not in a silent leader clip. */
         unsigned first = reference_clip(s->title) - s->title->clips;
         if (first && avio_seek(s->stream_io, s->clip_offsets[first], SEEK_SET) < 0) return AVERROR(EIO);

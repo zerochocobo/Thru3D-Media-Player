@@ -248,7 +248,7 @@ func _lock_routes(main: Node3D, menu: Node3D) -> void:
 	check(menu.global_transform.is_equal_approx(locked_pose), "Cinema placement requests respect the spatial lock")
 	tap(menu, Menu.SPACE_LOCK, menu.global_position + menu.global_basis.z)
 	check(not menu.space_locked() and menu.global_transform.is_equal_approx(locked_pose), "The actual unlock button releases cinema controls without a jump")
-	check(menu._tips[Menu.SPACE_LOCK] == I18n.t("Lock spatial position"), "Unlock refreshes the cinema lock tooltip")
+	check(menu._tips[Menu.SPACE_LOCK] == I18n.t("Pin control bar position"), "Unlock refreshes the cinema lock tooltip")
 	menu._activate(Menu.PLAYBACK_SETTINGS)
 	var screen_pose: Transform3D = main.video.global_transform
 	for scope in ["panel", "all"]:

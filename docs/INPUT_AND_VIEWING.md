@@ -85,3 +85,7 @@ New library previews can crop to fill (default) or preserve the whole picture. G
 Controller settings start with an activity, then a left/right controller button and an individual/combo layer. Existing custom bindings keep their storage format; roaming and decoration pages show fixed controls. Selecting an action replaces that button's prior action, with confirmation when another video context would also lose a binding.
 
 Video and photo conversion offer Layered fill alongside Stretch edges. Video playback controls reach 250%, with the same boost-slider space. Video/web Flat frame edges now works in both modes and defaults on for new settings; saved choices are retained. Shot-based video/web depth stabilization reduces drift in still areas. QIYU alone exposes an off-by-default Shadow Lift switch under Display > Rendering and Performance; other runtimes retain their brightness path. Host checks do not establish visual quality, comfort or frame rate on every device.
+
+## 0.19.6 VR video Space lock
+
+Space lock is off by default and available in VR screen settings or an unassigned controller shortcut. It holds the viewing sphere at its anchor rather than following head translation, using whole-image parallax at a fixed radius. Position, zoom and focus adjustments are suspended with their saved values retained; locked controls show a lock icon and interaction feedback. Recentering or changing the video establishes a new anchor. Quest 3 observations do not certify every runtime.

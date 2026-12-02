@@ -63,6 +63,7 @@ function fixture(count = 1, blob = true, options = {}) {
     binding:(v,requests)=>requests.some(r=>r.kind==='file'&&r.url===v.currentSrc) ? {page:v.publicPage||'https://weibo.com/123456/ABCDE',id:'ABCDE',source:v.currentSrc} : null
   };
   if(options.iqiyi)context.Thru3DIqiyi={page:()=>({id:'v_current'}),matches:()=>false,transport:data=>data,fitMediaReport:report=>report,
+    observeFeedPlayer:()=>null,playerBox:video=>video.closest?.('#outlayer'),
     capture:()=>({ready:true,id:'v_current',revision:'a1',page:location.href,src:videos[0].currentSrc}),
     binding:(video,data)=>video===videos[0]&&video.currentSrc===data.src?data:null,
     restore:(_,video,data,time,play)=>{video.currentTime=time;if(play)video.play();else video.pause();return true;}};
@@ -81,7 +82,7 @@ function fixture(count = 1, blob = true, options = {}) {
     vm.runInContext(fs.readFileSync(path.join(__dirname,'../../main/assets/web-browser/niconico.js'),'utf8'),context);
   }
   const navigationEvents = {};
-  if (options.twitch || options.mango || options.odysee || options.instagram || options.tiktok || options.spatialPlayers) {
+  if (options.twitch || options.mango || options.odysee || options.instagram || options.tiktok || options.iqiyi || options.spatialPlayers) {
     context.window = { navigation: { addEventListener(name, fn) { (navigationEvents[name] ||= []).push(fn); } } };
     context.window.top = context.window;
     context.innerWidth = 1600; context.innerHeight = 1000;

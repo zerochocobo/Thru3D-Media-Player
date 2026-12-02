@@ -5,3 +5,9 @@
 Account passwords, tokens, saved profiles, LAN captures, test sessions and private relay setup are not distributed. Tests use local fixtures and illustrative addresses. Standalone tools/media/fnos-lan relay files remain private and are neither APK inputs nor public build dependencies. The icon is an identifying product mark; its original artwork and attribution are retained in [provider sources](../third_party/provider-icons/SOURCES.md) and [packaged credits](../third_party/player-licenses/provider-icons.txt).
 
 On composition-layer-capable devices, compatible AirPlay/DLNA 2D casting can avoid an extra image rescale. Fallback paths remain available. This source change does not establish every headset/format or real-phone casting acceptance. PDFs on player-managed USB drives/card readers use the managed descriptor path for both page browsing and the book reader; device permissions and media compatibility still apply.
+
+## 0.19.6 chapters and seek previews
+
+Emby and Jellyfin expose chapter thumbnails, seek-bar markers, a chapter list and the current chapter name. Compatible Emby BIF and Jellyfin Trickplay supply time-based preview images while pointing at the seek bar; chapter images are the fallback. Server support, authorization and available image metadata determine what can be shown. Account addresses accept a host or a compatible web-app address and connection diagnostics give more specific reasons.
+
+Thanks to [@tanlidoushen](https://github.com/tanlidoushen) for the ideas and samples behind media-server animated covers, chapter thumbnails and seek previews: [sample project](https://github.com/tanlidoushen/thru3d-animated-samples). Sample media, server credentials, preview caches and private user libraries are not distributed in this source release.

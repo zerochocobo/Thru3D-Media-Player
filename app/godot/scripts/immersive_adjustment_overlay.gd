@@ -9,6 +9,8 @@ class Gauge extends "res://scripts/seek_overlay.gd":
 	var sample := {}
 	var minimum: Label3D
 	var maximum: Label3D
+	var lock: MeshInstance3D
+	var lock_backing: MeshInstance3D
 
 	func _ready() -> void:
 		super()
@@ -18,6 +20,10 @@ class Gauge extends "res://scripts/seek_overlay.gd":
 		minimum = _label(-0.036, 22); minimum.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		maximum = _label(-0.036, 22); maximum.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		minimum.position.x = -WIDTH * 0.5; maximum.position.x = WIDTH * 0.5
+		# Space lock: a lock sits on the zero mark, where the paused value now holds.
+		lock_backing = _quad(Vector2(0.030, 0.034), Vector3(0, 0, 0.0045), UiTheme.color("seek_panel"), 125, "seek_panel")
+		lock = _quad(Vector2.ONE * 0.032, Vector3(0, 0, 0.005), UiTheme.playback_color("accent"), 126, "accent")
+		lock.material_override.albedo_texture = preload("res://scripts/menu_icons.gd").texture("lock")
 		refresh()
 
 	func refresh() -> void:
@@ -32,7 +38,12 @@ class Gauge extends "res://scripts/seek_overlay.gd":
 		fill.visible = not is_equal_approx(fraction, zero)
 		origin.position.x = WIDTH * (zero - 0.5); detail.position.x = origin.position.x
 		thumb.position.x = WIDTH * (fraction - 0.5)
-		clock.text = I18n.t(sample.title) + "  " + Controls.value_text(sample.key, sample.value)
+		var locked: bool = sample.get("locked", false)
+		clock.text = I18n.t(sample.title) + "  " + (I18n.t("Space lock") if locked else Controls.value_text(sample.key, sample.value))
+		fill.visible = fill.visible and not locked
+		thumb.visible = not locked
+		lock.visible = locked; lock.position.x = origin.position.x
+		lock_backing.visible = locked; lock_backing.position.x = origin.position.x; origin.visible = not locked
 		minimum.text = "%+.0f%%" % span.x; maximum.text = "%+.0f%%" % span.y; detail.text = "0"
 		var alpha: float = sample.alpha
 		for i in _surfaces.size():

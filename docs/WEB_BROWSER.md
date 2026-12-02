@@ -117,3 +117,7 @@ Pause web video while resolving is off by default. With it enabled, the URL-base
 Web settings offer a shared horizontal Screen curve angle from 0 to 180 degrees. Cylinder-capable composition layers bend the page; unsupported runtimes stay flat, the header stays flat, focused-region drawing temporarily flattens the page, and the cinema far screen is unchanged. Open web settings from the browser home page beside History and Bookmarks.
 
 The download list shows progress, cancellation and opening compatible files under Download/Thru3D. Selection mode selects/copies text, saves compatible media, and opens/copies links; Blob streams cannot be saved. Prompts and menus use dialogs over the page. Eligible spatial web video handoff retains its projection/stereo layout; canceling is not reported as failure, and compatible recent web videos can be resolved again. Downloads, cookies, credentials, saved selections and private browsing data are runtime user data and are excluded from public source.
+
+## 0.19.6 web handoff
+
+Featured Sites adds Migu Video, with Play (Beta) for compatible on-demand material and public sports highlights, and broader eligible iQIYI long-form/feed support. Current-video ownership checks prevent incompatible candidates and unexpected episode switches on return; long iQIYI metadata can use the bounded transport path. CCTV capture adapters in the source are not a declaration of featured-site acceptance. Protected content and incompatible formats remain in the page.

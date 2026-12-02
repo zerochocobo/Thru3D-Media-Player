@@ -35,3 +35,7 @@ Exported diagnostics include native receiver startup and Android service registr
 ## 0.17.9 multicast reception
 
 AirPlay holds its own Android multicast lock while reception is enabled, so discovery does not depend on DLNA being active.
+
+## 0.19.6 mirror switching
+
+Selecting Player can wait for a usable frame; selecting it again cancels the pending switch. A successful switch is remembered for the next mirror while the headset is idle. Explicitly closing the player makes the next mirror use the small window. While docked, the mirror decoder can redirect output to a private ImageReader and resume its window through setOutputSurface, with an idle timeout and fallback to the prior path. Entering the player still depends on a retained keyframe. Local compilation/JVM tests do not establish real-phone or headset acceptance of this change.

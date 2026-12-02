@@ -2,6 +2,147 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.6",
+      "date": "2026-12-02",
+      "title": {
+        "zh": "色键透视、媒体章节与网页播放",
+        "zh_Hant": "色鍵透視、媒體章節與網頁播放",
+        "en": "Chroma key, media chapters, and web playback",
+        "ja": "クロマキー透過、チャプター、ウェブ再生"
+      },
+      "items": [
+        {
+          "id": "chroma-key-passthrough",
+          "text": {
+            "zh": "新增色键透视。在播放模式的「原生透视」下选 ChromaKey，可去除绿幕或蓝幕，并调整容差、边缘平滑和去色边。与 Alpha 模式互斥。",
+            "zh_Hant": "新增色鍵透視。在播放模式的「原生透視」下選 ChromaKey，可去除綠幕或藍幕，並調整容差、邊緣平滑和去色邊。與 Alpha 模式互斥。",
+            "en": "Added chroma key passthrough. Select ChromaKey under Native passthrough in the playback mode menu to remove green or blue backgrounds and adjust tolerance, edge smoothing, and spill suppression. Alpha and ChromaKey are mutually exclusive.",
+            "ja": "クロマキー透過を追加。再生モードの「ネイティブ透過」で ChromaKey を選ぶと、緑や青の背景を除去し、許容範囲、エッジの滑らかさ、色かぶり除去を調整できます。Alpha と同時には使えません。"
+          }
+        },
+        {
+          "id": "immersive-video-space-lock",
+          "text": {
+            "zh": "VR 视频新增「空间锁定」。开启后走动时画面固定在空间中，位置、缩放和对焦控件会显示锁定状态。默认关闭，可在屏幕设置开启或绑定手柄快捷键。Quest 3 已验证。",
+            "zh_Hant": "VR 影片新增「空間鎖定」。開啟後走動時畫面會固定在空間中，位置、縮放和對焦控制項會顯示鎖定狀態。預設關閉，可在螢幕設定開啟或綁定控制器快捷鍵。已在 Quest 3 驗證。",
+            "en": "Added Space lock for VR videos. The image stays fixed in space as you walk, and position, zoom, and focus controls show that they are locked. It is off by default. Enable it in screen settings or assign a controller shortcut. Verified on Quest 3.",
+            "ja": "VR 動画に「空間ロック」を追加。歩いても映像は空間内に固定され、位置、ズーム、フォーカスの操作にはロック状態が表示されます。既定ではオフで、画面設定やコントローラーのショートカットから切り替えられます。Quest 3 で確認済みです。"
+          }
+        },
+        {
+          "id": "immersive-photo-portrait-passthrough",
+          "text": {
+            "zh": "兼容头显的 AI 人像透视扩展到 VR180、鱼眼、360° 全景，以及左右或上下并排的立体图片。",
+            "zh_Hant": "相容頭戴裝置的 AI 人像透視擴充至 VR180、魚眼、360° 全景，以及左右或上下並排的立體圖片。",
+            "en": "AI portrait passthrough on supported headsets now works with VR180, fisheye, and 360° panorama photos, plus side-by-side and top-bottom stereo images.",
+            "ja": "対応ヘッドセットで、AI 人物透過が VR180、魚眼、360° パノラマ写真、および左右・上下配置の立体画像でも使えるようになりました。"
+          }
+        },
+        {
+          "id": "media-server-chapters",
+          "text": {
+            "zh": "Emby 和 Jellyfin 新增章节缩略图、进度条章节刻度及章节列表，可查看当前章节并直接跳转。",
+            "zh_Hant": "Emby 和 Jellyfin 新增章節縮圖、進度條章節刻度及章節清單，可查看目前章節並直接跳轉。",
+            "en": "Emby and Jellyfin now show chapter thumbnails, markers on the seek bar, and a chapter list. See the current chapter and jump directly to another.",
+            "ja": "Emby と Jellyfin にチャプターのサムネイル、シークバーの目盛り、チャプター一覧を追加。現在のチャプターを確認し、目的のチャプターに移動できます。"
+          }
+        },
+        {
+          "id": "media-server-seek-preview",
+          "text": {
+            "zh": "指向进度条可预览 Emby BIF 或 Jellyfin Trickplay 图片，也可使用服务器章节图。感谢 @tanlidoushen 提供章节及预览图思路和样例。https://github.com/tanlidoushen/thru3d-animated-samples",
+            "zh_Hant": "指向進度條可預覽 Emby BIF 或 Jellyfin Trickplay 圖片，也可使用伺服器章節圖。感謝 @tanlidoushen 提供章節及預覽圖構想與範例。https://github.com/tanlidoushen/thru3d-animated-samples",
+            "en": "Point at the seek bar to preview Emby BIF or Jellyfin Trickplay images, with server chapter images as a fallback. Thanks to @tanlidoushen for suggesting chapter thumbnails and seek previews and sharing sample files. https://github.com/tanlidoushen/thru3d-animated-samples",
+            "ja": "シークバーにポインターを合わせると Emby BIF や Jellyfin Trickplay の画像をプレビューできます。サーバーのチャプター画像も使えます。チャプター画像とシークプレビューを提案し、サンプルを提供してくれた @tanlidoushen に感謝します。https://github.com/tanlidoushen/thru3d-animated-samples"
+          }
+        },
+        {
+          "id": "web-playback-beta-featured-sites",
+          "text": {
+            "zh": "网页精选新增咪咕视频。兼容的咪咕点播和公开赛事集锦可用「播放（Beta）」转入播放器，爱奇艺也扩展到更多长片和信息流视频。",
+            "zh_Hant": "網頁精選新增咪咕視頻。相容的咪咕點播和公開賽事精華可用「播放（Beta）」轉入播放器，愛奇藝也擴充至更多長片和動態消息中的影片。",
+            "en": "Added Migu Video to Featured Sites. Play (Beta) supports compatible Migu on-demand videos and public sports highlights, along with more iQIYI long-form and feed videos.",
+            "ja": "「おすすめサイト」に咪咕視頻を追加。対応する咪咕のオンデマンド動画・公開スポーツハイライト、愛奇藝の長編やフィード内動画を「再生（Beta）」で内蔵プレーヤーに切り替えられます。"
+          }
+        },
+        {
+          "id": "airplay-player-pending-and-remember",
+          "text": {
+            "zh": "改善 AirPlay 镜像切换。点击「播放器」后，画面可用时自动进入，再点一次取消。成功后记住选择，下次空闲时自动进入，主动关闭播放器后下次使用小窗。也减少了切回小窗的等待。已通过本机测试。",
+            "zh_Hant": "改善 AirPlay 鏡像切換。點選「播放器」後，畫面可用時會自動進入，再點一次即可取消。成功後記住選擇，下次閒置時自動進入，主動關閉播放器後下次使用小視窗。也縮短了切回小視窗的等待。已通過本機測試。",
+            "en": "Improved AirPlay mirroring. Select Player to open it as soon as the image is ready, or select it again to cancel. A successful switch is remembered for the next mirror while the headset is idle. Closing the player restores the small window for next time. Returning to the small window also takes less time. Verified in local tests.",
+            "ja": "AirPlay ミラーリングの切り替えを改善。「プレーヤー」を押すと映像の準備ができ次第開き、もう一度押すと取り消せます。切り替えに成功すると次回はヘッドセットが待機中に自動で開きます。プレーヤーを閉じた場合は次回小窓で開きます。小窓に戻る際の待ち時間も短縮しました。 PCでのテストで確認済みです。"
+          }
+        },
+        {
+          "id": "photo-next-stereo-preparation",
+          "text": {
+            "zh": "改善连续看 3D 照片的体验。性能允许时提前准备下一张照片的立体效果，减少翻页等待。",
+            "zh_Hant": "改善連續觀看 3D 照片的體驗。效能允許時預先準備下一張照片的立體效果，縮短翻頁等待。",
+            "en": "The app can prepare the next photo's 3D effect when performance allows, reducing the wait when turning pages.",
+            "ja": "処理に余裕があるときは次の写真の 3D 効果を先に準備し、写真を切り替える際の待ち時間を減らします。"
+          }
+        },
+        {
+          "id": "media-server-address-validation",
+          "text": {
+            "zh": "改善 Emby 和 Jellyfin 添加服务器的兼容性。可填写主机地址或粘贴网页版地址，连接失败时提示更具体。",
+            "zh_Hant": "改善 Emby 和 Jellyfin 新增伺服器的相容性。可填寫主機位址或貼上網頁版位址，連線失敗時提示更明確。",
+            "en": "Emby and Jellyfin setup accepts host addresses and addresses copied from the web app. Connection errors give more specific feedback.",
+            "ja": "Emby と Jellyfin のサーバー追加時に、ホストアドレスやウェブ版からコピーしたアドレスを使えます。接続エラーの案内も具体的になりました。"
+          }
+        },
+        {
+          "id": "dream-pro-vr700-normal-playback",
+          "scope": [
+            "openxr"
+          ],
+          "text": {
+            "zh": "调整奇遇 Dream Pro（VR700）的普通视频输出，缓解部分片源掉帧。待同机复测。",
+            "zh_Hant": "調整奇遇 Dream Pro（VR700）的一般影片輸出，緩解部分片源掉影格。待同機複測。",
+            "en": "Adjusted regular video output on QIYU Dream Pro (VR700) to address frame drops on some videos. Retesting on this headset is pending.",
+            "ja": "奇遇 Dream Pro（VR700）で一部動画のフレーム落ちを抑えるため、通常再生の出力を調整しました。当該機種での再検証は未実施です。"
+          }
+        },
+        {
+          "id": "web-playback-current-video",
+          "text": {
+            "zh": "修复网页播放入口误亮、部分爱奇艺长片卡住和返页自动切集的问题。",
+            "zh_Hant": "修正網頁播放入口誤亮、部分愛奇藝長片卡住及返回網頁時自動切集的問題。",
+            "en": "Fixed playback buttons appearing for incompatible web videos, freezes on some long iQIYI videos, and unexpected episode changes when returning to the page.",
+            "ja": "非対応のウェブ動画で再生ボタンが表示される問題、一部の愛奇藝の長編動画が固まる問題、ページに戻ると次の話に切り替わる問題を修正。"
+          }
+        },
+        {
+          "id": "seek-to-start-negative-timestamp",
+          "text": {
+            "zh": "修复部分视频拖回开头后一直显示读取中的问题。",
+            "zh_Hant": "修正部分影片拖回開頭後持續顯示讀取中的問題。",
+            "en": "Fixed some videos getting stuck loading after seeking back to the beginning.",
+            "ja": "一部の動画を先頭までシークすると読み込みが終わらない問題を修正しました。"
+          }
+        },
+        {
+          "id": "decoder-padding-edge-line",
+          "text": {
+            "zh": "修复部分视频在 2D 转 3D 或投屏时出现画面边缘细线的问题。",
+            "zh_Hant": "修正部分影片在 2D 轉 3D 或投放時出現畫面邊緣細線的問題。",
+            "en": "Fixed a thin line along the edge of some videos during 2D-to-3D conversion or casting.",
+            "ja": "一部の動画を 2D から 3D に変換したりキャストしたりすると、映像の端に細い線が出る問題を修正しました。"
+          }
+        },
+        {
+          "id": "mvc-bluray-iso-open",
+          "text": {
+            "zh": "修复部分 MVC 3D 蓝光 ISO 无法打开的问题。",
+            "zh_Hant": "修正部分 MVC 3D 藍光 ISO 無法開啟的問題。",
+            "en": "Fixed some MVC 3D Blu-ray ISO images failing to open.",
+            "ja": "一部の MVC 3D Blu-ray ISO イメージを開けない問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.5",
       "date": "2026-12-01",
       "title": {

@@ -190,7 +190,7 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	viewport.get_texture().get_image().save_png(output.path_join("playback_modes_fisheye_mask.png"))
-	if not menu._buttons.any(func(b): return b.target == Menu.MODE_PACKED and b.node.get_child(1).get_child(0).position.x > 0): failures.append("The built-in mask switch is shown on")
+	if not menu._buttons.any(func(b): return b.target == Menu.MODE_PACKED and b.base_color == Menu.SELECTED): failures.append("The built-in mask switch is shown on")
 	if menu._buttons.any(func(b): return b.target == 104 and b.enabled): failures.append("The bar passthrough is greyed out with the built-in mask")
 	state["packed_mask"] = false; state["packed_mask_available"] = false; state["top_bottom"] = true
 	state["stereo_half"] = true

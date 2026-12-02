@@ -12,7 +12,14 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** One independent mirror decoder. Godot owns the OES texture; SurfaceTexture stays on its GL thread. */
+/**
+ * One independent mirror decoder. Godot owns the OES texture; SurfaceTexture stays on its GL thread.
+ *
+ * AirPlay senders key-frame only when the format changes, so a decoder that is stopped can come back
+ * only from the retained GOP. While a session is kept ([idle]) the decoder therefore keeps running with
+ * its output moved to a private sink, and a window that returns takes the output back with
+ * setOutputSurface: no key frame is needed. Every failure falls back to stopping and parking as before.
+ */
 internal class AirplayMirror(private val render: (Runnable) -> Unit, private val captions: AirplayCaptions) {
     private val thread = HandlerThread("Thru3D-Airplay-Mirror").apply { start() }
     private val worker = Handler(thread.looper)
@@ -81,26 +88,54 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
     @Volatile private var suspended = false
     @Volatile private var playerPipe: AirplayPlayerPipe? = null
     private var playerMux: AirplayMatroska? = null
+    /** The decoder is running with nothing to show: the display is parked, or the player has the stream. */
+    @Volatile private var idle = false
+    private var idleSinceNs = 0L
+    private var sink: ImageReader? = null
+    private var onSink = false
+    private var videoWidth = 0
+    private var videoHeight = 0
+    /** Replayed GOP, then live packets, waiting to be muxed for the player while the decoder runs on. */
+    private val playerBacklog = java.util.ArrayDeque<AirplayPackets.Packet>()
+    private var playerBacklogBytes = 0
+    private var playerFromNs = 0L
+    private var playerOriginNs = 0L
+    // adb shell setprop debug.vrpp.airplay.live_switch 0 returns to stopping the decoder on every park.
+    private val liveSwitch = runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+        .invoke(null, "debug.vrpp.airplay.live_switch") != "0" }.getOrDefault(true)
     fun playerActive(): Boolean = playerPipe?.closed == false
     fun claimPlayer(): android.os.ParcelFileDescriptor? = playerPipe?.claim()
     fun openPlayer(id: Long): Boolean {
-        if (id != epoch || id <= 0 || attached || attaching.get() || playerPipe != null || !packets.videoReady()) return false
+        // MPV decodes for itself and has to start at a key frame, so it needs the retained GOP either way.
+        if (id != epoch || id <= 0 || attached || attaching.get() || playerPipe != null || !packets.resumable()) return false
         val pipe = runCatching { AirplayPlayerPipe() }.getOrElse {
             Log.w("Thru3D-Airplay", "Player pipe unavailable: ${it.javaClass.simpleName}"); return false
         }
         playerPipe = pipe
         worker.post {
             if (epoch != id || playerPipe !== pipe) { pipe.close(); return@post }
-            resumePackets()
+            playerBacklog.clear(); playerBacklogBytes = 0; playerFromNs = 0; playerOriginNs = 0
             playerMux = null // A rotation may invalidate the retained GOP before this worker runs.
+            if (idle) {
+                // The live decoder is past this GOP; only the player gets it again.
+                val gop = packets.replaySnapshot()
+                if (gop.isEmpty()) { Log.w("Thru3D-Airplay", "Player refused: retained GOP gone"); pipe.close(); return@post }
+                gop.forEach { playerBacklog.addLast(it); playerBacklogBytes += it.data.size }
+                playerFromNs = gop.last().ns; playerOriginNs = playerFromNs
+                packets.live(); suspended = false; audioError = ""
+            } else resumePackets()
             error = ""; worker.removeCallbacks(pump); worker.post(pump)
         }
         return true
     }
     private val pump = object : Runnable {
         override fun run() {
-            if (!attached && !playerActive()) return
+            if (!attached && !playerActive() && !idle) return
             val runningEpoch = epoch
+            if (idle && !playerActive() && System.nanoTime() - idleSinceNs > IDLE_LIMIT_NS) {
+                // A headset left asleep under a running mirror must not decode for hours.
+                Log.i("Thru3D-Airplay", "Idle decoder stopped after its limit"); parkIdle(); return
+            }
             runCatching {
                 for (attempt in 0 until 8) {
                     val p = waitingVideo ?: packets.take(true) ?: break
@@ -109,7 +144,14 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
                     waitingVideo = null
                 }
                 drainVideo()
-            }.onFailure { if (epoch == runningEpoch) error = "$sourceName decoder unavailable"; Log.w("Thru3D-Airplay", "Video decoder failed: ${it.javaClass.simpleName}"); playerPipe?.close(); stopCodecs() }
+                feedPlayerBacklog()
+            }.onFailure {
+                Log.w("Thru3D-Airplay", "Video decoder failed: ${it.javaClass.simpleName} idle=$idle")
+                if (idle) {
+                    // Nobody is looking at this decoder. Lose it quietly; the player's own pipe goes on.
+                    if (playerActive()) { idle = false; stopVideo(); waitingVideo = null } else parkIdle()
+                } else { if (epoch == runningEpoch) error = "$sourceName decoder unavailable"; playerPipe?.close(); stopCodecs() }
+            }
             if (error.isEmpty()) runCatching {
                 for (attempt in 0 until 8) {
                     val p = waitingAudio ?: packets.take(false) ?: break
@@ -119,7 +161,7 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
                 drainAudio()
                 playerMux?.let { playerPipe?.offer(it.silence(baseNs + (System.nanoTime() - wallNs).coerceAtLeast(0))) }
             }.onFailure { failAudio(it) }
-            if ((attached || playerActive()) && error.isEmpty()) worker.postDelayed(this, 5)
+            if ((attached || playerActive() || idle) && error.isEmpty()) worker.postDelayed(this, 5)
         }
     }
     fun begin(id: Long, paused: Boolean = false, source: String = "AirPlay") { sourceName = source; epoch = id; packets.clear(); error = ""; audioError = ""; audioBytes = 0; receivedVideo.set(0); receivedAudio.set(0); nextDiagnosticMs = 0; suspended = paused; if (paused) packets.park() }
@@ -158,7 +200,7 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
                     }
                     surface = Surface(texture); direct = false; layerSlot = 0; attached = true
                 }
-                worker.post { resumePackets(); worker.post(pump) }
+                worker.post { bindDisplay("texture"); worker.post(pump) }
             }.onFailure { error = "AirPlay decoder unavailable" }
             attaching.set(false)
         }) }
@@ -172,14 +214,19 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
             if (id == epoch && generation == displayGeneration.get()) {
                 val replacing = attached && direct
                 worker.removeCallbacks(pump)
-                if (replacing) { stopVideo(); waitingVideo = null; packets.restartVideo() }
+                // Same picture size on a new producer: move the running decoder across.
+                val moved = replacing && w == videoWidth && h == videoHeight && retarget(producer, "layer_replacement")
+                if (replacing && !moved) { stopVideo(); waitingVideo = null; packets.restartVideo() }
                 synchronized(lock) {
                     surface = producer; direct = true; surfaceWidth = w; surfaceHeight = h
-                    frames = 0; submittedFrames = 0; videoInputs = 0; decodedWidth = 0; decodedHeight = 0; outputWidth = 0; outputHeight = 0
+                    frames = 0; submittedFrames = 0; videoInputs = 0
+                    // A decoder that keeps running will not announce its format again.
+                    if (video == null) { decodedWidth = 0; decodedHeight = 0; outputWidth = 0; outputHeight = 0 }
+                    else { decodedWidth = outputWidth; decodedHeight = outputHeight }
                     layerSlot = slot // Publish only after the previous codec has stopped writing.
                     attached = true; error = ""
                 }
-                if (!replacing) resumePackets()
+                if (!replacing) bindDisplay("layer")
                 Log.i("Thru3D-Airplay", "Video producer bound slot=$slot ${w}x$h replacement=$replacing")
                 worker.post(pump)
             }
@@ -193,7 +240,7 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
         if (id > 0 && now >= nextDiagnosticMs) {
             nextDiagnosticMs = now + 5000
             // Numeric pipeline state only; no sender identity, PIN, keys or media payload.
-            Log.i("Thru3D-Airplay", "Mirror pipeline epoch=$id target=${width}x$height video_packets=${receivedVideo.get()} audio_packets=${receivedAudio.get()} config_bytes=${packets.config.size} ready=${packets.videoReady()} resumable=${packets.resumable()} replay_bytes=${packets.replayBytes()} attached=$attached output=${decodedWidth}x$decodedHeight frames=$frames video_inputs=$videoInputs submitted_frames=$submittedFrames slot=$layerSlot direct=$direct video_error=${error.isNotEmpty()} audio_bytes=$audioBytes suspended=$suspended")
+            Log.i("Thru3D-Airplay", "Mirror pipeline epoch=$id target=${width}x$height video_packets=${receivedVideo.get()} audio_packets=${receivedAudio.get()} config_bytes=${packets.config.size} ready=${packets.videoReady()} resumable=${packets.resumable()} replay_bytes=${packets.replayBytes()} attached=$attached output=${decodedWidth}x$decodedHeight frames=$frames video_inputs=$videoInputs submitted_frames=$submittedFrames slot=$layerSlot direct=$direct video_error=${error.isNotEmpty()} audio_bytes=$audioBytes suspended=$suspended idle=$idle on_sink=$onSink")
         }
         if (attached && !direct && scheduled.compareAndSet(false, true)) render(Runnable {
             try {
@@ -215,12 +262,19 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
     }
     private fun feedVideo(p: AirplayPackets.Packet): Boolean {
         playerPipe?.let { pipe ->
-            val mux = playerMux ?: AirplayMatroska(width, height, sampleRate, audioChannels, baseNs).also { playerMux = it }
-            pipe.offer(mux.video(p.data, packets.config, p.ns)); return true
+            if (!idle && playerBacklog.isEmpty()) { pipe.offer(playerMux().video(p.data, packets.config, p.ns)); return true }
+            // The decoder below keeps its own pace; the player takes this packet after the replayed GOP.
+            // A packet the decoder had no room for comes back here; it is queued for the player once.
+            if (p.ns > playerFromNs) {
+                playerFromNs = p.ns
+                playerBacklog.addLast(p); playerBacklogBytes += p.data.size
+                if (playerBacklogBytes > PLAYER_BACKLOG_LIMIT) { Log.w("Thru3D-Airplay", "Player backlog overflow"); pipe.close(); playerBacklog.clear(); playerBacklogBytes = 0 }
+            }
+            if (!idle) return true
         }
         // An Android-surface swapchain keeps its original producer geometry on some runtimes.
         // Wait for the AirPlay-only replacement before submitting a differently shaped frame.
-        if (direct && (width != surfaceWidth || height != surfaceHeight)) return false
+        if (attached && direct && (width != surfaceWidth || height != surfaceHeight)) return false
         val config = packets.config
         if (video != null && !videoConfig.contentEquals(config)) {
             stopVideo()
@@ -234,14 +288,18 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
             }
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2*1024*1024)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            videoWidth = width; videoHeight = height
+            // With no display (parked, or the player has the stream) the decoder starts on the sink.
+            val target = (if (attached) synchronized(lock) { surface } else null) ?: sinkSurface()
+            onSink = target === sink?.surface
             video = MediaCodec.createDecoderByType("video/avc").also { decoder ->
-                decoder.configure(format, surface, null, 0)
-                if (direct) decoder.setOnFrameRenderedListener({ current, _, _ ->
-                    if (video === current && attached) synchronized(lock) { decodedWidth = outputWidth; decodedHeight = outputHeight; frames++ }
+                decoder.configure(format, target, null, 0)
+                decoder.setOnFrameRenderedListener({ current, _, _ ->
+                    if (video === current && attached && direct) synchronized(lock) { decodedWidth = outputWidth; decodedHeight = outputHeight; frames++ }
                 }, worker)
                 decoder.start()
             }
-            Log.i("Thru3D-Airplay", "Video decoder started ${width}x$height path=${if (direct) "layer" else "texture"}")
+            Log.i("Thru3D-Airplay", "Video decoder started ${width}x$height path=${if (onSink) "sink" else if (direct) "layer" else "texture"}")
             videoConfig = config
         }
         return feed(video!!, p).also { if (it) synchronized(lock) { videoInputs++ } }
@@ -299,6 +357,8 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
                 if (w in 16..1920 && h in 16..1920) synchronized(lock) {
                     outputWidth = w; outputHeight = h; decodedWidth = w; decodedHeight = h; revision++
                 }
+            } else if (index >= 0 && onSink) {
+                codec.releaseOutputBuffer(index, false) // decoded to stay in step with the stream, never shown
             } else if (index >= 0) {
                 val target = wallNs + info.presentationTimeUs*1000
                 codec.releaseOutputBuffer(index, target.coerceIn(System.nanoTime(), System.nanoTime()+200_000_000))
@@ -356,20 +416,75 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
         if (liveNs > 0) { baseNs = liveNs; wallNs = System.nanoTime() + 100_000_000 }
         suspended = false; audioError = ""
     }
+    private fun playerMux(): AirplayMatroska = playerMux ?: AirplayMatroska(width, height, sampleRate, audioChannels,
+        if (playerOriginNs > 0) playerOriginNs else baseNs).also { playerMux = it }
+    private fun feedPlayerBacklog() {
+        val pipe = playerPipe ?: return
+        repeat(8) {
+            val p = playerBacklog.pollFirst() ?: return
+            playerBacklogBytes -= p.data.size
+            pipe.offer(playerMux().video(p.data, packets.config, p.ns))
+        }
+    }
+    private fun sinkSurface(): Surface {
+        sink?.let { if (it.width == videoWidth && it.height == videoHeight) return it.surface else it.close() }
+        // Frames are released unrendered while the decoder is here; the listener only guards a stray one.
+        return ImageReader.newInstance(videoWidth, videoHeight, android.graphics.ImageFormat.PRIVATE, 1).also { reader ->
+            reader.setOnImageAvailableListener({ runCatching { it.acquireNextImage()?.close() } }, worker); sink = reader
+        }.surface
+    }
+    /** Move the running decoder to [target] without a key frame. False: restart it the old way. */
+    private fun retarget(target: Surface, name: String): Boolean {
+        val codec = video ?: return false
+        if (!liveSwitch) return false
+        return try { codec.setOutputSurface(target); Log.i("Thru3D-Airplay", "Video output switched target=$name ${videoWidth}x$videoHeight"); true }
+        catch (failure: Exception) { Log.w("Thru3D-Airplay", "Video output switch failed target=$name: ${failure.javaClass.simpleName}"); false }
+    }
+    /** A display came back. Take the idle decoder's output, or restart from the retained GOP as before. */
+    private fun bindDisplay(name: String) {
+        if (idle) {
+            idle = false
+            val target = synchronized(lock) { surface }
+            val fits = !direct || (surfaceWidth == videoWidth && surfaceHeight == videoHeight)
+            if (target != null && fits && (!onSink || retarget(target, name))) {
+                onSink = false; packets.live(); suspended = false; audioError = ""
+                synchronized(lock) { frames = 0; submittedFrames = 0; decodedWidth = outputWidth; decodedHeight = outputHeight }
+                return
+            }
+            stopVideo(); waitingVideo = null; packets.park()
+        }
+        resumePackets()
+    }
+    /** Give up the idle decoder: from here the session waits on its retained GOP, as it always did. */
+    private fun parkIdle() {
+        idle = false; stopVideo(); waitingVideo = null; packets.park()
+    }
     fun detach(id: Long, keepSession: Boolean = false) {
         if (id != epoch) return
         playerPipe?.close(); playerPipe = null
         if (suspended && !attached && !attaching.get()) {
-            if (!keepSession) { epoch = 0; suspended = false; packets.clear() }
+            if (!keepSession) {
+                epoch = 0; suspended = false; packets.clear()
+                worker.post { idle = false; playerMux = null; playerBacklog.clear(); playerBacklogBytes = 0; worker.removeCallbacks(pump); stopCodecs() }
+            }
             return
         }
         displayGeneration.incrementAndGet()
-        if (keepSession) { suspended = true; packets.park() }
+        if (keepSession) suspended = true
         else { epoch = 0; suspended = false; packets.clear() }
         attached = false
         worker.post {
-            playerMux = null
-            worker.removeCallbacks(pump); stopCodecs()
+            playerMux = null; playerBacklog.clear(); playerBacklogBytes = 0
+            worker.removeCallbacks(pump)
+            // Keep following the stream so the next display needs no key frame.
+            if (keepSession && epoch == id && video != null && (onSink || retarget(sinkSurface(), "idle"))) {
+                onSink = true; idle = true; idleSinceNs = System.nanoTime()
+                packets.idle(); stopAudio(); worker.post(pump)
+            } else {
+                idle = false
+                if (keepSession && epoch == id) packets.park()
+                stopCodecs()
+            }
             if (direct) synchronized(lock) { surface = null; direct = false; layerSlot = 0; frames = 0; decodedWidth = 0; decodedHeight = 0; released.addLast(id) }
             else render(Runnable { synchronized(lock) {
                 surface?.release(); surface = null; texture?.release(); texture = null
@@ -409,10 +524,15 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
     private fun stopVideo() {
         val old = video; video = null
         old?.let { runCatching { it.stop() }; runCatching { it.release() } }
+        sink?.close(); sink = null; onSink = false; videoWidth = 0; videoHeight = 0
         videoConfig = ByteArray(0)
         synchronized(lock) { frames = 0; submittedFrames = 0; videoInputs = 0; decodedWidth = 0; decodedHeight = 0; outputWidth = 0; outputHeight = 0 }
     }
     fun close() { detach(epoch); worker.post { thread.quitSafely() } }
+    private companion object {
+        const val IDLE_LIMIT_NS = 10L * 60 * 1_000_000_000
+        const val PLAYER_BACKLOG_LIMIT = 16 * 1024 * 1024
+    }
     private fun <T> preserveOes(action: () -> T): T {
         val binding = IntArray(1); GLES30.glGetIntegerv(GLES11Ext.GL_TEXTURE_BINDING_EXTERNAL_OES, binding, 0)
         return try { action() } finally { GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, binding[0]) }

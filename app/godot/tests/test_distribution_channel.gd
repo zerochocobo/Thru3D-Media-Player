@@ -47,14 +47,15 @@ func _run() -> void:
 
 	ProjectSettings.set_setting(Channel.KEY, "pico_cn_store")
 	menu.web_browser.close(); menu.section = Menu.Section.WEB
+	var chinese_sites := [0, 2, 3, 4, 5, 17, 18, 24]
 	for language in ["zh", "en", "ja", "zh_Hant", "ko"]:
 		I18n.use(language); menu.web_video.home.expanded = true; menu.refresh()
-		check(Sites.ordered_indexes(language) == [0, 2, 3, 4, 5, 17, 18], "China channel only includes explicit Chinese featured sites in " + language)
+		check(Sites.ordered_indexes(language) == chinese_sites, "China channel only includes explicit Chinese featured sites in " + language)
 		var cards := menu._buttons.filter(func(button): return button.target >= Home.SITE_BASE and button.target < Home.SITE_BASE + Sites.FEATURED.size())
-		check(cards.size() == 7, "China channel includes iQIYI and Douyin browser entries")
+		check(cards.size() == chinese_sites.size(), "China channel displays the expected Featured entries")
 		check(not menu._buttons.any(func(button): return button.target == Home.BASE + 7), "Filtered catalog has no foreign or empty second page")
 		for index in Sites.FEATURED.size():
-			if index in [0, 2, 3, 4, 5, 17, 18]: continue
+			if index in chinese_sites: continue
 			menu.web_video.home.action(Home.SITE_BASE + index)
 			check(not menu.web_browser.opened, "Stale foreign site target cannot open " + Sites.FEATURED[index].name)
 		menu.web_video.home.site_page = 99; menu.refresh()
@@ -70,7 +71,7 @@ func _run() -> void:
 	check(standard_catalog.size() == Sites.FEATURED.size()
 		and range(Sites.FEATURED.size()).all(func(index): return standard_catalog.count(index) == 1),
 		"Standard catalog includes every featured site exactly once")
-	for name in ["iQIYI", "Douyin", "Dailymotion", "Streamable", "Internet Archive", "Odysee"]:
+	for name in ["iQIYI", "Douyin", "Dailymotion", "Streamable", "Internet Archive", "Odysee", "Migu Video"]:
 		check(standard_catalog.any(func(index): return Sites.FEATURED[index].name == name),
 			"Standard catalog retains " + name)
 	I18n.use("zh")

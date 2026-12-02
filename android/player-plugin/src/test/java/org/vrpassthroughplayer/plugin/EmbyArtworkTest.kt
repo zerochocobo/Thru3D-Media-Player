@@ -56,6 +56,26 @@ class EmbyArtworkTest {
         }
     }
 
+    @Test fun detailChaptersCarryTheirServerImages() {
+        MediaServerClientTest.Fixture { request, _, _ ->
+            MediaServerClientTest.Reply(body = (if (request.contains("/Images")) "[]" else """{"Id":"film","Name":"Film","Type":"Movie",
+                "Chapters":[{"Name":"Intro","StartPositionTicks":0,"ImageTag":"c0"},{"Name":"Main","StartPositionTicks":600000000},
+                {"Name":"End","StartPositionTicks":1200000000,"ImageTag":"c2","ChapterIndex":2}]}""").toByteArray())
+        }.use { fixture ->
+            val account = MediaServerAccount("test", "Test", fixture.url, "fake", "emby", "user1")
+            MediaServerHttp(account).use { http ->
+                val client = EmbyClient(account, http)
+                val markers = client.detail("film").getJSONArray("markers").objects()
+                assertEquals(listOf(0L, 60000L, 120000L), markers.map { it.getLong("position_ms") })
+                assertEquals("film/Chapter/0/c0", markers[0].getJSONObject("image").let { "${it.getString("id")}/${it.getString("image_type")}/${it.getInt("image_index")}/${it.getString("image_tag")}" })
+                assertFalse(markers[1].has("image"))
+                assertEquals(2, markers[2].getJSONObject("image").getInt("image_index"))
+                val url = client.image("film", "Chapter", 2, "c2", 320, false).toString()
+                assertTrue(url, url.contains("/Items/film/Images/Chapter/2?") && query("GET ${URI(url).rawPath}?${URI(url).rawQuery} HTTP/1.1")["tag"] == "c2")
+            }
+        }
+    }
+
     private fun query(request: String): Map<String, String> = URI("http://test" + request.split(' ')[1]).rawQuery.orEmpty()
         .split('&').filter { it.contains('=') }.associate { val pair = it.split('=', limit = 2)
             URLDecoder.decode(pair[0], "UTF-8") to URLDecoder.decode(pair[1], "UTF-8") }

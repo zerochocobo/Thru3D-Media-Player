@@ -125,6 +125,8 @@ var _scene_import_menu_overlays := {}
 var _cinema_viewing_preview := false
 var _cinema_gesture_hint := ""
 var _cinema_gesture_hint_until := 0
+var _space_lock_hint_until := 0
+var _space_lock_pulse_ms := -10000
 const BackgroundAudio := preload("res://scripts/background_audio.gd")
 var background_audio: Node
 var _background_save_after := 0
@@ -691,6 +693,7 @@ func _ready() -> void:
 	video.danmaku.restore(settings)
 	video.danmaku.menu = player_menu
 	player_menu.state_provider = _menu_state
+	player_menu.point_pictures.platform = video.platform
 	player_menu.pointer_held = _trigger_held
 	player_menu.favorite_provider = _favorite_state
 	player_menu.favorite_requested.connect(_toggle_favorite)
@@ -707,6 +710,8 @@ func _ready() -> void:
 	player_menu.whisper_haptic.connect(_on_whisper_haptic)
 	player_menu.adjustment_requested.connect(_on_playback_adjustment)
 	player_menu.screen_lock_blocked.connect(func(hand: String): screen_edit_lock.deny(hand, "menu"))
+	if player_menu.has_signal("space_lock_blocked"):
+		player_menu.space_lock_blocked.connect(func(hand: String): if hand in ControllerBindings.HANDS: _scene_target_pulse(hand))
 	player_menu.adjustment_committed.connect(_on_player_adjustment_committed)
 	player_menu.subtitle_requested.connect(video.set_subtitle_track)
 	player_menu.secondary_subtitle_requested.connect(video.dual_subtitles.select)
@@ -1570,6 +1575,7 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 	if id in ["turn_180_video", "turn_180_photo"]:
 		return "" if _has_open_media() and _viewer().geometry == Geometry.Geometry.EQUIRECT_360 else "requires_360_media"
 	if id in ["rotate_left", "rotate_right"]: return "" if _quarter_turn_allowed() else "screen_rotation_unavailable"
+	if id == "space_lock_toggle": return "" if _space_lock_toggle_allowed() else "requires_immersive_video"
 	if id in ["previous_video", "next_video"]:
 		if video and video.cast_token > 0: return "" if _has_open_media() and video.cast_allows(id) else "cast_navigation_unavailable"
 		return "" if _has_open_media() and not _adjacent_video(-1 if id == "previous_video" else 1).is_empty() else "no_adjacent_video"
@@ -1622,8 +1628,16 @@ func _execute_shortcut(id: String, hand: String = "right_hand", amount: float = 
 			if _quarter_turn_allowed() and not screen_edit_lock.deny(hand, "rotate"):
 				video.set_screen_rotation(roundf(video.screen_rotation / 90.0) * 90.0 + (90.0 if id == "rotate_right" else -90.0))
 				_save_playback_adjustments()
+		"space_lock_toggle":
+			if _space_lock_toggle_allowed():
+				_on_player_setting("space_lock", not video.space_lock.enabled)
+				_space_lock_hint_until = Time.get_ticks_msec() + 1500
 	if player_menu and player_menu.visible and not photo_active:
 		_menu_touched_ms = Time.get_ticks_msec(); player_menu.refresh_values()
+
+## A key has nothing else to show the switch, so the status line names the new state briefly.
+func _space_lock_toggle_allowed() -> bool:
+	return not photo_active and video != null and not video.local_uri.is_empty() and video.geometry != Geometry.Geometry.FLAT
 
 ## The corner arrows' own conditions, except that a held grip (the combination) does not stop it.
 func _quarter_turn_allowed() -> bool:
@@ -2405,6 +2419,10 @@ func _process_immersive_sticks(left: Vector2, right: Vector2, delta: float) -> b
 			var span: Vector3 = video.StereoView.HORIZONTAL
 			immersive_sticks.alignment_value = clampf(immersive_sticks.alignment_value + amount * ImmersiveAdjustments.ALIGNMENT_SPEED, span.x, span.y)
 			video.set_stereo_alignment("stereo_horizontal", immersive_sticks.alignment_value)
+		elif video.space_locked_view():
+			# Suspended: the gauge below shows the lock instead of a moving value, and a push buzzes once.
+			if Time.get_ticks_msec() - _space_lock_pulse_ms > 300: _scene_target_pulse(hand)
+			_space_lock_pulse_ms = Time.get_ticks_msec()
 		else:
 			video.set_immersive_adjustment(action.key, float(video.get(action.key)) + amount * (ZOOM_SPEED * ImmersiveAdjustments.zoom_rate(video.view_zoom) if action.key == "view_zoom" else ImmersiveAdjustments.MOVE_SPEED))
 		adjusting = true
@@ -2416,14 +2434,21 @@ func _process_immersive_sticks(left: Vector2, right: Vector2, delta: float) -> b
 	return owned
 
 func _show_immersive_adjustment(key: String) -> void:
-	if not bool(settings.get_value("ui", "immersive_adjustment_gauges", true)): return
-	immersive_sticks.show_feedback(key, float(video.get(key)), video.local_uri + ":" + str(video.media.session_id))
+	# A paused control always answers, even with value gauges turned off.
+	var locked: bool = key in ImmersiveAdjustments.KEYS and video.space_locked_view()
+	if not locked and not bool(settings.get_value("ui", "immersive_adjustment_gauges", true)): return
+	immersive_sticks.show_feedback(key, float(video.get(key)), video.local_uri + ":" + str(video.media.session_id), Time.get_ticks_msec(), locked)
 
 func _immersive_adjustment_sample() -> Array[Dictionary]:
 	if immersive_sticks.feedback.is_empty(): return []
-	if not bool(settings.get_value("ui", "immersive_adjustment_gauges", true)) or not _immersive_adjustment_context():
+	if not _immersive_adjustment_context():
 		immersive_sticks.clear_feedback(); return []
-	return immersive_sticks.feedback_snapshot(video.local_uri + ":" + str(video.media.session_id))
+	var samples := immersive_sticks.feedback_snapshot(video.local_uri + ":" + str(video.media.session_id))
+	if bool(settings.get_value("ui", "immersive_adjustment_gauges", true)): return samples
+	var locked: Array[Dictionary] = []
+	for sample in samples:
+		if sample.get("locked", false): locked.append(sample)
+	return locked
 
 func _update_controls_visibility(menu: Node3D) -> void:
 	if menu != player_menu or menu == null or not menu.visible: return
@@ -4212,6 +4237,9 @@ func _relocate_file_records(old_uri: String, new_uri: String, title: String, siz
 	if not video.recent_files.save(): recent_menu.file_actions.rename.migration_failed = true
 	video.mode_memory.relocate(old_uri, new_uri)
 	if not video.mode_memory.save(): recent_menu.file_actions.rename.migration_failed = true
+	if video.get("chroma_memory") != null:
+		video.chroma_memory.relocate(old_uri, new_uri)
+		if not video.chroma_memory.save(): recent_menu.file_actions.rename.migration_failed = true
 	video.picture_memory.relocate(old_uri, new_uri)
 	if not video.picture_memory.save(): recent_menu.file_actions.rename.migration_failed = true
 	video.track_memory.relocate(old_uri, new_uri)
@@ -5269,7 +5297,7 @@ func _playback_browser_cursor() -> Dictionary:
 func _close_current_media(restore_browser: bool = true) -> void:
 	_external_video_uri = ""
 	if is_instance_valid(airplay_session) and airplay_session.player_mode:
-		airplay_session.return_to_pip()
+		airplay_session.return_to_pip(true)
 		video.close_video(); video.cast_token = 0; video.cast_navigation = {}
 		if player_menu: player_menu.dismiss()
 		_clear_controls_locks(); stick_controls.suspend()
@@ -5313,6 +5341,7 @@ func _restore_subtitle_settings() -> void:
 	video.subtitle_follow_vertical_offset = video.SubtitleDepth.restore_follow(settings, true)
 	video.set_stereo_focus(float(settings.get_value("video", "stereo_focus_distance", video.stereo_focus)))
 	video.set_stereo_focus_mode(int(settings.get_value("video", "stereo_focus_mode", 0)))
+	video.set_space_lock(bool(settings.get_value("video", "space_lock", false)))
 	video.subtitle_position = video.SubtitleDepth.restore_position(settings)
 	video.subtitle_horizontal_center = video.SubtitleDepth.restore_center(settings, false)
 	video.subtitle_vertical_center = video.SubtitleDepth.restore_center(settings, true)
@@ -6086,6 +6115,7 @@ func _on_menu_action(operation: String) -> void:
 		"stereo_half_tb": video.set_stereo_layout(4)
 		"fov_180", "fov_190", "fov_200", "fov_220": video.set_fisheye_fov(int(operation.right(3)))
 		"packed_mask": video.set_packed_mask(not video.packed_mask_on())
+		"chroma_key": video.set_chroma_key(not video.chroma_wanted())
 		"recenter": _recenter()
 		"screen_curve":
 			video.cycle_screen_curve()
@@ -6102,6 +6132,9 @@ func _on_menu_seek(position_ms: int) -> void:
 	video.seek_absolute(position_ms)
 
 func _on_player_setting(key: String, value: Variant) -> void:
+	if key == "chroma_preset":
+		if not photo_active and video: video.set_chroma_preset(str(value))
+		return
 	if key.begins_with("danmaku_"):
 		if not photo_active and video and video.danmaku.setting(key, value, settings):
 			settings.save(settings_path)
@@ -6151,6 +6184,13 @@ func _on_player_setting(key: String, value: Variant) -> void:
 	if key == "subtitle_edit_secondary" and not photo_active:
 		video.dual_subtitles.editing_secondary = video.dual_subtitles.enabled and bool(value)
 		video.changed.emit(); return
+	if key == "space_lock":
+		if not value is bool or photo_active: return
+		video.set_space_lock(value)
+		settings.set_value("video", "space_lock", value); settings.save(settings_path)
+		immersive_sticks.suspend(); immersive_sticks.clear_feedback()
+		Log.record("space_lock_toggled", {"enabled": value})
+		return
 	if key == "immersive_adjustment_gauges":
 		if not value is bool: return
 		settings.set_value("ui", key, value); settings.save(settings_path)
@@ -6390,8 +6430,15 @@ func _menu_state() -> Dictionary:
 		"viewing_eye": video.viewing_eye, "stereo_horizontal": video.stereo_horizontal, "stereo_vertical": video.stereo_vertical, "stereo_focus": video.stereo_focus, "stereo_focus_mode": video.stereo_focus_mode,
 		"view_horizontal": video.view_horizontal * 100.0, "view_vertical": video.view_vertical * 100.0, "view_zoom": video.view_zoom * 100.0,
 		"immersive_adjustment_gauges": bool(settings.get_value("ui", "immersive_adjustment_gauges", true)),
+		"space_lock": video.space_lock.enabled,
 		"top_bottom": video.stereo_sbs and video.top_bottom, "stereo_half": video.stereo_sbs and video.stereo_half, "fisheye_fov": video.fisheye_fov,
 		"packed_mask": video.packed_mask_on(), "packed_mask_available": video.packed_mask_available(),
+		"chroma_requested": video.chroma_wanted(), "chroma_active": video.chroma_active(),
+		"chroma_available": video.chroma_available(), "chroma_recording_blocked": video.chroma_recording_blocked(),
+		"chroma_preset": video.chroma.preset,
+		"chroma_similarity": video.chroma.similarity * 100.0,
+		"chroma_smoothness": video.chroma.smoothness * 100.0,
+		"chroma_despill": video.chroma.despill * 100.0,
 		"projection": ["Flat", "VR180", "Fisheye", "360"][video.geometry], "geometry": video.geometry, "profile": video.profile,
 		"mode_lock": video.mode_lock,
 		"spatial_video": video.is_spatial_video(),
@@ -7608,7 +7655,7 @@ func _update_background() -> void:
 		# A packed mask only exists once a frame shows it (alpha_enabled). Counting the file's
 		# packed marker while a slow stream (PTMediaServer live) opens left bare passthrough
 		# with no video for seconds before playback.
-		alpha = active and (video.alpha_requested or video.alpha_enabled)
+		alpha = active and (video.alpha_requested or video.alpha_enabled or video.chroma_active())
 		immersive = active and video.geometry != Geometry.Geometry.FLAT
 	var surface_alpha: bool = recent_menu != null and recent_menu.web_browser.person_passthrough_active()
 	if surface_alpha: alpha = true
@@ -7703,7 +7750,7 @@ func _person_passthrough() -> bool:
 	if recent_menu and recent_menu.web_browser.person_passthrough_active(): return true
 	if puzzle_game and puzzle_game.active and puzzle_game.session!=null: return false
 	if photo_active and photo: return photo.portrait_session_active()
-	return not photo_active and video != null and video.has_active_presentation() and (video.alpha_wanted() or video.alpha_enabled)
+	return not photo_active and video != null and video.has_active_presentation() and (video.alpha_wanted() or video.alpha_enabled or video.chroma_active())
 
 func _session_controls_state() -> Dictionary:
 	return {"follow": view_follow.enabled, "follow_enabled": not _cinema_scene_active() or photo_active,
@@ -8196,6 +8243,9 @@ func _update_status() -> void:
 
 
 func _on_playback_adjustment(key: String, value: Variant) -> void:
+	if key in ["chroma_similarity", "chroma_smoothness", "chroma_despill"]:
+		if not photo_active and video: video.preview_chroma_parameter(key, float(value))
+		return
 	if screen_edit_lock.guard(key): return
 	if key == "depth_position_default":
 		video.set_depth_position(value); return
@@ -8362,6 +8412,7 @@ func _commit_picture_adjustment() -> void:
 
 func _save_playback_adjustments() -> void:
 	video.commit_stereo_view()
+	video.commit_chroma_key()
 	settings.set_value("video", "playback_speed", video.preferred_playback_speed)
 	settings.set_value("video", "depth_position", video.depth_position)
 	settings.set_value("video", "depth_foreground", video.depth_foreground)
@@ -8420,6 +8471,8 @@ func _playback_status_caption() -> Dictionary:
 	var move_caption := _scene_move_caption()
 	if not move_caption.is_empty():
 		return {"caption": move_caption, "fps_visible": fps_overlay != null and fps_overlay.visible}
+	if Time.get_ticks_msec() < _space_lock_hint_until and video and not photo_active:
+		return {"caption": I18n.t("Space lock") + "  " + I18n.t("On" if video.space_lock.enabled else "Off"), "fps_visible": fps_overlay != null and fps_overlay.visible}
 	# Hide only the passive HUD; loading, subtitle and narration state stay live.
 	if not bool(settings.get_value("ui", "show_status_info", true)): return {}
 	if _cinema_scene_active() and _cinema_video_locked() and video and video.geometry == Geometry.Geometry.FLAT \
@@ -8873,6 +8926,17 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		if command.has("beach_probe") and beach_environment and beach_environment.beach: beach_environment.beach.debug_probe(command.beach_probe)
 		if command.has("beach_probe") and beach_environment and command.beach_probe.has("seat"): beach_environment._sit(str(command.beach_probe.seat))
 		if command.has("hold_controls"): _debug_hold_controls = bool(command.hold_controls)
+		# Space lock without walking: offset (head-local metres) puts the anchor where a step would leave it.
+		if video and command.get("space_lock_probe") is Dictionary:
+			var probe: Dictionary = command.space_lock_probe
+			if probe.has("enabled"): video.set_space_lock(bool(probe.enabled))
+			if probe.has("radius"): video.space_lock.radius = video.SpaceLock.clamp_radius(float(probe.radius))
+			if probe.get("offset") is Array and video.view_camera:
+				var head: Transform3D = video.view_camera.global_transform
+				var offset: Array = probe.offset
+				video.space_lock.anchor = head.origin + head.basis * Vector3(float(offset[0]), float(offset[1]), float(offset[2]))
+			Log.record("space_lock_probe", {"enabled": video.space_lock.enabled, "radius": video.space_lock.radius,
+				"anchor": str(video.space_lock.anchor), "head": str(video.view_camera.global_position if video.view_camera else Vector3.ZERO)})
 		# Picture quality mode and its grade for this run only (the copy joins at the next reopen).
 		if video and command.has("picture_quality"): video.set_picture_quality(bool(command.picture_quality))
 		if video and command.has("picture_sharpness"): video.picture_sharpness = float(command.picture_sharpness)
@@ -9357,6 +9421,10 @@ func _on_favorites_lock_changed() -> void:
 func _book_memories() -> Array:
 	return [book.mark_memory] if book else []
 
+func _chroma_memories() -> Array:
+	var store: Variant = video.get("chroma_memory") if video else null
+	return [store] if store != null else []
+
 func _migrate_protected_favorites() -> void:
 	if _migrating_favorites or not favorites.protected or favorites.locked or not video or not photo: return
 	_migrating_favorites = true
@@ -9369,18 +9437,18 @@ func _migrate_protected_favorites() -> void:
 		var key := Video.ModeMemory.key_for(uri)
 		var success := true
 		var has_public_data := false
-		for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory] + _book_memories():
+		for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory] + _chroma_memories() + _book_memories():
 			var memory_key: String = memory.entry_key(uri)
 			if memory.entries.has(memory_key):
 				has_public_data = true
 				success = favorites.private_remember(uri, memory.directory.get_file() + "/" + memory._value_field(), memory.entries[memory_key].get(memory._value_field(), {})) and success
 		if success and has_public_data: keys.append(key); ThumbnailCache.forget(uri)
 		if success and has_public_data:
-			for memory in [video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.grade_memory] + _book_memories():
+			for memory in [video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.grade_memory] + _chroma_memories() + _book_memories():
 				var memory_key: String = memory.entry_key(uri)
 				if not keys.has(memory_key): keys.append(memory_key)
 	if not keys.is_empty():
-		for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory] + _book_memories():
+		for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory] + _chroma_memories() + _book_memories():
 			if not memory.purge_keys(keys):
 				favorites.last_error = "Privacy cleanup failed"
 				if recent_menu: recent_menu.status = favorites.last_error
@@ -9432,7 +9500,7 @@ func _clear_file_settings(network_only: bool) -> void:
 	if not network_only or not Privacy.is_local(video.local_uri): video.discard_file_settings()
 	video.clear_last_picture(network_only)
 	for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.audio_timing,
-			video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory, atmosphere.memory, book.mark_memory]:
+			video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory, atmosphere.memory, book.mark_memory] + _chroma_memories():
 		var keys: Array = memory.entries.keys()
 		if network_only:
 			keys = keys.filter(func(key): return memory.entries[key].get("network", false))

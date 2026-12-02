@@ -234,13 +234,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (closed.get()) return "{}"
         return runCatching {
             JSONObject(webBrowser.snapshot()).also { state ->
-                val videos = state.optJSONArray("videos")
-                val server = videos != null && (0 until videos.length()).any {
-                    val item = videos.optJSONObject(it)
-                    item != null && !item.optBoolean("protected") && (item.optBoolean("server_media") || item.optBoolean("network_media") && !item.optBoolean("direct_ready"))
-                }
                 val page = runCatching { WebVideoPage.parse(state.optString("url")) }.getOrNull()
-                state.put("native_supported", state.optString("direct_selection").isNotEmpty() || server || page != null)
+                state.put("native_supported", state.optString("direct_selection").isNotEmpty() ||
+                    state.optBoolean("legacy_capture_available") || page != null)
                 state.put("spatial_cover", page?.site == "web" && state.optBoolean("network_capture_enabled"))
             }.toString()
         }.getOrDefault("{}")
@@ -574,6 +570,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun prepare_photo_portrait(id: Int, token: Int, strength: Double): Boolean = !closed.get() && photos.portrait(id,token,strength.toFloat())
     @UsedByGodot fun prepare_preloaded_photo_portrait(id: Int, token: Int, strength: Double): Boolean = !closed.get() &&
         (photoPreloads.portrait(id,token,strength.toFloat(),true) || photos.portrait(id,token,strength.toFloat(),true))
+    /** Portrait cutout of a photo that already holds its eyes (layout 0 mono panorama, 1 SBS, 2 TB). */
+    @UsedByGodot fun prepare_photo_portrait_native(id: Int, token: Int, layout: Int): Boolean = !closed.get() && photos.portrait(id,token,0f,layout=layout)
     @UsedByGodot fun cancel_preloaded_photo_portrait() { photoPreloads.cancelBackgroundPortrait(); photos.cancelBackgroundPortrait() }
     @UsedByGodot fun cancel_photo_portrait(token: Int) = photos.cancelPortrait(token)
     @UsedByGodot fun prepare_photo_depth(id: Int): Boolean = !closed.get() && photos.depth(id)
@@ -784,8 +782,10 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun mpv_supported(): Boolean = !closed.get() && mpv.supported()
     @UsedByGodot fun set_mpv_output_width(width: Int) { if (width in 0..8192) mpv.outputWidthCap = width }
     @UsedByGodot fun set_mpv_memory_saver(enabled: Boolean) { mpv.memorySaver = enabled }
-    /** QIYU's VR700 runtime (Dream Pro): the two eye-buffer sync shortcuts from JZW5614's community fork. */
+    /** QIYU's VR700 runtime (Dream Pro): the two eye-buffer sync shortcuts from JZW5614's community fork,
+     * and normal playback on MPV's RGBA copy instead of the decoder image (MpvVideoBridge.decoderImageOff). */
     @UsedByGodot fun set_vr700_sync(enabled: Boolean) {
+        mpv.decoderImageOff = enabled
         runCatching { MpvSourceNative.setAcquireWait(enabled) }
         runCatching { RenderBridgeNative.setOrderedPublication(enabled) }
     }
@@ -945,7 +945,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         videoInterleaveCompat = false
         val title = discTitle
         discTitle = -1
-        return if (closed.get()) -1 else mpv.open(uri, startMs, stereo, profile, alpha, vulkan, depth = depth, topBottom = topBottom,
+        return if (closed.get()) -1 else mpv.open(uri, startMs, stereo, profile, alpha, vulkan,
+            hardware = !sources.webVideoRequiresSoftwareDecode(uri), depth = depth, topBottom = topBottom,
             exactSeek = exactSeek, layer = videoLayer, networkInterleaveCompat = interleave, discPlaylist = title)
     }
     @Volatile private var discTitle = -1
@@ -1052,6 +1053,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         runCatching { VideoLayerNative.renderPipFeatherMask(slot, feathers) }.getOrDefault(false)
     @UsedByGodot fun remap_layer_fisheye(slot: Int, texture: Int, external: Boolean, params: FloatArray): Boolean =
         runCatching { VideoLayerNative.remapFisheye(slot, texture, external, params) }.getOrDefault(false)
+    /** ChromaKey passthrough into [slot]: see [VideoLayerNative.drawChroma]. */
+    @UsedByGodot fun draw_layer_chroma(slot: Int, texture: Int, external: Boolean, params: FloatArray, grade: FloatArray): Boolean =
+        runCatching { VideoLayerNative.drawChroma(slot, texture, external, params, grade.takeIf { it.size >= 11 }) }.getOrDefault(false)
     /** Picture quality mode for a frame shown in the eye buffers: see [VideoLayerNative.enhanceFrameTexture]. */
     @UsedByGodot fun enhance_frame_texture(texture: Int, external: Boolean, sourceWidth: Int, sourceHeight: Int, scaleX: Float, scaleY: Float,
                                            width: Int, height: Int, eyesAcross: Int, eyesDown: Int, sharpen: Float, denoiseStep: Float,

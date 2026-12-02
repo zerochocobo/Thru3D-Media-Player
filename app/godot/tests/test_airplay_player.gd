@@ -14,7 +14,11 @@ class Bridge extends "res://tests/test_cast_listening.gd".Host:
 	var live_report := {"state": "ready", "generation": 1, "sequence": 1, "cues": [{"text": "Live speech"}]}
 	func dlna_receiver_enable(_enabled: bool) -> bool: return true
 	func dlna_receiver_detach() -> void: pass
-	func airplay_receiver_poll() -> String: return JSON.stringify({"active": 7, "player_active": live})
+	var poll_extra := {}
+	func airplay_receiver_poll() -> String:
+		var data := {"active": 7, "player_active": live}
+		data.merge(poll_extra)
+		return JSON.stringify(data)
 	func airplay_receiver_open_player(epoch: int) -> bool: live = epoch == 7; return live
 	var suspends := 0
 	func airplay_receiver_suspend(_epoch: int) -> bool: live = false; suspends += 1; return true
@@ -42,6 +46,7 @@ func run() -> void:
 	var video := Player.new(); root.add_child(video); video.set_process(false); video.platform = bridge
 	video.history_enabled = false; video.default_auto_depth = false
 	var owner := Owner.new()
+	owner.settings_path = "user://test_airplay_player_settings.cfg"
 	owner.video = video; owner.photo = Receiver.Photo.new()
 	owner.recent_menu = Receiver.StubMenu.new(); owner.video_menu = Receiver.StubMenu.new(); owner.player_menu = owner.video_menu
 	owner.cast_session.bind(owner, bridge)
@@ -58,11 +63,24 @@ func run() -> void:
 	mirror._open_player()
 	check(not mirror.player_mode and bridge.suspends == suspends and window.visible, "No retained GOP keeps the PiP playing instead of parking it")
 	check(window.refused_target == 10, "Refused expansion flashes the expand button")
-	check(window._tips.get(10) == mirror.I18n.t("Restart mirroring on the phone, then try again"), "Missing key frame tells the user how to recover")
+	check(mirror._player_pending, "The refused press is kept for the next key frame")
+	check(window._tips.get(10) == mirror.I18n.t(mirror.WAITING_HINT), "Missing key frame tells the user how to recover")
 	await create_timer(window.REFUSE_SECONDS + 0.1).timeout
 	check(window.refused_target == -1, "Refusal flash clears by itself")
 	await create_timer(window.REFUSE_REASON_SECONDS - window.REFUSE_SECONDS).timeout
-	check(window._tips.get(10) != mirror.I18n.t("Restart mirroring on the phone, then try again"), "Recovery hint returns to the button's own tooltip")
+	check(window._tips.get(10) != mirror.I18n.t(mirror.WAITING_HINT), "Recovery hint returns to the button's own tooltip")
+	mirror._open_player()
+	check(not mirror._player_pending and window.refused_target == -1, "A second press while waiting takes the request back")
+	mirror._open_player()
+	check(mirror._player_pending, "A third press asks again")
+	bridge.poll_extra = {"resumable": false, "frames": 1}
+	mirror.tick()
+	check(not mirror.player_mode and window.armed_target == 10, "The waiting button stays lit while the window keeps playing")
+	bridge.poll_extra = {"resumable": true, "frames": 1}
+	mirror.tick()
+	bridge.poll_extra = {}
+	check(mirror.player_mode and bridge.live and not mirror._player_pending, "The kept press opens the player at the next key frame")
+	check(mirror._remembered(), "Entering the player is remembered for the next mirror")
 	mirror.status = {"resumable": true}
 	mirror._open_player()
 	check(mirror.player_mode and bridge.live and not window.visible, "PiP transfers its sender to the normal player")
@@ -105,6 +123,7 @@ func run() -> void:
 	check(not mirror.player_mode and not bridge.live and window.visible and video.cast_token == 0, "Normal player close returns to the same PiP")
 	check(mirror.epoch == 7 and bridge.disconnects == 0 and window.global_transform.is_equal_approx(pose) and window.size == size, "Returning retains sender, placement and window size")
 	check(bridge.speech.back() == [7, ""], "Closing player releases live recognition")
+	check(not mirror._remembered(), "Closing the player by hand starts the next mirror as a window")
 	owner.cast_session.restore()
 	check(video.local_uri.ends_with("ordinary.mp4") and not video.requested_play and video.cast_token == 0, "Original film can be restored at its paused intent")
 	video._waiting_first = false; video.media.state = "paused"; video.control.observe(42000, 120000)
@@ -118,6 +137,22 @@ func run() -> void:
 	bridge.live = false
 	mirror.tick()
 	check(video.local_uri.ends_with("new.mp4") and video.media.accepts(video.media.session_id) and not mirror.player_mode, "Late mirror failure cannot close a newer ordinary video")
+	check(mirror._remembered(), "Another source taking over keeps the remembered choice")
+	mirror._choice_epoch = 0
+	bridge.poll_extra = {"resumable": true, "frames": 1}
+	mirror.tick()
+	check(not mirror.player_mode and mirror._choice_epoch == 7, "A remembered choice never opens over a video being watched")
+	video.close_video()
+	mirror.tick()
+	check(not mirror.player_mode, "The choice is weighed once per mirror, not when the headset later falls idle")
+	mirror._choice_epoch = 0
+	mirror.tick()
+	check(mirror.player_mode and bridge.live, "A new mirror into an idle headset opens the player by itself")
+	bridge.live = false
+	mirror.tick()
+	check(not mirror.player_mode and mirror._remembered(), "A sender that stops keeps the remembered choice")
+	bridge.poll_extra = {}
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(owner.settings_path))
 	menu.free(); mirror.close(); mirror.free(); video.free()
 	owner.photo.free(); owner.recent_menu.free(); owner.video_menu.free(); owner.airplay_session = null; owner.free()
 	await process_frame

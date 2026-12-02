@@ -46,6 +46,9 @@ static void check_decoder_slots() {
 
 int main() {
     check_decoder_slots();
+    // A frame just before zero is shown at zero instead of being refused (Y6RB97HN).
+    assert(quest::shown_pts_us(-66733) == 0 && quest::shown_pts_us(0) == 0 && quest::shown_pts_us(33367) == 33367);
+    assert(quest::shown_position(-0.066733) == 0.0 && quest::shown_position(291.9) == 291.9);
     // A seek read with the old playing intent still arms; Godot's pause follows it.
     auto retry = quest::SeekFrameRetry::arm(72199, false, 4, false, true);
     assert(retry.floor == 4);

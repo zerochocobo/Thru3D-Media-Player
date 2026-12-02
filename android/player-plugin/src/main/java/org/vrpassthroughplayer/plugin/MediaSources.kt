@@ -38,6 +38,8 @@ internal class MediaSources(
     fun externalPlayback(request: ExternalPlaybackRequest, startMs: Int): String = externalVideo.receive(request, startMs)
     fun rememberWebVideo(descriptor: WebVideoDescriptor) = webVideo.remember(descriptor)
     fun webVideoProjection(uri: String): String = webVideo.descriptor(uri)?.projection?.toString() ?: "{}"
+    fun webVideoRequiresSoftwareDecode(uri: String): Boolean =
+        webVideo.descriptor(uri)?.let(WebVideoCctvCapture::requiresSoftwareDecode) == true
     /** A video page kept in the history whose stream session is gone (restart, or one of more than 16).
      * True exactly when directPlayable would refuse it with "Resolve this video from the browser". */
     fun webVideoNeedsResolve(uri: String): Boolean =

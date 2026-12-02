@@ -45,6 +45,13 @@ inline bool needs_sdr_color_conversion(std::string_view transfer, bool dolby_pro
         transfer == "smpte2084" || transfer == "arib-std-b67";
 }
 
+// The first frames of a file can sit just before zero (MP4 edit lists, B-frame delay:
+// -0.067 s in user log Y6RB97HN). Godot keeps the source paused after a seek until the
+// first frame arrives, so refusing such a frame froze every seek back to the start.
+// They are shown as zero.
+inline int64_t shown_pts_us(int64_t pts_us) { return pts_us < 0 ? 0 : pts_us; }
+inline double shown_position(double seconds) { return seconds < 0 ? 0.0 : seconds; }
+
 inline bool can_export_decoder_image(bool requested, bool redraw, int rotation,
                                      bool hardware, bool color_conversion) {
     return requested && !redraw && rotation == 0 && hardware && !color_conversion;

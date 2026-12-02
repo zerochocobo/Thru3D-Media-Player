@@ -65,13 +65,7 @@ internal object PhotoDepthInput {
         clock.lap("decode")
         var upright = original
         try {
-            val orientation = PhotoBitmap.orientation(source)
-            val matrix = Matrix().apply { when (orientation) {
-                2 -> setScale(-1f, 1f); 3 -> setRotate(180f); 4 -> setScale(1f, -1f)
-                5 -> { setRotate(90f); postScale(-1f, 1f) }; 6 -> setRotate(90f)
-                7 -> { setRotate(90f); postScale(1f, -1f) }; 8 -> setRotate(270f)
-            } }
-            upright = Bitmap.createBitmap(original, 0, 0, original.width, original.height, matrix, true)
+            upright = Bitmap.createBitmap(original, 0, 0, original.width, original.height, orientationMatrix(PhotoBitmap.orientation(source)), true)
             clock.lap("orient")
             val content = Content(0, 0, width, height)
             val inputs = regions.map { region ->
@@ -90,6 +84,50 @@ internal object PhotoDepthInput {
             return inputs.map { it.copy(steps = "$clock decoded=${original.width}x${original.height} sample=$sample") }
         } finally { if (upright !== original) upright.recycle(); original.recycle() }
     }
+
+    /** A share of the upright photo in its own fractions (left, top, right, bottom). */
+    data class Tile(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        init { require(left >= 0f && top >= 0f && right <= 1f && bottom <= 1f && left < right && top < bottom) }
+    }
+
+    /** One decode, one input per [tiles] share of the upright photo, each stretched over the whole
+     * model input. Unlike [prepareRegions] the decode keeps every tile at least the input's size. */
+    fun prepareTiles(source: File, width: Int, height: Int, tiles: List<Tile>): List<Input> {
+        require(width in 1..WIDTH && height in 1..HEIGHT && tiles.isNotEmpty())
+        val bounds = PhotoBitmap.bounds(source)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "PHOTO_DECODE_FAILED" }
+        val orientation = PhotoBitmap.orientation(source)
+        val (uprightWidth, uprightHeight) = if (orientation in 5..8) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
+        val narrowest = tiles.minOf { it.right - it.left }
+        val shortest = tiles.minOf { it.bottom - it.top }
+        var sample = 1
+        while (uprightWidth / (sample * 2) * narrowest >= width && uprightHeight / (sample * 2) * shortest >= height) sample *= 2
+        val original = PhotoBitmap.decode(source, BitmapFactory.Options().apply { inSampleSize = sample }) ?: error("PHOTO_DECODE_FAILED")
+        var upright = original
+        try {
+            upright = Bitmap.createBitmap(original, 0, 0, original.width, original.height, orientationMatrix(orientation), true)
+            return tiles.map { tile ->
+                val input = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    val left = (tile.left * upright.width).toInt().coerceIn(0, upright.width - 1)
+                    val top = (tile.top * upright.height).toInt().coerceIn(0, upright.height - 1)
+                    val right = (tile.right * upright.width).toInt().coerceIn(left + 1, upright.width)
+                    val bottom = (tile.bottom * upright.height).toInt().coerceIn(top + 1, upright.height)
+                    Canvas(input).apply {
+                        drawColor(Color.BLACK)
+                        drawBitmap(upright, Rect(left, top, right, bottom), Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG))
+                    }
+                    encodeInput(input, width, height)
+                } finally { input.recycle() }
+            }
+        } finally { if (upright !== original) upright.recycle(); original.recycle() }
+    }
+
+    private fun orientationMatrix(orientation: Int) = Matrix().apply { when (orientation) {
+        2 -> setScale(-1f, 1f); 3 -> setRotate(180f); 4 -> setScale(1f, -1f)
+        5 -> { setRotate(90f); postScale(-1f, 1f) }; 6 -> setRotate(90f)
+        7 -> { setRotate(90f); postScale(1f, -1f) }; 8 -> setRotate(270f)
+    } }
 
     /** Bilinear float32 map resize by pixel centres. The fast model's 512x512 map becomes the 518x518
      * map every consumer (stereo warp, portrait, kept maps, Godot) reads. */
