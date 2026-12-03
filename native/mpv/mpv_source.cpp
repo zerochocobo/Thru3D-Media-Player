@@ -37,6 +37,8 @@
 #include "playback_failure.h"
 #include "disc_probe.h"
 #include "mkv_mvc_probe.h"
+#include "ts_mvc_probe.h"
+#include "fs3d_probe.h"
 #include "whisper_audio.h"
 #include "capture_audio_layout.h"
 
@@ -249,6 +251,17 @@ struct Source final {
     const std::vector<std::pair<std::string, std::string>> audio_files;
     bool required_primary_audio = false; // fixed before start(); split A/V, not optional dubbing
     bool live_mirror = false;
+    // Preflight confirmed two-PID MVC in a transport stream; only then is its pairing demuxer named.
+    bool ts_mvc = false;
+    // Frame-sequential 3D. fs3d: the preflight's frame grid ("start=..:fps=..:first=.."); the decoder
+    // then returns pictures to memory and the pairing filter joins each eye pair into full side by
+    // side, the same left-first packing the MVC route delivers. fs3d_detect: an ordinary open of a
+    // local file may look, off the playback path, for the file's own frame-sequential signal.
+    std::string fs3d;
+    bool fs3d_detect = false;
+    bool fs3d_checked = false; // control thread
+    std::thread fs3d_thread;
+    std::shared_ptr<quest::DiscProbe> fs3d_control;
     const std::vector<std::pair<std::string, std::string>> subtitle_files;
     std::atomic<bool> closing{false}, abandoned{false}, done{false}, render_ready{false};
     // Diagnostics only: where a close is waiting, so a source that never finishes closing
@@ -423,6 +436,9 @@ struct Source final {
     ~Source() {
         closing.store(true); abandoned.store(true); wake.notify_all();
         if (control_thread.joinable()) control_thread.join();
+        // Started by the control thread, so only looked at once that thread has ended.
+        if (fs3d_control) fs3d_control->cancelled.store(true);
+        if (fs3d_thread.joinable()) fs3d_thread.join();
         // MPV no longer renders into the surface: the core was destroyed by the control thread.
         if (layer_surface && vm) {
             JNIEnv* env = nullptr; bool attached = false;
@@ -458,6 +474,33 @@ struct Source final {
         ++layer_frame; layer_token = ++token_sequence; published.fetch_add(1); rendered.fetch_add(1);
         int64_t unset = -1; first_published_us.compare_exchange_strong(unset, startup_us());
         layer_published_at = std::chrono::steady_clock::now(); layer_published_position = reported;
+    }
+    /** A local H.264/HEVC file at a frame-sequential frame rate that opened as 2D: read a few of
+     * its packets on a side thread for a frame packing SEI. Playback never waits for it; a tagged
+     * file changes the reported stereo mode to "al"/"ar" and the owner decides what to do. */
+    void detect_frame_sequential(mpv_handle* core, int64_t width, int64_t height, const std::string& stereo) {
+        if (fs3d_checked) return;
+        fs3d_checked = true;
+        if (!fs3d_detect || !fs3d.empty() || software_layer || iso_input || live_mirror) return;
+        if (!stereo.empty() && stereo != "mono" && stereo != "no") return;
+        const bool descriptor = path.rfind("fd://", 0) == 0;
+        if (!descriptor && (path.empty() || path.front() != '/')) return;
+        const auto codec = property(core, "current-tracks/video/codec");
+        if (codec != "h264" && codec != "hevc") return;
+        double fps = 0;
+        if (mpv_get_property(core, "container-fps", MPV_FORMAT_DOUBLE, &fps) < 0 || !(fps >= 47.0 && fps <= 121.0)) return;
+        if (width > 1920 || height > 1088) return;
+        fs3d_control = std::make_shared<quest::DiscProbe>(quest::DiscProbe::Clock::now() + std::chrono::seconds(10));
+        const std::string file = descriptor ? "/proc/self/fd/" + path.substr(5) : path;
+        fs3d_thread = std::thread([this, file, control = fs3d_control] {
+            try {
+                const auto info = quest::probe_fs3d(file, tls_ca_file, *control, true);
+                if (!info.tagged || control->cancelled.load()) return;
+                { std::lock_guard<std::mutex> lock(status_mutex); stereo_mode = info.right_first ? "ar" : "al"; }
+                __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Frame-sequential stereo signalled by the file (%s, %s eye first)",
+                                    info.tag.c_str(), info.right_first ? "right" : "left");
+            } catch (const std::exception&) {} // unreadable: the file keeps playing as it opened
+        });
     }
     void owner() const {
         require(eglGetCurrentDisplay() == display && eglGetCurrentContext() == owner_context &&
@@ -806,14 +849,29 @@ struct Source final {
         // Stereo3D side data to mp_image_params, so its property can say mono.
         // Only the validated MVC route supplies this explicit packing contract.
         const auto stereo = software_layer ? std::string("sbsl") : property(core, "video-out-params/stereo-in");
-        hardware_decoding.store(property(core, "hwdec-current").find("mediacodec") == 0);
-        { std::lock_guard<std::mutex> lock(status_mutex); pixel_aspect = par; stereo_mode = stereo; }
+        // Paired frame-sequential pictures are memory frames whichever decoder made them: there is
+        // no decoder image to hand out.
+        hardware_decoding.store(fs3d.empty() && property(core, "hwdec-current").find("mediacodec") == 0);
+        {
+            std::lock_guard<std::mutex> lock(status_mutex);
+            pixel_aspect = par;
+            // The side thread's finding outlives a repeated format announcement.
+            if (!(stereo_mode == "al" || stereo_mode == "ar") || software_layer) stereo_mode = stereo;
+        }
+        detect_frame_sequential(core, width, height, stereo);
         const auto previous = dimensions.load();
         require(previous == 0 || previous == size, quest::kSourceSizeChanged);
         require(previous == 0 || source_rotation.load() == rotation, quest::kSourceRotationChanged);
         source_rotation.store(rotation);
         dimensions.store(size); wake.notify_one();
         return true;
+    }
+    /** The hardware decoder with its pictures copied back to memory; software when it is unavailable
+     * (MPV falls back by itself). adb shell setprop debug.vrpp.fs3d.hwdec no compares the two. */
+    static const char* fs3d_decoder() {
+        static char choice[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.vrpp.fs3d.hwdec", choice) > 0 && std::string(choice) == "no") return "no";
+        return "mediacodec-copy";
     }
     void control() noexcept {
         mpv_handle* core = nullptr;
@@ -831,15 +889,24 @@ struct Source final {
                 option("hr-seek-demuxer-offset", "5");
             }
             if (software_layer && !iso_input) {
-                // Confirmed MVC MKV only; ordinary MKV keeps mpv's normal demux.
-                option("demuxer", "lavf"); option("demuxer-lavf-format", "matroska");
-                option("hr-seek-demuxer-offset", "5");
+                if (!fs3d.empty()) {
+                    // Frame-sequential: an ordinary file through its ordinary demuxer; only the
+                    // decoded pictures take a different way (the pairing filter below).
+                } else if (ts_mvc) {
+                    // Confirmed MVC transport stream only; every other .ts/.mts/.m2ts keeps mpv's
+                    // normal demux. Its seeks restart at a random-access point: no pre-roll needed.
+                    option("demuxer", "lavf"); option("demuxer-lavf-format", "thru3d_ts_mvc");
+                } else {
+                    // Confirmed MVC MKV only; ordinary MKV keeps mpv's normal demux.
+                    option("demuxer", "lavf"); option("demuxer-lavf-format", "matroska");
+                    option("hr-seek-demuxer-offset", "5");
+                }
             }
             if (layer()) {
                 // The decoder renders into the compositor's surface; MPV only paces the releases.
                 if (software_layer) {
                     option("vo", "gpu"); option("gpu-context", "android"); option("gpu-api", "opengl");
-                    option("hwdec", "no"); option("video-sync", "audio");
+                    option("hwdec", fs3d.empty() ? "no" : fs3d_decoder()); option("video-sync", "audio");
                     option("android-surface-size", (std::to_string(layer_width) + "x" + std::to_string(layer_height)).c_str());
                 } else {
                     option("vo", "mediacodec_embed"); option("hwdec", "mediacodec");
@@ -847,8 +914,9 @@ struct Source final {
                 int64_t wid = static_cast<int64_t>(reinterpret_cast<intptr_t>(layer_surface));
                 checked(mpv_set_option(core, "wid", MPV_FORMAT_INT64, &wid), "wid");
             } else {
-                option("vo", "libmpv"); option("hwdec", hardware ? "mediacodec" : "no");
+                option("vo", "libmpv"); option("hwdec", !fs3d.empty() ? fs3d_decoder() : hardware ? "mediacodec" : "no");
             }
+            if (!fs3d.empty()) option("vf", ("lavfi=[thru3d_fs3d=" + fs3d + "]").c_str());
             option("hwdec-codecs", "all");
             option("vd-lavc-spatial-video", "yes");
             // Configure MediaCodec as ExoPlayer based players (Skybox, Pigasus) do: real-time
@@ -866,6 +934,8 @@ struct Source final {
             char decoder_drop[PROP_VALUE_MAX] = {};
             if (__system_property_get("debug.vrpp.mpv.decoder_framedrop", decoder_drop) > 0 && decoder_drop[0] == '0') framedrop = "vo";
 #endif
+            // A skipped picture would leave its partner without an eye: when behind, drop whole pairs.
+            if (!fs3d.empty()) framedrop = "vo";
             option("framedrop", framedrop);
             // Godot restores the per-eye display aspect. MPV must fill the packed FBO;
             // letterboxing here would change the eye rectangles before the VR shader splits them.
@@ -1965,6 +2035,7 @@ struct Source final {
             // shared by the displayed color, Alpha and depth, so the owner reopens those there.
             ",\"layer\":" + (layer() ? "true" : "false") +
             ",\"software_layer\":" + (software_layer ? "true" : "false") +
+            ",\"frame_sequential\":" + (fs3d.empty() ? "false" : "true") +
             ",\"network_interleave_compat\":" + (network_interleave_compat ? "true" : "false") +
             ",\"network_interleave_suspect\":" + (interleave_suspect.load() ? "true" : "false") +
             ",\"network_cache_mib\":" + std::to_string(network_cache_mib) +
@@ -2019,6 +2090,54 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeMkvMvc(JNIEnv* env, jcl
         const auto json = std::string("{\"mvc\":") + (info.mvc ? "true" : "false") +
             ",\"width\":" + std::to_string(info.width) + ",\"height\":" + std::to_string(info.height) +
             ",\"header_bytes\":" + std::to_string(info.read_bytes) + "}";
+        return env->NewStringUTF(json.c_str());
+    } catch (const std::exception& failure) { error(env, failure); return nullptr; }
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeTsMvc(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca) {
+    try {
+        const auto job = disc_probes.get(handle);
+        require(path && ca, "TS header source missing");
+        const char *utf = env->GetStringUTFChars(path, nullptr);
+        require(utf != nullptr, "TS header source unavailable");
+        std::string file(utf); env->ReleaseStringUTFChars(path, utf);
+        utf = env->GetStringUTFChars(ca, nullptr);
+        require(utf != nullptr, "TS TLS configuration unavailable");
+        std::string trust(utf); env->ReleaseStringUTFChars(ca, utf);
+        if (file.rfind("fd://", 0) == 0) file = "/proc/self/fd/" + file.substr(5);
+        const auto info = quest::probe_ts_mvc(file, trust, *job);
+        const auto json = std::string("{\"mvc\":") + (info.mvc ? "true" : "false") +
+            ",\"present\":" + (info.present ? "true" : "false") +
+            ",\"width\":" + std::to_string(info.width) + ",\"height\":" + std::to_string(info.height) +
+            ",\"header_bytes\":" + std::to_string(info.read_bytes) + ",\"reason\":" + quest::json_quote(info.reason) + "}";
+        return env->NewStringUTF(json.c_str());
+    } catch (const std::exception& failure) { error(env, failure); return nullptr; }
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeFrameSequential(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca) {
+    try {
+        const auto job = disc_probes.get(handle);
+        require(path && ca, "Stereo preflight source missing");
+        const char *utf = env->GetStringUTFChars(path, nullptr);
+        require(utf != nullptr, "Stereo preflight source unavailable");
+        std::string file(utf); env->ReleaseStringUTFChars(path, utf);
+        utf = env->GetStringUTFChars(ca, nullptr);
+        require(utf != nullptr, "Stereo preflight TLS configuration unavailable");
+        std::string trust(utf); env->ReleaseStringUTFChars(ca, utf);
+        if (file.rfind("fd://", 0) == 0) file = "/proc/self/fd/" + file.substr(5);
+        auto info = quest::probe_fs3d(file, trust, *job);
+        // libmpv brings libavfilter into the process; the pairing filter exists only in the patched build.
+        using Lookup = const void* (*)(const char*);
+        const auto lookup = reinterpret_cast<Lookup>(dlsym(RTLD_DEFAULT, "avfilter_get_by_name"));
+        if (info.usable && !(lookup && lookup("thru3d_fs3d"))) { info.usable = false; info.reason = "pairing filter absent from this build"; }
+        const auto json = std::string("{\"usable\":") + (info.usable ? "true" : "false") +
+            ",\"tagged\":" + (info.tagged ? "true" : "false") + ",\"tag\":" + quest::json_quote(info.tag) +
+            ",\"first\":\"" + (info.right_first ? "right" : "left") + "\"" +
+            ",\"width\":" + std::to_string(info.width) + ",\"height\":" + std::to_string(info.height) +
+            ",\"fps_num\":" + std::to_string(info.fps_num) + ",\"fps_den\":" + std::to_string(info.fps_den) +
+            ",\"start_us\":" + std::to_string(info.start_us) + ",\"frames\":" + std::to_string(info.frames) +
+            ",\"read_bytes\":" + std::to_string(info.read_bytes) + ",\"codec\":" + quest::json_quote(info.codec) +
+            ",\"reason\":" + quest::json_quote(info.reason) + "}";
         return env->NewStringUTF(json.c_str());
     } catch (const std::exception& failure) { error(env, failure); return nullptr; }
 }
@@ -2101,7 +2220,8 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
                                                          jobjectArray subtitle_files, jboolean exact_start, jobject surface,
                                                          jboolean software_layer, jint layer_width, jint layer_height, jboolean iso_input,
                                                          jstring ca_file, jboolean interleave_compat, jint iso_playlist,
-                                                         jint network_cache_mib, jboolean required_primary_audio, jboolean live_mirror) {
+                                                         jint network_cache_mib, jboolean required_primary_audio, jboolean live_mirror,
+                                                         jboolean ts_mvc, jstring frame_sequential, jboolean detect_frame_sequential) {
     try {
         require(extension_available(), "MPV source requires the verified private source-frame build");
         require(path && start >= 0, "Invalid MPV local source request");
@@ -2123,6 +2243,17 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
             file.find_first_of(" \r\n") == std::string::npos;
         require(local || descriptor || network, "MPV source requires a local path, owned descriptor or HTTP media URL");
         require(live_mirror != JNI_TRUE || (descriptor && start == 0 && !surface), "AirPlay requires a live descriptor on the player frame path");
+        require(ts_mvc != JNI_TRUE || (software_layer == JNI_TRUE && iso_input != JNI_TRUE && live_mirror != JNI_TRUE),
+                "MVC transport stream requires the paired-frame route");
+        require(frame_sequential != nullptr, "Frame-sequential request missing");
+        const char* fs3d_utf = env->GetStringUTFChars(frame_sequential, nullptr);
+        require(fs3d_utf != nullptr, "Frame-sequential request unavailable");
+        std::string fs3d = fs3d_utf; env->ReleaseStringUTFChars(frame_sequential, fs3d_utf);
+        // Only the preflight's own grid description reaches the filter graph.
+        require(fs3d.size() <= 96 && fs3d.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789=:/.-") == std::string::npos,
+                "Frame-sequential request malformed");
+        require(fs3d.empty() || (software_layer == JNI_TRUE && iso_input != JNI_TRUE && live_mirror != JNI_TRUE && ts_mvc != JNI_TRUE),
+                "Frame-sequential playback requires the paired-frame route");
         require(interleave_compat != JNI_TRUE || (network && audio == JNI_TRUE), "MPV interleave compatibility requires network audio/video");
         require(max_width >= 0 && max_width <= 8192, "MPV output width cap out of range");
         require(network_cache_mib >= 64 && network_cache_mib <= 1024, "MPV network cache out of range");
@@ -2144,6 +2275,9 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
         } catch (...) { if (layer_surface) env->DeleteGlobalRef(layer_surface); throw; }
         source->required_primary_audio = required_primary_audio == JNI_TRUE;
         source->live_mirror = live_mirror == JNI_TRUE;
+        source->ts_mvc = ts_mvc == JNI_TRUE;
+        source->fs3d = std::move(fs3d);
+        source->fs3d_detect = detect_frame_sequential == JNI_TRUE;
         require(!source->required_primary_audio || (audio == JNI_TRUE && source->audio_files.size() == 1),
                 "Split A/V requires exactly one primary audio track");
         source->max_output_width.store(max_width); // before any render; fixed for this source

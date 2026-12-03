@@ -23,7 +23,12 @@ internal object MpvSourceNative {
      * unsupported ordinary software/rotated/Profile 5 sources report layer_compatible=false.
      * maxWidth > 0 scales the decoded color down to that width (aspect kept); 0 keeps the source size.
      * audioFiles: location/title pairs added as unselected audio tracks once the video loads.
-     * requiredPrimaryAudio: the sole external track belongs to split A/V; select it by default. */
+     * requiredPrimaryAudio: the sole external track belongs to split A/V; select it by default.
+     * tsMvc: probeTsMvc confirmed a two-view transport stream; requires softwareLayer.
+     * frameSequential: FrameSequentialPreflight's frame grid for a file whose frames alternate eyes
+     * (requires softwareLayer); the source then delivers full side by side. Empty for every other file.
+     * detectFrameSequential: an ordinary open of a local file may read a few packets on a side thread
+     * and report "al"/"ar" as the frames' stereo_mode when the file tags itself frame-sequential. */
     @JvmStatic external fun create(context: Context, localPath: String, startMs: Int, hardware: Boolean, audio: Boolean,
                                    maxWidth: Int = 0, audioFiles: Array<String> = emptyArray(),
                                    subtitleFiles: Array<String> = emptyArray(), exactStart: Boolean = true,
@@ -31,7 +36,9 @@ internal object MpvSourceNative {
                                    layerWidth: Int = 4096, layerHeight: Int = 4096, isoInput: Boolean = false,
                                    tlsCaFile: String = MpvTlsTrust.prepare(context),
                                    networkInterleaveCompat: Boolean = false, isoPlaylist: Int = -1,
-                                   networkCacheMiB: Int = 256, requiredPrimaryAudio: Boolean = false, liveMirror: Boolean = false): Long
+                                   networkCacheMiB: Int = 256, requiredPrimaryAudio: Boolean = false, liveMirror: Boolean = false,
+                                   tsMvc: Boolean = false, frameSequential: String = "",
+                                   detectFrameSequential: Boolean = false): Long
     /** ISO header/title preflight on the source worker. playlist -1 selects the longest title.
      * JSON: width, height, duration_us, mvc, playlist (selected) and the selectable titles. */
     @JvmStatic external fun beginDiscProbe(): Long
@@ -40,6 +47,14 @@ internal object MpvSourceNative {
     @JvmStatic external fun probeDisc(handle: Long, path: String, playlist: Int): String
     /** MKV headers only, bounded to 8 MiB; same cancellation token/lease as ISO preflight. */
     @JvmStatic external fun probeMkvMvc(handle: Long, path: String, tlsCaFile: String): String
+    /** Transport stream (.mts/.m2ts/.ts): a bounded read of the leading bytes, ended at an ordinary
+     * stream's program map. Only a stream carrying both MVC views is opened further, to decode one
+     * stereo picture. JSON: mvc, present, width, height, header_bytes, reason. */
+    @JvmStatic external fun probeTsMvc(handle: Long, path: String, tlsCaFile: String): String
+    /** A file asked to play as frame-sequential 3D: its frame grid (first presentation time, exact
+     * frame rate) and the eye order it states. Reads the header and about 40 pictures. JSON: usable,
+     * tagged, tag, first, width, height, fps_num, fps_den, start_us, frames, read_bytes, codec, reason. */
+    @JvmStatic external fun probeFrameSequential(handle: Long, path: String, tlsCaFile: String): String
     /** The playing HDMV menu session (isoPlaylist -2): navigation state JSON, {"active":false} without one. */
     @JvmStatic external fun discMenuState(): String
     /** Occupied premultiplied RGBA of the menu's button plane at [version]; rect gets x, y, w, h, plane w, plane h. */

@@ -1,5 +1,6 @@
 extends RefCounted
 ## One visible artwork surface. The menu owns the track and chooses when it may run.
+const Pictures := preload("res://scripts/timeline_point_pictures.gd")
 var slot: Dictionary
 var request := 0
 var session := 0
@@ -49,6 +50,7 @@ func _show(menu: Node, value: Texture2D, restoring: bool = false) -> void:
 			var shader: Shader = slot.surface.get_meta("menu_original_shader", material.shader)
 			if shader == preload("res://shaders/media_picture.gdshader"):
 				material.set_shader_parameter("image_size", _fitted_size(value))
+				if slot.surface.has_meta("cover_fill"): material.set_shader_parameter("crop", fill_crop(value.get_size(), slot.footprint))
 			elif shader == preload("res://shaders/menu_thumbnail.gdshader"):
 				var size := _fitted_size(value)
 				slot.surface.mesh.size = size
@@ -58,13 +60,25 @@ func _show(menu: Node, value: Texture2D, restoring: bool = false) -> void:
 		if material.albedo_texture != value:
 			material.albedo_texture = value
 			slot.surface.mesh.size = _fitted_size(value)
+			if slot.surface.has_meta("cover_fill"): apply_fill(material, value.get_size(), slot.footprint)
 	else: return
 	menu.composition_nodes_changed.emit([slot.surface])
 
 func _fitted_size(value: Texture2D) -> Vector2:
-	if value == slot.poster: return slot.footprint
+	if value == slot.poster or slot.surface.has_meta("cover_fill"): return slot.footprint
 	var pixels := value.get_size()
 	return pixels * minf(slot.footprint.x / pixels.x, slot.footprint.y / pixels.y)
+
+## The centred part of a [pixels]-sized picture that fills [area] (offset xy, scale zw in UV).
+static func fill_crop(pixels: Vector2, area: Vector2) -> Vector4:
+	if pixels.x <= 0 or pixels.y <= 0 or area.x <= 0 or area.y <= 0: return Vector4(0, 0, 1, 1)
+	var ratio := (area.x / area.y) / (pixels.x / pixels.y)
+	var scale := Vector2(minf(1.0, ratio), minf(1.0, 1.0 / ratio))
+	return Vector4((1.0 - scale.x) / 2, (1.0 - scale.y) / 2, scale.x, scale.y)
+
+static func apply_fill(material: BaseMaterial3D, pixels: Vector2, area: Vector2) -> void:
+	var crop := fill_crop(pixels, area)
+	material.uv1_offset = Vector3(crop.x, crop.y, 0); material.uv1_scale = Vector3(crop.z, crop.w, 1)
 
 func rebind(menu: Node, binding: Dictionary) -> void:
 	if is_same(slot, binding): return
@@ -128,9 +142,12 @@ func tick(browser: RefCounted, stills: Dictionary, listings: Dictionary, now: in
 			var pixels: PackedByteArray = menu.platform.media_artwork_pixels(session, token)
 			if width <= 0 or height <= 0 or pixels.size() != width * height * 4: return
 			var image := Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, pixels)
+			# One eye of a stereo frame is cut out here, so its frames never upload natively.
+			var eye: Dictionary = slot.get("eye", {})
+			if not eye.is_empty(): image = Pictures.crop(image, eye)
 			if texture == null:
 				texture = ImageTexture.create_from_image(image)
-				if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+				if eye.is_empty() and RenderingServer.get_current_rendering_method() == "gl_compatibility":
 					_native_handle = RenderingServer.texture_get_native_handle(texture.get_rid())
 			else: texture.update(image)
 		_token = token

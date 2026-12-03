@@ -418,7 +418,7 @@ $headFeatureIndex = $headFeature[0].LineNumber - 1
 $headFeatureBlock = $manifestLines[$headFeatureIndex..($headFeatureIndex + 3)] -join "`n"
 if ($headFeatureBlock -notmatch 'android:required[^\r\n]*=true') { throw 'Immersive APK must require 6DoF headtracking hardware.' }
 $vendorManifest = @(switch ($XrVendor) {
-    'Pico' { @('handtracking', 'Hand_Tracking_HighFrequency', 'pvr.app.type', 'pxr.sdk.version_code') }
+    'Pico' { @('handtracking', 'Hand_Tracking_HighFrequency', 'pvr.app.type', 'pxr.sdk.version_code', 'com.picovr.permission.HAND_TRACKING') }
     'Quest' { @('com.oculus.feature.PASSTHROUGH', 'com.oculus.permission.HAND_TRACKING', 'oculus.software.handtracking') }
     'OpenXR' { @('qiyu-sdk-flag') }
 })
@@ -426,6 +426,7 @@ foreach ($expected in (@('org.vrpassthroughplayer.plugin.QuestPlayerPlugin','org
     if (-not $manifestText.Contains($expected)) { throw "APK manifest is missing: $expected" }
 }
 if ($XrVendor -eq 'Pico' -and $manifestText.Contains('com.oculus.permission.HAND_TRACKING')) { throw 'PICO APK contains Meta hand tracking configuration.' }
+if ($XrVendor -ne 'Pico' -and $manifestText.Contains('com.picovr.permission.HAND_TRACKING')) { throw "$XrVendor APK contains PICO hand tracking configuration." }
 if ($XrVendor -eq 'Quest' -and $manifestText.Contains('pvr.app.type')) { throw 'Quest APK contains PICO VR configuration.' }
 if ($XrVendor -ne 'OpenXR' -and $manifestText.Contains('qiyu-sdk-flag')) { throw "$XrVendor APK contains QIYU VR configuration." }
 if ($XrVendor -eq 'Quest') {

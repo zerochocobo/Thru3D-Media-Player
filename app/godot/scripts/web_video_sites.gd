@@ -28,6 +28,7 @@ const FEATURED := [
 	{"name": "Odysee", "url": "https://odysee.com/", "icon": "site_odysee", "color": Color("ed77bc"), "languages": []},
 	{"name": "Naver Clip", "url": "https://m.naver.com/shorts/", "icon": "site_naver_clip", "color": Color("9d78ff"), "languages": ["ko"]},
 	{"name": "Migu Video", "url": "https://www.miguvideo.com/", "icon": "site_migu", "color": Color("67c8ff"), "languages": ["zh"], "region": "CN"},
+	{"name": "CCTV", "url": "https://tv.cctv.com/", "icon": "site_cctv", "color": Color("ff777d"), "languages": ["zh"], "region": "CN"},
 ]
 
 # Positive sample evidence, not a promise for every video/account/quality on a site.

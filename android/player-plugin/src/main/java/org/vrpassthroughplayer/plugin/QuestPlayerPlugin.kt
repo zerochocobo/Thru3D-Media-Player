@@ -7,6 +7,8 @@ import android.opengl.EGL14
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.media.AudioManager
 import android.text.format.DateFormat
 import androidx.media3.common.util.UnstableApi
@@ -669,10 +671,30 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (!closed.get()) runOnHostThread {
             val host = activity as? GodotHost ?: return@runOnHostThread
             webBrowser.shutdownForAppExit {
-                if (restart) host.onGodotRestartRequested(godot) else host.onGodotForceQuit(godot)
+                val current = activity
+                if (restart && current != null && RelaunchActivity.preferred() && RelaunchActivity.start(current)) {
+                    // RelaunchActivity kills this process; if it never does, fall back to Godot's restart.
+                    Handler(Looper.getMainLooper()).postDelayed({ host.onGodotRestartRequested(godot) }, RelaunchActivity.FALLBACK_MS)
+                } else if (restart) host.onGodotRestartRequested(godot) else host.onGodotForceQuit(godot)
             }
         }
     }
+
+    /** 0: a normal launch; 1: a hand trial launch whose runtime did not enable the extension; 2: enabled. */
+    @UsedByGodot fun hand_trial_state(): Int = runCatching { VideoLayerNative.handTrial() }.getOrDefault(0)
+
+    /** Call right before finish_app(true): that restart, and only that one, tries the runtime's hands. */
+    @UsedByGodot fun arm_hand_trial(): Boolean {
+        val context = activity?.applicationContext ?: return false
+        return HandTrial.arm(context.filesDir, android.os.Process.myUid(), context.packageName, android.os.SystemClock.elapsedRealtime())
+    }
+
+    @UsedByGodot fun hand_trial_offered(): Boolean = HandTrial.offered(android.os.Build.MANUFACTURER, android.os.Build.BRAND,
+        android.os.Build.VERSION.SDK_INT, runCatching {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.vrpp.hand_trial") as? String
+        }.getOrNull())
+
+    @UsedByGodot fun disarm_hand_trial() { activity?.applicationContext?.let { HandTrial.disarm(it.filesDir) } }
 
     @UsedByGodot fun set_ui_language(choice: String) {
         activity?.applicationContext?.let { UiLanguage.setChoice(it, choice) }
@@ -945,10 +967,17 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         videoInterleaveCompat = false
         val title = discTitle
         discTitle = -1
+        val alternating = videoFrameSequential
+        videoFrameSequential = false
         return if (closed.get()) -1 else mpv.open(uri, startMs, stereo, profile, alpha, vulkan,
-            hardware = !sources.webVideoRequiresSoftwareDecode(uri), depth = depth, topBottom = topBottom,
-            exactSeek = exactSeek, layer = videoLayer, networkInterleaveCompat = interleave, discPlaylist = title)
+            depth = depth, topBottom = topBottom,
+            exactSeek = exactSeek, layer = videoLayer, networkInterleaveCompat = interleave, discPlaylist = title,
+            frameSequential = alternating)
     }
+    /** The next open only: the file's frames alternate eyes (frame-sequential 3D). The source pairs
+     * them into full side by side, or plays the file as it always did when it cannot. */
+    @Volatile private var videoFrameSequential = false
+    @UsedByGodot fun set_mpv_frame_sequential(enabled: Boolean) { videoFrameSequential = enabled }
     @Volatile private var discTitle = -1
     /** One next open only: the Blu-ray playlist to play; -1 plays the longest title, -2 the disc's HDMV menu. */
     @UsedByGodot fun set_mpv_disc_title(playlist: Int): Boolean {

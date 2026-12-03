@@ -16,6 +16,10 @@ const RELEASE_RATIO := 0.30
 ## noisy PICO frame cannot click; brief joint dropouts hold the state instead of cancelling.
 const CONFIRM_SAMPLES := 2
 const JOINT_HOLD_SECONDS := 0.25
+## A joint pinch that opens and closes again this soon after a release is one flickering pinch,
+## not a second click (Space Pro FEQS6G48: 14% of pinches re-pressed within 300 ms, PICO 4 Pro 1%):
+## the fingers must open again before the next press.
+const REPRESS_SECONDS := 0.25
 ## MRTK3 StabilizedRay half-life, in metres of sample movement rather than seconds.
 const RAY_HALF_LIFE := 0.01
 var source := "none"
@@ -26,6 +30,15 @@ var armed := false
 var _confirmed := 0
 var _lost := 0.0
 var _menu_down := false
+var _since_release := INF
+## Set while a re-close right after a release is held back until the fingers open again.
+var absorbing := false
+## PICO: the runtime's pinch_ext/value with PICO's own thresholds (its OpenXR pack presses above 0.8
+## and releases at 0.25) instead of the runtime's boolean, which flickered with the fingers apart on
+## PICO 4 Ultra (TW55YY5H). Set by the player; other runtimes keep their own boolean.
+const RUNTIME_PRESS_VALUE := 0.8
+const RUNTIME_RELEASE_VALUE := 0.25
+static var runtime_value_pinch := false
 ## PICO documents XR_EXT_hand_interaction only for PICO 4 Ultra, with a 5.13.0 pinch-ray
 ## defect. A profile that stays silent while joints are tracked is distrusted for this run.
 const RUNTIME_SILENCE_SECONDS := 0.5
@@ -51,6 +64,11 @@ static func runtime_sample(tracker: XRPositionalTracker, space: Transform3D, sca
 	var result := {"source": "hand", "provider": "meta_aim" if meta else "hand_profile"}
 	if tracker == null: return result
 	var selected: Variant = tracker.get_input("index_pinch" if meta else "trigger_click")
+	var value: Variant = null if meta or not runtime_value_pinch else tracker.get_input("trigger")
+	if value is float and is_finite(value):
+		# update() applies the release threshold once the pointer is down.
+		result["pinch_value"] = value
+		selected = value > RUNTIME_PRESS_VALUE
 	if not selected is bool: return result
 	result["pinched"] = selected
 	if meta:
@@ -69,6 +87,12 @@ static func runtime_sample(tracker: XRPositionalTracker, space: Transform3D, sca
 	result["ray"] = [space * (transform.origin * scale), direction.normalized()]
 	result["pose"] = Transform3D((space.basis*transform.basis).orthonormalized(),result.ray[0])
 	return result
+
+## Stateless reading of a hand profile's select, for gestures that only need "is it pinched".
+static func runtime_pinched(tracker: XRPositionalTracker) -> bool:
+	var value: Variant = tracker.get_input("trigger") if runtime_value_pinch else null
+	if value is float and is_finite(value): return value > RUNTIME_PRESS_VALUE
+	return tracker.get_input("trigger_click") == true
 
 static func is_optical(tracker: XRHandTracker) -> bool:
 	return tracker != null and tracker.has_tracking_data and tracker.hand_tracking_source in [
@@ -152,7 +176,7 @@ static func palm_sample(tracker: XRHandTracker, hand: String, head: Transform3D,
 		blocked = meta_aim.get_input("system_gesture") == true or meta_aim.get_input("menu_gesture") == true or meta_aim.get_input("menu_pressed") == true
 	elif is_hand_profile(interaction, true):
 		provider = "hand_profile"
-		pinched = pinched or interaction.get_input("trigger_click") == true
+		pinched = pinched or runtime_pinched(interaction)
 	var position: Vector3 = space * (points[XRHandTracker.HAND_JOINT_PALM] * scale)
 	var normal: Vector3 = space.basis * (index-pinky).cross(points[XRHandTracker.HAND_JOINT_PALM]-wrist)
 	if hand == "left_hand": normal = -normal
@@ -231,6 +255,10 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 	var native := next_source == "hand" and next_provider in ["meta_aim", "hand_profile"]
 	var next_ray: Variant = input.get("ray")
 	var ratio := float(input.get("ratio", INF))
+	if native and next_provider == "hand_profile" and input.get("pinch_value") is float:
+		var value: float = input.pinch_value
+		input = input.duplicate()
+		input["pinched"] = value > (RUNTIME_RELEASE_VALUE if down and next_provider == provider else RUNTIME_PRESS_VALUE)
 	if next_ray != null and (not next_ray[0].is_finite() or not next_ray[1].is_finite() or next_ray[1].length_squared() < 0.001):
 		next_ray = null
 	if next_source == "hand" and ((native and not input.get("pinched") is bool) or (not native and not is_finite(ratio))): next_ray = null
@@ -246,6 +274,9 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 		down = false
 		armed = false
 		_confirmed = 0
+		_since_release = INF
+		absorbing = false
+	_since_release += clampf(delta, 0, 0.1)
 	source = next_source
 	provider = next_provider
 	var was_tracked := ray != null
@@ -271,7 +302,9 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 		return event
 	# Reacquisition while pinching cannot activate anything. First open, then pinch.
 	var opening := ratio > RELEASE_RATIO
-	var closing := ratio <= PRESS_RATIO
+	if armed and not down and ratio <= PRESS_RATIO and _since_release < REPRESS_SECONDS: absorbing = true
+	elif absorbing and opening: absorbing = false
+	var closing := ratio <= PRESS_RATIO and not absorbing
 	if (not armed and opening) or (armed and not down and closing) or (down and opening):
 		_confirmed += 1
 		if _confirmed >= CONFIRM_SAMPLES:
@@ -281,6 +314,7 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 			elif down:
 				down = false
 				event.released = true
+				_since_release = 0.0
 			else:
 				down = true
 				event.pressed = true
@@ -330,7 +364,7 @@ static func sweep_sample(tracker: XRHandTracker, head: Transform3D, space: Trans
 		provider = "meta_aim"; pinched = meta_aim.get_input("index_pinch") == true
 		blocked = meta_aim.get_input("system_gesture") == true or meta_aim.get_input("menu_gesture") == true or meta_aim.get_input("menu_pressed") == true
 	elif is_hand_profile(interaction, true):
-		provider = "hand_profile"; pinched = interaction.get_input("trigger_click") == true
+		provider = "hand_profile"; pinched = runtime_pinched(interaction)
 	var thumb := XRHandTracker.HAND_JOINT_THUMB_TIP; var index := XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP
 	if tracker.get_hand_joint_flags(thumb) & POSITION_FLAGS == POSITION_FLAGS and tracker.get_hand_joint_flags(index) & POSITION_FLAGS == POSITION_FLAGS:
 		pinched = pinched or tracker.get_hand_joint_transform(thumb).origin.distance_to(tracker.get_hand_joint_transform(index).origin) < 0.022

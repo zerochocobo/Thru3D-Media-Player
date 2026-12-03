@@ -25,6 +25,7 @@ BOUNDS = {
     "webdav": (1, 1, 22, 22),
     "thunder": (64.067072, 118.995862, 848.153938, 827.578527),
     "guangya": (42.9, 79.7, 303.6, 227.5),
+    "pikpak": (76.0, 105.1, 360.0, 302.9),
 }
 SERVER_COLORS = {
     "emby": "#52b54b", "jellyfin": "url(#jellyfin-color)",

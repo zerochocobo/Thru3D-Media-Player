@@ -221,6 +221,12 @@ var packed_file := false
 var packed_alpha := false
 ## What the file name left open; filled from the first frame's shape, then cleared.
 var _layout_pending: Variant = null
+## Frame-sequential 3D (FS3D): the eyes alternate frame by frame in one ordinary track. The backend
+## pairs them into full side by side, so everything else sees a left-right picture (layout 1).
+var frame_sequential := false
+var _frame_sequential_declined := false # the viewer turned it off for this file: its tag and name no longer decide
+var _frame_sequential_refused := "" # the file whose frames could not be paired
+var _frame_sequential_pending := false # a switch is queued behind the frame being bound
 var _layout_basename := ""
 var _rvm_alpha := false # the bound pair carries an inferred Alpha
 var _clone_applied := false
@@ -1023,10 +1029,19 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		# Ignore legacy per-file model choices: every file uses the size chosen in the settings.
 		profile = default_profile
 		depth_strength = preferred_depth_strength
+		frame_sequential = false
+		_frame_sequential_declined = false
+		_frame_sequential_refused = ""
 		var saved := mode_memory.lookup(uri)
 		if not saved.is_empty():
 			# The user's own choice for this file wins over its name and shape.
 			_restore_saved_mode(saved)
+			# A plain 2D record from before the player could pair frames is not a choice against it.
+			if not saved.has("frame_sequential") and stated.get("frame_sequential", false) and not stereo_sbs \
+				and geometry == Geometry.Geometry.FLAT:
+				frame_sequential = true
+				stereo_sbs = true; top_bottom = false; stereo_half = false
+				swap_eyes = bool(stated.get("swap", false))
 		elif not mode_lock.is_empty() and not stated.has("geometry") and not stated.has("stereo"):
 			geometry = int(mode_lock.geometry)
 			stereo_sbs = int(mode_lock.layout) != 0
@@ -1051,6 +1066,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			stereo_half = stereo_sbs and bool(stated.get("stereo_half", false))
 			fisheye_fov = int(stated.get("fisheye_fov", 180))
 			swap_eyes = bool(stated.get("swap", false))
+			frame_sequential = stereo_sbs and not top_bottom and bool(stated.get("frame_sequential", false))
 			if not stated.has("geometry") or not stated.has("stereo") or (geometry in [Geometry.Geometry.FLAT, Geometry.Geometry.FISHEYE] and not stated.has("stereo_half")):
 				_layout_pending = stated
 		if saved.is_empty():
@@ -1065,6 +1081,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 			top_bottom = int(_stream_projection.stereo_mode) == 1
 			swap_eyes = int(_stream_projection.stereo_mode) == 4
 			stereo_half = false; depth_requested = false; auto_depth = false
+			frame_sequential = false
 	# Manual Alpha is never restored from memory; filename opt-in follows the opening policy.
 	if metadata.get("web_fullscreen", false):
 		# A fullscreen request follows the resolved video format, never a title guess,
@@ -1075,6 +1092,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		top_bottom = int(_stream_projection.get("stereo_mode", 0)) == 1
 		swap_eyes = int(_stream_projection.get("stereo_mode", 0)) == 4
 		stereo_half = false; depth_requested = false; auto_depth = false
+		frame_sequential = false
 		# A normal flat web video follows the global default after its actual projection is resolved.
 		if restore_mode:
 			auto_depth = default_auto_depth and geometry == Geometry.Geometry.FLAT and not stereo_sbs
@@ -1114,6 +1132,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	display_name = title
 	_bookmark_metadata = metadata.duplicate(true)
 	_bookmark_metadata.erase("web_fullscreen") # This invocation's trigger is not a per-file preference.
+	_bookmark_metadata.erase("web_handoff_exact_start")
 	if not basename.is_empty(): _bookmark_metadata.basename = basename
 	if str(_bookmark_metadata.get("basename", "")).is_empty():
 		if uri.begins_with("file://") or uri.begins_with("smb://") or uri.begins_with("cloud://"):
@@ -1130,7 +1149,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	depth_requested = auto_depth and _layout_pending == null and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not alpha_requested and not chroma.wanted()
 	if depth_requested and OS.get_name() == "Android" and Engine.has_singleton("QuestPlayer"):
 		Engine.get_singleton("QuestPlayer").warm_depth()
-	_last_seek_mode = SeekPolicy.normalize(seek_mode)
+	# A paused web handoff can resume between distant HLS keyframes.
+	_last_seek_mode = SeekPolicy.EXACT if _web_handoff and start_ms > 0 and metadata.get("web_handoff_exact_start", false) else SeekPolicy.normalize(seek_mode)
 	# The cover comes from a displayed frame (never a second decoder). The layer has none to read, so a
 	# layer session leaves it to the next eye-buffer session (Alpha, 3D, effects) instead of switching.
 	# A disc menu draws its buttons over the eye-buffer picture; it is not a detour to return from.
@@ -1166,6 +1186,11 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		platform.set_mpv_video_layer(layer)
 	if PlatformMethods.supports(platform, "set_mpv_interleave_compat"):
 		platform.set_mpv_interleave_compat(network_interleave)
+	_frame_sequential_pending = false
+	if frame_sequential and (not _frame_sequential_possible() or not stereo_sbs or top_bottom or alpha_requested):
+		frame_sequential = false
+	if PlatformMethods.supports(platform, "set_mpv_frame_sequential"):
+		platform.set_mpv_frame_sequential(frame_sequential)
 	disc.before_open(platform, uri, not restore_mode, restore_mode and recent_files.lookup(uri).is_empty())
 	disc_menu.reset()
 	_quality_requested = layer and _quality_wanted(uri)
@@ -1173,7 +1198,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_copy_picture = PackedFloat32Array(); _copy_focus = []
 	_sync_copy_picture()
 	var id: int = platform.open_mpv_video(uri, maxi(start_ms, 0), stereo_sbs, profile, alpha_requested, true, depth_requested,
-		stereo_sbs and top_bottom, SeekPolicy.normalize(seek_mode) == SeekPolicy.EXACT)
+		stereo_sbs and top_bottom, _last_seek_mode == SeekPolicy.EXACT)
 	media.begin(id)
 	if id > 0:
 		chroma.bind_session(uri, id)
@@ -2874,7 +2899,7 @@ func current_lock() -> Dictionary:
 
 ## Locks the current mode, or unlocks when it is the locked one.
 func toggle_mode_lock() -> void:
-	if is_spatial_video(): return
+	if is_spatial_video() or frame_sequential: return # pairing belongs to the file, not to the files after it
 	if reuse_last_mode: set_reuse_last_mode(false)
 	var current := current_lock()
 	mode_lock = {} if mode_lock == current else current
@@ -2908,7 +2933,7 @@ func set_reuse_last_mode(enabled: bool) -> void:
 
 func _remember_last_mode() -> void:
 	if not reuse_last_mode or not _remember_file or not media.accepts(media.session_id) or media.frame_counter == 0 \
-		or _layout_pending != null or cast_token > 0 or is_spatial_video(): return
+		or _layout_pending != null or cast_token > 0 or is_spatial_video() or frame_sequential: return
 	var current := current_lock()
 	current.swap_eyes = swap_eyes
 	current = LastMode.clean(current)
@@ -2927,8 +2952,12 @@ func toggle_stereo() -> void:
 ## 0 mono, 1 full SBS, 2 full TB, 3 half SBS, 4 half TB.
 func set_stereo_layout(layout: int) -> void:
 	if is_spatial_video(): return
-	if layout < 0 or layout > 4 or layout == stereo_layout():
+	if layout < 0 or layout > 4 or (layout == stereo_layout() and not frame_sequential):
 		return
+	# Leaving frame-sequential: the file plays as the ordinary track it is, with the chosen layout.
+	var paired := frame_sequential
+	frame_sequential = false
+	if paired: _frame_sequential_declined = true
 	_unlock_mode()
 	_layout_pending = null # A manual choice before the first frame survives detection.
 	var repack := (layout != 0) != stereo_sbs or (layout in [2, 4]) != top_bottom
@@ -2943,9 +2972,76 @@ func set_stereo_layout(layout: int) -> void:
 		depth_requested = true
 		alpha_requested = false
 	_remember_mode()
-	if repack or old_depth != depth_requested: _request_revision()
+	if paired:
+		_pending_revision = {} # the paired session is not revised: the file opens again
+		_reopen_at(-1, true, "frame_sequential")
+	elif repack or old_depth != depth_requested: _request_revision()
 	_apply_geometry()
 	changed.emit()
+
+func _frame_sequential_possible() -> bool:
+	return PlatformMethods.supports(platform, "set_mpv_frame_sequential") and not is_spatial_video() and cast_token == 0 \
+		and not _web_handoff and _stream_projection.is_empty() and not local_uri.is_empty() and not local_uri.begins_with("airplayvideo://")
+
+## The mode popup shows the choice for files that can be frame-sequential: a flat picture of at most
+## 1920x1088 at 47 frames a second or more (48, 50, 60, 120), and whenever it is on.
+func frame_sequential_offered() -> bool:
+	if frame_sequential: return true
+	if not _frame_sequential_possible() or geometry != Geometry.Geometry.FLAT or not media.accepts(media.session_id): return false
+	if _frame_sequential_refused == local_uri: return true # shown unavailable, with the reason
+	var fps := str(media.playback.get("details", {}).get("container_fps", ""))
+	var width := int(media.format.get("width", 0)); var height := int(media.format.get("height", 0))
+	return fps.is_valid_float() and float(fps) >= 47.0 and width >= 2 and width <= 1920 and height >= 2 and height <= 1088
+
+func frame_sequential_refused() -> bool:
+	return not local_uri.is_empty() and _frame_sequential_refused == local_uri
+
+## Frame-sequential 3D on or off for this file; the decoder's pictures take another way, so the file reopens
+## where it is. automatic: the file's own signal asked, not the viewer.
+func set_frame_sequential(enabled: bool, automatic: bool = false) -> void:
+	_frame_sequential_pending = false
+	if enabled == frame_sequential: return
+	if not enabled:
+		auto_depth = false # plain 2D, as the 2D tile gives any other file
+		set_stereo_layout(0)
+		return
+	if not _frame_sequential_possible() or frame_sequential_refused() or not media.accepts(media.session_id): return
+	if automatic and (stereo_sbs or _frame_sequential_declined or geometry != Geometry.Geometry.FLAT): return
+	if not automatic: _unlock_mode()
+	_layout_pending = null
+	frame_sequential = true
+	_frame_sequential_declined = false
+	geometry = Geometry.Geometry.FLAT
+	stereo_sbs = true; top_bottom = false; stereo_half = false
+	depth_requested = false
+	alpha_requested = false
+	_clear_incompatible_packed_mask()
+	Log.record("frame_sequential", {"enabled": true, "automatic": automatic})
+	_remember_mode(not automatic)
+	_pending_revision = {}
+	_reopen_at(-1, true, "frame_sequential")
+	_apply_geometry()
+	changed.emit()
+
+## The backend's answer on the first picture of a frame-sequential open, and its finding on a file
+## that opened as 2D ("al"/"ar": the file tags itself frame-sequential).
+func _follow_frame_sequential() -> void:
+	var mode := str(media.format.get("stereo_mode", ""))
+	if frame_sequential:
+		if media.frame_counter != 1 or mode == "sbsl": return
+		# Not pairable (over 1920x1088 an eye, variable frame rate, no pairing in this build): plain 2D.
+		Log.record("frame_sequential", {"enabled": false, "refused": true, "width": media.format.width, "height": media.format.height})
+		frame_sequential = false
+		_frame_sequential_refused = local_uri
+		stereo_sbs = false; top_bottom = false; stereo_half = false
+		depth_requested = auto_depth and geometry == Geometry.Geometry.FLAT and not alpha_requested
+		_request_revision(-1, "", false, true)
+		_apply_geometry()
+		return
+	if mode not in ["al", "ar"] or _frame_sequential_pending or _frame_sequential_declined or frame_sequential_refused() \
+		or stereo_sbs or geometry != Geometry.Geometry.FLAT or not _remember_file or not _frame_sequential_possible(): return
+	_frame_sequential_pending = true
+	call_deferred("set_frame_sequential", true, true)
 
 func stereo_layout() -> int:
 	return 0 if not stereo_sbs else ((4 if top_bottom else 3) if stereo_half else (2 if top_bottom else 1))
@@ -3248,6 +3344,8 @@ func _restore_saved_mode(saved: Dictionary) -> void:
 	stereo_sbs = bool(saved.stereo_sbs)
 	top_bottom = stereo_sbs and bool(saved.get("top_bottom", false))
 	stereo_half = stereo_sbs and bool(saved.get("stereo_half", false))
+	frame_sequential = stereo_sbs and not top_bottom and not stereo_half and bool(saved.get("frame_sequential", false))
+	_frame_sequential_declined = saved.has("frame_sequential") and not frame_sequential
 	fisheye_fov = int(saved.get("fisheye_fov", 180)) if int(saved.get("fisheye_fov", 180)) in FISHEYE_FOVS else 180
 	swap_eyes = bool(saved.swap_eyes)
 	viewing_eye = int(saved.get("viewing_eye", 0))
@@ -3349,6 +3447,8 @@ func _remember_mode(user_change: bool = true) -> void:
 		"alpha_requested": false, "profile": profile, "depth_requested": saved_depth,
 		"top_bottom": stereo_sbs and top_bottom, "stereo_half": stereo_sbs and stereo_half, "fisheye_fov": fisheye_fov,
 		"packed_mask": saved_packed}
+	# Written only once it was on or the viewer turned it off: other files keep their records as they were.
+	if frame_sequential or _frame_sequential_declined: mode.frame_sequential = frame_sequential
 	if mode_memory.remember(local_uri, mode) and not mode_memory.save():
 		Log.record("file_mode_save_failed", {"error": mode_memory.last_error})
 
@@ -3438,6 +3538,7 @@ func _present_pending() -> void:
 		if not mode_transition.active(): _set_backend_playing(media.session_id, requested_play and not _scrub_hold)
 	else:
 		control.observe(int(int(claimed.pts_us) / 1000), control.duration_ms)
+	_follow_frame_sequential()
 	if media.frame_counter == 1:
 		_open_trace.append({"stage": "first_pair_bound", "time_ms": Time.get_ticks_msec(), "pts_us": int(claimed.pts_us)})
 		_complete_layout()
@@ -4366,6 +4467,7 @@ func layout_snapshot() -> Dictionary:
 			"follow_degrees": [rad_to_deg(subtitle_follow.centre.x), rad_to_deg(subtitle_follow.centre.y)]},
 		"spatial_video": is_spatial_video(), "spatial_metadata": spatial_metadata(), "spatial_auto_disparity": spatial_auto_disparity,
 		"top_bottom": stereo_sbs and top_bottom, "stereo_half": stereo_sbs and stereo_half, "fisheye_fov": fisheye_fov,
+		"frame_sequential": frame_sequential, "frame_sequential_refused": frame_sequential_refused(), "swap_eyes": swap_eyes,
 		"alpha_requested": alpha_requested, "alpha_enabled": alpha_enabled, "profile": profile,
 		"depth_requested": depth_requested, "depth_enabled": depth_enabled, "depth_strength": depth_strength, "depth_position": depth_position, "depth_foreground": depth_foreground, "auto_depth": auto_depth,
 		"screen_rotation": screen_rotation, "playback_speed": playback_speed,

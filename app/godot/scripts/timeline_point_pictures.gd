@@ -27,7 +27,8 @@ var _last_frame: Texture2D
 
 ## Which half of a stereo frame to show; empty for a flat video.
 static func eye(state: Dictionary) -> Dictionary:
-	if not state.get("stereo", false): return {}
+	# A server's stills of a frame-sequential file are single eye pictures: only the player pairs them.
+	if not state.get("stereo", false) or state.get("frame_sequential", false): return {}
 	return {"top_bottom": bool(state.get("top_bottom", false)), "half": bool(state.get("stereo_half", false)), "second": bool(state.get("swap_eyes", false))}
 
 static func crop(picture: Image, part: Dictionary) -> Image:

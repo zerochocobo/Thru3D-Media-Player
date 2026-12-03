@@ -8,13 +8,14 @@ class WebBrowserCaptureDiagnosticsTest {
     @Test fun webpagePlaybackExportsOnlyBoundedCountersAndErrorCodes() {
         val raw = JSONObject().put("ready_state",4).put("network_state",2).put("error_code",3)
             .put("total_frames",100).put("dropped_frames",2).put("decoded_frames",99).put("presented_frames",97)
-            .put("source","PRIVATE_URL").put("message","PRIVATE_ERROR")
+            .put("seeking",true).put("source","PRIVATE_URL").put("message","PRIVATE_ERROR")
         val item=JSONObject().put("playback",raw)
         val result=WebBrowserCaptureDiagnostics.playback(item)
-        assertEquals(7,result.length());assertEquals(97,result.getInt("presented_frames"))
+        assertEquals(8,result.length());assertEquals(97,result.getInt("presented_frames"))
+        assertTrue(result.getBoolean("seeking"))
         assertFalse(result.toString().contains("PRIVATE"))
         raw.put("ready_state",5).put("network_state",-1).put("error_code","3")
-            .put("total_frames",1000000001L).put("dropped_frames",1.5)
+            .put("total_frames",1000000001L).put("dropped_frames",1.5).put("seeking","true")
         assertEquals(2,WebBrowserCaptureDiagnostics.playback(item).length())
     }
     @Test fun rejectedIqiyiDeclarationReasonsNeverExportTheDeclaration() {

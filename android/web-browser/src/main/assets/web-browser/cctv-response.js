@@ -23,10 +23,13 @@ const Thru3DCctvResponses = (context, publish) => {
       const declaration = api.get(leaf.id)?.value;
       const master = declaration && masters.get(declaration.root);
       const size = master?.tracks.get(leaf.url);
-      if (!size || !leaf.observedAt || now-leaf.observedAt>Thru3DCctv.lifetime ||
-          Math.abs(leaf.duration-declaration.duration)>Math.max(.25,leaf.duration*.0002)) continue;
+      if (!size || !leaf.observedAt || now-leaf.observedAt>Thru3DCctv.lifetime) continue;
+      const difference = Math.abs(leaf.duration-declaration.duration);
+      // CCTV sometimes reports whole seconds for a programme whose HLS timeline has fractional segments.
+      const roundedSeconds = Number.isInteger(declaration.duration) && difference<1;
+      if (!roundedSeconds && difference>Math.max(.25,leaf.duration*.0002)) continue;
       results.push({id:leaf.id,root:declaration.root,manifest:leaf.url,...size,duration:leaf.duration,count:leaf.segments.size,
-        observedAt:leaf.observedAt,digest:leaf.digest,revision:leaf.revision});
+        clearHls:declaration.clearHls,clearFiles:declaration.clearFiles,observedAt:leaf.observedAt,digest:leaf.digest,revision:leaf.revision});
     }
     return results;
   }

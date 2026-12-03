@@ -8,6 +8,7 @@ internal object WebBrowserCaptureDiagnostics {
     fun playback(item: JSONObject): JSONObject {
         val raw = item.optJSONObject("playback") ?: return JSONObject()
         val result = JSONObject()
+        (raw.opt("seeking") as? Boolean)?.let { result.put("seeking", it) }
         for ((key, limit) in mapOf("ready_state" to 4L, "network_state" to 3L, "error_code" to 4L,
             "total_frames" to 1000000000L, "dropped_frames" to 1000000000L,
             "decoded_frames" to 1000000000L, "presented_frames" to 1000000000L)) {

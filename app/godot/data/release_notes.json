@@ -2,6 +2,90 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.7",
+      "date": "2026-12-03",
+      "title": {
+        "zh": "PikPak、媒体服务器与网页播放更新",
+        "zh_Hant": "PikPak、媒體伺服器與網頁播放更新",
+        "en": "PikPak, media server browsing, and web playback",
+        "ja": "PikPak・メディアサーバー・ウェブ再生の更新"
+      },
+      "items": [
+        {
+          "id": "pikpak-cloud-drive",
+          "text": {
+            "zh": "新增 PikPak 网盘（测试版）。可在头显内登录、浏览和播放。免费账号通过第三方应用每天约有 5 GB 流量。",
+            "zh_Hant": "新增 PikPak 網路硬碟（測試版）。可在頭戴裝置內登入、瀏覽和播放。免費帳號透過第三方應用程式每天約有 5 GB 流量。",
+            "en": "Added PikPak (Beta). Sign in, browse, and play files in your headset. Free accounts have about 5 GB per day for third-party app usage.",
+            "ja": "PikPak（ベータ版）を追加。ヘッドセット内でログインし、ファイルの閲覧と再生ができます。無料アカウントでサードパーティーアプリを使う場合は 1 日約 5 GB です。"
+          }
+        },
+        {
+          "id": "progressive-mvc-transport-streams",
+          "text": {
+            "zh": "新增 FS3D（帧连续 3D）播放，可自动识别或在视频布局中手动选择。支持每眼不超过 1920×1088 的固定帧率片源。部分索尼摄像机的逐行 MVC（MTS、M2TS、TS）也可立体播放，隔行 MVC 以 2D 播放。",
+            "zh_Hant": "新增 FS3D（逐幀交替 3D）播放，可自動辨識或在影片配置中手動選擇。支援每眼不超過 1920×1088 的固定影格率片源。部分 Sony 攝影機的逐行 MVC（MTS、M2TS、TS）也可立體播放，交錯掃描 MVC 以 2D 播放。",
+            "en": "Added frame-sequential 3D (FS3D) playback with auto detection and a manual video layout option. Compatible sources use a fixed frame rate and up to 1920×1088 per eye. Progressive MVC footage from compatible Sony camcorders plays in stereo in MTS, M2TS, and TS files. Interlaced MVC plays in 2D.",
+            "ja": "フレームシーケンシャル 3D（FS3D）に対応。自動認識のほか、映像レイアウトから手動でも選べます。対応する固定フレームレートの素材は片目あたり 1920×1088 までです。一部のソニー製カメラのプログレッシブ MVC（MTS、M2TS、TS）も立体再生でき、インターレース MVC は 2D で再生します。"
+          }
+        },
+        {
+          "id": "browser-saved-logins",
+          "text": {
+            "zh": "浏览器支持加密保存和自动填写账号密码，宽窗口采用两行工具栏。影院大屏模式会记住工具栏位置，转头再进入时也能恢复，座椅等场景物体不会挡住工具栏。",
+            "zh_Hant": "瀏覽器支援加密儲存和自動填寫帳號密碼，寬視窗採用兩列工具列。劇院大螢幕模式會記住工具列位置，轉頭再進入時也能恢復，座椅等場景物件不會遮擋工具列。",
+            "en": "The browser can save logins securely and autofill them. Wide windows have a two-row toolbar. In cinema mode the toolbar remembers its position when you return, even if you have turned your head. It stays visible in front of seats and other scenery.",
+            "ja": "ブラウザーにログイン情報の暗号化保存と自動入力を追加。幅の広いウィンドウではツールバーが 2 段になります。シアターでは、頭の向きを変えて入り直してもツールバーの位置が復元され、椅子などに隠れず表示されます。"
+          }
+        },
+        {
+          "id": "media-server-home-featured-and-latest",
+          "text": {
+            "zh": "Emby 和 Jellyfin 首页新增可拖动的剧照轮播和各库「最新」，详情页可整页滚动。封面边浏览边加载，大库滑动更流畅。Quest 3 实测，6,644 部影片的 Emby 库中，海报墙和列表连续滚动达 65–73 帧/秒。",
+            "zh_Hant": "Emby 和 Jellyfin 首頁新增可拖曳的劇照輪播和各媒體庫「最新」，詳情頁可整頁捲動。封面在瀏覽時逐張載入，大型媒體庫捲動更流暢。Quest 3 實測，6,644 部影片的 Emby 媒體庫中，海報牆和清單連續捲動達 65–73 FPS。",
+            "en": "Emby and Jellyfin home pages have a draggable featured banner and Latest rows. Media server details scroll as one page. Covers load as you browse, and large libraries scroll more smoothly. Quest 3 testing reached 65–73 fps while scrolling poster and list views in a 6,644-video Emby library.",
+            "ja": "Emby と Jellyfin のホームにドラッグで切り替えられるバナーと、ライブラリごとの「最新」一覧を追加。詳細画面はページ全体をスクロールできます。閲覧中にカバーが順次表示され、大きなライブラリも滑らかに移動できます。6,644 本の動画がある Emby ライブラリを Quest 3 で連続スクロールし、ポスター・リスト表示で 65～73 fps を確認しました。"
+          }
+        },
+        {
+          "id": "media-server-animated-chapter-art",
+          "text": {
+            "zh": "指向媒体服务器章节卡片可播放兼容动图。查看进度条预览时，控制栏保持显示。",
+            "zh_Hant": "指向媒體伺服器章節卡片可播放相容動圖。查看進度條預覽時，控制列會保持顯示。",
+            "en": "Point at a media server chapter card to play compatible animated thumbnails. Playback controls stay visible while you preview the seek bar.",
+            "ja": "メディアサーバーのチャプターカードを指すと、対応する動くサムネイルが再生されます。シークバーのプレビュー中は操作バーが表示されたままになります。"
+          }
+        },
+        {
+          "id": "cctv-featured-site",
+          "text": {
+            "zh": "精选站新增央视网，部分公开点播和新闻内嵌视频支持「播放（Beta）」。修复部分点播花屏，并从网页跳转后的位置接着播放。",
+            "zh_Hant": "精選網站新增央視網，部分公開點播及新聞內嵌影片支援「播放（Beta）」。修正部分點播畫面異常，並從網頁跳轉後的位置繼續播放。",
+            "en": "Added CCTV.com to Featured Sites. Play (Beta) supports some public on-demand videos and embedded news videos. Fixed scrambled video in some streams and improved resume after seeking on the web page.",
+            "ja": "おすすめサイトに央視網を追加。一部の公開オンデマンド動画とニュース記事内の動画が「再生（Beta）」に対応します。一部の映像の乱れを修正し、ウェブページでシークした位置から再生を続けられるようにしました。"
+          }
+        },
+        {
+          "id": "migu-playback-position-and-avc",
+          "text": {
+            "zh": "改善部分咪咕赛事集锦和爱奇艺短视频的「播放（Beta）」。部分无音轨的网页 MP4 也可用内置播放器播放。",
+            "zh_Hant": "改善部分咪咕賽事精華和愛奇藝短影音的「播放（Beta）」。部分無音軌的網頁 MP4 也可用內建播放器播放。",
+            "en": "Improved Play (Beta) for some Migu sports highlights and iQIYI short videos. The built-in player can also open some web MP4s without audio tracks.",
+            "ja": "一部の咪咕のスポーツハイライトや愛奇藝の短編動画で「再生（Beta）」を改善。音声トラックのない一部のウェブ MP4 も内蔵プレーヤーで再生できます。"
+          }
+        },
+        {
+          "id": "book-narration-sampling",
+          "text": {
+            "zh": "优化书籍朗读，减少个别句子重复或迟迟读不完的情况。",
+            "zh_Hant": "改善書籍朗讀，減少個別句子重複或遲遲讀不完的情況。",
+            "en": "Improved book narration to reduce repeated sentences and lines that take too long to finish.",
+            "ja": "書籍の読み上げを改善し、一部の文が繰り返されたり、読み終わるまでに時間がかかりすぎたりするケースを減らしました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.6",
       "date": "2026-12-02",
       "title": {

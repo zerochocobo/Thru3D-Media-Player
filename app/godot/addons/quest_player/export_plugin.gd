@@ -41,9 +41,17 @@ class QuestPlayerExport extends EditorExportPlugin:
 	# iQIYI QIYU's package manager calls a package a VR application (and schedules it as one) only
 	# when it carries this flag; the standard OpenXR package is the one QIYU headsets install.
 	# Quest and PICO packages stay free of it (Build-Player rejects them otherwise).
+	# PICO's own OpenXR build step (PXR_BuildProcessor.cs) declares an application for controllers and
+	# hands as "handtracking" plus "controller" and the hand tracking permission, and one for hands
+	# alone by leaving "controller" out. Godot's vendors plugin writes only "handtracking".
 	func _get_android_manifest_application_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
+		if get_option("xr_features/enable_pico_plugin"): return "        <meta-data android:name=\"controller\" android:value=\"1\" />\n"
 		if not get_option("xr_features/enable_khronos_plugin"): return ""
 		return "        <meta-data android:name=\"qiyu-sdk-flag\" android:value=\"true\" />\n"
+
+	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
+		if not get_option("xr_features/enable_pico_plugin"): return ""
+		return "    <uses-permission android:name=\"com.picovr.permission.HAND_TRACKING\" />\n"
 
 	func _get_android_dependencies_maven_repos(_platform: EditorExportPlatform, _debug: bool) -> PackedStringArray:
 		if OS.has_environment("THRU3D_PROBE_MAVEN"):

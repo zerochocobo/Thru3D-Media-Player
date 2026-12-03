@@ -2,11 +2,10 @@
 const Thru3DCctv = (() => {
   'use strict';
   const guid = /^[a-f0-9]{32}$/;
-  const matchPath = /^\/20\d{2}\/(?:0[1-9]|1[0-2])\/(?:0[1-9]|[12]\d|3[01])\/VIDE[A-Za-z0-9]{16,30}\.shtml$/;
+  const matchPath = /^\/20\d{2}\/(?:0[1-9]|1[0-2])\/(?:0[1-9]|[12]\d|3[01])\/(VIDE|ARTI)[A-Za-z0-9]{16,30}\.shtml$/;
   const externalCdn = 'dh5wx.cntv.kfcbest.com';
   const requestPatterns = extension => ['*.v.cntv.cn', externalCdn].map(host=>`https://${host}/*${extension}*`);
   const lifetime = 2 * 60 * 60 * 1000;
-  const ownerSelector = '#_video_player.video-js';
   const size = n => Number.isInteger(n) && n >= 1 && n <= 16384;
 
   function address(value, base) {
@@ -17,10 +16,15 @@ const Thru3DCctv = (() => {
     } catch (_) { return null; }
   }
 
-  function page(value) {
+  function documentRoute(value) {
     const url = address(value);
-    return url?.origin==='https://tv.cctv.com' && matchPath.test(url.pathname) ? url.href : null;
+    const route = url && matchPath.exec(url.pathname)?.[1];
+    if (route==='VIDE' && url.hostname==='tv.cctv.com') return {url,playerId:'_video_player'};
+    if (route==='ARTI' && url.hostname==='news.cctv.com') return {url,playerId:'myFlash_player',mountId:'myFlash'};
+    return null;
   }
+
+  const page = value => documentRoute(value)?.url.href || null;
 
   function apiId(value) {
     const url = address(value);
@@ -37,6 +41,17 @@ const Thru3DCctv = (() => {
     return ids.length===1 ? {url:url.href,id:ids[0]} : null;
   }
 
+  function clearSource(value, id, extension) {
+    const url = address(value);
+    if (!url || !url.pathname.endsWith(extension)) return null;
+    if (extension === '.m3u8') {
+      return ['newcntv.qcloudcdn.com','hls.cntv.lxdns.com'].includes(url.hostname) &&
+        url.pathname.startsWith('/asp/hls/') && url.pathname.split('/').includes(id) ? url.href : null;
+    }
+    return url.hostname==='vod.cntv.lxdns.com' &&
+      new RegExp(`(?:^|[^a-f0-9])${id}(?:[^a-f0-9]|$)`).test(url.pathname) ? url.href : null;
+  }
+
   function declaration(text, id) {
     if (!guid.test(id) || typeof text!=='string' || text.length>128*1024) return null;
     let data;
@@ -49,7 +64,15 @@ const Thru3DCctv = (() => {
     const root = resource(data.manifest?.hls_h5e_url,'.m3u8');
     const total = data.video?.totalLength;
     const duration = typeof total==='string' && /^\d+(?:\.\d+)?$/.test(total) ? Number(total) : 0;
-    return root?.id===id && duration>0 && duration<=172800 ? {id,root:root.url,duration} : null;
+    if (root?.id!==id || !(duration>0 && duration<=172800)) return null;
+    // The webpage owns H5E playback. The same public response can explicitly
+    // publish ordinary MP4 files and a separate ordinary HLS rendition.
+    const clearHls = clearSource(data.hls_url,id,'.m3u8');
+    const clearFiles = [...new Set(['chapters4','chapters3','chapters2','chapters'].map(key=>{
+      const parts = data.video?.[key];
+      return Array.isArray(parts) && parts.length===1 ? clearSource(parts[0]?.url,id,'.mp4') : null;
+    }).filter(Boolean))];
+    return clearHls || clearFiles.length ? {id,root:root.url,duration,clearHls,clearFiles} : null;
   }
 
   function master(text, root) {
@@ -73,19 +96,23 @@ const Thru3DCctv = (() => {
     return tracks.size ? tracks : null;
   }
 
-  const playerBox = video => video.closest?.(ownerSelector);
-
-  function binding(doc, video, graph, excluded) {
-    const document = page(doc.location.href), box = playerBox(video);
-    if (!document || !box || doc.getElementById('_video_player')!==box || !video.isConnected || excluded(video) ||
-        video.readyState<2 || video.currentTime<=0 || video.ended || !video.currentSrc?.startsWith('blob:https://tv.cctv.com/') ||
+  function binding(doc, video, graph, excluded, includeSeeking = false) {
+    const route = documentRoute(doc.location.href);
+    if (!route) return null;
+    const {url,playerId,mountId} = route;
+    const box = video.closest?.(`#${playerId}.video-js`);
+    const seeking = video.seeking;
+    if (!box || doc.getElementById(playerId)!==box || !video.isConnected || excluded(video) ||
+        (seeking && !includeSeeking) || video.readyState<(seeking ? 1 : 2) || video.currentTime<=0 || video.ended || !video.currentSrc?.startsWith(`blob:${url.origin}/`) ||
         !size(video.videoWidth) || !size(video.videoHeight) || !Number.isFinite(video.duration) ||
         !Thru3DPlayButton.visible(video) || Array.from(box.querySelectorAll('video')).filter(v=>Thru3DPlayButton.visible(v)).length!==1) return null;
     try {
       const view = doc.defaultView.wrappedJSObject;
-      const id = view?.guid;
+      const config = mountId ? view?.playerParas : null;
+      if (mountId && (config?.divId!==mountId || config.t!=='news' || !doc.getElementById(mountId)?.contains(box))) return null;
+      const id = mountId ? config.videoCenterId : view?.guid;
       if (!guid.test(id)) return null;
-      const player = view.videojs?.getPlayer('_video_player');
+      const player = view.videojs?.getPlayer(playerId);
       const tech = player?.tech_;
       const engine = tech?.vhs || tech?.hls || tech?.hls_;
       if (!engine || tech.el_!==(video.wrappedJSObject || video) || engine.mediaSourceUrl_!==video.currentSrc) return null;
@@ -98,11 +125,12 @@ const Thru3DCctv = (() => {
         item.width===video.videoWidth && item.height===video.videoHeight && item.count===track.segments.length &&
         Math.abs(item.duration-video.duration)<=.25 && Date.now()-item.observedAt<=lifetime);
       if (matches.length!==1) return null;
-      const {revision,digest} = matches[0];
-      return {id,page:document,source:video.currentSrc,root:root.url,manifest:leaf.url,revision,digest,
+      const {revision,digest,clearHls,clearFiles} = matches[0];
+      return {id,page:url.href,source:video.currentSrc,root:root.url,manifest:leaf.url,revision,digest,
+        clear_hls:clearHls || '',clear_files:clearFiles,
         width:video.videoWidth,height:video.videoHeight,duration:video.duration};
     } catch (_) { return null; }
   }
 
-  return {page,apiId,resource,requestPatterns,declaration,master,playerBox,binding,lifetime};
+  return {page,apiId,resource,requestPatterns,declaration,master,binding,lifetime};
 })();

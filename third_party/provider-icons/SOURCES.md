@@ -20,6 +20,7 @@ The retained SVG and PNG files provide the original artwork.
 | WebDAV | `webdav.svg` | Original globe / bidirectional transfer pictogram, project GPL-3.0 |
 | Thunder Cloud Drive | `thunder.svg` | [Thunder Cloud official website](https://pan.xunlei.com/), [official combined SVG](https://static-pan.xunlei.com/_nuxt/dist/client/img/logo-pan-mix.9caf949.svg); vendor product mark |
 | GuangYaPan | `guangya-original.png`, `guangya.svg` | [GuangYaPan official website](https://www.guangyapan.com/), [official logo PNG](https://www.guangyapan.com/static/image/brand_logo_text.b577b15911.png); vector reconstruction of its white mark; vendor product mark |
+| PikPak | `pikpak-original.png`, `pikpak.svg` | [PikPak official website](https://mypikpak.com/), [official app icon PNG](https://mypikpak.com/android-chrome-512x512.png); vector reconstruction of its white mark; vendor product mark |
 
 `tools/Prepare-ProviderIcons.py` reproducibly creates the runtime vectors in
 `app/godot/assets/provider-icons/`. Changes: remove application tile backgrounds
@@ -40,6 +41,12 @@ no trademark grant is asserted.
 GuangYaPan was added 2026-11-24: the official site publishes only raster logos,
 so the white duck mark is traced from the retained official PNG, without its
 orange tile or wordmark. The renderer draws it in the tile's orange on light
+themes and white on dark themes. No separate artwork license is supplied;
+no trademark grant is asserted.
+
+PikPak was added 2026-12-03: the official site publishes only raster app icons,
+so the white box-with-face mark is traced from the retained 512 x 512 official
+PNG, without its blue tile. The renderer draws it in the tile's blue on light
 themes and white on dark themes. No separate artwork license is supplied;
 no trademark grant is asserted.
 

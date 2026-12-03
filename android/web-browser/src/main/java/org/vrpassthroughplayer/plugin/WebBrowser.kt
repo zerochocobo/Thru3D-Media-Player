@@ -23,6 +23,7 @@ import org.mozilla.geckoview.GeckoDisplay
 import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
@@ -49,6 +50,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         // A process has one runtime; recreating an Activity closes its sessions, not Gecko itself.
         private var runtime: GeckoRuntime? = null
         private var runtimeViewport: WebBrowserViewport? = null
+        /** Saved website logins, shared by the process's one Gecko profile. */
+        internal var logins: WebBrowserLogins? = null
         @Synchronized private fun viewport(lowEnd: Boolean = false, units: Int? = null): WebBrowserViewport =
             runtimeViewport ?: (if (units == null) WebBrowserViewport(lowEnd) else WebBrowserViewport(lowEnd, units))
                 .also { runtimeViewport = it }
@@ -57,6 +60,21 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         // The returned units keep Godot in sync if an earlier non-UI request already
         // created the runtime; a changed choice applies after the next app start.
         internal fun configureViewport(lowEnd: Boolean, units: Int): Int = viewport(lowEnd, units).pixelUnits
+        /** Gecko reads and writes saved logins through this; it only saves what the user confirmed. */
+        private fun loginStorage(store: WebBrowserLogins) = object : Autocomplete.StorageDelegate {
+            override fun onLoginFetch(domain: String): GeckoResult<Array<Autocomplete.LoginEntry>> =
+                GeckoResult.fromValue(store.fetch(domain).also { found ->
+                    if (found.isNotEmpty()) WebBrowserTrail.mark("web.login", "fetch logins=${found.size} named=${found.count { it.username.isNotEmpty() }}")
+                }.map { login ->
+                    Autocomplete.LoginEntry.Builder().guid(login.guid).origin(login.origin).formActionOrigin(login.formActionOrigin.ifEmpty { null })
+                        .httpRealm(login.httpRealm.ifEmpty { null }).username(login.username).password(login.password).build()
+                }.toTypedArray())
+            override fun onLoginSave(login: Autocomplete.LoginEntry) {
+                store.save(login.origin, login.formActionOrigin.orEmpty(), login.httpRealm.orEmpty(), login.username.orEmpty(),
+                    login.password.orEmpty(), login.guid, System.currentTimeMillis())
+            }
+            override fun onLoginUsed(login: Autocomplete.LoginEntry, usedFields: Int) = store.used(login.guid, System.currentTimeMillis())
+        }
         /** One process runtime; login sessions share the profile but have no ordinary tab delegates. */
         internal fun engine(owner: Activity): GeckoRuntime {
             check(Looper.myLooper() == Looper.getMainLooper())
@@ -64,8 +82,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             return runtime ?: GeckoRuntime.create(owner.applicationContext,
                 GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false).consoleOutput(false)
                     .displayDensityOverride(profile.density).displayDpiOverride(profile.dpi)
-                    .screenSizeOverride(profile.width, profile.height).build()).also {
+                    .screenSizeOverride(profile.width, profile.height).loginAutofillEnabled(true).build()).also {
                     runtime = it
+                    val store = WebBrowserLogins.open(owner.applicationContext).also { saved -> logins = saved }
+                    it.autocompleteStorageDelegate = loginStorage(store)
                     // Gecko otherwise offers AV1 through its software decoder, so sites such as
                     // Bilibili pick it on XR2 Gen 1 headsets (Quest 2, PICO Neo3, QIYU) and the CPU
                     // decode starves rendering. Without AV1 they serve HEVC/H.264, decoded in hardware.
@@ -172,6 +192,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         var prompt: WebBrowserPrompt? = null
         /** Pick mode: what the last click landed on, offered as a menu until chosen. */
         var element: WebBrowserPick.Element? = null
+        /** A sent login waiting for Save or Never: kept through the redirect after signing in, like a browser's key icon. */
+        var loginOffer: WebBrowserLogins.Offer? = null
+        /** The navigation whose account choice was already offered: one ask per page, then the fields are the user's. */
+        var loginSelectNavigation = -1L
         /** A pick-mode right click is on its way; only then does Gecko's context menu open ours. */
         var contextArmed = 0L
         /** When the last pick-mode right click was sent; a link it lands on must not load. */
@@ -922,6 +946,33 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 openPrompt(tab, session, prompt) { WebBrowserPrompt.alert(prompt) }
             override fun onButtonPrompt(session: GeckoSession, prompt: GeckoSession.PromptDelegate.ButtonPrompt) =
                 openPrompt(tab, session, prompt) { WebBrowserPrompt.button(prompt) }
+            // Asked after a login form is sent. Gecko drops its own prompt when the page then
+            // redirects, so the login is kept on the tab instead and answered from there; nothing
+            // is stored unless the user picks Save.
+            override fun onLoginSave(session: GeckoSession,
+                request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val store = logins
+                val login = request.options.firstOrNull()?.value
+                if (ownsSession(tab, session) && store != null && login != null && !login.password.isNullOrEmpty() && store.offer && !store.refused(login.origin)) {
+                    tab.loginOffer = WebBrowserLogins.Offer.from(login.origin, login.formActionOrigin.orEmpty(), login.httpRealm.orEmpty(),
+                        login.username.orEmpty(), login.password.orEmpty(), login.guid, store.known(login.guid))
+                    WebBrowserTrail.mark("web.login", "offer tab=${tab.id} host=${WebBrowserTrail.host(login.origin)} named=${!login.username.isNullOrEmpty()}")
+                    publish()
+                }
+                return GeckoResult.fromValue(request.dismiss())
+            }
+            // Gecko asks whenever a login field is focused. A single saved account fills user name and
+            // password at once; several are listed once per page. Asking again on every focus kept a
+            // dialog over the very field the user was trying to type in.
+            override fun onLoginSelect(session: GeckoSession,
+                request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                if (request.options.isEmpty() || !ownsSession(tab, session) || tab.loginSelectNavigation == tab.navigation)
+                    return GeckoResult.fromValue(request.dismiss())
+                tab.loginSelectNavigation = tab.navigation
+                WebBrowserTrail.mark("web.login", "select tab=${tab.id} options=${request.options.size} named=${request.options.count { !it.value.username.isNullOrEmpty() }}")
+                if (request.options.size == 1) return GeckoResult.fromValue(request.confirm(request.options[0]))
+                return openPrompt(tab, session, request) { WebBrowserPrompt.loginSelect(request) }
+            }
         }
 
             }
@@ -1969,6 +2020,22 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
             "download_cancel" -> downloads.cancel(request.optInt("download"))
             "download_clear" -> downloads.clear()
+            "logins_offer" -> { logins?.setOffer(request.optBoolean("on", true)); publish() }
+            "logins_remove" -> {
+                val list = request.optJSONArray("guids") ?: JSONArray()
+                logins?.remove((0 until minOf(list.length(), WebBrowserLogins.MAX_LOGINS)).map { list.optString(it) }.toSet())
+                publish()
+            }
+            "login_offer" -> {
+                val tab = tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id } ?: return@dispatch
+                val offer = tab.loginOffer?.takeIf { it.id == request.optLong("offer") } ?: return@dispatch
+                when (request.optString("response")) {
+                    "save" -> logins?.save(offer.origin, offer.formActionOrigin, offer.httpRealm, offer.username, offer.password, offer.guid, System.currentTimeMillis())
+                    "never" -> logins?.refuse(offer.origin)
+                    else -> return@dispatch
+                }
+                tab.loginOffer = null; publish()
+            }
             "prompt" -> {
                 val tab = tabs.firstOrNull { it.id == request.optInt("tab") && it.window == id } ?: return@dispatch
                 val pending = tab.prompt ?: return@dispatch
@@ -2604,7 +2671,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("douyin_beta_available", tab != null && douyinEnabled(tab))
             .put("weibo_beta_available", tab != null && WebBrowserWeibo.document(tab.url))
             .put("tencent_beta_available",tab != null && WebBrowserTencent.enabled(tab.url))
-            .put("cctv_beta_available",tab != null && WebBrowserCctv.page(tab.url))
+            .put("cctv_beta_available", tab != null && WebBrowserCctv.toolbarAvailable(tab.url,
+                (0 until videos.length()).any { videos.getJSONObject(it).optBoolean("cctv_ready") }))
             .put("migu_beta_available",tab != null && WebBrowserMigu.page(tab.url)!=null)
             .put("mango_beta_available",tab != null && WebBrowserMango.enabled(tab.url))
             .put("youku_beta_available",tab != null && WebBrowserYouku.enabled(tab.url))
@@ -2641,6 +2709,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("http_status", tab?.takeIf { it.httpStatusUrl == it.url.substringBefore('#') }?.httpStatus ?: 0)
             .put("element", tab?.element?.takeIf { it.navigation == tab.navigation }?.json() ?: JSONObject())
             .put("prompt", tab?.prompt?.let { JSONObject(it.json.toString()).put("id", it.id) } ?: JSONObject())
+            .put("login_offer", tab?.loginOffer?.json() ?: JSONObject())
             .put("editing", tab?.editing == true).put("videos", videos).put("fullscreen", tab?.fullScreen == true)
             .put("keyboard_visible", active && tab != null && current() === tab && tab.keyboardVisible)
             .put("custom_keyboard", customKeyboard && tab != null && keyboardSession.target?.tab == tab.id && tab.keyboardVisible)
@@ -2680,7 +2749,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("focused_window", focusedWindow).put("windows", slots).put("tab_list", entries)
             .put("operation_error", operationError).put("live_tabs", tabs.count { it.awake })
             .put("max_windows", windowLimit).put("max_live_tabs", windowLimit).put("layout_revision", layoutRevision)
-            .put("extension", extensionState).put("tabs", tabs.size).put("downloads", downloads.snapshot()).put("page_notice", pageNotice).toString()
+            .put("extension", extensionState).put("tabs", tabs.size).put("downloads", downloads.snapshot())
+            .put("logins", logins?.snapshot() ?: JSONArray()).put("login_offer", logins?.offer ?: true).put("page_notice", pageNotice).toString()
     }
 
     /** Only for process exit/restart: Gecko cannot be started again in this process.

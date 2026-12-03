@@ -4,6 +4,19 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.7 — 2026-12-03
+
+- Added PikPak (Beta). Sign in, browse, and play files in your headset. Free accounts have about 5 GB per day for third-party app usage.
+- Added frame-sequential 3D (FS3D) playback with auto detection and a manual video layout option. Compatible sources use a fixed frame rate and up to 1920×1088 per eye. Progressive MVC footage from compatible Sony camcorders plays in stereo in MTS, M2TS, and TS files. Interlaced MVC plays in 2D.
+- The browser can save logins securely and autofill them. Wide windows have a two-row toolbar. In cinema mode the toolbar remembers its position when you return, even if you have turned your head. It stays visible in front of seats and other scenery.
+- Emby and Jellyfin home pages have a draggable featured banner and Latest rows. Media server details scroll as one page. Covers load as you browse, and large libraries scroll more smoothly. Quest 3 testing reached 65–73 fps while scrolling poster and list views in a 6,644-video Emby library.
+- Point at a media server chapter card to play compatible animated thumbnails. Playback controls stay visible while you preview the seek bar. Chapter and preview ideas and samples: thanks to [@tanlidoushen](https://github.com/tanlidoushen), [sample project](https://github.com/tanlidoushen/thru3d-animated-samples).
+- Added CCTV.com to Featured Sites. Play (Beta) supports some public on-demand videos and embedded news videos. Fixed scrambled video in some streams and improved resume after seeking on the web page.
+- Improved Play (Beta) for some Migu sports highlights and iQIYI short videos. The built-in player can also open some web MP4s without audio tracks.
+- Improved book narration to reduce repeated sentences and lines that take too long to finish.
+
+Source/build note: the default source includes the latest PICO hand-trial fixes. QUEST, Meta store and OpenXR APKs retain the earlier 0.19.7 source generation; see the [source correspondence and patch](docs/source-snapshots/0.19.7.json). The recoverable native-hand trial is experimental, off by default, and offered only in PICO builds on Android 16.
+
 ## 0.19.6 — 2026-12-02
 
 - Added chroma key passthrough. Select ChromaKey under Native passthrough in the playback mode menu to remove green or blue backgrounds and adjust tolerance, edge smoothing, and spill suppression. Alpha and ChromaKey are mutually exclusive.

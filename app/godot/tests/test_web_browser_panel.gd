@@ -191,6 +191,46 @@ func _run() -> void:
 	check(menu.web_browser.tencent_target(platform.browser).is_empty(),"Ambiguous Tencent players cannot choose a toolbar target")
 	platform.browser=previous
 	previous=platform.browser.duplicate(true)
+	platform.browser={"url":"https://tv.cctv.com/2026/11/24/VIDEPxX4pqvUa6rTpxl7yoQ8261124.shtml","tab_id":55,"navigation":1,"focused_window":1,"active":true,
+		"native_supported":true,"cctv_beta_available":true,"pause_confirmed":true,
+		"videos":[{"width":1920,"height":1080,"network_media":true,"time":5.0,"playing":true}]}
+	menu.web_browser.next_poll=0; menu.web_browser.tick(); menu.refresh()
+	beta_buttons=menu.web_browser.input_host()._buttons.filter(func(button): return button.target in [Browser.BASE + 6, Browser.BASE + 18])
+	check(beta_buttons.size()==1 and beta_buttons[0].target==Browser.BASE+18 and not beta_buttons[0].enabled,
+		"An unbound CCTV network request leaves the toolbar Beta disabled")
+	menu.web_browser.action(Browser.BASE+6)
+	check(not menu.web_browser.handoff,"A stale CCTV legacy click cannot take over an unbound request")
+	platform.browser.direct_selection="file:visible"
+	check(menu.web_browser.play_buttons(menu.web_browser.input_host(),platform.browser)==[false,true],
+		"A verified current file retains its own action while no CCTV programme is bound")
+	platform.browser.erase("direct_selection")
+	platform.browser.videos.append({"cctv_ready":true,"selection":"cctv:main:revision1","time":37.0})
+	menu.web_browser.next_poll=0; menu.web_browser.tick(); menu.refresh()
+	beta_buttons=menu.web_browser.input_host()._buttons.filter(func(button): return button.target in [Browser.BASE + 6, Browser.BASE + 18])
+	check(beta_buttons.size()==1 and beta_buttons[0].target==Browser.BASE+18 and beta_buttons[0].enabled,
+		"A bound CCTV programme enables the toolbar Beta")
+	menu.web_browser.action(Browser.BASE+18)
+	check(menu.web_browser.handoff_waiting_pause and menu.web_browser.handoff_context.selection=="cctv:main:revision1",
+		"The CCTV toolbar pauses the bound programme before resolving")
+	var cctv_requests := platform.selected_requests.size()
+	platform.browser.videos[1].playback={"seeking":true}
+	check(not menu.web_browser.beta_media_ready(platform.browser), "The CCTV action waits for an ongoing seek")
+	menu.web_browser.next_poll=0; menu.web_browser.tick()
+	check(menu.web_browser.handoff_waiting_pause and platform.selected_requests.size()==cctv_requests,
+		"A pause acknowledgement while the CCTV programme is seeking must not launch playback")
+	platform.browser.videos[1].playback.seeking=false
+	platform.browser.videos[1].time=39.0
+	menu.web_browser.next_poll=0; menu.web_browser.tick()
+	check(platform.selected_requests.back()==[platform.browser.url,"cctv:main:revision1"] and menu.web_browser.handoff_start_ms==39000,
+		"The CCTV toolbar uses the settled programme position instead of the earlier position or network-only preview")
+	menu.web_browser.action(Browser.BASE+18)
+	platform.browser.videos.append({"cctv_ready":true,"selection":"cctv:other"})
+	check(not menu.web_browser.beta_media_ready(platform.browser) and menu.web_browser.beta_media_ready(platform.browser,"cctv:main:revision1"),
+		"Ambiguous CCTV candidates require an explicit webpage choice")
+	platform.browser.videos.back().protected=true
+	check(menu.web_browser.beta_media_ready(platform.browser),"A protected CCTV candidate cannot displace the verified programme")
+	platform.browser=previous
+	previous=platform.browser.duplicate(true)
 	platform.browser={"url":"https://www.mgtv.com/s/15588271.html","tab_id":12,"navigation":1,"focused_window":1,"active":true,
 		"mango_beta_available":true,"pause_confirmed":true,"beta_request":4,"beta_selection":"mango:main:revision1",
 		"videos":[{"mango_ready":true,"selection":"mango:main:revision1","time":27.0},

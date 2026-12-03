@@ -113,11 +113,14 @@ func _run() -> void:
 	b.gallery.detail_start = 0; menu.refresh()
 	var actor_card := button(menu, Gallery.ACTOR)
 	check(actor_card.mesh.size.y > actor_card.mesh.size.x, "Actor cards use a portrait layout")
-	var actor_label: Label3D = actor_card.get_children().filter(func(node): return node is Label3D and not node.text.is_empty())[0]
-	check(actor_label.position.y < 0 and actor_label.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER, "Actor name is centered below the portrait")
+	var actor_label: Label3D = actor_card.get_children().filter(func(node): return node is Label3D and node.text == "Actor 0")[0]
+	check(actor_label.position.y < 0 and actor_label.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT, "Actor name sits below the portrait, aligned with it")
+	var initials: Array = actor_card.get_children().filter(func(node): return node is Label3D and node.text == "A")
+	check(initials.size() == 1 and initials[0].position.y > actor_label.position.y and initials[0].render_priority > 12, "An actor without a photo shows their initial above the portrait placeholder")
 	var photo_card := button(menu, Gallery.PHOTO)
 	check(photo_card.mesh.size.x / photo_card.mesh.size.y < 1.7, "Artwork cards leave room for roughly three-to-two stills")
-	check(actor_card.position.y - actor_card.mesh.size.y / 2 > photo_card.position.y + photo_card.mesh.size.y / 2, "Actor and artwork rows do not overlap")
+	var actor_y: float = menu.to_local(actor_card.global_position).y; var photo_y: float = menu.to_local(photo_card.global_position).y
+	check(photo_y - photo_card.mesh.size.y / 2 > actor_y + actor_card.mesh.size.y / 2, "Artwork comes above the actors and the rows do not overlap")
 	check(photo_card.position.y - photo_card.mesh.size.y / 2 > -0.5325, "Artwork clears the bottom tag buttons")
 	b.gallery.action(Browser.ACTION + 35)
 	check(b.gallery.actor_start == 3 and button(menu, Gallery.ACTOR + 7) != null, "Horizontal actor paging reaches the final portrait")

@@ -99,7 +99,9 @@ func start(dataDir, keyHex string) (err error) {
 	cfg.Force = true
 	cfg.Log.Enable = false
 	cfg.Scheme.Address, cfg.Scheme.HttpPort = "127.0.0.1", -1
-	cfg.AutoMemoryLimit, cfg.MaxConcurrency = 0, 8
+	// Ranged multi-connection reads (Quark 3, PikPak 6 per read) share this budget;
+	// past it a read just opens no further connections.
+	cfg.AutoMemoryLimit, cfg.MaxConcurrency = 0, 16
 	cfg.MaxBlockLimit, cfg.MinFreeMemory = 4, -1
 	b, err := json.Marshal(cfg)
 	if err != nil {
@@ -140,6 +142,7 @@ func start(dataDir, keyHex string) (err error) {
 	api.POST("/list", handles.FsListSplit)
 	thunderRoutes(api)
 	guangyaRoutes(api)
+	pikpakRoutes(api)
 	comicRoutes(api)
 	comicSourceRoutes(api)
 	deletionRoutes(api)

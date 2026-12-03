@@ -11,3 +11,9 @@ On composition-layer-capable devices, compatible AirPlay/DLNA 2D casting can avo
 Emby and Jellyfin expose chapter thumbnails, seek-bar markers, a chapter list and the current chapter name. Compatible Emby BIF and Jellyfin Trickplay supply time-based preview images while pointing at the seek bar; chapter images are the fallback. Server support, authorization and available image metadata determine what can be shown. Account addresses accept a host or a compatible web-app address and connection diagnostics give more specific reasons.
 
 Thanks to [@tanlidoushen](https://github.com/tanlidoushen) for the ideas and samples behind media-server animated covers, chapter thumbnails and seek previews: [sample project](https://github.com/tanlidoushen/thru3d-animated-samples). Sample media, server credentials, preview caches and private user libraries are not distributed in this source release.
+
+## 0.19.7 PikPak and server browsing
+
+PikPak (Beta) signs in through the official page inside Gecko, intercepts the registered loopback callback and exchanges a PKCE code in the encrypted cloud core. The registered client ID is public configuration, not a client secret; there is no relay server or embedded client secret. Tokens, saved accounts, passwords and authorization captures are private runtime data. The feature also appears in PICO China store builds. Free-account third-party transfer allowance was observed at about 5 GB/day; provider limits can change. Product-mark sources and notices are retained.
+
+Emby/Jellyfin home pages add draggable featured banners and Latest rows; details scroll as a page, rows reuse their controls and covers decode in the background. The released Quest 3 observation was 65–73 fps while scrolling a 6,644-video Emby library, not a guarantee for every server/headset. Compatible animated chapter art and seek previews retain the [idea/sample contribution from @tanlidoushen](https://github.com/tanlidoushen/thru3d-animated-samples).

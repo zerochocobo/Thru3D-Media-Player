@@ -12,9 +12,9 @@ func check(ok: bool, message: String) -> void:
 func _initialize() -> void: call_deferred("_run")
 func _run() -> void:
 	for locale in ["zh", "zh_Hant", "zh-CN", "zh-TW"]:
-		check(Sites.ordered_indexes(locale).slice(0, 9) == [0, 1, 2, 3, 4, 5, 17, 18, 24], "Chinese sites and YouTube lead for " + locale)
+		check(Sites.ordered_indexes(locale).slice(0, 10) == [0, 1, 2, 3, 4, 5, 17, 18, 24, 25], "Chinese sites and YouTube lead for " + locale)
 	for locale in ["en", "ja", "ko"]:
-		check(Sites.ordered_indexes(locale).slice(-8) == [0, 2, 3, 4, 5, 17, 18, 24], "International sites lead for " + locale)
+		check(Sites.ordered_indexes(locale).slice(-9) == [0, 2, 3, 4, 5, 17, 18, 24, 25], "International sites lead for " + locale)
 	check(Sites.ordered_indexes("ja").slice(0, 2) == [1, 16], "YouTube and Niconico lead for Japanese")
 	var future := [{"languages": ["zh"]}, {"languages": []}, {"languages": ["ja"]}, {"languages": ["ko"]}]
 	check(Sites.ordered_indexes("ja-JP", future) == [2, 1, 3, 0], "Japanese audience sites precede international and Chinese sites")
@@ -48,7 +48,12 @@ func _run() -> void:
 	menu.web_video.home.action(Home.SITE_BASE + 24)
 	check(menu.web_browser.opened and platform.browser.url == migu.url, "Migu Featured card opens its site")
 	menu.web_browser.close()
-	check(not Sites.FEATURED.any(func(site): return site.name == "CCTV" or "tv.cctv.com" in site.url), "CCTV is absent from the Featured catalogue")
+	var cctv_index := Sites.FEATURED.find_custom(func(site): return site.name == "CCTV")
+	check(cctv_index >= 0, "CCTV appears in Featured Sites")
+	if cctv_index >= 0:
+		menu.web_video.home.action(Home.SITE_BASE + cctv_index)
+		check(menu.web_browser.opened and platform.browser.url == "https://tv.cctv.com/", "CCTV Featured card opens the official site")
+		menu.web_browser.close()
 	check(not Sites.BETA_PLAYBACK.has("CCTV"), "CCTV has no Featured Beta badge")
 	check(not Sites.supports_beta(Sites.FEATURED[5]) and Sites.supports_native(Sites.FEATURED[5]), "Youku incomplete current device acceptance does not earn a catalogue Beta badge")
 	check(Sites.supports_beta(Sites.FEATURED[16]), "Niconico ordinary homepage selection and retained-return device evidence earns its Beta badge")

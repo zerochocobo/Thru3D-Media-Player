@@ -501,6 +501,12 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_qiyuPassthrough(JNIEnv*, jc
     return thru3d_qiyu_passthrough_enabled() ? JNI_TRUE : JNI_FALSE;
 }
 
+/** Whether this launch tries the runtime's hand interaction (layer_extensions.cpp): 0, 1 or 2. */
+extern "C" JNIEXPORT jint JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_handTrial(JNIEnv*, jclass) {
+    return thru3d_hand_trial_state();
+}
+
 /** Starts (or pauses) QIYU passthrough. Returns the passthrough composition layer's address for
  * Godot's frame end beneath every other layer, 0 when paused or the extension is absent, or a
  * negative XrResult when the runtime refused. */

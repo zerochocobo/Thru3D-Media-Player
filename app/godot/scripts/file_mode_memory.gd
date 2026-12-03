@@ -43,7 +43,7 @@ static func valid_mode(value: Variant) -> bool:
 	for name in ["stereo_sbs", "swap_eyes", "alpha_requested"]:
 		if not value.get(name) is bool:
 			return false
-	for name in ["top_bottom", "stereo_half", "depth_requested", "packed_mask", "portrait_auto", "portrait_auto_explicit", "portrait_enhanced"]:
+	for name in ["top_bottom", "stereo_half", "frame_sequential", "depth_requested", "packed_mask", "portrait_auto", "portrait_auto_explicit", "portrait_enhanced"]:
 		if value.has(name) and not value[name] is bool:
 			return false
 	if value.has("portrait_strength"):

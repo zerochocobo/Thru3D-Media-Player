@@ -15,7 +15,7 @@ if ($Candidate -eq 'SourceFrame') {
     $mvcNames = @('third_party/edge264-mvc/manifest.json','third_party/bluray/source-lock.json',
                   'native/mpv/mvc/ffmpeg_bd_mvc.c','native/mpv/mvc/ffmpeg_h264_mvc.c','native/mpv/mvc/edge264mvc_all.c',
                   'native/mpv/mvc/bluray_clpi_reader.c','native/mpv/mvc/mvc_recovery.h',
-                  'native/mpv/mvc/mvc_config.h','native/mpv/mvc/matroska_mvc.h','tools/environment/Prepare-MvcDecoder.py',
+                  'native/mpv/mvc/mvc_config.h','native/mpv/mvc/matroska_mvc.h','native/mpv/mvc/ffmpeg_ts_mvc.c','native/mpv/mvc/ts_mvc_scan.h','native/mpv/mvc/ffmpeg_fs3d.c','tools/environment/Prepare-MvcDecoder.py',
                   'tools/environment/Prepare-BluraySources.py','tools/environment/mpv-linux/mvc_patch.py',
                   'tools/environment/mpv-linux/build_bluray.sh','native/mpv/patches/libudfread-metadata-file-entry.patch',
                   'third_party/dvd/source-lock.json',

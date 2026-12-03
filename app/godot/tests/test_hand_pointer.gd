@@ -50,6 +50,10 @@ func settle(pointer: RefCounted, value: Dictionary) -> Dictionary:
 		for key in result: result[key] = result[key] or event[key]
 	return result
 
+## Long enough open after a release that the next pinch is not a flicker of the last one.
+func rest(pointer: RefCounted) -> void:
+	for i in int(Hand.REPRESS_SECONDS * 72) + 2: pointer.update(sample(0.8), 1.0 / 72)
+
 func make_tracker() -> XRHandTracker:
 	var tracker := XRHandTracker.new()
 	tracker.name = "/user/hand_tracker/right"
@@ -76,7 +80,8 @@ func aim_center(head: Transform3D, target: Vector3) -> Vector3:
 
 func frames(main: Node3D, tracker: XRHandTracker, center: Vector3, ratio: float) -> void:
 	move_hand(tracker, center, ratio)
-	for frame in 8:
+	# An open hand rests past Hand.REPRESS_SECONDS, as between two real taps.
+	for frame in (24 if ratio > Hand.RELEASE_RATIO else 8):
 		main._update_hand_input(1.0 / 72)
 		main._update_menu_pointer("right_hand")
 		main._update_grab()
@@ -97,7 +102,13 @@ func _run() -> void:
 	check(not settle(pointer, sample(0.28)).released and pointer.down, "Hysteresis ignores threshold jitter")
 	check(not pointer.update(sample(0.8), 0.014).released and pointer.down, "Single-frame opening noise does not release")
 	check(settle(pointer, sample(0.8)).released and not pointer.down, "Stable opening releases")
-	settle(pointer, sample(0.1))
+	check(not settle(pointer, sample(0.1)).pressed and not pointer.down, "Closing again right after a release is the same flickering pinch")
+	check(not settle(pointer, sample(0.1)).pressed and not settle(pointer, sample(0.1)).pressed, "and stays one pinch however long it is held")
+	settle(pointer, sample(0.8))
+	check(settle(pointer, sample(0.1)).pressed, "Opening again allows the next pinch")
+	settle(pointer, sample(0.8))
+	rest(pointer)
+	check(settle(pointer, sample(0.1)).pressed, "A pinch after the hand stayed open a moment presses at once")
 	var lost := pointer.update({"source": "hand"}, 0.014)
 	check(not lost.cancelled and not lost.released and pointer.down and pointer.ray != null, "Brief joint dropout holds the pinch")
 	check(not settle(pointer, sample(0.1)).released and pointer.down, "Pinch continues after a brief dropout")
@@ -427,7 +438,34 @@ func make_action_hand(profile: String) -> XRControllerTracker:
 	tracker.set_input("trigger_click", false)
 	return tracker
 
+func check_runtime_value() -> void:
+	var tracker := make_action_hand(Hand.HAND_PROFILES[0])
+	tracker.set_input("trigger", 0.0)
+	var pointer := Hand.new()
+	var step := func(value: float) -> Dictionary:
+		tracker.set_input("trigger", value)
+		tracker.set_input("trigger_click", value > 0.5)
+		return pointer.update(Hand.runtime_sample(tracker, Transform3D.IDENTITY, 1, false), 0.014)
+	Hand.runtime_value_pinch = true
+	step.call(0.0)
+	check(not step.call(0.6).pressed and not pointer.down, "PICO: a runtime value under 0.8 does not press")
+	check(step.call(0.85).pressed, "PICO: above 0.8 presses")
+	check(not step.call(0.5).released and pointer.down, "PICO: the pinch holds until the value is down to 0.25")
+	var flicker := 0
+	for value in [0.6, 0.85, 0.4, 0.9, 0.3]: flicker += int(step.call(value).pressed)
+	check(flicker == 0 and pointer.down, "PICO: fingers wavering above 0.25 stay one pinch")
+	check(step.call(0.2).released, "PICO: at 0.25 or below it releases")
+	check(Hand.runtime_pinched(tracker) == false, "A gesture check reads the same value")
+	tracker.set_input("trigger", 0.85)
+	check(Hand.runtime_pinched(tracker), "and calls 0.85 pinched")
+	Hand.runtime_value_pinch = false
+	pointer = Hand.new()
+	step.call(0.0)
+	check(step.call(0.6).pressed, "Other runtimes keep the runtime's own select")
+	Hand.runtime_value_pinch = false
+
 func check_runtime_input() -> void:
+	check_runtime_value()
 	check(ProjectSettings.get_setting("xr/openxr/extensions/meta/hand_tracking_aim", false), "Meta official aim enabled")
 	check(ProjectSettings.get_setting("xr/openxr/extensions/hand_interaction_profile", false), "Standard hand interaction enabled")
 	var optical := make_tracker()

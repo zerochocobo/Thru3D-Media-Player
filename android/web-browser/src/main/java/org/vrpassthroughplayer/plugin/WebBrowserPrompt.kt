@@ -2,6 +2,7 @@ package org.vrpassthroughplayer.plugin
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession.PromptDelegate
 
@@ -31,6 +32,12 @@ class WebBrowserPrompt private constructor(val id: Long, val prompt: PromptDeleg
             }
             is PromptDelegate.ButtonPrompt -> item.confirm(if (response.optString("response") == "confirm")
                 PromptDelegate.ButtonPrompt.Type.POSITIVE else PromptDelegate.ButtonPrompt.Type.NEGATIVE)
+            // Choosing a saved account names the option's index.
+            is PromptDelegate.AutocompleteRequest<*> -> {
+                val index = (response.optJSONArray("ids")?.optString(0) ?: "").toIntOrNull() ?: return false
+                val option = item.options.getOrNull(index) ?: return false
+                item.confirm(option)
+            }
             else -> item.dismiss()
         }
         result.complete(reply)
@@ -61,6 +68,18 @@ class WebBrowserPrompt private constructor(val id: Long, val prompt: PromptDeleg
             .put("title", prompt.title.orEmpty().take(MAX_LABEL)).put("message", prompt.message.orEmpty().take(2000)))
         fun button(prompt: PromptDelegate.ButtonPrompt) = WebBrowserPrompt(++next, prompt, JSONObject().put("kind", "confirm")
             .put("title", prompt.title.orEmpty().take(MAX_LABEL)).put("message", prompt.message.orEmpty().take(2000)))
+
+        /** Which saved account fills the form; the ids are option indexes. */
+        fun loginSelect(prompt: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>): WebBrowserPrompt {
+            val items = JSONArray()
+            prompt.options.take(MAX_ITEMS).forEachIndexed { index, option ->
+                items.put(JSONObject().put("id", index.toString()).put("label", option.value.username.orEmpty().take(MAX_LABEL))
+                    .put("tip", WebBrowserLogins.site(option.value.origin)).put("selected", false).put("disabled", false)
+                    .put("group", false).put("depth", 0).put("icon", "lock"))
+            }
+            return WebBrowserPrompt(++next, prompt, JSONObject().put("kind", "login_select")
+                .put("title", WebBrowserLogins.site(prompt.options.firstOrNull()?.value?.origin.orEmpty())).put("message", "").put("items", items))
+        }
 
         fun option(choice: PromptDelegate.ChoicePrompt.Choice): Option = Option(choice.id, choice.label.orEmpty(),
             choice.selected, choice.disabled, choice.separator, choice.items?.map(::option))

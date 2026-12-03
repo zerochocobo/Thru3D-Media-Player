@@ -109,7 +109,7 @@ func _run() -> void:
 	for i in 48: b.entries.append({"id": str(i + 1), "title": "Scene %d" % i})
 	menu.refresh()
 	var old_covers: Array = b.pending.keys()
-	check(old_covers.size() == 2, "bounded cover requests")
+	check(old_covers.size() == Browser.COVER_REQUESTS, "bounded cover requests")
 	menu._set_scroll(4.0)
 	check(old_covers.all(func(id): return id in platform.cancelled), "scroll cancels offscreen covers")
 	check(b.pending.values().all(func(req): return req.action == "cover" and int(req.scene_id) >= 17), "visible rows get priority")

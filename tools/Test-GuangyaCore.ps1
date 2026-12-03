@@ -13,7 +13,7 @@ try {
     Get-ChildItem -LiteralPath "$workspace/cloud/openlist" -File -Filter '*.go' | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination "$source/cloudcore/$($_.Name)" -Force
     }
-    foreach ($driver in @('thunder', 'guangya_open')) {
+    foreach ($driver in @('thunder', 'guangya_open', 'pikpak_open')) {
         New-Item -ItemType Directory -Force -Path "$source/drivers/$driver" | Out-Null
         Get-ChildItem -LiteralPath "$workspace/cloud/openlist/search/$driver" -File -Filter '*.go' | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination "$source/drivers/$driver/$($_.Name)" -Force

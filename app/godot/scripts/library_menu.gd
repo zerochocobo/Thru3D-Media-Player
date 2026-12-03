@@ -1101,6 +1101,7 @@ func stick_scroll_horizontal(x: float, delta: float) -> void:
 
 func _process(delta: float) -> void:
 	directory_music.tick()
+	server_browser.poll()
 	server_browser.artwork.tick(Time.get_ticks_msec())
 	path_menu.tick(Time.get_ticks_msec())
 	Thumbnails.poll()
@@ -1171,7 +1172,9 @@ func _set_scroll(value: float, user_activity: bool = true) -> void:
 	else:
 		_browse_save_scope = _browse_scope(); _browse_save_at = Time.get_ticks_msec() + 500
 	if redraw:
-		if _recycled() and is_instance_valid(_list): _recycle_rows()
+		if _recycled() and is_instance_valid(_list):
+			_recycle_rows()
+			if section == Section.MEDIA_SERVER: server_browser.rows_moved()
 		elif _plain_file_grid(): _redraw_file_rows()
 		else: _draw()
 	else:
@@ -1206,6 +1209,9 @@ func _full_list() -> bool:
 ## freed and the line that scrolls in is drawn into the same target slots (row index modulo the
 ## drawn slots). Rebuilding every row at each line cost Quest 3 25-36 ms frames (2026-11-12).
 func _recycled() -> bool:
+	if section == Section.MEDIA_SERVER:
+		return not compact and not archives.browsing and server_browser.recycles_rows() and _editor.is_empty() \
+			and not account_panel.active() and file_actions.modal.is_empty()
 	return section in [Section.RECENT, Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD] \
 		and not compact and not archives.browsing and browser_content() and _editor.is_empty() \
 		and not account_panel.active() and not cloud_search.active and cloud_accounts.mode.is_empty() \
@@ -4544,7 +4550,7 @@ func _draw_row(i: int) -> void:
 			var size: Vector2 = server_browser.tile_size() if server_browser.media_content() else TILE_SIZE
 			var step: float = size.x + 0.025 if server_browser.media_content() else GRID_PITCH.x
 			var left: float = -0.53 + size.x / 2 if server_browser.media_content() else -0.36
-			server_browser.tile(ROW_BASE + k, row, Vector2(left + (k % cols) * step, server_browser.list_top() - size.y / 2 - (k / cols) * _pitch()))
+			server_browser.tile(ROW_BASE + k, row, Vector2(left + (place % cols) * step, server_browser.list_top() - size.y / 2 - (place / cols) * _pitch()))
 		else:
 			var center := Vector2(-0.36 + (place % COLS) * GRID_PITCH.x, (0.22 if subtitle_filter.active() else 0.095 if (cloud_search.active and not archives.browsing) else GRID_TOP) - TILE_SIZE.y * 0.5 - (place / COLS) * GRID_PITCH.y)
 			_tile(ROW_BASE + k, row, center)
@@ -4552,7 +4558,7 @@ func _draw_row(i: int) -> void:
 			if not archives.browsing: collections.decorate_row(k, row, center, true, _list)
 	else:
 		if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content():
-			server_browser.media_row(ROW_BASE + k, row, Vector2(0.17, row_top - k * _pitch())); return
+			server_browser.media_row(ROW_BASE + k, row, Vector2(0.17, row_top - place * _pitch())); return
 		if browser_content():
 			var center := Vector2(0.17, row_top - place * _pitch())
 			_media_row_button(ROW_BASE + k, row, center)

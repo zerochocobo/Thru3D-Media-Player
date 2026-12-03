@@ -79,8 +79,9 @@ func _run() -> void:
 	var now := Time.get_ticks_msec() + 100
 	anim.tick(now)
 	var before := platform.next
-	var origin: Vector3 = menu.to_global(Vector3(-0.36, 0.015, 1))
-	var direction: Vector3 = (menu.to_global(Vector3(-0.36, 0.015, 0)) - origin).normalized()
+	var aim: Vector3 = menu.to_local(menu._buttons.filter(func(button): return button.target == Gallery.LIBRARY)[0].node.global_position)
+	var origin: Vector3 = menu.to_global(Vector3(aim.x, aim.y, 1))
+	var direction: Vector3 = (menu.to_global(Vector3(aim.x, aim.y, 0)) - origin).normalized()
 	menu.update_pointer("right_hand", origin, direction, true)
 	check(menu._hover.get("right_hand") == Gallery.LIBRARY, "controller ray focuses the actual library card")
 	anim.tick(now)
@@ -185,6 +186,16 @@ func _check_pixels(anim: RefCounted, platform: Platform, label: String) -> void:
 		correct = image != null and image.get_data() == platform.frames[platform.index]
 	check(correct, label)
 
+## Where target [target] (a button or a hover region) sits on the menu, wherever the layout put it.
+func _spot(menu: Node3D, target: int) -> Vector2:
+	for button in menu._buttons:
+		if button.target == target and button.node.is_visible_in_tree():
+			var point: Vector3 = menu.to_local(button.node.global_position); return Vector2(point.x, point.y)
+	for region in menu._hover_regions:
+		if region.target == target:
+			var point: Vector3 = menu.to_local(region.node.global_position); return Vector2(point.x, point.y)
+	return Vector2(INF, INF)
+
 func _aim(menu: Node3D, point: Vector2) -> Array[Vector3]:
 	var center := menu.to_global(Vector3(point.x, point.y, 0))
 	var origin := menu.to_global(Vector3(point.x, point.y, 1))
@@ -233,11 +244,15 @@ func _test_detail_artwork(menu: Node3D, platform: Platform, poster: Texture2D) -
 	_check_frames(anim, platform, "webp", "detail background")
 	var previous: Dictionary = _only_track(anim).slot
 	var roles := [
-		[Gallery.POSTER_HOVER, Vector2(-0.335, 0.33), "movie", "png", "main poster"],
-		[Gallery.PART, Vector2(0.18, browser.gallery.section_y("parts")), "episode", "webp", "episode"],
-		[Gallery.ACTOR, Vector2(-0.37, browser.gallery.section_y("actors")), "actor", "png", "portrait"],
+		[Gallery.POSTER_HOVER, _spot(menu, Gallery.POSTER_HOVER), "movie", "png", "main poster"],
+		[Gallery.PART, _spot(menu, Gallery.PART), "episode", "webp", "episode"],
+		[Gallery.ACTOR, Vector2.INF, "actor", "png", "portrait"],
 	]
 	for role in roles:
+		if role[0] == Gallery.ACTOR:
+			# Performers sit below the stills: scroll the page down to bring them into the window.
+			var page: RefCounted = browser.gallery.detail_page
+			page.scroll_to(page.max_scroll()); page.settle(); role[1] = _spot(menu, Gallery.ACTOR)
 		var ray := _aim(menu, role[1])
 		check(menu._hover.get("right_hand") == role[0], str(role[4]) + " has a ray target")
 		if role[0] == Gallery.POSTER_HOVER:
@@ -258,8 +273,11 @@ func _test_detail_artwork(menu: Node3D, platform: Platform, poster: Texture2D) -
 	check(platform.current == 0 and platform.requests[platform.next].image_type == "Backdrop", "leaving artwork resumes only the current backdrop")
 	_check_frames(anim, platform, "webp", "restored backdrop")
 
-	browser.gallery.action(browser.ACTION + 55) # Scroll to the image strip.
-	var shot := Vector2(-0.28, browser.gallery.section_y("images"))
+	# Scroll the page until the image row shows.
+	for step in 4:
+		if _spot(menu, Gallery.PHOTO).is_finite(): break
+		browser.gallery.detail_page.step(1); browser.gallery.settle()
+	var shot := _spot(menu, Gallery.PHOTO)
 	var shot_ray := _aim(menu, shot)
 	now += 900
 	anim.tick(now); anim.tick(now + 250)
@@ -291,7 +309,7 @@ func _test_detail_artwork(menu: Node3D, platform: Platform, poster: Texture2D) -
 	for i in 10000: anim.tick(now + 350 + i)
 	print("Static open artwork, microseconds/tick: %.2f" % ((Time.get_ticks_usec() - began) / 10000.0))
 	check(platform.current == 0 and _bound_image(_only_track(anim).slot) == poster and platform.polls == polls and platform.next == queries, "static full image keeps its original texture with no further requests or polls")
-	browser.back(); _aim(menu, shot + Vector2(0.86, 0)); anim.tick(now + 400); anim.tick(now + 700)
+	browser.back(); _aim(menu, _spot(menu, Gallery.PHOTO + 2)); anim.tick(now + 400); anim.tick(now + 700)
 	check(browser.view == "detail" and _only_track(anim).slot.req.image_index == 5 and platform.next == queries and platform.current == 0, "return to the confirmed static thumbnail reuses the original probe")
 	_aim(menu, shot); anim.tick(now + 800); anim.tick(now + 1050)
 	var late := platform.next

@@ -118,6 +118,15 @@ func _run() -> void:
 	var uri := "https://fixture.example/mock.mp4"
 	video.open_local(uri, "Movie", 12000, false)
 	check(bridge.opens.back() == [uri, 12000, false], "Initial and resumed opening propagate keyframe mode to Android")
+	var handoff := {"uri": uri, "web_handoff": true, "start_ms": 6033, "web_handoff_exact_start": true}
+	check(video.open_library(uri, "Movie", handoff) and bridge.opens.back() == [uri, 6033, true],
+		"A Migu handoff starts at the paused webpage time in precise mode")
+	check(video.seek_mode == Policy.SPEED and not video._bookmark_metadata.has("web_handoff_exact_start"),
+		"The precise handoff does not affect saved preferences or later manual seeks")
+	video.control.observe(6033, 60000)
+	video.seek_relative(10000)
+	check(bridge.revisions.back() == [7, 16033, false], "Manual jumps after the handoff still use keyframe mode")
+	clear_pending(video)
 	main._on_setting_changed("seek_mode", Policy.EXACT)
 	video.open_local(uri, "Movie", 12000, false)
 	check(bridge.opens.back() == [uri, 12000, true], "Precise preference propagates to initial/resumed opening")

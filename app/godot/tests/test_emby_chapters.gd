@@ -3,6 +3,7 @@ const Menu := preload("res://scripts/library_menu.gd")
 const Fixture := preload("res://tests/test_media_servers.gd")
 const Browser := preload("res://scripts/media_server_browser.gd")
 const Gallery := preload("res://scripts/media_server_gallery.gd")
+const Track := preload("res://scripts/media_artwork_track.gd")
 var checks := 0
 var failures: Array[String] = []
 
@@ -11,6 +12,14 @@ func check(value: bool, label: String) -> void:
 	if not value: failures.append(label)
 func _initialize() -> void: call_deferred("_run")
 
+class Player extends RefCounted:
+	var pixels: PackedByteArray
+	func media_artwork_frame(_id: int) -> String: return JSON.stringify({"token": 1, "width": 320, "height": 160})
+	func media_artwork_upload(_id: int, _token: int, _handle: int) -> bool: return false
+	func media_artwork_pixels(_id: int, _token: int) -> PackedByteArray: return pixels
+	func media_artwork_stop(_id: int) -> void: pass
+	func media_server_cancel(_id: int) -> void: pass
+
 func chapter(index: int, title: String, image := true) -> Dictionary:
 	var result := {"title": title, "position_ms": index * 60000}
 	if image: result.image = {"id": "film", "image_type": "Chapter", "image_index": index, "image_tag": "c%d" % index}
@@ -18,6 +27,18 @@ func chapter(index: int, title: String, image := true) -> Dictionary:
 
 func movie(markers: Array) -> Dictionary:
 	return {"id": "film", "uri": "medialib://profile/scene/film", "title": "A film", "description": "Short.", "duration_ms": 300000, "markers": markers}
+
+## Captions anywhere on the scrolling detail page, headings included.
+func _page_text(b: RefCounted) -> String:
+	var found := PackedStringArray(); var stack: Array = [b.gallery.detail_page.column]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is Label3D: found.append(node.text)
+		stack.append_array(node.get_children())
+	return "\n".join(found)
+
+func _shown(menu: Node, first: int, count: int) -> Array:
+	return _buttons(menu, first, count).filter(func(button): return button.node.is_visible_in_tree()).map(func(button): return button.target - first)
 
 func _buttons(menu: Node, first: int, count: int) -> Array:
 	return menu._buttons.filter(func(button): return button.target >= first and button.target < first + count)
@@ -37,22 +58,22 @@ func _run() -> void:
 	for i in titles.size(): markers.append(chapter(i, titles[i], i != 1))
 	b.detail = movie(markers); b.gallery.chapter_start = 0; menu.refresh()
 	check(b.gallery.sections() == ["chapters"], "chapters form their own detail strip")
-	check(menu.text_snapshot().contains("Chapters"), "strip has its section title")
+	check(_page_text(b).contains("Chapters"), "strip has its section title")
 	var cards := _buttons(menu, Gallery.CHAPTER, 100)
-	check(cards.size() == Gallery.CHAPTERS_VISIBLE, "four chapter cards are visible at once")
+	check(_shown(menu, Gallery.CHAPTER, 100) == [0, 1, 2, 3], "four chapter cards are visible at once")
 	check(menu._tips.get(Gallery.CHAPTER + 0) == "0:00  Intro" and menu._tips.get(Gallery.CHAPTER + 2) == "2:00", "card caption is start time and name")
 	var wanted: Array = b.gallery.priority_nodes().filter(func(node): return node.get("cover_image", {}).get("image_type") == "Chapter")
-	check(wanted.map(func(node): return node.cover_image.image_index) == [0, 2, 3], "only chapters with a server image request one")
+	check(wanted.map(func(node): return node.cover_image.image_index) == [0, 2, 3, 4, 5], "only chapters with a server image request one")
 	check(wanted.all(func(node): return node.cover_image.max_width == 320), "chapter images use a small width")
-	check(b.artwork.binding({"cover_image": wanted[0].cover_image}, cards[0].node, null) .is_empty(), "chapter images never probe for animation")
 
-	b.gallery.action(Browser.ACTION + 61)
-	check(b.gallery.chapter_start == 2 and _buttons(menu, Gallery.CHAPTER, 100).map(func(button): return button.target - Gallery.CHAPTER) == [2, 3, 4, 5], "next arrow pages to the last chapters")
-	b.gallery.action(Browser.ACTION + 60)
-	check(b.gallery.chapter_start == 0, "previous arrow returns")
+	var page: RefCounted = b.gallery.detail_page
+	b.gallery.action(page.DETAIL_ARROWS + 1); b.gallery.settle()
+	check(page.row_starts.get("chapters", 0) == 1 and _shown(menu, Gallery.CHAPTER, 100) == [1, 2, 3, 4], "next arrow glides the row a card on")
+	b.gallery.action(page.DETAIL_ARROWS); b.gallery.settle()
+	check(page.row_starts.get("chapters", 0) == 0, "previous arrow returns")
 	b.gallery.detail_strip = "chapters"
-	b.gallery.stick_at = 0; b.gallery.stick_scroll(1.0, 0.1)
-	check(b.gallery.chapter_start == 2, "stick scrolls the chapter strip")
+	page.stick_at = 0; b.gallery.stick_scroll(1.0, 0.1); b.gallery.settle()
+	check(page.row_starts.get("chapters", 0) == 1 and _shown(menu, Gallery.CHAPTER, 100) == [1, 2, 3, 4], "stick scrolls the chapter strip")
 
 	# Stereo films show only the left eye of each server still.
 	var still := Image.create_empty(320, 160, false, Image.FORMAT_RGBA8); still.fill(Color.BLUE); still.fill_rect(Rect2i(0, 0, 160, 160), Color.RED)
@@ -61,6 +82,18 @@ func _run() -> void:
 	b.gallery.chapter_start = 0; b.detail.width = 4096; b.detail.height = 2048; menu.refresh()
 	var shown: Texture2D = _buttons(menu, Gallery.CHAPTER, 1)[0].hover_picture.material_override.get_shader_parameter("picture")
 	check(shown.get_size() == Vector2(160, 160) and shown.get_image().get_pixel(80, 80).is_equal_approx(Color.RED), "2:1 VR chapter still is cropped to the left eye")
+	# A chapter image that is an animated original plays on its card, the same eye as its still.
+	var moving: Dictionary = _buttons(menu, Gallery.CHAPTER, 1)[0].get("artwork", {})
+	check(moving.get("req", {}).get("image_type") == "Chapter" and int(moving.req.image_index) == 0 and moving.candidates.size() == 1
+		and moving.eye == {"top_bottom": false, "half": false, "second": false}, "a chapter card offers its own image for animation")
+	var player := Player.new(); player.pixels = still.get_data()
+	var real: Object = menu.platform; menu.platform = player
+	var track := Track.new(moving, 0); track.session = 7
+	track.tick(b, {}, {}, 1)
+	check(track.texture != null and track.texture.get_size() == Vector2(160, 160) and track.texture.get_image().get_pixel(80, 80).is_equal_approx(Color.RED)
+		and track._native_handle == 0 and moving.surface.material_override.get_shader_parameter("picture") == track.texture, "its moving frames are cut to the left eye too")
+	track.close(menu); menu.platform = real
+	check(moving.surface.material_override.get_shader_parameter("picture") == shown, "and the still returns when it stops")
 	b.detail.width = 1920; b.detail.height = 1080; menu.refresh()
 	shown = _buttons(menu, Gallery.CHAPTER, 1)[0].hover_picture.material_override.get_shader_parameter("picture")
 	check(shown.get_size() == Vector2(320, 160), "a flat film keeps the whole still")

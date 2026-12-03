@@ -341,10 +341,10 @@ func check_library_auxiliary(eye: Camera3D) -> void:
 	var centre: Vector3 = row.node.global_position
 	var direction := aim(library, eye.global_position, origin, centre)
 	library.press_pointer("right_hand", origin, direction, true)
-	check(browser.gallery.capture.get("strip") == "libraries", "Mono server card captures its visible carousel")
+	check(browser.gallery.home_page.capture.get("strip") == "libraries", "Mono server card captures its visible carousel")
 	library.update_pointer("right_hand", origin, direction, true)
-	check(not browser.gallery.capture.get("moved", true) and browser.gallery.library_start == 0, "Static mono server card keeps its carousel position")
-	direction = aim(library, eye.global_position, origin, centre - library.global_basis.x * 0.31)
+	check(not browser.gallery.home_page.capture.get("moved", true) and browser.gallery.library_start == 0, "Static mono server card keeps its carousel position")
+	direction = aim(library, eye.global_position, origin, centre - library.global_basis.x * 0.26)
 	library.update_pointer("right_hand", origin, direction, true)
 	library.release_pointer("right_hand", origin, direction, true)
 	check(browser.gallery.library_start == 1 and browser.view == "home", "Mono server carousel drag advances without opening a library")

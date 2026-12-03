@@ -67,7 +67,7 @@ func cursorDirectory(c *gin.Context) {
 		return
 	}
 	switch storage.Config().Name {
-	case "BaiduNetdisk", "AliyundriveOpen", "QuarkOpen", "123 Open", "Onedrive", "WebDav", "ThunderPlayer", "GuangyaPlayer":
+	case "BaiduNetdisk", "AliyundriveOpen", "QuarkOpen", "123 Open", "Onedrive", "WebDav", "ThunderPlayer", "GuangyaPlayer", "PikPakPlayer":
 	default:
 		cloudListError(c, "directory.driver", errors.New("native directory paging unavailable"))
 		return

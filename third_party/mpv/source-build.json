@@ -60,9 +60,9 @@
   "libraries": [
     {
       "name": "libmpv.so",
-      "sha256": "2c1e4a3d8ca8edb9156f97594caded82a934062e7d9496d35e9a9514aecf4dfa",
+      "sha256": "49cfa1a3725eb71d5de80a60d6049af6bb0041d2fb3fce4f61db6d07ea484ba7",
       "bytes": 8266768,
-      "built_sha256": "3b77f8f23f39b404a276d2a0967a2144af10347bd89ef505b204e975dd31834e",
+      "built_sha256": "99dbaaf65c99f82e6df7575ccab1fde719492747a99d82b52cfcd266b592c82d",
       "needed": [
         "libm.so",
         "libz.so",
@@ -110,9 +110,9 @@
     },
     {
       "name": "libavfilter.so",
-      "sha256": "079372df3f793c9929a4c370d8590e5eac8124039ab29a908e5603af8a2dfe50",
-      "bytes": 4300656,
-      "built_sha256": "5dd710666f90ecb586f56ddd527e2ed85477cf140728e3fa1f11f4a5dfdc72a6",
+      "sha256": "95134b1c19ed905f2d70149dd3004b13ee9cea6ff33da0214f023c3d7ec5bb35",
+      "bytes": 4303712,
+      "built_sha256": "5886b2be73a77461e51e0c2963dc3acc5cf90e089b7b22c74710b974be74b0e1",
       "needed": [
         "libswscale.so",
         "libavformat.so",
@@ -125,9 +125,9 @@
     },
     {
       "name": "libavformat.so",
-      "sha256": "1a4a0d8e29a6e9393aa5b13400f1fbfff8940d3bed5c633baa4cc12b4f4036e0",
-      "bytes": 4553936,
-      "built_sha256": "26fba75a1a8b018259bb769b47995ec7ae34db7c24e24bdfdca05f8f14a33e5e",
+      "sha256": "676117a5811da9263070605b9551e2b9b887bb0b5ffcbd3ea7209603b288200d",
+      "bytes": 4571168,
+      "built_sha256": "a8233f8537d28c581cd76917f168e3c5f461b7c16c6a9010fe60f49e9a950e7a",
       "needed": [
         "libavcodec.so",
         "libavutil.so",
@@ -162,9 +162,9 @@
     },
     {
       "name": "libswscale.so",
-      "sha256": "d70be8db35da0fad80180559dabcf37b144a17de8e0b04c400a58ae7ccb97507",
+      "sha256": "161beb1d92b7ae17d92f47fdb1af008f8c91deb9ca0f58d2ba9ebca046043547",
       "bytes": 1246744,
-      "built_sha256": "9b93ba3618539b86949f16324ce78aa75a384292f3e2f61bc0782168bf5119e3",
+      "built_sha256": "fabf8a36b8ad81458c631ea93c80f9654de452a214e13f4db2285f8bfa33a1e2",
       "needed": [
         "libavutil.so",
         "libm.so",
@@ -173,13 +173,13 @@
     }
   ],
   "host_packages_sha256": "0d42dd4ec021254111a439214a2681bf37ca44ba2af04a9d97af479f2bd1dd33",
-  "build_receipt_sha256": "731352fce23f43fcbe970a14c7756c7464a70debe599996370465ed1da015768",
+  "build_receipt_sha256": "cfb30db1d11da3e05de874c9012b4dd2cc153cf3f51211cb05d38b2c24a5f09d",
   "meson": "1.11.0",
   "ninja": "1.11.1",
   "mvc_inputs_sha256": {
     "third_party/edge264-mvc/manifest.json": "59d1c887ed3d5bd1fda6902ee5de0c8343c9a4ff0e93f2941f117aa894e32ebf",
     "third_party/bluray/source-lock.json": "7eabc13232bc1587c1baf21c836869afc8948fea1dde1f04af826c34a54e84f3",
-    "tools/environment/mpv-linux/mvc_patch.py": "53abb98db4ebfc2bb2b10b0c09e9afb39cff73130ca1773104f6f078c453c294",
+    "tools/environment/mpv-linux/mvc_patch.py": "44a2ab41be218a58deee22d445bfa0af4e3e6982363600fb3866f456d1304dfa",
     "tools/environment/Prepare-MvcDecoder.py": "ac33805b5d397d14b8b78e6b9d65abdc7609d0ee375245b160c4968097eac52c",
     "tools/environment/Prepare-BluraySources.py": "1785866879b1c42abc32e596948dc898d1b09ff5c4942218eae8531b5865dc1e",
     "tools/environment/mpv-linux/build_bluray.sh": "0014a0bf3c20655cc101ce337ad2a756767e3912d43654d0025220a470082b76",
@@ -192,10 +192,13 @@
     "native/mpv/mvc/edge264mvc_all.c": "d23091d4f6559c828a5a8e70bb609487d484ea30176c6e60773f492661750382",
     "native/mpv/mvc/ffmpeg_bd_mvc.c": "d2dce7edbf002736351b3b4549bb44e8859445ec5a403b96966239ff5ed2680b",
     "native/mpv/mvc/ffmpeg_dvd_nav.c": "4bebd3f6cb04561d95a7d7e491bf9824fc2ab71ba07480d16b9df0a90def1aea",
+    "native/mpv/mvc/ffmpeg_fs3d.c": "574757daf3adc9d47cf4ebf0fbc2e22441b6475ae3c46140d9b4e92a6111c350",
     "native/mpv/mvc/ffmpeg_h264_mvc.c": "75082a609c9f7b3cbcc2f3606d1eb08ba76ff5fb1d3c85966c9504540fbab9c5",
+    "native/mpv/mvc/ffmpeg_ts_mvc.c": "2b4d79a854643a738f57aa94787efc2a066fdf872ee685890b40a2b96cb6895e",
     "native/mpv/mvc/matroska_mvc.h": "02f44f65329e29e02faa25665137e4c5885a3613afaa2b393c22702f088617ae",
     "native/mpv/mvc/mvc_config.h": "d82033a4f937d3e243fc2c5e7a26d3156fa38a4a137182ecbe06baaf6fe907fa",
-    "native/mpv/mvc/mvc_recovery.h": "8ee01cca57e2e807cfcaf5956652dc54b67d3ae5395993277c5ccefb45138fd5"
+    "native/mpv/mvc/mvc_recovery.h": "8ee01cca57e2e807cfcaf5956652dc54b67d3ae5395993277c5ccefb45138fd5",
+    "native/mpv/mvc/ts_mvc_scan.h": "2001692f3395622e802e1db866becf04d29f416cec6ebee8546727b80661e4cf"
   },
   "cxx_runtime_policy": "Use the existing Godot/project libc++_shared; do not package a duplicate; device compatibility pending",
   "license_profile": "GPL mpv and FFmpeg with gpl/version3 enabled; used by Debug and Release.",
@@ -204,7 +207,7 @@
   "reference_mvc_inputs_sha256": {
     "third_party/edge264-mvc/manifest.json": "59d1c887ed3d5bd1fda6902ee5de0c8343c9a4ff0e93f2941f117aa894e32ebf",
     "third_party/bluray/source-lock.json": "7eabc13232bc1587c1baf21c836869afc8948fea1dde1f04af826c34a54e84f3",
-    "tools/environment/mpv-linux/mvc_patch.py": "53abb98db4ebfc2bb2b10b0c09e9afb39cff73130ca1773104f6f078c453c294",
+    "tools/environment/mpv-linux/mvc_patch.py": "44a2ab41be218a58deee22d445bfa0af4e3e6982363600fb3866f456d1304dfa",
     "tools/environment/Prepare-MvcDecoder.py": "ac33805b5d397d14b8b78e6b9d65abdc7609d0ee375245b160c4968097eac52c",
     "tools/environment/Prepare-BluraySources.py": "1785866879b1c42abc32e596948dc898d1b09ff5c4942218eae8531b5865dc1e",
     "tools/environment/mpv-linux/build_bluray.sh": "83f3d95277c8ddebf006c93eac2e3537fec38231ed4753b5592613b9bf63bbf3",
@@ -217,9 +220,12 @@
     "native/mpv/mvc/edge264mvc_all.c": "d23091d4f6559c828a5a8e70bb609487d484ea30176c6e60773f492661750382",
     "native/mpv/mvc/ffmpeg_bd_mvc.c": "d2dce7edbf002736351b3b4549bb44e8859445ec5a403b96966239ff5ed2680b",
     "native/mpv/mvc/ffmpeg_dvd_nav.c": "4bebd3f6cb04561d95a7d7e491bf9824fc2ab71ba07480d16b9df0a90def1aea",
+    "native/mpv/mvc/ffmpeg_fs3d.c": "574757daf3adc9d47cf4ebf0fbc2e22441b6475ae3c46140d9b4e92a6111c350",
     "native/mpv/mvc/ffmpeg_h264_mvc.c": "75082a609c9f7b3cbcc2f3606d1eb08ba76ff5fb1d3c85966c9504540fbab9c5",
+    "native/mpv/mvc/ffmpeg_ts_mvc.c": "2b4d79a854643a738f57aa94787efc2a066fdf872ee685890b40a2b96cb6895e",
     "native/mpv/mvc/matroska_mvc.h": "02f44f65329e29e02faa25665137e4c5885a3613afaa2b393c22702f088617ae",
     "native/mpv/mvc/mvc_config.h": "d82033a4f937d3e243fc2c5e7a26d3156fa38a4a137182ecbe06baaf6fe907fa",
-    "native/mpv/mvc/mvc_recovery.h": "8ee01cca57e2e807cfcaf5956652dc54b67d3ae5395993277c5ccefb45138fd5"
+    "native/mpv/mvc/mvc_recovery.h": "8ee01cca57e2e807cfcaf5956652dc54b67d3ae5395993277c5ccefb45138fd5",
+    "native/mpv/mvc/ts_mvc_scan.h": "2001692f3395622e802e1db866becf04d29f416cec6ebee8546727b80661e4cf"
   }
 }

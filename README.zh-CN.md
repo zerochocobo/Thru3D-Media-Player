@@ -6,11 +6,16 @@
 
 面向 Meta Quest 和 PICO 的独立 VR/MR 媒体播放器，可直接在头显中观看视频和照片、浏览媒体库，并使用支持内容的透视与立体效果。
 
-当前源码版本：**0.19.6**，Android versionCode **142**；另提供实验性的标准 OpenXR Android 导出目标。
+当前源码版本：**0.19.7**，Android versionCode **144**；另提供实验性的标准 OpenXR Android 导出目标。
 
 最低兼容目标为 **Quest 2、PICO Neo3**。源码和构建兼容不等于所有机型的性能、显示及交互均已实机验收。
 
 ## 功能
+
+- PikPak 网盘（测试版）：头显内官方 OAuth／PKCE 登录、目录浏览与原文件播放；免费账号通过第三方应用目前约有 5 GB／日流量，见[网盘与媒体服务器](docs/MEDIA_SERVERS.md)。
+- FS3D（帧连续 3D）及兼容索尼逐行 MVC 传输流，保留尺寸／帧率限制，隔行 MVC 回退 2D，见[立体格式范围](docs/BLURAY.md)。
+- 浏览器加密保存与自动填写登录信息，宽窗口双行工具栏、影院工具栏位置记忆，见[浏览器说明](docs/WEB_BROWSER.md)。
+- Emby／Jellyfin 首页轮播与「最新」分行、整页滚动详情及大海报库的按需加载。
 
 - 可选绿幕／蓝幕 ChromaKey 色键透视，支持容差、边缘平滑、去色边，与片源 Alpha 遮罩模式互斥，见[透视说明](docs/VR_PASSTHROUGH.md)。
 - VR 视频空间锁定：走动时观影球体留在空间中，位置、缩放与对焦控件显示锁定状态；默认关闭，见[观看控制](docs/INPUT_AND_VIEWING.md)。

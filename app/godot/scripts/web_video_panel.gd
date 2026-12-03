@@ -79,6 +79,8 @@ func choose(row: Dictionary) -> bool:
 				menu.collections.selected_entry = {"uri": uri, "title": title, "kind": "video"}
 				if row.has("start_ms"):
 					menu.collections.selected_entry.merge({"web_handoff": true, "start_ms": row.start_ms})
+					if result.get("resolution_route") == "browser_migu":
+						menu.collections.selected_entry.web_handoff_exact_start = true
 					if result.get("resolution_route") == "browser_bilibili" and result.has("bilibili_cid"):
 						menu.collections.selected_entry.bilibili_cid = str(result.bilibili_cid)
 				if row.get("web_fullscreen", false): menu.collections.selected_entry.web_fullscreen = true

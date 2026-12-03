@@ -14,6 +14,8 @@ const _HALF_SBS := "hsbs|3dh|half[-_ ]?sbs|half[-_ ]*side[-_ ]*by[-_ ]*side"
 const _HALF_TB := "hou|htb|3dv|half[-_ ]?(?:ou|tb)|half[-_ ]*over[-_ ]*under"
 const _FULL_PACK := "lrf|rlf|sbsf|tbf|btf|ouf|3dhf|3dvf|full[-_ ]?(?:sbs|tb|ou)"
 const _BT := "btf?"
+## Frame-sequential 3D: the eyes alternate frame by frame in one ordinary track.
+const _FS3D := "fs3d|frame[-_ ]*seq(?:uential)?(?:[-_ ]*3d)?"
 const _MONO := "2d|mono"
 const _HALF := "180|vr180|180x180"
 const _FULL := "360|vr360"
@@ -32,7 +34,7 @@ static func _has(name: String, alternatives: String) -> bool:
 	return _patterns[alternatives].search(name) != null
 
 ## What the name states. Keys appear only when stated: geometry, stereo, top_bottom, swap,
-## stereo_half, fisheye_fov, alpha, packed.
+## stereo_half, fisheye_fov, alpha, packed, frame_sequential.
 ## packed: an alpha-packed fisheye output (mask in the frame's corners, PTMediaServer
 ## "_LR_180_FISHEYE_F180_alpha"); other alpha names ask for live matting.
 static func from_name(file_name: String) -> Dictionary:
@@ -49,7 +51,15 @@ static func from_name(file_name: String) -> Dictionary:
 		result.geometry = Geometry.Geometry.HALF_EQUIRECT
 	elif _has(name, _FLAT):
 		result.geometry = Geometry.Geometry.FLAT
-	if _has(name, _TB) or _has(name, _BT):
+	if _has(name, _FS3D):
+		# The backend pairs the alternating frames into full side by side; RL puts the right eye first.
+		result.frame_sequential = true
+		result.stereo = true
+		result.top_bottom = false
+		result.stereo_half = false
+		if _has(name, _RL): result.swap = true
+		if not result.has("geometry"): result.geometry = Geometry.Geometry.FLAT
+	elif _has(name, _TB) or _has(name, _BT):
 		result.stereo = true
 		result.top_bottom = true
 		if _has(name, _BT):
@@ -61,7 +71,9 @@ static func from_name(file_name: String) -> Dictionary:
 		result.stereo = true
 	elif _has(name, _MONO):
 		result.stereo = false
-	if _has(name, _HALF_SBS) or _has(name, _HALF_TB):
+	if result.has("frame_sequential"):
+		pass
+	elif _has(name, _HALF_SBS) or _has(name, _HALF_TB):
 		result.stereo_half = true
 	elif _has(name, _FULL_PACK):
 		result.stereo_half = false
@@ -80,6 +92,8 @@ static func from_metadata(file_name: String, metadata: Dictionary) -> Dictionary
 	# Keep explicit layout markers and the actual stream/container metadata.
 	if metadata.get("web_handoff", false) and not explicit_axis:
 		stated.erase("stereo")
+	if metadata.get("web_handoff", false) and stated.has("frame_sequential"):
+		for key in ["frame_sequential", "stereo", "top_bottom", "stereo_half", "swap"]: stated.erase(key)
 	var mode := str(metadata.get("video_3d_format", ""))
 	if mode not in ["HalfSideBySide", "FullSideBySide", "HalfTopAndBottom", "FullTopAndBottom"]: return stated
 	if not explicit_axis:

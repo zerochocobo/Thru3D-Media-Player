@@ -173,3 +173,34 @@ test('a complete sports highlight can bind the H.264 fallback currently owned by
   f.event('status','playing');
   assert.equal(f.bind(clip,[main,fallback]),null);
 });
+
+for (const [route, owner] of [['vertical','www-player-wrap1'],['detail','wPlayer']]) {
+  test('the visible '+route+' video must own the active H.264 leaf before overriding its HEVC dimensions',()=>{
+    const f=fixture('https://www.miguvideo.com/p/'+route+'/'+short,owner);
+    const main=f.video('blob:visible',{videoWidth:854,videoHeight:480});
+    const preload=f.video('blob:next',{paused:true,currentTime:0,videoWidth:640,videoHeight:480});
+    const advert=f.video('https://cdn.example/ad.mp4',{videoWidth:1280,videoHeight:720,duration:65.08});
+    f.live.push(main,preload);
+    f.start(short,{url:declared(short)+'&videocodec=h265'});
+    const original=f.graph(short,{root:root(short)+'&videocodec=h265'});
+    const fallback=f.graph(short,{root:root(short).replace('stream.m3u8','fallback.m3u8')+'&videocodec=h264',
+      url:child(short)+'&videocodec=h264'});
+    const engine={media:preload,url:fallback.url,streamController:{fragPlaying:{baseurl:fallback.url}}};
+    f.view.wrappedJSObject={miguPlayer:{mPlayer:{playerInfo:{cid:short,codingType:'H264'},
+      app:{viewMap:{pc_video_view:{video:{hls:engine}}}}}}};
+    assert.equal(f.bind(main,[original,fallback]),null);
+    engine.media=main;
+    f.live.push(advert);
+    assert.equal(f.bind(main,[original,fallback]),null);
+    assert.equal(f.bind(advert,[original,fallback]),null);
+    f.live.pop();
+    assert.equal(f.bind(main,[original,fallback]).manifest,fallback.url);
+    assert.equal(f.bind(main,[original,fallback]).width,854);
+    assert.equal(f.bind(preload,[original,fallback]),null);
+    engine.streamController.fragPlaying={baseurl:fallback.url.replace('EXACT','OTHER')};
+    assert.equal(f.bind(main,[original,fallback]),null);
+    engine.streamController.fragPlaying={baseurl:fallback.url};
+    f.start(short,{url:declared(short)+'&videocodec=h265',trySeeDuration:20});
+    assert.equal(f.bind(main,[original,fallback]),null);
+  });
+}

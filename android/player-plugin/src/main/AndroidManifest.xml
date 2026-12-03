@@ -52,6 +52,11 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <!-- Restart helper: its own process and task, so it outlives the old instance it replaces. -->
+        <activity android:name="org.vrpassthroughplayer.plugin.RelaunchActivity"
+            android:exported="false" android:process=":relaunch" android:taskAffinity=":relaunch"
+            android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name="org.vrpassthroughplayer.plugin.VoiceCloneService"
             android:exported="false" android:process=":voice_clone" android:stopWithTask="true" />
         <service android:name="org.vrpassthroughplayer.plugin.AirplayReceiverService"

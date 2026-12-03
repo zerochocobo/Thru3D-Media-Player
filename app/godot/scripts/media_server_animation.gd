@@ -43,14 +43,17 @@ func begin_layout() -> void:
 func binding(node: Dictionary, surface: MeshInstance3D, poster: Texture2D, card := true) -> Dictionary:
 	var browser = _owner.get_ref()
 	var req: Dictionary = browser._image_request(node)
-	# Chapter stills are server-generated frames, never animated originals.
-	if str(req.scene_id).is_empty() or req.get("image_type") == "Chapter": return {}
+	if str(req.scene_id).is_empty(): return {}
 	if req.has("max_width") and browser.server.get("provider") in ["emby", "jellyfin"]:
 		req.max_width = 512
 	var image_key: String = browser._request_image_key(req)
 	var candidates := [{"key": image_key, "req": req}]
 	var identity := image_key
 	var lookup := ""
+	if card and _cards.size() > 64:
+		# Recycled poster rows free their cards without a new layout.
+		for key in _cards.keys():
+			if not is_instance_valid(_cards[key].surface): _cards.erase(key)
 	if card:
 		# Some compatible servers expose only the first tag in list summaries.
 		if browser.view in ["scenes", "home"] and browser.server.get("provider") in ["emby", "jellyfin"] \
@@ -72,7 +75,7 @@ func binding(node: Dictionary, surface: MeshInstance3D, poster: Texture2D, card 
 	else: identity = "background:" + image_key
 	var edge := 640 if browser.view in ["detail", "metadata", "picture"] else 512
 	var slot := {"key": identity, "req": req, "candidates": candidates, "lookup": lookup, "surface": surface,
-		"poster": poster, "edge": edge, "footprint": surface.mesh.size}
+		"poster": poster, "edge": edge, "footprint": surface.mesh.size, "eye": {}}
 	if card: _cards[identity] = slot
 	return slot
 

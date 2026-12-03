@@ -8,12 +8,20 @@ const PREVIOUS := BASE + 1
 const NEXT := BASE + 2
 const DONE := BASE + 3
 const CANCEL := BASE + 4
+## "Never for this site" in the save-password dialog.
+const NEVER := BASE + 5
+## The settings popup's saved-passwords button: opens the manager in its window.
+const MANAGE := BASE + 6
 const ROW := BASE + 10
 const PAGE_SIZE := 6
 var owner: WeakRef
 ## Per window: {prompt id, page shown, ticks in a multiple list}.
 var _views := {}
 var scroll_step := 0.0
+## The window showing the saved-passwords manager (0: none).
+var logins_window := 0
+## Held logins whose dialog was closed with Not now; the toolbar's lock opens them again.
+var closed_offers := {}
 
 func _init(browser: RefCounted) -> void: owner = weakref(browser)
 
@@ -29,6 +37,15 @@ func prompt(id: int) -> Dictionary:
 	var state: Dictionary = browser.window_state(id)
 	var value: Variant = state.get("prompt", {})
 	if value is Dictionary and int(value.get("id", 0)) > 0: return value
+	if logins_window == id:
+		var logins := []
+		for login in browser.data.get("logins", []):
+			logins.append({"id": str(login.guid), "label": str(login.site) + (" · " + str(login.username) if not str(login.username).is_empty() else ""),
+				"selected": false, "disabled": false, "group": false, "depth": 0})
+		return {"id": 1, "kind": "logins", "title": I18n.t("Saved passwords"), "message": I18n.t("No saved passwords"), "items": logins}
+	var offer: Variant = state.get("login_offer", {})
+	if offer is Dictionary and int(offer.get("id", 0)) > 0 and not closed_offers.has(int(offer.id)):
+		return {"id": int(offer.id), "kind": "login_save", "update": offer.get("update", false), "title": str(offer.get("site", "")), "message": str(offer.get("username", ""))}
 	# The page's own dialog first; otherwise the element a pick-mode click landed on.
 	var element: Variant = state.get("element", {})
 	if not element is Dictionary or int(element.get("id", 0)) <= 0: return {}
@@ -88,8 +105,9 @@ func draw(host: Node) -> void:
 	var count := page_count(host.window_id)
 	var page := clampi(int(view.page), 0, count - 1)
 	view.page = page
-	var multiple := kind == "multiple"
-	var dialog := kind in ["alert", "confirm"]
+	# The saved-passwords manager ticks logins to delete, like a multiple list.
+	var multiple := kind in ["multiple", "logins"]
+	var dialog := kind in ["alert", "confirm", "login_save"] or (kind == "logins" and items.is_empty())
 	var rows := 0 if dialog else mini(PAGE_SIZE, items.size() - page * PAGE_SIZE)
 	var footer := dialog or count > 1 or multiple
 	var height := 0.13 + (0.24 if dialog else rows * PITCH) + (0.13 if footer else 0.0) + 0.03
@@ -102,6 +120,8 @@ func draw(host: Node) -> void:
 	var heading_text := str(current.get("title", ""))
 	if heading_text.is_empty() and kind in ["single", "multiple"]: heading_text = str(current.get("message", ""))
 	if heading_text.is_empty() and kind == "element": heading_text = I18n.t("Pick mode")
+	if kind == "login_save": heading_text = I18n.t("Update password for %s?" if current.get("update", false) else "Save password for %s?") % str(current.get("title", ""))
+	if kind == "login_select": heading_text = I18n.t("Choose account") + " · " + str(current.get("title", ""))
 	var heading: Label3D = host._label(host._fit_title(heading_text, "", width - 0.18, 24), Vector3(left + 0.04, top - 0.065, CONTENT_Z), 24)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	host._button(CLOSE, "", Vector2(left + width - 0.06, top - 0.065), Vector2(0.08, 0.08), true, "close")
@@ -109,13 +129,19 @@ func draw(host: Node) -> void:
 	host._tips[CLOSE] = I18n.t("Cancel")
 	var bottom := top - height + 0.08
 	if dialog:
-		var message: Label3D = host._label(str(current.get("message", "")), Vector3(centre.x, top - 0.13 - 0.12, CONTENT_Z), 22)
+		var text := str(current.get("message", ""))
+		if kind == "login_save": text = I18n.t("User name: %s") % text if not text.is_empty() else ""
+		var message: Label3D = host._label(text, Vector3(centre.x, top - 0.13 - 0.12, CONTENT_Z), 22)
 		message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		message.width = (width - 0.10) / message.pixel_size
-		var buttons := [[DONE, "Confirm"]] if kind == "alert" else [[CANCEL, "Cancel"], [DONE, "Confirm"]]
+		var buttons := [[DONE, "Confirm"]] if kind == "alert" else [[CANCEL, "Close"]] if kind == "logins" \
+			else [[NEVER, "Never for this site"], [CANCEL, "Not now"], [DONE, "Update" if current.get("update", false) else "Save"]] if kind == "login_save" \
+			else [[CANCEL, "Cancel"], [DONE, "Confirm"]]
+		# Three buttons share the dialog's width; one or two keep the usual size.
+		var size := Vector2(minf(0.30, (width - 0.08) / buttons.size() - 0.02), 0.09)
 		for index in buttons.size():
-			var x := centre.x + (index - (buttons.size() - 1) / 2.0) * 0.34
-			host._button(buttons[index][0], I18n.t(buttons[index][1]), Vector2(x, bottom), Vector2(0.30, 0.09), true, "", buttons[index][0] == DONE)
+			var x := centre.x + (index - (buttons.size() - 1) / 2.0) * (size.x + 0.03)
+			host._button(buttons[index][0], host._fit_title(I18n.t(buttons[index][1]), "", size.x - 0.03, 22), Vector2(x, bottom), size, true, "", buttons[index][0] == DONE)
 			host._buttons.back().node.position.z = CONTENT_Z
 		_raise(host, first_node, panel)
 		return
@@ -141,7 +167,9 @@ func draw(host: Node) -> void:
 		elif item.has("icon"):
 			host._icon(str(item.icon), Vector3(start + 0.01, 0, 0.006), 0.045, host.ACCENT, row.node)
 			start += 0.07
-		var label: Label3D = host._label(host._fit_title(str(item.label), "", row_width / 2 - start - 0.03, 22), Vector3(start, 0, 0.006), 22, row.node)
+		var text := str(item.label)
+		if text.is_empty() and kind == "login_select": text = I18n.t("No user name")
+		var label: Label3D = host._label(host._fit_title(text, "", row_width / 2 - start - 0.03, 22), Vector3(start, 0, 0.006), 22, row.node)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = ink
 		host._tips[target] = str(item.get("tip", "")) if not str(item.get("tip", "")).is_empty() else str(item.label)
 	if count > 1:
@@ -151,7 +179,9 @@ func draw(host: Node) -> void:
 		host._button(NEXT, "", Vector2(left + 0.32, bottom), Vector2(0.09, 0.09), page + 1 < count, "next")
 		host._buttons.back().node.position.z = CONTENT_Z
 	if multiple:
-		host._button(DONE, I18n.t("Done"), Vector2(left + width - 0.17, bottom), Vector2(0.26, 0.09), true, "", true)
+		var deleting := kind == "logins"
+		host._button(DONE, I18n.t("Delete" if deleting else "Done"), Vector2(left + width - 0.17, bottom), Vector2(0.26, 0.09),
+			not deleting or not view.ticked.is_empty(), "", true)
 		host._buttons.back().node.position.z = CONTENT_Z
 	_raise(host, first_node, panel)
 
@@ -165,11 +195,25 @@ func _raise_tree(host: Node, node: Node) -> void:
 	if (node is MeshInstance3D and node.material_override) or node is Label3D: host._depth_overlay_priority(node, 31, 11)
 	for child in node.get_children(): _raise_tree(host, child)
 
+## The toolbar's lock: shows the held login's dialog again.
+func reopen_offer(id: int) -> void:
+	var offer: Variant = owner.get_ref().window_state(id).get("login_offer", {})
+	if offer is Dictionary: closed_offers.erase(int(offer.get("id", 0)))
+	_views.erase(id)
+	owner.get_ref().refresh_windows()
+
 ## Answers the focused window's prompt; true when the target belongs to this panel.
 func action(target: int) -> bool:
 	if target < BASE or target >= ROW + PAGE_SIZE: return false
 	var browser: RefCounted = owner.get_ref()
 	var id: int = browser.focused_window
+	if target == MANAGE:
+		# The manager draws over the page in place of the settings popup.
+		logins_window = id; _views.erase(id)
+		var host: Node = browser.windows.get(id)
+		if host: host.depth_settings = false; host.depth_choices.reset()
+		browser.refresh_windows()
+		return true
 	var current := prompt(id)
 	if current.is_empty(): return true
 	var view := _view(id)
@@ -178,15 +222,18 @@ func action(target: int) -> bool:
 		PREVIOUS: turn(id, -1)
 		NEXT: turn(id, 1)
 		CLOSE, CANCEL: _answer(id, current, "dismiss", [])
+		NEVER: _answer(id, current, "never", [])
 		DONE:
-			if kind == "multiple": _answer(id, current, "confirm", view.ticked.keys())
+			if kind in ["multiple", "logins"]:
+				if kind == "logins" and view.ticked.is_empty(): return true
+				_answer(id, current, "confirm", view.ticked.keys())
 			else: _answer(id, current, "confirm", [])
 		_:
 			var items: Array = current.get("items", [])
 			var index := int(view.page) * PAGE_SIZE + target - ROW
 			if index >= items.size() or items[index].get("disabled", false) or items[index].get("group", false): return true
 			var key := str(items[index].id)
-			if kind == "multiple":
+			if kind in ["multiple", "logins"]:
 				if view.ticked.has(key): view.ticked.erase(key)
 				else: view.ticked[key] = true
 				browser.refresh_windows()
@@ -202,6 +249,26 @@ func dismiss(id: int) -> void:
 func _answer(id: int, current: Dictionary, response: String, ids: Array) -> void:
 	var browser: RefCounted = owner.get_ref()
 	var state: Dictionary = browser.window_state(id)
+	if current.get("kind") == "logins":
+		if response == "confirm" and not ids.is_empty():
+			browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_remove", "window": id, "guids": ids}))
+			# Drop them now; the next status poll brings the list the browser kept.
+			browser.data["logins"] = browser.data.get("logins", []).filter(func(item): return not str(item.guid) in ids)
+			_views.erase(id)
+		else: logins_window = 0
+		browser.next_poll = 0; browser.refresh_windows()
+		return
+	if current.get("kind") == "login_save":
+		# Not now and closing keep the login behind the toolbar's lock; Save and Never settle it.
+		if response == "dismiss": closed_offers[int(current.id)] = true
+		else:
+			browser.menu.platform.web_browser_command(JSON.stringify({"action": "login_offer", "window": id,
+				"tab": int(state.get("tab_id", 0)), "offer": int(current.id), "response": "save" if response == "confirm" else "never"}))
+			state.erase("login_offer")
+			if int(data_focus(browser)) == id: browser.data.erase("login_offer")
+		_views.erase(id); scroll_step = 0.0
+		browser.next_poll = 0; browser.refresh_windows()
+		return
 	var field := "element" if current.get("kind") == "element" else "prompt"
 	if field == "element":
 		browser.menu.platform.web_browser_command(JSON.stringify({"action": "element_action", "window": id,

@@ -76,7 +76,7 @@ object WebBrowserMigu {
         require(root != leaf)
         if (data.has("h264_leaf")) {
             val active = manifest(data.getString("h264_leaf"), id, true)
-            require(page.kind == "live" && root.host == declared.host &&
+            require(root.host == declared.host &&
                 query(declared, "videocodec") == listOf("h265") && query(root, "videocodec") == listOf("h264") &&
                 query(leaf, "videocodec") == listOf("h264") && sameRoot(active, leaf))
         } else {

@@ -2,6 +2,9 @@ package org.vrpassthroughplayer.plugin
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
 
 class WebVideoTsDimensionsTest {
     // Generated from a synthetic blue 704x396 frame by FFmpeg/libx264, not site media.
@@ -38,6 +41,40 @@ class WebVideoTsDimensionsTest {
         val info=WebVideoContainer.transportStream(first+packets())!!
         assertEquals("avc1",info.video);assertEquals("mp4a.40.2",info.audio)
         assertEquals(704,info.width);assertEquals(396,info.height)
+    }
+
+    @Test fun cctvUsesOnlyAnUnprotectedCompletePublishedTimelineForLowerResolutionFallback() {
+        val id = "a".repeat(32)
+        val document = "https://tv.cctv.com/2026/12/01/VIDE9Q11NytMEmcZPk2S74rY261201.shtml"
+        val root = "https://newcntv.qcloudcdn.com/asp/hls/$id/main.m3u8"
+        val directory = "https://hls.cntv.lxdns.com/asp/hls/$id/"
+        val leaf = directory + "704.m3u8"
+        val segment = directory + "0.ts"
+        val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=704x396\n$leaf\n"
+        val body = "#EXTM3U\n#EXTINF:10,\n0.ts\n#EXT-X-ENDLIST\n"
+        val pmt = ByteArray(188) { 0xff.toByte() }
+        byteArrayOf(0x47,0x50,0,0x10,0).copyInto(pmt)
+        "02b0170001c10000e100f0001be100f0000fe101f00000000000".chunked(2)
+            .map { it.toInt(16).toByte() }.toByteArray().copyInto(pmt,5)
+        val delivery = JSONObject().put("id",id).put("page",document).put("clear_hls",root).put("clear_files",JSONArray())
+        val media = JSONObject().put("width",1280).put("height",720).put("duration",10)
+        val reads = mutableListOf<String>()
+        fun resolve(playlist: String): JSONObject? {
+            val resources = mapOf(root to master.toByteArray(), leaf to playlist.toByteArray(), segment to (pmt + packets()))
+            return WebVideoNetworkCapture({ uri, headers, _ ->
+                reads.add(uri.toString())
+                assertEquals(mapOf("referer" to document), headers)
+                uri to resources.getValue(uri.toString())
+            }, { true }).resolvePublishedCctv(media, delivery, JSONObject().put("cookie","browser-only"))
+        }
+        val selected = WebVideoFormats.select(WebVideoPage("cctv",id,document), resolve(body)!!) { true }.video
+        assertEquals(URI(leaf), selected.url)
+        assertEquals(704 to 396, selected.width to selected.height)
+        assertEquals(body, selected.browserManifest)
+        assertEquals(listOf(root,leaf,segment), reads)
+        assertNull(resolve(body.replace("#EXTINF", "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF")))
+        assertNull(resolve(body.replace("0.ts",directory.replace(id,"b".repeat(32)) + "0.ts")))
+        assertNull(resolve(body.replace("10,", "9,")))
     }
     @Test fun hevcMain10SpsReportsCroppedDimensionsAcrossPackets() {
         assertEquals(864 to 486,WebVideoTsDimensions.hevc(packets(nal=hevcSps),256))

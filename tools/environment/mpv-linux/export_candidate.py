@@ -51,6 +51,11 @@ def main():
                                              str(BUILDER/'prefix/arm64/lib/libavformat.so')], text=True)
     if not re.search(r'\bT\s+avformat_thru3d_mkv_header_format(?:@@?[^\s]+)?\s*$', format_exports, re.M):
         raise ValueError('MVC MKV bounded header preflight is absent from libavformat')
+    # Selected by name only, so it exports no symbol: its registered name proves it was built.
+    if b'thru3d_ts_mvc\0' not in (BUILDER/'prefix/arm64/lib/libavformat.so').read_bytes():
+        raise ValueError('MVC transport-stream pairing demuxer is absent from libavformat')
+    if b'thru3d_fs3d\0' not in (BUILDER/'prefix/arm64/lib/libavfilter.so').read_bytes():
+        raise ValueError('Frame-sequential pairing filter is absent from libavfilter')
     for symbol in ['mpv_quest_pgs_api_version', 'mpv_quest_get_pgs', 'mpv_quest_text_queue_api_version', 'mpv_quest_pump_text_queue',
                    'mpv_quest_capture_api_version', 'mpv_quest_capture_owner', 'mpv_quest_capture_observe']:
         if not re.search(r'\bT\s+' + symbol + r'(?:@@?[^\s]+)?\s*$', exports, re.M):

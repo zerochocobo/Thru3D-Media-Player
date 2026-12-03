@@ -204,9 +204,11 @@ internal object WebVideoFormats {
         // The rendered MPD producer verifies that same explicit intent and the actual file.
         // Reddit's separate GIF path instead proves absence in its exact received container.
         val silentRedditGif=page.site=="reddit" && list.length()==1 && json.opt("browser_reddit_gif")==true && json.opt("browser_explicit_silent")==true
-        val silent = (page.site == "instagram" || silentRedditGif) && list.length() > 0 &&
+        val silentRenderedFile = page.site == "browser" && list.length() == 1 && json.opt("browser_verified_silent_file") == true
+        val silent = (page.site == "instagram" || silentRedditGif || silentRenderedFile) && list.length() > 0 &&
             (0 until list.length()).all { list.optJSONObject(it)?.optString("acodec") == "none" } &&
-            tracks.any { it.hasVideo && it.transport == "file" && (silentRedditGif || it.formatId.all(Char::isDigit) || json.optBoolean("browser_explicit_silent")) }
+            tracks.any { it.hasVideo && it.transport == "file" &&
+                (silentRedditGif || silentRenderedFile || it.formatId.all(Char::isDigit) || json.optBoolean("browser_explicit_silent")) }
         val playable = tracks.filter { it.hasVideo && (it.hasAudio || audio != null || silent) }
         val preference = compareBy<WebVideoTrack> { it.projectionHint.isNotEmpty() }.thenBy { it.height.toLong() * it.width }
             .thenBy { it.fps }.thenBy { it.bitrate }.thenBy { cdnPreference(it) }.thenBy { it.sourcePreference }

@@ -5,6 +5,8 @@ uniform sampler2D picture : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec2 image_size = vec2(1.0);
 uniform vec2 surface_size = vec2(1.0);
 uniform bool hovered = false;
+// Part of the picture shown (offset, scale): cards that fill their frame crop the centre.
+uniform vec4 crop = vec4(0.0, 0.0, 1.0, 1.0);
 
 void fragment() {
 	vec2 point = (UV - vec2(0.5)) * surface_size;
@@ -14,7 +16,7 @@ void fragment() {
 	vec2 inset = size * 0.5 - abs(local);
 	float edge = max(fwidth(min(inset.x, inset.y)), 0.0003);
 	float coverage = smoothstep(-edge, edge, min(inset.x, inset.y));
-	vec4 color = texture(picture, clamp(uv, vec2(0.0), vec2(1.0)));
+	vec4 color = texture(picture, crop.xy + clamp(uv, vec2(0.0), vec2(1.0)) * crop.zw);
 	float ink = color.a * coverage;
 	float shadow = 0.0;
 	if (hovered) {

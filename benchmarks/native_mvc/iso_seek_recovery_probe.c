@@ -94,7 +94,8 @@ int main(int argc, char **argv)
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
     int mkv = argc > 3 && !strcmp(argv[2], "--matroska");
-    int ret = avformat_open_input(&input, argv[1], av_find_input_format(mkv ? "matroska" : "bd_mvc"), NULL);
+    int ts = argc > 3 && !strcmp(argv[2], "--ts-mvc");
+    int ret = avformat_open_input(&input, argv[1], av_find_input_format(mkv ? "matroska" : ts ? "thru3d_ts_mvc" : "bd_mvc"), NULL);
     if (ret < 0) goto cleanup;
     if (!packet || !frame) { ret = AVERROR(ENOMEM); goto cleanup; }
     int stream = av_find_best_stream(input, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
@@ -104,7 +105,7 @@ int main(int argc, char **argv)
     if ((ret = avcodec_parameters_to_context(codec, input->streams[stream]->codecpar)) < 0 ||
         (ret = avcodec_open2(codec, codec->codec, NULL)) < 0) goto cleanup;
     const double ticks = 1.0 / av_q2d(input->streams[stream]->time_base);
-    for (int arg = mkv ? 3 : 2; arg < argc; arg++) {
+    for (int arg = mkv || ts ? 3 : 2; arg < argc; arg++) {
         char *end;
         double target = strtod(argv[arg], &end);
         if (end == argv[arg] || *end || !isfinite(target) || target < 0) { ret = AVERROR(EINVAL); break; }

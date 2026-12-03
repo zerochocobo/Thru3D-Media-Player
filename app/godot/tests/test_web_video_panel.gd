@@ -43,6 +43,11 @@ func _run() -> void:
 	menu._choose(menu.rows[3])
 	check(chosen == [[platform.web_state.uri, "测试视频"]], "Playback uses existing chosen signal and stable page identity")
 	check(not menu.visible, "Library closes when handing off to the existing player")
+	for route in ["browser_migu", "browser_cctv"]:
+		menu.web_video.result = {"state": "ready", "uri": "webvideo://capture/fixture", "title": "Fixture", "resolution_route": route}
+		menu.web_video.choose({"web_video": "play", "start_ms": 6033})
+		check(menu.collections.selected_entry.get("web_handoff_exact_start", false) == (route == "browser_migu"),
+			"Only Migu handoffs request precise startup")
 	menu.web_video.result = {"state": "error", "error_code": "site_rejected"}
 	check(menu.web_video.error_hint() == "网站拒绝视频请求，请重试",
 		"A website rejection explains the cause")

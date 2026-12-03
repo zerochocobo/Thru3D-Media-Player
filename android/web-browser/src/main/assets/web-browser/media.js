@@ -264,9 +264,9 @@
   const cctvPage = () => typeof Thru3DCctv !== 'undefined' && window===window.top && Thru3DCctv.page(location.href);
   let cctvEnabled = !!cctvPage(), cctvActionEnabled = false, cctvGraph = [];
   let cctvButton = null, cctvChoice = null, cctvClick = 0;
-  const currentCctv = video => {
+  const currentCctv = (video, includeSeeking = false) => {
     if (!cctvEnabled || !video) return null;
-    const data = Thru3DCctv.binding(document,video,cctvGraph,v=>encrypted.has(v) || !!v.mediaKeys);
+    const data = Thru3DCctv.binding(document,video,cctvGraph,v=>encrypted.has(v) || !!v.mediaKeys,includeSeeking);
     const request = data && network.find(r=>r.kind==='hls' && r.url===data.manifest &&
       r.original_url===r.url && Object.keys(r.headers || {}).length>0);
     return request ? {data,request} : null;
@@ -1270,6 +1270,7 @@
       return false;
     });
     const live = ordered.map(([v]) => v).filter(v => !v.ended && (v.currentSrc || v.readyState > 0));
+    const hasSeparateAudio = networkEnabled && document.querySelector("audio") !== null;
     if(niconicoEnabled&&typeof Thru3DNiconicoPlayer!=='undefined'&&typeof Thru3DNiconicoPlayer.declaration==='function'){
       const declared=live.filter(v=>!encrypted.has(v)&&v.videoWidth>0&&Thru3DNiconico.visible(v))
         .map(v=>Thru3DNiconicoPlayer.declaration(v,document)).filter(Boolean);
@@ -1431,13 +1432,13 @@
       if(tencent)tencentTargets.push({video,source:currentSource,epoch:epoch.id,key:tencent.id+':'+tencent.revision,page:tencent.page});
       const tencentClicked=!!tencent&&tencentChoice?.video===video&&tencentChoice.source===currentSource&&tencentChoice.epoch===epoch.id&&
         tencentChoice.key===tencent.id+':'+tencent.revision&&Date.now()-tencentChoice.at<15000;
-      const cctvBinding = !protectedMedia ? currentCctv(video) : null;
+      const cctvBinding = !protectedMedia ? currentCctv(video, true) : null;
       const cctv = cctvBinding?.data;
       if (cctv) {
         if (!requests.some(r=>r.url===cctv.manifest)) requests = [cctvBinding.request,...requests].slice(0,24);
-        cctvTargets.push({video,source:currentSource,epoch:epoch.id,revision:cctv.revision});
+        if (!video.seeking) cctvTargets.push({video,source:currentSource,epoch:epoch.id,revision:cctv.revision});
       }
-      const cctvClicked = !!cctv && cctvChoice?.video===video && cctvChoice.source===currentSource &&
+      const cctvClicked = !!cctv && !video.seeking && cctvChoice?.video===video && cctvChoice.source===currentSource &&
         cctvChoice.epoch===epoch.id && cctvChoice.revision===cctv.revision && Date.now()-cctvChoice.at<15000;
       const miguBinding = !protectedMedia ? currentMigu(video,live) : null;
       const migu = miguBinding?.data || null;
@@ -1528,6 +1529,9 @@
             Math.min(1, (box.right-x)/w), Math.min(1, (box.bottom-y)/h)]};
         })() : {}),
         protected: protectedMedia, frame: location.href, agent: navigator.userAgent,
+        rendered_http_file: networkEnabled && !protectedMedia && !resource && !hasSeparateAudio &&
+          /^https?:\/\//i.test(currentSource) && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
+          video.played?.length > 0 && !live.some(other => other !== video && !other.paused),
         network: biliRoom ? (biliLive?.request ? [biliLive.request, ...biliLive.masterRequests] : []) : requests,
         network_epoch: epoch.id, blob: currentSource.startsWith('blob:'),
         bilibili: biliMatched,
@@ -1583,7 +1587,7 @@
         playback: (() => {
           try {
             const q = video.getVideoPlaybackQuality?.();
-            return {ready_state:video.readyState,network_state:video.networkState,error_code:video.error?.code || 0,
+            return {ready_state:video.readyState,network_state:video.networkState,error_code:video.error?.code || 0,seeking:video.seeking,
               total_frames:q?.totalVideoFrames,dropped_frames:q?.droppedVideoFrames,
               decoded_frames:video.mozDecodedFrames,presented_frames:video.mozPresentedFrames};
           } catch (_) { return {}; }
@@ -1716,7 +1720,7 @@
       video.addEventListener('ended', () => { serverState.get(video).intent = false; changed(); });
       video.addEventListener("encrypted", () => { encrypted.add(video); changed(); });
       for (const event of ['emptied','resize']) video.addEventListener(event, () => clearBilibiliFrame(video));
-      for (const event of ["loadedmetadata", "resize", "durationchange", "play", "playing", "seeked", "pause", "emptied", "ended", "timeupdate"])
+      for (const event of ["loadedmetadata", "resize", "durationchange", "play", "playing", "seeking", "seeked", "pause", "emptied", "ended", "timeupdate"])
         video.addEventListener(event, changed);
       for (const event of ["loadeddata", "error"]) {
         video.addEventListener(event, () => { if (douyinPlaybackLog) changed(); });

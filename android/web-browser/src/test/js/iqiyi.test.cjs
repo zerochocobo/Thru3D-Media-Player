@@ -376,3 +376,22 @@ test('an ambiguous foreground, replaced feed programme on an old blob, and prote
   second.video.mediaKeys={};
   assert.equal(context.capture(view,page,dom).status,'not_decoded');
 });
+
+test('the original feed page can bind its first visible movie without a bootstrap ID',()=>{
+  const {first,second,view,dom}=feedFixture();
+  delete view.QiyiPlayerProphetData;
+  first.video.readyState=0;
+  assert.equal(context.capture(view,page,dom).status,'not_decoded');
+  first.video.readyState=4;
+  view.playback=second.sdk;
+  const current=context.capture(view,page,dom);
+  assert.equal(current.tvid,'42');assert.equal(current.feed,true);
+  assert.ok(context.bind(first.video,current));assert.equal(context.bind(second.video,current),null);
+  const segment={kind:'segment',at:Date.now(),url:'https://cdn.test/current.ts?qd_tvid=42&token=UNIT'};
+  assert.equal(context.matches(current,segment),true);
+  for(const url of [segment.url.replace('qd_tvid=42&',''),segment.url.replace('42','43')])
+    assert.equal(context.matches(current,{...segment,url}),false);
+  assert.equal(context.capture(view,'https://www.iqiyi.com/v_another.html',dom).status,'wrong_item');
+  view.QiyiPlayerProphetData={tvId:'43'};
+  assert.equal(context.capture(view,page,dom).status,'wrong_item');
+});

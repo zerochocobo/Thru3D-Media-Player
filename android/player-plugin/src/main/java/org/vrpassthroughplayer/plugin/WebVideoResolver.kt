@@ -200,6 +200,8 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 if (bilibiliBeta && !bilibiliEnabled && !douyinEnabled && !weiboEnabled && !tencentEnabled && !mangoEnabled && !miguEnabled && !cctvEnabled && !youkuEnabled && !iqiyiEnabled && !niconicoEnabled && !twitchEnabled && !tiktokEnabled && !instagramEnabled && !tedEnabled && !redbullEnabled && !naverEnabled && !redditEnabled && !streamableEnabled && !archiveEnabled && !odyseeEnabled && !dailymotionEnabled)
                     throw ExtractionFailure("browser_playback_required")
                 val browserQuality = networkEnabled || bilibiliEnabled || douyinEnabled || weiboEnabled || tencentEnabled || mangoEnabled || miguEnabled || cctvEnabled || youkuEnabled || iqiyiEnabled || niconicoEnabled || twitchEnabled || tiktokEnabled || instagramEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled
+                // CCTV validates the programme and complete timeline itself; its ordinary HLS can be smaller.
+                val requireBrowserQuality = browserQuality && !cctvEnabled
                 // The browser already selected this quality using the user's site session.
                 // Do not force its member/4K stream through the extractor's default 1080p cap.
                 val maxHeight = WebVideoBrowserCapture.maximumHeight(media, browserQuality, BuildConfig.DEBUG)
@@ -285,7 +287,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 }, capabilities, attempt::check, preserveTransportFailure = streamableEnabled, legacyFallback = {
                     if (browserQuality) null else legacy?.also { route = "browser_direct" }
                 })
-                if (browserQuality && !WebVideoNetworkCapture.keepsQuality(initial.video, media)) {
+                if (requireBrowserQuality && !WebVideoNetworkCapture.keepsQuality(initial.video, media)) {
                     if (page.site == "browser") throw unavailableCapture("quality", media)
                     throw ExtractionFailure("browser_playback_required")
                 }
@@ -320,6 +322,13 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                     if (latest.optBoolean("protected")) throw ExtractionFailure("protected_content")
                     if (latest.optString("capture_identity") != media.optString("capture_identity") || latest.optBoolean("network_enabled") != networkEnabled)
                         throw ExtractionFailure("browser_page_changed")
+                    if (page.site == "browser" && selected.silent) {
+                        val format = info.getJSONArray("formats").getJSONObject(0)
+                        val width = format.optInt("display_width", selected.video.width)
+                        if (latest.optString("source") != media.optString("source") ||
+                            !WebVideoNetworkCapture.matchesRenderedFile(latest, width, selected.video.height, selected.durationSeconds))
+                            throw ExtractionFailure("browser_stream_changed")
+                    }
                     if (media.optBoolean("server") && WebVideoBrowserCapture.serverPage(url, latest)?.url != page.url)
                         throw ExtractionFailure("browser_stream_changed")
                     if (pgc && WebVideoBilibiliCapture.episodePage(sourcePage, latest) != page)
@@ -387,7 +396,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                             pair.video.url != selected.video.url || pair.audio?.url != selected.audio?.url)
                             throw ExtractionFailure("browser_stream_changed")
                     }
-                    if (browserQuality && !WebVideoNetworkCapture.keepsQuality(selected.video, latest))
+                    if (requireBrowserQuality && !WebVideoNetworkCapture.keepsQuality(selected.video, latest))
                         throw ExtractionFailure("browser_quality_changing")
                 }
                 synchronized(this) {

@@ -28,6 +28,16 @@ internal class WebVideoNetworkCapture(
     var audioFiles = 0; private set
 
     companion object {
+        fun matchesRenderedFile(media: JSONObject, width: Int, height: Int, duration: Double): Boolean {
+            val renderedDuration = media.optDouble("duration")
+            return media.opt("rendered_http_file") == true && !media.optBoolean("protected") &&
+                !media.optBoolean("blob") && !media.optBoolean("server") &&
+                WebBrowserNetworkMedia.address(media.optString("source")) != null &&
+                width > 0 && height > 0 && width == media.optInt("width") && height == media.optInt("height") &&
+                duration.isFinite() && duration > 0 && renderedDuration.isFinite() && renderedDuration > 0 &&
+                kotlin.math.abs(duration - renderedDuration) <= maxOf(.1, renderedDuration * .0001)
+        }
+
         fun keepsQuality(track: WebVideoTrack, media: JSONObject): Boolean {
             if (media.optBoolean("bilibili_enabled") && media.optJSONObject("bilibili") != null) {
                 // Gecko's display pixels can differ from coded pixels (pixel aspect).
@@ -299,6 +309,76 @@ internal class WebVideoNetworkCapture(
         }
     }.getOrNull()
 
+    /** CCTV publishes separate plain media in the same metadata response as the
+     * browser's H5E stream. Only the plain media is suitable for the native decoder. */
+    internal fun resolvePublishedCctv(media: JSONObject, data: JSONObject, observedHeaders: JSONObject): JSONObject? {
+        val id = data.getString("id")
+        val duration = media.getDouble("duration")
+        val width = media.getInt("width")
+        val height = media.getInt("height")
+        val document = URI(data.getString("page"))
+        val headers = headers(observedHeaders).filterKeys { it in setOf("user-agent", "accept-language") } +
+            ("referer" to "${document.scheme}://${document.rawAuthority}${document.rawPath}")
+        val files = data.getJSONArray("clear_files")
+        for (i in 0 until files.length()) {
+            val uri = WebBrowserCctv.clearResource(files.getString(i), id, ".mp4") ?: continue
+            val selected = runCatching {
+                val resource = Resource(uri, "file", headers)
+                require(read(resource, true).first == uri)
+                probe(resource, media).takeIf {
+                    it.info.width == width && it.info.height == height && cctvCodecs(it.info.video, it.info.audio) &&
+                        kotlin.math.abs(it.info.duration - duration) <= .5
+                }
+            }.getOrNull()
+            if (selected != null) return info(media, listOf(selected.format))
+        }
+        val uri = WebBrowserCctv.clearResource(data.getString("clear_hls"), id, ".m3u8") ?: return null
+        return runCatching {
+            val (master, masterBody) = cctvPlaylist(Resource(uri, "hls", headers), id)
+            val lines = masterBody.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+            val variants = lines.withIndex().filter { it.value.startsWith("#EXT-X-STREAM-INF:") }.map { (i, line) ->
+                val resolution = attrs(line).getValue("RESOLUTION").split('x')
+                val w = resolution[0].toInt()
+                val h = resolution[1].toInt()
+                val target = lines.getOrNull(i + 1)?.let(master.uri::resolve) ?: error("Missing CCTV rendition")
+                require(WebBrowserCctv.clearResource(target.toString(), id, ".m3u8") != null)
+                Triple(target, w, h)
+            }
+            val (leaf, body) = if (variants.isEmpty()) master to masterBody else {
+                require(variants.size <= 16 && lines.none { it.startsWith("#EXT-X-MEDIA:") })
+                val selected = variants.filter { it.second in 1..width && it.third in 1..height }
+                    .maxByOrNull { it.second * it.third } ?: error("No CCTV rendition")
+                cctvPlaylist(Resource(selected.first, "hls", headers), id)
+            }
+            val timeline = body.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+            validateHls(timeline, duration)
+            require(timeline.none { it.substringBefore(':') in setOf("#EXT-X-MAP", "#EXT-X-BYTERANGE", "#EXT-X-GAP", "#EXT-X-DISCONTINUITY") })
+            val segments = timeline.filterNot { it.startsWith('#') }.map { line ->
+                WebBrowserCctv.clearResource(leaf.uri.resolve(line).toString(), id, ".ts") ?: error("Invalid CCTV segment")
+            }
+            require(segments.size in 1..2048 && segments.size == timeline.count { it.startsWith("#EXTINF:") })
+            val (sampleUrl, bytes) = read(Resource(segments.first(), "file", headers), true)
+            require(WebBrowserCctv.clearResource(sampleUrl.toString(), id, ".ts") != null)
+            val format = WebVideoContainer.transportStream(bytes) ?: error("Unknown CCTV tracks")
+            require(format.width in 1..width && format.height in 1..height && cctvCodecs(format.video, format.audio))
+            resources[leaf.uri] = leaf
+            val sized = JSONObject(media.toString()).put("width", format.width).put("height", format.height)
+            currentHlsLeaves(sized, mapOf(leaf to (leaf to body)), retainManifest = true)
+        }.getOrNull()
+    }
+
+    private fun cctvPlaylist(resource: Resource, id: String): Pair<Resource, String> {
+        val (final, body) = text(resource)
+        require(WebBrowserCctv.clearResource(final.uri.toString(), id, ".m3u8") != null && body.startsWith("#EXTM3U"))
+        require(body.lineSequence().map { it.trimStart().substringBefore(':') }.none {
+            it in setOf("#EXT-X-KEY", "#EXT-X-SESSION-KEY", "#EXT-X-DEFINE")
+        })
+        return final to body
+    }
+
+    private fun cctvCodecs(video: String, audio: String): Boolean =
+        video.substringBefore('.') in setOf("avc1", "hevc", "hvc1", "hev1") && audio == "mp4a.40.2"
+
     /** A validated received Naver JSON-MPD timeline translated to HLS for our existing
      * TS proxy. The export URL is a declaration, never a browser-observed HLS GET. */
     internal fun resolveDeclaredNaverTimeline(page: WebVideoPage,media: JSONObject,plan: WebBrowserNaver.Timeline): JSONObject? = runCatching {
@@ -382,6 +462,15 @@ internal class WebVideoNetworkCapture(
         }
         val muxed = probes.filter { it.info.video != "none" && it.info.audio != "none" }
         if (muxed.size == 1 && (direct != null || files.size == 1)) return info(media, listOf(muxed.single().format))
+        // An exact progressive file can be genuinely video-only. Never extend
+        // this exception to an unbound MSE or separate audio/video representation.
+        if (page.site == "browser" && direct != null) probes.singleOrNull()?.let { checked ->
+            val tracks = checked.info
+            if (checked.resource.uri == direct && tracks.video != "none" && tracks.audio == "none" &&
+                matchesRenderedFile(media, tracks.displayWidth, tracks.height, tracks.duration)) {
+                return info(media, listOf(checked.format)).put("browser_verified_silent_file", true)
+            }
+        }
         // Only pair whole representations with a site-supplied common content identity.
         // Same host/time proximity alone is insufficient (ads and preload commonly overlap).
         val groups = probes.groupBy { group(it.resource.uri) }

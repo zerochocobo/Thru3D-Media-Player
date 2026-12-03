@@ -145,6 +145,8 @@ internal object VideoLayerNative {
     @JvmStatic external fun colorScaleBias(): Boolean
     /** The instance enabled XR_QIYU_passthrough (iQIYI QIYU factory runtime). */
     @JvmStatic external fun qiyuPassthrough(): Boolean
+    /** layer_extensions.cpp: 0 normal launch, 1 hand trial without the extension, 2 with it. */
+    @JvmStatic external fun handTrial(): Int
     /** Starts/pauses QIYU passthrough: its layer's address, 0 when paused or absent, or a negative XrResult. */
     @JvmStatic external fun qiyuPassthroughLayer(enabled: Boolean): Long
     @JvmStatic external fun layerCount(): Int

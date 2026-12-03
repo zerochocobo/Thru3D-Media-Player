@@ -93,16 +93,20 @@ func _card_hover_pixels(before: Image, after: Image, button: Dictionary, camera:
 			if maxf(absf(a.r-b.r),maxf(absf(a.g-b.g),absf(a.b-b.b))) > 0.035: count += 1
 	return count
 
+## The detail page's Play is a hollow outline over the artwork: bright edge, see-through centre.
 func _check_play_outline(image: Image, camera: Camera3D, menu: Node) -> void:
-	var border := Vector2i(camera.unproject_position(menu.to_global(Vector3(0.19, 0.1715, 0.002))))
+	var play: Array = menu._buttons.filter(func(button): return button.target == Browser.ACTION + 30 and button.node.is_visible_in_tree())
+	check(play.size() == 1, "Detail page shows one Play button")
+	if play.size() != 1: return
+	var size: Vector2 = play[0].rect.size
+	var border := Vector2i(camera.unproject_position(play[0].node.to_global(Vector3(-size.x * 0.25, size.y / 2 - 0.0015, 0))))
 	var brightness := 0.0
 	for x in range(-1, 2):
 		for y in range(-1, 2):
 			var color := image.get_pixelv(border + Vector2i(x, y))
 			brightness = maxf(brightness, maxf(color.r, maxf(color.g, color.b)))
 	check(brightness > 0.35, "Play outline remains visible over detail artwork")
-	var centre := Vector2i(camera.unproject_position(menu.to_global(Vector3(0.40, 0.135, 0.002))))
-	var inside := image.get_pixelv(centre)
+	var inside := image.get_pixelv(Vector2i(camera.unproject_position(play[0].node.to_global(Vector3(size.x * 0.35, 0, 0)))))
 	if Palette.light():
 		var background := Palette.color("panel")
 		check(Vector3(inside.r, inside.g, inside.b).distance_to(Vector3(background.r, background.g, background.b)) < 0.12, "Play outline keeps its centre transparent over light artwork")
@@ -176,12 +180,13 @@ func _check_detail_text(menu: Node, page: String, language: String) -> void:
 		check(more.size() == 1 and more[0].node.get_children().any(func(node): return node is Label3D and node.text == expected),
 			"Synopsis disclosure uses the visible localized label: " + language)
 	if page == "detail_title":
-		var titles: Array = menu._labels.filter(func(label): return label.position.is_equal_approx(Vector3(-0.015, 0.52, 0.007)))
-		var metadata: Array = menu._labels.filter(func(label): return is_equal_approx(label.position.x, -0.015) and label.font_size == 16 * menu.TEXT_RASTER_SCALE)
-		check(titles.size() == 1 and titles[0].text.contains("\n"), "Long film title wraps into two lines: " + language)
+		var header: Node3D = b.gallery.detail_page.sections[0].node
+		var titles: Array = header.get_children().filter(func(label): return label is Label3D and label.font_size == b.gallery.DETAIL_TITLE_SIZE * menu.TEXT_RASTER_SCALE)
+		var metadata: Array = header.get_children().filter(func(label): return label is Label3D and label.font_size == 16 * menu.TEXT_RASTER_SCALE)
+		check(titles.size() == 1 and titles[0].text.count("\n") <= 1, "Long film title takes at most two lines: " + language)
 		if titles.size() == 1 and metadata.size() == 1:
 			var title: Label3D = titles[0]; var meta: Label3D = metadata[0]
-			check(title.get_aabb().size.x <= 0.81, "Larger title stays within its column: " + language)
+			check(title.get_aabb().size.x <= b.gallery.detail_page.RIGHT - b.gallery.detail_page.TEXT_LEFT + 0.005, "Larger title stays within its column: " + language)
 			check(title.position.y + title.get_aabb().position.y > meta.position.y + meta.get_aabb().end.y + 0.005,
 				"Two-line film title clears the metadata: " + language)
 	if page in ["overview", "overview_end"]:
@@ -239,8 +244,9 @@ func _run() -> void:
 		var texture := ImageTexture.create_from_image(image)
 		for width in [256, 512, 1024]: b.textures[b._request_image_key(b._image_request({"cover_image": item.merged({"max_width": width})}))] = texture
 	for i in 6:
-		actors.append({"id": "actor%d" % i, "name": ["林雨", "周明", "沈青", "顾川", "陈月", "叶星"][i], "has_cover": true})
-		b.textures["profile/actor%d" % i] = b.textures["profile/%d" % (i + 1)]
+		# The last performer has no photo and shows an initial.
+		actors.append({"id": "actor%d" % i, "name": ["林雨", "周明", "沈青", "顾川", "陈月", "Ye Xing"][i], "has_cover": i < 5})
+		if i < 5: b.textures["profile/actor%d" % i] = b.textures["profile/%d" % (i + 1)]
 	b.home_data = {"recent": [], "resume": [], "recent_opened": movies, "libraries": libraries}
 	for i in movies.size():
 		var movie: Dictionary = movies[i]
@@ -250,9 +256,38 @@ func _run() -> void:
 		for width in [128, 512]:
 			b.textures[b._request_image_key(b._image_request({"cover_image": poster.merged({"max_width": width})}))] = b.textures["profile/" + str(movie.id)]
 			b.textures[b._request_image_key(b._image_request({"cover_image": thumb.merged({"max_width": width})}))] = b.textures[b._request_image_key(b._image_request({"cover_image": images[i % images.size()].merged({"max_width": 256})}))]
+	# Home "Latest" rows and the banner: each film gets a wide backdrop.
+	var latest_movies: Array = []
+	var latest_series: Array = []
+	for i in movies.size():
+		var movie: Dictionary = movies[i]
+		var backdrop := {"id": str(movie.id), "image_type": "Backdrop", "image_index": 0, "image_tag": "bd"}
+		var wide := Image.create(640, 360, false, Image.FORMAT_RGB8)
+		var hue := 0.52 + i * 0.07
+		for y in 360:
+			for x in 640:
+				var color := Color.from_hsv(fmod(hue, 1.0), 0.45, 0.55 - float(y) / 1000.0)
+				var d := Vector2(x - 430, y - 120).length()
+				if d < 90: color = color.lerp(Color.from_hsv(fmod(hue + 0.12, 1.0), 0.2, 0.92), (1.0 - d / 90.0) * 0.85)
+				if y > 240 + sin(float(x) / 60.0 + i) * 35: color = color.darkened(0.5)
+				wide.set_pixel(x, y, color)
+		b.textures[b._request_image_key(b._image_request({"cover_image": backdrop.merged({"max_width": 1024})}))] = ImageTexture.create_from_image(wide)
+		var latest_movie: Dictionary = movie.duplicate(true)
+		latest_movie.image_variants = movie.image_variants.merged({"Backdrop": backdrop}, true); latest_movie.year = 2026 - i
+		latest_movie.description = "当暮色落在城市边缘，一场安静的旅程缓缓展开。沿着群山与海岸，寻找生活中的细微光芒，也寻找迟迟未寄出的那封信。"
+		latest_movie.rating = 78 - i
+		latest_movies.append(latest_movie)
+		latest_series.append(movie.merged({"id": "series%d" % i, "title": names[(i + 3) % names.size()] + "（剧集）", "container": true, "type": "Series"}, true))
+		b.textures[b._request_image_key(b._image_request({"cover_image": movie.cover_image.merged({"id": "series%d" % i, "max_width": 512}, true)}))] = b.textures["profile/%d" % ((i + 3) % 8 + 1)]
+	for series in latest_series: series.cover_image = series.cover_image.merged({"id": series.id}, true); series.image_variants = {"Primary": series.cover_image}
+	var latest := [{"library": libraries[0], "items": latest_movies}, {"library": libraries[1], "items": latest_series}]
+	# QUEST_SERVER_PREVIEW_ONLY="zh:detail,detail_images" renders just those (a quick look while iterating).
+	var only := OS.get_environment("QUEST_SERVER_PREVIEW_ONLY")
 	for language in ["zh", "zh_Hant", "en", "ja"]:
+		if not only.is_empty() and language != only.get_slice(":", 0): continue
 		preload("res://scripts/i18n.gd").use(language)
-		for page in ["servers", "server_settings", "home_settings", "home", "home_more", "home_single", "home_recent_more", "home_empty", "scenes", "scenes_small", "scenes_large", "scenes_thumb", "scenes_list", "sort", "facets", "candidates", "folders", "folders_sources", "detail", "detail_favorite", "detail_cd2", "detail_parts_more", "detail_images", "detail_long", "detail_title", "overview", "overview_end", "picture", "filters", "filters_sources", "options", "saved", "search", "favorites"]:
+		for page in ["servers", "server_settings", "home_settings", "home", "home_scrolled", "home_classic", "home_more", "home_single", "home_recent_more", "home_empty", "scenes", "scenes_small", "scenes_large", "scenes_thumb", "scenes_list", "sort", "facets", "candidates", "folders", "folders_sources", "detail", "detail_favorite", "detail_cd2", "detail_parts_more", "detail_images", "detail_long", "detail_title", "overview", "overview_end", "picture", "filters", "filters_sources", "options", "saved", "search", "favorites"]:
+			if not only.is_empty() and not page in only.get_slice(":", 1).split(","): continue
 			b.view = page; b.query = {"page": 1, "q": "", "all_tags": true}; b.folder_path.clear(); b.entries = movies.duplicate(true); b.candidates = []; b.detail = {}
 			b.sort_query.clear()
 			b.settings_open = page in ["server_settings", "home_settings"]
@@ -273,6 +308,9 @@ func _run() -> void:
 			b.gallery.recent_start = 4 if page == "home_recent_more" else 0
 			b.home_data.libraries = [libraries[0].merged({"title": "Movie"}, true)] if page in ["home_single", "home_empty"] else libraries
 			b.home_data.recent_opened = [] if page == "home_empty" else movies
+			# "Latest" rows come from Emby and Jellyfin; home_classic is a server without them (Plex).
+			b.home_data.latest = [] if page in ["home_classic", "home_single", "home_empty"] else latest
+			b.gallery.home_page.reset()
 			if page.begins_with("home_"): b.view = "home"
 			b.library_id = "" if b.view == "home" else "lib1"
 			if page in ["detail", "detail_favorite", "detail_cd2", "detail_parts_more", "detail_images", "detail_long", "detail_title", "overview", "overview_end", "picture"]:
@@ -295,6 +333,9 @@ func _run() -> void:
 			if page == "favorites": b.view = "scenes"; b.query.favorites = true; b.entries = []; b.total = 0
 			else: b.total = 250
 			menu._reset_navigation(); menu.refresh()
+			if page == "home_scrolled": b.gallery.home_page.step(1); b.gallery.home_page.step(1); b.gallery.home_page.settle()
+			# Detail pages share one page object here (no real navigation), so each starts from the top.
+			if b.gallery.rich_detail(): b.gallery.detail_page.scroll_to(b.gallery.detail_page.max_scroll() if page == "detail_images" else 0.0); b.gallery.detail_page.settle()
 			if page == "detail": capture_detail = b.detail.duplicate(true)
 			check(menu._side.visible == (not b.focused() or b.sources_open), "Source navigation follows the explicit choice: " + language + "/" + page)
 			if b.media_content() and not b.sorting():

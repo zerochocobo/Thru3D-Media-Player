@@ -16,6 +16,7 @@ const MAPPING := 3
 const REPLAY := 7070
 const PINCH_HAND := 7071
 const PINCH_HANDS := ["left_hand", "right_hand", "both"]
+const HAND_TRIAL := 7075
 const SCENE := 7100
 const LAYER := 7110
 const SLOT := 7200
@@ -50,6 +51,10 @@ var pending: Dictionary = {}
 var selection: Dictionary = {}
 var notice := ""
 var demo: Node3D
+## hand_trial.gd, set by the player. Offered on PICO OS 6 only: one run with the headset's own hand ray
+## and pinch, always behind a restart; a second press confirms it.
+var hand_trial: RefCounted
+var trial_armed := false
 
 func _init(owner: Node3D) -> void: menu = owner
 
@@ -57,7 +62,7 @@ func active() -> bool:
 	return menu.visible and menu.section == menu.Section.SETTINGS and menu.tab == menu.CONTROLS_TAB
 
 func reset() -> void:
-	pending.clear(); selection.clear(); notice = ""; capture_slot = ""
+	pending.clear(); selection.clear(); notice = ""; capture_slot = ""; trial_armed = false
 
 func modal() -> bool:
 	return not pending.is_empty() or not menu.choices.opened.is_empty() or not capture_slot.is_empty()
@@ -186,6 +191,12 @@ func action(target: int) -> bool:
 	if mode == 1 and target in range(PINCH_HAND, PINCH_HAND + 3):
 		bindings.pinch_hand = PINCH_HANDS[target - PINCH_HAND]
 		save(); menu.refresh(); return true
+	if mode == 1 and target == HAND_TRIAL and hand_trial and hand_trial.offered:
+		if hand_trial.state == hand_trial.UNAVAILABLE: return true
+		if not trial_armed:
+			trial_armed = true; menu._draw(); return true
+		trial_armed = false
+		menu.setting_changed.emit("hand_trial", not hand_trial.active()); return true
 	if target in range(MODE, MODE + MODES.size()):
 		if target - MODE == 2: return true
 		menu.choices.reset(); mode = target - MODE; menu.scroll = 0; reset(); menu.refresh(); return true
@@ -293,6 +304,7 @@ func draw() -> void:
 		if not pending.is_empty(): draw_conflict()
 		menu._update_highlights(); return
 	if mode == 1:
+		if hand_trial and hand_trial.offered: draw_hand_trial()
 		label("Picture gesture hand", Vector2(-0.51, 0.265), 18, INK, menu, 0.49)
 		for i in PINCH_HANDS.size():
 			menu._button(PINCH_HAND + i, I18n.t(["Left hand", "Right hand", "Both hands"][i]),
@@ -522,6 +534,14 @@ func label(text: String, point: Vector2, size: int, color: Color, parent: Node3D
 	var result: Label3D = menu._label(menu._fit_title(value, "", width, size), Vector3(point.x, point.y, 0.008), size, parent if parent else menu)
 	result.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; result.modulate = color
 	return result
+
+func draw_hand_trial() -> void:
+	var on: bool = hand_trial.active()
+	var missing: bool = hand_trial.state == hand_trial.UNAVAILABLE
+	var text := "Not supported on this headset" if missing else "Restart?" if trial_armed else "Native gestures (experimental)"
+	menu._button(HAND_TRIAL, I18n.t(text), Vector2(0.555, 0.35), Vector2(0.50, 0.065), not missing, "", on)
+	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
+	menu._tips[HAND_TRIAL] = I18n.t("On for this run; the next start returns to the default" if on else "Restarts to try the headset's own hand ray and pinch once")
 
 func draw_gesture() -> void:
 	var row: Dictionary = GESTURES[selected_gesture]

@@ -1,0 +1,608 @@
+diff --git a/android/player-plugin/src/main/AndroidManifest.xml b/android/player-plugin/src/main/AndroidManifest.xml
+--- a/android/player-plugin/src/main/AndroidManifest.xml
++++ b/android/player-plugin/src/main/AndroidManifest.xml
+@@ -52,11 +52,6 @@
+                 <data android:mimeType="video/*" />
+             </intent-filter>
+         </activity>
+-        <!-- Restart helper: its own process and task, so it outlives the old instance it replaces. -->
+-        <activity android:name="org.vrpassthroughplayer.plugin.RelaunchActivity"
+-            android:exported="false" android:process=":relaunch" android:taskAffinity=":relaunch"
+-            android:excludeFromRecents="true" android:noHistory="true"
+-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+         <service android:name="org.vrpassthroughplayer.plugin.VoiceCloneService"
+             android:exported="false" android:process=":voice_clone" android:stopWithTask="true" />
+         <service android:name="org.vrpassthroughplayer.plugin.AirplayReceiverService"
+diff --git a/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/HandTrial.kt b/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/HandTrial.kt
+--- a/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/HandTrial.kt
++++ b/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/HandTrial.kt
+@@ -27,15 +27,4 @@
+     }
+ 
+     fun disarm(filesDir: File) { runCatching { File(filesDir, REQUEST).delete() } }
+-
+-    /** Android 16: PICO OS 6 (Space Pro). On PICO 4 / 4 Ultra (Android 14) the trial lost the
+-     * controllers and the runtime's pinch flickered (log TW55YY5H), so they are not offered it.
+-     * `adb shell setprop debug.vrpp.hand_trial 1` offers it anywhere, `0` nowhere. */
+-    const val OS6_API = 36
+-
+-    fun offered(manufacturer: String?, brand: String?, api: Int, property: String?): Boolean = when (property) {
+-        "1" -> true
+-        "0" -> false
+-        else -> UsbClaimPolicy.pico(manufacturer, brand) && api >= OS6_API
+-    }
+ }
+diff --git a/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/QuestPlayerPlugin.kt b/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/QuestPlayerPlugin.kt
+--- a/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/QuestPlayerPlugin.kt
++++ b/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/QuestPlayerPlugin.kt
+@@ -7,8 +7,6 @@
+ import android.content.Intent
+ import android.content.IntentFilter
+ import android.os.BatteryManager
+-import android.os.Handler
+-import android.os.Looper
+ import android.media.AudioManager
+ import android.text.format.DateFormat
+ import androidx.media3.common.util.UnstableApi
+@@ -671,11 +669,7 @@
+         if (!closed.get()) runOnHostThread {
+             val host = activity as? GodotHost ?: return@runOnHostThread
+             webBrowser.shutdownForAppExit {
+-                val current = activity
+-                if (restart && current != null && RelaunchActivity.preferred() && RelaunchActivity.start(current)) {
+-                    // RelaunchActivity kills this process; if it never does, fall back to Godot's restart.
+-                    Handler(Looper.getMainLooper()).postDelayed({ host.onGodotRestartRequested(godot) }, RelaunchActivity.FALLBACK_MS)
+-                } else if (restart) host.onGodotRestartRequested(godot) else host.onGodotForceQuit(godot)
++                if (restart) host.onGodotRestartRequested(godot) else host.onGodotForceQuit(godot)
+             }
+         }
+     }
+@@ -688,11 +682,6 @@
+         val context = activity?.applicationContext ?: return false
+         return HandTrial.arm(context.filesDir, android.os.Process.myUid(), context.packageName, android.os.SystemClock.elapsedRealtime())
+     }
+-
+-    @UsedByGodot fun hand_trial_offered(): Boolean = HandTrial.offered(android.os.Build.MANUFACTURER, android.os.Build.BRAND,
+-        android.os.Build.VERSION.SDK_INT, runCatching {
+-            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.vrpp.hand_trial") as? String
+-        }.getOrNull())
+ 
+     @UsedByGodot fun disarm_hand_trial() { activity?.applicationContext?.let { HandTrial.disarm(it.filesDir) } }
+ 
+diff --git a/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/RelaunchActivity.kt b/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/RelaunchActivity.kt
+--- a/android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/RelaunchActivity.kt
++++ /dev/null
+@@ -1,98 +0,0 @@
+-package org.vrpassthroughplayer.plugin
+-
+-import android.app.Activity
+-import android.app.ActivityManager
+-import android.content.Context
+-import android.content.Intent
+-import android.os.Build
+-import android.os.Bundle
+-import android.os.Handler
+-import android.os.Looper
+-import android.os.Process
+-import android.os.SystemClock
+-import android.util.Log
+-import java.io.File
+-
+-/**
+- * Restart that starts the new instance only after the old process is gone.
+- *
+- * Godot's ProcessPhoenix starts the launch intent first and kills the old process right after. While
+- * the old process is still alive the system can hand the new activity to it, and the kill then takes
+- * the new activity with it. PICO OS 6 (Space Pro, Android 16, log FEQS6G48) ended there: both
+- * processes gone and nothing relaunched; PICO 4 Ultra came back after 8 s. Here the old process is
+- * killed first, and this activity, still visible in its own task, starts the launch intent once the
+- * system no longer lists the process.
+- */
+-class RelaunchActivity : Activity() {
+-    private val handler = Handler(Looper.getMainLooper())
+-    private var victim = -1
+-    private var deadline = 0L
+-    private var started = false
+-
+-    override fun onCreate(savedInstanceState: Bundle?) {
+-        super.onCreate(savedInstanceState)
+-        victim = intent?.getIntExtra(EXTRA_PID, -1) ?: -1
+-        deadline = SystemClock.elapsedRealtime() + WAIT_MS
+-        if (victim > 0 && victim != Process.myPid()) Process.killProcess(victim)
+-        handler.post(::poll)
+-    }
+-
+-    private fun poll() {
+-        if (started) return
+-        if (alive(victim) && SystemClock.elapsedRealtime() < deadline) { handler.postDelayed(::poll, POLL_MS); return }
+-        // The system learns of the death through a binder callback; give it one more beat.
+-        handler.postDelayed(::relaunch, SETTLE_MS)
+-    }
+-
+-    private fun relaunch() {
+-        if (started) return
+-        started = true
+-        runCatching {
+-            val launch = packageManager.getLaunchIntentForPackage(packageName) ?: error("no launch activity")
+-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+-            startActivity(launch)
+-        }.onFailure { Log.w(TAG, "Relaunch failed", it) }
+-        finishAndRemoveTask()
+-        Runtime.getRuntime().exit(0)
+-    }
+-
+-    private fun alive(pid: Int): Boolean {
+-        if (pid <= 0) return false
+-        if (File("/proc/$pid").exists()) return true
+-        val manager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+-        return runCatching { manager.runningAppProcesses.orEmpty().any { it.pid == pid } }.getOrDefault(false)
+-    }
+-
+-    companion object {
+-        private const val TAG = "QuestRelaunch"
+-        const val EXTRA_PID = "relaunch_pid"
+-        private const val WAIT_MS = 3000L
+-        private const val POLL_MS = 50L
+-        private const val SETTLE_MS = 250L
+-        /** How long the old process waits to be killed before it falls back to Godot's restart. */
+-        const val FALLBACK_MS = 5000L
+-
+-        /**
+-         * PICO uses this path; elsewhere Godot's restart is kept, since it works there.
+-         * `adb shell setprop debug.vrpp.relaunch 1` forces this path, `0` forces Godot's.
+-         */
+-        fun preferred(manufacturer: String?, brand: String?, property: String?): Boolean = when (property) {
+-            "1" -> true
+-            "0" -> false
+-            else -> UsbClaimPolicy.pico(manufacturer, brand)
+-        }
+-
+-        fun preferred(): Boolean = preferred(Build.MANUFACTURER, Build.BRAND, runCatching {
+-            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+-                .invoke(null, "debug.vrpp.relaunch") as? String
+-        }.getOrNull())
+-
+-        /** Started from the visible old instance; false when the activity could not be started. */
+-        fun start(host: Activity): Boolean = runCatching {
+-            host.startActivity(Intent(host, RelaunchActivity::class.java)
+-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+-                .putExtra(EXTRA_PID, Process.myPid()))
+-            true
+-        }.onFailure { Log.w(TAG, "Relaunch activity did not start", it) }.getOrDefault(false)
+-    }
+-}
+diff --git a/android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/HandTrialTest.kt b/android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/HandTrialTest.kt
+--- a/android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/HandTrialTest.kt
++++ b/android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/HandTrialTest.kt
+@@ -41,16 +41,4 @@
+             HandTrial.disarm(directory)
+         } finally { directory.deleteRecursively() }
+     }
+-
+-    @Test fun offeredOnPicoOs6Only() {
+-        assertTrue(HandTrial.offered("PICO", "Pico", 36, ""))
+-        assertFalse(HandTrial.offered("PICO", "Pico", 34, ""))
+-        assertFalse(HandTrial.offered("PICO", "Pico", 29, null))
+-        assertFalse(HandTrial.offered("Oculus", "oculus", 36, ""))
+-    }
+-
+-    @Test fun theDebugPropertyDecidesWhenSet() {
+-        assertTrue(HandTrial.offered("Oculus", "oculus", 34, "1"))
+-        assertFalse(HandTrial.offered("PICO", "Pico", 36, "0"))
+-    }
+ }
+diff --git a/android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/RelaunchActivityTest.kt b/android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/RelaunchActivityTest.kt
+--- a/android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/RelaunchActivityTest.kt
++++ /dev/null
+@@ -1,22 +0,0 @@
+-package org.vrpassthroughplayer.plugin
+-
+-import org.junit.Assert.assertFalse
+-import org.junit.Assert.assertTrue
+-import org.junit.Test
+-
+-class RelaunchActivityTest {
+-    @Test fun picoRestartsThroughTheHelper() {
+-        assertTrue(RelaunchActivity.preferred("PICO", "Pico", ""))
+-        assertTrue(RelaunchActivity.preferred("Pico", null, null))
+-    }
+-
+-    @Test fun otherHeadsetsKeepGodotsRestart() {
+-        assertFalse(RelaunchActivity.preferred("Oculus", "oculus", ""))
+-        assertFalse(RelaunchActivity.preferred(null, null, null))
+-    }
+-
+-    @Test fun theDebugPropertyOverridesTheDevice() {
+-        assertTrue(RelaunchActivity.preferred("Oculus", "oculus", "1"))
+-        assertFalse(RelaunchActivity.preferred("PICO", "Pico", "0"))
+-    }
+-}
+diff --git a/app/godot/scripts/controls_page.gd b/app/godot/scripts/controls_page.gd
+--- a/app/godot/scripts/controls_page.gd
++++ b/app/godot/scripts/controls_page.gd
+@@ -51,7 +51,7 @@
+ var selection: Dictionary = {}
+ var notice := ""
+ var demo: Node3D
+-## hand_trial.gd, set by the player. Offered on PICO OS 6 only: one run with the headset's own hand ray
++## hand_trial.gd, set by the player. Offered on PICO only: one run with the headset's own hand ray
+ ## and pinch, always behind a restart; a second press confirms it.
+ var hand_trial: RefCounted
+ var trial_armed := false
+diff --git a/app/godot/scripts/hand_gesture_diagnostics.gd b/app/godot/scripts/hand_gesture_diagnostics.gd
+--- a/app/godot/scripts/hand_gesture_diagnostics.gd
++++ b/app/godot/scripts/hand_gesture_diagnostics.gd
+@@ -19,7 +19,7 @@
+ const EVENTS_PER_MINUTE := 20
+ const SUMMARY_MS := 30000
+ const COUNTERS := ["pinches", "released", "clean", "lost", "source_changed", "near_misses", "unarmed", "ray_lost",
+-	"off_target_presses", "slid_off", "represses", "lock_consumed", "runtime_pinches", "absorbed"]
++	"off_target_presses", "slid_off", "represses", "lock_consumed", "runtime_pinches"]
+ 
+ var recent: Array[Dictionary] = []
+ var totals := {}
+@@ -57,8 +57,6 @@
+ 	var gesture: Dictionary = state.gesture
+ 	if not gesture.is_empty():
+ 		if is_finite(ratio): gesture.min_ratio = minf(float(gesture.get("min_ratio", INF)), ratio)
+-		if sample.get("pinch_value") is float and gesture.has("press_value"):
+-			gesture.min_value = snappedf(minf(float(gesture.get("min_value", 1.0)), sample.pinch_value), 0.01)
+ 		if tracked: gesture.max_travel = maxf(float(gesture.max_travel), _angle(gesture._direction, pointer.ray[1]))
+ 		if event.get("released", false):
+ 			_finish(now, hand, gesture, "released", pointer, probe)
+@@ -81,8 +79,6 @@
+ 			"_direction": pointer.ray[1], "max_travel": 0.0,
+ 			"press_ratio": _ratio(ratio), "min_ratio": float(attempt.get("min_ratio", ratio)),
+ 			"close_ms": now - int(attempt.get("start_ms", now)), "press": _public(context), "_hit": context.get("_hit")}
+-		# The runtime's pinch_ext/value on PICO (hand_pointer.gd runtime_value_pinch).
+-		if sample.get("pinch_value") is float: gesture["press_value"] = snappedf(sample.pinch_value, 0.01)
+ 		if not context.get("on_menu", false) and not str(context.get("menu", "")).is_empty(): _count("off_target_presses")
+ 		if int(state.released_ms) >= 0 and now - int(state.released_ms) <= REPRESS_MS:
+ 			gesture["repress_ms"] = now - int(state.released_ms)
+@@ -121,11 +117,7 @@
+ 		else: unarmed.min_ratio = minf(float(unarmed.min_ratio), ratio)
+ 	elif not unarmed.is_empty() and (not tracked or pointer.armed or (is_finite(ratio) and ratio > Pointer.RELEASE_RATIO)):
+ 		_end_unarmed(now, hand, state)
+-	# A re-close right after a release that the recognizer held back as the same pinch.
+-	if pointer.absorbing and not state.get("absorbing", false): _count("absorbed")
+-	state.absorbing = pointer.absorbing
+ 	var attempt: Dictionary = state.attempt
+-	if pointer.absorbing and not attempt.is_empty(): attempt.absorbed = true
+ 	# Only a hand seen open starts an attempt: the slack after a release is not a new pinch.
+ 	if not tracked or event.get("pressed", false): state.open = false
+ 	elif is_finite(ratio) and ratio > END_RATIO: state.open = true
+@@ -152,9 +144,8 @@
+ 		state.attempt = {}
+ 
+ func _near_miss(now: int, hand: String, attempt: Dictionary, ended: String) -> void:
+-	var absorbed: bool = attempt.get("absorbed", false)
+-	if not absorbed: _count("near_misses")
+-	_emit(now, {"kind": "absorbed" if absorbed else "near_miss", "hand": hand, "provider": "joints", "min_ratio": _ratio(float(attempt.min_ratio)),
++	_count("near_misses")
++	_emit(now, {"kind": "near_miss", "hand": hand, "provider": "joints", "min_ratio": _ratio(float(attempt.min_ratio)),
+ 		"closed_samples": int(attempt.closed_samples), "ms": now - int(attempt.start_ms), "ended": ended})
+ 
+ func _end_unarmed(now: int, hand: String, state: Dictionary) -> void:
+diff --git a/app/godot/scripts/hand_pointer.gd b/app/godot/scripts/hand_pointer.gd
+--- a/app/godot/scripts/hand_pointer.gd
++++ b/app/godot/scripts/hand_pointer.gd
+@@ -16,10 +16,6 @@
+ ## noisy PICO frame cannot click; brief joint dropouts hold the state instead of cancelling.
+ const CONFIRM_SAMPLES := 2
+ const JOINT_HOLD_SECONDS := 0.25
+-## A joint pinch that opens and closes again this soon after a release is one flickering pinch,
+-## not a second click (Space Pro FEQS6G48: 14% of pinches re-pressed within 300 ms, PICO 4 Pro 1%):
+-## the fingers must open again before the next press.
+-const REPRESS_SECONDS := 0.25
+ ## MRTK3 StabilizedRay half-life, in metres of sample movement rather than seconds.
+ const RAY_HALF_LIFE := 0.01
+ var source := "none"
+@@ -30,15 +26,6 @@
+ var _confirmed := 0
+ var _lost := 0.0
+ var _menu_down := false
+-var _since_release := INF
+-## Set while a re-close right after a release is held back until the fingers open again.
+-var absorbing := false
+-## PICO: the runtime's pinch_ext/value with PICO's own thresholds (its OpenXR pack presses above 0.8
+-## and releases at 0.25) instead of the runtime's boolean, which flickered with the fingers apart on
+-## PICO 4 Ultra (TW55YY5H). Set by the player; other runtimes keep their own boolean.
+-const RUNTIME_PRESS_VALUE := 0.8
+-const RUNTIME_RELEASE_VALUE := 0.25
+-static var runtime_value_pinch := false
+ ## PICO documents XR_EXT_hand_interaction only for PICO 4 Ultra, with a 5.13.0 pinch-ray
+ ## defect. A profile that stays silent while joints are tracked is distrusted for this run.
+ const RUNTIME_SILENCE_SECONDS := 0.5
+@@ -64,11 +51,6 @@
+ 	var result := {"source": "hand", "provider": "meta_aim" if meta else "hand_profile"}
+ 	if tracker == null: return result
+ 	var selected: Variant = tracker.get_input("index_pinch" if meta else "trigger_click")
+-	var value: Variant = null if meta or not runtime_value_pinch else tracker.get_input("trigger")
+-	if value is float and is_finite(value):
+-		# update() applies the release threshold once the pointer is down.
+-		result["pinch_value"] = value
+-		selected = value > RUNTIME_PRESS_VALUE
+ 	if not selected is bool: return result
+ 	result["pinched"] = selected
+ 	if meta:
+@@ -87,12 +69,6 @@
+ 	result["ray"] = [space * (transform.origin * scale), direction.normalized()]
+ 	result["pose"] = Transform3D((space.basis*transform.basis).orthonormalized(),result.ray[0])
+ 	return result
+-
+-## Stateless reading of a hand profile's select, for gestures that only need "is it pinched".
+-static func runtime_pinched(tracker: XRPositionalTracker) -> bool:
+-	var value: Variant = tracker.get_input("trigger") if runtime_value_pinch else null
+-	if value is float and is_finite(value): return value > RUNTIME_PRESS_VALUE
+-	return tracker.get_input("trigger_click") == true
+ 
+ static func is_optical(tracker: XRHandTracker) -> bool:
+ 	return tracker != null and tracker.has_tracking_data and tracker.hand_tracking_source in [
+@@ -176,7 +152,7 @@
+ 		blocked = meta_aim.get_input("system_gesture") == true or meta_aim.get_input("menu_gesture") == true or meta_aim.get_input("menu_pressed") == true
+ 	elif is_hand_profile(interaction, true):
+ 		provider = "hand_profile"
+-		pinched = pinched or runtime_pinched(interaction)
++		pinched = pinched or interaction.get_input("trigger_click") == true
+ 	var position: Vector3 = space * (points[XRHandTracker.HAND_JOINT_PALM] * scale)
+ 	var normal: Vector3 = space.basis * (index-pinky).cross(points[XRHandTracker.HAND_JOINT_PALM]-wrist)
+ 	if hand == "left_hand": normal = -normal
+@@ -255,10 +231,6 @@
+ 	var native := next_source == "hand" and next_provider in ["meta_aim", "hand_profile"]
+ 	var next_ray: Variant = input.get("ray")
+ 	var ratio := float(input.get("ratio", INF))
+-	if native and next_provider == "hand_profile" and input.get("pinch_value") is float:
+-		var value: float = input.pinch_value
+-		input = input.duplicate()
+-		input["pinched"] = value > (RUNTIME_RELEASE_VALUE if down and next_provider == provider else RUNTIME_PRESS_VALUE)
+ 	if next_ray != null and (not next_ray[0].is_finite() or not next_ray[1].is_finite() or next_ray[1].length_squared() < 0.001):
+ 		next_ray = null
+ 	if next_source == "hand" and ((native and not input.get("pinched") is bool) or (not native and not is_finite(ratio))): next_ray = null
+@@ -274,9 +246,6 @@
+ 		down = false
+ 		armed = false
+ 		_confirmed = 0
+-		_since_release = INF
+-		absorbing = false
+-	_since_release += clampf(delta, 0, 0.1)
+ 	source = next_source
+ 	provider = next_provider
+ 	var was_tracked := ray != null
+@@ -302,9 +271,7 @@
+ 		return event
+ 	# Reacquisition while pinching cannot activate anything. First open, then pinch.
+ 	var opening := ratio > RELEASE_RATIO
+-	if armed and not down and ratio <= PRESS_RATIO and _since_release < REPRESS_SECONDS: absorbing = true
+-	elif absorbing and opening: absorbing = false
+-	var closing := ratio <= PRESS_RATIO and not absorbing
++	var closing := ratio <= PRESS_RATIO
+ 	if (not armed and opening) or (armed and not down and closing) or (down and opening):
+ 		_confirmed += 1
+ 		if _confirmed >= CONFIRM_SAMPLES:
+@@ -314,7 +281,6 @@
+ 			elif down:
+ 				down = false
+ 				event.released = true
+-				_since_release = 0.0
+ 			else:
+ 				down = true
+ 				event.pressed = true
+@@ -364,7 +330,7 @@
+ 		provider = "meta_aim"; pinched = meta_aim.get_input("index_pinch") == true
+ 		blocked = meta_aim.get_input("system_gesture") == true or meta_aim.get_input("menu_gesture") == true or meta_aim.get_input("menu_pressed") == true
+ 	elif is_hand_profile(interaction, true):
+-		provider = "hand_profile"; pinched = runtime_pinched(interaction)
++		provider = "hand_profile"; pinched = interaction.get_input("trigger_click") == true
+ 	var thumb := XRHandTracker.HAND_JOINT_THUMB_TIP; var index := XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP
+ 	if tracker.get_hand_joint_flags(thumb) & POSITION_FLAGS == POSITION_FLAGS and tracker.get_hand_joint_flags(index) & POSITION_FLAGS == POSITION_FLAGS:
+ 		pinched = pinched or tracker.get_hand_joint_transform(thumb).origin.distance_to(tracker.get_hand_joint_transform(index).origin) < 0.022
+diff --git a/app/godot/scripts/hand_trial.gd b/app/godot/scripts/hand_trial.gd
+--- a/app/godot/scripts/hand_trial.gd
++++ b/app/godot/scripts/hand_trial.gd
+@@ -19,11 +19,10 @@
+ 
+ func start(plugin: Object, pico: bool) -> void:
+ 	_plugin = plugin
+-	if not (pico and PlatformMethods.supports(plugin, "arm_hand_trial") and PlatformMethods.supports(plugin, "hand_trial_state")): return
++	offered = pico and PlatformMethods.supports(plugin, "arm_hand_trial") and PlatformMethods.supports(plugin, "hand_trial_state")
++	if not offered: return
+ 	state = clampi(int(plugin.hand_trial_state()), COMPATIBLE, TRIAL)
+ 	if state != COMPATIBLE: Log.record("hand_trial", {"phase": "start", "enabled": state == TRIAL})
+-	# PICO OS 6 (Space Pro) only: on PICO 4 / 4 Ultra the trial lost the controllers (HandTrial.offered).
+-	offered = state != COMPATIBLE or (PlatformMethods.supports(plugin, "hand_trial_offered") and bool(plugin.hand_trial_offered()))
+ 
+ func active() -> bool: return state == TRIAL
+ 
+diff --git a/app/godot/scripts/main.gd b/app/godot/scripts/main.gd
+--- a/app/godot/scripts/main.gd
++++ b/app/godot/scripts/main.gd
+@@ -888,7 +888,6 @@
+ 		platform_plugin = Engine.get_singleton("QuestPlayer")
+ 		if PlatformMethods.supports(platform_plugin, "crash_trail"): DiagnosticLog.trail_sink = platform_plugin
+ 		hand_trial.start(platform_plugin, OS.has_feature("pico"))
+-		HandPointer.runtime_value_pinch = OS.has_feature("pico")
+ 		_sync_native_privacy()
+ 		_sync_server_report_interval()
+ 		if PlatformMethods.supports(platform_plugin, "set_ui_language"):
+diff --git a/app/godot/tests/test_hand_gesture_diagnostics.gd b/app/godot/tests/test_hand_gesture_diagnostics.gd
+--- a/app/godot/tests/test_hand_gesture_diagnostics.gd
++++ b/app/godot/tests/test_hand_gesture_diagnostics.gd
+@@ -3,7 +3,6 @@
+ ## pinch ratios; problem pinches, near misses and unarmed pinches are logged, clean ones only counted.
+ const Diagnostics := preload("res://scripts/hand_gesture_diagnostics.gd")
+ const Hand := preload("res://scripts/hand_pointer.gd")
+-const Pointer := Hand
+ const Log := preload("res://scripts/diagnostic_log.gd")
+ const Privacy := preload("res://scripts/media_privacy.gd")
+ var checks := 0
+@@ -42,9 +41,8 @@
+ func frames(ratio: Variant, count: int, direction := Vector3.FORWARD) -> void:
+ 	for i in count: frame(ratio, direction)
+ 
+-## Opens long enough first that the recognizer takes it as a new pinch (Hand.REPRESS_SECONDS).
+ func pinch() -> void:
+-	frames(0.8, 20); frames(0.1, 4); frames(0.8, 4)
++	frames(0.8, 3); frames(0.1, 4); frames(0.8, 4)
+ 
+ func logged() -> Array:
+ 	var events := []
+@@ -123,18 +121,9 @@
+ 
+ 	reset()
+ 	frames(0.8, 3); frames(0.1, 4); frames(0.35, 3); frames(0.1, 4); frames(0.8, 4)
+-	expect(trace.totals.get("pinches") == 1 and trace.totals.get("absorbed") == 1 and trace.totals.get("represses", 0) == 0,
+-		"A pinch that flickers open and closes again at once stays one pinch and is counted as absorbed")
+-	expect(logged().is_empty(), "With the fingers barely apart it writes nothing")
+-	reset()
+-	frames(0.8, 3); frames(0.1, 4); frames(0.8, 3); frames(0.1, 4); frames(0.8, 4)
+ 	events = logged()
+-	expect(events.size() == 1 and events[0].details.kind == "absorbed" and trace.totals.get("near_misses", 0) == 0,
+-		"A re-close after the fingers opened wide is logged as absorbed, not as a near miss")
+-	reset()
+-	frames(0.8, 3); frames(0.1, 4); frames(0.8, 20); frames(0.1, 4); frames(0.8, 4)
+-	events = logged()
+-	expect(events.size() == 1 and int(events[0].details.get("repress_ms", -1)) > Pointer.REPRESS_SECONDS * 1000 		and trace.totals.get("represses") == 1, "A second pinch just past the window still counts as a re-press")
++	expect(events.size() == 1 and events[0].details.kind == "pinch" and int(events[0].details.get("repress_ms", -1)) > 0 		and events[0].details.same_target, "A pinch that flickers open and closes again at once is logged")
++	expect(trace.totals.get("represses") == 1 and trace.totals.get("clean") == 1, "Only the second press counts as a re-press")
+ 	reset()
+ 	pinch(); frames(0.8, 30); pinch()
+ 	expect(logged().is_empty() and trace.totals.get("represses", 0) == 0, "Two unhurried pinches stay clean")
+diff --git a/app/godot/tests/test_hand_pointer.gd b/app/godot/tests/test_hand_pointer.gd
+--- a/app/godot/tests/test_hand_pointer.gd
++++ b/app/godot/tests/test_hand_pointer.gd
+@@ -50,10 +50,6 @@
+ 		for key in result: result[key] = result[key] or event[key]
+ 	return result
+ 
+-## Long enough open after a release that the next pinch is not a flicker of the last one.
+-func rest(pointer: RefCounted) -> void:
+-	for i in int(Hand.REPRESS_SECONDS * 72) + 2: pointer.update(sample(0.8), 1.0 / 72)
+-
+ func make_tracker() -> XRHandTracker:
+ 	var tracker := XRHandTracker.new()
+ 	tracker.name = "/user/hand_tracker/right"
+@@ -80,8 +76,7 @@
+ 
+ func frames(main: Node3D, tracker: XRHandTracker, center: Vector3, ratio: float) -> void:
+ 	move_hand(tracker, center, ratio)
+-	# An open hand rests past Hand.REPRESS_SECONDS, as between two real taps.
+-	for frame in (24 if ratio > Hand.RELEASE_RATIO else 8):
++	for frame in 8:
+ 		main._update_hand_input(1.0 / 72)
+ 		main._update_menu_pointer("right_hand")
+ 		main._update_grab()
+@@ -102,13 +97,7 @@
+ 	check(not settle(pointer, sample(0.28)).released and pointer.down, "Hysteresis ignores threshold jitter")
+ 	check(not pointer.update(sample(0.8), 0.014).released and pointer.down, "Single-frame opening noise does not release")
+ 	check(settle(pointer, sample(0.8)).released and not pointer.down, "Stable opening releases")
+-	check(not settle(pointer, sample(0.1)).pressed and not pointer.down, "Closing again right after a release is the same flickering pinch")
+-	check(not settle(pointer, sample(0.1)).pressed and not settle(pointer, sample(0.1)).pressed, "and stays one pinch however long it is held")
+-	settle(pointer, sample(0.8))
+-	check(settle(pointer, sample(0.1)).pressed, "Opening again allows the next pinch")
+-	settle(pointer, sample(0.8))
+-	rest(pointer)
+-	check(settle(pointer, sample(0.1)).pressed, "A pinch after the hand stayed open a moment presses at once")
++	settle(pointer, sample(0.1))
+ 	var lost := pointer.update({"source": "hand"}, 0.014)
+ 	check(not lost.cancelled and not lost.released and pointer.down and pointer.ray != null, "Brief joint dropout holds the pinch")
+ 	check(not settle(pointer, sample(0.1)).released and pointer.down, "Pinch continues after a brief dropout")
+@@ -438,34 +427,7 @@
+ 	tracker.set_input("trigger_click", false)
+ 	return tracker
+ 
+-func check_runtime_value() -> void:
+-	var tracker := make_action_hand(Hand.HAND_PROFILES[0])
+-	tracker.set_input("trigger", 0.0)
+-	var pointer := Hand.new()
+-	var step := func(value: float) -> Dictionary:
+-		tracker.set_input("trigger", value)
+-		tracker.set_input("trigger_click", value > 0.5)
+-		return pointer.update(Hand.runtime_sample(tracker, Transform3D.IDENTITY, 1, false), 0.014)
+-	Hand.runtime_value_pinch = true
+-	step.call(0.0)
+-	check(not step.call(0.6).pressed and not pointer.down, "PICO: a runtime value under 0.8 does not press")
+-	check(step.call(0.85).pressed, "PICO: above 0.8 presses")
+-	check(not step.call(0.5).released and pointer.down, "PICO: the pinch holds until the value is down to 0.25")
+-	var flicker := 0
+-	for value in [0.6, 0.85, 0.4, 0.9, 0.3]: flicker += int(step.call(value).pressed)
+-	check(flicker == 0 and pointer.down, "PICO: fingers wavering above 0.25 stay one pinch")
+-	check(step.call(0.2).released, "PICO: at 0.25 or below it releases")
+-	check(Hand.runtime_pinched(tracker) == false, "A gesture check reads the same value")
+-	tracker.set_input("trigger", 0.85)
+-	check(Hand.runtime_pinched(tracker), "and calls 0.85 pinched")
+-	Hand.runtime_value_pinch = false
+-	pointer = Hand.new()
+-	step.call(0.0)
+-	check(step.call(0.6).pressed, "Other runtimes keep the runtime's own select")
+-	Hand.runtime_value_pinch = false
+-
+ func check_runtime_input() -> void:
+-	check_runtime_value()
+ 	check(ProjectSettings.get_setting("xr/openxr/extensions/meta/hand_tracking_aim", false), "Meta official aim enabled")
+ 	check(ProjectSettings.get_setting("xr/openxr/extensions/hand_interaction_profile", false), "Standard hand interaction enabled")
+ 	var optical := make_tracker()
+diff --git a/app/godot/tests/test_hand_trial.gd b/app/godot/tests/test_hand_trial.gd
+--- a/app/godot/tests/test_hand_trial.gd
++++ b/app/godot/tests/test_hand_trial.gd
+@@ -1,5 +1,5 @@
+ extends SceneTree
+-## The PICO hand trial (hand_trial.gd): offered on PICO OS 6 only, one launch at a time, and a
++## The PICO hand trial (hand_trial.gd): offered on PICO packages only, one launch at a time, and a
+ ## trial nobody can point and select in gives up by itself. The settings entry asks before restarting.
+ const Trial := preload("res://scripts/hand_trial.gd")
+ const Menu := preload("res://scripts/library_menu.gd")
+@@ -14,11 +14,9 @@
+ 	var state := 0
+ 	var arms := 0
+ 	var armed := true
+-	var os6 := true
+-	var methods := ["arm_hand_trial", "hand_trial_state", "hand_trial_offered"]
++	var methods := ["arm_hand_trial", "hand_trial_state"]
+ 	func has_java_method(method: String) -> bool: return method in methods
+ 	func hand_trial_state() -> int: return state
+-	func hand_trial_offered() -> bool: return os6
+ 	func arm_hand_trial() -> bool:
+ 		arms += 1
+ 		return armed
+@@ -37,10 +35,10 @@
+ 		if entry is Dictionary and entry.event == "hand_trial": events.append(entry.details)
+ 	return events
+ 
+-func trial(state: int, pico := true, os6 := true) -> RefCounted:
++func trial(state: int, pico := true) -> RefCounted:
+ 	if FileAccess.file_exists(Log.path): DirAccess.remove_absolute(Log.path)
+ 	var plugin := Plugin.new()
+-	plugin.state = state; plugin.os6 = os6
++	plugin.state = state
+ 	var result := Trial.new()
+ 	result.start(plugin, pico)
+ 	return result
+@@ -60,15 +58,6 @@
+ 	var missing := Trial.new()
+ 	missing.start(null, true)
+ 	expect(not missing.offered and not missing.tick(30.0, true), "No plugin, no trial")
+-
+-	var pico4 := trial(Trial.COMPATIBLE, true, false)
+-	expect(not pico4.offered and not pico4.arm(), "PICO 4 / 4 Ultra (before OS 6) are not offered the trial")
+-	var older := Trial.new()
+-	var plain := Plugin.new(); plain.methods = ["arm_hand_trial", "hand_trial_state"]
+-	older.start(plain, true)
+-	expect(not older.offered, "A plugin that cannot tell the OS offers nothing")
+-	var leftover := trial(Trial.TRIAL, true, false)
+-	expect(leftover.offered and leftover.active(), "A trial launch still shows its entry, so it can be ended")
+ 
+ 	var normal := trial(Trial.COMPATIBLE)
+ 	expect(normal.offered and not normal.active() and logged().is_empty(), "A normal PICO launch is compatible and logs nothing")
+diff --git a/native/xr-layer/layer_extensions.cpp b/native/xr-layer/layer_extensions.cpp
+--- a/native/xr-layer/layer_extensions.cpp
++++ b/native/xr-layer/layer_extensions.cpp
+@@ -37,8 +37,7 @@
+ // once the extension is among the enabled ones (OpenXRAPI::is_top_level_path_supported).
+ constexpr const char* kHandInteraction = "XR_EXT_hand_interaction";
+ constexpr const char* kHandTrialRequest = "hand_trial_request";
+-// Two minutes: on PICO OS 6 the restart once only exited and the user reopened the app by hand (26 s).
+-constexpr long long kHandTrialValidMs = 120000;
++constexpr long long kHandTrialValidMs = 20000;
+ // OpenXRExtensionWrapper.register_extension_wrapper() in Godot 4.7's extension API.
+ constexpr GDExtensionInt kRegisterHash = 3218959716;
+ // OpenXRInteractionProfileMetadata.register_interaction_profile() and register_io_path() (4.7).

@@ -22,7 +22,8 @@ def apply_mvc_patch(ffmpeg, archive):
     subprocess.run(['python3', str(ROOT / 'tools/environment/Prepare-MvcDecoder.py')], check=True)
     names = ['libavcodec/allcodecs.c', 'libavcodec/codec_id.h', 'libavcodec/codec_desc.c',
              'libavcodec/Makefile', 'libavformat/allformats.c', 'libavformat/Makefile',
-             'libavformat/dvdvideodec.c', 'libavformat/matroskadec.c']
+             'libavformat/dvdvideodec.c', 'libavformat/matroskadec.c',
+             'libavfilter/allfilters.c', 'libavfilter/Makefile']
     original = {}
     with tarfile.open(archive) as tar:
         for member in tar.getmembers():
@@ -50,8 +51,15 @@ def apply_mvc_patch(ffmpeg, archive):
         '$(SUBDIR)edge264mvc_all.o: CFLAGS += -std=gnu11 -D_GNU_SOURCE -O3 -fwrapv -flax-vector-conversions -Wno-override-init\n')
     p = 'libavformat/allformats.c'
     edited[p] = once(edited[p], 'extern const FFInputFormat  ff_mpegts_demuxer;',
-                    'extern const FFInputFormat  ff_mpegts_demuxer;\nextern const FFInputFormat ff_bd_mvc_demuxer;')
-    edited['libavformat/Makefile'] += '\nOBJS-$(CONFIG_BD_MVC_DEMUXER) += bd_mvc.o dvd_nav.o dvdclut.o\n'
+                    'extern const FFInputFormat  ff_mpegts_demuxer;\nextern const FFInputFormat ff_bd_mvc_demuxer;\n'
+                    'extern const FFInputFormat ff_ts_mvc_demuxer;')
+    edited['libavformat/Makefile'] += ('\nOBJS-$(CONFIG_BD_MVC_DEMUXER) += bd_mvc.o dvd_nav.o dvdclut.o\n'
+                                      'OBJS-$(CONFIG_TS_MVC_DEMUXER) += ts_mvc.o\n')
+    # Frame-sequential stereo: pairs alternating eye frames into the side-by-side the player shows.
+    p = 'libavfilter/allfilters.c'
+    edited[p] = once(edited[p], 'extern const FFFilter ff_vf_stereo3d;',
+                    'extern const FFFilter ff_vf_stereo3d;\nextern const FFFilter ff_vf_thru3d_fs3d;')
+    edited['libavfilter/Makefile'] += '\nOBJS-$(CONFIG_THRU3D_FS3D_FILTER) += vf_thru3d_fs3d.o\n'
     p = 'libavformat/matroskadec.c'
     edited[p] = once(edited[p], 'typedef struct MatroskaDemuxContext {\n    const AVClass *class;\n    AVFormatContext *ctx;',
                     'typedef struct MatroskaDemuxContext {\n    const AVClass *class;\n    AVFormatContext *ctx;\n    int thru3d_header_only;')
@@ -146,6 +154,9 @@ const AVInputFormat *avformat_thru3d_mkv_header_format(void)
                         ('mvc_config.h','libavcodec/mvc_config.h'),
                         ('matroska_mvc.h','libavformat/matroska_mvc.h'),
                         ('ffmpeg_bd_mvc.c','libavformat/bd_mvc.c'),
+                        ('ffmpeg_ts_mvc.c','libavformat/ts_mvc.c'),
+                        ('ts_mvc_scan.h','libavformat/ts_mvc_scan.h'),
+                        ('ffmpeg_fs3d.c','libavfilter/vf_thru3d_fs3d.c'),
                         ('ffmpeg_dvd_nav.c','libavformat/dvd_nav.c'),
                         ('dvd_nav.h','libavformat/dvd_nav.h'),
                         ('edge264mvc_all.c','libavcodec/edge264mvc_all.c')]:

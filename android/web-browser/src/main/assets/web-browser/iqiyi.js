@@ -142,7 +142,10 @@ const Thru3DIqiyi = (() => {
       if(front){
         const src=front.video.currentSrc,old=front.record.bound;
         const entryId=id(own(initial,'tvId')??own(initial,'tvid'));
-        if((front.index==='0'&&tvid!==entryId)||(src&&src===front.record.retiredSource)||
+        // The canonical feed can create its own first Movie without the bootstrap ID.
+        // Keep the exception on the entry page; feed segments still need the SDK programme ID.
+        const wrongEntry=front.index==='0'&&(entryId===null?pageId!==owner.entry:tvid!==entryId);
+        if(wrongEntry||(src&&src===front.record.retiredSource)||
            (old&&old.src===src&&old.tvid!==tvid))return fail('wrong_item');
       }else if(!direct&&!retained&&!switched)return fail('wrong_item');
       const vid=id(own(info,'vid')),bid=own(info,'_bid');

@@ -103,8 +103,13 @@ func _run() -> void:
 		menu.web_browser.windows[1].depth.state = "ready"
 		menu.web_browser.windows[1].refresh()
 	if "--depth-settings" in OS.get_cmdline_user_args():
+		platform.browser.logins = [{"guid": "g1", "site": "example.com", "username": "ann"}]
+		menu.web_browser.next_poll = 0; menu.web_browser.tick()
 		menu.web_browser.windows[1].depth_settings = true
 		menu.web_browser.windows[1].refresh()
+	if "--login-save" in OS.get_cmdline_user_args():
+		platform.browser.prompt = {"id": 3, "kind": "login_save", "update": false, "title": "passport.bilibili.com", "message": "user@example.com"}
+		menu.web_browser.next_poll = 0; menu.web_browser.tick(); menu.web_browser.refresh_windows()
 	if "--matte" in OS.get_cmdline_user_args():
 		menu.web_browser.windows[1].depth.matte = true
 		menu.web_browser.windows[1].refresh()
@@ -130,6 +135,7 @@ func _run() -> void:
 	for i in 4: await process_frame; await RenderingServer.frame_post_draw
 	var suffix := "-focus-select" if "--focus-select" in OS.get_cmdline_user_args() else "-focused" if "--focused" in OS.get_cmdline_user_args() else "-loading" if "--loading" in OS.get_cmdline_user_args() else "-wide" if "--wide" in OS.get_cmdline_user_args() else "-tall" if "--tall" in OS.get_cmdline_user_args() else "-cinema" if "--cinema-available" in OS.get_cmdline_user_args() else ""
 	if "--minimum" in OS.get_cmdline_user_args(): suffix += "-minimum"
+	if "--login-save" in OS.get_cmdline_user_args(): suffix += "-login-save"
 	if "--depth-settings" in OS.get_cmdline_user_args(): suffix += "-depth-settings"
 	elif "--depth" in OS.get_cmdline_user_args(): suffix += "-depth"
 	if "--matte" in OS.get_cmdline_user_args(): suffix += "-matte"

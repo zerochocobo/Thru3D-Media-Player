@@ -48,6 +48,8 @@ def check_files(files):
             errors.append(f'{name}: unsafe path')
         if name in {'app/godot/assets/wands/wands.res', 'app/godot/assets/wands/wands.png', 'app/godot/assets/wands/wands.png.import'}:
             errors.append(f'{name}: excluded wand model or material payload')
+        if name.startswith(('tools/pikpak_probe/', 'tools/kodi-samples/')) or name in {'tools/Test-PikPakLive.ps1', 'tools/Test-PikPakCore.ps1'}:
+            errors.append(f'{name}: excluded private account/media probe tooling')
         if name.startswith('tools/media/fnos-lan/'):
             errors.append(f'{name}: excluded private FNOS LAN relay configuration')
         if name.startswith('media-source/') or name == 'app/godot/data/experience.dat' or (name.startswith('app/godot/environments/magic_cottage/') and path.suffix not in {'.gd', '.gdshader', '.gdshaderinc', '.uid'}):

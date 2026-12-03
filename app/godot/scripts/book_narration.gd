@@ -51,6 +51,15 @@ var _skipped := 0
 var _spoken_at := 0
 ## The last status from the voice, for the diagnostic log.
 var _status := {}
+## How reading has gone since the last "book_narration_window" record: a log from a reader who heard
+## it stutter must show whether the voice kept up, not only the paragraphs that failed outright.
+const WINDOW_PARAGRAPHS := 10
+const WINDOW_MS := 60000
+## Silent this long after being handed a paragraph is a pause the listener hears.
+const SLOW_WAIT_MS := 1500
+var _window := {}
+var _window_at := 0
+var _heard_at := 0
 var _session := 0
 var _layout := 0
 ## Reading one paragraph only, to hear the chosen voice: stops by itself when it is done.
@@ -172,6 +181,7 @@ func start(page: int = -1, paragraph: int = 0) -> bool:
 
 func stop(release: bool = true) -> void:
 	var was := on
+	_flush_window()
 	on = false; cursor = -1; blocks = []; index = 0; _waiting = false; audition = false; _attempts = 0; _skipped = 0
 	reader.show_reading(-1, [])
 	var platform: Object = reader.platform
@@ -199,7 +209,7 @@ func _speak() -> void:
 	var row: Dictionary = blocks[index]
 	if not reader.platform.comic_reader_read(_epoch, 0, int(row.id), voice(), 1.0):
 		_log("book_narration_stop", "rejected"); stop(); reader.tell("Read aloud could not start"); return
-	_waiting = true; _quiet_since = 0; _spoken_at = Time.get_ticks_msec()
+	_waiting = true; _quiet_since = 0; _spoken_at = Time.get_ticks_msec(); _heard_at = 0
 	# The words carried over from the page just read are on the next page: the leaf turns as the voice
 	# reaches them, not after the sentence has ended there.
 	var over: bool = row.get("next", false) and cursor + 1 < reader.count
@@ -259,7 +269,9 @@ func tick() -> void:
 	_status = status
 	speech_state = str(status.get("speech", ""))
 	var finished := int(status.get("finished", 0))
+	if _waiting and _heard_at == 0 and speech_state == "speaking": _heard_at = now
 	if _waiting and finished > _finished:
+		_measure(status, now)
 		_finished = finished; _waiting = false; _attempts = 0; _skipped = 0
 		if audition: stop(); reader._refresh_bar(); return
 		index += 1
@@ -280,6 +292,8 @@ func tick() -> void:
 ## The paragraph did not get read: try it again, and after a few tries read on from the next one.
 func _retry(reason: String, finished: int) -> void:
 	_finished = finished; _attempts += 1
+	if _window.is_empty(): _window_at = _spoken_at
+	_window["retries"] = int(_window.get("retries", 0)) + 1
 	if _attempts < ATTEMPTS:
 		_log("book_narration_retry", reason); _speak(); return
 	_attempts = 0; _skipped += 1
@@ -288,6 +302,35 @@ func _retry(reason: String, finished: int) -> void:
 	_log("book_narration_skip", reason)
 	index += 1
 	_speak()
+
+## One paragraph read to its end: how long the listener waited for its first sound, whether it had
+## been synthesised ahead, and how long it took against its length.
+func _measure(status: Dictionary, now: int) -> void:
+	if audition: return
+	if _window.is_empty(): _window_at = _spoken_at
+	var wait := int(status.get("first_audio_ms", -1))
+	if wait < 0: wait = (_heard_at if _heard_at > 0 else now) - _spoken_at
+	var text := str((blocks[index] as Dictionary).get("text", "")) if index < blocks.size() and blocks[index] is Dictionary else ""
+	_window["paragraphs"] = int(_window.get("paragraphs", 0)) + 1
+	_window["chars"] = int(_window.get("chars", 0)) + text.length()
+	_window["wait_ms"] = int(_window.get("wait_ms", 0)) + wait
+	_window["wait_max_ms"] = maxi(int(_window.get("wait_max_ms", 0)), wait)
+	if wait > SLOW_WAIT_MS: _window["slow"] = int(_window.get("slow", 0)) + 1
+	if not bool(status.get("warm_hit", true)): _window["cold"] = int(_window.get("cold", 0)) + 1
+	_window["read_ms"] = int(_window.get("read_ms", 0)) + now - _spoken_at
+	if int(_window.paragraphs) >= WINDOW_PARAGRAPHS or now - _window_at >= WINDOW_MS: _flush_window()
+
+func _flush_window() -> void:
+	if int(_window.get("paragraphs", 0)) <= 0 and int(_window.get("retries", 0)) <= 0: _window = {}; return
+	var count := maxi(int(_window.get("paragraphs", 0)), 1)
+	DiagnosticLog.record("book_narration_window", {"page": cursor, "paragraphs": int(_window.get("paragraphs", 0)),
+		"chars": int(_window.get("chars", 0)), "window_ms": Time.get_ticks_msec() - _window_at,
+		"read_ms": int(_window.get("read_ms", 0)), "wait_avg_ms": int(_window.get("wait_ms", 0)) / count,
+		"wait_max_ms": int(_window.get("wait_max_ms", 0)), "slow": int(_window.get("slow", 0)),
+		"cold": int(_window.get("cold", 0)), "retries": int(_window.get("retries", 0)),
+		"ready_audio": int(_status.get("ready_audio", -1)), "language": language() if on else "",
+		"voice": ("custom" if voice().begins_with("custom:") else voice()) if on else "", "speed": SPEEDS[speed]})
+	_window = {}
 
 ## Where and why reading faltered. The words themselves stay out of the log: only their size and how
 ## many of them are letters, which tells a paragraph of dashes or symbols from an ordinary one.

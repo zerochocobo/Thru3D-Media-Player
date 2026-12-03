@@ -19,6 +19,21 @@ class Backend extends RefCounted:
 func check(value: bool, label: String) -> void:
 	checks += 1
 	if not value: failures.append(label)
+## A ray straight at card [target]'s centre, shifted [dx] metres sideways.
+func card_ray(menu: Node3D, target: int, dx: float = 0.0) -> Array:
+	var button: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
+	var point: Vector3 = menu.to_local(button.node.global_position)
+	var origin := menu.to_global(Vector3(point.x + dx, point.y, 1))
+	return [origin, (menu.to_global(Vector3(point.x + dx, point.y, 0)) - origin).normalized()]
+## Every caption on the home page, headings included.
+func home_text(b: RefCounted) -> String:
+	var found := PackedStringArray()
+	var stack: Array = [b.gallery.home_page.column]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is Label3D: found.append(node.text)
+		stack.append_array(node.get_children())
+	return "\n".join(found)
 func _initialize() -> void: call_deferred("_run")
 func request_id(b: RefCounted, action: String) -> int:
 	for id in b.pending:
@@ -45,11 +60,12 @@ func _run() -> void:
 	platform.answer(request_id(b, "home"), {"capabilities": {"home_layout": "libraries", "artwork": true, "facets": ["genres", "tags", "performers"], "navigation": [], "favorite_scope": "server"}, "libraries": libraries})
 	check(menu.rows.size() == 9 and menu.rows.all(func(row): return row.has("library")), "home exposes libraries directly")
 	check(menu._max_scroll() == 0, "library carousel never creates a vertical scrollbar")
-	check(menu._buttons.filter(func(button): return button.target >= Gallery.LIBRARY and button.target < Gallery.LIBRARY + libraries.size()).size() == 4, "four visible library cards")
+	check(menu._buttons.filter(func(button): return button.target >= Gallery.LIBRARY and button.target < Gallery.LIBRARY + libraries.size() and button.node.visible).size() == 5, "five visible library cards")
 	menu.stick_scroll_horizontal(1, 0.1); check(b.gallery.library_start == 1 and b.pending.is_empty(), "horizontal stick scrolls without choosing a library")
 	menu.stick_scroll(1, 0.1); check(menu.scroll == 0, "vertical input does not select or move the fixed homepage")
 	b.gallery.library_start = 0; menu.refresh()
-	var start := ray(menu, -0.36); var moved := ray(menu, -0.67)
+	b.gallery.settle()
+	var start := card_ray(menu, Gallery.LIBRARY); var moved := card_ray(menu, Gallery.LIBRARY, -0.26)
 	check(menu.press_pointer("left_hand", start[0], start[1], true), "library ray press captured")
 	menu.update_pointer("left_hand", moved[0], moved[1], true)
 	menu.release_pointer("left_hand", moved[0], moved[1], true)
@@ -81,7 +97,7 @@ func _run() -> void:
 	check(menu._tips.get(Menu.ROW_BASE, "").begins_with(long_title.strip_edges() + "\n完整文件名_"), "Truncated list titles retain the full server title and filename in the tooltip")
 	for node in nodes: node.title = "Film"
 	menu.refresh()
-	check(b.pending.values().filter(func(req): return req.action == "cover").size() == 2 and b.pending.values().filter(func(req): return req.action == "cover").all(func(req): return req.image_type == "Thumb" and req.max_width == 128), "List fetches only small horizontal images")
+	check(b.pending.values().filter(func(req): return req.action == "cover").size() == Browser.COVER_REQUESTS and b.pending.values().filter(func(req): return req.action == "cover").all(func(req): return req.image_type == "Thumb" and req.max_width == 128), "List fetches only small horizontal images")
 	b.action(Browser.ACTION + 161)
 	check(menu._grid() and b.scene_view() == "thumb" and b.pending.values().filter(func(req): return req.action == "cover").all(func(req): return req.image_type == "Thumb" and req.max_width == 512), "Thumbnail mode switches image variant without per-film detail queries")
 	b.action(Browser.ACTION + 160)
@@ -154,22 +170,26 @@ func _run() -> void:
 	check(b.view == "metadata" and menu.rows.any(func(row): return row.has("marker")), "chapter and metadata controls remain accessible")
 	b.back()
 	for i in range(3, 6): b.detail.parts.append(movie.merged({"id": "film%d" % i, "uri": "medialib://profile/scene/film%d" % i, "part_label": "cd%d" % i}, true))
-	b.gallery.detail_start = 0; menu.refresh()
-	b.gallery.action(Browser.ACTION + 42)
-	check(b.view == "detail" and b.gallery.part_start == 2 and b.gallery.selected_part == 0, "many inline parts scroll without changing selection")
-	b.gallery.action(Browser.ACTION + 41)
-	start = ray(menu, 0.54, -0.055); moved = ray(menu, 0.02, -0.055)
+	var page: RefCounted = b.gallery.detail_page
+	page.reset(); menu.refresh()
+	b.gallery.action(page.DETAIL_ARROWS + 1); b.gallery.settle()
+	check(b.view == "detail" and page.row_starts.get("parts", 0) == 1 and b.gallery.selected_part == 0, "many inline parts scroll without changing selection")
+	b.gallery.action(page.DETAIL_ARROWS); b.gallery.settle()
+	start = card_ray(menu, Gallery.PART + 1); moved = card_ray(menu, Gallery.PART + 1, -0.34)
 	menu.press_pointer("left_hand", start[0], start[1], true); menu.update_pointer("left_hand", moved[0], moved[1], true); menu.release_pointer("left_hand", moved[0], moved[1], true)
-	check(b.view == "detail" and b.gallery.part_start == 2 and b.gallery.selected_part == 0, "large part cards support horizontal ray dragging without selecting")
-	b.gallery.action(Browser.ACTION + 41); b.detail.parts = b.detail.parts.slice(0, 2)
+	b.gallery.settle()
+	check(b.view == "detail" and page.row_starts.get("parts", 0) == 1 and b.gallery.selected_part == 0, "large part cards support horizontal ray dragging without selecting")
+	b.gallery.action(page.DETAIL_ARROWS); b.detail.parts = b.detail.parts.slice(0, 2)
 	b.gallery.action(Gallery.PART + 1)
 	check(b.view == "detail" and b.gallery.selected_part == 1 and menu._buttons.any(func(button): return button.target == Gallery.PART), "cd1 and cd2 can be selected inline on the film detail")
 	b.gallery.action(Gallery.PHOTO); b.back()
 	check(b.view == "detail" and b.gallery.selected_part == 1, "picture viewer preserves selected part on return")
-	b.gallery.detail_start = 0; menu.refresh()
-	start = ray(menu, -0.17, -0.33); moved = ray(menu, -0.17, -0.04)
+	page.reset(); menu.refresh()
+	start = card_ray(menu, Gallery.PART); moved = card_ray(menu, Gallery.PART)
+	moved = [moved[0] + menu.global_basis.y * 0.30, moved[1]]
 	menu.press_pointer("left_hand", start[0], start[1], true); menu.update_pointer("left_hand", moved[0], moved[1], true); menu.release_pointer("left_hand", moved[0], moved[1], true)
-	check(b.view == "detail" and b.gallery.detail_start == 1 and b.gallery.selected_part == 1 and menu._buttons.any(func(button): return button.target == Gallery.PHOTO), "Vertical ray drag exposes artwork without selecting an actor or part")
+	b.gallery.settle()
+	check(b.view == "detail" and page.scroll_target > 0.0 and b.gallery.selected_part == 1 and menu._buttons.any(func(button): return button.target == Gallery.PHOTO and button.node.is_visible_in_tree()), "Vertical ray drag exposes artwork without selecting an actor or part")
 	b.detail.description = "完整简介 ".repeat(600)
 	b.detail.tags = [{"id": "tag1", "name": "自然"}, {"id": "tag2", "name": "旅行"}]
 	menu.refresh()

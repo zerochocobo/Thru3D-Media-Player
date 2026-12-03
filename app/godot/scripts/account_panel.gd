@@ -219,9 +219,10 @@ func rows() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if view == "choose":
 		if kind == "cloud":
-			for p in ["115_open", "baidu", "aliyun_open", "quark_open", "123_open", "onedrive", "thunder", "guangya", "webdav"]:
+			for p in ["115_open", "baidu", "aliyun_open", "quark_open", "123_open", "onedrive", "thunder", "guangya", "pikpak", "webdav"]:
 				var row := {"title": provider_name(p), "icon": menu.Icons.provider(p), "account_provider": p}
 				if p == "thunder": row.tip = "Beta. Unofficial integration; may be unstable."
+				elif p == "pikpak": row.tip = "Beta. Free accounts can play about 5 GB per day in other apps."
 				result.append(row)
 		else:
 			result.append({"title": I18n.t("Search local network"), "icon": "refresh", "account_discover": true})
@@ -315,7 +316,7 @@ func action(target: int) -> bool:
 			else: web_selecting = true; web_selection = Rect2()
 			web_filters.clear(); menu.refresh()
 		30:
-			if data.get("web", {}).get("desktop_only", false) or provider == "guangya": return true
+			if data.get("web", {}).get("desktop_only", false) or provider in ["guangya", "pikpak"]: return true
 			if not web_hand.is_empty(): return true
 			web_selecting = false; web_focus = Focus.FULL; web_filters.clear()
 			web_action("mobile" if data.get("web", {}).get("desktop", false) else "desktop")
@@ -396,7 +397,7 @@ func draw() -> void:
 				elif provider == "115":
 					menu._button(BASE + 7, I18n.t("Sign in on website"), Vector2(-0.15, login_y), Vector2(0.54, 0.077), enabled)
 					menu._button(BASE + 6, I18n.t("Sign in"), Vector2(0.46, login_y), Vector2(0.54, 0.077), enabled and not str(data.get("fields", {}).get("username", "")).is_empty() and int(data.get("password_length", 0)) > 0, "", true)
-				else: menu._button(BASE + 7, I18n.t("Authorize" if provider in ["115_open", "baidu", "aliyun_open", "quark_open", "123_open", "onedrive", "guangya"] else "Sign in on website"), Vector2(0.17, login_y), Vector2(0.7, 0.077), enabled, "", true)
+				else: menu._button(BASE + 7, I18n.t("Authorize" if provider in ["115_open", "baidu", "aliyun_open", "quark_open", "123_open", "onedrive", "guangya", "pikpak"] else "Sign in on website"), Vector2(0.17, login_y), Vector2(0.7, 0.077), enabled, "", true)
 				if _editing_id():
 					menu._button(BASE + 8, "", Vector2(0.73, header if compact else -0.51), Vector2(0.1, 0.07), enabled and not str(data.get("fields", {}).get("name", "")).strip_edges().is_empty(), "check")
 					menu._tips[BASE + 8] = I18n.t("Save name")
@@ -555,8 +556,8 @@ func draw_gecko() -> void:
 	var actions := [
 		[BASE, "up", "Back"], [BASE + 17, "back", "Back"], [BASE + 18, "refresh", "Reload"],
 		[BASE + 29, "close" if web_selecting else "expand" if web_focus != Focus.FULL else "region_focus", "Cancel selection" if web_selecting else "Exit focus" if web_focus != Focus.FULL else "Focus free region"]]
-	# GuangYaPan's sign-in page has a single layout, so it offers no desktop/mobile switch.
-	if not info.get("desktop_only", false) and provider != "guangya": actions.append([BASE + 30, "phone" if info.get("desktop", false) else "desktop", "Mobile site" if info.get("desktop", false) else "Desktop site"])
+	# GuangYaPan's and PikPak's sign-in pages have a single layout, so it offers no desktop/mobile switch.
+	if not info.get("desktop_only", false) and not provider in ["guangya", "pikpak"]: actions.append([BASE + 30, "phone" if info.get("desktop", false) else "desktop", "Mobile site" if info.get("desktop", false) else "Desktop site"])
 	actions.append([menu.CLOSE, "close", "Close"])
 	for i in actions.size():
 		var item: Array = actions[i]

@@ -3,8 +3,13 @@
 // instance is created, at the SERVERS level: the wrapper registers itself at CORE, before that.
 // Desktop editors load the same entry as an empty stub (no OpenXR runtime, nothing to request).
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
+#ifdef __ANDROID__
+#include <ctime>
+#include <unistd.h>
+#endif
 #include "gdextension_interface.h"
 #include "layer_extensions.h"
 
@@ -26,6 +31,14 @@ constexpr const char* kColorScaleBias = "XR_KHR_composition_layer_color_scale_bi
 // ALPHA_BLEND, which alone composites over black. The ALVR-OpenXR fork enables it and then only
 // switches to ALPHA_BLEND for passthrough; Thru3D already does the switch.
 constexpr const char* kQiyuPassthrough = "XR_QIYU_passthrough";
+// The runtime's own hand ray and pinch. On PICO the project setting that makes Godot request it stays
+// off (controllers lost their poses with it on PICO 4 / 4 Pro / 4 Ultra), so it is requested here for
+// one launch at a time: Godot registers the profile's metadata regardless and accepts its bindings
+// once the extension is among the enabled ones (OpenXRAPI::is_top_level_path_supported).
+constexpr const char* kHandInteraction = "XR_EXT_hand_interaction";
+constexpr const char* kHandTrialRequest = "hand_trial_request";
+// Two minutes: on PICO OS 6 the restart once only exited and the user reopened the app by hand (26 s).
+constexpr long long kHandTrialValidMs = 120000;
 // OpenXRExtensionWrapper.register_extension_wrapper() in Godot 4.7's extension API.
 constexpr GDExtensionInt kRegisterHash = 3218959716;
 // OpenXRInteractionProfileMetadata.register_interaction_profile() and register_io_path() (4.7).
@@ -57,6 +70,9 @@ constexpr IoPath kQiyuIoPaths[] = {
 // Written by Godot when it creates the instance.
 bool color_scale_bias = false;
 bool qiyu_passthrough = false;
+bool hand_interaction = false;
+// This launch consumed a hand trial request (see consume_hand_trial).
+bool hand_trial = false;
 
 GDExtensionClassLibraryPtr library = nullptr;
 GDExtensionInterfaceStringNameNewWithLatin1Chars string_name_new = nullptr;
@@ -151,6 +167,34 @@ void register_qiyu_profile(GDExtensionObjectPtr metadata) {
     }
 }
 
+// The request is a file the player writes right before it restarts itself (HandTrial.kt): the
+// boot-clock milliseconds of that moment. It is removed before anything is enabled, and one that
+// cannot be removed, is stale or unreadable is never honoured: every other launch is a normal one.
+bool consume_hand_trial() {
+#ifdef __ANDROID__
+    char package[200] = {};
+    FILE* cmdline = std::fopen("/proc/self/cmdline", "re");
+    if (!cmdline) return false;
+    const size_t length = std::fread(package, 1, sizeof(package) - 1, cmdline);
+    std::fclose(cmdline);
+    if (length == 0 || package[0] == 0 || std::strpbrk(package, ":/")) return false;
+    char path[320];
+    std::snprintf(path, sizeof(path), "/data/user/%u/%s/files/%s", static_cast<unsigned>(getuid() / 100000u), package, kHandTrialRequest);
+    FILE* file = std::fopen(path, "re");
+    if (!file) return false;
+    long long written = -1;
+    const bool parsed = std::fscanf(file, "%lld", &written) == 1;
+    std::fclose(file);
+    if (unlink(path) != 0) return false;
+    timespec now{};
+    if (!parsed || written < 0 || clock_gettime(CLOCK_BOOTTIME, &now) != 0) return false;
+    const long long age = now.tv_sec * 1000LL + now.tv_nsec / 1000000LL - written;
+    return age >= 0 && age <= kHandTrialValidMs;
+#else
+    return false;
+#endif
+}
+
 // _get_requested_extensions(xr_version) -> Dictionary {name: pointer to the bool Godot sets}.
 // All optional: Godot enables only those the runtime offers.
 // _on_register_metadata(metadata): Object arguments arrive as pointers to the object pointer.
@@ -161,6 +205,7 @@ void call_virtual(GDExtensionClassInstancePtr, GDExtensionConstStringNamePtr, vo
     }
     request(result, kColorScaleBias, &color_scale_bias);
     request(result, kQiyuPassthrough, &qiyu_passthrough);
+    if (hand_trial) request(result, kHandInteraction, &hand_interaction);
 }
 
 void initialize(void*, GDExtensionInitializationLevel level) {
@@ -169,6 +214,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
     return;
 #endif
     if (level != GDEXTENSION_INITIALIZATION_CORE) return;
+    hand_trial = consume_hand_trial();
     class_name = name("Thru3DLayerExtensions");
     parent_name = name("OpenXRExtensionWrapper");
     requested_name = name("_get_requested_extensions");
@@ -199,6 +245,7 @@ bool load(GDExtensionInterfaceGetProcAddress get, T& function, const char* symbo
 
 bool thru3d_color_scale_bias_enabled() { return color_scale_bias; }
 bool thru3d_qiyu_passthrough_enabled() { return qiyu_passthrough; }
+int thru3d_hand_trial_state() { return hand_trial ? (hand_interaction ? 2 : 1) : 0; }
 
 extern "C" THRU3D_EXPORT GDExtensionBool thru3d_layer_extensions_init(GDExtensionInterfaceGetProcAddress get,
         GDExtensionClassLibraryPtr p_library, GDExtensionInitialization* initialization) {

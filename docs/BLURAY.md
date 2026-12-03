@@ -41,3 +41,9 @@ Supported unencrypted DVD ISOs use the seekable source adapter, title/chapter se
 ## DVD-Video folders in 0.17.12
 
 The disc player can open supported unencrypted VIDEO_TS folders on local storage and SMB. Title and chapter controls and controller-ray disc menus use the existing DVD path. Quest 3 tests covered both storage sources with sample media.
+
+## 0.19.7 FS3D and Sony transport-stream MVC
+
+FS3D stores alternating eyes in one ordinary video track, rather than a special file extension. Eligible filenames (FS3D, frame-sequential or frame_seq, with RL for right-first), H.264/HEVC frame-packing type 5 or Matroska StereoMode 13/14, and a manual flat-video layout option can select it. The pairing filter outputs full-width side-by-side video at half the input frame rate, with eye order tied to the file frame grid across seeks. Supported inputs have a fixed frame rate and at most 1920×1088 per eye. SEI auto-detection is limited to eligible local H.264/HEVC files; network MP4s do not use that scan. Frame interpolation remains unavailable in this mode. See the [FS3D feature request](https://github.com/zerochocobo/Thru3D-Media-Player/issues/15).
+
+The thru3d_ts_mvc demuxer is selected only after bounded preflight confirms and decodes a compatible two-view progressive stream. Compatible Sony MTS/M2TS/TS footage can then use the existing MVC decoder; interlaced 50i/60i remains 2D, and ordinary streams retain their original route when preflight does not qualify. Host FFmpeg helpers and source are supplied, not real camera clips or personal samples. Quest 3 synthetic/sample observations do not certify 50/60/120 fps FS3D, real FS3D collections, Quest 2 or PICO.

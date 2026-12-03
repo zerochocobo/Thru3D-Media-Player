@@ -148,7 +148,7 @@ class DebugDiagnosticsReceiver : BroadcastReceiver() {
                             }
                             if (operation == "media_library_ui") {
                                 val step = intent.getStringExtra("step") ?: "snapshot"
-                                require(step in setOf("servers", "add", "delete", "home", "all", "genres", "tags", "folders", "scroll_end", "back", "retry", "snapshot", "reauth", "discover_server", "play_episode"))
+                                require(step in setOf("servers", "add", "delete", "home", "all", "genres", "tags", "folders", "scroll_end", "back", "retry", "snapshot", "reauth", "discover_server", "play_episode", "detail"))
                                 val provider = intent.getStringExtra("provider") ?: "emby"
                                 require(provider in setOf("emby", "jellyfin", "fnos", "stash", "xbvr"))
                                 command.put("step", step).put("provider", provider)

@@ -130,6 +130,7 @@ static var SELECTED: Color:
 const MODE_PROJECTION := 130
 const MODE_STEREO := 140
 const MODE_LENS := 150
+const MODE_FS3D := MODE_STEREO + 7
 ## The video's own Alpha mask: a separate switch beside the projection choices.
 const MODE_PACKED := 158
 const MODE_REUSE := 159
@@ -2490,7 +2491,10 @@ func _draw_modes() -> void:
 	var projection := 0 if fixed else int(_state.get("geometry", 0))
 	var chip_width := _passthrough_chip_width()
 	var extra := maxf(0.0, PASSTHROUGH_LEFT + 2.0 * chip_width + 0.01 - 0.58) if chroma_control else 0.0
-	var width := (1.22 if native_control or reuse_control else 1.06) + extra
+	# Frame-sequential 3D joins the layouts only for files that can be it (and while it is on).
+	var paired_choice: bool = half_choices and not fixed and _state.get("frame_sequential_offered", false)
+	var paired: bool = paired_choice and _state.get("frame_sequential", false)
+	var width := (1.22 if native_control or reuse_control or paired_choice else 1.06) + extra
 	var panel := _quad(Vector2(width, height), Vector3(extra / 2.0, centre_y, 0.001), Color(PANEL, 0.94), 10)
 	_pointer_panels.append(panel)
 	panel.material_override.set_shader_parameter("corner_radius", 0.04)
@@ -2519,12 +2523,20 @@ func _draw_modes() -> void:
 	var tb: bool = stereo and _state.get("top_bottom", false)
 	var half_layout: bool = stereo and _state.get("stereo_half", false)
 	var layouts_y := top - (0.04 if half_choices else 0.09)
-	_mode_tile(MODE_STEREO, "2D", "screen", Vector2(-0.4, layouts_y), not stereo and not depth, not fixed)
-	_mode_tile(MODE_STEREO + 1, I18n.t("Native 3D" if fixed else "3D SBS"), "stereo", Vector2(-0.2, layouts_y), fixed or (stereo and not tb and not half_layout), not fixed)
-	_mode_tile(MODE_STEREO + 4, I18n.t("3D TB"), "stacked", Vector2(0.2 if half_choices else 0, layouts_y), not fixed and tb and not half_layout, not fixed)
+	var row_x := -0.5 if paired_choice else -0.4
+	_mode_tile(MODE_STEREO, "2D", "screen", Vector2(row_x, layouts_y), not stereo and not depth, not fixed)
+	_mode_tile(MODE_STEREO + 1, I18n.t("Native 3D" if fixed else "3D SBS"), "stereo", Vector2(row_x + 0.2, layouts_y), fixed or (stereo and not tb and not half_layout and not paired), not fixed)
+	_mode_tile(MODE_STEREO + 4, I18n.t("3D TB"), "stacked", Vector2(row_x + 0.6 if half_choices else 0.0, layouts_y), not fixed and tb and not half_layout, not fixed)
 	if half_choices:
-		_mode_tile(MODE_STEREO + 5, I18n.t("Half SBS"), "stereo", Vector2(0, layouts_y), not fixed and stereo and not tb and half_layout, not fixed)
-		_mode_tile(MODE_STEREO + 6, I18n.t("Half TB"), "stacked", Vector2(0.4, layouts_y), not fixed and tb and half_layout, not fixed)
+		_mode_tile(MODE_STEREO + 5, I18n.t("Half SBS"), "stereo", Vector2(row_x + 0.4, layouts_y), not fixed and stereo and not tb and half_layout, not fixed)
+		_mode_tile(MODE_STEREO + 6, I18n.t("Half TB"), "stacked", Vector2(row_x + 0.8, layouts_y), not fixed and tb and half_layout, not fixed)
+	if paired_choice:
+		var refused: bool = _state.get("frame_sequential_refused", false)
+		_mode_tile(MODE_FS3D, "FS3D", "stereo", Vector2(row_x + 1.0, layouts_y), paired, not refused)
+		_lit_modes.erase(MODE_FS3D) # pairing belongs to this file: nothing to lock for the next ones
+		if refused: _buttons.back()["hover_disabled"] = true
+		_tips[MODE_FS3D] = I18n.t("This file cannot be paired: frame-sequential 3D needs a constant frame rate and at most 1920×1080 per eye.") if refused \
+			else I18n.t("Frame-sequential 3D: left and right eye pictures alternate frame by frame. Swap eyes if the depth looks inverted.")
 	var controls_y := top - (0.15 if half_choices else 0.09)
 	# Photos retain their existing controls; video depth is on the bar, eye order in Settings.
 	if not half_choices:
@@ -3311,7 +3323,7 @@ func _activate(target: int) -> void:
 	if _activate_slider_reset(target): return
 	if _activate_depth_off(target): return
 	if _state.get("spatial_video", false) and (target in range(MODE_PROJECTION, MODE_PROJECTION + 4) \
-		or target in [MODE_STEREO, MODE_STEREO + 1, MODE_STEREO + 3, MODE_STEREO + 4, MODE_STEREO + 5, MODE_STEREO + 6] \
+		or target in [MODE_STEREO, MODE_STEREO + 1, MODE_STEREO + 3, MODE_STEREO + 4, MODE_STEREO + 5, MODE_STEREO + 6, MODE_FS3D] \
 		or target in range(MODE_LENS, MODE_LENS + LENS_FOVS.size()) or target == MODE_PACKED \
 		or target in [MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL]): return
 	if choices.action(target): return
@@ -3482,6 +3494,11 @@ func _activate(target: int) -> void:
 		refresh()
 	elif target == MODE_STEREO + 5 or target == MODE_STEREO + 6:
 		action_requested.emit("stereo_half_sbs" if target == MODE_STEREO + 5 else "stereo_half_tb")
+		refresh()
+	elif target == MODE_FS3D:
+		if _state.get("frame_sequential_offered", false) and not _state.get("frame_sequential_refused", false) \
+			and not _state.get("frame_sequential", false):
+			action_requested.emit("stereo_fs3d")
 		refresh()
 	elif target >= MODE_LENS and target < MODE_LENS + LENS_FOVS.size():
 		action_requested.emit("fov_%d" % LENS_FOVS[target - MODE_LENS])
@@ -3679,7 +3696,9 @@ func _caption_text(operation: String) -> String:
 		"hdr_to_sdr": return "Off" if _state.get("hdr_to_sdr", HdrToSdr.ON) == HdrToSdr.OFF else "On"
 		"depth_render": return "Layered fill" if _state.get("depth_render", "stretch") == "fill" else "Stretch edges"
 		"stop": return "Close video"
-		"stereo": return ("TB" if _state.get("top_bottom", false) else "SBS") if _state.get("stereo", false) else "2D"
+		"stereo":
+			if _state.get("frame_sequential", false): return "FS3D"
+			return ("TB" if _state.get("top_bottom", false) else "SBS") if _state.get("stereo", false) else "2D"
 		"stereo_view": return StereoView.MODES[clampi(int(_state.get("viewing_eye", 0)), 0, 2)]
 		"eyes":
 			if _state.get("top_bottom", false): return "B / T" if _state.get("swap_eyes", false) else "T / B"

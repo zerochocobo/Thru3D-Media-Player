@@ -109,6 +109,31 @@ func _run() -> void:
 	host.press_pointer("right_hand", origin, direction, true)
 	host.update_pointer("right_hand", origin, direction, false)
 	check(host.drag.is_empty(), "Tracking loss cancels near-bar capture")
+	# The bar pulled aside comes back there the next time a page goes onto the screen.
+	var Move := preload("res://scripts/interface_move.gd")
+	var moved_rel: Transform3D = host.cinema_frame().affine_inverse() * host.global_transform
+	check(host.scene_overlay and host._buttons.all(func(button): return not is_instance_valid(button.node) or not button.node is Label3D or button.node.no_depth_test), "Near controls draw over the hall's seats")
+	var default_rel: Transform3D = Move.menu_head(main.eye).affine_inverse() * host.CinemaMenuLayout.near_transport_pose(main.eye)
+	check(not moved_rel.origin.is_equal_approx(default_rel.origin), "The fixture moved the bar away from its default place")
+	host.set_mode("floating"); browser.refresh_windows(); host._process(0)
+	check(not host.on_screen(), "The page leaves the screen")
+	check(not host.scene_overlay, "Off the screen the window keeps its own depth again")
+	main.eye = Transform3D(Basis(Vector3.UP, -0.6), Vector3(-0.3, 1.6, 0.5))
+	host.set_mode("cinema"); browser.refresh_windows(); host._process(0)
+	var back_rel: Transform3D = host.cinema_frame().affine_inverse() * host.global_transform
+	check(host.on_screen() and back_rel.is_equal_approx(moved_rel), "Back on the screen, the bar returns to the same place towards the screen, whatever the gaze")
+	var world_offset: Vector3 = host.global_transform.origin - main.eye.origin
+	main.eye.basis = Basis(Vector3.UP, 0.9)
+	host.set_mode("floating"); browser.refresh_windows(); host._process(0)
+	host.set_mode("cinema"); browser.refresh_windows(); host._process(0)
+	check((host.global_transform.origin - main.eye.origin).is_equal_approx(world_offset), "Looking elsewhere does not move where the bar comes back")
+	host.recenter(); host._process(0)
+	var centred_rel: Transform3D = Move.menu_head(main.eye).affine_inverse() * host.global_transform
+	check(centred_rel.is_equal_approx(Move.menu_head(main.eye).affine_inverse() * Transform3D(host.CinemaMenuLayout.near_transport_pose(main.eye).basis, host.CinemaMenuLayout.near_transport_pose(main.eye).origin - host.CinemaMenuLayout.near_transport_pose(main.eye).basis * host.move_centre())), "Recentering brings the bar back in front")
+	host.set_mode("floating"); browser.refresh_windows(); host._process(0)
+	host.set_mode("cinema"); browser.refresh_windows(); host._process(0)
+	check((host.cinema_frame().affine_inverse() * host.global_transform).is_equal_approx(moved_rel), "Recentering once does not forget the remembered place")
+	check(not browser.cinema_bar_usable(Transform3D(Basis.IDENTITY, Vector3(0, 0, 3))) and not browser.cinema_bar_usable(Transform3D(Basis.IDENTITY, Vector3(0, 0, -9))), "A remembered place behind or far away is ignored")
 	# A second selected window can coexist with the first window on the far screen.
 	platform.browser.windows = [{"id": 1, "tab_id": 1, "url": platform.browser.url}, {"id": 2, "tab_id": 2, "url": "https://example.com"}]
 	platform.browser.tab_list = [{"id": 1, "window": 1}, {"id": 2, "window": 2}]

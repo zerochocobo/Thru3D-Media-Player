@@ -4,6 +4,8 @@ const UiTheme := preload("res://scripts/ui_theme.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const Reports := preload("res://scripts/media_server_playback.gd")
+const Log := preload("res://scripts/diagnostic_log.gd")
+const ArtworkTrack := preload("res://scripts/media_artwork_track.gd")
 const ACTION := 1000
 const KEY := 1400
 const DEFAULT_SORTS := ["created_at", "title", "date", "duration", "rating100"]
@@ -66,6 +68,21 @@ var sources_open := false
 var settings_open := false
 var display_preferences_path := "user://settings/server_views.cfg"
 var _location_pending := {}
+## Cover loading (2026-12-02): a cover that arrives fills its picture in place instead of
+## rebuilding the page, JPEG decoding runs on worker threads, and lines next to the drawn ones are
+## fetched ahead. Each full page rebuild cost a visible hitch per cover while scrolling.
+const COVER_REQUESTS := 4
+const TEXTURE_LIMIT := 96
+const TEXTURE_PIXELS := 40 * 512 * 512
+const DECODES_PER_FRAME := 3
+var _waiting := {} # image key -> pictures to fill when it is ready
+var _redraw_keys := {} # image keys shown by drawing sites that cannot fill in place
+var _cover_queue := {} # image key -> request, in priority order, waiting for a free request
+var _prefetch := {} # image key -> request for lines just outside the drawn window
+var _decoding := {} # image key -> WorkerThreadPool task
+var _decoded := {}
+var _decode_lock := Mutex.new()
+var _refresh_due := false
 # Same-run navigation only; never written to history or account preferences.
 var _section_return := {}
 ## A multi-part film started without its detail page waits for the part list,
@@ -157,6 +174,7 @@ func clear_poster_memory() -> void:
 	covers.clear()
 	textures.clear()
 	failed_covers.clear()
+	_forget_cover_slots(); _prefetch.clear()
 
 func load_servers() -> void:
 	forget_section()
@@ -177,13 +195,13 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	var id: int = menu.platform.media_server_request(JSON.stringify(body))
 	if id > 0:
 		pending[id] = body
-		if action_name not in ["cover", "folder_artwork"]: busy = true; menu.status = "Loading…"
+		if action_name not in ["cover", "folder_artwork", "home_latest"]: busy = true; menu.status = "Loading…"
 	elif action_name == "folder_artwork": _cache_folder_artwork(str(extra.get("scene_id", "")), {})
 	else: menu.status = "Server unavailable"
 
 func open_home() -> void:
 	cancel(); view = "home"; entries = []; home_data = {}; folder_path = []; history.clear()
-	query = {"page": 1, "q": "", "all_tags": true}; labels.clear(); actor_name = ""; library_id = ""; gallery.library_start = 0; gallery.recent_start = 0; gallery.home_strip = "libraries"
+	query = {"page": 1, "q": "", "all_tags": true}; labels.clear(); actor_name = ""; library_id = ""; gallery.library_start = 0; gallery.recent_start = 0; gallery.home_strip = "libraries"; gallery.home_page.reset()
 	menu._reset_navigation(); request("home", {"library_id": library_id}); menu.refresh()
 
 func browse(reset: bool = true) -> void:
@@ -226,15 +244,31 @@ func receive(id: int, payload: String) -> bool:
 		_receive_delete(expected, data)
 		return true
 	if not data is Dictionary or int(data.get("generation", -1)) != generation or data.get("server_id", "") != expected.server_id: return true
-	if expected.action not in ["cover", "folder_artwork"]: busy = false
+	if expected.action not in ["cover", "folder_artwork", "home_latest"]: busy = false
 	if expected.action == "detail" and not _play_after_detail.is_empty() and str(expected.get("scene_id", "")) == str(_play_after_detail.node.get("id", "")):
 		_play_with_parts(data.get("detail", {}) if data.get("state") == "ready" else {}); return true
+	if expected.action == "home_latest":
+		# Optional rows: a failure leaves the home page as it is.
+		if data.get("state") == "ready" and view == "home":
+			home_data.latest = data.get("latest", []); menu.refresh()
+		return true
+	if expected.action == "cover":
+		var key := _request_image_key(expected)
+		if data.get("state") == "ready" and not str(data.get("path", "")).is_empty():
+			covers[key] = str(data.path); _cover_arrived(key)
+		else:
+			failed_covers[key] = true
+			if str(expected.get("image_type", "")) == "Backdrop": Log.record("media_server_cover_failed", {"image_type": "Backdrop", "width": int(expected.get("max_width", 0)), "error": str(data.get("error", ""))})
+			# Another image variant may stand in; only a page that shows this cover redraws.
+			var shown := _waiting.has(key) or _redraw_keys.has(key)
+			_waiting.erase(key); _redraw_keys.erase(key); _prefetch.erase(key)
+			if shown: menu.refresh(); return true
+		_pump_covers(); return true
 	if data.get("state") != "ready":
-		if expected.action == "cover": failed_covers[_request_image_key(expected)] = true
-		elif expected.action == "folder_artwork": _cache_folder_artwork(str(expected.scene_id), {})
+		if expected.action == "folder_artwork": _cache_folder_artwork(str(expected.scene_id), {})
 		else: menu.status = str(data.get("error", "Server unavailable"))
 		menu.refresh(); return true
-	if expected.action not in ["cover", "folder_artwork"]: menu.status = ""
+	if expected.action not in ["cover", "folder_artwork", "home_latest"]: menu.status = ""
 	match expected.action:
 		"servers": servers = data.get("servers", [])
 		"home":
@@ -250,6 +284,8 @@ func receive(id: int, payload: String) -> bool:
 			entries = []
 			if gallery.home(): _append_unique(entries, home_recent_entries())
 			else: _append_unique(entries, _resume_entries()); _append_unique(entries, home_data.get("recent", []))
+			# Each library's newest items follow on their own, so the libraries show at once.
+			if gallery.home() and capabilities.get("home_latest", false): request("home_latest")
 		"browse":
 			var incoming: Array = data.get("entries", [])
 			var page := int(expected.get("page", 1))
@@ -305,7 +341,6 @@ func receive(id: int, payload: String) -> bool:
 			if str(detail.get("id", "")) == str(data.get("scene_id", "")):
 				detail.favorite = bool(data.get("favorite", false))
 				_favorite_changed(str(detail.id), detail.favorite)
-		"cover": covers[_request_image_key(expected)] = str(data.get("path", ""))
 		"folder_artwork": _cache_folder_artwork(str(expected.scene_id), data.get("image_variants", {}))
 		"remove":
 			var removed := str(expected.server_id)
@@ -682,7 +717,7 @@ func choose(row: Dictionary) -> void:
 		var args := {"scene_id": str(row.scene.id)}
 		if row.get("recent_opened", false):
 			args.recent_position_ms = int(row.scene.get("position_ms", 0)); args.recent_uri = str(row.scene.get("uri", "")); entries = home_recent_entries()
-		_remember(); cancel(); detail = {}; view = "detail"; menu._reset_navigation(); request("detail", args)
+		_remember(); cancel(); detail = {}; view = "detail"; gallery.detail_page.reset(); menu._reset_navigation(); request("detail", args)
 	elif row.has("category"):
 		_remember(); cancel(); kind = str(row.category); exclude = false; view = "candidates"; candidate_q = ""; candidate_page = 1; get_candidates()
 	elif row.has("candidate"): set_filter(kind, row.candidate, exclude)
@@ -856,6 +891,12 @@ func more() -> void:
 		request("browse", next)
 	elif view in ["facets", "candidates"] and not candidate_end and candidates.size() < candidate_total: get_candidates(true)
 
+## The poster wall keeps its drawn rows while scrolling (see LibraryMenu._recycled): only the line
+## that scrolls in is drawn. Rebuilding the page at each line hitched on long libraries.
+func recycles_rows() -> bool:
+	return view == "scenes" and keyboard.is_empty() and not gallery.fixed() and not modal_open() \
+		and not settings_open and detail_actions.is_empty()
+
 func scroll_changed() -> void:
 	if view not in ["scenes", "facets", "candidates"] or busy or menu._max_scroll() <= 0: return
 	if menu.scroll >= menu._max_scroll() - 2.0: more()
@@ -1015,48 +1056,218 @@ func _request_image_key(value: Dictionary) -> String:
 	if value.has("image_type"): key += "/" + JSON.stringify([value.image_type, value.get("image_index", 0), value.get("image_tag", ""), value.get("max_width", 512)])
 	return key
 
-func image_texture(node: Dictionary) -> Texture2D:
+## [node]'s cover, or null while it loads. Without [wait] a later arrival redraws the page (and a
+## cover on disk decodes at once); with [wait] ({"fill": Callable(texture) -> Array, "picture":
+## node}) the cover decodes on a worker and fills that picture in place.
+func image_texture(node: Dictionary, wait: Dictionary = {}) -> Texture2D:
 	if node.is_empty() or not node.get("has_cover", true): return null
 	var req := _image_request(node)
 	if str(req.scene_id).is_empty(): return null
 	var key := _request_image_key(req)
-	if textures.has(key): return textures[key]
+	if textures.has(key):
+		var held: Texture2D = textures[key]
+		textures.erase(key); textures[key] = held # Most recently used last.
+		return held
 	if covers.has(key):
-		var image := Image.new()
-		if image.load(str(covers[key])) == OK:
-			var texture := ImageTexture.create_from_image(image)
-			var pixels := texture.get_width() * texture.get_height()
-			for held in textures.values(): pixels += held.get_width() * held.get_height()
-			while not textures.is_empty() and (textures.size() >= 24 or pixels > 24 * 512 * 512):
-				var oldest: Variant = textures.keys()[0]
-				pixels -= textures[oldest].get_width() * textures[oldest].get_height(); textures.erase(oldest)
-			textures[key] = texture; return texture
-		covers.erase(key)
-	var active: Array = pending.values().filter(func(p): return p.action == "cover")
-	if menu.visible and not failed_covers.has(key) and active.size() < 2 and not active.any(func(p): return _request_image_key(p) == key): request("cover", req)
+		if wait.is_empty():
+			var image := Image.new()
+			if image.load(str(covers[key])) == OK: return _hold_texture(key, image)
+			covers.erase(key)
+		else:
+			_wait_for(key, wait); _decode(key); return null
+	_wait_for(key, wait)
+	if not failed_covers.has(key) and not _cover_queue.has(key): _cover_queue[key] = req
+	_pump_covers(false)
 	return null
+
+func _wait_for(key: String, wait: Dictionary) -> void:
+	if wait.is_empty(): _redraw_keys[key] = true
+	else:
+		if not _waiting.has(key): _waiting[key] = []
+		_waiting[key].append(wait)
+
+func _hold_texture(key: String, image: Image) -> Texture2D:
+	var texture := ImageTexture.create_from_image(image)
+	var pixels := texture.get_width() * texture.get_height()
+	for held in textures.values(): pixels += held.get_width() * held.get_height()
+	while not textures.is_empty() and (textures.size() >= TEXTURE_LIMIT or pixels > TEXTURE_PIXELS):
+		var oldest: Variant = textures.keys()[0]
+		pixels -= textures[oldest].get_width() * textures[oldest].get_height(); textures.erase(oldest)
+	textures[key] = texture
+	return texture
+
+## A drawing site still shows the picture this key is for, or it is fetched ahead.
+func _cover_wanted(key: String) -> bool:
+	if _redraw_keys.has(key) or _prefetch.has(key): return true
+	for wait in _waiting.get(key, []):
+		if is_instance_valid(wait.picture) and wait.picture.is_inside_tree(): return true
+	return false
+
+## Sends queued cover requests, drawn pictures first and then (with [ahead]) the lines fetched
+## ahead. A page being drawn queues its pictures before any line ahead may take a request.
+func _pump_covers(ahead: bool = true) -> void:
+	if not menu.visible or not menu.platform: return
+	var sent := {}
+	for value in pending.values():
+		if value.action == "cover": sent[_request_image_key(value)] = true
+	if sent.size() >= COVER_REQUESTS: return
+	for source: Dictionary in ([_cover_queue, _prefetch] if ahead else [_cover_queue]):
+		for key in source.keys():
+			if sent.size() >= COVER_REQUESTS: return
+			var req: Dictionary = source[key]
+			if source == _cover_queue: _cover_queue.erase(key)
+			if sent.has(key) or covers.has(key) or textures.has(key) or failed_covers.has(key) or not _cover_wanted(key): continue
+			request("cover", req); sent[key] = true
+
+func _cover_arrived(key: String) -> void:
+	if _waiting.has(key) or _prefetch.has(key): _decode(key)
+	if _redraw_keys.has(key): _refresh_due = true
+
+func _decode(key: String) -> void:
+	if _decoding.has(key) or not covers.has(key): return
+	_decoding[key] = WorkerThreadPool.add_task(_decode_task.bind(key, str(covers[key])), false, "Media server cover")
+
+func _decode_task(key: String, path: String) -> void:
+	var image := Image.new()
+	var loaded := image.load(path) == OK
+	_decode_lock.lock(); _decoded[key] = image if loaded else null; _decode_lock.unlock()
+
+## Each frame: finished decodes become textures and fill their pictures; a page whose covers can
+## only appear by redrawing redraws once.
+func poll() -> void:
+	gallery.tick()
+	if not _cover_queue.is_empty() or not _prefetch.is_empty(): _pump_covers()
+	var made := 0
+	for key in _decoding.keys():
+		if made >= DECODES_PER_FRAME: break
+		var task: int = _decoding[key]
+		if not WorkerThreadPool.is_task_completed(task): continue
+		WorkerThreadPool.wait_for_task_completion(task); _decoding.erase(key)
+		_decode_lock.lock(); var image: Variant = _decoded.get(key); _decoded.erase(key); _decode_lock.unlock()
+		_prefetch.erase(key)
+		if image == null:
+			covers.erase(key); _waiting.erase(key); continue
+		made += 1
+		# A page that cannot wait may have loaded it meanwhile.
+		_fill(key, textures[key] if textures.has(key) else _hold_texture(key, image))
+	if _refresh_due and menu.visible:
+		_refresh_due = false; menu.refresh()
+
+func _fill(key: String, texture: Texture2D) -> void:
+	var waits: Array = _waiting.get(key, []); _waiting.erase(key)
+	if _redraw_keys.has(key): _refresh_due = true; return
+	var changed: Array = []
+	for wait in waits:
+		if not is_instance_valid(wait.picture) or not wait.picture.is_inside_tree(): continue
+		changed.append_array(wait.fill.call(texture))
+	if not changed.is_empty(): menu._repainted(changed)
+
+## Waiting pictures belong to the page being replaced.
+func _forget_cover_slots() -> void:
+	_waiting.clear(); _redraw_keys.clear(); _cover_queue.clear()
+
+## Shows [texture] on [picture] fitted to [area]; image-led cards lift on hover. Returns the nodes
+## that changed, the hidden placeholder [mark] included.
+func show_cover(picture: MeshInstance3D, texture: Texture2D, area: Vector2, node: Dictionary, button: Dictionary = {}, mark: Node3D = null, eye: Dictionary = {}) -> Array:
+	var material = menu._material(Color.WHITE, 12); material.albedo_texture = texture
+	picture.material_override = material; _fit_picture(picture, texture, area)
+	if not button.is_empty():
+		gallery.style_hover_picture(picture, node, button)
+		# An animated original of a stereo frame plays the same eye its still shows.
+		if not eye.is_empty() and not button.get("artwork", {}).is_empty(): button.artwork.eye = eye
+	var changed: Array = [picture]
+	if is_instance_valid(mark): mark.visible = false; changed.append(mark)
+	return changed
+
+## [image_texture] for a picture drawn now: shows the cover if it is ready, otherwise fills
+## [picture] in place when it arrives. [mark] draws the placeholder shown meanwhile.
+func cover_picture(picture: MeshInstance3D, node: Dictionary, area: Vector2, button: Dictionary = {}, mark: Callable = Callable(), eye: Dictionary = {}) -> bool:
+	var placeholder: Array = [null]
+	var fill := func(texture: Texture2D) -> Array:
+		var changed := show_cover(picture, gallery.eye_texture(texture, eye), area, node, button, placeholder[0], eye)
+		for item in changed: menu._apply_overlay_node(item)
+		return changed
+	var texture := image_texture(node, {"fill": fill, "picture": picture})
+	if texture:
+		show_cover(picture, gallery.eye_texture(texture, eye), area, node, button, null, eye); return true
+	if mark.is_valid(): placeholder[0] = mark.call()
+	return false
 
 func prioritize_covers() -> void:
 	var nodes: Array = []
+	var ahead: Array = []
 	if gallery.fixed(): nodes = gallery.priority_nodes()
 	elif view == "home" or (view == "scenes" and (grid() or media_content())):
-		var first: int = menu._first_line() * menu._cols()
-		for row in menu.rows.slice(first, first + menu._drawn_slots()):
+		var cols: int = menu._cols()
+		var first: int = menu._first_line() * cols
+		var drawn: int = menu._drawn_slots()
+		for row in menu.rows.slice(first, first + drawn):
 			var node: Dictionary = row.get("scene", row.get("container_node", {}))
 			if not node.is_empty(): nodes.append(node)
+		# One line above and two below the drawn window load ahead of the scroll.
+		if view == "scenes":
+			for row in menu.rows.slice(maxi(0, first - cols), first) + menu.rows.slice(first + drawn, first + drawn + 2 * cols):
+				var node: Dictionary = row.get("scene", row.get("container_node", {}))
+				if not node.is_empty(): ahead.append(node)
 	elif view in ["detail", "metadata"] and not detail.is_empty(): nodes.append(detail)
 	var visible_keys: Array = nodes.map(func(node): return _request_image_key(_image_request(display_node(node) if media_content() else node)))
 	var visible_folders: Array = nodes.map(func(node): return str(node.get("id", ""))) if movie_folders() else []
+	_prefetch.clear()
+	for node in ahead:
+		var shown: Dictionary = display_node(node) if media_content() else node
+		if not shown.get("has_cover", true): continue
+		var req := _image_request(shown)
+		if str(req.scene_id).is_empty(): continue
+		var key := _request_image_key(req)
+		if textures.has(key) or failed_covers.has(key): continue
+		_prefetch[key] = req
+		if covers.has(key): _decode(key)
 	for id in pending.keys():
 		var req: Dictionary = pending[id]
-		if (req.action == "cover" and _request_image_key(req) not in visible_keys) or (req.action == "folder_artwork" and str(req.scene_id) not in visible_folders):
+		if (req.action == "cover" and _request_image_key(req) not in visible_keys and not _prefetch.has(_request_image_key(req))) or (req.action == "folder_artwork" and str(req.scene_id) not in visible_folders):
 			if menu.platform: menu.platform.media_server_cancel(int(id))
 			pending.erase(id)
 	for node in nodes: _request_folder_artwork(node)
 
+## Loads [node]'s cover ahead (the banner's next slide) with no picture waiting for it.
+func preload_cover(node: Dictionary) -> void:
+	var req := _image_request(node)
+	if str(req.scene_id).is_empty(): return
+	var key := _request_image_key(req)
+	if textures.has(key) or failed_covers.has(key): return
+	_prefetch[key] = req
+	if covers.has(key): _decode(key)
+	else: _pump_covers()
+
+## Whether [node]'s cover can show without waiting (loaded, or known to be missing).
+func cover_ready(node: Dictionary) -> bool:
+	var key := _request_image_key(_image_request(node))
+	return textures.has(key) or failed_covers.has(key)
+
+## A home "Latest" row's "All": the library, newest first.
+func open_latest(library: Dictionary) -> void:
+	_remember(); library_id = str(library.get("id", "")); actor_name = ""; labels.clear(); folder_path.clear()
+	query = {"page": 1, "q": "", "mode": "library", "collection_type": str(library.get("collection_type", "")), "sort": "created_at", "direction": "DESC"}
+	browse(); menu.refresh()
+
+## A series or folder from a home row opens inside its library.
+func open_container(node: Dictionary, library: String) -> void:
+	if not library.is_empty(): library_id = library
+	choose({"container_node": node})
+
+## Rows scrolled in or out without a page redraw (recycled poster wall).
+func rows_moved() -> void:
+	prioritize_covers(); _pump_covers()
+
 func _fit_picture(picture: MeshInstance3D, texture: Texture2D, area: Vector2) -> void:
 	var size := texture.get_size()
-	if size.x > 0 and size.y > 0: picture.mesh.size = size * minf(area.x / size.x, area.y / size.y)
+	if size.x <= 0 or size.y <= 0: return
+	# Home and detail row cards fill their frame, cropping the centre (Emby's cards do the same).
+	var parent := picture.get_parent()
+	if parent and parent.has_meta("cover_fill") and picture.material_override is BaseMaterial3D:
+		picture.set_meta("cover_fill", true); picture.mesh.size = area
+		ArtworkTrack.apply_fill(picture.material_override, size, area); return
+	picture.mesh.size = size * minf(area.x / size.x, area.y / size.y)
 
 func tile(target: int, row: Dictionary, center: Vector2) -> void:
 	if media_content():
@@ -1064,15 +1275,12 @@ func tile(target: int, row: Dictionary, center: Vector2) -> void:
 	menu._button(target, "", center, Vector2(0.30, 0.27), true, "", false, menu._list)
 	var node: MeshInstance3D = menu._buttons.back().node
 	var picture: MeshInstance3D = menu._quad(Vector2(0.278, 0.192), Vector3(0, 0.026, 0.003), menu.TILE, 12); node.add_child(picture)
-	var artwork_node := cover_node(row)
-	var texture := image_texture(artwork_node)
-	if texture:
-		var material = menu._material(Color.WHITE, 12); material.albedo_texture = texture; picture.material_override = material; _fit_picture(picture, texture, Vector2(0.278, 0.192))
-		gallery.style_hover_picture(picture, artwork_node)
-	else:
+	var mark := func() -> Node3D:
 		var glyph: MeshInstance3D = menu._icon(str(row.get("icon", "video")), Vector3(0, 0.026, 0.006), 0.14 if row.has("server_account") else 0.064, menu.MUTED, node)
 		# Keep the mark above the picture panel in the ordered transparent UI pass.
 		glyph.material_override.render_priority = 13
+		return glyph
+	cover_picture(picture, cover_node(row), Vector2(0.278, 0.192), menu._buttons.back(), mark)
 	var title: Label3D = menu._label(menu._fit_title(str(row.title), "", 0.265, 22), Vector3(0, -0.087, 0.006), 22, node)
 	if title.text != str(row.title): menu._tips[target] = str(row.title)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1088,12 +1296,8 @@ func _media_tile(target: int, row: Dictionary, center: Vector2) -> void:
 	var card: MeshInstance3D = menu._buttons.back().node
 	var area := size - Vector2(0.016, 0.065)
 	var picture: MeshInstance3D = menu._quad(area, Vector3(0, 0.026, 0.004), menu.TILE, 12); card.add_child(picture)
-	var artwork_node := cover_node(row)
-	var texture := image_texture(artwork_node)
-	if texture:
-		var material = menu._material(Color.WHITE, 12); material.albedo_texture = texture; picture.material_override = material; _fit_picture(picture, texture, area)
-		gallery.style_hover_picture(picture, artwork_node)
-	else: menu._icon(str(row.get("icon", "video")), Vector3(0, 0.026, 0.006), 0.055, menu.MUTED, card)
+	cover_picture(picture, cover_node(row), area, menu._buttons.back(),
+		func() -> Node3D: return menu._icon(str(row.get("icon", "video")), Vector3(0, 0.026, 0.006), 0.055, menu.MUTED, card))
 	var title: Label3D = menu._label(menu._fit_title(str(row.title), "", size.x - 0.025, 20), Vector3(0, -size.y / 2 + 0.034, 0.006), 20, card)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var info: Dictionary = menu.Presentation.info(row, menu.catalog)
@@ -1132,6 +1336,7 @@ func media_row(target: int, row: Dictionary, center: Vector2) -> void:
 
 func draw() -> void:
 	if focused(): _draw_sources_button()
+	_forget_cover_slots()
 	if not keyboard.is_empty(): _draw_keyboard(); return
 	prioritize_covers()
 	var top: float = 0.62 if focused() else 0.46

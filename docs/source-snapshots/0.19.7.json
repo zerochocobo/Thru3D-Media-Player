@@ -1,0 +1,109 @@
+{
+  "version": "0.19.7",
+  "default_source_channels": [
+    "PICO",
+    "PICO-CN-STORE"
+  ],
+  "legacy_source_channels": [
+    "QUEST",
+    "QUEST-META-STORE",
+    "OpenXR"
+  ],
+  "legacy_patch": "0.19.7-legacy-channels.patch",
+  "apply_from_repository_root": "git apply docs/source-snapshots/0.19.7-legacy-channels.patch",
+  "scope": "Latest PICO hand-trial fixes are the default. Apply this reverse source delta only to reproduce the retained original non-PICO generation; private assets and signing configuration remain separately required.",
+  "archives": [
+    {
+      "channel": "PICO",
+      "file": "Thru3D-PICO-0.19.7-vc144-release-20261203.apk",
+      "sha256": "eedade730e133ca8a9269f1da60563d30343551c8a9ee1ef287af5bccc31726c",
+      "android_version_code": 144
+    },
+    {
+      "channel": "PICO-CN-STORE",
+      "file": "Thru3D-PICO-CN-STORE-0.19.7-vc145-release-20261203.apk",
+      "sha256": "39ede095910485817353a4b07336775e0e3c99e4988dffdcadee44b9ff21cd37",
+      "android_version_code": 145
+    },
+    {
+      "channel": "QUEST",
+      "file": "Thru3D-QUEST-0.19.7-release-20261203.apk",
+      "sha256": "e8b646465dc5b6a60a3e1838a716b8e178e14bff5d7904c939143be01bb97f2f",
+      "android_version_code": 144
+    },
+    {
+      "channel": "QUEST-META-STORE",
+      "file": "Thru3D-QUEST-META-STORE-0.19.7-release-20261203.apk",
+      "sha256": "13cc7518299beefc6233846051aa42b968d2c384fe039a7e45807b11087825bf",
+      "android_version_code": 144
+    },
+    {
+      "channel": "OpenXR",
+      "file": "Thru3D-OpenXR-0.19.7-release-20261203.apk",
+      "sha256": "291379a91f6d7ba2842df389dc2ca98125bf2c7482707916ccebd3ab5266d7a2",
+      "android_version_code": 144
+    }
+  ],
+  "files": {
+    "android/player-plugin/src/main/AndroidManifest.xml": {
+      "latest_sha256": "5677104b0fd7644d14f07dde62d4af2022a9118e316b92c10f9cb8ed724106d5",
+      "legacy_sha256": "3e697cad7575563490746a3f8d25c45fde196e5958da00eda4361232986f556d"
+    },
+    "android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/HandTrial.kt": {
+      "latest_sha256": "cbafe0e39949c1eb1ef0297e76962ece6614461cc0f61b13313eadf15643a6a0",
+      "legacy_sha256": "cc46005027d0b5bece6a93d42021739be1904697456093da3abcf4bf95c5473a"
+    },
+    "android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/QuestPlayerPlugin.kt": {
+      "latest_sha256": "f62c849c2054e1f9f899fe8f24bc0d7abd1e087ce4d925354794e96cfccb80fc",
+      "legacy_sha256": "27e3c8750e029c8328b1ec33e62f2b1a7b1151cf94a54fdb20adfd1c32ce1f40"
+    },
+    "android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/RelaunchActivity.kt": {
+      "latest_sha256": "41215083739b53158adf5e1c36c0e85f6a0cdb1d532f0e58cba9b2e952d34962",
+      "legacy_sha256": null
+    },
+    "android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/HandTrialTest.kt": {
+      "latest_sha256": "753ca554185559a72cdd2573a5b47e6a993eab29c55a632ef3a24c766b3fbdf9",
+      "legacy_sha256": "415e106966bf8b45cc588f1eb62804338ae6315b63e734960f150765e73c40e1"
+    },
+    "android/player-plugin/src/test/java/org/vrpassthroughplayer/plugin/RelaunchActivityTest.kt": {
+      "latest_sha256": "431b465cb31fa0aade954112050128832ac23c599d72daf0fcef3367118eb7a5",
+      "legacy_sha256": null
+    },
+    "app/godot/scripts/controls_page.gd": {
+      "latest_sha256": "0ad4b9d00b34ca2704df91882d2011c45d5fa07356e4698c5a1cbffbc393bb94",
+      "legacy_sha256": "02417049892fac0a1e916230a3e9491d0562e127ee53375ce8e9493527376185"
+    },
+    "app/godot/scripts/hand_gesture_diagnostics.gd": {
+      "latest_sha256": "09784065f692f9a51715afb27b58dce69bc815f0eca7ec17c6cb07e9b5e1e5a2",
+      "legacy_sha256": "be4f6c7881ea7c62d42bfb9302fa30fabb51b489c58ee8f68cde81fcbab4b63f"
+    },
+    "app/godot/scripts/hand_pointer.gd": {
+      "latest_sha256": "49b861b6b6b982cc48e612265070b169050a080e781c1d2815b26ceeb8152e40",
+      "legacy_sha256": "e6ef4dff644ad0d7b2ae6c103091c0a70d752f9f0b8ea264e238aff29c55878c"
+    },
+    "app/godot/scripts/hand_trial.gd": {
+      "latest_sha256": "08cc05695ab426da520de10721d6611121dda7076a634310c11b4de5b5c3fbb5",
+      "legacy_sha256": "7e3588dd72c31f47791d5c84706d4383d5aaa977f73ec63a165c0278500fd841"
+    },
+    "app/godot/scripts/main.gd": {
+      "latest_sha256": "badf634f99e85eaf7a603e75a8ae2784f2feae24d439f2d08ce5098ef52f25ca",
+      "legacy_sha256": "f6223fbc3bd45c8c4e1bbd3d7f34799c5946a815747cc94d0b2197720dbfbe00"
+    },
+    "app/godot/tests/test_hand_gesture_diagnostics.gd": {
+      "latest_sha256": "9b631543b5d4afc01ed2bb213467240354558d561bc2518a9342256b12a6f445",
+      "legacy_sha256": "80b11edfa3a62bc79d3f46258811443b8396d8847f81f591f7daf900db944889"
+    },
+    "app/godot/tests/test_hand_pointer.gd": {
+      "latest_sha256": "c8351a2679db9d9ca72e61dfa1c2690cf359a1c345d9cea83985cb495e21c593",
+      "legacy_sha256": "e5f7edb8b1a923149841b78007972a85d012432a570a10c6ba8e2333f9f68a7c"
+    },
+    "app/godot/tests/test_hand_trial.gd": {
+      "latest_sha256": "d698d94d3a3c19d10ebd5201d491367c42ffa65116bb19605cd02c60b358c9db",
+      "legacy_sha256": "3a8197da8067db45e688b60826b932e5790b61b36c901e7244fa6e56a42ab0dc"
+    },
+    "native/xr-layer/layer_extensions.cpp": {
+      "latest_sha256": "cab8820b2c4b707c3e34e64b4cd235571fdef9133b314b8dbdaac4051506a7aa",
+      "legacy_sha256": "374051e8b94a368d039066a8b5a0537121e7a07347eaabd44eae8bdc2a8c7467"
+    }
+  }
+}

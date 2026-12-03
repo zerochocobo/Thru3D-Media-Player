@@ -1,18 +1,8 @@
 package org.vrpassthroughplayer.plugin
 
-import java.net.URI
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal object WebVideoCctvCapture {
-    /** MediaCodec may stall on these AVC streams' damaged slices. FFmpeg can conceal them. */
-    fun requiresSoftwareDecode(descriptor: WebVideoDescriptor): Boolean {
-        val video = descriptor.video
-        return descriptor.page.site == "cctv" && video.transport == "hls" &&
-            video.videoCodec.lowercase().substringBefore('.') in setOf("avc1", "avc3", "h264") &&
-            video.width in 1..1280 && video.height in 1..720
-    }
-
     fun page(document: String, media: JSONObject?): WebVideoPage? {
         if (media == null || !media.optBoolean("cctv_enabled") || media.optString("capture_identity").isEmpty()) return null
         val data = WebBrowserCctv.metadata(media, document) ?: return null
@@ -22,18 +12,25 @@ internal object WebVideoCctvCapture {
     fun resolve(page: WebVideoPage, media: JSONObject, network: WebVideoNetworkCapture): JSONObject? {
         if (page(media.optString("frame"), media) != page) return null
         val data = media.getJSONObject("cctv")
-        val leaf = data.getString("manifest")
-        val observed = WebBrowserCctv.observedLeaf(media, leaf) ?: return null
-        val selected = JSONObject(media.toString()).put("network", JSONArray().put(observed))
-        return network.resolveObservedClearHls(selected, URI(leaf), data.getString("digest"))
+        val observed = WebBrowserCctv.observedLeaf(media, data.getString("manifest")) ?: return null
+        return network.resolvePublishedCctv(media, data, observed.getJSONObject("headers"))
     }
 
     fun keeps(page: WebVideoPage, initial: JSONObject, latest: JSONObject, track: WebVideoTrack): Boolean {
         if (page(latest.optString("frame"), latest) != page) return false
         val before = initial.getJSONObject("cctv")
         val current = latest.getJSONObject("cctv")
-        return current.getString("source") == before.getString("source") && current.getString("root") == before.getString("root") &&
-            current.getString("revision") == before.getString("revision") && current.getString("manifest") == track.url.toString() &&
-            latest.getInt("width") == track.width && latest.getInt("height") == track.height
+        if (listOf("source", "root", "revision", "manifest", "clear_hls").any { current.getString(it) != before.getString(it) } ||
+            current.getJSONArray("clear_files").toString() != before.getJSONArray("clear_files").toString() ||
+            latest.getInt("width") != initial.getInt("width") || latest.getInt("height") != initial.getInt("height")) return false
+        val files = current.getJSONArray("clear_files")
+        return when (track.transport) {
+            "file" -> (0 until files.length()).any { files.getString(it) == track.url.toString() } &&
+                track.width == latest.getInt("width") && track.height == latest.getInt("height")
+            "hls" -> current.getString("clear_hls").isNotEmpty() &&
+                WebBrowserCctv.clearResource(track.url.toString(), page.id, ".m3u8") != null &&
+                track.width in 1..latest.getInt("width") && track.height in 1..latest.getInt("height")
+            else -> false
+        }
     }
 }

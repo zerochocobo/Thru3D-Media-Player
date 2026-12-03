@@ -6,11 +6,16 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.6** (Android versionCode **142**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.7** (Android versionCode **144**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- PikPak (Beta): official in-headset OAuth/PKCE sign-in, folder browsing and original-file playback. Free accounts currently allow about 5 GB/day through third-party apps. See [cloud and media servers](docs/MEDIA_SERVERS.md).
+- Frame-sequential 3D (FS3D) and compatible progressive Sony MVC transport streams, with source/frame-rate limits and 2D fallback for interlaced MVC. See [stereo codec scope](docs/BLURAY.md).
+- Encrypted browser login storage/autofill, two-row toolbars for wide windows, and remembered cinema-toolbar placement. See [browser controls](docs/WEB_BROWSER.md).
+- Emby/Jellyfin featured banners and Latest rows, page-scrolling media details and lower-cost loading for large poster libraries.
 
 - Optional green/blue-screen ChromaKey passthrough, with tolerance, edge smoothing and spill suppression; mutually exclusive with the built-in Alpha-mask mode. See [passthrough](docs/VR_PASSTHROUGH.md).
 - VR video Space lock fixes the viewing sphere in space as you move. Position, zoom and focus controls show their locked state; it is off by default. See [viewing controls](docs/INPUT_AND_VIEWING.md).

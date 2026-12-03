@@ -47,7 +47,7 @@ func _run() -> void:
 
 	ProjectSettings.set_setting(Channel.KEY, "pico_cn_store")
 	menu.web_browser.close(); menu.section = Menu.Section.WEB
-	var chinese_sites := [0, 2, 3, 4, 5, 17, 18, 24]
+	var chinese_sites := [0, 2, 3, 4, 5, 17, 18, 24, 25]
 	for language in ["zh", "en", "ja", "zh_Hant", "ko"]:
 		I18n.use(language); menu.web_video.home.expanded = true; menu.refresh()
 		check(Sites.ordered_indexes(language) == chinese_sites, "China channel only includes explicit Chinese featured sites in " + language)
@@ -71,7 +71,7 @@ func _run() -> void:
 	check(standard_catalog.size() == Sites.FEATURED.size()
 		and range(Sites.FEATURED.size()).all(func(index): return standard_catalog.count(index) == 1),
 		"Standard catalog includes every featured site exactly once")
-	for name in ["iQIYI", "Douyin", "Dailymotion", "Streamable", "Internet Archive", "Odysee", "Migu Video"]:
+	for name in ["iQIYI", "Douyin", "Dailymotion", "Streamable", "Internet Archive", "Odysee", "Migu Video", "CCTV"]:
 		check(standard_catalog.any(func(index): return Sites.FEATURED[index].name == name),
 			"Standard catalog retains " + name)
 	I18n.use("zh")

@@ -210,6 +210,8 @@ internal class MpvVideoBridge(
         @Volatile var listening: ListeningController? = null
         @Volatile var discInput = false
         @Volatile var discPlaylist = -1 // requested DVD/Blu-ray title; -1 = the longest, -2 = the disc menu
+        /** The owner asked for frame-sequential 3D on this open (the viewer's choice, the name or the file's tag). */
+        @Volatile var frameSequential = false
         @Volatile var discTitles = "" // preflight JSON of the opened disc
         @Volatile var narrationCa = ""
         @Volatile var interleavePolicy = Mp4InterleavePolicy.Decision()
@@ -440,7 +442,8 @@ internal class MpvVideoBridge(
     @Synchronized fun open(uri: String, startMs: Int, stereo: Boolean, profile: String,
                            alpha: Boolean, vulkan: Boolean, hardware: Boolean = true, audio: Boolean = true,
                            depth: Boolean = false, topBottom: Boolean = false, exactSeek: Boolean = false, layer: Boolean = false,
-                           networkInterleaveCompat: Boolean = false, discPlaylist: Int = -1): Int {
+                           networkInterleaveCompat: Boolean = false, discPlaylist: Int = -1,
+                           frameSequential: Boolean = false): Int {
         if (!supported() || sessions.size >= 2 || startMs < 0 || profile !in RvmProfiles.keys || (depth && (alpha || stereo)) ||
             !MpvInputUri.accepts(uri) ||
             discPlaylist !in -2..99999) return -1
@@ -463,6 +466,7 @@ internal class MpvVideoBridge(
         host.quality = pictureQuality && host.layerRequested && !(alpha && memorySaver)
         host.rgbaFrames = rgbaFramesNext && !host.layerRequested
         host.discPlaylist = discPlaylist
+        host.frameSequential = frameSequential
         host.networkLease = preparedView?.url
         host.interleaveCheckStarted = preparedView != null
         host.interleavePolicy = if (preparedView != null) Mp4InterleavePolicy.Decision(diagnostic = "reinterleaved_view")
@@ -560,6 +564,47 @@ internal class MpvVideoBridge(
                     }) { android.util.Log.w("QuestPlayer", "MKV header unavailable; using ordinary playback", it) }
                 } else null
                 if (host.closing || stopped) return@post
+                // 3D camcorder and tsMuxeR transport streams. Only a stream that carries both MVC views and
+                // gave a decoded stereo picture takes the paired-frame route; every other .mts/.m2ts/.ts, and
+                // any failure here, plays exactly as before. adb shell setprop debug.vrpp.mvc.ts 0 skips this.
+                val tsMvc = if (!iso && !mirror && mkv == null && debugProperty("debug.vrpp.mvc.ts") != "0" &&
+                    TsMvcPreflight.candidate(uri, resolved, path, documentName)) {
+                    TsMvcPreflight.inspect({
+                        val probe = synchronized(host) {
+                            check(!host.closing && !stopped) { "TS probe cancelled" }
+                            MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
+                        }
+                        try { MpvSourceNative.probeTsMvc(probe, path, tlsCaFile) }
+                        finally {
+                            synchronized(host) { host.discProbe = 0 }
+                            MpvSourceNative.closeDiscProbe(probe)
+                        }
+                    }, { android.util.Log.w("QuestPlayer", "TS header unavailable; using ordinary playback", it) },
+                        { android.util.Log.i("QuestPlayer", "MVC transport stream stays on ordinary playback: $it") })
+                } else null
+                if (host.closing || stopped) return@post
+                // Frame-sequential 3D (eyes alternate frame by frame in an ordinary track). Asked for by the owner
+                // only; the preflight measures the frame grid the pairing filter needs. A file it cannot pair, and
+                // any failure here, plays as before, and the frames then do not carry the paired packing.
+                // adb shell setprop debug.vrpp.fs3d 0 turns pairing and the tag detection off.
+                val fs3dAllowed = !iso && !mirror && mkv == null && tsMvc == null && debugProperty("debug.vrpp.fs3d") != "0"
+                val fs3d = if (host.frameSequential && fs3dAllowed) {
+                    FrameSequentialPreflight.inspect({
+                        val probe = synchronized(host) {
+                            check(!host.closing && !stopped) { "Stereo probe cancelled" }
+                            MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
+                        }
+                        try { MpvSourceNative.probeFrameSequential(probe, path, tlsCaFile) }
+                        finally {
+                            synchronized(host) { host.discProbe = 0 }
+                            MpvSourceNative.closeDiscProbe(probe)
+                        }
+                    }, { android.util.Log.w("QuestPlayer", "Frame-sequential preflight failed; using ordinary playback", it) },
+                        { android.util.Log.i("QuestPlayer", "Frame-sequential pairing unavailable: $it") })
+                } else null
+                if (fs3d != null) android.util.Log.i("QuestPlayer", "Frame-sequential 3D: ${fs3d.width}x${fs3d.height} paired, ${fs3d.spec}" +
+                    if (fs3d.tagged) " (tagged)" else "")
+                if (host.closing || stopped) return@post
                 host.markStartup("mvc_header_ms")
                 host.discInput=iso
                 if (disc != null && host.discPlaylist == -2) {
@@ -572,8 +617,8 @@ internal class MpvVideoBridge(
                 host.loadingPhase = "preparing"
                 val nativePath = if (iso && path.startsWith("fd://")) "/proc/self/fd/${path.removePrefix("fd://")}" else path
                 host.narrationPath = nativePath; host.narrationCa = tlsCaFile
-                val surfaceWidth = disc?.width ?: mkv?.width ?: LAYER_SURFACE_SIZE
-                val surfaceHeight = disc?.height ?: mkv?.height ?: LAYER_SURFACE_SIZE
+                val surfaceWidth = disc?.width ?: mkv?.width ?: tsMvc?.width ?: fs3d?.width ?: LAYER_SURFACE_SIZE
+                val surfaceHeight = disc?.height ?: mkv?.height ?: tsMvc?.height ?: fs3d?.height ?: LAYER_SURFACE_SIZE
                 // Extra audio is optional: a failed lookup plays the video without it.
                 val deferCloud = Uri.parse(uri).scheme == "cloud"
                 val extra = if (audio && !deferCloud && !mirror) sidecarAudio(uri) else emptyList()
@@ -648,10 +693,11 @@ internal class MpvVideoBridge(
                             host.handle = MpvSourceNative.create(app, nativePath, startMs, hardware, audio, host.maxWidth,
                                 extra.flatMap { listOf(it.location, it.title) }.toTypedArray(),
                                 captions.flatMap { listOf(it.location, it.title) }.toTypedArray(), host.exactStart,
-                                if (host.layer) host.copy?.surface ?: host.fanout?.surface ?: host.layerSurface else null, disc?.mvc == true || mkv != null, surfaceWidth, surfaceHeight, iso, tlsCaFile,
+                                if (host.layer) host.copy?.surface ?: host.fanout?.surface ?: host.layerSurface else null, disc?.mvc == true || mkv != null || tsMvc != null || fs3d != null, surfaceWidth, surfaceHeight, iso, tlsCaFile,
                                 host.interleavePolicy.sequential, if (iso) host.discPlaylist else -1,
                                 networkCacheMiB(app, host.remote, session.inference, host.memorySaver),
-                                requiredPrimaryAudio = extra.any { it.requiredPrimary }, liveMirror = mirror)
+                                requiredPrimaryAudio = extra.any { it.requiredPrimary }, liveMirror = mirror, tsMvc = tsMvc != null,
+                                frameSequential = fs3d?.spec.orEmpty(), detectFrameSequential = fs3dAllowed && !host.frameSequential)
                             check(host.handle > 0)
                             host.markStartup("native_created_ms")
                             host.loadingPhase = "reading"

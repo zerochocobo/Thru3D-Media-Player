@@ -93,7 +93,9 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
     }, private val getAccount: (String) -> MediaServerAccount = { id ->
         MediaServerStore.get(context() ?: throw MediaServerFailure("Server unavailable"), id)
     }, private val reports: MediaServerPlaybackReporter = MediaServerPlaybackReporter(), private val emit: (Int, String) -> Unit) {
-    private val pool = ThreadPoolExecutor(3, 3, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(24), { Thread(it, "QuestMediaServer") })
+    // Godot keeps up to four cover requests in flight (2026-12-02); a fifth thread keeps a page,
+    // detail or playback request from queueing behind them.
+    private val pool = ThreadPoolExecutor(5, 5, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(24), { Thread(it, "QuestMediaServer") })
     private class Job(val server: String) { @Volatile var http: MediaServerHttp? = null; @Volatile var future: FutureTask<Unit>? = null }
     private val jobs = ConcurrentHashMap<Int, Job>()
     private val leases = ConcurrentHashMap<String, Pair<String, LocalStreamServer>>()
@@ -147,6 +149,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                         val client = mediaClient(account, http)
                         when (req.optString("action")) {
                             "home" -> client.home(req)
+                            "home_latest" -> (client as? EmbyClient)?.homeLatest() ?: JSONObject().put("latest", JSONArray())
                             "favorite" -> client.favorite(req)
                             "delete_file" -> client.deleteFile(req)
                             "browse" -> client.browse(req)

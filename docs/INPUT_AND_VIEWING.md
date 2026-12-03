@@ -89,3 +89,7 @@ Video and photo conversion offer Layered fill alongside Stretch edges. Video pla
 ## 0.19.6 VR video Space lock
 
 Space lock is off by default and available in VR screen settings or an unassigned controller shortcut. It holds the viewing sphere at its anchor rather than following head translation, using whole-image parallax at a fixed radius. Position, zoom and focus adjustments are suspended with their saved values retained; locked controls show a lock icon and interaction feedback. Recentering or changing the video establishes a new anchor. Quest 3 observations do not certify every runtime.
+
+## 0.19.7 PICO recoverable native-hand trial
+
+The experimental entry is off by default, is offered only in a PICO build on Android 16, and applies for one launch after a confirming restart. Requests expire after two minutes; a trial without a valid selection in 20 focused seconds restarts to the default joint recognizer. PICO relaunch uses a separate process after the old one exits. PICO float pinches use 0.8/0.25 hysteresis; joint-recognizer release/repress debounce is 250 ms. Later launches use the default path. PICO controller/hand manifest entries are retained for all PICO launches by the release decision. This is a recoverable experiment, not a claim that PICO hand interaction is fixed, and it does not add eye-tracked pointing. See [source correspondence](source-snapshots/0.19.7.json) for mixed-generation APKs.

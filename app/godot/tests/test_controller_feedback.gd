@@ -371,6 +371,10 @@ func run() -> void:
 	main._menu_touched_ms = Time.get_ticks_msec() - 4000; main._update_controls_visibility(menu)
 	check(menu.visible and Bindings.HANDS.all(func(hand): return main.controller_feedback.opacity(hand) == 1.0), "Stationary controllers stay visible while the transport waits to hide")
 	main._update_controller_feedback(1.1)
+	menu._seek_hover["left_hand"] = 61000
+	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS - 1; main._update_controls_visibility(menu)
+	check(menu.visible and Time.get_ticks_msec() - main._menu_touched_ms < 1000, "A ray resting on the seek bar's stills keeps the transport up")
+	menu._seek_hover.clear()
 	main._menu_touched_ms = Time.get_ticks_msec() - main.CONTROLS_HIDE_MS - 1; main._update_controls_visibility(menu)
 	main._update_controller_feedback(0.0)
 	check(not menu.visible and Bindings.HANDS.all(func(hand): return main.controller_feedback.opacity(hand) == 0.0), "Idle transport and stationary controllers hide together without a world-ray flash")

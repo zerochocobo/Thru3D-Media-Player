@@ -20,6 +20,7 @@ The retained SVG and PNG files provide the original artwork.
 | WebDAV | `webdav.svg` | Original globe / bidirectional transfer pictogram, project GPL-3.0 |
 | Thunder Cloud Drive | `thunder.svg` | [Thunder Cloud official website](https://pan.xunlei.com/), [official combined SVG](https://static-pan.xunlei.com/_nuxt/dist/client/img/logo-pan-mix.9caf949.svg); vendor product mark |
 | GuangYaPan | `guangya-original.png`, `guangya.svg` | [GuangYaPan official website](https://www.guangyapan.com/), [official logo PNG](https://www.guangyapan.com/static/image/brand_logo_text.b577b15911.png); vector reconstruction of its white mark; vendor product mark |
+| PikPak | `pikpak-original.png`, `pikpak.svg` | [PikPak official website](https://mypikpak.com/), [official app icon PNG](https://mypikpak.com/android-chrome-512x512.png); vector reconstruction of its white mark; vendor product mark |
 
 `tools/Prepare-ProviderIcons.py` reproducibly creates the runtime vectors in
 `app/godot/assets/provider-icons/`. Changes: remove application tile backgrounds
@@ -59,6 +60,13 @@ tile of the retained 1599 x 388 official PNG, without its orange tile or the
 wordmark. The one white vector is drawn white on dark themes and in the tile's
 orange on light themes, like Thunder. No separate artwork license is supplied;
 no trademark grant is asserted.
+
+PikPak was added 2026-12-03. The official site publishes only raster app
+icons, so `pikpak.svg` traces the white box-with-face mark (flaps, eyes and
+smile) from the retained 512 x 512 official PNG, without its blue tile. The
+lighter tint of the flaps is merged into the one white vector, which is drawn
+white on dark themes and in the tile's blue on light themes, like Thunder. No
+separate artwork license is supplied; no trademark grant is asserted.
 
 Packaged attribution is in
 `third_party/player-licenses/provider-icons.txt`. Product names and marks remain

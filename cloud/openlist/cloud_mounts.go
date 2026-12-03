@@ -104,7 +104,7 @@ func requestMount(route, body string) (string, *mountRequests) {
 		MountPath           string `json:"mount_path"`
 	}
 	switch path {
-	case "/comic", "/drivers", "/accounts", "/thunder-auth", "/guangya-auth":
+	case "/comic", "/drivers", "/accounts", "/thunder-auth", "/guangya-auth", "/pikpak-auth":
 		return "", nil
 	case "/delete", "/account":
 		if api == nil {
@@ -241,7 +241,7 @@ func RequestDiagnostics() string {
 }
 func driverLabel(s string) string {
 	switch s {
-	case "115 Open", "BaiduNetdisk", "AliyundriveOpen", "QuarkOpen", "123 Open", "Onedrive", "WebDav", "ThunderPlayer", "GuangyaPlayer":
+	case "115 Open", "BaiduNetdisk", "AliyundriveOpen", "QuarkOpen", "123 Open", "Onedrive", "WebDav", "ThunderPlayer", "GuangyaPlayer", "PikPakPlayer":
 		return strings.ReplaceAll(s, " ", "_")
 	}
 	return "other"

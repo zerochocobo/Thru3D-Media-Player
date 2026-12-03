@@ -27,10 +27,17 @@ func run() -> void:
 				platform.browser.network_capture_available = not beta
 				browser.next_poll=0; browser.tick()
 				var host: Node3D = browser.windows[1]
-				for mode in ["floating", "cinema"]:
+				for layout in ["floating", "wide", "cinema"]:
+					var mode: String = "cinema" if layout == "cinema" else "floating"
+					host.page_size = host.clamp_page_size(Vector2(2.88, 1.62)) if layout == "wide" else host.RECT.size
 					for editing in [false,true]:
 						platform.browser.editing = editing; browser.next_poll=0; browser.tick()
 						host.set_mode(mode); host.refresh(); host._process(0)
+						check(host.wide_toolbar() == (layout == "wide"), "Only a wide floating page folds the bar into two rows")
+						if layout == "wide":
+							check(is_equal_approx(host.toolbar_bounds().size.y, host.HEADER.size.y - host.ROW_PITCH), "The two-row bar is one row shorter")
+							check(host._buttons.all(func(b): return not is_equal_approx(b.rect.get_center().y, host.TABS_Y)), "Nothing is left on the third row")
+							check(host._buttons.any(func(b): return b.target == browser.BASE + 3 and is_equal_approx(b.rect.get_center().y, host.PLAY_Y) and b.rect.size.x >= 0.4), "The address sits by the page with room to read")
 						var buttons: Array = host._buttons.filter(func(b): return b.target != browser.WEB and b.target not in [host.RESIZE,host.RESIZE_RIGHT,host.RESIZE_BOTTOM])
 						if count == 1:
 							check(buttons.filter(func(b): return b.target == browser.BASE + 200)[0].rect.size.x >= 1.0, "Single tab title fills the header instead of keeping four-tab width")

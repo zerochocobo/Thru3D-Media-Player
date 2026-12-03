@@ -181,7 +181,7 @@ const Thru3DMigu = (() => {
         Math.abs(video.duration-row.duration)<=.5 && row.observed===true);
       const declared = manifest(track.url).url;
       const exactSize = track.unspecifiedSize || video.videoWidth===track.width && video.videoHeight===track.height;
-      const h264Leaf = !exactSize && route.kind==='live' && declared.searchParams.getAll('videocodec').join(',')==='h265'
+      const h264Leaf = !exactSize && declared.searchParams.getAll('videocodec').join(',')==='h265'
         ? activeH264Leaf(view,video,state.id) : null;
       let matches = [];
       if (exactSize) matches = eligible.filter(row => matchesRoot(track.url,row.root));

@@ -30,6 +30,8 @@ class Host extends RefCounted:
 		calls.append(["open", uri, start, stereo, profile, alpha])
 		return 7
 	func close_mpv_video(id: int) -> void: calls.append(["close", id])
+	var frame_sequential_next := false
+	func set_mpv_frame_sequential(enabled: bool) -> void: frame_sequential_next = enabled
 	func set_mpv_playing(id: int, playing: bool) -> void: calls.append(["play", id, playing])
 	func revise_mpv_video(id: int, stereo: bool, alpha: bool, profile: String, position: int, _depth: bool = false, _top_bottom: bool = false, _exact: bool = false) -> int:
 		calls.append(["revise", id, stereo, alpha, profile, position])
@@ -497,6 +499,22 @@ func _run() -> void:
 	video.media.playback.details.subtitle_tracks = saved_tracks
 	menu.refresh_values()
 	check(click(menu, Menu.MODE) and not shown.call(Menu.MODE_STEREO + 2), "Video popup contains no eye-order tile")
+	# Frame-sequential 3D joins the layout row only for files that can be it.
+	var tile_x := func(target: int) -> float: return menu._buttons.filter(func(b): return b.target == target)[0].rect.get_center().x
+	check(not shown.call(Menu.MODE_FS3D) and is_equal_approx(tile_x.call(Menu.MODE_STEREO), -0.4), "An ordinary film's popup has no frame-sequential tile")
+	var ordinary_format: Dictionary = video.media.format.duplicate()
+	var ordinary_fps: Variant = video.media.playback.details.get("container_fps", "")
+	var ordinary_geometry: int = video.geometry
+	video.geometry = video.Geometry.Geometry.FLAT
+	video.media.format.width = 1920; video.media.format.height = 1080
+	video.media.playback.details.container_fps = "47.952"
+	menu.refresh()
+	check(shown.call(Menu.MODE_FS3D) and is_equal_approx(tile_x.call(Menu.MODE_STEREO), -0.5) and is_equal_approx(tile_x.call(Menu.MODE_FS3D), 0.5)
+		and not menu._lit_modes.has(Menu.MODE_FS3D), "A 1080p 48 fps film offers FS3D at the end of the layout row")
+	video.geometry = ordinary_geometry
+	video.media.format = ordinary_format; video.media.playback.details.container_fps = ordinary_fps
+	menu.refresh()
+	check(not shown.call(Menu.MODE_FS3D), "The tile leaves with the file")
 	check(click(menu, Menu.MODE_STEREO + 1) and video.stereo_sbs, "SBS tile updates actual player format")
 	var full_sbs_calls := host.calls.size()
 	check(click(menu, Menu.MODE_STEREO + 5) and video.stereo_layout() == 3 and video.stereo_half and not video.top_bottom, "Half SBS tile reaches actual player")

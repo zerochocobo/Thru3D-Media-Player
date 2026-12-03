@@ -13,6 +13,21 @@ class Catalog extends RefCounted:
 func check(value: bool, label: String) -> void:
 	checks += 1
 	if not value: failures.append(label)
+## A ray straight at card [target]'s centre, shifted [dx] metres sideways.
+func card_ray(menu: Node3D, target: int, dx: float = 0.0) -> Array:
+	var button: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
+	var point: Vector3 = menu.to_local(button.node.global_position)
+	var origin := menu.to_global(Vector3(point.x + dx, point.y, 1))
+	return [origin, (menu.to_global(Vector3(point.x + dx, point.y, 0)) - origin).normalized()]
+## Every caption on the home page, headings included.
+func home_text(b: RefCounted) -> String:
+	var found := PackedStringArray()
+	var stack: Array = [b.gallery.home_page.column]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is Label3D: found.append(node.text)
+		stack.append_array(node.get_children())
+	return "\n".join(found)
 func _initialize() -> void: call_deferred("_run")
 func request_id(b: RefCounted, action: String) -> int:
 	for id in b.pending:
@@ -42,11 +57,12 @@ func _run() -> void:
 	check(history[0].basename == "film_180-cd2.mp4" and history[0].video_3d_format == "FullSideBySide", "local history keeps matching server metadata")
 	check(history.back().id == "remote" and not history.any(func(item): return item.get("title", "").begins_with("Other")), "server history merges without duplicate IDs or other accounts/sources")
 	check(menu.rows.size() == 17 and b.entries.size() == 8, "homepage exposes library and recent rows and keeps a recent playback queue")
-	check(menu._buttons.filter(func(button): return button.target >= Gallery.RECENT and button.target < Gallery.RECENT + 8).size() == 4, "second row shows four recent cards together")
-	check(menu.text_snapshot().contains("Recently opened") and menu._max_scroll() == 0, "recent row heading is visible without creating a vertical list")
+	check(menu._buttons.filter(func(button): return button.target >= Gallery.RECENT and button.target < Gallery.RECENT + 8 and button.node.visible).size() == 4, "second row shows four recent cards together")
+	check(home_text(b).contains("Recently opened") and menu._max_scroll() == 0, "recent row heading is visible without moving the menu's own list")
 	b.gallery.action(Browser.ACTION + 37); b.gallery.action(Browser.ACTION + 44)
 	check(b.gallery.library_start == 1 and b.gallery.recent_start == 1, "rows have independent arrow positions")
-	var start := ray(menu, -0.36); var moved := ray(menu, -0.67)
+	b.gallery.settle()
+	var start := card_ray(menu, Gallery.RECENT + 1); var moved := card_ray(menu, Gallery.RECENT + 1, -0.31)
 	check(menu.press_pointer("left_hand", start[0], start[1], true), "recent row ray press captures")
 	menu.update_pointer("left_hand", moved[0], moved[1], true); menu.release_pointer("left_hand", moved[0], moved[1], true)
 	check(b.view == "home" and b.gallery.recent_start == 2 and b.gallery.library_start == 1 and b.pending.is_empty(), "recent horizontal drag scrolls without selecting or moving libraries")
@@ -66,7 +82,7 @@ func _run() -> void:
 	check(b.entries[0].id == "new", "opening a refreshed recent card also refreshes the playback queue")
 	b.back()
 	catalog.records.clear(); b.home_data.recent_opened = []; b.home_data.libraries = [libraries[0]]; menu.refresh()
-	check(not menu._buttons.any(func(button): return button.target >= Gallery.RECENT) and not menu.text_snapshot().contains("Recently opened"), "empty history does not fabricate recent videos")
+	check(not menu._buttons.any(func(button): return button.target >= Gallery.RECENT) and not home_text(b).contains("Recently opened"), "empty history does not fabricate recent videos")
 	menu.free(); platform.free()
 	for failure in failures: push_error(failure)
 	print("Emby home history checks=%d failures=%d" % [checks, failures.size()])

@@ -11,7 +11,7 @@ import java.util.UUID
 /** Mount secrets live in the encrypted core database; account IDs keep cloud paths stable. */
 internal object OpenListBackend {
     private val drivers = OpenListAuth.drivers + (CloudDrive.WEBDAV to "WebDav") +
-        (CloudDrive.THUNDER to "ThunderPlayer") + (CloudDrive.GUANGYA to "GuangyaPlayer")
+        (CloudDrive.THUNDER to "ThunderPlayer") + (CloudDrive.GUANGYA to "GuangyaPlayer") + (CloudDrive.PIKPAK to "PikPakPlayer")
     fun supported(provider: String) = provider in drivers
     @Volatile private var initialized = false
     @Synchronized fun updateDiagnostics(clear: Boolean = false) {
@@ -50,6 +50,7 @@ internal object OpenListBackend {
         return create(CloudDrive.THUNDER, ThunderAuth.credential(credential))
     }
     fun createGuangya(credential: JSONObject): JSONObject = create(CloudDrive.GUANGYA, GuangyaWebLogin.addition(credential))
+    fun createPikpak(credential: JSONObject): JSONObject = create(CloudDrive.PIKPAK, PikpakWebLogin.addition(credential))
     fun createWebDav(connection: RemoteWebDav.Connection): JSONObject =
         create(CloudDrive.WEBDAV, connection.addition()).apply {
             val fields = connection.metadata()
@@ -264,7 +265,7 @@ internal object OpenListBackend {
             require(!file.folder && file.size > 0)
             // Reuse the existing identity-bound proxy: transient CDN disconnects
             // become 502, allowing CloudStreamSource's single exact-range retry.
-            if (provider == CloudDrive.THUNDER || provider == CloudDrive.GUANGYA) return resolveArchive(file)
+            if (provider == CloudDrive.THUNDER || provider == CloudDrive.GUANGYA || provider == CloudDrive.PIKPAK) return resolveArchive(file)
             // Consume a single recent find() result instead of searching the same path twice.
             // Listed companions and subsequent link refreshes still verify identity afresh.
             var receipt = synchronized(this) {

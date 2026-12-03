@@ -121,3 +121,7 @@ The download list shows progress, cancellation and opening compatible files unde
 ## 0.19.6 web handoff
 
 Featured Sites adds Migu Video, with Play (Beta) for compatible on-demand material and public sports highlights, and broader eligible iQIYI long-form/feed support. Current-video ownership checks prevent incompatible candidates and unexpected episode switches on return; long iQIYI metadata can use the bounded transport path. CCTV capture adapters in the source are not a declaration of featured-site acceptance. Protected content and incompatible formats remain in the page.
+
+## 0.19.7 saved logins and toolbars
+
+Browser logins can be saved encrypted and autofilled. Wide windows use two toolbar rows, and cinema toolbar placement is remembered when re-entering after turning the head. Saved credentials and private browsing records are not part of the source distribution. CCTV Featured Sites and eligible Play (Beta) flows, Migu sports highlights, iQIYI short videos and selected silent MP4s retain document/source ownership and format gates. Local fixtures do not certify arbitrary website videos or accounts.

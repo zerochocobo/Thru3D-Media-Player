@@ -32,6 +32,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         filters = listOf("watched", "min_rating"), favoriteScope = "server", tree = true,
         excludes = if (account.provider == "emby") listOf("tags") else emptyList(), unclassified = listOf("genres", "tags"))
         .put("home_layout", "libraries").put("artwork", true).put("photos", true)
+        // Home rows of each library's newest items; fnOS's compatible API is unverified.
+        .put("home_latest", account.provider in setOf("emby", "jellyfin"))
     fun login(username: String, password: String, step: (String) -> Unit = {}): MediaServerAccount {
         // Like the official apps, read the public server info first: an address that is not the server's API
         // (a web page, a NAS sign-in gateway, the wrong port) fails here instead of on the credential POST.
@@ -87,6 +89,31 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             home.put("recent_error", (error as? MediaServerFailure)?.code ?: "Invalid server response")
         }
         return home
+    }
+    /** Each library's newest items for the home rows (Users/{id}/Items/Latest, as the official apps
+     *  show them), in the user's library order and without libraries they excluded from "Latest". */
+    fun homeLatest(): JSONObject {
+        val excluded = runCatching { get("Users/${user()}").optJSONObject("Configuration")?.optJSONArray("LatestItemsExcludes") }
+            .getOrNull()?.let { list -> (0 until list.length()).map { list.optString(it) }.toSet() } ?: emptySet()
+        val libraries = get("Users/${user()}/Views").getJSONArray("Items").objects().filter {
+            it.optString("CollectionType") !in setOf("music", "books", "games", "livetv", "channels", "audiobooks", "boxsets", "playlists") &&
+                it.optString("Id") !in excluded
+        }
+        val sections = JSONArray()
+        for (library in libraries.take(12)) {
+            val items = try {
+                val raw = String(http.bytes(account.endpoint("Users/${user()}/Items/Latest?" + mediaQuery(linkedMapOf(
+                    "ParentId" to library.getString("Id"), "Limit" to 16, "GroupItems" to true, "EnableUserData" to true,
+                    "Fields" to "MediaSources,MediaStreams,PrimaryImageAspectRatio,Overview,ProductionYear",
+                    "EnableImageTypes" to "Primary,Backdrop,Thumb", "ImageTypeLimit" to 1))), 4 * 1024 * 1024), Charsets.UTF_8)
+                JSONArray(raw).objects().map(::summary)
+            } catch (error: Exception) {
+                if (error is MediaServerFailure && error.code in setOf("Request cancelled", "Server authentication required")) throw error
+                continue // One library's failure leaves the other rows.
+            }
+            if (items.isNotEmpty()) sections.put(JSONObject().put("library", summary(library)).put("items", JSONArray(items)))
+        }
+        return JSONObject().put("latest", sections)
     }
     private fun browseArgs(request: JSONObject): LinkedHashMap<String, Any> {
         val page = request.optInt("page", 1).coerceIn(1, 100000)

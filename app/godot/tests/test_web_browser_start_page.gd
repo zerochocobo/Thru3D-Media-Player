@@ -40,10 +40,15 @@ func run() -> void:
 	for language in ["zh", "en", "ja"]:
 		I18n.use(language); browser.refresh_windows()
 		var allowed: Array = Sites.ordered_indexes(language).map(func(index): return Sites.FEATURED[index].url)
+		var shows_cctv := false
 		for page in [0, 1]:
 			home.pages[2].sites = page; browser.refresh_windows()
 			for target in home.links[2]:
-				if target < home.BASE + 16: check(home.links[2][target] in allowed, "China-channel start page cannot expose a foreign featured site in " + language)
+				if target < home.BASE + 16:
+					var url: String = home.links[2][target]
+					check(url in allowed, "China-channel start page cannot expose a foreign featured site in " + language)
+					shows_cctv = shows_cctv or url == "https://tv.cctv.com/"
+		check(shows_cctv, "CCTV homepage is reachable from China-channel Featured Sites in " + language)
 	platform.browser.windows[1].url = "https://example.com/loaded"
 	platform.browser.focused_window = 2; platform.browser.tab_id = 2
 	browser.next_poll = 0; browser.tick()

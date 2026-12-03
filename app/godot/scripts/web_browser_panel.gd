@@ -72,6 +72,8 @@ const FAILURE_LOG := BASE + 29
 ## Pick mode's toolbar switch and its copy button (BASE + 30..35 belong to the window and footer).
 const PICK := BASE + 36
 const COPY := BASE + 37
+## A sent login waiting to be saved: reopens the save-password dialog.
+const LOGIN_OFFER := BASE + 38
 const WEB := BASE + 20
 const KEY := BASE + 100
 const KEY_CONTROL := BASE + 40
@@ -126,6 +128,31 @@ var tabs_open := false
 var window_action := {}
 var opening := false
 var force_floating_on_open := false
+## Where the near cinema controls were last put, relative to the level head; every
+## window that goes onto the far screen opens its controls there, like the player bar.
+var _cinema_bar: Variant = null
+var _cinema_bar_loaded := false
+
+func cinema_bar() -> Variant:
+	if not _cinema_bar_loaded:
+		_cinema_bar_loaded = true
+		if OS.get_name() == "Android":
+			var config := ConfigFile.new()
+			if config.load("user://browser_windows.cfg") == OK: _cinema_bar = config.get_value("cinema", "bar", null)
+		if not cinema_bar_usable(_cinema_bar): _cinema_bar = null
+	return _cinema_bar
+static func cinema_bar_usable(pose: Variant) -> bool:
+	if not pose is Transform3D or not pose.is_finite(): return false
+	var distance: float = pose.origin.length()
+	return distance >= 0.3 and distance <= 5.0 and pose.origin.z < 0.0
+func remember_cinema_bar(pose: Transform3D) -> void:
+	if not cinema_bar_usable(pose): return
+	_cinema_bar_loaded = true; _cinema_bar = pose
+func save_cinema_bar() -> void:
+	if _cinema_bar == null or OS.get_name() != "Android": return
+	var config := ConfigFile.new(); config.load("user://browser_windows.cfg")
+	config.set_value("cinema", "bar", _cinema_bar)
+	config.save("user://browser_windows.cfg")
 var handoff_tab := 0
 var handoff_navigation := 0
 var cinema_provider: Callable
@@ -478,9 +505,9 @@ func tick() -> void:
 	# Only fields the chrome draws. Window states also carry each video's advancing time;
 	# comparing those rebuilt every browser window four times a second during playback.
 	var chrome: Array = data.get("windows", []).map(func(item): return [item.get("id"), item.get("tab_id"), item.get("url"),
-		item.get("title"), item.get("back"), item.get("forward"), item.get("error"), item.get("error_reason"), item.get("http_status"), item.get("editing"), item.get("loading"), item.get("start_page"), item.get("network_capture_available"), item.get("network_capture_enabled"), beta_site_available(item), beta_media_ready(item), item.get("prompt", {}).get("id", 0), item.get("element", {}).get("id", 0)])
+		item.get("title"), item.get("back"), item.get("forward"), item.get("error"), item.get("error_reason"), item.get("http_status"), item.get("editing"), item.get("loading"), item.get("start_page"), item.get("network_capture_available"), item.get("network_capture_enabled"), beta_site_available(item), beta_media_ready(item), item.get("prompt", {}).get("id", 0), item.get("element", {}).get("id", 0), item.get("login_offer", {}).get("id", 0)])
 	var signature := str([draft, data.get("back"), data.get("forward"), data.get("error"), handoff_error, menu.diagnostic_quick,
-		chrome, not (cinema_provider.call() if cinema_provider.is_valid() else {}).is_empty(), data.get("tab_list", []), data.get("operation_error", ""), data.get("loading"), data.get("start_page"), data.get("videos", []).size(), data.get("direct_selection", ""), data.get("native_supported", false), _download_states(), handoff, handoff_beta, data.get("editing", false), data.get("network_capture_available"), data.get("network_capture_enabled"), beta_site_available(data), beta_media_ready(data), menu.web_video.result.get("state", "")])
+		chrome, not (cinema_provider.call() if cinema_provider.is_valid() else {}).is_empty(), data.get("tab_list", []), data.get("operation_error", ""), data.get("loading"), data.get("start_page"), data.get("videos", []).size(), data.get("direct_selection", ""), data.get("native_supported", false), _download_states(), data.get("logins", []).size(), data.get("login_offer", true), prompts.logins_window, handoff, handoff_beta, data.get("editing", false), data.get("network_capture_available"), data.get("network_capture_enabled"), beta_site_available(data), beta_media_ready(data), menu.web_video.result.get("state", "")])
 	if signature != _signature and hand.is_empty():
 		# Do not consume changes while the page owns the pointer: release must redraw
 		# even if media readiness and the rest of the native snapshot stay unchanged.
@@ -512,6 +539,12 @@ func weibo_target(current: Dictionary, selection: String = "") -> Dictionary:
 
 func tencent_target(current: Dictionary, selection: String = "") -> Dictionary:
 	var candidates: Array = current.get("videos", []).filter(func(item): return item.get("tencent_ready", false) and not item.get("protected", false) and not str(item.get("selection", "")).is_empty() and (selection.is_empty() or str(item.selection) == selection))
+	return candidates[0] if candidates.size() == 1 else {}
+
+func cctv_target(current: Dictionary, selection: String = "") -> Dictionary:
+	var candidates: Array = current.get("videos", []).filter(func(item):
+		var identity := str(item.get("selection", ""))
+		return item.get("cctv_ready", false) and not item.get("protected", false) and not identity.is_empty() and (selection.is_empty() or identity == selection))
 	return candidates[0] if candidates.size() == 1 else {}
 
 func migu_target(current: Dictionary) -> Dictionary:
@@ -648,8 +681,8 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 			if target.is_empty(): return
 			selection = str(target.selection)
 		if fresh.get("cctv_beta_available", false):
-			var target := selected_beta_target(fresh, selection)
-			if not target.get("cctv_ready", false): return
+			var target := cctv_target(fresh, selection)
+			if target.is_empty(): return
 			selection = str(target.selection)
 		if fresh.get("migu_beta_available", false):
 			var target := migu_target(fresh) if selection.is_empty() else selected_beta_target(fresh, selection)
@@ -749,6 +782,9 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 	if not handoff: _handoff_failed()
 
 func beta_media_ready(current: Dictionary, selection: String = "") -> bool:
+	if current.get("cctv_beta_available", false):
+		var programme := cctv_target(current, selection)
+		return not programme.is_empty() and not programme.get("playback", {}).get("seeking", false)
 	if not selection.is_empty(): return not selected_beta_target(current, selection).is_empty()
 	return not douyin_target(current).is_empty() or not weibo_target(current).is_empty() or not tencent_target(current).is_empty() or not mango_target(current).is_empty() or not migu_target(current).is_empty() or not youku_target(current).is_empty() or not iqiyi_target(current).is_empty() or not niconico_target(current).is_empty() or not twitch_target(current).is_empty() or not tiktok_target(current).is_empty() or not instagram_target(current).is_empty() or not odysee_target(current).is_empty() or not archive_target(current).is_empty() or not naver_target(current).is_empty() or not reddit_target(current).is_empty() or not streamable_target(current).is_empty() or not redbull_target(current).is_empty() or not ted_target(current).is_empty() or not dailymotion_target(current).is_empty() or not bilibili_target(current).is_empty()
 
@@ -772,7 +808,12 @@ func _next_pause_token() -> int:
 
 func _pause_confirmed() -> bool:
 	var current := window_state(focused_window)
-	return int(current.get("pause_token", 0)) == int(handoff_context.get("pause_token", -1)) and bool(current.get("pause_confirmed", not current.get("playing", true)))
+	if int(current.get("pause_token", 0)) != int(handoff_context.get("pause_token", -1)) or not bool(current.get("pause_confirmed", not current.get("playing", true))):
+		return false
+	if handoff_beta and handoff_context.get("cctv", false):
+		# A pause acknowledgement can arrive before the current programme has finished seeking.
+		return beta_media_ready(current, str(handoff_context.get("selection", "")))
+	return true
 
 func _cancel_handoff() -> void:
 	menu.web_video.close()
@@ -813,9 +854,9 @@ func failure_log_state() -> Dictionary:
 	return {"icon": "cloud", "action": "upload", "tip": I18n.t("Send log") + "\n" + I18n.t(DiagnosticLog.UPLOAD_TIP)
 		+ "\n" + I18n.t("Includes this page's address, without sign-in details or private servers")}
 
-func _draw_failure_log(host: Node) -> void:
+func _draw_failure_log(host: Node, at: Vector2) -> void:
 	var entry := failure_log_state()
-	host._button(FAILURE_LOG, "", Vector2(0.278, host.NAV_Y), host.TOOL_SIZE, entry.get("enabled", true), entry.icon)
+	host._button(FAILURE_LOG, "", at, host.TOOL_SIZE, entry.get("enabled", true), entry.icon)
 	host._tips[FAILURE_LOG] = entry.tip
 	if not entry.get("enabled", true): host._buttons.back()["hover_disabled"] = true
 
@@ -1007,7 +1048,8 @@ func _draw_window_body(host: Node) -> void:
 		# A frameless page keeps its resize targets; the grips appear on ray hover.
 		if not on_screen and not host.page_input_blocked(): host.draw_resize_handles(true)
 		return
-	host._set_backdrop(host.HEADER.size if on_screen else bounds.size + Vector2(0.02, host.HEADER.size.y + 0.02), host.HEADER.get_center() if on_screen else Vector2(bounds.get_center().x, bounds.get_center().y + (host.HEADER.size.y - 0.02) / 2))
+	var header_height: float = host.HEADER.size.y if on_screen else host.toolbar_bounds().size.y
+	host._set_backdrop(host.HEADER.size if on_screen else bounds.size + Vector2(0.02, header_height + 0.02), host.HEADER.get_center() if on_screen else Vector2(bounds.get_center().x, bounds.get_center().y + (header_height - 0.02) / 2))
 	if history.active(host.window_id):
 		host._backdrop.visible = true; history.draw(host); return
 	if tabs_open and focused_window == host.window_id:
@@ -1016,11 +1058,13 @@ func _draw_window_body(host: Node) -> void:
 	if home and on_screen: host._set_backdrop(Vector2(1.46, 1.356), Vector2(0.13, 0.158))
 	host._backdrop.visible = on_screen or home
 	if not on_screen: host.draw_frame_panels()
-	for button in [[0, -0.53, "previous", "Back"], [1, -0.402, "next", "Forward"], [2, -0.274, "refresh", "Reload"]]:
-		host._button(BASE + int(button[0]), "", Vector2(button[1], host.NAV_Y), host.TOOL_SIZE, (button[0] == 2 or current.get("back" if button[0] == 0 else "forward", false)), button[2])
-		host._tips[BASE + int(button[0])] = I18n.t(button[3])
+	var layout := bar(host, current)
+	var row: float = layout.nav_y
+	for button in [[0, "previous", "Back"], [1, "next", "Forward"], [2, "refresh", "Reload"]]:
+		host._button(BASE + int(button[0]), "", Vector2(layout.left + 0.06 + button[0] * 0.128, row), host.TOOL_SIZE, (button[0] == 2 or current.get("back" if button[0] == 0 else "forward", false)), button[1])
+		host._tips[BASE + int(button[0])] = I18n.t(button[2])
 	var title := str(current.get("title", ""))
-	draw_tab_strip(host, current)
+	draw_tab_strip(host, current, layout)
 	var issue := str(data.get("operation_error", "")) if host.window_id == focused_window else ""
 	var status := handoff_status() if handoff and owns_handoff(host, handoff_context) else ""
 	var failure_log := false
@@ -1038,23 +1082,26 @@ func _draw_window_body(host: Node) -> void:
 		status = str(download_notice.text)
 	var caption: String = status if not status.is_empty() else address if not address.is_empty() else I18n.t("Enter URL")
 	# A shown Beta failure keeps a send-log button at the bar's end; the address narrows by one tool.
-	var address_width := 0.416 if failure_log else 0.544
-	host._button(BASE + 3, host._fit_title(caption, "", address_width - 0.04, 22), Vector2(0.066 - (0.544 - address_width) / 2, host.NAV_Y), Vector2(address_width, host.TOOL_SIZE.y))
+	var address_left: float = layout.left + 0.384
+	var address_width: float = layout.address - (0.128 if failure_log else 0.0)
+	host._button(BASE + 3, host._fit_title(caption, "", address_width - 0.04, 22), Vector2(address_left + address_width / 2, row), Vector2(address_width, host.TOOL_SIZE.y))
 	host._tips[BASE + 3] = (status + "\n" if not status.is_empty() else "") + (title + "\n" if not title.is_empty() else "") + address
-	if failure_log: _draw_failure_log(host)
-	host._button(PASTE, "", Vector2(0.406, host.NAV_Y), host.TOOL_SIZE, true, "paste")
+	if failure_log: _draw_failure_log(host, Vector2(address_left + address_width + 0.068, row))
+	# Paste, history, bookmark and the tab list follow the address field.
+	var after: float = address_left + layout.address + 0.068
+	host._button(PASTE, "", Vector2(after, row), host.TOOL_SIZE, true, "paste")
 	host._tips[PASTE] = I18n.t("Paste")
 	var downloading := downloads_running()
-	host._button(HISTORY, "", Vector2(0.534, host.NAV_Y), host.TOOL_SIZE, true, "download" if downloading > 0 else "history", downloading > 0)
+	host._button(HISTORY, "", Vector2(after + 0.128, row), host.TOOL_SIZE, true, "download" if downloading > 0 else "history", downloading > 0)
 	host._tips[HISTORY] = I18n.t("Downloads") + " · %d" % downloading if downloading > 0 else I18n.t("Browsing history")
 	# Native canonicalisation matches storage (e.g. Emby's #!/home route), not the URL draft.
 	var bookmark_url := str(current.get("bookmark_url", str(current.get("url", "")).split("#", true, 1)[0]))
-	for spec in [[4, 0.662, "star_filled" if saved.get("bookmarks", []).any(func(entry): return str(entry.url) == bookmark_url) else "star", "Bookmark"],
-		[7, 0.79, "chevron_down", "Tabs"]]:
-		host._button(BASE + int(spec[0]), "", Vector2(spec[1], host.NAV_Y), host.TOOL_SIZE, not home if spec[0] == 4 else true, spec[2])
+	for spec in [[4, after + 0.256, "star_filled" if saved.get("bookmarks", []).any(func(entry): return str(entry.url) == bookmark_url) else "star", "Bookmark"],
+		[7, after + 0.384, "chevron_down", "Tabs"]]:
+		host._button(BASE + int(spec[0]), "", Vector2(spec[1], row), host.TOOL_SIZE, not home if spec[0] == 4 else true, spec[2])
 		host._tips[BASE + int(spec[0])] = I18n.t(spec[3])
-	draw_play_button(host)
-	draw_toolbar_tools(host, current)
+	draw_play_button(host, layout)
+	draw_toolbar_tools(host, current, layout)
 	# One legible type size for toolbar captions; icon geometry already follows the larger tiles.
 	for button in host._buttons:
 		button.node.material_override.set_shader_parameter("corner_radius", 0.014)
@@ -1088,10 +1135,14 @@ func draw_page_content(host: Node, bounds: Rect2) -> void:
 ## The native handoff is the browser's main action: an accent pill with icon and words,
 ## muted on pages the player cannot take over.
 func beta_available(current: Dictionary) -> bool:
+	if not Methods.supports(menu.platform, "web_video_resolve_beta"): return false
+	if current.get("cctv_beta_available", false):
+		# CCTV VOD must use the bound programme. A verified direct file has its own action.
+		return str(current.get("direct_selection", "")).is_empty() or not cctv_target(current).is_empty()
 	# Foreign adapters remain available only through their actual webpage test
 	# buttons. A sample passing does not advertise a site-wide toolbar action.
 	var url := str(current.get("url", ""))
-	return Methods.supports(menu.platform, "web_video_resolve_beta") and Sites.beta_replaces_legacy_url(url) and (beta_site_available(current) or Sites.supports_beta_url(url))
+	return Sites.beta_replaces_legacy_url(url) and (beta_site_available(current) or Sites.supports_beta_url(url))
 
 func toolbar_tools(host: Node, current: Dictionary) -> Array:
 	var result: Array = []
@@ -1099,26 +1150,28 @@ func toolbar_tools(host: Node, current: Dictionary) -> Array:
 	if not start_page.active(host.window_id):
 		result.append(PICK)
 		if host.picking: result.append(COPY)
+	if int(current.get("login_offer", {}).get("id", 0)) > 0: result.append(LOGIN_OFFER)
 	result.append(BASE + 17)
 	if current.get("editing", false): result.append(KEY_CONTROL + 7)
 	elif current.get("network_capture_available", false): result.append(BASE + 15)
 	result.append(host.MOVE)
 	return result
 
-func draw_toolbar_tools(host: Node, current: Dictionary) -> void:
+func draw_toolbar_tools(host: Node, current: Dictionary, layout: Dictionary = {}) -> void:
+	if layout.is_empty(): layout = bar(host, current)
 	var entries := toolbar_tools(host, current)
-	var icons := {PICK: "text_select", COPY: "copy", BASE + 8: "floating_window" if host.on_screen() else "cinema_screen",
+	var icons := {PICK: "text_select", COPY: "copy", LOGIN_OFFER: "lock", BASE + 8: "floating_window" if host.on_screen() else "cinema_screen",
 		BASE + 19: "close" if host.selecting else "expand" if host.is_focused() else "region_focus",
 		BASE + 16: "depth", BASE + 17: "settings",
 		KEY_CONTROL + 7: "keyboard_hide", BASE + 15: "media_detect", host.MOVE: ""}
-	var tips := {PICK: "Pick mode", COPY: "Copy selected text", BASE + 8: "Floating window" if host.on_screen() else "Cinema screen",
+	var tips := {PICK: "Pick mode", COPY: "Copy selected text", LOGIN_OFFER: "Save password", BASE + 8: "Floating window" if host.on_screen() else "Cinema screen",
 		BASE + 19: "Cancel selection" if host.selecting else "Exit focus" if host.is_focused() else "Focus free region",
 		BASE + 16: "2D to 3D effect", BASE + 17: "Settings",
 		KEY_CONTROL + 7: "Close keyboard", BASE + 15: "Media detection on this site", host.MOVE: "Move window"}
 	for i in entries.size():
 		var target: int = entries[i]
-		var selected: bool = host.picking if target == PICK else host.depth.enabled if target == BASE + 16 else host.depth_settings if target == BASE + 17 else (host.is_focused() or host.selecting) if target == BASE + 19 else current.get("network_capture_enabled", false) if target == BASE + 15 else false
-		host._button(target, "", Vector2(0.79 - (entries.size() - 1 - i) * 0.128, host.PLAY_Y), host.TOOL_SIZE, not start_page.active(host.window_id) if target == BASE + 19 else true, icons[target], selected)
+		var selected: bool = true if target == LOGIN_OFFER else host.picking if target == PICK else host.depth.enabled if target == BASE + 16 else host.depth_settings if target == BASE + 17 else (host.is_focused() or host.selecting) if target == BASE + 19 else current.get("network_capture_enabled", false) if target == BASE + 15 else false
+		host._button(target, "", Vector2(layout.right - 0.06 - (entries.size() - 1 - i) * 0.128, host.PLAY_Y), host.TOOL_SIZE, not start_page.active(host.window_id) if target == BASE + 19 else true, icons[target], selected)
 		host._tips[target] = I18n.t(tips[target])
 		if target == BASE + 16:
 			if not host.depth.error.is_empty(): host._tips[target] += "\n" + I18n.t(host.depth.error)
@@ -1130,46 +1183,81 @@ func draw_toolbar_tools(host: Node, current: Dictionary) -> void:
 				for y in [-0.024, 0.0, 0.024]:
 					host._buttons.back().node.add_child(host._quad(Vector2(0.008, 0.008), Vector3(x, y, 0.004), host.MUTED, 12))
 
-func draw_play_button(host: Node) -> void:
+## Which play buttons the bar shows: [Beta, the player's own].
+func play_buttons(host: Node, current: Dictionary) -> Array:
+	var own: bool = handoff and owns_handoff(host, handoff_context)
+	var show_beta: bool = (beta_available(current) or (own and handoff_beta)) and not (own and not handoff_beta)
+	var replaces_legacy: bool = current.get("cctv_beta_available", false) or Sites.beta_replaces_legacy_url(str(current.get("url", "")))
+	return [show_beta, not show_beta or not replaces_legacy]
+
+## Where the bar's controls go. The three-row bar keeps its fixed width; a page at least
+## WIDE_BAR wide moves navigation beside playback and the tools, leaving the tabs above,
+## unless the play buttons would be squeezed below a usable width.
+const WIDE_BAR := 2.4
+func bar(host: Node, current: Dictionary) -> Dictionary:
+	var tools := toolbar_tools(host, current).size()
+	var plays := play_buttons(host, current).count(true)
+	var width: float = host.toolbar_width() - 0.02
+	# Navigation, paste/history/bookmark/tabs and the tools take fixed slots; address and play share the rest.
+	var free := width - 0.904 - tools * 0.128
+	if not host.on_screen() and width >= WIDE_BAR and free >= 0.45 + plays * 0.24:
+		var play := clampf(free - 0.6, plays * 0.24, plays * 0.6)
+		var left := RECT.get_center().x - width / 2
+		return {"wide": true, "left": left, "right": left + width, "nav_y": host.PLAY_Y, "tabs_y": host.NAV_Y,
+			"address": free - play, "play_left": left + width - tools * 0.128 - play, "play": play}
+	return {"wide": false, "left": RECT.position.x, "right": RECT.end.x, "nav_y": host.NAV_Y, "tabs_y": host.TABS_Y,
+		"address": 0.544, "play_left": RECT.position.x, "play": RECT.size.x - tools * 0.128}
+
+func draw_play_button(host: Node, layout: Dictionary = {}) -> void:
 	var own: bool = handoff and owns_handoff(host, handoff_context)
 	var current := window_state(host.window_id)
-	var beta := beta_available(current)
+	if layout.is_empty(): layout = bar(host, current)
 	var cancel_old: bool = own and not handoff_beta
 	var ready: bool = cancel_old or (not handoff and data.get("native_supported", false) and focused_window == host.window_id)
 	var label := I18n.t("Cancel" if cancel_old else "Play in player")
-	var space := 1.44 - toolbar_tools(host, current).size() * 0.128
-	var show_beta: bool = (beta or (own and handoff_beta)) and not cancel_old
-	var show_legacy: bool = not show_beta or not Sites.beta_replaces_legacy_url(str(current.get("url", "")))
+	var space: float = layout.play
+	var start: float = layout.play_left
+	var shown := play_buttons(host, current)
+	var show_beta: bool = shown[0]
+	var show_legacy: bool = shown[1]
 	var width := (space - 0.016) / 2 if show_beta and show_legacy else space
 	if show_beta:
 		var cancel_beta: bool = own and handoff_beta
 		var media_ready: bool = beta_site_available(current) and beta_media_ready(current)
 		var beta_ready: bool = cancel_beta or (not handoff and focused_window == host.window_id and media_ready)
 		var beta_label := I18n.t("Cancel" if cancel_beta else "Play (Beta)")
-		var left := -0.59 + (width + 0.016 if show_legacy else 0.0)
+		var left := start + (width + 0.016 if show_legacy else 0.0)
 		host._button(BASE + 18, "", Vector2(left + width / 2, host.PLAY_Y), Vector2(width, host.TOOL_SIZE.y), beta_ready, "", beta_ready)
 		var button: Node3D = host._buttons.back().node
 		button.material_override.set_shader_parameter("corner_radius", 0.035)
 		var ink: Color = host._buttons.back().foreground if beta_ready else host.MUTED
-		host._icon("stop" if cancel_beta else Sites.BETA_ICON, Vector3(-width / 2 + 0.045, 0, 0.004), 0.05, ink, button)
-		var text: Label3D = host._label(host._fit_title(beta_label, "", width - 0.10, 22), Vector3(0.025, 0, 0.004), 22, button)
-		text.modulate = ink
+		# A squeezed button keeps its icon, centred, and leaves the words to the tip.
+		var compact := width < 0.3
+		host._icon("stop" if cancel_beta else Sites.BETA_ICON, Vector3(0.0 if compact else -width / 2 + 0.045, 0, 0.004), 0.05, ink, button)
+		if not compact:
+			var text: Label3D = host._label(host._fit_title(beta_label, "", width - 0.10, 22), Vector3(0.025, 0, 0.004), 22, button)
+			text.modulate = ink
 		host._tips[BASE + 18] = I18n.t("Cancel" if cancel_beta else ("Play in player (Beta)" if media_ready else "Video not ready"))
 		if not show_legacy: return
-	host._button(BASE + 6, "", Vector2(-0.59 + width / 2, host.PLAY_Y), Vector2(width, host.TOOL_SIZE.y), ready, "", ready)
+	host._button(BASE + 6, "", Vector2(start + width / 2, host.PLAY_Y), Vector2(width, host.TOOL_SIZE.y), ready, "", ready)
 	var node: Node3D = host._buttons.back().node
 	node.material_override.set_shader_parameter("corner_radius", 0.035)
 	var color: Color = host._buttons.back().foreground if ready else host.MUTED
-	host._icon("stop" if cancel_old else "play", Vector3(-width / 2 + 0.045, 0, 0.004), 0.05, color, node)
-	var caption: Label3D = host._label(host._fit_title(label, "", width - 0.10, 22), Vector3(0.025, 0, 0.004), 22, node)
-	caption.modulate = color
+	var squeezed := width < 0.3
+	host._icon("stop" if cancel_old else "play", Vector3(0.0 if squeezed else -width / 2 + 0.045, 0, 0.004), 0.05, color, node)
+	if not squeezed:
+		var caption: Label3D = host._label(host._fit_title(label, "", width - 0.10, 22), Vector3(0.025, 0, 0.004), 22, node)
+		caption.modulate = color
 	host._tips[BASE + 6] = label
 
-func draw_tab_strip(host: Node, current: Dictionary) -> void:
+func draw_tab_strip(host: Node, current: Dictionary, layout: Dictionary = {}) -> void:
+	if layout.is_empty(): layout = bar(host, current)
+	var row: float = layout.tabs_y
+	var strip: float = layout.right - layout.left - 0.256
 	var entries: Array = data.get("tab_list", []).filter(func(item): return int(item.window) == host.window_id)
 	# An initial snapshot may arrive before Gecko's tab list. Keep its title visible.
 	if entries.is_empty(): entries = [current]
-	var width := (1.184 - (entries.size() - 1) * 0.008) / entries.size()
+	var width := (strip - (entries.size() - 1) * 0.008) / entries.size()
 	for i in entries.size():
 		var item: Dictionary = entries[i]
 		var id := int(item.get("id", item.get("tab_id", 0)))
@@ -1177,9 +1265,9 @@ func draw_tab_strip(host: Node, current: Dictionary) -> void:
 		var title := str(item.get("title", ""))
 		if title.is_empty(): title = str(item.get("url", ""))
 		if title.is_empty() or title == "about:blank": title = I18n.t("New tab")
-		var left := -0.59 + i * (width + 0.008)
+		var left: float = layout.left + i * (width + 0.008)
 		var title_width := width - 0.128
-		host._button(BASE + 200 + i, "", Vector2(left + title_width / 2, host.TABS_Y), Vector2(title_width, host.TOOL_SIZE.y), id > 0)
+		host._button(BASE + 200 + i, "", Vector2(left + title_width / 2, row), Vector2(title_width, host.TOOL_SIZE.y), id > 0)
 		var tab: Dictionary = host._buttons.back()
 		tab.base_color = UiTheme.color("browser_tab_selected") if selected else UiTheme.color("browser_tab")
 		tab.node.position.z = 0.004
@@ -1188,15 +1276,15 @@ func draw_tab_strip(host: Node, current: Dictionary) -> void:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		label.modulate = host.ACCENT if selected else tab.foreground
 		host._tips[BASE + 200 + i] = title + "\n" + str(item.get("url", ""))
-		host._button(BASE + 220 + i, "", Vector2(left + width - 0.06, host.TABS_Y), host.TOOL_SIZE, id > 0, "close")
+		host._button(BASE + 220 + i, "", Vector2(left + width - 0.06, row), host.TOOL_SIZE, id > 0, "close")
 		var close: Dictionary = host._buttons.back()
 		close.node.position.z = 0.006
 		close.base_color = tab.base_color
 		close.node.material_override.set_shader_parameter("surface_color", close.base_color)
 		host._tips[BASE + 220 + i] = I18n.t("Close tab") + " · " + title
-	for item in [[14, 0.662, "plus", "New tab"], [5, 0.79, "close", "Close window"]]:
+	for item in [[14, layout.right - 0.188, "plus", "New tab"], [5, layout.right - 0.06, "close", "Close window"]]:
 		var enabled: bool = item[0] != 14 or data.get("tab_list", []).size() < 4
-		host._button(BASE + int(item[0]), "", Vector2(item[1], host.TABS_Y), host.TOOL_SIZE, enabled, item[2])
+		host._button(BASE + int(item[0]), "", Vector2(item[1], row), host.TOOL_SIZE, enabled, item[2])
 		host._tips[BASE + int(item[0])] = I18n.t(item[3])
 
 func draw_tabs(host: Node) -> void:
@@ -1252,6 +1340,7 @@ func action(target: int) -> bool:
 	if not Distribution.web_browser_enabled(): return false
 	if library.action(target): return true
 	if prompts.action(target): return true
+	if target == LOGIN_OFFER: prompts.reopen_offer(focused_window); return true
 	if history.action(target): return true
 	if start_page.action(target): return true
 	if active() and target == HISTORY:
@@ -1354,6 +1443,7 @@ func action(target: int) -> bool:
 			if handoff:
 				_user_cancel_handoff(); menu.refresh()
 			else:
+				if data.get("cctv_beta_available", false) and beta_available(data): return true
 				if not data.get("native_supported", false): return true
 				_begin_handoff()
 				menu.refresh()

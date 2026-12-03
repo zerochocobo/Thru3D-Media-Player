@@ -30,6 +30,10 @@ const WebBrowserPage := preload("res://scripts/web_browser_page.gd")
 const InputVisuals := preload("res://scripts/input_visuals.gd")
 const ControllerDiagnostics := preload("res://scripts/controller_diagnostics.gd")
 var controller_diagnostics := ControllerDiagnostics.new()
+const HandGestureDiagnostics := preload("res://scripts/hand_gesture_diagnostics.gd")
+var hand_gestures := HandGestureDiagnostics.new()
+const HandTrial := preload("res://scripts/hand_trial.gd")
+var hand_trial := HandTrial.new()
 var _controller_raw_sticks := {}
 var _controller_stick_blocks := {}
 var _stick_diagnostic_routes := {}
@@ -605,6 +609,7 @@ func _ready() -> void:
 	recent_menu.restore_directory_position = bool(settings.get_value("library", "restore_position", true))
 	recent_menu.controls_page.bindings = controller_bindings
 	recent_menu.controls_page.external = external_input
+	recent_menu.controls_page.hand_trial = hand_trial
 	recent_menu.catalog = video.recent_files
 	recent_menu.collections.store = favorites
 	recent_menu.file_actions.load(settings.get_value("library", "orders", {}))
@@ -882,6 +887,8 @@ func _ready() -> void:
 	if Engine.has_singleton("QuestPlayer"):
 		platform_plugin = Engine.get_singleton("QuestPlayer")
 		if PlatformMethods.supports(platform_plugin, "crash_trail"): DiagnosticLog.trail_sink = platform_plugin
+		hand_trial.start(platform_plugin, OS.has_feature("pico"))
+		HandPointer.runtime_value_pinch = OS.has_feature("pico")
 		_sync_native_privacy()
 		_sync_server_report_interval()
 		if PlatformMethods.supports(platform_plugin, "set_ui_language"):
@@ -1845,6 +1852,8 @@ func _reveal_ray(hand: String) -> void:
 	if controller_feedback: controller_feedback.wake(hand)
 
 func _on_pointer_button(action: String, hand: String) -> void:
+	if action == "trigger_click" and hand_trial.active() and not hand_trial.confirmed and hand_pointers.has(hand) and _device_ray(hand) != null:
+		hand_trial.confirm(hand_pointers[hand].source, hand_pointers[hand].provider)
 	if hand_lock.press(action, hand): return
 	if ChineseInput.active():
 		if action == "trigger_click": _update_menu_pointer(hand, true)
@@ -2117,7 +2126,8 @@ func _sync_display_policy() -> void:
 			if not video.layer_capable() or video.fisheye_overloaded or video.refresh_overloaded: cap = minf(cap, 90.0)
 			# The beach draws its whole world every refresh and measured 10 ms alone: 120 Hz halves the view.
 			if _beach_active(): cap = minf(cap, 72.0 if low_end_gpu else 90.0)
-			rate = display.video_refresh_rate(float(fps), display.available_refresh_rates(), cap)
+			# Frame-sequential 3D shows one pair for two source frames: 48 a second is 24 pictures, at home on 72 Hz.
+			rate = display.video_refresh_rate(float(fps) * (0.5 if video.frame_sequential else 1.0), display.available_refresh_rates(), cap)
 			# Frame interpolation fills every refresh whatever the source's rate: the lowest leaves it the most time.
 			if video.picture_interpolating(): rate = display.video_refresh_rate(72.0, display.available_refresh_rates(), cap)
 	var now := Time.get_ticks_msec()
@@ -2454,7 +2464,8 @@ func _update_controls_visibility(menu: Node3D) -> void:
 	if menu != player_menu or menu == null or not menu.visible: return
 	if player_menu.has_expanded_library(): return
 	var now := Time.get_ticks_msec()
-	if menu.has_pointer_capture() or (photo_active and menu._hover.values().any(func(target): return int(target) != menu.NONE)):
+	# A ray resting on the seek bar is reading the still or chapter shown for that spot.
+	if menu.has_pointer_capture() or not menu._seek_hover.is_empty() or (photo_active and menu._hover.values().any(func(target): return int(target) != menu.NONE)):
 		_menu_touched_ms = now
 		return
 	# Keep popups, sliders and pending seeks visible; use media state, not the seek queue's state.
@@ -2561,6 +2572,8 @@ func _update_hand_input(delta: float) -> void:
 				hand_pose=HandPointer.grip_pose(tracker,xr_origin.global_transform*XRServer.get_reference_frame(),XRServer.world_scale)
 				if hand_pose==null and sample.get("source")=="hand": hand_pose=sample.get("pose")
 		var event: Dictionary = hand_pointers[hand].update(sample, delta)
+		hand_gestures.observe(Time.get_ticks_msec(), hand, sample, event, hand_pointers[hand], _hand_gesture_context)
+		hand_trial.audit(hand, hand_pointers[hand].runtime_trusted)
 		if event.cancelled: _cancel_pointer(hand)
 		var pointer: RefCounted = hand_pointers[hand]
 		inputs[hand] = event.merged({"source": pointer.source, "tracked": pointer.ray != null,
@@ -2579,6 +2592,24 @@ func _update_hand_input(delta: float) -> void:
 	for hand in inputs:
 		if inputs[hand].get("menu", false) and hand == "left_hand" and controller_bindings.allows_picture_pinch(hand): _on_pointer_button("menu_button", hand)
 	_dispatch_hand_input(inputs, delta)
+	hand_gestures.dispatched(Time.get_ticks_msec(), inputs, _hand_gesture_context)
+	# Nobody could point and select in the hand trial: back to the compatible launch.
+	if hand_trial.tick(delta, _input_focused()): _finish_app(true)
+
+## Where a pinch went, for hand_gesture_diagnostics.gd: labels and booleans, the hit only as an
+## internal "_hit" to tell whether the release stayed on the pressed control.
+func _hand_gesture_context(hand: String, ray: Variant) -> Dictionary:
+	var menu := _active_menu()
+	var context := {"menu": _controller_menu_label(menu), "menu_capture": _menu_captured(menu), "photo": photo_active,
+		"hand_lock": hand_lock.blocked(hand), "wrist_watch": _watch_owned and hand == "right_hand",
+		"picture_capture": not _grab.is_empty(), "interface_move": not interface_move.capture.is_empty()}
+	if ray == null or menu == null or not menu.has_method("ray_hit"): return context
+	var hit: Dictionary = menu.ray_hit(ray[0], ray[1])
+	context["on_menu"] = not hit.is_empty()
+	context["hit_enabled"] = not hit.is_empty() and bool(hit.get("enabled", true))
+	if menu.has_method("pointer_hit"): context["on_panel"] = not hit.is_empty() or not menu.pointer_hit(ray[0], ray[1]).is_empty()
+	context["_hit"] = [menu.get_instance_id(), hit.get("target")] if not hit.is_empty() else null
+	return context
 
 # --- wrist watch -----------------------------------------------------------------------------
 
@@ -5379,7 +5410,7 @@ func _diagnostic_header() -> String:
 		"render_scale": display.render_scale, "refresh_cap": Quality.load_refresh_cap(settings, low_end_gpu), "output_width": Quality.load_output_choice(settings),
 		"alpha_fps": _alpha_fps(), "alpha_profile": video.default_profile, "background": str(settings.get_value("appearance", "background", "")),
 		"language": I18n.choice, "xr": display.capabilities() if display.has_method("capabilities") else {},
-		"controller_input": _controller_input_report()}
+		"controller_input": _controller_input_report(), "hand_gestures": hand_gestures.snapshot(), "hand_trial": hand_trial.snapshot()}
 	if recent_menu:
 		var thumbnails: Dictionary = recent_menu.thumbnail_prefetch.diagnostics_snapshot()
 		if not thumbnails.is_empty(): info["library_thumbnails"] = thumbnails
@@ -5731,6 +5762,8 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			if recent_menu: recent_menu.refresh()
 		"restart_app", "quit_app":
 			_finish_app(key == "restart_app")
+		"hand_trial":
+			_finish_app(true, bool(value))
 		"web_clarity":
 			# Gecko's density is process-wide: the page raster changes at the next app start.
 			var browser: RefCounted = recent_menu.web_browser if recent_menu else null
@@ -6105,11 +6138,15 @@ func _on_menu_action(operation: String) -> void:
 		"projection": video.cycle_projection()
 		"projection_0", "projection_1", "projection_2", "projection_3": video.set_projection(int(operation.right(1)))
 		"stereo_2d":
-			video.set_depth(false) # plain 2D: also ends 2D -> 3D
-			video.set_stereo_layout(0)
+			if video.frame_sequential:
+				video.set_frame_sequential(false) # reopens as the ordinary track; a revision first would race it
+			else:
+				video.set_depth(false) # plain 2D: also ends 2D -> 3D
+				video.set_stereo_layout(0)
 		"lock_mode":
 			video.toggle_mode_lock()
 		"stereo_sbs": video.set_stereo_layout(1)
+		"stereo_fs3d": video.set_frame_sequential(true)
 		"stereo_tb": video.set_stereo_layout(2)
 		"stereo_half_sbs": video.set_stereo_layout(3)
 		"stereo_half_tb": video.set_stereo_layout(4)
@@ -6432,6 +6469,8 @@ func _menu_state() -> Dictionary:
 		"immersive_adjustment_gauges": bool(settings.get_value("ui", "immersive_adjustment_gauges", true)),
 		"space_lock": video.space_lock.enabled,
 		"top_bottom": video.stereo_sbs and video.top_bottom, "stereo_half": video.stereo_sbs and video.stereo_half, "fisheye_fov": video.fisheye_fov,
+		"frame_sequential": video.frame_sequential, "frame_sequential_offered": video.frame_sequential_offered(),
+		"frame_sequential_refused": video.frame_sequential_refused(),
 		"packed_mask": video.packed_mask_on(), "packed_mask_available": video.packed_mask_available(),
 		"chroma_requested": video.chroma_wanted(), "chroma_active": video.chroma_active(),
 		"chroma_available": video.chroma_available(), "chroma_recording_blocked": video.chroma_recording_blocked(),
@@ -8195,6 +8234,8 @@ func _save_report() -> void:
 		"active_media": "image" if photo_active else "video",
 		"hand_input": _hand_input_report(),
 		"controller_input": _controller_input_report(),
+		"hand_gestures": hand_gestures.snapshot(),
+		"hand_trial": hand_trial.snapshot(),
 		"input_visuals": input_visuals.snapshot() if input_visuals else {},
 		"background": background.choice if background else "",
 		"photo": photo.snapshot() if photo else {},
@@ -9077,7 +9118,8 @@ func _on_app_action(operation: String, menu: Node3D) -> void:
 	await get_tree().process_frame
 	if not _finish_app(operation == "restart_app") and is_instance_valid(menu): menu.app_actions.failed()
 
-func _finish_app(restart: bool) -> bool:
+## `trial` makes this restart, and no other launch, try the runtime's hand interaction (hand_trial.gd).
+func _finish_app(restart: bool, trial: bool = false) -> bool:
 	if _finishing_app: return true
 	if puzzle_game and puzzle_game.active:
 		puzzle_game.show_panel(true)
@@ -9090,6 +9132,7 @@ func _finish_app(restart: bool) -> bool:
 	photo.close_image()
 	DiagnosticLog.record("app_restart" if restart else "app_close")
 	if PlatformMethods.supports(platform_plugin, "finish_app"):
+		if restart and trial: hand_trial.arm()
 		platform_plugin.finish_app(restart)
 	else:
 		if restart: OS.set_restart_on_exit(true)

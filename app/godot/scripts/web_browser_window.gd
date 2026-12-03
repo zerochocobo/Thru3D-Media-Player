@@ -10,6 +10,7 @@ const TOOL_SIZE := Vector2(0.12, 0.12)
 const PLAY_Y := 0.50
 const NAV_Y := 0.632
 const TABS_Y := 0.764
+const ROW_PITCH := 0.132
 var toolbar_shown := true
 var _page_beta_signature := ""
 var _fullscreen_context := Vector2i(-1, -1)
@@ -86,6 +87,11 @@ var _floating_pose := Transform3D.IDENTITY
 const CinemaMenuLayout := preload("res://scripts/environments/cinema_menu_layout.gd")
 var _near_pose: Variant = null
 var _near_applied: Variant = null
+## Recentering puts the controls back in front once; entering the screen otherwise reuses the remembered place.
+var _near_default := false
+var _near_save_at := 0
+## The window's own overlay choice while its controls sit in the hall, where seats would hide them.
+var _overlay_before: Variant = null
 var browser: RefCounted:
 	get: return controller.get_ref()
 
@@ -194,7 +200,7 @@ func view_offset() -> Vector3:
 	var pose := _floating_pose if _screen_attached else global_transform
 	return Move.menu_head(head()).affine_inverse() * (pose * CENTRE)
 func recenter(load_saved: bool = false) -> void:
-	_screen_attached = false; _near_pose = null; _near_applied = null
+	_screen_attached = false; _near_pose = null; _near_applied = null; _near_default = not load_saved
 	var frame := Move.menu_head(head())
 	var offset: Vector3 = browser.default_window_offset(window_id)
 	var factor := 1.0
@@ -331,7 +337,15 @@ func _reshape_edge(change: Vector2, edge: int, reference_scale: float) -> void:
 	var basis := pose.basis.orthonormalized().scaled(Vector3.ONE * factor)
 	global_transform = Transform3D(basis, pose * anchor - basis * anchor)
 
+## The remembered controls keep their place towards the screen, wherever the viewer happens to look.
+func cinema_frame() -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, float(cinema().get("yaw", 0.0))), head().origin)
 func _sync_presentation() -> void:
+	# Like the player bar in the hall: chair backs and rails never cover the near controls.
+	if on_screen() and _overlay_before == null:
+		_overlay_before = scene_overlay; set_scene_overlay(true)
+	elif not on_screen() and _overlay_before != null:
+		set_scene_overlay(bool(_overlay_before)); _overlay_before = null
 	if on_screen():
 		toolbar_shown = true; _fullscreen_restore = null
 		if not _screen_attached: _floating_pose = global_transform; _screen_attached = true
@@ -339,7 +353,12 @@ func _sync_presentation() -> void:
 		# A title or grip drag moved the bar: keep it where it was put.
 		if _near_pose != null and _near_applied != null and not global_transform.is_equal_approx(_near_applied):
 			_near_pose = Transform3D(global_basis, global_transform * anchor)
-		if _near_pose == null: _near_pose = CinemaMenuLayout.near_transport_pose(head())
+			browser.remember_cinema_bar(cinema_frame().affine_inverse() * _near_pose)
+			_near_save_at = Time.get_ticks_msec() + 700
+		if _near_pose == null:
+			var saved: Variant = null if _near_default else browser.cinema_bar()
+			_near_pose = cinema_frame() * saved if saved is Transform3D else CinemaMenuLayout.near_transport_pose(head())
+			_near_default = false
 		var near: Transform3D = _near_pose
 		global_transform = Transform3D(near.basis, near.origin - near.basis * anchor)
 		_near_applied = global_transform
@@ -595,6 +614,8 @@ func _process(_delta: float) -> void:
 			_last_pose = global_transform; _save_at = Time.get_ticks_msec() + 700
 		if _save_at > 0 and drag.is_empty() and Time.get_ticks_msec() >= _save_at:
 			_save_at = 0; save_layout()
+		if _near_save_at > 0 and drag.is_empty() and Time.get_ticks_msec() >= _near_save_at:
+			_near_save_at = 0; browser.save_cinema_bar()
 		for button in _buttons:
 			if button.target == WEB:
 				var layout := page_layout()
@@ -651,8 +672,13 @@ func toolbar_bounds() -> Rect2:
 	if on_screen(): return HEADER
 	# Never narrower than its own controls, centred over a narrower focused page.
 	var shown := display_rect()
-	var width := maxf(shown.size.x, RECT.size.x) + 0.02
-	return Rect2(Vector2(shown.get_center().x - width / 2, HEADER.position.y), Vector2(width, HEADER.size.y))
+	var width := toolbar_width()
+	var height := HEADER.size.y - (ROW_PITCH if wide_toolbar() else 0.0)
+	return Rect2(Vector2(shown.get_center().x - width / 2, HEADER.position.y), Vector2(width, height))
+func toolbar_width() -> float: return maxf(display_rect().size.x, RECT.size.x) + 0.02
+## A wide floating page carries its toolbar in two rows: tabs above, everything else by the page.
+func wide_toolbar() -> bool:
+	return not on_screen() and browser != null and browser.bar(self, browser.window_state(window_id)).wide
 
 func _raise_chrome(node: Node) -> void:
 	if node is Label3D:
@@ -709,6 +735,10 @@ func _depth_changed(key: String, value: Variant) -> void:
 		browser.menu.setting_changed.emit(key, value)
 		for peer in browser.windows.values(): peer.refresh()
 		return
+	if key == "web_login_offer":
+		# Kept with the saved passwords in the browser's own sealed store.
+		browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_offer", "window": window_id, "on": bool(value)}))
+		browser.data["login_offer"] = bool(value); browser.next_poll = 0; refresh(); return
 	if key in ["web_clarity", "web_pause_on_handoff", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise"]:
 		browser.menu.setting_changed.emit(key, value); refresh(); return
 	depth.change(key, float(value) / 100.0 if key == "strength" else value)
@@ -728,7 +758,8 @@ func _draw_depth_settings() -> void:
 	var curve_y := group_y - PITCH * (6 if depth_expanded else 1) - 0.02
 	var pause_y := curve_y - PITCH
 	var clarity_y := pause_y - PITCH
-	var bottom := clarity_y - 0.13
+	var logins_y := clarity_y - PITCH - (0.04 if browser.clarity_pending() else 0.0)
+	var bottom := logins_y - 0.13
 	var panel := _quad(Vector2(0.98, 0.375 - bottom), Vector3(0.13, (0.375 + bottom) / 2, 0.028), PANEL, 30)
 	add_child(panel); _decorations.append(panel); _pointer_panels.append(panel)
 	var title := _label(I18n.t("Settings"), Vector3(-0.30, 0.325, 0.04), 24)
@@ -788,6 +819,18 @@ func _draw_depth_settings() -> void:
 	if browser.clarity_pending():
 		var pending := _label(I18n.t("Restart to apply"), Vector3(0.30, clarity_y - 0.08, 0.04), 16)
 		pending.modulate = MUTED; pending.render_priority = 32
+	# Passwords: whether to offer saving after a login, and the saved ones behind a button.
+	var logins_title := _label(I18n.t("Offer to save passwords"), Vector3(-0.30, logins_y, 0.04), 20)
+	logins_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; logins_title.render_priority = 32
+	var logins_first := _buttons.size()
+	var saved: int = browser.data.get("logins", []).size()
+	_button(browser.prompts.MANAGE, I18n.t("Saved · %d") % saved, Vector2(0.26, logins_y), Vector2(0.24, 0.07))
+	_tips[browser.prompts.MANAGE] = I18n.t("Saved passwords")
+	depth_choices.field(null, {"key": "web_login_offer", "value": bool(browser.data.get("login_offer", true)), "switch": true,
+		"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
+		"hint": "After you sign in, ask whether to save the password. Saved passwords fill in on your next visit."}, Vector2(0.50, logins_y), 0.09, 0.055)
+	for button in _buttons.slice(logins_first):
+		button.node.position.z += 0.038; _depth_overlay_priority(button.node)
 	_finish_choice_popups()
 	for index in range(first_node, get_child_count()):
 		var node := get_child(index) as Node3D

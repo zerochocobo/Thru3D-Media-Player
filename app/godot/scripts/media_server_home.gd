@@ -1,0 +1,622 @@
+extends RefCounted
+## Media server home (2026-12-02, phase 2 of docs/design/MEDIA_SERVER_HOME_AND_SCROLL_CN.md): a
+## featured banner over the newest films, then rows of libraries, recently opened items and each
+## library's newest additions, the way the official Emby apps lay out their home. The page scrolls
+## up and down a section at a time and each row sideways. Rows are drawn once; scrolling and
+## gliding only move nodes and repaint, never rebuild the page.
+const I18n := preload("res://scripts/i18n.gd")
+const UiTheme := preload("res://scripts/ui_theme.gd")
+const LEFT := -0.50
+const WIDTH := 1.36
+const RIGHT := LEFT + WIDTH
+const TOP := 0.425
+const BOTTOM := -0.665
+const GAP := 0.02
+const HEADER := 0.058
+const SECTION_GAP := 0.03
+const TITLE_BAND := 0.052
+const HEADING_SIZE := 24 # Row headings, a step above the 17–18 card captions.
+const HERO_HEIGHT := 0.40
+const HERO_SLIDES := 8
+const HERO_ROTATE_MS := 8000
+## Banner drag: this far across turns the slide while dragging; a release past HERO_RELEASE turns it too.
+const HERO_TURN := 0.12
+const HERO_RELEASE := 0.04
+const ROW_LIMIT := 40
+## Card picture sizes; the row shows [visible] cards across the content width.
+const KINDS := {
+	"library": {"visible": 5, "image": Vector2(0.256, 0.152)}, # 0.20 m tall: image cards lift on hover
+	"wide": {"visible": 4, "image": Vector2(0.325, 0.183)},
+	"poster": {"visible": 7, "image": Vector2(0.177, 0.266)},
+	"portrait": {"visible": 8, "image": Vector2(0.1525, 0.21)},
+}
+## Rows show their arrows only while the ray is on them (2026-12-03: "too many arrows").
+const ARROW_MARGIN := 0.09
+const LATEST := 30000 # + section * 100 + card
+const STRIP_ARROWS := 36000 # + section * 2 (+1 next)
+const LATEST_ALL := 36500 # + section
+const HERO_OPEN := 37000
+const HERO_PLAY := 37001
+const HERO_PREVIOUS := 37002
+const HERO_NEXT := 37003
+
+var _owner: WeakRef
+var gallery: RefCounted:
+	get: return _owner.get_ref()
+var browser: RefCounted:
+	get: return gallery.browser
+var sections: Array = [] # {name, node, top (from top_edge, metres down), height, strip}
+var strips := {} # name -> {node, offset, target, count, cards, pitch, visible, section, arrows}
+var column: Node3D
+var scroll := 0.0
+var scroll_target := 0.0
+var hero := {}
+var hero_index := 0
+var latest_starts := {}
+var capture := {}
+var stick_at := 0
+var hovered_strip := ""
+var arrow_buttons := {} # row name -> its two arrow buttons
+## The top of the content window; the detail page has no tab bar and starts higher.
+var top_edge := TOP
+var _thumb: MeshInstance3D
+var _track_height := 0.0
+var _tick_ms := 0
+static var _shade: GradientTexture2D
+
+func _init(owner: RefCounted) -> void: _owner = weakref(owner)
+
+## For the Debug device probe: where the banner picture stands.
+func debug_state() -> Dictionary:
+	var result := {"sections": sections.map(func(section): return section.name), "scroll": scroll_target, "max_scroll": max_scroll(), "slides": slides().size()}
+	if not hero.is_empty():
+		var node := _backdrop(hero.slides[hero_index])
+		var req: Dictionary = browser._image_request(node)
+		var key: String = browser._request_image_key(req)
+		result.hero = {"key": key, "covers": browser.covers.has(key), "textures": browser.textures.has(key), "failed": browser.failed_covers.has(key),
+			"waiting": browser._waiting.has(key), "decoding": browser._decoding.has(key), "queued": browser._cover_queue.has(key),
+			"pending": browser.pending.values().any(func(value): return value.action == "cover" and browser._request_image_key(value) == key),
+			"textured": is_instance_valid(hero.picture) and hero.picture.material_override is BaseMaterial3D and hero.picture.material_override.albedo_texture != null,
+			"image_type": req.get("image_type", "")}
+	return result
+
+func state() -> Dictionary: return {"home_scroll": scroll_target, "latest_starts": latest_starts.duplicate(), "hero_index": hero_index}
+func restore(value: Dictionary) -> void:
+	scroll_target = float(value.get("home_scroll", 0.0)); scroll = scroll_target
+	latest_starts = value.get("latest_starts", {}).duplicate(); hero_index = int(value.get("hero_index", 0))
+func reset() -> void:
+	scroll = 0.0; scroll_target = 0.0; latest_starts.clear(); hero_index = 0; capture.clear()
+
+func libraries() -> Array: return gallery.libraries()
+func recent() -> Array: return gallery.recent()
+func latest() -> Array:
+	return browser.home_data.get("latest", []).filter(func(section): return section is Dictionary and not section.get("items", []).is_empty())
+
+## Newest items with a backdrop, alternating between libraries, for the banner.
+func slides() -> Array:
+	var result: Array = []
+	var lists: Array = latest().map(func(section): return section.items.filter(func(item): return item.get("image_variants", {}).has("Backdrop")))
+	var depth := 0
+	while result.size() < HERO_SLIDES:
+		var added := false
+		for items in lists:
+			if depth < items.size() and result.size() < HERO_SLIDES: result.append(items[depth]); added = true
+		if not added: break
+		depth += 1
+	return result
+
+## The banner picture: the backdrop, or the wide thumbnail and then the poster when it fails. 1024
+## wide is the most the native image request accepts (EmbyClient.image).
+func _backdrop(item: Dictionary) -> Dictionary:
+	var variants: Dictionary = item.get("image_variants", {})
+	var fallback := {}
+	for type in ["Backdrop", "Thumb", "Primary"]:
+		if not variants.has(type): continue
+		var node := {"id": item.get("id", ""), "has_cover": true, "cover_image": variants[type].merged({"max_width": 1024 if type != "Primary" else 512}, true)}
+		if fallback.is_empty(): fallback = node
+		if not browser.failed_covers.has(browser._request_image_key(browser._image_request(node))): return node
+	return fallback
+
+## Pictures the page shows now or after a short glide; their requests survive a redraw.
+func priority_nodes() -> Array:
+	var nodes: Array = []
+	var shown := slides()
+	if not shown.is_empty(): nodes.append(_backdrop(shown[posmod(hero_index, shown.size())]))
+	for name in strips:
+		var strip: Dictionary = strips[name]
+		var start := int(strip.target)
+		for card in strip.cards:
+			if card.index >= start - 1 and card.index < start + strip.visible + 2: nodes.append(card.picture)
+	return nodes
+
+## --- Drawing -------------------------------------------------------------------------------
+
+func draw() -> void:
+	var menu: Node = browser.menu
+	sections.clear(); strips.clear(); hero = {}; _thumb = null; arrow_buttons.clear()
+	column = Node3D.new(); menu.add_child(column); menu._decorations.append(column)
+	var top := 0.0
+	var shown := slides()
+	if not shown.is_empty(): top = _draw_hero(shown, top)
+	if not libraries().is_empty():
+		top = _draw_row("libraries", I18n.t("Libraries"), "library", libraries(), gallery.LIBRARY, top, gallery.library_start, [browser.ACTION + 36, browser.ACTION + 37])
+	var history := recent()
+	if not history.is_empty():
+		top = _draw_row("recent", I18n.t("Recently opened"), "wide", history, gallery.RECENT, top, gallery.recent_start, [browser.ACTION + 43, browser.ACTION + 44])
+	elif not str(browser.home_data.get("recent_error", "")).is_empty() and sections.size() < 3:
+		var note: Label3D = menu._label(I18n.t(str(browser.home_data.recent_error)), Vector3(LEFT, top_edge - top - 0.03, 0.007), 16, column)
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; note.modulate = menu.MUTED
+		top += 0.07
+	var groups := latest()
+	for k in groups.size():
+		var group: Dictionary = groups[k]
+		var title := I18n.t("Latest") + " · " + str(group.get("library", {}).get("title", ""))
+		top = _draw_row("latest:%d" % k, title, "poster", group.items, LATEST + k * 100, top, int(latest_starts.get(str(group.get("library", {}).get("id", k)), 0)),
+			[STRIP_ARROWS + k * 2, STRIP_ARROWS + k * 2 + 1], LATEST_ALL + k)
+	if sections.is_empty() and not browser.busy and menu.status.is_empty():
+		var empty: Label3D = menu._label(I18n.t("No items"), Vector3(0.18, 0.0, 0.004), 18); empty.modulate = menu.MUTED
+	_draw_scrollbar(top)
+	scroll_target = clampf(scroll_target, 0.0, max_scroll()); scroll = scroll_target
+	_place_column(false)
+	for name in strips: _place_strip(name, false)
+
+## The drawn page is still in the menu (another section's redraw frees it).
+func alive() -> bool:
+	return is_instance_valid(column) and column.is_inside_tree()
+
+func total_height() -> float:
+	return 0.0 if sections.is_empty() else float(sections.back().top) + float(sections.back().height)
+
+## The page ends with the last sections top-aligned: the first section top from which the rest fits.
+## Scrolling to the exact bottom would hide a half-cut section above and leave a gap.
+func max_scroll() -> float:
+	var total := total_height()
+	for section in sections:
+		if total - float(section.top) - SECTION_GAP <= top_edge - BOTTOM + 0.001: return float(section.top)
+	return maxf(0.0, total - (top_edge - BOTTOM))
+
+func _section(name: String, top: float, height: float) -> Node3D:
+	var node := Node3D.new(); column.add_child(node)
+	node.position = Vector3(0, top_edge - top, 0)
+	sections.append({"name": name, "node": node, "top": top, "height": height})
+	return node
+
+func _draw_hero(shown: Array, top: float) -> float:
+	var menu: Node = browser.menu
+	var node := _section("hero", top, HERO_HEIGHT + SECTION_GAP)
+	var size := Vector2(WIDTH, HERO_HEIGHT)
+	menu._button(HERO_OPEN, "", Vector2(LEFT + WIDTH / 2, -HERO_HEIGHT / 2), size, true, "", false, node)
+	var plate: Dictionary = menu._buttons.back()
+	plate["hover_color"] = plate.base_color
+	var picture: MeshInstance3D = menu._quad(size - Vector2(0.008, 0.008), Vector3(0, 0, 0.003), menu.TILE, 12); plate.node.add_child(picture)
+	var shade: MeshInstance3D = menu._quad(size - Vector2(0.008, 0.008), Vector3(0, 0, 0.004), Color.WHITE, 13)
+	var shade_material: StandardMaterial3D = menu._material(Color(menu.PANEL, 1.0), 13); shade_material.albedo_texture = _shade_texture()
+	shade.material_override = shade_material; plate.node.add_child(shade)
+	var x := -WIDTH / 2 + 0.06
+	var title: Label3D = menu._label("", Vector3(x, 0.115, 0.006), 30, plate.node)
+	title.font = menu.ui_bold_font(); title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.render_priority = 14
+	var meta: Label3D = menu._label("", Vector3(x, 0.062, 0.006), 16, plate.node)
+	meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; meta.modulate = menu.MUTED; meta.render_priority = 14
+	var overview: Label3D = menu._label("", Vector3(x, 0.036, 0.006), 17, plate.node)
+	overview.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; overview.vertical_alignment = VERTICAL_ALIGNMENT_TOP; overview.render_priority = 14
+	menu._button(HERO_PLAY, I18n.t("Play / resume"), Vector2(x + 0.13, -0.12), Vector2(0.26, 0.075), not browser.busy, "play", false, plate.node)
+	var play: Dictionary = menu._buttons.back()
+	_raise(play.node, 4) # Above the backdrop and its shade.
+	var dots: Array = []
+	for i in shown.size():
+		var dot: MeshInstance3D = menu._quad(Vector2(0.014, 0.014), Vector3(WIDTH / 2 - 0.05 - (shown.size() - 1 - i) * 0.026, -HERO_HEIGHT / 2 + 0.03, 0.006), menu.MUTED, 14)
+		dot.material_override = menu._material(menu.MUTED, 14)
+		plate.node.add_child(dot); dots.append(dot)
+	if shown.size() > 1:
+		menu._button(HERO_PREVIOUS, "‹", Vector2(LEFT - 0.035, -HERO_HEIGHT / 2), Vector2(0.05, 0.10), true, "", false, node)
+		menu._button(HERO_NEXT, "›", Vector2(RIGHT + 0.035, -HERO_HEIGHT / 2), Vector2(0.05, 0.10), true, "", false, node)
+		arrow_buttons["hero"] = menu._buttons.slice(-2)
+		for button in arrow_buttons.hero: button.node.visible = hovered_strip == "hero"
+	hero = {"node": node, "plate": plate, "picture": picture, "title": title, "meta": meta, "overview": overview, "play": play, "dots": dots, "slides": shown, "shown": -1, "next_at": Time.get_ticks_msec() + HERO_ROTATE_MS}
+	_show_slide(posmod(hero_index, shown.size()), false)
+	return top + HERO_HEIGHT + SECTION_GAP
+
+static func _shade_texture() -> GradientTexture2D:
+	if _shade: return _shade
+	var gradient := Gradient.new()
+	gradient.set_color(0, Color(1, 1, 1, 0.92)); gradient.set_color(1, Color(1, 1, 1, 0.0))
+	gradient.add_point(0.42, Color(1, 1, 1, 0.68))
+	gradient.set_offset(gradient.get_point_count() - 1, 0.78)
+	_shade = GradientTexture2D.new(); _shade.gradient = gradient; _shade.width = 256; _shade.height = 4
+	return _shade
+
+## Shows slide [index]; its backdrop fills in place when it arrives, and the next one loads ahead.
+func _show_slide(index: int, repaint: bool = true) -> void:
+	if hero.is_empty() or not is_instance_valid(hero.node): return
+	var shown: Array = hero.slides
+	index = posmod(index, shown.size()); hero_index = index
+	var item: Dictionary = shown[index]
+	var menu: Node = browser.menu
+	hero.title.text = menu._fit_title(str(item.get("title", "")), "", 0.80, 30)
+	var meta: Array[String] = []
+	if int(item.get("year", 0)) > 0: meta.append(str(int(item.year)))
+	if int(item.get("duration_ms", 0)) > 0: meta.append(_duration(int(item.duration_ms)))
+	if int(item.get("rating", 0)) > 0: meta.append("★ %.1f" % (float(item.rating) / 10.0))
+	hero.meta.text = " · ".join(meta)
+	var lines: Array[String] = browser.wrapped_lines(str(item.get("description", "")), 0.64, 17)
+	if lines.size() > 2: lines = lines.slice(0, 2); lines[1] = menu._fit_title(lines[1] + "…", "", 0.64, 17)
+	hero.overview.text = "\n".join(lines)
+	var caption: Label3D = hero.play.node.get_child(0)
+	caption.text = I18n.t("Continue watching" if int(item.get("position_ms", 0)) > 0 else "Play / resume")
+	for i in hero.dots.size(): hero.dots[i].material_override.albedo_color = menu.ACCENT if i == index else menu.MUTED
+	hero.shown = index
+	var picture: MeshInstance3D = hero.picture
+	var area: Vector2 = picture.mesh.size
+	var fill := func(texture: Texture2D) -> Array:
+		if hero.is_empty() or int(hero.shown) != index: return []
+		_crop(picture, texture, area); menu._apply_overlay_node(picture); return [picture]
+	var texture: Texture2D = browser.image_texture(_backdrop(item), {"fill": fill, "picture": picture})
+	if texture: _crop(picture, texture, area)
+	else: picture.material_override = menu._material(menu.TILE, 12)
+	if shown.size() > 1: browser.preload_cover(_backdrop(shown[posmod(index + 1, shown.size())]))
+	hero.next_at = Time.get_ticks_msec() + HERO_ROTATE_MS
+	if repaint: menu._repainted([hero.node])
+
+static func _duration(ms: int) -> String:
+	var seconds := ms / 1000
+	return "%d:%02d:%02d" % [seconds / 3600, seconds % 3600 / 60, seconds % 60] if seconds >= 3600 else "%d:%02d" % [seconds / 60, seconds % 60]
+
+static func _raise(node: Node, by: int) -> void:
+	if node is Label3D: node.render_priority += by
+	elif node is GeometryInstance3D and node.material_override: node.material_override.render_priority += by
+	for child in node.get_children(): _raise(child, by)
+
+## Fills [area] with the middle of [texture], cut a little above centre where faces usually are.
+func _crop(picture: MeshInstance3D, texture: Texture2D, area: Vector2) -> void:
+	var material: StandardMaterial3D = browser.menu._material(Color.WHITE, 12); material.albedo_texture = texture
+	var aspect := float(texture.get_width()) / maxf(1.0, texture.get_height())
+	var wanted := area.x / area.y
+	if wanted > aspect:
+		var part := aspect / wanted
+		material.uv1_scale = Vector3(1, part, 1); material.uv1_offset = Vector3(0, (1.0 - part) * 0.35, 0)
+	else:
+		var part := wanted / aspect
+		material.uv1_scale = Vector3(part, 1, 1); material.uv1_offset = Vector3((1.0 - part) * 0.5, 0, 0)
+	picture.material_override = material
+
+## One row: a heading, then [items] as cards of [kind]. [options]: "picture" (Callable(item, index)
+## -> the image node), "caption" (Callable(item, index) -> String), "selected" (a card index lit as
+## chosen), "eye" (the stereo half chapter stills show), "monogram" (Callable(item, index) -> the
+## letter a card without a picture shows instead of the image icon).
+func _draw_row(name: String, title: String, kind: String, items: Array, base: int, top: float, start: int, arrows: Array, all_target: int = -1, options: Dictionary = {}) -> float:
+	var menu: Node = browser.menu
+	var spec: Dictionary = KINDS[kind]
+	var image: Vector2 = spec.image
+	var card_size := Vector2(image.x, image.y + TITLE_BAND)
+	var height := HEADER + card_size.y + SECTION_GAP
+	var node := _section(name, top, height)
+	var heading: Label3D = menu._label(menu._fit_title(title, "", 0.9, HEADING_SIZE), Vector3(LEFT, -0.026, 0.007), HEADING_SIZE, node)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; heading.font = menu.ui_bold_font()
+	if all_target >= 0:
+		menu._button(all_target, I18n.t("All") + " ›", Vector2(RIGHT - 0.08, -0.026), Vector2(0.16, 0.045), true, "", false, node)
+	var count := mini(items.size(), ROW_LIMIT)
+	var pitch := image.x + GAP
+	start = clampi(start, 0, maxi(0, count - int(spec.visible)))
+	var shelf := Node3D.new(); node.add_child(shelf)
+	var centre_y := -HEADER - card_size.y / 2
+	var strip := {"node": shelf, "offset": float(start), "target": start, "count": count, "cards": [], "pitch": pitch,
+		"visible": int(spec.visible), "section": sections.back(), "arrows": arrows, "base": base, "items": items, "kind": kind}
+	strips[name] = strip
+	sections.back()["strip"] = name
+	for i in _order(start, count, int(spec.visible)):
+		var item: Dictionary = items[i]
+		menu._button(base + i, "", Vector2(LEFT + image.x / 2 + i * pitch, centre_y), card_size, true, "", false, shelf)
+		var card: MeshInstance3D = menu._buttons.back().node
+		card.set_meta("cover_fill", true)
+		if int(options.get("selected", -1)) == i: menu._lit(true)
+		var picture_node: Dictionary = options.picture.call(item, i) if options.has("picture") else (item if kind == "library" else browser.display_node(item, "poster" if kind == "poster" else "thumb"))
+		strip.cards.append({"index": i, "node": card, "picture": picture_node})
+		var picture_centre := Vector2(0, card_size.y / 2 - image.y / 2)
+		var letter: String = options.monogram.call(item, i) if options.has("monogram") else ""
+		var mark := Callable()
+		if not letter.is_empty(): mark = _monogram.bind(letter, picture_centre, card)
+		gallery._picture(picture_node, picture_centre, image - Vector2(0.01, 0.01), card, options.get("eye", {}), mark)
+		var label: String = options.caption.call(item, i) if options.has("caption") else str(item.get("title", "Video"))
+		var caption: Label3D = menu._label(menu._fit_title(label, "", image.x - 0.02, 17 if kind == "poster" else 18), Vector3(-image.x / 2 + 0.01, -card_size.y / 2 + TITLE_BAND / 2, 0.008), 17 if kind == "poster" else 18, card)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		menu._tips[base + i] = label
+		var duration := int(item.get("duration_ms", 0)); var position := int(item.get("position_ms", 0))
+		if kind != "library" and duration > 0 and position > 0:
+			var progress := clampf(float(position) / duration, 0, 1)
+			var bar_y := card_size.y / 2 - image.y + 0.009
+			card.add_child(menu._quad(Vector2((image.x - 0.03) * progress, 0.006), Vector3(-(image.x - 0.03) / 2 + (image.x - 0.03) * progress / 2, bar_y, 0.009), menu.ACCENT, 14))
+	if count > int(spec.visible):
+		menu._button(arrows[0], "‹", Vector2(LEFT - 0.035, centre_y), Vector2(0.05, 0.10), start > 0, "", false, node)
+		menu._button(arrows[1], "›", Vector2(RIGHT + 0.035, centre_y), Vector2(0.05, 0.10), start < count - int(spec.visible), "", false, node)
+		arrow_buttons[name] = menu._buttons.slice(-2)
+		for button in arrow_buttons[name]: button.node.visible = hovered_strip == name
+	return top + height
+
+## The letter a card without a picture shows, in place of the image icon.
+func _monogram(letter: String, centre: Vector2, card: Node3D) -> Node3D:
+	var menu: Node = browser.menu
+	var glyph: Label3D = menu._label(letter, Vector3(centre.x, centre.y, 0.008), 64, card)
+	glyph.font = menu.ui_bold_font(); glyph.modulate = menu.MUTED
+	# Above the picture: the headset's menu layer flattens card ink onto the card plane, where equal
+	# priorities leave the placeholder free to cover the letter.
+	glyph.render_priority = 13
+	return glyph
+
+## Window cards first, so their pictures are requested before those beside it.
+static func _order(start: int, count: int, visible: int) -> Array:
+	var order := range(count)
+	var distance := func(i: int) -> int: return 0 if i >= start and i < start + visible else (i - start - visible + 1 if i >= start else start - i)
+	order.sort_custom(func(a: int, b: int) -> bool: return distance.call(a) < distance.call(b) or (distance.call(a) == distance.call(b) and a < b))
+	return order
+
+func _draw_scrollbar(height: float) -> void:
+	if height <= top_edge - BOTTOM + 0.001: return
+	var menu: Node = browser.menu
+	_track_height = top_edge - BOTTOM
+	var track: MeshInstance3D = menu._decoration(Vector2(0.006, _track_height), Vector2(RIGHT + 0.085, (top_edge + BOTTOM) / 2), Color(menu.MUTED, 0.25))
+	track.material_override.render_priority = 12
+	_thumb = menu._decoration(Vector2(0.01, _track_height * _track_height / height), Vector2(RIGHT + 0.085, top_edge), menu.MUTED)
+	_thumb.material_override.render_priority = 13
+
+## --- Placement -----------------------------------------------------------------------------
+
+## Moves the column to [scroll]; a section shows only while it lies within the content window.
+func _place_column(repaint: bool = true) -> void:
+	if not alive() and repaint: return
+	if not is_instance_valid(column): return
+	column.position.y = scroll
+	var window := top_edge - BOTTOM
+	for section in sections:
+		var upper: float = float(section.top) - scroll
+		var lower: float = upper + float(section.height) - SECTION_GAP
+		section.node.visible = upper >= -0.03 and lower <= window + 0.03
+	if is_instance_valid(_thumb):
+		var size: float = _thumb.mesh.size.y
+		var travel := _track_height - size
+		_thumb.position.y = top_edge - size / 2 - (travel * scroll / max_scroll() if max_scroll() > 0.0 else 0.0)
+	if repaint:
+		var changed: Array = [column]
+		if is_instance_valid(_thumb): changed.append(_thumb)
+		browser.menu.composition_nodes_changed.emit(changed)
+
+func _place_strip(name: String, repaint: bool = true) -> void:
+	var strip: Dictionary = strips[name]
+	if not is_instance_valid(strip.node): return
+	strip.node.position.x = -float(strip.offset) * float(strip.pitch)
+	for card in strip.cards:
+		var place: float = int(card.index) - float(strip.offset)
+		card.node.visible = place > -1.0 and place < int(strip.visible)
+	if repaint: browser.menu.composition_nodes_changed.emit([strip.node])
+
+func strip_limit(name: String) -> int:
+	return maxi(0, int(strips[name].count) - int(strips[name].visible))
+
+## Glides row [name] to start at card [start]; the row's remembered position changes at once.
+func glide(name: String, start: int) -> void:
+	if not strips.has(name): return
+	var strip: Dictionary = strips[name]
+	strip.target = clampi(start, 0, strip_limit(name))
+	_remember_start(name, strip.target)
+	var menu: Node = browser.menu
+	var changed: Array = []
+	for button in menu._buttons:
+		var index: int = strip.arrows.find(int(button.target))
+		if index < 0: continue
+		var enabled: bool = strip.target > 0 if index == 0 else strip.target < strip_limit(name)
+		if button.enabled != enabled: menu._set_button_enabled(button, enabled); changed.append(button.node)
+	if not changed.is_empty(): menu._repainted(changed)
+
+func _remember_start(name: String, start: int) -> void:
+	if name == "libraries": gallery.library_start = start
+	elif name == "recent": gallery.recent_start = start
+	else:
+		var k := int(name.get_slice(":", 1))
+		latest_starts[str(latest()[k].get("library", {}).get("id", k))] = start
+
+## Scroll stops: each section's top, and the end of the page.
+func _stops() -> Array:
+	var result: Array = []
+	for section in sections:
+		var stop := minf(float(section.top), max_scroll())
+		if result.is_empty() or absf(float(result.back()) - stop) > 0.001: result.append(stop)
+	if result.is_empty() or absf(float(result.back()) - max_scroll()) > 0.001: result.append(max_scroll())
+	return result
+
+func scroll_to(value: float) -> void:
+	var best := 0.0
+	for stop in _stops():
+		if absf(float(stop) - value) < absf(best - value): best = float(stop)
+	scroll_target = best
+
+func step(direction: int) -> void:
+	var stops := _stops()
+	var current := 0
+	for i in stops.size():
+		if absf(float(stops[i]) - scroll_target) < absf(float(stops[current]) - scroll_target): current = i
+	scroll_target = float(stops[clampi(current + direction, 0, stops.size() - 1)])
+
+func settle() -> void:
+	for name in strips:
+		strips[name].offset = float(strips[name].target); _place_strip(name)
+	scroll = scroll_target; _place_column()
+
+func tick(elapsed: float) -> void:
+	if not alive(): return
+	var ease := 1.0 - exp(-14.0 * elapsed)
+	for name in strips:
+		var strip: Dictionary = strips[name]
+		if capture.get("strip", "") == name and capture.get("axis", "") == "x": continue
+		if float(strip.offset) == float(strip.target): continue
+		strip.offset = lerpf(strip.offset, float(strip.target), ease)
+		if absf(strip.offset - strip.target) < 0.003: strip.offset = float(strip.target)
+		_place_strip(name)
+	if capture.get("axis", "") != "y" and scroll != scroll_target:
+		scroll = lerpf(scroll, scroll_target, ease)
+		if absf(scroll - scroll_target) < 0.001: scroll = scroll_target
+		_place_column()
+	if not hero.is_empty() and hero.slides.size() > 1 and Time.get_ticks_msec() >= int(hero.next_at) and capture.is_empty() and hero.node.is_visible_in_tree():
+		var hovered: Array = browser.menu._hover.values()
+		var next: Dictionary = hero.slides[posmod(hero_index + 1, hero.slides.size())]
+		# Wait on a pointed banner, and for the next backdrop, so the slide never flashes empty.
+		if hovered.any(func(target): return target in [HERO_OPEN, HERO_PLAY, HERO_PREVIOUS, HERO_NEXT]) or not browser.cover_ready(_backdrop(next)):
+			hero.next_at = Time.get_ticks_msec() + 1000
+		else: _show_slide(hero_index + 1)
+
+## --- Input ---------------------------------------------------------------------------------
+
+func action(target: int) -> bool:
+	if target == HERO_OPEN and not hero.is_empty():
+		_point("hero"); browser.choose({"scene": hero.slides[hero_index]}); return true
+	if target == HERO_PLAY and not hero.is_empty():
+		var item: Dictionary = hero.slides[hero_index]
+		browser._play(item, int(item.get("position_ms", -1))); return true
+	if target in [HERO_PREVIOUS, HERO_NEXT] and not hero.is_empty():
+		_show_slide(hero_index + (1 if target == HERO_NEXT else -1)); return true
+	for name in strips:
+		var index: int = strips[name].arrows.find(target)
+		if index >= 0:
+			_point(name); glide(name, int(strips[name].target) + (1 if index == 1 else -1)); return true
+	var groups := latest()
+	if target >= LATEST_ALL and target < LATEST_ALL + groups.size():
+		browser.open_latest(groups[target - LATEST_ALL].get("library", {})); return true
+	if target >= LATEST and target < LATEST + groups.size() * 100:
+		var k := (target - LATEST) / 100; var i := (target - LATEST) % 100
+		var items: Array = groups[k].items
+		if i >= items.size(): return false
+		var item: Dictionary = items[i]
+		_point("latest:%d" % k)
+		if item.get("container", false): browser.open_container(item, str(groups[k].get("library", {}).get("id", "")))
+		else: browser.choose({"scene": item})
+		return true
+	return false
+
+## The row (or the banner) under [point], [margin] metres past the sides counting (the arrows).
+func strip_at(point: Vector3, margin: float = 0.01) -> String:
+	if not alive(): return ""
+	if point.x < LEFT - margin or point.x > RIGHT + margin or point.y > top_edge + 0.01 or point.y < BOTTOM - 0.01: return ""
+	for section in sections:
+		if not section.node.visible: continue
+		var upper: float = top_edge - float(section.top) + scroll
+		if point.y <= upper and point.y >= upper - float(section.height) + SECTION_GAP:
+			return str(section.get("strip", section.name))
+	return ""
+
+func pointed() -> String: return gallery.home_strip
+func _point(name: String) -> void: gallery.home_strip = name
+
+## Shows the arrows of row [name] (and hides every other row's).
+func _reveal(name: String) -> void:
+	hovered_strip = name
+	var changed: Array = []
+	for group in arrow_buttons:
+		for button in arrow_buttons[group]:
+			if not is_instance_valid(button.node): continue
+			var shown: bool = group == name
+			if button.node.visible != shown: button.node.visible = shown; changed.append(button.node)
+	if not changed.is_empty(): browser.menu.composition_nodes_changed.emit(changed)
+
+func in_content(point: Vector3) -> bool:
+	return point.x >= LEFT - 0.01 and point.x <= RIGHT + 0.01 and point.y <= top_edge + 0.01 and point.y >= BOTTOM - 0.01
+
+func _card_target(target: int) -> bool:
+	if target == HERO_OPEN: return true
+	for name in strips:
+		var base: int = strips[name].base
+		if target >= base and target < base + int(strips[name].count): return true
+	return false
+
+func press(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
+	if not alive(): capture.clear(); return false
+	if not capture.is_empty(): return true
+	var point: Variant = browser.menu._plane_point(origin, direction) if tracked else null
+	if point == null or not in_content(point): return false
+	var hit: Dictionary = browser.menu.ray_hit(origin, direction)
+	var target := int(hit.get("target", -1))
+	# Buttons on the page (play, arrows, "All") take the press as a click.
+	if target >= 0 and not _card_target(target): return false
+	var strip := strip_at(point)
+	if not strip.is_empty(): _point(strip)
+	var start: float = strips[strip].offset if strips.has(strip) else 0.0
+	capture = {"hand": hand, "x": float(point.x), "y": float(point.y), "start": start, "scroll": scroll, "target": target,
+		"moved": false, "axis": "", "strip": strip, "last": start, "at": Time.get_ticks_msec(), "speed": 0.0}
+	return true
+
+func move(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	if not alive(): capture.clear(); return
+	if capture.is_empty() and tracked:
+		var hover: Variant = browser.menu._plane_point(origin, direction)
+		if hover != null:
+			var strip := strip_at(hover, ARROW_MARGIN)
+			if not strip.is_empty(): _point(strip)
+			if strip != hovered_strip: _reveal(strip)
+	if capture.get("hand", "") != hand: return
+	if not tracked: capture.clear(); return
+	var point: Variant = browser.menu._plane_point(origin, direction)
+	if point == null: return
+	var across := float(capture.x) - float(point.x)
+	var along := float(point.y) - float(capture.y)
+	if capture.axis == "" and maxf(absf(across), absf(along)) > 0.015:
+		capture.moved = true
+		capture.axis = "x" if absf(across) > absf(along) and (strips.has(capture.strip) or capture.strip == "hero") else "y"
+	var now := Time.get_ticks_msec()
+	if capture.axis == "x" and strips.has(capture.strip):
+		var strip: Dictionary = strips[capture.strip]
+		var value := clampf(float(capture.start) + across / float(strip.pitch), -0.25, strip_limit(capture.strip) + 0.25)
+		_track(value, now)
+		strip.offset = value; _place_strip(capture.strip)
+	elif capture.axis == "x" and capture.strip == "hero" and not hero.is_empty():
+		# Far enough turns the slide during the drag; dragging on keeps turning from there.
+		if absf(across) > HERO_TURN:
+			var turn := 1 if across > 0 else -1
+			capture.x = float(point.x); capture.turned = true; across = 0.0
+			_show_slide(hero_index + turn)
+		capture.across = across
+		hero.plate.node.position.x = LEFT + WIDTH / 2 - clampf(across, -HERO_TURN, HERO_TURN) * 0.6
+		browser.menu._repainted([hero.node])
+	elif capture.axis == "y":
+		var value := clampf(float(capture.scroll) + along, -0.05, max_scroll() + 0.05)
+		_track(value, now)
+		scroll = value; _place_column()
+
+func _track(value: float, now: int) -> void:
+	var elapsed := (now - int(capture.at)) / 1000.0
+	if elapsed > 0.005:
+		capture.speed = lerpf(float(capture.speed), (value - float(capture.last)) / elapsed, 0.5)
+		capture.last = value; capture.at = now
+
+func release(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
+	if capture.get("hand", "") != hand: return false
+	var held := capture.duplicate(); capture.clear()
+	# A released fling carries on by its speed; a ray that stopped first settles where it is.
+	var speed: float = held.speed if Time.get_ticks_msec() - int(held.at) < 80 else 0.0
+	if held.axis == "x" and strips.has(held.strip):
+		glide(held.strip, roundi(float(strips[held.strip].offset) + speed * 0.15))
+	elif held.axis == "x" and held.strip == "hero" and not hero.is_empty():
+		# The last drag sample decides: the ray on release may already be off the panel.
+		var across := float(held.get("across", 0.0))
+		hero.plate.node.position.x = LEFT + WIDTH / 2
+		if absf(across) > HERO_RELEASE: _show_slide(hero_index + (1 if across > 0 else -1))
+		else: browser.menu._repainted([hero.node])
+	elif held.axis == "y":
+		scroll_to(scroll + speed * 0.12)
+	if tracked and not held.moved:
+		var hit: Dictionary = browser.menu.ray_hit(origin, direction)
+		if int(hit.get("target", -2)) == int(held.target) and int(held.target) >= 0: gallery.action(int(held.target))
+	return true
+
+func stick_horizontal(x: float) -> void:
+	if not capture.is_empty() or not is_finite(x) or absf(x) < 0.55 or Time.get_ticks_msec() < stick_at: return
+	stick_at = Time.get_ticks_msec() + 220
+	var name: String = pointed()
+	if name == "hero" and not hero.is_empty():
+		_show_slide(hero_index + (1 if x > 0 else -1)); return
+	if not strips.has(name):
+		# Unpointed: the first row that can move, as the single carousel row did.
+		for candidate in strips:
+			if strip_limit(candidate) > 0: name = candidate; break
+	if strips.has(name): glide(name, int(strips[name].target) + (1 if x > 0 else -1))
+
+func stick_vertical(y: float) -> void:
+	if not capture.is_empty() or not is_finite(y) or absf(y) < 0.55 or Time.get_ticks_msec() < stick_at: return
+	stick_at = Time.get_ticks_msec() + 260
+	step(-1 if y > 0 else 1)

@@ -39,6 +39,13 @@ func _run() -> void:
 		elif str(b.server.get("provider", "")) == provider:
 			if step == "play_episode": await _play_episode(b)
 			elif step == "home": b.open_home()
+			elif step == "detail":
+				# The newest video in the home rows (home must be open); photo libraries would open the image viewer.
+				var groups: Array = b.gallery.home_page.latest()
+				for k in groups.size():
+					var i: int = groups[k].items.find_custom(func(item): return item.get("kind") == "video")
+					if i >= 0 and i < 100:
+						b.gallery.action(b.gallery.home_page.LATEST + k * 100 + i); break
 			elif step in ["all", "genres", "tags", "folders"]: b._navigate(step)
 			elif step == "scroll_end": menu._set_scroll(menu._max_scroll())
 			elif step == "back": b.back()
@@ -49,7 +56,8 @@ func _run() -> void:
 	var ids := {}
 	for entry in b.entries: ids[str(entry.get("id", ""))] = true
 	var media_tabs: Array = menu._buttons.filter(func(button): return button.target >= b.ACTION + 100 and button.target < b.ACTION + 110)
-	var report := {"checks": checks, "request": command.get("request_key", ""), "step": step, "view": b.view, "account_view": menu.account_panel.view, "provider": b.server.get("provider", ""), "busy": b.busy, "status": menu.status, "total": b.total, "entries": b.entries.size(), "candidates": b.candidates.size(), "candidate_total": b.candidate_total, "rows": menu.rows.size(), "visible_lines": menu._lines(), "pitch": menu._pitch(), "scroll": menu.scroll, "library_selected": not b.library_id.is_empty(), "profiles": profiles, "events": events, "reauth_result": reauth_result, "server_base": b.server.get("base", ""), "account_http_status": menu.account_panel.data.get("result", {}).get("http_status", 0), "unique_entries": ids.size(), "media_tabs": media_tabs.size(), "row_providers": menu.rows.map(func(row): return row.get("detail", "")) if step == "delete" else [], "home_libraries": b.home_data.get("libraries", []).size(), "home_recent": b.home_data.get("recent", []).size(), "home_resume": b.home_data.get("resume", []).size(), "covers_cached": b.covers.size(), "end_reached": b.end_reached}
+	var report := {"checks": checks, "request": command.get("request_key", ""), "step": step, "view": b.view, "account_view": menu.account_panel.view, "provider": b.server.get("provider", ""), "busy": b.busy, "status": menu.status, "total": b.total, "entries": b.entries.size(), "candidates": b.candidates.size(), "candidate_total": b.candidate_total, "rows": menu.rows.size(), "visible_lines": menu._lines(), "pitch": menu._pitch(), "scroll": menu.scroll, "library_selected": not b.library_id.is_empty(), "profiles": profiles, "events": events, "reauth_result": reauth_result, "server_base": b.server.get("base", ""), "account_http_status": menu.account_panel.data.get("result", {}).get("http_status", 0), "unique_entries": ids.size(), "media_tabs": media_tabs.size(), "row_providers": menu.rows.map(func(row): return row.get("detail", "")) if step == "delete" else [], "home_libraries": b.home_data.get("libraries", []).size(), "home_recent": b.home_data.get("recent", []).size(), "home_resume": b.home_data.get("resume", []).size(), "covers_cached": b.covers.size(), "end_reached": b.end_reached,
+		"home_page": b.gallery.home_page.debug_state() if b.gallery.home() else {}, "detail_page": b.gallery.detail_page.debug_state() if b.gallery.rich_detail() else {}}
 	DirAccess.make_dir_recursive_absolute("user://diagnostics")
 	var file := FileAccess.open("user://diagnostics/media_server_ui_" + str(command.get("request_key", "probe")) + ".json", FileAccess.WRITE)
 	if file: file.store_string(JSON.stringify(report)); file.close()
