@@ -507,6 +507,12 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_handTrial(JNIEnv*, jclass) 
     return thru3d_hand_trial_state();
 }
 
+/** Whether this launch uses gaze and pinch (layer_extensions.cpp): 0, 1 or 2. */
+extern "C" JNIEXPORT jint JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_gazePinch(JNIEnv*, jclass) {
+    return thru3d_gaze_state();
+}
+
 /** Starts (or pauses) QIYU passthrough. Returns the passthrough composition layer's address for
  * Godot's frame end beneath every other layer, 0 when paused or the extension is absent, or a
  * negative XrResult when the runtime refused. */

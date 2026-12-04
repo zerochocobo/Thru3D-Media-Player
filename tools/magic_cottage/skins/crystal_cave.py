@@ -323,13 +323,14 @@ def wall_point(side, y, z):
     return min((p for p in vault if p.x * side > 2.0 and p.z < 3.4), key=lambda p: (p.y - y) ** 2 + (p.z - z) ** 2).copy()
 
 
-# The rear wall bulges above and beside the seat and stands back behind it.
+# The rear wall bulges above and beside the seat and stands back behind it, up past the head of
+# a sitter whose seat floats (the player lifts it up to 0.6 m): the overhang starts above 2.3 m.
 cols, rows = 50, 30
 verts = []
 for j in range(rows + 1):
     for i in range(cols + 1):
         x, z = -4.8 + 9.6 * i / cols, -0.3 + 5.7 * j / rows
-        seat = (1 - ease(1.5, 2.1, abs(x))) * (1 - ease(1.35, 1.8, z))
+        seat = (1 - ease(1.5, 2.1, abs(x))) * (1 - ease(2.3, 2.9, z))
         reach = (0.12 + 0.55 * ease(1.3, 2.3, z) + 0.25 * ease(2.6, 3.8, abs(x))) * (1 - seat)
         chip = 0.04 * (1 - seat) * (n((x, 0, z), 3.6, 42) + 0.6 * n((x, 0, z), 7.5, 43))
         shake = 0.035 * (0 < i < cols) * (0 < j < rows)

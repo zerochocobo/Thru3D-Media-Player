@@ -6,6 +6,11 @@ import org.junit.Test
 class LayerAlphaCadenceTest {
     private val ms = 1_000_000L
 
+    @Test fun uncappedAdmitsConsecutiveSourceFrames() {
+        assertTrue(LayerAlphaCadence.frameDue(100 * ms, 101 * ms, 0))
+        assertFalse(LayerAlphaCadence.frameDue(100 * ms, 101 * ms, 30))
+    }
+
     @Test fun oneInfersWhileTheNewestWaitsAndNoMore() {
         val cadence = LayerAlphaCadence()
         assertTrue(cadence.hasRoom(0))
@@ -56,5 +61,22 @@ class LayerAlphaCadenceTest {
         cadence.captured(1, 5_000 * ms, 0)
         assertTrue(cadence.due(1_000 * ms, 30))
         assertTrue(cadence.due(5_000 * ms - 1, 30))
+    }
+
+    @Test fun fortyFpsOnNtsc60SurvivesBothGates() {
+        var lastCopy = Long.MIN_VALUE
+        val inference = LayerAlphaCadence()
+        var copies = 0
+        for (frame in 0L until 600) {
+            val time = frame * 1_001_000_000L / 60
+            if (!LayerAlphaCadence.frameDue(lastCopy, time, 40)) continue
+            lastCopy = time
+            copies++
+            assertTrue(inference.due(time, 40))
+            inference.captured(frame, time, time)
+            inference.finished(frame)
+            assertFalse(inference.due(time, 40))
+        }
+        assertEquals(400, copies)
     }
 }

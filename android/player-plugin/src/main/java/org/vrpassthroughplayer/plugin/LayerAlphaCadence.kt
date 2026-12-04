@@ -27,11 +27,7 @@ internal class LayerAlphaCadence(private val limit: Int = IN_FLIGHT) {
 
     /** True when the frame at [timestampNs] is due at [fps]: a frame period less a tenth (timestamp
      * jitter) after the last capture, as LayerCopy keeps them. A timestamp going back (seek) starts again. */
-    fun due(timestampNs: Long, fps: Int): Boolean {
-        if (lastTimestampNs == Long.MIN_VALUE) return true
-        val period = 1_000_000_000L / fps.coerceAtLeast(1)
-        return timestampNs - lastTimestampNs !in 0 until period * 9 / 10
-    }
+    fun due(timestampNs: Long, fps: Int): Boolean = frameDue(lastTimestampNs, timestampNs, fps)
 
     fun captured(token: Long, timestampNs: Long, nowNs: Long) {
         lastTimestampNs = timestampNs
@@ -42,6 +38,16 @@ internal class LayerAlphaCadence(private val limit: Int = IN_FLIGHT) {
     fun finished(token: Long) { inFlight.remove(token) }
 
     companion object {
+        fun frameDue(lastNs: Long, timestampNs: Long, fps: Int): Boolean {
+            if (fps == 0) return true
+            if (lastNs == Long.MIN_VALUE || timestampNs < lastNs) return true
+            val period = 1_000_000_000L / fps.coerceAtLeast(1)
+            // At 40 Hz a 59.94 Hz movie needs alternating one- and two-frame gaps.
+            // Both copy and inference select the same time slots, even after a busy frame.
+            if (fps > 30) return timestampNs / period != lastNs / period
+            return timestampNs - lastNs >= period * 9 / 10
+        }
+
         /** Debug builds: adb shell setprop debug.vrpp.alpha.in_flight 1..3 (1: one at a time; with
          * debug.vrpp.cl.priority low for the RVM queue to compare as above). */
         const val IN_FLIGHT = 2

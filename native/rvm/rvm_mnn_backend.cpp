@@ -29,6 +29,7 @@ void require(bool condition, const char* message) {
 } // namespace
 
 struct MnnRvmBackend::Eye {
+    int batch = 1;
     MNN::Session* session = nullptr;
     MNN::Tensor* src = nullptr;
     MNN::Tensor* pha = nullptr;
@@ -39,10 +40,10 @@ struct MnnRvmBackend::Eye {
 };
 
 MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int height, bool fp16,
-                             const std::string& cache_file) : cache_file_(cache_file) {
+                             const std::string& cache_file, int stereo_batch) : cache_file_(cache_file) {
     const auto started = std::chrono::steady_clock::now();
-    require(model && bytes > 0 && width >= 32 && height >= 32 && width % 2 == 0 && height % 2 == 0,
-            "Invalid MNN RVM model or profile");
+    require(model && bytes > 0 && width >= 32 && height >= 32 && width % 2 == 0 && height % 2 == 0 &&
+            (stereo_batch == 1 || stereo_batch == 2), "Invalid MNN RVM model or profile");
     report_.vulkan = mnn_uses_vulkan();
     if (report_.vulkan) {
         fp16 = false; // FP16 Vulkan failed the recurrent Alpha accuracy checks on Adreno 650.
@@ -74,9 +75,11 @@ MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int hei
     // The four eye/scout sessions execute serially. Share the Vulkan device, pipeline
     // cache and tuning results; separate runtimes repeat compilation four times.
     const auto vulkan_runtime = report_.vulkan ? MNN::Interpreter::createRuntime({config}) : MNN::RuntimeInfo{};
-    for (auto& stream : eyes_) for (auto& slot : stream) {
-        slot = std::make_unique<Eye>();
+    // batch 2 packs both stereo eyes into one session: one dispatch per op instead of two.
+    const auto make_eye = [&](int batch) {
+        auto slot = std::make_unique<Eye>();
         auto& eye = *slot;
+        eye.batch = batch;
         eye.session = report_.vulkan ? net_->createSession(config, vulkan_runtime) : net_->createSession(config);
         require(eye.session != nullptr, "MNN GPU session creation failed");
         MNNForwardType main = MNN_FORWARD_CPU;
@@ -90,30 +93,30 @@ MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int hei
         require(eye.src != nullptr, "MNN RVM src input missing");
         // RGB, or RGBA (4th channel ignored; keeps MNN's 4-channel blocks aligned) when the model declares it.
         const int src_channels = eye.src->channel() == 4 ? 4 : 3;
-        net_->resizeTensor(eye.src, {1, src_channels, height, width});
+        net_->resizeTensor(eye.src, {batch, src_channels, height, width});
         for (int i = 0; i < 4; ++i) {
             const auto name = "r" + std::to_string(i + 1) + "i";
             eye.state_in[i] = net_->getSessionInput(eye.session, name.c_str());
             require(eye.state_in[i] != nullptr, "MNN RVM state input missing");
             // A model with static state channels (e.g. a slimmer decoder) declares them on its inputs.
             const int declared = eye.state_in[i]->channel();
-            net_->resizeTensor(eye.state_in[i], {1, declared > 0 ? declared : kStateChannels[i],
+            net_->resizeTensor(eye.state_in[i], {batch, declared > 0 ? declared : kStateChannels[i],
                                                  state_dim(height, i + 1), state_dim(width, i + 1)});
         }
         net_->resizeSession(eye.session);
         eye.pha = net_->getSessionOutput(eye.session, "pha");
-        require(eye.pha != nullptr && eye.pha->width() == width && eye.pha->height() == height && eye.pha->channel() == 1,
-                "MNN RVM Alpha output differs from the profile");
+        require(eye.pha != nullptr && eye.pha->width() == width && eye.pha->height() == height && eye.pha->channel() == 1 &&
+                eye.pha->batch() == batch, "MNN RVM Alpha output differs from the profile");
         eye.pha_u8 = net_->getSessionOutput(eye.session, "pha_u8");
-        require(eye.pha_u8 != nullptr && eye.pha_u8->width() == width && eye.pha_u8->height() == height,
-                "MNN RVM model lacks the zero-copy pha_u8 output");
+        require(eye.pha_u8 != nullptr && eye.pha_u8->width() == width && eye.pha_u8->height() == height &&
+                eye.pha_u8->batch() == batch, "MNN RVM model lacks the zero-copy pha_u8 output");
         for (int i = 0; i < 4; ++i) {
             const auto name = "r" + std::to_string(i + 1) + "o";
             eye.state_out[i] = net_->getSessionOutput(eye.session, name.c_str());
             const auto* in = eye.state_in[i];
             const auto* out = eye.state_out[i];
             require(out != nullptr && out->width() == in->width() && out->height() == in->height() &&
-                    out->channel() == in->channel(), "MNN RVM state output differs from its input");
+                    out->channel() == in->channel() && out->batch() == in->batch(), "MNN RVM state output differs from its input");
         }
         eye.src_host.reset(new MNN::Tensor(eye.src, MNN::Tensor::CAFFE));
         eye.pha_host.reset(new MNN::Tensor(eye.pha, MNN::Tensor::CAFFE));
@@ -122,7 +125,15 @@ MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int hei
             std::memset(eye.zero_host[i]->host<float>(), 0, eye.zero_host[i]->size());
         }
         std::memset(eye.src_host->host<float>(), 0, eye.src_host->size());
+        return slot;
+    };
+    for (auto& stream : eyes_) for (auto& slot : stream) slot = make_eye(1);
+    if (stereo_batch == 2) {
+        require(!report_.vulkan, "Batched stereo RVM is OpenCL-only");
+        batched_ = make_eye(2);
+        reset_batched();
     }
+    report_.stereo_batch = batched_ ? 2 : 1;
     for (int stream = 0; stream < kStreams; ++stream) { reset(0, stream); reset(1, stream); }
     audit_placement();
     if (!cache_file_.empty()) {
@@ -135,6 +146,12 @@ MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int hei
 MnnRvmBackend::~MnnRvmBackend() {
     for (auto& entry : shared_) { entry.second.reset(); AHardwareBuffer_release(entry.first); }
     if (net_) for (auto& stream : eyes_) for (auto& eye : stream) if (eye && eye->session) net_->releaseSession(eye->session);
+    if (net_ && batched_ && batched_->session) net_->releaseSession(batched_->session);
+}
+
+void MnnRvmBackend::reset_batched() {
+    require(batched_ != nullptr, "Batched stereo RVM not prepared");
+    for (int i = 0; i < 4; ++i) batched_->state_in[i]->copyFromHostTensor(batched_->zero_host[i].get());
 }
 
 void MnnRvmBackend::audit_placement() {
@@ -217,8 +234,9 @@ MNN::Tensor* MnnRvmBackend::shared(AHardwareBuffer* buffer, const MNN::Tensor* l
         AHardwareBuffer_Desc desc{};
         AHardwareBuffer_describe(buffer, &desc);
         // One RGBA8 pixel holds up to four channels (MNN NC4HW4); RVM uses 3 in and 1 out.
+        // A batch-2 tensor reads image n from rows [n*H, (n+1)*H) (MNN gl_to_cl/cl_to_gl index rows by n*H+h).
         require(desc.format == AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM && desc.layers == 1 &&
-                static_cast<int>(desc.width) == report_.width && static_cast<int>(desc.height) == report_.height,
+                static_cast<int>(desc.width) == report_.width && static_cast<int>(desc.height) == report_.height * like->batch(),
                 "Zero-copy AHardwareBuffer differs from the RVM profile");
         slot.reset(new MNN::Tensor(like, MNN::Tensor::CAFFE, false));
         slot->setDevicePtr(buffer, MNN_MEMORY_AHARDWAREBUFFER);
@@ -324,6 +342,64 @@ bool MnnRvmBackend::process_ahb(const std::array<AHardwareBuffer*, 2>& rgb, cons
                 return false;
             }
         }
+    }
+    return true;
+}
+
+void MnnRvmBackend::process_alpha_batched(const std::array<const float*, 2>& rgb, const std::array<float*, 2>& alpha,
+                                          bool reset_first) {
+    require(batched_ != nullptr, "Batched stereo RVM not prepared");
+    auto& eye = *batched_;
+    using Clock = std::chrono::steady_clock;
+    std::array<Clock::time_point, 5> mark{};
+    mark[0] = Clock::now();
+    const size_t plane = static_cast<size_t>(report_.width) * report_.height;
+    const int channels = eye.src->channel() == 4 ? 4 : 3;
+    for (int i = 0; i < 2; ++i) {
+        require(rgb[i] != nullptr && alpha[i] != nullptr, "RVM stereo buffers missing");
+        for (size_t p = 0; p < plane * 3; ++p)
+            if (!(rgb[i][p] >= 0.f && rgb[i][p] <= 1.f)) throw std::runtime_error("RVM RGB outside [0,1]");
+    }
+    mark[1] = Clock::now();
+    if (reset_first) reset_batched();
+    float* host = eye.src_host->host<float>(); // NCHW: eye 0 image, then eye 1 image
+    for (int i = 0; i < 2; ++i) {
+        float* dst = host + static_cast<size_t>(i) * plane * channels;
+        for (size_t p = 0; p < plane * 3; ++p) dst[p] = rgb[i][p] * 255.f;
+        if (channels == 4) std::memset(dst + plane * 3, 0, plane * sizeof(float));
+    }
+    eye.src->copyFromHostTensor(eye.src_host.get());
+    require(net_->runSession(eye.session) == MNN::NO_ERROR, "MNN RVM inference failed");
+    mark[2] = Clock::now();
+    eye.pha->copyToHostTensor(eye.pha_host.get());
+    const float* values = eye.pha_host->host<float>();
+    for (size_t p = 0; p < plane * 2; ++p)
+        if (!(values[p] >= 0.f && values[p] <= 1.f)) throw std::runtime_error("RVM Alpha nonfinite or outside [0,1]");
+    mark[3] = Clock::now();
+    for (int i = 0; i < 2; ++i) std::memcpy(alpha[i], values + static_cast<size_t>(i) * plane, plane * sizeof(float));
+    for (int s = 0; s < 4; ++s) eye.state_in[s]->copyFromHostTensor(eye.state_out[s]); // device -> device
+    mark[4] = Clock::now();
+    for (int i = 0; i < 4; ++i)
+        report_.last_phase_ms[i] = std::chrono::duration<double, std::milli>(mark[i + 1] - mark[i]).count();
+}
+
+bool MnnRvmBackend::process_ahb_batched(AHardwareBuffer* rgb_stacked, AHardwareBuffer* alpha_stacked, bool reset_first) {
+    require(batched_ != nullptr, "Batched stereo RVM not prepared");
+    require(rgb_stacked && alpha_stacked && rgb_stacked != alpha_stacked, "Zero-copy buffers missing or aliased");
+    auto& eye = *batched_;
+    if (reset_first) reset_batched();
+    eye.src->copyFromHostTensor(shared(rgb_stacked, eye.src));
+    require(net_->runSession(eye.session) == MNN::NO_ERROR, "MNN RVM inference failed");
+    eye.pha_u8->copyToHostTensor(shared(alpha_stacked, eye.pha_u8));
+    for (int s = 0; s < 4; ++s) eye.state_in[s]->copyFromHostTensor(eye.state_out[s]); // device -> device
+    eye.pha_u8->wait(MNN::Tensor::MAP_TENSOR_READ, true);
+    if (++batched_calls_ % 30 != 0) return true;
+    ++report_.state_checks;
+    MNN::Tensor host(eye.state_in[3], MNN::Tensor::CAFFE);
+    eye.state_in[3]->copyToHostTensor(&host);
+    const float* values = host.host<float>();
+    for (int p = 0; p < host.elementSize(); ++p) {
+        if (!std::isfinite(values[p])) { reset_batched(); ++report_.nonfinite_resets; return false; }
     }
     return true;
 }

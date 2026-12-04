@@ -1,0 +1,504 @@
+extends Node3D
+## The model viewer (docs/design/MODEL_VIEWER_PLAN_20261204_CN.md): one model at a time, at a size
+## that can be read (actual size, one tenth, one hundredth or held in the hand), with its box and
+## a person beside it for scale, over the viewer's own background (the line-drawn space by default).
+##
+## A model comes from the file browser, from My items or from the shelf. A file not yet in the
+## props library is copied in as "recently viewed" (not kept); "Add to My items" keeps it. The
+## things it holds are the same as decorating's (scene_props.gd), so grips and bare hands take it
+## the same way.
+##
+## main.gd owns the input and the menus round it; this node only does what it is asked, and says
+## what it shows through `snapshot` (the bar's state).
+signal closed(origin: String)
+const Props := preload("res://scripts/scene_import/scene_props.gd")
+const Space := preload("res://scripts/model_viewer/model_viewer_space.gd")
+const Bar := preload("res://scripts/model_viewer/model_viewer_bar.gd")
+const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
+## What a model is shown at, by the size button's name.
+const SCALES := {"real": 1.0, "10": 0.1, "100": 0.01}
+## Actual size is chosen on opening for models between these lengths (longest side, metres).
+const REAL_RANGE := Vector2(0.05, 3.0)
+## One tenth or one hundredth is chosen when it brings the model down to this.
+const SCALED_MOST := 2.0
+## Hand size: the longest side, how far ahead and how far below the eyes.
+const HAND_SIZE := 0.3
+const HAND_AHEAD := 0.55
+const HAND_DROP := 0.35
+## How far in front of the viewer a model's near side stands at a floor size.
+const FLOOR_GAP := 1.0
+const TURNTABLE_RATE := 0.06
+## A press in empty space that turns the model: the ray's swing, times this, is the turn.
+const SPIN_GAIN := 2.5
+const SPIN_MOVED := deg_to_rad(2.0)
+## Sticks with nothing held and the menu closed: sideways turns (turns a second), forward and back
+## brings the model in or sends it off (a share of its distance a second).
+const STICK_SPIN := 0.35
+const STICK_PUSH := 1.0
+const DISTANCE_RANGE := Vector2(0.25, 60.0)
+const LIGHT_STEP := 45.0
+const CLAY := Color(0.78, 0.77, 0.74)
+var app: Node
+## The props library shared with decorating (scene_props_library.gd), and decorating itself for the cards' pictures.
+var library: Node
+var decor: Node
+var props: Node3D = Props.new()
+var space: Node3D = Space.new()
+var bar: Node3D = Bar.new()
+var active := false
+## Where the viewer came from, and goes back to on closing: "library" or "decor".
+var origin := ""
+## The list the model was opened from, for ◀ ▶: rows {id} or {uri, title, bytes}, each with a title.
+var source: Array = []
+var index := -1
+## The folder the first model came from, for the shelf.
+var folder: Array = []
+## The library id on show; empty while the file is still being copied in.
+var current := ""
+var title := ""
+var scale_mode := ""
+var display := "texture"
+var turntable := false
+var person := true
+var box := true
+var status := ""
+## How far the copy into the library has got, 0-1; negative when unknown or not copying.
+var progress := -1.0
+## () -> Transform3D or null; () -> float or null. Tests stand in for the headset.
+var head_provider := Callable()
+var floor_provider := Callable()
+## (hand) -> [origin, direction] or null.
+var ray_provider := Callable()
+## A row asked for and waiting on its copy into the library.
+var _waiting := {}
+var _loading := false
+## hand -> {start: direction, basis, centre, moved}
+var _spins := {}
+var _clay := StandardMaterial3D.new()
+
+func setup(owner: Node, props_library: Node, decorating: Node) -> void:
+	app = owner
+	library = props_library
+	decor = decorating
+	props.name = "ViewerProps"
+	add_child(props)
+	props.setup(app)
+	props.cache_dir = decorating.props.cache_dir if decorating else props.cache_dir
+	props.visible = false
+	props.changed.connect(_props_changed)
+	props.felt.connect(func(hand: String, strength: float) -> void: if decor: decor._felt(hand, strength))
+	space.name = "ViewerSpace"
+	add_child(space)
+	space.visible = false
+	bar.name = "ModelViewerBar"
+	add_child(bar)
+	bar.state_provider = snapshot
+	bar.command.connect(command)
+	library.added.connect(_added)
+	_clay.albedo_color = CLAY
+	_clay.roughness = 0.85
+
+func tier() -> String:
+	return Budget.LOW if app and app.get("low_end_gpu") else Budget.HIGH
+
+## Opens `row` ({id} from the library, or {uri, title, bytes} from the file browser); `list` is
+## what ◀ ▶ walk (the row among them), `from` where closing goes back to.
+func open(row: Dictionary, list: Array = [], from: String = "library") -> void:
+	if not active:
+		active = true
+		origin = from
+		folder = list.filter(func(entry: Dictionary) -> bool: return not entry.has("id")) if from == "library" else []
+		props.visible = true
+		props.active = true
+		space.visible = true
+		bar.view = "bar"
+		bar.visible = true
+	source = list if not list.is_empty() else [row]
+	index = maxi(0, source.find_custom(func(entry: Dictionary) -> bool: return _same(entry, row)))
+	_show(row)
+
+func _same(a: Dictionary, b: Dictionary) -> bool:
+	if a.has("id") and b.has("id"): return str(a.id) == str(b.id)
+	return str(a.get("uri", "")) == str(b.get("uri", "")) and not str(a.get("uri", "")).is_empty()
+
+## The library's id for a row: its own, or the copy already made of that file.
+func _known(row: Dictionary) -> String:
+	if row.has("id"): return str(row.id) if library.items.has(str(row.id)) else ""
+	return library.find(str(row.get("title", "")), int(row.get("bytes", -1)))
+
+func _show(row: Dictionary) -> void:
+	props.clear()
+	_spins.clear()
+	current = ""
+	title = str(row.get("title", "")).get_basename() if not row.has("id") else str(library.items.get(str(row.id), {}).get("title", row.get("title", "")))
+	status = ""
+	var known := _known(row)
+	if not known.is_empty():
+		_waiting = {}
+		_load(known)
+		return
+	if row.has("id"):
+		status = "Could not open this model"
+		_refresh()
+		return
+	_waiting = row
+	_copy()
+
+func _copy() -> void:
+	if _waiting.is_empty() or library.busy: return
+	var row := _waiting
+	library.error = ""
+	status = "Copying file"
+	if not library.add(str(row.get("uri", "")), str(row.get("title", "")), int(row.get("bytes", -1)), false) and not str(library.error).is_empty():
+		# Turned away before any copying: unsupported, too large, or the library is full.
+		if _waiting == row:
+			_waiting = {}
+			status = str(library.error)
+			library.error = ""
+	_refresh()
+
+func _added(id: String, _fresh: bool) -> void:
+	if not active or _waiting.is_empty(): return
+	_waiting = {}
+	_load(id)
+
+func _load(id: String) -> void:
+	current = id
+	title = str(library.items[id].title)
+	library.seen(id)
+	status = "Loading…"
+	_loading = true
+	props.add(library.source_path(id), tier(), _head(), id, "model", null)
+	_refresh()
+
+func _props_changed() -> void:
+	if not _loading or props.busy: return
+	_loading = false
+	if not str(props.error).is_empty():
+		status = str(props.error)
+		if props.refused.has("triangles"): library.note_triangles(current, int(props.refused.triangles))
+		props.error = ""
+		_refresh()
+		return
+	if props.items.is_empty(): return
+	status = ""
+	var item: Dictionary = props.items.back()
+	library.note_triangles(current, int(item.triangles))
+	_apply_display()
+	# Opened at the size it reads best at, turned the way it was last set upright.
+	scale_mode = initial_size(float(item.longest))
+	_place(item, true)
+	if decor: decor.photograph(item)
+	_refresh()
+
+## The size a model opens at from its longest side: actual size when that is a size a room holds,
+## a tenth or a hundredth when that brings it down to a couple of metres, else in the hand.
+static func initial_size(longest: float) -> String:
+	if longest >= REAL_RANGE.x and longest <= REAL_RANGE.y: return "real"
+	if longest > REAL_RANGE.y:
+		for mode in ["10", "100"]:
+			if longest * float(SCALES[mode]) <= SCALED_MOST: return mode
+	return "hand"
+
+## The item on show; empty when none.
+func item() -> Dictionary:
+	return props.items.back() if not props.items.is_empty() else {}
+
+func _head() -> Transform3D:
+	var head: Variant = head_provider.call() if head_provider.is_valid() else null
+	if head is Transform3D: return head
+	return Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
+
+func floor_y() -> float:
+	var level: Variant = floor_provider.call() if floor_provider.is_valid() else null
+	return float(level) if level is float or level is int else 0.0
+
+static func _level(direction: Vector3) -> Vector3:
+	direction.y = 0.0
+	return direction.normalized() if direction.length() > 0.2 else Vector3.FORWARD
+
+## How far the model, as it stands now, reaches down from its middle and out to the side (level).
+static func reach(node: Node3D, extent: Vector3) -> Vector2:
+	var turn := node.global_basis
+	var half := extent * 0.5
+	var down := 0.0
+	var wide := 0.0
+	for axis in 3:
+		down += absf(turn[axis].y) * half[axis]
+		wide = maxf(wide, Vector2(turn[axis].x, turn[axis].z).length() * half[axis])
+	return Vector2(down, wide)
+
+## The scale for a size mode: hand size by the model's longest side.
+func scale_for(mode: String, longest: float) -> float:
+	if mode == "hand": return HAND_SIZE / maxf(longest, 0.0001)
+	return float(SCALES.get(mode, 1.0))
+
+## Puts the model in front of the viewer at the size mode's scale: a floor size stands on the floor
+## a metre beyond its near side, hand size floats within reach. `fresh` turns it to face the viewer
+## and stands it the way it was last set upright; otherwise it keeps how it is turned.
+func _place(entry: Dictionary, fresh: bool) -> void:
+	var node: Node3D = entry.node
+	var head := _head()
+	var ahead := _level(-head.basis.z)
+	var turn: Basis = node.global_basis.orthonormalized()
+	if fresh: turn = Basis.looking_at(ahead) * upright_basis(library.items.get(current, {}).get("up", [1, 1]))
+	var factor := scale_for(scale_mode, float(entry.longest))
+	node.global_basis = turn.scaled(Vector3.ONE * factor)
+	var extent: Vector3 = (entry.extent as Vector3) * factor
+	var span := reach(node, extent)
+	if scale_mode == "hand":
+		node.global_position = head.origin + ahead * HAND_AHEAD + Vector3.DOWN * HAND_DROP
+	else:
+		var at := head.origin + ahead * (FLOOR_GAP + span.y)
+		at.y = floor_y() + span.x
+		node.global_position = at
+	# The floor's lines run the way the model was set down facing, through the spot below it.
+	if fresh:
+		var below := node.global_position
+		below.y = floor_y()
+		space.set_frame(ahead, below)
+
+## The turn that stands a model on the face it was set upright on: local axis `up[0]`, sign `up[1]`.
+static func upright_basis(up: Variant) -> Basis:
+	if not up is Array or up.size() != 2: return Basis.IDENTITY
+	var axis := Vector3.ZERO
+	axis[clampi(int(up[0]), 0, 2)] = 1.0 if float(up[1]) >= 0.0 else -1.0
+	if axis.is_equal_approx(Vector3.UP): return Basis.IDENTITY
+	if axis.is_equal_approx(Vector3.DOWN): return Basis(Vector3.FORWARD, PI)
+	return Basis(Quaternion(axis, Vector3.UP))
+
+## The model's own axis nearest the world's upright now: [axis, sign].
+static func nearest_up(turn: Basis) -> Array:
+	var best := [1, 1]
+	var most := -1.0
+	for axis in 3:
+		var y := turn[axis].normalized().y
+		if absf(y) > most:
+			most = absf(y)
+			best = [axis, 1 if y >= 0.0 else -1]
+	return best
+
+## Straighten it and set it down: its nearest axis to the upright becomes the upright (its heading
+## kept), and at a floor size it stands on the floor. The side it stands on is remembered for it.
+func straighten() -> void:
+	var entry := item()
+	if entry.is_empty(): return
+	var node: Node3D = entry.node
+	var scale_now := node.global_basis.get_scale().x
+	var turn := node.global_basis.orthonormalized()
+	var up := nearest_up(turn)
+	var axis := Vector3.ZERO
+	axis[int(up[0])] = float(up[1])
+	var pointing := turn * axis
+	var settled := (Basis(Quaternion(pointing.normalized(), Vector3.UP)) * turn).orthonormalized()
+	node.global_basis = settled.scaled(Vector3.ONE * scale_now)
+	if scale_mode != "hand":
+		var span := reach(node, (entry.extent as Vector3) * scale_now)
+		node.global_position.y = floor_y() + span.x
+	library.remember_up(current, up)
+
+func command(operation: String, value: Variant) -> void:
+	var entry := item()
+	match operation:
+		"previous", "next":
+			if source.size() > 1:
+				index = posmod(index + (-1 if operation == "previous" else 1), source.size())
+				_show(source[index])
+		"open":
+			var row: Dictionary = value
+			var tab: String = bar.shelf_tab
+			var list: Array = _shelf_rows(tab).map(_row_of)
+			source = list
+			index = maxi(0, list.find_custom(func(other: Dictionary) -> bool: return _same(other, _row_of(row))))
+			_show(_row_of(row))
+		"size":
+			scale_mode = str(value)
+			if not entry.is_empty(): _place(entry, false)
+		"reset":
+			if not entry.is_empty():
+				if scale_mode.is_empty(): scale_mode = initial_size(float(entry.longest))
+				_place(entry, false)
+		"straighten": straighten()
+		"turntable": turntable = bool(value)
+		"display":
+			display = "clay" if str(value) == "clay" else "texture"
+			_apply_display()
+		"light": props.turn_key(LIGHT_STEP)
+		"person": person = bool(value)
+		"box": box = bool(value)
+		"keep":
+			if not current.is_empty(): library.keep(current)
+		"exit":
+			close()
+			return
+	_refresh()
+
+func _row_of(card: Dictionary) -> Dictionary:
+	if card.has("id"): return {"id": str(card.id), "title": str(card.get("title", ""))}
+	return {"uri": str(card.get("uri", "")), "title": str(card.get("file", card.get("title", ""))), "bytes": int(card.get("bytes", -1))}
+
+func _apply_display() -> void:
+	var entry := item()
+	if entry.is_empty(): return
+	for part in (entry.node as Node).find_children("*", "MeshInstance3D", true, false):
+		(part as MeshInstance3D).material_override = _clay if display == "clay" else null
+
+func close() -> void:
+	if not active: return
+	active = false
+	props.drop_all()
+	props.clear()
+	props.active = false
+	props.visible = false
+	space.visible = false
+	bar.dismiss()
+	_waiting = {}
+	_loading = false
+	_spins.clear()
+	current = ""
+	scale_mode = ""
+	turntable = false
+	_floor_seen = null
+	closed.emit(origin)
+
+## B: the shelf closes first, then the menu, then the viewer.
+func back() -> void:
+	if bar.visible and bar.back(): return
+	if bar.visible:
+		bar.dismiss()
+		return
+	close()
+
+func toggle_menu() -> void:
+	if bar.visible: bar.dismiss()
+	else:
+		bar.view = "bar"
+		bar.visible = true
+		bar.refresh()
+
+## A press in empty space: the start of a turn of the model, or a tap that shows or hides the menu.
+func press_space(hand: String) -> bool:
+	if not active: return false
+	var entry := item()
+	var ray: Variant = ray_provider.call(hand) if ray_provider.is_valid() else null
+	if not ray is Array: return false
+	_spins[hand] = {"start": (ray[1] as Vector3).normalized(), "basis": (entry.node as Node3D).global_basis if not entry.is_empty() else Basis.IDENTITY, "moved": false}
+	return true
+
+## The press ends: true when it was a tap (the ray did not swing).
+func release_space(hand: String) -> bool:
+	if not _spins.has(hand): return false
+	var spin: Dictionary = _spins[hand]
+	_spins.erase(hand)
+	return not spin.moved
+
+func spinning(hand: String) -> bool:
+	return _spins.has(hand)
+
+func cancel_space(hand: String) -> void:
+	_spins.erase(hand)
+
+func _spin() -> void:
+	var entry := item()
+	for hand in _spins:
+		var spin: Dictionary = _spins[hand]
+		var ray: Variant = ray_provider.call(hand) if ray_provider.is_valid() else null
+		if not ray is Array or entry.is_empty() or props.holding(): continue
+		var start: Vector3 = spin.start
+		var now: Vector3 = (ray[1] as Vector3).normalized()
+		var swing := Vector2(start.x, start.z).angle_to(Vector2(now.x, now.z))
+		if absf(swing) > SPIN_MOVED: spin.moved = true
+		if spin.moved: (entry.node as Node3D).global_basis = Basis(Vector3.UP, -swing * SPIN_GAIN) * (spin.basis as Basis)
+		return
+
+## Sticks with nothing held and the menu closed: sideways turns the model, forward and back moves it
+## nearer or further. False when they are not the viewer's.
+func sticks(left: Vector2, right: Vector2, delta: float) -> bool:
+	var entry := item()
+	if not active or entry.is_empty() or props.holding() or bar.visible: return false
+	var stick := left if left.length() > right.length() else right
+	if stick.length() < 0.3: return true
+	var node: Node3D = entry.node
+	if absf(stick.x) > 0.3: node.global_basis = Basis(Vector3.UP, -stick.x * STICK_SPIN * TAU * delta) * node.global_basis
+	if absf(stick.y) > 0.3:
+		var head := _head()
+		var gap := node.global_position - head.origin
+		var level := Vector2(gap.x, gap.z)
+		var distance := level.length()
+		if distance > 0.01:
+			var wanted := clampf(distance * (1.0 + stick.y * STICK_PUSH * delta), DISTANCE_RANGE.x, DISTANCE_RANGE.y)
+			var moved := level / distance * wanted
+			node.global_position = Vector3(head.origin.x + moved.x, node.global_position.y, head.origin.z + moved.y)
+	return true
+
+func _process(delta: float) -> void:
+	if not active: return
+	_copy()
+	progress = snappedf(library.progress(), 0.01) if not _waiting.is_empty() and library.busy else -1.0
+	var entry := item()
+	if entry.is_empty(): return
+	_spin()
+	var node: Node3D = entry.node
+	if turntable and not props.holding() and _spins.is_empty():
+		node.global_basis = Basis(Vector3.UP, TURNTABLE_RATE * TAU * delta) * node.global_basis
+	# A hand that resized it leaves no size mode chosen; the ratio says what it is now.
+	var scale_now := node.global_basis.get_scale().x
+	if not scale_mode.is_empty() and not is_equal_approx(scale_now, scale_for(scale_mode, float(entry.longest))): scale_mode = ""
+	# The floor moved (a recenter, the room shown or hidden): a model standing on it goes with it.
+	var level := floor_y()
+	if _floor_seen != null and absf(level - float(_floor_seen)) > 0.001 and not props.holding() 		and absf(float(space.measured().get("base", INF)) - float(_floor_seen)) < 0.02:
+		node.global_position.y += level - float(_floor_seen)
+	_floor_seen = level
+	var shown_floor: bool = app != null and app.has_method("model_viewer_floor_shown") and app.model_viewer_floor_shown()
+	space.show_floor(shown_floor, floor_y())
+	space.measure(node, Vector3.ZERO, entry.extent, _head().origin, {"box": box, "person": person, "floor": shown_floor}, floor_y())
+	if bar.visible and _bar_signature() != _signature: _refresh()
+
+var _signature := ""
+## The floor as last drawn, to tell when it moves.
+var _floor_seen: Variant = null
+
+func _bar_signature() -> String:
+	var entry := item()
+	var scale_now: float = (entry.node as Node3D).global_basis.get_scale().x if not entry.is_empty() else 1.0
+	return "%s|%s|%.3f|%s|%s|%s" % [current, scale_mode, snappedf(scale_now, 0.001), status, progress, library.items.get(current, {}).get("kept", false)]
+
+func _refresh() -> void:
+	_signature = _bar_signature()
+	if bar.visible: bar.refresh()
+
+## The shelf's rows for a tab: recently viewed, My items, the folder the viewer came from.
+func _shelf_rows(tab: String) -> Array:
+	match tab:
+		"recent": return library.recent().filter(func(row: Dictionary) -> bool: return str(row.kind) == "model")
+		"items": return library.rows().filter(func(row: Dictionary) -> bool: return str(row.kind) == "model")
+		"folder": return folder
+	return []
+
+func _card(row: Dictionary) -> Dictionary:
+	var card := row.duplicate()
+	var id: String = str(row.get("id", "")) if row.has("id") else library.find(str(row.get("title", "")), int(row.get("bytes", -1)))
+	if not row.has("id"): card["file"] = str(row.get("title", ""))
+	if not id.is_empty() and library.items.has(id):
+		card["title"] = str(library.items[id].title)
+		card["triangles"] = int(library.items[id].get("triangles", 0))
+		card["kept"] = bool(library.items[id].get("kept", true))
+		if decor and FileAccess.file_exists(library.thumbnail_path(id)): card["texture"] = decor.thumbnail(id)
+		if row.has("id"): card["id"] = id
+	else: card["title"] = str(row.get("title", "")).get_basename()
+	return card
+
+## What the bar shows (model_viewer_bar.gd `_state`).
+func snapshot() -> Dictionary:
+	var entry := item()
+	var node: Node3D = entry.get("node") if not entry.is_empty() else null
+	var scale_now: float = node.global_basis.get_scale().x if node else 1.0
+	var extent: Vector3 = entry.get("extent", Vector3.ZERO)
+	var limits: Dictionary = props.limits(tier())
+	var triangles := int(entry.get("triangles", library.items.get(current, {}).get("triangles", 0)))
+	var state := {"id": current, "title": title, "size": [extent.x, extent.y, extent.z] if node else [], "scale": scale_now, "scale_mode": scale_mode,
+		"triangles": triangles, "heavy": triangles > int(limits.get("smooth_triangles", limits.total_triangles)), "display": display, "turntable": turntable,
+		"person": person, "box": box, "kept": bool(library.items.get(current, {}).get("kept", false)), "status": status, "progress": progress,
+		"has_previous": source.size() > 1, "has_next": source.size() > 1}
+	state["shelf"] = {"recent": _shelf_rows("recent").map(_card), "items": _shelf_rows("items").map(_card), "folder": folder.map(_card)}
+	return state

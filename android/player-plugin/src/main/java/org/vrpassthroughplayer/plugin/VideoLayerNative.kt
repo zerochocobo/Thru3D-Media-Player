@@ -147,6 +147,8 @@ internal object VideoLayerNative {
     @JvmStatic external fun qiyuPassthrough(): Boolean
     /** layer_extensions.cpp: 0 normal launch, 1 hand trial without the extension, 2 with it. */
     @JvmStatic external fun handTrial(): Int
+    /** 0: no eye gaze requested; 1: requested, XR_EXT_eye_gaze_interaction not enabled; 2: on. */
+    @JvmStatic external fun gazePinch(): Int
     /** Starts/pauses QIYU passthrough: its layer's address, 0 when paused or absent, or a negative XrResult. */
     @JvmStatic external fun qiyuPassthroughLayer(enabled: Boolean): Long
     @JvmStatic external fun layerCount(): Int

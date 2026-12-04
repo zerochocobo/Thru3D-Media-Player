@@ -19,9 +19,9 @@ const HEADING_SIZE := 24 # Row headings, a step above the 17–18 card captions.
 const HERO_HEIGHT := 0.40
 const HERO_SLIDES := 8
 const HERO_ROTATE_MS := 8000
-## Banner drag: this far across turns the slide while dragging; a release past HERO_RELEASE turns it too.
-const HERO_TURN := 0.12
-const HERO_RELEASE := 0.04
+## Banner drag (2026-12-03): the backdrop follows the ray one to one with the neighbour sliding in
+## beside it; a release (carried on by its fling) past this part of the width glides on to it.
+const HERO_RELEASE := 0.12
 const ROW_LIMIT := 40
 ## Card picture sizes; the row shows [visible] cards across the content width.
 const KINDS := {
@@ -32,6 +32,9 @@ const KINDS := {
 }
 ## Rows show their arrows only while the ray is on them (2026-12-03: "too many arrows").
 const ARROW_MARGIN := 0.09
+## How far a sliding card may hang over the row's edge. Nothing clips a card, so one further out
+## would show past the panel and be cut off where the menu layer ends.
+const EDGE_SLACK := 0.03
 const LATEST := 30000 # + section * 100 + card
 const STRIP_ARROWS := 36000 # + section * 2 (+1 next)
 const LATEST_ALL := 36500 # + section
@@ -151,7 +154,9 @@ func draw() -> void:
 	for k in groups.size():
 		var group: Dictionary = groups[k]
 		var title := I18n.t("Latest") + " · " + str(group.get("library", {}).get("title", ""))
-		top = _draw_row("latest:%d" % k, title, "poster", group.items, LATEST + k * 100, top, int(latest_starts.get(str(group.get("library", {}).get("id", k)), 0)),
+		# Photos are mostly landscape; films, records and books keep the upright card.
+		var shape := "wide" if str(group.get("library", {}).get("collection_type", "")) == "photos" else "poster"
+		top = _draw_row("latest:%d" % k, title, shape, group.items, LATEST + k * 100, top, int(latest_starts.get(str(group.get("library", {}).get("id", k)), 0)),
 			[STRIP_ARROWS + k * 2, STRIP_ARROWS + k * 2 + 1], LATEST_ALL + k)
 	if sections.is_empty() and not browser.busy and menu.status.is_empty():
 		var empty: Label3D = menu._label(I18n.t("No items"), Vector3(0.18, 0.0, 0.004), 18); empty.modulate = menu.MUTED
@@ -189,6 +194,9 @@ func _draw_hero(shown: Array, top: float) -> float:
 	var plate: Dictionary = menu._buttons.back()
 	plate["hover_color"] = plate.base_color
 	var picture: MeshInstance3D = menu._quad(size - Vector2(0.008, 0.008), Vector3(0, 0, 0.003), menu.TILE, 12); plate.node.add_child(picture)
+	# The neighbouring slide's backdrop, shown beside the dragged one.
+	var beside: MeshInstance3D = menu._quad(size - Vector2(0.008, 0.008), Vector3(0, 0, 0.003), menu.TILE, 12); plate.node.add_child(beside)
+	beside.visible = false
 	var shade: MeshInstance3D = menu._quad(size - Vector2(0.008, 0.008), Vector3(0, 0, 0.004), Color.WHITE, 13)
 	var shade_material: StandardMaterial3D = menu._material(Color(menu.PANEL, 1.0), 13); shade_material.albedo_texture = _shade_texture()
 	shade.material_override = shade_material; plate.node.add_child(shade)
@@ -212,7 +220,7 @@ func _draw_hero(shown: Array, top: float) -> float:
 		menu._button(HERO_NEXT, "›", Vector2(RIGHT + 0.035, -HERO_HEIGHT / 2), Vector2(0.05, 0.10), true, "", false, node)
 		arrow_buttons["hero"] = menu._buttons.slice(-2)
 		for button in arrow_buttons.hero: button.node.visible = hovered_strip == "hero"
-	hero = {"node": node, "plate": plate, "picture": picture, "title": title, "meta": meta, "overview": overview, "play": play, "dots": dots, "slides": shown, "shown": -1, "next_at": Time.get_ticks_msec() + HERO_ROTATE_MS}
+	hero = {"node": node, "plate": plate, "picture": picture, "beside": beside, "beside_index": -1, "area": size - Vector2(0.008, 0.008), "slide": 0.0, "slide_to": 0.0, "title": title, "meta": meta, "overview": overview, "play": play, "dots": dots, "slides": shown, "shown": -1, "next_at": Time.get_ticks_msec() + HERO_ROTATE_MS}
 	_show_slide(posmod(hero_index, shown.size()), false)
 	return top + HERO_HEIGHT + SECTION_GAP
 
@@ -246,15 +254,16 @@ func _show_slide(index: int, repaint: bool = true) -> void:
 	for i in hero.dots.size(): hero.dots[i].material_override.albedo_color = menu.ACCENT if i == index else menu.MUTED
 	hero.shown = index
 	var picture: MeshInstance3D = hero.picture
-	var area: Vector2 = picture.mesh.size
+	var area: Vector2 = hero.area
 	var fill := func(texture: Texture2D) -> Array:
 		if hero.is_empty() or int(hero.shown) != index: return []
-		_crop(picture, texture, area); menu._apply_overlay_node(picture); return [picture]
+		_crop(picture, texture, area); menu._apply_overlay_node(picture); _lay_slide(); return [picture]
 	var texture: Texture2D = browser.image_texture(_backdrop(item), {"fill": fill, "picture": picture})
 	if texture: _crop(picture, texture, area)
-	else: picture.material_override = menu._material(menu.TILE, 12)
+	else: picture.material_override = menu._material(menu.TILE, 12); picture.remove_meta("cover_uv")
 	if shown.size() > 1: browser.preload_cover(_backdrop(shown[posmod(index + 1, shown.size())]))
 	hero.next_at = Time.get_ticks_msec() + HERO_ROTATE_MS
+	hero.slide = 0.0; hero.slide_to = 0.0; _lay_slide()
 	if repaint: menu._repainted([hero.node])
 
 static func _duration(ms: int) -> String:
@@ -278,6 +287,56 @@ func _crop(picture: MeshInstance3D, texture: Texture2D, area: Vector2) -> void:
 		var part := wanted / aspect
 		material.uv1_scale = Vector3(part, 1, 1); material.uv1_offset = Vector3((1.0 - part) * 0.5, 0, 0)
 	picture.material_override = material
+	picture.set_meta("cover_uv", Vector2(material.uv1_scale.x, material.uv1_offset.x))
+
+## Lays the banner out for a drag of [code]hero.slide[/code] widths (positive: towards the next
+## slide). The pictures are cut by their meshes, not moved: the mono menu capture puts leaf nodes'
+## transforms back after each frame.
+func _lay_slide() -> void:
+	if hero.is_empty() or not hero.has("beside"): return
+	var f := clampf(float(hero.slide), -1.0, 1.0)
+	var beside: MeshInstance3D = hero.beside
+	beside.visible = absf(f) > 0.001
+	if beside.visible: _fill_beside(hero_index + (1 if f > 0 else -1))
+	if f > 0: _slice(hero.picture, 0.0, 1.0 - f, f); _slice(beside, 1.0 - f, 1.0, 0.0)
+	elif f < 0: _slice(hero.picture, -f, 1.0, 0.0); _slice(beside, 0.0, -f, 1.0 + f)
+	else: _slice(hero.picture, 0.0, 1.0, 0.0)
+	# Words and the play button belong to the settled slide; they come back once it settles.
+	var still := absf(f) < 0.01
+	for key in ["title", "meta", "overview"]: hero[key].visible = still
+	hero.play.node.visible = still
+
+## Shows [picture] only from [s0] to [s1] of the banner width, its image starting [t0] across.
+func _slice(picture: MeshInstance3D, s0: float, s1: float, t0: float) -> void:
+	var area: Vector2 = hero.area
+	var width := maxf(s1 - s0, 0.0)
+	if picture != hero.beside: picture.visible = width > 0.001
+	picture.mesh.size = Vector2(maxf(width, 0.001) * area.x, area.y)
+	picture.mesh.center_offset = Vector3(area.x * ((s0 + s1) / 2 - 0.5), 0, 0)
+	var material := picture.material_override as StandardMaterial3D
+	if material == null or not picture.has_meta("cover_uv"): return
+	var cover: Vector2 = picture.get_meta("cover_uv")
+	material.uv1_scale.x = cover.x * width
+	material.uv1_offset.x = cover.y + cover.x * t0
+
+func _fill_beside(index: int) -> void:
+	index = posmod(index, hero.slides.size())
+	if int(hero.beside_index) == index: return
+	hero.beside_index = index
+	var beside: MeshInstance3D = hero.beside
+	var menu: Node = browser.menu
+	var fill := func(texture: Texture2D) -> Array:
+		if hero.is_empty() or int(hero.beside_index) != index: return []
+		_crop(beside, texture, hero.area); menu._apply_overlay_node(beside); _lay_slide(); return [beside]
+	var texture: Texture2D = browser.image_texture(_backdrop(hero.slides[index]), {"fill": fill, "picture": beside})
+	if texture: _crop(beside, texture, hero.area)
+	else: beside.material_override = menu._material(menu.TILE, 12); beside.remove_meta("cover_uv")
+
+## Ends a banner glide at once: on the neighbour it was heading to, or back where it was.
+func _settle_hero() -> void:
+	if hero.is_empty() or (float(hero.slide) == 0.0 and float(hero.slide_to) == 0.0): return
+	if float(hero.slide_to) != 0.0: _show_slide(hero_index + int(hero.slide_to))
+	else: hero.slide = 0.0; _lay_slide(); browser.menu._repainted([hero.node])
 
 ## One row: a heading, then [items] as cards of [kind]. [options]: "picture" (Callable(item, index)
 ## -> the image node), "caption" (Callable(item, index) -> String), "selected" (a card index lit as
@@ -383,9 +442,10 @@ func _place_strip(name: String, repaint: bool = true) -> void:
 	var strip: Dictionary = strips[name]
 	if not is_instance_valid(strip.node): return
 	strip.node.position.x = -float(strip.offset) * float(strip.pitch)
+	var slack := EDGE_SLACK / float(strip.pitch)
 	for card in strip.cards:
 		var place: float = int(card.index) - float(strip.offset)
-		card.node.visible = place > -1.0 and place < int(strip.visible)
+		card.node.visible = place >= -slack and place <= int(strip.visible) - 1 + slack
 	if repaint: browser.menu.composition_nodes_changed.emit([strip.node])
 
 func strip_limit(name: String) -> int:
@@ -439,6 +499,7 @@ func settle() -> void:
 	for name in strips:
 		strips[name].offset = float(strips[name].target); _place_strip(name)
 	scroll = scroll_target; _place_column()
+	if capture.is_empty(): _settle_hero()
 
 func tick(elapsed: float) -> void:
 	if not alive(): return
@@ -454,7 +515,11 @@ func tick(elapsed: float) -> void:
 		scroll = lerpf(scroll, scroll_target, ease)
 		if absf(scroll - scroll_target) < 0.001: scroll = scroll_target
 		_place_column()
-	if not hero.is_empty() and hero.slides.size() > 1 and Time.get_ticks_msec() >= int(hero.next_at) and capture.is_empty() and hero.node.is_visible_in_tree():
+	if not hero.is_empty() and capture.get("strip", "") != "hero" and (float(hero.slide) != 0.0 or float(hero.slide_to) != 0.0):
+		hero.slide = lerpf(float(hero.slide), float(hero.slide_to), ease)
+		if absf(float(hero.slide) - float(hero.slide_to)) < 0.004: _settle_hero()
+		else: _lay_slide(); browser.menu._repainted([hero.node])
+	elif not hero.is_empty() and hero.slides.size() > 1 and Time.get_ticks_msec() >= int(hero.next_at) and capture.is_empty() and hero.node.is_visible_in_tree():
 		var hovered: Array = browser.menu._hover.values()
 		var next: Dictionary = hero.slides[posmod(hero_index + 1, hero.slides.size())]
 		# Wait on a pointed banner, and for the next backdrop, so the slide never flashes empty.
@@ -536,6 +601,9 @@ func press(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> 
 	if target >= 0 and not _card_target(target): return false
 	var strip := strip_at(point)
 	if not strip.is_empty(): _point(strip)
+	if strip == "hero" and not hero.is_empty():
+		_settle_hero()
+		for turn in [-1, 1]: browser.preload_cover(_backdrop(hero.slides[posmod(hero_index + turn, hero.slides.size())]))
 	var start: float = strips[strip].offset if strips.has(strip) else 0.0
 	capture = {"hand": hand, "x": float(point.x), "y": float(point.y), "start": start, "scroll": scroll, "target": target,
 		"moved": false, "axis": "", "strip": strip, "last": start, "at": Time.get_ticks_msec(), "speed": 0.0}
@@ -561,18 +629,20 @@ func move(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> v
 	var now := Time.get_ticks_msec()
 	if capture.axis == "x" and strips.has(capture.strip):
 		var strip: Dictionary = strips[capture.strip]
-		var value := clampf(float(capture.start) + across / float(strip.pitch), -0.25, strip_limit(capture.strip) + 0.25)
+		var value := clampf(float(capture.start) + across / float(strip.pitch), -EDGE_SLACK / float(strip.pitch), strip_limit(capture.strip) + EDGE_SLACK / float(strip.pitch))
 		_track(value, now)
 		strip.offset = value; _place_strip(capture.strip)
-	elif capture.axis == "x" and capture.strip == "hero" and not hero.is_empty():
-		# Far enough turns the slide during the drag; dragging on keeps turning from there.
-		if absf(across) > HERO_TURN:
-			var turn := 1 if across > 0 else -1
-			capture.x = float(point.x); capture.turned = true; across = 0.0
-			_show_slide(hero_index + turn)
-		capture.across = across
-		hero.plate.node.position.x = LEFT + WIDTH / 2 - clampf(across, -HERO_TURN, HERO_TURN) * 0.6
-		browser.menu._repainted([hero.node])
+	elif capture.axis == "x" and capture.strip == "hero" and not hero.is_empty() and hero.slides.size() > 1:
+		# The backdrop follows the ray one to one; a whole width turns the slide and dragging goes on.
+		var total := across / WIDTH
+		_track(total, now)
+		var f := total - float(capture.get("turns", 0))
+		if absf(f) >= 1.0:
+			var turn := 1 if f > 0 else -1
+			capture.turns = int(capture.get("turns", 0)) + turn; f -= turn
+			_show_slide(hero_index + turn, false)
+		hero.slide = f; capture.across = f
+		_lay_slide(); browser.menu._repainted([hero.node])
 	elif capture.axis == "y":
 		var value := clampf(float(capture.scroll) + along, -0.05, max_scroll() + 0.05)
 		_track(value, now)
@@ -592,11 +662,10 @@ func release(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -
 	if held.axis == "x" and strips.has(held.strip):
 		glide(held.strip, roundi(float(strips[held.strip].offset) + speed * 0.15))
 	elif held.axis == "x" and held.strip == "hero" and not hero.is_empty():
-		# The last drag sample decides: the ray on release may already be off the panel.
-		var across := float(held.get("across", 0.0))
-		hero.plate.node.position.x = LEFT + WIDTH / 2
-		if absf(across) > HERO_RELEASE: _show_slide(hero_index + (1 if across > 0 else -1))
-		else: browser.menu._repainted([hero.node])
+		# The last drag sample decides (the ray may be off the panel by now), carried on by a fling.
+		var f := float(held.get("across", 0.0))
+		var reach := f + speed * 0.15
+		hero.slide_to = signf(f) if absf(reach) > HERO_RELEASE and signf(reach) == signf(f) else 0.0
 	elif held.axis == "y":
 		scroll_to(scroll + speed * 0.12)
 	if tracked and not held.moved:

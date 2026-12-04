@@ -107,12 +107,28 @@ func run() -> void:
 		"Release on a chair sits there at the seated eye position")
 	check(environment.interaction == "watch" and is_equal_approx(environment._head_yaw(), 0.0),
 		"Sitting ends free movement and faces the screen")
+	environment._watch_tracking()
+	camera.position += Vector3(0.1, 0, 0.05)
+	environment._watch_tracking()
+	check(camera.global_position.distance_to(Vector3(2, 1.2, 1)) > 0.05, "Leaning in the seat moves the view freely")
+	# Headset off and on again moves the tracking origin: the tracked head jumps.
+	camera.position += Vector3(0.6, -0.1, 0.8)
+	environment._watch_tracking()
+	check(camera.global_position.is_equal_approx(Vector3(2, 1.2, 1)) and environment.snapshot().seat == "A2",
+		"A tracking jump while seated puts the view back in the seat")
+	camera.transform = tracked_pose
+	check(environment.recenter_view() and camera.global_position.is_equal_approx(Vector3(2, 1.2, 1)) and absf(environment._head_yaw()) < 0.001,
+		"Recentring while seated returns to the seat facing the screen")
 	check(environment.set_interaction("move"), "Free movement resumes from the chosen seat")
 	before = camera.global_position
 	environment.pointer_press("left_hand", floor_origin, Vector3.DOWN)
 	environment.suspend()
 	environment.pointer_release("left_hand", Vector3(-2, 2.5, 3), Vector3.DOWN, true)
 	check(camera.global_position.is_equal_approx(before), "Focus/menu suspension cancels pending teleport")
+	check(environment.return_to_seat() and environment.interaction == "watch" and environment.snapshot().seat == "A2"
+		and camera.global_position.is_equal_approx(Vector3(2, 1.2, 1)), "Return to seat leaves free movement for the last seat")
+	check(not environment.return_to_seat(), "Return to seat only acts during free movement")
+	environment.set_interaction("move")
 	environment._movement._add_collider(AABB(Vector3(-5, 0, -.1), Vector3(10, 4, .2)))
 	hit = environment.ray_hit(Vector3(0, 1.7, -2), Vector3.BACK)
 	check(not hit.get("valid", false) and hit.kind == "blocked" and hit.position.z < 0, "Arc stops at front wall face, never chooses floor behind it")

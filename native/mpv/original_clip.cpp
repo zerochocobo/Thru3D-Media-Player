@@ -88,6 +88,18 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_frame(JNIEnv* env,jclass,
         return nullptr;
     }
 }
+// The video stream's size, rate, length and HDR kind, handed to the reader's facts method when known.
+static bool report_facts(JNIEnv* env, jobject input, jmethodID facts, quest::capture::ThumbnailInput& bounded) {
+    if (env->ExceptionCheck() || !facts || !bounded.format) return false;
+    quest::capture::describe_first_video(bounded);
+    if (bounded.video_width <= 0) return false;
+    const jlong duration = bounded.format->duration > 0 ? jlong(bounded.format->duration / 1000) : 0;
+    env->CallVoidMethod(input, facts, jint(bounded.video_width), jint(bounded.video_height), jdouble(bounded.video_fps),
+        duration, env->NewStringUTF(bounded.video_hdr),
+        env->NewStringUTF(bounded.codec_id == AV_CODEC_ID_NONE ? "" : avcodec_get_name(bounded.codec_id)));
+    return !env->ExceptionCheck();
+}
+
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_vrpassthroughplayer_plugin_OriginalClipNative_thumbnail(
     JNIEnv* env, jclass, jobject input, jlong size, jint byte_limit, jlong max_pixels, jboolean seekable) {
@@ -97,6 +109,8 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_thumbnail(
         const auto cancelled = env->GetMethodID(type, "isCancelled", "()Z");
         const auto decode_cover = env->GetMethodID(type, "decodeCover", "([B)Landroid/graphics/Bitmap;");
         const auto report = env->GetMethodID(type, "report", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+        const auto facts = env->GetMethodID(type, "facts", "(IIDJLjava/lang/String;Ljava/lang/String;)V");
+        if (!facts) env->ExceptionClear(); // an older reader: no list-row facts, the picture still comes
         const auto buffer = env->NewByteArray(quest::capture::ThumbnailInput::block);
         if (!read || !cancelled || !decode_cover || !report || !buffer || env->ExceptionCheck()) return nullptr;
         quest::capture::ThumbnailInput bounded{
@@ -111,6 +125,7 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_thumbnail(
             max_pixels, seekable == JNI_TRUE
         };
         const auto note = [&](const char* outcome) {
+            report_facts(env, input, facts, bounded);
             if (!env->ExceptionCheck()) {
                 env->CallVoidMethod(input, report, env->NewStringUTF(outcome),
                     env->NewStringUTF(bounded.format && bounded.format->iformat ? bounded.format->iformat->name : ""),

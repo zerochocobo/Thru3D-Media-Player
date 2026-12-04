@@ -175,9 +175,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
             if (closed) { image.close(); return@setOnImageAvailableListener }
             val cap = maxFps
             if (hold && cap > 0) {
-                // Keep a frame once a frame period (less a tenth, for timestamp jitter) has passed.
-                val period = 1_000_000_000L / cap
-                if (lastKeptNs != Long.MIN_VALUE && image.timestamp - lastKeptNs in 0 until period * 9 / 10) {
+                if (!LayerAlphaCadence.frameDue(lastKeptNs, image.timestamp, cap)) {
                     skipped.incrementAndGet(); image.close(); return@setOnImageAvailableListener
                 }
                 lastKeptNs = image.timestamp

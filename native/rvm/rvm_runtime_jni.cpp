@@ -6,6 +6,9 @@
 #include "rvm_profiles.generated.h"
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
+#if QUEST_RVM_DISTILL_AB
+#include <sys/system_properties.h>
+#endif
 #include <jni.h>
 #include <atomic>
 #include <cstdint>
@@ -50,6 +53,14 @@ std::atomic<int> zero_copy_support{-1}; // -1 untested, 0 no, 1 yes (MnnRvmBacke
 
 // "fast": distilled narrow-decoder RVM (default); "quality": the fused upstream network.
 const char* model_asset(const std::string& model) {
+#if QUEST_RVM_DISTILL_AB
+    // Pin the arm across all runtime, readiness and cache queries until the next process.
+    static const bool candidate = [] {
+        char value[PROP_VALUE_MAX]{};
+        return __system_property_get("debug.vrpp.rvm.candidate", value) > 0 && std::strcmp(value, "1") == 0;
+    }();
+    if (candidate && model == "fast") return "rvm-mnn/rvm_candidate.mnn";
+#endif
     if (model == "fast") return "rvm-mnn/rvm.mnn";
 #if QUEST_DIAGNOSTIC_MODELS
     if (model == "quality") return "rvm-mnn/rvm_quality.mnn";
@@ -121,6 +132,10 @@ std::unique_ptr<quest::MnnRvmBackend> make_mnn(AAssetManager* assets, const ques
         fp16 = gpu_fp16;
     }
     const auto cache = mnn_cache_path(model_tag(asset.get(), model), profile, fp16);
+#if QUEST_RVM_DISTILL_AB
+    __android_log_print(ANDROID_LOG_INFO, "Thru3D-RVM-AB", "asset=%s tag=%s profile=%s precision=%s",
+                        model_asset(model), model_tag(asset.get(), model).c_str(), profile.key, fp16 ? "fp16" : "fp32");
+#endif
     return std::make_unique<quest::MnnRvmBackend>(AAsset_getBuffer(asset.get()), static_cast<size_t>(AAsset_getLength64(asset.get())),
                                                   profile.rgb.width, profile.rgb.height, fp16, cache);
 }

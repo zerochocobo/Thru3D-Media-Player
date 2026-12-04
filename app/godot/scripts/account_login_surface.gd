@@ -1,5 +1,6 @@
 extends Node3D
 ## Dedicated account slot; same provider and acknowledged Surface lifetime as the browser.
+const AppTeardown := preload("res://scripts/app_teardown.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
 const Page := preload("res://scripts/web_browser_page.gd")
 const HOLE := preload("res://shaders/web_browser_hole.gdshader")
@@ -37,6 +38,8 @@ func _ready() -> void:
 	set_meta("menu_eye_buffer", true)
 
 func _release() -> bool:
+	# Engine shutdown: JavaClassWrapper is already deleted (app_teardown.gd).
+	if AppTeardown.active: return true
 	_close_keyboard()
 	if hole: hole.visible = false
 	if not layer: return true

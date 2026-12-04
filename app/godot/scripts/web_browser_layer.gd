@@ -1,6 +1,7 @@
 extends RefCounted
 ## Reuses VideoLayer's early provider registration and Android-surface lifetime protocol.
 ## Godot's built-in quad has no subImage rectangle; this provider crops the existing producer.
+const AppTeardown := preload("res://scripts/app_teardown.gd")
 class Provider extends OpenXRExtensionWrapper:
 	var entries := {}
 	var frame: Array = []
@@ -111,6 +112,9 @@ func resize_decoder_producer(size: Vector2i) -> bool:
 	return true
 
 func destroy(asynchronous: bool = false) -> bool:
+	# Engine shutdown: JavaClassWrapper is already deleted, so drop the bridges without calling them.
+	if AppTeardown.active:
+		hide(); quality = false; surface = null; return true
 	if stereo and effects:
 		if asynchronous:
 			if int(effects.stopState(id)) != 1:

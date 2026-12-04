@@ -1,0 +1,69 @@
+extends SceneTree
+## The grouped info page as the player and the picture viewer draw it (media_info_page.gd), next to
+## a page whose file gave almost nothing, for review on the desktop.
+## godot --xr-mode off --rendering-driver opengl3 --path app/godot --script res://tests/render_media_info.gd
+## Output: build/output/media-info/ (MEDIA_INFO_PREVIEW_DIR overrides; MEDIA_INFO_LANGUAGE picks the language).
+
+const PlayerMenu := preload("res://scripts/player_menu.gd")
+const PhotoMenu := preload("res://scripts/photo_menu.gd")
+const I18n := preload("res://scripts/i18n.gd")
+
+func _initialize() -> void: call_deferred("_run")
+
+func _run() -> void:
+	var output := OS.get_environment("MEDIA_INFO_PREVIEW_DIR")
+	if output.is_empty(): output = ProjectSettings.globalize_path("res://../../build/output/media-info").simplify_path()
+	DirAccess.make_dir_recursive_absolute(output)
+	var language := OS.get_environment("MEDIA_INFO_LANGUAGE")
+	if language.is_empty(): language = "zh"
+	I18n.use(language)
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1600, 1100)
+	viewport.own_world_3d = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var environment := WorldEnvironment.new(); environment.environment = Environment.new()
+	environment.environment.background_mode = Environment.BG_COLOR; environment.environment.background_color = Color(0.18, 0.19, 0.21)
+	viewport.add_child(environment)
+	var camera := Camera3D.new(); camera.fov = 62; viewport.add_child(camera)
+
+	var details := {"video_stream": {"codec": "hevc", "width": "7680", "height": "3840", "fps": "59.940", "profile": "Main 10"},
+		"hwdec_current": "mediacodec", "color_transfer": "pq", "file_size": "45419279155", "duration_seconds": "3735", "audio_track_id": "1",
+		"audio_tracks": [{"id": 1, "language": "jpn", "codec": "aac", "channels": 2, "samplerate": 48000},
+			{"id": 2, "language": "eng", "codec": "eac3", "channels": 6, "samplerate": 48000}],
+		"subtitle_tracks": [{"id": 3, "language": "chi", "title": "简体中文", "codec": "subrip", "external": true},
+			{"id": 4, "language": "eng", "codec": "hdmv_pgs_subtitle"}]}
+	var video := {"has_video": true, "title": "Alps_VR180_8K_HDR.mp4", "source_uri": "file:///storage/emulated/0/Movies/VR/Alps_VR180_8K_HDR.mp4",
+		"media_details": details, "shown_picture": {"size": [3840, 1920], "reduced": true}, "position_ms": 723000, "duration_ms": 3735000,
+		"subtitle_track": 3, "stereo": true, "geometry": 1, "capabilities_available": true}
+	await _video(viewport, camera, video, output.path_join("info_video_%s.png" % language))
+	# A network file that has said little yet: rows it has nothing for are left out.
+	await _video(viewport, camera, {"has_video": true, "title": "clip\u0001name.mkv", "source_uri": "smb://user:pw@nas/share/films/clip.mkv",
+		"media_details": {"audio_tracks": ["bad", {"id": "x"}], "video_stream": "bad"}, "duration_ms": 0}, output.path_join("info_sparse_%s.png" % language))
+
+	var picture := {"has_image": true, "info_source": {"uri": "file:///storage/emulated/0/DCIM/Camera/DSC09812.JPG", "title": "DSC09812.JPG", "size": 12373196,
+		"info": {"width": 6000, "height": 4000, "orientation": 1, "codec": "jpg", "panorama": false}}}
+	var photo: Node3D = PhotoMenu.new()
+	photo.state_provider = func(): return picture
+	camera.add_child(photo); photo.set_process(false); photo.visible = true
+	photo.position = Vector3(0, 0.08, -1.25)
+	photo.section = 2
+	photo.refresh()
+	await _save(viewport, output.path_join("info_image_%s.png" % language))
+	print("media info renders: ", output)
+	quit(0)
+
+func _video(viewport: SubViewport, camera: Camera3D, state: Dictionary, path: String) -> void:
+	var menu: Node3D = PlayerMenu.new()
+	menu.state_provider = func(): return state
+	camera.add_child(menu); menu.set_process(false); menu.visible = true
+	menu.position = Vector3(0, -0.62, -1.25)
+	menu.section = 2
+	menu.refresh()
+	await _save(viewport, path)
+	menu.queue_free(); await process_frame
+
+func _save(viewport: SubViewport, path: String) -> void:
+	for frame in 4: await process_frame
+	await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
+	viewport.get_texture().get_image().save_png(path)

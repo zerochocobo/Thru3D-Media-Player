@@ -365,6 +365,11 @@ func _drain(choices: Array, now: int, frame_pressure: bool) -> void:
 	menu._set_thumbnail_reading(false)
 	if current and state == "ready" and not data.is_empty() and _matches_result(parsed):
 		_backoff_by_scope.erase(_job.scope)
+		# The file's size and rate, learned on the way to its picture, for the list rows.
+		if _job.item.kind != "folder" and parsed.get("facts") is Dictionary:
+			var facts: Dictionary = parsed.facts.duplicate()
+			facts.size = int(parsed.get("size", -1)); facts.modified = int(parsed.get("modified", -1))
+			Cache.Facts.remember(str(parsed.uri), facts)
 		if _job.item.kind == "folder" and str(_job.item.uri).begins_with("dlna://"):
 			var child := Artwork.descriptor({"type": "dlna", "server_id": menu._dlna_server}, parsed.entry)
 			parsed.uri = child.uri

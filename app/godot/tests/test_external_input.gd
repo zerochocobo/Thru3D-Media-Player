@@ -106,6 +106,35 @@ func model() -> void:
 	check(devices.note_device({"kind": "device", "event": "added", "device": 9, "source": ["keyboard", "gamepad", "joystick"], "external": true, "virtual": false, "keyboard": "non_alphabetic"}) and devices.connected("gamepad"), "A gamepad lights the gamepad state without counting as a keyboard")
 	check(devices.note_device({"kind": "device", "event": "removed", "device": 7}) and not devices.connected("keyboard") and devices.connected("gamepad"), "Removing the keyboard dims only the keyboard")
 	check(External.source_name("joy:%d" % JOY_BUTTON_DPAD_UP).ends_with("▲") and External.source_name("key:%d" % KEY_SPACE) == "Space", "Readable source names")
+	# Mice, as the Quest 3 probe reported a Bluetooth mouse on 12-04 (device 8).
+	check(not devices.connected("mouse"), "The controllers' own mouse source is not an external mouse")
+	check(devices.note_device({"kind": "device", "event": "added", "device": 8, "source": ["mouse"], "external": true, "virtual": false, "keyboard": "none"}) and devices.connected("mouse"), "A Bluetooth mouse lights the mouse state")
+	check(not devices.note_device({"kind": "device", "event": "changed", "device": 8, "source": ["keyboard", "mouse", "stylus"], "external": true, "virtual": false, "keyboard": "non_alphabetic"}) and not devices.connected("keyboard"), "Its extra key source does not make it a keyboard")
+	check(devices.note_device({"kind": "device", "event": "removed", "device": 8}) and not devices.connected("mouse"), "Removing the mouse dims the mouse state")
+	var mouse := External.new()
+	check(mouse.feed_mouse(8, 1) == [{"slot": "right_hand/trigger_click", "pressed": true}], "The left mouse button presses the right trigger")
+	check(mouse.feed_mouse(8, 1).is_empty(), "A repeated button mask is not another press")
+	var pressed: Array = []
+	check(mouse.feed_mouse(8, 3, pressed) == [{"slot": "right_hand/grip_click", "pressed": true}] and pressed == ["mouse:2"], "The right button presses the right grip and is reported as newly pressed")
+	check(mouse.feed_mouse(8, 0).map(func(change): return change.pressed) == [false, false], "Letting go releases both")
+	check(mouse.feed_mouse(8, 4).is_empty() and mouse.feed_mouse(8, 0).is_empty(), "The middle button is unbound by default")
+	check(mouse.assign("left_hand/ax_button", "mouse:4") and mouse.feed_mouse(8, 4) == [{"slot": "left_hand/ax_button", "pressed": true}], "A mouse button can be bound like a key")
+	check(not mouse.assign("left_hand/stick", "mouse:1"), "Mouse buttons do not bind to sticks")
+	# The wheel: each notch holds the right stick up or down briefly, like a flick.
+	var wheel := External.new()
+	var turned: Array = []
+	check(wheel.feed_wheel(1.0, 0.0, 1000, turned) == [{"slot": "right_hand/stick_up", "pressed": true}] and turned == ["wheel:up"] and wheel.stick("right_hand") == Vector2(0, 1), "A wheel notch away from the user holds the right stick up")
+	check(wheel.expire_wheels(1100).is_empty() and wheel.stick("right_hand") == Vector2(0, 1), "The hold lasts past the frame")
+	wheel.feed_wheel(1.0, 0.0, 1100)
+	check(wheel.expire_wheels(1200).is_empty() and wheel.stick("right_hand") == Vector2(0, 1), "Quick notches keep the stick held")
+	check(wheel.expire_wheels(1250) == [{"slot": "right_hand/stick_up", "pressed": false}] and wheel.stick("right_hand") == Vector2.ZERO, "Then it returns to centre")
+	wheel.feed_wheel(-1.0, 0.0, 2000)
+	check(wheel.stick("right_hand") == Vector2(0, -1), "A notch towards the user holds the stick down")
+	wheel.expire_wheels(3000)
+	check(wheel.assign("right_hand/trigger_click", "wheel:down") and wheel.feed_wheel(-1.0, 0.0, 4000) == [{"slot": "right_hand/trigger_click", "pressed": true}] and wheel.expire_wheels(4200).size() == 1, "A wheel direction can bind to a button as a click")
+	check(wheel.feed_wheel(0.0, 1.0, 5000).is_empty() and "wheel:down" not in wheel.sources("right_hand/stick_down"), "Tilting sideways is unbound by default; the moved source left its old slot")
+	check(External.source_name("wheel:up").ends_with(I18n.t("Scroll up")), "Readable wheel names")
+	check(External.source_name("mouse:1") == I18n.t("Mouse") + " " + I18n.t("Left button") and External.source_name("mouse:16").ends_with(I18n.t("Forward button")), "Readable mouse button names")
 
 func integration() -> void:
 	var config := ConfigFile.new()
@@ -149,6 +178,7 @@ func integration() -> void:
 	await process_frame
 	check(not main._text_editor_focused(), "Ending the session returns keys to the mapping")
 	await head_pointer(main)
+	mouse_cursor(main)
 	main._on_setting_changed("external_bindings", {"left_hand/ax_button": ["key:%d" % KEY_SPACE]})
 	var saved := ConfigFile.new(); saved.load(main.settings_path)
 	check(saved.get_value("input", "external_bindings", {}) == {"left_hand/ax_button": ["key:%d" % KEY_SPACE]}, "Mappings persist in the player settings")
@@ -199,6 +229,47 @@ func head_pointer(main: Node) -> void:
 	main.display.preview = true
 	await process_frame
 
+func mouse_message(main: Node, data: Dictionary) -> void:
+	data["layer"] = "android"; data["device"] = 8
+	main._on_external_input(JSON.stringify(data))
+
+## A mouse aims the right hand from the head; the cursor stays in the room until it would leave
+## the view; a real controller button takes aiming back.
+func mouse_cursor(main: Node) -> void:
+	main.display.preview = false
+	main._external_used_ms = -main.HEAD_POINTER_IDLE_MS
+	main.head = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
+	mouse_message(main, {"kind": "device", "event": "added", "source": ["mouse"], "external": true, "virtual": false, "keyboard": "none"})
+	check(main._ray("right_hand") == null, "A connected mouse does not aim before it is used")
+	mouse_message(main, {"kind": "mouse_motion", "dx": 200.0, "dy": -100.0, "buttons": 0})
+	var ray: Variant = main._ray("right_hand")
+	check(ray is Array and ray[0] == Vector3(0, 1.6, 0) and main._head_rays.right_hand, "Moving the mouse aims the right hand from the head")
+	check(ray is Array and ray[1].x > 0.15 and ray[1].y > 0.07 and is_equal_approx(rad_to_deg(ray[1].angle_to(Vector3.FORWARD)), rad_to_deg(Vector3(-sin(deg_to_rad(-10.0)) * cos(deg_to_rad(5.0)), sin(deg_to_rad(5.0)), -cos(deg_to_rad(10.0)) * cos(deg_to_rad(5.0))).angle_to(Vector3.FORWARD))), "Right and up move the cursor right and up: %s" % [ray])
+	main.head = Transform3D(Basis(Vector3.UP, deg_to_rad(10.0)), Vector3(0, 1.6, 0))
+	check(main._ray("right_hand")[1].is_equal_approx(ray[1]), "A small head turn leaves the cursor where it is in the room")
+	main.head = Transform3D(Basis(Vector3.UP, deg_to_rad(120.0)), Vector3(0, 1.6, 0))
+	var edge: Vector3 = main._ray("right_hand")[1]
+	check(rad_to_deg(edge.angle_to(-main.head.basis.z)) <= 48.1, "Looking far away pulls the cursor to the edge of the view: %.1f°" % rad_to_deg(edge.angle_to(-main.head.basis.z)))
+	main.head = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
+	main.controller_diagnostics.clear()
+	mouse_message(main, {"kind": "mouse", "action": "down", "buttons": 1})
+	var press: Dictionary = main.controller_diagnostics.recent.back()
+	check(press.get("input") == "trigger_click" and press.get("hand") == "right_hand" and press.get("pressed") == true, "The left button clicks with the right trigger")
+	mouse_message(main, {"kind": "mouse", "action": "up", "buttons": 0})
+	check(main.controller_diagnostics.recent.back().get("pressed") == false and main.external_input.held.is_empty(), "Its release follows")
+	var before: Vector3 = main._ray("right_hand")[1]
+	main._on_controller_button("trigger_click", "right_hand")
+	main._on_controller_release("trigger_click", "right_hand")
+	check(not main.mouse_pointer.owning and not (main._ray("right_hand") is Array and main._ray("right_hand")[1].is_equal_approx(before)), "A real right controller click takes aiming back")
+	mouse_message(main, {"kind": "mouse_motion", "dx": 0.0, "dy": 0.0, "buttons": 0})
+	check(main._ray("right_hand")[1].is_equal_approx(before), "The next mouse move takes it again where the cursor was")
+	mouse_message(main, {"kind": "mouse_scroll", "vertical": -1.0, "horizontal": 0.0})
+	check(main.external_input.stick("right_hand") == Vector2(0, -1), "The wheel drives the right stick through the routing")
+	main.external_input.expire_wheels(Time.get_ticks_msec() + 1000)
+	mouse_message(main, {"kind": "device", "event": "removed"})
+	check(not main.mouse_pointer.owning and not main.external_input.connected("mouse"), "Unplugging the mouse ends its cursor")
+	main.display.preview = true
+
 ## The world reticle from the head: no beam, and head turns keep it awake like controller motion.
 func head_fading() -> void:
 	var feedback := preload("res://scripts/controller_feedback.gd").new(); root.add_child(feedback)
@@ -240,6 +311,8 @@ func capture() -> void:
 	check(I18n.t("Press a key or button") in texts.call(), "With a keyboard the dialog asks for a key")
 	check(not page.capture("stick:left") and page.capturing(), "A button slot keeps waiting through a stick move")
 	check(page.capture("key:%d" % KEY_F5) and not page.capturing(), "The next key binds")
+	page.action(library.ROW_BASE + 1)
+	check(page.capture("mouse:4") and page.external.slot_for("mouse:4") == External.slots()[1], "A mouse button binds like a key")
 	check(page.external.slot_for("key:%d" % KEY_F5) == "left_hand/ax_button" and emitted.back() == ["external_bindings", page.external.snapshot()], "The binding is saved as external_bindings")
 	page.action(library.ROW_BASE)
 	check(page.action(Controls.CLEAR_KEY) and page.external.sources("left_hand/ax_button").is_empty(), "Clear empties the slot")

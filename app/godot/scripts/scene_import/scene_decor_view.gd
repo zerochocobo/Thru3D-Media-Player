@@ -19,8 +19,10 @@ const TAKE := 10143
 const TAKE_ALL := 10144
 const AS_SCENE := 10145
 const AS_PROP := 10146
+const AS_VIEW := 10147
 const REMOVES := 700000
 const ENTERS := 800000
+const VIEWS := 1400000
 const ADDING := "decor-adding"
 
 static func state(menu: Node) -> Dictionary:
@@ -131,7 +133,7 @@ static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, avai
 		image.material_override.albedo_texture = texture
 		node.add_child(image)
 	else: menu._icon("cube" if model else "image", Vector3(0, layout.image_y, 0.007), 0.065, menu.MUTED, node)
-	menu._left(str(card.title), layout.caption, menu.TEXT_AUX, layout.caption_width - (0.12 if model else 0.06), menu.UiTheme.color("label") if available else menu.MUTED, node)
+	menu._left(str(card.title), layout.caption, menu.TEXT_AUX, layout.caption_width - (0.06 + (0.06 if model and decor.get("scenes", false) else 0.0) + (0.06 if model and decor.get("viewer", false) else 0.0)), menu.UiTheme.color("label") if available else menu.MUTED, node)
 	var placed := int(card.get("placed", 0))
 	# How heavy a model is, once it has been read; then how many of it stand here.
 	var marks: Array = []
@@ -148,6 +150,7 @@ static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, avai
 	menu._tips[menu.CARD + index] = str(card.title) + " · " + I18n.t("3D model" if model else "Picture") + " · " + I18n.t("Press to place it in front of you" if available else "Decoration is not available in this scene")
 	var actions: Array = [[REMOVES + index, "trash", 0.125, "Remove"]]
 	if model and decor.get("scenes", false): actions.append([ENTERS + index, "entry_point", 0.065, "Open as a scene"])
+	if model and decor.get("viewer", false): actions.append([VIEWS + index, "zoom", 0.005, "Open in the model viewer"])
 	for action in actions:
 		var at := point + Vector2(float(action[2]), -0.094)
 		menu._glyph(int(action[0]), str(action[1]), at, 0.047, true, I18n.t(str(action[3])))
@@ -198,12 +201,15 @@ static func draw_model_file(menu: Node) -> void:
 	var file: Dictionary = menu.model_file
 	var scenes: Dictionary = menu._scene_state()
 	var as_scene: bool = is_instance_valid(menu.scene_import) and not scenes.get("busy", false) and str(scenes.get("pending", "")).is_empty()
-	var holdable := str(file.get("title", "")).get_extension().to_lower() in ["glb", "fbx"]
+	var holdable := preload("res://scripts/scene_import/scene_props_library.gd").kind_of(str(file.get("title", "")), str(file.get("uri", ""))) == "model"
 	var as_prop: bool = holdable and decor.get("available", false) and not decor.get("busy", false)
+	var viewable: bool = holdable and decor.get("viewer", false)
 	menu._left(str(file.get("title", "")), Vector2(menu.LEFT, menu._top - 0.215), menu.TEXT_BODY, 1.30, menu.MUTED)
-	for option in [[AS_SCENE, "entry_point", "Enter as a scene", "Walk around inside it", -0.345, as_scene],
-			[AS_PROP, "cube", "Place in this scene", "Hold it, turn it and resize it", 0.345, as_prop]]:
-		menu._button(option[0], "", Vector2(option[4], menu._top - 0.40), Vector2(0.65, 0.22), option[5])
+	# Looking at it first: it changes nothing, wherever the viewer is.
+	for option in [[AS_VIEW, "zoom", "View it", "Look at it, turn it and measure it", -0.45, viewable],
+			[AS_SCENE, "entry_point", "Enter as a scene", "Walk around inside it", 0.0, as_scene],
+			[AS_PROP, "cube", "Place in this scene", "Hold it, turn it and resize it", 0.45, as_prop]]:
+		menu._button(option[0], "", Vector2(option[4], menu._top - 0.40), Vector2(0.43, 0.22), option[5])
 		var node: Node3D = menu._buttons.back().node
 		var ink: Color = menu.UiTheme.color("label") if option[5] else menu.MUTED
 		# What each choice does is written on it: a tip only shows on a button that can be pressed.
@@ -224,9 +230,9 @@ static func draw_delete(menu: Node) -> void:
 
 ## A press on this page; false when the target is not one of its own.
 static func activate(menu: Node, target: int) -> bool:
-	if target == AS_SCENE or target == AS_PROP:
+	if target == AS_SCENE or target == AS_PROP or target == AS_VIEW:
 		menu.modal = ""
-		menu.command.emit("model_as_scene" if target == AS_SCENE else "model_as_prop", menu.model_file)
+		menu.command.emit({AS_SCENE: "model_as_scene", AS_PROP: "model_as_prop", AS_VIEW: "model_view"}[target], menu.model_file)
 		return true
 	if menu.modal == "decor_delete" and target == menu.CONFIRM:
 		menu.command.emit("decor_remove", menu.selected.duplicate())
@@ -243,6 +249,9 @@ static func activate(menu: Node, target: int) -> bool:
 	if target == ADD: menu.modal = "decor_add"
 	elif target == TAKE: menu.command.emit("decor_take_back", "selected")
 	elif target == TAKE_ALL: menu.command.emit("decor_take_back", "all")
+	elif target >= VIEWS and target < VIEWS + menu._cards.size():
+		menu.command.emit("decor_view", str(menu._cards[target - VIEWS].id))
+		return true
 	elif target >= ENTERS and target < ENTERS + menu._cards.size():
 		menu.command.emit("decor_enter", str(menu._cards[target - ENTERS].id))
 		return true

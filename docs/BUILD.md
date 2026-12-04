@@ -176,7 +176,7 @@ This source follows the fixed release input records, not temporary channel overr
 
 ## Dated release archives
 
-Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.19.7 Android source uses versionCode 144 and the PICO China store build uses 145.
+Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.19.8 Android source uses versionCode 146 and the PICO China store build uses 147.
 
 Public-source builds support saving diagnostic logs locally and sharing them on Wi-Fi. Remote diagnostic upload is disabled in this export.
 
@@ -188,4 +188,4 @@ Normal builds retain the pinned official GeckoView artifact. The optional -Douyi
 
 The pinned MIT Anime4K shaders, their license and embedded coefficients are source, not an external model payload. Run tools/anime4k/Generate-Anime4kGlsl.ps1 to recreate native/xr-layer/anime4k_glsl.h. The converter and optional numerical/GPU harnesses use user-supplied images/frames; no test media, model binary or benchmark capture is included. The project GPL license and upstream MIT notice remain separate.
 
-0.19.7 uses two reviewed source generations: default source includes the latest PICO hand-trial rebuilds; retained QUEST, Meta store and OpenXR APKs use the earlier source generation. Apply the source-only reverse patch and match the APK hashes in [source correspondence](source-snapshots/0.19.7.json) when reproducing those channels. The cancelled original batch record is retained as history; it does not describe the later completed PICO rebuilds.
+0.19.8 source follows the shared, hash-checked release inputs. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).

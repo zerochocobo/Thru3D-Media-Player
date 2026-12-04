@@ -118,7 +118,7 @@ func draw_list_row(slot: int, row: Dictionary, centre: Vector2, parent: Node3D) 
 	title.position = Vector3(left, 0.021, 0.004); title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	menu.set_label_size(title, 20)
 	menu._icon(str(row.get("icon", "video")), Vector3(-width * 0.5 + 0.038, 0, 0.005), 0.038, menu.MUTED, node)
-	var source: String = menu.Presentation.source_icon(row)
+	var source: String = menu.Presentation.badge_icon(row)
 	var inset := 0.034 if not source.is_empty() else 0.0
 	if not source.is_empty(): menu._icon(source, Vector3(left + 0.013, -0.025, 0.005), 0.028, menu.UiTheme.color("label"), node)
 	var detail: Label3D = menu._label(menu._fit_title(str(info.subtitle), "", width - 0.10 - inset, 15), Vector3(left + inset, -0.025, 0.004), 15, node)
@@ -327,7 +327,7 @@ func draw_header() -> void:
 func draw_folder_header(compact: bool) -> void:
 	var location: Dictionary = menu.archives.favorite_location() if menu.archives.browsing else Location.capture(menu, {})
 	var toolbar := Vector2(-0.40, 0.445)
-	if not location.is_empty() and not menu._crumbs().is_empty():
+	if not location.is_empty() and not menu._crumbs().is_empty() and not menu.local_library.inside():
 		var selected: bool = store != null and store.contains(Location.folder_uri(location))
 		var locked: bool = store != null and store.locked
 		# Full size joins the folder tools, which the menu then aligns right.
@@ -362,7 +362,7 @@ func decorate_row(slot: int, row: Dictionary, centre: Vector2, grid: bool, paren
 
 ## Keep the provider name readable over both bright and dark thumbnails.
 func _source_chip(row: Dictionary, centre: Vector2, parent: Node3D) -> void:
-	var source: String = menu.Presentation.source_icon(row)
+	var source: String = menu.Presentation.badge_icon(row)
 	if source.is_empty(): return
 	var corner := Vector3(centre.x - menu.TILE_SIZE.x * 0.5 + 0.040, centre.y + 0.095, 0.012)
 	var caption: String = menu._fit_title(str(row.get("source_label", "")), "", menu.TILE_SIZE.x - 0.080, 14)

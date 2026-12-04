@@ -189,7 +189,12 @@ func _run() -> void:
 	library._local_entries = library.catalog.list_recent()
 	library.refresh()
 	var direction := -library.global_basis.z
-	var row := library.to_global(Vector3(-0.36, Library.GRID_TOP - Library.TILE_SIZE.y * 0.5, 1))
+	# The storage root pins folder entries (experience content, and in debug builds the
+	# local media library) above the files; aim at the first video tile, not tile 0.
+	var video := library.rows.find_custom(func(r: Dictionary): return r.has("uri"))
+	var row := library.to_global(Vector3(-0.36 + (video % Library.COLS) * Library.GRID_PITCH.x,
+		Library.GRID_TOP - Library.TILE_SIZE.y * 0.5 - (video / Library.COLS) * Library.GRID_PITCH.y, 1))
+	check(video >= 0 and int(library.ray_hit(row, direction).get("target", -1)) == Library.ROW_BASE + video, "Fixture ray hits the first video tile")
 	check(library.press_pointer("right_hand", row, direction, true), "Pinch ray starts list selection")
 	library.cancel_pointer("right_hand")
 	library.release_pointer("right_hand", row, direction, true)

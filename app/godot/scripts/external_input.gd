@@ -1,7 +1,8 @@
 extends RefCounted
-## External keyboards and gamepads drive the standard left/right controllers. A source (key,
-## gamepad button, trigger axis, analog stick, or an Android-only key code) maps to one controller
-## input, which then runs through the ordinary controller routing and the user's action bindings.
+## External keyboards, gamepads and mice drive the standard left/right controllers. A source (key,
+## gamepad button, trigger axis, analog stick, mouse button, or an Android-only key code) maps to one
+## controller input, which then runs through the ordinary controller routing and the user's action
+## bindings. Mouse buttons arrive from the Android probe as a button mask ("mouse:<bit>").
 const I18n := preload("res://scripts/i18n.gd")
 const Bindings := preload("res://scripts/controller_bindings.gd")
 const HANDS := ["left_hand", "right_hand"]
@@ -18,27 +19,38 @@ const JOY_NAMES := {JOY_BUTTON_A: "A", JOY_BUTTON_B: "B", JOY_BUTTON_X: "X", JOY
 	JOY_BUTTON_BACK: "Back", JOY_BUTTON_GUIDE: "Home", JOY_BUTTON_START: "Start",
 	JOY_BUTTON_LEFT_STICK: "LS", JOY_BUTTON_RIGHT_STICK: "RS", JOY_BUTTON_LEFT_SHOULDER: "LB",
 	JOY_BUTTON_RIGHT_SHOULDER: "RB"}
+## Android MotionEvent button bits: primary, secondary, tertiary, back, forward.
+const MOUSE_BUTTONS := {1: "Left button", 2: "Right button", 4: "Middle button", 8: "Back button", 16: "Forward button"}
+## Wheel notches ("wheel:up" ...) hold their slot briefly, like a quick flick of a stick; notches
+## coming faster than that keep it held.
+const WHEELS := {"up": "Scroll up", "down": "Scroll down", "left": "Scroll left", "right": "Scroll right"}
+const WHEEL_HOLD_MS := 150
 const DPAD := {JOY_BUTTON_DPAD_UP: "▲", JOY_BUTTON_DPAD_DOWN: "▼", JOY_BUTTON_DPAD_LEFT: "◀", JOY_BUTTON_DPAD_RIGHT: "▶"}
 
 var overrides := {}
-## External devices the Android probe reports: id -> {"keyboard": bool, "gamepad": bool}.
+## External devices the Android probe reports: id -> {"keyboard": bool, "gamepad": bool, "mouse": bool}.
 ## The headset's own controllers are internal and adb's injector is virtual; neither counts.
 var devices := {}
 ## source -> slot it pressed, so a release always reaches the slot that saw the press.
 var held := {}
 var _axes := {}
 var _sticks := {"stick:left": Vector2.ZERO, "stick:right": Vector2.ZERO}
+## Last button mask per mouse device, so each record yields only the buttons that changed.
+var _mouse_buttons := {}
+## Held wheel source -> the time its hold ends.
+var _wheel_until := {}
 
 ## Applies one device record from the plugin's external_input; true when the shown state changed.
 func note_device(data: Dictionary) -> bool:
-	var before := [connected("keyboard"), connected("gamepad")]
+	var before := [connected("keyboard"), connected("gamepad"), connected("mouse")]
 	var id := int(data.get("device", -1))
 	if data.get("event") == "removed" or not bool(data.get("external", false)) or bool(data.get("virtual", false)):
 		devices.erase(id)
 	else:
 		var sources: Array = data.get("source", [])
-		devices[id] = {"keyboard": data.get("keyboard") == "alphabetic", "gamepad": "gamepad" in sources or "joystick" in sources}
-	return before != [connected("keyboard"), connected("gamepad")]
+		devices[id] = {"keyboard": data.get("keyboard") == "alphabetic", "gamepad": "gamepad" in sources or "joystick" in sources,
+			"mouse": "mouse" in sources or "mouse_relative" in sources}
+	return before != [connected("keyboard"), connected("gamepad"), connected("mouse")]
 
 func connected(kind: String) -> bool:
 	return devices.values().any(func(device): return device.get(kind, false))
@@ -57,9 +69,9 @@ static func defaults() -> Dictionary:
 		"left_hand/ax_button": ["joy:%d" % JOY_BUTTON_X],
 		"left_hand/by_button": ["joy:%d" % JOY_BUTTON_Y],
 		"left_hand/trigger_click": ["axis:%d+" % JOY_AXIS_TRIGGER_LEFT],
-		"right_hand/trigger_click": ["axis:%d+" % JOY_AXIS_TRIGGER_RIGHT, "key:%d" % KEY_ENTER, "android:1001"],
+		"right_hand/trigger_click": ["axis:%d+" % JOY_AXIS_TRIGGER_RIGHT, "key:%d" % KEY_ENTER, "android:1001", "mouse:1"],
 		"left_hand/grip_click": ["joy:%d" % JOY_BUTTON_LEFT_SHOULDER],
-		"right_hand/grip_click": ["joy:%d" % JOY_BUTTON_RIGHT_SHOULDER],
+		"right_hand/grip_click": ["joy:%d" % JOY_BUTTON_RIGHT_SHOULDER, "mouse:2"],
 		"left_hand/primary_click": ["joy:%d" % JOY_BUTTON_LEFT_STICK],
 		"right_hand/primary_click": ["joy:%d" % JOY_BUTTON_RIGHT_STICK],
 		"left_hand/menu_button": ["joy:%d" % JOY_BUTTON_START, "key:%d" % KEY_TAB],
@@ -67,8 +79,8 @@ static func defaults() -> Dictionary:
 		"right_hand/stick": ["stick:right"],
 		"left_hand/stick_up": ["key:%d" % KEY_UP],
 		"left_hand/stick_down": ["key:%d" % KEY_DOWN],
-		"right_hand/stick_up": ["joy:%d" % JOY_BUTTON_DPAD_UP],
-		"right_hand/stick_down": ["joy:%d" % JOY_BUTTON_DPAD_DOWN],
+		"right_hand/stick_up": ["joy:%d" % JOY_BUTTON_DPAD_UP, "wheel:up"],
+		"right_hand/stick_down": ["joy:%d" % JOY_BUTTON_DPAD_DOWN, "wheel:down"],
 		"right_hand/stick_left": ["joy:%d" % JOY_BUTTON_DPAD_LEFT, "key:%d" % KEY_LEFT, "key:%d" % KEY_MEDIAPREVIOUS],
 		"right_hand/stick_right": ["joy:%d" % JOY_BUTTON_DPAD_RIGHT, "key:%d" % KEY_RIGHT, "key:%d" % KEY_MEDIANEXT]}
 
@@ -117,7 +129,7 @@ func restore(data: Variant) -> void:
 	release_all()
 
 func release_all() -> void:
-	held.clear(); _axes.clear()
+	held.clear(); _axes.clear(); _mouse_buttons.clear(); _wheel_until.clear()
 	for stick in _sticks: _sticks[stick] = Vector2.ZERO
 
 ## The source an event names, for capturing a binding; "" when it names nothing usable.
@@ -162,6 +174,41 @@ func feed(event: InputEvent) -> Array[Dictionary]:
 						_axes[source] = now; _transition(source, now, changes)
 	return changes
 
+## A mouse record's button mask: [{slot, pressed}] for each button that changed since the last one.
+## [pressed_sources] collects the newly pressed sources, for capturing a binding.
+func feed_mouse(device: int, mask: int, pressed_sources: Array = []) -> Array[Dictionary]:
+	var changes: Array[Dictionary] = []
+	var before := int(_mouse_buttons.get(device, 0))
+	_mouse_buttons[device] = mask
+	for bit in MOUSE_BUTTONS:
+		if (before & bit) == (mask & bit): continue
+		var source := "mouse:%d" % bit
+		if mask & bit: pressed_sources.append(source)
+		_transition(source, bool(mask & bit), changes)
+	return changes
+
+## A wheel record (Android scroll axes: +vertical is away from the user): presses each turned
+## direction and holds it WHEEL_HOLD_MS. [pressed_sources] collects the turned sources.
+func feed_wheel(vertical: float, horizontal: float, now_ms: int, pressed_sources: Array = []) -> Array[Dictionary]:
+	var changes: Array[Dictionary] = []
+	var turned: Array[String] = []
+	if is_finite(vertical) and vertical != 0.0: turned.append("wheel:up" if vertical > 0.0 else "wheel:down")
+	if is_finite(horizontal) and horizontal != 0.0: turned.append("wheel:right" if horizontal > 0.0 else "wheel:left")
+	for source in turned:
+		pressed_sources.append(source)
+		_transition(source, true, changes)
+		if held.has(source): _wheel_until[source] = now_ms + WHEEL_HOLD_MS
+	return changes
+
+## Releases wheel holds whose time has passed.
+func expire_wheels(now_ms: int) -> Array[Dictionary]:
+	var changes: Array[Dictionary] = []
+	for source in _wheel_until.keys():
+		if now_ms < int(_wheel_until[source]): continue
+		_wheel_until.erase(source)
+		_transition(source, false, changes)
+	return changes
+
 ## Android key codes Godot cannot name ({keycode, action} from the plugin's external_input).
 func feed_android(code: int, pressed: bool) -> Array[Dictionary]:
 	var changes: Array[Dictionary] = []
@@ -178,6 +225,10 @@ func _transition(source: String, pressed: bool, changes: Array[Dictionary]) -> v
 	elif held.has(source):
 		changes.append({"slot": held[source], "pressed": false})
 		held.erase(source)
+
+## Drops a press without releasing its slot: the press was used to bind, not to act.
+func forget(source: String) -> void:
+	held.erase(source); _wheel_until.erase(source)
 
 ## Whether any held source still presses [slot]: two sources on one slot release once.
 func slot_held(slot: String) -> bool:
@@ -206,6 +257,8 @@ static func source_name(source: String) -> String:
 			if parts[1] == "%d+" % JOY_AXIS_TRIGGER_RIGHT: return I18n.t("Gamepad") + " RT"
 			return I18n.t("Gamepad") + " " + I18n.t("Axis") + " " + parts[1]
 		"stick": return I18n.t("Gamepad") + " " + I18n.t("Left stick" if parts[1] == "left" else "Right stick")
+		"mouse": return I18n.t("Mouse") + " " + I18n.t(MOUSE_BUTTONS.get(int(parts[1]), "Button"))
+		"wheel": return I18n.t("Mouse") + " " + I18n.t(WHEELS.get(parts[1], "Button"))
 		"android": return I18n.t(ANDROID_KEYS[int(parts[1])]) if ANDROID_KEYS.has(int(parts[1])) else I18n.t("Key") + " " + parts[1]
 	return source
 

@@ -44,14 +44,21 @@ class QuestPlayerExport extends EditorExportPlugin:
 	# PICO's own OpenXR build step (PXR_BuildProcessor.cs) declares an application for controllers and
 	# hands as "handtracking" plus "controller" and the hand tracking permission, and one for hands
 	# alone by leaving "controller" out. Godot's vendors plugin writes only "handtracking".
+	# Gaze and pinch (gaze_pinch.gd) needs the eye tracking declaration PICO's build step writes, without
+	# its calibration at launch. The vendors plugin would ask for the permission at every start; the
+	# project turns that off and the player asks when the user enables gaze and pinch.
 	func _get_android_manifest_application_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
-		if get_option("xr_features/enable_pico_plugin"): return "        <meta-data android:name=\"controller\" android:value=\"1\" />\n"
+		if get_option("xr_features/enable_pico_plugin"):
+			return "        <meta-data android:name=\"controller\" android:value=\"1\" />\n" \
+				+ "        <meta-data android:name=\"picovr.software.eye_tracking\" android:value=\"1\" />\n" \
+				+ "        <meta-data android:name=\"eyetracking_calibration\" android:value=\"false\" />\n"
 		if not get_option("xr_features/enable_khronos_plugin"): return ""
 		return "        <meta-data android:name=\"qiyu-sdk-flag\" android:value=\"true\" />\n"
 
 	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
 		if not get_option("xr_features/enable_pico_plugin"): return ""
-		return "    <uses-permission android:name=\"com.picovr.permission.HAND_TRACKING\" />\n"
+		return "    <uses-permission android:name=\"com.picovr.permission.HAND_TRACKING\" />\n" \
+			+ "    <uses-permission android:name=\"com.picovr.permission.EYE_TRACKING\" />\n"
 
 	func _get_android_dependencies_maven_repos(_platform: EditorExportPlatform, _debug: bool) -> PackedStringArray:
 		if OS.has_environment("THRU3D_PROBE_MAVEN"):

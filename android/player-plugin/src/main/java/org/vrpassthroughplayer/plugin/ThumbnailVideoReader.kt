@@ -29,6 +29,16 @@ internal class ThumbnailVideoReader(
         else job.reason = outcome
     }
 
+    /** The video stream's upright size, frame rate, length and HDR kind, from the container headers. */
+    fun facts(width: Int, height: Int, fps: Double, durationMs: Long, hdr: String, codec: String) {
+        job.facts = LocalThumbnailPrefetch.facts("video", width, height).apply {
+            if (fps > 0 && fps < 1000) put("fps", Math.round(fps * 1000) / 1000.0)
+            if (durationMs > 0) put("duration_ms", durationMs)
+            if (hdr.isNotEmpty()) put("hdr", hdr)
+            if (codec.isNotEmpty()) put("codec", codec)
+        }
+    }
+
     fun decodeCover(bytes: ByteArray): Bitmap? {
         job.checkActive()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

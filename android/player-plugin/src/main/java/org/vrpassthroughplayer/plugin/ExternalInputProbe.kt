@@ -18,6 +18,7 @@ internal class ExternalInputProbe private constructor(
     private val inner: Window.Callback, private val emit: (String) -> Unit) : Window.Callback by inner {
     private val axes = HashMap<String, Int>()
     private val hovered = HashMap<Int, Long>()
+    private val positions = HashMap<Int, Pair<Float, Float>>()
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.repeatCount == 0) runCatching { emit(key(event).toString()) }
@@ -57,7 +58,8 @@ internal class ExternalInputProbe private constructor(
         }
     }
 
-    /** Buttons are what matter; movement only proves a pointer exists, at most every two seconds. */
+    /** Buttons and every move drive the in-app mouse cursor; the evidence record of a move ("mouse")
+     *  only proves a pointer exists, at most every two seconds. */
     private fun mouse(event: MotionEvent) {
         val action = when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> "down"; MotionEvent.ACTION_UP -> "up"
@@ -66,7 +68,16 @@ internal class ExternalInputProbe private constructor(
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> "move"
             else -> return
         }
+        if (action == "scroll") {
+            val vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL); val horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+            if (vertical.isFinite() && horizontal.isFinite() && (vertical != 0f || horizontal != 0f))
+                emit(JSONObject().put("kind", "mouse_scroll").put("layer", "android").put("vertical", vertical.toDouble())
+                    .put("horizontal", horizontal.toDouble()).put("device", event.deviceId).toString())
+        }
         if (action == "move") {
+            val (dx, dy) = delta(event)
+            if (dx != 0f || dy != 0f) emit(JSONObject().put("kind", "mouse_motion").put("layer", "android")
+                .put("dx", dx.toDouble()).put("dy", dy.toDouble()).put("buttons", event.buttonState).put("device", event.deviceId).toString())
             val now = android.os.SystemClock.uptimeMillis()
             if (now - (hovered[event.deviceId] ?: Long.MIN_VALUE / 2) < MOVE_INTERVAL_MS) return
             hovered[event.deviceId] = now
@@ -75,7 +86,27 @@ internal class ExternalInputProbe private constructor(
             .put("buttons", event.buttonState).put("source", sourceNames(event.source)).put("device", event.deviceId).toString())
     }
 
+    /** Relative counts of this batched move: they keep coming when the system cursor has hit the
+     *  window edge. Without them the change in position stands in. */
+    private fun delta(event: MotionEvent): Pair<Float, Float> {
+        var dx = 0f; var dy = 0f
+        for (i in 0 until event.historySize) {
+            dx += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_X, i)
+            dy += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i)
+        }
+        dx += event.getAxisValue(MotionEvent.AXIS_RELATIVE_X); dy += event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+        val previous = positions.put(event.deviceId, event.x to event.y)
+        return relativeOrPosition(dx, dy, previous, event.x, event.y)
+    }
+
     companion object {
+        fun relativeOrPosition(dx: Float, dy: Float, previous: Pair<Float, Float>?, x: Float, y: Float): Pair<Float, Float> = when {
+            !dx.isFinite() || !dy.isFinite() -> 0f to 0f
+            dx != 0f || dy != 0f -> dx to dy
+            previous == null || !x.isFinite() || !y.isFinite() -> 0f to 0f
+            else -> (x - previous.first) to (y - previous.second)
+        }
+
         private val AXES = intArrayOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
             MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y,
             MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS)

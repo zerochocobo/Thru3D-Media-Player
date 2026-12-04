@@ -95,6 +95,23 @@ class LocalThumbnailPrefetchTest {
         }
     }
 
+    @Test fun checkedReaderExceptionsEndAsMissingInsteadOfEscapingTheThread() {
+        val escaped = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> escaped.set(error) }
+        try {
+            LocalThumbnailPrefetch({ null }) { _ ->
+                throw org.xml.sax.SAXParseException("unterminated entity ref", null)
+            }.use { worker ->
+                val id = worker.request(request)
+                waitFor(worker, id, "missing")
+                assertNull(escaped.get())
+                assertEquals(0, worker.take(id).size)
+                assertTrue(worker.request(request) > id)
+            }
+        } finally { Thread.setDefaultUncaughtExceptionHandler(previous) }
+    }
+
     @Test fun cancellingAReadyResultDiscardsItAndUnblocksTheNextRequest() {
         LocalThumbnailPrefetch({ null }) { work ->
             LocalThumbnailPrefetch.Result(byteArrayOf(1, 2, 3), work.request.uri)

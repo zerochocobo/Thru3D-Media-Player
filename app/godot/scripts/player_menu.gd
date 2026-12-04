@@ -375,6 +375,9 @@ const BAR_DONE := 987103
 ## flicker and swallowed taps when the bar redrew under the finger.
 const WATCH := 987104
 const HAND_LOCK := 987105
+## Info page: refresh what the device reports it can play (was a tile of its own).
+const INFO_REFRESH := 987106
+const MediaInfoPage := preload("res://scripts/media_info_page.gd")
 const HandLockIndicator := preload("res://scripts/hand_lock_indicator.gd")
 var _hand_lock_ring: MeshInstance3D
 
@@ -455,6 +458,8 @@ var _state: Dictionary = {}
 var _status: Label3D
 var _panel_status: Label3D
 var _info: Label3D
+## The info page's position row, updated in place.
+var _info_position: Label3D
 const VALUES_REFRESH_MS := 250
 var _refresh_ms := 0
 
@@ -904,6 +909,8 @@ func _refresh_values() -> void:
 		_panel_status.text = _status_text()
 	if is_instance_valid(_info):
 		_info.text = _info_text()
+	if is_instance_valid(_info_position):
+		_info_position.text = _fit_title(MediaInfoPage.position_text(_state), "", 0.30, MediaInfoPage.VALUE_SIZE)
 	if is_instance_valid(_title):
 		if _title.has_meta("filename_width"):
 			var caption := _fit_title(str(_state.get("title", "")), "", float(_title.get_meta("filename_width")), 15)
@@ -959,6 +966,7 @@ func _draw_menu() -> void:
 		_failure_open = false; _error_details_open = false
 	choices.begin(str([section, _state.get("source_uri", ""), _state.get("bookmark_scope", ""), _state.get("subtitle_timing_key", ""), _state.get("narration_source", -1), _state.get("narration_resolved_language", "")]), Vector2(-0.43, 0.32))
 	_info = null
+	_info_position = null
 	_title = null
 	_progress = null
 	_thumb = null
@@ -2653,6 +2661,9 @@ func _draw_panel() -> void:
 	if section == 2 and not str(_state.get("error", "")).is_empty():
 		_draw_failure_panel()
 		return
+	if section == 2:
+		_draw_info_panel()
+		return
 	var operations: Array = OPERATIONS[section]
 	var tiles: Array = []
 	for index in operations.size():
@@ -2770,15 +2781,29 @@ func _draw_panel() -> void:
 		_refresh_adjustments()
 	_panel_status = _label(_status_text(), Vector3(0, POPUP_BOTTOM + 0.03, 0.004), TEXT_AUX)
 	_panel_status.modulate = MUTED
-	if section == 2:
-		_info = _label(_info_text(), Vector3(0, y - 0.14, 0.004), 16)
-		_info.width = 900
-		_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		if not str(_state.get("error", "")).is_empty():
-			set_label_size(_info, 19)
 	# Choice lists share this settings surface; keep them above the transport and below the tabs.
 	choices.bounds = Vector2(POPUP_BOTTOM + 0.015, top - 0.10)
 	choices.finish()
+
+## What the info page shows; the picture viewer's menu shows a picture's.
+func _info_page() -> Dictionary:
+	return MediaInfoPage.video_page(_state)
+
+## Info: the file's name and folder, then grouped cards (media_info_page.gd).
+func _draw_info_panel() -> void:
+	_settings_drawn = _settings_key()
+	var page := _info_page()
+	var body := MediaInfoPage.body_height(page)
+	var top := _settings_frame(0.205 + body + 0.03)
+	_draw_settings_tabs(top - 0.055)
+	var left := -POPUP_WIDTH / 2 + 0.035
+	var name := _label(_fit_title(str(page.get("title", "")), "", POPUP_WIDTH - 0.17, 20), Vector3(left, top - 0.13, 0.004), 20)
+	name.font = ui_bold_font(); name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var place := _label(_fit_title(str(page.get("place", "")), "", POPUP_WIDTH - 0.17, 15), Vector3(left, top - 0.168, 0.004), 15)
+	place.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; place.modulate = MUTED
+	_glyph(INFO_REFRESH, "refresh", Vector2(POPUP_WIDTH / 2 - 0.05, top - 0.145), 0.05, _enabled("capabilities"), I18n.t("Refresh device info"))
+	var live := MediaInfoPage.draw(self, page, left, top - 0.205, POPUP_WIDTH - 0.07)
+	_info_position = live.get("position")
 
 func _draw_failure_panel() -> void:
 	_settings_drawn = _settings_key()
@@ -3028,7 +3053,7 @@ func _settings_key() -> String:
 		_state.get("picture_quality", false), _state.get("picture_quality_available", false), _state.get("picture_quality_supported", false),
 		_state.get("picture_quality_blocker", ""), _state.get("picture_upscale", 0), _state.get("picture_upscale_blocker", ""), _state.get("picture_denoise", 0), _state.get("picture_upscale_available", true),
 		_state.get("picture_interpolation", false), _state.get("picture_interpolation_blocker", ""),
-		_state.get("picture_upscale_sizes", {})])
+		_state.get("picture_upscale_sizes", {})]) + (MediaInfoPage.page_key(_info_page()) if section == 2 else "")
 
 func _setting_choices(operation: String) -> Dictionary:
 	if not _enabled(operation): return {}
@@ -3512,6 +3537,8 @@ func _activate(target: int) -> void:
 		if not _state.get("stereo", false):
 			action_requested.emit("depth")
 		refresh()
+	elif target == INFO_REFRESH:
+		if _enabled("capabilities"): action_requested.emit("capabilities")
 	elif _bar_target(target) or (section != 0 and target >= SETTINGS_TILE and target < SETTINGS_TILE + OPERATIONS[section].size()):
 		var operation: String = OPERATIONS[0][target - 100] if _bar_target(target) else OPERATIONS[section][target - SETTINGS_TILE]
 		if not _enabled(operation):
@@ -3740,30 +3767,10 @@ func _subtitle_name() -> String:
 	if _state.get("listening_enabled", false): return I18n.t("Live captions")
 	return I18n.t("Off") if int(_state.get("subtitle_track", 0)) == 0 else I18n.t("On")
 
+## The failure page's summary: the file's name, then what went wrong. The info page itself is
+## media_info_page.gd.
 func _info_text() -> String:
-	var failure := str(_state.get("error", ""))
-	if not failure.is_empty():
-		return _fit_title(str(_state.get("title", "")), "") + "\n\n" + failure
-	var lines := PackedStringArray()
-	lines.append(_fit_title(str(_state.get("title", I18n.t("No video selected"))), ""))
-	lines.append(I18n.t("Source: %s | %s") % [str(_state.get("source_size", I18n.t("Unknown"))), I18n.t(str(_state.get("codec", "Unknown codec")))])
-	var shown: Dictionary = _state.get("shown_picture", {})
-	var shown_size: Array = shown.get("size", [0, 0])
-	if int(shown_size[0]) > 0:
-		var note := I18n.t("Super resolution") if shown.get("upscaled", false) else (I18n.t("Reduced to the output resolution") if shown.get("reduced", false) else "")
-		lines.append(I18n.t("Picture: %s") % ("%d x %d" % [int(shown_size[0]), int(shown_size[1])] + ("" if note.is_empty() else " | " + note)))
-	lines.append(I18n.t("Time: %.1f / %.1f seconds") % [float(_state.get("position_ms", 0)) / 1000, float(_state.get("duration_ms", 0)) / 1000])
-	lines.append(I18n.t("Subtitles: %s") % _subtitle_name())
-	lines.append(I18n.t("XR: %s") % I18n.t(str(_state.get("xr_state", "Unavailable"))))
-	if not str(_state.get("portrait_depth_status", "")).is_empty(): lines.append(str(_state.portrait_depth_status))
-	if _state.get("depth_requested", false) and not str(_state.get("depth_error", "")).is_empty():
-		lines.append(I18n.t("3D unavailable") + ": " + str(_state.depth_error))
-	var error := str(_state.get("error", ""))
-	if not error.is_empty():
-		lines.append(_fit_title(error.replace("\n", " "), ""))
-	for index in lines.size():
-		lines[index] = _fit_title(lines[index], "")
-	return "\n".join(lines)
+	return _fit_title(str(_state.get("title", "")), "") + "\n\n" + str(_state.get("error", ""))
 
 func _finish_adjustment() -> void:
 	if _adjust_hand.is_empty(): return

@@ -71,6 +71,8 @@ func preferences() -> Dictionary:
 	var fallback := defaults()
 	# Preserve old source preferences on migration, until a global default is chosen.
 	if not orders.has("default"): fallback.order = Order.normalize(orders.get(str(menu.section), fallback.order))
+	# The media library's flat list starts with the newest files.
+	if menu.local_library.listing(): fallback.order = "modified_desc"
 	return fallback
 
 func folders_first() -> bool:
@@ -106,7 +108,7 @@ func settings_rows() -> Array:
 
 func folder() -> bool:
 	if menu.archives.browsing or menu.experience_open(): return false
-	return (menu.section == menu.Section.LOCAL and not menu._local_stack.is_empty()) or \
+	return (menu.section == menu.Section.LOCAL and not menu._local_stack.is_empty() and not menu.local_library.page()) or \
 		(menu.section == menu.Section.SMB and not menu._smb_server.is_empty() and not menu._smb_path.is_empty()) or \
 		(menu.section == menu.Section.CLOUD and not menu._cloud_stack.is_empty() and menu.cloud_accounts.mode.is_empty())
 

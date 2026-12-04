@@ -28,7 +28,9 @@ func _run() -> void:
 	menu._activate(Menu.NAV_BASE + Menu.Section.LOCAL)
 	check(menu.rows.front().title == "体验内容", "Folder is available before the device replies")
 	await settle()
-	check(menu.rows.map(func(row): return row.container.id) == [Menu.Experience.FOLDER, "/storage/emulated/0", "/storage/1234-5678"], "Experience, internal storage and USB retain their order")
+	# Debug builds list the media library right after the experience content (2026-12-04).
+	var order: Array = menu.rows.map(func(row): return "library" if row.has("local_library_open") else row.container.id)
+	check(order == [Menu.Experience.FOLDER, "library", "/storage/emulated/0", "/storage/1234-5678"], "Experience, internal storage and USB retain their order")
 	check(menu.rows.front().experience_guide and not FileAccess.file_exists(progress), "Viewing the root alone does not acknowledge the guide")
 	var opens: Array = []
 	menu.chosen.connect(func(uri, title): opens.append([uri, title]))
@@ -39,24 +41,71 @@ func _run() -> void:
 	check(opens.is_empty() and platform.calls.size() == reads and not menu._local_grant_needed(), "Opening offline requests neither playback nor shared storage")
 	check(not menu.file_actions.sortable() and not menu.file_actions.folder(), "The curated folder is read-only")
 	var books := {"zh": "tao-zh-hans.epub", "zh_Hant": "tao-zh-hant.epub", "en": "peter-rabbit-en.epub", "ja": "yamanashi-ja.epub"}
+	var model_titles := {"zh": "星灯小鸮", "zh_Hant": "星燈小鴞", "en": "Star-Lantern Owl", "ja": "星灯りのフクロウ"}
 	var video_uri: String = menu.rows.front().uri
+	var model_uri := ""
 	for language in books:
 		I18n.use(language); menu.refresh()
-		check(menu.rows.map(func(row): return row.kind) == ["video", "video", "image", "image", "book"], "Catalog order for " + language)
-		check(menu.rows.back().uri.ends_with(books[language]) and menu._header_title().contains(menu.experience.title(language)), "Localized book and breadcrumb for " + language)
-		check(menu.rows.front().uri == video_uri and menu.experience.entries(language, false).size() == 4, "Common media identity and retail reader switch for " + language)
+		check(menu.rows.map(func(row): return row.kind) == ["video", "video", "image", "image", "book", "scene"], "Catalog order for " + language)
+		check(menu.rows[4].uri.ends_with(books[language]) and menu._header_title().contains(menu.experience.title(language)), "Localized book and breadcrumb for " + language)
+		var model_row: Dictionary = menu.rows.back()
+		if model_uri.is_empty(): model_uri = str(model_row.uri)
+		check(model_row.title == model_titles[language] and model_row.uri == model_uri and model_row.uri.ends_with("star-lantern-owl.glb"), "Localized 3D model title and shared GLB for " + language)
+		check(menu.rows.front().uri == video_uri and menu.experience.entries(language, false).size() == 5, "Common media identity and retail reader switch for " + language)
 		for row in menu.rows:
 			var path: String = row.uri.trim_prefix("file://").uri_decode()
 			if OS.get_name() == "Windows": path = path.trim_prefix("/")
 			check(FileAccess.file_exists(path) and menu._picture(row) != null and row.enabled, "Readable file and cover for " + str(row.title))
 	check(menu.video_queue().size() == 2 and menu.image_queue().size() == 2, "Normal video and photo queues include both samples")
+	var model_opens: Array = []
+	menu.model_file_chosen.connect(func(uri, title, bytes): model_opens.append([uri, title, bytes]))
+	I18n.use("zh"); menu.refresh()
+	menu._activate(Menu.FILTER_BASE + Menu.MODEL_FILTER)
+	check(menu.media_filter == Menu.MODEL_FILTER and menu.rows.size() == 1 and menu.rows.front().kind == "scene", "Model filter isolates the bundled 3D model inside experience")
+	menu._choose(menu.rows.front())
+	check(model_opens.size() == 1 and model_opens[0][0] == model_uri and model_opens[0][1] == "星灯小鸮" and int(model_opens[0][2]) > 0, "Selecting bundled model emits model_file_chosen with localized title")
+	var PropsLibrary := preload("res://scripts/scene_import/scene_props_library.gd")
+	var SceneLibrary := preload("res://scripts/scene_import/scene_import_library.gd")
+	var SceneryMenu := preload("res://scripts/scenery_menu.gd")
+	var DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
+	check(PropsLibrary.kind_of("星灯小鸮", model_uri) == "model" and SceneLibrary.supported("星灯小鸮", model_uri), "Localized model title resolves extension from URI for viewer, decor and scene import")
+	var smenu := SceneryMenu.new()
+	var bg_lib := preload("res://scripts/background_library.gd").new()
+	smenu.library = bg_lib
+	smenu.scene_import = Node.new()
+	smenu.state_provider = func(_mode: String) -> Dictionary:
+		return {"selected": "wireframe", "choice": "wireframe", "catalog": {}, "scene_import": {"rows": [], "busy": false, "pending": ""},
+			"scene_decor": {"available": true, "busy": false, "viewer": true, "rows": []}}
+	root.add_child(bg_lib)
+	root.add_child(smenu)
+	smenu.visible = true
+	smenu.ask_model({"uri": model_uri, "title": "星灯小鸮", "bytes": int(model_opens[0][2])})
+	var enabled_targets := {}
+	for btn in smenu._buttons: enabled_targets[int(btn.target)] = bool(btn.enabled)
+	check(enabled_targets.get(DecorView.AS_VIEW, false) and enabled_targets.get(DecorView.AS_SCENE, false) and enabled_targets.get(DecorView.AS_PROP, false), "Model action modal enables View, Scene and Prop for localized experience GLB")
+	smenu.scene_import.free()
+	smenu.queue_free()
+	bg_lib.queue_free()
+	var props_lib := PropsLibrary.new()
+	props_lib.directory = "user://test-exp-props-%d" % Time.get_ticks_usec()
+	root.add_child(props_lib)
+	var copied_ids: Array = []
+	props_lib.added.connect(func(id, _fresh): copied_ids.append(id))
+	check(props_lib.add(model_uri, "星灯小鸮", int(model_opens[0][2]), false), "Props library accepts localized experience GLB")
+	for _i in 120:
+		if not copied_ids.is_empty() or not props_lib.busy: break
+		await process_frame
+	check(copied_ids.size() == 1 and props_lib.error.is_empty() and props_lib.items[copied_ids[0]].title == "星灯小鸮", "Props library copies bundled GLB and keeps localized title")
+	props_lib.remove(copied_ids)
+	props_lib.queue_free()
+	menu._activate(Menu.FILTER_BASE)
 	platform.usb_connected = false
 	platform.media_list.emit(0, JSON.stringify({"source": "local_storage", "state": "changed", "volumes": platform.storage_volumes()}))
 	menu._pending[775] = "local"; menu._on_media_list(775, '{"state":"denied"}')
 	await settle()
-	check(menu.experience_open() and menu.status.is_empty() and menu.rows.size() == 5 and platform.calls.size() == reads, "USB removal and a late permission denial leave the catalog open")
+	check(menu.experience_open() and menu.status.is_empty() and menu.rows.size() == 6 and platform.calls.size() == reads, "USB removal and a late permission denial leave the catalog open")
 	menu._activate(Menu.BACK); await settle()
-	check(menu.rows.size() == 2 and not menu.rows.front().experience_guide and opens.is_empty(), "Leaving without selecting media suppresses the reminder")
+	check(menu.rows.size() == 3 and not menu.rows.front().experience_guide and opens.is_empty(), "Leaving without selecting media suppresses the reminder")
 	menu._activate(Menu.ROW_BASE)
 	menu._activate(Menu.FILTER_BASE + 1)
 	menu._choose(menu.rows.front())

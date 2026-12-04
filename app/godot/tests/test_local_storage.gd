@@ -126,7 +126,7 @@ func _run() -> void:
 	check(menu._external_volumes().size() == 2 and menu._buttons.any(func(button): return button.target == Menu.USB_STORAGE),"Insertion updates entries and the shortcut without manual refresh")
 	menu._activate(Menu.USB_STORAGE); await settle()
 	check(menu._local_path().is_empty() and menu._eject_volume().is_empty(),"Multiple devices require an explicit target")
-	menu._activate(Menu.ROW_BASE+3); await settle()
+	menu._activate(Menu.ROW_BASE+menu.rows.find_custom(func(row): return row.title == "Second USB")); await settle()
 	check(menu._eject_volume().get("id") == "/storage/9876-ABCD","Release follows the selected volume")
 	menu.queue_free(); await process_frame; platform.free()
 	var raw_platform := ManagedPlatform.new()

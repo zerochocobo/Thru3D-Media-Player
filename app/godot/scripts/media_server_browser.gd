@@ -22,6 +22,7 @@ const Gallery := preload("res://scripts/media_server_gallery.gd")
 var gallery: RefCounted = Gallery.new(self)
 var backdrop := preload("res://scripts/media_server_backdrop.gd").new(self)
 var artwork := preload("res://scripts/media_server_animation.gd").new(self)
+var local := preload("res://scripts/local_media_library.gd").new(self)
 var actor_name := ""
 var menu: Node
 var view := "servers"
@@ -79,6 +80,9 @@ var _waiting := {} # image key -> pictures to fill when it is ready
 var _redraw_keys := {} # image keys shown by drawing sites that cannot fill in place
 var _cover_queue := {} # image key -> request, in priority order, waiting for a free request
 var _prefetch := {} # image key -> request for lines just outside the drawn window
+## Pictures the local library is still making: image key -> {"req", "at"}; asked for again later.
+var _cover_retry := {}
+const COVER_RETRY_MS := 3000
 var _decoding := {} # image key -> WorkerThreadPool task
 var _decoded := {}
 var _decode_lock := Mutex.new()
@@ -92,6 +96,7 @@ const PART_MARKER := "(?i)(?:^|[ ._-])(?:cd|part|pt|disc|disk)[ ._-]?[0-9]{1,9}(
 
 func leave_section() -> void:
 	if menu.section != menu.Section.MEDIA_SERVER or not _section_return.is_empty(): return
+	if local.active(): local.forget(); return
 	if view in ["servers", "remove_servers", "confirm_remove"] or menu.browse_memory.locked():
 		cancel(); return
 	var reads: Array = []
@@ -125,6 +130,7 @@ func open_section() -> void:
 func open_location(location: Dictionary) -> void:
 	forget_section()
 	cancel(); server = {"id": str(location.server_id)}
+	if str(location.server_id) == local.SERVER: server = local.server_entry(); capabilities = server.capabilities
 	var accounts: Array = servers
 	if Methods.supports(menu.platform, "account_list"):
 		var saved: Variant = JSON.parse_string(menu.platform.account_list("server"))
@@ -186,6 +192,7 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	if not menu.platform:
 		menu.status = "Headset only"; return
 	var body := {"action": action_name, "server_id": str(server.get("id", "")), "generation": generation}
+	if action_name == "home" and local.active(): body.merge(local.home_extra(), true)
 	body.merge(extra, true)
 	if action_name == "browse" and server.get("provider") == "fnos" and body.get("mode") == "folders" and not folder_path.is_empty():
 		var parent: Dictionary = folder_path.back()
@@ -195,7 +202,7 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	var id: int = menu.platform.media_server_request(JSON.stringify(body))
 	if id > 0:
 		pending[id] = body
-		if action_name not in ["cover", "folder_artwork", "home_latest"]: busy = true; menu.status = "Loading…"
+		if action_name not in ["cover", "folder_artwork", "home_latest", "local_check"]: busy = true; menu.status = "Loading…"
 	elif action_name == "folder_artwork": _cache_folder_artwork(str(extra.get("scene_id", "")), {})
 	else: menu.status = "Server unavailable"
 
@@ -244,18 +251,26 @@ func receive(id: int, payload: String) -> bool:
 		_receive_delete(expected, data)
 		return true
 	if not data is Dictionary or int(data.get("generation", -1)) != generation or data.get("server_id", "") != expected.server_id: return true
+	if str(expected.action).begins_with("local_"): local.receive(expected, data); return true
 	if expected.action not in ["cover", "folder_artwork", "home_latest"]: busy = false
 	if expected.action == "detail" and not _play_after_detail.is_empty() and str(expected.get("scene_id", "")) == str(_play_after_detail.node.get("id", "")):
 		_play_with_parts(data.get("detail", {}) if data.get("state") == "ready" else {}); return true
 	if expected.action == "home_latest":
 		# Optional rows: a failure leaves the home page as it is.
 		if data.get("state") == "ready" and view == "home":
-			home_data.latest = data.get("latest", []); menu.refresh()
+			home_data.latest = data.get("latest", [])
+			if local.active(): local.localize_home(home_data)
+			menu.refresh()
 		return true
 	if expected.action == "cover":
 		var key := _request_image_key(expected)
 		if data.get("state") == "ready" and not str(data.get("path", "")).is_empty():
 			covers[key] = str(data.path); _cover_arrived(key)
+		elif str(data.get("error", "")) == "Cover pending":
+			# The card keeps waiting and fills in place once the picture exists.
+			var req: Dictionary = expected.duplicate()
+			for field in ["action", "server_id", "generation"]: req.erase(field)
+			_cover_retry[key] = {"req": req, "at": Time.get_ticks_msec() + COVER_RETRY_MS}
 		else:
 			failed_covers[key] = true
 			if str(expected.get("image_type", "")) == "Backdrop": Log.record("media_server_cover_failed", {"image_type": "Backdrop", "width": int(expected.get("max_width", 0)), "error": str(data.get("error", ""))})
@@ -286,8 +301,10 @@ func receive(id: int, payload: String) -> bool:
 			else: _append_unique(entries, _resume_entries()); _append_unique(entries, home_data.get("recent", []))
 			# Each library's newest items follow on their own, so the libraries show at once.
 			if gallery.home() and capabilities.get("home_latest", false): request("home_latest")
+			if local.active(): local.home_loaded()
 		"browse":
 			var incoming: Array = data.get("entries", [])
+			if local.active(): incoming = incoming.map(func(node): return local.localize(node) if node is Dictionary else node)
 			var page := int(expected.get("page", 1))
 			if expected.get("sort") == "random":
 				var ids := {}
@@ -313,6 +330,7 @@ func receive(id: int, payload: String) -> bool:
 			candidate_end = incoming.size() < 48 or candidates.size() >= candidate_total or added == 0
 		"detail":
 			detail = data.get("detail", {}); view = "detail"
+			if local.active(): local.localize(detail)
 			gallery.image_start = 0; gallery.actor_start = 0; gallery.selected_image = 0
 			gallery.part_start = 0; gallery.selected_part = 0
 			gallery.selected_versions.clear()
@@ -366,6 +384,8 @@ func _resume_entries() -> Array:
 	return result.slice(0, 1)
 
 func home_recent_entries() -> Array:
+	# The local library's recent files are file:// addresses that native code already matched.
+	if local.active(): return home_data.get("recent_opened", []).filter(func(node): return node is Dictionary and not node.get("container", false)).slice(0, 32)
 	var result: Array = []
 	var prefix := "medialib://" + str(server.get("id", "")) + "/scene/"
 	var remote: Array = home_data.get("recent_opened", home_data.get("resume", []))
@@ -424,11 +444,14 @@ func back() -> void:
 	if not detail_actions.is_empty():
 		if not busy: detail_actions = ""; menu.refresh()
 		return
+	if local.back(): return
 	cancel(); keyboard = ""
 	if not history.is_empty():
 		var previous: Dictionary = history.pop_back()
 		menu._reset_navigation(); restore_context(previous); menu.status = ""; menu.refresh()
-	elif view == "home": load_servers()
+	elif view == "home":
+		if local.active(): local.leave()
+		else: load_servers()
 	elif view in ["remove_servers", "confirm_remove"]: removing = {}; load_servers()
 	else: open_home()
 
@@ -671,12 +694,15 @@ func rows() -> Array[Dictionary]:
 			if home_data.get("libraries", []).size() > 1: result.append({"title": I18n.t("Libraries"), "icon": "library", "open_libraries": true})
 			result.append({"title": I18n.t("Refresh"), "icon": "refresh", "refresh_server": true})
 			result.append({"title": I18n.t("Saved searches"), "icon": "list", "open_saved": true})
-			result.append({"title": I18n.t("Edit"), "icon": "edit", "edit_server": true})
+			if local.active(): result.append({"title": I18n.t("Library settings"), "icon": "settings", "local_settings": true})
+			else: result.append({"title": I18n.t("Edit"), "icon": "edit", "edit_server": true})
 	return result
 
 func _node_row(item: Dictionary) -> Dictionary:
 	if item.get("container", false): return {"title": str(item.title), "detail": str(item.get("child_count", "")) if int(item.get("child_count", -1)) >= 0 else "", "icon": "folder", "container_node": item}
 	if item.get("kind") == "image": return {"title": str(item.get("title", "")), "detail": "", "icon": "image", "kind": "image", "uri": str(item.get("uri", "")), "scene": item}
+	if item.get("kind") in ["audio", "book", "pdf"]:
+		return {"title": str(item.get("title", "")), "detail": "", "icon": "audio" if item.kind == "audio" else "book", "kind": str(item.kind), "uri": str(item.get("uri", "")), "scene": item}
 	return {"title": str(item.get("title", "Video")), "detail": _time(int(item.get("duration_ms", 0))) if int(item.get("duration_ms", 0)) > 0 else "", "icon": "video", "scene": item}
 
 func _time(ms: int) -> String:
@@ -684,6 +710,7 @@ func _time(ms: int) -> String:
 	return "%d:%02d" % [seconds / 60, seconds % 60]
 
 func choose(row: Dictionary) -> void:
+	if local.choose(row): return
 	if row.has("open_versions"): open_versions(); return
 	elif row.has("version"):
 		var base_id: String = str(gallery.base_playback_node().get("id", ""))
@@ -712,7 +739,8 @@ func choose(row: Dictionary) -> void:
 			query[category] = [str(item.id)]; query.erase("exclude_" + category); query.erase("unclassified"); labels[category + "/" + str(item.id)] = str(item.name)
 		query.erase("mode"); query.erase("parent_id"); folder_path.clear(); browse()
 	elif row.has("scene"):
-		if row.scene.get("kind") == "image":
+		# Pictures, songs and books of the local library open straight away, without a detail page.
+		if row.scene.get("kind") in ["image", "audio", "book", "pdf"]:
 			_play(row.scene, -1); return
 		var args := {"scene_id": str(row.scene.id)}
 		if row.get("recent_opened", false):
@@ -748,6 +776,10 @@ func choose(row: Dictionary) -> void:
 	menu.refresh()
 
 func _play(node: Dictionary, position: int, load_parts: bool = true) -> void:
+	if node.get("kind") == "audio":
+		# A song plays in the background music player, as one chosen in a folder does; the menu stays.
+		menu.directory_song_requested.emit(str(node.get("uri", "")), str(node.get("title", "")))
+		menu.refresh(); return
 	if load_parts and _needs_parts(node):
 		cancel(); _play_after_detail = {"node": node.duplicate(true), "position": position}
 		request("detail", {"scene_id": str(node.id)}); menu.refresh(); return
@@ -755,10 +787,14 @@ func _play(node: Dictionary, position: int, load_parts: bool = true) -> void:
 	menu.collections.selected_entry = node.duplicate(true)
 	selection = node.duplicate(true); selection.start_ms = position
 	menu.remember_playback_context()
-	menu.dismiss(); menu.chosen.emit(str(node.uri), str(node.get("title", "Video")))
+	# A PDF from the books opens in the reading mode; books go by their file name, whose extension picks the reader.
+	var title := str(node.get("title", "Video"))
+	if node.get("kind") in ["book", "pdf"]:
+		menu.collections.selected_entry.kind = "book"; title = str(node.get("basename", title))
+	menu.dismiss(); menu.chosen.emit(str(node.uri), title)
 
 func _needs_parts(node: Dictionary) -> bool:
-	if node.get("kind", "video") == "image" or str(node.get("id", "")).is_empty() or server.get("provider") == "fnos": return false
+	if node.get("kind", "video") in ["image", "audio", "book", "pdf"] or str(node.get("id", "")).is_empty() or server.get("provider") == "fnos": return false
 	var uri := str(node.get("uri", ""))
 	if detail.get("parts", []).any(func(part): return part.get("uri", "") == uri or part.get("versions", []).any(func(version): return version.get("uri", "") == uri)): return false
 	if int(node.get("part_count", 1)) > 1: return true
@@ -794,7 +830,12 @@ func playback_entries() -> Array:
 	return entries.map(func(item): return selection if selection.has("source_id") and str(item.get("uri", "")).get_slice("?", 0) == str(selection.get("uri", "")).get_slice("?", 0) else item)
 
 func image_entries() -> Array:
-	return entries.filter(func(item): return item.get("kind") == "image" and not str(item.get("uri", "")).is_empty())
+	var source: Array = entries
+	# From the home page, a picture pages through its "Latest" row, not through the last list browsed.
+	if view == "home":
+		source = []
+		for group in home_data.get("latest", []): if group is Dictionary: source.append_array(group.get("items", []))
+	return source.filter(func(item): return item.get("kind") == "image" and not str(item.get("uri", "")).is_empty())
 
 func photo_directory_context() -> Dictionary:
 	if loaded_page <= 0 or server.is_empty(): return {}
@@ -925,6 +966,7 @@ func action(target: int) -> bool:
 	if target == DETAIL_MORE and not busy and has_detail_actions():
 		detail_actions = "more"; menu._drag.clear(); menu._fling = 0.0; menu.refresh(); return true
 	if target < ACTION: return false
+	if local.action(target): settings_open = false; return true
 	if settings_open:
 		if target in [ACTION, ACTION + 180, ACTION + 181]: settings_open = false
 		elif target >= ACTION + 182 and target <= ACTION + 184:
@@ -1037,7 +1079,7 @@ func _keyboard_action(target: int) -> bool:
 	menu.refresh(); return true
 
 func _navigation() -> Array:
-	return ["home", "all"] + capabilities.get("navigation", []).slice(0, 3)
+	return ["home"] + (["all"] if capabilities.get("all_items", true) else []) + capabilities.get("navigation", []).slice(0, 3)
 
 func cover_node(row: Dictionary) -> Dictionary:
 	var node: Dictionary = row.get("scene", row.get("container_node", {}))
@@ -1136,6 +1178,12 @@ func _decode_task(key: String, path: String) -> void:
 ## only appear by redrawing redraws once.
 func poll() -> void:
 	gallery.tick()
+	if not _cover_retry.is_empty():
+		var now := Time.get_ticks_msec()
+		for key in _cover_retry.keys():
+			if int(_cover_retry[key].at) > now: continue
+			var req: Dictionary = _cover_retry[key].req; _cover_retry.erase(key)
+			if (_waiting.has(key) or _redraw_keys.has(key)) and _cover_wanted(key) and not _cover_queue.has(key): _cover_queue[key] = req
 	if not _cover_queue.is_empty() or not _prefetch.is_empty(): _pump_covers()
 	var made := 0
 	for key in _decoding.keys():
@@ -1348,11 +1396,13 @@ func draw() -> void:
 	if not management:
 		menu._icon(menu.Icons.provider(str(server.get("provider", "")), "media_library"), Vector3(heading_x + 0.025, top, 0.004), 0.055, UiTheme.color("provider_ink"))
 		heading_x += 0.070; heading_width -= 0.070
+		if local.active(): heading_width -= 0.24
 	var heading: Label3D = menu._label(menu._fit_title(caption, "", heading_width, 22), Vector3(heading_x, top, 0.004), 22); heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	if view == "servers":
 		for item in [[1, "plus"], [14, "edit"], [12, "refresh"], [13, "trash"], [180, "settings"]]: menu._button(ACTION + item[0], "", Vector2(0.31 + (0.12 * ([1, 14, 12, 13, 180].find(item[0]))), 0.46), Vector2(0.09, 0.07), not busy or int(item[0]) in [1, 14, 180], item[1])
 		menu._tips[ACTION + 180] = I18n.t("Settings")
 	elif not management:
+		if local.active(): local.draw_header(top)
 		if view == "home" and focused():
 			menu._button(ACTION + 180, "", Vector2(0.91, top), Vector2(0.09, 0.07), true, "settings"); menu._tips[ACTION + 180] = I18n.t("Settings")
 		if capabilities.get("search", true) or query.get("favorites", false) or view in ["facets", "candidates"]: menu._button(ACTION + 2, "", Vector2(0.55, top), Vector2(0.09, 0.07), view != "filters", "search")

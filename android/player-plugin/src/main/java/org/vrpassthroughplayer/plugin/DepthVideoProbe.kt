@@ -43,9 +43,10 @@ internal class DepthVideoProbe(
     // frame it belongs to. Published maps are never written again.
     private var latest: Pair<ByteBuffer, ByteBuffer>? = null // lock
     private var latestFrame = -1L          // lock
+    private var latestPtsUs = -1L          // lock: source time of latestFrame
     private var lastSubmitted = -1L        // lock: a backwards jump (seek, loop) drops the old scene's map
     /** A staged model input and its raw inverse depth; owned by one pipeline stage at a time. */
-    private class Job(val rgb: ByteBuffer, val raw: ByteBuffer) { var frameId = -1L; var submittedNs = 0L; val content = IntArray(4) }
+    private class Job(val rgb: ByteBuffer, val raw: ByteBuffer) { var frameId = -1L; var ptsUs = -1L; var submittedNs = 0L; val content = IntArray(4) }
     private val free = ArrayDeque<Job>()   // lock
     private var jobs = 0                   // lock: allocated, at most JOBS
     private var inferring = false          // lock: one GPU inference at a time
@@ -84,11 +85,11 @@ internal class DepthVideoProbe(
     @Volatile private var info = ""
     // Diagnostic log window (lock): every LOG_INTERVAL_NS one QuestDepth line shows how far depth trails.
     private var windowStartNs = 0L
-    private var windowFrames = 0L
-    private var windowShown = 0L
-    private var windowBehind = 0L
-    private var windowBehindMax = 0L
+    private val pairs = DepthPairCounts()
     private var windowUpdates = 0L
+    /** Debug short capture (debug.vrpp.depth.capture), opened with the first frame of this generation. */
+    @Volatile private var capture: DepthCapture? = null
+    private var captureTried = false // order
     @Volatile private var inferStages = "{}"
     @Volatile private var postStages = "{}"
     fun stats(): Map<String, Any> = mapOf("depth_process_ms_avg" to processMs, "depth_infer_ms_avg" to inferMs,
@@ -172,7 +173,7 @@ internal class DepthVideoProbe(
             val identity = gate.identify(ticket, token)
             if (closed || identity == null) null else {
                 if (identity.frameId < lastSubmitted) {
-                    latest = null; latestFrame = -1L
+                    latest = null; latestFrame = -1L; latestPtsUs = -1L
                     pending?.let { free.addLast(it) }; pending = null
                     // Frames of the scene left behind were never shown; they are not shown now.
                     dropped = waiting.toList(); waiting.clear()
@@ -183,7 +184,7 @@ internal class DepthVideoProbe(
                     if (job != null) {
                         // Copy: the slot (and its staged input) is handed to the display below.
                         job.rgb.clear(); job.rgb.put(rgb.duplicate().apply { clear() }); job.rgb.clear()
-                        job.frameId = identity.frameId; job.submittedNs = System.nanoTime()
+                        job.frameId = identity.frameId; job.ptsUs = identity.ptsUs; job.submittedNs = System.nanoTime()
                         contentPixels(descriptor, job.content)
                         if (!inferring) { inferring = true; start = job }
                         staged = true
@@ -194,6 +195,7 @@ internal class DepthVideoProbe(
         }
         dropped.forEach { release(it.token) }
         if (id == null) { release(token); return@synchronized }
+        if (!captureTried) { captureTried = true; capture = DepthCapture.open(context(), id.generation, dims[0], dims[1], DepthNative.PROFILE) }
         // Maps slower than the limit would only delay the picture: publish at once, as without the hold.
         val hold = holdLimitNs > 0 && latencyMs * 1_000_000 < holdLimitNs * 0.9 && synchronized(lock) {
             (staged || waiting.isNotEmpty()).also { if (it) waiting.addLast(Held(id, descriptor.toString(), token, System.nanoTime(), staged)) }
@@ -207,12 +209,15 @@ internal class DepthVideoProbe(
     private fun present(id: FramePairGate.Identity, descriptor: String, token: Long, sinceNs: Long) {
         val near: Pair<ByteBuffer, ByteBuffer>
         val nearFrame: Long
+        val nearPtsUs: Long
         val line = synchronized(lock) {
-            near = latest ?: FLAT; nearFrame = latestFrame
+            near = latest ?: FLAT; nearFrame = latestFrame; nearPtsUs = latestPtsUs
             if (sinceNs >= 0) { if (near !== FLAT && nearFrame == id.frameId) heldOwn++ else heldLate++ }
-            // A frame that waited can carry a later frame's map (its own inference was replaced): not behind.
-            observe(id.frameId, if (near !== FLAT) (id.frameId - nearFrame).coerceAtLeast(0L) else -1L)
+            // A frame that waited can carry a later frame's map (its own inference was replaced): a negative gap.
+            observe(id.frameId, if (near !== FLAT) id.frameId - nearFrame else null)
         }
+        capture?.frame(id.frameId, id.ptsUs, if (near !== FLAT) nearFrame else -1L, if (near !== FLAT) nearPtsUs else -1L,
+            if (sinceNs >= 0) (System.nanoTime() - sinceNs) / 1e6 else 0.0)
         if (holdLimitNs > 0) {
             holdMs = holdMs * 0.95 + (if (sinceNs >= 0) (System.nanoTime() - sinceNs) / 1e6 else 0.0) * 0.05
             holdSamples++
@@ -220,6 +225,7 @@ internal class DepthVideoProbe(
         line?.let { android.util.Log.i("QuestDepth", it) }
         val ran = near !== FLAT
         val kernel = JSONObject().put("cuts", cuts).put("near_frame_id", nearFrame).put("frames_behind", if (ran) id.frameId - nearFrame else -1)
+            .put("near_pts_us", if (ran) nearPtsUs else -1L)
         if (!publish(id, descriptor, near, ran, kernel)) release(token)
     }
 
@@ -241,21 +247,20 @@ internal class DepthVideoProbe(
 
     /** Counts one published frame (lock); every LOG_INTERVAL_NS returns the summary line for the
      * diagnostic log: depth maps and video frames per second, and how many frames the shown map trails. */
-    private fun observe(frameId: Long, behind: Long): String? {
+    private fun observe(frameId: Long, gap: Long?): String? {
         val now = System.nanoTime()
         if (windowStartNs == 0L) { windowStartNs = now; windowUpdates = inferred }
-        windowFrames++
-        if (behind >= 0) { windowShown++; windowBehind += behind; windowBehindMax = maxOf(windowBehindMax, behind) }
+        pairs.add(gap)
         val elapsed = now - windowStartNs
         if (elapsed < LOG_INTERVAL_NS) return null
         val seconds = elapsed / 1e9
-        val line = "video depth maps_per_s=%.1f frames_per_s=%.1f behind_avg=%s behind_max=%d latency_ms=%.0f infer_ms=%.0f stabilize_ms=%.0f replaced=%d cuts=%d profile=%s ready=%b error=%s frame=%d hold_ms=%.0f held_own=%d held_late=%d input_gain=%.2f flat=%d".format(
-            Locale.US, (inferred - windowUpdates) / seconds, windowFrames / seconds,
-            if (windowShown > 0) "%.1f".format(Locale.US, windowBehind.toDouble() / windowShown) else "-",
-            windowBehindMax, latencyMs, inferMs, stabilizeMs, replaced, cuts, DepthNative.PROFILE, handle > 0, error.ifEmpty { "-" }, frameId,
-            holdMs, heldOwn, heldLate, inputGain, flatFrames)
+        val line = "video depth maps_per_s=%.1f frames_per_s=%.1f behind_avg=%s behind_max=%d latency_ms=%.0f infer_ms=%.0f stabilize_ms=%.0f replaced=%d cuts=%d profile=%s ready=%b error=%s frame=%d hold_ms=%.0f held_own=%d held_late=%d input_gain=%.2f flat=%d %s".format(
+            Locale.US, (inferred - windowUpdates) / seconds, pairs.frames / seconds,
+            pairs.behindAverage?.let { "%.1f".format(Locale.US, it) } ?: "-",
+            pairs.behindMax, latencyMs, inferMs, stabilizeMs, replaced, cuts, DepthNative.PROFILE, handle > 0, error.ifEmpty { "-" }, frameId,
+            holdMs, heldOwn, heldLate, inputGain, flatFrames, pairs.fields())
         windowStartNs = now; windowUpdates = inferred
-        windowFrames = 0; windowShown = 0; windowBehind = 0; windowBehindMax = 0
+        pairs.reset()
         return line
     }
 
@@ -344,10 +349,11 @@ internal class DepthVideoProbe(
                 // A seek while this ran: its scene is gone.
                 if (!closed && frameId <= lastSubmitted && (latestFrame < 0 || frameId >= latestFrame)) {
                     val copy = direct(near.capacity()).put(near.duplicate().apply { clear() }).apply { clear() }
-                    latest = near to copy; latestFrame = frameId; inferred++
+                    latest = near to copy; latestFrame = frameId; latestPtsUs = job.ptsUs; inferred++
                     true
                 } else false
             }
+            if (updated) capture?.map(frameId, job.ptsUs, job.raw, near, job.rgb, job.content)
             if (updated) mapReady()
             // Debug A/B of the depth input size: one line per 50 maps.
             if (updated && BuildConfig.DEBUG && inferred % 50 == 0L) android.util.Log.i("QuestDepth",
@@ -391,6 +397,7 @@ internal class DepthVideoProbe(
             held = waiting.toList(); waiting.clear()
         }
         held.forEach { release(it.token) }
+        capture?.close()
         // The worker serializes this after any in-flight inference; a stabilizer call still running
         // keeps its own native reference, and later ones see the closed handle and stop.
         if (previous > 0) worker.post { DepthNative.close(previous) }

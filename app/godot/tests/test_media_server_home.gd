@@ -73,22 +73,46 @@ func _run() -> void:
 	check(home.hero.title.text == "Film f0" and home.hero.overview.text.contains("Overview of f0"), "Banner shows the first film's title and overview")
 	home.action(Home.HERO_NEXT)
 	check(home.hero_index == 1 and home.hero.title.text == "Film f1", "Banner arrow shows the next film in place")
-	# Dragging the banner turns it while the trigger is still held, and again on a further drag.
+	# Dragging the banner: the backdrop follows the ray one to one and the next film slides in beside it.
 	var centre: Vector3 = menu.to_local(home.hero.plate.node.global_position) + Vector3(0, 0.05, 0)
 	var aim := func(offset: float) -> Array:
 		var at: Vector3 = menu.to_global(centre + Vector3(offset, 0, 0))
 		var from: Vector3 = menu.to_global(centre + Vector3(offset, 0, 1))
 		return [from, (at - from).normalized()]
+	var area: Vector2 = home.hero.area
 	var ray: Array = aim.call(0.0)
 	check(home.press("right", ray[0], ray[1], true), "The banner takes a press")
-	for offset in [-0.03, -0.08, -0.14]:
+	for offset in [-0.03, -0.08, -0.204]:
 		ray = aim.call(offset); home.move("right", ray[0], ray[1], true)
-	check(home.hero_index == 2 and home.hero.title.text == str(home.slides()[2].title), "Dragging the banner left turns to the next film before release")
-	for offset in [-0.17, -0.20]:
-		ray = aim.call(offset); home.move("right", ray[0], ray[1], true)
+	var picture_mesh: QuadMesh = home.hero.picture.mesh
+	var beside_mesh: QuadMesh = home.hero.beside.mesh
+	check(home.hero_index == 1 and absf(float(home.hero.slide) - 0.15) < 0.002 and absf(picture_mesh.size.x - area.x * 0.85) < 0.002
+		and home.hero.beside.visible and int(home.hero.beside_index) == 2 and absf(beside_mesh.size.x - area.x * 0.15) < 0.002
+		and absf(beside_mesh.center_offset.x - area.x * 0.425) < 0.002 and not home.hero.title.visible and not home.hero.play.node.visible,
+		"Dragging left moves the backdrop with the ray and slides the next film in from the right")
 	ray = aim.call(5.0) # Off the panel on release: the last drag sample still counts.
 	home.release("right", ray[0], ray[1], true)
-	check(home.hero_index == 3 and is_equal_approx(home.hero.plate.node.position.x, Home.LEFT + Home.WIDTH / 2), "A further drag turns once more on release and the banner settles")
+	check(home.hero_index == 1 and float(home.hero.slide_to) == 1.0, "A release past the threshold glides on to the next film")
+	for frame in 60:
+		home.tick(1.0 / 72.0)
+		if home.hero_index == 2: break
+	check(home.hero_index == 2 and float(home.hero.slide) == 0.0 and not home.hero.beside.visible and home.hero.title.visible and home.hero.play.node.visible
+		and absf(picture_mesh.size.x - area.x) < 0.001 and home.hero.title.text == str(home.slides()[2].title), "The glide ends on the next film with its words back")
+	# A short drag back to the right springs back; a whole width turns during the drag.
+	ray = aim.call(0.0); home.press("right", ray[0], ray[1], true)
+	for offset in [0.03, 0.05]:
+		ray = aim.call(offset); home.move("right", ray[0], ray[1], true)
+	check(float(home.hero.slide) < 0.0 and int(home.hero.beside_index) == 1 and absf(beside_mesh.center_offset.x + area.x * (0.5 + float(home.hero.slide) / 2)) < 0.002, "Dragging right shows the previous film on the left")
+	home.release("right", ray[0], ray[1], true); home.settle()
+	check(home.hero_index == 2 and float(home.hero.slide) == 0.0 and not home.hero.beside.visible, "A short drag springs back")
+	ray = aim.call(0.0); home.press("right", ray[0], ray[1], true)
+	for offset in [-0.3, -0.7, -1.1, -1.40]:
+		ray = aim.call(offset); home.move("right", ray[0], ray[1], true)
+	check(home.hero_index == 3 and float(home.hero.slide) > 0.0 and float(home.hero.slide) < 0.1, "A drag of a whole width turns the slide while the trigger is held")
+	for offset in [-1.38, -1.37]:
+		ray = aim.call(offset); home.move("right", ray[0], ray[1], true)
+	home.release("right", ray[0], ray[1], true); home.settle()
+	check(home.hero_index == 3 and float(home.hero.slide) == 0.0, "A slow small rest after the turn settles where it is")
 	check(menu._max_scroll() == 0 and home.max_scroll() > 0, "The home scrolls itself, not the menu's list")
 	# Vertical: the stick steps a section at a time and rows below come into view.
 	var before := visible_targets(menu, Home.LATEST + 100, Home.LATEST + 200)

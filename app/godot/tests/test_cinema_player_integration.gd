@@ -343,21 +343,26 @@ func _recenter_and_saved_seat_routes(world_screen: Transform3D) -> void:
 	check(main.cinema_environment.snapshot().seat == "N10", "Recenter fixture sits in a real non-default seat through the production stick route", main.cinema_environment.ray_hit(main.rays.right_hand[0], main.rays.right_hand[1]))
 	main.xr_camera.position += Vector3(.1, -.07, .03)
 	main.cinema_environment._rotate_around_head(.8)
-	var eye: Vector3 = main.xr_camera.global_position
 	var tracked: Transform3D = main.xr_camera.transform
 	main._show_player_menu()
 	main._on_menu_action("recenter")
-	check(main.xr_camera.global_position.is_equal_approx(eye) and main.cinema_environment.snapshot().seat == "N10",
-		"Player recenter preserves the chosen seat and exact tracked eye position including height")
+	# Seated, recentring puts the eye back on the seat: headset off and on may have moved the head anywhere.
+	check(main.xr_camera.global_position.is_equal_approx(seat_eye) and main.cinema_environment.snapshot().seat == "N10",
+		"Player recenter returns to the chosen seat's eye position")
 	check(main.xr_camera.transform.is_equal_approx(tracked), "Cinema recenter never overwrites the tracked camera local transform")
+	var eye: Vector3 = main.xr_camera.global_position
 	var centre: Array = main.cinema_environment.snapshot().screen.position
 	var direction := Vector3(float(centre[0]), eye.y, float(centre[2])) - eye
 	var forward: Vector3 = -main.xr_camera.global_basis.z
 	forward.y = 0
-	check(forward.normalized().dot(direction.normalized()) > .9999, "Recenter turns toward the screen from the chosen seat")
+	check(absf(wrapf(main.cinema_environment._head_yaw() - float(seat.get("yaw", 0.0)), -PI, PI)) < .001
+		and forward.normalized().dot(direction.normalized()) > .95, "Recenter faces the screen from the chosen seat")
+	# A system recenter (or headset off and on) shifts the tracking origin under the seated viewer.
+	main.xr_camera.position += Vector3(.7, .2, -.9)
 	main._on_system_recentered()
-	check(main.xr_camera.global_position.is_equal_approx(eye) and main.cinema_environment.snapshot().seat == "N10",
-		"System recenter route also preserves the selected seat instead of returning home")
+	check(main.xr_camera.global_position.is_equal_approx(seat_eye) and main.cinema_environment.snapshot().seat == "N10",
+		"System recenter route puts the viewer back in the selected seat instead of returning home")
+	main.xr_camera.transform = tracked; main.cinema_environment.recenter_view()
 	check((main.video.global_transform * main.video.flat_pose).is_equal_approx(world_screen), "Recenter leaves the auditorium screen fixed")
 	var saved := ConfigFile.new(); saved.load(main.settings_path)
 	check(saved.get_value("appearance", "cinema_seat", "") == "N10", "Last seated position is saved globally to disk")
@@ -781,11 +786,14 @@ func _footer_shortcut_routes() -> void:
 		check(main.player_menu.visible and not main.scenery_menu.visible,"Light shortcut acts directly without opening scene settings: "+expected)
 	_tap_footer(main.player_menu.FREE_MOVEMENT)
 	check(main.cinema_environment.interaction=="move" and main._active_menu()==null,"Bottom movement shortcut enters free movement and closes the menu")
+	var seat_before:=str(main.cinema_environment.saved_seat)
 	main._show_player_menu()
 	var movement: Array=main.player_menu._buttons.filter(func(item): return item.target==main.player_menu.FREE_MOVEMENT)
-	check(not movement.is_empty() and movement[0].base_color==main.player_menu.ACCENT,"Reopened movement shortcut shows its active state")
+	check(not movement.is_empty() and str(main.player_menu._tips.get(main.player_menu.FREE_MOVEMENT,""))==main.player_menu.I18n.t("Return to seat"),
+		"While walking the movement shortcut becomes Return to seat")
 	_tap_footer(main.player_menu.FREE_MOVEMENT)
 	check(main.cinema_environment.interaction=="watch" and main.player_menu.visible,"Bottom movement shortcut returns directly to watching")
+	check(not seat_before.is_empty() and main.cinema_environment.snapshot().seat==seat_before,"Return to seat sits the viewer back in the seat they left")
 	_close_menus(); main.rays.clear()
 
 func _tap_footer(target: int) -> void:

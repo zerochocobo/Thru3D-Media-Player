@@ -176,11 +176,11 @@ func _run() -> void:
 	check(menu._adjust_rows[450 + keys.find("gamma")].button.enabled and menu._leaves_layer("gamma"), "Without the mode gamma works as before, with its warning")
 	state.source_size = "1920 x 1080"
 	state.shown_picture = {"size": [3840, 2160], "upscaled": true, "reduced": false}
-	check("Picture: 3840 x 2160 | Super resolution" in menu._info_text(), "The info page shows the enlarged size")
+	check("3840×2160 · Super resolution" in str(menu._info_page()), "The info page shows the enlarged size")
 	state.shown_picture = {"size": [4096, 2048], "upscaled": false, "reduced": true}
-	check("Picture: 4096 x 2048 | Reduced to the output resolution" in menu._info_text(), "The info page shows a picture the cap made smaller")
+	check("4096×2048 · Reduced to the output resolution" in str(menu._info_page()), "The info page shows a picture the cap made smaller")
 	state.shown_picture = {"size": [0, 0], "upscaled": false, "reduced": false}
-	check(not ("Picture:" in menu._info_text()), "Nothing shown yet: no picture line")
+	check(not ("Shown at" in str(menu._info_page())), "Nothing shown yet: no picture row")
 	# The plugins tab: Anime4K's switch first; its mode and level appear beneath it only while it is on.
 	state.picture_quality_available = true
 	state.picture_quality = true

@@ -30,7 +30,7 @@ var use_native_dialogs := not Engine.has_singleton("QuestPlayer")
 
 func setup(owner: Node, target: Node3D) -> void:
 	app=owner; menu=target
-	_targets={"global":app.background,"image":app.photo_background}
+	_targets={"global":app.background,"image":app.photo_background,"model":app.model_background}
 	if Engine.has_singleton("QuestPlayer"): library.platform=Engine.get_singleton("QuestPlayer")
 	library.directory=ProjectSettings.globalize_path(app.settings_path.get_base_dir().path_join("background_library")).simplify_path()
 	add_child(library); library.load_catalog()
@@ -85,7 +85,7 @@ func open(_source: Node3D = null) -> void:
 	_return_rig=app.xr_origin.global_transform
 	_return_browser = is_instance_valid(app.recent_menu) and app.recent_menu.web_browser.active()
 	if _return_browser: app.recent_menu.web_browser.set_scene_suspended(true)
-	for panel in [app.recent_menu,app.video_menu,app.photo_menu,app.music_menu]:
+	for panel in [app.recent_menu,app.video_menu,app.photo_menu,app.music_menu,app.get("model_viewer_bar")]:
 		if is_instance_valid(panel):
 			_return[panel]=panel.visible
 			panel.clear_pointer_visuals(); panel.visible=false
@@ -95,7 +95,8 @@ func open(_source: Node3D = null) -> void:
 	if app.cinema_environment: app.cinema_environment.suspend()
 	if is_instance_valid(app.get("scene_decor")): app.scene_decor.let_go()
 	app._place_menu(menu,true)
-	menu.open("image" if _source==app.photo_menu or app.photo_active else "global")
+	var viewing: bool = is_instance_valid(app.get("model_viewer")) and app.model_viewer.active
+	menu.open("model" if viewing else "image" if _source==app.photo_menu or app.photo_active else "global")
 
 ## A model file pressed in the file browser: the scene menu asks whether it is the scene or a thing in it.
 func offer_model(uri: String,title: String,bytes: int = -1) -> void:
@@ -109,7 +110,9 @@ func close() -> void:
 	var relocated:=not rig.is_equal_approx(_return_rig)
 	for panel in _return:
 		if not is_instance_valid(panel): continue
-		panel.visible=bool(_return[panel]) and not app._cinema_interaction_owns() and not app._vr_passthrough_active()
+		# The viewer's own menu comes back only while the viewer is still open.
+		var gone: bool = panel==app.get("model_viewer_bar") and not app.model_viewer.active
+		panel.visible=bool(_return[panel]) and not gone and not app._cinema_interaction_owns() and not app._vr_passthrough_active()
 		if panel.visible and relocated:
 			# Hidden menus missed the hall's visible-menu placement pass. The cinema
 			# transport owns its own lock conversion; other locks follow the rig frame.
@@ -244,6 +247,8 @@ func snapshot(mode: String) -> Dictionary:
 		state["cottage_screen"] = options
 		state["attic_wand"] = app._attic_wand()
 		state["attic_style"] = app.cottage.style if app.cottage else app._attic_style()
+		state["attic_lift"] = roundi(app._attic_lift()*100.)
+		state["attic_lift_max"] = roundi(preload("res://environments/magic_cottage/workshop.gd").LIFT_MAX*100.)
 		state["screen_edit_locked"] = app.screen_edit_lock.locked()
 	var selected: String=str(library.bindings.get(mode,{}).get("id",background.choice))
 	var status:=_error if not _error.is_empty() else library.error
@@ -253,9 +258,9 @@ func snapshot(mode: String) -> Dictionary:
 	elif status.is_empty():
 		if background.choice=="private_beach" and app.beach_environment.screen_restore_failed: status="Saved screen placement unavailable"
 		elif background.choice=="private_beach" and app.beach_environment.view_restore_failed: status="Saved viewing position unavailable"
-		elif mode!=("image" if app.photo_active else "global"): status="Saved for this mode"
+		elif mode!=("model" if is_instance_valid(app.get("model_viewer")) and app.model_viewer.active else "image" if app.photo_active else "global"): status="Saved for this mode"
 		elif app.temporary_passthrough: status="Temporary passthrough active"
-		elif (app.photo_active and app.photo.geometry!=0) or (not app.photo_active and app.video.geometry!=0): status="Saved; visible after immersive viewing"
+		elif mode!="model" and ((app.photo_active and app.photo.geometry!=0) or (not app.photo_active and app.video.geometry!=0)): status="Saved; visible after immersive viewing"
 	# The card the viewer just chose shows its progress until the scene is actually on screen.
 	var pending: String=str(_pending[mode].next) if _pending.has(mode) else ""
 	if pending.is_empty() and background.choice in ["cinema","private_beach"] and app.cinema_environment and not app.cinema_environment.is_ready and app.cinema_environment.error.is_empty():
@@ -264,7 +269,8 @@ func snapshot(mode: String) -> Dictionary:
 		"busy":library.busy or not _pending.is_empty(),"status":status,"can_import":app.photo_active and app.photo.can_background(),"catalog":library.assets,"reviews":library.reviews,"import_progress":library.import_progress},true)
 	if is_instance_valid(app.get("scene_import")): state["scene_import"]=app.scene_import.snapshot()
 	if is_instance_valid(app.get("scene_decor")) and mode=="global": state["scene_decor"]=app.scene_decor.snapshot()
-	if is_instance_valid(app.get("atmosphere")): state["atmosphere"]=app.atmosphere.snapshot(mode)
+	# The model viewer's scene page is backgrounds only: no weather, no decorating.
+	if is_instance_valid(app.get("atmosphere")) and mode!="model": state["atmosphere"]=app.atmosphere.snapshot(mode)
 	# One light for videos and browser pages; pictures have none.
 	if mode=="global" and app.has_method("mood_light_state"): state["mood_light"]=app.mood_light_state()
 	return state
@@ -304,6 +310,11 @@ func _command(operation: String,value: Variant) -> void:
 			app.scene_import.add(str(value.uri),str(value.title),int(value.get("bytes",-1))); menu.show_added_scene()
 		"model_as_prop":
 			app.scene_decor.add_files([value]); menu.show_decor()
+		"model_view":
+			# Previous and next walk the folder it was picked in.
+			app._open_model_viewer({"uri":str(value.uri),"title":str(value.title),"bytes":int(value.get("bytes",-1))},app._model_folder_rows(),"library")
+		"decor_view":
+			app._open_model_viewer({"id":str(value)},app._model_item_rows(),"decor")
 		"home": app._on_setting_changed("cinema_home",true)
 		"edit_beach_screen":
 			if app.background.choice=="private_beach" and app.beach_environment.is_ready:
@@ -331,7 +342,7 @@ func _command(operation: String,value: Variant) -> void:
 			elif key=="scene_size_fine": app.scene_import.set_size_parts(app.scene_import.library.size_stop(app.scene_import.active_id), float(value.value)/100.0)
 			elif key=="scene_backdrop": app.scene_import.set_backdrop(str(value.value))
 			elif key=="scene_screen_pin": app.scene_import.set_screen_pinned(bool(value.value))
-			elif key in ["attic_wand","attic_style"]: app._on_setting_changed(key,value.value)
+			elif key in ["attic_wand","attic_style","attic_lift"]: app._on_setting_changed(key,value.value)
 			elif key.begins_with("cottage_") and mode=="global" and _background(mode).choice=="magic_cottage": app._on_setting_changed(key,value.value)
 			elif key.begins_with("cinema_") or key.begins_with("beach_"): app._on_setting_changed(key,value.value)
 			else:

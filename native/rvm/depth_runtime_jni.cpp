@@ -299,6 +299,10 @@ struct Depth final {
             // frame-to-frame filter; another value is the hold rate (see set_still_hold).
             char hold[PROP_VALUE_MAX] = {};
             if (__system_property_get("debug.vrpp.depth.still_hold", hold) > 0) stabilizer->set_still_hold(std::strtof(hold, nullptr));
+            // A/B of carrying the depth history only where the picture shows the movement: carry_gate 0 carries it
+            // everywhere as before 2026-12-04; another value is the gray change of a full carry (see kCarryFull).
+            char carry[PROP_VALUE_MAX] = {};
+            if (__system_property_get("debug.vrpp.depth.carry_gate", carry) > 0) stabilizer->set_carry_full(std::strtof(carry, nullptr));
         }
         stabilizer->set_content(cx, cy, cw, ch);
         if (reset) stabilizer->reset();

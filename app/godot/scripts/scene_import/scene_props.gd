@@ -49,6 +49,13 @@ const STICK_MODES := ["move", "shape"]
 const HANDS := ["left_hand", "right_hand"]
 ## Both faces of the box draw, so what shows is about twice this.
 const HALO := Color(0.35, 0.72, 1.0, 0.07)
+## A bare hand feels nothing, so it sees more: brighter under it, warm while it holds.
+const HALO_BARE := Color(0.35, 0.72, 1.0, 0.13)
+const HALO_HELD := Color(1.0, 0.72, 0.3, 0.1)
+## A bare hand holding from afar: the prop rides the hand's ray, and reaching out or drawing in
+## moves it this many times the hand's travel per metre it stood away when taken (at least once).
+const REACH_GAIN := 2.0
+const REACH_RANGE := Vector2(0.15, 15.0)
 ## The two pictures over a prop saying what the stick does now: sideways on the left, forward and back on the right.
 const HINT_GLYPHS := {
 	"turn": '<path d="M18.9 9.4A9 4 0 1 0 20.5 13.4M17 14.1L20.5 13.4 20.5 17M12 1.5V5.5M12 18.5V22.5"/>',
@@ -82,7 +89,8 @@ var items: Array[Dictionary] = []
 ## The prop taken last, for the menu's actions on "this one"; empty when it is gone.
 var selected := {}
 var stick_mode := "move"
-## hand -> {item, offset}: the prop's transform in the hand's space, kept while the hand holds it.
+## hand -> {item, offset, bare, mode}: "rigid" keeps `offset`, the prop's transform in the hand's
+## space; "reach" (a bare hand that took it from afar) keeps where it sits on the ray instead.
 var _holds := {}
 ## Both hands on one prop: {item, start, middle, along, apart}.
 var _pair := {}
@@ -100,6 +108,10 @@ var _picture_task := -1
 ## Tests stand in for the controllers through these: (hand) -> Transform3D or null, (hand) -> [origin, direction] or null.
 var pose_source := Callable()
 var ray_source := Callable()
+## (hand) -> Vector3 or null: where a hand touches things (between a bare hand's pinching fingers);
+## null falls back to the pose's origin. (hand) -> bool: the hand is bare, with no controller in it.
+var touch_source := Callable()
+var bare_source := Callable()
 ## () -> Transform3D or null: the viewer's head, which the hint turns to face.
 var head_source := Callable()
 
@@ -326,17 +338,22 @@ func holding() -> bool:
 
 ## The prop a hand would take: the one it touches, else the nearest one its ray crosses.
 func pick(hand: String) -> Dictionary:
-	var pose: Variant = _pose(hand)
+	return _pick(hand).get("item", {})
+
+## {item, near}: what `pick` finds, and whether the hand touches it rather than points at it.
+## `near_only` leaves the ray out.
+func _pick(hand: String, near_only: bool = false) -> Dictionary:
+	var touch: Variant = _touch(hand)
 	var best := {}
 	var nearest := INF
-	if pose is Transform3D:
+	if touch is Vector3:
 		for item in items:
-			var gap := ((item.node as Node3D).global_position - (pose as Transform3D).origin).length() - _reach(item)
+			var gap := ((item.node as Node3D).global_position - (touch as Vector3)).length() - _reach(item)
 			if gap <= TOUCH and gap < nearest:
 				nearest = gap
 				best = item
-	if not best.is_empty(): return best
-	var ray: Variant = _ray(hand)
+	if not best.is_empty(): return {"item": best, "near": true}
+	var ray: Variant = _ray(hand) if not near_only else null
 	if not ray is Array: return {}
 	for item in items:
 		var to_centre: Vector3 = (item.node as Node3D).global_position - ray[0]
@@ -345,21 +362,27 @@ func pick(hand: String) -> Dictionary:
 		if to_centre.length_squared() - along * along <= _reach(item) * _reach(item) and along < nearest:
 			nearest = along
 			best = item
-	return best
+	return {"item": best, "near": false} if not best.is_empty() else {}
 
 func _reach(item: Dictionary) -> float:
 	return float(item.radius) * (item.node as Node3D).global_basis.get_scale().x
 
-## A grip went down. True when it took a prop (or joined the other hand on one), so nothing else acts on it.
-func press(hand: String) -> bool:
+## A grip went down, or a bare hand pinched or closed. True when it took a prop (or joined the
+## other hand on one), so nothing else acts on it. `near_only`: only what the hand touches (a fist
+## points at nothing). A bare hand taking from afar holds it on its ray ("reach"), not at arm's end.
+func press(hand: String, bare: bool = false, near_only: bool = false) -> bool:
 	if not active or not visible: return false
 	var pose: Variant = _pose(hand)
 	if not pose is Transform3D or _holds.has(hand): return false
 	var other: String = HANDS[1 - HANDS.find(hand)]
 	# With one hand already holding, the second grip anywhere joins it: stretching needs no aim.
-	var item: Dictionary = _holds[other].item if _holds.has(other) else pick(hand)
+	var found: Dictionary = {"item": _holds[other].item, "near": true} if _holds.has(other) else _pick(hand, near_only)
+	var item: Dictionary = found.get("item", {})
 	if item.is_empty(): return false
-	_holds[hand] = {"item": item, "offset": (pose as Transform3D).affine_inverse() * (item.node as Node3D).global_transform}
+	_holds[hand] = {"item": item, "bare": bare, "mode": "reach" if bare and not found.near else "rigid"}
+	if not _anchor(hand):
+		_holds.erase(hand)
+		return false
 	if _holds.size() == 2: _begin_pair(item)
 	selected = item
 	_hover.clear()
@@ -372,12 +395,45 @@ func release(hand: String) -> bool:
 	if not _holds.erase(hand): return false
 	_pair.clear()
 	# The hand that stays keeps the prop where the two left it.
-	for staying in _holds:
-		var pose: Variant = _pose(staying)
-		if pose is Transform3D: _holds[staying].offset = (pose as Transform3D).affine_inverse() * (_holds[staying].item.node as Node3D).global_transform
+	for staying in _holds: _anchor(staying)
 	felt.emit(hand, 0.2)
 	arranged.emit()
 	return true
+
+func held_by(hand: String) -> bool:
+	return _holds.has(hand)
+
+## Notes how the prop sits against the hand now, so it keeps that while the hand moves. False
+## when the hand cannot be followed (no pose, or no ray for a reach).
+func _anchor(hand: String) -> bool:
+	var hold: Dictionary = _holds[hand]
+	var pose: Variant = _pose(hand)
+	if not pose is Transform3D: return false
+	var node: Node3D = hold.item.node
+	if hold.mode == "reach":
+		var ray: Variant = _ray(hand)
+		if not ray is Array: return false
+		var frame := _ray_frame(ray[1])
+		var local: Vector3 = frame.inverse() * (node.global_position - (ray[0] as Vector3))
+		hold.merge({"local": local, "turn": (pose as Transform3D).basis.orthonormalized(), "basis": node.global_basis,
+			"reach": _arm(hand), "gain": maxf(local.length(), 1.0) * REACH_GAIN}, true)
+	else:
+		hold.offset = (pose as Transform3D).affine_inverse() * node.global_transform
+	return true
+
+## The ray's own frame: forward along it, level across.
+static func _ray_frame(direction: Vector3) -> Basis:
+	var forward := direction.normalized()
+	var up := Vector3.UP if absf(forward.dot(Vector3.UP)) < 0.99 else Vector3.BACK
+	return Basis.looking_at(forward, up)
+
+## How far out the hand is from the head, level: reaching out grows it, drawing in shrinks it.
+func _arm(hand: String) -> float:
+	var pose: Variant = _pose(hand)
+	var head: Variant = _head()
+	if not pose is Transform3D or not head is Transform3D: return 0.0
+	var gap: Vector3 = (pose as Transform3D).origin - (head as Transform3D).origin
+	return Vector2(gap.x, gap.z).length()
 
 func drop_all() -> void:
 	var held := not _holds.is_empty()
@@ -407,6 +463,7 @@ func sticks(left: Vector2, right: Vector2, delta: float) -> void:
 	var hand: String = _holds.keys()[0]
 	var stick := left if hand == HANDS[0] else right
 	var hold: Dictionary = _holds[hand]
+	if hold.mode == "reach": return
 	var offset: Transform3D = hold.offset
 	if stick_mode == "shape":
 		var grip: Variant = _pose(hand)
@@ -457,13 +514,26 @@ func follow() -> void:
 		(item.node as Node3D).global_transform = Transform3D(turn * start.basis * factor, middle + turn * (start.origin - (_pair.middle as Vector3)) * factor)
 		return
 	for hand in _holds:
+		var hold: Dictionary = _holds[hand]
 		var pose: Variant = _pose(hand)
-		if pose is Transform3D: (_holds[hand].item.node as Node3D).global_transform = (pose as Transform3D) * (_holds[hand].offset as Transform3D)
+		if not pose is Transform3D: continue
+		var node: Node3D = hold.item.node
+		if hold.mode != "reach":
+			node.global_transform = (pose as Transform3D) * (hold.offset as Transform3D)
+			continue
+		var ray: Variant = _ray(hand)
+		if not ray is Array: continue
+		var local: Vector3 = hold.local
+		var away := clampf(local.length() + (_arm(hand) - float(hold.reach)) * float(hold.gain), REACH_RANGE.x, REACH_RANGE.y)
+		# The wrist turns the prop about its own middle; the ray carries it.
+		var turn := (pose as Transform3D).basis.orthonormalized() * (hold.turn as Basis).inverse()
+		node.global_transform = Transform3D(turn * (hold.basis as Basis), (ray[0] as Vector3) + _ray_frame(ray[1]) * (local.normalized() * away))
 
 ## Shows which prop a grip would take, and lets the hand feel it come under. Public so a test can step it.
 func _point() -> void:
 	var shown := {}
 	var by: String = HANDS[1]
+	var tint := HALO
 	if active and visible and _holds.is_empty():
 		for hand in HANDS:
 			var item := pick(hand)
@@ -473,13 +543,23 @@ func _point() -> void:
 			if shown.is_empty() and not item.is_empty():
 				shown = item
 				by = hand
+				if _bare(hand): tint = HALO_BARE
 	elif not _hover.is_empty(): _hover.clear()
+	# Held by a bare hand: the box stays, warm, where a controller would have felt the take.
+	if active and visible and shown.is_empty():
+		for hand in _holds:
+			if _holds[hand].bare:
+				shown = _holds[hand].item
+				tint = HALO_HELD
+				break
+	((_halo.mesh as BoxMesh).material as StandardMaterial3D).albedo_color = tint
 	_halo.visible = not shown.is_empty()
 	if not shown.is_empty():
 		var node: Node3D = shown.node
 		_halo.global_transform = Transform3D(node.global_basis * Basis.from_scale((shown.extent as Vector3) * 1.04 + Vector3.ONE * 0.001), node.global_position)
-	if active and visible and not _holds.is_empty(): _show_hint(_holds.values()[0].item, _holds.keys()[0])
-	else: _show_hint(shown, by)
+	# The plate speaks of sticks and A/X: nothing for a bare hand.
+	if active and visible and not _holds.is_empty(): _show_hint({} if _holds.values()[0].bare else _holds.values()[0].item, _holds.keys()[0])
+	else: _show_hint({} if _bare(by) else shown, by)
 
 ## The prop the hint stands over right now; empty when it shows nothing. For tests and the debug report.
 func hinted() -> Dictionary:
@@ -564,8 +644,15 @@ func _light() -> void:
 func relight() -> void:
 	_light()
 
+## Turns the key lamp round the upright by `degrees` (the model viewer's light button).
+func turn_key(degrees: float) -> void:
+	_key.rotation_degrees.y = fposmod(_key.rotation_degrees.y + degrees, 360.0)
+
 func _pose(hand: String) -> Variant:
 	if not pose_source.is_null(): return pose_source.call(hand)
+	# A bare hand: its wrist, from the joints (main.gd); null with a controller in that hand.
+	var wrist: Variant = app._prop_hand_pose(hand) if app and app.has_method("_prop_hand_pose") else null
+	if wrist is Transform3D: return wrist
 	var tracker := XRServer.get_tracker(hand) as XRPositionalTracker
 	if tracker == null or not tracker.has_pose("grip") or app == null: return null
 	var grip := tracker.get_pose("grip")
@@ -574,7 +661,19 @@ func _pose(hand: String) -> Variant:
 
 func _ray(hand: String) -> Variant:
 	if not ray_source.is_null(): return ray_source.call(hand)
+	# The pointer ray, a bare hand's included (on Space Pro, the eyes').
+	if app and app.has_method("_device_ray"): return app._device_ray(hand)
 	return app._controller_ray(hand) if app and app.has_method("_controller_ray") else null
+
+func _touch(hand: String) -> Variant:
+	var point: Variant = touch_source.call(hand) if not touch_source.is_null() else (app._prop_touch(hand) if pose_source.is_null() and app and app.has_method("_prop_touch") else null)
+	if point is Vector3: return point
+	var pose: Variant = _pose(hand)
+	return (pose as Transform3D).origin if pose is Transform3D else null
+
+func _bare(hand: String) -> bool:
+	if not bare_source.is_null(): return bare_source.call(hand)
+	return _holds.has(hand) and _holds[hand].bare or (pose_source.is_null() and app != null and app.has_method("_prop_hand_pose") and app._prop_hand_pose(hand) is Transform3D)
 
 func _head() -> Variant:
 	if not head_source.is_null(): return head_source.call()

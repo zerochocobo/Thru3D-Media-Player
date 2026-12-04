@@ -26,7 +26,9 @@ internal class SceneFileImport(
 
     @Synchronized fun start(uri: String, title: String, allowed: Set<String> = extensions): Int {
         if (closed || active != 0) return -1
-        val extension = title.substringAfterLast('.', "").lowercase()
+        val extension = title.substringAfterLast('.', "").lowercase().ifEmpty {
+            Uri.parse(uri).path?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        }
         if (extension !in allowed) return -1
         val id = ids.incrementAndGet(); active = id; bytes = 0; length = -1
         worker.execute {

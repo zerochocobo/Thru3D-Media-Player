@@ -45,16 +45,24 @@ class ComicSpeechPrefetchTest {
             assertTrue(old.failed);assertTrue(pointed.complete);assertTrue(cache.ready("pointed"))
         } finally {release.countDown();cache.close()}
     }
-    @Test fun memoryBudgetAndMissingEosNeverProduceAReusablePartialBuffer(){
-        for(eos in listOf(true,false)){
-            val backend=FakeNarrationBackend();backend.eos=eos
-            val cache=ComicSpeechPrefetch(ComicNarrationSession(SharedNarrationEngine(backend)),{intArrayOf()},{},if(eos)100 else 1024*1024)
-            try {
-                val buffer=cache.prepare(request("a"),false)
-                assertThrows(IllegalStateException::class.java){buffer.read({true}){}}
-                assertFalse(cache.ready("a"));assertTrue(buffer.failed)
-            } finally {cache.close()}
-        }
+    @Test fun memoryBudgetNeverProducesAReusablePartialBuffer(){
+        val backend=FakeNarrationBackend()
+        val cache=ComicSpeechPrefetch(ComicNarrationSession(SharedNarrationEngine(backend)),{intArrayOf()},{},100)
+        try {
+            val buffer=cache.prepare(request("a"),false)
+            assertThrows(IllegalStateException::class.java){buffer.read({true}){}}
+            assertFalse(cache.ready("a"));assertTrue(buffer.failed)
+        } finally {cache.close()}
+    }
+    @Test fun aRunAwayPieceIsCutAtItsBudgetAndTheBubbleStillCompletes(){
+        // Failing it made a book read the paragraph again with the same draws, and run away again.
+        val backend=FakeNarrationBackend();backend.eos=false
+        val cache=ComicSpeechPrefetch(ComicNarrationSession(SharedNarrationEngine(backend)),{intArrayOf()},{},1024*1024)
+        try {
+            val buffer=cache.prepare(request("a"),false);var samples=0
+            buffer.read({true}){samples+=it.size}
+            assertTrue(samples>0);assertTrue(buffer.complete);assertTrue(cache.ready("a"))
+        } finally {cache.close()}
     }
     @Test fun cancelledPlaybackReaderCannotHoldUpTheNextPointedBubble(){
         val backend=FakeNarrationBackend();val entered=CountDownLatch(1);val release=CountDownLatch(1)

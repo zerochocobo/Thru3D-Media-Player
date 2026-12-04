@@ -40,6 +40,8 @@ internal class LocalThumbnailPrefetch(
     private val smb: ((String) -> StreamSource.Reader)? = null,
     private val dlna: ((String, String) -> DlnaThumbnailReader?)? = null,
     private val dlnaChildren: ((String, String, Work) -> JSONArray)? = null,
+    /** The reader thread's priority; the media library's background pictures read at the lowest. */
+    private val priority: Int = Thread.NORM_PRIORITY,
     private val fixture: ((Work) -> Result?)? = null,
 ) : Closeable {
     data class Request(val uri: String, val kind: String, val directoryLimit: Int,
@@ -68,6 +70,12 @@ internal class LocalThumbnailPrefetch(
         var mediaBytes = 0L
         var elapsedMs = 0L
         var result: Result? = null
+        /** What the file showed of itself on the way to its picture, for the library's list rows. */
+        @Volatile var facts: JSONObject? = null
+
+        fun picture(width: Int, height: Int, orientation: Int = 1) {
+            if (width > 0 && height > 0) facts = if (orientation in 5..8) LocalThumbnailPrefetch.facts("image", height, width) else LocalThumbnailPrefetch.facts("image", width, height)
+        }
 
         fun miss(reason: String): Nothing? {
             this.reason = reason
@@ -95,13 +103,15 @@ internal class LocalThumbnailPrefetch(
 
     private val work = AtomicReference<Work?>()
     private val ids = AtomicInteger()
-    private val reader = Executors.newSingleThreadExecutor { Thread(it, "LocalThumbnail").apply { isDaemon = true } }
+    private val reader = Executors.newSingleThreadExecutor { Thread(it, "LocalThumbnail").apply { isDaemon = true; priority = this@LocalThumbnailPrefetch.priority } }
     private val watchdog = ScheduledThreadPoolExecutor(1) { Thread(it, "LocalThumbnailDeadline").apply { isDaemon = true } }
         .apply { removeOnCancelPolicy = true }
     @Volatile private var closed = false
     private var storeFolder = ""
     private var lastTrailNs = 0L
     private val videoUris = LinkedHashMap<String, Uri?>()
+    /** The size and length MediaStore already recorded for those names (it keeps no frame rate). */
+    private val videoFacts = HashMap<String, JSONObject>()
 
     fun request(raw: String): Int {
         if (closed || raw.length > 24000) return -1
@@ -150,6 +160,10 @@ internal class LocalThumbnailPrefetch(
             job.cancelled.set(true)
         } catch (_: RuntimeException) {
             job.reason = "reader_failed"
+        } catch (_: Exception) {
+            // Checked exceptions such as a DLNA server's malformed XML (SAXParseException) would
+            // otherwise escape this executor thread and end the process (Meta crash b25c6abb).
+            job.reason = "reader_failed"
         } finally {
             deadline?.cancel(false)
             job.abort.set(null)
@@ -181,7 +195,7 @@ internal class LocalThumbnailPrefetch(
             JSONObject().put("state", state).put("sampled", job.sampled)
                 .apply {
                     if (finished && PlaybackPrivacy.diagnostics) put("diagnostic", job.diagnostic())
-                    result?.let { put("uri", it.uri).put("size", it.size).put("modified", it.modified).put("entry", it.entry) }
+                    result?.let { put("uri", it.uri).put("size", it.size).put("modified", it.modified).put("entry", it.entry).put("facts", job.facts) }
                 }.toString()
         }
     }
@@ -300,7 +314,7 @@ internal class LocalThumbnailPrefetch(
         val systemPicture = try { videoUri(context, root, file, job)?.let { system(context, it, job) } }
             catch (_: IOException) { null }
             catch (_: RuntimeException) { null }
-        if (systemPicture != null) return systemPicture
+        if (systemPicture != null) { job.facts = videoFacts[file.name]; return systemPicture }
         job.checkActive()
         job.stage = "open"
         job.transport = "file"
@@ -496,7 +510,7 @@ internal class LocalThumbnailPrefetch(
         val relative = file.parentFile?.relativeTo(root)?.invariantSeparatorsPath ?: return null
         val directory = if (relative.isEmpty()) "" else "$relative/"
         val scope = "${job.request.visit}/$directory"
-        if (storeFolder != scope) { storeFolder = scope; videoUris.clear() }
+        if (storeFolder != scope) { storeFolder = scope; videoUris.clear(); videoFacts.clear() }
         if (videoUris.containsKey(file.name)) return videoUris[file.name]
         // Batch only names already visible in this directory. No scan of the MediaStore collection.
         val names = job.request.videoNames.filter { it.length in 1..255 && '/' !in it && '\\' !in it }
@@ -505,17 +519,23 @@ internal class LocalThumbnailPrefetch(
         val selection = "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME} IN (${wanted.joinToString(",") { "?" }})"
         val cancel = CancellationSignal()
         job.interruptible(cancel::cancel) {
-            context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+            context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.DURATION, MediaStore.MediaColumns.ORIENTATION),
                 selection, (listOf(directory) + wanted).toTypedArray(), null, cancel)?.use { cursor ->
                 wanted.forEach { videoUris[it] = null }
                 var count = 0
                 while (count++ < wanted.size && cursor.moveToNext()) {
                     job.checkActive()
-                    videoUris[cursor.getString(1)] = ContentUris.withAppendedId(collection, cursor.getLong(0))
+                    val name = cursor.getString(1)
+                    videoUris[name] = ContentUris.withAppendedId(collection, cursor.getLong(0))
+                    val turned = cursor.getInt(5) % 180 != 0
+                    val width = cursor.getInt(2); val height = cursor.getInt(3)
+                    if (width > 0 && height > 0) videoFacts[name] = facts("video", if (turned) height else width, if (turned) width else height)
+                        .apply { if (cursor.getLong(4) > 0) put("duration_ms", cursor.getLong(4)) }
                 }
             }
         }
-        while (videoUris.size > 256) videoUris.remove(videoUris.keys.first())
+        while (videoUris.size > 256) { val oldest = videoUris.keys.first(); videoUris.remove(oldest); videoFacts.remove(oldest) }
         return videoUris[file.name]
     }
 
@@ -563,10 +583,12 @@ internal class LocalThumbnailPrefetch(
             val preview = ExtendedPhoto.bitmap(file, 512, true, job::checkActive)
             picture = preview.first
             orientation = preview.second[5].toInt()
+            job.picture(preview.second[1].toInt(), preview.second[2].toInt(), orientation)
         } else if (PhotoBitmap.isNative(file)) {
             val bounds = PhotoBitmap.bounds(file)
             val sample = sampleSize(bounds.outWidth, bounds.outHeight, MAX_PHOTO_PIXELS) ?: return null
             orientation = PhotoBitmap.orientation(file)
+            job.picture(bounds.outWidth, bounds.outHeight, orientation)
             picture = PhotoBitmap.region(file, 0, 0, bounds.outWidth, bounds.outHeight, sample, job::checkActive)
         } else return decodePlatformPhoto(ImageDecoder.createSource(file), job)
         return try { encode(picture, orientation, job) } finally { picture.recycle() }
@@ -576,6 +598,7 @@ internal class LocalThumbnailPrefetch(
         val picture = try {
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 job.checkActive()
+                job.picture(info.size.width, info.size.height)
                 val sample = sampleSize(info.size.width, info.size.height, MAX_PHOTO_PIXELS)
                     ?: error("Image too large for background preview")
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -591,6 +614,13 @@ internal class LocalThumbnailPrefetch(
         val data = if (partial) exif?.thumbnail?.takeIf { it.size in 1..65536 } ?: return null else payload
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        // A large JPEG shows its embedded preview: its own size is in the EXIF, not the preview's.
+        if (!partial) job.picture(bounds.outWidth, bounds.outHeight, orientation)
+        else exif?.let {
+            val width = it.getAttributeInt(ExifInterface.TAG_PIXEL_X_DIMENSION, 0).takeIf { value -> value > 0 } ?: it.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0)
+            val height = it.getAttributeInt(ExifInterface.TAG_PIXEL_Y_DIMENSION, 0).takeIf { value -> value > 0 } ?: it.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0)
+            job.picture(width, height, orientation)
+        }
         if (bounds.outMimeType != "image/jpeg") return null
         val sample = sampleSize(bounds.outWidth, bounds.outHeight) ?: return null
         job.checkActive()
@@ -663,6 +693,9 @@ internal class LocalThumbnailPrefetch(
         private const val NETWORK_VIDEO_BYTES = 4 * 1024 * 1024
         private const val DLNA_FOLDER_COVER_BYTES = 512 * 1024
         private const val MAX_PHOTO_PIXELS = 128_000_000L
+
+        internal fun facts(kind: String, width: Int, height: Int): JSONObject =
+            JSONObject().put("kind", kind).put("width", width).put("height", height)
 
         internal fun sampleSize(width: Int, height: Int, maxPixels: Long = 40_000_000L): Int? {
             if (width !in 1..65535 || height !in 1..65535 || width.toLong() * height > maxPixels) return null

@@ -13,6 +13,7 @@ func sync_effects() -> void:
 const UiTheme := preload("res://scripts/ui_theme.gd")
 const Sites := preload("res://scripts/web_video_sites.gd")
 const ChineseInput := preload("res://scripts/chinese_input.gd")
+const LocalMediaLibrary := preload("res://scripts/local_media_library.gd")
 var _chinese_mode := -1
 var _keyboard_seen := 0
 var _keyboard_target := {}
@@ -344,6 +345,7 @@ func close(force_release: bool = false) -> void:
 	menu.system_text_input.cancel("web_browser")
 	if (opened or force_release) and supported() and not retaining: menu.platform.web_browser_action("hibernate")
 	opened = false; handoff = false; handoff_waiting_pause = false; pause_started = 0
+	LocalMediaLibrary.set_busy(menu.platform, "web", false)
 	opening = false; window_action.clear()
 	handoff_context.clear()
 	# Hidden windows hold a stale world pose relative to the current head.
@@ -391,6 +393,7 @@ func tick() -> void:
 		if not parsed is Dictionary: return
 		_status_raw = raw; data = parsed
 	_record_webpage_playback()
+	LocalMediaLibrary.set_busy(menu.platform, "web", data.get("videos", []).any(func(item): return item is Dictionary and item.get("playing", false)))
 	_track_downloads()
 	_track_page_notice()
 	if not download_notice.is_empty() and Time.get_ticks_msec() >= int(download_notice.until):

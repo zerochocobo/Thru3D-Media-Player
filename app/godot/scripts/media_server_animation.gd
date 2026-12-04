@@ -3,7 +3,7 @@ extends RefCounted
 const Methods := preload("res://scripts/platform_methods.gd")
 const Track := preload("res://scripts/media_artwork_track.gd")
 const DWELL_MS := 250
-const MAX_PLAYING := 3
+const MAX_PLAYING := 4
 const ROTATE_MS := 12000
 var _owner: WeakRef
 var focus := {}:

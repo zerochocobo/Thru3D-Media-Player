@@ -13,6 +13,10 @@ const MAX_ITEMS := 128
 const MAX_PLACED := 32
 const MAX_MODEL_BYTES := 128 * 1024 * 1024
 const MAX_IMAGE_BYTES := 64 * 1024 * 1024
+## Models only looked at in the model viewer, not kept in My items: the most there are, and the
+## most room they take; past either the one seen longest ago goes.
+const MAX_VIEWED := 10
+const MAX_VIEWED_BYTES := 1024 * 1024 * 1024
 var directory := "user://scene_props"
 var platform: Object
 var items := {}
@@ -21,13 +25,27 @@ var places := {}
 var busy := false
 var error := ""
 var adding := ""
+## Whether the file being copied in goes into My items (false: the model viewer, recently viewed only).
+var _adding_kept := true
 var _request := 0
 var _connected: Object
 var _thread: Thread
 
-static func kind_of(title: String) -> String:
+static func _extension(title: String, uri: String = "") -> String:
 	var extension := title.get_extension().to_lower()
+	if extension.is_empty() and not uri.is_empty():
+		extension = uri.get_slice("?", 0).get_slice("#", 0).uri_decode().get_extension().to_lower()
+	return extension
+
+static func kind_of(title: String, uri: String = "") -> String:
+	var extension := _extension(title, uri)
 	return "model" if extension in MODELS else "image" if extension in IMAGES else ""
+
+static func _local_path(uri: String) -> String:
+	var path := uri.trim_prefix("file://").uri_decode()
+	if OS.get_name() == "Windows" and path.begins_with("/") and path.length() > 2 and path[2] == ":":
+		path = path.trim_prefix("/")
+	return path
 
 func _sources() -> String:
 	return directory.path_join("sources")
@@ -57,7 +75,10 @@ func load_catalog() -> void:
 		var kind := kind_of(str(item.file))
 		if kind.is_empty() or not FileAccess.file_exists(_sources().path_join(str(item.file))): continue
 		items[str(id)] = {"title": str(item.get("title", "")).left(160), "name": str(item.get("name", "")).left(255), "file": str(item.file),
-			"bytes": int(item.get("bytes", 0)), "added": int(item.get("added", 0)), "kind": kind}
+			"bytes": int(item.get("bytes", 0)), "added": int(item.get("added", 0)), "kind": kind,
+			# Written before the model viewer: everything was in My items, and nothing had been viewed.
+			"kept": bool(item.get("kept", true)), "seen": int(item.get("seen", 0))}
+		if item.get("up") is Array and item.up.size() == 2 and int(item.up[0]) in [0, 1, 2]: items[str(id)]["up"] = [int(item.up[0]), 1 if float(item.up[1]) >= 0.0 else -1]
 		if (item.get("triangles") is float or item.get("triangles") is int) and is_finite(item.triangles) and item.triangles > 0: items[str(id)]["triangles"] = int(item.triangles)
 	var kept: Variant = parser.data.get("places")
 	if not kept is Dictionary: return
@@ -84,10 +105,11 @@ func note_triangles(id: String, triangles: int) -> void:
 	items[id]["triangles"] = triangles
 	save_catalog()
 
-## Newest first, each with how many of it stand in `place`.
+## My items, newest first, each with how many of it stand in `place`. Models only viewed are not among them.
 func rows(place: String = "") -> Array:
 	var result: Array = []
 	for id in items:
+		if not items[id].get("kept", true): continue
 		var item: Dictionary = items[id].duplicate()
 		item["id"] = id
 		item["thumb"] = FileAccess.file_exists(thumbnail_path(id))
@@ -95,6 +117,75 @@ func rows(place: String = "") -> Array:
 		result.append(item)
 	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.added) > int(b.added) or (int(a.added) == int(b.added) and str(a.id) > str(b.id)))
 	return result
+
+## Models opened in the model viewer, the one seen last first, kept or not.
+func recent() -> Array:
+	var result: Array = []
+	for id in items:
+		if int(items[id].get("seen", 0)) <= 0: continue
+		var item: Dictionary = items[id].duplicate()
+		item["id"] = id
+		item["thumb"] = FileAccess.file_exists(thumbnail_path(id))
+		result.append(item)
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.seen) > int(b.seen) or (int(a.seen) == int(b.seen) and str(a.id) > str(b.id)))
+	return result
+
+## The copy already made of a picked file (same name, same size); empty when there is none.
+func find(title: String, bytes: int) -> String:
+	if bytes <= 0: return ""
+	for id in items:
+		if int(items[id].bytes) == bytes and str(items[id].get("name", "")) == title: return id
+	return ""
+
+## The model viewer opened this one now: it leads recently viewed, and the oldest of those only
+## viewed go past the limits.
+func seen(id: String) -> void:
+	if not items.has(id): return
+	# Later than any before it, even within the same second.
+	var latest := 0
+	for other in items: latest = maxi(latest, int(items[other].get("seen", 0)))
+	items[id]["seen"] = maxi(int(Time.get_unix_time_from_system()), latest + 1)
+	trim(id)
+	save_catalog()
+	changed.emit()
+
+## Removes the models only viewed (not kept) past MAX_VIEWED or MAX_VIEWED_BYTES, oldest first; never `keep`.
+func trim(keep: String = "", cache_dir: String = "") -> Array:
+	var viewed: Array = items.keys().filter(func(id: String) -> bool: return not items[id].get("kept", true) and id != keep)
+	viewed.sort_custom(func(a: String, b: String) -> bool: return int(items[a].get("seen", 0)) < int(items[b].get("seen", 0)))
+	var total := 0
+	for id in items:
+		if not items[id].get("kept", true): total += int(items[id].bytes)
+	var count := viewed.size() + (1 if items.has(keep) and not items[keep].get("kept", true) else 0)
+	var gone: Array = []
+	for id in viewed:
+		if count <= MAX_VIEWED and total <= MAX_VIEWED_BYTES: break
+		gone.append(id)
+		count -= 1
+		total -= int(items[id].bytes)
+	if not gone.is_empty(): remove(gone, cache_dir)
+	return gone
+
+## "Add to My items" in the model viewer: the copy already here is kept, nothing is copied again.
+func keep(id: String) -> bool:
+	if not items.has(id) or items[id].get("kept", true): return false
+	items[id]["kept"] = true
+	items[id]["added"] = int(Time.get_unix_time_from_system())
+	if not save_catalog():
+		items[id]["kept"] = false
+		error = "Could not save decoration"
+		return false
+	changed.emit()
+	return true
+
+## The face the viewer last stood a model on: its own axis (0-2) and which way along it is up.
+func remember_up(id: String, up: Array) -> void:
+	if not items.has(id) or up.size() != 2: return
+	var value := [clampi(int(up[0]), 0, 2), 1 if float(up[1]) >= 0.0 else -1]
+	if items[id].get("up", [1, 1]) == value: return
+	if value == [1, 1]: items[id].erase("up")
+	else: items[id]["up"] = value
+	save_catalog()
 
 func placed(place: String) -> Array:
 	return places.get(place, [])
@@ -129,15 +220,18 @@ func progress() -> float:
 	if _request > 0 and Methods.supports(platform, "scene_file_import_progress"): return clampf(float(platform.scene_file_import_progress(_request)), -1.0, 1.0)
 	return -1.0 if busy else 0.0
 
-## Starts copying one picked file (media-library URI or a local path) into the library.
-func add(uri: String, title: String, bytes: int = -1) -> bool:
+## Starts copying one picked file (media-library URI or a local path) into the library. `kept`:
+## it goes into My items; false for one the model viewer opens, which stays among recently viewed.
+func add(uri: String, title: String, bytes: int = -1, kept: bool = true) -> bool:
 	if busy: return false
 	error = ""
-	var kind := kind_of(title)
-	for id in items:
-		if bytes > 0 and int(items[id].bytes) == bytes and str(items[id].get("name", "")) == title:
-			added.emit(id, false)
-			return false
+	var kind := kind_of(title, uri)
+	var known := find(title, bytes)
+	if not known.is_empty():
+		# Picked for My items after it was only viewed: it is kept now.
+		if kept: keep(known)
+		added.emit(known, false)
+		return false
 	if kind.is_empty(): error = "Unsupported file for decoration"
 	elif items.size() >= MAX_ITEMS: error = "My items is full"
 	elif bytes > (MAX_MODEL_BYTES if kind == "model" else MAX_IMAGE_BYTES): error = "File is too large to place"
@@ -145,12 +239,15 @@ func add(uri: String, title: String, bytes: int = -1) -> bool:
 		changed.emit()
 		return false
 	adding = title
+	_adding_kept = kept
 	var method := "import_prop_file" if Methods.supports(platform, "import_prop_file") else "import_scene_file" if kind == "model" and Methods.supports(platform, "import_scene_file") else ""
 	if not method.is_empty():
 		if _connected != platform:
 			_connected = platform
 			platform.connect("scene_file_imported", _on_imported)
-		_request = int(platform.call(method, uri, title))
+		var ext := _extension(title, uri)
+		var transfer := title if not title.get_extension().is_empty() or ext.is_empty() else "%s.%s" % [title, ext]
+		_request = int(platform.call(method, uri, transfer))
 		if _request > 0:
 			busy = true
 			changed.emit()
@@ -158,7 +255,7 @@ func add(uri: String, title: String, bytes: int = -1) -> bool:
 		error = "Could not copy file"
 		changed.emit()
 		return false
-	var path := uri.trim_prefix("file://")
+	var path := _local_path(uri)
 	if platform != null or not FileAccess.file_exists(path):
 		error = "Could not copy file"
 		changed.emit()
@@ -221,6 +318,7 @@ func _finish(result: Dictionary) -> void:
 	elif items.has(id):
 		DirAccess.remove_absolute(saved)
 		landed = id
+		if _adding_kept and not items[id].get("kept", true): keep(id)
 	else:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_sources()))
 		var file := "%s.%s" % [id, saved.get_extension().to_lower()]
@@ -229,7 +327,8 @@ func _finish(result: Dictionary) -> void:
 		if DirAccess.rename_absolute(saved, target) != OK and DirAccess.copy_absolute(saved, target) != OK: error = "Could not copy file"
 		if FileAccess.file_exists(saved): DirAccess.remove_absolute(saved)
 		if error.is_empty():
-			items[id] = {"title": adding.get_basename().left(160), "name": adding.left(255), "file": file, "bytes": int(result.get("bytes", 0)), "added": int(Time.get_unix_time_from_system()), "kind": kind}
+			items[id] = {"title": adding.get_basename().left(160), "name": adding.left(255), "file": file, "bytes": int(result.get("bytes", 0)), "added": int(Time.get_unix_time_from_system()), "kind": kind,
+				"kept": _adding_kept, "seen": 0}
 			if save_catalog():
 				landed = id
 				fresh = true

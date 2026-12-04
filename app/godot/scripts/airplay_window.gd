@@ -6,6 +6,7 @@ const Methods := preload("res://scripts/platform_methods.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const LocalMediaLibrary := preload("res://scripts/local_media_library.gd")
 var geometry := 0
 var stereo_sbs := false
 var top_bottom := false
@@ -235,6 +236,7 @@ func _attach_display(data: Dictionary) -> bool:
 		if not platform.airplay_receiver_attach(epoch, texture.get_external_texture_id()):
 			retained.erase(epoch); texture = null; return false
 	_display_attached = true
+	LocalMediaLibrary.set_busy(platform, "airplay", true)
 	_attached_at = Time.get_ticks_msec()
 	return true
 
@@ -256,6 +258,7 @@ func _clear() -> bool:
 		_destroy_layers()
 	epoch = 0; texture = null
 	_display_attached = false; _display_stopping = false
+	LocalMediaLibrary.set_busy(platform, "airplay", false)
 	for window in pip.windows.values(): window.image_material.set_shader_parameter("video_texture", null)
 	pip.clear()
 	ending = false
@@ -347,6 +350,7 @@ func _park_display() -> bool:
 	if Methods.supports(platform, "airplay_receiver_suspend") and not platform.airplay_receiver_suspend(epoch): return false
 	_destroy_layers()
 	texture = null; _display_attached = false; _display_stopping = false
+	LocalMediaLibrary.set_busy(platform, "airplay", false)
 	for window in pip.windows.values():
 		window.image_material.set_shader_parameter("video_texture", null); window.set_compositor(false); window.frame.visible = false
 	return true

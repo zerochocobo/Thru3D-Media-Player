@@ -84,7 +84,7 @@ func _draw_row(slot: int, row: Dictionary, centre: Vector2) -> void:
 	menu._icon(str(row.get("icon", "video")), Vector3(-width * 0.5 + 0.036, 0, 0.005), 0.036, menu.FOLDER if row.get("icon", "") == "folder" else menu.MUTED, node)
 	if not row.has("uri"): return
 	var info: Dictionary = menu.Presentation.info(row, menu.catalog, true)
-	var source: String = menu.Presentation.source_icon(row)
+	var source: String = menu.Presentation.badge_icon(row)
 	var inset := 0.032 if not source.is_empty() else 0.0
 	if not source.is_empty(): menu._icon(source, Vector3(left + 0.012, -0.022, 0.005), 0.026, menu.UiTheme.color("label"), node)
 	var available_width := width - 0.095 - inset

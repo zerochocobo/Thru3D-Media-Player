@@ -13,7 +13,8 @@ const BELFAST := "res://backgrounds/belfast_sunset_puresky.jpg"
 const MORNING := "res://backgrounds/kloppenheim_06_puresky.jpg"
 const NIGHT := "res://backgrounds/eso0932a.jpg"
 const BUILTINS := {"belfast": BELFAST, "morning": MORNING, "night": NIGHT}
-const CHOICES := ["belfast", "morning", "night", "dark", "passthrough", "custom", "cinema", "private_beach", "magic_cottage"]
+## "wireframe" is the model viewer's line-drawn space: no picture at all, its floor is drawn by the viewer.
+const CHOICES := ["belfast", "morning", "night", "dark", "passthrough", "custom", "cinema", "private_beach", "magic_cottage", "wireframe"]
 var directory := "user://backgrounds"
 var library_directory := "user://background_library"
 var choice := "belfast"

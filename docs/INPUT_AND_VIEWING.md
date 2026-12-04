@@ -93,3 +93,11 @@ Space lock is off by default and available in VR screen settings or an unassigne
 ## 0.19.7 PICO recoverable native-hand trial
 
 The experimental entry is off by default, is offered only in a PICO build on Android 16, and applies for one launch after a confirming restart. Requests expire after two minutes; a trial without a valid selection in 20 focused seconds restarts to the default joint recognizer. PICO relaunch uses a separate process after the old one exits. PICO float pinches use 0.8/0.25 hysteresis; joint-recognizer release/repress debounce is 250 ms. Later launches use the default path. PICO controller/hand manifest entries are retained for all PICO launches by the release decision. This is a recoverable experiment, not a claim that PICO hand interaction is fixed, and it does not add eye-tracked pointing. See [source correspondence](source-snapshots/0.19.7.json) for mixed-generation APKs.
+
+## 0.19.8 input and viewing
+
+An external mouse controls a head-origin right-hand pointer; it stays within 48° of view. Defaults are left click = trigger, right click = grip, wheel = right-stick up/down (150 ms per notch); buttons can be remapped and a physical right controller takes back control. Bare-hand input also works for book pages/menus, disc menus and passthrough-window drawing.
+
+PICO Space Pro (PICO Android 16 / OS 6) now requests eye-gaze and hand-interaction support on launch. With permission, gaze aims and PICO system trigger_click pinches select; hand motion while holding drags after a 3 cm dead zone. If gaze permission is declined, hand rays remain available; other PICO models retain their existing path. The earlier experimental restart toggle is hidden on Space Pro. This supersedes the 0.19.7 trial behavior above on Space Pro only and is not an all-PICO hand-tracking fix or device acceptance claim.
+
+Wizard’s Attic Floating seat spans 0–60 cm, shared between styles. Cinema recentering/large tracking jumps return seated viewing to the seat; its free-move button returns to the previous seat. Beach tracking jumps restore the prior position and free movement can return to the prior viewing spot.

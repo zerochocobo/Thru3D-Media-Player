@@ -25,14 +25,16 @@ from onnx import numpy_helper
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'build/rvm/mnn/rvm.fused.u8.onnx'
 STATES = {'d1': (8, 20, 40, 64), 'd1w': (8, 20, 40, 64), 'd12': (8, 10, 40, 64), 'd12s': (8, 10, 40, 64),
-          'd2n32': (8, 16, 40, 64)}
+          'd2n32': (8, 16, 40, 64), 'se120': (8, 20, 40, 64),
+          'r1n4': (4, 20, 40, 64), 'se120_r1n4': (4, 20, 40, 64),
+          'se120_d23': (8, 12, 24, 64), 'se120_r1n4_d23': (4, 12, 24, 64)}
 
 
 def r(a, b):
     return list(range(a, b))
 
 
-def slim(model, variant):
+def slim(model, variant, selected_channels=None):
     g = model.graph
     inits = {i.name: i for i in g.initializer}
     node = {n.name: n for n in g.node}
@@ -57,6 +59,50 @@ def slim(model, variant):
 
     def top(score, count):
         return sorted(np.argsort(-score)[:count].tolist())
+
+    def choose(name, score, count):
+        if selected_channels is None:
+            return top(score, count)
+        chosen = sorted(selected_channels[name])
+        if len(set(chosen)) != count or len(chosen) != count or min(chosen) < 0 or max(chosen) >= len(score):
+            raise ValueError(f'Invalid retained channels for {name}')
+        return chosen
+
+    if variant in ('se120', 'r1n4', 'se120_r1n4', 'se120_d23', 'se120_r1n4_d23'):
+        if weight('Conv_260_part0').shape[0] != 8 or weight('Conv_290').shape[:2] != (8, 19):
+            raise ValueError('This variant requires the trained d1 graph before RGBA conversion')
+        if variant.startswith('se120'):
+            for reduce, expand in [('Conv_139', 'Conv_141'), ('Conv_153', 'Conv_155')]:
+                keep = choose(expand, np.abs(weight(expand)).sum((0, 2, 3)), 120)
+                conv(reduce, keep)
+                conv(expand, r(0, weight(expand).shape[0]), keep)
+        if variant.endswith('_d23'):
+            for stage, old, keep_count, gates, next_stage in [
+                ('Conv_200', 40, 24, ('Conv_206_part0', 'Conv_206_part1', 'Conv_211'), 'Conv_230'),
+                ('Conv_230', 20, 12, ('Conv_236_part0', 'Conv_236_part1', 'Conv_241'), 'Conv_260'),
+            ]:
+                consumers = [next_stage + '_part0', next_stage + '_part1']
+                score = sum(np.abs(weight(c)).sum((0, 2, 3)) for c in consumers)
+                direct = choose(stage + '/direct', score[:old], keep_count)
+                hidden = choose(stage + '/hidden', score[old:old * 2], keep_count)
+                conv(stage + '_part0', direct)
+                conv(stage + '_part1', hidden)
+                for gate in gates:
+                    conv(gate, hidden, hidden + [old + k for k in hidden])
+                selected = direct + [old + k for k in hidden] + r(old * 2, len(score))
+                for child in consumers:
+                    conv(child, r(0, weight(child).shape[0]), selected)
+        if 'r1n4' in variant:
+            score = np.abs(weight('Conv_290')).sum((0, 2, 3))
+            direct = choose('Conv_260/direct', score[:8], 4)
+            recurrent = choose('Conv_260/hidden', score[8:16], 4)
+            conv('Conv_260_part0', direct)
+            conv('Conv_260_part1', recurrent)
+            gates_in = recurrent + [8 + k for k in recurrent]
+            for name in ('Conv_266_part0', 'Conv_266_part1', 'Conv_271'):
+                conv(name, recurrent, gates_in)
+            conv('Conv_290', r(0, 8), direct + [8 + k for k in recurrent] + r(16, 19))
+        return finish(g, variant)
 
     if variant in ('d12s', 'd2n32'):
         # Trained d1: decode1 is 8 wide, output block 8. decode2 splits into a2 | b2 (20 each);

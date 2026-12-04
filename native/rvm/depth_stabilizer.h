@@ -15,7 +15,8 @@ namespace quest {
  *     temporal history within the same RGB shot);
  *  3. VVPS stabilizer: only the low-frequency base (box, min(h,w)/16) is smoothed in time and
  *     the current frame's detail is always re-added; the previous base is first moved by the
- *     global shift (phase correlation) and blended per tile by the motion-compensated gray
+ *     global shift (phase correlation) where the picture shows that movement (kCarryFull; PTMediaServer
+ *     moves all of it) and blended per tile by the motion-compensated gray
  *     residual (evidence gate), after a bounded affine match;
  *  4. foreground dilated by round(w/512) px (soft_shift hole fill).
  * Beyond PTMediaServer, the scene is the unit of depth (set_still_hold, on by default). Inside a
@@ -61,6 +62,9 @@ public:
      * holds still (0 turns the scene lock and the scene anchor off: the frame-to-frame filter of
      * before, 0.15 at speed 1.5, each frame stretched to its own band). See the class comment. */
     void set_still_hold(float rate) { still_hold_ = rate > 0 ? std::min(rate, 1.f) : 0.f; }
+    /** Gray levels of explained change for a full carry of the history with the global shift (see
+     * kCarryFull); 0 carries it everywhere, as before 2026-12-04. */
+    void set_carry_full(float levels) { carry_full_ = levels > 0 ? levels : 0.f; }
     /** Frames that repeated the previous map because the model's output was flat. */
     uint64_t flat_frames() const { return flat_frames_; }
     /** Frames whose scale and offset were fitted to the scene's map (scene anchor). */
@@ -84,6 +88,15 @@ public:
     // still, and its scale stay within this factor of the band's, to be fitted; else the scene's last
     // scale is used. The scale returns to the band's at kAnchorRecentre per frame.
     static constexpr float kAnchorCorrelation = 0.5f, kAnchorScaleRange = 2.5f, kAnchorRecentre = 0.01f;
+    // The base history follows the global shift only where the picture shows that it moved: in each cell
+    // of the small grid (3 x 3 box), by how much closer its gray is to the shifted previous frame than to
+    // the unshifted one, fully at kCarryFull gray levels (0-255). An even area (a dark coat, a sky) cannot
+    // show a movement, and carried there at the scene hold the history drifted past the model, which kept
+    // its layout: Foundation S01E02 4:58-14:00, still tiles 1.48 -> 1.17 px in 2 s (worst 5% 4.92 -> 4.00),
+    // the whole picture 0.95 -> 0.53, worst window 22.4 -> 14.0 px. On 3,404 pan frames depth edges stay as
+    // close to the model's own as on still frames (+0.07 px both); carrying nowhere left them behind
+    // (+0.32, worst 5% 6.7 -> 8.1). (research/video_depth_replay/stab_variants.py g3c, pan_follow.py)
+    static constexpr float kCarryFull = 3.0f;
     // A band narrower than this share of the shot's band is a failed frame, not a flat scene.
     static constexpr float kFlatBand = 0.02f;
     // Parameters (PTMediaServer defaults).
@@ -124,7 +137,8 @@ public:
 private:
     int w_, h_, sw_, sh_;
     bool have_band_ = false, initialized_ = false, have_small_ = false;
-    float speed_ = 1.f, still_hold_ = kSceneHold;
+    float speed_ = 1.f, still_hold_ = kSceneHold, carry_full_ = kCarryFull;
+    std::vector<float> moved_small_, moved_box_, moved_; // carry weight: small grid, boxed, model grid
     bool flat_ = false;
     bool anchored_ = false, have_scale_ = false; // scene anchor: this frame was fitted; the scene has a scale
     float scale_s_ = 1.f, scale_b_ = 0.f; // the scale and offset last fitted in this scene
@@ -159,6 +173,7 @@ private:
     void band(const float* inv, int frame_step);
     bool anchor(const float* inv, int frame_step);
     void stabilize(int frame_step);
+    void carry_where_moved(); // base_warp_ back towards base_prev_ where the picture shows no movement
 };
 
 } // namespace quest

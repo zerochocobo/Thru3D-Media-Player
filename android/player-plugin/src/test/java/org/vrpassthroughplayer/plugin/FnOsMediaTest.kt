@@ -47,4 +47,44 @@ class FnOsMediaTest {
             }
         }
     }
+
+    @Test fun homeRowsAndActorsMatchWhatFnOsAnswers() {
+        // Shapes as the fnOS media server answered them on 2026-12-03.
+        val latest = JSONArray()
+            .put(JSONObject().put("Id", "folder").put("Name", "Recordings").put("Type", "CollectionFolder").put("IsFolder", true))
+            .put(JSONObject().put("Id", "film").put("Name", "Film").put("Type", "Movie").put("RunTimeTicks", 1120000000L)
+                .put("ImageTags", JSONObject().put("Primary", "p1")).put("BackdropImageTags", JSONArray().put("p1")))
+            .put(JSONObject().put("Id", "show").put("Name", "Show").put("Type", "Series").put("IsFolder", true)
+                .put("ImageTags", JSONObject().put("Primary", "s1").put("Backdrop", "s1")).put("BackdropImageTags", JSONArray().put("s1")))
+        val film = JSONObject().put("Id", "film").put("Name", "Film").put("Type", "Movie").put("Overview", "About")
+            .put("ImageTags", JSONObject().put("Primary", "p1")).put("BackdropImageTags", JSONArray().put("p1"))
+            .put("People", JSONArray().put(JSONObject().put("Id", "actor").put("Name", "Misaki").put("Type", "Actor").put("PrimaryImageTag", "Person")))
+        MediaServerClientTest.Fixture { request, headers, _ ->
+            val route = request.substringAfter(' ').substringBefore(' ')
+            val body: String? = when {
+                route == "/Users/viewer" -> JSONObject().put("Configuration", JSONObject().put("LatestItemsExcludes", JSONArray())).toString()
+                route == "/Users/viewer/Views" -> JSONObject().put("Items", JSONArray().put(JSONObject().put("Id", "lib").put("Name", "MOVIE"))).toString()
+                route.startsWith("/Users/viewer/Items/Latest?") && "ParentId=lib" in route -> latest.toString()
+                route == "/Users/viewer/Items/film" -> film.toString()
+                else -> null
+            }
+            val allowed = headers["x-emby-authorization"].orEmpty().contains("Token=\"fixture\"")
+            if (allowed && body != null) MediaServerClientTest.Reply(200, body = body.toByteArray())
+            else MediaServerClientTest.Reply(200, body = "<!doctype html><html></html>".toByteArray()) // fnOS answers unknown routes with its web page.
+        }.use { server ->
+            val account = MediaServerAccount("vr", "fnOS", server.url, "fixture", "fnos", "viewer")
+            MediaServerHttp(account).use { http ->
+                val client = mediaClient(account, http) as EmbyClient
+                assertTrue(client.capabilities().getBoolean("home_latest"))
+                val items = client.homeLatest().getJSONArray("latest").getJSONObject(0).getJSONArray("items")
+                assertEquals(listOf("film", "show"), items.objects().map { it.getString("id") })
+                assertTrue(items.getJSONObject(0).getJSONObject("image_variants").has("Backdrop"))
+                val detail = client.detail("film")
+                val actor = detail.getJSONArray("performers").getJSONObject(0)
+                assertEquals("Misaki", actor.getString("name"))
+                assertFalse(actor.getBoolean("has_cover"))
+                assertEquals("/Items/film/Images/Backdrop", client.image("film", "Backdrop", 0, "p1", 1024).path)
+            }
+        }
+    }
 }

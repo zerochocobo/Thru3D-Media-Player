@@ -1,6 +1,9 @@
 #pragma once
 #include "original_frame_core.h"
+#include <cstdint>
+#include <cstdlib>
 #include <functional>
+#include <utility>
 #include <string_view>
 
 namespace quest::capture {
@@ -18,6 +21,10 @@ struct ThumbnailInput {
     int reads = 0;
     const char* issue = "input_unavailable";
     AVCodecID codec_id = AV_CODEC_ID_NONE;
+    // The video stream's own size, rate and colour, for the library's list rows (describe_video).
+    int video_width = 0, video_height = 0;
+    double video_fps = 0;
+    const char* video_hdr = "";
     AVFormatContext* format = nullptr;
     AVIOContext* io = nullptr;
 
@@ -84,6 +91,37 @@ struct ThumbnailInput {
     }
 };
 
+// What the container says of one video stream: upright size, frame rate and HDR kind. Nothing is read.
+inline void describe_video(ThumbnailInput& input, const AVStream* stream) {
+    const auto* parameters = stream->codecpar;
+    if (parameters->width <= 0 || parameters->height <= 0) return;
+    int width = parameters->width, height = parameters->height;
+    if (const auto* side = av_packet_side_data_get(parameters->coded_side_data, parameters->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX)) {
+        // A phone's portrait clip is stored on its side with a quarter-turn matrix.
+        const auto* matrix = reinterpret_cast<const int32_t*>(side->data);
+        if (side->size >= 9 * sizeof(int32_t) && std::abs(int64_t(matrix[0])) < std::abs(int64_t(matrix[1]))) std::swap(width, height);
+    }
+    input.video_width = width; input.video_height = height;
+    const AVRational rate = stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0 ? stream->avg_frame_rate : stream->r_frame_rate;
+    input.video_fps = rate.num > 0 && rate.den > 0 ? av_q2d(rate) : 0;
+    if (av_packet_side_data_get(parameters->coded_side_data, parameters->nb_coded_side_data, AV_PKT_DATA_DOVI_CONF)) input.video_hdr = "Dolby Vision";
+    else if (parameters->color_trc == AVCOL_TRC_SMPTE2084) input.video_hdr = "HDR10";
+    else if (parameters->color_trc == AVCOL_TRC_ARIB_STD_B67) input.video_hdr = "HLG";
+}
+
+// The first real video stream (not cover art) the headers announce, when nothing chose one yet.
+inline void describe_first_video(ThumbnailInput& input) {
+    if (input.video_width > 0 || !input.format) return;
+    for (unsigned index = 0; index < input.format->nb_streams; ++index) {
+        const auto* stream = input.format->streams[index];
+        if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !(stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+            if (input.codec_id == AV_CODEC_ID_NONE) input.codec_id = stream->codecpar->codec_id;
+            describe_video(input, stream);
+            return;
+        }
+    }
+}
+
 inline Frame thumbnail_frame(ThumbnailInput& input) {
     if ((input.seekable && input.size <= 0) || (!input.format && !input.open())) return {nullptr, nullptr};
     auto decoded = frame();
@@ -104,6 +142,7 @@ inline Frame thumbnail_frame(ThumbnailInput& input) {
             const auto* codec = avcodec_find_decoder(parameters->codec_id);
             if (parameters->codec_type == AVMEDIA_TYPE_VIDEO && !(stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
                 input.codec_id = parameters->codec_id;
+                describe_video(input, stream);
                 if (!codec) {
                     input.issue = "decoder_unavailable";
                     av_packet_unref(data.get());

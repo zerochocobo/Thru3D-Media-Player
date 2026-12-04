@@ -176,6 +176,11 @@ std::string node_text(const mpv_node& node, const char* key) {
     const auto* value = member(node, key);
     return value && value->format == MPV_FORMAT_STRING ? value->u.string : "";
 }
+// Integer track fields (channel count, sample rate) for the player's info page; 0 when absent.
+int64_t node_integer(const mpv_node& node, const char* key) {
+    const auto* value = member(node, key);
+    return value && value->format == MPV_FORMAT_INT64 ? value->u.int64 : 0;
+}
 struct OwnedNode { mpv_node value{}; ~OwnedNode() { mpv_free_node_contents(&value); } };
 struct ActiveFlag {
     std::atomic<bool>& flag;
@@ -648,6 +653,9 @@ struct Source final {
                     ",\"stream_index\":" + std::to_string(stream_index && stream_index->format == MPV_FORMAT_INT64 ? stream_index->u.int64 : -1) +
                     ",\"language\":" + quote(node_text(track, "lang")) + ",\"codec\":" + quote(node_text(track, "codec")) +
                     ",\"filename\":" + quote(node_text(track, "external-filename")) +
+                    ",\"profile\":" + quote(node_text(track, "codec-profile")) +
+                    ",\"channels\":" + std::to_string(node_integer(track, "demux-channel-count")) +
+                    ",\"samplerate\":" + std::to_string(node_integer(track, "demux-samplerate")) +
                     ",\"external\":" + (external && external->format == MPV_FORMAT_FLAG && external->u.flag ? "true" : "false") + "}";
             }
         }
@@ -703,7 +711,8 @@ struct Source final {
         const auto video_stream = "{\"codec\":" + quote(property(core, "current-tracks/video/codec")) +
             ",\"width\":" + quote(property(core, "current-tracks/video/demux-w")) +
             ",\"height\":" + quote(property(core, "current-tracks/video/demux-h")) +
-            ",\"fps\":" + quote(property(core, "current-tracks/video/demux-fps")) + "}";
+            ",\"fps\":" + quote(property(core, "current-tracks/video/demux-fps")) +
+            ",\"profile\":" + quote(property(core, "current-tracks/video/codec-profile")) + "}";
         const auto json = "{\"codec\":" + quote(codec) + ",\"hwdec_current\":" + quote(hwdec) +
             ",\"video_stream\":" + video_stream +
             ",\"dolby_vision_profile\":" + quote(property(core, "current-tracks/video/dolby-vision-profile")) +

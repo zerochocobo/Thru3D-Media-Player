@@ -30,6 +30,8 @@ var view_distance := 3.0
 var _distances := DEFAULT_DISTANCES.duplicate()
 var _pool := {}
 var _pointers := {}
+## Hand -> its ray comes from the eyes (main.gd, gaze_pinch.gd): only the dot, no beam.
+var beamless := {}
 var _dual := {}
 var _dual_blocked := false
 var _fragment_indices: Array[int] = []
@@ -864,7 +866,7 @@ func _show_pointer(hand: String, origin: Vector3, hit: Dictionary) -> void:
 		line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_pointers[hand] = {"line": line, "dot": dot}
 	var pointer: Dictionary = _pointers[hand]
-	pointer.line.visible = not hit.is_empty(); pointer.dot.visible = not hit.is_empty()
+	pointer.line.visible = not hit.is_empty() and not beamless.get(hand, false); pointer.dot.visible = not hit.is_empty()
 	if hit.is_empty(): return
 	var target: Vector3 = hit.point
 	var direction := (target - origin).normalized()

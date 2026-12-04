@@ -90,6 +90,7 @@ func run() -> void:
 		check_headers(menu)
 		await shot(viewport, menu, output.path_join(language + "-key-mapping.png"))
 		menu.controls_page.external.note_device({"kind": "device", "event": "added", "device": 7, "source": ["keyboard"], "external": true, "virtual": false, "keyboard": "alphabetic"})
+		menu.controls_page.external.note_device({"kind": "device", "event": "added", "device": 8, "source": ["mouse"], "external": true, "virtual": false, "keyboard": "none"})
 		menu.refresh()
 		await shot(viewport, menu, output.path_join(language + "-key-mapping-keyboard.png"))
 		menu.controls_page.action(Menu.ROW_BASE + 1)

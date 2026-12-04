@@ -2,6 +2,174 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.8",
+      "date": "2026-12-04",
+      "title": {
+        "zh": "本地媒体库、模型查看器与裸手操作",
+        "zh_Hant": "本機媒體庫、模型檢視器與徒手操作",
+        "en": "Local media library, model viewer, and hand tracking",
+        "ja": "ローカルメディアライブラリ、モデルビューアー、ハンドトラッキング"
+      },
+      "items": [
+        {
+          "id": "local-media-library",
+          "text": {
+            "zh": "新增本地媒体库。在「本地文件」中打开，可扫描常用或自选文件夹，平铺浏览视频、图片、音乐、书籍和模型，支持筛选与批量删除。",
+            "zh_Hant": "新增本機媒體庫。在「本機檔案」中開啟，可掃描常用或自選資料夾，以平鋪方式瀏覽影片、圖片、音樂、書籍和模型，支援篩選與批次刪除。",
+            "en": "Added a local media library in Local files. Scan common or selected folders, browse videos, photos, music, books, and models in a grid, and filter or delete files in bulk.",
+            "ja": "「ローカルファイル」にローカルメディアライブラリを追加しました。よく使うフォルダーや指定したフォルダーをスキャンし、動画、画像、音楽、書籍、モデルをグリッド表示できます。絞り込みや一括削除にも対応します。"
+          }
+        },
+        {
+          "id": "local-media-library-server-view",
+          "text": {
+            "zh": "本地媒体库可切换到媒体服务器视图，分库浏览海报、NFO 信息和最新内容，自动记住上次的视图。封面在后台生成，播放时自动暂停，也可手动停止或继续。",
+            "zh_Hant": "本機媒體庫可切換至媒體伺服器檢視，分庫瀏覽海報、NFO 資訊和最新內容，並記住上次的檢視方式。封面在背景產生，播放時自動暫停，也可手動停止或繼續。",
+            "en": "Switch the local library to the media server view for posters, NFO metadata, and the latest additions by library. The app remembers your view. Cover generation runs in the background, pauses during playback, and can be stopped or resumed manually.",
+            "ja": "ローカルライブラリをメディアサーバー表示に切り替えると、ライブラリごとにポスター、NFO情報、最新の項目を閲覧できます。前回の表示方式を記憶します。カバーはバックグラウンドで生成し、再生中は自動で一時停止します。手動で停止・再開することもできます。"
+          }
+        },
+        {
+          "id": "model-viewer",
+          "text": {
+            "zh": "新增模型查看器。打开 GLB、FBX 文件时选择「查看」，可在线描空间旋转、缩放、查看实际尺寸，或加入「我的物品」。",
+            "zh_Hant": "新增模型檢視器。開啟 GLB、FBX 檔案時選擇「檢視」，可在線描空間旋轉、縮放、查看實際尺寸，或加入「我的物品」。",
+            "en": "Added a model viewer. Choose View when opening a GLB or FBX file to rotate, resize, and check its real-world dimensions in a wireframe space, or add it to My Items.",
+            "ja": "モデルビューアーを追加しました。GLB・FBXファイルを開く際に「表示」を選ぶと、線画の空間でモデルを回転・拡大縮小し、実寸を確認できます。「マイアイテム」への追加もできます。"
+          }
+        },
+        {
+          "id": "bare-hand-model-handling",
+          "text": {
+            "zh": "新增裸手拿取模型。模型查看器和场景装饰都可捏合拿取、移动模型，也可双手缩放和旋转。",
+            "zh_Hant": "新增徒手拿取模型。模型檢視器和場景裝飾都可用捏合手勢拿取、移動模型，也可雙手縮放和旋轉。",
+            "en": "Added bare-hand model handling in the viewer and scene decoration. Pinch to grab and move a model, and use both hands to resize or rotate it.",
+            "ja": "モデルビューアーとシーン装飾で、素手でモデルを扱えるようになりました。ピンチでつかんで移動し、両手で拡大縮小や回転ができます。"
+          }
+        },
+        {
+          "id": "built-in-star-lantern-owl",
+          "text": {
+            "zh": "「体验内容」新增原创 3D 模型「星灯小鸮」，可在模型查看器中查看或放入场景。",
+            "zh_Hant": "「體驗內容」新增原創 3D 模型「星燈小鴞」，可在模型檢視器中查看或放入場景。",
+            "en": "Added the original 3D model Star-Lantern Owl to Try Thru3D. Open it in the model viewer or place it in a scene.",
+            "ja": "「サンプル」にオリジナル3Dモデル「星灯りのフクロウ」を追加しました。モデルビューアーで確認したり、シーンに配置したりできます。"
+          }
+        },
+        {
+          "id": "external-mouse-controls",
+          "text": {
+            "zh": "新增外接鼠标操作。移动鼠标可指向，左键默认点选、右键对应握持键，滚轮对应右手摇杆上下。按键可自定义绑定。",
+            "zh_Hant": "新增外接滑鼠操作。移動滑鼠可指向，左鍵預設用於點選，右鍵對應握持鍵，滾輪對應右手控制器的搖桿上下。按鍵可自訂綁定。",
+            "en": "Added external mouse controls. Move to aim. By default, left click selects, right click acts as Grip, and the wheel moves the right stick up or down. Mouse buttons can be remapped.",
+            "ja": "外付けマウスに対応しました。マウスを動かして照準を合わせ、標準では左クリックで選択、右クリックでグリップ、ホイールで右スティックの上下を操作できます。割り当ては変更できます。"
+          }
+        },
+        {
+          "id": "attic-floating-seat",
+          "text": {
+            "zh": "魔法阁楼底栏可直达「场景设置」。新增「座椅浮空」，视线可抬高最多 60 厘米，切换风格时保留高度。",
+            "zh_Hant": "魔法閣樓底部可直達「場景設定」。新增「座椅浮空」，視線可抬高最多 60 公分，切換風格時保留高度。",
+            "en": "Open Scene settings directly from the Wizard’s Attic toolbar. The new Floating seat raises your seated viewpoint by up to 60 cm and keeps the height when switching styles.",
+            "ja": "魔法使いの屋根裏の下部メニューから「シーン設定」を直接開けます。新しい「椅子の浮遊」で視点を最大60 cm上げられ、スタイルを切り替えても高さを維持します。"
+          }
+        },
+        {
+          "id": "pico-space-pro-gaze-pinch",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "新增 PICO Space Pro 眼动操作。授权后可用视线指向、捏合点选，捏住后移动手即可拖动。捏合沿用 PICO 系统判定，未授权眼动时仍可用手部射线。",
+            "zh_Hant": "新增 PICO Space Pro 眼動操作。授權後可用視線指向、捏合點選，捏住後移動手部即可拖曳。捏合沿用 PICO 系統判定，未授權眼動時仍可使用手部射線。",
+            "en": "Added eye-gaze controls for PICO Space Pro. With eye-tracking permission, look to aim, pinch to select, and move your hand while pinching to drag. Pinches use PICO’s system detection. Hand rays remain available if eye tracking is declined.",
+            "ja": "PICO Space Proで視線操作に対応しました。アイトラッキングを許可すると、視線で指し、ピンチで選択し、ピンチしたまま手を動かしてドラッグできます。ピンチはPICOのシステムで検出し、視線追跡を許可しなくても手のレイを使用できます。"
+          }
+        },
+        {
+          "id": "media-list-and-details",
+          "text": {
+            "zh": "改善文件列表和信息页。列表显示已知分辨率和取整后的帧率。「信息」页分组展示媒体详情并保留精确帧率。最近和收藏中的本机文件省去来源角标。",
+            "zh_Hant": "改善檔案列表和資訊頁。列表顯示已知解析度和四捨五入後的影格率。「資訊」頁依類別顯示媒體詳細資料，並保留精確影格率。最近和收藏中的本機檔案省去來源標記。",
+            "en": "Improved file lists and Info pages. Lists show available resolutions and rounded frame rates. Info pages group media details and show the exact frame rate. Local files in Recents and Favorites no longer show a source badge.",
+            "ja": "ファイル一覧と情報ページを改善しました。一覧には取得済みの解像度と整数に丸めたフレームレートを表示します。情報ページにはメディアの詳細を分類して表示し、正確なフレームレートを確認できます。履歴とお気に入りではローカルファイルのソースバッジを省きました。"
+          }
+        },
+        {
+          "id": "media-server-banner-and-fnos-home",
+          "text": {
+            "zh": "改善媒体服务器浏览。剧照轮播跟手滑动，横排卡片滑动时保持在栏内。飞牛媒体首页也支持剧照轮播和各库「最新」。",
+            "zh_Hant": "改善媒體伺服器瀏覽。劇照輪播跟隨拖曳，橫排卡片滑動時保持在欄內。飛牛媒體首頁也支援劇照輪播和各媒體庫的「最新」。",
+            "en": "Improved media server browsing. The featured carousel follows your drag and scrolling cards stay within their rows. fnOS Media now also shows the carousel and a Latest row for each library.",
+            "ja": "メディアサーバーの閲覧を改善しました。特集カルーセルがドラッグに追従し、横にスクロールするカードが行内に収まります。fnOS Mediaのホームにも特集カルーセルと各ライブラリの「最新」が表示されます。"
+          }
+        },
+        {
+          "id": "media-server-four-animated-artworks",
+          "text": {
+            "zh": "媒体服务器的动态封面和章节图最多可同时播放 4 张。",
+            "zh_Hant": "媒體伺服器的動態封面和章節圖最多可同時播放 4 張。",
+            "en": "Up to four animated covers and chapter thumbnails can play at once on media server pages.",
+            "ja": "メディアサーバーの動くカバーやチャプター画像を同時に4枚まで再生できます。"
+          }
+        },
+        {
+          "id": "book-narration-phrasing",
+          "text": {
+            "zh": "改善书籍朗读，优先在自然停顿处断句，减少断词、语调跳变和重复朗读。",
+            "zh_Hant": "改善書籍朗讀，優先在自然停頓處斷句，減少詞語被切斷、語調跳變和重複朗讀。",
+            "en": "Improved book narration. Speech breaks at more natural pauses, reducing split words, abrupt pitch changes, and repeated passages.",
+            "ja": "書籍の読み上げを改善しました。自然な間で区切ることで、単語の途中で切れることや、急な抑揚の変化、同じ箇所の繰り返しを減らしました。"
+          }
+        },
+        {
+          "id": "portrait-passthrough-high-frame-rate",
+          "text": {
+            "zh": "改善高帧率视频的人像透视，让输出帧更均匀地跟随片源节奏。",
+            "zh_Hant": "改善高影格率影片的人像透視，讓輸出影格更均勻地跟隨片源節奏。",
+            "en": "Improved portrait passthrough for high-frame-rate video, with more evenly paced output frames.",
+            "ja": "高フレームレート動画での人物パススルーを改善し、出力フレームの間隔をより均等にしました。"
+          }
+        },
+        {
+          "id": "video-2d-to-3d-depth-stability",
+          "text": {
+            "zh": "改善视频 2D 转 3D 的立体稳定性，减少暗部和纹理较少区域的景深漂移。",
+            "zh_Hant": "改善影片 2D 轉 3D 的立體穩定性，減少暗部和紋理較少區域的景深漂移。",
+            "en": "Improved depth stability in 2D-to-3D video, reducing depth drift in dark and low-texture areas.",
+            "ja": "動画の2Dから3Dへの変換で立体表示の安定性を改善し、暗い部分や模様の少ない部分での奥行きの揺れを抑えました。"
+          }
+        },
+        {
+          "id": "hand-pinch-reading-disc-window",
+          "text": {
+            "zh": "修复裸手捏合操作，可拿起书页、打开阅读菜单、点选光盘菜单和绘制透视窗口。",
+            "zh_Hant": "修正徒手捏合操作，可拿起書頁、開啟閱讀選單、點選光碟選單和繪製透視窗口。",
+            "en": "Fixed bare-hand pinch input for picking up pages, opening the reading menu, selecting disc menu buttons, and drawing a passthrough window.",
+            "ja": "素手のピンチで、ページをつかむ、読書メニューを開く、ディスクメニューを選択する、ウィンドウパススルーの範囲を描く操作ができるよう修正しました。"
+          }
+        },
+        {
+          "id": "cinema-return-to-seat",
+          "text": {
+            "zh": "修复巨幕影院和私人沙滩摘戴头显后视点偏移的问题。自由移动时，影院可回到座位，沙滩可回到原观看位置。",
+            "zh_Hant": "修正巨幕影院和私人沙灘摘戴頭戴裝置後視點偏移的問題。自由移動時，影院可回到座位，沙灘可回到原觀看位置。",
+            "en": "Fixed viewpoint drift in the cinema and Private beach after taking off and putting the headset back on. While moving freely, return to your seat in the cinema or your previous viewing spot on the beach.",
+            "ja": "ヘッドセットを着脱した後にシアターやプライベートビーチで視点がずれる問題を修正しました。自由移動中にシアターでは席へ、ビーチでは元の観賞位置へ戻れます。"
+          }
+        },
+        {
+          "id": "exit-and-dlna-thumbnail-crashes",
+          "text": {
+            "zh": "修复部分从头显系统菜单退出时的崩溃，以及 DLNA 服务器响应异常时可能出现的闪退。",
+            "zh_Hant": "修正部分從頭戴裝置的系統選單退出時的當機，以及 DLNA 伺服器回應異常時可能出現的閃退。",
+            "en": "Fixed crashes that could occur when closing the app from the headset’s system menu or receiving an invalid response from a DLNA server.",
+            "ja": "ヘッドセットのシステムメニューからアプリを終了した際や、DLNAサーバーから不正な応答を受け取った際にクラッシュすることがある問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.7",
       "date": "2026-12-03",
       "title": {

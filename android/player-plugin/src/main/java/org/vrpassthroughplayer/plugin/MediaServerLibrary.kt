@@ -92,7 +92,9 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
         MediaServerStore.accounts(context() ?: throw MediaServerFailure("Server unavailable"))
     }, private val getAccount: (String) -> MediaServerAccount = { id ->
         MediaServerStore.get(context() ?: throw MediaServerFailure("Server unavailable"), id)
-    }, private val reports: MediaServerPlaybackReporter = MediaServerPlaybackReporter(), private val emit: (Int, String) -> Unit) {
+    }, private val reports: MediaServerPlaybackReporter = MediaServerPlaybackReporter(),
+    /** The local media library answers as the reserved server id "local". */
+    private val local: LocalLibrary? = null, private val emit: (Int, String) -> Unit) {
     // Godot keeps up to four cover requests in flight (2026-12-02); a fifth thread keeps a page,
     // detail or playback request from queueing behind them.
     private val pool = ThreadPoolExecutor(5, 5, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(24), { Thread(it, "QuestMediaServer") })
@@ -140,6 +142,8 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                     val app = context() ?: throw MediaServerFailure("Server unavailable")
                     MediaServerStore.remove(app, req.getString("server_id"))
                     JSONObject()
+                } else if (job.server == LocalLibraryIndex.SERVER) {
+                    (local ?: throw MediaServerFailure("Server unavailable")).request(req) { jobs[id] !== job || closed || Thread.currentThread().isInterrupted }
                 } else {
                     val app = context() ?: throw MediaServerFailure("Server unavailable")
                     val account = MediaServerStore.get(app, job.server)

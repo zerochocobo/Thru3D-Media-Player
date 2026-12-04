@@ -1763,6 +1763,23 @@ func _mark(stage: String, since: int) -> int:
 	_accept_timing[stage] = now - since
 	return now
 
+## What the menu's info page reads about the picture at [at] (media_info_page.gd).
+func _info_source(at: int) -> Dictionary:
+	if at < 0 or at >= queue.size() or not queue[at] is Dictionary: return {}
+	var item: Dictionary = queue[at]
+	var info: Variant = item.get("photo_info", {})
+	return {"uri": str(item.get("uri", "")), "title": str(item.get("title", "")), "size": item.get("size", 0),
+		"info": info if info is Dictionary else {}}
+
+## The shown picture's size, upright, for the library's list rows (media_facts.gd).
+func _remember_facts(target: int, info: Variant) -> void:
+	if not info is Dictionary or target < 0 or target >= queue.size(): return
+	var uri := str(queue[target].get("uri", ""))
+	var width := int(info.get("width", 0)); var height := int(info.get("height", 0))
+	if uri.is_empty() or width <= 0 or height <= 0 or uri.begins_with("archive-image://"): return
+	if int(info.get("orientation", 1)) in [5, 6, 7, 8]: var turned := width; width = height; height = turned
+	Thumbnails.Facts.remember(uri, {"kind": "image", "width": width, "height": height, "codec": str(info.get("codec", ""))})
+
 func _accept(result: Dictionary, job: Dictionary) -> void:
 	var depth_failed := bool(result.get("depth_failed", false))
 	result.erase("depth_failed") # A later explicit retry or cache promotion may succeed.
@@ -1782,6 +1799,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		error = str(result.error); _restore_display(); changed.emit(); return
 	_presentation_pending = false
 	_presentation_layer_failed = false
+	_remember_facts(int(job.index), result.get("info", {}))
 	var had_placeholder := placeholder_visible() or (gallery.focus == int(job.index) and not gallery.returning)
 	var placeholder_time := _transition_time
 	if gallery.focus == int(job.index) and not gallery.returning and gallery.progress >= 1:
@@ -2704,6 +2722,7 @@ func snapshot() -> Dictionary:
 		"spatial_preferred":spatial_preferred,"spatial_requested":spatial_requested,"spatial_ready":_spatial.prepared if is_instance_valid(_spatial) else false,"spatial_available":can_spatial(),"spatial_error":spatial_error,
 		"spatial_report":_spatial.report if is_instance_valid(_spatial) else {},"has_image": _texture != null, "loading": loading or preparing, "loading_caption": Loading.caption(progress) if loading else "", "placeholder": placeholder_visible(), "preparing_depth": preparing or not _pending_display.is_empty(), "title": title, "index": position, "count": queue.size(),
 		"magazine_single": magazine.single(position), "magazine_pages": magazine.count(position) if magazine.active() else 1, "magazine_rtl": magazine.right_to_left,
+		"info_source": _info_source(position),
 		"archive_mode": archive_mode, "source_uri": local_uri, "layout": gallery.mode, "gallery_overview": gallery.overview(), "wall_rows": gallery.wall_rows, "gallery_scale": gallery.view_scale, "gallery_distance": gallery.view_distance, "gallery_swapping": gallery._swap_phase != 0, "gallery_focus": gallery.focus, "directory_loading": directory.loading, "directory_error": directory_error, "queue_complete": queue_complete,
 		"can_save_pictures":can_save_pictures(), "pictures_save":pictures_status(),
 		"can_background": can_background(), "background_issue":background_issue(), "panorama_detail_error": panorama_tiles.error,

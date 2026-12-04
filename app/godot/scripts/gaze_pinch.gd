@@ -1,0 +1,250 @@
+extends RefCounted
+## Gaze and pinch on PICO OS 6 (Space Pro): the eyes point, a pinch with a hand anywhere selects, and
+## a held pinch drags by the hand's travel, not the eyes'. Space Pro's system works this way; an
+## OpenXR app has to build it itself (docs/PICO_EYE_GAZE_RESEARCH_20261203_CN.md).
+##
+## Always on there: the native wrapper requests XR_EXT_eye_gaze_interaction on PICO OS 6
+## (layer_extensions.cpp) and the eye tracking permission is asked at start. Only optical hands use
+## the eyes; controllers keep their own rays. Without a gaze pose (permission refused, eyes not
+## calibrated) the hands keep their own rays too. Once the eyes were seen they never do: a blink or a lost
+## frame keeps the last gaze ray for GAZE_HOLD, and a hand without gaze has no pointer, so there is
+## never a hand beam in this mode (log KDEABEGK: gaze in 45% of the first minute). A hand the runtime
+## tracks without joints (low in the lap) is aimed by the eyes too: KDEABEGK's recording shows such a
+## hand on the runtime's aim, which starts at the eye, drawn as a beam with its mark in front of the eye.
+## PICO decides the pinch: the runtime's click (XR_EXT_hand_interaction, requested with the gaze; the
+## trigger_click action, with the runtime's own thresholds) is what its system selects with, so a
+## pinch here is the same as everywhere else on the headset. In KDEABEGK that click opened and closed
+## for each of eight quick pinches, while the second test build, which read the pinch value with
+## 4 Ultra's thresholds (release at 0.25), held them as one 7.4 s press. The joints only give the drag
+## its hand travel, and decide the pinch only where the runtime gives no click.
+## The log tells the whole run: start, permission, first gaze, and a summary every minute.
+const PlatformMethods := preload("res://scripts/platform_methods.gd")
+const Log := preload("res://scripts/diagnostic_log.gd")
+const Pointer := preload("res://scripts/hand_pointer.gd")
+const TRACKER := "/user/eyes_ext"
+const PERMISSION := "com.picovr.permission.EYE_TRACKING"
+## A dragged target moves DRAG_GAIN times the hand's travel past DRAG_HOLD, measured at DRAG_DISTANCE:
+## 10 cm of hand is about 6 degrees, so a seek bar or list can be crossed without moving far.
+const DRAG_DISTANCE := 1.4
+const DRAG_GAIN := 2.0
+## Closing the fingers carries the pinch point a centimetre or two. Within DRAG_HOLD of where the pinch
+## closed the ray stays where the eyes were, so a casual pinch is a click, not a 2.5 cm list drag
+## (log DEDXMST3: 27 of 59 pinches slid off their row before release).
+const DRAG_HOLD := 0.03
+const SUMMARY_SECONDS := 60.0
+const GAZE_HOLD := 1.0
+## A held pinch that turned the ray more than this counts as a drag in the summary.
+const DRAG_LOG_DEGREES := 2.0
+## The plugin's gaze_pinch_state() & 3; bit 4 says the runtime's hand interaction is on too.
+enum {OFF, UNAVAILABLE, ON}
+const SYSTEM_PINCH := 4
+var state := OFF
+## This run has the runtime's hand interaction, so the runtime's click decides the pinch.
+var system_pinch := false
+## For the log only: a runtime click while the joints show fingers further apart than this (a hand at
+## rest; hand_gesture_diagnostics.gd counts attempts from 0.4) counts as a click with open fingers.
+const SYSTEM_JOINT_LIMIT := 0.4
+var confirmed := false
+var _plugin: Object
+## Hand -> {origin, direction, point}: the gaze ray and pinch point when the pinch closed.
+var _locks := {}
+## Hand -> whether its ray came from the eyes this frame.
+var _driving := {}
+var _elapsed := 0.0
+var _gaze_reported := false
+var _no_gaze_reported := false
+var _last_gaze: Variant = null
+## Seconds since the eyes last gave a ray, while they have given one before.
+var _gaze_gap := 0.0
+## The current minute.
+var _minute := {}
+
+func start(plugin: Object, pico: bool) -> void:
+	if not (pico and PlatformMethods.supports(plugin, "gaze_pinch_state")): return
+	_plugin = plugin
+	var reported := int(plugin.gaze_pinch_state())
+	state = clampi(reported & 3, OFF, ON)
+	if state == OFF: return
+	system_pinch = reported & SYSTEM_PINCH != 0
+	_minute = _fresh_minute()
+	var granted := _granted()
+	Log.record("gaze_pinch", {"phase": "start", "enabled": state == ON, "system_pinch": system_pinch, "permission": granted})
+	if granted: return
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree: tree.on_request_permissions_result.connect(_permission_result)
+	var answered := OS.request_permission(PERMISSION)
+	Log.record("gaze_pinch", {"phase": "permission_asked", "granted_now": answered})
+
+func _permission_result(permission: String, granted: bool) -> void:
+	if permission == PERMISSION: Log.record("gaze_pinch", {"phase": "permission", "granted": granted, "ms": int(_elapsed * 1000.0)})
+
+static func _granted() -> bool: return PERMISSION in OS.get_granted_permissions()
+
+func enabled() -> bool: return state != OFF
+
+## Whether a hand that points by itself reads PICO's pinch value with our 0.8 / 0.25 thresholds
+## (hand_pointer.gd runtime_value_pinch, for the 4 Ultra's flickering click, TW55YY5H). Not where
+## gaze is on: there the hands click with PICO's own trigger_click even before the eyes are seen
+## or after eye tracking was refused, as gaze pinches do. KDEABEGK: on Space Pro the click opened
+## and closed right for 8 quick pinches the value's 0.25 release merged into one long press.
+func runtime_value_pinch(pico: bool) -> bool: return pico and not enabled()
+
+func active() -> bool: return state == ON
+
+## There is no switch: the settings page shows nothing and main.gd's old switch does nothing.
+func offered() -> bool: return false
+
+func choose(_on: bool) -> bool: return false
+
+## The eyes' ray in world space, or null while the runtime gives no gaze.
+static func gaze_ray(tracker: XRPositionalTracker, space: Transform3D, scale: float) -> Variant:
+	if tracker == null or not tracker.has_pose("default"): return null
+	var pose := tracker.get_pose("default")
+	if not pose.has_tracking_data or pose.tracking_confidence == XRPose.XR_TRACKING_CONFIDENCE_NONE: return null
+	var transform := pose.transform
+	if not transform.is_finite() or not space.is_finite() or not is_finite(scale) or scale <= 0: return null
+	var direction := space.basis * -transform.basis.z
+	if direction.length_squared() < 0.001: return null
+	return [space * (transform.origin * scale), direction.normalized()]
+
+## A pinch aimed by the eyes. Unlike the hand ray it asks nothing of where the hand is: a hand
+## resting in the lap selects. While the pinch is held the ray turns with the hand from where the
+## eyes were when it closed, so sliders, lists and drags follow the hand while the eyes look around.
+## `interaction` is the hand's action tracker (main.gd's left_hand / right_hand); by default the
+## XRServer's.
+## `tracker` is the hand's joints, null or empty when the runtime gives none; `interaction` is its
+## action tracker (main.gd's left_hand / right_hand), by default the XRServer's.
+func sample(hand: String, tracker: XRHandTracker, gaze: Variant, point: Variant, held: bool, scale: float,
+		interaction: XRPositionalTracker = null) -> Dictionary:
+	var ratio := Pointer.pinch_ratio(tracker)
+	if not is_finite(ratio) and not _minute.is_empty(): _minute.joint_missing_frames += 1
+	var ray: Variant = drag_ray(_locks.get(hand, {}), point, scale) if held and _locks.has(hand) else gaze
+	var click: Variant = null
+	if system_pinch:
+		if interaction == null: interaction = XRServer.get_tracker(hand) as XRPositionalTracker
+		click = system_click(interaction)
+		if not _minute.is_empty():
+			if click == null: _minute.system_missing_frames += 1
+			else:
+				_minute.system_frames += 1
+				if click and is_finite(ratio) and ratio > SYSTEM_JOINT_LIMIT: _minute.system_open_highs += 1
+	if click != null:
+		if ray == null: return {}
+		# hand_pointer.gd takes a runtime's select as it is: no thresholds or delay of its own.
+		return {"source": "hand", "provider": "hand_profile", "ray": ray, "pinched": click, "scale": scale, "gaze": true}
+	var result := {"source": "hand", "provider": "joints"}
+	if not is_finite(ratio) or ray == null: return result
+	result["ray"] = ray
+	result["ratio"] = ratio
+	result["scale"] = scale
+	result["gaze"] = true
+	return result
+
+## The runtime's click (its own thresholds), or null when its hand interaction gives none.
+static func system_click(interaction: XRPositionalTracker) -> Variant:
+	if not Pointer.is_hand_profile(interaction): return null
+	var click: Variant = interaction.get_input("trigger_click")
+	return click if click is bool else null
+
+static func drag_ray(lock: Dictionary, point: Variant, scale: float) -> Array:
+	var origin: Vector3 = lock.origin
+	var direction: Vector3 = lock.direction
+	if not point is Vector3 or not lock.point is Vector3: return [origin, direction]
+	var offset: Vector3 = point - lock.point
+	var hold := DRAG_HOLD * scale
+	if offset.length() <= hold: return [origin, direction]
+	offset -= offset.normalized() * hold
+	var target: Vector3 = origin + direction * DRAG_DISTANCE * scale + offset * DRAG_GAIN
+	var turned := target - origin
+	return [origin, turned.normalized() if turned.length_squared() > 0.000001 else direction]
+
+## After HandPointer.update: remembers where a pinch closed, forgets it when it opens.
+func observe(hand: String, sample: Dictionary, event: Dictionary, pointer: RefCounted, point: Variant) -> void:
+	_driving[hand] = bool(sample.get("gaze", false)) and pointer.ray != null
+	if _locks.has(hand) and (event.get("released", false) or event.get("cancelled", false) or not pointer.down or not _driving[hand]):
+		var lock: Dictionary = _locks[hand]
+		if event.get("released", false) and pointer.ray != null and not _minute.is_empty():
+			var turn := rad_to_deg((lock.direction as Vector3).angle_to(pointer.ray[1]))
+			if turn > DRAG_LOG_DEGREES:
+				_minute.drags += 1
+				_minute.max_drag_degrees = maxf(_minute.max_drag_degrees, snappedf(turn, 0.1))
+		_locks.erase(hand)
+	if event.get("pressed", false) and _driving[hand]:
+		_locks[hand] = {"origin": pointer.ray[0], "direction": pointer.ray[1], "point": point}
+		if not _minute.is_empty():
+			_minute.presses += 1
+			if sample.get("provider", "") == "hand_profile": _minute.runtime_presses += 1
+			if point == null: _minute.presses_without_point += 1
+
+## This hand's ray is the eyes': menus draw only its dot (a beam from between the eyes reads as two).
+func drives(hand: String) -> bool: return bool(_driving.get(hand, false))
+
+## The eyes have given a ray in this run: from then on no hand points by itself (main.gd).
+func owns_hands() -> bool: return state == ON and _gaze_reported
+
+## Once per frame with the gaze ray or null; returns the ray to point with: during a gap of up to
+## GAZE_HOLD the last one.
+## `focused` is false while the app has no input focus or no head pose (a system menu, the headset
+## taken off): no gaze is read then, which is not the eyes failing, so it counts as neither a gap
+## nor a frame without gaze (Y7CW678K: a 6.5 s system overlay logged as the longest gap). The
+## old ray is dropped rather than held into the refocus.
+func track(gaze: Variant, delta: float, focused := true) -> Variant:
+	if state != ON or not is_finite(delta): return gaze
+	var step := clampf(delta, 0.0, 0.1)
+	_elapsed += step
+	_minute.seconds += step
+	if not focused:
+		_minute.unfocused_ms += int(step * 1000.0)
+		_last_gaze = null
+		_gaze_gap = 0.0
+		if _minute.seconds >= SUMMARY_SECONDS: _flush()
+		return null
+	_minute.frames += 1
+	if gaze == null and _last_gaze != null:
+		if _gaze_gap == 0.0: _minute.gaze_gaps += 1
+		_gaze_gap += step
+		_minute.longest_gap_ms = maxi(_minute.longest_gap_ms, int(_gaze_gap * 1000.0))
+	if gaze != null:
+		_last_gaze = gaze
+		_gaze_gap = 0.0
+		_minute.gaze_frames += 1
+		if not _gaze_reported:
+			_gaze_reported = true
+			Log.record("gaze_pinch", {"phase": "gaze", "ms": int(_elapsed * 1000.0), "permission": _granted()})
+	elif not _gaze_reported and not _no_gaze_reported and _elapsed >= 15.0:
+		_no_gaze_reported = true
+		Log.record("gaze_pinch", {"phase": "no_gaze", "permission": _granted()})
+	if _minute.seconds >= SUMMARY_SECONDS: _flush()
+	if gaze == null and _last_gaze != null and _gaze_gap <= GAZE_HOLD: return _last_gaze
+	return gaze
+
+## The minute so far: how much of it had gaze, and what the gaze pinches did.
+func _flush() -> void:
+	var minute := _minute
+	_minute = _fresh_minute()
+	Log.record("gaze_pinch", {"phase": "minute", "gaze_percent": int(round(100.0 * minute.gaze_frames / maxf(minute.frames, 1))),
+		"presses": minute.presses, "presses_without_point": minute.presses_without_point, "drags": minute.drags,
+		"system_frames": minute.system_frames, "system_missing_frames": minute.system_missing_frames, "system_open_highs": minute.system_open_highs,
+		"runtime_presses": minute.runtime_presses, "gaze_gaps": minute.gaze_gaps, "longest_gap_ms": minute.longest_gap_ms, "joint_missing_frames": minute.joint_missing_frames,
+		"max_drag_degrees": minute.max_drag_degrees, "unfocused_ms": minute.unfocused_ms})
+
+static func _fresh_minute() -> Dictionary:
+	return {"seconds": 0.0, "frames": 0, "gaze_frames": 0, "presses": 0, "presses_without_point": 0, "drags": 0,
+		"system_frames": 0, "system_missing_frames": 0, "system_open_highs": 0,
+		"runtime_presses": 0, "gaze_gaps": 0, "longest_gap_ms": 0, "joint_missing_frames": 0, "max_drag_degrees": 0.0, "unfocused_ms": 0}
+
+## Never restarts: there is no guard any more.
+func tick(_delta: float, _focused: bool) -> bool: return false
+
+## The run's first select along a tracked ray (main.gd): logs which input made it.
+func confirm(source: String, provider: String, gaze: bool) -> void:
+	if state == OFF or confirmed: return
+	confirmed = true
+	Log.record("gaze_pinch", {"phase": "first_selection", "source": source, "provider": provider, "gaze": gaze,
+		"ms": int(_elapsed * 1000.0)})
+
+func snapshot() -> Dictionary:
+	return {"state": ["off", "unavailable", "on"][state], "system_pinch": system_pinch,
+		"confirmed": confirmed, "elapsed_ms": int(_elapsed * 1000.0),
+		"gaze_seen": _gaze_reported, "driving": _driving.keys().filter(func(hand): return _driving[hand]),
+		"permission": _granted(), "minute": _minute.duplicate()}

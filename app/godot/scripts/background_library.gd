@@ -11,7 +11,10 @@ const Rules := preload("res://scripts/panorama_background_rules.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const MODES := [{"id":"global", "label":"Global", "default":"magic_cottage", "hidden":false,"section":"appearance","cinema":true},
 	{"id":"image", "label":"Image mode", "default":"belfast", "hidden":false,"section":"photo_background","cinema":false},
-	{"id":"reading", "label":"Reading mode", "default":"", "hidden":true,"section":"reading_background","cinema":false}]
+	{"id":"reading", "label":"Reading mode", "default":"", "hidden":true,"section":"reading_background","cinema":false},
+	# Panoramas like image mode, and the line-drawn space no other mode offers. No tab of its own:
+	# it is chosen from inside the model viewer.
+	{"id":"model", "label":"Model viewer", "default":"wireframe", "hidden":false,"section":"model_background","cinema":false,"tab":false}]
 var directory := "user://background_library"
 var assets: Dictionary = {}
 var reviews: Dictionary = {}
@@ -116,6 +119,7 @@ func bind(mode: String, id: String, yaw: float = 0, brightness: float = 1) -> bo
 func allowed(mode: String, id: String) -> bool:
 	if id == "magic_cottage" and not Background.magic_cottage_available(): return false
 	if id == "private_beach" and not Background.private_beach_available(): return false
+	if id == "wireframe": return mode == "model"
 	return valid_mode(mode) and (assets.has(id) or id in ["belfast","morning","night","dark","passthrough"] or (mode_definition(mode).get("cinema",false) and id in ["cinema","private_beach","magic_cottage"]))
 
 func rows() -> Array:

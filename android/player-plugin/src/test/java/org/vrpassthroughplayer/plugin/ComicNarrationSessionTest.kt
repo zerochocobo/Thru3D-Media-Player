@@ -49,6 +49,48 @@ class ComicNarrationSessionTest {
         assertEquals(listOf("Mei","Xiaoyu",clone),voices)
         reader.close();runtime.close()
     }
+    @Test fun aPieceTheVoiceDoesNotEndIsCutAtItsBudgetAndReadingGoesOn() {
+        // A book paragraph whose piece ran away used to fail, and the book read the paragraph again: three
+        // times, the same run-away each time. Now the piece stops near its natural length and the next follows.
+        val backend=FakeNarrationBackend();val budgets=mutableListOf<Int>()
+        backend.eosFor={text,_,_->!text.startsWith("第一")}
+        val runtime=SharedNarrationEngine(object:SharedNarrationEngine.Backend by backend {
+            override fun synthesize(handle: Long,text: String,voice: String,token: Long,frames: Int,precision: Boolean,sink: NarrationNative.Sink,randomSkip: Int): String {
+                budgets+=frames;return backend.synthesize(handle,text,voice,token,frames,precision,sink,randomSkip)
+            }
+        })
+        val reader=ComicNarrationSession(runtime);val output=Output()
+        val text="第一句话在这里结束了吗还是继续往下读。第二句话接着读下去一直读到最后为止。"
+        reader.play(text,"zh","Xiaoyu",{IntArray(592)},1,{true},{output})
+        assertEquals(ComicNarrationSession.speechSegments(text,"zh").size,budgets.size)
+        assertTrue(budgets.size>=2&&budgets.all {it in 48 until 250})
+        assertEquals(1,reader.runaways);assertEquals(1,output.finished);assertTrue(output.samples>0)
+        reader.close();runtime.close()
+    }
+    @Test fun aBookSentenceIsCutAtItsPausesNeverInsideAWord() {
+        // The bubble cut gave 望着来来往 / 往的人群 and "reached t" / "he harbour", each closed as a sentence.
+        val zh="那天傍晚，雨下得很大，他站在车站门口，望着来来往往的人群，心里一直在想那封没有寄出去的信。"
+        assertEquals(listOf("那天傍晚,雨下得很大,他站在车站门口,望着来来往往的人群,","心里一直在想那封没有寄出去的信。"),
+            ComicNarrationSession.speechSegments(zh,"zh",true))
+        val en="He had walked the same road every morning for twenty years, yet that day he noticed for the first time a small blue door half hidden behind the hedge."
+        val pieces=ComicNarrationSession.speechSegments(en,"en",true)
+        assertEquals(listOf("He had walked the same road every morning for twenty years,",
+            "yet that day he noticed for the first time a small blue door half hidden behind the hedge."),pieces)
+        val words=Regex("[A-Za-z]+").findAll(en).map {it.value}.toList()
+        assertEquals(words,pieces.flatMap {Regex("[A-Za-z]+").findAll(it).map {m->m.value}.toList()})
+        // No pause in reach: words stay whole; a short sentence stays one piece; bubbles keep their own cut.
+        val run="a".repeat(5)+" "+"word ".repeat(40)
+        assertTrue(ComicNarrationSession.bookSegments(run,"en").all {it.split(' ').all {w->w.isEmpty()||w=="word"||w=="aaaaa"}})
+        assertEquals(1,ComicNarrationSession.speechSegments("她把旧书一页一页地翻过去。","zh",true).size)
+        assertEquals(2,ComicNarrationSession.speechSegments(zh,"zh").size)
+        val ja=ComicNarrationSession.speechSegments("その日の夕方、駅の前で彼女はずっと誰かを待っていたが、とうとう最後の電車が出てしまった。","ja",true)
+        assertTrue(ja.size in 2..3&&ja.all {it.codePointCount(0,it.length)<=50})
+        assertTrue(ja.dropLast(1).all {it.endsWith("、")&&!it.endsWith("、、")}&&ja.last().endsWith("。"))
+        // A quote closing after the comma does not hide it; a piece cut between words still ends as a sentence.
+        assertEquals("然后".repeat(8)+"他说:我们走吧,",
+            ComicNarrationSession.speechSegments("然后".repeat(8)+"他说：“我们走吧，”"+"然后".repeat(10)+"。","zh",true).first())
+        assertTrue(ComicNarrationSession.speechSegments(run,"en",true).first().endsWith("."))
+    }
     @Test fun piecesWithNothingToSayAreNotSentToTheVoice() {
         // A book's long run of dashes or dots, cut at the segment size, used to reach synthesis on its own.
         val text="“你——"+"—".repeat(40)+"……………………………………………………”他说不出话来。"
@@ -107,11 +149,5 @@ class ComicNarrationSessionTest {
         var active=true;backend.hook={active=false};val output=Output()
         assertThrows(IllegalStateException::class.java){reader.play("翻頁前的這段對話。","zh","Xiaoyu",{intArrayOf()},1,{active},{output})}
         assertEquals(0,output.samples);assertEquals(0,output.finished);reader.close();runtime.close()
-    }
-    @Test fun missingEosFailsInsteadOfTreatingTruncationAsACompleteBubble() {
-        val backend=FakeNarrationBackend();backend.eos=false;val runtime=SharedNarrationEngine(backend);val reader=ComicNarrationSession(runtime)
-        val output=Output()
-        assertThrows(IllegalStateException::class.java){reader.play("這是需要完整讀完的一段對話。","zh","Xiaoyu",{intArrayOf()},1,{true},{output})}
-        assertEquals(0,output.finished);reader.close();runtime.close()
     }
 }

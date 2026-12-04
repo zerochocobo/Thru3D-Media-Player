@@ -10,6 +10,7 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     [switch]$IncludeDiagnostics,
     # Version-matched assets imported with tools/Import-ModelAssets.ps1.
     [switch]$UsePreparedModelAssets,
+    [string]$RvmDistillCandidate = '',
     # Legacy argument accepted for existing callers; narration is included by default.
     [switch]$EnableNarrationDevelopment,
     # A worktree has no keystore of its own: point at the main checkout's keystore/signing.
@@ -30,6 +31,16 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     [ValidateRange(0,2100000000)][int]$AndroidVersionCode = 0,
     [ValidatePattern('^[0-9]{8}$')][string]$ReleaseDate = '')
 $ErrorActionPreference = 'Stop'
+$rvmCandidateHash = $null
+if ($RvmDistillCandidate) {
+    if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest' -or $DebugApplicationId -or $QuestStore -or $DouyinPlaybackLog -or $IncludeDiagnostics) {
+        throw 'RvmDistillCandidate requires a separate ordinary QUEST Debug comparison build.'
+    }
+    $RvmDistillCandidate = (Resolve-Path -LiteralPath $RvmDistillCandidate).Path
+    if ([IO.Path]::GetExtension($RvmDistillCandidate) -ne '.mnn') { throw 'Expected a converted MNN candidate.' }
+    $rvmCandidateHash = (Get-FileHash -LiteralPath $RvmDistillCandidate -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (-not $ApkName) { $ApkName = "Thru3D-QUEST-RVM-AB-$($rvmCandidateHash.Substring(0,12))-debug.apk" }
+}
 $releaseStamp = if ($ReleaseDate) {
     if ($BuildType -ne 'Release') { throw 'ReleaseDate is limited to Release builds.' }
     [void][datetime]::ParseExact($ReleaseDate, 'yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture)
@@ -84,6 +95,10 @@ if ($DebugApplicationId -and -not $probeVerification) {
 }
 if ($probeVerification) {
     $applicationId = $DebugApplicationId
+}
+if ($RvmDistillCandidate) {
+    $applicationId = 'com.wapok.thru3d.rvmab'
+    $applicationName = 'Thru3D RVM A-B'
 }
 function Convert-HexString([byte[]]$Bytes) { -join ($Bytes | ForEach-Object { $_.ToString('X2') }) }
 $workspace = Split-Path -Parent $PSScriptRoot
@@ -175,10 +190,10 @@ if ($AndroidVersionCode -gt 0) {
     $originalExportPresets = [IO.File]::ReadAllBytes($exportPresetsPath)
     [IO.File]::WriteAllText($exportPresetsPath, [regex]::Replace($presetText, '(?m)^version/code=\d+', "version/code=$expectedVersionCode"), [Text.UTF8Encoding]::new($false))
 }
-if ($DebugApplicationId -or $QuestStore) {
+if ($DebugApplicationId -or $QuestStore -or $RvmDistillCandidate) {
     if ($null -eq $originalExportPresets) { $originalExportPresets = [IO.File]::ReadAllBytes($exportPresetsPath) }
     $packagePresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('package/unique_name="com.wapok.thru3d"', 'package/unique_name="' + $applicationId + '"')
-    if ($QuestStore) {
+    if ($QuestStore -or $RvmDistillCandidate) {
         $packagePresets = [regex]::Replace($packagePresets, '(?m)^package/name="[^"]*"', 'package/name="' + $applicationName + '"')
     }
     [IO.File]::WriteAllText($exportPresetsPath, $packagePresets, [Text.UTF8Encoding]::new($false))
@@ -234,7 +249,7 @@ if (-not (Test-Path -LiteralPath $godotApi)) {
 # A cold Gradle daemon prints an SDK XML warning on stderr; only the exit code decides.
 $ErrorActionPreference = 'Continue'
 [string[]]$pluginTasks = @(':player-plugin:assembleDebug', ':player-plugin:assembleRelease', ':web-browser:assembleDebug', ':web-browser:assembleRelease')
-& "$workspace\android\gradlew.bat" -p "$workspace\android" "-PgodotAarPath=$godotApi" "-PincludeDiagnostics=$($IncludeDiagnostics.IsPresent.ToString().ToLowerInvariant())" "-PdouyinPlaybackLog=$($DouyinPlaybackLog.IsPresent.ToString().ToLowerInvariant())" @pluginTasks $(if ($SkipUnitTests) { @() } else { @(':player-plugin:testDebugUnitTest', ':web-browser:testDebugUnitTest') }) --console=plain 2>&1 | Out-File (Join-Path $logDirectory 'plugin-build.log') -Encoding utf8
+& "$workspace\android\gradlew.bat" -p "$workspace\android" "-PgodotAarPath=$godotApi" "-PincludeDiagnostics=$($IncludeDiagnostics.IsPresent.ToString().ToLowerInvariant())" "-PrvmDistillCandidate=$RvmDistillCandidate" "-PdouyinPlaybackLog=$($DouyinPlaybackLog.IsPresent.ToString().ToLowerInvariant())" @pluginTasks $(if ($SkipUnitTests) { @() } else { @(':player-plugin:testDebugUnitTest', ':web-browser:testDebugUnitTest') }) --console=plain 2>&1 | Out-File (Join-Path $logDirectory 'plugin-build.log') -Encoding utf8
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'Android plugin build failed; inspect build/output/logs/plugin-build.log.' }
 $pluginDirectory = Join-Path $projectDirectory 'addons\quest_player\bin'
@@ -566,6 +581,11 @@ try {
     if ($photoFastManifest.width -ne 512 -or $photoFastManifest.height -ne 512 -or $photoFastManifest.usage -ne 'photo' -or $photoFastManifest.mnn_file -ne 'photo_fast.mnn') { throw 'Fast photo depth model profile differs.' }
     $requiredModels += ,@('depth-mnn/photo_fast.mnn', $photoFastManifest.mnn_sha256)
     if ($IncludeDiagnostics) { $requiredModels += ,@('rvm-mnn/rvm_quality.mnn', $mnnManifest.quality_mnn_sha256) }
+    if ($RvmDistillCandidate) {
+        $requiredModels += ,@('rvm-mnn/rvm_candidate.mnn', $rvmCandidateHash)
+    } elseif ($apkArchive.GetEntry('assets/rvm-mnn/rvm_candidate.mnn')) {
+        throw 'Unexpected RVM candidate in a regular player APK.'
+    }
     foreach ($model in $requiredModels) {
         $entry = $apkArchive.GetEntry('assets/' + $model[0])
         if (-not $entry) { throw "APK is missing playback model $($model[0])" }
@@ -719,6 +739,7 @@ $buildManifest = [ordered]@{
     video_device_validation = 'not_verified'
     media_backend = 'Android libmpv private SourceFrame source; Godot player UI wired; device display/audio validation pending'
     diagnostic_assets_included = $IncludeDiagnostics.IsPresent
+    rvm_distill_candidate_sha256 = $rvmCandidateHash
     playback_models = @($requiredModels | ForEach-Object { $_[0] })
     automatic_rvm_profile = '320x320'
     calibration_fixture_sha256 = $fixtureHash

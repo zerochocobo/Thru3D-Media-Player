@@ -12,6 +12,7 @@ if (!mnnSource.isPresent() || !mnnLib.isPresent()) { throw new GradleException('
 // Keep the full numerical oracles on disk for device diagnostics, but never
 // include them in a normal player APK (including ordinary Debug builds).
 def includeDiagnostics = providers.gradleProperty('includeDiagnostics').map { it.toBoolean() }.getOrElse(false)
+def distillCandidate = providers.gradleProperty('rvmDistillCandidate').getOrElse('')
 // Subtitle narration is included in both normal Debug and Release builds.
 def narrationManifest = new groovy.json.JsonSlurper().parse(file('../../third_party/narration/model.json'))
 def cloneManifest = new groovy.json.JsonSlurper().parse(file('../../third_party/narration/clone_model.json'))
@@ -104,10 +105,22 @@ android {
     ndkVersion '29.0.14206865'
     buildFeatures { buildConfig true }
     sourceSets.main.assets.setSrcDirs([playerAssets])
+    if (distillCandidate) {
+        def candidateAssets = layout.buildDirectory.dir('distillDebugAssets')
+        def stageCandidate = tasks.register('stageDistillDebugCandidate', Sync) {
+            from(file(distillCandidate)) { into 'rvm-mnn'; rename { 'rvm_candidate.mnn' } }
+            into(candidateAssets)
+        }
+        sourceSets.debug.assets.srcDir(candidateAssets.get().asFile)
+        tasks.matching { it.name in ['mergeDebugAssets', 'packageDebugAssets'] }.configureEach { dependsOn stageCandidate }
+    }
+    buildTypes.debug.externalNativeBuild.cmake.arguments "-DQUEST_RVM_DISTILL_AB=${distillCandidate ? 'ON' : 'OFF'}"
+    buildTypes.debug.buildConfigField 'boolean', 'RVM_DISTILL_AB', Boolean.toString(!distillCandidate.isEmpty())
     defaultConfig {
         minSdk 29
         consumerProguardFiles 'consumer-rules.pro'
         buildConfigField 'boolean', 'INCLUDE_DIAGNOSTIC_MODELS', includeDiagnostics.toString()
+        buildConfigField 'boolean', 'RVM_DISTILL_AB', 'false'
         buildConfigField 'boolean', 'NARRATION_ENABLED', 'true'
         manifestPlaceholders.externalPlaybackProbeEnabled = includeDiagnostics.toString()
         ndk { abiFilters 'arm64-v8a' }

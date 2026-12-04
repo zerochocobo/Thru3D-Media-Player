@@ -23,6 +23,9 @@ func start(plugin: Object, pico: bool) -> void:
 	state = clampi(int(plugin.hand_trial_state()), COMPATIBLE, TRIAL)
 	if state != COMPATIBLE: Log.record("hand_trial", {"phase": "start", "enabled": state == TRIAL})
 	# PICO OS 6 (Space Pro) only: on PICO 4 / 4 Ultra the trial lost the controllers (HandTrial.offered).
+	# Where gaze and pinch is on (gaze_pinch.gd) every launch already has the runtime's hand
+	# interaction, so there is nothing to try and no entry.
+	if PlatformMethods.supports(plugin, "gaze_pinch_state") and int(plugin.gaze_pinch_state()) != 0: return
 	offered = state != COMPATIBLE or (PlatformMethods.supports(plugin, "hand_trial_offered") and bool(plugin.hand_trial_offered()))
 
 func active() -> bool: return state == TRIAL

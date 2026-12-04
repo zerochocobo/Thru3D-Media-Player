@@ -101,3 +101,80 @@ static func panorama_rect(info: Dictionary) -> Vector4:
 	if full.x > 0 and full.y > 0 and size.x > 0 and size.y > 0 and offset.x >= 0 and offset.y >= 0 and offset.x + size.x <= full.x and offset.y + size.y <= full.y:
 		return Vector4(offset.x / full.x, offset.y / full.y, size.x / full.x, size.y / full.y)
 	return Vector4(0, 0, 1, 1)
+
+## Shooting details for the info page (2026-12-04): camera, lens, exposure, the time it was taken and
+## whether the file carries a location (never the coordinates). JPEG and TIFF-based files only;
+## anything it cannot read is simply left out. Every offset is checked against the bytes held.
+const DETAIL_BYTES := 256 * 1024
+static func read_details(path: String) -> Dictionary:
+	if path.is_empty() or path.contains("://"): return {}
+	var file := FileAccess.open(path, FileAccess.READ)
+	if not file: return {}
+	return inspect_details(file.get_buffer(mini(file.get_length(), DETAIL_BYTES)))
+
+static func inspect_details(b: PackedByteArray) -> Dictionary:
+	if b.size() < 16: return {}
+	if (b[0] == 0x49 and b[1] == 0x49) or (b[0] == 0x4d and b[1] == 0x4d): return _tiff_details(b, 0, b.size())
+	if b[0] != 0xff or b[1] != 0xd8: return {}
+	var at := 2
+	while at + 4 < b.size():
+		if b[at] != 0xff: break
+		while at < b.size() and b[at] == 0xff: at += 1
+		if at >= b.size(): break
+		var marker := int(b[at]); at += 1
+		if marker in [0xda, 0xd9]: break
+		var length := _u16(b, at)
+		if length < 2: break
+		if marker == 0xe1 and length >= 16 and at + 8 < b.size() and b.slice(at + 2, at + 6).get_string_from_ascii() == "Exif":
+			return _tiff_details(b, at + 8, mini(at + length, b.size()))
+		at += length
+	return {}
+
+static func _tiff_details(b: PackedByteArray, tiff: int, end: int) -> Dictionary:
+	var little := b[tiff] == 0x49
+	var result := {}
+	var tables := {}
+	_tiff_table(b, tiff, end, tiff + _u32(b, tiff + 4, little), little, tables)
+	if tables.has(0x8769): _tiff_table(b, tiff, end, tiff + int(tables[0x8769]), little, tables)
+	var make := str(tables.get(0x10f, "")); var model := str(tables.get(0x110, ""))
+	# Many cameras repeat the maker in the model ("Canon" / "Canon EOS R5").
+	var camera := model if model.to_lower().begins_with(make.to_lower().split(" ")[0]) and not make.is_empty() else (make + " " + model).strip_edges()
+	if not camera.is_empty(): result["camera"] = camera
+	if not str(tables.get(0xa434, "")).is_empty(): result["lens"] = str(tables[0xa434])
+	var taken := str(tables.get(0x9003, tables.get(0x132, "")))
+	# EXIF writes "2026:11:28 16:41:57".
+	if taken.length() >= 19 and taken[4] == ":" and taken[7] == ":": result["taken"] = taken.substr(0, 4) + "-" + taken.substr(5, 2) + "-" + taken.substr(8, 11)
+	for pair in [[0x829a, "exposure"], [0x829d, "aperture"], [0x920a, "focal"]]:
+		var value: Variant = tables.get(pair[0])
+		if value is Vector2i and value.x > 0 and value.y > 0: result[pair[1]] = value
+	if int(tables.get(0x8827, 0)) > 0: result["iso"] = int(tables[0x8827])
+	if int(tables.get(0xa405, 0)) > 0: result["focal_35mm"] = int(tables[0xa405])
+	if tables.has(0xa001): result["color_space"] = "sRGB" if int(tables[0xa001]) == 1 else "Uncalibrated"
+	if tables.has(0x8825): result["location"] = true
+	return result
+
+## One IFD's entries of the types the page uses: ASCII text, SHORT/LONG numbers, RATIONALs as
+## Vector2i(numerator, denominator). Later tables (the EXIF one) add to the same map.
+static func _tiff_table(b: PackedByteArray, tiff: int, end: int, table: int, little: bool, into: Dictionary) -> void:
+	if table <= tiff or table + 2 > end: return
+	for index in mini(_u16(b, table, little), 512):
+		var entry := table + 2 + index * 12
+		if entry + 12 > end: break
+		var tag := _u16(b, entry, little); var kind := _u16(b, entry + 2, little); var count := _u32(b, entry + 4, little)
+		if tag not in [0x10f, 0x110, 0x132, 0x8769, 0x8825, 0x829a, 0x829d, 0x8827, 0x9003, 0x920a, 0xa001, 0xa405, 0xa434]: continue
+		match kind:
+			2:
+				if count <= 0 or count > 128: continue
+				var start := entry + 8 if count <= 4 else tiff + _u32(b, entry + 8, little)
+				if start < tiff or start + count > end: continue
+				var text := b.slice(start, start + count)
+				var zero := text.find(0)
+				if zero >= 0: text = text.slice(0, zero)
+				var clean := text.get_string_from_utf8().strip_edges()
+				if not clean.is_empty(): into[tag] = clean
+			3: into[tag] = _u16(b, entry + 8, little)
+			4: into[tag] = _u32(b, entry + 8, little)
+			5, 10:
+				var at := tiff + _u32(b, entry + 8, little)
+				if at < tiff or at + 8 > end: continue
+				into[tag] = Vector2i(_u32(b, at, little), _u32(b, at + 4, little))

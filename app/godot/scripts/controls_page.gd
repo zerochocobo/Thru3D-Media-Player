@@ -17,6 +17,7 @@ const REPLAY := 7070
 const PINCH_HAND := 7071
 const PINCH_HANDS := ["left_hand", "right_hand", "both"]
 const HAND_TRIAL := 7075
+const GAZE_PINCH := 7076
 const SCENE := 7100
 const LAYER := 7110
 const SLOT := 7200
@@ -55,6 +56,12 @@ var demo: Node3D
 ## and pinch, always behind a restart; a second press confirms it.
 var hand_trial: RefCounted
 var trial_armed := false
+## gaze_pinch.gd, set by the player: PICO OS 6 runtimes with eye gaze. Every change restarts, so a
+## second press confirms it; turning it on first asks for the eye tracking permission.
+var gaze_pinch: RefCounted
+var gaze_armed := false
+## "" or "asking" (the permission dialog is open) or "refused".
+var gaze_status := ""
 
 func _init(owner: Node3D) -> void: menu = owner
 
@@ -62,7 +69,7 @@ func active() -> bool:
 	return menu.visible and menu.section == menu.Section.SETTINGS and menu.tab == menu.CONTROLS_TAB
 
 func reset() -> void:
-	pending.clear(); selection.clear(); notice = ""; capture_slot = ""; trial_armed = false
+	pending.clear(); selection.clear(); notice = ""; capture_slot = ""; trial_armed = false; gaze_armed = false
 
 func modal() -> bool:
 	return not pending.is_empty() or not menu.choices.opened.is_empty() or not capture_slot.is_empty()
@@ -197,6 +204,12 @@ func action(target: int) -> bool:
 			trial_armed = true; menu._draw(); return true
 		trial_armed = false
 		menu.setting_changed.emit("hand_trial", not hand_trial.active()); return true
+	if mode == 1 and target == GAZE_PINCH and gaze_pinch and gaze_pinch.offered():
+		if gaze_status == "asking": return true
+		if not gaze_armed:
+			gaze_armed = true; gaze_status = ""; menu._draw(); return true
+		gaze_armed = false
+		menu.setting_changed.emit("gaze_pinch", not gaze_pinch.enabled()); return true
 	if target in range(MODE, MODE + MODES.size()):
 		if target - MODE == 2: return true
 		menu.choices.reset(); mode = target - MODE; menu.scroll = 0; reset(); menu.refresh(); return true
@@ -304,7 +317,7 @@ func draw() -> void:
 		if not pending.is_empty(): draw_conflict()
 		menu._update_highlights(); return
 	if mode == 1:
-		if hand_trial and hand_trial.offered: draw_hand_trial()
+		draw_experiments()
 		label("Picture gesture hand", Vector2(-0.51, 0.265), 18, INK, menu, 0.49)
 		for i in PINCH_HANDS.size():
 			menu._button(PINCH_HAND + i, I18n.t(["Left hand", "Right hand", "Both hands"][i]),
@@ -312,10 +325,10 @@ func draw() -> void:
 			menu._tips[PINCH_HAND + i] = I18n.t("Pinch to move the picture or show controls")
 			menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 	else:
-		# Connected keyboards and gamepads light up; the list itself always shows the mapping.
-		for index in 2:
-			var kind: String = ["keyboard", "gamepad"][index]
-			menu._icon(kind, Vector3(0.58 + index * 0.085, 0.35, 0.006), 0.055, menu.ACCENT if external.connected(kind) else Color(menu.MUTED, 0.45))
+		# Connected keyboards, gamepads and mice light up; the list itself always shows the mapping.
+		for index in 3:
+			var kind: String = ["keyboard", "gamepad", "mouse"][index]
+			menu._icon(kind, Vector3(0.495 + index * 0.085, 0.35, 0.006), 0.055, menu.ACCENT if external.connected(kind) else Color(menu.MUTED, 0.45))
 		header("Standard controller", Vector2(-0.365, 0.235), 0.42)
 		header("External input", Vector2(0.24, 0.235), 0.49)
 	var rows := items()
@@ -514,7 +527,7 @@ func draw_capture() -> void:
 	panel.position.z = 0.034; panel.material_override.render_priority = 30
 	var hand := I18n.t("Left hand" if capture_slot.begins_with("left_hand") else "Right hand")
 	conflict_label(hand + " · " + ExternalInput.slot_name(capture_slot), 0.11, menu.TEXT_TITLE)
-	var detected: bool = external.connected("keyboard") or external.connected("gamepad")
+	var detected: bool = external.connected("keyboard") or external.connected("gamepad") or external.connected("mouse")
 	# Keys still bind without a detected device: a missed report must not trap the dialog.
 	conflict_label(I18n.t("Press a key or button" if detected else "No external device detected"), 0.03, 18)
 	conflict_label(external.summary(capture_slot), -0.04, 18)
@@ -535,13 +548,32 @@ func label(text: String, point: Vector2, size: int, color: Color, parent: Node3D
 	result.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; result.modulate = color
 	return result
 
-func draw_hand_trial() -> void:
+## The experiments share the row right of the tabs: one fills it, two split it.
+func draw_experiments() -> void:
+	var trial: bool = hand_trial != null and hand_trial.offered
+	var gaze: bool = gaze_pinch != null and gaze_pinch.offered()
+	if trial and gaze:
+		draw_hand_trial(Vector2(0.43, 0.35), Vector2(0.24, 0.065), "Native gestures")
+		draw_gaze_pinch(Vector2(0.68, 0.35), Vector2(0.24, 0.065), "Gaze and pinch")
+	elif trial: draw_hand_trial(Vector2(0.555, 0.35), Vector2(0.50, 0.065), "Native gestures (experimental)")
+	elif gaze: draw_gaze_pinch(Vector2(0.555, 0.35), Vector2(0.50, 0.065), "Gaze and pinch (experimental)")
+
+func draw_hand_trial(centre: Vector2, size: Vector2, title: String) -> void:
 	var on: bool = hand_trial.active()
 	var missing: bool = hand_trial.state == hand_trial.UNAVAILABLE
-	var text := "Not supported on this headset" if missing else "Restart?" if trial_armed else "Native gestures (experimental)"
-	menu._button(HAND_TRIAL, I18n.t(text), Vector2(0.555, 0.35), Vector2(0.50, 0.065), not missing, "", on)
+	var text := "Not supported on this headset" if missing else "Restart?" if trial_armed else title
+	menu._button(HAND_TRIAL, menu._fit_title(I18n.t(text), "", size.x - 0.02, 18), centre, size, not missing, "", on)
 	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 	menu._tips[HAND_TRIAL] = I18n.t("On for this run; the next start returns to the default" if on else "Restarts to try the headset's own hand ray and pinch once")
+
+func draw_gaze_pinch(centre: Vector2, size: Vector2, title: String) -> void:
+	var on: bool = gaze_pinch.enabled()
+	var text := "Waiting for permission" if gaze_status == "asking" else "Eye tracking not allowed" if gaze_status == "refused" 		else "Restart?" if gaze_armed else title
+	menu._button(GAZE_PINCH, menu._fit_title(I18n.t(text), "", size.x - 0.02, 18), centre, size, gaze_status != "asking", "", on)
+	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
+	var tip := "Experimental, on; restarts to turn it off" if on else "Experimental; restarts, then look at a control and pinch with either hand to select"
+	if on and not gaze_pinch.active(): tip = "Not supported on this headset"
+	menu._tips[GAZE_PINCH] = I18n.t(tip)
 
 func draw_gesture() -> void:
 	var row: Dictionary = GESTURES[selected_gesture]

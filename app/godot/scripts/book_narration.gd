@@ -328,6 +328,7 @@ func _flush_window() -> void:
 		"read_ms": int(_window.get("read_ms", 0)), "wait_avg_ms": int(_window.get("wait_ms", 0)) / count,
 		"wait_max_ms": int(_window.get("wait_max_ms", 0)), "slow": int(_window.get("slow", 0)),
 		"cold": int(_window.get("cold", 0)), "retries": int(_window.get("retries", 0)),
+		"runaways": int(_status.get("speech_runaways", -1)),
 		"ready_audio": int(_status.get("ready_audio", -1)), "language": language() if on else "",
 		"voice": ("custom" if voice().begins_with("custom:") else voice()) if on else "", "speed": SPEEDS[speed]})
 	_window = {}

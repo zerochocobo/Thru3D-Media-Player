@@ -242,10 +242,12 @@ func _run() -> void:
 	# Local: the disk itself, volumes then folders and videos.
 	menu._activate(Menu.NAV_BASE + Menu.Section.LOCAL)
 	await settle()
-	check(titles(menu) == ["Try Thru3D", "Internal storage", "USB drive"] and menu.rows[2].icon == "usb", "Storage volumes: %s" % [titles(menu)])
+	# Debug builds list the local media library right after the experience content.
+	var volumes: Array = ["Try Thru3D", "Local media library", "Internal storage", "USB drive"]
+	check(titles(menu) == volumes and menu.rows.back().icon == "usb", "Storage volumes: %s" % [titles(menu)])
 	check(menu.text_snapshot().is_empty() == false and not menu._buttons.any(func(b): return b.target == Menu.ALL_FILES),
 		"Volume discovery does not suggest a shared-storage grant for USB devices")
-	menu._activate(Menu.ROW_BASE + 1); await settle()
+	menu._activate(Menu.ROW_BASE + volumes.find("Internal storage")); await settle()
 	check(menu._buttons.any(func(b): return b.target == Menu.ALL_FILES), "Internal storage retains its all-files access action")
 	menu._activate(Menu.ALL_FILES)
 	check(platform.grants == 1, "The button opens the system access page")
@@ -453,7 +455,8 @@ func _run() -> void:
 	var room := {"id": "/big/room", "uri": "file:///big/room.glb", "title": "room.glb", "size": 1, "container": false}
 	menu._local_entries = many + [room]
 	menu.refresh()
-	check(menu._entry_row(room).kind == "scene" and not menu._entry_row(room).enabled and menu.rows.size() == 31, "Ordinary listings show scene files as display-only")
+	# Since scene decoration (2026-11-29) a model in a plain folder opens and asks what to do with it.
+	check(menu._entry_row(room).kind == "scene" and menu._entry_row(room).get("enabled", true) and menu.rows.size() == 31, "Ordinary listings let scene files be opened")
 	# A DVD folder's index is listed as the disc itself, under the name of the folder holding VIDEO_TS.
 	var disc: Dictionary = menu._entry_row({"id": "/big/Film/VIDEO_TS/VIDEO_TS.IFO", "uri": "file:///big/Film/VIDEO_TS/video_ts.ifo",
 		"title": "video_ts.ifo", "size": 12288, "container": false, "kind": "video", "can_delete": true, "can_rename": true})

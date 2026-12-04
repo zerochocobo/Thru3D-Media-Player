@@ -4,6 +4,26 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.8 — 2026-12-04
+
+- Added a local media library in Local files. Scan common or selected folders, browse videos, photos, music, books, and models in a grid, and filter or delete files in bulk.
+- Switch the local library to the media server view for posters, NFO metadata, and the latest additions by library. The app remembers your view. Cover generation runs in the background, pauses during playback, and can be stopped or resumed manually.
+- Added a model viewer. Choose View when opening a GLB or FBX file to rotate, resize, and check its real-world dimensions in a wireframe space, or add it to My Items.
+- Added bare-hand model handling in the viewer and scene decoration. Pinch to grab and move a model, and use both hands to resize or rotate it.
+- Added the original 3D model Star-Lantern Owl to Try Thru3D. Open it in the model viewer or place it in a scene.
+- Added external mouse controls. Move to aim. By default, left click selects, right click acts as Grip, and the wheel moves the right stick up or down. Mouse buttons can be remapped.
+- Open Scene settings directly from the Wizard’s Attic toolbar. The new Floating seat raises your seated viewpoint by up to 60 cm and keeps the height when switching styles.
+- Added eye-gaze controls for PICO Space Pro. With eye-tracking permission, look to aim, pinch to select, and move your hand while pinching to drag. Pinches use PICO’s system detection. Hand rays remain available if eye tracking is declined.
+- Improved file lists and Info pages. Lists show available resolutions and rounded frame rates. Info pages group media details and show the exact frame rate. Local files in Recents and Favorites no longer show a source badge.
+- Improved media server browsing. The featured carousel follows your drag and scrolling cards stay within their rows. fnOS Media now also shows the carousel and a Latest row for each library.
+- Up to four animated covers and chapter thumbnails can play at once on media server pages.
+- Improved book narration. Speech breaks at more natural pauses, reducing split words, abrupt pitch changes, and repeated passages.
+- Improved portrait passthrough for high-frame-rate video, with more evenly paced output frames.
+- Improved depth stability in 2D-to-3D video, reducing depth drift in dark and low-texture areas.
+- Fixed bare-hand pinch input for picking up pages, opening the reading menu, selecting disc menu buttons, and drawing a passthrough window.
+- Fixed viewpoint drift in the cinema and Private beach after taking off and putting the headset back on. While moving freely, return to your seat in the cinema or your previous viewing spot on the beach.
+- Fixed crashes that could occur when closing the app from the headset’s system menu or receiving an invalid response from a DLNA server.
+
 ## 0.19.7 — 2026-12-03
 
 - Added PikPak (Beta). Sign in, browse, and play files in your headset. Free accounts have about 5 GB per day for third-party app usage.

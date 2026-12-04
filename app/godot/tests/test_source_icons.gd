@@ -54,11 +54,13 @@ func run() -> void:
 		[{"uri": "folder://abc", "location": {"type": "dlna", "server_id": "tv"}}, "cast"],
 		[{"uri": "folder://abc", "location": {"type": "server", "server_id": "plex"}}, "media_library"],
 		[{"uri": "folder://abc", "location": {"type": "local", "path": "/sdcard/Movies"}}, "device"],
+		[{"uri": "content://media/external/video/1"}, "device"],
 		[{"uri": "archive://page", "location": {"type": "archive", "source_uri": "smb://nas/Comics/a.zip", "path": "ch1"}}, "server"],
 		[{"title": "Unlock favorites", "unlock_favorites": true}, ""],
 	]
 	for case in cases:
 		check(Presentation.source_icon(case[0]) == case[1], "Source of %s is %s, got %s" % [case[0].get("uri", ""), case[1], Presentation.source_icon(case[0])])
+	check(Presentation.badge_icon({"uri": "file:///sdcard/a.mp4"}) == "" and Presentation.badge_icon({"uri": "usb://t/a.mp4"}) == "usb", "Only this device's files drop the mark")
 	var folder := "user://test_source_icons/%d" % Time.get_ticks_usec()
 	var recent := Recent.new(folder.path_join("recent"))
 	var store := Favorite.new(folder.path_join("favorites"))
@@ -83,8 +85,9 @@ func run() -> void:
 		menu.set_compact(scene.begins_with("compact"))
 		menu.collections.home_tab = 1 if scene.begins_with("favorites") else 0
 		menu.load_view_mode("grid" if scene.ends_with("grid") else "list"); menu.scroll = 0; menu.refresh()
-		check(marks(menu, "provider_baidu") >= 1 and marks(menu, "cast") >= 1 and marks(menu, "provider_emby") >= 1 and marks(menu, "device") >= 1,
+		check(marks(menu, "provider_baidu") >= 1 and marks(menu, "cast") >= 1 and marks(menu, "provider_emby") >= 1,
 			"Each visible source has its mark: " + scene)
+		check(marks(menu, "device") == 0 and not has_caption(menu._list, "本地文件"), "This device's own files wear no mark: " + scene)
 		check(marks(menu, "server") >= (1 if scene.begins_with("compact") else 2), "SMB entries carry the server mark: " + scene)
 		check(has_caption(menu._list, "百度网盘 · 旅行盘") and has_caption(menu._list, "Emby"), "Visible provider names: " + scene)
 		check(has_caption(menu._list, "Jellyfin · 客厅"), "Same media item ID on another server: " + scene)

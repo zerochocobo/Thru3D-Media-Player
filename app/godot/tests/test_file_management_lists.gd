@@ -66,7 +66,8 @@ func rename_visible_files(menu: Node3D, platform: Platform) -> void:
 			if view == "grid": click_target(menu, Actions.EDIT_MODE)
 			for i in 2:
 				click_target(menu, (Menu.ROW_BASE if view == "grid" else Actions.SELECT_BASE) + i)
-				check(menu.file_actions.selected_row().title == menu.rows[i].title and not has(menu, Actions.DELETE_FILE), "Display-only file can be selected exclusively for rename")
+				# A subtitle is display-only; a model file opens and can be deleted since scene decoration.
+				check(menu.file_actions.selected_row().title == menu.rows[i].title and (i == 1 or not has(menu, Actions.DELETE_FILE)), "Display-only file can be selected exclusively for rename")
 				click_target(menu, Actions.Rename.OPEN)
 				check(menu.file_actions.rename.name == menu.rows[i].title.get_basename() and not has(menu, Actions.Rename.SAME_NAME), "Only the selected file's stem is editable")
 				check(menu.text_snapshot().contains("." + menu.rows[i].title.get_extension()), "Original mixed-case extension is displayed")

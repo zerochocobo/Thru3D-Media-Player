@@ -91,6 +91,23 @@ func _run() -> void:
 		"With the ring up, the trigger on the book puts the ring away and takes the page")
 	app._book_trigger.clear()
 
+	# A bare-hand pinch arrives as a pointer press, not a controller button: it must reach the book the same way.
+	app.recent_menu.dismiss(); book.bar.dismiss(); app._book_hand = "right_hand"
+	book.pointing = false
+	app._on_pointer_button("trigger_click", "right_hand")
+	check(book.bar.visible and not app.recent_menu.visible and book.active,
+		"A pinch away from the book calls the ring, not the library")
+	app._on_pointer_release("trigger_click", "right_hand")
+	book.pointing = false
+	app._on_pointer_button("trigger_click", "right_hand")
+	app._on_pointer_release("trigger_click", "right_hand")
+	check(not book.bar.visible and book.active, "Pinched away again, the ring goes")
+	book.pointing = true
+	app._on_pointer_button("trigger_click", "right_hand")
+	check(app._book_trigger.get("right_hand", false), "A pinch on the book takes hold of the page")
+	app._on_pointer_release("trigger_click", "right_hand")
+	check(not app._book_trigger.has("right_hand"), "Letting the pinch go lets the page go")
+
 	# The ring carries the music entry in its leftmost place; turning pages by themselves is not a play button.
 	app.recent_menu.dismiss(); book.active = true; book.visible = true; book.count = 10; book.page = 2
 	book.bar.open()

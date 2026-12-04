@@ -74,6 +74,17 @@ func _run() -> void:
 	b.gallery.detail_strip = "chapters"
 	page.stick_at = 0; b.gallery.stick_scroll(1.0, 0.1); b.gallery.settle()
 	check(page.row_starts.get("chapters", 0) == 1 and _shown(menu, Gallery.CHAPTER, 100) == [1, 2, 3, 4], "stick scrolls the chapter strip")
+	# A sliding row never shows a card hanging past its edges: nothing would clip it at the panel.
+	var strip: Dictionary = page.strips["chapters"]
+	strip.offset = 0.5; page._place_strip("chapters", false)
+	var inside := true
+	for slot in strip.cards:
+		var middle: float = page.LEFT + (strip.pitch - page.GAP) / 2 + (slot.index - 0.5) * strip.pitch
+		var half: float = (strip.pitch - page.GAP) / 2
+		if slot.node.visible and (middle - half < page.LEFT - page.EDGE_SLACK - 0.001 or middle + half > page.RIGHT + page.EDGE_SLACK + 0.001): inside = false
+	check(inside and strip.cards.filter(func(slot): return slot.node.visible).size() == 3, "half-way through a slide only the cards wholly inside the row show")
+	strip.offset = float(strip.target); page._place_strip("chapters", false)
+	check(_shown(menu, Gallery.CHAPTER, 100) == [1, 2, 3, 4], "at rest the row is full again")
 
 	# Stereo films show only the left eye of each server still.
 	var still := Image.create_empty(320, 160, false, Image.FORMAT_RGBA8); still.fill(Color.BLUE); still.fill_rect(Rect2i(0, 0, 160, 160), Color.RED)

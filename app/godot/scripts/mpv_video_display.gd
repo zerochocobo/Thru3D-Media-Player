@@ -685,6 +685,16 @@ func _cancel_embedded_cover() -> void:
 		platform.cancel_embedded_cover(_cover_request)
 	_cover_request = 0
 
+## The playing file's resolution and frame rate, once, for the library's list rows (media_facts.gd).
+var _facts_uri := ""
+func _maybe_record_facts() -> void:
+	if _facts_uri == local_uri or local_uri.is_empty() or cast_token > 0 or _web_handoff or local_uri.begins_with("airplayvideo://") 		or media.state != "playing" or not media.accepts(media.session_id) or media.last_pair.is_empty():
+		return
+	var facts := Thumbnails.Facts.from_playback(media.playback.get("details", {}), media.format)
+	if int(facts.width) <= 0 or float(facts.fps) <= 0.0: return
+	_facts_uri = local_uri
+	Thumbnails.Facts.remember(local_uri, facts)
+
 func _maybe_capture_thumbnail() -> void:
 	if cast_token > 0: return
 	if _thumb_after_ms < 0 or _thumbnail_busy or _layer_thumbnail_busy or _pixel_busy or _waiting_first or not _pending_revision.is_empty() \
@@ -1119,6 +1129,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 				"depth_requested": depth_requested, "auto_depth": auto_depth, "packed_alpha": packed_alpha}
 			alpha_requested = false; depth_requested = false; auto_depth = false; packed_alpha = false
 	server_playback.begin(uri)
+	preload("res://scripts/local_media_library.gd").set_playing(platform, true)
 	var saved_whisper := whisper_memory.lookup(uri) if restore_mode else {}
 	audio_whisper = 1 if saved_whisper.get("enabled", false) else 0
 	audio_boost_saved = int(saved_whisper.get("boost", 0))
@@ -1273,6 +1284,7 @@ func close_video() -> void:
 	_remember_last_mode()
 	server_playback.poll(self, true)
 	server_playback.finish(platform, pip.reopening or mode_transition.reopening or _keep_interleave_during_close)
+	preload("res://scripts/local_media_library.gd").set_playing(platform, false)
 	if not pip.reopening: vr_passthrough.finish(false)
 	if not mode_transition.reopening: mode_transition.cancel()
 	if not pip.reopening: portrait.reset()
@@ -4604,6 +4616,7 @@ func _process_frame(_delta: float) -> void:
 	danmaku.tick(self, _delta)
 	mode_transition.finish_frame()
 	_maybe_capture_thumbnail()
+	_maybe_record_facts()
 	bookmark_loop.tick()
 	_process_playback_end()
 

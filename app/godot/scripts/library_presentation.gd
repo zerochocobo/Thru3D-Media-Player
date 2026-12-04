@@ -3,6 +3,7 @@ extends RefCounted
 const I18n := preload("res://scripts/i18n.gd")
 const Location := preload("res://scripts/media_location.gd")
 const Providers := preload("res://scripts/provider_icons.gd")
+const Facts := preload("res://scripts/media_facts.gd")
 
 static func mode(value: Variant) -> String:
 	return "list" if value == "list" else "grid"
@@ -99,6 +100,24 @@ static func source_icon(row: Dictionary) -> String:
 	if uri.begins_with("file://") or uri.begins_with("/") or uri.begins_with("content://") or kind == "local": return "device"
 	return ""
 
+## The mark a card or row wears: none for this device's own files, so a mark means "not here"
+## (2026-12-04, a user found the device glyph on every local card made the others hard to pick out).
+static func badge_icon(row: Dictionary) -> String:
+	var icon := source_icon(row)
+	return "" if icon == "device" else icon
+
+## Resolution and frame rate the listing carries or that were learned earlier (media_facts.gd):
+## played, opened in picture mode, or given a new library picture. Nothing is read for it.
+static func facts_caption(node: Dictionary, uri: String, photo: bool) -> String:
+	var known := {}
+	if int(node.get("width", 0)) > 0 and int(node.get("height", 0)) > 0:
+		known = {"width": node.width, "height": node.height, "fps": float(node.get("fps", 0.0))}
+	var learned := Facts.lookup(uri, int(node.get("size", -1)), int(node.get("modified", -1)))
+	if known.is_empty(): known = learned.duplicate()
+	elif float(known.fps) <= 0.0: known.fps = float(learned.get("fps", 0.0))
+	known.kind = "image" if photo else "video"
+	return Facts.caption(known)
+
 static func local_record(catalog: RefCounted, uri: String) -> Dictionary:
 	if not catalog or uri.is_empty(): return {}
 	if catalog.has_method("lookup"): return catalog.lookup(uri)
@@ -143,10 +162,13 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 			if not path.is_empty(): parts.append(path)
 			elif parts.is_empty() and location.get("type") in ["cloud", "server"]:
 				parts.append(I18n.t("Cloud drives" if location.type == "cloud" else "Media servers"))
-		elif account.is_empty():
+		elif account.is_empty() and source_icon(row) != "device":
 			var origin := source(uri)
 			if not origin.is_empty(): parts.append(origin)
 		if duration > 0 and not photo and not folder: parts.append(time(duration))
+		if not folder:
+			var facts := facts_caption(node, uri, photo)
+			if not facts.is_empty(): parts.append(facts)
 	elif folder:
 		var count := int(node.get("child_count", -1))
 		if bool(node.get("volume", false)) and bool(node.get("removable", false)):
@@ -161,11 +183,11 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 		if not bytes.is_empty(): parts.append(bytes)
 		if year <= 0 and int(node.get("height", 0)) > 0: parts.append("%dp" % int(node.height))
 	else:
+		# Size · length · 3840×2160 · 59.94 fps · date; a long row loses its end first.
 		if not bytes.is_empty(): parts.append(bytes)
-		if photo and int(node.get("width", 0)) > 0 and int(node.get("height", 0)) > 0:
-			parts.append("%d × %d" % [int(node.width), int(node.height)])
-		elif duration > 0: parts.append(time(duration))
-		if not photo and bytes.is_empty() and int(node.get("height", 0)) > 0: parts.append("%dp" % int(node.height))
+		if duration > 0 and not photo: parts.append(time(duration))
+		var facts := facts_caption(node, uri, photo)
+		if not facts.is_empty(): parts.append(facts)
 		if not modified.is_empty(): parts.append(modified)
 	var status := ""
 	var ratio := -1.0

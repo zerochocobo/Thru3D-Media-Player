@@ -2,6 +2,7 @@ package org.vrpassthroughplayer.plugin
 
 import android.app.Activity
 import android.content.Context
+import android.net.Uri
 import android.net.wifi.WifiManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,7 +23,7 @@ internal class MediaSources(
     private val cloudBrowseRequests = CloudBrowseRequests()
     private val photoDirectoryRequests = CloudBrowseRequests()
     private val usb: UsbStorage = UsbStorage(host, emit) { refreshLocalStorage() }
-    private val local: LocalVideoLibrary = LocalVideoLibrary(host, emit, usb)
+    private val local: LocalVideoLibrary = LocalVideoLibrary(host, emit, usb) { localLibrary }
     @Volatile private var fileManagementEnabled = false
     fun setFileManagement(enabled: Boolean) {
         fileManagementEnabled = enabled
@@ -48,7 +49,8 @@ internal class MediaSources(
     fun dlnaThumbnailChildren(server: String, objectId: String, job: LocalThumbnailPrefetch.Work): JSONArray =
         dlna.thumbnailChildren(server, objectId, job)
     private val smbBrowseRequests = SmbBrowseRequests(stalled = { smb.retire(it) }) { id, json -> if (!stopped) emit(id, json) }
-    private val mediaServers = MediaServerLibrary(::context, ::streams, ::nextId, emit = emit)
+    private val localLibrary = LocalLibrary(::context, emit)
+    private val mediaServers = MediaServerLibrary(::context, ::streams, ::nextId, local = localLibrary, emit = emit)
     fun serverRequest(json: String): Int = mediaServers.request(json)
     fun serverCancel(id: Int) = mediaServers.cancel(id)
     fun serverPlayback(json: String) = mediaServers.playbackState(json)
@@ -247,7 +249,13 @@ internal class MediaSources(
                     check(fileManagementEnabled) { "File management is off" }
                 }
                 val result = when {
-                    uri.startsWith("file://") -> local.renameFile(request, prepare)
+                    uri.startsWith("file://") -> local.renameFile(request, prepare).also { done ->
+                        val moves = done.optJSONArray("moves")
+                        if (!prepare && moves != null) for (i in 0 until moves.length()) moves.optJSONObject(i)?.let { move ->
+                            val from = Uri.parse(move.optString("old_uri")).path; val to = Uri.parse(move.optString("new_uri")).path
+                            if (from != null && to != null) runCatching { localLibrary.fileChanged(from, to) }
+                        }
+                    }
                     uri.startsWith("smb://") -> smb.renameFile(request, prepare)
                     uri.startsWith("cloud://") -> {
                         CloudLibrary.start(context() ?: error("Activity unavailable"))
@@ -276,7 +284,9 @@ internal class MediaSources(
                 // CloudDeletion handles uncertainty after its single write; exceptions here precede it.
                 sent = !inspect && !prepare && !uri.startsWith("cloud://")
                 val result = when {
-                    uri.startsWith("file://") -> local.deleteFile(request, inspect, prepare)
+                    uri.startsWith("file://") -> local.deleteFile(request, inspect, prepare).also { done ->
+                        if (done.optBoolean("deleted")) Uri.parse(uri).path?.let { runCatching { localLibrary.fileChanged(it, null, request.optBoolean("folder")) } }
+                    }
                     uri.startsWith("smb://") -> smb.deleteFile(request, inspect, prepare)
                     else -> {
                         CloudLibrary.start(context() ?: error("Activity unavailable"))
@@ -648,7 +658,7 @@ internal class MediaSources(
         webVideo.close()
         externalVideo.close()
         CloudAccountChanges.unsubscribe(cloudAccountChanged)
-        mediaServers.close()
+        mediaServers.close(); localLibrary.close()
         cloudBrowseRequests.close(); photoDirectoryRequests.close(); smbBrowseRequests.close()
         network.shutdownNow(); cloudNetwork.shutdownNow(); local.close(); usb.close()
         CloudLibrary.stopStreams()

@@ -696,6 +696,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
 
     @UsedByGodot fun disarm_hand_trial() { activity?.applicationContext?.let { HandTrial.disarm(it.filesDir) } }
 
+    /** 0: no eye gaze (not PICO OS 6); 1: requested but the runtime did not enable it; 2: on (layer_extensions.cpp). */
+    @UsedByGodot fun gaze_pinch_state(): Int = runCatching { VideoLayerNative.gazePinch() }.getOrDefault(0)
+
     @UsedByGodot fun set_ui_language(choice: String) {
         activity?.applicationContext?.let { UiLanguage.setChoice(it, choice) }
     }

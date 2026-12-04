@@ -13,7 +13,6 @@ from pathlib import Path
 import subprocess
 
 import numpy as np
-from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,6 +41,8 @@ def bilinear(mask: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
+    from PIL import Image
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
     parser.add_argument("--godot", default=os.environ.get("GODOT_EXE", "godot"))

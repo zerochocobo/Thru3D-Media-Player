@@ -608,7 +608,38 @@ func _photo_background_button(target: int, caption: String, centre: Vector2, siz
 	if not _state.get("can_background", false):
 		_tips[target] += "\n" + I18n.t(str(_state.get("background_issue",preload("res://scripts/panorama_background_rules.gd").OPEN)))
 
+func _info_page() -> Dictionary:
+	return MediaInfoPage.image_page(_state.get("info_source", {}) if _state.get("info_source", {}) is Dictionary else {})
+
+## The panel's two tabs, Images and Info, beside the back arrow.
+func _draw_photo_tabs(y: float) -> void:
+	for index in 2:
+		_button(11 + index, I18n.t(["Images", "Info"][index]), Vector2(-0.09 + index * 0.18, y), Vector2(0.16, 0.058))
+		set_label_size(_buttons.back().node.get_child(0), 18)
+		if section == 1 + index: _buttons.back().base_color = SELECTED
+
+## The picture's info page (media_info_page.gd), under the same header as the settings.
+func _draw_photo_info() -> void:
+	_settings_drawn = _settings_key()
+	const WIDTH := 1.16
+	const TOP := 0.275
+	var page := _info_page()
+	var height := 0.225 + MediaInfoPage.body_height(page) + 0.035
+	_set_backdrop(Vector2(WIDTH, height), Vector2(0, TOP - height / 2))
+	_button(10, "", Vector2(-0.48, 0.2), Vector2(0.085, 0.065), true, "up")
+	_draw_photo_tabs(0.2)
+	var left := -WIDTH / 2 + 0.035
+	var name := _label(_fit_title(str(page.get("title", "")), "", WIDTH - 0.08, 20), Vector3(left, 0.125, 0.004), 20)
+	name.font = ui_bold_font(); name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var place := _label(_fit_title(str(page.get("place", "")), "", WIDTH - 0.08, 15), Vector3(left, 0.087, 0.004), 15)
+	place.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; place.modulate = MUTED
+	MediaInfoPage.draw(self, page, left, 0.05, WIDTH - 0.07)
+	_place_device_status(Vector2(0, TOP - height - 0.035))
+
 func _draw_panel() -> void:
+	if section == 2:
+		_draw_photo_info()
+		return
 	var position_available: bool = _state.get("has_image", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("native_stereo", false) and not _state.get("portrait_requested", false) and not _state.get("stereo", false)
 	var extra := 0.14 if position_available else 0.0
 	const GRADE_ROW := 0.11
@@ -620,7 +651,7 @@ func _draw_panel() -> void:
 	_set_backdrop(Vector2(1.16, 1.205 + extra + GRADE_ROW + DEPTH_MODE_ROW + FILL_ROW + steady_row),
 		Vector2(0, -0.3275 - (extra + GRADE_ROW + DEPTH_MODE_ROW + FILL_ROW + steady_row) / 2))
 	_button(10, "", Vector2(-0.48, 0.2), Vector2(0.085, 0.065), true, "up")
-	_label(I18n.t("Images"), Vector3(0, 0.2, 0.004), 21)
+	_draw_photo_tabs(0.2)
 	_button(PHOTO_STRENGTH, I18n.t("3D depth") + "  " + _depth_caption(), Vector2(-0.26, 0.035), Vector2(0.49, 0.105), _can_depth(), "depth")
 	_button(PHOTO_CURVE, I18n.t("Screen curve") + "  " + _curve_caption(float(_state.get("screen_curve", 0))), Vector2(0.26, 0.035), Vector2(0.49, 0.105), int(_state.get("geometry", 0)) == 0 and not _state.get("portrait_requested",false), "screen")
 	if position_available:
@@ -946,7 +977,7 @@ func _activate(target: int) -> void:
 		100: recent_requested.emit()
 		107: action_requested.emit("stop")
 		108: action_requested.emit("recenter")
-		10, 11: section = target - 10
+		10, 11, 12: section = target - 10
 		MODE: _mode_open = not _mode_open; _gallery_open = false
 		PHOTO_PREVIOUS: action_requested.emit("photo_previous")
 		PHOTO_ANIMATION: action_requested.emit("photo_animation")

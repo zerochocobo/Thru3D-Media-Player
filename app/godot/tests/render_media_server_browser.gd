@@ -286,7 +286,7 @@ func _run() -> void:
 	for language in ["zh", "zh_Hant", "en", "ja"]:
 		if not only.is_empty() and language != only.get_slice(":", 0): continue
 		preload("res://scripts/i18n.gd").use(language)
-		for page in ["servers", "server_settings", "home_settings", "home", "home_scrolled", "home_classic", "home_more", "home_single", "home_recent_more", "home_empty", "scenes", "scenes_small", "scenes_large", "scenes_thumb", "scenes_list", "sort", "facets", "candidates", "folders", "folders_sources", "detail", "detail_favorite", "detail_cd2", "detail_parts_more", "detail_images", "detail_long", "detail_title", "overview", "overview_end", "picture", "filters", "filters_sources", "options", "saved", "search", "favorites"]:
+		for page in ["servers", "server_settings", "home_settings", "home", "home_drag", "home_scrolled", "home_classic", "home_more", "home_single", "home_recent_more", "home_empty", "scenes", "scenes_small", "scenes_large", "scenes_thumb", "scenes_list", "sort", "facets", "candidates", "folders", "folders_sources", "detail", "detail_favorite", "detail_cd2", "detail_parts_more", "detail_images", "detail_long", "detail_title", "overview", "overview_end", "picture", "filters", "filters_sources", "options", "saved", "search", "favorites"]:
 			if not only.is_empty() and not page in only.get_slice(":", 1).split(","): continue
 			b.view = page; b.query = {"page": 1, "q": "", "all_tags": true}; b.folder_path.clear(); b.entries = movies.duplicate(true); b.candidates = []; b.detail = {}
 			b.sort_query.clear()
@@ -334,6 +334,8 @@ func _run() -> void:
 			else: b.total = 250
 			menu._reset_navigation(); menu.refresh()
 			if page == "home_scrolled": b.gallery.home_page.step(1); b.gallery.home_page.step(1); b.gallery.home_page.settle()
+			# Held mid-drag (a drag capture stops the banner springing back while frames render).
+			if page == "home_drag": b.gallery.home_page.capture = {"strip": "hero", "axis": "x"}; b.gallery.home_page.hero.slide = 0.35; b.gallery.home_page._lay_slide()
 			# Detail pages share one page object here (no real navigation), so each starts from the top.
 			if b.gallery.rich_detail(): b.gallery.detail_page.scroll_to(b.gallery.detail_page.max_scroll() if page == "detail_images" else 0.0); b.gallery.detail_page.settle()
 			if page == "detail": capture_detail = b.detail.duplicate(true)

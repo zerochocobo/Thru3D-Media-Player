@@ -634,6 +634,14 @@ binding_path = "/user/hand/right/input/select/value"
 interaction_profile_path = "/interaction_profiles/microsoft/hand_interaction"
 bindings = [SubResource("OpenXRIPBinding_jyu76"), SubResource("OpenXRIPBinding_aecy5"), SubResource("OpenXRIPBinding_8vb80"), SubResource("OpenXRIPBinding_myee0"), SubResource("OpenXRIPBinding_1vv3a"), SubResource("OpenXRIPBinding_tjysa"), SubResource("OpenXRIPBinding_hand_select_left"), SubResource("OpenXRIPBinding_hand_select_right"), SubResource("OpenXRIPBinding_hand_click_left"), SubResource("OpenXRIPBinding_hand_click_right")]
 
+[sub_resource type="OpenXRIPBinding" id="OpenXRIPBinding_eye_gaze"]
+action = SubResource("OpenXRAction_oi0ij")
+binding_path = "/user/eyes_ext/input/gaze_ext/pose"
+
+[sub_resource type="OpenXRInteractionProfile" id="OpenXRInteractionProfile_eye_gaze"]
+interaction_profile_path = "/interaction_profiles/ext/eye_gaze_interaction"
+bindings = [SubResource("OpenXRIPBinding_eye_gaze")]
+
 [resource]
 action_sets = [SubResource("OpenXRActionSet_ngwcy")]
-interaction_profiles = [SubResource("OpenXRInteractionProfile_akdt0"), SubResource("OpenXRInteractionProfile_o1nfs"), SubResource("OpenXRInteractionProfile_d3nfp"), SubResource("OpenXRInteractionProfile_m1cgb"), SubResource("OpenXRInteractionProfile_neo3"), SubResource("OpenXRInteractionProfile_ultra"), SubResource("OpenXRInteractionProfile_qiyu"), SubResource("OpenXRInteractionProfile_simple"), SubResource("OpenXRInteractionProfile_msft_hand")]
+interaction_profiles = [SubResource("OpenXRInteractionProfile_akdt0"), SubResource("OpenXRInteractionProfile_o1nfs"), SubResource("OpenXRInteractionProfile_d3nfp"), SubResource("OpenXRInteractionProfile_m1cgb"), SubResource("OpenXRInteractionProfile_neo3"), SubResource("OpenXRInteractionProfile_ultra"), SubResource("OpenXRInteractionProfile_qiyu"), SubResource("OpenXRInteractionProfile_simple"), SubResource("OpenXRInteractionProfile_msft_hand"), SubResource("OpenXRInteractionProfile_eye_gaze")]

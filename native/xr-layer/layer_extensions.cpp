@@ -4,10 +4,12 @@
 // Desktop editors load the same entry as an empty stub (no OpenXR runtime, nothing to request).
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #ifdef __ANDROID__
 #include <ctime>
+#include <sys/system_properties.h>
 #include <unistd.h>
 #endif
 #include "gdextension_interface.h"
@@ -39,6 +41,11 @@ constexpr const char* kHandInteraction = "XR_EXT_hand_interaction";
 constexpr const char* kHandTrialRequest = "hand_trial_request";
 // Two minutes: on PICO OS 6 the restart once only exited and the user reopened the app by hand (26 s).
 constexpr long long kHandTrialValidMs = 120000;
+// Gaze and pinch (gaze_pinch.gd) on PICO OS 6 (Space Pro): always requested there, with the runtime's
+// hand interaction for its own pinch; Godot enables each only if the runtime offers it. Those launches
+// are never hand trials. `adb shell setprop debug.vrpp.gaze 1` requests them anywhere, `0` nowhere.
+constexpr const char* kEyeGaze = "XR_EXT_eye_gaze_interaction";
+constexpr int kPicoOs6Api = 36;
 // OpenXRExtensionWrapper.register_extension_wrapper() in Godot 4.7's extension API.
 constexpr GDExtensionInt kRegisterHash = 3218959716;
 // OpenXRInteractionProfileMetadata.register_interaction_profile() and register_io_path() (4.7).
@@ -73,6 +80,9 @@ bool qiyu_passthrough = false;
 bool hand_interaction = false;
 // This launch consumed a hand trial request (see consume_hand_trial).
 bool hand_trial = false;
+bool eye_gaze = false;
+// This launch asks for eye gaze (see gaze_requested).
+bool gaze = false;
 
 GDExtensionClassLibraryPtr library = nullptr;
 GDExtensionInterfaceStringNameNewWithLatin1Chars string_name_new = nullptr;
@@ -167,10 +177,8 @@ void register_qiyu_profile(GDExtensionObjectPtr metadata) {
     }
 }
 
-// The request is a file the player writes right before it restarts itself (HandTrial.kt): the
-// boot-clock milliseconds of that moment. It is removed before anything is enabled, and one that
-// cannot be removed, is stale or unreadable is never honoured: every other launch is a normal one.
-bool consume_hand_trial() {
+// The app's files directory, which the native side cannot ask Android for: false when unknown.
+bool files_path(const char* file, char* path, size_t size) {
 #ifdef __ANDROID__
     char package[200] = {};
     FILE* cmdline = std::fopen("/proc/self/cmdline", "re");
@@ -178,8 +186,21 @@ bool consume_hand_trial() {
     const size_t length = std::fread(package, 1, sizeof(package) - 1, cmdline);
     std::fclose(cmdline);
     if (length == 0 || package[0] == 0 || std::strpbrk(package, ":/")) return false;
+    std::snprintf(path, size, "/data/user/%u/%s/files/%s", static_cast<unsigned>(getuid() / 100000u), package, file);
+    return true;
+#else
+    (void)file; (void)path; (void)size;
+    return false;
+#endif
+}
+
+// The request is a file the player writes right before it restarts itself (HandTrial.kt): the
+// boot-clock milliseconds of that moment. It is removed before anything is enabled, and one that
+// cannot be removed, is stale or unreadable is never honoured: every other launch is a normal one.
+bool consume_hand_trial() {
+#ifdef __ANDROID__
     char path[320];
-    std::snprintf(path, sizeof(path), "/data/user/%u/%s/files/%s", static_cast<unsigned>(getuid() / 100000u), package, kHandTrialRequest);
+    if (!files_path(kHandTrialRequest, path, sizeof(path))) return false;
     FILE* file = std::fopen(path, "re");
     if (!file) return false;
     long long written = -1;
@@ -195,6 +216,29 @@ bool consume_hand_trial() {
 #endif
 }
 
+#ifdef __ANDROID__
+std::string property(const char* name) {
+    char value[PROP_VALUE_MAX] = {};
+    __system_property_get(name, value);
+    std::string result(value);
+    for (char& c : result) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return result;
+}
+#endif
+
+bool gaze_requested() {
+#ifdef __ANDROID__
+    const std::string forced = property("debug.vrpp.gaze");
+    if (forced == "1") return true;
+    if (forced == "0") return false;
+    const bool pico = property("ro.product.manufacturer").find("pico") != std::string::npos
+        || property("ro.product.brand").find("pico") != std::string::npos;
+    return pico && std::atoi(property("ro.build.version.sdk").c_str()) >= kPicoOs6Api;
+#else
+    return false;
+#endif
+}
+
 // _get_requested_extensions(xr_version) -> Dictionary {name: pointer to the bool Godot sets}.
 // All optional: Godot enables only those the runtime offers.
 // _on_register_metadata(metadata): Object arguments arrive as pointers to the object pointer.
@@ -205,7 +249,8 @@ void call_virtual(GDExtensionClassInstancePtr, GDExtensionConstStringNamePtr, vo
     }
     request(result, kColorScaleBias, &color_scale_bias);
     request(result, kQiyuPassthrough, &qiyu_passthrough);
-    if (hand_trial) request(result, kHandInteraction, &hand_interaction);
+    if (hand_trial || gaze) request(result, kHandInteraction, &hand_interaction);
+    if (gaze) request(result, kEyeGaze, &eye_gaze);
 }
 
 void initialize(void*, GDExtensionInitializationLevel level) {
@@ -214,7 +259,10 @@ void initialize(void*, GDExtensionInitializationLevel level) {
     return;
 #endif
     if (level != GDEXTENSION_INITIALIZATION_CORE) return;
-    hand_trial = consume_hand_trial();
+    // The request file is consumed either way, so a stale one never outlives a gaze launch.
+    const bool trial = consume_hand_trial();
+    gaze = gaze_requested();
+    hand_trial = trial && !gaze;
     class_name = name("Thru3DLayerExtensions");
     parent_name = name("OpenXRExtensionWrapper");
     requested_name = name("_get_requested_extensions");
@@ -246,6 +294,7 @@ bool load(GDExtensionInterfaceGetProcAddress get, T& function, const char* symbo
 bool thru3d_color_scale_bias_enabled() { return color_scale_bias; }
 bool thru3d_qiyu_passthrough_enabled() { return qiyu_passthrough; }
 int thru3d_hand_trial_state() { return hand_trial ? (hand_interaction ? 2 : 1) : 0; }
+int thru3d_gaze_state() { return gaze ? (eye_gaze ? 2 : 1) | (hand_interaction ? 4 : 0) : 0; }
 
 extern "C" THRU3D_EXPORT GDExtensionBool thru3d_layer_extensions_init(GDExtensionInterfaceGetProcAddress get,
         GDExtensionClassLibraryPtr p_library, GDExtensionInitialization* initialization) {

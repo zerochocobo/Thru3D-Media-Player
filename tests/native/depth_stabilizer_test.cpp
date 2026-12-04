@@ -254,6 +254,60 @@ int main() {
         std::printf("pan: dx=%.2f dy=%.2f response=%.3f\n", s.last_dx(), s.last_dy(), s.last_response());
         check(std::fabs(s.last_dx() - 6.f) < 1.5f && std::fabs(s.last_dy()) < 1.f, "pan of 6 px measured");
     }
+    // A slow pan over textured content: a near object moving with the picture keeps its depth on it
+    // (the history is carried with the global shift), not where it was when the shot began.
+    {
+        DepthStabilizer s(w, h);
+        s.set_dilation(0);
+        for (int f = 0; f < 40; ++f) {
+            const int ox = 2 * f;
+            auto t = texture(w, h, 3, ox, 0);
+            for (size_t p = 0; p < n; ++p) { rgb[p] = t[p]; rgb[n + p] = t[p]; rgb[2 * n + p] = t[p]; }
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                const float dxn = (x - 70 - ox) / 25.f, dyn = (y - 70) / 35.f;
+                inv[y * w + x] = 1.f + 0.5f * y / h + (dxn * dxn + dyn * dyn < 1 ? 3.f : 0.f);
+            }
+            s.process(inv.data(), rgb.data(), 1, near.data());
+        }
+        const float on = near[70 * w + 70 + 78], left = near[70 * w + 70];
+        std::printf("textured pan: near on the moved object %.3f, where it started %.3f\n", on, left);
+        check(on > 0.8f && left < 0.3f, "a textured pan carries the object's depth with it");
+    }
+    // The same pan seen only in the top of the picture, the rest an even dark gray: there the picture
+    // cannot show any movement, and the model keeps one layout fixed on the screen (near left, far right).
+    // The history must not be carried across it (a dark coat drifting backwards over 2 s).
+    {
+        const float row = 0.8f * h;
+        auto even_pan = [&](float carry, float* near_side, float* far_side) {
+            DepthStabilizer s(w, h);
+            s.set_dilation(0);
+            s.set_carry_full(carry);
+            for (int f = 0; f < 60; ++f) {
+                auto t = texture(w, h, 3, (3 * f) / 2, 0);
+                for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                    const size_t p = static_cast<size_t>(y) * w + x;
+                    const float v = y < h / 3 ? t[p] : 0.12f;
+                    rgb[p] = v; rgb[n + p] = v; rgb[2 * n + p] = v;
+                    inv[p] = y < h / 3 ? 1.f + 0.5f * t[p] : (x < w / 2 ? 2.5f : 1.2f);
+                }
+                s.process(inv.data(), rgb.data(), 1, near.data());
+            }
+            *near_side = near[static_cast<int>(row) * w + w / 2 - 30];
+            *far_side = near[static_cast<int>(row) * w + w / 2 + 30];
+        };
+        float near_side = 0, far_side = 0, old_near = 0, old_far = 0;
+        even_pan(DepthStabilizer::kCarryFull, &near_side, &far_side);
+        even_pan(0.f, &old_near, &old_far);
+        std::printf("pan over an even area: near side %.3f, far side %.3f (carried everywhere: %.3f, %.3f)\n",
+                    near_side, far_side, old_near, old_far);
+        DepthStabilizer fresh(w, h);
+        fresh.set_dilation(0);
+        std::vector<float> own(n);
+        fresh.process(inv.data(), rgb.data(), 1, own.data());
+        const float own_far = own[static_cast<int>(row) * w + w / 2 + 30];
+        check(far_side < own_far + 0.15f && near_side > far_side + 0.3f, "a pan does not carry depth across an area that shows no movement");
+        check(old_far > far_side + 0.3f, "carry 0 carries the history everywhere, as before");
+    }
     // Letterbox: bars the model reads as near must not take the content's near band.
     {
         const int top = 20, rows = h - 2 * top;

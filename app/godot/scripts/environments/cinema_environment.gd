@@ -18,6 +18,9 @@ const VIEWING_LIGHT_LEVELS := {"low": 0.0, "dim": 0.08, "soft": 0.20}
 ## Manual "off" with no film: a blank screen throws no light, so a little house
 ## light keeps the hall from going pitch black.
 const OFF_IDLE_LEVEL := 0.12
+## A head cannot travel this far between two frames. A jump this size while seated
+## is the tracking origin moving (system recenter, headset taken off and put back on).
+const TRACKING_JUMP := 0.25
 
 var is_ready := false
 var loading := false
@@ -53,6 +56,12 @@ var film_light: Array = [Color.BLACK, Color.BLACK, Color.BLACK]
 var _light_mix := 1.0
 var _light_target := 1.0
 var _light_materials: Array[Dictionary] = []
+## Set by the host while the XR session is not focused (headset off, system menu):
+## that pose is not the viewer's, so it is neither followed nor compared.
+var tracking_paused := false
+## Tracked head (rig space) and the view in the world on the last watched frame.
+var _last_head := Vector3.INF
+var _last_view := Transform3D.IDENTITY
 
 
 func _ready() -> void:
@@ -120,11 +129,30 @@ func home() -> bool:
 	interaction = "watch"
 	suspend()
 	_align_head(_movement.eye_position, _movement.yaw)
+	_watch_seat()
+	changed.emit()
+	return true
+
+## Leaves free movement for the seat last sat in, or the default seat if that one is gone.
+func return_to_seat() -> bool:
+	if not active or not _movement or interaction != "move": return false
+	var seat := saved_seat if _movement.can_select_seat(saved_seat) else str(_manifest.get("default_seat", ""))
+	if not _movement.select_seat(seat): return false
+	_movement.set_moving(false)
+	saved_seat = str(_movement.selected_seat)
+	interaction = "watch"
+	suspend()
+	_align_head(_movement.eye_position, _movement.yaw)
+	_watch_seat()
 	changed.emit()
 	return true
 
 func recenter_view() -> bool:
 	if not active or not _movement or not is_instance_valid(_rig) or not is_instance_valid(_camera): return false
+	# Seated, recentring means back in that seat: the tracked head may have moved anywhere.
+	if _reseat():
+		changed.emit()
+		return true
 	var screen: Dictionary = _manifest.get("screen", {})
 	var position: Array = screen.get("position", [])
 	if position.size() < 3: return false
@@ -142,6 +170,50 @@ func recenter_view() -> bool:
 func _restore_saved_seat() -> void:
 	if _movement and not saved_seat.is_empty() and _movement.select_seat(saved_seat):
 		interaction = "watch"
+
+## Watching from a chosen seat. The beach has its own seats and opts out.
+func _seated() -> bool:
+	return active and interaction == "watch" and _movement != null and not str(_movement.selected_seat).is_empty()
+
+## Puts the tracked eye back on the chosen seat, facing the screen. Tracking is untouched.
+func _reseat() -> bool:
+	if not _seated() or not _movement.select_seat(str(_movement.selected_seat)): return false
+	suspend()
+	_align_head(_movement.eye_position, _movement.yaw)
+	_last_head = _camera.position
+	return true
+
+func _watch_seat() -> void:
+	_last_head = Vector3.INF
+	set_process(true)
+
+## Whether a tracking jump should be undone. The auditorium only does it seated.
+func _tracks_jumps() -> bool:
+	return _seated()
+
+func _jump_seat() -> String:
+	return str(_movement.selected_seat) if _movement else ""
+
+## Undoes a tracking jump; [member _last_view] still holds the view from before it.
+func _recover_from_jump() -> bool:
+	return _reseat()
+
+## Headset off and on again, or a system recenter, moves the tracking origin: the
+## tracked head jumps while the rig stays, leaving the view behind or inside a chair.
+func _watch_tracking() -> void:
+	if not _tracks_jumps() or not is_instance_valid(_camera):
+		_last_head = Vector3.INF
+		return
+	# While the headset is off the pose is stale; keep the last real one to compare against.
+	if tracking_paused or not _head_tracked(): return
+	var head := _camera.position
+	if _last_head.is_finite() and head.distance_to(_last_head) > TRACKING_JUMP:
+		var jump := head.distance_to(_last_head)
+		if _recover_from_jump():
+			DiagnosticLog.record("cinema_reseat", {"scene": name, "seat": _jump_seat(), "jump": snappedf(jump, 0.01)})
+			changed.emit()
+	_last_head = _camera.position
+	_last_view = _camera.global_transform
 
 
 func poll_sticks(left: Vector2, right: Vector2, delta: float, blocked: bool = false) -> bool:
@@ -345,6 +417,7 @@ func pointer_release(hand: String, origin: Vector3, direction: Vector3, valid: b
 			interaction = "watch"
 			suspend()
 			_align_head(_movement.eye_position, _movement.yaw)
+			_watch_seat()
 			changed.emit()
 		return true
 	if target.get("valid", false) and _valid_destination(target.position):
@@ -622,7 +695,8 @@ func _process(_delta: float) -> void:
 		changed.emit()
 	if active and not _position_applied:
 		_update_active()
-	if not loading and not _thread and is_equal_approx(_light_mix, _light_target) and (_position_applied or not active):
+	_watch_tracking()
+	if not loading and not _thread and is_equal_approx(_light_mix, _light_target) and (_position_applied or not active) and not _seated():
 		set_process(false)
 
 
@@ -654,6 +728,7 @@ func _update_active() -> void:
 		var previous := _rig.global_transform
 		_align_head(_movement.eye_position, _movement.yaw)
 		_position_applied = true
+		_watch_seat()
 		if not previous.is_equal_approx(_rig.global_transform):
 			view_relocated.emit(previous, _rig.global_transform)
 

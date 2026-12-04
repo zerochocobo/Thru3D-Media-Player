@@ -33,6 +33,10 @@ var _scene_hover := {}
 ## Screen drag state: width anchor for a corner, last hand position for a grip.
 var _screen_drag := {}
 var seat_id := ""
+## Where free movement began: the lounger, or a spot on the sand and its heading.
+var _watch_spot: Dictionary = {}
+## A recovered tracking jump puts the view back without carrying menus or windows along.
+var _quiet_relocation := false
 var _scene_marks := {}
 var _seat_arc_end := 0
 ## Stick push speed as a share of the current distance per second, with a floor.
@@ -219,6 +223,9 @@ func _process(delta: float) -> void:
 	if not active: return
 	if not _position_applied: _update_active()
 	if not _tracking_ready(): suspend(); return
+	# Headset off or a system menu: that pose is not the viewer's, so it is neither followed nor saved.
+	if tracking_paused: return
+	_watch_tracking()
 	_sync_tracking()
 	_remember_view(delta)
 
@@ -252,11 +259,15 @@ func _land(floor_position: Vector3,heading: float) -> void:
 	var before := _rig.global_transform
 	_align_head(floor_position+Vector3.UP*_tracked_height(),heading)
 	_view_floor_y=floor_position.y
-	if not before.is_equal_approx(_rig.global_transform): view_relocated.emit(before,_rig.global_transform)
+	_last_head=Vector3.INF
+	if not before.is_equal_approx(_rig.global_transform) and not _quiet_relocation: view_relocated.emit(before,_rig.global_transform)
 
 func set_interaction(value: String) -> bool:
 	if value not in ["watch","move"] or not active or not _position_applied or not _tracking_ready(): return false
 	if interaction==value: return true
+	if value=="move":
+		var head := _camera.global_position
+		_watch_spot={"seat":seat_id,"point":Vector3(head.x,_movement.terrain.ground(head.x,head.z),head.z),"yaw":_head_yaw()}
 	# Free movement starts from the sand beside the lounger, never from inside it.
 	if not seat_id.is_empty() and value=="move": _stand_up()
 	_sync_tracking(); suspend()
@@ -274,6 +285,47 @@ func home() -> bool:
 	if not _destination_supported(point): return false
 	interaction="watch"; _movement.set_moving(false); suspend(); seat_id=""
 	_land(point,0.0); _sync_tracking(); _remember_view(0,true,true); changed.emit()
+	return true
+
+## Leaves free movement for where it began: the lounger, or that spot on the sand.
+## Entered already walking (a saved view), there is no such place; the default view stands in.
+func return_to_seat() -> bool:
+	if not active or not _position_applied or not _tracking_ready() or interaction!="move": return false
+	var seat := str(_watch_spot.get("seat",""))
+	if beach.seats.has(seat):
+		_sit(seat); return true
+	var point: Vector3=_watch_spot.get("point",Vector3.INF)
+	if not point.is_finite() or not _destination_supported(point): return home()
+	interaction="watch"; _movement.set_moving(false); suspend(); seat_id=""
+	_land(point,float(_watch_spot.get("yaw",0.0))); _sync_tracking(); _remember_view(0,true,true); changed.emit()
+	return true
+
+## The icon for that return: a lounger to sit back on, or a spot on the sand.
+func return_icon() -> String:
+	return "seated" if beach and beach.seats.has(str(_watch_spot.get("seat",""))) else "entry_point"
+
+## The loungers keep the viewer's own spot on recentre; only the auditorium snaps back to its seat.
+func _seated() -> bool: return false
+func _watch_seat() -> void: pass
+
+## Watching or walking, a tracking jump puts the view back where it was: the lounger, or
+## the same spot and heading on the sand. Without this the jumped spot would also be saved.
+func _tracks_jumps() -> bool:
+	return active and _position_applied and _movement!=null
+
+func _jump_seat() -> String: return seat_id
+
+func _recover_from_jump() -> bool:
+	_quiet_relocation=true
+	if beach.seats.has(seat_id):
+		_sit(seat_id)
+	else:
+		var head: Vector3=_last_view.origin
+		var forward: Vector3=-_last_view.basis.z
+		suspend()
+		_land(Vector3(head.x,_movement.terrain.ground(head.x,head.z),head.z),atan2(-forward.x,-forward.z))
+		_sync_tracking(); _remember_view(0,true,true)
+	_quiet_relocation=false
 	return true
 
 func recenter_view() -> bool:
@@ -510,7 +562,8 @@ func _sit(id: String) -> void:
 	var before := _rig.global_transform
 	_align_head(eye,atan2(eye.x-screen.x,eye.z-screen.z))
 	_view_floor_y=beach.navigation.ground(eye.x,eye.z)
-	if not before.is_equal_approx(_rig.global_transform): view_relocated.emit(before,_rig.global_transform)
+	_last_head=Vector3.INF
+	if not before.is_equal_approx(_rig.global_transform) and not _quiet_relocation: view_relocated.emit(before,_rig.global_transform)
 	_sync_tracking(); _remember_view(0,true,true); changed.emit()
 
 func _valid_destination(point: Vector3) -> bool:

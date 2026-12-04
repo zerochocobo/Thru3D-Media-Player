@@ -29,4 +29,13 @@ class ExternalInputProbeTest {
         }
         assertEquals(listOf(1, 0, -1, 0), states)
     }
+
+    @Test fun mouseMovesPreferRelativeCounts() {
+        // Relative counts keep coming after the system cursor stops at the window edge.
+        assertEquals(3f to -2f, ExternalInputProbe.relativeOrPosition(3f, -2f, 100f to 100f, 100f, 100f))
+        // Without them the change in position stands in; the first sample has none.
+        assertEquals(4f to 1f, ExternalInputProbe.relativeOrPosition(0f, 0f, 10f to 20f, 14f, 21f))
+        assertEquals(0f to 0f, ExternalInputProbe.relativeOrPosition(0f, 0f, null, 14f, 21f))
+        assertEquals(0f to 0f, ExternalInputProbe.relativeOrPosition(Float.NaN, 1f, 10f to 20f, 14f, 21f))
+    }
 }

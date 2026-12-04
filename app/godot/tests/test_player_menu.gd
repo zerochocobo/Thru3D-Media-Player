@@ -647,8 +647,8 @@ func _run() -> void:
 	audio_saved.load(main.settings_path); audio_restore._restore_audio_preferences()
 	check(audio_restore.video.audio_volume == 30.0 and audio_restore.video.audio_muted, "Pausing saves mute separately from the remembered level")
 	audio_restore.video.free(); audio_restore.free()
-	check(click(menu, 11) and click(menu, 12) and menu.section == 2 and menu.text_snapshot().contains("3840 x 1920 | hevc"), "Info tab shows source properties from actual player")
-	check(not menu._buttons.filter(func(b): return b.target == Menu.SETTINGS_TILE)[0].enabled, "Unavailable Android plugin disables device refresh")
+	check(click(menu, 11) and click(menu, 12) and menu.section == 2 and menu.text_snapshot().contains("3840×1920") and menu.text_snapshot().contains("HEVC"), "Info tab shows source properties from actual player")
+	check(not menu._buttons.filter(func(b): return b.target == Menu.INFO_REFRESH)[0].enabled, "Unavailable Android plugin disables device refresh")
 	video.picker_error = "PERMISSION_LOST"
 	menu.refresh_values()
 	check(menu.text_snapshot().contains("PERMISSION_LOST"), "Action error remains visible in Info")

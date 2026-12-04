@@ -1,6 +1,7 @@
 extends Node3D
 ## Android Surface producer and OpenXR consumer have independent threads. Keep this root outside
 ## the menu's visibility tree; a menu refresh/hide must not destroy a Surface still used by Gecko.
+const AppTeardown := preload("res://scripts/app_teardown.gd")
 const LOGICAL := Vector2i(1440, 900)
 const CSS_UNITS := 3
 # Keep a 720 CSS-pixel short edge in either orientation. A fixed 1280-pixel
@@ -50,6 +51,7 @@ var _bent_key := []
 var _stopping := ""
 
 func _release_for_transition() -> bool:
+	if AppTeardown.active: return true
 	if not attached: return true
 	var complete := int(bridge.windowReleaseState(window_id,generation)) == 1
 	if OS.get_name()=="Android" and JavaClassWrapper.get_exception(): status="surface_release_failed";return false
@@ -161,6 +163,8 @@ func _session_start() -> void:
 	attached = false; ending = false; retry_at = 0; state = {}; _state_raw = ""; surface_retries = 0
 
 func _session_stop() -> void:
+	# Engine shutdown: JavaClassWrapper is already deleted (app_teardown.gd).
+	if AppTeardown.active: ending = true; return
 	if layer: layer.hide()
 	if not bridge or generation <= 0:
 		if layer:
@@ -318,6 +322,7 @@ func _trail_layer(menu: Node3D) -> void:
 	DiagnosticLog.trail("web.layer", detail)
 
 func _release_idle_surface() -> void:
+	if AppTeardown.active: return
 	if hole: hole.visible = false
 	if not layer: return
 	layer.hide()

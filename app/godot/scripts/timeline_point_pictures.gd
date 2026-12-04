@@ -1,6 +1,6 @@
 extends RefCounted
 ## Loads the stills a server keeps for a video: one per chapter, and where the server prepared them
-## (Emby thumbnail sets, Jellyfin Trickplay) one every few seconds. One request at a time; a few are held.
+## (Emby thumbnail sets, Jellyfin Trickplay) one every few seconds; for a local file, the same sets saved beside it. One request at a time; a few are held.
 const Methods := preload("res://scripts/platform_methods.gd")
 const WIDTH := 320
 const KEEP := 12
@@ -58,7 +58,7 @@ func preview(uri: String, position_ms: int, part: Dictionary = {}) -> Texture2D:
 	if _pending <= 0 and _connect():
 		_generation += 1; _pending_key = "preview:" + uri; _pending_eye = part
 		_pending = int(platform.media_server_request(JSON.stringify({"action": "preview", "server_id": item.server_id, "generation": _generation,
-			"scene_id": item.scene_id, "source_id": item.source_id, "position_ms": position_ms})))
+			"scene_id": item.scene_id, "source_id": item.source_id, "position_ms": position_ms, "uri": item.get("uri", "")})))
 		_deadline = Time.get_ticks_msec() + TIMEOUT_MS
 		if _pending <= 0: _pending = 0; _preview_known = "no"
 	return _last_frame
@@ -70,6 +70,8 @@ func _expire() -> void:
 	_generation += 1; _pending = 0; _pending_key = ""
 
 static func _item(uri: String) -> Dictionary:
+	# A local file can have stills Emby or Jellyfin saved beside it (BIF, Trickplay); the local library reads them.
+	if uri.begins_with("file://"): return {"server_id": "local", "scene_id": "file", "source_id": "", "uri": uri}
 	if not uri.begins_with("medialib://"): return {}
 	var parts := uri.trim_prefix("medialib://").get_slice("?", 0).split("/")
 	if parts.size() != 3 or parts[1] != "scene" or parts[0].is_empty() or parts[2].is_empty(): return {}

@@ -59,6 +59,7 @@ internal class RvmVideoProbe(
     @Volatile var idleMs = 0.0; private set
     private var lastDrainEnd = 0L
     private val timeline = FrameTimeline()
+    private val abPairs = if (BuildConfig.RVM_DISTILL_AB) RvmAbTrace("pair_us") else null
     fun stats(): Map<String, Any> = mapOf("rvm_timeline" to timeline.json(), "rvm_process_ms_avg" to processMs, "rvm_drain_ms_avg" to drainMs,
         "rvm_idle_ms_avg" to idleMs, "rvm_pending_replaced" to skipped)
 
@@ -268,6 +269,7 @@ internal class RvmVideoProbe(
             // A true result transfers this color lease and Alpha buffers to the GL uploader.
             if (publish) scoutAfterPublish?.invoke()
             if (publish) handedOff = completed(result, leftAlpha, rightAlpha)
+            if (BuildConfig.RVM_DISTILL_AB && publish && eyes == 2) abPairs?.sample((elapsedMs * 1000).toLong())
             measured = publish
             if (publish && count == 1) android.util.Log.i("QuestRvm", "video alpha first mask wait_ms=%.0f infer_ms=%.0f shared=%b handed_off=%b".format(java.util.Locale.US,
                 (drainStart - input.submittedNs) / 1e6, (System.nanoTime() - drainStart) / 1e6, input.shared != null, handedOff))

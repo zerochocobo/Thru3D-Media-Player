@@ -20,7 +20,11 @@ func _run() -> void:
 	var image:=Image.create(128,64,false,Image.FORMAT_RGB8); image.fill(Color(.2,.4,.6)); image.save_png(source)
 	var duplicate:=base.path_join("renamed.png"); DirAccess.copy_absolute(source,duplicate)
 	var library:=Catalog.new(); library.directory=base.path_join("library"); root.add_child(library)
-	check(library.visible_modes().size()==2,"Reading mode stays hidden")
+	check(library.visible_modes().map(func(mode): return mode.id)==["global","image","model"],"Reading mode stays hidden")
+	# The model viewer's own mode: the line-drawn space is its alone, and the 3D scenes are not offered there.
+	check(library.allowed("model","wireframe") and not library.allowed("global","wireframe") and not library.allowed("image","wireframe"),"Wireframe space only in the model viewer")
+	check(not library.allowed("model","cinema") and library.allowed("model","belfast") and library.allowed("model","passthrough"),"Model viewer offers panoramas, not 3D scenes")
+	check(library.fallback("model")=="wireframe","Model viewer starts in the wireframe space")
 	check(library.allowed("global","cinema") and not library.allowed("image","cinema"),"Mode capabilities differ")
 	library.import_source({"path":source,"geometry":3},"My panorama")
 	await _wait(library)

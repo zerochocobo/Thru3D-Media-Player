@@ -149,6 +149,14 @@ static func cadence_runtime(runtime_name: String, pico_build: bool) -> bool:
 static func hdr_surface_runtime(runtime_name: String, pico_build: bool) -> bool:
 	return cadence_runtime(runtime_name, pico_build)
 
+## Runtime extensions about eyes, hands and interaction profiles, sorted, from the offered list.
+static func input_extensions(names: Array) -> Array:
+	var found := names.filter(func(name: String):
+		var lower := name.to_lower()
+		return lower.contains("eye") or lower.contains("gaze") or lower.contains("hand") or lower.contains("interaction"))
+	found.sort()
+	return found
+
 ## Debug A/B: off sends no-cadence data, so MPV releases at its own targets again.
 func set_cadence_enabled(enabled: bool) -> void:
 	cadence_enabled = enabled; _cadence_ms = -CADENCE_INTERVAL_MS
@@ -278,10 +286,14 @@ func update_session() -> void:
 		"pico_build": pico_build, "hdr_surface": hdr_surface, "driver": driver, "settings": _settings, "color_scale_bias": color_scale_bias, "alpha_blend": alpha_blend})
 	if PlatformMethods.supports(platform, "video_layer_runtime_extensions"):
 		# Layer features the runtime offers (colour scale, blending, swapchain state...): one short line.
-		var layer_extensions := Array(str(platform.video_layer_runtime_extensions()).split(" ", false)).filter(func(name: String):
+		var offered := Array(str(platform.video_layer_runtime_extensions()).split(" ", false))
+		var layer_extensions := offered.filter(func(name: String):
 			return name.contains("composition_layer") or name.contains("swapchain") or name.contains("passthrough") or name.contains("color") or name.contains("space_warp"))
 		var qiyu_passthrough := PlatformMethods.supports(platform, "video_layer_qiyu_passthrough") and bool(platform.video_layer_qiyu_passthrough())
 		DiagnosticLog.record("xr_layer_extensions", {"names": " ".join(PackedStringArray(layer_extensions)), "qiyu_passthrough_enabled": qiyu_passthrough})
+		# Eye, hand and interaction extensions the runtime offers, for gaze-and-pinch on PICO OS 6
+		# (docs/PICO_EYE_GAZE_RESEARCH_20261203_CN.md): offered, not necessarily enabled.
+		DiagnosticLog.record("xr_input_extensions", {"names": " ".join(PackedStringArray(input_extensions(offered)))})
 
 ## Call every frame: follows the environment blend mode, which is ALPHA_BLEND exactly while Thru3D
 ## shows passthrough (xr_display.gd).

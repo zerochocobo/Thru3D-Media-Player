@@ -128,9 +128,10 @@ def verify(pruned_path, width, height, frames=3):
     return worst
 
 
-def convert(onnx_path, target):
+def convert(onnx_path, target, *, fp16_weights=False):
+    weight_flags = ['--fp16'] if fp16_weights else []
     log = subprocess.run([str(MNNCONVERT), '-f', 'ONNX', '--modelFile', str(onnx_path), '--MNNModel', str(target),
-                          '--bizCode', 'rvm', '--keepInputFormat=0'], capture_output=True, text=True)
+                          '--bizCode', 'rvm', '--keepInputFormat=0', *weight_flags], capture_output=True, text=True)
     if log.returncode != 0 or not target.is_file():
         raise SystemExit('mnnconvert failed:' + chr(10) + log.stdout + log.stderr)
 

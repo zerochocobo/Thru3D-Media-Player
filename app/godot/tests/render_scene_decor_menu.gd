@@ -57,13 +57,14 @@ func _run() -> void:
 	var scenes := {"rows": [], "active": "", "pending": "", "busy": false, "error": "", "tier": "high", "baked": false, "screen_light": 0.7,
 		"movement": "fixed", "floor_ready": true, "stage": "", "stage_progress": -1.0, "own_sky": false, "backdrop": "", "play_dim": 1.0, "gallery": {"rows": [], "anchor": ""}}
 	var decor := {"rows": [], "place": "dark", "available": true, "decorating": false, "out": 0, "models": 0, "images": 0, "model_limit": 8, "image_limit": 12,
-		"triangle_limit": 200000, "waiting": 0, "unread": 0, "busy": false, "adding": "", "progress": 0.0, "error": "", "selected": "", "selected_id": "", "shots": 0, "entering": false, "scenes": true}
+		"triangle_limit": 200000, "waiting": 0, "unread": 0, "busy": false, "adding": "", "progress": 0.0, "error": "", "selected": "", "selected_id": "", "shots": 0, "entering": false, "scenes": true, "viewer": true}
 	var menu := Menu.new()
 	menu.library = library
 	menu.scene_import = pictures
 	menu.scene_decor = pictures
 	menu.state_provider = func(mode):
-		var state := {"selected": "dark", "choice": "dark", "status": "", "busy": false, "scene_import": scenes.duplicate(true)}
+		var chosen := "wireframe" if mode == "model" else "dark"
+		var state := {"selected": chosen, "choice": chosen, "status": "", "busy": false, "scene_import": scenes.duplicate(true)}
 		if mode == "global": state["scene_decor"] = decor.duplicate(true)
 		return state
 	menu.command.connect(func(operation, value): commands.append([operation, value]))
@@ -73,6 +74,15 @@ func _run() -> void:
 		I18n.use(language)
 		menu.open("global")
 		await save_frame(viewport, camera, menu, output.path_join("scene-page-%s.png" % language))
+	# The model viewer's scene page: its line-drawn space and the panoramas, no 3D scenes, no tabs, no decorating.
+	for language in ["zh", "en", "ja"]:
+		I18n.use(language)
+		menu.open("model")
+		await save_frame(viewport, camera, menu, output.path_join("scene-model-%s.png" % language))
+	_check(menu._cards.any(func(card): return str(card.id) == "wireframe") and not menu._cards.any(func(card): return str(card.id) in ["cinema", "magic_cottage"]), "The viewer's scene page has its space and no 3D scenes")
+	_check(not _has(menu, menu.DECOR) and not _has(menu, menu.MODE), "No decorating and no tabs there")
+	menu.open("global")
+	_check(not menu._cards.any(func(card): return str(card.id) == "wireframe"), "The line-drawn space is not offered elsewhere")
 	I18n.use("zh")
 	menu.open("global")
 	_check(_has(menu, menu.DECOR), "The scene page leads to decorating")
@@ -100,6 +110,9 @@ func _run() -> void:
 		I18n.use(language)
 		menu.refresh()
 		await save_frame(viewport, camera, menu, output.path_join("decor-%s.png" % language))
+	_check(_has(menu, DecorView.VIEWS + 0) and not _has(menu, DecorView.VIEWS + 1), "A model's card opens it in the viewer; a picture's does not")
+	menu._activate(DecorView.VIEWS + 0)
+	_check(commands.back() == ["decor_view", "m1"], "and asks for that model")
 	# How heavy each model is, what the place adds up to, and by how much it passes what plays smoothly.
 	decor.rows[0]["triangles"] = 960000
 	decor.rows[2]["triangles"] = 136000
@@ -182,21 +195,24 @@ func _run() -> void:
 
 	# A model file pressed in the file browser.
 	menu.ask_model({"uri": "file:///models/castle.glb", "title": "castle.glb", "bytes": 1200})
-	_check(menu.modal == "model_file" and _enabled(menu, DecorView.AS_SCENE) and _enabled(menu, DecorView.AS_PROP), "A model file can be the scene or a thing in it")
+	_check(menu.modal == "model_file" and _enabled(menu, DecorView.AS_SCENE) and _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW), "A model file can be viewed, be the scene or be a thing in it")
 	for language in ["zh", "en", "ja"]:
 		I18n.use(language)
 		menu.refresh()
 		await save_frame(viewport, camera, menu, output.path_join("model-file-%s.png" % language))
 	I18n.use("zh")
+	menu._activate(DecorView.AS_VIEW)
+	_check(commands.back()[0] == "model_view" and commands.back()[1].title == "castle.glb", "Viewing it hands the file to the model viewer")
+	menu.ask_model({"uri": "file:///models/castle.glb", "title": "castle.glb", "bytes": 1200})
 	menu._activate(DecorView.AS_PROP)
 	_check(commands.back()[0] == "model_as_prop" and commands.back()[1].title == "castle.glb", "Placing it hands the file to decorating")
 	menu.ask_model({"uri": "file:///models/world.unity3d", "title": "world.unity3d", "bytes": 1200})
-	_check(_enabled(menu, DecorView.AS_SCENE) and not _enabled(menu, DecorView.AS_PROP), "A Unity scene bundle can only be the scene")
+	_check(_enabled(menu, DecorView.AS_SCENE) and not _enabled(menu, DecorView.AS_PROP) and not _enabled(menu, DecorView.AS_VIEW), "A Unity scene bundle can only be the scene")
 	menu._activate(DecorView.AS_SCENE)
 	_check(commands.back()[0] == "model_as_scene" and commands.back()[1].title == "world.unity3d", "and opens as one")
 	decor.available = false
 	menu.ask_model({"uri": "file:///models/castle.glb", "title": "castle.glb", "bytes": 1200})
-	_check(not _enabled(menu, DecorView.AS_PROP), "Where nothing can be put, a model can only be the scene")
+	_check(not _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW), "Where nothing can be put, a model can still be viewed or be the scene")
 	await save_frame(viewport, camera, menu, output.path_join("model-file-builtin.png"))
 	menu.visible = true
 	menu.navigate_back()
@@ -216,5 +232,6 @@ func _run() -> void:
 	menu._activate_footer(menu.DECOR_EXIT)
 	_check(asked == ["decor_exit"], "and pressing it asks to stop")
 	for failure in failures: push_error(failure)
+	for failure in failures: print("FAILED: ", failure)
 	print("Scene decor menu: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

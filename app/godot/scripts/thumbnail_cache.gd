@@ -5,6 +5,8 @@ extends RefCounted
 
 const Privacy := preload("res://scripts/media_privacy.gd")
 const References := preload("res://scripts/thumbnail_references.gd")
+## Resolution and frame rate learned alongside the pictures share their keeping and clearing.
+const Facts := preload("res://scripts/media_facts.gd")
 static var _private_images: Dictionary = {}
 static var _private_speculative: Dictionary = {}
 const DIRECTORY := "user://thumbnails"
@@ -63,6 +65,7 @@ static func _digest_path(digest: String) -> String:
 
 static func relocate(old_uri: String, new_uri: String) -> void:
 	if not clearing() and old_uri != new_uri:
+		Facts.relocate(old_uri, new_uri)
 		relocate_digest(old_uri.sha1_text(), new_uri)
 		References.relocate_picture(old_uri, new_uri)
 
@@ -134,6 +137,7 @@ static func texture_by_digest(digest: String, local: bool, can_read_disk: bool =
 ## Called on the render thread. A cold read owns its slot until the worker exits.
 static func poll() -> void:
 	References.poll()
+	Facts.poll()
 	if not _poll_index(): return
 	if clearing():
 		_poll_clear()
@@ -502,6 +506,7 @@ static func clear_in_background(network_only: bool = false, known_local: Array[S
 	var scope := ClearScope.NETWORK if network_only else ClearScope.ALL
 	if scope <= _active_clear or scope <= _clear_scope: return
 	clear_memory()
+	Facts.clear(network_only)
 	_clear_scope = scope
 	for uri in known_local:
 		if Privacy.is_local(uri): _clear_local[path_for(uri).get_file()] = true
@@ -598,6 +603,7 @@ static func capture(parent: Node, color: RID, decoder: bool, stereo_sbs: bool, c
 	return image
 
 static func clear_memory() -> void:
+	Facts.clear_memory()
 	generation += 1
 	References.clear_memory()
 	_textures.clear(); _private_images.clear()
@@ -618,6 +624,7 @@ static func finish() -> void:
 	if _index_save_at > 0 or _index_touched: _flush_index()
 	_index_touched = false
 	References.finish()
+	Facts.finish()
 
 static func _discard_cold_read() -> void:
 	if _read_task < 0: return
@@ -627,6 +634,7 @@ static func _discard_cold_read() -> void:
 	_read_result = null
 
 static func forget(uri: String) -> void:
+	Facts.forget(uri)
 	_pending_writes.erase(uri)
 	forget_digest(uri.sha1_text())
 

@@ -83,9 +83,9 @@ class Net:
         self.device = device
         self.rgba = next(i for i in model.graph.input if i.name == 'src').type.tensor_type.shape.dim[1].dim_value == 4
 
-    def zeros(self, batch):
+    def zeros(self, batch, edge=SIZE):
         import torch
-        return {k: torch.zeros(batch, c, SIZE // 2 ** int(k[1]), SIZE // 2 ** int(k[1]), device=self.device)
+        return {k: torch.zeros(batch, c, edge // 2 ** int(k[1]), edge // 2 ** int(k[1]), device=self.device)
                 for k, c in self.channels.items()}
 
     def step(self, src, states):

@@ -286,6 +286,9 @@ func _copy_next() -> void:
 	library.add(str(next.uri), str(next.title), int(next.bytes))
 
 func _added(id: String, fresh: bool) -> void:
+	# A model the viewer is opening is looked at there, not put in the scene behind it.
+	var viewer: Variant = app.get("model_viewer") if app else null
+	if viewer != null and viewer.active: return
 	if available() and put(id): _queue.back()["fresh"] = fresh
 
 ## Takes back the thing held last ("selected") or everything in this place ("all").
@@ -346,6 +349,10 @@ func thumbnail(id: String) -> Texture2D:
 	if image == null or image.is_empty(): return null
 	_thumbnails[id] = ImageTexture.create_from_image(image)
 	return _thumbnails[id]
+
+## A model opened in the model viewer gets its card's picture the same way.
+func photograph(item: Dictionary) -> void:
+	_picture(item)
 
 ## Photographs a thing for its card the first time it is out.
 func _picture(item: Dictionary) -> void:
@@ -419,7 +426,7 @@ func snapshot() -> Dictionary:
 		"busy": library.busy or not _adds.is_empty(), "adding": str(library.adding) if library.busy else "",
 		"progress": snappedf(library.progress(), 0.01) if library.busy else 0.0,
 		"load": drawn(), "error": problem, "notice": notice.duplicate(true), "selected": held, "selected_id": str(chosen.get("id", "")), "shots": _shots,
-		"entering": _entering, "stick_mode": props.stick_mode, "scenes": app.get("scene_import") != null}
+		"entering": _entering, "stick_mode": props.stick_mode, "scenes": app.get("scene_import") != null, "viewer": app.get("model_viewer") != null}
 
 func _exit_tree() -> void:
 	if _enter_task >= 0: WorkerThreadPool.wait_for_task_completion(_enter_task)

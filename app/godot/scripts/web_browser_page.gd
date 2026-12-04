@@ -3,6 +3,7 @@ extends RefCounted
 ## factory runtime): Gecko draws into a SurfaceTexture behind an ExternalTexture, and the owner's
 ## hole quad shows it in the eye buffer through `material`. Browser 3D draws its side-by-side
 ## pair into the same texture and each eye samples its half.
+const AppTeardown := preload("res://scripts/app_teardown.gd")
 const Layer := preload("res://scripts/web_browser_layer.gd")
 const SHADER := preload("res://shaders/web_browser_page.gdshader")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
@@ -89,6 +90,9 @@ static func _shader() -> Shader:
 func hide() -> void: pass
 
 func destroy(asynchronous: bool = false) -> bool:
+	# Engine shutdown: JavaClassWrapper is already deleted, so drop the bridges without calling them.
+	if AppTeardown.active:
+		effects = null; _token = 0; _texture = null; surface = null; _frame = ""; return true
 	# The depth producer draws into the texture's Surface: stop it first (web_browser_layer.gd).
 	if stereo and effects:
 		if asynchronous:

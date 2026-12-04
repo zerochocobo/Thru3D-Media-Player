@@ -822,8 +822,10 @@ func refresh_session_controls(force: bool = false) -> void:
 		var lights:=str(state.get("cinema_lights","auto"))
 		_footer_button(CINEMA_LIGHTS,LIGHT_ICONS.get(lights,"light_auto"),Vector2(cinema_left+FOOTER_DIAMETER*.5,_footer_centre.y),
 			false,true,I18n.t(state.get("cinema_light_tip",LIGHT_TIPS.get(lights,LIGHT_TIPS.auto))))
-		_footer_button(FREE_MOVEMENT,"standing",Vector2(cinema_left+pitch+FOOTER_DIAMETER*.5,_footer_centre.y),
-			state.get("cinema_moving",false),true,I18n.t("Free movement"))
+		# Walking the auditorium, it turns into the way back to the seat.
+		var seat_return: bool = state.get("cinema_seat_return",false)
+		_footer_button(FREE_MOVEMENT,str(state.get("cinema_return_icon","seated")) if seat_return else "standing",Vector2(cinema_left+pitch+FOOTER_DIAMETER*.5,_footer_centre.y),
+			state.get("cinema_moving",false) and not seat_return,true,I18n.t(str(state.get("cinema_return_tip","Return to seat")) if seat_return else "Free movement"))
 	elif not str(state.get("scene_move","")).is_empty():
 		# The viewer's own scene shows what the viewer is doing there; pressing it lays the choices
 		# out in a row beneath: every one a single press, none hidden behind another.
@@ -845,7 +847,11 @@ func refresh_session_controls(force: bool = false) -> void:
 				_footer_button(SCENE_STANCE-index,str(item[1]),Vector2(x,_footer_centre.y-pitch),item[0]==movement,true,I18n.t(str(item[2])))
 				if grouped: _buttons.back().node.add_child(_quad(Vector2(.003,FOOTER_DIAMETER*.6),Vector3(-pitch*.5-FOOTER_GAP,0,0),UiTheme.color("divider"),11))
 				x+=pitch
-	else: _scene_stances_open=false
+	else:
+		_scene_stances_open=false
+		# The attic has no ways of moving: its settings take the first place beside Scene.
+		if state.get("attic_settings",false):
+			_footer_button(SCENE_SETTINGS,"adjust",Vector2(scene_centre.x+.09+FOOTER_GAP+FOOTER_DIAMETER*.5,_footer_centre.y),false,true,I18n.t("Scene settings"))
 	_footer_button(FOLLOW, "head_follow", Vector2(follow_left + FOOTER_DIAMETER * 0.5, _footer_centre.y),
 		state.get("follow", false), state.get("follow_enabled", true), I18n.t("Disable follow" if state.get("follow", false) else "Enable follow"))
 	if show_passthrough:

@@ -6,16 +6,20 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.7** (Android versionCode **144**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.8** (Android versionCode **146**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
 
+- Local media library in Local files: scan selected folders and browse videos, photos, music, books and models; switch between a file grid and a media-server-style view with posters/NFO metadata. Background cover generation pauses during playback and has stop/resume controls. See [library details](docs/MEDIA_SERVERS.md).
+- GLB/FBX model viewer with actual-size references and its own line-drawn background; rotate/scale models or keep them in My Items. Compatible hand tracking supports pinch grabs and two-hand transforms in the viewer and decoration. Model payloads are supplied separately. See [models](docs/SCENE_DECOR.md).
+- Remappable external mouse controls: left click selects, right click acts as Grip, and the wheel maps to the right stick by default. PICO Space Pro additionally supports eye-gaze pointing with permission and PICO system pinch input. See [input scope](docs/INPUT_AND_VIEWING.md).
+
 - PikPak (Beta): official in-headset OAuth/PKCE sign-in, folder browsing and original-file playback. Free accounts currently allow about 5 GB/day through third-party apps. See [cloud and media servers](docs/MEDIA_SERVERS.md).
 - Frame-sequential 3D (FS3D) and compatible progressive Sony MVC transport streams, with source/frame-rate limits and 2D fallback for interlaced MVC. See [stereo codec scope](docs/BLURAY.md).
 - Encrypted browser login storage/autofill, two-row toolbars for wide windows, and remembered cinema-toolbar placement. See [browser controls](docs/WEB_BROWSER.md).
-- Emby/Jellyfin featured banners and Latest rows, page-scrolling media details and lower-cost loading for large poster libraries.
+- Emby/Jellyfin/fnOS Media featured banners and Latest rows, page-scrolling media details and lower-cost loading for large poster libraries; up to four compatible animated covers/chapter thumbnails play together.
 
 - Optional green/blue-screen ChromaKey passthrough, with tolerance, edge smoothing and spill suppression; mutually exclusive with the built-in Alpha-mask mode. See [passthrough](docs/VR_PASSTHROUGH.md).
 - VR video Space lock fixes the viewing sphere in space as you move. Position, zoom and focus controls show their locked state; it is off by default. See [viewing controls](docs/INPUT_AND_VIEWING.md).
@@ -30,7 +34,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - FN Media (fnOS) servers: local discovery or manual setup, sign-in, poster browsing, movies and season-based episodes, with compatible original-video playback. See [media servers](docs/MEDIA_SERVERS.md).
 
 - Scene decoration: place your GLB/FBX models or JPG/PNG/WebP images in imported scenes, panoramas, black and passthrough backgrounds. Move, rotate and scale objects with the controllers; each context keeps its own layout. Built-in 3D scenes are excluded. See [decoration and model limits](docs/SCENE_DECOR.md).
-- Open compatible models as a scene or place them in the current scene from the library’s 3D Model filter. Imported scenes have remembered coarse and fine size controls spanning 1/40×–40×, with a reset button.
+- View compatible models, open them as a scene, or place them in the current scene from the library’s 3D Model filter. Imported scenes have remembered coarse and fine size controls spanning 1/40×–40×, with a reset button.
 
 - Monochrome Film picture plugin with Standard, Film Noir and Soft styles, adjustable grain and per-video memory, including 2D-to-3D playback. See [picture plugins](docs/PICTURE_PLUGINS.md).
 - Reading paper/image backgrounds, page-turn animation and sound options, narration voice preview and saved cloned voices. Five original wand choices are shared with Wizard’s Attic when reading there; model/material assets are supplied separately.
@@ -243,3 +247,5 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 For QIYU Dream Pro running the community VR700 runtime, the menu rendering and video frame synchronization adaptations include contributions from [JZW5614 (姜二二)](https://github.com/JZW5614), from the [Dream Pro community fork](https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro). This credit applies to those Dream Pro (VR700) adaptations. Earlier contributions and subsequent changes are recorded in the [changelog](CHANGELOG.md).
 
 [@tanlidoushen](https://github.com/tanlidoushen) contributed ideas and samples for media-server animated covers, chapter thumbnails and seek previews. See the [sample project](https://github.com/tanlidoushen/thru3d-animated-samples).
+
+Wizard’s Attic also offers a shared Floating seat setting (0–60 cm). The product experience folder includes Star-Lantern Owl; the model and other experience media remain external to this source distribution.

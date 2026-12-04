@@ -6,16 +6,20 @@
 
 面向 Meta Quest 和 PICO 的独立 VR/MR 媒体播放器，可直接在头显中观看视频和照片、浏览媒体库，并使用支持内容的透视与立体效果。
 
-当前源码版本：**0.19.7**，Android versionCode **144**；另提供实验性的标准 OpenXR Android 导出目标。
+当前源码版本：**0.19.8**，Android versionCode **146**；另提供实验性的标准 OpenXR Android 导出目标。
 
 最低兼容目标为 **Quest 2、PICO Neo3**。源码和构建兼容不等于所有机型的性能、显示及交互均已实机验收。
 
 ## 功能
 
+- 本地文件内新增本地媒体库，扫描自选目录，浏览视频、图片、音乐、书籍及模型；可在文件平铺与含海报／NFO 的媒体服务器式视图之间切换。封面后台生成、播放时暂停，可手动停止／继续，见[媒体库说明](docs/MEDIA_SERVERS.md)。
+- GLB／FBX 模型查看器提供实际尺寸参照与独立线描背景，可旋转、缩放或加入我的物品；兼容裸手追踪支持查看器和装饰模式中的捏合拿取、双手变换。模型资源单独提供，见[模型说明](docs/SCENE_DECOR.md)。
+- 可重设按键的外接鼠标，默认左键点选、右键握持、滚轮对应右摇杆；PICO Space Pro 另支持授权后的眼动指向及 PICO 系统捏合，见[输入适用范围](docs/INPUT_AND_VIEWING.md)。
+
 - PikPak 网盘（测试版）：头显内官方 OAuth／PKCE 登录、目录浏览与原文件播放；免费账号通过第三方应用目前约有 5 GB／日流量，见[网盘与媒体服务器](docs/MEDIA_SERVERS.md)。
 - FS3D（帧连续 3D）及兼容索尼逐行 MVC 传输流，保留尺寸／帧率限制，隔行 MVC 回退 2D，见[立体格式范围](docs/BLURAY.md)。
 - 浏览器加密保存与自动填写登录信息，宽窗口双行工具栏、影院工具栏位置记忆，见[浏览器说明](docs/WEB_BROWSER.md)。
-- Emby／Jellyfin 首页轮播与「最新」分行、整页滚动详情及大海报库的按需加载。
+- Emby／Jellyfin／飞牛媒体首页轮播与「最新」分行、整页滚动详情及大海报库按需加载；兼容动态封面与章节图可同时播放最多 4 张。
 
 - 可选绿幕／蓝幕 ChromaKey 色键透视，支持容差、边缘平滑、去色边，与片源 Alpha 遮罩模式互斥，见[透视说明](docs/VR_PASSTHROUGH.md)。
 - VR 视频空间锁定：走动时观影球体留在空间中，位置、缩放与对焦控件显示锁定状态；默认关闭，见[观看控制](docs/INPUT_AND_VIEWING.md)。
@@ -243,3 +247,5 @@
 奇遇 Dream Pro 使用社区 VR700 运行时时，菜单绘制和视频帧同步适配包含[姜二二（JZW5614）](https://github.com/JZW5614)的贡献，来源：[Dream Pro 社区项目](https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro)。此项致谢范围为 Dream Pro（VR700）的上述适配。此前贡献及后续调整保留在[更新日志](CHANGELOG.zh-CN.md)中。
 
 [@tanlidoushen](https://github.com/tanlidoushen) 为媒体服务器动态封面、章节缩略图和进度条预览图提供思路及样例，见[样例项目](https://github.com/tanlidoushen/thru3d-animated-samples)。
+
+魔法阁楼另提供各风格共用的「座椅浮空」（0–60 厘米）。正式体验包含原创「星灯小鸮」，该模型及其他体验素材不随公开源码分发。

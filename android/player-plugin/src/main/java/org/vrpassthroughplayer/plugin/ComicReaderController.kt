@@ -100,7 +100,8 @@ internal class ComicReaderController(private val context: ()->Context?,private v
         val row=(0 until rows.length()).map {rows.getJSONObject(it)}.singleOrNull {it.optInt("id",-1)==block&&it.optBoolean("eligible")} ?: return null
         val lang=ComicSpeechRouting.originalLanguage(language,row.getString("language"),row.getString("text"))
         val text=routing.resolve(page,block,row.getString("text"),lang) ?: return null
-        ComicSpeechPrefetch.Request(ComicPageCache.speechKey(pageKeys[page] ?: return null,block,voice,text.language)+text.suffix,text.text,text.language,voice)
+        // Only a book's pages mark their rows "solid": the words come from the book, not from OCR.
+        ComicSpeechPrefetch.Request(ComicPageCache.speechKey(pageKeys[page] ?: return null,block,voice,text.language)+text.suffix,text.text,text.language,voice,row.optBoolean("solid"))
     }
     private fun schedulePageAudio()=synchronized(lock){
         if(closed||!allowed()||!speechEnabled||document==0L)return
@@ -202,7 +203,7 @@ internal class ComicReaderController(private val context: ()->Context?,private v
                 val rows=result.optJSONArray("blocks") ?: JSONArray()
                 (0 until rows.length()).map {rows.getJSONObject(it)}.filter {speechEnabled&&!routing.translated&&it.optBoolean("eligible")}.take(2).forEach {row->
                     val lang=ComicSpeechRouting.originalLanguage(language,row.getString("language"),row.getString("text"))
-                    prefetch.prepare(ComicSpeechPrefetch.Request(ComicPageCache.speechKey(key,row.getInt("id"),voice,lang),row.getString("text"),lang,voice),false)
+                    prefetch.prepare(ComicSpeechPrefetch.Request(ComicPageCache.speechKey(key,row.getInt("id"),voice,lang),row.getString("text"),lang,voice,row.optBoolean("solid")),false)
                 }
                 return true
             }
@@ -216,7 +217,7 @@ internal class ComicReaderController(private val context: ()->Context?,private v
         val cached=prefetch.snapshot()
         val keys=pages.flatMap {(page,data)->val rows=data.optJSONArray("blocks") ?: JSONArray();(0 until rows.length()).mapNotNull {selected(document,page,rows.getJSONObject(it).optInt("id",-1))?.key}}
         val j=JSONObject().put("ready_audio",prefetch.readyCount(keys)).put("audio_bytes",cached.second).put("first_audio_ms",firstAudioMs).put("hover_audio_ms",hoverAudioMs).put("warm_hit",warmHit).put("epoch",document).put("revision",revision).put("state",state).put("speech",speechState).put("finished",finished)
-        j.put("speech_error",speechError).put("preparation_error",prefetch.lastFailure)
+        j.put("speech_error",speechError).put("preparation_error",prefetch.lastFailure).put("speech_runaways",speech.runaways)
         if(BuildConfig.DEBUG)j.put("tts_runtime",runtime.stats())
             .put("ocr_cache_hits",cacheHits).put("ocr_cache_pages",pageCache.size()).put("ahead_ready",aheadReady).put("ahead_audio_ready",prefetch.readyCount(aheadAudioKeys)).put("all_ready_audio",cached.first)
             .put("ocr_preparation_ms",JSONObject().put("verify",ocrVerifyMs).put("load",ocrLoadMs))

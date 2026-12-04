@@ -32,8 +32,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         filters = listOf("watched", "min_rating"), favoriteScope = "server", tree = true,
         excludes = if (account.provider == "emby") listOf("tags") else emptyList(), unclassified = listOf("genres", "tags"))
         .put("home_layout", "libraries").put("artwork", true).put("photos", true)
-        // Home rows of each library's newest items; fnOS's compatible API is unverified.
-        .put("home_latest", account.provider in setOf("emby", "jellyfin"))
+        // Home rows of each library's newest items; fnOS answers Items/Latest the same way (checked 2026-12-03).
+        .put("home_latest", account.provider in setOf("emby", "jellyfin", "fnos"))
     fun login(username: String, password: String, step: (String) -> Unit = {}): MediaServerAccount {
         // Like the official apps, read the public server info first: an address that is not the server's API
         // (a web page, a NAS sign-in gateway, the wrong port) fails here instead of on the credential POST.
@@ -106,7 +106,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
                     "ParentId" to library.getString("Id"), "Limit" to 16, "GroupItems" to true, "EnableUserData" to true,
                     "Fields" to "MediaSources,MediaStreams,PrimaryImageAspectRatio,Overview,ProductionYear",
                     "EnableImageTypes" to "Primary,Backdrop,Thumb", "ImageTypeLimit" to 1))), 4 * 1024 * 1024), Charsets.UTF_8)
-                JSONArray(raw).objects().map(::summary)
+                // fnOS lists library folders among a library's newest items; they are not titles.
+                JSONArray(raw).objects().filter { it.optString("Type") != "CollectionFolder" }.map(::summary)
             } catch (error: Exception) {
                 if (error is MediaServerFailure && error.code in setOf("Request cancelled", "Server authentication required")) throw error
                 continue // One library's failure leaves the other rows.
@@ -293,7 +294,9 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             if (name.isBlank() || id.isBlank()) null else JSONObject().put("id", id).put("name", name).apply {
                 if (objects == "People") {
                     put("role", it.optString("Role").take(150)); put("type", it.optString("Type"))
-                    if (it.optString("PrimaryImageTag").isNotBlank()) put("cover_image", imageNode(id, "Primary", 0, it.getString("PrimaryImageTag")))
+                    // fnOS tags every person "Person" and answers 404 for the picture: the name's initial shows instead.
+                    val portrait = it.optString("PrimaryImageTag")
+                    if (portrait.isNotBlank() && !(account.provider == "fnos" && portrait == "Person")) put("cover_image", imageNode(id, "Primary", 0, portrait))
                     put("has_cover", has("cover_image"))
                 }
             }

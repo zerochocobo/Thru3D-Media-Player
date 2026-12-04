@@ -23,6 +23,10 @@ const ARCH := Vector3(0,2.325,-4.97)
 const SOIL := Vector3(4.05,1.523,-3.64)
 const BROTH := Vector3(3.96,1.09,-.94)
 const SEAT := Vector3(0,1.15,1.82)
+## The floating seat (scene settings): the room sinks under the sitter and the settle stays with
+## them, so the eyes rise the same in every style. Up to about a standing eye height; every room
+## keeps its roof clear of the raised head (tools/magic_cottage/seat_headroom.gd checks them).
+const LIFT_MAX := .6
 ## Shelf book -> the book it opens. The third shelf volume carries the recipes; the old
 ## recipe book on the top shelf is retired, and the empty film journal with it.
 const BOOKS := {"Atlas":"Atlas","Herbal":"Herbal","Journal":"Recipe"}
@@ -100,6 +104,11 @@ var ball_metal: Array = []
 var pot_hand := ""
 var pot_goal := Vector3.ZERO
 var pot_shift := Vector3.ZERO
+## How high the seat floats now, and where it is heading (see [constant LIFT_MAX]).
+var seat_lift := 0.
+var seat_lift_goal := 0.
+## The weightless tide's own sinking of the room, on top of the floating seat.
+var spell_drop := 0.
 
 func _ready() -> void:
 	used_tint.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -236,6 +245,8 @@ func build_crystal_ball() -> void:
 		mat.shader = BallShader
 		glass.material_override = mat
 		room.add_child(glass)
+		glass.set_meta("rest",at)
+		stem.set_meta("rest",post.height)
 		if at == BALL:
 			ball = glass
 			ball.set_meta("stand",[stem,foot])
@@ -262,15 +273,15 @@ func pick_next_style() -> void:
 	for part in home_ball.get_meta("stand"): part.visible = style != ""
 	targets.erase("Ball")
 	targets.erase("Home")
-	if shown and next_style != "": targets["Ball"] = [BALL,.19]
-	if style != "": targets["Home"] = [HOME_BALL,.125]
+	if shown and next_style != "": targets["Ball"] = [BALL+Vector3.UP*seat_lift,.19]
+	if style != "": targets["Home"] = [HOME_BALL+Vector3.UP*seat_lift,.125]
 
 ## Dims the room, changes it and lights it again. "" is the attic.
 func choose_style(id: String) -> void:
 	if not swap.is_empty() or id == style or (id != "" and not Skins.SKINS.has(id)): return
 	swap = {"to":id}
 	if id != "": ResourceLoader.load_threaded_request(style_room(id))
-	sound.cue("attune",BALL,-8.,1.,2)
+	sound.cue("attune",ball.position,-8.,1.,2)
 
 ## Changes the room at once.
 func set_style(id: String) -> void:
@@ -283,6 +294,7 @@ func set_style(id: String) -> void:
 		apply_skin({"scene":scene,"view":Skins.SKINS[id].view,"targets":Skins.SKINS[id].targets})
 	var changed := id != style
 	style = id
+	place_seat()
 	pick_next_style()
 	if changed: style_changed.emit(style)
 
@@ -328,6 +340,7 @@ func apply_skin(next: Dictionary) -> void:
 	var outdoors: Shader = SkyShader if view == "" else load("res://environments/magic_cottage/views/%s.gdshader" % view)
 	for mat in skies: mat.shader = outdoors
 	kettle_marks.visible = skin.is_empty()
+	place_seat()
 	pick_next_style()
 	apply_room_light()
 
@@ -337,6 +350,32 @@ func wall() -> int:
 func set_wand_style(style: String) -> void:
 	wand_style = Wand.valid_style(style)
 	for wand in wands.values(): wand.set_style(wand_style)
+
+## Floats the seat (metres above the floor it stands on). It glides there, so the sitter watches the
+## room sink while the setting is dragged; at_once is for opening the room.
+func set_seat_lift(meters: float, at_once := false) -> void:
+	seat_lift_goal = clampf(meters,0.,LIFT_MAX)
+	if at_once:
+		seat_lift = seat_lift_goal
+		place_seat()
+
+## The room sinks by the floating seat and the tide; the settle and the crystal balls by the
+## sitter's hand rise as far within it, so they stay where they were around the sitter.
+func place_seat() -> void:
+	room.position.y = -(seat_lift+spell_drop)
+	if spell != 0 and homes.has("Settle") and models.has_node("Settle"):
+		models.get_node("Settle").position = Vector3(homes.Settle)+Vector3.UP*seat_lift
+	# The ball rises on a longer stem; its foot stays on the floor.
+	for glass in [ball,home_ball]:
+		if glass == null: continue
+		var rest: Vector3 = glass.get_meta("rest")
+		glass.position = rest+Vector3.UP*seat_lift
+		var stem: MeshInstance3D = glass.get_meta("stand")[0]
+		var height: float = stem.get_meta("rest")
+		stem.scale.y = (height+seat_lift)/height
+		stem.position.y = (height+seat_lift)*.5
+	if targets.has("Ball"): targets["Ball"][0] = BALL+Vector3.UP*seat_lift
+	if targets.has("Home"): targets["Home"][0] = HOME_BALL+Vector3.UP*seat_lift
 
 ## A thin guide ray from the wand tip; aim() stretches it to what the wand is about to use.
 func beam() -> MeshInstance3D:
@@ -845,8 +884,9 @@ func reset_spell() -> void:
 		spell_tint = Color.WHITE
 		last_flash = 0.
 		apply_room_light()
-	room.position = Vector3.ZERO
+	spell_drop = 0.
 	for id in homes: models.get_node(id).position=homes[id]
+	place_seat()
 	clear(ritual)
 	for mat in skies: mat.set_shader_parameter("spell",-2)
 
@@ -857,6 +897,10 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 	if not visible: return
 	if pose!=null: eye = pose
 	scene_time += delta
+	if seat_lift != seat_lift_goal:
+		# About half a second to arrive: the sitter sees the room sink as the setting is dragged.
+		seat_lift = seat_lift_goal if absf(seat_lift-seat_lift_goal) < .002 else lerpf(seat_lift,seat_lift_goal,1.-exp(-delta*7.))
+		place_seat()
 	bookmark_time = maxf(0.,bookmark_time-delta)
 	bookmark.visible = bookmark_time>0. and skin.is_empty()
 	if not swap.is_empty():
@@ -887,12 +931,13 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 		# The viewer rises with the settle: the floor and walls fall away while the furniture
 		# drifts around eye height. A playing film keeps the shallow drop so it barely moves.
 		var drop := .24 if movie else .80
-		room.position.y = -drop*lift
+		spell_drop = drop*lift
+		room.position.y = -(seat_lift+spell_drop)
 		for id in homes:
 			# The hearth and its fire stay on the floor; a floating stone plinth read as a mistake.
 			if id in ["Shell","Lead","MirrorSeal","Kettle","Fire"]: continue
-			var rise := drop if id=="Settle" else .79+.12*sin(age*1.2+float(str(id).length()))
-			models.get_node(id).position=Vector3(homes[id])+Vector3.UP*lift*rise
+			var rise := seat_lift+drop*lift if id=="Settle" else (.79+.12*sin(age*1.2+float(str(id).length())))*lift
+			models.get_node(id).position=Vector3(homes[id])+Vector3.UP*rise
 	pot_shift = pot_shift.lerp(pot_goal,1.-exp(-delta*9.))
 	if pot_hand == "" and pot_shift.length() < .002: pot_shift = Vector3.ZERO
 	plant.position=SOIL+node_offset("Plant")+pot_shift

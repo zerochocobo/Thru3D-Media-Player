@@ -335,6 +335,10 @@ internal class MpvVideoBridge(
         val masks = LayerMaskSchedule<JSONObject>() // GL thread
         val masksMayBlend by lazy { !host.memorySaver && LayerMaskSchedule.debugBlend() }
         var maskBlends = 0L // GL thread: draws that mixed two masks
+        val abAge = if (BuildConfig.RVM_DISTILL_AB && alpha) RvmAbTrace("mask_age_us") else null
+        var abMaskCaptureNs = 0L
+        var abMaskMixed = false
+        var abLastPresented = -1L
         fun accepts(pair: JSONObject) = if (alpha) model?.acceptsPair(pair) == true else depthModel?.acceptsPair(pair) == true
         fun presented(pair: JSONObject) = if (alpha) model?.presented(pair) == true else depthModel?.presented(pair) == true
         @Volatile var roi: RoiController? = null // Alpha only; created with the renderer on the GL thread.
@@ -401,6 +405,8 @@ internal class MpvVideoBridge(
     @Volatile var memorySaver = false
     /** User setting: Alpha passthrough reads the source at this rate, one RVM pair per presented frame. */
     @Volatile private var alphaFps = RVM_VIDEO_FPS
+    private val uncappedRvmComparison = BuildConfig.RVM_DISTILL_AB && debugProperty("debug.vrpp.rvm.uncapped") == "1"
+    private val alphaRateLimit: Int get() = if (uncappedRvmComparison) 0 else alphaFps
     /** The player's Alpha edge: mask values remapped from [low, high] to [0, 1] (0, 1: unchanged). */
     @Volatile private var alphaEdge = floatArrayOf(0f, 1f)
     /** User setting: a frame between two masks mixes them (frames are then held one mask longer). */
@@ -432,7 +438,7 @@ internal class MpvVideoBridge(
     }
     private fun frameCap(session: Session) = if (BuildConfig.DEBUG && debugFrameCapOverride >= 0) debugFrameCapOverride
         // 2D->3D shows every frame with the latest depth map; only Alpha needs one result per frame.
-        else if (session.alpha && !session.layerAlpha) alphaFps else 0
+        else if (session.alpha && !session.layerAlpha) alphaRateLimit else 0
     private fun active(session: Session) = !stopped && !session.disposed.get() && gate.accepts(session.id)
     private fun event(name: String, session: Session, json: JSONObject) {
         json.put("session_id", session.id).put("logical_session_id", session.scope.logicalSessionId)
@@ -1407,10 +1413,17 @@ internal class MpvVideoBridge(
                         "playing=${session.host.playing} uploads=${session.alphaUploads.size}")
                 // Alpha turned off in place: frames go on unheld (and the audio delay returns to zero below).
                 // The rate first: held frames above it (all of them at startup) would fill every packed copy.
-                session.host.copy?.maxFps = if (session.layerAlpha) alphaFps else 0
+                session.host.copy?.maxFps = if (session.layerAlpha) alphaRateLimit else 0
                 session.host.frames?.hold = session.layerAlpha
                 if (session.layerAlpha) session.host.frames?.releaseStale(HOLD_LIMIT_MS)
                 if (session.layerAlpha) showPresentedMasks(session)
+                if (BuildConfig.RVM_DISTILL_AB && session.layerAlpha && session.abMaskCaptureNs > 0) {
+                    val presented = session.host.frames?.presented ?: -1L
+                    if (presented >= 0 && presented != session.abLastPresented) {
+                        session.abLastPresented = presented
+                        session.abAge?.sample((System.nanoTime() - session.abMaskCaptureNs) / 1000, session.abMaskMixed)
+                    }
+                }
                 if (session.layerAlpha && session.copying == null && session.cadence.hasRoom(System.nanoTime()) &&
                     session.model?.isReady() == true)
                     captureFanout(session)
@@ -1675,7 +1688,7 @@ internal class MpvVideoBridge(
     private fun captureFanout(session: Session) {
         val frame = session.host.frames?.take() ?: return
         try {
-            if (!session.cadence.due(frame.timestampNs, alphaFps)) return
+            if (!session.cadence.due(frame.timestampNs, alphaRateLimit)) return
             val width = frame.width; val height = frame.height
             check(!session.stereo || (if (session.topBottom) height else width) % 2 == 0)
             val eyeWidth = if (session.stereo && !session.topBottom) width / 2 else width
@@ -1716,6 +1729,7 @@ internal class MpvVideoBridge(
             session.copying = ticket to token; session.copyingPair = pair
             if (session.captureNs.size > 16) session.captureNs.clear() // tokens the model dropped
             val now = System.nanoTime()
+            if (BuildConfig.RVM_DISTILL_AB) pair.put("ab_capture_ns", now)
             session.cadence.captured(token, frame.timestampNs, now); session.captureNs[token] = now
         } finally { frame.release() } // the capture's EGLImage holds the buffer now
     }
@@ -1749,6 +1763,10 @@ internal class MpvVideoBridge(
                 next?.let { RenderBridgeNative.alphaTexture(session.renderer, it.token) } ?: 0, nextRect, weight)
             if (VideoLayerNative.releaseImage(MASK_SLOT, false) && drawn) {
                 VideoLayerNative.maskDrawn()
+                if (BuildConfig.RVM_DISTILL_AB) {
+                    session.abMaskCaptureNs = pair.optLong("ab_capture_ns")
+                    session.abMaskMixed = next != null
+                }
                 // layerMasks stays the count of masks from the model: a mixed draw is the same two again.
                 if (next == null) session.layerMasks++ else session.maskBlends++
                 layerMask = "${session.layerMasks} $maskWidth $maskHeight"

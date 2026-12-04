@@ -9,7 +9,8 @@ import kotlin.math.roundToInt
 internal class ComicSpeechPrefetch(private val session: ComicNarrationSession,
     private val codes: (String)->IntArray,private val changed: ()->Unit,
     private val byteLimit: Int=16*1024*1024) : AutoCloseable {
-    data class Request(val key: String,val text: String,val language: String,val voice: String)
+    /** [book]: a book's own sentence, cut into pieces at its pauses rather than at a fixed bubble length. */
+    data class Request(val key: String,val text: String,val language: String,val voice: String,val book: Boolean=false)
     class Buffer(val request: Request) {
         private val monitor=java.lang.Object()
         private val chunks=ArrayList<ShortArray>()
@@ -86,7 +87,7 @@ internal class ComicSpeechPrefetch(private val session: ComicNarrationSession,
             fun active()=!closed&&epoch.get()==generation&&serial.get()==token&&!buffer.failed
             try {
                 val r=buffer.request
-                session.generate(r.text,r.language,r.voice,{codes(r.voice)},token,::active){pcm->
+                session.generate(r.text,r.language,r.voice,{codes(r.voice)},token,::active,r.book){pcm->
                     check(active());reserve(buffer,pcm.size*2);buffer.append(pcm)
                 }
                 check(active());buffer.finish()

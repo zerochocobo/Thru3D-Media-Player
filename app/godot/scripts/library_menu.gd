@@ -110,6 +110,7 @@ const ChineseInput := preload("res://scripts/chinese_input.gd")
 var system_text_input := SystemTextInput.new(self)
 const StorageVolume := preload("res://scripts/storage_volume.gd")
 var server_browser: RefCounted = ServerBrowser.new(self)
+var local_library := preload("res://scripts/local_library_pages.gd").new(self)
 const CloudAccountActions := preload("res://scripts/cloud_account_actions.gd")
 var cloud_accounts: RefCounted = CloudAccountActions.new(self)
 const CloudSearch := preload("res://scripts/cloud_search.gd")
@@ -1368,6 +1369,7 @@ func _grid() -> bool:
 	if account_panel.active(): return false
 	if section == Section.CLOUD and not cloud_accounts.mode.is_empty(): return false
 	if section == Section.MEDIA_SERVER: return server_browser.grid()
+	if section == Section.LOCAL and local_library.page(): return false
 	if browser_content(true): return view_mode == "grid"
 	return section != Section.SETTINGS
 
@@ -1380,7 +1382,7 @@ func browser_content(allow_modal: bool = false) -> bool:
 	if cloud_search.active: return not cloud_search.editing
 	match section:
 		Section.RECENT: return true
-		Section.LOCAL: return not _local_stack.is_empty()
+		Section.LOCAL: return not _local_stack.is_empty() and not local_library.page()
 		Section.SMB: return not _smb_server.is_empty()
 		Section.DLNA: return not _dlna_server.is_empty()
 		Section.CLOUD: return not _cloud_stack.is_empty() and cloud_accounts.mode.is_empty()
@@ -1533,7 +1535,7 @@ func _sync_media_filter() -> void:
 	elif not _media_filter_location.is_empty() and _media_filter_location!=_media_filter_scope(): media_filter=0
 	if media_filter == FOLDER_FILTER and not _favorite_folder_filter(): media_filter = 0
 	if media_filter == MUSIC_FILTER and not directory_music.directory() and not _favorite_folder_filter(): media_filter = 0
-	if media_filter == MODEL_FILTER and not directory_music.directory(): media_filter = 0
+	if media_filter == MODEL_FILTER and not (directory_music.directory() or experience_open()): media_filter = 0
 
 func _favorite_folder_filter() -> bool:
 	return not archives.browsing and section == Section.RECENT and collections.home_tab == 1
@@ -2158,7 +2160,7 @@ func _on_media_list(id: int, payload: String) -> void:
 			var removed := _external_volumes().filter(func(volume): return not volumes.any(func(current): return str(current.id) == str(volume.id)))
 			_local_volumes = volumes
 			for volume in removed: storage_removed.emit(volume.duplicate(true))
-			if not _local_stack.is_empty() and _local_path() != Experience.FOLDER and not _local_volumes.any(func(volume): return str(volume.id) == str(_local_stack[0].id)):
+			if not _local_stack.is_empty() and _local_path() != Experience.FOLDER and not str(_local_stack[0].id).begins_with("library://") and not _local_volumes.any(func(volume): return str(volume.id) == str(_local_stack[0].id)):
 				_local_stack.clear(); _local_entries = []
 			if section == Section.LOCAL and not account_panel.active() and _storage_stop_pending.is_empty():
 				_load_section()
@@ -2175,6 +2177,8 @@ func _on_media_list(id: int, payload: String) -> void:
 			else: status = str(event.get("error", "Permission settings unavailable"))
 			if visible: refresh()
 			return
+		if event is Dictionary and event.get("source") == "medialib" and event.get("server_id") == server_browser.local.SERVER:
+			server_browser.local.event(event); local_library.event(event); return
 		if event is Dictionary and event.get("source") == "medialib" and event.get("state") == "accounts_changed":
 			collections.source_accounts.erase("server")
 			server_browser.setup = false
@@ -2188,6 +2192,7 @@ func _on_media_list(id: int, payload: String) -> void:
 				refresh()
 			return
 	if cloud_pagination.receive(id, payload): return
+	if local_library.receive(id, payload): return
 	if server_browser.receive(id, payload): return
 	if not _pending.has(id):
 		return
@@ -2330,6 +2335,7 @@ func _on_media_list(id: int, payload: String) -> void:
 					directory_artwork.accept(_artwork_location() if section == Section.LOCAL else {}, result)
 					_local_volumes = result.get("volumes", _local_entries.filter(func(entry): return entry.get("volume",false)) if _local_path().is_empty() else _local_volumes)
 					_local_all_files = bool(result.get("all_files", true))
+					if local_library.listing(): local_library.listed(result)
 					_restore_folder_position()
 					if not _local_release_notice.is_empty() and section == Section.LOCAL: status = _local_release_notice
 					if _usb_takeover_pending and _local_path().is_empty() and section == Section.LOCAL: _continue_usb_takeover()
@@ -2393,6 +2399,7 @@ func _local_volume() -> Dictionary:
 func _local_access_mode() -> String:
 	var path := _local_path()
 	if path.is_empty() or path == Experience.FOLDER or path.begins_with("usb://"): return "none"
+	if path.begins_with("library://"): return "none" if _local_all_files or local_library.page() else "all_files"
 	var volume := _local_volume()
 	if bool(volume.get("removable", false)) or path.begins_with("content://com.android.externalstorage.documents/"): return "directory"
 	return "none" if _local_all_files else "all_files"
@@ -2541,7 +2548,8 @@ func _load_section() -> void:
 			_load_cloud()
 		Section.LOCAL:
 			# Always read again: files change, and access may have just been granted in settings.
-			_request("local", _browse_local())
+			if local_library.page(): local_library.load()
+			else: _request("local", _browse_local())
 		Section.SMB:
 			if _smb_server.is_empty():
 				_request("smb_servers", platform.media_smb_servers())
@@ -2588,7 +2596,9 @@ func _rebuild_rows() -> void:
 				_local_stack.back().title = experience.title(I18n.language)
 				entries = experience.entries(I18n.language, preload("res://scripts/book_reader.gd").offered())
 				if entries.is_empty() or entries.any(func(e): return not e.enabled): status = "File unavailable; select it again"
-			if not _local_stack.is_empty() and not experience_open():
+			if local_library.page():
+				rows.assign(local_library.rows())
+			elif not _local_stack.is_empty() and not experience_open():
 				rows.assign(_folder_rows(entries, _entry_rows))
 			else:
 				for entry in entries:
@@ -2739,6 +2749,8 @@ func _rebuild_rows() -> void:
 		rows.push_front({"title": title, "detail": "", "icon": "folder", "folder": true,
 			"experience_guide": experience_seen_version < Experience.GUIDE_VERSION,
 			"container": {"id": Experience.FOLDER, "title": title, "container": true}})
+		# After the experience content (user, 2026-12-04); in every build since the same day.
+		rows.insert(1, local_library.entry_row())
 	file_actions.reconcile()
 	if section == Section.RECENT:
 		_recent_all_rows.assign(rows)
@@ -2963,7 +2975,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		row.kind = "scene"; row.icon = "cube"
 	if subtitle:
 		row.kind = "subtitle"; row.icon = "subtitle"
-	for field in ["size", "modified", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "duration_ms", "width", "height", "audio_import_title"]:
+	for field in ["size", "modified", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title"]:
 		if entry.has(field): row[field] = entry[field]
 	if not str(entry.get("cover", "")).is_empty():
 		row["cover"] = str(entry.cover)
@@ -3149,6 +3161,7 @@ func _clear_storage_cache(category: String) -> void:
 ## Video state changes arrive several times a second: redraw only when the Alpha profiles
 ## (current, compiling, cold) shown on the Alpha tab change.
 func _activate(target: int) -> void:
+	if local_library.action(target): return
 	if directory_music.action(target): return
 	if path_menu.action(target): return
 	if target >= PathMenu.INLINE and target < PathMenu.INLINE + 4:
@@ -3308,7 +3321,7 @@ func _activate(target: int) -> void:
 		_open_sibling(-1 if target == SIBLING_PREVIOUS else 1)
 	elif target >= FILTER_BASE and target <= FILTER_BASE + LAST_FILTER:
 		if image_picker_mode or voice_picker_mode: return
-		if target == FILTER_BASE + MODEL_FILTER and not directory_music.directory(): return
+		if target == FILTER_BASE + MODEL_FILTER and not (directory_music.directory() or experience_open()): return
 		if target == FILTER_BASE + FOLDER_FILTER and not _favorite_folder_filter(): return
 		if target == FILTER_BASE + BOOK_FILTER and not directory_music.directory() and not preload("res://scripts/book_reader.gd").offered(): return
 		_change_media_filter(target - FILTER_BASE)
@@ -3414,6 +3427,7 @@ func _choose(row: Dictionary) -> void:
 	if collections.choose(row): return
 	if cloud_search.choose(row): return
 	if account_panel.choose(row): return
+	if section == Section.LOCAL and local_library.choose(row): return
 	if row.has("online_history"):
 		if web_browser.supported():
 			_activate(NAV_BASE + Section.WEB)
@@ -3630,6 +3644,7 @@ func _go_back() -> void:
 		cloud_pagination.action(CloudPagination.CLOSE); return
 	if file_actions.return_from_settings(): return
 	if cloud_search.active: cloud_search.close(true); return
+	if section == Section.LOCAL and local_library.back(): return
 	_save_folder_position()
 	_browse_activity(); _browse_return_restore = true
 	file_actions.reset()
@@ -4125,6 +4140,7 @@ func _draw_compact_rows() -> void:
 	_place_list()
 
 func _draw() -> void:
+	local_library.begin_draw()
 	_drawn_chrome = []
 	path_menu.present = false
 	_thumbnail_indicator = null
@@ -4297,9 +4313,10 @@ func _draw() -> void:
 	if not archives.browsing and section == Section.LOCAL and _local_access_mode() != "none" and platform:
 		_button(ALL_FILES, "", _action_position(0.69), Vector2(0.09, 0.065), not _local_grant_pending, "unlock")
 		_tips[ALL_FILES] = I18n.t("Choose a folder" if _local_access_mode() == "directory" else "Allow access to all files")
-	if not archives.browsing and section == Section.LOCAL and not _external_volumes().is_empty():
+	if not archives.browsing and section == Section.LOCAL and not _external_volumes().is_empty() and not local_library.inside():
 		_button(USB_STORAGE,"",_action_position(0.58),Vector2(0.09,0.065),true,"usb")
 		_tips[USB_STORAGE] = I18n.t("USB storage")
+	if not archives.browsing and section == Section.LOCAL: local_library.draw_header()
 	if not archives.browsing and section != Section.SETTINGS and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode: collections.draw_header()
 	elif archives.browsing and not image_picker_mode: collections.draw_folder_header(false)
 	if not archives.browsing and section == Section.RECENT and collections.home_tab == 0:
@@ -4382,12 +4399,14 @@ func _draw() -> void:
 		add_child(storage_panel); _decorations.append(storage_panel); _block_rays(storage_panel, Vector2(1.46, 0.14))
 		_audio_storage_labels = AudioStorageView.draw(self, background_audio_provider.call() if background_audio_provider.is_valid() else {}, Vector2(0.13, -0.61), 1.26, true)
 		_place_device_status(Vector2(0.13, -0.79))
+	elif section == Section.LOCAL and local_library.page():
+		local_library.draw_footer()
 	elif section not in [Section.SETTINGS, Section.WEB] and not cloud_managing and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode:
 		var filters := [0, FOLDER_FILTER, 1, 2, BOOK_FILTER] if _favorite_folder_filter() else [0, 1, 2, BOOK_FILTER]
 		# Folders list their songs; the favourites keep songs too.
 		if directory_music.directory() or _favorite_folder_filter(): filters.insert(filters.find(BOOK_FILTER), MUSIC_FILTER)
 		if not directory_music.directory() and not preload("res://scripts/book_reader.gd").offered(): filters.erase(BOOK_FILTER)
-		if directory_music.directory(): filters.append(MODEL_FILTER)
+		if directory_music.directory() or experience_open(): filters.append(MODEL_FILTER)
 		# File types are icons with tooltips (a row of captions ran long in every language); All keeps its word.
 		for position in filters.size():
 			var i: int = filters[position]
@@ -4418,7 +4437,7 @@ func _draw() -> void:
 func _align_folder_tools() -> void:
 	if not browser_content() or (section == Section.RECENT and not archives.browsing): return
 	var tools: Array[Dictionary] = []
-	for target in [DirectoryMusic.MULTI, Collections.FAVORITE_FOLDER, FileActions.SORT, FileActions.EDIT_MODE, EJECT_STORAGE, USB_STORAGE, ALL_FILES, CloudSearch.OPEN, SubtitleFilter.OPEN, EDIT, REFRESH, VIEW_LIST, VIEW_GRID]:
+	for target in [local_library.SERVER_MODE, DirectoryMusic.MULTI, Collections.FAVORITE_FOLDER, FileActions.SORT, FileActions.EDIT_MODE, EJECT_STORAGE, USB_STORAGE, ALL_FILES, local_library.SETTINGS_BUTTON, CloudSearch.OPEN, SubtitleFilter.OPEN, EDIT, REFRESH, VIEW_LIST, VIEW_GRID]:
 		for button in _buttons:
 			if button.target == target and is_equal_approx(button.rect.get_center().y, 0.445): tools.append(button)
 	var right := 0.845
@@ -4576,6 +4595,7 @@ func _draw_row(i: int) -> void:
 			return
 		_row_button(ROW_BASE + k, str(row.title), "" if row.get("about_info", false) else str(row.get("detail", "")), str(row.get("icon", "video")),
 			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB)
+		local_library.decorate_row(row, _buttons.back())
 		if row.has("tip"): _tips[ROW_BASE + k] = I18n.t(str(row.tip))
 		if not bool(row.get("enabled", true)):
 			_buttons.back().enabled = false
@@ -5117,6 +5137,7 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 	var node: MeshInstance3D = button.node
 	var name: Label3D = node.get_child(0)
 	if name.text != str(row.title): _tips[target] = str(row.title)
+	if row.has("hover_tip"): _tips[target] = I18n.t(row.hover_tip)
 	set_label_size(name, 18)
 	name.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	name.width = (TILE_SIZE.x - 0.03) / name.pixel_size
@@ -5354,6 +5375,7 @@ func _media_row_button(target: int, row: Dictionary, centre: Vector2) -> void:
 	label.position = Vector3(text_x, 0.023, 0.004)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	if label.text != str(row.title): _tips[target] = str(row.title)
+	if row.has("hover_tip"): _tips[target] = I18n.t(row.hover_tip)
 	var glyph := _icon(str(row.get("icon", "video")), Vector3(-0.51 if managing else -0.565, 0, 0.004), 0.045, FOLDER if info.folder else _buttons.back().foreground, node)
 	if row.has("experience_thumbnail") or row.has("folder_thumb_scope") or row.get("kind") in ["video", "image"]:
 		var button: Dictionary = _buttons.back()

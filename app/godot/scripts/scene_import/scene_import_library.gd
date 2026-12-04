@@ -22,8 +22,20 @@ var _connected: Object
 var _thread: Thread
 var _origin := ""
 
-static func supported(title: String) -> bool:
-	return title.get_extension().to_lower() in EXTENSIONS
+static func _extension(title: String, uri: String = "") -> String:
+	var extension := title.get_extension().to_lower()
+	if extension.is_empty() and not uri.is_empty():
+		extension = uri.get_slice("?", 0).get_slice("#", 0).uri_decode().get_extension().to_lower()
+	return extension
+
+static func supported(title: String, uri: String = "") -> bool:
+	return _extension(title, uri) in EXTENSIONS
+
+static func _local_path(uri: String) -> String:
+	var path := uri.trim_prefix("file://").uri_decode()
+	if OS.get_name() == "Windows" and path.begins_with("/") and path.length() > 2 and path[2] == ":":
+		path = path.trim_prefix("/")
+	return path
 
 func _sources() -> String:
 	return directory.path_join("sources")
@@ -203,7 +215,7 @@ func add(uri: String, title: String, bytes: int = -1) -> bool:
 		if bytes > 0 and int(entries[id].bytes) == bytes and str(entries[id].get("name", "")) == title:
 			added.emit(id, false)
 			return false
-	if not supported(title): error = "Unsupported scene format"
+	if not supported(title, uri): error = "Unsupported scene format"
 	elif entries.size() >= MAX_ENTRIES: error = "Scene library is full"
 	if not error.is_empty():
 		changed.emit()
@@ -213,7 +225,9 @@ func add(uri: String, title: String, bytes: int = -1) -> bool:
 		if _connected != platform:
 			_connected = platform
 			platform.connect("scene_file_imported", _on_imported)
-		_request = int(platform.import_scene_file(uri, title))
+		var ext := _extension(title, uri)
+		var transfer := title if not title.get_extension().is_empty() or ext.is_empty() else "%s.%s" % [title, ext]
+		_request = int(platform.import_scene_file(uri, transfer))
 		if _request > 0:
 			busy = true
 			changed.emit()
@@ -221,7 +235,7 @@ func add(uri: String, title: String, bytes: int = -1) -> bool:
 		error = "Scene import unavailable"
 		changed.emit()
 		return false
-	var path := uri.trim_prefix("file://")
+	var path := _local_path(uri)
 	if not FileAccess.file_exists(path):
 		error = "Scene import unavailable"
 		changed.emit()

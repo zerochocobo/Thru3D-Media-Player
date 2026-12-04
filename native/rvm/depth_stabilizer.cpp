@@ -393,6 +393,24 @@ void DepthStabilizer::motion(const float* rgb) {
     mc_dx_ = dxs; mc_dy_ = dys;
 }
 
+// base_warp_ holds base_prev_ moved by the global shift; keep that only where the gray of this frame is
+// closer to the shifted previous one (resid_small_) than to the unshifted one, by up to kCarryFull.
+void DepthStabilizer::carry_where_moved() {
+    const size_t cells = small_cur_.size();
+    if (small_prev_.size() != cells || resid_small_.size() != cells) return;
+    moved_small_.resize(cells); moved_box_.resize(cells); moved_.resize(static_cast<size_t>(w_) * h_);
+    for (size_t i = 0; i < cells; ++i)
+        moved_small_[i] = std::clamp((std::fabs(small_cur_[i] - small_prev_[i]) - resid_small_[i]) / carry_full_, 0.f, 1.f);
+    for (int y = 0; y < sh_; ++y) for (int x = 0; x < sw_; ++x) {
+        float sum = 0; int count = 0;
+        for (int v = std::max(0, y - 1); v <= std::min(sh_ - 1, y + 1); ++v)
+            for (int u = std::max(0, x - 1); u <= std::min(sw_ - 1, x + 1); ++u) { sum += moved_small_[static_cast<size_t>(v) * sw_ + u]; ++count; }
+        moved_box_[static_cast<size_t>(y) * sw_ + x] = sum / count;
+    }
+    upsample(moved_box_, sw_, sh_, moved_, w_, h_);
+    for (size_t p = 0; p < moved_.size(); ++p) base_warp_[p] = base_prev_[p] + (base_warp_[p] - base_prev_[p]) * moved_[p];
+}
+
 void DepthStabilizer::stabilize(int frame_step) {
     const size_t n = static_cast<size_t>(w_) * h_;
     int k = static_cast<int>(std::lround(std::min(w_, h_) / 16.0));
@@ -452,6 +470,7 @@ void DepthStabilizer::stabilize(int frame_step) {
             last_dx_ = dx; last_dy_ = dy;
             if (std::fabs(dx) >= 0.5f || std::fabs(dy) >= 0.5f) {
                 translate(base_prev_, base_warp_, w_, h_, dx, dy);
+                if (carry_full_ > 0) carry_where_moved();
                 prev = &base_warp_;
             }
         }

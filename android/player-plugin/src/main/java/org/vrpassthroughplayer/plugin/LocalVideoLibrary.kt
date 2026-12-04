@@ -29,6 +29,8 @@ internal class LocalVideoLibrary(
     private val host: () -> Activity?,
     private val emit: (Int, String) -> Unit,
     private val usb: UsbStorage? = null,
+    /** The media library, whose files Local files shows as one flat folder. */
+    private val library: () -> LocalLibrary? = { null },
 ) {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "QuestLocalLibrary") }
     private val browseEpoch = AtomicInteger()
@@ -249,9 +251,11 @@ internal class LocalVideoLibrary(
             var mounted = false
             try {
                 val volumes = roots(context)
-                val volume = if (path.isEmpty()) null else systemVolume(path, volumes)
+                val volume = if (path.isEmpty() || path == LocalLibrary.FOLDER) null else systemVolume(path, volumes)
                 mounted = volume?.optBoolean("removable") == true
+                var libraryState: JSONObject? = null
                 val entries = when {
+                    path == LocalLibrary.FOLDER -> libraryEntries(volumes).also { libraryState = it.second }.first
                     path.isEmpty() -> volumes
                     mounted && volume!!.optBoolean("document_only") && path == volume.getString("id") ->
                         documents.tree.root(volume.getString("uuid"), !subtitlesOnly)
@@ -268,13 +272,40 @@ internal class LocalVideoLibrary(
                 emit(id, JSONObject().put("source", "local").put("state", "ready").put("path", path)
                     .put("freshness", "fresh").put("complete", !subtitlesOnly && path.isNotEmpty())
                     .put("all_files", allFiles()).put("access_kind", if (mounted) "directory" else "all_files")
-                    .put("entries", if (subtitlesOnly) SidecarSubtitles.directoryEntries(entries) else entries).put("volumes",volumes).toString())
+                    .put("entries", if (subtitlesOnly) SidecarSubtitles.directoryEntries(entries) else entries).put("volumes",volumes)
+                    .apply { libraryState?.let { put("library", it) } }.toString())
             } catch (error: Exception) {
                 val failure = LocalStorageReadPolicy.failure(error, mounted, allFiles())
                 if (!closed && epoch == browseEpoch.get()) emit(id, JSONObject(state(failure.state, failure.message)).put("path", path)
                     .put("access_kind", if (mounted) "directory" else "all_files").toString())
             }
         }
+    }
+
+    /** The library's files as Local files entries, newest first. Stored sizes and times stand in
+     *  for a stat of every file; delete and rename check the file itself before they act. */
+    private fun libraryEntries(volumes: JSONArray): Pair<JSONArray, JSONObject> {
+        val source = library() ?: error("Storage device unavailable")
+        val (files, state) = source.listing()
+        val canWrite = writable()
+        // Scanned paths are real (the scan never follows links), so a prefix test is enough here.
+        val removable = (0 until volumes.length()).map { volumes.getJSONObject(it) }.filter { it.optBoolean("removable") }
+            .map { it.optString("id").trimEnd('/') + "/" }.filter { it.startsWith("/") }
+        val result = JSONArray()
+        for (file in files.sortedByDescending { it.added }.take(LIBRARY_LIMIT)) {
+            val name = file.path.substringAfterLast('/')
+            val editable = !(file.path + "/").contains("/Android/") && removable.none { file.path.startsWith(it) }
+            val uri = Uri.fromFile(File(file.path)).toString()
+            result.put(JSONObject().put("id", file.path).put("title", name).put("container", false)
+                .put("management_available", editable).put("modified", if (file.modified > 0) file.modified else -1)
+                .put("delete_uri", uri).put("uri", uri).put("size", file.size).put("kind", MediaKinds.fileNameKind(name))
+                .put("added", file.added).put("can_delete", canWrite && editable)
+                .put("can_rename", canWrite && editable && MediaKinds.renameableFileName(name))
+                .put("delete_reason", "File deletion permission denied")
+                .also { LocalLibraryFacts.fields(source.facts(file.path, file.modified, file.size), it) })
+        }
+        if (files.size > LIBRARY_LIMIT) state.put("truncated", files.size)
+        return result to state
     }
 
     private fun roots(context: Context): JSONArray = LocalStorageVolumes.roots(context).also { volumes ->
@@ -440,5 +471,5 @@ internal class LocalVideoLibrary(
         }
     }
 
-    companion object { const val REQUEST = 0x5661; const val GRANT_REQUEST = 0x5662 }
+    companion object { const val REQUEST = 0x5661; const val GRANT_REQUEST = 0x5662; const val LIBRARY_LIMIT = 20000 }
 }

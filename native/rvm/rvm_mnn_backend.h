@@ -24,6 +24,7 @@ struct MnnRvmReport {
     // Last successful stereo call, wall ms: validate, upload+run (enqueue), Alpha readback, state copy.
     std::array<double, 4> last_phase_ms{};
     uint64_t state_checks = 0, nonfinite_resets = 0; // zero-copy health checks
+    int stereo_batch = 1;                // 2: a batch-2 session for both stream-0 eyes exists
 };
 
 /** RVM ratio=1 (pha + four recurrent states) on MNN OpenCL. One session per eye and
@@ -33,7 +34,10 @@ struct MnnRvmReport {
  * Not thread-safe. */
 class MnnRvmBackend final {
 public:
-    MnnRvmBackend(const void* model, size_t bytes, int width, int height, bool fp16, const std::string& cache_file);
+    /** stereo_batch 2 also prepares one batch-2 session that runs both display eyes at once
+     * (process_*_batched); the per-eye sessions stay available. */
+    MnnRvmBackend(const void* model, size_t bytes, int width, int height, bool fp16, const std::string& cache_file,
+                  int stereo_batch = 1);
     ~MnnRvmBackend();
     MnnRvmBackend(const MnnRvmBackend&) = delete;
     MnnRvmBackend& operator=(const MnnRvmBackend&) = delete;
@@ -52,6 +56,12 @@ public:
      * import them into OpenCL (PICO 4 Pro, Android 10, Adreno 650): MNN then only logs an error
      * and process_ahb returns without writing Alpha. One stereo-free inference; resets stream 0. */
     bool zero_copy_self_test();
+    /** Batch-2 counterparts of process_alpha_stereo / process_ahb for stream 0, with their own
+     * recurrent states. The zero-copy buffers are RGBA8 width x (2 * height): left eye on top. */
+    void process_alpha_batched(const std::array<const float*, 2>& rgb, const std::array<float*, 2>& alpha,
+                               bool reset_first = false);
+    bool process_ahb_batched(AHardwareBuffer* rgb_stacked, AHardwareBuffer* alpha_stacked, bool reset_first = false);
+    void reset_batched();
     const MnnRvmReport& report() const { return report_; }
     int width() const { return report_.width; }
     int height() const { return report_.height; }
@@ -66,6 +76,8 @@ private:
     // Imported AHardwareBuffers keep their CL buffers on these tensors; keyed by buffer.
     std::unordered_map<AHardwareBuffer*, std::unique_ptr<MNN::Tensor>> shared_;
     std::array<uint64_t, kStreams> zero_copy_calls_{};
+    std::unique_ptr<Eye> batched_;
+    uint64_t batched_calls_ = 0;
     MNN::Tensor* shared(AHardwareBuffer* buffer, const MNN::Tensor* like);
 };
 } // namespace quest

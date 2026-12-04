@@ -10,12 +10,12 @@ const TextInput := preload("res://scripts/system_text_input.gd")
 const SceneBudget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
 const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
-const BUILTINS := [["magic_cottage","Wizard's Attic"],["cinema","Grand cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
+const BUILTINS := [["wireframe","Wireframe space"],["magic_cottage","Wizard's Attic"],["cinema","Grand cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
 	["night","Milky Way panorama"],["dark","Dark background"],["passthrough","Passthrough"]]
 const PREVIEWS := ["magic_cottage","cinema","private_beach","belfast","morning","night"]
 ## Built-in scenes that are modelled rooms, and the two that are no picture at all.
 const BUILTIN_SCENES := ["cinema","private_beach","magic_cottage"]
-const BUILTIN_PLAIN := ["dark","passthrough"]
+const BUILTIN_PLAIN := ["dark","passthrough","wireframe"]
 const CARD := 200000
 const BACK := 10100
 const ADD := 10101
@@ -143,6 +143,10 @@ func _left(text: String, point: Vector2, size: int = TEXT_BODY, width: float = 1
 	return label
 
 ## What the scene importer reports; empty where it is absent.
+## The modes with a tab in the header: the model viewer's is reached only from the viewer.
+func _tab_modes() -> Array:
+	return library.visible_modes().filter(func(item): return item.get("tab",true))
+
 func _scene_state() -> Dictionary:
 	var state: Variant=_state.get("scene_import")
 	return state if state is Dictionary else {}
@@ -371,7 +375,8 @@ func _draw() -> void:
 	elif view=="beach_screen": height=1.12
 	elif view=="cottage_screen": height=.96
 	elif view in ["import","import_error"]: height=.82
-	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"): height=.87
+	# The attic's page grows by a row for the floating seat rather than closing its rows up.
+	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"): height=.87+(.13 if _state.has("attic_lift") else 0.0)
 	if modal in ["collection_tags","collection_filter","collection_edit"]:
 		var count: int = library.collection.tags.size() + (3 if modal=="collection_filter" else 0)
 		height=.455 + .102 * (clampi(ceili(count/2.0),1,3)-1)
@@ -406,11 +411,12 @@ func _draw() -> void:
 	elif view in ["beach_screen","cottage_screen"]: title=I18n.t("Screen placement")
 	elif view in ["import","import_error"]: title=I18n.t("Add panorama")
 	_left(title,Vector2(-.54 if back else LEFT,header_y),TEXT_PAGE_TITLE,.36 if view=="gallery" and modal.is_empty() else .80).font=ui_bold_font()
-	if modal.is_empty() and view == "scene":
-		var modes: Array = library.visible_modes()
+	# The model viewer's own scenes are chosen inside it: no tabs there, and no tab for it elsewhere.
+	if modal.is_empty() and view == "scene" and mode != "model":
+		var modes: Array = _tab_modes()
 		for i in modes.size():
 			_button(MODE+i,I18n.t(modes[i].label),Vector2(.12+i*.29,header_y),Vector2(.27,.065),true,"",modes[i].id==mode)
-	elif modal.is_empty() and view not in ["gallery","gallery_films","gallery_pick"]:
+	elif modal.is_empty() and (view not in ["gallery","gallery_films","gallery_pick"] or mode == "model"):
 		for descriptor in library.visible_modes():
 			if descriptor.id==mode:
 				var scope_label:=_label(I18n.t(descriptor.label),Vector3(.51,header_y,.009),TEXT_AUX)
@@ -653,7 +659,7 @@ func _scene_height() -> float:
 ## around the viewer, and the screen's glow. Each opens its own page.
 func _draw_entries(y: float) -> void:
 	var entries: Array=[{"target":ADJUST,"icon":"settings","text":I18n.t("Adjust")+" · "+_selected_title(),
-		"enabled":_state.get("choice","") not in ["dark","passthrough"] or _scene_active()}]
+		"enabled":_state.get("choice","") not in BUILTIN_PLAIN or _scene_active()}]
 	if _state.has("atmosphere"):
 		var chosen:=str(_state.atmosphere.get("theme",""))
 		var shown: Dictionary={"label":"Off","icon":"atmosphere_off"}
@@ -751,7 +757,7 @@ func _card(item: Dictionary,index: int,point: Vector2,size: Vector2 = CARD_SIZE)
 			var crop: float=(16.0/9.0)/(float(texture.get_width())/texture.get_height())
 			image.material_override.uv1_scale=Vector3(crop,1,1); image.material_override.uv1_offset=Vector3((1-crop)/2,0,0)
 		node.add_child(image)
-	elif not (scene and loading): _icon("cube" if scene else "passthrough" if id=="passthrough" else "circle",Vector3(0,layout.image_y,.007),.065,MUTED,node)
+	elif not (scene and loading): _icon("cube" if scene else "passthrough" if id=="passthrough" else "wireframe" if id=="wireframe" else "circle",Vector3(0,layout.image_y,.007),.065,MUTED,node)
 	if loading: _loading_overlay(node,layout,_stage_text() if scene else "")
 	var caption:=str(item.title)
 	if view=="review": caption+=" · "+("VR180" if item.get("geometry",3)==1 else "360°")
@@ -940,6 +946,10 @@ func _draw_adjust() -> void:
 				styles.append({"value":id,"label":titles.get(I18n.language,titles.en),"picture":load("res://environments/magic_cottage/skins/%s/preview.jpg"%id)})
 			rows.append({"key":"attic_style","value":_state.attic_style,"choices":styles,"swatches":true})
 			names.append("Style")
+		if _state.has("attic_lift"):
+			rows.append({"key":"attic_lift","value":_state.attic_lift,"slider":true,"span":Vector3(0,_state.get("attic_lift_max",60),5),
+				"unit":"cm","decimals":0,"nudge_step":5,"nudge_sides":true,"ticks":[0]})
+			names.append("Floating seat")
 	elif choice not in ["dark","passthrough"]:
 		rows=[{"key":"background_yaw", "value":_state.get("yaw", 0), "slider":true, "span":Vector3(0, 359, 1),
 			"unit":"°", "decimals":0, "nudge_step":1, "nudge_sides":true, "wrap":true, "ticks":range(0, 360, 45)},
@@ -951,7 +961,7 @@ func _draw_adjust() -> void:
 		names.append("Scene brightness during playback")
 		_button(COTTAGE_SCREEN,I18n.t("Screen placement"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
 	# Five rows (a baked scene without a sky) close up to leave the buttons below their room.
-	var step:=_scene_adjust_step(rows.size()) if _scene_active() else .13 if rows.size()<=4 else .115
+	var step:=_scene_adjust_step(rows.size()) if _scene_active() else .13 if rows.size()<=4 or _state.has("cottage_screen") else .115
 	var lead:=_scene_adjust_lead() if _scene_active() else 0.0
 	if lead>0.0: DecorView.warn(self,DecorView.load_text(_scene_load())+" · "+DecorView.over_text(_scene_load()),_top-.215)
 	for i in rows.size():
@@ -1047,7 +1057,7 @@ func _activate(target: int) -> void:
 		command.emit("atmosphere",{"mode":mode,"key":"amount","value":(int(_state.get("atmosphere",{}).get("amount",Atmosphere.DEFAULT_AMOUNT))+1)%Atmosphere.AMOUNTS.size()}); refresh(); return
 	if target==ATMOSPHERE_SOUND:
 		command.emit("atmosphere",{"mode":mode,"key":"sound","value":not _state.get("atmosphere",{}).get("sound",true)}); refresh(); return
-	if target>=MODE and target<MODE+library.visible_modes().size(): mode=library.visible_modes()[target-MODE].id; page=0; _locate=true
+	if target>=MODE and target<MODE+_tab_modes().size(): mode=_tab_modes()[target-MODE].id; page=0; _locate=true
 	elif target==MANAGE: view="manage"; page=0
 	elif target==ADD:
 		modal="add"
