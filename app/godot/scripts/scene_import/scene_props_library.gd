@@ -8,6 +8,7 @@ signal added(id: String, fresh: bool)
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const MODELS := ["glb", "fbx"]
+const GAUSSIANS := ["ply", "sog", "spz", "splat"]
 const IMAGES := ["jpg", "jpeg", "png", "webp"]
 const MAX_ITEMS := 128
 const MAX_PLACED := 32
@@ -39,7 +40,11 @@ static func _extension(title: String, uri: String = "") -> String:
 
 static func kind_of(title: String, uri: String = "") -> String:
 	var extension := _extension(title, uri)
+	if extension in GAUSSIANS: return "gaussian"
 	return "model" if extension in MODELS else "image" if extension in IMAGES else ""
+
+static func viewable(title: String, uri: String = "") -> bool:
+	return kind_of(title, uri) in ["model", "gaussian"]
 
 static func _local_path(uri: String) -> String:
 	var path := uri.trim_prefix("file://").uri_decode()
@@ -133,6 +138,9 @@ func recent() -> Array:
 ## The copy already made of a picked file (same name, same size); empty when there is none.
 func find(title: String, bytes: int) -> String:
 	if bytes <= 0: return ""
+	# Different scans can have the same export name and point count (and thus
+	# the same file size). Resolve Gaussian files by content after the copy.
+	if kind_of(title) == "gaussian": return ""
 	for id in items:
 		if int(items[id].bytes) == bytes and str(items[id].get("name", "")) == title: return id
 	return ""
@@ -168,7 +176,7 @@ func trim(keep: String = "", cache_dir: String = "") -> Array:
 
 ## "Add to My items" in the model viewer: the copy already here is kept, nothing is copied again.
 func keep(id: String) -> bool:
-	if not items.has(id) or items[id].get("kept", true): return false
+	if not items.has(id) or items[id].get("kept", true) or items[id].kind == "gaussian": return false
 	items[id]["kept"] = true
 	items[id]["added"] = int(Time.get_unix_time_from_system())
 	if not save_catalog():
@@ -232,9 +240,9 @@ func add(uri: String, title: String, bytes: int = -1, kept: bool = true) -> bool
 		if kept: keep(known)
 		added.emit(known, false)
 		return false
-	if kind.is_empty(): error = "Unsupported file for decoration"
+	if kind.is_empty() or (kind == "gaussian" and kept): error = "Unsupported file for decoration"
 	elif items.size() >= MAX_ITEMS: error = "My items is full"
-	elif bytes > (MAX_MODEL_BYTES if kind == "model" else MAX_IMAGE_BYTES): error = "File is too large to place"
+	elif bytes > (MAX_IMAGE_BYTES if kind == "image" else MAX_MODEL_BYTES): error = "File is too large to place"
 	if not error.is_empty():
 		changed.emit()
 		return false
@@ -312,7 +320,7 @@ func _finish(result: Dictionary) -> void:
 	var id := Cache.key(saved, "prop-source")
 	var landed := ""
 	var fresh := false
-	if id.is_empty() or kind.is_empty() or int(result.get("bytes", 0)) > (MAX_MODEL_BYTES if kind == "model" else MAX_IMAGE_BYTES):
+	if id.is_empty() or kind.is_empty() or int(result.get("bytes", 0)) > (MAX_IMAGE_BYTES if kind == "image" else MAX_MODEL_BYTES):
 		DirAccess.remove_absolute(saved)
 		error = "File is too large to place" if not id.is_empty() and not kind.is_empty() else "Could not copy file"
 	elif items.has(id):

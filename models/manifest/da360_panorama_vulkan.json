@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "backend": "MNN 3.6.1 Vulkan",
+  "model": "DA360 Small",
+  "license": "MIT (code), Apache-2.0 (weights)",
+  "source": "github.com/antigravity-tech/DA360 a0e9d33d9bcfabd6842b255e4ce0ba728db52853",
+  "weights": "huggingface.co/hljiang/DA360 DA360_small.pth",
+  "weights_sha256": "cba5dfeeb2199b4a7089a98ce08c7506c1e5ea12b22c3e4ad51cbdb15150dd74",
+  "input": "src float32 1x3x518x1036 RGB 0..1 (ImageNet normalization folded), whole 2:1 equirectangular picture",
+  "output": "depth float32 1x1x518x1036 scale-invariant disparity (larger = nearer)",
+  "width": 1036,
+  "height": 518,
+  "network_size": [
+    728,
+    364
+  ],
+  "weights_bits": 8,
+  "frozen_onnx_sha256": "c1e0d4c16653b3ff974f1899a42c46bcc72685a61f6a375dd0ac4e7a1378f319",
+  "mnn_sha256": "3c68d29394f68a112a8d1204a9f172f7372a362b157b32fc18ae61b38aa1af8a",
+  "mnn_file": "pano_depth_vulkan.mnn",
+  "usage": "panorama_vulkan",
+  "dynamic_ops_left": [
+    "Gather",
+    "Resize"
+  ],
+  "five_d_ops": [],
+  "graph_vs_export_rel_max": 1.094441358873155e-05,
+  "mnn_8bit_vs_graph": {
+    "samples": 8,
+    "corr_min": 0.999852937537177,
+    "near_mae_mean": 0.0013550306226633533,
+    "near_p99_max": 0.03512444951467794
+  }
+}

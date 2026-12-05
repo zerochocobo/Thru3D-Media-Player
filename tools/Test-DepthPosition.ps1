@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $workspace = Split-Path -Parent $PSScriptRoot
 $output = Join-Path $workspace 'build/output/depth-position'
 New-Item -ItemType Directory -Force $output | Out-Null
-foreach ($test in @('test_depth_position', 'test_photo_depth_payload', 'test_depth_strength_scale')) {
+foreach ($test in @('test_depth_position', 'test_photo_depth_payload', 'test_depth_strength_scale', 'test_panorama_depth')) {
     $log = Join-Path $output ($test + '.log')
     & $Godot --headless --xr-mode off --path (Join-Path $workspace 'app/godot') --quit-after 1800 --script ('res://tests/' + $test + '.gd') 2>&1 | Out-File $log -Encoding utf8
     $result = Get-Content $log -Raw

@@ -75,7 +75,8 @@ internal class PhotoBridge(
         if(animationId==id)animation?.pixels(token)?:ByteArray(0) else ByteArray(0)
     }
     private class DepthJob(val id: Int, val source: PhotoSource, @Volatile var strength: Float, @Volatile var convergence: Float, val stereo: Boolean, val sceneToken: Int, val rotation: Int,
-                           @Volatile var owner: PhotoBridge, @Volatile var background: Boolean, val model: PhotoDepthModel, val refine: Boolean) {
+                           @Volatile var owner: PhotoBridge, @Volatile var background: Boolean, val model: PhotoDepthModel, val refine: Boolean,
+                           val panorama: Boolean = false) {
         @Volatile var cancelled = false
         val event get() = if (sceneToken > 0) "photo_scene_depth" else if (refine) "photo_depth_refined" else if (background) "photo_preload_depth" else "photo_depth"
     }
@@ -422,9 +423,11 @@ internal class PhotoBridge(
      * The model follows [PhotoDepthRuntime.mode]; [refine] asks for the quality map of a picture shown with
      * the fast one and reports it as photo_depth_refined. A kept quality map always serves a request. */
     fun depth(id: Int, strength: Float = 1f, stereo: Boolean = false, background: Boolean = preload, sceneToken: Int = 0, rotation: Int = 0, convergence: Float = 0.35f,
-              refine: Boolean = false): Boolean {
-        if (refine && (background || sceneToken > 0 || !stereo)) return false
-        // Scene depth (panorama layers, native stereo) keeps the quality model.
+              refine: Boolean = false, panorama: Boolean = false): Boolean {
+        if (refine && (background || sceneToken > 0 || !stereo || PhotoDepthRuntime.qualityKnown() == false)) return false
+        // A 360 panorama: foreground only, its own model and pair (PanoramaDepth).
+        if (panorama && (background || sceneToken > 0 || refine || !stereo || rotation != 0)) return false
+        // Scene depth (panorama layers, native stereo) keeps the quality model where it runs (see wanted).
         val model = if (refine || sceneToken > 0) PhotoDepthModel.QUALITY else PhotoDepthRuntime.mode.firstModel
         if (!strength.isFinite() || strength !in 0f..2f || !convergence.isFinite() || convergence !in 0f..1f || !PhotoStereo.validRotation(rotation)) return false
         val job = synchronized(PhotoCache.lock) {
@@ -434,14 +437,14 @@ internal class PhotoBridge(
             if (background && (sceneToken > 0 || source.animation || !allowBackground(source.file, !PhotoDepthRuntime.alive()))) return false
             val existing = depthJobs[id]
             if (existing != null && !existing.cancelled && existing.stereo == stereo && existing.sceneToken == sceneToken && existing.rotation == rotation
-                && existing.model == model && existing.refine == refine) {
+                && existing.model == model && existing.refine == refine && existing.panorama == panorama) {
                 existing.strength = strength
                 existing.convergence = convergence
                 existing.background = background
                 return true
             }
             depthJobs.remove(id)?.cancelled = true
-            DepthJob(id, source.retain(), strength, convergence, stereo, sceneToken, rotation, this, background, model, refine).also {
+            DepthJob(id, source.retain(), strength, convergence, stereo, sceneToken, rotation, this, background, model, refine, panorama).also {
                 depthJobs[id] = it
                 inFlightSources[it] = source
             }
@@ -461,12 +464,30 @@ internal class PhotoBridge(
                 snapshot=job.source.effectSnapshot(::checkDepth)
                 val source=snapshot?:job.source.file
                 val app = context() ?: error("PHOTO_UNAVAILABLE")
+                if (job.panorama) {
+                    // As photos' maps: kept by the picture's bytes when the privacy setting allows, never for a frame snapshot.
+                    val store = if (snapshot == null && id in job.owner.keptDepth) PhotoDepthStore(app.cacheDir) else null
+                    val result = PanoramaDepth.prepare(app, source, job.strength, store, ::checkDepth) { stage(id, it) }
+                    result.put("cache_bytes", source.parentFile?.listFiles()?.sumOf { it.length() } ?: 0L)
+                    synchronized(PhotoCache.lock) {
+                        checkDepth()
+                        job.owner.depthJobs.remove(id, job)
+                        job.owner.stage(id, "ready")
+                        android.util.Log.i("QuestPhotoDepth", "request=$id model=PANORAMA cached=${result.optBoolean("depth_cached")} kept=${result.optBoolean("depth_kept")} total_ms=${result.optDouble("total_ms")} " +
+                            "input_ms=${result.optDouble("input_ms")} depth_ms=${result.optDouble("depth_ms")} stereo_ms=${result.optDouble("stereo_total_ms")} " +
+                            "stereo_cpu_us=${result.optLong("stereo_render_us")} pair=${result.optInt("stereo_width")}x${result.optInt("stereo_height")}")
+                        job.owner.emit(job.event, id, result.toString())
+                    }
+                    return@Runnable
+                }
+                // Vulkan headsets (Quest 2) have no quality model: such a request is a fast one.
+                val wanted = PhotoDepthRuntime.usable(job.model)
                 val w = PhotoDepthInput.WIDTH; val h = PhotoDepthInput.HEIGHT
                 val near = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.LITTLE_ENDIAN)
                 val target = File(source.parentFile, "depth.bin")
                 val metadata = File(source.parentFile, "depth.json")
                 // Acceptable maps, best first: the quality map serves every request; the fast one only fast requests.
-                val accepted = if (job.model == PhotoDepthModel.FAST) PhotoDepthModel.entries.toList() else listOf(PhotoDepthModel.QUALITY)
+                val accepted = if (wanted == PhotoDepthModel.FAST) PhotoDepthModel.entries.toList() else listOf(PhotoDepthModel.QUALITY)
                 val cached = if (target.length() == w.toLong()*h*4 && metadata.isFile)
                     runCatching { JSONObject(metadata.readText()).takeIf { PhotoDepthModel.ofCache(it.optString("photo_cache")) in accepted } }.getOrNull() else null
                 val leftEye = job.source.nativeStereo && job.sceneToken > 0
@@ -497,7 +518,7 @@ internal class PhotoBridge(
                     metadata.writeText(result.toString())
                     result.put("depth_cached",true).put("depth_kept",true).put("model_reused",false)
                 } else {
-                    used = job.model
+                    used = wanted
                     stage(id,"input")
                     val inputStarted = System.nanoTime()
                     val cut = if (pages > 0f) PhotoPages.seam(w, pages).toFloat() / w else 0f

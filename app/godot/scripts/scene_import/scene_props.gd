@@ -233,6 +233,20 @@ func _loaded(result: Dictionary, options: Dictionary, generation: int) -> void:
 		"triangles": int(stats.triangles), "batches": int(stats.batches), "texture_bytes": int(stats.texture_bytes),
 		"cached": bool(result.get("cached", false))}, options, ARRIVAL_SIZE)
 
+## A Gaussian model is already prepared by the viewer and uses the same holder
+## and grabbing code as a mesh. File units and bounds come from the asset.
+func show_gaussian(visual: Node3D, bounds: AABB, head: Transform3D, id: String, info: Dictionary) -> void:
+	var holder := Node3D.new()
+	if info.get("camera_frame", true):
+		visual.basis = Basis(Vector3.RIGHT, PI)
+	visual.position = -(visual.basis * bounds.get_center())
+	holder.add_child(visual)
+	var extent := bounds.size
+	_arrive(holder, {"kind": "gaussian", "longest": maxf(extent.x, maxf(extent.y, extent.z)),
+		"radius": extent.length() * 0.5, "extent": extent, "triangles": 0, "batches": 1, "texture_bytes": 0,
+		"splats": info.count, "sampled": info.sampled, "drawn": info.drawn},
+		{"head": head, "id": id, "local": null}, ARRIVAL_SIZE)
+
 func _pictured(image: Image, path: String, options: Dictionary, generation: int) -> void:
 	# The pool keeps a finished task until it is collected.
 	if _picture_task >= 0: WorkerThreadPool.wait_for_task_completion(_picture_task)

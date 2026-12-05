@@ -12,8 +12,9 @@ external-model-assets/
   depth-mnn/depth.mnn   ZipDepth video comparison profile, 512×288 input
   depth-mnn/depth_compat.mnn   ZipDepth video default on every headset, 384×224 input
   depth-mnn/photo_depth.mnn   Independent still-photo Depth Anything V2 Small, 518×518 input
-  depth-mnn/photo_depth_vulkan.mnn   The same photo network for headsets whose GPU backend is Vulkan
   depth-mnn/photo_fast.mnn   ZipDepth fast still-photo graph, 512x512 input
+  depth-mnn/pano_depth.mnn   DA360 Small 360-panorama graph, 8-bit weights, 1036x518 input
+  depth-mnn/pano_depth_vulkan.mnn  the same graph for Vulkan headsets (Quest 2)
 ```
 
 Import without trusting the supplied files' own metadata:
@@ -131,11 +132,13 @@ The refreshment runtime now loads `res://environments/private_beach/straw-sip.wa
 
 ## Vulkan photos in 0.18.2
 
-The separate `depth-mnn/photo_depth_vulkan.mnn` graph supports photo depth on Vulkan. Its size and SHA-256 are pinned in `models/manifest/runtime-assets.json`; supply it separately through the model import workflow. Photo inference uses a lower-priority GPU queue. Previously viewed photo depth maps can be retained under the photo-cache setting. No weights or user photo caches are included in public Git. This extends the earlier video/browser fallback; support still requires device-specific validation.
+A separate `depth-mnn/photo_depth_vulkan.mnn` graph supported photo depth on Vulkan from 0.18.2. It is no longer used: headsets whose GPU backend is Vulkan (Quest 2) convert photos with `depth-mnn/photo_fast.mnn` alone, and the photo menu offers no conversion choice there. Photo inference uses a lower-priority GPU queue. Previously viewed photo depth maps can be retained under the photo-cache setting. No weights or user photo caches are included in public Git. This extends the earlier video/browser fallback; support still requires device-specific validation.
 
 ## Fast photo depth in 0.18.6
 
 Progressive photo 3D uses the separately supplied `depth-mnn/photo_fast.mnn` graph before the fine photo graph. Its MIT provenance and deployment contract are retained in `models/manifest/zipdepth_photo.json`; runtime-assets.json pins its bytes and SHA-256. No weights, private sample names or numerical sample-evaluation records are distributed. Import-ModelAssets verifies the sixth model and creates its deployment manifest.
+
+360 panorama 3D uses `depth-mnn/pano_depth.mnn`: DA360 Small (code MIT, weights Apache-2.0), its padding rewritten as slices and the patch embedding as a 1x1 convolution for MNN's OpenCL backend, weights quantized to 8 bits. `models/manifest/da360_panorama.json` keeps the provenance and deployment contract; runtime-assets.json pins its bytes and SHA-256. Import-ModelAssets verifies it and installs its manifest and license. `depth-mnn/pano_depth_vulkan.mnn` is the same network and weights for headsets whose GPU backend is Vulkan: attention as per-head 2D products and LayerNorm written out as reductions, which MNN's Vulkan backend keeps on the GPU (`models/manifest/da360_panorama_vulkan.json`).
 
 ## 0.18.8 narration graph preparation
 
@@ -144,3 +147,11 @@ The exact external graph sizes and hashes are in third_party/narration/model.jso
 ## 0.19.0 scene and experience payloads
 
 Attic geometry/textures/audio and the offline experience.dat archive remain excluded. Runtime/build source is public; see [EXTERNAL_RESOURCES.md](EXTERNAL_RESOURCES.md) for additional required paths. Font/narration preparation and licensing remain separate.
+
+## 0.19.9 panorama depth
+
+DA360 Small uses the pinned upstream source revision and checkpoint recorded in da360_panorama.json / da360_panorama_vulkan.json. Supply those separately before running tools/models/export_pano_depth_onnx.py and prepare_pano_depth_mnn.py, each with caller-owned --samples. The OpenCL graph uses 1036×518 input; the Vulkan graph internally reduces the network to 728×364 for memory usage while retaining the same input/output contract. Conversion stores weights in 8 bits. Native pano_stereo.h generates continuous, longitude-wrapped ODS disparity with polar attenuation, not the planar layered-fill shader. Depth maps share the photo cache.
+
+Only approximately 2:1 non-stereo, uncropped images in 360 mode expose manual conversion; it does not change automatic/progressive photo conversion. Each eye is capped at 4096 pixels wide, panorama high-resolution tiles pause while converted, and changing photos returns to 2D. Quest 3 validation is not Quest 2/PICO visual acceptance. Vulkan-only ordinary photo conversion uses photo_fast.mnn, with no refinement choice; photo_depth_vulkan.mnn is no longer packaged and must not be restored. The external runtime catalog now has seven model files.
+
+Preserve the [DA360 MIT notice](../third_party/player-licenses/da360.txt), the existing Apache-2.0 depth notice and [adaptation details](../third_party/player-licenses/model-adaptations.txt). No checkpoint, ONNX/MNN payload, panorama or private comparison capture is included.

@@ -15,6 +15,11 @@ const Props := preload("res://scripts/scene_import/scene_props.gd")
 const Space := preload("res://scripts/model_viewer/model_viewer_space.gd")
 const Bar := preload("res://scripts/model_viewer/model_viewer_bar.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
+const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
+const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
+const GAUSSIAN_BUDGET_DESKTOP := 1_200_000
+const GAUSSIAN_BUDGET_MOBILE := 300_000
+const GAUSSIAN_BUDGET_LOW := 120_000
 ## What a model is shown at, by the size button's name.
 const SCALES := {"real": 1.0, "10": 0.1, "100": 0.01}
 ## Actual size is chosen on opening for models between these lengths (longest side, metres).
@@ -71,7 +76,11 @@ var floor_provider := Callable()
 var ray_provider := Callable()
 ## A row asked for and waiting on its copy into the library.
 var _waiting := {}
+var _copying := {}
 var _loading := false
+var _gaussian_thread: Thread
+var _gaussian_request := {}
+var _gaussian_token := 0
 ## hand -> {start: direction, basis, centre, moved}
 var _spins := {}
 var _clay := StandardMaterial3D.new()
@@ -127,6 +136,9 @@ func _known(row: Dictionary) -> String:
 	return library.find(str(row.get("title", "")), int(row.get("bytes", -1)))
 
 func _show(row: Dictionary) -> void:
+	_loading = false
+	_gaussian_token += 1
+	_gaussian_request.clear()
 	props.clear()
 	_spins.clear()
 	current = ""
@@ -145,31 +157,83 @@ func _show(row: Dictionary) -> void:
 	_copy()
 
 func _copy() -> void:
+	if not _copying.is_empty() and not library.busy:
+		var failed := _copying
+		_copying = {}
+		if _waiting == failed:
+			_waiting = {}
+			status = str(library.error) if not str(library.error).is_empty() else "Could not copy file"
+			_refresh()
 	if _waiting.is_empty() or library.busy: return
 	var row := _waiting
 	library.error = ""
 	status = "Copying file"
+	_copying = row
 	if not library.add(str(row.get("uri", "")), str(row.get("title", "")), int(row.get("bytes", -1)), false) and not str(library.error).is_empty():
 		# Turned away before any copying: unsupported, too large, or the library is full.
 		if _waiting == row:
 			_waiting = {}
 			status = str(library.error)
 			library.error = ""
+		_copying = {}
 	_refresh()
 
 func _added(id: String, _fresh: bool) -> void:
-	if not active or _waiting.is_empty(): return
+	var completed := _copying
+	_copying = {}
+	if not active or completed.is_empty() or _waiting != completed: return
 	_waiting = {}
 	_load(id)
 
 func _load(id: String) -> void:
 	current = id
 	title = str(library.items[id].title)
+	if _is_gaussian(): title += " · " + library.source_path(id).get_extension().to_upper()
 	library.seen(id)
 	status = "Loading…"
 	_loading = true
-	props.add(library.source_path(id), tier(), _head(), id, "model", null)
+	if str(library.items[id].kind) == "gaussian":
+		_gaussian_request = {"path": library.source_path(id), "token": _gaussian_token}
+		_poll_gaussian()
+	else:
+		props.add(library.source_path(id), tier(), _head(), id, "model", null)
 	_refresh()
+
+func _poll_gaussian() -> void:
+	if _gaussian_thread:
+		if _gaussian_thread.is_alive():
+			return
+		var result: Dictionary = _gaussian_thread.wait_to_finish()
+		_gaussian_thread = null
+		if active and result.token == _gaussian_token:
+			if result.has("error"):
+				props.error = str(result.error)
+				_props_changed()
+			else:
+				var visual := GaussianRaster.new()
+				visual.prepare(result, _head)
+				result["drawn"] = (result.points as PackedVector3Array).size()
+				props.show_gaussian(visual, result.bounds, _head(), current, result)
+	if _gaussian_request.is_empty():
+		return
+	var budget := GAUSSIAN_BUDGET_DESKTOP
+	if OS.get_name() == "Android":
+		budget = GAUSSIAN_BUDGET_LOW if tier() == Budget.LOW else GAUSSIAN_BUDGET_MOBILE
+	var path := str(_gaussian_request.path)
+	var token := int(_gaussian_request.token)
+	_gaussian_request.clear()
+	_gaussian_thread = Thread.new()
+	if _gaussian_thread.start(func() -> Dictionary:
+		var loaded := GaussianFile.new().read(path, budget)
+		loaded["token"] = token
+		return loaded, Thread.PRIORITY_LOW) != OK:
+		_gaussian_thread = null
+		props.error = "Could not read Gaussian splats"
+		_props_changed()
+
+func _exit_tree() -> void:
+	if _gaussian_thread:
+		_gaussian_thread.wait_to_finish()
 
 func _props_changed() -> void:
 	if not _loading or props.busy: return
@@ -188,7 +252,7 @@ func _props_changed() -> void:
 	# Opened at the size it reads best at, turned the way it was last set upright.
 	scale_mode = initial_size(float(item.longest))
 	_place(item, true)
-	if decor: decor.photograph(item)
+	if decor and item.kind == "model": decor.photograph(item)
 	_refresh()
 
 ## The size a model opens at from its longest side: actual size when that is a size a room holds,
@@ -327,7 +391,7 @@ func command(operation: String, value: Variant) -> void:
 		"person": person = bool(value)
 		"box": box = bool(value)
 		"keep":
-			if not current.is_empty(): library.keep(current)
+			if not current.is_empty() and not _is_gaussian(): library.keep(current)
 		"exit":
 			close()
 			return
@@ -354,6 +418,8 @@ func close() -> void:
 	bar.dismiss()
 	_waiting = {}
 	_loading = false
+	_gaussian_token += 1
+	_gaussian_request.clear()
 	_spins.clear()
 	current = ""
 	scale_mode = ""
@@ -432,6 +498,7 @@ func sticks(left: Vector2, right: Vector2, delta: float) -> bool:
 	return true
 
 func _process(delta: float) -> void:
+	_poll_gaussian()
 	if not active: return
 	_copy()
 	progress = snappedf(library.progress(), 0.01) if not _waiting.is_empty() and library.busy else -1.0
@@ -470,7 +537,7 @@ func _refresh() -> void:
 ## The shelf's rows for a tab: recently viewed, My items, the folder the viewer came from.
 func _shelf_rows(tab: String) -> Array:
 	match tab:
-		"recent": return library.recent().filter(func(row: Dictionary) -> bool: return str(row.kind) == "model")
+		"recent": return library.recent().filter(func(row: Dictionary) -> bool: return str(row.kind) in ["model", "gaussian"])
 		"items": return library.rows().filter(func(row: Dictionary) -> bool: return str(row.kind) == "model")
 		"folder": return folder
 	return []
@@ -488,6 +555,9 @@ func _card(row: Dictionary) -> Dictionary:
 	else: card["title"] = str(row.get("title", "")).get_basename()
 	return card
 
+func _is_gaussian() -> bool:
+	return str(library.items.get(current, {}).get("kind", "")) == "gaussian"
+
 ## What the bar shows (model_viewer_bar.gd `_state`).
 func snapshot() -> Dictionary:
 	var entry := item()
@@ -500,5 +570,8 @@ func snapshot() -> Dictionary:
 		"triangles": triangles, "heavy": triangles > int(limits.get("smooth_triangles", limits.total_triangles)), "display": display, "turntable": turntable,
 		"person": person, "box": box, "kept": bool(library.items.get(current, {}).get("kept", false)), "status": status, "progress": progress,
 		"has_previous": source.size() > 1, "has_next": source.size() > 1}
+	state["gaussian"] = _is_gaussian()
+	state["splats"] = int(entry.get("splats", 0))
+	state["drawn"] = int(entry.get("drawn", 0)) if entry.get("sampled", false) else 0
 	state["shelf"] = {"recent": _shelf_rows("recent").map(_card), "items": _shelf_rows("items").map(_card), "folder": folder.map(_card)}
 	return state

@@ -60,6 +60,21 @@ const ROOM_DESATURATE := 0.44
 const ROOM_FOLLOW := 0.15
 const ROOM_RETURN := 0.7
 const HALO_FOLLOW := 0.07
+## The halo follows its samples through two easing stages in a row, each with a time constant of
+## HALO_TAU_SHARE of the average gap between samples (within HALO_TAU_LIMITS). Samples arrive a
+## few times a second at uneven gaps (the layer's PixelCopy most of all); the second stage keeps
+## the halo's speed continuous, so it neither jumps when a sample lands nor stops dead when the
+## next one is late. A scene cut (a change this big in the square root of linear colour from the
+## previous sample) follows with HALO_CUT_TAU instead.
+const HALO_TAU_SHARE := 0.5
+const HALO_TAU_LIMITS := Vector2(0.02, 0.2)
+const HALO_CUT_TAU := 0.03
+const HALO_JUMP_STEADY := 0.1
+const HALO_JUMP_CUT := 0.3
+## Weight of the newest gap in the running average, and the longest gap it counts (a paused or
+## stalled sampler).
+const HALO_GAP_WEIGHT := 0.25
+const HALO_GAP_LIMIT := 0.4
 
 
 ## Linear RGB floats of an image, row 0 at the top.
@@ -91,6 +106,28 @@ static func color_scale(average: Color) -> Color:
 	var rise := (1.0 - exp(-average.v / ROOM_RISE)) / (1.0 - exp(-1.0 / ROOM_RISE))
 	var saturation := average.s * (1.0 - ROOM_DESATURATE * average.s)
 	return Color.from_hsv(average.h, saturation, lerpf(ROOM_VALUE.x, ROOM_VALUE.y, rise))
+
+
+## The largest change of any halo colour channel, in the square root of linear colour (close to
+## how bright it looks).
+static func bar_jump(from: PackedVector3Array, to: PackedVector3Array) -> float:
+	var jump := 0.0
+	for i in mini(from.size(), to.size()):
+		for c in 3: jump = maxf(jump, absf(sqrt(maxf(from[i][c], 0.0)) - sqrt(maxf(to[i][c], 0.0))))
+	return jump
+
+
+## Running average of the gaps between halo samples, in seconds; 0 before the first gap.
+static func average_gap(average: float, gap: float) -> float:
+	gap = minf(gap, HALO_GAP_LIMIT)
+	return gap if average <= 0.0 else lerpf(average, gap, HALO_GAP_WEIGHT)
+
+
+## Time constant of each halo easing stage: a share of the average sample gap for a steady
+## picture, down to HALO_CUT_TAU for a cut.
+static func halo_tau(average: float, jump: float) -> float:
+	var steady := clampf(average * HALO_TAU_SHARE, HALO_TAU_LIMITS.x, HALO_TAU_LIMITS.y)
+	return lerpf(steady, minf(HALO_CUT_TAU, steady), smoothstep(HALO_JUMP_STEADY, HALO_JUMP_CUT, jump))
 
 
 ## Exponential easing towards a target with a time constant, whatever the frame rate.

@@ -936,7 +936,8 @@ internal class MpvVideoBridge(
         if(host.listening==null&&!requested.enabled)return true
         val controller=synchronized(host){host.listening ?: ListeningController(context,{
             if(host.closing||stopped||host.handle<=0)null else ListeningController.Source(host.handle,host.narrationPath,host.narrationCa,
-                foreground&&host.listeningOutputReady&&!host.cloneHolding&&!globalVoiceHolding,host.discInput,host.discPlaylist,host.userAudioDelay,host.uri.startsWith("cloud://"),host.listeningPrimaryAudio)
+                foreground&&host.listeningOutputReady&&!host.cloneHolding&&!globalVoiceHolding,host.discInput,host.discPlaylist,host.userAudioDelay,host.uri.startsWith("cloud://"),host.listeningPrimaryAudio,
+                when {!foreground->"background";!host.listeningOutputReady->"output";host.cloneHolding->"clone";globalVoiceHolding->"voice";else->""})
         },{refreshPlayback()},prepareListeningSource,networkFailure,retainListeningAudio,listeningInput).also {host.listening=it}}
         return controller.configure(json)
     }
@@ -1619,7 +1620,7 @@ internal class MpvVideoBridge(
                 if (slotLimit > 0) RenderBridgeNative.setSlotLimit(session.renderer, slotLimit)
                 // Not on GPUs whose drivers cannot share AHardwareBuffers with MNN (masks stayed empty).
                 if (session.alpha && session.vulkan && !debugZeroCopyDisabled && RvmNative.zeroCopySupport() != 0)
-                    session.zeroCopy = RenderBridgeNative.enableZeroCopy(session.renderer)
+                    session.zeroCopy = RenderBridgeNative.enableZeroCopy(session.renderer, RvmNative.stereoBatch())
                 // Alpha keeps each captured MPV slot for the pair's life instead of copying 8K (~270MB
                 // of bus traffic per frame); MPV has spare slots for the frames in flight.
                 // Normal direct playback holds the decoder image (or, for Profile 5/software decode, the MPV
@@ -1698,7 +1699,7 @@ internal class MpvVideoBridge(
                 session.renderer = RenderBridgeNative.create(width, height, session.dims[0], session.dims[1], session.stereo, session.topBottom)
                 if (session.depth) RenderBridgeNative.enableEdgeFill(session.renderer)
                 if (session.vulkan && !debugZeroCopyDisabled && RvmNative.zeroCopySupport() != 0)
-                    session.zeroCopy = RenderBridgeNative.enableZeroCopy(session.renderer)
+                    session.zeroCopy = RenderBridgeNative.enableZeroCopy(session.renderer, RvmNative.stereoBatch())
                 if (session.roiEnabled && !debugRoiDisabled) session.roi = RoiController(RenderBridgeNative.fullInputRect(session.renderer),
                     session.dims[0], session.dims[1], eyeWidth, eyeHeight)
             }

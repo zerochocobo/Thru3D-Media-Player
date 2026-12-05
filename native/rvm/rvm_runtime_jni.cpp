@@ -6,9 +6,7 @@
 #include "rvm_profiles.generated.h"
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
-#if QUEST_RVM_DISTILL_AB
 #include <sys/system_properties.h>
-#endif
 #include <jni.h>
 #include <atomic>
 #include <cstdint>
@@ -50,6 +48,20 @@ std::string cache_directory; // config_mutex
 bool gpu_fp16 = true;        // config_mutex
 std::string gpu_model = "fast"; // config_mutex: model of GPU runtimes prepared from now on
 std::atomic<int> zero_copy_support{-1}; // -1 untested, 0 no, 1 yes (MnnRvmBackend::zero_copy_self_test)
+
+// Experimental, off: both stereo display eyes as one batch-2 OpenCL inference (half the kernel
+// dispatches; identical Alpha). On Quest 3 8K AI passthrough it cut inference 67 -> 57 ms but the
+// longer kernels starved rendering: XR 68 -> 50 fps at the same mask rate
+// (docs/design/RVM_STEREO_BATCH2_20261204_CN.md). Decided once per process: the render bridge
+// stacks its buffers on this same answer. adb shell setprop debug.vrpp.rvm.batch2 1, then restart.
+bool stereo_batch() {
+    static const bool enabled = [] {
+        if (quest::mnn_uses_vulkan()) return false;
+        char value[PROP_VALUE_MAX] = {};
+        return __system_property_get("debug.vrpp.rvm.batch2", value) > 0 && value[0] == '1';
+    }();
+    return enabled;
+}
 
 // "fast": distilled narrow-decoder RVM (default); "quality": the fused upstream network.
 const char* model_asset(const std::string& model) {
@@ -119,7 +131,7 @@ std::string mnn_cache_path(const std::string& tag, const quest::RvmProfile& prof
     if (quest::mnn_uses_vulkan())
         return cache_directory + "/mnn_rvm_vk_portable_v1_" + profile.key + "_fp32_" + tag + "_m" +
             std::to_string(quest::mnn_vulkan_mode(profile.rgb.width <= 320 && profile.rgb.height <= 320)) + ".cache";
-    return cache_directory + "/mnn_rvm_" + profile.key + (fp16 ? "_fp16_" : "_fp32_") + tag + ".cache";
+    return cache_directory + "/mnn_rvm_" + profile.key + (fp16 ? "_fp16_" : "_fp32_") + tag + (stereo_batch() ? "_b2" : "") + ".cache";
 }
 
 // GPU runtimes use MNN OpenCL (ratio=1 upstream branch, pha + states, one dynamic model).
@@ -137,7 +149,7 @@ std::unique_ptr<quest::MnnRvmBackend> make_mnn(AAssetManager* assets, const ques
                         model_asset(model), model_tag(asset.get(), model).c_str(), profile.key, fp16 ? "fp16" : "fp32");
 #endif
     return std::make_unique<quest::MnnRvmBackend>(AAsset_getBuffer(asset.get()), static_cast<size_t>(AAsset_getLength64(asset.get())),
-                                                  profile.rgb.width, profile.rgb.height, fp16, cache);
+                                                  profile.rgb.width, profile.rgb.height, fp16, cache, stereo_batch() ? 2 : 1);
 }
 
 struct Runtime final {
@@ -153,6 +165,7 @@ struct Runtime final {
     std::array<jlong, 2> last_frame{{-1, -1}};
     std::array<jlong, 2> last_pts{{-1, -1}};
     std::array<int, 2> last_eye_count{};
+    bool last_batched = false; // stream 0: the batch-2 session holds the display states
     const quest::RvmProfile& profile;
     std::unique_ptr<quest::RvmBackend> cpu;     // ncnn CPU reference path
     std::unique_ptr<quest::MnnRvmBackend> gpu;  // MNN OpenCL production path
@@ -179,7 +192,7 @@ struct Runtime final {
         alpha[1].resize(plane);
     }
     void reset() {
-        if (gpu) { gpu->reset(0); gpu->reset(1); }
+        if (gpu) { gpu->reset(0); gpu->reset(1); if (gpu->report().stereo_batch == 2) gpu->reset_batched(); }
         else { cpu->reset(0); cpu->reset(1); }
     }
 };
@@ -482,10 +495,20 @@ static jstring process_ahb(JNIEnv* env, jlong handle, jlong generation,
         if (!quest::accepts_rvm_frame(runtime->last_frame[stream], runtime->last_pts[stream], frame, pts, reset_first == JNI_TRUE))
             throw std::runtime_error("RVM nonmonotonic frame identity");
         if (pts < runtime->last_pts[stream]) reset_first = JNI_TRUE; // a discontinuity, as in process()
+        // A stacked bridge hands one buffer for both eyes ({in, in, alpha, alpha}): batch-2 inference.
+        const bool batched = stream == 0 && left != 0 && left == right && left_alpha == right_alpha;
+        if (batched) {
+            if (runtime->gpu->report().stereo_batch != 2) throw std::runtime_error("Stacked RVM buffers without a batch-2 session");
+            eye_count = 2;
+        }
         if (runtime->last_eye_count[stream] != eye_count) reset_first = JNI_TRUE;
+        if (stream == 0 && runtime->last_batched != batched) reset_first = JNI_TRUE; // the other session's states are stale
         auto buffer = [](jlong value) { return reinterpret_cast<AHardwareBuffer*>(static_cast<uintptr_t>(value)); };
-        const bool healthy = runtime->gpu->process_ahb({{buffer(left), buffer(right)}}, {{buffer(left_alpha), buffer(right_alpha)}},
-                                                       stream, reset_first == JNI_TRUE, eye_count);
+        const bool healthy = batched
+            ? runtime->gpu->process_ahb_batched(buffer(left), buffer(left_alpha), reset_first == JNI_TRUE)
+            : runtime->gpu->process_ahb({{buffer(left), buffer(right)}}, {{buffer(left_alpha), buffer(right_alpha)}},
+                                        stream, reset_first == JNI_TRUE, eye_count);
+        if (stream == 0) runtime->last_batched = batched;
         if (runtime->closed.load() || runtime->generation.load() != generation)
             return env->NewStringUTF("{\"state\":\"stale\"}");
         runtime->last_frame[stream] = frame;
@@ -496,7 +519,7 @@ static jstring process_ahb(JNIEnv* env, jlong handle, jlong generation,
         json << "{\"state\":\"" << (healthy ? "ready" : "state_reset") << "\",\"session_id\":" << runtime->session
              << ",\"generation\":" << generation << ",\"frame_id\":" << frame << ",\"pts_us\":" << pts
              << ",\"profile_key\":\"" << runtime->profile.key << "\",\"stream\":" << stream
-             << ",\"inference_eyes\":" << eye_count << ",\"reset_first\":" << (reset_first == JNI_TRUE ? "true" : "false")
+             << ",\"inference_eyes\":" << eye_count << ",\"stereo_batch\":" << (batched ? "true" : "false") << ",\"reset_first\":" << (reset_first == JNI_TRUE ? "true" : "false")
              << ",\"backend\":\"MNN_OpenCL\",\"precision\":\"" << (r.fp16 ? "fp16" : "fp32")
              << "\",\"transport\":\"AHardwareBuffer_zero_copy\",\"gpu_ops\":" << r.gpu_ops
              << ",\"cpu_fallback_ops\":" << r.host_ops.size() << ",\"state_checks\":" << r.state_checks
@@ -527,9 +550,12 @@ Java_org_vrpassthroughplayer_plugin_RvmNative_readAlphaPlanes(JNIEnv* env, jclas
         if (!buffers[0] || !buffers[1]) throw std::runtime_error("Alpha planes need two buffers");
         AHardwareBuffer_Desc desc{};
         AHardwareBuffer_describe(buffers[0], &desc);
-        const size_t plane = static_cast<size_t>(desc.width) * desc.height;
+        // One stacked buffer (left rows on top) already is "left plane, then right plane".
+        const bool stacked = buffers[0] == buffers[1] && desc.height % 2 == 0 &&
+            env->GetDirectBufferCapacity(output) == static_cast<jlong>(desc.width) * desc.height;
+        const size_t plane = static_cast<size_t>(desc.width) * desc.height / (stacked ? 2 : 1);
         auto* target = static_cast<unsigned char*>(direct(env, output, plane * 2, true).address);
-        for (int eye = 0; eye < 2; ++eye) {
+        for (int eye = 0; eye < (stacked ? 1 : 2); ++eye) {
             AHardwareBuffer_Desc current{};
             AHardwareBuffer_describe(buffers[eye], &current);
             if (current.width != desc.width || current.height != desc.height || current.format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM)
@@ -549,6 +575,13 @@ Java_org_vrpassthroughplayer_plugin_RvmNative_readAlphaPlanes(JNIEnv* env, jclas
         }
         return JNI_TRUE;
     } catch (const std::exception& error) { fail(env, error.what()); return JNI_FALSE; }
+}
+
+/** True when stereo display Alpha runs as one batch-2 inference; the render bridge stacks its buffers. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_RvmNative_stereoBatch(JNIEnv* env, jclass) {
+    try { return stereo_batch() ? JNI_TRUE : JNI_FALSE; }
+    catch (const std::exception& error) { fail(env, error.what()); return JNI_FALSE; }
 }
 
 /** MnnRvmBackend::zero_copy_self_test of this process: -1 untested, 0 unavailable, 1 verified. */

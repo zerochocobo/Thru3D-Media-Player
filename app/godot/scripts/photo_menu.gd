@@ -153,7 +153,7 @@ func _depth_icon_target() -> int:
 	return PHOTO_DEPTH
 
 func _spatial_mode() -> bool:
-	return bool(_state.get("spatial_preferred",false)) and not _state.get("portrait_requested",false)
+	return bool(_state.get("spatial_preferred",false)) and not _state.get("portrait_requested",false) and not _state.get("depth_panorama",false)
 
 func _depth_tip() -> String:
 	return I18n.t("Spatial stereo" if _spatial_mode() else "Static 3D") if _state.get("native_stereo",false) else super._depth_tip()
@@ -201,7 +201,7 @@ func _draw_photo_modes(centre: float) -> void:
 
 func _draw_depth() -> void:
 	var native: bool=_state.get("native_stereo",false)
-	if not native and _state.get("portrait_requested",false): super._draw_depth(); return
+	if not native and (_state.get("portrait_requested",false) or _state.get("depth_panorama",false)): super._draw_depth(); return
 	if not native and not _spatial_mode():
 		super._draw_depth()
 		var before:=get_children()
@@ -297,7 +297,7 @@ func refresh_values() -> void:
 			_update_highlights()
 
 func _can_depth() -> bool:
-	return _state.get("has_image", false) and not _state.get("loading", false) and int(_state.get("geometry", 0)) == 0 \
+	return _state.get("has_image", false) and not _state.get("loading", false) and (int(_state.get("geometry", 0)) == 0 or _state.get("depth_panorama", false)) \
 		and (_state.get("native_stereo",false) or (not _state.get("stereo", false) and _state.get("depth_available", false)))
 
 func _bar_has_return() -> bool:
@@ -344,8 +344,10 @@ func _draw_bar() -> void:
 	else: _label(counter, Vector3(0, 0.025, 0.004), 16 if pages > 1 else 18)
 	_glyph(PHOTO_NEXT, "next", Vector2(0.14, 0.025), 0.085, _state.get("can_next", false) and not swapping, I18n.t("Next image"))
 	_glyph(PHOTO_PORTRAIT, "alpha", Vector2(0.23, 0.025), 0.075, portrait or _state.get("portrait_available",false), I18n.t("Exit portrait" if portrait else "Portrait passthrough"))
-	if int(_state.get("geometry", 0)) == 0:
+	# A whole-sphere panorama in 360 projection converts too (photo_display.panorama_depth).
+	if int(_state.get("geometry", 0)) == 0 or _state.get("depth_panorama", false):
 		_sample_control(PHOTO_DEPTH, "depth", Vector2(DEPTH_X, 0.025), 0.075, _can_depth(), _depth_tip())
+		_depth_busy = _busy_ring(_buttons.back().node, 0.075)
 	_glyph(MODE, "view_mode", Vector2(0.41, 0.025), 0.075, has and not portrait and int(_state.get("layout", 0)) != 4, I18n.t("Image mode"))
 	_glyph(11, "settings", Vector2(0.5, 0.025), 0.075, has, I18n.t("Settings"))
 	_status = _label(_fit_title(_photo_status(), "", 0.76, 15), Vector3(-0.11, -0.075, 0.004), 15)
@@ -643,13 +645,14 @@ func _draw_panel() -> void:
 	var position_available: bool = _state.get("has_image", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("native_stereo", false) and not _state.get("portrait_requested", false) and not _state.get("stereo", false)
 	var extra := 0.14 if position_available else 0.0
 	const GRADE_ROW := 0.11
-	const DEPTH_MODE_ROW := 0.11
+	# Quest 2 and other Vulkan headsets have only the fast model: no conversion choice to show.
+	var depth_mode_row := 0.11 if _state.get("depth_mode_choice", true) else 0.0
 	const FILL_ROW := 0.11
 	# Steady edges: edge stretching only, so the row shows with it.
 	var stretch := str(_state.get("fill_mode", "fill")) == "stretch"
 	var steady_row := 0.11 if stretch else 0.0
-	_set_backdrop(Vector2(1.16, 1.205 + extra + GRADE_ROW + DEPTH_MODE_ROW + FILL_ROW + steady_row),
-		Vector2(0, -0.3275 - (extra + GRADE_ROW + DEPTH_MODE_ROW + FILL_ROW + steady_row) / 2))
+	_set_backdrop(Vector2(1.16, 1.205 + extra + GRADE_ROW + depth_mode_row + FILL_ROW + steady_row),
+		Vector2(0, -0.3275 - (extra + GRADE_ROW + depth_mode_row + FILL_ROW + steady_row) / 2))
 	_button(10, "", Vector2(-0.48, 0.2), Vector2(0.085, 0.065), true, "up")
 	_draw_photo_tabs(0.2)
 	_button(PHOTO_STRENGTH, I18n.t("3D depth") + "  " + _depth_caption(), Vector2(-0.26, 0.035), Vector2(0.49, 0.105), _can_depth(), "depth")
@@ -672,14 +675,15 @@ func _draw_panel() -> void:
 		_button(target, I18n.t("1 each" if count == 1 else "2 each"), Vector2(0.08 + (count - 1) * 0.28, -0.405 - extra), Vector2(0.25, 0.075))
 		if int(_state.get("cache_each", 1)) == count: _buttons.back().base_color = SELECTED
 		_tips[target] = I18n.t("Upper limit per side. Actual 3D and portrait caching adapts to memory and rendering headroom.")
-	_label(I18n.t("3D conversion"), Vector3(-0.385, -0.515 - extra, 0.004), TEXT_AUX)
-	for i in DEPTH_MODES.size():
-		var mode: Array = DEPTH_MODES[i]
-		_button(PHOTO_DEPTH_MODE_BASE + i, I18n.t(mode[1]), Vector2(-0.06 + i * 0.245, -0.515 - extra), Vector2(0.23, 0.075))
-		set_label_size(_buttons.back().node.get_child(0), 17)
-		if str(_state.get("depth_mode", "progressive")) == mode[0]: _buttons.back().base_color = SELECTED
-		_tips[PHOTO_DEPTH_MODE_BASE + i] = I18n.t(mode[2])
-	extra += DEPTH_MODE_ROW
+	if depth_mode_row > 0.0:
+		_label(I18n.t("3D conversion"), Vector3(-0.385, -0.515 - extra, 0.004), TEXT_AUX)
+		for i in DEPTH_MODES.size():
+			var mode: Array = DEPTH_MODES[i]
+			_button(PHOTO_DEPTH_MODE_BASE + i, I18n.t(mode[1]), Vector2(-0.06 + i * 0.245, -0.515 - extra), Vector2(0.23, 0.075))
+			set_label_size(_buttons.back().node.get_child(0), 17)
+			if str(_state.get("depth_mode", "progressive")) == mode[0]: _buttons.back().base_color = SELECTED
+			_tips[PHOTO_DEPTH_MODE_BASE + i] = I18n.t(mode[2])
+	extra += depth_mode_row
 	_label(I18n.t("2D to 3D effect"), Vector3(-0.29, -0.515 - extra, 0.004), TEXT_AUX)
 	for i in FILL_MODES.size():
 		var fill: Array = FILL_MODES[i]
@@ -1046,13 +1050,18 @@ func _photo_status() -> String:
 	if not str(_state.get("directory_error", "")).is_empty(): return I18n.t(str(_state.directory_error))
 	if _state.get("loading", false): return I18n.t("Preparing 3D" if _state.get("preparing_depth", false) else "Loading image")
 	if not str(_state.get("error", "")).is_empty(): return I18n.t(str(_state.error))
-	if int(_state.get("geometry",0))==0 and not _state.get("stereo",false) and not str(_state.get("depth_error", "")).is_empty(): return I18n.t(str(_state.depth_error))
+	if (int(_state.get("geometry",0))==0 or _state.get("depth_panorama",false)) and not _state.get("stereo",false) and not str(_state.get("depth_error", "")).is_empty(): return I18n.t(str(_state.depth_error))
 	if not str(_state.get("panorama_detail_error", "")).is_empty(): return I18n.t(str(_state.panorama_detail_error))
 	if _state.get("animation_failed",false): return I18n.t("Animation unavailable")
 	if _state.get("raw_preview",false): return I18n.t("Preview")+" · "+str(_state.get("source_size",""))
 	if _state.get("native_stereo",false): return I18n.t("Static 3D")
+	if _state.get("depth_requested", false) and not _state.get("depth_enabled", false) and _state.get("depth_cold", false): return I18n.t("First use: preparing the model")
 	if _state.get("depth_requested", false): return I18n.t("3D on" if _state.get("depth_enabled", false) else "Preparing 3D")
 	return str(_state.get("source_size", ""))
+
+## The ring round the 3D icon while a conversion runs (as the video bar's).
+func _depth_preparing() -> bool:
+	return _state.get("has_image", false) and _state.get("depth_requested", false) and not _state.get("depth_enabled", false) 		and str(_state.get("depth_error", "")).is_empty()
 
 func _update_highlights() -> void:
 	if _tips.has(PHOTO_INSPECT): _tips[PHOTO_INSPECT] = _inspect_tip()

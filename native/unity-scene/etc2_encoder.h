@@ -1,6 +1,7 @@
 // ETC2 texture encoder for imported scenes: decoded glTF textures are four times the size of
 // GPU-compressed ones, and the engine cannot compress at run time on a headset.
-// Fast and plain: ETC1-compatible colour blocks (individual / differential) and EAC alpha.
+// Fast and plain: ETC1-compatible colour blocks (individual / differential), ETC2 planar blocks
+// for smooth shading, and EAC alpha.
 #pragma once
 #include <cstddef>
 #include <cstdint>

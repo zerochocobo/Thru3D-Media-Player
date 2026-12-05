@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Still-photo depth models. [cache] names a map in the photo's directory and in [PhotoDepthStore]. */
 internal enum class PhotoDepthModel(val cache: String, val width: Int, val height: Int) {
-    /** DA2 Small 518x518: the best still-photo depth (DIODE indoor AbsRel 0.062). */
+    /** DA2 Small 518x518: the best still-photo depth (DIODE indoor AbsRel 0.062). OpenCL headsets only. */
     QUALITY("da2-518-stretch-v2", 518, 518),
     /** ZipDepth base 512x512: ~10x faster, softer edges (indoor AbsRel 0.092). Resampled to 518. */
     FAST("zip-512-stretch-v1", 512, 512);
@@ -31,11 +31,29 @@ internal object PhotoDepthRuntime {
     const val IDLE_MS = 60_000L
     @Volatile var mode = PhotoDepthMode.QUALITY // Godot sets the saved choice (default progressive) when viewing starts.
     private val sessions by lazy { PhotoDepthModel.entries.associateWith { PhotoDepthSession(DepthNative::close) } }
-    private val idle = Runnable { sessions.values.forEach { it.close() } }
+    /** 360 panoramas (PanoramaDepth): DA360 at 1036x518, built only when one is turned to 3D. */
+    private val panorama by lazy { PhotoDepthSession(DepthNative::close) }
+    private val idle = Runnable { sessions.values.forEach { it.close() }; panorama.close() }
     private val activity = AtomicLong()
 
+    /** The quality model runs only on OpenCL. Vulkan headsets (Quest 2) make every photo map with the fast
+     * model, so the package carries no Vulkan DA2 graph (~50 MB, dropped 2026-12-05). null until probed. */
+    @Volatile private var quality: Boolean? = null
+    private val qualityProbe = java.util.concurrent.atomic.AtomicBoolean()
+    /** Probes the GPU runtimes on first use (a moment): call it on the depth worker, not the render thread. */
+    fun qualitySupported(): Boolean = quality
+        ?: (DepthNative.unavailable == null && runCatching { DepthNative.openClAvailable() }.getOrDefault(false)).also { quality = it }
+    /** Known answer, or null while the probe it starts (once, off the caller's thread) runs. */
+    fun qualityKnown(): Boolean? {
+        quality?.let { return it }
+        if (qualityProbe.compareAndSet(false, true)) Thread({ qualitySupported() }, "QuestPhotoDepthProbe").start()
+        return null
+    }
+    /** [model] as this headset runs it. Worker only (see [qualitySupported]). */
+    fun usable(model: PhotoDepthModel) = if (model == PhotoDepthModel.QUALITY && !qualitySupported()) PhotoDepthModel.FAST else model
+
     /** The first-request model's session is resident: optional work need not budget for building it. */
-    fun alive(): Boolean = sessions.getValue(mode.firstModel).alive()
+    fun alive(): Boolean = sessions.getValue(if (quality == false) PhotoDepthModel.FAST else mode.firstModel).alive()
 
     fun <T> run(context: Context, model: PhotoDepthModel, checkCurrent: () -> Unit, process: (Long, Boolean) -> T): T {
         val worker = DepthWorker.handler
@@ -51,6 +69,35 @@ internal object PhotoDepthRuntime {
         } finally { worker.postDelayed(idle, IDLE_MS) }
     }
 
+    fun <T> runPanorama(context: Context, checkCurrent: () -> Unit, process: (Long) -> T): T {
+        val worker = DepthWorker.handler
+        activity.incrementAndGet()
+        worker.removeCallbacks(idle)
+        try {
+            return panorama.use({ ModelPreparationGate.run {
+                checkCurrent()
+                DepthNative.createPanorama(context.assets, PhotoDepthInput.cacheDirectory(context).path)
+                    .also { panoramaCold = false } // its programs are compiled and cached now
+            } }) { handle, _ -> process(handle) }
+        } finally { worker.postDelayed(idle, IDLE_MS) }
+    }
+
+    /** True while the panorama graph has never been built on this install (its first conversion compiles
+     * the GPU programs: the menu says so). null until [panoramaColdKnown]'s probe answers. */
+    @Volatile var panoramaCold: Boolean? = null
+        private set
+    private val coldProbe = java.util.concurrent.atomic.AtomicBoolean()
+    /** Known answer, or null while the probe it starts (once, off the caller's thread: it hashes the model) runs. */
+    fun panoramaColdKnown(context: Context): Boolean? {
+        panoramaCold?.let { return it }
+        if (coldProbe.compareAndSet(false, true)) Thread({
+            val prepared = DepthNative.unavailable == null &&
+                runCatching { DepthNative.panoramaPrepared(context.assets, PhotoDepthInput.cacheDirectory(context).path) }.getOrDefault(true)
+            if (panoramaCold == null) panoramaCold = !prepared
+        }, "QuestPanoramaColdProbe").start()
+        return null
+    }
+
     /** Photo viewing (re)opened: build the first-request session beside the first file's IO/colour decode,
      * not after it. Counting this as activity first voids a release posted by the previous picture's close.
      * The first inference of a new session is slower (~0.4 s for DA2 on Quest 3), so run one on blank input
@@ -58,10 +105,10 @@ internal object PhotoDepthRuntime {
      * on Quest 2 its build and blank run would hold the worker for seconds ahead of the next fast map. */
     fun warm(context: Context, busy: () -> Boolean) {
         val worker = DepthWorker.handler
-        val model = mode.firstModel
         activity.incrementAndGet()
         worker.post {
             if (busy()) return@post
+            val model = usable(mode.firstModel)
             runCatching { synchronized(BackgroundResourceBudget.photoWorkLock) {
                 run(context, model, {}) { handle, reused ->
                     if (!reused && !busy()) {
@@ -83,8 +130,10 @@ internal object PhotoDepthRuntime {
         worker.post {
             if (activity.get() != version) return@post
             sessions.values.forEach { it.close() }
+            panorama.close()
             runCatching { RenderBridgeNative.photoReleasePairs() } // the stereo pairs kept for the picture layer
             PhotoStereo.releaseColour()
+            PanoramaDepth.releaseColour()
         }
     }
 }

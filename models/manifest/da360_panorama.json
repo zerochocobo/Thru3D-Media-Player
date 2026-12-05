@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "backend": "MNN 3.6.1 OpenCL",
+  "model": "DA360 Small",
+  "license": "MIT (code), Apache-2.0 (weights)",
+  "source": "github.com/antigravity-tech/DA360 a0e9d33d9bcfabd6842b255e4ce0ba728db52853",
+  "weights": "huggingface.co/hljiang/DA360 DA360_small.pth",
+  "weights_sha256": "cba5dfeeb2199b4a7089a98ce08c7506c1e5ea12b22c3e4ad51cbdb15150dd74",
+  "input": "src float32 1x3x518x1036 RGB 0..1 (ImageNet normalization folded), whole 2:1 equirectangular picture",
+  "output": "depth float32 1x1x518x1036 scale-invariant disparity (larger = nearer)",
+  "width": 1036,
+  "height": 518,
+  "weights_bits": 8,
+  "frozen_onnx_sha256": "f425059bd218ac7ca815a42a5c4b2167d15411583671d2d0b000f7881f19bec6",
+  "mnn_sha256": "de9e5cb802a1b92b4804dea7fbcf4419b16914d91bda33f1d97fbe3ea9b0c1ac",
+  "mnn_file": "pano_depth.mnn",
+  "usage": "panorama",
+  "dynamic_ops_left": [
+    "Gather",
+    "Resize"
+  ],
+  "five_d_ops": [],
+  "graph_vs_export_rel_max": 5.001787940273061e-06,
+  "mnn_8bit_vs_graph": {
+    "samples": 8,
+    "corr_min": 0.999929410890828,
+    "near_mae_mean": 0.001073321963983943,
+    "near_p99_max": 0.017214944779641382
+  }
+}

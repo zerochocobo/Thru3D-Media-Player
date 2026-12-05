@@ -133,9 +133,16 @@ func _draw_bar() -> void:
 		var heavy: bool = _state.get("heavy", false)
 		var count := (" · " if not line.is_empty() else "") + I18n.t("%s triangles") % _count(int(_state.triangles))
 		_left(count, Vector2(left + text_width(line, TEXT_AUX), top - 0.092), TEXT_AUX, 0.2, UiTheme.color("warning") if heavy else MUTED)
+	var gaussian := bool(_state.get("gaussian", false))
+	if status.is_empty() and int(_state.get("splats", 0)) > 0:
+		var count := "%.0fK" % (float(_state.splats) / 1000.0) if int(_state.splats) >= 1000 else str(_state.splats)
+		if int(_state.get("drawn", 0)) > 0:
+			count = "%.0fK / %s" % [float(_state.drawn) / 1000.0, count]
+		_left(" · " + I18n.t("%s splats") % count, Vector2(left + text_width(line, TEXT_AUX), top - 0.092), TEXT_AUX, 0.3, MUTED)
 	var kept: bool = _state.get("kept", false)
-	_round(KEEP, "star_filled" if kept else "star", Vector2(WIDTH * 0.5 - 0.035 - PITCH - ROUND * 0.5, top - 0.065), ROUND, not kept and not str(_state.get("id", "")).is_empty(), false,
-		I18n.t("In My items" if kept else "Add to My items"))
+	if not gaussian:
+		_round(KEEP, "star_filled" if kept else "star", Vector2(WIDTH * 0.5 - 0.035 - PITCH - ROUND * 0.5, top - 0.065), ROUND, not kept and not str(_state.get("id", "")).is_empty(), false,
+			I18n.t("In My items" if kept else "Add to My items"))
 	_round(EXIT, "close", Vector2(WIDTH * 0.5 - 0.035 - ROUND * 0.5, top - 0.065), ROUND, true, false, I18n.t("Close the model viewer"))
 	# First row: which model, and how big.
 	var y := top - 0.165
@@ -153,8 +160,9 @@ func _draw_bar() -> void:
 	_round(TURNTABLE, "turntable", Vector2(x + PITCH * 2, y), ROUND, true, _state.get("turntable", false), I18n.t("Turntable"))
 	_divider(x + PITCH * 2.5 + 0.004, y)
 	var look := group + ROUND * 0.5 + 0.006
-	_round(CLAY, "clay", Vector2(look, y), ROUND, true, str(_state.get("display", "texture")) == "clay", I18n.t("Clay"))
-	_round(LIGHT, "light", Vector2(look + PITCH, y), ROUND, true, false, I18n.t("Turn the light"))
+	if not gaussian:
+		_round(CLAY, "clay", Vector2(look, y), ROUND, true, str(_state.get("display", "texture")) == "clay", I18n.t("Clay"))
+		_round(LIGHT, "light", Vector2(look + PITCH, y), ROUND, true, false, I18n.t("Turn the light"))
 	_divider(look + PITCH * 1.5 + 0.004, y)
 	var tools := look + PITCH * 2 + 0.008
 	_round(PERSON, "human", Vector2(tools, y), ROUND, true, _state.get("person", true), I18n.t("1.70 m person for scale"))

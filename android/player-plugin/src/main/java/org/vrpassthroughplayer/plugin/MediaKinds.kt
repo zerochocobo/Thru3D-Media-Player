@@ -4,7 +4,7 @@ package org.vrpassthroughplayer.plugin
 internal object MediaKinds {
     val images = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "tif", "tiff", "hdr", "rgbe", "exr", "avif", "avifs", "apng", "gif", "dng", "cr2", "cr3", "nef", "nrw", "arw", "raf", "rw2", "orf", "pef", "srw")
     val audio = BackgroundAudioFiles.extensions
-    val scenes = SceneFileImport.extensions
+    val scenes = SceneFileImport.extensions + SceneFileImport.gaussians
     fun audio(name: String) = name.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase() in audio
     fun image(name: String) = name.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase() in images
     fun pdf(name: String) = name.substringBefore('?').substringBefore('#').endsWith(".pdf", true)

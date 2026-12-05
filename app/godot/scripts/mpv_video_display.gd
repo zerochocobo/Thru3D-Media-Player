@@ -3688,11 +3688,14 @@ func _on_error(id: int, payload: String) -> void:
 	_opening_deadline_ms = 0
 	_output_deadline_ms = 0
 	_buffering_deadline_ms = 0
+	# A failure while a seek is still on its way reopens at the seek target, not at the clock from
+	# before it (ZQE67AJW: a jump past a size change reopened back where the jump began).
+	var seeking: bool = control.pending or control.in_flight > 0
+	_recover_ms = control.target_ms if seeking else control.observed_position_ms
 	control.reject()
 	subtitles.clear()
 	dual_subtitles.state.clear()
 	_recover = code == "MPV_GL_CONTEXT_RECREATED"
-	_recover_ms = control.observed_position_ms
 	if not _recover and str(report.get("reason", "")) in ["source_format_changed", "source_frame_lost"] and media.frame_counter > 0:
 		# A splice changed the picture size mid-file, or the decoder restarted there and dropped the
 		# frames waiting for display: reopen just past it. Reopening at the same spot twice means
@@ -3700,7 +3703,8 @@ func _on_error(id: int, payload: String) -> void:
 		var again: bool = _format_recovery[0] == local_uri and absi(_recover_ms - int(_format_recovery[1])) < FORMAT_RECOVERY_NEAR_MS
 		var attempt: int = int(_format_recovery[2]) + 1 if again else 1
 		if attempt <= FORMAT_RECOVERY_STEPS_MS.size():
-			_recover_ms += FORMAT_RECOVERY_STEPS_MS[attempt - 1]
+			# Reopening at a seek target starts the decoder at the size found there; only a spot reached by playing needs a step on.
+			if not (seeking and attempt == 1): _recover_ms += FORMAT_RECOVERY_STEPS_MS[attempt - 1]
 			_format_recovery = [local_uri, _recover_ms, attempt]
 			_recover = true
 			Log.record("source_format_reopen", {"session_id": id, "position_ms": _recover_ms, "attempt": attempt, "reason": report.get("reason", "")})

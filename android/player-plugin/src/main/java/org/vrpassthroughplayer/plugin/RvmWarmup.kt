@@ -23,7 +23,10 @@ internal object RvmWarmup {
                 // Caches are named after model bytes; keep only the models shipped in this build, in
                 // both precisions (switching the AI precision back must not compile again).
                 val keep = models.map { RvmNative.gpuCachePath(app.assets, profile, it) }
-                    .flatMap { listOf(it, it.replace("_fp16_", "_fp32_"), it.replace("_fp32_", "_fp16_")) }.map(::File).toSet()
+                    .flatMap { listOf(it, it.replace("_fp16_", "_fp32_"), it.replace("_fp32_", "_fp16_")) }
+                    // Debug A/B of batch-2 stereo (debug.vrpp.rvm.batch2) must not re-tune on every switch.
+                    .flatMap { if (BuildConfig.DEBUG) listOf(it, it.replace("_b2.cache", ".cache"), it.replace(Regex("(?<!_b2)\\.cache$"), "_b2.cache")) else listOf(it) }
+                    .map(::File).toSet()
                 cacheDirectory(app).listFiles { file -> file.name.startsWith("mnn_rvm_${profile}_") && file !in keep }
                     ?.forEach { it.delete() }
             } catch (error: Throwable) {

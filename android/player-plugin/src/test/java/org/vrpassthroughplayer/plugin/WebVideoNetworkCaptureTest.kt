@@ -843,6 +843,27 @@ class WebVideoNetworkCaptureTest {
         val preview = WebVideoTrack("preview", URI("https://cdn.test/preview.mp4"), emptyMap(), "mp4", "avc1", "mp4a", 1920, 1080, 30.0)
         assertFalse(WebVideoNetworkCapture.keepsQuality(preview, m))
     }
+    @Test fun genericHlsQualityReportDistinguishesSmallerAndUndeclaredTrackSizes() {
+        val root = "https://cdn.test/master.m3u8?token=private-root"
+        val leaf = "https://cdn.test/selected.m3u8?token=private-track"
+        val rendered = media(candidate(root, "hls", JSONObject().put("Authorization", "private-header")),
+            candidate(leaf, "hls")).put("width", 1920).put("height", 1080)
+        val complete = "#EXTM3U\n#EXTINF:10,\nsegment.ts\n#EXT-X-ENDLIST\n".toByteArray()
+        for ((declaration, width, height) in listOf(Triple(",RESOLUTION=640x360", 640, 360), Triple("", 0, 0))) {
+            val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,CODECS=\"avc1.640028,mp4a.40.2\"$declaration\n$leaf\n"
+            val info = requireNotNull(resolver(mapOf(root to master.toByteArray(), leaf to complete)).resolve(page, rendered))
+            val track = WebVideoFormats.select(page, info) { true }.video
+            assertFalse(WebVideoNetworkCapture.keepsQuality(track, rendered))
+            val capture = WebVideoResolver.captureSummary("quality", rendered, track)
+            val quality = capture.getJSONObject("quality")
+            assertEquals(1920, quality.getInt("rendered_width"))
+            assertEquals(1080, quality.getInt("rendered_height"))
+            assertEquals(width, quality.getInt("selected_width"))
+            assertEquals(height, quality.getInt("selected_height"))
+            assertEquals("hls", quality.getString("transport"))
+            assertFalse(capture.toString().contains("private-"))
+        }
+    }
     @Test fun pairsOnlyMatchingCompleteBilibiliRepresentationsAndPreservesPerTrackHeaders() {
         val v = "https://upos-a.bilivideo.com/upgcxcode/12/34/1234/1234-1-100026.m4s?token=video"
         val a = "https://upos-b.bilivideo.com/upgcxcode/12/34/1234/1234-1-30280.m4s?token=audio"

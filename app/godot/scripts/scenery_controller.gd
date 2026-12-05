@@ -101,6 +101,9 @@ func open(_source: Node3D = null) -> void:
 ## A model file pressed in the file browser: the scene menu asks whether it is the scene or a thing in it.
 func offer_model(uri: String,title: String,bytes: int = -1) -> void:
 	if _picker or not is_instance_valid(app.get("scene_import")): return
+	if preload("res://scripts/scene_import/scene_props_library.gd").kind_of(title, uri) == "gaussian":
+		app._open_model_viewer({"uri": uri, "title": title, "bytes": bytes}, app._model_folder_rows(), "library")
+		return
 	if not menu.visible: open()
 	menu.ask_model({"uri":uri,"title":title,"bytes":bytes})
 

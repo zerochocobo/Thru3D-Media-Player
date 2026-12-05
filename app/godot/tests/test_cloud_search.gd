@@ -101,11 +101,28 @@ func run() -> void:
 	menu._choose(menu.rows[0]); id = platform.requests.size()
 	platform.media_list.emit(id, JSON.stringify({"source": "cloud_search_resolve", "state": "ready", "path": "/mount1/父目录/子目录", "token": "video:0", "entry": {"id": "/mount1/其他目录/旅行.mp4", "uri": "cloud://mount1/其他目录/旅行.mp4", "title": "旅行.mp4", "container": false, "kind": "video"}}))
 	check(selected.size() == 1 and menu._cloud_path() == "/mount1/其他目录" and not menu.visible, "Selected video uses normal playback and its real parent context")
+	menu.toggle(); menu._activate(Search.OPEN); menu.cloud_search._set_draft("rabbit"); menu._activate(Search.SUBMIT)
+	id = platform.requests.size()
+	var gaussian := platform.result("gaussian:0", "rabbit.SPZ")
+	gaussian.kind = "scene"
+	platform.search_reply(id, [gaussian])
+	var models: Array = []
+	menu.model_file_chosen.connect(func(uri: String, title: String, bytes: int) -> void: models.append([uri, title, bytes]))
+	check(menu.rows.size() == 1 and menu.rows[0].enabled, "Gaussian cloud search results can be opened")
+	menu._choose(menu.rows[0]); id = platform.requests.size()
+	var remote := "cloud://mount1/模型/rabbit.SPZ"
+	platform.media_list.emit(id, JSON.stringify({"source": "cloud_search_resolve", "state": "ready", "path": "/mount1/其他目录", "token": "gaussian:0", "entry":
+		{"id": "/mount1/模型/rabbit.SPZ", "uri": remote, "title": "rabbit.SPZ", "container": false, "kind": "scene", "size": 512}}))
+	check(models == [[remote, "rabbit.SPZ", 512]], "Resolved cloud model keeps the real URI and opens the model viewer")
+	check(menu._cloud_path() == "/mount1/模型" and platform.requests.back().action == "browse", "Load the folder containing the model after search")
 	for language in ["zh", "zh_Hant", "ja"]:
 		preload("res://scripts/i18n.gd").use(language)
 		for key in Search.SCOPE_NAMES + Search.KIND_NAMES + ["Search files", "Cloud search failed", "No matching files", "Too many results. Refine your search"]:
 			check(I18nText(key) != key, "Search translation exists: " + language + "/" + key)
 	print("cloud search checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
-	menu.queue_free(); platform.free(); quit(0 if failures.is_empty() else 1)
+	menu.queue_free()
+	await process_frame
+	platform.free()
+	quit(0 if failures.is_empty() else 1)
 func I18nText(key: String) -> String: return preload("res://scripts/i18n.gd").t(key)

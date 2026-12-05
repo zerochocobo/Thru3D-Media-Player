@@ -367,20 +367,15 @@ def main():
                     frozen_vs_source_rel_max=frozen_error, mnn_fp16_weights_vs_frozen_rel_max=mnn_error)
     (OUT / f'manifest_{key}.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(manifest, indent=2))
+    if args.install and args.vulkan:
+        # Retired 2026-12-05: Vulkan headsets (Quest 2) convert photos with photo_fast.mnn alone,
+        # and the player package carries no Vulkan DA2 graph. Convert it for research only.
+        raise SystemExit('The Vulkan photo graph is no longer packaged; drop --install.')
     if args.install:
         ASSETS.mkdir(parents=True, exist_ok=True)
         (ASSETS / manifest['mnn_file']).write_bytes(mnn_path.read_bytes())
-        manifest_file = 'photo_vulkan_manifest.json' if args.vulkan else 'photo_manifest.json' if args.photo else 'manifest.json'
+        manifest_file = 'photo_manifest.json' if args.photo else 'manifest.json'
         (ASSETS / manifest_file).write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-        if args.vulkan:
-            # The committed catalog lets a source checkout import and verify the ignored weights.
-            catalog_path = ROOT / 'models/manifest/runtime-assets.json'
-            catalog = json.loads(catalog_path.read_text(encoding='utf-8'))
-            asset_path = 'depth-mnn/' + mnn_file
-            catalog['assets'] = [entry for entry in catalog['assets'] if entry['path'] != asset_path]
-            catalog['assets'].append(dict(path=asset_path, bytes=mnn_path.stat().st_size, sha256=manifest['mnn_sha256']))
-            catalog['manifests']['photo-depth-vulkan-mnn'] = manifest
-            catalog_path.write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8')
         (ASSETS / 'LICENSE-DepthAnythingV2-Small.txt').write_bytes(
             (ROOT / 'models/licenses/DepthAnythingV2_Apache-2.0.txt').read_bytes())
         print(f'Installed depth model {manifest["mnn_sha256"][:12]} -> {ASSETS}')

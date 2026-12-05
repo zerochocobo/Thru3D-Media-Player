@@ -68,3 +68,7 @@ Picture plugins convert the pinned [Anime4K GLSL sources](anime4k/source-lock.js
 ## Project and importer notices
 
 Thru3D frame interpolation has its own GPL-3.0 notice in thru3d/FRAME-INTERPOLATION.txt and project license in thru3d/LICENSE, with MVTools algorithm-reference attribution. The original AMD FidelityFX FSR and AssetStudio MIT notices are retained with their source references and Unity importer notice; preserve these together with the project root GPL license.
+
+## DA360 and Gaussian splats
+
+DA360 Small code is MIT (Insta360 Research Team), weights Apache-2.0; see player-licenses/da360.txt and player-licenses/model-adaptations.txt. External model contracts/pins are retained without weights. The Gaussian rasterizer/sorter adapts MIT ReconWorldLab GDGS revision c22024b33a24e06d8629c654825fabd0485b2dba; preserve [its license](../app/godot/addons/gdgs/LICENSE).

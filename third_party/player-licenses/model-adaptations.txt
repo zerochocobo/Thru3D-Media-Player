@@ -33,3 +33,19 @@ The deployment approach also references NeoNatural/xr-3d-viewer (GPL-3.0),
 revision 283c0180af0f4a7c96e182bfcda7fdec12d7d143, tools/convert_zipdepth.py.
 Model/source hashes and numeric validation are in models/manifest/zipdepth_video.json,
 models/manifest/zipdepth_video_compat.json and models/manifest/zipdepth_photo.json.
+
+DA360 Small (360 panorama depth)
+Insta360 Research Team
+https://github.com/antigravity-tech/DA360
+Revision: a0e9d33d9bcfabd6842b255e4ce0ba728db52853
+https://huggingface.co/hljiang/DA360 (DA360_small.pth)
+License: MIT for the code (see da360.txt); Apache-2.0 for the weights, as
+labelled on Hugging Face (see depth.txt). The network includes Depth Anything V2
+and DINOv2 code (Apache-2.0) and its weights start from Depth Anything V2 Small.
+Thru3D exports the Small checkpoint for whole 2:1 equirectangular pictures: the
+equirectangular padding is rewritten as slices and concatenations, attention is
+split by head, the 14x14 patch embedding runs as a 1x1 convolution, and the
+weights are stored in 8 bits. The graph for Vulkan GPUs runs the network at
+728x364 inside and spells out LayerNorm. The bundled models are not unmodified
+upstream checkpoints. Model/source hashes and numeric validation are in
+models/manifest/da360_panorama.json and models/manifest/da360_panorama_vulkan.json.

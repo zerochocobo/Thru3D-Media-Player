@@ -33,6 +33,18 @@ internal object DepthNative {
     @JvmStatic external fun processPhoto(handle: Long, rgb: ByteBuffer, near: ByteBuffer, x: Int, y: Int, width: Int, height: Int): String
     /** Video-model ROI without temporal history; distinct from the still-photo model entry point. */
     @JvmStatic external fun processPortrait(handle: Long, rgb: ByteBuffer, near: ByteBuffer, x: Int, y: Int, width: Int, height: Int): String
+    /** The GPU backend is OpenCL (not Vulkan): the quality photo model runs here. The first call probes the GPU runtimes. */
+    @JvmStatic external fun openClAvailable(): Boolean
+    /** The panorama model runs here (an OpenCL GPU). The first call probes the GPU runtimes. */
+    @JvmStatic external fun panoramaSupported(): Boolean
+    /** 360 panorama model (DA360 Small, 1036x518, OpenCL only: throws on Vulkan devices). */
+    @JvmStatic external fun createPanorama(assets: AssetManager, cacheDirectory: String?): Long
+    /** The panorama graph's GPU programs are compiled in [cacheDirectory] (false before the first conversion). */
+    @JvmStatic external fun panoramaPrepared(assets: AssetManager, cacheDirectory: String?): Boolean
+    /** Whole equirectangular picture, rgb float32 CHW [0,1] 1036x518 -> near float32 1036x518 [0,1]. */
+    @JvmStatic external fun processPanorama(handle: Long, rgb: ByteBuffer, near: ByteBuffer): String
+    /** CPU: the omnidirectional stereo pair (2 * width x height RGBA8, left eye left) of one eye's colour. Returns µs. */
+    @JvmStatic external fun panoStereo(rgba: ByteBuffer, width: Int, height: Int, near: ByteBuffer, nw: Int, nh: Int, strength: Float, pair: ByteBuffer): Long
     @JvmStatic external fun close(handle: Long)
     /** Video model from a file (debug A/B of the input size), same session setup as [create]. */
     @JvmStatic external fun createFromFile(modelPath: String, cacheDirectory: String?): Long

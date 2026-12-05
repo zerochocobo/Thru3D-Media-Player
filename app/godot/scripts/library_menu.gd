@@ -238,6 +238,7 @@ const EDITOR_SYSTEM_KEYBOARD := 94
 const SIBLING_PREVIOUS := 95
 const SIBLING_NEXT := 96
 var _usb_takeover_pending := false
+const USB_RECONNECT := "USB drive changed; open it again from Local files"
 const USB_BUSY_EJECT := "USB device is in use; eject it in system settings, then retry"
 var view_mode := "grid"
 var _position_to_restore := {}
@@ -634,7 +635,8 @@ func _file_browsing_plain() -> bool:
 	return not (image_picker_mode or audio_import_mode or subtitle_picker_mode or voice_picker_mode or scene_picker_mode)
 
 func _voice_sample_source(row: Dictionary) -> bool:
-	if scene_picker_mode: return row.get("kind", "") == "scene"
+	if scene_picker_mode:
+		return row.get("kind", "") == "scene" and preload("res://scripts/scene_import/scene_import_library.gd").supported(str(row.get("title", "")), str(row.get("uri", "")))
 	return row.get("kind", "video") in ["video", "audio"]
 
 func begin_scene_picker() -> void:
@@ -2310,6 +2312,10 @@ func _on_media_list(id: int, payload: String) -> void:
 		if kind == "cloud": file_actions.cloud_failed()
 		status = str(result.get("error", "Error")).left(80)
 		if kind == "cloud": cloud_error.receive(result)
+		# A folder from an earlier USB session (home, favorites) whose disk cannot be reopened now:
+		# list the storage roots, where the drive is entered again, and keep the reason visible.
+		if kind == "local" and status == USB_RECONNECT and section == Section.LOCAL 				and str(result.get("path", "")) == _local_path() and _local_path().begins_with("usb://"):
+			open_usb_reconnect()
 	else:
 		match kind:
 			"cloud":
@@ -2331,6 +2337,9 @@ func _on_media_list(id: int, payload: String) -> void:
 				_position_to_restore = {} if browse_memory.locked() else _cloud_requested_position.duplicate(true)
 			"local":
 				if str(result.get("path", "")) == _local_path():
+					# An old USB session's folder now lives under the current session; later actions use that.
+					if str(result.get("live_path", "")).begins_with("usb://") and not _local_stack.is_empty():
+						_local_stack[-1]["id"] = str(result.live_path)
 					_local_entries = result.get("entries", [])
 					directory_artwork.accept(_artwork_location() if section == Section.LOCAL else {}, result)
 					_local_volumes = result.get("volumes", _local_entries.filter(func(entry): return entry.get("volume",false)) if _local_path().is_empty() else _local_volumes)
@@ -2423,6 +2432,17 @@ func _takeover_usb() -> void:
 	if not _can_takeover_usb(): return
 	file_actions.reset()
 	_request("local", platform.media_local_usb_takeover(_local_path()))
+	refresh()
+
+## An old USB session's file or folder could not be reopened: the storage roots, where the drive
+## is entered again, with the reason kept until the next action (like the stop notice).
+func open_usb_reconnect() -> void:
+	file_actions.reset()
+	section = Section.LOCAL
+	scroll = 0.0
+	_local_stack.clear(); _local_entries = []
+	_load_section()
+	_local_release_notice = USB_RECONNECT; status = USB_RECONNECT
 	refresh()
 
 ## From a PICO provider failure: list the volumes, then take over the app's own USB entry once.
@@ -2971,7 +2991,8 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		row.kind = "book"; row.icon = "book"
 	if entry.get("kind", "") == "audio" or AudioCatalog.supported(str(entry.title)):
 		row.kind = "audio"; row.icon = "music"
-	if entry.get("kind", "") == "scene" or preload("res://scripts/scene_import/scene_import_library.gd").supported(str(entry.title)):
+	if entry.get("kind", "") == "scene" or preload("res://scripts/scene_import/scene_import_library.gd").supported(str(entry.title)) \
+		or preload("res://scripts/scene_import/scene_props_library.gd").viewable(str(entry.title), str(entry.get("uri", ""))):
 		row.kind = "scene"; row.icon = "cube"
 	if subtitle:
 		row.kind = "subtitle"; row.icon = "subtitle"
@@ -3422,10 +3443,10 @@ func _choose(row: Dictionary) -> void:
 	if row.get("kind") == "scene" and _file_browsing_plain() and row.has("uri") and not str(row.uri).is_empty():
 		_save_folder_position(row)
 		model_file_chosen.emit(str(row.uri), str(row.get("title", "")), int(row.get("size", -1))); return
+	if row.has("search_result") and cloud_search.choose(row): return
 	if not subtitle_picker_mode and row.get("kind") in ["subtitle", "scene"]: return
 	if directory_music.choose(row): return
 	if collections.choose(row): return
-	if cloud_search.choose(row): return
 	if account_panel.choose(row): return
 	if section == Section.LOCAL and local_library.choose(row): return
 	if row.has("online_history"):
@@ -4869,6 +4890,7 @@ var diagnostic_quick := {}
 const DIAGNOSTIC_CATEGORIES := [["playback", "Playback"], ["picture", "Picture or 3D"], ["audio_subtitles", "Audio or subtitles"],
 	["files_network", "Files or network"], ["web", "Web browser"], ["crash", "Crash or freeze"], ["controls", "Controls"], ["other", "Other"]]
 const DIAGNOSTIC_NOTE_LIMIT := 200
+var _note_refresh_queued := false
 const DIAGNOSTIC_COMPACT_HINT := "Frame-rate lines every 10 s and whenever playback struggles; warnings and errors all kept"
 func _diagnostic_rows(state: Dictionary) -> Array:
 	var header := {"title": I18n.t("Report a problem"), "group_header": true, "diagnostic_group": true,
@@ -4920,10 +4942,19 @@ func request_quick_diagnostic(identity: String, action: String, report: Dictiona
 	setting_changed.emit("diagnostic_quick", {"identity": identity, "action": action, "report": report})
 
 ## The note is typed on the system keyboard; each change goes to the owner, which keeps the draft.
+## Voice input rewrites the whole note one key at a time (thousands of keys a second on PICO), so the
+## page is rebuilt at most once a frame instead of once a key.
 func _edit_diagnostic_note(current: String) -> void:
 	var update := func(value: String) -> void:
-		setting_changed.emit("diagnostic_note", value); refresh()
+		setting_changed.emit("diagnostic_note", value)
+		if not _note_refresh_queued:
+			_note_refresh_queued = true
+			_refresh_after_note.call_deferred()
 	system_text_input.begin("diagnostic_note", current, DIAGNOSTIC_NOTE_LIMIT, update, update)
+
+func _refresh_after_note() -> void:
+	_note_refresh_queued = false
+	refresh()
 
 func _display_settings_group(group: String, title: String) -> Dictionary:
 	return {"title": I18n.t(title), "group_header": true, "display_settings_group": group,

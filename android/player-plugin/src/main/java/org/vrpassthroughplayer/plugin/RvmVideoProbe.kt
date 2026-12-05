@@ -57,11 +57,14 @@ internal class RvmVideoProbe(
     @Volatile var processMs = 0.0; private set
     @Volatile var drainMs = 0.0; private set
     @Volatile var idleMs = 0.0; private set
+    // Frame handed to the model -> its mask ready (exponential average, ms). Exported per playback window.
+    @Volatile var lagMs = 0.0; private set
     private var lastDrainEnd = 0L
     private val timeline = FrameTimeline()
     private val abPairs = if (BuildConfig.RVM_DISTILL_AB) RvmAbTrace("pair_us") else null
     fun stats(): Map<String, Any> = mapOf("rvm_timeline" to timeline.json(), "rvm_process_ms_avg" to processMs, "rvm_drain_ms_avg" to drainMs,
-        "rvm_idle_ms_avg" to idleMs, "rvm_pending_replaced" to skipped)
+        "rvm_idle_ms_avg" to idleMs, "rvm_pending_replaced" to skipped, "rvm_masks" to synchronized(lock) { count },
+        "rvm_lag_ms_avg" to lagMs)
 
     /** Do not consume the paused source's only frame while the runtime is still preparing. */
     fun isReady(): Boolean = synchronized(lock) { !closed && runtime != null }
@@ -278,6 +281,10 @@ internal class RvmVideoProbe(
         } finally {
             lastDrainEnd = System.nanoTime()
             drainMs = drainMs * 0.9 + (lastDrainEnd - drainStart) / 1e6 * 0.1
+            if (measured) {
+                val lag = (lastDrainEnd - input.submittedNs) / 1e6
+                lagMs = if (lagMs == 0.0) lag else lagMs * 0.9 + lag * 0.1
+            }
             if (measured) timeline.record(readback, input.scoutShared != null || input.scoutLeft != null,
                 (drainStart - input.submittedNs) / 1e6, (lastDrainEnd - drainStart) / 1e6, (lastDrainEnd - input.submittedNs) / 1e6)
             input.releaseBuffers() // after the main and scout inferences of this input

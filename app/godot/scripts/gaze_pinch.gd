@@ -33,6 +33,17 @@ const DRAG_GAIN := 2.0
 const DRAG_HOLD := 0.03
 const SUMMARY_SECONDS := 60.0
 const GAZE_HOLD := 1.0
+## The eyes never rest still: a fixation shakes about a degree (the trackers' noise and the eyes' own
+## tremor), and the dot drawn at the gaze shows it as a dot hopping around a small patch. PICO's system
+## draws no dot, so its jitter goes unseen there. The ray is smoothed in the head's frame, so a head
+## turn moves it at once: while it stays within FOLLOW_FROM degrees of the smoothed ray it eases over
+## SMOOTH_SECONDS; from there to FOLLOW_AT it follows faster, and a jump past FOLLOW_AT (a glance to
+## another button) is taken at once.
+const SMOOTH_SECONDS := 0.12
+const FOLLOW_FROM := 1.5
+const FOLLOW_AT := 6.0
+## For the log: frame-to-frame turns under this many degrees count as the eyes resting.
+const JITTER_LIMIT := 3.0
 ## A held pinch that turned the ray more than this counts as a drag in the summary.
 const DRAG_LOG_DEGREES := 2.0
 ## The plugin's gaze_pinch_state() & 3; bit 4 says the runtime's hand interaction is on too.
@@ -56,6 +67,9 @@ var _no_gaze_reported := false
 var _last_gaze: Variant = null
 ## Seconds since the eyes last gave a ray, while they have given one before.
 var _gaze_gap := 0.0
+## The smoothed gaze direction in the head's frame, and this frame's raw one, or null.
+var _smooth_local: Variant = null
+var _raw_local: Variant = null
 ## The current minute.
 var _minute := {}
 
@@ -188,7 +202,8 @@ func owns_hands() -> bool: return state == ON and _gaze_reported
 ## taken off): no gaze is read then, which is not the eyes failing, so it counts as neither a gap
 ## nor a frame without gaze (Y7CW678K: a 6.5 s system overlay logged as the longest gap). The
 ## old ray is dropped rather than held into the refocus.
-func track(gaze: Variant, delta: float, focused := true) -> Variant:
+## `head` is the head's world basis: the smoothing works in it (SMOOTH_SECONDS).
+func track(gaze: Variant, delta: float, focused := true, head := Basis.IDENTITY) -> Variant:
 	if state != ON or not is_finite(delta): return gaze
 	var step := clampf(delta, 0.0, 0.1)
 	_elapsed += step
@@ -197,6 +212,8 @@ func track(gaze: Variant, delta: float, focused := true) -> Variant:
 		_minute.unfocused_ms += int(step * 1000.0)
 		_last_gaze = null
 		_gaze_gap = 0.0
+		_smooth_local = null
+		_raw_local = null
 		if _minute.seconds >= SUMMARY_SECONDS: _flush()
 		return null
 	_minute.frames += 1
@@ -205,6 +222,7 @@ func track(gaze: Variant, delta: float, focused := true) -> Variant:
 		_gaze_gap += step
 		_minute.longest_gap_ms = maxi(_minute.longest_gap_ms, int(_gaze_gap * 1000.0))
 	if gaze != null:
+		gaze = _smooth(gaze, step, head)
 		_last_gaze = gaze
 		_gaze_gap = 0.0
 		_minute.gaze_frames += 1
@@ -216,7 +234,35 @@ func track(gaze: Variant, delta: float, focused := true) -> Variant:
 		Log.record("gaze_pinch", {"phase": "no_gaze", "permission": _granted()})
 	if _minute.seconds >= SUMMARY_SECONDS: _flush()
 	if gaze == null and _last_gaze != null and _gaze_gap <= GAZE_HOLD: return _last_gaze
+	if gaze == null and _gaze_gap > GAZE_HOLD:
+		_smooth_local = null
+		_raw_local = null
 	return gaze
+
+## The gaze ray with its direction smoothed in the head's frame (SMOOTH_SECONDS); the origin stays.
+func _smooth(gaze: Array, step: float, head: Basis) -> Array:
+	var basis := head.orthonormalized() if head.is_finite() and head.determinant() > 0.000001 else Basis.IDENTITY
+	var raw: Vector3 = basis.inverse() * (gaze[1] as Vector3)
+	var previous_raw: Variant = _raw_local
+	_raw_local = raw
+	if _smooth_local == null:
+		_smooth_local = raw
+		return gaze
+	var smoothed: Vector3 = _smooth_local
+	var apart := rad_to_deg(smoothed.angle_to(raw))
+	var follow := 1.0 - exp(-step / SMOOTH_SECONDS)
+	if apart >= FOLLOW_AT or apart < 0.0001: follow = 1.0
+	elif apart > FOLLOW_FROM: follow = lerpf(follow, 1.0, smoothstep(FOLLOW_FROM, FOLLOW_AT, apart))
+	var next := raw if follow >= 1.0 else smoothed.slerp(raw, follow).normalized()
+	if previous_raw is Vector3:
+		var raw_turn := rad_to_deg((previous_raw as Vector3).angle_to(raw))
+		if raw_turn < JITTER_LIMIT:
+			_minute.rest_frames += 1
+			_minute.raw_turn += raw_turn
+			_minute.smoothed_turn += rad_to_deg(smoothed.angle_to(next))
+	_smooth_local = next
+	if follow >= 1.0: return gaze
+	return [gaze[0], (basis * next).normalized()]
 
 ## The minute so far: how much of it had gaze, and what the gaze pinches did.
 func _flush() -> void:
@@ -226,12 +272,15 @@ func _flush() -> void:
 		"presses": minute.presses, "presses_without_point": minute.presses_without_point, "drags": minute.drags,
 		"system_frames": minute.system_frames, "system_missing_frames": minute.system_missing_frames, "system_open_highs": minute.system_open_highs,
 		"runtime_presses": minute.runtime_presses, "gaze_gaps": minute.gaze_gaps, "longest_gap_ms": minute.longest_gap_ms, "joint_missing_frames": minute.joint_missing_frames,
-		"max_drag_degrees": minute.max_drag_degrees, "unfocused_ms": minute.unfocused_ms})
+		"max_drag_degrees": minute.max_drag_degrees, "unfocused_ms": minute.unfocused_ms,
+		"jitter_mdeg": int(round(1000.0 * minute.raw_turn / maxf(minute.rest_frames, 1))),
+		"smoothed_jitter_mdeg": int(round(1000.0 * minute.smoothed_turn / maxf(minute.rest_frames, 1)))})
 
 static func _fresh_minute() -> Dictionary:
 	return {"seconds": 0.0, "frames": 0, "gaze_frames": 0, "presses": 0, "presses_without_point": 0, "drags": 0,
 		"system_frames": 0, "system_missing_frames": 0, "system_open_highs": 0,
-		"runtime_presses": 0, "gaze_gaps": 0, "longest_gap_ms": 0, "joint_missing_frames": 0, "max_drag_degrees": 0.0, "unfocused_ms": 0}
+		"runtime_presses": 0, "gaze_gaps": 0, "longest_gap_ms": 0, "joint_missing_frames": 0, "max_drag_degrees": 0.0, "unfocused_ms": 0,
+		"rest_frames": 0, "raw_turn": 0.0, "smoothed_turn": 0.0}
 
 ## Never restarts: there is no guard any more.
 func tick(_delta: float, _focused: bool) -> bool: return false

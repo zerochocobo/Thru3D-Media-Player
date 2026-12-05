@@ -321,6 +321,21 @@ func _run() -> void:
 				_check(shown.decompress() == OK and shown.get_pixel(1024, 1024).is_equal_approx(Color.from_hsv(fmod(3 * 0.17, 1.0), 0.6, 0.8)) or _near(shown.get_pixel(1024, 1024), Color.from_hsv(fmod(3 * 0.17, 1.0), 0.6, 0.8)), "Compressed texture decodes back to its colour")
 			_check(squeezed.info.stats.texture_bytes * 4 < 30 * 1024 * 1024, "Compressed textures count at a fraction of their decoded size (%d bytes)" % squeezed.info.stats.texture_bytes)
 			squeezed.root.free()
+		# Smooth dark shading: ETC1 blocks alone shift its hue in visible patches.
+		var ramp := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+		for y in 64:
+			for x in 64: ramp.set_pixel(x, y, Color8(20 + x / 4, 30 + y / 5, 90 + (x + y) / 6))
+		var ramp_back := Loader._compressed(ImageTexture.create_from_image(ramp), false).get_image()
+		var ramp_worst := 255
+		if ramp_back.get_format() == Image.FORMAT_ETC2_RGB8 and ramp_back.decompress() == OK:
+			ramp_back.convert(Image.FORMAT_RGBA8)
+			ramp_worst = 0
+			for y in 64:
+				for x in 64:
+					var a := ramp.get_pixel(x, y)
+					var b := ramp_back.get_pixel(x, y)
+					ramp_worst = maxi(ramp_worst, roundi(maxf(maxf(absf(a.r - b.r), absf(a.g - b.g)), absf(a.b - b.b)) * 255.0))
+		_check(ramp_worst <= 3, "Smooth dark shading keeps its colour when compressed (worst %d)" % ramp_worst)
 		Loader.texture_encoder = Callable()
 	else:
 		print("Scene import: native tool not built; texture compression not checked")

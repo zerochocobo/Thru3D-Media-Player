@@ -2,6 +2,8 @@
 #include <MNN/Interpreter.hpp>
 #include <stdexcept>
 #include <cstdlib>
+#include <utility>
+#include <string>
 #if defined(__ANDROID__)
 #include <sys/system_properties.h>
 #endif
@@ -11,7 +13,15 @@ namespace quest {
 // Keep working OpenCL devices unchanged; never treat MNN's CPU backup as a GPU.
 inline MNNForwardType mnn_gpu_backend() {
     static const MNNForwardType selected = [] {
-        for (auto type : {MNN_FORWARD_OPENCL, MNN_FORWARD_VULKAN}) {
+        MNNForwardType order[] = {MNN_FORWARD_OPENCL, MNN_FORWARD_VULKAN};
+#if defined(__ANDROID__)
+        // Diagnostics: run Quest 2's Vulkan graphs on an OpenCL headset (Quest 3) for a comparison.
+        // adb shell setprop debug.vrpp.mnn.backend vulkan, then restart the player.
+        char forced[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.vrpp.mnn.backend", forced) > 0 && std::string(forced) == "vulkan")
+            std::swap(order[0], order[1]);
+#endif
+        for (auto type : order) {
             MNN::ScheduleConfig config;
             config.type = type;
             config.numThread = MNN_GPU_TUNING_NONE;

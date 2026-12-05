@@ -516,7 +516,8 @@ internal object DlnaClient {
     }
 
     fun isVideoName(name: String) = name.substringBefore('?').substringAfterLast('.', "").lowercase() in VIDEO_EXTENSIONS
-    val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mk3d", "mov", "m4v", "webm", "ts", "m2ts", "mts", "iso", "avi", "wmv", "flv", "mpg", "mpeg", "vob")
+    val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mk3d", "mov", "m4v", "webm", "ts", "m2ts", "mts", "iso", "avi", "wmv", "flv", "mpg", "mpeg", "vob",
+        "3gp", "rmvb", "rm", "f4v", "asf")
 
     /** Cover picture the server offers for an item: upnp:albumArtURI, else an image resource
      * (DLNA thumbnail). Never derived from the video itself. */

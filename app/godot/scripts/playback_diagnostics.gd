@@ -31,6 +31,18 @@ static func eye_sample(status: Dictionary, pair: Dictionary) -> Dictionary:
 		if status.has(key): sample[key] = int(status[key])
 	return sample
 
+## AI cut-out (RVM): masks the model finished, newer frames that replaced a waiting one, the smoothed
+## frame -> mask delay (the layer's own capture -> shown delay when the video is on the layer) and
+## inference time. Absent while no cut-out runs.
+static func mask_sample(status: Dictionary) -> Dictionary:
+	if not status.has("rvm_masks"): return {}
+	var lag := float(status.get("rvm_lag_ms_avg", 0.0))
+	for key in ["layer_copy", "layer_fanout"]:
+		var layer: Variant = status.get(key)
+		if layer is Dictionary and float(layer.get("mask_latency_ms", 0.0)) > 0.0: lag = float(layer.mask_latency_ms)
+	return {"rvm_masks": int(status.rvm_masks), "rvm_replaced": int(status.get("rvm_pending_replaced", 0)),
+		"mask_lag_ms": lag, "rvm_ms": float(status.get("rvm_process_ms_avg", 0.0))}
+
 var _start_ms := -1
 var _start := {}
 var _latest := {}
@@ -98,6 +110,13 @@ func _finish(now_ms: int) -> Dictionary:
 	if _latest.has("copy_drawn"):
 		event["copy_fps"] = snappedf(maxi(0, int(_latest.copy_drawn) - int(_start.get("copy_drawn", 0))) / seconds, 0.1)
 		for key in LATEST_KEYS: event[key] = _latest.get(key)
+	if _latest.has("rvm_masks"):
+		# A new model (another file, a reopen) restarts the counts: a negative step counts as none.
+		if _start.has("rvm_masks"):
+			event["mask_fps"] = snappedf(maxi(0, int(_latest.rvm_masks) - int(_start.rvm_masks)) / seconds, 0.1)
+			event["mask_replaced"] = maxi(0, int(_latest.get("rvm_replaced", 0)) - int(_start.get("rvm_replaced", 0)))
+		event["mask_lag_ms"] = roundi(float(_latest.get("mask_lag_ms", 0.0)))
+		event["rvm_ms"] = snappedf(float(_latest.get("rvm_ms", 0.0)), 0.1)
 	event["container_fps"] = _latest.get("container_fps", "")
 	event["avsync"] = _latest.get("avsync", "")
 	event["cache_ticks"] = _cache_ticks

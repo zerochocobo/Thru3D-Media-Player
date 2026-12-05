@@ -179,6 +179,24 @@ func _run() -> void:
 	menu._activate(Menu.USB_TAKEOVER)
 	check(requested == ["usb_takeover"], "The control bar takeover works without opening the failure dialog")
 	menu.state_provider = offer_state; menu.dismiss()
+	var stale_report := {"code": "MPV_LOCAL_SOURCE_FAILED", "detail": Main.USB_RECONNECT, "message": Main.USB_RECONNECT}
+	check(Main.usb_reconnect_offer("usb://old/0-2048-0123456789abcdef/a.mkv", "", stale_report), "An old USB session that cannot be reopened offers Local files")
+	check(not Main.usb_reconnect_offer("usb://old/0-2048/a.mkv", "", {"detail": "USB storage unavailable"}) 		and not Main.usb_reconnect_offer("file:///sdcard/a.mkv", "", stale_report) 		and not Main.usb_reconnect_offer("usb://old/0-2048/a.mkv", "MISSING", stale_report), "Other USB failures and sources keep their own error")
+	check(I18n.t(Main.USB_RECONNECT_ERROR) != Main.USB_RECONNECT_ERROR or I18n.language == "en", "The reconnect guidance is translated")
+	requested.clear()
+	menu.state_provider = func(): return offer_state.call().merged({"usb_reconnect_offer": true, "error": "x", "has_video": true}, true)
+	menu.refresh()
+	var bar_reconnect: Array = menu._buttons.filter(func(button): return button.target == Menu.USB_TAKEOVER)
+	check(bar_reconnect.size() == 1 and bar_reconnect[0].node.get_child(0).text.contains(I18n.t("Local files")), "The control bar offers Local files beside the failure entry")
+	menu._activate(Menu.USB_TAKEOVER)
+	check(requested == ["usb_reconnect"], "Local files reopens the drive list instead of a takeover")
+	requested.clear()
+	menu.show_playback_error()
+	var panel_reconnect: Array = menu._buttons.filter(func(button): return button.target == Menu.USB_TAKEOVER)
+	check(panel_reconnect.size() == 1, "The failure dialog offers the same Local files step")
+	menu._activate(Menu.USB_TAKEOVER)
+	check(requested == ["usb_reconnect"] and not menu._failure_open, "The dialog step closes the dialog")
+	menu.state_provider = offer_state; menu.dismiss()
 	menu.dismiss()
 	# The failure's log in one tap: the button follows its upload; the owner sends each failure once.
 	var upload := {}
@@ -254,7 +272,19 @@ func _run() -> void:
 	video.local_uri = "smb://saved/restart.ts"; video.media.begin(35); video.media.frame_counter = 5; video.control.observed_position_ms = 28780; menu.dismiss()
 	video._on_error(35, JSON.stringify({"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "source_frame_lost"}))
 	check(video._recover and video._recover_ms == 29780 and not menu.visible, "A decoder restart that loses queued frames reopens too")
-	video._recover = false; video.local_uri = "smb://saved/ordinary.mkv"
+	# ZQE67AJW: a jump past a size change fails before the seek lands; reopen at the seek target, not the clock before it.
+	video._recover = false; video.local_uri = "smb://saved/jump.mp4"; video.media.begin(36); video.media.frame_counter = 5
+	video.control.observed_position_ms = 3000; video.control.seek_absolute(258244); video.control.take_pending(); menu.dismiss()
+	video._on_error(36, splice)
+	check(video._recover and video._recover_ms == 258244 and video.control.in_flight == 0 and not menu.visible, "A size change during a seek reopens at the seek target")
+	video._recover = false; video.media.begin(37); video.media.frame_counter = 5; video.control.observed_position_ms = 258300
+	video._on_error(37, splice)
+	check(video._recover and video._recover_ms == 262300, "The seek target failing again steps further on")
+	video._recover = false; video.media.begin(38); video.media.frame_counter = 5; video.control.observed_position_ms = 3000
+	video.control.seek_absolute(996616); menu.dismiss()
+	video._on_error(38, JSON.stringify({"code": "MPV_GL_CONTEXT_RECREATED"}))
+	check(video._recover and video._recover_ms == 996616, "A context loss before a queued seek runs reopens at its target")
+	video._recover = false; video._format_recovery = ["", 0, 0]; video.local_uri = "smb://saved/ordinary.mkv"
 	video.media.begin(12); video._waiting_first = true; video._output_deadline_ms = 500
 	# H9AANRYT: the timeout record says whether the bytes the picture needed were arriving.
 	video._loading_started_ms = 100; video._loading_progress_ms = 0

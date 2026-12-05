@@ -152,6 +152,11 @@ func _run() -> void:
 	check(viewer.active and viewer.origin == "decor", "A card on the decorating page opens the viewer")
 	viewer.close()
 	check(menu.visible and menu.view == "decor", "Closing returns to the decorating page")
+	menu.dismiss()
+	main.recent_menu.model_file_chosen.emit(path.get_base_dir().path_join("missing.sog"), "missing.sog", 128)
+	check(viewer.active and viewer.origin == "library" and not menu.visible, "Gaussian file opens the viewer directly")
+	check(viewer.status == "Could not copy file", "Missing Gaussian file reports an error in the viewer")
+	viewer.close()
 	_finish()
 
 func _finish() -> void:

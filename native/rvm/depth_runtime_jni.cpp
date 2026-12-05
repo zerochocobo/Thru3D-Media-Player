@@ -8,6 +8,7 @@
 #include "depth_input_lift.h"
 #include "picture_bars.h"
 #include "photo_depth.h"
+#include "pano_stereo.h"
 #include "mnn_gpu.h"
 #include <MNN/Interpreter.hpp>
 #include <MNN/MNNForwardType.h>
@@ -40,12 +41,17 @@ extern "C" void vrpp_set_vk_priority(int priority);
 namespace {
 constexpr const char* kModelAsset = "depth-mnn/depth.mnn";
 constexpr const char* kCompatibleModelAsset = "depth-mnn/depth_compat.mnn";
+// DA2 Small: OpenCL only. Vulkan headsets (Quest 2) convert photos with the fast ZipDepth graph
+// alone; their DA2 graph (prepare_depth_mnn.py --photo --vulkan) is no longer packaged (2026-12-05).
 constexpr const char* kPhotoModelAsset = "depth-mnn/photo_depth.mnn";
-// Same network for the Vulkan fallback: MNN's Vulkan backend places the OpenCL graph's LayerNorm
-// and batched attention products on the CPU (see prepare_depth_mnn.py --photo --vulkan).
-constexpr const char* kPhotoVulkanModelAsset = "depth-mnn/photo_depth_vulkan.mnn";
 // Convolutional, so one graph serves OpenCL and Vulkan (prepare_zipdepth_mnn.py --photo).
 constexpr const char* kPhotoFastModelAsset = "depth-mnn/photo_fast.mnn";
+// 360 panoramas: DA360 Small, a whole 2:1 picture at 1036x518, 8-bit weights (prepare_pano_depth_mnn.py).
+// OpenCL only: the Vulkan backend would need its own graph.
+constexpr const char* kPanoModelAsset = "depth-mnn/pano_depth.mnn";
+// Vulkan headsets (Quest 2): attention as per-head 2D products and LayerNorm spelt out, so MNN Vulkan keeps
+// every op on the GPU (tools/models/export_pano_depth_onnx.py --vulkan). Same network and 8-bit weights.
+constexpr const char* kPanoVulkanModelAsset = "depth-mnn/pano_depth_vulkan.mnn";
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -204,8 +210,8 @@ struct Depth final {
         src_host.reset(new MNN::Tensor(src, MNN::Tensor::CAFFE));
         out_host.reset(new MNN::Tensor(out, MNN::Tensor::CAFFE));
         std::memset(src_host->host<float>(), 0, src_host->size());
-        // The LOW-priority Vulkan photo model takes 5 s a run on Quest 2, and the audit is one more
-        // run before the first picture. Placement depends on this library, the model and the device:
+        // A LOW-priority Vulkan photo run is slow on Quest 2 (5 s for the DA2 graph it used to load),
+        // and the audit is one more run before the first picture. Placement depends on this library, the model and the device:
         // one passed audit per installed build is recorded beside the program cache.
         // (Auditing the first real inference instead returned a constant map: do not read the
         // output of a callback run on Vulkan.)
@@ -435,7 +441,8 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_createPhotoFast(JNIEnv* env, jcl
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_DepthNative_createPhoto(JNIEnv* env, jclass, jobject assets, jstring directory) {
     try {
-        const auto model = open_model(env, assets, quest::mnn_uses_vulkan() ? kPhotoVulkanModelAsset : kPhotoModelAsset);
+        require(!quest::mnn_uses_vulkan(), "Quality photo depth needs OpenCL");
+        const auto model = open_model(env, assets, kPhotoModelAsset);
         const void* data = AAsset_getBuffer(model.get());
         const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
         auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory), true, true), true, true);
@@ -444,6 +451,95 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_createPhoto(JNIEnv* env, jclass,
         const jlong handle = next_handle++;
         registry.emplace_back(handle, std::move(depth));
         return handle;
+    } catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+
+// Whether the GPU backend is OpenCL: the quality photo model (DA2) runs only there.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_openClAvailable(JNIEnv*, jclass) {
+    try { return quest::mnn_uses_vulkan() ? JNI_FALSE : JNI_TRUE; }
+    catch (...) { return JNI_FALSE; }
+}
+
+// Whether this headset runs the panorama model at all: either GPU backend has its graph.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_panoramaSupported(JNIEnv*, jclass) {
+    try { quest::mnn_gpu_backend(); return JNI_TRUE; }
+    catch (...) { return JNI_FALSE; }
+}
+
+// Whether this headset's panorama graph has its compiled GPU programs in [directory] already. Without them
+// the first conversion after install builds them first (Quest 3: about 10 s more), which the menu says.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_panoramaPrepared(JNIEnv* env, jclass, jobject assets, jstring directory) {
+    try {
+        const auto model = open_model(env, assets, quest::mnn_uses_vulkan() ? kPanoVulkanModelAsset : kPanoModelAsset);
+        const void* data = AAsset_getBuffer(model.get());
+        const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
+        std::ifstream cache(cache_path(data, bytes, text(env, directory), true, true), std::ios::binary | std::ios::ate);
+        return cache && cache.tellg() > 0 ? JNI_TRUE : JNI_FALSE;
+    } catch (...) { return JNI_FALSE; }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_createPanorama(JNIEnv* env, jclass, jobject assets, jstring directory) {
+    try {
+        const auto model = open_model(env, assets, quest::mnn_uses_vulkan() ? kPanoVulkanModelAsset : kPanoModelAsset);
+        const void* data = AAsset_getBuffer(model.get());
+        const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
+        auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory), true, true), true, true);
+        require(depth->width == 1036 && depth->height == 518, "Panorama depth model shape differs");
+        std::lock_guard<std::mutex> guard(registry_mutex);
+        const jlong handle = next_handle++;
+        registry.emplace_back(handle, std::move(depth));
+        return handle;
+    } catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+
+/** rgb: float32 CHW 1036x518 in [0, 1], the whole panorama. near: float32 1036x518 in [0, 1] (pano_near_map). */
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_processPanorama(JNIEnv* env, jclass, jlong handle, jobject rgb, jobject near) {
+    try {
+        const auto depth = find(handle);
+        require(depth->photo && depth->width == 1036 && depth->height == 518, "Panorama processing needs the panorama model");
+        std::unique_lock<std::mutex> guard(depth->operation, std::try_to_lock);
+        require(guard.owns_lock(), "Depth runtime busy; no requests queued");
+        const size_t plane = static_cast<size_t>(depth->width) * depth->height;
+        const float* input = checked_rgb(env, rgb, plane);
+        float* output = direct(env, near, plane);
+        const auto started = std::chrono::steady_clock::now();
+        depth->infer(input);
+        const auto inferred = std::chrono::steady_clock::now();
+        quest::pano_near_map(depth->out_host->host<float>(), depth->width, depth->height, output);
+        ++depth->frames;
+        depth->stabilize_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - inferred).count();
+        depth->last_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        std::ostringstream json;
+        json << "{\"state\":\"" << (depth->closed.load() ? "stale" : "ready") << "\",\"depth_ms\":" << depth->last_ms
+             << ",\"normalize_ms\":" << depth->stabilize_ms << ',' << infer_stages(*depth) << '}';
+        return env->NewStringUTF(json.str().c_str());
+    } catch (const std::exception& error) { fail(env, error.what()); return nullptr; }
+}
+
+/** CPU, any thread: the omnidirectional stereo pair of a panorama. rgba: width x height RGBA8 (one eye's
+ * colour, 2:1), near: nw x nh float32 from processPanorama, pair: 2 * width x height RGBA8 (left eye left).
+ * Returns the time taken in microseconds. */
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_panoStereo(JNIEnv* env, jclass, jobject rgba, jint width, jint height,
+                                                         jobject near, jint nw, jint nh, jfloat strength, jobject pair) {
+    try {
+        require(width >= 2 && height >= 2 && width <= 8192 && height <= 4096 && nw >= 2 && nh >= 2 && nw <= 2048 && nh <= 1024,
+                "Panorama stereo size invalid");
+        const size_t pixels = static_cast<size_t>(width) * height;
+        require(rgba && env->GetDirectBufferCapacity(rgba) == static_cast<jlong>(pixels * 4), "Panorama colour buffer size differs");
+        require(pair && env->GetDirectBufferCapacity(pair) == static_cast<jlong>(pixels * 8), "Panorama pair buffer size differs");
+        const auto* colour = static_cast<const uint32_t*>(env->GetDirectBufferAddress(rgba));
+        auto* out = static_cast<uint32_t*>(env->GetDirectBufferAddress(pair));
+        require(colour && out, "Panorama buffers inaccessible");
+        const float* map = direct(env, near, static_cast<size_t>(nw) * nh);
+        const auto started = std::chrono::steady_clock::now();
+        quest::pano_ods_pair(colour, width, height, map, nw, nh, strength, out);
+        return std::max<jlong>(1, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
     } catch (const std::exception& error) { fail(env, error.what()); return 0; }
 }
 

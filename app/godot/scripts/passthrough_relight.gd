@@ -75,6 +75,12 @@ var _latest := Color.WHITE
 var _has_frame := false
 var _bar_target := PackedVector3Array()
 var _bar := PackedVector3Array()
+## First easing stage of the halo (see Model.halo_tau); _bar is the second.
+var _bar_mid := PackedVector3Array()
+var _tau := Model.HALO_TAU_LIMITS.y
+var _last_sample_ms := 0
+var _sampled := false
+var _gap_average := 0.0
 var _visibility := 0.0
 
 var _busy := false
@@ -105,6 +111,7 @@ var _floor_material: ShaderMaterial
 func _init() -> void:
 	_bar_target.resize(Model.BAR_SIZE)
 	_bar.resize(Model.BAR_SIZE)
+	_bar_mid.resize(Model.BAR_SIZE)
 
 
 func _ready() -> void:
@@ -182,11 +189,14 @@ func _step(delta: float, showing: bool, active: bool, frame: Dictionary, floor_y
 	else:
 		scale = scale.lerp(Color.WHITE, Model.ease_weight(Model.ROOM_RETURN, delta))
 		if not showing: _has_frame = false
-	# Samples arrive a few times a second; the easing hides their steps without delaying cuts.
-	var follow := Model.ease_weight(Model.HALO_FOLLOW, delta)
+	# Samples arrive a few times a second at uneven gaps: two easing stages keep the halo moving
+	# at a continuous speed between them; a cut still follows quickly (Model.halo_tau).
+	var showing_frame := showing and _has_frame
+	var follow := Model.ease_weight(_tau if showing_frame else Model.HALO_FOLLOW, delta)
 	for i in Model.BAR_SIZE:
-		var target: Vector3 = _bar_target[i] if showing and _has_frame else Vector3.ZERO
-		_bar[i] = _bar[i].lerp(target, follow)
+		var target: Vector3 = _bar_target[i] if showing_frame else Vector3.ZERO
+		_bar_mid[i] = _bar_mid[i].lerp(target, follow)
+		_bar[i] = _bar[i].lerp(_bar_mid[i], follow)
 	var fade_step := maxf(delta, 0.0) / FADE_DURATION
 	_visibility = clampf(_visibility + (fade_step if showing and _has_frame else -fade_step), 0.0, 1.0)
 	_apply_passthrough(active and enabled and tint_room)
@@ -407,7 +417,18 @@ func _apply(light: Dictionary, from: String) -> void:
 	path = from
 	samples += 1
 	_latest = light.average
-	_bar_target = light.bar
+	var now := Time.get_ticks_msec()
+	var nominal: int = {"layer": LAYER_INTERVAL_MS, "browser": BROWSER_INTERVAL_MS}.get(from, EYE_BUFFER_INTERVAL_MS)
+	var gap := float(now - _last_sample_ms if _has_frame and _sampled else nominal) / 1000.0
+	_last_sample_ms = now
+	_sampled = true
+	# A new source or a resumed picture starts the average again.
+	if not _has_frame: _gap_average = 0.0
+	_gap_average = Model.average_gap(_gap_average, gap)
+	var bar: PackedVector3Array = light.bar
+	# A cut is measured between samples: the halo itself lags a steady change by design.
+	_tau = Model.halo_tau(_gap_average, Model.bar_jump(_bar_target if _has_frame else _bar, bar))
+	_bar_target = bar.duplicate()
 	_has_frame = true
 
 

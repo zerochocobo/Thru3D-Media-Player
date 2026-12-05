@@ -103,8 +103,10 @@ internal class SceneFileImport(
     companion object {
         /** glTF binary, FBX, and the names Unity scene bundles travel under. */
         val extensions = setOf("glb", "fbx", "unity3d", "assetbundle", "bundle", "ab", "vrcw", "omission")
+        /** Viewer-only Gaussian assets. */
+        val gaussians = setOf("ply", "sog", "spz", "splat")
         /** What a viewer can stand in a scene: a model to hold, or a picture. */
-        val props = setOf("glb", "fbx", "jpg", "jpeg", "png", "webp")
+        val props = setOf("glb", "fbx", "jpg", "jpeg", "png", "webp") + gaussians
         const val MAX_BYTES = 768L * 1024 * 1024
         private const val RESERVE_BYTES = 512L * 1024 * 1024
         private const val CANCELLED = "SCENE_CANCELLED"

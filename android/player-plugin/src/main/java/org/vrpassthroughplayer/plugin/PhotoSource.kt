@@ -18,7 +18,7 @@ internal class PhotoSource(val file: File, val nativeStereo: Boolean = false) {
     }
     private fun clearDepth() {
         file.parentFile?.listFiles()?.filter {
-            it.name in setOf("depth.bin", "depth.json") || it.name.startsWith("stereo-")
+            it.name in setOf("depth.bin", "depth.json", "pano-depth.bin") || it.name.startsWith("stereo-") || it.name.startsWith("pano-stereo-")
         }?.forEach { it.delete() }
         file.parentFile?.resolve("portrait")?.deleteRecursively()
         discardDepthPending = false

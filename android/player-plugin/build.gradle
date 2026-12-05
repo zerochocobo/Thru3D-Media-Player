@@ -59,6 +59,8 @@ def stagePlayerAssets = tasks.register('stagePlayerAssets', Sync) {
     from('../../third_party')
     exclude 'tiff/*.tar.xz', 'tiff/*.tar.gz'
     exclude 'openexr/*.tar.gz'
+    // Retired 2026-12-05: Vulkan headsets (Quest 2) convert photos with photo_fast.mnn alone.
+    exclude 'depth-mnn/photo_depth_vulkan.mnn', 'depth-mnn/photo_vulkan_manifest.json'
     exclude 'image/*.tar.gz'
     from('../../app/godot/i18n')
     from('../../build/web-video') { include 'yt-dlp.zip'; into 'web-video' }

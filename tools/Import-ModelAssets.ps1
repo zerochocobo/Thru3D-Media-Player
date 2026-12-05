@@ -7,7 +7,7 @@ if (-not $VerifyOnly -and -not $FromDirectory) { throw 'Pass -FromDirectory with
 $sourceRoot = if ($VerifyOnly) { $assetRoot } else { (Resolve-Path -LiteralPath $FromDirectory).Path }
 # Verify the complete input before copying any file. The catalog is committed metadata.
 foreach ($asset in $catalog.assets) {
-    if ($asset.path -notmatch '^(rvm-mnn/rvm\.mnn|depth-mnn/(depth|depth_compat|photo_depth|photo_depth_vulkan|photo_fast)\.mnn)$') { throw 'Unexpected model asset path.' }
+    if ($asset.path -notmatch '^(rvm-mnn/rvm\.mnn|depth-mnn/(depth|depth_compat|photo_depth|photo_fast|pano_depth|pano_depth_vulkan)\.mnn)$') { throw 'Unexpected model asset path.' }
     $source = Join-Path $sourceRoot $asset.path
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing model: $($asset.path). See docs/MODELS.md." }
     if ((Get-Item -LiteralPath $source).Length -ne $asset.bytes -or (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset.sha256) {
@@ -29,12 +29,15 @@ if ($VerifyOnly) {
     $photoManifest = Get-Content (Join-Path $assetRoot 'depth-mnn/photo_manifest.json') -Raw | ConvertFrom-Json
     $photoRecord = @($catalog.assets | Where-Object { $_.path -eq 'depth-mnn/photo_depth.mnn' })[0]
     if ($photoManifest.mnn_sha256 -ne $photoRecord.sha256 -or $photoManifest.width -ne 518 -or $photoManifest.height -ne 518) { throw 'Photo model manifest mismatch.' }
-    $photoVulkanManifest = Get-Content (Join-Path $assetRoot 'depth-mnn/photo_vulkan_manifest.json') -Raw | ConvertFrom-Json
-    $photoVulkanRecord = @($catalog.assets | Where-Object { $_.path -eq 'depth-mnn/photo_depth_vulkan.mnn' })[0]
-    if ($photoVulkanManifest.mnn_sha256 -ne $photoVulkanRecord.sha256 -or $photoVulkanManifest.width -ne 518 -or $photoVulkanManifest.height -ne 518) { throw 'Vulkan photo model manifest mismatch.' }
     $photoFastManifest = Get-Content (Join-Path $assetRoot 'depth-mnn/photo_fast_manifest.json') -Raw | ConvertFrom-Json
     $photoFastRecord = @($catalog.assets | Where-Object { $_.path -eq 'depth-mnn/photo_fast.mnn' })[0]
     if ($photoFastManifest.mnn_sha256 -ne $photoFastRecord.sha256 -or $photoFastManifest.width -ne 512 -or $photoFastManifest.height -ne 512) { throw 'Fast photo model manifest mismatch.' }
+    $panoramaManifest = Get-Content (Join-Path $assetRoot 'depth-mnn/pano_manifest.json') -Raw | ConvertFrom-Json
+    $panoramaRecord = @($catalog.assets | Where-Object { $_.path -eq 'depth-mnn/pano_depth.mnn' })[0]
+    if ($panoramaManifest.mnn_sha256 -ne $panoramaRecord.sha256 -or $panoramaManifest.width -ne 1036 -or $panoramaManifest.height -ne 518) { throw 'Panorama model manifest mismatch.' }
+    $panoramaVulkanManifest = Get-Content (Join-Path $assetRoot 'depth-mnn/pano_vulkan_manifest.json') -Raw | ConvertFrom-Json
+    $panoramaVulkanRecord = @($catalog.assets | Where-Object { $_.path -eq 'depth-mnn/pano_depth_vulkan.mnn' })[0]
+    if ($panoramaVulkanManifest.mnn_sha256 -ne $panoramaVulkanRecord.sha256 -or $panoramaVulkanManifest.width -ne 1036 -or $panoramaVulkanManifest.height -ne 518) { throw 'Vulkan panorama model manifest mismatch.' }
     & (Join-Path $workspace 'tools/Assert-VideoDepthModels.ps1') -Workspace $workspace
     Write-Output 'Version-matched runtime model assets verified.'
     return
@@ -51,8 +54,9 @@ foreach ($name in @('rvm-mnn', 'depth-mnn')) {
     $catalog.manifests.$name | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot "$name/manifest.json") -Encoding utf8
 }
 $catalog.manifests.'photo-depth-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/photo_manifest.json') -Encoding utf8
-$catalog.manifests.'photo-depth-vulkan-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/photo_vulkan_manifest.json') -Encoding utf8
 $catalog.manifests.'photo-fast-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/photo_fast_manifest.json') -Encoding utf8
+$catalog.manifests.'pano-depth-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/pano_manifest.json') -Encoding utf8
+$catalog.manifests.'pano-depth-vulkan-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/pano_vulkan_manifest.json') -Encoding utf8
 $catalog.manifests.'depth-compat-mnn' | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $assetRoot 'depth-mnn/compat_manifest.json') -Encoding utf8
 $rvmLicense = Join-Path $workspace 'models/licenses/RVM_GPL-3.0.txt'
 $rvmRoot = Join-Path $assetRoot 'rvm'
@@ -61,6 +65,7 @@ Copy-Item -LiteralPath $rvmLicense -Destination (Join-Path $rvmRoot 'RVM_GPL-3.0
 Copy-Item -LiteralPath $rvmLicense -Destination (Join-Path $assetRoot 'rvm-mnn/RVM_GPL-3.0.txt') -Force
 Copy-Item -LiteralPath (Join-Path $workspace 'models/licenses/DepthAnythingV2_Apache-2.0.txt') -Destination (Join-Path $assetRoot 'depth-mnn/LICENSE-DepthAnythingV2-Small.txt') -Force
 Copy-Item -LiteralPath (Join-Path $workspace 'models/licenses/ZipDepth_MIT.txt') -Destination (Join-Path $assetRoot 'depth-mnn/LICENSE-ZipDepth.txt') -Force
+Copy-Item -LiteralPath (Join-Path $workspace 'models/licenses/DA360_MIT.txt') -Destination (Join-Path $assetRoot 'depth-mnn/LICENSE-DA360.txt') -Force
 $licenseInfo = Get-Item -LiteralPath $rvmLicense
 @{ assets = @(@{ path = 'rvm/RVM_GPL-3.0.txt'; bytes = $licenseInfo.Length; sha256 = (Get-FileHash -LiteralPath $rvmLicense).Hash.ToLowerInvariant() }) } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $rvmRoot 'bundle_manifest.json') -Encoding utf8

@@ -174,6 +174,14 @@ uniform sampler2D source;
 in highp vec2 uv; out vec4 result;
 void main() { result = vec4(texture(source, uv).rgb, 1.0); }
 )";
+// copy_2d over a sub-rectangle of the source: one eye of a stacked (batch-2) zero-copy Alpha buffer.
+constexpr const char* copy_rect_fragment = R"(#version 300 es
+precision highp float;
+uniform sampler2D source;
+uniform vec4 source_rect;
+in highp vec2 uv; out vec4 result;
+void main() { result = vec4(texture(source, source_rect.xy + uv * source_rect.zw).rgb, 1.0); }
+)";
 // Canonical decoder rows, unlike the Android SurfaceTexture transform above.
 constexpr const char* freeze_oes_fragment = R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
@@ -1124,7 +1132,7 @@ struct Bridge final {
     // 0 mono, 1 side by side (left half first), 2 top-bottom (top half first; canonical row 0 is top).
     const int layout;
     bool abandoned = false;
-    GLuint oes = 0, copy = 0, copy_2d = 0, scale = 0, scale_oes = 0, freeze_oes = 0, vao = 0, fbo = 0, small = 0;
+    GLuint oes = 0, copy = 0, copy_2d = 0, copy_rect = 0, scale = 0, scale_oes = 0, freeze_oes = 0, vao = 0, fbo = 0, small = 0;
     // Display, retiring, inference, pending and staging can overlap; with borrowed colors a slot is
     // only the model inputs and the R8 mask, so five cost little. 2D->3D keeps each slot until its
     // stereo pair is rendered: two more slots keep 60 fps sources from running out.
@@ -1146,6 +1154,9 @@ struct Bridge final {
     uint64_t input_stages = 0, copy_pending_polls = 0, retire_pending_polls = 0, slot_exhaustions = 0;
     std::array<float, 4> content_rect{{0, 0, 1, 1}};
     bool zero_copy = false;
+    // Stereo zero-copy display inputs and Alpha as one width x (2 * height) buffer, left eye on top:
+    // RVM runs both eyes as one batch-2 inference (rvm_mnn_backend process_ahb_batched). Scouts stay per eye.
+    bool stacked = false;
     bool edge_fill = false; // 2D->3D: letterbox in the model input repeats the content edge
     bool borrow = false; // capture_texture keeps the producer texture instead of copying it
     int color_levels = 0; // reductions each opaque capture adds (Slot::levels), 0 = none
@@ -1286,7 +1297,7 @@ struct Bridge final {
         current(); drain_gl("bridge allocation"); State state;
         GLint maximum = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum);
         if (width > maximum || height > maximum) throw std::runtime_error("Source exceeds GL texture limit");
-        copy = program(copy_fragment); copy_2d = program(copy_2d_fragment); scale = program(scale_fragment);
+        copy = program(copy_fragment); copy_2d = program(copy_2d_fragment); copy_rect = program(copy_rect_fragment); scale = program(scale_fragment);
         glGenVertexArrays(1, &vao); glGenFramebuffers(1, &fbo); glGenTextures(1, &oes);
         glBindTexture(GL_TEXTURE_EXTERNAL_OES, oes);
         glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -1327,6 +1338,7 @@ struct Bridge final {
         glDeleteTextures(1, &small); glDeleteTextures(1, &oes); glDeleteFramebuffers(1, &fbo); glDeleteVertexArrays(1, &vao);
         if (copy) glDeleteProgram(copy);
         if (copy_2d) glDeleteProgram(copy_2d);
+        if (copy_rect) glDeleteProgram(copy_rect);
         if (portrait_program) glDeleteProgram(portrait_program);
         glDeleteTextures(1, &shot_image);
         if (portrait_mask_program) glDeleteProgram(portrait_mask_program);
@@ -1614,15 +1626,19 @@ struct Bridge final {
         std::memcpy(bytes, mapped, 48*32*4);
         if (!glUnmapBuffer(GL_PIXEL_PACK_BUFFER)) throw std::runtime_error("Shot PBO corrupted");
     }
-    void ensure_shared(std::array<SharedImage, 2>& images, uint64_t usage) {
+    // stack: images[0] holds both eyes (width x 2 * height), images[1] stays empty.
+    void ensure_shared(std::array<SharedImage, 2>& images, uint64_t usage, bool stack = false) {
+        if (stack) { if (!images[0].buffer) images[0] = make_shared_image(input_width, input_height * 2, usage); return; }
         for (auto& image : images) if (!image.buffer) image = make_shared_image(input_width, input_height, usage);
     }
-    // Zero-copy staging: render each eye's model input straight into its AHardwareBuffer.
-    void stage_shared(Slot& slot, const float* rect, std::array<SharedImage, 2>& targets) {
-        ensure_shared(targets, kInputUsage);
+    // Zero-copy staging: render each eye's model input straight into its AHardwareBuffer, or into
+    // its half of the stacked one (rows [eye * height, (eye + 1) * height): batch image eye for MNN).
+    void stage_shared(Slot& slot, const float* rect, std::array<SharedImage, 2>& targets, bool stack = false) {
+        ensure_shared(targets, kInputUsage, stack);
         input_stages++;
         for (int eye = 0; eye < 2; ++eye) {
-            target(targets[eye].texture, input_width, input_height);
+            target(targets[stack ? 0 : eye].texture, input_width, input_height * (stack ? 2 : 1));
+            if (stack) glViewport(0, eye * input_height, input_width, input_height);
             const GLuint prog = bind_scale(slot, rect);
             eye_rect(prog, eye);
             glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -1639,10 +1655,12 @@ struct Bridge final {
         if (!slot.alpha) image(slot.alpha, input_width*2, input_height, GL_R8);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, slot.alpha, 0);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) throw std::runtime_error("Zero-copy mask framebuffer incomplete");
-        glBindVertexArray(vao); glUseProgram(copy_2d); glUniform1i(glGetUniformLocation(copy_2d, "source"), 0);
+        const GLuint prog = stacked ? copy_rect : copy_2d;
+        glBindVertexArray(vao); glUseProgram(prog); glUniform1i(glGetUniformLocation(prog, "source"), 0);
         for (int eye = 0; eye < 2; ++eye) {
             glViewport(eye * input_width, 0, input_width, input_height);
-            glBindTexture(GL_TEXTURE_2D, slot.zc_out[layout == 0 ? 0 : eye].texture);
+            if (stacked) glUniform4f(glGetUniformLocation(prog, "source_rect"), 0.f, eye * 0.5f, 1.f, 0.5f);
+            glBindTexture(GL_TEXTURE_2D, slot.zc_out[layout == 0 || stacked ? 0 : eye].texture);
             glDrawArrays(GL_TRIANGLES, 0, 3);
         }
         slot.opaque_cached = false;
@@ -1653,7 +1671,10 @@ struct Bridge final {
         glFlush();
     }
     jlong stage(Slot& slot, jlong token, bool inputs = true, const float* rect = nullptr) {
-        if (inputs && zero_copy) { ensure_shared(slot.zc_out, kOutputUsage); stage_shared(slot, rect ? rect : content_rect.data(), slot.zc_in); }
+        if (inputs && zero_copy) {
+            ensure_shared(slot.zc_out, kOutputUsage, stacked);
+            stage_shared(slot, rect ? rect : content_rect.data(), slot.zc_in, stacked);
+        }
         else if (inputs) stage_inputs(slot, rect ? rect : content_rect.data(), slot.pbo);
         check_gl("Render bridge copy/staging");
         slot.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -3088,11 +3109,13 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_setSlotLimit(JNIEnv* env,
     } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_enableZeroCopy(JNIEnv* env, jclass, jlong id) {
+Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_enableZeroCopy(JNIEnv* env, jclass, jlong id, jboolean stacked) {
     try {
         std::lock_guard<std::mutex> guard(registry_mutex); auto& bridge = find(id);
         if (!egl_image().available()) return JNI_FALSE;
         bridge.zero_copy = true;
+        // Before any staging (buffers are allocated on first use, in this shape). Mono has one model eye.
+        bridge.stacked = stacked == JNI_TRUE && bridge.layout != 0;
         return JNI_TRUE;
     } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
 }
@@ -3148,14 +3171,18 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_zeroCopyBuffers(JNIEnv* e
             if (scout) bridge.ensure_shared(bridge.zc_scout_out, kOutputUsage);
             const auto& input = scout ? slot.zc_scout_in : slot.zc_in;
             const auto& output = scout ? bridge.zc_scout_out : slot.zc_out;
+            // Stacked display buffers come as {in, in, alpha, alpha}: the RVM runtime sees one buffer
+            // for both eyes and runs them as one batch-2 inference.
+            const bool stack = bridge.stacked && !scout;
             for (int eye = 0; eye < 2; ++eye)
-                if (!input[eye].buffer || !output[eye].buffer) throw std::runtime_error("Zero-copy buffers missing");
+                if (!input[stack ? 0 : eye].buffer || !output[stack ? 0 : eye].buffer) throw std::runtime_error("Zero-copy buffers missing");
             // The inference worker may still use these after this bridge closes (session revision):
             // each handle carries its own reference, released with releaseBuffers().
             for (int eye = 0; eye < 2; ++eye) {
-                AHardwareBuffer_acquire(input[eye].buffer); AHardwareBuffer_acquire(output[eye].buffer);
-                handles[eye] = static_cast<jlong>(reinterpret_cast<uintptr_t>(input[eye].buffer));
-                handles[eye + 2] = static_cast<jlong>(reinterpret_cast<uintptr_t>(output[eye].buffer));
+                const int index = stack ? 0 : eye;
+                AHardwareBuffer_acquire(input[index].buffer); AHardwareBuffer_acquire(output[index].buffer);
+                handles[eye] = static_cast<jlong>(reinterpret_cast<uintptr_t>(input[index].buffer));
+                handles[eye + 2] = static_cast<jlong>(reinterpret_cast<uintptr_t>(output[index].buffer));
             }
         }
         auto result = env->NewLongArray(4);

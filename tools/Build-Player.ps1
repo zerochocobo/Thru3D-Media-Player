@@ -572,14 +572,22 @@ try {
     if ($photoDepthManifest.width -ne 518 -or $photoDepthManifest.height -ne 518 -or $photoDepthManifest.usage -ne 'photo') { throw 'Photo depth model profile differs.' }
     $requiredModels = @(@('rvm-mnn/rvm.mnn', $mnnManifest.mnn_sha256), @('depth-mnn/depth.mnn', $depthManifest.mnn_sha256), @('depth-mnn/photo_depth.mnn', $photoDepthManifest.mnn_sha256))
     $requiredModels += ,@('depth-mnn/depth_compat.mnn', $compatibleDepthManifest.mnn_sha256)
-    # Headsets without OpenCL (Quest 2) load the photo graph rewritten for MNN's Vulkan backend.
-    $photoVulkanManifest = Get-Content (Join-Path $workspace 'android\player-plugin\src\main\assets\depth-mnn\photo_vulkan_manifest.json') -Raw | ConvertFrom-Json
-    if ($photoVulkanManifest.width -ne 518 -or $photoVulkanManifest.height -ne 518 -or $photoVulkanManifest.usage -ne 'photo' -or $photoVulkanManifest.mnn_file -ne 'photo_depth_vulkan.mnn') { throw 'Vulkan photo depth model profile differs.' }
-    $requiredModels += ,@('depth-mnn/photo_depth_vulkan.mnn', $photoVulkanManifest.mnn_sha256)
+    # Headsets without OpenCL (Quest 2) convert photos with the fast model only: the Vulkan DA2 graph stays out (2026-12-05).
+    if ($apkArchive.Entries | Where-Object { $_.FullName -in @('assets/depth-mnn/photo_depth_vulkan.mnn', 'assets/depth-mnn/photo_vulkan_manifest.json') }) {
+        throw 'APK contains the retired Vulkan photo depth model.'
+    }
     # The fast first map of a photo (progressive and fast 3D conversion): 512x512 ZipDepth, OpenCL and Vulkan.
     $photoFastManifest = Get-Content (Join-Path $workspace 'models/manifest/zipdepth_photo.json') -Raw | ConvertFrom-Json
     if ($photoFastManifest.width -ne 512 -or $photoFastManifest.height -ne 512 -or $photoFastManifest.usage -ne 'photo' -or $photoFastManifest.mnn_file -ne 'photo_fast.mnn') { throw 'Fast photo depth model profile differs.' }
     $requiredModels += ,@('depth-mnn/photo_fast.mnn', $photoFastManifest.mnn_sha256)
+    # 360 panorama 3D: DA360 Small, 8-bit weights, the whole 2:1 picture at 1036x518 (OpenCL headsets).
+    $panoramaManifest = Get-Content (Join-Path $workspace 'models/manifest/da360_panorama.json') -Raw | ConvertFrom-Json
+    if ($panoramaManifest.width -ne 1036 -or $panoramaManifest.height -ne 518 -or $panoramaManifest.usage -ne 'panorama' -or $panoramaManifest.mnn_file -ne 'pano_depth.mnn') { throw 'Panorama depth model profile differs.' }
+    $requiredModels += ,@('depth-mnn/pano_depth.mnn', $panoramaManifest.mnn_sha256)
+    # The same network for Vulkan headsets (Quest 2): 2D attention and spelt-out LayerNorm keep it on the GPU.
+    $panoramaVulkanManifest = Get-Content (Join-Path $workspace 'models/manifest/da360_panorama_vulkan.json') -Raw | ConvertFrom-Json
+    if ($panoramaVulkanManifest.width -ne 1036 -or $panoramaVulkanManifest.height -ne 518 -or $panoramaVulkanManifest.usage -ne 'panorama_vulkan' -or $panoramaVulkanManifest.mnn_file -ne 'pano_depth_vulkan.mnn') { throw 'Vulkan panorama depth model profile differs.' }
+    $requiredModels += ,@('depth-mnn/pano_depth_vulkan.mnn', $panoramaVulkanManifest.mnn_sha256)
     if ($IncludeDiagnostics) { $requiredModels += ,@('rvm-mnn/rvm_quality.mnn', $mnnManifest.quality_mnn_sha256) }
     if ($RvmDistillCandidate) {
         $requiredModels += ,@('rvm-mnn/rvm_candidate.mnn', $rvmCandidateHash)

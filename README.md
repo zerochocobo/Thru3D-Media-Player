@@ -6,11 +6,14 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.8** (Android versionCode **146**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.9** (Android versionCode **148**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- 360 panorama photo-to-3D with cached DA360 depth maps and first-use preparation feedback; for eligible approximately 2:1 non-stereo pictures in 360 mode. OpenCL and a reduced-resolution Vulkan graph are supported; standard photos on Vulkan-only headsets use ZipDepth fast mode. Weights are external source-build inputs. See [model/backend scope](docs/MODELS.md).
+- Gaussian splat viewing: open PLY (including compressed PLY), SOG, SPZ and SPLAT from supported local/SMB/cloud sources and rotate or resize in the model viewer. The product White Bear Store sample is an external experience asset. See [viewer limits and provenance](docs/SCENE_DECOR.md).
 
 - Local media library in Local files: scan selected folders and browse videos, photos, music, books and models; switch between a file grid and a media-server-style view with posters/NFO metadata. Background cover generation pauses during playback and has stop/resume controls. See [library details](docs/MEDIA_SERVERS.md).
 - GLB/FBX model viewer with actual-size references and its own line-drawn background; rotate/scale models or keep them in My Items. Compatible hand tracking supports pinch grabs and two-hand transforms in the viewer and decoration. Model payloads are supplied separately. See [models](docs/SCENE_DECOR.md).

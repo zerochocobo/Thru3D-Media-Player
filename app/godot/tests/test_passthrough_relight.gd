@@ -14,6 +14,28 @@ func _image(fill: Color) -> Image:
 	image.fill(fill)
 	return image
 
+## Per-frame halo movement for a ramp of samples arriving at these gaps (ms, repeated), after a
+## warm-up of four samples.
+func _ramp_moves(gaps: Array) -> Array[float]:
+	var relight: Node = load("res://scripts/passthrough_relight.gd").new()
+	relight.enabled = true
+	var level := 0.1
+	var moves: Array[float] = []
+	for sample in 4 + gaps.size() * 3:
+		var gap: int = gaps[sample % gaps.size()]
+		relight._last_sample_ms = Time.get_ticks_msec() - gap
+		var ramp := PackedVector3Array(); ramp.resize(Model.BAR_SIZE); ramp.fill(Vector3.ONE * level)
+		relight._apply({"average": Color(level, level, level), "bar": ramp}, "layer")
+		var next_gap: int = gaps[(sample + 1) % gaps.size()]
+		level += 0.02 * next_gap / 250.0
+		for frame in roundi(next_gap * 72.0 / 1000.0):
+			var before: float = relight._bar[0].x
+			relight._step(1.0 / 72.0, true, true, {}, 0.0)
+			if sample >= 4: moves.append(relight._bar[0].x - before)
+	relight.free()
+	return moves
+
+
 func _initialize() -> void:
 	var w := Model.SAMPLE_SIZE.x
 	var h := Model.SAMPLE_SIZE.y
@@ -69,6 +91,27 @@ func _initialize() -> void:
 	var quiet := true
 	for colour in Model.halo_bar(Model.linear_pixels(spot), w, h): quiet = quiet and colour.length() < 0.001
 	check(quiet, "The picture's middle does not colour the halo")
+
+	# Halo easing: two stages with a share of the average sample gap; a cut follows quickly.
+	check(is_equal_approx(Model.halo_tau(0.25, 0.02), 0.25 * Model.HALO_TAU_SHARE), "A steady picture eases over half the sample gap", Model.halo_tau(0.25, 0.02))
+	check(is_equal_approx(Model.halo_tau(0.25, 0.6), Model.HALO_CUT_TAU), "A cut follows quickly", Model.halo_tau(0.25, 0.6))
+	check(is_equal_approx(Model.average_gap(0.0, 3.0), Model.HALO_GAP_LIMIT) and is_equal_approx(Model.average_gap(0.2, 0.2), 0.2),
+		"A stalled sampler counts as the longest gap; the first gap starts the average")
+	var grey_bar := PackedVector3Array(); grey_bar.resize(Model.BAR_SIZE); grey_bar.fill(Vector3(0.25, 0.25, 0.25))
+	var white_bar := PackedVector3Array(); white_bar.resize(Model.BAR_SIZE); white_bar.fill(Vector3.ONE)
+	check(is_equal_approx(Model.bar_jump(grey_bar, white_bar), 0.5), "The jump is measured on the square root of linear colour", Model.bar_jump(grey_bar, white_bar))
+	# A steady ramp sampled four times a second, then at uneven gaps (the layer's PixelCopy): the
+	# halo keeps moving and its speed never jumps (the old 70 ms easing moved most of each step in
+	# a few frames, then stood still until the next sample).
+	for gaps in [[250, 250], [150, 350, 200, 300, 120, 380]]:
+		var moves := _ramp_moves(gaps)
+		var mean := 0.0
+		var change := 0.0
+		for i in moves.size():
+			mean += moves[i] / moves.size()
+			if i > 0: change = maxf(change, absf(moves[i] - moves[i - 1]))
+		check(moves.min() > 0.0 and change < mean * 0.35, "The halo's speed stays continuous at gaps %s" % [gaps],
+			[moves.min(), moves.max(), mean, change])
 
 	# Halo falloff: a wider reach is brighter at the edge and reaches further.
 	var tight := Model.halo_profile(0.0)

@@ -55,6 +55,68 @@ void fit_half(const Block& block, const int* pixels, Half& half) {
     }
 }
 
+inline int extend6(int value) { return value << 2 | value >> 4; }
+inline int extend7(int value) { return value << 1 | value >> 6; }
+inline int signed3(int bits) { return bits >= 4 ? bits - 8 : bits; }
+
+// Planar mode: three corner colours (6/7/6 bits) blended across the block. Smooth shading and
+// dark flat areas need it: ETC1's 5-bit base colours show there as patches of shifted hue.
+long encode_planar(const Block& block, uint8_t* out) {
+    const int bits[3] = {6, 7, 6};
+    int corner[3][3];   // [origin, horizontal, vertical][channel], quantised
+    long total = 0;
+    for (int c = 0; c < 3; c++) {
+        // Least-squares plane a + b x + d y over the 4x4 grid; the corners sit at x or y = 4.
+        double mean = 0, slope_x = 0, slope_y = 0;
+        for (int i = 0; i < 16; i++) {
+            double value = block.rgba[i][c];
+            mean += value;
+            slope_x += ((i >> 2) - 1.5) * value;
+            slope_y += ((i & 3) - 1.5) * value;
+        }
+        mean /= 16; slope_x /= 20; slope_y /= 20;
+        double origin = mean - 1.5 * slope_x - 1.5 * slope_y;
+        const double ideal[3] = {origin, origin + 4 * slope_x, origin + 4 * slope_y};
+        int top = (1 << bits[c]) - 1, guess[3];
+        for (int k = 0; k < 3; k++)
+            guess[k] = std::min(top, std::max(0, int(ideal[k] * top / 255.0 + 0.5)));
+        // Rounding each corner on its own is not the best fit once clamping enters: try neighbours.
+        long best = LONG_MAX;
+        for (int o = std::max(0, guess[0] - 1); o <= std::min(top, guess[0] + 1); o++)
+            for (int h = std::max(0, guess[1] - 1); h <= std::min(top, guess[1] + 1); h++)
+                for (int v = std::max(0, guess[2] - 1); v <= std::min(top, guess[2] + 1); v++) {
+                    int eo = bits[c] == 7 ? extend7(o) : extend6(o);
+                    int eh = bits[c] == 7 ? extend7(h) : extend6(h);
+                    int ev = bits[c] == 7 ? extend7(v) : extend6(v);
+                    long error = 0;
+                    for (int i = 0; i < 16 && error < best; i++) {
+                        int x = i >> 2, y = i & 3;
+                        int difference = clamp255((x * (eh - eo) + y * (ev - eo) + 4 * eo + 2) >> 2) - block.rgba[i][c];
+                        error += difference * difference;
+                    }
+                    if (error < best) { best = error; corner[0][c] = o; corner[1][c] = h; corner[2][c] = v; }
+                }
+        total += best;
+    }
+    const int ro = corner[0][0], go = corner[0][1], bo = corner[0][2];
+    const int rh = corner[1][0], gh = corner[1][1], bh = corner[1][2];
+    const int rv = corner[2][0], gv = corner[2][1], bv = corner[2][2];
+    // The layout reuses differential mode's fields: red and green must stay in range, blue must
+    // overflow, so the spare bits are set to steer the decoder.
+    out[0] = uint8_t(ro << 1 | go >> 6);
+    if ((out[0] >> 3) + signed3(out[0] & 7) < 0) out[0] |= 0x80;
+    out[1] = uint8_t((go & 0x3f) << 1 | bo >> 5);
+    if ((out[1] >> 3) + signed3(out[1] & 7) < 0) out[1] |= 0x80;
+    int high = (bo >> 3) & 3, low = (bo >> 1) & 3;
+    out[2] = uint8_t(high << 3 | low | (high + low < 4 ? 0x04 : 0xe0));
+    out[3] = uint8_t((bo & 1) << 7 | (rh >> 1) << 2 | 0x02 | (rh & 1));
+    out[4] = uint8_t(gh << 1 | bh >> 5);
+    out[5] = uint8_t((bh & 0x1f) << 3 | rv >> 3);
+    out[6] = uint8_t((rv & 7) << 5 | gv >> 2);
+    out[7] = uint8_t((gv & 3) << 6 | bv);
+    return total;
+}
+
 void encode_colour(const Block& block, uint8_t* out) {
     long best_error = LONG_MAX;
     uint8_t best[8] = {};
@@ -106,6 +168,8 @@ void encode_colour(const Block& block, uint8_t* out) {
         bytes[4] = uint8_t(bits >> 24); bytes[5] = uint8_t(bits >> 16); bytes[6] = uint8_t(bits >> 8); bytes[7] = uint8_t(bits);
         std::memcpy(best, bytes, 8);
     }
+    uint8_t planar[8];
+    if (encode_planar(block, planar) < best_error) std::memcpy(best, planar, 8);
     std::memcpy(out, best, 8);
 }
 

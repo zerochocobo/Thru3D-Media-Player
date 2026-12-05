@@ -70,3 +70,5 @@ DVD navigation uses the pinned GPL-2.0-or-later libdvdread/libdvdnav sources and
 Video and portrait depth and the fast still-photo depth model use pinned ZipDepth (MIT), with model attribution and a reference to the GPL-3.0 deployment approach. Still-photo refinement uses Depth Anything V2 Small (Apache-2.0). See `models/licenses/ZipDepth_MIT.txt`, `third_party/player-licenses/zipdepth.txt`, and [model transformations](MODELS.md). No model weight or private sample is included.
 
 PP-OCRv6 Tiny text-detector metadata and the PaddleOCR/RapidOCR Apache-2.0 notices are retained under `third_party/text-protection` and `third_party/comic-ocr`. Weights are separately supplied and excluded. The 3D text-protection feature is disabled in 0.16.2; packaging does not grant rights to caller media or reopen the feature.
+
+DA360 Small preserves MIT code attribution to the Insta360 Research Team and Apache-2.0 model terms through the retained depth/model notices. Weights are not published here. Gaussian raster/sort code adapted from ReconWorldLab GDGS retains its full MIT license under app/godot/addons/gdgs/LICENSE; project-owned integration remains GPL-3.0-only.

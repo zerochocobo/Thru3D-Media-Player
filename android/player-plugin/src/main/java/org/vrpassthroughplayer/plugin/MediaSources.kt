@@ -250,8 +250,13 @@ internal class MediaSources(
                 }
                 val result = when {
                     uri.startsWith("file://") -> local.renameFile(request, prepare).also { done ->
+                        // A failed rename is rolled back; only the moves that really stayed renamed reach the library.
                         val moves = done.optJSONArray("moves")
+                        val stayed = if (done.optBoolean("renamed")) null else done.optJSONArray("remaining")?.let { remaining ->
+                            (0 until remaining.length()).mapNotNull { remaining.optJSONObject(it)?.optString("from") }.toSet()
+                        } ?: emptySet()
                         if (!prepare && moves != null) for (i in 0 until moves.length()) moves.optJSONObject(i)?.let { move ->
+                            if (stayed != null && move.optString("from") !in stayed) return@let
                             val from = Uri.parse(move.optString("old_uri")).path; val to = Uri.parse(move.optString("new_uri")).path
                             if (from != null && to != null) runCatching { localLibrary.fileChanged(from, to) }
                         }

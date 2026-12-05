@@ -426,6 +426,8 @@ func _run() -> void:
 	check(menu.rows[0].title == "Belfast Sunset (Pure Sky)" and menu.rows[0].detail.contains("Poly Haven · CC0 1.0")
 		and menu.rows[0].detail.contains("Dimitrios Savva / Greg Zaal / Jarod Guest") and menu.rows.any(func(row): return str(row.title).begins_with("Godot ")),
 		"One panorama entry contains its source, license and all authors")
+	check(menu.rows.any(func(row): return str(row.title).begins_with("DA360") and str(row.detail).contains("Insta360") and str(row.detail).contains("Apache-2.0")),
+		"The 360 panorama depth model is credited with its author and both licenses")
 	var credit_detail: Label3D = menu._buttons.filter(func(button): return button.target == Menu.ROW_BASE)[0].node.get_child(2)
 	check(credit_detail.text == menu.rows[0].detail, "Combined panorama attribution remains visible without truncation")
 	var credit_origin := menu.to_global(Vector3(0.1, Menu.LIST_TOP, 1))
@@ -575,6 +577,19 @@ func _run() -> void:
 	I18n.use("en")
 	menu.refresh()
 	check(menu.text_snapshot().contains("About") and not menu.text_snapshot().contains("关于"), "English menu")
+	var models: Array = []
+	menu.model_file_chosen.connect(func(uri: String, title: String, bytes: int) -> void: models.append([uri, title, bytes]))
+	var paths := {Menu.Section.LOCAL: "file:///storage/emulated/0/", Menu.Section.CLOUD: "cloud://mount1/", Menu.Section.SMB: "smb://srv1/Video/"}
+	for section: int in paths:
+		menu.section = section
+		for name in ["room.SPZ", "room.compressed.ply", "room.SPLAT"]:
+			var uri: String = paths[section] + name
+			var entry := {"title": name, "uri": uri, "size": 128, "container": false}
+			var row := menu._entry_row(entry)
+			check(row.kind == "scene", "%s appears as a model" % uri)
+			var before := models.size()
+			menu._choose(row)
+			check(models.size() == before + 1 and models.back() == [uri, name, 128], "%s is sent to the model viewer" % uri)
 	print("library menu checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures:
 		push_error(failure)

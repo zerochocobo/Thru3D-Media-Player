@@ -249,6 +249,8 @@ internal class LocalVideoLibrary(
         worker.execute {
             if (closed || epoch != browseEpoch.get()) return@execute
             var mounted = false
+            val started = android.os.SystemClock.elapsedRealtime()
+            val hidden = HashMap<String, Int>()
             try {
                 val volumes = roots(context)
                 val volume = if (path.isEmpty() || path == LocalLibrary.FOLDER) null else systemVolume(path, volumes)
@@ -266,9 +268,11 @@ internal class LocalVideoLibrary(
                     mounted && documents.tree.grants(volume!!.getString("uuid")).isNotEmpty() ->
                         documents.tree.filePath(path, volume.getString("id"), volume.getString("uuid"), !subtitlesOnly)
                     mounted && !allFiles() -> throw AccessDeniedException("storage")
-                    else -> folder(path, subtitlesOnly) { !closed && epoch == browseEpoch.get() }
+                    else -> folder(path, subtitlesOnly, hidden) { !closed && epoch == browseEpoch.get() }
                 }
                 if (closed || epoch != browseEpoch.get()) return@execute
+                if (!subtitlesOnly && path.isNotEmpty()) CrashTrail.mark("local.list", LocalListingTrail.summary(
+                    entries, hidden, allFiles(), mounted, android.os.SystemClock.elapsedRealtime() - started))
                 emit(id, JSONObject().put("source", "local").put("state", "ready").put("path", path)
                     .put("freshness", "fresh").put("complete", !subtitlesOnly && path.isNotEmpty())
                     .put("all_files", allFiles()).put("access_kind", if (mounted) "directory" else "all_files")
@@ -276,6 +280,8 @@ internal class LocalVideoLibrary(
                     .apply { libraryState?.let { put("library", it) } }.toString())
             } catch (error: Exception) {
                 val failure = LocalStorageReadPolicy.failure(error, mounted, allFiles())
+                CrashTrail.mark("local.list_failed", "state=${failure.state} error=${error.javaClass.simpleName.take(40)} " +
+                    "all_files=${if (allFiles()) 1 else 0} mounted=${if (mounted) 1 else 0}")
                 if (!closed && epoch == browseEpoch.get()) emit(id, JSONObject(state(failure.state, failure.message)).put("path", path)
                     .put("access_kind", if (mounted) "directory" else "all_files").toString())
             }
@@ -416,13 +422,15 @@ internal class LocalVideoLibrary(
     private fun fileRoots(roots: JSONArray): List<File> = (0 until roots.length())
         .map { roots.getJSONObject(it).getString("id") }.filterNot { it.startsWith("content://") }.map(::File)
 
-    private fun folder(path: String, subtitlesOnly: Boolean = false, alive: () -> Boolean): JSONArray {
+    private fun folder(path: String, subtitlesOnly: Boolean = false, hidden: MutableMap<String, Int>? = null,
+        alive: () -> Boolean): JSONArray {
         val directory = File(path)
         // Keep the real I/O failure: File.listFiles() collapses missing, denied and broken mounts to null.
         val children = Files.newDirectoryStream(directory.toPath()).use { entries -> entries.map {
             check(alive()) { "Storage access stopped" }; it.toFile()
         } }
         val editableVolume = !removable(directory)
+        if (hidden != null && !subtitlesOnly) LocalListingTrail.countHidden(children.filter { !it.isDirectory }.map { it.name }, hidden)
         val result = JSONArray()
         children.filter { !it.name.startsWith(".") && (it.isDirectory || if (subtitlesOnly) SidecarSubtitles.supportedFile(it.name) else MediaKinds.listedFileName(it.name)) }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))

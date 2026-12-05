@@ -4,6 +4,20 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.9 — 2026-12-05
+
+- Added 3D conversion for non-stereo panorama photos with an approximately 2:1 aspect ratio. Select 3D in 360 mode. A prompt appears while the model is prepared on first use, and depth maps are cached. Verified on Quest 3.
+- Added Gaussian splat viewing. Often reconstructed from photos taken at different angles, these files use many translucent colored points to show a 3D object or scene from different viewpoints. Open PLY (including compressed PLY), SOG, SPZ, and SPLAT files from local storage, SMB, or cloud drives, then rotate or resize them in the model viewer. Try the White Bear Store sample in Try Thru3D.
+- Added file recognition for 3GP, RMVB, RM, F4V, and ASF. Open compatible videos directly from the file list. Verified on Quest 3.
+- On Vulkan-only headsets such as Quest 2, standard photo-to-3D conversion now uses ZipDepth’s fast mode.
+- Smoothed screen halo transitions during standard 2D and 2D-to-3D playback, reducing flicker and brief pauses in color changes.
+- Smoothed the eye-gaze pointer on PICO Space Pro to reduce jitter while looking at one area and keep it responsive when you look farther away.
+- Improved texture compression for imported models to reduce block artifacts and color shifts on smooth surfaces.
+- Improved diagnostic note entry to reduce UI stutter during frequent updates from voice input.
+- Fixed an issue where seeking across a resolution change could return playback to the old position. The player now attempts to resume at the seek target.
+- Fixed issues that prevented some local files from being renamed or temporarily hid them from the local media library after a failed rename.
+- Fixed reopening USB files from Recents and Favorites after restarting the app or reconnecting the drive. Entries saved after updating can reconnect to the same drive if access is granted. If an older entry no longer opens, use the prompt to reopen it from Local files.
+
 ## 0.19.8 — 2026-12-04
 
 - Added a local media library in Local files. Scan common or selected folders, browse videos, photos, music, books, and models in a grid, and filter or delete files in bulk.

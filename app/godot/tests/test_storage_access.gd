@@ -197,6 +197,24 @@ func _run() -> void:
 	check(menu.status == "USB stop failed" and menu._local_eject_pending.is_empty(), "One failed device prevents a global success notice and releases the retry guard")
 	platform.hold_stops = false; menu._activate(Menu.EJECT_STORAGE); await settle()
 	check(menu._local_eject_pending.is_empty() and menu.status == "USB storage access stopped", "A whole-disk retry remains entirely inside the app")
+	# A folder from an earlier USB session (home, favorites) that cannot be reopened returns to the drive list.
+	menu._activate(Menu.NAV_BASE+Menu.Section.LOCAL); await settle()
+	var stale := "usb://old-session/0-2048-0123456789abcdef/Movies"
+	menu._local_stack.append({"id": stale, "title": "Movies", "container": true}); menu._local_entries = []
+	menu._request("local", 901)
+	menu._on_media_list(901, JSON.stringify({"source":"local","state":"error","path":stale,"error":Menu.USB_RECONNECT,"usb_stage":"discovery"})); await settle()
+	check(menu._local_path().is_empty() and menu.status == Menu.USB_RECONNECT and menu.rows.size() == 6,
+		"A changed USB session lists the drives again and keeps the reason visible")
+	menu._activate(Menu.NAV_BASE+Menu.Section.LOCAL); await settle()
+	menu._local_stack.append({"id": stale, "title": "Movies", "container": true}); menu._request("local", 902)
+	var live := "usb://live-session/0-2048-0123456789abcdef/Movies"
+	menu._on_media_list(902, JSON.stringify({"source":"local","state":"ready","path":stale,"live_path":live,
+		"entries":[{"id":live+"/a.mkv","uri":live+"/a.mkv","title":"a.mkv","container":false,"kind":"video"}]})); await settle()
+	check(menu._local_path() == live and menu._local_entries.size() == 1, "A reopened old USB folder continues under the live session")
+	for language in ["zh", "zh_Hant", "ja"]:
+		I18n.use(language)
+		check(I18n.t(Menu.USB_RECONNECT) != Menu.USB_RECONNECT, "%s translates the USB reconnect guidance" % language)
+	I18n.use("en")
 	menu.queue_free(); await process_frame; platform.free()
 	platform = Platform.new(); platform.legacy_all_files = true; platform.document_only = true
 	menu = Menu.new(); root.add_child(menu); menu.attach_platform(platform); menu.toggle()

@@ -201,6 +201,42 @@ func _run() -> void:
 	overlay.track(look, 0.1)
 	overlay.track(null, 0.1)
 	expect(overlay._minute.gaze_gaps == 1, "Gaps count again once the eyes are back")
+	# A resting gaze shakes about a degree; the drawn dot should not (PICO's system draws none).
+	var steady: RefCounted = gaze(2)
+	var frame := 1.0 / 72.0
+	var center := Vector3.FORWARD
+	var shaken := func(i: int) -> Array:
+		var tilt := deg_to_rad(0.8 if i % 2 == 0 else -0.8)
+		var side := deg_to_rad(0.6 if i % 3 == 0 else -0.4)
+		return [Vector3.ZERO, center.rotated(Vector3.UP, side).rotated(Vector3.RIGHT, tilt)]
+	var worst := 0.0
+	for i in 144:
+		var out: Array = steady.track(shaken.call(i), frame)
+		if i > 36: worst = maxf(worst, angle(out[1], center))
+	expect(worst < 0.35, "A shaking gaze gives a steady ray (%.2f degrees from the centre)" % worst)
+	expect(steady._minute.rest_frames > 100 and steady._minute.smoothed_turn < steady._minute.raw_turn * 0.2,
+		"The minute logs the shake before and after smoothing")
+	var glance := [Vector3.ZERO, center.rotated(Vector3.UP, deg_to_rad(15.0))]
+	expect(angle(steady.track(glance, frame)[1], glance[1]) < 0.01, "A glance to another button is taken at once")
+	var near := [Vector3.ZERO, glance[1].rotated(Vector3.UP, deg_to_rad(3.0))]
+	var settled: Array = []
+	for i in 8: settled = steady.track(near, frame)
+	expect(angle(settled[1], near[1]) < 1.0, "A small move is most of the way there within about a tenth of a second (%.2f)" % angle(settled[1], near[1]))
+	for i in 16: settled = steady.track(near, frame)
+	expect(angle(settled[1], near[1]) < 0.3, "and arrives within a third of a second (%.2f)" % angle(settled[1], near[1]))
+	var turning: RefCounted = gaze(2)
+	var eye := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(5.0))
+	var head_lag := 0.0
+	for i in 40:
+		var head := Basis(Vector3.UP, deg_to_rad(i * 1.5))
+		var ray: Array = [Vector3.ZERO, (head * eye).normalized()]
+		head_lag = maxf(head_lag, angle(turning.track(ray, frame, true, head)[1], ray[1]))
+	expect(head_lag < 0.01, "A head turn moves the gaze ray at once (%.3f)" % head_lag)
+	if FileAccess.file_exists(Log.path): DirAccess.remove_absolute(Log.path)
+	for i in 4400: steady.track(shaken.call(i), frame)
+	var shake_minutes := logged().filter(func(entry): return entry.phase == "minute")
+	expect(shake_minutes.size() == 1 and shake_minutes[0].jitter_mdeg > 500 and shake_minutes[0].smoothed_jitter_mdeg < shake_minutes[0].jitter_mdeg / 5,
+		"The summary has the shake in millidegrees (%s)" % [shake_minutes.map(func(m): return [m.jitter_mdeg, m.smoothed_jitter_mdeg])])
 	var snapshot: Dictionary = model.snapshot()
 	expect(snapshot.state == "on" and snapshot.driving == ["right_hand"] and JSON.parse_string(JSON.stringify(snapshot)) is Dictionary,
 		"The snapshot is export JSON")

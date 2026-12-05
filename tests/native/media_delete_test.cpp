@@ -1,5 +1,15 @@
 // Compile with -I tests/native/media_delete_host; run as an unprivileged Linux
 // user with a writable output directory on a filesystem enforcing chmod.
+#include <cerrno>
+#include <sys/syscall.h>
+#include <unistd.h>
+// Android's FUSE shared storage answers every renameat2 flag with EINVAL.
+static bool fuseRenameFlags = false;
+static long hostRenameat2(int fd, const char* from, const char* to, unsigned flags) {
+    if (fuseRenameFlags && flags != 0) { errno = EINVAL; return -1; }
+    return ::syscall(SYS_renameat2, fd, from, fd, to, flags);
+}
+#define MEDIA_DELETE_RENAMEAT2(fd, from, to, flags) hostRenameat2(fd, from, to, flags)
 #ifndef MEDIA_DELETE_SOURCE
 #define MEDIA_DELETE_SOURCE "../../native/rvm/media_delete.cpp"
 #endif
@@ -87,6 +97,14 @@ int main(int argc, char** argv) {
     expect(renameAt(safe.string(), "a.png", "../escape.png") == EINVAL && fs::exists(safe / "a.png"), "reject rename destination traversal");
     expect(renameAt(safe.string(), ".", "other") == EINVAL, "reject rename dot source");
     expect(renameAt(safe.string(), "a.png", "renamed.png") == 0 && fs::exists(safe / "renamed.png"), "ordinary rename still works");
+    fuseRenameFlags = true;
+    expect(renameAt(safe.string(), "renamed.png", "b.png") == EEXIST && fs::exists(safe / "renamed.png") && fs::exists(safe / "b.png"),
+        "storage without rename flags still never replaces existing destination");
+    expect(renameAt(safe.string(), "renamed.png", "a.png") == 0 && fs::exists(safe / "a.png") && !fs::exists(safe / "renamed.png"),
+        "storage without rename flags still renames");
+    expect(renameAt(safe.string(), "missing.png", "c.png") == ENOENT, "storage without rename flags keeps missing-source errno");
+    fuseRenameFlags = false;
+    expect(renameAt(safe.string(), "a.png", "renamed.png") == 0, "restore fixture name");
     touch(safe / u8"截图 空格.png");
     expect(removeFile((safe / u8"截图 空格.png").string()) == 0, "UTF-8 screenshot filename deletion");
     ::chmod(safe.c_str(), 0500);

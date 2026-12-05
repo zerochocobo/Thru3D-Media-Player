@@ -146,7 +146,8 @@ func rows() -> Array[Dictionary]:
 		var location := str(item.get("relative_path", "")).get_base_dir().trim_prefix("/")
 		var kind := "folder" if item.get("container", false) else str(item.get("kind", "video"))
 		var icon: String = {"audio": "music", "scene": "cube", "book": "book", "archive": "folder", "pdf": "folder"}.get(kind, kind)
-		result.append({"title": str(item.title), "detail": location, "icon": icon, "kind": kind, "enabled": subtitle_context or kind not in ["scene", "subtitle"], "folder": item.get("container", false), "search_result": item})
+		var gaussian := kind == "scene" and preload("res://scripts/scene_import/scene_props_library.gd").kind_of(str(item.title)) == "gaussian"
+		result.append({"title": str(item.title), "detail": location, "icon": icon, "kind": kind, "enabled": subtitle_context or gaussian or kind not in ["scene", "subtitle"], "folder": item.get("container", false), "search_result": item})
 	return result
 func choose(row: Dictionary) -> bool:
 	if not active or not row.has("search_result"): return false
@@ -180,7 +181,8 @@ func receive(id: int, payload: String) -> bool:
 		var account_entry: Dictionary = menu._cloud_stack[0].duplicate(true)
 		close()
 		var destination := str(entry.id) if entry.get("container", false) else str(entry.id).get_base_dir()
-		if destination != menu._cloud_path():
+		var changed_folder: bool = destination != menu._cloud_path()
+		if changed_folder:
 			var parts: PackedStringArray = destination.split("/", false)
 			menu._cloud_stack = []
 			var current := ""
@@ -194,7 +196,8 @@ func receive(id: int, payload: String) -> bool:
 			if entry.has("cloud_id"): menu._cloud_stack.back()["cloud_id"] = entry.cloud_id
 			menu._load_cloud(); menu.refresh()
 		else:
-			if entry.get("kind") == "audio": menu._load_cloud(); menu.refresh()
+			if entry.get("kind") == "audio" or (entry.get("kind") == "scene" and changed_folder):
+				menu._load_cloud(); menu.refresh()
 			menu._choose(menu._entry_row(entry))
 		return true
 	if not data.get("entries") is Array: menu.status = "Cloud search failed"; menu.refresh(); return true

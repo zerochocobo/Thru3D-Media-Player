@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <string>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 
 // Directory handles are used only for path resolution, never enumeration. Android
@@ -65,6 +66,24 @@ Java_org_vrpassthroughplayer_plugin_NativeMediaDelete_unlink(JNIEnv* env, jobjec
     return result;
 }
 
+#ifndef MEDIA_DELETE_RENAMEAT2
+#define MEDIA_DELETE_RENAMEAT2(fd, from, to, flags) ::syscall(SYS_renameat2, fd, from, fd, to, flags)
+#endif
+
+// Linux RENAME_NOREPLACE=1 never replaces a concurrently created destination. Android's
+// shared storage (/storage/emulated, FUSE since Android 11) rejects every renameat2 flag
+// with EINVAL, and old kernels lack the call: there, refuse an existing destination and
+// fall back to a plain rename (the caller has already checked the destination is free).
+static int renameNoReplace(int fd, const char* from, const char* to) {
+    if (MEDIA_DELETE_RENAMEAT2(fd, from, to, 1) == 0) return 0;
+    int error = errno;
+    if (error != EINVAL && error != ENOSYS) return error;
+    struct stat existing;
+    if (::fstatat(fd, to, &existing, AT_SYMLINK_NOFOLLOW) == 0) return EEXIST;
+    if (errno != ENOENT) return errno;
+    return ::renameat(fd, from, fd, to) == 0 ? 0 : errno;
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_org_vrpassthroughplayer_plugin_NativeMediaDelete_renameAt(JNIEnv* env, jobject, jbyteArray parentPath,
                                                             jbyteArray oldName, jbyteArray newName) {
@@ -86,7 +105,6 @@ Java_org_vrpassthroughplayer_plugin_NativeMediaDelete_renameAt(JNIEnv* env, jobj
         start = end + 1;
     }
     if (fd < 0) return errno;
-    // Linux RENAME_NOREPLACE=1: never replace a concurrently created destination.
-    int result = static_cast<int>(::syscall(SYS_renameat2, fd, from.c_str(), fd, to.c_str(), 1));
-    int error = result == 0 ? 0 : errno; ::close(fd); return error;
+    int error = renameNoReplace(fd, from.c_str(), to.c_str());
+    ::close(fd); return error;
 }

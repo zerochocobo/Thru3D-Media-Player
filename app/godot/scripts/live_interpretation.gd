@@ -200,6 +200,7 @@ func tick() -> void:
 		Tasks.store(video.platform, report, cues, translator, _stored)
 		_cost("tick_us", Time.get_ticks_usec() - began)
 		_observe_shown(cues)
+	_log_minute(translate)
 	# Readiness controls subtitle availability only; the video keeps playing.
 	# A failed provider falls back to original text.
 	var pending: bool = not translator.current.is_empty() or not translator.jobs.is_empty()
@@ -250,14 +251,49 @@ func _observe_shown(cues: Array) -> void:
 	for key: String in _missed.keys():
 		if translator.cache.has(key): translator._sample("miss_wait_ms", now - int(_missed[key])); _missed.erase(key)
 		elif now - int(_missed[key]) > 120000: _missed.erase(key)
-	if now - _stats_logged_at >= 60000:
-		_stats_logged_at = now
+
+## Once a minute while live subtitles are on, translated or not: the native
+## recognizer's own state (stage, why it holds, cache, threads), never text.
+func _log_minute(translate: bool) -> void:
+	var now := Time.get_ticks_msec()
+	if now - _stats_logged_at < 60000: return
+	_stats_logged_at = now
+	var details := {"listening": listening_digest(report)}
+	if translate:
 		var stats: Dictionary = translator.stats
 		var due: Array = stats.get("due", [])
-		DiagnosticLog.record("live_translation", {"requests": stats.get("requests", {}), "ok": stats.get("ok", {}),
+		details.merge({"requests": stats.get("requests", {}), "ok": stats.get("ok", {}),
 			"failures": stats.get("failures", {}), "mismatch": stats.get("mismatch", 0), "preempted": stats.get("preempted", 0),
 			"lines": stats.get("line_ms", []).size(), "shown": due.size(), "shown_translated": due.reduce(func(sum, row): return sum + int(row[0]), 0),
 			"legacy": WorkGate.legacy})
+	DiagnosticLog.record("live_translation", details)
+
+## Diagnostic digest of a native listening report: fixed keys and numbers only.
+static func listening_digest(value: Dictionary) -> Dictionary:
+	var number := func(key: String, fallback: float, step: float) -> float:
+		var item: Variant = value.get(key)
+		return snappedf(float(item), step) if (item is float or item is int) and is_finite(float(item)) else fallback
+	var flag := func(key: String) -> bool: return value.get(key) is bool and value[key]
+	var word := func(key: String) -> String: return str(value.get(key, "")).left(32) if value.get(key) is String else ""
+	var cues: Variant = value.get("cues")
+	var digest := {"state": word.call("state") if value.has("state") else "none", "phase": word.call("phase"), "hold": word.call("hold"),
+		"epoch": int(number.call("epoch", -1, 1)), "model_progress": int(number.call("model_progress", -1, 1)),
+		"model_loads": int(number.call("model_loads", 0, 1)), "engine": number.call("model_instance", 0, 1) != 0.0,
+		"buffered": flag.call("buffered"), "playing": flag.call("playing"),
+		"ahead": number.call("ahead", 0, 0.1), "cached_ahead": snappedf(number.call("cached_until", 0, 0.1) - number.call("position", 0, 0.1), 0.1),
+		"cues": (cues as Array).size() if cues is Array else -1,
+		"late_clocks": int(number.call("late_clocks", 0, 1)), "max_clock_age": number.call("max_clock_age", 0, 0.01),
+		"age": number.call("age", 0, 0.01), "tick_age": number.call("tick_age", -1, 0.01),
+		"worker_s": number.call("worker_s", 0, 0.1), "hold_s": number.call("hold_s", 0, 0.1),
+		"cache_loaded": flag.call("cache_loaded"), "cache_persistent": flag.call("cache_persistent"), "cache_complete": flag.call("cache_complete")}
+	for key in ["restarts", "holds"]:
+		var counts := {}
+		if value.get(key) is Dictionary:
+			for name: Variant in (value[key] as Dictionary).keys().slice(0, 16):
+				var count: Variant = value[key][name]
+				if name is String and (count is int or count is float): counts[(name as String).left(32)] = int(count)
+		digest[key] = counts
+	return digest
 
 ## -1 when no line shows at [position], 0 when it shows untranslated, 1 when translated.
 func translation_at(position: float) -> int:

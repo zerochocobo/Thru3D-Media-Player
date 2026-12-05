@@ -1470,7 +1470,7 @@ func _model_folder_rows() -> Array:
 	if not recent_menu or not recent_menu.get("rows") is Array: return found
 	for row in recent_menu.rows:
 		var title := str(row.get("title", ""))
-		if str(row.get("kind", "")) == "scene" and preload("res://scripts/scene_import/scene_props_library.gd").kind_of(title, str(row.get("uri", ""))) == "model" and not str(row.get("uri", "")).is_empty():
+		if str(row.get("kind", "")) == "scene" and preload("res://scripts/scene_import/scene_props_library.gd").viewable(title, str(row.get("uri", ""))) and not str(row.get("uri", "")).is_empty():
 			found.append({"uri": str(row.uri), "title": title, "bytes": int(row.get("size", -1))})
 	return found
 
@@ -2430,7 +2430,7 @@ func _playback_diagnostic_sample() -> Dictionary:
 		"refresh": display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0,
 		"cap": Quality.load_refresh_cap(settings, low_end_gpu), "performance": display.performance_levels,
 		"foveation": display.foveation_level, "relief": display.scene_relief, "render_scale": display.render_scale,
-		"inference": video.alpha_requested or video.depth_requested}.merged(_picture_copy_diagnostics())
+		"inference": video.alpha_requested or video.depth_requested}.merged(_picture_copy_diagnostics()).merged(PlaybackDiagnostics.mask_sample(video.media.playback))
 
 ## The picture settings on show and the layer copy's size and cost: paused or playing ("media"), a
 ## copy redraws with the head and draws every new frame, so its GPU time tells a slow frame's cause.
@@ -2800,7 +2800,8 @@ func _update_hand_input(delta: float) -> void:
 	if gaze_pinch.active() and _input_focused() and xr_origin and _head_tracked():
 		gaze = GazePinch.gaze_ray(XRServer.get_tracker(GazePinch.TRACKER) as XRPositionalTracker,
 			xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale)
-	gaze = gaze_pinch.track(gaze, delta, _input_focused() and xr_origin != null and _head_tracked())
+	gaze = gaze_pinch.track(gaze, delta, _input_focused() and xr_origin != null and _head_tracked(),
+		xr_camera.global_transform.basis if xr_camera else Basis.IDENTITY)
 	# Once the eyes were seen no hand points by itself: no hand beams in this mode.
 	var gaze_owns := gaze_pinch.owns_hands()
 	var wave_enabled: bool = (photo_active and photo.gallery.mode in [2, 3] and photo.gallery.focus < 0 and not photo.portrait_requested and not _active_menu() and _input_focused()) 		or _book_waving()
@@ -6367,6 +6368,9 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			settings.set_value("subtitles", "elevation_degrees", video.subtitle_position)
 			_save_subtitle_centers()
 			settings.save(settings_path)
+	# The note's own words reach the developer in the upload's Report line; logging every key of it
+	# (voice input types thousands) pushed all earlier events out of the log.
+	if key == "diagnostic_note": return
 	Log.record("setting_changed", {"key": key, "value": value})
 
 func _on_menu_action(operation: String) -> void:
@@ -6391,6 +6395,10 @@ func _on_menu_action(operation: String) -> void:
 	if operation == "usb_takeover" and not photo_active and _usb_takeover_offer():
 		_close_current_media(false)
 		if recent_menu is LibraryMenu: recent_menu.open_usb_takeover()
+		return
+	if operation == "usb_reconnect" and not photo_active and _usb_reconnect_offer():
+		_close_current_media(false)
+		if recent_menu is LibraryMenu: recent_menu.open_usb_reconnect()
 		return
 	if not photo_active and video and operation in ["capture_screenshot", "capture_record"]:
 		if operation == "capture_screenshot": video.captures.screenshot()
@@ -6883,7 +6891,7 @@ func _menu_state() -> Dictionary:
 		"xr_state": "Desktop preview" if display.preview else display.session_state,
 		"capabilities_available": platform_plugin != null,
 		"error": _menu_error(), "error_report": video.media.error_report if video.picker_error.is_empty() else {},
-		"usb_takeover_offer": _usb_takeover_offer()}
+		"usb_takeover_offer": _usb_takeover_offer(), "usb_reconnect_offer": _usb_reconnect_offer()}
 	if not str(result.error).is_empty() and str(quick_upload.get("identity", "")) == _failure_identity():
 		result["diagnostic_upload"] = quick_upload.duplicate()
 	result.merge(video.bookmarks_snapshot())
@@ -6946,7 +6954,19 @@ func _menu_error() -> String:
 		"TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT": error = "File access timed out. Try opening again."
 		"UNREADABLE": error = "Unable to read the video. Select another file."
 	if _usb_takeover_offer(): error = USB_TAKEOVER_ERROR
+	elif _usb_reconnect_offer(): error = USB_RECONNECT_ERROR
 	return I18n.t(error)
+
+## A history or favorite entry from an earlier USB session whose volume is not on a disk the
+## app can open now (unplugged, or never browsed since the restart): reopen it from Local files.
+const USB_RECONNECT := "USB drive changed; open it again from Local files"
+const USB_RECONNECT_ERROR := "This USB drive was reconnected. Open it again from Local files, then play again."
+func _usb_reconnect_offer() -> bool:
+	return usb_reconnect_offer(video.local_uri, video.picker_error, video.media.error_report)
+
+static func usb_reconnect_offer(uri: String, picker_error: String, report: Dictionary) -> bool:
+	if not uri.begins_with("usb://") or not picker_error.is_empty(): return false
+	return USB_RECONNECT in [str(report.get("detail", "")), str(report.get("message", ""))]
 
 ## PICO lists a system-mounted USB disk but its file provider cannot hand files to apps;
 ## the app's own USB entry can open the same disk after the user's explicit takeover.
@@ -9415,6 +9435,10 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		bench.start(self, str(command.get("profile", "run")).validate_filename())
 	elif operation == "photo_depth" and OS.is_debug_build() and photo_active:
 		photo.set_depth(bool(command.get("enabled", false)))
+	elif operation == "photo_menu_status" and OS.is_debug_build() and photo_active:
+		# The status line and the 3D busy ring as the photo menu would draw them now (metacam cannot see the menu layer).
+		photo_menu._state = photo.snapshot()
+		print("VP_PHOTO_MENU status=%s busy=%s cold=%s" % [photo_menu._photo_status(), photo_menu._depth_preparing(), photo_menu._state.get("depth_cold", false)])
 	elif operation == "photo_inspect" and OS.is_debug_build() and photo_active:
 		# Magnifier probes: open/close it and place its crop (picture UV, top-first).
 		if bool(command.get("enabled", true)) != photo.inspect: photo.toggle_inspect()

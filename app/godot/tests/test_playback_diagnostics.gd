@@ -76,6 +76,26 @@ func _initialize() -> void:
 	expect(copying.get("copy_out") == "3840x2160" and copying.get("copy_gpu_ms") == 30.5 and copying.get("copy_window") == 30.0,
 		"The window carries the copy's output size, GPU time and window")
 	expect(not clean.has("copy_fps"), "Playback without a copy reports none")
+	# AI cut-out: masks a second, replaced inputs, frame -> mask delay and inference time.
+	expect(Windows.mask_sample({}).is_empty() and not clean.has("mask_fps") and not clean.has("mask_lag_ms"), "Playback without a cut-out reports no masks")
+	var rvm_status := {"rvm_masks": 40, "rvm_pending_replaced": 3, "rvm_lag_ms_avg": 120.4, "rvm_process_ms_avg": 61.26}
+	var eye_masks := Windows.mask_sample(rvm_status)
+	expect(eye_masks == {"rvm_masks": 40, "rvm_replaced": 3, "mask_lag_ms": 120.4, "rvm_ms": 61.26}, "The eye-buffer path uses the model's delay")
+	var layer_masks := Windows.mask_sample(rvm_status.merged({"layer_copy": {"mask_latency_ms": 151.0}}))
+	expect(layer_masks.mask_lag_ms == 151.0, "On the layer the delay is capture -> shown")
+	windows = Windows.new()
+	windows.tick(0, sample(0, {"inference": true}).merged(eye_masks))
+	var masked: Dictionary = windows.tick(10000, sample(300, {"inference": true}).merged(Windows.mask_sample(rvm_status.merged({"rvm_masks": 180, "rvm_pending_replaced": 9}, true))))
+	expect(masked.get("mask_fps") == 14.0 and masked.get("mask_replaced") == 6 and masked.get("mask_lag_ms") == 120 and is_equal_approx(float(masked.get("rvm_ms", 0.0)), 61.3),
+		"The window reports masks a second, replaced inputs, delay and inference time")
+	windows = Windows.new()
+	windows.tick(0, sample(0, {"inference": true}).merged(eye_masks))
+	var restarted: Dictionary = windows.tick(10000, sample(300, {"inference": true}).merged(Windows.mask_sample(rvm_status.merged({"rvm_masks": 5}, true))))
+	expect(restarted.get("mask_fps") == 0.0, "A restarted model is not a negative mask rate")
+	windows = Windows.new()
+	windows.tick(0, sample(0, {"inference": true}))
+	var late: Dictionary = windows.tick(10000, sample(300, {"inference": true}).merged(eye_masks))
+	expect(not late.has("mask_fps") and late.get("mask_lag_ms") == 120, "A cut-out that started inside the window has no rate yet")
 	# The release eye-buffer status can arrive before the first pair or after a seek.
 	var pair := {"session_id": 1, "source_epoch": 2, "color_target": "external", "width": 8192,
 		"height": 4096, "source_width": 8192, "source_height": 4096}

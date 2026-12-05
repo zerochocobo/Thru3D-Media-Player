@@ -303,6 +303,11 @@
       "source": "https://codeload.github.com/webmproject/libwebp/tar.gz/refs/tags/v1.6.0",
       "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
       "archive_sha256": "93a852c2b3efafee3723efd4636de855b46f9fe1efddd607e1f42f60fc8f2136"
+    },
+    {
+      "path": "player-licenses/da360.txt",
+      "source": "https://raw.githubusercontent.com/antigravity-tech/DA360/a0e9d33d9bcfabd6842b255e4ce0ba728db52853/LICENSE",
+      "sha256": "f8dcb81c79c76d9c8485f2be053c722d3a7f0c6851fed81fe05945e970183a8c"
     }
   ],
   "text_normalization": "UTF-8, LF line endings, trailing whitespace removed; license wording unchanged."

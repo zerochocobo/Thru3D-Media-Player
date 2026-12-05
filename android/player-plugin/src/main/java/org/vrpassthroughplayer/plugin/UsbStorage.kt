@@ -30,6 +30,8 @@ internal object UsbClaimPolicy {
     // PICO system mounts list folders through SAF but cannot hand file descriptors to apps;
     // once the system ejects the disk, this app's own read-only backend can claim it.
     const val BUSY_EJECT = "USB device is in use; eject it in system settings, then retry"
+    /** A URI from an earlier session whose volume is not on any disk this app can open now. */
+    const val RECONNECT = "USB drive changed; open it again from Local files"
     fun pico(manufacturer: String?, brand: String?) =
         manufacturer.orEmpty().contains("pico", true) || brand.orEmpty().contains("pico", true)
     /** A forced claim on a system-held disk needs both the user's request and a PICO device. */
@@ -64,6 +66,8 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         @Volatile var stopping=false
         /** One user-confirmed takeover of an interface the PICO system still holds. */
         @Volatile var takeover=false
+        /** Stopped by the user: only browsing this session again reopens it, never an old URI. */
+        @Volatile var halted=false
         var connection: UsbDeviceConnection?=null
         var face: UsbInterface?=null
         val blocks=linkedMapOf<Int,UsbBulkDevice>()
@@ -146,6 +150,45 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         require(parsed.scheme=="usb" && parsed.query==null && parsed.fragment==null && parsed.userInfo==null)
         return sessions.values.firstOrNull { it.token==parsed.authority } ?: throw IOException("USB storage unavailable")
     }
+    private class AccessNeeded(val session: Session): IOException("USB access denied")
+    /** "old token/partition" -> the live session and partition key that now carry that volume. */
+    private val relocated=mutableMapOf<String,Pair<Session,String>>()
+    /**
+     * History and favorites keep the URI of the session they were made in; a restart or replug
+     * gives every disk a new token. The partition segment names its volume, so the same volume
+     * is opened again under whichever present session carries it. A disk the user stopped stays
+     * closed until browsed again; a disk without the grant raises [AccessNeeded].
+     */
+    private fun current(uri: String): String {
+        val parsed=Uri.parse(uri)
+        require(parsed.scheme=="usb" && parsed.query==null && parsed.fragment==null && parsed.userInfo==null)
+        val key=parsed.pathSegments.firstOrNull()
+        val old="${parsed.authority}/$key"
+        synchronized(this) {
+            if(sessions.values.any { it.token==parsed.authority }) return uri
+            relocated[old]?.let { (s,match)->
+                if(sessions[s.device.deviceName]===s && s.active && !s.halted && !s.stopping) UsbVolumeKey.rewrite(uri,s.root,match)?.let { return it }
+            }
+        }
+        val tag=key?.let(UsbVolumeKey::tag) ?: throw IOException(UsbClaimPolicy.RECONNECT)
+        roots()
+        var denied: Session?=null
+        for(s in synchronized(this) { sessions.values.toList() }) {
+            if(s.stopping || s.halted || closed) continue
+            if(!s.active) {
+                if(!runCatching { manager().hasPermission(s.device) }.getOrDefault(false)) { denied=denied ?: s; continue }
+                if(runCatching { connect(s) }.isFailure) continue
+            }
+            val match=synchronized(s) { s.partitions.keys.firstOrNull { UsbVolumeKey.tag(it)==tag } } ?: continue
+            val moved=UsbVolumeKey.rewrite(uri,s.root,match) ?: break
+            synchronized(this) { if(relocated.size>=64) relocated.clear(); relocated[old]=s to match }
+            if(PlaybackPrivacy.diagnostics) android.util.Log.i("ThruUsb", "relocated old session uri")
+            return moved
+        }
+        if(PlaybackPrivacy.diagnostics) android.util.Log.w("ThruUsb", "relocate failed present=${synchronized(this) { sessions.size }} denied=${denied!=null}")
+        denied?.let { throw AccessNeeded(it) }
+        throw IOException(UsbClaimPolicy.RECONNECT)
+    }
     private fun busySystemStorage(): Boolean = host()?.getSystemService(StorageManager::class.java)?.storageVolumes?.any {
         it.isRemovable && it.state !in listOf("unmounted","unmountable","removed","bad_removal")
     } ?: true
@@ -181,7 +224,15 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
                 UsbBulkDevice(c,f,lun) { s.active && !s.stopping && !closed }.also { s.blocks[lun]=it }
             }
             s.scan=scan.json()
-            scan.found.forEach { (lun,p) -> s.partitions["$lun-${p.first}"]=lun to p }
+            scan.found.forEach { (lun,p) ->
+                // The volume serial goes into the partition segment, so an old URI finds this volume again.
+                val identity=s.blocks[lun]?.let { disk-> runCatching {
+                    UsbSubtitleIdentity.partition(p,disk.sectorSize,ByteArray(disk.sectorSize).also { disk.readBlocks(p.first,it) })
+                }.getOrNull() }
+                val key=UsbVolumeKey.key(lun,p.first,identity)
+                s.partitions[key]=lun to p
+                identity?.let { s.subtitleIdentities[key]=it }
+            }
             if(PlaybackPrivacy.diagnostics) android.util.Log.i("ThruUsb", "scan ${s.scan}")
             if(s.partitions.isEmpty()) throw IOException(scan.error())
             s.stage="ready"
@@ -217,18 +268,28 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         val requested=runCatching { session(path) }.getOrNull()
         val generation=requested?.generation?.get()
         enqueue {
+            var target=path
             try {
-                roots(); val s=session(path)
-                check(s===requested && s.generation.get()==generation && !s.stopping) { "USB access stopped" }
-                if(!manager().hasPermission(s.device)) { request(id,path,s,generation,subtitlesOnly); return@enqueue }
+                roots()
+                // An old session's folder (history, favorites) reopens on the disk that carries its volume.
+                if(requested==null) target=current(path)
+                val s=session(target)
+                if(requested!=null) check(s===requested && s.generation.get()==generation) { "USB access stopped" }
+                check(!s.stopping) { "USB access stopped" }
+                if(!manager().hasPermission(s.device)) { request(id,path,s,s.generation.get(),subtitlesOnly); return@enqueue }
+                s.halted=false
                 emit(id,JSONObject().put("source","local").put("state","loading").put("path",path).put("error","Reading USB storage…").toString())
                 connect(s)
-                val entries=if(path.trimEnd('/')==s.root) synchronized(s) {
+                val entries=if(target.trimEnd('/')==s.root) synchronized(s) {
                     JSONArray().apply { s.partitions.forEach { (key,value)-> put(JSONObject().put("id",s.root+"/"+key).put("title",value.second.filesystem+" · "+(s.partitions.keys.indexOf(key)+1)).put("container",true).put("read_only",true).put("can_delete",false).put("can_rename",false)) } }
-                } else { s.stage="filesystem"; directory(path,!subtitlesOnly).let { if(subtitlesOnly) SidecarSubtitles.directoryEntries(it) else it }.also { s.stage="ready" } }
-                emit(id,JSONObject().put("source","local").put("state","ready").put("path",path).put("all_files",true).put("entries",entries).put("volumes",allRoots()).toString())
+                } else { s.stage="filesystem"; directory(target,!subtitlesOnly).let { if(subtitlesOnly) SidecarSubtitles.directoryEntries(it) else it }.also { s.stage="ready" } }
+                emit(id,JSONObject().put("source","local").put("state","ready").put("path",path).put("all_files",true).put("entries",entries).put("volumes",allRoots())
+                    .apply { if(target!=path) put("live_path",target) }.toString())
+            } catch(e:AccessNeeded) {
+                // The grant arrives through the receiver, which browses [path] again and resolves it then.
+                if(runCatching { request(id,path,e.session,e.session.generation.get(),subtitlesOnly) }.isFailure) replyError(id,path,"USB access denied")
             } catch(e:Exception) {
-                val s=runCatching { session(path) }.getOrNull()
+                val s=runCatching { session(target) }.getOrNull()
                 if(PlaybackPrivacy.diagnostics) android.util.Log.w("ThruUsb", "browse failed stage=${s?.stage ?: "discovery"} kind=${e.javaClass.simpleName}")
                 emit(id,JSONObject().put("source","local").put("state","error").put("path",path).put("access_kind","none")
                     .put("error",e.message?.takeIf { it.isNotBlank() } ?: "USB storage unavailable")
@@ -256,8 +317,9 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         }
     }
     private data class Opened(val session:Session,val volume:Long,val path:String,val key:String)
-    private fun mount(uri: String): Opened {
+    private fun mount(path: String): Opened {
         check(UsbFsNative.available) { "USB storage unavailable" }
+        val uri=current(path)
         val s=session(uri)
         return synchronized(s) {
             if(!s.active) throw IOException("USB access stopped")
@@ -283,7 +345,8 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         Unit
     }
     private fun child(parent:String,name:String)=parent.trimEnd('/')+"/"+Uri.encode(name)
-    private fun directory(uri:String,mediaOnly:Boolean):JSONArray {
+    private fun directory(path:String,mediaOnly:Boolean):JSONArray {
+        val uri=current(path)
         val open=mount(uri)
         return try {
             val raw=JSONArray(UsbFsNative.list(open.volume,open.path.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8))
@@ -314,7 +377,8 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         override fun close() { if(sourceClosed.compareAndSet(false,true)) release(opened) }
     }
     /** A cached PDF block still belongs to the particular USB session that supplied it. */
-    fun documentSource(uri: String, cancellation: CloudCancellation): PdfNetworkSource {
+    fun documentSource(path: String, cancellation: CloudCancellation): PdfNetworkSource {
+        val uri = current(path)
         val device = session(uri)
         val generation = device.generation.get()
         val validate = {
@@ -325,7 +389,8 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         return PdfNetworkSource(source(uri), validate)
     }
     fun siblings(uri:String):JSONArray = directory(uri.substringBeforeLast('/'),false)
-    fun subtitleIdentity(uri:String):String {
+    fun subtitleIdentity(path:String):String {
+        val uri=current(path)
         val s=session(uri)
         return synchronized(s) {
             check(s.active && !s.stopping && !closed) { "USB access stopped" }
@@ -347,7 +412,7 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
     fun stream(uri:String,server:LocalStreamServer):String = publish(uri,server,source(uri),Uri.parse(uri).lastPathSegment ?: "video")
     /** [source] reads files of [uri]'s device and is revoked with it, like any single-file stream. */
     fun publish(uri:String,server:LocalStreamServer,source:StreamSource,name:String,isoMemory:String?=null):String {
-        val s=session(uri)
+        val s=try { session(current(uri)) } catch(e:Exception) { source.close(); throw e }
         return synchronized(s) {
             try { check(s.active && !s.stopping) { "USB access stopped" }; server.publish(source,name,isoMemory).also { s.streams[it]=server } }
             catch(e:Exception) { source.close(); throw e }
@@ -360,6 +425,7 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             return
         }
         s.generation.incrementAndGet()
+        s.halted=true
         s.stopping=true; s.active=false // Invalidate callbacks immediately, before waiting for native readers.
         val cancelled=synchronized(this) { waiting.remove(s.device.deviceName).orEmpty().toList() }
         cancelled.forEach { (request,where)->replyError(request,where,"USB access stopped") }

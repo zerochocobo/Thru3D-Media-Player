@@ -34,28 +34,35 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
     }
     private class ExtractionFailure(val code: String, val capture: JSONObject? = null) : Exception()
 
-    /** Summarize only the request candidates already bound to this media snapshot. */
-    private fun unavailableCapture(step: String, media: JSONObject): ExtractionFailure {
-        val source = media.optString("source")
-        val kind = when {
-            media.optBoolean("blob") -> "blob"
-            WebBrowserNetworkMedia.address(source) != null -> "http"
-            else -> "none"
-        }
-        val summary = JSONObject().put("step", step).put("source_kind", kind)
-            .put("file", 0).put("hls", 0).put("dash", 0)
-        var sourceMatches = 0
-        val requests = WebBrowserNetworkMedia.candidates(media)
-        for (i in 0 until requests.length()) {
-            val request = requests.getJSONObject(i)
-            val type = request.getString("kind")
-            if (type in setOf("file", "hls", "dash")) summary.put(type, summary.getInt(type) + 1)
-            if (source == request.getString("url") || source == request.getString("original_url")) sourceMatches++
-        }
-        return ExtractionFailure("browser_playback_required", summary.put("source_matches", sourceMatches))
-    }
+    private fun unavailableCapture(step: String, media: JSONObject, selected: WebVideoTrack? = null): ExtractionFailure =
+        ExtractionFailure("browser_playback_required", captureSummary(step, media, selected))
 
     companion object {
+        /** Report counts and sizes without including candidate URLs or request headers. */
+        internal fun captureSummary(step: String, media: JSONObject, selected: WebVideoTrack? = null): JSONObject {
+            val source = media.optString("source")
+            val kind = when {
+                media.optBoolean("blob") -> "blob"
+                WebBrowserNetworkMedia.address(source) != null -> "http"
+                else -> "none"
+            }
+            val summary = JSONObject().put("step", step).put("source_kind", kind)
+                .put("file", 0).put("hls", 0).put("dash", 0)
+            var sourceMatches = 0
+            val requests = WebBrowserNetworkMedia.candidates(media)
+            for (i in 0 until requests.length()) {
+                val request = requests.getJSONObject(i)
+                val type = request.getString("kind")
+                if (type in setOf("file", "hls", "dash")) summary.put(type, summary.getInt(type) + 1)
+                if (source == request.getString("url") || source == request.getString("original_url")) sourceMatches++
+            }
+            if (selected != null) summary.put("quality", JSONObject()
+                .put("rendered_width", media.optInt("width")).put("rendered_height", media.optInt("height"))
+                .put("selected_width", selected.width).put("selected_height", selected.height)
+                .put("transport", selected.transport))
+            return summary.put("source_matches", sourceMatches)
+        }
+
         /** A page resolved from its address never plays the page's own stream, so the site
          * restarting its video element (an ad ending, a quality switch) is not a change.
          * Another tab, another video or newly protected playback still is. Returns the failure. */
@@ -288,7 +295,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                     if (browserQuality) null else legacy?.also { route = "browser_direct" }
                 })
                 if (requireBrowserQuality && !WebVideoNetworkCapture.keepsQuality(initial.video, media)) {
-                    if (page.site == "browser") throw unavailableCapture("quality", media)
+                    if (page.site == "browser") throw unavailableCapture("quality", media, initial.video)
                     throw ExtractionFailure("browser_playback_required")
                 }
                 if (pgc && kotlin.math.abs(initial.durationSeconds - media!!.getDouble("duration")) > maxOf(2.0, initial.durationSeconds * .01))

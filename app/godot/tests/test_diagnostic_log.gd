@@ -32,6 +32,18 @@ func _run() -> void:
 		menu.refresh()
 		check(not menu.rows.any(func(row): return row.get("setting", []) == ["diagnostic_report", true] or row.get("setting", []) == ["diagnostic_log", "upload"] or row.get("key", "") == "diagnostic_category" or row.get("diagnostic_note", false)),
 			"Public upload controls remain absent even with remembered official-build state")
+	# Internal note callbacks coalesce refreshes; public upload controls must remain hidden.
+	events.clear()
+	menu._edit_diagnostic_note("")
+	for index in 600:
+		menu.system_text_input.changed.call("voice note".left(index % 10 + 1))
+	check(events.size() == 600 and events.back() == ["diagnostic_note", "voice note"] and menu._note_refresh_queued,
+		"Each note reaches the owner while its page refresh waits for the frame")
+	state.diagnostic_log.note = "voice note"
+	await process_frame
+	check(not menu._note_refresh_queued and not menu.rows.any(func(row): return row.get("diagnostic_note", false)),
+		"One deferred refresh keeps the official upload form absent")
+	menu.system_text_input.cancel()
 	state.diagnostic_log = {}
 	menu.refresh()
 	var detail: Array = menu.rows.filter(func(row): return row.get("key", "") == "diagnostic_detail")

@@ -56,6 +56,16 @@ func _initialize() -> void: run.call_deferred()
 func run() -> void:
 	check(Listening.status_label("source_busy") == "Source connection limit reached. Try again shortly.", "CDN connection limit has a distinct status")
 	check(Listening.status_label("audio_error") == "Unable to open the audio track", "Audio opening failure is distinct from model availability")
+	var digest := Listening.listening_digest({"state": "preparing", "phase": "models", "position": 600.0, "cached_until": 640.0, "model_instance": 7,
+		"hold": "output", "hold_s": 81.26, "holds": {"output": 812, "late_clock": 3.0, "bad": "x"}, "restarts": {"seek": 2},
+		"cues": [{"text": "secret"}], "cache_loaded": true, "tick_age": 0.04})
+	check(digest.state == "preparing" and digest.phase == "models" and digest.hold == "output" and is_equal_approx(digest.hold_s, 81.3), "Listening digest keeps the stage and the hold")
+	check(digest.cached_ahead == 40.0 and digest.engine and digest.cache_loaded and digest.cues == 1, "Listening digest reports cache and engine")
+	check(digest.holds == {"output": 812, "late_clock": 3} and digest.restarts == {"seek": 2}, "Listening digest keeps only numeric counts")
+	check(not JSON.stringify(digest).contains("secret"), "Listening digest never carries recognized text")
+	var odd := Listening.listening_digest({"state": 3, "position": "x", "ahead": NAN, "buffered": "yes", "holds": [1], "cues": "x"})
+	check(odd.state == "" and odd.ahead == 0.0 and not odd.buffered and odd.holds.is_empty() and odd.cues == -1, "Malformed listening report digests without errors")
+	check(Listening.listening_digest({}).state == "none", "Missing listening controller reads as none")
 	var video := Video.new(); root.add_child(video)
 	var item := Listening.new(video)
 	item.memory = Memory.new("user://live-interpretation-test")

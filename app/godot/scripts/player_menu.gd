@@ -1269,13 +1269,14 @@ func _draw_bar() -> void:
 	_back_filename(_title, title_width)
 	if not str(_state.get("error", "")).is_empty():
 		_title.visible = false
-		var takeover := bool(_state.get("usb_takeover_offer", false)) and not _failure_open
-		# The USB takeover sits where the failure is first seen, beside the failure entry.
+		var usb_action := _usb_action() if not _failure_open else ""
+		var takeover := not usb_action.is_empty()
+		# The USB action sits where the failure is first seen, beside the failure entry.
 		_button(ERROR_OPEN, I18n.t("Playback failed") + "  ›", Vector2(-0.17 if takeover else 0.0, 0.1), Vector2(0.5 if takeover else 0.90, 0.055))
 		_buttons.back().base_color = Color(TILE, 0.0)
 		_buttons.back().foreground = WARNING
 		_buttons.back().node.get_child(0).modulate = WARNING
-		if takeover: _button(USB_TAKEOVER, I18n.t("Open directly"), Vector2(0.28, 0.1), Vector2(0.38, 0.055), true, "usb", true)
+		if takeover: _button(USB_TAKEOVER, I18n.t(usb_action), Vector2(0.28, 0.1), Vector2(0.38, 0.055), true, "usb", true)
 	_title.modulate = MUTED
 	var row := 0.025
 	_glyph(109, _sound_icon(), Vector2(VOLUME_X, row), 0.075, _enabled("mute"), _volume_tip())
@@ -2805,6 +2806,13 @@ func _draw_info_panel() -> void:
 	var live := MediaInfoPage.draw(self, page, left, top - 0.205, POPUP_WIDTH - 0.07)
 	_info_position = live.get("position")
 
+## The one USB step a failure offers: PICO's takeover of a system-held disk, or reopening the
+## disk from Local files after its session changed. Empty when neither applies.
+func _usb_action() -> String:
+	if _state.get("usb_takeover_offer", false): return "Open directly"
+	if _state.get("usb_reconnect_offer", false): return "Local files"
+	return ""
+
 func _draw_failure_panel() -> void:
 	_settings_drawn = _settings_key()
 	var identity := str([_state.get("source_uri", ""), _state.get("error", ""), _state.get("error_report", {})])
@@ -2812,7 +2820,8 @@ func _draw_failure_panel() -> void:
 	_error_identity = identity
 	var summary := _info_text()
 	var detail := PlaybackErrors.details(_state.get("error_report", {}))
-	var takeover := bool(_state.get("usb_takeover_offer", false))
+	var usb_action := _usb_action()
+	var takeover := not usb_action.is_empty()
 	var button_offset := 0.14 + _error_text_height(summary, 19) + 0.058 + 0.075 + (0.075 if takeover else 0.0)
 	var detail_offset := button_offset + 0.058
 	var height := detail_offset + _error_text_height(detail, 14) + 0.055 if _error_details_open else button_offset + 0.093
@@ -2825,7 +2834,7 @@ func _draw_failure_panel() -> void:
 	_info.width = 0.98 / _info.pixel_size
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if takeover:
-		_button(USB_TAKEOVER, I18n.t("Open directly"), Vector2(0, top - button_offset + 0.15), Vector2(0.98, 0.065), true, "usb", true)
+		_button(USB_TAKEOVER, I18n.t(usb_action), Vector2(0, top - button_offset + 0.15), Vector2(0.98, 0.065), true, "usb", true)
 	var entry := _failure_log()
 	_button(FAILURE_LOG, entry.text, Vector2(0, top - button_offset + 0.075), Vector2(0.98, 0.065), entry.get("enabled", true), entry.icon)
 	if entry.has("tip"): _tips[FAILURE_LOG] = entry.tip
@@ -3049,7 +3058,7 @@ func _settings_key() -> String:
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
 		_state.get("cottage_film_limits", {}), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
 		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false),
-		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _depth_expanded,
+		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("usb_reconnect_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _depth_expanded,
 		_state.get("picture_quality", false), _state.get("picture_quality_available", false), _state.get("picture_quality_supported", false),
 		_state.get("picture_quality_blocker", ""), _state.get("picture_upscale", 0), _state.get("picture_upscale_blocker", ""), _state.get("picture_denoise", 0), _state.get("picture_upscale_available", true),
 		_state.get("picture_interpolation", false), _state.get("picture_interpolation_blocker", ""),
@@ -3337,9 +3346,9 @@ func _activate(target: int) -> void:
 		var entry := _failure_log()
 		if entry.has("action"): action_requested.emit(entry.action)
 		return
-	if target == USB_TAKEOVER and _state.get("usb_takeover_offer", false):
+	if target == USB_TAKEOVER and not _usb_action().is_empty():
 		_failure_open = false; _error_details_open = false
-		action_requested.emit("usb_takeover"); return
+		action_requested.emit("usb_takeover" if _state.get("usb_takeover_offer", false) else "usb_reconnect"); return
 	if target == ERROR_DETAILS and (_failure_open or section == 2) and not str(_state.get("error", "")).is_empty():
 		_error_details_open = not _error_details_open
 		refresh()

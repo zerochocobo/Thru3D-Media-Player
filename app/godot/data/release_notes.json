@@ -2,6 +2,120 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.9",
+      "date": "2026-12-05",
+      "title": {
+        "zh": "360 全景照片转 3D 与高斯泼溅查看",
+        "zh_Hant": "360 全景照片轉 3D 與高斯潑濺檢視",
+        "en": "360 panorama photos in 3D and Gaussian splat viewing",
+        "ja": "360度パノラマ写真の3D変換とガウシアンスプラット表示"
+      },
+      "items": [
+        {
+          "id": "panorama-photo-3d",
+          "text": {
+            "zh": "新增 360 全景照片转 3D。在 360 模式下，约 2:1 的非立体全景可点「3D」转换，首次使用会提示准备模型，已生成的深度图可缓存复用。已在 Quest 3 验证。",
+            "zh_Hant": "新增 360 全景照片轉 3D。在 360 模式下，約 2:1 的非立體全景可點選「3D」轉換，首次使用會提示準備模型，已產生的深度圖可快取重用。已在 Quest 3 驗證。",
+            "en": "Added 3D conversion for non-stereo panorama photos with an approximately 2:1 aspect ratio. Select 3D in 360 mode. A prompt appears while the model is prepared on first use, and depth maps are cached. Verified on Quest 3.",
+            "ja": "約2:1の非立体パノラマ写真を3Dに変換できるようになりました。360モードで「3D」を選択します。初回はモデルの準備を表示し、生成した深度マップはキャッシュして再利用します。Quest 3で検証済みです。"
+          }
+        },
+        {
+          "id": "gaussian-splat-viewer",
+          "text": {
+            "zh": "新增高斯泼溅查看。这类文件通常由多角度照片重建，用大量半透明的彩色点呈现物体或场景，可换角度观察。可从本地文件、SMB 和网盘打开 PLY（含压缩 PLY）、SOG、SPZ 和 SPLAT，在模型查看器中旋转、缩放。可在「体验内容」打开「白熊百货」试用。",
+            "zh_Hant": "新增高斯潑濺檢視。這類檔案通常由多角度照片重建，用大量半透明的彩色點呈現物體或場景，可換角度觀察。可從本機檔案、SMB 和雲端硬碟開啟 PLY（含壓縮 PLY）、SOG、SPZ 和 SPLAT，在模型檢視器中旋轉、縮放。可在「體驗內容」開啟「白熊百貨」試用。",
+            "en": "Added Gaussian splat viewing. Often reconstructed from photos taken at different angles, these files use many translucent colored points to show a 3D object or scene from different viewpoints. Open PLY (including compressed PLY), SOG, SPZ, and SPLAT files from local storage, SMB, or cloud drives, then rotate or resize them in the model viewer. Try the White Bear Store sample in Try Thru3D.",
+            "ja": "ガウシアンスプラットの表示に対応しました。複数の角度から撮影した写真をもとに作ることが多く、半透明の色付きの点を重ねて物体や風景を立体的に表現します。ローカルファイル、SMB、クラウドドライブからPLY（圧縮PLYを含む）、SOG、SPZ、SPLATを開き、モデルビューアーで回転や拡大縮小ができます。「サンプル」の「白熊百貨店」で試せます。"
+          }
+        },
+        {
+          "id": "legacy-video-file-detection",
+          "text": {
+            "zh": "新增 3GP、RMVB、RM、F4V 和 ASF 文件识别。兼容视频可在文件列表中直接打开，已在 Quest 3 验证。",
+            "zh_Hant": "新增 3GP、RMVB、RM、F4V 和 ASF 檔案辨識。相容影片可在檔案列表中直接開啟，已在 Quest 3 驗證。",
+            "en": "Added file recognition for 3GP, RMVB, RM, F4V, and ASF. Open compatible videos directly from the file list. Verified on Quest 3.",
+            "ja": "3GP、RMVB、RM、F4V、ASFのファイル認識に対応しました。対応する動画はファイル一覧から直接開けます。Quest 3で検証済みです。"
+          }
+        },
+        {
+          "id": "vulkan-photo-zipdepth",
+          "text": {
+            "zh": "Quest 2 等仅支持 Vulkan 的头显，普通照片转 3D 统一使用 ZipDepth 快速模式。",
+            "zh_Hant": "Quest 2 等僅支援 Vulkan 的頭戴裝置，普通照片轉 3D 統一使用 ZipDepth 快速模式。",
+            "en": "On Vulkan-only headsets such as Quest 2, standard photo-to-3D conversion now uses ZipDepth’s fast mode.",
+            "ja": "Quest 2などVulkanのみ対応するヘッドセットでは、通常の写真の3D変換にZipDepthの高速モードを使用するようになりました。"
+          }
+        },
+        {
+          "id": "screen-halo-smoothing",
+          "text": {
+            "zh": "改善屏幕光晕。普通 2D 和 2D 转 3D 播放时，光晕的颜色过渡更平滑，减少闪动和短暂停顿。",
+            "zh_Hant": "改善螢幕光暈。普通 2D 和 2D 轉 3D 播放時，光暈的色彩過渡更平順，減少閃動和短暫停頓。",
+            "en": "Smoothed screen halo transitions during standard 2D and 2D-to-3D playback, reducing flicker and brief pauses in color changes.",
+            "ja": "通常の2D再生と2Dから3Dへの変換時に、画面の光の色変化を滑らかにし、ちらつきや一瞬の止まりを抑えました。"
+          }
+        },
+        {
+          "id": "pico-space-pro-gaze-smoothing",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "改善 PICO Space Pro 的眼动指针，减少注视同一区域时的小幅抖动，视线转向远处时仍可快速跟随。",
+            "zh_Hant": "改善 PICO Space Pro 的眼動指標，減少注視同一區域時的小幅抖動，視線轉向遠處時仍可快速跟隨。",
+            "en": "Smoothed the eye-gaze pointer on PICO Space Pro to reduce jitter while looking at one area and keep it responsive when you look farther away.",
+            "ja": "PICO Space Proの視線ポインターを滑らかにしました。同じ付近を見ているときの細かな揺れを抑え、視線を大きく移したときは素早く追従します。"
+          }
+        },
+        {
+          "id": "imported-model-texture-gradients",
+          "text": {
+            "zh": "改善导入模型的贴图压缩，减少平滑表面的色块与偏色。",
+            "zh_Hant": "改善匯入模型的貼圖壓縮，減少平滑表面的色塊與偏色。",
+            "en": "Improved texture compression for imported models to reduce block artifacts and color shifts on smooth surfaces.",
+            "ja": "読み込んだモデルのテクスチャ圧縮を改善し、滑らかな表面でのブロックノイズや色ずれを抑えました。"
+          }
+        },
+        {
+          "id": "diagnostic-note-input",
+          "text": {
+            "zh": "改善诊断备注的输入响应，减少语音输入连续更新时的界面卡顿。",
+            "zh_Hant": "改善診斷備註的輸入回應，減少語音輸入連續更新時的介面卡頓。",
+            "en": "Improved diagnostic note entry to reduce UI stutter during frequent updates from voice input.",
+            "ja": "診断メモの入力応答を改善し、音声入力で文章が頻繁に更新される際の画面の引っかかりを抑えました。"
+          }
+        },
+        {
+          "id": "seek-recovery-on-resolution-change",
+          "text": {
+            "zh": "修复部分视频在跳转时遇到分辨率变化会退回原位置的问题。播放器会尝试从跳转目标恢复播放。",
+            "zh_Hant": "修正部分影片在跳轉時遇到解析度變化會退回原位置的問題。播放器會嘗試從跳轉目標繼續播放。",
+            "en": "Fixed an issue where seeking across a resolution change could return playback to the old position. The player now attempts to resume at the seek target.",
+            "ja": "解像度が変わる箇所をまたいでシークしたとき、元の位置に戻ることがある問題を修正しました。指定した位置からの再生再開を試みます。"
+          }
+        },
+        {
+          "id": "local-file-rename-recovery",
+          "text": {
+            "zh": "修复部分本机文件无法重命名，以及重命名失败后文件暂时从本地媒体库消失的问题。",
+            "zh_Hant": "修正部分本機檔案無法重新命名，以及重新命名失敗後檔案暫時從本機媒體庫消失的問題。",
+            "en": "Fixed issues that prevented some local files from being renamed or temporarily hid them from the local media library after a failed rename.",
+            "ja": "一部のローカルファイルの名前を変更できない問題と、名前の変更に失敗したファイルがローカルメディアライブラリから一時的に消える問題を修正しました。"
+          }
+        },
+        {
+          "id": "usb-saved-file-recovery",
+          "text": {
+            "zh": "修复重启应用或重插 U 盘后，最近播放和收藏中的 U 盘文件打不开的问题。更新后保存的记录可在原 U 盘已授权时自动找回。旧记录失效时可从提示返回「本地文件」重新打开。",
+            "zh_Hant": "修正重新啟動應用程式或重新插入 USB 隨身碟後，最近播放和收藏中的檔案無法開啟的問題。更新後儲存的記錄可在原隨身碟已授權時自動找回。舊記錄失效時可依提示返回「本機檔案」重新開啟。",
+            "en": "Fixed reopening USB files from Recents and Favorites after restarting the app or reconnecting the drive. Entries saved after updating can reconnect to the same drive if access is granted. If an older entry no longer opens, use the prompt to reopen it from Local files.",
+            "ja": "アプリの再起動やUSBドライブの挿し直し後に、履歴やお気に入りからUSB上のファイルを開けない問題を修正しました。更新後に保存した項目は、アクセスを許可済みの同じドライブから再度開けます。以前の項目を開けない場合は、案内から「ローカルファイル」に戻って開き直せます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.8",
       "date": "2026-12-04",
       "title": {

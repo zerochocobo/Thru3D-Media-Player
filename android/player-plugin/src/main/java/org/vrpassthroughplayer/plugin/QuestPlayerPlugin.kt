@@ -585,6 +585,22 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun prepare_preloaded_photo_3d_view(id: Int, strength: Double, convergence: Double, rotation: Int): Boolean =
         !closed.get() && (photoPreloads.depth(id,strength.toFloat(),true,rotation=rotation,convergence=convergence.toFloat()) ||
             photos.depth(id,strength.toFloat(),true,true,rotation=rotation,convergence=convergence.toFloat()))
+    /** A whole-sphere 360 panorama shown in 360 projection: DA360 depth and an omnidirectional stereo pair, reported
+     * as photo_depth with "panorama": true. OpenCL and Vulkan headsets each load their own graph of the model. */
+    @UsedByGodot fun prepare_panorama_3d(id: Int, strength: Double): Boolean = !closed.get() && photos.depth(id,strength.toFloat(),true,panorama=true)
+    /** False when neither GPU runtime works, so no 3D button that can only fail. Probing the GPU
+     * runtimes takes a moment: answered off the render thread, true until known. */
+    @Volatile private var panoramaGpu: Boolean? = null
+    private val panoramaProbe = java.util.concurrent.atomic.AtomicBoolean()
+    @UsedByGodot fun panorama_3d_supported(): Boolean {
+        panoramaGpu?.let { return it }
+        if (panoramaProbe.compareAndSet(false, true)) Thread({
+            panoramaGpu = DepthNative.unavailable == null && runCatching { DepthNative.panoramaSupported() }.getOrDefault(false)
+        }, "QuestPanoramaProbe").start()
+        return true
+    }
+    /** The first panorama conversion since install compiles the model's GPU programs: the menu says it takes longer. */
+    @UsedByGodot fun panorama_3d_cold(): Boolean = activity?.applicationContext?.let { PhotoDepthRuntime.panoramaColdKnown(it) } == true
     @UsedByGodot fun prepare_photo_3d(id: Int, strength: Double): Boolean = !closed.get() && photos.depth(id,strength.toFloat(),true)
     @UsedByGodot fun prepare_photo_3d_rotated(id: Int, strength: Double, rotation: Int): Boolean = !closed.get() && photos.depth(id,strength.toFloat(),true,rotation=rotation)
     @UsedByGodot fun prepare_preloaded_photo_3d(id: Int, strength: Double): Boolean = !closed.get() && (photoPreloads.depth(id,strength.toFloat(),true) || photos.depth(id,strength.toFloat(),true,true))
@@ -594,6 +610,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun prepare_preloaded_photo_portrait_rotated(id: Int, token: Int, strength: Double, rotation: Int): Boolean = !closed.get() &&
         (photoPreloads.portrait(id,token,strength.toFloat(),true,rotation) || photos.portrait(id,token,strength.toFloat(),true,rotation))
     @UsedByGodot fun cancel_preloaded_photo_depth() { photoPreloads.cancelBackgroundDepth(); photos.cancelBackgroundDepth() }
+    /** False on headsets without OpenCL (Quest 2): photos there convert with the fast model only, so the
+     * menu offers no conversion choice. Answered off the render thread, true until known. */
+    @UsedByGodot fun photo_quality_depth_supported(): Boolean = PhotoDepthRuntime.qualityKnown() ?: true
     /** progressive | quality | fast (PhotoDepthMode); unknown values are ignored. */
     @UsedByGodot fun set_photo_depth_mode(mode: String) { PhotoDepthMode.of(mode)?.let { PhotoDepthRuntime.mode = it } }
     /** A registered magazine spread: [split] is the left page's share of its width; 3D then treats the pages apart. */

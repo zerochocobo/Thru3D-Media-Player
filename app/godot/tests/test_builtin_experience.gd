@@ -42,16 +42,21 @@ func _run() -> void:
 	check(not menu.file_actions.sortable() and not menu.file_actions.folder(), "The curated folder is read-only")
 	var books := {"zh": "tao-zh-hans.epub", "zh_Hant": "tao-zh-hant.epub", "en": "peter-rabbit-en.epub", "ja": "yamanashi-ja.epub"}
 	var model_titles := {"zh": "星灯小鸮", "zh_Hant": "星燈小鴞", "en": "Star-Lantern Owl", "ja": "星灯りのフクロウ"}
+	var splat_titles := {"zh": "白熊百货", "zh_Hant": "白熊百貨", "en": "White Bear Store", "ja": "白熊百貨店"}
 	var video_uri: String = menu.rows.front().uri
 	var model_uri := ""
+	var splat_uri := ""
 	for language in books:
 		I18n.use(language); menu.refresh()
-		check(menu.rows.map(func(row): return row.kind) == ["video", "video", "image", "image", "book", "scene"], "Catalog order for " + language)
+		check(menu.rows.map(func(row): return row.kind) == ["video", "video", "image", "image", "book", "scene", "scene"], "Catalog order for " + language)
 		check(menu.rows[4].uri.ends_with(books[language]) and menu._header_title().contains(menu.experience.title(language)), "Localized book and breadcrumb for " + language)
-		var model_row: Dictionary = menu.rows.back()
+		var model_row: Dictionary = menu.rows[5]
+		var splat_row: Dictionary = menu.rows.back()
+		if splat_uri.is_empty(): splat_uri = str(splat_row.uri)
+		check(splat_row.title == splat_titles[language] and splat_row.uri == splat_uri and splat_row.uri.ends_with("white-bear-store.spz"), "Localized splat title and shared SPZ for " + language)
 		if model_uri.is_empty(): model_uri = str(model_row.uri)
 		check(model_row.title == model_titles[language] and model_row.uri == model_uri and model_row.uri.ends_with("star-lantern-owl.glb"), "Localized 3D model title and shared GLB for " + language)
-		check(menu.rows.front().uri == video_uri and menu.experience.entries(language, false).size() == 5, "Common media identity and retail reader switch for " + language)
+		check(menu.rows.front().uri == video_uri and menu.experience.entries(language, false).size() == 6, "Common media identity and retail reader switch for " + language)
 		for row in menu.rows:
 			var path: String = row.uri.trim_prefix("file://").uri_decode()
 			if OS.get_name() == "Windows": path = path.trim_prefix("/")
@@ -61,7 +66,7 @@ func _run() -> void:
 	menu.model_file_chosen.connect(func(uri, title, bytes): model_opens.append([uri, title, bytes]))
 	I18n.use("zh"); menu.refresh()
 	menu._activate(Menu.FILTER_BASE + Menu.MODEL_FILTER)
-	check(menu.media_filter == Menu.MODEL_FILTER and menu.rows.size() == 1 and menu.rows.front().kind == "scene", "Model filter isolates the bundled 3D model inside experience")
+	check(menu.media_filter == Menu.MODEL_FILTER and menu.rows.size() == 2 and menu.rows.all(func(row): return row.kind == "scene"), "Model filter isolates the bundled 3D models inside experience")
 	menu._choose(menu.rows.front())
 	check(model_opens.size() == 1 and model_opens[0][0] == model_uri and model_opens[0][1] == "星灯小鸮" and int(model_opens[0][2]) > 0, "Selecting bundled model emits model_file_chosen with localized title")
 	var PropsLibrary := preload("res://scripts/scene_import/scene_props_library.gd")
@@ -69,6 +74,9 @@ func _run() -> void:
 	var SceneryMenu := preload("res://scripts/scenery_menu.gd")
 	var DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
 	check(PropsLibrary.kind_of("星灯小鸮", model_uri) == "model" and SceneLibrary.supported("星灯小鸮", model_uri), "Localized model title resolves extension from URI for viewer, decor and scene import")
+	menu._choose(menu.rows.back())
+	check(model_opens.size() == 2 and model_opens[1][0] == splat_uri and model_opens[1][1] == "白熊百货" and int(model_opens[1][2]) > 0, "Selecting bundled splat emits model_file_chosen with localized title")
+	check(PropsLibrary.kind_of("白熊百货", splat_uri) == "gaussian" and PropsLibrary.viewable("白熊百货", splat_uri), "Localized splat title resolves to the Gaussian viewer from its URI")
 	var smenu := SceneryMenu.new()
 	var bg_lib := preload("res://scripts/background_library.gd").new()
 	smenu.library = bg_lib
@@ -103,7 +111,7 @@ func _run() -> void:
 	platform.media_list.emit(0, JSON.stringify({"source": "local_storage", "state": "changed", "volumes": platform.storage_volumes()}))
 	menu._pending[775] = "local"; menu._on_media_list(775, '{"state":"denied"}')
 	await settle()
-	check(menu.experience_open() and menu.status.is_empty() and menu.rows.size() == 6 and platform.calls.size() == reads, "USB removal and a late permission denial leave the catalog open")
+	check(menu.experience_open() and menu.status.is_empty() and menu.rows.size() == 7 and platform.calls.size() == reads, "USB removal and a late permission denial leave the catalog open")
 	menu._activate(Menu.BACK); await settle()
 	check(menu.rows.size() == 3 and not menu.rows.front().experience_guide and opens.is_empty(), "Leaving without selecting media suppresses the reminder")
 	menu._activate(Menu.ROW_BASE)

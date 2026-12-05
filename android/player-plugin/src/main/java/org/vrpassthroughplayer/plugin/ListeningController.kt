@@ -18,7 +18,7 @@ internal class ListeningController(private val context: ()->Context?,private val
                                    private val input: (String)->ListeningInput? = {null}):AutoCloseable {
     data class Source(val handle: Long,val path: String,val ca: String,val allowed: Boolean,
                       val disc: Boolean,val playlist: Int,val audioDelay: Double,val directAudio: Boolean=false,
-                      val primaryAudio: String="")
+                      val primaryAudio: String="",val blocked: String="")
     private val lock=Any()
     private val clock=Executors.newSingleThreadScheduledExecutor {Thread(it,"ListeningClock")}
     private val worker=Executors.newSingleThreadExecutor {Thread(it,"ListeningAudio")}
@@ -54,6 +54,14 @@ internal class ListeningController(private val context: ()->Context?,private val
     private var cacheSeconds=0.0
     @Volatile private var activeInput: ListeningInput?=null
     @Volatile private var phase="idle"
+    // Diagnostics only: why the clock tick stopped before starting recognition,
+    // read lock-free by status() so a stuck tick still reports itself.
+    private val holds=java.util.concurrent.ConcurrentHashMap<String,Long>()
+    @Volatile private var hold=""
+    @Volatile private var holdSinceNs=0L
+    @Volatile private var tickNs=0L
+    @Volatile private var workerSinceNs=0L
+    @Volatile private var cacheLoaded=false
     private var position=0.0
     private var speed=1.0
     private var playing=false
@@ -92,7 +100,11 @@ internal class ListeningController(private val context: ()->Context?,private val
     fun status(): String {
         val snapshot=JSONObject(report)
         val observed=snapshot.optLong("observed_ns")
-        return snapshot.put("age",if(observed>0)(System.nanoTime()-observed)/1e9 else 0.0).toString()
+        val now=System.nanoTime()
+        return snapshot.put("age",if(observed>0)(now-observed)/1e9 else 0.0)
+            .put("holds",JSONObject(holds as Map<*,*>)).put("hold",hold).put("hold_s",if(hold.isNotEmpty()&&holdSinceNs>0)(now-holdSinceNs)/1e9 else 0.0)
+            .put("tick_age",if(tickNs>0)(now-tickNs)/1e9 else -1.0).put("worker_s",workerSinceNs.let{if(it>0)(now-it)/1e9 else 0.0})
+            .put("cache_loaded",cacheLoaded).toString()
     }
     fun transportChanged()=synchronized(lock){if(!closed&&config.enabled){invalidate();identity="";failure=false;state="preparing";publish();playbackChanged()}}
     private fun invalidate(){epoch++;cues.clear();buffered=false;eof=false;preparing=false;engine.takeIf {it>0}?.let {ListeningNative.cancel(it)}}
@@ -120,18 +132,25 @@ internal class ListeningController(private val context: ()->Context?,private val
         .put("cache_progress",ListeningPolicy.percent(cueCache?.coveredSeconds(duration) ?: 0.0,duration))
         .put("translation_complete",cueCache?.let{it.complete(duration)&&it.translated(config.target)==it.count()&&it.translationsSaved()} ?: false)
         .put("ahead",maxOf(0.0,through-position)).put("cues",cueCache?.rows(cues.values.toList(),config.target) ?: JSONArray(cues.values.map {it.json()})).toString()}
+    /** Counts one tick that stopped before recognition could start; [reason] is a fixed word. */
+    private fun held(reason: String){
+        holds.merge(reason,1L,Long::plus)
+        if(hold!=reason){hold=reason;holdSinceNs=System.nanoTime()}
+    }
     private fun tick()=synchronized(lock){
+        tickNs=System.nanoTime()
         if(closed)return@synchronized
         if(preparing&&System.nanoTime()>=deadline){preparing=false;state="catching_up";publish();playbackChanged()}
         val current=source()
         updateReadAhead(current)
         if(!config.enabled||current==null||!current.allowed){
+            if(config.enabled)held(if(current==null)"no_source" else current.blocked.ifEmpty {"not_allowed"})
             if(identity.isNotEmpty()){invalidate();identity="";state="off";publish();playbackChanged()}
             return@synchronized
         }
-        if(failure)return@synchronized
+        if(failure){held("failure");return@synchronized}
         val outer=JSONObject(MpvSourceNative.narrationStatus(current.handle))
-        val details=outer.optJSONObject("details") ?: return@synchronized
+        val details=outer.optJSONObject("details") ?: run {held("no_details");return@synchronized}
         val mediaOrigin=details.optString("demuxer_start_time").toDoubleOrNull()?.takeIf {it.isFinite()} ?: Double.NaN
         val clockValue=NarrationPolicy.playbackClock(details.put("user_audio_delay_seconds",current.audioDelay))
         val age=(System.nanoTime()-clockValue.observedNs)/1e9
@@ -140,8 +159,8 @@ internal class ListeningController(private val context: ()->Context?,private val
         if(seeking||age !in 0.0..0.5){
             // A late snapshot (busy MPV control loop) is not a seek. Hold this tick
             // and keep the reader and recognized cues; only a seek discards them.
-            if(!seeking){lateClocks++;maxClockAge=maxOf(maxClockAge,age)}
-            else if(cues.isNotEmpty()){restart("seek");invalidate();identity="";state="preparing";publish();playbackChanged()}
+            if(!seeking){lateClocks++;maxClockAge=maxOf(maxClockAge,age);held("late_clock")}
+            else {held("seeking");if(cues.isNotEmpty()){restart("seek");invalidate();identity="";state="preparing";publish();playbackChanged()}}
             return@synchronized
         }
         speed=(details.optString("playback_speed").toDoubleOrNull() ?: 1.0).coerceIn(.25,3.0)
@@ -149,8 +168,8 @@ internal class ListeningController(private val context: ()->Context?,private val
         position=maxOf(0.0,clockValue.position-current.audioDelay+if(playing)age*speed else 0.0)
         duration=details.optString("duration_seconds").toDoubleOrNull()?.takeIf {it.isFinite()&&it>0} ?: 0.0
         val selected=details.optString("audio_track_id").toIntOrNull() ?: -1
-        val tracks=details.optJSONArray("audio_tracks") ?: return@synchronized
-        val metadata=(0 until tracks.length()).map {tracks.getJSONObject(it)}.find {it.optInt("id")==selected} ?: return@synchronized
+        val tracks=details.optJSONArray("audio_tracks") ?: run {held("no_tracks");return@synchronized}
+        val metadata=(0 until tracks.length()).map {tracks.getJSONObject(it)}.find {it.optInt("id")==selected} ?: run {held("no_selected_track");return@synchronized}
         val audio=ListeningPolicy.audioInput(current.path,metadata,current.primaryAudio,mediaOrigin)
         if(audio==null){fail("unsupported_audio");return@synchronized}
         val track=audio.cacheTrack
@@ -159,7 +178,7 @@ internal class ListeningController(private val context: ()->Context?,private val
         val cacheChanged=if(config.media.isEmpty())cueCache!=null else
             cueCache?.revoked==true || cacheMedia!=config.media || cacheLanguage!=config.language || cacheTrack!=track || cachePlaylist!=current.playlist || cueCache?.persistent!=config.persist
         if(cacheChanged){
-            val previous=cueCache;cueCache=null;cues.clear()
+            val previous=cueCache;cueCache=null;cacheLoaded=false;cues.clear()
             if(previous!=null&&!previous.revoked&&previous.persistent==config.persist)worker.execute{previous.flush(true)}
         }
         val key="${current.handle}:$selected:$track:$seek:${current.playlist}:${config.language}:${config.target}:${config.lead}"
@@ -192,11 +211,13 @@ internal class ListeningController(private val context: ()->Context?,private val
             if(engine>0){busy=true;worker.execute{try{releaseEngine()}finally{synchronized(lock){busy=false}}}}
             return@synchronized
         }
+        // Past every hold: recognition may run, so the last hold no longer applies.
+        hold=""
         if(busy||eof||through>=ListeningPolicy.workHorizon(anchor,position,preparing,speed,config.lead))return@synchronized
         val token=epoch;val requested=config;busy=true
         worker.execute {
             var stage="models"
-            phase=stage
+            phase=stage;workerSinceNs=System.nanoTime()
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
                 loadCueCache(requested,track,current.playlist)
@@ -277,12 +298,13 @@ internal class ListeningController(private val context: ()->Context?,private val
             }
             finally {
                 flushCueCache(eof)
+                workerSinceNs=0L
                 synchronized(lock){busy=false};if(closed||!synchronized(lock){config.enabled})unload()
             }
         }
     }
     private fun unload(){
-        flushCueCache(true);synchronized(lock){cueCache=null}
+        flushCueCache(true);synchronized(lock){cueCache=null;cacheLoaded=false}
         releaseEngine()
     }
     private fun releaseEngine(){val previous=engine;engine=0;readerEpoch=-1;modelLanguage="";if(previous>0)synchronized(ListeningWorkGate.lock){ListeningNative.destroy(previous)};activeInput=null}
@@ -294,13 +316,13 @@ internal class ListeningController(private val context: ()->Context?,private val
             modelIdentity=ListeningCueCache.modelIdentity(app.assets.open("moonshine/model.json").bufferedReader().use{JSONObject(it.readText())},requested.language)
             identityLanguage=requested.language
         }
-        if(requested.media.isEmpty()||seconds<=0||modelIdentity.isEmpty()){synchronized(lock){cueCache=null};return}
+        if(requested.media.isEmpty()||seconds<=0||modelIdentity.isEmpty()){synchronized(lock){cueCache=null;cacheLoaded=false};return}
         val key=ListeningCueCache.key(requested.media,seconds,requested.language,modelIdentity,track,playlist)
         if(current?.requested==key&&current.persistent==requested.persist)return
         flushCueCache(true)
         val directory=if(requested.persist)context()?.let {ListeningCueCache.directory(it.filesDir)} else null
         val loaded=ListeningCueCache.obtainFor(directory,requested.media,seconds,requested.language,modelIdentity,track,playlist,requested.network)
-        synchronized(lock){if(!closed){cueCache=loaded;cacheMedia=requested.media;cacheLanguage=requested.language;cacheTrack=track;cachePlaylist=playlist}}
+        synchronized(lock){if(!closed){cueCache=loaded;cacheLoaded=true;cacheMedia=requested.media;cacheLanguage=requested.language;cacheTrack=track;cachePlaylist=playlist}}
     }
     private fun flushCueCache(force: Boolean){
         synchronized(lock){cueCache}?.flush(force)
@@ -318,7 +340,7 @@ internal class ListeningController(private val context: ()->Context?,private val
     }
     /** User asked to drop this film's recognized text (e.g. built by an older recognizer). */
     fun discardCache(){
-        val dropped=synchronized(lock){if(closed)return;cueCache.also{cueCache=null;invalidate();identity="";state="preparing";publish()}}
+        val dropped=synchronized(lock){if(closed)return;cueCache.also{cueCache=null;cacheLoaded=false;invalidate();identity="";state="preparing";publish()}}
         // Delete now: a load racing this call sees the revoked instance and reloads.
         dropped?.delete();playbackChanged()
     }

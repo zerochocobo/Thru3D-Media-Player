@@ -18,6 +18,10 @@ class FakePlatform extends Object:
 	func refine_photo_3d(id: int, strength: float, convergence: float, rotation: int) -> bool:
 		refined.append([id, strength, convergence, rotation]); return accept
 
+## A Vulkan headset (Quest 2): the fast photo model only.
+class FastOnlyPlatform extends FakePlatform:
+	func photo_quality_depth_supported() -> bool: return false
+
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var app := Main.new()
@@ -100,6 +104,24 @@ func run() -> void:
 	photo._finish_refined(5, {"model":"quality", "strength":2.0, "rect":Vector4(0,0,1,1)})
 	check(str(photo._display_depth_data.get("model")) == "fast", "A refinement for another strength is not shown")
 	photo.platform = null; platform.free(); photo.queue_free()
+
+	# Quest 2 (Vulkan): no quality model is packaged, so no choice and no refinement; the saved choice stays.
+	var fast_only := FastOnlyPlatform.new()
+	app.photo.platform = fast_only
+	app.photo.set_depth_mode("progressive")
+	check(fast_only.modes.back() == "fast", "Vulkan headsets run the fast model whatever was chosen")
+	check(app.photo.depth_mode == "progressive" and app.photo.snapshot().depth_mode == "fast" and not app.photo.snapshot().depth_mode_choice,
+		"The saved choice stays; the menu sees fast and no choice")
+	menu.refresh()
+	check(menu._buttons.filter(func(b): return b.target in targets).is_empty() and not targets.any(func(t): return menu._tips.has(t)),
+		"No conversion row on Vulkan headsets")
+	app.photo._display_request = 7; app.photo.depth_requested = true; app.photo.depth_enabled = true
+	app.photo._display_depth_data = {"model":"fast", "source_id":7}; app.photo._refine_due = {"id":7, "at":0}
+	app.photo._pump_refine()
+	check(fast_only.refined.is_empty(), "Vulkan headsets never ask for a quality refinement")
+	app.photo.platform = null; fast_only.free()
+	menu.refresh()
+	check(menu._buttons.filter(func(b): return b.target in targets).size() == 3, "The row returns where the quality model runs")
 	menu.queue_free(); app.photo.queue_free(); app.free()
 	await process_frame; await process_frame; await process_frame
 	call_deferred("finish")

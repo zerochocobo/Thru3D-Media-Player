@@ -34,6 +34,8 @@ internal object RvmNative {
     /** Whether MNN reads and writes AHardwareBuffers on this GPU, tested with the first GPU runtime:
      * -1 not yet, 0 no (Alpha then uses host copies), 1 yes. */
     @JvmStatic external fun zeroCopySupport(): Int
+    /** Stereo display Alpha runs both eyes as one batch-2 inference; zero-copy bridges then stack their buffers. */
+    @JvmStatic external fun stereoBatch(): Boolean
     /** GPU runtimes use MNN OpenCL. Cache keeps compiled programs/tuning per profile and precision. */
     @JvmStatic external fun configureGpu(cacheDirectory: String?, fp16: Boolean)
     /** AI precision setting: FP32 compute for GPUs whose FP16 masks come out wrong; FP16 is faster.

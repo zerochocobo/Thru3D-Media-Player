@@ -124,6 +124,17 @@
     ]
   },
   {
+    "id": "da360",
+    "name": "DA360 Small (360 panorama depth)",
+    "license": "MIT (code) / Apache-2.0 (weights)",
+    "credit": "Insta360 Research Team · MIT (code) / Apache-2.0 (weights)",
+    "assets": [
+      "player-licenses/model-adaptations.txt",
+      "player-licenses/da360.txt",
+      "player-licenses/depth.txt"
+    ]
+  },
+  {
     "id": "media3",
     "name": "AndroidX Media3 1.11.1",
     "license": "Apache-2.0",

@@ -664,6 +664,7 @@ func rotate_clockwise() -> bool:
 func _stereo_rotation(at: int = -1) -> int:
 	if (spatial_requested or spatial_preferred) and not portrait_requested and not auto_portrait: return 0
 	if at < 0: at = index
+	if at == index and geometry != Geometry.Geometry.FLAT: return 0 # a panorama's pair is never turned
 	if at < 0 or at >= queue.size(): return 0
 	return int(_image_rotations.get(str(queue[at].uri), 0.0))
 
@@ -1535,8 +1536,16 @@ func set_depth_mode(value: String) -> bool:
 	changed.emit()
 	return true
 
+## Headsets without OpenCL (Quest 2) carry only the fast photo model (2026-12-05): no conversion choice and
+## no refinement there. The saved choice stays for headsets that have it.
+func depth_mode_choice() -> bool:
+	return not Methods.supports(platform, "photo_quality_depth_supported") or bool(platform.photo_quality_depth_supported())
+
+func effective_depth_mode() -> String:
+	return depth_mode if depth_mode_choice() else "fast"
+
 func _sync_depth_mode() -> void:
-	if Methods.supports(platform, "set_photo_depth_mode"): platform.set_photo_depth_mode(depth_mode)
+	if Methods.supports(platform, "set_photo_depth_mode"): platform.set_photo_depth_mode(effective_depth_mode())
 	if Methods.supports(platform, "set_photo_fill_mode"): platform.set_photo_fill_mode(fill_mode)
 	if Methods.supports(platform, "set_photo_edge_steady"): platform.set_photo_edge_steady(edge_steady)
 
@@ -1572,13 +1581,14 @@ func _fill_matches(data: Dictionary) -> bool:
 ## quality map. Turning pages before then never starts the slower inference.
 func _pump_refine() -> void:
 	var id := _display_request
-	if depth_mode == "fast" or id <= 0 or loading or not depth_enabled or _depth_busy or _depth_rebuild_seconds > 0.0 \
+	var mode := effective_depth_mode()
+	if mode == "fast" or id <= 0 or loading or not depth_enabled or _depth_busy or _depth_rebuild_seconds > 0.0 \
 		or portrait_requested or spatial_requested or animation.depth_mode or str(_display_depth_data.get("model", "")) != "fast" \
 		or int(_display_depth_data.get("source_id", 0)) != id or _refine_request == id or not Methods.supports(platform, "refine_photo_3d"):
 		return
 	var now := Time.get_ticks_msec()
 	if int(_refine_due.id) != id:
-		_refine_due = {"id":id, "at":now + (0 if depth_mode == "quality" else REFINE_DWELL_MS)}
+		_refine_due = {"id":id, "at":now + (0 if mode == "quality" else REFINE_DWELL_MS)}
 	if now < int(_refine_due.at): return
 	_refine_request = id
 	if not bool(platform.refine_photo_3d(id, depth_strength, DepthPosition.convergence(depth_position), _stereo_rotation(_depth_index(id)))):
@@ -1665,7 +1675,7 @@ func _on_prefetch_portrait(id: int, payload: String) -> void:
 
 func _valid_cached_depth(data: Dictionary, at: int = -1) -> bool:
 	return data.has("image") and (not Methods.supports(platform, "prepare_photo_3d") or \
-		(data.has("stereo_image") and is_equal_approx(float(data.get("strength", -1)), depth_strength) and is_equal_approx(float(data.get("convergence", 0.35)), DepthPosition.convergence(depth_position)) and _rotation_matches(data, at) and _fill_matches(data)))
+		(data.has("stereo_image") and _pair_matches(data, at) and _rotation_matches(data, at)))
 
 func _resolved_mode(target: int, info: Dictionary) -> Dictionary:
 	if magazine.active(): return {"geometry": 0, "stereo_sbs": false, "top_bottom": false, "swap_eyes": false, "fisheye_fov": 180}
@@ -2109,7 +2119,7 @@ func _apply_geometry() -> void:
 		target.set_shader_parameter("motion_depth", animation.depth_mode)
 		var angle := deg_to_rad(screen_rotation)
 		target.set_shader_parameter("depth_shift_axis", Vector2(cos(angle), -sin(angle) * _size.x / maxf(_size.y, 1.0)) if animation.depth_mode else Vector2.RIGHT)
-		target.set_shader_parameter("photo_stereo", depth_enabled and not _rotation_preview and _stereo_texture != null and not stereo_sbs and geometry == Geometry.Geometry.FLAT)
+		target.set_shader_parameter("photo_stereo", depth_enabled and not _rotation_preview and _stereo_texture != null and _depth_geometry())
 		target.set_shader_parameter("stereo_texture", _stereo_texture)
 		target.set_shader_parameter("stereo_previous", _blend_previous)
 		target.set_shader_parameter("stereo_blend", _blend if _blend_previous != null and _blend_request == _display_request else 1.0)
@@ -2168,7 +2178,7 @@ func _remember_mode() -> void:
 
 func current_lock() -> Dictionary:
 	return {"geometry": geometry, "layout": 2 if top_bottom else (1 if stereo_sbs else 0),
-		"depth": depth_requested and not stereo_sbs, "fisheye_fov": fisheye_fov}
+		"depth": depth_requested and geometry == Geometry.Geometry.FLAT and not stereo_sbs, "fisheye_fov": fisheye_fov}
 
 func toggle_mode_lock() -> void:
 	if reuse_last_mode: set_reuse_last_mode(false)
@@ -2396,6 +2406,32 @@ func _update_inspect() -> void:
 	_detail_material.set_shader_parameter("detail_right", right)
 	_detail_material.set_shader_parameter("detail_up", right.cross(forward).normalized())
 
+## A whole-sphere 360 panorama shown in 360 projection turns to 3D with its own model and an omnidirectional
+## stereo pair (prepare_panorama_3d, 2026-12-05). Only on request: it never follows the flat photos' automatic 3D.
+func panorama_depth() -> bool:
+	if geometry != Geometry.Geometry.EQUIRECT_360 or stereo_sbs or magazine.active() or _metadata.get("native_stereo", false): return false
+	if _size.y <= 0 or absf(_size.x / _size.y - 2.0) > 0.1: return false
+	var pano := Info.panorama_rect(_metadata)
+	if not pano.is_equal_approx(Vector4(0, 0, 1, 1)) or not Methods.supports(platform, "prepare_panorama_3d"): return false
+	return not Methods.supports(platform, "panorama_3d_supported") or bool(platform.panorama_3d_supported())
+
+## The shown picture's projection can turn to 3D: a flat mono photo, or a whole-sphere panorama.
+func _depth_geometry() -> bool:
+	return (geometry == Geometry.Geometry.FLAT and not stereo_sbs) or panorama_depth()
+
+## The pair in [data] was made for the current settings (a panorama has no convergence plane or fill choice).
+## The picture at [at] (-1: the one on screen) takes the panorama route. A picture still loading is
+## judged on its own: the projection on screen belongs to the picture it replaces.
+func _panorama_target(at: int = -1) -> bool:
+	return panorama_depth() and (at < 0 or at == index)
+
+func _pair_matches(data: Dictionary, at: int = -1) -> bool:
+	if not is_equal_approx(float(data.get("strength", -1)), depth_strength): return false
+	# A panorama pair only for the whole-sphere projection, a flat pair never there.
+	if bool(data.get("panorama", false)) != _panorama_target(at): return false
+	if bool(data.get("panorama", false)): return true
+	return is_equal_approx(float(data.get("convergence", 0.35)), DepthPosition.convergence(depth_position)) and _fill_matches(data)
+
 func set_depth(enabled: bool) -> bool:
 	if animation.available() and not portrait_requested and not spatial_requested:
 		return animation.set_depth(enabled)
@@ -2403,10 +2439,10 @@ func set_depth(enabled: bool) -> bool:
 	if enabled and _metadata.get("magazine_unregistered", false): return false
 	if spatial_requested: set_spatial(false, true)
 	if not enabled and (portrait_requested or auto_portrait): set_portrait(false)
-	if enabled and (_metadata.get("native_stereo", false) or stereo_sbs or geometry != 0 or not platform or _display_request <= 0): return false
+	if enabled and (_metadata.get("native_stereo", false) or not _depth_geometry() or not platform or _display_request <= 0): return false
 	# The global viewing-mode choice survives conversion Off/On and photo navigation.
 	if enabled != depth_requested: _unlock_mode()
-	auto_depth = enabled
+	if geometry == Geometry.Geometry.FLAT: auto_depth = enabled
 	depth_requested = enabled
 	# Textures, or data whose textures the layer path makes only on demand.
 	depth_enabled = enabled and (_depth_texture != null or _display_depth_data.has("image")) \
@@ -2442,6 +2478,13 @@ func _on_prefetch_depth(id: int, payload: String) -> void:
 
 func _prepare_depth(id: int, background: bool = false) -> bool:
 	if not _depth_source_allowed(id): return false
+	if _panorama_target(_depth_index(id)):
+		# Foreground only: a panorama's own model, never prefetched or kept between pictures.
+		if background: return false
+		render_cache.cancel()
+		_cancel_depth_prefetch()
+		_depth_rebuild_seconds = 0.0
+		return bool(platform.prepare_panorama_3d(id, depth_strength))
 	var rotation := _stereo_rotation(_depth_index(id))
 	if background:
 		if Methods.supports(platform, "prepare_preloaded_photo_3d_view"): return bool(platform.prepare_preloaded_photo_3d_view(id, depth_strength, DepthPosition.convergence(depth_position), rotation))
@@ -2465,7 +2508,7 @@ func _depth_source_allowed(id: int) -> bool:
 	var target:=_depth_index(id)
 	if target<0 or target>=queue.size(): return false
 	if id==_display_request and not (id==_request and loading and pending_index>=0):
-		return depth_requested and geometry==0 and not stereo_sbs and not _metadata.get("native_stereo",false) \
+		return depth_requested and _depth_geometry() and not _metadata.get("native_stereo",false) \
 			and (not animation.available() or (animation.paused and not animation.depth_mode))
 	var info: Dictionary=queue[target].get("photo_info",{})
 	if not _pending_display.is_empty() and int(_pending_display.job.id)==id: info=_pending_display.result.info
@@ -2517,11 +2560,13 @@ func _process_depth_jobs() -> void:
 func _finish_depth(id: int, data: Dictionary, background: bool) -> void:
 	if not _depth_source_allowed(id): return
 	if not data.is_empty() and not _rotation_matches(data, _depth_index(id)): return
+	# A result made for the other projection (the user switched while it was on its way).
+	if not data.is_empty() and not background and bool(data.get("panorama", false)) != _panorama_target(_depth_index(id)): return
 	if not data.is_empty(): data["source_id"] = id
 	if background and id == _promoted_depth_request and id != 0: background = false
 	if not background and id not in [_request, _display_request]: return
 	if not background and id == _promoted_depth_request: _promoted_depth_request = 0
-	if not background and data.has("strength") and (not is_equal_approx(float(data.strength), depth_strength) or not is_equal_approx(float(data.get("convergence", 0.35)), DepthPosition.convergence(depth_position)) or not _fill_matches(data)):
+	if not background and data.has("strength") and not _pair_matches(data, _depth_index(id)):
 		_depth_busy = _prepare_depth(id)
 		return
 	if not background and data.has("strength"): _depth_rebuild_seconds = 0.0
@@ -2571,8 +2616,8 @@ func _commit_depth_data(data: Dictionary) -> void:
 	if not _display_result.is_empty(): _display_result["depth_data"] = _display_depth_data
 	_depth_rect = data.rect
 	_use_depth_textures()
-	depth_enabled = depth_requested and geometry == 0 and not stereo_sbs
-	_spatial_auto_due=depth_enabled
+	depth_enabled = depth_requested and _depth_geometry()
+	_spatial_auto_due=depth_enabled and geometry == Geometry.Geometry.FLAT
 
 func _on_depth(id: int, payload: String) -> void:
 	if not _depth_source_allowed(id): return
@@ -2590,7 +2635,8 @@ static func _read_depth(payload: String) -> Dictionary:
 	var w := int(result.get("width", 0)); var h := int(result.get("height", 0))
 	var rect: Variant = result.get("rect")
 	# Accept the independent photo model and legacy cached/test depth, with bounded allocation.
-	if Vector2i(w, h) not in [Vector2i(518, 518), Vector2i(252, 140)] or not rect is Array or rect.size() != 4: return {}
+	var panorama := bool(result.get("panorama", false))
+	if (Vector2i(w, h) != Vector2i(1036, 518) if panorama else Vector2i(w, h) not in [Vector2i(518, 518), Vector2i(252, 140)]) or not rect is Array or rect.size() != 4: return {}
 	for value in rect:
 		if not (value is float or value is int) or not is_finite(float(value)): return {}
 	if rect[0] < 0 or rect[1] < 0 or rect[2] <= 0 or rect[3] <= 0 or rect[0] + rect[2] > 1.000001 or rect[1] + rect[3] > 1.000001: return {}
@@ -2606,7 +2652,7 @@ static func _read_depth(payload: String) -> Dictionary:
 		var plane: Variant = result.get("stereo_convergence", 0.35)
 		if not (plane is float or plane is int) or not is_finite(float(plane)) or float(plane) < 0 or float(plane) > 1: return {}
 		var sw := int(result.get("stereo_width", 0)); var sh := int(result.get("stereo_height", 0))
-		if result.get("stereo_strategy", "") != "video_soft_shift_gpu" or not is_finite(strength) or strength < 0 or strength > 2 \
+		if result.get("stereo_strategy", "") != ("panorama_ods" if panorama else "video_soft_shift_gpu") or not is_finite(strength) or strength < 0 or strength > 2 \
 			or sw < 2 or sw % 2 != 0 or sw > 8192 or sh < 1 or sh > 4096 or sw * sh > 16 * 1024 * 1024: return {}
 		var stereo := Image.new()
 		var started := Time.get_ticks_usec()
@@ -2629,7 +2675,7 @@ static func _read_depth(payload: String) -> Dictionary:
 		if rotation not in [0, 90, 180, 270]: return {}
 		data.merge({"stereo_image":stereo, "strength":strength, "strategy":str(result.stereo_strategy), "rotation":rotation, "convergence":float(plane),
 			"fill":"stretch" if str(result.get("stereo_fill", "fill")) == "stretch" else "fill",
-			"steady":bool(result.get("stereo_steady", false)), "gpu_pair":maxi(0, int(result.get("stereo_gpu_pair", 0)))})
+			"steady":bool(result.get("stereo_steady", false)), "gpu_pair":maxi(0, int(result.get("stereo_gpu_pair", 0))), "panorama":panorama})
 	return data
 
 func set_depth_position(value: Variant) -> bool:
@@ -2656,7 +2702,7 @@ func set_depth_strength(value: float) -> bool:
 	var strength := DepthStrength.clamp_value(value, DepthStrength.PHOTO_MAX)
 	# Zero disparity keeps the cutout active; the portrait button remains the explicit exit.
 	if strength <= 0.0 and not portrait_requested: return set_depth(false)
-	if stereo_sbs or geometry != 0 or not platform or _display_request <= 0: return false
+	if not _depth_geometry() or not platform or _display_request <= 0: return false
 	if is_equal_approx(strength,depth_strength) and depth_requested: return true
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested: _invalidate_portrait_mask()
@@ -2672,7 +2718,7 @@ func set_depth_strength(value: float) -> bool:
 		material.set_shader_parameter("depth_strength", depth_strength)
 		_detail_material.set_shader_parameter("depth_strength", depth_strength)
 	if not animation.depth_mode and Methods.supports(platform, "prepare_photo_3d"): _depth_rebuild_seconds = 0.15
-	_spatial_auto_due=not portrait_requested and not animation.depth_mode
+	_spatial_auto_due=not portrait_requested and not animation.depth_mode and geometry == Geometry.Geometry.FLAT
 	changed.emit()
 	return true
 
@@ -2718,7 +2764,7 @@ func snapshot() -> Dictionary:
 	progress.elapsed_ms = Time.get_ticks_msec() - _loading_started_ms
 	# A ready autoplay picture held for one frame under the old one is not loading or preparing 3D.
 	var preparing := _presentation_pending and not (slideshow.waiting and _presentation_effects_ready())
-	return {"autoplay_enabled":autoplay.enabled,"autoplay_interval":autoplay.interval,"autoplay_effect":autoplay.effect,"ground_vertical":ground_vertical,"cache_each":cache_each,"depth_mode":depth_mode,"fill_mode":fill_mode,"edge_steady":edge_steady,"depth_model":str(_display_depth_data.get("model", "")),"animated":animation.available(),"animation_paused":animation.paused,"animation_ended":animation.ended,"animation_failed":animation.failed,"raw_preview":_metadata.get("raw_preview",false),
+	return {"autoplay_enabled":autoplay.enabled,"autoplay_interval":autoplay.interval,"autoplay_effect":autoplay.effect,"ground_vertical":ground_vertical,"cache_each":cache_each,"depth_mode":effective_depth_mode(),"depth_mode_choice":depth_mode_choice(),"fill_mode":fill_mode,"edge_steady":edge_steady,"depth_model":str(_display_depth_data.get("model", "")),"animated":animation.available(),"animation_paused":animation.paused,"animation_ended":animation.ended,"animation_failed":animation.failed,"raw_preview":_metadata.get("raw_preview",false),
 		"spatial_preferred":spatial_preferred,"spatial_requested":spatial_requested,"spatial_ready":_spatial.prepared if is_instance_valid(_spatial) else false,"spatial_available":can_spatial(),"spatial_error":spatial_error,
 		"spatial_report":_spatial.report if is_instance_valid(_spatial) else {},"has_image": _texture != null, "loading": loading or preparing, "loading_caption": Loading.caption(progress) if loading else "", "placeholder": placeholder_visible(), "preparing_depth": preparing or not _pending_display.is_empty(), "title": title, "index": position, "count": queue.size(),
 		"magazine_single": magazine.single(position), "magazine_pages": magazine.count(position) if magazine.active() else 1, "magazine_rtl": magazine.right_to_left,
@@ -2733,7 +2779,10 @@ func snapshot() -> Dictionary:
 		"screen_distance": screen_distance, "screen_scale": screen_scale, "edge_feather_strength": edge_feather_strength,
 		"portrait_requested": portrait_requested, "portrait_enabled": portrait_enabled, "portrait_available": can_portrait(), "portrait_error": portrait_error,
 		"depth_requested": depth_requested, "depth_enabled": depth_enabled, "animation_depth":animation.depth_stats if animation.depth_mode else {},
-		"depth_available": geometry==0 and not stereo_sbs and platform != null and not _metadata.get("magazine_unregistered", false) and not _metadata.get("native_stereo", false), "native_stereo": not magazine.active() and _metadata.get("native_stereo", false), "depth_strength": depth_strength, "depth_position": depth_position, "depth_error": depth_error,
+		"depth_panorama": panorama_depth(),
+		# The first panorama conversion since install compiles the model's GPU programs first.
+		"depth_cold": panorama_depth() and Methods.supports(platform, "panorama_3d_cold") and bool(platform.panorama_3d_cold()),
+		"depth_available": _depth_geometry() and platform != null and not _metadata.get("magazine_unregistered", false) and not _metadata.get("native_stereo", false), "native_stereo": not magazine.active() and _metadata.get("native_stereo", false), "depth_strength": depth_strength, "depth_position": depth_position, "depth_error": depth_error,
 		"spatial_metadata": spatial_metadata(), "spatial_fov_available": spatial_fov_scale() > 0.0,
 		"stereo_strategy":_display_depth_data.get("strategy", "inverse_shader"), "stereo_ready":_stereo_texture != null,
 		"render_strength":_display_depth_data.get("strength", depth_strength),
