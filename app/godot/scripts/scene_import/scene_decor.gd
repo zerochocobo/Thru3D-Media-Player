@@ -7,6 +7,7 @@ const Library := preload("res://scripts/scene_import/scene_props_library.gd")
 const Props := preload("res://scripts/scene_import/scene_props.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
+const ModelAnimation := preload("res://scripts/model_viewer/model_animation.gd")
 ## The scenes with their own things to hold and their own load to carry.
 const BUILTIN_SCENES := ["cinema", "private_beach", "magic_cottage"]
 const THUMBNAIL_SIZE := Vector2i(384, 216)
@@ -56,6 +57,7 @@ func setup(owner: Node) -> void:
 	props.name = "SceneProps"
 	add_child(props)
 	props.setup(app)
+	props.play_model_animations = true
 	props.visible = false
 	props.arranged.connect(func() -> void: _dirty = true)
 	props.changed.connect(_props_changed)
@@ -93,11 +95,13 @@ func present(hidden: bool, passthrough: bool) -> void:
 	set_decorating(false)
 	_save()
 	if key.is_empty():
+		_set_animation_visibility(false)
 		# Hidden for a moment keeps everything ready; a built-in scene needs the memory.
 		_resume = was and hidden
 		if not hidden: _release()
 		return
 	if key == _held_place:
+		_set_animation_visibility(true)
 		# Back from a moment out of sight (a system panel, a film): decorating goes on, without the how-to again.
 		if _resume:
 			set_decorating(true)
@@ -110,6 +114,7 @@ func present(hidden: bool, passthrough: bool) -> void:
 	for row in library.placed(key): _queue.append({"id": str(row.item), "local": Library.unpack(row.at), "row": row})
 
 func _release() -> void:
+	_set_animation_visibility(false)
 	props.clear()
 	_queue.clear()
 	_unread.clear()
@@ -158,8 +163,78 @@ func _props_changed() -> void:
 		if asked.has("row"): _unread.append(asked.row)
 		else: _refuse(asked, str(props.error))
 	elif not props.items.is_empty() and str(props.items.back().id) == str(asked.id):
-		if str(props.items.back().kind) == "model": library.note_triangles(str(asked.id), int(props.items.back().triangles))
-		_picture(props.items.back())
+		var item: Dictionary = props.items.back()
+		if str(item.kind) == "model":
+			library.note_triangles(str(asked.id), int(item.triangles))
+			var animation := ModelAnimation.new()
+			animation.bind(item.node, false)
+			if animation.player != null:
+				item["model_animation"] = animation
+				item["animation"] = Library.animation_config(asked.get("row", {}).get("animation"))
+				_apply_animation(item)
+		_picture(item)
+
+func _apply_animation(item: Dictionary) -> void:
+	var animation: ModelAnimation = item.model_animation
+	var config: Dictionary = item.animation
+	if config.is_empty():
+		animation.stop()
+		return
+	if config.has("random"): animation.select_random()
+	elif animation.player.has_animation(StringName(config.clip)): animation.select(StringName(config.clip))
+	else:
+		animation.stop()
+		return
+	animation.reset()
+	animation.set_playing(not place.is_empty())
+
+func _set_animation_visibility(on: bool) -> void:
+	for item in props.items:
+		if not item.has("model_animation") or item.animation.is_empty(): continue
+		var animation: ModelAnimation = item.model_animation
+		if item.animation.has("random") or animation.player.has_animation(StringName(item.animation.clip)):
+			animation.set_playing(on)
+
+## A placement's instance ID identifies its live node, including when several copies share a file.
+func set_animation(instance: int, value: Variant) -> bool:
+	if not available(): return false
+	var config := Library.animation_config(value)
+	for item in props.items:
+		var node: Node3D = item.node
+		if node.get_instance_id() != instance or not item.has("model_animation"): continue
+		var animation: ModelAnimation = item.model_animation
+		if config.has("clip") and not animation.player.has_animation(StringName(config.clip)): return false
+		if item.animation == config: return true
+		var previous: Dictionary = item.animation
+		var was_dirty := _dirty
+		item.animation = config
+		_dirty = true
+		if not _save():
+			item.animation = previous
+			_dirty = was_dirty
+			return false
+		_apply_animation(item)
+		return true
+	return false
+
+func _animation_rows() -> Array:
+	var totals := {}
+	var seen := {}
+	var rows: Array = []
+	for item in props.items:
+		if item.has("model_animation"): totals[item.id] = int(totals.get(item.id, 0)) + 1
+	for item in props.items:
+		if not item.has("model_animation"): continue
+		var node: Node3D = item.node
+		var animation: ModelAnimation = item.model_animation
+		var clips := animation.player.get_animation_list()
+		var config: Dictionary = item.animation
+		if config.has("clip") and not clips.has(config.clip): config = {}
+		seen[item.id] = int(seen.get(item.id, 0)) + 1
+		var title := str(library.items.get(item.id, {}).get("title", item.title))
+		if totals[item.id] > 1: title += " · %d" % seen[item.id]
+		rows.append({"instance": node.get_instance_id(), "title": title, "clips": clips, "animation": config})
+	return rows
 
 ## A thing the viewer asked to have out was turned away: say why, with the numbers, where they will see it.
 func _refuse(asked: Dictionary, reason: String) -> void:
@@ -191,8 +266,8 @@ func _show_notice() -> void:
 func seen_notice() -> void:
 	notice = {}
 
-func _save() -> void:
-	if not _dirty or _held_place.is_empty(): return
+func _save() -> bool:
+	if not _dirty or _held_place.is_empty(): return true
 	_dirty = false
 	var rows: Array = props.layout(Library.pack)
 	# Being read, still waiting to be, or unreadable here: they keep their places.
@@ -200,7 +275,9 @@ func _save() -> void:
 	for waiting in _queue:
 		if waiting.has("row"): rows.append(waiting.row)
 	rows.append_array(_unread)
-	if not library.set_placed(_held_place, rows): error = library.error
+	if library.set_placed(_held_place, rows): return true
+	error = library.error
+	return false
 
 func _felt(hand: String, strength: float) -> void:
 	var controller: Variant = app.get("left_controller" if hand == "left_hand" else "right_controller")
@@ -418,6 +495,8 @@ func snapshot() -> Dictionary:
 	var limit: Dictionary = props.limits(tier())
 	# By the name the viewer gave it; a file the bench put out has only its own.
 	var held := str(library.items.get(str(chosen.get("id", "")), {}).get("title", chosen.get("title", "")))
+	var animated: Array = _animation_rows() if available() else []
+	var animated_selection: int = chosen.node.get_instance_id() if chosen.has("model_animation") and available() else 0
 	var problem := error if not error.is_empty() else str(library.error) if not str(library.error).is_empty() else str(props.error)
 	return {"rows": library.rows(place), "place": place, "available": available(), "why": unavailable(), "decorating": decorating,
 		"out": props.items.size(), "models": props.count("model"), "images": props.count("image"),
@@ -426,6 +505,7 @@ func snapshot() -> Dictionary:
 		"busy": library.busy or not _adds.is_empty(), "adding": str(library.adding) if library.busy else "",
 		"progress": snappedf(library.progress(), 0.01) if library.busy else 0.0,
 		"load": drawn(), "error": problem, "notice": notice.duplicate(true), "selected": held, "selected_id": str(chosen.get("id", "")), "shots": _shots,
+		"animations": animated, "selected_animation": animated_selection,
 		"entering": _entering, "stick_mode": props.stick_mode, "scenes": app.get("scene_import") != null, "viewer": app.get("model_viewer") != null}
 
 func _exit_tree() -> void:

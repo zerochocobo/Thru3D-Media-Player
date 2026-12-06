@@ -179,6 +179,9 @@ func _run() -> void:
 	check("3840×2160 · Super resolution" in str(menu._info_page()), "The info page shows the enlarged size")
 	state.shown_picture = {"size": [4096, 2048], "upscaled": false, "reduced": true}
 	check("4096×2048 · Reduced to the output resolution" in str(menu._info_page()), "The info page shows a picture the cap made smaller")
+	state.shown_picture = {"size": [2560, 1440], "upscaled": false, "reduced": true, "for_3d": true}
+	var page_3d := str(menu._info_page())
+	check("2560×1440 · Reduced for 2D to 3D" in page_3d and not ("output resolution" in page_3d), "A 4K source's 2D->3D eye names its own limit")
 	state.shown_picture = {"size": [0, 0], "upscaled": false, "reduced": false}
 	check(not ("Shown at" in str(menu._info_page())), "Nothing shown yet: no picture row")
 	# The plugins tab: Anime4K's switch first; its mode and level appear beneath it only while it is on.

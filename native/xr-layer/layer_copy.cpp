@@ -347,6 +347,21 @@ void draw_box(GLint location, const Box& box) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+/** draw_box for a pass over many pixels (picture_glsl.h, strip_count): the box in horizontal strips of a
+ * view_width x view_height viewport, each but the last submitted before the next. Neighbouring strips
+ * share the same computed edge, so no row is drawn twice or missed. */
+void draw_box_strips(GLint location, const Box& box, int view_width, int view_height, int weight) {
+    const float high = box.v1 - box.v0;
+    const int strips = strip_count(static_cast<double>(box.u1 - box.u0) * view_width, static_cast<double>(high) * view_height, weight);
+    if (strips <= 1) { draw_box(location, box); return; }
+    for (int index = 0; index < strips; ++index) {
+        const float v0 = box.v0 + high * static_cast<float>(index) / static_cast<float>(strips);
+        const float v1 = index + 1 == strips ? box.v1 : box.v0 + high * static_cast<float>(index + 1) / static_cast<float>(strips);
+        draw_box(location, Box{box.u0, v0, box.u1, v1});
+        if (index + 1 < strips) glFlush();
+    }
+}
+
 GLuint texture_for(AHardwareBuffer* buffer) {
     for (auto it = cache.begin(); it != cache.end(); ++it) {
         if (it->buffer == buffer) { cache.splice(cache.begin(), cache, it); return cache.front().texture; }
@@ -623,7 +638,7 @@ bool layer_copy::blit(JNIEnv* env, AHardwareBuffer* buffer, jint width, jint hei
         glUniform4f(glGetUniformLocation(denoise_program, "window"), area[0], area[1], area[2], area[3]);
         glUniform3f(glGetUniformLocation(denoise_program, "eyes"), area[4], area[5], area[6]);
         const GLint rect = glGetUniformLocation(denoise_program, "rect");
-        for (int index = 0; index < boxes; ++index) draw_box(rect, inner[index]);
+        for (int index = 0; index < boxes; ++index) draw_box_strips(rect, inner[index], width, height, 2);
     }
     if (enlarge) {
         glBindFramebuffer(GL_FRAMEBUFFER, upscaled_fbo);
@@ -635,14 +650,14 @@ bool layer_copy::blit(JNIEnv* env, AHardwareBuffer* buffer, jint width, jint hei
             glUniform4f(glGetUniformLocation(easu_texture_program, "window"), area[0], area[1], area[2], area[3]);
             glUniform3f(glGetUniformLocation(easu_texture_program, "eyes"), area[4], area[5], area[6]);
             const GLint rect = glGetUniformLocation(easu_texture_program, "rect");
-            for (int index = 0; index < boxes; ++index) draw_box(rect, inner[index]);
+            for (int index = 0; index < boxes; ++index) draw_box_strips(rect, inner[index], out_width, out_height, 3);
         } else {
             glUseProgram(easu_program);
             glUniform2f(easu_source, static_cast<float>(width), static_cast<float>(height));
             glUniform2f(easu_buffer, static_cast<float>(buffer_width), static_cast<float>(buffer_height));
             glUniform4f(easu_window, area[0], area[1], area[2], area[3]);
             glUniform3f(easu_eyes, area[4], area[5], area[6]);
-            for (int index = 0; index < boxes; ++index) draw_box(easu_rect, inner[index]);
+            for (int index = 0; index < boxes; ++index) draw_box_strips(easu_rect, inner[index], out_width, out_height, 3);
         }
     }
     if (denoise || enlarge) { glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, out_width, out_height); }
@@ -667,7 +682,7 @@ bool layer_copy::blit(JNIEnv* env, AHardwareBuffer* buffer, jint width, jint hei
         glUniform1f(finish_tint, area[7]);
         set_grade(finish_grade, grading ? graded : nullptr);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, plugged ? restored : enlarge ? upscaled : denoised); glActiveTexture(GL_TEXTURE0);
-        for (int index = 0; index < boxes; ++index) draw_box(finish_rect, inner[index]);
+        for (int index = 0; index < boxes; ++index) draw_box_strips(finish_rect, inner[index], out_width, out_height, 1);
     } else if (sharp) {
         glUseProgram(sharp_program);
         glUniform2f(sharp_scale, sx, sy); glUniform1i(sharp_flip, flip == JNI_TRUE ? 1 : 0);
@@ -678,7 +693,7 @@ bool layer_copy::blit(JNIEnv* env, AHardwareBuffer* buffer, jint width, jint hei
         glUniform3f(sharp_eyes, area[4], area[5], area[6]);
         glUniform1f(sharp_tint, area[7]);
         set_grade(sharp_grade, grading ? graded : nullptr);
-        for (int index = 0; index < boxes; ++index) draw_box(sharp_rect, inner[index]);
+        for (int index = 0; index < boxes; ++index) draw_box_strips(sharp_rect, inner[index], out_width, out_height, 1);
     } else if (!picture) {
         glUseProgram(program);
         glUniform2f(scale_location, sx, sy);

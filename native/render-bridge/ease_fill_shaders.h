@@ -9,6 +9,9 @@
 //   ease_down_fragment, ease_across_fragment  same size: the far side's shift made continuous down the image
 //   ease_frame_body       pair size: the picture
 // After warp_frame_2d / warp_frame_oes (the source sampler).
+// A turned screen (GitHub issue 18): the caller turns the near map and the content rectangle (clockwise
+// quarter turns, render_bridge.cpp ease_pair) and the whole fill runs on the turned picture's rows; only the
+// picture is read through `turns` (unturn) and the pair texel is placed back in the source's orientation.
 static const char* ease_window_body = R"GLSL(
 uniform highp sampler2D near_map; // R8 pair mask; the left half is read
 uniform vec2 uv_scale;
@@ -17,9 +20,11 @@ uniform vec4 content;  // model = content.xy + eye_uv * content.zw
 uniform int win;       // snap window, model columns
 uniform int reach;     // parallax reach, model columns
 uniform float eps;     // luma contrast across a model column at which a column counts half flat
+uniform int turns;     // clockwise quarter turns of the picture the fill runs on
 out vec4 result;
+vec2 unturn(vec2 p) { return turns == 1 ? vec2(p.y, 1.0 - p.x) : turns == 2 ? vec2(1.0) - p : turns == 3 ? vec2(1.0 - p.y, p.x) : p; }
 float tap(int x, int y) { return texelFetch(near_map, ivec2(x, y), 0).r; }
-float luma(vec2 uv) { return dot(texture(source, clamp(uv, vec2(0.0), vec2(1.0)) * uv_scale).rgb, vec3(0.299, 0.587, 0.114)); }
+float luma(vec2 uv) { return dot(texture(source, unturn(clamp(uv, vec2(0.0), vec2(1.0))) * uv_scale).rgb, vec3(0.299, 0.587, 0.114)); }
 void main() {
     ivec2 a = ivec2(gl_FragCoord.xy);
     ivec2 lo = ivec2(ceil(content.xy * vec2(model) - 0.5));
@@ -275,6 +280,8 @@ uniform ivec2 size;         // eye width/height of the pair
 uniform float shift;        // eye-width fraction between nearest and farthest
 uniform float convergence;
 uniform vec2 source_size;
+uniform int turns;          // clockwise quarter turns: size is the turned eye, the pair stays in the source's orientation
+vec2 unturn(vec2 p) { return turns == 1 ? vec2(p.y, 1.0 - p.x) : turns == 2 ? vec2(1.0) - p : turns == 3 ? vec2(1.0 - p.y, p.x) : p; }
 out vec4 result;
 vec2 rows;                  // the map row this texel lies in, and the next one toward the texel
 float line;                 // the texel's own row
@@ -294,7 +301,7 @@ float map_row;
 vec4 tap(float x) { return textureLod(lifted, vec2(x, map_row), 0.0); }
 vec3 colour(float x) {
     vec2 edge = vec2(0.5) / source_size;
-    return texture(source, clamp(vec2(x, line), edge, vec2(1.0) - edge) * uv_scale).rgb;
+    return texture(source, clamp(unturn(vec2(x, line)), edge, vec2(1.0) - edge) * uv_scale).rgb;
 }
 float px, tx, other, share, found_near, found_flag, found_fold;
 // Where the texel shown at `shown` is read from, searching the map row map_row.
@@ -359,6 +366,15 @@ float find(vec2 shown, int view, float side, float k) {
 }
 void main() {
     ivec2 o = ivec2(gl_FragCoord.xy);
+    if (turns != 0) { // this texel of the source-oriented pair, in the turned eye (as stretch_frame_body)
+        int original_width = turns % 2 == 1 ? size.y : size.x;
+        int eye = o.x / original_width;
+        ivec2 p = ivec2(o.x - eye * original_width, o.y);
+        if (turns == 1) p = ivec2(size.x - 1 - p.y, p.x);
+        else if (turns == 2) p = size - ivec2(1) - p;
+        else p = ivec2(p.y, size.y - 1 - p.x);
+        o = p + ivec2(eye * size.x, 0);
+    }
     int view = o.x >= size.x ? 1 : 0;
     vec2 shown = vec2((float(o.x - view * size.x) + 0.5) / float(size.x), (float(o.y) + 0.5) / float(size.y));
     float side = view == 0 ? 1.0 : -1.0, k = shift * 0.5;

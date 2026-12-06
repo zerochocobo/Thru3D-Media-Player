@@ -19,7 +19,9 @@
   "mediacodec_priority_patch_sha256": "df1b36c3dcdf97ce273f0ef13adffe3d565c99ce8f94334acb1533f6b271ee11",
   "mediacodec_stall_patch_sha256": "bcaad46528971fb17d84ec08cc6fb18a56ca3b646c59873a7143e8f0c5706a63",
   "mediacodec_skip_patch_sha256": "6f8a167fe7f5e00555a733e78784642e665868cb4be2a4709480d6cb6084cfbe",
+  "mediacodec_framerate_patch_sha256": "45825ec1f0ab67e46b2f4c324b4b667f5f8933a687fe766e4c53d57851e51dd5",
   "open_http_status_patch_sha256": "2d7f9777ab092f38dc250ed3c735117d26faaaba97149e5dc8fda908a82a89c9",
+  "hls_loopback_patch_sha256": "805a2d98dac612a2ab2416a71ccd162f78a040952c06c02fd80436b41464cb10",
   "dovi_rpu_patch_sha256": "ac25f48b5dce159a0cdf5880500dbe13055b8b72bf03fd8763971ddd0367ad3a",
   "architecture": "arm64-v8a",
   "elf_page_alignment": 16384,
@@ -60,9 +62,9 @@
   "libraries": [
     {
       "name": "libmpv.so",
-      "sha256": "49cfa1a3725eb71d5de80a60d6049af6bb0041d2fb3fce4f61db6d07ea484ba7",
-      "bytes": 8266768,
-      "built_sha256": "99dbaaf65c99f82e6df7575ccab1fde719492747a99d82b52cfcd266b592c82d",
+      "sha256": "a78b40457d37093d4106d40f5454fd1f9d79b2eaf50b96c7bd4af791171997df",
+      "bytes": 8270808,
+      "built_sha256": "fbda9740249a1ca8d1a2e7ca14774b5097b02d919c1511d4753e28e488081823",
       "needed": [
         "libm.so",
         "libz.so",
@@ -83,9 +85,9 @@
     },
     {
       "name": "libavcodec.so",
-      "sha256": "04d39d1c055262f2aa5859419b46873d1e306be39c21311db73df038fec59211",
-      "bytes": 12565416,
-      "built_sha256": "165e50c71667df78d14b97ee6dbb71ccec79fa4f1d541c3622b379813e1e8333",
+      "sha256": "4cf1d8f3446acd3c1dcb63f8c38d166c2930fb241b431e1a22bbac6f4fc3a9d6",
+      "bytes": 12565704,
+      "built_sha256": "de80f8024e21d3fe50d428a7c79a7693e7873131e6911d23c5eed76c97e1da4d",
       "needed": [
         "libswresample.so",
         "libavutil.so",
@@ -173,7 +175,7 @@
     }
   ],
   "host_packages_sha256": "0d42dd4ec021254111a439214a2681bf37ca44ba2af04a9d97af479f2bd1dd33",
-  "build_receipt_sha256": "cfb30db1d11da3e05de874c9012b4dd2cc153cf3f51211cb05d38b2c24a5f09d",
+  "build_receipt_sha256": "4b1ecdcc0ad7da3e4b709948c4942546cdd7c72468d30a80bd7757f3f40a55da",
   "meson": "1.11.0",
   "ninja": "1.11.1",
   "mvc_inputs_sha256": {

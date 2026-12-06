@@ -245,7 +245,7 @@ func tick(rays: Array, allowed: bool, voice: String, volume: float, active_view:
 	var selected := {}
 	for ray: Variant in rays:
 		if ray == null: continue
-		selected = hit(pages, rects, photo._inspect_uv(ray[0], ray[1]))
+		selected = hit(pages, rects, photo.mirror_uv(photo._inspect_uv(ray[0], ray[1])))
 		if not selected.is_empty(): break
 	update_selection(selected, now, voice, volume)
 
@@ -269,6 +269,7 @@ func update_selection(selected: Dictionary, now: int, voice: String, volume: flo
 		photo.platform.comic_reader_read(epoch, selected.page, selected.id, voice, volume)
 
 func position(uv: Vector2) -> Vector3:
+	uv = photo.mirror_uv(uv)
 	var x: float = (uv.x - 0.5) * photo._flat.size.x
 	var y: float = (0.5 - uv.y) * photo._flat.size.y
 	if photo.screen_curve <= 0: return Vector3(x, y, 0.004)
@@ -290,7 +291,7 @@ func candidate_count() -> int:
 func draw_guides() -> void:
 	# Debug testers can see the regions that are actually safe to point at.
 	# Geometry is rebuilt only for a changed page/projection, not on each frame.
-	var key := str([epoch, readable_count(), photo._flat.size, photo.screen_curve])
+	var key := str([epoch, readable_count(), photo._flat.size, photo.screen_curve, photo.active_mirror()])
 	if key == _guide_key:
 		if guide: guide.visible = readable_count() > 0
 		return
@@ -327,7 +328,7 @@ func draw_marker(rect: Rect2, progress: float) -> void:
 		ink = StandardMaterial3D.new(); ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		ink.no_depth_test = true; ink.render_priority = 30; marker.material_override = ink
 	ink.albedo_color = Color(0.25, 1.0, 0.7) if progress >= 1 else Color(0.4, 0.8, 1.0)
-	var geometry_key := str(rect) + str(photo._flat.size) + str(photo.screen_curve) + str(roundi(progress * 20))
+	var geometry_key := str(rect) + str(photo._flat.size) + str(photo.screen_curve) + str(photo.active_mirror()) + str(roundi(progress * 20))
 	if geometry_key == _geometry_key: marker.visible = true; return
 	_geometry_key = geometry_key
 	var mesh := ImmediateMesh.new(); mesh.surface_begin(Mesh.PRIMITIVE_LINES)

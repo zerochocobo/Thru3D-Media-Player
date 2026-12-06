@@ -26,6 +26,9 @@ uniform vec3 focus_centre = vec3(0.0);
 uniform bool depth_enabled = false;
 uniform float depth_shift = 0.035;
 uniform float depth_convergence = 0.35;
+// Which way across the shown picture the eyes separate: the world's horizontal after the screen's turn
+// (and a single mirror axis), in shown UV, one unit being the turned picture's width (GitHub issue 18).
+uniform vec2 depth_axis = vec2(1.0, 0.0);
 // Alpha-packed fisheye files (DeoVR six-block layout, PTMediaServer "_FISHEYE_F180_alpha"): the
 // mask is part of the color image itself; no model runs. packed_size is in the include.
 uniform bool packed_alpha = false;
@@ -88,19 +91,20 @@ float near_at(vec2 uv) {
 // position monotone in the source, so bisect its bracket (near 0..1): three fixed-point steps
 // oscillated beside edges and, by step parity, streaked or smeared hair at the position extremes.
 vec2 depth_parallax(vec2 shown, int view) {
-	float side = view == 0 ? 1.0 : -1.0; // left eye: near content moves right, in front of the screen
+	float side = view == 0 ? 1.0 : -1.0; // left eye: near content moves along +depth_axis, in front of the screen
 	float k = depth_shift * 0.5;
-	float a = shown.x - side * (1.0 - depth_convergence) * k, b = shown.x + side * depth_convergence * k;
+	// t: the source point's distance from `shown` along depth_axis.
+	float a = -side * (1.0 - depth_convergence) * k, b = side * depth_convergence * k;
 	float lo = min(a, b), hi = max(a, b);
-	vec2 p = shown;
+	float t = 0.0;
 	for (int i = 0; i < 6; i++) {
-		p.x = 0.5 * (lo + hi);
-		if (p.x + side * (near_at(raw_eye_uv(p)) - depth_convergence) * k > shown.x) { hi = p.x; } else { lo = p.x; }
+		t = 0.5 * (lo + hi);
+		if (t + side * (near_at(raw_eye_uv(shown + t * depth_axis)) - depth_convergence) * k > 0.0) { hi = t; } else { lo = t; }
 	}
 	// One fixed-point step from beside the root: exact where text protection holds the screen plane.
-	p.x = 0.5 * (lo + hi);
-	p.x = shown.x - side * (near_at(raw_eye_uv(p)) - depth_convergence) * k;
-	return p;
+	t = 0.5 * (lo + hi);
+	t = -side * (near_at(raw_eye_uv(shown + t * depth_axis)) - depth_convergence) * k;
+	return shown + t * depth_axis;
 }
 
 vec2 packed_texel(vec2 mask_pixel) {
@@ -218,7 +222,7 @@ void fragment() {
 	vec3 sample_direction = pip_direction(UV, media_direction);
 	vec2 shown_uv = projection_mesh ? UV : eye_uv(pip_uv(UV), sample_direction);
 	shown_uv = aligned_eye_uv(shown_uv);
-	if (depth_enabled && !stereo_sbs && !pip_enabled) { shown_uv = depth_parallax(shown_uv, pip_viewing_eye > 0 ? pip_viewing_eye - 1 : eye_index); }
+	if (depth_enabled && !stereo_sbs && !pip_enabled) { shown_uv = depth_parallax(shown_uv, pip_viewing_eye > 0 ? pip_viewing_eye - 1 : mirror_view()); }
 	vec2 local_uv = raw_eye_uv(shown_uv);
 	int eye = source_eye();
 	vec2 eye_size = projection_uv_packed ? source_size : view_size();

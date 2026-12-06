@@ -7,6 +7,7 @@ signal view_relocated(previous: Transform3D, current: Transform3D)
 signal seat_hovered(hand: String)
 
 const Locomotion := preload("res://scripts/environments/cinema_locomotion.gd")
+const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Feature := preload("res://scripts/environments/cinema_feature.gd")
 const Description := preload("res://scripts/environments/cinema_loader.gd")
 const MODEL_PATH := "res://environments/grand_cinema/cinema.glb"
@@ -685,6 +686,7 @@ func _process(_delta: float) -> void:
 			_prepare_light_materials()
 			_model.visible = false
 			add_child(_model)
+			ShaderWarmup.cover(_model, "cinema")
 		elif status in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
 			_fail("Cinema model could not be loaded")
 	if loading and _model and _movement:

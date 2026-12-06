@@ -9,6 +9,10 @@ const ROOT := "user://scene_import"
 const META := "scene_import"
 const SAMPLE_BYTES := 1024 * 1024
 
+## The viewer and animated decoration share GLB imports apart from static props and scenes.
+static func viewer_tier(tier: String) -> String:
+	return "animated-viewer-" + tier
+
 static func key(path: String, tier: String) -> String:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null: return ""

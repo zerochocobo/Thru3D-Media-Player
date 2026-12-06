@@ -394,6 +394,7 @@ func sync() -> void:
 			window.crop_center = Vector2(0.5, 0.5); window.crop_basis = _default_basis()
 			if not window.image_mode and not window.custom_shape: window.set_size(Vector2(window.size.x, window.size.x / _aspect()))
 	var parameters: Dictionary = owner._binding.shared_parameters() if not owner._binding.layer else {}
+	parameters["mirror_axes"] = Vector2.ZERO # Each crop retains its own view of the source.
 	for slot in windows:
 		var window: Node3D = windows[slot]
 		window.frame.visible = true

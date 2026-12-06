@@ -18,9 +18,13 @@ func hide() -> void:
 	if is_instance_valid(back): back.visible = false
 
 ## No still, no card.
-func show(menu: Node3D, texture: Texture2D, position_ms: int, duration_ms: int) -> void:
+func show(menu: Node3D, texture: Texture2D, position_ms: int, duration_ms: int, mirror := Vector2i.ZERO) -> void:
 	if texture == null or position_ms < 0 or duration_ms <= 0: hide(); return
 	if not is_instance_valid(back): _build(menu)
+	var offset := Vector3(mirror.x, mirror.y, 0)
+	if image.material_override.uv1_offset != offset:
+		image.material_override.uv1_scale = Vector3.ONE - 2.0 * offset
+		image.material_override.uv1_offset = offset
 	# Sweeping along the bar moves the card far more often than it changes its still.
 	if texture != _texture:
 		_texture = texture

@@ -9,6 +9,7 @@ uniform sampler2D slideshow_old_depth_texture : filter_linear, repeat_disable;
 uniform sampler2D slideshow_old_comic_overlay_texture : source_color, filter_linear, repeat_disable;
 uniform vec4 slideshow_old_mapping = vec4(1.0, 0.0, 0.0, 1.0);
 uniform int slideshow_old_layout = 0;
+uniform vec2 slideshow_old_mirror_axes = vec2(0.0);
 uniform bool slideshow_old_swap = false;
 uniform vec2 slideshow_old_size = vec2(1.0);
 uniform bool slideshow_old_depth = false;
@@ -23,6 +24,11 @@ uniform bool slideshow_old_comic_overlay_enabled = false;
 vec2 slideshow_uv(vec2 uv, vec4 mapping) {
 	vec2 offset = uv - vec2(0.5);
 	return vec2(dot(offset, mapping.xy), dot(offset, mapping.zw)) + vec2(0.5);
+}
+
+vec2 slideshow_old_uv(vec2 uv) {
+	vec2 p = slideshow_uv(uv, slideshow_old_mapping);
+	return mix(p, vec2(1.0) - p, slideshow_old_mirror_axes);
 }
 
 vec2 slideshow_old_eye_size() {
@@ -40,12 +46,13 @@ vec4 slideshow_old_color(vec2 uv) {
 
 vec4 slideshow_previous(vec2 uv) {
 	vec2 surface = slideshow_uv(uv, slideshow_old_mapping);
-	vec2 p = surface;
+	vec2 p = slideshow_old_uv(uv);
+	float source_x = p.x;
 	if (slideshow_old_depth) {
 		for (int i = 0; i < 4; i++) {
 			float near_value = texture(slideshow_old_depth_texture, clamp(slideshow_old_depth_rect.xy + p * slideshow_old_depth_rect.zw,
 				slideshow_old_depth_rect.xy, slideshow_old_depth_rect.xy + slideshow_old_depth_rect.zw)).r;
-			p.x = surface.x - (eye_index == 0 ? 1.0 : -1.0) * (near_value - slideshow_old_depth_convergence) * 0.0175 * slideshow_old_depth_strength;
+			p.x = source_x - ((eye_index == 0) != (slideshow_old_mirror_axes.x > 0.5) ? 1.0 : -1.0) * (near_value - slideshow_old_depth_convergence) * 0.0175 * slideshow_old_depth_strength;
 		}
 	}
 	int eye = slideshow_old_swap ? 1 - eye_index : eye_index;

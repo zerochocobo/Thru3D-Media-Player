@@ -81,6 +81,15 @@ func run() -> void:
 	check(room.wands.values().all(func(each): return each.style == "gnarled"), "changing the attic's wand changes both hands")
 	room.set_wand_style("nonsense")
 	check(room.wand_style == Wand.DEFAULT_STYLE, "an unknown attic setting falls back to walnut")
+	# A ray from the head (Space Pro's eyes, a mouse) would hang the wand in front of the eyes.
+	room.visible = true
+	var ahead := [Vector3(0, 1.2, 0), Vector3.FORWARD]
+	room.aim("right_hand", ahead, 1.0 / 72.0)
+	check(room.wands.right_hand.visible, "a hand's ray holds the wand")
+	room.aim("right_hand", ahead, 1.0 / 72.0, true)
+	check(not room.wands.right_hand.visible and not room.beams.right_hand.visible, "a ray from the head draws no wand or guide beam")
+	room.aim("right_hand", ahead, 1.0 / 72.0)
+	check(room.wands.right_hand.visible, "the wand is back once the hand points again")
 	for item in [wand, reader, room]: item.queue_free()
 	await process_frame
 	print("Wand styles: %d checks, %d failures" % [checks, failures.size()])

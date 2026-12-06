@@ -33,6 +33,20 @@ int main() {
     core.observe("ao/aaudio", "", 1000);
     assert(core.json_fields(3000, "core_") == ",\"core_recent_modules\":[\"ao/aaudio\"],\"core_last_log_ms\":2,\"core_decoder\":\"unknown\","
         "\"core_decoder_observed_ms\":-1,\"core_mediacodec_started_ms\":-1");
+    // Decode errors are counted per decoder; other lines from the same modules are not.
+    const std::string none = "{\"video_hardware\":0,\"video_software\":0,\"audio\":0}";
+    assert(quest::LogModuleTrail::decode_errors_json(trail, core) == none);
+    trail.observe("vd", "Error while decoding frame (hardware decoding)!", 15000);
+    trail.observe("vd", "Error while decoding frame!", 15100);
+    trail.observe("vd", "Error while decoding frame!", 15200);
+    trail.observe("ad", "Error decoding audio.", 15300);
+    trail.observe("ffmpeg/video", "Error while decoding frame!", 15400); // Not the vd module.
+    trail.observe("vd", "Using software decoding.", 15500);
+    core.observe("ad", "Error decoding audio.", 15000);
+    core.observe("ad", "Error decoding audio.", 15000);
+    // Each field takes the larger of the two trails.
+    assert(quest::LogModuleTrail::decode_errors_json(trail, core) == "{\"video_hardware\":1,\"video_software\":2,\"audio\":2}");
+    assert(quest::LogModuleTrail::decode_errors_json(core, trail) == "{\"video_hardware\":1,\"video_software\":2,\"audio\":2}");
     quest::ControlCall call;
     assert(call.json_fields(5000) == ",\"control_call\":\"setup\",\"control_call_ms\":-1");
     call.enter("snapshot", 2000);

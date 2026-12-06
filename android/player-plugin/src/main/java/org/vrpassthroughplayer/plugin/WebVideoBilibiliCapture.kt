@@ -5,6 +5,9 @@ import org.json.JSONObject
 import java.net.URI
 import kotlin.math.abs
 
+/** Safe diagnostics from the exact browser request bound to the selected audio representation. */
+internal data class BilibiliAudioObservation(val atMs: Long, val httpStatus: Int, val rangeShape: String, val redirected: Boolean)
+
 /** Accept only a full UGC part or whole PGC episode and the pair actually requested by Gecko.
  * API URLs confer no authority to copy webpage cookies onto a CDN or a backup URL. */
 internal object WebVideoBilibiliCapture {
@@ -166,6 +169,13 @@ internal object WebVideoBilibiliCapture {
                 .put("width", if (video) width else 0).put("height", if (video) height else 0).put("fps", if (video) fps else 0)
                 .put("http_headers", headers).put("browser_headers", JSONObject().put(uri.toString(), headers))
                 .put("browser_cookies", request.optJSONArray("cookies") ?: JSONArray())
+                .also { format ->
+                    if (!video) format.put("bilibili_audio_observation", JSONObject()
+                        .put("at", request.optLong("at"))
+                        .put("status", request.optInt("bilibili_http_status"))
+                        .put("range", request.optString("bilibili_range_shape", "unknown"))
+                        .put("redirected", request.optString("original_url") != uri.toString()))
+                }
         }
         JSONObject().put("title", media.optString("title").take(1024)).put("duration", duration).put("bilibili_cid", cid)
             .put("formats", JSONArray().put(track("video", true)).put(track("audio", false)))

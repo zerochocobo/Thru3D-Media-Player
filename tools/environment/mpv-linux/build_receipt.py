@@ -27,7 +27,9 @@ def inputs():
              'native/mpv/patches/mediacodec-priority-manifest.json',
              'native/mpv/patches/mediacodec-stall-manifest.json',
              'native/mpv/patches/mediacodec-skip-manifest.json',
+             'native/mpv/patches/mediacodec-framerate-manifest.json',
              'native/mpv/patches/0008-mpv-open-http-status.patch',
+             'native/mpv/patches/0011-mpv-hls-loopback-rebase.patch',
              'native/mpv/patches/dovi-rpu-manifest.json',
              'tools/environment/mpv-linux/host-tools.lock.txt']
     files += ['third_party/edge264-mvc/manifest.json', 'third_party/bluray/source-lock.json',

@@ -2519,7 +2519,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     publish()
                 }
             }
-            return if (pageKeys) PageKeyboardConnection(this, owner, navigation, keyboardEditorSerial) else connection
+            return ImeActivity.wrap(if (pageKeys) PageKeyboardConnection(this, owner, navigation, keyboardEditorSerial) else connection)
         }
         override fun onKeyPreIme(code: Int, event: KeyEvent): Boolean {
             if (code == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {

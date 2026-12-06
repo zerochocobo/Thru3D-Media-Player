@@ -119,6 +119,9 @@ internal class PhotoBridge(
             var directory: File? = null
             var resolved = ""
             var published = false
+            var stage = "prepare_cache"
+            var httpStatus = -1
+            var bytesRead = 0L
             try {
                 val app = context() ?: error("PHOTO_UNAVAILABLE")
                 PhotoMemory.attach(app)
@@ -129,6 +132,7 @@ internal class PhotoBridge(
                 directory = File(app.cacheDir, "$cacheName/$id").apply { mkdirs() }
                 val source = File(directory, "source")
                 checkCurrent(id)
+                stage = "resolve_source"
                 resolved = resolveRequest?.invoke(id, uri) ?: resolve(uri)
                 checkCurrent(id)
                 val location = Uri.parse(resolved)
@@ -152,27 +156,37 @@ internal class PhotoBridge(
                     "file" -> File(location.path ?: error("PHOTO_UNAVAILABLE")).inputStream()
                     "content" -> app.contentResolver.openInputStream(location) ?: error("PHOTO_UNAVAILABLE")
                     "http", "https" -> {
+                        stage = "http_response"
                         val http = URL(resolved).openConnection() as HttpURLConnection
                         connection = http; http.connectTimeout = 15000; http.readTimeout = 20000
-                        require(http.responseCode in 200..299) { "PHOTO_UNAVAILABLE" }
+                        httpStatus = http.responseCode
+                        require(httpStatus in 200..299) { "PHOTO_UNAVAILABLE" }
+                        stage = "check_space"
                         require(http.contentLengthLong <= directory.usableSpace-64L*1024*1024) { "PHOTO_TOO_LARGE" }
+                        stage = "open_body"
                         http.inputStream
                     }
                     else -> error("PHOTO_UNAVAILABLE")
                 }
+                stage = "write_cache"
                 stream.use { input -> source.outputStream().use { output ->
                     state.phase = "reading"
-                    val bytes = ByteArray(65536); var total = 0L
+                    val bytes = ByteArray(65536)
                     val header = ByteArrayOutputStream()
                     var metadataSent = false
                     while (true) {
                         checkCurrent(id)
+                        stage = "read_body"
                         val count = input.read(bytes); if (count < 0) break
-                        total += count; if(bounded) require(total <= 32L * 1024 * 1024) { "PHOTO_TOO_LARGE" }
-                        if(total/(1024*1024) != (total-count)/(1024*1024)) require(directory.usableSpace>64L*1024*1024) { "PHOTO_TOO_LARGE" }
+                        bytesRead += count
+                        stage = "check_space"
+                        if(bounded) require(bytesRead <= 32L * 1024 * 1024) { "PHOTO_TOO_LARGE" }
+                        if(bytesRead/(1024*1024) != (bytesRead-count)/(1024*1024)) require(directory.usableSpace>64L*1024*1024) { "PHOTO_TOO_LARGE" }
                         if (state.remote) state.meter.add(count)
+                        stage = "write_cache"
                         output.write(bytes, 0, count)
                         if (!metadataSent && header.size() < PhotoHeader.MAX_BYTES) {
+                            stage = "read_header"
                             header.write(bytes, 0, minOf(count, PhotoHeader.MAX_BYTES - header.size()))
                             PhotoHeader.read(header.toByteArray())?.let { dimensions ->
                                 checkCurrent(id)
@@ -184,8 +198,10 @@ internal class PhotoBridge(
                             }
                         }
                     }
+                    stage = "finish_transfer"
                 } }
                 }
+                stage = "decode"
                 state.phase = "preparing"
                 // Decoder retirement is serialized before allocating the next full photo, off UI.
                 animationWorker.submit {}.get()
@@ -323,8 +339,14 @@ internal class PhotoBridge(
             } catch (_: InterruptedException) { }
             catch (error: Throwable) {
                 // Never log the original URI, resolved credentials, or provider exception text.
-                if (!closed && current.get() == id) android.util.Log.w("QuestPhoto",
-                    "request=$id preload=$preload failure=${error.javaClass.simpleName}")
+                if (!closed && current.get() == id) {
+                    var detail = "request=$id preload=$preload failure=${error.javaClass.simpleName}"
+                    if (uri.startsWith("smb://")) {
+                        detail += " source=smb stage=$stage http_status=$httpStatus bytes_read=$bytesRead"
+                        CrashTrail.mark("photo.failure", detail)
+                    }
+                    android.util.Log.w("QuestPhoto", detail)
+                }
                 if (!closed && current.get() == id) emit("photo_ready", id, JSONObject().put("state", "error")
                     .put("error", if (uri.startsWith("comic://") && error is Exception) ArchiveBridge.safeError(error)
                         else if (error is OutOfMemoryError || error.message == "PHOTO_OUT_OF_MEMORY") "PHOTO_OUT_OF_MEMORY"
@@ -371,7 +393,7 @@ internal class PhotoBridge(
     }
     fun updateDepthStrength(strength: Float) = synchronized(PhotoCache.lock) {
         if (strength.isFinite() && strength in 0f..2f)
-            depthJobs.values.filter { it.stereo && !it.cancelled }.forEach { it.strength = strength }
+            depthJobs.values.filter { it.stereo && !it.panorama && !it.cancelled }.forEach { it.strength = strength }
     }
     /** Transfer both the source lease and unfinished work; its final signal follows the owner. */
     fun promoteTo(id: Int, target: PhotoBridge): Boolean = synchronized(PhotoCache.lock) {

@@ -4,6 +4,10 @@ const Translator := preload("res://scripts/comic_translation.gd")
 const Overlay := preload("res://scripts/comic_translation_overlay.gd")
 const Menu := preload("res://scripts/photo_menu.gd")
 class FakePhoto extends Node3D:
+	var mirror_axes := Vector2i.ZERO
+	func active_mirror() -> Vector2i: return mirror_axes
+	func mirror_uv(uv: Vector2) -> Vector2:
+		return Vector2(1.0 - uv.x if mirror_axes.x else uv.x, 1.0 - uv.y if mirror_axes.y else uv.y)
 	var panel := MeshInstance3D.new()
 	var material := ShaderMaterial.new()
 	var _size := Vector2(800, 1000)
@@ -123,6 +127,14 @@ func run() -> void:
 	client._reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), response([{"translations":[{"text":valid,"to":"zh-Hans"}]}]), client.generation, "bing")
 	check(client.cache.size() == 2 and client.translated_count() == 3 and client.provider == "Bing", "Deduplicated results fan out to each original bubble")
 	check(client.speech_rows(pages, 1).size() == 4 and client.speech_rows(pages, 1)[0].text == "你好", "Speech receives translated text with exact bubble mapping")
+	client.overlay.update(client.entries, client.cache, client.text_size)
+	var original: Rect2 = client.overlay.canvas.items[0].cover
+	photo.mirror_axes = Vector2i.ONE
+	client.overlay.sync(true)
+	var mirrored: Rect2 = client.overlay.canvas.items[0].cover
+	check(mirrored.position.is_equal_approx(Vector2(client.overlay.viewport.size) - original.end) and mirrored.size == original.size, "Translation bubble moves to the mirrored position without reversing its text")
+	photo.mirror_axes = Vector2i.ZERO
+	client.overlay.sync(true)
 	client.overlay.peek([Vector2(.5,.4)])
 	check(client.speech_rows(pages, 1)[0].text == "你好", "Visual original peek does not revert spoken translation")
 	check(client.speech_rows(pages, 2).is_empty(), "Stale page cannot supply translated speech")

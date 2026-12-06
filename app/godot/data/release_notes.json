@@ -2,6 +2,225 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.10",
+      "date": "2026-12-06",
+      "title": {
+        "zh": "模型动画、全景 3D 与播放优化",
+        "zh_Hant": "模型動畫、全景 3D 與播放改善",
+        "en": "Model animation, 3D panoramas, and playback improvements",
+        "ja": "モデルアニメーション、3Dパノラマ、再生の改善"
+      },
+      "items": [
+        {
+          "id": "glb-skeletal-animation-viewer",
+          "text": {
+            "zh": "模型查看器新增 GLB 骨骼动画，支持选动作、循环、随机、拖进度、复位、0.2×–4× 倍速和 10:1 缩放。装饰动作按副本设置。",
+            "zh_Hant": "模型檢視器新增 GLB 骨骼動畫，可選擇動作、循環或隨機播放、拖曳進度、重設，支援 0.2×–4× 倍速和 10:1 縮放。每個場景裝飾副本也可獨立設定動作。",
+            "en": "The model viewer now plays skeletal GLB animations. Choose an action, loop or shuffle, scrub or reset, and adjust speed from 0.2× to 4×. A 10:1 scale is available. Each placed decoration can play its own action.",
+            "ja": "モデルビューアーでGLBの骨格アニメーションを再生できます。動作の選択、ループ・ランダム再生、シーク、リセット、0.2×〜4×の速度調整、10:1の拡大に対応します。装飾は配置した個体ごとに動作を設定できます。"
+          }
+        },
+        {
+          "id": "flat-video-mirroring",
+          "text": {
+            "zh": "平面视频和图片支持左右、上下翻转及回正，按片或按张记忆。可绑定左右翻转快捷键。",
+            "zh_Hant": "平面影片和圖片支援左右、上下翻轉及回正，分別依影片和圖片記住設定。可綁定左右翻轉快捷鍵。",
+            "en": "Flip flat videos and photos horizontally or vertically, or reset the flip. Each video or photo remembers its settings. Flip horizontally can be assigned to a shortcut.",
+            "ja": "平面動画と写真の左右反転、上下反転、リセットに対応しました。反転設定は動画・写真ごとに記憶します。「左右反転」をショートカットに割り当てられます。"
+          }
+        },
+        {
+          "id": "video-2d-to-3d-full-4k",
+          "text": {
+            "zh": "视频 2D 转 3D 新增「4K 全分辨率」，每眼最高 3840×2160，默认关闭。开启后可能无法补帧。",
+            "zh_Hant": "影片 2D 轉 3D 新增「4K 全解析度」，單眼最高 3840×2160，預設關閉。開啟後可能無法補幀。",
+            "en": "Added an optional 4K full resolution setting for video 2D-to-3D, up to 3840×2160 per eye. It is off by default and may make frame interpolation unavailable.",
+            "ja": "動画の2Dから3Dへの変換に「4K フル解像度」を追加しました。片目あたり最大3840×2160で、初期設定はオフです。有効にするとフレーム補間を使えない場合があります。"
+          }
+        },
+        {
+          "id": "immersive-stereo-alignment-hand-swap",
+          "text": {
+            "zh": "沉浸视频的双目对齐和前后缩放可换到左手，位置调整会同步换到另一只手。",
+            "zh_Hant": "沉浸影片的雙目對齊和前後縮放可換到左手，位置調整會同步換到另一隻手。",
+            "en": "Stereo alignment and depth/zoom in immersive video can be switched to the left controller. Position controls move to the other hand.",
+            "ja": "没入型動画の左右映像の調整と前後ズームを左手のコントローラーに切り替えられます。位置調整は反対の手に移ります。"
+          }
+        },
+        {
+          "id": "display-passthrough-background-setting",
+          "text": {
+            "zh": "「设置 → 显示」新增「透视时保留背景」入口，视频和图片共用。",
+            "zh_Hant": "「設定 → 顯示」新增「透視時保留背景」入口，影片和圖片共用。",
+            "en": "Access Keep background during passthrough in Settings → Display. Videos and photos share this setting.",
+            "ja": "「設定 → 表示」に「パススルー中も背景を保持」を追加しました。動画と写真の共通設定です。"
+          }
+        },
+        {
+          "id": "pico-ime-outside-dismiss",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO OS 5 可点键盘外收起系统键盘，已在 PICO 4 复测。OS 6 会提示按 B 收起。",
+            "zh_Hant": "PICO OS 5 可點選鍵盤外收起系統鍵盤，已在 PICO 4 複測。OS 6 會提示按 B 收起。",
+            "en": "On PICO OS 5, click outside the system keyboard to dismiss it. Verified on PICO 4. PICO OS 6 prompts you to press B.",
+            "ja": "PICO OS 5では、システムキーボードの外側をクリックして閉じられます。PICO 4で再確認済みです。OS 6ではBで閉じる案内を表示します。"
+          }
+        },
+        {
+          "id": "panorama-stereo-detail-and-strength",
+          "text": {
+            "zh": "360 全景照片的 3D 强度独立记忆，默认 25%。高清全景优先加载视野内的双眼细节，转头时保留完整立体画面。",
+            "zh_Hant": "360 全景照片的 3D 強度獨立記憶，預設 25%。高解析度全景優先載入視野內的雙眼細節，轉頭時保留完整立體畫面。",
+            "en": "360 panoramas remember a separate 3D strength, defaulting to 25%. High-resolution panoramas load stereo detail where you are looking while keeping the full 3D view as you turn.",
+            "ja": "360度パノラマ写真の立体強度を個別に記憶します。初期値は25%です。高解像度の写真では視野内の両眼用の細部を優先して読み込み、頭を動かしても全体の立体表示を保ちます。"
+          }
+        },
+        {
+          "id": "first-scene-preparation",
+          "text": {
+            "zh": "首次进入 3D 场景时显示准备提示，减少卡顿。",
+            "zh_Hant": "首次進入 3D 場景時會顯示準備提示，減少進入時的卡頓。",
+            "en": "A preparation prompt appears the first time you enter a 3D scene, reducing stalls as it opens.",
+            "ja": "初めて3Dシーンに入る際に準備の案内を表示し、表示直後の引っかかりを抑えます。"
+          }
+        },
+        {
+          "id": "pico-adaptive-scene-rendering",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO 按负载自动调整场景分辨率，改善影院、私人沙滩和魔法阁楼打开菜单时的流畅度。",
+            "zh_Hant": "PICO 依負載自動調整場景解析度，改善影院、私人沙灘和魔法閣樓開啟選單時的流暢度。",
+            "en": "PICO adjusts scene resolution to the rendering load for smoother menus in the cinema, Private beach, and Wizard’s Attic.",
+            "ja": "PICOでは負荷に応じてシーンの描画解像度を調整し、シアター、プライベートビーチ、魔法使いの屋根裏でのメニュー表示を滑らかにします。"
+          }
+        },
+        {
+          "id": "render-scale-per-eye-resolution",
+          "text": {
+            "zh": "渲染倍率各档均显示每眼分辨率，包括「自动」。",
+            "zh_Hant": "渲染倍率各檔位含「自動」均顯示目前頭戴裝置的單眼解析度。",
+            "en": "Render scale settings show per-eye resolution on your headset for every option, including Auto.",
+            "ja": "レンダースケールは「自動」を含む各設定で、使用中のヘッドセットの片目あたりの解像度を表示します。"
+          }
+        },
+        {
+          "id": "picture-processing-strip-submission",
+          "text": {
+            "zh": "改善降噪、超分和锐化稳定性。PICO 4 的降噪、超分闪黑线问题已修复并复测。",
+            "zh_Hant": "改善降噪、超級解析度和銳化的穩定性。修正 PICO 4 開啟降噪或超級解析度時視野閃黑線的問題，已複測。",
+            "en": "Improved denoising, Super Resolution, and sharpening stability. Fixed black lines flashing across the view when denoising or Super Resolution is enabled on PICO 4, as confirmed in retesting.",
+            "ja": "ノイズ除去、超解像、シャープネスの安定性を改善しました。PICO 4でノイズ除去や超解像を有効にした際に黒い線がちらつく問題を修正し、同機種で再確認しました。"
+          }
+        },
+        {
+          "id": "screen-mood-light-response",
+          "text": {
+            "zh": "屏幕环境光更快跟随合成层视频，房间光色和屏幕光晕同步变化。",
+            "zh_Hant": "螢幕環境光更快跟隨合成層影片，房間光色和螢幕光暈同步變化。",
+            "en": "Screen mood lighting follows video played in a composition layer more closely. Room tint and screen glow change together.",
+            "ja": "合成レイヤーで再生中の動画に画面の環境光がより速く追従し、部屋の色合いと画面の光が一緒に変化します。"
+          }
+        },
+        {
+          "id": "youtube-native-4k-and-hdr-sources",
+          "text": {
+            "zh": "YouTube 转内置播放器支持最高 4K 及兼容 HDR 片源，同分辨率、帧率优先 SDR。修复部分 VP9 HDR 发灰。",
+            "zh_Hant": "YouTube 轉內建播放器支援最高 4K 及相容 HDR 片源，相同解析度、影格率時優先選擇 SDR。修正部分 VP9 HDR 畫面泛灰。",
+            "en": "The built-in player can open YouTube videos up to 4K, including compatible HDR sources. At the same resolution and frame rate, SDR is preferred. Fixed washed-out color in some VP9 HDR videos.",
+            "ja": "YouTubeから内蔵プレーヤーで開く場合、最大4Kと対応するHDRソースを利用できます。同じ解像度とフレームレートではSDRを優先します。一部のVP9 HDR動画で色が白っぽくなる問題を修正しました。"
+          }
+        },
+        {
+          "id": "hls-sender-compatibility",
+          "text": {
+            "zh": "改善 HLS 网络视频和投屏兼容性。支持更大的分片，并在发送端分片无法访问时提供提示。",
+            "zh_Hant": "改善 HLS 網路影片和投放的相容性。支援更大的分段，無法存取傳送端的分段時會顯示提示。",
+            "en": "Improved HLS stream and casting compatibility. Larger segments are supported, and the app shows guidance if it cannot reach the sender’s segments.",
+            "ja": "HLSネット動画とキャストの互換性を改善しました。より大きなセグメントに対応し、送信側のセグメントにアクセスできない場合は案内を表示します。"
+          }
+        },
+        {
+          "id": "multichannel-stereo-downmix",
+          "text": {
+            "zh": "播放器将多声道音轨混为立体声，改善左右声道的分离，录制原声也使用立体声。",
+            "zh_Hant": "播放器將多聲道音軌混為立體聲，改善左右聲道分離，錄製的原聲也使用立體聲。",
+            "en": "The player downmixes multichannel audio to stereo for clearer left and right separation. Recorded source audio is also stereo.",
+            "ja": "マルチチャンネル音声をプレーヤーでステレオにミックスし、左右の分離を改善しました。録画の原音もステレオになります。"
+          }
+        },
+        {
+          "id": "decoder-frame-rate-for-pico-enhancement",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "硬解会向系统提供片源帧率，供 PICO 系统「高清化」判断。",
+            "zh_Hant": "硬體解碼會向系統提供片源影格率，供 PICO 系統「高清化」判斷。",
+            "en": "Hardware decoding now reports the source frame rate to the system for PICO’s video enhancement to use.",
+            "ja": "ハードウェアデコード時に元動画のフレームレートをシステムへ伝え、PICOの映像高画質化機能で参照できるようにしました。"
+          }
+        },
+        {
+          "id": "rotated-screen-2d-to-3d",
+          "text": {
+            "zh": "修复幕布旋转后 2D 转 3D 的视差方向，双眼视差保持水平。已在 PICO 4 验证旋转 90° 的边缘拉伸。",
+            "zh_Hant": "修正螢幕旋轉後 2D 轉 3D 的視差方向，雙眼視差維持水平。已在 PICO 4 驗證旋轉 90° 的邊緣拉伸。",
+            "en": "Fixed 2D-to-3D after rotating the video screen so stereo disparity stays horizontal. Edge Stretch was verified with a 90° turn on PICO 4.",
+            "ja": "動画スクリーンを回転しても、2Dから3Dへの変換で両眼の視差が水平になるよう修正しました。PICO 4で90°回転時のエッジ伸張を確認しました。"
+          }
+        },
+        {
+          "id": "playback-damaged-data-message",
+          "text": {
+            "zh": "改进文件损坏、解码限制和读取超时提示。网络视频跳转后服务器断流，会在目标处重试一次。",
+            "zh_Hant": "改善檔案毀損、解碼限制和讀取逾時的提示。網路影片跳轉後伺服器停止傳送資料，會在目標位置重試一次。",
+            "en": "Improved messages for damaged files, decoding limits, and read timeouts. If a server stops sending data after a seek, the player retries once at the requested position.",
+            "ja": "ファイルの破損、デコード上限、読み込みタイムアウトの案内を改善しました。ネット動画のシーク後にサーバーからのデータが止まった場合は、指定位置で一度再試行します。"
+          }
+        },
+        {
+          "id": "media-server-background-animation-slots",
+          "text": {
+            "zh": "修复媒体服务器动态背景占用卡片播放名额的问题，背景与最多 4 张动态卡片可同播。",
+            "zh_Hant": "修正媒體伺服器動態背景佔用卡片播放名額的問題，背景與最多 4 張動態卡片可同時播放。",
+            "en": "Fixed animated media server backgrounds taking a card’s playback slot. The background and up to four animated cards can play together.",
+            "ja": "メディアサーバーで動く背景によってカードの再生枠が減る問題を修正しました。背景と最大4枚の動くカードを同時に再生できます。"
+          }
+        },
+        {
+          "id": "remembered-external-subtitle-duplicates",
+          "text": {
+            "zh": "修复重新打开视频时外挂字幕轨道偶尔重复的问题。",
+            "zh_Hant": "修正重新開啟影片時外掛字幕軌道偶爾重複的問題。",
+            "en": "Fixed duplicate external subtitle tracks sometimes appearing when reopening a video.",
+            "ja": "動画を開き直したときに外部字幕トラックが重複することがある問題を修正しました。"
+          }
+        },
+        {
+          "id": "attic-head-pointer-wand",
+          "text": {
+            "zh": "修复魔法阁楼的魔杖遮挡视线。眼动、鼠标和头部指向时只显示指向点。",
+            "zh_Hant": "修正魔法閣樓的魔杖遮擋視線。使用眼動、滑鼠和頭部指向時只顯示指向點。",
+            "en": "Fixed the wand blocking the view in the Wizard’s Attic. Gaze, mouse, and head pointing show just a cursor dot.",
+            "ja": "魔法使いの屋根裏で杖が視界を遮る問題を修正しました。視線、マウス、頭の向きで指す場合はポインターの点だけを表示します。"
+          }
+        },
+        {
+          "id": "crash-log-download-setting",
+          "text": {
+            "zh": "修复系统关闭应用时误存闪退日志的问题。可在诊断日志设置中关闭向「下载」保存闪退日志。",
+            "zh_Hant": "修正系統關閉應用程式時誤存閃退日誌的問題。可在診斷日誌設定中關閉向「下載」儲存閃退日誌。",
+            "en": "Fixed system-initiated closes being saved as crashes. Diagnostic log settings let you choose whether crash reports are saved to Download.",
+            "ja": "システムによる終了をクラッシュとして保存する問題を修正しました。診断ログの設定で、クラッシュ時にレポートを「ダウンロード」へ保存するかを選べます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.9",
       "date": "2026-12-05",
       "title": {

@@ -35,5 +35,15 @@ int main() {
     assert(published_failure("", "", true, "").reason == "video_output_failed");
     assert(published_failure("network_timeout", "reading", true, kSourceFrameLost).reason == "network_timeout");
     assert(published_failure("", "", false, kSourceFrameLost).reason.empty());
-    std::cout << "Playback failure native checks passed: 27\n";
+    // MPV patch 0011's fixed text, and the cause it names when opening still fails (CFY77JG9).
+    assert(hls_loopback_log("Thru3D HLS loopback reference rebased to the playlist host"));
+    assert(hls_loopback_log("Thru3D HLS loopback reference left on this device"));
+    assert(!hls_loopback_log("Failed to open http://127.0.0.1:9978/proxy"));
+    assert(hls_loopback_failure(playback_end_failure(-13, {}), true).reason == "sender_local_address");
+    assert(hls_loopback_failure(playback_end_failure(-13, timeout), true).reason == "sender_local_address");
+    assert(hls_loopback_failure(playback_end_failure(-13, {}), true).detail.find("127.") == std::string::npos);
+    assert(hls_loopback_failure(playback_end_failure(-13, {}), false).reason == "unknown");
+    assert(hls_loopback_failure(playback_end_failure(-17, {}), true).reason == "unknown_format");
+    assert(hls_loopback_failure(playback_end_failure(-13, decoder), true).reason == "decoder_failed");
+    std::cout << "Playback failure native checks passed: 36\n";
 }

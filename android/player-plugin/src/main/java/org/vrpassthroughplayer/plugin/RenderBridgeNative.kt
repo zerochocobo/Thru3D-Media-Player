@@ -98,6 +98,9 @@ internal object RenderBridgeNative {
     /** 2D->3D foreground scale for later near uploads and re-limits (near_foreground.h): [scale] -1..1 curves
      * the map about [plane] (the convergence), positive giving the near end more layers. 0: the model's map. */
     @JvmStatic external fun foreground(handle: Long, scale: Float, plane: Float): Boolean
+    /** 2D->3D screen quarter turns (0..3, clockwise) for later near uploads, re-limits and pairs: the map is
+     * limited and the pair separates the eyes across the turned picture. Fills without a turned form give 0. */
+    @JvmStatic external fun turns(handle: Long, turns: Int): Boolean
     @JvmStatic external fun alphaReady(handle: Long, token: Long): Boolean
     /** Mono R8 shape decoded by *1.5; optional 64x64 signed residual uses 128 as zero.
      * Resolves private mip levels before Godot's single-level import. */
@@ -118,6 +121,8 @@ internal object RenderBridgeNative {
     @JvmStatic external fun stretch(handle: Long, token: Long, shift: Float, convergence: Float): Int
     /** The video stereo pair's size (both eyes); zero before the first pair. */
     @JvmStatic external fun warpSize(handle: Long): IntArray
+    /** The playback's 2D->3D pair eye-width cap (2560, or 3840 for "4K full resolution"), from [token]'s frame on. */
+    @JvmStatic external fun warpLimit(handle: Long, token: Long, cap: Int): Boolean
     /** Browser combined mode: warp matching color and matte together; output is premultiplied RGBA. */
     @JvmStatic external fun warpAlpha(handle: Long, token: Long, shift: Float, convergence: Float, matte: Int, content: FloatArray): Int
     @JvmStatic external fun alphaTexture(handle: Long, token: Long): Int

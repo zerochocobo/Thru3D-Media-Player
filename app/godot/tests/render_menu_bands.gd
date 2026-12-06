@@ -59,8 +59,10 @@ func run() -> void:
 		"Side nodes use only the side band bit")
 	check(used.all(func(b): return b.hole.material_override.render_priority == Capture.BAND_HOLE_PRIORITY), "Band holes clear after panel content")
 	for kind in Capture.BAND_POOLS:
-		var orders: Array = capture.bands.filter(func(b): return b.kind == kind).map(func(b): return b.layer.sort_order)
+		var orders: Array = capture.bands.filter(func(b): return b.kind == kind and b.used).map(func(b): return b.layer.sort_order)
 		check(orders.all(func(o): return o == orders[0] and o < 0), "%s bands share one order below the eye buffer" % kind)
+		# Idle bands wait above the eye buffer so they never make Godot blend it.
+		check(capture.bands.filter(func(b): return b.kind == kind and not b.used).all(func(b): return b.layer.sort_order > 0), "Idle %s bands are parked above the eye buffer" % kind)
 	var snap: Dictionary = capture.snapshot()
 	check(snap.bands == used.size() + side_used.size() and snap.band_overflow == 0, "Snapshot reports bands")
 	for index in side_used.size():

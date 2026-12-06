@@ -20,6 +20,16 @@ inline PlaybackFailure playback_log_failure(const std::string& prefix, const std
     return {};
 }
 
+// MPV patch 0011 logs this fixed text once per playlist from another host that lists loopback
+// addresses: a TVBox-style sender's own proxy, cast with only the outer address made reachable.
+constexpr const char* kHlsLoopbackLog = "Thru3D HLS loopback reference ";
+inline bool hls_loopback_log(const std::string& text) { return text.rfind(kHlsLoopbackLog, 0) == 0; }
+// Opening still failed, without an HTTP status of its own: name the sender's playlist as the cause.
+inline PlaybackFailure hls_loopback_failure(const PlaybackFailure& failure, bool seen) {
+    if (!seen || (failure.reason != "unknown" && failure.reason != "network_timeout" && !failure.reason.empty())) return failure;
+    return {"sender_local_address", "reading", "HLS playlist references the sending device's own address"};
+}
+
 inline PlaybackFailure playback_end_failure(int code, const PlaybackFailure& hint) {
     if (code == -14) return {"audio_output_failed", "output", "Audio output initialization failed"};
     if (code == -15) return {"video_output_failed", "output", "Video output initialization failed"};

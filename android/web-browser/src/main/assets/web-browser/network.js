@@ -13,6 +13,13 @@
       (page || !u.hash) && value.length <= 16384 ? u : null; } catch (_) { return null; }
   };
   const header = (list, name) => (list || []).find(h => h.name.toLowerCase() === name)?.value || "";
+  const rangeShape = value => {
+    if (!value) return 'absent';
+    if (/^bytes=0-0$/i.test(value)) return 'first_byte';
+    if (/^bytes=\d+-\d+$/i.test(value)) return 'bounded';
+    if (/^bytes=\d+-$/i.test(value)) return 'open_ended';
+    return 'other';
+  };
   const headers = list => {
     const result = {};
     let size = 0;
@@ -394,7 +401,9 @@
     const safe = headers(d.requestHeaders);
     if (!safe) return;
     const previous = pending.get(d.requestId);
-    pending.set(d.requestId, { state, url: d.url, original: previous?.state === state ? previous.original : d.url, headers: safe, sent: true, at: Date.now() });
+    pending.set(d.requestId, { state, url: d.url, original: previous?.state === state ? previous.original : d.url,
+      headers: safe, sent: true, at: Date.now(),
+      range_shape: state.bilibili ? rangeShape(header(d.requestHeaders, 'range')) : '' });
     for (const [id, p] of pending) if (Date.now() - p.at > 30000) pending.delete(id);
     while (pending.size > REQUESTS) pending.delete(pending.keys().next().value);
   }, filter, ["requestHeaders"]);
@@ -448,6 +457,10 @@
       original_url: request?.state === state ? request.original : d.url,
       length: header(d.responseHeaders, "content-length").slice(0, 24),
       range: header(d.responseHeaders, "content-range").slice(0, 80) };
+    if (state.bilibili && type === 'file') {
+      c.bilibili_http_status = d.statusCode;
+      c.bilibili_range_shape = request.range_shape;
+    }
     if(state.naver){c.request_id=d.requestId;c.request_url=d.request_url||d.url;}
     if(typeof Thru3DDailymotion!=='undefined'&&Thru3DDailymotion.frame(state.page)&&Thru3DDailymotion.documentPage(state.parentPage)){
       c.request_id=d.requestId;

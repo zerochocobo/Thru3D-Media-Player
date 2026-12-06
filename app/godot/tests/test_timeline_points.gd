@@ -139,6 +139,11 @@ func _run() -> void:
 	check(host.requests.size() == asked + 2, "moving within the chapter asks nothing more")
 	host.media_list.emit(40 + host.requests.size(), JSON.stringify({"state": "ready", "generation": int(host.requests.back().generation), "path": still_path})); await settle(menu.point_pictures)
 	check(menu._seek_card.shown() and menu._seek_card.time.text == "01:02" and menu._seek_card.image.material_override.albedo_texture.get_size() == Vector2(320, 160), "the card appears with the still and the pointed time")
+	for mirror: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE, Vector2i.ZERO]:
+		menu._state.mirror_axes = mirror
+		menu._refresh_seek_card()
+		var uv_offset := Vector3(mirror.x, mirror.y, 0)
+		check(menu._seek_card.image.material_override.uv1_offset == uv_offset and menu._seek_card.image.material_override.uv1_scale == Vector3.ONE - 2.0 * uv_offset and menu._seek_card.time.text == "01:02", "Mirror only the chapter image on the card")
 	check(not menu._buttons.any(func(button): return button.node == menu._seek_card.back), "the card is not a pointer target")
 	menu.refresh()
 	check(menu._seek_card.shown(), "the card survives a redraw of the bar")

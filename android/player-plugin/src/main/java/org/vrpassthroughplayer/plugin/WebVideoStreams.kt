@@ -1,6 +1,7 @@
 package org.vrpassthroughplayer.plugin
 
 import java.io.Closeable
+import java.net.HttpURLConnection
 
 /** Each track has an independent authenticated Range reader and unguessable local lease.
  * No signed upstream URL reaches mpv logs, Godot preferences, or the media history. */
@@ -56,10 +57,17 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
             }
             // Deliberately fail an expired lease. Refresh must first prove byte identity; silently
             // reusing old cached bytes for a different representation can corrupt playback.
-            val source = HttpRangeStreamSource(MediaServerAccount("web-video", "Web video", "http://127.0.0.1", ""),
-                retryInvalidProbe = track.formatId == "captured-file") {
-                MediaStreamLink(track.url, "${descriptor.page.id}:${track.formatId}", remote = true, headers = track.headers)
+            val source = try {
+                HttpRangeStreamSource(MediaServerAccount("web-video", "Web video", "http://127.0.0.1", ""),
+                    retryInvalidProbe = track.formatId == "captured-file") {
+                    MediaStreamLink(track.url, "${descriptor.page.id}:${track.formatId}", remote = true, headers = track.headers)
+                }
+            } catch (error: MediaServerFailure) {
+                if (descriptor.bilibiliCid != null) logBilibiliAudioProbe(track, error.httpStatus, error.redirect)
+                throw error
             }
+            // The Bilibili file probe accepts only a validated 206 for bytes 0–0.
+            if (descriptor.bilibiliCid != null) logBilibiliAudioProbe(track, HttpURLConnection.HTTP_PARTIAL, "")
             // Some Bilibili CDN edges accept finite ranges but ignore an open-ended range.
             // Never reinterpret HTTP 200 as a successful nonzero seek.
             source.boundedRanges(track.chunkBytes.takeIf { it > 0 } ?: (1024L * 1024))
@@ -77,6 +85,17 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
             return video
         } catch (e: Exception) { published.forEach(local::revoke); manifests.forEach(Closeable::close); throw e }
         finally { manifests.forEach(preparing::remove) }
+    }
+
+    private fun logBilibiliAudioProbe(track: WebVideoTrack, status: Int, redirect: String) {
+        val browser = track.bilibiliAudioObservation ?: return
+        val now = System.currentTimeMillis()
+        val age = if (browser.atMs in 1..now) now - browser.atMs else -1
+        // Presence in the captured headers offered to the native origin. Never record values.
+        val supplied = listOf("referer", "origin", "user-agent", "cookie", "authorization")
+            .filter { !track.headers[it].isNullOrEmpty() }.joinToString(",").ifEmpty { "none" }
+        CrashTrail.mark("web_beta.audio_probe", "native=$status/0-0 redirect=${redirect.ifEmpty { "unknown" }} " +
+            "web=${browser.httpStatus}/${browser.rangeShape} web_redirect=${browser.redirected} age_ms=$age headers=$supplied")
     }
 
     fun release(video: String) {

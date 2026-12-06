@@ -10,6 +10,7 @@ var viewport: SubViewport
 var canvas: Control
 var shown := 0
 var hovered := {}
+var _mirror_axes := Vector2i.ZERO
 var _depth_margin := -1.0
 
 class BubbleCanvas extends Control:
@@ -106,7 +107,7 @@ func update(entries: Array, cache: Dictionary, scale: float, appearance: String 
 		var fit := fit_text(str(cache[entry.key].text), font, rect.size, str(entry.get("target", "auto")), scale)
 		if fit.is_empty(): continue
 		fit["position"] = rect.position + (rect.size - fit.size) / 2.0
-		fit["cover"] = cover; fit["mask"] = cover; fit["uv"] = geometry.uv
+		fit["source_cover"] = cover; fit["cover"] = cover; fit["mask"] = cover; fit["uv"] = geometry.uv
 		fit["id"] = "%s:%s" % [entry.get("page", 0), entry.get("id", entry.key)]
 		canvas.items.append(fit); shown += 1
 	_depth_margin = -1.0
@@ -133,9 +134,16 @@ func sync(show: bool) -> void:
 	# Cover both eyes' displaced original ink without stretching the translated letters.
 	# 0.0175 is the photo shader's maximum half-disparity; the native pair is capped lower.
 	var margin: float = ceili(Vector2(viewport.size).x * 0.0175 * photo.depth_strength) + 1 if photo.depth_requested else 0.0
-	if margin != _depth_margin and canvas:
+	var axes: Vector2i = photo.active_mirror()
+	if (margin != _depth_margin or axes != _mirror_axes) and canvas:
+		_mirror_axes = axes
 		_depth_margin = margin
 		for item: Dictionary in canvas.items:
+			var cover: Rect2 = item.source_cover
+			if axes.x: cover.position.x = viewport.size.x - cover.end.x
+			if axes.y: cover.position.y = viewport.size.y - cover.end.y
+			item.position += cover.position - item.cover.position
+			item.cover = cover
 			item.mask = item.cover.grow_individual(margin,0,margin,0).intersection(Rect2(Vector2.ZERO,Vector2(viewport.size)))
 			item.uv = Rect2(item.mask.position / Vector2(viewport.size),item.mask.size / Vector2(viewport.size))
 		_redraw()

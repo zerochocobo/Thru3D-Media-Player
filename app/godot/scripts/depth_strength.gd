@@ -7,6 +7,7 @@ const PHOTO_MAX := 2.0 # photo_limit_gradient keeps 200% hole fills clean
 const DEFAULT := 1.0
 const VIDEO_DEFAULT := 0.5
 const PHOTO_DEFAULT := 1.0
+const PANORAMA_DEFAULT := 0.25
 const STEP := 0.01
 
 static func clamp_value(value: float, maximum: float = MAX) -> float:
@@ -32,6 +33,10 @@ static func load_preference(settings: ConfigFile, for_photo: bool) -> float:
 	var fallback := PHOTO_DEFAULT if for_photo else VIDEO_DEFAULT
 	var value: Variant = settings.get_value("photo" if for_photo else "video", "depth_strength", fallback)
 	return remembered(float(value), PHOTO_MAX if for_photo else VIDEO_MAX, fallback) if value is float or value is int else fallback
+
+static func load_panorama(settings: ConfigFile) -> float:
+	var value: Variant = settings.get_value("photo", "panorama_depth_strength", PANORAMA_DEFAULT)
+	return remembered(float(value), PHOTO_MAX, PANORAMA_DEFAULT) if value is float or value is int else PANORAMA_DEFAULT
 
 ## Video uses the whole track linearly for 0..100%. Photos retain their wider
 ## range: the first fifth covers 0..50%, then the rest reaches 200% linearly.

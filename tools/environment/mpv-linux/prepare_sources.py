@@ -86,6 +86,11 @@ def main():
     http_patch = ROOT/"native/mpv/patches/0008-mpv-open-http-status.patch"
     # Remove this layer before the subtitle and capture patches verify shared files.
     applied_http_patch = mpv/".quest-open-http-applied.patch"
+    loopback_patch = ROOT/"native/mpv/patches/0011-mpv-hls-loopback-rebase.patch"
+    applied_loopback_patch = mpv/".quest-hls-loopback-applied.patch"
+    if applied_loopback_patch.exists():
+        subprocess.run(["git", "apply", "--reverse", str(applied_loopback_patch)], cwd=mpv, check=True)
+        applied_loopback_patch.unlink()
     if applied_http_patch.exists():
         subprocess.run(["git", "apply", "--reverse", str(applied_http_patch)], cwd=mpv, check=True)
         applied_http_patch.unlink()
@@ -123,8 +128,11 @@ def main():
     from mediacodec_priority_patch import unapply_priority_patch, apply_priority_patch
     from mediacodec_stall_patch import unapply_stall_patch, apply_stall_patch
     from mediacodec_skip_patch import unapply_skip_patch, apply_skip_patch
-    # The priority option edits the Dolby-patched mediacodecdec.c, the stall bound edits that and the
-    # non-reference skip edits that: lift all three, newest first, before verifying 0002.
+    from mediacodec_framerate_patch import unapply_framerate_patch, apply_framerate_patch
+    # The priority option edits the Dolby-patched mediacodecdec.c, the stall bound edits that, the
+    # non-reference skip edits that and the frame rate option edits that: lift all four, newest
+    # first, before verifying 0002.
+    unapply_framerate_patch(base/'ffmpeg')
     unapply_skip_patch(base/'ffmpeg')
     unapply_stall_patch(base/'ffmpeg')
     unapply_priority_patch(base/'ffmpeg')
@@ -132,6 +140,7 @@ def main():
     apply_priority_patch(base/'ffmpeg')
     apply_stall_patch(base/'ffmpeg')
     apply_skip_patch(base/'ffmpeg')
+    apply_framerate_patch(base/'ffmpeg')
     from capture_patch import prepare_base, apply_capture_patch
     from pgs_patch import apply_pgs_patch
     from aaudio_patch import unapply_aaudio_patch, apply_aaudio_patch
@@ -146,6 +155,11 @@ def main():
     apply_vsync_patch(mpv)
     subprocess.run(["git", "apply", str(http_patch)], cwd=mpv, check=True)
     applied_http_patch.write_bytes(http_patch.read_bytes())
+    # The HLS loopback layer adds demux/quest_hls_loopback.h, a copy of native/mpv/hls_loopback.h.
+    if (ROOT/"native/mpv/hls_loopback.h").read_bytes() not in loopback_patch.read_bytes().replace(b"\n+", b"\n"):
+        raise ValueError("Regenerate the HLS loopback patch for the current native/mpv/hls_loopback.h")
+    subprocess.run(["git", "apply", str(loopback_patch)], cwd=mpv, check=True)
+    applied_loopback_patch.write_bytes(loopback_patch.read_bytes())
     from mvc_patch import apply_mvc_patch
     ffmpeg_record = next(s for s in lock['sources'] if s['name'] == 'ffmpeg')
     apply_mvc_patch(base/'ffmpeg', args.cache/ffmpeg_record['archive'])

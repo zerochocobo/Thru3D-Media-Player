@@ -285,8 +285,10 @@ internal class MpvVideoBridge(
         }
     }
 
+    /** serial AWAIT_QUEUED: the file is already queued under this name (a sidecar handed to MPV at open or by
+     *  cloud discovery, whose track has not appeared yet); wait for that track instead of adding it again. */
     private data class SubtitleFileLoad(val session: Int, val request: Int, val name: String,
-                                        val serial: Long = 0, val location: String = "")
+                                        val serial: Long = 0, val location: String = "", val awaitUntil: Long = 0)
     private data class Lease(val ticket: DecodedFrameGate.Ticket, val pair: JSONObject,
                              val left: ByteBuffer, val right: ByteBuffer,
                              val producer: Long = 0L) // Borrowed MPV slot, released when this lease retires.
@@ -312,6 +314,8 @@ internal class MpvVideoBridge(
         @Volatile var depthShift = 0.035f
         @Volatile var depthConvergence = 0.35f
         @Volatile var depthForeground = 0f // -1..1, near_foreground.h
+        /** Clockwise quarter turns of the screen (0..3): the pair separates the eyes across the turned picture. */
+        @Volatile var depthTurns = 0
         /** Reductions Godot asked for (flat QIYU playback minifies the frame); sent to the renderer before a capture. */
         @Volatile var colorLevels = 0
         var colorLevelsSent = 0
@@ -1233,6 +1237,15 @@ internal class MpvVideoBridge(
                         .put("request", request).put("file", name).put("state", "ready").put("track_id", existing))
                     return@execute
                 }
+                // A remembered sidecar restored on reopen used to race the same sidecar loaded at open: before its
+                // track showed up, a second sub-add listed the file twice (Space Pro log UY78PK7T, 2026-12-05).
+                val queued = synchronized(host) {
+                    host.subtitleLocations[key]?.takeIf { it in host.subtitleLeases }?.also { location ->
+                        if (host.subtitleFileLoad?.request == request) host.subtitleFileLoad = SubtitleFileLoad(id, request, key,
+                            AWAIT_QUEUED, location, android.os.SystemClock.elapsedRealtime() + QUEUED_SUBTITLE_WAIT_MS)
+                    }
+                }
+                if (queued != null) return@execute
                 val raw = if (uri.isEmpty()) openSubtitleFile(host.uri, name) else openSubtitleUri(uri)
                 location = try { host.subtitleText.prepare(raw).location } finally { releaseNetwork(raw.location) }
                 synchronized(host) {
@@ -1272,6 +1285,17 @@ internal class MpvVideoBridge(
         }
         subtitleEncodingResult(session, tracks)
         val pending = host.subtitleFileLoad ?: return
+        if (pending.serial == AWAIT_QUEUED) {
+            val track = (0 until tracks.length()).map(tracks::getJSONObject).firstOrNull { it.optString("filename") == pending.location }
+                ?.optInt("id") ?: 0
+            if (track <= 0 && android.os.SystemClock.elapsedRealtime() < pending.awaitUntil) return
+            synchronized(host) { if (host.subtitleFileLoad !== pending) return; host.subtitleFileLoad = null }
+            if (pending.session == session.id && active(session)) event("mpv_subtitle_files", session, JSONObject()
+                .put("operation", "load").put("request", pending.request).put("file", pending.name)
+                .put("state", if (track > 0) "ready" else "error").put("track_id", track)
+                .put("error", if (track > 0) "" else "Unable to load subtitle"))
+            return
+        }
         if (pending.serial <= 0) return
         val raw = MpvSourceNative.subtitleFileStatus(host.handle, pending.serial)
         if (raw.isEmpty()) return
@@ -1911,9 +1935,11 @@ internal class MpvVideoBridge(
         check(session.leases.containsKey(token)) { "Alpha color lease unavailable" }
         if (session.depth) {
             check(RenderBridgeNative.foreground(session.renderer, session.depthForeground, session.depthConvergence))
+            check(RenderBridgeNative.turns(session.renderer, session.depthTurns))
             check(RenderBridgeNative.limitNear(session.renderer, 0L, session.depthShift))
             check(RenderBridgeNative.steadyEdges(session.renderer, depthSteady && depthStretch))
             check(RenderBridgeNative.edgeFade(session.renderer, depthFade, session.depthConvergence))
+            check(RenderBridgeNative.warpLimit(session.renderer, token, if (depthFullSize) FULL_SIZE_EYE else DEFAULT_EYE))
         }
         if (pair.optString("alpha_transport") == "zero_copy") check(RenderBridgeNative.commitZeroCopyAlpha(session.renderer, token))
         else check(RenderBridgeNative.uploadAlpha(session.renderer, token, left, right))
@@ -2072,6 +2098,14 @@ internal class MpvVideoBridge(
         session.depthForeground = scale.toFloat()
         return setDepthView(id, session.depthShift.toDouble(), session.depthConvergence.toDouble())
     }
+    /** Screen quarter turns (0..3, clockwise); a held (paused) 2D->3D frame is redrawn with them. */
+    fun setDepthTurns(id: Int, turns: Int): Boolean {
+        val session = sessions[id] ?: return false
+        if (!session.depth || turns !in 0..3) return false
+        if (session.depthTurns == turns) return true
+        session.depthTurns = turns
+        return setDepthView(id, session.depthShift.toDouble(), session.depthConvergence.toDouble())
+    }
     /** Flat QIYU playback: [count] (0..4) 2x reductions per copied frame for the shader's minified taps. */
     fun setColorLevels(id: Int, count: Int): Boolean {
         val session = sessions[id] ?: return false
@@ -2095,6 +2129,7 @@ internal class MpvVideoBridge(
                     RenderBridgeNative.steadyEdges(session.renderer, depthSteady && depthStretch)
                     RenderBridgeNative.edgeFade(session.renderer, depthFade, session.depthConvergence)
                     RenderBridgeNative.foreground(session.renderer, session.depthForeground, session.depthConvergence)
+                    RenderBridgeNative.turns(session.renderer, session.depthTurns)
                     RenderBridgeNative.limitNear(session.renderer, token, session.depthShift)
                     if (pair.optInt("warp_texture_id") > 0)
                         stereoPair(session, token)
@@ -2186,6 +2221,8 @@ internal class MpvVideoBridge(
             // Alpha plan B mask goes to the mask layer, so it is presented without an inference result.
             val identity = pair.optString("color_target") == "layer"
             if (!active(session) || (session.inference && !identity && !session.presented(pair)) || !session.display.acknowledge(token)) return false
+            // The system decoder logged whether PICO's video enhancement applies (read only on PICO).
+            if (!session.firstPair) SystemVideoPostProcessing.capture()
             session.drawnToken = token; pair.put("pair_presented", true); session.firstPair = true
             session.host.markStartup("first_pair_bound_ms")
             return true
@@ -2426,6 +2463,12 @@ internal class MpvVideoBridge(
          * refitted to the picture's contours. */
         @Volatile var depthSteady = true
         @Volatile var depthFade = true
+        /** 2D->3D "4K full resolution": the native pair is drawn up to 3840 wide an eye instead of 2560 (a 4K
+         * source loses no detail, at about 5-6 fewer video fps of 60 on Quest 3, WARP_4K_PICTURE_LAYER_20261119).
+         * Follows from the next frame. */
+        @Volatile var depthFullSize = false
+        const val DEFAULT_EYE = 2560
+        const val FULL_SIZE_EYE = 3840
         /** Alpha plan B: masks shown so far in this Alpha layer session and the mask swapchain size, "count w h". */
         @Volatile var layerMask = "0 0 0"
         const val MASK_SLOT = 2 // the picture swapchain slot Godot shows as the mask layer
@@ -2435,6 +2478,8 @@ internal class MpvVideoBridge(
         val ALPHA_FPS_RANGE = 10..40
         private const val SCOUT_BUFFERS = 4
         private const val NATIVE_SOURCE_SLOTS = 2 // registry limit in native/mpv/mpv_source.cpp
+        private const val AWAIT_QUEUED = -1L
+        private const val QUEUED_SUBTITLE_WAIT_MS = 10_000L
         private val NO_PLANES = MpvInputBuffers.EMPTY
     }
     fun shutdown() {

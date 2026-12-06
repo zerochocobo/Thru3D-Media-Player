@@ -113,6 +113,41 @@ func _initialize() -> void:
 		check(moves.min() > 0.0 and change < mean * 0.35, "The halo's speed stays continuous at gaps %s" % [gaps],
 			[moves.min(), moves.max(), mean, change])
 
+	# The layer is sampled every interval while playing, even when Godot's frame pair has not moved
+	# on (it is claimed only about five times a second); a paused layer or the eye buffer's pinned
+	# pair is read once per frame.
+	var gate: Node = load("res://scripts/passthrough_relight.gd").new()
+	gate._has_frame = true
+	gate._last_pts = 1000
+	check(gate._wants_sample(1000, true, true), "A playing layer is sampled though the pair has not changed")
+	check(not gate._wants_sample(1000, true, false) and not gate._wants_sample(1000, false, true),
+		"A paused layer and the eye buffer skip a frame already sampled")
+	check(gate._wants_sample(2000, false, true), "The eye buffer samples a new frame")
+	gate.free()
+	# The room colour moves with the halo: after a cut both cover the same share of the change
+	# frame for frame, and both are nearly there within 0.15 s.
+	var both: Node = load("res://scripts/passthrough_relight.gd").new()
+	both.enabled = true
+	var dim := PackedVector3Array(); dim.resize(Model.BAR_SIZE); dim.fill(Vector3.ONE * 0.05)
+	for sample in 6:
+		both._last_sample_ms = Time.get_ticks_msec() - 83
+		both._apply({"average": Color(0.05, 0.05, 0.05), "bar": dim}, "layer")
+		for frame in 6: both._step(1.0 / 72.0, true, true, {}, 0.0)
+	var room_from: float = both.scale.v
+	var bright_bar := PackedVector3Array(); bright_bar.resize(Model.BAR_SIZE); bright_bar.fill(Vector3.ONE * 0.8)
+	both._last_sample_ms = Time.get_ticks_msec() - 83
+	both._apply({"average": Color(0.8, 0.8, 0.8), "bar": bright_bar}, "layer")
+	var room_to := Model.color_scale(Color(0.8, 0.8, 0.8)).v
+	var together := true
+	for frame in 11:
+		both._step(1.0 / 72.0, true, true, {}, 0.0)
+		var halo_share: float = (both._bar[0].x - 0.05) / 0.75
+		var room_share: float = (both.scale.v - room_from) / (room_to - room_from)
+		together = together and absf(halo_share - room_share) < 0.02
+	check(together and both.scale.v > room_from + (room_to - room_from) * 0.9, "The room follows a cut with the halo",
+		[room_from, both.scale.v, room_to, both._bar[0].x])
+	both.free()
+
 	# Halo falloff: a wider reach is brighter at the edge and reaches further.
 	var tight := Model.halo_profile(0.0)
 	var wide := Model.halo_profile(1.0)

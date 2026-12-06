@@ -159,6 +159,28 @@ func _run() -> void:
 	main._process_stick_input(Vector2(1, 0), Vector2(0, 1), .1)
 	check(values(video) == Vector4.ZERO, "Either reset suspends both held sticks")
 	main._on_controller_release("primary_click", "left_hand"); release(main, "left_hand"); release(main, "right_hand")
+	# Issue 18: with the jobs traded, the left grip aligns and zooms, the right grip moves.
+	video.reset_immersive_adjustments()
+	main.controller_bindings.set_swapped("video_immersive/grip", true)
+	hold(main, "left_hand")
+	main._process_stick_input(Vector2(1, 0), Vector2.ZERO, .1)
+	check(video.stereo_horizontal > 0 and video.view_horizontal == 0, "Swapped left grip horizontal aligns the eyes")
+	centre(main); main._process_stick_input(Vector2(0, 1), Vector2.ZERO, .1)
+	check(video.view_zoom > 0 and video.view_vertical == 0, "Swapped left grip vertical zooms")
+	release(main, "left_hand"); hold(main, "right_hand")
+	var aligned := video.stereo_horizontal
+	main._process_stick_input(Vector2.ZERO, Vector2(1, 0), .1)
+	check(video.view_horizontal > 0 and video.stereo_horizontal == aligned, "Swapped right grip horizontal moves the picture")
+	centre(main); main._process_stick_input(Vector2.ZERO, Vector2(0, 1), .1)
+	check(video.view_vertical > 0, "Swapped right grip vertical moves the picture")
+	var held := values(video)
+	main.controller_bindings.set_swapped("video_immersive/grip", false)
+	main._process_stick_input(Vector2.ZERO, Vector2(0, 1), .1)
+	check(values(video) == held, "Changing the split mid-push waits for a centred stick")
+	centre(main); main._process_stick_input(Vector2.ZERO, Vector2(0, 1), .1)
+	check(values(video).z > held.z and values(video).y == held.y, "After centring the right grip zooms again")
+	release(main, "right_hand")
+	video.reset_immersive_adjustments(); centre(main)
 	# Input focus, menu capture and grip+trigger chords retain their boundaries.
 	hold(main, "left_hand"); main.display.preview = false
 	main._process_stick_input(Vector2(1, 0), Vector2.ZERO, .1)
@@ -183,6 +205,11 @@ func _run() -> void:
 		menu._hover = {"right": target}; menu._update_tooltip()
 		check(menu._tooltip != null and menu._tooltip.visible and not menu._tooltip.get_child(0).text.is_empty(), "Ray hover explains VR control " + str(target))
 	menu._hover.clear(); menu._update_tooltip()
+	main.controller_bindings.set_swapped("video_immersive/grip", true); menu.refresh()
+	check(menu._tips[Menu.ALIGNMENT_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold left Grip and move the left stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes.")
+		and menu._tips[Menu.VR_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick left / right to adjust horizontal position. Center the stick before changing axes."), "Menu tips follow the traded hands")
+	main.controller_bindings.set_swapped("video_immersive/grip", false); menu.refresh()
+	check(menu._tips[Menu.VR_ZOOM] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick up / down to adjust depth / zoom. Center the stick before changing axes."), "Menu tips return with the default split")
 	tap(menu, Menu.VR_GAUGES_OFF)
 	check(not main._menu_state().immersive_adjustment_gauges and menu._state.immersive_adjustment_gauges == false, "Ray disables gauges and refreshes selection")
 	main._on_player_setting("immersive_adjustment_gauges", true); menu.refresh_values()
@@ -269,11 +296,38 @@ func _run() -> void:
 	var library := preload("res://scripts/library_menu.gd").new()
 	var guide := preload("res://scripts/controls_page.gd").new(library)
 	guide.scene = 1; guide.layer = "grip"
-	var fixed := [guide.slot("left_hand", "stick_left"), guide.slot("left_hand", "stick_up"), guide.slot("right_hand", "stick_up"), guide.slot("right_hand", "stick_left"), guide.slot("left_hand", "primary_click"), guide.slot("right_hand", "primary_click")]
+	var sticks := [guide.slot("left_hand", "stick_left"), guide.slot("left_hand", "stick_up"), guide.slot("right_hand", "stick_up"), guide.slot("right_hand", "stick_left")]
+	check(sticks.all(func(row): return row.get("roles", false) and not row.get("locked", false) and row.text != "—"), "Grip stick rows open the hand split instead of a lock")
+	var fixed := [guide.slot("left_hand", "primary_click"), guide.slot("right_hand", "primary_click")]
 	check(fixed.all(func(row): return row.get("locked", false) and row.text != "—") and guide.guide("video_immersive", "grip", "left_hand", "stick_right") == "Horizontal position"
 		and guide.guide("video_immersive", "grip", "left_hand", "stick_down") == "Vertical position" and guide.guide("video_immersive", "grip", "right_hand", "stick_down") == "Depth / zoom"
 		and guide.guide("video_immersive", "grip", "right_hand", "stick_right") == "Stereo horizontal alignment" and guide.guide("video_immersive", "grip", "right_hand", "primary_click") == "Reset VR adjustments",
 		"All five fixed operations are instructions, not editable bindings")
+	check(guide.guide("video_immersive", "grip", "left_hand", "stick_right", true) == "Stereo horizontal alignment" and guide.guide("video_immersive", "grip", "left_hand", "stick_up", true) == "Depth / zoom"
+		and guide.guide("video_immersive", "grip", "right_hand", "stick_left", true) == "Horizontal position" and guide.guide("video_immersive", "grip", "right_hand", "stick_down", true) == "Vertical position"
+		and guide.guide("video_immersive", "grip", "right_hand", "primary_click", true) == "Reset VR adjustments", "Swapped guide trades the two jobs and keeps reset")
+	check(guide.roles_field("left_hand").value == "position" and guide.roles_field("right_hand").value == "alignment", "Picker starts on the default split")
+	guide.choose_role("left_hand", "alignment")
+	check(guide.bindings.alignment_hand() == "left_hand" and guide.roles_field("right_hand").value == "position", "Giving the left hand alignment moves position to the right hand")
+	check(guide.slot("left_hand", "stick_left").text == preload("res://scripts/i18n.gd").t("Stereo horizontal alignment"), "Rows show the traded job")
+	guide.choose_role("left_hand", "sideways")
+	check(guide.bindings.alignment_hand() == "left_hand", "Unknown picker values change nothing")
+	guide.choose_role("right_hand", "alignment")
+	check(guide.bindings.alignment_hand() == "right_hand", "The right hand can take alignment back")
+	var stored := preload("res://scripts/controller_bindings.gd").new()
+	check(not stored.snapshot().hand_swaps.has("video_immersive/grip") and stored.alignment_hand() == "right_hand", "Default split keeps alignment on the right hand")
+	stored.set_swapped("video_immersive/grip", true); stored.set_swapped("roam/walk", true)
+	check(stored.snapshot().hand_swaps == {"video_immersive/grip": true}, "Only known layers can be swapped")
+	var reread := preload("res://scripts/controller_bindings.gd").new(); reread.restore(stored.snapshot())
+	check(reread.alignment_hand() == "left_hand", "Swapped split survives a save and reload")
+	reread.restore({"version": 1, "bindings": {}, "move_scope": "all"})
+	check(reread.alignment_hand() == "right_hand" and reread.move_scope == "all", "Files saved before the split keep the old hands")
+	reread.restore({"version": 1, "bindings": {}, "hand_swaps": {"video_immersive/grip": "yes"}})
+	check(reread.alignment_hand() == "right_hand", "Malformed swap values fall back to the default")
+	reread.restore({"version": 1, "bindings": {}, "hand_swaps": [1]})
+	check(reread.alignment_hand() == "right_hand", "A malformed swap map falls back to the default")
+	stored.restore_all()
+	check(stored.alignment_hand() == "right_hand", "Restore defaults puts alignment back on the right hand")
 	var feedback := Controls.new()
 	feedback.show_feedback("view_horizontal", .12, "movie", 1000)
 	check(feedback.feedback_snapshot("movie", 1000)[0].value == 12 and feedback.feedback_snapshot("movie", 1000)[0].span == Vector2(-50, 50), "Position gauge uses the settings percentage scale")

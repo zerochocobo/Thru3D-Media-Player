@@ -9,8 +9,8 @@ import java.net.URI
 class WebVideoCapabilitiesTest {
     @After fun clearTrail() { CrashTrail.detach() }
     private fun track(codec: String = "av01.0.16M.10", width: Int = 7680, height: Int = 3840,
-        projection: String = "") = WebVideoTrack("test", URI("https://media.test/video?token=private"),
-        mapOf("Cookie" to "private-cookie"), "mp4", codec, "none", width, height, 30.0, projectionHint = projection)
+        projection: String = "", range: String = "sdr") = WebVideoTrack("test", URI("https://media.test/video?token=private"),
+        mapOf("Cookie" to "private-cookie"), "mp4", codec, "none", width, height, 30.0, projectionHint = projection, dynamicRange = range)
 
     private fun decoder(outcome: WebVideoCapabilities.Check, hardware: Boolean = true,
         mime: String = "video/av01") = object : WebVideoCapabilities.Decoder {
@@ -56,11 +56,41 @@ class WebVideoCapabilitiesTest {
         assertEquals("dimension_policy", filter.inspect(track(width = 8192)).reason)
         assertEquals("av1_sdr_policy", filter.inspect(track("av01.0.16M.12")).reason)
         assertEquals("vp9_profile_policy", filter.inspect(track("vp09.02.10.10")).reason)
+        assertEquals("vp9_profile_policy", filter.inspect(track("vp09.02.51.10.01.09.16.09.00", 3840, 2160)).reason)
+        assertEquals("av1_sdr_policy", filter.inspect(track("av01.0.13M.10.0.110.09.16.09.0", 3840, 2160)).reason)
         assertEquals("avc_profile_policy", filter.inspect(track("avc1.FF0033")).reason)
         assertEquals("avc_level_policy", filter.inspect(track("avc1.6400FF")).reason)
         assertEquals("codec_policy", filter.inspect(track("unrecognized")).reason)
         assertTrue(filter.accepts(track("unknown", width = 0, height = 0)))
         assertEquals("immersive_metadata", filter.inspect(track("unknown", width = 0, height = 0, projection = "180")).reason)
+    }
+
+    @Test fun hdrFilterAcceptsYoutubeHdrCodecsWithTheirProfiles() {
+        val profiles = mutableListOf<Int?>()
+        fun capture(mime: String) = object : WebVideoCapabilities.Decoder {
+            override val hardware = true
+            override val types = setOf(mime)
+            override fun check(track: WebVideoTrack, mime: String, profile: Int?, level: Int?) =
+                WebVideoCapabilities.Check.SUPPORTED.also { profiles.add(profile) }
+        }
+        val filter = WebVideoCapabilities(2160, hdr = true, inventory = { listOf(capture("video/av01"), capture("video/x-vnd.on2.vp9")) })
+        assertTrue(filter.accepts(track("vp09.02.51.10.01.09.16.09.00", 3840, 2160)))
+        assertTrue(filter.accepts(track("vp09.02.51.10.01.09.18.09.00", 3840, 2160)))
+        assertTrue(filter.accepts(track("av01.0.13M.10.0.110.09.16.09.0", 3840, 2160)))
+        assertTrue(filter.accepts(track("av01.0.13M.10.0.110.09.18.09.0", 3840, 2160)))
+        assertTrue(filter.accepts(track("av01.0.13M.10", 3840, 2160)))
+        assertTrue(filter.accepts(track("vp9.2", 3840, 2160, range = "hdr10")))
+        assertEquals(listOf(MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR, MediaCodecInfo.CodecProfileLevel.VP9Profile2,
+            MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10, MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10,
+            MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10, MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR), profiles)
+        assertEquals("vp9_profile_policy", filter.inspect(track("vp9.2", 3840, 2160)).reason)
+        assertEquals("vp9_profile_policy", WebVideoCapabilities(2160, inventory = { error("Must not query") })
+            .inspect(track("vp9.2", 3840, 2160, range = "hdr10")).reason)
+        // 12-bit, 4:4:4 VP9 and non-BT.2020 colour stay out even with HDR on.
+        assertEquals("av1_sdr_policy", filter.inspect(track("av01.0.13M.12.0.110.09.16.09.0", 3840, 2160)).reason)
+        assertEquals("vp9_profile_policy", filter.inspect(track("vp09.03.51.10.03.09.16.09.00", 3840, 2160)).reason)
+        assertEquals("vp9_profile_policy", filter.inspect(track("vp09.02.51.10.01.01.01.01.00", 3840, 2160)).reason)
+        assertEquals("dimension_policy", filter.inspect(track("vp09.02.51.10.01.09.16.09.00", 7680, 4320)).reason)
     }
 
     @Test fun supportedCandidateAfterRejectedOneStillPassesAndLogsNoFailure() {

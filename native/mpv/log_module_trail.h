@@ -24,6 +24,13 @@ public:
         // Keep only their labels and the times the control thread observed them.
         if (module == "ffmpeg/video" && message.find("_mediacodec: MediaCodec started successfully:") != std::string_view::npos)
             mediacodec_started_ms_ = now_us / 1000;
+        // Decode errors, counted only. Bytes that never decode on either decoder, in audio and video
+        // alike, mean damaged or missing file data rather than a decoder limit (P7A8DD4G).
+        if (module == "vd" && message.rfind("Error while decoding frame", 0) == 0) {
+            if (message.find("(hardware decoding)") != std::string_view::npos) ++video_hardware_errors_;
+            else ++video_software_errors_;
+        }
+        if (module == "ad" && message.rfind("Error decoding audio", 0) == 0) ++audio_errors_;
         if (module == "vd") {
             if (message.rfind("Using hardware decoding (", 0) == 0) {
                 decoder_ = "hardware";
@@ -55,6 +62,21 @@ public:
         return out;
     }
 
+    struct DecodeErrors { int video_hardware = 0, video_software = 0, audio = 0; };
+    DecodeErrors decode_errors() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return {video_hardware_errors_, video_software_errors_, audio_errors_};
+    }
+
+    /** {"video_hardware":N,"video_software":N,"audio":N}, the larger count of either trail per field:
+     * the core trail keeps counting while the control thread is busy, but needs its own client. */
+    static std::string decode_errors_json(const LogModuleTrail& a, const LogModuleTrail& b) {
+        const DecodeErrors x = a.decode_errors(), y = b.decode_errors();
+        return "{\"video_hardware\":" + std::to_string(x.video_hardware > y.video_hardware ? x.video_hardware : y.video_hardware) +
+            ",\"video_software\":" + std::to_string(x.video_software > y.video_software ? x.video_software : y.video_software) +
+            ",\"audio\":" + std::to_string(x.audio > y.audio ? x.audio : y.audio) + "}";
+    }
+
     /** Lower-case module names only: anything outside [a-z0-9/_.-] becomes '?', so no text or path leaks. */
     static std::string clean(const char* prefix) {
         std::string out;
@@ -73,6 +95,7 @@ private:
     int64_t last_us_ = -1;
     const char* decoder_ = "unknown";
     int64_t decoder_observed_ms_ = -1, mediacodec_started_ms_ = -1;
+    int video_hardware_errors_ = 0, video_software_errors_ = 0, audio_errors_ = 0;
 };
 
 /** The step the control thread is in, and since when. Its libmpv calls wait for the core thread, so a

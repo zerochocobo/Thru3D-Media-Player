@@ -3,6 +3,7 @@ extends Node
 ## background, so the built-in scenes and their logic never see it: choosing any background
 ## in the scene menu simply turns the imported scene off.
 const Library := preload("res://scripts/scene_import/scene_import_library.gd")
+const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
@@ -268,6 +269,7 @@ func _loaded(result: Dictionary, id: String) -> void:
 	_size_lights(size)
 	_root.visible = false
 	app.add_child(_root)
+	ShaderWarmup.cover(_root, "scene:" + id)
 	_sky_tint = (_sky.sky_material as ShaderMaterial).get_shader_parameter("tint") if _sky and _sky.sky_material is ShaderMaterial else null
 	if _source == "unity": Unity.set_look(_root, 1.0, bake)
 	motion.attach(_root, info.stats.bounds)

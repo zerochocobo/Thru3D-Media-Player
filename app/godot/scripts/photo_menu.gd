@@ -265,7 +265,7 @@ func refresh_values() -> void:
 			_refresh_adjustments(); _update_highlights()
 		return
 	if _adjustment == "photo_view":
-		var layout_changed: bool = latest.get("geometry", 0) != _state.get("geometry", 0) or latest.get("has_image", false) != _state.get("has_image", false) or latest.get("layout", 0) != _state.get("layout", 0) or (int(latest.get("gallery_focus", -1)) < 0) != (int(_state.get("gallery_focus", -1)) < 0) \
+		var layout_changed: bool = latest.get("can_mirror", false) != _state.get("can_mirror", false) or latest.get("geometry", 0) != _state.get("geometry", 0) or latest.get("has_image", false) != _state.get("has_image", false) or latest.get("layout", 0) != _state.get("layout", 0) or (int(latest.get("gallery_focus", -1)) < 0) != (int(_state.get("gallery_focus", -1)) < 0) \
 			or latest.get("native_stereo", false) != _state.get("native_stereo", false) or latest.get("loading", false) != _state.get("loading", false) \
 			or latest.get("spatial_metadata", {}) != _state.get("spatial_metadata", {})
 		_state = latest
@@ -508,7 +508,8 @@ func _draw_adjustments() -> void:
 	var spatial: bool = _state.get("has_image", false) and not _state.get("loading", false) and _state.get("native_stereo", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees")
 	var feather := int(_state.get("layout", 0)) != Photo.Gallery.Layout.MAGAZINE
 	var extra := 0.145 if feather else 0.0
-	_set_backdrop(Vector2(1.55, (0.74 if spatial else 0.64) + extra), Vector2(0, (-0.05 if spatial else 0.0) - extra * 0.5))
+	var mirror_height := 0.145 if _state.get("can_mirror", false) else 0.0
+	_set_backdrop(Vector2(1.55, (0.74 if spatial else 0.64) + extra + mirror_height), Vector2(0, (-0.05 if spatial else 0.0) - (extra + mirror_height) * 0.5))
 	_button(PHOTO_ADJUST_BACK, "", Vector2(-0.66, 0.25), Vector2(0.09, 0.065), true, "up")
 	_button(CLOSE, "", Vector2(0.66, 0.25), Vector2(0.09, 0.065), true, "close")
 	_label(I18n.t("Adjust image"), Vector3(0, 0.25, 0.004), TEXT_PAGE_TITLE).font = ui_bold_font()
@@ -528,7 +529,8 @@ func _draw_adjustments() -> void:
 		row.label.modulate = UiTheme.color("label") if enabled else MUTED
 		row.fill.material_override.set_shader_parameter("surface_color", ACCENT if enabled else MUTED)
 		row.knob.material_override.set_shader_parameter("surface_color", UiTheme.color("knob") if enabled else MUTED)
-	_place_device_status(Vector2(0, (-0.485 if spatial else -0.385) - extra))
+	if mirror_height > 0.0: _draw_mirror((-0.455 if spatial else -0.335) - extra, _slider_geometry().title_x)
+	_place_device_status(Vector2(0, (-0.485 if spatial else -0.385) - extra - mirror_height))
 	_refresh_adjustments()
 
 ## The video grading page in the photo panel's own frame; values belong to the image on show.
@@ -583,6 +585,7 @@ func _refresh_adjustments() -> void:
 		super._refresh_adjustments()
 		return
 	_refresh_spatial_fov()
+	_refresh_mirror()
 	for row in _adjust_rows.values():
 		var fallback: float = _adjustment_default(row.key)
 		var value := float(_state.get(row.key, fallback))
@@ -860,6 +863,8 @@ func _translation_status() -> String:
 
 func _activate(target: int) -> void:
 	_consume_sample_control(target)
+	if _adjustment == "photo_view" and target in [MIRROR_HORIZONTAL, MIRROR_VERTICAL, MIRROR_RESET]:
+		_activate_mirror(target); refresh_values(); return
 	if target == PHOTO_AUTOPLAY: action_requested.emit("photo_autoplay"); refresh(); return
 	if target in [PHOTO_STEADY_ON, PHOTO_STEADY_OFF]:
 		setting_requested.emit("photo_edge_steady", target == PHOTO_STEADY_ON); refresh(); return

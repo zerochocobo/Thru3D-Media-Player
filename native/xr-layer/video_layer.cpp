@@ -235,7 +235,7 @@ GLuint mask_draw_program() {
 uint64_t mask_version = 0; // masks drawn into the mask swapchain (Godot shows the mask layer once > 0)
 /** Everything the masked draw changes, restored afterwards (Godot keeps its own GL state cache). */
 struct DrawState {
-    GLint framebuffer = 0, program = 0, array = 0, active = 0, viewport[4] = {}, textures[3] = {}, samplers[3] = {};
+    GLint framebuffer = 0, program = 0, array = 0, active = 0, viewport[4] = {}, scissor_box[4] = {}, textures[3] = {}, samplers[3] = {};
     GLboolean blend, scissor, depth, cull, stencil, dither, mask[4] = {}, srgb = GL_TRUE;
     // GLES encodes writes to sRGB images unless EXT_sRGB_write_control turned that off.
     static bool srgb_control() {
@@ -254,6 +254,7 @@ struct DrawState {
         if (srgb_control()) { srgb = glIsEnabled(kFramebufferSrgb); glEnable(kFramebufferSrgb); }
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer); glGetIntegerv(GL_CURRENT_PROGRAM, &program);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &array); glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetIntegerv(GL_SCISSOR_BOX, scissor_box);
         for (int i = 0; i < 3; ++i) {
             glActiveTexture(GL_TEXTURE0 + i);
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[i]); glGetIntegerv(GL_SAMPLER_BINDING, &samplers[i]);
@@ -271,6 +272,7 @@ struct DrawState {
         glActiveTexture(static_cast<GLenum>(active));
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(framebuffer)); glUseProgram(static_cast<GLuint>(program));
         glBindVertexArray(static_cast<GLuint>(array)); glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        glScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
         set(GL_BLEND, blend); set(GL_SCISSOR_TEST, scissor); set(GL_DEPTH_TEST, depth);
         set(GL_CULL_FACE, cull); set(GL_STENCIL_TEST, stencil); set(GL_DITHER, dither);
         glColorMask(mask[0], mask[1], mask[2], mask[3]);
@@ -1787,6 +1789,22 @@ bool ensure_pass(GLuint& texture, GLuint& framebuffer, int& held_width, int& hel
     return true;
 }
 
+/** One full-viewport pass of enhance_frame (a width x height viewport, its triangle drawn) in horizontal
+ * strips cut by the scissor, each but the last submitted before the next (picture_glsl.h, strip_count).
+ * Leaves the scissor test off, as enhance_frame keeps it. */
+void draw_strips(int width, int height, int weight) {
+    const int strips = strip_count(width, height, weight);
+    if (strips <= 1) { glDrawArrays(GL_TRIANGLES, 0, 3); return; }
+    glEnable(GL_SCISSOR_TEST);
+    for (int index = 0; index < strips; ++index) {
+        const int y0 = height * index / strips, y1 = height * (index + 1) / strips;
+        glScissor(0, y0, width, y1 - y0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (index + 1 < strips) glFlush();
+    }
+    glDisable(GL_SCISSOR_TEST);
+}
+
 /** Picture quality mode on a frame the layer copy never sees: draws [from] (a GL_TEXTURE_2D or the
  * decoder's external image, its visible part width x height) into the whole of [target], a texture of
  * width x height: denoised first (denoise_tolerance above 0, its samples denoise_step pixels apart),
@@ -1882,7 +1900,7 @@ bool enhance_frame(Enhance& e, GLuint target, int width, int height, bool linear
             glUniform2f(glGetUniformLocation(program, "margin"), 0.5f / from.width, 0.5f / from.height);
             glUniform4fv(glGetUniformLocation(program, "region"), 1, from.region);
             glUniform1i(glGetUniformLocation(program, "keep_alpha"), from.keep_alpha ? 1 : 0);
-            glDrawArrays(GL_TRIANGLES, 0, 3);
+            draw_strips(from.width, from.height, 2);
             // The passes after it read the denoised frame, which holds encoded values as they want them.
             if (from.external) glBindTexture(GL_TEXTURE_EXTERNAL_OES, static_cast<GLuint>(previous_external));
             glBindTexture(GL_TEXTURE_2D, e.denoised); glBindSampler(0, 0);
@@ -1900,7 +1918,7 @@ bool enhance_frame(Enhance& e, GLuint target, int width, int height, bool linear
             glUniform4f(glGetUniformLocation(program, "window"), 0.5f, 0.5f, 0.0f, 0.0f);
             glUniform3f(glGetUniformLocation(program, "eyes"), 1.0f, 1.0f, 0.0f);
             glUniform2f(glGetUniformLocation(program, "split"), split_x, split_y);
-            glDrawArrays(GL_TRIANGLES, 0, 3);
+            draw_strips(width, height, 3);
         }
         GLuint framebuffer = 0;
         if (target) {
@@ -1942,7 +1960,7 @@ bool enhance_frame(Enhance& e, GLuint target, int width, int height, bool linear
                 const auto one = [](float value) { return value > 0.9995f && value < 1.0005f; };
                 glUniform1i(glGetUniformLocation(program, "curved"), one(values[3]) && one(values[4]) && one(values[5]) ? 0 : 1);
             }
-            glDrawArrays(GL_TRIANGLES, 0, 3);
+            draw_strips(width, height, 1);
         }
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         if (framebuffer) glDeleteFramebuffers(1, &framebuffer);

@@ -13,6 +13,8 @@ class DelayedLight extends "res://scripts/environments/cinema_film_light.gd":
 		return image
 
 class VideoFixture extends Node:
+	var mirror := Vector2i.ZERO
+	func active_mirror() -> Vector2i: return mirror
 	var media := {"state": "playing", "last_pair": {"pts_us": 100}}
 	var _binding := {"layer": true}
 
@@ -94,6 +96,13 @@ func _initialize() -> void:
 	delayed.sample_ready.emit()
 	check(delayed._target[0] == Color.BLACK and delayed._last_pts == -1 and delayed.samples == 0,
 		"An in-flight sample cannot restore stale colours after toggling off and on")
+	video.media.state = "paused"
+	delayed._last_pts = 100
+	delayed._target = [Color.RED, Color.BLACK, Color.BLUE]
+	for axes: Vector2i in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]:
+		video.mirror = axes
+		delayed.update(2.0, video, true, 1.0)
+		check(delayed.colors[0].is_equal_approx(Color.BLUE if axes.x else Color.RED) and delayed.colors[2].is_equal_approx(Color.RED if axes.x else Color.BLUE) and delayed.samples == 0, "Paused source lighting reflects horizontal mirror exactly once")
 	delayed.free(); video.free(); light.free()
 	for failure in failures: push_error(failure)
 	print("Cinema film light: %d checks, %d failures" % [checks, failures.size()])

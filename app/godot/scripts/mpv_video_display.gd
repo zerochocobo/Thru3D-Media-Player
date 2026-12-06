@@ -151,7 +151,7 @@ func cast_allows(operation: String) -> bool:
 	return cast_token == 0 or CastCapabilities.allows(CastCapabilities.capabilities(self), operation)
 
 func capture_cast_view() -> Dictionary:
-	var result := {}
+	var result := {"mirror_horizontal": mirror_horizontal, "mirror_vertical": mirror_vertical}
 	for key in ImmersiveAdjustments.KEYS: result[key] = get(key)
 	for key in VideoAspect.FIELDS: result[key] = get(key)
 	for key in ["geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "screen_rotation", "viewing_eye", "stereo_horizontal", "stereo_vertical", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
@@ -420,6 +420,11 @@ var _recover_ms := 0
 const FORMAT_RECOVERY_STEPS_MS: Array[int] = [1000, 4000]
 const FORMAT_RECOVERY_NEAR_MS := 8000
 var _format_recovery: Array = ["", 0, 0] # uri, reopen position, attempts at that spot
+## A jump whose bytes never came (the server dropped the range request, CE77JYCT) reopens once at
+## its target on a fresh connection; the same target starving again is reported.
+var _read_stall_recovery: Array = ["", -1] # uri, reopen position
+## Seconds buffered at the wanted spot below which an output wait with no bytes is the source's fault.
+const READ_STALL_CACHE_SECONDS := 1.0
 var _waiting_first := false
 const StallWatch := preload("res://scripts/playback_stall_watch.gd")
 var _stall_watch := StallWatch.new()
@@ -495,6 +500,8 @@ var _alignment_border: ShaderMaterial
 var video_layer_shown := false # main renders the eye buffers transparent while true
 ## Source rotation the layer quad turns (a rotated file on the decoder surface keeps its coded orientation).
 var layer_rotation := 0
+var mirror_horizontal := false
+var mirror_vertical := false
 ## Immersive subtitles as a quad layer over the video: the caption canvas is copied into its own
 ## picture swapchain whenever it redraws, instead of a blended patch drawn into both eye buffers.
 var _subtitle_on_layer := false
@@ -1300,6 +1307,9 @@ func close_video() -> void:
 	commit_stereo_view()
 	commit_chroma_key()
 	viewing_eye = 0
+	if not pip.reopening:
+		mirror_horizontal = false
+		mirror_vertical = false
 	stereo_horizontal = 0.0
 	stereo_vertical = 0.0
 	for key in ImmersiveAdjustments.KEYS: set(key, 0.0)
@@ -1850,13 +1860,44 @@ func _send_depth_view() -> void:
 	# JNISingleton.has_method() cannot see Java plugin methods. Only inspect host test doubles.
 	if not Engine.has_singleton("QuestPlayer") and not platform.has_method("set_mpv_depth_view"): return
 	var strength := depth_strength if depth_requested else 0.0
-	var key := "%d:%f:%f:%f" % [media.session_id, strength, depth_position, depth_foreground]
+	var turns := depth_view_turns()
+	var key := "%d:%f:%f:%f:%d" % [media.session_id, strength, depth_position, depth_foreground, turns]
 	if key == _depth_view_sent: return
 	if Engine.has_singleton("QuestPlayer") or platform.has_method("set_mpv_depth_foreground"):
 		platform.set_mpv_depth_foreground(media.session_id, DepthForeground.scale(depth_foreground))
+	# Before the view: a held (paused) frame is redrawn once, with both.
+	if Engine.has_singleton("QuestPlayer") or platform.has_method("set_mpv_depth_turns"):
+		platform.set_mpv_depth_turns(media.session_id, turns)
 	if platform.set_mpv_depth_view(media.session_id,
 		DEPTH_SHIFT * strength, DepthPosition.convergence(depth_position)):
 		_depth_view_sent = key
+
+## 2D->3D separates the eyes along the world's horizontal (GitHub issue 18): a turned screen turns the
+## parallax across the picture with it. In shown UV (after the mirror), one unit being the turned picture's
+## width: (1, 0) unturned, (0, -1) a quarter turn clockwise. A single mirror axis (the eyes swap with the
+## horizontal one) reverses the vertical part; both mirrors together are a half turn and keep it.
+func depth_view_axis() -> Vector2:
+	var radians := deg_to_rad(screen_rotation)
+	var c := cos(radians)
+	var s := sin(radians)
+	var quarter := roundf(screen_rotation / 90.0)
+	if is_equal_approx(screen_rotation, quarter * 90.0): # exact axes, no stray sliver of vertical parallax
+		c = [1.0, 0.0, -1.0, 0.0][posmod(int(quarter), 4)]
+		s = [0.0, 1.0, 0.0, -1.0][posmod(int(quarter), 4)]
+	var size := _flat.size if _flat and _flat.size.x > 0.0 and _flat.size.y > 0.0 else Vector2.ONE
+	var length := size.x * c * c + size.y * s * s # the picture's extent along the world's horizontal
+	var axis := Vector2(c * length / size.x, -s * length / size.y)
+	var mirror := active_mirror()
+	if mirror.x != mirror.y: axis.y = -axis.y
+	return axis
+
+## The bridge's stereo pair at the nearest quarter turn (clockwise, as photo_rotation): 0..3. In between
+## (while the screen is dragged round) only the eye-buffer parallax follows the exact angle.
+func depth_view_turns() -> int:
+	var turns := posmod(roundi(screen_rotation / 90.0), 4)
+	var mirror := active_mirror()
+	if turns % 2 == 1 and mirror.x != mirror.y: turns = 4 - turns
+	return turns
 
 func set_depth_foreground(value: Variant) -> bool:
 	depth_foreground = DepthForeground.normalize(value)
@@ -3128,6 +3169,21 @@ func cycle_profile() -> void:
 	_request_revision()
 	changed.emit()
 
+func active_mirror() -> Vector2i:
+	if geometry != Geometry.Geometry.FLAT or disc.menu_session: return Vector2i.ZERO
+	return Vector2i(int(mirror_horizontal), int(mirror_vertical))
+
+func set_picture_mirror(axes: Vector2i) -> void:
+	if local_uri.is_empty() or geometry != Geometry.Geometry.FLAT or disc.menu_session: return
+	if axes.clampi(0, 1) != axes or axes == active_mirror(): return
+	mirror_horizontal = axes.x != 0
+	mirror_vertical = axes.y != 0
+	_apply_stereo_view()
+	_sync_subtitle_surface()
+	_sync_portrait()
+	_remember_mode()
+	changed.emit()
+
 func toggle_eye_order() -> bool:
 	if not stereo_sbs:
 		return false
@@ -3240,15 +3296,20 @@ func reset_immersive_adjustments() -> void:
 
 func _apply_stereo_view() -> void:
 	if not material: return
+	var mirror := Vector2(active_mirror())
+	material.set_shader_parameter("mirror_axes", mirror)
 	# Native stereo only: mono and generated 2D->3D never inherit these corrections.
 	material.set_shader_parameter("swap_eyes", swap_eyes if stereo_sbs else false)
 	material.set_shader_parameter("viewing_eye", viewing_eye if stereo_sbs else 0)
 	material.set_shader_parameter("stereo_offset", stereo_offset_uv() if stereo_sbs else Vector2.ZERO)
+	material.set_shader_parameter("depth_axis", depth_view_axis())
+	_send_depth_view()
 	_apply_stereo_focus()
 	if _hole_material:
 		# No extra full-surface pass during ordinary playback or mono viewing.
 		_hole_material.next_pass = _alignment_border if stereo_sbs and viewing_eye == 0 and stereo_offset_uv() != Vector2.ZERO else null
 		for target in [_hole_material, _alignment_border]:
+			target.set_shader_parameter("mirror_axes", mirror)
 			target.set_shader_parameter("stereo_sbs", stereo_sbs)
 			target.set_shader_parameter("viewing_eye", viewing_eye if stereo_sbs else 0)
 			target.set_shader_parameter("stereo_offset", stereo_offset_uv() if stereo_sbs else Vector2.ZERO)
@@ -3346,6 +3407,8 @@ func _apply_packed() -> void:
 	alpha_enabled = _rvm_alpha or shown
 
 func _restore_saved_mode(saved: Dictionary) -> void:
+	mirror_horizontal = saved.get("mirror_horizontal") is bool and saved.mirror_horizontal
+	mirror_vertical = saved.get("mirror_vertical") is bool and saved.mirror_vertical
 	var aspect_preset: Variant = saved.get("video_aspect_preset", "original")
 	var aspect_factor: Variant = saved.get("video_aspect_factor", 1.0)
 	if not _aspect_lock_applies():
@@ -3461,6 +3524,8 @@ func _remember_mode(user_change: bool = true) -> void:
 		"packed_mask": saved_packed}
 	# Written only once it was on or the viewer turned it off: other files keep their records as they were.
 	if frame_sequential or _frame_sequential_declined: mode.frame_sequential = frame_sequential
+	if mirror_horizontal: mode.mirror_horizontal = true
+	if mirror_vertical: mode.mirror_vertical = true
 	if mode_memory.remember(local_uri, mode) and not mode_memory.save():
 		Log.record("file_mode_save_failed", {"error": mode_memory.last_error})
 
@@ -3708,6 +3773,12 @@ func _on_error(id: int, payload: String) -> void:
 			_format_recovery = [local_uri, _recover_ms, attempt]
 			_recover = true
 			Log.record("source_format_reopen", {"session_id": id, "position_ms": _recover_ms, "attempt": attempt, "reason": report.get("reason", "")})
+	if not _recover and code == "MPV_READ_STALL" and seeking:
+		# The stuck read belongs to the old connection: one fresh open at the jump's target first.
+		if _read_stall_recovery[0] != local_uri or absi(_recover_ms - int(_read_stall_recovery[1])) >= FORMAT_RECOVERY_NEAR_MS:
+			_read_stall_recovery = [local_uri, _recover_ms]
+			_recover = true
+			Log.record("read_stall_reopen", {"session_id": id, "position_ms": _recover_ms})
 	if chroma.wanted():
 		if _recover:
 			# The reopen skips the saved lookup (pip.reopening) and keeps the suspended modes, so the key stays on.
@@ -3752,6 +3823,8 @@ func _check_playback_timeout(now_ms: int) -> void:
 		_check_playback_stall(now_ms)
 		return
 	var id: int = media.session_id
+	var reading := _wait_timeout_reading(now_ms)
+	if code == "MPV_OUTPUT_TIMEOUT" and _read_stalled(reading): code = "MPV_READ_STALL"
 	# Exported diagnostics: what the picture was still waiting for when the wait ran out.
 	DiagnosticLog.record("mpv_wait_timeout", {"code": code, "session_id": id, "state": media.state, "frames": media.frame_counter,
 		"waiting_first": _waiting_first, "requested_play": requested_play, "alpha": alpha_requested, "depth": depth_requested,
@@ -3761,9 +3834,18 @@ func _check_playback_timeout(now_ms: int) -> void:
 		"bound_session": int(_binding.ticket.get("session_id", 0)), "bound_frozen": _is_frozen(),
 		"source_epoch": media.playback.get("last_source_epoch", 0), "epoch_floor": media.playback.get("epoch_floor", 0),
 		"seek_render_failure_floor": media.playback.get("seek_render_failure_floor", 0),
-		"seek_render_retries": media.playback.get("seek_render_retries", 0)}.merged(_wait_timeout_reading(now_ms)))
-	_on_error(id, JSON.stringify({"code": code, "stage": "reading" if code == "MPV_BUFFER_TIMEOUT" else "output"}))
+		"seek_render_retries": media.playback.get("seek_render_retries", 0)}.merged(reading))
+	_on_error(id, JSON.stringify({"code": code, "stage": "output" if code == "MPV_OUTPUT_TIMEOUT" else "reading"}))
 	if platform: platform.close_mpv_video(id)
+
+## A remote source that sent nothing for the whole wait and holds nothing at the wanted spot: the
+## server stopped answering (CE77JYCT, a jump past the cache: no byte in 30 s, then a dropped
+## connection). Data already buffered there (UWAGV7XS, 106 s) or an unknown cache stays an output failure.
+func _read_stalled(reading: Dictionary) -> bool:
+	if not Loading.remote(local_uri) or bool(_loading_status.get("alpha_model_preparing", false)): return false
+	if not reading.has("cache_seconds"): return false
+	var cached := float(reading.cache_seconds)
+	return is_finite(cached) and cached < READ_STALL_CACHE_SECONDS
 
 ## Timeout diagnostics: whether the bytes the picture needs were arriving. Numbers only.
 func _wait_timeout_reading(now_ms: int) -> Dictionary:
@@ -4175,7 +4257,7 @@ func _sync_subtitle_surface() -> void:
 		if flat: caption.layers = 0 if on_layer or faded else 1
 	if not _subtitle_surface or not material: return
 	# The layer shows no shader overlays: subtitles go on their own surface above the hole.
-	var separate := portrait.active or not is_zero_approx(screen_rotation) or _layer_session or video_layer_shown
+	var separate := portrait.active or active_mirror() != Vector2i.ZERO or not is_zero_approx(screen_rotation) or _layer_session or video_layer_shown
 	material.set_shader_parameter("separate_subtitles", separate)
 	if chroma.is_active(): chroma.sync_subtitles(material)
 	_subtitle_surface.visible = separate and panel.visible and not _subtitle_on_layer \
@@ -5004,7 +5086,7 @@ func _chroma_layer_config() -> bool:
 	var layer_geometry := Geometry.Geometry.HALF_EQUIRECT if geometry == Geometry.Geometry.FISHEYE else geometry
 	var curved := geometry == Geometry.Geometry.FLAT and screen_curve > 0.0
 	if not cylinder_layer_compatible() or not video_layer.supports(layer_geometry, curved): return false
-	if not is_zero_approx(screen_rotation) or int(media.format.get("source_rotation_degrees", 0)) != 0: return false
+	if active_mirror() != Vector2i.ZERO or not is_zero_approx(screen_rotation) or int(media.format.get("source_rotation_degrees", 0)) != 0: return false
 	return PlatformMethods.supports(platform, "draw_layer_chroma")
 
 func _chroma_picture_wanted() -> bool:
@@ -5112,7 +5194,7 @@ var _layer_return_attempt := ""
 var _layer_return_refused := ""
 func _layer_return_key() -> String:
 	return str([local_uri, color_grade.snapshot(), alpha_requested, depth_requested, stereo_sbs, top_bottom,
-		geometry, screen_curve, screen_rotation, packed_file, chroma.wanted(), layer_enabled, pip.video_windows().size(), hdr_to_sdr_mode(),
+		geometry, screen_curve, screen_rotation, active_mirror(), packed_file, chroma.wanted(), layer_enabled, pip.video_windows().size(), hdr_to_sdr_mode(),
 		picture_quality])
 
 ## Alpha may stay on the layer: allowed by the platform, and the runtime blends layers by the mask
@@ -5385,11 +5467,14 @@ func _copy_width_cap() -> int:
 	return output_cap if (_layer_session or _layer_requested) and not _frame_picture and not _fisheye_picture else 0
 
 ## For the info page: the size the picture is shown at, and whether super resolution enlarged it or the
-## output cap made it smaller than the source. A zero size while nothing is shown yet.
+## output cap made it smaller than the source. A zero size while nothing is shown yet. for_3d: the size is
+## one eye of 2D->3D's stereo pair, which the bridge draws at most 2560x2160 an eye (a 4K source 2560x1440),
+## so a smaller size there is that limit, not the output resolution (user report, 2026-12-06).
 func shown_picture() -> Dictionary:
 	var source := Vector2i(int(media.format.get("width", 0)), int(media.format.get("height", 0)))
 	var size := Vector2i.ZERO
 	var upscaled := false
+	var for_3d := false
 	if _layer_session:
 		var copy: Variant = media.playback.get("layer_copy")
 		if copy is Dictionary and int(copy.get("output_width", 0)) > 0:
@@ -5403,15 +5488,17 @@ func shown_picture() -> Dictionary:
 		# 2D->3D: one eye of the stereo pair, as the source is one picture.
 		size = Vector2i(_depth_picture_size.x / 2, _depth_picture_size.y)
 		upscaled = _depth_picture_size != Binding.warp_size(_binding.ticket)
+		for_3d = true
 	elif not _binding.ticket.is_empty():
 		var frame := Binding.warp_size(_binding.ticket) if _binding.warped else Vector2i(int(_binding.ticket.width), int(_binding.ticket.height))
 		size = _binding.enhanced_size() if _binding.enhanced() else frame
 		upscaled = _binding.enhanced() and size != frame
 		if _binding.warped: size.x /= 2
+		for_3d = _binding.warped
 	# A remapped fisheye picture differs from the source by its projection, not by being reduced.
 	var remapped := _fisheye_picture or (_chroma_picture and geometry == Geometry.Geometry.FISHEYE)
 	var reduced := not upscaled and not remapped and size.x > 0 and source.x > 0 and size.x < source.x
-	return {"size": [size.x, size.y], "upscaled": upscaled, "reduced": reduced}
+	return {"size": [size.x, size.y], "upscaled": upscaled, "reduced": reduced, "for_3d": for_3d}
 
 ## The source has something to enlarge (unknown sizes count as that).
 func picture_upscale_available() -> bool:
@@ -5791,6 +5878,9 @@ func _sync_copy_focus() -> void:
 		if along.z > -0.0001: return
 		var hit := from + along * (-from.z / along.z)
 		at = Vector2(hit.x / _flat.size.x + 0.5, 0.5 - hit.y / _flat.size.y)
+		var mirror := active_mirror()
+		if mirror.x != 0: at.x = 1.0 - at.x
+		if mirror.y != 0: at.y = 1.0 - at.y
 		per_degree = Vector2.ONE * absf(from.z) * tan(deg_to_rad(1.0)) / _flat.size
 	else:
 		# The picture sphere is not centred on the head once zoomed or moved: where the gaze meets it.
@@ -6064,11 +6154,13 @@ func _alpha_mask_layers(origin: XROrigin3D, layer_size: Vector2, extras: Array) 
 	var state := str(platform.video_layer_mask()).split(" ")
 	if state.size() != 3 or int(state[0]) <= 0: return false
 	var scale := Vector2(float(state[1]), float(state[2])) / layer_size
+	var mirror := active_mirror()
 	var shape := video_layer.layer_values(self, origin, VideoLayer.SURFACE, layer_size)
 	for start in range(0, shape.size(), VideoLayer.STRIDE):
 		var values := shape.slice(start, start + VideoLayer.STRIDE)
 		values[9] *= scale.x; values[10] *= scale.y; values[11] *= scale.x; values[12] *= scale.y
-		values[17] = 1.0 # GL pictures are top-first
+		# Same relative flip as the colour layer, with the mask's own GL baseline.
+		values[17] = 1.0 if mirror.x == mirror.y else 0.0
 		values[18] = 0 # no compositor supersampling or sharpening: either widens the mask's soft edge into a halo
 		values[19] = VideoLayer.PICTURE
 		for i in 3: values[20 + i] = 1.0; values[23 + i] = 0.0
@@ -6099,12 +6191,13 @@ func _alpha_probe_layers(origin: XROrigin3D, layer_size: Vector2, extras: Array)
 		DiagnosticLog.record("alpha_probe_uploaded", {"mode": alpha_probe})
 	var shape := video_layer.layer_values(self, origin, VideoLayer.SURFACE, layer_size)
 	if shape.size() != VideoLayer.STRIDE: return false # one flat mono layer only
+	var mirror := active_mirror()
 	var layers := [[VideoLayer.MAGNIFIER_SLOT, Vector2(512, 256), VideoLayer.MASK_WRITE | VideoLayer.SOURCE_ALPHA, VideoLayer.MASK_ORDER]]
 	if alpha_probe == 2: layers.append([VideoLayer.PICTURE_SLOT, Vector2(256, 256), VideoLayer.OPAQUE, VideoLayer.MASK_ORDER - 1])
 	for layer in layers:
 		var values := shape.duplicate()
 		values[9] = 0; values[10] = 0; values[11] = layer[1].x; values[12] = layer[1].y
-		values[17] = 1.0 # GL pictures are top-first
+		values[17] = 1.0 if mirror.x == mirror.y else 0.0
 		values[19] = VideoLayer.PICTURE
 		for i in 3: values[20 + i] = 1.0; values[23 + i] = 0.0
 		values[26] = layer[0]; values[27] = layer[2]

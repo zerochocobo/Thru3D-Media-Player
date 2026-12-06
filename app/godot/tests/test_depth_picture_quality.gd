@@ -276,6 +276,12 @@ func _run() -> void:
 	check(host.created[-1] == [VideoLayer.PICTURE_SLOT, 5120, 1440] and host.enhanced[-1].source == [5120, 1440],
 		"A runtime refusing the enlarged pair gets it at its own size, still drawn by the mode: %s" % [host.created])
 	check(video._depth_upscale_failed == 5, "The refusal holds for this session")
+	var format_before: Dictionary = video.media.format
+	video.media.format = {"width": 3840, "height": 2160}
+	var shown := video.shown_picture()
+	check(shown.size == [2560, 1440] and shown.reduced and shown.for_3d,
+		"The info page names the 2D->3D eye limit, not the output resolution: %s" % [shown])
+	video.media.format = format_before
 	host.refuse_above = 0
 	video._depth_picture = false
 	check(video.picture_upscale_sizes().source == Vector2i(2560, 1440), "A 4K source is enlarged from the bridge's 2560-wide eye")

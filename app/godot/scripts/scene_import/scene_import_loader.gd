@@ -49,7 +49,7 @@ func start(path: String, tier: String, options: Dictionary = {}) -> void:
 	# Callables do not keep a RefCounted alive; the task must outlive the caller's variable.
 	_active[get_instance_id()] = self
 	var cache_dir: String = options.get("cache_dir", Cache.ROOT)
-	var entry_key := Cache.key(path, tier) if options.get("use_cache", true) else ""
+	var entry_key := _cache_key(path, tier, options)
 	if Cache.has(entry_key, cache_dir):
 		_report("Loading scene")
 		var cached: Node3D = await Cache.restore_async(entry_key, cache_dir)
@@ -70,8 +70,12 @@ func _complete(result: Dictionary) -> void:
 static func _release(id: int) -> void:
 	_active.erase(id)
 
+static func _cache_key(path: String, tier: String, options: Dictionary) -> String:
+	if not options.get("use_cache", true): return ""
+	return Cache.key(path, Cache.viewer_tier(tier) if options.get("model_animations", false) else tier)
+
 ## Returns {root, info, cached} or {error}. `info` is also stored on the root as metadata.
-## Options: limits (Dictionary), cache_dir (String), use_cache (bool), cull (bool).
+## Options: limits, cache_dir, use_cache, cull, model_animations (preserve GLB rig and morph tracks).
 func load_scene(path: String, tier: String, options: Dictionary = {}) -> Dictionary:
 	Unity.ensure_globals()
 	var limits: Dictionary = options.get("limits", Budget.limits(tier))
@@ -80,13 +84,13 @@ func load_scene(path: String, tier: String, options: Dictionary = {}) -> Diction
 	var unity := Unity.is_bundle(path)
 	var problem := _preflight_bundle(path, limits) if unity else _preflight(path, limits)
 	if not problem.is_empty(): return {"error": problem}
-	var entry_key := Cache.key(path, tier)
+	var entry_key := _cache_key(path, tier, options)
 	if use_cache and options.get("restore", true):
 		var cached := Cache.restore(entry_key, cache_dir)
 		if cached: return {"root": cached, "info": cached.get_meta(Cache.META), "cached": true}
 	# Each source ends as the same thing: a detached tree plus what was done to fit the tier.
 	_report("Unpacking scene" if unity else "Reading model")
-	var source := Unity.new().read(path, limits, cache_dir.path_join("work")) if unity else _read_model(path, limits)
+	var source := Unity.new().read(path, limits, cache_dir.path_join("work")) if unity else _read_model(path, limits, bool(options.get("model_animations", false)))
 	if source.has("error"): return {"error": source.error}
 	_report("Preparing scene")
 	var root: Node3D = source.root
@@ -121,7 +125,7 @@ static func _fbx(path: String) -> bool:
 	return path.get_extension().to_lower() == "fbx"
 
 ## glTF and FBX come through the engine's two readers and leave as the same tree.
-func _read_model(path: String, limits: Dictionary) -> Dictionary:
+func _read_model(path: String, limits: Dictionary, model_animations: bool = false) -> Dictionary:
 	var fbx := _fbx(path)
 	var document: GLTFDocument = FBXDocument.new() if fbx else GLTFDocument.new()
 	var state: GLTFState = FBXState.new() if fbx else GLTFState.new()
@@ -134,7 +138,7 @@ func _read_model(path: String, limits: Dictionary) -> Dictionary:
 	if fbx and int(Audit.audit(root).triangles) > MAX_STORED_TRIANGLES:
 		root.free()
 		return {"error": "Scene is too detailed for this headset"}
-	var actions := {"lights_removed": _strip(root, int(limits.lights), fbx), "meshes_culled": 0}
+	var actions := {"lights_removed": _strip(root, int(limits.lights), fbx, model_animations), "meshes_culled": 0}
 	var items := Audit.drawables(root)
 	# Kept lights are unshadowed fill: surface detail maps (normal, roughness, metal...) would only add memory.
 	actions.detail_maps_dropped = _drop_detail_maps(items)
@@ -270,11 +274,42 @@ func _sidecar(path: String) -> Dictionary:
 	var parser := JSON.new()
 	return parser.data if parser.parse(file.get_as_text()) == OK and parser.data is Dictionary else {}
 
-## Cameras and animation never drive the viewer here; lights are capped and unshadowed.
-func _strip(root: Node3D, lights_allowed: int, fbx: bool = false) -> int:
+## Only the model viewer keeps GLB clips, and only their bone and blend shape tracks.
+static func _filter_model_animations(player: AnimationPlayer) -> void:
+	player.autoplay = ""
+	var track_root := player.get_node_or_null(player.root_node)
+	for library_name in player.get_animation_library_list():
+		var library := player.get_animation_library(library_name)
+		for clip in library.get_animation_list():
+			var animation := library.get_animation(clip)
+			for index in range(animation.get_track_count() - 1, -1, -1):
+				if not _model_track(track_root, animation, index): animation.remove_track(index)
+			if animation.get_track_count() == 0 or not is_finite(animation.length) or animation.length <= 0.0:
+				library.remove_animation(clip)
+
+static func _model_track(root: Node, animation: Animation, index: int) -> bool:
+	if root == null or not animation.track_is_enabled(index) or animation.track_get_key_count(index) == 0: return false
+	var path := animation.track_get_path(index)
+	if path.get_subname_count() != 1: return false
+	var target := root.get_node_or_null(NodePath(path.get_concatenated_names()))
+	var property := path.get_subname(0)
+	match animation.track_get_type(index):
+		Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D:
+			return target is Skeleton3D and target.find_bone(property) >= 0
+		Animation.TYPE_BLEND_SHAPE:
+			return target is MeshInstance3D and target.find_blend_shape_by_name(property) >= 0
+	return false
+
+## Cameras are discarded, and lights are capped and unshadowed.
+func _strip(root: Node3D, lights_allowed: int, fbx: bool = false, model_animations: bool = false) -> int:
 	var removed := 0
-	for node in root.find_children("*", "Camera3D", true, false) + root.find_children("*", "AnimationPlayer", true, false):
+	for node in root.find_children("*", "Camera3D", true, false):
 		_detach(node)
+	var keep_animations := model_animations and (root is Skeleton3D or not root.find_children("*", "Skeleton3D", true, false).is_empty())
+	for player in root.find_children("*", "AnimationPlayer", true, false):
+		if keep_animations: _filter_model_animations(player)
+		if not keep_animations or player.get_animation_list().is_empty():
+			_detach(player)
 	var lights: Array[Light3D] = []
 	for node in root.find_children("*", "Light3D", true, false):
 		if node.visible and (node as Light3D).light_energy > 0.0: lights.append(node)

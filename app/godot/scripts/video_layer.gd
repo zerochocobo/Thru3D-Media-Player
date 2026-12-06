@@ -332,7 +332,7 @@ func show(surface: Node3D, origin: XROrigin3D, source: int = SURFACE, size := Ve
 		inset := Vector2.ZERO, pano := Vector4(0, 0, 1, 1), blend := OPAQUE, extras: Array = [], processed := false) -> bool:
 	if not surface.cylinder_layer_compatible(): return false
 	var values := layer_values(surface, origin, source, size, stereo, inset, pano, blend, processed)
-	if values.size() / STRIDE > capacity(): return false
+	if values.is_empty() or values.size() / STRIDE > capacity(): return false
 	# Window passthrough: an opaque picture becomes masked over the window mask beneath it. Without
 	# room for the mask the video shows as before (the window then shows the video, not the room).
 	window_mask_applied = window_mask_owner == surface and not window_mask.is_empty() and blend == OPAQUE and alpha_blend \
@@ -451,6 +451,9 @@ static func fisheye_span(fov_degrees: float) -> Vector2:
 func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, image := Vector2(SURFACE_SIZE, SURFACE_SIZE),
 		stereo: int = -1, inset := Vector2.ZERO, pano := Vector4(0, 0, 1, 1), blend := OPAQUE, processed := false) -> PackedFloat32Array:
 	if not surface.cylinder_layer_compatible(): return PackedFloat32Array()
+	var mirror: Vector2i = surface.active_mirror() if surface.has_method("active_mirror") else Vector2i.ZERO
+	if mirror != Vector2i.ZERO and not _flip: return PackedFloat32Array()
+	var encoded_mirror := mirror
 	var sbs: bool = surface.stereo_sbs if stereo < 0 else stereo == 1
 	var top_bottom: bool = surface.top_bottom and stereo < 0
 	var viewing: int = int(surface.get("viewing_eye")) if not processed and surface.stereo_sbs and surface.get("viewing_eye") != null else 0
@@ -478,6 +481,7 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 			# normal (clockwise as the rotation metadata says) with its sides swapped for 90/270.
 			var turn: int = int(surface.get("layer_rotation")) if source_kind == SURFACE and surface.get("layer_rotation") != null else 0
 			if turn != 0:
+				if turn % 180 != 0: encoded_mirror = Vector2i(mirror.y, mirror.x)
 				if turn % 180 != 0: shape = PackedFloat32Array([size.y, size.x])
 				pose.basis = pose.basis * Basis(Vector3.BACK, -deg_to_rad(turn))
 		else:
@@ -513,6 +517,7 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 		var source := 0
 		if sbs:
 			var view: int = eye - 1 if viewing == 0 else viewing - 1
+			if mirror.x != 0 and viewing == 0: view = 1 - view
 			source = 1 - view if surface.swap_eyes and surface.stereo_sbs and not processed else view
 		var rect := Rect2(Vector2.ZERO, image)
 		var shift := Vector2.ZERO
@@ -520,6 +525,8 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 			var offset: Vector2 = surface.stereo_offset_uv() if not processed and surface.stereo_sbs and viewing == 0 and surface.has_method("stereo_offset_uv") else Vector2.ZERO
 			var sign := -0.5 if eye == 1 else 0.5
 			shift = sign * offset
+			if mirror.x != 0: shift = -shift # Alignment follows the original logical eye.
+			shift *= Vector2.ONE - 2.0 * Vector2(mirror)
 			if top_bottom:
 				rect = Rect2(0, source * image.y * 0.5, image.x, image.y * 0.5)
 			else:
@@ -531,9 +538,17 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 		# UV shifts cannot move imageRect outside its eye or the swapchain. Crop valid
 		# pixels and move/shrink their destination geometry instead. 360 longitude wraps
 		# by rotating the full eye image, without dropping the seam or adding a layer.
+		var eye_bounds := rect
 		var aligned := _aligned_layer(rect, shift, type, shape, pose, surface.geometry == Geometry.Geometry.EQUIRECT_360)
 		rect = aligned.rect
 		var eye_pose: Transform3D = aligned.pose
+		if encoded_mirror.x != 0:
+			rect.position.x = eye_bounds.position.x + eye_bounds.end.x - rect.end.x
+			eye_pose.basis *= Basis(Vector3.BACK, PI)
+		if encoded_mirror.y != 0:
+			rect.position.y = eye_bounds.position.y + eye_bounds.end.y - rect.end.y
+		var invert_origin := encoded_mirror.x != encoded_mirror.y
+		if invert_origin: rect.position.y = image.y - rect.end.y
 		var eye_shape: PackedFloat32Array = aligned.shape
 		if focus.x > 0.0:
 			# Each eye's sphere centred on that eye with its radius at the focused depth.
@@ -552,6 +567,7 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 		# -1 omits an unsupported extension; 0 explicitly submits flags=0, as Godot's
 		# native layer wrapper does. No flip and no image-layout structure are distinct states.
 		values[17] = -1.0 if not _flip else (1.0 if source_kind == PICTURE or _surface_flip else 0.0)
+		if invert_origin: values[17] = 1.0 - values[17]
 		if debug_image_layout != -2: values[17] = debug_image_layout
 		values[18] = filters
 		values[19] = source_kind

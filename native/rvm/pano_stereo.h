@@ -54,6 +54,12 @@ inline float pano_pole_fade(float latitude) {
     return 1.f - t * t * (3.f - 2.f * t);
 }
 
+inline float pano_row_shift(int width, int height, int y, float strength) {
+    const float latitude = pano_latitude(y, height);
+    const float eye = static_cast<float>(kPanoEyeDegrees * strength * kPanoPi / 180);
+    return eye * pano_pole_fade(latitude) / std::max(std::cos(latitude), 0.15f) / static_cast<float>(2 * kPanoPi) * width;
+}
+
 // Bilinear sample of the near map at eye pixel (x, y) of a width x height eye, wrapping in longitude.
 inline float pano_sample(const float* near, int nw, int nh, float u, float v) {
     const float fx = u * nw - 0.5f, fy = std::clamp(v * nh - 0.5f, 0.f, nh - 1.f);
@@ -125,15 +131,13 @@ inline void pano_ods_pair(const uint32_t* rgba, int width, int height, const flo
                           uint32_t* pair, int threads = 0) {
     if (!rgba || !near || !pair || width < 2 || height < 2 || nw < 2 || nh < 2 || !std::isfinite(strength) || strength < 0.f || strength > 2.f)
         throw std::invalid_argument("Invalid panorama stereo input");
-    const float eye = static_cast<float>(kPanoEyeDegrees * strength * kPanoPi / 180);
     const int count = std::clamp(threads > 0 ? threads : static_cast<int>(std::thread::hardware_concurrency()), 1, 8);
     const auto band = [&](int part) {
         std::vector<float> row_near(static_cast<size_t>(width)), depth(static_cast<size_t>(width));
         std::vector<float> source(static_cast<size_t>(width));
         for (int y = part; y < height; y += count) {
-            const float latitude = pano_latitude(y, height);
             // Angular shift -> columns: 2 pi is the eye's width; longitude spreads by 1 / cos(latitude).
-            const float scale = eye * pano_pole_fade(latitude) / std::max(std::cos(latitude), 0.15f) / static_cast<float>(2 * kPanoPi) * width;
+            const float scale = pano_row_shift(width, height, y, strength);
             const float v = (y + 0.5f) / height;
             for (int x = 0; x < width; ++x) row_near[x] = pano_sample(near, nw, nh, (x + 0.5f) / width, v);
             const uint32_t* colour = rgba + static_cast<size_t>(y) * width;
@@ -147,6 +151,35 @@ inline void pano_ods_pair(const uint32_t* rgba, int width, int height, const flo
     for (int part = 1; part < count; ++part) workers.emplace_back(band, part);
     band(0);
     for (auto& worker : workers) worker.join();
+}
+
+// Reach of any contributing source pixel, including the two interpolation neighbours.
+inline int pano_tile_margin(int width, int height, int top, int rows, float strength) {
+    float reach = 0.f;
+    for (int y = top; y < top + rows; ++y)
+        reach = std::max(reach, pano_row_shift(width, height, y, strength));
+    return static_cast<int>(std::ceil(reach)) + 2;
+}
+
+// Source strip starts at (left-margin, top), wrapped by the region decoder. Cropping away
+// that margin makes the existing full-row visibility and hole rules valid at tile boundaries.
+inline void pano_ods_tile(const uint32_t* strip, int full_width, int full_height, int left, int top,
+                          int width, int height, int margin, const float* near, int nw, int nh,
+                          float strength, uint32_t* pair) {
+    const int stride = width + 2 * margin;
+    std::vector<float> row_near(stride), depth(stride), position(stride);
+    for (int y = 0; y < height; ++y) {
+        const float scale = pano_row_shift(full_width, full_height, top + y, strength);
+        const uint32_t* colour = strip + static_cast<size_t>(y) * stride;
+        const float v = (top + y + 0.5f) / full_height;
+        for (int x = 0; x < stride; ++x)
+            row_near[x] = pano_sample(near, nw, nh, (left - margin + x + 0.5f) / full_width, v);
+        for (int eye = 0; eye < 2; ++eye) {
+            pano_eye_positions(row_near.data(), stride, eye == 0 ? 1.f : -1.f, scale, position.data(), depth.data());
+            uint32_t* dst = pair + (static_cast<size_t>(y) * 2 + eye) * width;
+            for (int x = 0; x < width; ++x) dst[x] = pano_lerp(colour, stride, position[x + margin]);
+        }
+    }
 }
 
 } // namespace quest

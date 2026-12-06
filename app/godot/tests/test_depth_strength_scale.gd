@@ -42,6 +42,15 @@ func _initialize() -> void:
 	check("depth_text_protection" not in menu.OPERATIONS[1] and menu._setting_choices("depth_text_protection").is_empty(), "Release hides 3D text protection")
 	menu._state["depth_text_protection"] = true
 	check(menu._setting_choices("depth_text_protection").is_empty(), "Legacy enabled preference cannot expose the release-held feature")
+	# 4K full resolution: only for a source the 2560-wide eye makes smaller.
+	menu._state = {"has_video": true, "media_format": {"width": 1920, "height": 1080}}
+	check(menu._setting_choices("depth_full_size").is_empty() and not menu._enabled("depth_full_size"), "A 1080p video has no 4K full resolution row")
+	menu._state = {"has_video": true, "media_format": {"width": 3840, "height": 2160}, "depth_full_size": true}
+	var full_size: Dictionary = menu._setting_choices("depth_full_size")
+	check("depth_full_size" in menu.DEPTH_GROUP_SETTINGS and menu._enabled("depth_full_size") and full_size.get("value", false) == true
+		and menu._caption_text("depth_full_size") == "On", "A 4K video offers 4K full resolution, showing the saved choice")
+	menu._state = {"has_video": true, "media_format": "bad"}
+	check(menu._setting_choices("depth_full_size").is_empty(), "An unreadable size offers nothing")
 	menu._state = {"has_video": false}
 	check(menu._setting_choices("depth_render").is_empty(), "Without a video the choice is not offered")
 	menu.free()

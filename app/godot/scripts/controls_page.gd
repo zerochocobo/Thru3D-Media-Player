@@ -31,6 +31,10 @@ const LAYER_TITLES := {"single": "Single key", "grip": "Hold grip", "trigger": "
 const INPUTS := ["trigger_click", "grip_click", "by_button", "ax_button", "stick_up", "stick_down", "stick_left", "stick_right", "primary_click", "menu_button"]
 const SCOPE_LABELS := {"panel": "This panel", "media": "Picture + controls", "all": "All interfaces"}
 const SCOPE_KEY := "control_move_scope"
+## Immersive grip + stick: each hand takes one of two jobs; picking the other hand's job trades them.
+const ROLES_KEY := "control_stick_roles/"
+const ROLES_LAYER := "video_immersive/grip"
+const ROLES := [{"value": "position", "label": "Horizontal / vertical position"}, {"value": "alignment", "label": "Stereo alignment + depth / zoom"}]
 const COMBINATION_BASE_ACTIONS := ["volume_up", "volume_down", "library_video"]
 const GESTURES := [
 	{"title": "Pinch to select", "kind": "select", "scope": "Menus", "hint": "Point, pinch, release"},
@@ -116,7 +120,8 @@ static func key_label(binding: Dictionary) -> String:
 
 ## What a key does where the player decides it, not the user; "" where the user may choose or
 ## the key does nothing. "|" joins two jobs of one key.
-static func guide(context: String, layer: String, hand: String, input: String) -> String:
+## [swapped]: the immersive grip jobs trade hands (Settings → Controls).
+static func guide(context: String, layer: String, hand: String, input: String, swapped := false) -> String:
 	if input == "menu_button":
 		return "Show / hide controls" if hand == "left_hand" and layer in ["single", "walk", "fly", "turn", "scale"] else ""
 	var keys := {}
@@ -126,8 +131,9 @@ static func guide(context: String, layer: String, hand: String, input: String) -
 		"grip":
 			keys = {"stick_left": "Shrink", "stick_right": "Enlarge", "stick_up": "Push away", "stick_down": "Pull closer"}
 			if context == "video_immersive":
-				var across := "Horizontal position" if hand == "left_hand" else "Stereo horizontal alignment"
-				var along := "Vertical position" if hand == "left_hand" else "Depth / zoom"
+				var aligning := (hand == "left_hand") == swapped
+				var across := "Stereo horizontal alignment" if aligning else "Horizontal position"
+				var along := "Depth / zoom" if aligning else "Vertical position"
 				keys = {"stick_left": across, "stick_right": across, "stick_up": along, "stick_down": along, "primary_click": "Reset VR adjustments"}
 			keys["grip_click"] = "Hold"
 		"trigger": keys = {"trigger_click": "Hold", "stick_up": "Push away", "stick_down": "Pull closer"}
@@ -180,7 +186,9 @@ func slot(hand: String, input: String) -> Dictionary:
 	if input == "menu_button" and hand != "left_hand": return {}
 	if input == "grip_click" and layer == "single":
 		return {"text": I18n.t("Move") + " · " + I18n.t(SCOPE_LABELS.get(bindings.move_scope, "This panel")), "scope": true}
-	var fixed := guide(context(), layer, hand, input)
+	var fixed := guide(context(), layer, hand, input, bindings.swapped(ROLES_LAYER))
+	if context() + "/" + layer == ROLES_LAYER and input in Bindings.AXES:
+		return {"text": I18n.t(fixed), "roles": true}
 	if not fixed.is_empty():
 		return {"text": " / ".join(Array(fixed.split("|")).map(func(part): return I18n.t(part))), "locked": true}
 	if options(hand, input).is_empty(): return {"text": "—", "locked": true, "empty": true}
@@ -241,7 +249,7 @@ func action(target: int) -> bool:
 		var state := slot(hand, INPUTS[index])
 		if state.is_empty() or state.get("locked", false): return true
 		# Build only this key's choices, and keep just one dialog alive.
-		selection = scope_field() if state.has("scope") else pick_field(hand, INPUTS[index])
+		selection = scope_field() if state.has("scope") else roles_field(hand) if state.has("roles") else pick_field(hand, INPUTS[index])
 		menu.choices.opened = str(selection.key); menu.choices.offset = 0
 		menu._fling = 0.0; menu.refresh(); return true
 	if mode != 0 and target >= menu.ROW_BASE and target < menu.ROW_BASE + menu._drawn_slots():
@@ -259,6 +267,9 @@ func choose(key: String, value: Variant) -> bool:
 	if not pending.is_empty(): return key == SCOPE_KEY or key.begins_with(SLOT_KEY)
 	if key == SCOPE_KEY:
 		if value in ["panel", "media", "all"]: bindings.move_scope = value; save()
+		reset(); return true
+	if key.begins_with(ROLES_KEY):
+		if choose_role(key.trim_prefix(ROLES_KEY), value): save()
 		reset(); return true
 	if not key.begins_with(SLOT_KEY): return false
 	var parts: PackedStringArray = key.trim_prefix(SLOT_KEY).split("/")
@@ -280,6 +291,20 @@ func save() -> void:
 func scope_field() -> Dictionary:
 	return {"key": SCOPE_KEY, "value": bindings.move_scope, "choices": [
 		{"value": "panel", "label": "This panel"}, {"value": "media", "label": "Picture + controls"}, {"value": "all", "label": "All interfaces"}], "heading": "Movement range", "all_visible": true}
+
+## Gives [hand] one of the two grip + stick jobs; the other hand takes the rest. True when it changed.
+func choose_role(hand: String, value: Variant) -> bool:
+	if hand not in Bindings.HANDS or value not in ["position", "alignment"]: return false
+	var swapped: bool = (value == "alignment") == (hand == "left_hand")
+	if swapped == bindings.swapped(ROLES_LAYER): return false
+	bindings.set_swapped(ROLES_LAYER, swapped); return true
+
+func role(hand: String) -> String:
+	return "alignment" if hand == bindings.alignment_hand() else "position"
+
+func roles_field(hand: String) -> Dictionary:
+	var heading: String = I18n.t("Left hand" if hand == "left_hand" else "Right hand") + " · " + I18n.t("Hold grip") + " + " + I18n.t("Stick")
+	return {"key": ROLES_KEY + hand, "value": role(hand), "choices": ROLES.duplicate(true), "heading": heading, "all_visible": true}
 
 ## Free actions come first: they are the ones a key list cannot show. An action already on a key
 ## names it only as a hover tip, so the list stays a list of names.
@@ -472,7 +497,9 @@ func draw_picker() -> void:
 	close.node.get_child(1).material_override.render_priority = 34
 
 func draw_selection() -> void:
-	var panel: MeshInstance3D = menu._decoration(Vector2(0.66, 0.37), Vector2(0.12, 0.185), menu.PANEL)
+	# Three choices fill the panel down to y = 0; fewer end it below the last one.
+	var bottom: float = 0.15 - (selection.choices.size() - 1) * 0.075
+	var panel: MeshInstance3D = menu._decoration(Vector2(0.66, 0.37 - bottom), Vector2(0.12, (0.37 + bottom) / 2), menu.PANEL)
 	panel.position.z = 0.028; panel.material_override.render_priority = 30
 	selection_label(I18n.t(selection.heading), Vector2(0.12, 0.323), 0.51, menu.TEXT_TITLE, true)
 	for index in selection.choices.size():

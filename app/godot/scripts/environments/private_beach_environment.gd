@@ -5,9 +5,11 @@ signal changed
 ## A handheld firework needs a controller pulse: on taking it and on each candle shot.
 signal handheld_pulse(hand: String,strength: float)
 const Bundle := preload("res://scripts/environments/private_beach_bundle.gd")
+const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Navigation := preload("res://scripts/environments/private_beach_navigation.gd")
 const Movement := preload("res://scripts/environments/private_beach_locomotion.gd")
 const Screen := preload("res://scripts/environments/private_beach_screen.gd")
+const SharedMaterials := preload("res://scripts/environments/private_beach_shared_materials.gd")
 const BUNDLE_PATH := "res://environments/private_beach/beach_bundle.res"
 const Water := preload("res://scripts/environments/private_beach_water.gd")
 const TimeOfDay := preload("res://scripts/environments/private_beach_time.gd")
@@ -703,6 +705,23 @@ static func _prepare_movement(description: Dictionary,config: Dictionary,collide
 	prepared.configure_beach(description,config,colliders)
 	return prepared
 
+## The model's own screen back, supports and feet stand until the screen is first moved. Their
+## imported material is one more lit shader to compile on first entry; when the piece has no vertex
+## colours and the material no textures, the shared lit one draws it the same.
+static func _share_screen_frame(node: MeshInstance3D,made: Dictionary) -> void:
+	if node.mesh==null or node.material_override!=null: return
+	for surface in node.mesh.get_surface_count():
+		if node.mesh.surface_get_format(surface)&Mesh.ARRAY_FORMAT_COLOR: return
+		var source := node.get_active_material(surface) as StandardMaterial3D
+		if source==null or source.shading_mode!=BaseMaterial3D.SHADING_MODE_PER_PIXEL or source.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED: return
+		if source.albedo_texture or source.normal_enabled or source.metallic_texture or source.roughness_texture or source.emission_enabled: return
+	var source := node.get_active_material(0) as StandardMaterial3D
+	if not made.has(source):
+		var shared := SharedMaterials.lit(source.albedo_color,source.roughness)
+		shared.metallic=source.metallic; shared.metallic_specular=source.metallic_specular
+		made[source]=shared
+	node.material_override=made[source]
+
 func _vector(value: Array) -> Vector3:
 	return Vector3(value[0],value[1],value[2])
 
@@ -753,6 +772,8 @@ func _install(loaded: Resource) -> void:
 	screen_layout=Screen.solve(bundle.config,navigation.ground,{})
 	_screen_committed_layout=screen_layout
 	_content=Node3D.new(); _content.name="BeachContent"; add_child(_content)
+	# Covered before the scenes join it: everything below compiles behind the first-use veil.
+	ShaderWarmup.cover(_content, "private_beach")
 	_content.add_child(model); _content.add_child(props); _content.add_child(plants); _content.add_child(grill)
 	var near_rock := props.find_child("Study_NearRock",true,false) as Node3D
 	var authored_rock: Dictionary=bundle.config.study.near_rock
@@ -802,6 +823,7 @@ func _install(loaded: Resource) -> void:
 	rock_surface.set_shader_parameter("cliff_saturation",bundle.config.perimeter.rock_saturation)
 	rock_surface.set_shader_parameter("cliff_tint",_vector(bundle.config.perimeter.rock_tint_linear))
 	rock_surface.set_shader_parameter("use_static_mask",false)
+	var frame_materials := {}
 	for node in model.find_children("*","MeshInstance3D",true,false):
 		if node.name=="Beach_Terrain" or str(node.name).begins_with("Beach_Perimeter_"): node.material_override=sand
 		if str(node.name).begins_with("BayRock_"): node.material_override=rock_surface
@@ -812,6 +834,8 @@ func _install(loaded: Resource) -> void:
 			neutral.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 			neutral.albedo_color=Color(.42,.52,.63); neutral.cull_mode=BaseMaterial3D.CULL_BACK
 			node.material_override=neutral
+		elif str(node.name).begins_with("Screen_") or str(node.name).begins_with("Support_") or str(node.name).begins_with("Foot_"):
+			_share_screen_frame(node,frame_materials)
 	var prop_materials: Array[ShaderMaterial] = []
 	for kind in range(5):
 		var material := _material(PROPS); material.set_shader_parameter("surface_kind",kind)
@@ -954,6 +978,7 @@ func debug_probe(probe: Dictionary) -> void:
 	if probe.has("reflections"):
 		background_environment.reflected_light_source=Environment.REFLECTION_SOURCE_BG if bool(probe.reflections) else Environment.REFLECTION_SOURCE_DISABLED
 	if probe.has("sky_mode"): background_environment.sky.process_mode=int(probe.sky_mode)
+	if probe.has("veg_sort"): _debug_sort_vegetation(int(probe.veg_sort))
 	if bool(probe.get("dump",false)):
 		var inventory := {}
 		for mesh in _content.find_children("*","MeshInstance3D",true,false):
@@ -966,6 +991,39 @@ func debug_probe(probe: Dictionary) -> void:
 			if entry.names.size()<12: entry.names.append(str(mesh.name))
 		print("[BEACH_PROBE] ",JSON.stringify({"inventory":inventory,"hidden":_probe_hidden.size()}))
 	else: print("[BEACH_PROBE] ",JSON.stringify({"hidden":_probe_hidden.size()}))
+
+## Debug A/B only: reorders each vegetation surface's triangles by distance from the viewer, nearest
+## first (1) or farthest first (-1); 0 restores the authored order. Alpha-tested leaves skip the
+## early depth write, so only an earlier, nearer leaf lets the depth test drop a hidden one.
+func _debug_sort_vegetation(direction: int) -> void:
+	var eye := _viewer_eye()+Vector3.UP*1.2
+	for node: MeshInstance3D in _content.find_children("Vegetation*","MeshInstance3D",true,false):
+		if not node.has_meta("authored_mesh"): node.set_meta("authored_mesh",node.mesh)
+		var authored: Mesh=node.get_meta("authored_mesh")
+		if direction==0: node.mesh=authored; continue
+		node.mesh=sorted_triangles(authored,node.global_transform.affine_inverse()*eye,direction)
+	print("[BEACH_PROBE] veg_sort ",direction)
+
+static func sorted_triangles(source: Mesh,eye: Vector3,direction: int) -> ArrayMesh:
+	var result := ArrayMesh.new()
+	for surface in source.get_surface_count():
+		var arrays := source.surface_get_arrays(surface)
+		var vertices: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array=arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX]!=null else PackedInt32Array(range(vertices.size()))
+		var keys: Array[Vector2]=[]
+		keys.resize(indices.size()/3)
+		for tri in keys.size():
+			var centre: Vector3=(vertices[indices[tri*3]]+vertices[indices[tri*3+1]]+vertices[indices[tri*3+2]])/3.0
+			keys[tri]=Vector2(centre.distance_squared_to(eye)*direction,tri)
+		keys.sort()
+		var ordered := PackedInt32Array(); ordered.resize(indices.size())
+		for slot in keys.size():
+			var tri := int(keys[slot].y)
+			for corner in 3: ordered[slot*3+corner]=indices[tri*3+corner]
+		arrays[Mesh.ARRAY_INDEX]=ordered
+		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},source.surface_get_format(surface)&Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+		result.surface_set_material(surface,source.surface_get_material(surface))
+	return result
 
 func _apply_quality() -> void:
 	for material in _surfaces: material.set_shader_parameter("moving_shadow_enabled",not low_end)
@@ -991,8 +1049,21 @@ func _install_plants(plants: Node3D) -> void:
 		canopy.set_shader_parameter("leaf_"+kind,ImageTexture.create_from_image(image))
 		near.set_shader_parameter("leaf_"+kind,bundle.textures["near_leaf_"+kind])
 	near.set_shader_parameter("crown_volume_normals",false)
-	for node in plants.find_children("*","MeshInstance3D",true,false):
+	# Nearest leaves first. Alpha-tested leaves cannot write depth early, so only a nearer leaf drawn
+	# before lets the depth test drop a hidden one. PICO 4 at 490 MHz, menus hidden: 1.6 ms a frame
+	# saved against the authored order, 2.4 against farthest first (2026-12-06).
+	var started := Time.get_ticks_usec()
+	var eye := _viewer_eye()+Vector3.UP*1.2
+	for node: MeshInstance3D in plants.find_children("*","MeshInstance3D",true,false):
 		node.material_override=near if str(node.name).begins_with("Vegetation_NearLeaves") else canopy
+		var to_content := Transform3D.IDENTITY
+		var step: Node=node
+		while step!=null and step!=_content:
+			if step is Node3D: to_content=(step as Node3D).transform*to_content
+			step=step.get_parent()
+		node.set_meta("authored_mesh",node.mesh)
+		node.mesh=sorted_triangles(node.mesh,to_content.affine_inverse()*eye,1)
+	DiagnosticLog.record("beach_vegetation_sort",{"ms":(Time.get_ticks_usec()-started)/1000})
 
 func _grill_shift() -> Vector3:
 	var authored: Vector3=_vector(bundle.study.grill_shadow_center)

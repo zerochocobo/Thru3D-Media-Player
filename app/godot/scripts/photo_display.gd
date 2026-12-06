@@ -98,6 +98,10 @@ var auto_depth := false # User choice survives image navigation and incompatible
 var depth_enabled := false
 const DepthStrength := preload("res://scripts/depth_strength.gd")
 var depth_strength := DepthStrength.PHOTO_DEFAULT
+var panorama_strength := DepthStrength.PANORAMA_DEFAULT
+
+func shown_depth_strength() -> float:
+	return panorama_strength if geometry == Geometry.Geometry.EQUIRECT_360 else depth_strength
 const DepthPosition := preload("res://scripts/depth_position.gd")
 var depth_position := 0.0
 var depth_error := ""
@@ -179,6 +183,17 @@ var _detail_direction := Vector3.FORWARD
 var _inspect_line: MeshInstance3D
 var _inspect_dot: MeshInstance3D
 var _inspect_pointer_material: StandardMaterial3D
+# Separate from projection so flipping alone never overrides file detection or the mode lock.
+class MirrorMemory extends ModeMemory:
+	func _bank_path(bank: int) -> String: return directory.path_join("photo_mirrors_%d.json" % bank)
+	func _value_field() -> String: return "mirror"
+	func _limit() -> int: return 512
+	func _valid_value(value: Variant) -> bool:
+		return value is Dictionary and value.get("horizontal") is bool and value.get("vertical") is bool
+	func _normalize_value(value: Dictionary) -> Dictionary: return value.duplicate()
+
+var mirror_memory := MirrorMemory.new("user://photo_settings")
+var _mirror_axes := Vector2i.ZERO
 var mode_memory := ModeMemory.new("user://photo_settings")
 const ColorGrade := preload("res://scripts/color_grade.gd")
 ## The shown image's own grade: shader, magnifier, spatial scene and panorama tiles; the layer reads it as a linear scale/bias.
@@ -384,6 +399,7 @@ func _ready() -> void:
 	_placeholder.material_override = _placeholder_material
 	_placeholder.visible = false
 	add_child(_placeholder)
+	mirror_memory.load_saved()
 	mode_memory.load_saved()
 	grade_memory.load_saved()
 	_detail = MeshInstance3D.new()
@@ -565,7 +581,7 @@ func autoplay_failed() -> bool:
 	return not error.is_empty() or ((depth_requested or auto_depth) and not depth_error.is_empty()) \
 		or ((portrait_requested or auto_portrait) and not portrait_error.is_empty()) \
 		or ((spatial_requested or spatial_preferred) and not spatial_error.is_empty()) \
-		or not panorama_tiles.error.is_empty() or animation.failed
+		or (not depth_enabled and not panorama_tiles.error.is_empty()) or animation.failed
 
 func autoplay_ready() -> bool:
 	if slideshow.busy(): return false
@@ -575,7 +591,7 @@ func autoplay_ready() -> bool:
 	if gallery.focus >= 0 and gallery.progress < 1.0: return false
 	if portrait_requested and not _portrait_native and (not is_equal_approx(_portrait_strength, depth_strength) or not _portrait_pending_depth.is_empty()): return false
 	if spatial_requested and (not is_instance_valid(_spatial) or not _spatial.prepared or not _spatial.visible): return false
-	if panorama_tiles.active() and panorama_tiles.wanted.any(func(cell): return not panorama_tiles.tiles.has(cell)): return false
+	if not depth_enabled and panorama_tiles.active() and panorama_tiles.wanted.any(func(cell): return not panorama_tiles.tiles.has(cell)): return false
 	if not _upload.is_empty(): return false
 	if _layer_eligible() and _origin() != null and not layer_shown:
 		var source := _layer_source()
@@ -584,7 +600,7 @@ func autoplay_ready() -> bool:
 
 func autoplay_identity() -> Array:
 	return [_serial, _display_request, local_uri, index, _presented_us, geometry, stereo_sbs, top_bottom, swap_eyes,
-		screen_rotation, depth_requested, depth_strength, depth_position, portrait_requested, _portrait_serial,
+		screen_rotation, depth_requested, shown_depth_strength(), depth_position, portrait_requested, _portrait_serial,
 		spatial_requested, gallery.mode, gallery.focus]
 
 func toggle_autoplay() -> void:
@@ -1841,6 +1857,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	pending_index = -1
 	local_uri = str(queue[index].uri)
 	display_name = str(queue[index].get("title", local_uri.get_file()))
+	restore_picture_mirror()
 	restore_color_grade()
 	_metadata = result.info
 	animation.activate()
@@ -2106,7 +2123,8 @@ func _apply_geometry() -> void:
 		target.set_shader_parameter("video_geometry", geometry)
 		target.set_shader_parameter("stereo_sbs", stereo_sbs)
 		target.set_shader_parameter("top_bottom", top_bottom)
-		target.set_shader_parameter("swap_eyes", swap_eyes)
+		target.set_shader_parameter("mirror_axes", Vector2(active_mirror()))
+		target.set_shader_parameter("swap_eyes", swap_eyes != (active_mirror().x != 0))
 		target.set_shader_parameter("fisheye_fov", float(fisheye_fov))
 		target.set_shader_parameter("pano_rect", Info.panorama_rect(_metadata))
 		target.set_shader_parameter("native_stereo", bool(_metadata.get("native_stereo", false)))
@@ -2128,6 +2146,29 @@ func _apply_geometry() -> void:
 		target.set_shader_parameter("portrait_native", _portrait_native)
 		target.set_shader_parameter("generated_size", Vector2(_stereo_texture.get_width() / 2.0, _stereo_texture.get_height()) if _stereo_texture else Vector2.ONE)
 	_update_inspect()
+
+func active_mirror() -> Vector2i:
+	return _mirror_axes if geometry == Geometry.Geometry.FLAT else Vector2i.ZERO
+
+func mirror_uv(uv: Vector2) -> Vector2:
+	var axes := active_mirror()
+	return Vector2(1.0 - uv.x if axes.x else uv.x, 1.0 - uv.y if axes.y else uv.y)
+
+func can_mirror() -> bool:
+	return geometry == Geometry.Geometry.FLAT and not local_uri.is_empty() and _texture != null and not loading and error.is_empty() and not gallery.overview()
+
+func restore_picture_mirror() -> void:
+	var saved := mirror_memory.lookup(local_uri)
+	_mirror_axes = Vector2i(int(saved.get("horizontal", false)), int(saved.get("vertical", false)))
+
+func set_picture_mirror(axes: Vector2i) -> void:
+	if not can_mirror() or axes == _mirror_axes or axes.clampi(0, 1) != axes: return
+	_mirror_axes = axes
+	if mirror_memory.remember(local_uri, {"horizontal": axes.x != 0, "vertical": axes.y != 0}):
+		mirror_memory.save()
+	_apply_geometry()
+	_process_spatial()
+	changed.emit()
 
 func set_projection(value: int) -> void:
 	if magazine.active(): return
@@ -2426,7 +2467,8 @@ func _panorama_target(at: int = -1) -> bool:
 	return panorama_depth() and (at < 0 or at == index)
 
 func _pair_matches(data: Dictionary, at: int = -1) -> bool:
-	if not is_equal_approx(float(data.get("strength", -1)), depth_strength): return false
+	var panorama := bool(data.get("panorama", false))
+	if not is_equal_approx(float(data.get("strength", -1)), panorama_strength if panorama else depth_strength): return false
 	# A panorama pair only for the whole-sphere projection, a flat pair never there.
 	if bool(data.get("panorama", false)) != _panorama_target(at): return false
 	if bool(data.get("panorama", false)): return true
@@ -2484,7 +2526,7 @@ func _prepare_depth(id: int, background: bool = false) -> bool:
 		render_cache.cancel()
 		_cancel_depth_prefetch()
 		_depth_rebuild_seconds = 0.0
-		return bool(platform.prepare_panorama_3d(id, depth_strength))
+		return bool(platform.prepare_panorama_3d(id, panorama_strength))
 	var rotation := _stereo_rotation(_depth_index(id))
 	if background:
 		if Methods.supports(platform, "prepare_preloaded_photo_3d_view"): return bool(platform.prepare_preloaded_photo_3d_view(id, depth_strength, DepthPosition.convergence(depth_position), rotation))
@@ -2676,6 +2718,9 @@ static func _read_depth(payload: String) -> Dictionary:
 		data.merge({"stereo_image":stereo, "strength":strength, "strategy":str(result.stereo_strategy), "rotation":rotation, "convergence":float(plane),
 			"fill":"stretch" if str(result.get("stereo_fill", "fill")) == "stretch" else "fill",
 			"steady":bool(result.get("stereo_steady", false)), "gpu_pair":maxi(0, int(result.get("stereo_gpu_pair", 0))), "panorama":panorama})
+		if panorama and result.get("detail_source") is String:
+			data["detail_source"] = result.detail_source
+			data["detail_size"] = Vector2i(int(result.get("detail_width", 0)), int(result.get("detail_height", 0)))
 	return data
 
 func set_depth_position(value: Variant) -> bool:
@@ -2695,7 +2740,8 @@ func set_depth_position(value: Variant) -> bool:
 	return true
 
 func cycle_depth_strength() -> void:
-	set_depth_strength(0.5 if depth_strength >= DepthStrength.PHOTO_MAX else depth_strength + 0.5)
+	var current := shown_depth_strength()
+	set_depth_strength(0.5 if current >= DepthStrength.PHOTO_MAX else minf(current + 0.5, DepthStrength.PHOTO_MAX))
 
 func set_depth_strength(value: float) -> bool:
 	if _metadata.get("native_stereo", false): return false
@@ -2703,14 +2749,15 @@ func set_depth_strength(value: float) -> bool:
 	# Zero disparity keeps the cutout active; the portrait button remains the explicit exit.
 	if strength <= 0.0 and not portrait_requested: return set_depth(false)
 	if not _depth_geometry() or not platform or _display_request <= 0: return false
-	if is_equal_approx(strength,depth_strength) and depth_requested: return true
+	if is_equal_approx(strength,shown_depth_strength()) and depth_requested: return true
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested: _invalidate_portrait_mask()
-	depth_strength = strength
+	if geometry == Geometry.Geometry.EQUIRECT_360: panorama_strength = strength
+	else: depth_strength = strength
 	render_cache.cancel()
 	for entry in _prefetched.values():
 		entry.erase("depth_failed"); entry.erase("portrait_failed")
-	if not animation.depth_mode and Methods.supports(platform, "update_photo_3d_strength"):
+	if geometry == Geometry.Geometry.FLAT and not animation.depth_mode and Methods.supports(platform, "update_photo_3d_strength"):
 		platform.update_photo_3d_strength(depth_strength)
 	if not depth_requested: return set_depth(true)
 	# Reuse cached depth/person inference; coalesce slider changes before warping both eyes.
@@ -2764,7 +2811,7 @@ func snapshot() -> Dictionary:
 	progress.elapsed_ms = Time.get_ticks_msec() - _loading_started_ms
 	# A ready autoplay picture held for one frame under the old one is not loading or preparing 3D.
 	var preparing := _presentation_pending and not (slideshow.waiting and _presentation_effects_ready())
-	return {"autoplay_enabled":autoplay.enabled,"autoplay_interval":autoplay.interval,"autoplay_effect":autoplay.effect,"ground_vertical":ground_vertical,"cache_each":cache_each,"depth_mode":effective_depth_mode(),"depth_mode_choice":depth_mode_choice(),"fill_mode":fill_mode,"edge_steady":edge_steady,"depth_model":str(_display_depth_data.get("model", "")),"animated":animation.available(),"animation_paused":animation.paused,"animation_ended":animation.ended,"animation_failed":animation.failed,"raw_preview":_metadata.get("raw_preview",false),
+	return {"mirror_axes":active_mirror(), "can_mirror":can_mirror(), "autoplay_enabled":autoplay.enabled,"autoplay_interval":autoplay.interval,"autoplay_effect":autoplay.effect,"ground_vertical":ground_vertical,"cache_each":cache_each,"depth_mode":effective_depth_mode(),"depth_mode_choice":depth_mode_choice(),"fill_mode":fill_mode,"edge_steady":edge_steady,"depth_model":str(_display_depth_data.get("model", "")),"animated":animation.available(),"animation_paused":animation.paused,"animation_ended":animation.ended,"animation_failed":animation.failed,"raw_preview":_metadata.get("raw_preview",false),
 		"spatial_preferred":spatial_preferred,"spatial_requested":spatial_requested,"spatial_ready":_spatial.prepared if is_instance_valid(_spatial) else false,"spatial_available":can_spatial(),"spatial_error":spatial_error,
 		"spatial_report":_spatial.report if is_instance_valid(_spatial) else {},"has_image": _texture != null, "loading": loading or preparing, "loading_caption": Loading.caption(progress) if loading else "", "placeholder": placeholder_visible(), "preparing_depth": preparing or not _pending_display.is_empty(), "title": title, "index": position, "count": queue.size(),
 		"magazine_single": magazine.single(position), "magazine_pages": magazine.count(position) if magazine.active() else 1, "magazine_rtl": magazine.right_to_left,
@@ -2782,10 +2829,10 @@ func snapshot() -> Dictionary:
 		"depth_panorama": panorama_depth(),
 		# The first panorama conversion since install compiles the model's GPU programs first.
 		"depth_cold": panorama_depth() and Methods.supports(platform, "panorama_3d_cold") and bool(platform.panorama_3d_cold()),
-		"depth_available": _depth_geometry() and platform != null and not _metadata.get("magazine_unregistered", false) and not _metadata.get("native_stereo", false), "native_stereo": not magazine.active() and _metadata.get("native_stereo", false), "depth_strength": depth_strength, "depth_position": depth_position, "depth_error": depth_error,
+		"depth_available": _depth_geometry() and platform != null and not _metadata.get("magazine_unregistered", false) and not _metadata.get("native_stereo", false), "native_stereo": not magazine.active() and _metadata.get("native_stereo", false), "depth_strength": shown_depth_strength(), "depth_position": depth_position, "depth_error": depth_error,
 		"spatial_metadata": spatial_metadata(), "spatial_fov_available": spatial_fov_scale() > 0.0,
 		"stereo_strategy":_display_depth_data.get("strategy", "inverse_shader"), "stereo_ready":_stereo_texture != null,
-		"render_strength":_display_depth_data.get("strength", depth_strength),
+		"render_strength":_display_depth_data.get("strength", shown_depth_strength()),
 		"source_size": "%d × %d" % [int(shown_size.x), int(shown_size.y)], "error": error, "screen_curve": screen_curve,
 		"color_grade": color_grade.snapshot(), "grade_values": color_grade.values(), "grade_on_layer": video_layer != null and video_layer.color_scale_bias,
 		"layer_available": _layer_possible(geometry)}
@@ -2939,7 +2986,9 @@ func _process_spatial() -> void:
 		_spatial.visible = false
 		return
 	var eye:=panel.global_transform.affine_inverse()*view_camera.global_position if view_camera else Vector3(0,0,screen_distance)
-	_spatial.sync(panel.transform,_flat.size,eye,material.render_priority)
+	var axes := active_mirror()
+	var pose := panel.transform.scaled_local(Vector3(1 - 2 * axes.x, 1 - 2 * axes.y, 1))
+	_spatial.sync(pose,_flat.size,eye,material.render_priority)
 	_spatial.visible=_spatial.visible and panel.visible
 	material.set_shader_parameter("spatial_hidden",_spatial.visible and _spatial.coverage>0.999)
 
@@ -2981,6 +3030,7 @@ func release_storage(volume: Dictionary) -> bool:
 func _select_gallery_item(target: int) -> void:
 	index = target; pending_index = -1; error = ""
 	local_uri = str(queue[target].uri); display_name = str(queue[target].get("title", local_uri.get_file()))
+	restore_picture_mirror()
 	restore_color_grade()
 	_metadata = queue[target].get("photo_info", gallery.previews.metadata(local_uri)).duplicate()
 	var mode := _resolved_mode(target, _metadata)
@@ -3047,6 +3097,7 @@ func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 	slideshow.clear()
 	autoplay.set_enabled(false)
 	_cancel_rotation_preview()
+	_mirror_axes = Vector2i.ZERO
 	_image_rotations.clear(); screen_rotation = 0.0
 	animation.close()
 	auto_portrait = false; _portrait_auto_due = false
@@ -3407,7 +3458,7 @@ func _hide_layer() -> void:
 ## window: the part of the detail window the picture covers (a small picture leaves margins).
 func _magnifier_layers(origin: XROrigin3D, image: Vector2, stereo: int) -> Dictionary:
 	var none := {"layers": [], "window": Rect2()}
-	if not inspect or not _detail.visible or geometry != Geometry.Geometry.FLAT: return none
+	if not inspect or not _detail.visible or geometry != Geometry.Geometry.FLAT or active_mirror() != Vector2i.ZERO: return none
 	var aspect: Variant = _detail_material.get_shader_parameter("crop_aspect")
 	var skew: Variant = _detail_material.get_shader_parameter("crop_skew")
 	# A quad shows an upright crop where the shader shears it to the source's projected slant (about 20%

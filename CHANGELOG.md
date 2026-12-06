@@ -4,6 +4,33 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.10 — 2026-12-06
+
+- The model viewer now plays skeletal GLB animations. Choose an action, loop or shuffle, scrub or reset, and adjust speed from 0.2× to 4×. A 10:1 scale is available. Each placed decoration can play its own action.
+- Flip flat videos and photos horizontally or vertically, or reset the flip. Each video or photo remembers its settings. Flip horizontally can be assigned to a shortcut.
+- Added an optional 4K full resolution setting for video 2D-to-3D, up to 3840×2160 per eye. It is off by default and may make frame interpolation unavailable.
+- Stereo alignment and depth/zoom in immersive video can be switched to the left controller. Position controls move to the other hand.
+- Access Keep background during passthrough in Settings → Display. Videos and photos share this setting.
+- On PICO OS 5, click outside the system keyboard to dismiss it. Verified on PICO 4. PICO OS 6 prompts you to press B.
+- 360 panoramas remember a separate 3D strength, defaulting to 25%. High-resolution panoramas load stereo detail where you are looking while keeping the full 3D view as you turn.
+- A preparation prompt appears the first time you enter a 3D scene, reducing stalls as it opens.
+- PICO adjusts scene resolution to the rendering load for smoother menus in the cinema, Private beach, and Wizard’s Attic.
+- Render scale settings show per-eye resolution on your headset for every option, including Auto.
+- Improved denoising, Super Resolution, and sharpening stability. Fixed black lines flashing across the view when denoising or Super Resolution is enabled on PICO 4, as confirmed in retesting.
+- Screen mood lighting follows video played in a composition layer more closely. Room tint and screen glow change together.
+- The built-in player can open YouTube videos up to 4K, including compatible HDR sources. At the same resolution and frame rate, SDR is preferred. Fixed washed-out color in some VP9 HDR videos.
+- Improved HLS stream and casting compatibility. Larger segments are supported, and the app shows guidance if it cannot reach the sender’s segments.
+- The player downmixes multichannel audio to stereo for clearer left and right separation. Recorded source audio is also stereo.
+- Hardware decoding now reports the source frame rate to the system for PICO’s video enhancement to use.
+- Fixed 2D-to-3D after rotating the video screen so stereo disparity stays horizontal. Edge Stretch was verified with a 90° turn on PICO 4.
+- Improved messages for damaged files, decoding limits, and read timeouts. If a server stops sending data after a seek, the player retries once at the requested position.
+- Fixed animated media server backgrounds taking a card’s playback slot. The background and up to four animated cards can play together.
+- Fixed duplicate external subtitle tracks sometimes appearing when reopening a video.
+- Fixed the wand blocking the view in the Wizard’s Attic. Gaze, mouse, and head pointing show just a cursor dot.
+- Fixed system-initiated closes being saved as crashes. Diagnostic log settings let you choose whether crash reports are saved to Download.
+
+Media-server animation and preview ideas/samples: thanks to [@tanlidoushen](https://github.com/tanlidoushen), [sample project](https://github.com/tanlidoushen/thru3d-animated-samples). Playback/control follow-ups also address [issue #18](https://github.com/zerochocobo/Thru3D-Media-Player/issues/18).
+
 ## 0.19.9 — 2026-12-05
 
 - Added 3D conversion for non-stereo panorama photos with an approximately 2:1 aspect ratio. Select 3D in 360 mode. A prompt appears while the model is prepared on first use, and depth maps are cached. Verified on Quest 3.

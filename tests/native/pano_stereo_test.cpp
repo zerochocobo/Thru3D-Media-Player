@@ -107,6 +107,26 @@ int main(int argc, char** argv) {
     bool pole = true;
     for (int x = 0; x < w; ++x) pole &= pair[x] == colour[x] && pair[w + x] == colour[x];
     check(pole, "the top row has no parallax");
+    // Reconstruct independently decoded source strips (including wrapped halo pixels).
+    // Compare both eyes of each tile with a full panorama rendered at the same resolution.
+    for (const float strength : {0.f, 0.25f, 2.f}) {
+        pano_ods_pair(colour.data(), w, h, near.data(), nw, nh, strength, pair.data(), 1);
+        bool matches = true;
+        for (int y = 0; y < h; y += 47) for (int x = 0; x < w; x += 71) {
+            const int tw = std::min(71, w - x), th = std::min(47, h - y);
+            const int margin = pano_tile_margin(w, h, y, th, strength), stride = tw + 2 * margin;
+            std::vector<uint32_t> strip(stride * th), tile(tw * th * 2);
+            for (int j = 0; j < th; ++j) for (int i = 0; i < stride; ++i)
+                strip[j * stride + i] = colour[(y + j) * w + (w + x - margin + i) % w];
+            pano_ods_tile(strip.data(), w, h, x, y, tw, th, margin, near.data(), nw, nh, strength, tile.data());
+            for (int j = 0; j < th; ++j) for (int eye = 0; eye < 2; ++eye) for (int i = 0; i < tw; ++i) {
+                uint32_t a = tile[(2 * j + eye) * tw + i], b = pair[((y + j) * 2 + eye) * w + x + i];
+                for (int channel = 0; channel < 4; ++channel, a >>= 8, b >>= 8)
+                    matches &= std::abs(static_cast<int>(a & 255u) - static_cast<int>(b & 255u)) <= 1;
+            }
+        }
+        check(matches, "both tile eyes match the full warp at interior boundaries, seam and poles");
+    }
     if (failures) return 1;
     std::printf("pano_stereo_test passed\n");
     return 0;

@@ -5,6 +5,7 @@ uniform bool stereo_half = false;
 // Lens field of view of fisheye sources (180, 190, 200, 220...).
 uniform float fisheye_fov = 180.0;
 uniform bool swap_eyes = false;
+uniform vec2 mirror_axes = vec2(0.0); // Per-eye display axes, after file orientation.
 uniform int viewing_eye = 0; // 0 stereo, 1 logical left, 2 logical right (after swap)
 uniform int pip_viewing_eye = 0; // private window override; 0 follows the main stereo view
 uniform vec2 stereo_offset = vec2(0.0); // total displacement in displayed per-eye UV
@@ -25,16 +26,21 @@ bool near_side(vec3 p) {
 	return dot(p, viewer_seat) > dot(p, p);
 }
 
+int mirror_view() {
+	return mirror_axes.x > 0.5 ? 1 - eye_index : eye_index;
+}
+
 int source_eye() {
 	if (!stereo_sbs) { return 0; }
 	int selected = pip_viewing_eye > 0 ? pip_viewing_eye : viewing_eye;
-	int view = selected == 0 ? eye_index : selected - 1;
+	int view = selected == 0 ? mirror_view() : selected - 1;
 	return swap_eyes ? 1 - view : view;
 }
 
 vec2 aligned_eye_uv(vec2 uv) {
+	uv = mix(uv, vec2(1.0) - uv, mirror_axes);
 	if (!stereo_sbs || viewing_eye != 0 || pip_viewing_eye != 0) { return uv; }
-	vec2 p = uv + (eye_index == 0 ? -0.5 : 0.5) * stereo_offset;
+	vec2 p = uv + (mirror_view() == 0 ? -0.5 : 0.5) * stereo_offset;
 	// Longitude wraps within this eye, never into the other half of a packed frame.
 	if (video_geometry == 3 && stereo_offset.x != 0.0) { p.x = fract(p.x); }
 	return p;

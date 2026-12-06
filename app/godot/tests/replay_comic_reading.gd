@@ -18,6 +18,8 @@ class Platform extends RefCounted:
 		return false
 
 class Photo extends Node3D:
+	func active_mirror() -> Vector2i: return Vector2i.ZERO
+	func mirror_uv(uv: Vector2) -> Vector2: return uv
 	var platform := Platform.new()
 	var panel := Node3D.new()
 	var _flat := QuadMesh.new()

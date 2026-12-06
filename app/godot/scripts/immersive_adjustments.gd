@@ -13,6 +13,8 @@ const TITLES := {"view_horizontal": "Horizontal position", "view_vertical": "Ver
 var ready := {}
 var axes := {}
 var alignment_value := NAN
+## The hand whose grip + stick aligns (x) and zooms (y); the other moves the picture.
+var alignment_hand := "right_hand"
 var feedback := {}
 var feedback_source := ""
 
@@ -77,16 +79,16 @@ func suspend() -> void:
 func poll(hand: String, stick: Vector2, held: bool) -> Dictionary:
 	if not held or not stick.is_finite():
 		ready.erase(hand); axes.erase(hand)
-		if hand == "right_hand": alignment_value = NAN
+		if hand == alignment_hand: alignment_value = NAN
 		return {}
 	if stick.length() < 0.3:
 		ready[hand] = true; axes.erase(hand)
-		if hand == "right_hand": alignment_value = NAN
+		if hand == alignment_hand: alignment_value = NAN
 		return {}
 	if not ready.get(hand, false): return {}
 	if not axes.has(hand): axes[hand] = "x" if absf(stick.x) > absf(stick.y) else "y"
 	var axis: String = axes[hand]
 	var value: float = stick.x if axis == "x" else stick.y
 	if absf(value) <= 0.2: return {}
-	var key := ("view_horizontal" if axis == "x" else "view_vertical") if hand == "left_hand" else ("stereo_horizontal" if axis == "x" else "view_zoom")
+	var key := ("stereo_horizontal" if axis == "x" else "view_zoom") if hand == alignment_hand else ("view_horizontal" if axis == "x" else "view_vertical")
 	return {"key": key, "amount": signf(value) * (absf(value) - 0.2) / 0.8}

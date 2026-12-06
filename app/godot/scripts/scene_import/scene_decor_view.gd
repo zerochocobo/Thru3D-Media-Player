@@ -20,6 +20,7 @@ const TAKE_ALL := 10144
 const AS_SCENE := 10145
 const AS_PROP := 10146
 const AS_VIEW := 10147
+const ANIMATION := 10148
 const REMOVES := 700000
 const ENTERS := 800000
 const VIEWS := 1400000
@@ -104,6 +105,8 @@ static func draw(menu: Node) -> void:
 		var slot: int = index - menu.page * PER_PAGE + 1
 		_card(menu, card, menu._cards.size() - 1, menu._scene_slot(slot % COLUMNS, top - FIRST_ROW - (slot / COLUMNS) * menu.SCENE_PITCH.y), available, decor)
 	menu._paging(pages, menu._bottom + 0.13)
+	if not decor.get("animations", []).is_empty():
+		menu._button(ANIMATION, I18n.t("Animation"), Vector2(-0.28, menu._bottom + 0.13), Vector2(0.20, 0.07))
 	var held := str(decor.get("selected", ""))
 	menu._button(TAKE, "", Vector2(0.09, menu._bottom + 0.13), Vector2(0.52, 0.07), not held.is_empty())
 	var take: Node3D = menu._buttons.back().node
@@ -112,6 +115,31 @@ static func draw(menu: Node) -> void:
 	menu._left(I18n.t("Put away") + (" · " + held if not held.is_empty() else ""), Vector2(-0.185, 0), menu.TEXT_AUX, 0.42, ink, take)
 	menu._tips[TAKE] = I18n.t("Takes the item you last held out of this scene")
 	menu._button(TAKE_ALL, I18n.t("Put all away"), Vector2(0.53, menu._bottom + 0.13), Vector2(0.28, 0.07), int(decor.get("out", 0)) + int(decor.get("unread", 0)) > 0)
+
+static func draw_animation(menu: Node) -> void:
+	var rows: Array = state(menu).get("animations", [])
+	if rows.is_empty(): return
+	var chosen: Dictionary = rows[0]
+	var instances: Array = []
+	for row in rows:
+		instances.append({"label": row.title, "value": row.instance, "literal": true})
+		if row.instance == menu.decor_animation_instance: chosen = row
+	menu.decor_animation_instance = chosen.instance
+	const FIELD_WIDTH := 0.62
+	const FIELD_Y := 0.13
+	menu._left(I18n.t("3D model"), Vector2(-0.65, 0.20), menu.TEXT_BODY, FIELD_WIDTH)
+	if instances.size() > 1:
+		menu.choices.field(null, {"key": "decor_animation_instance", "value": chosen.instance, "choices": instances,
+			"dropdown": true, "rows": 5, "width": FIELD_WIDTH}, Vector2(-0.34, FIELD_Y), FIELD_WIDTH, 0.07)
+	else:
+		menu._left(str(chosen.title), Vector2(-0.65, FIELD_Y), menu.TEXT_BODY, FIELD_WIDTH)
+	var actions: Array = [{"label": "Off", "value": {}}]
+	if chosen.clips.size() > 1: actions.append({"label": "Random", "value": {"random": true}})
+	for clip in chosen.clips:
+		actions.append({"label": str(clip).strip_escapes(), "value": {"clip": clip}, "literal": true})
+	menu._left(I18n.t("Loop"), Vector2(0.03, 0.20), menu.TEXT_BODY, FIELD_WIDTH)
+	menu.choices.field(null, {"key": "decor_animation", "value": chosen.animation, "choices": actions,
+		"dropdown": true, "rows": 5, "width": FIELD_WIDTH}, Vector2(0.34, FIELD_Y), FIELD_WIDTH, 0.07)
 
 static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, available: bool, decor: Dictionary) -> void:
 	var size: Vector2 = menu.SCENE_CARD
@@ -247,6 +275,9 @@ static func activate(menu: Node, target: int) -> bool:
 		return true
 	if menu.view != "decor" or not menu.modal.is_empty(): return false
 	if target == ADD: menu.modal = "decor_add"
+	elif target == ANIMATION and not state(menu).get("animations", []).is_empty():
+		menu.decor_animation_instance = int(state(menu).get("selected_animation", 0))
+		menu.modal = "decor_animation"
 	elif target == TAKE: menu.command.emit("decor_take_back", "selected")
 	elif target == TAKE_ALL: menu.command.emit("decor_take_back", "all")
 	elif target >= VIEWS and target < VIEWS + menu._cards.size():

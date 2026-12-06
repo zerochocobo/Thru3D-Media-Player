@@ -48,6 +48,14 @@ func _run() -> void:
 	menu.refresh()
 	var detail: Array = menu.rows.filter(func(row): return row.get("key", "") == "diagnostic_detail")
 	check(detail.size() == 1 and detail[0].value == false and detail[0].choices.size() == 2, "Log detail offers compact (default) and full")
+	var crash_save: Array = menu.rows.filter(func(row): return row.get("key", "") == "diagnostic_crash_save")
+	check(crash_save.size() == 1 and crash_save[0].value == true and crash_save[0].has("info"), "Saving crash reports to Download is on until turned off")
+	state.diagnostic_log = {"crash_save": false}
+	menu.refresh()
+	crash_save = menu.rows.filter(func(row): return row.get("key", "") == "diagnostic_crash_save")
+	check(crash_save.size() == 1 and crash_save[0].value == false, "The crash report row shows the stored choice")
+	state.diagnostic_log = {}
+	menu.refresh()
 	I18n.use("zh")
 	check(I18n.t("Full log") == "完整" and I18n.t("Full") != I18n.t("Full log"), "The full log choice has its own wording, not the surround one")
 	I18n.use("en")

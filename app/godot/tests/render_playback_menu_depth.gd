@@ -105,6 +105,7 @@ func run() -> void:
 	mono.configure(eye, composition, func(): return target.menu, false, true)
 	mono.update()
 	check(not composition.is_processing() and composition.slots.all(func(slot): return slot.layer.quad_size == Composition.HIDDEN_SIZE), "Native layers parked without freeing swapchains")
+	check(composition.slots.all(func(slot): return slot.layer.sort_order > 0 and slot.layer.global_position.y < -100.0), "Parked layers wait above the eye buffer, out of sight, so it stays opaque")
 	await pixels(view, "controls-mono")
 	check(mono.raw.get_texture().get_image().get_used_rect().has_area(), "Centre-eye capture contains real menu pixels")
 	check(mono.submit.get_texture().get_image().get_used_rect().has_area(), "Native layer reprojection contains menu pixels")

@@ -41,6 +41,12 @@ object WebBrowserNetworkMedia {
                 .put("original_url", address(source.optString("original_url"))?.toString() ?: uri.toString())
                 .put("cookies", source.optJSONArray("cookies")?.takeIf { it.length() <= 128 && it.toString().length <= 24576 } ?: JSONArray())
                 .put("mime", source.optString("mime").take(128)).also { target ->
+                    if (kind == "file" && item.optJSONObject("bilibili") != null) {
+                        val status = source.optInt("bilibili_http_status")
+                        val range = source.optString("bilibili_range_shape")
+                        if (status in setOf(200, 206) && range in setOf("absent", "first_byte", "bounded", "open_ended", "other"))
+                            target.put("bilibili_http_status", status).put("bilibili_range_shape", range)
+                    }
                     source.optString("request_id").takeIf{it.matches(Regex("[A-Za-z0-9_.:-]{1,200}"))}?.let{target.put("request_id",it)}
                     source.optString("request_url").takeIf { value -> value.length<=16384 && runCatching {
                         URI(value);address(value.substringBefore('#'))==uri

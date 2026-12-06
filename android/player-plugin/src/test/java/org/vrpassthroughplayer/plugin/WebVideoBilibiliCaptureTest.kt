@@ -55,6 +55,8 @@ class WebVideoBilibiliCaptureTest {
     }
     @Test fun observed8kAv1SdrRetainsItsExactVideoAndAudioPair() {
         val media = fixture().put("width", 7680).put("height", 3840)
+        media.getJSONArray("network").getJSONObject(1).put("at", 1000)
+            .put("bilibili_http_status", 206).put("bilibili_range_shape", "bounded")
         val data = media.getJSONObject("bilibili").put("quality", 127)
         data.getJSONArray("video").getJSONObject(0).put("id", 127)
             .put("width", 7680).put("height", 3840)
@@ -65,7 +67,11 @@ class WebVideoBilibiliCaptureTest {
         assertEquals(7680, selected.video.width)
         assertEquals(3840, selected.video.height)
         assertEquals(url(80), selected.video.url.toString())
-        assertEquals(url(30280), selected.audio!!.url.toString())
+        val audio = requireNotNull(selected.audio)
+        assertEquals(url(30280), audio.url.toString())
+        assertEquals(BilibiliAudioObservation(1000, 206, "bounded", false), audio.bilibiliAudioObservation)
+        assertNull(selected.video.bilibiliAudioObservation)
+        assertFalse(selected.publicJson().has("bilibili_audio_observation"))
         val unsupported = assertThrows(WebVideoFormats.DecoderRejected::class.java) {
             WebVideoFormats.select(page, WebVideoBilibiliCapture.formats(page, media)!!) { false }
         }

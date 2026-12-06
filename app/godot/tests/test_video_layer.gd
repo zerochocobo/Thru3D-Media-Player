@@ -10,6 +10,9 @@ var failures: Array[String] = []
 var checks := 0
 
 class FakeVideo extends "res://scripts/media_surface.gd":
+	var mirror_axes := Vector2i.ZERO
+	func active_mirror() -> Vector2i:
+		return mirror_axes
 	var viewing_eye := 0
 	var offset := Vector2.ZERO
 	var color_grade: RefCounted = null
@@ -62,6 +65,7 @@ func _run() -> void:
 	video.initialize_surface(Shader.new())
 	var layer := VideoLayer.new(null)
 	layer._flip = true
+	_check_mirror(layer, video, origin)
 
 	# VR180 side by side: one equirect layer per eye over its half of the one surface.
 	video.geometry = Geometry.Geometry.HALF_EQUIRECT
@@ -286,3 +290,42 @@ func _run() -> void:
 		push_error(failure)
 	print("video layer: %d checks, %d failures" % [checks, failures.size()])
 	quit(1 if failures.size() > 0 else 0)
+
+func _check_mirror(layer: RefCounted, video: FakeVideo, origin: Node3D) -> void:
+	video.geometry = Geometry.Geometry.FLAT
+	video._apply_geometry()
+	var panel_basis := video.panel.global_transform.basis.orthonormalized()
+	for angle: int in [0, 90, 180, 270]:
+		video.layer_rotation = angle
+		for axes: Vector2i in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]:
+			video.mirror_axes = axes
+			var quad := _layer(layer.layer_values(video, origin), 0)
+			var pose := Basis(Quaternion(quad[5], quad[6], quad[7], quad[8]))
+			for point: Vector2 in [Vector2(.13, .75), Vector2(.43, .27), Vector2(-.2, -.6)]:
+				var expected := point.rotated(-deg_to_rad(angle)) * (Vector2.ONE - 2.0 * Vector2(axes))
+				var local := Vector3(point.x, point.y if quad[17] == 1 else -point.y, 0)
+				var actual := panel_basis.inverse() * (pose * local)
+				_check(Vector2(actual.x, actual.y).is_equal_approx(expected), "Mirror point %s, turn %s, axes %s" % [point, angle, axes])
+	video.layer_rotation = 0
+	video.stereo_sbs = true
+	video.top_bottom = true
+	video.offset = Vector2(.04, -.08)
+	for axes: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]:
+		video.mirror_axes = axes
+		for swap in [false, true]:
+			video.swap_eyes = swap
+			var values: PackedFloat32Array = layer.layer_values(video, origin)
+			for eye in 2:
+				var row := _layer(values, eye)
+				var rect := _rect(row)
+				if row[17] == 0: rect.position.y = S - rect.end.y
+				var source := (eye + int(swap) + axes.x) % 2
+				_check(Rect2(0, source * S / 2, S, S / 2).encloses(rect) and rect.size.y < S / 2, "Mirror alignment stays in corrected source eye")
+	video.stereo_sbs = false
+	video.top_bottom = false
+	video.swap_eyes = false
+	video.offset = Vector2.ZERO
+	layer._flip = false
+	_check(layer.layer_values(video, origin).is_empty(), "Mirror needs a usable layout extension on the direct path")
+	layer._flip = true
+	video.mirror_axes = Vector2i.ZERO

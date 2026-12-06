@@ -12,8 +12,11 @@ extends Node3D
 ## what it shows through `snapshot` (the bar's state).
 signal closed(origin: String)
 const Props := preload("res://scripts/scene_import/scene_props.gd")
+const Log := preload("res://scripts/diagnostic_log.gd")
+const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Space := preload("res://scripts/model_viewer/model_viewer_space.gd")
 const Bar := preload("res://scripts/model_viewer/model_viewer_bar.gd")
+const ModelAnimation := preload("res://scripts/model_viewer/model_animation.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
 const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
@@ -21,7 +24,7 @@ const GAUSSIAN_BUDGET_DESKTOP := 1_200_000
 const GAUSSIAN_BUDGET_MOBILE := 300_000
 const GAUSSIAN_BUDGET_LOW := 120_000
 ## What a model is shown at, by the size button's name.
-const SCALES := {"real": 1.0, "10": 0.1, "100": 0.01}
+const SCALES := {"10x": 10.0, "real": 1.0, "10": 0.1, "100": 0.01}
 ## Actual size is chosen on opening for models between these lengths (longest side, metres).
 const REAL_RANGE := Vector2(0.05, 3.0)
 ## One tenth or one hundredth is chosen when it brings the model down to this.
@@ -32,6 +35,8 @@ const HAND_AHEAD := 0.55
 const HAND_DROP := 0.35
 ## How far in front of the viewer a model's near side stands at a floor size.
 const FLOOR_GAP := 1.0
+## Keeps the centre within the prop ray's reach even when the box is turned diagonally.
+const MAX_PREVIEW_SIZE := 8.0
 const TURNTABLE_RATE := 0.06
 ## A press in empty space that turns the model: the ray's swing, times this, is the turn.
 const SPIN_GAIN := 2.5
@@ -50,6 +55,7 @@ var decor: Node
 var props: Node3D = Props.new()
 var space: Node3D = Space.new()
 var bar: Node3D = Bar.new()
+var animation := ModelAnimation.new()
 var active := false
 ## Where the viewer came from, and goes back to on closing: "library" or "decor".
 var origin := ""
@@ -92,6 +98,7 @@ func setup(owner: Node, props_library: Node, decorating: Node) -> void:
 	props.name = "ViewerProps"
 	add_child(props)
 	props.setup(app)
+	props.play_model_animations = true
 	props.cache_dir = decorating.props.cache_dir if decorating else props.cache_dir
 	props.visible = false
 	props.changed.connect(_props_changed)
@@ -99,6 +106,7 @@ func setup(owner: Node, props_library: Node, decorating: Node) -> void:
 	space.name = "ViewerSpace"
 	add_child(space)
 	space.visible = false
+	ShaderWarmup.cover(space, "model_viewer_space")
 	bar.name = "ModelViewerBar"
 	add_child(bar)
 	bar.state_provider = snapshot
@@ -139,6 +147,8 @@ func _show(row: Dictionary) -> void:
 	_loading = false
 	_gaussian_token += 1
 	_gaussian_request.clear()
+	animation.bind(null)
+	bar.reset_animation_input()
 	props.clear()
 	_spins.clear()
 	current = ""
@@ -248,6 +258,7 @@ func _props_changed() -> void:
 	status = ""
 	var item: Dictionary = props.items.back()
 	library.note_triangles(current, int(item.triangles))
+	animation.bind(item.node)
 	_apply_display()
 	# Opened at the size it reads best at, turned the way it was last set upright.
 	scale_mode = initial_size(float(item.longest))
@@ -281,45 +292,46 @@ static func _level(direction: Vector3) -> Vector3:
 	direction.y = 0.0
 	return direction.normalized() if direction.length() > 0.2 else Vector3.FORWARD
 
-## How far the model, as it stands now, reaches down from its middle and out to the side (level).
-static func reach(node: Node3D, extent: Vector3) -> Vector2:
-	var turn := node.global_basis
+## Half-extents in the chosen frame. The basis already includes the model's display scale.
+static func _half_extents(basis: Basis, extent: Vector3) -> Vector3:
 	var half := extent * 0.5
-	var down := 0.0
-	var wide := 0.0
-	for axis in 3:
-		down += absf(turn[axis].y) * half[axis]
-		wide = maxf(wide, Vector2(turn[axis].x, turn[axis].z).length() * half[axis])
-	return Vector2(down, wide)
+	return basis.x.abs() * half.x + basis.y.abs() * half.y + basis.z.abs() * half.z
+
+static func _preview_scale_limit(longest: float) -> float:
+	return MAX_PREVIEW_SIZE / maxf(longest, 0.0001)
 
 ## The scale for a size mode: hand size by the model's longest side.
 func scale_for(mode: String, longest: float) -> float:
 	if mode == "hand": return HAND_SIZE / maxf(longest, 0.0001)
-	return float(SCALES.get(mode, 1.0))
+	return minf(float(SCALES.get(mode, 1.0)), _preview_scale_limit(longest))
 
 ## Puts the model in front of the viewer at the size mode's scale: a floor size stands on the floor
-## a metre beyond its near side, hand size floats within reach. `fresh` turns it to face the viewer
+## with enough space to see it, hand size floats within reach. `fresh` turns it to face the viewer
 ## and stands it the way it was last set upright; otherwise it keeps how it is turned.
 func _place(entry: Dictionary, fresh: bool) -> void:
+	props.drop_all()
 	var node: Node3D = entry.node
 	var head := _head()
 	var ahead := _level(-head.basis.z)
+	var facing := Basis.looking_at(ahead)
 	var turn: Basis = node.global_basis.orthonormalized()
-	if fresh: turn = Basis.looking_at(ahead) * upright_basis(library.items.get(current, {}).get("up", [1, 1]))
+	if fresh: turn = facing * upright_basis(library.items.get(current, {}).get("up", [1, 1]))
 	var factor := scale_for(scale_mode, float(entry.longest))
 	node.global_basis = turn.scaled(Vector3.ONE * factor)
-	var extent: Vector3 = (entry.extent as Vector3) * factor
-	var span := reach(node, extent)
+	var level := floor_y()
+	_floor_seen = level
 	if scale_mode == "hand":
 		node.global_position = head.origin + ahead * HAND_AHEAD + Vector3.DOWN * HAND_DROP
 	else:
-		var at := head.origin + ahead * (FLOOR_GAP + span.y)
-		at.y = floor_y() + span.x
-		node.global_position = at
+		var half := _half_extents(facing.transposed() * node.global_basis, entry.extent)
+		var base_distance := half.z + maxf(FLOOR_GAP, float(entry.longest) * factor * 0.5)
+		var height := level + half.y - head.origin.y
+		var pick_distance := sqrt(maxf(FLOOR_GAP * FLOOR_GAP, pow(Props.RAY_REACH - 1.0, 2) - height * height))
+		node.global_position = head.origin + ahead * minf(base_distance, pick_distance) + Vector3.UP * height
 	# The floor's lines run the way the model was set down facing, through the spot below it.
 	if fresh:
 		var below := node.global_position
-		below.y = floor_y()
+		below.y = level
 		space.set_frame(ahead, below)
 
 ## The turn that stands a model on the face it was set upright on: local axis `up[0]`, sign `up[1]`.
@@ -357,8 +369,7 @@ func straighten() -> void:
 	var settled := (Basis(Quaternion(pointing.normalized(), Vector3.UP)) * turn).orthonormalized()
 	node.global_basis = settled.scaled(Vector3.ONE * scale_now)
 	if scale_mode != "hand":
-		var span := reach(node, (entry.extent as Vector3) * scale_now)
-		node.global_position.y = floor_y() + span.x
+		node.global_position.y = floor_y() + _half_extents(node.global_basis, entry.extent).y
 	library.remember_up(current, up)
 
 func command(operation: String, value: Variant) -> void:
@@ -377,7 +388,13 @@ func command(operation: String, value: Variant) -> void:
 			_show(_row_of(row))
 		"size":
 			scale_mode = str(value)
-			if not entry.is_empty(): _place(entry, false)
+			if not entry.is_empty():
+				if float(SCALES.get(scale_mode, 0.0)) > _preview_scale_limit(float(entry.longest)): scale_mode = "10x"
+				_place(entry, false)
+				if app != null:
+					var node: Node3D = entry.node
+					Log.record("model_viewer", {"stage": "size", "preset": scale_mode, "kind": entry.kind,
+						"shown_m": snappedf(props.size_of(entry), 0.001), "distance_m": snappedf(node.global_position.distance_to(_head().origin), 0.01)})
 		"reset":
 			if not entry.is_empty():
 				if scale_mode.is_empty(): scale_mode = initial_size(float(entry.longest))
@@ -390,6 +407,21 @@ func command(operation: String, value: Variant) -> void:
 		"light": props.turn_key(LIGHT_STEP)
 		"person": person = bool(value)
 		"box": box = bool(value)
+		"animation_clip":
+			if value == "random": animation.select_random()
+			else: animation.select(StringName(str(value).trim_prefix("clip:")))
+			return # The choice field redraws after closing its list.
+		"animation_play": animation.toggle()
+		"animation_reset": animation.reset()
+		"animation_speed":
+			if value is Dictionary and value.source_uri == current: animation.set_speed(float(value.value))
+			return
+		"animation_speed_reset": animation.set_speed(ModelAnimation.DEFAULT_SPEED)
+		"animation_preview", "animation_seek":
+			if animation.player and value is Dictionary and value.source_uri == current:
+				animation.seek(float(value.value), operation == "animation_seek")
+				bar.update_animation_clock(animation.position())
+			return
 		"keep":
 			if not current.is_empty() and not _is_gaussian(): library.keep(current)
 		"exit":
@@ -410,6 +442,7 @@ func _apply_display() -> void:
 func close() -> void:
 	if not active: return
 	active = false
+	animation.bind(null)
 	props.drop_all()
 	props.clear()
 	props.active = false
@@ -513,13 +546,16 @@ func _process(delta: float) -> void:
 	if not scale_mode.is_empty() and not is_equal_approx(scale_now, scale_for(scale_mode, float(entry.longest))): scale_mode = ""
 	# The floor moved (a recenter, the room shown or hidden): a model standing on it goes with it.
 	var level := floor_y()
-	if _floor_seen != null and absf(level - float(_floor_seen)) > 0.001 and not props.holding() 		and absf(float(space.measured().get("base", INF)) - float(_floor_seen)) < 0.02:
-		node.global_position.y += level - float(_floor_seen)
+	if _floor_seen != null and absf(level - float(_floor_seen)) > 0.001 and not props.holding():
+		var base := node.global_position.y - _half_extents(node.global_basis, entry.extent).y
+		if absf(base - float(_floor_seen)) < 0.02: node.global_position.y += level - float(_floor_seen)
 	_floor_seen = level
 	var shown_floor: bool = app != null and app.has_method("model_viewer_floor_shown") and app.model_viewer_floor_shown()
 	space.show_floor(shown_floor, floor_y())
 	space.measure(node, Vector3.ZERO, entry.extent, _head().origin, {"box": box, "person": person, "floor": shown_floor}, floor_y())
-	if bar.visible and _bar_signature() != _signature: _refresh()
+	if bar.visible:
+		if _bar_signature() != _signature: _refresh()
+		bar.update_animation_clock(animation.position())
 
 var _signature := ""
 ## The floor as last drawn, to tell when it moves.
@@ -528,7 +564,8 @@ var _floor_seen: Variant = null
 func _bar_signature() -> String:
 	var entry := item()
 	var scale_now: float = (entry.node as Node3D).global_basis.get_scale().x if not entry.is_empty() else 1.0
-	return "%s|%s|%.3f|%s|%s|%s" % [current, scale_mode, snappedf(scale_now, 0.001), status, progress, library.items.get(current, {}).get("kept", false)]
+	return "%s|%s|%.3f|%s|%s|%s|%s|%s|%s" % [current, scale_mode, snappedf(scale_now, 0.001), status, progress,
+		library.items.get(current, {}).get("kept", false), animation.playing(), animation.random, animation.clip]
 
 func _refresh() -> void:
 	_signature = _bar_signature()
@@ -571,7 +608,10 @@ func snapshot() -> Dictionary:
 		"person": person, "box": box, "kept": bool(library.items.get(current, {}).get("kept", false)), "status": status, "progress": progress,
 		"has_previous": source.size() > 1, "has_next": source.size() > 1}
 	state["gaussian"] = _is_gaussian()
+	var limit := _preview_scale_limit(float(entry.longest)) if node else INF
+	state["limited_sizes"] = SCALES.keys().filter(func(mode): return float(SCALES[mode]) > limit)
 	state["splats"] = int(entry.get("splats", 0))
 	state["drawn"] = int(entry.get("drawn", 0)) if entry.get("sampled", false) else 0
+	state["animation"] = animation.snapshot()
 	state["shelf"] = {"recent": _shelf_rows("recent").map(_card), "items": _shelf_rows("items").map(_card), "folder": folder.map(_card)}
 	return state

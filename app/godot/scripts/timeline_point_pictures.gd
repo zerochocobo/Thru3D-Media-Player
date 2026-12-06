@@ -29,7 +29,12 @@ var _last_frame: Texture2D
 static func eye(state: Dictionary) -> Dictionary:
 	# A server's stills of a frame-sequential file are single eye pictures: only the player pairs them.
 	if not state.get("stereo", false) or state.get("frame_sequential", false): return {}
-	return {"top_bottom": bool(state.get("top_bottom", false)), "half": bool(state.get("stereo_half", false)), "second": bool(state.get("swap_eyes", false))}
+	var second := bool(state.get("swap_eyes", false))
+	var mirror: Vector2i = state.get("mirror_axes", Vector2i.ZERO)
+	if mirror != Vector2i.ZERO:
+		var viewing := int(state.get("viewing_eye", 0))
+		if viewing == 2 or (viewing == 0 and mirror.x != 0): second = not second
+	return {"top_bottom": bool(state.get("top_bottom", false)), "half": bool(state.get("stereo_half", false)), "second": second}
 
 static func crop(picture: Image, part: Dictionary) -> Image:
 	if part.is_empty(): return picture

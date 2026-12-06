@@ -6,11 +6,15 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.9** (Android versionCode **148**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.10** (Android versionCode **150**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- Skeletal GLB animations in the model viewer and per-decoration actions: action selection, looping/shuffle, scrubbing/reset, 0.2×–4× speed and a 10:1 viewing scale. FBX and Gaussian files retain their separate support limits. See [models and animation](docs/SCENE_DECOR.md).
+- Optional 4K full resolution for video 2D-to-3D (up to 3840×2160 per eye), off by default and subject to GPU/interpolation limits; rotated video screens keep horizontal stereo disparity. Immersive alignment/depth controls can swap controller hands. See [viewing controls](docs/INPUT_AND_VIEWING.md).
+- 360 panorama stereo has its own remembered strength (25% default) and view-dependent high-resolution detail over a persistent full stereo base. See [panorama scope](docs/MODELS.md).
 
 - 360 panorama photo-to-3D with cached DA360 depth maps and first-use preparation feedback; for eligible approximately 2:1 non-stereo pictures in 360 mode. OpenCL and a reduced-resolution Vulkan graph are supported; standard photos on Vulkan-only headsets use ZipDepth fast mode. Weights are external source-build inputs. See [model/backend scope](docs/MODELS.md).
 - Gaussian splat viewing: open PLY (including compressed PLY), SOG, SPZ and SPLAT from supported local/SMB/cloud sources and rotate or resize in the model viewer. The product White Bear Store sample is an external experience asset. See [viewer limits and provenance](docs/SCENE_DECOR.md).

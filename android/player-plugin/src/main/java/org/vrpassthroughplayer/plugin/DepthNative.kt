@@ -45,6 +45,9 @@ internal object DepthNative {
     @JvmStatic external fun processPanorama(handle: Long, rgb: ByteBuffer, near: ByteBuffer): String
     /** CPU: the omnidirectional stereo pair (2 * width x height RGBA8, left eye left) of one eye's colour. Returns µs. */
     @JvmStatic external fun panoStereo(rgba: ByteBuffer, width: Int, height: Int, near: ByteBuffer, nw: Int, nh: Int, strength: Float, pair: ByteBuffer): Long
+    @JvmStatic external fun panoTileMargin(width: Int, height: Int, top: Int, rows: Int, strength: Float): Int
+    @JvmStatic external fun panoTile(argb: IntArray, fullWidth: Int, fullHeight: Int, x: Int, y: Int, width: Int, height: Int,
+                                     margin: Int, near: ByteBuffer, strength: Float, rgba: ByteBuffer)
     @JvmStatic external fun close(handle: Long)
     /** Video model from a file (debug A/B of the input size), same session setup as [create]. */
     @JvmStatic external fun createFromFile(modelPath: String, cacheDirectory: String?): Long

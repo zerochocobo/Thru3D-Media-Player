@@ -543,6 +543,37 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_panoStereo(JNIEnv* env, jclass, 
     } catch (const std::exception& error) { fail(env, error.what()); return 0; }
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_panoTileMargin(JNIEnv* env, jclass, jint w, jint h, jint top, jint rows, jfloat strength) {
+    try {
+        require(w > 0 && w <= 65535 && h > 0 && h <= 65535 && rows > 0 && rows <= 1028 && top >= 0 && top <= h - rows &&
+                std::isfinite(strength) && strength >= 0 && strength <= 2, "Invalid panorama tile");
+        return quest::pano_tile_margin(w, h, top, rows, strength);
+    } catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_panoTile(JNIEnv* env, jclass, jintArray argb, jint w, jint h, jint x, jint y,
+        jint width, jint height, jint margin, jobject near, jfloat strength, jobject rgba) {
+    try {
+        require(w > 0 && w <= 65535 && h > 0 && h <= 65535 && width > 0 && width <= 1028 && height > 0 && height <= 1028 &&
+                x >= 0 && x <= w - width && y >= 0 && y <= h - height && std::isfinite(strength) && strength >= 0 && strength <= 2 &&
+                margin == quest::pano_tile_margin(w, h, y, height, strength), "Invalid panorama tile region");
+        const int count = (width + 2 * margin) * height;
+        require(argb && env->GetArrayLength(argb) >= count && rgba && env->GetDirectBufferCapacity(rgba) >= 8LL * width * height,
+                "Invalid panorama tile buffers");
+        auto* out = static_cast<uint32_t*>(env->GetDirectBufferAddress(rgba));
+        require(out != nullptr, "No tile output");
+        const float* map = direct(env, near, 1036 * 518);
+        std::vector<uint32_t> strip(count);
+        env->GetIntArrayRegion(argb, 0, count, reinterpret_cast<jint*>(strip.data()));
+        if (env->ExceptionCheck()) return;
+        // Android getPixels gives straight-alpha ARGB. The transfer file contains RGBA bytes.
+        for (auto& p : strip) p = (p & 0xff00ff00u) | ((p & 0xffu) << 16) | ((p >> 16) & 0xffu);
+        quest::pano_ods_tile(strip.data(), w, h, x, y, width, height, margin, map, 1036, 518, strength, out);
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+
 static jstring process_crop(JNIEnv* env, jlong handle, jobject rgb, jobject near,
                             jint x, jint y, jint width, jint height, bool photo) {
     try {

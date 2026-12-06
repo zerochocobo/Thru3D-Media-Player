@@ -60,6 +60,34 @@ func _run() -> void:
 	photo.panorama_tiles.clear(); photo.inspect=false; photo._detail.visible=false
 	var cleared: Image=await frame(); cleared.save_png(output.path_join("cleared.png"))
 	if cleared.get_pixel(640,400).r<0.8: failures.append("Clearing regions must restore the red base without stale tiles")
+	# Render each eye of the very same packed tile. The desktop viewport has one view,
+	# so substitute its view index in a private copy of the production tile shader.
+	var tiles=photo.panorama_tiles
+	photo.set_process(false)
+	tiles.visible=true; tiles._stereo=true
+	cell=Vector2i(20,10); rect=Tiles.core_rect(tiles.dimensions,cell,Tiles.STEREO_TILE).grow(2)
+	var packed:=Image.create(rect.size.x*2,rect.size.y,false,Image.FORMAT_RGB8)
+	packed.fill(Color.GREEN); packed.fill_rect(Rect2i(rect.size.x,0,rect.size.x,rect.size.y),Color.BLUE)
+	tiles._install(cell,packed,{"x":rect.position.x,"y":rect.position.y,"width":rect.size.x,"height":rect.size.y})
+	var tile_material: ShaderMaterial=tiles.tiles[cell].material_override
+	var base_pair:=Image.create(128,32,false,Image.FORMAT_RGB8)
+	base_pair.fill(Color.RED); base_pair.fill_rect(Rect2i(64,0,64,32),Color.YELLOW)
+	photo.material.set_shader_parameter("stereo_texture",ImageTexture.create_from_image(base_pair))
+	photo.material.set_shader_parameter("generated_size",Vector2(64,32))
+	photo.material.set_shader_parameter("photo_stereo",true)
+	for eye in 2:
+		var shader:=Shader.new()
+		shader.code=Tiles.SHADER.code.replace("int(VIEW_INDEX)",str(eye))
+		tile_material.shader=shader
+		photo.material.set_shader_parameter("test_eye",eye)
+		camera.rotation.y=0
+		var hd: Image=await frame()
+		var pixel:=hd.get_pixel(640,400)
+		if (pixel.g if eye==0 else pixel.b)<0.8 or pixel.r>0.1: failures.append("Wrong stereo tile eye %d: %s"%[eye,pixel])
+		camera.rotation.y=PI*0.5
+		var turned: Image=await frame()
+		pixel=turned.get_pixel(640,400)
+		if pixel.r<0.8 or (pixel.g>0.8)!=(eye==1): failures.append("Turn must immediately reveal the correct base eye %d: %s"%[eye,pixel])
 	photo.free(); viewport.free()
 	for failure in failures: push_error(failure)
 	print("Online panorama render: %d failures" % failures.size())

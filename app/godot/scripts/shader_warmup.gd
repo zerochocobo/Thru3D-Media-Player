@@ -1,0 +1,331 @@
+extends Node
+## First entry into a 3D scene compiles its shaders in the frame the scene is first drawn. The GL
+## compatibility renderer compiles synchronously, so the whole app stops until every material is
+## built: entering the beach froze PICO 4 for about 10 s with no feedback (2026-12-05), and every
+## scene on every headset pays the same on its first entry after an install or update.
+##
+## A covered scene stays out of every camera and shadow pass until it is visible. Then a veil in
+## the eye buffer (the runtime keeps showing it, steady in the room, while the app stalls) shows
+## progress while the scene's materials are drawn a few groups per frame, each group with culling
+## widened so nothing out of view is left for later. Once a scene has warmed for this build and GPU
+## it is never covered again: the engine's own shader cache keeps the compiled programs.
+
+const I18n := preload("res://scripts/i18n.gd")
+const SECTION := "shader_warm"
+## Each step's frame is timed; a step without compiles costs one ordinary frame, so the batch grows
+## while steps stay cheap and falls back to one group after a compile.
+const QUICK_MS := 40.0
+const SLOW_MS := 120.0
+const MAX_BATCH := 64
+const WIDE_MARGIN := 16384.0
+const FADE_SECONDS := .18
+## The veil sits inside every scene: drawn last, without depth, over all eye-buffer content.
+const VEIL_RADIUS := 1.2
+const VEIL_PRIORITY := 126
+
+static var instance = null
+
+var settings: ConfigFile
+var settings_path := ""
+var camera: Node3D
+## Debug A/B: steps stay one group each so every group's compile time is measured on its own.
+var probe := false
+
+var _sessions: Array[Dictionary] = []
+var _step: Dictionary = {}
+var _veil: MeshInstance3D
+var _veil_material: StandardMaterial3D
+var _label: Label3D
+var _alpha := 0.0
+var _primed := 0
+
+## Hides root's geometry until it is warmed; nothing happens once key has warmed on this build and GPU.
+static func cover(root: Node3D, key: String) -> void:
+	if instance != null and is_instance_valid(root): instance._cover(root, key)
+
+## True while root's own warm-up still holds some of its geometry back.
+static func covering(root: Node3D) -> bool:
+	return instance != null and instance._session_of(root) >= 0
+
+func setup(view_camera: Node3D, config: ConfigFile, path: String) -> void:
+	camera = view_camera; settings = config; settings_path = path
+	_forget_stale()
+	_build_veil()
+
+## Scenes warmed by an older build or GPU driver warm again; their records are dropped.
+func _forget_stale() -> void:
+	if settings == null or not settings.has_section(SECTION): return
+	var current := signature()
+	for key in settings.get_section_keys(SECTION):
+		if str(settings.get_value(SECTION, key, "")) != current: settings.erase_section_key(SECTION, key)
+
+func _enter_tree() -> void:
+	instance = self
+	get_tree().node_added.connect(_on_node_added)
+
+func _exit_tree() -> void:
+	if instance == self: instance = null
+	if get_tree().node_added.is_connected(_on_node_added): get_tree().node_added.disconnect(_on_node_added)
+	for session in _sessions: _release(session, true)
+	_sessions.clear()
+
+## What the engine's shader cache depends on: a new build or GPU driver may compile everything again.
+static func signature() -> String:
+	return "%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""),
+		str(Engine.get_version_info().get("hash", "")), RenderingServer.get_video_adapter_name(),
+		RenderingServer.get_video_adapter_api_version()]
+
+func warmed(key: String) -> bool:
+	return settings != null and str(settings.get_value(SECTION, key, "")) == signature()
+
+## Frames are being spent on compiles: the veil is up or a step is drawing.
+func busy() -> bool:
+	return not _step.is_empty() or _alpha > 0.0
+
+func forget_all() -> void:
+	if settings != null and settings.has_section(SECTION):
+		settings.erase_section(SECTION)
+		if not settings_path.is_empty(): settings.save(settings_path)
+
+func _cover(root: Node3D, key: String) -> void:
+	if warmed(key): return
+	var index := _session_of(root)
+	var session: Dictionary
+	if index >= 0:
+		session = _sessions[index]
+	else:
+		session = {"root": root, "key": key, "groups": {}, "order": [], "done": 0, "batch": 1, "saved": {},
+			"times": [], "started_us": 0, "elapsed_us": 0, "unseen": []}
+		_sessions.append(session)
+	for node in root.find_children("*", "GeometryInstance3D", true, false):
+		_hold(session, node)
+	_hold(session, root)
+	set_process(true)
+
+func _session_of(root: Node) -> int:
+	for i in _sessions.size():
+		if _sessions[i].root == root: return i
+	return -1
+
+## Geometry added under a covered scene while it warms (props, skins, plants) is held as well.
+func _on_node_added(node: Node) -> void:
+	if _sessions.is_empty() or not node is GeometryInstance3D: return
+	for session in _sessions:
+		if is_instance_valid(session.root) and session.root.is_ancestor_of(node):
+			_hold(session, node); return
+
+func _hold(session: Dictionary, node: Node) -> void:
+	var item := node as GeometryInstance3D
+	if item == null or session.saved.has(item): return
+	session.saved[item] = {"layers": item.layers, "shadow": item.cast_shadow, "margin": item.extra_cull_margin,
+		"range_begin": item.visibility_range_begin, "range_end": item.visibility_range_end, "visible": item.visible}
+	item.layers = 0
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var group := _group_key(item)
+	if not session.groups.has(group):
+		session.groups[group] = []
+		session.order.append(group)
+	session.groups[group].append(item)
+
+## Instances sharing their materials compile together: one group per distinct material set.
+static func _group_key(item: GeometryInstance3D) -> String:
+	var parts := PackedStringArray()
+	for material in _materials(item):
+		if material is ShaderMaterial and material.shader:
+			parts.append("s%d" % material.shader.get_instance_id())
+		elif material: parts.append("m%d" % material.get_instance_id())
+	if parts.is_empty(): parts.append(item.get_class())
+	parts.sort()
+	return ",".join(parts)
+
+static func _materials(item: GeometryInstance3D) -> Array[Material]:
+	var found: Array[Material] = []
+	if item.material_override: found.append(item.material_override)
+	if item.material_overlay: found.append(item.material_overlay)
+	var mesh: Mesh = null
+	var single := item as MeshInstance3D
+	var multi := item as MultiMeshInstance3D
+	if single: mesh = single.mesh
+	elif multi and multi.multimesh: mesh = multi.multimesh.mesh
+	if mesh != null and item.material_override == null:
+		for surface in mesh.get_surface_count():
+			var material: Material = single.get_surface_override_material(surface) if single else null
+			if material == null: material = mesh.surface_get_material(surface)
+			if material: found.append(material)
+	return found
+
+func _process(delta: float) -> void:
+	if _primed > 0:
+		_primed -= 1
+		if _primed == 0 and _alpha <= 0.0: _veil.visible = false
+	if not _step.is_empty(): _finish_step()
+	var session: Dictionary = _visible_session()
+	if not session.is_empty() and session.order.is_empty():
+		_complete(session)
+		return
+	if session.is_empty():
+		_fade(0.0, delta)
+		if _sessions.is_empty() and _alpha <= 0.0 and _primed == 0: set_process(false)
+		return
+	if _alpha < 1.0:
+		_fade(1.0, delta)
+		return
+	if session.done >= session.order.size():
+		_complete(session)
+		return
+	_begin_step(session)
+
+func _visible_session() -> Dictionary:
+	for i in range(_sessions.size() - 1, -1, -1):
+		var session: Dictionary = _sessions[i]
+		if not is_instance_valid(session.root):
+			_sessions.remove_at(i)
+			continue
+		if session.root.is_visible_in_tree(): return session
+	return {}
+
+func _begin_step(session: Dictionary) -> void:
+	if session.started_us == 0: session.started_us = Time.get_ticks_usec()
+	var count: int = mini(1 if probe else int(session.batch), session.order.size() - int(session.done))
+	var groups: Array = session.order.slice(session.done, session.done + count)
+	var items: Array = []
+	var parents: Array = []
+	var multis: Dictionary = {}
+	for group in groups:
+		for item in session.groups[group]:
+			if not is_instance_valid(item): continue
+			_release_item(session, item, true)
+			items.append(item)
+			# Parts kept under a hidden parent (night lights, fireworks, closed props) are shown with
+			# it for this frame, or their shaders would compile the first time the user sees them.
+			var parent := item.get_parent() as Node3D
+			while parent != null and parent != session.root and session.root.is_ancestor_of(parent):
+				if not parent.visible:
+					parent.visible = true; parents.append(parent)
+				parent = parent.get_parent() as Node3D
+			var multi := item as MultiMeshInstance3D
+			if multi and multi.multimesh and multi.multimesh.visible_instance_count == 0 and multi.multimesh.instance_count > 0:
+				multis[multi.multimesh] = 0; multi.multimesh.visible_instance_count = -1
+			if not item.is_visible_in_tree() or _empty(item):
+				if session.unseen.size() < 16: session.unseen.append(str(item.name))
+	session.done += count
+	_step = {"session": session, "groups": groups, "items": items, "parents": parents, "multis": multis, "start_us": Time.get_ticks_usec()}
+	_show_progress(float(session.done) / maxf(1.0, session.order.size()))
+
+## The step's frame has been drawn (with its compiles): put culling back and size the next step.
+func _finish_step() -> void:
+	var session: Dictionary = _step.session
+	var ms := (Time.get_ticks_usec() - int(_step.start_us)) / 1000.0
+	for item in _step.items:
+		if is_instance_valid(item) and session.saved.has(item): _restore_culling(item, session.saved[item])
+		session.saved.erase(item)
+	for parent in _step.parents:
+		if is_instance_valid(parent) and parent.visible: parent.visible = false
+	for multimesh in _step.multis:
+		if is_instance_valid(multimesh) and multimesh.visible_instance_count == -1: multimesh.visible_instance_count = _step.multis[multimesh]
+	if ms >= SLOW_MS: session.batch = 1
+	elif ms <= QUICK_MS: session.batch = mini(MAX_BATCH, int(session.batch) * 2)
+	session.times.append({"groups": _step.groups.size(), "ms": snappedf(ms, .1), "names": _names(_step.items)})
+	_step = {}
+
+func _complete(session: Dictionary) -> void:
+	# Geometry that joined an already warmed group is still held back.
+	_release(session, true)
+	var total := (Time.get_ticks_usec() - int(session.started_us)) / 1000.0
+	if settings != null:
+		settings.set_value(SECTION, session.key, signature())
+		if not settings_path.is_empty(): settings.save(settings_path)
+	var slow: Array = session.times.duplicate()
+	slow.sort_custom(func(a, b): return a.ms > b.ms)
+	DiagnosticLog.record("shader_warm", {"key": session.key, "ms": snappedf(total, 1.0), "groups": session.order.size(),
+		"steps": session.times.size(), "probe": probe, "slowest": slow.slice(0, 16), "unseen": session.unseen})
+	_sessions.erase(session)
+
+## A scene that went away or was freed mid-warm gives its geometry back as it was.
+func _release(session: Dictionary, restore_all: bool) -> void:
+	for item in session.saved.keys():
+		if is_instance_valid(item): _release_item(session, item, false)
+	if restore_all: session.saved.clear()
+
+func _release_item(session: Dictionary, item: GeometryInstance3D, widen: bool) -> void:
+	var saved: Dictionary = session.saved.get(item, {})
+	if saved.is_empty(): return
+	if item.layers == 0: item.layers = saved.layers
+	if item.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF: item.cast_shadow = saved.shadow
+	if widen:
+		item.extra_cull_margin = WIDE_MARGIN
+		item.visibility_range_begin = 0.0; item.visibility_range_end = 0.0
+		# Hidden parts (lights off, closed props) compile now too, behind the veil.
+		if not item.visible: item.visible = true; saved["shown"] = true
+
+static func _restore_culling(item: GeometryInstance3D, saved: Dictionary) -> void:
+	if is_equal_approx(item.extra_cull_margin, WIDE_MARGIN): item.extra_cull_margin = saved.margin
+	if item.visibility_range_begin == 0.0 and item.visibility_range_end == 0.0:
+		item.visibility_range_begin = saved.range_begin; item.visibility_range_end = saved.range_end
+	if saved.get("shown", false) and item.visible: item.visible = false
+
+## Nothing to draw, so nothing compiles: such geometry still pays on first use.
+static func _empty(item: GeometryInstance3D) -> bool:
+	var single := item as MeshInstance3D
+	if single: return single.mesh == null or single.mesh.get_surface_count() == 0
+	var multi := item as MultiMeshInstance3D
+	if multi: return multi.multimesh == null or multi.multimesh.mesh == null or multi.multimesh.instance_count == 0
+	return false
+
+static func _names(items: Array) -> String:
+	var names := PackedStringArray()
+	for item in items:
+		if names.size() >= 3: names.append("…"); break
+		if is_instance_valid(item): names.append(str(item.name))
+	return ",".join(names)
+
+# --- veil ---
+
+func _build_veil() -> void:
+	if camera == null: return
+	_veil = MeshInstance3D.new()
+	_veil.name = "ShaderWarmVeil"
+	var sphere := SphereMesh.new()
+	sphere.radius = VEIL_RADIUS; sphere.height = VEIL_RADIUS * 2.0; sphere.radial_segments = 24; sphere.rings = 12
+	_veil.mesh = sphere
+	_veil_material = StandardMaterial3D.new()
+	_veil_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_veil_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_veil_material.no_depth_test = true
+	_veil_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_veil_material.render_priority = VEIL_PRIORITY
+	_veil_material.albedo_color = Color(.02, .025, .03, 0.0)
+	_veil.material_override = _veil_material
+	_veil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_veil.extra_cull_margin = WIDE_MARGIN
+	_label = Label3D.new()
+	_label.name = "ShaderWarmText"
+	_label.position = Vector3(0, 0, -VEIL_RADIUS * .8)
+	_label.pixel_size = .0012
+	_label.font_size = 40
+	_label.outline_size = 0
+	_label.no_depth_test = true
+	_label.render_priority = VEIL_PRIORITY + 1
+	_label.shaded = false
+	_label.double_sided = false
+	_label.modulate = Color(1, 1, 1, 0)
+	_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_veil.add_child(_label)
+	camera.add_child(_veil)
+	# Drawn invisibly for the first frames so the veil's own shaders are ready before they are needed.
+	_veil.visible = true
+	_primed = 3
+	set_process(true)
+
+func _fade(target: float, delta: float) -> void:
+	if _veil == null:
+		_alpha = target
+		return
+	_alpha = move_toward(_alpha, target, delta / FADE_SECONDS)
+	_veil.visible = _alpha > 0.0 or _primed > 0
+	_veil_material.albedo_color.a = _alpha
+	_label.modulate.a = _alpha
+
+func _show_progress(fraction: float) -> void:
+	if _label == null: return
+	_label.text = I18n.t("Preparing scene shaders for first use") + "\n%d%%" % clampi(roundi(fraction * 100.0), 0, 100)

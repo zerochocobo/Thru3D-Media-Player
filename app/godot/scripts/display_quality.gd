@@ -1,5 +1,7 @@
 extends RefCounted
 
+const I18n := preload("res://scripts/i18n.gd")
+
 const NAMES := ["×1.0", "×1.1", "×1.25", "×1.33", "×1.5"]
 ## Very high and Ultra: QIYU's 1440 recommended eye buffer sits well below its panels (user,
 ## 2026-11-19: 1920 and 2160 still look sharper than 1800); offered on every headset.
@@ -27,11 +29,14 @@ const DEFAULT_SUPERSAMPLING := 1
 
 ## Settings hover text: one sentence per setting, the numbers on each choice.
 const SCALE_INFO := "Eye-buffer resolution for the 3D scene and shader-drawn media; normal video, photos and menus are unaffected."
+## Each choice also names this headset's own eye-buffer size: the earlier fixed QIYU example (1440 → 2160)
+## read as the ceiling on every headset (Space Pro, log UY78PK7T: ×1.5 there allocates 3888 × 3600 per eye).
 const SCALE_HINTS := ["Headset's recommended eye-buffer size",
 	"1.21× pixels",
-	"1.56× pixels · QIYU 1440 → 1800 per eye",
-	"1.78× pixels · QIYU 1440 → 1920 per eye",
-	"2.25× pixels · QIYU 1440 → 2160 per eye · highest GPU load"]
+	"1.56× pixels",
+	"1.78× pixels",
+	"2.25× pixels · highest GPU load"]
+const SCALE_SIZE_HINT := "%d × %d per eye"
 const SCALE_AUTO_HINT := "×1.0 on Quest 2 / PICO Neo3 class GPUs, ×1.1 otherwise"
 const QIYU_SCALE_AUTO_HINT := "×1.25 per axis on QIYU"
 const SUPERSAMPLING_INFO := "Compositor filtering of video and photo layers when scaled down; reduces shimmer."
@@ -42,6 +47,25 @@ const OUTPUT_INFO := "Maximum decoded width for shader playback and Alpha on the
 const OUTPUT_HINTS := {AUTO_OUTPUT: "4096 px with the memory saver or on Quest 2 / PICO Neo3 class GPUs, source width otherwise", 0: "Source width",
 	5760: "Max 5760 px wide", 4096: "Max 4096 px wide"}
 const QIYU_OUTPUT_AUTO_HINT := "4096 px on QIYU"
+
+## The runtime's recommended eye-buffer size before the render scale; zero without a running XR session.
+## Godot reports the allocated size, the recommended one times render_target_size_multiplier.
+static func eye_buffer_base(xr: XRInterface = XRServer.primary_interface) -> Vector2i:
+	if xr == null or not xr.is_initialized() or not ("render_target_size_multiplier" in xr): return Vector2i.ZERO
+	var scale := float(xr.render_target_size_multiplier)
+	var size := xr.get_render_target_size()
+	if not is_finite(scale) or scale <= 0.0 or size.x <= 0.0 or size.y <= 0.0: return Vector2i.ZERO
+	return Vector2i(roundi(size.x / scale), roundi(size.y / scale))
+
+## [choice]'s hint, translated, with the per-eye size it gives on this headset when [base] is known.
+## Auto names the size of the scale it resolves to here.
+static func scale_hint(choice: int, base: Vector2i, low_end: bool = false, qiyu: bool = false) -> String:
+	var hint: String = (QIYU_SCALE_AUTO_HINT if qiyu else SCALE_AUTO_HINT) if choice == AUTO else SCALE_HINTS[choice]
+	var parts := I18n.t(hint).split(" · ")
+	if base.x > 0 and base.y > 0:
+		var scale := render_scale(choice, low_end, qiyu)
+		parts.insert(1, I18n.t(SCALE_SIZE_HINT) % [roundi(base.x * scale), roundi(base.y * scale)])
+	return " · ".join(parts)
 
 static func load_quality(settings: ConfigFile) -> int:
 	if settings.has_section_key("video", "display_quality"):

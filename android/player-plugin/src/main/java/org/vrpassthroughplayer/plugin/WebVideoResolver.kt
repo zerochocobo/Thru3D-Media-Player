@@ -211,9 +211,13 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 val requireBrowserQuality = browserQuality && !cctvEnabled
                 // The browser already selected this quality using the user's site session.
                 // Do not force its member/4K stream through the extractor's default 1080p cap.
+                // YouTube's own app plays 4K HDR (2026-12 Space Pro feedback): its extractor route
+                // takes up to 2160p and HDR. Other extractor sites keep 1080p SDR.
+                val youtube = page.site == "youtube"
                 val maxHeight = WebVideoBrowserCapture.maximumHeight(media, browserQuality, BuildConfig.DEBUG)
+                    .let { if (youtube && !browserQuality) maxOf(it, 2160) else it }
                 val capabilityReports = mutableSetOf<WebVideoCapabilities.Report>()
-                val capabilities = WebVideoCapabilities(maxHeight, rejected = { report ->
+                val capabilities = WebVideoCapabilities(maxHeight, hdr = youtube, rejected = { report ->
                     // Bounded per explicit Bilibili attempt; repeated final binding checks do not spam.
                     if (bilibiliVod && capabilityReports.size < 4 && capabilityReports.add(report))
                         report.details(id).forEach { CrashTrail.mark("web_beta.capability", it) }
@@ -307,7 +311,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                         ?: WebVideoPageProjection.parse(track.pageLayout)
                 var projection = projectionFor(selected.video)
                 if (projection != null && !browserQuality) {
-                    val immersive = WebVideoFormats.select(selected.page, info, WebVideoCapabilities(maxOf(2160, maxHeight))::accepts)
+                    val immersive = WebVideoFormats.select(selected.page, info, WebVideoCapabilities(maxOf(2160, maxHeight), hdr = youtube)::accepts)
                     if (immersive.video.formatId != selected.video.formatId) {
                         val actual = projectionFor(immersive.video)
                         // A flat preview is not a replacement for a verified immersive representation.
@@ -525,6 +529,12 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 put("PYTHONHOME", python.absolutePath)
                 put("PYTHONDONTWRITEBYTECODE", "1")
                 put("HOME", python.absolutePath); put("TMPDIR", app.cacheDir.absolutePath)
+                // Debug device tests only: media requests already follow Android's proxy, the
+                // extractor (Python) reads only these variables.
+                if (BuildConfig.DEBUG) System.getProperty("https.proxyHost")?.takeIf { it.isNotBlank() }?.let { host ->
+                    val proxy = "http://$host:${System.getProperty("https.proxyPort") ?: "80"}"
+                    put("HTTPS_PROXY", proxy); put("HTTP_PROXY", proxy)
+                }
             }
         }.start()
         attempt.process = process

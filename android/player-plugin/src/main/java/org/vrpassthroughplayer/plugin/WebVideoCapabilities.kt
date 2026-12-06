@@ -7,6 +7,8 @@ import android.media.MediaFormat
 /** A conservative first-pass filter, not a sustained-performance claim. Decode is verified on device. */
 internal class WebVideoCapabilities(private val maxHeight: Int = 1080,
     private val rejected: ((Report) -> Unit)? = null,
+    /** YouTube only: also VP9 Profile 2 and AV1 Main10 with BT.2020 PQ/HLG colour. */
+    private val hdr: Boolean = false,
     private val inventory: () -> List<Decoder> = { androidDecoders() }) {
     // No URLs, titles, codec names, credentials or exception messages enter the report.
     internal enum class Check { SUPPORTED, NO_VIDEO_CAPS, SIZE, RATE, FORMAT, QUERY_ERROR }
@@ -45,14 +47,21 @@ internal class WebVideoCapabilities(private val maxHeight: Int = 1080,
             return report(if (track.projectionHint.isEmpty()) "deferred_probe" else "immersive_metadata", track.projectionHint.isEmpty())
         mime = when {
             track.videoCodec.startsWith("avc1") || track.videoCodec == "h264" -> "video/avc"
-            track.videoCodec.startsWith("vp09") || track.videoCodec == "vp9" -> "video/x-vnd.on2.vp9"
+            track.videoCodec.startsWith("vp09") || track.videoCodec == "vp9" || track.videoCodec == "vp9.2" -> "video/x-vnd.on2.vp9"
             track.videoCodec.startsWith("av01") -> "video/av01"
             track.videoCodec.startsWith("hev1") || track.videoCodec.startsWith("hvc1") || track.videoCodec == "hevc" -> "video/hevc"
             else -> return report("codec_policy")
         }
         if (mime == "video/x-vnd.on2.vp9" && track.videoCodec.startsWith("vp09.") && track.videoCodec.split('.').getOrNull(1) != "00")
-            return report("vp9_profile_policy")
-        if (mime == "video/av01") profile = av1SdrProfile(track.videoCodec) ?: return report("av1_sdr_policy")
+            profile = (if (hdr) vp9HdrProfile(track.videoCodec) else null) ?: return report("vp9_profile_policy")
+        // YouTube's progressive-download HDR formats name only "vp9.2"; their dynamic range says which.
+        if (track.videoCodec == "vp9.2") profile = (if (!hdr) null else when (track.dynamicRange) {
+            "hdr10", "hdr10+" -> MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR
+            "hlg" -> MediaCodecInfo.CodecProfileLevel.VP9Profile2
+            else -> null
+        }) ?: return report("vp9_profile_policy")
+        if (mime == "video/av01") profile = av1SdrProfile(track.videoCodec)
+            ?: (if (hdr) av1HdrProfile(track.videoCodec) else null) ?: return report("av1_sdr_policy")
         if (mime == "video/avc" && track.videoCodec.startsWith("avc1.")) {
             val value = track.videoCodec.substringAfter('.')
             profile = when (value.take(2).toIntOrNull(16)) {
@@ -135,6 +144,22 @@ internal class WebVideoCapabilities(private val maxHeight: Int = 1080,
             if (match.groupValues[2].equals("h", true) && match.groupValues[1].toInt() < 8) return null
             return if (match.groupValues[3] == "10") MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10
                 else MediaCodecInfo.CodecProfileLevel.AV1ProfileMain8
+        }
+
+        // YouTube HDR: 10-bit 4:2:0, BT.2020 primaries and matrix, PQ (16) or HLG (18) transfer.
+        // av01.0.13M.10.0.110.09.16.09.0 and vp09.02.51.10.01.09.16.09.00 as yt-dlp reports them.
+        internal fun av1HdrProfile(codec: String): Int? {
+            val match = Regex("av01\\.0\\.([0-1][0-9]|2[0-3])([mh])\\.10\\.0\\.110\\.09\\.(16|18)\\.09\\.[01]",
+                RegexOption.IGNORE_CASE).matchEntire(codec) ?: return null
+            if (match.groupValues[2].equals("h", true) && match.groupValues[1].toInt() < 8) return null
+            return if (match.groupValues[3] == "16") MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10
+                else MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10
+        }
+        internal fun vp9HdrProfile(codec: String): Int? {
+            val match = Regex("vp09\\.02\\.[0-9]{2}\\.10\\.01\\.09\\.(16|18)\\.09\\.0[01]")
+                .matchEntire(codec.lowercase()) ?: return null
+            return if (match.groupValues[1] == "16") MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR
+                else MediaCodecInfo.CodecProfileLevel.VP9Profile2
         }
     }
 }

@@ -117,7 +117,9 @@ internal class WebVideoHls(private val server: LocalStreamServer, private val st
         check(!closed)
         val identity = ResourceIdentity(uri, headers.toMap(), key)
         resourceUrls[identity]?.let { return it }
-        val limit = if (key) 16 else 16 * 1024 * 1024
+        // YouTube 4K60 segments run 16-24 MB (VP9 SDR and HDR, 5-7 s each, 2026-12); 64 MiB keeps the
+        // bound with two transfers at a time.
+        val limit = if (key) 16 else 64 * 1024 * 1024
         val source = object : StreamSource {
             private var length = -1L
             @Synchronized fun load(): ByteArray {

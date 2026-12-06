@@ -347,11 +347,16 @@ test('unverified origins start disabled, and switching off immediately clears ob
 test('Bilibili sidebar pushState preserves in-flight exact-request headers in the same document', () => {
   const f=fixture(), first='https://www.bilibili.com/video/BV1234567890/', second='https://www.bilibili.com/video/BV0987654321/';
   const p=f.connect(1,0,first,false); p.port.onMessage.fire({type:'context',page:first,bilibili:true});
-  const request={tabId:1,frameId:0,documentId:'doc-1-0',documentUrl:first,method:'GET',type:'xmlhttprequest',requestId:'switch',url:'https://cdn.test/new.m4s',requestHeaders:[{name:'Referer',value:first}]};
+  const request={tabId:1,frameId:0,documentId:'doc-1-0',documentUrl:first,method:'GET',type:'xmlhttprequest',requestId:'switch',url:'https://cdn.test/new.m4s',requestHeaders:[{name:'Referer',value:first},{name:'Range',value:'bytes=32-96'}]};
   f.browser.webRequest.onSendHeaders.fire(request);
   p.port.onMessage.fire({type:'context',page:second,bilibili:true,reset:true});
   f.browser.webRequest.onHeadersReceived.fire({...request,statusCode:206,responseHeaders:[{name:'Content-Type',value:'video/mp4'}]});f.flush();
   assert.equal(p.last()[0].headers.referer,first);
+  assert.equal(p.last()[0].headers.range,undefined);
+  assert.equal(p.last()[0].bilibili_http_status,206);
+  assert.equal(p.last()[0].bilibili_range_shape,'bounded');
+  f.request(request.url,{documentUrl:second,cache:true});f.flush();
+  assert.equal(p.last()[0].bilibili_range_shape,'bounded');
   f.request('https://cdn.test/stale.m4s',{documentUrl:first,documentId:'old'});f.flush();assert.equal(p.last().length,1);
 });
 test('hash-routed pages can opt in while media addresses with fragments are rejected', () => {

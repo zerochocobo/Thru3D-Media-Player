@@ -14,6 +14,7 @@ const Apparitions := preload("room_apparitions.gd")
 const SpellSurfaces := preload("spell_surfaces.gd")
 const SkyShader := preload("observatory.gdshader")
 const Skins := preload("skins/catalog.gd")
+const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const BallShader := preload("crystal_ball.gdshader")
 # The crystal ball stands by the sitter's right hand, clear of the screen wherever it is moved.
 const BALL := Vector3(1.66,1.0,1.15)
@@ -296,6 +297,8 @@ func set_style(id: String) -> void:
 	style = id
 	place_seat()
 	pick_next_style()
+	# A style's own hall and window view compile the first time it is shown.
+	if changed and is_inside_tree(): ShaderWarmup.cover(self, "magic_cottage:" + style)
 	if changed: style_changed.emit(style)
 
 ## Restyles the same hall in place: another packed room with the same nodes, another view through
@@ -669,7 +672,10 @@ func release_pot(hand: String) -> bool:
 	pulse.emit(hand,.15,.02)
 	return true
 
-func aim(hand: String,ray: Variant,delta: float) -> void:
+## `wandless`: the ray starts at the head (eyes on Space Pro, a mouse, head pointing), so a wand on
+## it would hang in front of the eyes; it works the room without the wand or its guide beam, the
+## focus dot marking what it is on.
+func aim(hand: String,ray: Variant,delta: float,wandless := false) -> void:
 	if not wands.has(hand): return
 	if hand == pot_hand:
 		if ray == null or not visible: release_pot(hand)
@@ -685,6 +691,7 @@ func aim(hand: String,ray: Variant,delta: float) -> void:
 		cancel(hand)
 		return
 	wands[hand].aim(ray[0],ray[1])
+	if wandless: wands[hand].visible = false
 	if spell >= WandSpells.FIRE:
 		var wand_ray := local_ray(ray)
 		magic.track(hand,room.to_local(wands[hand].tip.global_position),wand_ray[1])
@@ -716,6 +723,7 @@ func aim(hand: String,ray: Variant,delta: float) -> void:
 		var near := near_target(ray) if not volume.visible else []
 		if near.is_empty(): beams[hand].visible = false
 		else: show_beam(hand,tip,ray[0]+Vector3(ray[1])*float(near[1]),.38)
+	if wandless: beams[hand].visible = false
 	if not held.has(hand): return
 	var h: Dictionary = held[hand]
 	var r := local_ray(ray)

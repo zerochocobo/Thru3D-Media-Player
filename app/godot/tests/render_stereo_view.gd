@@ -52,6 +52,7 @@ func _run() -> void:
 		material.set_shader_parameter("stereo_sbs", true)
 		material.set_shader_parameter("alpha_enabled", false)
 		material.set_shader_parameter("separate_subtitles", true)
+		await _mirror_pixels(variant)
 		for tb in [false, true]:
 			for rotation in [0, 90, 180, 270]:
 				_textures(tb, rotation)
@@ -142,11 +143,53 @@ func _run() -> void:
 		material.set_shader_parameter("video_geometry", 3)
 		material.set_shader_parameter("test_direction", Vector3(0.001, 0, 1))
 		check((await _pixel(1)).a < 0.01, variant + " 360 seam wraps without border")
+	await _photo_mirror_pixels(quad)
 	viewport.queue_free()
 	await process_frame
 	print("Stereo viewing render checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)
+
+func _photo_mirror_pixels(quad: MeshInstance3D) -> void:
+	var photo := preload("res://scripts/photo_display.gd").new()
+	root.add_child(photo)
+	photo.visible = false
+	photo.set_process(false)
+	photo.local_uri = "file:///mirror-test.png"
+	var image := Image.create(64, 32, false, Image.FORMAT_RGBA8)
+	for y in 32:
+		for x in 64:
+			image.set_pixel(x, y, Color(float(x % 32) / 31.0, float(y) / 31.0, 0.2 if x < 32 else 0.8))
+	photo._texture = ImageTexture.create_from_image(image)
+	photo._size = image.get_size()
+	material = photo.material
+	quad.material_override = material
+	material.set_shader_parameter("photo_texture", photo._texture)
+	for layout in ["mono", "sbs", "tb", "generated"]:
+		photo.stereo_sbs = layout in ["sbs", "tb"]
+		photo.top_bottom = layout == "tb"
+		photo.depth_enabled = layout == "generated"
+		photo._stereo_texture = photo._texture if photo.depth_enabled else null
+		for swap in ([false, true] if photo.stereo_sbs else [false]):
+			photo.swap_eyes = swap
+			photo._mirror_axes = Vector2i.ZERO
+			photo._apply_geometry()
+			var original: Array[Image] = []
+			for eye in 2:
+				await _pixel(eye)
+				original.append(viewport.get_texture().get_image())
+			for axes in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]:
+				photo._mirror_axes = axes
+				photo._apply_geometry()
+				for eye in 2:
+					await _pixel(eye)
+					var frame := viewport.get_texture().get_image()
+					var source_eye: int = 1 - eye if axes.x and layout != "mono" else eye
+					for point in [Vector2i(12, 20), Vector2i(44, 49)]:
+						var reference := original[source_eye].get_pixel(64 - point.x if axes.x else point.x, 64 - point.y if axes.y else point.y)
+						var color := frame.get_pixelv(point)
+						check(reference.a > 0.9 and reference.r > 0.05 and (Vector3(color.r, color.g, color.b) - Vector3(reference.r, reference.g, reference.b)).length() < 0.035, "Photo %s swap=%s mirror=%s eye=%d point=%s" % [layout, swap, axes, eye, point])
+	photo.free()
 
 func _pixel(eye: int) -> Color:
 	material.set_shader_parameter("test_eye", eye)
@@ -250,6 +293,7 @@ func _menus() -> void:
 	state.spatial_auto_disparity = true
 	state.spatial_fov_available = true
 	state.viewing_eye = 0
+	state.mirror_axes = Vector2i.ONE
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language)
 		for popup in ["stereo_view", "screen"]:
@@ -266,3 +310,26 @@ func _menus() -> void:
 				check(width < buttons[0].rect.size.x - 0.025, "Spatial source button fits " + language)
 	view.queue_free()
 	await process_frame
+
+func _mirror_pixels(variant: String) -> void:
+	var p := Vector2(.23, .68)
+	for tb in [false, true]:
+		_textures(tb, 0)
+		for fast in [false, true]:
+			material.set_shader_parameter("alpha_enabled", not fast)
+			material.set_shader_parameter("plain_fast_path", fast)
+			for axes: Vector2 in [Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:
+				var source_uv := p + axes * (Vector2.ONE - 2.0 * p)
+				for viewing in [0, 2]:
+					material.set_shader_parameter("viewing_eye", viewing)
+					material.set_shader_parameter("mirror_axes", Vector2.ZERO)
+					material.set_shader_parameter("test_uv", source_uv)
+					var expected := await _pixel(1 if axes.x and viewing == 0 else 0)
+					material.set_shader_parameter("mirror_axes", axes)
+					material.set_shader_parameter("test_uv", p)
+					check((await _pixel(0)).is_equal_approx(expected), variant + " mirror samples the expected source pixel, eye and matte " + str([tb, fast, axes, viewing]))
+	material.set_shader_parameter("mirror_axes", Vector2.ZERO)
+	material.set_shader_parameter("viewing_eye", 0)
+	material.set_shader_parameter("alpha_enabled", false)
+	material.set_shader_parameter("plain_fast_path", false)
+	material.set_shader_parameter("test_uv", Vector2(.5, .5))

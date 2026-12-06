@@ -71,6 +71,72 @@ func _initialize() -> void:
 	setting(not display.performance_demand, "A lasting stop drops to sustained-low")
 	display.request_performance_demand(false, 9000)
 	setting(not display.performance_demand, "Low demand stays low")
+	# PICO keeps its clocks while frames are missed: two short seconds raise the level a step.
+	display.climb_enabled = true
+	var clock := [10000000]
+	var run := func(seconds: float, fps: float, steady: bool = true) -> void:
+		for frame in int(seconds * fps):
+			clock[0] += int(1000000.0 / fps)
+			display.note_frame(clock[0], 72.0, steady)
+	run.call(5.0, 72.0)
+	setting(display.wanted_level() == "sustained_low", "Full frame rate never climbs")
+	run.call(2.5, 50.0)
+	setting(display.wanted_level() == "sustained_high", "Two short seconds climb one step")
+	run.call(2.5, 50.0)
+	setting(display.wanted_level() == "boost", "Still short: boost")
+	run.call(5.0, 50.0)
+	setting(display.wanted_level() == "boost", "Boost is the top")
+	display.set_performance_demand(true)
+	setting(display.wanted_level() == "sustained_high", "A demand change starts again from its own level")
+	for i in 6: run.call(.6, 50.0); run.call(.6, 50.0, false)
+	setting(display.wanted_level() == "sustained_high", "Compiles and unfocused frames are not counted")
+	clock[0] += 3000000
+	run.call(2.5, 50.0)
+	setting(display.wanted_level() == "boost", "Short under demand climbs to boost")
+	display.set_performance_demand(false)
+	display.climb_enabled = false
+	run.call(5.0, 30.0)
+	setting(display.wanted_level() == "sustained_low", "Without PICO the levels never climb")
+	# At boost and still short, the eye buffer renders smaller: a step per two short seconds.
+	var scaler := Display.new(); scaler.climb_enabled = true
+	var at := [10000000]
+	var go := func(seconds: float, fps: float) -> void:
+		for frame in int(seconds * fps):
+			at[0] += int(1000000.0 / fps)
+			scaler.note_frame(at[0], 72.0, true)
+	go.call(4.5, 50.0)
+	setting(scaler.wanted_level() == "boost" and scaler.render_fraction() == 1.0, "Clocks climb before the scale drops")
+	go.call(2.5, 50.0)
+	setting(is_equal_approx(scaler.render_fraction(), .9), "Short at boost lowers the scale a step")
+	go.call(12.0, 50.0)
+	setting(is_equal_approx(scaler.render_fraction(), .7), "The scale stops at its floor")
+	go.call(9.0, 72.0)
+	setting(is_equal_approx(scaler.render_fraction(), .7), "The scale holds before trying higher")
+	go.call(2.0, 72.0)
+	setting(is_equal_approx(scaler.render_fraction(), .8), "After the hold at full rate it tries a step up")
+	go.call(2.5, 50.0)
+	setting(is_equal_approx(scaler.render_fraction(), .7) and scaler._scale_hold == Display.SCALE_HOLD_USEC * 2, "Falling short right after a raise doubles the hold")
+	go.call(15.0, 72.0)
+	setting(is_equal_approx(scaler.render_fraction(), .7), "The doubled hold keeps the scale")
+	go.call(6.0, 72.0)
+	setting(is_equal_approx(scaler.render_fraction(), .8), "The doubled hold ends with a step up")
+	go.call(2.5, 50.0)
+	setting(scaler._scale_hold == Display.SCALE_HOLD_USEC * 4, "A second failed try doubles again")
+	scaler.set_menu_layers(true)
+	setting(scaler._scale_hold == Display.SCALE_HOLD_USEC, "Opening the menus starts the hold short again")
+	go.call(11.0, 72.0)
+	setting(is_equal_approx(scaler.render_fraction(), .8), "and the next try comes after the short hold")
+	scaler.set_scale_allowed(false)
+	setting(scaler.render_fraction() == 1.0, "A video in the eye buffer restores full size")
+	go.call(5.0, 50.0)
+	setting(scaler.render_fraction() == 1.0, "and keeps it while short")
+	scaler.set_scale_allowed(true)
+	scaler.set_scene_key("beach"); scaler.set_scene_key("cinema")
+	setting(scaler.render_fraction() == 1.0 and scaler._scale_hold == Display.SCALE_HOLD_USEC, "Another scene starts at full size")
+	scaler.set_render_fraction(.75)
+	setting(is_equal_approx(scaler.render_fraction(), .75), "The debug fraction wins")
+	scaler.set_render_fraction(-1.0)
+	setting(scaler.render_fraction() == 1.0, "A negative debug fraction returns to the policy")
 	# 120 Hz the headset cannot fill: 5 slow seconds in a row put the file on the slower rates.
 	setting(Display.refresh_slow(72.0, 120.0) and Display.refresh_slow(95.0, 120.0), "Below 80% of 120 Hz is slow")
 	setting(not Display.refresh_slow(108.0, 120.0), "Small misses keep 120 Hz")

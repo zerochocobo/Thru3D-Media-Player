@@ -104,7 +104,8 @@ constexpr uint64_t kDecoderRateHook = 90;
 std::string property(mpv_handle* core, const char* key);
 
 // MediaCodec KEY_OPERATING_RATE for this file: the fastest video track's frame rate, rounded up
-// (59.94 -> 60), as ExoPlayer configures it. Unknown rates leave it unset; priority stays real time.
+// (59.94 -> 60), as ExoPlayer configures it, plus KEY_FRAME_RATE (exact). Unknown rates leave both
+// unset; priority stays real time.
 void set_decoder_rate(mpv_handle* core) {
     int64_t count = 0;
     double fps = 0.0;
@@ -141,6 +142,13 @@ void set_decoder_rate(mpv_handle* core) {
     else unsetenv("THRU3D_MEDIACODEC_SKIP_NONREF");
 #endif
     if (rate > 0) options += ",operating_rate=" + std::to_string(rate);
+    // MediaCodec KEY_FRAME_RATE, the exact rate (FFmpeg patch 0012): PICO OS 6's system video
+    // enhancement asks about each decoder and read 0 fps from operating-rate alone (2026-12 logs).
+    if (fps >= 1.0 && fps <= 240.0) {
+        char exact[32];
+        snprintf(exact, sizeof(exact), ",frame_rate=%.3f", fps);
+        options += exact;
+    }
     mpv_set_property_string(core, "file-local-options/vd-lavc-o", options.c_str());
     __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Decoder options %s", options.c_str());
 }
@@ -403,6 +411,7 @@ struct Source final {
     int mpv_failure_code = 0; // status_mutex
     int failure_http_status = 0; // status_mutex
     quest::PlaybackFailure source_failure; // control thread, opening hints only
+    bool hls_loopback_seen = false; // control thread; MPV patch 0011 met a sender-loopback HLS reference
     double pixel_aspect = 1.0; // status_mutex; output coordinates remain packed source pixels
     std::string stereo_mode; // status_mutex; MPV's demuxed stereo-in, never inferred from title
     std::atomic<bool> hardware_decoding{false};
@@ -955,6 +964,15 @@ struct Source final {
             // Explicit seek flags below still allow an independent bookmark override.
             option("hr-seek", exact_start ? "yes" : "no");
             if (audio) { option("ao", "aaudio"); option("aaudio-performance-mode", "low-latency"); }
+            if (audio) {
+                // Headsets play stereo. Handed 5.1, the system mixes or spatialises it itself, which users hear
+                // as muffled and reverberant with little left/right separation (issue 18; HereSphere sounds the
+                // same, SKYBOX and 4XVR mix to stereo first). AC3/EAC3/DTS downmix in the decoder with the stream's
+                // own coefficients; others use libswresample's matrix. setprop debug.vrpp.audio.system_mix 1 for A/B.
+                char system_mix[PROP_VALUE_MAX] = {};
+                if (__system_property_get("debug.vrpp.audio.system_mix", system_mix) <= 0 || system_mix[0] != '1')
+                    option("audio-channels", "stereo");
+            }
             // Network sources: a deep read-ahead absorbs Wi-Fi jitter for 8K bitrates.
             option("cache", "auto"); option("demuxer-readahead-secs", "20");
             // 256 MiB holds only ~20 s of 100 Mbit/s 8K; a deeper reserve rides out CDN dips.
@@ -987,6 +1005,13 @@ struct Source final {
                 option("demuxer-readahead-secs", "0.5"); option("demuxer-max-bytes", "16MiB");
             }
             option("network-timeout", "30");
+            // MPV patch 0011 reads loopback HLS references in a remote playlist as the playlist
+            // host. adb shell setprop debug.vrpp.hls.loopback_rebase 0 leaves them as they are.
+            {
+                char rebase[PROP_VALUE_MAX] = {};
+                if (__system_property_get("debug.vrpp.hls.loopback_rebase", rebase) > 0 && rebase[0] == '0')
+                    option("demuxer-lavf-loopback-rebase", "no");
+            }
             if (live_mirror) {
                 option("cache", "no"); option("cache-pause", "no");
                 option("demuxer", "lavf");
@@ -1321,6 +1346,14 @@ struct Source final {
                         next_snapshot = std::chrono::steady_clock::now();
                     }
                     // Keep a fixed cause, never a log line containing a signed address.
+                    // MPV patch 0011 found a playlist from another host pointing at loopback (CFY77JG9).
+                    // Fixed text, logged under playback privacy too.
+                    if (!hls_loopback_seen && quest::hls_loopback_log(log->text)) {
+                        hls_loopback_seen = true;
+                        __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource", "HLS playlist from another host references loopback; %s",
+                                            std::string_view(log->text).find("rebased") != std::string_view::npos ?
+                                            "using the playlist host" : "rebasing is off");
+                    }
                     if (!loaded && log->log_level <= MPV_LOG_LEVEL_ERROR && source_failure.reason.empty()) {
                         source_failure = quest::playback_log_failure(log->prefix, log->text);
                     }
@@ -1435,8 +1468,8 @@ struct Source final {
                                 mpv_free_node_contents(&data);
                             }
                         }
-                        const auto diagnosis = quest::playback_end_failure(end->error,
-                            http_status != 0 ? quest::PlaybackFailure{} : source_failure);
+                        const auto diagnosis = quest::hls_loopback_failure(quest::playback_end_failure(end->error,
+                            http_status != 0 ? quest::PlaybackFailure{} : source_failure), hls_loopback_seen && http_status == 0);
                         const std::string detail = std::string("MPV playback: ") + mpv_error_string(end->error) +
                             (diagnosis.detail.empty() ? "" : "; " + diagnosis.detail);
                         set_state("failed", detail, end->error, diagnosis.reason, diagnosis.stage, http_status);
@@ -2003,6 +2036,7 @@ struct Source final {
         return "{\"backend\":\"Android_libmpv\",\"state\":" + quote(state_copy) + ",\"error\":" + quote(error_copy) +
             ",\"mpv_code\":" + std::to_string(code_copy) + ",\"failure_reason\":" + quote(reason_copy) + ",\"failure_stage\":" + quote(stage_copy) +
             ",\"http_status\":" + std::to_string(http_status_copy) +
+            ",\"decode_errors\":" + quest::LogModuleTrail::decode_errors_json(log_modules, core_log) +
             ",\"render_error\":" + quote(render_error_copy) + ",\"done\":" + (done.load() ? "true" : "false") +
             ",\"close_wait\":" + close_wait() +
             ",\"render_failed\":" + (render_failed_copy ? "true" : "false") + ",\"closing\":" + (closing.load() ? "true" : "false") +

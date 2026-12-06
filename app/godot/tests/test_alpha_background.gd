@@ -70,6 +70,17 @@ func run() -> void:
 		var before: bool = vr700.vr700; vr700.vr700 = true
 		check(main._alpha_keep_background(), "The VR700 runtime keeps the scene by default, whatever the model name")
 		vr700.vr700 = before
+	main.android_report = {"model": "Quest 2"}
+	main.recent_menu.section = main.recent_menu.Section.SETTINGS
+	main.recent_menu.tab = main.recent_menu.DISPLAY_TAB
+	main.recent_menu.visible = true; main.recent_menu.refresh()
+	var display_rows: Array = main.recent_menu.rows.filter(func(item): return item.get("key") == "alpha_keep_background")
+	check(display_rows.size() == 1 and display_rows[0].value, "Display shows background retention with the headset default before any video opens")
+	check(choose(main.recent_menu, false) and not main._menu_state().alpha_keep_background,
+		"Display ray press/release updates the video setting")
+	var restored := ConfigFile.new(); restored.load(main.settings_path)
+	check(restored.get_value("alpha", "keep_background", true) == false, "Display selection persists in the shared config")
+	main.recent_menu.dismiss()
 	main.video.platform = HostTest.Host.new()
 	main.video.history_enabled = false; main.video._remember_file = false
 	main.video.local_uri = "file:///alpha-background-test.mp4"
@@ -77,6 +88,9 @@ func run() -> void:
 	main.video.geometry = 0; main.video.stereo_sbs = false
 	main.video_menu.section = 1; main.video_menu.visible = true; main.video_menu.refresh()
 	check(choose(main.video_menu, true) and main._alpha_keep_background(), "Player ray press/release enables background")
+	main.recent_menu.refresh()
+	display_rows = main.recent_menu.rows.filter(func(item): return item.get("key") == "alpha_keep_background")
+	check(display_rows.size() == 1 and display_rows[0].value, "Display reflects the choice changed in the video player")
 	check(choose(main.video_menu, false) and not main._alpha_keep_background(), "Player ray press/release disables background")
 	main.video.packed_file = true; main.video_menu.refresh()
 	check(choose(main.video_menu, true), "Video setting remains available with source Alpha instead of AI")
@@ -103,7 +117,7 @@ func run() -> void:
 	main.android_report = {"model": "Quest 2"}
 	check(main._alpha_keep_background() and not main.settings.has_section_key("alpha", "keep_background"), "Default remains unsaved until explicitly chosen")
 	main._on_player_setting("alpha_keep_background", false)
-	var restored := ConfigFile.new(); restored.load(main.settings_path)
+	restored.load(main.settings_path)
 	check(not restored.get_value("alpha", "keep_background", true) and not main._alpha_keep_background(), "Explicit off persists over monochrome default")
 	main._on_setting_changed("alpha_keep_background", true)
 	main.android_report = {"model": "Quest 3"}

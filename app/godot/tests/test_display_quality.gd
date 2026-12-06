@@ -28,6 +28,24 @@ func _run() -> void:
 	check(Quality.output_width(0, true) == 0 and Quality.output_width(5760, true) == 5760, "Explicit output width is respected")
 	check(Quality.output_width(Quality.AUTO_OUTPUT, false, true) == 4096 and Quality.output_width(0, true, true) == 0 and Quality.output_width(5760, false, true) == 5760, "QIYU auto is 4096; 5760 and the source width stay a choice")
 	check(Quality.render_scale(Quality.AUTO, true, true) == 1.25 and Quality.render_scale(4, true, true) == 1.5, "QIYU auto renders at x1.25; an explicit scale is respected")
+	var saved_language := I18n.language
+	I18n.language = "en"
+	check(Quality.scale_hint(4, Vector2i(2592, 2400)) == "2.25× pixels · 3888 × 3600 per eye · highest GPU load"
+		and Quality.scale_hint(2, Vector2i(1440, 1440)) == "1.56× pixels · 1800 × 1800 per eye"
+		and Quality.scale_hint(4, Vector2i.ZERO) == "2.25× pixels · highest GPU load"
+		and Quality.scale_hint(0, Vector2i(2592, 2400)) == "Headset's recommended eye-buffer size · 2592 × 2400 per eye"
+		and Quality.scale_hint(1, Vector2i(2592, 2400)) == "1.21× pixels · 2851 × 2640 per eye"
+		and Quality.scale_hint(Quality.AUTO, Vector2i(2592, 2400)) == "×1.0 on Quest 2 / PICO Neo3 class GPUs, ×1.1 otherwise · 2851 × 2640 per eye"
+		and Quality.scale_hint(Quality.AUTO, Vector2i(1832, 1920), true) == "×1.0 on Quest 2 / PICO Neo3 class GPUs, ×1.1 otherwise · 1832 × 1920 per eye"
+		and Quality.scale_hint(Quality.AUTO, Vector2i(1440, 1440), false, true) == "×1.25 per axis on QIYU · 1800 × 1800 per eye",
+		"Render scale hints give this headset's per-eye size, not a fixed QIYU example (Space Pro UY78PK7T)")
+	I18n.language = "zh"
+	check(Quality.scale_hint(4, Vector2i(2592, 2400)) == "像素 ×2.25 · 每眼 3888 × 3600 · GPU 负载最高", "Render scale hint is translated")
+	I18n.language = saved_language
+	for hint in Quality.SCALE_HINTS + [Quality.SCALE_SIZE_HINT]:
+		for language in ["zh", "zh_Hant", "ja"]:
+			check(I18n.translations.get(language, {}).has(hint), "Render scale hint translated (%s): %s" % [language, hint])
+	check(Quality.eye_buffer_base(null) == Vector2i.ZERO, "No XR session: no per-eye size")
 	check(Quality.output_width(Quality.AUTO_OUTPUT, true) == 4096 and Quality.render_scale(Quality.AUTO, true) == 1.0, "Other headsets keep their auto output and scale")
 	check(Quality.load_memory_choice(settings) == Quality.MEMORY_AUTO, "Memory mode defaults to auto")
 	check(not Quality.memory_saver(Quality.MEMORY_AUTO, false, 7757) and not Quality.memory_saver(Quality.MEMORY_AUTO, false, 0),
@@ -92,7 +110,7 @@ func _run() -> void:
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "overlays")[0])
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "rendering")[0])
 	var rows: Array = main.recent_menu.rows.filter(func(row): return row.has("key") and row.key not in ["watch_color", "scene_body_height"])
-	check(rows.map(func(row): return row.key) == ["color_theme", "hand_model", "playback_menu_depth", "display_quality", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
+	check(rows.map(func(row): return row.key) == ["color_theme", "alpha_keep_background", "hand_model", "playback_menu_depth", "display_quality", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
 		"Expanded groups show each setting in order")
 	var fields := {}
 	for row in rows: fields[row.key] = row

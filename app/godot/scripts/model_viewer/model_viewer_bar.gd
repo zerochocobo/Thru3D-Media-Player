@@ -10,6 +10,10 @@ extends "res://scripts/ray_menu.gd"
 ## What it shows comes from `state_provider` (a Dictionary, see `_state`); what it asks for goes out
 ## through `command`. It draws nothing of the model itself.
 signal command(operation: String, value: Variant)
+const ChoiceFields := preload("res://scripts/choice_fields.gd")
+const ModelAnimation := preload("res://scripts/model_viewer/model_animation.gd")
+static var SELECTED: Color:
+	get: return UiTheme.color("selected")
 const PREVIOUS_MODEL := 1
 const SHELF := 2
 const NEXT_MODEL := 3
@@ -25,9 +29,11 @@ const KEEP := 50
 const EXIT := 51
 const SHELF_BACK := 60
 const TABS := 61
+const ANIMATION_PLAY := 70
+const ANIMATION_RESET := 71
+const ANIMATION_SPEED_RESET := 72
 const CARD := 100
-## The four sizes the size buttons offer, by what they write and what they mean.
-const SIZE_MODES := [["real", "1:1", "Actual size"], ["hand", "palm", "Hand size"], ["10", "1:10", "One tenth"], ["100", "1:100", "One hundredth"]]
+const SIZE_MODES := [["10x", "10:1", "Ten times"], ["real", "1:1", "Actual size"], ["hand", "palm", "Hand size"], ["10", "1:10", "One tenth"], ["100", "1:100", "One hundredth"]]
 const SHELF_TABS := [["recent", "Recently viewed"], ["items", "My items"], ["folder", "This folder"]]
 const WIDTH := 0.74
 const SHELF_WIDTH := 0.88
@@ -37,6 +43,7 @@ const SHELF_COLUMNS := 4
 const SHELF_ROWS := 2
 const SHELF_CARD := Vector2(0.19, 0.17)
 const BAR_HEIGHT := 0.33
+const TRANSPORT_HEIGHT := 0.215
 const SHELF_HEIGHT := 0.62
 var state_provider: Callable
 var view := "bar"
@@ -44,10 +51,23 @@ var shelf_tab := "recent"
 var page := 0
 var _state := {}
 var _cards: Array = []
+var _choices := ChoiceFields.new(self)
+var _seek_target := -1
+var _speed_target := -1
+var _time: Label3D
+var _last_position := -1.0
 
 func _ready() -> void:
 	super()
+	_choices.changed.connect(func(key: String, value: Variant) -> void: command.emit(key, value))
+	_choices.previewed.connect(_preview_control)
 	visible = false
+
+func _preview_control(key: String, value: Variant) -> void:
+	if key == "animation_speed":
+		command.emit(key, value)
+		composition_nodes_changed.emit([_choices.sliders[_speed_target].node])
+	else: command.emit("animation_preview", value)
 
 func composition_root() -> Node3D: return self
 
@@ -60,11 +80,17 @@ func _reset_navigation() -> void:
 
 func _draw() -> void:
 	_state = state_provider.call() if state_provider.is_valid() else {}
+	_seek_target = -1
+	_speed_target = -1
+	_time = null
 	_clear_layout()
+	var extra := TRANSPORT_HEIGHT if view == "bar" and not _state.get("animation", {}).is_empty() else 0.0
+	_choices.begin(str(_state.get("id", "")) + "/" + view, Vector2(-BAR_HEIGHT / 2 - extra, BAR_HEIGHT / 2))
 	if view == "shelf": _draw_shelf()
-	else: _draw_bar()
+	else: _draw_bar(extra)
+	_choices.finish()
 	# The footer every menu shares, under the panel.
-	place_session_controls(Vector2(0, -(SHELF_HEIGHT if view == "shelf" else BAR_HEIGHT) * 0.5 - 0.085))
+	place_session_controls(Vector2(0, -(SHELF_HEIGHT if view == "shelf" else BAR_HEIGHT) * 0.5 - extra - 0.085))
 
 func _left(text: String, point: Vector2, size: int, width: float, ink: Color) -> Label3D:
 	var label := _label(_fit_title(text, "", width, size), Vector3(point.x, point.y, 0.009), size)
@@ -92,34 +118,38 @@ func _segments(base: int, options: Array, chosen: String, left: float, y: float,
 	pill.material_override.set_shader_parameter("corner_radius", (ROUND + 0.006) * 0.5)
 	add_child(pill)
 	_decorations.append(pill)
+	var limited: Array = _state.get("limited_sizes", [])
 	for index in options.size():
 		var option: Array = options[index]
 		var centre := Vector2(left + width * (index + 0.5), y)
 		var on := str(option[0]) == chosen
+		var capped := limited.has(option[0])
+		var maximum: bool = option[0] == "10x" and capped
 		var glyph := str(option[1])
-		# A size reads as its ratio; hand size has no ratio, so it is a hand.
+		# The largest usable preset replaces 10:1 when the model's file units are too large.
 		var text_only := glyph.contains(":")
-		_button(base + index, glyph if text_only else "", centre, Vector2(width - 0.006, ROUND - 0.006), true, "" if text_only else glyph, on)
+		var caption := I18n.t("Maximum") if maximum else glyph if text_only else ""
+		_button(base + index, caption, centre, Vector2(width - 0.006, ROUND - 0.006), not capped or maximum, "" if text_only else glyph, on)
+		if maximum: set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
 		_buttons.back().node.material_override.set_shader_parameter("corner_radius", (ROUND - 0.006) * 0.5)
 		if not on:
 			# Flat on the shared plate from the first frame, not only once a pointer has passed.
 			_buttons.back().base_color = Color(TILE, 0.0)
 			_buttons.back().node.material_override.set_shader_parameter("surface_color", Color(TILE, 0.0))
-		_tips[base + index] = I18n.t(str(option[2]))
+		_tips[base + index] = I18n.t("Maximum" if maximum else str(option[2]))
 	return left + width * options.size()
 
-func _draw_bar() -> void:
-	var height := BAR_HEIGHT
-	_set_backdrop(Vector2(WIDTH, height))
-	var top := height * 0.5
+func _draw_bar(extra: float) -> void:
+	_set_backdrop(Vector2(WIDTH, BAR_HEIGHT + extra), Vector2(0, -extra / 2))
+	var top := BAR_HEIGHT * 0.5
 	var left := -WIDTH * 0.5 + 0.035
 	var label: Color = UiTheme.color("label")
-	# Name, then what it measures (its own size, whatever size it is shown at) and how heavy it is.
+	# Name, then the dimensions on display, the ratio to the asset and how heavy it is.
 	_left(str(_state.get("title", "")), Vector2(left, top - 0.045), TEXT_TITLE, 0.46, label)
 	var size: Array = _state.get("size", [])
 	var facts: Array = []
-	if size.size() == 3: facts.append("%s × %s × %s" % [_length(float(size[0])), _length(float(size[1])), _length(float(size[2]))])
 	var scale := float(_state.get("scale", 1.0))
+	if size.size() == 3: facts.append("%s × %s × %s" % [_length(float(size[0]) * scale), _length(float(size[1]) * scale), _length(float(size[2]) * scale)])
 	if not is_equal_approx(scale, 1.0): facts.append(_ratio(scale))
 	var line := " · ".join(PackedStringArray(facts))
 	# While it is copied in or read, or when it could not be, that is what the line says.
@@ -152,7 +182,7 @@ func _draw_bar() -> void:
 	_round(SHELF, "grid", Vector2(x + PITCH, y), ROUND, true, false, I18n.t("Models"))
 	_round(NEXT_MODEL, "next", Vector2(x + PITCH * 2, y), ROUND, _state.get("has_next", false), false, I18n.t("Next model"))
 	_divider(x + PITCH * 2.5 + 0.004, y)
-	_segments(SIZES, SIZE_MODES, str(_state.get("scale_mode", "real")), group, y, 0.092)
+	_segments(SIZES, SIZE_MODES, str(_state.get("scale_mode", "real")), group, y, 0.082)
 	# Second row: how it stands, how it is lit, what is drawn round it.
 	y -= PITCH + 0.004
 	_round(RESET, "recenter", Vector2(x, y), ROUND, true, false, I18n.t("Put it back in front of you"))
@@ -167,6 +197,80 @@ func _draw_bar() -> void:
 	var tools := look + PITCH * 2 + 0.008
 	_round(PERSON, "human", Vector2(tools, y), ROUND, true, _state.get("person", true), I18n.t("1.70 m person for scale"))
 	_round(BOX, "dimensions", Vector2(tools + PITCH, y), ROUND, true, _state.get("box", true), I18n.t("Dimensions"))
+	if extra > 0.0: _draw_transport(_state.animation, left, y - 0.078)
+
+func _draw_transport(state: Dictionary, left: float, y: float) -> void:
+	if state.clips.size() > 1:
+		var options: Array = [{"label": "Random", "value": "random"}]
+		for clip in state.clips:
+			options.append({"label": str(clip).strip_escapes(), "value": "clip:" + clip, "literal": true})
+		_choices.field(null, {"key": "animation_clip", "value": "random" if state.random else "clip:" + state.clip, "choices": options,
+			"dropdown": true, "rows": 4, "width": 0.40}, Vector2(left + 0.20, y), 0.40, 0.052)
+		if state.random:
+			var button: Dictionary = _buttons.back()
+			var caption := I18n.t("Random") + " · " + str(state.clip).strip_escapes()
+			button.select_caption.text = _fit_title(caption, "", 0.31, TEXT_BODY)
+			_tips[button.target] = caption
+	else:
+		_left(str(state.clip).strip_escapes(), Vector2(left, y), TEXT_BODY, 0.40, UiTheme.color("label"))
+	_time = _right("", Vector2(-left, y), TEXT_AUX, MUTED)
+	y -= 0.063
+	var playing: bool = state.playing
+	_round(ANIMATION_PLAY, "pause" if playing else "play", Vector2(left + 0.029, y), 0.058, true, true, I18n.t("Pause" if playing else "Play"))
+	_choices.field(null, {"key": "animation_seek", "slider": true, "span": Vector3(0, state.duration, minf(0.001, state.duration * 0.001)),
+		"value": state.position, "unit": "", "hide_value": true, "source_uri": _state.id}, Vector2(0, y), 0.51, 0.055)
+	_seek_target = _buttons.back().target
+	_round(ANIMATION_RESET, "refresh", Vector2(-left - 0.029, y), 0.058, true, false, I18n.t("Reset"))
+	_last_position = -1.0
+	update_animation_clock(state.position)
+	y -= 0.065
+	_left(I18n.t("Speed"), Vector2(left, y), TEXT_BODY, 0.17, UiTheme.color("label"))
+	_choices.field(null, {"key": "animation_speed", "slider": true, "span": ModelAnimation.SPEED_RANGE,
+		"value": state.get("speed", ModelAnimation.DEFAULT_SPEED), "unit": "×", "source_uri": _state.id}, Vector2(0.05, y), 0.40, 0.055)
+	_speed_target = _buttons.back().target
+	_round(ANIMATION_SPEED_RESET, "refresh", Vector2(-left - 0.029, y), 0.058, true, false, I18n.t("Reset") + " · 1×")
+
+func update_animation_clock(seconds: float) -> void:
+	if _time == null or is_equal_approx(_last_position, seconds): return
+	_last_position = seconds
+	if _choices.capture.get("target", -1) != _seek_target: _choices._refresh_slider(_seek_target, seconds)
+	var changed: Array = [_choices.sliders[_seek_target].node]
+	var text := "%s / %s" % [_clock(seconds), _clock(float(_state.animation.duration))]
+	if _time.text != text:
+		_time.text = text
+		changed.append(_time)
+	composition_nodes_changed.emit(changed)
+
+static func _clock(seconds: float) -> String:
+	var tenths := roundi(seconds * 10)
+	return "%d:%02d.%d" % [tenths / 600, (tenths / 10) % 60, tenths % 10]
+
+func has_pointer_capture() -> bool: return not _choices.capture.is_empty()
+
+func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
+	return _choices.press(hand, origin, direction, tracked) or super(hand, origin, direction, tracked)
+
+func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	super(hand, origin, direction, tracked)
+	_choices.update(hand, origin, direction, tracked)
+
+func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	app_actions.release(hand)
+	_choices.release(hand, origin, direction, tracked)
+
+func cancel_pointer(hand: String) -> void:
+	_choices.cancel(hand)
+	super(hand)
+
+func stick_scroll(y: float, delta: float) -> void:
+	_choices.stick_scroll(y, delta)
+
+func reset_animation_input() -> void:
+	_choices.reset()
+
+func dismiss() -> void:
+	reset_animation_input()
+	super()
 
 func _draw_shelf() -> void:
 	var height := SHELF_HEIGHT
@@ -245,6 +349,9 @@ func _activate(target: int) -> void:
 		LIGHT: command.emit("light", null)
 		PERSON: command.emit("person", not _state.get("person", true))
 		BOX: command.emit("box", not _state.get("box", true))
+		ANIMATION_PLAY: command.emit("animation_play", null)
+		ANIMATION_RESET: command.emit("animation_reset", null)
+		ANIMATION_SPEED_RESET: command.emit("animation_speed_reset", null)
 		KEEP: command.emit("keep", null)
 		EXIT: command.emit("exit", null)
 		PREVIOUS:
@@ -261,6 +368,10 @@ func _activate(target: int) -> void:
 
 ## B: the shelf closes first, then the viewer. False when there was nothing to step back from here.
 func back() -> bool:
+	if not _choices.opened.is_empty():
+		_choices.reset()
+		refresh()
+		return true
 	if view == "shelf":
 		view = "bar"; refresh(); return true
 	return false

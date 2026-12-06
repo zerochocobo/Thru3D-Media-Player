@@ -7,6 +7,7 @@ import org.junit.Test
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import org.vrpassthroughplayer.plugin.MediaServerClientTest.Fixture
 import org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply
 
@@ -142,5 +143,38 @@ class WebVideoTest {
                 assertThrows(Exception::class.java) { streams.audio(page.url) }
             }
         } }
+    }
+
+    @Test fun bilibiliAudioProbeLogs403AndLeavesVideoUntouched() {
+        val refuseProbe = AtomicBoolean(false)
+        val seen = ConcurrentLinkedQueue<String>()
+        Fixture { request, headers, _ ->
+            val audio = request.contains("/audio")
+            val range = headers["range"]
+            seen.add(if (audio) "audio:$range" else "video:$range")
+            if (audio && refuseProbe.get() && range == "bytes=0-0") Reply(403, body = "secret-body".toByteArray())
+            else Reply(206, "Content-Range: bytes 0-0/32\r\n", byteArrayOf(1))
+        }.use { origin -> LocalStreamServer().use { server -> WebVideoStreams { server }.use { streams ->
+            val bili = WebVideoPage.parse("https://www.bilibili.com/video/BV1234567890/")
+            val audio = WebVideoTrack("audio", URI(origin.url + "/audio?secret-url"), mapOf("cookie" to "session=secret-cookie"),
+                "m4a", "none", "mp4a.40.2", 0, 0, 0.0,
+                bilibiliAudioObservation = BilibiliAudioObservation(System.currentTimeMillis(), 206, "bounded", false))
+            val descriptor = WebVideoDescriptor(bili, "Test", track(origin.url + "/video", false), audio, 10.0, bilibiliCid = "1")
+            streams.release(streams.prepare(descriptor))
+            refuseProbe.set(true)
+            val error = assertThrows(MediaServerFailure::class.java) { streams.prepare(descriptor) }
+            assertEquals(403, error.httpStatus)
+            assertThrows(IllegalStateException::class.java) { streams.audio(bili.url) }
+        } } }
+        assertEquals(listOf("audio:bytes=0-0", "video:bytes=0-0", "audio:bytes=0-0"), seen.toList())
+        val probes = CrashTrail.recentWebBetaSteps().filter { it.contains("web_beta.audio_probe") }.takeLast(2)
+        assertEquals(2, probes.size)
+        assertTrue(probes[0].contains("native=206/0-0"))
+        assertTrue(probes[1].contains("native=403/0-0 redirect=none"))
+        for (probe in probes) {
+            assertTrue(probe.contains("web=206/bounded"))
+            assertTrue(probe.contains("headers=cookie"))
+            assertFalse(probe.contains("secret-"))
+        }
     }
 }

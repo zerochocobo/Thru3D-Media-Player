@@ -38,6 +38,9 @@ const DENSITY := 1320.0
 ## cannot resolve.
 const LOW_END_SCALE := 0.6875
 const HIDDEN_SIZE := Vector2(0.0005, 0.0005)
+## Idle slots: above every eye-buffer and layer order in use, a kilometre below the floor.
+const PARKED_ORDER := 100
+const PARKED_POSE := Transform3D(Basis.IDENTITY, Vector3(0, -1000, 0))
 ## Video/pictures and ordered PiP pairs precede these menus; eye buffer is at 0.
 const ORDER_BASE := -6
 ## Clear after shader video (-10) and subtitles (1), before the menu's eye-buffer UI (10+).
@@ -661,8 +664,8 @@ func _collect() -> void:
 	for index in ordered.size():
 		if ordered[index].has("bands"):
 			for band in bands:
-				if band.kind == ordered[index].bands: band.layer.sort_order = ORDER_BASE + index
-		else: ordered[index].layer.sort_order = ORDER_BASE + index
+				if band.kind == ordered[index].bands: band.order = ORDER_BASE + index; band.layer.sort_order = band.order
+		else: ordered[index].order = ORDER_BASE + index; ordered[index].layer.sort_order = ordered[index].order
 	for slot in slots + bands:
 		if not slot.used: _hide_slot(slot)
 
@@ -897,6 +900,7 @@ func _measure(slot: Dictionary) -> void:
 func _place(slot: Dictionary, root: Transform3D) -> void:
 	if not slot.used or slot.empty or not slot.rect.has_area():
 		_hide_slot(slot); return
+	slot.layer.sort_order = slot.get("order", ORDER_BASE)
 	var rect: Rect2 = slot.rect
 	# The pixel grid is rounded up; widen the captured rectangle to the exact pixel aspect.
 	var pixels: Vector2 = Vector2(slot.raw.size)
@@ -929,6 +933,12 @@ func _restore() -> void:
 
 func _hide_slot(slot: Dictionary) -> void:
 	slot.layer.quad_size = HIDDEN_SIZE
+	# Any submitted layer below the eye buffer makes Godot mark the eye buffer for alpha blending,
+	# and the compositor then blends every eye pixel each frame. An idle slot stays submitted, so it
+	# waits above the eye buffer, far out of sight; the next collect orders it back below.
+	# PICO 4 with menus closed: compositor 4.0 ms a frame parked below, 1.5 ms without (2026-12-06).
+	slot.layer.sort_order = PARKED_ORDER
+	slot.layer.transform = PARKED_POSE
 	slot.hole.visible = false
 	slot.raw.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	slot.submit.render_target_update_mode = SubViewport.UPDATE_DISABLED

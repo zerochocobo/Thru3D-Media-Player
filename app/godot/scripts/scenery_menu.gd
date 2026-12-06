@@ -67,6 +67,7 @@ var collection_view := preload("res://scripts/scene_collection_view.gd").new()
 var scene_import: Node
 ## The viewer's own models and pictures standing in a scene; absent where scenes cannot be imported.
 var scene_decor: Node
+var decor_animation_instance := 0
 ## The model file pressed in the file browser, while the menu asks what to do with it: {uri, title, bytes}.
 var model_file := {}
 const DECOR := 10139
@@ -264,6 +265,14 @@ func _choice_previewed(key: String, value: Variant) -> void:
 		command.emit("preview_yaw", {"mode": mode, "value": value})
 
 func _choice_changed(key: String,value: Variant) -> void:
+	if key == "decor_animation_instance":
+		decor_animation_instance = int(value)
+		refresh()
+		return
+	if key == "decor_animation":
+		command.emit("decor_animation", {"instance": decor_animation_instance, "animation": value})
+		refresh()
+		return
 	if view in ["beach_screen","cottage_screen"] and _state.get("screen_edit_locked", false): command.emit("screen_lock_notice", ""); return
 	if view=="beach_screen" and screen_edit.values.has(key): screen_edit.values[key]=value
 	else: command.emit("adjust", {"mode":mode,"key":key,"value":value})
@@ -351,6 +360,8 @@ func refresh() -> void:
 	var noticed: Variant = _state.get("scene_decor",{}).get("notice",{}) if _state.get("scene_decor") is Dictionary else {}
 	if noticed is Dictionary and not noticed.is_empty() and modal!="decor_notice": choices.reset(); view="decor"; modal="decor_notice"
 	elif modal=="decor_notice" and (not noticed is Dictionary or noticed.is_empty()): modal=""
+	if modal == "decor_animation" and DecorView.state(self).get("animations", []).is_empty():
+		choices.reset(); modal = ""
 	if view=="beach_screen" and _state.get("choice","")!="private_beach":
 		view="scene"; screen_edit.values.clear()
 	if view=="cottage_screen" and not _state.has("cottage_screen"): view="scene"
@@ -363,6 +374,7 @@ func _draw() -> void:
 	_spinner=null
 	var height:=1.42
 	if modal.is_empty() and view=="scene": height=_scene_height()
+	elif modal == "decor_animation": height = .80
 	elif not modal.is_empty(): height=1.02 if modal=="requirements" else .82 if modal=="issues" else .76 if modal=="delete" else .66 if modal=="model_file" else .70 if modal=="decor_notice" else .58
 	elif view in ["manage","review"]:
 		var count: int=library.reviews.size() if view=="review" else _custom_rows(true).size()
@@ -396,6 +408,7 @@ func _draw() -> void:
 	elif modal=="add": title=I18n.t("Add")
 	elif modal=="entry": title=I18n.t("Set as entry point")
 	elif modal=="decor_add": title=I18n.t("Add")
+	elif modal=="decor_animation": title=I18n.t("Animation")
 	elif modal=="decor_delete": title=I18n.t("Remove")
 	elif modal=="model_file": title=I18n.t("3D model")
 	elif modal=="decor_notice": title=I18n.t("Cannot be placed")
@@ -428,6 +441,7 @@ func _draw() -> void:
 	elif modal == "delete": _draw_delete()
 	elif modal == "add": _draw_add()
 	elif modal == "decor_add": DecorView.draw_add(self)
+	elif modal == "decor_animation": DecorView.draw_animation(self)
 	elif modal == "decor_delete": DecorView.draw_delete(self)
 	elif modal == "model_file": DecorView.draw_model_file(self)
 	elif modal == "decor_notice": DecorView.draw_notice(self)

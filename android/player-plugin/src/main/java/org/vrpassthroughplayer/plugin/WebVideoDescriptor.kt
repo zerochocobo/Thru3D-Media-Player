@@ -133,6 +133,9 @@ internal class WebVideoTrack(
     val browserManifest: String? = null,
     val browserIqiyi: JSONObject? = null,
     val browserManifestBase: URI? = null,
+    val bilibiliAudioObservation: BilibiliAudioObservation? = null,
+    /** yt-dlp dynamic_range, lower case: sdr, or hdr10 / hdr10+ / hlg where HDR is accepted (YouTube). */
+    val dynamicRange: String = "sdr",
 ) {
     val headers: Map<String, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(headers))
     val hasVideo get() = videoCodec.isNotBlank() && videoCodec != "none"
@@ -173,7 +176,8 @@ internal class WebVideoDescriptor(val page: WebVideoPage, val title: String, val
     }
     fun publicJson(): JSONObject = JSONObject().put("uri", page.url).put("site", page.site).put("media_id", page.id)
         .put("title", title).put("duration", durationSeconds).put("width", video.width).put("height", video.height)
-        .put("fps", video.fps).put("codec", video.videoCodec).put("separate_audio", audio != null).put("silent", silent)
+        .put("fps", video.fps).put("codec", video.videoCodec).put("dynamic_range", video.dynamicRange)
+        .put("separate_audio", audio != null).put("silent", silent)
         .put("projection", projection?.optString("kind") ?: "flat")
         .put("geometry", projection?.optInt("geometry") ?: 0).put("stereo_mode", projection?.optInt("stereo_mode") ?: 0)
         .put("bilibili_cid", bilibiliCid)
@@ -196,7 +200,7 @@ internal object WebVideoFormats {
         require(list.length() <= 4096) { "Too many video formats" }
         val common = json.optJSONObject("http_headers")
         val tracks = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.mapNotNull { format ->
-            runCatching { track(format, common) }.getOrNull()
+            runCatching { track(format, common, hdr = page.site == "youtube") }.getOrNull()
         }
         val audio = tracks.filter { !it.hasVideo && it.hasAudio }.maxWithOrNull(compareBy<WebVideoTrack> { it.bitrate }.thenBy { cdnPreference(it) }.thenBy { it.formatId })
         // Instagram's progressive acodec=none comes from the site's explicit has_audio=false.
@@ -211,18 +215,24 @@ internal object WebVideoFormats {
                 (silentRedditGif || silentRenderedFile || it.formatId.all(Char::isDigit) || json.optBoolean("browser_explicit_silent")) }
         val playable = tracks.filter { it.hasVideo && (it.hasAudio || audio != null || silent) }
         val preference = compareBy<WebVideoTrack> { it.projectionHint.isNotEmpty() }.thenBy { it.height.toLong() * it.width }
-            .thenBy { it.fps }.thenBy { it.bitrate }.thenBy { cdnPreference(it) }.thenBy { it.sourcePreference }
+            // Headset screens are SDR: YouTube's own SDR grade beats our tone map and costs less bandwidth.
+            // HDR only fills in where no SDR format reaches that size and rate.
+            .thenBy { it.fps }.thenBy { it.dynamicRange == "sdr" }.thenBy { it.bitrate }.thenBy { cdnPreference(it) }.thenBy { it.sourcePreference }
         val video = playable.filter(accepts).maxWithOrNull(preference)
             ?: throw DecoderRejected(playable.maxWithOrNull(preference) ?: error("No compatible video stream"))
         return WebVideoDescriptor(page, json.optString("title", page.id).take(1024), video, if (video.hasAudio) null else audio,
             json.optDouble("duration", 0.0).let { if (it.isFinite() && it > 0) it else 0.0 }, silent = silent)
     }
-    private fun track(f: JSONObject, common: JSONObject?): WebVideoTrack {
+    // YouTube's own app offers HDR (2026-12 Space Pro feedback); the native player tone maps HDR
+    // like local files. Other sites stay SDR: their selections are verified per site.
+    private val hdrRanges = setOf("hdr10", "hdr10+", "hlg")
+    private fun track(f: JSONObject, common: JSONObject?, hdr: Boolean = false): WebVideoTrack {
         val hls = f.optString("protocol") in setOf("m3u8", "m3u8_native")
         require(!f.optBoolean("has_drm") && (hls || f.optString("protocol") in setOf("http", "https")))
         // Android JSONObject coerces the explicit NULL sentinel to the string "null".
         // yt-dlp emits dynamic_range:null for audio; dropping it discards all split video.
-        require((if (f.isNull("dynamic_range")) "sdr" else f.optString("dynamic_range").lowercase(Locale.ROOT)) in setOf("", "sdr"))
+        val range = (if (f.isNull("dynamic_range")) "sdr" else f.optString("dynamic_range").lowercase(Locale.ROOT)).ifEmpty { "sdr" }
+        require(range == "sdr" || hdr && range in hdrRanges)
         require(hls || (f.isNull("fragments") && f.isNull("manifest_url")))
         val headers = LinkedHashMap<String, String>()
         // Format-specific headers override defaults, case insensitively.
@@ -238,6 +248,9 @@ internal object WebVideoFormats {
             }, if (hls) "hls" else "file", f.optString("web_layout"), f.optDouble("quality", 0.0).takeIf { it.isFinite() } ?: 0.0,
             WebVideoRequestHeaders.parse(f), if (f.isNull("browser_manifest")) null else f.getString("browser_manifest"),
             f.optJSONObject("browser_iqiyi"),
-            if (f.isNull("browser_manifest_base")) null else URI(f.getString("browser_manifest_base")))
+            if (f.isNull("browser_manifest_base")) null else URI(f.getString("browser_manifest_base")),
+            f.optJSONObject("bilibili_audio_observation")?.let {
+                BilibiliAudioObservation(it.optLong("at"), it.optInt("status"), it.optString("range", "unknown"), it.optBoolean("redirected"))
+            }, range)
     }
 }

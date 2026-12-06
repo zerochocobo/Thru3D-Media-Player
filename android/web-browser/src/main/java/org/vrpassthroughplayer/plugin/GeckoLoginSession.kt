@@ -307,7 +307,7 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
             val epoch = navigation
             val connection = session?.textInput?.onCreateInputConnection(info)
             ui.post { if (!closed && !paused && epoch == navigation) { editor = connection; editing = connection != null && info.inputType != 0; publish() } }
-            return connection
+            return ImeActivity.wrap(connection)
         }
         override fun onKeyPreIme(code: Int, event: KeyEvent) = session?.textInput?.onKeyPreIme(code, event) ?: false
         override fun onKeyDown(code: Int, event: KeyEvent) = session?.textInput?.onKeyDown(code, event) ?: false

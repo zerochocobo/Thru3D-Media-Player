@@ -17,3 +17,7 @@ Compatible hand tracking supports near/ray pinch grabs and two-hand scaling/rota
 The viewer accepts static PLY (including packed/compressed PLY), SOG, SPZ and SPLAT files from compatible local, SMB and cloud sources. These are viewed as points with covariance/opacity/DC color, not triangle models or walkable imported scenes. Source files are limited to 128 MiB; view budgets sample larger sets (300,000 points at the headset high tier, 120,000 at the low tier, 1.2 million on desktop). Sorting is shared by head direction and projection is per eye. The White Bear Store example and all user splat files remain excluded experience/runtime assets.
 
 The raster projection and asynchronous sorting adapt ReconWorldLab’s MIT GDGS source at revision c22024b33a24e06d8629c654825fabd0485b2dba. Preserve its [full MIT license](../app/godot/addons/gdgs/LICENSE). Thru3D’s adapter supplies the model transform and head-direction ordering; retaining the upstream notice does not change the project GPL license. This is third-party dependency attribution, not a claim of a new external PR contribution.
+
+## 0.19.10 GLB actions
+
+The viewer plays compatible skeletal GLB animation clips, with action selection, loop/shuffle, scrubbing/reset and speed 0.2×–4× (default 1×), plus a 10:1 size preset. Decoration remembers an action per placed copy and restores it per scene. This does not add FBX animation, physics simulation or animated Gaussian splats. User models/animation clips and all example media remain external; existing GDGS/DA360 and importer licenses remain separate.

@@ -713,19 +713,29 @@ uniform float convergence;
 uniform vec2 footprint; // quarter output pixel in source UV when the pair is scaled down, else zero
 uniform vec2 source_size; // visible source pixels: taps stay half a texel inside (a padded decoder buffer)
 uniform bool four_taps;
-uniform int photo_rotation; // Still-only virtual clockwise turns (as warp_frame_body); video sets zero.
+uniform int photo_rotation; // Virtual clockwise turns (as warp_frame_body): a still's, or a video screen's (issue 18).
+uniform bool near_upright; // The near map turns with the picture (stills); false: it is the source's (video).
 uniform int text_count;
 uniform vec4 text_weights0;
 uniform vec4 text_weights1;
 uniform vec4 text_regions[8];
 out vec4 result;
+// The turned picture's UV in the source's.
+vec2 unturn(vec2 p) {
+    if (photo_rotation == 1) return vec2(p.y, 1.0-p.x);
+    if (photo_rotation == 2) return vec2(1.0)-p;
+    if (photo_rotation == 3) return vec2(1.0-p.y, p.x);
+    return p;
+}
 // One filtered tap over the left half, clamped to the model's own centres (as the shader's filter_linear).
 float near_at(vec2 uv) {
+    if (!near_upright) uv = unturn(uv);
     vec2 m = vec2(model);
     vec2 q = clamp(content.xy + uv * content.zw, vec2(0.5) / m, vec2(1.0) - vec2(0.5) / m);
     float n = texture(near_map, vec2(q.x * 0.5, q.y)).r;
     vec2 feather = vec2(2.0) / vec2(size);
     vec2 padding = vec2(abs(shift) * 0.5 * max(convergence, 1.0 - convergence), feather.y);
+    if (!near_upright && photo_rotation % 2 == 1) { feather = feather.yx; padding = padding.yx; } // source UV
     float weight = 0.0;
     for (int i = 0; i < 8; ++i) {
         if (i >= text_count) break;
@@ -737,9 +747,7 @@ float near_at(vec2 uv) {
     return mix(n, convergence, weight);
 }
 vec3 colour(vec2 p) {
-    if (photo_rotation == 1) p = vec2(p.y, 1.0-p.x);
-    else if (photo_rotation == 2) p = vec2(1.0)-p;
-    else if (photo_rotation == 3) p = vec2(1.0-p.y, p.x);
+    p = unturn(p);
     vec2 lo = vec2(0.5) / source_size, hi = vec2(1.0) - lo;
     if (!four_taps || (footprint.x <= 0.0 && footprint.y <= 0.0)) return texture(source, clamp(p, lo, hi) * uv_scale).rgb;
     return 0.25 * (texture(source, clamp(p - footprint, lo, hi) * uv_scale).rgb
@@ -1118,6 +1126,9 @@ struct Slot {
     std::vector<unsigned char> near; // last uploaded mask bytes (2D->3D: the near map)
     std::vector<float> text_regions, text_weights; // immutable source UV protection for this colour token
     GLuint warp = 0;                 // 2D->3D stereo pair (2W x H) of this color
+    // The size `warp` was made at by video edge stretching or the layered fill once a playback set its own
+    // eye cap (warp_limit), else 0: a frame's pair keeps its size when the cap changes under it.
+    int warp_w = 0, warp_h = 0;
     bool opaque_cached = false, opaque_pending = false;
     bool ordered_opaque = false, ordered_opaque_published = false;
     Phase phase = Phase::free;
@@ -1172,6 +1183,9 @@ struct Bridge final {
     bool warp_failed = false;
     // Video pair eye size: the fill warp keeps the source size, edge stretching may scale it.
     int warp_width = 0, warp_height = 0;
+    // The playback's eye-width cap (warp_limit: 2560, or 3840 with "4K full resolution"); 0 until a video
+    // sets one, which leaves stills and older callers as they were.
+    int warp_cap = 0;
     // Native edge stretching: on for Adreno 7xx and newer (Quest 3 4K60: 56.5-57.7 video fps against 58.5-58.7
     // in the eye buffers); XR2 Gen 1 class GPUs keep the shader. `setprop debug.vrpp.stretch.native 0|1` overrides.
     GLuint stretch_2d_prog = 0, stretch_oes_prog = 0, stretch_sampler = 0;
@@ -1207,21 +1221,38 @@ struct Bridge final {
     GLuint ease_window_2d = 0, ease_window_oes = 0, ease_lift_prog = 0, ease_down_prog = 0, ease_across_prog = 0, ease_reach_prog = 0;
     GLuint ease_frame_2d = 0, ease_frame_oes = 0, ease_edges_2d = 0, ease_edges_oes = 0;
     GLuint ease_raw = 0, ease_window = 0, ease_lifted = 0, ease_down = 0, ease_across = 0, ease_highs = 0, ease_fbo = 0, ease_mark = 0;
+    int ease_w = 0, ease_h = 0; // the pair eye size ease_lifted..ease_highs and ease_mark were made for
+    int ease_mark_w = 0, ease_mark_h = 0; // ease_mark: the source-oriented pair
+    int ease_raw_w = 0, ease_raw_h = 0; // the (turned) model size ease_raw and ease_window were made for
     std::vector<unsigned char> ease_near; // near map the lifted maps were built from
-    float ease_half = -1.f, ease_convergence = -1.f;
+    float ease_half = -1.f, ease_convergence = -1.f; int ease_turns = 0;
     uint64_t ease_frames = 0, ease_maps = 0;
     // Video 2D->3D: the near texture's falls are limited for the parallax being shown, as
     // photo_limit_gradient. Steeper falls make the video shader's fixed-point lookup (edge stretch)
     // fold back, and the warp's hole fill reach across the silhouette (fill); both repeat the
     // subject's contour beside it. slot.near keeps the model's map.
     float near_limit_shift = 0.f;
+    // The screen's clockwise quarter turns (GitHub issue 18; RenderBridgeNative.turns): the eyes separate
+    // across the turned picture, so the near map is limited (and faded at the edges) along the turned
+    // picture's rows, and the pair is made in that direction. Only the layered fill and edge stretching
+    // have a turned form; the backward-map fill gives no pair, so the eye-buffer parallax shows it.
+    int view_turns = 0;
+    // Both the limit and the edge fade are symmetric across a row: an odd turn transposes the map for them.
+    template <typename Apply>
+    void along_view_rows(std::vector<float>& plane, int w, int h, int cx, int cy, int cw, int ch, Apply&& apply) const {
+        if (view_turns % 2 == 0) { apply(plane.data(), w, h, cx, cy, cw, ch); return; }
+        std::vector<float> turned(plane.size());
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) turned[static_cast<size_t>(x)*h+y] = plane[static_cast<size_t>(y)*w+x];
+        apply(turned.data(), h, w, cy, cx, ch, cw);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) plane[static_cast<size_t>(y)*w+x] = turned[static_cast<size_t>(x)*h+y];
+    }
     // Flat frame edges (near_edge_fade.h), optional: with the limit, the map is held near the screen plane
     // (edge_plane, the convergence) at the picture's left and right edges.
     bool edge_fade = false; float edge_plane = 0.35f;
     // Foreground scale (near_foreground.h), first: the fade and the limit see the curved map.
     float foreground_exponent = 1.f, foreground_table_plane = 0.35f; std::array<float, 256> foreground_table = quest::near_foreground_table(1.f, 0.35f);
     std::vector<unsigned char> limited_near(const std::vector<unsigned char>& packed) const {
-        const float half = near_limit_shift * 0.5f * content_rect[2] * input_width;
+        const float half = near_limit_shift * 0.5f * (view_turns % 2 ? content_rect[3] * input_height : content_rect[2] * input_width);
         if (half <= 0.f) return packed;
         const int w = input_width, h = input_height;
         std::vector<float> plane(static_cast<size_t>(w) * h);
@@ -1231,8 +1262,10 @@ struct Bridge final {
         const int cy = std::clamp(static_cast<int>(std::lround(content_rect[1] * h)), 0, h - 1);
         const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
         const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
-        if (edge_fade) quest::near_edge_fade(plane.data(), w, cx, cy, cw, ch, near_limit_shift, edge_plane);
-        quest::photo_limit_gradient(plane.data(), w, h, cx, cy, cw, ch, half);
+        along_view_rows(plane, w, h, cx, cy, cw, ch, [&](float* p, int pw, int ph, int x, int y, int xw, int yh) {
+            if (edge_fade) quest::near_edge_fade(p, pw, x, y, xw, yh, near_limit_shift, edge_plane);
+            quest::photo_limit_gradient(p, pw, ph, x, y, xw, yh, half);
+        });
         std::vector<unsigned char> result(packed);
         for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
             const auto value = static_cast<unsigned char>(std::lround(std::clamp(plane[static_cast<size_t>(y)*w+x], 0.f, 1.f) * 255.f));
@@ -1252,7 +1285,9 @@ struct Bridge final {
             const int cy = std::clamp(static_cast<int>(std::lround(content_rect[1] * h)), 0, h - 1);
             const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
             const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
-            quest::near_edge_fade(plane.data(), w, cx, cy, cw, ch, near_limit_shift, edge_plane);
+            along_view_rows(plane, w, h, cx, cy, cw, ch, [&](float* p, int pw, int, int x, int y, int xw, int yh) {
+                quest::near_edge_fade(p, pw, x, y, xw, yh, near_limit_shift, edge_plane);
+            });
         }
         std::vector<unsigned char> result(packed);
         for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
@@ -1940,16 +1975,33 @@ struct Bridge final {
     // 2D->3D: renders the held color's stereo pair from its just-uploaded near map. shift is the
     // eye-width fraction of the full parallax, convergence the near value left on the screen plane.
     // Returns 0 when this GL or source cannot run it (the display keeps its shader parallax).
-    // Edge-stretching pair eye size: the source scaled to fit 2560x2160 (`setprop debug.vrpp.warp.max_width N`
-    // for A/B, read once per bridge).
+    // Edge-stretching pair eye size: the source scaled to fit 2560x2160, or the playback's cap (warp_limit)
+    // within 2160 high (`setprop debug.vrpp.warp.max_width N` for A/B, read whenever the size is worked out).
     void video_warp_size() {
         if (warp_width) return;
-        int cap = 2560;
+        int cap = warp_cap > 0 ? warp_cap : 2560;
         char value[PROP_VALUE_MAX] = {};
         if (__system_property_get("debug.vrpp.warp.max_width", value) > 0) cap = std::clamp(atoi(value), 640, 7680);
         const double scale = std::min({1.0, static_cast<double>(cap) / width, 2160.0 / height});
         warp_width = std::max(2, static_cast<int>(std::lround(width * scale)) & ~1);
         warp_height = std::max(2, static_cast<int>(std::lround(height * scale)) & ~1);
+    }
+    // The playback's eye-width cap, set with each uploaded frame. A new cap takes effect from that frame: its
+    // slot's pair is made again at the new size, while older frames still on show keep theirs (their pairs are
+    // only redrawn at their own size, see pair_size).
+    void warp_limit(jlong token, int cap) {
+        if (cap != warp_cap) { warp_cap = cap; warp_width = warp_height = 0; }
+        if (!token) return;
+        video_warp_size();
+        auto& slot = find(token);
+        if (slot.warp && slot.warp_w > 0 && (slot.warp_w != warp_width * 2 || slot.warp_h != warp_height)) {
+            current(); glDeleteTextures(1, &slot.warp); slot.warp = 0; slot.warp_w = slot.warp_h = 0;
+        }
+    }
+    // A video pair's eye size for this slot: its own where it was made under a playback cap, else the bridge's.
+    void pair_size(const Slot& slot, int& W, int& H) const {
+        W = warp_width; H = warp_height;
+        if (warp_cap > 0 && slot.warp && slot.warp_w > 0) { W = slot.warp_w / 2; H = slot.warp_h; }
     }
     // Edge stretching as a stereo pair of the held color (see stretch_frame_body). 0: not enabled here.
     GLuint stretch(jlong token, float shift, float convergence) {
@@ -1970,7 +2022,7 @@ struct Bridge final {
         if (slot.phase != Phase::held || (!slot.alpha_fence && !slot.alpha_valid) || slot.near.empty())
             throw std::runtime_error("2D->3D stretch requires a held color with a fresh near map");
         video_warp_size();
-        const int W = warp_width, H = warp_height;
+        int W = 0, H = 0; pair_size(slot, W, H);
         State state;
         GLint unit1_2d = 0, unit1_sampler = 0;
         glActiveTexture(GL_TEXTURE1); glGetIntegerv(GL_TEXTURE_BINDING_2D, &unit1_2d); glGetIntegerv(GL_SAMPLER_BINDING, &unit1_sampler);
@@ -1988,6 +2040,7 @@ struct Bridge final {
             if (!slot.warp) {
                 image(slot.warp, W * 2, H);
                 if (glGetError() != GL_NO_ERROR) throw std::runtime_error("2D->3D stretch allocation GL error");
+                if (warp_cap > 0) { slot.warp_w = W * 2; slot.warp_h = H; }
             }
             frame_timer.start();
             target(slot.warp, W * 2, H);
@@ -2004,7 +2057,12 @@ struct Bridge final {
             glActiveTexture(GL_TEXTURE0);
             glUniform1i(glGetUniformLocation(prog, "source"), 0); glUniform1i(glGetUniformLocation(prog, "near_map"), 1);
             glUniform1i(glGetUniformLocation(prog, "four_taps"), stretch_taps == 4 ? 1 : 0);
-            glUniform2i(glGetUniformLocation(prog, "size"), W, H);
+            // A turned screen (issue 18): the eyes separate across the turned picture; the pair stays in the
+            // source's orientation, each eye's texel remapped (stretch_frame_body), the near map the source's.
+            glUniform1i(glGetUniformLocation(prog, "photo_rotation"), view_turns);
+            glUniform1i(glGetUniformLocation(prog, "near_upright"), 0);
+            if (view_turns % 2) glUniform2i(glGetUniformLocation(prog, "size"), H, W);
+            else glUniform2i(glGetUniformLocation(prog, "size"), W, H);
             glUniform2i(glGetUniformLocation(prog, "model"), input_width, input_height);
             glUniform4fv(glGetUniformLocation(prog, "content"), 1, content_rect.data());
             glUniform1f(glGetUniformLocation(prog, "shift"), shift);
@@ -2039,9 +2097,17 @@ struct Bridge final {
     // window, the lifted near of both eyes at a third of the eye size, its fade down the rows and the reach
     // highs. Per frame: the plain pass on every texel, marking in the depth buffer the texels beside a
     // contour, and the precise pass where the depth test lets it (see the shaders for why two passes).
-    GLuint ease_pair(Slot& slot, float shift, float convergence) {
-        const int W = warp_width, H = warp_height, LW = std::max(2, W / 3), LH = std::max(2, H / 3);
+    // turns (video only, view_turns): the fill runs on the picture turned clockwise that many quarters (the
+    // near map and content rectangle turned here, the picture read through the shaders' unturn), and the pair
+    // is written in the source's orientation. A still is turned before (photo_layered) and passes 0.
+    GLuint ease_pair(Slot& slot, float shift, float convergence, int turns = 0) {
+        int PW = 0, PH = 0; pair_size(slot, PW, PH); // the pair's eye, in the source's orientation
+        const bool odd = turns % 2 == 1;
+        const int W = odd ? PH : PW, H = odd ? PW : PH; // the eye the fill works on
+        const int LW = std::max(2, W / 3), LH = std::max(2, H / 3);
         const float half = shift * 0.5f * W; // px each eye moves between nearest and farthest
+        const int input_width = odd ? this->input_height : this->input_width, input_height = odd ? this->input_width : this->input_height;
+        const std::array<float, 4> content_rect = quest::photo_rotated_rect(this->content_rect, turns);
         if (!ease_frame_oes) {
             ease_window_2d = program((std::string(warp_frame_2d) + ease_window_body).c_str());
             ease_window_oes = program((std::string(warp_frame_oes) + ease_window_body).c_str());
@@ -2052,16 +2118,32 @@ struct Bridge final {
             ease_edges_oes = program((std::string(warp_frame_oes) + "#define PRECISE\n" + ease_frame_body).c_str());
             ease_frame_oes = program((std::string(warp_frame_oes) + ease_frame_body).c_str());
         }
-        if (!ease_raw) { // apart from the programs: a still's bridge is lent those (lend_programs)
-            image(ease_raw, input_width * 2, input_height, GL_R8); image(ease_window, input_width, input_height);
-            image(ease_lifted, LW, LH); image(ease_down, LW, LH); image(ease_across, LW, LH); image(ease_highs, LW, LH);
+        if (!ease_fbo) { // apart from the programs: a still's bridge is lent those (lend_programs)
             glGenFramebuffers(1, &ease_fbo); glGenRenderbuffers(1, &ease_mark);
-            glBindRenderbuffer(GL_RENDERBUFFER, ease_mark); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, W * 2, H);
-            if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Layered fill allocation GL error");
+        }
+        if (ease_raw_w != input_width || ease_raw_h != input_height) { // the first map, or a turn across the model's sides
+            for (GLuint* texture : {&ease_raw, &ease_window})
+                if (*texture) { glDeleteTextures(1, texture); *texture = 0; }
+            image(ease_raw, input_width * 2, input_height, GL_R8); image(ease_window, input_width, input_height);
+            if (glGetError() != GL_NO_ERROR) { ease_raw_w = ease_raw_h = 0; throw std::runtime_error("Layered fill map allocation GL error"); }
+            ease_raw_w = input_width; ease_raw_h = input_height; ease_near.clear();
+        }
+        if (ease_w != W || ease_h != H) { // the first pair, a playback cap changed (warp_limit), or a turn
+            for (GLuint* texture : {&ease_lifted, &ease_down, &ease_across, &ease_highs})
+                if (*texture) { glDeleteTextures(1, texture); *texture = 0; }
+            image(ease_lifted, LW, LH); image(ease_down, LW, LH); image(ease_across, LW, LH); image(ease_highs, LW, LH);
+            if (glGetError() != GL_NO_ERROR) { ease_w = ease_h = 0; throw std::runtime_error("Layered fill allocation GL error"); }
+            ease_w = W; ease_h = H; ease_near.clear();
+        }
+        if (ease_mark_w != PW || ease_mark_h != PH) {
+            glBindRenderbuffer(GL_RENDERBUFFER, ease_mark); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, PW * 2, PH);
+            if (glGetError() != GL_NO_ERROR) { ease_mark_w = ease_mark_h = 0; throw std::runtime_error("Layered fill mark allocation GL error"); }
+            ease_mark_w = PW; ease_mark_h = PH;
         }
         if (!slot.warp) {
-            image(slot.warp, W * 2, H);
+            image(slot.warp, PW * 2, PH);
             if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Layered fill pair allocation GL error");
+            if (warp_cap > 0) { slot.warp_w = PW * 2; slot.warp_h = PH; }
         }
         const auto bind = [](int unit, GLuint texture) { glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(unit)); glBindTexture(GL_TEXTURE_2D, texture); glActiveTexture(GL_TEXTURE0); };
         const auto source = [&](GLuint prog) { // the picture on unit 0
@@ -2081,11 +2163,23 @@ struct Bridge final {
             glUniform1f(glGetUniformLocation(prog, "tau"), 0.035f); glUniform1f(glGetUniformLocation(prog, "bias"), 0.5f);
         };
         const float rho = 2.f;
-        if (slot.near != ease_near || half != ease_half || convergence != ease_convergence) {
+        if (slot.near != ease_near || half != ease_half || convergence != ease_convergence || turns != ease_turns) {
             map_timer.start();
             const float columns = content_rect[2] * input_width / W; // model columns per pair px
             glBindTexture(GL_TEXTURE_2D, ease_raw);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, input_width * 2, input_height, GL_RED, GL_UNSIGNED_BYTE, curved_near(slot.near).data());
+            std::vector<unsigned char> curved = curved_near(slot.near);
+            if (turns) { // into the turned model (both halves, as packed)
+                const int sw = this->input_width, sh = this->input_height;
+                std::vector<unsigned char> turned(curved.size());
+                for (int y = 0; y < sh; ++y) for (int x = 0; x < sw; ++x) {
+                    const auto [tx, ty] = quest::photo_rotated_pixel(x, y, sw, sh, turns);
+                    const unsigned char value = curved[static_cast<size_t>(y) * sw * 2 + x];
+                    turned[static_cast<size_t>(ty) * input_width * 2 + tx] = value;
+                    turned[static_cast<size_t>(ty) * input_width * 2 + input_width + tx] = value;
+                }
+                curved.swap(turned);
+            }
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, input_width * 2, input_height, GL_RED, GL_UNSIGNED_BYTE, curved.data());
             // window: only the model rows and columns the picture covers
             target(ease_window, input_width, input_height);
             const int sx = static_cast<int>(std::floor(content_rect[0] * input_width)), sy = static_cast<int>(std::floor(content_rect[1] * input_height));
@@ -2095,6 +2189,7 @@ struct Bridge final {
             GLuint prog = slot.decoder_texture ? ease_window_oes : ease_window_2d;
             glUseProgram(prog); source(prog); model(prog); bind(1, ease_raw);
             glUniform1i(glGetUniformLocation(prog, "near_map"), 1);
+            glUniform1i(glGetUniformLocation(prog, "turns"), turns); // set on every use: the programs are shared with stills
             glUniform1i(glGetUniformLocation(prog, "win"), std::max(1, static_cast<int>(std::ceil(8.f * columns))));
             glUniform1i(glGetUniformLocation(prog, "reach"), static_cast<int>(std::ceil((1.f + rho * (half + 1.f)) * columns)) + 1);
             glUniform1f(glGetUniformLocation(prog, "eps"), 0.022f);
@@ -2134,14 +2229,14 @@ struct Bridge final {
             glDrawArrays(GL_TRIANGLES, 0, 3);
             map_timer.stop();
             if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Layered fill map GL error");
-            ease_near = slot.near; ease_half = half; ease_convergence = convergence; ease_maps++; warp_maps++;
+            ease_near = slot.near; ease_half = half; ease_convergence = convergence; ease_turns = turns; ease_maps++; warp_maps++;
         }
         frame_timer.start();
         glBindFramebuffer(GL_FRAMEBUFFER, ease_fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, slot.warp, 0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, ease_mark);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) throw std::runtime_error("Layered fill pair framebuffer incomplete");
-        glViewport(0, 0, W * 2, H); glBindVertexArray(vao);
+        glViewport(0, 0, PW * 2, PH); glBindVertexArray(vao);
         bind(1, ease_across); bind(2, ease_highs); bind(3, ease_raw); bind(4, ease_window);
         glEnable(GL_DEPTH_TEST);
         for (int pass = 0; pass < 2; ++pass) {
@@ -2153,6 +2248,7 @@ struct Bridge final {
             glUniform2i(glGetUniformLocation(prog, "size"), W, H);
             glUniform1f(glGetUniformLocation(prog, "shift"), shift); glUniform1f(glGetUniformLocation(prog, "convergence"), convergence);
             glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
+            glUniform1i(glGetUniformLocation(prog, "turns"), turns);
             // 0: every texel, writing the mark. 1: the triangle lies at 0.5, so only marked texels (1) pass.
             glDepthFunc(pass == 0 ? GL_ALWAYS : GL_LESS); glDepthMask(pass == 0 ? GL_TRUE : GL_FALSE);
             glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -2191,7 +2287,7 @@ struct Bridge final {
                 glActiveTexture(GL_TEXTURE0);
                 glGetIntegerv(GL_DEPTH_FUNC, &depth_func); glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
                 glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer); glGetIntegerv(GL_SCISSOR_BOX, scissor);
-                try { pair = ease_pair(slot, shift, convergence); }
+                try { pair = ease_pair(slot, shift, convergence, view_turns); }
                 catch (const std::exception& failure) {
                     ease_failed = true; pair = 0;
                     __android_log_print(ANDROID_LOG_WARN, "QuestRenderBridge", "Layered fill unavailable, the backward-map fill stays: %s", failure.what());
@@ -2207,6 +2303,7 @@ struct Bridge final {
             }
             if (pair) return pair;
         }
+        if (view_turns != 0) return 0; // no turned backward-map fill: the eye-buffer parallax shows the turned screen
         if (width > 2560 || height > 2160) {
             // 4K: off by default since 5e94fee4 (the compute fill at a 2560 pair showed 38 of 60 fps).
             // `setprop debug.vrpp.fill.4k 1` warps at the edge-stretching pair size for A/B.
@@ -2286,7 +2383,7 @@ struct Bridge final {
             glUniform1i(glGetUniformLocation(photo_unturn_prog, "source"), 0); glUniform1i(glGetUniformLocation(photo_unturn_prog, "turns"), turns);
             glUniform2i(glGetUniformLocation(photo_unturn_prog, "size"), width, height);
             glDrawArrays(GL_TRIANGLES, 0, 3);
-            glDeleteTextures(1, &slot.warp); slot.warp = upright;
+            glDeleteTextures(1, &slot.warp); slot.warp = upright; slot.warp_w = slot.warp_h = 0;
             if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Photo layered fill upright GL error");
         }
         return slot.warp;
@@ -2321,6 +2418,7 @@ struct Bridge final {
         glUniform1f(glGetUniformLocation(prog, "shift"), 2.f * half / width);
         glUniform1f(glGetUniformLocation(prog, "convergence"), convergence);
         glUniform1i(glGetUniformLocation(prog, "photo_rotation"), photo_rotation);
+        glUniform1i(glGetUniformLocation(prog, "near_upright"), 1);
         glUniform1i(glGetUniformLocation(prog, "text_count"), 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Photo stretch GL error");
@@ -2819,7 +2917,7 @@ jint photo_stereo(const unsigned char* rgba, int w, int h, const float* near, in
             __android_log_print(ANDROID_LOG_WARN, "QuestPhotoStereo", "Layered fill unavailable, the compute fill stays: %s", failure.what());
             layered = false;
             while (glGetError() != GL_NO_ERROR) {}
-            if (slot.warp) { glDeleteTextures(1, &slot.warp); slot.warp = 0; }
+            if (slot.warp) { glDeleteTextures(1, &slot.warp); slot.warp = 0; slot.warp_w = slot.warp_h = 0; }
             if (slot.alpha_fence) { glDeleteSync(slot.alpha_fence); slot.alpha_fence = nullptr; }
             slot.alpha_valid = false;
             right = limited;
@@ -2840,7 +2938,7 @@ jint photo_stereo(const unsigned char* rgba, int w, int h, const float* near, in
         token = ++photo_gpu.next_token;
         if (token <= 0) token = photo_gpu.next_token = 1;
         photo_gpu.pairs[token] = {slot.warp, w * 2, h, photo_gpu.shared_with, nullptr, 0};
-        slot.warp = 0; // the registry owns it now; the readback above finished its writes
+        slot.warp = 0; slot.warp_w = slot.warp_h = 0; // the registry owns it now; the readback above finished its writes
     }
     __android_log_print(ANDROID_LOG_INFO, "QuestPhotoStereo", "%dx%d %s %s pair=%d passes=[%s]", w, h, stretch ? "stretch" : layered ? "layered" : "fill", steps, token,
                         stretch || layered ? "" : bridge.photo_passes.c_str());
@@ -2980,8 +3078,9 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_freezePair(JNIEnv* env, j
             throw std::runtime_error("Freeze requires one complete held display pair and no previous snapshot");
         const bool warp = warped == JNI_TRUE;
         if (warp && !slot.warp) throw std::runtime_error("Frozen stereo warp unavailable");
-        const int width = warp ? b.warp_width * 2 : b.width;
-        const int height = warp ? b.warp_height : b.height;
+        int pair_w = 0, pair_h = 0; b.pair_size(slot, pair_w, pair_h);
+        const int width = warp ? pair_w * 2 : b.width;
+        const int height = warp ? pair_h : b.height;
         const auto started = std::chrono::steady_clock::now();
         State state;
         auto frozen = std::make_unique<FrozenFrame>();
@@ -3400,6 +3499,18 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_foreground(JNIEnv* env, j
     } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
 }
 extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_turns(JNIEnv* env, jclass, jlong id, jint turns) {
+    try {
+        if (turns < 0 || turns > 3) throw std::runtime_error("Invalid 2D->3D quarter turns");
+        std::lock_guard<std::mutex> guard(registry_mutex); auto& bridge = find(id);
+        if (bridge.view_turns != turns) {
+            bridge.view_turns = turns;
+            bridge.map_half = -1.f; // the warp map follows the re-limited texture
+        }
+        return JNI_TRUE;
+    } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
+}
+extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_edgeFade(JNIEnv* env, jclass, jlong id, jboolean enabled, jfloat plane) {
     try {
         if (!std::isfinite(plane) || plane < 0.f || plane > 1.f) throw std::runtime_error("Invalid edge fade plane");
@@ -3425,6 +3536,13 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_stretch(JNIEnv* env, jcla
             throw std::runtime_error("2D->3D stretch parameters invalid");
         std::lock_guard<std::mutex> guard(registry_mutex); return static_cast<jint>(find(id).stretch(token, shift, convergence));
     } catch (const std::exception& e) { error(env, e.what()); return 0; }
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_warpLimit(JNIEnv* env, jclass, jlong id, jlong token, jint cap) {
+    try {
+        if (cap < 640 || cap > 7680) throw std::runtime_error("2D->3D eye cap invalid");
+        std::lock_guard<std::mutex> guard(registry_mutex); find(id).warp_limit(token, cap); return JNI_TRUE;
+    } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
 }
 extern "C" JNIEXPORT jintArray JNICALL
 Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_warpSize(JNIEnv* env, jclass, jlong id) {

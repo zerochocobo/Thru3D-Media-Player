@@ -125,8 +125,8 @@ static func average_gap(average: float, gap: float) -> float:
 
 ## Time constant of each halo easing stage: a share of the average sample gap for a steady
 ## picture, down to HALO_CUT_TAU for a cut.
-static func halo_tau(average: float, jump: float) -> float:
-	var steady := clampf(average * HALO_TAU_SHARE, HALO_TAU_LIMITS.x, HALO_TAU_LIMITS.y)
+static func halo_tau(average: float, jump: float, share := HALO_TAU_SHARE) -> float:
+	var steady := clampf(average * share, HALO_TAU_LIMITS.x, HALO_TAU_LIMITS.y)
 	return lerpf(steady, minf(HALO_CUT_TAU, steady), smoothstep(HALO_JUMP_STEADY, HALO_JUMP_CUT, jump))
 
 

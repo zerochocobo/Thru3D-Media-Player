@@ -92,7 +92,10 @@ func load_catalog() -> void:
 		var rows: Array = []
 		for row in kept[place]:
 			if rows.size() < MAX_PLACED and row is Dictionary and items.has(str(row.get("item", ""))) and _numbers(row.get("at"), 8) and float(row.at[7]) > 0.0:
-				rows.append({"item": str(row.item), "at": row.at})
+				var placement := {"item": str(row.item), "at": row.at}
+				var animation := animation_config(row.get("animation"))
+				if not animation.is_empty(): placement["animation"] = animation
+				rows.append(placement)
 		if not rows.is_empty(): places[str(place)] = rows
 
 func save_catalog() -> bool:
@@ -197,6 +200,13 @@ func remember_up(id: String, up: Array) -> void:
 
 func placed(place: String) -> Array:
 	return places.get(place, [])
+
+static func animation_config(value: Variant) -> Dictionary:
+	if not value is Dictionary: return {}
+	var random: Variant = value.get("random", false)
+	if random is bool and random: return {"random": true}
+	var clip: Variant = value.get("clip")
+	return {"clip": str(clip)} if (clip is String or clip is StringName) and not str(clip).is_empty() else {}
 
 static func pack(local: Transform3D) -> Array:
 	var turn := local.basis.orthonormalized().get_rotation_quaternion()
@@ -364,7 +374,9 @@ func remove(ids: Array, cache_dir: String = "") -> bool:
 		if not items.has(str(id)): continue
 		var path := source_path(str(id))
 		if not cache_dir.is_empty():
-			for tier in ["prop-low", "prop-high"]: Cache.remove(Cache.key(path, tier), cache_dir)
+			for tier in ["prop-low", "prop-high"]:
+				Cache.remove(Cache.key(path, tier), cache_dir)
+				if path.get_extension().to_lower() == "glb": Cache.remove(Cache.key(path, Cache.viewer_tier(tier)), cache_dir)
 		DirAccess.remove_absolute(path)
 		if FileAccess.file_exists(thumbnail_path(str(id))): DirAccess.remove_absolute(thumbnail_path(str(id)))
 		items.erase(str(id))

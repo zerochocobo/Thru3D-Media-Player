@@ -18,8 +18,8 @@ import kotlin.math.roundToInt
 internal object PanoramaDepth {
     const val WIDTH = 1036
     const val HEIGHT = 518
-    // One eye of the pair: 4096 x 2048, as the photo pairs' largest edge (the picture layer and Godot's
-    // checks take a 8192 x 2048 pair). Above that the depth map has no detail to add.
+    // The complete SBS fallback fits the picture layer at 8192 x 2048.
+    // PanoramaRegions adds original-resolution colour to the current view.
     private const val EYE_WIDTH = 4096
     /** [PhotoDepthStore] variant: the OpenCL and Vulkan graphs are one network, so either headset reuses it. */
     private const val STORE_VARIANT = "da360-1036x518-v1"
@@ -27,7 +27,7 @@ internal object PanoramaDepth {
     /** A whole sphere: about 2:1. */
     fun shape(width: Int, height: Int): Boolean = width > 0 && height > 0 && width.toFloat() / height in 1.9f..2.1f
 
-    private fun orientation(source: File) = Matrix().apply { when (PhotoBitmap.orientation(source)) {
+    fun orientationMatrix(orientation: Int) = Matrix().apply { when (orientation) {
         2 -> setScale(-1f, 1f); 3 -> setRotate(180f); 4 -> setScale(1f, -1f)
         5 -> { setRotate(90f); postScale(-1f, 1f) }; 6 -> setRotate(90f)
         7 -> { setRotate(90f); postScale(1f, -1f) }; 8 -> setRotate(270f)
@@ -45,7 +45,7 @@ internal object PanoramaDepth {
         var result: Bitmap? = null
         try {
             // Both calls hand back their input when nothing changes (no rotation; already the asked size).
-            upright = Bitmap.createBitmap(original, 0, 0, original.width, original.height, orientation(source), true)
+            upright = Bitmap.createBitmap(original, 0, 0, original.width, original.height, orientationMatrix(PhotoBitmap.orientation(source)), true)
             require(shape(upright.width, upright.height)) { "PANORAMA_SHAPE" }
             result = Bitmap.createScaledBitmap(upright, width, height, true)
             return result
@@ -55,7 +55,7 @@ internal object PanoramaDepth {
         }
     }
 
-    private class Colour(val key: String, val rgba: ByteBuffer, val width: Int, val height: Int)
+    private class Colour(val key: String, val rgba: ByteBuffer, val width: Int, val height: Int, val originalWidth: Int, val originalHeight: Int)
     private var colour: Colour? = null
     /** Strength changes warp the kept colour again without decoding the file (an 8K picture: ~0.5 s). */
     @Synchronized fun releaseColour() { colour = null }
@@ -72,7 +72,7 @@ internal object PanoramaDepth {
             val rgba = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.LITTLE_ENDIAN)
             bitmap.copyPixelsToBuffer(rgba)
             rgba.rewind()
-            return Colour(key, rgba, width, height).also { colour = it }
+            return Colour(key, rgba, width, height, maxOf(bounds.outWidth, bounds.outHeight), minOf(bounds.outWidth, bounds.outHeight)).also { colour = it }
         } finally { bitmap.recycle() }
     }
 
@@ -143,6 +143,10 @@ internal object PanoramaDepth {
             } finally { temporary.delete() }
             // One pair per picture: another strength makes the old one useless.
             directory.listFiles()?.filter { it.name.startsWith("pano-stereo-") && it != target }?.forEach { it.delete() }
+        }
+        if (picture.originalWidth > EYE_WIDTH) {
+            val original = File(directory, "regions.t3di").takeIf { it.isFile } ?: source
+            result.put("detail_source", original.path).put("detail_width", picture.originalWidth).put("detail_height", picture.originalHeight)
         }
         return result.put("path", depthFile.path).put("width", WIDTH).put("height", HEIGHT).put("rect", JSONArray(listOf(0.0, 0.0, 1.0, 1.0)))
             .put("depth_model", "panorama").put("stereo_path", target.path).put("stereo_width", w * 2).put("stereo_height", h)

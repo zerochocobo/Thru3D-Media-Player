@@ -241,17 +241,18 @@ uniform bool crown_volume_normals = true;
 #include "res://shaders/private_beach/moving_shadow.gdshaderinc"
 varying vec3 world_position;
 varying vec3 world_normal;
-varying vec3 world_tangent;
-varying vec3 world_binormal;
+varying vec3 light_front;
+varying vec3 light_back;
+varying vec2 sun_direct;
 void vertex() {
 	world_position=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
 	world_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
-	world_tangent=normalize((MODEL_MATRIX*vec4(TANGENT,0.0)).xyz);
-	world_binormal=normalize((MODEL_MATRIX*vec4(BINORMAL,0.0)).xyz);
+	float facing=dot(world_normal,moving_light_direction);
+	sun_direct=vec2(max(facing,0.0)+.18*max(-facing,0.0),max(-facing,0.0)+.18*max(facing,0.0))*moving_direct_mix;
+	light_front=ambient_irradiance(world_normal)*UV2.x+local_light(world_position,world_normal);
+	light_back=ambient_irradiance(-world_normal)*UV2.x+local_light(world_position,-world_normal);
 }
 void fragment() {
-	vec3 n=normalize(world_normal)*(FRONT_FACING ? 1.0 : -1.0);
-	float facing=dot(n,moving_light_direction);
 	vec3 albedo=COLOR.rgb;
 	if (UV.x>=0.0) {
 		if (texture(leaf_alpha,UV).r<.45) discard;
@@ -259,11 +260,9 @@ void fragment() {
 		if (OUTPUT_IS_SRGB) leaf=decode_srgb(leaf);
 		albedo*=leaf*vec3(.72,.82,.72);
 	}
-	facing=dot(n,moving_light_direction);
-	float direct=(max(facing,0.0)+.18*max(-facing,0.0))*moving_visibility(world_position,normalize(world_normal))*sun_visibility(world_position)*moving_direct_mix;
-	vec3 color=albedo*(ambient_irradiance(n)*UV2.x+beach_day_sun()*direct+local_light(world_position,n));
+	float direct=(FRONT_FACING ? sun_direct.x : sun_direct.y)*moving_visibility(world_position,normalize(world_normal))*sun_visibility(world_position);
+	vec3 color=albedo*((FRONT_FACING ? light_front : light_back)+beach_day_sun()*direct);
 	ALBEDO=OUTPUT_IS_SRGB ? encode_srgb(color) : color;
-
 if (moving_shadow_debug) ALBEDO=vec3(moving_visibility(world_position,normalize(world_normal)));
 if (moving_shadow_sample_debug) { vec3 q=(moving_shadow_near_view*vec4(moving_shadow_probe,1)).xyz; float stored=moving_decode(textureLod(moving_shadow_near,vec2(q.x,-q.y)/moving_shadow_extent.x+.5,0.0).rgb); ALBEDO=vec3(clamp((stored+q.z+2.0)/4.0,0.0,1.0),moving_visibility(moving_shadow_probe,vec3(0,1,0)),-q.z/1000.0); }
 }

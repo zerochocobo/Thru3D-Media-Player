@@ -115,6 +115,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun favorites_vault_begin(operation: String, path: String, password: String, payload: String): Int =
         if (closed.get()) 0 else favoritesTasks.begin(operation, path, password, payload)
     @UsedByGodot fun favorites_vault_result(id: Int): String = favoritesTasks.take(id)
+    /** Settings > Diagnostic log. Sent before [set_playback_privacy], which saves a pending crash report. */
+    @UsedByGodot fun set_crash_report_save(enabled: Boolean) { CrashRecords.saveToDownload = enabled }
     @UsedByGodot fun set_playback_privacy(mode: String, protectedFavorites: Boolean) {
         PlaybackPrivacy.mode = mode.takeIf { it in setOf("all", "local", "none") } ?: "none"
         PlaybackPrivacy.protectedFavorites = protectedFavorites
@@ -223,6 +225,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
     @UsedByGodot fun panorama_browser_pause(paused: Boolean) { if (!closed.get()) panoramaBrowser.pause(paused) }
     @UsedByGodot fun panorama_regions_open(path: String): Int = if (closed.get()) 0 else panoramaRegions.open(path)
+    @UsedByGodot fun panorama_stereo_regions_open(path: String, strength: Double): Int =
+        if (closed.get() || !strength.isFinite() || strength !in 0.0..2.0) 0 else panoramaRegions.open(path, strength.toFloat())
     @UsedByGodot fun panorama_regions_status(id: Int): String = if (closed.get()) "{}" else panoramaRegions.snapshot(id)
     @UsedByGodot fun panorama_regions_request(id: Int, column: Int, row: Int): Boolean = !closed.get() && panoramaRegions.request(id, column, row)
     @UsedByGodot fun panorama_regions_close(id: Int) { if (!closed.get()) panoramaRegions.release(id) }
@@ -973,6 +977,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Video 2D->3D steady edges (with edge stretching): depth contours follow the picture's own. */
     @UsedByGodot fun set_depth_edge_steady(enabled: Boolean) { mpv.setDepthSteady(enabled); WebBrowserDepthBridge.steadyChanged() }
     @UsedByGodot fun set_depth_edge_fade(enabled: Boolean) { mpv.setDepthFade(enabled); WebBrowserDepthBridge.steadyChanged() }
+    /** Video 2D->3D "4K full resolution": pairs up to 3840 wide an eye; playing videos follow from their next frame. */
+    @UsedByGodot fun set_depth_full_size(enabled: Boolean) { MpvVideoBridge.depthFullSize = enabled }
     @UsedByGodot fun set_depth_text_protection(enabled: Boolean) { mpv.setTextProtection(enabled) }
     @Volatile private var rvmModel = "fast"
     /** "fast" (default) or "quality"; Alpha sessions opened afterwards use it. */
@@ -1283,6 +1289,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         !closed.get() && mpv.setDepthView(id, shift, convergence)
     @UsedByGodot fun set_mpv_depth_foreground(id: Int, scale: Double): Boolean =
         !closed.get() && mpv.setDepthForeground(id, scale)
+    @UsedByGodot fun set_mpv_depth_turns(id: Int, turns: Int): Boolean =
+        !closed.get() && mpv.setDepthTurns(id, turns)
     @UsedByGodot fun set_mpv_portrait_depth(id: Int, enabled: Boolean): Boolean =
         !closed.get() && mpv.setPortraitDepth(id, enabled)
     @UsedByGodot fun claim_mpv_pair(id: Int, token: Long): String = if (closed.get()) "" else mpv.claim(id, token)
@@ -1479,6 +1487,24 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
 
     /** The system keyboard's own text and caret; see [SystemKeyboardDraft]. */
     @UsedByGodot fun system_keyboard_draft(): String = keyboardDraft.read()
+
+    /** PICO only: raw controller blocks read past XR focus; see [PicoInputNative]. */
+    @UsedByGodot fun pico_controller_sample(): ByteArray = PicoInputNative.read()
+
+    /** Keyboard edits so far, Godot fields and Gecko fields together. */
+    @UsedByGodot fun ime_activity(): Long = keyboardDraft.edits + ImeActivity.count
+
+    /** Closes the system keyboard whichever view of this activity it serves. */
+    @UsedByGodot fun hide_system_keyboard() {
+        val host = activity ?: return
+        host.runOnUiThread {
+            runCatching {
+                val manager = host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                val token = host.currentFocus?.windowToken ?: host.window?.decorView?.windowToken
+                if (token != null) manager.hideSoftInputFromWindow(token, 0)
+            }
+        }
+    }
 
     private fun close() {
         keyboardDraft.close()

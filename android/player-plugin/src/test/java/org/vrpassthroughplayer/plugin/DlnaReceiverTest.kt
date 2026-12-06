@@ -19,6 +19,13 @@ class DlnaReceiverTest {
     private fun start(r: DlnaRenderer): Long {
         set(r); play(r); val id = r.poll().getLong("pending_token"); r.accept(id); return id
     }
+    @Test fun senderAgentIsPrintableAndBounded() {
+        assertEquals("okhttp/4.12.0", DlnaReceiver.senderAgent(mapOf("user-agent" to "okhttp/4.12.0")))
+        assertEquals("Linux UPnP/1.0", DlnaReceiver.senderAgent(mapOf("server" to "Linux\u0000 UPnP/1.0\n")))
+        assertEquals(96, DlnaReceiver.senderAgent(mapOf("user-agent" to "x".repeat(300)))!!.length)
+        assertNull(DlnaReceiver.senderAgent(mapOf("user-agent" to "\u0001\u0002")))
+        assertNull(DlnaReceiver.senderAgent(emptyMap()))
+    }
     @Test fun presetBeforePlayIsReportedAndConsumedOnlyAfterAcceptance() {
         val r = DlnaRenderer(); set(r)
         val uri = "http://192.168.0.5/next.mp4?a=1&b=2"

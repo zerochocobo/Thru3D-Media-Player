@@ -125,3 +125,7 @@ Featured Sites adds Migu Video, with Play (Beta) for compatible on-demand materi
 ## 0.19.7 saved logins and toolbars
 
 Browser logins can be saved encrypted and autofilled. Wide windows use two toolbar rows, and cinema toolbar placement is remembered when re-entering after turning the head. Saved credentials and private browsing records are not part of the source distribution. CCTV Featured Sites and eligible Play (Beta) flows, Migu sports highlights, iQIYI short videos and selected silent MP4s retain document/source ownership and format gates. Local fixtures do not certify arbitrary website videos or accounts.
+
+## 0.19.10 streaming
+
+Eligible YouTube sources can open in the native player up to 4K. Compatible HDR sources are accepted with SDR preferred at equal resolution/frame rate; this is not a claim of native HDR headset output. The FFmpeg patch preserves VP9 container PQ/HLG markings where a decoder reports SDR, and passes source frame rate to MediaCodec for system policy. PICO enhancement still depends on the device/system decision. Larger HLS segments are accepted; playlists referring to the sender’s loopback are interpreted using their original playlist host. Unreachable sender segments report guidance rather than a general codec claim.

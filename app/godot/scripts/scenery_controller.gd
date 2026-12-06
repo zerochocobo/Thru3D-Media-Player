@@ -305,6 +305,7 @@ func _command(operation: String,value: Variant) -> void:
 			if app.scene_decor.put(str(value)): menu.dismiss()
 		"decor_add": _begin_prop_import(str(value))
 		"decor_take_back": app.scene_decor.take_back(str(value))
+		"decor_animation": app.scene_decor.set_animation(int(value.instance), value.animation)
 		"decor_remove": app.scene_decor.remove(value)
 		"decor_notice_seen": app.scene_decor.seen_notice()
 		"decor_enter":

@@ -22,6 +22,8 @@ class FakePlatform extends RefCounted:
 	func comic_reader_status(value: int, _revision: int) -> String:
 		return JSON.stringify({"epoch": value, "revision": 1, "state": "recognizing"})
 class FakePhoto extends Node3D:
+	func active_mirror() -> Vector2i: return Vector2i.ZERO
+	func mirror_uv(uv: Vector2) -> Vector2: return uv
 	var platform := FakePlatform.new()
 	var geometry := 0
 	var stereo_sbs := false

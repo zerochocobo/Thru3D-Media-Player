@@ -76,6 +76,33 @@ class WebVideoSitesTest {
         item.put("dynamic_range", "hdr10")
         assertThrows(Exception::class.java) { WebVideoFormats.select(page, info) { true } }
     }
+    @Test fun youtubePrefersSdrAndFallsBackToHdrOtherSitesStaySdr() {
+        fun video(id: String, range: Any, codec: String, height: Int, fps: Double, tbr: Double) = JSONObject()
+            .put("format_id", id).put("url", "https://cdn.test/$id.webm").put("protocol", "https").put("ext", "webm")
+            .put("vcodec", codec).put("acodec", "none").put("width", height * 16 / 9).put("height", height)
+            .put("fps", fps).put("tbr", tbr).put("dynamic_range", range)
+        val audio = JSONObject().put("format_id", "251").put("url", "https://cdn.test/a.webm").put("protocol", "https")
+            .put("ext", "webm").put("vcodec", "none").put("acodec", "opus").put("tbr", 130.0).put("dynamic_range", JSONObject.NULL)
+        val formats = org.json.JSONArray().put(audio)
+            .put(video("313", "SDR", "vp9", 2160, 60.0, 20000.0))
+            .put(video("337", "HDR10", "vp09.02.51.10.01.09.16.09.00", 2160, 60.0, 18000.0))
+            .put(video("401", "HLG", "av01.0.13M.10.0.110.09.18.09.0", 1080, 60.0, 9000.0))
+            .put(video("303", "SDR", "vp9", 1080, 60.0, 4000.0))
+        val info = JSONObject().put("formats", formats)
+        val youtube = WebVideoFormats.select(WebVideoPage.parse("https://www.youtube.com/watch?v=jNQXAC9IVRw"), info) { true }
+        assertEquals("313", youtube.video.formatId)
+        assertEquals("sdr", youtube.video.dynamicRange)
+        assertEquals("251", youtube.audio!!.formatId)
+        val other = WebVideoFormats.select(WebVideoPage.parse("https://v.qq.com/x/page/q326831cny0.html"), info) { true }
+        assertEquals("313", other.video.formatId)
+        assertEquals("sdr", other.video.dynamicRange)
+        // Without an SDR format at that size and rate, HDR fills in; Dolby Vision stays out.
+        formats.remove(1)
+        formats.put(video("dv", "DV", "dvh1.05.06", 2160, 60.0, 30000.0))
+        val fallback = WebVideoFormats.select(WebVideoPage.parse("https://www.youtube.com/watch?v=jNQXAC9IVRw"), info) { true }
+        assertEquals("337", fallback.video.formatId)
+        assertEquals("hdr10", fallback.video.dynamicRange)
+    }
     @Test fun declaredLayoutsDoNotConflateEquirectangularAndFisheye() {
         assertEquals(1, WebVideoPageProjection.parse("STEREO_180_LR")!!.getInt("geometry"))
         assertEquals(2, WebVideoPageProjection.parse("STEREO_180_LR")!!.getInt("stereo_mode"))

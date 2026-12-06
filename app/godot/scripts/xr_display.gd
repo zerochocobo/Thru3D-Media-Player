@@ -37,8 +37,27 @@ func attach_backdrop(parent: Node3D) -> void:
 	_panorama_backdrop = material
 	backdrop.material_override = material
 	backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	set_backdrop_last(true)
 	backdrop.visible = false
 	parent.add_child(backdrop)
+
+## GLES3 sorts opaque draws by a coarse depth from the eyes to each object's centre. This sphere is
+## centred on the eyes, so it came first: every eye pixel ran the sky shader (the beach's clouds and
+## time of day) and the scene then painted over it. Sorted last, the depth test drops it wherever the
+## scene covers it, as the engine's own sky is. Debug A/B: perf_tune backdrop_last.
+func set_backdrop_last(last: bool) -> void:
+	if backdrop: backdrop.sorting_offset = -1.0e7 if last else 0.0
+
+## Debug A/B only (perf_tune render_fraction): a fixed eye-buffer fraction that wins over the
+## render scale policy below; below 0 returns to the policy.
+var debug_render_fraction := -1.0
+func set_render_fraction(fraction: float) -> void:
+	debug_render_fraction = fraction
+	_apply_render_region()
+
+## Debug A/B only (perf_tune backdrop_hidden): no render layer, so no camera draws the sphere.
+func set_backdrop_hidden(hidden: bool) -> void:
+	if backdrop: backdrop.layers = 0 if hidden else 1
 
 func set_video_layer(active: bool) -> void:
 	if active == video_layer: return
@@ -48,6 +67,7 @@ func set_video_layer(active: bool) -> void:
 func set_menu_layers(active: bool) -> void:
 	if active == menu_layers: return
 	menu_layers = active
+	_scale_hold = SCALE_HOLD_USEC; _scale_raised = false
 	if environment: _set_background(applied_passthrough)
 
 func set_book_layers(active: bool) -> void:
@@ -224,7 +244,129 @@ var performance_demand := false
 func set_performance_demand(high: bool) -> void:
 	if high == performance_demand: return
 	performance_demand = high
+	_climb = 0; _short_windows = 0
 	if xr != null and xr.is_initialized(): apply_performance_levels()
+
+## PICO keeps the requested clocks even while the app misses frames (PICO 4, 2026-12-05, menus
+## hidden: beach 52 fps at sustained-high and 65 at boost, cinema with its menu open 56 and 70; 20
+## minutes of beach at boost, unworn, held 587 MHz at 66-69 °C and 72 fps). There, two straight
+## seconds under 92% of the refresh rate raise the level one step, up to boost, until the demand
+## changes. Quest raises clocks itself and keeps the plain levels. Every PICO model climbs the same
+## way; one that keeps up never climbs.
+const CLIMB_LEVELS: Array[String] = ["sustained_low", "sustained_high", "boost"]
+const CLIMB_WINDOW_USEC := 1000000
+const CLIMB_SHORT := .92
+const CLIMB_WINDOWS := 2
+var climb_enabled := OS.has_feature("pico")
+var _climb := 0
+var _short_windows := 0
+var _window_start := 0
+var _window_frames := 0
+var _last_frame := 0
+
+## Once per frame. steady: a frame the app is meant to keep up in (session focused, nothing
+## compiling); anything else, or a gap of a quarter second, starts the count again.
+func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
+	if not climb_enabled or refresh <= 0.0: return
+	if not steady or _last_frame == 0 or now_usec - _last_frame > 250000:
+		_last_frame = now_usec; _window_start = now_usec; _window_frames = 0
+		if not steady: _short_windows = 0
+		return
+	_last_frame = now_usec
+	_window_frames += 1
+	var elapsed := now_usec - _window_start
+	if elapsed < CLIMB_WINDOW_USEC: return
+	var fps := _window_frames * 1000000.0 / elapsed
+	_window_start = now_usec; _window_frames = 0
+	_short_windows = _short_windows + 1 if fps < refresh * CLIMB_SHORT else 0
+	if fps >= refresh * SCALE_GOOD: _raise_scale(now_usec, fps)
+	if _short_windows < CLIMB_WINDOWS: return
+	if _base_level() + _climb >= CLIMB_LEVELS.size() - 1:
+		if _lower_scale(now_usec, fps): _short_windows = 0
+		return
+	_short_windows = 0
+	_climb += 1
+	DiagnosticLog.record("xr_performance_climb", {"fps": snappedf(fps, .1), "refresh": refresh, "level": CLIMB_LEVELS[_base_level() + _climb]})
+	if xr != null and xr.is_initialized(): apply_performance_levels()
+
+## PICO, after the clocks reach boost: a scene that still misses frames renders a smaller eye buffer,
+## one step per two short seconds. Godot's OpenXR render region draws into the top-left of each
+## swapchain image and the compositor scales it to the full view; nothing is reallocated (a live
+## render_target_size_multiplier change leaks, see above). Menus and video are compositor layers
+## and keep their resolution; a video or picture drawn in the eye buffer keeps it at full size.
+## PICO 4, beach at 490 MHz, menus hidden: 0.85 saved 4.8 ms a frame, 0.75 saved 7.2; at boost with
+## the menu open (the compositor then blends the whole eye buffer) 0.7 held 62-72 fps depending on
+## the view, 0.6 held 72. The floor stays 0.7 (user's choice): at 0.6 the scene and the menu
+## outlines, which are cut in the eye buffer, turned visibly coarse (2026-12-06). After a hold at 72 the scale tries one step up; falling short within
+## SCALE_HOLD_USEC of that doubles the hold, so a scene at its limit settles instead of pumping
+## (each failed try costs about two seconds near 60 fps). Opening or closing the menus changes the
+## load: the hold starts again short. Another scene starts again at full size.
+const SCALE_STEPS: Array[float] = [1.0, .9, .8, .7]
+const SCALE_GOOD := .97
+const SCALE_HOLD_USEC := 10000000
+const SCALE_HOLD_MAX_USEC := 640000000
+var _scale_step := 0
+var _scale_hold := SCALE_HOLD_USEC
+var _scale_since := 0
+var _scale_raised := false
+var _scene_key := ""
+var _render_api: OpenXRAPIExtension
+
+## False while a video or picture is drawn in the eye buffer: its resolution comes first.
+var scale_allowed := true
+func set_scale_allowed(allowed: bool) -> void:
+	if allowed == scale_allowed: return
+	scale_allowed = allowed
+	if not allowed and _scale_step != 0:
+		_scale_step = 0; _scale_raised = false
+		_apply_render_region()
+
+func set_scene_key(key: String) -> void:
+	if key == _scene_key: return
+	_scene_key = key
+	_scale_hold = SCALE_HOLD_USEC; _scale_raised = false
+	if _scale_step != 0:
+		_scale_step = 0
+		_apply_render_region()
+
+func render_fraction() -> float:
+	return debug_render_fraction if debug_render_fraction > 0.0 else SCALE_STEPS[_scale_step]
+
+func _lower_scale(now_usec: int, fps: float) -> bool:
+	if not scale_allowed: return false
+	# Still short at the floor: the hold counts from here.
+	if _scale_step >= SCALE_STEPS.size() - 1:
+		_scale_since = now_usec; _scale_raised = false
+		return false
+	if _scale_raised and now_usec - _scale_since < SCALE_HOLD_USEC:
+		_scale_hold = mini(_scale_hold * 2, SCALE_HOLD_MAX_USEC)
+	_scale_raised = false; _scale_since = now_usec
+	_scale_step += 1
+	_apply_render_region(fps)
+	return true
+
+func _raise_scale(now_usec: int, fps: float) -> void:
+	if _scale_step == 0 or now_usec - _scale_since < _scale_hold: return
+	_scale_raised = true; _scale_since = now_usec
+	_scale_step -= 1
+	_apply_render_region(fps)
+
+func _apply_render_region(fps: float = 0.0) -> void:
+	if xr == null or not xr.is_initialized(): return
+	if _render_api == null: _render_api = OpenXRAPIExtension.new()
+	var fraction := clampf(render_fraction(), .5, 1.0)
+	var full: Vector2 = xr.get_render_target_size()
+	var region := Rect2i() if fraction >= .999 else Rect2i(Vector2i.ZERO, Vector2i((full * fraction).round()))
+	_render_api.set_render_region(region)
+	DiagnosticLog.record("xr_render_scale", {"fraction": fraction, "region": [region.size.x, region.size.y],
+		"fps": snappedf(fps, .1), "hold_s": _scale_hold / 1000000})
+
+func _base_level() -> int:
+	return 1 if performance_demand else 0
+
+## The level the policy asks for: sustained-high under demand, sustained-low without, plus any climb.
+func wanted_level() -> String:
+	return CLIMB_LEVELS[mini(_base_level() + _climb, CLIMB_LEVELS.size() - 1)]
 
 ## A seek reopens the video and briefly leaves the playing state. Dropping to sustained-low for
 ## those 20-300 ms (every seek, PICO 4 Ultra 2026-11-09) lets PICO lower clocks it then raises
@@ -248,8 +390,7 @@ func apply_performance_levels() -> void:
 	if not (xr is OpenXRInterface) or not xr.has_method("set_gpu_level"):
 		performance_levels = "unsupported"
 		return
-	var fallback := "sustained_high" if performance_demand else "sustained_low"
-	var level := debug_performance_level if PERFORMANCE_LEVELS.has(debug_performance_level) else fallback
+	var level := debug_performance_level if PERFORMANCE_LEVELS.has(debug_performance_level) else wanted_level()
 	xr.set_cpu_level(PERFORMANCE_LEVELS[level])
 	xr.set_gpu_level(PERFORMANCE_LEVELS[level])
 	performance_levels = level

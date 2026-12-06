@@ -52,7 +52,7 @@ uniform sampler2D comic_overlay_texture : source_color, filter_linear, repeat_di
 vec4 photo_color(vec2 p) {
 	if (photo_stereo) {
 		vec2 local = clamp(color_uv(p), vec2(0.5) / generated_size, vec2(1.0) - vec2(0.5) / generated_size);
-		local.x = (local.x + float(eye_index)) * 0.5;
+		local.x = (local.x + float(mirror_view())) * 0.5;
 		if (stereo_blend < 1.0) { return mix(texture(stereo_previous, local), texture(stereo_texture, local), stereo_blend); }
 		return texture(stereo_texture, local);
 	}
@@ -63,8 +63,8 @@ float slideshow_amount(vec2 frame_uv, vec2 photo_uv) {
 	if (slideshow_style == 1) { return slideshow_band(slideshow_mix, frame_uv.x, 0.2); }
 	if (slideshow_style == 2 && slideshow_depth_source > 0) {
 		float near_value = slideshow_depth_source == 1
-			? texture(depth_texture, clamp(depth_rect.xy + clamp(photo_uv, vec2(0.0), vec2(1.0)) * depth_rect.zw, depth_rect.xy, depth_rect.xy + depth_rect.zw)).r
-			: texture(slideshow_old_depth_texture, clamp(slideshow_old_depth_rect.xy + clamp(slideshow_uv(frame_uv, slideshow_old_mapping), vec2(0.0), vec2(1.0)) * slideshow_old_depth_rect.zw,
+			? texture(depth_texture, clamp(depth_rect.xy + clamp(mix(photo_uv, vec2(1.0) - photo_uv, mirror_axes), vec2(0.0), vec2(1.0)) * depth_rect.zw, depth_rect.xy, depth_rect.xy + depth_rect.zw)).r
+			: texture(slideshow_old_depth_texture, clamp(slideshow_old_depth_rect.xy + clamp(slideshow_old_uv(frame_uv), vec2(0.0), vec2(1.0)) * slideshow_old_depth_rect.zw,
 				slideshow_old_depth_rect.xy, slideshow_old_depth_rect.xy + slideshow_old_depth_rect.zw)).r;
 		return slideshow_band(slideshow_mix, 1.0 - clamp(near_value, 0.0, 1.0), 0.25);
 	}
@@ -90,15 +90,16 @@ void fragment() {
 		vec2 offset = shown - vec2(0.5);
 		shown = crop_center + vec2(offset.x * crop_aspect.x + offset.y * crop_skew.x,
 			offset.x * crop_skew.y + offset.y * crop_aspect.y) / content_zoom;
+		shown = mix(shown, vec2(1.0) - shown, mirror_axes);
 	}
 	if (photo_depth && !photo_stereo && !stereo_sbs && video_geometry == 0) {
 		vec2 fixed_uv = shown;
 		for (int i = 0; i < 4; i++) {
 			float near_value = texture(depth_texture, clamp(depth_rect.xy + shown * depth_rect.zw, depth_rect.xy, depth_rect.xy + depth_rect.zw)).r;
 			if (motion_depth) {
-				shown = fixed_uv - depth_shift_axis * (eye_index == 0 ? 1.0 : -1.0) * (near_value - depth_convergence) * 0.0175 * depth_strength;
+				shown = fixed_uv - (vec2(1.0) - 2.0 * mirror_axes) * depth_shift_axis * (eye_index == 0 ? 1.0 : -1.0) * (near_value - depth_convergence) * 0.0175 * depth_strength;
 			} else {
-				shown.x = fixed_uv.x - (eye_index == 0 ? 1.0 : -1.0) * (near_value - depth_convergence) * 0.0175 * depth_strength;
+				shown.x = fixed_uv.x - (mirror_view() == 0 ? 1.0 : -1.0) * (near_value - depth_convergence) * 0.0175 * depth_strength;
 			}
 		}
 	}
@@ -128,7 +129,7 @@ void fragment() {
 		vec2 mask_uv = color_uv(shown);
 		if (!portrait_native) {
 			mask_uv = clamp(mask_uv, vec2(0.5) / generated_size, vec2(1.0) - vec2(0.5) / generated_size);
-			mask_uv.x = (mask_uv.x + float(eye_index)) * 0.5;
+			mask_uv.x = (mask_uv.x + float(mirror_view())) * 0.5;
 		}
 		ALPHA *= outside ? 0.0 : smoothstep(0.02, 0.98, texture(portrait_texture, mask_uv).r);
 	}

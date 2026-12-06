@@ -27,6 +27,8 @@ internal data class PlaybackFailure(
     val cloud: JSONObject? = null,
     /** Last MPV cache observation before the output-format deadline. Unavailable properties are omitted. */
     val outputWait: JSONObject? = null,
+    /** MPV decode-error counts for this source: video by decoder, and audio. Counts only. */
+    val decodeErrors: JSONObject? = null,
 ) {
     fun json(): JSONObject = JSONObject().put("reason", reason).put("stage", stage)
         .put("detail", safeDetail(detail)).put("http_status", httpStatus).put("mpv_code", mpvCode)
@@ -37,6 +39,7 @@ internal data class PlaybackFailure(
             if (mediaServer != null) it.put("media_server", mediaServer)
             if (cloud != null) it.put("cloud", cloud)
             if (outputWait != null) it.put("output_wait", outputWait)
+            if (decodeErrors != null) it.put("decode_errors", decodeErrors)
         }
 
     companion object {
@@ -124,8 +127,15 @@ internal data class PlaybackFailure(
                     "no" -> put("paused_for_cache", false)
                 }
             }.takeIf { it.length() > 0 } else null
+            val decodeErrors = status.optJSONObject("decode_errors")?.let { counts ->
+                JSONObject().apply {
+                    for (field in listOf("video_hardware", "video_software", "audio"))
+                        counts.optInt(field, -1).takeIf { it >= 0 }?.let { put(field, it) }
+                }.takeIf { it.length() > 0 }
+            }
             val failure = PlaybackFailure(reason, stage, listOf(status.optString("error"), status.optString("render_error"))
-                .filter(String::isNotBlank).joinToString("; "), httpStatus = httpStatus, mpvCode = code, outputWait = outputWait)
+                .filter(String::isNotBlank).joinToString("; "), httpStatus = httpStatus, mpvCode = code, outputWait = outputWait,
+                decodeErrors = decodeErrors)
             val stream = DecoderCapacity.stream(details) ?: return failure
             val decoder = runCatching { DecoderCapacity.describe(stream) }.getOrNull()
             return withCapacity(failure, stream.json(), decoder)

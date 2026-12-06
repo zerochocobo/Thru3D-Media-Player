@@ -108,6 +108,7 @@ const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const SystemTextInput := preload("res://scripts/system_text_input.gd")
 const ChineseInput := preload("res://scripts/chinese_input.gd")
 var system_text_input := SystemTextInput.new(self)
+const PicoKeyboardOutside := preload("res://scripts/pico_keyboard_outside.gd")
 const StorageVolume := preload("res://scripts/storage_volume.gd")
 var server_browser: RefCounted = ServerBrowser.new(self)
 var local_library := preload("res://scripts/local_library_pages.gd").new(self)
@@ -129,6 +130,7 @@ const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekStep := preload("res://scripts/seek_step.gd")
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
+const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const HdrToSdr := preload("res://scripts/hdr_to_sdr.gd")
 const ChoiceFields := preload("res://scripts/choice_fields.gd")
@@ -810,6 +812,26 @@ func _ready() -> void:
 	add_child(_side)
 	if platform and platform.has_signal("media_list"):
 		platform.connect("media_list", _on_media_list)
+	if OS.has_feature("pico"):
+		var keyboard_outside := PicoKeyboardOutside.new()
+		keyboard_outside.menu = self
+		keyboard_outside.platform = platform
+		add_child(keyboard_outside)
+
+## PICO: a system keyboard text session is open (see pico_keyboard_outside.gd).
+func system_keyboard_editing() -> bool:
+	if system_text_input.active() and not system_text_input.custom: return true
+	if web_browser.active() and (web_browser.window_state(web_browser.focused_window).get("editing", false) or web_browser.keyboard_visible(web_browser.focused_window)): return true
+	return account_panel.active() and account_panel.view == "web" and account_panel.data.get("web", {}).get("editing", false)
+
+## Ends the system keyboard session the same way B does; returns which one it closed.
+func dismiss_system_keyboard() -> String:
+	if system_text_input.active(): system_text_input.cancel("", true); return "text"
+	if web_browser.active() and (web_browser.window_state(web_browser.focused_window).get("editing", false) or web_browser.keyboard_visible(web_browser.focused_window)):
+		platform.web_browser_input("close", ""); return "web"
+	if account_panel.active() and account_panel.view == "web" and account_panel.data.get("web", {}).get("editing", false):
+		account_panel.web_action("keyboard_close"); return "account"
+	return ""
 
 func attach_platform(value: Object) -> void:
 	if platform != value: collections.source_accounts.clear()
@@ -2712,6 +2734,7 @@ func _rebuild_rows() -> void:
 					rows.append({"title": I18n.t("Height in scene"), "key": "scene_body_height", "value": int(body_height),
 						"slider": true, "span": Vector3(140, 200, 1), "unit": " cm", "decimals": 0, "reset_value": 170.0,
 						"info": "In your own 3D scenes, standing, sitting and lying set your eye height from this, whatever your real posture."})
+				rows.append(_alpha_keep_background_row(settings))
 				rows.append(_display_settings_group("interface", "Interface and control bar"))
 				if _display_settings_expanded.get("interface", false):
 					rows.append_array(_display_interface_rows(settings))
@@ -4891,7 +4914,8 @@ const DIAGNOSTIC_CATEGORIES := [["playback", "Playback"], ["picture", "Picture o
 	["files_network", "Files or network"], ["web", "Web browser"], ["crash", "Crash or freeze"], ["controls", "Controls"], ["other", "Other"]]
 const DIAGNOSTIC_NOTE_LIMIT := 200
 var _note_refresh_queued := false
-const DIAGNOSTIC_COMPACT_HINT := "Frame-rate lines every 10 s and whenever playback struggles; warnings and errors all kept"
+const DIAGNOSTIC_CRASH_HINT := "After a crash, the next launch saves a report to Download/Thru3D/logs. Saved and uploaded logs include it either way."
+const DIAGNOSTIC_COMPACT_HINT :="Frame-rate lines every 10 s and whenever playback struggles; warnings and errors all kept"
 func _diagnostic_rows(state: Dictionary) -> Array:
 	var header := {"title": I18n.t("Report a problem"), "group_header": true, "diagnostic_group": true,
 		"icon": "chevron_down" if _diagnostic_expanded else "next"}
@@ -4911,6 +4935,10 @@ func _diagnostic_rows(state: Dictionary) -> Array:
 		# Saved: say where, and how it leaves the headset; choosing it again saves a new file.
 		rows.append({"title": I18n.t("Saved to %s") % saved.get_base_dir(), "icon": "check", "selected": true,
 			"detail": saved.get_file(), "setting": ["diagnostic_log", "save"], "tip": DIAGNOSTIC_SAVE_TIP})
+	# Off keeps crash reports out of Download; Save log and Upload still carry the last one.
+	rows.append(_choice_row("Save crash reports to Download", "diagnostic_crash_save", bool(state.get("crash_save", true)),
+		[{"value": true, "label": "On", "hint": DIAGNOSTIC_CRASH_HINT}, {"value": false, "label": "Off", "hint": DIAGNOSTIC_CRASH_HINT}]))
+	rows.back().info = DIAGNOSTIC_CRASH_HINT
 	var url := str(state.get("url", ""))
 	if url.is_empty():
 		rows.append({"title": I18n.t("Preparing…" if busy == "share" else "Share on Wi-Fi"), "icon": "globe",
@@ -4975,9 +5003,11 @@ func _display_interface_rows(settings: Dictionary) -> Array[Dictionary]:
 func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var qiyu: bool = settings.get("qiyu", false)
-	var quality_choices: Array = [{"value": Quality.AUTO, "label": "Auto", "hint": Quality.QIYU_SCALE_AUTO_HINT if qiyu else Quality.SCALE_AUTO_HINT}]
+	var eye_base := Quality.eye_buffer_base()
+	var low_end: bool = settings.get("low_end_gpu", false)
+	var quality_choices: Array = [{"value": Quality.AUTO, "label": "Auto", "hint": Quality.scale_hint(Quality.AUTO, eye_base, low_end, qiyu)}]
 	for i in Quality.SCALES.size():
-		quality_choices.append({"value": i, "label": Quality.NAMES[i], "hint": Quality.SCALE_HINTS[i]})
+		quality_choices.append({"value": i, "label": Quality.NAMES[i], "hint": Quality.scale_hint(i, eye_base)})
 	var scale_row := _choice_row("Render scale", "display_quality", int(settings.get("display_quality", Quality.DEFAULT)),
 		quality_choices, true, "Restart to apply" if settings.get("display_quality_pending", false) else "")
 	scale_row.info = Quality.SCALE_INFO; entries.append(scale_row)
@@ -5066,6 +5096,9 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	var fade := DepthEdgeFade.choice(bool(settings.get(DepthEdgeFade.KEY, DepthEdgeFade.DEFAULT)))
 	fade.title = I18n.t(DepthEdgeFade.TITLE); fade.info = DepthEdgeFade.HINT
 	entries.append(fade)
+	var full_size := DepthFullSize.choice(bool(settings.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
+	full_size.title = I18n.t(DepthFullSize.TITLE); full_size.info = DepthFullSize.HINT
+	entries.append(full_size)
 	var position_script := preload("res://scripts/depth_position.gd")
 	var position := position_script.row(settings.get("depth_position_default", 0), "depth_position_default")
 	position.title = I18n.t(position_script.TITLE); position.info = position.hint; position.erase("hint")
@@ -5076,13 +5109,16 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	entries.append(foreground)
 	return entries
 
+func _alpha_keep_background_row(settings: Dictionary) -> Dictionary:
+	return _choice_row("Keep background during passthrough", "alpha_keep_background", bool(settings.get("alpha_keep_background", false)),
+		[{"value": false, "label": "Off"}, {"value": true, "label": "On"}])
+
 func _video_alpha_rows(settings: Dictionary) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var auto_passthrough_row := _choice_row("Auto passthrough from filename", "alpha_auto_from_filename", bool(settings.get("alpha_auto_from_filename", true)),
 		[{"value": false, "label": "Off", "hint": AUTO_PASSTHROUGH_HINT}, {"value": true, "label": "On", "hint": AUTO_PASSTHROUGH_HINT}])
 	auto_passthrough_row.info = AUTO_PASSTHROUGH_HINT; entries.append(auto_passthrough_row)
-	entries.append(_choice_row("Keep background during passthrough", "alpha_keep_background", bool(settings.get("alpha_keep_background", false)),
-		[{"value": false, "label": "Off"}, {"value": true, "label": "On"}]))
+	entries.append(_alpha_keep_background_row(settings))
 	entries.append(_alpha_size_row(settings))
 	entries.append({"title": I18n.t("Alpha passthrough FPS limit"), "key": "alpha_fps", "value": int(settings.get("alpha_fps", 30)),
 		"slider": true, "span": Vector3(10, 40, 1), "unit": " FPS", "reset_value": float(settings.get("alpha_fps_default", 30)), "hint": "Headset performance limits keep the cut-out a little behind the picture"})

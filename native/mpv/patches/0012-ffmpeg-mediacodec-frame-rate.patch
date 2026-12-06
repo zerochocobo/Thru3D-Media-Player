@@ -1,0 +1,75 @@
+--- a/libavcodec/mediacodecdec.c
++++ b/libavcodec/mediacodecdec.c
+@@ -65,6 +65,8 @@
+     int operating_rate;
+     // Ref. MediaFormat KEY_PRIORITY (Thru3D patch 0007): -1 unspecified, 0 real time, 1 best effort
+     int priority;
++    // Ref. MediaFormat KEY_FRAME_RATE (Thru3D patch 0012): 0 unspecified
++    double frame_rate;
+     QuestDoviContext quest_dovi;
+     // Thru3D patch 0009: the decoder held every input buffer without a frame past the limit.
+     int quest_stalled;
+@@ -531,6 +533,8 @@
+         ff_AMediaFormat_setInt32(format, "operating-rate", s->operating_rate);
+     if (s->priority >= 0)
+         ff_AMediaFormat_setInt32(format, "priority", s->priority);
++    if (s->frame_rate > 0)
++        ff_AMediaFormat_setFloat(format, "frame-rate", (float)s->frame_rate);
+ 
+     s->ctx = av_mallocz(sizeof(*s->ctx));
+     if (!s->ctx) {
+@@ -543,7 +547,7 @@
+     s->ctx->delay_flush = s->delay_flush;
+     s->ctx->use_ndk_codec = s->use_ndk_codec;
+ 
+-    if (getenv("THRU3D_MEDIACODEC_REJECT_HINTS") && (s->operating_rate > 0 || s->priority >= 0)) {
++    if (getenv("THRU3D_MEDIACODEC_REJECT_HINTS") && (s->operating_rate > 0 || s->priority >= 0 || s->frame_rate > 0)) {
+         // Device probes only (Debug builds set it): emulate a decoder refusing the hints, with
+         // the state a failed ff_mediacodec_dec_init() leaves (its context already released).
+         av_freep(&s->ctx);
+@@ -597,11 +601,12 @@
+     s->quest_force_skip = getenv("THRU3D_MEDIACODEC_SKIP_NONREF") != NULL;
+     s->quest_max_tid = -1;
+     s->quest_skipped = 0;
+-    if (ret < 0 && avctx->codec_type == AVMEDIA_TYPE_VIDEO && (s->operating_rate > 0 || s->priority >= 0)) {
+-        av_log(avctx, AV_LOG_WARNING, "MediaCodec rejected operating rate %d / priority %d; "
+-               "retrying without them\n", s->operating_rate, s->priority);
++    if (ret < 0 && avctx->codec_type == AVMEDIA_TYPE_VIDEO && (s->operating_rate > 0 || s->priority >= 0 || s->frame_rate > 0)) {
++        av_log(avctx, AV_LOG_WARNING, "MediaCodec rejected operating rate %d / priority %d / frame rate %.3f; "
++               "retrying without them\n", s->operating_rate, s->priority, s->frame_rate);
+         s->operating_rate = 0;
+         s->priority = -1;
++        s->frame_rate = 0;
+         ret = mediacodec_decode_init_once(avctx);
+     }
+     return ret;
+@@ -756,6 +761,8 @@
+             OFFSET(operating_rate), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, VD },
+     { "priority", "Codec priority: 0 real time, 1 best effort, -1 unspecified",
+             OFFSET(priority), AV_OPT_TYPE_INT, {.i64 = -1}, -1, 1, VD },
++    { "frame_rate", "The stream's frame rate (MediaFormat KEY_FRAME_RATE), zero for unspecified",
++            OFFSET(frame_rate), AV_OPT_TYPE_DOUBLE, {.dbl = 0}, 0, 1000, VD },
+     { NULL }
+ };
+ 
+--- a/libavcodec/mediacodecdec_common.c
++++ b/libavcodec/mediacodecdec_common.c
+@@ -644,8 +644,16 @@
+     }
+ 
+     AMEDIAFORMAT_GET_INT32(color_transfer, "color-transfer", 0);
+-    if (color_transfer)
+-        avctx->color_trc = ff_AMediaFormatColorTransfer_to_AVColorTransfer(color_transfer);
++    if (color_transfer) {
++        enum AVColorTransferCharacteristic trc = ff_AMediaFormatColorTransfer_to_AVColorTransfer(color_transfer);
++        // Thru3D patch 0012: VP9 has no transfer in its bitstream; keep the container's PQ/HLG
++        // when the decoder reports SDR or nothing (Qualcomm reports SDR for Profile 2 HDR).
++        if (avctx->codec_id == AV_CODEC_ID_VP9 &&
++            (avctx->color_trc == AVCOL_TRC_SMPTE2084 || avctx->color_trc == AVCOL_TRC_ARIB_STD_B67) &&
++            trc != AVCOL_TRC_SMPTE2084 && trc != AVCOL_TRC_ARIB_STD_B67)
++            trc = avctx->color_trc;
++        avctx->color_trc = trc;
++    }
+ 
+     av_log(avctx, AV_LOG_INFO,
+         "Output crop parameters top=%d bottom=%d left=%d right=%d, "

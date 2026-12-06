@@ -57,6 +57,19 @@ class PlaybackFailureTest {
         assertFalse(PlaybackFailure.native(status.put("failure_reason", "output_timeout")).json().has("output_wait"))
     }
 
+    @Test fun nativeDecodeErrorCountsReachTheReport() {
+        val counts = JSONObject().put("video_hardware", 3).put("video_software", 41).put("audio", 12).put("text", "secret")
+        val status = JSONObject().put("failure_reason", "output_timeout").put("failure_stage", "output").put("decode_errors", counts)
+        val failure = PlaybackFailure.native(status)
+        val report = PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(failure), "reading")
+        val kept = report.getJSONObject("decode_errors")
+        assertEquals(setOf("video_hardware", "video_software", "audio"), kept.keys().asSequence().toSet())
+        assertEquals(41, kept.getInt("video_software"))
+        // The counts never change the reason: a lost frame still reaches the reopen.
+        assertEquals("output_timeout", report.getString("reason"))
+        assertFalse(PlaybackFailure.native(JSONObject().put("failure_reason", "unknown")).json().has("decode_errors"))
+    }
+
     @Test fun providerTransportFailureIsNotAMissingFile() {
         val uri = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A/document/1234-ABCD%3Amovie.mp4"
         assertEquals("storage_provider_failed", PlaybackFailure.from(StorageProviderUnavailable(), "reading").reason)

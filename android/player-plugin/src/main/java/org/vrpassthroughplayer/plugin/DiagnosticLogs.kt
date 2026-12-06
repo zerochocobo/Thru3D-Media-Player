@@ -125,6 +125,8 @@ internal object DiagnosticLogs {
             }.distinct().toList().takeLast(24)
             append(formats.joinToString("\n").ifEmpty { "(no codec format in buffer)" }).append('\n')
         }
+        SystemVideoPostProcessing.section().takeIf { it.isNotEmpty() }?.let { append(it).append('\n') }
+        append(runCatching { DisplayHdr.section(context) }.getOrDefault("== Display HDR ==\n(unreadable)\n")).append('\n')
         append(redact(CrashRecords.exportSection(context))).append('\n')
         append(redact(otherProcessesSection())).append('\n')
         append(events(context, if (full) 6000 else 1500)).append('\n')

@@ -189,7 +189,10 @@ static func video_page(state: Dictionary) -> Dictionary:
 	var shown_size := list(shown.get("size"))
 	var shown_text := ""
 	if shown_size.size() >= 2 and int(number(shown_size[0])) > 0:
-		var note := I18n.t("Super resolution") if bool(shown.get("upscaled", false)) else (I18n.t("Reduced to the output resolution") if bool(shown.get("reduced", false)) else "")
+		var note := ""
+		if bool(shown.get("upscaled", false)): note = I18n.t("Super resolution")
+		elif bool(shown.get("reduced", false)):
+			note = I18n.t("Reduced for 2D to 3D" if bool(shown.get("for_3d", false)) else "Reduced to the output resolution")
 		shown_text = "%d×%d" % [int(number(shown_size[0])), int(number(shown_size[1]))] + ("" if note.is_empty() else " · " + note)
 	var hwdec := clean(details.get("hwdec_current", ""), 40)
 	var decoding := "" if not details.has("hwdec_current") else I18n.t("Software decoding" if hwdec in ["", "no"] else "Hardware decoding")

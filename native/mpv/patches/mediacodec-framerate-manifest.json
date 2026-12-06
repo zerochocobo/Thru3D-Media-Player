@@ -1,0 +1,19 @@
+{
+  "purpose": "MediaCodec KEY_FRAME_RATE option (PICO OS 6 video enhancement policy reads it); VP9 keeps the container PQ/HLG transfer",
+  "skip_patch_sha256": "6f8a167fe7f5e00555a733e78784642e665868cb4be2a4709480d6cb6084cfbe",
+  "base_files_sha256": {
+    "libavcodec/mediacodecdec.c": "38af7dbd08343c685200d492d148ba4354ffbd98b27a6b4a53a86989ceb956ab",
+    "libavcodec/mediacodecdec_common.c": "be4c92ebf2d3c3557b3e64591251b1837776c85a3d751ef5b470bc9fc893cced"
+  },
+  "patched_files_sha256": {
+    "libavcodec/mediacodecdec.c": "8730b91504711b8a0848ceb6d4ce30be2eb67dfe0fce3374d85758d4055b186a",
+    "libavcodec/mediacodecdec_common.c": "383cf20a2d220410fd7bf2fa1a9dc53b1b3743dc16f0da339f8f229b589cb60f"
+  },
+  "patch_sha256": "45825ec1f0ab67e46b2f4c324b4b667f5f8933a687fe766e4c53d57851e51dd5",
+  "inputs_sha256": {
+    "tools/environment/mpv-linux/create_mediacodec_framerate_patch.py": "d0979a09770a3c39b26c4566add41234f94c28f34793435778d9c7e8047bb1ea"
+  },
+  "reference_inputs_sha256": {
+    "tools/environment/mpv-linux/create_mediacodec_framerate_patch.py": "72247a5107ace01d674e5eb6336030a6fa28936da988d6e454ca9da1fbc4ca38"
+  }
+}

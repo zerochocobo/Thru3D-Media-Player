@@ -193,6 +193,10 @@ const HEADING_SWITCHES := ["listening_enabled", "narration_enabled"]
 const SUBTITLE_FILE_ROW := 22000
 const PLAYBACK_SETTINGS := 470
 const ROTATION_RESET := 471
+const MIRROR_HORIZONTAL := 6120
+const MIRROR_VERTICAL := 6121
+const MIRROR_RESET := 6122
+const MIRROR_STATES := ["Not flipped", "Left/right", "Up/down", "Both axes"]
 const ROTATION_PRESET := 620
 const ROTATION_ANGLES := [-90.0, 0.0, 90.0, 180.0]
 const SPEED_RESET := 472
@@ -239,6 +243,7 @@ const VideoAspect := preload("res://scripts/video_aspect.gd")
 const VIDEO_ASPECT_FACTOR := 616
 const VIDEO_ASPECT_LOCK := 617
 var _screen_measurement: Label3D
+var _mirror_state: Label3D
 const ERROR_DETAILS := 496
 const ERROR_OPEN := 499
 const USB_TAKEOVER := 497
@@ -279,9 +284,10 @@ var _interpolation_label: Label3D
 ## The 2D to 3D settings fold under one header above Alpha's, closed each time like it.
 const DEPTH_GROUP := 462
 const DEPTH_FOREGROUND := 463
-const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade"]
+const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_full_size"]
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
+const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const PICTURE_QUALITY_HINT := "Sharper picture, with gamma and saturation adjustable. Uses more battery and the headset runs warmer. Turn off 2D to 3D first. The picture pauses briefly when switching."
 const PICTURE_QUALITY_BLOCKERS := {"alpha": "Unavailable while AI portrait passthrough is on", "3d": "Unavailable while 2D to 3D is on",
 	"chroma": "Unavailable while Chroma key passthrough is on",
@@ -348,11 +354,11 @@ const OPERATIONS := [
 	["recent", "previous_video", "play", "next_video", "alpha", "projection", "stereo", "stop", "recenter", "mute", "subtitles",
 		"audio", "depth"],
 	["color_grade", "loop", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade",
-		"alpha_keep_background", "show_status_info", "show_fps"],
+		"depth_full_size", "alpha_keep_background", "show_status_info", "show_fps"],
 	["capabilities"]]
 const HEADINGS := ["Picture quality & color", "Playback mode", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
-	"Keep background during passthrough", "Show status information", "Show FPS"]
-const SETTING_ICONS := ["adjust", "loop", "history", "quality", "eyes", "depth", "depth", "depth", "depth", "keep_background", "status_info", "frame_rate"]
+	DepthFullSize.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
+const SETTING_ICONS := ["adjust", "loop", "history", "quality", "eyes", "depth", "depth", "depth", "depth", "depth", "keep_background", "status_info", "frame_rate"]
 ## Plain on/off tiles: display choices of the player itself, on offer whatever is playing or cast.
 const SWITCH_SETTINGS := ["alpha_keep_background", "show_status_info", "show_fps"]
 const PLAYBACK_MODE_ICONS := {"single": "play", "repeat_one": "repeat_one", "sequence": "sequence", "repeat_all": "repeat_all", "shuffle": "shuffle"}
@@ -2679,7 +2685,7 @@ func _draw_panel() -> void:
 	var depth_position_setting: bool = section == 1 and _cast_allowed(DepthPosition.KEY)
 	var height := 0.12 + tile_rows * 0.105 + (0.175 + ((0.085 + (0.355 if _alpha_expanded else 0.0)) if alpha_fps else 0.0) if section == 1 else 0.36)
 	# Steady edges is for edge stretching only: with the layered fill its row leaves, title and all.
-	var depth_rows: Array = DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch")) if section == 1 else []
+	var depth_rows: Array = DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format")))) if section == 1 else []
 	var depth_foreground_setting: bool = section == 1 and _cast_allowed(DepthForeground.KEY)
 	var depth_group: bool = depth_position_setting or depth_foreground_setting or not depth_rows.is_empty()
 	if depth_group: height += 0.085 + ((depth_rows.size() + (1 if depth_position_setting else 0) + (1 if depth_foreground_setting else 0)) * 0.085 if _depth_expanded else 0.0)
@@ -3049,12 +3055,12 @@ func _choice_tile(target: int) -> bool:
 	return not _setting_choices(OPERATIONS[1][target - SETTINGS_TILE]).is_empty()
 
 func _settings_key() -> String:
-	return str([_state.get("cast", {})]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
+	return str([_state.get("cast", {}), _state.get("disc_menu_session", false)]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
 		_state.get("portrait_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
-		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
+		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
-		_state.get("immersive_adjustment_gauges", true), _state.get("space_lock", false), _state.get("video_auto_3d", false),
+		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
 		_state.get("cottage_film_limits", {}), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
 		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false),
@@ -3098,6 +3104,9 @@ func _setting_choices(operation: String) -> Dictionary:
 			return DepthEdgeSteady.choice(bool(_state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT)))
 		"depth_edge_fade":
 			return DepthEdgeFade.choice(bool(_state.get("depth_edge_fade", DepthEdgeFade.DEFAULT)))
+		"depth_full_size":
+			if not DepthFullSize.applies(_state.get("media_format")): return {}
+			return DepthFullSize.choice(bool(_state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
 		"depth_render":
 			return {"key": "depth_render", "value": _state.get("depth_render", "stretch"), "choices": [
 				{"value": "fill", "label": "Layered fill", "hint": "Fills the background behind moving edges"},
@@ -3210,7 +3219,7 @@ func _refresh_seek_card() -> void:
 		texture = point_pictures.preview(uri, position, eye)
 		var picture: Variant = TimelinePoints.at(_state.get("timeline_points", []), position).get("image")
 		if texture == null and picture is Dictionary: texture = point_pictures.texture(uri, picture, eye)
-	_seek_card.show(self, texture, position, int(_state.get("duration_ms", 0)))
+	_seek_card.show(self, texture, position, int(_state.get("duration_ms", 0)), _state.get("mirror_axes", Vector2i.ZERO))
 
 func _seek_status() -> String:
 	if not _favorite_notice.is_empty(): return I18n.t(_favorite_notice)
@@ -3700,6 +3709,7 @@ func _enabled(operation: String) -> bool:
 		"depth_render": return has_video
 		"depth_edge_steady": return has_video and _state.get("depth_render", "stretch") == "stretch"
 		"depth_edge_fade": return has_video
+		"depth_full_size": return has_video and DepthFullSize.applies(_state.get("media_format"))
 		"depth_text_protection": return false
 		"subtitles": return has_video
 		"capabilities": return _state.get("capabilities_available", false)
@@ -3729,6 +3739,7 @@ func _caption_text(operation: String) -> String:
 		"video_auto_3d": return "On" if _state.get("video_auto_3d", false) else "Off"
 		"depth_edge_steady": return "On" if _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT) else "Off"
 		"depth_edge_fade": return "On" if _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT) else "Off"
+		"depth_full_size": return "On" if _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT) else "Off"
 		"hdr_to_sdr": return "Off" if _state.get("hdr_to_sdr", HdrToSdr.ON) == HdrToSdr.OFF else "On"
 		"depth_render": return "Layered fill" if _state.get("depth_render", "stretch") == "fill" else "Stretch edges"
 		"stop": return "Close video"
@@ -3950,14 +3961,17 @@ func _draw_screen_settings() -> void:
 		_draw_immersive_settings()
 		return
 	var limits: Dictionary = _state.get("cottage_film_limits", {})
+	var mirror_row: bool = _state.get("has_video", false) and not _state.get("disc_menu_session", false)
+	var mirror_height := 0.08 if mirror_row else 0.0
 	if not limits.is_empty():
-		var cottage_top := _settings_frame(.86)
+		var cottage_top := _settings_frame(.86 + mirror_height)
 		_draw_settings_tabs(cottage_top - .055)
 		screen_lock_ui.row(cottage_top - .15)
 		_adjustment_row(450, "screen_distance", "Screen distance", Vector3(limits.near, limits.far, .1), cottage_top - .24)
 		_adjustment_row(451, "screen_scale", "Screen size", Vector3(limits.minimum, maxf(limits.minimum+.01,limits.maximum), 5), cottage_top - .34)
 		_draw_video_aspect(cottage_top - .44)
 		_draw_screen_rotation(cottage_top - .65, true)
+		if mirror_row: _draw_mirror(cottage_top - .81)
 		_refresh_adjustments()
 		choices.bounds = Vector2(POPUP_BOTTOM + .015, cottage_top - .10)
 		choices.finish()
@@ -3968,14 +3982,15 @@ func _draw_screen_settings() -> void:
 		# The beach screen itself resizes; a picture-inside-the-wall size only fits the cinema.
 		var scene_picture: bool = _state.get("screen_scene_picture", true)
 		var lift := 0.0 if scene_picture else 0.09
-		var top := _settings_frame((0.56 if scene_curve else 0.40) - lift + 0.08)
+		var top := _settings_frame((0.56 if scene_curve else 0.40) - lift + 0.08 + mirror_height)
 		_draw_settings_tabs(top - 0.055)
 		screen_lock_ui.row(top - 0.15)
 		top -= 0.08
 		# The fixed cinema screen keeps its wall; only the picture inside it scales.
 		if scene_picture: _adjustment_row(CINEMA_PICTURE_SIZE, "cinema_picture_size", "Picture size", Vector3(40, 100, 5), top - .16)
 		_draw_video_aspect(top - .25 + lift)
-		if scene_curve: _draw_curve_slider(top - .45 + lift)
+		if mirror_row: _draw_mirror(top - .45 + lift)
+		if scene_curve: _draw_curve_slider(top - .45 + lift - mirror_height)
 		choices.bounds = Vector2(POPUP_BOTTOM + 0.015, top - 0.10)
 		choices.finish()
 		refresh_values()
@@ -3984,7 +3999,7 @@ func _draw_screen_settings() -> void:
 	var spatial_fov: bool = flat and _state.get("spatial_video", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees")
 	var cinema: bool = flat and _state.get("screen_cinema", false)
 	var curve_mode: bool = flat and not cinema and _state.get("screen_curve_modes_available", false)
-	var top := _settings_frame(0.24 + (0.835 if flat else 0.0) + (0.10 if cinema else 0.0) + (0.08 if spatial_fov else 0.0) + (0.09 if curve_mode else 0.0) + (0.075 if flat and not cinema else 0.0))
+	var top := _settings_frame(0.24 + mirror_height + (0.835 if flat else 0.0) + (0.10 if cinema else 0.0) + (0.08 if spatial_fov else 0.0) + (0.09 if curve_mode else 0.0) + (0.075 if flat and not cinema else 0.0))
 	_draw_settings_tabs(top - 0.055)
 	var y := top - 0.16
 	if flat:
@@ -4044,12 +4059,45 @@ func _draw_screen_settings() -> void:
 		_draw_screen_rotation(y, flat)
 		if flat: y -= .075
 	else: y += 0.09
+	if mirror_row:
+		y -= mirror_height
+		_draw_mirror(y)
 	if spatial_fov:
 		_button(SPATIAL_FOV, I18n.t("Match spatial video capture FOV"), Vector2(0, y - 0.09), Vector2(0.86, 0.055), bool(_state.get("spatial_fov_available", false)))
 		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 	_refresh_adjustments()
 	choices.bounds = Vector2(POPUP_BOTTOM + 0.015, top - 0.10)
 	choices.finish()
+
+func _draw_mirror(y: float, title_x: float = -0.50) -> void:
+	var title := _label(I18n.t("Flip picture"), Vector3(title_x, y, 0.004), TEXT_BODY)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mirror_state = _label("", Vector3(-.12, y, .004), TEXT_BODY)
+	for axis in 2:
+		var target := MIRROR_HORIZONTAL if axis == 0 else MIRROR_VERTICAL
+		var icon := "mirror_horizontal" if axis == 0 else "mirror_vertical"
+		_button(target, "", Vector2(.10 + axis * .115, y), Vector2(.105, .055), true, icon)
+		_tips[target] = I18n.t("Flip horizontally" if axis == 0 else "Flip vertically")
+	var g := _slider_geometry()
+	_glyph(MIRROR_RESET, "refresh", Vector2(g.reset_x, y), g.reset_size, false, I18n.t("Reset flip"))
+
+func _refresh_mirror() -> void:
+	if not is_instance_valid(_mirror_state): return
+	var axes: Vector2i = _state.get("mirror_axes", Vector2i.ZERO)
+	_mirror_state.text = I18n.t(MIRROR_STATES[axes.x + 2 * axes.y])
+	for button in _buttons:
+		if button.target in [MIRROR_HORIZONTAL, MIRROR_VERTICAL]:
+			button.base_color = SELECTED if axes[button.target - MIRROR_HORIZONTAL] else TILE
+		if button.target == MIRROR_RESET:
+			button.enabled = axes != Vector2i.ZERO
+			button.node.get_child(1).material_override.albedo_color = ACCENT if button.enabled else MUTED
+
+func _activate_mirror(target: int) -> void:
+	var axes: Vector2i = _state.get("mirror_axes", Vector2i.ZERO)
+	if target == MIRROR_RESET: axes = Vector2i.ZERO
+	elif target == MIRROR_HORIZONTAL: axes.x = 1 - axes.x
+	else: axes.y = 1 - axes.y
+	adjustment_requested.emit("picture_mirror", axes)
 
 func _draw_screen_rotation(y: float, flat: bool) -> void:
 	_adjustment_row(452, "screen_rotation", "Screen rotation", Vector3(-180, 180, 1), y)
@@ -4139,14 +4187,20 @@ func _draw_immersive_settings() -> void:
 		_buttons.back().base_color = SELECTED if bool(_state.get("immersive_adjustment_gauges", true)) == option.value else TILE
 		_tips[option.target] = I18n.t("Show value gauges while adjusting VR position, depth / zoom or stereo alignment with the controllers. Turn off to keep the view clear; controller shortcuts still work. Applies to all videos.")
 	y -= 0.09
+	var swapped_hands: bool = _state.get("immersive_alignment_hand", "right_hand") == "left_hand"
 	for row in [[VR_HORIZONTAL, "view_horizontal", "Horizontal position"], [VR_VERTICAL, "view_vertical", "Vertical position"], [VR_ZOOM, "view_zoom", "Depth / zoom"]]:
 		var span := Surface.ImmersiveAdjustments.limits(row[1]) * 100.0
 		_adjustment_row(row[0], row[1], row[2], Vector3(span.x, span.y, 0.1), y)
-		_tips[row[0]] = I18n.t({
+		# The tips follow Settings → Controls, where the two grip + stick jobs can trade hands.
+		_tips[row[0]] = I18n.t(({
 			"view_horizontal": "Hold left Grip and move the left stick left / right to adjust horizontal position. Center the stick before changing axes.",
 			"view_vertical": "Hold left Grip and move the left stick up / down to adjust vertical position. Center the stick before changing axes.",
 			"view_zoom": "Hold right Grip and move the right stick up / down to adjust depth / zoom. Center the stick before changing axes."
-		}[row[1]])
+		} if not swapped_hands else {
+			"view_horizontal": "Hold right Grip and move the right stick left / right to adjust horizontal position. Center the stick before changing axes.",
+			"view_vertical": "Hold right Grip and move the right stick up / down to adjust vertical position. Center the stick before changing axes.",
+			"view_zoom": "Hold left Grip and move the left stick up / down to adjust depth / zoom. Center the stick before changing axes."
+		})[row[1]])
 		_slider_tick(row[0], 0.0, "0", y)
 		if locked: _tips[row[0]] = I18n.t("Space lock is on: your head's position sets this.")
 		y -= 0.09
@@ -4155,7 +4209,8 @@ func _draw_immersive_settings() -> void:
 		_horizontal_alignment_ticks(y)
 		_adjust_rows[ALIGNMENT_HORIZONTAL].button.enabled = int(_state.get("viewing_eye", 0)) == 0
 		_adjust_rows[ALIGNMENT_HORIZONTAL].button["hover_disabled"] = true
-		_tips[ALIGNMENT_HORIZONTAL] = I18n.t("Hold right Grip and move the right stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes.")
+		_tips[ALIGNMENT_HORIZONTAL] = I18n.t("Hold left Grip and move the left stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes." if swapped_hands
+			else "Hold right Grip and move the right stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes.")
 		y -= 0.09
 	_adjustment_row(452, "screen_rotation", "Screen rotation", Vector3(-90, 90, 1), y)
 	_tips[452] = I18n.t("Screen rotation has no controller shortcut. Point at this slider and hold the trigger to drag; Straighten restores 0 degrees.")
@@ -4339,6 +4394,7 @@ func _refresh_spatial_fov() -> void:
 
 func _refresh_adjustments() -> void:
 	_refresh_spatial_fov()
+	_refresh_mirror()
 	if is_instance_valid(_screen_measurement):
 		var size: Vector2 = _state.get("screen_dimensions", Vector2.ZERO)
 		_screen_measurement.text = "%.2f × %.2f m" % [size.x, size.y] if size.x > 0 and size.y > 0 else ""
@@ -4471,6 +4527,8 @@ func _activate_adjustment(target: int) -> void:
 		elif not _state.get("screen_default_locked", false): adjustment_requested.emit("screen_set_default", true)
 	elif _adjustment == "screen" and target == SPATIAL_FOV and _state.get("spatial_fov_available", false):
 		setting_requested.emit("spatial_match_fov", true)
+	elif _adjustment == "screen" and target in [MIRROR_HORIZONTAL, MIRROR_VERTICAL, MIRROR_RESET]:
+		_activate_mirror(target)
 	elif _adjustment == "screen" and target == ROTATION_RESET:
 		adjustment_requested.emit("screen_rotation", 0.0)
 		adjustment_committed.emit()

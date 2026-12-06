@@ -49,6 +49,27 @@ func check_persistence(video: Node, path: String) -> void:
 		video.open_library(uri, "saved_LR.mp4")
 		check(is_equal_approx(video.stereo_horizontal, 4.0) and is_equal_approx(video.stereo_vertical, -1.0), "Fresh memory reader restores the movie's own adjustments: " + prefix)
 		video.close_video()
+	video.open_local("file:///mirror_2D.mp4", "mirror_2D.mp4")
+	menu._adjustment = "screen"
+	menu.refresh()
+	video.set_screen_rotation(90)
+	var expected_states := [Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN, Vector2i.ZERO]
+	for id in [Menu.MIRROR_HORIZONTAL, Menu.MIRROR_VERTICAL, Menu.MIRROR_HORIZONTAL, Menu.MIRROR_RESET]:
+		var buttons: Array = menu._buttons.filter(func(b): return b.target == id)
+		check(buttons.size() == 1, "The screen settings expose one mirror control per axis")
+		if buttons.size() != 1: continue
+		var button: Node3D = buttons[0].node
+		var origin := button.global_position + button.global_basis.z
+		var direction := -button.global_basis.z
+		menu.press_pointer("right", origin, direction, true)
+		menu.release_pointer("right", origin, direction, true)
+		menu.refresh_values()
+		var axes: Vector2i = expected_states.pop_front()
+		check(video.active_mirror() == axes and menu._mirror_state.text == menu.I18n.t(Menu.MIRROR_STATES[axes.x + axes.y * 2]), "Current flip is visible after every press")
+	check(video.active_mirror() == Vector2i.ZERO and video.screen_rotation == 90, "Reset restores only the flip")
+	video.open_local("file:///another_2D.mp4", "another_2D.mp4")
+	video.open_local("file:///mirror_2D.mp4", "mirror_2D.mp4")
+	check(video.active_mirror() == Vector2i.ZERO, "Reset is remembered for this file")
 	menu.free()
 	# Backgrounding can happen while the trigger is held, before a release event.
 	video.open_local("file:///background_LR.mp4", "background_LR.mp4")
@@ -203,6 +224,24 @@ func _run() -> void:
 	video.close_video()
 	check(video.viewing_eye == 0 and video.stereo_vertical == 0, "Close clears runtime viewing state")
 	video.open_local("file:///ordinary_2D.mp4", "ordinary_2D.mp4")
+	var mirror_session: int = video.media.session_id
+	video.set_picture_mirror(Vector2i.RIGHT)
+	video.set_picture_mirror(Vector2i.ONE)
+	check(video.media.session_id == mirror_session and video.material.get_shader_parameter("mirror_axes") == Vector2.ONE, "Mirror updates the existing frame and decoder")
+	check(video.capture_cast_view().mirror_horizontal and video.capture_cast_view().mirror_vertical, "Cast snapshot includes both viewing transforms")
+	video._reopen_after_context_loss(video.local_uri, video.display_name, 1200, true)
+	check(video.active_mirror() == Vector2i.ONE, "Context recovery retains the live mirror")
+	video.open_local("file:///unseen_2D.mp4", "unseen_2D.mp4")
+	check(video.active_mirror() == Vector2i.ZERO, "Mirror never leaks to the next film")
+	video.open_local("file:///ordinary_2D.mp4", "ordinary_2D.mp4")
+	check(video.active_mirror() == Vector2i.ONE, "Same film restores both mirror choices")
+	video.geometry = 3
+	check(video.active_mirror() == Vector2i.ZERO, "Panoramas suspend flat mirror choices")
+	video.geometry = 0
+	video.disc.menu_session = true
+	check(video.active_mirror() == Vector2i.ZERO, "Disc menu keeps its original hit targets")
+	video.disc.menu_session = false
+	check(video.active_mirror() == Vector2i.ONE, "Returning to the title restores the mirror")
 	check(not video.set_viewing_eye(1) and not video.set_stereo_alignment("stereo_vertical", 1), "Ordinary 2D has no stereo controls")
 	check(video.material.get_shader_parameter("stereo_offset") == Vector2.ZERO, "Ordinary 2D receives neutral alignment")
 	video.close_video()

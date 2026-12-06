@@ -93,6 +93,26 @@ class CrashRecordsTest {
         assertFalse(exit(3).crash(foreground = false))
         assertFalse(exit(10).crash(foreground = true)) // USER_REQUESTED
         assertEquals("CRASH_NATIVE", exit(5).name)
+        val ended = { reason: Int, status: Int, description: String -> CrashRecords.Exit(1, "p", reason, status, 100, 0, 0, 0, description) { null } }
+        assertTrue(ended(2, 11, "").crash(foreground = true)) // SIGSEGV reported as SIGNALED (Quest 3)
+        assertTrue(ended(2, 6, "").crash(foreground = true)) // SIGABRT
+        assertFalse(ended(2, 9, "").crash(foreground = true)) // SIGKILL from outside
+        assertFalse(ended(2, 15, "").crash(foreground = true)) // SIGTERM
+        assertFalse(ended(13, 0, "remove task").crash(foreground = true)) // closed from the system menu
+        assertTrue(ended(13, 0, "destroyTimeout").crash(foreground = true))
+        assertTrue(ended(0, 0, "").crash(foreground = true))
+    }
+
+    @Test fun downloadCopyKeepsTheNewestProcessLog() {
+        val head = "== Last abnormal exit ==\nExit: CRASH_NATIVE\n\n-- Last steps (newest last) --\nstep\n\n-- Log of the crashed process --\n"
+        val log = (1..100).joinToString("") { "line %03d\n".format(it) }
+        val trimmed = CrashRecords.forDownload(head + log, limit = 90)
+        assertTrue(trimmed.startsWith(head))
+        assertTrue(trimmed.endsWith("line 100\n"))
+        assertFalse(trimmed.contains("line 001"))
+        assertTrue(trimmed.length < head.length + 200)
+        assertEquals(head + "short\n", CrashRecords.forDownload(head + "short\n", limit = 90))
+        assertEquals("no process log", CrashRecords.forDownload("no process log", limit = 1))
     }
 
     private class Proto {

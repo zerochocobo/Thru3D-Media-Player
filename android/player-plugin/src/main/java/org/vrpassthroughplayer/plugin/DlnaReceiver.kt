@@ -164,7 +164,9 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
                 // metadata. Pass only declared inputs; each action validates the values it needs.
                 val declared = actions(service).getValue(soap[1]).filter { it.direction == "in" && args.containsKey(it.name) }.associate { it.name to args.getValue(it.name) }
                 // Action names only: URIs and metadata may carry account tokens.
-                if (soap[1] !in setOf("GetPositionInfo", "GetTransportInfo", "GetVolume", "GetMute")) note("action ${soap[1]}")
+                if (soap[1] !in setOf("GetPositionInfo", "GetTransportInfo", "GetVolume", "GetMute")) note("action ${soap[1]}" +
+                    // The controller's own name tells which sending app a failed cast came from (CFY77JG9).
+                    if (soap[1] == "SetAVTransportURI") senderAgent(headers)?.let { " agent=$it" }.orEmpty() else "")
                 val result = renderer.action(service, soap[1], declared, peer).entries.joinToString("") { "<${it.key}>${DlnaRenderer.escape(it.value)}</${it.key}>" }
                 respond(client, 200, envelope("<u:${soap[1]}Response xmlns:u=\"${soap[0]}\">$result</u:${soap[1]}Response>"))
             } catch (e: DlnaRenderer.Fault) { note(warning = true, text = "fault ${e.code} ${e.message}"); respond(client, 500, fault(e.code, e.message)) }
@@ -222,6 +224,10 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
     }
 
     companion object {
+        /** The controller's User-Agent (or Server) header, printable ASCII, at most 96 characters. */
+        internal fun senderAgent(headers: Map<String, String>): String? =
+            (headers["user-agent"] ?: headers["server"])?.filter { it in ' '..'~' }?.trim()?.take(96)?.ifEmpty { null }
+
         private val GROUP = InetAddress.getByName("239.255.255.250")
         val SERVICES = listOf("AVTransport", "RenderingControl", "ConnectionManager")
         fun serviceType(service: String) = "urn:schemas-upnp-org:service:$service:1"

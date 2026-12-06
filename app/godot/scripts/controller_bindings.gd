@@ -10,6 +10,10 @@ const FIXED_ACTIONS := ["move_video", "move_photo"]
 var overrides := {}
 var move_scope := "panel"
 var pinch_hand := "right_hand"
+## Layers whose two hands trade their fixed stick jobs, e.g. "video_immersive/grip": left aligns.
+## Only the keys of HAND_SWAPS are kept; the default is no swap.
+const HAND_SWAPS := ["video_immersive/grip"]
+var hand_swaps := {}
 var down := {"left_hand": {}, "right_hand": {}}
 var blocked := {"left_hand": {}, "right_hand": {}}
 var press_sequence := 0
@@ -68,6 +72,8 @@ func _init() -> void:
 		# A quarter turn per press, as the arrows at the screen's lower-left corner give.
 		entry("rotate_left", "Rotate counterclockwise", "video_flat", []),
 		entry("rotate_right", "Rotate clockwise", "video_flat", []),
+		entry("mirror_video", "Flip horizontally", "video_flat", []),
+		entry("mirror_photo", "Flip horizontally", "photo", []),
 		entry("space_lock_toggle", "Toggle space lock", "video_immersive", [])]
 
 static func bind(hand: String, input: String, modifiers: Array = []) -> Dictionary:
@@ -217,19 +223,36 @@ func restore_one(id: String) -> bool:
 	reset_inputs(); return true
 
 func restore_all() -> void:
-	overrides.clear(); move_scope = "panel"; pinch_hand = "right_hand"; reset_inputs()
+	overrides.clear(); move_scope = "panel"; pinch_hand = "right_hand"; hand_swaps.clear(); reset_inputs()
 
 func allows_picture_pinch(hand: String) -> bool:
 	return hand in HANDS and (pinch_hand == "both" or pinch_hand == hand)
 
+func swapped(layer: String) -> bool:
+	return bool(hand_swaps.get(layer, false))
+
+func set_swapped(layer: String, value: bool) -> void:
+	if layer not in HAND_SWAPS: return
+	if value: hand_swaps[layer] = true
+	else: hand_swaps.erase(layer)
+
+## The hand whose grip + stick does stereo alignment and depth / zoom in immersive video.
+func alignment_hand() -> String:
+	return "left_hand" if swapped("video_immersive/grip") else "right_hand"
+
 func snapshot() -> Dictionary:
-	return {"version": 1, "bindings": overrides.duplicate(true), "move_scope": move_scope, "pinch_hand": pinch_hand}
+	return {"version": 1, "bindings": overrides.duplicate(true), "move_scope": move_scope, "pinch_hand": pinch_hand, "hand_swaps": hand_swaps.duplicate()}
 
 func restore(data: Variant) -> void:
 	restore_all()
 	if not data is Dictionary or data.get("version", 0) != 1: return
 	if data.get("move_scope", "") in ["panel", "media", "all"]: move_scope = data.move_scope
 	if data.get("pinch_hand", "") in ["left_hand", "right_hand", "both"]: pinch_hand = data.pinch_hand
+	var swaps: Variant = data.get("hand_swaps", {})
+	if swaps is Dictionary:
+		for layer in HAND_SWAPS:
+			var swap: Variant = swaps.get(layer, false)
+			set_swapped(layer, swap is bool and swap)
 	var saved: Variant = data.get("bindings", {})
 	if not saved is Dictionary: return
 	# Validate the whole map first; malformed/conflicting files fall back to usable defaults.

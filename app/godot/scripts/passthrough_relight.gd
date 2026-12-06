@@ -68,6 +68,17 @@ var debug_parts := {"sample": true, "glow": true, "edge": true, "floor": true}
 ## Debug A/B of the halo's output: "encode" (bool) and "dimming" (0..1) replace the values in use.
 var debug_look := {}
 var lut_updates := 0
+## Sampling and LUT intervals in use; the Debug command relight_tune overrides them, with
+## "tau_share" and "room_follow" for the easing.
+var layer_interval_ms := LAYER_INTERVAL_MS
+var eye_buffer_interval_ms := EYE_BUFFER_INTERVAL_MS
+var browser_interval_ms := BROWSER_INTERVAL_MS
+var lut_interval_ms := LUT_INTERVAL_MS
+var debug_tune := {}
+## Sampler timing in milliseconds, the last TIMING_KEEP values of each (see timing()).
+const TIMING_KEEP := 240
+var _timing := {}
+var _lut_last_ms := 0
 
 ## Smoothed passthrough colour scale (white = untouched room).
 var scale := Color.WHITE
@@ -84,6 +95,10 @@ var _gap_average := 0.0
 var _visibility := 0.0
 
 var _busy := false
+## The room colour eases through the halo's two stages at the halo's pace, so the room and the
+## halo change together. Off (Debug relight_tune "room_chain"), it eases on its own ROOM_FOLLOW.
+var room_chain := true
+var _room_mid := Color.WHITE
 var _next_ms := 0
 var _last_pts := -1
 var _generation := 0
@@ -184,10 +199,16 @@ func _step(delta: float, showing: bool, active: bool, frame: Dictionary, floor_y
 		_has_frame = false
 		return
 	# The room returns to white whenever no video is showing.
-	if showing and _has_frame:
-		scale = scale.lerp(Model.color_scale(_latest), Model.ease_weight(Model.ROOM_FOLLOW, delta))
+	if showing and _has_frame and room_chain:
+		var weight := Model.ease_weight(_tau, delta)
+		_room_mid = _room_mid.lerp(Model.color_scale(_latest), weight)
+		scale = scale.lerp(_room_mid, weight)
+	elif showing and _has_frame:
+		scale = scale.lerp(Model.color_scale(_latest), Model.ease_weight(float(debug_tune.get("room_follow", Model.ROOM_FOLLOW)), delta))
+		_room_mid = scale
 	else:
 		scale = scale.lerp(Color.WHITE, Model.ease_weight(Model.ROOM_RETURN, delta))
+		_room_mid = scale
 		if not showing: _has_frame = false
 	# Samples arrive a few times a second at uneven gaps: two easing stages keep the halo moving
 	# at a continuous speed between them; a cut still follows quickly (Model.halo_tau).
@@ -206,7 +227,42 @@ func _step(delta: float, showing: bool, active: bool, frame: Dictionary, floor_y
 func snapshot() -> Dictionary:
 	return {"enabled": enabled, "samples": samples, "failures": failures, "path": path, "lut_supported": lut_supported,
 		"lut_updates": lut_updates, "reach": reach, "brightness": brightness,
-		"scale": [snappedf(scale.r, .001), snappedf(scale.g, .001), snappedf(scale.b, .001)]}
+		"scale": [snappedf(scale.r, .001), snappedf(scale.g, .001), snappedf(scale.b, .001)], "timing": timing(),
+		"intervals": [layer_interval_ms, eye_buffer_interval_ms, browser_interval_ms, lut_interval_ms],
+		"room_chain": room_chain, "tune": debug_tune}
+
+
+## Debug A/B: "layer", "eye_buffer", "browser", "lut" intervals in ms; other keys go to debug_tune.
+func tune(values: Dictionary) -> void:
+	for key in values:
+		match str(key):
+			"layer": layer_interval_ms = int(values[key])
+			"eye_buffer": eye_buffer_interval_ms = int(values[key])
+			"browser": browser_interval_ms = int(values[key])
+			"lut": lut_interval_ms = int(values[key])
+			"room_chain": room_chain = bool(values[key])
+			_: debug_tune[str(key)] = values[key]
+	_timing.clear()
+
+
+func _time(key: String, value: float) -> void:
+	var ring: PackedFloat32Array = _timing.get(key, PackedFloat32Array())
+	ring.append(value)
+	if ring.size() > TIMING_KEEP: ring = ring.slice(ring.size() - TIMING_KEEP)
+	_timing[key] = ring
+
+
+## Median, 90th percentile and largest of each timing, milliseconds; read and cleared.
+func timing() -> Dictionary:
+	var out := {}
+	for key in _timing:
+		var values: PackedFloat32Array = _timing[key].duplicate()
+		values.sort()
+		var count := values.size()
+		out[key] = {"n": count, "p50": snappedf(values[count / 2], .01), "p90": snappedf(values[mini(count - 1, count * 9 / 10)], .01),
+			"max": snappedf(values[count - 1], .01)}
+	_timing.clear()
+	return out
 
 
 func release() -> void:
@@ -241,18 +297,22 @@ func _apply_passthrough(allowed: bool) -> void:
 	if _lut_busy or now < _lut_next_ms: return
 	var change := maxf(absf(tint.r - _lut_scale.r), maxf(absf(tint.g - _lut_scale.g), absf(tint.b - _lut_scale.b)))
 	if _lut_active and change < LUT_EPSILON: return
-	_lut_next_ms = now + LUT_INTERVAL_MS
+	_lut_next_ms = now + lut_interval_ms
+	if _lut_last_ms > 0: _time("lut_gap", now - _lut_last_ms)
+	_lut_last_ms = now
 	_refresh_lut(tint)
 
 
 ## The table is 4096 entries of script, built on a worker; only the hand-over runs here.
 func _refresh_lut(tint: Color) -> void:
 	_lut_busy = true
+	var started := Time.get_ticks_usec()
 	var built: Array[Image] = []
 	var task := WorkerThreadPool.add_task(func() -> void: built.append(Model.scale_lut_image(tint, LUT_RESOLUTION)))
 	while not WorkerThreadPool.is_task_completed(task):
 		await get_tree().process_frame
 	WorkerThreadPool.wait_for_task_completion(task)
+	_time("lut_build", (Time.get_ticks_usec() - started) / 1000.0)
 	_lut_busy = false
 	if not _lut_allowed or built.is_empty(): return
 	var lut: RefCounted = ClassDB.class_call_static("OpenXRMetaPassthroughColorLut", "create_from_image", built[0], 3)
@@ -392,21 +452,36 @@ func _ensure_nodes() -> void:
 func _sample(video: Node) -> void:
 	var pair: Dictionary = video.media.last_pair
 	var layer: bool = video._binding.layer
-	_next_ms = Time.get_ticks_msec() + (LAYER_INTERVAL_MS if layer else EYE_BUFFER_INTERVAL_MS)
-	if int(pair.get("pts_us", -1)) == _last_pts and _has_frame: return
+	_next_ms = Time.get_ticks_msec() + (layer_interval_ms if layer else eye_buffer_interval_ms)
+	if not _wants_sample(int(pair.get("pts_us", -1)), layer, video.media.state == "playing"):
+		_time("same_frame", 1.0)
+		return
+	_last_pts = int(pair.get("pts_us", -1))
 	_busy = true
 	var generation := _generation
+	var started := Time.get_ticks_usec()
 	var image: Image
 	if layer: image = await _layer_image(video, pair)
 	else: image = await _eye_buffer_image(video, pair)
+	var copied := Time.get_ticks_usec()
+	_time("copy", (copied - started) / 1000.0)
 	var light := await _analyse(image)
+	_time("analyse", (Time.get_ticks_usec() - copied) / 1000.0)
 	_busy = false
 	if generation != _generation or not enabled: return
 	if light.is_empty():
 		failures += 1
+		_last_pts = -1
 		return
-	_last_pts = int(pair.get("pts_us", -1))
 	_apply(light, "layer" if layer else "eye_buffer")
+
+
+## A frame not sampled yet. The compositor layer shows every decoded frame, but Godot claims a
+## frame pair only now and then (about five a second, PICO 4 2026-12-06): while playing, the layer
+## is read whatever the pair says, or samples would wait for the pair's next timestamp. A paused
+## picture, or the eye buffer's pinned pair, is read once.
+func _wants_sample(pts: int, layer: bool, playing: bool) -> bool:
+	return (layer and playing) or pts != _last_pts or not _has_frame
 
 
 func _accept(image: Image, from: String) -> void:
@@ -418,8 +493,9 @@ func _apply(light: Dictionary, from: String) -> void:
 	samples += 1
 	_latest = light.average
 	var now := Time.get_ticks_msec()
-	var nominal: int = {"layer": LAYER_INTERVAL_MS, "browser": BROWSER_INTERVAL_MS}.get(from, EYE_BUFFER_INTERVAL_MS)
+	var nominal: int = {"layer": layer_interval_ms, "browser": browser_interval_ms}.get(from, eye_buffer_interval_ms)
 	var gap := float(now - _last_sample_ms if _has_frame and _sampled else nominal) / 1000.0
+	if _has_frame and _sampled: _time("gap", gap * 1000.0)
 	_last_sample_ms = now
 	_sampled = true
 	# A new source or a resumed picture starts the average again.
@@ -427,7 +503,8 @@ func _apply(light: Dictionary, from: String) -> void:
 	_gap_average = Model.average_gap(_gap_average, gap)
 	var bar: PackedVector3Array = light.bar
 	# A cut is measured between samples: the halo itself lags a steady change by design.
-	_tau = Model.halo_tau(_gap_average, Model.bar_jump(_bar_target if _has_frame else _bar, bar))
+	_tau = Model.halo_tau(_gap_average, Model.bar_jump(_bar_target if _has_frame else _bar, bar),
+		float(debug_tune.get("tau_share", Model.HALO_TAU_SHARE)))
 	_bar_target = bar.duplicate()
 	_has_frame = true
 
@@ -463,8 +540,11 @@ func _layer_image(video: Node, pair: Dictionary) -> Image:
 	if platform == null: return null
 	var crop := eye_crop(pair)
 	var size := Model.SAMPLE_SIZE
+	var called := Time.get_ticks_usec()
 	var request: int = platform.request_mpv_layer_thumbnail(int(pair.session_id), int(pair.width), int(pair.height),
 		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y)
+	# The request's cost on the frame loop (PixelCopy may run its copy before returning).
+	_time("request", (Time.get_ticks_usec() - called) / 1000.0)
 	if request <= 0: return null
 	var deadline := Time.get_ticks_msec() + 500
 	while Time.get_ticks_msec() < deadline:
@@ -541,7 +621,7 @@ func _capture_image(color: RID, decoder: bool, stereo: bool, uv_scale: Vector2, 
 ## (the whole page when nothing is focused). In 3D mode this is the flat page before the
 ## depth conversion, i.e. the picture the user selected.
 func _sample_browser(window: Node) -> void:
-	_next_ms = Time.get_ticks_msec() + BROWSER_INTERVAL_MS
+	_next_ms = Time.get_ticks_msec() + browser_interval_ms
 	if _page_sampler == null:
 		if OS.get_name() != "Android": return
 		_page_sampler = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.LayerThumbnail")
@@ -551,9 +631,11 @@ func _sample_browser(window: Node) -> void:
 	if input == null: return
 	var crop: Rect2 = window.focus_crop()
 	var size := Model.SAMPLE_SIZE
+	var called := Time.get_ticks_usec()
 	var request: int = int(_page_sampler.requestSurface(input, int(page.pixels.x), int(page.pixels.y),
 		crop.position.x, crop.position.y, crop.size.x, crop.size.y, size.x, size.y))
 	JavaClassWrapper.get_exception()
+	_time("request", (Time.get_ticks_usec() - called) / 1000.0)
 	if request <= 0:
 		failures += 1
 		return
@@ -572,7 +654,10 @@ func _sample_browser(window: Node) -> void:
 			if pixels.size() == size.x * size.y * 4:
 				image = Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGBA8, pixels)
 	if pending: _page_sampler.cancelSurface(request)
+	var copied := Time.get_ticks_usec()
+	_time("copy", (copied - called) / 1000.0)
 	var light := await _analyse(image)
+	_time("analyse", (Time.get_ticks_usec() - copied) / 1000.0)
 	_busy = false
 	if generation != _generation or not enabled: return
 	if light.is_empty():

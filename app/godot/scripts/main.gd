@@ -110,6 +110,7 @@ var cinema_film_light: Node
 var passthrough_relight: Node
 var _cinema_screen_saved := {}
 const MagicCottage := preload("res://environments/magic_cottage/workshop.gd")
+const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 var cottage: MagicCottage
 var _cottage_screen := preload("res://environments/magic_cottage/film_screen.gd").new()
 var _cottage_mouse := false
@@ -295,6 +296,7 @@ var _external_video_uri := ""
 var _external_video_poll_ms := 0
 var player_menu: Node3D
 var settings := ConfigFile.new()
+var shader_warmup: Node
 var settings_path := SETTINGS_PATH
 var web_picture := {} # the browser's sharpness, denoise and colour
 var directory_browse_memory := preload("res://scripts/directory_browse_memory.gd").new()
@@ -575,6 +577,7 @@ func _ready() -> void:
 	photo.comic.translation.save(settings)
 	photo.name = "PhotoDisplay"
 	photo.depth_strength = photo.DepthStrength.load_preference(settings, true)
+	photo.panorama_strength = photo.DepthStrength.load_panorama(settings)
 	photo.depth_position = photo.DepthPosition.load_value(settings, true)
 	photo.auto_depth = bool(settings.get_value("effects", "auto_3d", true))
 	photo.load_mode_lock(settings.get_value("photo", "mode_lock", {}))
@@ -705,6 +708,8 @@ func _ready() -> void:
 			plugin.set_depth_edge_steady(DepthEdgeSteady.load_enabled(settings))
 		if PlatformMethods.supports(plugin, "set_depth_edge_fade"):
 			plugin.set_depth_edge_fade(DepthEdgeFade.load_enabled(settings))
+		if PlatformMethods.supports(plugin, "set_depth_full_size"):
+			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings))
 		if PlatformMethods.supports(plugin, "set_depth_text_protection"):
 			plugin.set_depth_text_protection(false)
 		video.set_alpha_edge(_alpha_edge_value("alpha_feather"), _alpha_edge_value("alpha_shrink"))
@@ -844,6 +849,11 @@ func _ready() -> void:
 	background.brightness = clampf(float(settings.get_value("appearance", "background_brightness", 1.0)), 0.5, 1.25)
 	background.changed.connect(_on_background_changed)
 	background.custom_saved.connect(_on_custom_background_saved)
+	# Before any scene exists: each one is covered as it arrives, until its shaders are compiled.
+	shader_warmup = ShaderWarmup.new()
+	shader_warmup.name = "ShaderWarmup"
+	add_child(shader_warmup)
+	shader_warmup.setup(xr_camera, settings, settings_path)
 	if CinemaFeature.enabled():
 		cinema_environment = CinemaEnvironment.new()
 		grand_cinema_environment = cinema_environment
@@ -1655,7 +1665,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if not interface_move.capture.is_empty() and interface_move.capture.moved:
 		_controller_consumed[consumed_key] = true; return "blocked.interface_move"
 	var id := controller_bindings.resolve(hand, action, _controller_context())
-	if id in ["turn_180_video", "turn_180_photo", "previous_video", "next_video"] and not first_press: return "ignored.duplicate_press"
+	if id in ["turn_180_video", "turn_180_photo", "previous_video", "next_video", "mirror_video", "mirror_photo"] and not first_press: return "ignored.duplicate_press"
 	if photo_active and photo.inspect and not (id in ["photo_close", "move_photo"] and _shortcut_allowed(id)):
 		_on_pointer_button(action, hand); return "routed.photo_inspect"
 	var menu := _active_menu()
@@ -1815,6 +1825,7 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 	if id in ["turn_180_video", "turn_180_photo"]:
 		return "" if _has_open_media() and _viewer().geometry == Geometry.Geometry.EQUIRECT_360 else "requires_360_media"
 	if id in ["rotate_left", "rotate_right"]: return "" if _quarter_turn_allowed() else "screen_rotation_unavailable"
+	if id in ["mirror_video", "mirror_photo"]: return "" if _mirror_shortcut_allowed(id) else "requires_flat_media"
 	if id == "space_lock_toggle": return "" if _space_lock_toggle_allowed() else "requires_immersive_video"
 	if id in ["previous_video", "next_video"]:
 		if video and video.cast_token > 0: return "" if _has_open_media() and video.cast_allows(id) else "cast_navigation_unavailable"
@@ -1868,12 +1879,21 @@ func _execute_shortcut(id: String, hand: String = "right_hand", amount: float = 
 			if _quarter_turn_allowed() and not screen_edit_lock.deny(hand, "rotate"):
 				video.set_screen_rotation(roundf(video.screen_rotation / 90.0) * 90.0 + (90.0 if id == "rotate_right" else -90.0))
 				_save_playback_adjustments()
+		"mirror_video", "mirror_photo":
+			if _mirror_shortcut_allowed(id):
+				var viewer := _viewer()
+				var axes: Vector2i = viewer.active_mirror()
+				viewer.set_picture_mirror(Vector2i(1 - axes.x, axes.y))
 		"space_lock_toggle":
 			if _space_lock_toggle_allowed():
 				_on_player_setting("space_lock", not video.space_lock.enabled)
 				_space_lock_hint_until = Time.get_ticks_msec() + 1500
 	if player_menu and player_menu.visible and not photo_active:
 		_menu_touched_ms = Time.get_ticks_msec(); player_menu.refresh_values()
+
+func _mirror_shortcut_allowed(id: String) -> bool:
+	if id == "mirror_photo": return photo_active and photo != null and photo.can_mirror()
+	return not photo_active and video != null and not video.local_uri.is_empty() and video.geometry == Geometry.Geometry.FLAT and not video.disc.menu_session
 
 ## A key has nothing else to show the switch, so the status line names the new state briefly.
 func _space_lock_toggle_allowed() -> bool:
@@ -2391,7 +2411,12 @@ func _sync_display_policy() -> void:
 	# The beach fills the whole view at every rate: 11.8 -> 9.0 ms from the centre lounger at night.
 	display.set_scene_relief(_cinema_scene_active() and not photo_active and (display.refresh_preference > 90.5 or _beach_active()))
 	_sample_playback_diagnostics(playing and video.media.state == "playing")
-	var slow: Dictionary = frame_budget.tick(get_viewport(), display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0,
+	var refresh_now: float = display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0
+	var scenery := _active_background()
+	display.set_scale_allowed(not (playing and video != null and not video.video_layer_shown) and not (photo_active and photo != null and not photo.layer_shown))
+	display.set_scene_key("%d/%s/%s" % [scenery.get_instance_id(), scenery.choice, scenery.custom_path] if scenery else "")
+	display.note_frame(Time.get_ticks_usec(), refresh_now, display.session_state == "session_focussed" and not (shader_warmup and shader_warmup.busy()))
+	var slow: Dictionary = frame_budget.tick(get_viewport(), refresh_now,
 		{"playing": playing, "passthrough": display.applied_passthrough, "menu_layers": display.menu_layers})
 	if not slow.is_empty():
 		slow.merge(_picture_copy_diagnostics())
@@ -2666,6 +2691,10 @@ func _process_immersive_sticks(left: Vector2, right: Vector2, delta: float) -> b
 	var identity: String = video.local_uri + ":" + str(video.media.session_id)
 	if identity != _immersive_stick_media:
 		_immersive_stick_media = identity; immersive_sticks.suspend()
+	var aligning := controller_bindings.alignment_hand()
+	if aligning != immersive_sticks.alignment_hand:
+		# A changed split waits for centred sticks, so a held push cannot jump to the other job.
+		immersive_sticks.suspend(); immersive_sticks.alignment_hand = aligning
 	var owned := false
 	var adjusting := false
 	for hand in ControllerBindings.HANDS:
@@ -4576,6 +4605,8 @@ func _relocate_file_records(old_uri: String, new_uri: String, title: String, siz
 	if not video.narration.memory.save(): recent_menu.file_actions.rename.migration_failed = true
 	photo.mode_memory.relocate(old_uri, new_uri)
 	if not photo.mode_memory.save(): recent_menu.file_actions.rename.migration_failed = true
+	photo.mirror_memory.relocate(old_uri, new_uri)
+	if not photo.mirror_memory.save(): recent_menu.file_actions.rename.migration_failed = true
 	photo.grade_memory.relocate(old_uri, new_uri)
 	if not photo.grade_memory.save(): recent_menu.file_actions.rename.migration_failed = true
 	if not video.bookmark_store.relocate(old_uri, new_uri, title, size): recent_menu.file_actions.rename.migration_failed = true
@@ -4824,6 +4855,9 @@ func _tick_photo_autoplay(delta: float) -> void:
 	photo.autoplay.tick(photo, delta, blocked)
 
 func _on_photo_adjustment(key: String, value: Variant) -> void:
+	if key == "picture_mirror":
+		if photo_active and value is Vector2i: photo.set_picture_mirror(value)
+		return
 	if key == "reuse_last_mode":
 		if value is bool: photo.set_reuse_last_mode(value)
 		return
@@ -5076,7 +5110,8 @@ func _on_photo_action(operation: String) -> void:
 		"depth":
 			if photo.set_depth(not photo.depth_requested): _remember_photo_auto_depth(photo.auto_depth)
 		"depth_strength":
-			_on_depth_strength(0.5 if photo.depth_strength>=photo.DepthStrength.PHOTO_MAX else photo.depth_strength+0.5,true)
+			var current: float = photo.shown_depth_strength()
+			_on_depth_strength(0.5 if current >= photo.DepthStrength.PHOTO_MAX else minf(current + 0.5, photo.DepthStrength.PHOTO_MAX), true)
 			_save_depth_strength(true)
 		"projection_0", "projection_1", "projection_2", "projection_3": photo.set_projection(int(operation.right(1)))
 		"lock_mode":
@@ -5688,6 +5723,7 @@ func _restore_subtitle_settings() -> void:
 ## choice after headset tests, 2026-10-30).
 const DEPTH_RENDER_MODES := ["fill", "stretch"]
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
+const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DEPTH_RENDER_DEFAULT := "stretch"
 func _depth_render_mode() -> String:
@@ -5852,6 +5888,7 @@ func _library_settings() -> Dictionary:
 		"depth_render": _depth_render_mode(),
 		DepthEdgeSteady.KEY: DepthEdgeSteady.load_enabled(settings),
 		DepthEdgeFade.KEY: DepthEdgeFade.load_enabled(settings),
+		DepthFullSize.KEY: DepthFullSize.load_enabled(settings),
 		"depth_position_default": video.depth_position,
 		"depth_foreground_default": video.depth_foreground,
 		"video_auto_3d": video.default_auto_depth,
@@ -6064,6 +6101,11 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_edge_fade"):
 				platform_plugin.set_depth_edge_fade(bool(value))
 			if recent_menu: recent_menu.refresh()
+		DepthFullSize.KEY:
+			settings.set_value("video", DepthFullSize.KEY, bool(value)); settings.save(settings_path)
+			if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_full_size"):
+				platform_plugin.set_depth_full_size(bool(value))
+			if recent_menu: recent_menu.refresh()
 		"restart_app", "quit_app":
 			_finish_app(key == "restart_app")
 		"hand_trial":
@@ -6259,6 +6301,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			diagnostic_state["note"] = str(value).strip_escapes().left(200)
 		"diagnostic_detail":
 			diagnostic_state["full"] = bool(value)
+		"diagnostic_crash_save":
+			settings.set_value("privacy", "crash_report_save", bool(value))
+			settings.save(settings_path)
+			_sync_crash_report_save()
 		"diagnostic_quick":
 			if value is Dictionary and value.get("report") is Dictionary:
 				quick_diagnostic(str(value.get("identity", "")), str(value.get("action", "")), value.report)
@@ -6710,8 +6756,11 @@ func _on_depth_strength(strength: float, for_photo: bool) -> void:
 	var viewer: Node3D = photo if for_photo else video
 	if viewer.set_depth_strength(strength):
 		if for_photo:
-			settings.set_value("photo", "depth_strength", viewer.depth_strength)
-			_remember_photo_auto_depth(viewer.auto_depth)
+			if viewer.geometry == viewer.Geometry.Geometry.EQUIRECT_360:
+				settings.set_value("photo", "panorama_depth_strength", viewer.panorama_strength)
+			else:
+				settings.set_value("photo", "depth_strength", viewer.depth_strength)
+				_remember_photo_auto_depth(viewer.auto_depth)
 
 func _remember_photo_auto_depth(enabled: bool) -> void:
 	if photo: photo.auto_depth = enabled
@@ -6780,6 +6829,7 @@ func _menu_state() -> Dictionary:
 		"viewing_eye": video.viewing_eye, "stereo_horizontal": video.stereo_horizontal, "stereo_vertical": video.stereo_vertical, "stereo_focus": video.stereo_focus, "stereo_focus_mode": video.stereo_focus_mode,
 		"view_horizontal": video.view_horizontal * 100.0, "view_vertical": video.view_vertical * 100.0, "view_zoom": video.view_zoom * 100.0,
 		"immersive_adjustment_gauges": bool(settings.get_value("ui", "immersive_adjustment_gauges", true)),
+		"immersive_alignment_hand": controller_bindings.alignment_hand(),
 		"space_lock": video.space_lock.enabled,
 		"top_bottom": video.stereo_sbs and video.top_bottom, "stereo_half": video.stereo_sbs and video.stereo_half, "fisheye_fov": video.fisheye_fov,
 		"frame_sequential": video.frame_sequential, "frame_sequential_offered": video.frame_sequential_offered(),
@@ -6826,6 +6876,7 @@ func _menu_state() -> Dictionary:
 		"screen_curve_ticks": _cinema_curve_presets() if _cinema_video_locked() else video.CURVES,
 		"screen_curve_mode": video.screen_curve_mode, "screen_curve_modes_available": _curve_modes_available(),
 		"screen_edit_locked": screen_edit_lock.locked(),
+		"mirror_axes": video.active_mirror(),
 		"screen_is_default": _flat_video_is_default(), "screen_default_locked": settings.has_section_key("screen", "default_view"), "screen_cinema": video.cinema.enabled,
 		"screen_scene_locked": _cinema_video_locked(),
 		"cottage_film_limits": _cottage_screen.limits if cottage_film else {},
@@ -6902,6 +6953,7 @@ func _menu_state() -> Dictionary:
 	result["depth_render"] = _depth_render_mode()
 	result[DepthEdgeSteady.KEY] = DepthEdgeSteady.load_enabled(settings)
 	result[DepthEdgeFade.KEY] = DepthEdgeFade.load_enabled(settings)
+	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings)
 	result["video_auto_3d"] = video.default_auto_depth
 	result["hdr_to_sdr"] = video.hdr_to_sdr_mode()
 	result["reuse_last_mode"] = video.reuse_last_mode
@@ -7921,6 +7973,7 @@ func _sync_cottage(selected: bool, shown: bool, create := true) -> void:
 		cottage.style_changed.connect(func(style: String):
 			settings.set_value("magic_cottage", "style", style); settings.save(settings_path))
 		add_child(cottage)
+		ShaderWarmup.cover(cottage, "magic_cottage:" + cottage.style)
 	cottage.present(shown)
 	cottage.set_brightness(background.brightness)
 
@@ -7977,7 +8030,7 @@ func _tick_cottage(delta: float) -> void:
 			ray = [xr_camera.project_ray_origin(p),xr_camera.project_ray_normal(p)]
 		if hand_lock.blocked(hand) or _beach_scene_blocked(ray) or (book and book.active):
 			cottage.cancel(hand)
-		else: cottage.aim(hand,ray,delta)
+		else: cottage.aim(hand,ray,delta,bool(_head_rays.get(hand,false)))
 
 func _cottage_press(hand: String) -> bool:
 	if not cottage or not cottage.visible or hand_lock.blocked(hand): return false
@@ -8753,6 +8806,9 @@ func _on_playback_adjustment(key: String, value: Variant) -> void:
 		var unit := _cottage_screen.last_scale / _cottage_screen.factor if _cottage_screen.attached and _cottage_picture_active() else 1.
 		video.set_screen_scale(float(value) / 100.0 * unit)
 		return
+	elif key == "picture_mirror":
+		if not photo_active and value is Vector2i: video.set_picture_mirror(value)
+		return
 	elif key == "screen_rotation":
 		if photo_active or video.cinema.active(video): return
 		video.set_screen_rotation(float(value))
@@ -9324,11 +9380,17 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		if bool(command.get("fisheye_readback_save", false)) and PlatformMethods.supports(platform_plugin, "take_fisheye_readback"):
 			_save_fisheye_readback()
 		if command.has("perf_level"): display.debug_performance_level = str(command.perf_level); display.apply_performance_levels()
+		if command.has("backdrop_last"): display.set_backdrop_last(bool(command.backdrop_last))
+		if command.has("render_fraction"): display.set_render_fraction(float(command.render_fraction))
+		if command.has("backdrop_hidden"): display.set_backdrop_hidden(bool(command.backdrop_hidden))
 		if command.has("foveation"): display.set_foveation(int(command.foveation))
 		if command.has("cinema_probe") and cinema_environment: cinema_environment.set_debug_shader_probe(int(command.cinema_probe))
 		if command.has("beach_probe") and beach_environment and beach_environment.beach: beach_environment.beach.debug_probe(command.beach_probe)
 		if command.has("beach_probe") and beach_environment and command.beach_probe.has("seat"): beach_environment._sit(str(command.beach_probe.seat))
 		if command.has("hold_controls"): _debug_hold_controls = bool(command.hold_controls)
+		# First-use scene warm-up: forget which scenes warmed, or time every material group on its own.
+		if command.has("shader_warm_reset") and shader_warmup: shader_warmup.forget_all()
+		if command.has("shader_warm_probe") and shader_warmup: shader_warmup.probe = bool(command.shader_warm_probe)
 		# Space lock without walking: offset (head-local metres) puts the anchor where a step would leave it.
 		if video and command.get("space_lock_probe") is Dictionary:
 			var probe: Dictionary = command.space_lock_probe
@@ -9362,6 +9424,7 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		if command.has("menu_target") and player_menu: player_menu._activate(int(command.menu_target))
 		if command.has("relight_parts") and passthrough_relight: passthrough_relight.debug_parts.merge(command.relight_parts, true)
 		if command.has("relight_look") and passthrough_relight: passthrough_relight.debug_look = command.relight_look
+		if command.get("relight_tune") is Dictionary and passthrough_relight: passthrough_relight.tune(command.relight_tune)
 		if command.has("relight_state") and passthrough_relight: DiagnosticLog.record("passthrough_relight_state", passthrough_relight.snapshot())
 		if command.has("relief_foveation"): display.debug_relief_foveation = int(command.relief_foveation); display._apply_foveation()
 		# Eye-buffer video cost: the plain-playback fast path on or off (on by default).
@@ -9881,18 +9944,18 @@ func _migrate_protected_favorites() -> void:
 		var key := Video.ModeMemory.key_for(uri)
 		var success := true
 		var has_public_data := false
-		for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory] + _chroma_memories() + _book_memories():
+		for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory, photo.mirror_memory] + _chroma_memories() + _book_memories():
 			var memory_key: String = memory.entry_key(uri)
 			if memory.entries.has(memory_key):
 				has_public_data = true
 				success = favorites.private_remember(uri, memory.directory.get_file() + "/" + memory._value_field(), memory.entries[memory_key].get(memory._value_field(), {})) and success
 		if success and has_public_data: keys.append(key); ThumbnailCache.forget(uri)
 		if success and has_public_data:
-			for memory in [video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.grade_memory] + _chroma_memories() + _book_memories():
+			for memory in [video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.grade_memory, photo.mirror_memory] + _chroma_memories() + _book_memories():
 				var memory_key: String = memory.entry_key(uri)
 				if not keys.has(memory_key): keys.append(memory_key)
 	if not keys.is_empty():
-		for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory] + _chroma_memories() + _book_memories():
+		for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory, photo.mirror_memory] + _chroma_memories() + _book_memories():
 			if not memory.purge_keys(keys):
 				favorites.last_error = "Privacy cleanup failed"
 				if recent_menu: recent_menu.status = favorites.last_error
@@ -9944,7 +10007,7 @@ func _clear_file_settings(network_only: bool) -> void:
 	if not network_only or not Privacy.is_local(video.local_uri): video.discard_file_settings()
 	video.clear_last_picture(network_only)
 	for memory in [video.mode_memory, video.picture_memory, video.track_memory, video.subtitle_layout_memory, video.subtitle_timing, video.subtitle_encoding, video.audio_timing,
-			video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory, atmosphere.memory, book.mark_memory] + _chroma_memories():
+			video.whisper_memory, video.narration.memory, video.listening.memory, photo.mode_memory, photo.grade_memory, photo.mirror_memory, atmosphere.memory, book.mark_memory] + _chroma_memories():
 		var keys: Array = memory.entries.keys()
 		if network_only:
 			keys = keys.filter(func(key): return memory.entries[key].get("network", false))
@@ -9953,7 +10016,11 @@ func _clear_file_settings(network_only: bool) -> void:
 	if PlatformMethods.supports(platform_plugin, "clear_listening_cache") and not platform_plugin.clear_listening_cache(network_only):
 		_privacy_cleanup_failed(); return
 	if favorites and not favorites.clear_private_records(network_only, true): _privacy_cleanup_failed()
-	if photo_active: photo.restore_color_grade()
+	if photo_active:
+		photo.restore_color_grade()
+		photo.restore_picture_mirror()
+		photo._apply_geometry()
+		photo.changed.emit()
 	# The open book shows what is left of its bookmarks.
 	if book and book.active: book.reload_marks()
 
@@ -9967,8 +10034,17 @@ func _sync_server_report_interval() -> void:
 func _sync_native_privacy() -> void:
 	if recent_menu and (Privacy.mode != Privacy.ALL or (favorites != null and favorites.protected)):
 		recent_menu.thumbnail_prefetch.clear_diagnostics()
+	# Before the privacy mode: setting it saves a pending crash report to Download.
+	_sync_crash_report_save()
 	if PlatformMethods.supports(platform_plugin, "set_playback_privacy"):
 		platform_plugin.set_playback_privacy(Privacy.mode, favorites != null and favorites.protected)
+
+## Settings > Diagnostic log: whether a crash also lands in Download/Thru3D/logs (on by default).
+func _sync_crash_report_save() -> void:
+	var enabled := bool(settings.get_value("privacy", "crash_report_save", true))
+	diagnostic_state["crash_save"] = enabled
+	if PlatformMethods.supports(platform_plugin, "set_crash_report_save"):
+		platform_plugin.set_crash_report_save(enabled)
 
 func _show_online_panoramas() -> void:
 	if not preload("res://scripts/online_panorama_panel.gd").AVAILABLE: return

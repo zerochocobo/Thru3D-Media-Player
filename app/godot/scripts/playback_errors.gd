@@ -23,6 +23,7 @@ const MESSAGES := {
 	"MPV_OPEN_TIMEOUT": "Opening media timed out. Check the link and connection.",
 	"MPV_OUTPUT_TIMEOUT": "Video output timed out. Try opening the video again.",
 	"MPV_BUFFER_TIMEOUT": "Media buffering timed out. Check the connection.",
+	"MPV_READ_STALL": "The media server stopped sending data. Check the server and network.",
 	"MPV_PLAYBACK_STUCK": "Playback is stuck here. Restart the app or skip ahead.",
 	"MPV_RVM_FAILED": "AI passthrough failed. Turn it off to play the video."
 }
@@ -39,6 +40,7 @@ const REASONS := {
 	"disc_incomplete": "The DVD folder is incomplete. Play its VOB files instead.",
 	"network_timeout": "Reading media timed out.",
 	"tls_failed": "Cannot verify the media server's certificate. Check its HTTPS configuration.",
+	"sender_local_address": "The video's segment addresses point to the sending device itself, which this headset cannot reach. Turn off the sender's proxy or cast a direct link.",
 	"host_not_found": "The media server could not be found.",
 	"connection_failed": "Could not connect to the media server.",
 	"http_error": "The media server returned an error.",
@@ -58,6 +60,7 @@ const REASONS := {
 	"source_format_changed": "Video output could not be initialized.",
 	"source_frame_lost": "Video output could not be initialized.",
 	"output_timeout": "Video output timed out. Try opening the video again.",
+	"media_damaged": "The file data is damaged or incomplete and cannot be decoded.",
 	"ai_gpu_unavailable": "AI passthrough GPU initialization failed. Turn it off to play the video.",
 	"ai_processing_failed": "AI passthrough failed. Turn it off to play the video."
 }
@@ -70,8 +73,8 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_provider_failed", "source_missing",
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "network_timeout", "tls_failed", "host_not_found", "connection_failed",
-	"http_error", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted"]
-const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
+	"http_error", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
+const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE"]
 
 static func report_category(report: Dictionary, code: String = "") -> String:
@@ -91,15 +94,17 @@ static func message(report: Dictionary) -> String:
 	var video := _video_text(report)
 	if reason == "resolution_unsupported" and not video.is_empty():
 		return I18n.t("Video %s is larger than the player supports (up to %s).") % [video, PLAYER_LIMIT]
-	# The report keeps an observed output error when only the frame rate exceeds the advertised
-	# limit; the user is still told the limit, since reopening the same video cannot help.
+	# Data both decoders reject, in audio and video alike, is damaged or missing in the file itself.
+	# Neither the reading nor the decoder limit is the cause (P7A8DD4G: zero-filled 8K59.94 over 115).
+	if reason in DAMAGE_REASONS and data_damaged(report): return REASONS.media_damaged
 	var decoder_info = report.get("decoder", {})
-	var over_limit: bool = decoder_info is Dictionary and decoder_info.get("exceeded", false) == true 		and reason in ["output_timeout", "video_output_failed"]
-	# An output timeout with nothing buffered means no video data reached the decoder, so
-	# the decoder's limit cannot be the cause (5BTCCMEE: 8K59.94 over WebDAV, 0 s cached).
-	var wait_info = report.get("output_wait", {})
-	if over_limit and reason == "output_timeout" and wait_info is Dictionary 		and (wait_info.get("cache_seconds", -1.0) is int or wait_info.get("cache_seconds", -1.0) is float) 		and float(wait_info.get("cache_seconds", -1.0)) == 0.0:
-		return REASONS.network_timeout
+	# A frame rate above the advertised peak alone does not stop playback: Quest 3 and PICO 4 Ultra
+	# both advertise 8192×4320@48 and play 8K59.94 HEVC in hardware (P7A8DD4G, MP09).
+	var rate_only: bool = decoder_info is Dictionary and decoder_info.get("size_supported", false) == true 		and decoder_info.get("rate_supported", true) == false
+	var over_limit: bool = decoder_info is Dictionary and decoder_info.get("exceeded", false) == true and not rate_only 		and reason in ["output_timeout", "video_output_failed"]
+	# An output timeout with nothing buffered and little read means no video data reached the
+	# decoder (5BTCCMEE: 8K59.94 over WebDAV, 0 s cached at about 1 KB/s).
+	if reason == "output_timeout" and _starved(report.get("output_wait", {})): return REASONS.network_timeout
 	if (reason == "decoder_capacity_exceeded" or over_limit) and not video.is_empty():
 		var limit := _limit_text(report.get("decoder", {}))
 		if limit.is_empty(): return I18n.t("This device has no hardware decoder for video %s.") % video
@@ -122,18 +127,51 @@ static func message(report: Dictionary) -> String:
 	if "no audio or video" in detail: return REASONS.nothing_to_play
 	return "Media loading failed. No specific cause was reported."
 
+## Failures that damaged file data can produce once a source is open.
+const DAMAGE_REASONS := ["output_timeout", "source_frame_lost", "video_output_failed", "decoder_failed", "unknown"]
+## A software decoder rejecting this many packets is reading bad data, not meeting a limit.
+const DAMAGED_SOFTWARE_VIDEO_ERRORS := 10
+## Below this read rate an empty cache means the data is not arriving (bytes per second).
+const STARVED_READ_RATE := 1000000.0
+
+## MPV decode-error counts show undecodable data: video and audio both failing, or a software
+## video decoder failing repeatedly. A few hardware errors alone are a decoder event (a splice
+## the decoder rejects), which the player reopens past.
+static func data_damaged(report: Dictionary) -> bool:
+	var counts = report.get("decode_errors", {})
+	if not counts is Dictionary: return false
+	var hardware := _count(counts, "video_hardware")
+	var software := _count(counts, "video_software")
+	var audio := _count(counts, "audio")
+	return software >= DAMAGED_SOFTWARE_VIDEO_ERRORS or (hardware + software >= 3 and audio >= 3)
+
+static func _count(counts: Dictionary, field: String) -> int:
+	var value = counts.get(field, 0)
+	return maxi(int(value), 0) if value is int or value is float else 0
+
+static func _starved(wait_info) -> bool:
+	if not wait_info is Dictionary: return false
+	var seconds = wait_info.get("cache_seconds", -1.0)
+	if not (seconds is int or seconds is float) or float(seconds) != 0.0: return false
+	if wait_info.get("paused_for_cache", false) == true: return true
+	var rate = wait_info.get("cache_bytes_per_second", null)
+	return not (rate is int or rate is float) or float(rate) < STARVED_READ_RATE
+
 static func clean(report: Dictionary) -> Dictionary:
 	var result := {}
 	for key in ["code", "reason", "stage", "detail", "message", "native_detail", "source_code", "exception_type", "backend"]:
 		if report.has(key): result[key] = safe_detail(str(report[key]))
 	for key in ["http_status", "mpv_code", "session_id", "logical_session_id", "generation"]:
 		if report.has(key): result[key] = int(report[key])
-	for key in ["video", "decoder", "media_server", "cloud", "output_wait"]:
+	for key in ["video", "decoder", "media_server", "cloud", "output_wait", "decode_errors"]:
 		var section = report.get(key)
 		if not section is Dictionary: continue
 		var kept := {}
 		for field in section:
 			var value = section[field]
+			if key == "decode_errors":
+				if field in ["video_hardware", "video_software", "audio"] and (value is int or value is float): kept[field] = int(value)
+				continue
 			if key == "output_wait":
 				if field == "paused_for_cache" and value is bool: kept[field] = value
 				elif field in ["cache_seconds", "cache_bytes_per_second"] and (value is int or value is float): kept[field] = value

@@ -3,6 +3,8 @@ extends RefCounted
 const Methods := preload("res://scripts/platform_methods.gd")
 const Track := preload("res://scripts/media_artwork_track.gd")
 const DWELL_MS := 250
+## Cards playing at once, a full row of chapter cards. The page's own background or banner
+## does not count: it always plays (user request 2026-12-05).
 const MAX_PLAYING := 4
 const ROTATE_MS := 12000
 var _owner: WeakRef
@@ -174,7 +176,7 @@ func _select(browser: RefCounted, now: int) -> void:
 				_tracks.erase(slot.key)
 				track = null
 			elif not own_only: track.widen(due)
-		if track == null or not track.finished:
+		if (track == null or not track.finished) and not is_same(slot, autoplay):
 			if busy >= MAX_PLAYING: continue
 			busy += 1
 		if track == null:

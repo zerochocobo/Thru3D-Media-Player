@@ -2,6 +2,7 @@ extends SceneTree
 const Bindings := preload("res://scripts/controller_bindings.gd")
 const Main := preload("res://scripts/main.gd")
 const Move := preload("res://scripts/interface_move.gd")
+const I18n := preload("res://scripts/i18n.gd")
 var checks := 0
 var failures: Array[String] = []
 
@@ -1080,6 +1081,21 @@ func runtime() -> void:
 	page.layer = "single"; library.refresh()
 	check(tap_ui(main, library, slot_target(library, "left_hand", "grip_click")) and library.choices.opened == "control_move_scope"
 		and tap_ui(main, library, choice_target(library, "control_move_scope", "all")) and main.controller_bindings.move_scope == "all", "Movement range opens from the grip key")
+	# Issue 18: the immersive grip + stick jobs trade hands from either hand's stick row.
+	var shown_scene: int = page.scene
+	var shown_layer: String = page.layer
+	page.scene = 1; page.layer = "grip"; library.refresh()
+	var stick_row: Dictionary = library._buttons.filter(func(button): return button.target == slot_target(library, "left_hand", "stick_left"))[0]
+	check(stick_row.enabled and page.slot("left_hand", "primary_click").get("locked", false), "Immersive grip stick rows open while the reset row stays fixed")
+	check(tap_ui(main, library, slot_target(library, "left_hand", "stick_left")) and library.choices.opened == "control_stick_roles/left_hand"
+		and tap_ui(main, library, choice_target(library, "control_stick_roles/left_hand", "alignment")) and main.controller_bindings.alignment_hand() == "left_hand", "Left stick row takes alignment for the left hand")
+	check(page.slot("left_hand", "stick_right").text == I18n.t("Stereo horizontal alignment") and page.slot("right_hand", "stick_up").text == I18n.t("Vertical position"), "Rows show the traded jobs")
+	persisted.load(main.settings_path)
+	var swapped_file := Bindings.new(); swapped_file.restore(persisted.get_value("input", "controller_bindings"))
+	check(swapped_file.alignment_hand() == "left_hand", "The traded jobs are saved")
+	check(tap_ui(main, library, slot_target(library, "right_hand", "stick_down")) and library.choices.opened == "control_stick_roles/right_hand"
+		and tap_ui(main, library, choice_target(library, "control_stick_roles/right_hand", "alignment")) and main.controller_bindings.alignment_hand() == "right_hand", "Right stick row trades the jobs back")
+	page.scene = shown_scene; page.layer = shown_layer; library.refresh()
 	library.scroll = 0; library.refresh()
 	check(tap_ui(main, library, play_row) and library.choices.opened == "control_slot/right_hand/ax_button", "Dialog still opens after repeated changes")
 	var list_scroll: float = library.scroll

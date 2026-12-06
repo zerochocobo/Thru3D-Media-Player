@@ -53,6 +53,7 @@ endif()
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../xr-layer" "xr-layer")
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../usb" "usb")
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../airplay" "airplay")
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../pico-input" "pico-input")
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     # Standalone diagnostic target, never packaged in the library/APK.
     add_executable(photo_depth_probe EXCLUDE_FROM_ALL ../../tests/native/photo_depth_probe.cpp photo_depth.cpp depth_stabilizer.cpp)

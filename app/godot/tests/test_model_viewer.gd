@@ -170,6 +170,24 @@ func _run() -> void:
 	viewer.sticks(Vector2.ZERO, Vector2(0, 1), 0.2)
 	_check(viewer.space.anchor == pinned, "Pushing the model off slides it over the lines; they stay on the floor")
 	_check(viewer.scale_mode == "10", "The building opens at one tenth")
+	await process_frame
+	_check(absf(float(viewer.space.measured().base)) < 0.005, "A scaled-down model also stands on the floor")
+	viewer.command("size", "10x")
+	await process_frame
+	await process_frame
+	var building_node: Node3D = viewer.item().node
+	_check(is_equal_approx(viewer.props.size_of(viewer.item()), Viewer.MAX_PREVIEW_SIZE)
+		and absf(float(viewer.space.measured().base)) < 0.005, "Maximum size frames a large building and places it on the floor")
+	var oversized: Array = viewer.snapshot().limited_sizes
+	_check(oversized.has("10x") and oversized.has("real") and not oversized.has("10"), "Only presets outside preview reach are marked as oversized")
+	var to_building := building_node.global_position - head.origin
+	viewer.props.pose_source = func(_hand): return Transform3D(Basis.IDENTITY, head.origin)
+	viewer.props.ray_source = func(_hand): return [head.origin, to_building.normalized()]
+	_check(to_building.length() < viewer.props.RAY_REACH and viewer.props.press("right_hand"), "A ray can grab the enlarged model")
+	viewer.command("size", "hand")
+	_check(not viewer.props.holding() and is_equal_approx(viewer.props.size_of(viewer.item()), Viewer.HAND_SIZE), "Hand-size preset releases the old grip and fits the enlarged model to the hand")
+	viewer.props.pose_source = Callable()
+	viewer.props.ray_source = Callable()
 	_check(library.recent().size() == 2 and str(library.recent()[0].id) == tower, "It leads recently viewed now")
 	viewer.command("keep", null)
 	_check(library.items[tower].kept and library.rows().size() == 1, "Add to My items keeps it, without copying it again")

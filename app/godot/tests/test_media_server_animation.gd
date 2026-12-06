@@ -400,6 +400,17 @@ func _test_previews(menu: Node3D, platform: Platform, poster: Texture2D) -> void
 	check(_bound_image(slot) == poster, "a still poster is not swapped to its animated backdrop without a pointer")
 	for track in anim._tracks.values():
 		if track.session > 0: check(track.texture != null and _bound_image(track.slot) == track.texture, "each visible card receives its own texture")
+	# The page's background plays beside a full budget of cards.
+	var banner := MeshInstance3D.new(); banner.mesh = QuadMesh.new(); banner.material_override = StandardMaterial3D.new(); menu.add_child(banner)
+	anim.autoplay = anim.binding({"cover_image": {"id": "film", "image_type": "Backdrop", "image_index": 0, "image_tag": "v1"}}, banner, poster, false)
+	anim._plan_at = 0; anim.tick(now + 1405); anim.tick(now + 1700)
+	check(anim._tracks.has(anim.autoplay.key) and anim._tracks[anim.autoplay.key].request > 0, "a background starts even with every card slot taken")
+	platform.answer(anim._tracks[anim.autoplay.key].request, {"path": "webp"})
+	anim.tick(now + 1701)
+	check(platform.sessions.size() == anim.MAX_PLAYING + 1, "the background plays beside a full row of cards")
+	anim.autoplay = {}; anim._plan_at = 0; anim.tick(now + 1702); banner.queue_free()
+	check(platform.sessions.size() == anim.MAX_PLAYING, "and gives its decoder back when it goes")
+	now += 400; platform.peak = platform.sessions.size()
 	_aim(menu, Vector2(point.x, point.y))
 	anim.tick(now + 1410); anim.tick(now + 1660)
 	check(platform.requests[platform.next].image_index == 7, "pointing at a still-poster card still reaches its animated backdrop")

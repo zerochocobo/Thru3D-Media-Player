@@ -26,3 +26,4 @@
 -keepclassmembers class * implements org.vrpassthroughplayer.plugin.NarrationNative$Sink {
     public boolean onChunk(long, float[]);
 }
+-keep class org.vrpassthroughplayer.plugin.PicoInputNative { *; }

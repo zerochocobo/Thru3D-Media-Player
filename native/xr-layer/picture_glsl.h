@@ -64,6 +64,21 @@ inline void set_mono(GLuint program, const float* grade) {
     glUniform4f(glGetUniformLocation(program, "mono_tone"), m[5], m[6], m[7], m[8]);
     glUniform3f(glGetUniformLocation(program, "mono_grain"), m[9], m[10], static_cast<float>(draws.fetch_add(1) % 997u));
 }
+
+// The mode's passes over a whole frame go in horizontal strips, each submitted on its own (glFlush): the
+// GPU switches to the runtime's compositor only between submissions, so one long draw kept it waiting
+// past the display's refresh. PICO 4 showed that as black lines flickering over the whole view while a
+// 4K frame was denoised (35-45 ms a frame) or a 1080p one enlarged to 4K (65-74 ms), 2026-12-06. A strip
+// is about kStripPixels output pixels times the pass's weight (its taps: sharpening 1, denoising 2,
+// EASU 3), at most kMostStrips of them.
+constexpr double kStripPixels = 1024.0 * 1024.0;
+constexpr int kMostStrips = 32;
+inline int strip_count(double width, double height, int weight) {
+    const double pixels = width * height * weight;
+    if (!(pixels > kStripPixels)) return 1;
+    const int strips = static_cast<int>((pixels + kStripPixels - 1.0) / kStripPixels);
+    return strips > kMostStrips ? kMostStrips : strips;
+}
 #endif
 
 // The part of each eye's picture the head faces: centre and half size in eye UV, eyes across and down,

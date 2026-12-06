@@ -64,8 +64,11 @@ func update(delta: float, video: Node, active: bool, picture_fraction: float) ->
 	elif not _busy and Time.get_ticks_msec() >= _next_ms:
 		_sample(video, clampf(picture_fraction, 0.0, 1.0))
 	var changed := false
+	# Both samplers read the original decoder image. Keep targets in source order
+	# so a paused frame can change sides without another readback.
+	var flip_sides: bool = showing and video.has_method("active_mirror") and video.active_mirror().x != 0
 	for zone in ZONES:
-		var next := settle(colors[zone], _target[zone], delta)
+		var next := settle(colors[zone], _target[ZONES - 1 - zone if flip_sides else zone], delta)
 		if not next.is_equal_approx(colors[zone]): changed = true
 		colors[zone] = next
 	return changed

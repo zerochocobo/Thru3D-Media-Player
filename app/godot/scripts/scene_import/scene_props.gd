@@ -81,6 +81,7 @@ var app: Node
 var active := false
 var busy := false
 var cache_dir := CACHE
+var play_model_animations := false
 var error := ""
 ## The numbers behind the last refusal: {triangles, limit, out, total_limit}; empty when it was not about size.
 var refused := {}
@@ -194,7 +195,8 @@ func add(path: String, tier: String, head: Transform3D, id: String = "", kind: S
 	var loader := Loader.new()
 	loader.finished.connect(func(result: Dictionary) -> void: _loaded(result, options, generation))
 	# A tier name of its own keeps a prop's cache entry apart from the same file used as a scene.
-	loader.start(path, "prop-" + tier, {"limits": limits(tier), "cull": false, "cache_dir": cache_dir})
+	var animate := play_model_animations and path.get_extension().to_lower() == "glb"
+	loader.start(path, "prop-" + tier, {"limits": limits(tier), "cull": false, "cache_dir": cache_dir, "model_animations": animate})
 
 func _loaded(result: Dictionary, options: Dictionary, generation: int) -> void:
 	if generation != _generation:
@@ -332,11 +334,15 @@ func remove(item: Dictionary) -> void:
 func remove_id(id: String) -> void:
 	for item in items.filter(func(row: Dictionary) -> bool: return str(row.id) == id): remove(item)
 
-## Where everything stands, for the library: [{item, at}] in this node's space.
+## Where everything stands, for the library, with the animation configured for each copy.
 func layout(pack: Callable) -> Array:
 	var rows: Array = []
 	for item in items:
-		if not str(item.id).is_empty(): rows.append({"item": str(item.id), "at": pack.call((item.node as Node3D).transform)})
+		if str(item.id).is_empty(): continue
+		var row := {"item": str(item.id), "at": pack.call((item.node as Node3D).transform)}
+		var animation: Dictionary = item.get("animation", {})
+		if not animation.is_empty(): row["animation"] = animation.duplicate()
+		rows.append(row)
 	return rows
 
 ## Longest side of a prop as it stands now, in metres.

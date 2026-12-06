@@ -7,6 +7,7 @@ uniform vec2 model_size = vec2(320.0);
 uniform vec4 model_content_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform vec2 source_size = vec2(1920.0, 1080.0);
 uniform int rotation_degrees = 0;
+uniform vec2 mirror_axes = vec2(0.0);
 uniform vec2 alpha_edge = vec2(0.0, 1.0);
 uniform vec2 portrait_size = vec2(1.9, 1.07);
 uniform vec3 portrait_reference = vec3(0.0, 0.0, 2.0);
@@ -14,6 +15,7 @@ uniform float portrait_distance = 2.0;
 uniform float portrait_relief = 0.1;
 
 vec2 portrait_raw_uv(vec2 uv) {
+    uv = mix(uv, vec2(1.0) - uv, mirror_axes);
     if (rotation_degrees == 90) { return vec2(uv.y, 1.0 - uv.x); }
     if (rotation_degrees == 180) { return vec2(1.0) - uv; }
     if (rotation_degrees == 270) { return vec2(1.0 - uv.y, uv.x); }

@@ -34,13 +34,19 @@ class Host extends RefCounted:
 	func panorama_browser_status() -> String: return JSON.stringify(report)
 	func panorama_browser_frame() -> PackedByteArray: return PackedByteArray()
 	func panorama_regions_open(_path: String) -> int: sequence+=1; region={"state":"ready"}; return sequence
+	var stereo := false
+	var strengths := []
+	func panorama_stereo_regions_open(path: String,strength: float) -> int:
+		stereo=true; strengths.append(strength)
+		return panorama_regions_open(path)
 	func panorama_regions_close(id: int) -> void: released.append(id)
+	func prepare_panorama_3d(_id: int, _strength: float) -> bool: return true
 	func panorama_regions_status(_id: int) -> String: return JSON.stringify(region)
 	func panorama_regions_request(_id: int,column: int,row: int) -> bool:
 		requests.append(Vector2i(column,row))
-		var core:=Tiles.core_rect(Vector2i(20778,10389),Vector2i(column,row))
+		var core:=Tiles.core_rect(Vector2i(20778,10389),Vector2i(column,row),Tiles.STEREO_TILE if stereo else Tiles.TILE)
 		var rect:=core.grow(2).intersection(Rect2i(0,0,20778,10389))
-		var image:=Image.create(rect.size.x,rect.size.y,false,Image.FORMAT_RGB8)
+		var image:=Image.create(rect.size.x*(2 if stereo else 1),rect.size.y,false,Image.FORMAT_RGB8)
 		image.fill(Color.GREEN); preload("res://scripts/raw_image.gd").write(image, tile_path)
 		region={"state":"tile","column":column,"row":row,"path":tile_path,"x":rect.position.x,"y":rect.position.y,"width":rect.size.x,"height":rect.size.y}
 		return true
@@ -124,7 +130,26 @@ func _run() -> void:
 	check(photo.panorama_tiles.tiles.size()>=3,"Original-pixel tiles decode asynchronously")
 	check(photo.snapshot().source_size=="20778 × 10389","Player reports original panorama dimensions instead of preview dimensions")
 	check(photo.panorama_tiles.details.size()==photo.panorama_tiles.tiles.size(),"Magnifier shares the full-resolution tile cache")
+	photo.depth_enabled=true
+	photo._display_depth_data={"panorama":true,"strength":0.25,"detail_source":"original.jpg","detail_size":size}
+	deadline=Time.get_ticks_msec()+8000
+	while (host.strengths.is_empty() or photo.panorama_tiles.tiles.is_empty()) and Time.get_ticks_msec()<deadline: await create_timer(.02).timeout
+	check(host.strengths==[0.25] and not photo.panorama_tiles.tiles.is_empty(),"Stereo regions replace mono detail on the displayed base pair")
+	if not photo.panorama_tiles.tiles.is_empty():
+		var surface: ShaderMaterial=photo.panorama_tiles.tiles.values()[0].material_override
+		check(surface.get_shader_parameter("stereo_tile") and surface.get_shader_parameter("tile_texture").get_width()>Tiles.STEREO_TILE,"Both eyes of the first tile are published together")
+		var cached: Array = photo.panorama_tiles.tiles.keys()
+		var requests_before_turn := host.requests.size()
+		photo.inspect = true
+		photo._detail_direction = Vector3.RIGHT
+		photo.panorama_tiles._process(1.0 / 72.0)
+		check(photo.panorama_tiles._upload_delay > 0 and photo.panorama_tiles.tiles.keys() == cached and host.requests.size() == requests_before_turn, "A rapid turn defers new work and keeps existing detail available over the stereo base")
+		photo.inspect = false
+	photo._display_depth_data.strength=0.5
+	await process_frame; await process_frame
+	check(host.strengths==[0.25,0.5] and photo.panorama_tiles.tiles.is_empty(),"Changing the shown pair immediately retires tiles from the old strength")
 	photo.panorama_tiles.clear()
+	photo.depth_enabled=false; photo._display_depth_data={}; host.stereo=false
 	check(host.released.has(1) and photo.panorama_tiles.tiles.is_empty() and photo.panorama_tiles.details.is_empty(),"Source close releases native session and all GPU regions")
 	photo.panorama_tiles.configure({"region_source":"ordinary.jpg","width":size.x,"height":size.y},host)
 	photo.set_projection(0)
@@ -156,6 +181,12 @@ func _run() -> void:
 	main.photo_menu._activate(Menu.PHOTO_SAVE)
 	check(host.saves.size()==1 and host.saves[0][0]==main.photo.local_uri and host.saves[0][2],"Save uses original URI and full-sphere intent")
 	check(not main.photo.save_to_pictures(),"Saved image cannot be duplicated by repeated trigger")
+	main.settings.set_value("photo", "depth_strength", 1.75)
+	main.photo._display_request = 17 # Simulate the Android handle for this desktop-loaded fixture.
+	main._on_depth_strength(0.38, true)
+	main._save_depth_strength(true)
+	var saved := ConfigFile.new()
+	check(saved.load(main.settings_path) == OK and is_equal_approx(main.photo.DepthStrength.load_panorama(saved), 0.38) and main.photo.DepthStrength.load_preference(saved, true) == 1.75, "Releasing the panorama slider persists its own strength across reloads")
 	main.photo.close_image(false, "file:///private/incoming.jpg")
 	check(host.original_views.back()=="file:///private/incoming.jpg","Photo switch transfers temporary original ownership")
 	main.photo.close_image()

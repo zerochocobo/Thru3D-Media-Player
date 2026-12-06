@@ -26,8 +26,13 @@ internal object CrashRecords {
     private const val JAVA_CRASH = "java_crash.txt"
     private const val EXIT_SEEN = "exit_seen"
     private const val LOG_BYTES = 1536 * 1024
+    /** The copy in Download keeps the newest part of the process log; Save log still carries all of it. */
+    private const val DOWNLOAD_LOG_BYTES = 256 * 1024
+    private const val PROCESS_LOG = "\n-- Log of the crashed process --\n"
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "CrashRecords").apply { isDaemon = true } }
     @Volatile private var started = false
+    /** Settings > Diagnostic log: whether a crash is also written to Download (the report is kept either way). */
+    @Volatile var saveToDownload = true
 
     fun directory(context: Context) = File(context.filesDir, "diagnostics/crash")
 
@@ -67,11 +72,18 @@ internal object CrashRecords {
     class Exit(val pid: Int, val process: String, val reason: Int, val status: Int, val importance: Int,
                val pssKb: Long, val rssKb: Long, val timestamp: Long, val description: String, val trace: () -> String?) {
         val name get() = REASONS.getOrElse(reason) { "REASON_$reason" }
-        /** What the user saw as a crash: a fault, or the system ending it while in front. */
-        fun crash(foreground: Boolean) = reason in setOf(4, 5, 6, 7, 9) || (foreground && reason in setOf(0, 2, 3, 12, 13))
+        /**
+         * What the user saw as a crash: a fault, or the system ending it while in front. Being ended from outside
+         * (SIGKILL or SIGTERM, or the task removed as the user closes the app) is not a fault: closing from the
+         * system menu can end the process before onDestroy marks the session clean.
+         */
+        fun crash(foreground: Boolean) = reason in setOf(4, 5, 6, 7, 9) || (foreground && reason in setOf(0, 2, 3, 12, 13) &&
+            !(reason == 2 && status in KILL_SIGNALS) && !(reason == 13 && description.contains("remove task", ignoreCase = true)))
         fun summary() = "$name status=$status at ${stamp(timestamp)} process=$process pid=$pid importance=$importance " +
             "pss=${pssKb / 1024}MB rss=${rssKb / 1024}MB" + (if (description.isEmpty()) "" else " \"$description\"")
     }
+    /** SIGKILL and SIGTERM end a process that did not fault; SIGSEGV and SIGABRT can show up as SIGNALED too. */
+    private val KILL_SIGNALS = setOf(9, 15)
     private val REASONS = listOf("UNKNOWN", "EXIT_SELF", "SIGNALED", "LOW_MEMORY", "CRASH", "CRASH_NATIVE", "ANR",
         "INITIALIZATION_FAILURE", "PERMISSION_CHANGE", "EXCESSIVE_RESOURCE_USAGE", "USER_REQUESTED", "USER_STOPPED",
         "DEPENDENCY_DIED", "OTHER", "FREEZER", "PACKAGE_STATE_CHANGE", "PACKAGE_UPDATED")
@@ -119,7 +131,12 @@ internal object CrashRecords {
         if (previous == null || previous.clean) return
         val main = exits.firstOrNull { it.pid == previous.pid }
         val crashed = decide(java != null, main?.let { it.crash(previous.foreground) }, previous.foreground)
-        if (!crashed) return
+        if (!crashed) {
+            // Unclean but not a crash: the step ring keeps why, so a saved log still tells the two apart.
+            CrashTrail.mark("exit.previous", (main?.let { "${it.name} status=${it.status} \"${it.description.take(60)}\"" } ?: "no record") +
+                " front=${previous.foreground}")
+            return
+        }
         CrashTrail.mark("crash.found", main?.name ?: if (java != null) "JAVA" else "UNCLEAN")
         // Copy the crashed process's lines first; this process is filling the same ring buffer.
         val processLog = runCatching { DiagnosticLogs.logcat(previous.pid, "-t", "30000") }.getOrDefault("")
@@ -155,7 +172,7 @@ internal object CrashRecords {
         append("\n-- Last steps (newest last) --\n")
         if (previous.lines.isEmpty()) append("(none)\n") else previous.lines.takeLast(160).forEach { append(it).append('\n') }
         append("\n-- Crash buffer --\n").append(crashBuffer.ifBlank { "(empty)\n" })
-        append("\n-- Log of the crashed process --\n")
+        append(PROCESS_LOG)
         val log = DiagnosticLogs.condense(processLog)
         append(if (log.isBlank()) "(no longer in the system log)\n" else if (log.length > LOG_BYTES) "…\n" + log.takeLast(LOG_BYTES) else log)
     }
@@ -168,13 +185,22 @@ internal object CrashRecords {
             val pending = File(directory, PENDING)
             if (!pending.exists()) return@execute
             pending.delete()
-            if (mode == "none") return@execute
+            if (mode == "none" || !saveToDownload) return@execute
             runCatching {
-                val report = File(directory, REPORT).readText()
+                val report = forDownload(File(directory, REPORT).readText())
                 val name = "thru3d-crash-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".txt"
                 saved(DiagnosticLogs.save(app, DiagnosticLogs.crashFile(app, report), name))
             }.onFailure { Log.w(TAG, "Crash report not saved: ${it.javaClass.simpleName}") }
         }
+    }
+
+    /** The report as saved to Download: only the newest part of the crashed process's log. */
+    internal fun forDownload(report: String, limit: Int = DOWNLOAD_LOG_BYTES): String {
+        val at = report.lastIndexOf(PROCESS_LOG)
+        if (at < 0) return report
+        val log = report.substring(at + PROCESS_LOG.length)
+        if (log.length <= limit) return report
+        return report.substring(0, at + PROCESS_LOG.length) + "… (earlier lines: Settings > Diagnostic log > Save log)\n" + log.takeLast(limit)
     }
 
     /** The last crash report (kept until a newer crash) and this session's steps, for the saved log. */

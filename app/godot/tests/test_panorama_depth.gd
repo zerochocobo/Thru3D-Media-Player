@@ -69,17 +69,26 @@ func run() -> void:
 	# Turning it on asks for the panorama model; automatic 3D for flat pictures stays as it was.
 	photo.auto_depth = false
 	check(photo.set_depth(true), "3D turns on for a whole-sphere picture")
+	check(is_equal_approx(platform.panorama[0][1],0.25) and photo.snapshot().depth_strength==0.25, "First panorama conversion and slider use 25 percent")
+	var settings := ConfigFile.new()
+	settings.set_value("photo","depth_strength",2.0)
+	check(photo.DepthStrength.load_panorama(settings)==0.25, "An existing boosted flat preference never seeds the panorama")
+	settings.set_value("photo","panorama_depth_strength",0.42)
+	check(is_equal_approx(photo.DepthStrength.load_panorama(settings),0.42) and photo.DepthStrength.load_preference(settings,true)==2.0,"Both strengths reload independently")
 	check(platform.panorama.size() == 1 and platform.panorama[0][0] == 7 and platform.flat.is_empty(), "The panorama model is asked, not the photo model")
 	check(not photo.auto_depth, "Panorama 3D does not switch on automatic flat 3D")
 	check(not photo.current_lock().depth, "The mode lock does not carry panorama 3D to other pictures")
 	check(not photo._prepare_depth(7, true), "No background panorama work")
+	var flat_strength := photo.depth_strength
+	check(photo.set_depth_strength(0.42) and is_equal_approx(photo.shown_depth_strength(), 0.42), "Adjusting the 360 slider updates the panorama preference")
+	check(photo.depth_strength == flat_strength and photo._prepare_depth(7) and is_equal_approx(platform.panorama.back()[1], 0.42), "Rebuilding uses the adjusted panorama strength and preserves the flat strength")
 
 	# Pairs: a panorama pair matches on strength only, and only while the picture is shown as 360.
-	var pano := {"strength": photo.depth_strength, "convergence": 0.9, "fill": "stretch", "panorama": true}
+	var pano := {"strength": photo.panorama_strength, "convergence": 0.9, "fill": "stretch", "panorama": true}
 	check(photo._pair_matches(pano), "Panorama pairs ignore the flat screen plane and fill")
-	pano.strength = photo.depth_strength + 0.5
+	pano.strength = photo.panorama_strength + 0.5
 	check(not photo._pair_matches(pano), "A panorama pair of another strength is rebuilt")
-	pano.strength = photo.depth_strength
+	pano.strength = photo.panorama_strength
 	photo.geometry = 0
 	check(not photo._pair_matches(pano), "A panorama pair is never shown flat")
 	photo.geometry = 3

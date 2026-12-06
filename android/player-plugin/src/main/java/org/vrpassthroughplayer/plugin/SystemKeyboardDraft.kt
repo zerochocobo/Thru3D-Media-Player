@@ -40,6 +40,9 @@ internal class SystemKeyboardDraft(private val activity: () -> Activity?) {
         revision++
     }
 
+    /** Edits seen so far; the PICO keyboard watcher only needs to know that one happened. */
+    val edits: Long get() = revision
+
     /** JSON {ready, revision, text, caret}; caret counts code points like Godot's String. */
     fun read(): String {
         if (attached == null) attach()

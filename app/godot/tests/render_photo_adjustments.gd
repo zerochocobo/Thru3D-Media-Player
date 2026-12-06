@@ -6,7 +6,7 @@ var failures: Array[String] = []
 var viewport: SubViewport
 var camera: Camera3D
 var menu: Node3D
-var state := {"has_image":true, "geometry":0, "title":"旅行相册 · 山川与城市 · Travel journal", "index":2, "count":12,
+var state := {"has_image":true, "can_mirror":true, "mirror_axes":Vector2i.RIGHT, "geometry":0, "title":"旅行相册 · 山川与城市 · Travel journal", "index":2, "count":12,
 	"can_previous":true, "can_next":true, "screen_distance":3.0, "screen_scale":1.0, "inspect_magnification":2.0,
 	"inspect":false, "zoom":1.0, "source_size":"7680 × 4320"}
 

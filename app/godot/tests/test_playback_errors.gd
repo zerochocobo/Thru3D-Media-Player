@@ -228,6 +228,13 @@ func _run() -> void:
 		and Errors.report_category({}, "LOCAL_DOCUMENT_MISSING") == "files_network" and Errors.report_category({"reason": "ai_gpu_unavailable"}) == "picture"
 		and Errors.report_category({"reason": "audio_output_failed"}) == "audio_subtitles" and Errors.report_category({"reason": "decoder_failed"}) == "playback"
 		and Errors.report_category({"code": "MPV_PLAYBACK_STUCK"}) == "playback", "The problem type follows the failure")
+	# CFY77JG9: a cast HLS playlist whose segments point at the sender's own loopback.
+	var sender_local := Errors.clean({"backend": "Android_libmpv", "code": "MPV_FRAME_PIPELINE_FAILED", "mpv_code": -13,
+		"reason": "sender_local_address", "stage": "reading", "http_status": 0})
+	check(Errors.message(sender_local) == Errors.REASONS.sender_local_address, "A sender-loopback playlist names the sender: " + Errors.message(sender_local))
+	check(Errors.report_category(sender_local) == "files_network", "A sender-loopback playlist files under reaching the media")
+	for locale in ["zh", "zh_Hant", "ja"]:
+		check(_translated(locale, Errors.REASONS.sender_local_address), "The sender-loopback message is translated: " + locale)
 	check(Main.source_scheme("smb://user:pass@nas/a.mkv") == "smb" and Main.source_scheme("/storage/emulated/0/a.mkv") == "file"
 		and Main.source_scheme("HTTPS://x/y") == "https" and Main.source_scheme("") == "" and Main.source_scheme("a b://x") == "other", "Only the source's scheme is reported")
 	video.local_uri = "content://com.android.providers/document/1"
@@ -304,6 +311,47 @@ func _run() -> void:
 	check(video.media.error.is_empty() and video._buffering_deadline_ms == 0, "User pause never becomes a buffering error")
 	video.requested_play = true; video._check_playback_timeout(1000); video._check_playback_timeout(31000)
 	check(video.media.state == "failed" and host.closed.back() == 13, "Stalled buffering has a visible network error")
+	# CE77JYCT: a jump past the cache on a media server; no byte for 30 s, nothing buffered at the target.
+	var stall_details := {"details": {"cache_duration": "0.000000", "cache_speed": "0"}}
+	video._recover = false; video._loading_status = {}; video.local_uri = "medialib://server/vr180.mp4"
+	video.media.begin(14); video.media.frame_counter = 5; video._waiting_first = true; video._output_deadline_ms = 500
+	video.control.observed_position_ms = 164130; video.control.seek_absolute(296904); video.control.take_pending()
+	video.media.playback = stall_details; menu.dismiss()
+	video._check_playback_timeout(500)
+	check(video._recover and video._recover_ms == 296904 and host.closed.back() == 14 and not menu.visible,
+		"A jump the server never answers reopens once at its target on a fresh connection")
+	video._recover = false; video.media.begin(15); video._waiting_first = true; video._output_deadline_ms = 500
+	video.media.playback = stall_details
+	video._check_playback_timeout(500)
+	check(not video._recover and menu.visible and str(video.media.error_report.get("code", "")) == "MPV_READ_STALL"
+		and str(video.media.error_report.get("stage", "")) == "reading", "The reopen starving too names the server, not the output")
+	check(video.media.error == Errors.MESSAGES.MPV_READ_STALL and I18n.t(video.media.error) == "媒体服务器停止发送数据，请检查服务器和网络。",
+		"The stalled read has its own message: " + I18n.t(video.media.error))
+	check(Errors.report_category(video.media.error_report, "MPV_READ_STALL") == Errors.report_category({}, "MPV_BUFFER_TIMEOUT"),
+		"A stalled read files its log with the other network failures")
+	video.media.begin(16); video.media.frame_counter = 5; video._waiting_first = true; video._output_deadline_ms = 500
+	video.control.seek_absolute(296904); video.control.take_pending(); video.media.playback = stall_details; menu.dismiss()
+	video._check_playback_timeout(500)
+	check(not video._recover and menu.visible, "The same target starving again is reported without another reopen")
+	video.media.begin(17); video.media.frame_counter = 5; video._waiting_first = true; video._output_deadline_ms = 500
+	video.control.seek_absolute(600000); video.control.take_pending(); video.media.playback = stall_details; menu.dismiss()
+	video._check_playback_timeout(500)
+	check(video._recover and video._recover_ms == 600000, "A later jump elsewhere gets its own reopen")
+	# UWAGV7XS: 106 s buffered at the target and still no picture is the output's fault.
+	video._recover = false; video.media.begin(18); video.media.frame_counter = 5; video._waiting_first = true; video._output_deadline_ms = 500
+	video.control.seek_absolute(700000); video.control.take_pending(); menu.dismiss()
+	video.media.playback = {"details": {"cache_duration": "106.406300", "cache_speed": "0"}}
+	video._check_playback_timeout(500)
+	check(not video._recover and str(video.media.error_report.get("code", "")) == "MPV_OUTPUT_TIMEOUT", "Buffered data without a picture stays an output timeout")
+	video.local_uri = "file:///sdcard/Movies/local.mp4"; video.media.begin(19); video._waiting_first = true; video._output_deadline_ms = 500
+	video.control.seek_absolute(5000); video.control.take_pending(); video.media.playback = stall_details; menu.dismiss()
+	video._check_playback_timeout(500)
+	check(not video._recover and str(video.media.error_report.get("code", "")) == "MPV_OUTPUT_TIMEOUT", "A local file never blames a server")
+	video.local_uri = "medialib://server/vr180.mp4"; video.media.begin(20); video._waiting_first = true; video._output_deadline_ms = 500
+	video.control.seek_absolute(800000); video.control.take_pending(); video.media.playback = {}; menu.dismiss()
+	video._check_playback_timeout(500)
+	check(not video._recover and str(video.media.error_report.get("code", "")) == "MPV_OUTPUT_TIMEOUT", "An unknown cache is not called a stalled read")
+	video._recover = false; video.media.playback = {}; video.control.reject(); video.local_uri = "smb://saved/ordinary.mkv"
 	I18n.use("zh")
 	video.picker_error = "LOCAL_DOCUMENT_PROVIDER_FAILED"
 	check(main._menu_error() == "系统文件服务打开失败，请重试。", "Provider preflight failure stays distinct from missing or revoked access")
@@ -329,25 +377,49 @@ func _run() -> void:
 	check(timed_out.output_wait.cache_bytes_per_second == 0 and timed_out.output_wait.paused_for_cache == false, "An output timeout retains the last cache observation")
 	check(not timed_out.output_wait.has("path"), "Only known cache measurements enter the timeout report")
 	check(Errors.message(timed_out) == Errors.REASONS.output_timeout, "Output timeout shows the observed error")
-	# An 8K59.94 HEVC start past the advertised 48 fps keeps output_timeout in the report and names the limit to the user.
+	# An 8K59.94 HEVC start past the advertised 48 fps keeps output_timeout. The rate alone is not the
+	# cause: Quest 3 and PICO 4 Ultra advertise 48 fps and play 8K59.94 in hardware (P7A8DD4G).
 	var rate_only := Errors.clean({"reason": "output_timeout", "stage": "output", "video": {"codec": "hevc", "width": 8192, "height": 4096, "fps": 59.94},
 		"decoder": {"hardware": true, "decoder": "c2.qti.hevc.decoder", "mime": "video/hevc", "peak_width": 8192, "peak_height": 4320, "peak_fps": 48,
 		"size_supported": true, "rate_supported": false, "exceeded": true}})
 	check(rate_only.reason == "output_timeout", "The report keeps the observed output error")
-	check(Errors.message(rate_only) == "视频 HEVC 8192×4096 59.94fps 超出本机硬件解码能力（最高 8192×4320 48fps）。", "The user still sees the advertised limit: " + Errors.message(rate_only))
-	# 5BTCCMEE: the same start with nothing buffered never fed the decoder, so the limit is not the cause.
+	check(Errors.message(rate_only) == Errors.REASONS.output_timeout, "A rate past the advertised peak does not blame the decoder: " + Errors.message(rate_only))
+	# 5BTCCMEE: the same start with nothing buffered and almost nothing read never fed the decoder.
 	var starved := rate_only.duplicate(true)
 	starved.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 1105.0, "paused_for_cache": false}
 	starved = Errors.clean(starved)
-	check(Errors.message(starved) == Errors.REASONS.network_timeout, "An empty cache blames reading, not the decoder: " + Errors.message(starved))
+	check(Errors.message(starved) == Errors.REASONS.network_timeout, "An empty cache that reads slowly blames reading: " + Errors.message(starved))
+	var waiting := rate_only.duplicate(true)
+	waiting.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 30000000.0, "paused_for_cache": true}
+	check(Errors.message(Errors.clean(waiting)) == Errors.REASONS.network_timeout, "Pausing for the cache blames reading")
+	# P7A8DD4G: 16 MB/s arriving with nothing usable is not a slow read.
+	var fast_read := rate_only.duplicate(true)
+	fast_read.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 15795057.0, "paused_for_cache": false}
+	check(Errors.message(Errors.clean(fast_read)) == Errors.REASONS.output_timeout, "A fast read is not a reading timeout: " + Errors.message(Errors.clean(fast_read)))
+	# Both decoders rejecting the data, audio included, names damaged file data.
+	fast_read.decode_errors = {"video_hardware": 0, "video_software": 41, "audio": 12, "note": "secret"}
+	var damaged := Errors.clean(fast_read)
+	check(damaged.decode_errors == {"video_hardware": 0, "video_software": 41, "audio": 12}, "Only the three counts are kept: " + str(damaged.decode_errors))
+	check(damaged.reason == "output_timeout", "The report keeps the observed reason")
+	check(Errors.message(damaged) == Errors.REASONS.media_damaged, "Undecodable data is named: " + Errors.message(damaged))
+	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 4}}) == Errors.REASONS.media_damaged,
+		"Hardware errors with audio errors name damaged data")
+	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 0}}) == Errors.REASONS.source_frame_lost,
+		"Hardware errors alone stay a decoder event (a rejected splice)")
+	check(Errors.message({"reason": "output_timeout", "decode_errors": {"video_software": 9}}) == Errors.REASONS.output_timeout,
+		"A few software errors are not enough")
+	check(Errors.message({"reason": "not_found", "decode_errors": {"video_software": 50, "audio": 50}}) == Errors.REASONS.not_found,
+		"Counts never replace a fast_read or access failure")
+	check(Errors.message({"reason": "output_timeout", "decode_errors": {"video_software": "50", "audio": -9}}) == Errors.REASONS.output_timeout,
+		"Malformed counts are ignored")
 	var buffered := rate_only.duplicate(true)
 	buffered.output_wait = {"cache_seconds": 2.5, "cache_bytes_per_second": 30000000.0, "paused_for_cache": false}
-	check(Errors.message(Errors.clean(buffered)) == "视频 HEVC 8192×4096 59.94fps 超出本机硬件解码能力（最高 8192×4320 48fps）。", "Buffered data keeps the decoder limit")
-	var unmeasured := rate_only.duplicate(true)
-	unmeasured.output_wait = {"cache_bytes_per_second": 0, "paused_for_cache": false}
-	check(Errors.message(Errors.clean(unmeasured)) == "视频 HEVC 8192×4096 59.94fps 超出本机硬件解码能力（最高 8192×4320 48fps）。", "Without a cache duration the limit message stays")
+	check(Errors.message(Errors.clean(buffered)) == Errors.REASONS.output_timeout, "Buffered data keeps the output error")
 	rate_only.reason = "video_output_failed"
-	check("48fps" in Errors.message(rate_only), "A video output failure past the limit names it too")
+	check(Errors.message(rate_only) == Errors.REASONS.video_output_failed, "A rate past the peak keeps the output failure")
+	# A size past the advertised limit still names it.
+	rate_only.decoder.size_supported = false
+	check("48fps" in Errors.message(rate_only), "A size past the limit names it: " + Errors.message(rate_only))
 	rate_only.decoder.exceeded = false
 	check(Errors.message(rate_only) == Errors.REASONS.video_output_failed, "Within the limit the output error stays")
 	# The media-library 404 context must survive the clean() that guards logged and saved reports.
@@ -405,3 +477,7 @@ func _run() -> void:
 	else:
 		for failure in failures: push_error(failure)
 		quit(1)
+
+func _translated(locale: String, text: String) -> bool:
+	var table = JSON.parse_string(FileAccess.get_file_as_string("res://i18n/translations.json"))
+	return table is Dictionary and table.get(locale, {}) is Dictionary and not str(table[locale].get(text, "")).is_empty()
