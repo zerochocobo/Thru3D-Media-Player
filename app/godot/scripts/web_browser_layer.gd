@@ -41,7 +41,7 @@ var _picture_poll := 0
 var picture_error := ""
 
 static func initialize() -> void:
-	if provider or OS.get_name() != "Android": return
+	if provider or OS.get_name() != "Android" or preload("res://scripts/qiyu_controller.gd").sharp: return
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	if not xr or not xr.is_initialized(): return
 	api = OpenXRAPIExtension.new()

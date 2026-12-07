@@ -68,6 +68,8 @@ var scene_import: Node
 ## The viewer's own models and pictures standing in a scene; absent where scenes cannot be imported.
 var scene_decor: Node
 var decor_animation_instance := 0
+var pose_item := ""
+var place_pose := ""
 ## The model file pressed in the file browser, while the menu asks what to do with it: {uri, title, bytes}.
 var model_file := {}
 const DECOR := 10139
@@ -180,9 +182,12 @@ func show_added_scene(reveal_import: bool = true) -> void:
 	refresh()
 
 ## After a thing is picked for decorating: its page, where its card and progress show.
-func show_decor() -> void:
+func show_decor(choose_pose_for: String = "") -> void:
 	choices.reset()
-	mode="global"; view="decor"; modal=""; bulk=false; selected.clear(); page=0
+	mode="global"; view="decor"; bulk=false; selected.clear(); page=0
+	pose_item = choose_pose_for
+	place_pose = ""
+	modal = "decor_pose" if not pose_item.is_empty() else ""
 	refresh()
 
 ## A model file was pressed in the file browser: ask whether it is the scene or a thing in it.
@@ -265,6 +270,10 @@ func _choice_previewed(key: String, value: Variant) -> void:
 		command.emit("preview_yaw", {"mode": mode, "value": value})
 
 func _choice_changed(key: String,value: Variant) -> void:
+	if key == "decor_pose":
+		place_pose = str(value)
+		refresh()
+		return
 	if key == "decor_animation_instance":
 		decor_animation_instance = int(value)
 		refresh()
@@ -374,7 +383,7 @@ func _draw() -> void:
 	_spinner=null
 	var height:=1.42
 	if modal.is_empty() and view=="scene": height=_scene_height()
-	elif modal == "decor_animation": height = .80
+	elif modal in ["decor_animation", "decor_pose"]: height = .80
 	elif not modal.is_empty(): height=1.02 if modal=="requirements" else .82 if modal=="issues" else .76 if modal=="delete" else .66 if modal=="model_file" else .70 if modal=="decor_notice" else .58
 	elif view in ["manage","review"]:
 		var count: int=library.reviews.size() if view=="review" else _custom_rows(true).size()
@@ -409,6 +418,7 @@ func _draw() -> void:
 	elif modal=="entry": title=I18n.t("Set as entry point")
 	elif modal=="decor_add": title=I18n.t("Add")
 	elif modal=="decor_animation": title=I18n.t("Animation")
+	elif modal=="decor_pose": title=I18n.t("Place in this scene")
 	elif modal=="decor_delete": title=I18n.t("Remove")
 	elif modal=="model_file": title=I18n.t("3D model")
 	elif modal=="decor_notice": title=I18n.t("Cannot be placed")
@@ -442,6 +452,7 @@ func _draw() -> void:
 	elif modal == "add": _draw_add()
 	elif modal == "decor_add": DecorView.draw_add(self)
 	elif modal == "decor_animation": DecorView.draw_animation(self)
+	elif modal == "decor_pose": DecorView.draw_pose(self)
 	elif modal == "decor_delete": DecorView.draw_delete(self)
 	elif modal == "model_file": DecorView.draw_model_file(self)
 	elif modal == "decor_notice": DecorView.draw_notice(self)

@@ -2451,9 +2451,9 @@ internal class MpvVideoBridge(
     } catch (_: Throwable) { "" }
     /** Alpha on the layer: the GPU copy (LayerCopy) keeps the decoder surface path, RVM reads its held frames
      * and the mask becomes a compositor mask layer. Godot asks for it only where the runtime blends layers
-     * (XR_FB_composition_layer_alpha_blend). Debug builds can compare the eye-buffer Alpha with
-     * adb shell setprop debug.vrpp.layer.alpha 0. */
-    private fun layerAlpha() = !BuildConfig.DEBUG || debugProperty("debug.vrpp.layer.alpha") != "0"
+     * (XR_FB_composition_layer_alpha_blend) and [LayerAlphaPolicy] allows it. Debug builds can compare the
+     * eye-buffer Alpha with adb shell setprop debug.vrpp.layer.alpha 0. */
+    private fun layerAlpha() = LayerAlphaPolicy.allowed()
     companion object {
         /** Global video 2D->3D view (Settings > Video): true (the default, edge stretching) skips the
          * native hole-filling warp. */

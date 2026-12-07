@@ -4,6 +4,27 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.11 — 2026-12-07
+
+- Added GLB joint editing to the model viewer. Drag joints with a controller or a pinch, fine-tune with sliders, or reset. Save multiple named poses per model. Each scene decoration keeps the pose it was placed with.
+- Settings → Display now offers a global Show adjustment guides switch for the gauges and center markers shown while adjusting immersive videos.
+- After hiding the browser menu, use the toolbar’s hand lock to prevent accidental gestures during web video playback. Raise a hand to show the unlock marker. Controllers remain available.
+- The Wizard’s Attic books Potion Recipes, Herbal, and Star Atlas now follow the app language in Simplified Chinese, Traditional Chinese, English, and Japanese.
+- Baidu Netdisk video reads can use up to three connections and fall back to one if the service rejects multiple connections. Speeds depend on service limits and network conditions. Verified in local tests.
+- Emby, Jellyfin, and fnOS Media can play more video links that redirect to another server. Emby can also open STRM sources with spaces or square brackets in the address.
+- Playback refresh-rate options follow the headset’s maximum. For example, choosing Up to 90 Hz on PICO Space Pro lets standard 60 fps videos play at 90 Hz.
+- On PICO, using a controller pauses bare-hand gestures to prevent accidental clicks. Gestures resume when the controllers are put down. Fixed some button releases being lost when switching to hand tracking.
+- On newer PICO Space Pro system builds, AI portrait passthrough for stereo video uses a compatibility rendering path to address the original background showing through and the room appearing too faint.
+- With eye tracking, a mouse, or head pointing, menu tips stay visible when you point at the text and briefly after you move away.
+- Gaze, mouse, and head-pointing dots are hidden while watching videos or viewing photos with the menu closed. These dots are also hidden on book pages while reading.
+- Click the main area of a Favorites or Recents card to open it. Secondary actions sit in the upper-right corner.
+- Diagnostic logs now include this session’s casting history, including DLNA commands, AirPlay connections, and mirror frame counts.
+- Reduced the click targets for screen lock and rotation. During playback, they respond when the controls or pointing ray are visible, reducing accidental clicks.
+- Fixed controllers and pointer rays appearing when using Grip to adjust an immersive video with the menu hidden.
+- Fixed some SMB photos and media failing to load when a Wi-Fi proxy is configured. The app now reports access denied when the share refuses the read.
+- Fixed some small video files and thumbnails failing to load from MiniDLNA servers.
+- Fixed some external SRT subtitles being rejected when the first cue lacked a number.
+
 ## 0.19.10 — 2026-12-06
 
 - The model viewer now plays skeletal GLB animations. Choose an action, loop or shuffle, scrub or reset, and adjust speed from 0.2× to 4×. A 10:1 scale is available. Each placed decoration can play its own action.

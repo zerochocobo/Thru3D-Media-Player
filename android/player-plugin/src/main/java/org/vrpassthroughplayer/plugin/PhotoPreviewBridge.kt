@@ -64,7 +64,7 @@ internal class PhotoPreviewBridge(
                     "file" -> File(location.path ?: error("PHOTO_UNAVAILABLE")).inputStream()
                     "content" -> app.contentResolver.openInputStream(location) ?: error("PHOTO_UNAVAILABLE")
                     "http", "https" -> {
-                        val http = URL(resolved).openConnection() as HttpURLConnection
+                        val http = URL(resolved).openMediaConnection()
                         connection = http; http.connectTimeout = 10000; http.readTimeout = 15000
                         require(http.responseCode in 200..299 && http.contentLengthLong <= PhotoBridge.MAX_BYTES)
                         require(http.contentLengthLong <= source.parentFile!!.usableSpace-64L*1024*1024) { "PHOTO_TOO_LARGE" }

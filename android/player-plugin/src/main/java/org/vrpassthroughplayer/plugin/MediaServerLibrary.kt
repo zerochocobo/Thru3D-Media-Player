@@ -246,7 +246,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
         val account = getAccount(server)
         var request = "metadata"
         val source = try {
-            HttpRangeStreamSource(account) { http ->
+            HttpRangeStreamSource(account, serverVideo = true) { http ->
                 mediaClient(account, http).stream(scene, sourceId).also { link ->
                     request = if (link.remote) "remote_original_range" else "server_original_range"
                 }

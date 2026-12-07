@@ -164,6 +164,11 @@ func set_toolbar_shown(shown: bool) -> void:
 	browser.history.reset()
 	refresh(); effect_controls.sync()
 
+func close_popups() -> void:
+	depth_settings = false; picture_settings = false; depth_choices.reset()
+	if selecting: toggle_focus()
+	else: refresh()
+
 func sync_fullscreen(current: Dictionary) -> void:
 	var fullscreen_page: bool = current.get("fullscreen", false)
 	if fullscreen_page != web_fullscreen:

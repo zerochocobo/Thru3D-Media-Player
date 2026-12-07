@@ -2,6 +2,7 @@ extends SceneTree
 const Workshop := preload("res://environments/magic_cottage/workshop.gd")
 const Discovery := preload("res://environments/magic_cottage/discovery.gd")
 const Plant := preload("res://environments/magic_cottage/specimen.gd")
+const I18n := preload("res://scripts/i18n.gd")
 var errors := 0
 var checks := 0
 
@@ -97,11 +98,22 @@ func run() -> void:
 	var Spread := preload("res://environments/magic_cottage/folio_spread.gd")
 	var pot := Discovery.new()
 	pot.effective_ms = 900000
-	check(Spread.bloom_hint(pot)=="约 45 分钟后开花 · 浇水后 23 分钟","the pot page says how long a dry pot takes, and with water")
+	var previous_language := I18n.choice
+	for row in [["zh","草木志","约 45 分钟后开花\n浇水后约 23 分钟"],["zh_Hant","草木誌","約 45 分鐘後開花\n澆水後約 23 分鐘"],["en","Herbal","Blooms in 45 min\nWith water: 23 min"],["ja","草花の図鑑","開花まで約45分\n水やり後は約23分"]]:
+		I18n.use(row[0])
+		w.volume._process(0.)
+		var title := w.volume.current.marks.get_child(0) as Label3D
+		check(title.text==row[1],"the open herbal updates to " + row[0])
+		check(Spread.bloom_hint(pot)==row[2],"the pot page shows dry and watered bloom times in " + row[0])
+		if row[0] != "en":
+			for key in Discovery.EFFECTS + Discovery.VERSES + Discovery.SPECIES:
+				check(I18n.t(key)!=key,"the book catalog contains " + row[0] + ": " + key)
+	I18n.use("zh")
 	pot.wet = true
 	check(Spread.bloom_hint(pot)=="约 23 分钟后开花","a watered pot counts at double speed")
 	pot.stage = 2
 	check(Spread.bloom_hint(pot)=="已开花 · 收入图鉴","a flowered pot says so")
+	I18n.use(previous_language)
 	check(w.back() and (w.volume.closing or not w.volume.visible),"B closes an open book")
 	w.volume.close()
 	check(not w.back(),"B with nothing to end is left to the player")

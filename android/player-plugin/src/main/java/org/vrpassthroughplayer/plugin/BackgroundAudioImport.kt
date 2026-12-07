@@ -50,7 +50,7 @@ internal class BackgroundAudioImport(
                         app.contentResolver.openInputStream(location) ?: error("Audio import unavailable")
                     }
                     "http", "https" -> {
-                        http = (URL(resolved).openConnection() as HttpURLConnection).apply {
+                        http = URL(resolved).openMediaConnection().apply {
                             connection = this; connectTimeout = 15000; readTimeout = 30000
                             check(responseCode == 200) { "Could not download audio" }
                             length = contentLengthLong

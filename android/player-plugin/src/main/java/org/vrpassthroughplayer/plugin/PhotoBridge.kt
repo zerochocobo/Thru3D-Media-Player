@@ -157,7 +157,7 @@ internal class PhotoBridge(
                     "content" -> app.contentResolver.openInputStream(location) ?: error("PHOTO_UNAVAILABLE")
                     "http", "https" -> {
                         stage = "http_response"
-                        val http = URL(resolved).openConnection() as HttpURLConnection
+                        val http = URL(resolved).openMediaConnection()
                         connection = http; http.connectTimeout = 15000; http.readTimeout = 20000
                         httpStatus = http.responseCode
                         require(httpStatus in 200..299) { "PHOTO_UNAVAILABLE" }

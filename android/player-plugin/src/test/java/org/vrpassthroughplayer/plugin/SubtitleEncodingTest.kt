@@ -48,6 +48,15 @@ class SubtitleEncodingTest {
         assertThrows(Exception::class.java) { decode(bytes, "UTF-8") }
         assertThrows(Exception::class.java) { decode(bytes, "unknown") }
     }
+    @Test fun srtWhoseFirstCueHasNoNumberGetsOne() {
+        // User file: UTF-16LE, credit cue written straight onto a timing line.
+        val source = "00:00:33,520 --> 00:00:40,520\r\n翻译BY：UncleWind\r\n\r\n1\r\n00:00:50,520 --> 00:00:53,520\r\n越过山\r\n"
+        val decoded = decode(("﻿" + source).toByteArray(Charsets.UTF_16LE)).bytes.toString(Charsets.UTF_8)
+        assertEquals("0\r\n$source", decoded)
+        assertEquals("\n0\n00:00:01.000 --> 00:00:02.000\nA\n", SubtitleEncoding.withSrtIndex("\n00:00:01.000 --> 00:00:02.000\nA\n"))
+        for (unchanged in listOf("1\n00:00:01,000 --> 00:00:02,000\nA\n", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nA\n", smi("A")))
+            assertEquals(unchanged, SubtitleEncoding.withSrtIndex(unchanged))
+    }
     @Test fun asciiAndBinaryLimits() {
         assertEquals("UTF-8", decode(smi("Hello!").toByteArray()).charset)
         assertThrows(Exception::class.java) { decode(byteArrayOf(0, 1, 2, 0, 3)) }

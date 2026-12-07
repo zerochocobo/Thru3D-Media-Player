@@ -81,6 +81,26 @@ class PlaybackFailureTest {
         assertEquals("not_found", PlaybackFailure.from(java.io.FileNotFoundException("missing"), "reading").reason)
         assertEquals("access_denied", PlaybackFailure.from(SecurityException("denied"), "reading").reason)
     }
+    /** V62ZM562: the loopback 502 hid a share that lists a file but refuses to open it. */
+    @Test fun smbRefusalIsAccessDeniedAndKeepsItsStatus() {
+        val native = PlaybackFailure.native(JSONObject().put("mpv_code", -13).put("http_status", 502)
+            .put("error", "MPV playback: loading failed"))
+        fun report(status: Int): JSONObject {
+            val smb = IOException("Read failed", org.codelibs.jcifs.smb.impl.SmbException(status, false))
+            return PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(native), "output", PlaybackFailure.from(smb, "reading"))
+        }
+        for (status in listOf(0xC0000022.toInt(), 0xC000006D.toInt())) {
+            val refused = report(status)
+            assertEquals("access_denied", refused.getString("reason"))
+            assertEquals("reading", refused.getString("stage"))
+            assertEquals("SMB 0x%08X".format(status), refused.getString("source_code"))
+            assertEquals(0, refused.getInt("http_status"))
+            assertEquals("MPV playback: loading failed", refused.getString("native_detail"))
+        }
+        val busy = report(0xC0000043.toInt()) // SHARING_VIOLATION
+        assertEquals("unknown", busy.getString("reason"))
+        assertEquals("SMB 0xC0000043", busy.getString("source_code"))
+    }
     @Test fun rvmGpuFailureNamesTheEffectAndKeepsItsNativeCause() {
         val detail = "MNN OpenCL backend unavailable; refusing CPU execution; command_queue (-35)"
         val report = PlaybackFailure.report("MPV_RVM_FAILED", IllegalStateException(detail), "reading", PlaybackFailure.http(403))

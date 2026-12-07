@@ -149,6 +149,25 @@ func run() -> void:
 	main._on_controller_button("grip_click", "right_hand"); main._on_controller_release("grip_click", "right_hand")
 	main._show_player_menu(); main._update_controller_feedback(0.01); menu.dismiss(); main._update_controller_feedback(0.01)
 	check(not main._ray_reveal.has("right_hand"), "Opening the controls ends a grip reveal")
+	# Adjusting an immersive picture by the grip never draws a controller (user, 2026-12-07).
+	for projection in [1, 2, 3]:
+		menu.dismiss(); main.controller_bindings.reset_inputs(); main.interface_move.cancel()
+		video.geometry = projection; video._apply_geometry(); video.panel.visible = true
+		main.rays.right_hand = [eye, Vector3.FORWARD]
+		main._on_controller_button("grip_click", "right_hand"); main._update_controller_feedback(0.01)
+		check(main.interface_move.capture.get("hand", "") == "right_hand", "The grip holds the immersive picture: %d" % projection)
+		for frame in 10:
+			main.pose = main.pose.rotated_local(Vector3.UP, 0.02)
+			main._update_interface_move(); main._update_controller_feedback(0.01)
+			check(main.controller_feedback.opacity("right_hand") == 0.0, "Dragging an immersive picture stays invisible: %d" % projection)
+		check(main.interface_move.capture.get("moved", false), "The immersive drag really moved: %d" % projection)
+		main._on_controller_release("grip_click", "right_hand"); main._update_controller_feedback(0.01)
+		check(main._ray_reveal.is_empty() and main.controller_feedback.opacity("right_hand") == 0.0, "Releasing an immersive drag reveals nothing: %d" % projection)
+		main._on_controller_button("grip_click", "right_hand"); main._on_controller_release("grip_click", "right_hand"); main._update_controller_feedback(0.01)
+		check(main._ray_reveal.is_empty() and main.controller_feedback.hands.right_hand.nodes.values().all(func(node): return not node.visible), "A grip tap on an immersive picture reveals nothing: %d" % projection)
+	main.pose = Transform3D(Basis.IDENTITY, Vector3(0.2, 1.4, -0.4))
+	main.interface_move.cancel(); main.interface_move.placements.clear()
+	video.geometry = 0; video._apply_geometry()
 	main.controller_bindings.restore_all()
 	# Gesture recognition uses its existing input route while presentation is hidden.
 	var pointer := main.HandPointer.new(); pointer.source = "hand"; pointer.ray = main.rays.right_hand

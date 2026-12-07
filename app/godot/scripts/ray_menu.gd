@@ -139,6 +139,8 @@ var _hover: Dictionary = {}
 ## Hands whose ray comes from the head (external keyboard/gamepad): no beam, only the dot,
 ## which stays at the menu's depth as the gaze reticle when nothing is hit.
 var head_pointers: Dictionary = {}
+## Those of them aimed by the eyes: no dot off the menu, where it would cover what the viewer watches.
+var eye_pointers: Dictionary = {}
 ## The menu the controllers are aiming at keeps their dot at the beam's end when it misses a panel.
 var idle_dot := false
 ## Where a beam that misses the panels stops, per hand: the screen it reaches, set by the app.
@@ -159,6 +161,12 @@ var _backdrop: MeshInstance3D
 ## Hover names of icon-only buttons (target -> text), shown over the hovered button.
 var _tips: Dictionary = {}
 var _tooltip: MeshInstance3D
+## The button whose tip is showing, and when a head ray last rested on it or its tip.
+var _tooltip_owner: Dictionary = {}
+var _tooltip_gaze_ms := -1
+const TOOLTIP_GAZE_MARGIN := 0.02
+## Eye smoothing and overshoot cross the gap between a button and its tip in a few frames.
+const TOOLTIP_GAZE_GRACE_MS := 300
 ## Battery and clock pill under the panel; kept across redraws.
 var device_status: Node3D
 var app_actions := preload("res://scripts/app_actions.gd").new(self)
@@ -425,14 +433,14 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		return
 	# One button hit test per hand: the quick controls and the pointer share it, unless the quick
 	# controls just rebuilt the buttons.
-	var button_hit := ray_hit(origin, direction) if tracked else {}
+	var button_hit := _gaze_button_hit(hand, origin, direction) if tracked else {}
 	var action_generation := _buttons_generation
 	app_actions.update(hand, button_hit, tracked)
-	if action_generation != _buttons_generation and tracked: button_hit = ray_hit(origin, direction)
+	if action_generation != _buttons_generation and tracked: button_hit = _gaze_button_hit(hand, origin, direction)
 	if music_quick:
 		var generation := _buttons_generation
 		music_quick.update(hand, origin, direction, tracked, button_hit)
-		if generation != _buttons_generation and tracked: button_hit = ray_hit(origin, direction)
+		if generation != _buttons_generation and tracked: button_hit = _gaze_button_hit(hand, origin, direction)
 	var hit := _pointer_hit_over(origin, direction, button_hit) if tracked else {}
 	_hover[hand] = int(hit.get("target", NONE))
 	_sync_passthrough_choices()
@@ -453,6 +461,25 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 	else:
 		_update_tooltip()
 
+## Eyes go where the tip appears, so a ray from the head (eye gaze, mouse, head pointing) reading
+## the tip keeps its button hovered instead of hovering what the tip covers. Controller rays keep
+## clicking through the tip as before.
+func _gaze_button_hit(hand: String, origin: Vector3, direction: Vector3) -> Dictionary:
+	var hit := ray_hit(origin, direction)
+	var tip := _tooltip_gaze_hit(hand, origin, direction)
+	if not tip.is_empty() and (hit.is_empty() or float(tip.distance) <= float(hit.distance) + 0.001): return tip
+	return hit
+
+## Not enabled, so no click path can fire from it; the margin covers the gap above the button.
+func _tooltip_gaze_hit(hand: String, origin: Vector3, direction: Vector3) -> Dictionary:
+	if not bool(head_pointers.get(hand, false)) or _tooltip_owner.is_empty() or not is_instance_valid(_tooltip) \
+		or not _tooltip.is_visible_in_tree() or not is_instance_valid(_tooltip_owner.get("node")): return {}
+	var size: Vector2 = _tooltip.mesh.size + Vector2.ONE * TOOLTIP_GAZE_MARGIN * 2
+	var hit := _nearest_hit(origin, direction, [{"target": _tooltip_owner.target, "rect": Rect2(-size / 2, size),
+		"enabled": false, "hover_disabled": true, "node": _tooltip, "radius": TOOLTIP_GAZE_MARGIN}])
+	if not hit.is_empty(): hit["tooltip"] = true
+	return hit
+
 func update_move_pointer(hand: String, origin: Vector3, point: Vector3, tracked: bool) -> void:
 	_hover[hand] = NONE
 	_draw_pointer(hand, origin, point, tracked and visible and origin.is_finite() and point.is_finite(), true)
@@ -463,7 +490,7 @@ func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool
 	var head := bool(head_pointers.get(hand, false))
 	# A beam leaving the point between the eyes reads as a different streak in each eye.
 	pointer.line.visible = valid and not head
-	pointer.dot.visible = valid and (hit or head or idle_dot)
+	pointer.dot.visible = valid and (hit or ((head or idle_dot) and not eye_pointers.get(hand, false)))
 	if valid:
 		var mono := not _mono_pointer_projection().is_empty()
 		var tip := to_local(endpoint)
@@ -484,7 +511,11 @@ func cancel_pointer(hand: String) -> void:
 
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	# Recompute at trigger time. A stale hover or the other hand cannot click.
+	# A pinch while reading a tip neither clicks what the tip covers nor the button it describes.
+	# Decided before the update: a held trigger hides the tip.
+	var reading := tracked and not _tooltip_gaze_hit(hand, origin, direction).is_empty()
 	update_pointer(hand, origin, direction, tracked)
+	if reading: return true
 	var hit := ray_hit(origin, direction) if tracked else {}
 	if hit.is_empty():
 		return false
@@ -1122,9 +1153,14 @@ func _update_tooltip() -> void:
 			shown = button
 			tip = candidate
 			break
+	var now := Time.get_ticks_msec()
 	if shown.is_empty():
-		_hide_tooltip()
+		if not _tooltip_gaze_grace(now): _hide_tooltip()
 		return
+	_tooltip_owner = shown
+	for hand in _hover:
+		if _hover[hand] == shown.target and bool(head_pointers.get(hand, false)) and hovered_targets.has(shown.target):
+			_tooltip_gaze_ms = now
 	if not _tooltip:
 		_tooltip = _quad(Vector2(0.2, 0.05), Vector3.ZERO, UiTheme.color("tooltip"), 40)
 		_tooltip.set_meta("menu_tooltip", true)
@@ -1166,7 +1202,19 @@ static func tooltip_text(value: Variant) -> String:
 	if text.replace("\u00a0", " ").replace("\u3000", " ").strip_edges().is_empty(): return ""
 	return text
 
+## A tip a head ray just left stays a moment so the eyes can reach it; a held trigger still hides it.
+func _tooltip_gaze_grace(now: int) -> bool:
+	if _tooltip_gaze_ms < 0 or now - _tooltip_gaze_ms >= TOOLTIP_GAZE_GRACE_MS: return false
+	if not is_instance_valid(_tooltip) or not _tooltip.visible or _tooltip_owner.is_empty(): return false
+	var node: Variant = _tooltip_owner.get("node")
+	if not is_instance_valid(node) or not (node as Node3D).is_visible_in_tree(): return false
+	for hand in head_pointers:
+		if head_pointers[hand] and pointer_held.is_valid() and pointer_held.call(hand): return false
+	return true
+
 func _hide_tooltip() -> void:
+	_tooltip_owner = {}
+	_tooltip_gaze_ms = -1
 	if _tooltip:
 		var changed := _tooltip.visible
 		_tooltip.visible = false

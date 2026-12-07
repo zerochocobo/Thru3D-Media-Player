@@ -7,6 +7,7 @@ extends RefCounted
 
 const Geometry := preload("res://scripts/video_geometry.gd")
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
+const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const STRIDE := 28 # floats per layer, see VideoLayerNative.setLayers
 const MAX_LAYERS := 16 # native storage bound; capacity() additionally budgets all providers
 const SURFACE_SIZE := 4096.0 # nominal swapchain units (MpvVideoBridge.LAYER_SURFACE_SIZE)
@@ -95,7 +96,7 @@ func _init(target_platform: Object) -> void:
 	platform = target_platform
 	# Godot accepts providers only before the session runs: register while the scene starts.
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
-	if not xr or not xr.is_initialized() or not PlatformMethods.supports(platform, "bind_video_layer"):
+	if not xr or not xr.is_initialized() or not PlatformMethods.supports(platform, "bind_video_layer") or QiyuController.sharp:
 		return
 	_api = OpenXRAPIExtension.new()
 	if _api.is_running():

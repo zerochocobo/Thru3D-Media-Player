@@ -9,6 +9,12 @@ const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
 var checks := 0
 var failures: Array[String] = []
 
+class InputHost extends Main:
+	var rays := {}
+	func _device_ray(hand: String) -> Variant:
+		if rays.has(hand): return rays[hand]
+		return super(hand)
+
 func _initialize() -> void: _run.call_deferred()
 
 func check(ok: bool, label: String) -> void:
@@ -45,7 +51,7 @@ func _run() -> void:
 	config.set_value("ui", "language", "zh")
 	var settings_path := directory.path_join("settings.cfg")
 	config.save(settings_path)
-	var main: Node = Main.new()
+	var main := InputHost.new()
 	main.settings_path = settings_path
 	root.add_child(main)
 	await process_frame
@@ -157,7 +163,97 @@ func _run() -> void:
 	check(viewer.active and viewer.origin == "library" and not menu.visible, "Gaussian file opens the viewer directly")
 	check(viewer.status == "Could not copy file", "Missing Gaussian file reports an error in the viewer")
 	viewer.close()
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty(): await _rig_inputs(main, args[0])
 	_finish()
+
+## Exercise the actual trigger, grip and pinch dispatch with a real skinned file.
+func _rig_inputs(main: InputHost, path: String) -> void:
+	main._open_model_viewer({"uri": path, "title": path.get_file(), "bytes": FileAccess.get_size(path)}, [], "library")
+	var viewer = main.model_viewer
+	if not await _until(func(): return viewer.joints.available()):
+		check(false, "The external rig opens in the app")
+		return
+	viewer.command("joint_edit", null)
+	var model: Node3D = viewer.item().node
+	var eye: Vector3 = viewer._head().origin
+	var right := "right_hand"
+	var left := "left_hand"
+	var panel: Node3D = main.model_viewer_bar
+	panel.global_position = eye + Vector3(1.2, 0, -1.2)
+	var rig: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+	var joint := -1
+	for bone in rig.get_bone_count():
+		if rig.get_bone_children(bone).is_empty(): continue
+		var direction: Vector3 = (viewer.joints.point_at(bone) - eye).normalized()
+		if viewer.joints.hit(eye, direction) == bone:
+			joint = bone
+			main.rays[right] = [eye, direction]
+			if "leg" in str(rig.get_bone_name(bone)).to_lower(): break
+	if joint < 0:
+		check(false, "The sample has a selectable parent joint")
+		return
+	var before := rig.get_bone_pose_rotation(joint)
+	var child := rig.get_bone_children(joint)[0]
+	var child_before := rig.get_bone_global_pose(child).origin
+	main._on_controller_button("trigger_click", right)
+	check(viewer.editing_drag(right) and viewer.joints.selected == joint, "Controller trigger captures the pointed joint")
+	main.rays[right][1] = (main.rays[right][1] as Vector3).rotated(Vector3.UP, 0.24)
+	viewer._process(0.016)
+	var bent := rig.get_bone_pose_rotation(joint)
+	check(bent.angle_to(before) > 0.2 and not rig.get_bone_global_pose(child).origin.is_equal_approx(child_before),
+		"Dragging the real sample rotates the selected limb and moves its child")
+	var reset: Dictionary = panel._buttons.filter(func(button): return button.target == panel.JOINT_RESET)[0]
+	var menu_ray := [eye, (reset.node.global_position - eye).normalized()]
+	main.rays[right] = menu_ray
+	main._update_menu_pointer(right)
+	main._on_controller_release("trigger_click", right)
+	check(not viewer.editing_drag() and rig.get_bone_pose_rotation(joint).is_equal_approx(bent), "Releasing a joint over Reset keeps the edit")
+	main._on_controller_button("trigger_click", right)
+	main._on_controller_release("trigger_click", right)
+	check(rig.get_bone_pose_rotation(joint).is_equal_approx(before), "A fresh trigger click on Reset operates the menu")
+
+	var initial := model.global_transform
+	var poses := {right: Transform3D(Basis.IDENTITY, initial.origin + Vector3.RIGHT * 0.08),
+		left: Transform3D(Basis.IDENTITY, initial.origin + Vector3.LEFT * 0.08)}
+	viewer.props.pose_source = func(hand): return poses.get(hand)
+	main.rays[right] = [eye, (initial.origin - eye).normalized()]
+	main._on_controller_button("grip_click", right)
+	poses[right].basis = Basis(Vector3.UP, 0.3)
+	viewer.props.follow()
+	check(viewer.props.held_by(right) and not model.global_basis.is_equal_approx(initial.basis), "A grip and wrist turn rotate the entire model in edit mode")
+	var held_at := model.global_position
+	main._process_stick_input(Vector2.ZERO, Vector2(0, 1), 0.1)
+	viewer.props.follow()
+	check(not model.global_position.is_equal_approx(held_at), "The gripping hand's stick still adjusts the whole model")
+	main.rays[left] = menu_ray
+	main._on_controller_button("grip_click", left)
+	poses[left].origin += Vector3.LEFT * 0.08
+	viewer.props.follow()
+	check(model.global_basis.get_scale().x > initial.basis.get_scale().x * 1.3, "The second grip can join and resize even over the panel")
+	main._on_controller_release("grip_click", left)
+	main._on_controller_release("grip_click", right)
+	check(not viewer.props.holding() and rig.get_bone_pose_rotation(joint).is_equal_approx(before), "Releasing both grips preserves the joint pose")
+
+	model.global_transform = initial
+	viewer._process(0.016)
+	main.hand_pointers[right].source = "hand"
+	main.rays[right] = [eye, (viewer.joints.point_at(joint) - eye).normalized()]
+	var pinch := {"source": "hand", "pressed": true, "tracked": true, "down": true}
+	main._dispatch_hand_input({right: pinch})
+	main.rays[right][0] += Vector3.UP * 0.12
+	viewer._process(0.016)
+	check(viewer.editing_drag(right) and main.prop_hands.owned.is_empty() and rig.get_bone_pose_rotation(joint).angle_to(before) > 0.03,
+		"A pinch on a marker reaches the editor before whole-prop grabbing")
+	main._dispatch_hand_input({right: {"source": "hand", "released": true, "tracked": true}})
+	main.rays[right] = [eye, Vector3.FORWARD.rotated(Vector3.UP, 0.9)]
+	main._dispatch_hand_input({right: pinch})
+	main.rays[right][1] = (main.rays[right][1] as Vector3).rotated(Vector3.RIGHT, 0.25)
+	viewer._process(0.016)
+	check(viewer.editing_drag(right) and not model.global_basis.y.is_equal_approx(initial.basis.y), "A pinch in empty space tilts the entire model")
+	main._cancel_pointer(right)
+	check(not viewer.editing_drag(), "Tracking cancellation releases the captured hand")
+	viewer.close()
 
 func _finish() -> void:
 	print("Model viewer in the app: %d checks, %d failures" % [checks, failures.size()])

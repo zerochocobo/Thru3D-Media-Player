@@ -1,12 +1,39 @@
 extends RefCounted
 ## The two journals outlive visits. Only the living specimen and unfinished pot are per visit.
 const MATERIALS := ["绯露", "潮汐瓶", "金琥液", "紫晶", "卷蕨", "日珠"]
-const EFFECTS := ["失重潮","窥星巨瞳","星海坍缩","极光帷幕","金蛾夜游","霜花蔓延","流星骤雨","逆行天球","荧藤苏醒","萤灯巡礼",
-	"炉心飞火","六枝雪印","分岔惊雷","回声铜铃","墙上蔷薇","织星笔","藏书旋风","双扉引蝶","游鱼引灵","归杖月轮"]
-const VERSES := ["屋中的一切与旅人一同浮起","窗外睁开一只巨大的眼睛","群星爆开，卷入黑洞","极光像丝带一样滑过双窗","金色飞蛾绕着炉火起舞","冰晶沿两扇窗棂生长","流星雨划过夜空","星图倒转，星辰逆流","荧光藤蔓从墙脚舒展","一列琥珀灯在空中巡游",
-	"指墙扣动扳机\n火球撞成一圈余烬","点过的地方\n长出六瓣冰花","杖尖引出折电\n落点再分数枝","点墙悬铃\n点得越高音越高","点墙播种\n蔷薇攀石而开",
-	"点下几颗星\n依次连成星座","点出一道旋风\n卷起散落书页","点两处开门\n金蝶从彼端飞出","按住引鱼随杖\n松手游向落点","点出一弯新月\n去而复归杖尖"]
-const SPECIES := ["月纱铃兰","银脊卷蕨","追星鸢尾","灯市绯伞","衔月藤","潮汐石莲","流萤酸浆","霜镜兰","夜渡睡莲","星烛鹿角木"]
+# Indexed by the saved discovery IDs. These are source strings for the UI catalog.
+const EFFECTS := [
+	"Weightless Tide", "Starwatcher's Eye", "Stellar Collapse", "Aurora Veil", "Golden Moths",
+	"Creeping Frost", "Meteor Shower", "Sky in Reverse", "Glowvines Awaken", "Lantern Parade",
+	"Hearthfire", "Frost Blossom", "Forked Lightning", "Echo Bells", "Climbing Roses",
+	"Starweaver", "Library Whirlwind", "Butterfly Doors", "Spirit Fish", "Returning Crescent",
+]
+const VERSES := [
+	"The room and its traveler\nfloat up together.",
+	"A giant eye opens\noutside the window.",
+	"The stars burst and spiral\ninto a black hole.",
+	"Ribbons of aurora drift\npast both windows.",
+	"Golden moths dance\naround the hearth.",
+	"Ice crystals creep along\nboth window frames.",
+	"Meteors streak\nacross the night sky.",
+	"The sky turns over\nand the stars run backward.",
+	"Glowing vines unfurl\nfrom the foot of the wall.",
+	"A procession of amber\nlanterns floats by.",
+	"Aim at a wall and pull the trigger.\nThe fireball bursts into embers.",
+	"Point and click to grow\na six-petaled ice flower.",
+	"Lightning leaps from your wand\nand forks where it lands.",
+	"Click a wall to hang a bell.\nHigher bells ring higher.",
+	"Click a wall to sow roses\nthat climb and bloom.",
+	"Place stars one by one\nto trace a constellation.",
+	"Summon a whirlwind\nto sweep up loose pages.",
+	"Open two doors. Golden\nbutterflies fly out the other.",
+	"Hold to guide the fish.\nRelease to send it to the target.",
+	"Cast a crescent that flies out\nand returns to your wand.",
+]
+const SPECIES := [
+	"Moonveil Lily", "Silverback Fern", "Starchaser Iris", "Crimson Parasol", "Moonvine",
+	"Tide Stonecrop", "Firefly Lanternberry", "Frostmirror Orchid", "Night Ferry Water Lily", "Starcandle Staghorn",
+]
 const FULL := 3600000
 const MIDDLE := 1200000
 # Dense, cold and mutually volatile mixtures can sputter on the first attempt.

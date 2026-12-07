@@ -129,3 +129,7 @@ Browser logins can be saved encrypted and autofilled. Wide windows use two toolb
 ## 0.19.10 streaming
 
 Eligible YouTube sources can open in the native player up to 4K. Compatible HDR sources are accepted with SDR preferred at equal resolution/frame rate; this is not a claim of native HDR headset output. The FFmpeg patch preserves VP9 container PQ/HLG markings where a decoder reports SDR, and passes source frame rate to MediaCodec for system policy. PICO enhancement still depends on the device/system decision. Larger HLS segments are accepted; playlists referring to the sender’s loopback are interpreted using their original playlist host. Unreachable sender segments report guidance rather than a general codec claim.
+
+## 0.19.11 bare-hand lock
+
+After hiding the floating browser menu, use the toolbar hand-lock button: hold a bare-hand pinch for one second or click with a controller. Raise a hand to show the unlock marker. Controllers remain usable, including reopening the browser frame without unlocking hands. Video and browser locks are independent; closing the browser clears its lock. This button is not provided on the cinema's distant browser screen, which has no hide-menu control.

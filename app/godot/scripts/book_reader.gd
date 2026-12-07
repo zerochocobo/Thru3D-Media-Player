@@ -809,7 +809,9 @@ func _pose() -> void:
 
 ## The wand each frame: where it points, and whether its trigger is held. A swish across the book
 ## turns a leaf; holding the trigger on a page lifts that leaf and carries it with the wand.
-func aim(origin: Variant, direction: Variant, pressed: bool, delta: float, free: bool = true, bare: bool = false) -> void:
+## [head]: the ray comes from the head (eyes, mouse, head pointing), so a wand would start between the
+## eyes and the point on the page would cover the word being read. Neither is drawn.
+func aim(origin: Variant, direction: Variant, pressed: bool, delta: float, free: bool = true, bare: bool = false, head: bool = false) -> void:
 	if not active or not origin is Vector3 or not direction is Vector3:
 		pointing = false
 		wand.visible = false; _spot.visible = false
@@ -817,10 +819,10 @@ func aim(origin: Variant, direction: Variant, pressed: bool, delta: float, free:
 		return
 	wand.aim(origin, direction)
 	# A bare hand points with its fingers; the wand's tip still gives where along the ray the page is met.
-	if bare: wand.visible = false
+	if bare or head: wand.visible = false
 	var from: Vector3 = wand.tip.global_position
 	var hit: Dictionary = model.hit(from, direction)
-	_spot.visible = not hit.is_empty() and _turn.is_empty()
+	_spot.visible = not head and not hit.is_empty() and _turn.is_empty()
 	if not hit.is_empty(): _spot.global_transform = Transform3D(global_basis, hit.point + global_basis.z * 0.02)
 	var across: Vector3 = global_basis.inverse() * direction
 	var yaw := atan2(across.x, -across.z)

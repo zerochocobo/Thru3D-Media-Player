@@ -9,7 +9,7 @@ import java.util.ArrayDeque
 import javax.xml.parsers.DocumentBuilderFactory
 
 /** Protocol state only. Playback is owned by Godot; transport IDs never alias MPV generations. */
-internal class DlnaRenderer(private val now: () -> Long = System::currentTimeMillis) {
+internal class DlnaRenderer(private val trail: CastTrail = CastTrail.shared, private val now: () -> Long = System::currentTimeMillis) {
     data class Resource(val uri: String, val metadata: String, val title: String)
     data class Offer(val id: Long, val peer: String, val uri: String, val metadata: String, val title: String,
                      var requested: Boolean = false, var start: Long = 0, val expires: Long,
@@ -39,7 +39,7 @@ internal class DlnaRenderer(private val now: () -> Long = System::currentTimeMil
     private fun event(action: String, offer: Offer) = JSONObject().put("action", action).put("token", offer.id)
     private fun expire() {
         val offer = pending ?: return
-        if (now() >= offer.expires) { pending = null; events.removeIf { it.optLong("token") == offer.id } }
+        if (now() >= offer.expires) { trail.add("dlna offer ${offer.id} expired: ${if (offer.requested) "not opened in the headset" else "the sender never sent Play"}"); pending = null; events.removeIf { it.optLong("token") == offer.id } }
     }
     @Synchronized fun poll(): JSONObject {
         expire()
@@ -60,13 +60,14 @@ internal class DlnaRenderer(private val now: () -> Long = System::currentTimeMil
             else -> { remember(old.resource()); following.clear() }
         }
         if (offer.nextSet) { following.clear(); offer.next?.let { following.addLast(it) } }
+        trail.add("dlna offer ${offer.id} opened in the player")
         active = offer; pending = null; state = "TRANSITIONING"; position = offer.start
         duration = 0; seekable = false; error = false
         events.removeIf { it.optLong("token") == id || it.optLong("token") == old?.id }
         return navigation(offerJson(offer))
     }
     @Synchronized fun reject(id: Long) {
-        if (pending?.id == id) pending = null
+        if (pending?.id == id) { trail.add("dlna offer $id dropped"); pending = null }
         events.removeIf { it.optLong("token") == id }
     }
     @Synchronized fun detach() {
@@ -77,6 +78,7 @@ internal class DlnaRenderer(private val now: () -> Long = System::currentTimeMil
     /** Ends only the given active cast. A newer pending offer (Stop → SetAVTransportURI → Play) survives. */
     @Synchronized fun finish(id: Long) {
         if (active?.id != id) return
+        trail.add("dlna offer $id ended")
         pending?.takeIf { it.from == id }?.let { reject(it.id) }
         active = null; events.removeIf { it.optLong("token") == id }
         previous.clear(); following.clear()
@@ -84,6 +86,7 @@ internal class DlnaRenderer(private val now: () -> Long = System::currentTimeMil
     }
     @Synchronized fun publish(json: JSONObject) {
         if (json.optLong("token") != active?.id) return
+        val before = state; val failed = error
         state = json.optString("state").takeIf { it in setOf("PLAYING", "PAUSED_PLAYBACK", "STOPPED", "TRANSITIONING") } ?: "STOPPED"
         if (state == "PLAYING") active!!.stopped = false // Headset Play also releases stopped intent.
         if (active!!.stopped && state == "PAUSED_PLAYBACK") state = "STOPPED"
@@ -93,6 +96,8 @@ internal class DlnaRenderer(private val now: () -> Long = System::currentTimeMil
         seekable = json.optBoolean("seekable")
         volume = json.optInt("volume", volume).coerceIn(0, 100); muted = json.optBoolean("muted", muted)
         error = json.optBoolean("error")
+        if (error && !failed) trail.add("dlna player failed")
+        else if (state != before) trail.add("dlna player ${state.lowercase(java.util.Locale.ROOT)}")
         // Only the player's verified natural EOF may consume a preset, never pause/failure/Stop.
         if (json.optBoolean("ended") && !error && state == "STOPPED" && pending == null && following.isNotEmpty()) {
             navigate(active!!.id, 1, true)

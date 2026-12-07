@@ -4179,13 +4179,13 @@ func _draw_immersive_settings() -> void:
 		_buttons.back().base_color = SELECTED if locked == option.value else TILE
 		_tips[option.target] = I18n.t("The picture stays where it is as your head moves. Position and depth / zoom pause while it is on; recenter to lock again where you are.")
 	y -= 0.09
-	var title := _label(I18n.t("Show gauges while adjusting"), Vector3(-0.50, y, 0.004), TEXT_BODY)
+	var title := _label(I18n.t("Show adjustment guides"), Vector3(-0.50, y, 0.004), TEXT_BODY)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	for option in [{"target": VR_GAUGES_ON, "value": true}, {"target": VR_GAUGES_OFF, "value": false}]:
 		_button(option.target, I18n.t("On" if option.value else "Off"), Vector2(0.16 + (-0.1685 if option.value else 0.1685), y), Vector2(0.323, 0.055))
 		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 		_buttons.back().base_color = SELECTED if bool(_state.get("immersive_adjustment_gauges", true)) == option.value else TILE
-		_tips[option.target] = I18n.t("Show value gauges while adjusting VR position, depth / zoom or stereo alignment with the controllers. Turn off to keep the view clear; controller shortcuts still work. Applies to all videos.")
+		_tips[option.target] = I18n.t("Show value gauges and centre markers while adjusting VR video. Applies to all videos.")
 	y -= 0.09
 	var swapped_hands: bool = _state.get("immersive_alignment_hand", "right_hand") == "left_hand"
 	for row in [[VR_HORIZONTAL, "view_horizontal", "Horizontal position"], [VR_VERTICAL, "view_vertical", "Vertical position"], [VR_ZOOM, "view_zoom", "Depth / zoom"]]:

@@ -95,7 +95,8 @@ func sync(sample: Dictionary, now: int = Time.get_ticks_msec()) -> void:
 		opacity = clampf(1.0 - float(now - _released_at) / FADE_MS, 0.0, 1.0)
 		if opacity <= 0.0: clear(); return
 	_last_sample = now
-	visible = true
+	visible = bool(sample.get("show_markers", true))
+	if not visible: return
 	ring.global_transform = pose.ring; cross.global_transform = pose.cross
 	cross.visible = bool(pose.front)
 	var phase := clampf(float(now - _pulse_at) / PULSE_MS, 0.0, 1.0)

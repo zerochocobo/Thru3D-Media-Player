@@ -18,6 +18,49 @@ func check_name_hover(menu: Node3D, target: int, full_name: String, truncated: b
 	else:
 		check(not menu._tips.has(target) and (menu._tooltip == null or not menu._tooltip.visible), context + " complete name has no duplicate tooltip")
 
+## PICO Space Pro: the eyes move to a tip to read it. A head ray on the tip keeps it; a controller
+## ray still reaches the button the tip covers.
+func check_gaze_tooltips() -> void:
+	var script := GDScript.new()
+	script.source_code = "extends \"res://scripts/ray_menu.gd\"\nvar activated: Array = []\nfunc _activate(target: int) -> void:\n\tactivated.append(target)\n"
+	script.reload()
+	var menu: Node3D = script.new(); root.add_child(menu); menu.visible = true
+	menu._button(20, "", Vector2.ZERO, Vector2(0.15, 0.08), true, "folder")
+	menu._button(21, "", Vector2(0, 0.085), Vector2(0.15, 0.08), true, "folder")
+	menu._tips[20] = "Read me"; menu._tips[21] = "Covered"
+	var aim := func(point: Vector3) -> Array: return [point + menu.global_basis.z, -menu.global_basis.z]
+	var on_button: Array = aim.call(menu.to_global(Vector3.ZERO))
+	var hand := "right_hand"
+	menu.update_pointer(hand, on_button[0], on_button[1], true)
+	check(menu._tooltip.visible and menu._tooltip.get_child(0).text == "Read me", "Gaze fixture shows the lower button's tip")
+	var on_tip: Array = aim.call(menu._tooltip.global_position)
+	check(not menu.ray_hit(on_tip[0], on_tip[1]).is_empty() and int(menu.ray_hit(on_tip[0], on_tip[1]).target) == 21, "Fixture tip covers the upper button")
+	menu.update_pointer(hand, on_tip[0], on_tip[1], true)
+	check(menu._tooltip.get_child(0).text == "Covered", "A controller ray still moves to the covered button")
+	menu.head_pointers[hand] = true
+	menu.update_pointer(hand, on_button[0], on_button[1], true)
+	menu.update_pointer(hand, on_tip[0], on_tip[1], true)
+	check(menu._tooltip.visible and menu._tooltip.get_child(0).text == "Read me" and menu._hover[hand] == 20, "Eyes on the tip keep it and its button")
+	check(menu.press_pointer(hand, on_tip[0], on_tip[1], true) and menu.activated.is_empty(), "A pinch while reading clicks nothing")
+	var away: Array = aim.call(menu.to_global(Vector3(0.6, -0.4, 0)))
+	menu.update_pointer(hand, on_button[0], on_button[1], true)
+	menu.update_pointer(hand, away[0], away[1], true)
+	check(menu._tooltip.visible and menu._tooltip.get_child(0).text == "Read me", "The tip waits a moment for the eyes to arrive")
+	menu.update_pointer(hand, on_tip[0], on_tip[1], true)
+	check(menu._tooltip.visible and menu._hover[hand] == 20, "Arriving after the gap still holds the tip")
+	menu._tooltip_gaze_ms = Time.get_ticks_msec() - menu.TOOLTIP_GAZE_GRACE_MS - 1
+	menu.update_pointer(hand, away[0], away[1], true)
+	check(not menu._tooltip.visible, "Looking elsewhere past the grace hides the tip")
+	menu.update_pointer(hand, on_tip[0], on_tip[1], true)
+	check(menu._tooltip.visible and menu._tooltip.get_child(0).text == "Covered", "With no tip showing, the eyes reach the upper button")
+	menu.update_pointer(hand, away[0], away[1], true)
+	menu._tooltip_gaze_ms = -1; menu._hide_tooltip()
+	check(menu.press_pointer(hand, on_button[0], on_button[1], true) and menu.activated == [20], "Looking at a button and pinching still clicks it")
+	menu.pointer_held = func(_hand: String) -> bool: return true
+	menu.update_pointer(hand, on_button[0], on_button[1], true)
+	check(not menu._tooltip.visible, "A held pinch hides the tip as before")
+	menu.free()
+
 func run() -> void:
 	var menu := Menu.new(); root.add_child(menu); menu.visible = true
 	menu._button(10, "", Vector2.ZERO, Vector2(0.15, 0.08), true, "folder")
@@ -105,6 +148,7 @@ func run() -> void:
 	library.server_browser.media_row(library.ROW_BASE, {"title": wrapped_name}, Vector2.ZERO)
 	check_name_hover(library, library.ROW_BASE, wrapped_name, false, "Media server wrapped title")
 	library.free()
+	check_gaze_tooltips()
 	menu.queue_free(); await process_frame
 	for failure in failures: push_error(failure)
 	print("Menu tooltips: %d checks, %d failures" % [checks, failures.size()])

@@ -17,6 +17,7 @@ const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Space := preload("res://scripts/model_viewer/model_viewer_space.gd")
 const Bar := preload("res://scripts/model_viewer/model_viewer_bar.gd")
 const ModelAnimation := preload("res://scripts/model_viewer/model_animation.gd")
+const ModelPose := preload("res://scripts/model_viewer/model_pose.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
 const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
@@ -41,6 +42,7 @@ const TURNTABLE_RATE := 0.06
 ## A press in empty space that turns the model: the ray's swing, times this, is the turn.
 const SPIN_GAIN := 2.5
 const SPIN_MOVED := deg_to_rad(2.0)
+const EDIT_DRAG_THRESHOLD := deg_to_rad(1.0)
 ## Sticks with nothing held and the menu closed: sideways turns (turns a second), forward and back
 ## brings the model in or sends it off (a share of its distance a second).
 const STICK_SPIN := 0.35
@@ -56,6 +58,10 @@ var props: Node3D = Props.new()
 var space: Node3D = Space.new()
 var bar: Node3D = Bar.new()
 var animation := ModelAnimation.new()
+var joints := ModelPose.new()
+var _pose_name := ""
+var _entry_pose_name := ""
+var _entry_playing := false
 var active := false
 ## Where the viewer came from, and goes back to on closing: "library" or "decor".
 var origin := ""
@@ -89,6 +95,8 @@ var _gaussian_request := {}
 var _gaussian_token := 0
 ## hand -> {start: direction, basis, centre, moved}
 var _spins := {}
+## One captured ray in the joint editor. A negative joint means a bare-hand turn of the whole model.
+var _edit_drag := {}
 var _clay := StandardMaterial3D.new()
 
 func setup(owner: Node, props_library: Node, decorating: Node) -> void:
@@ -107,6 +115,8 @@ func setup(owner: Node, props_library: Node, decorating: Node) -> void:
 	add_child(space)
 	space.visible = false
 	ShaderWarmup.cover(space, "model_viewer_space")
+	joints.name = "ViewerJoints"
+	add_child(joints)
 	bar.name = "ModelViewerBar"
 	add_child(bar)
 	bar.state_provider = snapshot
@@ -144,11 +154,18 @@ func _known(row: Dictionary) -> String:
 	return library.find(str(row.get("title", "")), int(row.get("bytes", -1)))
 
 func _show(row: Dictionary) -> void:
+	_pose_name = ""
+	bar.cancel_pose_name()
 	_loading = false
 	_gaussian_token += 1
 	_gaussian_request.clear()
 	animation.bind(null)
 	bar.reset_animation_input()
+	joints.bind(null)
+	_edit_drag.clear()
+	props.controller_grips_only = false
+	if bar.view == "joints": bar.view = "bar"
+	props.active = true
 	props.clear()
 	_spins.clear()
 	current = ""
@@ -259,6 +276,7 @@ func _props_changed() -> void:
 	var item: Dictionary = props.items.back()
 	library.note_triangles(current, int(item.triangles))
 	animation.bind(item.node)
+	joints.bind(item.node)
 	_apply_display()
 	# Opened at the size it reads best at, turned the way it was last set upright.
 	scale_mode = initial_size(float(item.longest))
@@ -373,6 +391,7 @@ func straighten() -> void:
 	library.remember_up(current, up)
 
 func command(operation: String, value: Variant) -> void:
+	if joints.editing and operation.begins_with("animation_"): return
 	var entry := item()
 	match operation:
 		"previous", "next":
@@ -407,18 +426,79 @@ func command(operation: String, value: Variant) -> void:
 		"light": props.turn_key(LIGHT_STEP)
 		"person": person = bool(value)
 		"box": box = bool(value)
+		"joint_edit":
+			if not active or joints.editing or not joints.available(): return
+			_entry_pose_name = _pose_name
+			_entry_playing = animation.playing()
+			bar.reset_animation_input()
+			animation.set_playing(false)
+			props.drop_all()
+			props.controller_grips_only = true
+			_spins.clear()
+			joints.enter(_head().origin)
+			bar.view = "joints"
+		"joint_done", "joint_cancel":
+			if not joints.editing: return
+			bar.reset_animation_input()
+			_edit_drag.clear()
+			if operation == "joint_cancel":
+				joints.cancel()
+				_pose_name = _entry_pose_name
+				if _entry_playing: animation.set_playing(true)
+			else: joints.leave()
+			status = ""
+			bar.cancel_pose_name()
+			props.controller_grips_only = false
+			bar.view = "bar"
+			bar.visible = true
+		"pose_pick":
+			if not joints.editing: return
+			var name := str(value)
+			var ref := str(library.items.get(current, {}).get("poses", {}).get(name, ""))
+			if joints.use_pose(library.read_pose(current, ref)):
+				_pose_name = name
+				status = ""
+			else: status = "Could not load pose"
+		"pose_save":
+			if not joints.editing: return
+			var name := str(value).strip_edges()
+			var poses: Dictionary = library.items.get(current, {}).get("poses", {})
+			if name.is_empty(): return
+			if poses.has(name) and name != _pose_name:
+				status = "A pose with this name already exists"
+			elif library.save_pose(current, name, ModelPose.Frozen.capture(item().node)):
+				_pose_name = name
+				command("joint_done", null)
+				return
+			else: status = "Could not save pose"
+		"joint_select":
+			joints.select(int(value))
+			return # The dropdown redraws when dismissed.
+		"joint_rotate_x", "joint_rotate_y", "joint_rotate_z":
+			if value is Dictionary and value.source_uri == joints.selected:
+				joints.rotate_axis("xyz".find(operation.right(1)), float(value.value))
+			return
+		"joint_reset": joints.reset_selected()
+		"joint_reset_all":
+			if joints.editing: joints.restore()
 		"animation_clip":
+			_resume_animation_pose()
 			if value == "random": animation.select_random()
 			else: animation.select(StringName(str(value).trim_prefix("clip:")))
 			return # The choice field redraws after closing its list.
-		"animation_play": animation.toggle()
-		"animation_reset": animation.reset()
+		"animation_play":
+			_resume_animation_pose()
+			animation.toggle()
+		"animation_reset":
+			_resume_animation_pose()
+			animation.reset()
 		"animation_speed":
 			if value is Dictionary and value.source_uri == current: animation.set_speed(float(value.value))
 			return
 		"animation_speed_reset": animation.set_speed(ModelAnimation.DEFAULT_SPEED)
 		"animation_preview", "animation_seek":
 			if animation.player and value is Dictionary and value.source_uri == current:
+				_resume_animation_pose()
 				animation.seek(float(value.value), operation == "animation_seek")
 				bar.update_animation_clock(animation.position())
 			return
@@ -428,6 +508,10 @@ func command(operation: String, value: Variant) -> void:
 			close()
 			return
 	_refresh()
+
+func _resume_animation_pose() -> void:
+	joints.resume_animation()
+	_pose_name = ""
 
 func _row_of(card: Dictionary) -> Dictionary:
 	if card.has("id"): return {"id": str(card.id), "title": str(card.get("title", ""))}
@@ -442,7 +526,10 @@ func _apply_display() -> void:
 func close() -> void:
 	if not active: return
 	active = false
+	_edit_drag.clear()
+	props.controller_grips_only = false
 	animation.bind(null)
+	joints.bind(null)
 	props.drop_all()
 	props.clear()
 	props.active = false
@@ -463,6 +550,9 @@ func close() -> void:
 ## B: the shelf closes first, then the menu, then the viewer.
 func back() -> void:
 	if bar.visible and bar.back(): return
+	if joints.editing:
+		command("joint_done", null)
+		return
 	if bar.visible:
 		bar.dismiss()
 		return
@@ -471,21 +561,42 @@ func back() -> void:
 func toggle_menu() -> void:
 	if bar.visible: bar.dismiss()
 	else:
-		bar.view = "bar"
+		bar.view = "joints" if joints.editing else "bar"
 		bar.visible = true
 		bar.refresh()
 
 ## A press in empty space: the start of a turn of the model, or a tap that shows or hides the menu.
-func press_space(hand: String) -> bool:
+func press_space(hand: String, bare: bool = false) -> bool:
 	if not active: return false
 	var entry := item()
 	var ray: Variant = ray_provider.call(hand) if ray_provider.is_valid() else null
+	if joints.editing:
+		if not ray is Array or entry.is_empty() or editing_drag() or props.holding() or bar.has_pointer_capture(): return true
+		joints.update_view(_head().origin)
+		var joint := joints.hit(ray[0], ray[1])
+		if joint < 0 and not bare: return true
+		if joints.select(joint):
+			bar.reset_animation_input()
+			if not bar.visible: toggle_menu()
+			else: _refresh()
+		var node := entry.node as Node3D
+		var from: Vector3 = ray[0]
+		var start: Vector3 = (ray[1] as Vector3).normalized()
+		if not from.is_finite() or not start.is_finite() or start.is_zero_approx(): return true
+		var pivot := joints.point_at(joint) if joint >= 0 else node.global_position
+		_edit_drag = {"hand": hand, "joint": joint, "from": from, "start": start, "last": start,
+			"depth": maxf(0.15, from.distance_to(pivot)), "basis": node.global_basis,
+			"frame": joints.drag_frame() if joint >= 0 else {}, "moved": false}
+		return true
 	if not ray is Array: return false
 	_spins[hand] = {"start": (ray[1] as Vector3).normalized(), "basis": (entry.node as Node3D).global_basis if not entry.is_empty() else Basis.IDENTITY, "moved": false}
 	return true
 
 ## The press ends: true when it was a tap (the ray did not swing).
 func release_space(hand: String) -> bool:
+	if editing_drag(hand):
+		_edit_drag.clear()
+		return false
 	if not _spins.has(hand): return false
 	var spin: Dictionary = _spins[hand]
 	_spins.erase(hand)
@@ -496,6 +607,46 @@ func spinning(hand: String) -> bool:
 
 func cancel_space(hand: String) -> void:
 	_spins.erase(hand)
+	if editing_drag(hand): _edit_drag.clear()
+	if joints.editing and props.held_by(hand): props.release(hand)
+
+func editing_drag(hand: String = "") -> bool:
+	return not _edit_drag.is_empty() and (hand.is_empty() or _edit_drag.hand == hand)
+
+func joint_pointer(ray: Array, hand: String = "") -> Variant:
+	if not hand.is_empty() and editing_drag(hand):
+		return (ray[0] as Vector3) + (ray[1] as Vector3).normalized() * float(_edit_drag.depth)
+	var joint := joints.hit(ray[0], ray[1])
+	return joints.point_at(joint) if joint >= 0 else null
+
+## Swinging the ray or moving its origin sideways at constant aim both pull the near face around.
+## Measure from the press at the chosen depth so repeated samples never accumulate rotation.
+func _update_edit_drag(node: Node3D) -> void:
+	if _edit_drag.is_empty(): return
+	var drag := _edit_drag
+	var ray: Variant = ray_provider.call(drag.hand) if ray_provider.is_valid() else null
+	if not ray is Array or (drag.joint >= 0 and drag.joint != joints.selected):
+		_edit_drag.clear()
+		return
+	var direction: Vector3 = (ray[1] as Vector3).normalized()
+	if not direction.is_finite() or direction.is_zero_approx() or not (ray[0] as Vector3).is_finite():
+		_edit_drag.clear()
+		return
+	var now := ((ray[0] as Vector3) - (drag.from as Vector3) + direction * float(drag.depth)).normalized()
+	if now.is_zero_approx() or now.is_equal_approx(drag.last): return
+	var start: Vector3 = drag.start
+	var swing := now.angle_to(start)
+	if not drag.moved and swing < EDIT_DRAG_THRESHOLD: return
+	drag.moved = true
+	drag.last = now
+	var axis := now.cross(start)
+	if axis.is_zero_approx() and now.dot(start) < 0.0: return
+	var turn := Basis.IDENTITY if axis.is_zero_approx() else Basis(axis.normalized(), swing * SPIN_GAIN)
+	if drag.joint >= 0:
+		joints.drag_rotate(drag.frame, turn)
+		if bar.visible: bar.update_joint_angles(joints.selected_angles())
+	else:
+		node.global_basis = turn * (drag.basis as Basis)
 
 func _spin() -> void:
 	var entry := item()
@@ -515,6 +666,7 @@ func _spin() -> void:
 func sticks(left: Vector2, right: Vector2, delta: float) -> bool:
 	var entry := item()
 	if not active or entry.is_empty() or props.holding() or bar.visible: return false
+	if joints.editing: return true
 	var stick := left if left.length() > right.length() else right
 	if stick.length() < 0.3: return true
 	var node: Node3D = entry.node
@@ -539,7 +691,8 @@ func _process(delta: float) -> void:
 	if entry.is_empty(): return
 	_spin()
 	var node: Node3D = entry.node
-	if turntable and not props.holding() and _spins.is_empty():
+	_update_edit_drag(node)
+	if turntable and not joints.editing and not props.holding() and _spins.is_empty():
 		node.global_basis = Basis(Vector3.UP, TURNTABLE_RATE * TAU * delta) * node.global_basis
 	# A hand that resized it leaves no size mode chosen; the ratio says what it is now.
 	var scale_now := node.global_basis.get_scale().x
@@ -551,8 +704,10 @@ func _process(delta: float) -> void:
 		if absf(base - float(_floor_seen)) < 0.02: node.global_position.y += level - float(_floor_seen)
 	_floor_seen = level
 	var shown_floor: bool = app != null and app.has_method("model_viewer_floor_shown") and app.model_viewer_floor_shown()
+	var eye := _head().origin
 	space.show_floor(shown_floor, floor_y())
-	space.measure(node, Vector3.ZERO, entry.extent, _head().origin, {"box": box, "person": person, "floor": shown_floor}, floor_y())
+	space.measure(node, Vector3.ZERO, entry.extent, eye, {"box": box, "person": person, "floor": shown_floor}, floor_y())
+	joints.update_view(eye)
 	if bar.visible:
 		if _bar_signature() != _signature: _refresh()
 		bar.update_animation_clock(animation.position())
@@ -613,5 +768,8 @@ func snapshot() -> Dictionary:
 	state["splats"] = int(entry.get("splats", 0))
 	state["drawn"] = int(entry.get("drawn", 0)) if entry.get("sampled", false) else 0
 	state["animation"] = animation.snapshot()
+	state["joints"] = joints.snapshot()
+	state["pose_names"] = library.items.get(current, {}).get("poses", {}).keys()
+	state["pose_name"] = _pose_name
 	state["shelf"] = {"recent": _shelf_rows("recent").map(_card), "items": _shelf_rows("items").map(_card), "folder": folder.map(_card)}
 	return state

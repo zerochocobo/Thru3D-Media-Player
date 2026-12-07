@@ -9,6 +9,7 @@ import okhttp3.Response
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URI
 import java.net.URL
 import java.util.concurrent.TimeUnit
@@ -33,7 +34,9 @@ internal class CancellableMediaConnection private constructor(url: URL) : HttpUR
             response?.let { return it }
             check(call==null) {"Concurrent media response read"}
             val request=Request.Builder().url(url).apply {headers.forEach { (name,value)->header(name,value) }}.build()
-            client.newBuilder().connectTimeout(connectTimeout.toLong(),TimeUnit.MILLISECONDS)
+            val builder = client.newBuilder()
+            if (url.isLocalMediaHttp()) builder.proxy(Proxy.NO_PROXY)
+            builder.connectTimeout(connectTimeout.toLong(),TimeUnit.MILLISECONDS)
                 .readTimeout(readTimeout.toLong(),TimeUnit.MILLISECONDS).build().newCall(request).also {call=it;connected=true}
         }
         val incoming=pending.execute()

@@ -723,7 +723,10 @@ func aim(hand: String,ray: Variant,delta: float,wandless := false) -> void:
 		var near := near_target(ray) if not volume.visible else []
 		if near.is_empty(): beams[hand].visible = false
 		else: show_beam(hand,tip,ray[0]+Vector3(ray[1])*float(near[1]),.38)
-	if wandless: beams[hand].visible = false
+	if wandless:
+		beams[hand].visible = false
+		# Aimed from the head, the dot would cover the page being read or the film.
+		if movie or not paper.is_empty(): dot.visible = false
 	if not held.has(hand): return
 	var h: Dictionary = held[hand]
 	var r := local_ray(ray)

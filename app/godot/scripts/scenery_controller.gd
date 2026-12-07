@@ -302,7 +302,9 @@ func _command(operation: String,value: Variant) -> void:
 		"gallery_anchor": app.scene_import.gallery_anchor(str(value))
 		"decor_put":
 			# The thing arrives in front of the viewer: the menu gets out of its way.
-			if app.scene_decor.put(str(value)): menu.dismiss()
+			var id := str(value.id) if value is Dictionary else str(value)
+			var pose := str(value.get("pose", "")) if value is Dictionary else ""
+			if app.scene_decor.put(id, pose): menu.dismiss()
 		"decor_add": _begin_prop_import(str(value))
 		"decor_take_back": app.scene_decor.take_back(str(value))
 		"decor_animation": app.scene_decor.set_animation(int(value.instance), value.animation)
@@ -313,7 +315,7 @@ func _command(operation: String,value: Variant) -> void:
 		"model_as_scene":
 			app.scene_import.add(str(value.uri),str(value.title),int(value.get("bytes",-1))); menu.show_added_scene()
 		"model_as_prop":
-			app.scene_decor.add_files([value]); menu.show_decor()
+			_place_files([value])
 		"model_view":
 			# Previous and next walk the folder it was picked in.
 			app._open_model_viewer({"uri":str(value.uri),"title":str(value.title),"bytes":int(value.get("bytes",-1))},app._model_folder_rows(),"library")
@@ -406,7 +408,7 @@ func _begin_prop_import(kind: String) -> void:
 			_prop_dialog.files_selected.connect(func(paths):
 				var files: Array=[]
 				for path in paths: files.append({"uri":str(path),"title":str(path).get_file(),"bytes":FileAccess.get_size(str(path))})
-				app.scene_decor.add_files(files); menu.show_decor())
+				_place_files(files))
 			add_child(_prop_dialog)
 		_prop_dialog.filters=PackedStringArray(["*.glb,*.fbx;3D model"] if kind=="model" else ["*.jpg,*.jpeg,*.png,*.webp;Picture"])
 		_prop_dialog.popup_centered_ratio(.75); return
@@ -423,7 +425,7 @@ func _scene_file_selected(uri: String,title: String,bytes: int = -1) -> void:
 	var purpose:=_picker_purpose
 	_return_from_picker()
 	if purpose=="prop":
-		app.scene_decor.add_files([{"uri":uri,"title":title,"bytes":bytes}]); menu.show_decor(); return
+		_place_files([{"uri":uri,"title":title,"bytes":bytes}]); return
 	if is_instance_valid(app.get("scene_import")): app.scene_import.add(uri,title,bytes)
 	menu.show_added_scene()
 
@@ -439,8 +441,19 @@ func _files_selected(files: Array) -> void:
 	var purpose:=_picker_purpose
 	_return_from_picker()
 	if purpose=="prop":
-		app.scene_decor.add_files(files); menu.show_decor(); return
+		_place_files(files); return
 	_import_files(files)
+
+func _place_files(files: Array) -> void:
+	if files.size() == 1:
+		var row: Dictionary = files[0]
+		var library: Node = app.scene_decor.library
+		var id: String = library.find(str(row.get("title", "")), int(row.get("bytes", -1)))
+		if not library.items.get(id, {}).get("poses", {}).is_empty():
+			menu.show_decor(id)
+			return
+	app.scene_decor.add_files(files)
+	menu.show_decor()
 
 func _import_files(files: Array) -> void:
 	if files.is_empty(): return

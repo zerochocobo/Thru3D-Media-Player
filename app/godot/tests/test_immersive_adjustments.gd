@@ -4,6 +4,7 @@ const Memory := preload("res://scripts/file_mode_memory.gd")
 const Fixtures := preload("res://tests/test_file_mode_memory.gd")
 const Controls := preload("res://scripts/immersive_adjustments.gd")
 const Menu := preload("res://scripts/player_menu.gd")
+const Library := preload("res://scripts/library_menu.gd")
 const Privacy := preload("res://scripts/media_privacy.gd")
 var checks := 0
 var failures: Array[String] = []
@@ -67,7 +68,8 @@ func _run() -> void:
 	main.immersive_adjustment_overlay.source = main._immersive_adjustment_sample
 	root.add_child(main.immersive_adjustment_overlay); main.immersive_adjustment_overlay.set_process(false)
 	main.settings_path = path.path_join("settings.cfg")
-	check(main._menu_state().get("immersive_adjustment_gauges", false), "Existing and new preferences default to visible gauges")
+	check(main._menu_state().get("immersive_adjustment_gauges", false) and main._library_settings().get("immersive_adjustment_gauges", false),
+		"Both menus default to visible gauges before opening a video")
 	check(video.open_local("file:///fixed_180_LR.mp4", "fixed_180_LR.mp4"), "Open VR180 stereo video")
 	check(video.geometry != 0 and video.stereo_sbs, "Fixture uses immersive projection")
 	centre(main)
@@ -210,13 +212,25 @@ func _run() -> void:
 		and menu._tips[Menu.VR_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick left / right to adjust horizontal position. Center the stick before changing axes."), "Menu tips follow the traded hands")
 	main.controller_bindings.set_swapped("video_immersive/grip", false); menu.refresh()
 	check(menu._tips[Menu.VR_ZOOM] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick up / down to adjust depth / zoom. Center the stick before changing axes."), "Menu tips return with the default split")
+	var library := Library.new(); root.add_child(library); library.set_process(false)
+	library.settings_provider = main._library_settings
+	library.setting_changed.connect(main._on_setting_changed)
+	main.recent_menu = library; library.visible = true; library.section = Library.Section.SETTINGS; library.tab = Library.DISPLAY_TAB; library.refresh()
+	library._choose(library.rows.filter(func(row): return row.get("display_settings_group", "") == "overlays")[0])
+	var guide_row := func() -> Dictionary: return library.rows.filter(func(row): return row.get("key") == "immersive_adjustment_gauges")[0]
+	check(guide_row.call().value and guide_row.call().choices.map(func(option): return option.value) == [false, true], "Global Playback overlays has the enabled guide preference")
 	tap(menu, Menu.VR_GAUGES_OFF)
-	check(not main._menu_state().immersive_adjustment_gauges and menu._state.immersive_adjustment_gauges == false, "Ray disables gauges and refreshes selection")
-	main._on_player_setting("immersive_adjustment_gauges", true); menu.refresh_values()
-	check(menu._buttons.filter(func(item): return item.target == Menu.VR_GAUGES_ON)[0].base_color == menu.SELECTED, "External preference change refreshes the open settings page")
-	tap(menu, Menu.VR_GAUGES_OFF); tap(menu, Menu.VR_GAUGES_ON)
+	check(not guide_row.call().value and not menu._state.immersive_adjustment_gauges, "Playback switch also updates the open global settings")
+	var on_target := -1
+	for target in library.choices.targets:
+		var option: Dictionary = library.choices.targets[target]
+		if option.get("key") == "immersive_adjustment_gauges" and option.get("value") == true: on_target = target
+	check(on_target >= 0 and library.choices.action(on_target), "Global row can turn adjustment guides back on")
+	check(guide_row.call().value and menu._buttons.filter(func(item): return item.target == Menu.VR_GAUGES_ON)[0].base_color == menu.SELECTED,
+		"Global choice also refreshes the open VR playback setting")
+	main.recent_menu = null; library.free()
 	var saved_settings := ConfigFile.new(); saved_settings.load(main.settings_path)
-	check(saved_settings.get_value("ui", "immersive_adjustment_gauges", false), "Ray preference is saved independently of per-movie settings")
+	check(saved_settings.get_value("ui", "immersive_adjustment_gauges", false), "Global choice saves the same preference independently of each video")
 	video.set_viewing_eye(1); menu.refresh()
 	var disabled_row: Dictionary = menu._adjust_rows[Menu.ALIGNMENT_HORIZONTAL]
 	var disabled_origin: Vector3 = disabled_row.button.node.to_global(Vector3(disabled_row.width * .25, 0, 1))
@@ -293,8 +307,8 @@ func _run() -> void:
 		var invalid := valid.duplicate(); invalid.merge(bad, true)
 		check(not Memory.valid_mode(invalid), "Reject malformed saved offset")
 		check(Memory.new()._recover_saved_value(invalid).geometry == 1, "Bad display offset does not erase valid projection")
-	var library := preload("res://scripts/library_menu.gd").new()
-	var guide := preload("res://scripts/controls_page.gd").new(library)
+	var controls_menu := Library.new()
+	var guide := preload("res://scripts/controls_page.gd").new(controls_menu)
 	guide.scene = 1; guide.layer = "grip"
 	var sticks := [guide.slot("left_hand", "stick_left"), guide.slot("left_hand", "stick_up"), guide.slot("right_hand", "stick_up"), guide.slot("right_hand", "stick_left")]
 	check(sticks.all(func(row): return row.get("roles", false) and not row.get("locked", false) and row.text != "—"), "Grip stick rows open the hand split instead of a lock")
@@ -341,7 +355,7 @@ func _run() -> void:
 	feedback.show_feedback("view_zoom", .2, "movie", 3000)
 	check(feedback.feedback_snapshot("other", 3000).is_empty(), "Changing movie discards old gauges")
 	check(Controls.value_text("stereo_horizontal", -7.75) == "-7.75%" and Controls.value_text("view_horizontal", -.001) == "+0.0%", "Feedback keeps alignment precision and avoids negative zero")
-	library.free()
+	controls_menu.free()
 	main.immersive_adjustment_overlay.free()
 	video.close_video(); main.player_menu = null; menu.free(); main.free(); video.free(); head.free(); origin.free()
 	Privacy.configure(Privacy.ALL)

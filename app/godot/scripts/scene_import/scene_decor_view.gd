@@ -21,6 +21,7 @@ const AS_SCENE := 10145
 const AS_PROP := 10146
 const AS_VIEW := 10147
 const ANIMATION := 10148
+const PLACE_POSE := 10149
 const REMOVES := 700000
 const ENTERS := 800000
 const VIEWS := 1400000
@@ -115,6 +116,20 @@ static func draw(menu: Node) -> void:
 	menu._left(I18n.t("Put away") + (" · " + held if not held.is_empty() else ""), Vector2(-0.185, 0), menu.TEXT_AUX, 0.42, ink, take)
 	menu._tips[TAKE] = I18n.t("Takes the item you last held out of this scene")
 	menu._button(TAKE_ALL, I18n.t("Put all away"), Vector2(0.53, menu._bottom + 0.13), Vector2(0.28, 0.07), int(decor.get("out", 0)) + int(decor.get("unread", 0)) > 0)
+
+static func draw_pose(menu: Node) -> void:
+	var card: Dictionary = {}
+	for row in state(menu).get("rows", []):
+		if row.id == menu.pose_item:
+			card = row
+			break
+	menu._left(str(card.get("title", "")), Vector2(menu.LEFT, menu._top-0.22), menu.TEXT_BODY, 1.30)
+	var options: Array = [{"label": "Original pose", "value": ""}]
+	for pose in card.get("poses", {}):
+		options.append({"label": pose, "value": pose, "literal": true})
+	menu.choices.field(null, {"key": "decor_pose", "value": menu.place_pose, "choices": options,
+		"dropdown": true, "rows": 4}, Vector2(0, menu._top-0.33), 1.27, 0.075)
+	menu._button(PLACE_POSE, I18n.t("Place in this scene"), Vector2(0.45, menu._bottom+0.11), Vector2(0.43, 0.075), not card.is_empty())
 
 static func draw_animation(menu: Node) -> void:
 	var rows: Array = state(menu).get("animations", [])
@@ -258,6 +273,10 @@ static func draw_delete(menu: Node) -> void:
 
 ## A press on this page; false when the target is not one of its own.
 static func activate(menu: Node, target: int) -> bool:
+	if menu.modal == "decor_pose" and target == PLACE_POSE:
+		menu.modal = ""
+		menu.command.emit("decor_put", {"id": menu.pose_item, "pose": menu.place_pose})
+		return true
 	if target == AS_SCENE or target == AS_PROP or target == AS_VIEW:
 		menu.modal = ""
 		menu.command.emit({AS_SCENE: "model_as_scene", AS_PROP: "model_as_prop", AS_VIEW: "model_view"}[target], menu.model_file)
@@ -290,8 +309,13 @@ static func activate(menu: Node, target: int) -> bool:
 		menu.selected = [str(menu._cards[target - REMOVES].id)]
 		menu.modal = "decor_delete"
 	elif target >= menu.CARD and target < menu.CARD + menu._cards.size():
-		menu.command.emit("decor_put", str(menu._cards[target - menu.CARD].id))
-		return true
+		var card: Dictionary = menu._cards[target - menu.CARD]
+		if card.get("poses", {}).is_empty():
+			menu.command.emit("decor_put", str(card.id))
+			return true
+		menu.pose_item = str(card.id)
+		menu.place_pose = ""
+		menu.modal = "decor_pose"
 	else: return false
 	menu.refresh()
 	return true

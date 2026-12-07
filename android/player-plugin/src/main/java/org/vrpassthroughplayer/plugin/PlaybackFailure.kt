@@ -71,7 +71,9 @@ internal data class PlaybackFailure(
                 ?: chain.firstOrNull { it is CloudFailure || it is MediaServerFailure } ?: error
             val cloud = chain.filterIsInstance<CloudFailure>().firstOrNull()
             val server = chain.filterIsInstance<MediaServerFailure>().firstOrNull()
+            val smb = chain.filterIsInstance<org.codelibs.jcifs.smb.impl.SmbException>().firstOrNull()
             val reason = when {
+                SmbClientPolicy.needsCredentials(error) -> "access_denied"
                 server != null && server.httpStatus in 400..599 -> http(server.httpStatus).reason
                 typed is SocketTimeoutException -> "network_timeout"
                 typed is SSLException -> "tls_failed"
@@ -98,7 +100,8 @@ internal data class PlaybackFailure(
                 else if (typed !== cloud && typed !== server) typed.message.orEmpty()
                 else cloud?.detail?.ifBlank { cloud.message.orEmpty() } ?: typed.message.orEmpty()
             return PlaybackFailure(reason, stage, detail, server?.httpStatus ?: cloud?.httpStatus ?: 0,
-                sourceCode = cloud?.reason ?: server?.code.orEmpty(), exceptionType = typed.javaClass.simpleName)
+                sourceCode = cloud?.reason ?: server?.code ?: smb?.let { "SMB 0x%08X".format(it.ntStatus) }.orEmpty(),
+                exceptionType = typed.javaClass.simpleName)
         }
 
         fun native(status: JSONObject): PlaybackFailure {

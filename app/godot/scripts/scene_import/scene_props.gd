@@ -79,6 +79,8 @@ signal felt(hand: String, strength: float)
 var app: Node
 ## Grips take props only while the viewer is decorating.
 var active := false
+## In pose editing, pinches and hover feedback belong to the skeleton. Controller grips still take the model.
+var controller_grips_only := false
 var busy := false
 var cache_dir := CACHE
 var play_model_animations := false
@@ -341,7 +343,8 @@ func layout(pack: Callable) -> Array:
 		if str(item.id).is_empty(): continue
 		var row := {"item": str(item.id), "at": pack.call((item.node as Node3D).transform)}
 		var animation: Dictionary = item.get("animation", {})
-		if not animation.is_empty(): row["animation"] = animation.duplicate()
+		if item.has("pose"): row["pose"] = item.pose
+		elif not animation.is_empty(): row["animation"] = animation.duplicate()
 		rows.append(row)
 	return rows
 
@@ -391,7 +394,7 @@ func _reach(item: Dictionary) -> float:
 ## other hand on one), so nothing else acts on it. `near_only`: only what the hand touches (a fist
 ## points at nothing). A bare hand taking from afar holds it on its ray ("reach"), not at arm's end.
 func press(hand: String, bare: bool = false, near_only: bool = false) -> bool:
-	if not active or not visible: return false
+	if not active or not visible or (bare and controller_grips_only): return false
 	var pose: Variant = _pose(hand)
 	if not pose is Transform3D or _holds.has(hand): return false
 	var other: String = HANDS[1 - HANDS.find(hand)]
@@ -554,7 +557,7 @@ func _point() -> void:
 	var shown := {}
 	var by: String = HANDS[1]
 	var tint := HALO
-	if active and visible and _holds.is_empty():
+	if active and visible and _holds.is_empty() and not controller_grips_only:
 		for hand in HANDS:
 			var item := pick(hand)
 			if _hover.get(hand, {}) != item:

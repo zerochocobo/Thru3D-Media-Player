@@ -256,12 +256,12 @@ func card_actions(recent: RefCounted) -> void:
 	var tile: Node3D = menu._buttons.filter(func(button): return button.target == Library.ROW_BASE + 1)[0].node
 	menu.update_pointer("right_hand", tile.to_global(Vector3(0, -0.08, 0.6)), -tile.global_basis.z, true)
 	var made: Array = actions.call(1)
-	check(made.size() == 3 and made.all(func(button): return button.node.visible), "Pointing at a card makes and shows its three actions")
+	check(made.size() == 2 and made.all(func(button): return button.node.visible), "Pointing at a card makes and shows its two actions")
 	check(actions.call(2).is_empty(), "Other cards still owe theirs")
 	check(not capture.geometry_dirty and made.all(func(button): return button.node.layers & capture.eye_camera.cull_mask == 0),
 		"New actions join the list's capture without regrouping the menu")
 	menu.update_pointer("right_hand", tile.to_global(Vector3(0, -0.08, 0.6)), -tile.global_basis.z, true)
-	check(actions.call(1).size() == 3, "Pointing again makes nothing twice")
+	check(actions.call(1).size() == 2, "Pointing again makes nothing twice")
 	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.FORWARD, false)
 	check(actions.call(1).all(func(button): return not button.node.visible), "Leaving the card hides its actions")
 	# Scrolling the card away frees its actions with it.
@@ -287,7 +287,7 @@ func card_actions(recent: RefCounted) -> void:
 	var carried_actions: Array = placed.call()
 	menu.refresh()
 	var fresh_actions: Array = placed.call()
-	check(carried_actions.size() == 3 and carried_actions == fresh_actions, "A carried card's actions match a fresh card's: %s vs %s" % [carried_actions, fresh_actions])
+	check(carried_actions.size() == 2 and carried_actions == fresh_actions, "A carried card's actions match a fresh card's: %s vs %s" % [carried_actions, fresh_actions])
 	capture.shutdown("test_complete"); capture.queue_free(); world.queue_free()
 
 ## A type switch reflows the list inside the planes it already has: no regathering of the menu,

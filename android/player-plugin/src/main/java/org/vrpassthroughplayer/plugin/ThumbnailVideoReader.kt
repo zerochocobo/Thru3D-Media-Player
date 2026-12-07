@@ -61,7 +61,8 @@ internal class DlnaThumbnailReader(private val uri: URI) : StreamSource.Reader {
         private set
     val sequential: Boolean get() = prefix != null
 
-    fun probe(): Int = range(0, ByteArray(1), 1, allowPrefix = true)
+    /** Two bytes: MiniDLNA reads the end of "bytes=0-0" as missing and offers the whole file. */
+    fun probe(): Int = range(0, ByteArray(2), 2, allowPrefix = true)
 
     override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
         if (closed) throw IOException("DLNA preview cancelled")

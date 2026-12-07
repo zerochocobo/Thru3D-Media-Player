@@ -414,6 +414,7 @@ internal object CloudLibrary {
             val client = drive(account, transport, companions.folderId)
             val file = locate(client, remote, companions.files.singleOrNull { it.id == remote && !it.folder })
             val source = source(account, client, file, objectLookup = true)
+            if (source.provider == CloudDrive.BAIDU) source.baiduPlaybackTrace = BaiduPlaybackReadTrace()
             try {
                 source.prepare()
                 synchronized(this) {

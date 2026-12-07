@@ -135,9 +135,11 @@ class CloudStreamSourceTest {
     }
     @Test fun consecutiveBoundedClientsContinueOneUpstreamRangeAndSeeksReconnect() {
         val requests = AtomicInteger()
+        val rangeIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/file") { exchange ->
             requests.incrementAndGet()
+            exchange.requestHeaders.getFirst(BaiduPlaybackReadTrace.ORIGIN_HEADER)?.let(rangeIds::add)
             val start = exchange.requestHeaders.getFirst("Range")!!.removePrefix("bytes=").substringBefore('-').toInt()
             exchange.responseHeaders.add("Content-Range", "bytes $start-${bytes.lastIndex}/${bytes.size}")
             exchange.sendResponseHeaders(206, (bytes.size - start).toLong())
@@ -157,11 +159,17 @@ class CloudStreamSourceTest {
         }
         try {
             val link = CloudLink("http://127.0.0.1:${server.address.port}/file") { emptyMap() }
-            AdaptiveInterleaveSource(CloudStreamSource(bytes.size.toLong(), { link }, ::localConnection)).use { source ->
+            val cloud = CloudStreamSource(bytes.size.toLong(), { link }, linkConnection = { uri, _ -> localConnection(uri) })
+            cloud.baiduPlaybackTrace = BaiduPlaybackReadTrace()
+            AdaptiveInterleaveSource(cloud).use { source ->
                 for (i in 0 until 5) segment(source, 1000L + i * 50000L, 50000)
                 assertEquals(1, requests.get()); assertEquals(4, source.continuedReads())
+                val playbackId = rangeIds.single().substringBefore('.')
+                assertTrue(playbackId.toLong() > 0L)
+                assertEquals(listOf("$playbackId.1"), rangeIds.toList())
                 segment(source, 500000, 20000) // seek: a fresh range; the idle body yields its slot
                 assertEquals(2, requests.get())
+                assertEquals(listOf("$playbackId.1", "$playbackId.2"), rangeIds.toList())
                 segment(source, 520000, 10000)
                 assertEquals(2, requests.get()); assertEquals(5, source.continuedReads())
                 segment(source, 251000, 10000) // the earlier body was released at the seek

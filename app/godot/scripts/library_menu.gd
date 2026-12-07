@@ -5005,21 +5005,30 @@ func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 	var qiyu: bool = settings.get("qiyu", false)
 	var eye_base := Quality.eye_buffer_base()
 	var low_end: bool = settings.get("low_end_gpu", false)
-	var quality_choices: Array = [{"value": Quality.AUTO, "label": "Auto", "hint": Quality.scale_hint(Quality.AUTO, eye_base, low_end, qiyu)}]
+	var quality_choices: Array = [{"value": Quality.AUTO, "label": "Auto", "hint": Quality.scale_hint(Quality.AUTO, eye_base, low_end, qiyu or settings.get("qiyu_sharp_running", false))}]
 	for i in Quality.SCALES.size():
 		quality_choices.append({"value": i, "label": Quality.NAMES[i], "hint": Quality.scale_hint(i, eye_base)})
 	var scale_row := _choice_row("Render scale", "display_quality", int(settings.get("display_quality", Quality.DEFAULT)),
 		quality_choices, true, "Restart to apply" if settings.get("display_quality_pending", false) else "")
 	scale_row.info = Quality.SCALE_INFO; entries.append(scale_row)
+	if settings.get("qiyu_sharp_supported", false):
+		var sharp: bool = settings.get("qiyu_sharp", false)
+		var sharp_row := _choice_row("Sharp display", "qiyu_sharp", sharp, [{"value": false, "label": "Off"}, {"value": true, "label": "On"}], false,
+			"Restart to apply" if sharp != settings.get("qiyu_sharp_running", false) else "")
+		sharp_row.info = "Shows everything at the panel's own resolution."
+		entries.append(sharp_row)
 	if qiyu:
 		var lift_row := _choice_row("Shadow lift", "qiyu_shadow_lift", bool(settings.get("qiyu_shadow_lift", false)),
 			[{"value": false, "label": "Off", "hint": "Same tones as the system player"}, {"value": true, "label": "On", "hint": "Brighter shadows and midtones, lower contrast"}])
 		lift_row.info = "Brightens dark scenes on this headset at the cost of contrast."
 		entries.append(lift_row)
 	var refresh_choices: Array = []
-	for cap in Quality.refresh_choices(bool(settings.get("low_end_gpu", false))):
-		refresh_choices.append({"value": cap, "label": Quality.REFRESH_NAMES[cap], "hint": Quality.REFRESH_HINTS[cap]})
-	var refresh_row := _choice_row("Playback refresh rate", "refresh_cap", int(settings.get("refresh_cap", Quality.DEFAULT_REFRESH_CAP)), refresh_choices, true)
+	var panel_rates: Array = settings.get("refresh_rates", [])
+	var refresh_caps := Quality.refresh_choices(bool(settings.get("low_end_gpu", false)), panel_rates)
+	for cap in refresh_caps:
+		refresh_choices.append({"value": cap, "label": Quality.REFRESH_NAMES[cap], "hint": Quality.refresh_hint(cap, panel_rates)})
+	var refresh_row := _choice_row("Playback refresh rate", "refresh_cap",
+		Quality.shown_refresh_cap(int(settings.get("refresh_cap", Quality.DEFAULT_REFRESH_CAP)), refresh_caps), refresh_choices, true)
 	refresh_row.info = Quality.REFRESH_INFO; entries.append(refresh_row)
 	var supersampling_choices: Array = []
 	for i in Quality.SUPERSAMPLING_NAMES.size():
@@ -5042,6 +5051,11 @@ func _display_overlay_rows(settings: Dictionary) -> Array[Dictionary]:
 	entries.append(status_row)
 	entries.append(_choice_row("Show FPS", "show_fps", bool(settings.get("show_fps", false)),
 		[{"value": false, "label": "Off"}, {"value": true, "label": "On"}]))
+	var guides_row := _choice_row("Show adjustment guides", "immersive_adjustment_gauges", bool(settings.get("immersive_adjustment_gauges", true)),
+		[{"value": false, "label": "Off"}, {"value": true, "label": "On"}])
+	guides_row.info = "Show value gauges and centre markers while adjusting VR video. Applies to all videos."
+	for option in guides_row.choices: option.hint = guides_row.info
+	entries.append(guides_row)
 	var seek_row := _choice_row("Thumbstick progress bar", "stick_seek_overlay", bool(settings.get("stick_seek_overlay", true)),
 		[{"value": false, "label": "Off"}, {"value": true, "label": "On"}])
 	seek_row.info = "Show a progress bar when seeking with the thumbstick. Turn off for greater immersion."

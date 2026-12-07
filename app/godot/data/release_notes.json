@@ -2,6 +2,186 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.11",
+      "date": "2026-12-07",
+      "title": {
+        "zh": "GLB 关节编辑与媒体播放改善",
+        "zh_Hant": "GLB 關節編輯與媒體播放改善",
+        "en": "GLB joint editing and playback improvements",
+        "ja": "GLBの関節編集と再生の改善"
+      },
+      "items": [
+        {
+          "id": "glb-joint-editing",
+          "text": {
+            "zh": "模型查看器新增 GLB 关节编辑。用手柄或捏合拖动关节，也可用滑杆微调、复位。支持为同一模型保存多套命名造型，场景中的每个摆件独立保留放下时的造型。",
+            "zh_Hant": "模型檢視器新增 GLB 關節編輯。可用控制器或捏合拖曳關節，也可用滑桿微調、重設。支援為同一模型儲存多套命名造型，場景中的每個擺件會獨立保留放下時的造型。",
+            "en": "Added GLB joint editing to the model viewer. Drag joints with a controller or a pinch, fine-tune with sliders, or reset. Save multiple named poses per model. Each scene decoration keeps the pose it was placed with.",
+            "ja": "モデルビューアーでGLBの関節を編集できます。コントローラーやピンチで関節をドラッグし、スライダーで微調整やリセットができます。モデルごとに複数のポーズを名前付きで保存でき、シーンの装飾は配置時のポーズを個別に保持します。"
+          }
+        },
+        {
+          "id": "immersive-adjustment-guides-global",
+          "text": {
+            "zh": "「设置 → 显示」新增全局「显示调整提示」开关，可统一控制沉浸视频的调整刻度和中心标记。",
+            "zh_Hant": "「設定 → 顯示」新增全域「顯示調整提示」開關，可統一控制沉浸影片的調整刻度和中心標記。",
+            "en": "Settings → Display now offers a global Show adjustment guides switch for the gauges and center markers shown while adjusting immersive videos.",
+            "ja": "「設定 → 表示」に「調整ガイドを表示」を追加しました。没入型動画の調整時に表示される目盛りと中央マーカーを一括で切り替えられます。"
+          }
+        },
+        {
+          "id": "web-browser-hand-gesture-lock",
+          "text": {
+            "zh": "浏览器隐藏菜单后，底栏可锁定裸手手势，避免看网页视频时误触。举手可呼出解锁标记，手柄仍可操作。",
+            "zh_Hant": "瀏覽器隱藏選單後，底部可鎖定徒手手勢，避免觀看網頁影片時誤觸。舉手可叫出解鎖標記，控制器仍可操作。",
+            "en": "After hiding the browser menu, use the toolbar’s hand lock to prevent accidental gestures during web video playback. Raise a hand to show the unlock marker. Controllers remain available.",
+            "ja": "ブラウザーのメニューを隠すと、下部のボタンで素手の操作をロックできます。ウェブ動画の視聴中の誤操作を防ぎ、手を上げるとロック解除マーカーが表示されます。コントローラーは引き続き使えます。"
+          }
+        },
+        {
+          "id": "attic-book-page-localization",
+          "text": {
+            "zh": "魔法阁楼的「魔药配方」「草木志」「群星图谱」书页随应用语言显示，支持简中、繁中、英文和日文。",
+            "zh_Hant": "魔法閣樓的「魔藥配方」「草木誌」「群星圖譜」書頁會隨應用程式語言顯示，支援簡中、繁中、英文和日文。",
+            "en": "The Wizard’s Attic books Potion Recipes, Herbal, and Star Atlas now follow the app language in Simplified Chinese, Traditional Chinese, English, and Japanese.",
+            "ja": "魔法使いの屋根裏の「魔法薬の調合帳」「草花の図鑑」「星図帳」がアプリの表示言語に切り替わります。簡体字中国語、繁体字中国語、英語、日本語に対応します。"
+          }
+        },
+        {
+          "id": "baidu-multipart-reading",
+          "text": {
+            "zh": "百度网盘视频读取最多可用 3 条连接，服务拒绝多连接时自动回到单连接。实际速度取决于网盘限速和网络条件，目前已通过本机测试。",
+            "zh_Hant": "百度網盤影片讀取最多可用 3 條連線，服務拒絕多連線時會自動回到單連線。實際速度取決於網盤限速和網路狀況，目前已通過本機測試。",
+            "en": "Baidu Netdisk video reads can use up to three connections and fall back to one if the service rejects multiple connections. Speeds depend on service limits and network conditions. Verified in local tests.",
+            "ja": "Baidu Netdiskの動画読み込みに最大3接続を使い、複数接続を拒否された場合は自動的に1接続に戻ります。速度はサービスの制限やネットワーク状況によって異なります。ローカルテストで確認済みです。"
+          }
+        },
+        {
+          "id": "media-server-redirect-compatibility",
+          "text": {
+            "zh": "Emby、Jellyfin 和飞牛媒体兼容更多会跳转到其他服务器的播放链接。Emby 也能打开地址带空格或方括号的 STRM 片源。",
+            "zh_Hant": "Emby、Jellyfin 和飛牛媒體相容更多會重新導向至其他伺服器的播放連結。Emby 也能開啟位址含空格或方括號的 STRM 片源。",
+            "en": "Emby, Jellyfin, and fnOS Media can play more video links that redirect to another server. Emby can also open STRM sources with spaces or square brackets in the address.",
+            "ja": "Emby、Jellyfin、fnOS Mediaで別のサーバーへリダイレクトされる再生リンクの互換性を改善しました。Embyでは、アドレスに空白や角括弧を含むSTRMソースも開けます。"
+          }
+        },
+        {
+          "id": "playback-refresh-rate-options",
+          "text": {
+            "zh": "播放刷新率菜单会按头显上限显示选项。以 PICO Space Pro 为例，选「最高 90 Hz」时，普通 60 fps 视频可用 90 Hz 播放。",
+            "zh_Hant": "播放更新率選單會依頭戴裝置上限顯示選項。以 PICO Space Pro 為例，選擇「最高 90 Hz」時，一般 60 fps 影片可用 90 Hz 播放。",
+            "en": "Playback refresh-rate options follow the headset’s maximum. For example, choosing Up to 90 Hz on PICO Space Pro lets standard 60 fps videos play at 90 Hz.",
+            "ja": "再生リフレッシュレートの選択肢がヘッドセットの上限に合わせて表示されます。たとえばPICO Space Proで「最大90 Hz」を選ぶと、通常の60 fps動画を90 Hzで再生できます。"
+          }
+        },
+        {
+          "id": "pico-controller-gesture-priority",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO 使用手柄时暂停裸手手势，放下手柄后自动恢复，减少误触。修复手柄切换成手势时，按键松开偶尔不生效的问题。",
+            "zh_Hant": "PICO 使用控制器時暫停徒手手勢，放下控制器後自動恢復，減少誤觸。修正控制器切換成手勢時，放開按鍵偶爾無效的問題。",
+            "en": "On PICO, using a controller pauses bare-hand gestures to prevent accidental clicks. Gestures resume when the controllers are put down. Fixed some button releases being lost when switching to hand tracking.",
+            "ja": "PICOではコントローラーの使用中に素手のジェスチャーを一時停止し、コントローラーを置くと自動で再開します。ハンドトラッキングへの切り替え時にボタンを離しても反映されないことがある問題も修正しました。"
+          }
+        },
+        {
+          "id": "pico-space-pro-stereo-ai-passthrough",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO Space Pro 较新系统上的立体视频 AI 人像透视改用兼容渲染方式，针对原背景残留和现实背景过淡的问题。",
+            "zh_Hant": "PICO Space Pro 較新系統上的立體影片 AI 人像透視改用相容的渲染方式，針對原背景殘留和現實背景過淡的問題。",
+            "en": "On newer PICO Space Pro system builds, AI portrait passthrough for stereo video uses a compatibility rendering path to address the original background showing through and the room appearing too faint.",
+            "ja": "新しいシステムビルドのPICO Space Proでは、立体動画のAI人物パススルーを互換性重視の描画方式に変更しました。元の背景が残る問題や、現実の背景が薄く見える問題に対応します。"
+          }
+        },
+        {
+          "id": "head-pointer-readable-tooltips",
+          "text": {
+            "zh": "使用眼动、鼠标或头部指向时，移到菜单提示文字上，提示仍会显示。移开后会短暂保留。",
+            "zh_Hant": "使用眼動、滑鼠或頭部指向時，指向選單提示文字可繼續閱讀。移開後提示會短暫保留。",
+            "en": "With eye tracking, a mouse, or head pointing, menu tips stay visible when you point at the text and briefly after you move away.",
+            "ja": "視線、マウス、頭の向きで操作している場合、メニューの説明文にポインターを移しても表示が続き、離れた後もしばらく残ります。"
+          }
+        },
+        {
+          "id": "hide-viewing-and-reading-pointer-dots",
+          "text": {
+            "zh": "隐藏菜单观影或看图时，隐藏眼动、鼠标和头控光点。阅读时书页也会隐藏这些光点。",
+            "zh_Hant": "隱藏選單觀影或看圖時，隱藏眼動、滑鼠和頭部指向光點。閱讀時書頁也會隱藏這些光點。",
+            "en": "Gaze, mouse, and head-pointing dots are hidden while watching videos or viewing photos with the menu closed. These dots are also hidden on book pages while reading.",
+            "ja": "メニューを閉じて動画や画像を見ている間は、視線、マウス、頭の向きで操作するポインターの点を非表示にします。読書中の本のページにもこれらの点は表示されません。"
+          }
+        },
+        {
+          "id": "history-favorites-card-actions",
+          "text": {
+            "zh": "收藏和最近播放的卡片可点主体直接打开，辅助操作集中在右上角。",
+            "zh_Hant": "收藏和最近播放的卡片可點選主體直接開啟，輔助操作集中在右上角。",
+            "en": "Click the main area of a Favorites or Recents card to open it. Secondary actions sit in the upper-right corner.",
+            "ja": "お気に入りと履歴のカードは本体を選ぶと直接開きます。その他の操作は右上にまとまっています。"
+          }
+        },
+        {
+          "id": "casting-diagnostic-history",
+          "text": {
+            "zh": "诊断日志新增本次启动的投屏记录，包含 DLNA 命令与 AirPlay 连接及画面接收情况。",
+            "zh_Hant": "診斷日誌新增本次啟動的投放記錄，包含 DLNA 指令和 AirPlay 連線及畫面接收狀況。",
+            "en": "Diagnostic logs now include this session’s casting history, including DLNA commands, AirPlay connections, and mirror frame counts.",
+            "ja": "診断ログに今回の起動中のキャスト履歴を追加しました。DLNAコマンド、AirPlayの接続、ミラーリングの受信フレーム数を確認できます。"
+          }
+        },
+        {
+          "id": "screen-corner-accidental-clicks",
+          "text": {
+            "zh": "缩小锁定屏幕和旋转按钮的点击区域。播放时在控制栏或指向射线显示后再响应，减少误触。",
+            "zh_Hant": "縮小鎖定螢幕和旋轉按鈕的點擊區域。播放時在控制列或指向射線顯示後才回應，減少誤觸。",
+            "en": "Reduced the click targets for screen lock and rotation. During playback, they respond when the controls or pointing ray are visible, reducing accidental clicks.",
+            "ja": "画面ロックと回転ボタンのクリック範囲を縮小しました。再生中は操作バーやポインターの光線が表示されているときに反応し、誤操作を抑えます。"
+          }
+        },
+        {
+          "id": "immersive-grip-rays-hidden",
+          "text": {
+            "zh": "修复沉浸视频隐藏菜单后，按握持键调整画面时意外显示手柄和射线的问题。",
+            "zh_Hant": "修正沉浸影片隱藏選單後，按握持鍵調整畫面時意外顯示控制器和射線的問題。",
+            "en": "Fixed controllers and pointer rays appearing when using Grip to adjust an immersive video with the menu hidden.",
+            "ja": "没入型動画でメニューを隠しているときに、グリップで画面を調整するとコントローラーとポインターの光線が表示される問題を修正しました。"
+          }
+        },
+        {
+          "id": "smb-proxy-and-access-errors",
+          "text": {
+            "zh": "修复配置 Wi-Fi 代理后，部分 SMB 原图和媒体无法加载的问题。共享拒绝读取时会明确提示访问被拒绝。",
+            "zh_Hant": "修正設定 Wi-Fi 代理伺服器後，部分 SMB 原圖和媒體無法載入的問題。共用資料夾拒絕讀取時會明確提示存取遭拒。",
+            "en": "Fixed some SMB photos and media failing to load when a Wi-Fi proxy is configured. The app now reports access denied when the share refuses the read.",
+            "ja": "Wi-Fiプロキシ設定時に、一部のSMBの原寸画像やメディアを読み込めない問題を修正しました。共有先が読み込みを拒否した場合は、アクセス拒否を表示します。"
+          }
+        },
+        {
+          "id": "minidlna-small-video-and-preview",
+          "text": {
+            "zh": "修复部分小体积视频在 MiniDLNA 上打不开，以及部分缩略图加载失败的问题。",
+            "zh_Hant": "修正部分檔案較小的影片在 MiniDLNA 上無法開啟，以及部分縮圖載入失敗的問題。",
+            "en": "Fixed some small video files and thumbnails failing to load from MiniDLNA servers.",
+            "ja": "MiniDLNAサーバーで容量の小さい一部の動画を開けない問題と、一部のサムネイルを読み込めない問題を修正しました。"
+          }
+        },
+        {
+          "id": "srt-missing-first-cue-number",
+          "text": {
+            "zh": "修复首条字幕缺少序号时，部分 SRT 外挂字幕无法识别的问题。",
+            "zh_Hant": "修正首條字幕缺少序號時，部分 SRT 外掛字幕無法辨識的問題。",
+            "en": "Fixed some external SRT subtitles being rejected when the first cue lacked a number.",
+            "ja": "最初の字幕に番号がない一部の外部SRT字幕を認識できない問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.10",
       "date": "2026-12-06",
       "title": {

@@ -13,6 +13,14 @@ static var runtime := false
 ## memory variants; logs TEJS3GZY, 5C4MDV2Y, 2026-11-30): no XR_QIYU_passthrough, so not [runtime],
 ## and only the QIYU policies proven there follow this flag. Set from the OpenXR system name.
 static var vr700 := false
+## Withdrawn: worn, the picture dragged along with the head (user, 2026-12-07; docs/QIYU_SXR_LAYER_HANDOFF_20261207_CN.md).
+static var sharp_offered := false
+## The eye images go to Qualcomm SXR as drawn this run (qiyu_sxr.gd): composition layers would not show.
+static var sharp := false
+## The VR700 runtime's SXR is the one that works with; on unless the user turned it off, or it crashed.
+static var sharp_supported := false
+const SHARP_KEY := "qiyu_sharp"
+static func sharp_wanted(settings: ConfigFile) -> bool: return bool(settings.get_value("video", SHARP_KEY, true))
 static func vr700_runtime(system_name: String) -> bool: return system_name.to_lower().contains("vr700")
 ## QIYU draws menus in the eye buffer and decodes its washed-out pictures (pages, video, photos,
 ## AirPlay); both always on since the user feedback of 2026-11-19, so no longer settings.

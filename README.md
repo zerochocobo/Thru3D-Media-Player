@@ -6,11 +6,15 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.10** (Android versionCode **150**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.11** (Android versionCode **152**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- Edit compatible GLB joints with a controller, pinch or sliders; save named poses and keep a separate pose for each placed decoration. Original model files stay unchanged. See [models and poses](docs/SCENE_DECOR.md).
+- Lock bare-hand gestures while watching a floating browser page, then raise a hand to unlock; controllers remain available. See [browser controls](docs/WEB_BROWSER.md).
+- Baidu Netdisk playback can read through up to three connections, falling back to one when rejected. Actual speed depends on service and network limits; verification so far is local. See [media sources](docs/MEDIA_SERVERS.md).
 
 - Skeletal GLB animations in the model viewer and per-decoration actions: action selection, looping/shuffle, scrubbing/reset, 0.2×–4× speed and a 10:1 viewing scale. FBX and Gaussian files retain their separate support limits. See [models and animation](docs/SCENE_DECOR.md).
 - Optional 4K full resolution for video 2D-to-3D (up to 3840×2160 per eye), off by default and subject to GPU/interpolation limits; rotated video screens keep horizontal stereo disparity. Immersive alignment/depth controls can swap controller hands. See [viewing controls](docs/INPUT_AND_VIEWING.md).

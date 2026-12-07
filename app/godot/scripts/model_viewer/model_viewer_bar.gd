@@ -12,6 +12,8 @@ extends "res://scripts/ray_menu.gd"
 signal command(operation: String, value: Variant)
 const ChoiceFields := preload("res://scripts/choice_fields.gd")
 const ModelAnimation := preload("res://scripts/model_viewer/model_animation.gd")
+const ModelPose := preload("res://scripts/model_viewer/model_pose.gd")
+const TextInput := preload("res://scripts/system_text_input.gd")
 static var SELECTED: Color:
 	get: return UiTheme.color("selected")
 const PREVIOUS_MODEL := 1
@@ -32,6 +34,15 @@ const TABS := 61
 const ANIMATION_PLAY := 70
 const ANIMATION_RESET := 71
 const ANIMATION_SPEED_RESET := 72
+const JOINT_EDIT := 73
+const JOINT_DONE := 74
+const JOINT_RESET := 75
+const JOINT_RESET_ALL := 76
+const POSE_SAVE := 77
+const POSE_CANCEL := 78
+const POSE_NAME := 79
+const POSE_CONFIRM := 80
+const POSE_NAME_BACK := 81
 const CARD := 100
 const SIZE_MODES := [["10x", "10:1", "Ten times"], ["real", "1:1", "Actual size"], ["hand", "palm", "Hand size"], ["10", "1:10", "One tenth"], ["100", "1:100", "One hundredth"]]
 const SHELF_TABS := [["recent", "Recently viewed"], ["items", "My items"], ["folder", "This folder"]]
@@ -54,6 +65,9 @@ var _cards: Array = []
 var _choices := ChoiceFields.new(self)
 var _seek_target := -1
 var _speed_target := -1
+var _joint_sliders: Array[int] = []
+var editor := TextInput.new(self)
+var pose_draft := ""
 var _time: Label3D
 var _last_position := -1.0
 
@@ -64,9 +78,12 @@ func _ready() -> void:
 	visible = false
 
 func _preview_control(key: String, value: Variant) -> void:
-	if key == "animation_speed":
+	if key == "animation_speed" or key.begins_with("joint_rotate_"):
 		command.emit(key, value)
-		composition_nodes_changed.emit([_choices.sliders[_speed_target].node])
+		var slider: Dictionary = _choices.sliders.get(_choices.capture.get("target", -1), {})
+		if key.begins_with("joint_rotate_"):
+			_state.joints.angles["xyz".find(key.right(1))] = value.value
+		if not slider.is_empty(): composition_nodes_changed.emit([slider.node])
 	else: command.emit("animation_preview", value)
 
 func composition_root() -> Node3D: return self
@@ -75,6 +92,7 @@ func _redraw_theme() -> void:
 	refresh()
 
 func _reset_navigation() -> void:
+	cancel_pose_name()
 	view = "bar"
 	page = 0
 
@@ -82,15 +100,21 @@ func _draw() -> void:
 	_state = state_provider.call() if state_provider.is_valid() else {}
 	_seek_target = -1
 	_speed_target = -1
+	_joint_sliders.clear()
 	_time = null
 	_clear_layout()
 	var extra := TRANSPORT_HEIGHT if view == "bar" and not _state.get("animation", {}).is_empty() else 0.0
-	_choices.begin(str(_state.get("id", "")) + "/" + view, Vector2(-BAR_HEIGHT / 2 - extra, BAR_HEIGHT / 2))
+	var bottom := -(SHELF_HEIGHT if view == "shelf" else BAR_HEIGHT) * 0.5 - extra
+	if view == "joints": bottom = -0.42 if int(_state.joints.selected) >= 0 or not _choices.opened.is_empty() else -0.16
+	if view == "pose_name": bottom = -0.18
+	_choices.begin(str(_state.get("id", "")) + "/" + view, Vector2(bottom, BAR_HEIGHT / 2))
 	if view == "shelf": _draw_shelf()
+	elif view == "joints": _draw_joints(bottom)
+	elif view == "pose_name": _draw_pose_name(bottom)
 	else: _draw_bar(extra)
 	_choices.finish()
 	# The footer every menu shares, under the panel.
-	place_session_controls(Vector2(0, -(SHELF_HEIGHT if view == "shelf" else BAR_HEIGHT) * 0.5 - extra - 0.085))
+	place_session_controls(Vector2(0, bottom - 0.085))
 
 func _left(text: String, point: Vector2, size: int, width: float, ink: Color) -> Label3D:
 	var label := _label(_fit_title(text, "", width, size), Vector3(point.x, point.y, 0.009), size)
@@ -144,8 +168,9 @@ func _draw_bar(extra: float) -> void:
 	var top := BAR_HEIGHT * 0.5
 	var left := -WIDTH * 0.5 + 0.035
 	var label: Color = UiTheme.color("label")
+	var has_joints: bool = _state.get("joints", {}).get("available", false)
 	# Name, then the dimensions on display, the ratio to the asset and how heavy it is.
-	_left(str(_state.get("title", "")), Vector2(left, top - 0.045), TEXT_TITLE, 0.46, label)
+	_left(str(_state.get("title", "")), Vector2(left, top - 0.045), TEXT_TITLE, 0.42 if has_joints else 0.46, label)
 	var size: Array = _state.get("size", [])
 	var facts: Array = []
 	var scale := float(_state.get("scale", 1.0))
@@ -170,6 +195,9 @@ func _draw_bar(extra: float) -> void:
 			count = "%.0fK / %s" % [float(_state.drawn) / 1000.0, count]
 		_left(" · " + I18n.t("%s splats") % count, Vector2(left + text_width(line, TEXT_AUX), top - 0.092), TEXT_AUX, 0.3, MUTED)
 	var kept: bool = _state.get("kept", false)
+	if has_joints:
+		_round(JOINT_EDIT, "joints", Vector2(WIDTH * 0.5 - 0.035 - PITCH * 2 - ROUND * 0.5, top - 0.065), ROUND,
+			true, false, I18n.t("Edit joints"))
 	if not gaussian:
 		_round(KEEP, "star_filled" if kept else "star", Vector2(WIDTH * 0.5 - 0.035 - PITCH - ROUND * 0.5, top - 0.065), ROUND, not kept and not str(_state.get("id", "")).is_empty(), false,
 			I18n.t("In My items" if kept else "Add to My items"))
@@ -198,6 +226,54 @@ func _draw_bar(extra: float) -> void:
 	_round(PERSON, "human", Vector2(tools, y), ROUND, true, _state.get("person", true), I18n.t("1.70 m person for scale"))
 	_round(BOX, "dimensions", Vector2(tools + PITCH, y), ROUND, true, _state.get("box", true), I18n.t("Dimensions"))
 	if extra > 0.0: _draw_transport(_state.animation, left, y - 0.078)
+
+func _draw_joints(bottom: float) -> void:
+	var top := BAR_HEIGHT * 0.5
+	var left := -WIDTH * 0.5 + 0.035
+	var header := top - 0.052
+	var state: Dictionary = _state.joints
+	_set_backdrop(Vector2(WIDTH, top - bottom), Vector2(0, (top + bottom) * 0.5))
+	_round(JOINT_DONE, "back", Vector2(left + 0.031, header), 0.062, true, false, I18n.t("Done"))
+	_left(I18n.t("Edit joints"), Vector2(left + 0.081, header), TEXT_TITLE, 0.37, UiTheme.color("label"))
+	_button(JOINT_RESET_ALL, I18n.t("Reset pose"), Vector2(0.233, header), Vector2(0.20, 0.054))
+	_choices.field(null, {"key": "joint_select", "value": state.selected, "display_value": I18n.t("Select joint"),
+		"choices": state.choices, "dropdown": true, "width": 0.67, "rows": 4},
+		Vector2(0, 0.03), 0.67, 0.06)
+	var tools_y := -0.35 if state.selected >= 0 else -0.076
+	var options := []
+	for pose in _state.get("pose_names", []): options.append({"label": pose, "value": pose, "literal": true})
+	if not options.is_empty():
+		_choices.field(null, {"key": "pose_pick", "value": _state.pose_name, "display_value": I18n.t("Saved poses"),
+			"choices": options, "dropdown": true, "rows": 4}, Vector2(-0.182, tools_y), 0.30, 0.058)
+	_button(POSE_CANCEL, I18n.t("Cancel"), Vector2(0.046, tools_y), Vector2(0.14, 0.058))
+	_button(POSE_SAVE, I18n.t("Save pose"), Vector2(0.220, tools_y), Vector2(0.19, 0.058))
+	if not str(_state.get("status", "")).is_empty():
+		_left(I18n.t(_state.status), Vector2(left, tools_y-0.047), TEXT_AUX, 0.65, MUTED)
+	if state.selected < 0: return
+	for axis in 3:
+		var y := -0.045 - 0.069 * axis
+		_left("XYZ"[axis], Vector2(left, y), TEXT_BODY, 0.06, ModelPose.AXIS_COLORS[axis])
+		_choices.field(null, {"key": "joint_rotate_" + "xyz"[axis], "value": state.angles[axis], "slider": true,
+			"span": Vector3(-180, 180, 1), "ticks": [0], "unit": "°", "source_uri": state.selected},
+			Vector2(0.044, y), 0.58, 0.061)
+		_joint_sliders.append(_buttons.back().target)
+	_button(JOINT_RESET, I18n.t("Reset joint"), Vector2(0.206, -0.275), Vector2(0.25, 0.058))
+
+func _draw_pose_name(bottom: float) -> void:
+	var top := BAR_HEIGHT * 0.5
+	_set_backdrop(Vector2(WIDTH, top-bottom), Vector2(0, (top+bottom)*0.5))
+	_left(I18n.t("Pose name"), Vector2(-0.32, 0.10), TEXT_TITLE, 0.6, UiTheme.color("label"))
+	_button(POSE_NAME, pose_draft, Vector2(0, 0.027), Vector2(0.65, 0.06))
+	var update: bool = pose_draft.strip_edges() == str(_state.pose_name) and not _state.pose_name.is_empty()
+	_button(POSE_NAME_BACK, I18n.t("Cancel"), Vector2(-0.18, -0.075), Vector2(0.26, 0.065))
+	_button(POSE_CONFIRM, I18n.t("Update pose" if update else "Save pose"), Vector2(0.145, -0.075), Vector2(0.30, 0.065), not pose_draft.strip_edges().is_empty())
+	if not str(_state.status).is_empty(): _left(I18n.t(_state.status), Vector2(-0.32, -0.14), TEXT_AUX, 0.65, MUTED)
+
+func cancel_pose_name() -> void:
+	editor.cancel("pose_name")
+	if view == "pose_name": view = "joints"
+
+func text_entry_active() -> bool: return editor.active()
 
 func _draw_transport(state: Dictionary, left: float, y: float) -> void:
 	if state.clips.size() > 1:
@@ -229,6 +305,18 @@ func _draw_transport(state: Dictionary, left: float, y: float) -> void:
 		"value": state.get("speed", ModelAnimation.DEFAULT_SPEED), "unit": "×", "source_uri": _state.id}, Vector2(0.05, y), 0.40, 0.055)
 	_speed_target = _buttons.back().target
 	_round(ANIMATION_SPEED_RESET, "refresh", Vector2(-left - 0.029, y), 0.058, true, false, I18n.t("Reset") + " · 1×")
+
+## Keep the knobs and their composition-layer copies in step with a world-space drag.
+func update_joint_angles(angles: Vector3) -> void:
+	var changed: Array = []
+	for axis in _joint_sliders.size():
+		var target := _joint_sliders[axis]
+		var value := roundf(angles[axis])
+		if roundf(_state.joints.angles[axis]) == value: continue
+		_choices._refresh_slider(target, value)
+		changed.append(_choices.sliders[target].node)
+	_state.joints.angles = angles
+	if not changed.is_empty(): composition_nodes_changed.emit(changed)
 
 func update_animation_clock(seconds: float) -> void:
 	if _time == null or is_equal_approx(_last_position, seconds): return
@@ -269,6 +357,7 @@ func reset_animation_input() -> void:
 	_choices.reset()
 
 func dismiss() -> void:
+	cancel_pose_name()
 	reset_animation_input()
 	super()
 
@@ -352,6 +441,26 @@ func _activate(target: int) -> void:
 		ANIMATION_PLAY: command.emit("animation_play", null)
 		ANIMATION_RESET: command.emit("animation_reset", null)
 		ANIMATION_SPEED_RESET: command.emit("animation_speed_reset", null)
+		JOINT_EDIT: command.emit("joint_edit", null)
+		JOINT_DONE: command.emit("joint_done", null)
+		JOINT_RESET: command.emit("joint_reset", null)
+		JOINT_RESET_ALL: command.emit("joint_reset_all", null)
+		POSE_CANCEL: command.emit("joint_cancel", null)
+		POSE_SAVE:
+			pose_draft = str(_state.pose_name)
+			if pose_draft.is_empty():
+				var n := 1
+				while _state.pose_names.has(I18n.t("Pose %d") % n): n += 1
+				pose_draft = I18n.t("Pose %d") % n
+			view = "pose_name"
+			refresh()
+		POSE_NAME:
+			var id := str(_state.id)
+			editor.begin("pose_name", pose_draft, 80, func(v: String): pose_draft = v; refresh(),
+				func(v: String): pose_draft = v; command.emit("pose_save", v), Callable(),
+				func(): return visible and view == "pose_name" and str(_state.id) == id)
+		POSE_NAME_BACK: cancel_pose_name(); refresh()
+		POSE_CONFIRM: command.emit("pose_save", editor.finish("pose_name", pose_draft))
 		KEEP: command.emit("keep", null)
 		EXIT: command.emit("exit", null)
 		PREVIOUS:
@@ -368,6 +477,10 @@ func _activate(target: int) -> void:
 
 ## B: the shelf closes first, then the viewer. False when there was nothing to step back from here.
 func back() -> bool:
+	if view == "pose_name":
+		cancel_pose_name()
+		refresh()
+		return true
 	if not _choices.opened.is_empty():
 		_choices.reset()
 		refresh()

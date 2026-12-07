@@ -99,8 +99,12 @@ internal object DiagnosticLogs {
         if (PlaybackPrivacy.diagnostics) {
             val history = CloudRequestTrail.history(context).ifEmpty { OpenListBackend.requestDiagnostics() }
             if (history.isNotEmpty()) append("== Cloud workers and requests ==\n").append(redact(history)).append('\n')
+            val buffering = CloudRequestTrail.baiduBufferingHistory(history)
+            if (buffering.isNotEmpty()) append("== MPV buffering (same epoch clock as cloud requests) ==\n")
+                .append(redact(buffering)).append('\n')
         }
         append(webBrowserSection()).append('\n')
+        append(redact(CastTrail.shared.section())).append('\n')
         if (DouyinPlaybackLog.enabled && PlaybackPrivacy.diagnostics) {
             append("== Douyin hardware decoder Surface and Gecko composite (same draw) ==\n")
             append(DouyinFrameEvidence.export(logcat(null, "-t", "4096", "Thru3DGeckoFrame:I", "*:S"))).append('\n')

@@ -31,7 +31,15 @@ internal object SubtitleEncoding {
         text.count { it < ' ' && it !in "\t\r\n\u000c" } < 3
     private fun result(text: String, name: String, auto: Boolean): Result {
         require(usable(text)) { "Invalid subtitle text" }
-        return Result(text.toByteArray(Charsets.UTF_8), name, auto)
+        return Result(withSrtIndex(text).toByteArray(Charsets.UTF_8), name, auto)
+    }
+    private val leadingSrtTiming = Regex("^\\s*-?\\d{1,3}:\\d{1,2}:\\d{1,2}[,.]\\d{1,3}\\s*-->")
+    /** FFmpeg only recognises SRT when the first cue starts with a number. Some
+     * hand-made files put a credit cue straight onto a timing line; give it one. */
+    internal fun withSrtIndex(text: String): String {
+        if (!leadingSrtTiming.containsMatchIn(text.take(256))) return text
+        val start = text.indexOfFirst { !it.isWhitespace() }
+        return text.substring(0, start) + (if ("\r\n" in text.take(512)) "0\r\n" else "0\n") + text.substring(start)
     }
     fun decode(bytes: ByteArray, override: String = "auto", language: String = "",
                detect: (ByteArray) -> List<Guess>): Result {

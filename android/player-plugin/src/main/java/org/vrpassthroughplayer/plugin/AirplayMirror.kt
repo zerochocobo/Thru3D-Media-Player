@@ -103,6 +103,11 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
     // adb shell setprop debug.vrpp.airplay.live_switch 0 returns to stopping the decoder on every park.
     private val liveSwitch = runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
         .invoke(null, "debug.vrpp.airplay.live_switch") != "0" }.getOrDefault(true)
+    /** Numbers only: no sender identity or media. */
+    fun summary(): String = "video_packets=${receivedVideo.get()} audio_packets=${receivedAudio.get()} ready=${packets.videoReady()} " +
+        synchronized(lock) { "decoded=$videoInputs shown=$frames picture=${width}x$height" } +
+        " attached=$attached in_player=${playerActive()} suspended=$suspended idle=$idle" +
+        (if (error.isEmpty()) "" else " video_error") + (if (audioError.isEmpty()) "" else " audio_error")
     fun playerActive(): Boolean = playerPipe?.closed == false
     fun claimPlayer(): android.os.ParcelFileDescriptor? = playerPipe?.claim()
     fun openPlayer(id: Long): Boolean {
@@ -147,6 +152,7 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
                 feedPlayerBacklog()
             }.onFailure {
                 Log.w("Thru3D-Airplay", "Video decoder failed: ${it.javaClass.simpleName} idle=$idle")
+                CastTrail.shared.add("airplay video decoder failed ${it.javaClass.simpleName} idle=$idle")
                 if (idle) {
                     // Nobody is looking at this decoder. Lose it quietly; the player's own pipe goes on.
                     if (playerActive()) { idle = false; stopVideo(); waitingVideo = null } else parkIdle()
@@ -300,6 +306,7 @@ internal class AirplayMirror(private val render: (Runnable) -> Unit, private val
                 decoder.start()
             }
             Log.i("Thru3D-Airplay", "Video decoder started ${width}x$height path=${if (onSink) "sink" else if (direct) "layer" else "texture"}")
+            CastTrail.shared.add("airplay video decoder started ${width}x$height path=${if (onSink) "sink" else if (direct) "layer" else "texture"}")
             videoConfig = config
         }
         return feed(video!!, p).also { if (it) synchronized(lock) { videoInputs++ } }

@@ -27,3 +27,7 @@ Covers are produced one at a time at low priority, rest between jobs and pause d
 ## 0.19.10 animation slots
 
 An animated detail background has its own slot, so it can run alongside up to four compatible animated cards. The original media-animation/preview ideas and samples remain credited to [@tanlidoushen’s sample project](https://github.com/tanlidoushen/thru3d-animated-samples); no sample media is copied into public source.
+
+## 0.19.11 reading and redirects
+
+Baidu Netdisk long reads use up to three connections (the current interval plus two look-ahead intervals), validate byte ranges and retry only missing bytes. A rejected multipart request completes through one connection and keeps that file on the single-connection path. Local HTTP-fixture tests do not establish real-account throughput or bypass service limits. Redirect compatibility also improves for Emby, Jellyfin and fnOS Media; Emby STRM URLs may contain spaces or brackets. SMB reads avoid configured Wi-Fi HTTP proxies and distinguish denied access; MiniDLNA small-video and preview handling is corrected.

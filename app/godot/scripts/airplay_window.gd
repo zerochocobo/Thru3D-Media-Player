@@ -395,6 +395,7 @@ func update_input() -> void:
 		var ray: Variant = host._ray(hand)
 		if not pip.capturing() and _menu_blocks(menu, ray): ray = null
 		rays[hand] = ray; poses[hand] = host._pip_move_pose(hand)
+	for window in pip.windows.values(): window.head_pointers = host._head_rays
 	pip.update_input(rays, poses, host._head_pose(), Time.get_ticks_msec())
 
 func _menu_blocks(menu: Node3D, ray: Variant) -> bool:

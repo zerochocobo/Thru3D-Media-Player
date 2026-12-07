@@ -59,6 +59,8 @@ func make_tracker() -> XRHandTracker:
 	tracker.name = "/user/hand_tracker/right"
 	tracker.has_tracking_data = true
 	tracker.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	tracker.set_hand_joint_flags(XRHandTracker.HAND_JOINT_WRIST, 0)
+	tracker.set_hand_joint_flags(XRHandTracker.HAND_JOINT_PALM, 0)
 	for joint in Hand.JOINTS: tracker.set_hand_joint_flags(joint, Hand.POSITION_FLAGS)
 	move_hand(tracker, Vector3(0.17, 1.42, -0.4), 2.0 / 7)
 	return tracker
@@ -403,6 +405,7 @@ func _run() -> void:
 	check(not player.visible, "Second official menu pinch closes controls")
 	XRServer.remove_tracker(left_aim)
 	XRServer.remove_tracker(left_optical)
+	await check_pico_mixed_input(main, library, native_pose, tracker)
 	main.hand_pointers.erase("left_hand")
 	main._grab = {"hand": "right_hand", "moved": false}
 	other.ray = null
@@ -426,6 +429,119 @@ func _run() -> void:
 	FileAccess.open("res://../../build/output/hand-input/verification.json", FileAccess.WRITE).store_string(JSON.stringify({"checks": checks, "failures": failures, "physical_tracking": "not_verified"}, "\t"))
 	print("Hand pointer: %d checks, %d failures" % [checks,failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+## Issue 12: either controller can take over while the opposite hand is pressing a library row.
+func check_pico_mixed_input(main: Node3D, library: Node3D, row_pose: Transform3D, right_joints: XRHandTracker) -> void:
+	var left_joints := make_tracker()
+	left_joints.name = "/user/hand_tracker/left"
+	XRServer.add_tracker(left_joints)
+	var previous_pico: bool = main.controller_presence.pico
+	main.controller_presence.pico = true
+	for side in ["right_hand", "left_hand"]:
+		var free_hand := "left_hand" if side == "right_hand" else "right_hand"
+		var joints := left_joints if free_hand == "left_hand" else right_joints
+		# The runtime hand profile supplies aim/select even with no joint positions.
+		joints.has_tracking_data = false
+		var gesture := make_action_hand(Hand.HAND_PROFILES[0])
+		gesture.name = free_hand
+		gesture.set_pose("aim", row_pose, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		XRServer.add_tracker(gesture)
+		var physical := make_action_hand("/interaction_profiles/bytedance/pico4_controller")
+		physical.name = side
+		physical.set_pose("aim", row_pose, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		var node := XRController3D.new()
+		node.tracker = side
+		node.pose = "aim"
+		main.xr_origin.add_child(node)
+		main.set("left_controller" if side == "left_hand" else "right_controller", node)
+		node.button_pressed.connect(main._on_controller_button.bind(side))
+		node.button_released.connect(main._on_controller_release.bind(side))
+		XRServer.add_tracker(physical)
+		await physics_frame
+		await process_frame
+		if not library.visible: library.toggle()
+		main._update_hand_input(0.02)
+		var before := picks
+		gesture.set_input("trigger_click", true)
+		main._update_hand_input(0.02)
+		check(library._drag.get("hand") == free_hand, "Resting controller allows the free hand to press a row: " + side)
+		physical.set_input("trigger_click", true)
+		main._update_hand_input(0.02)
+		physical.set_input("trigger_click", false)
+		check(picks == before + 1, "First controller click replaces the hand capture and selects once: " + side)
+		if not library.visible: library.toggle()
+		joints.has_tracking_data = true
+		check(main._hand_tracker(free_hand) == null, "Active controller hides opposite joint data: " + side)
+		var outside := Transform3D(Basis.IDENTITY, Vector3(8, 1, 0))
+		gesture.set_pose("aim", outside, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		for pinched in [false, true, false, true]:
+			gesture.set_input("trigger_click", pinched)
+			if pinched: main._on_controller_button("trigger_click", free_hand)
+			else: main._on_controller_release("trigger_click", free_hand)
+			main._update_hand_input(0.02)
+		check(library.visible and main._device_ray(free_hand) == null and not main.hand_pointers[free_hand].down,
+			"Opposite hand cannot aim or click in empty space: " + side)
+		check(not main._controller_allowed(free_hand) and main._controller_allowed(side), "Only physical actions pass during takeover: " + side)
+		joints.has_tracking_data = false
+		gesture.set_pose("aim", row_pose, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		for frame in 32: main._update_hand_input(0.1)
+		check(main._device_ray(free_hand) != null and library._drag.is_empty(), "A held pinch resumes without selecting after idle: " + side)
+		for pinched in [false, true, false]:
+			gesture.set_input("trigger_click", pinched)
+			main._update_hand_input(0.02)
+		check(picks == before + 2, "Open then pinch selects again after the controller rests: " + side)
+		main.set("left_controller" if side == "left_hand" else "right_controller", null)
+		node.free()
+		XRServer.remove_tracker(physical)
+		XRServer.remove_tracker(gesture)
+		joints.has_tracking_data = true
+	await check_pico_release_after_handover(main, library, row_pose)
+	main.controller_presence.pico = previous_pico
+	XRServer.remove_tracker(left_joints)
+	library.dismiss()
+
+## A button held while the runtime turns that hand into a gesture still ends with its release.
+func check_pico_release_after_handover(main: Node3D, library: Node3D, row_pose: Transform3D) -> void:
+	var profile := "/interaction_profiles/bytedance/pico4s_controller"
+	var tracker := make_action_hand(profile)
+	tracker.name = "left_hand"
+	tracker.set_pose("aim", row_pose, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	var node := XRController3D.new()
+	node.tracker = "left_hand"
+	node.pose = "aim"
+	main.xr_origin.add_child(node)
+	main.left_controller = node
+	node.button_pressed.connect(main._on_controller_button.bind("left_hand"))
+	node.button_released.connect(main._on_controller_release.bind("left_hand"))
+	XRServer.add_tracker(tracker)
+	await physics_frame
+	await process_frame
+	if not library.visible: library.toggle()
+	main._update_hand_input(0.02)
+	for action in ["grip_click", "trigger_click"]:
+		tracker.set_input(action, true)
+		check(main.controller_bindings.down.left_hand.has(action), "The controller press is routed: " + action)
+		tracker.profile = Hand.HAND_PROFILES[0]
+		var seen: Dictionary = main.controller_diagnostics.buttons_seen
+		var before := int(seen.get("left_hand/ax_button", 0))
+		tracker.set_input("ax_button", true)
+		check(int(seen.get("left_hand/ax_button", 0)) == before + 1 and not main.controller_bindings.down.left_hand.has("ax_button"),
+			"A blocked gesture press is logged and not routed: " + action)
+		tracker.set_input("ax_button", false)
+		tracker.set_input(action, false)
+		check(main.interface_move.capture.is_empty() and main.controller_bindings.down.left_hand.is_empty(), "Its release ends it after the hand took over: " + action)
+		main._update_hand_input(0.02)
+		check(main.controller_bindings.blocked.left_hand.is_empty() and main._controller_presses.is_empty() and main._controller_consumed.is_empty(),
+			"Nothing is left waiting for a release: " + action)
+		tracker.profile = profile
+		main._update_hand_input(0.02)
+		tracker.set_input(action, true)
+		check(main.controller_bindings.down.left_hand.has(action), "The next press works at once: " + action)
+		tracker.set_input(action, false)
+		if not library.visible: library.toggle()
+	main.left_controller = null
+	node.free()
+	XRServer.remove_tracker(tracker)
 
 func make_aim() -> XRControllerTracker:
 	var aim := XRControllerTracker.new()

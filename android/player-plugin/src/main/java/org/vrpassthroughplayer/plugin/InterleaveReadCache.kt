@@ -362,6 +362,7 @@ internal class AdaptiveInterleaveSource(private val source: StreamSource,
     }
     fun stats(): Map<String, Long>? = cache?.stats()
     val cloud get() = source is CloudStreamSource
+    val baiduPlaybackTrace get() = (source as? CloudStreamSource)?.baiduPlaybackTrace
     @Synchronized fun forkOrigin(): StreamSource? = if (closed) null else source.fork()
     fun responseEnd(offset: Long, requestedEnd: Long): Long =
         cache?.cachedAudioEnd(offset)?.let { minOf(requestedEnd, it - 1) } ?: requestedEnd

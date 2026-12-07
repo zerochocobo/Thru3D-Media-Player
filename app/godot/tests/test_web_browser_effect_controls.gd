@@ -77,6 +77,11 @@ func fixture(low:bool)->void:
 	check(not slot_for(capture,footer.knob).is_empty() and not slot_for(capture,footer.value_label).is_empty(),"Slider knob and percentage use the HD menu path")
 	check(slot_for(capture,footer.busy_ring).is_empty(),"The shader-clock busy ring keeps animating independently of parked HD textures")
 	verify_hd(capture,footer,"normal")
+	host._activate(footer.CHROME);footer.sync(1126)
+	check(footer.hand_lock_ring!=null,"Hidden frame adds the hand lock")
+	verify_hd(capture,footer,"hidden frame with hand lock")
+	host._activate(footer.CHROME);footer.sync(1127)
+	check(footer.hand_lock_ring==null,"Showing the frame removes the hand lock")
 	var mesh_changes:=[0]
 	footer.fill.mesh.changed.connect(func():mesh_changes[0]+=1)
 	for frame in 10:footer.sync(1200+frame)

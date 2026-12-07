@@ -21,3 +21,7 @@ The raster projection and asynchronous sorting adapt ReconWorldLab’s MIT GDGS 
 ## 0.19.10 GLB actions
 
 The viewer plays compatible skeletal GLB animation clips, with action selection, loop/shuffle, scrubbing/reset and speed 0.2×–4× (default 1×), plus a 10:1 size preset. Decoration remembers an action per placed copy and restores it per scene. This does not add FBX animation, physics simulation or animated Gaussian splats. User models/animation clips and all example media remain external; existing GDGS/DA360 and importer licenses remain separate.
+
+## 0.19.11 GLB joint poses
+
+Compatible GLB skeletons support controller/pinch joint dragging, adjustment sliders and reset. Multiple named poses are stored locally per model, and each placed decoration keeps its own placement pose. This does not rewrite the original GLB, create a skeleton, or author new animation clips; existing model-format and animation limits remain.

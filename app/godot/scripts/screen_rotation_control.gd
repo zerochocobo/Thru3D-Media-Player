@@ -3,6 +3,9 @@ extends "res://scripts/ray_menu.gd"
 const ROTATE := 1
 const TIP := "Hold either curved arrow to keep turning, or drag to rotate; release to snap to the nearest 90°."
 const DRAG_START := 4.0
+## The arrows fill this angle around the corner; the rest of the corner resizes like the others.
+const RADIUS := 0.047 # radians
+const ARC_SCALE := 0.65
 const HOLD_DELAY_MS := 500
 const HOLD_REPEAT_MS := 650
 var _language := ""
@@ -24,10 +27,11 @@ func _draw() -> void:
 	_backdrop.visible = false
 	# Invisible bounds only constrain the shared tooltip, with room for one short sentence.
 	_backdrop.mesh.size = Vector2(0.90, 0.10)
-	_text_button(ROTATE, "", Vector2.ZERO, Vector2(0.30, 0.30))
+	_text_button(ROTATE, "", Vector2.ZERO, Vector2.ONE * 0.30 * ARC_SCALE)
 	_tips[ROTATE] = I18n.t(TIP)
 	var arc := MeshInstance3D.new()
 	arc.mesh = _arc_mesh()
+	arc.scale = Vector3.ONE * ARC_SCALE
 	var ink := StandardMaterial3D.new()
 	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -37,7 +41,7 @@ func _draw() -> void:
 	ink.render_priority = 5
 	arc.material_override = ink
 	add_child(arc); _decorations.append(arc)
-	_angle_label = _label("", Vector3(-0.09, -0.16, 0.004), TEXT_AUX)
+	_angle_label = _label("", Vector3(-0.06, -0.12, 0.004), TEXT_AUX)
 	_angle_label.visible = false
 	_language = I18n.language
 	apply_scene_overlay()
@@ -69,9 +73,12 @@ func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool
 	if hand != "mouse": super(hand, origin, endpoint, valid, hit)
 
 func ray_hit(origin: Vector3, direction: Vector3) -> Dictionary:
-	if not visible or not is_instance_valid(_video) or _video.corner_at(origin, direction) != _corner: return {}
+	if not visible or not is_instance_valid(_video) or not aimed_at(_video, origin, direction, _corner): return {}
 	var point: Vector3 = _video.panel.to_global(_video.screen_corner(_corner))
 	return {"target": ROTATE, "point": to_local(point), "distance": origin.distance_to(point), "enabled": true}
+
+static func aimed_at(video: Node3D, origin: Vector3, direction: Vector3, corner: int) -> bool:
+	return video.corner_at(origin, direction) == corner 		and direction.angle_to(video.panel.to_global(video.screen_corner(corner)) - origin) < RADIUS
 
 ## Select the visible lower-left after a quarter/half turn, rather than an encoded image corner.
 static func lower_left_corner(video: Node3D) -> int:
@@ -124,7 +131,7 @@ static func ray_angle(video: Node3D, ray: Variant) -> Variant:
 
 func begin(video: Node3D, hand: String, ray: Variant) -> Dictionary:
 	var corner := lower_left_corner(video)
-	if ray == null or video.corner_at(ray[0], ray[1]) != corner: return {}
+	if ray == null or not aimed_at(video, ray[0], ray[1], corner): return {}
 	var angle: Variant = ray_angle(video, ray)
 	if angle == null: return {}
 	var placement: Transform3D = video.global_transform * video.flat_pose

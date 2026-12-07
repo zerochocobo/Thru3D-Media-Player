@@ -43,7 +43,7 @@ func _run() -> void:
 			var reset: Dictionary = menu._buttons.filter(func(button): return button.target == Menu.VR_RESET)[0]
 			var label: Label3D = reset.node.get_child(0)
 			check(menu.ui_font().get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size < reset.rect.size.x - .02, "Reset caption fits " + language)
-			check(menu.text_width(I18n.t("Show gauges while adjusting"), menu.TEXT_BODY) < .33, "Gauge caption fits before the switch " + language)
+			check(menu.text_width(I18n.t("Show adjustment guides"), menu.TEXT_BODY) < .33, "Adjustment guide caption fits before the switch " + language)
 			for target in [Menu.VR_GAUGES_ON, Menu.VR_GAUGES_OFF, Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM, 452] + ([Menu.ALIGNMENT_HORIZONTAL] if stereo else []):
 				menu._hover = {"right": target}; menu._update_tooltip()
 				check(menu._tooltip.visible and menu._tooltip.get_child(0).text == menu._tips[target], "Localized tooltip appears " + language + str(target))
@@ -81,8 +81,10 @@ func _run() -> void:
 		for title in ["Horizontal position", "Vertical position", "Depth / zoom", "Stereo horizontal alignment", "Reset VR adjustments"]:
 			check(shown.contains(I18n.t(title)), "Fixed instruction visible " + language + " " + title)
 		var Page := Library.ControlsPage
-		var fixed: Array = library._buttons.filter(func(button): return button.target >= Page.SLOT and button.target < Page.SLOT + 2 * Page.SLOT_SPAN)
-		check(fixed.size() == 19 and fixed.all(func(button): return not button.enabled), "Fixed instructions fit one page and cannot be rebound " + language)
+		var rows: Array = library._buttons.filter(func(button): return button.target >= Page.SLOT and button.target < Page.SLOT + 2 * Page.SLOT_SPAN)
+		check(rows.size() == 19 and rows.all(func(button):
+			var input: String = Page.INPUTS[(button.target - Page.SLOT) % Page.SLOT_SPAN]
+			return button.enabled == Page.Bindings.AXES.has(input)), "Instructions fit one page with only stick roles editable " + language)
 		library.visible = false; menu.visible = false
 		for key in Controls.TITLES:
 			var meter := Controls.new()

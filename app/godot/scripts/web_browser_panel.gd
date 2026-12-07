@@ -1,5 +1,8 @@
 extends RefCounted
 signal effects_changed
+## The footer's hand lock was clicked; hand_locked mirrors viewing_hand_lock.gd for the windows.
+signal hand_lock_requested
+var hand_locked := false
 var _effects_active := false
 
 func person_passthrough_active() -> bool:

@@ -8,6 +8,8 @@ var environment: Environment
 var preview := true
 var requested_passthrough := false
 var applied_passthrough := false
+## Shows the room where the runtime itself has no passthrough (qiyu_sxr.gd).
+var room: Node
 var session_state := "uninitialized"
 var error_code := ""
 var render_scale := 1.0
@@ -120,7 +122,7 @@ func configure(target_viewport: Viewport, target_environment: Environment, inter
 	return true
 
 func supports_passthrough() -> bool:
-	return not preview and xr != null and xr.is_initialized() and XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND in xr.get_supported_environment_blend_modes()
+	return not preview and xr != null and xr.is_initialized() and (room != null or XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND in xr.get_supported_environment_blend_modes())
 
 func set_passthrough(enabled: bool) -> bool:
 	if enabled and not supports_passthrough():
@@ -132,7 +134,9 @@ func set_passthrough(enabled: bool) -> bool:
 	return _apply_requested_mode()
 
 func _apply_requested_mode() -> bool:
-	if xr != null and xr.is_initialized() and not preview:
+	if room:
+		room.show_room(requested_passthrough)
+	elif xr != null and xr.is_initialized() and not preview:
 		var mode := XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND if requested_passthrough else XRInterface.XR_ENV_BLEND_MODE_OPAQUE
 		xr.environment_blend_mode = mode
 		if xr.environment_blend_mode != mode:
@@ -461,16 +465,20 @@ static func menu_refresh_rate(available: Array) -> float:
 	return rates[0] if not rates.is_empty() else 0.0
 
 ## Display rate for a video: the lowest rate up to [cap] Hz showing every frame for the same number
-## of refreshes (24 -> 72, 30 -> 90, 60 -> 120 Hz). Without one, a 120 Hz cap shortens the uneven
-## repeats with the fastest panel; lower caps keep the menu rate.
+## of refreshes (24 -> 72, 30 -> 90, 60 -> 120 Hz). Without one, a 120 Hz cap or a cap at the panel's
+## top rate shortens the uneven repeats with the fastest panel; lower caps keep the menu rate. PICO
+## Space Pro lists only 72 and 90 Hz, so "Up to 90 Hz" left 60 fps at 72 while "Up to 120 Hz" gave it
+## 90 (log 97YFBNQN, user 2026-12-06).
 static func video_refresh_rate(fps: float, available: Array, cap: float) -> float:
 	if not is_finite(fps) or fps < 10.0 or fps > 130.0: return 0.0
-	var rates: Array = available.map(func(rate): return float(rate)).filter(func(rate): return rate >= 59.5 and rate <= cap + 0.5)
-	rates.sort()
+	var panel: Array = available.map(func(rate): return float(rate)).filter(func(rate): return rate >= 59.5)
+	panel.sort()
+	var rates: Array = panel.filter(func(rate): return rate <= cap + 0.5)
 	for rate in rates:
 		var repeats := roundf(rate / fps)
 		if repeats >= 1.0 and absf(rate - repeats * fps) <= rate * 0.005: return rate
-	return rates[-1] if cap > 90.5 and not rates.is_empty() else 0.0
+	if rates.is_empty(): return 0.0
+	return rates[-1] if cap > 90.5 or rates[-1] >= panel[-1] - 0.5 else 0.0
 
 ## Playback above 90 Hz that the app cannot fill is worse than a slower panel: Quest 3 at 120 Hz with
 ## passthrough, a sharpening picture copy and 1.25 render scale drew 62-72 frames a second, 50 with the

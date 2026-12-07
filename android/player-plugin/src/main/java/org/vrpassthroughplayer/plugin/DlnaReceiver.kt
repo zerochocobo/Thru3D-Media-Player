@@ -12,7 +12,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Foreground-only LAN receiver. Bounded HTTP workers, SOAP bodies, subscriptions and command queue. */
-internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val renderer: DlnaRenderer = DlnaRenderer()) : AutoCloseable {
+internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val renderer: DlnaRenderer = DlnaRenderer(),
+                            private val trail: CastTrail = CastTrail.shared) : AutoCloseable {
     private val running = AtomicBoolean(false)
     private val workers = ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(8))
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -57,16 +58,18 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
                     announce("ssdp:alive")
                 }
                 note("listening on ${network?.name} port ${listener.localPort} discovery=$discovery")
+                trail.add("dlna listening on ${network?.name}")
                 timer.scheduleWithFixedDelay({ runCatching { announce("ssdp:alive") } }, 30, 30, TimeUnit.SECONDS)
                 notifier.scheduleWithFixedDelay({ runCatching { notifySubscribers() } }, 0, 500, TimeUnit.MILLISECONDS)
                 while (running.get()) {
                     val client = try { listener.accept() } catch (_: SocketTimeoutException) { continue }
                     connections.add(client)
                     try { workers.execute { client.use { handle(it) }; connections.remove(client) } }
-                    catch (_: java.util.concurrent.RejectedExecutionException) { connections.remove(client); client.close() }
+                    catch (_: java.util.concurrent.RejectedExecutionException) { connections.remove(client); client.close(); trail.add("dlna connection dropped: busy", repeats = true) }
                 }
             } catch (e: Exception) {
                 note(warning = true, text = "receiver stopped ${e.javaClass.simpleName}")
+                if (running.get()) trail.add("dlna receiver failed ${e.javaClass.simpleName}")
                 if (running.get()) failure = "DLNA receiver unavailable"
             } finally { close() }
         }, "Thru3D-DLNA").apply { isDaemon = true; start() }
@@ -77,6 +80,7 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
     override fun close() {
         val socket = multicast; multicast = null
         val wasRunning = running.getAndSet(false)
+        if (wasRunning) trail.add("dlna stopped")
         // The plugin closes from Android's main thread, where StrictMode rejects network I/O.
         if (socket != null) Thread({ if (wasRunning) runCatching { announce("ssdp:byebye", socket) }; runCatching { socket.close() } }, "Thru3D-SSDP-bye").apply { isDaemon = true; start() }
         runCatching { server?.close() }
@@ -101,6 +105,8 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
                 if (!message.startsWith("M-SEARCH * HTTP/1.1\r\n")) continue
                 val headers = message.split("\r\n").drop(1).filter { it.contains(':') }.associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
                 if (headers["man"]?.trim('"') != "ssdp:discover") continue
+                val matched = headers["st"].orEmpty().let { st -> targets.any { st == "ssdp:all" || it == st } }
+                if (matched) trail.seen(packet.address.hostAddress.orEmpty(), "search")
                 val now = System.currentTimeMillis()
                 if (now - window > 1000) { window = now; count = 0 }
                 if (++count > 12) continue
@@ -113,12 +119,13 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
             } catch (_: SocketTimeoutException) { /* bounded shutdown wait */ }
             catch (_: Exception) {
                 if (running.get() && !socket.isClosed) { Thread.sleep(50); continue }
-                if (running.get()) { failure = "DLNA discovery unavailable"; close() }
+                if (running.get()) { failure = "DLNA discovery unavailable"; trail.add("dlna discovery failed"); close() }
                 return
             }
         }
     }
     private fun handle(client: Socket) {
+        val peer = client.inetAddress?.hostAddress.orEmpty()
         try {
             client.soTimeout = 3000
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -141,13 +148,15 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
             require(length in 0..65536)
             val payload = ByteArray(length); var offset = 0
             while (offset < length) { remaining(); val n = input.read(payload, offset, length - offset); require(n > 0); offset += n }
-            val path = request[1]; val method = request[0]; val peer = client.inetAddress.hostAddress!!
-            if (method == "GET" && path == "/device.xml") { note("description requested"); respond(client, 200, description()); return }
+            val path = request[1]; val method = request[0]
+            val agent = senderAgent(headers)
+            if (method == "GET" && path == "/device.xml") { note("description requested"); trail.seen(peer, "description", agent); respond(client, 200, description()); return }
             val service = SERVICES.firstOrNull { path == "/$it.xml" || path == "/$it/control" || path == "/$it/event" }
-            if (service == null) { respond(client, 404); return }
-            if (method == "GET" && path == "/$service.xml") { respond(client, 200, scpd(service)); return }
-            if (method in setOf("SUBSCRIBE", "UNSUBSCRIBE") && path == "/$service/event") { subscribe(client, service, method, headers, peer); return }
-            if (method != "POST" || path != "/$service/control") { respond(client, 405); return }
+            if (service == null) { trail.seen(peer, "other_404", agent); respond(client, 404); return }
+            if (method == "GET" && path == "/$service.xml") { trail.seen(peer, "services", agent); respond(client, 200, scpd(service)); return }
+            if (method in setOf("SUBSCRIBE", "UNSUBSCRIBE") && path == "/$service/event") { trail.seen(peer, "subscribe", agent); subscribe(client, service, method, headers, peer); return }
+            if (method != "POST" || path != "/$service/control") { trail.from(peer, "refused 405", repeats = true); respond(client, 405); return }
+            var command = service
             try {
                 val soap = headers["soapaction"].orEmpty().trim('"').split('#')
                 if (soap.size != 2 || soap[0] != serviceType(service)) throw DlnaRenderer.Fault(401, "Invalid Action")
@@ -159,6 +168,7 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
                 if (element.localName != soap[1] || element.namespaceURI != soap[0]) throw DlnaRenderer.Fault(401, "Invalid Action")
                 val args = mutableMapOf<String, String>()
                 for (i in 0 until element.childNodes.length) { val child = element.childNodes.item(i); if (child.nodeType == org.w3c.dom.Node.ELEMENT_NODE) { if (args.put(child.localName, child.textContent) != null) throw DlnaRenderer.Fault(402, "Invalid Args") } }
+                command = CastTrail.plain(soap[1], 32)
                 if (soap[1] !in actions(service).keys) throw DlnaRenderer.Fault(401, "Invalid Action")
                 // Controllers add vendor arguments (Bilibili: SourceId, ExtendData) or omit optional
                 // metadata. Pass only declared inputs; each action validates the values it needs.
@@ -166,12 +176,19 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
                 // Action names only: URIs and metadata may carry account tokens.
                 if (soap[1] !in setOf("GetPositionInfo", "GetTransportInfo", "GetVolume", "GetMute")) note("action ${soap[1]}" +
                     // The controller's own name tells which sending app a failed cast came from (CFY77JG9).
-                    if (soap[1] == "SetAVTransportURI") senderAgent(headers)?.let { " agent=$it" }.orEmpty() else "")
+                    if (soap[1] == "SetAVTransportURI") agent?.let { " agent=$it" }.orEmpty() else "")
+                // Status polls and sliders repeat many times a second.
+                if (soap[1].startsWith("Get") || soap[1] in setOf("ListPresets", "SetVolume", "SetMute", "Seek")) trail.seen(peer, if (soap[1].startsWith("Get")) "poll" else soap[1], agent)
+                else trail.from(peer, soap[1] + when (soap[1]) {
+                    "SetAVTransportURI" -> " " + CastTrail.shape(declared["CurrentURI"].orEmpty()) + agent?.let { " agent=$it" }.orEmpty()
+                    "SetNextAVTransportURI" -> " " + CastTrail.shape(declared["NextURI"].orEmpty())
+                    else -> ""
+                })
                 val result = renderer.action(service, soap[1], declared, peer).entries.joinToString("") { "<${it.key}>${DlnaRenderer.escape(it.value)}</${it.key}>" }
                 respond(client, 200, envelope("<u:${soap[1]}Response xmlns:u=\"${soap[0]}\">$result</u:${soap[1]}Response>"))
-            } catch (e: DlnaRenderer.Fault) { note(warning = true, text = "fault ${e.code} ${e.message}"); respond(client, 500, fault(e.code, e.message)) }
-            catch (e: Exception) { note(warning = true, text = "action failed ${e.javaClass.simpleName}"); respond(client, 500, fault(402, "Invalid Args")) }
-        } catch (_: Exception) { runCatching { respond(client, 400) } }
+            } catch (e: DlnaRenderer.Fault) { note(warning = true, text = "fault ${e.code} ${e.message}"); trail.from(peer, "refused $command: ${e.code} ${e.message}", repeats = true); respond(client, 500, fault(e.code, e.message)) }
+            catch (e: Exception) { note(warning = true, text = "action failed ${e.javaClass.simpleName}"); trail.from(peer, "refused $command: ${e.javaClass.simpleName}", repeats = true); respond(client, 500, fault(402, "Invalid Args")) }
+        } catch (_: Exception) { if (running.get()) trail.seen(peer, "broken"); runCatching { respond(client, 400) } }
     }
     private fun subscribe(client: Socket, service: String, method: String, headers: Map<String, String>, peer: String) {
         val sid = headers["sid"]

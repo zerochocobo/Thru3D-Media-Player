@@ -8,6 +8,7 @@ const Model := preload("res://scripts/book_model.gd")
 const Motion := preload("res://scripts/book_leaf_motion.gd")
 const Spread := preload("folio_spread.gd")
 const Discovery := preload("discovery.gd")
+const I18n := preload("res://scripts/i18n.gd")
 var kind := ""
 var page := 0
 var entries: Array = []
@@ -23,6 +24,7 @@ var sweeps := {}
 var closing := false
 var shelf := Transform3D()
 var motion: Tween
+var drawn_language := ""
 
 func _ready() -> void:
 	visible=false
@@ -96,6 +98,7 @@ func rebuild(wall: int,prefer_hint := false) -> void:
 
 func draw() -> void:
 	current.paint(kind,entries,page,archive,atlas)
+	drawn_language = I18n.language
 	model.progress=float(page)/maxf(1,entries.size()-1)
 	model.rebuild()
 	model.set_pages(current.side(0),current.side(1))
@@ -186,7 +189,11 @@ func aim(hand: String,ray: Array,delta: float,free: bool) -> Dictionary:
 	return surface
 
 func _process(delta: float) -> void:
-	if not visible or leaf.is_empty() or leaf.held: return
+	if not visible or closing: return
+	if drawn_language != I18n.language:
+		reset_turn()
+		draw()
+	if leaf.is_empty() or leaf.held: return
 	Motion.advance(leaf,delta)
 	model.turn(leaf.amount)
 	if not is_equal_approx(leaf.amount,leaf.target): return

@@ -17,11 +17,16 @@ internal class HttpRangeStreamSource(
     account: MediaServerAccount,
     private val externalVideo: Boolean = false,
     retryInvalidProbe: Boolean = false,
+    private val serverVideo: Boolean = false,
     private val resolve: (MediaServerHttp) -> MediaStreamLink,
 ) : StreamSource {
     private val http = MediaServerHttp(account)
     private val remoteHttp = RemoteMediaHttp()
-    private fun open(link: MediaStreamLink, range: String) = if (link.remote) remoteHttp.open(link.url, range, link.headers) else http.open(link.url, range)
+    private fun open(link: MediaStreamLink, range: String) = when {
+        link.remote -> remoteHttp.open(link.url, range, link.headers)
+        serverVideo -> http.openVideo(link.url, range)
+        else -> http.open(link.url, range)
+    }
     private fun release(connection: HttpURLConnection) { http.release(connection); remoteHttp.release(connection) }
     private var link: MediaStreamLink
     override val size: Long

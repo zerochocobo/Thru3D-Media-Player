@@ -64,17 +64,35 @@ void audioFormat(void* cls, unsigned char* ct, unsigned short* spf, bool*, bool*
 void volume(void* cls, float db) { event(static_cast<Server*>(cls), "volume", std::to_string(db)); }
 void reset(void* cls, int value) { event(static_cast<Server*>(cls), "mirror_stop", "connection_reset_" + std::to_string(value)); }
 void nop(void*) {}
+void opened(void* cls) { event(static_cast<Server*>(cls), "client_open"); }
+void closed(void* cls) { event(static_cast<Server*>(cls), "client_close"); }
+// NewStringUTF needs valid UTF-8; these words come from the sender or from upstream's log.
+std::string plain(const char* text, size_t limit) {
+    std::string out;
+    for (; text && *text && out.size() < limit; ++text) if (*text >= ' ' && *text <= '~') out += *text;
+    return out;
+}
 void videoReset(void* cls, reset_type_t value) { event(static_cast<Server*>(cls), "mirror_stop", "video_reset_" + std::to_string(static_cast<int>(value))); }
-void protocolLog(void*, int level, const char* message) {
+void protocolLog(void* cls, int level, const char* message) {
     // PINs and pairing material are logged by upstream at INFO/DEBUG, never forward those.
-    if (level <= LOGGER_ERR && message) __android_log_write(ANDROID_LOG_ERROR, "Thru3D-Airplay", message);
+    if (level > LOGGER_ERR || !message) return;
+    __android_log_write(ANDROID_LOG_ERROR, "Thru3D-Airplay", message);
+    event(static_cast<Server*>(cls), "protocol_error", plain(message, 96));
 }
 double initialVolume(void*) { return 0.0; }
 const char* password(void* cls, int* length) {
     return airplay_access_password(static_cast<Server*>(cls)->password_required, length);
 }
-int codec(void*, video_codec_t c) { return c == VIDEO_CODEC_H264 ? 0 : -1; }
-void admit(void*, char*, char*, char*, bool* allowed) { *allowed = true; }
+int codec(void* cls, video_codec_t c) {
+    if (c == VIDEO_CODEC_H264) return 0;
+    event(static_cast<Server*>(cls), "client_refused", "video codec");
+    return -1;
+}
+// The model (iPhone14,2) tells which sender a failed cast came from; never its id or the owner's device name.
+void admit(void* cls, char*, char* model, char*, bool* allowed) {
+    *allowed = true;
+    event(static_cast<Server*>(cls), "client_model", plain(model, 32));
+}
 void registered(void* cls, const char*, const char* key, const char*) {
     auto s = static_cast<Server*>(cls); if (!key || strlen(key) > 128) return;
     std::lock_guard<std::mutex> lock(s->clients_mutex);
@@ -111,7 +129,7 @@ Java_org_vrpassthroughplayer_plugin_AirplayNative_start(JNIEnv* env, jobject, jo
     event(s.get(), "startup_stage", "raop_init_begin");
     raop_callbacks_t cb{}; cb.cls = s.get(); cb.video_process = video; cb.audio_process = audio;
     cb.video_report_size = size; cb.audio_get_format = audioFormat; cb.mirror_video_running = running;
-    cb.conn_init = nop; cb.conn_destroy = nop; cb.conn_reset = reset; cb.video_pause = nop; cb.video_resume = nop;
+    cb.conn_init = opened; cb.conn_destroy = closed; cb.conn_reset = reset; cb.video_pause = nop; cb.video_resume = nop;
     cb.conn_feedback = nop; cb.video_reset = videoReset;
     cb.audio_flush = nop; cb.video_flush = nop; cb.audio_stop_coverart_rendering = nop;
     cb.audio_set_volume = volume; cb.audio_set_client_volume = initialVolume;
@@ -121,7 +139,7 @@ Java_org_vrpassthroughplayer_plugin_AirplayNative_start(JNIEnv* env, jobject, jo
     s->raop = raop_init(&cb);
     if (!s->raop) { event(s.get(), "startup_stage", "raop_init_failed"); destroy(s.release(), env); return 0; }
     // UxPlay asserts on any enabled log message without a callback, including rejected PINs.
-    raop_set_log_callback(s->raop, protocolLog, nullptr);
+    raop_set_log_callback(s->raop, protocolLog, s.get());
     raop_set_log_level(s->raop, LOGGER_ERR);
     char address[6]; env->GetByteArrayRegion(mac, 0, 6, reinterpret_cast<jbyte*>(address));
     char id[18]; snprintf(id, sizeof(id), "%02X:%02X:%02X:%02X:%02X:%02X", static_cast<unsigned char>(address[0]), static_cast<unsigned char>(address[1]), static_cast<unsigned char>(address[2]), static_cast<unsigned char>(address[3]), static_cast<unsigned char>(address[4]), static_cast<unsigned char>(address[5]));

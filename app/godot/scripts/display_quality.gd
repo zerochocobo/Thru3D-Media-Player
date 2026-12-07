@@ -120,6 +120,8 @@ const REFRESH_INFO := "Steadier motion at higher refresh rates, with a higher GP
 const REFRESH_HINTS := {120: "60 fps → 120 Hz, 30 fps → 90 Hz · steadiest picture, highest GPU load",
 	90: "30 fps → 90 Hz, others 72 Hz · steadier picture, moderate GPU load",
 	72: "Every video at 72 Hz · lowest GPU load, power and heat"}
+## A 90 Hz cap on a panel that stops at 90 Hz (PICO): uneven frame rates take 90 too.
+const REFRESH_TOP_90_HINT := "24 fps → 72 Hz, others 90 Hz · steadier picture, moderate GPU load"
 
 ## Power saving also keeps plain playback at sustained-low CPU/GPU levels (Alpha, 2D->3D and subtitle
 ## narration still request sustained-high for their inference).
@@ -131,8 +133,27 @@ static func load_refresh_cap(settings: ConfigFile, low_end: bool) -> int:
 	if not REFRESH_CAPS.has(value): value = DEFAULT_REFRESH_CAP
 	return mini(value, 90) if low_end else value
 
-static func refresh_choices(low_end: bool) -> Array:
-	return REFRESH_CAPS.filter(func(cap): return not (low_end and cap > 90))
+## Caps the headset can use: low-end GPUs stop at 90 Hz, and a panel without 120 Hz (PICO) does not
+## list it. [available] is the runtime's list; empty (desktop, before XR starts) keeps every cap.
+static func refresh_choices(low_end: bool, available: Array = []) -> Array:
+	var top := panel_top_rate(available)
+	return REFRESH_CAPS.filter(func(cap): return cap == DEFAULT_REFRESH_CAP or not ((low_end and cap > 90) or (top > 0.0 and cap > top + 0.5)))
+
+static func panel_top_rate(available: Array) -> float:
+	var top := 0.0
+	for rate in available: top = maxf(top, float(rate))
+	return top
+
+static func refresh_hint(cap: int, available: Array = []) -> String:
+	var top := panel_top_rate(available)
+	if cap == 90 and top > 0.0 and absf(top - 90.0) < 0.5: return REFRESH_TOP_90_HINT
+	return REFRESH_HINTS[cap]
+
+## The choice shown for a saved cap: a hidden higher cap acts like the highest one listed.
+static func shown_refresh_cap(cap: int, choices: Array) -> int:
+	for choice in choices:
+		if int(choice) <= cap: return int(choice)
+	return DEFAULT_REFRESH_CAP
 
 static func load_output_choice(settings: ConfigFile) -> int:
 	var value := int(settings.get_value("video", "output_width", AUTO_OUTPUT))

@@ -205,6 +205,7 @@ const PATHS := {
 	"wireframe": '<circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="8.5" ry="3.4"/><ellipse cx="12" cy="12" rx="3.4" ry="8.5"/>',
 	"human": '<circle cx="12" cy="4.3" r="2.3"/><path d="M12 7.6V14.5M8.5 21.5L12 14.5 15.5 21.5M6.5 10.5H17.5"/>',
 	"dimensions": '<rect x="7" y="7" width="13" height="13" rx="1"/><path d="M3.5 7V20M2 8.5L3.5 7 5 8.5M2 18.5L3.5 20 5 18.5M7 3.5H20M8.5 2L7 3.5 8.5 5M18.5 2L20 3.5 18.5 5"/>',
+	"joints": '<path d="M12 6V10M10.6 13.4L6.4 18M13.4 13.4L17.6 18"/><circle cx="12" cy="4" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="5" cy="19.5" r="2"/><circle cx="19" cy="19.5" r="2"/>',
 	"cube": '<path d="M12 2L21 7V17L12 22 3 17V7ZM3 7L12 12 21 7M12 12V22"/>',
 	"checkbox": '<rect x="4" y="4" width="16" height="16" rx="2"/>',
 	"sort": '<path d="M4 6H20M4 12H15M4 18H10"/>',

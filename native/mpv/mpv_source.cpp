@@ -1095,14 +1095,20 @@ struct Source final {
                 require(render_ready.load() && !render_failed.load(), "MPV shared renderer failed to initialize");
             }
             renderer_ready_us.store(startup_us());
-            if (!closing.load()) {
+            // An open range names no end: curl-max-request-size is lifted for this file.
+            auto load_source = [&](bool open_range) {
                 // From the beginning, start precisely even in speed mode: an edit list can place the
                 // first keyframe before 0 (H.264 B-frame preroll). A keyframe start shows that preroll
                 // frame with a negative PTS, which is never published, and paused startup then waits
                 // forever. Later seeks pass explicit flags, so this per-file option affects only the start.
-                const std::string start = "start=" + std::to_string(start_ms / 1000.0) + (start_ms == 0 ? ",hr-seek=yes" : "");
+                const std::string start = "start=" + std::to_string(start_ms / 1000.0) + (start_ms == 0 ? ",hr-seek=yes" : "") +
+                    (open_range ? ",curl-max-request-size=0" : "");
                 const char* load[] = {"loadfile", path.c_str(), "replace", "-1", live_mirror ? nullptr : start.c_str(), nullptr};
                 checked(mpv_command(core, load), "MPV source loadfile");
+            };
+            bool open_range_tried = false;
+            if (!closing.load()) {
+                load_source(false);
                 load_submitted_us.store(startup_us());
             }
             bool loaded = false;
@@ -1467,6 +1473,16 @@ struct Source final {
                                 }
                                 mpv_free_node_contents(&data);
                             }
+                        }
+                        // The first request's end is not yet limited to the file size. MiniDLNA refuses
+                        // an end past the file instead of shortening it, so videos under 32 MiB never
+                        // opened (TWH4258G). Ask once more without an end.
+                        if (http_status == 416 && !loaded && !open_range_tried && !live_mirror && !closing.load()) {
+                            open_range_tried = true;
+                            source_failure = {};
+                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Range end refused; reopening without one");
+                            load_source(true);
+                            continue;
                         }
                         const auto diagnosis = quest::hls_loopback_failure(quest::playback_end_failure(end->error,
                             http_status != 0 ? quest::PlaybackFailure{} : source_failure), hls_loopback_seen && http_status == 0);

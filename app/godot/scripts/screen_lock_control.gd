@@ -1,6 +1,8 @@
 extends "res://scripts/ray_menu.gd"
 ## Reuses flat-screen corner hit areas and the rotation companion's angular sizing.
 const LOCK := 1
+## The drawn icon reaches about 1.7 degrees; the wider resize corner around it is not the button.
+const RADIUS := 0.035 # radians
 var _video: Node3D
 var _locked := false
 var _language := ""
@@ -26,6 +28,12 @@ static func upper_left_corner(video: Node3D) -> int:
 		if point.x - point.y < score: score = point.x - point.y; best = corner
 	return best
 
+## [radius] 0 takes the whole corner: a click already begun on the icon tolerates the trigger's shake.
+static func aimed_at(video: Node3D, origin: Vector3, direction: Vector3, radius: float = RADIUS) -> bool:
+	var corner := upper_left_corner(video)
+	if video.corner_at(origin, direction) != corner: return false
+	return radius <= 0.0 or direction.angle_to(video.panel.to_global(video.screen_corner(corner)) - origin) < radius
+
 func sync(video: Node3D, shown: bool, locked: bool) -> void:
 	_video = video
 	visible = shown and video != null and video.panel.visible
@@ -40,7 +48,7 @@ func sync(video: Node3D, shown: bool, locked: bool) -> void:
 	if not is_equal_approx(factor, _factor): _factor = factor; composition_layout_changed.emit()
 
 func ray_hit(origin: Vector3, direction: Vector3) -> Dictionary:
-	if not visible or not is_instance_valid(_video) or _video.corner_at(origin, direction) != upper_left_corner(_video): return {}
+	if not visible or not is_instance_valid(_video) or not aimed_at(_video, origin, direction): return {}
 	var point: Vector3 = _video.panel.to_global(_video.screen_corner(upper_left_corner(_video)))
 	return {"target": LOCK, "point": to_local(point), "distance": origin.distance_to(point), "enabled": true}
 

@@ -201,6 +201,8 @@ internal class LocalStreamServer : Closeable {
     }
 
     private fun serve(client: Socket): Unit = client.use {
+        var baiduRange: BaiduPlaybackReadTrace.PlayerRange? = null
+        var rangeComplete = false
         try {
             client.soTimeout = 30_000
             val input = BufferedInputStream(client.getInputStream())
@@ -242,6 +244,7 @@ internal class LocalStreamServer : Closeable {
             if (partial) head.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(source.size).append("\r\n")
             val responseHead = head.append("Connection: close\r\n\r\n").toString().toByteArray()
             if (parts[0] == "HEAD") { output.write(responseHead); return }
+            baiduRange = (source as? AdaptiveInterleaveSource)?.baiduPlaybackTrace?.playerRange(start, range.second, end)
             val opening = diagnostics[token]?.begin() ?: 0
             val opened = try { source.open() } catch (error: Exception) { record(token, source, opening, error); return respond(output, 502, "Bad Gateway") }
             opened.use { reader ->
@@ -252,21 +255,28 @@ internal class LocalStreamServer : Closeable {
                 val first = try { read(token, source, reader, offset, buffer, minOf(buffer.size.toLong(), end - offset + 1).toInt()) }
                     catch (_: Exception) { return respond(output, 502, "Bad Gateway") }
                 if (first <= 0) return respond(output, 502, "Bad Gateway")
+                baiduRange?.firstByte()
                 if (reader !is UpstreamMeteredReader && !source.sharedReadAheadActive) meter?.add(first)
                 output.write(responseHead)
                 output.write(buffer, 0, first); offset += first
+                baiduRange?.sent(first)
                 while (offset <= end && !closed) {
                     val count = read(token, source, reader, offset, buffer, minOf(buffer.size.toLong(), end - offset + 1).toInt())
                     if (count <= 0) break
                     if (reader !is UpstreamMeteredReader && !source.sharedReadAheadActive) meter?.add(count)
                     output.write(buffer, 0, count)
                     offset += count
+                    baiduRange?.sent(count)
                 }
                 output.flush()
+                rangeComplete = offset > end
             }
         } catch (_: Throwable) {
             // Client seeks close connections mid-body; that is normal for MPV.
-        } finally { clients.remove(client) }
+        } finally {
+            clients.remove(client)
+            baiduRange?.finish(rangeComplete)
+        }
     }
 
     private fun serveSequential(source: HttpRangeStreamSource, token: String, method: String, output: OutputStream) {

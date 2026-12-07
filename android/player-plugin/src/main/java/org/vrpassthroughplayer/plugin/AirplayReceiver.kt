@@ -44,7 +44,12 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
     private var multicast: WifiManager.MulticastLock? = null
     private val discovery = AirplayDiscoveryDiagnostics()
     fun discoveryDiagnostics(): String = discovery.snapshot()
+    private val trail = CastTrail.shared
+    init { trail.live = { if (active > 0) "airplay mirror " + mirror.summary() else "" } }
     private fun discoveryEvent(stage: String, code: Int? = null, failure: Throwable? = null) {
+        if (Regex("fail|exception|incomplete|unavailable").containsMatchIn(stage)) trail.add("airplay $stage" + code?.let { " code=$it" }.orEmpty())
+        else if (stage.endsWith("_registered") && state == "ready") trail.add("airplay ready")
+        else if (stage == "foreground_changed" && wanted) trail.add("app ${if (foreground) "in front" else "in background"}")
         Log.i("Thru3D-Airplay", "Discovery " + discovery.record(stage, generation, state, port,
             handle != 0L, registeredServices, code, failure, foreground, multicast?.isHeld == true))
     }
@@ -56,7 +61,9 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
         return ticket.epoch
     }
     @Synchronized private fun endMirror(protocol: String, epoch: Long) {
+        val summary = mirror.summary()
         if (!leases.release(protocol, epoch)) return
+        trail.add("airplay mirror ended $summary")
         captions.configure("")
         mirror.detach(epoch)
         context()?.let { AirplayReceiverService.active(it, leases.current != null) }
@@ -74,7 +81,7 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
             discoveryEvent("foreground_start_failed", failure = failure); return@post
         }
         else AirplayReceiverService.end(app)
-        wanted = value; Log.i("Thru3D-Airplay", "Receiver enabled=$value"); restart()
+        wanted = value; Log.i("Thru3D-Airplay", "Receiver enabled=$value"); trail.add(if (value) "receive on" else "receive off"); restart()
     } }
     /** Godot's global configuration is the only persistent owner of this option. */
     fun requirePassword(value: Boolean) { worker.post {
@@ -129,13 +136,18 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
                         if (parts.size == 2) (if (kind == "airplay_txt") airplayTxt else raopTxt)[parts[0]] = parts[1]
                     }
                     "raop_name" -> raopName = value
-                    "pin" -> pin = value.take(8)
+                    "pin" -> { pin = value.take(8); trail.add("airplay code shown") }
+                    "client_open" -> trail.add("airplay sender connected", repeats = true)
+                    "client_close" -> trail.add("airplay sender disconnected", repeats = true)
+                    "client_model" -> trail.add("airplay sender asked to mirror model=${CastTrail.plain(value, 32)}")
+                    "client_refused" -> trail.add("airplay sender refused: ${CastTrail.plain(value, 32)}")
+                    "protocol_error" -> trail.add("airplay error: ${CastTrail.plain(value)}", repeats = true)
                     "mirror_start" -> if (leases.current?.protocol != "AirPlay") {
                         val epoch = beginMirror()
-                        if (epoch == 0L) worker.post { restart() }
-                        else { pin = ""; Log.i("Thru3D-Airplay", "Mirror started epoch=$epoch") }
+                        if (epoch == 0L) { trail.add("airplay mirror refused: another mirror is open"); worker.post { restart() } }
+                        else { pin = ""; trail.add("airplay mirror started"); Log.i("Thru3D-Airplay", "Mirror started epoch=$epoch") }
                     }
-                    "mirror_stop" -> leases.current?.takeIf { it.protocol == "AirPlay" }?.let { endMirror(it.protocol, it.epoch) }
+                    "mirror_stop" -> { trail.add("airplay transport stopped: ${CastTrail.plain(value, 32)}"); leases.current?.takeIf { it.protocol == "AirPlay" }?.let { endMirror(it.protocol, it.epoch) } }
                     "size" -> { val parts = value.split('x'); if (parts.size == 2) {
                         airplayWidth = parts[0].toIntOrNull() ?: 1280; airplayHeight = parts[1].toIntOrNull() ?: 720
                         if (leases.current?.protocol == "AirPlay") mirror.size(airplayWidth, airplayHeight)

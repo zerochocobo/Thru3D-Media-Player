@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
@@ -34,8 +35,10 @@ type cloudPlaybackLease struct {
 // Separate byte readers for one verified file must share its UA-bound download
 // ticket. Reissuing tickets per reader can invalidate an active reader's URL.
 type cloudPlaybackLinks struct {
-	mu    sync.Mutex
-	links map[string]cloudPlaybackLink
+	mu     sync.Mutex
+	links  map[string]cloudPlaybackLink
+	ahead  atomic.Int32 // Parts being fetched ahead of what any reader of this file wants now.
+	single atomic.Bool  // The provider refused a second connection for this file.
 }
 type cloudPlaybackLink struct {
 	url            string
@@ -174,6 +177,8 @@ func (lease *cloudPlaybackLease) invalidate(header http.Header, failedURL string
 }
 
 func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, string, error)) {
+	traceID := c.GetHeader(baiduReadHeader)
+	c.Request.Header.Del(baiduReadHeader)
 	cloudPlaybackLeases.Lock()
 	lease := cloudPlaybackLeases.items[c.Param("lease")]
 	cloudPlaybackLeases.Unlock()
@@ -190,7 +195,25 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	archiveRead := c.Request.Header.Get("X-Thru3D-Archive-Read") == "1"
+	var trace *baiduProxyRange
+	if traceID != "" && !archiveRead {
+		trace = beginBaiduProxyRange(c.Request, storage.Config().Name, traceID)
+	}
+	if trace != nil {
+		defer func() {
+			result := "complete"
+			if c.Request.Context().Err() != nil {
+				result = "cancelled"
+			} else if err != nil {
+				result = "error"
+			}
+			trace.finish(c.Writer.Status(), c.Writer.Header(), result)
+		}()
+	}
 	link, err := lease.link(ctx, c.Request.Header)
+	if trace != nil {
+		trace.linkMs = time.Since(trace.started).Milliseconds()
+	}
 	c.Request.Header.Del("X-Thru3D-Archive-Read") // Internal policy never goes to the provider.
 	cancel()                                      // Only link lookup is bounded here; media may stream for hours.
 	if err != nil {
@@ -204,14 +227,24 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 	if storage.GetStorage().ProxyRange && !archiveRead {
 		link = common.ProxyRange(c, link, lease.file.GetSize())
 	}
-	writer := &playbackStatusWriter{ResponseWriter: c.Writer}
-	if link.Concurrency == 0 && link.PartSize == 0 && link.RangeReader == nil && hedgedPlayback(storage) {
+	writer := &playbackStatusWriter{ResponseWriter: c.Writer, baiduTrace: trace}
+	plain := link.Concurrency == 0 && link.PartSize == 0 && link.RangeReader == nil
+	served := false
+	if plain && !archiveRead && partedPlayback(storage) {
+		served, err = proxyPlaybackParts(writer, c.Request, link, lease.file, lease.cloudPlaybackLinks, trace)
+	}
+	if !served && plain && hedgedPlayback(storage) {
 		err = proxyPlaybackBody(writer, c.Request, link, lease.file)
-	} else {
+	} else if !served {
 		err = common.Proxy(writer, c.Request, link, lease.file)
 	}
 	if err == nil && writer.failed != 0 {
 		err = cloudnet.HttpStatusCodeError(writer.failed)
+	}
+	if served && err != nil && writer.written && c.Request.Context().Err() == nil && refusedPlaybackPart(err) {
+		// Unlike one long response, parts meet an expired ticket halfway: the player's
+		// single reconnect must not spend itself on the same ticket.
+		lease.invalidate(c.Request.Header, selectedURL)
 	}
 	if err != nil && !writer.written {
 		// RequestHttp wraps every upstream HTTP error. Preserve its status so
@@ -247,8 +280,9 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 // lease reports the status like a direct proxy error.
 type playbackStatusWriter struct {
 	http.ResponseWriter
-	failed  int
-	written bool
+	failed     int
+	written    bool
+	baiduTrace *baiduProxyRange
 }
 
 func (w *playbackStatusWriter) WriteHeader(code int) {
@@ -263,7 +297,17 @@ func (w *playbackStatusWriter) Write(p []byte) (int, error) {
 	if w.failed != 0 {
 		return len(p), nil
 	}
+	var started time.Time
+	if w.baiduTrace != nil {
+		started = time.Now()
+		if len(p) > 0 {
+			w.baiduTrace.firstBody(started)
+		}
+	}
 	n, err := w.ResponseWriter.Write(p)
+	if w.baiduTrace != nil {
+		w.baiduTrace.bodyWrite(started, n)
+	}
 	w.written = w.written || n > 0
 	return n, err
 }

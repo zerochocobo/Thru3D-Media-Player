@@ -15,6 +15,27 @@ internal class MediaServerFailure(val code: String, val httpStatus: Int = 0, val
     val redirectHost: String = "") : Exception(code)
 internal fun redirectKind(redirects: Int, from: URI, to: URI): String =
     if (redirects == 0) "none" else if (from.host.equals(to.host, true) && from.port == to.port) "same_host" else "other_host"
+private val LOCATION_PARTS = Regex("((?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^/?#]*)?([^?#]*)([?][^#]*)?(#.*)?", RegexOption.DOT_MATCHES_ALL)
+/**
+ * A media address from a server. Gateways and STRM files often leave a file name unescaped (spaces,
+ * brackets, braces), which browsers accept and URI does not; such a path or query is escaped. The host part never is.
+ */
+internal fun mediaAddress(location: String): URI? {
+    val value = location.trim()
+    runCatching { return URI(value) }
+    val (site, path, query, fragment) = LOCATION_PARTS.matchEntire(value)?.destructured ?: return null
+    return runCatching { URI(site + escapeLocation(path) + escapeLocation(query) + escapeLocation(fragment)) }.getOrNull()
+}
+internal fun redirectTarget(from: URI, location: String): URI? = mediaAddress(location)?.let { from.resolve(it) }
+private fun escapeLocation(part: String): String = buildString {
+    part.forEachIndexed { i, c ->
+        val escaped = c == '%' && part.drop(i + 1).take(2).let { it.length == 2 && it.all { h -> h in "0123456789abcdefABCDEF" } }
+        // The delimiter that opens a query or fragment stays itself.
+        val legal = c.code > 127 || c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-_.!~*'();/?:@&=+$," ||
+            (c == '#' && i == 0) || escaped
+        if (legal) append(c) else append("%%%02X".format(c.code))
+    }
+}
 internal fun mediaRequire(value: Boolean, code: String = "Invalid server response") {
     if (!value) throw MediaServerFailure(code)
 }
@@ -109,11 +130,19 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
     private val live = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     @Volatile private var closed = false
     fun open(uri: URI, range: String? = null, json: JSONObject? = null,
-        method: String = if (json == null) "GET" else "POST", accept: String? = null): HttpURLConnection {
+        method: String = if (json == null) "GET" else "POST", accept: String? = null): HttpURLConnection =
+        request(uri, range, json, method, accept, allowMediaRedirect = false)
+
+    fun openVideo(uri: URI, range: String): HttpURLConnection =
+        request(uri, range, null, "GET", null, allowMediaRedirect = account.provider in setOf("emby", "jellyfin", "fnos"))
+
+    private fun request(uri: URI, range: String?, json: JSONObject?, method: String,
+        accept: String?, allowMediaRedirect: Boolean): HttpURLConnection {
         mediaRequire(method in setOf("GET", "POST", "DELETE"), "Invalid server request")
+        mediaRequire(account.accepts(uri), "Media address differs from server")
         var target = uri
+        var sendServerCredentials = true
         repeat(6) { redirects ->
-            mediaRequire(account.accepts(target), "Media address differs from server")
             mediaRequire(!closed && !Thread.currentThread().isInterrupted, "Request cancelled")
             val c = target.toURL().openConnection() as HttpURLConnection
             synchronized(this) {
@@ -123,7 +152,7 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
             try {
                 c.connectTimeout = connectTimeoutMs; c.readTimeout = readTimeoutMs; c.instanceFollowRedirects = false; c.useCaches = false
                 c.setRequestProperty("Accept-Encoding", "identity")
-                when (account.provider) {
+                if (sendServerCredentials) when (account.provider) {
                     "plex" -> {
                         c.setRequestProperty("Accept", "application/json")
                         c.setRequestProperty("X-Plex-Product", "Thru3D")
@@ -160,22 +189,42 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                 }
                 val status = c.responseCode
                 if (status in setOf(301, 302, 303, 307, 308)) {
-                    val next = c.getHeaderField("Location")?.let { target.resolve(it) }
+                    val next = c.getHeaderField("Location")?.let { redirectTarget(target, it) }?.let {
+                        // A fragment is never sent, so it does not make a video address different.
+                        if (allowMediaRedirect && it.rawFragment != null) URI(it.toString().substringBefore('#')) else it
+                    }
                     fun refused(code: String) = MediaServerFailure(code, status,
                         redirect = if (next == null) "" else redirectKind(redirects + 1, uri, next), redirectHost = MediaServerConnectTrace.hostKind(next?.host))
                     // Do not replay POST credentials through ambiguous redirect semantics.
                     if (method != "GET" || json != null) throw refused("Check server address")
                     if (next == null) throw refused("Invalid server response")
-                    // A sign-in wall (a NAS vendor's remote-access gateway) sends API calls to its own site.
-                    if (!account.accepts(next)) throw refused("Media address differs from server")
+                    if (!sendServerCredentials || !account.accepts(next)) {
+                        if (!allowMediaRedirect || next.scheme !in setOf("http", "https") || next.host.isNullOrEmpty() ||
+                            next.port !in -1..65535 || next.rawUserInfo != null) {
+                            throw refused("Media address differs from server")
+                        }
+                        // Once off-origin, no later hop in the chain can reattach the account headers. That is also
+                        // why plain http is fine here: storage links often are, and carry no account.
+                        sendServerCredentials = false
+                    }
                     target = next; release(c)
                 } else {
                     val redirect = redirectKind(redirects, uri, target)
-                    if (status == 401 || status == 403) throw MediaServerFailure("Server authentication required", status, redirect = redirect)
-                    if (status !in 200..299) throw MediaServerFailure("Server request failed", status, redirect = redirect)
+                    // A storage host's refusal says nothing about the account's sign-in.
+                    if (status == 401 || status == 403) throw MediaServerFailure(
+                        if (sendServerCredentials) "Server authentication required" else "Remote media access denied", status, redirect = redirect)
+                    if (status !in 200..299) throw MediaServerFailure(
+                        if (sendServerCredentials) "Server request failed" else "Remote media unavailable", status, redirect = redirect)
                     return c
                 }
-            } catch (e: Exception) { release(c); throw if (e is MediaServerFailure) e else MediaServerFailure("Server unavailable", transportError = e.javaClass.simpleName) }
+            } catch (e: Exception) {
+                release(c)
+                throw when {
+                    e is MediaServerFailure -> e
+                    sendServerCredentials -> MediaServerFailure("Server unavailable", transportError = e.javaClass.simpleName)
+                    else -> RemoteMediaHttp.transportFailure(e)
+                }
+            }
         }
         throw MediaServerFailure("Too many redirects")
     }

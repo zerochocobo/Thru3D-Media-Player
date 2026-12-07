@@ -830,6 +830,14 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun mpv_supported(): Boolean = !closed.get() && mpv.supported()
     @UsedByGodot fun set_mpv_output_width(width: Int) { if (width in 0..8192) mpv.outputWidthCap = width }
     @UsedByGodot fun set_mpv_memory_saver(enabled: Boolean) { mpv.memorySaver = enabled }
+    /** The Dream Pro's sharp display (QiyuSxr, qiyu_sxr.gd). */
+    @UsedByGodot fun qiyu_sxr_supported(): Boolean = activity?.let { QiyuSxr.supported(it) } == true
+    @UsedByGodot fun prepare_qiyu_sxr(): Boolean = activity?.let { QiyuSxr.prepare(it) } == true
+    @UsedByGodot fun stop_qiyu_sxr() { if (QiyuSxr.ready) QiyuSxr.stop() }
+    @UsedByGodot fun draw_qiyu_sxr(eyes: Int, rotation: FloatArray, room: Boolean): Boolean =
+        activity?.let { QiyuSxr.draw(it, eyes, rotation, room) } == true
+    @UsedByGodot fun qiyu_sxr_room_failed(): Boolean = QiyuSxr.ready && QiyuSxr.roomFailed()
+
     /** QIYU's VR700 runtime (Dream Pro): the two eye-buffer sync shortcuts from JZW5614's community fork,
      * and normal playback on MPV's RGBA copy instead of the decoder image (MpvVideoBridge.decoderImageOff). */
     @UsedByGodot fun set_vr700_sync(enabled: Boolean) {
@@ -1128,11 +1136,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (BuildConfig.DEBUG) runCatching { VideoLayerNative.takeFisheyeReadback() }.getOrDefault(ByteArray(0)) else ByteArray(0)
     @UsedByGodot fun copy_layer_band(slot: Int, texture: Int, y: Int, rows: Int): Boolean =
         runCatching { VideoLayerNative.copyBand(slot, texture, y, rows) }.getOrDefault(false)
-    /** Whether Alpha may keep the compositor layer (always in release builds; debug builds compare the
-     * eye-buffer Alpha with the debug.vrpp.layer.alpha=0 property), and the mask's "masks width height". */
-    @UsedByGodot fun video_layer_alpha(): Boolean = !BuildConfig.DEBUG || runCatching {
-        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.vrpp.layer.alpha") != "0"
-    }.getOrDefault(true)
+    /** Whether Alpha may keep the compositor layer (see [LayerAlphaPolicy]; debug builds compare the two
+     * with the debug.vrpp.layer.alpha property), and the mask's "masks width height". */
+    @UsedByGodot fun video_layer_alpha(): Boolean = LayerAlphaPolicy.allowed()
     @UsedByGodot fun video_layer_mask(): String = MpvVideoBridge.layerMask
     @UsedByGodot fun copy_layer_band_masked(slot: Int, color: Int, mask: Int, y: Int, rows: Int): Boolean =
         runCatching { VideoLayerNative.copyBandMasked(slot, color, mask, y, rows) }.getOrDefault(false)

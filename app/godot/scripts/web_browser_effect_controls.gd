@@ -10,6 +10,8 @@ const CHROME := 986025
 const KEYBOARD := 986026
 const VIDEO_FOCUS := 986034
 const PICTURE := 986035
+const HAND_LOCK := 986036
+const HandLockIndicator := preload("res://scripts/hand_lock_indicator.gd")
 const SLIDER_X := 0.225
 const ENTER_MS := 120
 const LEAVE_MS := 650
@@ -33,6 +35,7 @@ var value_label: Label3D
 var boost_fill: MeshInstance3D
 var boosted := false
 var busy_ring: MeshInstance3D
+var hand_lock_ring: MeshInstance3D
 var strength_open := false
 var global_footer := false
 var _last_effect_error := ""
@@ -111,7 +114,15 @@ func sync(now: int = -1) -> void:
 		if last_near < 0 or now - last_near >= LEAVE_MS: _hide_controls()
 
 func _state() -> Array:
-	return [host.on_screen(),host.toolbar_shown,host.picture_settings,host.browser.picture_quality,host.depth.enabled,host.depth.matte,host.depth.error,host.selecting,host.is_focused(),host.is_video_focused(),host.locating_video(),host.video_missing(),host.browser.keyboard_visible(host.window_id),boosted,strength_open,I18n.language] if host else []
+	return [host.on_screen(),host.toolbar_shown,host.picture_settings,host.browser.picture_quality,host.depth.enabled,host.depth.matte,host.depth.error,host.selecting,host.is_focused(),host.is_video_focused(),host.locating_video(),host.video_missing(),host.browser.keyboard_visible(host.window_id),host.browser.hand_locked,boosted,strength_open,I18n.language] if host else []
+
+## Offered once the frame is hidden; a locked page keeps it so a controller can always unlock.
+func hand_lock_shown() -> bool: return host != null and (host.chrome_hidden() or host.browser.hand_locked)
+
+func set_hand_lock_progress(value: float) -> void:
+	if not is_instance_valid(hand_lock_ring): return
+	hand_lock_ring.visible = value > 0
+	hand_lock_ring.material_override.set_shader_parameter("progress", value)
 
 func set_strength_open(value: bool) -> void:
 	if strength_open == value: return
@@ -147,6 +158,7 @@ func observe_ray(hand: String, origin: Vector3, direction: Vector3, tracked: boo
 
 func reveal_bounds() -> Rect2:
 	var bounds := Rect2(-0.455,-0.065,1.06,0.13)
+	if hand_lock_shown(): bounds = bounds.grow_side(SIDE_LEFT,0.15)
 	if not global_footer: return bounds
 	# Derive the width from shared controls, including disabled scene actions.
 	for button in _buttons: bounds = bounds.merge(button.rect)
@@ -169,7 +181,7 @@ func _depth_tip() -> String:
 
 func _draw() -> void:
 	state_key = _state()
-	_clear_layout(); fill = null; knob = null; value_label = null; boost_fill = null; busy_ring = null
+	_clear_layout(); fill = null; knob = null; value_label = null; boost_fill = null; busy_ring = null; hand_lock_ring = null
 	_backdrop.visible = false
 	if device_status: device_status.visible = global_footer
 	if not host: return
@@ -188,6 +200,14 @@ func _draw() -> void:
 			busy_ring.set_meta("menu_eye_buffer",true) # shader-clock animation stays live
 			busy_ring.visible=depth_preparing()
 			_tips[DEPTH]=_depth_tip()
+	if hand_lock_shown():
+		var hands_locked: bool = host.browser.hand_locked
+		_button(HAND_LOCK,"",Vector2(-0.45 if host.on_screen() else -0.525,0),Vector2.ONE*0.12,true,"hand_locked" if hands_locked else "hand_unlocked",hands_locked)
+		_tips[HAND_LOCK] = I18n.t("Unlock hand gestures" if hands_locked else "Lock hand gestures")
+		hand_lock_ring = HandLockIndicator.make_ring(_buttons.back().node,0.128)
+		hand_lock_ring.material_override.render_priority = HandLockIndicator.PRIORITY
+		hand_lock_ring.set_meta("menu_eye_buffer",true) # fills every frame while held
+		hand_lock_ring.visible = false
 	if not host.depth.error.is_empty():
 		var issue := _label(I18n.t(host.depth.error), Vector3(0,0.095,0.006), 14)
 		issue.modulate = UiTheme.color("browser_error")
@@ -298,6 +318,7 @@ func _refresh_strength() -> void:
 
 func _activate(target: int) -> void:
 	if target in [CHROME,FOCUS,VIDEO_FOCUS,MATTE,KEYBOARD,PICTURE]: host._activate(target)
+	elif target == HAND_LOCK: host.browser.hand_lock_requested.emit()
 	elif target == DEPTH:
 		if host.depth.enabled: set_strength_open(not strength_open)
 		else: host._activate(DEPTH)

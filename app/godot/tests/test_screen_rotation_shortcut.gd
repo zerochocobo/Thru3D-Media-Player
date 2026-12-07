@@ -62,6 +62,25 @@ func run() -> void:
 	check(menu._adjust_rows[452].span == Vector3(-180, 180, 1), "Flat rotation slider still includes upside-down")
 	check(menu._tips.get(452, "") == Menu.I18n.t("Point at the screen's lower-left corner to show the curved arrows; hold either end to keep turning, or drag to rotate, then release to snap to the nearest 90°."), "Screen rotation slider explains the lower-left corner hold and drag gestures")
 	menu.dismiss()
+	# Watching with nothing showing: the corner neither appears nor takes the press that summons the controls.
+	for hand in ["left_hand", "right_hand"]:
+		aim(main, hand)
+		check(not control.visible and not main._try_screen_rotation(hand), "Hidden controls leave the corner alone: " + hand)
+		main._on_controller_button("trigger_click", hand); main._on_controller_release("trigger_click", hand)
+		check(menu.visible and main._grab.is_empty() and video.screen_rotation == 0, "That press summons the controls instead: " + hand)
+		menu.dismiss(); main._ray_reveal[hand] = true; aim(main, hand)
+		var other: String = "left_hand" if hand == "right_hand" else "right_hand"
+		check(control.visible and not main._screen_rotation_hit(main.rays[hand], other), "A grip-revealed ray reaches it, the other hand does not: " + hand)
+		main._ray_reveal.clear(); main.rays.clear()
+	# The rest of these checks watch with both rays revealed.
+	main._ray_reveal = {"left_hand": true, "right_hand": true}
+	aim(main, "right_hand")
+	var beside: Vector3 = main.rays.right_hand[1].rotated(Vector3.UP, -0.06)
+	main.rays.right_hand[1] = beside; main._update_screen_rotation_control(); main._update_corner_hover()
+	check(video.corner_at(Vector3(0, 1.6, 0), beside) == Rotation.lower_left_corner(video) and not control.visible and not main._try_screen_rotation("right_hand"), "Pointing beside the arrows does not turn the picture")
+	check(video.hovered_corner == Rotation.lower_left_corner(video), "That ring shows the resize bracket")
+	check(main._try_corner_resize("right_hand") and main._grab.has("resize"), "and resizes")
+	main._on_pointer_release("trigger_click", "right_hand"); main.rays.clear()
 	for old_preference in [false, true]:
 		main.settings.set_value("ui", "screen_rotation_shortcut", old_preference)
 		aim(main, "right_hand")
@@ -135,12 +154,13 @@ func run() -> void:
 		check(not control.visible and video.hovered_corner == corner and video._handles[corner].visible, "Other two corners retain their right-angle resize marks")
 		check(main._try_corner_resize("right_hand") and main._grab.has("resize"), "Other corner still begins resize instead of rotation")
 		main._on_pointer_release("trigger_click", "right_hand")
-	menu.dismiss()
+	# Pressing the combination's keys hid the revealed rays.
+	menu.dismiss(); main._ray_reveal = {"left_hand": true, "right_hand": true}
 	for curve in [0.0, 60.0]:
 		for direction in [1, -1]:
 			video.set_screen_curve(curve); video.set_screen_rotation(0); aim(main, "right_hand")
 			var origin := Vector3(0, 1.6, 0)
-			var end: Vector3 = control.to_global(Vector3(-0.11, 0.035, 0) if direction == 1 else Vector3(0.035, -0.11, 0))
+			var end: Vector3 = control.to_global((Vector3(-0.11, 0.035, 0) if direction == 1 else Vector3(0.035, -0.11, 0)) * Rotation.ARC_SCALE)
 			main.rays.right_hand = [origin, (end - origin).normalized()]
 			main._on_controller_button("trigger_click", "right_hand")
 			check(main._grab.has("rotate") and main._grab.rotate.hold_direction == direction, "Either arrow end selects its own continuous turning direction")

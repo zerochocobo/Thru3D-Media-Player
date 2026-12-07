@@ -31,10 +31,19 @@ import (
 type playbackProxyFixture struct {
 	deletionFixture
 	origin     string
+	driverName string
 	links      atomic.Int32
 	rotating   bool
 	expiration *time.Duration
 	partSize   int
+}
+
+func (d *playbackProxyFixture) Config() driver.Config {
+	config := d.deletionFixture.Config()
+	if d.driverName != "" {
+		config.Name = d.driverName
+	}
+	return config
 }
 
 func (d *playbackProxyFixture) Get(context.Context, string) (model.Obj, error) {
@@ -46,6 +55,9 @@ func (d *playbackProxyFixture) List(context.Context, model.Obj, model.ListArgs) 
 func (d *playbackProxyFixture) Link(_ context.Context, obj model.Obj, args model.LinkArgs) (*model.Link, error) {
 	if args.Header.Get("X-Thru3D-Archive-Read") != "" {
 		return nil, errors.New("internal archive policy reached provider")
+	}
+	if args.Header.Get(baiduReadHeader) != "" {
+		return nil, errors.New("internal Baidu diagnostics reached provider")
 	}
 	if obj.GetID() != "9" || obj.ModTime().Unix() != 0 || args.Header.Get("User-Agent") != "fixture-player" {
 		return nil, errors.New("wrong identity or user agent")
@@ -161,6 +173,53 @@ func playbackRecoveryRequest(handler http.Handler, uri string) *httptest.Respons
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	return w
+}
+
+func TestBaiduPlaybackTraceRecordsRangesWithoutForwardingTraceID(t *testing.T) {
+	payload := bytes.Repeat([]byte("range fixture"), 512)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(baiduReadHeader) != "" {
+			t.Error("diagnostic header forwarded upstream")
+		}
+		http.ServeContent(w, r, "film.mp4", time.Unix(0, 0), bytes.NewReader(payload))
+	}))
+	defer upstream.Close()
+	fixture := &playbackProxyFixture{origin: upstream.URL, driverName: "BaiduNetdisk"}
+	file := &model.Object{ID: "9", Name: "film.mp4", Size: int64(len(payload)), Modified: time.Unix(0, 0)}
+	handler, uri, _ := playbackRecoveryHandler(t, fixture, file)
+	ConfigureRequestDiagnostics(true)
+	t.Cleanup(func() { ConfigureRequestDiagnostics(false) })
+	request := func(id, expectedEnd string, want []byte) {
+		r := httptest.NewRequest(http.MethodGet, uri, nil)
+		r.Header.Set("User-Agent", "fixture-player")
+		r.Header.Set("Range", "bytes=42-"+expectedEnd)
+		r.Header.Set(baiduReadHeader, id)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusPartialContent || !bytes.Equal(w.Body.Bytes(), want) {
+			t.Fatalf("diagnostic request changed the response: status=%d bytes=%d", w.Code, w.Body.Len())
+		}
+	}
+	request("42.1", "103", payload[42:104])
+	request("42.2", "", payload[42:])
+	trace := RequestDiagnostics()
+	for _, want := range []string{
+		"layer=origin playback=42 range=1 start=42 end=103 stage=open reopen=false",
+		"layer=origin playback=42 range=1 start=42 end=103 stage=first_byte first_byte_ms=",
+		"stage=end result=complete status=206 response_start=42 response_end=103 bytes=62",
+		"layer=origin playback=42 range=2 start=42 end=-1 stage=open reopen=true",
+		fmt.Sprintf("status=206 response_start=42 response_end=%d bytes=%d", len(payload)-1, len(payload)-42),
+		"bytes_per_sec=",
+	} {
+		if !strings.Contains(trace, want) {
+			t.Fatalf("missing %q in %s", want, trace)
+		}
+	}
+	ConfigureRequestDiagnostics(false)
+	request("42.3", "103", payload[42:104])
+	if trace := RequestDiagnostics(); trace != "" {
+		t.Fatalf("diagnostics disabled but logged %q", trace)
+	}
 }
 
 func TestPlaybackExpiredLinkStatusReachesClientAndNextReadGetsFreshLink(t *testing.T) {

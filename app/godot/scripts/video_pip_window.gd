@@ -369,6 +369,9 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 	_update_resize_highlights()
 	if int(_resize_hover[hand]) >= 0:
 		_draw_pointer(hand, origin, to_global(hit.point), true, true)
+	elif head_pointers.get(hand, false) and ray_hit(origin, direction).is_empty():
+		# A ray from the head over the picture itself: the dot would cover what the viewer watches.
+		_pointer(hand).dot.visible = false
 
 func plane_point(origin: Vector3, direction: Vector3) -> Variant:
 	if not origin.is_finite() or not direction.is_finite(): return null

@@ -626,7 +626,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return account.endpoint("Items/${mediaId(id)}/Images/$type$suffix?" + mediaQuery(args))
     }
     private fun basename(path: String): String = if (path.startsWith("http://", true) || path.startsWith("https://", true))
-        runCatching { URI(path).path.orEmpty().substringAfterLast('/') }.getOrDefault("")
+        mediaAddress(path)?.path.orEmpty().substringAfterLast('/')
         else path.substringAfterLast('/').substringAfterLast('\\')
     private fun directSource(sources: JSONArray): JSONObject? = sources.objects().firstOrNull {
         it.optBoolean("SupportsDirectPlay", true) && it.optString("Protocol", "File").lowercase() in setOf("file", "http", "https") && !it.optBoolean("RequiresOpening") && !it.optBoolean("IsInfiniteStream")
@@ -660,7 +660,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
                 .mapNotNull { it.optInt("Index", -1).takeIf { index -> index >= 0 } }.toSet())
         val protocol = source.optString("Protocol", "File").lowercase()
         if (protocol in setOf("http", "https") || source.optBoolean("IsRemote")) {
-            val url = try { URI(source.getString("Path")) } catch (_: Exception) { throw MediaServerFailure("Invalid remote media address") }
+            val url = mediaAddress(source.optString("Path")) ?: throw MediaServerFailure("Invalid remote media address")
             mediaRequire(url.scheme in setOf("http", "https") && !url.host.isNullOrEmpty() && url.rawUserInfo == null, "Invalid remote media address")
             val headerData = source.optJSONObject("RequiredHttpHeaders") ?: JSONObject()
             val headers = headerData.keys().asSequence().associateWith { headerData.getString(it) }

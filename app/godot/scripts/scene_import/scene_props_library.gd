@@ -85,6 +85,12 @@ func load_catalog() -> void:
 			"kept": bool(item.get("kept", true)), "seen": int(item.get("seen", 0))}
 		if item.get("up") is Array and item.up.size() == 2 and int(item.up[0]) in [0, 1, 2]: items[str(id)]["up"] = [int(item.up[0]), 1 if float(item.up[1]) >= 0.0 else -1]
 		if (item.get("triangles") is float or item.get("triangles") is int) and is_finite(item.triangles) and item.triangles > 0: items[str(id)]["triangles"] = int(item.triangles)
+		if item.get("poses") is Dictionary:
+			var poses := {}
+			for key in item.poses:
+				if key is String and not key.is_empty() and key.length() <= 80 and _pose_ref(item.poses[key]):
+					poses[key] = item.poses[key]
+			if not poses.is_empty(): items[str(id)]["poses"] = poses
 	var kept: Variant = parser.data.get("places")
 	if not kept is Dictionary: return
 	for place in kept:
@@ -94,7 +100,8 @@ func load_catalog() -> void:
 			if rows.size() < MAX_PLACED and row is Dictionary and items.has(str(row.get("item", ""))) and _numbers(row.get("at"), 8) and float(row.at[7]) > 0.0:
 				var placement := {"item": str(row.item), "at": row.at}
 				var animation := animation_config(row.get("animation"))
-				if not animation.is_empty(): placement["animation"] = animation
+				if _pose_ref(row.get("pose")): placement["pose"] = row.pose
+				elif not animation.is_empty(): placement["animation"] = animation
 				rows.append(placement)
 		if not rows.is_empty(): places[str(place)] = rows
 
@@ -103,7 +110,11 @@ func save_catalog() -> bool:
 	var partial := directory.path_join("library.json.partial")
 	var file := FileAccess.open(partial, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"version": 1, "items": items, "places": places}))
+	var bytes := JSON.stringify({"version": 1, "items": items, "places": places}).to_utf8_buffer()
+	if bytes.size() > 1024 * 1024: return false # Keep every successfully written catalogue readable.
+	file.store_buffer(bytes)
+	file.flush()
+	if file.get_error() != OK: return false
 	file.close()
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(partial), ProjectSettings.globalize_path(directory.path_join("library.json"))) == OK
 
@@ -200,6 +211,53 @@ func remember_up(id: String, up: Array) -> void:
 
 func placed(place: String) -> Array:
 	return places.get(place, [])
+
+static func _pose_ref(value: Variant) -> bool:
+	return value is String and value.length() == 64 and value.is_valid_hex_number()
+
+func _pose_dir(id: String) -> String:
+	return directory.path_join("poses").path_join(id)
+
+func read_pose(id: String, ref: String) -> Dictionary:
+	if not items.has(id) or not _pose_ref(ref): return {}
+	var path := _pose_dir(id).path_join(ref)
+	if not FileAccess.file_exists(path) or FileAccess.get_sha256(path) != ref: return {}
+	var value: Variant = bytes_to_var(FileAccess.get_file_as_bytes(path))
+	return value if value is Dictionary else {}
+
+## Immutable revisions let old placements keep their pose when a name is reused.
+func save_pose(id: String, title: String, pose: Dictionary) -> bool:
+	if not items.has(id) or pose.is_empty(): return false
+	title = title.strip_escapes().strip_edges().left(80)
+	if title.is_empty(): return false
+	var dir := _pose_dir(id)
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir)) != OK: return false
+	var bytes := var_to_bytes(pose)
+	var digest := HashingContext.new()
+	digest.start(HashingContext.HASH_SHA256)
+	digest.update(bytes)
+	var ref := digest.finish().hex_encode()
+	var path := dir.path_join(ref)
+	if not FileAccess.file_exists(path) or FileAccess.get_sha256(path) != ref:
+		var partial := path + ".partial"
+		var file := FileAccess.open(partial, FileAccess.WRITE)
+		if file == null: return false
+		file.store_buffer(bytes)
+		file.close()
+		if FileAccess.get_sha256(partial) != ref or DirAccess.rename_absolute(partial, path) != OK: return false
+	var old: Dictionary = items[id]
+	var updated := old.duplicate(true)
+	var poses: Dictionary = updated.get("poses", {})
+	poses[title] = ref
+	updated["poses"] = poses
+	updated["kept"] = true
+	if not old.get("kept", true): updated["added"] = int(Time.get_unix_time_from_system())
+	items[id] = updated
+	if not save_catalog():
+		items[id] = old
+		return false
+	changed.emit()
+	return true
 
 static func animation_config(value: Variant) -> Dictionary:
 	if not value is Dictionary: return {}
@@ -378,6 +436,11 @@ func remove(ids: Array, cache_dir: String = "") -> bool:
 				Cache.remove(Cache.key(path, tier), cache_dir)
 				if path.get_extension().to_lower() == "glb": Cache.remove(Cache.key(path, Cache.viewer_tier(tier)), cache_dir)
 		DirAccess.remove_absolute(path)
+		var pose_dir := _pose_dir(str(id))
+		if DirAccess.dir_exists_absolute(pose_dir):
+			for revision in DirAccess.get_files_at(pose_dir):
+				DirAccess.remove_absolute(pose_dir.path_join(revision))
+			DirAccess.remove_absolute(pose_dir)
 		if FileAccess.file_exists(thumbnail_path(str(id))): DirAccess.remove_absolute(thumbnail_path(str(id)))
 		items.erase(str(id))
 	for place in places.keys():

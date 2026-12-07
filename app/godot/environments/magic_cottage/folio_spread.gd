@@ -1,8 +1,10 @@
 extends Node
 ## Typeset one spread into two GPU textures. Refresh once per edit or page change.
 const Menu := preload("res://scripts/ray_menu.gd")
+const I18n := preload("res://scripts/i18n.gd")
 const Plant := preload("specimen.gd")
 const Discovery := preload("discovery.gd")
+const TITLES := {"Recipe":"Potion Recipes","Herbal":"Herbal","Atlas":"Star Atlas","Journal":"Film Journal"}
 var ink := Color("#422a36")
 var heading := Color("#683647")
 var pages := Node3D.new()
@@ -57,12 +59,16 @@ func slab(parent: Node, pos: Vector3, size: Vector3, colour: Color) -> void:
 	part.position = pos
 	parent.add_child(part)
 
-func label(value: String,x: float,y: float, size: float,color: Color) -> void:
+func label(value: String,x: float,y: float,size: float,color: Color,max_width := .32) -> void:
 	var text := Label3D.new()
 	text.text = value
 	text.font = Menu.ui_font()
 	text.font_size = 48
 	text.pixel_size = size/48.
+	# Fit the longest line within the available paper width in each locale.
+	var width := text.font.get_multiline_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, text.font_size).x * text.pixel_size
+	if width > max_width:
+		text.pixel_size *= max_width / width
 	text.outline_size = 0
 	text.modulate = color
 	text.position = Vector3(x,y,.027)
@@ -85,20 +91,16 @@ func equation(entry: Dictionary, y: float, paired: bool) -> void:
 		else: label("?",x,y,.038 if paired else .047,heading)
 		if i<2: label("+",x+.061,y,.022,ink)
 	var id: int = Discovery.FORMULAS[key]
-	label(Discovery.EFFECTS[id],.193,y+(.03 if paired else 0.),.025 if paired else .032,heading)
-	var verse: String = Discovery.VERSES[id]
-	verse = verse.replace("绕着炉火","\n绕着炉火").replace("一同浮起","\n一同浮起").replace("卷入黑洞","\n卷入黑洞").replace("一样滑过","一样\n滑过").replace("窗棂生长","窗棂\n生长").replace("在空中巡游","\n在空中巡游")
-	if verse.length()>9 and not "\n" in verse: verse = verse.left(6)+"\n"+verse.substr(6)
-	label(verse,.193,y-.033 if paired else -.058,.016 if paired else .021,ink)
+	label(I18n.t(Discovery.EFFECTS[id]),.193,y+(.03 if paired else 0.),.025 if paired else .032,heading)
+	label(I18n.t(Discovery.VERSES[id]),.193,y-.033 if paired else -.058,.016 if paired else .021,ink)
 	if int(entry.visible)==3 and id in [10,12,19]:
-		label("双窗来袭 · 击退四只",.193,-.116,.014,heading)
+		label(I18n.t("Both windows under attack · Repel four"),.193,-.116,.014,heading)
 
 func paint(kind: String,entries: Array,page: int,archive: Discovery,atlas: Texture2D) -> void:
 	for child in marks.get_children():
 		marks.remove_child(child)
 		child.queue_free()
-	var title: String = {"Recipe":"魔药配方","Herbal":"草木志","Atlas":"群星图谱","Journal":"影像札记"}[kind]
-	label(title,-.193,.162,.030,heading)
+	label(I18n.t(TITLES[kind]),-.193,.162,.030,heading)
 	label("‹",-.345,-.164,.043,heading)
 	label("›",.345,-.164,.043,heading)
 	label("%d / %d" % [page+1,maxi(1,entries.size())],.19,-.171,.015,ink)
@@ -111,20 +113,20 @@ func paint(kind: String,entries: Array,page: int,archive: Discovery,atlas: Textu
 			equation(entry.second,-.065,true)
 		else:
 			equation(entry,.065,false)
-			label("已验" if entry.visible==3 else "未竟手稿",-.193,-.083,.018,heading)
+			label(I18n.t("Proven Recipe" if entry.visible==3 else "Unfinished Manuscript"),-.193,-.083,.018,heading)
 	elif kind == "Herbal":
 		if entry.has("pot"):
 			pot(archive)
 		elif entry.is_empty():
-			label("初叶待录",.194,.025,.032,ink)
+			label(I18n.t("No plants recorded yet"),.194,.025,.032,ink)
 		else:
 			var plant := Plant.new()
 			marks.add_child(plant)
 			plant.position = Vector3(-.19,-.102,.065)
 			plant.scale = Vector3.ONE*.39
 			plant.build(entry.id,2)
-			label(Discovery.SPECIES[entry.id],.19,.045,.035,ink)
-			label("已育成  %d / 10"%archive.herbs.size(),.19,-.035,.019,heading)
+			label(I18n.t(Discovery.SPECIES[entry.id]),.19,.045,.035,ink)
+			label(I18n.t("Grown: %d / 10") % archive.herbs.size(),.19,-.035,.019,heading)
 	elif kind == "Atlas":
 		var art := Sprite3D.new()
 		art.texture = atlas
@@ -134,10 +136,10 @@ func paint(kind: String,entries: Array,page: int,archive: Discovery,atlas: Textu
 		art.pixel_size = .00084
 		art.position = Vector3(-.19,-.004,.025)
 		marks.add_child(art)
-		label("星图  %02d"%(page+1),.19,.02,.033,ink)
+		label(I18n.t("Star Chart %02d") % (page+1),.19,.02,.033,ink)
 	elif kind == "Journal":
-		label("藏星阁",.19,.07,.037,heading)
-		label("以星为幕\n以夜为镜",.19,-.028,.025,ink)
+		label(I18n.t("Starlight Attic"),.19,.07,.037,heading)
+		label(I18n.t("The stars our screen,\nthe night our mirror."),.19,-.028,.025,ink)
 	for view in views: view.render_target_update_mode=SubViewport.UPDATE_ONCE
 
 ## The pot on the dresser: its plant as it is now, a growth track with three stages, water, and the
@@ -149,32 +151,33 @@ func pot(archive: Discovery) -> void:
 	plant.scale = Vector3.ONE*.39
 	plant.build(archive.species,archive.stage)
 	var known := archive.herbs.has(archive.species)
-	label(Discovery.SPECIES[archive.species] if known else "未名新芽",.19,.105,.030,heading)
+	label(I18n.t(Discovery.SPECIES[archive.species] if known else "Unknown Sprout"),.19,.105,.030,heading)
 	var grown := clampf(float(archive.effective_ms)/Discovery.FULL,0.,1.)
 	const LEFT := .055
 	const WIDTH := .27
 	slab(marks,Vector3(LEFT+WIDTH*.5,.040,.020),Vector3(WIDTH,.010,.001),Color("#cdb487"))
 	if grown>0.: slab(marks,Vector3(LEFT+WIDTH*grown*.5,.040,.021),Vector3(WIDTH*grown,.010,.001),Color("#6f9a4c"))
 	var marks_at := [0.,float(Discovery.MIDDLE)/Discovery.FULL,1.]
-	var names := ["新芽","抽叶","开花"]
+	var names := ["Sprout","Leaves","Bloom"]
 	for i in 3:
 		var reached := archive.stage>=i
 		slab(marks,Vector3(LEFT+WIDTH*marks_at[i],.040,.022),Vector3(.016,.022,.001),Color("#6f9a4c") if reached else Color("#a88c62"))
-		label(names[i],LEFT+WIDTH*marks_at[i],.006,.014,heading if reached else ink)
-	label("已浇透 · 生长加倍" if archive.wet else "提壶浇水 · 生长加倍",.19,-.026,.017,ink if archive.wet else heading)
-	label(bloom_hint(archive),.19,-.049,.015,ink)
+		label(I18n.t(names[i]),LEFT+WIDTH*marks_at[i],.006,.014,heading if reached else ink,.085)
+	label(I18n.t("Watered · Grows twice as fast" if archive.wet else "Water to double growth speed"),.19,-.019,.017,ink if archive.wet else heading)
+	label(bloom_hint(archive),.19,-.050,.015,ink)
 	for i in Discovery.SPECIES.size():
 		var x := LEFT+.012+(i%5)*.0615
 		var y := -.105-(i/5)*.036
 		slab(marks,Vector3(x,y,.020),Vector3(.030,.030,.001),Plant.PALETTE[i] if archive.herbs.has(i) else Color("#c9b083"))
-	label("已育成  %d / 10"%archive.herbs.size(),.19,-.072,.014,ink)
+	label(I18n.t("Grown: %d / 10") % archive.herbs.size(),.19,-.081,.014,ink)
 
 ## How long until the pot flowers, in whole minutes of time spent in the attic.
 static func bloom_hint(archive: Discovery) -> String:
-	if archive.stage == 2: return "已开花 · 收入图鉴"
+	if archive.stage == 2: return I18n.t("In bloom · Recorded in the herbal")
 	var left := float(Discovery.FULL-archive.effective_ms)/60000.
-	if archive.wet: return "约 %d 分钟后开花" % maxi(1,ceili(left*.5))
-	return "约 %d 分钟后开花 · 浇水后 %d 分钟" % [maxi(1,ceili(left)),maxi(1,ceili(left*.5))]
+	var watered := maxi(1,ceili(left*.5))
+	if archive.wet: return I18n.t("Blooms in about %d min") % watered
+	return I18n.t("Blooms in %d min\nWith water: %d min") % [maxi(1,ceili(left)),watered]
 
 func side(index: int) -> Texture2D:
 	return views[index].get_texture()

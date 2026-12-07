@@ -13,6 +13,7 @@ var notice := ""
 var notice_until := 0
 var notice_count := 0
 ## The corner button stays out of sight until hovered; a blocked attempt reveals where to unlock.
+const REVEAL_MS := 3000
 var reveal_until := 0
 var _explained := false
 var _last_notice := -2000
@@ -27,6 +28,7 @@ func locked() -> bool:
 
 func setup() -> void:
 	control = CornerControl.new(); host.add_child(control)
+	control.head_pointers = host._head_rays
 	host.menu_composition.register_companion(control)
 
 func notify(message: String) -> void:
@@ -39,7 +41,7 @@ func deny(hand: String = "", operation: String = "edit") -> bool:
 	var key := hand + "/" + operation
 	var previous: int = attempts.get(key, -2000)
 	attempts[key] = now
-	reveal_until = now + 1500
+	reveal_until = now + REVEAL_MS
 	# Continuous input stays silent until released/idle, even after the toast expires.
 	if now - previous > 350 and now - _last_notice >= 1500:
 		_last_notice = now
@@ -96,10 +98,16 @@ func allowed() -> bool:
 	var menu: Node3D = host._active_menu()
 	return menu == null or (menu == host.player_menu and not host._menu_captured(menu))
 
-func hit(ray: Variant) -> bool:
-	if ray == null or not allowed(): return false
+## Also while a blocked attempt is showing where to unlock.
+func offered(hand: String = "") -> bool:
+	return not capture.is_empty() or revealing() or host._corner_buttons_offered(hand)
+
+func revealing() -> bool: return Time.get_ticks_msec() < reveal_until and locked()
+
+func hit(ray: Variant, hand: String = "") -> bool:
+	if ray == null or not allowed() or not offered(hand): return false
 	if host._beach_active() and (host.beach_environment.beach.firework_hit(ray[0], ray[1]) or host.beach_environment.beach.handheld_ray_hit(ray[0], ray[1])): return false
-	if host.video.corner_at(ray[0], ray[1]) != CornerControl.upper_left_corner(host.video): return false
+	if not CornerControl.aimed_at(host.video, ray[0], ray[1], CornerControl.RADIUS if capture.is_empty() else 0.0): return false
 	var distance: float = ray[0].distance_to(host.video.panel.to_global(host.video.screen_corner(CornerControl.upper_left_corner(host.video))))
 	var menu: Node3D = host._active_menu()
 	if menu:
@@ -111,15 +119,17 @@ func hit(ray: Variant) -> bool:
 func press(hand: String) -> bool:
 	if blocked_hands.has(hand): return true
 	if not capture.is_empty(): return true
-	if not hit(host._ray(hand)): return false
+	if not hit(host._ray(hand), hand): return false
 	capture = {"hand": hand, "uri": host.video.local_uri, "session": host.video.media.session_id, "cancelled": false}
 	host._video_control_tap.clear(); host.stick_controls.suspend()
 	update(); return true
 
 func release(hand: String) -> bool:
 	if capture.get("hand", "") != hand: return false
-	var tap := capture; capture = {}
-	if not tap.cancelled and hit(host._ray(hand)) and host.video.local_uri == tap.uri and host.video.media.session_id == tap.session:
+	var tap := capture
+	var over := hit(host._ray(hand), hand)
+	capture = {}
+	if not tap.cancelled and over and host.video.local_uri == tap.uri and host.video.media.session_id == tap.session:
 		set_locked(not locked())
 	host.stick_controls.suspend(); return true
 
@@ -131,8 +141,10 @@ func update() -> void:
 	if not capture.is_empty() and (not hit(host._ray(capture.hand)) or host.video.local_uri != capture.uri or host.video.media.session_id != capture.session): capture.cancelled = true
 	if not is_instance_valid(control): return
 	var hits := {}
-	for hand in ["left_hand", "right_hand", "mouse"]: hits[hand] = hit(host._ray(hand))
-	control.sync(host.video, hits.values().has(true) or (locked() and Time.get_ticks_msec() < reveal_until), locked())
+	for hand in ["left_hand", "right_hand", "mouse"]: hits[hand] = hit(host._ray(hand), hand)
+	# Pointing at the revealed lock keeps it there to be clicked.
+	if revealing() and hits.values().has(true): reveal_until = Time.get_ticks_msec() + REVEAL_MS
+	control.sync(host.video, hits.values().has(true) or revealing(), locked())
 	if control.visible:
 		for hand in hits:
 			var ray: Variant = host._ray(hand)

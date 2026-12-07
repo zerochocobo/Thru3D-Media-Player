@@ -1,7 +1,6 @@
 package org.vrpassthroughplayer.plugin
 
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 
 /** A bounded metadata check; never scans mdat, changes the file, or probes a decoder.
@@ -384,7 +383,7 @@ internal object Mp4InterleavePolicy {
                 val metadataBytes = (readBytes.toLong() + count - HEAD_BYTES).coerceAtLeast(0)
                 val budgetMs = minOf(20_000L, 5000L + (metadataBytes * 1000 + 524287) / 524288)
                 deadline = started + budgetMs * 1_000_000L
-                val connection = uri.toURL().openConnection() as HttpURLConnection
+                val connection = uri.toURL().openMediaConnection()
                 try {
                     connection.connectTimeout = minOf(1500, remainingMs()); connection.readTimeout = remainingMs()
                     connection.instanceFollowRedirects = false; connection.useCaches = false

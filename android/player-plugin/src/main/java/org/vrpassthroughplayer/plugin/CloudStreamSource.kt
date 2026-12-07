@@ -23,6 +23,7 @@ internal class CloudStreamSource(
     @Volatile private var link: CloudLink? = null
     /** The account's provider label, for failure reports only. */
     @Volatile var provider = ""
+    var baiduPlaybackTrace: BaiduPlaybackReadTrace? = null
     @Volatile private var delivered = false
     private var resolvedAt = 0L
     @Volatile private var rangeWindow=Long.MAX_VALUE
@@ -77,6 +78,7 @@ internal class CloudStreamSource(
         return CloudStreamSource(size, resolve, connect).also {
             it.linkConnection = linkConnection; it.rangeWindow = rangeWindow
             it.provider = provider
+            it.baiduPlaybackTrace = baiduPlaybackTrace
             it.archivePacer = archivePacer
             it.completeRanges = completeRanges
             it.link = link; it.resolvedAt = resolvedAt
@@ -218,6 +220,9 @@ internal class CloudStreamSource(
                     request.setRequestProperty("Accept-Encoding", "identity")
                     selected.headers(target).forEach { (name, value) -> request.setRequestProperty(name, value) }
                     request.setRequestProperty("Range", if(windowBytes==Long.MAX_VALUE && archivePacer==null)"bytes=$offset-" else "bytes=$offset-$requestedEnd")
+                    if (linkConnection != null && target.host == "127.0.0.1") baiduPlaybackTrace?.originRequest()?.let {
+                        request.setRequestProperty(BaiduPlaybackReadTrace.ORIGIN_HEADER, it)
+                    }
                     if (archivePacer != null && linkConnection != null && target.host == "127.0.0.1")
                         request.setRequestProperty("X-Thru3D-Archive-Read", "1")
                     origin.requestStarted(offset)

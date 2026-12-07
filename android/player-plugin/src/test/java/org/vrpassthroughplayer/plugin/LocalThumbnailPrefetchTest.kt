@@ -21,7 +21,7 @@ class LocalThumbnailPrefetchTest {
     @Test fun dlnaReadsOnlyMatchingPartialResponsesAndDeclinesFullFiles() {
         MediaServerClientTest.Fixture { _, headers, _ ->
             when (headers["range"]) {
-                "bytes=0-0" -> MediaServerClientTest.Reply(206, "Content-Range: bytes 0-0/100\r\n", byteArrayOf(42))
+                "bytes=0-1" -> MediaServerClientTest.Reply(206, "Content-Range: bytes 0-1/100\r\n", byteArrayOf(42, 43))
                 "bytes=10-12" -> MediaServerClientTest.Reply(206, "Content-Range: bytes 10-12/100\r\n", byteArrayOf(1, 2, 3))
                 else -> MediaServerClientTest.Reply(body = ByteArray(100))
             }
@@ -35,6 +35,25 @@ class LocalThumbnailPrefetchTest {
                 assertArrayEquals(byteArrayOf(1, 2, 3), buffer)
                 assertEquals(-1, reader.read(20, buffer, buffer.size))
                 assertEquals(200, reader.httpStatus)
+            }
+        }
+    }
+
+    /** MiniDLNA's range rules (upnphttp.c): an end of 0 means none, and an end past the file is refused. */
+    @Test fun dlnaPreviewReadsSmallFilesFromMiniDlna() {
+        val file = ByteArray(100) { it.toByte() }
+        MediaServerClientTest.Fixture { _, headers, _ ->
+            val (from, to) = headers.getValue("range").removePrefix("bytes=").split('-').map { it.toIntOrNull() ?: 0 }
+            val end = if (to == 0 || to == file.size) file.size - 1 else to
+            if (end >= file.size) MediaServerClientTest.Reply(416, "Content-Type: text/html\r\n", ByteArray(8))
+            else MediaServerClientTest.Reply(206, "Content-Range: bytes $from-$end/${file.size}\r\n", file.copyOfRange(from, end + 1))
+        }.use { host ->
+            DlnaThumbnailReader(URI("${host.url}/MediaItems/1.mp4")).use { reader ->
+                reader.probe()
+                assertEquals(100L, reader.size)
+                val buffer = ByteArray(10)
+                assertEquals(10, reader.read(90, buffer, 10))
+                assertArrayEquals(file.copyOfRange(90, 100), buffer)
             }
         }
     }

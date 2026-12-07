@@ -19,7 +19,6 @@ const RETURN_HOME := 12310
 const UNDO := 12311
 const RESET := 12312
 const KEY := 12400
-const PLAY_ROW := 12500
 const DIRECTORY_ROW := 12600
 const REMOVE_ROW := 12700
 const SELECT_ROW := 12800
@@ -75,12 +74,12 @@ func _store_lock_changed() -> void:
 	if modal in ["item", "batch_remove"]: modal = ""; menu.refresh()
 func active() -> bool: return not modal.is_empty()
 func row_target(id: int) -> bool:
-	for base in [MORE, PLAY_ROW, DIRECTORY_ROW, REMOVE_ROW, SELECT_ROW]:
+	for base in [MORE, DIRECTORY_ROW, REMOVE_ROW, SELECT_ROW]:
 		if id >= base and id < base + 64: return true
 	return false
 func row_index(id: int) -> int:
 	if menu._row_target(id): return menu._row_index(id - menu.ROW_BASE)
-	for base in [MORE, PLAY_ROW, DIRECTORY_ROW, REMOVE_ROW, SELECT_ROW]:
+	for base in [MORE, DIRECTORY_ROW, REMOVE_ROW, SELECT_ROW]:
 		if id >= base and id < base + 64: return menu._row_index(id - base)
 	return -1
 
@@ -129,7 +128,11 @@ func draw_list_row(slot: int, row: Dictionary, centre: Vector2, parent: Node3D) 
 ## A grid card's hover actions are made the first time it is pointed at (2026-11-28): three
 ## buttons on every card were most of the cost of redrawing a page of recent files.
 var _pending_actions := {}
-const CARD_ACTIONS := [PLAY_ROW, DIRECTORY_ROW, REMOVE_ROW]
+const CARD_ACTIONS := [DIRECTORY_ROW, REMOVE_ROW]
+## They keep to the picture's upper-right corner, so a click anywhere else on the card opens it.
+const CARD_ACTION_SIZE := 0.052
+const CARD_ACTION_AT := Vector2(0.109, 0.0915)
+const CARD_ACTION_STEP := 0.058
 
 func forget_pending_actions() -> void:
 	_pending_actions.clear()
@@ -149,10 +152,9 @@ func move_pending_actions(pending: Dictionary, slot: int, offset: Vector2, paren
 	_pending_actions[menu.ROW_BASE + slot] = pending
 
 func _card_actions(slot: int, row: Dictionary, centre: Vector2, folder: bool, location: Dictionary, parent: Node3D) -> void:
-	var spacing := 0.05 if folder else 0.085
-	_row_button(PLAY_ROW, slot, centre + Vector2(-spacing, 0.04), "folder" if folder else "play", "Open" if folder else "Play", not location.is_empty() if folder else true, parent, true)
-	if not folder: _row_button(DIRECTORY_ROW, slot, centre + Vector2(0, 0.04), "folder", "Open location", not location.is_empty(), parent, true)
-	_row_button(REMOVE_ROW, slot, centre + Vector2(spacing, 0.04), ("star" if row.get("pending_unfavorite", false) else "star_filled") if home_tab == 1 else "trash", _remove_tip(row), true, parent, true)
+	var corner := centre + CARD_ACTION_AT
+	if not folder: _row_button(DIRECTORY_ROW, slot, corner - Vector2(CARD_ACTION_STEP, 0), "folder", "Open location", not location.is_empty(), parent, true)
+	_row_button(REMOVE_ROW, slot, corner, ("star" if row.get("pending_unfavorite", false) else "star_filled") if home_tab == 1 else "trash", _remove_tip(row), true, parent, true)
 
 func _remove_tip(row: Dictionary) -> String:
 	return ("Restore favorite" if row.get("pending_unfavorite", false) else "Remove favorite") if home_tab == 1 else "Remove from recent"
@@ -162,7 +164,7 @@ func _remove_tip(row: Dictionary) -> String:
 func _hover_plane(parent: Node3D, centre: Vector2) -> void:
 	# Drawn with a row, it leaves with that row when the list recycles it; the next row draws another.
 	if parent.has_meta("collection_hover_plane") and is_instance_valid(parent.get_meta("collection_hover_plane")): return
-	var mark: MeshInstance3D = menu._quad(Vector2(0.075, 0.075), Vector3(centre.x, centre.y + 0.04, 0.026), menu.TILE, 14)
+	var mark: MeshInstance3D = menu._quad(Vector2.ONE * CARD_ACTION_SIZE, Vector3(centre.x + CARD_ACTION_AT.x, centre.y + CARD_ACTION_AT.y, 0.026), menu.TILE, 14)
 	mark.visible = false
 	parent.add_child(mark); parent.set_meta("collection_hover_plane", mark)
 
@@ -184,7 +186,7 @@ func _hovered_rows() -> Dictionary:
 	for value in menu._hover.values():
 		var id := int(value)
 		if menu._row_target(id): hovered[id] = true
-		for base in [PLAY_ROW, DIRECTORY_ROW, REMOVE_ROW]:
+		for base in CARD_ACTIONS:
 			if id >= base and id < base + 64: hovered[menu.ROW_BASE + id - base] = true
 	return hovered
 
@@ -200,7 +202,7 @@ func update_hover() -> void:
 		button.node.visible = hovered.has(row_id) and line > -0.35 and line < menu._lines() - 0.65
 
 func _row_button(id: int, slot: int, point: Vector2, icon: String, tip: String, enabled: bool, parent: Node3D, hover_only: bool = false) -> void:
-	menu._button(id + slot, "", point, Vector2.ONE * 0.075, enabled, icon, false, parent)
+	menu._button(id + slot, "", point, Vector2.ONE * (CARD_ACTION_SIZE if hover_only else 0.075), enabled, icon, false, parent)
 	var button: Dictionary = menu._buttons.back()
 	button.list_row = menu.ROW_BASE + slot
 	button.hover_disabled = not enabled
@@ -350,7 +352,6 @@ func decorate_row(slot: int, row: Dictionary, centre: Vector2, grid: bool, paren
 		_hover_plane(parent, centre)
 		var tile: Array = menu._buttons.filter(func(button): return button.target == menu.ROW_BASE + slot)
 		# Their tooltips are known now; the buttons come with the first hover.
-		menu._tips[PLAY_ROW + slot] = menu.I18n.t("Location unavailable" if folder and location.is_empty() else "Open" if folder else "Play")
 		if not folder: menu._tips[DIRECTORY_ROW + slot] = menu.I18n.t("Open location" if not location.is_empty() else "Location unavailable")
 		menu._tips[REMOVE_ROW + slot] = menu.I18n.t(_remove_tip(row))
 		_pending_actions[menu.ROW_BASE + slot] = {"tile": tile.back().node if not tile.is_empty() else null,
@@ -439,13 +440,12 @@ func _submit() -> void:
 
 func action(id: int) -> bool:
 	if not active() and home():
-		for base in [PLAY_ROW, DIRECTORY_ROW, REMOVE_ROW, SELECT_ROW]:
+		for base in [DIRECTORY_ROW, REMOVE_ROW, SELECT_ROW]:
 			if id < base or id >= base + 64: continue
 			var index: int = menu._row_index(id - base)
 			if index >= menu.rows.size(): return true
 			var row: Dictionary = menu.rows[index].duplicate(true)
-			if base == PLAY_ROW: menu._choose(row)
-			elif base == DIRECTORY_ROW: open_location(row)
+			if base == DIRECTORY_ROW: open_location(row)
 			elif base == REMOVE_ROW:
 				if home_tab == 1 and menu.view_mode == "grid": _toggle_card_favorite(row)
 				else: _remove_rows([row])

@@ -35,7 +35,7 @@ func _check(condition: bool, message: String) -> void:
 		_failed += 1
 		print("FAILED: ", message)
 
-func _export(path: String, rigged: bool) -> bool:
+func _export(path: String, rigged: bool, animated: bool = true) -> bool:
 	var model := Node3D.new()
 	var part := MeshInstance3D.new()
 	part.name = "Model"
@@ -61,7 +61,7 @@ func _export(path: String, rigged: bool) -> bool:
 		part.mesh = surface.commit()
 		part.skin = rig.create_skin_from_rest_transforms()
 		part.skeleton = NodePath("../Rig")
-
+	if rigged and animated:
 		var player := AnimationPlayer.new()
 		model.add_child(player)
 		var library := AnimationLibrary.new()
@@ -132,7 +132,8 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(directory)
 	var glb := directory.path_join("rig.glb")
 	var static_glb := directory.path_join("box.glb")
-	_check(_export(glb, true) and _export(static_glb, false), "Original weighted rig and box export")
+	var pose_glb := directory.path_join("pose-only.glb")
+	_check(_export(glb, true) and _export(static_glb, false) and _export(pose_glb, true, false), "Original weighted rigs and box export")
 	if not FileAccess.file_exists(glb):
 		_finish()
 		return
@@ -232,10 +233,12 @@ func _run() -> void:
 	_check(viewer.animation.random and viewer.animation.position() == 0 and not viewer.animation.playing(),
 		"Reset pauses at the current random clip's first frame")
 	_speed_cases(viewer)
+	await _joint_cases(viewer, rig)
 
 	viewer.command("next", null)
 	_check(await _loaded(viewer) and viewer.animation.snapshot().is_empty() and _bar._seek_target < 0 and _bar._speed_target < 0,
 		"Static GLB shows no transport or speed controls")
+	_check(not viewer.joints.available() and not _position(Bar.JOINT_EDIT).is_finite(), "A static box has no joint edit entry")
 	viewer.command("previous", null)
 	_check(await _loaded(viewer) and viewer.item().cached and viewer.animation.snapshot().clips == state.clips, "Reopen restores animated cache")
 	_check(is_equal_approx(viewer.animation.player.speed_scale, 1.0), "The reopened model starts at normal speed")
@@ -243,6 +246,23 @@ func _run() -> void:
 	_bar.press_pointer("right_hand", at[0], at[1], true)
 	viewer.close()
 	_check(viewer.animation.player == null and not _bar.has_pointer_capture(), "Close releases playback and input")
+	viewer.open(_row(pose_glb))
+	_check(await _loaded(viewer) and viewer.animation.player == null and viewer.joints.available()
+		and _click(Bar.JOINT_EDIT) and viewer.joints.editing, "A skinned GLB without clips can also enter joint editing")
+	viewer.command("joint_select", 0)
+	viewer.command("joint_rotate_z", {"source_uri": 0, "value": 19.0})
+	var static_rig: Skeleton3D = viewer.item().node.find_children("*", "Skeleton3D", true, false)[0]
+	var static_turn := static_rig.get_bone_pose_rotation(0)
+	viewer.command("pose_save", "Pose without animation")
+	viewer.close()
+	viewer.open(_row(pose_glb))
+	_check(await _loaded(viewer) and viewer.animation.player == null, "Reopen a rig without a clip")
+	viewer.command("joint_edit", null)
+	viewer.command("pose_pick", "Pose without animation")
+	static_rig = viewer.item().node.find_children("*", "Skeleton3D", true, false)[0]
+	_check(static_rig.get_bone_pose_rotation(0).is_equal_approx(static_turn) and not static_turn.is_equal_approx(Quaternion.IDENTITY),
+		"A saved static skeleton pose is restored without an animation player")
+	viewer.close()
 
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
@@ -250,6 +270,7 @@ func _run() -> void:
 		_check(await _loaded(viewer), "External GLB opens by the same route")
 		var external := viewer.animation.snapshot()
 		_check(external.get("clips", []).size() >= 2, "External GLB keeps multiple skeletal clips")
+		_check(viewer.joints.available() and _position(Bar.JOINT_EDIT).is_finite(), "External GLB exposes joint editing")
 		if external.get("clips", []).size() >= 2:
 			print("External GLB clips: ", external.clips)
 			var external_rig: Skeleton3D = viewer.item().node.find_children("*", "Skeleton3D", true, false)[0]
@@ -285,6 +306,7 @@ func _run() -> void:
 	library.queue_free()
 	await process_frame
 	await _decor_cases(directory, glb)
+	await _named_pose_cases(directory, glb)
 	_finish()
 
 func _speed_cases(viewer: Viewer) -> void:
@@ -317,6 +339,130 @@ func _speed_cases(viewer: Viewer) -> void:
 	animation.set_speed(0.5)
 	_check(_click(Bar.ANIMATION_RESET) and animation.position() == 0 and not animation.playing()
 		and is_equal_approx(animation.player.speed_scale, 0.5), "Timeline reset leaves the selected speed alone")
+
+func _joint_cases(viewer: Viewer, rig: Skeleton3D) -> void:
+	viewer.animation.select(&"Bend")
+	viewer.animation.seek(0.4, true)
+	viewer.animation.set_playing(true)
+	var paused_at := viewer.animation.position()
+	var joint := rig.find_bone("Joint")
+	var root_bone := rig.get_bone_parent(joint)
+	var joint_before := rig.get_bone_pose_rotation(joint)
+	var root_before := rig.get_bone_pose_rotation(root_bone)
+	var eye := viewer._head().origin
+	var aim := [eye, Vector3.FORWARD]
+	viewer.ray_provider = func(_hand): return aim
+	_check(viewer.joints.hit(eye, Vector3.FORWARD) < 0 and not viewer.joints.visible, "World joints are inactive in normal viewing")
+	_check(_click(Bar.JOINT_EDIT) and viewer.joints.editing and viewer.joints.visible and viewer.props.controller_grips_only,
+		"The joint editor reserves prop grabbing for controller grips")
+	await process_frame
+	await process_frame
+	_check(not viewer.animation.playing() and is_equal_approx(viewer.animation.position(), paused_at) and _bar._seek_target < 0,
+		"Editing freezes the current animation frame and hides transport controls")
+	var joint_point := rig.global_transform * rig.get_bone_global_pose(joint).origin
+	aim[1] = (joint_point - eye).normalized()
+	_check(viewer.press_space("right_hand") and viewer.joints.selected >= 0 and not viewer.spinning("right_hand")
+		and viewer.joint_pointer(aim).is_equal_approx(joint_point), "The world ray selects the joint instead of turning the model")
+	if viewer.joints.selected < 0:
+		viewer.back()
+		return
+	viewer.release_space("right_hand")
+	var selected := viewer.joints.selected
+	_check(rig.get_bone_pose_rotation(joint).is_equal_approx(joint_before), "Tapping only selects the joint")
+	var node := viewer.item().node as Node3D
+	var model_before := node.global_transform
+	viewer.press_space("right_hand")
+	var root_point := rig.global_transform * rig.get_bone_global_pose(root_bone).origin
+	aim[1] = (root_point - eye).normalized()
+	viewer.press_space("left_hand", true)
+	viewer._process(0.016)
+	var turned := rig.get_bone_pose_rotation(joint)
+	_check(viewer.joints.selected == selected and viewer.editing_drag("right_hand") and not viewer.editing_drag("left_hand")
+		and turned.angle_to(joint_before) > 0.1, "A trigger swing across another marker turns the original joint; the other hand cannot steal it")
+	_check(node.global_transform.is_equal_approx(model_before) and rig.get_bone_pose_rotation(root_bone).is_equal_approx(root_before),
+		"The joint turns without rotating the model or its parent")
+	var x_angle := roundi(viewer.joints.selected_angles().x)
+	var x_label: String = _bar._choices.sliders[_joint_slider("joint_rotate_x")].label.text
+	_check(x_angle != 0 and x_label.to_int() == x_angle, "The joint slider follows the dragged rotation on screen")
+	viewer.cancel_space("right_hand")
+	aim[1] = (joint_point - eye).normalized()
+	viewer._process(0.016)
+	_check(not viewer.editing_drag() and rig.get_bone_pose_rotation(joint).is_equal_approx(turned), "Cancelling holds the last pose")
+	_check(_click(Bar.JOINT_RESET) and rig.get_bone_pose_rotation(joint).is_equal_approx(joint_before), "Reset restores the frame before the drag")
+	viewer.press_space("right_hand", true)
+	aim[0] = eye + Vector3(0.12, 0, 0)
+	viewer._process(0.016)
+	turned = rig.get_bone_pose_rotation(joint)
+	_check(turned.angle_to(joint_before) > 0.04, "Translating a pinch sideways with constant aim also turns a joint")
+	viewer.release_space("right_hand")
+	aim[0] = eye
+	aim[1] = Vector3.FORWARD.rotated(Vector3.UP, 0.85)
+	viewer.press_space("right_hand")
+	_check(not viewer.editing_drag(), "A controller trigger in empty editing space does not turn the model")
+	viewer.press_space("right_hand", true)
+	aim[1] = (aim[1] as Vector3).rotated(Vector3.RIGHT, 0.22)
+	viewer._process(0.016)
+	_check(not node.global_basis.y.is_equal_approx(model_before.basis.y) and node.global_position.is_equal_approx(model_before.origin)
+		and turned.is_equal_approx(rig.get_bone_pose_rotation(joint)), "An empty pinch tilts the model around its centre and keeps the edited pose")
+	viewer.release_space("right_hand")
+	node.global_basis = Basis(Vector3.FORWARD, 0.6) * model_before.basis.scaled(Vector3.ONE * 0.75)
+	viewer._process(0.016)
+	var marked := rig.global_transform * rig.get_bone_global_pose(joint)
+	aim[1] = (marked.origin - eye).normalized()
+	var axis := (aim[1] as Vector3).cross(Vector3.UP).normalized()
+	viewer.press_space("right_hand")
+	aim[1] = (aim[1] as Vector3).rotated(axis, 0.16)
+	viewer._process(0.016)
+	var expected := Basis(axis, -0.16 * Viewer.SPIN_GAIN) * marked.basis.orthonormalized()
+	var actual := (rig.global_transform * rig.get_bone_global_pose(joint)).basis.orthonormalized()
+	_check(actual.get_rotation_quaternion().angle_to(expected.get_rotation_quaternion()) < 0.003,
+		"A drag stays aligned with the view after tilting and scaling the model")
+	viewer.ray_provider = func(_hand): return null
+	viewer._process(0.016)
+	_check(not viewer.editing_drag(), "Losing the ray ends the drag before another ray can move the limb")
+	viewer.ray_provider = func(_hand): return aim
+	node.global_transform = model_before
+	viewer._process(0.016)
+	_click(Bar.JOINT_RESET)
+	var slider := _joint_slider("joint_rotate_x")
+	var at := _slider_ray(slider, 0.5)
+	_bar.press_pointer("right_hand", at[0], at[1], true)
+	at = _slider_ray(slider, 0.75)
+	_bar.update_pointer("right_hand", at[0], at[1], true)
+	_check(is_equal_approx(rig.get_bone_pose_rotation(joint).angle_to(joint_before), PI / 2), "Dragging X turns the selected bone locally")
+	_bar.release_pointer("right_hand", at[0], at[1], true)
+	_check(rig.get_bone_pose_rotation(root_bone).is_equal_approx(root_before), "Editing the child leaves its parent rotation unchanged")
+	aim[1] = (root_point - eye).normalized()
+	viewer.press_space("right_hand")
+	viewer.release_space("right_hand")
+	at = _slider_ray(_joint_slider("joint_rotate_z"), 0.75)
+	_bar.press_pointer("right_hand", at[0], at[1], true)
+	_bar.release_pointer("right_hand", at[0], at[1], true)
+	var moved := rig.global_transform * rig.get_bone_global_pose(joint).origin
+	_check(not moved.is_equal_approx(joint_point), "Parent rotation moves its child joint in world space")
+	_check(_click(Bar.JOINT_RESET) and rig.get_bone_pose_rotation(root_bone).is_equal_approx(root_before)
+		and not rig.get_bone_pose_rotation(joint).is_equal_approx(joint_before), "Reset joint restores just the selected rotation")
+	viewer.back()
+	_check(not viewer.joints.editing and not viewer.joints.visible and viewer.props.active and not viewer.animation.playing()
+		and not rig.get_bone_pose_rotation(joint).is_equal_approx(joint_before), "Back returns to paused viewing with the edited pose")
+	_check(_click(Bar.JOINT_EDIT) and _click(Bar.JOINT_RESET_ALL)
+		and rig.get_bone_pose_rotation(joint).is_equal_approx(joint_before), "Reset pose restores the whole captured frame after reopening")
+	_check(_click(_bar._choices.BASE), "The joint list opens without needing a clear line of sight")
+	var root_choice := -1
+	for target in _bar._choices.targets:
+		if _bar._choices.targets[target].get("value", -1) == root_bone: root_choice = target
+	_check(_click(root_choice) and viewer.joint_pointer(aim).is_equal_approx(root_point), "The list can select a joint directly")
+	at = _slider_ray(_joint_slider("joint_rotate_y"), 0.75)
+	_bar.press_pointer("right_hand", at[0], at[1], true)
+	_bar.release_pointer("right_hand", at[0], at[1], true)
+	_check(_click(Bar.JOINT_DONE) and _click(Bar.ANIMATION_PLAY) and viewer.animation.playing()
+		and rig.get_bone_pose_rotation(root_bone).is_equal_approx(root_before), "Playing again clears manual offsets, including unanimated joints")
+	viewer.animation.set_playing(false)
+
+func _joint_slider(key: String) -> int:
+	for target in _bar._choices.sliders:
+		if _bar._choices.targets[target].key == key: return target
+	return -1
 
 func _wait_decor(decor: Node) -> void:
 	var deadline := Time.get_ticks_msec() + 5000
@@ -416,6 +562,122 @@ func _decor_cases(directory: String, glb: String) -> void:
 		and decor.props.items[0].model_animation.clip == &"Bend" and decor.props.items[0].model_animation.playing()
 		and decor.props.items[1].model_animation.clip == &"Shift" and decor.props.items[1].model_animation.playing(),
 		"Returning to the original scene restarts each copy with its own saved clip")
+	host.queue_free()
+	await process_frame
+
+func _named_pose_cases(directory: String, glb: String) -> void:
+	var host := DecorHost.new()
+	root.add_child(host)
+	host.add_child(host.xr_origin)
+	host.xr_origin.add_child(host.xr_camera)
+	var decor := Decor.new()
+	host.add_child(decor)
+	decor.library.directory = directory.path_join("poses-library")
+	decor.props.cache_dir = directory.path_join("poses-cache")
+	decor.setup(host)
+	decor.present(false, false)
+	var viewer := Viewer.new()
+	host.model_viewer = viewer
+	host.add_child(viewer)
+	viewer.setup(host, decor.library, decor)
+	viewer.open(_row(glb))
+	_check(await _loaded(viewer), "Rig opens for saving poses through the catalogue")
+	if viewer.item().is_empty(): return
+	_bar = viewer.bar
+	var id := viewer.current
+	var rig: Skeleton3D = viewer.item().node.find_children("*", "Skeleton3D", true, false)[0]
+	var bone := rig.find_bone("Root")
+	var animated := rig.find_bone("Joint")
+	viewer.command("animation_clip", "clip:Bend")
+	viewer.command("animation_seek", {"source_uri": id, "value": 0.65})
+	var frame := rig.get_bone_pose_rotation(animated)
+	_click(Bar.JOINT_EDIT)
+	viewer.command("joint_select", bone)
+	viewer.command("joint_rotate_x", {"source_uri": bone, "value": 34.0})
+	var sit := rig.get_bone_pose_rotation(bone)
+	_check(_click(Bar.POSE_SAVE) and viewer.bar.view == "pose_name" and _click(Bar.POSE_NAME), "Save pose opens a name field on the ray menu")
+	viewer.bar.editor.set_text("pose_name", "坐姿")
+	_check(_click(Bar.POSE_CONFIRM) and not viewer.joints.editing and decor.library.items[id].get("poses", {}).has("坐姿")
+		and decor.library.items[id].kept, "A named pose keeps the model in My items")
+	if not decor.library.items[id].get("poses", {}).has("坐姿"):
+		host.queue_free()
+		return
+	_click(Bar.JOINT_EDIT)
+	viewer.command("joint_select", bone)
+	viewer.command("joint_rotate_x", {"source_uri": bone, "value": -26.0})
+	var wave := rig.get_bone_pose_rotation(bone)
+	viewer.command("pose_save", "招手")
+	_click(Bar.JOINT_EDIT)
+	viewer.command("pose_pick", "坐姿")
+	viewer.command("joint_select", bone)
+	viewer.command("joint_rotate_x", {"source_uri": bone, "value": 50.0})
+	_check(_click(Bar.POSE_CANCEL) and not viewer.joints.editing and rig.get_bone_pose_rotation(bone).is_equal_approx(wave),
+		"Cancel undoes both loading a different preset and changing a joint")
+	viewer.close()
+	decor.library.load_catalog()
+	var menu := SceneryMenu.new()
+	var backgrounds := BackgroundLibrary.new()
+	host.add_child(backgrounds)
+	menu.library = backgrounds
+	menu.state_provider = func(_mode): return {"choice": "dark", "scene_decor": decor.snapshot()}
+	menu.command.connect(func(op: String, v: Variant):
+		if op == "decor_put": decor.put(v.id, v.pose))
+	host.add_child(menu)
+	_bar = menu
+	menu.visible = true
+	menu.show_decor()
+	_check(_click(menu.CARD) and menu.modal == "decor_pose", "A decoration card offers that model's named poses")
+	_check(_click(menu.choices.BASE), "Ray opens placement pose picker")
+	for target in menu.choices.targets:
+		if menu.choices.targets[target].get("value") == "坐姿":
+			_click(target)
+			break
+	_check(menu.place_pose == "坐姿" and _click(DecorView.PLACE_POSE), "Ray places the chosen pose")
+	decor.put(id, "招手")
+	await _wait_decor(decor)
+	if decor.props.items.size() != 2:
+		_check(false, "Two posed copies arrive")
+		host.queue_free()
+		return
+	viewer.open({"id": id})
+	_check(await _loaded(viewer), "Saved model reopens from My items")
+	_bar = viewer.bar
+	viewer.command("joint_edit", null)
+	var pose_target := -1
+	for target in viewer.bar._choices.targets:
+		if viewer.bar._choices.targets[target].get("key") == "pose_pick": pose_target = target
+	_check(_click(pose_target), "Ray opens saved poses in the joint editor")
+	for target in viewer.bar._choices.targets:
+		if viewer.bar._choices.targets[target].get("value") == "坐姿":
+			_click(target)
+			break
+	rig = viewer.item().node.find_children("*", "Skeleton3D", true, false)[0]
+	_check(rig.get_bone_pose_rotation(bone).is_equal_approx(sit) and rig.get_bone_pose_rotation(animated).is_equal_approx(frame),
+		"A saved pose includes the frozen animation frame as well as manual edits")
+	var old_ref: String = decor.library.items[id].poses["坐姿"]
+	viewer.command("joint_select", bone)
+	viewer.command("joint_rotate_y", {"source_uri": bone, "value": 61.0})
+	var revised := rig.get_bone_pose_rotation(bone)
+	viewer.command("pose_save", "坐姿")
+	_check(old_ref != decor.library.items[id].poses["坐姿"] and decor.library.items[id].poses.size() == 2, "Updating a name points it to a new revision")
+	viewer.close()
+	var offset := Vector3(0.3, 0.5, -1.5)
+	decor.props.items[1].node.position = offset
+	decor.props.arranged.emit()
+	host.background.choice = "belfast"
+	decor.present(false, false)
+	decor.library.load_catalog()
+	host.background.choice = "dark"
+	decor.present(false, false)
+	await _wait_decor(decor)
+	decor.put(id, "坐姿")
+	await _wait_decor(decor)
+	_check(decor.props.items.size() == 3 and decor.props.items[1].node.position.is_equal_approx(offset), "Separate placements survive a scene and catalogue reload")
+	for i in mini(3, decor.props.items.size()):
+		var item: Dictionary = decor.props.items[i]
+		rig = item.node.find_children("*", "Skeleton3D", true, false)[0]
+		_check(rig.get_bone_pose_rotation(bone).is_equal_approx([sit, wave, revised][i]) and rig.get_bone_pose_rotation(animated).is_equal_approx(frame)
+			and not item.model_animation.playing(), "Placement %d holds its own saved frame and joint angles" % i)
 	host.queue_free()
 	await process_frame
 

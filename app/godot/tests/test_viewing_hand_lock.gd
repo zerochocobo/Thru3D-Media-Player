@@ -5,6 +5,8 @@ const Gesture := preload("res://scripts/hand_lock_gesture.gd")
 const Watch := preload("res://scripts/wrist_watch_logic.gd")
 const Menu := preload("res://scripts/player_menu.gd")
 const Hand := preload("res://scripts/hand_pointer.gd")
+const Library := preload("res://scripts/library_menu.gd")
+const BrowserFixture := preload("res://tests/test_web_browser_panel.gd")
 var checks := 0
 var failures: Array[String] = []
 
@@ -24,6 +26,8 @@ class Harness extends Main:
 class Pip extends RefCounted:
 	var cancels := 0
 	func cancel_pointer(_hand: String) -> void: cancels += 1
+	func active() -> bool: return false
+	func release(_hand: String, _ray: Variant = null) -> bool: return false
 
 class Cinema extends RefCounted:
 	func active(_viewer: Node) -> bool: return false
@@ -43,12 +47,19 @@ class Viewer extends Node3D:
 	var media := {"state": "playing", "session_id": 1}
 	var geometry := 1
 	var pip := Pip.new()
+	var disc := {"menu_session": false}
 	var cinema := Cinema.new()
 	var plays := 0
 	var seeks := 0
 	func set_corner_hover(_corner: int) -> void: pass
 	func toggle_play() -> void: plays += 1
 	func seek_absolute(_position: int) -> void: seeks += 1
+
+## Godot leaves a new tracker's joint flags uninitialised; random ones read as a tracked pinch point.
+static func hand_tracker() -> XRHandTracker:
+	var tracker := XRHandTracker.new()
+	for joint in XRHandTracker.HAND_JOINT_MAX: tracker.set_hand_joint_flags(joint, 0)
+	return tracker
 
 func check(ok: bool, label: String) -> void:
 	checks += 1
@@ -184,7 +195,7 @@ func integration_cases() -> void:
 	main.xr_camera = XRCamera3D.new(); main.xr_origin.add_child(main.xr_camera); main.xr_camera.position.y = 1.6
 	main.hand_pointers["right_hand"] = preload("res://scripts/hand_pointer.gd").new()
 	main.hand_pointers["left_hand"] = preload("res://scripts/hand_pointer.gd").new()
-	var optical := XRHandTracker.new(); optical.name = "/user/hand_tracker/right"
+	var optical := hand_tracker(); optical.name = "/user/hand_tracker/right"
 	optical.has_tracking_data = true; optical.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
 	XRServer.add_tracker(optical)
 	var aim := XRControllerTracker.new(); aim.name = "/user/fbhandaim/right"
@@ -242,7 +253,7 @@ func integration_cases() -> void:
 	check(not main.hand_lock.locked and not menu.visible and not main._video_control_tap.size(), "Release recovers without clicking through or opening controls")
 	check(not main.settings.get_value("watch", "enabled") and not main.wrist_watch.visible, "Recovery preserves hidden watch preference")
 	main.hand_lock.set_locked(true)
-	var left := XRHandTracker.new(); left.name = "/user/hand_tracker/left"
+	var left := hand_tracker(); left.name = "/user/hand_tracker/left"
 	left.has_tracking_data = true; left.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
 	XRServer.add_tracker(left)
 	main.hand_pointers.left_hand.ray = [Vector3(-0.2, 1.64, -0.35), Vector3.FORWARD]
@@ -306,8 +317,94 @@ func integration_cases() -> void:
 	XRServer.remove_tracker(optical); XRServer.remove_tracker(controller)
 	main.wrist_watch.free(); main.xr_origin.free(); menu.free(); viewer.free(); main.free()
 
+## The browser footer's lock: hidden-frame placement, bare-hand hold, recovery and its own scope.
+func browser_cases() -> void:
+	var library := Library.new(); root.add_child(library)
+	var platform := BrowserFixture.Platform.new(); library.attach_platform(platform); library.toggle()
+	library._activate(Library.NAV_BASE + Library.Section.WEB); library.set_process(false)
+	var browser: RefCounted = library.web_browser; browser.open("https://example.com/page"); browser.tick()
+	var page: Node3D = browser.windows[1]; page.set_process(false)
+	var footer: Node3D = page.effect_controls
+	var main := Harness.new(); var viewer := Viewer.new(); main.video = viewer
+	main.recent_menu = library; main.test_menu = page
+	main.xr_origin = XROrigin3D.new(); root.add_child(main.xr_origin)
+	main.xr_camera = XRCamera3D.new(); main.xr_origin.add_child(main.xr_camera); main.xr_camera.position.y = 1.6
+	for side in ["left_hand", "right_hand"]: main.hand_pointers[side] = Hand.new()
+	main.hand_lock.connect_browser()
+	var optical := hand_tracker(); optical.name = "/user/hand_tracker/right"
+	optical.has_tracking_data = true; optical.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	XRServer.add_tracker(optical)
+	var aim := XRControllerTracker.new(); aim.name = "/user/fbhandaim/right"
+	aim.set_input("index_pinch", false); XRServer.add_tracker(aim)
+	var has_lock := func(): return footer._buttons.any(func(b): return b.target == footer.HAND_LOCK)
+	footer.sync(1000); footer.visible = true
+	check(not has_lock.call(), "Browser with its frame shown has no hand lock")
+	footer._activate(footer.CHROME); footer.sync(1000); footer.visible = true
+	check(has_lock.call(), "Hiding the frame offers the hand lock")
+	var button: Dictionary = footer._buttons.filter(func(b): return b.target == footer.HAND_LOCK)[0]
+	var frame: Dictionary = footer._buttons.filter(func(b): return b.target == footer.CHROME)[0]
+	check(button.rect.end.x < frame.rect.position.x and is_equal_approx(button.rect.get_center().y, frame.rect.get_center().y), "The lock sits left of the frame button")
+	check(footer.reveal_bounds().encloses(button.rect.grow(-0.001)), "Pointing at the lock keeps the footer awake")
+	var place := Transform3D(footer.global_basis.orthonormalized(), button.node.global_position + footer.global_basis.z.normalized() * 0.4)
+	aim.set_pose("default", place, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	for i in 3: main._update_hand_input(0.02)
+	page.picture_settings = true
+	aim.set_input("index_pinch", true)
+	for i in 25: main._update_hand_input(0.02)
+	check(not main.hand_lock.locked and footer.hand_lock_ring.visible, "Holding the browser lock fills its ring first")
+	aim.set_input("index_pinch", false); main._update_hand_input(0.02)
+	check(not main.hand_lock.locked and not footer.hand_lock_ring.visible, "A short pinch does not lock the browser")
+	main._update_hand_input(0.02); aim.set_input("index_pinch", true)
+	for i in 60: main._update_hand_input(0.02)
+	check(main.hand_lock.effective() and browser.hand_locked and not page.picture_settings, "A held pinch locks the browser and closes its popup")
+	var events: int = platform.pointers.size()
+	aim.set_input("index_pinch", false)
+	for i in 3: main._update_hand_input(0.02)
+	var layout: Dictionary = page.page_layout()
+	aim.set_pose("default", Transform3D(layout.pose.basis.orthonormalized(), layout.pose * Vector3(0, 0, 0.8)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	for down in [true, false]:
+		aim.set_input("index_pinch", down)
+		for i in 3: main._update_hand_input(0.02)
+	check(main._ray("right_hand") == null and platform.pointers.size() == events, "A locked hand has no ray and cannot click the page")
+	check(not main.hand_lock.blocked("left_hand"), "An absent hand or controller is not locked")
+	footer.sync(2000)
+	footer._activate(footer.CHROME); footer.sync(2000)
+	check(has_lock.call() and main.hand_lock.effective(), "Showing the frame keeps the page locked and the lock in reach of a controller")
+	footer._activate(footer.HAND_LOCK)
+	check(not main.hand_lock.locked and not browser.hand_locked, "A controller click unlocks the browser")
+	footer._activate(footer.CHROME); footer.sync(2100); footer._activate(footer.HAND_LOCK)
+	check(main.hand_lock.effective(), "A controller click locks the browser")
+	aim.set_pose("default", Transform3D(Basis.IDENTITY, Vector3(0.1, 1.0, -0.3)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	for i in 3: main._update_hand_input(0.02)
+	var p := Vector3(0.2, 1.64, -0.35)
+	aim.set_pose("default", Transform3D(Basis.looking_at((Vector3(0.16, 1.63, -0.58) - p).normalized()), p), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	for i in 30: main._update_hand_input(0.02)
+	check(main.hand_lock.recovery.shown and main.hand_lock.recovery.armed, "A raised hand gets the unlock target in the browser")
+	aim.set_input("index_pinch", true)
+	for i in 55: main._update_hand_input(0.02)
+	aim.set_input("index_pinch", false); main._update_hand_input(0.02)
+	check(not main.hand_lock.locked and not browser.hand_locked and platform.pointers.size() == events, "The held pinch unlocks the browser without clicking the page")
+	aim.set_pose("default", Transform3D(layout.pose.basis.orthonormalized(), layout.pose * Vector3(0, 0, 0.8)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	for down in [false, true, false]:
+		aim.set_input("index_pinch", down)
+		for i in 3: main._update_hand_input(0.02)
+	check(platform.pointers.size() > events, "The same pinch clicks the page once unlocked")
+	# Each view keeps its own lock.
+	main.test_menu = null; library.visible = false
+	main.hand_lock.set_locked(true)
+	check(main.hand_lock.effective(), "Watching a video locks as before")
+	library.visible = true; main.test_menu = page
+	check(not main.hand_lock.effective() and not browser.hand_locked, "A video's lock leaves the browser usable")
+	main.hand_lock.set_locked(true); main.test_menu = library
+	check(not main.hand_lock.effective(), "A menu over the browser stays usable")
+	main.test_menu = page; check(main.hand_lock.effective(), "Back on the page the lock holds")
+	browser.close(); main.test_menu = null; main.hand_lock.sync_context()
+	check(not browser.hand_locked and main.hand_lock.locks.keys() == ["video"], "Closing the browser forgets its lock only")
+	XRServer.remove_tracker(optical); XRServer.remove_tracker(aim)
+	main.recent_menu = null; main.xr_origin.free(); viewer.free(); main.free(); library.free(); platform.free()
+
 func _run() -> void:
-	gesture_cases(); wrist_cases(); cancellation_cases(); integration_cases()
+	gesture_cases(); wrist_cases(); cancellation_cases(); integration_cases(); browser_cases()
 	for failure in failures: push_error(failure)
 	print("Viewing hand lock: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

@@ -204,14 +204,14 @@ func folder_checks(menu: Node3D, store: RefCounted) -> void:
 			if mode == "grid":
 				var tile: Dictionary = menu._buttons.filter(func(button):return button.target == menu.ROW_BASE + index)[0]
 				menu.update_pointer("right_controller", tile.node.to_global(Vector3(0, -0.08, 0.6)), -tile.node.global_basis.z, true)
-				check(menu._buttons.filter(func(button):return button.get("collection_hover", -1) == menu.ROW_BASE + index and button.node.visible).size() == 2, "Folder hover offers only Open and Remove favorite")
-				tap(menu, menu.collections.PLAY_ROW + index)
+				check(menu._buttons.filter(func(button):return button.get("collection_hover", -1) == menu.ROW_BASE + index and button.node.visible).size() == 1, "Folder hover offers only Remove favorite")
+				tap(menu, menu.ROW_BASE + index)
 			else:
 				var controls: Array = menu._buttons.filter(func(button):return button.target in [menu.ROW_BASE + index, menu.collections.SELECT_ROW + index, menu.collections.REMOVE_ROW + index])
 				for i in controls.size():
 					for j in range(i + 1, controls.size()): check(not controls[i].rect.intersects(controls[j].rect), "Wider folder rows keep independent checkbox and star hit regions")
 				tap(menu, menu.ROW_BASE + index)
-			check(menu.section == menu.Section.LOCAL and source.calls.back() == "/Series", "Folder body and the remaining hover action open the saved directory")
+			check(menu.section == menu.Section.LOCAL and source.calls.back() == "/Series", "The middle of a folder card or row opens the saved directory")
 			menu.collections.action(menu.collections.RETURN_HOME)
 		store.remove(uri)
 	menu._local_volumes = []; menu.set_compact(false); menu.attach_platform(null)
@@ -242,8 +242,14 @@ func run() -> void:
 	var tile: Dictionary = menu._buttons.filter(func(b):return b.target == menu.ROW_BASE)[0]
 	menu.update_pointer("right_controller", tile.node.to_global(Vector3(0, -0.08, 0.6)), -tile.node.global_basis.z, true)
 	check(menu._buttons.any(func(b):return b.target == menu.collections.REMOVE_ROW and b.node.visible), "Hover exposes grid actions")
-	var actions: Array = [menu.collections.PLAY_ROW, menu.collections.DIRECTORY_ROW, menu.collections.REMOVE_ROW].map(func(id):return menu._buttons.filter(func(b):return b.target == id)[0])
-	check(actions[0].rect.get_center().x < actions[1].rect.get_center().x and actions[1].rect.get_center().x < actions[2].rect.get_center().x, "Hover actions are ordered Play, Directory, Remove")
+	var actions: Array = [menu.collections.DIRECTORY_ROW, menu.collections.REMOVE_ROW].map(func(id):return menu._buttons.filter(func(b):return b.target == id)[0])
+	check(actions[0].rect.end.x < actions[1].rect.position.x, "Hover actions are ordered Directory, Remove")
+	check(actions.all(func(button): return tile.rect.encloses(button.rect)), "Hover actions stay on their card")
+	# With the actions showing, a click anywhere but the picture's upper-right corner opens the card.
+	for x in [-0.12, -0.06, 0.0, 0.06, 0.12]:
+		for y in [-0.10, -0.03, 0.04, 0.06]:
+			var target: int = int(menu.ray_hit(tile.node.to_global(Vector3(x, y, 0.6)), -tile.node.global_basis.z).get("target", -1))
+			check(target == menu.ROW_BASE, "Card opens at %.2f, %.2f (hit %d)" % [x, y, target])
 	check(actions.all(func(button):return not str(menu._tips.get(button.target, "")).is_empty()), "Every hover action has a tooltip")
 	var toggled_uri: String = str(menu.rows[0].uri)
 	var added: float = float(menu.rows[0].added)

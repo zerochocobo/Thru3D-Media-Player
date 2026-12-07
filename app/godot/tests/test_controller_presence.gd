@@ -77,6 +77,24 @@ func _initialize() -> void:
 	tracker.invalidate_pose("aim"); step.call(1)
 	check(not presence.engaged("left_hand"), "A lost controller pose releases at once")
 	XRServer.remove_tracker(joints)
+	at.call(Vector3(0.5, 1, 0))
+	presence.touch("left_hand")
+	presence.pico = false
+	check(presence.suppresses_gestures("left_hand") and not presence.suppresses_gestures("right_hand"), "Other platforms arbitrate each hand separately")
+	presence.pico = true
+	var right := XRControllerTracker.new()
+	right.name = "right_hand"
+	right.profile = tracker.profile
+	right.set_pose("aim", Transform3D.IDENTITY, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	XRServer.add_tracker(right)
+	presence.touch("right_hand")
+	step.call(40)
+	check(not presence.engaged("left_hand") and presence.suppresses_gestures("left_hand"), "The last active controller keeps both hands suppressed")
+	check(not presence.blocks_hand_route("left_hand") and not presence.blocks_hand_route("right_hand"), "Both real controllers can still deliver input")
+	right.invalidate_pose("aim")
+	presence.update("right_hand", 0.1)
+	check(not presence.controllers_only(), "Losing the last controller pose returns both hands immediately")
+	XRServer.remove_tracker(right)
 	XRServer.remove_tracker(tracker)
 	print("controller presence checks: %d, failures: %d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)

@@ -104,7 +104,7 @@ func input_checks() -> void:
 				check(photo._image_rotations[photo.local_uri] == fposmod(photo.screen_rotation,360), "Committed photo angle is remembered per image")
 	for direction in [1,-1]:
 		photo.set_screen_rotation(0); aim("right_hand")
-		var end: Vector3 = main.screen_rotation_control.to_global(Vector3(-.11,.035,0) if direction==1 else Vector3(.035,-.11,0))
+		var end: Vector3 = main.screen_rotation_control.to_global((Vector3(-.11,.035,0) if direction==1 else Vector3(.035,-.11,0)) * Rotation.ARC_SCALE)
 		main.rays.right_hand = [camera.global_position,(end-camera.global_position).normalized()]
 		main._try_screen_rotation("right_hand")
 		check(main._grab.rotate.hold_direction == direction, "Each arrow selects the corresponding repeat direction")

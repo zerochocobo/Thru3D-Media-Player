@@ -110,7 +110,7 @@ func _run() -> void:
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "overlays")[0])
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "rendering")[0])
 	var rows: Array = main.recent_menu.rows.filter(func(row): return row.has("key") and row.key not in ["watch_color", "scene_body_height"])
-	check(rows.map(func(row): return row.key) == ["color_theme", "alpha_keep_background", "hand_model", "playback_menu_depth", "display_quality", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
+	check(rows.map(func(row): return row.key) == ["color_theme", "alpha_keep_background", "hand_model", "playback_menu_depth", "display_quality", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "immersive_adjustment_gauges", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
 		"Expanded groups show each setting in order")
 	var fields := {}
 	for row in rows: fields[row.key] = row
@@ -235,6 +235,16 @@ func _run() -> void:
 	main._on_setting_changed("memory_mode", Quality.MEMORY_STANDARD)
 	check(not main.memory_saver and Quality.load_memory_choice(main.settings) == Quality.MEMORY_STANDARD, "Standard memory overrides the device and persists")
 	check(not main.recent_menu._display_rendering_rows(main._library_settings()).any(func(row): return row.get("key", "") == "qiyu_shadow_lift"), "Shadow lift is only offered on QIYU")
+	var sharp_rows := func() -> Array: return main.recent_menu._display_rendering_rows(main._library_settings()).filter(func(row): return row.get("key", "") == "qiyu_sharp")
+	check(sharp_rows.call().is_empty(), "Sharp display is only offered where it works")
+	QiyuController.sharp_supported = true
+	QiyuController.sharp = true
+	check(sharp_rows.call().size() == 1 and sharp_rows.call()[0].value == true and sharp_rows.call()[0].hint == "", "Sharp display is on by default")
+	main._on_setting_changed("qiyu_sharp", false)
+	check(sharp_rows.call()[0].value == false and sharp_rows.call()[0].hint == "Restart to apply" and QiyuController.sharp, "Sharp display waits for a restart")
+	main._on_setting_changed("qiyu_sharp", true)
+	QiyuController.sharp_supported = false
+	QiyuController.sharp = false
 	var was_runtime := QiyuController.runtime
 	QiyuController.runtime = true
 	main.video.color_grade.apply(main.video.material)

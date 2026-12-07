@@ -270,16 +270,20 @@ func (o *cloudOperation) record(stage string) {
 		provider = o.mount.provider
 	}
 	line := fmt.Sprintf("%s pid=%d rid=%d %s=%d account=%d driver=%s op=%s stage=%s elapsed_ms=%d", time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), o.id, o.owner, o.caller, mount, provider, o.op, stage, time.Since(o.start).Milliseconds())
+	sink := appendCloudTraceLocked(line)
+	cloudTrace.Unlock()
+	if sink != nil {
+		sink.Record(line)
+	}
+}
+
+func appendCloudTraceLocked(line string) RequestLogSink {
 	if len(cloudTrace.lines) == 192 {
 		copy(cloudTrace.lines, cloudTrace.lines[1:])
 		cloudTrace.lines = cloudTrace.lines[:191]
 	}
 	cloudTrace.lines = append(cloudTrace.lines, line)
-	sink := cloudTrace.sink
-	cloudTrace.Unlock()
-	if sink != nil {
-		sink.Record(line)
-	}
+	return cloudTrace.sink
 }
 
 type traceKey struct{}

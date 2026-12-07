@@ -8,6 +8,7 @@ const Props := preload("res://scripts/scene_import/scene_props.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
 const ModelAnimation := preload("res://scripts/model_viewer/model_animation.gd")
+const FrozenPose := preload("res://scripts/model_viewer/model_pose_snapshot.gd")
 ## The scenes with their own things to hold and their own load to carry.
 const BUILTIN_SCENES := ["cinema", "private_beach", "magic_cottage"]
 const THUMBNAIL_SIZE := Vector2i(384, 216)
@@ -172,6 +173,11 @@ func _props_changed() -> void:
 				item["model_animation"] = animation
 				item["animation"] = Library.animation_config(asked.get("row", {}).get("animation"))
 				_apply_animation(item)
+			var ref := str(asked.get("pose", asked.get("row", {}).get("pose", "")))
+			if not ref.is_empty():
+				item["pose"] = ref
+				if not FrozenPose.apply(item.node, library.read_pose(str(item.id), ref)):
+					error = "Could not load pose"
 		_picture(item)
 
 func _apply_animation(item: Dictionary) -> void:
@@ -204,15 +210,19 @@ func set_animation(instance: int, value: Variant) -> bool:
 		if node.get_instance_id() != instance or not item.has("model_animation"): continue
 		var animation: ModelAnimation = item.model_animation
 		if config.has("clip") and not animation.player.has_animation(StringName(config.clip)): return false
-		if item.animation == config: return true
+		if item.animation == config and not item.has("pose"): return true
 		var previous: Dictionary = item.animation
+		var previous_pose: String = item.get("pose", "")
 		var was_dirty := _dirty
+		item.erase("pose")
 		item.animation = config
 		_dirty = true
 		if not _save():
 			item.animation = previous
+			if not previous_pose.is_empty(): item["pose"] = previous_pose
 			_dirty = was_dirty
 			return false
+		if not previous_pose.is_empty(): animation.stop()
 		_apply_animation(item)
 		return true
 	return false
@@ -333,14 +343,19 @@ func let_go() -> void:
 	props.drop_all()
 
 ## Puts a copy of one of the viewer's things in front of them, and starts decorating.
-func put(id: String) -> bool:
+func put(id: String, pose_name: String = "") -> bool:
 	if not library.items.has(id): return false
 	if not available():
 		error = unavailable()
 		return false
 	error = ""
 	props.error = ""
-	_queue.append({"id": id, "local": null})
+	var next := {"id": id, "local": null}
+	if not pose_name.is_empty():
+		var ref := str(library.items[id].get("poses", {}).get(pose_name, ""))
+		if ref.is_empty(): return false
+		next["pose"] = ref
+	_queue.append(next)
 	set_decorating(true)
 	return true
 

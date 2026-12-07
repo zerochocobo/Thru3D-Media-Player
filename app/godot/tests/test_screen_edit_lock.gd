@@ -50,6 +50,44 @@ func run() -> void:
 	main._save_flat_video_defaults(true)
 	check(not guard.locked(), "Existing saved recenter settings never migrate into an edit lock")
 	guard.update(); check(not control.visible, "No permanent corner button")
+	# Watching with nothing showing: the corner neither appears nor takes the press that summons the controls.
+	for hand in ["left_hand", "right_hand"]:
+		aim(main, hand, Corner.upper_left_corner(video))
+		check(not control.visible and not guard.hit(main.rays[hand]) and not guard.press(hand), "Hidden controls leave the corner alone: " + hand)
+		main._on_controller_button("trigger_click", hand); main._on_controller_release("trigger_click", hand)
+		check(not guard.locked() and menu.visible, "That press summons the controls instead: " + hand)
+		# The controls stand clear of the corner; beside them it answers.
+		guard.update()
+		check(control.visible and guard.hit(main.rays[hand], hand), "The shown controls bring the corner back: " + hand)
+		menu.dismiss(); main._ray_reveal[hand] = true
+		var other: String = "left_hand" if hand == "right_hand" else "right_hand"
+		main.rays[other] = main.rays[hand]
+		check(guard.hit(main.rays[hand], hand) and not guard.hit(main.rays[other], other), "A grip-revealed ray reaches it, the other hand does not: " + hand)
+		main._ray_reveal.clear(); main.rays.clear(); guard.update()
+	# Beside the icon the corner resizes like the other three.
+	main._ray_reveal = {"left_hand": true, "right_hand": true}
+	var tip: Vector3 = video.panel.to_global(video.screen_corner(Corner.upper_left_corner(video))) - main.head.origin
+	var beside := tip.normalized().rotated(Vector3.UP, -0.05)
+	main.rays.right_hand = [main.head.origin, beside]; guard.update(); main._update_corner_hover()
+	check(video.corner_at(main.head.origin, beside) == Corner.upper_left_corner(video) and not control.visible and not guard.press("right_hand"), "Pointing beside the lock icon is not the lock")
+	check(video.hovered_corner == Corner.upper_left_corner(video), "That ring shows the resize bracket")
+	aim(main, "right_hand", Corner.upper_left_corner(video)); main._update_corner_hover()
+	check(control.visible and video.hovered_corner == -1, "On the icon the lock replaces the bracket")
+	guard.press("right_hand"); main.rays.right_hand = [main.head.origin, beside]; guard.update()
+	check(not guard.capture.cancelled, "A shaking trigger press may drift off the icon")
+	guard.release("right_hand")
+	check(guard.locked(), "and still counts")
+	main._ray_reveal.clear(); main.rays.clear(); guard.reveal_until = 0; guard.update()
+	aim(main, "right_hand", Corner.upper_left_corner(video))
+	check(not control.visible, "A locked screen keeps its corner quiet too")
+	main.rays.right_hand = [main.head.origin, beside]; main._zoom_video(0.02, "left_hand"); guard.update()
+	check(control.visible, "A blocked attempt shows where to unlock")
+	aim(main, "right_hand", Corner.upper_left_corner(video))
+	guard.press("right_hand"); guard.release("right_hand")
+	check(not guard.locked(), "and that lock can be clicked with no controls showing")
+	main.stick_controls.suspend(); guard.reveal_until = 0; guard.notice_until = 0; guard.attempts.clear()
+	main.rays.clear(); guard.update()
+	main._ray_reveal = {"left_hand": true, "right_hand": true}
 	for angle in [0.0, 90.0, -90.0, 180.0]:
 		video.set_screen_rotation(angle)
 		for hand in ["left_hand", "right_hand"]:

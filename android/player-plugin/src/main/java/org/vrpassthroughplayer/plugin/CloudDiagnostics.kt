@@ -20,6 +20,20 @@ internal object CloudRequestTrail {
             time != null && time >= since && "Thru3DCloud" in it
         }.joinToString("\n")
     }
+    fun baiduBufferingHistory(cloudHistory: String): String {
+        val first = cloudHistory.lineSequence().filter { "baidu_read layer=" in it }
+            .mapNotNull { line ->
+                val stamp = line.trimStart().substringBefore(' ')
+                stamp.toDoubleOrNull() ?: runCatching { java.time.Instant.parse(stamp).toEpochMilli() / 1000.0 }.getOrNull()
+            }.minOrNull() ?: return ""
+        val log = runCatching {
+            DiagnosticLogs.logcat(android.os.Process.myPid(), "-t", "30000", "-v", "epoch", "QuestMpvSource:I", "*:S")
+        }.getOrDefault("")
+        return log.lineSequence().filter { line ->
+            ("[cplayer] Enter buffering " in line || "[cplayer] End buffering " in line) &&
+                (line.trimStart().substringBefore(' ').toDoubleOrNull() ?: 0.0) >= first
+        }.toList().takeLast(128).joinToString("\n")
+    }
     fun record(line: String) {
         if (PlaybackPrivacy.diagnostics) runCatching { android.util.Log.i("Thru3DCloud", line) }
     }

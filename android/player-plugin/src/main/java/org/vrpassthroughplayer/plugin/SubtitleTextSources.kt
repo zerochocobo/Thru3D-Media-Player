@@ -2,7 +2,6 @@ package org.vrpassthroughplayer.plugin
 
 import java.io.Closeable
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URI
 
 /** Session-owned, memory-only UTF-8 leases. Re-encoding always starts from original
@@ -58,7 +57,7 @@ internal class SubtitleTextSources(private val detect: (ByteArray) -> List<Subti
             val uri = URI(location)
             // Raw network subtitles already have an authenticated, scoped loopback lease.
             require(uri.scheme == "http" && uri.host == "127.0.0.1" && uri.userInfo == null)
-            val connection = uri.toURL().openConnection() as HttpURLConnection
+            val connection = uri.toURL().openMediaConnection()
             connection.connectTimeout = 3000; connection.readTimeout = 8000
             connection.instanceFollowRedirects = false
             return try {

@@ -38,7 +38,7 @@ internal class RemoteMediaHttp : Closeable {
                 val status = c.responseCode
                 if (status in setOf(301, 302, 303, 307, 308)) {
                     mediaRequire(!quickProbe, "Live startup fragment redirected")
-                    target = target.resolve(c.getHeaderField("Location") ?: throw MediaServerFailure("Invalid remote media response"))
+                    target = c.getHeaderField("Location")?.let { redirectTarget(target, it) } ?: throw MediaServerFailure("Invalid remote media response")
                     release(c); redirects++
                 } else {
                     val redirect = redirectKind(redirects, uri, target)
@@ -55,11 +55,7 @@ internal class RemoteMediaHttp : Closeable {
                     Thread.sleep(1500L * ++resends)
                     continue
                 }
-                throw if (error is MediaServerFailure) error else MediaServerFailure(when (error) {
-                    is javax.net.ssl.SSLException -> "TLS certificate verification failed"
-                    is java.net.SocketTimeoutException -> "Network read timed out"
-                    else -> "Remote media unavailable"
-                }, transportError = error.javaClass.simpleName)
+                throw if (error is MediaServerFailure) error else transportFailure(error)
             }
         }
         throw MediaServerFailure("Too many redirects")
@@ -78,5 +74,13 @@ internal class RemoteMediaHttp : Closeable {
     private fun sameOrigin(a: URI, b: URI): Boolean {
         fun port(uri: URI) = if (uri.port >= 0) uri.port else if (uri.scheme == "https") 443 else 80
         return a.scheme == b.scheme && a.host?.equals(b.host, true) == true && port(a) == port(b)
+    }
+
+    companion object {
+        fun transportFailure(error: Exception) = MediaServerFailure(when (error) {
+            is javax.net.ssl.SSLException -> "TLS certificate verification failed"
+            is java.net.SocketTimeoutException -> "Network read timed out"
+            else -> "Remote media unavailable"
+        }, transportError = error.javaClass.simpleName)
     }
 }

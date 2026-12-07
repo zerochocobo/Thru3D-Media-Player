@@ -45,6 +45,21 @@ func run() -> void:
 	host.depth.auto_3d_hidden=false; host.sync_fullscreen({"tab_id":7,"navigation":3,"fullscreen":true})
 	footer.near_hands.right=true; footer.entered=0; footer.sync(1000)
 	await capture("fullscreen-menus-hidden")
+	footer.set_hand_lock_progress(0.65); await capture("hand-lock-hold")
+	browser.hand_locked=true; footer.sync(1000); await capture("hand-locked")
+	# The unlock target over the page: the page's eye-buffer hole must not clear it.
+	var hole:=MeshInstance3D.new(); hole.mesh=QuadMesh.new(); hole.mesh.size=host.page_layout().size
+	hole.material_override=ShaderMaterial.new(); hole.material_override.shader=preload("res://shaders/web_browser_hole.gdshader"); hole.material_override.render_priority=25
+	view.add_child(hole); hole.global_transform=host.page_layout().pose
+	var indicator:=preload("res://scripts/hand_lock_indicator.gd").new(); view.add_child(indicator)
+	var gesture:=preload("res://scripts/hand_lock_gesture.gd").new()
+	gesture.shown=true; gesture.hit=true; gesture.progress=.65
+	gesture.target=Transform3D(Basis.IDENTITY,Vector3(.16,-.07,-.28)); gesture.cursor=Vector3(.185,-.06,-.278)
+	indicator.sync(gesture,[Vector3(.2,-.06,0),Vector3(-.05,0,-1).normalized()],1.0)
+	await capture("hand-unlock-over-page")
+	var seen:=camera.unproject_position(indicator.cursor.global_position)
+	if view.get_texture().get_image().get_pixelv(Vector2i(seen)).get_luminance()<.5: failures.append("The page hole clears the unlock cursor")
+	browser.hand_locked=false
 	menu.free(); platform.free(); view.free()
 	for failure in failures: push_error(failure)
 	print("Browser controls render: %d images, %d failures"%[count,failures.size()])

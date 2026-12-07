@@ -13,8 +13,17 @@ const HOLD_METRES := 0.12
 const PALM_FLAGS := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID
 var _anchor := {}
 var _idle := {}
+var pico := OS.has_feature("pico")
 
 func engaged(hand: String) -> bool: return _idle.has(hand)
+
+## PICO mixed interaction can keep sending joint and action input for the free hand.
+func controllers_only() -> bool: return pico and not _idle.is_empty()
+
+func suppresses_gestures(hand: String) -> bool: return controllers_only() or engaged(hand)
+
+func blocks_hand_route(hand: String) -> bool:
+	return controllers_only() and not _physical_profile(XRServer.get_tracker(hand) as XRPositionalTracker)
 
 ## A button signal can arrive before this frame's update.
 func touch(hand: String) -> void:
@@ -41,13 +50,14 @@ func update(hand: String, delta: float) -> void:
 
 ## Only a physical controller profile with a tracked aim pose counts.
 static func _candidate(tracker: XRPositionalTracker) -> Variant:
-	if tracker == null: return null
-	var profile := str(tracker.get_tracker_profile())
-	if profile.is_empty() or Hand.is_hand_profile(tracker, true): return null
+	if not _physical_profile(tracker): return null
 	if not tracker.has_pose("aim"): return null
 	var pose := tracker.get_pose("aim")
 	if not pose.has_tracking_data or pose.tracking_confidence == XRPose.XR_TRACKING_CONFIDENCE_NONE: return null
 	return pose.transform if pose.transform.is_finite() else null
+
+static func _physical_profile(tracker: XRPositionalTracker) -> bool:
+	return tracker != null and not str(tracker.get_tracker_profile()).is_empty() and not Hand.is_hand_profile(tracker, true)
 
 ## Both poses are in tracking space. The grip pose is where the hand closes; aim is the fallback.
 static func _holding(tracker: XRPositionalTracker, joints: XRHandTracker) -> bool:

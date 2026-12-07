@@ -22,6 +22,10 @@ func _initialize() -> void:
 	expect(60.0, QUEST3, 72, 0.0, "Power saving keeps 60 fps at the default")
 	expect(30.0, PICO, 120, 90.0, "PICO 30 fps uses 90 Hz")
 	expect(60.0, PICO, 120, 90.0, "Without 120 Hz uneven rates take the fastest panel")
+	expect(59.94, PICO, 90, 90.0, "A 90 Hz cap at the panel's top rate gives 60 fps 90 Hz (Space Pro, 97YFBNQN)")
+	expect(23.976, PICO, 90, 72.0, "PICO keeps 24 fps on 72 Hz under a 90 Hz cap")
+	expect(30.0, PICO, 90, 90.0, "PICO 30 fps still uses 90 Hz")
+	expect(60.0, PICO, 72, 0.0, "PICO power saving keeps 60 fps at the default")
 	expect(0.0, QUEST3, 120, 0.0, "Unknown frame rate keeps the default")
 	expect(INF, QUEST3, 120, 0.0, "Invalid frame rate keeps the default")
 	expect(240.0, QUEST3, 120, 0.0, "Above-panel frame rate keeps the default")
@@ -47,6 +51,10 @@ func _initialize() -> void:
 	setting(Quality.load_refresh_cap(settings, false) == 72, "Unknown values fall back to the default")
 	setting(Quality.refresh_choices(false) == [120, 90, 72] and Quality.refresh_choices(true) == [90, 72], "Low-end devices do not list 120 Hz")
 	setting(Quality.REFRESH_NAMES.keys().all(func(cap): return Quality.REFRESH_HINTS.has(cap)), "Every choice explains its refresh rates")
+	setting(Quality.refresh_choices(false, PICO) == [90, 72] and Quality.refresh_choices(false, QUEST3) == [120, 90, 72], "A panel without 120 Hz does not list it")
+	setting(Quality.refresh_choices(false, [90.0]) == [90, 72] and Quality.refresh_choices(true, []) == [90, 72], "72 Hz is always listed; no rates keep the GPU rule")
+	setting(Quality.refresh_hint(90, PICO) == Quality.REFRESH_TOP_90_HINT and Quality.refresh_hint(90, QUEST3) == Quality.REFRESH_HINTS[90], "The 90 Hz hint follows the panel's top rate")
+	setting(Quality.shown_refresh_cap(120, [90, 72]) == 90 and Quality.shown_refresh_cap(72, [90, 72]) == 72 and Quality.shown_refresh_cap(120, [120, 90, 72]) == 120, "A hidden saved cap shows as the highest listed")
 	# Cinema relief: high foveation only, restored when it ends. The eye buffers keep their size:
 	# a live resize leaks GLES3 targets on Quest.
 	var display = Display.new()

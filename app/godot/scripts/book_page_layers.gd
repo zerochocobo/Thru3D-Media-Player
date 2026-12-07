@@ -38,7 +38,7 @@ func configure(target_origin: Node3D, target_display: RefCounted, low_end: bool)
 	display = target_display; _origin = target_origin; _low_end = low_end
 	var xr := XRServer.find_interface("OpenXR")
 	var probe := OpenXRCompositionLayerQuad.new()
-	enabled = xr != null and xr.is_initialized() and xr.get_view_count() == 2 and probe.is_natively_supported() 		and not QiyuController.runtime
+	enabled = xr != null and xr.is_initialized() and xr.get_view_count() == 2 and probe.is_natively_supported() 		and not QiyuController.runtime and not QiyuController.sharp
 	probe.free()
 	if enabled: xr.session_stopping.connect(_renew)
 
