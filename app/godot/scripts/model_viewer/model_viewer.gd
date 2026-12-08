@@ -42,6 +42,9 @@ const TURNTABLE_RATE := 0.06
 ## A press in empty space that turns the model: the ray's swing, times this, is the turn.
 const SPIN_GAIN := 2.5
 const SPIN_MOVED := deg_to_rad(2.0)
+## The same for a bare hand, which shakes and jerks as it pinches.
+const HAND_SPIN_GAIN := 1.5
+const HAND_SPIN_MOVED := deg_to_rad(5.0)
 const EDIT_DRAG_THRESHOLD := deg_to_rad(1.0)
 ## Sticks with nothing held and the menu closed: sideways turns (turns a second), forward and back
 ## brings the model in or sends it off (a share of its distance a second).
@@ -78,6 +81,9 @@ var display := "texture"
 var turntable := false
 var person := true
 var box := true
+## Hands, grips and sticks leave the model alone; the menu's buttons still work on it. Kept from one
+## model to the next, and let go on closing.
+var locked := false
 var status := ""
 ## How far the copy into the library has got, 0-1; negative when unknown or not copying.
 var progress := -1.0
@@ -93,7 +99,8 @@ var _loading := false
 var _gaussian_thread: Thread
 var _gaussian_request := {}
 var _gaussian_token := 0
-## hand -> {start: direction, basis, centre, moved}
+## hand -> {start: direction, basis, bare, moved, from: the swing it began turning at}. `spent`: this
+## press turns nothing more; `both`: it is one of two bare hands holding the model together.
 var _spins := {}
 ## One captured ray in the joint editor. A negative joint means a bare-hand turn of the whole model.
 var _edit_drag := {}
@@ -107,6 +114,8 @@ func setup(owner: Node, props_library: Node, decorating: Node) -> void:
 	add_child(props)
 	props.setup(app)
 	props.play_model_animations = true
+	props.marks = false
+	props.touch_only = true
 	props.cache_dir = decorating.props.cache_dir if decorating else props.cache_dir
 	props.visible = false
 	props.changed.connect(_props_changed)
@@ -136,7 +145,7 @@ func open(row: Dictionary, list: Array = [], from: String = "library") -> void:
 		origin = from
 		folder = list.filter(func(entry: Dictionary) -> bool: return not entry.has("id")) if from == "library" else []
 		props.visible = true
-		props.active = true
+		props.active = not locked
 		space.visible = true
 		bar.view = "bar"
 		bar.visible = true
@@ -165,7 +174,7 @@ func _show(row: Dictionary) -> void:
 	_edit_drag.clear()
 	props.controller_grips_only = false
 	if bar.view == "joints": bar.view = "bar"
-	props.active = true
+	props.active = not locked
 	props.clear()
 	_spins.clear()
 	current = ""
@@ -426,6 +435,11 @@ func command(operation: String, value: Variant) -> void:
 		"light": props.turn_key(LIGHT_STEP)
 		"person": person = bool(value)
 		"box": box = bool(value)
+		"lock":
+			locked = bool(value)
+			props.drop_all()
+			props.active = not locked
+			for hand in _spins: _spins[hand].merge({"spent": true, "moved": true}, true)
 		"joint_edit":
 			if not active or joints.editing or not joints.available(): return
 			_entry_pose_name = _pose_name
@@ -544,6 +558,7 @@ func close() -> void:
 	current = ""
 	scale_mode = ""
 	turntable = false
+	locked = false
 	_floor_seen = null
 	closed.emit(origin)
 
@@ -579,6 +594,7 @@ func press_space(hand: String, bare: bool = false) -> bool:
 			bar.reset_animation_input()
 			if not bar.visible: toggle_menu()
 			else: _refresh()
+		if joint < 0 and locked: return true
 		var node := entry.node as Node3D
 		var from: Vector3 = ray[0]
 		var start: Vector3 = (ray[1] as Vector3).normalized()
@@ -589,7 +605,23 @@ func press_space(hand: String, bare: bool = false) -> bool:
 			"frame": joints.drag_frame() if joint >= 0 else {}, "moved": false}
 		return true
 	if not ray is Array: return false
-	_spins[hand] = {"start": (ray[1] as Vector3).normalized(), "basis": (entry.node as Node3D).global_basis if not entry.is_empty() else Basis.IDENTITY, "moved": false}
+	if bare and _take_both(hand, entry): return true
+	_spins[hand] = {"start": (ray[1] as Vector3).normalized(), "basis": (entry.node as Node3D).global_basis if not entry.is_empty() else Basis.IDENTITY,
+		"bare": bare, "moved": false}
+	return true
+
+## A second bare hand pinching while the first still does: the two move and resize the model. One
+## standing on the floor stays on it as it grows.
+func _take_both(hand: String, entry: Dictionary) -> bool:
+	var other: String = Props.HANDS[1 - Props.HANDS.find(hand)]
+	var first: Dictionary = _spins.get(other, {})
+	if entry.is_empty() or not first.get("bare", false) or first.has("spent"): return false
+	var node: Node3D = entry.node
+	var pivot := node.global_position
+	var base := pivot.y - _half_extents(node.global_basis, entry.extent).y
+	if absf(base - floor_y()) < 0.02: pivot.y = base
+	if not props.take_both(entry, pivot): return false
+	for side in [hand, other]: _spins[side] = {"spent": true, "both": true, "moved": true}
 	return true
 
 ## The press ends: true when it was a tap (the ray did not swing).
@@ -600,12 +632,14 @@ func release_space(hand: String) -> bool:
 	if not _spins.has(hand): return false
 	var spin: Dictionary = _spins[hand]
 	_spins.erase(hand)
+	if spin.has("both"): props.release(hand)
 	return not spin.moved
 
 func spinning(hand: String) -> bool:
 	return _spins.has(hand)
 
 func cancel_space(hand: String) -> void:
+	if _spins.get(hand, {}).has("both"): props.release(hand)
 	_spins.erase(hand)
 	if editing_drag(hand): _edit_drag.clear()
 	if joints.editing and props.held_by(hand): props.release(hand)
@@ -636,12 +670,13 @@ func _update_edit_drag(node: Node3D) -> void:
 	if now.is_zero_approx() or now.is_equal_approx(drag.last): return
 	var start: Vector3 = drag.start
 	var swing := now.angle_to(start)
-	if not drag.moved and swing < EDIT_DRAG_THRESHOLD: return
+	var whole: bool = drag.joint < 0
+	if not drag.moved and swing < (HAND_SPIN_MOVED if whole else EDIT_DRAG_THRESHOLD): return
 	drag.moved = true
 	drag.last = now
 	var axis := now.cross(start)
 	if axis.is_zero_approx() and now.dot(start) < 0.0: return
-	var turn := Basis.IDENTITY if axis.is_zero_approx() else Basis(axis.normalized(), swing * SPIN_GAIN)
+	var turn := Basis.IDENTITY if axis.is_zero_approx() else Basis(axis.normalized(), maxf(0.0, swing - HAND_SPIN_MOVED) * HAND_SPIN_GAIN if whole else swing * SPIN_GAIN)
 	if drag.joint >= 0:
 		joints.drag_rotate(drag.frame, turn)
 		if bar.visible: bar.update_joint_angles(joints.selected_angles())
@@ -652,13 +687,23 @@ func _spin() -> void:
 	var entry := item()
 	for hand in _spins:
 		var spin: Dictionary = _spins[hand]
+		if spin.has("spent"): continue
+		# Taken in the middle of a turn: what is left of the press must not swing it back.
+		if props.holding():
+			spin.merge({"spent": true, "moved": true}, true)
+			continue
 		var ray: Variant = ray_provider.call(hand) if ray_provider.is_valid() else null
-		if not ray is Array or entry.is_empty() or props.holding(): continue
+		if not ray is Array or entry.is_empty(): continue
 		var start: Vector3 = spin.start
 		var now: Vector3 = (ray[1] as Vector3).normalized()
 		var swing := Vector2(start.x, start.z).angle_to(Vector2(now.x, now.z))
-		if absf(swing) > SPIN_MOVED: spin.moved = true
-		if spin.moved: (entry.node as Node3D).global_basis = Basis(Vector3.UP, -swing * SPIN_GAIN) * (spin.basis as Basis)
+		var starts := HAND_SPIN_MOVED if spin.bare else SPIN_MOVED
+		if not spin.moved and absf(swing) > starts:
+			spin.moved = true
+			# Turning starts from here, so passing the threshold is not a jump.
+			spin["from"] = signf(swing) * starts
+		if spin.moved and not locked:
+			(entry.node as Node3D).global_basis = Basis(Vector3.UP, -(swing - float(spin.from)) * (HAND_SPIN_GAIN if spin.bare else SPIN_GAIN)) * (spin.basis as Basis)
 		return
 
 ## Sticks with nothing held and the menu closed: sideways turns the model, forward and back moves it
@@ -666,7 +711,7 @@ func _spin() -> void:
 func sticks(left: Vector2, right: Vector2, delta: float) -> bool:
 	var entry := item()
 	if not active or entry.is_empty() or props.holding() or bar.visible: return false
-	if joints.editing: return true
+	if joints.editing or locked: return true
 	var stick := left if left.length() > right.length() else right
 	if stick.length() < 0.3: return true
 	var node: Node3D = entry.node
@@ -760,7 +805,7 @@ func snapshot() -> Dictionary:
 	var triangles := int(entry.get("triangles", library.items.get(current, {}).get("triangles", 0)))
 	var state := {"id": current, "title": title, "size": [extent.x, extent.y, extent.z] if node else [], "scale": scale_now, "scale_mode": scale_mode,
 		"triangles": triangles, "heavy": triangles > int(limits.get("smooth_triangles", limits.total_triangles)), "display": display, "turntable": turntable,
-		"person": person, "box": box, "kept": bool(library.items.get(current, {}).get("kept", false)), "status": status, "progress": progress,
+		"person": person, "box": box, "locked": locked, "kept": bool(library.items.get(current, {}).get("kept", false)), "status": status, "progress": progress,
 		"has_previous": source.size() > 1, "has_next": source.size() > 1}
 	state["gaussian"] = _is_gaussian()
 	var limit := _preview_scale_limit(float(entry.longest)) if node else INF

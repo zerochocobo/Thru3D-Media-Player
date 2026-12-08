@@ -17,6 +17,9 @@ inline PlaybackFailure playback_log_failure(const std::string& prefix, const std
     if ((prefix == "vd" || prefix == "cplayer" || prefix.find("vd/") == 0) &&
         (text.find("Error opening decoder") != std::string::npos || text.find("Failed to initialize a video decoder") != std::string::npos))
         return {"decoder_failed", "decoding", "Video decoder could not be started"};
+    // An MP4 whose index was never written: the parser reached the end without one (JW3WUMWV).
+    if (prefix.find("ffmpeg") == 0 && text.find("moov atom not found") != std::string::npos)
+        return {"media_incomplete", "parsing", "MP4 index not found"};
     return {};
 }
 
@@ -34,6 +37,7 @@ inline PlaybackFailure playback_end_failure(int code, const PlaybackFailure& hin
     if (code == -14) return {"audio_output_failed", "output", "Audio output initialization failed"};
     if (code == -15) return {"video_output_failed", "output", "Video output initialization failed"};
     if (code == -16) return hint.reason == "decoder_failed" ? hint : PlaybackFailure{"nothing_to_play", "parsing", "No playable audio or video streams"};
+    if (code == -17 && hint.reason == "media_incomplete") return hint;
     if (code == -17) return {"unknown_format", "parsing", "Media format could not be determined or the file is damaged"};
     if (!hint.reason.empty()) return hint;
     return {"unknown", "opening", ""};

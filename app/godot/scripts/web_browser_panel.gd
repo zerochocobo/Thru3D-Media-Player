@@ -131,6 +131,10 @@ var pointer_window := 1
 var tabs_open := false
 var window_action := {}
 var opening := false
+## The browser's first window must show up in this time; it holds the rays while it opens.
+const OPENING_MS := 10000
+var _opening_since := 0
+var _opening_shown := false # A window has been there since open(): losing it ends the browser.
 var force_floating_on_open := false
 ## Where the near cinema controls were last put, relative to the level head; every
 ## window that goes onto the far screen opens its controls there, like the player bar.
@@ -171,6 +175,16 @@ var handoff_start_ms := 0
 var handoff_beta := false
 ## The legacy button pauses the page before it resolves, instead of once the player is ready.
 var pause_on_handoff := false
+## Where the depth model runs (depth_backend.gd), one setting with the player's. A page converting when it
+## changes restarts its effect (web_browser_surface.gd compares the layer's own).
+var depth_backend := "gpu"
+func set_depth_backend(value: String) -> void:
+	depth_backend = value
+	for item in windows.values(): item.refresh()
+	effects_changed.emit()
+## A page's 2D to 3D that starts now compiles its model first: never built on this install (the first-use note).
+func depth_cold() -> bool:
+	return depth_backend != "cpu" and is_instance_valid(menu.platform) and Methods.supports(menu.platform, "depth_ready") and not bool(menu.platform.depth_ready())
 ## Floating pages bend left/right towards the viewer by this arc in degrees (0 flat).
 var curve := 0.0
 var beta_button_seen := {}
@@ -223,7 +237,7 @@ func _track_downloads() -> void:
 		download_notice = {"text": notice, "until": Time.get_ticks_msec() + DOWNLOAD_NOTICE_MS}
 		refresh_windows()
 	elif history.opened and history.mode == "downloads": refresh_windows()
-const PAGE_NOTICES := {"copy_empty": "No text selected", "pick_nothing": "Nothing to save here",
+const PAGE_NOTICES := {"invalid_address": "Invalid address", "copy_empty": "No text selected", "pick_nothing": "Nothing to save here",
 	"save_failed": "Unable to save the file", "download_busy": "Too many downloads at once"}
 ## The native browser's one-off results (copied, nothing selected, cannot save) as an address-bar notice.
 func _track_page_notice() -> void:
@@ -235,6 +249,7 @@ func _track_page_notice() -> void:
 	_notice_serial = serial
 	if first: return
 	var kind := str(value.get("kind", ""))
+	if kind == "invalid_address": start_page.departing.clear() # It went nowhere: the start page stays.
 	var text := I18n.t("Copied %d characters") % int(value.get("count", 0)) if kind == "copied" else I18n.t(PAGE_NOTICES.get(kind, ""))
 	if text.is_empty(): return
 	download_notice = {"text": text, "until": Time.get_ticks_msec() + DOWNLOAD_NOTICE_MS}
@@ -320,7 +335,7 @@ func open(url: String = "", retained: Dictionary = {}) -> void:
 	menu.browser_opened.emit()
 	if menu.compact: menu.layout_requested.emit()
 	opened = true
-	opening = true
+	opening = true; _opening_since = Time.get_ticks_msec(); _opening_shown = false
 	force_floating_on_open = cinema_video_active()
 	menu.clear_pointer_visuals()
 	# Keep a hidden input router while waiting for the native session snapshot.
@@ -417,7 +432,11 @@ func tick() -> void:
 			if not tabs.any(func(item): return int(item.id) == id): spatial_auto_page.erase(id)
 		for id in focus_regions.keys():
 			if not tabs.any(func(item): return int(item.id) == id): focus_regions.erase(id); video_regions.erase(id)
-	if opening and data.get("active", false) and not ids.is_empty(): opening = false
+	if opening and not ids.is_empty():
+		_opening_shown = true
+		if data.get("active", false): opening = false
+	# Waiting on would leave a hidden browser owning every ray press, with no menu to leave it by.
+	if opening and ids.is_empty() and (_opening_shown or Time.get_ticks_msec() - _opening_since > OPENING_MS): opening = false
 	if not opening and ids.is_empty():
 		close(); list_mode = ""; menu.refresh(); return
 	paired_layout = ids.size() > 1
@@ -1181,7 +1200,7 @@ func draw_toolbar_tools(host: Node, current: Dictionary, layout: Dictionary = {}
 		host._tips[target] = I18n.t(tips[target])
 		if target == BASE + 16:
 			if not host.depth.error.is_empty(): host._tips[target] += "\n" + I18n.t(host.depth.error)
-			elif host.depth.enabled: host._tips[target] += "\n" + I18n.t("3D on" if host.depth.state == "ready" else "Preparing 3D")
+			elif host.depth.enabled: host._tips[target] += "\n" + I18n.t("3D on" if host.depth.state == "ready" else ("First use: preparing the model" if depth_cold() else "Preparing 3D"))
 		if target == BASE + 15: host._tips[target] += " · " + I18n.t("On" if selected else "Off") + "\n" + I18n.t("Replay the video after enabling")
 		if target == PICK: host._tips[target] += "\n" + I18n.t("Drag to select text; click a picture, video or link to save it")
 		if target == host.MOVE:

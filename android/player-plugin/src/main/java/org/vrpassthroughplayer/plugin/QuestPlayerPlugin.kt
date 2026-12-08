@@ -605,6 +605,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
     /** The first panorama conversion since install compiles the model's GPU programs: the menu says it takes longer. */
     @UsedByGodot fun panorama_3d_cold(): Boolean = activity?.applicationContext?.let { PhotoDepthRuntime.panoramaColdKnown(it) } == true
+    /** A flat picture's first 2D to 3D conversion on this install compiles its model first. */
+    @UsedByGodot fun photo_3d_cold(): Boolean = activity?.applicationContext?.let { PhotoDepthRuntime.coldKnown(it) } == true
     @UsedByGodot fun prepare_photo_3d(id: Int, strength: Double): Boolean = !closed.get() && photos.depth(id,strength.toFloat(),true)
     @UsedByGodot fun prepare_photo_3d_rotated(id: Int, strength: Double, rotation: Int): Boolean = !closed.get() && photos.depth(id,strength.toFloat(),true,rotation=rotation)
     @UsedByGodot fun prepare_preloaded_photo_3d(id: Int, strength: Double): Boolean = !closed.get() && (photoPreloads.depth(id,strength.toFloat(),true) || photos.depth(id,strength.toFloat(),true,true))
@@ -831,11 +833,11 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun set_mpv_output_width(width: Int) { if (width in 0..8192) mpv.outputWidthCap = width }
     @UsedByGodot fun set_mpv_memory_saver(enabled: Boolean) { mpv.memorySaver = enabled }
     /** The Dream Pro's sharp display (QiyuSxr, qiyu_sxr.gd). */
-    @UsedByGodot fun qiyu_sxr_supported(): Boolean = activity?.let { QiyuSxr.supported(it) } == true
+    @UsedByGodot fun qiyu_sxr_supported(): Boolean = QiyuSxr.supported()
     @UsedByGodot fun prepare_qiyu_sxr(): Boolean = activity?.let { QiyuSxr.prepare(it) } == true
     @UsedByGodot fun stop_qiyu_sxr() { if (QiyuSxr.ready) QiyuSxr.stop() }
-    @UsedByGodot fun draw_qiyu_sxr(eyes: Int, rotation: FloatArray, room: Boolean): Boolean =
-        activity?.let { QiyuSxr.draw(it, eyes, rotation, room) } == true
+    @UsedByGodot fun draw_qiyu_sxr(eyes: Int, rotation: FloatArray, room: Boolean, color: Boolean): Boolean =
+        activity?.let { QiyuSxr.draw(it, eyes, rotation, room, color) } == true
     @UsedByGodot fun qiyu_sxr_room_failed(): Boolean = QiyuSxr.ready && QiyuSxr.roomFailed()
 
     /** QIYU's VR700 runtime (Dream Pro): the two eye-buffer sync shortcuts from JZW5614's community fork,
@@ -987,6 +989,12 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun set_depth_edge_fade(enabled: Boolean) { mpv.setDepthFade(enabled); WebBrowserDepthBridge.steadyChanged() }
     /** Video 2D->3D "4K full resolution": pairs up to 3840 wide an eye; playing videos follow from their next frame. */
     @UsedByGodot fun set_depth_full_size(enabled: Boolean) { MpvVideoBridge.depthFullSize = enabled }
+    /** Where the 2D->3D depth model runs (depth_backend.gd): CPU threads with the smaller graph, or the GPU.
+     * Video, web and animated-picture sessions started afterwards use it; a running one keeps its own. */
+    @UsedByGodot fun set_depth_backend(cpu: Boolean) {
+        if (DepthNative.cpu != cpu) android.util.Log.i("QuestDepth", "video depth backend ${if (cpu) "cpu" else "gpu"}")
+        DepthNative.cpu = cpu
+    }
     @UsedByGodot fun set_depth_text_protection(enabled: Boolean) { mpv.setTextProtection(enabled) }
     @Volatile private var rvmModel = "fast"
     /** "fast" (default) or "quality"; Alpha sessions opened afterwards use it. */

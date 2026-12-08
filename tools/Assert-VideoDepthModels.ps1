@@ -1,7 +1,8 @@
 param([string]$Workspace = (Split-Path -Parent $PSScriptRoot))
 $ErrorActionPreference = 'Stop'
 $assetRoot = Join-Path $Workspace 'android/player-plugin/src/main/assets/depth-mnn'
-foreach ($profile in @(@('zipdepth_video.json','manifest.json','depth.mnn',512,288), @('zipdepth_video_compat.json','compat_manifest.json','depth_compat.mnn',384,224))) {
+foreach ($profile in @(@('zipdepth_video_compat.json','compat_manifest.json','depth_compat.mnn',384,224),
+        @('zipdepth_video_cpu.json','cpu_manifest.json','depth_cpu.mnn',320,192))) {
     $pinned = Get-Content (Join-Path $Workspace "models/manifest/$($profile[0])") -Raw | ConvertFrom-Json
     $bundled = Get-Content (Join-Path $assetRoot $profile[1]) -Raw | ConvertFrom-Json
     foreach ($record in @($pinned, $bundled)) {
@@ -12,4 +13,4 @@ foreach ($profile in @(@('zipdepth_video.json','manifest.json','depth.mnn',512,2
     $hash = (Get-FileHash -LiteralPath (Join-Path $assetRoot $profile[2]) -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($pinned.mnn_sha256 -ne $hash -or $bundled.mnn_sha256 -ne $hash) { throw "Video depth model differs: $($profile[2])" }
 }
-Write-Output 'Verified ZipDepth video models: 512x288 and 384x224, FP16 OpenCL.'
+Write-Output 'Verified ZipDepth video models: 384x224 (FP16 OpenCL), 320x192 (FP16 CPU).'

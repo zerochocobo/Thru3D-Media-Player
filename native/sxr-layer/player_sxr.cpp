@@ -8,6 +8,7 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #define EGL_EGLEXT_PROTOTYPES
 #include <EGL/egl.h>
@@ -318,7 +319,6 @@ jobject make_layer(JNIEnv *env, jobject sample_layer, int eye, const Image &imag
     env->SetIntField(vk, f_mips, 1);
     env->SetIntField(vk, f_bpp, 4);
     env->SetIntField(vk, f_mem, int(image.size));
-    env->SetIntField(vk, f_sem, -1); // waited for before submitting
     env->SetObjectField(layer, f_coords, coords);
     env->SetObjectField(layer, f_vulkan, vk);
     env->SetObjectField(layer, f_type, vulkan_type);
@@ -382,6 +382,14 @@ bool resolve(JNIEnv *env, jobject params) {
 void *find_sxr_symbol(const char *name, const char *expected_path);
 #include "sxr_camera.inc"
 
+// The fence of the runtime's own copy. SXR shows the frame only once the one on its first layer has passed,
+// and closes it; left behind, they use up the process's files within minutes.
+void hand_over_fence(JNIEnv *env, jobject from, jobject to) {
+    jobject theirs = env->GetObjectField(from, f_vulkan), ours = env->GetObjectField(to, f_vulkan);
+    env->SetIntField(ours, f_sem, env->GetIntField(theirs, f_sem));
+    for (jobject local : {theirs, ours}) env->DeleteLocalRef(local);
+}
+
 // E.g. after the headset was taken off.
 void hooked_begin(JNIEnv *env, jclass cls, jobject activity, jobject params) {
     sxr_restarted = true;
@@ -414,6 +422,7 @@ void hooked_submit(JNIEnv *env, jclass cls, jobject activity, jobject params) {
         env->SetIntField(our_layers[eye], f_handle, eyes[index].eye[eye].sxr_fd);
         if (room) env->SetObjectArrayElement(layers, eye, camera_layers[eye]);
         env->SetObjectArrayElement(layers, room ? 2 + eye : eye, our_layers[eye]);
+        hand_over_fence(env, theirs[eye], room ? camera_layers[eye] : our_layers[eye]);
     }
     original_submit(env, cls, activity, params);
     if (replace) {
@@ -653,7 +662,7 @@ Java_org_vrpassthroughplayer_plugin_QiyuSxr_install(JNIEnv *env, jclass, jclass 
 
 // On Godot's GL thread after each frame. False: the runtime keeps showing its own images.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_vrpassthroughplayer_plugin_QiyuSxr_frame(JNIEnv *env, jclass, jint texture, jfloatArray head, jboolean room) {
+Java_org_vrpassthroughplayer_plugin_QiyuSxr_frame(JNIEnv *env, jclass, jint texture, jfloatArray head, jboolean room, jboolean color) {
     if (!original_submit || gl_failed || !texture || !head || env->GetArrayLength(head) != 4) return false;
     EGLContext current = eglGetCurrentContext();
     if (current == EGL_NO_CONTEXT || (owner_context != EGL_NO_CONTEXT && owner_context != current)) return false;
@@ -664,6 +673,7 @@ Java_org_vrpassthroughplayer_plugin_QiyuSxr_frame(JNIEnv *env, jclass, jint text
         gl_failed = !gl_ready;
         if (gl_failed) return false;
     }
+    color_wanted = color;
     float rotation[4];
     env->GetFloatArrayRegion(head, 0, 4, rotation);
     copy_eyes(GLuint(texture), rotation, room);

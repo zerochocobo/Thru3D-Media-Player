@@ -2343,10 +2343,14 @@
   }
   addEventListener("DOMContentLoaded", () => { bilibiliScanAt = 0; changed(); }, {once:true});
   addEventListener("fullscreenchange", () => { if (!closed) send(); }, true);
+  // Only the browser's own events mean the document is leaving. Jellyfin's web client bubbles
+  // custom "pageshow"/"pagehide" events from its views, including when a film starts playing.
   addEventListener("pageshow", (event) => {
+    if (!event.isTrusted) return;
     if (event.persisted) { if(!closed){closed=true;port.disconnect();} connected(); networkPort.disconnect(); connectNetwork(); }
   });
   addEventListener("pagehide", (event) => {
+    if (!event.isTrusted) return;
     directReturn.clear();
     odyseeReturnPause = null;
     network = []; networkPort.disconnect();

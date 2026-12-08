@@ -30,6 +30,7 @@ const SHADER := preload("res://shaders/photo.gdshader")
 const PLACEHOLDER_SHADER := preload("res://shaders/photo_placeholder.gdshader")
 const Methods := preload("res://scripts/platform_methods.gd")
 const Gallery := preload("res://scripts/photo_gallery.gd")
+const HeadDot := preload("res://scripts/head_dot.gd")
 const Directory := preload("res://scripts/photo_directory.gd")
 var gallery := Gallery.new()
 const Magazine := preload("res://scripts/photo_magazine.gd")
@@ -182,6 +183,7 @@ var _detail_zoom: Label3D
 var _detail_direction := Vector3.FORWARD
 var _inspect_line: MeshInstance3D
 var _inspect_dot: MeshInstance3D
+var _inspect_rim: MeshInstance3D
 var _inspect_pointer_material: StandardMaterial3D
 # Separate from projection so flipping alone never overrides file detection or the mode lock.
 class MirrorMemory extends ModeMemory:
@@ -455,6 +457,7 @@ func _ready() -> void:
 	_inspect_dot.material_override = _inspect_pointer_material
 	_inspect_dot.visible = false
 	add_child(_inspect_dot)
+	_inspect_rim = HeadDot.add_rim(_inspect_dot)
 	_hole = MeshInstance3D.new()
 	_hole_material = ShaderMaterial.new()
 	_hole_material.shader = preload("res://shaders/video_layer_hole.gdshader")
@@ -2333,7 +2336,7 @@ func hide_inspect_pointer() -> void:
 	if _inspect_dot: _inspect_dot.visible = false
 
 ## The same ray selects a sample and shows its endpoint, including for optical hands.
-func update_inspect_pointer(origin: Vector3, direction: Vector3, hand: String = "right_hand") -> bool:
+func update_inspect_pointer(origin: Vector3, direction: Vector3, hand: String = "right_hand", head: bool = false) -> bool:
 	if not inspect or not panel.visible or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001:
 		hide_inspect_pointer()
 		return false
@@ -2355,19 +2358,20 @@ func update_inspect_pointer(origin: Vector3, direction: Vector3, hand: String = 
 		if discriminant >= 0.0:
 			var distance := -b + sqrt(discriminant)
 			if distance > 0.0: endpoint = origin + ray * distance
-	_inspect_pointer_material.albedo_color = Color(0.15, 0.9, 1.0) if hand == "left_hand" else Color(1.0, 0.65, 0.15)
+	_inspect_rim.visible = head
+	_inspect_pointer_material.albedo_color = HeadDot.color() if head else Color(0.15, 0.9, 1.0) if hand == "left_hand" else Color(1.0, 0.65, 0.15)
 	var mesh: ImmediateMesh = _inspect_line.mesh
 	mesh.clear_surfaces()
 	mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	mesh.surface_add_vertex(to_local(origin))
 	mesh.surface_add_vertex(to_local(endpoint))
 	mesh.surface_end()
-	_inspect_line.visible = true
+	_inspect_line.visible = not head
 	_inspect_dot.visible = hit
 	if hit:
 		_inspect_dot.global_position = endpoint
 		var distance := view_camera.global_position.distance_to(endpoint) if view_camera else origin.distance_to(endpoint)
-		_inspect_dot.scale = Vector3.ONE * clampf(distance / 2.0, 0.3, 12.0)
+		_inspect_dot.scale = Vector3.ONE * clampf(distance / 2.0, 0.3, 12.0) * (HeadDot.SCALE if head else 1.0)
 	return hit
 
 func _inspect_uv(origin: Vector3, direction: Vector3) -> Vector2:
@@ -2827,8 +2831,9 @@ func snapshot() -> Dictionary:
 		"portrait_requested": portrait_requested, "portrait_enabled": portrait_enabled, "portrait_available": can_portrait(), "portrait_error": portrait_error,
 		"depth_requested": depth_requested, "depth_enabled": depth_enabled, "animation_depth":animation.depth_stats if animation.depth_mode else {},
 		"depth_panorama": panorama_depth(),
-		# The first panorama conversion since install compiles the model's GPU programs first.
-		"depth_cold": panorama_depth() and Methods.supports(platform, "panorama_3d_cold") and bool(platform.panorama_3d_cold()),
+		# The first conversion since install compiles the model's GPU programs first (panorama or flat model).
+		"depth_cold": (Methods.supports(platform, "panorama_3d_cold") and bool(platform.panorama_3d_cold())) if panorama_depth()
+			else (Methods.supports(platform, "photo_3d_cold") and bool(platform.photo_3d_cold())),
 		"depth_available": _depth_geometry() and platform != null and not _metadata.get("magazine_unregistered", false) and not _metadata.get("native_stereo", false), "native_stereo": not magazine.active() and _metadata.get("native_stereo", false), "depth_strength": shown_depth_strength(), "depth_position": depth_position, "depth_error": depth_error,
 		"spatial_metadata": spatial_metadata(), "spatial_fov_available": spatial_fov_scale() > 0.0,
 		"stereo_strategy":_display_depth_data.get("strategy", "inverse_shader"), "stereo_ready":_stereo_texture != null,

@@ -1,15 +1,20 @@
-// The room, seen by the headset's tracking cameras through the camera layer built into SXR 4.0.6, which
-// the VR700 runtime never turns on. Offsets come from the library QiyuSxr.kt checks for; see
+// The room, seen by the headset's tracking cameras, or the MIX's colour ones, through the camera
+// layer built into SXR 4.0.6, which the VR700 runtime never turns on. Offsets come from the library QiyuSxr.kt checks for; see
 // docs/QIYU_SXR_LAYER_HANDOFF_20261207_CN.md section 0.1. SXR crashes when the cameras cannot be opened,
 // e.g. without android.permission.CAMERA.
 volatile uint8_t *camera_enable = nullptr;  // gEnableCameraLayer: SXR's warp thread runs the cameras while set
 volatile uint8_t *camera_manager = nullptr; // gSvrCameraManager
-constexpr int kCameraDevice = 0x8, kCameraTwoPass = 0x15, kCameraPartial = 0x1c, kCameraOk = 0x222,
+constexpr int kCameraDevice = 0x8, kCameraRaw = 0x14, kCameraTwoPass = 0x15, kCameraPartial = 0x1c, kCameraOk = 0x222,
               kCameraInitialized = 0x49c, kCameraLeftEye = 0x5e0, kCameraRightEye = 0x708, kCameraFrameCalibration = 0xda2;
 constexpr int64_t kCameraPatienceMs = 15000;
 jobject camera_layers[2] = {};
 std::atomic<bool> camera_failed{false};
 int64_t camera_waiting_since = 0, camera_unwrapped = 0;
+// The MIX's colour cameras: the app wants them; SXR is told to use them; when they were given up.
+std::atomic<bool> color_wanted{false}, camera_color{false};
+bool color_failed = false;
+int64_t color_dropped = 0;
+constexpr int64_t kColorAttachMs = 1500, kColorPatienceMs = 7000;
 
 int64_t now_ms() {
     timespec t;
@@ -28,6 +33,41 @@ void find_camera(const char *path) {
     camera_enable = enable;
     camera_manager = manager;
 }
+
+// SXR takes the colour cameras only from a system property, which apps cannot set, so answer for it.
+using GetProperty = void (*)(void *, const char *, char *, size_t, const char *);
+GetProperty real_get_property = nullptr;
+
+void get_property(void *manager, const char *name, char *value, size_t size, const char *fallback) {
+    real_get_property(manager, name, value, size, fallback);
+    if (!camera_color) return;
+    if (!strcmp(name, "persist.sxr.doColorCamera")) snprintf(value, size, "true");
+    // Reading frames before they are whole would rule out the two passes our layers need.
+    if (!strcmp(name, "persist.sxr.doPartialFrame")) snprintf(value, size, "false");
+    // SXR would ask for "rgb", but iQIYI has the colour cameras where others have those that watch the eyes.
+    // Their frames come developed; SXR asks for raw ones unless it knows the name.
+    if (!strcmp(name, "persist.sxr.camname")) {
+        snprintf(value, size, "eye-tracking");
+        camera_manager[kCameraRaw] = 0;
+    }
+}
+
+// Through the library's own table of imports, which is read-only once loaded.
+bool hook_properties() {
+    if (real_get_property) return true;
+    auto base = (uint8_t *)camera_enable - 0x16d760;
+    auto slot = (void **)(base + 0x162258);
+    if (*slot != base + 0xb25ac) { LOGE("camera: SXR's properties are not where expected"); return false; }
+    const size_t page = size_t(sysconf(_SC_PAGESIZE));
+    auto start = (void *)(uintptr_t(slot) & ~(page - 1));
+    if (mprotect(start, page, PROT_READ | PROT_WRITE)) { LOGE("camera: cannot reach SXR's properties"); return false; }
+    real_get_property = (GetProperty)*slot;
+    *slot = (void *)get_property;
+    mprotect(start, page, PROT_READ);
+    return true;
+}
+
+void use_color(bool color) { camera_color = color && hook_properties(); }
 
 bool camera_ok() {
     return camera_manager[kCameraInitialized] && camera_manager[kCameraOk] && camera_manager[kCameraTwoPass];
@@ -133,19 +173,47 @@ void unwrap_camera(int64_t now) {
     }
 }
 
+// No picture from the colour cameras: use the tracking ones for the rest of the run.
+void drop_color(int64_t now) {
+    LOGE("camera: no colour, init=%d ok=%d device=%d", camera_manager[kCameraInitialized], camera_manager[kCameraOk],
+         *(void *volatile *)(camera_manager + kCameraDevice) != nullptr);
+    color_failed = true;
+    camera_color = false;
+    camera_waiting_since = now;
+    // Without a device SXR is still trying, and gets the tracking cameras the next time.
+    if (!*(void *volatile *)(camera_manager + kCameraDevice)) return;
+    camera_enable[0] = 0;
+    color_dropped = now;
+}
+
+// Once SXR's warp thread is done with the colour cameras. False: not yet, or never.
+bool close_color(int64_t now) {
+    if (now - color_dropped < 500) return false;
+    color_dropped = 0;
+    if (!*(void *volatile *)(camera_manager + kCameraDevice)) return true; // SXR ended meanwhile
+    // SvrCameraManager::Shutdown also deletes GL objects by name, here without a context to find others in.
+    if (eglGetCurrentContext() != EGL_NO_CONTEXT) { fail_camera("cannot close the colour cameras"); return false; }
+    ((void (*)(volatile void *))(camera_enable - 0x16d760 + 0xb2d90))(camera_manager);
+    return true;
+}
+
 // Runs the cameras while the frames want the room, and says whether there is a picture of it.
 bool camera_shows(bool wanted) {
     if (!camera_enable || camera_failed) return false;
     const int64_t now = now_ms();
+    if (color_dropped && !close_color(now)) return false;
     if (!camera_enable[0]) {
         if (!wanted) return false;
         // sxrBeginXr clears the switch, e.g. after the headset was taken off. SXR's own shutdown
         // leaves the manager marked as initialised with no device, so let it start over.
-        if (!*(void *volatile *)(camera_manager + kCameraDevice)) camera_manager[kCameraInitialized] = 0;
+        if (!*(void *volatile *)(camera_manager + kCameraDevice)) {
+            camera_manager[kCameraInitialized] = 0;
+            use_color(color_wanted && !color_failed);
+        }
         camera_manager[kCameraOk] = 0;
         camera_enable[0] = 1;
         camera_waiting_since = now;
-        LOGI("camera: turned on");
+        LOGI("camera: turned on, color=%d", camera_color.load());
         return false;
     }
     if (!wanted && camera_manager[kCameraInitialized]) {
@@ -163,6 +231,11 @@ bool camera_shows(bool wanted) {
     }
     // A failing start is retried on every display refresh, so do not let it go on.
     if (!camera_waiting_since) camera_waiting_since = now;
+    const bool device = *(void *volatile *)(camera_manager + kCameraDevice);
+    if (camera_color) {
+        if (now - camera_waiting_since > (device ? kColorPatienceMs : kColorAttachMs)) drop_color(now);
+        return false;
+    }
     if (now - camera_waiting_since > kCameraPatienceMs) fail_camera("no picture");
     return false;
 }

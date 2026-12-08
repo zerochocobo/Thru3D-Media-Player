@@ -131,6 +131,7 @@ const SeekStep := preload("res://scripts/seek_step.gd")
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
+const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const HdrToSdr := preload("res://scripts/hdr_to_sdr.gd")
 const ChoiceFields := preload("res://scripts/choice_fields.gd")
@@ -5113,6 +5114,9 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	var full_size := DepthFullSize.choice(bool(settings.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
 	full_size.title = I18n.t(DepthFullSize.TITLE); full_size.info = DepthFullSize.HINT
 	entries.append(full_size)
+	var backend := DepthBackend.choice(str(settings.get(DepthBackend.KEY, DepthBackend.GPU)))
+	backend.title = I18n.t(DepthBackend.TITLE); backend.info = DepthBackend.INFO
+	entries.append(backend)
 	var position_script := preload("res://scripts/depth_position.gd")
 	var position := position_script.row(settings.get("depth_position_default", 0), "depth_position_default")
 	position.title = I18n.t(position_script.TITLE); position.info = position.hint; position.erase("hint")

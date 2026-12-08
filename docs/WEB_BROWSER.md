@@ -133,3 +133,7 @@ Eligible YouTube sources can open in the native player up to 4K. Compatible HDR 
 ## 0.19.11 bare-hand lock
 
 After hiding the floating browser menu, use the toolbar hand-lock button: hold a bare-hand pinch for one second or click with a controller. Raise a hand to show the unlock marker. Controllers remain usable, including reopening the browser frame without unlocking hands. Video and browser locks are independent; closing the browser clears its lock. This button is not provided on the cinema's distant browser screen, which has no hide-menu control.
+
+## 0.19.12 addresses and media-server playback
+
+Address input normalizes full-width punctuation and uses HTTP for eligible local-network addresses without a scheme; malformed addresses produce an error without leaving a hidden browser holding menu input. Emby/Jellyfin web playback can load external ASS/SRT and other supported text subtitles when switching to the native player, with Jellyfin handoff corrected. CPU/GPU depth selection and first-use preparation messages share the video setting; source tests do not establish live-site/account acceptance.

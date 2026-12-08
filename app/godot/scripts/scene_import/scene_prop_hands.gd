@@ -97,11 +97,13 @@ func update(inputs: Dictionary, curls: Dictionary, on_menu: Callable, delta: flo
 		var holding: bool = props.holding()
 		if input.get("pressed", false):
 			if not holding and on_menu.call(hand): continue
-			if props.press(hand, true):
+			if props.press(hand, true, props.touch_only):
 				owned[hand] = "pinch"
 				left = _without(left, hand)
 		elif just_closed and not input.get("down", false):
-			# A fist points at nothing: only what the hand touches, or joining the other hand.
+			# A fist points at nothing: only what the hand touches, or joining the other hand. In the
+			# model viewer it does not join: a hand at rest curls too, and would start resizing it.
+			if props.touch_only and holding: continue
 			if props.press(hand, true, true):
 				owned[hand] = "fist"
 				left = _without(left, hand)

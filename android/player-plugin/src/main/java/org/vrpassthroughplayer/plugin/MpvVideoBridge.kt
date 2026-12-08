@@ -30,7 +30,7 @@ internal class MpvVideoBridge(
     /** Library URI -> extra M4A tracks beside the video (clone voice); blocks, called on the worker. */
     private val sidecarAudio: (String) -> List<SidecarAudio.Track> = { emptyList() },
     private val releaseNetwork: (String) -> Unit = {},
-    private val sidecarSubtitles: (String) -> List<SidecarSubtitles.Track> = { emptyList() },
+    private val sidecarSubtitles: (String, String) -> List<SidecarSubtitles.Track> = { _, _ -> emptyList() },
     private val networkProgress: (String) -> TransferMeter.Snapshot? = { null },
     private val networkFailure: (String) -> PlaybackFailure? = { null },
     private val subtitleFiles: (String) -> List<String> = { emptyList() },
@@ -205,6 +205,9 @@ internal class MpvVideoBridge(
         @Volatile var pipelineAudioDelay = 0.0
         @Volatile var audioMuted = false
         @Volatile var narrationPath = ""
+        /** The MP4 box walk started when the parser found no index; the failure waits for it briefly. */
+        @Volatile var boxCheck: java.util.concurrent.FutureTask<Mp4BoxCheck.Result>? = null
+        @Volatile var boxCheckNs = 0L
         @Volatile var listeningPrimaryAudio = ""
         @Volatile var listeningOutputReady = false
         @Volatile var listening: ListeningController? = null
@@ -358,6 +361,8 @@ internal class MpvVideoBridge(
         var borrow = false // GL thread: pairs show the MPV slot itself; no 8K copy per captured frame
         var copyingProducer = 0L // GL thread: producer lease held by the slot being staged
         var renderer = 0L // GL only under lock
+        var bridgeWaitLogged = false
+        var bridgeWaitNs = 0L
         var owner: EGLContext? = null
         var copying: Pair<DecodedFrameGate.Ticket, Long>? = null
         var copyingPair: JSONObject? = null
@@ -385,7 +390,9 @@ internal class MpvVideoBridge(
         var lastPostDrawFrame = -1L
         var lastPostDrawEpoch = -1L
         var drawnToken = 0L
-        val dims = (if (depth) DepthNative.PROFILE else profile).split('x').map { it.toInt() }
+        /** 2D->3D: the depth graph of this generation (the setting when it was opened). */
+        val depthSpec = DepthNative.videoModel()
+        val dims = (if (depth) depthSpec.shape else profile).split('x').map { it.toInt() }
         val opaque by lazy {
             fun plane() = ByteBuffer.allocateDirect(dims[0]*dims[1]*4).order(ByteOrder.LITTLE_ENDIAN).also {
                 for (i in 0 until dims[0]*dims[1]) it.putFloat(i*4, 1f)
@@ -636,7 +643,7 @@ internal class MpvVideoBridge(
                 host.markStartup("audio_sidecars_resolved_ms")
                 host.sidecars = extra.mapNotNull { it.descriptor }
                 host.audioLeases = extra.filter { it.location.startsWith("http://127.0.0.1:") }.map { it.location }
-                val captions = if (deferCloud || mirror) emptyList() else prepareSubtitles(host, sidecarSubtitles(uri))
+                val captions = if (deferCloud || mirror) emptyList() else prepareSubtitles(host, sidecarSubtitles(uri, resolved))
                 host.subtitleMemoryId = runCatching { subtitleIdentity(uri) }.getOrDefault("")
                 host.markStartup("subtitle_sidecars_resolved_ms")
                 host.subtitleLeases = captions.map { it.location }
@@ -737,7 +744,9 @@ internal class MpvVideoBridge(
         companionWorker.execute {
             if (host.closing || stopped) return@execute
             val audio = if (host.audio) runCatching { sidecarAudio(host.uri) }.getOrDefault(emptyList()) else emptyList()
-            val captions = if (!host.closing && !stopped) runCatching { prepareSubtitles(host, sidecarSubtitles(host.uri)) }.getOrDefault(emptyList()) else emptyList()
+            val captions = if (!host.closing && !stopped) runCatching {
+                prepareSubtitles(host, sidecarSubtitles(host.uri, host.networkLease.orEmpty()))
+            }.getOrDefault(emptyList()) else emptyList()
             synchronized(host) {
                 val freshCaptions = captions.filter { !host.subtitleLocations.containsKey(it.title) && host.subtitleFileLoad?.name != it.title }
                 val accepted = !host.closing && !stopped && host.handle > 0 && runCatching {
@@ -800,7 +809,7 @@ internal class MpvVideoBridge(
                         if (active(session) && session.host.handle > 0 && !session.host.layer && !session.host.playing)
                             MpvSourceNative.requestFrame(session.host.handle)
                     })
-                })
+                }, session.depthSpec)
             session.depthModel!!.start(depthModel)
             return
         }
@@ -848,7 +857,8 @@ internal class MpvVideoBridge(
         val redecodeMs = if (!host.uri.startsWith("airplayvideo://") && positionMs < 0 && !old.sourceEpochGate.revisionPending && !host.layer && direct(old) && direct(session))
             synchronized(old.lock) { old.pairs[old.drawnToken]?.optLong("pts_us", -1L) ?: -1L }.let { if (it >= 0) it / 1000 else -1L }
         else -1L
-        val depthModel = if (depth) old.depthModel?.handOff() else null
+        // A model of another graph (the inference backend was changed) is not adopted: the old session closes it.
+        val depthModel = if (depth && old.depthSpec == session.depthSpec) old.depthModel?.handOff() else null
         sessions[next] = session; dispose(old, false); prepareModel(session, depthModel)
         if (host.handle > 0) MpvSourceNative.setFrameCap(host.handle, frameCap(session))
         if (host.handle > 0) applyDirect(host.handle, session)
@@ -1536,8 +1546,22 @@ internal class MpvVideoBridge(
                         .put("eof_pair_post_draw", session.end.complete()).put("eof_presented_slot", session.end.completedSlot())
                         .put("audio_focus", audioFocusState).put("narration", narrationStatus))
                     Trace.endSection()
-                    if (status.optString("state") == "failed" || status.optBoolean("render_failed"))
-                        throw PlaybackFailureException(PlaybackFailure.native(status))
+                    if (status.optString("state") == "failed" || status.optBoolean("render_failed")) {
+                        val failure = PlaybackFailure.native(status)
+                        // The parser found no MP4 index. Before saying the file is incomplete, look at its
+                        // boxes through the same input, off this thread and while the source's reader still exists.
+                        if (failure.reason != "media_incomplete") throw PlaybackFailureException(failure)
+                        val host = session.host
+                        val check = host.boxCheck ?: java.util.concurrent.FutureTask { Mp4BoxCheck.inspect(host.narrationPath) }.also {
+                            host.boxCheck = it; host.boxCheckNs = System.nanoTime()
+                            Thread(it, "QuestMp4BoxCheck").apply { isDaemon = true }.start()
+                        }
+                        if (check.isDone || System.nanoTime() - host.boxCheckNs > BOX_CHECK_WAIT_NS) {
+                            val result = if (check.isDone) runCatching { check.get() }.getOrNull() else null
+                            android.util.Log.w("QuestPlayer", result?.line ?: "MP4 box check unavailable: timeout")
+                            throw PlaybackFailureException(PlaybackFailure.indexChecked(failure, result))
+                        }
+                    }
                     } finally { Trace.endSection() }
                 }
             } catch (failure: Throwable) { fail(session, "MPV_FRAME_PIPELINE_FAILED", failure) }
@@ -1635,6 +1659,21 @@ internal class MpvVideoBridge(
             if (session.sourceEpoch == 0L) session.sourceEpoch = epoch
             check(session.sourceEpoch == epoch) { "Source epoch changed without processing generation reset" }
             if (session.renderer == 0L) {
+                // The native registry holds two bridges. Sessions replaced a moment ago keep theirs until the
+                // display lets go of their last frame; a third one waits for that instead of failing playback.
+                val retiring = sessions.values.filter { it !== session && it.renderer > 0 }
+                if (retiring.size >= 2) {
+                    if (!session.bridgeWaitLogged) {
+                        session.bridgeWaitLogged = true
+                        session.bridgeWaitNs = System.nanoTime()
+                        android.util.Log.w("QuestPlayer", "Session ${session.id} waits for a render bridge: " + retiring.joinToString {
+                            "${it.id} disposed=${it.disposed.get()} claims=${it.display.heldClaims()} retiring=${it.retiring.size}" })
+                    }
+                    releaseProducer = false
+                    return false
+                }
+                if (session.bridgeWaitLogged)
+                    android.util.Log.w("QuestPlayer", "Session ${session.id} got a render bridge after ${(System.nanoTime() - session.bridgeWaitNs) / 1_000_000} ms")
                 session.owner = EGL14.eglGetCurrentContext()
                 session.renderer = RenderBridgeNative.create(width, height, session.dims[0], session.dims[1], session.stereo, session.topBottom)
                 if (session.depth) RenderBridgeNative.enableEdgeFill(session.renderer)
@@ -2477,6 +2516,8 @@ internal class MpvVideoBridge(
         const val RVM_VIDEO_FPS = 30
         val ALPHA_FPS_RANGE = 10..40
         private const val SCOUT_BUFFERS = 4
+        /** How long a failure waits for the MP4 box walk before it is reported without one. */
+        private const val BOX_CHECK_WAIT_NS = 4_000_000_000L
         private const val NATIVE_SOURCE_SLOTS = 2 // registry limit in native/mpv/mpv_source.cpp
         private const val AWAIT_QUEUED = -1L
         private const val QUEUED_SUBTITLE_WAIT_MS = 10_000L

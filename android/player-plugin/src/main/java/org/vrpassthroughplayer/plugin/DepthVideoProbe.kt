@@ -21,10 +21,10 @@ import java.util.Locale
  * Before the first result (cold compile) and for good if the model cannot run, frames show in 2D
  * (depth_ran=false) and the reason is reported in stats.
  *
- * A frame taken for inference is not published until its own map is ready, at most [HOLD_MS], so the
- * picture and its depth are the same frame (Quest 3: 26-30 ms, depth 0 frames behind instead of 1.0-1.1);
- * [audioDelayMs] keeps the sound with the later picture. A device whose maps take about the limit or
- * longer publishes at once, as before. Debug builds: adb shell setprop debug.vrpp.depth.hold_ms N (0 = off). */
+ * A frame taken for inference is not published until its own map is ready, at most the limit [DepthHold]
+ * gives this headset, so the picture and its depth are the same frame (Quest 3: 26-30 ms, depth 0 frames
+ * behind instead of 1.0-1.1); [audioDelayMs] keeps the sound with the later picture.
+ * Debug builds: adb shell setprop debug.vrpp.depth.hold_ms N (one fixed limit, 0 = off). */
 internal class DepthVideoProbe(
     private val scope: MediaSessionGate.Scope,
     private val context: () -> Context?,
@@ -32,6 +32,8 @@ internal class DepthVideoProbe(
     private val ready: () -> Unit,
     private val completed: (JSONObject, ByteBuffer, ByteBuffer) -> Boolean,
     private val mapReady: () -> Unit = {},
+    /** The graph this generation runs; the session staged its inputs at the same size. */
+    private val model: DepthNative.VideoModel = DepthNative.videoModel(),
 ) : AutoCloseable {
     private val worker = DepthWorker.handler
     private val lock = Any()
@@ -54,10 +56,10 @@ internal class DepthVideoProbe(
     private var replaced = 0L              // lock: pending inputs superseded by a newer frame
     private var lastAcceptedPtsUs = -1L    // lock: source time of the latest frame taken for inference
     /** A frame waiting for its own map ([staged]) or behind one that does, in frame order. */
-    private class Held(val id: FramePairGate.Identity, val descriptor: String, val token: Long, val sinceNs: Long, val staged: Boolean)
+    private class Held(val id: FramePairGate.Identity, val descriptor: String, val token: Long, val sinceNs: Long, val staged: Boolean, val limitNs: Long)
     private val waiting = ArrayDeque<Held>() // lock
     private val order = Any()                // publishing in frame order; taken before lock, never inside it
-    private val holdLimitNs = holdLimitMs() * 1_000_000L
+    private val holdRule = DepthHold(debugHoldMs())
     private var heldOwn = 0L                 // lock: held frames published with their own map
     private var heldLate = 0L                // lock: held frames published with another map (limit, replaced, skipped)
     /** Average wait of published frames (ms). */
@@ -76,7 +78,10 @@ internal class DepthVideoProbe(
     @Volatile private var inputGain = 1.0 // exposure gain of the model input (dark pictures)
     private var lastInferred = -1L // post thread only: source frame of the previous stabilized map
     private var inferred = 0L
-    private val dims = DepthNative.PROFILE.split('x').map { it.toInt() }
+    private val dims = listOf(model.width, model.height)
+    private val flat = flatPlanes(model.width * model.height)
+    /** Diagnostic log: the graph and where it runs (384x224 on the GPU, 320x192@cpu2 on two CPU threads). */
+    private val profileTag = if (model.threads > 0) "${model.shape}@cpu${model.threads}" else model.shape
     private val plane = dims[0] * dims[1]
     @Volatile var processMs = 0.0; private set   // inference + stabilizer wall time per map
     @Volatile private var inferMs = 0.0          // GPU stage: upload, run, readback wait
@@ -95,7 +100,7 @@ internal class DepthVideoProbe(
     fun stats(): Map<String, Any> = mapOf("depth_process_ms_avg" to processMs, "depth_infer_ms_avg" to inferMs,
         "depth_stabilize_ms_avg" to stabilizeMs, "depth_latency_ms_avg" to latencyMs, "depth_updates" to inferred,
         "depth_interval_ms" to intervalNs / 1_000_000L, "depth_pending_replaced" to synchronized(lock) { replaced },
-        "depth_hold_limit_ms" to holdLimitNs / 1_000_000L, "depth_hold_ms_avg" to holdMs,
+        "depth_hold_limit_ms" to holdRule.limitMs(latencyMs), "depth_hold_ms_avg" to holdMs,
         "depth_held_own" to synchronized(lock) { heldOwn }, "depth_held_late" to synchronized(lock) { heldLate },
         "depth_stages" to JSONObject(inferStages).also { stages ->
             JSONObject(postStages).let { post -> post.keys().forEach { stages.put(it, post.get(it)) } }
@@ -123,8 +128,7 @@ internal class DepthVideoProbe(
                 if (synchronized(lock) { closed }) return@post
                 val host = context() ?: error("Depth activity unavailable")
                 val began = System.nanoTime()
-                val created = DepthNative.videoModelFile(host)?.let { DepthNative.createFromFile(it.path, DepthWarmup.cacheDirectory(host).absolutePath) }
-                    ?: DepthNative.create(host.assets, DepthWarmup.cacheDirectory(host).absolutePath)
+                val created = model.create(host)
                 check(created > 0) { "Depth prepare failed" }
                 val description = DepthNative.describe(created)
                 val dimensions = JSONObject(description)
@@ -195,12 +199,14 @@ internal class DepthVideoProbe(
         }
         dropped.forEach { release(it.token) }
         if (id == null) { release(token); return@synchronized }
-        if (!captureTried) { captureTried = true; capture = DepthCapture.open(context(), id.generation, dims[0], dims[1], DepthNative.PROFILE) }
-        // Maps slower than the limit would only delay the picture: publish at once, as without the hold.
-        val hold = holdLimitNs > 0 && latencyMs * 1_000_000 < holdLimitNs * 0.9 && synchronized(lock) {
-            (staged || waiting.isNotEmpty()).also { if (it) waiting.addLast(Held(id, descriptor.toString(), token, System.nanoTime(), staged)) }
+        if (!captureTried) { captureTried = true; capture = DepthCapture.open(context(), id.generation, dims[0], dims[1], model.shape) }
+        // Maps too slow to wait for (DepthHold) would only delay the picture: publish at once.
+        val latency = latencyMs
+        val limitMs = holdRule.limitMs(latency)
+        val hold = holdRule.holds(latency) && synchronized(lock) {
+            (staged || waiting.isNotEmpty()).also { if (it) waiting.addLast(Held(id, descriptor.toString(), token, System.nanoTime(), staged, limitMs * 1_000_000L)) }
         }
-        if (hold) DepthPost.handler.postDelayed({ drain(-1L) }, holdLimitNs / 1_000_000L + 1)
+        if (hold) DepthPost.handler.postDelayed({ drain(-1L) }, limitMs + 1)
         else present(id, descriptor.toString(), token, -1L)
         start?.let { job -> worker.post { infer(job) } }
     }
@@ -211,19 +217,19 @@ internal class DepthVideoProbe(
         val nearFrame: Long
         val nearPtsUs: Long
         val line = synchronized(lock) {
-            near = latest ?: FLAT; nearFrame = latestFrame; nearPtsUs = latestPtsUs
-            if (sinceNs >= 0) { if (near !== FLAT && nearFrame == id.frameId) heldOwn++ else heldLate++ }
+            near = latest ?: flat; nearFrame = latestFrame; nearPtsUs = latestPtsUs
+            if (sinceNs >= 0) { if (near !== flat && nearFrame == id.frameId) heldOwn++ else heldLate++ }
             // A frame that waited can carry a later frame's map (its own inference was replaced): a negative gap.
-            observe(id.frameId, if (near !== FLAT) id.frameId - nearFrame else null)
+            observe(id.frameId, if (near !== flat) id.frameId - nearFrame else null)
         }
-        capture?.frame(id.frameId, id.ptsUs, if (near !== FLAT) nearFrame else -1L, if (near !== FLAT) nearPtsUs else -1L,
+        capture?.frame(id.frameId, id.ptsUs, if (near !== flat) nearFrame else -1L, if (near !== flat) nearPtsUs else -1L,
             if (sinceNs >= 0) (System.nanoTime() - sinceNs) / 1e6 else 0.0)
-        if (holdLimitNs > 0) {
+        if (holdRule.enabled) {
             holdMs = holdMs * 0.95 + (if (sinceNs >= 0) (System.nanoTime() - sinceNs) / 1e6 else 0.0) * 0.05
             holdSamples++
         }
         line?.let { android.util.Log.i("QuestDepth", it) }
-        val ran = near !== FLAT
+        val ran = near !== flat
         val kernel = JSONObject().put("cuts", cuts).put("near_frame_id", nearFrame).put("frames_behind", if (ran) id.frameId - nearFrame else -1)
             .put("near_pts_us", if (ran) nearPtsUs else -1L)
         if (!publish(id, descriptor, near, ran, kernel)) release(token)
@@ -237,7 +243,7 @@ internal class DepthVideoProbe(
             val next = synchronized(lock) {
                 val head = waiting.firstOrNull()
                 if (closed || head == null) null
-                else if (head.id.frameId <= through || (released && !head.staged) || System.nanoTime() - head.sinceNs >= holdLimitNs) waiting.removeFirst()
+                else if (head.id.frameId <= through || (released && !head.staged) || System.nanoTime() - head.sinceNs >= head.limitNs) waiting.removeFirst()
                 else null
             } ?: break
             present(next.id, next.descriptor, next.token, next.sinceNs)
@@ -257,7 +263,7 @@ internal class DepthVideoProbe(
         val line = "video depth maps_per_s=%.1f frames_per_s=%.1f behind_avg=%s behind_max=%d latency_ms=%.0f infer_ms=%.0f stabilize_ms=%.0f replaced=%d cuts=%d profile=%s ready=%b error=%s frame=%d hold_ms=%.0f held_own=%d held_late=%d input_gain=%.2f flat=%d %s".format(
             Locale.US, (inferred - windowUpdates) / seconds, pairs.frames / seconds,
             pairs.behindAverage?.let { "%.1f".format(Locale.US, it) } ?: "-",
-            pairs.behindMax, latencyMs, inferMs, stabilizeMs, replaced, cuts, DepthNative.PROFILE, handle > 0, error.ifEmpty { "-" }, frameId,
+            pairs.behindMax, latencyMs, inferMs, stabilizeMs, replaced, cuts, profileTag, handle > 0, error.ifEmpty { "-" }, frameId,
             holdMs, heldOwn, heldLate, inputGain, flatFrames, pairs.fields())
         windowStartNs = now; windowUpdates = inferred
         pairs.reset()
@@ -357,7 +363,7 @@ internal class DepthVideoProbe(
             if (updated) mapReady()
             // Debug A/B of the depth input size: one line per 50 maps.
             if (updated && BuildConfig.DEBUG && inferred % 50 == 0L) android.util.Log.i("QuestDepth",
-                "video depth profile=${DepthNative.PROFILE} infer_ms_avg=${"%.1f".format(inferMs)} " +
+                "video depth profile=$profileTag infer_ms_avg=${"%.1f".format(inferMs)} " +
                     "latency_ms_avg=${"%.1f".format(latencyMs)} updates=$inferred")
         } finally {
             synchronized(lock) { if (!closed) free.addLast(job) }
@@ -421,23 +427,21 @@ internal class DepthVideoProbe(
                 value.toLongOrNull()?.coerceIn(0L, 2000L) ?: INTERVAL_MS
             } catch (_: Throwable) { INTERVAL_MS }
         }
-        /** Longest wait for a frame's own map (ms). */
-        private const val HOLD_MS = 80L
         /** Frames before the measured wait sets the audio delay (the average needs about two seconds). */
         private const val HOLD_SETTLE_FRAMES = 48L
-        private fun holdLimitMs(): Long {
-            if (!BuildConfig.DEBUG) return HOLD_MS
+        /** Debug override of [DepthHold]'s limit (ms); -1: none. */
+        private fun debugHoldMs(): Long {
+            if (!BuildConfig.DEBUG) return -1L
             return try {
                 val value = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
                     .invoke(null, "debug.vrpp.depth.hold_ms") as String
-                value.toLongOrNull()?.coerceIn(0L, 200L) ?: HOLD_MS
-            } catch (_: Throwable) { HOLD_MS }
+                value.toLongOrNull()?.coerceIn(0L, 200L) ?: -1L
+            } catch (_: Throwable) { -1L }
         }
-        /** Pass-through mask: never written, so every 2D pair can share it (two distinct planes). */
-        private val FLAT: Pair<ByteBuffer, ByteBuffer> by lazy {
-            fun plane() = direct(DepthNative.PROFILE.split('x').map { it.toInt() }.let { it[0] * it[1] * 4 })
-            plane() to plane()
-        }
+        /** Pass-through mask: never written, so every 2D pair of one model size can share it (two distinct planes). */
+        private val flats = HashMap<Int, Pair<ByteBuffer, ByteBuffer>>()
+        private fun flatPlanes(plane: Int): Pair<ByteBuffer, ByteBuffer> =
+            synchronized(flats) { flats.getOrPut(plane) { direct(plane * 4) to direct(plane * 4) } }
     }
 }
 
@@ -456,8 +460,13 @@ internal object DepthPost {
 internal object DepthWarmup {
     fun cacheDirectory(context: Context) = File(context.cacheDir, "depth-mnn").apply { mkdirs() }
 
-    fun ready(context: Context): Boolean = DepthNative.unavailable == null && (DepthNative.videoModelFile(context)?.isFile
-        ?: (File(DepthNative.cachePath(context.assets, cacheDirectory(context).absolutePath)).length() > 4096))
+    /** A session started now opens without a long compile: a CPU session has none, a GPU one needs its cache. */
+    fun ready(context: Context): Boolean = DepthNative.unavailable == null && (DepthNative.cpu || (DepthNative.videoModelFile(context)?.isFile
+        ?: (gpuCache(context).length() > 4096)))
+    /** The GPU graph's program cache. Its name hashes the model's bytes (a moment), and the menus ask while
+     * 3D starts (the first-use note), so it is found once. */
+    @Volatile private var cache: File? = null
+    private fun gpuCache(context: Context) = cache ?: File(DepthNative.cachePath(context.assets, cacheDirectory(context).absolutePath)).also { cache = it }
 
     /** Runs on [DepthWorker], so a session that starts meanwhile waits for this compile and then
      * opens from the cache instead of compiling a second time. */
@@ -467,13 +476,13 @@ internal object DepthWarmup {
         DepthWorker.handler.post {
             val base = JSONObject().put("profile_key", "depth").put("model", "depth")
             try {
-                val keep = File(DepthNative.cachePath(app.assets, cacheDirectory(app).absolutePath))
+                val keep = gpuCache(app)
                 cacheDirectory(app).listFiles { file -> file != keep }?.forEach { it.delete() }
                 if (ready(app)) { report(base.put("state", "cached")); return@post }
                 report(JSONObject(base.toString()).put("state", "warming"))
                 val started = System.nanoTime()
                 val described = ModelPreparationGate.run {
-                    val handle = DepthNative.create(app.assets, cacheDirectory(app).absolutePath)
+                    val handle = DepthNative.videoModel(onCpu = false).create(app)
                     try { JSONObject(DepthNative.describe(handle)) } finally { DepthNative.close(handle) }
                 }
                 report(described.put("profile_key", "depth").put("model", "depth").put("state", "ready")

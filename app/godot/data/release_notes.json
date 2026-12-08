@@ -2,6 +2,198 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.12",
+      "date": "2026-12-08",
+      "title": {
+        "zh": "2D 转 3D 与播放操作改善",
+        "zh_Hant": "2D 轉 3D 與播放操作改善",
+        "en": "2D-to-3D and playback controls",
+        "ja": "2D→3D変換と再生操作の改善"
+      },
+      "items": [
+        {
+          "id": "depth-inference-processor",
+          "text": {
+            "zh": "新增「深度模型推理位置」。视频和网页 2D 转 3D 可选 GPU 略大模型或 CPU 略小模型，图片快速转换跟随设置。PICO 4、Quest 2 等默认用 CPU，新款默认用 GPU。",
+            "zh_Hant": "新增「深度模型推理位置」。影片和網頁的 2D 轉 3D 可切換 GPU 較大模型或 CPU 較小模型，圖片快速轉換也會套用此設定。PICO 4、Quest 2 等較舊的頭戴裝置預設使用 CPU，新款預設使用 GPU。",
+            "en": "Choose where the depth model runs. Video and web 2D-to-3D can use a larger model on the GPU or a smaller one on the CPU. Quick photo conversion follows the same setting. Older headsets such as PICO 4 and Quest 2 default to CPU, and newer ones default to GPU.",
+            "ja": "「深度モデルの実行先」を追加しました。動画とウェブの2D→3D変換で、大きめのモデルをGPU、小さめのモデルをCPUで実行する設定を切り替えられます。画像のクイック変換も同じ設定に従います。PICO 4やQuest 2などの旧機種はCPU、新しい機種はGPUが既定です。"
+          }
+        },
+        {
+          "id": "studio-mannequin-experience",
+          "text": {
+            "zh": "「本地文件 → 体验内容」新增原创 3D 模型「画室木偶」，可编辑关节，并播放招手、原地踏步和单脚平衡三个动作。",
+            "zh_Hant": "「本機檔案 → 體驗內容」新增原創 3D 模型「畫室木偶」，可編輯關節，並播放招手、原地踏步和單腳平衡三個動作。",
+            "en": "Local files → Try Thru3D adds Studio Mannequin, an original 3D model with editable joints and three animations: waving, marching in place, and balancing on one foot.",
+            "ja": "「ローカルファイル → サンプル」にオリジナル3Dモデル「アトリエの木製人形」を追加しました。関節を編集でき、手を振る、その場で足踏みする、片足でバランスを取る、の3つの動きを再生できます。"
+          }
+        },
+        {
+          "id": "playback-mode-shortcuts",
+          "text": {
+            "zh": "播放设置顶部可直接切换单片播放、单片循环、顺序播放、列表循环和随机播放。",
+            "zh_Hant": "播放設定頂端可直接切換單片播放、單片循環、順序播放、清單循環和隨機播放。",
+            "en": "The top of playback settings now offers direct access to play one, repeat one, play in order, repeat the list, and shuffle.",
+            "ja": "再生設定の上部から、1本だけ再生、1本をリピート、順番に再生、リストをリピート、シャッフルを直接選べます。"
+          }
+        },
+        {
+          "id": "model-viewer-gesture-lock",
+          "text": {
+            "zh": "模型查看器新增操作锁，移除悬停蓝框。单手捏拖可水平旋转，双手可移动和缩放，单手靠近模型才会拿起，减少误触。",
+            "zh_Hant": "模型檢視器新增操作鎖定，移除懸停藍框。單手捏合拖曳可水平旋轉，雙手可移動和縮放，單手靠近模型才會拿起，減少誤觸。",
+            "en": "The model viewer adds an interaction lock and removes the blue hover outline. Pinch and drag with one hand to rotate horizontally, or use both hands to move and scale the model. One-handed pickup requires reaching close to the model to prevent accidental grabs.",
+            "ja": "モデルビューアーに操作ロックを追加し、ホバー時の青い枠を廃止しました。片手でピンチしてドラッグすると水平に回転し、両手で移動や拡大縮小ができます。片手でモデルをつかむには手を近づけます。"
+          }
+        },
+        {
+          "id": "qiyu-sharp-display-and-passthrough",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "奇遇 Dream Pro 和 MIX 在兼容的 VR700 运行时默认开启「清晰显示」并支持透视，切换后重启生效。兼容更多运行时版本。MIX 优先用彩色，失败时退回黑白，彩色待头显验证。",
+            "zh_Hant": "奇遇 Dream Pro 和 MIX 在相容的 VR700 執行環境中預設開啟「清晰顯示」並支援透視，切換後重新啟動生效。相容更多執行環境版本。MIX 優先用彩色，失敗時改用黑白，彩色待頭戴裝置驗證。",
+            "en": "Sharp display is on by default on QIYU Dream Pro and MIX with a compatible VR700 runtime and enables passthrough. Restart after switching. More VR700 runtime builds are recognized. MIX tries color and falls back to monochrome if needed. Color still awaits headset verification.",
+            "ja": "対応するVR700ランタイムを使用するQIYU Dream ProとMIXでは、「高精細表示」が既定で有効になり、パススルーを利用できます。切り替え後に再起動が必要です。対応するVR700ランタイムが増えました。MIXはカラーを優先し、使えない場合はモノクロに戻ります。カラーは実機確認待ちです。"
+          }
+        },
+        {
+          "id": "first-use-model-preparation",
+          "text": {
+            "zh": "视频、网页、图片转 3D 及 AI 透视增加「首次使用，正在准备模型」提示。",
+            "zh_Hant": "影片、網頁、圖片轉 3D 及 AI 透視新增「首次使用，正在準備模型」提示。",
+            "en": "Video, web, and photo 2D-to-3D and AI passthrough now show a first-use message when preparing the model for the first time.",
+            "ja": "動画、ウェブ、画像の2D→3D変換とAIパススルーで「初回のためモデルを準備しています」と表示するようにしました。"
+          }
+        },
+        {
+          "id": "sharper-flat-video-captions",
+          "text": {
+            "zh": "提高平面视频合成层中文字字幕的清晰度，保持原有字幕大小。",
+            "zh_Hant": "提升平面影片合成層中文字字幕的清晰度，維持原有字幕大小。",
+            "en": "Text subtitles on flat video composition layers are sharper at the same display size.",
+            "ja": "平面動画のコンポジションレイヤーに表示されるテキスト字幕を、表示サイズを変えずに鮮明にしました。"
+          }
+        },
+        {
+          "id": "adaptive-video-depth-pairing",
+          "text": {
+            "zh": "改善视频 2D 转 3D 深度同步，减少立体效果落后于画面，已在 PICO 4 验证。",
+            "zh_Hant": "改善影片 2D 轉 3D 深度同步，減少立體效果落後於畫面的情況，已在 PICO 4 驗證。",
+            "en": "Improved depth synchronization for 2D-to-3D video so the 3D effect follows the picture more closely. Tested on PICO 4.",
+            "ja": "動画の2D→3D変換で深度の同期を改善し、立体効果が映像より遅れる現象を軽減しました。PICO 4で確認済みです。"
+          }
+        },
+        {
+          "id": "av1-decoder-catch-up",
+          "text": {
+            "zh": "改善部分高负载 AV1 播放（如 8K60）。解码跟不上时可跳过符合条件的帧。",
+            "zh_Hant": "改善部分高負載 AV1 播放（如 8K60）。解碼跟不上時可略過符合條件的影格。",
+            "en": "When AV1 decoding falls behind on demanding videos, such as some 8K60 sources, the player can skip eligible frames to reduce stutter.",
+            "ja": "一部の8K60素材など負荷の高いAV1動画で、デコードが間に合わないときに条件を満たすフレームをスキップし、再生のカクつきを抑えます。"
+          }
+        },
+        {
+          "id": "subtle-white-head-pointer",
+          "text": {
+            "zh": "眼动、鼠标和头控光点改为更小的半透明白点。",
+            "zh_Hant": "眼動、滑鼠和頭部指向光點改為較小的半透明白點。",
+            "en": "Gaze, mouse, and head-pointing cursors now use a smaller, translucent white dot.",
+            "ja": "視線、マウス、頭の向きで操作するポインターを、より小さな半透明の白い点に変更しました。"
+          }
+        },
+        {
+          "id": "pico-space-pro-gaze-stability",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "过滤 PICO Space Pro 眼动指针的瞬间跳动，减少误点。",
+            "zh_Hant": "過濾 PICO Space Pro 眼動指標的瞬間跳動，減少誤點。",
+            "en": "Filtered brief gaze-pointer jumps on PICO Space Pro to reduce accidental selections.",
+            "ja": "PICO Space Proで視線ポインターの瞬間的な飛びを抑え、誤選択を減らしました。"
+          }
+        },
+        {
+          "id": "remote-media-source-compatibility",
+          "text": {
+            "zh": "改善远程片源地址兼容性。直连失败时尝试经 Emby、Jellyfin 或飞牛服务器读取。",
+            "zh_Hant": "改善遠端片源網址相容性。無法直接連線時，嘗試經由 Emby、Jellyfin 或飛牛伺服器讀取。",
+            "en": "Improved remote media URL compatibility. If direct access fails, the player tries reading through Emby, Jellyfin, or fnOS.",
+            "ja": "リモートメディアURLの互換性を改善しました。直接アクセスできない場合はEmby、Jellyfin、fnOSのサーバー経由で読み込みを試みます。"
+          }
+        },
+        {
+          "id": "disc-and-incomplete-mp4-diagnostics",
+          "text": {
+            "zh": "确认 MP4 缺失索引时提示文件不完整。光盘预检失败或等待画面超时时，诊断日志会提供更多细节。",
+            "zh_Hant": "確認 MP4 缺少索引時，會提示檔案不完整。光碟預檢失敗或等待畫面逾時時，診斷記錄會提供更多細節。",
+            "en": "The player reports an incomplete file when it confirms an MP4 is missing its index. Diagnostic logs include more details when a disc check fails or a video frame times out.",
+            "ja": "MP4のインデックス欠落を確認した場合に、ファイルが不完全であることを表示します。ディスクの事前確認に失敗した場合や映像の待機がタイムアウトした場合は、診断ログに詳しい情報を記録します。"
+          }
+        },
+        {
+          "id": "web-address-and-menu-recovery",
+          "text": {
+            "zh": "浏览器自动转换地址中的全角冒号，内网地址未写协议时用 HTTP。修复地址打不开后菜单可能消失的问题。",
+            "zh_Hant": "瀏覽器會轉換網址中的全形冒號等符號，未指定通訊協定的區域網路網址預設使用 HTTP。修正網址無法開啟後選單可能消失的問題。",
+            "en": "The browser converts full-width colons and similar characters in addresses and defaults to HTTP for local-network addresses with no scheme. Fixed menus sometimes disappearing after an address fails to open.",
+            "ja": "アドレスの全角コロンなどを変換し、スキーム指定のないローカルネットワークのアドレスには既定でHTTPを使います。アドレスを開けないとメニューが消えることがある問題を修正しました。"
+          }
+        },
+        {
+          "id": "emby-jellyfin-browser-external-subtitles",
+          "text": {
+            "zh": "修复 Jellyfin 网页无法切到内置播放器的问题。Emby 和 Jellyfin 网页切换播放时，可加载 ASS、SRT 等外挂文字字幕。",
+            "zh_Hant": "修正 Jellyfin 網頁無法切換到內建播放器的問題。從 Emby 和 Jellyfin 網頁切換播放時，可載入 ASS、SRT 等外掛文字字幕。",
+            "en": "Fixed Jellyfin web playback failing to switch to the built-in player. When switching from Emby or Jellyfin in the browser, external text subtitles such as ASS and SRT can now be loaded.",
+            "ja": "Jellyfinのウェブページから内蔵プレーヤーに切り替えられない問題を修正しました。EmbyやJellyfinから切り替えると、ASSやSRTなどの外部テキスト字幕を読み込めます。"
+          }
+        },
+        {
+          "id": "115-netdisk-filename-playback",
+          "text": {
+            "zh": "修复 115 网盘文件因文件名字符写法不同而无法播放的问题，失败时显示更具体的原因。",
+            "zh_Hant": "修正 115 網盤檔案因檔名字元寫法不同而無法播放的問題，失敗時會顯示更具體的原因。",
+            "en": "Fixed some 115 Netdisk files failing to play because their filenames were represented differently. Playback failures now show a more specific reason.",
+            "ja": "115 Netdiskでファイル名の文字の表記の違いによって再生できない問題を修正しました。再生に失敗した場合は、より具体的な理由を表示します。"
+          }
+        },
+        {
+          "id": "video-processing-and-wake-timeouts",
+          "text": {
+            "zh": "修复快速切换视频处理设置时偶发的播放失败、头显唤醒后误报画面超时，以及播放中「4K 全分辨率」开关不生效。",
+            "zh_Hant": "修正快速切換影片處理設定時偶發的播放失敗、頭戴裝置喚醒後誤報畫面逾時，以及播放中「4K 全解析度」開關未生效的問題。",
+            "en": "Fixed occasional playback failures when changing video processing settings quickly, false video timeouts after the headset wakes, and the 4K full resolution switch not taking effect during playback.",
+            "ja": "動画処理の設定をすばやく切り替えたときの再生失敗、ヘッドセットの復帰直後の誤った映像タイムアウト、再生中の「4K フル解像度」設定が反映されない問題を修正しました。"
+          }
+        },
+        {
+          "id": "model-viewer-exit-crash",
+          "text": {
+            "zh": "修复退出模型查看器时可能闪退的问题。",
+            "zh_Hant": "修正離開模型檢視器時可能發生閃退的問題。",
+            "en": "Fixed a possible crash when closing the model viewer.",
+            "ja": "モデルビューアーを閉じるとクラッシュすることがある問題を修正しました。"
+          }
+        },
+        {
+          "id": "qiyu-sharp-display-web-rendering",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "修复奇遇开启「清晰显示」时，浏览器网页和网盘网页登录页可能无画面的问题。",
+            "zh_Hant": "修正奇遇開啟「清晰顯示」時，瀏覽器網頁和網盤網頁登入頁可能沒有畫面的問題。",
+            "en": "Fixed blank pages in the browser and cloud drive web sign-in on QIYU while Sharp Display is on.",
+            "ja": "QIYUで「高精細表示」が有効なとき、ブラウザーやクラウドストレージのログインページが表示されないことがある問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.11",
       "date": "2026-12-07",
       "title": {

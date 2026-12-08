@@ -37,6 +37,9 @@ const SIZE_RANGE := Vector2(0.03, 30.0)
 ## A hand this close to a prop's surface takes it; otherwise the hand's ray picks, this far out.
 const TOUCH := 0.08
 const RAY_REACH := 12.0
+## A ray passing this close counts as on it, as a share of the distance (about a degree): a thin or
+## far thing is still easy to point at.
+const RAY_SLACK := 0.0175
 ## Stick on the holding hand: forward and back as a share of the distance per second, sideways in turns per second.
 const PUSH_RATE := 1.5
 const SPIN_RATE := 0.5
@@ -56,6 +59,13 @@ const HALO_HELD := Color(1.0, 0.72, 0.3, 0.1)
 ## moves it this many times the hand's travel per metre it stood away when taken (at least once).
 const REACH_GAIN := 2.0
 const REACH_RANGE := Vector2(0.15, 15.0)
+## Two bare hands in the model viewer: the spread has to change this much before it resizes, hands
+## closer together than this count as this far apart, and the middle between them has to move this
+## far, level and upright, before the model goes along, this many times as far.
+const STRETCH_SLACK := 1.08
+const STRETCH_LEAST := 0.15
+const SLIDE_SLACK := Vector2(0.03, 0.06)
+const SLIDE_GAIN := 1.5
 ## The two pictures over a prop saying what the stick does now: sideways on the left, forward and back on the right.
 const HINT_GLYPHS := {
 	"turn": '<path d="M18.9 9.4A9 4 0 1 0 20.5 13.4M17 14.1L20.5 13.4 20.5 17M12 1.5V5.5M12 18.5V22.5"/>',
@@ -81,6 +91,12 @@ var app: Node
 var active := false
 ## In pose editing, pinches and hover feedback belong to the skeleton. Controller grips still take the model.
 var controller_grips_only := false
+## Says which thing a hand would take: the box round it, a pulse, the stick's plate. The model viewer
+## shows only one thing, so there it would only cover what is being looked at.
+var marks := true
+## Bare hands take only what they touch, steadied against shaking (the model viewer, where a pinch
+## from afar turns the model or calls the menu instead).
+var touch_only := false
 var busy := false
 var cache_dir := CACHE
 var play_model_animations := false
@@ -93,9 +109,10 @@ var items: Array[Dictionary] = []
 var selected := {}
 var stick_mode := "move"
 ## hand -> {item, offset, bare, mode}: "rigid" keeps `offset`, the prop's transform in the hand's
-## space; "reach" (a bare hand that took it from afar) keeps where it sits on the ray instead.
+## space; "reach" (a bare hand that took it from afar) keeps where it sits on the ray instead;
+## "both" is one of two bare hands that took it from afar together (`take_both`).
 var _holds := {}
-## Both hands on one prop: {item, start, middle, along, apart}.
+## Both hands on one prop: {item, start, middle, along, apart}, and pivot when taken from afar.
 var _pair := {}
 var _hover := {}
 var _halo := MeshInstance3D.new()
@@ -371,21 +388,50 @@ func _pick(hand: String, near_only: bool = false) -> Dictionary:
 	var nearest := INF
 	if touch is Vector3:
 		for item in items:
-			var gap := ((item.node as Node3D).global_position - (touch as Vector3)).length() - _reach(item)
-			if gap <= TOUCH and gap < nearest:
+			var gap := _gap(item, touch)
+			if gap > TOUCH: continue
+			# Inside two at once (a thing standing in a larger one), the smaller.
+			if gap < nearest or (gap == nearest and _reach(item) < _reach(best)):
 				nearest = gap
 				best = item
 	if not best.is_empty(): return {"item": best, "near": true}
 	var ray: Variant = _ray(hand) if not near_only else null
 	if not ray is Array: return {}
 	for item in items:
-		var to_centre: Vector3 = (item.node as Node3D).global_position - ray[0]
-		var along := to_centre.dot((ray[1] as Vector3).normalized())
-		if along < 0.0 or along > RAY_REACH: continue
-		if to_centre.length_squared() - along * along <= _reach(item) * _reach(item) and along < nearest:
+		var along := _entry(item, ray[0], ray[1])
+		if along < nearest or (is_finite(along) and along == nearest and _reach(item) < _reach(best)):
 			nearest = along
 			best = item
 	return {"item": best, "near": false} if not best.is_empty() else {}
+
+## How far `point` is from a prop's box as it stands, 0 inside. The box, not a ball round it: a
+## standing figure's ball is as deep as the figure is tall, and takes in hands half a metre off.
+func _gap(item: Dictionary, point: Vector3) -> float:
+	var node: Node3D = item.node
+	var local := node.global_basis.orthonormalized().transposed() * (point - node.global_position)
+	return (local.abs() - _half(item)).max(Vector3.ZERO).length()
+
+## How far along a ray it comes into a prop's box, 0 from inside; INF when it passes by.
+func _entry(item: Dictionary, origin: Vector3, direction: Vector3) -> float:
+	var node: Node3D = item.node
+	var turn := node.global_basis.orthonormalized().transposed()
+	var from := turn * (origin - node.global_position)
+	var towards := turn * direction.normalized()
+	var half := _half(item) + Vector3.ONE * maxf(0.005, from.length() * RAY_SLACK)
+	var enters := 0.0
+	var leaves := RAY_REACH
+	for axis in 3:
+		if absf(towards[axis]) < 0.000001:
+			if absf(from[axis]) > half[axis]: return INF
+			continue
+		var a := (-half[axis] - from[axis]) / towards[axis]
+		var b := (half[axis] - from[axis]) / towards[axis]
+		enters = maxf(enters, minf(a, b))
+		leaves = minf(leaves, maxf(a, b))
+	return enters if enters <= leaves else INF
+
+func _half(item: Dictionary) -> Vector3:
+	return (item.extent as Vector3) * (0.5 * (item.node as Node3D).global_basis.get_scale().x)
 
 func _reach(item: Dictionary) -> float:
 	return float(item.radius) * (item.node as Node3D).global_basis.get_scale().x
@@ -414,11 +460,28 @@ func press(hand: String, bare: bool = false, near_only: bool = false) -> bool:
 	changed.emit()
 	return true
 
+## Two bare hands take it together from afar: it keeps how it is turned, slides with the hands and
+## resizes about `pivot`. Either letting go lets go of it.
+func take_both(item: Dictionary, pivot: Vector3) -> bool:
+	if not active or not visible or controller_grips_only or holding(): return false
+	for hand in HANDS:
+		if not _pose(hand) is Transform3D: return false
+	for hand in HANDS: _holds[hand] = {"item": item, "bare": true, "mode": "both"}
+	_begin_pair(item)
+	_pair.pivot = pivot
+	selected = item
+	_hover.clear()
+	changed.emit()
+	return true
+
 func release(hand: String) -> bool:
 	if not _holds.erase(hand): return false
 	_pair.clear()
-	# The hand that stays keeps the prop where the two left it.
-	for staying in _holds: _anchor(staying)
+	# The hand that stays keeps the prop where the two left it, unless it had to be touching it and is not.
+	for staying in _holds.keys():
+		if _holds[staying].mode == "both" or (touch_only and _holds[staying].bare and _pick(staying, true).get("item", {}) != _holds[staying].item):
+			_holds.erase(staying)
+		else: _anchor(staying)
 	felt.emit(hand, 0.2)
 	arranged.emit()
 	return true
@@ -471,6 +534,18 @@ func _begin_pair(item: Dictionary) -> void:
 	var across: Vector3 = (right as Transform3D).origin - (left as Transform3D).origin
 	_pair = {"item": item, "start": (item.node as Node3D).global_transform, "middle": ((left as Transform3D).origin + (right as Transform3D).origin) * 0.5,
 		"along": across.normalized() if across.length() > 0.01 else Vector3.RIGHT, "apart": maxf(across.length(), 0.01)}
+
+## How many times larger two hands' spread makes what they hold. Steadied in the model viewer for
+## bare hands: a spread that only shakes changes nothing.
+func _stretch(apart: float) -> float:
+	if not touch_only or not _holds.values().all(func(hold: Dictionary) -> bool: return hold.bare): return apart / float(_pair.apart)
+	var ratio := maxf(apart, STRETCH_LEAST) / maxf(float(_pair.apart), STRETCH_LEAST)
+	return maxf(ratio / STRETCH_SLACK, 1.0) if ratio >= 1.0 else minf(ratio * STRETCH_SLACK, 1.0)
+
+static func _slide(moved: Vector3) -> Vector3:
+	var level := Vector2(moved.x, moved.z)
+	level = level.normalized() * maxf(0.0, level.length() - SLIDE_SLACK.x)
+	return Vector3(level.x, signf(moved.y) * maxf(0.0, absf(moved.y) - SLIDE_SLACK.y), level.y) * SLIDE_GAIN
 
 ## A or X while decorating: the stick changes between its two jobs. Returns the mode now on.
 func switch_sticks() -> String:
@@ -531,9 +606,13 @@ func follow() -> void:
 		var item: Dictionary = _pair.item
 		var start: Transform3D = _pair.start
 		var began := float(item.longest) * start.basis.get_scale().x
-		var factor := clampf(across.length() / float(_pair.apart), SIZE_RANGE.x / began, SIZE_RANGE.y / began)
-		var turn := Basis(Quaternion(_pair.along as Vector3, across.normalized()))
+		var factor := clampf(_stretch(across.length()), SIZE_RANGE.x / began, SIZE_RANGE.y / began)
 		var middle: Vector3 = ((left as Transform3D).origin + (right as Transform3D).origin) * 0.5
+		if _pair.has("pivot"):
+			var pivot: Vector3 = _pair.pivot
+			(item.node as Node3D).global_transform = Transform3D(start.basis * factor, pivot + (start.origin - pivot) * factor + _slide(middle - (_pair.middle as Vector3)))
+			return
+		var turn := Basis(Quaternion(_pair.along as Vector3, across.normalized()))
 		(item.node as Node3D).global_transform = Transform3D(turn * start.basis * factor, middle + turn * (start.origin - (_pair.middle as Vector3)) * factor)
 		return
 	for hand in _holds:
@@ -562,7 +641,7 @@ func _point() -> void:
 			var item := pick(hand)
 			if _hover.get(hand, {}) != item:
 				_hover[hand] = item
-				if not item.is_empty(): felt.emit(hand, 0.12)
+				if marks and not item.is_empty(): felt.emit(hand, 0.12)
 			if shown.is_empty() and not item.is_empty():
 				shown = item
 				by = hand
@@ -576,13 +655,13 @@ func _point() -> void:
 				tint = HALO_HELD
 				break
 	((_halo.mesh as BoxMesh).material as StandardMaterial3D).albedo_color = tint
-	_halo.visible = not shown.is_empty()
-	if not shown.is_empty():
+	_halo.visible = marks and not shown.is_empty()
+	if _halo.visible:
 		var node: Node3D = shown.node
 		_halo.global_transform = Transform3D(node.global_basis * Basis.from_scale((shown.extent as Vector3) * 1.04 + Vector3.ONE * 0.001), node.global_position)
 	# The plate speaks of sticks and A/X: nothing for a bare hand.
 	if active and visible and not _holds.is_empty(): _show_hint({} if _holds.values()[0].bare else _holds.values()[0].item, _holds.keys()[0])
-	else: _show_hint({} if _bare(by) else shown, by)
+	else: _show_hint({} if not marks or _bare(by) else shown, by)
 
 ## The prop the hint stands over right now; empty when it shows nothing. For tests and the debug report.
 func hinted() -> Dictionary:
@@ -632,12 +711,8 @@ func aim(hand: String) -> Variant:
 	var centre: Vector3 = (item.node as Node3D).global_position
 	var ray: Variant = _ray(hand)
 	if not ray is Array: return centre
-	var direction: Vector3 = (ray[1] as Vector3).normalized()
-	var along := (centre - (ray[0] as Vector3)).dot(direction)
-	var inside := _reach(item) * _reach(item) - ((centre - (ray[0] as Vector3)).length_squared() - along * along)
-	if along <= 0.0 or inside < 0.0: return centre
-	var near := along - sqrt(inside)
-	return (ray[0] as Vector3) + direction * near if near > 0.02 else centre
+	var near := _entry(item, ray[0], ray[1])
+	return (ray[0] as Vector3) + (ray[1] as Vector3).normalized() * near if near > 0.02 and is_finite(near) else centre
 
 ## The prop under a hand's grip right now; empty when none. For tests and the debug report.
 func hovered(hand: String) -> Dictionary:

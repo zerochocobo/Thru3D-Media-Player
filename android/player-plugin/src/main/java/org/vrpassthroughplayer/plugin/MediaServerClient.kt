@@ -15,13 +15,15 @@ internal class MediaServerFailure(val code: String, val httpStatus: Int = 0, val
     val redirectHost: String = "") : Exception(code)
 internal fun redirectKind(redirects: Int, from: URI, to: URI): String =
     if (redirects == 0) "none" else if (from.host.equals(to.host, true) && from.port == to.port) "same_host" else "other_host"
+private val WEB_SCHEME = Regex("^https?(?=://)", RegexOption.IGNORE_CASE)
 private val LOCATION_PARTS = Regex("((?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^/?#]*)?([^?#]*)([?][^#]*)?(#.*)?", RegexOption.DOT_MATCHES_ALL)
 /**
  * A media address from a server. Gateways and STRM files often leave a file name unescaped (spaces,
  * brackets, braces), which browsers accept and URI does not; such a path or query is escaped. The host part never is.
+ * A byte-order mark from a text file and a capitalised scheme are not part of the address.
  */
 internal fun mediaAddress(location: String): URI? {
-    val value = location.trim()
+    val value = location.trim { it.isWhitespace() || it == '\uFEFF' }.replace(WEB_SCHEME) { it.value.lowercase() }
     runCatching { return URI(value) }
     val (site, path, query, fragment) = LOCATION_PARTS.matchEntire(value)?.destructured ?: return null
     return runCatching { URI(site + escapeLocation(path) + escapeLocation(query) + escapeLocation(fragment)) }.getOrNull()
@@ -31,9 +33,10 @@ private fun escapeLocation(part: String): String = buildString {
     part.forEachIndexed { i, c ->
         val escaped = c == '%' && part.drop(i + 1).take(2).let { it.length == 2 && it.all { h -> h in "0123456789abcdefABCDEF" } }
         // The delimiter that opens a query or fragment stays itself.
-        val legal = c.code > 127 || c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-_.!~*'();/?:@&=+$," ||
+        // Beyond ASCII only spaces and control characters are illegal, such as a full-width space in a file name.
+        val legal = (c.code > 127 && !Character.isSpaceChar(c) && !Character.isISOControl(c)) || c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-_.!~*'();/?:@&=+$," ||
             (c == '#' && i == 0) || escaped
-        if (legal) append(c) else append("%%%02X".format(c.code))
+        if (legal) append(c) else c.toString().toByteArray().forEach { append("%%%02X".format(it.toInt() and 0xFF)) }
     }
 }
 internal fun mediaRequire(value: Boolean, code: String = "Invalid server response") {

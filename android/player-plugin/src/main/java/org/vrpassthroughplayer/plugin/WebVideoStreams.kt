@@ -2,13 +2,16 @@ package org.vrpassthroughplayer.plugin
 
 import java.io.Closeable
 import java.net.HttpURLConnection
+import java.net.URI
+import org.json.JSONObject
 
 /** Each track has an independent authenticated Range reader and unguessable local lease.
  * No signed upstream URL reaches mpv logs, Godot preferences, or the media history. */
 internal class WebVideoStreams(private val server: () -> LocalStreamServer,
     private val acceptsLive: (WebVideoTrack) -> Boolean) : Closeable {
     constructor(server: () -> LocalStreamServer) : this(server, WebVideoCapabilities(maxHeight = 2160)::accepts)
-    internal class Lease(val page: String, val video: String, val audio: String?, val manifests: List<Closeable> = emptyList())
+    private class Lease(val page: String, val video: String, val audio: String?, val manifests: List<Closeable>,
+        val serverSource: WebBrowserServerMedia.Source?)
     private val descriptors = LinkedHashMap<String, WebVideoDescriptor>()
     private val leases = LinkedHashMap<String, Lease>()
     private val current = HashMap<String, Lease>()
@@ -29,6 +32,30 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
     @Synchronized fun audio(page: String): List<SidecarAudio.Track> {
         val lease = current[page] ?: error("Video handoff is not ready")
         return lease.audio?.let { listOf(SidecarAudio.Track(it, "Original audio", requiredPrimary = true)) } ?: emptyList()
+    }
+
+    /** Use the actual video lease, so another open of the same page cannot change its credentials. */
+    fun serverSubtitles(video: String): List<SidecarSubtitles.Track>? {
+        val lease = synchronized(this) { leases[video] } ?: return null
+        val source = lease.serverSource ?: return null
+        val base = URI(source.base)
+        if (base.normalize() != base || base.path.split('/').any { it == "." || it == ".." } ||
+            !source.token.matches(Regex("[!-~]{1,4096}")) || source.token.any { it == '"' || it == '\\' }) return emptyList()
+        val account = MediaServerAccount("web-video", "Web video", source.base, "", "emby")
+        val info = MediaServerHttp(account, connectTimeoutMs = 3000, readTimeoutMs = 3000).use { http ->
+            JSONObject(String(http.bytes(account.endpoint("System/Info/Public"), 64 * 1024), Charsets.UTF_8))
+        }
+        val provider = if (info.optString("ProductName").contains("jellyfin", ignoreCase = true)) "jellyfin" else "emby"
+        val session = account.copy(key = source.token, provider = provider)
+        return MediaServerHttp(session, connectTimeoutMs = 3000, readTimeoutMs = 3000).use { http ->
+            val captions = EmbyClient(session, http).subtitlesForVersion(source.itemId, source.version)
+            SidecarSubtitles.forServer(http, captions) { stream, name ->
+                synchronized(this) {
+                    check(leases[video] === lease)
+                    server().publish(stream, name)
+                }
+            }
+        }
     }
 
     /** Network worker only. Publish neither half until both Range probes have succeeded. */
@@ -77,9 +104,12 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
         try {
             val audio = descriptor.audio?.let { publish(it, "audio") }
             val video = publish(descriptor.video, "video")
+            val serverSource = descriptor.takeIf { it.page.site == "media_server" }?.let {
+                WebBrowserServerMedia.source(it.video.url.toString(), it.page.url)
+            }
             synchronized(this) {
                 check(!closed) { "Video session closed" }
-                val lease = Lease(descriptor.page.url, video, audio, manifests)
+                val lease = Lease(descriptor.page.url, video, audio, manifests, serverSource)
                 leases[video] = lease; current[lease.page] = lease
             }
             return video

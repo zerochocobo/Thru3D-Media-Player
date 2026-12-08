@@ -118,24 +118,23 @@ internal class AnimatedPhotoDepth(
 
     companion object {
         fun create(context: () -> Context?, capture: (ByteBuffer, Int, Int) -> Input?): AnimatedPhotoDepth {
-            val dims = DepthNative.PROFILE.split('x').map(String::toInt)
-            return AnimatedPhotoDepth(capture, dims[0], dims[1], VideoBackend(context, dims[0], dims[1]), { DepthWorker.handler.post(it) })
+            val model = DepthNative.videoModel()
+            return AnimatedPhotoDepth(capture, model.width, model.height, VideoBackend(context, model), { DepthWorker.handler.post(it) })
         }
     }
 
     /** Reuses DepthVideoProbe's model preparation, infer, content bounds and temporal stabilization.
      * Still-photo DA2, PhotoDepthRuntime and its persistent cache are never touched. */
-    private class VideoBackend(val context: () -> Context?, val width: Int, val height: Int) : Backend {
+    private class VideoBackend(val context: () -> Context?, val model: DepthNative.VideoModel) : Backend {
+        private val width = model.width
+        private val height = model.height
         private var handle = 0L
         private var raw: ByteBuffer? = null
         private var near: ByteBuffer? = null
         override fun open() {
             val host = context() ?: error("Depth context unavailable")
             try {
-                handle = ModelPreparationGate.run {
-                    DepthNative.videoModelFile(host)?.let { DepthNative.createFromFile(it.path, DepthWarmup.cacheDirectory(host).absolutePath) }
-                        ?: DepthNative.create(host.assets, DepthWarmup.cacheDirectory(host).absolutePath)
-                }
+                handle = ModelPreparationGate.run { model.create(host) }
                 check(handle > 0)
                 val info = JSONObject(DepthNative.describe(handle))
                 check(info.getInt("width") == width && info.getInt("height") == height)

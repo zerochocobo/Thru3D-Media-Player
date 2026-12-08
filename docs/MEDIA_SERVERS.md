@@ -31,3 +31,7 @@ An animated detail background has its own slot, so it can run alongside up to fo
 ## 0.19.11 reading and redirects
 
 Baidu Netdisk long reads use up to three connections (the current interval plus two look-ahead intervals), validate byte ranges and retry only missing bytes. A rejected multipart request completes through one connection and keeps that file on the single-connection path. Local HTTP-fixture tests do not establish real-account throughput or bypass service limits. Redirect compatibility also improves for Emby, Jellyfin and fnOS Media; Emby STRM URLs may contain spaces or brackets. SMB reads avoid configured Wi-Fi HTTP proxies and distinguish denied access; MiniDLNA small-video and preview handling is corrected.
+
+## 0.19.12 remote sources
+
+If a direct remote-media URL fails, Emby, Jellyfin or fnOS can provide a server-mediated read path. 115 filename representation mismatches are handled with more specific playback failures. These compatibility fixes do not bypass authentication, authorization or provider limits.

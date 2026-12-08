@@ -2,6 +2,7 @@ extends RefCounted
 ## Reuses VideoLayer's early provider registration and Android-surface lifetime protocol.
 ## Godot's built-in quad has no subImage rectangle; this provider crops the existing producer.
 const AppTeardown := preload("res://scripts/app_teardown.gd")
+const QiyuController := preload("res://scripts/qiyu_controller.gd")
 class Provider extends OpenXRExtensionWrapper:
 	var entries := {}
 	var frame: Array = []
@@ -41,7 +42,7 @@ var _picture_poll := 0
 var picture_error := ""
 
 static func initialize() -> void:
-	if provider or OS.get_name() != "Android" or preload("res://scripts/qiyu_controller.gd").sharp: return
+	if provider or OS.get_name() != "Android": return
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	if not xr or not xr.is_initialized(): return
 	api = OpenXRAPIExtension.new()
@@ -70,7 +71,8 @@ static func shape_kind(mode: String) -> String:
 	return kind if not kind.is_empty() and shape_supported(kind) else ""
 
 func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Rect2(0, 0, 1, 1), edge_limit: int = 1536, matte: bool = false, enhance: bool = false) -> bool:
-	if not api or not provider or not api.is_running(): return false
+	# The sharp QIYU display would not show it. Its pages are web_browser_page.gd's.
+	if QiyuController.sharp or not api or not provider or not api.is_running(): return false
 	id = window; pixels = size; source_pixels = size; session = api.get_session()
 	stereo = convert; source_crop = crop
 	alpha = matte

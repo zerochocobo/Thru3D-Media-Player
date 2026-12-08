@@ -431,8 +431,11 @@ var _stall_watch := StallWatch.new()
 var _opening_deadline_ms := 0
 var _output_deadline_ms := 0
 var _buffering_deadline_ms := 0
+var _timeout_tick_ms := 0
 const OPEN_TIMEOUT_MS := 60000
 const OUTPUT_TIMEOUT_MS := 30000
+## A gap this long between two frames is the headset asleep, not a slow frame.
+const SUSPENSION_GAP_MS := 3000
 ## Longest cold Alpha compile seen in reports is about 5 minutes (iQIYI A091).
 const ALPHA_MODEL_WAIT_MS := 360000
 var _thumbnail_busy := false
@@ -1922,6 +1925,25 @@ func depth_model_ready() -> bool:
 	if OS.get_name() == "Android" and Engine.has_singleton("QuestPlayer"):
 		return bool(Engine.get_singleton("QuestPlayer").depth_ready())
 	return true
+
+## The depth model moved between the GPU and the CPU (depth_backend.gd): a playing 2D to 3D session reopens
+## with it, and a GPU graph never compiled here starts compiling in the background.
+func restart_depth_model() -> void:
+	if OS.get_name() == "Android" and Engine.has_singleton("QuestPlayer"): Engine.get_singleton("QuestPlayer").warm_depth()
+	if depth_requested and not alpha_requested and not stereo_sbs and not local_uri.is_empty(): _request_revision()
+
+## The model a starting Alpha or 2D to 3D session waits for was never compiled on this install: the wait is
+## the long first-use one, and the status line says so (user, 2026-12-08). Asked once per wait.
+var _cold_wait := ""
+var _cold := false
+func model_cold() -> bool:
+	var wait := ""
+	if alpha_requested and not alpha_enabled: wait = "alpha:" + profile
+	elif depth_requested and not depth_enabled and not portrait_requested(): wait = "depth"
+	if wait != _cold_wait:
+		_cold_wait = wait
+		_cold = not wait.is_empty() and not (depth_model_ready() if wait == "depth" else profile_ready(profile))
+	return _cold
 
 func set_text_protection(enabled: bool) -> void:
 	depth_text_protection = false
@@ -3807,6 +3829,18 @@ func _on_detach(id: int, _payload: String) -> void:
 	if int(_binding.ticket.get("session_id", 0)) == id and not _is_frozen():
 		_unbind()
 
+## A sleeping headset stops the app's frames while the clock runs on: the time it was away is
+## not time the player waited for a frame or for data, so the waits resume where they stood.
+func _skip_suspension(now_ms: int) -> void:
+	var away := now_ms - _timeout_tick_ms if _timeout_tick_ms > 0 else 0
+	_timeout_tick_ms = now_ms
+	if away < SUSPENSION_GAP_MS: return
+	var waiting := false
+	if _opening_deadline_ms > 0: _opening_deadline_ms += away; waiting = true
+	if _output_deadline_ms > 0: _output_deadline_ms += away; waiting = true
+	if _buffering_deadline_ms > 0: _buffering_deadline_ms += away; waiting = true
+	if waiting: Log.record("mpv_wait_suspended", {"session_id": media.session_id, "away_ms": away})
+
 func _check_playback_timeout(now_ms: int) -> void:
 	if not media.accepts(media.session_id):
 		_output_deadline_ms = 0; _buffering_deadline_ms = 0
@@ -3834,7 +3868,17 @@ func _check_playback_timeout(now_ms: int) -> void:
 		"bound_session": int(_binding.ticket.get("session_id", 0)), "bound_frozen": _is_frozen(),
 		"source_epoch": media.playback.get("last_source_epoch", 0), "epoch_floor": media.playback.get("epoch_floor", 0),
 		"seek_render_failure_floor": media.playback.get("seek_render_failure_floor", 0),
-		"seek_render_retries": media.playback.get("seek_render_retries", 0)}.merged(reading))
+		"seek_render_retries": media.playback.get("seek_render_retries", 0),
+		# Where a frame for this session stopped (H2ZGPV3T: the source had one and none was bound):
+		# native counters, the bridge's captures and claims, and what kept an offered pair unclaimed.
+		"frame_path": {"published": media.playback.get("published", -1), "acquired": media.playback.get("acquired", -1),
+			"released": media.playback.get("released", -1), "held_slots": media.playback.get("held_slots", -1),
+			"stale_discarded": media.playback.get("stale_seek_frames_discarded", -1),
+			"captured": media.playback.get("captured_frames", -1), "claims": media.playback.get("display_claims", -1),
+			"copy_pending": media.playback.get("producer_copy_pending", false),
+			"pair_offered": not _pending_pair.is_empty(), "thumbnail_busy": _thumbnail_busy, "pixel_busy": _pixel_busy,
+			"freeze_request": _freeze_request, "transition_capturing": mode_transition.capturing(),
+			"passthrough_hold": vr_passthrough.active() and vr_passthrough.source_session == id}}.merged(reading))
 	_on_error(id, JSON.stringify({"code": code, "stage": "output" if code == "MPV_OUTPUT_TIMEOUT" else "reading"}))
 	if platform: platform.close_mpv_video(id)
 
@@ -3932,7 +3976,7 @@ func loading_caption() -> String:
 	if buffering and not _waiting_first: status.phase = "buffering"
 	elif _waiting_first and status.get("phase", "") == "reading" and not buffering and not str(media.playback.get("details", {}).get("codec", "")).is_empty():
 		status.phase = "preparing"
-	if _waiting_first and bool(status.get("alpha_model_preparing", false)): return I18n.t("Preparing the model")
+	if _waiting_first and bool(status.get("alpha_model_preparing", false)): return I18n.t("First use: preparing the model" if model_cold() else "Preparing the model")
 	if not status.has("bytes_per_second"):
 		var speed := str(media.playback.get("details", {}).get("cache_speed", ""))
 		if speed.is_valid_float(): status.bytes_per_second = float(speed)
@@ -4103,6 +4147,9 @@ func _on_debug_command(id: int, payload: String) -> void:
 		_request_revision()
 	elif command.operation == "close":
 		close_video()
+		# A test's `layer false` ends with the test: the user's next video takes the layer again, and the
+		# picture panel its mode (it shows the colour page alone while the layer is off).
+		layer_enabled = true
 	elif command.operation == "pixels":
 		_debug_pixels = {"state": "failed", "request_id": id, "request_key": str(command.request_key)}
 		if not _pixel_busy and not requested_play and not _binding.ticket.is_empty() and _pending_revision.is_empty():
@@ -4673,6 +4720,7 @@ func _process_frame(_delta: float) -> void:
 	if disc.poll(platform, media.session_id if media.accepts(media.session_id) else 0, Time.get_ticks_msec()): changed.emit()
 	_poll_disc_menu(Time.get_ticks_msec())
 	_apply_disc_tracks()
+	_skip_suspension(Time.get_ticks_msec())
 	_check_open_timeout(Time.get_ticks_msec())
 	_check_playback_timeout(Time.get_ticks_msec())
 	if not _tracks_settled():

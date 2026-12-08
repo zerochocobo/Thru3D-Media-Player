@@ -24,6 +24,7 @@ var current: Callable
 var draft_source: Object
 var draft_base := -1
 var draft_adopted := false
+static var _origin: RegEx
 
 ## QIYU shows no system IME in VR (user, 2026-11-19: web sign-in fields took no input): every
 ## field uses the in-app keyboard there, without its switch to the invisible system keyboard.
@@ -43,6 +44,25 @@ func active(tag: String = "") -> bool:
 
 static func clean(value: String, limit: int) -> String:
 	return value.replace("\r", " ").replace("\n", " ").strip_escapes().left(limit)
+
+## System keyboards commit full-width punctuation in addresses (PICO's iFlytek, 2026-12-08:
+## 192.168.31.185：8096). Same length, so the caret stays; only scheme, host and port change,
+## a path keeps its own characters (WebBrowserAddress.halfWidth).
+static func half_width(value: String) -> String:
+	if not _origin: _origin = RegEx.create_from_string("^(?:[A-Za-z][A-Za-z0-9+.-]*[:：][/／]{2})?[^/／?？#＃]*[/／?？#＃]?")
+	var origin := _origin.search(value)
+	if not origin: return value
+	var result := ""
+	for index in origin.get_end():
+		var code := value.unicode_at(index)
+		if code >= 0xFF01 and code <= 0xFF5E: code -= 0xFEE0
+		elif code in [0x3002, 0xFF61]: code = 0x2E
+		result += String.chr(code)
+	return result + value.substr(origin.get_end())
+
+func _clean(value: String) -> String:
+	var text := clean(value, editor.max_length)
+	return half_width(text) if context in ADDRESS_CONTEXTS else text
 
 func begin(tag: String, value: String, limit: int, on_change: Callable, on_submit: Callable, on_cancel: Callable = Callable(), is_current: Callable = Callable(), force_system: bool = false, secret: bool = false) -> void:
 	cancel()
@@ -68,7 +88,7 @@ func begin(tag: String, value: String, limit: int, on_change: Callable, on_submi
 	editor.virtual_keyboard_show_on_focus = not custom
 	editor.show()
 	editor.max_length = clampi(limit, 1, 4096)
-	editor.text = clean(value, editor.max_length)
+	editor.text = _clean(value)
 	editor.caret_column = editor.text.length()
 	draft_base = -1; draft_adopted = false
 	if not custom:
@@ -117,7 +137,7 @@ func _custom_alive(id: int) -> bool:
 func set_text(tag: String, value: String) -> void:
 	if not active(tag): return
 	editor.cancel_ime()
-	editor.text = clean(value, editor.max_length)
+	editor.text = _clean(value)
 	editor.caret_column = editor.text.length()
 	# The system field still holds the old text until the keyboard reopens with this one.
 	if not custom: draft_base = _draft_base(); draft_adopted = false
@@ -135,7 +155,7 @@ func finish(tag: String, fallback: String) -> String:
 	if not active(tag): return fallback
 	editor.apply_ime()
 	if draft_adopted: _adopt_android_draft()
-	var value := clean(editor.text, editor.max_length)
+	var value := _clean(editor.text)
 	_end()
 	return value
 
@@ -171,7 +191,7 @@ func _changed(value: String) -> void:
 	if not active(): return
 	# Engine keys arrive at Godot's caret; take the system field's text whenever it moved on.
 	if _adopt_android_draft(): value = editor.text
-	if value == editor.text and changed.is_valid(): changed.call(clean(value, editor.max_length))
+	if value == editor.text and changed.is_valid(): changed.call(_clean(value))
 
 func _android_draft() -> Dictionary:
 	if draft_source == null:
@@ -194,7 +214,7 @@ func _adopt_android_draft() -> bool:
 	var draft := _android_draft()
 	if not draft.get("ready", false) or int(draft.revision) <= draft_base: return false
 	draft_adopted = true
-	var text := clean(str(draft.text), editor.max_length)
+	var text := _clean(str(draft.text))
 	if text == editor.text: return false
 	editor.text = text
 	editor.caret_column = clampi(int(draft.caret), 0, text.length())

@@ -1,12 +1,12 @@
 package org.vrpassthroughplayer.plugin
 
-/** ZipDepth video profiles. All headsets currently select 384x224 at LOW GPU priority.
- * The separately supplied 512x288 graph remains available for comparison, not the default. */
+/** ZipDepth video profiles. GPU sessions use the 384x224 graph at LOW GPU priority; CPU sessions use the
+ * 320x192 graph on two threads, the default on XR2 Gen 1 headsets and a choice on any other. */
 internal object VideoDepthProfiles {
-    data class Profile(val shape: String, val asset: String)
-    val QUALITY = Profile("512x288", "depth-mnn/depth.mnn")
+    /** [threads]: CPU threads of the session, 0 for a GPU session. */
+    data class Profile(val shape: String, val asset: String, val threads: Int = 0)
     val COMPATIBLE = Profile("384x224", "depth-mnn/depth_compat.mnn")
+    val CPU = Profile("320x192", "depth-mnn/depth_cpu.mnn", 2)
 
-    @Suppress("UNUSED_PARAMETER")
-    fun forModel(model: String): Profile = COMPATIBLE
+    fun forBackend(cpu: Boolean): Profile = if (cpu) CPU else COMPATIBLE
 }

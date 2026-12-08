@@ -207,4 +207,24 @@ class PlaybackFailureTest {
         assertFalse(PlaybackFailure.safeDetail("{\"token\":\"private\"}").contains("private"))
         assertTrue(PlaybackFailure.safeDetail("x".repeat(5000)).length <= 360)
     }
+
+    @Test fun missingIndexIsIncompleteOnlyWhenTheBoxWalkAgrees() {
+        val status = org.json.JSONObject().put("state", "failed").put("mpv_code", -17)
+            .put("failure_reason", "media_incomplete").put("failure_stage", "parsing").put("error", "MPV playback: unrecognized file format")
+        val native = PlaybackFailure.native(status)
+        assertEquals("media_incomplete", native.reason)
+        assertEquals("parsing", native.stage)
+        val agreed = PlaybackFailure.indexChecked(native, Mp4BoxCheck.Result("MP4 box check: end=zero_fill", false, true))
+        assertEquals("media_incomplete", agreed.reason)
+        assertTrue(agreed.detail.contains("MP4 box check: end=zero_fill"))
+        assertEquals("unknown_format", PlaybackFailure.indexChecked(native, Mp4BoxCheck.Result("MP4 box check: index=yes", true, false)).reason)
+        assertEquals("unknown_format", PlaybackFailure.indexChecked(native, null).reason)
+        val other = native.copy(reason = "decoder_failed")
+        assertEquals(other, PlaybackFailure.indexChecked(other, null))
+        // A confirmed incomplete file is not replaced by an upstream diagnosis; an unconfirmed one still is.
+        val upstream = PlaybackFailure("stream_interrupted", "reading", "Stream interrupted")
+        assertEquals("media_incomplete", PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(agreed), "output", upstream).getString("reason"))
+        assertEquals("stream_interrupted", PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED",
+            PlaybackFailureException(PlaybackFailure.indexChecked(native, null)), "output", upstream).getString("reason"))
+    }
 }

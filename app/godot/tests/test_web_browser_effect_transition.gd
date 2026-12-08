@@ -79,6 +79,17 @@ func run() -> void:
 		"Reopening during the stop neither presents nor reuses the half-stopped layer")
 	idle.stop_ready=true;producer.retry_at=0;producer._process(0)
 	check(producer.layer!=idle and producer.created==created+1 and producer._stopping.is_empty(),"The reopened window gets a new layer once cleanup completes")
+	# The depth model moved to the CPU while the page converts (depth_backend.gd): the effect restarts on a new layer.
+	var converting:=Layer.new();converting.stereo=true;converting.stop_ready=true
+	producer.layer=converting;producer.attached=true;producer._layer_backend=browser.depth_backend;created=producer.created
+	for frame in 3: producer.retry_at=0;producer._process(0)
+	check(producer.layer==converting and converting.destroy_calls==0 and producer.created==created,"An unchanged depth model setting keeps the converting layer")
+	browser.set_depth_backend("cpu")
+	for frame in 5:
+		if producer.created>created: break
+		transfer.acknowledged=producer.generation;producer.retry_at=0;producer._process(0)
+	check(converting.destroy_calls>0 and producer.layer!=converting and producer.created==created+1 and producer._layer_backend=="cpu",
+		"A changed depth model setting restarts the page's effect on a new layer")
 	var hidden:=Layer.new();hidden.stop_ready=true;producer.layer=hidden;producer.attached=true;producer.retry_at=0;host.visible=false
 	producer._process(0)
 	check(producer.layer==null and not producer.attached and producer._stopping.is_empty(),"A hidden window drops its surface once cleanup completes")

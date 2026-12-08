@@ -163,6 +163,8 @@ func pages(main: Node3D, video: Node3D) -> void:
 	main._advance_video_queue(true)
 	check(host.requests.size() == 1 and host.requests[0].offset == 48 and host.requests[0].cloud_id == "stable-folder", "Page end requests only the next offset with the frozen folder identity")
 	check(main._playback_status_sample().caption.contains("next"), "Pending pagination has a concise loading status")
+	main._set_playback_mode("sequence")
+	check(pager.pending > 0, "Selecting the current mode again preserves an in-flight queue page")
 	cloud_result(host, pager, [{"container": true, "title": "folder"}, {"uri": "file:///photo.jpg", "title": "photo.jpg"}], 96)
 	check(host.requests.size() == 2 and host.requests.back().offset == 96 and main.opened.is_empty(), "Pages with no video are traversed lazily without opening images or folders")
 	cloud_result(host, pager, [{"uri": item("b").uri, "title": "b.mp4"}], -1)

@@ -6,11 +6,15 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.11** (Android versionCode **152**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.12** (Android versionCode **154**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- Choose CPU or GPU depth inference for video/web 2D-to-3D and quick photo conversion. Older headsets default to CPU; newer ones keep GPU. CPU video uses a smaller model; quality photo and panorama models retain their GPU paths. See [backend limits](docs/MODELS.md).
+- Compatible VR700 runtimes on QIYU Dream Pro and MIX offer default-on Sharp Display and passthrough, with a restart after switching. MIX tries color and falls back to monochrome; color awaits headset verification. See [runtime scope](docs/INPUT_AND_VIEWING.md).
+- The model viewer provides an interaction lock, horizontal one-hand rotation and two-hand move/scale; close one-hand pickup reduces accidental grabs. See [model controls](docs/SCENE_DECOR.md).
 
 - Edit compatible GLB joints with a controller, pinch or sliders; save named poses and keep a separate pose for each placed decoration. Original model files stay unchanged. See [models and poses](docs/SCENE_DECOR.md).
 - Lock bare-hand gestures while watching a floating browser page, then raise a hand to unlock; controllers remain available. See [browser controls](docs/WEB_BROWSER.md).

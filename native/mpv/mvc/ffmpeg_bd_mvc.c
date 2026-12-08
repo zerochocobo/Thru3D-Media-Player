@@ -33,6 +33,16 @@ int avformat_thru3d_bd_titles_v2(const char *url, int playlist, int *width, int 
 int avformat_thru3d_bd_menu_state(char *json, int capacity);
 int avformat_thru3d_bd_menu_overlay(uint64_t version, uint8_t *rgba, int capacity, int *rect);
 int avformat_thru3d_bd_menu_input(int kind, int x, int y);
+int avformat_thru3d_bd_reason(char *text, int capacity);
+/* Why the last header read refused a disc: a fixed tag for the diagnostic log, since the
+   error code alone (ENOSYS, invalid data) is shared by a dozen layout checks. Preflights
+   run one at a time; a concurrent one could only mix two tags. */
+static char refusal[64];
+static int refuse(int code, const char *tag)
+{
+    snprintf(refusal, sizeof(refusal), "%s", tag);
+    return code;
+}
 /* Pinned libbluray 1.4.1's internal CPI lookup, linked statically in this library. */
 uint32_t clpi_lookup_spn(const CLPI_CL *cl, uint32_t timestamp, int before, uint8_t stc_id);
 CLPI_CL *thru3d_clpi_from_file(BD_FILE_H *file);
@@ -316,11 +326,11 @@ static int list_candidates(BdMvc *s)
     char path[128];
     if (s->candidates_ready) return 0;
     directory = udfread_opendir(s->udf, "BDMV/CLIPINF");
-    if (!directory) return AVERROR_INVALIDDATA;
+    if (!directory) return refuse(AVERROR_INVALIDDATA, "clipinf_missing");
     while (udfread_readdir(directory, &entry)) {
         UDFFILE *file;
         MvcCandidate *grown;
-        if (++examined > 8192) { udfread_closedir(directory); return AVERROR(ENOSYS); }
+        if (++examined > 8192) { udfread_closedir(directory); return refuse(AVERROR(ENOSYS), "clipinf_too_large"); }
         if (strlen(entry.d_name) != 10 || strcmp(entry.d_name + 5, ".clpi")) continue;
         snprintf(path, sizeof(path), "BDMV/STREAM/%.5s.m2ts", entry.d_name);
         file = udfread_file_open(s->udf, path);
@@ -407,20 +417,20 @@ static int select_mvc_clip(BdMvc *s, unsigned number)
     snprintf(path, sizeof(path), "BDMV/CLIPINF/%s.clpi", clip->clip_id);
     s->base_index = read_index(s, path);
     if (!s->ssif || !s->base || !index_has_pid(s->base_index, s->base_pid))
-        return AVERROR_INVALIDDATA;
+        return refuse(AVERROR_INVALIDDATA, "mvc_clip_files");
     s->size = udfread_file_size(s->ssif);
     if (s->size <= 0 || udfread_file_size(s->base) <= 0 || udfread_file_size(s->base) >= s->size ||
-        (known->size && known->size != s->size)) return AVERROR_INVALIDDATA;
+        (known->size && known->size != s->size)) return refuse(AVERROR_INVALIDDATA, "mvc_clip_sizes");
     if (ssif_position(s, s->base, 0) < 0 ||
         ssif_position(s, s->base, udfread_file_size(s->base) - 1) < 0)
-        return AVERROR(ENOSYS);
+        return refuse(AVERROR(ENOSYS), "mvc_base_outside_ssif");
     if (known->dependent_id[0]) {
         snprintf(path, sizeof(path), "BDMV/STREAM/%s.m2ts", known->dependent_id);
         s->dependent = udfread_file_open(s->udf, path);
         snprintf(path, sizeof(path), "BDMV/CLIPINF/%s.clpi", known->dependent_id);
         s->dependent_index = read_index(s, path);
         if (!s->dependent || !dependency_in_ssif(s, s->dependent) ||
-            !index_has_pid(s->dependent_index, s->dependent_pid)) return AVERROR_INVALIDDATA;
+            !index_has_pid(s->dependent_index, s->dependent_pid)) return refuse(AVERROR_INVALIDDATA, "mvc_dependent_changed");
     } else {
         int64_t wanted = s->size - udfread_file_size(s->base);
         int ret = list_candidates(s);
@@ -444,14 +454,14 @@ static int select_mvc_clip(BdMvc *s, unsigned number)
             if (s->dependent) {
                 bd_free_clpi(index); udfread_file_close(file);
                 av_log(s->outer, AV_LOG_ERROR, "MVC dependency clip is ambiguous for %.5s\n", clip->clip_id);
-                return AVERROR(ENOSYS);
+                return refuse(AVERROR(ENOSYS), "mvc_dependent_ambiguous");
             }
             s->dependent = file; s->dependent_index = index;
             memcpy(known->dependent_id, candidate->id, 5);
         }
         if (!s->dependent) {
             av_log(s->outer, AV_LOG_ERROR, "MVC dependency index not found for %.5s\n", clip->clip_id);
-            return AVERROR_INVALIDDATA;
+            return refuse(AVERROR_INVALIDDATA, "mvc_dependent_missing");
         }
         known->size = s->size;
     }
@@ -564,37 +574,39 @@ static int title_layout(const BLURAY_TITLE_INFO *title, int mvc)
 {
     const BLURAY_CLIP_INFO *clip;
     const BLURAY_STREAM_INFO *video;
-    if (!title || !title->clip_count || title->clip_count > 4096) return AVERROR_INVALIDDATA;
+    if (!title || !title->clip_count || title->clip_count > 4096) return refuse(AVERROR_INVALIDDATA, "title_clip_count");
     if (!title->clips[0].video_stream_count || title->clips[0].still_mode != BLURAY_STILL_NONE)
-        return AVERROR_INVALIDDATA;
+        return refuse(AVERROR_INVALIDDATA, "title_still_or_no_video");
     clip = mvc ? &title->clips[0] : reference_clip(title);
-    if (!clip->video_stream_count) return AVERROR_INVALIDDATA;
+    if (!clip->video_stream_count) return refuse(AVERROR_INVALIDDATA, "reference_clip_no_video");
     video = &clip->video_streams[0];
-    if (video->format >= FF_ARRAY_ELEMS(format_widths) || !format_widths[video->format]) return AVERROR(ENOSYS);
+    if (video->format >= FF_ARRAY_ELEMS(format_widths) || !format_widths[video->format]) return refuse(AVERROR(ENOSYS), "video_format");
     if (mvc && video->format != BLURAY_VIDEO_FORMAT_1080P && video->format != BLURAY_VIDEO_FORMAT_720P)
-        return AVERROR(ENOSYS);
+        return refuse(AVERROR(ENOSYS), "mvc_video_format");
     for (unsigned i = 0; i < title->clip_count; i++) {
         const BLURAY_CLIP_INFO *part = &title->clips[i];
         if (!part->video_stream_count || part->still_mode != BLURAY_STILL_NONE ||
-            part->out_time <= part->in_time ||
-            part->video_streams[0].pid != video->pid ||
+            part->out_time <= part->in_time)
+            return refuse(AVERROR(ENOSYS), "clip_still_or_empty");
+        if (part->video_streams[0].pid != video->pid ||
             part->video_streams[0].coding_type != video->coding_type ||
-            part->video_streams[0].format != video->format ||
-            (part->audio_stream_count != clip->audio_stream_count && (mvc || part->audio_stream_count)))
-            return AVERROR(ENOSYS);
+            part->video_streams[0].format != video->format)
+            return refuse(AVERROR(ENOSYS), "clip_video_differs");
+        if (part->audio_stream_count != clip->audio_stream_count && (mvc || part->audio_stream_count))
+            return refuse(AVERROR(ENOSYS), "clip_audio_count");
         for (unsigned a = 0; a < part->audio_stream_count; a++)
             if (part->audio_streams[a].pid != clip->audio_streams[a].pid ||
                 part->audio_streams[a].coding_type != clip->audio_streams[a].coding_type)
-                return AVERROR(ENOSYS);
+                return refuse(AVERROR(ENOSYS), "clip_audio_differs");
         if (mvc) {
             if (part->video_streams[0].rate != video->rate || part->pg_stream_count != clip->pg_stream_count)
-                return AVERROR(ENOSYS);
+                return refuse(AVERROR(ENOSYS), "mvc_clip_rate_or_pg_count");
             for (unsigned a = 0; a < part->audio_stream_count; a++)
                 if (part->audio_streams[a].format != clip->audio_streams[a].format ||
-                    part->audio_streams[a].rate != clip->audio_streams[a].rate) return AVERROR(ENOSYS);
+                    part->audio_streams[a].rate != clip->audio_streams[a].rate) return refuse(AVERROR(ENOSYS), "mvc_clip_audio_format");
             for (unsigned a = 0; a < part->pg_stream_count; a++)
                 if (part->pg_streams[a].pid != clip->pg_streams[a].pid ||
-                    part->pg_streams[a].coding_type != clip->pg_streams[a].coding_type) return AVERROR(ENOSYS);
+                    part->pg_streams[a].coding_type != clip->pg_streams[a].coding_type) return refuse(AVERROR(ENOSYS), "mvc_clip_pg_differs");
         }
     }
     return 0;
@@ -1114,9 +1126,10 @@ static int disc_header(AVFormatContext *context)
     int titles, ret, selected = -1;
     char path[128];
     s->outer = context;
+    refusal[0] = 0;
     av_log(context, AV_LOG_VERBOSE, "MVC ISO: opening sector reader\n");
     if (!context->pb || !(context->pb->seekable & AVIO_SEEKABLE_NORMAL))
-        return AVERROR(ENOSYS);
+        return refuse(AVERROR(ENOSYS), "not_seekable");
     ret = thru_dvd_open(&s->dvd, context, s, disc_blocks, s->playlist, s->menu, s->header_only);
     if (ret < 0) return ret;
     if (ret > 0) {
@@ -1126,27 +1139,27 @@ static int disc_header(AVFormatContext *context)
     }
     s->disc = bd_init();
     if (!s->disc || !bd_open_stream(s->disc, s, disc_blocks))
-        return AVERROR_INVALIDDATA;
+        return refuse(AVERROR_INVALIDDATA, "volume_unreadable");
     info = bd_get_disc_info(s->disc);
     if (!info || !info->bluray_detected) {
         av_log(context, AV_LOG_ERROR, "Blu-ray image is unavailable\n");
-        return AVERROR(EACCES);
+        return refuse(AVERROR(EACCES), "not_bluray");
     }
     s->input.input.read = udf_blocks; s->input.owner = s;
     s->udf = udfread_init();
     if (!s->udf || udfread_open_input(s->udf, &s->input.input) < 0)
-        return AVERROR_INVALIDDATA;
+        return refuse(AVERROR_INVALIDDATA, "udf_unreadable");
     if (((info->aacs_detected && !info->aacs_handled) ||
          (info->bdplus_detected && !info->bdplus_handled)) && !streams_are_clear(s)) {
         av_log(context, AV_LOG_ERROR, "Blu-ray image is encrypted\n");
-        return AVERROR(EACCES);
+        return refuse(AVERROR(EACCES), "encrypted");
     }
     if (s->menu) return menu_header(context, info);
     if (s->playlist >= 0) {
         /* An explicit title chosen from avformat_thru3d_bd_titles(). libbluray
            expects its title scan before a playlist is opened directly. */
         bd_get_titles(s->disc, TITLES_RELEVANT, 0);
-        if (!bd_select_playlist(s->disc, s->playlist)) return AVERROR(EINVAL);
+        if (!bd_select_playlist(s->disc, s->playlist)) return refuse(AVERROR(EINVAL), "playlist_missing");
         s->title = bd_get_playlist_info(s->disc, s->playlist, 0);
     } else {
         titles = bd_get_titles(s->disc, TITLES_RELEVANT, 0);
@@ -1163,17 +1176,23 @@ static int disc_header(AVFormatContext *context)
             }
             if (candidate) bd_free_title_info(candidate);
         }
-        if (selected < 0 || !bd_select_title(s->disc, selected))
+        if (selected < 0 || !bd_select_title(s->disc, selected)) {
+            /* Keep why the last candidate was passed over: with one feature title that is the cause. */
+            char last[40];
+            snprintf(last, sizeof(last), "%s", refusal);
+            snprintf(refusal, sizeof(refusal), "no_playable_title/%d%s%s", titles, last[0] ? ":" : "", last);
             return AVERROR_INVALIDDATA;
+        }
+        refusal[0] = 0;
         s->title = bd_get_title_info(s->disc, selected, 0);
     }
-    if (!s->title || !s->title->clip_count || s->title->clip_count > 4096) return AVERROR_INVALIDDATA;
+    if (!s->title || !s->title->clip_count || s->title->clip_count > 4096) return refuse(AVERROR_INVALIDDATA, "title_clip_count");
     clip = &s->title->clips[0];
     av_log(context, AV_LOG_VERBOSE, "MVC ISO: title %u has %u video streams\n", s->title->playlist, clip->video_stream_count);
     if (!clip->video_stream_count || clip->still_mode != BLURAY_STILL_NONE)
-        return AVERROR_INVALIDDATA;
+        return refuse(AVERROR_INVALIDDATA, "title_still_or_no_video");
     video = &clip->video_streams[0];
-    if (video->format >= FF_ARRAY_ELEMS(format_widths) || !format_widths[video->format]) return AVERROR(ENOSYS);
+    if (video->format >= FF_ARRAY_ELEMS(format_widths) || !format_widths[video->format]) return refuse(AVERROR(ENOSYS), "video_format");
     s->width = format_widths[video->format]; s->height = format_heights[video->format];
     s->base_pid = video->pid; s->dependent_pid = 0x1012;
     s->origin = clip->in_time; s->end = clip->out_time;
@@ -1203,11 +1222,11 @@ static int disc_header(AVFormatContext *context)
         s->base = udfread_file_open(s->udf, path);
         s->ssif = udfread_file_open(s->udf, path);
         s->base_index = bd_get_clpi(s->disc, 0);
-        if (!s->base || !s->ssif || !s->base_index) return AVERROR_INVALIDDATA;
+        if (!s->base || !s->ssif || !s->base_index) return refuse(AVERROR_INVALIDDATA, "clip_files");
         s->size = s->title_stream ? bd_get_title_size(s->disc) : udfread_file_size(s->ssif);
-        if (s->title_stream && s->clip_offsets[s->title->clip_count] != s->size) return AVERROR_INVALIDDATA;
+        if (s->title_stream && s->clip_offsets[s->title->clip_count] != s->size) return refuse(AVERROR_INVALIDDATA, "title_size_differs");
     }
-    if (s->size <= 0) return AVERROR_INVALIDDATA;
+    if (s->size <= 0) return refuse(AVERROR_INVALIDDATA, "title_size");
     context->duration = av_rescale(s->title->duration, AV_TIME_BASE, 90000);
     context->start_time = 0;
     av_dict_set_int(&context->metadata, "thru3d_clip_count", s->title->clip_count, 0);
@@ -1630,6 +1649,14 @@ int avformat_thru3d_bd_titles_v2(const char *url, int playlist, int *width, int 
     if (interrupt && interrupt(opaque)) ret = AVERROR_EXIT;
     avformat_close_input(&context);
     return ret;
+}
+
+/* The tag of the last refused header read, empty when the failure came from somewhere else
+   (I/O, cancellation, the DVD reader). Returns the tag length. */
+int avformat_thru3d_bd_reason(char *text, int capacity)
+{
+    if (!text || capacity <= 0) return 0;
+    return snprintf(text, capacity, "%s", refusal);
 }
 
 int avformat_thru3d_bd_probe(const char *url, int *width, int *height, int64_t *duration, int *mvc)

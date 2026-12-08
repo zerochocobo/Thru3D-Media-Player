@@ -114,6 +114,22 @@ func _run() -> void:
 	_check(not props.press("right_hand"), "A grip outside decorating takes nothing")
 	props.active = true
 
+	# What counts is the box it fills, not a ball round it: a tall thing leaves the air beside it free.
+	var shape: Vector3 = item.extent
+	item.extent = Vector3(0.1, 2.0, 0.1)
+	var beside := node.global_position + Vector3.RIGHT * 0.3
+	poses["right_hand"] = _at(beside)
+	_check(props.pick("right_hand").is_empty(), "A hand beside a tall thin thing is not touching it")
+	rays["right_hand"] = [beside + Vector3.BACK * 2.0, Vector3.FORWARD]
+	_check(props.pick("right_hand").is_empty(), "Nor does a ray past it point at it")
+	rays["right_hand"] = [beside + Vector3.BACK * 2.0, (node.global_position - beside + Vector3.FORWARD * 2.0).normalized()]
+	_check(props.pick("right_hand") == item, "One at it does")
+	rays.erase("right_hand")
+	var touching: Vector3 = node.global_position + node.global_basis.x.normalized() * props._half(item).x
+	poses["right_hand"] = _at(touching + node.global_basis.x.normalized() * 0.07)
+	_check(props.pick("right_hand") == item, "7 cm off its side is touching")
+	item.extent = shape
+
 	# One hand: out of reach, then by ray.
 	poses["right_hand"] = _at(stand)
 	_check(not props.press("right_hand"), "A grip away from every prop, with no ray, takes nothing")
@@ -121,7 +137,7 @@ func _run() -> void:
 	props._point()
 	_check(props.hovered("right_hand") == item and props._halo.visible, "The prop under a hand's ray is marked before it is taken")
 	var pointed: Variant = props.aim("right_hand")
-	_check(pointed is Vector3 and absf((pointed as Vector3).distance_to(node.global_position) - props._reach(item)) < 0.001 and (pointed as Vector3).distance_to(stand) < 3.0, "The hand's ray ends on the near side of it")
+	_check(pointed is Vector3 and props._gap(item, pointed) < 0.06 and (pointed as Vector3).distance_to(node.global_position) > 0.01 and (pointed as Vector3).distance_to(stand) < 3.0, "The hand's ray ends on the near side of it")
 	_check(props.aim("left_hand") == null and props.hinted().is_empty(), "A hand on nothing has nowhere to end; with no head to face, no hint shows")
 	props.head_source = func() -> Variant: return head
 	props._point()

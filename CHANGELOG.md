@@ -4,6 +4,28 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.12 — 2026-12-08
+
+- Choose where the depth model runs. Video and web 2D-to-3D can use a larger model on the GPU or a smaller one on the CPU. Quick photo conversion follows the same setting. Older headsets such as PICO 4 and Quest 2 default to CPU, and newer ones default to GPU.
+- Local files → Try Thru3D adds Studio Mannequin, an original 3D model with editable joints and three animations: waving, marching in place, and balancing on one foot.
+- The top of playback settings now offers direct access to play one, repeat one, play in order, repeat the list, and shuffle.
+- The model viewer adds an interaction lock and removes the blue hover outline. Pinch and drag with one hand to rotate horizontally, or use both hands to move and scale the model. One-handed pickup requires reaching close to the model to prevent accidental grabs.
+- Sharp display is on by default on QIYU Dream Pro and MIX with a compatible VR700 runtime and enables passthrough. Restart after switching. More VR700 runtime builds are recognized. MIX tries color and falls back to monochrome if needed. Color still awaits headset verification.
+- Video, web, and photo 2D-to-3D and AI passthrough now show a first-use message when preparing the model for the first time.
+- Text subtitles on flat video composition layers are sharper at the same display size.
+- Improved depth synchronization for 2D-to-3D video so the 3D effect follows the picture more closely. Tested on PICO 4.
+- When AV1 decoding falls behind on demanding videos, such as some 8K60 sources, the player can skip eligible frames to reduce stutter.
+- Gaze, mouse, and head-pointing cursors now use a smaller, translucent white dot.
+- Filtered brief gaze-pointer jumps on PICO Space Pro to reduce accidental selections.
+- Improved remote media URL compatibility. If direct access fails, the player tries reading through Emby, Jellyfin, or fnOS.
+- The player reports an incomplete file when it confirms an MP4 is missing its index. Diagnostic logs include more details when a disc check fails or a video frame times out.
+- The browser converts full-width colons and similar characters in addresses and defaults to HTTP for local-network addresses with no scheme. Fixed menus sometimes disappearing after an address fails to open.
+- Fixed Jellyfin web playback failing to switch to the built-in player. When switching from Emby or Jellyfin in the browser, external text subtitles such as ASS and SRT can now be loaded.
+- Fixed some 115 Netdisk files failing to play because their filenames were represented differently. Playback failures now show a more specific reason.
+- Fixed occasional playback failures when changing video processing settings quickly, false video timeouts after the headset wakes, and the 4K full resolution switch not taking effect during playback.
+- Fixed a possible crash when closing the model viewer.
+- Fixed blank pages in the browser and cloud drive web sign-in on QIYU while Sharp Display is on.
+
 ## 0.19.11 — 2026-12-07
 
 - Added GLB joint editing to the model viewer. Drag joints with a controller or a pinch, fine-tune with sliders, or reset. Save multiple named poses per model. Each scene decoration keeps the pose it was placed with.

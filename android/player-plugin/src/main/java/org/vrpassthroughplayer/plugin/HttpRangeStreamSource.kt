@@ -10,7 +10,9 @@ internal data class MediaAudioLink(val url: URI, val identity: String, val title
 internal data class MediaStreamLink(val url: URI, val identity: String,
     val subtitles: List<MediaSubtitleLink> = emptyList(), val audio: List<MediaAudioLink> = emptyList(), val basename: String = "",
     val remote: Boolean = false, val headers: Map<String, String> = emptyMap(),
-    val playback: MediaServerPlaybackContext? = null)
+    val playback: MediaServerPlaybackContext? = null,
+    /** Why a remote source is read through its server instead of its own address; a fixed label, or empty. */
+    val refusal: String = "")
 
 /** Authenticated, seekable original-file streaming. Only the local token is given to MPV. */
 internal class HttpRangeStreamSource(

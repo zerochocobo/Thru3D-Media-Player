@@ -80,6 +80,17 @@ func _run() -> void:
 	video.media.begin(9); video._waiting_first = false; video._opening_deadline_ms = 100
 	video._check_open_timeout(200)
 	check(video.media.error.is_empty() and host.closed == [8], "Presented first frame cancels the opening timer")
+	# The headset slept halfway through a wait: the time away is not time waited.
+	video._timeout_tick_ms = 0; video._opening_deadline_ms = 0; video._output_deadline_ms = 30000; video._buffering_deadline_ms = 0
+	video._skip_suspension(1000); video._skip_suspension(1016); video._skip_suspension(2900)
+	check(video._output_deadline_ms == 30000, "Ordinary and slow frames leave the first-frame wait alone")
+	video._skip_suspension(61900)
+	check(video._output_deadline_ms == 89000 and video._opening_deadline_ms == 0 and video._buffering_deadline_ms == 0,
+		"A wait the headset slept through resumes where it stood, and no idle wait is started")
+	video._opening_deadline_ms = 70000; video._buffering_deadline_ms = 80000; video._skip_suspension(66900)
+	check(video._opening_deadline_ms == 75000 and video._buffering_deadline_ms == 85000 and video._output_deadline_ms == 94000,
+		"Opening and buffering waits skip the sleep too")
+	video._opening_deadline_ms = 0; video._output_deadline_ms = 0; video._buffering_deadline_ms = 0
 	for language in ["zh", "zh_Hant", "ja"]:
 		I18n.use(language)
 		for message in Errors.MESSAGES.values(): check(I18n.t(message) != message, "Localized failure: " + language)
@@ -402,6 +413,11 @@ func _run() -> void:
 	check(damaged.decode_errors == {"video_hardware": 0, "video_software": 41, "audio": 12}, "Only the three counts are kept: " + str(damaged.decode_errors))
 	check(damaged.reason == "output_timeout", "The report keeps the observed reason")
 	check(Errors.message(damaged) == Errors.REASONS.media_damaged, "Undecodable data is named: " + Errors.message(damaged))
+	var incomplete := Errors.clean({"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "media_incomplete", "stage": "parsing", "mpv_code": -17})
+	check(Errors.message(incomplete) == Errors.REASONS.media_incomplete, "An MP4 without its index is named incomplete: " + Errors.message(incomplete))
+	check(Errors.report_category(incomplete) == Errors.report_category({"reason": "disc_incomplete"}), "An incomplete file is filed with reaching the media")
+	for locale in ["zh", "zh_Hant", "ja"]:
+		check(I18n.translations[locale].has(Errors.REASONS.media_incomplete), "The incomplete-file message is translated: " + locale)
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 4}}) == Errors.REASONS.media_damaged,
 		"Hardware errors with audio errors name damaged data")
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 0}}) == Errors.REASONS.source_frame_lost,

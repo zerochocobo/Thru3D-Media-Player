@@ -23,7 +23,7 @@ foreach ($forbidden in @('') + $cases) {
     $path = Join-Path $output ("case-$checks.zip")
     $zip = [IO.Compression.ZipFile]::Open($path, [IO.Compression.ZipArchiveMode]::Create)
     try {
-        foreach ($safe in @('assets/rvm-mnn/rvm.mnn', 'assets/depth-mnn/depth.mnn', 'lib/arm64-v8a/libquest_mpv.so')) {
+        foreach ($safe in @('assets/rvm-mnn/rvm.mnn', 'assets/depth-mnn/depth_compat.mnn', 'lib/arm64-v8a/libquest_mpv.so')) {
             $zip.CreateEntry($safe) | Out-Null
         }
         if ($forbidden) { $zip.CreateEntry($forbidden) | Out-Null }

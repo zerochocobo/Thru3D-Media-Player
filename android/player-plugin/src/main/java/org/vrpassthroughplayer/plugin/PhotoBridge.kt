@@ -613,7 +613,7 @@ internal class PhotoBridge(
                     job.owner.depthJobs.remove(id,job)
                     job.owner.stage(id,"ready")
                     android.util.Log.i("QuestPhotoDepth", "request=$id model=${used.name} refine=${job.refine} cached=${cached != null} kept=${kept != null} reused=${result.optBoolean("model_reused")} total_ms=${result.optDouble("total_ms")} " +
-                        "input_ms=${result.optDouble("input_ms")} depth_ms=${result.optDouble("depth_ms")} priority=${result.optJSONObject("runtime")?.optInt("priority",-1)} " +
+                        "input_ms=${result.optDouble("input_ms")} depth_ms=${result.optDouble("depth_ms")} priority=${result.optJSONObject("runtime")?.optInt("priority",-1)} backend=${result.optJSONObject("runtime")?.optString("backend")} " +
                         "stereo_ms=${result.optDouble("stereo_total_ms")} stereo_gpu_us=${result.optLong("stereo_render_us")} " +
                         "input_steps=[${result.optString("input_steps")}] stereo_steps=[${result.optString("stereo_steps")}]")
                     if (job.sceneToken > 0) result.put("scene_token",job.sceneToken)

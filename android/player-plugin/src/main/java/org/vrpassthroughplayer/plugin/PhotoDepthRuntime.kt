@@ -34,6 +34,13 @@ internal object PhotoDepthRuntime {
     /** 360 panoramas (PanoramaDepth): DA360 at 1036x518, built only when one is turned to 3D. */
     private val panorama by lazy { PhotoDepthSession(DepthNative::close) }
     private val idle = Runnable { sessions.values.forEach { it.close() }; panorama.close() }
+    /** Threads of the fast model when the depth setting says CPU ([DepthNative.cpu]), with the same 512x512
+     * graph: a still picture is one map, not one a frame, so it needs no smaller one. PICO 4 (XR2 Gen 1),
+     * headset asleep: 111 / 90 / 71 ms on 1 / 2 / 4 threads, against 160-220 ms in the player on its GPU at low
+     * priority, where each map also dips the headset from 72 to about 56 fps. The quality model (DA2) and
+     * the panorama one stay on the GPU: seconds a map on these cores. */
+    private const val FAST_CPU_THREADS = 2
+    private var fastOnCpu = false // worker: where the resident fast session runs
     private val activity = AtomicLong()
 
     /** The quality model runs only on OpenCL. Vulkan headsets (Quest 2) make every photo map with the fast
@@ -60,11 +67,16 @@ internal object PhotoDepthRuntime {
         activity.incrementAndGet()
         worker.removeCallbacks(idle)
         try {
-            return sessions.getValue(model).use({ ModelPreparationGate.run {
+            val session = sessions.getValue(model)
+            val onCpu = DepthNative.cpu
+            // The setting moved since the resident session was built: this call runs on the worker, between maps.
+            if (model == PhotoDepthModel.FAST && session.alive() && fastOnCpu != onCpu) session.close()
+            return session.use({ ModelPreparationGate.run {
                 checkCurrent()
                 val directory = PhotoDepthInput.cacheDirectory(context).path
-                if (model == PhotoDepthModel.FAST) DepthNative.createPhotoFast(context.assets, directory)
-                else DepthNative.createPhoto(context.assets, directory)
+                (if (model == PhotoDepthModel.FAST) DepthNative.createPhotoFast(context.assets, directory, if (onCpu) FAST_CPU_THREADS else 0).also { fastOnCpu = onCpu }
+                else DepthNative.createPhoto(context.assets, directory))
+                    .also { if (!(model == PhotoDepthModel.FAST && onCpu)) cold[model] = false } // its GPU programs are compiled and cached now
             } }, process)
         } finally { worker.postDelayed(idle, IDLE_MS) }
     }
@@ -95,6 +107,23 @@ internal object PhotoDepthRuntime {
                 runCatching { DepthNative.panoramaPrepared(context.assets, PhotoDepthInput.cacheDirectory(context).path) }.getOrDefault(true)
             if (panoramaCold == null) panoramaCold = !prepared
         }, "QuestPanoramaColdProbe").start()
+        return null
+    }
+
+    /** The same for flat pictures: true while the first-request model's GPU programs have never been built
+     * on this install, so the first conversion compiles them first (all first-use notes: user, 2026-12-08).
+     * A fast model on CPU threads compiles nothing. null while the probe it starts runs. */
+    private val cold = java.util.concurrent.ConcurrentHashMap<PhotoDepthModel, Boolean>()
+    private val coldProbes = java.util.concurrent.ConcurrentHashMap.newKeySet<PhotoDepthModel>()
+    fun coldKnown(context: Context): Boolean? {
+        val model = if (quality == false) PhotoDepthModel.FAST else mode.firstModel
+        if (model == PhotoDepthModel.FAST && DepthNative.cpu) return false
+        cold[model]?.let { return it }
+        if (coldProbes.add(model)) Thread({
+            val prepared = DepthNative.unavailable == null && runCatching {
+                DepthNative.photoPrepared(context.assets, PhotoDepthInput.cacheDirectory(context).path, model == PhotoDepthModel.FAST) }.getOrDefault(true)
+            cold.putIfAbsent(model, !prepared)
+        }, "QuestPhotoColdProbe").start()
         return null
     }
 

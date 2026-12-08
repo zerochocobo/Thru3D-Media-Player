@@ -61,6 +61,7 @@ const REASONS := {
 	"source_frame_lost": "Video output could not be initialized.",
 	"output_timeout": "Video output timed out. Try opening the video again.",
 	"media_damaged": "The file data is damaged or incomplete and cannot be decoded.",
+	"media_incomplete": "The file is incomplete: its index is missing. Download or upload it again.",
 	"ai_gpu_unavailable": "AI passthrough GPU initialization failed. Turn it off to play the video.",
 	"ai_processing_failed": "AI passthrough failed. Turn it off to play the video."
 }
@@ -72,7 +73,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_provider_failed", "source_missing",
-	"link_expired", "file_changed", "location_expired", "disc_incomplete", "network_timeout", "tls_failed", "host_not_found", "connection_failed",
+	"link_expired", "file_changed", "location_expired", "disc_incomplete", "media_incomplete", "network_timeout", "tls_failed", "host_not_found", "connection_failed",
 	"http_error", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE"]

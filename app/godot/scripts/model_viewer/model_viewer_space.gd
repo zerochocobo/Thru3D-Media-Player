@@ -58,7 +58,7 @@ var plate := MeshInstance3D.new()
 var box := Node3D.new()
 var person := MeshInstance3D.new()
 var labels: Array[Label3D] = []
-var person_label := Label3D.new()
+var person_label: Label3D
 var _edges: Array[MeshInstance3D] = []
 var _edge_material := StandardMaterial3D.new()
 ## What it measures: the model's box in its own unscaled space and how it stands, the scale shown, the eye.

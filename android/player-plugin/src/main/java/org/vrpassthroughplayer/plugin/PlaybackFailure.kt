@@ -118,7 +118,7 @@ internal data class PlaybackFailure(
             } }
             val stage = if (httpStatus != 0) "opening" else status.optString("failure_stage").ifBlank { when (reason) {
                 "audio_output_failed", "video_output_failed" -> "output"
-                "nothing_to_play", "unknown_format" -> "parsing"
+                "nothing_to_play", "unknown_format", "media_incomplete" -> "parsing"
                 else -> "opening"
             } }
             val details = status.optJSONObject("details")
@@ -142,6 +142,14 @@ internal data class PlaybackFailure(
             val stream = DecoderCapacity.stream(details) ?: return failure
             val decoder = runCatching { DecoderCapacity.describe(stream) }.getOrNull()
             return withCapacity(failure, stream.json(), decoder)
+        }
+
+        /** The parser found no MP4 index. Only a box walk that agrees makes it "the file is incomplete";
+         * an index that is there, or a walk that could not read, leaves the format unrecognised. */
+        fun indexChecked(failure: PlaybackFailure, check: Mp4BoxCheck.Result?): PlaybackFailure {
+            if (failure.reason != "media_incomplete") return failure
+            val detail = listOf(failure.detail, check?.line.orEmpty()).filter(String::isNotBlank).joinToString("; ")
+            return failure.copy(reason = if (check?.incomplete == true) "media_incomplete" else "unknown_format", detail = detail)
         }
 
         /** Name the hardware limit when a decoding/output failure meets a video beyond what this device advertises. */

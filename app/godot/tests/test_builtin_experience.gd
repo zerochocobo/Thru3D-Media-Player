@@ -16,6 +16,43 @@ func settle() -> void:
 
 func _initialize() -> void: _run.call_deferred()
 
+func check_mannequin(selection: Array) -> void:
+	var library := preload("res://scripts/scene_import/scene_props_library.gd").new()
+	library.directory = "user://test-mannequin-%d" % Time.get_ticks_usec()
+	root.add_child(library)
+	library.load_catalog()
+	var viewer := preload("res://scripts/model_viewer/model_viewer.gd").new()
+	root.add_child(viewer)
+	viewer.setup(null, library, null)
+	viewer.props.cache_dir = library.directory.path_join("cache")
+	viewer.open({"uri": selection[0], "title": selection[1], "bytes": selection[2]})
+	var deadline := Time.get_ticks_msec() + 10000
+	while viewer.item().is_empty() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(viewer.animation.player != null, "Bundled mannequin imports through View with its skin and clips")
+	if viewer.animation.player:
+		var clips := PackedStringArray(["01 Hello", "02 March", "03 Balance"])
+		check(viewer.animation.snapshot().clips == clips and viewer.animation.clip == &"01 Hello" and not viewer.animation.playing(), "Mannequin opens at its greeting")
+		for index in clips.size():
+			viewer.animation.select(clips[index])
+			check(is_equal_approx(viewer.animation.duration(), [3.0, 2.0, 5.0][index]), "Duration of " + clips[index])
+		viewer.animation.select(clips[0])
+		viewer.command("joint_edit", null)
+		var found := {}
+		var eye := viewer._head().origin
+		for joint in viewer.joints.snapshot().choices:
+			if joint.label in ["Shoulder_R", "Elbow_R", "Wrist_R"]:
+				var p := viewer.joints.point_at(int(joint.value))
+				check(viewer.joints.hit(eye, eye.direction_to(p)) == joint.value, "Greeting joint is separately pickable: " + str(joint.label))
+				found[joint.label] = p
+		check(found.size() == 3, "Right arm exposes shoulder, elbow and wrist")
+		if found.size() == 3:
+			check(found.Wrist_R.y > found.Shoulder_R.y, "The hand is already raised in the opening frame")
+	viewer.close()
+	viewer.queue_free()
+	library.queue_free()
+	await settle()
+
 func _run() -> void:
 	var menu := Menu.new()
 	var platform := Fixture.FakePlatform.new()
@@ -43,20 +80,23 @@ func _run() -> void:
 	var books := {"zh": "tao-zh-hans.epub", "zh_Hant": "tao-zh-hant.epub", "en": "peter-rabbit-en.epub", "ja": "yamanashi-ja.epub"}
 	var model_titles := {"zh": "星灯小鸮", "zh_Hant": "星燈小鴞", "en": "Star-Lantern Owl", "ja": "星灯りのフクロウ"}
 	var splat_titles := {"zh": "白熊百货", "zh_Hant": "白熊百貨", "en": "White Bear Store", "ja": "白熊百貨店"}
+	var mannequin_titles := {"zh": "画室木偶", "zh_Hant": "畫室木偶", "en": "Studio Mannequin", "ja": "アトリエの木製人形"}
 	var video_uri: String = menu.rows.front().uri
 	var model_uri := ""
 	var splat_uri := ""
 	for language in books:
 		I18n.use(language); menu.refresh()
-		check(menu.rows.map(func(row): return row.kind) == ["video", "video", "image", "image", "book", "scene", "scene"], "Catalog order for " + language)
+		check(menu.rows.map(func(row): return row.kind) == ["video", "video", "image", "image", "book", "scene", "scene", "scene"], "Catalog order for " + language)
 		check(menu.rows[4].uri.ends_with(books[language]) and menu._header_title().contains(menu.experience.title(language)), "Localized book and breadcrumb for " + language)
 		var model_row: Dictionary = menu.rows[5]
 		var splat_row: Dictionary = menu.rows.back()
+		var mannequin: Dictionary = menu.rows[6]
+		check(mannequin.title == mannequin_titles[language] and mannequin.uri.ends_with("/studio-mannequin.glb"), "Localized articulated figure for " + language)
 		if splat_uri.is_empty(): splat_uri = str(splat_row.uri)
 		check(splat_row.title == splat_titles[language] and splat_row.uri == splat_uri and splat_row.uri.ends_with("white-bear-store.spz"), "Localized splat title and shared SPZ for " + language)
 		if model_uri.is_empty(): model_uri = str(model_row.uri)
 		check(model_row.title == model_titles[language] and model_row.uri == model_uri and model_row.uri.ends_with("star-lantern-owl.glb"), "Localized 3D model title and shared GLB for " + language)
-		check(menu.rows.front().uri == video_uri and menu.experience.entries(language, false).size() == 6, "Common media identity and retail reader switch for " + language)
+		check(menu.rows.front().uri == video_uri and menu.experience.entries(language, false).size() == 7, "Common media identity and retail reader switch for " + language)
 		for row in menu.rows:
 			var path: String = row.uri.trim_prefix("file://").uri_decode()
 			if OS.get_name() == "Windows": path = path.trim_prefix("/")
@@ -66,7 +106,7 @@ func _run() -> void:
 	menu.model_file_chosen.connect(func(uri, title, bytes): model_opens.append([uri, title, bytes]))
 	I18n.use("zh"); menu.refresh()
 	menu._activate(Menu.FILTER_BASE + Menu.MODEL_FILTER)
-	check(menu.media_filter == Menu.MODEL_FILTER and menu.rows.size() == 2 and menu.rows.all(func(row): return row.kind == "scene"), "Model filter isolates the bundled 3D models inside experience")
+	check(menu.media_filter == Menu.MODEL_FILTER and menu.rows.size() == 3 and menu.rows.all(func(row): return row.kind == "scene"), "Model filter isolates the bundled 3D models inside experience")
 	menu._choose(menu.rows.front())
 	check(model_opens.size() == 1 and model_opens[0][0] == model_uri and model_opens[0][1] == "星灯小鸮" and int(model_opens[0][2]) > 0, "Selecting bundled model emits model_file_chosen with localized title")
 	var PropsLibrary := preload("res://scripts/scene_import/scene_props_library.gd")
@@ -77,6 +117,9 @@ func _run() -> void:
 	menu._choose(menu.rows.back())
 	check(model_opens.size() == 2 and model_opens[1][0] == splat_uri and model_opens[1][1] == "白熊百货" and int(model_opens[1][2]) > 0, "Selecting bundled splat emits model_file_chosen with localized title")
 	check(PropsLibrary.kind_of("白熊百货", splat_uri) == "gaussian" and PropsLibrary.viewable("白熊百货", splat_uri), "Localized splat title resolves to the Gaussian viewer from its URI")
+	menu._choose(menu.rows[1])
+	check(model_opens.size() == 3 and model_opens.back()[1] == "画室木偶" and model_opens.back()[0].ends_with("/studio-mannequin.glb"), "Choosing the mannequin opens its shared GLB")
+	if model_opens.size() == 3: await check_mannequin(model_opens.back())
 	var smenu := SceneryMenu.new()
 	var bg_lib := preload("res://scripts/background_library.gd").new()
 	smenu.library = bg_lib
@@ -111,7 +154,7 @@ func _run() -> void:
 	platform.media_list.emit(0, JSON.stringify({"source": "local_storage", "state": "changed", "volumes": platform.storage_volumes()}))
 	menu._pending[775] = "local"; menu._on_media_list(775, '{"state":"denied"}')
 	await settle()
-	check(menu.experience_open() and menu.status.is_empty() and menu.rows.size() == 7 and platform.calls.size() == reads, "USB removal and a late permission denial leave the catalog open")
+	check(menu.experience_open() and menu.status.is_empty() and menu.rows.size() == 8 and platform.calls.size() == reads, "USB removal and a late permission denial leave the catalog open")
 	menu._activate(Menu.BACK); await settle()
 	check(menu.rows.size() == 3 and not menu.rows.front().experience_guide and opens.is_empty(), "Leaving without selecting media suppresses the reminder")
 	menu._activate(Menu.ROW_BASE)

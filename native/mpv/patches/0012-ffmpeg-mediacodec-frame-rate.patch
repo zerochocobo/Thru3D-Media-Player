@@ -9,7 +9,7 @@
      QuestDoviContext quest_dovi;
      // Thru3D patch 0009: the decoder held every input buffer without a frame past the limit.
      int quest_stalled;
-@@ -531,6 +533,8 @@
+@@ -668,6 +670,8 @@
          ff_AMediaFormat_setInt32(format, "operating-rate", s->operating_rate);
      if (s->priority >= 0)
          ff_AMediaFormat_setInt32(format, "priority", s->priority);
@@ -18,7 +18,7 @@
  
      s->ctx = av_mallocz(sizeof(*s->ctx));
      if (!s->ctx) {
-@@ -543,7 +547,7 @@
+@@ -680,7 +684,7 @@
      s->ctx->delay_flush = s->delay_flush;
      s->ctx->use_ndk_codec = s->use_ndk_codec;
  
@@ -27,9 +27,9 @@
          // Device probes only (Debug builds set it): emulate a decoder refusing the hints, with
          // the state a failed ff_mediacodec_dec_init() leaves (its context already released).
          av_freep(&s->ctx);
-@@ -597,11 +601,12 @@
-     s->quest_force_skip = getenv("THRU3D_MEDIACODEC_SKIP_NONREF") != NULL;
-     s->quest_max_tid = -1;
+@@ -738,11 +742,12 @@
+     if (avctx->codec_id == AV_CODEC_ID_AV1 && avctx->extradata_size > 4 && avctx->extradata[0] == 0x81)
+         quest_av1_nonref_unit(s, avctx->extradata + 4, avctx->extradata_size - 4);
      s->quest_skipped = 0;
 -    if (ret < 0 && avctx->codec_type == AVMEDIA_TYPE_VIDEO && (s->operating_rate > 0 || s->priority >= 0)) {
 -        av_log(avctx, AV_LOG_WARNING, "MediaCodec rejected operating rate %d / priority %d; "
@@ -43,7 +43,7 @@
          ret = mediacodec_decode_init_once(avctx);
      }
      return ret;
-@@ -756,6 +761,8 @@
+@@ -897,6 +902,8 @@
              OFFSET(operating_rate), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, VD },
      { "priority", "Codec priority: 0 real time, 1 best effort, -1 unspecified",
              OFFSET(priority), AV_OPT_TYPE_INT, {.i64 = -1}, -1, 1, VD },

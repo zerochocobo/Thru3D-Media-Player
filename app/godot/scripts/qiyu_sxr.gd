@@ -3,7 +3,8 @@ extends Node
 ## panels. Gives Qualcomm SXR the eye images as drawn (native/sxr-layer), at a raised render scale. Only
 ## main.gd's VR700 branch makes one. The runtime composites extra layers into the images this replaces, so
 ## while [QiyuController.sharp] everything stays in the eye buffer. Passthrough, which that runtime lacks, lays
-## the same images over SXR's picture from the headset's tracking cameras.
+## the same images over SXR's picture from the headset's tracking cameras,
+## or from the MIX's colour ones.
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const Quality := preload("res://scripts/display_quality.gd")
@@ -13,6 +14,9 @@ const Trial := preload("res://scripts/qiyu_sxr_trial.gd")
 const PREPARE_FRAMES := 72
 const PREPARE_TRIES := 10
 const CAMERA := "android.permission.CAMERA"
+const COLOR_MODELS := ["A081", "A091"]
+## Left behind by a run that the colour cameras took down: no more colour in this version.
+const COLOR_MARKER := "user://qiyu_color2_%s"
 var platform: Object
 var display: RefCounted
 var _trial := Trial.new()
@@ -21,10 +25,11 @@ var _tries := 0
 var _frames := 0
 var _focused := true
 var _room := false
+var _color := false
+var _color_trial := Trial.new(color_marker())
 
 ## Before any frame, and before anything asks for composition layers.
 static func start(parent: Node, platform: Object, display: RefCounted, settings: ConfigFile, path: String, choice: int, low_end: bool) -> void:
-	if not QiyuController.sharp_offered: return
 	QiyuController.sharp_supported = PlatformMethods.supports(platform, "qiyu_sxr_supported") and platform.qiyu_sxr_supported()
 	if not QiyuController.sharp_supported:
 		DiagnosticLog.record("qiyu_sxr", {"state": "off", "reason": "unrecognised SXR library"})
@@ -45,7 +50,15 @@ static func start(parent: Node, platform: Object, display: RefCounted, settings:
 	node.name = "QiyuSxr"
 	parent.add_child(node)
 
+static func color_marker() -> String: return COLOR_MARKER % ProjectSettings.get_setting("application/config/version", "")
+
+## Whether passthrough tries the colour cameras.
+func choose_color(model: String) -> void:
+	_color = COLOR_MODELS.any(func(name): return model.contains(name)) and not FileAccess.file_exists(color_marker())
+	DiagnosticLog.record("qiyu_sxr", {"color": _color})
+
 func _ready() -> void:
+	choose_color(OS.get_model_name())
 	RenderingServer.frame_post_draw.connect(_frame_drawn)
 	get_window().focus_exited.connect(_suspend)
 	get_window().focus_entered.connect(func(): _focused = true)
@@ -54,6 +67,7 @@ func _ready() -> void:
 func show_room(on: bool) -> void:
 	if on and not _room: OS.request_permission(CAMERA)
 	_room = on
+	if not on: _color_trial.end()
 
 func _lose_room(reason: String) -> void:
 	DiagnosticLog.record("qiyu_sxr", {"room": "off", "reason": reason})
@@ -64,6 +78,7 @@ func _lose_room(reason: String) -> void:
 func _suspend() -> void:
 	_focused = false
 	_trial.end()
+	_color_trial.end()
 	if _ready_native: platform.stop_qiyu_sxr()
 
 func _frame_drawn() -> void:
@@ -87,5 +102,8 @@ func _frame_drawn() -> void:
 	# The runtime submits its own tracking rotation, so no origin here: seats turn the origin.
 	var q := xr.get_transform_for_view(0, Transform3D.IDENTITY).basis.get_rotation_quaternion()
 	var eyes := RenderingServer.viewport_get_texture(get_viewport().get_viewport_rid())
-	if platform.draw_qiyu_sxr(RenderingServer.texture_get_native_handle(eyes), PackedFloat32Array([q.x, q.y, q.z, q.w]), _room): _trial.frame()
+	if _room and _color: _color_trial.begin()
+	if platform.draw_qiyu_sxr(RenderingServer.texture_get_native_handle(eyes), PackedFloat32Array([q.x, q.y, q.z, q.w]), _room, _color):
+		_trial.frame()
+		if _room and _color: _color_trial.frame()
 	if _room and platform.qiyu_sxr_room_failed(): _lose_room("no picture from the cameras")

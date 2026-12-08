@@ -254,6 +254,8 @@ var _failure_open := false
 var _error_details_open := false
 var _error_identity := ""
 const SETTINGS_TILE := 560
+const PLAYBACK_MODE_BUTTON := 580
+const PLAYBACK_MODE_ROW_HEIGHT := 0.15
 const ALPHA_GROUP := 458
 const PORTRAIT_SIZE := 459
 const DEPTH_POSITION := 460
@@ -284,7 +286,8 @@ var _interpolation_label: Label3D
 ## The 2D to 3D settings fold under one header above Alpha's, closed each time like it.
 const DEPTH_GROUP := 462
 const DEPTH_FOREGROUND := 463
-const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_full_size"]
+const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_full_size", "depth_backend"]
+const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
@@ -353,14 +356,16 @@ const TABS := ["Playback", "Settings", "Info"]
 const OPERATIONS := [
 	["recent", "previous_video", "play", "next_video", "alpha", "projection", "stereo", "stop", "recenter", "mute", "subtitles",
 		"audio", "depth"],
-	["color_grade", "loop", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade",
-		"depth_full_size", "alpha_keep_background", "show_status_info", "show_fps"],
+	["color_grade", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade",
+		"depth_full_size", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
 	["capabilities"]]
-const HEADINGS := ["Picture quality & color", "Playback mode", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
-	DepthFullSize.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
-const SETTING_ICONS := ["adjust", "loop", "history", "quality", "eyes", "depth", "depth", "depth", "depth", "depth", "keep_background", "status_info", "frame_rate"]
+const HEADINGS := ["Picture quality & color", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
+	DepthFullSize.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
+const SETTING_ICONS := ["adjust", "history", "quality", "eyes", "depth", "depth", "depth", "depth", "depth", "depth", "keep_background", "status_info", "frame_rate"]
 ## Plain on/off tiles: display choices of the player itself, on offer whatever is playing or cast.
 const SWITCH_SETTINGS := ["alpha_keep_background", "show_status_info", "show_fps"]
+const PLAYBACK_MODES := ["single", "repeat_one", "sequence", "repeat_all", "shuffle"]
+const PLAYBACK_NAMES := {"single": "Single video", "repeat_one": "Repeat video", "sequence": "Play in order", "repeat_all": "Repeat playlist", "shuffle": "Shuffle"}
 const PLAYBACK_MODE_ICONS := {"single": "play", "repeat_one": "repeat_one", "sequence": "sequence", "repeat_all": "repeat_all", "shuffle": "shuffle"}
 const PLAYBACK_MODE_TIPS := {
 	"single": "Single video: stop after the current video.",
@@ -2662,6 +2667,24 @@ func _mode_tile(target: int, text: String, icon: String, centre: Vector2, curren
 			_buttons.back().node.get_child(0).modulate = _buttons.back().foreground
 			_buttons.back().node.get_child(1).material_override.albedo_color = ACCENT
 
+func _draw_playback_modes(top: float) -> void:
+	var title := _label(I18n.t("Playback mode"), Vector3(-0.51, top - 0.119, 0.004), TEXT_AUX)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var current: String = _state.get("playback_mode", "single")
+	for index in PLAYBACK_MODES.size():
+		var mode: String = PLAYBACK_MODES[index]
+		if not _cast_allowed(mode): continue
+		var target := PLAYBACK_MODE_BUTTON + index
+		var centre := Vector2((index - 2) * 0.208, top - 0.196)
+		_button(target, I18n.t(PLAYBACK_NAMES[mode]), centre, Vector2(0.196, 0.096),
+			_enabled("loop"), PLAYBACK_MODE_ICONS[mode])
+		var button: Dictionary = _buttons.back()
+		_fit_caption(button, TEXT_BODY)
+		_tips[target] = I18n.t(PLAYBACK_MODE_TIPS[mode])
+		if mode == current:
+			button.base_color = SELECTED
+			_icon("check", Vector3(0.074, 0.025, 0.005), 0.026, ACCENT, button.node)
+
 ## "More": picture, sound and info settings; the arrow returns to the bar.
 func _draw_panel() -> void:
 	_settings_drawn = _settings_key()
@@ -2691,9 +2714,11 @@ func _draw_panel() -> void:
 	if depth_group: height += 0.085 + ((depth_rows.size() + (1 if depth_position_setting else 0) + (1 if depth_foreground_setting else 0)) * 0.085 if _depth_expanded else 0.0)
 	if alpha_fps and _alpha_expanded and _state.get("portrait_requested", false): height += 0.17
 	if alpha_fps and _state.get("flat_passthrough_requested", false): height += 0.17
-	var top := _settings_frame(height)
+	var mode_height := PLAYBACK_MODE_ROW_HEIGHT if _cast_allowed("loop") else 0.0
+	var top := _settings_frame(height + mode_height)
 	_draw_settings_tabs(top - 0.055)
-	var y := top - 0.165
+	if mode_height > 0.0: _draw_playback_modes(top)
+	var y := top - 0.165 - mode_height
 	for shown in tiles.size():
 		var index: int = tiles[shown]
 		if index < 0: continue
@@ -2711,12 +2736,7 @@ func _draw_panel() -> void:
 		var heading := _label(I18n.t(HEADINGS[index]), Vector3(-0.155, 0.02, 0.004), TEXT_AUX, node)
 		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		heading.modulate = MUTED
-		var icon: String = SETTING_ICONS[index]
-		if operation == "loop":
-			var mode := str(_state.get("playback_mode", "single"))
-			icon = PLAYBACK_MODE_ICONS.get(mode, "play")
-			_tips[SETTINGS_TILE + index] = I18n.t(PLAYBACK_MODE_TIPS.get(mode, PLAYBACK_MODE_TIPS.single))
-		_icon(icon, Vector3(-0.205, 0, 0.004), 0.034, MUTED, node)
+		_icon(SETTING_ICONS[index], Vector3(-0.205, 0, 0.004), 0.034, MUTED, node)
 		var choice: Dictionary = _setting_choices(operation)
 		if not choice.is_empty():
 			_buttons.back().enabled = false
@@ -3057,7 +3077,7 @@ func _choice_tile(target: int) -> bool:
 func _settings_key() -> String:
 	return str([_state.get("cast", {}), _state.get("disc_menu_session", false)]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
 		_state.get("portrait_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
-		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
+		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
 		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
@@ -3107,6 +3127,8 @@ func _setting_choices(operation: String) -> Dictionary:
 		"depth_full_size":
 			if not DepthFullSize.applies(_state.get("media_format")): return {}
 			return DepthFullSize.choice(bool(_state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
+		"depth_backend":
+			return DepthBackend.choice(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"depth_render":
 			return {"key": "depth_render", "value": _state.get("depth_render", "stretch"), "choices": [
 				{"value": "fill", "label": "Layered fill", "hint": "Fills the background behind moving edges"},
@@ -3392,7 +3414,7 @@ func _activate(target: int) -> void:
 		choices.reset()
 		_subtitle_open = false; _mode_open = false; _volume_open = false
 		_close_depth_slider()
-		# The bar's settings button opens Playback, where colour grading leads.
+		# The bar's settings button opens Playback.
 		section = 2 if target == 12 else 1
 		_adjustment = "screen" if target == SCREEN_SETTINGS else ""
 		refresh()
@@ -3421,6 +3443,12 @@ func _activate(target: int) -> void:
 		adjustment_requested.emit("playback_speed", 1.0)
 		adjustment_committed.emit()
 		refresh_values()
+		return
+	if section == 1 and _adjustment.is_empty() and target >= PLAYBACK_MODE_BUTTON and target < PLAYBACK_MODE_BUTTON + PLAYBACK_MODES.size():
+		var mode: String = PLAYBACK_MODES[target - PLAYBACK_MODE_BUTTON]
+		if _enabled("loop") and _cast_allowed(mode):
+			setting_requested.emit("playback_mode", mode)
+			refresh_values()
 		return
 	if not _adjustment.is_empty():
 		_activate_adjustment(target)
@@ -3710,6 +3738,7 @@ func _enabled(operation: String) -> bool:
 		"depth_edge_steady": return has_video and _state.get("depth_render", "stretch") == "stretch"
 		"depth_edge_fade": return has_video
 		"depth_full_size": return has_video and DepthFullSize.applies(_state.get("media_format"))
+		"depth_backend": return has_video
 		"depth_text_protection": return false
 		"subtitles": return has_video
 		"capabilities": return _state.get("capabilities_available", false)
@@ -3733,13 +3762,13 @@ func _caption_text(operation: String) -> String:
 		"alpha": return "AI portrait passthrough"
 		"previous_video": return "Previous video"
 		"next_video": return "Next video"
-		"loop": return {"single": "Single video", "repeat_one": "Repeat video", "sequence": "Play in order", "repeat_all": "Repeat playlist", "shuffle": "Shuffle"}.get(_state.get("playback_mode", "single"), "Single video")
 		"seek_mode": return "Precise" if _state.get("seek_mode", "speed") == "exact" else "Speed"
 		"depth_text_protection": return "On" if _state.get("depth_text_protection", true) else "Off"
 		"video_auto_3d": return "On" if _state.get("video_auto_3d", false) else "Off"
 		"depth_edge_steady": return "On" if _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT) else "Off"
 		"depth_edge_fade": return "On" if _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT) else "Off"
 		"depth_full_size": return "On" if _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT) else "Off"
+		"depth_backend": return DepthBackend.caption(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"hdr_to_sdr": return "Off" if _state.get("hdr_to_sdr", HdrToSdr.ON) == HdrToSdr.OFF else "On"
 		"depth_render": return "Layered fill" if _state.get("depth_render", "stretch") == "fill" else "Stretch edges"
 		"stop": return "Close video"
@@ -3777,10 +3806,12 @@ func _status_text() -> String:
 		if not str(_state.get("portrait_depth_status", "")).is_empty(): return str(_state.portrait_depth_status)
 		return "%d%% · %s · %s %s" % [int(_state.get("volume", 100)), I18n.t("Muted" if _state.get("muted", false) else "Sound on"),
 			I18n.t("Subtitles"), _subtitle_name()]
-	if _state.get("alpha_requested", false): return I18n.t("Alpha on" if _state.get("alpha_enabled", false) else "Preparing Alpha")
+	# A model's first use on this install compiles it first, a much longer wait than later starts.
+	var first_use: bool = _state.get("model_cold", false)
+	if _state.get("alpha_requested", false): return I18n.t("Alpha on" if _state.get("alpha_enabled", false) else ("First use: preparing the model" if first_use else "Preparing Alpha"))
 	if _state.get("depth_requested", false):
 		if not str(_state.get("depth_error", "")).is_empty(): return I18n.t("3D unavailable")
-		return I18n.t("3D on" if _state.get("depth_enabled", false) else "Preparing 3D")
+		return I18n.t("3D on" if _state.get("depth_enabled", false) else ("First use: preparing the model" if first_use else "Preparing 3D"))
 	return I18n.t(str(_state.get("playback_state", "Ready")).capitalize())
 
 func _subtitle_name() -> String:
@@ -3936,7 +3967,7 @@ func _restore_after_adjustment() -> void:
 	_refresh_ms = 0
 	composition_layout_changed.emit()
 
-## Playback first, with the default picture entry at the top.
+## The settings gear opens the Playback tab.
 func _draw_settings_tabs(y: float) -> void:
 	var tabs := [{"id": PLAYBACK_SETTINGS, "text": "Playback"}, {"id": SCREEN_SETTINGS, "text": "Screen"}, {"id": 12, "text": "Info"}]
 	for index in tabs.size():

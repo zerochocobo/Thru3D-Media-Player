@@ -97,7 +97,7 @@ internal object DiscVolumeCheck {
         }
     } catch (error: Exception) { Read(ByteArray(0), error = failure(error)) }
 
-    private fun http(url: String, offset: Long, length: Int, timeoutMs: Int): Read {
+    internal fun http(url: String, offset: Long, length: Int, timeoutMs: Int): Read {
         val connection = URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection
         return try {
             connection.connectTimeout = timeoutMs; connection.readTimeout = timeoutMs

@@ -51,6 +51,28 @@ func _initialize() -> void:
 		and menu._caption_text("depth_full_size") == "On", "A 4K video offers 4K full resolution, showing the saved choice")
 	menu._state = {"has_video": true, "media_format": "bad"}
 	check(menu._setting_choices("depth_full_size").is_empty(), "An unreadable size offers nothing")
+	# Where the depth model runs: the same choice as the library's, showing what main.gd resolved.
+	const DepthBackend := preload("res://scripts/depth_backend.gd")
+	menu._state = {"has_video": true, "depth_backend": "cpu"}
+	var backend: Dictionary = menu._setting_choices("depth_backend")
+	check("depth_backend" in menu.DEPTH_GROUP_SETTINGS and "depth_backend" in menu.OPERATIONS[1] and menu._enabled("depth_backend")
+		and backend.get("value", "") == "cpu" and backend.choices.map(func(o): return o.value) == ["gpu", "cpu"]
+		and menu._caption_text("depth_backend") == DepthBackend.CPU_LABEL, "Player settings offer where the depth model runs")
+	check(menu.OPERATIONS[1].size() == menu.HEADINGS.size() and menu.HEADINGS.size() == menu.SETTING_ICONS.size(), "Every setting has its heading and icon")
+	var backend_file := ConfigFile.new()
+	check(DepthBackend.load_value(backend_file, true) == "cpu" and DepthBackend.load_value(backend_file, false) == "gpu",
+		"Without a saved choice an XR2 Gen 1 class GPU leaves the model to the CPU, any other keeps it on the GPU")
+	backend_file.set_value("video", DepthBackend.KEY, "gpu")
+	check(DepthBackend.load_value(backend_file, true) == "gpu" and DepthBackend.normalize("npu", false) == "gpu" and DepthBackend.normalize(1, true) == "cpu",
+		"A saved choice wins on any chip; anything else falls back to the chip's default")
+	# The first use of a model compiles it: the status line says so instead of the plain wait.
+	menu._state = {"has_video": true, "depth_requested": true, "depth_enabled": false, "model_cold": true}
+	menu.section = 0
+	check(menu._status_text() == menu.I18n.t("First use: preparing the model"), "A first 2D to 3D start names the first-use wait")
+	menu._state["model_cold"] = false
+	check(menu._status_text() == menu.I18n.t("Preparing 3D"), "Later starts keep the plain wait")
+	menu._state = {"has_video": true, "alpha_requested": true, "alpha_enabled": false, "model_cold": true}
+	check(menu._status_text() == menu.I18n.t("First use: preparing the model"), "A first Alpha start names the first-use wait")
 	menu._state = {"has_video": false}
 	check(menu._setting_choices("depth_render").is_empty(), "Without a video the choice is not offered")
 	menu.free()

@@ -27,6 +27,7 @@ const CLAY := 30
 const LIGHT := 40
 const PERSON := 41
 const BOX := 42
+const LOCK := 43
 const KEEP := 50
 const EXIT := 51
 const SHELF_BACK := 60
@@ -221,10 +222,12 @@ func _draw_bar(extra: float) -> void:
 	if not gaussian:
 		_round(CLAY, "clay", Vector2(look, y), ROUND, true, str(_state.get("display", "texture")) == "clay", I18n.t("Clay"))
 		_round(LIGHT, "light", Vector2(look + PITCH, y), ROUND, true, false, I18n.t("Turn the light"))
-	_divider(look + PITCH * 1.5 + 0.004, y)
-	var tools := look + PITCH * 2 + 0.008
+	_divider(look + PITCH * 1.5, y)
+	var tools := look + PITCH * 2
 	_round(PERSON, "human", Vector2(tools, y), ROUND, true, _state.get("person", true), I18n.t("1.70 m person for scale"))
 	_round(BOX, "dimensions", Vector2(tools + PITCH, y), ROUND, true, _state.get("box", true), I18n.t("Dimensions"))
+	var locked: bool = _state.get("locked", false)
+	_round(LOCK, "lock" if locked else "unlock", Vector2(-x, y), ROUND, true, locked, I18n.t("Unlock the model" if locked else "Lock the model"))
 	if extra > 0.0: _draw_transport(_state.animation, left, y - 0.078)
 
 func _draw_joints(bottom: float) -> void:
@@ -438,6 +441,7 @@ func _activate(target: int) -> void:
 		LIGHT: command.emit("light", null)
 		PERSON: command.emit("person", not _state.get("person", true))
 		BOX: command.emit("box", not _state.get("box", true))
+		LOCK: command.emit("lock", not _state.get("locked", false))
 		ANIMATION_PLAY: command.emit("animation_play", null)
 		ANIMATION_RESET: command.emit("animation_reset", null)
 		ANIMATION_SPEED_RESET: command.emit("animation_speed_reset", null)

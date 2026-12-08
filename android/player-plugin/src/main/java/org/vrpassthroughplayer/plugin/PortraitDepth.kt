@@ -39,7 +39,9 @@ internal class PortraitDepth(private val context: () -> Context?, private val re
     private data class Input(val epoch: Long, val frame: Long, val pts: Long, val shot: Long,
                              val crop: PortraitDepthGeometry.Crop, val mask: PortraitDepthGeometry.Mask, val rgb: ByteBuffer)
     private var pendingInput: Input? = null
-    private val dims = DepthNative.PROFILE.split('x').map { it.toInt() }
+    // The portrait relief keeps the GPU graph: its crops want the larger input, and it was not measured on the CPU.
+    private val model = DepthNative.videoModel(onCpu = false)
+    private val dims = listOf(model.width, model.height)
 
     fun configure(enabled: Boolean) = synchronized(lock) {
         if (requested != enabled) {
@@ -84,10 +86,7 @@ internal class PortraitDepth(private val context: () -> Context?, private val re
             try {
                 if (synchronized(lock) { closed || !requested }) return@post
                 val host = context() ?: error("Depth activity unavailable")
-                created = ModelPreparationGate.run {
-                    DepthNative.videoModelFile(host)?.let { DepthNative.createFromFile(it.path, DepthWarmup.cacheDirectory(host).absolutePath) }
-                        ?: DepthNative.create(host.assets, DepthWarmup.cacheDirectory(host).absolutePath)
-                }
+                created = ModelPreparationGate.run { model.create(host) }
                 check(created > 0) { "Portrait depth prepare failed" }
                 val info = JSONObject(DepthNative.describe(created))
                 check(info.getInt("width") == dims[0] && info.getInt("height") == dims[1]) { "Portrait depth input dimensions differ" }

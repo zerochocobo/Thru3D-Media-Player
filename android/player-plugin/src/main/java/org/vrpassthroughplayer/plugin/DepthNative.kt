@@ -9,17 +9,16 @@ import java.nio.ByteBuffer
 internal object DepthNative {
     // Loads libquest_rvm on first use of this object.
     val unavailable: String? = RvmNative.unavailable
-    /** Compiled-program cache this model uses under [cacheDirectory]. */
-    fun cachePath(assets: AssetManager, cacheDirectory: String?): String = cachePathAsset(assets, cacheDirectory, bundledProfile.asset)
+    /** Compiled-program cache of the GPU video model under [cacheDirectory] (a CPU session compiles nothing). */
+    fun cachePath(assets: AssetManager, cacheDirectory: String?): String = cachePathAsset(assets, cacheDirectory, VideoDepthProfiles.COMPATIBLE.asset)
     @JvmStatic private external fun cachePathAsset(assets: AssetManager, cacheDirectory: String?, modelAsset: String): String
-    /** Builds the OpenCL session (a cold cache compiles for tens of seconds). */
-    fun create(assets: AssetManager, cacheDirectory: String?): Long = createAsset(assets, cacheDirectory, bundledProfile.asset)
-    @JvmStatic private external fun createAsset(assets: AssetManager, cacheDirectory: String?, modelAsset: String): Long
+    /** Builds the session: OpenCL/Vulkan (a cold cache compiles for tens of seconds), or [threads] > 0 CPU threads. */
+    @JvmStatic private external fun createAsset(assets: AssetManager, cacheDirectory: String?, modelAsset: String, threads: Int): Long
     /** Independent still-photo model, same shared worker but separate compiled-program cache. */
     @JvmStatic external fun createPhoto(assets: AssetManager, cacheDirectory: String?): Long
-    /** 512x512 ZipDepth still-photo model (fast map), same cache directory as [createPhoto]. */
-    @JvmStatic external fun createPhotoFast(assets: AssetManager, cacheDirectory: String?): Long
-    /** {"width","height","prepare_ms","gpu_ops","cpu_fallback_ops"} */
+    /** 512x512 ZipDepth still-photo model (fast map), same cache directory as [createPhoto]; [threads] > 0: on the CPU. */
+    @JvmStatic external fun createPhotoFast(assets: AssetManager, cacheDirectory: String?, threads: Int): Long
+    /** {"width","height","prepare_ms","backend","cpu_threads","gpu_ops","cpu_fallback_ops"} */
     @JvmStatic external fun describe(handle: Long): String
     /** rgb float32 CHW [0,1] -> near float32 HxW [0,1] (1 = nearest). reset restarts the shot's depth band. */
     @JvmStatic external fun process(handle: Long, rgb: ByteBuffer, near: ByteBuffer, reset: Boolean, frameStep: Int): String
@@ -41,6 +40,8 @@ internal object DepthNative {
     @JvmStatic external fun createPanorama(assets: AssetManager, cacheDirectory: String?): Long
     /** The panorama graph's GPU programs are compiled in [cacheDirectory] (false before the first conversion). */
     @JvmStatic external fun panoramaPrepared(assets: AssetManager, cacheDirectory: String?): Boolean
+    /** The same for a flat photo's GPU graph: the fast model, or the quality one. */
+    @JvmStatic external fun photoPrepared(assets: AssetManager, cacheDirectory: String?, fast: Boolean): Boolean
     /** Whole equirectangular picture, rgb float32 CHW [0,1] 1036x518 -> near float32 1036x518 [0,1]. */
     @JvmStatic external fun processPanorama(handle: Long, rgb: ByteBuffer, near: ByteBuffer): String
     /** CPU: the omnidirectional stereo pair (2 * width x height RGBA8, left eye left) of one eye's colour. Returns µs. */
@@ -49,8 +50,8 @@ internal object DepthNative {
     @JvmStatic external fun panoTile(argb: IntArray, fullWidth: Int, fullHeight: Int, x: Int, y: Int, width: Int, height: Int,
                                      margin: Int, near: ByteBuffer, strength: Float, rgba: ByteBuffer)
     @JvmStatic external fun close(handle: Long)
-    /** Video model from a file (debug A/B of the input size), same session setup as [create]. */
-    @JvmStatic external fun createFromFile(modelPath: String, cacheDirectory: String?): Long
+    /** Video model from a file (debug A/B of the input size), same session setup as [createAsset]. */
+    @JvmStatic private external fun createFromFile(modelPath: String, cacheDirectory: String?, threads: Int): Long
 
     /** Debug A/B of the video depth input size: adb shell setprop debug.vrpp.depth.video_model late_420x238.mnn
      * loads <external files>/depth-mnn/late_420x238.mnn instead of the packaged model; its size comes from the
@@ -64,8 +65,26 @@ internal object DepthNative {
     fun videoModelFile(context: Context): File? =
         videoModelOverride?.let { File(context.getExternalFilesDir(null), "depth-mnn/$it") }
 
-    /** ZipDepth base, multiples of 32 with aspect-preserving staging; prepare_zipdepth_mnn.py. */
-    private val bundledProfile by lazy { DeviceCapabilities.videoDepthProfile() }
-    val PROFILE: String by lazy { videoModelOverride?.let { OVERRIDE.find(it)?.groupValues?.get(1) } ?: bundledProfile.shape }
     private val OVERRIDE = Regex("""[A-Za-z0-9]+_(\d+x\d+)\.mnn""")
+
+    /** Where video-model sessions created from now on run (the user's setting, by default the chip:
+     * set_depth_backend): CPU threads with the smaller graph instead of the GPU. A running session keeps its own. */
+    @Volatile var cpu = false
+
+    /** The video graph of one session (ZipDepth base, multiples of 32 with aspect-preserving staging;
+     * prepare_zipdepth_mnn.py). Taken once per session, which sizes its buffers by it and creates its model
+     * from it, so a setting changed meanwhile cannot leave the two apart. */
+    data class VideoModel(val shape: String, val threads: Int, private val asset: String) {
+        val width = shape.substringBefore('x').toInt()
+        val height = shape.substringAfter('x').toInt()
+        /** Blocks: a GPU session with a cold cache compiles for tens of seconds. */
+        fun create(context: Context): Long {
+            val cache = DepthWarmup.cacheDirectory(context).absolutePath
+            return videoModelFile(context)?.let { createFromFile(it.path, cache, threads) } ?: createAsset(context.assets, cache, asset, threads)
+        }
+    }
+    fun videoModel(onCpu: Boolean = cpu): VideoModel {
+        val profile = VideoDepthProfiles.forBackend(onCpu)
+        return VideoModel(videoModelOverride?.let { OVERRIDE.find(it)?.groupValues?.get(1) } ?: profile.shape, profile.threads, profile.asset)
+    }
 }

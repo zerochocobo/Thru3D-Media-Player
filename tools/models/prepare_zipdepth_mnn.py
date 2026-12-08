@@ -84,14 +84,17 @@ def main():
     parser.add_argument("--install", action="store_true")
     parser.add_argument("--compatible", action="store_true", help="384x224 graph for older/unknown headsets")
     parser.add_argument("--photo", action="store_true", help="512x512 fast still-photo graph (stretched input)")
+    parser.add_argument("--cpu", action="store_true", help="320x192 graph for CPU inference (XR2 Gen 1 headsets, or by user choice)")
     parser.add_argument("--verify-mnn", type=Path)
     args = parser.parse_args()
-    if args.compatible and args.photo:
-        parser.error("--compatible and --photo are separate graphs")
+    if args.compatible + args.photo + args.cpu > 1:
+        parser.error("--compatible, --photo and --cpu are separate graphs")
     if args.compatible:
         WIDTH, HEIGHT = 384, 224
     if args.photo:
         WIDTH, HEIGHT = 512, 512
+    if args.cpu:
+        WIDTH, HEIGHT = 320, 192
     if args.verify_mnn:
         verify_mnn(args.verify_mnn)
         return
@@ -100,7 +103,10 @@ def main():
     # (asset, asset manifest, models/manifest, catalog key)
     profile = (("photo_fast.mnn", "photo_fast_manifest.json", "zipdepth_photo.json", "photo-fast-mnn") if args.photo else
                ("depth_compat.mnn", "compat_manifest.json", "zipdepth_video_compat.json", "depth-compat-mnn") if args.compatible else
+               ("depth_cpu.mnn", "cpu_manifest.json", "zipdepth_video_cpu.json", "depth-cpu-mnn") if args.cpu else
                ("depth.mnn", "manifest.json", "zipdepth_video.json", "depth-mnn"))
+    if args.install and profile[0] == "depth.mnn":
+        parser.error("The 512x288 graph is no longer packaged (2026-12-08): convert it for comparison without --install")
     import numpy as np
     import onnx
     import onnxruntime as ort
@@ -159,7 +165,8 @@ def main():
                     "--MNNModel", str(out / "zipdepth.mnn"), "--fp16", "--bizCode", "ZipDepthPhoto" if args.photo else "ZipDepthVideo"], check=True)
     subprocess.run([str(args.mnn_python), str(Path(__file__).resolve()), "--verify-mnn", str(out)], check=True)
     mnn_errors = json.loads((out / "mnn-check.json").read_text())
-    manifest = dict(schema_version=3, backend="MNN 3.6.1 OpenCL", model="ZipDepth base", head="convex-softmax-free-clamp8, dense-grouped-1x1",
+    # The CPU graph is the same network at a smaller input; its session runs on MNN's ARM82 FP16 backend.
+    manifest = dict(schema_version=3, backend="MNN 3.6.1 CPU" if args.cpu else "MNN 3.6.1 OpenCL", model="ZipDepth base", head="convex-softmax-free-clamp8, dense-grouped-1x1",
                     license="MIT", upstream="https://github.com/fabiotosi92/ZipDepth", revision=REVISION,
                     checkpoint_sha256=CHECKPOINT_SHA, architecture_sha256=sha(arch_path), model_utils_sha256=sha(utils_path),
                     input=f"src float32 1x3x{HEIGHT}x{WIDTH} RGB 0..1", output=f"depth float32 1x1x{HEIGHT}x{WIDTH} relative inverse depth (larger = nearer)",

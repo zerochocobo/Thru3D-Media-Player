@@ -217,13 +217,80 @@ func _run() -> void:
 	expect(steady._minute.rest_frames > 100 and steady._minute.smoothed_turn < steady._minute.raw_turn * 0.2,
 		"The minute logs the shake before and after smoothing")
 	var glance := [Vector3.ZERO, center.rotated(Vector3.UP, deg_to_rad(15.0))]
-	expect(angle(steady.track(glance, frame)[1], glance[1]) < 0.01, "A glance to another button is taken at once")
+	expect(angle(steady.track(glance, frame)[1], glance[1]) < 0.01 and steady._filter == 0.0, "A glance to another button is taken at once")
 	var near := [Vector3.ZERO, glance[1].rotated(Vector3.UP, deg_to_rad(3.0))]
 	var settled: Array = []
 	for i in 8: settled = steady.track(near, frame)
 	expect(angle(settled[1], near[1]) < 1.0, "A small move is most of the way there within about a tenth of a second (%.2f)" % angle(settled[1], near[1]))
 	for i in 16: settled = steady.track(near, frame)
 	expect(angle(settled[1], near[1]) < 0.3, "and arrives within a third of a second (%.2f)" % angle(settled[1], near[1]))
+	# A Space Pro's tracker strays every 18th frame for a frame or a few, some degrees off, and returns.
+	# The third within two seconds shows what the tracker does; from then on they hardly move the ray.
+	var rested := [Vector3.ZERO, center]
+	for length in [1, 2, 3]:
+		for degrees in [4.0, 9.0, 19.0]:
+			var stray: RefCounted = gaze(2)
+			var strayed := [Vector3.ZERO, center.rotated(Vector3.RIGHT, deg_to_rad(degrees))]
+			var furthest := 0.0
+			var on_at := -1
+			for i in 360:
+				var out: Array = stray.track(strayed if i % 18 >= 18 - length else rested, frame)
+				if on_at < 0 and stray._filter > 0.0: on_at = i
+				# The third stray was still followed; the ray is back from it within half a second.
+				if i >= 90: furthest = maxf(furthest, angle(out[1], center))
+			expect(on_at == 54 and furthest < 0.22 * length and stray._minute.strays == 19 and stray._minute.longest_stray_frames == length
+				and absf(stray._minute.max_stray_degrees - degrees) < 0.2 and stray._minute.filter_seconds > 4.0,
+				"%d stray frames %d degrees off: after three the ray hardly moves, and they are counted (%.2f, %d, on at %d)" % [length, int(degrees), furthest, stray._minute.strays, on_at])
+	# What a noisy tracker or a quick look could do does not turn the wait on: small ones, or too few.
+	var small: RefCounted = gaze(2)
+	var small_stray := [Vector3.ZERO, center.rotated(Vector3.RIGHT, deg_to_rad(2.5))]
+	for i in 360: small.track(small_stray if i % 18 == 17 else rested, frame)
+	expect(small._filter == 0.0 and small._minute.strays == 19 and small._minute.filter_seconds == 0.0, "Strays under 3 degrees are counted and smoothed as ever")
+	var rare: RefCounted = gaze(2)
+	for i in 1440: rare.track(glance if i % 90 == 89 else rested, frame)
+	expect(rare._filter == 0.0 and rare._minute.strays == 15, "A stray every second and a quarter does not turn the wait on (%d)" % rare._minute.strays)
+	# With the wait on: a glance comes 42 ms late and whole, and the wait lasts ten seconds past the last stray.
+	var filtered := func() -> RefCounted:
+		var result: RefCounted = gaze(2)
+		for i in 80: result.track(glance if i % 18 == 17 else rested, frame)
+		return result
+	var waiting: RefCounted = filtered.call()
+	var early := 0.0
+	for i in 3: early = maxf(early, angle(waiting.track(glance, frame)[1], center))
+	expect(waiting._filter > 9.0 and early < 0.6 and angle(waiting.track(glance, frame)[1], glance[1]) < 0.01,
+		"While the tracker strays a glance to another button is taken whole after 42 ms (%.2f before)" % early)
+	for i in 700: waiting.track(glance, frame)
+	expect(waiting._filter > 0.0, "The wait is still on 9.7 seconds after the last stray")
+	for i in 30: waiting.track(glance, frame)
+	expect(waiting._filter == 0.0 and angle(waiting.track(rested, frame)[1], center) < 0.01, "and off after ten: a glance is taken at once again")
+	# The eyes following something moving: no stalls once under way.
+	for strays in [false, true]:
+		var pursuit: RefCounted = filtered.call() if strays else gaze(2)
+		var pursued := 0.0
+		for i in 144:
+			var moving := [Vector3.ZERO, center.rotated(Vector3.UP, deg_to_rad(i * 20.0 / 72.0))]
+			var lag := angle(pursuit.track(moving, frame)[1], moving[1])
+			if i > 36: pursued = maxf(pursued, lag)
+		expect(pursued < 2.6, "The ray keeps up with a 20 degrees a second pursuit (%.2f degrees behind, wait %s)" % [pursued, strays])
+	# The head turning past what the eyes hold moves the gaze through the head steadily. The wait is for
+	# jumps from rest: re-armed on every catch-up it let the ray fall 6 degrees behind 15 times a second.
+	for hz in [72.0, 90.0]:
+		for speed in [60.0, 90.0, 100.0, 120.0]:
+			var holding: RefCounted = filtered.call()
+			var behind := 0.0
+			for i in int(hz):
+				var held := [Vector3.ZERO, center.rotated(Vector3.UP, deg_to_rad(i * speed / hz))]
+				var lag := angle(holding.track(held, 1.0 / hz)[1], held[1])
+				if i > hz * 0.2: behind = maxf(behind, lag)
+			expect(holding._filter > 0.0 and behind < 2.6, "The ray keeps up with the gaze crossing the head at %d degrees a second at %d Hz (%.2f behind)" % [int(speed), int(hz), behind])
+	# A stray before a blink is not carried into the gaze after it; a glance a blink interrupts is followed.
+	var blinking: RefCounted = filtered.call()
+	blinking.track(glance, frame)
+	blinking.track(null, frame)
+	expect(angle(blinking.track(rested, frame)[1], center) < 0.3, "A stray before a blink leaves the ray where the eyes open")
+	for i in 3: blinking.track(glance, frame)
+	blinking.track(null, frame)
+	expect(angle(blinking.track(glance, frame)[1], glance[1]) < 0.01, "A glance a blink interrupts is there when the eyes open")
 	var turning: RefCounted = gaze(2)
 	var eye := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(5.0))
 	var head_lag := 0.0

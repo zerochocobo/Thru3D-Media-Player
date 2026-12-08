@@ -112,6 +112,7 @@ func _update_photo_entry() -> void:
 		_entry_pointer_frame=frame
 		for hand in ["left_hand","right_hand"]:
 			var ray: Variant=app._ray(hand)
+			_aim(hand,[photo_entry])
 			if ray!=null and not photo_entry.ray_hit(ray[0],ray[1]).is_empty(): photo_entry.update_pointer(hand,ray[0],ray[1],true)
 			else: photo_entry.cancel_pointer(hand)
 	if is_instance_valid(app.menu_composition): app.menu_composition.register_menu(photo_entry)
@@ -687,6 +688,8 @@ func tick(delta: float) -> void:
 	for hand in ["left_hand","right_hand"]:
 		var ray: Variant=app._ray(hand)
 		var point: Variant=null
+		_aim(hand,[menu,dock,reference_preview])
+		if app.controller_feedback and app.has_method("_aim_menu"): app.controller_feedback.beamless[hand]=bool(app._head_rays.get(hand,false))
 		if reference_preview and reference_preview.drag.get("hand","")!=hand: reference_preview.cancel_pointer(hand)
 		if ray==null:
 			if dock: dock.cancel_pointer(hand)
@@ -732,6 +735,12 @@ func tick(delta: float) -> void:
 	if app.input_visuals: app.input_visuals.update_visibility(true,alphas)
 	if app.display.preview and session and session.captures.has("desktop"):
 		session.update_grab("desktop",app.xr_camera.project_ray_origin(desktop_position),app.xr_camera.project_ray_normal(desktop_position))
+
+## A mouse, the eyes or the head aim without a beam, with their own dot.
+func _aim(hand: String, menus: Array) -> void:
+	if not app.has_method("_aim_menu"): return
+	for item in menus:
+		if is_instance_valid(item): app._aim_menu(item,hand)
 
 func desktop(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:

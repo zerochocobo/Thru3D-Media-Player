@@ -4,6 +4,11 @@
 #include <thread>
 
 int main() {
+    // Only the demuxer's fixed tag characters reach an error message.
+    assert(quest::disc_refusal_tag("no_playable_title/3:clip_audio_differs") == "no_playable_title/3:clip_audio_differs");
+    assert(quest::disc_refusal_tag("Title 00800.MPLS; %s") == "itle00800s");
+    assert(quest::disc_refusal_tag(nullptr).empty() && quest::disc_refusal_tag("").empty());
+    assert(quest::disc_refusal_tag(std::string(200, 'a').c_str()).size() == 63);
     quest::DiscProbes jobs;
     const auto first = jobs.begin();
     auto pending = jobs.get(first);

@@ -1,5 +1,6 @@
 extends Node3D
 const PointerRay := preload("res://scripts/pointer_ray.gd")
+const HeadDot := preload("res://scripts/head_dot.gd")
 ## Controller activity and world rays are independent of menu nodes and input ownership.
 ## Shared with the transport's auto-hide deadline; finish fading at that deadline.
 const IDLE_SECONDS := 5.0
@@ -123,7 +124,12 @@ func update_hand(hand: String, pose: Variant, ray: Variant, point: Variant, enga
 		nodes[key].visible = hit or head
 		if hit or head:
 			nodes[key].global_position = endpoint - offset / length * 0.008
-			nodes[key].scale = Vector3.ONE * clampf(length * 0.0055, 0.006, 0.4) * (1.65 if key == "rim" else 1.0)
+			var size := clampf(length * 0.0055, 0.006, 0.4)
+			if head:
+				nodes[key].scale = Vector3.ONE * size * HeadDot.SCALE * (HeadDot.RIM_SCALE if key == "rim" else 1.0)
+				nodes[key].material_override.albedo_color = HeadDot.rim_color(pointer_opacity) if key == "rim" else HeadDot.color(pointer_opacity, engaged)
+				continue
+			nodes[key].scale = Vector3.ONE * size * (1.65 if key == "rim" else 1.0)
 			nodes[key].material_override.albedo_color = Color(Color(0.025, 0.035, 0.045) if key == "rim" else color, pointer_opacity)
 	return state.opacity
 

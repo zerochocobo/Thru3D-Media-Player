@@ -1,0 +1,87 @@
+package org.vrpassthroughplayer.plugin
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+
+class Mp4BoxCheckTest {
+    private fun box(name: String, size: Int, declared: Long = size.toLong()) = ByteArray(size).also {
+        for (i in 0 until 4) it[i] = (declared shr (24 - 8 * i)).toByte()
+        name.toByteArray(Charsets.ISO_8859_1).copyInto(it, 4)
+        for (i in 8 until size) it[i] = 7
+    }
+
+    private fun memory(data: ByteArray): (Long, Int) -> DiscVolumeCheck.Read = { offset, length ->
+        if (offset >= data.size) DiscVolumeCheck.Read(ByteArray(0), total = data.size.toLong())
+        else DiscVolumeCheck.Read(data.copyOfRange(offset.toInt(), minOf(data.size, offset.toInt() + length)), total = data.size.toLong())
+    }
+
+    @Test fun completeFileHasItsIndexAtEitherEnd() {
+        val tail = Mp4BoxCheck.walk("file", memory(box("ftyp", 32) + box("free", 8) + box("mdat", 4000) + box("moov", 600)))
+        assertTrue(tail.line, tail.index && !tail.incomplete)
+        assertTrue(tail.line, tail.line.contains("boxes=ftyp@0:32,free@32:8,mdat@40:4000,moov@4040:600 index=yes end=eof"))
+        val front = Mp4BoxCheck.walk("file", memory(box("ftyp", 32) + box("moov", 600) + box("mdat", 4000)))
+        assertTrue(front.line, front.index && !front.incomplete)
+    }
+
+    @Test fun zeroFilledTailIsAnIncompleteFile() {
+        // JW3WUMWV: the data ends, then zeros to the end of the file where the index should be.
+        val result = Mp4BoxCheck.walk("loopback", memory(box("ftyp", 32) + box("mdat", 4000) + ByteArray(5000)))
+        assertTrue(result.line, result.incomplete && !result.index)
+        assertTrue(result.line, result.line.contains("zero@4032:to_end index=no end=zero_fill tail_zero_percent=100"))
+        assertEquals("MP4 box check: source=loopback size=9032 boxes=ftyp@0:32,mdat@32:4000,zero@4032:to_end index=no end=zero_fill tail_zero_percent=100",
+            result.line)
+    }
+
+    @Test fun truncatedAndIndexlessFilesAreIncomplete() {
+        val cut = Mp4BoxCheck.walk("file", memory((box("ftyp", 32) + box("mdat", 4000, 90000)).copyOf(4032)))
+        assertTrue(cut.line, cut.incomplete && cut.line.contains("end=past_end"))
+        val bare = Mp4BoxCheck.walk("file", memory(box("ftyp", 32) + box("mdat", 4000)))
+        assertTrue(bare.line, bare.incomplete && bare.line.contains("end=eof"))
+        val large = box("mdat", 4000, 1).also { for (i in 8 until 16) it[i] = 0; it[14] = 0x0f; it[15] = 0xa0.toByte() }
+        val wide = Mp4BoxCheck.walk("file", memory(box("ftyp", 32) + large + box("moov", 100)))
+        assertTrue(wide.line, wide.index && wide.line.contains("mdat@32:4000,moov@4032:100"))
+    }
+
+    @Test fun unreadableInputNeverClaimsAnIncompleteFile() {
+        val failed = Mp4BoxCheck.walk("http") { _, _ -> DiscVolumeCheck.Read(ByteArray(0), 503, -1) }
+        assertFalse(failed.line, failed.incomplete)
+        assertTrue(failed.line, failed.line.contains("end=read_failed status=503"))
+        val missing = Mp4BoxCheck.inspect(File(System.getProperty("java.io.tmpdir"), "mp4-box-check-gone.mp4").path)
+        assertFalse(missing.line, missing.incomplete)
+        assertFalse(Mp4BoxCheck.inspect("webvideo://x/y").incomplete)
+        // Private box names and content never reach the line.
+        val odd = Mp4BoxCheck.walk("file", memory(box("ftyp", 32) + box("Scrt", 64) + box("moov", 100)))
+        assertTrue(odd.line, odd.line.contains("other@32:64") && !odd.line.contains("Scrt"))
+    }
+
+    @Test fun loopbackWalkHidesTheAddress() {
+        val served = box("ftyp", 32) + box("mdat", 4000) + ByteArray(6000)
+        ServerSocket(0).use { server ->
+            val worker = thread {
+                repeat(4) {
+                    server.accept().use { socket ->
+                        val request = socket.getInputStream().bufferedReader().let { reader ->
+                            generateSequence { reader.readLine()?.takeIf { it.isNotEmpty() } }.toList()
+                        }
+                        val range = request.first { it.startsWith("Range:", true) }.substringAfter("bytes=").split('-')
+                        val start = range[0].toInt(); val end = minOf(range[1].toInt(), served.size - 1)
+                        val out = socket.getOutputStream()
+                        out.write(("HTTP/1.1 206 Partial Content\r\nContent-Length: ${end - start + 1}\r\n" +
+                            "Content-Range: bytes $start-$end/${served.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                        out.write(served, start, end - start + 1); out.flush()
+                    }
+                }
+            }
+            val result = Mp4BoxCheck.inspect("http://127.0.0.1:${server.localPort}/secret/name.mp4?token=x")
+            worker.join(5000)
+            assertTrue(result.line, result.incomplete && result.line.contains("source=loopback size=${served.size}"))
+            assertTrue(result.line, result.line.contains("end=zero_fill tail_zero_percent=100"))
+            assertFalse(result.line, result.line.contains("secret") || result.line.contains("token") || result.line.contains("127.0.0.1"))
+        }
+    }
+}

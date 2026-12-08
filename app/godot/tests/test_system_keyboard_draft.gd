@@ -128,6 +128,23 @@ func run() -> void:
 	await process_frame
 	check(state.draft == "ZDesk", "Desktop editing keeps the engine caret: %s" % state.draft)
 	input.cancel()
+	# A Chinese system keyboard commits a full-width colon into the address (PICO 4, 2026-12-08).
+	input.draft_source = field
+	field.ready = true; field.text = ""; field.caret = 0
+	input.begin("web_home", "", 160, func(value): state.draft = value, func(value): state.submitted = value)
+	await process_frame
+	await android_edit(field, 0, 0, "192.168.31.185：")
+	await android_edit(field, field.text.length(), 0, "8096")
+	check(state.draft == "192.168.31.185:8096" and input.editor.text == state.draft, "A full-width colon in an address becomes a plain one: %s" % state.draft)
+	check(input.finish("web_home", "") == "192.168.31.185:8096", "The opened address has the plain colon")
+	input.draft_source = null
+	input.begin("file_rename", "", 160, func(value): state.draft = value, func(value): state.submitted = value, Callable(), Callable(), true)
+	await process_frame
+	key(KEY_NONE, 0xFF1A)
+	await process_frame
+	check(state.draft == String.chr(0xFF1A), "Names keep full-width punctuation: %s" % state.draft)
+	input.cancel()
+	check(SystemInput.half_width("https://a.com/x：y") == "https://a.com/x：y", "A path keeps its own characters")
 	field.free()
 
 	if failures.is_empty(): print("System keyboard draft checks passed: %d" % checks)

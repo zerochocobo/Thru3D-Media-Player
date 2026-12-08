@@ -2,6 +2,7 @@ extends Node3D
 ## World-fixed layouts. All cards are bounded previews; the existing photo surface owns focus.
 const Previews := preload("res://scripts/photo_preview_cache.gd")
 const PointerRay := preload("res://scripts/pointer_ray.gd")
+const HeadDot := preload("res://scripts/head_dot.gd")
 const SHADER := preload("res://shaders/photo_gallery.gdshader")
 enum Layout { SINGLE, SIDES, WALL, FRAGMENTS, MAGAZINE }
 const NAMES := ["Single image", "Side previews", "Photo wall", "Memory fragments", "Magazine / Comics"]
@@ -864,17 +865,20 @@ func _show_pointer(hand: String, origin: Vector3, hit: Dictionary) -> void:
 		dot.mesh.radial_segments = 12; dot.mesh.rings = 6; dot.material_override = _plain(Color(0.85, 1.0, 1.0), 5)
 		dot.material_override.no_depth_test = true; photo.add_child(dot)
 		line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_pointers[hand] = {"line": line, "dot": dot}
+		_pointers[hand] = {"line": line, "dot": dot, "rim": HeadDot.add_rim(dot)}
 	var pointer: Dictionary = _pointers[hand]
-	pointer.line.visible = not hit.is_empty() and not beamless.get(hand, false); pointer.dot.visible = not hit.is_empty()
+	var head := bool(beamless.get(hand, false))
+	pointer.rim.visible = head
+	pointer.line.visible = not hit.is_empty() and not head; pointer.dot.visible = not hit.is_empty()
 	if hit.is_empty(): return
 	var target: Vector3 = hit.point
 	var direction := (target - origin).normalized()
 	var length := origin.distance_to(target)
 	PointerRay.draw(pointer.line, origin, target)
 	pointer.dot.global_position = target - direction * 0.012
-	pointer.dot.scale = Vector3.ONE * clampf(length * 0.0045, 0.008, 0.03)
-	pointer.dot.material_override.albedo_color = Color(1.0, 0.88, 0.55) if capture.get("hand", "") == hand else Color(0.8, 1.0, 1.0)
+	pointer.dot.scale = Vector3.ONE * clampf(length * 0.0045, 0.008, 0.03) * (HeadDot.SCALE if head else 1.0)
+	if head: pointer.dot.material_override.albedo_color = HeadDot.color(1.0, capture.get("hand", "") == hand)
+	else: pointer.dot.material_override.albedo_color = Color(1.0, 0.88, 0.55) if capture.get("hand", "") == hand else Color(0.8, 1.0, 1.0)
 
 func set_focus_distance(value: float) -> void:
 	if focus < 0 or not photo or photo.geometry != 0: return

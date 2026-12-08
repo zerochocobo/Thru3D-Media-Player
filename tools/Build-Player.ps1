@@ -444,6 +444,7 @@ if ($XrVendor -eq 'Pico' -and $manifestText.Contains('com.oculus.permission.HAND
 if ($XrVendor -ne 'Pico' -and $manifestText.Contains('com.picovr.permission.HAND_TRACKING')) { throw "$XrVendor APK contains PICO hand tracking configuration." }
 if ($XrVendor -eq 'Quest' -and $manifestText.Contains('pvr.app.type')) { throw 'Quest APK contains PICO VR configuration.' }
 if ($XrVendor -ne 'OpenXR' -and $manifestText.Contains('qiyu-sdk-flag')) { throw "$XrVendor APK contains QIYU VR configuration." }
+if (($XrVendor -eq 'OpenXR') -ne $manifestText.Contains('android.permission.CAMERA')) { throw "$XrVendor APK's camera permission is for the OpenXR package only (QIYU passthrough)." }
 if ($XrVendor -eq 'Quest') {
     $devicesLine = @($manifestLines | Select-String 'com\.oculus\.supportedDevices')
     if ($devicesLine.Count -ne 1) { throw 'Quest APK must declare supported devices exactly once.' }
@@ -566,12 +567,19 @@ try {
         throw 'Normal player APK contains unused diagnostic/quality models.'
     }
     $mnnManifest = Get-Content (Join-Path $projectDirectory '..\..\android\player-plugin\src\main\assets\rvm-mnn\manifest.json') -Raw | ConvertFrom-Json
-    $depthManifest = Get-Content (Join-Path $projectDirectory '..\..\android\player-plugin\src\main\assets\depth-mnn\manifest.json') -Raw | ConvertFrom-Json
     $compatibleDepthManifest = Get-Content (Join-Path $workspace 'models/manifest/zipdepth_video_compat.json') -Raw | ConvertFrom-Json
     $photoDepthManifest = Get-Content (Join-Path $workspace 'android\player-plugin\src\main\assets\depth-mnn\photo_manifest.json') -Raw | ConvertFrom-Json
     if ($photoDepthManifest.width -ne 518 -or $photoDepthManifest.height -ne 518 -or $photoDepthManifest.usage -ne 'photo') { throw 'Photo depth model profile differs.' }
-    $requiredModels = @(@('rvm-mnn/rvm.mnn', $mnnManifest.mnn_sha256), @('depth-mnn/depth.mnn', $depthManifest.mnn_sha256), @('depth-mnn/photo_depth.mnn', $photoDepthManifest.mnn_sha256))
+    $requiredModels = @(@('rvm-mnn/rvm.mnn', $mnnManifest.mnn_sha256), @('depth-mnn/photo_depth.mnn', $photoDepthManifest.mnn_sha256))
     $requiredModels += ,@('depth-mnn/depth_compat.mnn', $compatibleDepthManifest.mnn_sha256)
+    # The 512x288 video graph was packaged for comparison only and no session used it: it stays out (2026-12-08).
+    if ($apkArchive.Entries | Where-Object { $_.FullName -in @('assets/depth-mnn/depth.mnn', 'assets/depth-mnn/manifest.json') }) {
+        throw 'APK contains the retired 512x288 video depth model.'
+    }
+    # Video and web 2D to 3D on CPU threads (XR2 Gen 1 headsets by default, any headset by choice): 320x192 ZipDepth.
+    $cpuDepthManifest = Get-Content (Join-Path $workspace 'models/manifest/zipdepth_video_cpu.json') -Raw | ConvertFrom-Json
+    if ($cpuDepthManifest.width -ne 320 -or $cpuDepthManifest.height -ne 192 -or $cpuDepthManifest.usage -ne 'video' -or $cpuDepthManifest.mnn_file -ne 'depth_cpu.mnn') { throw 'CPU video depth model profile differs.' }
+    $requiredModels += ,@('depth-mnn/depth_cpu.mnn', $cpuDepthManifest.mnn_sha256)
     # Headsets without OpenCL (Quest 2) convert photos with the fast model only: the Vulkan DA2 graph stays out (2026-12-05).
     if ($apkArchive.Entries | Where-Object { $_.FullName -in @('assets/depth-mnn/photo_depth_vulkan.mnn', 'assets/depth-mnn/photo_vulkan_manifest.json') }) {
         throw 'APK contains the retired Vulkan photo depth model.'

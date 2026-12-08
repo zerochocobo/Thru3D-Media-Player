@@ -177,7 +177,8 @@ func depth_preparing() -> bool:
 
 func _depth_tip() -> String:
 	if host and not host.depth.error.is_empty(): return I18n.t(host.depth.error)
-	return I18n.t("Starting 3D" if depth_preparing() else "2D to 3D effect")
+	if depth_preparing(): return I18n.t("First use: preparing the model" if host.browser.depth_cold() else "Starting 3D")
+	return I18n.t("2D to 3D effect")
 
 func _draw() -> void:
 	state_key = _state()

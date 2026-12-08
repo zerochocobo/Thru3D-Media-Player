@@ -1042,6 +1042,19 @@ test('Jellyfin web ApiKey originals trigger the existing server handoff without 
   v.seeking=true;v.emit('timeupdate');f.flush();assert.equal(f.report()[0].server_play,false);
   v.seeking=false;v.emit('encrypted');f.flush();assert.equal(f.report()[0].server_play,false);assert.equal(f.report()[0].source,'');
 });
+test('Jellyfin view events never close the document connection before its film plays',()=>{
+  const page='http://127.0.0.1:8096/web/#/video';const f=fixture(0,false,{page,fullscreen:false});
+  let closes=0;f.native.onDisconnect.addListener(()=>{closes++;});f.network.onDisconnect.addListener(()=>{closes++;});
+  // The detail view bubbles custom page events to window as the film starts.
+  for(const name of ['pageshow','pagehide','pageshow'])f.emit(name,{isTrusted:false});
+  assert.equal(closes,0);
+  const other=fixture(1,false,{page}).videos[0];
+  Object.assign(other,{events:{},nodeType:1,matches:s=>s==='video',querySelectorAll:()=>[],
+    currentSrc:'http://127.0.0.1:8096/Videos/a123bc/stream.mp4?Static=true&mediaSourceId=v1&ApiKey=synthetic'});
+  const v=f.addVideo(other);v.emit('loadstart');v.emit('play');f.flush();
+  assert.equal(f.report()[0].server_play,true);
+  f.emit('pagehide',{isTrusted:true,persisted:false});assert.equal(closes,2,'a real unload still closes both ports');
+});
 test('Jellyfin HLS Blob players hand off the observed manifest on its original timeline',()=>{
   const page='http://127.0.0.1:8096/jellyfin/web/#/video';const f=fixture(1,true,{page,fullscreen:false});
   f.emit('pointerdown',{isTrusted:true});const v=f.videos[0];v.currentTime=95;v.emit('loadstart');v.emit('play');

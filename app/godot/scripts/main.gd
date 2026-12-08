@@ -234,8 +234,8 @@ var photo_menu: Node3D
 var video: Node3D
 var video_queue: Array[Dictionary] = []
 const VideoQueuePages := preload("res://scripts/video_queue_pages.gd")
-const PLAYBACK_MODES := ["single", "repeat_one", "sequence", "repeat_all", "shuffle"]
-const PLAYBACK_NAMES := {"single": "Single video", "repeat_one": "Repeat video", "sequence": "Play in order", "repeat_all": "Repeat playlist", "shuffle": "Shuffle"}
+const PLAYBACK_MODES := PlayerMenu.PLAYBACK_MODES
+const PLAYBACK_NAMES := PlayerMenu.PLAYBACK_NAMES
 var playback_mode := "single"
 var _video_shuffle_seen := {}
 var _video_shuffle_history: Array[String] = []
@@ -713,6 +713,8 @@ func _ready() -> void:
 			plugin.set_depth_edge_fade(DepthEdgeFade.load_enabled(settings))
 		if PlatformMethods.supports(plugin, "set_depth_full_size"):
 			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings))
+		if PlatformMethods.supports(plugin, "set_depth_backend"):
+			plugin.set_depth_backend(_depth_backend() == DepthBackend.CPU)
 		if PlatformMethods.supports(plugin, "set_depth_text_protection"):
 			plugin.set_depth_text_protection(false)
 		video.set_alpha_edge(_alpha_edge_value("alpha_feather"), _alpha_edge_value("alpha_shrink"))
@@ -815,6 +817,7 @@ func _ready() -> void:
 	recent_menu.web_browser.configure_quality(low_end_gpu, str(settings.get_value("web", "clarity", recent_menu.web_browser.vendor_clarity(QiyuController.runtime, QiyuController.vr700))))
 	recent_menu.web_browser.picture_quality = bool(settings.get_value("web", "picture_quality", false))
 	recent_menu.web_browser.pause_on_handoff = bool(settings.get_value("web", "pause_on_handoff", false))
+	recent_menu.web_browser.depth_backend = _depth_backend()
 	recent_menu.web_browser.curve = WebBrowserBend.normalize_degrees(settings.get_value("web", "curve_degrees", 0.0))
 	# The browser keeps its own look where the player's old shared defaults were saved; videos no longer read it.
 	web_picture = Video.PictureMemory.new().load_defaults(settings)
@@ -1528,7 +1531,8 @@ func _model_viewer_button(action: String, hand: String, first: bool, bare: bool 
 ## The end of a press in empty space: a tap shows or hides the menu; a swing has turned the model.
 func _model_viewer_release(hand: String) -> bool:
 	if model_viewer == null or not (model_viewer.spinning(hand) or model_viewer.editing_drag(hand)): return false
-	if model_viewer.release_space(hand):
+	# Both hands turn and resize the model; calling the menu up stays with the hand set for it.
+	if model_viewer.release_space(hand) and (model_viewer_bar.visible or _picture_pinch_allowed(hand)):
 		model_viewer.toggle_menu()
 		if model_viewer_bar.visible: _place_menu(model_viewer_bar)
 	return true
@@ -2164,7 +2168,7 @@ func _on_pointer_button(action: String, hand: String) -> void:
 	if puzzle_game and puzzle_game.active:
 		puzzle_game.button(action, hand); return
 	# Menu selection remains available to either hand; only picture gestures are gated.
-	if action == "trigger_click" and not _picture_pinch_allowed(hand) and not _active_menu() and not (model_viewer and model_viewer.joints.editing): return
+	if action == "trigger_click" and not _picture_pinch_allowed(hand) and not _active_menu() and not (model_viewer and model_viewer.active): return
 	if not interface_move.capture.is_empty():
 		if action == "menu_button": interface_move.cancel()
 		elif interface_move.capture.moved: return
@@ -2310,7 +2314,7 @@ func _process_main(delta: float) -> void:
 			if capture_overlay.visible:
 				for hand in ["left_hand", "right_hand"]:
 					var capture_ray: Variant = _ray(hand) if _input_focused() else null
-					capture_overlay.update_pointer(hand, capture_ray[0] if capture_ray != null else Vector3.ZERO, capture_ray[1] if capture_ray != null else Vector3.ZERO, capture_ray != null)
+					_update_side_menu(capture_overlay, hand, capture_ray)
 	video_queue_pages.poll()
 	if not _pending_video_end.is_empty():
 		_advance_completed_video(_pending_video_end.uri, _pending_video_end.session, _pending_video_end.sequence)
@@ -3418,6 +3422,17 @@ func _head_dot_hidden(hand: String) -> bool:
 	if photo_active: return not (photo and photo.gallery.overview())
 	return not (video and video.disc.menu_session)
 
+## Tells a menu how this hand aims, which decides its beam, dot and tooltip behaviour.
+func _aim_menu(menu: Node3D, hand: String) -> void:
+	menu.head_pointers[hand] = _head_rays.get(hand, false)
+	menu.eye_pointers[hand] = _eye_ray(hand)
+
+## A bar beside the active menu: a head's dot shows on it only, or it would hang at the bar's depth.
+func _update_side_menu(menu: Node3D, hand: String, ray: Variant) -> void:
+	_aim_menu(menu, hand)
+	var tracked: bool = ray != null and (not _head_rays.get(hand, false) or not menu.pointer_hit(ray[0], ray[1]).is_empty())
+	menu.update_pointer(hand, ray[0] if tracked else Vector3.ZERO, ray[1] if tracked else Vector3.ZERO, tracked)
+
 ## The eyes need no dot to find a menu, only to see what they picked on it; a mouse does.
 func _eye_ray(hand: String) -> bool:
 	return bool(_head_rays.get(hand, false)) and gaze_pinch.drives(hand) and not (hand == MousePointer.HAND and mouse_pointer.owning)
@@ -3496,7 +3511,7 @@ func _update_controller_feedback(delta: float) -> void:
 		if mouse_aims: head = _head_pose()
 		if head is Transform3D: pose = head
 		controller_feedback.beamless[hand] = head is Transform3D or gaze_pinch.drives(hand)
-		if photo and photo.gallery: photo.gallery.beamless[hand] = gaze_pinch.drives(hand)
+		if photo and photo.gallery: photo.gallery.beamless[hand] = controller_feedback.beamless[hand]
 		# XR can cancel tracking while the trigger is down, then omit its release
 		# signal. Reconcile the physical idle state before testing another sky hit.
 		var controller := left_controller if hand == "left_hand" else right_controller
@@ -4153,8 +4168,8 @@ func _update_menu_pointer(hand: String, pressed: bool = false) -> bool:
 	if not menu or hand not in ["left_hand", "right_hand"]:
 		return false
 	var ray: Variant = _ray(hand)
-	menu.head_pointers[hand] = _head_rays.get(hand, false)
-	menu.eye_pointers[hand] = _eye_ray(hand)
+	_aim_menu(menu, hand)
+	if attached_library: _aim_menu(recent_menu, hand)
 	menu.idle_dot = true
 	menu.pointer_held = _trigger_held
 	var tracked := ray != null
@@ -4802,8 +4817,9 @@ func _set_playback_mode(value: String) -> void:
 	if video and video.cast_token > 0:
 		if not video.cast_allows(value): return
 		playback_mode = value; video.loop_enabled = value == "repeat_one"; video.changed.emit(); return
-	_cancel_video_queue_wait()
-	if playback_mode != value: _reset_video_shuffle()
+	if playback_mode != value:
+		_cancel_video_queue_wait()
+		_reset_video_shuffle()
 	playback_mode = value
 	video.loop_enabled = value == "repeat_one"
 	settings.set_value("video", "playback_mode", value); settings.save(settings_path)
@@ -5080,7 +5096,7 @@ func _update_photo_inspect() -> void:
 	if ray == null:
 		photo.hide_inspect_pointer()
 	else:
-		photo.update_inspect_pointer(ray[0], ray[1], _inspect_hand)
+		photo.update_inspect_pointer(ray[0], ray[1], _inspect_hand, bool(_head_rays.get(_inspect_hand, false)))
 
 func _on_photo_action(operation: String) -> void:
 	if operation == "photo_autoplay": photo.toggle_autoplay(); return
@@ -5430,8 +5446,7 @@ func _sync_disc_menu_bar() -> void:
 	if not shown: return
 	disc_menu_bar.place(video.panel, video._flat.size, xr_camera.global_position if xr_camera else video.panel.to_global(Vector3(0, 0, 2.0)))
 	for hand in ["left_hand", "right_hand"]:
-		var ray: Variant = _ray(hand)
-		disc_menu_bar.update_pointer(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.ZERO, ray != null)
+		_update_side_menu(disc_menu_bar, hand, _ray(hand))
 
 func _disc_menu_bar_press(hand: String) -> bool:
 	if not disc_menu_bar or not disc_menu_bar.visible or not _input_focused(): return false
@@ -5803,6 +5818,10 @@ func _restore_subtitle_settings() -> void:
 const DEPTH_RENDER_MODES := ["fill", "stretch"]
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
+const DepthBackend := preload("res://scripts/depth_backend.gd")
+## Where the 2D to 3D depth model runs: the user's choice, else by the chip (CPU on XR2 Gen 1 class GPUs).
+func _depth_backend() -> String:
+	return DepthBackend.load_value(settings, low_end_gpu)
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DEPTH_RENDER_DEFAULT := "stretch"
 func _depth_render_mode() -> String:
@@ -5820,7 +5839,7 @@ var _diagnostic_origins: Array[String] = []
 ## Versions and the settings that shape playback, on top of the log.
 func _diagnostic_header() -> String:
 	var info := {"version": str(ProjectSettings.get_setting("application/config/version", "")), "debug": OS.is_debug_build(),
-		"gpu": gpu_adapter, "low_end_gpu": low_end_gpu, "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
+		"gpu": gpu_adapter, "low_end_gpu": low_end_gpu, DepthBackend.KEY: _depth_backend(), "depth_backend_chosen": settings.has_section_key("video", DepthBackend.KEY), "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
 		"render_scale": display.render_scale, "refresh_cap": Quality.load_refresh_cap(settings, low_end_gpu), "output_width": Quality.load_output_choice(settings),
 		"alpha_fps": _alpha_fps(), "alpha_profile": video.default_profile, "background": str(settings.get_value("appearance", "background", "")),
 		"language": I18n.choice, "xr": display.capabilities() if display.has_method("capabilities") else {},
@@ -5971,6 +5990,7 @@ func _library_settings() -> Dictionary:
 		DepthEdgeSteady.KEY: DepthEdgeSteady.load_enabled(settings),
 		DepthEdgeFade.KEY: DepthEdgeFade.load_enabled(settings),
 		DepthFullSize.KEY: DepthFullSize.load_enabled(settings),
+		DepthBackend.KEY: _depth_backend(),
 		"depth_position_default": video.depth_position,
 		"depth_foreground_default": video.depth_foreground,
 		"video_auto_3d": video.default_auto_depth,
@@ -6188,6 +6208,18 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_full_size"):
 				platform_plugin.set_depth_full_size(bool(value))
 			if recent_menu: recent_menu.refresh()
+		DepthBackend.KEY:
+			var backend := DepthBackend.normalize(value, low_end_gpu)
+			if backend != _depth_backend():
+				settings.set_value("video", DepthBackend.KEY, backend); settings.save(settings_path)
+				if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_backend"):
+					platform_plugin.set_depth_backend(backend == DepthBackend.CPU)
+				# What converts now moves at once: the video reopens its depth session, pages restart their effect.
+				video.restart_depth_model()
+				if recent_menu:
+					recent_menu.web_browser.set_depth_backend(backend)
+					recent_menu.refresh()
+				if is_instance_valid(player_menu): player_menu.refresh()
 		"restart_app", "quit_app":
 			_finish_app(key == "restart_app")
 		"hand_trial":
@@ -6746,7 +6778,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		"subtitle_delay", "secondary_subtitle_delay":
 			if value is Dictionary and not video.commit_subtitle_delay(float(value.value), str(value.source_uri), str(value.get("subtitle_key", "__current__"))):
 				if is_instance_valid(player_menu): player_menu.refresh()
-		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
+		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthFullSize.KEY, DepthBackend.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
 		"viewing_eye": video.set_viewing_eye(int(value))
 		"spatial_auto_disparity": video.set_spatial_auto_disparity(bool(value))
 		"spatial_match_fov":
@@ -7044,6 +7076,8 @@ func _menu_state() -> Dictionary:
 	result[DepthEdgeSteady.KEY] = DepthEdgeSteady.load_enabled(settings)
 	result[DepthEdgeFade.KEY] = DepthEdgeFade.load_enabled(settings)
 	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings)
+	result[DepthBackend.KEY] = _depth_backend()
+	result["model_cold"] = video.model_cold()
 	result["video_auto_3d"] = video.default_auto_depth
 	result["hdr_to_sdr"] = video.hdr_to_sdr_mode()
 	result["reuse_last_mode"] = video.reuse_last_mode
@@ -9045,7 +9079,12 @@ func _scene_move_caption() -> String:
 	return "\n".join(lines)
 
 func _video_loading_caption() -> String:
-	return I18n.t("Loading next video…") if not _video_queue_wait.is_empty() else video.loading_caption()
+	if not _video_queue_wait.is_empty(): return I18n.t("Loading next video…")
+	var caption: String = video.loading_caption()
+	# A first 2D to 3D start compiles the model while the film already plays flat: the bar says why 3D waits.
+	if caption.is_empty() and video.depth_requested and not video.depth_enabled and video.model_cold() 			and str(video.media.playback.get("depth_error", "")).is_empty():
+		return I18n.t("First use: preparing the model")
+	return caption
 
 func _stick_seek_sample() -> Dictionary:
 	if not video or photo_active: return {}
@@ -9454,6 +9493,10 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		menu_composition.set_filter(code % 10, code / 10 % 10)
 	elif operation == "perf_tune" and OS.is_debug_build():
 		# Device A/B of frame pacing and idle cost; nothing is saved to user settings.
+		if command.has("depth_backend"):
+			# The one exception: where the depth model runs, switched and saved exactly as the settings do it.
+			_on_setting_changed(DepthBackend.KEY, str(command.depth_backend))
+			print("VP_DEPTH_BACKEND %s cold=%s caption=%s" % [_depth_backend(), video.model_cold(), _video_loading_caption()])
 		if video and command.has("portrait_enhanced"):
 			video.portrait.enhanced = bool(command.portrait_enhanced)
 			video._sync_portrait()

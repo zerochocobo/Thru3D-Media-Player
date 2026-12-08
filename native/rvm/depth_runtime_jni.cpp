@@ -39,12 +39,12 @@ extern "C" void vrpp_set_cl_priority(int priority);
 extern "C" void vrpp_set_vk_priority(int priority);
 
 namespace {
-constexpr const char* kModelAsset = "depth-mnn/depth.mnn";
 constexpr const char* kCompatibleModelAsset = "depth-mnn/depth_compat.mnn";
 // DA2 Small: OpenCL only. Vulkan headsets (Quest 2) convert photos with the fast ZipDepth graph
 // alone; their DA2 graph (prepare_depth_mnn.py --photo --vulkan) is no longer packaged (2026-12-05).
 constexpr const char* kPhotoModelAsset = "depth-mnn/photo_depth.mnn";
 // Convolutional, so one graph serves OpenCL and Vulkan (prepare_zipdepth_mnn.py --photo).
+constexpr const char* kCpuModelAsset = "depth-mnn/depth_cpu.mnn"; // 320x192, for CPU sessions
 constexpr const char* kPhotoFastModelAsset = "depth-mnn/photo_fast.mnn";
 // 360 panoramas: DA360 Small, a whole 2:1 picture at 1036x518, 8-bit weights (prepare_pano_depth_mnn.py).
 // OpenCL only: the Vulkan backend would need its own graph.
@@ -73,12 +73,12 @@ std::string text(JNIEnv* env, jstring value) {
 
 std::string video_asset(JNIEnv* env, jstring value) {
     auto path = text(env, value);
-    require(path == kModelAsset || path == kCompatibleModelAsset, "Unknown video depth profile");
+    require(path == kCompatibleModelAsset || path == kCpuModelAsset, "Unknown video depth profile");
     return path;
 }
 
 using AssetPtr = std::unique_ptr<AAsset, decltype(&AAsset_close)>;
-AssetPtr open_model(JNIEnv* env, jobject assets, const char* path = kModelAsset) {
+AssetPtr open_model(JNIEnv* env, jobject assets, const char* path) {
     require(assets != nullptr, "Depth model needs assets");
     AssetPtr asset(AAssetManager_open(AAssetManager_fromJava(env, assets), path, AASSET_MODE_BUFFER), AAsset_close);
     require(asset != nullptr, "Depth model asset missing");
@@ -115,6 +115,19 @@ int depth_priority(bool photo = false) {
         if (std::strcmp(value, "high") == 0) return 2;
     }
     return 0;
+}
+
+// ZipDepth on CPU threads instead of the GPU (0: the GPU). An XR2 Gen 1 GPU cannot carry a depth map per
+// film frame beside the eye buffers: PICO 4 at 384x224 made 3-4 maps/s at 70 XR fps, or 19 with XR at 30,
+// while two CPU threads ran the same graph in 42 ms beside the player and the 320x192 one in 33 ms, a map
+// for every frame (2026-12-08). The caller asks (the user's setting, by default the chip); the DA2 and
+// panorama graphs stay on the GPU. A/B: adb shell setprop debug.vrpp.depth.cpu <threads> (video, web) or
+// debug.vrpp.depth.photo_cpu <threads> (the fast photo graph) replaces the request; 0 is the GPU.
+int cpu_threads(bool photo, bool vit, int requested) {
+    if (vit) return 0;
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get(photo ? "debug.vrpp.depth.photo_cpu" : "debug.vrpp.depth.cpu", value) > 0) return std::clamp(std::atoi(value), 0, 8);
+    return std::clamp(requested, 0, 8);
 }
 
 std::string cache_path(const void* model, size_t bytes, const std::string& directory, bool photo = false, bool vit = false) {
@@ -168,23 +181,25 @@ struct Depth final {
     bool photo = false;
     bool vit = false; // DA2 photo graph; the fast photo graph is ZipDepth
     int mode = 0;
+    int cpu = 0; // threads of a CPU session (cpu_threads); 0: the GPU
 
-    Depth(const void* model, size_t bytes, const std::string& cache, bool for_photo = false, bool for_vit = false)
+    Depth(const void* model, size_t bytes, const std::string& cache, bool for_photo = false, bool for_vit = false, int threads = 0)
         : photo(for_photo), vit(for_vit) {
-        mode = gpu_mode(photo, vit);
+        cpu = cpu_threads(photo, vit, threads);
+        mode = cpu > 0 ? 0 : gpu_mode(photo, vit);
         const auto started = std::chrono::steady_clock::now();
         net.reset(MNN::Interpreter::createFromBuffer(model, bytes), MNN::Interpreter::destroy);
         require(net != nullptr, "MNN depth model rejected");
-        if (!cache.empty()) net->setCacheFile(cache.c_str());
+        if (!cache.empty() && cpu == 0) net->setCacheFile(cache.c_str());
         MNN::ScheduleConfig config;
-        config.type = quest::mnn_gpu_backend();
+        config.type = cpu > 0 ? MNN_FORWARD_CPU : quest::mnn_gpu_backend();
         config.backupType = MNN_FORWARD_CPU; // Only so placement can be audited and rejected.
-        config.numThread = mode;
+        config.numThread = cpu > 0 ? cpu : mode;
         MNN::BackendConfig backend;
         // FP16 selected by normalized-depth/disparity and temporal comparison, not raw
         // depth-scale error. Quest 3 384x224: ~19 ms, 0.4 px temporal difference P95
         // at 1080p/50% strength on the short reference sequence (see ZipDepth review).
-        backend.precision = quest::mnn_uses_vulkan() ? MNN::BackendConfig::Precision_High : MNN::BackendConfig::Precision_Low;
+        backend.precision = quest::mnn_uses_vulkan() && cpu == 0 ? MNN::BackendConfig::Precision_High : MNN::BackendConfig::Precision_Low;
         backend.power = MNN::BackendConfig::Power_High;
         config.backendConfig = &backend;
         // Low-priority queue (see depth_priority): XR frames take precedence over depth.
@@ -201,7 +216,8 @@ struct Depth final {
         require(session != nullptr, "MNN depth GPU session creation failed");
         MNNForwardType main = MNN_FORWARD_CPU;
         net->getSessionInfo(session, MNN::Interpreter::BACKENDS, &main);
-        require(main == config.type, "MNN GPU backend unavailable; refusing CPU depth");
+        // A CPU session at low precision reports MNN's ARM82 backend, not MNN_FORWARD_CPU.
+        require(cpu > 0 || main == config.type, "MNN GPU backend unavailable; refusing CPU depth");
         src = net->getSessionInput(session, "src");
         out = net->getSessionOutput(session, "depth");
         require(src && out && src->channel() == 3 && src->width() > 0 && src->height() > 0, "Depth model I/O differs");
@@ -217,12 +233,12 @@ struct Depth final {
         // output of a callback run on Vulkan.)
         const std::string placed = photo && quest::mnn_uses_vulkan() && !cache.empty() ? cache + "." + build_tag() + ".placed" : "";
         std::ifstream recorded(placed);
-        if (placed.empty() || !(recorded >> gpu_ops) || gpu_ops <= 0) {
+        if (cpu == 0 && (placed.empty() || !(recorded >> gpu_ops) || gpu_ops <= 0)) {
             gpu_ops = 0;
             audit();
             if (!placed.empty()) std::ofstream(placed) << gpu_ops;
         }
-        if (!cache.empty()) net->updateCacheFile(session);
+        if (!cache.empty() && cpu == 0) net->updateCacheFile(session);
         prepare_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     }
     ~Depth() { if (net && session) net->releaseSession(session); }
@@ -380,12 +396,12 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_cachePathAsset(JNIEnv* env, jcla
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_createAsset(JNIEnv* env, jclass, jobject assets, jstring directory, jstring modelAsset) {
+Java_org_vrpassthroughplayer_plugin_DepthNative_createAsset(JNIEnv* env, jclass, jobject assets, jstring directory, jstring modelAsset, jint threads) {
     try {
         const auto model = open_model(env, assets, video_asset(env, modelAsset).c_str());
         const void* data = AAsset_getBuffer(model.get());
         const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
-        auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory)));
+        auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory)), false, false, threads);
         std::lock_guard<std::mutex> guard(registry_mutex);
         const jlong handle = next_handle++;
         registry.emplace_back(handle, std::move(depth));
@@ -395,14 +411,14 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_createAsset(JNIEnv* env, jclass,
 
 /** Debug A/B of the video input size: a converted video model file instead of the packaged asset. */
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_createFromFile(JNIEnv* env, jclass, jstring modelPath, jstring directory) {
+Java_org_vrpassthroughplayer_plugin_DepthNative_createFromFile(JNIEnv* env, jclass, jstring modelPath, jstring directory, jint threads) {
     try {
         std::ifstream file(text(env, modelPath), std::ios::binary | std::ios::ate);
         require(file.good(), "Depth model file unreadable");
         std::vector<char> model(static_cast<size_t>(file.tellg()));
         file.seekg(0);
         require(file.read(model.data(), static_cast<std::streamsize>(model.size())).good(), "Depth model file short read");
-        auto depth = std::make_shared<Depth>(model.data(), model.size(), cache_path(model.data(), model.size(), text(env, directory)));
+        auto depth = std::make_shared<Depth>(model.data(), model.size(), cache_path(model.data(), model.size(), text(env, directory)), false, false, threads);
         std::lock_guard<std::mutex> guard(registry_mutex);
         const jlong handle = next_handle++;
         registry.emplace_back(handle, std::move(depth));
@@ -417,19 +433,19 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_describe(JNIEnv* env, jclass, jl
         std::ostringstream json;
         json << "{\"width\":" << depth->width << ",\"height\":" << depth->height << ",\"gpu_mode\":" << depth->mode << ",\"priority\":" << depth_priority(depth->photo) << ",\"prepare_ms\":" << depth->prepare_ms
              << ",\"model\":\"" << (depth->vit ? "DA2 Small" : "ZipDepth base") << "\",\"precision\":\"" << (quest::mnn_uses_vulkan() ? "fp32" : "fp16") << "\""
-             << ",\"backend\":\"" << (quest::mnn_uses_vulkan() ? "MNN_Vulkan" : "MNN_OpenCL") << "\""
+             << ",\"backend\":\"" << (depth->cpu > 0 ? "MNN_CPU" : quest::mnn_uses_vulkan() ? "MNN_Vulkan" : "MNN_OpenCL") << "\",\"cpu_threads\":" << depth->cpu
              << ",\"gpu_ops\":" << depth->gpu_ops << ",\"cpu_fallback_ops\":" << depth->host_ops.size() << '}';
         return env->NewStringUTF(json.str().c_str());
     } catch (const std::exception& error) { fail(env, error.what()); return nullptr; }
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_createPhotoFast(JNIEnv* env, jclass, jobject assets, jstring directory) {
+Java_org_vrpassthroughplayer_plugin_DepthNative_createPhotoFast(JNIEnv* env, jclass, jobject assets, jstring directory, jint threads) {
     try {
         const auto model = open_model(env, assets, kPhotoFastModelAsset);
         const void* data = AAsset_getBuffer(model.get());
         const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
-        auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory), true, false), true, false);
+        auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory), true, false), true, false, threads);
         require(depth->width == 512 && depth->height == 512, "Fast photo depth model shape differs");
         std::lock_guard<std::mutex> guard(registry_mutex);
         const jlong handle = next_handle++;
@@ -477,6 +493,18 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_panoramaPrepared(JNIEnv* env, jc
         const void* data = AAsset_getBuffer(model.get());
         const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
         std::ifstream cache(cache_path(data, bytes, text(env, directory), true, true), std::ios::binary | std::ios::ate);
+        return cache && cache.tellg() > 0 ? JNI_TRUE : JNI_FALSE;
+    } catch (...) { return JNI_FALSE; }
+}
+
+// The same for a flat photo's graph on the GPU: the fast one (ZipDepth) or the quality one (DA2).
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_photoPrepared(JNIEnv* env, jclass, jobject assets, jstring directory, jboolean fast) {
+    try {
+        const auto model = open_model(env, assets, fast ? kPhotoFastModelAsset : kPhotoModelAsset);
+        const void* data = AAsset_getBuffer(model.get());
+        const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
+        std::ifstream cache(cache_path(data, bytes, text(env, directory), true, !fast), std::ios::binary | std::ios::ate);
         return cache && cache.tellg() > 0 ? JNI_TRUE : JNI_FALSE;
     } catch (...) { return JNI_FALSE; }
 }

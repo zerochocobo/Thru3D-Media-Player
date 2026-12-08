@@ -1053,7 +1053,7 @@ func _photo_status() -> String:
 		return I18n.t("Portrait passthrough" if _state.get("portrait_enabled",false) else "Preparing portrait")
 	if _state.get("directory_loading", false): return I18n.t("Loading images")
 	if not str(_state.get("directory_error", "")).is_empty(): return I18n.t(str(_state.directory_error))
-	if _state.get("loading", false): return I18n.t("Preparing 3D" if _state.get("preparing_depth", false) else "Loading image")
+	if _state.get("loading", false): return I18n.t(("First use: preparing the model" if _state.get("depth_cold", false) else "Preparing 3D") if _state.get("preparing_depth", false) else "Loading image")
 	if not str(_state.get("error", "")).is_empty(): return I18n.t(str(_state.error))
 	if (int(_state.get("geometry",0))==0 or _state.get("depth_panorama",false)) and not _state.get("stereo",false) and not str(_state.get("depth_error", "")).is_empty(): return I18n.t(str(_state.depth_error))
 	if not str(_state.get("panorama_detail_error", "")).is_empty(): return I18n.t(str(_state.panorama_detail_error))

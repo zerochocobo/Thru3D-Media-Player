@@ -227,6 +227,39 @@ func _run() -> void:
 	_check(not left.has(R) and hands.owned.is_empty(), "Its release is swallowed too")
 	left = _step(hands, props, {R: _input(true, true)})
 	_check(left.has(R), "After that the hand is the menus' again")
+	_step(hands, props, {R: _input(false, false, true)})
+
+	# --- the model viewer: only what a hand touches, no box, no resizing by a fist or a shake
+	props.active = true
+	props.touch_only = true
+	props.marks = false
+	centre = node.global_position
+	_hand(R, wrist, wrist, from, centre)
+	left = _step(hands, props, {R: _input(true, true)})
+	_check(left.has(R) and not props.holding() and props.hovered(R) == item, "In the viewer a pinch from afar is left for turning it")
+	_check(not props._halo.visible and not props._hint.visible, "And pointing at it draws no box over it")
+	_step(hands, props, {R: _input(false, false, true)})
+	_hand(R, centre + Vector3(0.3, 0, 0), centre)
+	_step(hands, props, {R: _input(true, true)}, {L: 1.0})
+	_check(props.held_by(R) and not props._halo.visible, "A pinch touching it takes it, with no box")
+	var away := centre + Vector3(1.5, 0, 0)
+	_hand(L, away, away)
+	for sample in 3: _step(hands, props, {R: _input(false, true), L: _input()}, {L: 0.4})
+	_check(not props.held_by(L), "The other hand curling into a fist does not join in")
+	_step(hands, props, {R: _input(false, true), L: _input()}, {L: 1.0})
+	_step(hands, props, {R: _input(false, true), L: _input(true, true)}, {L: 1.0})
+	_check(props.held_by(L), "Pinching, it does")
+	var steady: float = props.size_of(item)
+	_hand(L, away + Vector3(0.06, 0, 0), away + Vector3(0.06, 0, 0))
+	_step(hands, props, {R: _input(false, true), L: _input(false, true)}, {L: 1.0})
+	_check(is_equal_approx(props.size_of(item), steady), "A spread that only shakes does not resize it")
+	_hand(L, away + Vector3(1.2, 0, 0), away + Vector3(1.2, 0, 0))
+	_step(hands, props, {R: _input(false, true), L: _input(false, true)}, {L: 1.0})
+	_check(absf(props.size_of(item) / steady - 2.0 / Props.STRETCH_SLACK) < 0.01, "Twice as far apart does")
+	_step(hands, props, {R: _input(false, false, true), L: _input(false, true)}, {L: 1.0})
+	_check(not props.holding(), "The hand touching it gone, the far one does not keep swinging it")
+	left = _step(hands, props, {L: _input(false, false, true)}, {L: 1.0})
+	_check(not left.has(L), "And its release is no click")
 	_finish()
 
 func _finish() -> void:

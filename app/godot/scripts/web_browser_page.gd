@@ -35,16 +35,18 @@ var _frame := ""
 var quality := false
 var _picture_sent := PackedFloat32Array()
 
-## Whether this runtime cannot give the browser a compositor layer. Asked once per instance.
+## Whether this runtime cannot give the browser a compositor layer, or would not show it. Asked once per instance.
 static func needed() -> bool:
 	var api: OpenXRAPIExtension = Layer.api
 	if not api or not api.is_running(): return false
 	var instance := api.get_instance()
 	if instance != _checked:
 		_checked = instance
-		_needed = api.get_instance_proc_addr("xrCreateSwapchainAndroidSurfaceKHR") == 0 \
+		_needed = layerless(api.get_instance_proc_addr("xrCreateSwapchainAndroidSurfaceKHR")) \
 			or (OS.is_debug_build() and FileAccess.file_exists("user://browser_page_texture"))
 	return _needed
+
+static func layerless(create_swapchain: int) -> bool: return create_swapchain == 0 or QiyuController.sharp
 
 func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Rect2(0, 0, 1, 1), edge_limit: int = 1536, matte: bool = false, _quality: bool = false) -> bool:
 	if not Layer.api or not Layer.api.is_running(): return false

@@ -25,3 +25,9 @@ The viewer plays compatible skeletal GLB animation clips, with action selection,
 ## 0.19.11 GLB joint poses
 
 Compatible GLB skeletons support controller/pinch joint dragging, adjustment sliders and reset. Multiple named poses are stored locally per model, and each placed decoration keeps its own placement pose. This does not rewrite the original GLB, create a skeleton, or author new animation clips; existing model-format and animation limits remain.
+
+## 0.19.12 model controls and experience assets
+
+The viewer removes its blue hover outline and adds an interaction lock that persists across model changes and clears on exit. One-hand pinch toggles menus or drags horizontally to rotate; two hands move/scale, while one-hand pickup requires actual proximity to the model bounds. Remote one-hand pickup is no longer used in the viewer. Decoration retains its outline, with the same improved bounds for proximity.
+
+The product's original Studio Mannequin experience model has editable joints and wave/march-in-place/one-foot-balance animations. The GLB, thumbnail and experience archive remain separately supplied assets; they are not added to this public source export. Existing joint-pose/animation format limits remain.

@@ -20,6 +20,29 @@ func frames(count := 3) -> void:
 		await process_frame
 		await RenderingServer.frame_post_draw
 
+## Hinting rounds each size's line height by itself: up to one logical pixel an edge and line.
+func same_layout(captured: AABB, original: AABB, caption: Label3D) -> bool:
+	var slack := 1.0 + caption.text.count("
+") + 1.0
+	var begin := captured.position - original.position / caption.pixel_size
+	var end := captured.end - original.end / caption.pixel_size
+	return absf(begin.x) <= slack and absf(begin.y) <= slack and absf(end.x) <= slack and absf(end.y) <= slack
+
+## Edge strength of the canvas against its own half-size copy enlarged again; about 1 when the
+## glyphs were rasterised at half the canvas resolution in the first place.
+func lost_at_half_size(image: Image) -> float:
+	var half: Image = image.duplicate()
+	half.resize(image.get_width() / 2, image.get_height() / 2, Image.INTERPOLATE_BILINEAR)
+	half.resize(image.get_width(), image.get_height(), Image.INTERPOLATE_BILINEAR)
+	return edges(image) / maxf(edges(half), 0.001)
+
+func edges(image: Image) -> float:
+	var sum := 0.0
+	for y in image.get_height():
+		for x in range(1, image.get_width()):
+			sum += pow(image.get_pixel(x, y).r - image.get_pixel(x - 1, y).r, 2.0)
+	return sum
+
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	var viewport := SubViewport.new()
@@ -58,10 +81,12 @@ func run() -> void:
 	check(video.caption.font == baseline_font and video.caption.font_size == 40 and is_equal_approx(video.caption.pixel_size, 0.0016), "Original font, size and fallback are untouched")
 	check(video.caption.global_transform.is_equal_approx(baseline_pose), "Original caption placement is untouched")
 	var captured: AABB = canvas.label.get_aabb()
-	check((captured.position * video.caption.pixel_size).is_equal_approx(baseline_bounds.position)
-		and (captured.size * video.caption.pixel_size).is_equal_approx(baseline_bounds.size), "Oversampling preserves exact layout bounds: %s / %s" % [captured, baseline_bounds])
-	check(canvas.label.font != ThemeDB.fallback_font and canvas.label.font.oversampling == 2.0
-		and not canvas.label.font.generate_mipmaps and ThemeDB.fallback_font.oversampling == 0.0, "Capture uses its own oversampled font without mutating menu/shared fonts")
+	check(same_layout(captured, baseline_bounds, video.caption), "The enlarged copy keeps the layout bounds: %s / %s" % [captured, baseline_bounds])
+	check(canvas.label.font != ThemeDB.fallback_font and not canvas.label.font.generate_mipmaps, "Capture uses its own font without mutating menu/shared fonts")
+	check(canvas.label.font_size == 80 and is_equal_approx(canvas.label.pixel_size * canvas.RASTER_SCALE, 1.0), "Glyphs are rasterised at the canvas resolution")
+	var detail := lost_at_half_size(canvas.viewport.get_texture().get_image())
+	check(detail > 1.5, "The canvas holds detail an enlarged 40-pixel glyph does not: %.2f" % detail)
+	print("Canvas detail: %.2f" % detail)
 	var copies: int = host.copies
 	for i in 5: video._update_layer()
 	check(host.copies == copies, "An unchanged cue never reuploads each frame")
@@ -142,8 +167,7 @@ func run() -> void:
 			video._update_layer(); await frames(4); video._update_layer()
 			var actual_bounds: AABB = canvas.label.get_aabb()
 			check(video.caption.global_transform.is_equal_approx(expected_pose), "Size/position controls keep original placement")
-			check((actual_bounds.position * video.caption.pixel_size).is_equal_approx(expected_bounds.position)
-				and (actual_bounds.size * video.caption.pixel_size).is_equal_approx(expected_bounds.size), "50/100/200 percent retains exact font metrics")
+			check(same_layout(actual_bounds, expected_bounds, video.caption), "50/100/200 percent retains the font metrics: %s / %s" % [actual_bounds, expected_bounds])
 	video.subtitle_size = 1.0; video.subtitle_flat_position = 0.0; video._place_caption()
 	video._update_layer(); await frames(4); video._update_layer()
 	layers.runtime_image_size = Vector2i(32, 32); video._update_layer(); await frames(4); video._update_layer()

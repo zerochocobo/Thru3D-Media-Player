@@ -56,6 +56,11 @@ class QuestPlayerExport extends EditorExportPlugin:
 		return "        <meta-data android:name=\"qiyu-sdk-flag\" android:value=\"true\" />\n"
 
 	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
+		# QIYU Dream Pro passthrough (qiyu_sxr.gd): the standard OpenXR package only, asked for on first use.
+		if get_option("xr_features/enable_khronos_plugin"):
+			return "    <uses-permission android:name=\"android.permission.CAMERA\" />\n" \
+				+ "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n" \
+				+ "    <uses-feature android:name=\"android.hardware.camera.autofocus\" android:required=\"false\" />\n"
 		if not get_option("xr_features/enable_pico_plugin"): return ""
 		return "    <uses-permission android:name=\"com.picovr.permission.HAND_TRACKING\" />\n" \
 			+ "    <uses-permission android:name=\"com.picovr.permission.EYE_TRACKING\" />\n"

@@ -642,9 +642,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     }
     override fun stream(id: String): MediaStreamLink = stream(id, "")
     override fun stream(id: String, sourceId: String): MediaStreamLink {
-        val args = linkedMapOf<String, Any>("UserId" to user())
-        if (sourceId.isNotEmpty()) args["MediaSourceId"] = sourceId
-        val data = get("Items/${mediaId(id)}/PlaybackInfo", args)
+        val data = playbackInfo(id, sourceId, user())
         val sources = data.optJSONArray("MediaSources") ?: throw MediaServerFailure("Video unavailable")
         // Direct play preserves the file and enables true byte seeking through our proxy.
         val candidates = if (sourceId.isEmpty()) sources else JSONArray(sources.objects().filter { it.optString("Id") == sourceId })
@@ -659,9 +657,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             (source.optJSONArray("MediaStreams") ?: JSONArray()).objects().filter { it.optString("Type") == "Subtitle" && !it.optBoolean("IsExternal") }
                 .mapNotNull { it.optInt("Index", -1).takeIf { index -> index >= 0 } }.toSet())
         val protocol = source.optString("Protocol", "File").lowercase()
-        if (protocol in setOf("http", "https") || source.optBoolean("IsRemote")) {
-            val url = mediaAddress(source.optString("Path")) ?: throw MediaServerFailure("Invalid remote media address")
-            mediaRequire(url.scheme in setOf("http", "https") && !url.host.isNullOrEmpty() && url.rawUserInfo == null, "Invalid remote media address")
+        val remote = protocol in setOf("http", "https") || source.optBoolean("IsRemote")
+        val url = if (remote) mediaAddress(source.optString("Path")) else null
+        val refusal = if (remote) remoteRefusal(source.optString("Path"), url) else ""
+        if (url != null && refusal.isEmpty()) {
             val headerData = source.optJSONObject("RequiredHttpHeaders") ?: JSONObject()
             val headers = headerData.keys().asSequence().associateWith { headerData.getString(it) }
             return MediaStreamLink(url, selectedId + ":" + source.optLong("Size") + ":" + source.optString("ETag"),
@@ -670,12 +669,22 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
         val streamArgs = mapOf("Static" to true, "MediaSourceId" to selectedId,
             "PlaySessionId" to playback.playSessionId)
-        val basename = source.optString("Path").ifBlank { source.optString("FileName") }
+        // A remote source whose address this player cannot open itself still plays through its server.
+        val basename = source.optString("Path").let { if (remote) it.substringBefore('?') else it }.ifBlank { source.optString("FileName") }
             .substringAfterLast('/').substringAfterLast('\\').ifBlank {
                 if (source.optString("Container").equals("iso", true)) "video.iso" else ""
             }
         return MediaStreamLink(account.endpoint("Videos/${mediaId(id)}/stream?" + mediaQuery(streamArgs)),
-            selectedId + ":" + source.optLong("Size") + ":" + source.optString("ETag"), runCatching { subtitleLinks(id, source) }.getOrDefault(emptyList()), runCatching { audioLinks(source) }.getOrDefault(emptyList()), basename, playback = playback)
+            selectedId + ":" + source.optLong("Size") + ":" + source.optString("ETag"), runCatching { subtitleLinks(id, source) }.getOrDefault(emptyList()), runCatching { audioLinks(source) }.getOrDefault(emptyList()), basename, playback = playback, refusal = refusal)
+    }
+    /** Why a source's own address is not opened directly, as a fixed label; empty when it is. */
+    private fun remoteRefusal(path: String, url: URI?): String = when {
+        path.isBlank() -> "empty"
+        url == null -> "unparsed"
+        url.scheme !in setOf("http", "https") -> "scheme"
+        url.host.isNullOrEmpty() -> "host"
+        url.rawUserInfo != null -> "credentials"
+        else -> ""
     }
     private fun audioLinks(source: JSONObject): List<MediaAudioLink> {
         val video = source.optString("Path").substringAfterLast('/').substringAfterLast('\\')
@@ -690,6 +699,19 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             MediaAudioLink(url, source.getString("Id") + ":audio:" + item.optInt("Index"), SidecarAudio.title(video, name))
         }
     }
+    private fun playbackInfo(id: String, sourceId: String, userId: String): JSONObject {
+        val args = linkedMapOf<String, Any>()
+        if (userId.isNotEmpty()) args["UserId"] = userId
+        if (sourceId.isNotEmpty()) args["MediaSourceId"] = sourceId
+        return get("Items/${mediaId(id)}/PlaybackInfo", args)
+    }
+
+    fun subtitlesForVersion(id: String, sourceId: String): List<MediaSubtitleLink> {
+        val source = playbackInfo(id, sourceId, account.userId).optJSONArray("MediaSources")
+            ?.objects()?.singleOrNull { it.optString("Id") == sourceId } ?: return emptyList()
+        return subtitleLinks(id, source)
+    }
+
     private fun subtitleLinks(id: String, source: JSONObject): List<MediaSubtitleLink> {
         val sourceId = source.getString("Id")
         mediaRequire(sourceId != "." && sourceId != "..")

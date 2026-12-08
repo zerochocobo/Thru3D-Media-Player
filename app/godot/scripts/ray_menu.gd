@@ -84,6 +84,7 @@ const PANEL_RIM := 0.16
 const PANEL_SHEEN := 0.035
 const CONTROL_RIM := 0.07
 const BRACKET_FONT := preload("res://assets/fonts/cjk-brackets.otf")
+const HeadDot := preload("res://scripts/head_dot.gd")
 const POINTER_LINE_PRIORITY := 126
 const POINTER_DOT_PRIORITY := 127
 # File names and the menu are often Chinese/Japanese: fall back to the system CJK font.
@@ -490,6 +491,7 @@ func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool
 	var head := bool(head_pointers.get(hand, false))
 	# A beam leaving the point between the eyes reads as a different streak in each eye.
 	pointer.line.visible = valid and not head
+	_style_dot(pointer, head)
 	pointer.dot.visible = valid and (hit or ((head or idle_dot) and not eye_pointers.get(hand, false)))
 	if valid:
 		var mono := not _mono_pointer_projection().is_empty()
@@ -1083,8 +1085,20 @@ func _pointer(hand: String) -> Dictionary:
 	dot.material_override = _material(color, POINTER_DOT_PRIORITY, true)
 	dot.set_meta("menu_pointer", true)
 	add_child(dot)
-	_pointers[hand] = {"line": line, "dot": dot}
+	var rim := HeadDot.add_rim(dot)
+	rim.set_meta("menu_pointer", true)
+	_pointers[hand] = {"line": line, "dot": dot, "rim": rim, "color": color, "material": dot.material_override, "head": false}
 	return _pointers[hand]
+
+func _style_dot(pointer: Dictionary, head: bool) -> void:
+	if pointer.head == head: return
+	pointer.head = head
+	pointer.rim.visible = head
+	pointer.dot.scale = Vector3.ONE * (HeadDot.SCALE if head else 1.0)
+	# The mono capture swaps the dot's own material out and back, so colour both.
+	pointer.material.albedo_color = HeadDot.color() if head else pointer.color
+	if pointer.dot.has_meta("mono_dot_material"):
+		pointer.dot.get_meta("mono_dot_material").set_shader_parameter("dot_color", pointer.material.albedo_color)
 
 ## Menus whose captures can follow single nodes (the library) repaint only the planes a highlight
 ## or caption change touched; [_repaint_batch], while an Array, gathers them for one repaint.

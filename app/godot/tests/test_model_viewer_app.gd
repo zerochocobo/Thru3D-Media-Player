@@ -143,6 +143,32 @@ func _run() -> void:
 	if viewer.ray_provider.call("right_hand") != null: check(main.model_viewer_bar.visible, "A tap shows the menu again")
 	else: main._toggle_player_menu()
 
+	# Bare hands, through the app's own dispatch: the hand set for menus taps for it, either turns the model.
+	if main.model_viewer_bar.visible: main._toggle_player_menu()
+	var eye: Vector3 = viewer._head().origin
+	for hand in ["left_hand", "right_hand"]:
+		if not main.hand_pointers.has(hand): main.hand_pointers[hand] = main.HandPointer.new()
+		main.hand_pointers[hand].source = "hand"
+		main.rays[hand] = [eye, (model_node.global_position - eye).normalized()]
+	check(main.controller_bindings.pinch_hand == "right_hand", "Fixture: the right hand calls menus")
+	main._on_pointer_button("trigger_click", "right_hand")
+	main._on_pointer_release("trigger_click", "right_hand")
+	check(main.model_viewer_bar.visible, "A pinch on the model is a tap that shows the menu")
+	main._toggle_player_menu()
+	main._on_pointer_button("trigger_click", "left_hand")
+	check(viewer.spinning("left_hand"), "The other hand's pinch reaches the viewer too")
+	main._on_pointer_release("trigger_click", "left_hand")
+	check(not main.model_viewer_bar.visible, "But does not call the menu")
+	facing_before = model_node.global_basis
+	main._on_pointer_button("trigger_click", "left_hand")
+	main.rays.left_hand[1] = (main.rays.left_hand[1] as Vector3).rotated(Vector3.UP, 0.4)
+	viewer._spin()
+	main._on_pointer_release("trigger_click", "left_hand")
+	check(not model_node.global_basis.is_equal_approx(facing_before), "Dragged, it turns the model")
+	for hand in ["left_hand", "right_hand"]: main.hand_pointers[hand].source = ""
+	main.rays.clear()
+	main._toggle_player_menu()
+
 	# B: the menu, then the viewer, back to the file browser.
 	main._navigate_back()
 	check(viewer.active and not main.model_viewer_bar.visible, "B hides the menu first")

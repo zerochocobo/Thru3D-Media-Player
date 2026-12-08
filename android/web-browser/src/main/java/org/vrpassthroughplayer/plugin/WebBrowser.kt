@@ -1473,7 +1473,14 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     fun navigate(value: String) = dispatch {
         val url = WebBrowserAddress.normalize(value)
         val tab = ensure() ?: return@dispatch
-        if (url == null) { tab.error = "invalid_address"; publish(); return@dispatch }
+        if (url == null) {
+            // The tab is open even though it has nowhere to go: left inactive, the panel kept waiting for it
+            // and, once it was closed, held every ray press behind a hidden window (PICO 4, 2026-12-08).
+            active = true
+            if (tab.awake || roomForSession(null)) { wakeTab(tab); bindDisplay(tab) }
+            // Not tab.error: a new tab's own about:blank load clears that before it is seen.
+            notice("invalid_address"); return@dispatch
+        }
         if (!tab.awake && !roomForSession(null)) return@dispatch
         hideInput()
         active = true

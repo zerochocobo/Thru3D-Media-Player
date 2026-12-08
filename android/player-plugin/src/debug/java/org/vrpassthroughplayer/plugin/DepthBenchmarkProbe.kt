@@ -22,16 +22,16 @@ internal object DepthBenchmarkProbe {
         if (!busy.compareAndSet(false, true)) return -1
         val app = context.applicationContext
         DepthWorker.handler.post {
-            val report = JSONObject().put("runs", runs).put("profile", DepthNative.PROFILE)
+            val model = DepthNative.videoModel()
+            val report = JSONObject().put("runs", runs).put("profile", model.shape).put("threads", model.threads)
             try {
                 check(DepthNative.unavailable == null) { "Native library unavailable: ${DepthNative.unavailable}" }
-                val cache = DepthWarmup.cacheDirectory(app).absolutePath
                 report.put("cache_ready_before", DepthWarmup.ready(app))
                 val started = SystemClock.elapsedRealtime()
-                val handle = DepthNative.create(app.assets, cache)
+                val handle = model.create(app)
                 report.put("create_ms", SystemClock.elapsedRealtime() - started).put("runtime", JSONObject(DepthNative.describe(handle)))
                 try {
-                    val (w, h) = DepthNative.PROFILE.split('x').map { it.toInt() }
+                    val (w, h) = model.width to model.height
                     // A smooth scene-like pattern in [0, 1]; the network's cost does not depend on content.
                     val rgb = ByteBuffer.allocateDirect(w * h * 3 * 4).order(ByteOrder.LITTLE_ENDIAN)
                     for (c in 0 until 3) for (y in 0 until h) for (x in 0 until w)

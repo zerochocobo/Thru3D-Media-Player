@@ -4,6 +4,7 @@ extends SceneTree
 const Trial := preload("res://scripts/qiyu_sxr_trial.gd")
 const Sxr := preload("res://scripts/qiyu_sxr.gd")
 const Qiyu := preload("res://scripts/qiyu_controller.gd")
+const Page := preload("res://scripts/web_browser_page.gd")
 const PATH := "user://test_qiyu_sxr.cfg"
 var failures: Array[String] = []
 
@@ -68,7 +69,27 @@ func check_room() -> void:
 	expect(display.set_passthrough(false) and not display.applied_passthrough, "leaving it still works")
 	app.free()
 
+func check_color() -> void:
+	DirAccess.remove_absolute(Sxr.color_marker())
+	var sxr := Sxr.new()
+	sxr.choose_color("iQIYI-A7-B")
+	expect(not sxr._color, "the Dream Pro has no colour cameras")
+	sxr.choose_color("A081")
+	expect(sxr._color, "the MIX has")
+	sxr._color_trial.begin()
+	sxr.show_room(false)
+	sxr.choose_color("A081")
+	expect(sxr._color, "still after they were turned off")
+	sxr._color_trial.begin()
+	sxr.choose_color("A081")
+	expect(not sxr._color, "no colour after they took the player down")
+	sxr.choose_color("A081")
+	expect(not sxr._color, "for good")
+	DirAccess.remove_absolute(Sxr.color_marker())
+	sxr.free()
+
 func _initialize() -> void:
+	check_color()
 	Trial.take_failure()
 	var run := Trial.new()
 	run.begin()
@@ -87,24 +108,20 @@ func _initialize() -> void:
 	expect(not Qiyu.sharp, "off by itself")
 	var settings := ConfigFile.new()
 	var platform := Platform.new()
-	settings.set_value("video", Qiyu.SHARP_KEY, true)
-	var display := started(settings, platform)
-	expect(not Qiyu.sharp and not Qiyu.sharp_supported and node() == null and display.room == null and display.render_scale == 1.0,
-		"withdrawn, even where it was turned on")
-	settings.erase_section_key("video", Qiyu.SHARP_KEY)
-	Qiyu.sharp_offered = true
 	platform.recognised = false
-	display = started(settings, platform)
+	var display := started(settings, platform)
 	expect(not Qiyu.sharp and not Qiyu.sharp_supported and node() == null and display.render_scale == 1.0, "an unknown SXR keeps everything as it was")
 	platform.recognised = true
 	display = started(settings, platform)
 	expect(node() != null and display.room == node(), "passthrough comes with it")
 	expect(Qiyu.sharp and node() != null and is_equal_approx(display.render_scale, 1.25)
 		and is_equal_approx(display.xr.render_target_size_multiplier, 1.25), "sharp at the raised scale without being asked")
+	expect(Page.layerless(1), "web pages, whose layers would not show, are drawn in the eye buffer")
 	drop()
 	settings.set_value("video", Qiyu.SHARP_KEY, false)
 	display = started(settings, platform)
 	expect(not Qiyu.sharp and Qiyu.sharp_supported and node() == null and display.room == null and display.xr.render_target_size_multiplier == 1.0, "stays off once turned off")
+	expect(Page.layerless(0) and not Page.layerless(1), "web pages keep their layers where there are any")
 	settings.set_value("video", Qiyu.SHARP_KEY, true)
 	display = started(settings, platform, 0)
 	expect(Qiyu.sharp and is_equal_approx(display.xr.render_target_size_multiplier, 1.0), "a chosen render scale stays")

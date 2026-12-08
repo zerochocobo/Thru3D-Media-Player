@@ -22,7 +22,8 @@ object WebBrowserDepthBridge {
     @Volatile private var context: Context? = null
     private val windows = ConcurrentHashMap<Int, Window>()
     private val sessionIds = AtomicLong(1)
-    private class Preparation(val depth: Boolean,val matte: Boolean) { @Volatile var state="preparing"; @Volatile var error="" }
+    /** [model]: the depth graph it prepared (null without depth); another backend is prepared anew. */
+    private class Preparation(val depth: Boolean,val matte: Boolean,val model: DepthNative.VideoModel?) { @Volatile var state="preparing"; @Volatile var error="" }
     private val preparations=ConcurrentHashMap<Int,Preparation>()
     private val stopping=ConcurrentHashMap<Int,java.util.concurrent.atomic.AtomicInteger>()
     private val stops=java.util.concurrent.Executors.newSingleThreadExecutor { task -> Thread(task,"BrowserEffectStop").apply { isDaemon=true } }
@@ -42,8 +43,9 @@ object WebBrowserDepthBridge {
         val host=context ?: return "{\"state\":\"failed\",\"error\":\"context\"}"
         if(id !in 1..4 || !depth && !matte) return "{\"state\":\"failed\",\"error\":\"request\"}"
         var current=preparations[id]
-        if(current==null || current.depth!=depth || current.matte!=matte) {
-            val pending=Preparation(depth,matte);preparations[id]=pending;current=pending
+        val spec=if(depth) DepthNative.videoModel() else null
+        if(current==null || current.depth!=depth || current.matte!=matte || current.model!=spec) {
+            val pending=Preparation(depth,matte,spec);preparations[id]=pending;current=pending
             fun failed(error: Throwable) {
                 pending.error=error.message ?: error.javaClass.simpleName
                 pending.state="failed"
@@ -52,8 +54,7 @@ object WebBrowserDepthBridge {
             DepthWorker.handler.post {
                 try {
                     if(depth) ModelPreparationGate.run {
-                        val model=DepthNative.videoModelFile(host)?.let { DepthNative.createFromFile(it.path,DepthWarmup.cacheDirectory(host).absolutePath) }
-                            ?: DepthNative.create(host.assets,DepthWarmup.cacheDirectory(host).absolutePath)
+                        val model=spec!!.create(host)
                         check(model!=0L);DepthNative.close(model)
                     }
                     if(matte) RvmWorkers.video.post {
@@ -183,7 +184,8 @@ object WebBrowserDepthBridge {
         private var submittedRevision = -1L
         @Volatile private var submittedFrame = -1L
         private var dirty = true
-        private val dims = DepthNative.PROFILE.split('x').map(String::toInt)
+        private val depthSpec = DepthNative.videoModel() // the setting when this window's effect started
+        private val dims = listOf(depthSpec.width, depthSpec.height)
         private val rgbInput = direct(dims[0] * dims[1] * 12)
         private val rawInput = direct(dims[0] * dims[1] * 4)
         private val nearPool = Array(3) { Near(direct(rawInput.capacity()), direct(rawInput.capacity())) }
@@ -355,10 +357,7 @@ object WebBrowserDepthBridge {
             DepthWorker.handler.post {
                 try {
                     if (closed.get()) return@post
-                    if (model == 0L) model = ModelPreparationGate.run {
-                        DepthNative.videoModelFile(host)?.let { DepthNative.createFromFile(it.path, DepthWarmup.cacheDirectory(host).absolutePath) }
-                            ?: DepthNative.create(host.assets, DepthWarmup.cacheDirectory(host).absolutePath)
-                    }
+                    if (model == 0L) model = ModelPreparationGate.run { depthSpec.create(host) }
                     check(model != 0L)
                     if (depthBackend.isEmpty()) depthBackend = JSONObject(DepthNative.describe(model)).optString("backend")
                     val raw = rawInput

@@ -5,9 +5,21 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 
 namespace quest {
+// The demuxer's refusal tag as it may enter an error message: lower-case words, digits
+// and the separators it uses, nothing else, at most 63 characters.
+inline std::string disc_refusal_tag(const char* text) {
+    std::string tag;
+    for (; text && *text && tag.size() < 63; ++text) {
+        const char c = *text;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '/' || c == ':') tag.push_back(c);
+    }
+    return tag;
+}
+
 // A probe owns no decoder or GL objects. Cancellation must remain callable while
 // FFmpeg is blocked on the source worker; never share that worker's locks.
 struct DiscProbe {

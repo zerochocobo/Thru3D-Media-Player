@@ -19,6 +19,11 @@ int main() {
     assert(timeout.reason == "network_timeout" && timeout.detail.find("secret") == std::string::npos);
     assert(playback_end_failure(-17, timeout).reason == "unknown_format");
     assert(playback_end_failure(-13, timeout).reason == "network_timeout");
+    const auto index = playback_log_failure("ffmpeg/demuxer", "mov,mp4,m4a,3gp,3g2,mj2: moov atom not found");
+    assert(index.reason == "media_incomplete" && index.stage == "parsing");
+    assert(playback_end_failure(-17, index).reason == "media_incomplete");
+    assert(playback_end_failure(-13, index).reason == "media_incomplete");
+    assert(playback_log_failure("cplayer", "moov atom not found").reason.empty());
     assert(playback_exception_failure("MPV video output format did not become ready within 15 seconds").reason == "output_timeout");
     assert(playback_log_failure("ffmpeg", "SSL peer certificate cannot be authenticated").reason == "tls_failed");
     assert(playback_exception_failure(kSourceDimensionsExceeded).reason == "resolution_unsupported");

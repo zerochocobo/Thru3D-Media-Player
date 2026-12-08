@@ -9,8 +9,8 @@ Normal playback expects:
 ```text
 external-model-assets/
   rvm-mnn/rvm.mnn       modified/distilled RVM, RGBA uint8-range input
-  depth-mnn/depth.mnn   ZipDepth video comparison profile, 512×288 input
-  depth-mnn/depth_compat.mnn   ZipDepth video default on every headset, 384×224 input
+  depth-mnn/depth_compat.mnn   ZipDepth video graph for GPU inference, 384×224 input
+  depth-mnn/depth_cpu.mnn   the same network for CPU inference, 320×192 input
   depth-mnn/photo_depth.mnn   Independent still-photo Depth Anything V2 Small, 518×518 input
   depth-mnn/photo_fast.mnn   ZipDepth fast still-photo graph, 512x512 input
   depth-mnn/pano_depth.mnn   DA360 Small 360-panorama graph, 8-bit weights, 1036x518 input
@@ -33,7 +33,7 @@ The importer checks every model against the committed catalog before copying, re
 | Model | Source | Project transformations |
 | --- | --- | --- |
 | RVM MobileNetV3 | [RVM v1.0.0](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0); pinned ONNX in `rvm_mobilenetv3.json` | Ratio=1 specialization, unused output pruning, 0..255/RGBA input handling, operator fusion, sliced decoder and recurrent student distillation, MNN conversion. |
-| ZipDepth base | Fixed revision `91f3fd21e131641f51e8d35736d1958350180e3a` of https://github.com/fabiotosi92/ZipDepth; checkpoint/source pins in `zipdepth_video*.json` | Video/portrait: FP16 512×288 and 384×224. Default all-headset 384×224 at LOW GPU priority; equivalent dense 1×1 projections and clamped convex upsample rewrite, retaining learned global context. |
+| ZipDepth base | Fixed revision `91f3fd21e131641f51e8d35736d1958350180e3a` of https://github.com/fabiotosi92/ZipDepth; checkpoint/source pins in `zipdepth_video*.json` | Video/portrait: FP16 384×224 on the GPU at LOW priority, 320×192 on CPU threads (the default on XR2 Gen 1 headsets); equivalent dense 1×1 projections and clamped convex upsample rewrite, retaining learned global context. |
 | Depth Anything V2 Small | [ONNX model](https://huggingface.co/onnx-community/depth-anything-v2-small); source SHA256 in the runtime conversion manifest | Photos only: independent 518×518 model, aspect-preserving letterbox, content-only normalization. Folds input normalization, rewrite patch embedding/attention, and use MNN FP16 weights. |
 
 RVM uses four recurrent states independently for each eye. Runtime models are not generic arbitrary ONNX/MNN files; tensor names, dimensions, conventions and the patched MNN kernels are part of the interface contract.
@@ -45,7 +45,7 @@ Relevant tools:
 - `distill_rvm_decoder.py`: train/export a student using explicitly supplied, licensed media. `data --sources` takes a JSON array of `{ "file": "path/to/your-video.mp4", "exclude_seconds": [[0, 5]] }`; no original training filenames are built in.
 - `prepare_rvm_mnn.py`: convert the matching student and upstream quality graph using `MNNCONVERT`.
 - `prepare_depth_mnn.py --photo --install`: prepare the independent photo graph with caller-supplied licensed sample images.
-- `prepare_zipdepth_mnn.py` and `zipdepth_mobile.py`: prepare/verify the pinned ZipDepth graph from caller-supplied source/checkpoint and at least four licensed images. Supply `--source`, `--images`, `--mnn-python`, `--mnnconvert`; run both default and `--compatible` profiles. Matching checkpoint/source hashes and `reviewed-commit.txt` are required; the script does not download or include weights. `Assert-VideoDepthModels.ps1` verifies both runtime graph contracts.
+- `prepare_zipdepth_mnn.py` and `zipdepth_mobile.py`: prepare/verify the pinned ZipDepth graph from caller-supplied source/checkpoint and at least four licensed images. Supply `--source`, `--images`, `--mnn-python`, `--mnnconvert`; run the `--compatible` and `--cpu` profiles (the default 512×288 profile is for comparison only and cannot be installed). Matching checkpoint/source hashes and `reviewed-commit.txt` are required; the script does not download or include weights. `Assert-VideoDepthModels.ps1` verifies the two video runtime graph contracts.
 - `tools/mnn/patch_mnn_vrpp.py`: reproduce the MNN OpenCL HardSwish changes required by the matting graph.
 
 For example, graph preparation begins with:
@@ -96,7 +96,7 @@ Three separately prepared Moonshine Tiny Streaming language bundles (24 pinned f
 
 ## ZipDepth and video strength in 0.16.0
 
-The two ZipDepth runtime graphs are separate from still-photo Depth Anything V2. All headsets currently choose the 384×224 compatibility graph; the 512×288 graph remains packaged for comparison. Relative inverse depth is normalized over content after edge-filled letterboxing. Inference and temporal stabilization overlap using bounded frame ownership. No universal FPS, fidelity or all-headset acceptance follows from source checks.
+The two ZipDepth video graphs are separate from still-photo Depth Anything V2: 384×224 for GPU sessions and 320×192 for CPU sessions. A 512×288 comparison graph was packaged until 0.19.12 and is no longer used. Relative inverse depth is normalized over content after edge-filled letterboxing. Inference and temporal stabilization overlap using bounded frame ownership. No universal FPS, fidelity or all-headset acceptance follows from source checks.
 
 Video 2D-to-3D defaults to Stretch edges, with Fill gaps as an alternative. The video slider is linear 0–100%, recommended 50%; its new maximum corresponds to the former 50%, with a one-time capped migration for saved choices. Photo strength retains 0–200%. These are rendering preferences, not a model selector.
 
@@ -159,3 +159,9 @@ Preserve the [DA360 MIT notice](../third_party/player-licenses/da360.txt), the e
 ## 0.19.10 stereo panorama detail
 
 360 panorama strength is separate from ordinary photos, remembered per image and defaults to 25% (0–200%). The persistent 4096×2048-per-eye base is supplemented by high-resolution stereo detail in the current viewing direction for eligible whole 2:1 originals at least 8192 pixels wide and compatible region-reading conditions. Missing detail falls back to the full stereo base as the viewer turns. It remains manual per picture and returns to 2D on image change; background-edge stretching is used, not planar layered fill. No claim of instantaneous whole-panorama maximum detail is made.
+
+## 0.19.12 CPU/GPU selection
+
+The shared video/depth_backend preference is available in global, playback and browser 2D-to-3D settings and applies immediately. Adreno GPUs older than the 7-series default to CPU; newer GPUs default to GPU unless explicitly selected. GPU video uses 384×224, CPU video uses 320×192 FP16 on two threads. Fast photo conversion uses the same existing 512×512 graph with the selected processor; DA2, panorama and portrait relief retain GPU inference. The unused 512×288 depth.mnn is no longer packaged and must not be reintroduced. Both it and photo_depth_vulkan.mnn are rejected runtime inputs.
+
+PICO 4 unattended tests showed better picture/depth pairing and sustained frame rates, but CPU use raised core temperatures in a ten-minute run. Longer sessions, worn use and other headsets were not verified by that test. There is no all-device thermal or performance guarantee. First-time video/web/photo depth and AI-passthrough preparation now show a preparation message; it does not mean weights are downloaded. Model weights and compile caches remain excluded from public source.

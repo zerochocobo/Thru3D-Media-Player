@@ -38,10 +38,28 @@ const GAZE_HOLD := 1.0
 ## draws no dot, so its jitter goes unseen there. The ray is smoothed in the head's frame, so a head
 ## turn moves it at once: while it stays within FOLLOW_FROM degrees of the smoothed ray it eases over
 ## SMOOTH_SECONDS; from there to FOLLOW_AT it follows faster, and a jump past FOLLOW_AT (a glance to
-## another button) is taken at once.
+## another button) is taken whole, once it proves to be one (JUMP_SECONDS).
 const SMOOTH_SECONDS := 0.12
 const FOLLOW_FROM := 1.5
 const FOLLOW_AT := 6.0
+## One Space Pro's eye tracker gives a stray sample four times a second, some 2 to 19 degrees off and back
+## (recording of 2026-12-08: only with an opaque background, never over passthrough), and the dot and the
+## hovered button flashed with it. While a tracker does that, a gaze that jumps off the resting ray by
+## more than FOLLOW_FROM is followed only after staying away for JUMP_SECONDS: at 72 Hz a stray frame
+## moves the ray a sixth of a degree, three of them half a degree, and a real glance arrives 42 ms later.
+## That wait is a cost to every small glance, so it is paid only where strays are seen. A stray is a
+## sample STRAY_DEGREES or more from the one before it with the gaze back there within JUMP_SECONDS,
+## which no eye does; STRAY_COUNT of them within STRAY_SPAN turn the wait on, and it stays on for
+## STRAY_MEMORY after the last. A tracker without strays is smoothed exactly as before this existed.
+## Only a jump from rest is waited on. A gaze drifting off the ray (the head turning past what the eyes
+## hold) or still catching up with a move is followed as ever: with the wait re-armed on every catch-up,
+## a head turning at 60 to 130 degrees a second had the ray fall 6 degrees behind and snap back 15 times
+## a second.
+const JUMP_SECONDS := 0.05
+const STRAY_DEGREES := 3.0
+const STRAY_COUNT := 3
+const STRAY_SPAN := 2.0
+const STRAY_MEMORY := 10.0
 ## For the log: frame-to-frame turns under this many degrees count as the eyes resting.
 const JITTER_LIMIT := 3.0
 ## A held pinch that turned the ray more than this counts as a drag in the summary.
@@ -70,6 +88,17 @@ var _gaze_gap := 0.0
 ## The smoothed gaze direction in the head's frame, and this frame's raw one, or null.
 var _smooth_local: Variant = null
 var _raw_local: Variant = null
+## The gaze's last sample before it jumped away, or null; then the seconds, frames and furthest degrees
+## it has been away from there (JUMP_SECONDS).
+var _left: Variant = null
+var _away := 0.0
+var _away_frames := 0
+var _away_degrees := 0.0
+## Seconds the gaze has rested by the ray; a jump is watched only from JUMP_SECONDS of rest.
+var _rest := JUMP_SECONDS
+## When (_elapsed) the last strays came, and the seconds the wait for them stays on.
+var _strays: Array[float] = []
+var _filter := 0.0
 ## The current minute.
 var _minute := {}
 
@@ -214,9 +243,12 @@ func track(gaze: Variant, delta: float, focused := true, head := Basis.IDENTITY)
 		_gaze_gap = 0.0
 		_smooth_local = null
 		_raw_local = null
+		_back()
+		_rest = JUMP_SECONDS
 		if _minute.seconds >= SUMMARY_SECONDS: _flush()
 		return null
 	_minute.frames += 1
+	if gaze == null: _back()
 	if gaze == null and _last_gaze != null:
 		if _gaze_gap == 0.0: _minute.gaze_gaps += 1
 		_gaze_gap += step
@@ -247,11 +279,15 @@ func _smooth(gaze: Array, step: float, head: Basis) -> Array:
 	_raw_local = raw
 	if _smooth_local == null:
 		_smooth_local = raw
+		_back()
+		_rest = JUMP_SECONDS
 		return gaze
 	var smoothed: Vector3 = _smooth_local
 	var apart := rad_to_deg(smoothed.angle_to(raw))
 	var follow := 1.0 - exp(-step / SMOOTH_SECONDS)
-	if apart >= FOLLOW_AT or apart < 0.0001: follow = 1.0
+	# Perhaps a stray sample: eased as if it were only FOLLOW_FROM away.
+	if _watch(raw, previous_raw, apart, step): follow *= minf(1.0, FOLLOW_FROM / maxf(apart, 0.0001))
+	elif apart >= FOLLOW_AT or apart < 0.0001: follow = 1.0
 	elif apart > FOLLOW_FROM: follow = lerpf(follow, 1.0, smoothstep(FOLLOW_FROM, FOLLOW_AT, apart))
 	var next := raw if follow >= 1.0 else smoothed.slerp(raw, follow).normalized()
 	if previous_raw is Vector3:
@@ -264,6 +300,47 @@ func _smooth(gaze: Array, step: float, head: Basis) -> Array:
 	if follow >= 1.0: return gaze
 	return [gaze[0], (basis * next).normalized()]
 
+## Watches the gaze jumping off the resting ray. True while this frame's sample may be a stray on a
+## tracker that gives them, and so is not to be followed yet.
+func _watch(raw: Vector3, previous: Variant, apart: float, step: float) -> bool:
+	_filter = maxf(_filter - step, 0.0)
+	if _filter > 0.0: _minute.filter_seconds += step
+	if _left == null:
+		if apart <= FOLLOW_FROM:
+			_rest += step
+			return false
+		# Not from rest, or drifting off rather than jumping: the eyes are moving.
+		if _rest < JUMP_SECONDS or not previous is Vector3 or rad_to_deg((previous as Vector3).angle_to(raw)) <= FOLLOW_FROM:
+			_rest = 0.0
+			return false
+		_left = previous
+	var off := rad_to_deg((_left as Vector3).angle_to(raw))
+	if off <= FOLLOW_FROM:
+		_minute.strays += 1
+		_minute.longest_stray_frames = maxi(_minute.longest_stray_frames, _away_frames)
+		_minute.max_stray_degrees = maxf(_minute.max_stray_degrees, snappedf(_away_degrees, 0.1))
+		if _away_degrees >= STRAY_DEGREES:
+			_strays = _strays.filter(func(at: float) -> bool: return _elapsed - at < STRAY_SPAN)
+			_strays.append(_elapsed)
+			if _filter > 0.0 or _strays.size() >= STRAY_COUNT: _filter = STRAY_MEMORY
+		_back()
+		return false
+	_away += step
+	_away_frames += 1
+	_away_degrees = maxf(_away_degrees, off)
+	if _away >= JUMP_SECONDS:
+		_back()
+		_rest = 0.0
+		return false
+	return _filter > 0.0
+
+## The gaze is where the ray rested, or gone, or proved to have moved.
+func _back() -> void:
+	_left = null
+	_away = 0.0
+	_away_frames = 0
+	_away_degrees = 0.0
+
 ## The minute so far: how much of it had gaze, and what the gaze pinches did.
 func _flush() -> void:
 	var minute := _minute
@@ -273,6 +350,8 @@ func _flush() -> void:
 		"system_frames": minute.system_frames, "system_missing_frames": minute.system_missing_frames, "system_open_highs": minute.system_open_highs,
 		"runtime_presses": minute.runtime_presses, "gaze_gaps": minute.gaze_gaps, "longest_gap_ms": minute.longest_gap_ms, "joint_missing_frames": minute.joint_missing_frames,
 		"max_drag_degrees": minute.max_drag_degrees, "unfocused_ms": minute.unfocused_ms,
+		"strays": minute.strays, "longest_stray_frames": minute.longest_stray_frames, "max_stray_degrees": minute.max_stray_degrees,
+		"stray_filter_ms": int(minute.filter_seconds * 1000.0),
 		"jitter_mdeg": int(round(1000.0 * minute.raw_turn / maxf(minute.rest_frames, 1))),
 		"smoothed_jitter_mdeg": int(round(1000.0 * minute.smoothed_turn / maxf(minute.rest_frames, 1)))})
 
@@ -280,6 +359,7 @@ static func _fresh_minute() -> Dictionary:
 	return {"seconds": 0.0, "frames": 0, "gaze_frames": 0, "presses": 0, "presses_without_point": 0, "drags": 0,
 		"system_frames": 0, "system_missing_frames": 0, "system_open_highs": 0,
 		"runtime_presses": 0, "gaze_gaps": 0, "longest_gap_ms": 0, "joint_missing_frames": 0, "max_drag_degrees": 0.0, "unfocused_ms": 0,
+		"strays": 0, "longest_stray_frames": 0, "max_stray_degrees": 0.0, "filter_seconds": 0.0,
 		"rest_frames": 0, "raw_turn": 0.0, "smoothed_turn": 0.0}
 
 ## Never restarts: there is no guard any more.

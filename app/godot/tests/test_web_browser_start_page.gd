@@ -56,6 +56,24 @@ func run() -> void:
 	var before: String = platform.browser.url
 	browser.action(home.BASE + 16)
 	check(platform.browser.url == before, "A stale start-page target cannot navigate an already-loaded page")
+	# An address that cannot be opened leaves a tab the native side never activated. Closing that tab
+	# must end the browser: it used to stay open, hidden, taking every ray press (PICO 4, 2026-12-08).
+	for shown in [true, false]:
+		browser.close(); menu.refresh()
+		platform.browser.active = false
+		platform.browser.windows = [{"id": 1, "tab_id": 9 if shown else 0, "url": "about:blank" if shown else "", "navigation": 1}]
+		platform.browser.tab_list = [{"id": 9, "window": 1}] if shown else []
+		platform.browser.focused_window = 1; platform.browser.tab_id = 9 if shown else 0
+		browser.open("192.168.31.185 8096"); browser.tick()
+		check(browser.active() and browser.opening, "The browser waits for its page")
+		platform.browser.windows[0].tab_id = 0; platform.browser.windows[0].url = ""
+		platform.browser.tab_list = []; platform.browser.url = ""
+		browser.next_poll = 0; browser.tick()
+		if not shown:
+			check(browser.active(), "A first window still on its way is waited for")
+			browser._opening_since -= browser.OPENING_MS + 1
+			browser.next_poll = 0; browser.tick()
+		check(not browser.opened and not browser.active() and menu.visible, "The library comes back when the browser has no window left")
 	ProjectSettings.set_setting(Sites.Channel.KEY, channel)
 	menu.free(); platform.free(); await process_frame
 	print("Browser start page: %d checks, %d failures" % [checks, failures.size()])

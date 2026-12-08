@@ -31,8 +31,8 @@ as equivalent dense convolutions. The bundled model is not an unmodified
 upstream checkpoint.
 The deployment approach also references NeoNatural/xr-3d-viewer (GPL-3.0),
 revision 283c0180af0f4a7c96e182bfcda7fdec12d7d143, tools/convert_zipdepth.py.
-Model/source hashes and numeric validation are in models/manifest/zipdepth_video.json,
-models/manifest/zipdepth_video_compat.json and models/manifest/zipdepth_photo.json.
+Model/source hashes and numeric validation are in models/manifest/zipdepth_video_compat.json,
+models/manifest/zipdepth_video_cpu.json and models/manifest/zipdepth_photo.json.
 
 DA360 Small (360 panorama depth)
 Insta360 Research Team

@@ -123,6 +123,8 @@ class EmbyRemoteStreamTest {
             "http://cdn.test/d/[Group] Film {1}.mkv?sign=a|b=:0" to "http://cdn.test/d/%5BGroup%5D%20Film%20%7B1%7D.mkv?sign=a%7Cb=:0",
             "/d/100% [x]%20y.mkv" to "https://emby.test/d/100%25%20%5Bx%5D%20y.mkv",
             "//cdn.test/a b#c d" to "https://cdn.test/a%20b#c%20d",
+            "http://cdn.test/d/\u96fb\u5f71\u3000\u4e00\u00a0x\u0085.mkv?n=\u2009y" to "http://cdn.test/d/\u96fb\u5f71%E3%80%80\u4e00%C2%A0x%C2%85.mkv?n=%E2%80%89y",
+            "\uFEFFHTTP://cdn.test/a b\r\n" to "http://cdn.test/a%20b",
             "http://[::1]:8096/a [b]" to "http://[::1]:8096/a%20%5Bb%5D",
             // An address that already parses is sent exactly as received.
             "http://cdn.test/a%2fb?sign=x%3D&list=[1]" to "http://cdn.test/a%2fb?sign=x%3D&list=[1]",
@@ -250,6 +252,52 @@ class EmbyRemoteStreamTest {
             assertFalse(headers.values.any { it.contains("private-server-token") })
         }
     }
+    @Test fun remoteAddressThePlayerCannotOpenPlaysThroughItsServer() {
+        val bytes = ByteArray(4096) { (it % 251).toByte() }
+        for (provider in listOf("emby", "jellyfin", "fnos")) for ((path, label) in mapOf("" to "empty", "http://bad host/private.mkv" to "unparsed",
+            "smb://nas/private.mkv" to "scheme", "/vol1/private film.mkv" to "scheme", "http://media_nas/private.mkv" to "host",
+            "http://private:secret@127.0.0.1:1/private.mkv" to "credentials")) for (status in listOf(206, 500)) {
+            val streams = ConcurrentLinkedQueue<Pair<URI, Map<String, String>>>()
+            val remote = JSONObject().put("Id", "remote-source").put("Protocol", "Http").put("IsRemote", true)
+                .put("SupportsDirectPlay", true).put("Path", path).put("RequiredHttpHeaders", JSONObject().put("X-Media-Key", "upstream-key"))
+            Fixture { request, headers, _ ->
+                val target = URI(request.split(' ')[1])
+                if (target.path.endsWith("/PlaybackInfo")) Reply(body = JSONObject().put("MediaSources", JSONArray().put(remote)).toString().toByteArray())
+                else if (!target.path.startsWith("/Videos/")) Reply(404, body = byteArrayOf())
+                else {
+                    streams.add(target to headers)
+                    val range = LocalStreamServer.parseRange(headers["range"], bytes.size.toLong())!!
+                    if (status != 206) Reply(status, body = byteArrayOf())
+                    else Reply(206, "Content-Range: bytes ${range.first}-${range.second}/${bytes.size}\r\n", bytes.copyOfRange(range.first.toInt(), range.second.toInt() + 1))
+                }
+            }.use { server -> LocalStreamServer().use { local ->
+                val account = MediaServerAccount("fixture", "Test", server.url, "private-server-token", provider, "user1")
+                val library = MediaServerLibrary({ null }, { local }, { 1 }, emit = { _, _ -> }, getAccount = { account })
+                try {
+                    if (status == 206) {
+                        val c = URI(library.playable(MediaLibraryUri.scene(account.id, "1"))).toURL().openConnection() as java.net.HttpURLConnection
+                        try {
+                            c.setRequestProperty("Range", "bytes=1024-1535")
+                            assertArrayEquals(bytes.copyOfRange(1024, 1536), c.inputStream.use { it.readBytes() })
+                        } finally { c.disconnect() }
+                    } else {
+                        val report = PlaybackFailure.from(assertThrows(Exception::class.java) { library.playable(MediaLibraryUri.scene(account.id, "1")) }).json()
+                        assertEquals(500, report.getInt("http_status"))
+                        assertEquals(label, report.getJSONObject("media_server").getString("remote_address"))
+                        assertEquals(provider, report.getJSONObject("media_server").getString("provider"))
+                        for (secret in listOf("private", "secret", "nas")) assertFalse(report.toString().contains(secret))
+                    }
+                } finally { library.close() }
+            } }
+            assertTrue(streams.isNotEmpty())
+            for ((target, headers) in streams) {
+                assertEquals("/Videos/1/stream", target.path)
+                assertTrue(target.query.contains("Static=true") && target.query.contains("MediaSourceId=remote-source"))
+                assertFalse(headers.containsKey("x-media-key"))
+            }
+        }
+    }
+
     @Test fun crossOriginRedirectStripsRequiredCredentials() {
         val seen = ConcurrentLinkedQueue<Map<String, String>>()
         Fixture { _, headers, _ -> seen.add(headers); Reply(206, "Content-Range: bytes 0-0/1\r\n", byteArrayOf(7)) }.use { target ->

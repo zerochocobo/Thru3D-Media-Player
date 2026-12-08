@@ -545,8 +545,8 @@ internal class MediaSources(
     }
     }
 
-    fun sidecarSubtitles(uri: String): List<SidecarSubtitles.Track> = try {
-        when {
+    fun sidecarSubtitles(uri: String, playbackUri: String): List<SidecarSubtitles.Track> = try {
+        webVideo.serverSubtitles(playbackUri) ?: when {
             uri.startsWith("file://") -> SidecarSubtitles.forLocal(java.io.File(android.net.Uri.parse(uri).path ?: ""))
             local.documents.owns(uri) -> {
                 val rows = local.documents.siblings(uri)

@@ -2227,8 +2227,16 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeDisc(JNIEnv* env, jclas
             using ErrorText = int (*)(int, char*, size_t);
             auto error_text = reinterpret_cast<ErrorText>(dlsym(RTLD_DEFAULT, "av_strerror"));
             if (error_text) error_text(probe_result, reason, sizeof(reason));
-            __android_log_print(ANDROID_LOG_ERROR, "QuestMpvIso", "Preflight failed: %d %s", probe_result, reason);
-            throw std::runtime_error("Disc preflight " + std::to_string(probe_result) + ": " + reason);
+            // Which of the demuxer's layout checks refused the disc; absent from an older decoder build.
+            char check[64] = {};
+            using Refusal = int (*)(char*, int);
+            auto refusal = reinterpret_cast<Refusal>(dlsym(RTLD_DEFAULT, "avformat_thru3d_bd_reason"));
+            if (refusal) refusal(check, sizeof(check));
+            const std::string tag = quest::disc_refusal_tag(check);
+            __android_log_print(ANDROID_LOG_ERROR, "QuestMpvIso", "Preflight failed: %d %s%s%s", probe_result, reason,
+                                tag.empty() ? "" : " check=", tag.c_str());
+            throw std::runtime_error("Disc preflight " + std::to_string(probe_result) + ": " + reason +
+                                     (tag.empty() ? "" : " (check=" + tag + ")"));
         }
         require(width > 0 && width <= 8192 && height > 0 && height <= 4320 && duration > 0,
                 "Disc video dimensions invalid");

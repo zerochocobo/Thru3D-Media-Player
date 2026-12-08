@@ -110,6 +110,9 @@ func _ready() -> void:
 	var menu: Node = target.get_ref()
 	if menu: menu.set_meta("menu_browser_layer", true)
 
+## Where the depth model ran when the layer's effect started (web_browser_panel.gd depth_backend): the
+## effect keeps its model, so a changed setting makes a new layer.
+var _layer_backend := ""
 func _create_layer() -> void:
 	# No Android-surface swapchains (QIYU factory runtime): the page goes into the eye buffer.
 	var menu: Node = target.get_ref() if target else null
@@ -216,6 +219,7 @@ func _process(_delta: float) -> void:
 		menu.picture_failed = true; status = "picture_" + layer.picture_error
 	var enhance := _enhanced_2d(menu, conversion)
 	if layer and not preparation_pending and (layer.stereo != conversion or layer.alpha != matte or (conversion and layer.source_crop != menu.focus_crop())
+			or (conversion and menu.depth.enabled and _layer_backend != menu.browser.depth_backend)
 			or (not conversion and layer.quality != enhance) or (layer is Page) != _eye_page(menu)):
 		if attached:
 			if not _release_for_transition(): status="surface_switch_pending";return
@@ -239,6 +243,7 @@ func _process(_delta: float) -> void:
 		if Time.get_ticks_msec() < retry_at: return
 		_create_layer(); retry_at = Time.get_ticks_msec() + 500
 		if not layer: return
+		_layer_backend = menu.browser.depth_backend
 	if layer.stereo:
 		var current: Dictionary = menu.browser.window_state(window_id)
 		var issue: String = layer.configure_effect(menu.depth.strength, menu.depth.position,

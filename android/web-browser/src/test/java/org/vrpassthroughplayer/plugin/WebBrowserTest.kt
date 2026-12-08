@@ -60,6 +60,16 @@ class WebBrowserTest {
     @Test fun onlyWebAddressesEnterTheBrowser() {
         assertEquals("https://www.bilibili.com", WebBrowserAddress.normalize(" www.bilibili.com "))
         assertEquals("http://192.168.1.2:8000/video", WebBrowserAddress.normalize("http://192.168.1.2:8000/video"))
+        // PICO's system keyboard commits a full-width colon; a bare private address is a home server's plain HTTP.
+        assertEquals("http://192.168.31.185:8096", WebBrowserAddress.normalize("192.168.31.185：8096"))
+        assertEquals("http://192.168.31.185:8096/web", WebBrowserAddress.normalize("http：／／192。168。31。185：8096／web"))
+        assertEquals("http://10.0.0.2:5666", WebBrowserAddress.normalize("10.0.0.2:5666"))
+        assertEquals("https://192.168.1.2:8920", WebBrowserAddress.normalize("https://192.168.1.2:8920"))
+        for (address in listOf("10.example.com", "172.32.0.1", "192.168.1.2.example.com", "8.8.8.8"))
+            assertEquals("https://" + address, WebBrowserAddress.normalize(address))
+        assertEquals("https://example.com/a：b", WebBrowserAddress.halfWidth("https://example.com/a：b"))
+        assertNull(WebBrowserAddress.normalize("192.168.31.185  8096"))
+        assertNull(WebBrowserAddress.normalize("https://user：password＠example.com"))
         for (url in listOf("javascript:alert(1)", "file:///sdcard/file", "content://provider/file", "intent://app", "https://user:password@example.com", "https://example.com\n/path")) {
             assertNull(url, WebBrowserAddress.normalize(url))
         }

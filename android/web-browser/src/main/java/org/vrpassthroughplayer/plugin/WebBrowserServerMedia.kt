@@ -8,10 +8,15 @@ import java.util.Locale
 /** Authenticated Emby/Jellyfin and Plex library endpoints, scoped to the page's own server.
  * Keep tokens in the private media snapshot; the public snapshot only has a boolean. */
 object WebBrowserServerMedia {
+    class Source internal constructor(val base: String, val itemId: String, val version: String,
+        val token: String, val original: String)
+
     fun recognizes(source: String, page: String, headers: Map<String, String> = emptyMap()): Boolean =
         original(source, page) != null || WebBrowserPlexMedia.source(source, page, headers) != null
 
-    fun original(source: String, page: String): String? = runCatching {
+    fun original(source: String, page: String): String? = source(source, page)?.original
+
+    fun source(source: String, page: String): Source? = runCatching {
         require(source.length in 1..16384 && page.length in 1..8192)
         val uri = URI(source); val frame = URI(page)
         fun port(value: URI) = if (value.port >= 0) value.port else if (value.scheme == "https") 443 else 80
@@ -33,6 +38,9 @@ object WebBrowserServerMedia {
             it.first + "=" + URLEncoder.encode(it.second, "UTF-8")
         }
         val file = match.groupValues[3].ifEmpty { "stream" }
-        "${uri.scheme}://${uri.rawAuthority}${match.groupValues[1]}${match.groupValues[2]}/$file?$query"
+        val origin = "${uri.scheme}://${uri.rawAuthority}"
+        val videos = match.groupValues[1]
+        val item = match.groupValues[2]
+        Source(origin + videos.dropLast("/videos/".length), item, media, token, "$origin$videos$item/$file?$query")
     }.getOrNull()
 }

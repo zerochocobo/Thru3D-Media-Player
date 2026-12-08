@@ -37,30 +37,29 @@ func run() -> void:
 	world.environment.background_mode = Environment.BG_COLOR; world.environment.background_color = Color(0.035, 0.04, 0.05)
 	var display := preload("res://scripts/xr_display.gd").new(); display.configure(viewport, world.environment, null, true)
 	var menu := Player.new(); origin.add_child(menu); menu.set_process(false); menu.state_provider = func(): return state
-	menu.action_requested.connect(func(operation):
-		if operation == "loop": state.playback_mode = "repeat_one" if state.get("playback_mode", "single") == "single" else "single")
+	menu.setting_requested.connect(func(key, value): state[key] = value)
 	menu.position = Vector3(0, -0.45, -1.4); menu.set_layout_viewer(camera.global_transform); menu.toggle()
 	var library := Library.new(); origin.add_child(library); library.catalog = Catalog.new(); library.set_process(false)
 	menu.expanded_library = library; library.reparent(menu, false)
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language)
-		for mode in ["bar", "settings", "settings-alpha", "screen", "playback-cycle", "compact", "expanded", "error"]:
+		for mode in ["bar", "settings", "settings-alpha", "screen", "playback-buttons", "compact", "expanded", "error"]:
 			library.visible = false; menu._reset_navigation(); state.erase("error")
 			state.geometry = 1 if mode == "settings-alpha" else 0
-			if mode in ["settings", "settings-alpha", "playback-cycle"]: menu.section = 1
+			if mode in ["settings", "settings-alpha", "playback-buttons"]: menu.section = 1
 			if mode == "screen": menu._adjustment = "screen"
 			if mode == "error": state.error = "The network connection was lost"; menu._failure_open = true
 			menu.refresh()
 			if mode == "screen":
 				check(menu._adjust_rows.has(Player.SCREEN_CURVE_SLIDER) and menu._adjust_rows[Player.SCREEN_CURVE_SLIDER].ticks.size() == 5, "Screen curve uses one slider with reference ticks")
-			if mode == "playback-cycle":
-				var item: Dictionary = menu._buttons.filter(func(button): return button.target == Player.SETTINGS_TILE + Player.OPERATIONS[1].find("loop"))[0]
-				var before := str(state.get("playback_mode", "single"))
+			if mode == "playback-buttons":
+				var target := Player.PLAYBACK_MODE_BUTTON + Player.PLAYBACK_MODES.find("repeat_all")
+				var item: Dictionary = menu._buttons.filter(func(button): return button.target == target)[0]
 				var ray_origin: Vector3 = item.node.to_global(Vector3(0, 0, 0.4))
 				var ray_direction: Vector3 = -item.node.global_basis.z
 				menu.press_pointer("right_hand", ray_origin, ray_direction, true)
 				menu.release_pointer("right_hand", ray_origin, ray_direction, true)
-				check(state.playback_mode != before and menu.choices.popup.is_empty(), "Ray cycles playback mode without a raised dropdown")
+				check(state.playback_mode == "repeat_all" and menu.choices.popup.is_empty(), "Ray selects repeat playlist directly")
 			if mode in ["compact", "expanded"]:
 				library.playback_expanded = mode == "expanded"; library.set_compact(mode == "compact"); library.visible = true; library.refresh()
 			await frames()

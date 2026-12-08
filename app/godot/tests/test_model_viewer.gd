@@ -137,6 +137,84 @@ func _run() -> void:
 	_check(not viewer.release_space("right_hand"), "A swing is not a tap")
 	_check(viewer.press_space("right_hand") and viewer.release_space("right_hand"), "A press without a swing is a tap")
 
+	# A bare hand shakes: it has to swing further, turns the model less, and starts without a jump.
+	rays["right_hand"] = [head.origin, Vector3(0, 0, -1)]
+	viewer.press_space("right_hand", true)
+	before = node.global_basis
+	var swing_to := func(degrees: float) -> void:
+		rays["right_hand"] = [head.origin, Basis(Vector3.UP, deg_to_rad(degrees)) * Vector3(0, 0, -1)]
+		viewer._spin()
+	swing_to.call(4.0)
+	_check(node.global_basis.is_equal_approx(before) and not viewer._spins.right_hand.moved, "A bare hand's 4 degrees turn nothing")
+	swing_to.call(6.0)
+	_check(absf(rad_to_deg(before.get_rotation_quaternion().angle_to(node.global_basis.get_rotation_quaternion())) - 1.5) < 0.05, "Past five it turns from there, one and a half times")
+	swing_to.call(5.0)
+	_check(node.global_basis.is_equal_approx(before), "And back")
+	_check(not viewer.release_space("right_hand"), "That was no tap")
+
+	# Two bare hands: they move and resize it, keeping it upright and on the floor.
+	var wrists := {"right_hand": Vector3(0.2, 1.2, -0.3), "left_hand": Vector3(-0.2, 1.2, -0.3)}
+	viewer.props.pose_source = func(hand: String) -> Variant: return Transform3D(Basis.IDENTITY, wrists[hand])
+	viewer.props.ray_source = func(_hand: String) -> Variant: return null
+	rays["left_hand"] = [head.origin, Vector3(0, 0, -1)]
+	viewer.press_space("right_hand", true)
+	viewer.press_space("left_hand", true)
+	_check(viewer.props.holding() and viewer.spinning("left_hand") and viewer.spinning("right_hand"), "A second bare hand pinching takes the model with the first")
+	before = node.global_basis
+	var stood := node.global_position
+	wrists.right_hand += Vector3(0.015, 0.03, 0)
+	wrists.left_hand += Vector3(0.005, 0.03, 0)
+	viewer.props.follow()
+	_check(node.global_basis.is_equal_approx(before) and node.global_position.is_equal_approx(stood), "Shaking hands leave it where it is")
+	wrists.right_hand = Vector3(0.4, 1.2, -0.3)
+	wrists.left_hand = Vector3(-0.4, 1.2, -0.3)
+	viewer.props.follow()
+	viewer._process(0.0)
+	var grown: float = 2.0 / viewer.props.STRETCH_SLACK
+	_check(absf(node.global_basis.get_scale().x - grown) < 0.001 and (node.global_basis.orthonormalized() * axis).dot(Vector3.UP) > 0.999, "Spread, they make it larger")
+	_check(absf(float(viewer.space.measured().base)) < 0.005 and Vector2(node.global_position.x - stood.x, node.global_position.z - stood.z).length() < 0.001, "Where it stands, still on the floor")
+	for side in wrists: wrists[side] += Vector3(0.23, 0, 0)
+	viewer.props.follow()
+	_check(absf(node.global_position.x - stood.x - 0.2 * viewer.props.SLIDE_GAIN) < 0.001, "Moved together, they slide it")
+	_check(not viewer.release_space("left_hand") and not viewer.props.holding(), "One letting go lets go of it")
+	before = node.global_basis
+	swing_to.call(40.0)
+	_check(node.global_basis.is_equal_approx(before) and not viewer.release_space("right_hand"), "What is left of the other pinch neither turns it nor taps")
+	viewer.press_space("right_hand", true)
+	viewer.press_space("left_hand", true)
+	viewer.cancel_space("right_hand")
+	_check(not viewer.props.holding(), "Losing a hand lets go as well")
+	viewer.release_space("left_hand")
+
+	# Locked: hands, grips and sticks leave it alone, a tap still calls the menu, its buttons still work.
+	viewer.props.pose_source = func(_hand: String) -> Variant: return Transform3D(Basis.IDENTITY, node.global_position)
+	_check(viewer.props.press("right_hand"), "Fixture: a grip on it takes it")
+	viewer.bar._activate(Viewer.Bar.LOCK)
+	_check(viewer.locked and viewer.snapshot().locked and not viewer.props.holding(), "Locking it lets go of it")
+	_check(not viewer.props.press("right_hand") and not viewer.props.press("left_hand", true, true), "Locked, neither a grip nor a hand takes it")
+	before = node.global_basis
+	stood = node.global_position
+	rays["right_hand"] = [head.origin, Vector3(0, 0, -1)]
+	viewer.press_space("right_hand", true)
+	viewer.press_space("left_hand", true)
+	_check(not viewer.props.holding(), "Nor do two")
+	swing_to.call(30.0)
+	_check(node.global_basis.is_equal_approx(before) and not viewer.release_space("right_hand"), "A swing turns nothing and is not a tap")
+	viewer.release_space("left_hand")
+	_check(viewer.press_space("right_hand", true) and viewer.release_space("right_hand"), "A tap is still a tap")
+	viewer.toggle_menu()
+	viewer.sticks(Vector2(1, 1), Vector2.ZERO, 0.1)
+	viewer.toggle_menu()
+	_check(node.global_basis.is_equal_approx(before) and node.global_position.is_equal_approx(stood), "The sticks leave it alone")
+	viewer.command("size", "real")
+	_check(is_equal_approx(node.global_basis.get_scale().x, 1.0), "The size buttons still work")
+	viewer.bar.refresh()
+	viewer.bar._activate(Viewer.Bar.LOCK)
+	_check(not viewer.locked and viewer.props.press("right_hand"), "Unlocked, it can be taken again")
+	viewer.props.drop_all()
+	viewer.props.pose_source = Callable()
+	viewer.props.ray_source = Callable()
+
 	# Sticks: with the menu open they are not the viewer's; closed, sideways turns it and forward sends it off.
 	_check(not viewer.sticks(Vector2(1, 0), Vector2.ZERO, 0.1), "With the menu open the sticks are left alone")
 	viewer.toggle_menu()
@@ -157,7 +235,10 @@ func _run() -> void:
 	# turned off the play area's axes: the floor's lines turn with it, square to the building.
 	var turned := Transform3D(Basis(Vector3.UP, deg_to_rad(35.0)), head.origin)
 	viewer.head_provider = func() -> Variant: return turned
+	viewer.command("lock", true)
 	viewer.command("next", null)
+	_check(viewer.locked and not viewer.props.active, "The lock stays on from one model to the next")
+	viewer.command("lock", false)
 	_check(await _until(viewer, func() -> bool: return not viewer.item().is_empty() and viewer.current != id), "Next opens the building")
 	var tower: String = viewer.current
 	var straight_on: Vector3 = -turned.basis.z
@@ -218,7 +299,9 @@ func _run() -> void:
 	_check(viewer.bar.visible and viewer.bar.view == "bar", "B closes the shelf first")
 	viewer.back()
 	_check(not viewer.bar.visible and viewer.active, "Then the menu")
+	viewer.command("lock", true)
 	viewer.back()
+	_check(not viewer.locked, "Closing the viewer lets the lock go")
 	_check(not viewer.active and viewer.props.items.is_empty() and closed_to[0] == "library", "Then the viewer, back to the file browser")
 	# The same file picked for My items later is kept, not copied again.
 	var before_count: int = library.items.size()
