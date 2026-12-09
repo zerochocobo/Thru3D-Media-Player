@@ -43,7 +43,7 @@ func _run() -> void:
 			await shot(viewport, output.path_join(group + "_" + language + ".png"))
 			menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == group)[0])
 		menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == "alpha")[0])
-		check(["alpha_auto_from_filename", "alpha_keep_background", "alpha_profile", "alpha_fps", "alpha_feather", "alpha_shrink", "alpha_mask_blend"]
+		check(["alpha_auto_from_filename", "alpha_keep_background", "alpha_profile", "matte_backend", "alpha_fps", "alpha_feather", "alpha_shrink", "alpha_mask_blend"]
 			.all(func(key): return menu.rows.any(func(row): return row.get("key", "") == key)), "Both behavior settings and the AI controls expand under Alpha: " + language)
 		await shot(viewport, output.path_join("alpha_" + language + ".png"))
 		menu._set_scroll(menu._max_scroll())

@@ -16,6 +16,7 @@ struct MnnRvmReport {
     int width = 0, height = 0;
     bool fp16 = true;
     bool vulkan = false;
+    int cpu_threads = 0;                 // > 0: the sessions run on this many CPU threads, no GPU
     int gpu_mode = 0;
     int gpu_ops = 0;                     // ops whose outputs live on the OpenCL device
     std::vector<std::string> host_ops;   // any entry rejects the runtime (no CPU fallback)
@@ -37,7 +38,7 @@ public:
     /** stereo_batch 2 also prepares one batch-2 session that runs both display eyes at once
      * (process_*_batched); the per-eye sessions stay available. */
     MnnRvmBackend(const void* model, size_t bytes, int width, int height, bool fp16, const std::string& cache_file,
-                  int stereo_batch = 1);
+                  int stereo_batch = 1, int cpu_threads = 0);
     ~MnnRvmBackend();
     MnnRvmBackend(const MnnRvmBackend&) = delete;
     MnnRvmBackend& operator=(const MnnRvmBackend&) = delete;

@@ -7,7 +7,7 @@ const CUSTOM_CONTEXTS := ["cloud_search", "media_server_search", "web_library_se
 const OPENXR_CUSTOM_CONTEXTS := ["smb_user", "file_rename", "playlist_name", "scene_tag", "pose_name"]
 const LATIN_CONTEXTS := ["smb_user", "account_username", "archive_password"]
 ## Addresses start in Latin wherever the in-app keyboard edits them.
-const ADDRESS_CONTEXTS := ["web_browser", "web_home", "web_video", "web_library_url", "smb_host", "dlna_host", "dlna_port"]
+const ADDRESS_CONTEXTS := ["web_browser", "web_home", "web_video", "web_library_url", "smb_host", "dlna_host", "dlna_port", "account_base"]
 ## A standard engine editor supplies Unicode, selection and IME composition.
 ## Android's engine bridge opens the installed system keyboard; OpenXR has no
 ## portable keyboard API. The 3D menu displays the draft, not another key layout.

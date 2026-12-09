@@ -302,6 +302,8 @@ internal class MpvVideoBridge(
                           private val requestedDepth: Boolean = false, private val requestedTopBottom: Boolean = false,
                           sourceEpochFloor: Long = 1) {
         @Volatile var spatial = false // the decoded source fixes its physical packing
+        /** Threads of this session's matting model; 0: the GPU. Taken once: buffers and model follow it. */
+        val alphaCpu = if (alpha) RvmNative.cpuThreads() else 0
         val stereo get() = spatial || requestedStereo
         val depth get() = requestedDepth && !spatial
         val topBottom get() = requestedTopBottom && !spatial
@@ -818,7 +820,8 @@ internal class MpvVideoBridge(
             { token -> release(session, token) },
             { if (active(session)) event("mpv_state", session, JSONObject().put("state", "effect_ready")) },
             { pair, left, right -> deliver(session, pair, left, right) },
-            { failure -> fail(session, "MPV_RVM_FAILED", failure) }, diagnostic = false, roi = { session.roi })
+            { failure -> fail(session, "MPV_RVM_FAILED", failure) }, diagnostic = false, roi = { session.roi },
+            cpuThreads = session.alphaCpu)
         session.model!!.start()
     }
     /** Model result -> GL upload into the pair's mask. True hands the color lease to the uploader. */
@@ -1682,7 +1685,7 @@ internal class MpvVideoBridge(
                 val slotLimit = debugInt("debug.vrpp.bridge.slots", 0)
                 if (slotLimit > 0) RenderBridgeNative.setSlotLimit(session.renderer, slotLimit)
                 // Not on GPUs whose drivers cannot share AHardwareBuffers with MNN (masks stayed empty).
-                if (session.alpha && session.vulkan && !debugZeroCopyDisabled && RvmNative.zeroCopySupport() != 0)
+                if (session.alpha && session.vulkan && session.alphaCpu == 0 && !debugZeroCopyDisabled && RvmNative.zeroCopySupport() != 0)
                     session.zeroCopy = RenderBridgeNative.enableZeroCopy(session.renderer, RvmNative.stereoBatch())
                 // Alpha keeps each captured MPV slot for the pair's life instead of copying 8K (~270MB
                 // of bus traffic per frame); MPV has spare slots for the frames in flight.
@@ -1761,7 +1764,7 @@ internal class MpvVideoBridge(
                 session.owner = EGL14.eglGetCurrentContext()
                 session.renderer = RenderBridgeNative.create(width, height, session.dims[0], session.dims[1], session.stereo, session.topBottom)
                 if (session.depth) RenderBridgeNative.enableEdgeFill(session.renderer)
-                if (session.vulkan && !debugZeroCopyDisabled && RvmNative.zeroCopySupport() != 0)
+                if (session.vulkan && session.alphaCpu == 0 && !debugZeroCopyDisabled && RvmNative.zeroCopySupport() != 0)
                     session.zeroCopy = RenderBridgeNative.enableZeroCopy(session.renderer, RvmNative.stereoBatch())
                 if (session.roiEnabled && !debugRoiDisabled) session.roi = RoiController(RenderBridgeNative.fullInputRect(session.renderer),
                     session.dims[0], session.dims[1], eyeWidth, eyeHeight)

@@ -189,7 +189,8 @@ var _controller_consumed := {}
 var _controller_presses := {}
 const RVM_PROFILES := ["256x144", "384x216", "512x288", "256x256", "384x384", "512x512", "320x320"]
 const ALPHA_FPS_DEFAULT := 30
-## XR2 Gen1 class GPUs (Adreno 6xx): a PICO 4 Pro fell to 11-18 FPS with RVM 320 at 30 FPS.
+## XR2 Gen1 class GPUs (Adreno 6xx) matting on the GPU: a PICO 4 Pro fell to 11-18 FPS with RVM 320 at 30 FPS.
+## With the model on the CPU, their default (matte_backend.gd), the rate no longer costs frames: the usual 30.
 const LOW_END_ALPHA_FPS := 15
 const ALPHA_FPS_LIMITS := Vector2i(10, 40)
 
@@ -715,6 +716,8 @@ func _ready() -> void:
 			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings))
 		if PlatformMethods.supports(plugin, "set_depth_backend"):
 			plugin.set_depth_backend(_depth_backend() == DepthBackend.CPU)
+		if PlatformMethods.supports(plugin, "set_matte_backend"):
+			plugin.set_matte_backend(_matte_backend() == MatteBackend.CPU)
 		if PlatformMethods.supports(plugin, "set_depth_text_protection"):
 			plugin.set_depth_text_protection(false)
 		video.set_alpha_edge(_alpha_edge_value("alpha_feather"), _alpha_edge_value("alpha_shrink"))
@@ -2137,6 +2140,7 @@ func _on_pointer_button(action: String, hand: String) -> void:
 	if action == "trigger_click" and gaze_pinch.enabled() and not gaze_pinch.confirmed and _device_ray(hand) != null:
 		gaze_pinch.confirm(hand_pointers[hand].source if hand_pointers.has(hand) else "controller",
 			hand_pointers[hand].provider if hand_pointers.has(hand) else "", gaze_pinch.drives(hand))
+	if action == "trigger_click" and gaze_pinch.awaiting_hand() and not hand_lock.blocked(hand): _confirm_hand_pointing(hand)
 	if hand_lock.press(action, hand): return
 	if ChineseInput.active():
 		if action == "trigger_click": _update_menu_pointer(hand, true)
@@ -2873,6 +2877,7 @@ func _update_hand_input(delta: float) -> void:
 			xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale)
 	gaze = gaze_pinch.track(gaze, delta, _input_focused() and xr_origin != null and _head_tracked(),
 		xr_camera.global_transform.basis if xr_camera else Basis.IDENTITY)
+	gaze_pinch.ray = gaze
 	# Once the eyes were seen no hand points by itself: no hand beams in this mode.
 	var gaze_owns := gaze_pinch.owns_hands()
 	var wave_enabled: bool = (photo_active and photo.gallery.mode in [2, 3] and photo.gallery.focus < 0 and not photo.portrait_requested and not _active_menu() and _input_focused()) 		or _book_waving()
@@ -2888,6 +2893,11 @@ func _update_hand_input(delta: float) -> void:
 				point = HandPointer.pinch_position(tracker, xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale)
 				if gaze != null or gaze_owns:
 					sample = gaze_pinch.sample(hand, tracker, gaze, point, hand_pointers[hand].down, XRServer.world_scale, _hand_action_tracker(hand))
+				elif gaze_pinch.paused:
+					# The eyes are set aside: the hand's own joint ray, not the runtime's aim (gaze_pinch.gd).
+					sample = gaze_pinch.hand_sample(HandPointer.joint_sample(tracker, hand, xr_camera.global_transform,
+						xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale),
+						_hand_action_tracker(hand), hand_pointers[hand].runtime_trusted)
 				else:
 					sample = HandPointer.sample(tracker, hand, xr_camera.global_transform,
 						xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale,
@@ -2937,8 +2947,8 @@ func _update_hand_input(delta: float) -> void:
 	hand_gestures.dispatched(Time.get_ticks_msec(), inputs, _hand_gesture_context)
 	# Nobody could point and select in the hand trial: back to the compatible launch.
 	if hand_trial.tick(delta, _input_focused()): _finish_app(true)
-	# Nobody selected anything in the first launch with gaze and pinch: switched off, restart as before.
-	if gaze_pinch.tick(delta, _input_focused()): _finish_app(true)
+	# The eyes were set aside and no hand selected anything since: they point again.
+	if gaze_pinch.tick(delta, _input_focused()) and recent_menu and recent_menu.visible: recent_menu._draw()
 
 ## Where a pinch went, for hand_gesture_diagnostics.gd: labels and booleans, the hit only as an
 ## internal "_hit" to tell whether the release stayed on the pressed control.
@@ -3426,6 +3436,7 @@ func _head_dot_hidden(hand: String) -> bool:
 func _aim_menu(menu: Node3D, hand: String) -> void:
 	menu.head_pointers[hand] = _head_rays.get(hand, false)
 	menu.eye_pointers[hand] = _eye_ray(hand)
+	menu.eye_aims[hand] = gaze_pinch.ray if menu.eye_pointers[hand] else null
 
 ## A bar beside the active menu: a head's dot shows on it only, or it would hang at the bar's depth.
 func _update_side_menu(menu: Node3D, hand: String, ray: Variant) -> void:
@@ -5822,6 +5833,11 @@ const DepthBackend := preload("res://scripts/depth_backend.gd")
 ## Where the 2D to 3D depth model runs: the user's choice, else by the chip (CPU on XR2 Gen 1 class GPUs).
 func _depth_backend() -> String:
 	return DepthBackend.load_value(settings, low_end_gpu)
+
+const MatteBackend := preload("res://scripts/matte_backend.gd")
+## Where the matting model of AI portrait passthrough runs: the user's choice, by default the chip (matte_backend.gd).
+func _matte_backend() -> String:
+	return MatteBackend.load_value(settings, low_end_gpu)
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DEPTH_RENDER_DEFAULT := "stretch"
 func _depth_render_mode() -> String:
@@ -5839,7 +5855,7 @@ var _diagnostic_origins: Array[String] = []
 ## Versions and the settings that shape playback, on top of the log.
 func _diagnostic_header() -> String:
 	var info := {"version": str(ProjectSettings.get_setting("application/config/version", "")), "debug": OS.is_debug_build(),
-		"gpu": gpu_adapter, "low_end_gpu": low_end_gpu, DepthBackend.KEY: _depth_backend(), "depth_backend_chosen": settings.has_section_key("video", DepthBackend.KEY), "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
+		"gpu": gpu_adapter, "low_end_gpu": low_end_gpu, DepthBackend.KEY: _depth_backend(), "depth_backend_chosen": settings.has_section_key("video", DepthBackend.KEY), MatteBackend.KEY: _matte_backend(), "matte_backend_chosen": settings.has_section_key("alpha", MatteBackend.KEY), "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
 		"render_scale": display.render_scale, "refresh_cap": Quality.load_refresh_cap(settings, low_end_gpu), "output_width": Quality.load_output_choice(settings),
 		"alpha_fps": _alpha_fps(), "alpha_profile": video.default_profile, "background": str(settings.get_value("appearance", "background", "")),
 		"language": I18n.choice, "xr": display.capabilities() if display.has_method("capabilities") else {},
@@ -5991,6 +6007,7 @@ func _library_settings() -> Dictionary:
 		DepthEdgeFade.KEY: DepthEdgeFade.load_enabled(settings),
 		DepthFullSize.KEY: DepthFullSize.load_enabled(settings),
 		DepthBackend.KEY: _depth_backend(),
+		MatteBackend.KEY: _matte_backend(),
 		"depth_position_default": video.depth_position,
 		"depth_foreground_default": video.depth_foreground,
 		"video_auto_3d": video.default_auto_depth,
@@ -6208,6 +6225,18 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_full_size"):
 				platform_plugin.set_depth_full_size(bool(value))
 			if recent_menu: recent_menu.refresh()
+		MatteBackend.KEY:
+			var matte := MatteBackend.normalize(value, low_end_gpu)
+			if matte != _matte_backend():
+				settings.set_value("alpha", MatteBackend.KEY, matte); settings.save(settings_path)
+				if platform_plugin and PlatformMethods.supports(platform_plugin, "set_matte_backend"):
+					platform_plugin.set_matte_backend(matte == MatteBackend.CPU)
+				DiagnosticLog.record("matte_backend", {"backend": matte, "low_end_gpu": low_end_gpu})
+				# The rate an untouched headset starts with follows where the model runs.
+				if PlatformMethods.supports(platform_plugin, "set_mpv_alpha_fps"): platform_plugin.set_mpv_alpha_fps(_alpha_fps())
+				# A playing AI passthrough reopens with it; a GPU size never compiled here starts compiling.
+				video.reload_rvm()
+				if is_instance_valid(player_menu): player_menu.refresh()
 		DepthBackend.KEY:
 			var backend := DepthBackend.normalize(value, low_end_gpu)
 			if backend != _depth_backend():
@@ -6778,7 +6807,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		"subtitle_delay", "secondary_subtitle_delay":
 			if value is Dictionary and not video.commit_subtitle_delay(float(value.value), str(value.source_uri), str(value.get("subtitle_key", "__current__"))):
 				if is_instance_valid(player_menu): player_menu.refresh()
-		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthFullSize.KEY, DepthBackend.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
+		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthFullSize.KEY, DepthBackend.KEY, MatteBackend.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
 		"viewing_eye": video.set_viewing_eye(int(value))
 		"spatial_auto_disparity": video.set_spatial_auto_disparity(bool(value))
 		"spatial_match_fov":
@@ -7077,6 +7106,7 @@ func _menu_state() -> Dictionary:
 	result[DepthEdgeFade.KEY] = DepthEdgeFade.load_enabled(settings)
 	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings)
 	result[DepthBackend.KEY] = _depth_backend()
+	result[MatteBackend.KEY] = _matte_backend()
 	result["model_cold"] = video.model_cold()
 	result["video_auto_3d"] = video.default_auto_depth
 	result["hdr_to_sdr"] = video.hdr_to_sdr_mode()
@@ -9175,7 +9205,7 @@ func _alpha_profile_default() -> String:
 	return LOW_END_ALPHA_PROFILE if low_end_gpu else video.AUTOMATIC_PROFILE
 
 func _alpha_fps_default() -> int:
-	return LOW_END_ALPHA_FPS if low_end_gpu else ALPHA_FPS_DEFAULT
+	return LOW_END_ALPHA_FPS if low_end_gpu and _matte_backend() != MatteBackend.CPU else ALPHA_FPS_DEFAULT
 
 func _alpha_profile() -> String:
 	var value := str(settings.get_value("alpha", "profile", _alpha_profile_default()))
@@ -9186,21 +9216,31 @@ func _alpha_fps() -> int:
 
 ## While AI passthrough runs, a frame rate held under 45 for 3 s lowers the Alpha rate a step for
 ## this session only: RVM shares the GPU with the frames, and on Adreno 650 it starved them
-## (drifting controllers). Not saved; the chosen rate returns when Alpha stops.
+## (drifting controllers). Not saved; the chosen rate returns when Alpha stops. Only for an XR2 Gen 1 class
+## GPU that mattes on the GPU (user, 2026-12-09). Elsewhere it lowered the rate within seconds of every start
+## and won nothing: a PICO Space Pro stayed at 28 fps through 20, 15 and 10 (log YJAGT6JY: the eye buffers fill
+## its GPU), and with the eye-buffer cut-out the picture waits for its mask, so the video fell to 10 fps too.
+## With the model on the CPU (matte_backend.gd) fewer masks free no GPU time either. The first seconds of a
+## session, when the model starts and frames hitch, do not count.
 const ALPHA_GUARD_FPS := 45.0
+const ALPHA_GUARD_GRACE := 5.0
+var _alpha_guard_age := 0.0
 const ALPHA_GUARD_SECONDS := 3.0
 const ALPHA_GUARD_STEPS := [20, 15, 10]
 var _alpha_guard_rate := 0
 var _alpha_guard_slow := 0.0
 func _guard_alpha_rate(delta: float) -> void:
 	if not video or not platform_plugin or not PlatformMethods.supports(platform_plugin, "set_mpv_alpha_fps"): return
-	var active: bool = video.alpha_enabled and video.has_active_presentation()
+	var active: bool = low_end_gpu and _matte_backend() != MatteBackend.CPU and video.alpha_enabled and video.has_active_presentation()
 	if not active:
 		if _alpha_guard_rate > 0:
 			_alpha_guard_rate = 0
 			platform_plugin.set_mpv_alpha_fps(_alpha_fps())
 		_alpha_guard_slow = 0.0
+		_alpha_guard_age = 0.0
 		return
+	_alpha_guard_age += delta
+	if _alpha_guard_age < ALPHA_GUARD_GRACE: return
 	_alpha_guard_slow = _alpha_guard_slow + delta if Engine.get_frames_per_second() < ALPHA_GUARD_FPS else 0.0
 	if _alpha_guard_slow < ALPHA_GUARD_SECONDS: return
 	_alpha_guard_slow = 0.0
@@ -9493,6 +9533,10 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		menu_composition.set_filter(code % 10, code / 10 % 10)
 	elif operation == "perf_tune" and OS.is_debug_build():
 		# Device A/B of frame pacing and idle cost; nothing is saved to user settings.
+		if command.has("matte_backend"):
+			# Debug: where the matting model runs, as the settings row does it.
+			_on_setting_changed(MatteBackend.KEY, str(command.matte_backend))
+			print("VP_MATTE_BACKEND %s chosen=%s" % [_matte_backend(), settings.has_section_key("alpha", MatteBackend.KEY)])
 		if command.has("depth_backend"):
 			# The one exception: where the depth model runs, switched and saved exactly as the settings do it.
 			_on_setting_changed(DepthBackend.KEY, str(command.depth_backend))
@@ -9679,40 +9723,21 @@ func _on_app_action(operation: String, menu: Node3D) -> void:
 	await get_tree().process_frame
 	if not _finish_app(operation == "restart_app") and is_instance_valid(menu): menu.app_actions.failed()
 
-## Settings > Controls > Gestures: gaze and pinch takes effect at the next start. Turning it on first
-## asks for PICO's eye tracking permission (the vendors plugin no longer asks at every start).
-var _gaze_permission_asked := false
-
+## Settings > Controls > Gestures: sets the eyes aside for this run or takes them back (gaze_pinch.gd).
 func _switch_gaze_pinch(on: bool) -> void:
-	var page: RefCounted = recent_menu.controls_page if recent_menu else null
-	if not on:
-		if gaze_pinch.choose(false): _finish_app(true)
-		return
-	if GazePinch.PERMISSION in OS.get_granted_permissions() or OS.request_permission(GazePinch.PERMISSION):
-		_gaze_permission_result(GazePinch.PERMISSION, true)
-		return
-	DiagnosticLog.record("gaze_pinch", {"phase": "permission_asked"})
-	if page: page.gaze_status = "asking"; recent_menu._draw()
-	if not _gaze_permission_asked:
-		_gaze_permission_asked = true
-		get_tree().on_request_permissions_result.connect(_gaze_permission_result)
-	# A headset without the permission never answers: give the button back.
-	await get_tree().create_timer(20.0).timeout
-	if page and page.gaze_status == "asking":
-		page.gaze_status = "refused"
-		if recent_menu.visible: recent_menu._draw()
+	if not gaze_pinch.choose(on): return
+	if recent_menu and recent_menu.visible: recent_menu._draw()
 
-func _gaze_permission_result(permission: String, granted: bool) -> void:
-	if permission != GazePinch.PERMISSION: return
-	var page: RefCounted = recent_menu.controls_page if recent_menu else null
-	DiagnosticLog.record("gaze_pinch", {"phase": "permission", "granted": granted})
-	if granted and gaze_pinch.choose(true):
-		if page: page.gaze_status = ""
-		_finish_app(true)
-		return
-	if page:
-		page.gaze_status = "refused" if not granted else ""
-		if recent_menu.visible: recent_menu._draw()
+## With the eyes set aside, a press on a control of the open menu shows the hands can point.
+func _confirm_hand_pointing(hand: String) -> void:
+	var menu := _active_menu()
+	var ray: Variant = _device_ray(hand)
+	if menu == null or ray == null or not menu.has_method("ray_hit"): return
+	var hit: Dictionary = menu.ray_hit(ray[0], ray[1])
+	if hit.is_empty() or not hit.get("enabled", true) or int(hit.get("target", -1)) < 0: return
+	if gaze_pinch.hand_selected(hand_pointers[hand].source if hand_pointers.has(hand) else "controller",
+			hand_pointers[hand].provider if hand_pointers.has(hand) else "") and recent_menu and recent_menu.visible:
+		recent_menu._draw()
 
 ## `trial` makes this restart, and no other launch, try the runtime's hand interaction (hand_trial.gd).
 func _finish_app(restart: bool, trial: bool = false) -> bool:

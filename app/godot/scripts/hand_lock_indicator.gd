@@ -50,9 +50,10 @@ func _ready() -> void:
 	for node in [icon, cursor, line]: node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visible = false
 
-func sync(gesture: RefCounted, ray: Variant, world_scale: float) -> void:
+## `gaze`: the eyes point, so there is no beam to draw, and no dot until they are on the mark.
+func sync(gesture: RefCounted, ray: Variant, world_scale: float, gaze := false) -> void:
 	var was_visible := visible
-	visible = gesture.shown and ray != null
+	visible = gesture.shown and (ray != null or gaze)
 	if was_visible != visible: composition_layout_changed.emit()
 	if not visible: return
 	global_transform = gesture.target
@@ -60,7 +61,11 @@ func sync(gesture: RefCounted, ray: Variant, world_scale: float) -> void:
 	ring.material_override.set_shader_parameter("progress", gesture.progress)
 	icon.material_override.albedo_color = Color(0.45, 1.0, 0.8) if gesture.hit else Color(0.8, 0.85, 0.88)
 	cursor.global_position = gesture.cursor
-	cursor.visible = gesture.cursor.is_finite()
+	cursor.visible = gesture.cursor.is_finite() and (gesture.hit or not gaze)
+	line.visible = not gaze
+	if gaze:
+		composition_changed.emit()
+		return
 	var end: Vector3 = to_local(gesture.cursor)
 	var direction: Vector3 = global_basis.inverse() * ray[1]
 	line.mesh.clear_surfaces()

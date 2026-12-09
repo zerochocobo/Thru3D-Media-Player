@@ -4,6 +4,23 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.13 — 2026-12-09
+
+- AI portrait passthrough adds Matting model runs on. Choose CPU or GPU for videos and web pages. Older headsets such as Quest 2 and PICO 4 default to CPU, with a 30 fps matting cap instead of 15 fps. Adjusted automatic throttling to avoid lowering the cap too soon after enabling passthrough.
+- On headsets with a system keyboard, you can switch to it for Chinese input when linking a media server or signing into a cloud drive with a username and password. Full-width colons in server addresses are converted automatically.
+- On PICO Space Pro, Eye pointing (beta) in Settings → Controls → Hand tracking temporarily turns off eye pointing. It resumes automatically if no menu button is selected within 20 seconds or when the app restarts.
+- On QIYU with Sharp display enabled, sharpening, denoising, upscaling, and the black-and-white film effect are available. Frame interpolation and Anime4K still require a compatible composition layer.
+- Web settings add a Window size slider for resizing floating browser windows in real time. The maximum size has increased from 4.5 to 6.75 m, and each window remembers its size.
+- Hardware-decoded video on a composition layer can now show slightly late frames, reducing stutter on demanding sources. Tested with high-frame-rate HEVC on Quest 2. Space Pro 8K60 AV1 still awaits device testing.
+- To address black screens when mirroring a Mac over AirPlay, the receiver now offers up to 1080p. If the first connection fails to negotiate video, follow the prompt to restart screen mirroring.
+- Improved playback compatibility with fnOS Media and other media servers. The player can try playing videos labeled as text by the server. Rejected responses now show their content type for troubleshooting.
+- On PICO Space Pro, the gaze dot is hidden over focused web pages and appears while you hold a pinch. Look at the toolbar area to reveal the toolbar. With Focus free region, look at one corner and hold a pinch, then look at the opposite corner and release.
+- PICO Space Pro now requires looking at the hand-lock button throughout the pinch hold. To unlock with your hand resting in your lap, pinch twice or hold a pinch to show the marker, then look at it and pinch and hold.
+- Improved filtering of brief gaze tracking glitches on PICO Space Pro, reducing sudden jumps in the pointer and hover highlight.
+- Improved VR video rendering on newer PICO Space Pro system builds when picture-in-picture and AI passthrough are both enabled.
+- QIYU Sharp display now turns off automatically only after two consecutive early startup crashes. Crash logs are kept for diagnosis.
+- Fixed a possible black screen on QIYU MIX color passthrough when lens calibration is missing. If color cannot start, passthrough falls back to monochrome. Color output has been reported on a headset. Image scale is still being investigated, with lens and projection details now included in diagnostics.
+
 ## 0.19.12 — 2026-12-08
 
 - Choose where the depth model runs. Video and web 2D-to-3D can use a larger model on the GPU or a smaller one on the CPU. Quick photo conversion follows the same setting. Older headsets such as PICO 4 and Quest 2 default to CPU, and newer ones default to GPU.

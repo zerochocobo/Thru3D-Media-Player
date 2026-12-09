@@ -12,7 +12,9 @@ internal class MediaServerFailure(val code: String, val httpStatus: Int = 0, val
     /** For an HTTP status failure: "none", "same_host" or "other_host" (host and port) — never the address itself. */
     val redirect: String = "",
     /** For a refused redirect: the kind of host it pointed to (see MediaServerConnectTrace.hostKind). */
-    val redirectHost: String = "") : Exception(code)
+    val redirectHost: String = "",
+    /** For a body refused as not media: the type the server named (type/subtype only), so a log can settle what it sent. */
+    val mediaType: String = "") : Exception(code)
 internal fun redirectKind(redirects: Int, from: URI, to: URI): String =
     if (redirects == 0) "none" else if (from.host.equals(to.host, true) && from.port == to.port) "same_host" else "other_host"
 private val WEB_SCHEME = Regex("^https?(?=://)", RegexOption.IGNORE_CASE)

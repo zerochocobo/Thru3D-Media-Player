@@ -2,6 +2,7 @@ extends RefCounted
 ## Session-only adapter. Unlocked input takes the existing paths unchanged.
 const Hand := preload("res://scripts/hand_pointer.gd")
 const Gesture := preload("res://scripts/hand_lock_gesture.gd")
+const GazeUnlock := preload("res://scripts/hand_lock_gaze.gd")
 const Indicator := preload("res://scripts/hand_lock_indicator.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const HANDS := ["left_hand", "right_hand"]
@@ -12,12 +13,15 @@ var locks := {}
 var locked: bool:
 	get: return not locks.is_empty()
 var recovery := Gesture.new()
+## Takes the place of the raised hand's recovery once the eyes point (gaze_pinch.gd).
+var gaze_recovery := GazeUnlock.new()
 var indicator: Node3D
 var panel_capture := {}
 var release_guards := {}
 var _blocked := {}
 ## Hands raised when the lock engaged; they must leave the recovery region before offering a target.
 var _settling := {}
+var _raised := 0.0
 var _sources := {}
 var _known_bare := {}
 
@@ -73,6 +77,9 @@ func source(hand: String) -> Source:
 	var previous: bool = _known_bare.get(hand, false)
 	# A valid controller route wins over an inactive/stale Meta tracker, not over optical hands.
 	var kind := classify(Hand.is_optical(joints), controller_skeleton, meta_active and not (physical and not profile_hand), profile_hand, physical, previous)
+	# Where the eyes point, a hand the runtime tracks without joints (low in the lap) is still a hand.
+	# Taken for a controller it would lock with one click, with no hold.
+	if kind == Source.CONTROLLER and profile_hand and not controller_skeleton and host.gaze_pinch.owns_hands(): kind = Source.UNKNOWN
 	if kind == Source.BARE: _known_bare[hand] = true
 	elif kind == Source.CONTROLLER: _known_bare.erase(hand)
 	return kind
@@ -85,7 +92,7 @@ func blocked(hand: String) -> bool:
 	return effective() and bare(hand)
 
 func watch_allowed() -> bool:
-	return not recovery.holding and panel_capture.is_empty()
+	return not recovery.holding and not gaze_recovery.holding and panel_capture.is_empty()
 
 func _cancel_input(hand: String) -> void:
 	# Opt-in cancellation: existing release/save semantics remain unchanged elsewhere.
@@ -119,7 +126,7 @@ func sync_context() -> void:
 
 func cancel_candidates() -> void:
 	if not panel_capture.is_empty(): release_guards[panel_capture.hand] = true
-	recovery.reset(); panel_capture.clear()
+	recovery.reset(); gaze_recovery.reset(); panel_capture.clear()
 	if is_instance_valid(indicator): indicator.visible = false
 	_show_progress(0.0)
 
@@ -163,12 +170,27 @@ func set_locked(value: bool, origin: String = "controller") -> void:
 		if value and origin != "controller" and host.player_menu.visible: host.player_menu.dismiss()
 		host.player_menu.refresh_values()
 		host.player_menu.refresh_hand_lock_icon(locks.has("video"))
-	Log.record("viewing_hand_lock", {"locked": value, "origin": origin, "scope": where})
+	# Locked by hand where the eyes point: the mark shows at once how to undo it.
+	if value and origin != "controller" and host.gaze_pinch.owns_hands() and host.xr_camera:
+		gaze_recovery.offer(host.gaze_pinch.ray, host.xr_camera.global_transform, XRServer.world_scale)
+	Log.record("viewing_hand_lock", {"locked": value, "origin": origin, "scope": where, "gaze": host.gaze_pinch.owns_hands()})
+
+## Where this hand points. A held gaze pinch keeps its ray where it closed; for the lock the eyes
+## themselves have to stay.
+func _aim(hand: String) -> Variant:
+	if host.gaze_pinch.drives(hand): return host.gaze_pinch.ray
+	return host.hand_pointers[hand].ray if host.hand_pointers.has(hand) else null
+
+## PICO's click can report a pinch from a hand at rest; the joints, when there are any, show it open.
+func _fingers_open(hand: String) -> bool:
+	if not host.gaze_pinch.drives(hand): return false
+	var ratio := Hand.pinch_ratio(host._hand_tracker(hand))
+	return is_finite(ratio) and ratio > host.gaze_pinch.SYSTEM_JOINT_LIMIT
 
 ## The browser window whose footer lock this hand's ray is on; 0 for none.
 func _page_hit(hand: String) -> int:
 	if not host.hand_pointers.has(hand) or scope() != "browser": return 0
-	var ray: Variant = host.hand_pointers[hand].ray
+	var ray: Variant = _aim(hand)
 	var hit: Dictionary = _browser().input_host().ray_hit(ray[0], ray[1]) if ray != null else {}
 	if not hit.get("footer", false): return 0
 	var id := int(hit.get("window", 0))
@@ -177,14 +199,13 @@ func _page_hit(hand: String) -> int:
 func _panel_hit(hand: String) -> bool:
 	if _page_hit(hand) > 0: return true
 	if not host.player_menu or not host.player_menu.visible: return false
-	if not host.hand_pointers.has(hand): return false
-	var ray: Variant = host.hand_pointers[hand].ray
+	var ray: Variant = _aim(hand)
 	return ray != null and int(host.player_menu.ray_hit(ray[0], ray[1]).get("target", -1)) == host.player_menu.HAND_LOCK and context()
 
 func press(action: String, hand: String) -> bool:
 	if blocked(hand): return true
 	if action != "trigger_click" or effective() or not bare(hand) or not _panel_hit(hand): return false
-	if panel_capture.is_empty(): panel_capture = {"hand": hand, "elapsed": 0.0, "window": _page_hit(hand)}
+	if panel_capture.is_empty(): panel_capture = {"hand": hand, "elapsed": 0.0, "window": _page_hit(hand), "off": 0.0}
 	return true
 
 func release(hand: String) -> bool:
@@ -226,11 +247,15 @@ func filter(inputs: Dictionary, delta: float) -> Dictionary:
 		var hand: String = panel_capture.hand
 		var raw: Dictionary = inputs.get(hand, {})
 		consumed[hand] = true
-		if not host._input_focused() or not _panel_hit(hand) or _page_hit(hand) != int(panel_capture.window) or not raw.get("tracked", false) or not raw.get("sample_valid", true) or not raw.get("down", false):
+		var on := _panel_hit(hand) and _page_hit(hand) == int(panel_capture.window) and not _fingers_open(hand)
+		# The eyes blink and shake: a moment off the button only stops the count.
+		panel_capture.off = 0.0 if on else panel_capture.off + clampf(delta, 0.0, 0.05)
+		var left: bool = not on and panel_capture.off >= (GazeUnlock.GRACE if host.gaze_pinch.drives(hand) else 0.0)
+		if not host._input_focused() or left or not raw.get("tracked", false) or not raw.get("sample_valid", true) or not raw.get("down", false):
 			panel_capture.clear()
 			release_guards[hand] = true
 			_show_progress(0.0)
-		else:
+		elif on:
 			panel_capture.elapsed += clampf(delta, 0.0, 0.05)
 			_show_progress(minf(1.0, panel_capture.elapsed / Gesture.HOLD))
 			if panel_capture.elapsed >= Gesture.HOLD: set_locked(true, "panel")
@@ -243,6 +268,10 @@ func filter(inputs: Dictionary, delta: float) -> Dictionary:
 			if not (rest.tracked and rest.point is Vector3 and Gesture.eligible(rest.point, head, XRServer.world_scale)):
 				_settling.erase(hand)
 		var candidate := recovery.hand
+		if host.gaze_pinch.owns_hands():
+			if _gaze_unlock(inputs, head, watch_busy, watch_shown, delta):
+				for hand in inputs: consumed[hand] = true
+			return _pass(inputs, result, consumed)
 		if watch_busy: recovery.reset(); candidate = ""
 		elif candidate.is_empty():
 			for hand in ["right_hand", "left_hand"]:
@@ -260,8 +289,35 @@ func filter(inputs: Dictionary, delta: float) -> Dictionary:
 			recovery.reset()
 			if is_instance_valid(indicator): indicator.visible = false
 	else:
-		recovery.reset()
+		recovery.reset(); gaze_recovery.reset()
 		if is_instance_valid(indicator): indicator.visible = false
+	return _pass(inputs, result, consumed)
+
+func _pass(inputs: Dictionary, result: Dictionary, consumed: Dictionary) -> Dictionary:
 	for hand in inputs:
 		if consumed.has(hand) or blocked(hand): result.erase(hand)
 	return result
+
+## The eyes' way back (hand_lock_gaze.gd). A raised hand brings the mark up as well, as it does elsewhere.
+func _gaze_unlock(inputs: Dictionary, head: Transform3D, watch_busy: bool, watch_shown: bool, delta: float) -> bool:
+	recovery.reset()
+	var ray: Variant = host.gaze_pinch.ray
+	var scale := XRServer.world_scale
+	var unlocked := false
+	if watch_busy: gaze_recovery.reset()
+	else:
+		var pinches := {}
+		var raised := false
+		for hand in HANDS:
+			var input: Dictionary = inputs.get(hand, {})
+			# A pinch still held from locking is not a new one.
+			if input.get("source", "") != "hand" or not bare(hand) or release_guards.has(hand): continue
+			pinches[hand] = input.get("tracked", false) and input.get("down", false) and (gaze_recovery.holding or not _fingers_open(hand))
+			var point: Variant = input.get("position")
+			if point is Vector3 and not _settling.has(hand) and not (hand == "left_hand" and watch_shown) and Gesture.eligible(point, head, scale): raised = true
+		_raised = _raised + clampf(delta, 0.0, 0.05) if raised else 0.0
+		if _raised >= Gesture.DWELL: gaze_recovery.offer(ray, head, scale)
+		unlocked = gaze_recovery.update(ray, pinches, head, scale, delta)
+		if unlocked: set_locked(false, "gaze")
+	if is_instance_valid(indicator): indicator.sync(gaze_recovery, ray, scale, true)
+	return unlocked

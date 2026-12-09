@@ -95,7 +95,8 @@ internal class HttpRangeStreamSource(
                 else -> "malformed"
             }
             throw PlaybackFailureException(failure.copy(httpStatus = c.responseCode,
-                detail = "Requested bytes $offset-$requestedEnd, HTTP ${c.responseCode}, Content-Range $returned, length ${c.contentLengthLong}"), error)
+                detail = "Requested bytes $offset-$requestedEnd, HTTP ${c.responseCode}, Content-Range $returned, length ${c.contentLengthLong}" +
+                    error.mediaType.let { if (it.isEmpty()) "" else ", Content-Type $it" }), error)
         }
     }
 
@@ -222,7 +223,10 @@ internal class HttpRangeStreamSource(
         }
         private fun validateMediaType(c: HttpURLConnection) {
             val type = c.contentType.orEmpty().lowercase()
-            mediaRequire(!type.contains("text/") && !type.contains("json"), "Invalid media response")
+            // Only a page or an API answer is refused. Servers label real files as text: a Debian type table
+            // calls .ts "text/vnd.trolltech.linguist", and an unknown extension is often text/plain.
+            if (type.contains("html") || type.contains("json")) throw MediaServerFailure("Invalid media response",
+                mediaType = type.substringBefore(';').trim().filter { it in 'a'..'z' || it in '0'..'9' || it in "/.+-" }.take(64))
         }
     }
 }

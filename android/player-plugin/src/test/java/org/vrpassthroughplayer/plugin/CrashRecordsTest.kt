@@ -87,6 +87,8 @@ class CrashRecordsTest {
         assertTrue(CrashRecords.decide(java = false, exitSaysCrash = null, foreground = true)) // Android 10: unclean while in front
         assertFalse(CrashRecords.decide(java = false, exitSaysCrash = null, foreground = false)) // killed in the background
         assertFalse(CrashRecords.decide(java = false, exitSaysCrash = false, foreground = true)) // e.g. USER_REQUESTED
+        assertTrue(CrashRecords.decide(java = false, exitSaysCrash = null, foreground = false, sxrTrial = true)) // QIYU sharp display trial
+        assertTrue(CrashRecords.decide(java = false, exitSaysCrash = false, foreground = true, sxrTrial = true))
         val exit = { reason: Int -> CrashRecords.Exit(1, "p", reason, 0, 100, 0, 0, 0, "") { null } }
         assertTrue(exit(5).crash(foreground = false)) // CRASH_NATIVE
         assertTrue(exit(3).crash(foreground = true)) // LOW_MEMORY in front

@@ -969,12 +969,13 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Background OpenCL compile/tune for an Alpha profile; progress via "rvm_warmup". */
     @UsedByGodot fun warm_rvm(profile: String) {
         val host = activity ?: return
-        if (!closed.get()) RvmWarmup.schedule(host, profile, rvmModel) { emitSignal("rvm_warmup", it.toString()) }
+        // A CPU model has nothing to compile.
+        if (!closed.get() && RvmNative.cpuThreads() == 0) RvmWarmup.schedule(host, profile, rvmModel) { emitSignal("rvm_warmup", it.toString()) }
     }
     /** The selected model's kernels for [profile] are compiled; otherwise Alpha waits ~40 s for warm_rvm. */
     @UsedByGodot fun rvm_profile_ready(profile: String): Boolean {
         val host = activity ?: return false
-        return !closed.get() && RvmWarmup.ready(host, profile, rvmModel)
+        return !closed.get() && (RvmNative.cpuThreads() > 0 || RvmWarmup.ready(host, profile, rvmModel))
     }
     /** AI precision: FP32 for AI passthrough and photo portraits started afterwards (slower than FP16). */
     @UsedByGodot fun set_rvm_fp32(enabled: Boolean) { RvmNative.fp32 = enabled }
@@ -994,6 +995,12 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun set_depth_backend(cpu: Boolean) {
         if (DepthNative.cpu != cpu) android.util.Log.i("QuestDepth", "video depth backend ${if (cpu) "cpu" else "gpu"}")
         DepthNative.cpu = cpu
+    }
+    /** Where the matting model of AI portrait passthrough runs (matte_backend.gd): CPU threads, or the GPU.
+     * Video and web sessions started afterwards use it; a running one keeps its own. */
+    @UsedByGodot fun set_matte_backend(cpu: Boolean) {
+        if (RvmNative.cpu != cpu) android.util.Log.i("QuestRvm", "matting backend ${if (cpu) "cpu" else "gpu"}")
+        RvmNative.cpu = cpu
     }
     @UsedByGodot fun set_depth_text_protection(enabled: Boolean) { mpv.setTextProtection(enabled) }
     @Volatile private var rvmModel = "fast"

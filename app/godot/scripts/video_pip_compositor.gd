@@ -258,7 +258,10 @@ func prepare_main() -> bool:
 	# If the extra full-resolution pass is costly, keep the shared-frame main
 	# instead of repeatedly copying it or reducing the small windows' detail.
 	# Only transparent windows need to join the main's fallback path.
-	if _main_generation == layer.generation and common == _main_common and _main_cost_frames >= 60 \
+	# PICO Space Pro's December system (LayerAlphaPolicy) has only the eye buffers to fall back to for AI
+	# Alpha, and 8K costs far more there: 29 video fps fell to 10 for a draw of 4.9 ms, just past the limit.
+	var eyes_cost_more: bool = video.alpha_requested and video.get("_layer_alpha_allowed") == false
+	if not eyes_cost_more and _main_generation == layer.generation and common == _main_common and _main_cost_frames >= 60 \
 		and int(metrics.get("main_gpu_samples", 0)) >= 60 and int(metrics.get("main_gpu_p95_us", 0)) > 1000000.0 / refresh_hz() * 0.35:
 		release(); _avoid_main = common; _avoid_generation = layer.generation
 		main_cost_fallback = true

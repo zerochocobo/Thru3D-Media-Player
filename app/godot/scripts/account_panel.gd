@@ -22,6 +22,10 @@ var fields: Array[String] = []
 var field := ""
 var shift := false
 var symbols := false
+## The form's fields take the system keyboard once its button was pressed (as the SMB editor).
+var system_keyboard := false
+## The open field's text as the session last received it.
+var _field_sent := ""
 var selected: Array[int] = []
 var prompt: Texture2D
 var choices: Texture2D
@@ -88,7 +92,7 @@ func load_accounts() -> void:
 	if not parsed is Array: menu.status = "Account settings unavailable"
 
 func start(type: String, selected_provider: String = "", id: String = "", defaults: Dictionary = {}) -> void:
-	shift = false; symbols = false
+	shift = false; symbols = false; system_keyboard = false
 	menu.system_text_input.cancel()
 	if session > 0: menu.platform.account_cancel(session)
 	web_cancel(); web_texture = null; prompt = null; choices = null; selected.clear()
@@ -191,16 +195,23 @@ func decode(value: String) -> Texture2D:
 	return ImageTexture.create_from_image(image)
 
 func command(action: String, extra: Dictionary = {}) -> void:
-	_end_field_input()
+	_end_field_input(true)
 	if session > 0: menu.platform.account_action(session, action, JSON.stringify(extra)); poll()
 
 func _field_context() -> String:
 	var tag := "account_" + field
-	return tag if view == "form" and menu.SystemTextInput.uses_custom(tag) else ""
+	return tag if view == "form" and (system_keyboard or menu.SystemTextInput.uses_custom(tag)) else ""
 
-func _end_field_input() -> void:
-	menu.system_text_input.cancel("account_name")
-	menu.system_text_input.cancel("account_username")
+## commit: a composition the system keyboard still holds belongs to the field before it is left or sent.
+func _end_field_input(commit: bool = false) -> void:
+	var text_input: RefCounted = menu.system_text_input
+	if not text_input.context.begins_with("account_"): return
+	if commit and session > 0 and view == "form":
+		var key: String = text_input.context.trim_prefix("account_")
+		var value: String = text_input.finish(text_input.context, _field_sent)
+		if value != _field_sent: menu.platform.account_input(session, key, "replace", value); poll()
+		return
+	text_input.cancel()
 
 func _begin_field_input() -> void:
 	_end_field_input()
@@ -209,11 +220,20 @@ func _begin_field_input() -> void:
 	var id := session
 	var key := field
 	var valid := func(): return menu.visible and session == id and field == key and view == "form" and not paused and not data.get("busy", false)
-	menu.system_text_input.begin(tag, str(data.get("fields", {}).get(key, "")), 80 if key == "name" else 256,
+	_field_sent = str(data.get("fields", {}).get(key, ""))
+	menu.system_text_input.begin(tag, _field_sent, 80 if key == "name" else 256,
 		func(value):
-			if valid.call(): menu.platform.account_input(id, key, "replace", value); poll(),
-		func(_value): menu.refresh(), Callable(), valid)
+			if valid.call(): _field_sent = value; menu.platform.account_input(id, key, "replace", value); poll(),
+		func(_value): menu.refresh(), Callable(), valid, system_keyboard, key == "password")
 	menu.system_text_input.editor.select_all()
+
+func _use_system_keyboard() -> void:
+	if view != "form" or session <= 0 or paused or data.get("busy", false): return
+	system_keyboard = true
+	# Reuse an active editor so its draft, caret and selection survive the switch.
+	if not menu.system_text_input.active(_field_context()) or not menu.system_text_input.use_system_keyboard():
+		_begin_field_input()
+	menu.refresh()
 
 func rows() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -260,7 +280,7 @@ func action(target: int) -> bool:
 		close(); menu._load_section(); menu.refresh(); return true
 	if target >= FIELD and target < FIELD + fields.size():
 		if data.get("busy", false): return true
-		_end_field_input(); field = fields[target - FIELD]; _begin_field_input(); menu.refresh(); return true
+		_end_field_input(true); field = fields[target - FIELD]; _begin_field_input(); menu.refresh(); return true
 	if target >= CAPTCHA and target < CAPTCHA + 10:
 		if not data.get("busy", false) and selected.size() < 4: selected.append(target - CAPTCHA); menu.refresh()
 		return true
@@ -320,6 +340,7 @@ func action(target: int) -> bool:
 			if not web_hand.is_empty(): return true
 			web_selecting = false; web_focus = Focus.FULL; web_filters.clear()
 			web_action("mobile" if data.get("web", {}).get("desktop", false) else "desktop")
+		31: _use_system_keyboard()
 	return true
 
 func input(action_name: String, text: String) -> void:
@@ -385,6 +406,9 @@ func draw() -> void:
 			menu._button(BASE + 9, str(wait) + "s" if wait > 0 else I18n.t("Send SMS code"), Vector2(-0.14, 0.15), Vector2(0.42, 0.07), enabled and wait == 0)
 			menu._button(BASE + 10, I18n.t("Verify and sign in"), Vector2(0.4, 0.15), Vector2(0.48, 0.07), enabled and bool(data.get("sms_sent", false)))
 		else:
+			# QIYU shows no system IME in VR (system_text_input.gd); the in-app keyboard carries its own switch.
+			if not compact and not menu.SystemTextInput.system_keyboard_hidden():
+				menu._button(BASE + 31, I18n.t("System input method"), Vector2(-0.25, actions), Vector2(0.57, 0.07), enabled)
 			if kind == "server" and provider == "plex":
 				menu._button(BASE + 27, I18n.t("Authorize"), Vector2(-0.10 if compact and _editing_id() else 0.17, login_y), Vector2(0.7, 0.077), enabled, "", true)
 				if _editing_id(): menu._button(BASE + 6, I18n.t("Test and save"), Vector2(0.55 if compact else 0.3, actions), Vector2(0.4, 0.07), enabled)

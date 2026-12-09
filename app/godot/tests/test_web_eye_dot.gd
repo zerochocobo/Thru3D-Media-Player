@@ -1,0 +1,115 @@
+extends SceneTree
+## The eyes' dot stays off a focused web region (web_browser_window.gd eye_dot_rests): it shows on
+## the full page, for other pointers, while a pinch is held, and on the buttons around the page.
+const Menu := preload("res://scripts/library_menu.gd")
+const Fixture := preload("res://tests/test_web_browser_windows.gd")
+var checks := 0
+var failures: Array[String] = []
+var held := false
+func check(ok: bool, message: String) -> void:
+	checks += 1
+	if not ok: failures.append(message)
+func _initialize() -> void: run.call_deferred()
+func run() -> void:
+	var platform := Fixture.Platform.new()
+	platform.browser.merge({"tab_id": 1, "loading": false, "start_page": false}, true)
+	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform); menu.toggle()
+	menu._activate(Menu.NAV_BASE + Menu.Section.WEB)
+	var browser: RefCounted = menu.web_browser
+	browser.open(); browser.tick()
+	var host: Node3D = browser.windows[1]
+	host._process(0)
+	host.pointer_held = func(_hand: String) -> bool: return held
+	var hand := "right_hand"
+	var aim := func() -> Array:
+		var page: Dictionary = host.page_layout()
+		var origin: Vector3 = page.pose * Vector3(0, 0, 0.8)
+		return [origin, page.pose.origin - origin]
+	var dot := func() -> bool:
+		var ray: Array = aim.call()
+		host.update_pointer(hand, ray[0], ray[1], true)
+		return host._pointer(hand).dot.visible
+	host.head_pointers[hand] = true; host.eye_pointers[hand] = true
+	check(int(host.ray_hit(aim.call()[0], aim.call()[1]).get("target", -1)) == host.WEB, "The ray lands on the page")
+	check(dot.call(), "On the full page the eyes' dot shows")
+	browser.focus_regions[host.focus_tab()] = Rect2(0.2, 0.2, 0.6, 0.6); host.refresh(); host._process(0)
+	check(host.is_focused(), "The fixture is focused")
+	check(int(host.ray_hit(aim.call()[0], aim.call()[1]).get("target", -1)) == host.WEB, "The ray lands on the focused region")
+	check(not dot.call(), "On a focused region the eyes' dot is hidden")
+	check(int(host._hover.get(hand, -1)) == host.WEB, "The page is still what the eyes hover")
+	held = true
+	check(dot.call(), "A held pinch shows where it landed")
+	held = false
+	check(not dot.call(), "and it hides again on release")
+	host.eye_pointers[hand] = false
+	check(dot.call(), "A mouse or head pointer keeps its dot on the focused region")
+	host.head_pointers[hand] = false
+	check(dot.call(), "A controller keeps its dot on the focused region")
+	# The buttons around the page: the eyes' dot shows on what they hover.
+	host.head_pointers[hand] = true; host.eye_pointers[hand] = true
+	var shown := false
+	for button in host._buttons:
+		if not button.get("enabled", true) or not button.node.is_visible_in_tree(): continue
+		var world: Vector3 = button.node.global_position
+		var origin: Vector3 = world + button.node.global_basis.z.normalized() * 0.5
+		var hit: Dictionary = host.ray_hit(origin, world - origin)
+		if int(hit.get("target", host.WEB)) == host.WEB: continue
+		host.update_pointer(hand, origin, world - origin, true)
+		check(int(host._hover.get(hand, -1)) != host.WEB and not host.eye_dot_rests(hand, origin, world - origin),
+			"The eyes' dot is not held back on a button beside the page")
+		shown = true
+		break
+	check(shown, "The fixture has a button beside the focused page")
+	# Watching a focused page with the eyes does not call the footer up; looking where it sits does.
+	var footer: Node3D = host.effect_controls
+	var woken := func(ray: Array, start: int) -> bool:
+		footer.near_hands.clear(); footer._hide_controls(); footer.entered = -1; footer.last_near = -1
+		for step in 3: footer.observe_ray(hand, ray[0], ray[1], true, start + step * 100)
+		return footer.visible
+	check(not woken.call(aim.call(), 10000), "The eyes on a focused page leave the footer hidden")
+	var place: Vector3 = footer.to_global(Vector3(footer.reveal_bounds().get_center().x, footer.reveal_bounds().get_center().y, 0))
+	var below: Array = [place + footer.global_basis.z.normalized() * 0.5, -footer.global_basis.z.normalized() * 0.5]
+	check(woken.call(below, 20000), "The eyes on the footer's place bring it up")
+	host.eye_pointers[hand] = false
+	check(woken.call(aim.call(), 30000), "A mouse or head pointer on the focused page brings the footer up")
+	host.head_pointers[hand] = false
+	check(woken.call(aim.call(), 40000), "A controller on the focused page brings the footer up")
+	host.head_pointers[hand] = true; host.eye_pointers[hand] = true
+	browser.focus_regions.erase(host.focus_tab()); host.refresh(); host._process(0)
+	check(dot.call(), "Leaving focus brings the dot back")
+	check(woken.call(aim.call(), 50000), "The eyes on the full page bring the footer up as before")
+	# Drawing the focus box: a held gaze pinch's ray stays at the first corner, the eyes go to the other.
+	var towards := func(uv: Vector2) -> Array:
+		var origin: Vector3 = host.page_layout().pose * Vector3(0, 0, 0.8)
+		return [origin, host.page_world_point(uv) - origin]
+	var first: Array = towards.call(Vector2(0.3, 0.3))
+	var second: Array = towards.call(Vector2(0.7, 0.75))
+	host.toggle_focus()
+	check(host.selecting, "The fixture waits for a focus box")
+	host.eye_aims[hand] = first
+	host.press_pointer(hand, first[0], first[1], true); held = true
+	host.eye_aims[hand] = second
+	host.update_pointer(hand, first[0], first[1], true)
+	check(host.selection.has_area() and host.selection.end.x > 0.65, "The box grows to where the eyes look while the pinch's own ray stays")
+	check(host._pointer(hand).dot.visible and host._pointer(hand).dot.global_position.distance_to(host.page_world_point(Vector2(0.7, 0.75))) < 0.02, "The dot goes with the eyes to the corner being drawn")
+	host.release_pointer(hand, first[0], first[1], true); held = false
+	check(host.is_focused() and not host.selecting, "Releasing with the eyes on the far corner focuses the region")
+	check(not dot.call(), "and the dot rests on it")
+	browser.focus_regions.erase(host.focus_tab()); host.refresh(); host._process(0)
+	# A pinch with the eyes held still draws nothing, and the page goes on waiting for its box.
+	host.toggle_focus(); host.eye_aims[hand] = first
+	host.press_pointer(hand, first[0], first[1], true); host.update_pointer(hand, first[0], first[1], true)
+	host.release_pointer(hand, first[0], first[1], true)
+	check(host.selecting and not host.is_focused(), "A pinch without a look elsewhere draws no box")
+	# A controller draws with its own ray, whatever was last known of the eyes.
+	host.head_pointers[hand] = false; host.eye_pointers[hand] = false; host.eye_aims[hand] = first
+	host.press_pointer(hand, first[0], first[1], true)
+	host.update_pointer(hand, second[0], second[1], true)
+	host.release_pointer(hand, second[0], second[1], true)
+	check(host.is_focused() and host.browser.focus_regions[host.focus_tab()].end.x > 0.65, "A controller draws the box with its own ray")
+	browser.focus_regions.erase(host.focus_tab()); host.refresh(); host._process(0)
+	if failures.is_empty(): print("PASS web eye dot: %d checks" % checks)
+	else:
+		for failure in failures: push_error("FAIL: " + failure)
+		print("FAILED web eye dot: %d of %d" % [failures.size(), checks])
+	quit(0 if failures.is_empty() else 1)

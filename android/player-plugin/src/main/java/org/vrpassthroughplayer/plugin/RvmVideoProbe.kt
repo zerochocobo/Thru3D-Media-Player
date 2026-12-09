@@ -28,6 +28,7 @@ internal class RvmVideoProbe(
     private val failed: (Throwable) -> Unit,
     private val diagnostic: Boolean = true,
     private val roi: () -> RoiController? = { null },
+    private val cpuThreads: Int = 0, // > 0: matting on CPU threads; its owner then hands host buffers only
 ) : AutoCloseable {
     private data class Input(val identity: FramePairGate.Identity, val left: ByteBuffer,
                              val right: ByteBuffer, val descriptor: String,
@@ -80,10 +81,10 @@ internal class RvmVideoProbe(
                 val generation = gate.modelGeneration()
                 val began = System.nanoTime()
                 val prepared = RvmRuntime.prepare(host.assets, vulkan, profile,
-                    scope.logicalSessionId.toLong(), generation)
+                    scope.logicalSessionId.toLong(), generation, cpuThreads)
                 // Exported diagnostics: how long the model took, and which transport Alpha runs on.
-                android.util.Log.i("QuestRvm", "video alpha model ready ms=%d profile=%s gpu=%b zero_copy=%d".format(java.util.Locale.US,
-                    (System.nanoTime() - began) / 1_000_000, profile, vulkan, RvmNative.zeroCopySupport()))
+                android.util.Log.i("QuestRvm", "video alpha model ready ms=%d profile=%s gpu=%b zero_copy=%d cpu_threads=%d".format(java.util.Locale.US,
+                    (System.nanoTime() - began) / 1_000_000, profile, vulkan && cpuThreads == 0, if (cpuThreads > 0) 0 else RvmNative.zeroCopySupport(), cpuThreads))
                 val retained = synchronized(lock) {
                     if (closed) false else { runtime = prepared; appliedGeneration = generation; true }
                 }

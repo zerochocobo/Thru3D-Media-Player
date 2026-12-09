@@ -65,6 +65,16 @@ func _initialize() -> void:
 	backend_file.set_value("video", DepthBackend.KEY, "gpu")
 	check(DepthBackend.load_value(backend_file, true) == "gpu" and DepthBackend.normalize("npu", false) == "gpu" and DepthBackend.normalize(1, true) == "cpu",
 		"A saved choice wins on any chip; anything else falls back to the chip's default")
+	# Where the matting model of AI portrait passthrough runs: the same rule, stored with the Alpha settings.
+	const MatteBackend := preload("res://scripts/matte_backend.gd")
+	var matte_file := ConfigFile.new()
+	check(MatteBackend.load_value(matte_file, true) == "cpu" and MatteBackend.load_value(matte_file, false) == "gpu",
+		"Without a saved choice an XR2 Gen 1 class GPU leaves matting to the CPU, any other keeps it on the GPU")
+	matte_file.set_value("alpha", MatteBackend.KEY, "gpu")
+	check(MatteBackend.load_value(matte_file, true) == "gpu" and MatteBackend.normalize("npu", false) == "gpu" and MatteBackend.normalize(1, true) == "cpu",
+		"A saved matting choice wins on any chip; anything else falls back to the chip's default")
+	check(MatteBackend.choice("cpu").value == "cpu" and MatteBackend.choice("gpu").choices.map(func(o): return o.label) == ["GPU", "CPU"],
+		"The matting choice offers GPU and CPU")
 	# The first use of a model compiles it: the status line says so instead of the plain wait.
 	menu._state = {"has_video": true, "depth_requested": true, "depth_enabled": false, "model_cold": true}
 	menu.section = 0

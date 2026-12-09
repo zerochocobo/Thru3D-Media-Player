@@ -136,7 +136,7 @@ std::string mnn_cache_path(const std::string& tag, const quest::RvmProfile& prof
 
 // GPU runtimes use MNN OpenCL (ratio=1 upstream branch, pha + states, one dynamic model).
 std::unique_ptr<quest::MnnRvmBackend> make_mnn(AAssetManager* assets, const quest::RvmProfile& profile,
-                                               const std::string& model) {
+                                               const std::string& model, int cpu_threads) {
     const auto asset = open_mnn_model(assets, model);
     bool fp16;
     {
@@ -149,7 +149,8 @@ std::unique_ptr<quest::MnnRvmBackend> make_mnn(AAssetManager* assets, const ques
                         model_asset(model), model_tag(asset.get(), model).c_str(), profile.key, fp16 ? "fp16" : "fp32");
 #endif
     return std::make_unique<quest::MnnRvmBackend>(AAsset_getBuffer(asset.get()), static_cast<size_t>(AAsset_getLength64(asset.get())),
-                                                  profile.rgb.width, profile.rgb.height, fp16, cache, stereo_batch() ? 2 : 1);
+                                                  profile.rgb.width, profile.rgb.height, fp16, cache,
+                                                  stereo_batch() && cpu_threads <= 0 ? 2 : 1, cpu_threads);
 }
 
 struct Runtime final {
@@ -170,16 +171,17 @@ struct Runtime final {
     std::unique_ptr<quest::RvmBackend> cpu;     // ncnn CPU reference path
     std::unique_ptr<quest::MnnRvmBackend> gpu;  // MNN OpenCL production path
     std::array<std::vector<float>, 2> alpha;
-    Runtime(JNIEnv* env, jobject assets, bool use_gpu, const quest::RvmProfile& selected, jlong id, jlong gen)
+    Runtime(JNIEnv* env, jobject assets, bool use_gpu, const quest::RvmProfile& selected, jlong id, jlong gen, int cpu_threads)
         : assets_owner(env, assets), generation(gen), applied_generation(gen), session(id), profile(selected) {
         auto* manager = AAssetManager_fromJava(env, assets);
 #if !QUEST_DIAGNOSTIC_MODELS
         if (!use_gpu) throw std::runtime_error("CPU RVM is available only in the diagnostic build");
 #endif
         if (use_gpu) {
-            gpu = make_mnn(manager, profile, current_model());
-            // The GPU's answer does not change within a process: test with the first runtime only.
-            if (zero_copy_support.load() < 0) {
+            gpu = make_mnn(manager, profile, current_model(), cpu_threads);
+            // The GPU's answer does not change within a process: test with the first GPU runtime only
+            // (a CPU runtime has no say in it).
+            if (cpu_threads <= 0 && zero_copy_support.load() < 0) {
                 const bool supported = gpu->zero_copy_self_test();
                 zero_copy_support.store(supported ? 1 : 0);
                 __android_log_print(supported ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, "QuestRvm", supported
@@ -281,7 +283,7 @@ Java_org_vrpassthroughplayer_plugin_RvmNative_runtimeCapabilities(JNIEnv* env, j
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_RvmNative_prepareRuntime(JNIEnv* env, jclass, jobject assets, jboolean vulkan,
-                                                           jstring key, jlong session, jlong generation) {
+                                                           jstring key, jlong session, jlong generation, jint cpu_threads) {
     try {
         if (!assets || session <= 0 || generation <= 0) throw std::runtime_error("RVM requires positive session/generation and assets");
         const auto& profile = quest::find_profile(key_from_java(env, key));
@@ -289,7 +291,7 @@ Java_org_vrpassthroughplayer_plugin_RvmNative_prepareRuntime(JNIEnv* env, jclass
         if (!registry.empty() || live_instances.load() != 0)
             throw std::runtime_error("Close the active runtime and finish its in-flight operation before preparing another");
         if (next_handle == std::numeric_limits<jlong>::max()) throw std::runtime_error("RVM handle space exhausted");
-        auto runtime = std::make_shared<Runtime>(env, assets, vulkan == JNI_TRUE, profile, session, generation);
+        auto runtime = std::make_shared<Runtime>(env, assets, vulkan == JNI_TRUE, profile, session, generation, static_cast<int>(cpu_threads));
         const auto handle = next_handle++;
         registry.emplace(handle, std::move(runtime));
         return handle;
@@ -371,7 +373,8 @@ static jstring process(JNIEnv* env, jlong handle, jlong generation, jlong frame,
              << ",\"reset_first\":" << (reset_first ? "true" : "false") << ',';
         if (runtime->gpu) {
             const auto& r = runtime->gpu->report();
-            json << "\"backend\":\"" << (r.vulkan ? "MNN_Vulkan" : "MNN_OpenCL") << "\",\"precision\":\"" << (r.fp16 ? "fp16" : "fp32")
+            json << "\"backend\":\"" << (r.cpu_threads > 0 ? "MNN_CPU" : r.vulkan ? "MNN_Vulkan" : "MNN_OpenCL")
+                 << "\",\"cpu_threads\":" << r.cpu_threads << ",\"precision\":\"" << (r.fp16 ? "fp16" : "fp32")
                  << "\",\"state_storage\":\"" << (r.vulkan ? "MNN_Vulkan_device" : "MNN_OpenCL_device") << "\",\"gpu_ops\":" << r.gpu_ops
                  << ",\"cpu_fallback_ops\":" << r.host_ops.size() << ",\"gpu_mode\":" << r.gpu_mode << ",\"prepare_ms\":" << r.prepare_ms << '}';
             return env->NewStringUTF(json.str().c_str());
@@ -470,7 +473,7 @@ Java_org_vrpassthroughplayer_plugin_RvmNative_warmupGpu(JNIEnv* env, jclass, job
     try {
         if (!assets) throw std::runtime_error("RVM warmup requires assets");
         const auto& profile = quest::find_profile(key_from_java(env, key));
-        const auto backend = make_mnn(AAssetManager_fromJava(env, assets), profile, key_from_java(env, model));
+        const auto backend = make_mnn(AAssetManager_fromJava(env, assets), profile, key_from_java(env, model), 0);
         std::ostringstream json;
         json << "{\"profile_key\":\"" << profile.key << "\",\"prepare_ms\":" << backend->report().prepare_ms
              << ",\"gpu_ops\":" << backend->report().gpu_ops << '}';

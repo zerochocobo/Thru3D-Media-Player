@@ -37,15 +37,25 @@ struct MnnRvmBackend::Eye {
     std::array<MNN::Tensor*, 4> state_in{}, state_out{};
     std::unique_ptr<MNN::Tensor> src_host, pha_host;
     std::array<std::unique_ptr<MNN::Tensor>, 4> zero_host;
+    std::array<std::unique_ptr<MNN::Tensor>, 4> state_host; // CPU sessions: states pass through float32 host copies
 };
 
 MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int height, bool fp16,
-                             const std::string& cache_file, int stereo_batch) : cache_file_(cache_file) {
+                             const std::string& cache_file, int stereo_batch, int cpu_threads) : cache_file_(cache_file) {
     const auto started = std::chrono::steady_clock::now();
     require(model && bytes > 0 && width >= 32 && height >= 32 && width % 2 == 0 && height % 2 == 0 &&
             (stereo_batch == 1 || stereo_batch == 2), "Invalid MNN RVM model or profile");
     report_.vulkan = mnn_uses_vulkan();
-    if (report_.vulkan) {
+    report_.cpu_threads = cpu_threads < 0 ? 0 : cpu_threads > 8 ? 8 : cpu_threads;
+    const bool cpu = report_.cpu_threads > 0;
+    if (cpu) {
+        // Matting on CPU threads (matte_backend.gd): an XR2 Gen 1 GPU cannot matte beside the eye buffers,
+        // its CPU can. The CPU backend lacks the fused convolution activation too; fp16 (ARM82) matched
+        // fp32 Alpha within 0.008 at the 99th percentile on Quest 2 (benchmarks/rvm_cpu_bench.cpp).
+        fp16 = true; stereo_batch = 1; cache_file_.clear();
+        portable_model_ = rvm_portable_graph(model, bytes);
+        model = portable_model_.data(); bytes = portable_model_.size();
+    } else if (report_.vulkan) {
         fp16 = false; // FP16 Vulkan failed the recurrent Alpha accuracy checks on Adreno 650.
 #if defined(VRPP_MNN_BENCHMARK)
         if (const char* precision = std::getenv("RVM_BENCH_VK_FP16")) fp16 = std::strcmp(precision, "1") == 0;
@@ -58,12 +68,13 @@ MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int hei
     require(net_ != nullptr, "MNN RVM model rejected");
     if (!cache_file_.empty()) net_->setCacheFile(cache_file_.c_str());
     MNN::ScheduleConfig config;
-    config.type = mnn_gpu_backend();
+    config.type = cpu ? MNN_FORWARD_CPU : mnn_gpu_backend();
     config.backupType = MNN_FORWARD_CPU; // Only so placement can be audited and rejected.
-    config.numThread = report_.vulkan ? mnn_vulkan_mode(width <= 320 && height <= 320) : MNN_GPU_TUNING_WIDE | MNN_GPU_MEMORY_IMAGE;
+    config.numThread = cpu ? report_.cpu_threads
+        : report_.vulkan ? mnn_vulkan_mode(width <= 320 && height <= 320) : MNN_GPU_TUNING_WIDE | MNN_GPU_MEMORY_IMAGE;
 #if defined(VRPP_MNN_BENCHMARK)
     // Standalone harness only: production has no environment-controlled GPU mode.
-    if (report_.vulkan) {
+    if (report_.vulkan && !cpu) {
         if (const char* mode = std::getenv("RVM_BENCH_VK_MODE")) config.numThread = std::atoi(mode);
     }
 #endif
@@ -74,17 +85,19 @@ MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int hei
     config.backendConfig = &backend;
     // The four eye/scout sessions execute serially. Share the Vulkan device, pipeline
     // cache and tuning results; separate runtimes repeat compilation four times.
-    const auto vulkan_runtime = report_.vulkan ? MNN::Interpreter::createRuntime({config}) : MNN::RuntimeInfo{};
+    const bool shared_runtime = report_.vulkan && !cpu;
+    const auto vulkan_runtime = shared_runtime ? MNN::Interpreter::createRuntime({config}) : MNN::RuntimeInfo{};
     // batch 2 packs both stereo eyes into one session: one dispatch per op instead of two.
     const auto make_eye = [&](int batch) {
         auto slot = std::make_unique<Eye>();
         auto& eye = *slot;
         eye.batch = batch;
-        eye.session = report_.vulkan ? net_->createSession(config, vulkan_runtime) : net_->createSession(config);
+        eye.session = shared_runtime ? net_->createSession(config, vulkan_runtime) : net_->createSession(config);
         require(eye.session != nullptr, "MNN GPU session creation failed");
         MNNForwardType main = MNN_FORWARD_CPU;
         net_->getSessionInfo(eye.session, MNN::Interpreter::BACKENDS, &main);
-        if (main != config.type) {
+        // A CPU session at low precision reports MNN's ARM82 backend, not MNN_FORWARD_CPU.
+        if (!cpu && main != config.type) {
             const std::string detail = vrpp_cl_initialization_error();
             throw std::runtime_error(std::string(report_.vulkan ? "MNN Vulkan backend unavailable; refusing CPU execution" : "MNN OpenCL backend unavailable; refusing CPU execution") +
                                      (detail.empty() ? std::string() : "; " + detail));
@@ -123,19 +136,21 @@ MnnRvmBackend::MnnRvmBackend(const void* model, size_t bytes, int width, int hei
         for (int i = 0; i < 4; ++i) {
             eye.zero_host[i].reset(new MNN::Tensor(eye.state_in[i], MNN::Tensor::CAFFE));
             std::memset(eye.zero_host[i]->host<float>(), 0, eye.zero_host[i]->size());
+            // An fp16 CPU session keeps half floats in its tensors: one is not a host tensor for another.
+            if (cpu) eye.state_host[i].reset(new MNN::Tensor(eye.state_in[i], MNN::Tensor::CAFFE));
         }
         std::memset(eye.src_host->host<float>(), 0, eye.src_host->size());
         return slot;
     };
     for (auto& stream : eyes_) for (auto& slot : stream) slot = make_eye(1);
     if (stereo_batch == 2) {
-        require(!report_.vulkan, "Batched stereo RVM is OpenCL-only");
+        require(!report_.vulkan && !cpu, "Batched stereo RVM is OpenCL-only");
         batched_ = make_eye(2);
         reset_batched();
     }
     report_.stereo_batch = batched_ ? 2 : 1;
     for (int stream = 0; stream < kStreams; ++stream) { reset(0, stream); reset(1, stream); }
-    audit_placement();
+    if (!cpu) audit_placement();
     if (!cache_file_.empty()) {
         // Persist compiled programs and tuned work sizes; a failed write only costs startup time.
         net_->updateCacheFile(eyes_[0][0]->session);
@@ -219,7 +234,12 @@ void MnnRvmBackend::process_alpha_stereo(const std::array<const float*, 2>& rgb,
     for (int i = 0; i < eye_count; ++i) {
         auto& eye = *eyes[i];
         std::memcpy(alpha[i], eye.pha_host->host<float>(), plane * sizeof(float));
-        for (int s = 0; s < 4; ++s) eye.state_in[s]->copyFromHostTensor(eye.state_out[s]); // device -> device
+        for (int s = 0; s < 4; ++s) {
+            if (eye.state_host[s]) {
+                eye.state_out[s]->copyToHostTensor(eye.state_host[s].get());
+                eye.state_in[s]->copyFromHostTensor(eye.state_host[s].get());
+            } else eye.state_in[s]->copyFromHostTensor(eye.state_out[s]); // device -> device
+        }
     }
     mark[4] = Clock::now();
     for (int i = 0; i < 4; ++i)
@@ -268,7 +288,7 @@ bool fill_or_differs(AHardwareBuffer* buffer, int value, bool fill, bool& differ
 bool MnnRvmBackend::zero_copy_self_test() {
     // The existing AHardwareBuffer adapter is OpenCL-specific. Vulkan uses the
     // already supported scaled host transport, while inference/states stay GPU-side.
-    if (report_.vulkan) return false;
+    if (report_.vulkan || report_.cpu_threads > 0) return false;
     constexpr int kSentinel = 0x5A;
     AHardwareBuffer_Desc desc{};
     desc.width = static_cast<uint32_t>(report_.width); desc.height = static_cast<uint32_t>(report_.height); desc.layers = 1;
@@ -303,7 +323,7 @@ bool MnnRvmBackend::zero_copy_self_test() {
 
 bool MnnRvmBackend::process_ahb(const std::array<AHardwareBuffer*, 2>& rgb, const std::array<AHardwareBuffer*, 2>& alpha,
                                 int stream, bool reset_first, int eye_count) {
-    require(!report_.vulkan, "Vulkan RVM requires scaled host transport");
+    require(!report_.vulkan && report_.cpu_threads == 0, "Vulkan and CPU RVM require scaled host transport");
     require(stream >= 0 && stream < kStreams, "RVM stream index out of range");
     require(eye_count == 1 || eye_count == 2, "RVM eye count must be one or two");
     // The scout stream (1) only looks for people outside the ROI window. Both eyes of a stereo

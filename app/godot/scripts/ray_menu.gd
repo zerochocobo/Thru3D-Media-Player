@@ -142,6 +142,9 @@ var _hover: Dictionary = {}
 var head_pointers: Dictionary = {}
 ## Those of them aimed by the eyes: no dot off the menu, where it would cover what the viewer watches.
 var eye_pointers: Dictionary = {}
+## Hand -> the eyes' ray now, or null. A held gaze pinch's own ray stays where the pinch closed and
+## turns only with the hand (gaze_pinch.gd); what follows the eyes during a pinch reads this.
+var eye_aims: Dictionary = {}
 ## The menu the controllers are aiming at keeps their dot at the beam's end when it misses a panel.
 var idle_dot := false
 ## Where a beam that misses the panels stops, per hand: the screen it reaches, set by the app.

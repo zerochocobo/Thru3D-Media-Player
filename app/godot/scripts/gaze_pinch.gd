@@ -18,6 +18,14 @@ extends RefCounted
 ## 4 Ultra's thresholds (release at 0.25), held them as one 7.4 s press. The joints only give the drag
 ## its hand travel, and decide the pinch only where the runtime gives no click.
 ## The log tells the whole run: start, permission, first gaze, and a summary every minute.
+##
+## The eyes can be set aside for the rest of a run (Settings > Controls > Gestures, `choose`); the next
+## start has them again. Nothing restarts: the gaze is simply not read, and a hand points by itself
+## with its own joint ray (hand_pointer.gd, what 0.18.10 pointed with on this headset) and PICO's
+## click. The runtime's own hand aim is not used for that: KDEABEGK's recording shows it leaving the
+## eye. Whether a raised hand then points well enough on a Space Pro is not known, and its user may
+## have no controller, so setting the eyes aside has to be confirmed by selecting something with a
+## hand: HAND_GUARD_SECONDS without that and the eyes point again.
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const Pointer := preload("res://scripts/hand_pointer.gd")
@@ -45,8 +53,11 @@ const FOLLOW_AT := 6.0
 ## One Space Pro's eye tracker gives a stray sample four times a second, some 2 to 19 degrees off and back
 ## (recording of 2026-12-08: only with an opaque background, never over passthrough), and the dot and the
 ## hovered button flashed with it. While a tracker does that, a gaze that jumps off the resting ray by
-## more than FOLLOW_FROM is followed only after staying away for JUMP_SECONDS: at 72 Hz a stray frame
-## moves the ray a sixth of a degree, three of them half a degree, and a real glance arrives 42 ms later.
+## more than FOLLOW_FROM is followed only after staying away for JUMP_SECONDS: until then the ray is
+## given the sample before the jump, origin and direction, and a real glance arrives 42 ms later.
+## Easing a sixth of a degree towards each stray frame and passing its origin on still showed
+## (that user's recording of 0.19.12): the dot twitched a few millimetres four times a second, and at
+## times stepped 3 cm sideways for a frame with the direction held.
 ## That wait is a cost to every small glance, so it is paid only where strays are seen. A stray is a
 ## sample STRAY_DEGREES or more from the one before it with the gaze back there within JUMP_SECONDS,
 ## which no eye does; STRAY_COUNT of them within STRAY_SPAN turn the wait on, and it stays on for
@@ -55,11 +66,20 @@ const FOLLOW_AT := 6.0
 ## hold) or still catching up with a move is followed as ever: with the wait re-armed on every catch-up,
 ## a head turning at 60 to 130 degrees a second had the ray fall 6 degrees behind and snap back 15 times
 ## a second.
+## While the tracker strays, one more jump is waited on: STRAY_DEGREES or more off a gaze that held
+## still the frame before, while the ray is still catching up with it (the tenth of a second after
+## every glance, where four strays in ten went through). One such wait per move: a jump that proves
+## to be the eyes moving on is not waited on again until the ray rests.
 const JUMP_SECONDS := 0.05
 const STRAY_DEGREES := 3.0
 const STRAY_COUNT := 3
 const STRAY_SPAN := 2.0
 const STRAY_MEMORY := 10.0
+## For the log: a jump followed as a move that is back where it left within this long of leaving
+## was a stray longer than JUMP_SECONDS.
+const LATE_SECONDS := 0.15
+## For the log: a stray whose origin is this far (metres) from the one before it.
+const ORIGIN_STRAY := 0.01
 ## For the log: frame-to-frame turns under this many degrees count as the eyes resting.
 const JITTER_LIMIT := 3.0
 ## A held pinch that turned the ray more than this counts as a drag in the summary.
@@ -74,6 +94,12 @@ var system_pinch := false
 ## rest; hand_gesture_diagnostics.gd counts attempts from 0.4) counts as a click with open fingers.
 const SYSTEM_JOINT_LIMIT := 0.4
 var confirmed := false
+## The eyes are set aside for the rest of this run.
+var paused := false
+const HAND_GUARD_SECONDS := 20.0
+## While paused: the focused seconds since, and whether a hand has selected something.
+var _guard := 0.0
+var _hand_confirmed := false
 var _plugin: Object
 ## Hand -> {origin, direction, point}: the gaze ray and pinch point when the pinch closed.
 var _locks := {}
@@ -82,6 +108,8 @@ var _driving := {}
 var _elapsed := 0.0
 var _gaze_reported := false
 var _no_gaze_reported := false
+## This frame's gaze ray, or null. Unlike a pinching hand's ray it never stays where the pinch closed.
+var ray: Variant = null
 var _last_gaze: Variant = null
 ## Seconds since the eyes last gave a ray, while they have given one before.
 var _gaze_gap := 0.0
@@ -91,11 +119,21 @@ var _raw_local: Variant = null
 ## The gaze's last sample before it jumped away, or null; then the seconds, frames and furthest degrees
 ## it has been away from there (JUMP_SECONDS).
 var _left: Variant = null
+var _left_origin := Vector3.ZERO
 var _away := 0.0
+var _away_origin := 0.0
 var _away_frames := 0
 var _away_degrees := 0.0
 ## Seconds the gaze has rested by the ray; a jump is watched only from JUMP_SECONDS of rest.
 var _rest := JUMP_SECONDS
+## The last sample's origin and its turn from the one before (degrees; INF without one).
+var _raw_origin := Vector3.ZERO
+var _turn := INF
+## A jump off a gaze the ray was still catching up with was waited on and proved to be a move.
+var _chased := false
+## Where a jump followed as a move left from, and the seconds since it left.
+var _late: Variant = null
+var _late_age := 0.0
 ## When (_elapsed) the last strays came, and the seconds the wait for them stays on.
 var _strays: Array[float] = []
 var _filter := 0.0
@@ -132,12 +170,57 @@ func enabled() -> bool: return state != OFF
 ## and closed right for 8 quick pinches the value's 0.25 release merged into one long press.
 func runtime_value_pinch(pico: bool) -> bool: return pico and not enabled()
 
-func active() -> bool: return state == ON
+func active() -> bool: return state == ON and not paused
 
-## There is no switch: the settings page shows nothing and main.gd's old switch does nothing.
-func offered() -> bool: return false
+## The settings page has a switch wherever the eyes can point in this run.
+func offered() -> bool: return state == ON
 
-func choose(_on: bool) -> bool: return false
+## Sets the eyes aside for this run, or takes them back. True when that changed anything.
+func choose(on: bool, reason := "user") -> bool:
+	if state != ON or paused != on: return false
+	if not _minute.is_empty() and _minute.frames > 0: _flush()
+	paused = not on
+	_guard = 0.0
+	_hand_confirmed = false
+	_locks.clear()
+	_driving.clear()
+	ray = null
+	_last_gaze = null
+	_gaze_gap = 0.0
+	_smooth_local = null
+	_raw_local = null
+	_back()
+	_rest = JUMP_SECONDS
+	Log.record("gaze_pinch", {"phase": "paused" if paused else "resumed", "reason": reason, "ms": int(_elapsed * 1000.0)})
+	return true
+
+## Setting the eyes aside waits for a hand (or controller) to select something.
+func awaiting_hand() -> bool: return paused and not _hand_confirmed
+
+## Seconds left to select with a hand before the eyes point again.
+func guard_left() -> int: return ceili(maxf(HAND_GUARD_SECONDS - _guard, 0.0)) if awaiting_hand() else 0
+
+## A control was selected without the eyes (main.gd): the hands can point, the eyes stay aside.
+func hand_selected(source: String, provider: String) -> bool:
+	if not awaiting_hand(): return false
+	_hand_confirmed = true
+	Log.record("gaze_pinch", {"phase": "hand_confirmed", "source": source, "provider": provider, "ms": int(_guard * 1000.0)})
+	return true
+
+## A hand pointing by itself while the eyes are set aside: `joints` is hand_pointer.gd's joint_sample,
+## whose ray it keeps (smoothed as a joint ray is); PICO's click selects while the pointer's audit
+## trusts it (`trust`), the joints' pinch otherwise.
+func hand_sample(joints: Dictionary, interaction: XRPositionalTracker, trust: bool) -> Dictionary:
+	if not system_pinch or not trust: return joints
+	var click: Variant = system_click(interaction)
+	if click == null: return joints
+	var result := {"source": "hand", "provider": "hand_profile", "smooth": true}
+	if joints.has("ray"):
+		result["ray"] = joints.ray
+		result["pinched"] = click
+		result["scale"] = joints.scale
+		result["joint_ratio"] = joints.ratio
+	return result
 
 ## The eyes' ray in world space, or null while the runtime gives no gaze.
 static func gaze_ray(tracker: XRPositionalTracker, space: Transform3D, scale: float) -> Variant:
@@ -223,7 +306,7 @@ func observe(hand: String, sample: Dictionary, event: Dictionary, pointer: RefCo
 func drives(hand: String) -> bool: return bool(_driving.get(hand, false))
 
 ## The eyes have given a ray in this run: from then on no hand points by itself (main.gd).
-func owns_hands() -> bool: return state == ON and _gaze_reported
+func owns_hands() -> bool: return active() and _gaze_reported
 
 ## Once per frame with the gaze ray or null; returns the ray to point with: during a gap of up to
 ## GAZE_HOLD the last one.
@@ -233,6 +316,7 @@ func owns_hands() -> bool: return state == ON and _gaze_reported
 ## old ray is dropped rather than held into the refocus.
 ## `head` is the head's world basis: the smoothing works in it (SMOOTH_SECONDS).
 func track(gaze: Variant, delta: float, focused := true, head := Basis.IDENTITY) -> Variant:
+	if paused: return null
 	if state != ON or not is_finite(delta): return gaze
 	var step := clampf(delta, 0.0, 0.1)
 	_elapsed += step
@@ -276,20 +360,29 @@ func _smooth(gaze: Array, step: float, head: Basis) -> Array:
 	var basis := head.orthonormalized() if head.is_finite() and head.determinant() > 0.000001 else Basis.IDENTITY
 	var raw: Vector3 = basis.inverse() * (gaze[1] as Vector3)
 	var previous_raw: Variant = _raw_local
+	var previous_origin := _raw_origin
 	_raw_local = raw
+	_raw_origin = gaze[0]
 	if _smooth_local == null:
 		_smooth_local = raw
 		_back()
 		_rest = JUMP_SECONDS
+		_turn = INF
+		_chased = false
+		_late = null
 		return gaze
 	var smoothed: Vector3 = _smooth_local
 	var apart := rad_to_deg(smoothed.angle_to(raw))
 	var follow := 1.0 - exp(-step / SMOOTH_SECONDS)
-	# Perhaps a stray sample: eased as if it were only FOLLOW_FROM away.
-	if _watch(raw, previous_raw, apart, step): follow *= minf(1.0, FOLLOW_FROM / maxf(apart, 0.0001))
-	elif apart >= FOLLOW_AT or apart < 0.0001: follow = 1.0
+	# Perhaps a stray sample: the ray is given the sample before the jump instead.
+	var held := _watch(raw, previous_raw, previous_origin, gaze[0], apart, step)
+	var target := raw
+	if held:
+		target = _left
+		apart = rad_to_deg(smoothed.angle_to(target))
+	if apart >= FOLLOW_AT or apart < 0.0001: follow = 1.0
 	elif apart > FOLLOW_FROM: follow = lerpf(follow, 1.0, smoothstep(FOLLOW_FROM, FOLLOW_AT, apart))
-	var next := raw if follow >= 1.0 else smoothed.slerp(raw, follow).normalized()
+	var next := target if follow >= 1.0 else smoothed.slerp(target, follow).normalized()
 	if previous_raw is Vector3:
 		var raw_turn := rad_to_deg((previous_raw as Vector3).angle_to(raw))
 		if raw_turn < JITTER_LIMIT:
@@ -297,38 +390,65 @@ func _smooth(gaze: Array, step: float, head: Basis) -> Array:
 			_minute.raw_turn += raw_turn
 			_minute.smoothed_turn += rad_to_deg(smoothed.angle_to(next))
 	_smooth_local = next
+	if held: return [_left_origin, (basis * next).normalized()]
 	if follow >= 1.0: return gaze
 	return [gaze[0], (basis * next).normalized()]
 
 ## Watches the gaze jumping off the resting ray. True while this frame's sample may be a stray on a
 ## tracker that gives them, and so is not to be followed yet.
-func _watch(raw: Vector3, previous: Variant, apart: float, step: float) -> bool:
+func _watch(raw: Vector3, previous: Variant, previous_origin: Vector3, origin: Vector3, apart: float, step: float) -> bool:
 	_filter = maxf(_filter - step, 0.0)
 	if _filter > 0.0: _minute.filter_seconds += step
+	var steady := _turn <= FOLLOW_FROM
+	_turn = rad_to_deg((previous as Vector3).angle_to(raw)) if previous is Vector3 else INF
+	if _late != null:
+		_late_age += step
+		if _late_age > LATE_SECONDS: _late = null
+		elif rad_to_deg((_late as Vector3).angle_to(raw)) <= FOLLOW_FROM:
+			_minute.late_strays += 1
+			_late = null
 	if _left == null:
 		if apart <= FOLLOW_FROM:
 			_rest += step
+			if _rest >= JUMP_SECONDS: _chased = false
 			return false
-		# Not from rest, or drifting off rather than jumping: the eyes are moving.
-		if _rest < JUMP_SECONDS or not previous is Vector3 or rad_to_deg((previous as Vector3).angle_to(raw)) <= FOLLOW_FROM:
+		if not previous is Vector3:
+			_rest = 0.0
+			return false
+		if _rest < JUMP_SECONDS:
+			# The ray is still catching up. The eyes moving on, or the gaze drifting through the head,
+			# are followed; off a gaze that held still, a tracker that strays may have strayed again.
+			if _filter <= 0.0 or _chased or not steady or _turn < STRAY_DEGREES:
+				_rest = 0.0
+				return false
+			_chased = true
+		# Drifting off rather than jumping: the eyes are moving.
+		elif _turn <= FOLLOW_FROM:
 			_rest = 0.0
 			return false
 		_left = previous
+		_left_origin = previous_origin
 	var off := rad_to_deg((_left as Vector3).angle_to(raw))
 	if off <= FOLLOW_FROM:
 		_minute.strays += 1
 		_minute.longest_stray_frames = maxi(_minute.longest_stray_frames, _away_frames)
 		_minute.max_stray_degrees = maxf(_minute.max_stray_degrees, snappedf(_away_degrees, 0.1))
+		_minute.max_stray_origin_mm = maxi(_minute.max_stray_origin_mm, int(round(_away_origin * 1000.0)))
+		if _away_origin >= ORIGIN_STRAY: _minute.origin_strays += 1
 		if _away_degrees >= STRAY_DEGREES:
 			_strays = _strays.filter(func(at: float) -> bool: return _elapsed - at < STRAY_SPAN)
 			_strays.append(_elapsed)
 			if _filter > 0.0 or _strays.size() >= STRAY_COUNT: _filter = STRAY_MEMORY
 		_back()
+		_chased = false
 		return false
 	_away += step
 	_away_frames += 1
 	_away_degrees = maxf(_away_degrees, off)
+	_away_origin = maxf(_away_origin, origin.distance_to(_left_origin))
 	if _away >= JUMP_SECONDS:
+		_late = _left
+		_late_age = _away
 		_back()
 		_rest = 0.0
 		return false
@@ -340,6 +460,7 @@ func _back() -> void:
 	_away = 0.0
 	_away_frames = 0
 	_away_degrees = 0.0
+	_away_origin = 0.0
 
 ## The minute so far: how much of it had gaze, and what the gaze pinches did.
 func _flush() -> void:
@@ -352,6 +473,7 @@ func _flush() -> void:
 		"max_drag_degrees": minute.max_drag_degrees, "unfocused_ms": minute.unfocused_ms,
 		"strays": minute.strays, "longest_stray_frames": minute.longest_stray_frames, "max_stray_degrees": minute.max_stray_degrees,
 		"stray_filter_ms": int(minute.filter_seconds * 1000.0),
+		"origin_strays": minute.origin_strays, "max_stray_origin_mm": minute.max_stray_origin_mm, "late_strays": minute.late_strays,
 		"jitter_mdeg": int(round(1000.0 * minute.raw_turn / maxf(minute.rest_frames, 1))),
 		"smoothed_jitter_mdeg": int(round(1000.0 * minute.smoothed_turn / maxf(minute.rest_frames, 1)))})
 
@@ -360,10 +482,16 @@ static func _fresh_minute() -> Dictionary:
 		"system_frames": 0, "system_missing_frames": 0, "system_open_highs": 0,
 		"runtime_presses": 0, "gaze_gaps": 0, "longest_gap_ms": 0, "joint_missing_frames": 0, "max_drag_degrees": 0.0, "unfocused_ms": 0,
 		"strays": 0, "longest_stray_frames": 0, "max_stray_degrees": 0.0, "filter_seconds": 0.0,
+		"origin_strays": 0, "max_stray_origin_mm": 0, "late_strays": 0,
 		"rest_frames": 0, "raw_turn": 0.0, "smoothed_turn": 0.0}
 
-## Never restarts: there is no guard any more.
-func tick(_delta: float, _focused: bool) -> bool: return false
+## True once, when nobody selected with a hand within HAND_GUARD_SECONDS of setting the eyes aside:
+## they point again. Only focused time counts.
+func tick(delta: float, focused: bool) -> bool:
+	if not awaiting_hand() or not focused or not is_finite(delta): return false
+	_guard += clampf(delta, 0.0, 0.1)
+	if _guard < HAND_GUARD_SECONDS: return false
+	return choose(true, "no_hand_selection")
 
 ## The run's first select along a tracked ray (main.gd): logs which input made it.
 func confirm(source: String, provider: String, gaze: bool) -> void:
@@ -374,6 +502,6 @@ func confirm(source: String, provider: String, gaze: bool) -> void:
 
 func snapshot() -> Dictionary:
 	return {"state": ["off", "unavailable", "on"][state], "system_pinch": system_pinch,
-		"confirmed": confirmed, "elapsed_ms": int(_elapsed * 1000.0),
+		"confirmed": confirmed, "paused": paused, "hand_confirmed": _hand_confirmed, "elapsed_ms": int(_elapsed * 1000.0),
 		"gaze_seen": _gaze_reported, "driving": _driving.keys().filter(func(hand): return _driving[hand]),
 		"permission": _granted(), "minute": _minute.duplicate()}

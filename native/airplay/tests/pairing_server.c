@@ -17,7 +17,9 @@ static void show_pin(void *ctx, char *value) {
     /* Synthetic host-only code, sent over the fixture pipe, never a device credential. */
     printf("PIN %s\n", value); fflush(stdout);
 }
+static raop_t *profiled;
 static void deny_media(void *ctx, char *id, char *model, char *name, bool *allowed) {
+    airplay_configure_sender(profiled, model);
     *allowed = false; /* Stop after access control; this fixture does not stream media. */
 }
 static int mirror_codec(void *ctx, video_codec_t codec) { return codec == VIDEO_CODEC_H264 ? 0 : -1; }
@@ -75,6 +77,7 @@ int main(int argc, char **argv) {
     callbacks.report_client_request = deny_media;
     raop_t *server = raop_init(&callbacks);
     if (!server) return 3;
+    profiled = server;
     raop_set_log_callback(server, log_error, NULL);
     raop_set_log_level(server, LOGGER_ERR);
     if (raop_init2(server, 0, "02:00:00:00:00:01", argv[1]) < 0) return 4;

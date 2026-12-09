@@ -99,7 +99,8 @@ internal data class PlaybackFailure(
             val detail = if (typed is org.json.JSONException) "Invalid server response"
                 else if (typed !== cloud && typed !== server) typed.message.orEmpty()
                 else cloud?.detail?.ifBlank { cloud.message.orEmpty() } ?: typed.message.orEmpty()
-            return PlaybackFailure(reason, stage, detail, server?.httpStatus ?: cloud?.httpStatus ?: 0,
+            val named = server?.mediaType.orEmpty().let { if (it.isEmpty() || typed !== server) detail else "$detail, Content-Type $it" }
+            return PlaybackFailure(reason, stage, named, server?.httpStatus ?: cloud?.httpStatus ?: 0,
                 sourceCode = cloud?.reason ?: server?.code ?: smb?.let { "SMB 0x%08X".format(it.ntStatus) }.orEmpty(),
                 exceptionType = typed.javaClass.simpleName)
         }

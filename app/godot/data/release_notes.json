@@ -2,6 +2,168 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.13",
+      "date": "2026-12-09",
+      "title": {
+        "zh": "AI 人像透视、投屏与播放改善",
+        "zh_Hant": "AI 人像透視、投放與播放改善",
+        "en": "AI portrait passthrough, AirPlay, and playback improvements",
+        "ja": "AI人物パススルー、AirPlay、再生の改善"
+      },
+      "items": [
+        {
+          "id": "ai-portrait-matting-processor",
+          "text": {
+            "zh": "AI 人像透视新增「抠图模型推理位置」。视频和网页可选 CPU 或 GPU，Quest 2、PICO 4 等旧款默认用 CPU，其抠图帧率上限由 15 提至 30 fps。调整自动降档，减少刚开启透视时过早限帧。",
+            "zh_Hant": "AI 人像透視新增「摳圖模型推理位置」。影片和網頁可選 CPU 或 GPU，Quest 2、PICO 4 等較舊機型預設使用 CPU，摳圖影格率上限由 15 提升至 30 fps。調整自動降檔，減少剛開啟透視時過早限制影格率。",
+            "en": "AI portrait passthrough adds Matting model runs on. Choose CPU or GPU for videos and web pages. Older headsets such as Quest 2 and PICO 4 default to CPU, with a 30 fps matting cap instead of 15 fps. Adjusted automatic throttling to avoid lowering the cap too soon after enabling passthrough.",
+            "ja": "AI 人物パススルーに「切り抜きモデルの実行先」を追加しました。動画とウェブでCPUかGPUを選べます。Quest 2やPICO 4などの旧機種はCPUが既定で、切り抜きの上限が15 fpsから30 fpsになります。パススルーの開始直後に上限が下がりすぎないよう、自動調整も見直しました。"
+          }
+        },
+        {
+          "id": "account-system-keyboard",
+          "text": {
+            "zh": "在支持系统输入法的头显上，绑定媒体服务器或用账号密码登录网盘时，可切换到系统输入法输入中文。服务器地址里的全角冒号会自动转换。",
+            "zh_Hant": "在支援系統輸入法的頭戴裝置上，綁定媒體伺服器或用帳號密碼登入網盤時，可切換至系統輸入法輸入中文。伺服器網址中的全形冒號會自動轉換。",
+            "en": "On headsets with a system keyboard, you can switch to it for Chinese input when linking a media server or signing into a cloud drive with a username and password. Full-width colons in server addresses are converted automatically.",
+            "ja": "システムキーボードに対応するヘッドセットでは、メディアサーバーの連携やユーザー名・パスワードでのクラウドストレージへのログイン時に切り替えて中国語を入力できます。サーバーアドレスの全角コロンは自動変換されます。"
+          }
+        },
+        {
+          "id": "pico-space-pro-eye-pointing-switch",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO Space Pro 的「设置 → 操作 → 手势」新增「眼动操作（测试）」，可临时关闭眼动指向。20 秒内未点选菜单按钮，或重启应用时，会自动恢复。",
+            "zh_Hant": "PICO Space Pro 的「設定 → 操作 → 手勢」新增「眼動操作（測試）」，可暫時關閉眼動指向。20 秒內未點選選單按鈕，或重新啟動應用程式時，會自動恢復。",
+            "en": "On PICO Space Pro, Eye pointing (beta) in Settings → Controls → Hand tracking temporarily turns off eye pointing. It resumes automatically if no menu button is selected within 20 seconds or when the app restarts.",
+            "ja": "PICO Space Proの「設定 → 操作 → ハンドトラッキング」に「視線操作（テスト）」を追加しました。視線操作を一時停止でき、20秒以内にメニューのボタンを選ばなかった場合やアプリを再起動した場合は自動で復帰します。"
+          }
+        },
+        {
+          "id": "qiyu-sharp-display-picture-quality",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "奇遇开启「清晰显示」时，可使用锐化、降噪、超分和黑白胶片。补帧和 Anime4K 仍需使用兼容的合成层。",
+            "zh_Hant": "奇遇開啟「清晰顯示」時，可使用銳化、降噪、超解析度和黑白底片。補幀和 Anime4K 仍須使用相容的合成層。",
+            "en": "On QIYU with Sharp display enabled, sharpening, denoising, upscaling, and the black-and-white film effect are available. Frame interpolation and Anime4K still require a compatible composition layer.",
+            "ja": "奇遇で「高精細表示」が有効なときに、シャープ、ノイズ除去、超解像、白黒フィルムを使えるようになりました。フレーム補間とAnime4Kには対応するコンポジションレイヤーが必要です。"
+          }
+        },
+        {
+          "id": "web-browser-window-size-slider",
+          "text": {
+            "zh": "网页设置新增「窗口大小」滑杆，可实时缩放浮动网页窗口。尺寸上限从 4.5 米提高到 6.75 米，每个窗口独立记忆大小。",
+            "zh_Hant": "網頁設定新增「視窗大小」滑桿，可即時縮放浮動網頁視窗。尺寸上限從 4.5 公尺提高到 6.75 公尺，每個視窗獨立記憶大小。",
+            "en": "Web settings add a Window size slider for resizing floating browser windows in real time. The maximum size has increased from 4.5 to 6.75 m, and each window remembers its size.",
+            "ja": "ウェブ設定に「ウィンドウサイズ」スライダーを追加しました。フローティングウィンドウのサイズをその場で変更できます。サイズの上限は4.5 mから6.75 mに拡大し、ウィンドウごとにサイズを記憶します。"
+          }
+        },
+        {
+          "id": "late-hardware-frames-composition",
+          "text": {
+            "zh": "合成层硬解会显示略迟到达的已解码画面，减少高负载视频卡顿。已在 Quest 2 用高帧率 HEVC 验证，Space Pro 的 8K60 AV1 待实测。",
+            "zh_Hant": "合成層硬體解碼會顯示稍晚到達的已解碼畫面，減少高負載影片卡頓。已在 Quest 2 用高影格率 HEVC 驗證，Space Pro 的 8K60 AV1 待實測。",
+            "en": "Hardware-decoded video on a composition layer can now show slightly late frames, reducing stutter on demanding sources. Tested with high-frame-rate HEVC on Quest 2. Space Pro 8K60 AV1 still awaits device testing.",
+            "ja": "コンポジションレイヤーでハードウェアデコードした映像は、少し遅れたフレームも表示して、負荷の高い動画のカクつきを抑えます。Quest 2で高フレームレートのHEVCを確認済みです。Space Proでの8K60 AV1は実機確認待ちです。"
+          }
+        },
+        {
+          "id": "mac-airplay-mirroring",
+          "text": {
+            "zh": "改善 Mac 使用 AirPlay 镜像时的黑屏问题。Mac 按最高 1080p 协商，首次协商失败可按提示重新开始镜像。",
+            "zh_Hant": "改善 Mac 使用 AirPlay 鏡像輸出時的黑畫面問題。Mac 以最高 1080p 協商，首次協商失敗時可依提示重新開始鏡像輸出。",
+            "en": "To address black screens when mirroring a Mac over AirPlay, the receiver now offers up to 1080p. If the first connection fails to negotiate video, follow the prompt to restart screen mirroring.",
+            "ja": "MacのAirPlayミラーリング時の黒画面を改善するため、受信側は最大1080pを通知します。初回の映像接続に失敗した場合は、案内に従ってミラーリングを開始し直してください。"
+          }
+        },
+        {
+          "id": "media-server-text-type-compatibility",
+          "text": {
+            "zh": "改善飞牛影视等媒体服务器的播放兼容性。被服务器标成文本的视频也可尝试播放。拒绝响应时会显示具体类型，便于排查。",
+            "zh_Hant": "改善飛牛影視等媒體伺服器的播放相容性。被伺服器標為文字的影片也可嘗試播放。拒絕回應時會顯示具體類型，方便排查。",
+            "en": "Improved playback compatibility with fnOS Media and other media servers. The player can try playing videos labeled as text by the server. Rejected responses now show their content type for troubleshooting.",
+            "ja": "fnOS Mediaなどのメディアサーバーとの再生互換性を改善しました。サーバーがテキストとして返した動画も再生を試みます。応答を拒否した場合は、調査用にコンテンツタイプを表示します。"
+          }
+        },
+        {
+          "id": "pico-focused-web-gaze-dot",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO Space Pro 网页聚焦时隐藏眼动光点，捏住时显示。视线移到底栏位置才会唤出底栏。选「聚焦自由区域」后，看着一角捏住，再看向对角松手即可框选。",
+            "zh_Hant": "PICO Space Pro 的網頁聚焦時會隱藏眼動光點，捏住時顯示。視線移到底部工具列的位置才會叫出工具列。選擇「聚焦自由區域」後，看著一角捏住，再看向對角鬆手即可框選。",
+            "en": "On PICO Space Pro, the gaze dot is hidden over focused web pages and appears while you hold a pinch. Look at the toolbar area to reveal the toolbar. With Focus free region, look at one corner and hold a pinch, then look at the opposite corner and release.",
+            "ja": "PICO Space Proでウェブページをフォーカス表示すると、ページ上の視線ポインターは非表示になり、ピンチ中だけ表示されます。下部ツールバーの位置を見るとツールバーが現れます。「自由範囲にフォーカス」では、片方の角を見てピンチし、対角を見て指を離すと範囲を選べます。"
+          }
+        },
+        {
+          "id": "pico-gaze-hand-lock-and-unlock",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "改善 PICO Space Pro 眼动下的手势锁定。锁定时需持续看着按钮并捏住。手放在腿上也能连捏两下或捏住唤出解锁标记，再看着标记捏住解锁。",
+            "zh_Hant": "改善 PICO Space Pro 眼動操作下的手勢鎖定。鎖定時須持續看著按鈕並捏住。手放在腿上也能連捏兩下或捏住叫出解鎖標記，再看著標記捏住解鎖。",
+            "en": "PICO Space Pro now requires looking at the hand-lock button throughout the pinch hold. To unlock with your hand resting in your lap, pinch twice or hold a pinch to show the marker, then look at it and pinch and hold.",
+            "ja": "PICO Space Proの視線操作で手の操作をロックする際は、ボタンを見たままピンチを維持します。手を膝に置いたままでも、2回ピンチするかピンチを維持して解除マーカーを表示し、マーカーを見ながらピンチを維持すると解除できます。"
+          }
+        },
+        {
+          "id": "pico-space-pro-gaze-spike-filter",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "进一步过滤 PICO Space Pro 的短暂眼动异常，减少指针和悬停高亮突然跳开。",
+            "zh_Hant": "進一步過濾 PICO Space Pro 的短暫眼動異常，減少指標和懸停反白突然跳開。",
+            "en": "Improved filtering of brief gaze tracking glitches on PICO Space Pro, reducing sudden jumps in the pointer and hover highlight.",
+            "ja": "PICO Space Proで一瞬の視線トラッキング異常をより効果的に除去し、ポインターやホバー時のハイライトの急な飛びを抑えました。"
+          }
+        },
+        {
+          "id": "pico-space-pro-pip-ai-passthrough",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "改善 PICO Space Pro 较新系统上同时开启画中画和 AI 透视时的 VR 视频渲染性能。",
+            "zh_Hant": "改善 PICO Space Pro 較新系統上同時開啟子母畫面和 AI 透視時的 VR 影片算繪效能。",
+            "en": "Improved VR video rendering on newer PICO Space Pro system builds when picture-in-picture and AI passthrough are both enabled.",
+            "ja": "新しいシステムビルドのPICO Space Proで、ピクチャーインピクチャーとAIパススルーを同時に有効にした場合のVR動画の描画性能を改善しました。"
+          }
+        },
+        {
+          "id": "qiyu-sharp-display-launch-recovery",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "改善奇遇「清晰显示」的启动保护。连续两次启动初期闪退才会自动关闭，并保留闪退日志。",
+            "zh_Hant": "改善奇遇「清晰顯示」的啟動保護。連續兩次在啟動初期閃退才會自動關閉，並保留閃退記錄。",
+            "en": "QIYU Sharp display now turns off automatically only after two consecutive early startup crashes. Crash logs are kept for diagnosis.",
+            "ja": "奇遇の「高精細表示」の起動時保護を改善しました。起動直後に2回連続でクラッシュした場合に自動で無効化し、クラッシュログを保存します。"
+          }
+        },
+        {
+          "id": "qiyu-mix-color-passthrough-black-screen",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "修复奇遇 MIX 彩色透视因缺少镜头校准而可能黑屏的问题。彩色无法开启时自动切回黑白。已有彩色画面反馈，画面比例仍在核查，诊断日志新增镜头与投影信息。",
+            "zh_Hant": "修正奇遇 MIX 彩色透視因缺少鏡頭校正資料而可能出現黑畫面的問題。彩色無法開啟時會自動切回黑白。已收到彩色畫面的回報，畫面比例仍在核查，診斷記錄新增鏡頭與投影資訊。",
+            "en": "Fixed a possible black screen on QIYU MIX color passthrough when lens calibration is missing. If color cannot start, passthrough falls back to monochrome. Color output has been reported on a headset. Image scale is still being investigated, with lens and projection details now included in diagnostics.",
+            "ja": "奇遇MIXのカラーパススルーで、レンズのキャリブレーション情報が得られず黒画面になることがある問題を修正しました。カラー表示を開始できない場合はモノクロに戻ります。実機でカラー表示の報告があり、映像のスケールは引き続き調査中です。診断ログにレンズと投影の情報を追加しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.12",
       "date": "2026-12-08",
       "title": {

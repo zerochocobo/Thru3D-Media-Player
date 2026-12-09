@@ -2,6 +2,8 @@ extends SceneTree
 const Main := preload("res://scripts/main.gd")
 const Lock := preload("res://scripts/viewing_hand_lock.gd")
 const Gesture := preload("res://scripts/hand_lock_gesture.gd")
+const GazeUnlock := preload("res://scripts/hand_lock_gaze.gd")
+const GazePinch := preload("res://scripts/gaze_pinch.gd")
 const Watch := preload("res://scripts/wrist_watch_logic.gd")
 const Menu := preload("res://scripts/player_menu.gd")
 const Hand := preload("res://scripts/hand_pointer.gd")
@@ -20,6 +22,7 @@ class Harness extends Main:
 	func _active_menu() -> Node3D: return test_menu if test_menu else (player_menu if player_menu and player_menu.visible else null)
 	func _vr_passthrough_active() -> bool: return false
 	func _controller_allowed(hand: String) -> bool: return force_action_route or super(hand)
+	func _media_move_anchor(_viewer: Node3D, _ray: Variant) -> Variant: return null
 	func _process_stick_input(left: Vector2, right: Vector2, _delta: float) -> String:
 		polled_sticks = [left, right]; return ""
 
@@ -403,8 +406,130 @@ func browser_cases() -> void:
 	XRServer.remove_tracker(optical); XRServer.remove_tracker(aim)
 	main.recent_menu = null; main.xr_origin.free(); viewer.free(); main.free(); library.free(); platform.free()
 
+## The eyes' unlock mark by itself.
+func gaze_mark_cases() -> void:
+	var g := GazeUnlock.new()
+	var ahead := [Vector3.ZERO, Vector3.FORWARD]
+	var run := func(ray: Variant, down: bool, frames: int) -> bool:
+		var done := false
+		for i in frames: done = g.update(ray, {"right_hand": down}, Transform3D.IDENTITY, 1.0, 0.02) or done
+		return done
+	run.call(ahead, true, 5); run.call(ahead, false, 150)
+	check(not g.shown, "One short pinch while locked stays silent")
+	run.call(ahead, true, 5); run.call(ahead, false, 10); run.call(ahead, true, 2)
+	check(g.shown, "Two pinches bring up the mark")
+	var mark := [Vector3.ZERO, g.target.origin.normalized()]
+	check(Vector3.FORWARD.angle_to(mark[1]) > GazeUnlock.APART, "The mark comes up away from the eyes")
+	check(not run.call(mark, true, 100) and g.progress == 0.0, "The pinch that brought it up cannot unlock")
+	run.call(mark, false, 5); run.call(mark, true, 20)
+	check(g.holding and g.progress > 0.0, "A new pinch on the mark fills the ring")
+	run.call(ahead, true, 5)
+	check(g.holding, "A blink keeps the hold")
+	run.call(ahead, true, 20)
+	check(not g.holding and not run.call(mark, true, 100), "Looking away loses it, and the same pinch cannot resume")
+	run.call(mark, false, 5)
+	check(not run.call(mark, true, 40) and run.call(mark, true, 15) and not g.shown, "A second on the mark unlocks")
+	g.reset(); run.call(ahead, true, 30)
+	check(g.shown, "One held pinch brings up the mark too")
+	run.call(ahead, false, 210)
+	check(not g.shown, "An unused mark goes away")
+	g.reset(); g.offer(mark, Transform3D.IDENTITY, 1.0)
+	check(g.target.origin.y > 0.0, "Eyes already where the mark goes: it comes up above instead")
+
+## Space Pro: the eyes aim, the runtime's click pinches, the hands lie in the lap.
+func gaze_cases() -> void:
+	var library := Library.new(); root.add_child(library)
+	var platform := BrowserFixture.Platform.new(); library.attach_platform(platform); library.toggle()
+	library._activate(Library.NAV_BASE + Library.Section.WEB); library.set_process(false)
+	var browser: RefCounted = library.web_browser; browser.open("https://example.com/page"); browser.tick()
+	var page: Node3D = browser.windows[1]; page.set_process(false)
+	var footer: Node3D = page.effect_controls
+	var main := Harness.new(); var viewer := Viewer.new(); main.video = viewer
+	main.recent_menu = library; main.test_menu = page
+	main.xr_origin = XROrigin3D.new(); root.add_child(main.xr_origin)
+	main.xr_camera = XRCamera3D.new(); main.xr_origin.add_child(main.xr_camera); main.xr_camera.position.y = 1.6
+	for side in ["left_hand", "right_hand"]: main.hand_pointers[side] = Hand.new()
+	main.hand_lock.connect_browser()
+	var indicator := Lock.Indicator.new(); root.add_child(indicator); main.hand_lock.indicator = indicator
+	main.gaze_pinch.state = GazePinch.ON; main.gaze_pinch.system_pinch = true
+	main.gaze_pinch._minute = GazePinch._fresh_minute()
+	var eyes := XRPositionalTracker.new(); eyes.name = GazePinch.TRACKER; eyes.type = XRServer.TRACKER_HEAD
+	XRServer.add_tracker(eyes)
+	var click := XRControllerTracker.new(); click.name = "right_hand"
+	click.set_tracker_profile("/interaction_profiles/ext/hand_interaction_ext")
+	click.set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(0.1, 0.8, -0.2)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	click.set_input("trigger_click", false); XRServer.add_tracker(click)
+	var look := func(target: Vector3, down: bool, frames: int) -> void:
+		var head: Vector3 = main.xr_camera.global_position
+		eyes.set_pose("default", Transform3D(Basis.looking_at((target - head).normalized()), head), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		click.set_input("trigger_click", down)
+		for i in frames: main._update_hand_input(0.02)
+	footer.sync(1000); footer._activate(footer.CHROME); footer.sync(1000); footer.visible = true
+	# Focus free region from the lap: pinch on one corner, look at the other, let go.
+	var box := func(target: Vector3, down: bool, frames: int) -> void:
+		for i in frames:
+			look.call(target, down, 1); main._update_menu_pointer("right_hand"); footer.visible = true
+	var region: Vector3 = footer._buttons.filter(func(b): return b.target == footer.FOCUS)[0].node.global_position
+	box.call(region, false, 5); box.call(region, true, 3); box.call(region, false, 3)
+	check(page.selecting, "The eyes and a pinch ask for a focus box")
+	var corner: Vector3 = page.page_world_point(Vector2(0.3, 0.3))
+	box.call(corner, false, 5); box.call(corner, true, 5); box.call(page.page_world_point(Vector2(0.7, 0.7)), true, 10)
+	check(page.selection.has_area() and page.selection.end.x > 0.6, "The box follows the eyes while the pinch is held")
+	box.call(page.page_world_point(Vector2(0.7, 0.7)), false, 3)
+	check(page.is_focused() and not page.selecting, "Letting go focuses the region with both hands in the lap")
+	browser.focus_regions.erase(page.focus_tab()); page.refresh(); footer.sync(1000); footer.visible = true
+	box.call(page.page_layout().pose.origin, false, 3)
+	var button: Vector3 = footer._buttons.filter(func(b): return b.target == footer.HAND_LOCK)[0].node.global_position
+	var layout: Dictionary = page.page_layout()
+	var middle: Vector3 = layout.pose.origin
+	look.call(middle, false, 5)
+	check(main.gaze_pinch.drives("right_hand") and main.hand_lock.source("right_hand") == Lock.Source.UNKNOWN, "A hand without joints is no controller once the eyes point")
+	look.call(button, true, 3); look.call(button, false, 5)
+	check(not main.hand_lock.locked, "One click on the lock does nothing")
+	# The pinch stays closed and its ray frozen on the button, but the eyes have moved on.
+	look.call(button, true, 10); look.call(middle, true, 100)
+	check(not main.hand_lock.locked and main.hand_lock.panel_capture.is_empty(), "A glance at the lock cannot lock however long the click lasts")
+	look.call(middle, false, 5)
+	var joints := hand_tracker(); joints.name = "/user/hand_tracker/right"
+	joints.has_tracking_data = true; joints.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	XRServer.add_tracker(joints)
+	var fingers := func(ratio: float) -> void:
+		var knuckle := Vector3(0.15, 0.8, -0.3); var tip := knuckle + Vector3(0, 0, -0.09)
+		var points := [tip + Vector3(0.09 * ratio, 0, 0), tip, knuckle, knuckle.lerp(tip, 0.36), knuckle.lerp(tip, 0.7)]
+		for i in Hand.JOINTS.size():
+			joints.set_hand_joint_flags(Hand.JOINTS[i], Hand.POSITION_FLAGS)
+			joints.set_hand_joint_transform(Hand.JOINTS[i], Transform3D(Basis.IDENTITY, points[i]))
+	fingers.call(0.8); look.call(button, false, 5); look.call(button, true, 100)
+	check(not main.hand_lock.locked, "A click from a flat hand cannot lock")
+	look.call(button, false, 5); fingers.call(0.1); look.call(button, true, 60)
+	check(main.hand_lock.effective() and main.hand_lock.gaze_recovery.shown, "A held pinch under steady eyes locks and shows the way back")
+	main._update_hand_input(0.02)
+	check(indicator.visible and not indicator.line.visible and not indicator.cursor.visible, "The mark shows without a beam from the eyes")
+	var mark: Vector3 = main.hand_lock.gaze_recovery.target.origin
+	var events: int = platform.pointers.size()
+	look.call(mark, true, 100)
+	check(main.hand_lock.locked, "The pinch that locked cannot unlock")
+	look.call(middle, false, 250)
+	check(main.hand_lock.locked and not main.hand_lock.gaze_recovery.shown, "Left alone the mark goes and the lock stays")
+	# Hands in the lap, and no joints: two pinches, look at the mark, hold.
+	XRServer.remove_tracker(joints)
+	for down in [true, false, true, false]: look.call(middle, down, 8)
+	check(main.hand_lock.gaze_recovery.shown and platform.pointers.size() == events, "Two pinches from the lap bring up the mark and reach no page")
+	mark = main.hand_lock.gaze_recovery.target.origin
+	look.call(mark, false, 25); look.call(mark, true, 60)
+	check(not main.hand_lock.locked and not browser.hand_locked, "Looking at the mark and holding unlocks without a controller")
+	check(not indicator.visible, "The mark goes once unlocked")
+	look.call(middle, true, 10)
+	check(platform.pointers.size() == events, "The unlocking pinch does not run on into the page")
+	click.set_tracker_profile("/interaction_profiles/bytedance/pico4_controller")
+	check(main.hand_lock.source("right_hand") == Lock.Source.CONTROLLER, "A real controller is still one")
+	browser.close()
+	XRServer.remove_tracker(eyes); XRServer.remove_tracker(click)
+	indicator.free(); main.recent_menu = null; main.xr_origin.free(); viewer.free(); main.free(); library.free(); platform.free()
+
 func _run() -> void:
 	gesture_cases(); wrist_cases(); cancellation_cases(); integration_cases(); browser_cases()
+	gaze_mark_cases(); gaze_cases()
 	for failure in failures: push_error(failure)
 	print("Viewing hand lock: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

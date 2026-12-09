@@ -153,6 +153,19 @@ class NoPinProtocolTest(ProtocolServerTest):
     def test_open_mode_does_not_challenge_media_access(self):
         self.assertEqual(self.request(PasswordProtocolTest.setup, method="SETUP", path="/stream")[0], 200)
 
+    def test_only_a_mac_is_offered_a_1080_screen(self):
+        def offered():
+            display = self.request(None, method="GET", path="/info")[1]["displays"][0]
+            self.assertEqual((display["width"], display["height"]), (display["widthPixels"], display["heightPixels"]))
+            return display["widthPixels"], display["heightPixels"]
+        self.assertEqual(offered(), (1920, 1920))
+        for model, height in (("Mac16,10", 1080), ("iPhone16,2", 1920), ("MacBookPro18,1", 1080),
+                              ("iPad14,3", 1920), ("iMac21,1", 1080), ("AppleTV6,2", 1920)):
+            with self.subTest(model=model):
+                setup = dict(PasswordProtocolTest.setup, model=model)
+                self.assertEqual(self.request(setup, method="SETUP", path="/stream")[0], 200)
+                self.assertEqual(offered(), (1920, height))
+
     def test_both_services_advertise_no_password(self):
         self.assertEqual(self.advertisement["airplay_pw"], "false")
         self.assertEqual(self.advertisement["raop_pw"], "false")

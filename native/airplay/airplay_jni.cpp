@@ -21,6 +21,7 @@ struct Server {
     JavaVM* vm{}; jobject listener{}; jmethodID event{}, packet{};
     raop_t* raop{}; dnssd_t* dns{}; std::atomic<bool> closing{false};
     bool password_required = false;
+    int offered_height = 1920; // only touched on the httpd thread
     std::mutex clients_mutex; std::vector<std::string> clients;
 };
 struct Env {
@@ -79,7 +80,13 @@ void protocolLog(void* cls, int level, const char* message) {
     __android_log_write(ANDROID_LOG_ERROR, "Thru3D-Airplay", message);
     event(static_cast<Server*>(cls), "protocol_error", plain(message, 96));
 }
-double initialVolume(void*) { return 0.0; }
+// Upstream asks for this while answering /info, which carries the screen size: the trail then shows
+// whether a Mac read the size before or after it named its model.
+double initialVolume(void* cls) {
+    auto s = static_cast<Server*>(cls);
+    event(s, "display_offer", "1920x" + std::to_string(s->offered_height));
+    return 0.0;
+}
 const char* password(void* cls, int* length) {
     return airplay_access_password(static_cast<Server*>(cls)->password_required, length);
 }
@@ -91,7 +98,9 @@ int codec(void* cls, video_codec_t c) {
 // The model (iPhone14,2) tells which sender a failed cast came from; never its id or the owner's device name.
 void admit(void* cls, char*, char* model, char*, bool* allowed) {
     *allowed = true;
-    event(static_cast<Server*>(cls), "client_model", plain(model, 32));
+    auto s = static_cast<Server*>(cls);
+    s->offered_height = airplay_configure_sender(s->raop, model);
+    event(s, "client_model", plain(model, 32));
 }
 void registered(void* cls, const char*, const char* key, const char*) {
     auto s = static_cast<Server*>(cls); if (!key || strlen(key) > 128) return;

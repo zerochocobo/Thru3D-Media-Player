@@ -280,7 +280,8 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 	source = next_source
 	provider = next_provider
 	var was_tracked := ray != null
-	if next_ray != null and source == "hand" and not native and was_tracked and not changed:
+	# A runtime's click on our own joint ray (gaze_pinch.gd hand_sample) asks for the joint ray's filter.
+	if next_ray != null and source == "hand" and (not native or input.get("smooth", false)) and was_tracked and not changed:
 		var half := RAY_HALF_LIFE * float(input.get("scale", 1.0))
 		ray = [_decay(ray[0], next_ray[0], half), _decay(ray[1], next_ray[1], RAY_HALF_LIFE).normalized()]
 	else:

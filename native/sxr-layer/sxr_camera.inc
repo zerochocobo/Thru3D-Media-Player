@@ -4,9 +4,11 @@
 // e.g. without android.permission.CAMERA.
 volatile uint8_t *camera_enable = nullptr;  // gEnableCameraLayer: SXR's warp thread runs the cameras while set
 volatile uint8_t *camera_manager = nullptr; // gSvrCameraManager
-constexpr int kCameraDevice = 0x8, kCameraRaw = 0x14, kCameraTwoPass = 0x15, kCameraPartial = 0x1c, kCameraOk = 0x222,
-              kCameraInitialized = 0x49c, kCameraLeftEye = 0x5e0, kCameraRightEye = 0x708, kCameraFrameCalibration = 0xda2;
-constexpr int64_t kCameraPatienceMs = 15000;
+constexpr int kCameraDevice = 0x8, kCameraUndistort = 0x11, kCameraRaw = 0x14, kCameraTwoPass = 0x15, kCameraPartial = 0x1c, kCameraOk = 0x222,
+              kCameraSize = 0x488, kCameraInitialized = 0x49c, kCameraLeftEye = 0x5e0, kCameraRightEye = 0x708, kCameraSensor = 0xd70,
+              kCameraIntrinsics = 0xda0, kCameraDeviceCalibration = 0xda1, kCameraFrameCalibration = 0xda2;
+constexpr int kSensorSize = 0xd0;
+constexpr int64_t kCameraPatienceMs = 15000, kCalibrationPatienceMs = 1000;
 jobject camera_layers[2] = {};
 std::atomic<bool> camera_failed{false};
 int64_t camera_waiting_since = 0, camera_unwrapped = 0;
@@ -146,6 +148,43 @@ void turn_eyes() {
     }
 }
 
+// The lenses as the camera service describes them, which iQIYI's own passthrough reads too, and how SXR is set to
+// project them: to tell from a user's log why the room looks too large or too small.
+void log_lenses() {
+    const uint32_t count = *(volatile uint32_t *)(camera_manager + kCameraSensor - 8);
+    auto sensor = *(uint8_t *volatile *)(camera_manager + kCameraSensor);
+    for (uint32_t i = 0; sensor && i < count && i < 4; ++i, sensor = *(uint8_t *volatile *)(sensor + 8)) {
+        auto size = (const int32_t *)(sensor + kSensorSize);
+        auto d = (const double *)(sensor + kSensorSize + 8); // cx cy fx fy, then the distortion
+        auto pose = (const double *)(sensor + 0x68);         // rotation xyzw, position
+        LOGI("camera: lens %u %dx%d c=%.1f,%.1f f=%.1f,%.1f k=%.4f,%.4f,%.4f,%.4f,%.4f,%.4f p=%.4f,%.4f model=%d "
+             "at %.4f,%.4f,%.4f turn %.3f,%.3f,%.3f,%.3f",
+             i, size[0], size[1], d[0], d[1], d[2], d[3], d[5], d[6], d[7], d[8], d[9], d[10], d[12], d[13],
+             *(const int32_t *)(sensor + 0x148), pose[4], pose[5], pose[6], pose[0], pose[1], pose[2], pose[3]);
+    }
+    LOGI("camera: projection vst=%d mesh=%.0fx%.0f depth=%.3f", camera_manager[0x1b], *(volatile float *)(camera_manager + 0x480),
+         *(volatile float *)(camera_manager + 0x484), *(volatile float *)(camera_manager + 0x770));
+}
+
+// SXR waits for the lens calibration that comes with a frame, which the MIX's colour cameras never give. Let it
+// go by the one it read when it opened them. Without either SXR puts up a plain picture where its own
+// perspective cuts it away, and the room is black.
+void calibrate_without_frame() {
+    auto sensor = *(uint8_t *volatile *)(camera_manager + kCameraSensor); // the left one; the right is alike
+    auto frame = (volatile uint16_t *)(camera_manager + kCameraSize);
+    const int32_t *size = camera_manager[kCameraDeviceCalibration] && sensor ? (const int32_t *)(sensor + kSensorSize) : nullptr;
+    const bool known = size && size[0] > 0 && size[0] <= UINT16_MAX && size[1] > 0 && size[1] <= UINT16_MAX;
+    LOGI("camera: no calibration from frames, frame %dx%d, lens %dx%d", frame[0], frame[1], known ? size[0] : 0, known ? size[1] : 0);
+    if (known) {
+        // One eye's picture, in the pixels the lens is described in: SXR only divides by it from here on.
+        frame[0] = uint16_t(size[0]);
+        frame[1] = uint16_t(size[1]);
+        camera_manager[kCameraIntrinsics] = 1;
+    }
+    std::atomic_thread_fence(std::memory_order_seq_cst); // its warp thread goes ahead on the last one
+    camera_manager[kCameraFrameCalibration] = 1;
+}
+
 void unwrap_camera(int64_t now) {
     auto helper = *(uint8_t *volatile *)(camera_manager + kCameraDevice);
     if (!camera_manager[kCameraInitialized] || !helper) return;
@@ -166,11 +205,8 @@ void unwrap_camera(int64_t now) {
         turn_eyes();
         LOGI("camera: unwrapped, library version %d", real->version);
     }
-    // Without calibration from a frame SXR never starts, so call it done. The picture then lacks lens correction.
-    if (now - camera_unwrapped > 3000 && !camera_manager[kCameraPartial] && !camera_manager[kCameraFrameCalibration]) {
-        camera_manager[kCameraFrameCalibration] = 1;
-        LOGI("camera: skipping calibration from frames");
-    }
+    if (now - camera_unwrapped > kCalibrationPatienceMs && !camera_manager[kCameraPartial] && !camera_manager[kCameraFrameCalibration])
+        calibrate_without_frame();
 }
 
 // No picture from the colour cameras: use the tracking ones for the rest of the run.
@@ -225,7 +261,12 @@ bool camera_shows(bool wanted) {
     unwrap_camera(now);
     if (camera_failed) return false;
     if (camera_ok()) {
-        if (camera_waiting_since) LOGI("camera: picture after %lld ms", (long long)(now - camera_waiting_since));
+        // SXR gave up on the lenses, see calibrate_without_frame.
+        if (camera_color && !camera_manager[kCameraUndistort]) { drop_color(now); return false; }
+        if (camera_waiting_since) {
+            LOGI("camera: picture after %lld ms", (long long)(now - camera_waiting_since));
+            if (camera_manager[kCameraDeviceCalibration]) log_lenses();
+        }
         camera_waiting_since = 0;
         return true;
     }

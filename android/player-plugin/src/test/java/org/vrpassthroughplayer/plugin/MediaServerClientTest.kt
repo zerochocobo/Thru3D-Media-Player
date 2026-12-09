@@ -181,6 +181,24 @@ class MediaServerClientTest {
         }
     }
 
+    @Test fun fileLabelledAsTextPlaysAndRefusedPageNamesItsType() {
+        // fnOS log EFYRRC7M: a valid ranged answer was refused for its type alone.
+        for (type in listOf("text/vnd.trolltech.linguist", "text/plain; charset=utf-8")) {
+            Fixture { _, _, _ -> Reply(206, "Content-Range: bytes 0-0/10\r\nContent-Type: $type\r\n", byteArrayOf(1)) }.use { fixture ->
+                val a = MediaServerAccount("id", "test", fixture.url, "")
+                HttpRangeStreamSource(a) { MediaStreamLink(URI(fixture.url), "id") }.use { assertEquals(10L, it.size) }
+            }
+        }
+        Fixture { _, _, _ -> Reply(206, "Content-Range: bytes 0-0/10\r\nContent-Type: Text/HTML; charset=utf-8\r\n", byteArrayOf(1)) }.use { fixture ->
+            val a = MediaServerAccount("id", "test", fixture.url, "")
+            val error = assertThrows(MediaServerFailure::class.java) { HttpRangeStreamSource(a) { MediaStreamLink(URI(fixture.url), "id") } }
+            assertEquals("text/html", error.mediaType)
+            val failure = PlaybackFailure.from(error, "resolving")
+            assertEquals("not_media", failure.reason)
+            assertEquals("Invalid media response, Content-Type text/html", failure.detail)
+        }
+    }
+
     @Test fun archiveRangesAreBoundedAndContinueAcrossWindows() {
         val bytes = ByteArray(4096) { (it % 251).toByte() }
         val ranges = java.util.concurrent.CopyOnWriteArrayList<String>()

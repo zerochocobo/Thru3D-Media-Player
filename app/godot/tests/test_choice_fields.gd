@@ -103,7 +103,7 @@ func _run() -> void:
 	check(menu.rows.size() == 6, "Cancelled group click stays collapsed")
 
 	tap(menu, video_group_target(menu, "alpha"))
-	check(menu.rows.size() == 13 and menu.rows[4].icon == "chevron_down" and not menu.collections.privacy_expanded
+	check(menu.rows.size() == 14 and menu.rows[4].icon == "chevron_down" and not menu.collections.privacy_expanded
 		and menu.rows.slice(5, 7).map(func(row): return row.key) == ["alpha_auto_from_filename", "alpha_keep_background"],
 		"Ray expands only the passthrough settings with both behavior controls at the top")
 	var alpha_row := setting_row(menu, "alpha_profile")
@@ -131,11 +131,17 @@ func _run() -> void:
 	check(interpolation.value == true and interpolation.choices.size() == 2
 		and not str(interpolation.choices[0].hint).is_empty() and interpolation.choices[0].hint != interpolation.choices[1].hint,
 		"Cut-out interpolation follows the edge sliders: on by default, each choice explains its cost")
+	var matte := setting_row(menu, "matte_backend")
+	check(matte.choices.map(func(o): return o.value) == ["gpu", "cpu"] and matte.choices.all(func(o): return not str(o.hint).is_empty())
+		and not str(matte.info).is_empty() and menu.rows.find(matte) == menu.rows.find(alpha_row) + 1,
+		"Where the matting model runs follows the model size: GPU or CPU, each choice explained")
+	tap(menu, target(menu, "matte_backend", "cpu"))
+	check(events.back() == ["matte_backend", "cpu"], "Choosing where the matting model runs reports it")
 	check(not menu.rows.any(func(row): return row.get("key", "") == "alpha_precision"), "AI precision stays hidden")
 	check(alpha_row.choices[1].label.begins_with("320 ") and alpha_row.choices.filter(func(o): return o.label.contains(" ")).size() == 1,
 		"Only the 320 size is marked as the default")
 	tap(menu, video_group_target(menu, "subtitles"))
-	check(menu.rows.size() == 15 and menu._video_settings_expanded.get("alpha") and menu._video_settings_expanded.get("subtitles"),
+	check(menu.rows.size() == 16 and menu._video_settings_expanded.get("alpha") and menu._video_settings_expanded.get("subtitles"),
 		"Subtitle group opens with two collapsed categories beside Alpha")
 	var saved_events := events.size()
 	tap(menu, video_group_target(menu, "alpha"))

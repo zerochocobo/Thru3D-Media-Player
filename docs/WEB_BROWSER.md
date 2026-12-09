@@ -137,3 +137,9 @@ After hiding the floating browser menu, use the toolbar hand-lock button: hold a
 ## 0.19.12 addresses and media-server playback
 
 Address input normalizes full-width punctuation and uses HTTP for eligible local-network addresses without a scheme; malformed addresses produce an error without leaving a hidden browser holding menu input. Emby/Jellyfin web playback can load external ASS/SRT and other supported text subtitles when switching to the native player, with Jellyfin handoff corrected. CPU/GPU depth selection and first-use preparation messages share the video setting; source tests do not establish live-site/account acceptance.
+
+## 0.19.13 floating windows and eye pointing
+
+Web settings provide a per-window Window size slider, applying in real time with a 6.75 m maximum (previously 4.5 m). CPU/GPU portrait matting shares the video preference.
+
+On the supported Space Pro eye-pointing path, focused pages hide the gaze dot while leaving interaction active; holding a pinch shows it, and looking toward the toolbar reveals it. Free-region focus uses look at one corner + pinch, then look at the other corner + release. Mouse/head-pointing behavior is separate. The temporary Eye pointing (beta) control in Settings → Controls → Hand tracking is offered when eye pointing is available, changes immediately without saving/restarting, and restores on the next app launch or after 20 seconds without a successful menu selection. Fallback uses application joint rays and runtime click input; Space Pro usability of that fallback still requires headset testing.

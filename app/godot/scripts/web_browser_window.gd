@@ -35,8 +35,8 @@ const SELECT := 986019
 const MIN_PAGE := Vector2(1.44, 1.44 / Surface.MAX_RATIO)
 const MAX_PAGE := Vector2(2.88, MIN_PAGE.x / Surface.MIN_RATIO)
 const MIN_DISPLAY := RECT.size * 0.6
-# A floating window: about 31° wide at the 8 m distance limit. Push it away for a larger view.
-const MAX_DISPLAY := Vector2(4.5, 4.5)
+# A floating window: about 46° wide at the 8 m distance limit. Push it away for a larger view.
+const MAX_DISPLAY := Vector2(6.75, 6.75)
 const GRIP_ZOOM_RATE := 0.5 # natural-log scale per second at full deflection (≈1.6×)
 # Grip targets hug the frame: wide enough to aim at, without pushing the footer away from the page.
 const RESIZE_OFFSET := Vector2(0.05, 0.05)
@@ -730,6 +730,7 @@ func _depth_preview(key: String, value: Variant) -> void:
 	elif key == "position": depth.position = depth.Position.normalize(value)
 	elif key == "foreground": depth.foreground = depth.Foreground.normalize(value)
 	elif key == "web_curve": browser.curve = Bend.normalize_degrees(value)
+	elif key == WINDOW_SIZE: set_size_percent(float(value), false)
 	elif key == "web_picture_sharpness": browser.picture_preview = {"picture_sharpness": float(value) / 100.0}
 	elif key == "web_picture_denoise": browser.picture_preview = {"picture_denoise": int(value)}
 
@@ -741,6 +742,8 @@ func _depth_changed(key: String, value: Variant) -> void:
 		browser.menu.setting_changed.emit(key, value)
 		for peer in browser.windows.values(): peer.refresh()
 		return
+	if key == WINDOW_SIZE:
+		set_size_percent(float(value), true); refresh(); return
 	if key == "web_login_offer":
 		# Kept with the saved passwords in the browser's own sealed store.
 		browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_offer", "window": window_id, "on": bool(value)}))
@@ -762,10 +765,12 @@ func _draw_depth_settings() -> void:
 	const PITCH := 0.11
 	var group_y := 0.20
 	var curve_y := group_y - PITCH * (7 if depth_expanded else 1) - 0.02
-	var pause_y := curve_y - PITCH
+	# The window's own size, as the player's screen size (the cinema screen sets its own).
+	var size_y := curve_y - (0.0 if on_screen() else PITCH)
+	var pause_y := size_y - PITCH
 	var clarity_y := pause_y - PITCH
 	var logins_y := clarity_y - PITCH - (0.04 if browser.clarity_pending() else 0.0)
-	var bottom := logins_y - 0.13
+	var bottom := logins_y - 0.10
 	var panel := _quad(Vector2(0.98, 0.375 - bottom), Vector3(0.13, (0.375 + bottom) / 2, 0.028), PANEL, 30)
 	add_child(panel); _decorations.append(panel); _pointer_panels.append(panel)
 	var title := _label(I18n.t("Settings"), Vector3(-0.30, 0.325, 0.04), 24)
@@ -807,6 +812,15 @@ func _draw_depth_settings() -> void:
 		"unit": "°", "decimals": 0, "ticks": Bend.TICKS}, Vector2(0.30, curve_y), 0.48, 0.055)
 	for button in _buttons.slice(curve_first):
 		button.node.position.z += 0.038; _depth_overlay_priority(button.node)
+	if not on_screen():
+		var size_title := _label(I18n.t("Window size"), Vector3(-0.30, size_y, 0.04), 20)
+		size_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; size_title.render_priority = 32
+		var size_first := _buttons.size()
+		var low := ceilf(minimum_scale() * 100.0); var high := maxf(low + 1.0, floorf(maximum_scale() * 100.0))
+		depth_choices.field(null, {"key": WINDOW_SIZE, "value": clampf(roundf(global_basis.get_scale().x * 100.0), low, high), "slider": true,
+			"span": Vector3(low, high, 5), "unit": "%", "decimals": 0, "ticks": [100]}, Vector2(0.30, size_y), 0.48, 0.055)
+		for button in _buttons.slice(size_first):
+			button.node.position.z += 0.038; _depth_overlay_priority(button.node)
 	var pause_title := _label(I18n.t("Pause page while opening player"), Vector3(-0.30, pause_y, 0.04), 20)
 	pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; pause_title.render_priority = 32
 	var pause_first := _buttons.size()
@@ -889,7 +903,7 @@ func _draw_picture_settings() -> void:
 ## clear it the same way, and the footer's strength rail clears the open popup (effect controls).
 const PICTURE_HOLD_MS := 250
 const PICTURE_HOLD_KEYS := ["web_picture_quality", "web_picture_sharpness", "web_picture_denoise"]
-const DEPTH_HOLD_KEYS := ["strength", "position", "foreground", "web_curve"]
+const DEPTH_HOLD_KEYS := ["strength", "position", "foreground", "web_curve", WINDOW_SIZE]
 var _picture_nodes: Array[Node3D] = []
 ## The open popup's nodes (picture or settings), which a hold clears.
 var _hold_nodes: Array[Node3D] = []
@@ -1096,7 +1110,33 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 			return true
 		return browser.press(hand, origin, direction, tracked)
 	peer._activate(int(hit.target)); return true
+## A focused region is being watched, and the eyes' dot sits on what they watch. It stays off that
+## page; the pinch still lands there, and shows its dot for as long as it is held, so a seek bar in
+## the page can be dragged. The buttons around the page show the dot as ever.
+## The eyes on this window's focused page are watching it, not pointing at it: their dot rests
+## (eye_dot_rests) and they do not call the footer up, which only the eyes on the footer's own place do.
+func eyes_watch(hand: String) -> bool:
+	return bool(browser.input_host().eye_pointers.get(hand, false)) and is_focused() and not selecting
+func eye_dot_rests(hand: String, origin: Vector3, direction: Vector3) -> bool:
+	if not eye_pointers.get(hand, false) or int(_hover.get(hand, NONE)) != WEB: return false
+	if browser.hand == hand or (pointer_held.is_valid() and pointer_held.call(hand)): return false
+	var peer: Node = browser.windows.get(int(ray_hit(origin, direction).get("window", window_id)), self)
+	return peer.is_focused() and not peer.selecting
+## A focus box is drawn from where the eyes were when the pinch closed to where they look now. The
+## pinch's own ray would stay at the first corner unless the hand travelled half a metre: from a hand
+## in the lap every pinch made an empty box, and the page, waiting for its box, took no other click.
+func _select_ray(hand: String, origin: Vector3, direction: Vector3) -> Array:
+	var eyes: Variant = eye_aims.get(hand) if eye_pointers.get(hand, false) else null
+	return [eyes[0], eyes[1]] if eyes is Array and eyes.size() == 2 else [origin, direction]
+func _selecting_hand(hand: String) -> bool:
+	return browser.windows.values().any(func(peer): return peer.drag.get("hand", "") == hand and peer.drag.kind == SELECT)
+func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool, hit: bool) -> void:
+	super(hand, origin, endpoint, valid, hit)
+	if valid and hit and eye_dot_rests(hand, origin, endpoint - origin): _pointer(hand).dot.visible = false
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	if tracked and _selecting_hand(hand):
+		var aim := _select_ray(hand, origin, direction)
+		origin = aim[0]; direction = aim[1]
 	for peer in browser.windows.values():
 		if peer.effect_controls:
 			peer.effect_controls.observe_ray(hand,origin,direction,tracked)
@@ -1140,7 +1180,8 @@ func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked:
 	for peer in browser.windows.values():
 		if peer.drag.get("hand", "") == hand:
 			if peer.drag.kind == SELECT:
-				var uv: Variant = peer.page_point(origin, direction) if tracked else null
+				var aim := _select_ray(hand, origin, direction)
+				var uv: Variant = peer.page_point(aim[0], aim[1]) if tracked else null
 				if uv != null:
 					peer.selection = Focus.selection(peer.drag.start, uv, peer.page_size); peer.finish_selection()
 				else: peer.end_drag(); peer.selection = Rect2()
@@ -1163,6 +1204,28 @@ func _scale_about_centre(factor: float, pose: Transform3D) -> void:
 	var centre := pose * CENTRE
 	var basis := pose.basis.orthonormalized().scaled(Vector3.ONE * factor)
 	global_transform = Transform3D(basis, centre - basis * CENTRE)
+## Settings slider: this window's scale in percent, about its centre like grip zoom.
+const WINDOW_SIZE := "web_window_size"
+func set_size_percent(percent: float, save: bool) -> void:
+	if on_screen() or not is_finite(percent): return
+	_scale_about_centre(clampf(percent / 100.0, minimum_scale(), maximum_scale()), global_transform)
+	if save: save_layout()
+## The size slider scales its own popup with the window. Keep reading the ray against the
+## pose from the press, or the growing slider would slide away under it and fight the drag.
+var _size_drag_pose: Variant = null
+func project_pointer(origin: Vector3, direction: Vector3, plane: Transform3D, mono: bool = true) -> Variant:
+	var capture: Dictionary = depth_choices.capture
+	if str(capture.get("item", {}).get("key", "")) != WINDOW_SIZE:
+		_size_drag_pose = null; return super(origin, direction, plane, mono)
+	# A new press (its own press point) takes the pose of that moment.
+	if _size_drag_pose == null or _size_drag_pose[0] != capture.get("point"): _size_drag_pose = [capture.get("point"), global_transform]
+	if not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001: return null
+	var input: Array = _interaction_ray(origin, direction) if mono else [origin, direction]
+	var inverse: Transform3D = (_size_drag_pose[1] * plane).affine_inverse()
+	var start: Vector3 = inverse * input[0]
+	var delta: Vector3 = inverse.basis * input[1].normalized()
+	if delta.z >= -0.00001 or start.z <= 0: return null
+	return start + delta * (-start.z / delta.z)
 func adjust_size(amount: float) -> void:
 	if on_screen(): return
 	var factor := clampf(global_basis.get_scale().x + amount, minimum_scale(), maximum_scale())

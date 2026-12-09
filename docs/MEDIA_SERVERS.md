@@ -35,3 +35,9 @@ Baidu Netdisk long reads use up to three connections (the current interval plus 
 ## 0.19.12 remote sources
 
 If a direct remote-media URL fails, Emby, Jellyfin or fnOS can provide a server-mediated read path. 115 filename representation mismatches are handled with more specific playback failures. These compatibility fixes do not bypass authentication, authorization or provider limits.
+
+## 0.19.13 account input and response types
+
+Where a system keyboard exists, media-server and username/password cloud forms offer a System keyboard button beside the built-in keyboard. Switching applies to all fields in that form, including masked passwords, and resets on reopening; QIYU has no system keyboard entry. Full-width colons in server addresses are normalized. Account values, tokens and keyboard history remain user data and are excluded from this repository.
+
+Shared first-read response checks reject HTML/JSON rather than all text/* types, allowing media mislabeled as text to reach normal probing. Rejected content types are included in failure details. This is a compatibility change, not an authentication bypass or confirmation against a real fnOS server.

@@ -288,6 +288,7 @@ const DEPTH_GROUP := 462
 const DEPTH_FOREGROUND := 463
 const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_full_size", "depth_backend"]
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const MatteBackend := preload("res://scripts/matte_backend.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
@@ -312,6 +313,7 @@ const PICTURE_INTERPOLATION_BLOCKERS := {
 	"depth_size": "2D to 3D makes this video's two pictures too large for the headset to draw the pictures in between in time.",
 	"load": "The headset could not draw the pictures in between in time for this video.",
 	"anime4k": "Not available while Anime4K is on.",
+	"sharp": "Not available while Sharp display is on.",
 	"runtime": "This headset does not report its display timing, which the pictures in between are paced by."}
 ## The plugins tab: Anime4K's modes and tiers, and why it cannot run on the video on show.
 const PICTURE_ANIME4K_HINT := "Anime4K: sharpens and enlarges the line art of 2D cartoons and anime. When on, it takes the place of super resolution and denoising."
@@ -325,6 +327,7 @@ const PICTURE_ANIME4K_BLOCKERS := {
 	"mode": "Not available for 3D, lens-shaped or passthrough cut-out video, or with 2D to 3D on.",
 	"hdr": "Not available for HDR video.",
 	"load": "Stopped for this video: the headset could not keep up.",
+	"sharp": "Not available while Sharp display is on.",
 	"unsupported": "This headset's GPU cannot run Anime4K."}
 const PICTURE_ANIME4K_TOO_HEAVY := "Too heavy for this video's resolution."
 const PICTURE_ANIME4K_C_SIZE := "Mode C enlarges, and this video is already large."
@@ -2706,7 +2709,7 @@ func _draw_panel() -> void:
 	var tile_rows := ceili(tiles.size() / 2.0)
 	var alpha_fps: bool = section == 1 and _enabled("alpha")
 	var depth_position_setting: bool = section == 1 and _cast_allowed(DepthPosition.KEY)
-	var height := 0.12 + tile_rows * 0.105 + (0.175 + ((0.085 + (0.355 if _alpha_expanded else 0.0)) if alpha_fps else 0.0) if section == 1 else 0.36)
+	var height := 0.12 + tile_rows * 0.105 + (0.175 + ((0.085 + (0.44 if _alpha_expanded else 0.0)) if alpha_fps else 0.0) if section == 1 else 0.36)
 	# Steady edges is for edge stretching only: with the layered fill its row leaves, title and all.
 	var depth_rows: Array = DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format")))) if section == 1 else []
 	var depth_foreground_setting: bool = section == 1 and _cast_allowed(DepthForeground.KEY)
@@ -2794,6 +2797,10 @@ func _draw_panel() -> void:
 			choices.field(null, {"key": "alpha_mask_blend", "value": _state.get("alpha_mask_blend", true),
 				"choices": [{"value": false, "label": "Off", "hint": preload("res://scripts/alpha_edge.gd").MASK_BLEND_OFF_HINT},
 					{"value": true, "label": "On", "hint": preload("res://scripts/alpha_edge.gd").MASK_BLEND_ON_HINT}]}, Vector2(0.21, y), 0.46, 0.05)
+			y -= 0.085
+			var matte := _label(I18n.t(MatteBackend.TITLE), Vector3(-0.50, y, 0.004), TEXT_BODY)
+			matte.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			choices.field(null, MatteBackend.choice(str(_state.get(MatteBackend.KEY, MatteBackend.GPU))), Vector2(0.21, y), 0.46, 0.05)
 			if _state.get("portrait_requested", false):
 				y -= 0.085
 				var anchor := _label(I18n.t("Automatic distance"), Vector3(-0.50, y, 0.004), TEXT_BODY)

@@ -5465,10 +5465,11 @@ func anime4k_tiers() -> Array:
 	return fits
 
 ## Why Anime4K cannot run on this video, for the menu: "" when it can, else the way it is shown ("mode":
-## 2D->3D, Alpha, a lens or 3D picture, the eye buffers), "hdr", "c_size" (mode C enlarges, and this
+## 2D->3D, Alpha, a lens or 3D picture, the eye buffers), "sharp" (Qiyu's sharp display has no layers), "hdr", "c_size" (mode C enlarges, and this
 ## video is too large to), "tier" (the tier chosen is too heavy for its size), "load" (the copy stopped it:
 ## its frames took too long), "unsupported" (this GPU refused the networks).
 func picture_anime4k_blocker() -> String:
+	if QiyuController.sharp: return "sharp"
 	if depth_requested or alpha_requested or geometry == Geometry.Geometry.FISHEYE or stereo_sbs or packed_file or chroma.wanted(): return "mode"
 	var copy: Variant = media.playback.get("layer_copy")
 	if _layer_session:
@@ -5720,6 +5721,7 @@ func picture_quality_blocker() -> String:
 ## draw them in time). 2D->3D's stereo pairs are interpolated on the picture layer (_interpolate_pair),
 ## by Godot's own frames: that needs the runtime's display times, not its latches.
 func picture_interpolation_blocker() -> String:
+	if QiyuController.sharp: return "sharp"
 	if depth_requested: return _pair_interpolation_blocker()
 	# Anime4K works on each frame as it comes; the pictures in between would run its networks every refresh.
 	if _anime4k_running(): return "anime4k"
@@ -5755,14 +5757,16 @@ func picture_interpolating() -> bool:
 	return picture_quality and picture_interpolation and (_quality_requested or (depth_requested and _quality_wanted())) \
 		and picture_interpolation_blocker().is_empty()
 
+## Qiyu's sharp display has no layers: the eye buffers' draw carries the mode, whatever the video.
 func picture_quality_supported() -> bool:
+	if QiyuController.sharp: return _eye_quality_possible()
 	return video_layer != null and video_layer.available() and video_layer.picture_quality and layer_enabled \
 		and PlatformMethods.supports(platform, "set_layer_picture_quality")
 
 ## A fisheye picture takes the mode where it is remapped onto the picture layer: not under Alpha, and
 ## not once the remap failed or proved too slow for this headset (the eye buffers show the lens then).
 func _fisheye_quality_possible() -> bool:
-	if alpha_requested: return _eye_quality_possible()
+	if alpha_requested or QiyuController.sharp: return _eye_quality_possible()
 	return not _fisheye_failed and not fisheye_overloaded and PlatformMethods.supports(platform, "enhance_layer_fisheye")
 
 ## The mode in the eye buffers: each frame Godot's shader shows is drawn denoised, enlarged and sharpened
@@ -5871,10 +5875,10 @@ var _frame_picture_size := Vector2i.ZERO # what the picture layer was last drawn
 var _picture_upscaled := false # super resolution enlarged that picture
 var _frame_picture_look := []
 
-## Gamma and saturation wait for the mode wherever it could run; elsewhere the shader applies them as before.
+## Gamma and saturation wait for the mode wherever it could run on a layer; elsewhere the shader applies them as before.
 ## Monochrome film follows the mode on and off.
 func _sync_picture_lock() -> void:
-	var locked := picture_quality_available() and not picture_quality
+	var locked := picture_quality_available() and not picture_quality and not QiyuController.sharp
 	var mono := _mono_values()
 	if locked == color_grade.curves_locked and mono == color_grade.mono: return
 	color_grade.curves_locked = locked

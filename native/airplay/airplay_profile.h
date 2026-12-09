@@ -1,6 +1,7 @@
 #ifndef THRU3D_AIRPLAY_PROFILE_H
 #define THRU3D_AIRPLAY_PROFILE_H
 
+#include <string.h>
 #include "raop.h"
 #include "android_dnssd_shim.h"
 
@@ -10,6 +11,15 @@ static inline unsigned char airplay_access_mode(int required) { return required 
 static inline const char *airplay_access_password(int required, int *length) {
     *length = required ? -1 : 0;
     return NULL;
+}
+
+/* A Mac offered a screen taller than 1080 sends HEVC, which this receiver does not take, and no
+   picture arrives. It names its model (Mac16,10, MacBookPro18,1, iMac21,1) when it sets up the
+   session. Returns the height offered from then on. */
+static inline int airplay_configure_sender(raop_t *raop, const char *model) {
+    const int height = model && strstr(model, "Mac") ? 1080 : 1920;
+    raop_set_plist(raop, "height", height);
+    return height;
 }
 
 static inline void airplay_configure_profile(raop_t *raop, dnssd_t *dns) {

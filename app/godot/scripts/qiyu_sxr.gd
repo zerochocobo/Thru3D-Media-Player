@@ -35,11 +35,13 @@ static func start(parent: Node, platform: Object, display: RefCounted, settings:
 		DiagnosticLog.record("qiyu_sxr", {"state": "off", "reason": "unrecognised SXR library"})
 		return
 	if not QiyuController.sharp_wanted(settings): return
-	if Trial.take_failure():
+	var failures := Trial.take_failure()
+	if failures >= 2:
 		settings.set_value("video", QiyuController.SHARP_KEY, false)
 		settings.save(path)
-		DiagnosticLog.record("qiyu_sxr", {"state": "off", "reason": "last run ended during its trial"})
+		DiagnosticLog.record("qiyu_sxr", {"state": "off", "reason": "the last two runs ended during their trial"})
 		return
+	if failures == 1: DiagnosticLog.record("qiyu_sxr", {"state": "kept", "reason": "last run ended during its trial"})
 	QiyuController.sharp = true
 	display.render_scale = Quality.render_scale(choice, low_end, true)
 	display.xr.render_target_size_multiplier = display.render_scale

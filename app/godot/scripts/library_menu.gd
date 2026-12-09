@@ -132,6 +132,7 @@ const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const MatteBackend := preload("res://scripts/matte_backend.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const HdrToSdr := preload("res://scripts/hdr_to_sdr.gd")
 const ChoiceFields := preload("res://scripts/choice_fields.gd")
@@ -5138,6 +5139,9 @@ func _video_alpha_rows(settings: Dictionary) -> Array[Dictionary]:
 	auto_passthrough_row.info = AUTO_PASSTHROUGH_HINT; entries.append(auto_passthrough_row)
 	entries.append(_alpha_keep_background_row(settings))
 	entries.append(_alpha_size_row(settings))
+	var matte := MatteBackend.choice(str(settings.get(MatteBackend.KEY, MatteBackend.GPU)))
+	matte.title = I18n.t(MatteBackend.TITLE); matte.info = MatteBackend.INFO
+	entries.append(matte)
 	entries.append({"title": I18n.t("Alpha passthrough FPS limit"), "key": "alpha_fps", "value": int(settings.get("alpha_fps", 30)),
 		"slider": true, "span": Vector3(10, 40, 1), "unit": " FPS", "reset_value": float(settings.get("alpha_fps_default", 30)), "hint": "Headset performance limits keep the cut-out a little behind the picture"})
 	# The same Alpha edge as the player settings (AlphaEdge defaults).

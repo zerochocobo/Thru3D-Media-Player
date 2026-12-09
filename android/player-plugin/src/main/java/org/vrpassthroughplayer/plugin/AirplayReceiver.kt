@@ -126,6 +126,7 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
         }
         accepting = true
         val listener = object : AirplayNative.Listener {
+            private var mac = false
             override fun event(kind: String, value: String) {
                 if (session != generation || !accepting) return
                 when (kind) {
@@ -139,13 +140,18 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
                     "pin" -> { pin = value.take(8); trail.add("airplay code shown") }
                     "client_open" -> trail.add("airplay sender connected", repeats = true)
                     "client_close" -> trail.add("airplay sender disconnected", repeats = true)
-                    "client_model" -> trail.add("airplay sender asked to mirror model=${CastTrail.plain(value, 32)}")
+                    "client_model" -> { mac = "Mac" in value; trail.add("airplay sender asked to mirror model=${CastTrail.plain(value, 32)}") }
                     "client_refused" -> trail.add("airplay sender refused: ${CastTrail.plain(value, 32)}")
-                    "protocol_error" -> trail.add("airplay error: ${CastTrail.plain(value)}", repeats = true)
+                    "display_offer" -> trail.add("airplay sender read the receiver: screen ${CastTrail.plain(value, 16)}", repeats = true)
+                    "protocol_error" -> {
+                        trail.add("airplay error: ${CastTrail.plain(value)}", repeats = true)
+                        // The sender chose HEVC. A Mac is offered 1080p from now on, so a second try works.
+                        if (mac && "received type 0x01 packet with no payload" in value) error = "Start screen mirroring again"
+                    }
                     "mirror_start" -> if (leases.current?.protocol != "AirPlay") {
                         val epoch = beginMirror()
                         if (epoch == 0L) { trail.add("airplay mirror refused: another mirror is open"); worker.post { restart() } }
-                        else { pin = ""; trail.add("airplay mirror started"); Log.i("Thru3D-Airplay", "Mirror started epoch=$epoch") }
+                        else { pin = ""; error = ""; trail.add("airplay mirror started"); Log.i("Thru3D-Airplay", "Mirror started epoch=$epoch") }
                     }
                     "mirror_stop" -> { trail.add("airplay transport stopped: ${CastTrail.plain(value, 32)}"); leases.current?.takeIf { it.protocol == "AirPlay" }?.let { endMirror(it.protocol, it.epoch) } }
                     "size" -> { val parts = value.split('x'); if (parts.size == 2) {

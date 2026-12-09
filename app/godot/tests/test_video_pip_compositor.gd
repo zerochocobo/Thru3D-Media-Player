@@ -27,6 +27,7 @@ class Surface extends "res://tests/test_video_pip.gd".Surface:
 	var platform: RefCounted
 	var video_layer: RefCounted
 	var alpha_requested := false
+	var _layer_alpha_allowed := true
 	func portrait_requested() -> bool: return false
 	var depth_requested := false
 	var packed_file := false
@@ -290,7 +291,11 @@ func run() -> void:
 	check(renderer.prepare_main(), "A transient main failure can recover from the same source lease")
 	renderer.metrics["main_gpu_samples"] = 120; renderer.metrics["main_gpu_p95_us"] = 13000
 	renderer._main_cost_frames = 60
+	video._layer_alpha_allowed = false; video.alpha_requested = true
+	check(renderer.prepare_main() and not renderer.main_cost_fallback, "Where AI Alpha has only the eye buffers besides, its main stays whatever it costs")
+	video._layer_alpha_allowed = true; video.alpha_requested = true
 	check(not renderer.prepare_main() and renderer.main_size == Vector2i.ZERO and renderer.size == Vector2i.ZERO, "An expensive transparent-main copy releases both caches and returns to shared-frame meshes")
+	video.alpha_requested = false
 	before_main = host.count_calls("draw"); main_creates = host.count_calls("create")
 	check(not renderer.prepare_main() and renderer.prepare(origin, 3).is_empty() and renderer.fallback == "transparent_cost" \
 		and host.count_calls("draw") == before_main and host.count_calls("create") == main_creates, "Unchanged expensive input stays on the safe mesh path without retries or native holes")

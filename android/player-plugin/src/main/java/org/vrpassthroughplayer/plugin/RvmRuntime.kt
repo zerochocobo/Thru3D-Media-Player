@@ -80,10 +80,12 @@ internal class RvmRuntime private constructor(
             check(RvmNative.unavailable == null) { "RVM native library unavailable" }
             return JSONObject(RvmNative.runtimeCapabilities())
         }
-        fun prepare(assets: AssetManager, vulkan: Boolean, profile: String, sessionId: Long, generation: Long): RvmRuntime {
+        /** cpuThreads > 0: the model runs on that many CPU threads (host buffers only: process, never processAhb). */
+        fun prepare(assets: AssetManager, vulkan: Boolean, profile: String, sessionId: Long, generation: Long,
+                    cpuThreads: Int = 0): RvmRuntime {
             require(profile in RvmProfiles.keys && sessionId > 0 && generation > 0)
             check(RvmNative.unavailable == null) { "RVM native library unavailable" }
-            val id = RvmNative.prepareRuntime(assets, vulkan, profile, sessionId, generation)
+            val id = RvmNative.prepareRuntime(assets, vulkan, profile, sessionId, generation, cpuThreads)
             check(id > 0) { "RVM prepare failed" }
             return RvmRuntime(assets, profile, sessionId, generation, id)
         }

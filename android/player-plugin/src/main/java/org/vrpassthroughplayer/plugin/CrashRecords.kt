@@ -29,6 +29,8 @@ internal object CrashRecords {
     /** The copy in Download keeps the newest part of the process log; Save log still carries all of it. */
     private const val DOWNLOAD_LOG_BYTES = 256 * 1024
     private const val PROCESS_LOG = "\n-- Log of the crashed process --\n"
+    /** Godot's user:// marker of the QIYU sharp display's first seconds (qiyu_sxr_trial.gd); only that headset writes it. */
+    private const val SXR_TRIAL = "qiyu_sxr_trial"
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "CrashRecords").apply { isDaemon = true } }
     @Volatile private var started = false
     /** Settings > Diagnostic log: whether a crash is also written to Download (the report is kept either way). */
@@ -47,8 +49,10 @@ internal object CrashRecords {
             .onFailure { Log.w(TAG, "Step ring unavailable: ${it.javaClass.simpleName}") }.getOrNull()
         installHandler(directory, pid)
         CrashTrail.mark("app.start", "api=${Build.VERSION.SDK_INT}")
+        // Read before Godot starts and takes the marker away.
+        val sxrTrial = runCatching { File(app.filesDir, SXR_TRIAL).exists() }.getOrDefault(false)
         worker.execute {
-            runCatching { analyze(app, directory, previous) }
+            runCatching { analyze(app, directory, previous, sxrTrial) }
                 .onFailure { Log.w(TAG, "Crash record failed: ${it.javaClass.simpleName}") }
         }
     }
@@ -123,25 +127,25 @@ internal object CrashRecords {
         return out.toByteArray()
     }
 
-    private fun analyze(context: Context, directory: File, previous: CrashTrail.Session?) {
+    private fun analyze(context: Context, directory: File, previous: CrashTrail.Session?, sxrTrial: Boolean) {
         val exits = exits(context, directory)
         val javaFile = File(directory, JAVA_CRASH)
         val java = if (previous == null) null else runCatching { javaFile.readText() }.getOrNull()?.takeIf { it.startsWith("pid=${previous.pid}\n") }
         javaFile.delete()
         if (previous == null || previous.clean) return
         val main = exits.firstOrNull { it.pid == previous.pid }
-        val crashed = decide(java != null, main?.let { it.crash(previous.foreground) }, previous.foreground)
+        val crashed = decide(java != null, main?.let { it.crash(previous.foreground) }, previous.foreground, sxrTrial)
         if (!crashed) {
             // Unclean but not a crash: the step ring keeps why, so a saved log still tells the two apart.
             CrashTrail.mark("exit.previous", (main?.let { "${it.name} status=${it.status} \"${it.description.take(60)}\"" } ?: "no record") +
                 " front=${previous.foreground}")
             return
         }
-        CrashTrail.mark("crash.found", main?.name ?: if (java != null) "JAVA" else "UNCLEAN")
+        CrashTrail.mark("crash.found", main?.name ?: if (java != null) "JAVA" else if (sxrTrial) "SXR_TRIAL" else "UNCLEAN")
         // Copy the crashed process's lines first; this process is filling the same ring buffer.
         val processLog = runCatching { DiagnosticLogs.logcat(previous.pid, "-t", "30000") }.getOrDefault("")
         val crashBuffer = runCatching { DiagnosticLogs.logcat(null, "-b", "crash", "-t", "400") }.getOrDefault("")
-        val report = DiagnosticLogs.redact(compose(previous, exits, main, java, processLog, crashBuffer))
+        val report = DiagnosticLogs.redact(compose(previous, exits, main, java, processLog, crashBuffer, sxrTrial))
         val file = File(directory, REPORT)
         val temporary = File(directory, "$REPORT.tmp")
         temporary.writeText(report)
@@ -149,13 +153,19 @@ internal object CrashRecords {
         File(directory, PENDING).writeText(System.currentTimeMillis().toString())
     }
 
-    /** A Java exception or a crash-like exit record decides; without a record, an unclean exit while in front. */
-    fun decide(java: Boolean, exitSaysCrash: Boolean?, foreground: Boolean) = java || (exitSaysCrash ?: foreground)
+    /**
+     * A Java exception or a crash-like exit record decides; without a record, an unclean exit while in front. A death in
+     * the QIYU sharp display's first seconds always counts: the player may turn that display off after it.
+     */
+    fun decide(java: Boolean, exitSaysCrash: Boolean?, foreground: Boolean, sxrTrial: Boolean = false) =
+        java || sxrTrial || (exitSaysCrash ?: foreground)
 
-    private fun compose(previous: CrashTrail.Session, exits: List<Exit>, main: Exit?, java: String?, processLog: String, crashBuffer: String) = buildString {
+    private fun compose(previous: CrashTrail.Session, exits: List<Exit>, main: Exit?, java: String?, processLog: String, crashBuffer: String,
+                        sxrTrial: Boolean) = buildString {
         append("== Last abnormal exit ==\n")
         append("Session started ").append(stamp(previous.startedMs)).append(", pid ").append(previous.pid)
             .append(", in front: ").append(if (previous.foreground) "yes" else "no").append("; recorded ").append(stamp(System.currentTimeMillis())).append('\n')
+        if (sxrTrial) append("Ended during the QIYU sharp display's first seconds\n")
         append("Exit: ").append(main?.summary() ?: if (Build.VERSION.SDK_INT < 30) "no system record below Android 11" else "no system record").append('\n')
         exits.filter { it !== main }.forEach { append("Other exit: ").append(it.summary()).append('\n') }
         val stack = main?.trace?.invoke()

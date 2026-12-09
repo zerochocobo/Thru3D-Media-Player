@@ -5,6 +5,7 @@ const Main := preload("res://scripts/main.gd")
 const Menu := preload("res://scripts/player_menu.gd")
 const Video := preload("res://scripts/mpv_video_display.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const Qiyu := preload("res://scripts/qiyu_controller.gd")
 var failures: Array[String] = []
 func check(value: bool, message: String) -> void:
 	if not value: failures.append(message)
@@ -12,6 +13,7 @@ func _initialize() -> void: call_deferred("_run")
 
 func _run() -> void:
 	_alpha_blockers()
+	_sharp_display()
 	var grade := Grade.new()
 	check(not grade.uses_curves(), "A fresh grade uses no gamma or saturation")
 	grade.adjust("contrast", 1.2)
@@ -398,3 +400,32 @@ func _alpha_blockers() -> void:
 		check(Menu.PICTURE_QUALITY_BLOCKERS.has(key), "The switch explains " + key)
 		texts[Menu.PICTURE_QUALITY_BLOCKERS.get(key, "")] = true
 	check(texts.size() == 7, "Each reason reads differently")
+
+## The plugin's eye buffer draw, and no layers: what Qiyu's sharp display has.
+class EyeHost extends RefCounted:
+	func enhance_frame_texture() -> void: pass
+	func enhance_layer_texture() -> void: pass
+	func set_layer_picture_quality(_enabled: bool) -> void: pass
+
+func _sharp_display() -> void:
+	var video := Video.new()
+	video.platform = EyeHost.new()
+	video.geometry = Video.Geometry.Geometry.FLAT
+	check(not video.picture_quality_supported(), "Elsewhere the mode still needs a layer")
+	Qiyu.sharp = true
+	for shape in [Video.Geometry.Geometry.FLAT, Video.Geometry.Geometry.HALF_EQUIRECT, Video.Geometry.Geometry.FISHEYE]:
+		video.geometry = shape
+		video._fisheye_failed = true # the remap has no layer to go to
+		check(video.picture_quality_supported() and video.picture_quality_available(), "Sharp display has the mode, geometry %s" % shape)
+	video.depth_requested = true
+	check(video.picture_quality_available(), "and with 2D to 3D")
+	video.depth_requested = false
+	video.color_grade.adjust("saturation", 1.4)
+	video._sync_picture_lock()
+	check(not video.color_grade.curves_locked and is_equal_approx(video.color_grade.values().saturation, 1.4), "The eye buffers' shader keeps its saturation with the mode off")
+	check(video.picture_interpolation_blocker() == "sharp" and video.picture_anime4k_blocker() == "sharp", "What needs a layer says why it is off")
+	for texts in [Menu.PICTURE_INTERPOLATION_BLOCKERS, Menu.PICTURE_ANIME4K_BLOCKERS]:
+		check(texts.has("sharp"), "and the menu has the words")
+	Qiyu.sharp = false
+	check(video.picture_interpolation_blocker() != "sharp" and video.picture_anime4k_blocker() != "sharp", "Other headsets never read that")
+	video.free()

@@ -61,7 +61,7 @@ object WebBrowserDepthBridge {
                         try {
                             ModelPreparationGate.run {
                                 RvmNative.configureGpu(RvmWarmup.cacheDirectory(host).absolutePath,RvmNative.fp16())
-                                RvmRuntime.prepare(host.assets,true,"256x256",sessionIds.getAndIncrement(),1L).close()
+                                RvmRuntime.prepare(host.assets,true,"256x256",sessionIds.getAndIncrement(),1L,RvmNative.cpuThreads()).close()
                             }
                             pending.state="ready"
                         } catch(error: Throwable) { failed(error) }
@@ -328,7 +328,7 @@ object WebBrowserDepthBridge {
                     val generation = epoch + 1
                     if (matteRuntime == null) {
                         RvmNative.configureGpu(RvmWarmup.cacheDirectory(host).absolutePath,RvmNative.fp16())
-                        matteRuntime = ModelPreparationGate.run { RvmRuntime.prepare(host.assets,true,"${matteSize}x$matteSize",sessionId,generation) }
+                        matteRuntime = ModelPreparationGate.run { RvmRuntime.prepare(host.assets,true,"${matteSize}x$matteSize",sessionId,generation,RvmNative.cpuThreads()) }
                         matteEpoch = generation
                     }
                     if (generation > matteEpoch) { check(matteRuntime!!.reset(generation)); matteEpoch = generation }

@@ -12,7 +12,7 @@ internal object RvmNative {
     @JvmStatic external fun setGeneration(id: Int)
     @JvmStatic external fun runBenchmark(assets: AssetManager, vulkan: Boolean, id: Int, profile: String): String
     @JvmStatic external fun runtimeCapabilities(): String
-    @JvmStatic external fun prepareRuntime(assets: AssetManager, vulkan: Boolean, profile: String, session: Long, generation: Long): Long
+    @JvmStatic external fun prepareRuntime(assets: AssetManager, vulkan: Boolean, profile: String, session: Long, generation: Long, cpuThreads: Int): Long
     @JvmStatic external fun resetRuntime(handle: Long, generation: Long): Boolean
     @JvmStatic external fun processRuntime(handle: Long, generation: Long, frame: Long, pts: Long,
         left: ByteBuffer, right: ByteBuffer, leftAlpha: ByteBuffer, rightAlpha: ByteBuffer): String
@@ -36,6 +36,21 @@ internal object RvmNative {
     @JvmStatic external fun zeroCopySupport(): Int
     /** Stereo display Alpha runs both eyes as one batch-2 inference; zero-copy bridges then stack their buffers. */
     @JvmStatic external fun stereoBatch(): Boolean
+    /** Where the matting model runs (the user's setting, by default the chip: matte_backend.gd,
+     * set_matte_backend): CPU threads instead of the GPU, for video and web sessions started afterwards. A
+     * running session keeps its own. Still photos stay on the GPU. */
+    @Volatile var cpu = false
+    /** Two threads: on Quest 2 a 256x256 stereo pair took 78 ms with 2, 79 with 3, 91 with 4 and 143 with 1
+     * (benchmarks/rvm_cpu_bench.cpp), and a third thread made the masks later in the player. */
+    const val CPU_THREADS = 2
+    /** Threads of a session starting now; 0: the GPU. Taken once per session, which chooses its transport by
+     * it. Debug A/B: adb shell setprop debug.vrpp.rvm.cpu <threads> (0: the GPU), any value wins over the setting. */
+    fun cpuThreads(): Int {
+        if (BuildConfig.DEBUG) runCatching {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.vrpp.rvm.cpu") as String
+        }.getOrDefault("").toIntOrNull()?.let { return it.coerceIn(0, 8) }
+        return if (cpu) CPU_THREADS else 0
+    }
     /** GPU runtimes use MNN OpenCL. Cache keeps compiled programs/tuning per profile and precision. */
     @JvmStatic external fun configureGpu(cacheDirectory: String?, fp16: Boolean)
     /** AI precision setting: FP32 compute for GPUs whose FP16 masks come out wrong; FP16 is faster.

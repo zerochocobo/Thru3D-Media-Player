@@ -947,10 +947,16 @@ struct Source final {
             // it for MediaCodec), not only the VO drop decoded ones: a decoder slower than the source
             // (Snapdragon 865 class at 8K 59.94) otherwise drifts further behind for good and shows
             // a few frames a second.
-            const char* framedrop = "decoder+vo";
+            // Hardware layer: the VO only hands decoded buffers to the surface, so dropping late ones saves
+            // nothing. MPV drops them one frame (16.7 ms at 60) late but asks the decoder to skip only at
+            // about 27 ms; a decoder slightly too slow settles between the two and nearly every decoded
+            // picture was thrown away (Space Pro, 8K60 AV1: 17 of 60 shown). Show them late instead.
+            const char* framedrop = layer() && !software_layer ? "decoder" : "decoder+vo";
 #ifndef NDEBUG
             char decoder_drop[PROP_VALUE_MAX] = {};
             if (__system_property_get("debug.vrpp.mpv.decoder_framedrop", decoder_drop) > 0 && decoder_drop[0] == '0') framedrop = "vo";
+            char vo_drop[PROP_VALUE_MAX] = {};
+            if (__system_property_get("debug.vrpp.mpv.vo_framedrop", vo_drop) > 0 && vo_drop[0] == '1') framedrop = "decoder+vo";
 #endif
             // A skipped picture would leave its partner without an eye: when behind, drop whole pairs.
             if (!fs3d.empty()) framedrop = "vo";

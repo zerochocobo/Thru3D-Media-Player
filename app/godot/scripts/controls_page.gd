@@ -60,12 +60,9 @@ var demo: Node3D
 ## and pinch, always behind a restart; a second press confirms it.
 var hand_trial: RefCounted
 var trial_armed := false
-## gaze_pinch.gd, set by the player: PICO OS 6 runtimes with eye gaze. Every change restarts, so a
-## second press confirms it; turning it on first asks for the eye tracking permission.
+## gaze_pinch.gd, set by the player: PICO OS 6 runtimes with eye gaze. The switch sets the eyes aside
+## for this run, at once and without a restart; the next start has them again.
 var gaze_pinch: RefCounted
-var gaze_armed := false
-## "" or "asking" (the permission dialog is open) or "refused".
-var gaze_status := ""
 
 func _init(owner: Node3D) -> void: menu = owner
 
@@ -73,7 +70,7 @@ func active() -> bool:
 	return menu.visible and menu.section == menu.Section.SETTINGS and menu.tab == menu.CONTROLS_TAB
 
 func reset() -> void:
-	pending.clear(); selection.clear(); notice = ""; capture_slot = ""; trial_armed = false; gaze_armed = false
+	pending.clear(); selection.clear(); notice = ""; capture_slot = ""; trial_armed = false
 
 func modal() -> bool:
 	return not pending.is_empty() or not menu.choices.opened.is_empty() or not capture_slot.is_empty()
@@ -213,11 +210,7 @@ func action(target: int) -> bool:
 		trial_armed = false
 		menu.setting_changed.emit("hand_trial", not hand_trial.active()); return true
 	if mode == 1 and target == GAZE_PINCH and gaze_pinch and gaze_pinch.offered():
-		if gaze_status == "asking": return true
-		if not gaze_armed:
-			gaze_armed = true; gaze_status = ""; menu._draw(); return true
-		gaze_armed = false
-		menu.setting_changed.emit("gaze_pinch", not gaze_pinch.enabled()); return true
+		menu.setting_changed.emit("gaze_pinch", not gaze_pinch.active()); return true
 	if target in range(MODE, MODE + MODES.size()):
 		if target - MODE == 2: return true
 		menu.choices.reset(); mode = target - MODE; menu.scroll = 0; reset(); menu.refresh(); return true
@@ -581,9 +574,9 @@ func draw_experiments() -> void:
 	var gaze: bool = gaze_pinch != null and gaze_pinch.offered()
 	if trial and gaze:
 		draw_hand_trial(Vector2(0.43, 0.35), Vector2(0.24, 0.065), "Native gestures")
-		draw_gaze_pinch(Vector2(0.68, 0.35), Vector2(0.24, 0.065), "Gaze and pinch")
+		draw_gaze_pinch(Vector2(0.68, 0.35), Vector2(0.24, 0.065))
 	elif trial: draw_hand_trial(Vector2(0.555, 0.35), Vector2(0.50, 0.065), "Native gestures (experimental)")
-	elif gaze: draw_gaze_pinch(Vector2(0.555, 0.35), Vector2(0.50, 0.065), "Gaze and pinch (experimental)")
+	elif gaze: draw_gaze_pinch(Vector2(0.555, 0.35), Vector2(0.50, 0.065))
 
 func draw_hand_trial(centre: Vector2, size: Vector2, title: String) -> void:
 	var on: bool = hand_trial.active()
@@ -593,14 +586,17 @@ func draw_hand_trial(centre: Vector2, size: Vector2, title: String) -> void:
 	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 	menu._tips[HAND_TRIAL] = I18n.t("On for this run; the next start returns to the default" if on else "Restarts to try the headset's own hand ray and pinch once")
 
-func draw_gaze_pinch(centre: Vector2, size: Vector2, title: String) -> void:
-	var on: bool = gaze_pinch.enabled()
-	var text := "Waiting for permission" if gaze_status == "asking" else "Eye tracking not allowed" if gaze_status == "refused" 		else "Restart?" if gaze_armed else title
-	menu._button(GAZE_PINCH, menu._fit_title(I18n.t(text), "", size.x - 0.02, 18), centre, size, gaze_status != "asking", "", on)
+## Lit while the eyes point. Set aside, it first asks for a selection made with a hand (gaze_pinch.gd).
+func draw_gaze_pinch(centre: Vector2, size: Vector2) -> void:
+	var on: bool = gaze_pinch.active()
+	var waiting: bool = gaze_pinch.awaiting_hand()
+	var seconds := int(gaze_pinch.HAND_GUARD_SECONDS)
+	var text := I18n.t("Raise a hand and pinch a button within %d s") % seconds if waiting else I18n.t("Eye pointing (beta)")
+	menu._button(GAZE_PINCH, menu._fit_title(text, "", size.x - 0.02, 18), centre, size, true, "", on)
 	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
-	var tip := "Experimental, on; restarts to turn it off" if on else "Experimental; restarts, then look at a control and pinch with either hand to select"
-	if on and not gaze_pinch.active(): tip = "Not supported on this headset"
-	menu._tips[GAZE_PINCH] = I18n.t(tip)
+	if on: menu._tips[GAZE_PINCH] = I18n.t("Turns it off until the next start: raise a hand to point, pinch to select. It comes back if no hand selects within %d s") % seconds
+	elif waiting: menu._tips[GAZE_PINCH] = I18n.t("Eye pointing comes back if no hand selects anything")
+	else: menu._tips[GAZE_PINCH] = I18n.t("Off for this run; the next start turns it on again")
 
 func draw_gesture() -> void:
 	var row: Dictionary = GESTURES[selected_gesture]

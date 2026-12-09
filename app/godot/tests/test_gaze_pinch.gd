@@ -112,7 +112,7 @@ func _run() -> void:
 	var missing := gaze(Gaze.UNAVAILABLE)
 	expect(missing.enabled() and not missing.active(), "Requested without the extension: enabled, not active")
 	var on := gaze(Gaze.ON)
-	expect(on.active() and not on.offered() and not on.choose(true) and not on.tick(100.0, true), "On, with no switch and no restart")
+	expect(on.active() and on.offered() and not on.choose(true) and not on.tick(100.0, true) and not missing.offered(), "On, with a switch that has nothing to take back; none without the extension")
 	var started := logged().filter(func(entry): return entry.phase == "start")
 	expect(started.size() == 2 and started.back().enabled, "Each start is logged")
 	on.confirm("controller", "", false); on.confirm("hand", "joints", true)
@@ -225,7 +225,7 @@ func _run() -> void:
 	for i in 16: settled = steady.track(near, frame)
 	expect(angle(settled[1], near[1]) < 0.3, "and arrives within a third of a second (%.2f)" % angle(settled[1], near[1]))
 	# A Space Pro's tracker strays every 18th frame for a frame or a few, some degrees off, and returns.
-	# The third within two seconds shows what the tracker does; from then on they hardly move the ray.
+	# The third within two seconds shows what the tracker does; from then on they do not move the ray.
 	var rested := [Vector3.ZERO, center]
 	for length in [1, 2, 3]:
 		for degrees in [4.0, 9.0, 19.0]:
@@ -238,9 +238,9 @@ func _run() -> void:
 				if on_at < 0 and stray._filter > 0.0: on_at = i
 				# The third stray was still followed; the ray is back from it within half a second.
 				if i >= 90: furthest = maxf(furthest, angle(out[1], center))
-			expect(on_at == 54 and furthest < 0.22 * length and stray._minute.strays == 19 and stray._minute.longest_stray_frames == length
+			expect(on_at == 54 and furthest < 0.05 and stray._minute.strays == 19 and stray._minute.longest_stray_frames == length
 				and absf(stray._minute.max_stray_degrees - degrees) < 0.2 and stray._minute.filter_seconds > 4.0,
-				"%d stray frames %d degrees off: after three the ray hardly moves, and they are counted (%.2f, %d, on at %d)" % [length, int(degrees), furthest, stray._minute.strays, on_at])
+				"%d stray frames %d degrees off: after three the ray stays, and they are counted (%.3f, %d, on at %d)" % [length, int(degrees), furthest, stray._minute.strays, on_at])
 	# What a noisy tracker or a quick look could do does not turn the wait on: small ones, or too few.
 	var small: RefCounted = gaze(2)
 	var small_stray := [Vector3.ZERO, center.rotated(Vector3.RIGHT, deg_to_rad(2.5))]
@@ -263,6 +263,38 @@ func _run() -> void:
 	expect(waiting._filter > 0.0, "The wait is still on 9.7 seconds after the last stray")
 	for i in 30: waiting.track(glance, frame)
 	expect(waiting._filter == 0.0 and angle(waiting.track(rested, frame)[1], center) < 0.01, "and off after ten: a glance is taken at once again")
+	# A stray gives its own origin too (half the eye distance to one side, the 0.19.12 recording): held
+	# with the direction, or the dot steps that far across the menu.
+	var sided: RefCounted = filtered.call()
+	var side_stray := [Vector3(0.032, 0, 0), glance[1]]
+	var stepped := 0.0
+	for i in 190:
+		var out: Array = sided.track(side_stray if i % 18 >= 16 else rested, frame)
+		stepped = maxf(stepped, (out[0] as Vector3).length() + deg_to_rad(angle(out[1], center)))
+	expect(stepped < 0.0001 and sided._minute.origin_strays == 10 and sided._minute.max_stray_origin_mm == 32,
+		"A stray's origin is held with its direction (%.4f, %d strays %d mm off)" % [stepped, sided._minute.origin_strays, sided._minute.max_stray_origin_mm])
+	var unwaited: RefCounted = gaze(2)
+	var plain_origin := 0.0
+	for i in 40: plain_origin = maxf(plain_origin, (unwaited.track(side_stray if i == 20 else rested, frame)[0] as Vector3).length())
+	expect(is_equal_approx(plain_origin, 0.032) and unwaited._minute.origin_strays == 1, "and passed on as ever where the tracker does not stray")
+	# The tenth of a second after a glance, with the ray still catching up, is no gap for strays.
+	var beside := [Vector3.ZERO, center.rotated(Vector3.UP, deg_to_rad(4.0))]
+	for wait in [true, false]:
+		var chasing: RefCounted = filtered.call() if wait else gaze(2)
+		var chased := 0.0
+		for i in 12:
+			var out: Array = chasing.track(glance if i in [6, 7] else beside, frame)
+			if i >= 6: chased = maxf(chased, angle(out[1], beside[1]))
+		expect(chased < 1.5 if wait else chased > 10.0, "A stray off a glance the ray is still catching up with is %s (%.2f)" % ["waited out" if wait else "followed as ever without the wait", chased])
+	# The eyes moving on from there are waited on once (42 ms) and then followed.
+	var onward: RefCounted = filtered.call()
+	var arrived := 99.0
+	for i in 11: arrived = angle(onward.track(glance if i >= 6 else beside, frame)[1], glance[1])
+	expect(arrived < 0.01, "A second glance right after the first is there 42 ms later (%.2f)" % arrived)
+	# A stray longer than the wait is followed, and logged when it comes back.
+	var long_stray: RefCounted = filtered.call()
+	for i in 20: long_stray.track(glance if i < 6 else rested, frame)
+	expect(long_stray._minute.late_strays == 1, "A stray that outlasts the wait is counted (%d)" % long_stray._minute.late_strays)
 	# The eyes following something moving: no stalls once under way.
 	for strays in [false, true]:
 		var pursuit: RefCounted = filtered.call() if strays else gaze(2)
@@ -283,6 +315,20 @@ func _run() -> void:
 				var lag := angle(holding.track(held, 1.0 / hz)[1], held[1])
 				if i > hz * 0.2: behind = maxf(behind, lag)
 			expect(holding._filter > 0.0 and behind < 2.6, "The ray keeps up with the gaze crossing the head at %d degrees a second at %d Hz (%.2f behind)" % [int(speed), int(hz), behind])
+	# Dropped frames double a step of that crossing: one wait at most, not one for every doubled step.
+	for speed in [100.0, 150.0, 250.0]:
+		var uneven: RefCounted = filtered.call()
+		var crossed := 0.0
+		var lag_before := 0.0
+		var stalls := 0
+		for i in 144:
+			var uneven_step := frame * (3.0 if i % 4 == 3 else 1.0)
+			crossed += speed * uneven_step
+			var drift := [Vector3.ZERO, center.rotated(Vector3.UP, deg_to_rad(crossed))]
+			var uneven_lag := angle(uneven.track(drift, uneven_step)[1], drift[1])
+			if uneven_lag > 6.0 and lag_before <= 6.0: stalls += 1
+			lag_before = uneven_lag
+		expect(stalls <= 1, "A crossing at %d degrees a second with dropped frames stalls the ray once at most (%d)" % [int(speed), stalls])
 	# A stray before a blink is not carried into the gaze after it; a glance a blink interrupts is followed.
 	var blinking: RefCounted = filtered.call()
 	blinking.track(glance, frame)
@@ -401,13 +447,73 @@ func _run() -> void:
 	plain.start(trial_plugin, true)
 	expect(not trial.offered and plain.offered, "No native gesture entry with gaze; still there without it")
 
-	# No settings entry any more.
+	# The Gestures tab has the switch wherever the eyes can point; off, nothing is offered.
 	var menu := Menu.new(); root.add_child(menu)
 	menu.settings_provider = func(): return {"version": "0.19.7"}
 	menu.toggle(); menu.section = Menu.Section.SETTINGS; menu.tab = Menu.CONTROLS_TAB
 	var page: Page = menu.controls_page
-	page.gaze_pinch = on; page.mode = 1; menu.refresh()
-	expect(not menu._buttons.any(func(button): return button.target == Page.GAZE_PINCH), "The Gestures tab has no gaze switch")
+	page.gaze_pinch = gaze(Gaze.OFF); page.mode = 1; menu.refresh()
+	expect(not menu._buttons.any(func(button): return button.target == Page.GAZE_PINCH), "No gaze switch where the eyes are not on")
+	var aside := gaze(Gaze.ON | Gaze.SYSTEM_PINCH)
+	page.gaze_pinch = aside; menu.refresh()
+	var switches: Array = menu._buttons.filter(func(button): return button.target == Page.GAZE_PINCH)
+	expect(switches.size() == 1 and switches[0].enabled, "The Gestures tab has the gaze switch")
+	var asked := []
+	menu.setting_changed.connect(func(key, value): asked.append([key, value]))
+	page.action(Page.GAZE_PINCH)
+	expect(asked == [["gaze_pinch", false]], "One press asks to set the eyes aside, with no restart step (%s)" % [asked])
+
+	# Set aside for the run: no gaze ray, no hand owned, PICO's click still selects.
+	var forward_ray := [Vector3(0, 1.6, 0), Vector3.FORWARD]
+	aside.track(forward_ray, 1.0 / 72)
+	expect(aside.owns_hands() and aside.active(), "The eyes own the hands before the switch")
+	expect(aside.choose(false) and aside.paused and not aside.active() and not aside.owns_hands() and aside.enabled(), "The switch sets the eyes aside at once")
+	expect(not aside.choose(false), "Setting them aside twice changes nothing")
+	expect(aside.track(forward_ray, 1.0 / 72) == null and not aside.drives("right_hand"), "No gaze ray while they are aside")
+	expect(not aside.runtime_value_pinch(true), "The hands still select with PICO's click")
+	menu.refresh()
+	expect(aside.awaiting_hand() and aside.guard_left() == 20, "A hand has to select within 20 s")
+	# Unfocused time does not run the guard; 20 focused seconds without a hand give the eyes back, once.
+	for i in 400: aside.tick(0.1, false)
+	var returns := 0
+	for i in 195: returns += int(aside.tick(0.1, true))
+	expect(returns == 0 and aside.paused, "The eyes stay aside for the first 19.5 s")
+	for i in 20: returns += int(aside.tick(0.1, true))
+	expect(returns == 1 and not aside.paused and aside.active(), "Without a hand's selection the eyes point again (%d)" % returns)
+	aside.track(forward_ray, 1.0 / 72)
+	expect(aside.owns_hands(), "and own the hands again")
+	# A hand's selection keeps them aside for the run.
+	aside.choose(false)
+	expect(aside.hand_selected("hand", "hand_profile") and not aside.hand_selected("hand", "hand_profile"), "A hand's selection confirms once")
+	for i in 400: returns += int(aside.tick(0.1, true))
+	expect(returns == 1 and aside.paused and aside.guard_left() == 0, "Confirmed, the eyes stay aside")
+	expect(aside.choose(true) and aside.active(), "The switch takes the eyes back")
+	var phases: Array = logged().map(func(entry): return str(entry.get("phase", "")) + ":" + str(entry.get("reason", "")))
+	expect(phases.has("paused:user") and phases.has("resumed:no_hand_selection") and phases.has("hand_confirmed:") and phases.has("resumed:user"),
+		"The log tells each switch")
+
+	# Aside, a raised hand points with its own joint ray and selects with PICO's click; a hand in the lap does not point.
+	var raised := lap_hand(Vector3(0.2, 1.3, -0.4), 0.8)
+	var head := Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
+	var joints := Hand.joint_sample(raised, "right_hand", head, Transform3D.IDENTITY, 1.0)
+	expect(joints.has("ray"), "A raised hand has a joint ray")
+	var clicker := XRControllerTracker.new()
+	clicker.name = "right_hand"
+	clicker.set_tracker_profile(Hand.HAND_PROFILES[0])
+	clicker.set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	clicker.set_input("trigger_click", false)
+	var by_hand: Dictionary = aside.hand_sample(joints, clicker, true)
+	expect(by_hand.get("provider") == "hand_profile" and by_hand.get("ray") == joints.ray and by_hand.get("pinched") == false and by_hand.get("smooth") == true,
+		"The joint ray with PICO's click (%s)" % [by_hand])
+	var own_ray := Hand.new()
+	var hand_presses := 0
+	for i in 17:
+		clicker.set_input("trigger_click", i % 2 == 1)
+		hand_presses += int(own_ray.update(aside.hand_sample(joints, clicker, true), 0.05).pressed)
+	expect(hand_presses == 8, "8 PICO clicks on the joint ray are 8 selects (%d)" % hand_presses)
+	expect(aside.hand_sample(joints, clicker, false) == joints and aside.hand_sample(joints, null, true) == joints, "Distrusted or without a click, the joints decide")
+	var resting: Dictionary = aside.hand_sample({"source": "hand", "provider": "joints"}, clicker, true)
+	expect(not resting.has("ray") and resting.get("provider") == "hand_profile", "A hand without a joint ray does not point")
 
 	Log.path = saved[0]; Log.rotated_path = saved[1]; Privacy.mode = saved[2]; Privacy.vault = saved[3]
 	if failures.is_empty(): print("PASS gaze pinch: %d checks" % checks)

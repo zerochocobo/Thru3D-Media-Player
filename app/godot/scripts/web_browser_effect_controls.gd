@@ -137,7 +137,7 @@ func observe_ray(hand: String, origin: Vector3, direction: Vector3, tracked: boo
 	var near := false
 	if tracked and host and host.visible:
 		var uv: Variant = host.page_point(origin, direction)
-		near = uv != null and Rect2(0,0,1,1).has_point(uv)
+		near = uv != null and Rect2(0,0,1,1).has_point(uv) and not host.eyes_watch(hand)
 		if host.on_screen():
 			var menu_point: Variant = host.project_pointer(origin,direction,Transform3D.IDENTITY,false)
 			if menu_point != null: near = near or near_menu_bounds().grow(.12).has_point(Vector2(menu_point.x,menu_point.y))

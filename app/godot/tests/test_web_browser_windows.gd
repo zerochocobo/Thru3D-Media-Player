@@ -63,7 +63,9 @@ func run() -> void:
 	primary.adjust_size(100)
 	check(is_equal_approx(primary.global_basis.get_scale().x, primary.maximum_scale()), "Size stops at the floating window envelope")
 	var largest_window: Vector2 = primary.page_size * primary.global_basis.get_scale().x
-	check(is_equal_approx(largest_window.x, 4.5) or is_equal_approx(largest_window.y, 4.5), "The floating window maximum is 4.5 m")
+	check(is_equal_approx(largest_window.x, 6.75) or is_equal_approx(largest_window.y, 6.75), "The floating window maximum is 6.75 m")
+	primary.adjust_size(-100)
+	verify_size_slider(primary)
 	primary.adjust_size(-100)
 	check(is_equal_approx(primary.global_basis.get_scale().x, primary.minimum_scale()), "Size has a usable lower bound")
 	verify_grip_zoom(primary)
@@ -248,6 +250,38 @@ func verify_view_placement(window: Node3D) -> void:
 	window.global_transform = pose
 	window.dismiss(); window.show_window()
 	check(window.global_transform.is_equal_approx(pose), "A visible placement is kept when reopening")
+
+func verify_size_slider(window: Node3D) -> void:
+	window.adjust_size(1.0 - window.global_basis.get_scale().x)
+	var centre: Vector3 = window.to_global(window.CENTRE)
+	window.depth_settings = true; window.refresh()
+	var target := -1
+	for t in window.depth_choices.sliders:
+		if window.depth_choices.targets[t].key == window.WINDOW_SIZE: target = t
+	check(target >= 0, "Settings hold the window size slider")
+	var item: Dictionary = window.depth_choices.targets[target]
+	check(item.span.x == ceilf(window.minimum_scale() * 100.0) and item.span.y == floorf(window.maximum_scale() * 100.0), "The slider shows the window scale between its limits")
+	window._depth_preview(window.WINDOW_SIZE, 300.0)
+	check(is_equal_approx(window.global_basis.get_scale().x, 3.0) and window.to_global(window.CENTRE).distance_to(centre) < 0.001, "Dragging scales the window about its centre")
+	window._depth_changed(window.WINDOW_SIZE, 9999.0)
+	check(is_equal_approx(window.global_basis.get_scale().x, window.maximum_scale()), "The slider stops at the floating maximum")
+	check(window.DEPTH_HOLD_KEYS.has(window.WINDOW_SIZE), "Holding the size slider clears the popup off the page")
+	# The slider scales its own popup: a drag keeps reading the ray against the pose at the press.
+	window._depth_changed(window.WINDOW_SIZE, 100.0); window.refresh()
+	var slider: Dictionary = window.depth_choices.sliders[target]
+	var plane: Transform3D = window.control_plane(target)
+	var eye: Vector3 = window.to_global(window.CENTRE) + window.global_basis.z.normalized() * 1.5
+	var at := func(x: float) -> Vector3: return window.global_transform * plane * Vector3(x, 0, 0)
+	var left: float = slider.left; var width: float = slider.width
+	window.depth_choices.capture = {"hand": "left", "target": target, "scope": window.depth_choices.scope, "item": item.duplicate(true),
+		"point": Vector3(left + width * 0.5, 0, 0), "plane": plane, "offset": 0, "moved": false, "left": left, "width": width}
+	var point_a: Vector3 = at.call(left + width * 0.75)
+	window.depth_choices.update("left", eye, point_a - eye, true)
+	var first: float = window.global_basis.get_scale().x
+	window.depth_choices.update("left", eye, point_a - eye, true)
+	check(first > 1.0 and is_equal_approx(window.global_basis.get_scale().x, first), "A held ray keeps the size steady while the window grows under it")
+	window.depth_choices.release("left", eye, point_a - eye, true)
+	window.depth_settings = false; window.refresh()
 
 func verify_grip_zoom(window: Node3D) -> void:
 	window.recenter()
