@@ -172,7 +172,7 @@ internal class WebVideoDescriptor(val page: WebVideoPage, val title: String, val
         require(video.hasVideo && (video.hasAudio || audio?.hasAudio == true || silent)) { "Video or audio stream missing" }
         require(audio == null || !audio.hasVideo) { "Invalid separate audio track" }
         require(title.length <= 1024 && durationSeconds.isFinite() && durationSeconds >= 0) { "Invalid video metadata" }
-        require(video.transport != "live_hls" || page.site == "bilibili_live" && audio == null && durationSeconds == 0.0)
+        require(video.transport != "live_hls" || page.site in setOf("bilibili_live", "tencent_sports_live") && audio == null && durationSeconds == 0.0)
     }
     fun publicJson(): JSONObject = JSONObject().put("uri", page.url).put("site", page.site).put("media_id", page.id)
         .put("title", title).put("duration", durationSeconds).put("width", video.width).put("height", video.height)

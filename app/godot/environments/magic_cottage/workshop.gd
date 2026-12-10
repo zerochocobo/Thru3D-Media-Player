@@ -277,6 +277,9 @@ func pick_next_style() -> void:
 	if shown and next_style != "": targets["Ball"] = [BALL+Vector3.UP*seat_lift,.19]
 	if style != "": targets["Home"] = [HOME_BALL+Vector3.UP*seat_lift,.125]
 
+## Set while a co-watch room fixes the scene: the crystal balls do nothing.
+var style_locked := false
+
 ## Dims the room, changes it and lights it again. "" is the attic.
 func choose_style(id: String) -> void:
 	if not swap.is_empty() or id == style or (id != "" and not Skins.SKINS.has(id)): return
@@ -445,6 +448,24 @@ func back() -> bool:
 		sound.cue("attune",BROTH,-9.,.72,2)
 		return true
 	return false
+
+## Books whose pages the shader warm-up still has to draw once (see shader_warm_step).
+var _book_warm: Array = []
+
+## Before the attic's first-entry warm-up: the open book is built now (closed, parked) so its model
+## is warmed with the room, and each book's pages are drawn once behind the veil.
+func prepare_books() -> void:
+	volume.prepare()
+	volume.model.process_mode = Node.PROCESS_MODE_DISABLED
+	_book_warm = BOOKS.values()
+
+## Called by the shader warm-up once per step: paints the next book's first spread into the page
+## targets, drawn that frame. True while it did something, so the warm-up waits for the last one.
+func shader_warm_step() -> bool:
+	# A book the viewer opened meanwhile is left alone (the warm-up itself shows the parked book for single frames).
+	if _book_warm.is_empty() or open_shelf != "": return false
+	volume.warm_page(str(_book_warm.pop_front()), wall())
+	return true
 
 func open_book(id: String) -> void:
 	if open_shelf!="": models.get_node(open_shelf).visible = true
@@ -621,7 +642,7 @@ func press(hand: String,ray: Variant) -> bool:
 		owners[hand] = "film_library"
 		return true
 	if id=="Ball" or id=="Home":
-		choose_style(next_style if id=="Ball" else "")
+		if not style_locked: choose_style(next_style if id=="Ball" else "")
 		pulse.emit(hand,.35,.05)
 		owners[hand] = true
 		return true

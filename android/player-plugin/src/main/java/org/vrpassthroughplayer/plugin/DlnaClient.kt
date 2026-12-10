@@ -140,6 +140,8 @@ internal object DlnaClient {
         var phase = "request"
         var httpStatus: Int? = null
         var pageDeclared: Int? = null
+        /** UPnP errorCode from a failed SOAP reply: digits only, or no_body / unparsed. */
+        var upnpError: String? = null
         private var pages = 0
         private var pageObjects = 0
         private var objects = 0
@@ -155,6 +157,7 @@ internal object DlnaClient {
         fun beginPage() {
             phase = "request"
             httpStatus = null
+            upnpError = null
             pageDeclared = null
             pageObjects = 0
         }
@@ -198,7 +201,7 @@ internal object DlnaClient {
         }
 
         override fun toString(): String {
-            val status = "phase=$phase http=${httpStatus ?: "-"} pages=$pages didl_objects=$objects " +
+            val status = "phase=$phase http=${httpStatus ?: "-"}${upnpError?.let { " upnp_error=$it" }.orEmpty()} pages=$pages didl_objects=$objects " +
                 "page_declared=${pageDeclared ?: "-"} page_objects=$pageObjects"
             return if (targetId == null) "$status parsed_rows=$parsedRows parsed_videos=$parsedVideos"
                 else "$status id_matches=$idMatches resources=$resources nonblank_addresses=$nonblankAddresses " +
@@ -269,7 +272,11 @@ internal object DlnaClient {
         fun fetch(): BrowsePage = try {
             connection.outputStream.use { it.write(body.toByteArray()) }
             diagnostics?.phase = "response"
-            diagnostics?.httpStatus = connection.responseCode
+            val status = connection.responseCode
+            diagnostics?.httpStatus = status
+            // UPnP reports every action error as HTTP 500 with the code in a SOAP fault. Only the
+            // code is kept; the input stream below still fails exactly as before.
+            if (diagnostics != null && status >= 400) diagnostics.upnpError = upnpErrorCode(connection)
             val response = connection.inputStream.use { input ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
@@ -557,6 +564,22 @@ internal object DlnaClient {
         require(roots == 1) { "Invalid DIDL document" }
         return doc
     }
+    private fun upnpErrorCode(connection: HttpURLConnection): String = try {
+        val bytes = connection.errorStream?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            while (output.size() < 16 * 1024) {
+                val count = input.read(buffer, 0, minOf(buffer.size, 16 * 1024 - output.size()))
+                if (count < 0) break
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+        if (bytes == null || bytes.isEmpty()) "no_body"
+        else parse(bytes.toString(Charsets.UTF_8)).getElementsByTagNameNS("*", "errorCode").item(0)?.textContent?.trim()
+            ?.takeIf { it.matches(Regex("\\d{1,4}")) } ?: "unparsed"
+    } catch (_: Exception) { "unparsed" }
+
     private fun parse(xml: String) = DocumentBuilderFactory.newInstance().apply {
         isNamespaceAware = true
         // Device descriptions come from the LAN: never resolve external entities. Android's parser

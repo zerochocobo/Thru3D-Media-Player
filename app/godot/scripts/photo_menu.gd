@@ -293,7 +293,7 @@ func refresh_values() -> void:
 			if is_instance_valid(_status): _status.text = _fitted_photo_status()
 			for button in _buttons:
 				if button.target == PHOTO_STRENGTH:
-					button.node.get_child(0).text = I18n.t("3D depth") + "  " + _depth_caption()
+					button.node.get_child(0).text = _depth_caption()
 			_update_highlights()
 
 func _can_depth() -> bool:
@@ -641,93 +641,144 @@ func _draw_photo_info() -> void:
 	MediaInfoPage.draw(self, page, left, 0.05, WIDTH - 0.07)
 	_place_device_status(Vector2(0, TOP - height - 0.035))
 
+const PHOTO_PICTURE_GROUP := 986090
+const PHOTO_STEREO_GROUP := 986091
+const PHOTO_BROWSE_GROUP := 986092
+const PHOTO_BACKGROUND_GROUP := 986093
+const PHOTO_READING_GROUP := 986094
+const PHOTO_GROUPS := [
+	[PHOTO_PICTURE_GROUP, "Picture", "screen", ["Screen curve", "Upright photo", "Color & brightness"]],
+	[PHOTO_STEREO_GROUP, "Stereo effects", "depth", ["3D depth", "2D to 3D effect"]],
+	[PHOTO_BROWSE_GROUP, "Photo browsing", "photo_autoplay", ["Image transition", "Autoplay interval", "Adjacent cache"]],
+	[PHOTO_BACKGROUND_GROUP, "Set as background", "image", ["Image mode", "Global"]],
+	[PHOTO_READING_GROUP, "Comic reading", "comic_voice", ["Read aloud", "Voice"]],
+]
+const PHOTO_ROW := 0.086
+const PHOTO_LABEL_X := -0.475
+const PHOTO_RIGHT_EDGE := 0.475
+const PHOTO_FIELD := 0.52
+var _expanded_photo_group := PHOTO_PICTURE_GROUP
+
+func _photo_row_label(title: String, y: float) -> void:
+	var label := _label(I18n.t(title), Vector3(PHOTO_LABEL_X, y, 0.004), TEXT_BODY)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+## Show the current value and an arrow on rows that open another control.
+func _photo_value_row(target: int, title: String, value: String, y: float, enabled: bool) -> void:
+	_photo_row_label(title, y)
+	_button(target, value, Vector2(PHOTO_RIGHT_EDGE - PHOTO_FIELD / 2, y), Vector2(PHOTO_FIELD, 0.075), enabled)
+	var button: Dictionary = _buttons.back()
+	var caption: Label3D = button.node.get_child(0)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	caption.position.x = -PHOTO_FIELD / 2 + 0.022
+	_icon("next", Vector3(PHOTO_FIELD / 2 - 0.03, 0, 0.004), 0.029, button.foreground if enabled else MUTED, button.node)
+
+func _photo_option(target: int, text: String, y: float, on_right: bool, selected: bool, tip: String) -> void:
+	_button(target, I18n.t(text), Vector2(PHOTO_RIGHT_EDGE - (0.125 if on_right else 0.395), y), Vector2(0.25, 0.075))
+	if selected: _buttons.back().base_color = SELECTED
+	_tips[target] = I18n.t(tip)
+
 func _draw_panel() -> void:
 	if section == 2:
 		_draw_photo_info()
 		return
-	var position_available: bool = _state.get("has_image", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("native_stereo", false) and not _state.get("portrait_requested", false) and not _state.get("stereo", false)
-	var extra := 0.14 if position_available else 0.0
-	const GRADE_ROW := 0.11
-	# Quest 2 and other Vulkan headsets have only the fast model: no conversion choice to show.
-	var depth_mode_row := 0.11 if _state.get("depth_mode_choice", true) else 0.0
-	const FILL_ROW := 0.11
-	# Steady edges: edge stretching only, so the row shows with it.
-	var stretch := str(_state.get("fill_mode", "fill")) == "stretch"
-	var steady_row := 0.11 if stretch else 0.0
-	_set_backdrop(Vector2(1.16, 1.205 + extra + GRADE_ROW + depth_mode_row + FILL_ROW + steady_row),
-		Vector2(0, -0.3275 - (extra + GRADE_ROW + depth_mode_row + FILL_ROW + steady_row) / 2))
+	const TOP := 0.275
 	_button(10, "", Vector2(-0.48, 0.2), Vector2(0.085, 0.065), true, "up")
 	_draw_photo_tabs(0.2)
-	_button(PHOTO_STRENGTH, I18n.t("3D depth") + "  " + _depth_caption(), Vector2(-0.26, 0.035), Vector2(0.49, 0.105), _can_depth(), "depth")
-	_button(PHOTO_CURVE, I18n.t("Screen curve") + "  " + _curve_caption(float(_state.get("screen_curve", 0))), Vector2(0.26, 0.035), Vector2(0.49, 0.105), int(_state.get("geometry", 0)) == 0 and not _state.get("portrait_requested",false), "screen")
-	if position_available:
-		var title := _label(I18n.t(DepthPosition.TITLE), Vector3(-0.50, -0.09, 0.004), TEXT_BODY)
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		_draw_depth_position_field(Vector2(0.18, -0.09), 0.66)
-	_button(PHOTO_COLOR, I18n.t("Color & brightness") + "  " + I18n.t(str(_state.get("color_grade", {}).get("preset", "Original"))), Vector2(0, -0.10 - extra), Vector2(1.01, 0.08), _state.get("has_image", false), "light")
+	var y := 0.103
+	for group in PHOTO_GROUPS:
+		var expanded: bool = _expanded_photo_group == group[0]
+		_group_header(group[0], group[1], expanded, y, group[2], group[3])
+		y -= 0.079
+		if expanded:
+			match _expanded_photo_group:
+				PHOTO_PICTURE_GROUP: y = _draw_photo_picture_rows(y)
+				PHOTO_STEREO_GROUP: y = _draw_photo_depth_rows(y)
+				PHOTO_BROWSE_GROUP: y = _draw_photo_browsing_rows(y)
+				PHOTO_BACKGROUND_GROUP:
+					var size := Vector2(0.46, 0.075)
+					_photo_background_button(PHOTO_BACKGROUND, "Set as image background", Vector2(-0.245, y), size)
+					_photo_background_button(PHOTO_GLOBAL_BACKGROUND, "Set global background", Vector2(0.245, y), size, true)
+					y -= PHOTO_ROW
+					_keep_background_row(y)
+				PHOTO_READING_GROUP:
+					var supported: bool = _state.get("comic_supported", false)
+					_button(PHOTO_COMIC, I18n.t("Read aloud") + "  " + I18n.t("On" if _state.get("comic_enabled", false) else "Off"), Vector2(-0.245, y), Vector2(0.46, 0.075), supported)
+					_button(PHOTO_COMIC_VOICE, I18n.t("Voice"), Vector2(0.245, y), Vector2(0.46, 0.075), supported)
+			y -= 0.095
+	var bottom := y - 0.008
+	_set_backdrop(Vector2(1.16, TOP - bottom), Vector2(0, (TOP + bottom) / 2))
+	_status = _label(_photo_status(), Vector3(0, bottom + 0.027, 0.004), 15)
+	_status.modulate = MUTED
+	choices.bounds = Vector2(bottom + 0.01, TOP - 0.02)
+	choices.finish()
+
+func _draw_photo_picture_rows(y: float) -> float:
+	_photo_value_row(PHOTO_CURVE, "Screen curve", _curve_caption(float(_state.get("screen_curve", 0))), y,
+		int(_state.get("geometry", 0)) == 0 and not _state.get("portrait_requested", false))
+	y -= PHOTO_ROW
+	_photo_row_label("Upright photo", y)
+	var vertical: bool = _state.get("ground_vertical", false)
+	_photo_option(PHOTO_GROUND_VERTICAL_OFF, "Off", y, false, not vertical, "The photo tilts to face you when you move it up or down.")
+	_photo_option(PHOTO_GROUND_VERTICAL_ON, "On", y, true, vertical, "The photo stays upright like a picture on a wall when you move it up or down.")
+	y -= PHOTO_ROW
+	_photo_value_row(PHOTO_COLOR, "Color & brightness", I18n.t(str(_state.get("color_grade", {}).get("preset", "Original"))), y, _state.get("has_image", false))
 	_tips[PHOTO_COLOR] = I18n.t("Saved for this image only")
-	extra += GRADE_ROW
-	_photo_background_button(PHOTO_BACKGROUND, "Set as image background", Vector2(-0.26, -0.10 - extra), Vector2(0.49, 0.08))
-	_photo_background_button(PHOTO_GLOBAL_BACKGROUND, "Set global background", Vector2(0.26, -0.10 - extra), Vector2(0.49, 0.08), true)
-	_keep_background_row(-0.20 - extra)
-	_button(PHOTO_COMIC, I18n.t("Comic reading") + "  " + I18n.t("On" if _state.get("comic_enabled", false) else "Off"), Vector2(-0.26, -0.30 - extra), Vector2(0.49, 0.08), _state.get("comic_supported", false), "comic_voice")
-	_button(PHOTO_COMIC_VOICE, I18n.t("Voice"), Vector2(0.26, -0.30 - extra), Vector2(0.49, 0.08), _state.get("comic_supported", false), "comic_voice")
-	_label(I18n.t("Adjacent cache"), Vector3(-0.29, -0.405 - extra, 0.004), TEXT_AUX)
-	for count in [1, 2]:
-		var target := PHOTO_CACHE_ONE if count == 1 else PHOTO_CACHE_TWO
-		_button(target, I18n.t("1 each" if count == 1 else "2 each"), Vector2(0.08 + (count - 1) * 0.28, -0.405 - extra), Vector2(0.25, 0.075))
-		if int(_state.get("cache_each", 1)) == count: _buttons.back().base_color = SELECTED
-		_tips[target] = I18n.t("Upper limit per side. Actual 3D and portrait caching adapts to memory and rendering headroom.")
-	if depth_mode_row > 0.0:
-		_label(I18n.t("3D conversion"), Vector3(-0.385, -0.515 - extra, 0.004), TEXT_AUX)
+	return y
+
+func _draw_photo_depth_rows(y: float) -> float:
+	var right := PHOTO_RIGHT_EDGE
+	_photo_value_row(PHOTO_STRENGTH, "3D depth", _depth_caption(), y, _can_depth())
+	var position_available: bool = _state.get("has_image", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("native_stereo", false) and not _state.get("portrait_requested", false) and not _state.get("stereo", false)
+	if position_available:
+		y -= PHOTO_ROW
+		_photo_row_label(DepthPosition.TITLE, y)
+		_draw_depth_position_field(Vector2(right - PHOTO_FIELD / 2, y), PHOTO_FIELD)
+		y -= 0.035 # Space for the two captions below the rail.
+	if _state.get("depth_mode_choice", true):
+		y -= PHOTO_ROW
+		_photo_row_label("3D conversion", y)
 		for i in DEPTH_MODES.size():
 			var mode: Array = DEPTH_MODES[i]
-			_button(PHOTO_DEPTH_MODE_BASE + i, I18n.t(mode[1]), Vector2(-0.06 + i * 0.245, -0.515 - extra), Vector2(0.23, 0.075))
-			set_label_size(_buttons.back().node.get_child(0), 17)
+			_button(PHOTO_DEPTH_MODE_BASE + i, I18n.t(mode[1]), Vector2(right - 0.544 + i * 0.22, y), Vector2(0.208, 0.075))
+			_fit_caption(_buttons.back(), TEXT_AUX)
 			if str(_state.get("depth_mode", "progressive")) == mode[0]: _buttons.back().base_color = SELECTED
 			_tips[PHOTO_DEPTH_MODE_BASE + i] = I18n.t(mode[2])
-	extra += depth_mode_row
-	_label(I18n.t("2D to 3D effect"), Vector3(-0.29, -0.515 - extra, 0.004), TEXT_AUX)
+	y -= PHOTO_ROW
+	_photo_row_label("2D to 3D effect", y)
 	for i in FILL_MODES.size():
 		var fill: Array = FILL_MODES[i]
-		_button(PHOTO_FILL_BASE + i, I18n.t(fill[1]), Vector2(0.08 + i * 0.28, -0.515 - extra), Vector2(0.25, 0.075))
-		if str(_state.get("fill_mode", "fill")) == fill[0]: _buttons.back().base_color = SELECTED
-		_tips[PHOTO_FILL_BASE + i] = I18n.t(fill[2])
-	extra += FILL_ROW
-	if stretch:
-		_label(I18n.t(DepthEdgeSteady.TITLE), Vector3(-0.29, -0.515 - extra, 0.004), TEXT_AUX)
-		for enabled in [true, false]:
+		_photo_option(PHOTO_FILL_BASE + i, fill[1], y, i == 1, str(_state.get("fill_mode", "fill")) == fill[0], fill[2])
+	if str(_state.get("fill_mode", "fill")) == "stretch":
+		y -= PHOTO_ROW
+		_photo_row_label(DepthEdgeSteady.TITLE, y)
+		for enabled in [false, true]:
 			var target := PHOTO_STEADY_ON if enabled else PHOTO_STEADY_OFF
-			_button(target, I18n.t("On" if enabled else "Off"), Vector2(0.08 if enabled else 0.36, -0.515 - extra), Vector2(0.25, 0.075))
-			if bool(_state.get("edge_steady", DepthEdgeSteady.DEFAULT)) == enabled: _buttons.back().base_color = SELECTED
-			_tips[target] = I18n.t(DepthEdgeSteady.HINT)
-	extra += steady_row
-	var vertical: bool = _state.get("ground_vertical", false)
-	_label(I18n.t("Vertical to ground"), Vector3(-0.29, -0.515 - extra, 0.004), TEXT_AUX)
-	for enabled in [true, false]:
-		var target := PHOTO_GROUND_VERTICAL_ON if enabled else PHOTO_GROUND_VERTICAL_OFF
-		_button(target, I18n.t("On" if enabled else "Off"), Vector2(0.08 if enabled else 0.36, -0.515 - extra), Vector2(0.25, 0.075))
-		if vertical == enabled: _buttons.back().base_color = SELECTED
-		_tips[target] = I18n.t("Image perpendicular to ground" if enabled else "Image plane perpendicular to view")
-	var effect_label := _label(I18n.t("Image transition"), Vector3(-0.50, -0.635 - extra, 0.004), TEXT_BODY)
-	effect_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_photo_option(target, "On" if enabled else "Off", y, enabled, bool(_state.get("edge_steady", DepthEdgeSteady.DEFAULT)) == enabled, DepthEdgeSteady.HINT)
+	return y
+
+func _draw_photo_browsing_rows(y: float) -> float:
+	var right := PHOTO_RIGHT_EDGE
+	var field_x := right - PHOTO_FIELD / 2
+	_photo_row_label("Image transition", y)
 	var labels := {"cut": "Cut", "fade": "Crossfade", "wipe": "Soft wipe", "depth": "Depth dissolve", "slide": "Slide"}
-	# The list opens upward when the panel's lower edge leaves no room below the field.
-	choices.bounds = Vector2(-0.92 - extra, 0.25)
 	var effects: Array = []
 	for effect in Photo.autoplay_effects():
 		effects.append({"value":effect, "label":labels[effect]})
 		if effect == "depth": effects.back().hint = "Near areas appear first; images without 3D depth crossfade"
 	choices.field(null, {"key":"autoplay_effect", "value":_state.get("autoplay_effect", "slide"), "dropdown":true,
-		"hint":"Used for manual switching and autoplay", "choices":effects}, Vector2(0.18,-0.635-extra), 0.66, 0.065)
-	var interval_label := _label(I18n.t("Autoplay interval"), Vector3(-0.50, -0.745 - extra, 0.004), TEXT_BODY)
-	interval_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		"width": PHOTO_FIELD, "hint":"Used for manual switching and autoplay", "choices":effects}, Vector2(field_x, y), PHOTO_FIELD, 0.065)
+	y -= PHOTO_ROW
+	_photo_row_label("Autoplay interval", y)
 	choices.field(null, {"key":"autoplay_interval", "value":_state.get("autoplay_interval", 5.0), "slider":true,
-		"span":Vector3(3,30,1), "unit":"s", "decimals":0, "reset_value":5.0}, Vector2(0.18,-0.745-extra), 0.66, 0.055)
-	_status = _label(_photo_status(), Vector3(0, -0.855 - extra, 0.004), 15)
-	_status.modulate = MUTED
-	_place_device_status(Vector2(0, -0.965 - extra))
-	choices.finish()
+		"span":Vector3(3,30,1), "unit":"s", "decimals":0, "reset_value":5.0}, Vector2(field_x, y), PHOTO_FIELD, 0.065)
+	y -= PHOTO_ROW
+	_photo_row_label("Adjacent cache", y)
+	for count in [1, 2]:
+		var target := PHOTO_CACHE_ONE if count == 1 else PHOTO_CACHE_TWO
+		_photo_option(target, "1 each" if count == 1 else "2 each", y, count == 2, int(_state.get("cache_each", 1)) == count,
+			"Upper limit per side. Actual 3D and portrait caching adapts to memory and rendering headroom.")
+	return y
 
 func _draw_gallery() -> void:
 	var entries: Array = queue_provider.call() if queue_provider.is_valid() else []
@@ -863,6 +914,13 @@ func _translation_status() -> String:
 
 func _activate(target: int) -> void:
 	_consume_sample_control(target)
+	if target == 11 and section == 0:
+		_expanded_photo_group = PHOTO_PICTURE_GROUP
+	if target >= PHOTO_PICTURE_GROUP and target <= PHOTO_READING_GROUP:
+		choices.reset()
+		_expanded_photo_group = NONE if target == _expanded_photo_group else target
+		refresh()
+		return
 	if _adjustment == "photo_view" and target in [MIRROR_HORIZONTAL, MIRROR_VERTICAL, MIRROR_RESET]:
 		_activate_mirror(target); refresh_values(); return
 	if target == PHOTO_AUTOPLAY: action_requested.emit("photo_autoplay"); refresh(); return

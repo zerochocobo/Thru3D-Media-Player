@@ -32,4 +32,13 @@ class DepthHoldTest {
         val old = DepthHold(80L)
         assertTrue(old.holds(71.9)); assertFalse(old.holds(72.1)); assertEquals(80L, old.limitMs(71.9))
     }
+
+    @Test fun waitingFramesKeepTheirSpacing() {
+        // 60 fps: the frame behind a held one goes out 15 ms later, on its own refresh of a 72 Hz display.
+        assertEquals(15_014_999L, DepthHold.paceNs(16_683_333L))
+        // 24 and 30 fps come in further apart than a refresh lasts: 20 ms is spacing enough.
+        assertEquals(19_800_000L, DepthHold.paceNs(41_708_000L)); assertEquals(19_800_000L, DepthHold.paceNs(33_366_000L))
+        // A pause or a seek between two frames is not a spacing to keep.
+        assertEquals(19_800_000L, DepthHold.paceNs(3_000_000_000L)); assertEquals(0L, DepthHold.paceNs(-5L))
+    }
 }

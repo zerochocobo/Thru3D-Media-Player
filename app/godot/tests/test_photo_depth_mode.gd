@@ -36,6 +36,7 @@ func run() -> void:
 	var menu: Node3D = app.photo_menu
 	check(app.photo.depth_mode == "progressive", "New users default to fast-then-fine conversion")
 	menu.toggle(); menu._activate(11)
+	menu._activate(Menu.PHOTO_STEREO_GROUP)
 	var targets := range(Menu.PHOTO_DEPTH_MODE_BASE, Menu.PHOTO_DEPTH_MODE_BASE + Menu.DEPTH_MODES.size())
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language); menu.refresh()

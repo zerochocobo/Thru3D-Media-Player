@@ -156,6 +156,11 @@ func _run() -> void:
 	var shown := app.find_child("Floor", true, false) as MeshInstance3D
 	_check(controller.active_id == plaza and app.shown and shown != null and shown.is_visible_in_tree(), "The loaded scene is shown")
 	_check(app.settings.get_value("scene_import", "active", "") == plaza, "The choice is remembered")
+	var report: Dictionary = controller.diagnostic()
+	_check(report.get("id") == plaza.left(8) and report.get("origin") == "own" and report.get("format") == "glb" and report.get("shown") == true
+		and report.get("visible") == true and int(report.get("drawable", 0)) > 0 and report.get("bounds_m") is Array and report.has("head_inside")
+		and not JSON.stringify(report).contains("Plaza"), "The diagnostic report says how the scene shows, without its title (%s)" % report)
+	_check(controller._view_due_ms > 0, "A look at how the scene shows is logged a few seconds after entering it")
 	# First time in, the screen comes up ahead of the entry point at the usual distance, still following.
 	while controller._screen_task >= 0: await process_frame
 	var ahead: Vector3 = controller._root.global_transform.affine_inverse() * (app.video.global_transform * app.video.flat_pose).origin - controller._spawn.origin

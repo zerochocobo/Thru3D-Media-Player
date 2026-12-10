@@ -137,6 +137,31 @@ class OpenListListingTest {
         assertThrows(CloudFailure::class.java) { client.find("/test.mp4") }
     }
 
+    /** A drive without 115's object routes: the generic /directory pages (Quark, WF89HQYR). */
+    private fun drive(names: List<String>, ids: List<String>): CloudClient = OpenListBackend.Client(mount, "quark_open") { _, route, body ->
+        assertEquals("/directory", route)
+        val offset = body!!.getInt("offset")
+        val size = body.getInt("page_size")
+        val items = JSONArray()
+        for (i in offset until minOf(offset + size, names.size)) items.put(JSONObject().put("name", names[i]).put("is_dir", false)
+            .put("size", 12).put("modified_ms", 10).also { if (ids[i] != "-") it.put("id", ids[i]) })
+        JSONObject().put("code", 200).put("data", JSONObject().put("total", -1).put("content", items)
+            .put("next_offset", if (offset + size < names.size) offset + size else -1))
+    }
+
+    @Test fun sameNamedObjectsOnOtherDrivesStayVisibleAndOnlyARepeatedRowIsRejected() {
+        val twins = drive(listOf("film.mp4", "film.mp4", "other.mp4"), listOf("a", "b", "c"))
+        assertEquals(listOf("a", "b", "c"), twins.page("/").files.map { it.objectId })
+        assertEquals(3, twins.list("/").size)
+        assertEquals("other.mp4", twins.find("/other.mp4").name)
+        assertEquals("cloud_file_ambiguous", assertThrows(CloudFailure::class.java) { twins.find("/film.mp4") }.reason)
+        val repeated = assertThrows(CloudFailure::class.java) { drive(listOf("film.mp4", "film.mp4"), listOf("a", "a")).page("/") }
+        assertEquals("directory.page: provider repeated a row", repeated.detail)
+        // No object ID at all: the name alone is the identity, as before.
+        assertThrows(CloudFailure::class.java) { drive(listOf("film.mp4", "film.mp4"), listOf("-", "-")).page("/") }
+        assertThrows(CloudFailure::class.java) { drive(listOf("film.mp4", "film.mp4"), listOf("", "")).page("/") }
+    }
+
     @Test fun repeatedObjectIdsStillRejectInvalidProviderPages() {
         val repeated = client(listOf("test.mp4", "test(2).mp4"), listOf("1", "1"))
         assertThrows(CloudFailure::class.java) { repeated.page("/") }

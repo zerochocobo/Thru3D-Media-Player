@@ -6,16 +6,19 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.13** (Android versionCode **156**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.14** (Android versionCode **158**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
 
+- Depth interpolation for video and web 2D-to-3D: Follow motion, Fit outlines, Blend (default), or Off. This improves depth alignment rather than creating extra video frames, with a processing cost. See [depth behavior and limits](docs/MODELS.md).
+- Network playback shows read speed, buffering and Wi-Fi information; Settings → General offers an internet speed-test page. Measurements distinguish source reads from local proxy reads where available. See [network diagnostics](docs/MEDIA_SERVERS.md).
+
 - AI portrait passthrough lets videos and web pages use CPU or GPU matting. Older headsets default to CPU with a 30 fps cap; the cap is not guaranteed throughput. Still-photo portrait processing stays on GPU. See [matting scope and tradeoffs](docs/MODELS.md).
 - Media-server and password-based cloud sign-in forms can switch to the headset's system keyboard, including Chinese input, where available. See [account input](docs/MEDIA_SERVERS.md).
 
-- Choose CPU or GPU depth inference for video/web 2D-to-3D and quick photo conversion. Older headsets default to CPU; newer ones keep GPU. CPU video uses a smaller model; quality photo and panorama models retain their GPU paths. See [backend limits](docs/MODELS.md).
+- Choose CPU or GPU depth inference for video/web 2D-to-3D and quick photo conversion. With no saved choice, CPU is the default except on PICO Space Pro, which defaults to GPU. CPU video uses a smaller model; quality photo and panorama models retain their GPU paths. See [backend limits](docs/MODELS.md).
 - Compatible VR700 runtimes on QIYU Dream Pro and MIX offer default-on Sharp Display and passthrough, with a restart after switching. MIX tries color and falls back to monochrome; color output has been reported, while image scale remains under investigation. See [runtime scope](docs/INPUT_AND_VIEWING.md).
 - The model viewer provides an interaction lock, horizontal one-hand rotation and two-hand move/scale; close one-hand pickup reduces accidental grabs. See [model controls](docs/SCENE_DECOR.md).
 

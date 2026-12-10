@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Thru3D video handoff",
-  "version": "2.66",
+  "version": "2.72",
   "browser_specific_settings": {
     "gecko": {
       "id": "web-video@thru3d.local"
@@ -118,6 +118,7 @@
         "dailymotion.js",
         "twitch.js",
         "play-button.js",
+        "hongguo.js",
         "weibo.js",
         "mango.js",
         "migu.js",

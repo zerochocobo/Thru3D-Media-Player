@@ -70,6 +70,8 @@ internal object MpvSourceNative {
     @JvmStatic external fun setSpeed(handle: Long, speed: Double): Boolean
     /** 0 restores the source's ordinary cache horizon; positive values are media seconds. */
     @JvmStatic external fun setListeningCache(handle: Long, seconds: Double): Boolean
+    /** While held the source reads nothing ahead of what playback needs; a paused one stops reading. */
+    @JvmStatic external fun setReadHold(handle: Long, hold: Boolean): Boolean
     /** Coalesced control request. -1 auto, 0 disabled, or an actual track-list id; volume 0..100. */
     @JvmStatic external fun setAudio(handle: Long, trackId: Int, volume: Double, muted: Boolean): Boolean
     /** Per-video whisper enhancement: 0 off; 1..51 enable compression with continuous 0..50 boost; serial 0 rejects. */
@@ -98,6 +100,8 @@ internal object MpvSourceNative {
     @JvmStatic external fun seek(handle: Long, positionMs: Long, exact: Boolean = true): Boolean
     /** Present at most fps source frames per second (0 = all), chosen by scheduled display time before rendering. */
     @JvmStatic external fun setFrameCap(handle: Long, fps: Int)
+    /** Frames are acquired in order (at most two behind) instead of only the newest. */
+    @JvmStatic external fun setOrdered(handle: Long, enabled: Boolean)
     /** Direct mode: publish MediaCodec images; Profile 5 always retains converted SDR RGBA. */
     @JvmStatic external fun setDirect(handle: Long, enabled: Boolean)
     /** Direct mode falls back to MPV's scaled RGBA for frames the output width cap would shrink (normal playback). */

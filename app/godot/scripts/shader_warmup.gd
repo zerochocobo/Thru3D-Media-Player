@@ -95,7 +95,9 @@ func _cover(root: Node3D, key: String) -> void:
 		session = _sessions[index]
 	else:
 		session = {"root": root, "key": key, "groups": {}, "order": [], "done": 0, "batch": 1, "saved": {},
-			"times": [], "started_us": 0, "elapsed_us": 0, "unseen": []}
+			"times": [], "started_us": 0, "elapsed_us": 0, "unseen": [],
+			# Off-screen pictures the scene draws itself (the attic's book pages): it is asked each step.
+			"extra": root.has_method("shader_warm_step")}
 		_sessions.append(session)
 	for node in root.find_children("*", "GeometryInstance3D", true, false):
 		_hold(session, node)
@@ -160,7 +162,7 @@ func _process(delta: float) -> void:
 		if _primed == 0 and _alpha <= 0.0: _veil.visible = false
 	if not _step.is_empty(): _finish_step()
 	var session: Dictionary = _visible_session()
-	if not session.is_empty() and session.order.is_empty():
+	if not session.is_empty() and session.order.is_empty() and not session.extra:
 		_complete(session)
 		return
 	if session.is_empty():
@@ -170,7 +172,7 @@ func _process(delta: float) -> void:
 	if _alpha < 1.0:
 		_fade(1.0, delta)
 		return
-	if session.done >= session.order.size():
+	if session.done >= session.order.size() and not session.extra:
 		_complete(session)
 		return
 	_begin_step(session)
@@ -209,7 +211,11 @@ func _begin_step(session: Dictionary) -> void:
 			if not item.is_visible_in_tree() or _empty(item):
 				if session.unseen.size() < 16: session.unseen.append(str(item.name))
 	session.done += count
-	_step = {"session": session, "groups": groups, "items": items, "parents": parents, "multis": multis, "start_us": Time.get_ticks_usec()}
+	var offscreen := false
+	if session.extra:
+		session.extra = bool(session.root.call("shader_warm_step"))
+		offscreen = session.extra
+	_step = {"offscreen": offscreen, "session": session, "groups": groups, "items": items, "parents": parents, "multis": multis, "start_us": Time.get_ticks_usec()}
 	_show_progress(float(session.done) / maxf(1.0, session.order.size()))
 
 ## The step's frame has been drawn (with its compiles): put culling back and size the next step.
@@ -225,7 +231,9 @@ func _finish_step() -> void:
 		if is_instance_valid(multimesh) and multimesh.visible_instance_count == -1: multimesh.visible_instance_count = _step.multis[multimesh]
 	if ms >= SLOW_MS: session.batch = 1
 	elif ms <= QUICK_MS: session.batch = mini(MAX_BATCH, int(session.batch) * 2)
-	session.times.append({"groups": _step.groups.size(), "ms": snappedf(ms, .1), "names": _names(_step.items)})
+	var names := _names(_step.items)
+	if _step.offscreen: names = "offscreen" if names.is_empty() else names + ",offscreen"
+	session.times.append({"groups": _step.groups.size(), "ms": snappedf(ms, .1), "names": names})
 	_step = {}
 
 func _complete(session: Dictionary) -> void:
@@ -250,7 +258,8 @@ func _release(session: Dictionary, restore_all: bool) -> void:
 func _release_item(session: Dictionary, item: GeometryInstance3D, widen: bool) -> void:
 	var saved: Dictionary = session.saved.get(item, {})
 	if saved.is_empty(): return
-	if item.layers == 0: item.layers = saved.layers
+	# Bits added while held (a thumbnail camera's layer) stay; the held ones come back.
+	if item.layers & saved.layers == 0: item.layers |= saved.layers
 	if item.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF: item.cast_shadow = saved.shadow
 	if widen:
 		item.extra_cull_margin = WIDE_MARGIN

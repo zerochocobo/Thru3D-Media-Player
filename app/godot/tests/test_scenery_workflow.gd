@@ -40,6 +40,7 @@ func _run() -> void:
 	check(not menu._buttons.any(func(item): return item.target==menu.PHOTO_SCENERY),"Old background-management icon stays removed")
 	check(not menu._buttons.any(func(item): return item.target in [menu.PHOTO_BACKGROUND,menu.PHOTO_GLOBAL_BACKGROUND]),"Playback control bar does not add background-setting actions")
 	tap(menu,11)
+	tap(menu,menu.PHOTO_BACKGROUND_GROUP)
 	check(menu.section==1,"Current panorama background actions belong to the existing player settings panel")
 	main.photo.set_projection(0); menu.refresh()
 	check(main.photo.background_issue()==Rules.PROJECTION and not main.photo.can_background(),"Flat panorama viewing explains how to choose a supported projection")

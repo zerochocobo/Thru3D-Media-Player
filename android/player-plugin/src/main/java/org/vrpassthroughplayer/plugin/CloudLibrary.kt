@@ -141,7 +141,7 @@ internal object CloudLibrary {
             if (objectLookup && client is OpenListBackend.Client) client.resolveArchive(file) else client.resolve(file)
         }
         return (if (OpenListBackend.supported(account.getString("provider")))
-            CloudStreamSource(file.size, resolve, linkConnection = OpenListBackend::connection)
+            CloudStreamSource(file.size, resolve, linkConnection = OpenListBackend::connection).also { it.received = OpenListBackend::received }
         else CloudStreamSource(file.size, resolve)).also { it.provider = account.getString("provider") }
     }
 

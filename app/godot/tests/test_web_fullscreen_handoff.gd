@@ -103,6 +103,8 @@ func run() -> void:
 	await direct_file_checks()
 	spatial_play_checks()
 	spatial_cover_checks()
+	hongguo_click_checks()
+	sports_toolbar_checks()
 	video.free(); main.free(); menu.free(); platform.free(); await process_frame
 	await format_checks()
 	print("Web fullscreen remains in browser: %d checks, %d failures" % [checks, failures.size()])
@@ -179,6 +181,49 @@ func direct_file_checks() -> void:
 		menu.web_browser.action(menu.web_browser.BASE + 6); poll()
 		if direct: check_transfer_failure("captured_file", {"step": "file_descriptor", "source_kind": "http", "file": 1})
 		else: check_transfer_failure("legacy", {"step": "network_capture", "source_kind": "blob", "hls": 1})
+
+func hongguo_click_checks() -> void:
+	var url := "https://hongguoduanju.com/"
+	var episode := {"id": "2", "selection": "episode", "direct_ready": true, "hongguo_ready": true, "time": 8.0}
+	platform.browser.merge({"url": url, "active": true, "pause_confirmed": false, "direct_selection": "",
+		"videos": [episode, {"id": "3", "selection": "next", "direct_ready": true}],
+		"beta_request": 200, "beta_selection": "next"}, true)
+	menu.web_browser.open(url); poll()
+	check(not menu.web_browser.handoff, "A preloaded Hongguo file cannot start page Beta")
+	platform.browser.beta_request = 201; platform.browser.beta_selection = "episode"; poll()
+	check(menu.web_browser.handoff_beta and menu.web_browser.handoff_waiting_pause, "Hongguo page Beta waits for pause")
+	platform.browser.pause_confirmed = true; poll()
+	check(platform.direct_requests.back() == [url, "episode"], "Hongguo opens the clicked episode with another file preloaded")
+	resolve_ready(); menu.web_browser.restore_playback(false, 18000)
+	check(platform.commands.any(func(c): return c.action == "restore_direct" and c.selection == "episode" and c.position_ms == 18000), "Hongguo restores the clicked episode")
+	platform.browser.erase("beta_request"); platform.browser.erase("beta_selection")
+
+func sports_toolbar_checks() -> void:
+	var url := "https://sports.qq.com/kbsweb/game.htm?mid=17459:4673294"
+	menu.visible = true; menu.section = Menu.Section.WEB
+	var video := {"id":"1", "selection":"match-live", "sports_kind":"hls", "time":8.0}
+	platform.browser.merge({"url":url, "tab_id":1, "focused_window":1, "active":true, "pause_confirmed":false,
+		"videos":[video], "direct_selection":""}, true)
+	menu.web_browser.open(url); poll()
+	check(menu.web_browser.beta_available(platform.browser), "A bound match offers the toolbar action")
+	menu.web_browser.action(menu.web_browser.BASE + 18)
+	check(menu.web_browser.handoff_waiting_pause, "Tencent Sports pauses the page before starting")
+	platform.browser.pause_confirmed = true; poll()
+	check(platform.selected_requests.back() == [url, video.selection], "The toolbar passes the exact sports selection")
+	check(menu.web_browser.handoff_start_ms == 0, "Start at the current live broadcast")
+	resolve_ready(); platform.commands.clear(); menu.web_browser.restore_playback(false, 17000)
+	check(not platform.commands.any(func(c): return c.action == "restore_direct"), "Returning to live skips the stale playhead")
+
+	menu.visible = true; menu.section = Menu.Section.WEB
+	video = {"id":"2", "selection":"match-replay", "sports_kind":"vod", "time":8.0}
+	platform.browser.merge({"url":url, "tab_id":1, "focused_window":1, "active":true, "pause_confirmed":false,
+		"videos":[video], "direct_selection":""}, true)
+	menu.web_browser.open(url); poll(); menu.web_browser.action(menu.web_browser.BASE + 18)
+	platform.browser.pause_confirmed = true; poll()
+	check(platform.selected_requests.back() == [url, video.selection], "The toolbar passes the selected sports replay")
+	check(menu.web_browser.handoff_start_ms == 8000, "A replay starts at the webpage playhead")
+	resolve_ready(); platform.commands.clear(); menu.web_browser.restore_playback(false, 17000)
+	check(platform.commands.any(func(c): return c.action == "restore_tencent"), "Returning to a replay restores its playhead")
 
 func check_transfer_failure(entry: String, capture: Dictionary = {}) -> void:
 	check(menu.web_video.pending > 0, "A resolver request is pending for " + entry)

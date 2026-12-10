@@ -181,13 +181,44 @@ func layout_checks() -> void:
 			var target: int=Menu.PHOTO_GROUND_VERTICAL_ON if option else Menu.PHOTO_GROUND_VERTICAL_OFF
 			var buttons: Array=menu._buttons.filter(func(button): return button.target==target)
 			check(buttons.size()==1 and buttons[0].rect.size==Vector2(.25,.075), "Ground setting reuses the adjacent-cache option button size")
-			check(menu._tips[target]==("图片垂直于地面" if option else "图片平面垂直于视线"), "Each explicit option explains its orientation")
+			check(menu._tips[target]==("上下移动图片时，画面像挂在墙上一样保持直立。" if option else "上下移动图片时，画面会倾斜，朝向你。"), "Each option explains how moving the picture affects its tilt")
+			var curve: Rect2 = menu._buttons.filter(func(b): return b.target == Menu.PHOTO_CURVE)[0].rect
+			var choice: Rect2 = buttons[0].rect
+			check(choice.end.y < curve.position.y and curve.position.y - choice.end.y < 0.04, "Upright photo sits immediately below screen curve")
+			check((choice.get_center().x > curve.get_center().x) == option, "Off is on the left and On is on the right, as in video settings")
 			menu._activate(target)
 			check(photo.ground_vertical==option, "On/Off selection applies the requested policy immediately")
 			menu._activate(target)
 			check(photo.ground_vertical==option, "Clicking the selected option cannot toggle the policy accidentally")
 			check(menu._buttons.filter(func(button): return button.target==target)[0].base_color==menu.SELECTED, "Exactly the chosen ground policy is highlighted")
 	menu.dismiss(); I18n.use("en")
+
+func group_checks() -> void:
+	menu.visible = true
+	menu.section = 0
+	menu._activate(11)
+	var controls := [Menu.PHOTO_CURVE, Menu.PHOTO_STRENGTH, Menu.PHOTO_CACHE_ONE, Menu.PHOTO_BACKGROUND, Menu.PHOTO_COMIC]
+	check(menu._expanded_photo_group == Menu.PHOTO_PICTURE_GROUP, "Entering settings opens Picture")
+	for index in Menu.PHOTO_GROUPS.size():
+		var target: int = Menu.PHOTO_GROUPS[index][0]
+		if index > 0: tap_group(target)
+		check(menu._buttons.filter(func(b): return b.target in controls).size() == 1, "Only one group's controls are drawn")
+		check(menu._buttons.any(func(b): return b.target == controls[index]), "The selected group's controls are available")
+		var expanded_height: float = menu._backdrop.mesh.size.y
+		tap_group(target)
+		check(menu._buttons.all(func(b): return b.target not in controls), "Closing the group removes its ray targets")
+		check(menu._backdrop.mesh.size.y < expanded_height, "The panel gets shorter when the group closes")
+		tap_group(target)
+	menu._activate(10)
+	menu._activate(11)
+	check(menu._buttons.any(func(b): return b.target == Menu.PHOTO_GROUND_VERTICAL_ON), "Reopening settings exposes Upright photo again")
+	menu.dismiss()
+
+func tap_group(target: int) -> void:
+	var header: Dictionary = menu._buttons.filter(func(b): return b.target == target)[0]
+	var origin: Vector3 = header.node.global_position + menu.global_basis.z
+	menu.press_pointer("right_hand", origin, -menu.global_basis.z, true)
+	menu.release_pointer("right_hand", origin, -menu.global_basis.z, true)
 
 func layer_checks() -> void:
 	photo.video_layer=Layer.new(); photo.platform=LayerHost.new(); photo.layer_enabled=true
@@ -232,7 +263,7 @@ func run() -> void:
 	main.photo_menu=menu; main.player_menu=menu
 	main.recent_menu=preload("res://scripts/library_menu.gd").new(); main.recent_menu.visible=false
 	main._update_screen_rotation_control(); check(not control.visible, "No permanent photo rotation button")
-	geometry_checks(); await input_checks(); layer_checks(); layout_checks()
+	geometry_checks(); await input_checks(); layer_checks(); layout_checks(); group_checks()
 	menu.free(); control.free(); photo.free(); camera.free(); main.video.free(); main.recent_menu.free(); main.free()
 	for failure in failures: push_error(failure)
 	print("Photo orientation: %d checks, %d failures"%[checks,failures.size()])

@@ -3,6 +3,7 @@ package org.vrpassthroughplayer.plugin
 import java.io.InputStream
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -61,7 +62,25 @@ internal class CloudStreamSource(
     }
     fun readAheadStats(): Map<String, Long>? = sharedReadAhead?.stats()
     private val origin = OriginReadState()
-    override fun readSnapshot(): Map<String,Long> = origin.snapshot() + (sharedReadAhead?.readSnapshot() ?: emptyMap())
+    /** Response wait for a range, then for its one retry after a stall (tests shorten both). */
+    internal var readTimeouts = READ_TIMEOUT_MS to RETRY_READ_TIMEOUT_MS
+    /** Body bytes the drive itself has sent for a stream URL, where the proxy behind the link counts
+     * them (it may hold parts in memory ahead of every reader here); negative when it cannot say. */
+    var received: ((String) -> Long)? = null
+    @Volatile private var receivedBytes = -1L
+    @Volatile private var receivedAt = 0L
+    /** Called from the render thread once a second: it must not take this object's lock, which a
+     * link refresh holds for as long as the drive takes to answer. Two callers at once ask twice. */
+    private fun receivedNow(): Long {
+        val ask = received ?: return -1
+        val url = link?.url ?: return -1
+        val now = System.nanoTime()
+        // Several readers snapshot the same source; one answer serves them for a moment.
+        if (receivedAt == 0L || now - receivedAt >= 200_000_000L) { receivedAt = now; receivedBytes = runCatching { ask(url) }.getOrDefault(-1) }
+        return receivedBytes
+    }
+    override fun readSnapshot(): Map<String,Long> = origin.snapshot() + (sharedReadAhead?.readSnapshot() ?: emptyMap()) +
+        (receivedNow().takeIf { it >= 0 }?.let { mapOf("origin_received_bytes" to it) } ?: emptyMap())
     override fun retainAudio(spans: List<AudioReadSpan>) { sharedReadAhead?.retainAudio(spans) }
     private var archivePacer: ArchiveRangePacer? = null
     private var completeRanges = false
@@ -77,7 +96,7 @@ internal class CloudStreamSource(
         check(!closed)
         return CloudStreamSource(size, resolve, connect).also {
             it.linkConnection = linkConnection; it.rangeWindow = rangeWindow
-            it.provider = provider
+            it.provider = provider; it.received = received; it.readTimeouts = readTimeouts
             it.baiduPlaybackTrace = baiduPlaybackTrace
             it.archivePacer = archivePacer
             it.completeRanges = completeRanges
@@ -166,7 +185,9 @@ internal class CloudStreamSource(
                 var count = 0
                 for (attempt in 0..1) {
                     try {
-                        count = input!!.read(buffer, 0, minOf(length.toLong(), end - offset + 1).toInt())
+                        origin.bodyReadStarted()
+                        try { count = input!!.read(buffer, 0, minOf(length.toLong(), end - offset + 1).toInt()) }
+                        finally { origin.bodyReadEnded() }
                         if (count <= 0) throw PlaybackFailureException(PlaybackFailure("stream_interrupted", "reading", "Upstream stream ended before the requested range"))
                         origin.bytesRead()
                         break
@@ -201,7 +222,7 @@ internal class CloudStreamSource(
         private fun requestRange(offset: Long) {
             disconnect()
             var selected = currentLink()
-            var refreshed=false;var gatewayRetried=false;var busyRetries=0;var attempts=0
+            var refreshed=false;var gatewayRetried=false;var busyRetries=0;var attempts=0;var timeoutRetried=false
             val requestedEnd=minOf(rangeEnd, offset+minOf(windowBytes,size-offset)-1)
             while(true) {
                 var retry=false
@@ -215,7 +236,9 @@ internal class CloudStreamSource(
                         if (closed || done || originRetired) { request.disconnect(); throw cancelled() }
                         connection = request
                     }
-                    request.connectTimeout = 15000; request.readTimeout = 20000
+                    // The retry after a stalled response waits less: a disc preflight gives up on the loopback
+                    // after 30 s, and the first wait already took 20.
+                    request.connectTimeout = 15000; request.readTimeout = if (timeoutRetried) readTimeouts.second else readTimeouts.first
                     request.instanceFollowRedirects = false; request.useCaches = false
                     request.setRequestProperty("Accept-Encoding", "identity")
                     selected.headers(target).forEach { (name, value) -> request.setRequestProperty(name, value) }
@@ -227,7 +250,18 @@ internal class CloudStreamSource(
                         request.setRequestProperty("X-Thru3D-Archive-Read", "1")
                     origin.requestStarted(offset)
                     var responded = 0
-                    val status = try { request.responseCode.also { responded = it } } finally { origin.requestEnded(responded) }
+                    val status = try { request.responseCode.also { responded = it } }
+                        catch (stalled: SocketTimeoutException) {
+                            // No response headers in time (PB2G6HKP: one 115 range, 20 s). A fresh connection
+                            // for the same range usually answers; a second stall fails as before.
+                            if (archivePacer != null || timeoutRetried || closed || done || originRetired ||
+                                Thread.currentThread().isInterrupted) throw stalled
+                            disconnect(); timeoutRetried = true; retry = true
+                            origin.timeoutRetried()
+                            -1
+                        }
+                        finally { origin.requestEnded(responded) }
+                    if (status < 0) break
                     if (status in setOf(301, 302, 303, 307, 308)) {
                         val location = request.getHeaderField("Location") ?: throw PlaybackFailureException(PlaybackFailure("invalid_response", "reading", "Redirect has no Location header", httpStatus = status))
                         target = target.resolve(location)
@@ -288,6 +322,7 @@ internal class CloudStreamSource(
             return JSONObject().put("provider", provider)
                 .put("step", request.getHeaderField("X-Thru3D-Read-Step").orEmpty().takeIf { it in readSteps }.orEmpty())
                 .put("error", request.getHeaderField("X-Thru3D-Read-Error").orEmpty().takeIf { it in readErrors }.orEmpty())
+                .put("provider_code", request.getHeaderField("X-Thru3D-Provider-Code").orEmpty().takeIf { it.matches(providerCode) }.orEmpty())
                 .put("elapsed_ms", (System.nanoTime() - started) / 1_000_000).put("attempts", attempts)
                 .put("from_start", offset == 0L).put("sources_ok", deliveredSources.get())
                 .put("since_ok_s", if (last == 0L) -1 else (System.nanoTime() - last) / 1_000_000_000)
@@ -306,8 +341,12 @@ internal class CloudStreamSource(
     }
     companion object {
         private class OriginSwitched : IOException("Origin ownership changed")
+        const val READ_TIMEOUT_MS = 20000
+        const val RETRY_READ_TIMEOUT_MS = 8000
         val readSteps = setOf("lease", "storage", "link", "proxy", "first_part", "panic", "legacy")
-        val readErrors = setOf("dns", "timeout", "canceled", "http", "tls", "connect", "eof", "network", "not_found", "storage", "other")
+        val readErrors = setOf("dns", "timeout", "canceled", "http", "tls", "connect", "refused", "unreachable", "reset", "pipe", "eof", "network", "not_found", "storage", "provider", "no_url", "other")
+        /** The number a provider refused a download address with; never its message. */
+        val providerCode = Regex("-?[0-9]{1,12}")
         /** Cloud sources in this process that received their first media response. */
         private val deliveredSources = AtomicInteger()
         @Volatile private var lastDelivered = 0L

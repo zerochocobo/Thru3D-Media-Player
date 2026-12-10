@@ -76,18 +76,69 @@ internal object Mp4BoxCheck {
         return Result(line, index, incomplete)
     }
 
+    private const val HEAD = 4096
+    private const val HEAD_HEX = 16
+
+    /** Signatures of what a file named as video often really is when the parser recognises nothing. */
+    private fun kind(b: ByteArray): String {
+        fun at(i: Int, vararg v: Int) = b.size >= i + v.size && v.indices.all { b[i + it] == v[it].toByte() }
+        return when {
+            b.all { it == 0.toByte() } -> "zero"
+            b.size >= 8 && String(b, 4, 4, Charsets.ISO_8859_1) in NAMES -> "mp4_box"
+            at(0, 0x1a, 0x45, 0xdf, 0xa3) -> "ebml"
+            b.size >= 377 && b[0] == 0x47.toByte() && b[188] == 0x47.toByte() && b[376] == 0x47.toByte() -> "mpeg_ts"
+            b.size >= 197 && b[4] == 0x47.toByte() && b[196] == 0x47.toByte() -> "m2ts"
+            at(0, 0x00, 0x00, 0x01, 0xba) -> "mpeg_ps"
+            at(0, 0x52, 0x49, 0x46, 0x46) -> "riff"
+            at(0, 0x30, 0x26, 0xb2, 0x75) -> "asf"
+            at(0, 0x46, 0x4c, 0x56) -> "flv"
+            at(0, 0x52, 0x61, 0x72, 0x21) -> "rar"
+            at(0, 0x50, 0x4b, 0x03, 0x04) -> "zip"
+            at(0, 0x37, 0x7a, 0xbc, 0xaf) -> "7z"
+            at(0, 0x1f, 0x8b) -> "gzip"
+            b.take(64).all { it in 9..13 || it in 32..126 } -> "text"
+            else -> "other"
+        }
+    }
+
+    /** After the parser recognised no format at all: what the first bytes look like. Holds a
+     * signature name, the share of zero bytes and, unless they read as text, the first 16 bytes
+     * in hex (container magic, never readable content). Bounded and best-effort: never throws. */
+    fun head(source: String, read: (Long, Int) -> DiscVolumeCheck.Read): Result {
+        val head = read(0, HEAD)
+        val line = buildString {
+            append("File head check: source=").append(source).append(" size=").append(head.total)
+            if (head.error.isNotEmpty() || head.status !in setOf(0, 200, 206) || head.bytes.isEmpty()) {
+                append(" read=failed")
+                if (head.status != 0) append(" status=").append(head.status)
+                if (head.error.isNotEmpty()) append(" error=").append(head.error)
+                return@buildString
+            }
+            val kind = kind(head.bytes)
+            append(" read=").append(head.bytes.size).append(" kind=").append(kind)
+            append(" zero_percent=").append(head.bytes.count { it == 0.toByte() } * 100 / head.bytes.size)
+            if (kind != "text" && kind != "zero")
+                append(" hex=").append(head.bytes.take(HEAD_HEX).joinToString("") { "%02x".format(it.toInt() and 0xff) })
+        }
+        return Result(line, false, false)
+    }
+
+    private fun reader(path: String, timeoutMs: Int): Pair<String, (Long, Int) -> DiscVolumeCheck.Read>? = when {
+        path.startsWith("http://") || path.startsWith("https://") ->
+            (if (Regex("^http://(127\\.0\\.0\\.1|localhost)[:/]").containsMatchIn(path)) "loopback" else "http") to
+                { offset: Long, length: Int -> DiscVolumeCheck.http(path, offset, length, timeoutMs) }
+        path.startsWith("fd://") -> "descriptor" to
+            { offset: Long, length: Int -> DiscVolumeCheck.file(File("/proc/self/fd/" + path.removePrefix("fd://")), offset, length) }
+        path.startsWith("/") -> "file" to { offset: Long, length: Int -> DiscVolumeCheck.file(File(path), offset, length) }
+        else -> null
+    }
+
     /** [path] is what the player read: a file path, fd://N, or a loopback/HTTP URL. */
     fun inspect(path: String, timeoutMs: Int = 2000): Result = runCatching {
-        when {
-            path.startsWith("http://") || path.startsWith("https://") -> walk(
-                if (Regex("^http://(127\\.0\\.0\\.1|localhost)[:/]").containsMatchIn(path)) "loopback" else "http") { offset, length ->
-                DiscVolumeCheck.http(path, offset, length, timeoutMs)
-            }
-            path.startsWith("fd://") -> walk("descriptor") { offset, length ->
-                DiscVolumeCheck.file(File("/proc/self/fd/" + path.removePrefix("fd://")), offset, length)
-            }
-            path.startsWith("/") -> walk("file") { offset, length -> DiscVolumeCheck.file(File(path), offset, length) }
-            else -> Result("MP4 box check unavailable: source", false, false)
-        }
+        reader(path, timeoutMs)?.let { (source, read) -> walk(source, read) } ?: Result("MP4 box check unavailable: source", false, false)
     }.getOrElse { Result("MP4 box check unavailable: ${it.javaClass.simpleName}", false, false) }
+
+    fun inspectHead(path: String, timeoutMs: Int = 2000): Result = runCatching {
+        reader(path, timeoutMs)?.let { (source, read) -> head(source, read) } ?: Result("File head check unavailable: source", false, false)
+    }.getOrElse { Result("File head check unavailable: ${it.javaClass.simpleName}", false, false) }
 }

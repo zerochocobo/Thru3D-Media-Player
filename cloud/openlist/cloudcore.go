@@ -263,6 +263,20 @@ func Request(method, route, body string) (string, error) {
 		ConfigureThunder(setting.Enabled)
 		return `{"code":200}`, nil
 	}
+	// Asked once a second during playback: answered here, without the router.
+	if method == "POST" && route == "/playback-received" {
+		var query struct {
+			Stream string `json:"stream"`
+		}
+		if err := json.Unmarshal([]byte(body), &query); err != nil {
+			return "", errors.New("invalid playback stream")
+		}
+		bytes, ok := playbackReceived(query.Stream)
+		if !ok {
+			return `{"code":404}`, nil
+		}
+		return fmt.Sprintf(`{"code":200,"bytes":%d}`, bytes), nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	return requestContext(ctx, method, route, body)

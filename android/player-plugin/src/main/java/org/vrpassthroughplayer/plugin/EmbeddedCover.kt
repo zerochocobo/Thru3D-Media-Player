@@ -41,7 +41,7 @@ internal class EmbeddedCover(private val context: () -> Context?, private val re
                         "/proc/self/fd/${descriptor!!.fd}"
                     }
                 }
-                if(!job.cancelled.get())job.result=preview(OriginalClipNative.cover(-id,path,MpvTlsTrust.prepare(app)))
+                if(!job.cancelled.get())job.result=preview(OriginalClipNative.cover(-id,path,MpvTlsTrust.forInput(app,path)))
             } catch(_: Throwable) { /* A missing/unreadable cover falls back to the displayed frame. */ }
             finally {
                 if(job.result==null)job.result=ByteArray(0)

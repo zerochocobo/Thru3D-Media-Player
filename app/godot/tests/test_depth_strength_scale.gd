@@ -60,11 +60,11 @@ func _initialize() -> void:
 		and menu._caption_text("depth_backend") == DepthBackend.CPU_LABEL, "Player settings offer where the depth model runs")
 	check(menu.OPERATIONS[1].size() == menu.HEADINGS.size() and menu.HEADINGS.size() == menu.SETTING_ICONS.size(), "Every setting has its heading and icon")
 	var backend_file := ConfigFile.new()
-	check(DepthBackend.load_value(backend_file, true) == "cpu" and DepthBackend.load_value(backend_file, false) == "gpu",
-		"Without a saved choice an XR2 Gen 1 class GPU leaves the model to the CPU, any other keeps it on the GPU")
+	check(DepthBackend.load_value(backend_file, false) == "cpu" and DepthBackend.load_value(backend_file, true) == "gpu",
+		"Without a saved choice the model runs on the CPU; only the headset that keeps the GPU by default starts there")
 	backend_file.set_value("video", DepthBackend.KEY, "gpu")
-	check(DepthBackend.load_value(backend_file, true) == "gpu" and DepthBackend.normalize("npu", false) == "gpu" and DepthBackend.normalize(1, true) == "cpu",
-		"A saved choice wins on any chip; anything else falls back to the chip's default")
+	check(DepthBackend.load_value(backend_file, false) == "gpu" and DepthBackend.normalize("npu", true) == "gpu" and DepthBackend.normalize(1, false) == "cpu",
+		"A saved choice wins on any headset; anything else falls back to the headset's default")
 	# Where the matting model of AI portrait passthrough runs: the same rule, stored with the Alpha settings.
 	const MatteBackend := preload("res://scripts/matte_backend.gd")
 	var matte_file := ConfigFile.new()

@@ -103,9 +103,14 @@ func _frame_drawn() -> void:
 	if not xr or not xr.is_initialized(): return
 	# The runtime submits its own tracking rotation, so no origin here: seats turn the origin.
 	var q := xr.get_transform_for_view(0, Transform3D.IDENTITY).basis.get_rotation_quaternion()
+	var head := PackedFloat32Array([q.x, q.y, q.z, q.w])
+	# How each eye is projected: SXR draws the cameras the same way, see sxr_camera.inc.
+	for view in 2:
+		var p := xr.get_projection_for_view(view, 1.0, 0.05, 100.0)
+		head.append_array([p.x.x, p.y.y, p.z.x, p.z.y])
 	var eyes := RenderingServer.viewport_get_texture(get_viewport().get_viewport_rid())
 	if _room and _color: _color_trial.begin()
-	if platform.draw_qiyu_sxr(RenderingServer.texture_get_native_handle(eyes), PackedFloat32Array([q.x, q.y, q.z, q.w]), _room, _color):
+	if platform.draw_qiyu_sxr(RenderingServer.texture_get_native_handle(eyes), head, _room, _color):
 		_trial.frame()
 		if _room and _color: _color_trial.frame()
 	if _room and platform.qiyu_sxr_room_failed(): _lose_room("no picture from the cameras")

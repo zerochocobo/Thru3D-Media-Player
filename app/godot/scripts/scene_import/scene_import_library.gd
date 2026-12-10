@@ -40,7 +40,47 @@ static func _local_path(uri: String) -> String:
 func _sources() -> String:
 	return directory.path_join("sources")
 
+## A room's scene, shown while the viewer is a guest there (co_watch/scene_room.gd): in `entries`
+## for the visit so everything reads it as usual, never written to the catalogue.
+var visiting: Dictionary = {}
+## id -> the viewer's own entry the visit covers, or null when there was none
+var _own: Dictionary = {}
+
+func visit(id: String, entry: Dictionary, path: String) -> void:
+	if not _own.has(id): _own[id] = entries[id].duplicate(true) if entries.has(id) else null
+	entries[id] = entry
+	visiting[id] = path
+
+## Makes a room's scene the viewer's own (the host allowed it): its file goes into the library.
+func keep_visit(id: String) -> bool:
+	if not visiting.has(id) or (_own.has(id) and _own[id] != null): return false
+	var entry: Dictionary = entries[id].duplicate(true)
+	entry["added"] = int(Time.get_unix_time_from_system())
+	if not _copy_in(str(visiting[id]), _sources().path_join(str(entry.file))): return false
+	_own[id] = entry
+	return save_catalog()
+
+static func _copy_in(from: String, to: String) -> bool:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(to.get_base_dir()))
+	return FileAccess.file_exists(to) or DirAccess.copy_absolute(from, ProjectSettings.globalize_path(to)) == OK
+
+func end_visit() -> void:
+	for id in _own:
+		if _own[id] == null: entries.erase(id)
+		else: entries[id] = _own[id]
+	_own.clear()
+	visiting.clear()
+
+func _saved_entries() -> Dictionary:
+	if _own.is_empty(): return entries
+	var saved := entries.duplicate()
+	for id in _own:
+		if _own[id] == null: saved.erase(id)
+		else: saved[id] = _own[id]
+	return saved
+
 func source_path(id: String) -> String:
+	if visiting.has(id): return str(visiting[id])
 	var entry: Dictionary = entries.get(id, {})
 	return ProjectSettings.globalize_path(_sources().path_join(str(entry.get("file", "")))) if not entry.is_empty() else ""
 
@@ -187,7 +227,7 @@ func save_catalog() -> bool:
 	var partial := directory.path_join("library.json.partial")
 	var file := FileAccess.open(partial, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"version": 1, "entries": entries}))
+	file.store_string(JSON.stringify({"version": 1, "entries": _saved_entries()}))
 	file.close()
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(partial), ProjectSettings.globalize_path(directory.path_join("library.json"))) == OK
 

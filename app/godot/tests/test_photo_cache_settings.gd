@@ -23,6 +23,7 @@ func run() -> void:
 	var menu: Node3D = app.photo_menu
 	check(app.photo.cache_each == 1, "New users default to one photo on each side")
 	menu.toggle(); menu._activate(11)
+	menu._activate(Menu.PHOTO_BROWSE_GROUP)
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language); menu.refresh()
 		var buttons: Array = menu._buttons.filter(func(b): return b.target in [Menu.PHOTO_CACHE_ONE, Menu.PHOTO_CACHE_TWO])

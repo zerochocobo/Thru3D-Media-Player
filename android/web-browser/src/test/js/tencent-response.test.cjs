@@ -20,6 +20,17 @@ test('successful current response forwards original bytes and normalizes without
   assert.equal(h.state.tencentData.size,1);assert.equal([...h.state.tencentData.values()][0].id,id);
 });
 
+test('sports accepts the official current VID response and ignores neighboring clip requests',()=>{
+  const h=setup();h.state.page='https://v.sports.qq.com/#/page/'+id;
+  const url='https://h5vv6.video.qq.com/getvinfo?vid='+id;
+  for(const other of [url.replace(id,'x1111111111'),url+'&vid='+id,url.replace('video.qq.com','video.qq.com.example'),url.replace('getvinfo','getinfo')])
+    assert.equal(h.start('other','GET',{url:other}).s,undefined);
+  assert.equal(h.start('other','POST',{url}).s,undefined);
+  const {d,s}=h.start('sports','GET',{url});h.headers(d,200,'text/javascript');
+  s.ondata({data:Buffer.from('callback('+JSON.stringify(raw())+')')});s.onstop();
+  assert.equal([...h.state.tencentData.values()][0].id,id);
+});
+
 test('same scoped POST adds only the public video ID match and player flow to its media record',()=>{
   function capture(vinfoparam,outer={}){
     const h=setup(),url='https://new-associated-api.example/proxyhttp';

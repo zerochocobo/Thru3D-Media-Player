@@ -663,7 +663,8 @@ Java_org_vrpassthroughplayer_plugin_QiyuSxr_install(JNIEnv *env, jclass, jclass 
 // On Godot's GL thread after each frame. False: the runtime keeps showing its own images.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_QiyuSxr_frame(JNIEnv *env, jclass, jint texture, jfloatArray head, jboolean room, jboolean color) {
-    if (!original_submit || gl_failed || !texture || !head || env->GetArrayLength(head) != 4) return false;
+    const jsize head_length = head ? env->GetArrayLength(head) : 0;
+    if (!original_submit || gl_failed || !texture || (head_length != 4 && head_length != 12)) return false;
     EGLContext current = eglGetCurrentContext();
     if (current == EGL_NO_CONTEXT || (owner_context != EGL_NO_CONTEXT && owner_context != current)) return false;
     GlState restore;
@@ -676,6 +677,11 @@ Java_org_vrpassthroughplayer_plugin_QiyuSxr_frame(JNIEnv *env, jclass, jint text
     color_wanted = color;
     float rotation[4];
     env->GetFloatArrayRegion(head, 0, 4, rotation);
+    if (head_length == 12) {
+        float projection[8];
+        env->GetFloatArrayRegion(head, 4, 8, projection);
+        set_eye_projection(projection);
+    }
     copy_eyes(GLuint(texture), rotation, room);
     active = true;
     if (frame_count % 720 == 0)

@@ -24,7 +24,18 @@ import java.util.Locale
  * A frame taken for inference is not published until its own map is ready, at most the limit [DepthHold]
  * gives this headset, so the picture and its depth are the same frame (Quest 3: 26-30 ms, depth 0 frames
  * behind instead of 1.0-1.1); [audioDelayMs] keeps the sound with the later picture.
- * Debug builds: adb shell setprop debug.vrpp.depth.hold_ms N (one fixed limit, 0 = off). */
+ * Waiting frames keep their spacing and never cost a frame: each leaves no sooner after the one before than
+ * it arrived after it ([DepthHold.paceNs]), a frame whose inference a newer one replaced follows the frame
+ * before it, and more than [DepthHold.MAX_WAITING] frames waiting send the oldest out with the latest map.
+ * (60 fps video on a Quest 3 lost 4-13 frames a second to the bridge's slots, and frames published together
+ * showed as one: 2D->3D on the CPU showed about 40 of 60.)
+ * Debug builds: adb shell setprop debug.vrpp.depth.hold_ms N (one fixed limit, 0 = off);
+ * debug.vrpp.depth.hold_frames N (frames that may wait at once).
+ *
+ * Depth interpolation (the viewer's setting, [MpvVideoBridge.depthMotion]; Debug builds:
+ * debug.vrpp.depth.motion 0-3 overrides): a frame published with another frame's map gets that map moved to
+ * its own picture ([DepthNative.motionMove], 1), fitted to its outlines ([DepthNative.motionRefit], 2), or
+ * both (3). Every frame's model input is staged for it, not only those taken for inference. */
 internal class DepthVideoProbe(
     private val scope: MediaSessionGate.Scope,
     private val context: () -> Context?,
@@ -55,13 +66,29 @@ internal class DepthVideoProbe(
     private var pending: Job? = null       // lock: newest input waiting for the GPU
     private var replaced = 0L              // lock: pending inputs superseded by a newer frame
     private var lastAcceptedPtsUs = -1L    // lock: source time of the latest frame taken for inference
+    private val motionDebug = debugLong("debug.vrpp.depth.motion", 0L, 3L)
+    /** The viewer's "depth interpolation" setting; it can change while playing. */
+    private val motionMode get() = motionDebug?.toInt() ?: MpvVideoBridge.depthMotion
+    private val motion get() = motionMode != 0
+    private var takenFrame = -1L           // lock: the frame [wantsInput] took for inference (motion stages every frame)
+    private var latestGray: ByteBuffer? = null // lock: the picture of latestFrame (motion)
+    private var motionHandle = 0L          // order
+    private var motionFrame = -1L          // order: the frame whose picture is the motion's reference
+    private var moved = 0L                 // order: frames published with a moved map
+    private var moveRejected = 0L          // order: moves that left too much difference (a cut): the old map as it is
+    @Volatile private var moveMs = 0.0
     /** A frame waiting for its own map ([staged]) or behind one that does, in frame order. */
-    private class Held(val id: FramePairGate.Identity, val descriptor: String, val token: Long, val sinceNs: Long, val staged: Boolean, val limitNs: Long)
+    private class Held(val id: FramePairGate.Identity, val descriptor: String, val token: Long, val sinceNs: Long, var staged: Boolean, val limitNs: Long, val gray: ByteBuffer?)
     private val waiting = ArrayDeque<Held>() // lock
     private val order = Any()                // publishing in frame order; taken before lock, never inside it
     private val holdRule = DepthHold(debugHoldMs())
+    private val maxWaiting = debugLong("debug.vrpp.depth.hold_frames", 1L, 6L)?.toInt() ?: DepthHold.MAX_WAITING
     private var heldOwn = 0L                 // lock: held frames published with their own map
     private var heldLate = 0L                // lock: held frames published with another map (limit, replaced, skipped)
+    private var heldCrowded = 0L             // lock: held frames sent out because too many waited
+    private var releasedNs = 0L              // lock: when the last held frame was published
+    private var releasedSinceNs = 0L         // lock: when that frame began to wait
+    private var paceQueued = false           // lock: a drain is posted for the paced head
     /** Average wait of published frames (ms). */
     @Volatile var holdMs = 0.0; private set
     @Volatile private var holdSamples = 0L
@@ -102,6 +129,7 @@ internal class DepthVideoProbe(
         "depth_interval_ms" to intervalNs / 1_000_000L, "depth_pending_replaced" to synchronized(lock) { replaced },
         "depth_hold_limit_ms" to holdRule.limitMs(latencyMs), "depth_hold_ms_avg" to holdMs,
         "depth_held_own" to synchronized(lock) { heldOwn }, "depth_held_late" to synchronized(lock) { heldLate },
+        "depth_held_crowded" to synchronized(lock) { heldCrowded }, "depth_moved" to moved, "depth_motion_mode" to motionMode, "depth_move_ms_avg" to moveMs,
         "depth_stages" to JSONObject(inferStages).also { stages ->
             JSONObject(postStages).let { post -> post.keys().forEach { stages.put(it, post.get(it)) } }
         }.toString(),
@@ -160,8 +188,8 @@ internal class DepthVideoProbe(
         val due = lastAcceptedPtsUs < 0 || ptsUs < lastAcceptedPtsUs || (ptsUs - lastAcceptedPtsUs) * 1000 >= intervalNs
         val wanted = due && !closed && handle > 0L && latestFrame != frameId && pending?.frameId != frameId &&
             (if (inferring) pending != null || available() else available())
-        if (wanted) lastAcceptedPtsUs = ptsUs
-        wanted
+        if (wanted) { lastAcceptedPtsUs = ptsUs; takenFrame = frameId }
+        wanted || (motion && !closed && handle > 0L)
     }
     private fun available() = free.isNotEmpty() || jobs < JOBS // lock
     private fun take(): Job? = free.removeFirstOrNull() // lock
@@ -177,14 +205,18 @@ internal class DepthVideoProbe(
             val identity = gate.identify(ticket, token)
             if (closed || identity == null) null else {
                 if (identity.frameId < lastSubmitted) {
-                    latest = null; latestFrame = -1L; latestPtsUs = -1L
+                    latest = null; latestFrame = -1L; latestPtsUs = -1L; latestGray = null
                     pending?.let { free.addLast(it) }; pending = null
                     // Frames of the scene left behind were never shown; they are not shown now.
                     dropped = waiting.toList(); waiting.clear()
                 }
                 lastSubmitted = identity.frameId
-                if (rgb != null && handle > 0L && rgb.capacity() == plane * 12) {
-                    val job = if (!inferring) take() else pending?.also { replaced++ } ?: take()?.also { pending = it }
+                if (rgb != null && handle > 0L && rgb.capacity() == plane * 12 && (!motion || takenFrame == identity.frameId)) {
+                    val job = if (!inferring) take() else pending?.also { old ->
+                        replaced++
+                        // No map comes for the replaced frame: it follows the frame before it.
+                        waiting.firstOrNull { it.id.frameId == old.frameId }?.staged = false
+                    } ?: take()?.also { pending = it }
                     if (job != null) {
                         // Copy: the slot (and its staged input) is handed to the display below.
                         job.rgb.clear(); job.rgb.put(rgb.duplicate().apply { clear() }); job.rgb.clear()
@@ -199,25 +231,27 @@ internal class DepthVideoProbe(
         }
         dropped.forEach { release(it.token) }
         if (id == null) { release(token); return@synchronized }
+        val gray = if (motion && rgb != null && rgb.capacity() == plane * 12) direct(plane).also { DepthNative.motionGray(rgb, it) } else null
         if (!captureTried) { captureTried = true; capture = DepthCapture.open(context(), id.generation, dims[0], dims[1], model.shape) }
         // Maps too slow to wait for (DepthHold) would only delay the picture: publish at once.
         val latency = latencyMs
         val limitMs = holdRule.limitMs(latency)
         val hold = holdRule.holds(latency) && synchronized(lock) {
-            (staged || waiting.isNotEmpty()).also { if (it) waiting.addLast(Held(id, descriptor.toString(), token, System.nanoTime(), staged, limitMs * 1_000_000L)) }
+            (staged || waiting.isNotEmpty()).also { if (it) waiting.addLast(Held(id, descriptor.toString(), token, System.nanoTime(), staged, limitMs * 1_000_000L, gray)) }
         }
-        if (hold) DepthPost.handler.postDelayed({ drain(-1L) }, limitMs + 1)
-        else present(id, descriptor.toString(), token, -1L)
+        if (hold) { DepthPost.handler.postDelayed({ drain(-1L) }, limitMs + 1); drain(-1L) }
+        else present(id, descriptor.toString(), token, -1L, gray)
         start?.let { job -> worker.post { infer(job) } }
     }
 
     /** Publishes one frame with the latest map (order). [sinceNs]: when it began to wait; negative: it did not. */
-    private fun present(id: FramePairGate.Identity, descriptor: String, token: Long, sinceNs: Long) {
-        val near: Pair<ByteBuffer, ByteBuffer>
+    private fun present(id: FramePairGate.Identity, descriptor: String, token: Long, sinceNs: Long, gray: ByteBuffer?) {
+        var near: Pair<ByteBuffer, ByteBuffer>
+        val reference: ByteBuffer?
         val nearFrame: Long
         val nearPtsUs: Long
         val line = synchronized(lock) {
-            near = latest ?: flat; nearFrame = latestFrame; nearPtsUs = latestPtsUs
+            near = latest ?: flat; nearFrame = latestFrame; nearPtsUs = latestPtsUs; reference = latestGray
             if (sinceNs >= 0) { if (near !== flat && nearFrame == id.frameId) heldOwn++ else heldLate++ }
             // A frame that waited can carry a later frame's map (its own inference was replaced): a negative gap.
             observe(id.frameId, if (near !== flat) id.frameId - nearFrame else null)
@@ -230,24 +264,65 @@ internal class DepthVideoProbe(
         }
         line?.let { android.util.Log.i("QuestDepth", it) }
         val ran = near !== flat
-        val kernel = JSONObject().put("cuts", cuts).put("near_frame_id", nearFrame).put("frames_behind", if (ran) id.frameId - nearFrame else -1)
+        var movedMap = false
+        if (ran && gray != null && reference != null && nearFrame != id.frameId) try {
+            val began = System.nanoTime()
+            if (motionHandle == 0L) motionHandle = DepthNative.motionCreate(dims[0], dims[1])
+            val out = direct(plane * 4)
+            val mode = motionMode
+            var done = mode == 2
+            if (mode == 2) DepthNative.motionRefit(motionHandle, near.first, reference, gray, out)
+            else if (mode != 0) {
+                val left = DepthNative.motionMove(motionHandle, reference, motionFrame != nearFrame, gray, near.first, out)
+                motionFrame = nearFrame
+                done = left <= MOVE_LEFT_MAX
+                if (!done) moveRejected++
+                else if (mode == 3) {
+                    val fitted = direct(plane * 4)
+                    DepthNative.motionRefit(motionHandle, out, gray, gray, fitted)
+                    out.clear(); out.put(fitted); out.clear()
+                }
+            }
+            if (done) {
+                near = out to direct(plane * 4).put(out.duplicate().apply { clear() }).apply { clear() }
+                moved++; movedMap = true
+            }
+            moveMs = moveMs * 0.95 + (System.nanoTime() - began) / 1e6 * 0.05
+        } catch (failure: Throwable) {
+            android.util.Log.w("QuestDepth", "depth motion failed: ${failure.message}")
+        }
+        val kernel = JSONObject().put("moved", movedMap).put("cuts", cuts).put("near_frame_id", nearFrame).put("frames_behind", if (ran) id.frameId - nearFrame else -1)
             .put("near_pts_us", if (ran) nearPtsUs else -1L)
         if (!publish(id, descriptor, near, ran, kernel)) release(token)
     }
 
     /** Publishes the frames that need wait no longer: those up to [through] (its map is the latest now, or
      * never comes), frames behind them that were not taken for inference, and any held past the limit. */
-    private fun drain(through: Long) = synchronized(order) {
-        var released = false
+    private fun drain(through: Long): Unit = synchronized(order) {
+        // Frames up to [through] wait for no map of their own any more, also after the paced ones before them.
+        if (through >= 0) synchronized(lock) { waiting.forEach { if (it.id.frameId <= through) it.staged = false } }
         while (true) {
+            var paceMs = -1L
             val next = synchronized(lock) {
                 val head = waiting.firstOrNull()
-                if (closed || head == null) null
-                else if (head.id.frameId <= through || (released && !head.staged) || System.nanoTime() - head.sinceNs >= head.limitNs) waiting.removeFirst()
-                else null
-            } ?: break
-            present(next.id, next.descriptor, next.token, next.sinceNs)
-            released = true
+                if (closed || head == null) return@synchronized null
+                val now = System.nanoTime()
+                val crowded = waiting.size > maxWaiting
+                val due = crowded || now - head.sinceNs >= head.limitNs
+                val settled = !head.staged || head.id.frameId <= through || head.id.frameId <= latestFrame
+                val pace = if (releasedNs == 0L) 0L else releasedNs + DepthHold.paceNs(head.sinceNs - releasedSinceNs) - now
+                if (due || (settled && pace <= 0L)) {
+                    if (crowded && !settled) heldCrowded++
+                    releasedNs = now; releasedSinceNs = head.sinceNs
+                    waiting.removeFirst()
+                } else {
+                    if (settled && !paceQueued) { paceQueued = true; paceMs = pace / 1_000_000L + 1 }
+                    null
+                }
+            }
+            if (paceMs >= 0) DepthPost.handler.postDelayed({ synchronized(lock) { paceQueued = false }; drain(-1L) }, paceMs)
+            if (next == null) break
+            present(next.id, next.descriptor, next.token, next.sinceNs, next.gray)
         }
     }
 
@@ -260,11 +335,11 @@ internal class DepthVideoProbe(
         val elapsed = now - windowStartNs
         if (elapsed < LOG_INTERVAL_NS) return null
         val seconds = elapsed / 1e9
-        val line = "video depth maps_per_s=%.1f frames_per_s=%.1f behind_avg=%s behind_max=%d latency_ms=%.0f infer_ms=%.0f stabilize_ms=%.0f replaced=%d cuts=%d profile=%s ready=%b error=%s frame=%d hold_ms=%.0f held_own=%d held_late=%d input_gain=%.2f flat=%d %s".format(
+        val line = "video depth maps_per_s=%.1f frames_per_s=%.1f behind_avg=%s behind_max=%d latency_ms=%.0f infer_ms=%.0f stabilize_ms=%.0f replaced=%d cuts=%d profile=%s ready=%b error=%s frame=%d hold_ms=%.0f held_own=%d held_late=%d held_crowded=%d input_gain=%.2f flat=%d moved=%d move_rejected=%d move_ms=%.1f %s".format(
             Locale.US, (inferred - windowUpdates) / seconds, pairs.frames / seconds,
             pairs.behindAverage?.let { "%.1f".format(Locale.US, it) } ?: "-",
             pairs.behindMax, latencyMs, inferMs, stabilizeMs, replaced, cuts, profileTag, handle > 0, error.ifEmpty { "-" }, frameId,
-            holdMs, heldOwn, heldLate, inputGain, flatFrames, pairs.fields())
+            holdMs, heldOwn, heldLate, heldCrowded, inputGain, flatFrames, moved, moveRejected, moveMs, pairs.fields())
         windowStartNs = now; windowUpdates = inferred
         pairs.reset()
         return line
@@ -356,6 +431,7 @@ internal class DepthVideoProbe(
                 if (!closed && frameId <= lastSubmitted && (latestFrame < 0 || frameId >= latestFrame)) {
                     val copy = direct(near.capacity()).put(near.duplicate().apply { clear() }).apply { clear() }
                     latest = near to copy; latestFrame = frameId; latestPtsUs = job.ptsUs; inferred++
+                    if (motion) latestGray = direct(plane).also { DepthNative.motionGray(job.rgb, it) }
                     true
                 } else false
             }
@@ -403,6 +479,8 @@ internal class DepthVideoProbe(
             held = waiting.toList(); waiting.clear()
         }
         held.forEach { release(it.token) }
+        // After any publish in flight: the motion object is only used under the order lock.
+        DepthPost.handler.post { synchronized(order) { if (motionHandle != 0L) DepthNative.motionClose(motionHandle); motionHandle = 0L } }
         capture?.close()
         // The worker serializes this after any in-flight inference; a stabilizer call still running
         // keeps its own native reference, and later ones see the closed handle and stop.
@@ -414,6 +492,8 @@ internal class DepthVideoProbe(
         // 28 ms: every frame of 24/25/30 fps video, every other frame of 50/60 fps (at most ~30 maps/s).
         // A busy GPU starts the pending frame as soon as it finishes; jobs never accumulate beyond JOBS.
         private const val INTERVAL_MS = 28L
+        /** A moved map whose picture still differs from the frame's by more than this (mean gray, 0-255) is not used: a cut. */
+        private const val MOVE_LEFT_MAX = 12f
         /** Input/raw buffers: one inferring, one pending, one being stabilized. */
         private const val JOBS = 3
         /** Diagnostic log summary interval (kept by the compact log, which thins only listed periodic lines). */
@@ -429,6 +509,14 @@ internal class DepthVideoProbe(
         }
         /** Frames before the measured wait sets the audio delay (the average needs about two seconds). */
         private const val HOLD_SETTLE_FRAMES = 48L
+        /** A Debug build's whole-number system property within [low]..[high]; null when unset or a Release build. */
+        private fun debugLong(name: String, low: Long, high: Long): Long? {
+            if (!BuildConfig.DEBUG) return null
+            return try {
+                (Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String)
+                    .toLongOrNull()?.coerceIn(low, high)
+            } catch (_: Throwable) { null }
+        }
         /** Debug override of [DepthHold]'s limit (ms); -1: none. */
         private fun debugHoldMs(): Long {
             if (!BuildConfig.DEBUG) return -1L

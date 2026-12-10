@@ -89,9 +89,16 @@ internal object DiagnosticLogs {
             "Storage reader: ${StorageDocumentReader.IMPLEMENTATION}\n"
     }
 
+    private fun storage(context: Context): String = runCatching {
+        StorageUsage.line(context.filesDir, listOfNotNull("cache" to context.cacheDir, "files" to context.filesDir,
+            context.noBackupFilesDir?.let { "nobackup" to it },
+            context.getExternalFilesDir(null)?.let { "external_files" to it })) + "\n"
+    }.getOrElse { "Storage: unavailable (${it.javaClass.simpleName})\n" }
+
     private fun compose(context: Context, header: String, full: Boolean): String = buildString {
         append(device("Thru3D diagnostic log"))
         append(installation(context))
+        append(storage(context))
         append(redact(header)).append('\n')
         append(if (full) "Detail: full\n\n" else "Detail: compact (VrApi every 10 s and whenever frames, stale frames or free memory go wrong; " +
             "other periodic lines every 30 s; repeated messages merged)\n\n")
@@ -131,6 +138,7 @@ internal object DiagnosticLogs {
         }
         SystemVideoPostProcessing.section().takeIf { it.isNotEmpty() }?.let { append(it).append('\n') }
         append(runCatching { DisplayHdr.section(context) }.getOrDefault("== Display HDR ==\n(unreadable)\n")).append('\n')
+        append(runCatching { NetworkLink.section(context) }.getOrDefault("== Network link ==\n(unreadable)\n")).append('\n')
         append(redact(CrashRecords.exportSection(context))).append('\n')
         append(redact(otherProcessesSection())).append('\n')
         append(events(context, if (full) 6000 else 1500)).append('\n')

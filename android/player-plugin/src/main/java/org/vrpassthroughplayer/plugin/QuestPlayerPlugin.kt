@@ -858,6 +858,10 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
     /** A Godot-side step for the crash ring (stage names and sizes only). */
     @UsedByGodot fun crash_trail(stage: String, detail: String) { CrashTrail.mark(stage.take(40), detail.take(140)) }
+    /** Wi-Fi band, negotiated rate and signal as JSON (NetworkLink.kt); "{}" when unreadable. */
+    @UsedByGodot fun network_link(): String = runCatching {
+        NetworkLink.snapshot(activity ?: return@runCatching "{}").toString()
+    }.getOrDefault("{}")
     /** The headset's RAM in MiB (0 if unknown), for the automatic memory mode. */
     @UsedByGodot fun total_memory_mb(): Long = runCatching {
         val manager = activity?.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
@@ -990,8 +994,13 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun set_depth_edge_fade(enabled: Boolean) { mpv.setDepthFade(enabled); WebBrowserDepthBridge.steadyChanged() }
     /** Video 2D->3D "4K full resolution": pairs up to 3840 wide an eye; playing videos follow from their next frame. */
     @UsedByGodot fun set_depth_full_size(enabled: Boolean) { MpvVideoBridge.depthFullSize = enabled }
+    @UsedByGodot fun set_depth_motion(mode: Int) { MpvVideoBridge.depthMotion = mode.coerceIn(0, 3) }
     /** Where the 2D->3D depth model runs (depth_backend.gd): CPU threads with the smaller graph, or the GPU.
      * Video, web and animated-picture sessions started afterwards use it; a running one keeps its own. */
+    /** The headset whose 2D->3D depth model stays on the GPU without a choice of the user's: PICO Space Pro
+     * (user decision, 2026-12-10). Every other one defaults to CPU threads (depth_backend.gd). */
+    @UsedByGodot fun depth_gpu_default(): Boolean = UsbClaimPolicy.pico(android.os.Build.MANUFACTURER, android.os.Build.BRAND) &&
+        android.os.Build.DEVICE.equals(LayerAlphaPolicy.SPACE_PRO, ignoreCase = true)
     @UsedByGodot fun set_depth_backend(cpu: Boolean) {
         if (DepthNative.cpu != cpu) android.util.Log.i("QuestDepth", "video depth backend ${if (cpu) "cpu" else "gpu"}")
         DepthNative.cpu = cpu
@@ -1205,6 +1214,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun subtitle_translation_store(json: String): Boolean = !closed.get() && runCatching{listeningTasks.translations(JSONObject(json))}.getOrDefault(false)
     @UsedByGodot fun set_mpv_audio(id: Int, trackId: Int, volume: Double, muted: Boolean): Boolean =
         !closed.get() && mpv.setAudio(id, trackId, volume, muted)
+    /** Stops a paused network video reading ahead, so an internet speed test has the line to itself. */
+    @UsedByGodot fun set_mpv_read_hold(id: Int, hold: Boolean): Boolean = !closed.get() && mpv.setReadHold(id, hold)
     @UsedByGodot fun set_mpv_whisper(id: Int, level: Int): Long = if (closed.get()) 0 else mpv.setWhisper(id, level)
     /** Compositor cadence for layer playback: a predicted display time (OpenXR clock), the refresh
      * period and the compositor's latch lead. The trace counter (display time minus System.nanoTime)

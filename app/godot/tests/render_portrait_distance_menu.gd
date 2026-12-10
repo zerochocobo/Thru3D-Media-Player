@@ -42,6 +42,7 @@ func run() -> void:
 	var photo_state := {"has_image": true, "geometry": 0, "portrait_requested": true, "portrait_enabled": true, "alpha_keep_background": false}
 	photo.state_provider = func(): return photo_state
 	photo.section = 1; photo.visible = true
+	photo._activate(PhotoMenu.PHOTO_BACKGROUND_GROUP)
 	for language in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(language)
 		for enabled in [false, true]:

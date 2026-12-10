@@ -72,3 +72,7 @@ Thru3D frame interpolation has its own GPL-3.0 notice in thru3d/FRAME-INTERPOLAT
 ## DA360 and Gaussian splats
 
 DA360 Small code is MIT (Insta360 Research Team), weights Apache-2.0; see player-licenses/da360.txt and player-licenses/model-adaptations.txt. External model contracts/pins are retained without weights. The Gaussian rasterizer/sorter adapts MIT ReconWorldLab GDGS revision c22024b33a24e06d8629c654825fabd0485b2dba; preserve [its license](../app/godot/addons/gdgs/LICENSE).
+
+## Optional Debug co-watch dependencies
+
+Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.19.14 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).

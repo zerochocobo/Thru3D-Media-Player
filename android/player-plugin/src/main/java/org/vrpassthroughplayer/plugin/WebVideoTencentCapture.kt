@@ -8,8 +8,14 @@ import org.json.JSONObject
 internal object WebVideoTencentCapture {
     fun page(document: String,media: JSONObject?): WebVideoPage? = runCatching {
         require(media != null && media.optBoolean("tencent_enabled") && media.optString("capture_identity").isNotEmpty())
-        val data = WebBrowserTencent.metadata(media,document) ?: return null
-        WebVideoPage.parse(data.getString("page")).also { require(it.site == "tencent") }
+        val frame = media.optString("frame")
+        val sports = WebBrowserTencentSports.vodId(frame) != null
+        val owner = media.optString("sports_owner")
+        if (sports) require((document == frame || document == owner) &&
+            WebBrowserTencentSports.ownsVodFrame(owner, frame, frame, owner == frame))
+        val data = WebBrowserTencent.metadata(media, if (sports) frame else document) ?: return null
+        val canonical = WebVideoPage.parse(data.getString("page")).also { require(it.site == "tencent") }
+        if (sports) WebVideoPage(canonical.site, canonical.id, owner) else canonical
     }.getOrNull()
 
     fun candidate(page: WebVideoPage,media: JSONObject): JSONObject? = runCatching {

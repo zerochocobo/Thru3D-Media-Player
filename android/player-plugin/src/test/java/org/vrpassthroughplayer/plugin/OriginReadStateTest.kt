@@ -18,5 +18,11 @@ class OriginReadStateTest {
         val stalled = state.snapshot()
         assertEquals(0L, stalled["origin_waiting"]); assertEquals(206L, stalled["origin_status"])
         assertEquals(10_000L, stalled["origin_idle_ms"])
+        // A body that stops midway: no request is waiting, a reader is.
+        assertEquals(0L, stalled["origin_reading"])
+        state.bodyReadStarted()
+        assertEquals(1L, state.snapshot()["origin_reading"]); assertEquals(0L, state.snapshot()["origin_waiting"])
+        state.bodyReadEnded()
+        assertEquals(0L, state.snapshot()["origin_reading"])
     }
 }

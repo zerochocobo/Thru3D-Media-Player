@@ -131,6 +131,7 @@ const SeekStep := preload("res://scripts/seek_step.gd")
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
+const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
@@ -2725,6 +2726,10 @@ func _rebuild_rows() -> void:
 								rows.append({"title": I18n.t("Remove favorites password"), "icon": "unlock", "privacy_action": "disable"})
 					rows.append_array(_record_cleanup_rows())
 				rows.append_array(_diagnostic_rows(settings.get("diagnostic_log", {})))
+				# Slow cloud drive, SMB or DLNA: the internet line is the one stretch a web page can measure.
+				# Below "Report a problem": that row must stay where users asked for a log already look.
+				if web_browser.supported():
+					rows.append({"title": I18n.t("Test internet speed"), "icon": "globe", "speed_test": true, "tip": SPEED_TEST_TIP})
 			elif tab == DISPLAY_TAB:
 				var theme_row := UiTheme.row(settings.get(UiTheme.KEY, UiTheme.current))
 				theme_row.title = I18n.t(theme_row.title); rows.append(theme_row)
@@ -3474,6 +3479,13 @@ func _choose(row: Dictionary) -> void:
 	if collections.choose(row): return
 	if account_panel.choose(row): return
 	if section == Section.LOCAL and local_library.choose(row): return
+	if row.has("speed_test"):
+		if web_browser.supported():
+			_activate(NAV_BASE + Section.WEB)
+			browser_pauses_video = true
+			web_browser.open(preload("res://scripts/network_stats.gd").speed_test_url(I18n.language))
+			browser_pauses_video = false
+		return
 	if row.has("online_history"):
 		if web_browser.supported():
 			_activate(NAV_BASE + Section.WEB)
@@ -4916,6 +4928,9 @@ const DIAGNOSTIC_CATEGORIES := [["playback", "Playback"], ["picture", "Picture o
 	["files_network", "Files or network"], ["web", "Web browser"], ["crash", "Crash or freeze"], ["controls", "Controls"], ["other", "Other"]]
 const DIAGNOSTIC_NOTE_LIMIT := 200
 var _note_refresh_queued := false
+## Set while the browser opens for something that needs the line to itself (the speed test).
+var browser_pauses_video := false
+const SPEED_TEST_TIP := "Opens a speed test in the browser. It measures the headset's internet line, not a cloud drive's own limit or a home server. During playback, the video's Info page shows what the source delivers."
 const DIAGNOSTIC_CRASH_HINT := "After a crash, the next launch saves a report to Download/Thru3D/logs. Saved and uploaded logs include it either way."
 const DIAGNOSTIC_COMPACT_HINT :="Frame-rate lines every 10 s and whenever playback struggles; warnings and errors all kept"
 func _diagnostic_rows(state: Dictionary) -> Array:
@@ -5112,6 +5127,9 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	var fade := DepthEdgeFade.choice(bool(settings.get(DepthEdgeFade.KEY, DepthEdgeFade.DEFAULT)))
 	fade.title = I18n.t(DepthEdgeFade.TITLE); fade.info = DepthEdgeFade.HINT
 	entries.append(fade)
+	var motion := DepthMotion.choice(settings.get(DepthMotion.KEY, DepthMotion.DEFAULT))
+	motion.title = I18n.t(DepthMotion.TITLE); motion.info = DepthMotion.INFO
+	entries.append(motion)
 	var full_size := DepthFullSize.choice(bool(settings.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
 	full_size.title = I18n.t(DepthFullSize.TITLE); full_size.info = DepthFullSize.HINT
 	entries.append(full_size)

@@ -61,7 +61,14 @@ func _initialize() -> void:
 	var stopped: Dictionary = windows.tick(5000, sample(0, {"vo_drops": 2}))
 	expect(stopped.is_empty(), "A window keeps running without a change")
 	stopped = windows.tick(6000, {})
-	expect(stopped.get("window_ms") == 4000 and stopped.get("vo_drops") == 0, "Stopping closes the window; a restarted counter is not negative")
+	expect(stopped.get("window_ms") == 3000 and stopped.get("vo_drops") == 0, "Stopping closes the window at its last sample; a restarted counter is not negative")
+	# Pausing a second after the last sample does not halve the rates (Space Pro 4CS994CS).
+	windows = Windows.new()
+	windows.tick(0, sample(0))
+	windows.tick(1000, sample(60, {"menu": "player"}))
+	var paused: Dictionary = windows.tick(2000, {})
+	expect(paused.get("window_ms") == 1000 and paused.get("video_fps") == 60.0 and paused.get("xr_fps") == 120.0 and paused.get("mixed") == true,
+		"A window closed by a pause reports the rates it measured")
 	expect(windows.tick(7000, {}).is_empty(), "Idle samples write nothing")
 	# Picture quality mode: a settings change starts a window, which carries the copy's rate, size and cost.
 	windows = Windows.new()

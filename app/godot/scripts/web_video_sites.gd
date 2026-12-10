@@ -29,6 +29,8 @@ const FEATURED := [
 	{"name": "Naver Clip", "url": "https://m.naver.com/shorts/", "icon": "site_naver_clip", "color": Color("9d78ff"), "languages": ["ko"]},
 	{"name": "Migu Video", "url": "https://www.miguvideo.com/", "icon": "site_migu", "color": Color("67c8ff"), "languages": ["zh"], "region": "CN"},
 	{"name": "CCTV", "url": "https://tv.cctv.com/", "icon": "site_cctv", "color": Color("ff777d"), "languages": ["zh"], "region": "CN"},
+	{"name": "Hongguo Short Drama", "url": "https://hongguoduanju.com/", "icon": "site_hongguo", "color": Color("ff685f"), "languages": ["zh"], "region": "CN"},
+	{"name": "Tencent Sports", "url": "https://sports.qq.com/", "icon": "site_tencent_sports", "color": Color("5caaff"), "languages": ["zh"], "region": "CN"},
 ]
 
 # Positive sample evidence, not a promise for every video/account/quality on a site.
@@ -39,7 +41,7 @@ const NATIVE_PLAYBACK := ["Bilibili", "YouTube", "Weibo", "Tencent Video", "Mang
 # Foreign badges use an ordinary Featured journey with device playback, seek and return.
 # Verified Chinese playback routes retain their per-site availability checks.
 const BETA_PLAYBACK := ["Bilibili", "Weibo", "Tencent Video", "Mango TV", "Douyin",
-	"iQIYI", "Migu Video",
+	"iQIYI", "Migu Video", "Hongguo Short Drama", "Tencent Sports",
 	"Niconico", "TikTok", "Instagram Reels", "Internet Archive", "TED", "Dailymotion"]
 const BETA_ICON := "play" # Same triangle as the page's Play Beta action.
 # Only Chinese sites retain a URL-only presentation fallback. Foreign Beta

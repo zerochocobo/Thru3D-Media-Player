@@ -360,11 +360,13 @@ class CloudStreamSourceTest {
         upstream.createContext("/bad") { exchange ->
             exchange.responseHeaders.add("X-Thru3D-Read-Step","link")
             exchange.responseHeaders.add("X-Thru3D-Read-Error","dns")
+            exchange.responseHeaders.add("X-Thru3D-Provider-Code","43010")
             exchange.sendResponseHeaders(502,0);exchange.close()
         }
         upstream.createContext("/odd") { exchange ->
             exchange.responseHeaders.add("X-Thru3D-Read-Step","https://private.invalid/token")
             exchange.responseHeaders.add("X-Thru3D-Read-Error","no such host cdn.private.invalid")
+            exchange.responseHeaders.add("X-Thru3D-Provider-Code","43010 /Movies/private.mkv")
             exchange.sendResponseHeaders(500,0);exchange.close()
         }
         upstream.start()
@@ -381,11 +383,12 @@ class CloudStreamSourceTest {
             val cloud=failed.json().getJSONObject("cloud")
             assertEquals("quark",cloud.getString("provider"))
             assertEquals("link",cloud.getString("step")); assertEquals("dns",cloud.getString("error"))
+            assertEquals("43010",cloud.getString("provider_code"))
             assertEquals(2,cloud.getInt("attempts")); assertTrue(cloud.getBoolean("from_start"))
             assertTrue(cloud.getLong("elapsed_ms") in 0..5000)
             assertTrue(cloud.getInt("sources_ok")>=1); assertTrue(cloud.getLong("since_ok_s") in 0..60)
             val odd=failure("/odd").cloud!!
-            assertEquals("",odd.getString("step")); assertEquals("",odd.getString("error"))
+            assertEquals("",odd.getString("step")); assertEquals("",odd.getString("error")); assertEquals("",odd.getString("provider_code"))
             assertEquals(1,odd.getInt("attempts"))
         } finally {upstream.stop(0)}
     }
@@ -439,6 +442,21 @@ class CloudStreamSourceTest {
                 assertEquals(2L,read["origin_requests"]);assertEquals(1L,read["origin_body_retries"])
                 assertEquals(0L,read["origin_waiting"]);assertEquals(3L,read["origin_offset"])
                 assertEquals(206L,read["origin_status"]);assertTrue(read.getValue("origin_idle_ms")>=0)
+                // What the drive sent is asked of the proxy behind the link, once for readers a moment apart.
+                assertFalse("origin_received_bytes" in read)
+                val asked=ArrayList<String>();source.received={asked.add(it);4096L}
+                assertEquals(4096L,source.readSnapshot()["origin_received_bytes"]);source.readSnapshot()
+                assertEquals(listOf("http://127.0.0.1:${upstream.address.port}/file"),asked)
+                source.fork().use { assertEquals(4096L,it.readSnapshot()["origin_received_bytes"]) }
+                // The render thread asks while a link refresh holds the source: it gets the last answer at once.
+                val held=java.util.concurrent.CountDownLatch(1);val release=java.util.concurrent.CountDownLatch(1)
+                val holder=Thread { synchronized(source) { held.countDown();release.await() } }.apply { start() }
+                val asker=java.util.concurrent.Executors.newSingleThreadExecutor()
+                try {
+                    held.await()
+                    // A query that waits on the lock fails here by timeout instead of hanging the test.
+                    assertEquals(4096L,asker.submit<Long?> { source.readSnapshot()["origin_received_bytes"] }.get(500,java.util.concurrent.TimeUnit.MILLISECONDS))
+                } finally { release.countDown();holder.join();asker.shutdownNow() }
             }
             assertEquals(2,requests.get());assertEquals(1,resolutions.get())
         } finally {upstream.stop(0)}
@@ -836,4 +854,50 @@ class CloudStreamSourceTest {
         } finally {upstream.stop(0)}
     }
 
+    /** PB2G6HKP: one 115 range got no response for 20 s and the whole disc preflight failed. */
+    @Test fun stalledResponseIsRetriedOnceOnAFreshConnection() {
+        val requests=AtomicInteger()
+        val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        val payload=ByteArray(10) {it.toByte()}
+        upstream.createContext("/file") { exchange ->
+            // The stalled first answer is abandoned by the client; it must not fail the fixture.
+            if(requests.incrementAndGet()==1) { runCatching { Thread.sleep(1500) }; exchange.close(); return@createContext }
+            exchange.responseHeaders.add("Content-Range","bytes 0-9/10")
+            exchange.sendResponseHeaders(206,10)
+            runCatching { exchange.responseBody.use { it.write(payload) } }
+            exchange.close()
+        }
+        upstream.start()
+        try {
+            CloudStreamSource(10,{CloudLink("http://127.0.0.1:${upstream.address.port}/file") {emptyMap()}},::localConnection).use { source ->
+                source.readTimeouts=300 to 1000
+                source.open().use { reader ->
+                    val buffer=ByteArray(10)
+                    assertEquals(10,reader.read(0,buffer,10));assertArrayEquals(payload,buffer)
+                }
+                assertEquals(1L,source.readSnapshot()["origin_timeout_retries"])
+                assertEquals(0L,source.readSnapshot()["origin_waiting"])
+            }
+            assertEquals(2,requests.get())
+        } finally {upstream.stop(0)}
+    }
+
+    @Test fun secondStalledResponseStillFails() {
+        val requests=AtomicInteger()
+        val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        upstream.createContext("/file") { exchange ->
+            requests.incrementAndGet();runCatching { Thread.sleep(1500) };exchange.close()
+        }
+        upstream.start()
+        try {
+            CloudStreamSource(10,{CloudLink("http://127.0.0.1:${upstream.address.port}/file") {emptyMap()}},::localConnection).use { source ->
+                source.readTimeouts=200 to 200
+                source.open().use { reader ->
+                    try {reader.read(0,ByteArray(10),10);fail("A second stall was accepted")}
+                    catch(error: PlaybackFailureException){assertEquals("network_timeout",error.failure.reason)}
+                }
+            }
+            assertEquals(2,requests.get())
+        } finally {upstream.stop(0)}
+    }
 }

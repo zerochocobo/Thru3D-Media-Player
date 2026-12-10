@@ -43,6 +43,16 @@ func prepare() -> void:
 	current=Spread.new()
 	add_child(current)
 
+## Builds the book closed and parked, with one book's first spread painted, so the first-entry
+## shader warm-up (shader_warmup.gd) compiles the book and its pages before anyone opens it:
+## opening a book first built and compiled it on the spot and froze the attic (user 2026-12-09).
+func warm_page(book: String, wall: int) -> void:
+	prepare()
+	model.process_mode = Node.PROCESS_MODE_DISABLED
+	kind = book
+	page = 0
+	rebuild(wall)
+
 ## from: where the book sits on its shelf; it flies from there to the reader.
 func open(book: String, pose: Transform3D, wall: int, from := Transform3D()) -> void:
 	prepare()

@@ -157,7 +157,8 @@ object WebBrowserDepthBridge {
         private var pendingDepth = false
         @Volatile private var shownEpoch = -1L
         @Volatile private var shownFrame = -1L
-        private data class Near(val left: ByteBuffer, val right: ByteBuffer)
+        /** [gray], [frame]: the picture the map was made from (depth interpolation). */
+        private class Near(val left: ByteBuffer, val right: ByteBuffer, val gray: ByteBuffer) { @Volatile var frame = -1L }
         private val mapLock = Any()
         @Volatile private var latest: Near? = null
         private var reading: Near? = null
@@ -188,7 +189,32 @@ object WebBrowserDepthBridge {
         private val dims = listOf(depthSpec.width, depthSpec.height)
         private val rgbInput = direct(dims[0] * dims[1] * 12)
         private val rawInput = direct(dims[0] * dims[1] * 4)
-        private val nearPool = Array(3) { Near(direct(rawInput.capacity()), direct(rawInput.capacity())) }
+        private val nearPool = Array(4) { Near(direct(rawInput.capacity()), direct(rawInput.capacity()), ByteBuffer.allocateDirect(dims[0] * dims[1])) }
+        // Depth interpolation (MpvVideoBridge.depthMotion, the player's setting): a page frame drawn with another
+        // frame's map gets that map moved to its picture, fitted to its outlines, or both. Off the GL thread
+        // (on it, a 60 fps page showed 39-44 frames a second instead of 46): a ready frame waits in [moving]
+        // while [betweenWorker] carries the map, and the next one is captured meanwhile. With matting the
+        // frame and its mask stay one step, so the map is carried on the GL thread as before.
+        private val betweenThread = HandlerThread("BrowserDepthBetween").apply { start() }
+        private val betweenWorker = Handler(betweenThread.looper)
+        private var moving = 0L          // GL: the frame whose map is being carried
+        private var movingEpoch = 0L
+        private var movingFrame = 0L
+        @Volatile private var betweenBusy = false
+        @Volatile private var betweenOk = false
+        private var betweenSource: Near? = null // mapLock: the map the worker reads
+        private var betweenToken = 0L    // GL: the shown frame betweenNear was made for
+        private val betweenRgb = direct(rgbInput.capacity())
+        private val betweenGray = ByteBuffer.allocateDirect(dims[0] * dims[1])
+        private val betweenNear = Near(direct(rawInput.capacity()), direct(rawInput.capacity()), betweenGray)
+        private var motionHandle = 0L
+        private var motionFrame = -1L
+        /** Debug builds: adb shell setprop debug.vrpp.depth.motion 0-3, as in the player. */
+        private val motionDebug: Int? = if (!BuildConfig.DEBUG) null else try {
+            (Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, "debug.vrpp.depth.motion") as String).toIntOrNull()?.coerceIn(0, 3)
+        } catch (_: Throwable) { null }
+        @Volatile private var movedFrames = 0L
+        @Volatile private var moveMs = 0.0
         private val matrix = FloatArray(16)
         private val transform = FloatArray(16)
         private val content = IntArray(4)
@@ -215,6 +241,7 @@ object WebBrowserDepthBridge {
             .put("depth_backend", depthBackend).put("matte_backend", matteBackend)
             .put("depth_infer_ms_avg", depthInferMs).put("matte_process_ms_avg", matteProcessMs)
             .put("matte_latency_ms_avg", matteLatencyMs)
+            .put("depth_moved", movedFrames).put("depth_move_ms_avg", moveMs)
             .put("depth_frame_id", submittedFrame).put("shown_frame_id", shownFrame)
             .put("matte_frames", matteFrames).put("matte_frame_id",matteAcceptedFrame).put("state", if (error.isNotEmpty()) "failed" else if (matte && (matteFrames == 0L || shownEpoch != revision) || depthEnabled && strength > 0f && latest == null) "preparing" else "ready").toString()
         fun start() { gl.post { try { create(); tick() } catch (e: Throwable) { fail(e) } } }
@@ -267,6 +294,7 @@ object WebBrowserDepthBridge {
             try {
                 if (retiring != 0L && RenderBridgeNative.retired(renderer, retiring)) retiring = 0
                 if (matteRetiring != 0L && RenderBridgeNative.retired(matteStage, matteRetiring)) matteRetiring = 0
+                promoteMoving()
                 if (pending != 0L && RenderBridgeNative.ready(renderer, pending)) {
                     if (!pendingDepth && !busy && System.nanoTime() - lastInference > 66_666_666L && strength > 0f && depthEnabled) {
                         val rgb = rgbInput
@@ -275,6 +303,10 @@ object WebBrowserDepthBridge {
                     if (matte && pendingEpoch != revision && !matteBusy && matteRetiring == 0L) {
                         if (matteStageToken != 0L) { RenderBridgeNative.retire(matteStage, matteStageToken); matteRetiring = matteStageToken; matteStageToken = 0 }
                         RenderBridgeNative.retire(renderer, pending); retiring = pending; pending = 0; matteWorkToken = 0; matteResult = null
+                    } else if (moving != 0L) {
+                        // The frame before this one is still getting its map: frames leave in order.
+                    } else if (!matte && startBetween()) {
+                        moving = pending; movingEpoch = pendingEpoch; movingFrame = pendingFrame; pending = 0
                     } else if (!matte || prepareMatte()) {
                         if (shown != 0L) { RenderBridgeNative.retire(renderer, shown); retiring = shown }
                         shown = pending; shownEpoch = pendingEpoch; shownFrame = pendingFrame; pending = 0; maskUploaded = false; dirty = true
@@ -361,7 +393,7 @@ object WebBrowserDepthBridge {
                     check(model != 0L)
                     if (depthBackend.isEmpty()) depthBackend = JSONObject(DepthNative.describe(model)).optString("backend")
                     val raw = rawInput
-                    val near = synchronized(mapLock) { nearPool.first { it !== latest && it !== reading } }
+                    val near = synchronized(mapLock) { nearPool.first { it !== latest && it !== reading && it !== betweenSource } }
                     val started = System.nanoTime()
                     val inferred = JSONObject(DepthNative.infer(model, rgb, raw))
                     depthInferMs = depthInferMs * .9 + (System.nanoTime() - started) / 1e6 * .1
@@ -380,11 +412,80 @@ object WebBrowserDepthBridge {
                     modelRevision = generation; modelFrame = frame
                     if (result.optString("state") != "ready") { submittedRevision = -1; return@post }
                     near.right.clear(); near.right.put(near.left.duplicate().apply { clear() }); near.right.clear()
+                    DepthNative.motionGray(rgb, near.gray); near.frame = frame
                     synchronized(mapLock) {
                         if (!closed.get() && generation == revision) { latest = near; maps++; gl.post { dirty = true } }
                     }
                 } catch (e: Throwable) { error = "Depth: " + e.javaClass.simpleName; android.util.Log.w("BrowserDepth", "Depth pipeline unavailable", e) }
                 finally { busy = false }
+            }
+        }
+        /** The pending frame's map starts on its way to the frame's picture (the worker); false: nothing to carry. */
+        private fun startBetween(): Boolean {
+            val mode = motionDebug ?: MpvVideoBridge.depthMotion
+            if (mode == 0 || betweenBusy || strength <= 0f || !depthEnabled || pendingEpoch != revision) return false
+            val near = synchronized(mapLock) { latest?.takeIf { it.frame >= 0L && it.frame != pendingFrame }?.also { betweenSource = it } } ?: return false
+            val began = System.nanoTime()
+            if (!RenderBridgeNative.readMonoInput(renderer, pending, betweenRgb)) { synchronized(mapLock) { betweenSource = null }; return false }
+            val frame = pendingFrame
+            betweenBusy = true; betweenOk = false
+            betweenWorker.post {
+                try { if (!closed.get()) betweenOk = carry(near, mode, began) }
+                catch (failure: Throwable) { android.util.Log.w("BrowserDepth", "depth interpolation failed: ${failure.message}") }
+                finally {
+                    betweenBusy = false
+                    gl.post {
+                        if (closed.get() || error.isNotEmpty()) return@post
+                        try {
+                            if (retiring != 0L && RenderBridgeNative.retired(renderer, retiring)) retiring = 0
+                            promoteMoving()
+                            if (shown != 0L && dirty) dirty = !draw()
+                        } catch (e: Throwable) { fail(e) }
+                    }
+                }
+            }
+            return true
+        }
+        /** The frame whose map the worker has finished becomes the shown one (GL thread). */
+        private fun promoteMoving() {
+            if (moving == 0L || betweenBusy || retiring != 0L) return
+            synchronized(mapLock) { betweenSource = null }
+            if (shown != 0L) { RenderBridgeNative.retire(renderer, shown); retiring = shown }
+            betweenToken = if (betweenOk) moving else 0L
+            shown = moving; shownEpoch = movingEpoch; shownFrame = movingFrame; moving = 0; maskUploaded = false; dirty = true
+        }
+        /** betweenRgb's picture gets [near] moved to it, fitted to it, or both, into betweenNear. False: a cut. */
+        private fun carry(near: Near, mode: Int, began: Long): Boolean {
+            DepthNative.motionGray(betweenRgb, betweenGray)
+            if (motionHandle == 0L) motionHandle = DepthNative.motionCreate(dims[0], dims[1])
+            val out = betweenNear.left; val copy = betweenNear.right
+            if (mode == 2) DepthNative.motionRefit(motionHandle, near.left, near.gray, betweenGray, out)
+            else {
+                val left = DepthNative.motionMove(motionHandle, near.gray, motionFrame != near.frame, betweenGray, near.left, out)
+                motionFrame = near.frame
+                if (left > MOVE_LEFT_MAX) return false
+                if (mode == 3) {
+                    DepthNative.motionRefit(motionHandle, out, betweenGray, betweenGray, copy)
+                    out.clear(); copy.clear(); out.put(copy); out.clear()
+                }
+            }
+            copy.clear(); copy.put(out.duplicate().apply { clear() }); copy.clear()
+            movedFrames++; moveMs = moveMs * .95 + (System.nanoTime() - began) / 1e6 * .05
+            return true
+        }
+        /** [near] for the shown frame: what the worker carried to it, else (matting) carried here, else [near] itself. */
+        private fun between(near: Near): Near {
+            if (near.frame == shownFrame) return near
+            if (betweenToken == shown && betweenToken != 0L) return betweenNear
+            val mode = motionDebug ?: MpvVideoBridge.depthMotion
+            if (!matte || mode == 0 || near.frame < 0L || betweenBusy || moving != 0L) return near
+            try {
+                val began = System.nanoTime()
+                if (!RenderBridgeNative.readMonoInput(renderer, shown, betweenRgb)) return near
+                return if (carry(near, mode, began)) betweenNear else near
+            } catch (failure: Throwable) {
+                android.util.Log.w("BrowserDepth", "depth interpolation failed: ${failure.message}")
+                return near
             }
         }
         private fun draw(): Boolean {
@@ -406,7 +507,7 @@ object WebBrowserDepthBridge {
                     RenderBridgeNative.foreground(renderer, view.foreground, view.convergence)
                     RenderBridgeNative.limitNear(renderer, 0L, view.shift)
                     // Player slots accept a mask exactly once, with non-overlapping eye buffers.
-                    try { check(RenderBridgeNative.uploadAlpha(renderer, shown, near.left, near.right)) }
+                    try { val map = between(near); check(RenderBridgeNative.uploadAlpha(renderer, shown, map.left, map.right)) }
                     finally { synchronized(mapLock) { reading = null } }
                     maskUploaded = true; limited = view
                 } else if (limited != view) {
@@ -470,10 +571,13 @@ object WebBrowserDepthBridge {
                 } finally { done.countDown(); thread.quitSafely() }
             }
             DepthWorker.handler.post { if (closed.get() && model != 0L) { DepthNative.close(model); model = 0 } }
+            betweenWorker.post { if (motionHandle != 0L) { DepthNative.motionClose(motionHandle); motionHandle = 0L }; betweenThread.quitSafely() }
             RvmWorkers.video.post { if (closed.get()) { matteRuntime?.close(); matteRuntime = null } }
             return try { done.await(1500, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
         }
     }
+    /** As in DepthVideoProbe: a moved map whose picture still differs by more than this (mean gray) is a cut. */
+    private const val MOVE_LEFT_MAX = 12f
     private fun direct(bytes: Int) = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
     private fun link(vertex: String, fragment: String): Int {
         fun shader(type: Int, source: String): Int {

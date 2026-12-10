@@ -33,7 +33,8 @@ func receive(result: Dictionary, retry_request: Callable = Callable()) -> void:
 	detail += "\n" + "/".join(names) + "\ncloud.browse · offset=%d · %s" % [int(result.get("offset", 0)), reason]
 	var match_code := RegEx.create_from_string("115 code: (-?[0-9]+)").search(original)
 	if match_code: code = "115 " + match_code.get_string(1)
-	Log.record("cloud_browse_failed", {"reason": reason, "detail": original, "offset": int(result.get("offset", 0))})
+	Log.record("cloud_browse_failed", {"reason": reason, "detail": original, "offset": int(result.get("offset", 0)),
+		"provider": menu.cloud_pagination.provider()})
 
 func summary_text() -> String:
 	if menu.compact and not code.is_empty(): return code

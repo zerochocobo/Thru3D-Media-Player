@@ -221,6 +221,12 @@ class PlaybackFailureTest {
         assertEquals("unknown_format", PlaybackFailure.indexChecked(native, null).reason)
         val other = native.copy(reason = "decoder_failed")
         assertEquals(other, PlaybackFailure.indexChecked(other, null))
+        val unknown = native.copy(reason = "unknown_format")
+        val headed = PlaybackFailure.headChecked(unknown, Mp4BoxCheck.Result("File head check: kind=zero", false, false))
+        assertEquals("unknown_format", headed.reason)
+        assertTrue(headed.detail.endsWith("; File head check: kind=zero"))
+        assertTrue(PlaybackFailure.headChecked(unknown, null).detail.endsWith("File head check unavailable: timeout"))
+        assertEquals(other, PlaybackFailure.headChecked(other, null))
         // A confirmed incomplete file is not replaced by an upstream diagnosis; an unconfirmed one still is.
         val upstream = PlaybackFailure("stream_interrupted", "reading", "Stream interrupted")
         assertEquals("media_incomplete", PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(agreed), "output", upstream).getString("reason"))

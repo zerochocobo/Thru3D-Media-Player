@@ -10,6 +10,7 @@ const TextInput := preload("res://scripts/system_text_input.gd")
 const SceneBudget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
 const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
+const RoomView := preload("res://scripts/co_watch/room_view.gd")
 const BUILTINS := [["wireframe","Wireframe space"],["magic_cottage","Wizard's Attic"],["cinema","Grand cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
 	["night","Milky Way panorama"],["dark","Dark background"],["passthrough","Passthrough"]]
 const PREVIEWS := ["magic_cottage","cinema","private_beach","belfast","morning","night"]
@@ -69,6 +70,8 @@ var scene_import: Node
 var scene_decor: Node
 var decor_animation_instance := 0
 var pose_item := ""
+## The room code being typed on the co-watch page.
+var room_code := ""
 var place_pose := ""
 ## The model file pressed in the file browser, while the menu asks what to do with it: {uri, title, bytes}.
 var model_file := {}
@@ -195,6 +198,11 @@ func ask_model(file: Dictionary) -> void:
 	choices.reset()
 	model_file=file
 	mode="global"; view="scene"; modal="model_file"; bulk=false; selected.clear(); refresh()
+
+## The co-watch page: someone knocks, or the host's scene needs asking about.
+func show_room() -> void:
+	choices.reset()
+	mode="global"; view="room"; modal=""; bulk=false; selected.clear(); refresh()
 
 ## Asked from the stance row under any menu: straight to the confirmation, over the scene's own page.
 func ask_entry() -> void:
@@ -390,6 +398,7 @@ func _draw() -> void:
 		height=.46+clampi(ceili(count/3.0),1,2)*.30
 	elif view in ["gallery","gallery_pick","gallery_films"]: height=GalleryView.HEIGHT
 	elif view=="decor": height=DecorView.height(self)
+	elif view=="room": height=RoomView.height(self)
 	elif view=="atmosphere": height=.44
 	elif view=="mood": height=.40+(3*SUB_ROW if _state.get("mood_light",{}).get("on",false) else 0.0)
 	elif view=="adjust": height=_scene_adjust_height() if _scene_active() else 1.0 if _state.get("choice","")=="cinema" else .87 if _state.get("choice","")=="private_beach" else .62
@@ -423,6 +432,7 @@ func _draw() -> void:
 	elif modal=="model_file": title=I18n.t("3D model")
 	elif modal=="decor_notice": title=I18n.t("Cannot be placed")
 	elif view=="decor": title=I18n.t("Decorate")
+	elif view=="room": title=I18n.t("Watch together")
 	elif view=="gallery": title=I18n.t("Scene gallery")
 	elif view=="gallery_films": title=I18n.t("Movie picks")
 	elif view=="gallery_pick": title=I18n.t(GalleryView.FILMS.get(gallery_film,"Movie picks"))
@@ -473,13 +483,14 @@ func _draw() -> void:
 	elif view in ["gallery","gallery_pick"]: GalleryView.draw(self)
 	elif view == "gallery_films": GalleryView.draw_films(self)
 	elif view == "decor": DecorView.draw(self)
+	elif view == "room": RoomView.draw(self)
 	elif view == "atmosphere": _draw_atmosphere(_top-.25)
 	elif view == "mood": _draw_mood_light(_top-.25)
 	else: _draw_cards()
 	if view not in ["import","import_error","beach_screen","cottage_screen"] and modal not in ["requirements","issues"]:
 		# Why images were turned down belongs with the lists of scenes, not on a scene's own page.
 		var show_issues: bool=modal.is_empty() and view in ["scene","manage","review"] and not library.import_progress.get("errors",[]).is_empty()
-		var status:=DecorView.status(self) if view=="decor" or modal=="model_file" else _scene_status()
+		var status:=DecorView.status(self) if view=="decor" or modal=="model_file" else RoomView.status(self) if view=="room" else _scene_status()
 		if status.is_empty(): status=_notice if not _notice.is_empty() else I18n.t(str(_state.get("status","")))
 		_left(status,Vector2(LEFT,_bottom+.055),TEXT_AUX,.65 if not modal.is_empty() else .94 if show_issues else 1.30,MUTED)
 		if show_issues: _button(ISSUES,I18n.t("View reasons"),Vector2(.52,_bottom+.055),Vector2(.30,.06))
@@ -639,8 +650,26 @@ func _draw_cards() -> void:
 			_left(DecorView.entry_text(self),Vector2(-decor_width*.5+.075,0),TEXT_AUX,decor_width-.125,decor_ink,decor_button)
 			_icon("next",Vector3(decor_width*.5-.03,0,.006),.026,decor_ink,decor_button)
 			_tips[DECOR]=I18n.t("Put your own models and pictures in this scene")
-		if not library.reviews.is_empty(): _button(REVIEW,I18n.t("Review")+" (%d)"%library.reviews.size(),Vector2(LEFT+.26,extra_y),Vector2(.52,.065))
-		elif _state.get("can_import",false): _button(CURRENT,I18n.t("Use current panorama"),Vector2(LEFT+.35,extra_y),Vector2(.70,.065),not _state.get("busy",false))
+		# Watching together sits in the middle third; the button on the left gives up its extra width.
+		var room_shown:=RoomView.offered(self)
+		if room_shown:
+			var room_width:=(RIGHT-LEFT-.05)/3.0
+			var room_x:=0.0 if DecorView.offered(self) or not library.reviews.is_empty() or _state.get("can_import",false) else LEFT+room_width*.5
+			var room_on:=str(RoomView.state(self).get("state",""))=="open"
+			var room_ink:=ACCENT if room_on else UiTheme.color("label")
+			_button(RoomView.ENTRY,"",Vector2(room_x,extra_y),Vector2(room_width,ENTRY_HEIGHT))
+			var room_button: Node3D=_buttons.back().node
+			_icon("watch_together",Vector3(-room_width*.5+.04,0,.006),.036,room_ink,room_button)
+			_left(RoomView.entry_text(self),Vector2(-room_width*.5+.075,0),TEXT_AUX,room_width-.125,room_ink,room_button)
+			_icon("next",Vector3(room_width*.5-.03,0,.006),.026,room_ink,room_button)
+			_tips[RoomView.ENTRY]=RoomView.entry_text(self)
+		var side:=(RIGHT-LEFT-.05)/3.0 if room_shown else 0.0
+		if not library.reviews.is_empty():
+			var review_width:=side if room_shown else .52
+			_button(REVIEW,I18n.t("Review")+" (%d)"%library.reviews.size(),Vector2(LEFT+review_width*.5,extra_y),Vector2(review_width,.065))
+		elif _state.get("can_import",false):
+			var import_width:=side if room_shown else .70
+			_button(CURRENT,I18n.t("Use current panorama"),Vector2(LEFT+import_width*.5,extra_y),Vector2(import_width,.065),not _state.get("busy",false))
 	else:
 		_cards=library.review_rows() if view=="review" else _custom_rows(true)
 		var pages:=maxi(1,ceili(_cards.size()/6.0)); page=clampi(page,0,pages-1)
@@ -677,7 +706,7 @@ func _scene_height() -> float:
 	for item in BUILTINS: if library.allowed(mode,item[0]): count+=1
 	var height:=SCENE_RULE.x+SCENE_RULE.w+SCENE_CARD.y+(_builtin_rows(count)-1)*SCENE_PITCH.y+SCENE_RULE.w
 	height+=SCENE_RULE.z+SCENE_CARD.y*.5+SCENE_RULE.w+ENTRY_ROW+SCENE_FOOTER.y
-	if not library.reviews.is_empty() or _state.get("can_import",false) or DecorView.offered(self): height+=EXTRA_ROW
+	if not library.reviews.is_empty() or _state.get("can_import",false) or DecorView.offered(self) or RoomView.offered(self): height+=EXTRA_ROW
 	return height
 
 ## What goes with the scene, each showing how it stands: the scene's own settings, the weather
@@ -1055,6 +1084,7 @@ func _activate(target: int) -> void:
 	if target==CLOSE: dismiss(); return
 	if collection_view.action(self,target) or GalleryView.action(self,target): return
 	if DecorView.activate(self,target): return
+	if RoomView.activate(self,target): return
 	if target==DECOR: view="decor"; page=0; bulk=false; selected.clear(); refresh(); return
 	if target==BACK: navigate_back(); return
 	if target==ADD_SCENE and not is_instance_valid(scene_import): return

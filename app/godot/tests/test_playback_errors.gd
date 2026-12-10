@@ -418,6 +418,12 @@ func _run() -> void:
 	check(Errors.report_category(incomplete) == Errors.report_category({"reason": "disc_incomplete"}), "An incomplete file is filed with reaching the media")
 	for locale in ["zh", "zh_Hant", "ja"]:
 		check(I18n.translations[locale].has(Errors.REASONS.media_incomplete), "The incomplete-file message is translated: " + locale)
+	# PC3S99N2: a full disk is named, not reported as a missing file.
+	var full := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": "storage_full", "stage": "resolving"})
+	check(Errors.message(full) == Errors.REASONS.storage_full, "A full disk is named: " + Errors.message(full))
+	check(Errors.report_category(full) == "files_network", "A full disk files under reaching the media")
+	for locale in ["zh", "zh_Hant", "ja"]:
+		check(I18n.translations[locale].has(Errors.REASONS.storage_full), "The full-disk message is translated: " + locale)
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 4}}) == Errors.REASONS.media_damaged,
 		"Hardware errors with audio errors name damaged data")
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 0}}) == Errors.REASONS.source_frame_lost,

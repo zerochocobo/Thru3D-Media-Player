@@ -9,7 +9,9 @@ import java.util.concurrent.atomic.AtomicLong
 internal class OriginReadState(private val clock: () -> Long = System::nanoTime) {
     private val requests = AtomicLong()
     private val waiting = AtomicInteger()
+    private val reading = AtomicInteger()
     private val bodyRetries = AtomicLong()
+    private val timeoutRetries = AtomicLong()
     private val failures = AtomicLong()
     @Volatile private var lastRequestNs = 0L
     @Volatile private var lastByteNs = 0L
@@ -22,15 +24,21 @@ internal class OriginReadState(private val clock: () -> Long = System::nanoTime)
     }
     /** Pairs with requestStarted, whatever the outcome; status 0 when no response arrived. */
     fun requestEnded(status: Int) { waiting.decrementAndGet(); lastStatus = status }
+    /** Around each wait for response body bytes: a body that stops midway is waited on here, not in [requestStarted]. */
+    fun bodyReadStarted() { reading.incrementAndGet() }
+    fun bodyReadEnded() { reading.decrementAndGet() }
     fun bytesRead() { lastByteNs = clock() }
     fun bodyRetried() { bodyRetries.incrementAndGet() }
+    /** A range request that got no response in time and was sent again once. */
+    fun timeoutRetried() { timeoutRetries.incrementAndGet() }
     fun failed() { failures.incrementAndGet() }
 
     fun snapshot(): Map<String, Long> {
         val now = clock()
         fun age(stamp: Long) = if (stamp == 0L) -1L else (now - stamp) / 1_000_000
-        return mapOf("origin_requests" to requests.get(), "origin_waiting" to waiting.get().toLong(),
-            "origin_body_retries" to bodyRetries.get(), "origin_failures" to failures.get(),
+        return mapOf("origin_requests" to requests.get(), "origin_waiting" to waiting.get().toLong(), "origin_reading" to reading.get().toLong(),
+            "origin_body_retries" to bodyRetries.get(), "origin_timeout_retries" to timeoutRetries.get(),
+            "origin_failures" to failures.get(),
             "origin_request_age_ms" to age(lastRequestNs), "origin_idle_ms" to age(lastByteNs),
             "origin_offset" to lastOffset, "origin_status" to lastStatus.toLong())
     }

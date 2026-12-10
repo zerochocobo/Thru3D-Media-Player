@@ -31,6 +31,7 @@ func run() -> void:
 		"can_previous":true,"can_next":true,"autoplay_enabled":false,"autoplay_interval":5.0,"screen_curve":30.0}
 	menu.state_provider=func():return state.duplicate()
 	menu.visible=true
+	menu._expanded_photo_group = Menu.PHOTO_BROWSE_GROUP
 	for language in ["zh","zh_Hant","en","ja"]:
 		I18n.use(language);menu.section=0;state.autoplay_enabled=true;menu.refresh()
 		await capture("bar-"+language+"-on")

@@ -23,6 +23,18 @@ func _box(material: Material, layers: int = 1) -> MeshInstance3D:
 	item.layers = layers
 	return item
 
+class Painter extends Node3D:
+	var painted := 0
+	var asked := 0
+	var covered_after_last := false
+	func shader_warm_step() -> bool:
+		asked += 1
+		if painted == 3:
+			covered_after_last = Warmup.covering(self)
+			return false
+		painted += 1
+		return true
+
 func _frames(count: int) -> void:
 	for i in count: await process_frame
 
@@ -75,6 +87,8 @@ func _run() -> void:
 	var late := _box(StandardMaterial3D.new(), 3)
 	scene.add_child(late)
 	_check(late.layers == 0, "Geometry added while covered is held")
+	# The imported scene's card picture adds its own camera layer while the scene is still held.
+	shared.layers |= 1 << 19
 	var released := false
 	var saw_wide := false
 	var saw_lamp := false
@@ -89,7 +103,8 @@ func _run() -> void:
 			break
 	_check(released, "The scene finishes warming")
 	_check(saw_wide, "Groups are drawn with culling widened and hidden parts shown")
-	_check(plain.layers == 5 and shared.layers == 1 and late.layers == 3, "Layers come back")
+	_check(plain.layers == 5 and late.layers == 3, "Layers come back")
+	_check(shared.layers == (1 | 1 << 19), "A layer added while held does not keep the held ones away (%d)" % shared.layers)
 	_check(ranged.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED, "Shadow casting comes back")
 	_check(is_equal_approx(ranged.extra_cull_margin, 2.0) and is_equal_approx(ranged.visibility_range_end, 12.0), "Culling comes back")
 	_check(not hidden.visible, "Hidden parts are hidden again")
@@ -109,6 +124,19 @@ func _run() -> void:
 	_check(not config.has_section_key("shader_warm", "old_scene") and warmup.warmed("test_scene"), "Records from another build are dropped")
 	warmup.forget_all()
 	_check(not warmup.warmed("test_scene"), "Forgetting clears every record")
+
+	# A scene with off-screen pictures of its own (the attic's book pages) is asked each step and
+	# stays covered until it has nothing left to draw.
+	var painter := Painter.new()
+	painter.add_child(_box(StandardMaterial3D.new()))
+	world.add_child(painter)
+	Warmup.cover(painter, "painter_scene")
+	var waited := 0
+	while Warmup.covering(painter) and waited < 200:
+		await process_frame
+		waited += 1
+	_check(painter.painted == 3 and painter.asked == 4 and painter.covered_after_last, "Off-screen pictures are drawn one per step, each on a covered frame (%d painted, %d asked)" % [painter.painted, painter.asked])
+	_check(warmup.warmed("painter_scene"), "A scene with off-screen pictures finishes warming")
 
 	var gone := Node3D.new()
 	gone.add_child(_box(StandardMaterial3D.new()))

@@ -131,6 +131,7 @@ func close() -> void:
 	if app.menu_composition: app.menu_composition.invalidate()
 
 func select(mode: String,id: String,advance: bool = true) -> void:
+	if mode=="global" and (app.has_method("room_scene_allows") and not app.room_scene_allows()): return
 	if not library.allowed(mode,id) or not _targets.has(mode) or _delete.has(id): return
 	# An imported scene sits on the dark background; choosing any background ends it.
 	if mode=="global" and is_instance_valid(app.get("scene_import")): app.scene_import.background_selected()
@@ -276,6 +277,7 @@ func snapshot(mode: String) -> Dictionary:
 	if is_instance_valid(app.get("atmosphere")) and mode!="model": state["atmosphere"]=app.atmosphere.snapshot(mode)
 	# One light for videos and browser pages; pictures have none.
 	if mode=="global" and app.has_method("mood_light_state"): state["mood_light"]=app.mood_light_state()
+	if mode=="global" and is_instance_valid(app.get("co_watch")): state["co_watch"]=app.co_watch.snapshot()
 	return state
 
 func _command(operation: String,value: Variant) -> void:
@@ -287,6 +289,8 @@ func _command(operation: String,value: Variant) -> void:
 		"select": select(str(value.mode),str(value.id))
 		"preview_yaw": _background(str(value.mode)).set_yaw(float(value.value))
 		"atmosphere": app.atmosphere.command(str(value.mode),str(value.key),value.value)
+		"co_watch":
+			if is_instance_valid(app.get("co_watch")): app.co_watch.command(value)
 		"use_current": import_current(app.photo.background_source(),app.photo.display_name,str(value))
 		"add": _begin_import()
 		"scene_add": _begin_scene_import()

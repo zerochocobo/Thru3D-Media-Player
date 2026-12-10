@@ -68,8 +68,18 @@ func run() -> void:
 			menu.visible = true; menu._layout_open = scene in ["layouts","rows","archive","reading-order"]; menu._wall_rows_open = scene == "rows"
 			menu._magazine_order_open = scene == "reading-order"
 			menu._depth_open = scene == "magazine-depth"
-			if scene.begins_with("background-actions"): menu.section = 1
+			if scene.begins_with("background-actions"):
+				menu.section = 1
+				menu._expanded_photo_group = Menu.PHOTO_BACKGROUND_GROUP
 			menu._scenery_open = scene in ["background", "background-night", "background-import", "background-set"]; menu.refresh()
+			if scene == "magazine-depth":
+				var rail: Rect2 = menu._buttons.filter(func(b): return b.target == Menu.DEPTH)[0].rect
+				var off: Rect2 = menu._buttons.filter(func(b): return b.target == Menu.DEPTH_OFF)[0].rect
+				for sample in [[off.end.y - 0.001, Menu.DEPTH_OFF], [(off.end.y + rail.position.y) / 2, Menu.NONE],
+						[rail.position.y + 0.001, Menu.DEPTH], [rail.end.y - 0.001, Menu.DEPTH]]:
+					var point := menu.to_global(Vector3(rail.get_center().x, sample[0], 1))
+					check(menu.ray_hit(point, -menu.global_basis.z).get("target", Menu.NONE) == sample[1],
+						language + "/magazine-depth ray hits expected target at " + str(sample[0]))
 			for b in menu._buttons:
 				var a := camera.unproject_position(b.node.to_global(Vector3(-b.rect.size.x*.5,-b.rect.size.y*.5,0)))
 				var z := camera.unproject_position(b.node.to_global(Vector3(b.rect.size.x*.5,b.rect.size.y*.5,0)))

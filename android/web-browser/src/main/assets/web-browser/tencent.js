@@ -5,7 +5,21 @@ const Thru3DTencent = (() => {
     try { const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.hash&&value.length<=16384?u:null; }
     catch(_){return null;}
   };
+  const sportsPage = value => {
+    try {
+      const u=new URL(value);
+      if(u.username || u.password || u.port || u.protocol!=='https:')return null;
+      if(u.hostname==='v.sports.qq.com' && u.pathname==='/'){
+        const clip=/^#\/page\/([A-Za-z0-9]{11})$/.exec(u.hash);
+        return clip ? {id:clip[1],cover:'',sports:'clip'} : null;
+      }
+      if(u.hostname!=='sports.qq.com' || u.pathname!=='/kbsweb/video-player.htm' || u.hash)return null;
+      const ids=u.searchParams.getAll('vid');
+      return ids.length===1 && /^[A-Za-z0-9]{11}$/.test(ids[0]) ? {id:ids[0],cover:'',sports:'replay'} : null;
+    }catch(_){return null;}
+  };
   const page = value => {
+    const sports=sportsPage(value);if(sports)return sports;
     const u=address(value);if(!u||u.hostname!=='v.qq.com'||u.port)return null;
     const clip=/^\/x\/page\/([A-Za-z0-9]{11})\.html$/.exec(u.pathname);
     const cover=/^\/x\/cover\/([A-Za-z0-9]{5,32})(?:\/([A-Za-z0-9]{11}))?\.html$/.exec(u.pathname);
@@ -87,8 +101,21 @@ const Thru3DTencent = (() => {
       const u=new URL(s,base);if(!address(u.href))throw new Error('Invalid HLS reference');return u.href;
     });}catch(_){return [];}
   };
+  const sportsPlayer = (video,route) => {
+    try {
+      const doc=video.ownerDocument, w=doc.defaultView;
+      if(route.sports==='clip'){
+        if(w!==w.top)return false;
+      }else if(w.parent!==w.top || w.parent.location.origin!=='https://sports.qq.com' ||
+          w.parent.location.pathname!=='/kbsweb/game.htm' || !w.frameElement?.isConnected || w.frameElement.src!==w.location.href)return false;
+      const shown=[...doc.querySelectorAll('.txp_videos_container video')].filter(v=>
+        v.readyState>=2 && v.played.length && !v.mediaKeys && Thru3DPlayButton.visible(v));
+      return shown.length===1 && shown[0]===video;
+    }catch(_){return false;}
+  };
   const binding = (video,records,requests,document,minSegments=1) => {
-    const p=page(document);if(!p||!video.closest?.('#main-player .txp_videos_container')||!video.isConnected||video.mediaKeys)return null;
+    const p=page(document);if(!p||!video.isConnected||video.mediaKeys)return null;
+    if(p.sports ? !sportsPlayer(video,p) : !video.closest?.('#main-player .txp_videos_container'))return null;
     const matches=records.filter(d=>(!p.id||d.id===p.id)&&d.clear&&d.full&&d.width===video.videoWidth&&d.height===video.videoHeight&&
       Number.isFinite(video.duration)&&Math.abs(video.duration-d.duration)<=
         (d.playlist?Math.max(.5,d.duration*.0001):Math.max(2,d.duration*.01))).map(d=>{
@@ -188,5 +215,5 @@ const Thru3DTencent = (() => {
       result.shape=describe(raw);result.capture=shape(raw);result.data=normalize(raw,id);result.status=result.data?4:3;return result;
     }catch(_){result.status=5;return result;}
   };
-  return {page,canonical,normalize,binding,currentBinding,requestMatches,references,diagnostics,shape,describe,json,envelope,pageState};
+  return {page,sportsPage,canonical,normalize,binding,currentBinding,requestMatches,references,diagnostics,shape,describe,json,envelope,pageState};
 })();

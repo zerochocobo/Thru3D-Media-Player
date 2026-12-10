@@ -10,6 +10,7 @@ const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
 const Motion := preload("res://scripts/scene_import/scene_import_motion.gd")
 const Layout := preload("res://scripts/scene_import/scene_import_layout.gd")
+const Audit := preload("res://scripts/scene_import/scene_import_audit.gd")
 const Gallery := preload("res://scripts/scene_import/scene_gallery.gd")
 const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
 const Panorama := preload("res://scripts/app_background.gd")
@@ -88,6 +89,13 @@ var body_height := BODY_HEIGHT.z
 ## How far the scene is raised from where its level meets the real floor.
 var _raised := 0.0
 var _calibrated := false
+## What the scene on show was read as, for the diagnostic log (no titles: they can be the viewer's own file names).
+var _entry_report := {}
+## When to log how the scene actually shows after entering it (0: nothing due), and the latest it waits for a warm-up.
+var _view_due_ms := 0
+var _view_deadline_ms := 0
+const VIEW_AFTER_MS := 4000
+const VIEW_WAIT_MS := 20000
 ## Where the viewer fixed the screen, in the scene's space (see Library.screen_pin); null while it follows them.
 var _pin: Variant = null
 ## What the pinned screen was last placed from, and where it ended up: placed again when any of it changes.
@@ -227,6 +235,7 @@ func dimmed() -> float:
 	return _dimmed if _shown else 1.0
 
 func activate(id: String) -> void:
+	if (app.has_method("room_scene_allows") and not app.room_scene_allows()): return
 	if not library.entries.has(id) or not pending_id.is_empty(): return
 	if id == active_id and _root != null: return
 	error = ""
@@ -282,7 +291,19 @@ func _loaded(result: Dictionary, id: String) -> void:
 	app.settings.save(app.settings_path)
 	if not result.get("cached", false): library.note_summary(id, tier(), info)
 	app._update_background()
-	_capture_thumbnail(id)
+	# A room's scene is not the viewer's: no card picture for it.
+	if not library.visiting.has(id): _capture_thumbnail(id)
+	var stats: Dictionary = info.get("stats", {})
+	var actions: Dictionary = info.get("actions", {})
+	var gallery_slug := str(library.entries[id].get("origin", ""))
+	_entry_report = {"id": id.left(8), "origin": gallery_slug if not gallery_slug.is_empty() else "own",
+		"format": library.source_path(id).get_extension().to_lower(), "source": _source, "tier": str(info.get("tier", "")),
+		"cached": bool(result.get("cached", false)), "triangles": int(stats.get("triangles", 0)), "batches": int(stats.get("batches", 0)),
+		"over_budget": info.get("over_budget", []), "culled": int(actions.get("meshes_culled", 0)),
+		"bounds": stats.get("bounds", AABB()), "picked_entry": chosen is Transform3D}
+	DiagnosticLog.record("scene_enter", diagnostic())
+	_view_due_ms = Time.get_ticks_msec() + VIEW_AFTER_MS
+	_view_deadline_ms = Time.get_ticks_msec() + VIEW_WAIT_MS
 
 ## How large the scene is shown now, as a share of the size it was modelled at.
 func size() -> float:
@@ -360,6 +381,8 @@ func _release() -> void:
 	_pin_applied = []
 	_screen_generation += 1
 	_follow_place = null
+	_entry_report = {}
+	_view_due_ms = 0
 
 ## Called by the background update with whether scenery may show right now; returns whether the scene does.
 func present(allowed: bool) -> bool:
@@ -569,6 +592,19 @@ func home() -> void:
 	motion.home()
 	if _root: _enter_pose(active_id)
 
+## A co-watch guest is put beside the host: the scene turns and slides under the viewer so that
+## `eye` (world) is where the viewer's head is, facing `heading`. Up and down stay as they are.
+func place_viewer(eye: Vector3, heading: float, _others: Array = []) -> bool:
+	if not _shown or _root == null or not eye.is_finite(): return false
+	var camera := app.xr_camera as Node3D
+	var forward := -camera.global_basis.z
+	var turn := Basis(Vector3.UP, atan2(-forward.x, -forward.z) - heading)
+	var head := camera.global_position
+	var place := _root.global_transform
+	_root.global_transform = Transform3D(turn * place.basis, turn * (place.origin - eye) + Vector3(head.x, eye.y, head.z))
+	_place_screen()
+	return true
+
 ## Where the viewer stands and faces now becomes where this scene is entered from then on,
 ## and the scene's card is photographed again from there.
 func set_entry() -> bool:
@@ -637,8 +673,77 @@ func _apply_dim() -> void:
 		# The display copies a panorama's brightness when it is handed the sky.
 		app._update_background()
 
+## How the imported scene stands now, for the diagnostic log: a scene that loads but cannot be seen
+## (Y75WCCZY, PICO Neo 3: the eye buffer drew almost nothing after it loaded) shows here whether
+## it was hidden, still warming, off to one side of the viewer or just dark.
+func diagnostic() -> Dictionary:
+	var report := _entry_report.duplicate()
+	report.erase("bounds")
+	report["pending"] = not pending_id.is_empty()
+	if not error.is_empty(): report["error"] = error
+	if _root == null or not is_instance_valid(_root): return report if not report.is_empty() or report.pending else {}
+	var background: Variant = app.get("background")
+	report.merge({"shown": _shown, "visible": _root.is_visible_in_tree(), "warming": ShaderWarmup.covering(_root),
+		"background": str(background.choice) if background else "", "photo": bool(app.get("photo_active")),
+		"size": snappedf(size(), 0.001), "posture": posture, "moving": motion.moving(), "calibrated": _calibrated, "raised": snappedf(_raised, 0.01),
+		"lights": _lights.size(), "ambient": snappedf(_ambient_level(), 0.01) if not _ambient_saved.is_empty() else -1.0,
+		"dim": snappedf(_dimmed, 0.01), "bake": bake, "sky": _sky != null, "panorama": panorama() != null})
+	# PICO draws a slow eye buffer into a smaller region of its images (xr_display.gd): the share in use now.
+	var display: Variant = app.get("display")
+	if display != null and display.has_method("render_fraction"): report["render_fraction"] = snappedf(float(display.render_fraction()), 0.01)
+	var bounds: AABB = _entry_report.get("bounds", AABB())
+	var eye := app.get("xr_camera") as Node3D
+	if eye == null or bounds.size == Vector3.ZERO: return report
+	var world := _root.global_transform * bounds
+	var head := eye.global_position
+	var inside := world.grow(0.05).has_point(head)
+	report.merge({"bounds_m": _rounded(world.size), "head_inside": inside,
+		"head_from_centre_m": _rounded(head - world.get_center()),
+		"head_to_bounds_m": 0.0 if inside else snappedf(head.distance_to(_closest(world, head)), 0.01)})
+	# What the eye buffer can draw of it: geometry on a layer the camera sees, inside the view.
+	var camera := eye as Camera3D
+	var planes: Array = camera.get_frustum() if camera else []
+	var mask: int = camera.cull_mask if camera else 0xFFFFF
+	var drawable := 0
+	var in_view := 0
+	for item in Audit.drawables(_root):
+		var node := item.node as VisualInstance3D
+		if not node.is_visible_in_tree() or (node.layers & mask) == 0: continue
+		drawable += 1
+		if camera and _in_view(planes, node.global_transform * node.get_aabb()): in_view += 1
+	report["drawable"] = drawable
+	if camera: report["in_view"] = in_view
+	return report
+
+static func _rounded(v: Vector3) -> Array:
+	return [snappedf(v.x, 0.01), snappedf(v.y, 0.01), snappedf(v.z, 0.01)]
+
+static func _closest(box: AABB, point: Vector3) -> Vector3:
+	return point.clamp(box.position, box.end)
+
+## Outside the view when every corner lies beyond one plane (the camera's planes face outwards).
+static func _in_view(planes: Array, box: AABB) -> bool:
+	for plane in planes:
+		var beyond := true
+		for corner in 8:
+			if not plane.is_point_over(box.get_endpoint(corner)):
+				beyond = false
+				break
+		if beyond: return false
+	return true
+
+func _log_view() -> void:
+	if _view_due_ms == 0 or Time.get_ticks_msec() < _view_due_ms: return
+	# Logged once the warm-up has let the scene be drawn, or anyway when it takes too long.
+	if _root != null and ShaderWarmup.covering(_root) and Time.get_ticks_msec() < _view_deadline_ms:
+		_view_due_ms = Time.get_ticks_msec() + 1000
+		return
+	_view_due_ms = 0
+	DiagnosticLog.record("scene_view", diagnostic())
+
 func _process(delta: float) -> void:
 	_take_downloads()
+	_log_view()
 	if _shown: _fade(delta)
 	# Walking, a new film, a resize or anything that put the screen elsewhere: back to its place.
 	if screen_pinned() and not _pin_held(app.video): _place_screen()
@@ -775,6 +880,8 @@ func _capture_thumbnail(id: String, retake: bool = false) -> void:
 	await RenderingServer.frame_post_draw
 	var image := viewport.get_texture().get_image()
 	viewport.queue_free()
+	if is_instance_valid(scene):
+		for node in scene.find_children("*", "VisualInstance3D", true, false): (node as VisualInstance3D).layers &= ~THUMBNAIL_LAYER
 	if image == null or image.is_empty() or not is_instance_valid(scene) or scene != _root: return
 	DirAccess.make_dir_recursive_absolute(library.thumbnail_path(id).get_base_dir())
 	if image.save_jpg(library.thumbnail_path(id), 0.85) != OK: return

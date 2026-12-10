@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
@@ -46,6 +47,7 @@ var partedPlayback = func(storage driver.Driver) bool { return storage.Config().
 var errPlaybackPart = errors.New("upstream did not return the requested part")
 
 type playbackPart struct {
+	received *atomic.Int64 // The file's count of body bytes from the provider.
 	start   int64
 	buf     []byte
 	ahead   bool
@@ -83,6 +85,7 @@ func (p *playbackPart) fetch(open func(context.Context, int64, int64) (*http.Res
 			n, err = res.Body.Read(p.buf[at:])
 			at += n
 			if n > 0 {
+				p.received.Add(int64(n))
 				p.update(func() { p.n = at })
 			}
 		}
@@ -195,19 +198,19 @@ func (s *partedRead) run() error {
 			return s.sendRest()
 		}
 		// Only the missing bytes of this part; those already fetched after it stay.
-		again := newPlaybackPart(s.pos, part.start+int64(len(part.buf))-s.pos)
+		again := s.newPart(s.pos, part.start+int64(len(part.buf))-s.pos)
 		s.window[0] = again
 		go again.fetch(s.open, ctx)
 	}
 	return nil
 }
 
-func newPlaybackPart(start, length int64) *playbackPart {
-	return &playbackPart{start: start, buf: make([]byte, length), release: func() {}, changed: make(chan struct{}, 1)}
+func (s *partedRead) newPart(start, length int64) *playbackPart {
+	return &playbackPart{received: &s.links.received, start: start, buf: make([]byte, length), release: func() {}, changed: make(chan struct{}, 1)}
 }
 
 func (s *partedRead) launch(ctx context.Context, release func(), ahead bool) {
-	part := newPlaybackPart(s.next, min(s.partSize, s.end-s.next+1))
+	part := s.newPart(s.next, min(s.partSize, s.end-s.next+1))
 	part.ahead, part.release = ahead, release
 	s.next += int64(len(part.buf))
 	s.window = append(s.window, part)
@@ -295,9 +298,21 @@ func (s *partedRead) sendRest() error {
 		return err
 	}
 	defer res.Body.Close()
-	n, err := utils.CopyWithBuffer(s.w, res.Body)
+	n, err := utils.CopyWithBuffer(s.w, &receivedBody{res.Body, &s.links.received})
 	s.pos += n
 	return err
+}
+
+// receivedBody adds what arrives to the file's count of body bytes from the provider.
+type receivedBody struct {
+	io.Reader
+	received *atomic.Int64
+}
+
+func (b *receivedBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	b.received.Add(int64(n))
+	return n, err
 }
 
 // A refusal, unlike a broken connection or a busy gateway, will not pass on a second try.

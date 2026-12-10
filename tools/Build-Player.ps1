@@ -213,6 +213,13 @@ if ($IncludeDiagnostics) {
     $diagnosticPresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('exclude_filter="tests/*,media/*"', 'exclude_filter="tests/*"').Replace('include_filter="i18n/*.json,', 'include_filter="media/*.mp4,i18n/*.json,')
     [IO.File]::WriteAllText($exportPresetsPath, $diagnosticPresets, [Text.UTF8Encoding]::new($false))
 }
+# Co-watch is Debug-only for now: its WebRTC library lists only debug builds, and a release export
+# would stop on "no suitable library", so release builds leave the folder out.
+if ($BuildType -eq 'Release') {
+    if ($null -eq $originalExportPresets) { $originalExportPresets = [IO.File]::ReadAllBytes($exportPresetsPath) }
+    $releasePresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('exclude_filter="tests/*', 'exclude_filter="addons/webrtc_native/*,tests/*')
+    [IO.File]::WriteAllText($exportPresetsPath, $releasePresets, [Text.UTF8Encoding]::new($false))
+}
 $artifactDirectory = Join-Path $workspace 'build/output'
 $logDirectory = Join-Path $artifactDirectory 'logs'
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
@@ -461,6 +468,9 @@ try {
     if ($abis.Count -ne 1 -or $abis[0] -ne 'arm64-v8a') { throw 'APK has unexpected native architectures.' }
     if (@($apkArchive.Entries | Where-Object { $_.FullName -match '^lib/.*/libgodot_android\.so$' }).Count -ne 1) { throw 'APK must contain exactly one Godot engine library.' }
     if (-not $apkArchive.GetEntry('lib/arm64-v8a/libgojni.so')) { throw 'APK is missing the embedded OpenList core.' }
+    $coWatchLibrary = $apkArchive.Entries | Where-Object { $_.FullName -like 'lib/*/libwebrtc_native*' }
+    if ($BuildType -eq 'Release' -and $coWatchLibrary) { throw 'Release APK must not carry the co-watch WebRTC library.' }
+    if ($BuildType -ne 'Release' -and (Test-Path -LiteralPath (Join-Path $workspace 'app/godot/addons/webrtc_native/webrtc_native.gdextension')) -and -not $coWatchLibrary) { throw 'Debug APK is missing the co-watch WebRTC library.' }
     & "$PSScriptRoot/Assert-ImagePackaged.ps1" -ArchivePath $apkPath
     if (-not $apkArchive.GetEntry('assets/p115rsacipher/LICENSE')) { throw 'APK is missing the MIT 115 cipher license.' }
     $accountLicenses = Get-Content (Join-Path $workspace 'app/godot/i18n/licenses.json') -Raw | ConvertFrom-Json

@@ -5,6 +5,7 @@ const Surface := preload("res://scripts/web_browser_surface.gd")
 const Focus := preload("res://scripts/web_browser_focus.gd")
 const Bend := preload("res://scripts/web_browser_bend.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
+const DepthMotion := preload("res://scripts/depth_motion.gd")
 const RECT := Rect2(-0.59, -0.48, 1.44, 0.90)
 const HEADER := Rect2(-0.60, 0.42, 1.46, 0.416)
 const TOOL_SIZE := Vector2(0.12, 0.12)
@@ -748,7 +749,7 @@ func _depth_changed(key: String, value: Variant) -> void:
 		# Kept with the saved passwords in the browser's own sealed store.
 		browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_offer", "window": window_id, "on": bool(value)}))
 		browser.data["login_offer"] = bool(value); browser.next_poll = 0; refresh(); return
-	if key in ["web_clarity", "web_pause_on_handoff", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", DepthBackend.KEY]:
+	if key in ["web_clarity", "web_pause_on_handoff", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", DepthBackend.KEY, DepthMotion.KEY]:
 		browser.menu.setting_changed.emit(key, value); refresh(); return
 	depth.change(key, float(value) / 100.0 if key == "strength" else value)
 	if key == "auto_3d_hidden":
@@ -764,7 +765,7 @@ func _draw_depth_settings() -> void:
 	var first_node := get_child_count()
 	const PITCH := 0.11
 	var group_y := 0.20
-	var curve_y := group_y - PITCH * (7 if depth_expanded else 1) - 0.02
+	var curve_y := group_y - PITCH * (8 if depth_expanded else 1) - 0.02
 	# The window's own size, as the player's screen size (the cinema screen sets its own).
 	var size_y := curve_y - (0.0 if on_screen() else PITCH)
 	var pause_y := size_y - PITCH
@@ -792,6 +793,7 @@ func _draw_depth_settings() -> void:
 			["3D when menus hide", {"key":"auto_3d_hidden", "value":depth.auto_3d_hidden, "switch":true,
 				"choices":[{"value":false,"label":"Off"},{"value":true,"label":"On"}],
 				"hint":"Automatically enable 2D to 3D when browser menus are hidden."}],
+			[DepthMotion.TITLE, DepthMotion.choice(browser.depth_motion)],
 			[DepthBackend.TITLE, DepthBackend.choice(browser.depth_backend)]]
 		for index in fields.size():
 			var y := group_y - PITCH * (index + 1)

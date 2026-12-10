@@ -50,6 +50,16 @@ internal object DepthNative {
     @JvmStatic external fun panoTile(argb: IntArray, fullWidth: Int, fullHeight: Int, x: Int, y: Int, width: Int, height: Int,
                                      margin: Int, near: ByteBuffer, strength: Float, rgba: ByteBuffer)
     @JvmStatic external fun close(handle: Long)
+    /** Frames between two maps (native/rvm/depth_motion.h): one object per playback generation, one caller at a time. */
+    @JvmStatic external fun motionCreate(width: Int, height: Int): Long
+    @JvmStatic external fun motionClose(handle: Long)
+    /** rgb float32 CHW [0,1] -> gray bytes, one per model pixel. */
+    @JvmStatic external fun motionGray(rgb: ByteBuffer, gray: ByteBuffer)
+    /** nearOut: nearReference (the map of the picture [reference]; [fresh]: another picture than at the last call)
+     * as the picture [gray] shows it. Returns the mean gray difference left between the two pictures (0-255). */
+    @JvmStatic external fun motionMove(handle: Long, reference: ByteBuffer, fresh: Boolean, gray: ByteBuffer, nearReference: ByteBuffer, nearOut: ByteBuffer): Float
+    /** nearOut: [near], made for the picture [made], fitted to the outlines of the picture [shown] (DepthRefit). */
+    @JvmStatic external fun motionRefit(handle: Long, near: ByteBuffer, made: ByteBuffer, shown: ByteBuffer, nearOut: ByteBuffer)
     /** Video model from a file (debug A/B of the input size), same session setup as [createAsset]. */
     @JvmStatic private external fun createFromFile(modelPath: String, cacheDirectory: String?, threads: Int): Long
 

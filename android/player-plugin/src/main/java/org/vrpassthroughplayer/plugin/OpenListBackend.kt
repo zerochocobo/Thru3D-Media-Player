@@ -149,10 +149,10 @@ internal object OpenListBackend {
                     objectId = item.optString("id", child), canDelete = canDelete && item.optBoolean("can_delete"),
                     canRename = canRename && item.optBoolean("can_rename"))
             }
-            // 115 can contain different objects at the same path. Keep their metadata visible;
-            // object IDs still detect repeated provider rows, and find() rejects ambiguous paths.
-            val keys = files.map { if (canDelete) it.objectId else it.name }
-            if (keys.toSet().size != files.size) throw CloudFailure(detail = "directory.page: duplicate object IDs")
+            // A drive can hold different objects under one name (115; Quark in WF89HQYR). Keep their
+            // metadata visible; the row key still detects a row the provider sent twice, and find()
+            // rejects ambiguous paths.
+            if (files.map(::rowKey).toSet().size != files.size) throw CloudFailure(detail = "directory.page: provider repeated a row")
             val next = if (canDelete) { if (offset + items.length() < total) offset + items.length() else -1 } else data.getInt("next_offset")
             if (!canDelete && next != -1 && next != offset + pageSize) throw CloudFailure(detail = "directory.page: invalid continuation")
             val cacheHit = if (canDelete) data.optJSONObject("paging")?.opt("cache_hit") else data.opt("cache_hit")
@@ -160,13 +160,16 @@ internal object OpenListBackend {
                 (0 until items.length()).map { items.getJSONObject(it).optString("id", items.getJSONObject(it).optString("name")) },
                 ListingFreshness.fromCacheHit(cacheHit))
         }
+        /** 115 object IDs are unique. Elsewhere the ID may be absent, so the name stays part of the key:
+         * two rows are one repeated row only when both match (no valid name holds a slash). */
+        private fun rowKey(file: CloudFile) = if (canDelete) file.objectId else file.objectId + "/" + file.name
         override fun list(path: String): List<CloudFile> {
             val files = ArrayList<CloudFile>()
             val seen = HashSet<String>()
             var offset = 0
             repeat(5000) {
                 val page = page(path, offset)
-                page.files.forEach { if (!seen.add(if (canDelete) it.objectId else it.name)) throw CloudFailure() }
+                page.files.forEach { if (!seen.add(rowKey(it))) throw CloudFailure() }
                 files.addAll(page.files)
                 if (page.nextOffset < 0) return files
                 offset = page.nextOffset
@@ -319,6 +322,9 @@ internal object OpenListBackend {
         }
     }
     /** The Go proxy owns all provider redirects. Kotlin only connects to this exact capability URL. */
+    /** Body bytes the drive has sent so far for the file behind a playback stream URL; -1 when unknown. */
+    fun received(stream: String): Long =
+        JSONObject(Cloudcore.request("POST", "/playback-received", JSONObject().put("stream", stream).toString())).optLong("bytes", -1)
     fun connection(uri: URI, link: CloudLink): HttpURLConnection {
         if (uri.toASCIIString() != link.url || uri.host != "127.0.0.1" || uri.scheme != "http" ||
             uri.rawUserInfo != null || uri.port !in 1..65535) throw CloudFailure()

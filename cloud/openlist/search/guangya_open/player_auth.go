@@ -55,24 +55,32 @@ func PlayerAuth(ctx context.Context, request PlayerAuthRequest) (*PlayerAuthResu
 	if err != nil {
 		return nil, safeNetworkError(err)
 	}
-	token, err := parseToken(response)
+	token, err := parseToken(response, true)
 	if err != nil {
 		return nil, err
 	}
 	return &PlayerAuthResult{Credential: &PlayerCredential{ClientID: request.ClientID, RefreshToken: token.RefreshToken}}, nil
 }
 
-func parseToken(response *resty.Response) (*tokenResponse, error) {
+// A refresh may leave out refresh_token; the stored one then stays valid.
+func parseToken(response *resty.Response, needRefresh bool) (*tokenResponse, error) {
 	var token tokenResponse
+	// Rate limiting is not documented; a 429 is treated as a passing outage.
+	if response.StatusCode() == 429 {
+		return nil, errors.New("guangya sign-in unavailable (HTTP 429)")
+	}
 	if json.Unmarshal(response.Body(), &token) != nil {
 		if text := strings.TrimSpace(string(response.Body())); errorPattern.MatchString(text) {
 			return nil, fmt.Errorf("guangya sign-in declined (%s)", text)
 		}
 		return nil, fmt.Errorf("guangya sign-in unavailable (HTTP %d)", response.StatusCode())
 	}
-	if token.AccessToken == "" || token.RefreshToken == "" || len(token.AccessToken) > 16384 || len(token.RefreshToken) > 16384 {
+	if token.AccessToken == "" || (needRefresh && token.RefreshToken == "") || len(token.AccessToken) > 16384 || len(token.RefreshToken) > 16384 {
 		// Only the code and OAuth error name are kept; descriptions are free text.
 		switch {
+		case token.Code != nil && *token.Code == 101:
+			// 101 is the platform's internal error, not a verdict on the token.
+			return nil, errors.New("guangya sign-in unavailable (101)")
 		case token.Code != nil:
 			return nil, fmt.Errorf("guangya sign-in declined (%d)", *token.Code)
 		case errorPattern.MatchString(token.Error):

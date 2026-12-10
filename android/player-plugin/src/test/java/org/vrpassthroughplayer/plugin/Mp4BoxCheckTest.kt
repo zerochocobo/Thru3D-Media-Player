@@ -20,6 +20,20 @@ class Mp4BoxCheckTest {
         else DiscVolumeCheck.Read(data.copyOfRange(offset.toInt(), minOf(data.size, offset.toInt() + length)), total = data.size.toLong())
     }
 
+    @Test fun headNamesWhatAnUnrecognisedFileStartsWith() {
+        val zero = Mp4BoxCheck.head("loopback", memory(ByteArray(10000))).line
+        assertTrue(zero, zero.contains("source=loopback size=10000 read=4096 kind=zero zero_percent=100") && !zero.contains("hex="))
+        val rar = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00) + ByteArray(100) { 5 }
+        val line = Mp4BoxCheck.head("file", memory(rar)).line
+        assertTrue(line, line.contains("kind=rar") && line.contains("hex=526172211a0701000505050505050505"))
+        assertTrue(Mp4BoxCheck.head("file", memory(byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte(), 1))).line.contains("kind=ebml"))
+        val text = Mp4BoxCheck.head("http", memory("<html><body>secret page</body></html>".toByteArray())).line
+        assertTrue(text, text.contains("kind=text") && !text.contains("hex=") && !text.contains("secret"))
+        val failed = Mp4BoxCheck.head("http") { _, _ -> DiscVolumeCheck.Read(ByteArray(0), 502, -1) }.line
+        assertTrue(failed, failed.contains("read=failed status=502"))
+        assertTrue(Mp4BoxCheck.inspectHead("webvideo://x/y").line.startsWith("File head check unavailable"))
+    }
+
     @Test fun completeFileHasItsIndexAtEitherEnd() {
         val tail = Mp4BoxCheck.walk("file", memory(box("ftyp", 32) + box("free", 8) + box("mdat", 4000) + box("moov", 600)))
         assertTrue(tail.line, tail.index && !tail.incomplete)

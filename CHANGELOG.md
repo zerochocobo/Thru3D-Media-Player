@@ -4,6 +4,25 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.14 — 2026-12-10
+
+- Depth interpolation is now available for 2D-to-3D video and web pages. Choose Follow motion, Fit outlines, Blend, or Off. Blend is the default and helps the depth follow moving content.
+- Network playback now shows read speed, buffering, and Wi-Fi status on the Info page. Settings → General adds Test internet speed. Network read statistics are also included in diagnostic logs.
+- Featured sites now include Hongguo Short Drama and Tencent Sports. Play (Beta) opens compatible episodes, live matches, replays, and highlights in the built-in player. On-demand videos support seeking and keep their position when you return to the page.
+- On PICO Space Pro, Eye pointing has its own On and Off row in Settings → Controls → Gestures. Selecting Off starts a 20-second countdown. Use a hand or controller to select Confirm off and save the choice for the next launch. Eye pointing resumes if the countdown expires.
+- 2D-to-3D depth inference defaults to CPU when no choice has been saved. PICO Space Pro defaults to GPU. With CPU inference, video frames are taken in order to reduce dropped frames on 60 fps sources. Tested on Quest 2 and Quest 3.
+- Photo settings are grouped by function. Upright photo is now under Picture. Fixed overlapping touch targets for the depth slider and the Turn off 3D button in magazine mode.
+- The Wizard’s Attic now prepares the first pages of its three books on first entry to reduce stutter when you first open them.
+- Updated support for the new GuangYaPan Open Platform API, including token renewal and rate-limit handling, to reduce repeated sign-ins.
+- Improved image scale and red/blue color accuracy for QIYU MIX color passthrough. Reduced brightness and added camera exposure diagnostics.
+- The player retries once after a cloud-drive read timeout or certain remote disc preflight failures. If the cloud-drive connection drops before playback starts, the retry requests a fresh download URL.
+- Fixed some cloud-drive folders failing to load when they contained items with the same name.
+- Fixed a potential crash on PICO Space Pro when fallback parsing starts after a cloud or network video fails to open. Headset retesting is pending.
+- Fixed previous playback sessions occasionally blocking a new video from opening.
+- Fixed some local files failing to open or being reported missing when storage is full. The player now reports when space runs out.
+- Fixed a possible black screen when first entering an imported scene. Re-enter affected scenes after updating to restore their display.
+- Diagnostic logs now include DLNA error codes, free storage space, clues when a video fails to open, and the display state of imported scenes. When 115 Netdisk or Quark refuses a download URL request, the log also includes the provider’s error code.
+
 ## 0.19.13 — 2026-12-09
 
 - AI portrait passthrough adds Matting model runs on. Choose CPU or GPU for videos and web pages. Older headsets such as Quest 2 and PICO 4 default to CPU, with a 30 fps matting cap instead of 15 fps. Adjusted automatic throttling to avoid lowering the cap too soon after enabling passthrough.

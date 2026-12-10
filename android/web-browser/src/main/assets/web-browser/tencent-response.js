@@ -74,6 +74,9 @@ const Thru3DTencentResponses = (stateFor,publish,hasFrame) => {
   browser.webRequest.onBeforeRequest.addListener(d=>{
     const state=owner(d);if(!state?.tencent||!Thru3DTencent.page(state.page)||!['GET','POST'].includes(d.method))return;
     const u=new URL(d.url);if(!['/getvinfo','/getinfo','/proxyhttp','/vinfo_proxy'].includes(u.pathname)||active.size>=8)return;
+    const sports=Thru3DTencent.sportsPage(state.page);
+    if(sports && (d.method!=='GET' || !/^h5vv(?:6)?\.video\.qq\.com$/.test(u.hostname) || u.port ||
+        u.pathname!=='/getvinfo' || u.searchParams.get('vid')!==sports.id))return;
     const ids=u.searchParams.getAll('vid');if(ids.length>1||ids.length&&!/^[A-Za-z0-9]{11}$/.test(ids[0]))return;
     let stream;try{stream=browser.webRequest.filterResponseData(d.requestId);}catch(_){return;}
     const e={id:d.requestId,state,stream,chunks:[],size:0,ok:null,stopped:false,released:false,

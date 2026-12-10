@@ -86,11 +86,15 @@ func _run() -> void:
 	tap(menu, video_group_target(menu, "output"))
 	tap(menu, video_group_target(menu, "depth"))
 	check(setting_row(menu, "depth_render").compact
-		and menu.rows.slice(4, 12).map(func(row): return row.key) == ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_full_size", "depth_backend", "depth_position_default", "depth_foreground_default"],
+		and menu.rows.slice(4, 13).map(func(row): return row.key) == ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_backend", "depth_position_default", "depth_foreground_default"],
 		"2D to 3D groups automatic conversion, edge treatment, 4K full resolution, where the model runs, convergence and foreground scale")
 	var backend := setting_row(menu, "depth_backend")
 	check(backend.choices.map(func(o): return o.value) == ["gpu", "cpu"] and backend.choices.all(func(o): return not str(o.hint).is_empty())
 		and not str(backend.info).is_empty(), "The depth model runs on the GPU or the CPU, each choice saying which model it uses")
+	var motion := setting_row(menu, "depth_motion")
+	check(motion.value == "blend" and motion.choices.map(func(o): return o.value) == ["off", "motion", "edge", "blend"]
+		and motion.choices.all(func(o): return not str(o.hint).is_empty()) and not str(motion.info).is_empty(),
+		"Depth interpolation offers off and three ways, the blend by default, each explained")
 	var full_size := setting_row(menu, "depth_full_size")
 	check(full_size.value == false and full_size.choices.map(func(o): return o.value) == [false, true] and not str(full_size.info).is_empty(),
 		"4K full resolution is off by default, with its cost explained")

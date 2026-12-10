@@ -8,6 +8,8 @@ constexpr int kCameraDevice = 0x8, kCameraUndistort = 0x11, kCameraRaw = 0x14, k
               kCameraSize = 0x488, kCameraInitialized = 0x49c, kCameraLeftEye = 0x5e0, kCameraRightEye = 0x708, kCameraSensor = 0xd70,
               kCameraIntrinsics = 0xda0, kCameraDeviceCalibration = 0xda1, kCameraFrameCalibration = 0xda2;
 constexpr int kSensorSize = 0xd0;
+// SvrCameraManager::Init's glm projections for the two eyes, 0x40 apart, used only when +0x1b (VST maps) is set.
+constexpr int kCameraVst = 0x1b, kCameraProjection = 0x378;
 constexpr int64_t kCameraPatienceMs = 15000, kCalibrationPatienceMs = 1000;
 jobject camera_layers[2] = {};
 std::atomic<bool> camera_failed{false};
@@ -17,6 +19,22 @@ std::atomic<bool> color_wanted{false}, camera_color{false};
 bool color_failed = false;
 int64_t color_dropped = 0;
 constexpr int64_t kColorAttachMs = 1500, kColorPatienceMs = 7000;
+
+// How Godot projects each eye: x scale, y scale, x offset, y offset. The camera layer lies over the eyes.
+std::atomic<float> eye_projection[8];
+std::atomic<bool> eye_projection_known{false};
+bool projection_logged = false;
+
+void set_eye_projection(const float p[8]) {
+    for (int eye = 0; eye < 2; ++eye) {
+        const float *q = p + eye * 4;
+        for (int i = 0; i < 4; ++i)
+            if (!std::isfinite(q[i])) return;
+        if (q[0] < 0.3f || q[0] > 5.f || q[1] < 0.3f || q[1] > 5.f || fabsf(q[2]) > 1.f || fabsf(q[3]) > 1.f) return;
+    }
+    for (int i = 0; i < 8; ++i) eye_projection[i].store(p[i], std::memory_order_relaxed);
+    eye_projection_known.store(true, std::memory_order_release);
+}
 
 int64_t now_ms() {
     timespec t;
@@ -69,7 +87,47 @@ bool hook_properties() {
     return true;
 }
 
-void use_color(bool color) { camera_color = color && hook_properties(); }
+// SXR draws colour cameras with a shader that swaps red and blue whenever the camera answers its PFD query, as the
+// MIX's do ("PFD supported but camera is not configured for PFD"). Their frames are in the right order, so warm
+// things came out blue and the room looked red. Put our own in its place: the source is in SXR's writable data,
+// compiled at each start. It keeps the order, and the room a little darker than the cameras give it, which users
+// found too bright. The tracking cameras use another shader.
+constexpr float kColorLevel = 0.8f;
+
+void use_own_color_shader() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    constexpr size_t kSize = 576; // camTextureFragmentEXT_color_swap
+    auto source = (char *)camera_enable - 0x16d760 + 0x16b739;
+    const char *swap = strstr(source, "vec4(srcColor.b, srcColor.g, srcColor.r, 1.)");
+    if (strnlen(source, kSize) != kSize - 1 || !swap || swap > source + kSize) {
+        LOGE("camera: SXR's colour shader is not the one expected");
+        return;
+    }
+    char own[kSize];
+    const int length = snprintf(own, sizeof(own),
+        "#version 320 es\n"
+        "#extension GL_OES_EGL_image_external_essl3 : require\n"
+        "precision highp float;\n"
+        "precision highp samplerExternalOES;\n"
+        "in vec2 vTexcoord0;\n"
+        "uniform highp samplerExternalOES srcTex;\n"
+        "out highp vec4 outColor;\n"
+        "void main() {\n"
+        "    vec3 c = vec3(0.0);\n"
+        "    if (vTexcoord0.y > 0.0001 && vTexcoord0.y < 0.9999) c = texture(srcTex, vTexcoord0).rgb;\n"
+        "    outColor = vec4(c * %.3f, 1.0);\n"
+        "}\n", kColorLevel);
+    if (length <= 0 || size_t(length) >= kSize) return;
+    memcpy(source, own, size_t(length) + 1);
+    LOGI("camera: own colour shader, level %.2f", kColorLevel);
+}
+
+void use_color(bool color) {
+    camera_color = color && hook_properties();
+    if (camera_color) use_own_color_shader();
+}
 
 bool camera_ok() {
     return camera_manager[kCameraInitialized] && camera_manager[kCameraOk] && camera_manager[kCameraTwoPass];
@@ -98,7 +156,33 @@ CameraReleaseFrame real_release_frame = nullptr;
 void *held_device = nullptr;
 CameraFrame held_frame;
 
+// What the cameras gave, logged every half minute: to tell from a user's log whether a flickering room comes
+// from the pictures themselves, as exposure jumping between frames, or from how they are drawn.
+struct FrameStats { int64_t since; int taken, dark, missed, swings; uint32_t low, high, last; } frame_stats = {};
+
+void count_frame(const CameraFrame &frame, int number, bool held) {
+    FrameStats &f = frame_stats;
+    const uint32_t e = frame.exposure;
+    if (f.taken == 0 || e < f.low) f.low = e;
+    if (f.taken == 0 || e > f.high) f.high = e;
+    if (f.last && (uint64_t(e) * 2 > uint64_t(f.last) * 3 || uint64_t(e) * 3 < uint64_t(f.last) * 2)) ++f.swings;
+    f.last = e;
+    if (held && number > int(held_frame.number) + 1) f.missed += number - int(held_frame.number) - 1;
+    ++f.taken;
+}
+
+void log_frame_stats() {
+    FrameStats &f = frame_stats;
+    const int64_t now = now_ms();
+    if (!f.since) f.since = now;
+    if (now - f.since < 30000) return;
+    LOGI("camera: frames in %lld ms: %d taken, %d dark, %d not seen, exposure %u-%u ns, %d jumps", (long long)(now - f.since),
+         f.taken, f.dark, f.missed, f.low, f.high, f.swings);
+    f = FrameStats{now};
+}
+
 int take_frame(void *device, int *number, CameraFrame *frame) {
+    count_frame(*frame, *number, held_device == device);
     if (held_device == device) real_release_frame(device, int(held_frame.number));
     held_device = device;
     held_frame = *frame;
@@ -107,11 +191,13 @@ int take_frame(void *device, int *number, CameraFrame *frame) {
 }
 
 int bright_frame(void *device, int *number, int block, int drop, CameraFrame *frame) {
+    log_frame_stats();
     const bool held = held_device == device;
     const int result = real_get_frame(device, number, block, drop, frame);
     if (result == 0) {
         if (held && *number == int(held_frame.number)) return 0;
         if (frame->exposure != kDarkExposureNs) return take_frame(device, number, frame);
+        ++frame_stats.dark;
         real_release_frame(device, *number);
         // The bright one may have come and gone since the last refresh.
         for (int back = 1; back <= 2; ++back) {
@@ -233,6 +319,26 @@ bool close_color(int64_t now) {
     return true;
 }
 
+// SXR draws the cameras with a projection from its own device field of view (91 degrees on the MIX), but the eyes it
+// lays them over are rendered and shown at the runtime's (about 77 degrees), so the room came out about 0.78 times
+// too small. Draw them as the eyes are drawn. Init writes its own again whenever the cameras start.
+void match_eye_projection() {
+    if (!camera_manager[kCameraVst] || !eye_projection_known.load(std::memory_order_acquire)) return;
+    for (int eye = 0; eye < 2; ++eye) {
+        auto m = (volatile float *)(camera_manager + kCameraProjection + eye * 0x40); // glm, column-major
+        float p[4];
+        for (int i = 0; i < 4; ++i) p[i] = eye_projection[eye * 4 + i].load(std::memory_order_relaxed);
+        if (m[0] == p[0] && m[5] == p[1] && m[8] == p[2] && m[9] == p[3]) continue;
+        if (!projection_logged)
+            LOGI("camera: eye %d projection %.4f,%.4f,%.4f,%.4f to %.4f,%.4f,%.4f,%.4f", eye, m[0], m[5], m[8], m[9], p[0], p[1], p[2], p[3]);
+        m[0] = p[0];
+        m[5] = p[1];
+        m[8] = p[2];
+        m[9] = p[3];
+    }
+    projection_logged = true;
+}
+
 // Runs the cameras while the frames want the room, and says whether there is a picture of it.
 bool camera_shows(bool wanted) {
     if (!camera_enable || camera_failed) return false;
@@ -249,6 +355,8 @@ bool camera_shows(bool wanted) {
         camera_manager[kCameraOk] = 0;
         camera_enable[0] = 1;
         camera_waiting_since = now;
+        projection_logged = false;
+        frame_stats = {};
         LOGI("camera: turned on, color=%d", camera_color.load());
         return false;
     }
@@ -268,6 +376,7 @@ bool camera_shows(bool wanted) {
             if (camera_manager[kCameraDeviceCalibration]) log_lenses();
         }
         camera_waiting_since = 0;
+        match_eye_projection();
         return true;
     }
     // A failing start is retried on every display refresh, so do not let it go on.

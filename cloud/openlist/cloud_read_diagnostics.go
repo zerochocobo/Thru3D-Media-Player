@@ -9,9 +9,12 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
+	sdk "github.com/OpenListTeam/115-sdk-go"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	cloudnet "github.com/OpenListTeam/OpenList/v4/internal/net"
 	"github.com/gin-gonic/gin"
@@ -100,6 +103,34 @@ func markReadFailure(c *gin.Context, step string, err error) {
 	if class := readErrorClass(err); class != "" {
 		c.Header("X-Thru3D-Read-Error", class)
 	}
+	if code, ok := providerCode(err); ok {
+		c.Header("X-Thru3D-Provider-Code", strconv.FormatInt(code, 10))
+	}
+}
+
+// providerCode is the number the provider's API refused with: enough to look the refusal up,
+// and unlike its message never a name or an address.
+func providerCode(err error) (int64, bool) {
+	var open115 *sdk.Error
+	var coded interface{ ProviderCode() int }
+	switch {
+	case err == nil:
+	case errors.As(err, &open115):
+		return open115.Code, true
+	case errors.As(err, &coded):
+		return int64(coded.ProviderCode()), true
+	}
+	return 0, false
+}
+
+// unreachedOrigin: the provider's download server could not be reached or dropped the
+// connection, as opposed to answering with a status or the request being given up.
+func unreachedOrigin(err error) bool {
+	switch readErrorClass(err) {
+	case "dns", "connect", "refused", "unreachable", "reset", "pipe", "eof", "network", "tls":
+		return true
+	}
+	return false
 }
 
 // A recovered panic still answers 500, now labelled for the client's report.
@@ -138,8 +169,16 @@ func readErrorClass(err error) string {
 	case errors.As(err, &record) || errors.As(err, &verify) || errors.As(err, &authority) ||
 		errors.As(err, &hostname) || errors.As(err, &invalid) || strings.Contains(err.Error(), "tls: "):
 		return "tls"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "refused"
+	case errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH):
+		return "unreachable"
 	case errors.As(err, &op) && op.Op == "dial":
 		return "connect"
+	case errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED):
+		return "reset"
+	case errors.Is(err, syscall.EPIPE):
+		return "pipe"
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
 		return "eof"
 	case errors.As(err, &op):
@@ -148,6 +187,11 @@ func readErrorClass(err error) string {
 		return "not_found"
 	case errors.Is(err, errs.StorageNotFound):
 		return "storage"
+	case errors.Is(err, errNoPlaybackURL):
+		return "no_url"
+	}
+	if _, ok := providerCode(err); ok {
+		return "provider"
 	}
 	return "other"
 }

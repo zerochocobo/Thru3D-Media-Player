@@ -114,6 +114,12 @@ func present(hidden: bool, passthrough: bool) -> void:
 	_held_place = key
 	for row in library.placed(key): _queue.append({"id": str(row.item), "local": Library.unpack(row.at), "row": row})
 
+## Reads the place again at the next background update: a room's layout came or went.
+func reload() -> void:
+	_save()
+	_release()
+	place = "?"
+
 func _release() -> void:
 	_set_animation_visibility(false)
 	props.clear()
@@ -318,7 +324,7 @@ func available() -> bool:
 	return not place.is_empty()
 
 func set_decorating(on: bool) -> void:
-	on = on and available()
+	on = on and available() and (not app.has_method("room_scene_allows") or app.room_scene_allows())
 	if on == decorating: return
 	decorating = on
 	props.active = on
@@ -344,7 +350,7 @@ func let_go() -> void:
 
 ## Puts a copy of one of the viewer's things in front of them, and starts decorating.
 func put(id: String, pose_name: String = "") -> bool:
-	if not library.items.has(id): return false
+	if not library.items.has(id) or (app.has_method("room_scene_allows") and not app.room_scene_allows()): return false
 	if not available():
 		error = unavailable()
 		return false

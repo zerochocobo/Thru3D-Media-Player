@@ -2,6 +2,8 @@ package guangya_open
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +26,10 @@ type PlayerCredential struct {
 	driver.RootID
 	ClientID     string `json:"client_id"`
 	RefreshToken string `json:"refresh_token"`
+	// x-device-id for token refresh; the platform asks for one stable value per device.
+	DeviceID string `json:"device_id"`
+	// When this mount first refreshed; a declined refresh reports its age.
+	MountedAt int64 `json:"mounted_at"`
 }
 type PlayerGuangya struct {
 	model.Storage
@@ -32,7 +38,6 @@ type PlayerGuangya struct {
 	client      *resty.Client
 	accessToken string
 	expires     time.Time
-	lastCall    map[string]time.Time
 }
 
 func init() { op.RegisterDriver(func() driver.Driver { return &PlayerGuangya{} }) }
@@ -47,54 +52,93 @@ func (d *PlayerGuangya) Init(ctx context.Context) error {
 		return errors.New("guangya sign in required")
 	}
 	d.client = playerClientFactory()
-	d.lastCall = map[string]time.Time{}
-	return d.renew(ctx)
+	changed := false
+	if !validDeviceID(d.DeviceID) {
+		random := make([]byte, 16)
+		if _, err := rand.Read(random); err != nil {
+			return err
+		}
+		d.DeviceID, changed = hex.EncodeToString(random), true
+	}
+	if d.MountedAt <= 0 {
+		d.MountedAt, changed = time.Now().Unix(), true
+	}
+	rotated, err := d.renew(ctx)
+	if err == nil && changed && !rotated && d.Storage.ID > 0 {
+		op.MustSaveDriverStorage(d)
+	}
+	return err
+}
+func validDeviceID(id string) bool {
+	decoded, err := hex.DecodeString(id)
+	return err == nil && len(decoded) == 16
 }
 func (d *PlayerGuangya) Drop(context.Context) error { return nil }
 
-func (d *PlayerGuangya) renew(ctx context.Context) error {
-	response, err := d.client.R().SetContext(ctx).SetHeader("x-client-id", d.ClientID).
+// Reports whether the stored credential was saved with a new refresh token.
+func (d *PlayerGuangya) renew(ctx context.Context) (bool, error) {
+	if err := pace(ctx, "/v1/auth/token"); err != nil {
+		return false, err
+	}
+	response, err := d.client.R().SetContext(ctx).
+		SetHeaders(map[string]string{"x-client-id": d.ClientID, "x-device-id": d.DeviceID}).
 		SetBody(map[string]string{"client_id": d.ClientID, "grant_type": "refresh_token", "refresh_token": d.RefreshToken}).
 		Post(accountBase + "/v1/auth/token")
 	if err != nil {
-		return safeNetworkError(err)
+		return false, safeNetworkError(err)
 	}
-	token, err := parseToken(response)
+	token, err := parseToken(response, false)
 	if err != nil {
 		// A declined refresh needs a new sign-in; an unreadable reply may be a passing outage.
 		if reason, declined := strings.CutPrefix(err.Error(), "guangya sign-in declined "); declined {
-			return fmt.Errorf("guangya sign in required; refresh declined %s", reason)
+			return false, fmt.Errorf("guangya sign in required; refresh declined %s after %dh", reason, max(time.Now().Unix()-d.MountedAt, 0)/3600)
 		}
-		return err
+		return false, err
 	}
 	d.accessToken = token.AccessToken
 	lifetime := time.Duration(min(max(token.ExpiresIn, 120), 86400)) * time.Second
 	d.expires = time.Now().Add(lifetime - time.Minute)
-	if token.RefreshToken != d.RefreshToken {
+	if token.RefreshToken != "" && token.RefreshToken != d.RefreshToken {
 		d.RefreshToken = token.RefreshToken
 		if d.Storage.ID > 0 {
 			op.MustSaveDriverStorage(d)
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
 }
 
-// Published per-IP limits: listing 5/s, every other read 2/s.
-func (d *PlayerGuangya) pace(ctx context.Context, endpoint string) error {
+// The platform limits each endpoint per egress IP: listing 5/s, every other
+// read 2/s. Slots are shared by all GuangYaPan accounts in the process.
+var paceState = struct {
+	sync.Mutex
+	next map[string]time.Time
+}{next: map[string]time.Time{}}
+
+func pace(ctx context.Context, endpoint string) error {
 	gap := 510 * time.Millisecond
 	if endpoint == "/openapi/v1/file/get_file_list" {
 		gap = 210 * time.Millisecond
 	}
-	if wait := time.Until(d.lastCall[endpoint].Add(gap)); wait > 0 {
+	paceState.Lock()
+	slot := time.Now()
+	if reserved := paceState.next[endpoint]; reserved.After(slot) {
+		slot = reserved
+	}
+	paceState.next[endpoint] = slot.Add(gap)
+	paceState.Unlock()
+	if wait := time.Until(slot); wait > 0 {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(wait):
 		}
 	}
-	d.lastCall[endpoint] = time.Now()
 	return nil
 }
+
+// A rejection over the limit is not documented; a 429 waits once before retrying.
+var throttleWait = 1500 * time.Millisecond
 
 type apiResponse struct {
 	Code int             `json:"code"`
@@ -109,13 +153,14 @@ func (d *PlayerGuangya) request(ctx context.Context, endpoint string, query map[
 		return errors.New("guangya sign in required")
 	}
 	// A rejected refreshed token must terminate rather than refreshing again.
+	throttled := false
 	for attempt := 0; attempt < 2; attempt++ {
 		if time.Now().After(d.expires) {
-			if err := d.renew(ctx); err != nil {
+			if _, err := d.renew(ctx); err != nil {
 				return err
 			}
 		}
-		if err := d.pace(ctx, endpoint); err != nil {
+		if err := pace(ctx, endpoint); err != nil {
 			return err
 		}
 		var body apiResponse
@@ -124,6 +169,16 @@ func (d *PlayerGuangya) request(ctx context.Context, endpoint string, query map[
 			Get(apiBase + endpoint)
 		if err != nil {
 			return safeNetworkError(err)
+		}
+		if response.StatusCode() == 429 && !throttled {
+			throttled = true
+			attempt--
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(throttleWait):
+			}
+			continue
 		}
 		if json.Unmarshal(response.Body(), &body) != nil {
 			return fmt.Errorf("guangya API unavailable (HTTP %d)", response.StatusCode())

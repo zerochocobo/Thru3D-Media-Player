@@ -38,6 +38,11 @@ internal class HttpRangeStreamSource(
     private val readers = ConcurrentHashMap.newKeySet<RemoteReader>()
     private val origin = OriginReadState()
     override fun readSnapshot(): Map<String, Long> = origin.snapshot()
+    /** A server that answered and then stops sending is waited on here; the read state says so. */
+    private inline fun waitingOnBody(read: () -> Int): Int {
+        origin.bodyReadStarted()
+        try { return read() } finally { origin.bodyReadEnded() }
+    }
     private var rangeWindow = Long.MAX_VALUE
     private var archivePacer: ArchiveRangePacer? = null
     fun forArchiveReading(): HttpRangeStreamSource { archivePacer = ArchiveRangePacer(); return this }
@@ -179,7 +184,7 @@ internal class HttpRangeStreamSource(
                     var remaining = offset - range.first
                     while (remaining > 0) {
                         mediaRequire(!closed && !done, "Request cancelled")
-                        val count = body.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                        val count = waitingOnBody { body.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt()) }
                         mediaRequire(count > 0, "Stream interrupted")
                         remaining -= count
                     }
@@ -190,7 +195,7 @@ internal class HttpRangeStreamSource(
                     }
                 } catch (e: Exception) { release(opened); throw e }
             }
-            val n = input!!.read(buffer, 0, minOf(length.toLong(), end - offset + 1).toInt())
+            val n = waitingOnBody { input!!.read(buffer, 0, minOf(length.toLong(), end - offset + 1).toInt()) }
             mediaRequire(n > 0, "Stream interrupted")
             origin.bytesRead()
             next = offset + n

@@ -37,7 +37,10 @@ func run() -> void:
 			var icon: Dictionary=menu._buttons.filter(func(b):return b.target==Menu.PHOTO_DEPTH)[0]
 			var lower_row: Dictionary=switches.filter(func(b):return b.target==Menu.PHOTO_STATIC)[0]
 			var mode_bottom: float=lower_row.rect.position.y-.0275
-			var popup_bottom: float=menu._depth_span().x-.095 if has_rail else mode_bottom
+			var popup_bottom := mode_bottom
+			if has_rail:
+				var blocker: Dictionary = menu._ray_blockers.filter(func(b): return menu._depth_rail_nodes.has(b.node))[0]
+				popup_bottom = blocker.node.position.y + blocker.rect.position.y
 			var gap: float=popup_bottom-icon.rect.end.y
 			check(gap>=0 and gap<.02,"Popup stays within 2cm of its source icon in both modes")
 			if has_rail:

@@ -11,6 +11,7 @@ internal class WebVideoLiveHls(
     private val resourceHeaders: (URI) -> Map<String, String>,
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
     private val validateInitialization: (ByteArray) -> Unit,
+    private val tencentTs: Boolean = false,
 ) : Closeable {
     private val http = RemoteMediaHttp()
     private val resources = LinkedHashMap<URI, Resource>()
@@ -67,9 +68,9 @@ internal class WebVideoLiveHls(
                 }
                 rendition ?: upstream
             } else source
-            val incoming = WebVideoLivePlaylist.parse(base, bytes)
+            val incoming = WebVideoLivePlaylist.parse(base, bytes, tencentTs)
             val previous = current
-            if (previous == null) {
+            if (previous == null && incoming.initialization != null) {
                 val init = fetch(incoming.initialization, resourceHeaders(incoming.initialization), 2 * 1024 * 1024).second
                 validateInitialization(init)
                 initializationBytes = init
@@ -108,7 +109,7 @@ internal class WebVideoLiveHls(
                 check(!closed)
                 val expired = resources.filterValues { now - it.lastUsed > 90_000L }.keys.toList()
                 for (uri in expired) resources.remove(uri)?.let { server.revoke(it.local) }
-                require((resources.keys + incoming.segments.map { it.uri } + incoming.initialization).size <= 512)
+                require((resources.keys + incoming.segments.map { it.uri } + listOfNotNull(incoming.initialization)).size <= 512)
                 val skip = ((startupSequence ?: incoming.sequence) - incoming.sequence).coerceAtLeast(0).toInt()
                 // FFmpeg/MPV starts at the third segment from the edge. The
                 // first snapshot has at most three segments from the sync point.
@@ -148,10 +149,17 @@ internal class WebVideoLiveHls(
             return server.publish(ByteSource(it.second), "fragment.m4s")
         }
         return server.publish(object : StreamSnapshotSource {
-            override fun snapshot(): StreamSource = ByteSource(fetch(uri, resourceHeaders(uri), 16 * 1024 * 1024).second)
+            override fun snapshot(): StreamSource {
+                val bytes = fetch(uri, resourceHeaders(uri), 16 * 1024 * 1024).second
+                if (tencentTs) require(bytes.size >= 188 * 3 && bytes.size % 188 == 0 &&
+                    (bytes.indices step 188).all { bytes[it] == 0x47.toByte() && bytes[it + 3].toInt() and 0xc0 == 0 }) {
+                    "Expected clear MPEG transport stream"
+                }
+                return ByteSource(bytes)
+            }
             override val size get() = error("Resource needs a request snapshot")
             override fun open(): StreamSource.Reader = error("Resource needs a request snapshot")
-        }, "fragment.m4s")
+        }, if (tencentTs) "segment.ts" else "fragment.m4s")
     }
 
     private fun fetch(uri: URI, headers: Map<String, String>, limit: Int, deadline: Long? = null): Pair<URI, ByteArray> {

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
@@ -123,16 +124,83 @@ func TestPlayerGuangyaRefreshFailureKeepsItsReason(t *testing.T) {
 		status     int
 		body, want string
 	}{
-		{200, `{"code":117,"msg":"free text 13100000000"}`, "guangya sign in required; refresh declined (117)"},
-		{400, `{"error":"invalid_grant","error_description":"free text"}`, "guangya sign in required; refresh declined (invalid_grant)"},
-		{401, `{}`, "guangya sign in required; refresh declined (HTTP 401)"},
+		{200, `{"code":117,"msg":"free text 13100000000"}`, "guangya sign in required; refresh declined (117) after 0h"},
+		{400, `{"error":"invalid_grant","error_description":"free text"}`, "guangya sign in required; refresh declined (invalid_grant) after 0h"},
+		{401, `{}`, "guangya sign in required; refresh declined (HTTP 401) after 0h"},
 		{502, `<html>bad gateway</html>`, "guangya sign-in unavailable (HTTP 502)"},
 		{503, `{}`, "guangya sign-in unavailable (HTTP 503)"},
+		{200, `{"code":101,"msg":"internal"}`, "guangya sign-in unavailable (101)"},
+		{429, `{"code":0}`, "guangya sign-in unavailable (HTTP 429)"},
 	} {
 		serve(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(c.status); w.Write([]byte(c.body)) })
 		d := &PlayerGuangya{PlayerCredential: PlayerCredential{ClientID: testClient, RefreshToken: "r"}}
 		if err := d.Init(context.Background()); err == nil || err.Error() != c.want {
 			t.Fatalf("%d %s: %v", c.status, c.body, err)
 		}
+	}
+}
+
+func TestPlayerGuangyaDeviceIDAndKeptRefreshToken(t *testing.T) {
+	var devices []string
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		devices = append(devices, r.Header.Get("x-device-id"))
+		// The refresh reply may leave out refresh_token; the stored one stays.
+		w.Write([]byte(`{"access_token":"a","expires_in":1}`))
+	})
+	d := &PlayerGuangya{PlayerCredential: PlayerCredential{ClientID: testClient, RefreshToken: "r"}}
+	if err := d.Init(context.Background()); err != nil || d.RefreshToken != "r" || !validDeviceID(d.DeviceID) || d.MountedAt == 0 {
+		t.Fatalf("init %+v %v", d.PlayerCredential, err)
+	}
+	device := d.DeviceID
+	d.expires = time.Time{}
+	if _, err := d.renew(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// A credential that already has a device ID keeps it.
+	again := &PlayerGuangya{PlayerCredential: d.PlayerCredential}
+	if err := again.Init(context.Background()); err != nil || again.DeviceID != device {
+		t.Fatalf("reinit %v %s", err, again.DeviceID)
+	}
+	if len(devices) != 3 || devices[0] != device || devices[1] != device || devices[2] != device {
+		t.Fatalf("device headers %v want %s", devices, device)
+	}
+}
+
+func TestPlayerGuangyaThrottledRequestRetriesOnce(t *testing.T) {
+	old := throttleWait
+	throttleWait = 10 * time.Millisecond
+	t.Cleanup(func() { throttleWait = old })
+	lists := 0
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/auth/token" {
+			w.Write([]byte(`{"access_token":"a","refresh_token":"r","expires_in":7200}`))
+			return
+		}
+		lists++
+		if lists == 1 {
+			w.WriteHeader(429)
+			return
+		}
+		w.Write([]byte(`{"code":0,"data":{"total":0,"list":[]}}`))
+	})
+	d := &PlayerGuangya{PlayerCredential: PlayerCredential{ClientID: testClient, RefreshToken: "r"}}
+	if err := d.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := d.PlayerPageSized(context.Background(), &model.Object{IsFolder: true}, "", "source", 2); err != nil || lists != 2 {
+		t.Fatalf("throttled list %v after %d calls", err, lists)
+	}
+}
+
+func TestPlayerGuangyaPaceIsShared(t *testing.T) {
+	start := time.Now()
+	for i := 0; i < 3; i++ {
+		if err := pace(context.Background(), "/openapi/v1/file/get_file_detail"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Three calls at 2/s need at least two gaps, whichever account makes them.
+	if elapsed := time.Since(start); elapsed < time.Second {
+		t.Fatalf("detail calls not spaced: %v", elapsed)
 	}
 }

@@ -145,6 +145,7 @@ class DlnaLibraryTest {
         var mode = "full"
         var parentCaptions = true
         var parentAvailable = true
+        var parentFault: String? = null
         var parentInMetadata = false
         var header = false
         var downloadAvailable = true
@@ -165,7 +166,10 @@ class DlnaLibraryTest {
                     val metadata = body.contains("BrowseMetadata")
                     val id = Regex("<ObjectID>(.*?)</ObjectID>").find(body)!!.groupValues[1]
                     requests.add((if (metadata) "metadata:" else "children:") + id)
-                    if ((!metadata && !parentAvailable) || (metadata && mode == "http_error"))
+                    val fault = parentFault
+                    if (!metadata && fault != null)
+                        MediaServerClientTest.Reply(500, body = ("""<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0">$fault</UPnPError></detail></s:Fault></s:Body></s:Envelope>""").toByteArray())
+                    else if ((!metadata && !parentAvailable) || (metadata && mode == "http_error"))
                         MediaServerClientTest.Reply(503, body = byteArrayOf())
                     else {
                         fun video(id: String = "v_1", captions: Boolean = true, path: String = "/movie.mp4"): String =
@@ -432,7 +436,20 @@ class DlnaLibraryTest {
                 messages.clear()
                 assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
                 assertTrue(messages.single().startsWith("playback_lookup outcome=failed metadata={phase=complete"))
-                assertTrue(messages.single().contains("parent={phase=response http=503"))
+                assertTrue(messages.single().contains("parent={phase=response http=503 upnp_error=no_body pages=0"))
+
+                // UPnP action errors arrive as HTTP 500 with the code in a SOAP fault; only the
+                // code is logged and the failure itself is unchanged.
+                f.parentFault = "<errorCode>701</errorCode><errorDescription>No such object v_1</errorDescription>"
+                messages.clear()
+                assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
+                assertTrue(messages.single().contains("parent={phase=response http=500 upnp_error=701 pages=0"))
+                assertFalse(messages.single().contains("No such object"))
+                f.parentFault = "<errorCode>not-a-number</errorCode>"
+                messages.clear()
+                assertThrows(java.io.IOException::class.java) { library.playable("dlna://id/v_1") }
+                assertTrue(messages.single().contains("parent={phase=response http=500 upnp_error=unparsed pages=0"))
+                f.parentFault = null
 
                 PlaybackPrivacy.mode = "none"
                 f.mode = "full"

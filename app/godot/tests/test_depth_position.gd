@@ -112,6 +112,7 @@ func run() -> void:
 		root.add_child(menu); menu.set_process(false); menu.toggle()
 		menu.section = 1
 		menu._depth_expanded = true # the position slider sits under the 2D to 3D header
+		if is_photo: menu._activate(PhotoMenu.PHOTO_STEREO_GROUP)
 		menu.refresh()
 		if not is_photo:
 			menu.adjustment_requested.connect(main._on_playback_adjustment)

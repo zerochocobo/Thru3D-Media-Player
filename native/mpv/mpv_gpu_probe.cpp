@@ -283,6 +283,9 @@ std::string quest_mpv_gpu_probe(const std::string& path, bool hardware, int widt
     require(core != nullptr, "GPU mpv_create");
     const auto option = [&](const char* key, const char* value) { checked(mpv_set_option_string(core.get(), key, value), key); };
     option("config", "no"); option("load-scripts", "no"); option("terminal", "no");
+    // No yt-dlp ships with the app; on a failed open the built-in hook only spawns doomed
+    // subprocesses, and Space Pro crashed (fdsan) inside that spawn window three times.
+    option("ytdl", "no");
     option("vo", "libmpv"); option("audio", "no"); option("hwdec", hardware ? "mediacodec" : "no");
     option("hwdec-codecs", "all"); option("pause", "yes"); option("keep-open", "no"); option("idle", "yes");
     option("osd-level", "0"); option("sub", "no"); option("dither", "no");

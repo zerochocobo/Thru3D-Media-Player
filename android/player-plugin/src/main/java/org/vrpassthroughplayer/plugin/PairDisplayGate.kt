@@ -69,6 +69,9 @@ internal class PairDisplayGate(private val scope: MediaSessionGate.Scope, privat
     /** The pair to offer Godot next (oldest ready). */
     fun readyToken() = ready.firstOrNull()?.slotToken
     fun heldClaims() = (claims.keys + pins.keys).toSet().size
+    /** Diagnostics: pairs Godot holds in a material binding, and pairs pinned by readback observers. */
+    fun claimedCount() = claims.size
+    fun pinnedCount() = pins.size
     /** Returns the newest ready token; every ready pair stops being owned. */
     fun close(): Long? {
         alive = false

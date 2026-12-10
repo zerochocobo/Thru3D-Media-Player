@@ -73,6 +73,9 @@ internal data class PlaybackFailure(
             val server = chain.filterIsInstance<MediaServerFailure>().firstOrNull()
             val smb = chain.filterIsInstance<org.codelibs.jcifs.smb.impl.SmbException>().firstOrNull()
             val reason = when {
+                // Android reports a write the full disk refused as FileNotFoundException (PC3S99N2: the player's
+                // own cache file, shown as "file not found" for a local video that was there).
+                chain.any { noSpace(it) } -> "storage_full"
                 SmbClientPolicy.needsCredentials(error) -> "access_denied"
                 server != null && server.httpStatus in 400..599 -> http(server.httpStatus).reason
                 typed is SocketTimeoutException -> "network_timeout"
@@ -103,6 +106,12 @@ internal data class PlaybackFailure(
             return PlaybackFailure(reason, stage, named, server?.httpStatus ?: cloud?.httpStatus ?: 0,
                 sourceCode = cloud?.reason ?: server?.code ?: smb?.let { "SMB 0x%08X".format(it.ntStatus) }.orEmpty(),
                 exceptionType = typed.javaClass.simpleName)
+        }
+
+        /** ENOSPC from any layer: the errno name or the text libcore and the kernel give it. */
+        fun noSpace(error: Throwable): Boolean {
+            val text = error.message.orEmpty()
+            return "ENOSPC" in text || text.contains("No space left on device", ignoreCase = true)
         }
 
         fun native(status: JSONObject): PlaybackFailure {
@@ -151,6 +160,13 @@ internal data class PlaybackFailure(
             if (failure.reason != "media_incomplete") return failure
             val detail = listOf(failure.detail, check?.line.orEmpty()).filter(String::isNotBlank).joinToString("; ")
             return failure.copy(reason = if (check?.incomplete == true) "media_incomplete" else "unknown_format", detail = detail)
+        }
+
+        /** The parser recognised no format: keep the reason, add what the file's first bytes look like. */
+        fun headChecked(failure: PlaybackFailure, check: Mp4BoxCheck.Result?): PlaybackFailure {
+            if (failure.reason != "unknown_format") return failure
+            return failure.copy(detail = listOf(failure.detail, check?.line ?: "File head check unavailable: timeout")
+                .filter(String::isNotBlank).joinToString("; "))
         }
 
         /** Name the hardware limit when a decoding/output failure meets a video beyond what this device advertises. */

@@ -10,6 +10,7 @@ const MediaUri := preload("res://scripts/media_uri.gd")
 const Facts := preload("res://scripts/media_facts.gd")
 const ImageInfo := preload("res://scripts/image_info.gd")
 const Presentation := preload("res://scripts/library_presentation.gd")
+const NetworkStats := preload("res://scripts/network_stats.gd")
 
 const ROW := 0.036
 const HEAD := 0.058
@@ -225,9 +226,23 @@ static func video_page(state: Dictionary) -> Dictionary:
 		subtitle_lines.append({"line": _track_text(track, [codec_name(track.get("codec", "")), I18n.t("External" if bool(track.get("external", false)) else "Embedded")]),
 			"current": current_subtitle > 0 and int(number(track.get("id", 0))) == current_subtitle})
 	if subtitle_tracks.size() > TRACKS: subtitle_lines.append({"line": I18n.t("%d more") % (subtitle_tracks.size() - TRACKS)})
-	return {"title": clean(state.get("title", ""), 200), "place": place(uri),
-		"left": [video, playing].filter(func(item): return not item.is_empty()),
-		"right": [file, card(I18n.t("Audio"), audio_lines), card(I18n.t("Subtitles"), subtitle_lines)].filter(func(item): return not item.is_empty())}
+	var left: Array = [video, playing].filter(func(item): return not item.is_empty())
+	var right: Array = [file, card(I18n.t("Audio"), audio_lines), card(I18n.t("Subtitles"), subtitle_lines)].filter(func(item): return not item.is_empty())
+	# Network sources only: what the source delivers next to the file's bitrate above, and how the
+	# headset is attached. It goes under the shorter column.
+	var network := dict(state.get("network"))
+	if not network.is_empty():
+		var rows: Array = []
+		for row in [["Read speed", "read"], ["Fastest so far", "peak"], ["Buffered", "buffered"], ["Wi-Fi", "wifi"]]:
+			rows.append([I18n.t(row[0]), NetworkStats.text(network, row[1]), row[1]])
+		var net := card(I18n.t("Network"), rows)
+		if not net.is_empty(): (left if column_height(left) <= column_height(right) else right).append(net)
+	return {"title": clean(state.get("title", ""), 200), "place": place(uri), "left": left, "right": right}
+
+## The text of a row the menu keeps up to date without drawing the page again.
+static func live_text(state: Dictionary, key: String) -> String:
+	if key == "position": return position_text(state)
+	return NetworkStats.text(dict(state.get("network")), key)
 
 static func position_text(state: Dictionary) -> String:
 	var duration := int(number(state.get("duration_ms", 0)))
@@ -336,6 +351,7 @@ static func page_key(page: Dictionary) -> String:
 			parts.append(str(dict(item).get("title", "")))
 			for row in list(dict(item).get("rows")):
 				if row is Array and row.size() < 3: parts.append(str(row))
+				elif row is Array: parts.append("live:" + str(row[2])) # its value changes freely, its presence does not
 				elif row is Dictionary: parts.append(str(row))
 	return "|".join(parts)
 

@@ -1147,7 +1147,9 @@ struct Bridge final {
     // Display, retiring, inference, pending and staging can overlap; with borrowed colors a slot is
     // only the model inputs and the R8 mask, so five cost little. 2D->3D keeps each slot until its
     // stereo pair is rendered: two more slots keep 60 fps sources from running out.
-    std::array<Slot, 7> slots;
+    // Ten, of which a session uses seven unless it asks for more (2D->3D: frames wait for their depth map
+    // in a slot). A slot's images are made when it is first taken, lowest first.
+    std::array<Slot, 10> slots;
     // Memory saver: captures use only the first slot_limit slots (each holds a full-size color).
     size_t slot_limit = 7;
     Slot* free_slot() {
@@ -3197,7 +3199,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_setOrderedPublication(JNIEnv*, jclass, jboolean enabled) {
     ordered_publication_runtime.store(enabled == JNI_TRUE);
 }
-/** Memory saver: at most [limit] slots in flight (2..7). */
+/** At most [limit] slots in flight (2..10; seven unless set). */
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_setSlotLimit(JNIEnv* env, jclass, jlong id, jint limit) {
     try {

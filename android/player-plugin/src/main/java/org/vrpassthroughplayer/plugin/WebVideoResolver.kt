@@ -119,6 +119,29 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 } else currentMedia()
                 if (media?.optBoolean("protected") == true) throw ExtractionFailure("protected_content")
                 val startTab = if (media != null && selection.isEmpty()) browserPage()?.first else null
+                val sports = if (bilibiliBeta && selection.isNotEmpty() && media?.optString("capture_identity") == selection)
+                    WebBrowserTencentSports.resource(media, url) else null
+                if (sports != null) {
+                    attempt.stage = "browser_capture"
+                    val room = requireNotNull(WebBrowserTencentSports.match(url))
+                    val resource = java.net.URI(sports.getString("url"))
+                    val input = sports.getJSONObject("headers")
+                    val headers = input.keys().asSequence().associateWith(input::getString)
+                    val video = requireNotNull(media)
+                    val track = WebVideoTrack("sports-live", resource, headers, "mp4", "unknown", "unknown",
+                        video.getInt("width"), video.getInt("height"), 0.0, transport = "live_hls")
+                    val descriptor = WebVideoDescriptor(WebVideoPage("tencent_sports_live", room, "https://sports.qq.com/kbsweb/game.htm?mid=$room"),
+                        video.optString("title").take(1024), track, null, 0.0)
+                    val latest = currentMedia()
+                    if (latest?.optString("capture_identity") != selection || WebBrowserTencentSports.resource(latest, url)?.optString("url") != resource.toString())
+                        throw ExtractionFailure("browser_stream_changed")
+                    synchronized(this) {
+                        if (closed || active !== attempt || attempt.cancelled.get()) return@submit
+                        ready(descriptor)
+                        state = descriptor.publicJson().put("id", id).put("state", "ready").put("resolution_route", "browser_tencent_sports_live")
+                    }
+                    return@submit
+                }
                 if (publicPage?.site == "bilibili_live") {
                     if (!bilibiliBeta || directFile || selection.isEmpty()) throw ExtractionFailure("browser_playback_required")
                     attempt.stage = "browser_capture"

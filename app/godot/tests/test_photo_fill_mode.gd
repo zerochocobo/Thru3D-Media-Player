@@ -33,6 +33,7 @@ func run() -> void:
 	var menu: Node3D = app.photo_menu
 	check(app.photo.fill_mode == "fill", "New users keep the hole fill")
 	menu.toggle(); menu._activate(11)
+	menu._activate(Menu.PHOTO_STEREO_GROUP)
 	var targets := range(Menu.PHOTO_FILL_BASE, Menu.PHOTO_FILL_BASE + Menu.FILL_MODES.size())
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language); menu.refresh()

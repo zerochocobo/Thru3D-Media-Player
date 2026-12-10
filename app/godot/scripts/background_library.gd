@@ -56,7 +56,57 @@ func valid_id(id: String) -> bool:
 		if not c in "0123456789abcdef": return false
 	return true
 
+## A room's panorama while the viewer is a guest there (co_watch/scene_room.gd): an asset for the
+## visit, its file in the room's cache; neither it nor the binding the visit makes is saved.
+var visiting: Dictionary = {}
+var _own_assets: Dictionary = {}
+var _own_bindings: Variant = null
+
+func visit(id: String, asset: Dictionary, path: String) -> void:
+	if _own_bindings == null: _own_bindings = bindings.duplicate(true)
+	if not _own_assets.has(id): _own_assets[id] = assets[id].duplicate(true) if assets.has(id) else null
+	assets[id] = asset
+	visiting[id] = path
+
+## Keeps the viewer's bindings for the catalogue while a visit changes the shown background.
+func hold_bindings() -> void:
+	if _own_bindings == null: _own_bindings = bindings.duplicate(true)
+
+## Makes a room's panorama the viewer's own (the host allowed it), with a card picture when the
+## stored image can be read as one.
+func keep_visit(id: String) -> bool:
+	if not visiting.has(id) or (_own_assets.has(id) and _own_assets[id] != null): return false
+	var asset: Dictionary = assets[id].duplicate(true)
+	asset["created"] = int(Time.get_unix_time_from_system())
+	var target := directory.path_join(id + ".image")
+	if not FileAccess.file_exists(target) and DirAccess.copy_absolute(str(visiting[id]), target) != OK: return false
+	var image := Image.load_from_file(target)
+	if image and not image.is_empty():
+		image.resize(512, 256, Image.INTERPOLATE_BILINEAR)
+		image.save_jpg(thumbnail_path(id), 0.85)
+	_own_assets[id] = asset
+	return save_catalog()
+
+func end_visit() -> void:
+	for id in _own_assets:
+		if _own_assets[id] == null: assets.erase(id)
+		else: assets[id] = _own_assets[id]
+	if _own_bindings is Dictionary: bindings = _own_bindings
+	_own_assets.clear()
+	_own_bindings = null
+	visiting.clear()
+	_textures.clear()
+
+func _saved_assets() -> Dictionary:
+	if _own_assets.is_empty(): return assets
+	var saved := assets.duplicate()
+	for id in _own_assets:
+		if _own_assets[id] == null: saved.erase(id)
+		else: saved[id] = _own_assets[id]
+	return saved
+
 func image_path(id: String) -> String:
+	if visiting.has(id): return str(visiting[id])
 	return directory.path_join(id + ".image") if valid_id(id) else ""
 
 func thumbnail_path(id: String) -> String:
@@ -96,7 +146,7 @@ func save_catalog() -> bool:
 	var backup := directory.path_join("catalog.bak")
 	var file := FileAccess.open(pending, FileAccess.WRITE)
 	if not file: return false
-	file.store_string(JSON.stringify({"version":1,"assets":assets,"bindings":bindings,"collection":collection.snapshot()})); file.flush()
+	file.store_string(JSON.stringify({"version":1,"assets":_saved_assets(),"bindings":_own_bindings if _own_bindings is Dictionary else bindings,"collection":collection.snapshot()})); file.flush()
 	var ok := file.get_error() == OK; file.close()
 	if not ok: return false
 	if FileAccess.file_exists(path):

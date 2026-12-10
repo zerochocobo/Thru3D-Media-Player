@@ -287,6 +287,15 @@ func home() -> bool:
 	_land(point,0.0); _sync_tracking(); _remember_view(0,true,true); changed.emit()
 	return true
 
+## A co-watch guest stands on the sand at `eye`, facing `heading`, the height of their own head.
+func place_viewer(eye: Vector3, heading: float, _others: Array = []) -> bool:
+	if not active or not _position_applied or not _tracking_ready() or not eye.is_finite(): return false
+	var point := Vector3(eye.x,_movement.terrain.ground(eye.x,eye.z),eye.z)
+	if not _destination_supported(point): return false
+	interaction="watch"; _movement.set_moving(false); suspend(); seat_id=""
+	_land(point,heading); _sync_tracking(); _remember_view(0,true,true); changed.emit()
+	return true
+
 ## Leaves free movement for where it began: the lounger, or that spot on the sand.
 ## Entered already walking (a saved view), there is no such place; the default view stands in.
 func return_to_seat() -> bool:

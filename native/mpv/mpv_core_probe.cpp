@@ -52,6 +52,9 @@ std::string probe(JNIEnv* env, jobject context, jstring path) {
     if (!core) throw std::runtime_error("mpv_create failed");
     const auto option = [&](const char* name, const char* value) { checked(mpv_set_option_string(core.get(), name, value), name); };
     option("config", "no"); option("load-scripts", "no"); option("terminal", "no");
+    // No yt-dlp ships with the app; on a failed open the built-in hook only spawns doomed
+    // subprocesses, and Space Pro crashed (fdsan) inside that spawn window three times.
+    option("ytdl", "no");
     option("vo", "null"); option("audio", "no"); option("hwdec", "no");
     option("speed", "10"); option("keep-open", "no"); option("idle", "yes");
     option("pause", "yes"); // Snapshot the first decoded format before a short fixture reaches EOF.

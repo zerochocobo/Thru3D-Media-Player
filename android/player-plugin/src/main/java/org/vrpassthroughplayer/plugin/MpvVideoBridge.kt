@@ -144,6 +144,15 @@ internal class MpvVideoBridge(
     private fun applyDirect(handle: Long, session: Session) {
         MpvSourceNative.setDirectKeepsCap(handle, !session.alpha)
         MpvSourceNative.setDirect(handle, direct(session))
+        MpvSourceNative.setOrdered(handle, ordered(session))
+    }
+    /** 2D->3D with the model on CPU threads takes every frame in order: one Godot frame running late no longer
+     * costs a video frame (60 fps files showed 55-58 instead of 59-60). Not with the model on the GPU: there the
+     * extra frames came out of the depth maps once the GPU was full (full-size 4K60 on a Quest 3: 11.6 -> 7.1
+     * maps a second). Debug builds: debug.vrpp.depth.ordered 0 = never, 2 = with either. */
+    private fun ordered(session: Session): Boolean {
+        val rule = debugInt("debug.vrpp.depth.ordered", 1)
+        return session.depth && !session.alpha && (rule == 2 || (rule == 1 && DepthNative.cpu))
     }
     /** Debug A/B only: normal playback renders and copies MPV's RGBA color instead of the decoder image. */
     internal fun debugNormalDirect(enabled: Boolean) { if (BuildConfig.DEBUG) debugNormalDirectDisabled = !enabled }
@@ -216,6 +225,7 @@ internal class MpvVideoBridge(
         /** The owner asked for frame-sequential 3D on this open (the viewer's choice, the name or the file's tag). */
         @Volatile var frameSequential = false
         @Volatile var discTitles = "" // preflight JSON of the opened disc
+        @Volatile var preflightRetried = false // diagnostics: the disc preflight ran a second time after a read failure
         @Volatile var narrationCa = ""
         @Volatile var interleavePolicy = Mp4InterleavePolicy.Decision()
         @Volatile var playbackLayout: Mp4PlaybackLayout? = null
@@ -458,15 +468,43 @@ internal class MpvVideoBridge(
             .put("generation", session.scope.generation).put("backend", "Android_libmpv")
         emit(name, session.id, json.toString())
     }
+    /** Sessions not yet disposed. A disposed one stays in [sessions] until the display lets go of its last frame
+     * (cleanup on the GL thread); it holds no decoder slot a new open needs, and its render bridge is waited for
+     * in [draw]. Counting it refused opens long after the previous video closed (H3Q8UV2S, 12 s later). */
+    private fun liveSessions() = sessions.values.count { !it.disposed.get() }
+    /** Every refused open says why, in the diagnostic log (the player only shows "still closing"). */
+    private fun rejectOpen(reason: String, uri: String): Int {
+        runCatching {
+            val held = JSONObject()
+            sessions.values.take(6).forEach { held.put(it.id.toString(), "disposed=${if (it.disposed.get()) 1 else 0} " +
+                "claims=${it.display.claimedCount()} pins=${it.display.pinnedCount()} retiring=${it.retiring.size} " +
+                "bridge=${if (it.renderer > 0) 1 else 0} closing=${if (it.host.closing) 1 else 0}") }
+            val report = JSONObject().put("kind", "open_rejected").put("reason", reason)
+                .put("scheme", MpvSourceDiagnostics.scheme(uri)).put("sessions", sessions.size)
+                .put("live_sessions", liveSessions()).put("held", held)
+            android.util.Log.w("QuestPlayer", "Open rejected: $report")
+            emitSource(0, report)
+        }
+        return -1
+    }
     @Synchronized fun open(uri: String, startMs: Int, stereo: Boolean, profile: String,
                            alpha: Boolean, vulkan: Boolean, hardware: Boolean = true, audio: Boolean = true,
                            depth: Boolean = false, topBottom: Boolean = false, exactSeek: Boolean = false, layer: Boolean = false,
                            networkInterleaveCompat: Boolean = false, discPlaylist: Int = -1,
                            frameSequential: Boolean = false): Int {
-        if (!supported() || sessions.size >= 2 || startMs < 0 || profile !in RvmProfiles.keys || (depth && (alpha || stereo)) ||
-            !MpvInputUri.accepts(uri) ||
-            discPlaylist !in -2..99999) return -1
-        val id = gate.begin(); if (id <= 0) return -1
+        val refused = when {
+            stopped -> "stopped"
+            !MpvSourceNative.supported() -> "unsupported"
+            liveSessions() >= 2 -> "sessions"
+            startMs < 0 -> "start"
+            profile !in RvmProfiles.keys -> "profile"
+            depth && (alpha || stereo) -> "depth_combo"
+            !MpvInputUri.accepts(uri) -> "uri"
+            discPlaylist !in -2..99999 -> "disc_title"
+            else -> null
+        }
+        if (refused != null) return rejectOpen(refused, uri)
+        val id = gate.begin(); if (id <= 0) return rejectOpen("gate", uri)
         val pendingView = synchronized(playbackViewLock) { pendingPlaybackView.also { pendingPlaybackView = null } }
         val preparedView = pendingView?.takeIf { networkInterleaveCompat && it.uri == uri }
         if (pendingView != null && preparedView == null) releaseNetwork(pendingView.url)
@@ -491,7 +529,7 @@ internal class MpvVideoBridge(
         host.interleavePolicy = if (preparedView != null) Mp4InterleavePolicy.Decision(diagnostic = "reinterleaved_view")
             else Mp4InterleavePolicy.Decision(networkInterleaveCompat && playbackViewUri != uri)
         if (host.alphaLayer) layerMask = "0 0 0"
-        val scope = gate.current(id) ?: run { host.closeDescriptors(); return -1 }
+        val scope = gate.current(id) ?: run { host.closeDescriptors(); return rejectOpen("gate_scope", uri) }
         val session = Session(scope, host, stereo, profile, alpha, vulkan, debugNormalFastPath, depth,
             stereo && topBottom)
         sessions[id] = session; hosts.add(host)
@@ -516,7 +554,6 @@ internal class MpvVideoBridge(
                 if (host.closing || stopped) return@post
                 host.markStartup("browser_release_ms")
                 val app = context() ?: error("Activity unavailable")
-                val tlsCaFile = MpvTlsTrust.prepare(app)
                 // Keep Host.uri (history, modes and companions) on the shortcut, resolving only the input.
                 val mirror = uri.startsWith("airplayvideo://")
                 val resolved = if (mirror) uri else preparedView?.url ?: resolveNetwork(uri, host.sourceCancellation)
@@ -538,6 +575,7 @@ internal class MpvVideoBridge(
                     "fd://${file.descriptor.fd}"
                 }
                 host.markStartup("source_resolved_ms")
+                val tlsCaFile = MpvTlsTrust.forInput(app, path)
                 val documentName = if (source.scheme == "content") StorageDocumentReader.displayName(app.contentResolver, source).orEmpty() else ""
                 val iso = Uri.parse(path).path.orEmpty().lowercase().endsWith(".iso") ||
                     source.path.orEmpty().lowercase().endsWith(".iso") || documentName.lowercase().endsWith(".iso")
@@ -545,21 +583,38 @@ internal class MpvVideoBridge(
                 val disc = if (iso) {
                     // A menu session is sized and described by the disc's default preflight.
                     val result = DiscPreflight.probe(uri, path, maxOf(-1, host.discPlaylist)) { input, playlist ->
-                        val probe = synchronized(host) {
-                            check(!host.closing && !stopped) { "Disc probe cancelled" }
-                            MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
+                        fun once(): String {
+                            val probe = synchronized(host) {
+                                check(!host.closing && !stopped) { "Disc probe cancelled" }
+                                MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
+                            }
+                            try { return MpvSourceNative.probeDisc(probe, input, playlist) }
+                            finally {
+                                synchronized(host) { host.discProbe = 0 }
+                                MpvSourceNative.closeDiscProbe(probe)
+                            }
                         }
-                        try { MpvSourceNative.probeDisc(probe, input, playlist) }
-                        catch (failure: IllegalStateException) {
-                            // Unreadable volume: say what the input actually held (format markers only).
+                        try { once() }
+                        catch (first: IllegalStateException) {
+                            var failure = first
                             if (host.closing || stopped || failure.message?.startsWith("Disc preflight ") != true) throw failure
+                            if (DiscPreflightRetry.worthRetry(input, failure.message.orEmpty())) {
+                                // A drive read that stalled once (115: one 20 s range, PB2G6HKP) fails the whole
+                                // preflight; the blocks already read are cached, so a second pass is cheap.
+                                android.util.Log.w("QuestMpvIso", "Preflight read failed; retrying once: " +
+                                    DiscPreflightRetry.code(failure.message.orEmpty()))
+                                host.preflightRetried = true
+                                try { return@probe once() }
+                                catch (again: IllegalStateException) {
+                                    if (host.closing || stopped || again.message?.startsWith("Disc preflight ") != true) throw again
+                                    failure = again
+                                }
+                            }
+                            // Unreadable volume: say what the input actually held (format markers only).
                             val check = DiscVolumeCheck.inspect(input)
                             android.util.Log.w("QuestMpvIso", check)
-                            throw IllegalStateException("${failure.message}; $check", failure)
-                        }
-                        finally {
-                            synchronized(host) { host.discProbe = 0 }
-                            MpvSourceNative.closeDiscProbe(probe)
+                            throw IllegalStateException("${failure.message}; $check" +
+                                (if (host.preflightRetried) "; retried" else ""), failure)
                         }
                     }
                     // A failed/cancelled reader may still be unwinding network
@@ -840,7 +895,7 @@ internal class MpvVideoBridge(
     @Synchronized fun revise(id: Int, stereo: Boolean, alpha: Boolean, profile: String, positionMs: Int = -1,
                              depth: Boolean = false, topBottom: Boolean = false, exactSeek: Boolean = false): Int {
         val old = sessions[id] ?: return -1
-        if (!active(old) || sessions.size >= 2 || profile !in RvmProfiles.keys || (depth && (alpha || stereo))) return -1
+        if (!active(old) || liveSessions() >= 2 || profile !in RvmProfiles.keys || (depth && (alpha || stereo))) return -1
         val host = old.host
         if (positionMs >= 0 && host.uri.startsWith("airplayvideo://")) return -1
         if (host.uri.startsWith("airplayvideo://") && host.handle <= 0) return -1
@@ -904,6 +959,11 @@ internal class MpvVideoBridge(
         if (accepted) { session.host.requestedAudioTrack = trackId; session.host.audioEnabled = trackId != 0; session.host.audioVolume = volume; session.host.audioMuted = muted }
         refreshPlayback(explicit = accepted && trackId != 0)
         return accepted
+    }
+    fun setReadHold(id: Int, hold: Boolean): Boolean {
+        val session = sessions[id] ?: return false
+        if (!active(session) || session.host.handle <= 0) return false
+        return runCatching { MpvSourceNative.setReadHold(session.host.handle, hold) }.getOrDefault(false)
     }
     fun setWhisper(id: Int, level: Int): Long {
         if (level !in 0..51) return 0
@@ -1470,6 +1530,7 @@ internal class MpvVideoBridge(
                     Trace.beginSection("T3D.mpvStatus")
                     try {
                     Trace.beginSection("T3D.mpvStatus.native")
+                    MpvSourceNative.setOrdered(session.host.handle, ordered(session)) // the backend can change while playing
                     val status = JSONObject(MpvSourceNative.status(session.host.handle))
                     Trace.endSection()
                     inspectInterleave(session.host, status)
@@ -1553,16 +1614,21 @@ internal class MpvVideoBridge(
                         val failure = PlaybackFailure.native(status)
                         // The parser found no MP4 index. Before saying the file is incomplete, look at its
                         // boxes through the same input, off this thread and while the source's reader still exists.
-                        if (failure.reason != "media_incomplete") throw PlaybackFailureException(failure)
+                        // A format nothing recognised: record what its first bytes look like (zero fill,
+                        // an archive, another container) the same way.
+                        val index = failure.reason == "media_incomplete"
+                        if (!index && failure.reason != "unknown_format") throw PlaybackFailureException(failure)
                         val host = session.host
-                        val check = host.boxCheck ?: java.util.concurrent.FutureTask { Mp4BoxCheck.inspect(host.narrationPath) }.also {
+                        val check = host.boxCheck ?: java.util.concurrent.FutureTask {
+                            if (index) Mp4BoxCheck.inspect(host.narrationPath) else Mp4BoxCheck.inspectHead(host.narrationPath)
+                        }.also {
                             host.boxCheck = it; host.boxCheckNs = System.nanoTime()
                             Thread(it, "QuestMp4BoxCheck").apply { isDaemon = true }.start()
                         }
                         if (check.isDone || System.nanoTime() - host.boxCheckNs > BOX_CHECK_WAIT_NS) {
                             val result = if (check.isDone) runCatching { check.get() }.getOrNull() else null
-                            android.util.Log.w("QuestPlayer", result?.line ?: "MP4 box check unavailable: timeout")
-                            throw PlaybackFailureException(PlaybackFailure.indexChecked(failure, result))
+                            android.util.Log.w("QuestPlayer", result?.line ?: if (index) "MP4 box check unavailable: timeout" else "File head check unavailable: timeout")
+                            throw PlaybackFailureException(if (index) PlaybackFailure.indexChecked(failure, result) else PlaybackFailure.headChecked(failure, result))
                         }
                     }
                     } finally { Trace.endSection() }
@@ -1635,6 +1701,10 @@ internal class MpvVideoBridge(
             emitSource(session.id, report)
         } catch (_: Throwable) { /* Diagnostics never change the close. */ }
     }
+    /** Render bridge slots of a 2D->3D session. Frames waiting for their own depth map keep one each
+     * (DepthHold.MAX_WAITING) beside the four or five on their way to the display: with the usual seven,
+     * 60 fps video lost every fifth frame on a Quest 3. */
+    private val DEPTH_SLOTS = 10
     private fun capture(session: Session, source: JSONObject): Boolean {
         if (source.optString("color_target") == "layer") return captureLayer(session, source)
         val producer = source.getLong("producer_token")
@@ -1679,7 +1749,7 @@ internal class MpvVideoBridge(
                     android.util.Log.w("QuestPlayer", "Session ${session.id} got a render bridge after ${(System.nanoTime() - session.bridgeWaitNs) / 1_000_000} ms")
                 session.owner = EGL14.eglGetCurrentContext()
                 session.renderer = RenderBridgeNative.create(width, height, session.dims[0], session.dims[1], session.stereo, session.topBottom)
-                if (session.depth) RenderBridgeNative.enableEdgeFill(session.renderer)
+                if (session.depth) { RenderBridgeNative.enableEdgeFill(session.renderer); RenderBridgeNative.setSlotLimit(session.renderer, DEPTH_SLOTS) }
                 // Debug A/B only: 2D->3D keeps 6 of 7 slots busy (a full-size color each, 232 MB at 4K), but
                 // 5 slots skipped 11% of the frames and 4 slots 30% on Quest 3, so the saver leaves them.
                 val slotLimit = debugInt("debug.vrpp.bridge.slots", 0)
@@ -1763,7 +1833,7 @@ internal class MpvVideoBridge(
             if (session.renderer == 0L) {
                 session.owner = EGL14.eglGetCurrentContext()
                 session.renderer = RenderBridgeNative.create(width, height, session.dims[0], session.dims[1], session.stereo, session.topBottom)
-                if (session.depth) RenderBridgeNative.enableEdgeFill(session.renderer)
+                if (session.depth) { RenderBridgeNative.enableEdgeFill(session.renderer); RenderBridgeNative.setSlotLimit(session.renderer, DEPTH_SLOTS) }
                 if (session.vulkan && session.alphaCpu == 0 && !debugZeroCopyDisabled && RvmNative.zeroCopySupport() != 0)
                     session.zeroCopy = RenderBridgeNative.enableZeroCopy(session.renderer, RvmNative.stereoBatch())
                 if (session.roiEnabled && !debugRoiDisabled) session.roi = RoiController(RenderBridgeNative.fullInputRect(session.renderer),
@@ -2509,6 +2579,8 @@ internal class MpvVideoBridge(
          * source loses no detail, at about 5-6 fewer video fps of 60 on Quest 3, WARP_4K_PICTURE_LAYER_20261119).
          * Follows from the next frame. */
         @Volatile var depthFullSize = false
+        /** 2D->3D: a frame shown with another frame's map gets it moved to its own picture (depth_motion.gd). */
+        @Volatile var depthMotion = 3 // 0 off, 1 moved with the picture, 2 fitted to its outlines, 3 both
         const val DEFAULT_EYE = 2560
         const val FULL_SIZE_EYE = 3840
         /** Alpha plan B: masks shown so far in this Alpha layer session and the mask swapchain size, "count w h". */

@@ -286,12 +286,13 @@ var _interpolation_label: Label3D
 ## The 2D to 3D settings fold under one header above Alpha's, closed each time like it.
 const DEPTH_GROUP := 462
 const DEPTH_FOREGROUND := 463
-const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_full_size", "depth_backend"]
+const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_backend"]
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
+const DepthMotion := preload("res://scripts/depth_motion.gd")
 const PICTURE_QUALITY_HINT := "Sharper picture, with gamma and saturation adjustable. Uses more battery and the headset runs warmer. Turn off 2D to 3D first. The picture pauses briefly when switching."
 const PICTURE_QUALITY_BLOCKERS := {"alpha": "Unavailable while AI portrait passthrough is on", "3d": "Unavailable while 2D to 3D is on",
 	"chroma": "Unavailable while Chroma key passthrough is on",
@@ -360,11 +361,11 @@ const OPERATIONS := [
 	["recent", "previous_video", "play", "next_video", "alpha", "projection", "stereo", "stop", "recenter", "mute", "subtitles",
 		"audio", "depth"],
 	["color_grade", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade",
-		"depth_full_size", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
+		"depth_motion", "depth_full_size", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
 	["capabilities"]]
 const HEADINGS := ["Picture quality & color", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
-	DepthFullSize.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
-const SETTING_ICONS := ["adjust", "history", "quality", "eyes", "depth", "depth", "depth", "depth", "depth", "depth", "keep_background", "status_info", "frame_rate"]
+	DepthMotion.TITLE, DepthFullSize.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
+const SETTING_ICONS := ["adjust", "history", "quality", "eyes", "depth", "depth", "depth", "depth", "depth", "depth", "depth", "keep_background", "status_info", "frame_rate"]
 ## Plain on/off tiles: display choices of the player itself, on offer whatever is playing or cast.
 const SWITCH_SETTINGS := ["alpha_keep_background", "show_status_info", "show_fps"]
 const PLAYBACK_MODES := ["single", "repeat_one", "sequence", "repeat_all", "shuffle"]
@@ -473,7 +474,8 @@ var _status: Label3D
 var _panel_status: Label3D
 var _info: Label3D
 ## The info page's position row, updated in place.
-var _info_position: Label3D
+## The info page's rows that change while it is open (position, read speed), by key.
+var _info_live := {}
 const VALUES_REFRESH_MS := 250
 var _refresh_ms := 0
 
@@ -923,8 +925,9 @@ func _refresh_values() -> void:
 		_panel_status.text = _status_text()
 	if is_instance_valid(_info):
 		_info.text = _info_text()
-	if is_instance_valid(_info_position):
-		_info_position.text = _fit_title(MediaInfoPage.position_text(_state), "", 0.30, MediaInfoPage.VALUE_SIZE)
+	for key in _info_live:
+		if is_instance_valid(_info_live[key]):
+			_info_live[key].text = _fit_title(MediaInfoPage.live_text(_state, str(key)), "", 0.30, MediaInfoPage.VALUE_SIZE)
 	if is_instance_valid(_title):
 		if _title.has_meta("filename_width"):
 			var caption := _fit_title(str(_state.get("title", "")), "", float(_title.get_meta("filename_width")), 15)
@@ -980,7 +983,7 @@ func _draw_menu() -> void:
 		_failure_open = false; _error_details_open = false
 	choices.begin(str([section, _state.get("source_uri", ""), _state.get("bookmark_scope", ""), _state.get("subtitle_timing_key", ""), _state.get("narration_source", -1), _state.get("narration_resolved_language", "")]), Vector2(-0.43, 0.32))
 	_info = null
-	_info_position = null
+	_info_live = {}
 	_title = null
 	_progress = null
 	_thumb = null
@@ -2017,14 +2020,19 @@ func _draw_depth() -> void:
 	var enhanced := boost_available and _depth_boost
 	var top := span.y + (BOOST_HEIGHT if enhanced else 0.0)
 	var cap_y := top + 0.09
-	var bottom := span.x - 0.095
+	const RAIL_END_PADDING := 0.02
+	const OFF_DIAMETER := 0.075
+	const CONTROL_GAP := 0.005
+	var rail_hit := Rect2(DEPTH_X - 0.055, span.x - RAIL_END_PADDING, 0.11, top - span.x + 2 * RAIL_END_PADDING)
+	var off_y := rail_hit.position.y - CONTROL_GAP - OFF_DIAMETER / 2
+	var bottom := off_y - OFF_DIAMETER / 2 - 0.003
 	var panel_top := cap_y + 0.038 if boost_available else span.y + 0.095
 	var panel := _quad(Vector2(0.13, panel_top - bottom), Vector3(DEPTH_X, (panel_top + bottom) / 2, 0.001), Color(PANEL, 1.0), 10)
 	panel.material_override.set_shader_parameter("corner_radius", 0.05)
 	add_child(panel)
 	_decorations.append(panel)
 	_block_rays(panel, panel.mesh.size, 0.05)
-	_button(DEPTH, "", Vector2(DEPTH_X, (span.x + top) / 2), Vector2(0.11, top - span.x + 0.04), _can_depth())
+	_button(DEPTH, "", rail_hit.get_center(), rail_hit.size, _can_depth())
 	_buttons.back().base_color = Color(TILE, 0.0)
 	_decoration(Vector2(0.012, height), Vector2(DEPTH_X, middle), UiTheme.color("track"))
 	# Mark whole multiples of the original parallax within this media's range.
@@ -2051,7 +2059,7 @@ func _draw_depth() -> void:
 	_depth_knob.material_override.render_priority = 14
 	_depth_label = _label("", Vector3(DEPTH_X, top + (0.038 if boost_available else 0.045), 0.004), 16)
 	if boost_available: _compact_boost_button(DEPTH_BOOST, Vector2(DEPTH_X, cap_y), _can_depth())
-	_round(DEPTH_OFF, "power", Vector2(DEPTH_X, span.x - 0.055), 0.075, false, false, I18n.t("Turn off 3D"))
+	_round(DEPTH_OFF, "power", Vector2(DEPTH_X, off_y), OFF_DIAMETER, false, false, I18n.t("Turn off 3D"))
 	_buttons.back().base_color = MUTE_TINT
 	_buttons.back().foreground = MUTE_INK
 	_refresh_depth()
@@ -2837,7 +2845,7 @@ func _draw_info_panel() -> void:
 	place.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; place.modulate = MUTED
 	_glyph(INFO_REFRESH, "refresh", Vector2(POPUP_WIDTH / 2 - 0.05, top - 0.145), 0.05, _enabled("capabilities"), I18n.t("Refresh device info"))
 	var live := MediaInfoPage.draw(self, page, left, top - 0.205, POPUP_WIDTH - 0.07)
-	_info_position = live.get("position")
+	_info_live = live
 
 ## The one USB step a failure offers: PICO's takeover of a system-held disk, or reopening the
 ## disk from Local files after its session changed. Empty when neither applies.
@@ -3061,19 +3069,32 @@ func _grade_locked(key: String) -> bool:
 
 ## The photo menu's own row for it; the player shows it as a settings tile.
 func _keep_background_row(y: float) -> void:
-	var heading := _label(I18n.t("Keep background during passthrough"), Vector3(-0.50, y, 0.004), TEXT_BODY)
+	var heading := _label(I18n.t("Keep background during passthrough"), Vector3(-0.475, y, 0.004), TEXT_BODY)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	choices.field(null, _setting_choices("alpha_keep_background"), Vector2(0.21, y), 0.46, 0.05)
+	choices.field(null, _setting_choices("alpha_keep_background"), Vector2(0.215, y), 0.52, 0.065)
 
 func _alpha_group_header(y: float) -> void:
 	_group_header(ALPHA_GROUP, "AI portrait passthrough (Alpha)", _alpha_expanded, y)
 
 ## A row that folds the settings beneath it.
-func _group_header(target: int, title: String, expanded: bool, y: float) -> void:
+func _group_header(target: int, title: String, expanded: bool, y: float, icon: String = "", preview_keys: Array = []) -> void:
 	_button(target, "", Vector2(0, y), Vector2(1.02, 0.06))
 	var node: MeshInstance3D = _buttons.back().node
 	var caption := _label(I18n.t(title), Vector3(-0.50, 0, 0.004), TEXT_BODY, node)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	if not icon.is_empty():
+		caption.position.x = -0.437
+		caption.font = ui_bold_font()
+		_icon(icon, Vector3(-0.478, 0, 0.004), 0.036, ACCENT if expanded else MUTED, node)
+		if expanded: caption.modulate = ACCENT
+	if not expanded and not preview_keys.is_empty():
+		var options := PackedStringArray()
+		for key in preview_keys: options.append(I18n.t(key))
+		var right := 0.435
+		var available := right - _caption_box(caption, CAPTION_GROW).end.x - 0.025
+		var preview := _label(_fit_title(" · ".join(options), "", available, TEXT_AUX), Vector3(right, 0, 0.004), TEXT_AUX, node)
+		preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		preview.modulate = MUTED
 	_icon("chevron_down" if expanded else "next", Vector3(0.475, 0, 0.004), 0.034, MUTED, node)
 
 ## Settings tiles drawn with a choice field keep their value label empty: the field shows the value.
@@ -3084,7 +3105,7 @@ func _choice_tile(target: int) -> bool:
 func _settings_key() -> String:
 	return str([_state.get("cast", {}), _state.get("disc_menu_session", false)]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
 		_state.get("portrait_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
-		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
+		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
 		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
@@ -3131,6 +3152,8 @@ func _setting_choices(operation: String) -> Dictionary:
 			return DepthEdgeSteady.choice(bool(_state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT)))
 		"depth_edge_fade":
 			return DepthEdgeFade.choice(bool(_state.get("depth_edge_fade", DepthEdgeFade.DEFAULT)))
+		"depth_motion":
+			return DepthMotion.choice(_state.get(DepthMotion.KEY, DepthMotion.DEFAULT))
 		"depth_full_size":
 			if not DepthFullSize.applies(_state.get("media_format")): return {}
 			return DepthFullSize.choice(bool(_state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
@@ -3744,6 +3767,7 @@ func _enabled(operation: String) -> bool:
 		"depth_render": return has_video
 		"depth_edge_steady": return has_video and _state.get("depth_render", "stretch") == "stretch"
 		"depth_edge_fade": return has_video
+		"depth_motion": return has_video
 		"depth_full_size": return has_video and DepthFullSize.applies(_state.get("media_format"))
 		"depth_backend": return has_video
 		"depth_text_protection": return false
@@ -3774,6 +3798,7 @@ func _caption_text(operation: String) -> String:
 		"video_auto_3d": return "On" if _state.get("video_auto_3d", false) else "Off"
 		"depth_edge_steady": return "On" if _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT) else "Off"
 		"depth_edge_fade": return "On" if _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT) else "Off"
+		"depth_motion": return DepthMotion.caption(_state.get(DepthMotion.KEY, DepthMotion.DEFAULT))
 		"depth_full_size": return "On" if _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT) else "Off"
 		"depth_backend": return DepthBackend.caption(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"hdr_to_sdr": return "Off" if _state.get("hdr_to_sdr", HdrToSdr.ON) == HdrToSdr.OFF else "On"

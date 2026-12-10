@@ -313,6 +313,22 @@ var scenery_menu: Node3D
 var scene_import: Node
 ## Decorating: the viewer's own models and pictures standing in a scene, and the node that holds them.
 var scene_decor: Node
+## While a co-watch room is open its scene is fixed for everyone in it (co_watch/scene_room.gd):
+## no other background, attic style, seat height, beach time or decoration. The room's own
+## changes go through while `room_scene_changing` is set.
+var room_scene_locked := false
+var room_scene_changing := false
+## Co-watch (co_watch/co_watch.gd): Debug builds with the WebRTC library only; null otherwise.
+var co_watch: Node
+const ROOM_SCENE_SETTINGS: Array[String] = ["attic_style", "attic_lift", "beach_hours", "beach_time_mode", "cinema_lights"]
+
+func room_scene_allows() -> bool:
+	return not room_scene_locked or room_scene_changing
+
+func set_room_scene_locked(on: bool) -> void:
+	room_scene_locked = on
+	if cottage: cottage.style_locked = on
+	if on and scene_decor: scene_decor.set_decorating(false)
 var scene_props: Node
 ## Bare hands taking props while decorating (scene_prop_hands.gd).
 var prop_hands: RefCounted
@@ -404,6 +420,8 @@ func _ready() -> void:
 	display.status_changed.connect(_on_input_session_changed)
 	display.status_changed.connect(_queue_report)
 	var load_result := settings.load(settings_path)
+	# A co-watch visit cut short last time: the viewer's own scene settings come back first.
+	if load_result == OK: preload("res://scripts/co_watch/scene_room.gd").recover(settings, settings_path)
 	if load_result in [OK, ERR_FILE_NOT_FOUND] and VersionHistory.record_launch(settings, str(ProjectSettings.get_setting("application/config/version", ""))):
 		settings.save(settings_path)
 	# Off until the viewer turns it on: low-end headsets have not been measured with it.
@@ -712,6 +730,8 @@ func _ready() -> void:
 			plugin.set_depth_edge_steady(DepthEdgeSteady.load_enabled(settings))
 		if PlatformMethods.supports(plugin, "set_depth_edge_fade"):
 			plugin.set_depth_edge_fade(DepthEdgeFade.load_enabled(settings))
+		if PlatformMethods.supports(plugin, "set_depth_motion"):
+			plugin.set_depth_motion(DepthMotion.mode(DepthMotion.load_value(settings)))
 		if PlatformMethods.supports(plugin, "set_depth_full_size"):
 			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings))
 		if PlatformMethods.supports(plugin, "set_depth_backend"):
@@ -821,6 +841,7 @@ func _ready() -> void:
 	recent_menu.web_browser.picture_quality = bool(settings.get_value("web", "picture_quality", false))
 	recent_menu.web_browser.pause_on_handoff = bool(settings.get_value("web", "pause_on_handoff", false))
 	recent_menu.web_browser.depth_backend = _depth_backend()
+	recent_menu.web_browser.depth_motion = DepthMotion.load_value(settings)
 	recent_menu.web_browser.curve = WebBrowserBend.normalize_degrees(settings.get_value("web", "curve_degrees", 0.0))
 	# The browser keeps its own look where the player's old shared defaults were saved; videos no longer read it.
 	web_picture = Video.PictureMemory.new().load_defaults(settings)
@@ -933,11 +954,20 @@ func _ready() -> void:
 		prop_hands = ScenePropHands.new(scene_props)
 		scenery_menu.scene_decor = scene_decor
 		_setup_model_viewer()
+	var co_watch_script := load("res://scripts/co_watch/co_watch.gd") as GDScript
+	if co_watch_script and co_watch_script.offered():
+		co_watch = co_watch_script.new()
+		co_watch.name = "CoWatch"
+		add_child(co_watch)
+		co_watch.setup(self)
 	if Engine.has_singleton("QuestPlayer"):
 		platform_plugin = Engine.get_singleton("QuestPlayer")
 		if PlatformMethods.supports(platform_plugin, "crash_trail"): DiagnosticLog.trail_sink = platform_plugin
 		hand_trial.start(platform_plugin, OS.has_feature("pico"))
-		gaze_pinch.start(platform_plugin, OS.has_feature("pico"))
+		gaze_pinch.start(platform_plugin, OS.has_feature("pico"), not bool(settings.get_value("ui", "eye_pointing", true)))
+		# The eye switch sits on the Gestures tab, and a headset that points with the eyes is used with
+		# bare hands: Controls opens there rather than on the controller tab.
+		if gaze_pinch.offered(): recent_menu.controls_page.mode = 1
 		HandPointer.runtime_value_pinch = gaze_pinch.runtime_value_pinch(OS.has_feature("pico"))
 		_sync_native_privacy()
 		_sync_server_report_interval()
@@ -2949,6 +2979,7 @@ func _update_hand_input(delta: float) -> void:
 	if hand_trial.tick(delta, _input_focused()): _finish_app(true)
 	# The eyes were set aside and no hand selected anything since: they point again.
 	if gaze_pinch.tick(delta, _input_focused()) and recent_menu and recent_menu.visible: recent_menu._draw()
+	elif recent_menu and recent_menu.visible: recent_menu.controls_page.gaze_tick()
 
 ## Where a pinch went, for hand_gesture_diagnostics.gd: labels and booleans, the hit only as an
 ## internal "_hit" to tell whether the release stayed on the pressed control.
@@ -5645,7 +5676,9 @@ func _browser_keeps_cinema_video() -> bool:
 	return _cinema_scene_active() and not photo_active and video != null and not video.local_uri.is_empty() and video.geometry == Geometry.Geometry.FLAT
 
 func _on_web_browser_opened() -> void:
-	if not _browser_keeps_cinema_video(): video.pause_playback()
+	# A speed test must not share the line with the film the cinema would keep playing.
+	if recent_menu is LibraryMenu and recent_menu.browser_pauses_video: video.pause_for_speed_test()
+	elif not _browser_keeps_cinema_video(): video.pause_playback()
 
 func _show_recent_menu() -> void:
 	if _vr_passthrough_active(): return
@@ -5829,10 +5862,17 @@ func _restore_subtitle_settings() -> void:
 const DEPTH_RENDER_MODES := ["fill", "stretch"]
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
+const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
-## Where the 2D to 3D depth model runs: the user's choice, else by the chip (CPU on XR2 Gen 1 class GPUs).
+## Where the 2D to 3D depth model runs: the user's choice, else the CPU, on PICO Space Pro the GPU.
+var depth_gpu_default := false
+var _depth_gpu_default_read := false
 func _depth_backend() -> String:
-	return DepthBackend.load_value(settings, low_end_gpu)
+	if not _depth_gpu_default_read and Engine.has_singleton("QuestPlayer"): # asked before platform_plugin is set
+		_depth_gpu_default_read = true
+		var plugin: Object = Engine.get_singleton("QuestPlayer")
+		depth_gpu_default = PlatformMethods.supports(plugin, "depth_gpu_default") and bool(plugin.depth_gpu_default())
+	return DepthBackend.load_value(settings, depth_gpu_default)
 
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 ## Where the matting model of AI portrait passthrough runs: the user's choice, by default the chip (matte_backend.gd).
@@ -5860,6 +5900,9 @@ func _diagnostic_header() -> String:
 		"alpha_fps": _alpha_fps(), "alpha_profile": video.default_profile, "background": str(settings.get_value("appearance", "background", "")),
 		"language": I18n.choice, "xr": display.capabilities() if display.has_method("capabilities") else {},
 		"controller_input": _controller_input_report(), "hand_gestures": hand_gestures.snapshot(), "hand_trial": hand_trial.snapshot(), "gaze_pinch": gaze_pinch.snapshot()}
+	if scene_import:
+		var scene: Dictionary = scene_import.diagnostic()
+		if not scene.is_empty(): info["scene_import"] = scene
 	if recent_menu:
 		var thumbnails: Dictionary = recent_menu.thumbnail_prefetch.diagnostics_snapshot()
 		if not thumbnails.is_empty(): info["library_thumbnails"] = thumbnails
@@ -5909,6 +5952,7 @@ func quick_diagnostic(identity: String, action: String, report: Dictionary) -> v
 	quick_upload["busy"] = action
 	_diagnostic_origins.append("quick")
 	var header := "Report: " + JSON.stringify(report.merged({"note": ""})) + "\n" + _diagnostic_header()
+	if video: video.network.report(false) # the failure in front of the user: its readings go with the log
 	platform_plugin.diagnostic_log(action, header, bool(diagnostic_state.get("full", false)))
 	_quick_diagnostic_changed()
 
@@ -6005,6 +6049,7 @@ func _library_settings() -> Dictionary:
 		"depth_render": _depth_render_mode(),
 		DepthEdgeSteady.KEY: DepthEdgeSteady.load_enabled(settings),
 		DepthEdgeFade.KEY: DepthEdgeFade.load_enabled(settings),
+		DepthMotion.KEY: DepthMotion.load_value(settings),
 		DepthFullSize.KEY: DepthFullSize.load_enabled(settings),
 		DepthBackend.KEY: _depth_backend(),
 		MatteBackend.KEY: _matte_backend(),
@@ -6050,6 +6095,7 @@ func _sync_airplay_password() -> void:
 		platform_plugin.airplay_receiver_require_password(bool(settings.get_value("casting", "airplay_require_password", false)))
 
 func _on_setting_changed(key: String, value: Variant) -> void:
+	if key in ROOM_SCENE_SETTINGS and not room_scene_allows(): return
 	if key == "attic_style":
 		if cottage: cottage.choose_style(str(value))
 		else:
@@ -6220,6 +6266,13 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_edge_fade"):
 				platform_plugin.set_depth_edge_fade(bool(value))
 			if recent_menu: recent_menu.refresh()
+		DepthMotion.KEY:
+			settings.set_value("video", DepthMotion.KEY, DepthMotion.normalize(value)); settings.save(settings_path)
+			if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_motion"):
+				platform_plugin.set_depth_motion(DepthMotion.mode(value))
+			if recent_menu and recent_menu.web_browser: recent_menu.web_browser.set_depth_motion(DepthMotion.normalize(value))
+			if recent_menu: recent_menu.refresh()
+			if is_instance_valid(player_menu): player_menu.refresh()
 		DepthFullSize.KEY:
 			settings.set_value("video", DepthFullSize.KEY, bool(value)); settings.save(settings_path)
 			if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_full_size"):
@@ -6238,7 +6291,7 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 				video.reload_rvm()
 				if is_instance_valid(player_menu): player_menu.refresh()
 		DepthBackend.KEY:
-			var backend := DepthBackend.normalize(value, low_end_gpu)
+			var backend := DepthBackend.normalize(value, depth_gpu_default)
 			if backend != _depth_backend():
 				settings.set_value("video", DepthBackend.KEY, backend); settings.save(settings_path)
 				if platform_plugin and PlatformMethods.supports(platform_plugin, "set_depth_backend"):
@@ -6446,6 +6499,7 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 					diagnostic_state["report"] = false
 				diagnostic_state["busy"] = str(value)
 				_diagnostic_origins.append("settings")
+				if video: video.network.report(false)
 				platform_plugin.diagnostic_log(str(value), header, bool(diagnostic_state.get("full", false)))
 		"diagnostic_report":
 			diagnostic_state["report"] = bool(value)
@@ -6807,7 +6861,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		"subtitle_delay", "secondary_subtitle_delay":
 			if value is Dictionary and not video.commit_subtitle_delay(float(value.value), str(value.source_uri), str(value.get("subtitle_key", "__current__"))):
 				if is_instance_valid(player_menu): player_menu.refresh()
-		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthFullSize.KEY, DepthBackend.KEY, MatteBackend.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
+		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthMotion.KEY, DepthFullSize.KEY, DepthBackend.KEY, MatteBackend.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
 		"viewing_eye": video.set_viewing_eye(int(value))
 		"spatial_auto_disparity": video.set_spatial_auto_disparity(bool(value))
 		"spatial_match_fov":
@@ -7086,6 +7140,7 @@ func _menu_state() -> Dictionary:
 		"subtitle_files_state": video.subtitle_files_state, "subtitle_file_loading": video.subtitle_file_loading, "subtitle_file_error": video.subtitle_file_error,
 		"title": video.display_name, "source_size": "%s x %s" % [video.media.format.get("width", "?"), video.media.format.get("height", "?")],
 		"shown_picture": video.shown_picture(),
+		"network": video.network.snapshot(),
 		"media_details": details, "media_format": video.media.format, # the info page reads both (media_info_page.gd)
 		"codec": str(details.get("codec", "Unknown codec")) + (" · " + I18n.t("Software decoding") if video.software_decode_limited() else ""),
 		"position_ms": video.control.display_position_ms(), "duration_ms": video.control.duration_ms,
@@ -7104,6 +7159,7 @@ func _menu_state() -> Dictionary:
 	result["depth_render"] = _depth_render_mode()
 	result[DepthEdgeSteady.KEY] = DepthEdgeSteady.load_enabled(settings)
 	result[DepthEdgeFade.KEY] = DepthEdgeFade.load_enabled(settings)
+	result[DepthMotion.KEY] = DepthMotion.load_value(settings)
 	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings)
 	result[DepthBackend.KEY] = _depth_backend()
 	result[MatteBackend.KEY] = _matte_backend()
@@ -8122,12 +8178,16 @@ func _sync_cottage(selected: bool, shown: bool, create := true) -> void:
 		cottage.film_library_requested.connect(_open_cottage_films)
 		cottage.pulse.connect(_cottage_pulse)
 		cottage.wand_style = _attic_wand()
+		cottage.style_locked = room_scene_locked
 		cottage.style = _attic_style()
 		cottage.set_seat_lift(_attic_lift(), true)
 		cottage.style_changed.connect(func(style: String):
 			settings.set_value("magic_cottage", "style", style); settings.save(settings_path))
 		add_child(cottage)
-		ShaderWarmup.cover(cottage, "magic_cottage:" + cottage.style)
+		var warm_key: String = "magic_cottage:" + cottage.style
+		# The books open into a model and page targets built on first use: warmed with the room.
+		if shader_warmup and not shader_warmup.warmed(warm_key): cottage.prepare_books()
+		ShaderWarmup.cover(cottage, warm_key)
 	cottage.present(shown)
 	cottage.set_brightness(background.brightness)
 
@@ -9659,6 +9719,26 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		DirAccess.make_dir_recursive_absolute("user://diagnostics")
 		var file := FileAccess.open("user://diagnostics/cast_status.json", FileAccess.WRITE)
 		if file: file.store_string(JSON.stringify(report))
+	elif operation == "co_watch" and OS.is_debug_build() and co_watch != null:
+		# Room tests on an unworn headset: an action, then the room as the menu sees it, with
+		# where each avatar is in the scene's frame and where the viewer's head is.
+		if command.get("action") is Dictionary:
+			co_watch.command(command.action)
+		var report: Dictionary = co_watch.snapshot()
+		report["request"] = str(command.get("request_key", ""))
+		report["background"] = background.choice
+		report["locked"] = room_scene_locked
+		report["placed"] = co_watch._placed
+		var frame: Variant = co_watch.frame()
+		if frame is Transform3D:
+			report["head"] = var_to_str((frame as Transform3D).affine_inverse() * xr_camera.global_position)
+		var avatars := {}
+		for id in co_watch._avatars:
+			avatars[str(id)] = var_to_str(co_watch._avatars[id].head_position())
+		report["avatars"] = avatars
+		DirAccess.make_dir_recursive_absolute("user://diagnostics")
+		var file := FileAccess.open("user://diagnostics/co_watch.json", FileAccess.WRITE)
+		if file: file.store_string(JSON.stringify(report))
 	elif operation == "pip_probe" and OS.is_debug_build():
 		pip_probe_result = preload("res://scripts/video_pip_device_probe.gd").new().run(self, command)
 	elif operation == "menu_nav" and OS.is_debug_build():
@@ -9726,7 +9806,14 @@ func _on_app_action(operation: String, menu: Node3D) -> void:
 ## Settings > Controls > Gestures: sets the eyes aside for this run or takes them back (gaze_pinch.gd).
 func _switch_gaze_pinch(on: bool) -> void:
 	if not gaze_pinch.choose(on): return
+	# Off is saved only once a hand has selected with it (_confirm_hand_pointing).
+	if on: _save_eye_pointing(true)
 	if recent_menu and recent_menu.visible: recent_menu._draw()
+
+func _save_eye_pointing(on: bool) -> void:
+	if bool(settings.get_value("ui", "eye_pointing", true)) == on: return
+	settings.set_value("ui", "eye_pointing", on)
+	settings.save(settings_path)
 
 ## With the eyes set aside, a press on a control of the open menu shows the hands can point.
 func _confirm_hand_pointing(hand: String) -> void:
@@ -9736,8 +9823,9 @@ func _confirm_hand_pointing(hand: String) -> void:
 	var hit: Dictionary = menu.ray_hit(ray[0], ray[1])
 	if hit.is_empty() or not hit.get("enabled", true) or int(hit.get("target", -1)) < 0: return
 	if gaze_pinch.hand_selected(hand_pointers[hand].source if hand_pointers.has(hand) else "controller",
-			hand_pointers[hand].provider if hand_pointers.has(hand) else "") and recent_menu and recent_menu.visible:
-		recent_menu._draw()
+			hand_pointers[hand].provider if hand_pointers.has(hand) else ""):
+		_save_eye_pointing(false)
+		if recent_menu and recent_menu.visible: recent_menu._draw()
 
 ## `trial` makes this restart, and no other launch, try the runtime's hand interaction (hand_trial.gd).
 func _finish_app(restart: bool, trial: bool = false) -> bool:

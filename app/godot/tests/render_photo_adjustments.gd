@@ -100,6 +100,7 @@ func _run() -> void:
 	if not menu._tooltip.get_child(0).text.contains("8.0×"): failures.append("Hover does not show saved magnification")
 	if menu._buttons.any(func(b): return b.target in [Menu.PHOTO_PLUS, Menu.PHOTO_MINUS]): failures.append("Live zoom controls remain on the photo bar")
 	menu.dismiss(); menu.toggle(); menu._activate(11)
+	menu._activate(Menu.PHOTO_BROWSE_GROUP)
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language)
 		for count in [1, 2]:

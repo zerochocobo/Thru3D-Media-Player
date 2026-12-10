@@ -176,7 +176,7 @@ This source follows the fixed release input records, not temporary channel overr
 
 ## Dated release archives
 
-Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.19.13 Android source uses versionCode 156 and the PICO China store build uses 157.
+Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.19.14 Android source uses versionCode 158 and the PICO China store build uses 159.
 
 Public-source builds support saving diagnostic logs locally and sharing them on Wi-Fi. Remote diagnostic upload is disabled in this export.
 
@@ -188,7 +188,7 @@ Normal builds retain the pinned official GeckoView artifact. The optional -Douyi
 
 The pinned MIT Anime4K shaders, their license and embedded coefficients are source, not an external model payload. Run tools/anime4k/Generate-Anime4kGlsl.ps1 to recreate native/xr-layer/anime4k_glsl.h. The converter and optional numerical/GPU harnesses use user-supplied images/frames; no test media, model binary or benchmark capture is included. The project GPL license and upstream MIT notice remain separate.
 
-0.19.13 source follows the shared, hash-checked release inputs. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).
+0.19.14 source follows the shared, hash-checked release inputs. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).
 
 0.19.10 includes MPV patch 0011 (HLS loopback rebasing), FFmpeg patch 0012 (MediaCodec frame rate and VP9 transfer metadata), their source helpers and the frame-rate manifest. Keep patch hashes and input source receipts together; the existing licensing profile remains GPL mpv/FFmpeg with version3 enabled. PICO builds compile the source-only native/pico-input adapter and use the runtime library already on the headset.
 
@@ -203,3 +203,7 @@ The common MPV/FFmpeg receipt includes the revised 0010 non-reference-frame skip
 ## 0.19.13 source scope
 
 The existing seven-file model catalog is unchanged; CPU portrait matting reuses the version-matched RVM graph. Native matting, embedded-video frame policy and AirPlay sender negotiation changes are included as project source. Production scene/download and diagnostic upload endpoints remain removed. Local syntax/fixture checks and the matching release input records do not replace headset, live-server or Mac acceptance.
+
+## 0.19.14 build scope
+
+Runtime source matches the common recorded release inputs; optional co-watch scripts are present because main/scene recovery references them, but co-watch is Debug-only and is not a 0.19.14 Release feature. Native WebRTC libraries, the GDExtension descriptor and private signaling deployment are not distributed; see [optional Debug dependencies](OPTIONAL_DEBUG_ROOMS.md). Public availability checks avoid initializing an absent extension, and room endpoints are local examples. Normal Release export excludes the WebRTC directory. Matting training experiments remain private and do not replace the shipped model.

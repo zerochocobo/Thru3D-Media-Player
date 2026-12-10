@@ -160,6 +160,7 @@ func run() -> void:
 	check(not main.display.applied_passthrough and main._active_background() == main.photo_background and main.display.scenery == main.photo_background.sky, "Photo cutout retains its independent panorama")
 	drag(main, main.photo, "Panorama photo portrait")
 	main.photo_menu.section = 1; main.photo_menu.visible = true; main.photo_menu.refresh()
+	main.photo_menu._activate(main.photo_menu.PHOTO_BACKGROUND_GROUP)
 	check(choose(main.photo_menu, false) and not main._photo_menu_state().alpha_keep_background, "Photo ray toggle updates the global choice")
 	check(main.display.applied_passthrough, "Photo off returns to camera")
 	check(not main._library_settings().alpha_keep_background and not main._menu_state().alpha_keep_background, "Photo change is reflected by global and video settings")

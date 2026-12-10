@@ -18,6 +18,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// A driver that keeps the provider's refusal code when asked for a download URL.
+type cloudPlaybackLinker interface {
+	PlayerLink(context.Context, model.Obj, model.LinkArgs) (*model.Link, error)
+}
+
+var errNoPlaybackURL = errors.New("invalid native playback link")
+
 type cloudPlaybackReader interface {
 	PlayerPlaybackTarget(context.Context, string, string) (model.Obj, error)
 }
@@ -39,6 +46,12 @@ type cloudPlaybackLinks struct {
 	links  map[string]cloudPlaybackLink
 	ahead  atomic.Int32 // Parts being fetched ahead of what any reader of this file wants now.
 	single atomic.Bool  // The provider refused a second connection for this file.
+	// Body bytes the provider has sent for this file, counted where they arrive: parts are
+	// held in memory before the player sees them, so what the player reads is not this.
+	received atomic.Int64
+	// Whether received says what the provider sent: 0 not read yet, 1 yes, 2 no (the driver's
+	// own multi-connection download holds data this proxy never sees arrive).
+	measured atomic.Int32
 }
 type cloudPlaybackLink struct {
 	url            string
@@ -129,7 +142,9 @@ func (lease *cloudPlaybackLease) link(ctx context.Context, header http.Header) (
 		}
 		recovered.link = nil // Only the first ticket; normal expiry/denial refresh stays intact.
 	}
-	if link == nil {
+	if linker, ok := lease.storage.(cloudPlaybackLinker); ok && link == nil {
+		link, err = linker.PlayerLink(ctx, lease.file, model.LinkArgs{Header: providerHeader})
+	} else if link == nil {
 		link, err = lease.storage.Link(ctx, lease.file, model.LinkArgs{Header: providerHeader})
 	}
 	if err != nil {
@@ -137,7 +152,7 @@ func (lease *cloudPlaybackLease) link(ctx context.Context, header http.Header) (
 	}
 	defer link.Close()
 	if link.URL == "" || link.RangeReader != nil {
-		return nil, errors.New("invalid native playback link")
+		return nil, errNoPlaybackURL
 	}
 	upstream, err := url.Parse(link.URL)
 	if err != nil || upstream.Scheme != "http" && upstream.Scheme != "https" || upstream.Host == "" {
@@ -161,6 +176,26 @@ func (lease *cloudPlaybackLease) link(ctx context.Context, header http.Header) (
 		concurrency: link.Concurrency, partSize: link.PartSize}
 	lease.links[ua] = cached
 	return cached.link(), nil
+}
+
+// playbackReceived answers how many body bytes the provider has sent so far for the file behind
+// a playback stream URL, or false when the URL names no live lease.
+func playbackReceived(stream string) (int64, bool) {
+	u, err := url.Parse(stream)
+	if err != nil {
+		return 0, false
+	}
+	parts := strings.Split(u.Path, "/") // "", capability-115 or -archive, lease, name...
+	if len(parts) < 4 || !strings.HasSuffix(parts[1], "-115") && !strings.HasSuffix(parts[1], "-archive") {
+		return 0, false
+	}
+	cloudPlaybackLeases.Lock()
+	lease := cloudPlaybackLeases.items[parts[2]]
+	cloudPlaybackLeases.Unlock()
+	if lease == nil || lease.measured.Load() != 1 {
+		return 0, false
+	}
+	return lease.received.Load(), true
 }
 
 func playback115Proxy(c *gin.Context) {
@@ -230,8 +265,17 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 	writer := &playbackStatusWriter{ResponseWriter: c.Writer, baiduTrace: trace}
 	plain := link.Concurrency == 0 && link.PartSize == 0 && link.RangeReader == nil
 	served := false
+	if plain {
+		lease.measured.CompareAndSwap(0, 1) // Before the body: a long read is asked about while it runs.
+	} else {
+		lease.measured.Store(2)
+	}
 	if plain && !archiveRead && partedPlayback(storage) {
 		served, err = proxyPlaybackParts(writer, c.Request, link, lease.file, lease.cloudPlaybackLinks, trace)
+	}
+	if !served && plain {
+		// One connection passes the body straight through: what is written is what arrived.
+		writer.received = &lease.received
 	}
 	if !served && plain && hedgedPlayback(storage) {
 		err = proxyPlaybackBody(writer, c.Request, link, lease.file)
@@ -259,7 +303,9 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		// A failed part surfaces only as a cancelled read, so its upstream status
 		// is unknown: drop the ticket and let the client's retry fetch a fresh one.
 		// A seek that abandons the read is not a ticket failure.
-		if parted && c.Request.Context().Err() == nil || (status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusGone) && reason != "cdn_connections_limited" && reason != "cdn_rate_limited" {
+		// A connection the download node reset or never accepted (MWHJGPFA) fails the same way
+		// on the same ticket: the client's one retry asks the provider again, which may name another node.
+		if (parted || unreachedOrigin(err)) && c.Request.Context().Err() == nil || (status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusGone) && reason != "cdn_connections_limited" && reason != "cdn_rate_limited" {
 			lease.invalidate(c.Request.Header, selectedURL)
 		}
 		c.Writer.Header().Del("Content-Length") // Set for the parted body that never came.
@@ -283,6 +329,7 @@ type playbackStatusWriter struct {
 	failed     int
 	written    bool
 	baiduTrace *baiduProxyRange
+	received   *atomic.Int64
 }
 
 func (w *playbackStatusWriter) WriteHeader(code int) {
@@ -309,6 +356,9 @@ func (w *playbackStatusWriter) Write(p []byte) (int, error) {
 		w.baiduTrace.bodyWrite(started, n)
 	}
 	w.written = w.written || n > 0
+	if w.received != nil {
+		w.received.Add(int64(n))
+	}
 	return n, err
 }
 

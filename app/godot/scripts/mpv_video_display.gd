@@ -388,6 +388,10 @@ var recent_files := RecentFiles.new()
 var history_enabled := true
 var _web_handoff := false
 var danmaku := preload("res://scripts/bilibili_danmaku.gd").new()
+## What the network source delivers while this video plays (network_stats.gd).
+var network := preload("res://scripts/network_stats.gd").new()
+## Reading ahead is stopped for a speed test (pause_for_speed_test).
+var _read_hold := false
 var _history_started := false
 var _file_permission_persisted := false
 var _history_save_ms := 0
@@ -1015,6 +1019,8 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_keep_interleave_during_close = network_interleave
 	close_video()
 	_keep_interleave_during_close = false
+	# After the old session is gone: closing it ends its own measurement.
+	network.begin(uri, source_location)
 	if not pip.reopening and not _aspect_lock_applies():
 		video_aspect_preset = "original"
 		video_aspect_factor = 1.0
@@ -1289,6 +1295,8 @@ func _unbind() -> void:
 
 func close_video() -> void:
 	danmaku.close()
+	network.finish()
+	_read_hold = false # the hold belongs to the session that is closing
 	_cast_speed_pending = false
 	_cast_auto_depth_pending = false
 	_remember_last_mode()
@@ -3982,6 +3990,48 @@ func loading_caption() -> String:
 		if speed.is_valid_float(): status.bytes_per_second = float(speed)
 	return Loading.caption(status)
 
+## What the player's own proxy says about a source read through it (cloud drives): "bytes", the
+## count of what it has handed on so far (mpv's input rate there also counts data mpv already
+## holds), "rate" in bytes per second, and "waiting" while a request to the source has no answer
+## yet or a reader waits on a body that has stopped, and "source_bytes", the count of what the drive itself has sent where the cloud core keeps
+## one. Keys are missing where the proxy has no such counter; {} without a proxy.
+func _network_origin() -> Dictionary:
+	if not PlatformMethods.supports(platform, "get_mpv_loading_status"): return {}
+	var json := JSON.new()
+	if json.parse(str(platform.get_mpv_loading_status(media.session_id))) != OK or not json.data is Dictionary: return {}
+	var result := {}
+	var rate: Variant = json.data.get("bytes_per_second")
+	var bytes: Variant = json.data.get("bytes")
+	if (rate is int or rate is float) and (bytes is int or bytes is float):
+		result["rate"] = float(rate); result["bytes"] = float(bytes)
+	var read: Variant = json.data.get("read")
+	if read is Dictionary and (read.get("origin_waiting") is int or read.get("origin_waiting") is float):
+		# No answer yet, or an answer whose body has stopped while a reader waits on it.
+		var reading: Variant = read.get("origin_reading")
+		result["waiting"] = float(read.origin_waiting) > 0 or ((reading is int or reading is float) and float(reading) > 0)
+	if read is Dictionary and (read.get("origin_received_bytes") is int or read.get("origin_received_bytes") is float):
+		result["source_bytes"] = float(read.origin_received_bytes)
+	return result
+
+## Pauses and stops reading ahead, so an internet speed test has the line to itself; reading
+## resumes with playback.
+func pause_for_speed_test() -> void:
+	pause_playback()
+	if not network.active() or not media.accepts(media.session_id) or not PlatformMethods.supports(platform, "set_mpv_read_hold"): return
+	_read_hold = bool(platform.set_mpv_read_hold(media.session_id, true))
+
+## The network source's readings once a second, and the end of a speed test's read hold.
+func _poll_network(now_ms: int) -> void:
+	if network.active() and media.accepts(media.session_id):
+		var read_details: Variant = media.playback.get("details", {})
+		# A film that played to its end and stays on its last frame is no longer being measured.
+		var finished: bool = media.state == "ended"
+		if finished: network.report(false)
+		network.step(now_ms, read_details if read_details is Dictionary else {}, requested_play and not finished, control.duration_ms, platform, _network_origin)
+	if _read_hold and requested_play:
+		_read_hold = false
+		if media.accepts(media.session_id) and PlatformMethods.supports(platform, "set_mpv_read_hold"): platform.set_mpv_read_hold(media.session_id, false)
+
 func _poll_loading(now_ms: int) -> void:
 	var buffering := requested_play and str(media.playback.get("details", {}).get("paused_for_cache", "no")) == "yes"
 	if not buffering: _buffering_started_ms = 0
@@ -4717,6 +4767,7 @@ func _process_frame(_delta: float) -> void:
 	narration.apply()
 	listening.tick()
 	_poll_loading(Time.get_ticks_msec())
+	_poll_network(Time.get_ticks_msec())
 	if disc.poll(platform, media.session_id if media.accepts(media.session_id) else 0, Time.get_ticks_msec()): changed.emit()
 	_poll_disc_menu(Time.get_ticks_msec())
 	_apply_disc_tracks()

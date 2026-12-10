@@ -2,6 +2,7 @@ package cloudcore
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -279,4 +280,90 @@ func TestBaiduTicketExpiringDuringPartsIsNotAConnectionLimit(t *testing.T) {
 	if lease.single.Load() || lease.ahead.Load() != 0 || len(lease.links) != 0 {
 		t.Fatal("expired ticket remembered as a connection limit", lease.single.Load(), lease.ahead.Load(), len(lease.links))
 	}
+}
+
+// What the player has read is not what the drive has sent: parts wait in memory. The count the
+// network speed readout uses is taken where the drive's bytes arrive.
+func TestPlaybackReceivedCountsWhatTheProviderSent(t *testing.T) {
+	asked := func(uri string) string {
+		t.Helper()
+		answer, err := Request("POST", "/playback-received", `{"stream":"http://127.0.0.1:1`+uri+`"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return answer
+	}
+	origin := &partOrigin{bytesPerSecond: 512 << 10}
+	handler, uri, lease := partFixture(t, origin, "BaiduNetdisk")
+	if asked(uri) != `{"code":404}` {
+		t.Fatal("a lease nobody has read was measured", asked(uri))
+	}
+	wantPlayed(t, readParts(handler, uri, "bytes=777-"), origin.payload, 777)
+	if want := fmt.Sprintf(`{"code":200,"bytes":%d}`, len(origin.payload)-777); origin.peak.Load() < 2 || asked(uri) != want {
+		t.Fatal("parted read miscounted", asked(uri), want, origin.peak.Load())
+	}
+	readParts(handler, uri, "bytes=10-100000") // Too short to split: one connection, passed through.
+	if got := lease.received.Load(); got != int64(len(origin.payload)-777+99991) {
+		t.Fatal("plain read miscounted", got)
+	}
+	// A reader that leaves early: the parts fetched ahead still came over the network.
+	slow := &partOrigin{bytesPerSecond: 256 << 10}
+	handler, uri, lease = partFixture(t, slow, "BaiduNetdisk")
+	r := httptest.NewRequest(http.MethodGet, uri, nil)
+	ctx, cancel := context.WithCancel(r.Context())
+	r = r.WithContext(ctx)
+	r.Header.Set("User-Agent", "fixture-player")
+	r.Header.Set("Range", "bytes=0-")
+	w := &countingRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { handler.ServeHTTP(w, r); close(done) }()
+	for w.sent.Load() < 96<<10 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if got, sent := lease.received.Load(), w.sent.Load(); got <= sent {
+		t.Fatal("bytes held ahead of the reader were not counted", got, sent)
+	}
+	// The drive refuses a second connection: the rest comes over one, and is counted as it comes.
+	refused := &partOrigin{bytesPerSecond: 1 << 20}
+	refused.before = func(w http.ResponseWriter, _ *http.Request, active, _ int32) bool {
+		if active > 1 {
+			w.WriteHeader(http.StatusForbidden)
+		}
+		return active > 1
+	}
+	handler, uri, lease = partFixture(t, refused, "BaiduNetdisk")
+	midway := make(chan int64, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		midway <- lease.received.Load()
+	}()
+	wantPlayed(t, readParts(handler, uri, "bytes=5-"), refused.payload, 5)
+	if got, during := lease.received.Load(), <-midway; !lease.single.Load() || got != int64(len(refused.payload)-5) || during <= 64<<10 || during >= got {
+		t.Fatal("the single-connection rest was not counted as it arrived", got, during, len(refused.payload)-5)
+	}
+	// A driver that downloads over its own connections: this proxy does not see its bytes arrive.
+	own := &partOrigin{}
+	own.payload = make([]byte, 300<<10)
+	upstream := httptest.NewServer(own)
+	t.Cleanup(upstream.Close)
+	d := &playbackProxyFixture{origin: upstream.URL, partSize: 64 << 10}
+	handler, uri, lease = playbackRecoveryHandler(t, d, &model.Object{ID: "9", Name: "film.mp4", Size: int64(len(own.payload)), Modified: time.Unix(0, 0)})
+	if w := readParts(handler, uri, "bytes=0-"); w.Code != http.StatusPartialContent && w.Code != http.StatusOK || asked(uri) != `{"code":404}` || lease.received.Load() != 0 {
+		t.Fatal("a driver's own download was given a source count", w.Code, asked(uri), lease.received.Load())
+	}
+	if asked("/recovery-115/none/film.mp4") != `{"code":404}` || asked("/elsewhere/x/film.mp4") != `{"code":404}` {
+		t.Fatal("an unknown stream was answered")
+	}
+}
+
+type countingRecorder struct {
+	*httptest.ResponseRecorder
+	sent atomic.Int64
+}
+
+func (w *countingRecorder) Write(p []byte) (int, error) {
+	w.sent.Add(int64(len(p)))
+	return len(p), nil
 }

@@ -1,6 +1,6 @@
 # External scene and experience resources
 
-This is a source release. Runtime code follows the hash-checked 0.19.13 release inputs. The earlier mixed-generation release retains its [0.19.7 source correspondence](source-snapshots/0.19.7.json). Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
+This is a source release. Runtime code follows the hash-checked 0.19.14 release inputs. The earlier mixed-generation release retains its [0.19.7 source correspondence](source-snapshots/0.19.7.json). Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
 
 ## Wizard’s Attic
 
@@ -78,3 +78,7 @@ Supply `res://assets/wands/wands.res` and `res://assets/wands/wands.png` separat
 ## 0.19.4 attic-style payloads
 
 Supply the eleven catalogued styles under `res://environments/magic_cottage/skins/<style>/`: each needs `room.res`, its material JPG files and `preview.jpg`, with matching Godot imports. These 67 additional room, texture and preview files are excluded. The catalog, view shaders and procedural Blender/packing recipes are included. See [scenery preparation](SCENERY.md) for the build entry point, separately supplied master/texture requirements and CJK font selection. Imported personal models, pictures, layouts and source collections remain private runtime data.
+
+## Optional Debug WebRTC
+
+The source-only co-watch scaffold additionally lists three separately supplied Debug dependencies (two native libraries and their descriptor). They are optional for this Release snapshot, not substitutes for model/scene inputs. Exact input hashes and the source/data boundary are described in [optional Debug dependencies](OPTIONAL_DEBUG_ROOMS.md).

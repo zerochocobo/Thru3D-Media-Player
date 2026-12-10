@@ -19,8 +19,8 @@ extends RefCounted
 ## its hand travel, and decide the pinch only where the runtime gives no click.
 ## The log tells the whole run: start, permission, first gaze, and a summary every minute.
 ##
-## The eyes can be set aside for the rest of a run (Settings > Controls > Gestures, `choose`); the next
-## start has them again. Nothing restarts: the gaze is simply not read, and a hand points by itself
+## The eyes can be set aside (Settings > Controls > Gestures, `choose`), and the choice is kept for
+## later starts once a hand has selected with it (`start`'s `aside`). Nothing restarts: the gaze is simply not read, and a hand points by itself
 ## with its own joint ray (hand_pointer.gd, what 0.18.10 pointed with on this headset) and PICO's
 ## click. The runtime's own hand aim is not used for that: KDEABEGK's recording shows it leaving the
 ## eye. Whether a raised hand then points well enough on a Space Pro is not known, and its user may
@@ -140,7 +140,9 @@ var _filter := 0.0
 ## The current minute.
 var _minute := {}
 
-func start(plugin: Object, pico: bool) -> void:
+## `aside`: the eyes were set aside in an earlier run and a hand selected then (main.gd saves that), so
+## this run starts with the hands pointing and waits for nothing.
+func start(plugin: Object, pico: bool, aside := false) -> void:
 	if not (pico and PlatformMethods.supports(plugin, "gaze_pinch_state")): return
 	_plugin = plugin
 	var reported := int(plugin.gaze_pinch_state())
@@ -150,6 +152,10 @@ func start(plugin: Object, pico: bool) -> void:
 	_minute = _fresh_minute()
 	var granted := _granted()
 	Log.record("gaze_pinch", {"phase": "start", "enabled": state == ON, "system_pinch": system_pinch, "permission": granted})
+	if aside and state == ON:
+		paused = true
+		_hand_confirmed = true
+		Log.record("gaze_pinch", {"phase": "paused", "reason": "saved", "ms": 0})
 	if granted: return
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree: tree.on_request_permissions_result.connect(_permission_result)
@@ -175,7 +181,7 @@ func active() -> bool: return state == ON and not paused
 ## The settings page has a switch wherever the eyes can point in this run.
 func offered() -> bool: return state == ON
 
-## Sets the eyes aside for this run, or takes them back. True when that changed anything.
+## Sets the eyes aside, or takes them back. True when that changed anything.
 func choose(on: bool, reason := "user") -> bool:
 	if state != ON or paused != on: return false
 	if not _minute.is_empty() and _minute.frames > 0: _flush()

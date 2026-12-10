@@ -80,6 +80,7 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
                 }
                 return register(WebVideoLiveHls(local, track.url, track.headers,
                     { uri -> if (uri == track.url) track.headers else contextHeaders },
+                    tencentTs = descriptor.page.site == "tencent_sports_live",
                     validateInitialization = { WebVideoBilibiliLive.checkInitialization(track, it, acceptsLive) })).prepare()
             }
             // Deliberately fail an expired lease. Refresh must first prove byte identity; silently

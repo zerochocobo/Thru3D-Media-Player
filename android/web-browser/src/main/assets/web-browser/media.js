@@ -204,7 +204,7 @@
   const syncTencentButton = target => {
     if (typeof Thru3DPlayButton === 'undefined') return;
     // Keep the action outside ThumbPlayer's managed child tree and event root.
-    const box = target?.video.closest?.('#main-player');
+    const box = target && !Thru3DTencent.sportsPage(location.href) && target.video.closest?.('#main-player');
     const mount=document.fullscreenElement||document.body;
     if (!tencentEnabled || !target?.video.isConnected || !box || !mount) {tencentButton?.dispose();tencentButton=null;return;}
     const old=tencentButton?.target;
@@ -1125,6 +1125,12 @@
     try { networkPort?.postMessage({ type: "context", page: location.href, enabled: networkEnabled, bilibili: bilibiliEnabled, douyin: douyinEnabled, weibo: weiboEnabled, tencent:tencentEnabled, mango:mangoEnabled, migu:miguEnabled, cctv:cctvEnabled, youku:youkuEnabled, iqiyi:iqiyiEnabled, niconico:niconicoEnabled, niconico_rendered:niconicoRendered, twitch:twitchEnabled, tiktok:tiktokEnabled, instagram:instagramEnabled, ted:tedEnabled, redbull:redbullEnabled, streamable:streamableEnabled, reddit:redditEnabled,naver:naverEnabled, archive:archiveEnabled, odysee:odyseeEnabled, dailymotion:dailymotionEnabled, reset }); } catch (_) {}
   };
   const mediaEpoch = new WeakMap();
+  const hongguoControl = typeof Thru3DHongguo !== 'undefined' && window === window.top &&
+    location.origin === Thru3DHongguo.origin ? Thru3DHongguo.create(() => {
+      if (closed || suspended || pauseLease || !networkEnabled || document.hidden) return null;
+      const video = Thru3DHongguo.current([...videos.keys()].filter(v => !encrypted.has(v)), network);
+      return video && {video, generation:mediaEpoch.get(video)?.id};
+    }, () => changed()) : null;
   const connectNetwork = () => {
     network = [];
     tencentData = [];mangoData=[];mangoCapture={};miguGraph=[];cctvGraph=[];
@@ -1270,6 +1276,19 @@
       return false;
     });
     const live = ordered.map(([v]) => v).filter(v => !v.ended && (v.currentSrc || v.readyState > 0));
+    const hongguo = hongguoControl?.sync();
+    let sportsVideo = null;
+    if (location.origin === 'https://sports.qq.com' && location.pathname === '/kbsweb/live-player.htm') {
+      try {
+        // A match can host several widgets. Only the currently mounted match player owns its requests.
+        const frame = window.frameElement;
+        const shown = live.filter(v => v.closest('.txp_videos_container') && v.readyState >= 2 && v.played.length &&
+          !encrypted.has(v) && !v.mediaKeys && Thru3DPlayButton.visible(v));
+        if (window.parent === window.top && window.parent.location.origin === location.origin &&
+            window.parent.location.pathname === '/kbsweb/game.htm' && frame?.isConnected && frame.src === location.href &&
+            shown.length === 1) sportsVideo = shown[0];
+      } catch (_) {}
+    }
     const hasSeparateAudio = networkEnabled && document.querySelector("audio") !== null;
     if(niconicoEnabled&&typeof Thru3DNiconicoPlayer!=='undefined'&&typeof Thru3DNiconicoPlayer.declaration==='function'){
       const declared=live.filter(v=>!encrypted.has(v)&&v.videoWidth>0&&Thru3DNiconico.visible(v))
@@ -1335,6 +1354,11 @@
       let requests = protectedMedia || !(networkEnabled || bilibiliEnabled || douyinEnabled || weiboEnabled || tencentEnabled || mangoEnabled || youkuEnabled || niconicoEnabled || twitchEnabled || tiktokEnabled || instagramEnabled || tedEnabled || redbullEnabled || naverEnabled || redditEnabled || streamableEnabled || archiveEnabled || odyseeEnabled || dailymotionEnabled) ? [] : network.filter(c => c.url === currentSource || c.original_url === currentSource ||
         currentSource.startsWith('blob:') && (bilibiliEnabled ? primary === video :
           douyinEnabled ? !!douyinOwner : niconicoEnabled ? niconicoPrimary===video : youkuEnabled ? youkuPrimary===video : mangoEnabled ? mangoPrimary===video&&c.at>=epoch.since : tencentEnabled ? !!video.closest?.('#main-player .txp_videos_container') && c.at >= epoch.since : !weiboEnabled && live.length === 1 && c.at >= epoch.since));
+      if(tencentEnabled && !protectedMedia && Thru3DTencent.sportsPage(location.href)){
+        // The replay preloader shares the frame. The declared rendition and the
+        // mounted player's VID, duration and dimensions determine which requests belong to it.
+        requests=network.filter(c=>c.kind==='segment'||c.kind==='file');
+      }
       const tiktokDeclaration=tiktokEnabled&&!protectedMedia?Thru3DTikTok.read(video,location.href):null;
       if(tiktokEnabled)requests=tiktokDeclaration?network.filter(c=>c.kind==='file'&&tiktokDeclaration.urls.includes(c.url)):[];
       if(instagramEnabled)requests=Thru3DInstagram.read(video,location.href)?network.filter(c=>c.kind==='file'):[];
@@ -1512,6 +1536,8 @@
       const iqiyiClicked=!!iqiyi&&iqiyiChoice?.video===video&&iqiyiChoice.source===currentSource&&iqiyiChoice.epoch===epoch.id&&
         iqiyiChoice.key===iqiyi.id+':'+iqiyi.revision&&Date.now()-iqiyiChoice.at<15000;
       items.push({ id: videos.get(video), width: video.videoWidth, height: video.videoHeight,
+        ...(hongguo?.video === video ? {hongguo_ready:true, hongguo_request:hongguo.request} : {}),
+        ...(sportsVideo === video ? {sports_player:true} : {}),
         fullscreen: fullscreen(video) || !!owner && fullscreen(owner),
         source: !protectedMedia ? (resource ? resource.source : /^https?:\/\//i.test(video.currentSrc || '') ? video.currentSrc : '') : '',
         server_headers: !protectedMedia && resource?.plex ? resource.headers : undefined,
@@ -1853,7 +1879,8 @@
       }
       const enabled = message.enabled === true;
       if (tencentPolicyAt === null) tencentPolicyAt = performance.now();
-      const tencent = message.tencent === true && typeof Thru3DTencent !== 'undefined' && !!Thru3DTencent.page(location.href);
+      const tencent = typeof Thru3DTencent !== 'undefined' && !!Thru3DTencent.page(location.href) &&
+        (message.tencent === true || enabled && !!Thru3DTencent.sportsPage(location.href));
       if (tencent !== tencentEnabled) { tencentEnabled=tencent;tencentData=[];tencentCapture={};tencentShape=[];tencentEnvelopes=[];network=[];networkContext(true);changed(); }
       const cctv = message.cctv===true && !!cctvPage();
       cctvActionEnabled = cctv;
@@ -2289,6 +2316,7 @@
     } else if (message?.action === "snapshot") send(message.snapshot_request);
     });
     port.onDisconnect.addListener(() => { if (port === connection) {
+      hongguoControl?.clear();
       directReturn.clear();
       closed = true; pauseLease = null; weiboChoice = null; bilibiliChoice=null;mangoChoice=null;
       mangoButton?.dispose();mangoButton=null;

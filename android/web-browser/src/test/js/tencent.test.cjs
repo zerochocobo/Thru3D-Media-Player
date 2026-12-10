@@ -46,6 +46,33 @@ test('same-size prefetch metadata cannot replace the public current identity or 
   assert.equal(T.binding(player(),[a,{...a,revision:'new'}],[request],doc),null);
 });
 
+test('sports clips and match replays bind only the visible played video on its official route',()=>{
+  context.Thru3DPlayButton={visible:v=>v.visible!==false};
+  const clip='https://v.sports.qq.com/#/page/'+id;
+  const replay='https://sports.qq.com/kbsweb/video-player.htm?vid='+id;
+  const parent={location:{origin:'https://sports.qq.com',pathname:'/kbsweb/game.htm'}};
+  const top={};top.top=top;
+  const child={top:parent,parent,location:{href:replay},frameElement:{isConnected:true,src:replay}};
+  const data=T.normalize(raw(),id);
+  for(const [route,win] of [[clip,top],[replay,child]]){
+    let visible=[];
+    const v={...player(),readyState:4,played:{length:1},ownerDocument:{defaultView:win,querySelectorAll:()=>visible}};
+    visible=[v];assert.equal(T.binding(v,[data],[request],route).id,id);
+    assert.equal(T.binding(v,[data],[],route),null);
+    assert.equal(T.binding(v,[data],[request],route.replace(id,'x1111111111')),null);
+    visible.push({...v});assert.equal(T.binding(v,[data],[request],route),null);
+    visible[1].visible=false;assert(T.binding(v,[data],[request],route));
+    v.played.length=0;assert.equal(T.binding(v,[data],[request],route),null);
+    v.played.length=1;v.mediaKeys={};assert.equal(T.binding(v,[data],[request],route),null);
+    v.mediaKeys=null;v.visible=false;assert.equal(T.binding(v,[data],[request],route),null);
+  }
+  for(const url of [clip.replace('.qq.com','.qq.com.example'),replay+'&vid='+id,replay+'#stale',clip+'/extra'])
+    assert.equal(T.sportsPage(url),null);
+  const v={...player(),readyState:4,played:{length:1},ownerDocument:{defaultView:child,querySelectorAll:()=>[v]}};
+  child.frameElement.isConnected=false;assert.equal(T.binding(v,[data],[request],replay),null);
+  child.frameElement.isConnected=true;parent.location.pathname='/other';assert.equal(T.binding(v,[data],[request],replay),null);
+});
+
 test('HLS readiness rejects the observed extra-ad timeline difference before native selection',()=>{
   const r=raw(),v=r.vl.vi[0];v.td=1948.31;r.preview=0;
   v.ul={ui:[{url:'https://related-cdn.example/hls/current.m3u8'}],m3u8:'#EXTM3U\n#EXTINF:23.358,\nad.ts\n#EXTINF:1948.31,\ncontent.ts\n#EXT-X-ENDLIST\n'};

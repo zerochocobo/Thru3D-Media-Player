@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/OpenListTeam/115-sdk-go"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
@@ -36,6 +38,7 @@ type playbackProxyFixture struct {
 	rotating   bool
 	expiration *time.Duration
 	partSize   int
+	refusal    error
 }
 
 func (d *playbackProxyFixture) Config() driver.Config {
@@ -63,6 +66,9 @@ func (d *playbackProxyFixture) Link(_ context.Context, obj model.Obj, args model
 		return nil, errors.New("wrong identity or user agent")
 	}
 	ticket := d.links.Add(1)
+	if d.refusal != nil {
+		return nil, d.refusal
+	}
 	origin := d.origin
 	if d.rotating {
 		origin += "?ticket=" + strconv.Itoa(int(ticket))
@@ -333,6 +339,73 @@ func TestPlaybackGatewayStatusIsPreservedWithoutDiscardingAValidLink(t *testing.
 	}
 }
 
+func TestPlaybackDroppedConnectionDiscardsTheTicketForTheRetry(t *testing.T) {
+	// MWHJGPFA: the download server took the connection and reset it before any response.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			conn.(*net.TCPConn).SetLinger(0)
+			conn.Close()
+		}
+	}()
+	d := &playbackProxyFixture{origin: "http://" + listener.Addr().String() + "/film"}
+	file := &model.Object{ID: "9", Name: "film.mp4", Size: 1000, Modified: time.Unix(0, 0)}
+	handler, uri, lease := playbackRecoveryHandler(t, d, file)
+	for i := 1; i <= 2; i++ {
+		w := playbackRecoveryRequest(handler, uri)
+		class := w.Header().Get("X-Thru3D-Read-Error")
+		if w.Code != 502 || w.Header().Get("X-Thru3D-Read-Step") != "proxy" || !unreachedOriginClass(class) {
+			t.Fatal("dropped connection mislabelled", w.Code, w.Header())
+		}
+		if len(lease.links) != 0 || int(d.links.Load()) != i {
+			t.Fatal("retry would reuse the ticket of the server that dropped it", len(lease.links), d.links.Load())
+		}
+	}
+}
+
+func unreachedOriginClass(class string) bool {
+	return class == "reset" || class == "eof" || class == "network"
+}
+
+func TestPlaybackLinkRefusalReportsTheProviderCodeOnly(t *testing.T) {
+	for _, test := range []struct {
+		refusal error
+		class   string
+		code    string
+	}{
+		{fmt.Errorf("failed get link /private/film.mp4: %w", &sdk.Error{Code: 40140125, Message: "private text"}), "provider", "40140125"},
+		{fmt.Errorf("link: %w", playbackCodedRefusal(43010)), "provider", "43010"},
+		{errors.New("provider said no"), "other", ""},
+	} {
+		d := &playbackProxyFixture{origin: "http://127.0.0.1:1", refusal: test.refusal}
+		file := &model.Object{ID: "9", Name: "film.mp4", Size: 1000, Modified: time.Unix(0, 0)}
+		handler, uri, _ := playbackRecoveryHandler(t, d, file)
+		w := playbackRecoveryRequest(handler, uri)
+		if w.Code != 502 || w.Header().Get("X-Thru3D-Read-Step") != "link" || w.Header().Get("X-Thru3D-Read-Error") != test.class ||
+			w.Header().Get("X-Thru3D-Provider-Code") != test.code || w.Body.Len() != 0 {
+			t.Fatal("link refusal mislabelled", w.Code, w.Header())
+		}
+		for _, values := range w.Header() {
+			if strings.Contains(strings.Join(values, " "), "private") {
+				t.Fatal("refusal text left the core")
+			}
+		}
+	}
+}
+
+type playbackCodedRefusal int
+
+func (e playbackCodedRefusal) Error() string     { return "refused" }
+func (e playbackCodedRefusal) ProviderCode() int { return int(e) }
+
 func TestPlaybackIdleLinkRefreshKeepsObjectAndRange(t *testing.T) {
 	payload := bytes.Repeat([]byte("0123456789abcdef"), 32)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -587,13 +660,19 @@ func TestReadErrorClassKeepsOnlyTheKind(t *testing.T) {
 	}{
 		{nil, ""},
 		{dial(&net.DNSError{Err: "no such host", Name: "cdn.example", IsNotFound: true}), "dns"},
-		{dial(syscall.ECONNREFUSED), "connect"},
+		{dial(syscall.ECONNREFUSED), "refused"},
+		{dial(syscall.ENETUNREACH), "unreachable"},
+		{dial(errors.New("no route")), "connect"},
 		{fmt.Errorf("get link: %w", context.DeadlineExceeded), "timeout"},
 		{context.Canceled, "canceled"},
 		{fmt.Errorf("http request failure,status: %w", cloudnet.HttpStatusCodeError(500)), "http"},
 		{&url.Error{Op: "Get", URL: "https://cdn.example", Err: x509.UnknownAuthorityError{}}, "tls"},
 		{&url.Error{Op: "Get", URL: "https://cdn.example", Err: io.ErrUnexpectedEOF}, "eof"},
-		{&net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}, "network"},
+		{&net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, "reset"},
+		{&net.OpError{Op: "write", Net: "tcp", Err: syscall.EPIPE}, "pipe"},
+		{&net.OpError{Op: "read", Net: "tcp", Err: errors.New("use of closed network connection")}, "network"},
+		{fmt.Errorf("link: %w", &sdk.Error{Code: 40140125, Message: "private"}), "provider"},
+		{errNoPlaybackURL, "no_url"},
 		{pkgerrors.WithMessage(errs.ObjectNotFound, "failed to get file"), "not_found"},
 		{errors.New("provider said no"), "other"},
 	} {

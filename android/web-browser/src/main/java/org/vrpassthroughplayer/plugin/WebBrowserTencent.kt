@@ -68,7 +68,7 @@ object WebBrowserTencent {
     }.getOrNull()
 
     fun metadata(item: JSONObject,currentPage: String): JSONObject? = runCatching {
-        val p = route(currentPage) ?: return null
+        val p = route(currentPage) ?: WebBrowserTencentSports.vodId(currentPage)?.let { Page(it, "") } ?: return null
         require(item.optString("frame") == currentPage && !item.optBoolean("protected"))
         val data = item.getJSONObject("tencent")
         require(data.toString().length <= 192 * 1024 && data.optBoolean("clear") && data.optBoolean("full"))

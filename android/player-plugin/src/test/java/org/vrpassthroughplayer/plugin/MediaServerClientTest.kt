@@ -172,6 +172,46 @@ class MediaServerClientTest {
             }
         }
     }
+    /** A server that answers 206, sends one byte and stops: no request is waiting, a reader is. */
+    @Test fun bodyStoppedMidwayReadsAsWaitingOnTheServer() {
+        val bytes = ByteArray(10) { it.toByte() }
+        val go = java.util.concurrent.CountDownLatch(1)
+        val server = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val pool = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
+        pool.execute { while (!server.isClosed) {
+            val peer = try { server.accept() } catch (_: Exception) { break }
+            pool.execute { runCatching { peer.use {
+                val input = peer.getInputStream(); var range = ""
+                while (true) {
+                    val line = StringBuilder()
+                    while (true) { val b = input.read(); if (b < 0 || b == 10) break; line.append(b.toChar()) }
+                    val text = line.toString().trim(); if (text.isEmpty()) break
+                    if (text.lowercase().startsWith("range:")) range = text.substringAfter('=')
+                }
+                val start = range.substringBefore('-').toInt(); val end = range.substringAfter('-').toIntOrNull() ?: bytes.lastIndex
+                val out = peer.getOutputStream()
+                out.write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $start-$end/${bytes.size}\r\nContent-Length: ${end - start + 1}\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n".toByteArray())
+                out.write(bytes, start, 1); out.flush()
+                if (end > start) { go.await(); out.write(bytes, start + 1, end - start); out.flush() }
+            } } }
+        } }
+        try {
+            val url = "http://127.0.0.1:${server.localPort}"
+            HttpRangeStreamSource(MediaServerAccount("id", "test", url, "fixture-key")) { MediaStreamLink(URI(url), "identity") }.use { source ->
+                source.open().use { reader ->
+                    val buffer = ByteArray(10)
+                    assertEquals(1, reader.read(2, buffer, 10)) // Skips two bytes of a wider range, or starts at 2: either way the body then stops.
+                    val rest = pool.submit<Int> { reader.read(3, buffer, 7) }
+                    var seen = emptyMap<String, Long>()
+                    for (attempt in 0 until 200) { seen = source.readSnapshot(); if (seen["origin_reading"] == 1L) break; Thread.sleep(10) }
+                    assertEquals(1L, seen["origin_reading"]); assertEquals(0L, seen["origin_waiting"])
+                    go.countDown()
+                    assertTrue(rest.get(5, java.util.concurrent.TimeUnit.SECONDS) > 0)
+                    assertEquals(0L, source.readSnapshot()["origin_reading"])
+                }
+            }
+        } finally { go.countDown(); server.close(); pool.shutdownNow() }
+    }
     @Test fun ignoresRangeAndInvalidContentFailBeforePublication() {
         for ((status, headers) in listOf(200 to "", 206 to "Content-Range: bytes 1-1/10\r\n", 206 to "Content-Range: bytes 0-0/10\r\nContent-Type: text/html\r\n")) {
             Fixture { _, _, _ -> Reply(status, headers, byteArrayOf(1)) }.use { fixture ->

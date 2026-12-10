@@ -175,7 +175,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
                 else->error("source_unavailable")
             }
             prepare(resolved)
-            val ca=MpvTlsTrust.prepare(app)
+            val ca=MpvTlsTrust.forInput(app,path)
             var through=-100.0;var coverFrom=0.0;var readerFrom=0.0
             val began=System.nanoTime();val initial=cache.coveredSeconds(job.spec.duration)
             while(!shouldStop(job) && !cache.analyzed(job.spec.duration)){

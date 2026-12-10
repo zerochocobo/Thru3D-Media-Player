@@ -2,6 +2,171 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.14",
+      "date": "2026-12-10",
+      "title": {
+        "zh": "深度补帧、网络信息与播放改善",
+        "zh_Hant": "深度補幀、網路資訊與播放改善",
+        "en": "Depth interpolation, network stats, and playback improvements",
+        "ja": "深度の補間、ネットワーク情報、再生の改善"
+      },
+      "items": [
+        {
+          "id": "video-web-depth-interpolation",
+          "text": {
+            "zh": "视频和网页 2D 转 3D 新增「深度补帧」，可选运动跟随、轮廓贴边或融合，也可关闭。默认融合，让立体深度更贴合运动画面。",
+            "zh_Hant": "影片和網頁 2D 轉 3D 新增「深度補幀」，可選運動跟隨、輪廓貼邊或融合，也可關閉。預設為融合，讓立體深度更貼合運動畫面。",
+            "en": "Depth interpolation is now available for 2D-to-3D video and web pages. Choose Follow motion, Fit outlines, Blend, or Off. Blend is the default and helps the depth follow moving content.",
+            "ja": "動画とウェブの2D→3D変換に「深度の補間」を追加しました。「動きに追従」「輪郭に合わせる」「ブレンド」「オフ」から選べます。既定のブレンドで、動きのある映像に深度が追従しやすくなります。"
+          }
+        },
+        {
+          "id": "network-playback-stats",
+          "text": {
+            "zh": "网络播放信息页新增读取速度、缓冲和 Wi-Fi 状态。「设置 → 常规」加入「测试外网速度」，诊断日志也会记录网络读取情况。",
+            "zh_Hant": "網路播放資訊頁新增讀取速度、緩衝和 Wi-Fi 狀態。設定 → 一般加入「測試外網速度」，診斷記錄也會記下網路讀取情況。",
+            "en": "Network playback now shows read speed, buffering, and Wi-Fi status on the Info page. Settings → General adds Test internet speed. Network read statistics are also included in diagnostic logs.",
+            "ja": "ネットワーク再生の情報ページに読み込み速度、バッファー、Wi-Fiの状態を表示します。「設定 → 一般」に「インターネット速度をテスト」を追加し、診断ログにもネットワークの読み込み状況を記録します。"
+          }
+        },
+        {
+          "id": "hongguo-short-drama-web",
+          "text": {
+            "zh": "网页精选新增红果短剧和腾讯体育。兼容的短剧、赛事直播、回放和集锦可用「播放（Beta）」转入内置播放器。点播支持跳转，返回网页时保留进度。",
+            "zh_Hant": "網頁精選新增紅果短劇和騰訊體育。相容的短劇、賽事直播、重播和精華可用「播放（Beta）」切換至內建播放器。隨選影片支援跳轉，返回網頁時會保留進度。",
+            "en": "Featured sites now include Hongguo Short Drama and Tencent Sports. Play (Beta) opens compatible episodes, live matches, replays, and highlights in the built-in player. On-demand videos support seeking and keep their position when you return to the page.",
+            "ja": "おすすめサイトに「紅果短劇」と「テンセントスポーツ」を追加しました。対応するエピソード、試合のライブ配信、見逃し配信、ハイライトを「再生（Beta）」で内蔵プレーヤーに切り替えられます。オンデマンド動画はシークに対応し、ページに戻っても再生位置を保持します。"
+          }
+        },
+        {
+          "id": "pico-eye-pointing-preference",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO Space Pro 在「设置 → 操作 → 手势」单独显示「眼动操作」开关。点「关」后有 20 秒倒计时，用手或手柄点「确认关闭」即可保存，下次启动直接使用手势。超时自动恢复眼动。",
+            "zh_Hant": "PICO Space Pro 在「設定 → 操作 → 手勢」獨立顯示「眼動操作」開關。點選「關」後會顯示 20 秒倒數，用手或控制器點選「確認關閉」即可儲存，下次啟動直接使用手勢。逾時會自動恢復眼動。",
+            "en": "On PICO Space Pro, Eye pointing has its own On and Off row in Settings → Controls → Gestures. Selecting Off starts a 20-second countdown. Use a hand or controller to select Confirm off and save the choice for the next launch. Eye pointing resumes if the countdown expires.",
+            "ja": "PICO Space Proの「設定 → 操作 → ジェスチャー」に「視線操作」のオン／オフを独立した行で表示します。「オフ」を選ぶと20秒のカウントダウンが始まります。手やコントローラーで「オフを確定」を選ぶと保存され、次回起動時は手の操作を使用します。時間切れになると視線操作に戻ります。"
+          }
+        },
+        {
+          "id": "depth-cpu-default-and-high-frame-rate",
+          "text": {
+            "zh": "未保存选择时，2D 转 3D 深度推理默认使用 CPU，PICO Space Pro 默认使用 GPU。CPU 推理时视频按顺序取帧，减少 60 帧片源丢帧。已在 Quest 2 和 Quest 3 验证。",
+            "zh_Hant": "未儲存選擇時，2D 轉 3D 深度推理預設使用 CPU，PICO Space Pro 預設使用 GPU。CPU 推理時影片依序取用影格，減少 60 fps 片源掉格。已在 Quest 2 和 Quest 3 驗證。",
+            "en": "2D-to-3D depth inference defaults to CPU when no choice has been saved. PICO Space Pro defaults to GPU. With CPU inference, video frames are taken in order to reduce dropped frames on 60 fps sources. Tested on Quest 2 and Quest 3.",
+            "ja": "2D→3Dの深度推論は、選択が保存されていなければCPUが既定です。PICO Space ProではGPUが既定です。CPU推論時は映像フレームを順に取り出し、60 fps素材のフレーム落ちを減らします。Quest 2とQuest 3で確認済みです。"
+          }
+        },
+        {
+          "id": "photo-settings-groups",
+          "text": {
+            "zh": "图片设置按功能分组，「直立图片」移到「画面」组。修复杂志模式中深度滑杆与关闭 3D 按钮容易误触的问题。",
+            "zh_Hant": "圖片設定按功能分組，「直立圖片」移到「畫面」組。修正雜誌模式中深度滑桿和關閉 3D 按鈕容易誤觸的問題。",
+            "en": "Photo settings are grouped by function. Upright photo is now under Picture. Fixed overlapping touch targets for the depth slider and the Turn off 3D button in magazine mode.",
+            "ja": "画像設定を機能ごとにまとめ、「画像を直立させる」を「映像」グループへ移動しました。雑誌モードで深度スライダーと3Dをオフにするボタンの操作範囲が重なる問題を修正しました。"
+          }
+        },
+        {
+          "id": "attic-book-warmup",
+          "text": {
+            "zh": "魔法阁楼首次进入时会提前准备三本书的首页，减少第一次打开书时的卡顿。",
+            "zh_Hant": "首次進入魔法閣樓時會先準備三本書的首頁，減少首次開書時的卡頓。",
+            "en": "The Wizard’s Attic now prepares the first pages of its three books on first entry to reduce stutter when you first open them.",
+            "ja": "魔法使いの屋根裏へ初めて入るときに、3冊の本の最初のページを先に準備し、初めて開く際のカクつきを減らします。"
+          }
+        },
+        {
+          "id": "guangyapan-sign-in-refresh",
+          "text": {
+            "zh": "适配光鸭云盘开放平台新版接口，更新授权续期和限流处理，减少重复登录。",
+            "zh_Hant": "適配光鴨雲盤開放平台新版介面，更新授權續期與限流處理，減少重複登入。",
+            "en": "Updated support for the new GuangYaPan Open Platform API, including token renewal and rate-limit handling, to reduce repeated sign-ins.",
+            "ja": "光鴨クラウドのオープンプラットフォーム新版APIに対応し、認証更新とレート制限時の処理を見直して、再ログインの頻度を減らしました。"
+          }
+        },
+        {
+          "id": "qiyu-mix-camera-rendering",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "改善奇遇 MIX 彩色透视的画面比例和红蓝偏色，调低亮度，并加入摄像头曝光诊断。",
+            "zh_Hant": "改善奇遇 MIX 彩色透視的畫面比例和紅藍偏色，調低亮度，並加入攝影機曝光診斷。",
+            "en": "Improved image scale and red/blue color accuracy for QIYU MIX color passthrough. Reduced brightness and added camera exposure diagnostics.",
+            "ja": "奇遇MIXのカラーパススルーのスケールと赤青の色ずれを改善し、明るさを下げました。カメラ露出の診断も追加しました。"
+          }
+        },
+        {
+          "id": "remote-reads-and-disc-preflight-retry",
+          "text": {
+            "zh": "网盘读取超时、部分远程光盘预检失败时会自动重试一次。网盘起播连接被断开时，重试会重新获取下载地址。",
+            "zh_Hant": "雲端硬碟讀取逾時、部分遠端光碟預檢失敗時會自動重試一次。雲端硬碟開始播放時若連線中斷，重試會重新取得下載網址。",
+            "en": "The player retries once after a cloud-drive read timeout or certain remote disc preflight failures. If the cloud-drive connection drops before playback starts, the retry requests a fresh download URL.",
+            "ja": "クラウドストレージの読み込みがタイムアウトした場合や、一部のリモートディスクの事前確認に失敗した場合、自動で1回再試行します。クラウドストレージの再生開始前に接続が切れた場合は、ダウンロードURLを取り直して再試行します。"
+          }
+        },
+        {
+          "id": "cloud-directory-same-named-objects",
+          "text": {
+            "zh": "修复部分网盘目录因出现同名条目而无法加载的问题。",
+            "zh_Hant": "修正部分雲端硬碟目錄因出現同名項目而無法載入的問題。",
+            "en": "Fixed some cloud-drive folders failing to load when they contained items with the same name.",
+            "ja": "同じ名前の項目があると、一部のクラウドストレージでフォルダーを読み込めない問題を修正しました。"
+          }
+        },
+        {
+          "id": "pico-space-pro-playback-open-crash",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "修复 PICO Space Pro 打开部分网盘或网络视频失败后，进入备用解析流程时可能闪退的问题。待头显复测。",
+            "zh_Hant": "修正 PICO Space Pro 開啟部分雲端硬碟或網路影片失敗後，進入備用解析流程時可能閃退的問題。待實機複測。",
+            "en": "Fixed a potential crash on PICO Space Pro when fallback parsing starts after a cloud or network video fails to open. Headset retesting is pending.",
+            "ja": "PICO Space Proでクラウドやネットワーク上の一部動画を開けず、予備の解析処理に進んだ際にクラッシュすることがある問題を修正しました。実機での再確認はこれからです。"
+          }
+        },
+        {
+          "id": "playback-open-stability",
+          "text": {
+            "zh": "修复旧播放会话偶尔阻塞新视频打开的问题。",
+            "zh_Hant": "修正舊播放工作階段偶爾阻擋新影片開啟的問題。",
+            "en": "Fixed previous playback sessions occasionally blocking a new video from opening.",
+            "ja": "前の再生セッションが残って新しい動画を開けないことがある問題を修正しました。"
+          }
+        },
+        {
+          "id": "storage-full-playback",
+          "text": {
+            "zh": "修复存储空间已满时部分本地文件无法打开或误报「文件不存在」的问题，空间不足时会明确提示。",
+            "zh_Hant": "修正儲存空間已滿時，部分本機檔案無法開啟或誤報「檔案不存在」的問題，空間不足時會清楚提示。",
+            "en": "Fixed some local files failing to open or being reported missing when storage is full. The player now reports when space runs out.",
+            "ja": "ストレージがいっぱいになると一部のローカルファイルを開けなかったり、ファイルが見つからないと誤表示したりする問題を修正しました。容量不足時はその旨を表示します。"
+          }
+        },
+        {
+          "id": "imported-scene-warmup-visibility",
+          "text": {
+            "zh": "修复导入场景首次进入时可能黑屏的问题。受影响的场景在更新后重新进入即可恢复。",
+            "zh_Hant": "修正首次進入匯入場景時可能出現黑畫面的問題。已受影響的場景更新後重新進入即可恢復。",
+            "en": "Fixed a possible black screen when first entering an imported scene. Re-enter affected scenes after updating to restore their display.",
+            "ja": "読み込んだシーンへの初回入場時に黒い画面になることがある問題を修正しました。影響を受けたシーンは更新後に入り直すと表示が戻ります。"
+          }
+        },
+        {
+          "id": "playback-and-scene-diagnostics",
+          "text": {
+            "zh": "诊断日志增加 DLNA 错误码、剩余存储空间、开片失败线索和导入场景显示状态。115 或夸克拒绝提供下载地址时，也会记录网盘返回的错误码。",
+            "zh_Hant": "診斷記錄新增 DLNA 錯誤碼、剩餘儲存空間、開啟影片失敗的線索和匯入場景的顯示狀態。115 或夸克拒絕提供下載網址時，也會記下雲端硬碟傳回的錯誤碼。",
+            "en": "Diagnostic logs now include DLNA error codes, free storage space, clues when a video fails to open, and the display state of imported scenes. When 115 Netdisk or Quark refuses a download URL request, the log also includes the provider’s error code.",
+            "ja": "診断ログにDLNAのエラーコード、ストレージの空き容量、動画を開けない場合の手がかり、読み込んだシーンの表示状態を追加しました。115 NetdiskまたはQuarkがダウンロードURLの要求を拒否した場合は、サービスのエラーコードも記録します。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.13",
       "date": "2026-12-09",
       "title": {

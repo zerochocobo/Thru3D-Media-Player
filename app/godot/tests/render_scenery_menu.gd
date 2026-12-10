@@ -143,6 +143,7 @@ func _run() -> void:
 	var b:=camera.unproject_position(controls.to_global(Vector3(.68,-.47,0)))
 	viewport.get_texture().get_image().get_region(Rect2i(Vector2i(a.floor()),Vector2i((b-a).ceil()))).save_png(output.path_join("current-panorama.png"))
 	controls._activate(11)
+	controls._activate(controls.PHOTO_BACKGROUND_GROUP)
 	await create_timer(.15).timeout; await RenderingServer.frame_post_draw
 	a=camera.unproject_position(controls.to_global(Vector3(-.68,.32,0)))
 	b=camera.unproject_position(controls.to_global(Vector3(.68,-.78,0)))

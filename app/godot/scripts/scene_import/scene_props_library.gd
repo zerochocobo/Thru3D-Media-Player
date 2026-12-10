@@ -55,7 +55,62 @@ static func _local_path(uri: String) -> String:
 func _sources() -> String:
 	return directory.path_join("sources")
 
+## A room's items and layout while the viewer is a guest there (co_watch/scene_room.gd): read like
+## the viewer's own, never written to the catalogue.
+var visiting: Dictionary = {}
+var _own_items: Dictionary = {}
+var _own_places: Dictionary = {}
+
+func visit(id: String, item: Dictionary, path: String) -> void:
+	if not _own_items.has(id): _own_items[id] = items[id].duplicate(true) if items.has(id) else null
+	items[id] = item
+	visiting[id] = path
+
+func visit_place(place: String, rows: Array) -> void:
+	if not _own_places.has(place): _own_places[place] = places[place].duplicate(true) if places.has(place) else null
+	places[place] = rows
+
+## Makes a room's item the viewer's own (the host allowed it).
+func keep_visit(id: String) -> bool:
+	if not visiting.has(id) or (_own_items.has(id) and _own_items[id] != null): return false
+	var item: Dictionary = items[id].duplicate(true)
+	item["added"] = int(Time.get_unix_time_from_system())
+	item["kept"] = true
+	if not _copy_in(str(visiting[id]), _sources().path_join(str(item.file))): return false
+	_own_items[id] = item
+	return save_catalog()
+
+## The room's layout for a place the viewer has not decorated becomes the viewer's.
+func keep_visit_place(place: String) -> bool:
+	if not _own_places.has(place) or _own_places[place] != null: return false
+	_own_places[place] = places[place].duplicate(true)
+	return save_catalog()
+
+static func _copy_in(from: String, to: String) -> bool:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(to.get_base_dir()))
+	return FileAccess.file_exists(to) or DirAccess.copy_absolute(from, ProjectSettings.globalize_path(to)) == OK
+
+func end_visit() -> void:
+	for id in _own_items:
+		if _own_items[id] == null: items.erase(id)
+		else: items[id] = _own_items[id]
+	for place in _own_places:
+		if _own_places[place] == null: places.erase(place)
+		else: places[place] = _own_places[place]
+	_own_items.clear()
+	_own_places.clear()
+	visiting.clear()
+
+func _saved(own: Dictionary, current: Dictionary) -> Dictionary:
+	if own.is_empty(): return current
+	var saved := current.duplicate()
+	for key in own:
+		if own[key] == null: saved.erase(key)
+		else: saved[key] = own[key]
+	return saved
+
 func source_path(id: String) -> String:
+	if visiting.has(id): return str(visiting[id])
 	var item: Dictionary = items.get(id, {})
 	return ProjectSettings.globalize_path(_sources().path_join(str(item.get("file", "")))) if not item.is_empty() else ""
 
@@ -110,7 +165,7 @@ func save_catalog() -> bool:
 	var partial := directory.path_join("library.json.partial")
 	var file := FileAccess.open(partial, FileAccess.WRITE)
 	if file == null: return false
-	var bytes := JSON.stringify({"version": 1, "items": items, "places": places}).to_utf8_buffer()
+	var bytes := JSON.stringify({"version": 1, "items": _saved(_own_items, items), "places": _saved(_own_places, places)}).to_utf8_buffer()
 	if bytes.size() > 1024 * 1024: return false # Keep every successfully written catalogue readable.
 	file.store_buffer(bytes)
 	file.flush()

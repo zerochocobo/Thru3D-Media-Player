@@ -182,6 +182,11 @@ func set_depth_backend(value: String) -> void:
 	depth_backend = value
 	for item in windows.values(): item.refresh()
 	effects_changed.emit()
+## Depth interpolation (depth_motion.gd), one setting with the player's; the native side reads it per frame.
+var depth_motion := "blend"
+func set_depth_motion(value: String) -> void:
+	depth_motion = value
+	for item in windows.values(): item.refresh()
 ## A page's 2D to 3D that starts now compiles its model first: never built on this install (the first-use note).
 func depth_cold() -> bool:
 	return depth_backend != "cpu" and is_instance_valid(menu.platform) and Methods.supports(menu.platform, "depth_ready") and not bool(menu.platform.depth_ready())
@@ -545,11 +550,19 @@ func _poll_beta_button() -> void:
 	if serial <= int(beta_button_seen.get(tab, 0)) or not data.get("active", false): return
 	beta_button_seen[tab] = serial
 	var selection := str(data.get("beta_selection", data.get("weibo_selection", "")))
-	if not selection.is_empty() and not selected_beta_target(data, selection).is_empty(): _begin_handoff(true, selection)
+	if direct_target(data, selection).get("hongguo_ready", false) or not selected_beta_target(data, selection).is_empty():
+		_begin_handoff(true, selection)
 	elif data.get("bilibili_beta_available", false):
 		DiagnosticLog.trail("web_beta.click", "entry=page valid_target=false")
 
+func sports_target(current: Dictionary, selection: String = "") -> Dictionary:
+	var candidates: Array = current.get("videos", []).filter(func(item): return item.get("sports_kind", "") in ["hls", "vod"] and not item.get("protected", false) and not str(item.get("selection", "")).is_empty() and (selection.is_empty() or item.selection == selection))
+	return candidates[0] if candidates.size() == 1 else {}
+
 func selected_beta_target(current: Dictionary, selection: String) -> Dictionary:
+	if not selection.is_empty():
+		var sports := sports_target(current, selection)
+		if not sports.is_empty(): return sports
 	var candidates: Array = current.get("videos", []).filter(func(item): return (item.get("weibo_ready", false) or item.get("bilibili_ready", false) or item.get("douyin_ready", false) or item.get("tencent_ready", false) or item.get("mango_ready", false) or item.get("migu_ready", false) or item.get("cctv_ready", false) or item.get("youku_ready", false) or item.get("iqiyi_ready", false) or item.get("niconico_ready", false) or item.get("twitch_ready", false) or item.get("tiktok_ready", false) or item.get("instagram_ready", false) or item.get("odysee_ready", false) or item.get("archive_ready", false) or item.get("naver_ready", false) or item.get("reddit_ready", false) or item.get("streamable_ready", false) or item.get("redbull_ready", false) or item.get("ted_ready", false) or item.get("dailymotion_ready", false)) and not item.get("protected", false) and str(item.get("selection", "")) == selection)
 	return candidates[0] if not selection.is_empty() and candidates.size() == 1 else {}
 
@@ -671,16 +684,21 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 	var direct := false
 	var spatial_auto := not beta and not selection.is_empty()
 	if spatial_auto and not Methods.supports(menu.platform, "web_video_open_captured"): return
-	if not beta and not str(data.get("direct_selection", "")).is_empty() and Methods.supports(menu.platform, "web_video_open_captured"):
+	var hongguo_click: bool = beta and direct_target(data, selection).get("hongguo_ready", false)
+	if hongguo_click or (not beta and not str(data.get("direct_selection", "")).is_empty() and Methods.supports(menu.platform, "web_video_open_captured")):
+		if not Methods.supports(menu.platform, "web_video_open_captured"): return
 		var fresh: Variant = JSON.parse_string(menu.platform.web_browser_status())
 		if not fresh is Dictionary or int(fresh.get("focused_window", 1)) != focused_window: return
-		for key in ["url", "tab_id", "navigation", "direct_selection"]:
+		for key in ["url", "tab_id", "navigation"]:
 			if fresh.get(key) != data.get(key): return
-		selection = str(fresh.get("direct_selection", ""))
+		if not hongguo_click:
+			selection = str(fresh.get("direct_selection", ""))
+			if selection != str(data.get("direct_selection", "")): return
 		var target := direct_target(fresh, selection)
+		if hongguo_click and (not fresh.get("active", false) or not target.get("hongguo_ready", false)): return
 		if target.is_empty() or (spatial_auto and (not fresh.get("active", false) or not target.get("spatial_playing", false))): return
 		direct = true
-	if beta:
+	if beta and not direct:
 		# The button snapshot can be one poll behind a sidebar navigation or media change.
 		# Revalidate before pausing or disturbing an existing resolver.
 		var fresh: Variant = JSON.parse_string(menu.platform.web_browser_status())
@@ -693,6 +711,11 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 		for key in ["url", "tab_id", "navigation"]:
 			if fresh.get(key) != data.get(key): return
 		if not selection.is_empty() and selected_beta_target(fresh, selection).is_empty(): return
+		var sports := sports_target(fresh, selection)
+		var previous_sports := sports_target(data, selection)
+		if not previous_sports.is_empty() or not sports.is_empty():
+			if sports.is_empty() or sports.get("selection") != previous_sports.get("selection"): return
+			selection = str(sports.selection)
 		if fresh.get("bilibili_beta_available", false):
 			var target := bilibili_target(fresh, selection)
 			if target.is_empty(): return
@@ -785,7 +808,8 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 	handoff_started_ms = Time.get_ticks_msec(); pause_started = 0
 	handoff_uri = str(data.get("handoff_url", data.get("url", "")))
 	handoff_tab = int(data.get("tab_id", 0)); handoff_navigation = int(data.get("navigation", 0))
-	handoff_context = {"direct": direct, "bilibili": beta and data.get("bilibili_beta_available", false), "tencent": beta and data.get("tencent_beta_available", false), "tab": handoff_tab, "window": focused_window, "navigation": handoff_navigation,
+	var sports_kind := str(sports_target(data, selection).get("sports_kind", "")) if beta else ""
+	handoff_context = {"direct": direct, "sports_kind": sports_kind, "bilibili": beta and data.get("bilibili_beta_available", false), "tencent": sports_kind == "vod" or beta and data.get("tencent_beta_available", false), "tab": handoff_tab, "window": focused_window, "navigation": handoff_navigation,
 		"douyin": data.get("douyin_beta_available", false), "iqiyi": data.get("iqiyi_beta_available", false), "youku": data.get("youku_beta_available", false), "niconico": data.get("niconico_beta_available", false), "twitch": data.get("twitch_beta_available", false), "tiktok": data.get("tiktok_beta_available", false), "instagram": data.get("instagram_beta_available", false), "ted": data.get("ted_beta_available", false), "redbull": data.get("redbull_beta_available", false), "naver": data.get("naver_beta_available", false), "reddit": data.get("reddit_beta_available", false), "streamable": data.get("streamable_beta_available", false), "archive": data.get("archive_beta_available", false), "odysee": data.get("odysee_beta_available", false), "dailymotion": data.get("dailymotion_beta_available", false), "mango": data.get("mango_beta_available", false), "migu": data.get("migu_beta_available", false), "cctv": data.get("cctv_beta_available", false), "origin": handoff_uri, "request": int(data.get("fullscreen_request", 0)), "selection": selection,
 		"was_playing": data.get("videos", []).any(func(item): return (selection.is_empty() or str(item.get("selection", "")) == selection) and item.get("playing", false))}
 	handoff_context.position_ms = _playhead()
@@ -807,6 +831,7 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 	if not handoff: _handoff_failed()
 
 func beta_media_ready(current: Dictionary, selection: String = "") -> bool:
+	if not sports_target(current, selection).is_empty(): return true
 	if current.get("cctv_beta_available", false):
 		var programme := cctv_target(current, selection)
 		return not programme.is_empty() and not programme.get("playback", {}).get("seeking", false)
@@ -814,6 +839,7 @@ func beta_media_ready(current: Dictionary, selection: String = "") -> bool:
 	return not douyin_target(current).is_empty() or not weibo_target(current).is_empty() or not tencent_target(current).is_empty() or not mango_target(current).is_empty() or not migu_target(current).is_empty() or not youku_target(current).is_empty() or not iqiyi_target(current).is_empty() or not niconico_target(current).is_empty() or not twitch_target(current).is_empty() or not tiktok_target(current).is_empty() or not instagram_target(current).is_empty() or not odysee_target(current).is_empty() or not archive_target(current).is_empty() or not naver_target(current).is_empty() or not reddit_target(current).is_empty() or not streamable_target(current).is_empty() or not redbull_target(current).is_empty() or not ted_target(current).is_empty() or not dailymotion_target(current).is_empty() or not bilibili_target(current).is_empty()
 
 func beta_site_available(current: Dictionary) -> bool:
+	if not sports_target(current).is_empty(): return true
 	return current.get("bilibili_beta_available", false) or current.get("douyin_beta_available", false) or current.get("weibo_beta_available", false) or current.get("tencent_beta_available", false) or current.get("mango_beta_available", false) or current.get("migu_beta_available", false) or current.get("cctv_beta_available", false) or current.get("youku_beta_available", false) or current.get("iqiyi_beta_available", false) or current.get("niconico_beta_available", false) or current.get("twitch_beta_available", false) or current.get("tiktok_beta_available", false) or current.get("instagram_beta_available", false) or current.get("odysee_beta_available", false) or current.get("archive_beta_available", false) or current.get("naver_beta_available", false) or current.get("reddit_beta_available", false) or current.get("streamable_beta_available", false) or current.get("redbull_beta_available", false) or current.get("ted_beta_available", false) or current.get("dailymotion_beta_available", false)
 
 func handoff_status() -> String:
@@ -985,7 +1011,7 @@ func restore_playback(failed: bool, position_ms: int = -1, failure: Dictionary =
 		# original tab/window without navigating again or addressing stale media.
 		if not context.get("retained", false): _video_command("select", context)
 		if context.get("direct", false): _video_command("restore_direct", context)
-		elif not str(context.get("selection", "")).is_empty(): _video_command("restore_bilibili" if context.get("bilibili", false) else "restore_tencent" if context.get("tencent", false) else "restore_douyin" if context.get("douyin", false) else "restore_iqiyi" if context.get("iqiyi", false) else "restore_dailymotion" if context.get("dailymotion", false) else "restore_odysee" if context.get("odysee", false) else "restore_archive" if context.get("archive", false) else "restore_naver" if context.get("naver", false) else "restore_reddit" if context.get("reddit", false) else "restore_streamable" if context.get("streamable", false) else "restore_redbull" if context.get("redbull", false) else "restore_ted" if context.get("ted", false) else "restore_instagram" if context.get("instagram", false) else "restore_tiktok" if context.get("tiktok", false) else "restore_twitch" if context.get("twitch", false) else "restore_niconico" if context.get("niconico", false) else "restore_youku" if context.get("youku", false) else "restore_cctv" if context.get("cctv", false) else "restore_migu" if context.get("migu", false) else "restore_mango" if context.get("mango", false) else "restore_weibo", context)
+		elif context.get("sports_kind", "") != "hls" and not str(context.get("selection", "")).is_empty(): _video_command("restore_bilibili" if context.get("bilibili", false) else "restore_tencent" if context.get("tencent", false) else "restore_douyin" if context.get("douyin", false) else "restore_iqiyi" if context.get("iqiyi", false) else "restore_dailymotion" if context.get("dailymotion", false) else "restore_odysee" if context.get("odysee", false) else "restore_archive" if context.get("archive", false) else "restore_naver" if context.get("naver", false) else "restore_reddit" if context.get("reddit", false) else "restore_streamable" if context.get("streamable", false) else "restore_redbull" if context.get("redbull", false) else "restore_ted" if context.get("ted", false) else "restore_instagram" if context.get("instagram", false) else "restore_tiktok" if context.get("tiktok", false) else "restore_twitch" if context.get("twitch", false) else "restore_niconico" if context.get("niconico", false) else "restore_youku" if context.get("youku", false) else "restore_cctv" if context.get("cctv", false) else "restore_migu" if context.get("migu", false) else "restore_mango" if context.get("mango", false) else "restore_weibo", context)
 	menu.web_video.result = {}; next_poll = 0
 
 func live_window_ids() -> Array:
@@ -1161,6 +1187,7 @@ func draw_page_content(host: Node, bounds: Rect2) -> void:
 ## muted on pages the player cannot take over.
 func beta_available(current: Dictionary) -> bool:
 	if not Methods.supports(menu.platform, "web_video_resolve_beta"): return false
+	if not sports_target(current).is_empty(): return true
 	if current.get("cctv_beta_available", false):
 		# CCTV VOD must use the bound programme. A verified direct file has its own action.
 		return str(current.get("direct_selection", "")).is_empty() or not cctv_target(current).is_empty()
@@ -1212,7 +1239,7 @@ func draw_toolbar_tools(host: Node, current: Dictionary, layout: Dictionary = {}
 func play_buttons(host: Node, current: Dictionary) -> Array:
 	var own: bool = handoff and owns_handoff(host, handoff_context)
 	var show_beta: bool = (beta_available(current) or (own and handoff_beta)) and not (own and not handoff_beta)
-	var replaces_legacy: bool = current.get("cctv_beta_available", false) or Sites.beta_replaces_legacy_url(str(current.get("url", "")))
+	var replaces_legacy: bool = not sports_target(current).is_empty() or current.get("cctv_beta_available", false) or Sites.beta_replaces_legacy_url(str(current.get("url", "")))
 	return [show_beta, not show_beta or not replaces_legacy]
 
 ## Where the bar's controls go. The three-row bar keeps its fixed width; a page at least
@@ -1483,6 +1510,7 @@ func action(target: int) -> bool:
 	return true
 
 func _playhead(native_start: bool = false) -> int:
+	if handoff_context.get("sports_kind", "") == "hls": return 0
 	var best := {}; var score := -1.0
 	var selection := str(handoff_context.get("selection", ""))
 	for item in data.get("videos", []):

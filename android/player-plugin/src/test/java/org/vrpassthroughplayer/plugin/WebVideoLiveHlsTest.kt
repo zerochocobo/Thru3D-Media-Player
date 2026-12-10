@@ -9,6 +9,24 @@ import org.vrpassthroughplayer.plugin.MediaServerClientTest.Fixture
 import org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply
 
 class WebVideoLiveHlsTest {
+    @Test fun clearSportsTsWindowDropsPrivateHintsAndRejectsEncryptionAndOtherOrigins() {
+        val origin = URI("https://txycdn5.video.qq.com/1398493901.m3u8")
+        val text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:100\n" +
+            "#EXT-QQHLS-CK:opaque\n#EXTINF:2,\n100.ts\n#EXTINF:2,\n101.ts\n"
+        val parsed = WebVideoLivePlaylist.parse(origin, text.toByteArray(), true)
+        assertNull(parsed.initialization)
+        assertEquals(100L, parsed.sequence)
+        val local = parsed.localize { uri, _ -> "local/" + uri.path.substringAfterLast('/') }.decodeToString()
+        assertTrue(local.contains("local/101.ts"))
+        assertFalse(local.contains("opaque"))
+        for (bad in listOf(text.replace("100.ts", "https://other.example/100.ts"),
+            text.replace("#EXT-QQHLS-CK:opaque", "#EXT-X-KEY:METHOD=AES-128,URI=\"key\""),
+            text + "#EXT-X-ENDLIST\n")) {
+            assertTrue(runCatching { WebVideoLivePlaylist.parse(origin, bad.toByteArray(), true) }.isFailure)
+        }
+        assertTrue(runCatching { WebVideoLivePlaylist.parse(origin, text.toByteArray()) }.isFailure)
+    }
+
     private fun words(vararg fields: Int) = ByteBuffer.allocate(fields.size * 4).apply {
         fields.forEach { putInt(it) }
     }.array()

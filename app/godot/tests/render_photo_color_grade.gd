@@ -47,7 +47,9 @@ func _run() -> void:
 		I18n.use(language)
 		await snapshot("settings-" + language)
 	state.depth_available = true
+	menu._activate(Menu.PHOTO_STEREO_GROUP)
 	await snapshot("settings-position-en")
+	menu._activate(Menu.PHOTO_PICTURE_GROUP)
 	if not menu._buttons.any(func(b): return b.target == Menu.PHOTO_COLOR and b.enabled): failures.append("Colour entry missing from image settings")
 	state.erase("depth_available")
 	menu._activate(Menu.PHOTO_COLOR)

@@ -17,7 +17,11 @@ const REPLAY := 7070
 const PINCH_HAND := 7071
 const PINCH_HANDS := ["left_hand", "right_hand", "both"]
 const HAND_TRIAL := 7075
+## The eye pointing row: On, then Off.
 const GAZE_PINCH := 7076
+## How far the eye pointing row pushes the Gestures tab's hand row, list and preview down.
+const GAZE_ROW := 0.07
+var gaze_count: Node = null
 const SCENE := 7100
 const LAYER := 7110
 const SLOT := 7200
@@ -61,7 +65,7 @@ var demo: Node3D
 var hand_trial: RefCounted
 var trial_armed := false
 ## gaze_pinch.gd, set by the player: PICO OS 6 runtimes with eye gaze. The switch sets the eyes aside
-## for this run, at once and without a restart; the next start has them again.
+## at once and without a restart; the player saves the choice once a hand has selected with it.
 var gaze_pinch: RefCounted
 
 func _init(owner: Node3D) -> void: menu = owner
@@ -209,8 +213,8 @@ func action(target: int) -> bool:
 			trial_armed = true; menu._draw(); return true
 		trial_armed = false
 		menu.setting_changed.emit("hand_trial", not hand_trial.active()); return true
-	if mode == 1 and target == GAZE_PINCH and gaze_pinch and gaze_pinch.offered():
-		menu.setting_changed.emit("gaze_pinch", not gaze_pinch.active()); return true
+	if mode == 1 and target in [GAZE_PINCH, GAZE_PINCH + 1] and gaze_pinch and gaze_pinch.offered():
+		menu.setting_changed.emit("gaze_pinch", target == GAZE_PINCH); return true
 	if target in range(MODE, MODE + MODES.size()):
 		if target - MODE == 2: return true
 		menu.choices.reset(); mode = target - MODE; menu.scroll = 0; reset(); menu.refresh(); return true
@@ -336,10 +340,11 @@ func draw() -> void:
 		menu._update_highlights(); return
 	if mode == 1:
 		draw_experiments()
-		label("Picture gesture hand", Vector2(-0.51, 0.265), 18, INK, menu, 0.49)
+		if gesture_drop() > 0.0: draw_gaze_pinch(0.265)
+		label("Picture gesture hand", Vector2(-0.51, 0.265 - gesture_drop()), 18, INK, menu, 0.49)
 		for i in PINCH_HANDS.size():
 			menu._button(PINCH_HAND + i, I18n.t(["Left hand", "Right hand", "Both hands"][i]),
-				Vector2(0.10 + i * 0.25, 0.265), Vector2(0.235, 0.06), true, "", bindings.pinch_hand == PINCH_HANDS[i])
+				Vector2(0.10 + i * 0.25, 0.265 - gesture_drop()), Vector2(0.235, 0.06), true, "", bindings.pinch_hand == PINCH_HANDS[i])
 			menu._tips[PINCH_HAND + i] = I18n.t("Pinch to move the picture or show controls")
 			menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 	else:
@@ -354,7 +359,7 @@ func draw() -> void:
 	for slot in mini(menu._drawn_slots(), rows.size() - menu._first_line()):
 		var row: Dictionary = rows[menu._first_line() + slot]
 		var target: int = menu.ROW_BASE + slot
-		var y := 0.15 - slot * 0.10
+		var y := 0.15 - slot * 0.10 - (gesture_drop() if mode == 1 else 0.0)
 		if mode == 1:
 			menu._button(target, "", Vector2(-0.29, y), Vector2(0.46, 0.087), true, "", selected_gesture == menu._first_line() + slot, menu._list)
 			var node: Node3D = menu._buttons.back().node
@@ -568,15 +573,11 @@ func label(text: String, point: Vector2, size: int, color: Color, parent: Node3D
 	result.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; result.modulate = color
 	return result
 
-## The experiments share the row right of the tabs: one fills it, two split it.
+## The native gesture trial sits right of the tabs.
 func draw_experiments() -> void:
-	var trial: bool = hand_trial != null and hand_trial.offered
-	var gaze: bool = gaze_pinch != null and gaze_pinch.offered()
-	if trial and gaze:
-		draw_hand_trial(Vector2(0.43, 0.35), Vector2(0.24, 0.065), "Native gestures")
-		draw_gaze_pinch(Vector2(0.68, 0.35), Vector2(0.24, 0.065))
-	elif trial: draw_hand_trial(Vector2(0.555, 0.35), Vector2(0.50, 0.065), "Native gestures (experimental)")
-	elif gaze: draw_gaze_pinch(Vector2(0.555, 0.35), Vector2(0.50, 0.065))
+	if hand_trial != null and hand_trial.offered: draw_hand_trial(Vector2(0.555, 0.35), Vector2(0.50, 0.065), "Native gestures (experimental)")
+
+func gesture_drop() -> float: return GAZE_ROW if gaze_pinch != null and gaze_pinch.offered() else 0.0
 
 func draw_hand_trial(centre: Vector2, size: Vector2, title: String) -> void:
 	var on: bool = hand_trial.active()
@@ -586,25 +587,42 @@ func draw_hand_trial(centre: Vector2, size: Vector2, title: String) -> void:
 	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 	menu._tips[HAND_TRIAL] = I18n.t("On for this run; the next start returns to the default" if on else "Restarts to try the headset's own hand ray and pinch once")
 
-## Lit while the eyes point. Set aside, it first asks for a selection made with a hand (gaze_pinch.gd).
-func draw_gaze_pinch(centre: Vector2, size: Vector2) -> void:
+## A row of its own, named on the left with On and Off beside it: next to the tabs it read as a fourth
+## tab. Set aside, the name asks for a selection made with a hand first (gaze_pinch.gd).
+func draw_gaze_pinch(y: float) -> void:
 	var on: bool = gaze_pinch.active()
 	var waiting: bool = gaze_pinch.awaiting_hand()
 	var seconds := int(gaze_pinch.HAND_GUARD_SECONDS)
-	var text := I18n.t("Raise a hand and pinch a button within %d s") % seconds if waiting else I18n.t("Eye pointing (beta)")
-	menu._button(GAZE_PINCH, menu._fit_title(text, "", size.x - 0.02, 18), centre, size, true, "", on)
-	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
-	if on: menu._tips[GAZE_PINCH] = I18n.t("Turns it off until the next start: raise a hand to point, pinch to select. It comes back if no hand selects within %d s") % seconds
-	elif waiting: menu._tips[GAZE_PINCH] = I18n.t("Eye pointing comes back if no hand selects anything")
-	else: menu._tips[GAZE_PINCH] = I18n.t("Off for this run; the next start turns it on again")
+	label(I18n.t("Select any button with a hand or controller") if waiting else I18n.t("Eye pointing"),
+		Vector2(-0.51, y), 18, menu.ACCENT if waiting else INK, menu, 0.49, false)
+	gaze_count = null
+	for i in 2:
+		menu._button(GAZE_PINCH + i, gaze_off_text() if i == 1 else I18n.t("On"), Vector2(0.10 + i * 0.25, y), Vector2(0.235, 0.06), true, "", on == (i == 0))
+		menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
+	if waiting:
+		gaze_count = menu._buttons.back().node.get_child(0)
+		menu._tips[GAZE_PINCH + 1] = I18n.t("Eye pointing comes back if no hand selects anything")
+	elif on: menu._tips[GAZE_PINCH + 1] = I18n.t("Turns it off, and keeps it off at the next start: raise a hand to point, pinch to select. It comes back if no hand selects within %d s") % seconds
+	else: menu._tips[GAZE_PINCH + 1] = I18n.t("Off, and it stays off at the next start: raise a hand to point, pinch to select")
+
+## Off while a hand has yet to select: what the pinch does, and the seconds left for it.
+func gaze_off_text() -> String:
+	return I18n.t("Confirm off  %d") % gaze_pinch.guard_left() if gaze_pinch.awaiting_hand() else I18n.t("Off")
+
+## Each frame (main.gd): the seconds on the Off button run down without a redraw.
+func gaze_tick() -> void:
+	if gaze_count == null or not is_instance_valid(gaze_count) or gaze_pinch == null: return
+	var text := gaze_off_text()
+	if gaze_count.text != text: gaze_count.text = text
 
 func draw_gesture() -> void:
 	var row: Dictionary = GESTURES[selected_gesture]
-	menu._decoration(Vector2(0.68, 0.49), Vector2(0.38, -0.02), UiTheme.color("gesture_surface"))
-	demo = Demo.new(); demo.kind = row.kind; demo.position = Vector3(0.38, 0.0, 0.015)
+	var drop := gesture_drop()
+	menu._decoration(Vector2(0.68, 0.49), Vector2(0.38, -0.02 - drop), UiTheme.color("gesture_surface"))
+	demo = Demo.new(); demo.kind = row.kind; demo.position = Vector3(0.38, -drop, 0.015)
 	if row.kind in ["controls", "drag"] and bindings.pinch_hand == "left_hand": demo.scale.x = -1
 	menu.add_child(demo); menu._decorations.append(demo)
-	label(row.title, Vector2(0.07, 0.18), 20, INK, menu, 0.60)
-	label(row.hint, Vector2(0.07, -0.20), 18, INK, menu, 0.60)
-	label(row.scope, Vector2(0.07, -0.32), 18, menu.ACCENT, menu, 0.60)
-	menu._glyph(REPLAY, "play", Vector2(0.71, -0.32), 0.065, true, I18n.t("Replay"))
+	label(row.title, Vector2(0.07, 0.18 - drop), 20, INK, menu, 0.60)
+	label(row.hint, Vector2(0.07, -0.20 - drop), 18, INK, menu, 0.60)
+	label(row.scope, Vector2(0.07, -0.32 - drop), 18, menu.ACCENT, menu, 0.60)
+	menu._glyph(REPLAY, "play", Vector2(0.71, -0.32 - drop), 0.065, true, I18n.t("Replay"))

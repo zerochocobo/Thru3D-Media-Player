@@ -51,7 +51,9 @@ const PATHS := {
 	"site_youku": '<path d="M3 5L9 12V20M15 4L22 12 15 20M9 12L14 6" stroke-width="3"/>',
 	"site_iqiyi": '<rect x="2" y="5" width="20" height="14" rx="4"/><path d="M6 9V15M18 9V15M13 14L15 16"/><rect x="9" y="9" width="6" height="6" rx="2"/>',
 	"site_migu": '<path d="M3 17V7L8 13 12 7 16 13 21 7V17" stroke-width="2.4"/><path d="M5 20H19"/>',
+	"site_tencent_sports": '<circle cx="12" cy="12" r="9"/><path d="M3 12H21M12 3V21M5.5 5.5Q15 12 5.5 18.5M18.5 5.5Q9 12 18.5 18.5"/>',
 	"site_cctv": '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M5 9H11M8 9V15M13 9L16 15 19 9"/>',
+	"site_hongguo": '<path d="M12 7C11 4 13 2 17 2C17 5 15 7 12 7ZM12 8C6 5 2 9 3.5 15C5 21 9 22 12 21C15 22 19 21 20.5 15C22 9 18 5 12 8Z"/><path d="M10 11L16 14.5L10 18Z" fill="white" stroke="none"/>',
 	"player_supported": '<rect x="2" y="3" width="20" height="15" rx="3"/><path d="M8 22H16M12 18V22"/><path d="M10 7L16 10.5 10 14Z" fill="white" stroke="none"/>',
 	"copy": '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5A2 2 0 0 0 14 3H5A2 2 0 0 0 3 5V14A2 2 0 0 0 5 16H8"/>',
 	"text_select": '<path d="M8 3C10 3 12 4 12 6V18C12 20 10 21 8 21M16 3C14 3 12 4 12 6M16 21C14 21 12 20 12 18M9 12H15"/>',
@@ -245,6 +247,7 @@ const PATHS := {
 	"keep_background": '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="10" r="2.5"/><path d="M7.5 20C7.5 16.8 9.5 15.3 12 15.3S16.5 16.8 16.5 20"/>',
 	"status_info": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10H13M7 14H17"/>',
 	"frame_rate": '<path d="M4.5 17.5A8.5 8.5 0 1 1 19.5 17.5"/><path d="M12 14L16 8.5"/><circle cx="12" cy="14" r="1.2"/>',
+	"watch_together": '<circle cx="8.5" cy="8" r="3.2"/><path d="M2.5 20C2.5 15.6 14.5 15.6 14.5 20"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.6C19 14.6 21.5 16.2 21.5 19.5"/>',
 	"voice": '<circle cx="8" cy="8" r="3.5"/><path d="M2 21C2 15.5 14 15.5 14 21M17 6.5A4 4 0 0 1 17 12.5M20 4A8 8 0 0 1 20 15"/>'}
 static var _textures: Dictionary = {}
 

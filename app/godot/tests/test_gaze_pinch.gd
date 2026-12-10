@@ -454,14 +454,19 @@ func _run() -> void:
 	var page: Page = menu.controls_page
 	page.gaze_pinch = gaze(Gaze.OFF); page.mode = 1; menu.refresh()
 	expect(not menu._buttons.any(func(button): return button.target == Page.GAZE_PINCH), "No gaze switch where the eyes are not on")
+	var plain_row: float = menu._buttons.filter(func(button): return button.target == Page.PINCH_HAND)[0].rect.get_center().y
 	var aside := gaze(Gaze.ON | Gaze.SYSTEM_PINCH)
 	page.gaze_pinch = aside; menu.refresh()
-	var switches: Array = menu._buttons.filter(func(button): return button.target == Page.GAZE_PINCH)
-	expect(switches.size() == 1 and switches[0].enabled, "The Gestures tab has the gaze switch")
+	var switches: Array = menu._buttons.filter(func(button): return button.target in [Page.GAZE_PINCH, Page.GAZE_PINCH + 1])
+	expect(switches.size() == 2 and switches[0].enabled and switches[1].enabled, "The Gestures tab has the eye row: On and Off")
+	var hand_row: float = menu._buttons.filter(func(button): return button.target == Page.PINCH_HAND)[0].rect.get_center().y
+	expect(is_equal_approx(switches[0].rect.get_center().y, plain_row) and is_equal_approx(switches[1].rect.get_center().y, plain_row)
+		and hand_row < plain_row - 0.06, "on a row of its own, above the hand row it pushes down")
 	var asked := []
 	menu.setting_changed.connect(func(key, value): asked.append([key, value]))
+	page.action(Page.GAZE_PINCH + 1)
 	page.action(Page.GAZE_PINCH)
-	expect(asked == [["gaze_pinch", false]], "One press asks to set the eyes aside, with no restart step (%s)" % [asked])
+	expect(asked == [["gaze_pinch", false], ["gaze_pinch", true]], "Off sets the eyes aside and On takes them back, with no restart step (%s)" % [asked])
 
 	# Set aside for the run: no gaze ray, no hand owned, PICO's click still selects.
 	var forward_ray := [Vector3(0, 1.6, 0), Vector3.FORWARD]
@@ -473,6 +478,12 @@ func _run() -> void:
 	expect(not aside.runtime_value_pinch(true), "The hands still select with PICO's click")
 	menu.refresh()
 	expect(aside.awaiting_hand() and aside.guard_left() == 20, "A hand has to select within 20 s")
+	var off_text := func() -> String: return str(menu._buttons.filter(func(button): return button.target == Page.GAZE_PINCH + 1)[0].node.get_child(0).text)
+	expect(off_text.call().ends_with("20") and off_text.call().length() > 3, "Off reads as the confirmation, with the seconds left (%s)" % off_text.call())
+	for i in 35: aside.tick(0.1, true)
+	var built: int = menu._buttons.size(); page.gaze_tick()
+	expect(off_text.call().ends_with("17") and menu._buttons.size() == built, "and counts down in place (%s)" % off_text.call())
+	aside._guard = 0.0
 	# Unfocused time does not run the guard; 20 focused seconds without a hand give the eyes back, once.
 	for i in 400: aside.tick(0.1, false)
 	var returns := 0
@@ -485,12 +496,30 @@ func _run() -> void:
 	# A hand's selection keeps them aside for the run.
 	aside.choose(false)
 	expect(aside.hand_selected("hand", "hand_profile") and not aside.hand_selected("hand", "hand_profile"), "A hand's selection confirms once")
+	menu.refresh()
+	expect(not off_text.call().ends_with("0") and not off_text.call().contains("1"), "Confirmed, Off is plain again (%s)" % off_text.call())
 	for i in 400: returns += int(aside.tick(0.1, true))
 	expect(returns == 1 and aside.paused and aside.guard_left() == 0, "Confirmed, the eyes stay aside")
 	expect(aside.choose(true) and aside.active(), "The switch takes the eyes back")
 	var phases: Array = logged().map(func(entry): return str(entry.get("phase", "")) + ":" + str(entry.get("reason", "")))
 	expect(phases.has("paused:user") and phases.has("resumed:no_hand_selection") and phases.has("hand_confirmed:") and phases.has("resumed:user"),
 		"The log tells each switch")
+
+	# A saved choice starts the run with the eyes aside, waiting for nothing; the switch takes them back.
+	var kept_plugin := Plugin.new()
+	kept_plugin.state = Gaze.ON | Gaze.SYSTEM_PINCH
+	var kept := Gaze.new()
+	kept.start(kept_plugin, true, true)
+	expect(kept.paused and not kept.active() and kept.offered() and not kept.awaiting_hand(), "A saved choice starts with the eyes aside")
+	var kept_returns := 0
+	for i in 400: kept_returns += int(kept.tick(0.1, true))
+	expect(kept_returns == 0 and kept.paused and kept.track(forward_ray, 1.0 / 72) == null, "and no guard gives them back")
+	expect(kept.choose(true) and kept.active(), "The switch takes them back")
+	kept_plugin.state = Gaze.UNAVAILABLE
+	var absent := Gaze.new()
+	absent.start(kept_plugin, true, true)
+	expect(not absent.paused and not absent.offered(), "A saved choice does nothing where the eyes cannot point")
+	expect(logged().any(func(entry): return entry.get("phase") == "paused" and entry.get("reason") == "saved"), "The log tells the saved choice")
 
 	# Aside, a raised hand points with its own joint ray and selects with PICO's click; a hand in the lap does not point.
 	var raised := lap_hand(Vector3(0.2, 1.3, -0.4), 0.8)

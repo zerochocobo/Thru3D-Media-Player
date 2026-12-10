@@ -44,6 +44,7 @@ static func mask_sample(status: Dictionary) -> Dictionary:
 		"mask_lag_ms": lag, "rvm_ms": float(status.get("rvm_process_ms_avg", 0.0))}
 
 var _start_ms := -1
+var _latest_ms := -1
 var _start := {}
 var _latest := {}
 var _state := {}
@@ -57,7 +58,9 @@ var _last_seek_ms := -1
 ## One call per sample, with an empty sample while not playing. Returns the event details of a closed window, or {}.
 func tick(now_ms: int, sample: Dictionary) -> Dictionary:
 	if sample.is_empty():
-		var closed := _finish(now_ms) if _start_ms >= 0 and now_ms - _start_ms >= MIN_WINDOW_MS else {}
+		# Counts end at the last playing sample, so the window does too: ending it at the stop
+		# divided one second of frames by two (Space Pro 4CS994CS: 30 fps "under the menu" was a pause).
+		var closed := _finish(_latest_ms) if _start_ms >= 0 and now_ms - _start_ms >= MIN_WINDOW_MS and _latest_ms > _start_ms else {}
 		_start_ms = -1
 		return closed
 	var serial := int(sample.get("seek_serial", 0))
@@ -68,6 +71,7 @@ func tick(now_ms: int, sample: Dictionary) -> Dictionary:
 		_begin(now_ms, sample, seek)
 		return {}
 	_latest = sample
+	_latest_ms = now_ms
 	if sample.get("cache", false): _cache_ticks += 1
 	var state := _state_of(sample)
 	var changed := seek or state != _state
@@ -89,6 +93,7 @@ func _state_of(sample: Dictionary) -> Dictionary:
 
 func _begin(now_ms: int, sample: Dictionary, seek: bool) -> void:
 	_start_ms = now_ms
+	_latest_ms = now_ms
 	_start = sample
 	_latest = sample
 	_state = _state_of(sample)

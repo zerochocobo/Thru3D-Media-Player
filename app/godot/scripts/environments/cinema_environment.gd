@@ -168,6 +168,28 @@ func recenter_view() -> bool:
 	changed.emit()
 	return true
 
+## A co-watch guest sits beside the host: the selectable seat nearest `eye`, apart from the seats
+## other people's heads are at. Fails when no seat is within reach of it.
+func place_viewer(eye: Vector3, _heading: float, others: Array = []) -> bool:
+	if not active or not _movement or not is_instance_valid(_rig) or not is_instance_valid(_camera): return false
+	var best := ""
+	var best_distance := 1.5
+	for id: String in _movement._seats:
+		var seat_eye := _vector(_movement._seats[id].get("eye_position"))
+		if others.any(func(point: Vector3) -> bool: return seat_eye.distance_to(point) < 0.35): continue
+		var distance := seat_eye.distance_to(eye)
+		if distance < best_distance and _movement.can_select_seat(id):
+			best = id
+			best_distance = distance
+	if best.is_empty() or not _movement.select_seat(best): return false
+	saved_seat = best
+	interaction = "watch"
+	suspend()
+	_align_head(_movement.eye_position, _movement.yaw)
+	_watch_seat()
+	changed.emit()
+	return true
+
 func _restore_saved_seat() -> void:
 	if _movement and not saved_seat.is_empty() and _movement.select_seat(saved_seat):
 		interaction = "watch"

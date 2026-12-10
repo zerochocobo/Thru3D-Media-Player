@@ -311,6 +311,12 @@ struct Source final {
     std::atomic<int> max_output_width{0};
     // Direct mode (Alpha): publish MPV's exported MediaCodec images; no full-resolution RGBA render.
     std::atomic<bool> direct{false};
+    // Frames are handed out in order, the oldest not yet taken first, instead of only the newest: a consumer that
+    // runs a little late now and then (2D->3D beside its inference) lost the frame before the newest each time,
+    // 113 of 2533 frames of a 60 fps file on a Quest 3. More than ORDERED_BACKLOG frames behind, the oldest go.
+    std::atomic<bool> ordered{false};
+    std::atomic<uint64_t> ordered_late{0}, ordered_dropped{0};
+    static constexpr int ORDERED_BACKLOG = 2;
     // Normal playback: export the decoder image only where the output cap leaves it full size;
     // a wider source keeps the scaled RGBA render. Alpha exports at full size whatever the cap.
     std::atomic<bool> direct_keeps_cap{false};
@@ -391,6 +397,8 @@ struct Source final {
     bool desired_play = false, playing_dirty = false;
     double desired_speed = 1.0; bool speed_dirty = false; // commands_mutex; last request wins
     double desired_listening_cache = 0.0; bool listening_cache_dirty = false;
+    // No reading ahead while held (an internet speed test needs the line to itself). read_hold_active belongs to the source thread.
+    bool desired_read_hold = false, read_hold_dirty = false, read_hold_active = false;
 #ifndef NDEBUG
     // One outstanding forward step, only for the bounded offline motion probe.
     bool debug_step_pending = false; // commands_mutex
@@ -740,6 +748,8 @@ struct Source final {
             ",\"listening_cache_refreshes\":" + quote(std::to_string(listening_cache_refreshes.load())) +
             ",\"readahead_seconds\":" + quote(property(core, "demuxer-readahead-secs")) +
             ",\"cache_duration\":" + quote(property(core, "demuxer-cache-duration")) +
+            // "yes" once mpv itself stopped reading (buffer full or end of file): a zero rate then is not a stalled source.
+            ",\"cache_idle\":" + quote(property(core, "demuxer-cache-idle")) +
             ",\"container_fps\":" + quote(property(core, "container-fps")) +
             ",\"seekable\":" + quote(seekable) + ",\"partially_seekable\":" + quote(partial) + ",\"file_size\":" + quote(file_size) +
             ",\"paused\":" + quote(paused) + ",\"color_matrix\":" + quote(matrix) +
@@ -898,6 +908,9 @@ struct Source final {
             core = mpv_create(); require(core != nullptr, "MPV source create failed");
             auto option = [&](const char* key, const char* value) { checked(mpv_set_option_string(core, key, value), key); };
             option("config", "no"); option("load-scripts", "no"); option("terminal", "no");
+            // No yt-dlp ships with the app; on a failed open the built-in hook only spawns doomed
+            // subprocesses, and Space Pro crashed (fdsan) inside that spawn window three times.
+            option("ytdl", "no");
             if (iso_input) {
                 option("demuxer", "lavf"); option("demuxer-lavf-format", "bd_mvc");
                 // Blu-ray AVC access points can need recovery frames after a seek.
@@ -1137,6 +1150,7 @@ struct Source final {
                 bool set_play = false, play = false, set_audio = false, muted = false, set_subtitle = false, seek_exact = true, set_speed = false;
                 double speed = 1.0, subtitle_delay = 0.0;
                 bool set_listening_cache = false; double listening_cache = 0.0;
+                bool set_read_hold = false, read_hold = false;
                 bool set_subtitle_delay = false, set_audio_delay = false;
                 double audio_delay = 0.0;
                 uint64_t subtitle_delay_command = 0;
@@ -1154,6 +1168,7 @@ struct Source final {
                     std::lock_guard<std::mutex> lock(commands_mutex);
                     set_listening_cache = listening_cache_dirty; listening_cache = desired_listening_cache;
                     listening_cache_dirty = false;
+                    set_read_hold = read_hold_dirty; read_hold = desired_read_hold; read_hold_dirty = false;
                     if (loaded) {
                         set_play = playing_dirty; play = desired_play; playing_dirty = false;
                         set_speed = speed_dirty; speed = desired_speed; speed_dirty = false;
@@ -1178,9 +1193,15 @@ struct Source final {
                     }
                 }
                 if (set_play && !play) checked(mpv_set_property_string(core, "pause", "yes"), "MPV source pause before audio");
+                if (set_read_hold && read_hold != read_hold_active) {
+                    read_hold_active = read_hold;
+                    // Releasing goes back to whatever the listening policy last asked for.
+                    if (!read_hold) { std::lock_guard<std::mutex> lock(commands_mutex); listening_cache = desired_listening_cache; }
+                    set_listening_cache = true;
+                }
                 if (set_listening_cache) {
-                    double seconds = listening_cache > 0 ? listening_cache : ordinary_cache_seconds;
-                    double readahead = listening_cache > 0 ? listening_cache : ordinary_readahead_seconds;
+                    double seconds = read_hold_active ? 0.0 : listening_cache > 0 ? listening_cache : ordinary_cache_seconds;
+                    double readahead = read_hold_active ? 0.0 : listening_cache > 0 ? listening_cache : ordinary_readahead_seconds;
                     // cache=auto uses cache-secs, which otherwise fills the byte
                     // budget far beyond demuxer-readahead-secs. Keep the network
                     // reader near ASR while listening; restore on disable.
@@ -1923,6 +1944,26 @@ struct Source final {
             if ((!newest || slot.token > newest->token) && ((acquire_wait && in_acquire_jni) || slot_fence_complete(slot))) newest = &slot;
         }
         if (!newest) return "";
+        if (ordered.load()) {
+            // The oldest of the last ORDERED_BACKLOG frames up to that newest one.
+            int ahead = 0;
+            for (auto& slot : slots) ahead += slot.phase == Phase::ready && slot.token > last_acquired_token && slot.token < newest->token &&
+                slot.ticket.source_epoch == newest->ticket.source_epoch && slot.ticket.frame_id != newest->ticket.frame_id;
+            if (ahead >= ORDERED_BACKLOG) ordered_dropped.fetch_add(ahead - (ORDERED_BACKLOG - 1));
+            Slot* chosen = newest; int kept = 0;
+            // Tokens descend from the newest: step back to the frames that stay.
+            for (int step = 1; step < ORDERED_BACKLOG; ++step) {
+                Slot* before = nullptr;
+                for (auto& slot : slots) if (slot.phase == Phase::ready && slot.token > last_acquired_token && slot.token < chosen->token &&
+                    slot.ticket.source_epoch == newest->ticket.source_epoch && slot.ticket.frame_id != newest->ticket.frame_id &&
+                    (slot.ticket.frame_id != last_acquired_id || slot.ticket.source_epoch != last_acquired_epoch) &&
+                    slot_fence_complete(slot) && (!before || slot.token > before->token)) before = &slot;
+                if (!before) break;
+                chosen = before; ++kept;
+            }
+            if (kept) ordered_late.fetch_add(1);
+            newest = chosen;
+        }
         if (acquire_wait && in_acquire_jni && !slot_fence_complete(*newest)) {
             // Phase::ready is published under frames_mutex only after the producer flushes
             // this fence. Wait in the owner context before sampling the selected frame.
@@ -2063,6 +2104,8 @@ struct Source final {
             ",\"close_wait\":" + close_wait() +
             ",\"render_failed\":" + (render_failed_copy ? "true" : "false") + ",\"closing\":" + (closing.load() ? "true" : "false") +
             ",\"rendered\":" + std::to_string(rendered.load()) + ",\"published\":" + std::to_string(published.load()) +
+            ",\"ordered\":" + (ordered.load() ? "true" : "false") + ",\"ordered_late\":" + std::to_string(ordered_late.load()) +
+            ",\"ordered_dropped\":" + std::to_string(ordered_dropped.load()) +
             ",\"skipped\":" + std::to_string(skipped.load()) + ",\"acquired\":" + std::to_string(acquired.load()) +
             ",\"released\":" + std::to_string(released.load()) + ",\"held_slots\":" + std::to_string(held) +
             ",\"ready_server_waits\":" + std::to_string(ready_server_waits.load(std::memory_order_relaxed)) +
@@ -2401,6 +2444,15 @@ Java_org_vrpassthroughplayer_plugin_MpvMotionDiagnostics_stepFrame(JNIEnv* env, 
 }
 #endif
 extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setReadHold(JNIEnv* env, jclass, jlong handle, jboolean hold) {
+    try {
+        auto source = find(handle); std::lock_guard<std::mutex> lock(source->commands_mutex);
+        if (source->closing.load()) return JNI_FALSE;
+        source->desired_read_hold = hold == JNI_TRUE; source->read_hold_dirty = true;
+        source->wake.notify_one(); return JNI_TRUE;
+    } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
+}
+extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setListeningCache(JNIEnv* env, jclass, jlong handle, jdouble seconds) {
     try {
         if (!std::isfinite(seconds) || (seconds != 0 && (seconds < 8 || seconds > 180))) return JNI_FALSE;
@@ -2614,6 +2666,11 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_narrationStatus(JNIEnv* env,
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setDirect(JNIEnv* env, jclass, jlong handle, jboolean enabled) {
     try { find(handle)->direct.store(enabled == JNI_TRUE); }
+    catch (const std::exception& failure) { error(env, failure); }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setOrdered(JNIEnv* env, jclass, jlong handle, jboolean enabled) {
+    try { find(handle)->ordered.store(enabled == JNI_TRUE); }
     catch (const std::exception& failure) { error(env, failure); }
 }
 extern "C" JNIEXPORT void JNICALL

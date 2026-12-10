@@ -16,6 +16,47 @@ func capture(name: String) -> void:
 	if pixels.save_png(output.path_join(name+".png"))!=OK: failures.append("Could not save "+name)
 	count+=1
 
+func capture_upright_row(camera: Camera3D, menu: Node3D, button: Dictionary) -> void:
+	var row: Rect2 = button.rect
+	var top_left := camera.unproject_position(menu.to_global(Vector3(menu.PHOTO_LABEL_X - 0.014, row.end.y + 0.004, 0)))
+	var bottom_right := camera.unproject_position(menu.to_global(Vector3(row.end.x + 0.014, row.position.y - 0.004, 0)))
+	var outline := ReferenceRect.new()
+	outline.editor_only = false
+	outline.border_width = 3
+	outline.border_color = Color("#ff6262")
+	outline.position = top_left
+	outline.size = bottom_right - top_left
+	view.add_child(outline)
+	await capture("upright-photo-zh")
+	outline.free()
+
+func check_folded_headers(menu: Node3D, language: String) -> void:
+	var browsing_options := PackedStringArray([I18n.t("Image transition"), I18n.t("Autoplay interval"), I18n.t("Adjacent cache")])
+	for group in Menu.PHOTO_GROUPS:
+		var target: int = group[0]
+		if menu._expanded_photo_group == target: continue
+		var button: Dictionary = menu._buttons.filter(func(b): return b.target == target)[0]
+		var title: Label3D
+		var preview: Label3D
+		for child in button.node.get_children():
+			if child is Label3D and not child.text.is_empty():
+				if child.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT: title = child
+				if child.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT: preview = child
+		if not title or not preview:
+			failures.append("Missing folded header text: %s/%s" % [language, group[1]])
+			continue
+		var title_box: Rect2 = menu._caption_box(title, 1.0)
+		var preview_box: Rect2 = menu._caption_box(preview, 1.0)
+		if title_box.end.x >= preview_box.position.x or preview_box.end.x >= button.rect.size.x / 2:
+			failures.append("Folded header text overlaps or overflows: %s/%s" % [language, group[1]])
+		if target == Menu.PHOTO_BACKGROUND_GROUP and title.text != I18n.t("Set as background"):
+			failures.append("Background action missing from header: " + language)
+		if target == Menu.PHOTO_BROWSE_GROUP and preview.text != " · ".join(browsing_options):
+			failures.append("Browsing header should list all three options: " + language)
+		var point: Vector3 = button.node.to_global(Vector3(preview_box.get_center().x, 0, 1))
+		if menu.ray_hit(point, -menu.global_basis.z).get("target") != target:
+			failures.append("Header preview should open its group: %s/%s" % [language, group[1]])
+
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	view=SubViewport.new(); view.size=Vector2i(1440,1100); view.own_world_3d=true
@@ -41,9 +82,13 @@ func run() -> void:
 		await capture("curve-%d-hover"%angle)
 	rotation.visible=false; photo.panel.visible=false
 	var menu:=Menu.new(); view.add_child(menu); menu.set_process(false)
-	var state: Dictionary={"has_image":true,"geometry":0,"count":12,"index":0,"ground_vertical":false,"screen_curve":.7}
+	var state: Dictionary={"has_image":true,"geometry":0,"count":12,"index":0,"ground_vertical":false,"screen_curve":0.0}
 	menu.state_provider=func(): return state.duplicate()
 	menu.position=Vector3(0,1.95,-1.9); menu.section=1; menu.visible=true
+	view.size = Vector2i(1400, 1160)
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 1.15
+	camera.position.y = menu.position.y - 0.22
 	for language in ["zh","zh_Hant","en","ja"]:
 		for enabled in [false,true]:
 			I18n.use(language); state.ground_vertical=enabled; menu.refresh()
@@ -56,9 +101,17 @@ func run() -> void:
 			if row.position.y<menu._backdrop.position.y-bounds.y or row.end.y>menu._backdrop.position.y+bounds.y: failures.append("Toggle outside settings panel")
 			await capture("settings-%s-%s"%[language,"on" if enabled else "off"])
 			if language=="zh":
+				if enabled: await capture_upright_row(camera, menu, button)
 				menu.update_pointer("mouse",camera.global_position,(button.node.global_position-camera.global_position).normalized(),true)
 				menu._hover["mouse"]=Menu.PHOTO_GROUND_VERTICAL_ON if enabled else Menu.PHOTO_GROUND_VERTICAL_OFF; menu._update_tooltip()
 				await capture("tooltip-%s"%("on" if enabled else "off"))
+				menu.cancel_pointer("mouse")
+		check_folded_headers(menu, language)
+		menu._activate(Menu.PHOTO_BROWSE_GROUP)
+		await process_frame
+		check_folded_headers(menu, language)
+		if language == "zh": await capture("browsing-options-zh")
+		menu._activate(Menu.PHOTO_PICTURE_GROUP)
 	view.free()
 	for failure in failures: push_error(failure)
 	print("Photo orientation render: %d images, %d failures"%[count,failures.size()])

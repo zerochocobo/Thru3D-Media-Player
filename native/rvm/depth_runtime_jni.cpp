@@ -5,6 +5,7 @@
 // DepthStabilizer turns it into the 0..1 near map exactly as PTMediaServer's realtime path does
 // (scene cut, smoothed percentile band, VVPS base/detail stabilizer, foreground dilation).
 #include "depth_stabilizer.h"
+#include "depth_motion.h"
 #include "depth_input_lift.h"
 #include "picture_bars.h"
 #include "photo_depth.h"
@@ -702,4 +703,62 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_close(JNIEnv*, jclass, jlong han
     for (auto it = registry.begin(); it != registry.end(); ++it) if (it->first == handle) {
         released = it->second; released->closed.store(true); registry.erase(it); break;
     }
+}
+
+// Video 2D->3D, frames between two maps (depth_motion.h). One object per playback generation, used by
+// one thread at a time (DepthVideoProbe publishes in order).
+namespace {
+struct Motion {
+    Motion(int w, int h) : plane(static_cast<size_t>(w) * h), motion(w, h), refit(w, h) {}
+    size_t plane;
+    quest::DepthMotion motion;
+    quest::DepthRefit refit;
+};
+uint8_t* bytes(JNIEnv* env, jobject buffer, size_t count) {
+    require(buffer && env->GetDirectBufferCapacity(buffer) == static_cast<jlong>(count), "Depth motion requires exact-capacity direct ByteBuffers");
+    auto* data = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
+    require(data != nullptr, "Depth motion buffer inaccessible");
+    return data;
+}
+} // namespace
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_motionCreate(JNIEnv* env, jclass, jint width, jint height) {
+    try {
+        require(width >= 64 && height >= 64 && width <= 1024 && height <= 1024, "Depth motion size out of range");
+        return reinterpret_cast<jlong>(new Motion(width, height));
+    } catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_motionClose(JNIEnv*, jclass, jlong handle) {
+    delete reinterpret_cast<Motion*>(handle);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_motionGray(JNIEnv* env, jclass, jobject rgb, jobject gray) {
+    try {
+        const auto plane = static_cast<size_t>(env->GetDirectBufferCapacity(gray));
+        quest::DepthMotion::gray(direct(env, rgb, plane * 3), static_cast<int>(plane), bytes(env, gray, plane));
+    } catch (const std::exception& error) { fail(env, error.what()); }
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_motionMove(JNIEnv* env, jclass, jlong handle, jobject reference, jboolean fresh,
+                                                          jobject gray, jobject nearReference, jobject nearOut) {
+    try {
+        auto* motion = reinterpret_cast<Motion*>(handle);
+        require(motion != nullptr, "Depth motion closed");
+        if (fresh == JNI_TRUE) motion->motion.reference(bytes(env, reference, motion->plane));
+        return motion->motion.move(bytes(env, gray, motion->plane), direct(env, nearReference, motion->plane), direct(env, nearOut, motion->plane));
+    } catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_motionRefit(JNIEnv* env, jclass, jlong handle, jobject near, jobject made, jobject shown, jobject nearOut) {
+    try {
+        auto* motion = reinterpret_cast<Motion*>(handle);
+        require(motion != nullptr, "Depth motion closed");
+        motion->refit.apply(direct(env, near, motion->plane), bytes(env, made, motion->plane), bytes(env, shown, motion->plane), direct(env, nearOut, motion->plane));
+    } catch (const std::exception& error) { fail(env, error.what()); }
 }
