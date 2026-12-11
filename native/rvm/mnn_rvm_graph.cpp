@@ -40,6 +40,10 @@ std::vector<uint8_t> rvm_portable_graph(const void* model, size_t bytes) {
         ops.emplace_back(std::move(activation));
         ++restored;
     }
+#if QUEST_RVM_DISTILL_AB
+    // A comparison candidate of another design has no fused activation to restore: it runs as it is.
+    if (restored == 0) return std::vector<uint8_t>(static_cast<const uint8_t*>(model), static_cast<const uint8_t*>(model) + bytes);
+#endif
     if (restored == 0) throw std::runtime_error("RVM graph lacks the expected fused activations");
     graph->oplists = std::move(ops);
     graph->tensorNumber = static_cast<int>(graph->tensorName.size());

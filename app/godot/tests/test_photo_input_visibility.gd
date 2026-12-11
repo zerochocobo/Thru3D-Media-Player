@@ -58,10 +58,25 @@ func run() -> void:
 	await process_frame
 	for optical in [false, true]:
 		for tracker in trackers: tracker.has_tracking_data = optical
-		for projection in [0, 1, 2, 3]:
+		for projection in [1, 2, 3]:
+			# Immersive pictures are watched like immersive video: nothing drawn until the controls or the magnifier.
 			photo.set_projection(projection); main._place_screen()
 			update(main, 6.0)
-			check(main._active_menu() == null and main._input_feedback_visible(), "Photos allow input visuals without a panel: %s/%d" % [optical, projection])
+			check(photo.geometry != Main.Geometry.Geometry.FLAT and not main._input_feedback_visible(), "Immersive photo hides input visuals without a panel: %s/%d" % [optical, projection])
+			for hand in Main.ControllerBindings.HANDS:
+				var entry: Dictionary = main.input_visuals.hands[hand]
+				check(not entry.hand_gate.visible and not entry.controller_gate.visible and not world_ray_visible(main, hand), "Immersive photo draws no hand, controller or ray: %s/%d/%s" % [optical, projection, hand])
+			main.photo_menu.visible = true; main.photo_menu.refresh(); update(main, 0.0)
+			check(main._input_feedback_visible() and Main.ControllerBindings.HANDS.all(func(hand): return main.input_visuals.hands[hand].hand_gate.visible if optical else main.input_visuals.hands[hand].controller_gate.visible), "Immersive photo controls bring the hands back: %s/%d" % [optical, projection])
+			main.photo_menu.dismiss(); update(main, 0.0)
+			check(not main._input_feedback_visible(), "Closing immersive photo controls hides them again: %s/%d" % [optical, projection])
+			photo.inspect = true; update(main, 0.0)
+			check(main._input_feedback_visible() and Main.ControllerBindings.HANDS.all(func(hand): return main.input_visuals.hands[hand].hand_gate.visible if optical else main.input_visuals.hands[hand].controller_gate.visible), "The magnifier shows the hands on an immersive photo: %s/%d" % [optical, projection])
+			photo.inspect = false; update(main, 0.0)
+		for projection in [0]:
+			photo.set_projection(projection); main._place_screen()
+			update(main, 6.0)
+			check(main._active_menu() == null and main._input_feedback_visible(), "Flat photos allow input visuals without a panel: %s/%d" % [optical, projection])
 			for hand in Main.ControllerBindings.HANDS:
 				var entry: Dictionary = main.input_visuals.hands[hand]
 				var feedback: Dictionary = main.controller_feedback.hands[hand]

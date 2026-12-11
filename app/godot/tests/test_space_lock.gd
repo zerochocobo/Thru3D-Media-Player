@@ -27,24 +27,29 @@ func _initialize() -> void: _run.call_deferred()
 
 func _lock_unit() -> void:
 	var lock := SpaceLock.new()
-	lock.capture(Vector3(0, 1.6, 0), 0.2, false, 1000)
-	check(is_equal_approx(lock.radius, SpaceLock.MIN_RADIUS), "Radius never below the minimum")
-	check(near(lock.centre(Vector3(0.2, 1.6, 0), 1016), Vector3(0, 1.6, 0)), "A lean leaves the centre")
+	check(is_equal_approx(SpaceLock.clamp_radius(0.2), SpaceLock.MIN_RADIUS) and is_equal_approx(SpaceLock.clamp_radius(20.0), SpaceLock.MAX_RADIUS),
+		"Lock distance stays within its range")
+	check(is_equal_approx(lock.radius, 1.0), "People in VR video stand about a metre away: the default lock distance")
+	lock.capture(Vector3(0, 1.6, 0))
+	check(near(lock.centre(Vector3(0.2, 1.6, 0)), Vector3(0, 1.6, 0)), "A lean leaves the centre")
 	var walked := Vector3(0, 1.6, -1.0)
 	var settled: Vector3 = Vector3.ZERO
-	for frame in 300: settled = lock.centre(walked, 1032 + frame * 16)
+	for frame in 300: settled = lock.centre(walked)
 	check(near(settled, Vector3(0, 1.6, 0)), "Walking a metre and standing there: the picture never follows")
-	check(near(lock.centre(Vector3(0, 1.6, -4.0), 9000), Vector3(0, 1.6, 0)), "Walking out through the picture leaves it where it is")
-	lock.capture(Vector3.ZERO, 3.0, true, 0)
-	check(not lock.offer_radius(8.0, Vector3(0.2, 0, 0), 100) and is_equal_approx(lock.radius, 3.0), "A measurement after the head moved cannot slide the picture")
-	lock.capture(Vector3.ZERO, 3.0, true, 0)
-	check(lock.offer_radius(8.0, Vector3.ZERO, 100) and is_equal_approx(lock.radius, 8.0), "The first measurement at the anchor becomes the radius")
-	check(not lock.offer_radius(2.0, Vector3.ZERO, 200) and is_equal_approx(lock.radius, 8.0), "Then the radius is frozen")
-	lock.capture(Vector3.ZERO, 3.0, true, 0)
-	check(not lock.offer_radius(8.0, Vector3.ZERO, SpaceLock.PENDING_MS + 1), "Too late a measurement is ignored")
+	check(near(lock.centre(Vector3(0, 1.6, -4.0)), Vector3(0, 1.6, 0)), "Walking out through the picture leaves it where it is")
+	lock.radius = 2.5; lock.release(); lock.capture(Vector3.ZERO)
+	check(is_equal_approx(lock.radius, 2.5), "Recentering keeps the chosen distance")
+
+## Every eye-buffer video shader shrinks the sphere to the lock distance: the decoder variant once
+## did not, and AI passthrough on the eye buffer (Space Pro) stayed unlocked (2026-12-11).
+func _shaders_follow_lock() -> void:
+	for path in ["res://shaders/video_rvm_pair.gdshader", "res://shaders/video_rvm_pair_oes.gdshader", "res://shaders/video_chroma.gdshaderinc"]:
+		var code := FileAccess.get_file_as_string(path)
+		check(code.contains("uniform float focus_scale") and code.contains("VERTEX = VERTEX * focus_scale + focus_centre"), "Shader follows the lock distance: " + path)
 
 func _run() -> void:
 	_lock_unit()
+	_shaders_follow_lock()
 	Privacy.configure(Privacy.NONE); Privacy.configure_file_settings(Privacy.ALL)
 	var path := ProjectSettings.globalize_path("res://../../build/output/space-lock/memory-" + str(Time.get_ticks_usec()))
 	DirAccess.make_dir_recursive_absolute(path)
@@ -88,6 +93,16 @@ func _run() -> void:
 	video.set_stereo_focus_mode(video.Focus.MANUAL)
 	check(video.stereo_focus_shape() == focus_before, "Changing focus while locked keeps the locked radius")
 	video.set_stereo_focus_mode(video.Focus.OFF)
+	var scale := float(video.material.get_shader_parameter("focus_scale"))
+	check(is_equal_approx(scale, SpaceLock.DEFAULT_RADIUS / video.SPHERE_RADIUS), "Eye buffer: the shared sphere shrinks to the lock distance")
+	main._on_playback_adjustment("space_lock_distance", 2.5)
+	check(is_equal_approx(video.stereo_focus_shape().x, 2.5) and is_equal_approx(float(main.settings.get_value("video", "space_lock_distance", 0.0)), 2.5),
+		"The lock distance slider sets the radius at once and is saved")
+	check(is_equal_approx(float(main._menu_state().get("space_lock_distance", 0.0)), 2.5), "Menu state reports the lock distance")
+	check(is_equal_approx(float(video.material.get_shader_parameter("focus_scale")), 2.5 / video.SPHERE_RADIUS), "Eye buffer follows the new distance")
+	video._center_on_view()
+	check(near(video.panel.global_position, anchor), "A new distance keeps the anchor")
+	main._on_playback_adjustment("space_lock_distance", SpaceLock.DEFAULT_RADIUS)
 
 	# Gauge says locked instead of a value that does not move.
 	main._show_immersive_adjustment("view_zoom")

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path"
@@ -63,7 +64,7 @@ func (d *PlayerThunder) save() {
 func (d *PlayerThunder) renew() error {
 	token, err := d.XunLeiCommon.RefreshToken(d.PlayerCredential.RefreshToken)
 	if err != nil {
-		return playerSafeError(err)
+		return playerRefreshError(err)
 	}
 	if token == nil || token.AccessToken == "" || token.RefreshToken == "" {
 		return errors.New("thunder sign in required")
@@ -72,6 +73,23 @@ func (d *PlayerThunder) renew() error {
 	d.PlayerCredential.RefreshToken = token.RefreshToken
 	d.save()
 	return nil
+}
+// Thunder answers a refresh it will no longer honour with 4126 (invalid_grant) or a review
+// panel asking for a human check. Only signing in again gets past it, so say so; the
+// player maps "sign in required" to its sign-in prompt instead of a generic failure.
+func playerRefreshError(err error) error {
+	var response *ErrResp
+	if errors.As(err, &response) {
+		switch {
+		case response.ErrorCode == 4126, response.ErrorMsg == "invalid_grant", response.ErrorMsg == "review_panel":
+			return fmt.Errorf("thunder sign in required; refresh declined (%d)", response.ErrorCode)
+		}
+	}
+	// The review panel arrives as upstream's HTML verification notice, not as ErrResp.
+	if strings.Contains(err.Error(), "This login requires verification") {
+		return errors.New("thunder sign in required; refresh declined (review)")
+	}
+	return playerSafeError(err)
 }
 func (d *PlayerThunder) request(ctx context.Context, endpoint string, callback base.ReqCallback, result any) error {
 	d.mu.Lock()

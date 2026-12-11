@@ -34,8 +34,10 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
     }
     private class ExtractionFailure(val code: String, val capture: JSONObject? = null) : Exception()
 
-    private fun unavailableCapture(step: String, media: JSONObject, selected: WebVideoTrack? = null): ExtractionFailure =
-        ExtractionFailure("browser_playback_required", captureSummary(step, media, selected))
+    private fun unavailableCapture(step: String, media: JSONObject, selected: WebVideoTrack? = null, refusal: String = ""): ExtractionFailure =
+        ExtractionFailure("browser_playback_required", captureSummary(step, media, selected).also {
+            if (refusal.isNotEmpty()) it.put("refusal", refusal)
+        })
 
     companion object {
         /** Report counts and sizes without including candidate URLs or request headers. */
@@ -306,7 +308,8 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                         if (douyinEnabled && network.inspectedFiles > 0 && network.videoFiles > 0 && network.audioFiles == 0)
                             throw ExtractionFailure("browser_audio_missing")
                         if (page.site == "browser" && media != null)
-                            throw unavailableCapture(if (networkFormatsFound) "format_selection" else "network_capture", media)
+                            throw unavailableCapture(if (networkFormatsFound) "format_selection" else "network_capture", media,
+                                refusal = if (networkFormatsFound) "" else network.refusal)
                         throw ExtractionFailure("browser_playback_required")
                     }
                     route = "extractor"

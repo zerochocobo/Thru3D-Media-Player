@@ -21,6 +21,9 @@ const DIGITS := 10410
 const ALLOW := 10430
 const DENY := 10440
 const REMOVE := 10450
+const MIC := 10460
+const VOICE_STYLE := 10461
+const STYLE_NAMES: Array[String] = ["Own voice", "Deeper", "Brighter", "Robot", "Whisper"]
 const NAME_TAG := "co_watch_name"
 
 
@@ -52,6 +55,9 @@ static func status(menu: Node) -> String:
 		return I18n.t(str(room.notice))
 	if room.get("limited", false):
 		return I18n.t("No direct connection: the host's scene was not synced")
+	match str(room.get("share_notice", "")):
+		"no_direct": return I18n.t("No direct connection: what the host watches cannot be shown here")
+		"unshareable": return I18n.t("What the host watches cannot be shared")
 	return ""
 
 
@@ -125,6 +131,21 @@ static func _draw_room(menu: Node, room: Dictionary) -> void:
 	menu._label(spaced, Vector3(-.22, y, .009), 40).font = menu.ui_bold_font()
 	menu._danger(LEAVE, I18n.t("Close room") if host else I18n.t("Leave"), Vector2(.51, y), Vector2(.30, .075), true)
 	y -= .11
+	# The viewer's voice: on or muted, and how it sounds to the others.
+	var voice: Dictionary = room.get("voice", {})
+	if voice.get("offered", false):
+		var muted := bool(voice.get("muted", false))
+		var problem := str(voice.get("problem", ""))
+		var refused := problem in ["denied", "permission"]
+		menu._button(MIC, I18n.t("Microphone off") if muted or refused else I18n.t("Microphone on"), Vector2(left + .20, y), Vector2(.40, .07))
+		if refused:
+			menu._tips[MIC] = I18n.t("Microphone not allowed")
+		var style := clampi(int(voice.get("style", 0)), 0, STYLE_NAMES.size() - 1)
+		menu._button(VOICE_STYLE, I18n.t("Voice: %s") % I18n.t(STYLE_NAMES[style]), Vector2(left + .66, y), Vector2(.44, .07))
+		menu._tips[VOICE_STYLE] = I18n.t("Others hear only the changed voice")
+		if refused:
+			menu._left(I18n.t("Microphone not allowed"), Vector2(.15, y), menu.TEXT_AUX, .50, menu.MUTED)
+		y -= .10
 	# Someone at the door comes first: the host is the one to answer.
 	var knocks: Array = room.get("knocks", [])
 	for index in mini(knocks.size(), 2):
@@ -160,8 +181,38 @@ static func _draw_room(menu: Node, room: Dictionary) -> void:
 			menu._left(I18n.t("The host's scene needs %s. Download it?") % String.humanize_size(bytes), Vector2(left, line), menu.TEXT_BODY, .66)
 			menu._button(SKIP_FETCH, I18n.t("Not now"), Vector2(.21, line), Vector2(.24, .07))
 			menu._button(FETCH, I18n.t("Download"), Vector2(.50, line), Vector2(.26, .07), true, "", true)
+		elif not (room.get("sync", {}) as Dictionary).is_empty():
+			_draw_sync(menu, room.sync, left, line)
 		elif progress >= 0.0:
 			menu._left(I18n.t("Receiving the host's scene %d%%") % roundi(progress * 100.0), Vector2(left, line), menu.TEXT_BODY, 1.30)
+
+
+## Guest: what is happening to the host's scene, a line of words over a bar. A stage that cannot
+## say how far it has got shows a short piece sliding along the bar instead.
+static func _draw_sync(menu: Node, sync: Dictionary, left: float, line: float) -> void:
+	var fraction := float(sync.get("fraction", -1.0))
+	var text := ""
+	match str(sync.get("stage", "")):
+		"wait": text = I18n.t("Waiting for the host's scene")
+		"receive": text = I18n.t("Receiving the host's scene %d%%") % roundi(fraction * 100.0)
+		"check": text = I18n.t("Checking the host's scene")
+		"prepare": text = I18n.t("Preparing the host's scene")
+		"load":
+			var detail := str(sync.get("detail", ""))
+			text = I18n.t(detail) if not detail.is_empty() else I18n.t("Loading scene")
+			if fraction >= 0.0:
+				text += " %d%%" % roundi(fraction * 100.0)
+	menu._left(text, Vector2(left, line + .03), menu.TEXT_BODY, 1.30)
+	var width := 1.30
+	menu._decoration(Vector2(width, .012), Vector2(left + width * .5, line - .035), menu.UiTheme.color("preview_track"))
+	var span := Vector2(0.0, clampf(fraction, 0.0, 1.0) * width)
+	if fraction < 0.0:
+		var piece := width * .2
+		var at := fposmod(Time.get_ticks_msec() / 1000.0 * .5, 1.0) * (width - piece)
+		span = Vector2(at, at + piece)
+	if span.y - span.x > .001:
+		var fill: MeshInstance3D = menu._decoration(Vector2(span.y - span.x, .012), Vector2(left + (span.x + span.y) * .5, line - .035), menu.UiTheme.color("accent"))
+		fill.position.z += .001
 
 
 static func activate(menu: Node, target: int) -> bool:
@@ -185,6 +236,15 @@ static func activate(menu: Node, target: int) -> bool:
 		menu.command.emit("co_watch", {"op": "join", "code": str(menu.room_code)})
 	elif target == LEAVE:
 		menu.command.emit("co_watch", {"op": "leave"})
+	elif target == MIC:
+		var voice: Dictionary = room.get("voice", {})
+		if str(voice.get("problem", "")) == "denied":
+			# Asked once already: only the system's settings can allow it now.
+			menu.command.emit("co_watch", {"op": "mute", "on": false})
+		else:
+			menu.command.emit("co_watch", {"op": "mute", "on": not bool(voice.get("muted", false))})
+	elif target == VOICE_STYLE:
+		menu.command.emit("co_watch", {"op": "voice_style"})
 	elif target == FETCH or target == SKIP_FETCH:
 		menu.command.emit("co_watch", {"op": "fetch", "yes": target == FETCH})
 	elif target >= ALLOW and target < ALLOW + 2 or target >= DENY and target < DENY + 2:

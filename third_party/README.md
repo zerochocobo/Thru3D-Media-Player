@@ -75,4 +75,4 @@ DA360 Small code is MIT (Insta360 Research Team), weights Apache-2.0; see player
 
 ## Optional Debug co-watch dependencies
 
-Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.19.14 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).
+Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.19.15 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).

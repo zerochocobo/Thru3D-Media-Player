@@ -14,6 +14,7 @@ import (
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/gin-gonic/gin"
 )
@@ -153,6 +154,49 @@ func TestComicGenericSourceRejectsChangedMetadataBeforeCreatingALease(t *testing
 	}
 	if d.links.Load() != 0 {
 		t.Fatal("invalid metadata requested a download address")
+	}
+}
+
+// Each refusal reports one fixed check name, so a failure report says which check failed.
+func TestComicSourceRefusalsNameTheirCheck(t *testing.T) {
+	d := &comicProxyFixture{}
+	d.MountPath = "/12345678-1234-1234-1234-123456789abc"
+	selected := &model.Object{ID: "item-guid", Name: "book.zip", Size: 1024, Modified: time.Unix(100, 0)}
+	found := func(obj model.Obj, e error) func(context.Context, driver.Driver, string) (model.Obj, error) {
+		return func(context.Context, driver.Driver, string) (model.Obj, error) { return obj, e }
+	}
+	at := func(actual string) func(string) (driver.Driver, string, error) {
+		return func(string) (driver.Driver, string, error) { return d, actual, nil }
+	}
+	for _, c := range []struct {
+		target  cloudTarget
+		resolve func(string) (driver.Driver, string, error)
+		get     func(context.Context, driver.Driver, string) (model.Obj, error)
+		check   string
+	}{
+		{cloudTarget{Mount: d.MountPath, Path: "/../book.zip"}, at("/book.zip"), found(selected, nil), "path"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip"}, func(string) (driver.Driver, string, error) { return nil, "", errors.New("no storage") }, found(selected, nil), "mount"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip"}, at("/root/book.zip"), found(selected, nil), "mount_path"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip"}, at("/book.zip"), found(nil, errs.ObjectNotFound), "missing"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip"}, at("/book.zip"), found(nil, errors.New("archive location expired; refresh the folder")), "not_cached"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip"}, at("/book.zip"), found(nil, errors.New("dial tcp /secret/path")), "lookup"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip"}, at("/book.zip"), found(nil, context.Canceled), "cancelled"},
+		{cloudTarget{Mount: d.MountPath, Path: "/other.zip"}, at("/other.zip"), found(selected, nil), "changed_name"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip", Size: 2048}, at("/book.zip"), found(selected, nil), "changed_size"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip", ID: "replacement"}, at("/book.zip"), found(selected, nil), "changed_id"},
+		{cloudTarget{Mount: d.MountPath, Path: "/book.zip", Modified: 5}, at("/book.zip"), found(selected, nil), "changed_modified"},
+	} {
+		_, e := comicCloudSource(context.Background(), c.target, c.resolve, c.get)
+		if e == nil || comicSourceCheck(e) != c.check {
+			t.Fatal("refusal named the wrong check", c.check, comicSourceCheck(e), e)
+		}
+	}
+	d.Disabled = true
+	if _, e := comicCloudSource(context.Background(), cloudTarget{Mount: d.MountPath, Path: "/book.zip"}, at("/book.zip"), found(selected, nil)); comicSourceCheck(e) != "mount_disabled" {
+		t.Fatal("disabled account not named", e)
+	}
+	if d.links.Load() != 0 {
+		t.Fatal("a refused source requested a download address")
 	}
 }
 

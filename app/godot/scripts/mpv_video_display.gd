@@ -4883,20 +4883,14 @@ func set_stereo_focus_mode(mode: int) -> void:
 	stereo_focus_mode = clampi(mode, Focus.OFF, Focus.MANUAL) as Focus
 	_apply_stereo_focus()
 
-## The locked radius: the manual focus distance, else what automatic focus has measured (or the
-## default until its first measurement), else the default. Frozen afterwards.
-func _space_lock_radius() -> Dictionary:
-	var stereo := stereo_sbs and viewing_eye == 0
-	if stereo and stereo_focus_mode == Focus.MANUAL: return {"metres": stereo_focus, "pending": false}
-	if stereo and stereo_focus_mode == Focus.AUTO:
-		if autofocus.distance > 0.0: return {"metres": autofocus.distance, "pending": false}
-		return {"metres": SpaceLock.DEFAULT_RADIUS, "pending": true}
-	return super()
-
 func _capture_space_lock(head: Vector3) -> void:
 	super(head)
-	Log.record("space_lock_anchor", {"metres": snappedf(space_lock.radius, 0.01), "pending": space_lock.pending(),
-		"geometry": geometry, "stereo": stereo_sbs})
+	Log.record("space_lock_anchor", {"metres": snappedf(space_lock.radius, 0.01), "geometry": geometry, "stereo": stereo_sbs})
+
+func set_space_lock_distance(metres: float) -> void:
+	super(metres)
+	_apply_stereo_focus()
+	changed.emit()
 
 func set_space_lock(enabled: bool) -> void:
 	if space_lock.enabled == enabled: return
@@ -4962,8 +4956,6 @@ func _tick_autofocus(delta: float) -> void:
 	else:
 		moved = autofocus.tick(platform, media.session_id, frame, _picture_direction(panel.global_basis.orthonormalized().inverse() * -view_camera.global_basis.z),
 			span, top_bottom, swap_eyes, stereo_offset_uv().x, ProjectedSubtitles.runtime_ipd(), delta, lens)
-	if space_locked_view() and autofocus.distance > 0.0 and view_camera and view_camera.is_inside_tree() 			and space_lock.offer_radius(autofocus.distance, view_camera.global_position):
-		Log.record("space_lock_radius", {"metres": snappedf(space_lock.radius, 0.01), "source": "auto"})
 	# Every frame: zoom and position move the focused sphere too.
 	if (stereo_focus_mode != Focus.OFF or space_locked_view()) and geometry != Geometry.Geometry.FLAT: _apply_stereo_focus()
 

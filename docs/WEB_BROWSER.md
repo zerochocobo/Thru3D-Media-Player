@@ -149,3 +149,9 @@ On the supported Space Pro eye-pointing path, focused pages hide the gaze dot wh
 Eye pointing is an On/Off row above the operating-hand choice in the Gestures page. Selecting Off starts a 20-second confirmation interval; a successful hand/controller menu selection confirms and saves it (the Off control reads Confirm off with the countdown). Selecting On saves immediately. An unconfirmed timeout restores eye pointing without saving; a previously confirmed Off starts directly with gestures next time. The release wording highlights the Confirm off button, while any successful menu selection satisfies recovery confirmation.
 
 Featured sites add Hongguo Short Drama and Tencent Sports with the existing Play (Beta) boundary: only compatible on-demand/live sources, entitlement/account/site restrictions apply. Supported on-demand handoff seeks and returns its position to the page. Shared CPU/GPU depth defaults and depth interpolation apply to web pages; actual site/headset acceptance is separate from local fixture checks.
+
+## 0.19.15 big-screen return and settings
+
+Open pages on the big screen is a default-off preference visible in cinema/beach scenes. When enabled, newly opened pages use the scene screen and pause the prior movie. Independently of that preference, a page that handed off from the big screen returns there after Play (Beta); a leftover movie URL no longer forces a floating window. Quest 3 cinema handoff/return was tested; beach and multi-window headset behavior lack the same verification.
+
+Web settings open on General and provide a separate 2D-to-3D tab in a narrower panel. Eye-dot preference does not remove the pointer from ordinary web content: focused regions retain the existing hide-dot behavior, and controls outside the page follow the disabled-dot preference. These are separate from menu button assistance.

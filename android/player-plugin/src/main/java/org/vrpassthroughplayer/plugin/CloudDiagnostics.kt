@@ -63,7 +63,10 @@ internal object CloudDiagnostics {
         val location = if (error is IllegalArgumentException) error.stackTrace.firstOrNull {
             it.className.startsWith("org.vrpassthroughplayer.plugin.")
         }?.let { " @ ${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }.orEmpty() else ""
-        return CloudFailure(detail = "$stage: ${error.javaClass.simpleName}: $message$location", cause = error)
+        // A mount whose provider declined the token refresh fails to initialise inside the core,
+        // which reaches here as an exception rather than a JSON result (see checkCore).
+        val reason = if ("sign in required" in message.lowercase()) "cloud_login_required" else "cloud_unavailable"
+        return CloudFailure(reason, "$stage: ${error.javaClass.simpleName}: $message$location", cause = error)
     }
     fun checkCore(result: JSONObject, route: String): JSONObject {
         val code = result.optInt("code")

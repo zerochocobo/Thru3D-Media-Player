@@ -47,11 +47,33 @@ func _run() -> void:
 	photo.state_provider = func(): return picture
 	camera.add_child(photo); photo.set_process(false); photo.visible = true
 	photo.position = Vector3(0, 0.08, -1.25)
-	photo.section = 2
+	photo.section = 1
 	photo.refresh()
-	await _save(viewport, output.path_join("info_image_%s.png" % language))
+	photo.cancel_pointer("right_hand")
+	var settings_meshes := photo.find_children("*", "MeshInstance3D", true, false).size()
+	var failures := 0
+	for visit in 3:
+		_click_tab(photo, 12)
+		if photo.section != 2:
+			push_error("Could not enter photo info")
+			failures += 1
+			break
+		if visit == 0: await _save(viewport, output.path_join("info_image_%s.png" % language))
+		_click_tab(photo, 11)
+		var extra := photo.find_children("*", "MeshInstance3D", true, false).size() - settings_meshes
+		if photo.section != 1 or extra != 0:
+			push_error("Returning from photo info (visit %d): %d extra meshes" % [visit + 1, extra])
+			failures += 1
+	await _save(viewport, output.path_join("image_settings_after_info_%s.png" % language))
 	print("media info renders: ", output)
-	quit(0)
+	quit(0 if failures == 0 else 1)
+
+func _click_tab(menu: Node3D, target: int) -> void:
+	var tab: Dictionary = menu._buttons.filter(func(b): return b.target == target)[0]
+	var origin: Vector3 = tab.node.global_position + menu.global_basis.z
+	menu.press_pointer("right_hand", origin, -menu.global_basis.z, true)
+	menu.release_pointer("right_hand", origin, -menu.global_basis.z, true)
+	menu.cancel_pointer("right_hand")
 
 func _video(viewport: SubViewport, camera: Camera3D, state: Dictionary, path: String) -> void:
 	var menu: Node3D = PlayerMenu.new()

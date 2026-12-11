@@ -136,6 +136,9 @@ const OPENING_MS := 10000
 var _opening_since := 0
 var _opening_shown := false # A window has been there since open(): losing it ends the browser.
 var force_floating_on_open := false
+## Window to put on the cinema screen once it shows (0 none, -1 the focused one): the page goes back on the
+## screen after the player, and with [member cinema_screen_default] every opening starts there.
+var cinema_claim := 0
 ## Where the near cinema controls were last put, relative to the level head; every
 ## window that goes onto the far screen opens its controls there, like the player bar.
 var _cinema_bar: Variant = null
@@ -175,6 +178,8 @@ var handoff_start_ms := 0
 var handoff_beta := false
 ## The legacy button pauses the page before it resolves, instead of once the player is ready.
 var pause_on_handoff := false
+## In the cinema and on the beach, open pages on the big screen instead of a floating window.
+var cinema_screen_default := false
 ## Where the depth model runs (depth_backend.gd), one setting with the player's. A page converting when it
 ## changes restarts its effect (web_browser_surface.gd compares the layer's own).
 var depth_backend := "gpu"
@@ -341,12 +346,13 @@ func open(url: String = "", retained: Dictionary = {}) -> void:
 	if menu.compact: menu.layout_requested.emit()
 	opened = true
 	opening = true; _opening_since = Time.get_ticks_msec(); _opening_shown = false
-	force_floating_on_open = cinema_video_active()
+	cinema_claim = -1 if cinema_screen_default else 0
+	force_floating_on_open = cinema_video_active() and cinema_claim == 0
 	menu.clear_pointer_visuals()
 	# Keep a hidden input router while waiting for the native session snapshot.
 	if windows.is_empty(): ensure_window(1, false)
 	# An existing cinema movie keeps its screen, including when saved web layouts used it.
-	if cinema_video_active():
+	if cinema_video_active() and cinema_claim == 0:
 		for item in windows.values(): item.set_mode("floating")
 	if not url.is_empty():
 		draft = url; menu.platform.web_browser_navigate(url)
@@ -456,6 +462,7 @@ func tick() -> void:
 		if (created and windows.values().any(func(item): return item.window_id != id and item.visible and item.on_screen())) or force_floating_on_open:
 			windows[id].set_mode("floating")
 	if not opening: force_floating_on_open = false
+	_apply_cinema_claim(ids)
 	for id in ids:
 		windows[id].sync_fullscreen(window_state(id))
 		windows[id].sync_page_beta_visibility()
@@ -518,6 +525,8 @@ func tick() -> void:
 				playback_return = handoff_context.duplicate(true)
 				playback_return.native_uri = str(menu.web_video.result.get("uri", ""))
 				playback_return.retained = true
+				var screen: Array = windows.values().filter(func(item): return item.visible and item.on_screen())
+				playback_return.cinema_window = screen[0].window_id if not screen.is_empty() else 0
 				var keep_browser := live_window_ids().size() > 1
 				# Every browser handoff keeps its acknowledged pause and live document,
 				# including explicit legacy media-server buttons.
@@ -933,6 +942,17 @@ static func load_status(state: Dictionary) -> String:
 		407: "Sign-in required", 403: "Access denied", 429: "Too many requests"}.get(code, "Request error")
 	return "%s · HTTP %d" % [I18n.t(label), code]
 
+## Put the claimed window on the cinema screen once the session lists it; the others float.
+func _apply_cinema_claim(ids: Array) -> void:
+	if cinema_claim == 0 or ids.is_empty(): return
+	var id: int = cinema_claim if ids.has(cinema_claim) else focused_window if ids.has(focused_window) else int(ids[0])
+	cinema_claim = 0
+	var host: Node = windows.get(id)
+	if host == null or host.cinema().is_empty() or host.on_screen(): return
+	for other in windows.values():
+		if other != host and other.on_screen(): other.set_mode("floating"); other.save_layout()
+	host.set_mode("cinema"); host.save_layout()
+
 func prepare_native_playback() -> void:
 	# Explicit player takeover owns the cinema screen. Keep browser pages available
 	# as floating windows; no second extraction or playback request is issued.
@@ -1003,6 +1023,9 @@ func restore_playback(failed: bool, position_ms: int = -1, failure: Dictionary =
 	menu.section = menu.Section.WEB; list_mode = ""; tabs_open = false
 	# Retained returns never wake a replacement session after a crash/navigation.
 	open("", context if context.get("retained", false) else {})
+	# The film closed with the player: a page that was on the screen goes back there.
+	if int(context.get("cinema_window", 0)) > 0: cinema_claim = int(context.cinema_window)
+	if cinema_claim != 0: force_floating_on_open = false
 	if context.get("retained", false):
 		_video_command("resume_tab", context.merged({"was_playing": false, "restore_paused": failed}, true))
 	if context.get("fullscreen", false): _video_command("restore_video", context)

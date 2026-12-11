@@ -170,14 +170,13 @@ func space_locked_view() -> bool:
 func view_offset() -> Vector3:
 	return Vector3.ZERO if space_locked_view() else Vector3(view_horizontal, view_vertical, -view_zoom)
 
-## Metres the locked picture appears to be from the viewer, and whether a later automatic
-## measurement may still replace it.
-func _space_lock_radius() -> Dictionary:
-	return {"metres": SpaceLock.DEFAULT_RADIUS, "pending": false}
-
 func _capture_space_lock(head: Vector3) -> void:
-	var chosen := _space_lock_radius()
-	space_lock.capture(head, float(chosen.metres), bool(chosen.pending))
+	space_lock.capture(head)
+
+## How far away the locked picture behaves (the sphere's radius). Taking effect at once, about the
+## same anchor: the picture keeps its place and only the parallax of head movement changes.
+func set_space_lock_distance(metres: float) -> void:
+	space_lock.radius = SpaceLock.clamp_radius(metres)
 
 func set_space_lock(enabled: bool) -> void:
 	if space_lock.enabled == enabled: return

@@ -337,6 +337,10 @@ struct Source final {
     // A layer session whose decoder fell back to software: mediacodec_embed cannot show its frames.
     std::atomic<bool> software_fallback{false};
     bool software_decoder = false; // event thread: MPV fell back to its software decoder on the layer
+    // Event thread: when MPV last abandoned a decoder mid-stream (startup_us), -1 before that.
+    // Images the abandoned MediaCodec already handed out have no buffer any more.
+    std::atomic<int64_t> decoder_abandoned_us{-1};
+    std::atomic<int> abandoned_images_dropped{0};
     std::atomic<bool> interleave_suspect{false};
     std::atomic<bool> color_conversion_ready{false};
     std::atomic<uint64_t> dolby_frames{0};
@@ -1365,6 +1369,9 @@ struct Source final {
                     if (std::string_view(log->prefix) == "ffmpeg/video" &&
                         std::string_view(log->text).find("giving up on this decoder") != std::string_view::npos)
                         __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource", "MediaCodec feed stalled; MPV moves to the next decoder");
+                    if (std::string_view(log->prefix) == "vd" &&
+                        std::string_view(log->text).rfind("Attempting next decoding method", 0) == 0)
+                        decoder_abandoned_us.store(startup_us());
                     // FFmpeg patch 0010 skipped non-reference pictures to catch up. Only a count, so
                     // logged under playback privacy too.
                     long long skipped_pictures = 0;
@@ -1812,7 +1819,23 @@ struct Source final {
                     const bool retryable = render_result == MPV_ERROR_GENERIC && floor > last_epoch.load() &&
                         floor == seek_retry_floor.load() && hardware_decoding.load();
                     if (retryable) seek_render_failure_floor.store(floor);
-                    if (stale || retryable) {
+                    // MPV moved from a failed MediaCodec to the next decoder (3SN5DW6K: Neo3 stalled
+                    // under a full GPU, software took over). The old decoder's queued images render
+                    // as "buffer released". Wait briefly for the event thread to read MPV's log
+                    // line, then retire them like flushed seek images; a bounded number, so a
+                    // decoder that keeps failing still surfaces as the error it is.
+                    bool abandoned = false;
+                    if (!stale && !retryable && abandoned_images_dropped.load() < 16) {
+                        for (int wait = 0; wait <= 20 && !abandoned; ++wait) {
+                            const auto at = decoder_abandoned_us.load();
+                            abandoned = at >= 0 && startup_us() - at < 3000000;
+                            if (!abandoned && wait < 20) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        }
+                        if (abandoned && abandoned_images_dropped.fetch_add(1) == 0)
+                            __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource",
+                                "Retiring images of the abandoned MediaCodec decoder");
+                    }
+                    if (stale || retryable || abandoned) {
                         // A flushed or already consumed MediaCodec buffer has no pixels for this
                         // ticket. Retire it without presenting and wait for a new decoder image.
                         std::lock_guard<std::mutex> lock(frames_mutex);
@@ -2292,8 +2315,17 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeDisc(JNIEnv* env, jclas
         // Fixed numeric fields plus the demuxer's own bounded {"menu":..,"titles":[..]} object.
         std::string disc(titles.data());
         require(disc.size() >= 2 && disc.front() == '{' && disc.back() == '}', "Disc title list invalid");
+        // A 3D title whose views could not be paired plays its base view; absent from older decoder builds.
+        char fallback[80] = {};
+        using StereoFallback = int (*)(char*, int);
+        auto stereo_fallback = reinterpret_cast<StereoFallback>(dlsym(RTLD_DEFAULT, "avformat_thru3d_bd_stereo_fallback"));
+        if (stereo_fallback && !mvc) stereo_fallback(fallback, sizeof(fallback));
+        const std::string fallback_tag = quest::disc_refusal_tag(fallback);
+        if (!fallback_tag.empty())
+            __android_log_print(ANDROID_LOG_WARN, "QuestMpvIso", "3D pairing refused; playing 2D: %s", fallback_tag.c_str());
         const auto json = "{\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) +
             ",\"duration_us\":" + std::to_string(duration) + ",\"mvc\":" + (mvc ? "true" : "false") +
+            (fallback_tag.empty() ? std::string() : ",\"stereo_fallback\":" + quest::json_quote(fallback_tag)) +
             ",\"playlist\":" + std::to_string(selected) + "," + disc.substr(1);
         return env->NewStringUTF(json.c_str());
     } catch (const std::exception& failure) { error(env, failure); return nullptr; }

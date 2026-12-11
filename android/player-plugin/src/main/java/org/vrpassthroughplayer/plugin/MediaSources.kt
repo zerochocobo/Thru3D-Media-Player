@@ -483,8 +483,61 @@ internal class MediaSources(
         }
     }
 
+    /** A BDMV folder stands for its Blu-ray disc, published under an ISO name like the DVD folder. */
+    private fun blurayFolder(uri: String): Boolean =
+        android.net.Uri.parse(uri).scheme in setOf("file", "content", "smb", "usb", "cloud") &&
+            BlurayFolderImage.named(android.net.Uri.decode(uri.trimEnd('/').substringAfterLast('/')).substringAfterLast('/').substringAfterLast(':'))
+
+    private fun blurayPlayable(uri: String, cancellation: CloudCancellation?): String {
+        val app = context() ?: error("Activity unavailable")
+        val scope = IsoMetadataMemory.key("bd-folder", uri)
+        fun publish(source: DvdFolderSource): String =
+            try { streams().publish(source, "video.iso", IsoMetadataMemory.key("bd-folder", uri, source.identity)) }
+            catch (error: Exception) { source.close(); throw error }
+        fun rows(entries: JSONArray) = (0 until entries.length()).map(entries::getJSONObject)
+        return when {
+            uri.startsWith("file://") -> {
+                val folder = java.io.File(android.net.Uri.parse(uri).path ?: error("No folder"))
+                publish(BlurayFolderSource.of(BlurayFolderImage.Files(folder) { file ->
+                    ArchiveFileSource(app, android.net.Uri.fromFile(file).toString())
+                }, scope))
+            }
+            uri.startsWith("smb://") -> publish(BlurayFolderSource.of(smb.blurayFolder(uri), scope))
+            uri.startsWith("usb://") -> {
+                val source = BlurayFolderSource.of(object : BlurayFolderImage.Folder {
+                    override fun list(path: String) = usb.children(if (path.isEmpty()) uri else usb.descendant(uri, path))?.let { entries ->
+                        rows(entries).map { BlurayFolderImage.Item(it.getString("title"), it.optLong("size", 0), it.optBoolean("container")) }
+                    }
+                    override fun open(path: String) = usb.source(usb.descendant(uri, path))
+                }, scope)
+                usb.publish(uri, streams(), source, "video.iso", IsoMetadataMemory.key("bd-folder", uri, source.identity))
+            }
+            uri.startsWith("cloud://") -> {
+                CloudLibrary.start(app)
+                CloudLibrary.blurayPlayable(uri, streams(), cancellation)
+            }
+            else -> {
+                require(local.documents.owns(uri))
+                val documents = HashMap<String, String>()
+                publish(BlurayFolderSource.of(object : BlurayFolderImage.Folder {
+                    override fun list(path: String): List<BlurayFolderImage.Item> {
+                        val at = if (path.isEmpty()) uri else synchronized(documents) { documents.getValue(path) }
+                        return rows(local.documents.tree.directory(at, false)).map {
+                            val name = it.getString("title")
+                            synchronized(documents) { documents[if (path.isEmpty()) name else "$path/$name"] = it.getString("uri") }
+                            BlurayFolderImage.Item(name, it.optLong("size", 0), it.optBoolean("container"))
+                        }
+                    }
+                    override fun open(path: String) =
+                        DocumentStreamSource(app, android.net.Uri.parse(synchronized(documents) { documents.getValue(path) }))
+                }, scope))
+            }
+        }
+    }
+
     private fun directPlayable(uri: String, cancellation: CloudCancellation? = null): String = when {
         discFolder(uri) -> discPlayable(uri, cancellation)
+        blurayFolder(uri) -> blurayPlayable(uri, cancellation)
         uri.startsWith("externalvideo://") -> externalVideo.playable(uri) ?: error("External video unavailable")
         webVideo.descriptor(uri) != null -> webVideo.prepare(webVideo.descriptor(uri)!!)
         uri.startsWith("webvideo:") -> error("Captured video session is no longer available")

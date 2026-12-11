@@ -6,11 +6,15 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.14** (Android versionCode **158**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.15** (Android versionCode **160**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- Play complete Blu-ray folders (BDMV) in 2D or 3D through a disc entry, including SSIF fallback when paired M2TS files are empty. Local/SMB playback was verified on Quest 3; cloud support depends on the provider and 115 folder opening timed out under rate limits. See [disc/source limits](docs/MEDIA_SERVERS.md).
+- Open web pages on the cinema/beach big screen by preference, and return to their original big screen after Play (Beta). See [browser display behavior](docs/WEB_BROWSER.md).
+- Space Pro eye controls offer an optional gaze dot and a pinch-drag handle below movable panels. Menu targeting uses pinch-start gaze and bounded button assistance; web contents retain their own pointing rules. See [eye-control scope](docs/INPUT_AND_VIEWING.md).
 
 - Depth interpolation for video and web 2D-to-3D: Follow motion, Fit outlines, Blend (default), or Off. This improves depth alignment rather than creating extra video frames, with a processing cost. See [depth behavior and limits](docs/MODELS.md).
 - Network playback shows read speed, buffering and Wi-Fi information; Settings → General offers an internet speed-test page. Measurements distinguish source reads from local proxy reads where available. See [network diagnostics](docs/MEDIA_SERVERS.md).

@@ -199,13 +199,32 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 		config.set_value(SECTION, "scale", factor)
 		config.set_value(SECTION, "rotation", angle)
 
-func flush(config: ConfigFile, path: String, force: bool = false) -> void:
+## True when this call wrote a changed placement to disk.
+func flush(config: ConfigFile, path: String, force: bool = false) -> bool:
 	if dirty and (force or Time.get_ticks_msec() - changed_at >= 650):
-		if config.save(path) == OK: dirty = false
+		if config.save(path) == OK:
+			dirty = false
+			return true
+	return false
 
-func detach(config: ConfigFile, path: String) -> void:
-	flush(config, path, true)
+func detach(config: ConfigFile, path: String) -> bool:
+	var saved := flush(config, path, true)
 	attached = false
+	return saved
+
+## Degrees a direction in the room is turned to the left of straight ahead (toward the arch).
+static func yaw_left(direction: Vector3) -> float:
+	return snappedf(rad_to_deg(atan2(-direction.x, -direction.z)), .1)
+
+## For the diagnostic log: how the picture stands in the room. `turn` is the way it faces, `bearing`
+## the direction of its centre from the seat, both left-positive, so a picture that is only turned
+## and one that has moved aside read differently.
+func describe() -> Dictionary:
+	var at := shown_pose.origin
+	return {"turn": yaw_left(-local_pose.basis.z), "bearing": yaw_left(at - SEAT),
+		"x": snappedf(at.x, .01), "y": snappedf(at.y, .01), "z": snappedf(at.z, .01),
+		"size": snappedf(factor, .01), "shown_size": snappedf(shown_factor, .01),
+		"rotation": snappedf(angle, .1), "arch_depth": at_arch_depth}
 
 func change(config: ConfigFile, key: String, value: Variant) -> bool:
 	if key == "reset":

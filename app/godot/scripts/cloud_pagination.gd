@@ -303,10 +303,12 @@ func _finish_view() -> void:
 func _filter() -> String: return str([menu.media_filter, menu.audio_import_mode, menu.subtitle_picker_mode, menu.voice_picker_mode, menu.scene_picker_mode, menu.image_picker_mode])
 
 func _append_row(entry: Dictionary) -> void:
-	var row: Dictionary = menu._entry_row(entry)
-	if not menu._visible_media_row(row): return
-	visible_rows.append(row)
-	row_index_dirty = true
+	var made: Array = []
+	menu._append_entry_rows(made, entry)
+	for row in made:
+		if not menu._visible_media_row(row): continue
+		visible_rows.append(row)
+		row_index_dirty = true
 
 func tick() -> void:
 	if task != "" and scope != _scope(): cancel(); return

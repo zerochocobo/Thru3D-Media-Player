@@ -391,6 +391,7 @@ static func _draw_card(menu: Node3D, item: Dictionary, left: float, top: float, 
 	var plate: MeshInstance3D = menu._quad(Vector2(width, height), Vector3(left + width / 2, top - height / 2, 0.002), Color(menu.TILE, 0.55), 11)
 	plate.material_override.set_shader_parameter("corner_radius", 0.016)
 	menu.add_child(plate)
+	menu._decorations.append(plate)
 	var heading: Label3D = menu._label(str(item.get("title", "")), Vector3(left + 0.022, top - 0.03, 0.005), KEY_SIZE)
 	heading.font = menu.ui_bold_font(); heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; heading.modulate = menu.ACCENT
 	var y := top - 0.07

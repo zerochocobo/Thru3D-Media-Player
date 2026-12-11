@@ -694,7 +694,10 @@ static func _kind(group: Dictionary, root_inverse: Transform3D) -> String:
 			lo = lo.min(Vector2(point.x, point.y)); hi = hi.max(Vector2(point.x, point.y))
 	if not lo.is_finite(): return "panel"
 	var size := hi - lo
-	if size.y > size.x * 1.6: return "tall"
+	# Only a column narrow enough for the side-column slot is "tall": a full-width panel grown tall
+	# (playback settings with every group open, 1.2 m wide) squeezed into that 0.5 m slot halved
+	# its capture density and blurred its text; the panel slot keeps it denser.
+	if size.y > size.x * 1.6 and size.x <= SLOT_METRES[1].x + MARGIN * 2: return "tall"
 	return "bar" if size.x > size.y * 1.6 else "panel"
 
 func _assign(slot: Dictionary, group: Dictionary, root: Transform3D, bit: int) -> void:

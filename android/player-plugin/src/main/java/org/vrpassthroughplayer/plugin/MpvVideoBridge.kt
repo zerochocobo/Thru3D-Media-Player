@@ -829,6 +829,11 @@ internal class MpvVideoBridge(
     /** The opened disc's selectable titles and the playing one; empty for other media or before preflight. */
     fun discTitles(id: Int): String = sessions[id]?.takeIf(::active)?.host?.discTitles.orEmpty()
 
+    /** The headset's own web address of a network source being played (cloud, SMB, media servers),
+     *  for a co-watch host to read ranges from for its guests; empty for anything else. */
+    fun shareUrl(id: Int): String = sessions[id]?.takeIf(::active)?.host?.networkLease
+        ?.takeIf { it.startsWith("http://127.0.0.1:") }.orEmpty()
+
     /** A nonblocking snapshot, also available while source resolution/ISO probing is on the worker. */
     fun loadingStatus(id: Int): String {
         val session = sessions[id]?.takeIf(::active) ?: return ""

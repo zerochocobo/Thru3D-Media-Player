@@ -153,6 +153,7 @@ class DlnaLibraryTest {
         var unrelatedCount = 0
         var directoryVideoId = "v_1"
         var directoryResource = "/movie.mp4"
+        var foreignResource = ""
         val requests = mutableListOf<String>()
         val payload = "1\n00:00:00,000 --> 00:00:02,000\nFixture subtitle\n".toByteArray()
         val fixture = MediaServerClientTest.Fixture { request, _, body ->
@@ -180,6 +181,7 @@ class DlnaLibraryTest {
                             "empty" -> ""
                             "omits" -> video(captions = false)
                             "changed_uri" -> video(path = "/movie.mp4?token=new")
+                            "foreign_host" -> video(path = foreignResource)
                             "blank_video_address" -> item("<res protocolInfo=\"http-get:*:video/mp4:*\"> </res>")
                             "no_address" -> item("")
                             "no_video_resource" -> item("<res protocolInfo=\"http-get:*:text/srt:*\">/movie.srt</res>")
@@ -222,6 +224,24 @@ class DlnaLibraryTest {
             f.mode = "changed_uri"
             assertEquals(f.fixture.url + "/movie.mp4?token=new", f.library().playable("dlna://id/v_1"))
         }
+    }
+
+    @Test fun mediaOnAnUnreachableHostOpensThroughTheServerHost() {
+        CaptionFixture().use { f ->
+            val port = URI(f.fixture.url).port
+            // Browsing reaches 127.0.0.1; the fixture listens only there, so 127.0.0.2 refuses,
+            // like the proxy-adapter address (198.18.x.x) a server PC with a TUN proxy advertises.
+            f.mode = "foreign_host"
+            f.foreignResource = "http://127.0.0.2:$port/movie.mp4?token=new"
+            val library = f.library()
+            assertEquals(f.fixture.url + "/movie.mp4?token=new", library.playable("dlna://id/v_1"))
+        }
+        val server = DlnaClient.Server("s", "S", "http://192.168.1.5:9000/d.xml", "http://192.168.1.5:9000/cds")
+        assertEquals("http://192.168.1.5:8090/media/a%20b.mp4?x=1",
+            DlnaClient.serverHostAddress(server, "http://198.18.0.1:8090/media/a%20b.mp4?x=1"))
+        assertNull(DlnaClient.serverHostAddress(server, "http://192.168.1.5:8090/a.mp4"))
+        assertTrue(DlnaClient.proxyAdapter("198.19.255.1"))
+        assertFalse(DlnaClient.proxyAdapter("198.20.0.1"))
     }
 
     @Test fun imageAndAudioItemsOpenThroughTheirDlnaIdentity() {

@@ -63,6 +63,16 @@ func _run() -> void:
 		main._dispatch_hand_input({hand: {"source":"hand", "tracked":true, "released":true}})
 	host.set_mode("cinema"); browser.open()
 	check(not host.on_screen() and movie.requested_play, "Reopening an old cinema web layout keeps the movie screen")
+	browser.cinema_screen_default = true; browser.open(); browser.next_poll = 0; browser.tick()
+	check(host.on_screen(), "With the big screen preferred, opening in the cinema puts the page on the screen")
+	browser.cinema_screen_default = false; host.set_mode("floating")
+	browser.playback_return = {"native_uri": "webvideo://1", "cinema_window": 1}; browser.restore_playback(false)
+	browser.next_poll = 0; browser.tick()
+	check(host.on_screen(), "A page on the screen before the player goes back there although the film's address is still set")
+	browser.playback_return = {"native_uri": "webvideo://1", "cinema_window": 0}; host.set_mode("floating"); browser.restore_playback(false)
+	browser.next_poll = 0; browser.tick()
+	check(not host.on_screen(), "A floating page stays floating after the player")
+	movie.requested_play = true
 	main.hall = false; browser.open()
 	check(not movie.requested_play, "Opening web outside the cinema retains the previous pause behavior")
 	main.hall = true; movie.requested_play = true

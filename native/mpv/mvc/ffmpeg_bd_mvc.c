@@ -34,6 +34,7 @@ int avformat_thru3d_bd_menu_state(char *json, int capacity);
 int avformat_thru3d_bd_menu_overlay(uint64_t version, uint8_t *rgba, int capacity, int *rect);
 int avformat_thru3d_bd_menu_input(int kind, int x, int y);
 int avformat_thru3d_bd_reason(char *text, int capacity);
+int avformat_thru3d_bd_stereo_fallback(char *text, int capacity);
 /* Why the last header read refused a disc: a fixed tag for the diagnostic log, since the
    error code alone (ENOSYS, invalid data) is shared by a dozen layout checks. Preflights
    run one at a time; a concurrent one could only mix two tags. */
@@ -43,6 +44,10 @@ static int refuse(int code, const char *tag)
     snprintf(refusal, sizeof(refusal), "%s", tag);
     return code;
 }
+/* Why the last opened 3D title plays as 2D instead: the refusal tag, the clip (1-based,
+   of the title's clip count) and, when the base view left the SSIF, which end. Empty
+   when nothing fell back. Same one-preflight-at-a-time caveat as refusal. */
+static char stereo_fallback[80];
 /* Pinned libbluray 1.4.1's internal CPI lookup, linked statically in this library. */
 uint32_t clpi_lookup_spn(const CLPI_CL *cl, uint32_t timestamp, int before, uint8_t stc_id);
 CLPI_CL *thru3d_clpi_from_file(BD_FILE_H *file);
@@ -68,7 +73,13 @@ typedef struct IsoInput {
 typedef struct MvcClip {
     char dependent_id[6];
     int64_t size;
+    int copies_checked; /* its 3D-only base extents matched the M2TS once */
 } MvcClip;
+
+/* SSIF bytes read from the base M2TS instead (use_extent_points). */
+typedef struct SsifCopy {
+    int64_t ssif, base, bytes;
+} SsifCopy;
 
 /* One CLIPINF listing with each clip's base stream size, read once per title. */
 typedef struct MvcCandidate {
@@ -102,6 +113,16 @@ struct BdMvc {
     unsigned *menu_stream_epoch;
     BLURAY_TITLE_INFO *menu_title;
     int is_mvc;
+    const char *outside_end; /* "start", "end" or "both" after mvc_base_outside_ssif */
+    /* SSIF offsets from the CLPI extent start points instead of shared sectors; the
+       point arrays belong to base_index and dependent_index. */
+    int logical;
+    const uint32_t *base_points, *dependent_points;
+    unsigned points;
+    int64_t base_packets, dependent_packets;
+    SsifCopy copies[8];
+    unsigned copy_count;
+    int64_t ssif_at; /* SSIF read position while copies are spliced in */
     int title_stream;
     int packet_clip;
     int clip_tag_pending;
@@ -134,6 +155,8 @@ struct BdMvc {
 };
 
 static int64_t ssif_position(BdMvc *s, UDFFILE *file, int64_t position);
+static int64_t ssif_sector_position(BdMvc *s, UDFFILE *file, int64_t position);
+static int use_extent_points(BdMvc *s, MvcClip *known);
 static const BLURAY_CLIP_INFO *reference_clip(const BLURAY_TITLE_INFO *title);
 static int map_late_streams(BdMvc *s);
 static void menu_close(BdMvc *s);
@@ -213,11 +236,36 @@ static int udf_blocks(udfread_block_input *input, uint32_t lba, void *buffer, ui
     return disc_blocks(source->owner, buffer, lba, blocks);
 }
 
+/* The SSIF with its 3D-only base extents taken from the base M2TS. */
+static ssize_t spliced_read(BdMvc *s, uint8_t *buffer, int size)
+{
+    UDFFILE *file = s->ssif;
+    int64_t at = s->ssif_at, limit = s->size;
+    ssize_t count;
+    for (unsigned i = 0; i < s->copy_count; i++) {
+        const SsifCopy *copy = &s->copies[i];
+        if (at >= copy->ssif && at < copy->ssif + copy->bytes) {
+            file = s->base; limit = copy->ssif + copy->bytes; at = copy->base + at - copy->ssif;
+            break;
+        }
+        if (copy->ssif > at && copy->ssif < limit) limit = copy->ssif;
+    }
+    if (file == s->ssif) limit -= at;
+    else limit = limit - s->ssif_at;
+    if (size > limit) size = limit;
+    if (size <= 0) return 0;
+    if (udfread_file_seek(file, at, UDF_SEEK_SET) != at) return -1;
+    count = udfread_file_read(file, buffer, size);
+    if (count > 0) s->ssif_at += count;
+    return count;
+}
+
 static int stream_read(void *opaque, uint8_t *buffer, int size)
 {
     BdMvc *s = opaque;
-    ssize_t count = s->title_stream ? bd_read(s->disc, buffer, size) : udfread_file_read(s->ssif, buffer, size);
-    if (!count && s->is_mvc && udfread_file_tell(s->ssif) < s->size) return AVERROR(EIO);
+    ssize_t count = s->title_stream ? bd_read(s->disc, buffer, size) :
+                    s->copy_count ? spliced_read(s, buffer, size) : udfread_file_read(s->ssif, buffer, size);
+    if (!count && s->is_mvc && (s->copy_count ? s->ssif_at : udfread_file_tell(s->ssif)) < s->size) return AVERROR(EIO);
     if (s->reads++ < 4)
         av_log(s->outer, AV_LOG_VERBOSE, "Blu-ray read %d -> %zd bytes\n", size, count);
     return count < 0 ? AVERROR(EIO) : count ? count : AVERROR_EOF;
@@ -235,6 +283,14 @@ static int64_t stream_seek(void *opaque, int64_t offset, int whence)
         else if (whence != SEEK_SET) return AVERROR(EINVAL);
         if (offset < 0 || offset > s->size) return AVERROR(EINVAL);
         return bd_seek(s->disc, offset);
+    }
+    if (s->copy_count) {
+        whence &= ~AVSEEK_FORCE;
+        if (whence == SEEK_CUR) offset += s->ssif_at;
+        else if (whence == SEEK_END) offset += s->size;
+        else if (whence != SEEK_SET) return AVERROR(EINVAL);
+        if (offset < 0 || offset > s->size) return AVERROR(EINVAL);
+        return s->ssif_at = offset;
     }
     return udfread_file_seek(s->ssif, offset, whence & ~AVSEEK_FORCE);
 }
@@ -273,6 +329,7 @@ static void close_clip(BdMvc *s)
     if (s->ssif) udfread_file_close(s->ssif);
     s->base = s->ssif = s->dependent = NULL;
     s->base_index = s->dependent_index = NULL;
+    s->logical = 0; s->base_points = s->dependent_points = NULL; s->points = 0; s->copy_count = 0;
 }
 
 static int close_disc(AVFormatContext *context)
@@ -421,9 +478,12 @@ static int select_mvc_clip(BdMvc *s, unsigned number)
     s->size = udfread_file_size(s->ssif);
     if (s->size <= 0 || udfread_file_size(s->base) <= 0 || udfread_file_size(s->base) >= s->size ||
         (known->size && known->size != s->size)) return refuse(AVERROR_INVALIDDATA, "mvc_clip_sizes");
-    if (ssif_position(s, s->base, 0) < 0 ||
-        ssif_position(s, s->base, udfread_file_size(s->base) - 1) < 0)
-        return refuse(AVERROR(ENOSYS), "mvc_base_outside_ssif");
+    {
+        int start = ssif_position(s, s->base, 0) < 0;
+        int end = ssif_position(s, s->base, udfread_file_size(s->base) - 1) < 0;
+        /* Checked once the dependent view is known: the extent points need both. */
+        if (start || end) s->outside_end = start && end ? "both" : start ? "start" : "end";
+    }
     if (known->dependent_id[0]) {
         snprintf(path, sizeof(path), "BDMV/STREAM/%s.m2ts", known->dependent_id);
         s->dependent = udfread_file_open(s->udf, path);
@@ -464,6 +524,13 @@ static int select_mvc_clip(BdMvc *s, unsigned number)
             return refuse(AVERROR_INVALIDDATA, "mvc_dependent_missing");
         }
         known->size = s->size;
+    }
+    if (s->outside_end) {
+        if (!use_extent_points(s, known)) return refuse(AVERROR(ENOSYS), "mvc_base_outside_ssif");
+        av_log(s->outer, AV_LOG_WARNING, "MVC clip %u/%u: base view %s outside the SSIF sectors; "
+               "paired by %u CLPI extent points, %u base extents read from the M2TS\n",
+               number + 1, s->title->clip_count, s->outside_end, s->points, s->copy_count);
+        s->outside_end = NULL;
     }
     s->clip_tag_pending = 1;
     s->first_pair_dts = AV_NOPTS_VALUE;
@@ -557,6 +624,42 @@ static int switch_mvc_clip(BdMvc *s, unsigned number)
 
 static const int format_widths[] = {0,720,720,720,1920,1280,1920,720,3840};
 static const int format_heights[] = {0,480,576,480,1080,720,1080,576,2160};
+
+/* Layouts where the SSIF cannot be paired but each base view M2TS is intact on its
+   own. Not file-open or CLPI-read failures: over a network those can be I/O. */
+static int base_view_fallback(const char *tag)
+{
+    static const char *const tags[] = {"mvc_base_outside_ssif", "mvc_dependent_missing",
+                                       "mvc_dependent_ambiguous", "mvc_clip_sizes"};
+    for (unsigned i = 0; i < FF_ARRAY_ELEMS(tags); i++)
+        if (!strcmp(tag, tags[i])) return 1;
+    return 0;
+}
+
+static int title_layout(const BLURAY_TITLE_INFO *title, int mvc);
+
+/* Turn the MVC title into the ordinary title it also is: each clip's base view M2TS,
+   read through the title stream when there are several clips. */
+static int drop_dependent_view(BdMvc *s)
+{
+    int ret;
+    close_clip(s);
+    av_freep(&s->mvc_clips);
+    av_freep(&s->candidates);
+    s->candidate_count = 0; s->candidates_ready = 0;
+    s->is_mvc = 0; s->packet_clip = 0; s->size = 0; s->outside_end = NULL;
+    s->origin = s->title->clips[0].in_time; s->end = s->title->clips[0].out_time;
+    if ((ret = title_layout(s->title, 0)) < 0) return ret;
+    s->title_stream = s->title->clip_count > 1;
+    if (s->title_stream) {
+        av_freep(&s->clip_offsets);
+        s->clip_offsets = av_calloc(s->title->clip_count + 1, sizeof(*s->clip_offsets));
+        if (!s->clip_offsets) return AVERROR(ENOMEM);
+        for (unsigned i = 0; i < s->title->clip_count; i++)
+            s->clip_offsets[i+1] = s->clip_offsets[i] + (int64_t)s->title->clips[i].pkt_count * 192;
+    }
+    return 0;
+}
 
 /* The clip whose audio/PG layout the title follows: the first with audio.
    Ordinary titles often wrap the feature in second-long silent leader clips. */
@@ -1127,6 +1230,7 @@ static int disc_header(AVFormatContext *context)
     char path[128];
     s->outer = context;
     refusal[0] = 0;
+    stereo_fallback[0] = 0;
     av_log(context, AV_LOG_VERBOSE, "MVC ISO: opening sector reader\n");
     if (!context->pb || !(context->pb->seekable & AVIO_SEEKABLE_NORMAL))
         return refuse(AVERROR(ENOSYS), "not_seekable");
@@ -1214,10 +1318,21 @@ static int disc_header(AVFormatContext *context)
            Only the active clip's file handles and parsed indexes stay resident. */
         for (unsigned i = 0; i < s->title->clip_count; i++) {
             if (ff_check_interrupt(&context->interrupt_callback)) return AVERROR_EXIT;
-            if ((ret = select_mvc_clip(s, i)) < 0) return ret;
+            refusal[0] = 0; s->outside_end = NULL;
+            if ((ret = select_mvc_clip(s, i)) < 0) {
+                if (ff_check_interrupt(&context->interrupt_callback)) return AVERROR_EXIT;
+                if (!base_view_fallback(refusal)) return ret;
+                snprintf(stereo_fallback, sizeof(stereo_fallback), "%s/clip%uof%u%s%s", refusal, i + 1,
+                         s->title->clip_count, s->outside_end ? ":" : "", s->outside_end ? s->outside_end : "");
+                av_log(context, AV_LOG_WARNING, "MVC ISO: 3D pairing refused (%s); playing the base view in 2D\n",
+                       stereo_fallback);
+                if ((ret = drop_dependent_view(s)) < 0) return ret;
+                break;
+            }
         }
-        if (s->packet_clip && (ret = select_mvc_clip(s, 0)) < 0) return ret;
-    } else {
+        if (s->is_mvc && s->packet_clip && (ret = select_mvc_clip(s, 0)) < 0) return ret;
+    }
+    if (!s->is_mvc) {
         snprintf(path, sizeof(path), "BDMV/STREAM/%s.m2ts", clip->clip_id);
         s->base = udfread_file_open(s->udf, path);
         s->ssif = udfread_file_open(s->udf, path);
@@ -1478,7 +1593,94 @@ static int disc_packet(AVFormatContext *context, AVPacket *output)
     }
 }
 
+/* The base M2TS extent and its 3D-only SSIF copy hold the same aligned units (32
+   packets). A decrypted image may have decrypted only the M2TS sectors: the copy then
+   still carries AACS, whose units keep their first 16 bytes clear apart from the copy
+   permission bits. Compare those bytes of every unit. */
+static int same_units(BdMvc *s, int64_t position, int64_t ssif, int64_t bytes)
+{
+    uint8_t own[16], shared[16];
+    for (int64_t at = 0; at < bytes; at += 6144) {
+        if (ff_check_interrupt(&s->outer->interrupt_callback) ||
+            udfread_file_seek(s->base, position + at, UDF_SEEK_SET) != position + at ||
+            udfread_file_read(s->base, own, sizeof(own)) != sizeof(own) ||
+            udfread_file_seek(s->ssif, ssif + at, UDF_SEEK_SET) != ssif + at ||
+            udfread_file_read(s->ssif, shared, sizeof(shared)) != sizeof(shared) ||
+            own[4] != 0x47 || (own[0] ^ shared[0]) & 0x3f || memcmp(own + 1, shared + 1, 15)) return 0;
+    }
+    return 1;
+}
+
+/* An SSIF is the views' extents interleaved D0 B0 D1 B1 ..., in source packets, at
+   the CLPI extent start points. Before base extent k come dependent extents 0..k;
+   before dependent extent k, base extents 0..k-1. */
+static int64_t ssif_logical_position(BdMvc *s, int dependent, int64_t position)
+{
+    const uint32_t *own = dependent ? s->dependent_points : s->base_points;
+    int64_t packet = position / 192, before;
+    unsigned low = 0, high = s->points - 1;
+    if (position < 0 || packet >= (dependent ? s->dependent_packets : s->base_packets)) return AVERROR(EIO);
+    while (low < high) {
+        unsigned middle = low + (high - low + 1) / 2;
+        if (own[middle] <= packet) low = middle;
+        else high = middle - 1;
+    }
+    before = dependent ? s->base_points[low] :
+             low + 1 < s->points ? s->dependent_points[low + 1] : s->dependent_packets;
+    return position + before * 192;
+}
+
+/* At a layer break a BD 3D base view can have a 2D-only extent in its M2TS and a
+   3D-only copy in the SSIF at other sectors, so sector matching fails there. Pair by
+   the extent points instead when every dependent extent and every other base extent
+   is the shared sector they give; the copied base extents are then read from the M2TS
+   (see same_units). At most a few, as around one layer break. */
+static int use_extent_points(BdMvc *s, MvcClip *known)
+{
+    const CLPI_EXTENT_START *base = &s->base_index->extent_start, *dependent = &s->dependent_index->extent_start;
+    int64_t base_bytes = udfread_file_size(s->base), dependent_bytes = udfread_file_size(s->dependent);
+    int64_t copied = 0;
+    unsigned count = base->num_point;
+    if (!count || count != dependent->num_point || base_bytes % 6144 || dependent_bytes % 192 ||
+        base_bytes + dependent_bytes != s->size || base->point[0] || dependent->point[0]) return 0;
+    s->base_packets = base_bytes / 192; s->dependent_packets = dependent_bytes / 192;
+    for (unsigned k = 1; k < count; k++)
+        if (base->point[k] <= base->point[k - 1] || dependent->point[k] <= dependent->point[k - 1]) return 0;
+    if (base->point[count - 1] >= s->base_packets || dependent->point[count - 1] >= s->dependent_packets) return 0;
+    s->base_points = base->point; s->dependent_points = dependent->point; s->points = count;
+    s->copy_count = 0;
+    for (int view = 0; view < 2; view++) {
+        UDFFILE *file = view ? s->dependent : s->base;
+        const uint32_t *points = view ? s->dependent_points : s->base_points;
+        int64_t packets = view ? s->dependent_packets : s->base_packets;
+        for (unsigned k = 0; k < count; k++) {
+            int64_t first = (int64_t)points[k] * 192;
+            int64_t last = (k + 1 < count ? (int64_t)points[k + 1] : packets) * 192 - 192;
+            int64_t logical = ssif_logical_position(s, view, first);
+            int64_t at_first = ssif_sector_position(s, file, first), at_last = ssif_sector_position(s, file, last);
+            if (logical >= 0 && at_first == logical && at_last == logical + last - first) continue;
+            if (view || logical < 0 || at_first >= 0 || at_last >= 0 || points[k] % 32 ||
+                s->copy_count == FF_ARRAY_ELEMS(s->copies) || (copied += last + 192 - first) > 64 << 20 ||
+                (!known->copies_checked && !same_units(s, first, logical, last + 192 - first))) {
+                s->base_points = s->dependent_points = NULL; s->points = 0; s->copy_count = 0;
+                return 0;
+            }
+            s->copies[s->copy_count++] = (SsifCopy){logical, first, last + 192 - first};
+        }
+    }
+    known->copies_checked = 1;
+    s->logical = 1;
+    s->ssif_at = 0;
+    return 1;
+}
+
 static int64_t ssif_position(BdMvc *s, UDFFILE *file, int64_t position)
+{
+    if (s->logical) return ssif_logical_position(s, file == s->dependent, position);
+    return ssif_sector_position(s, file, position);
+}
+
+static int64_t ssif_sector_position(BdMvc *s, UDFFILE *file, int64_t position)
 {
     uint32_t target, low = 0, high = (s->size - 1) / 2048;
     if (position < 0 || position >= udfread_file_size(file)) return AVERROR(EIO);
@@ -1657,6 +1859,13 @@ int avformat_thru3d_bd_reason(char *text, int capacity)
 {
     if (!text || capacity <= 0) return 0;
     return snprintf(text, capacity, "%s", refusal);
+}
+
+/* Set after a successful header read whose 3D title plays as 2D; see stereo_fallback. */
+int avformat_thru3d_bd_stereo_fallback(char *text, int capacity)
+{
+    if (!text || capacity <= 0) return 0;
+    return snprintf(text, capacity, "%s", stereo_fallback);
 }
 
 int avformat_thru3d_bd_probe(const char *url, int *width, int *height, int64_t *duration, int *mvc)

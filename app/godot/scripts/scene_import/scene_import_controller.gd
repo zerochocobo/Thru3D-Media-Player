@@ -140,6 +140,12 @@ func setup(owner: Node) -> void:
 func tier() -> String:
 	return Budget.LOW if app.get("low_end_gpu") else Budget.HIGH
 
+## Where the load of the pending scene has got to ({stage, fraction}; fraction -1 when unknown).
+func load_progress() -> Dictionary:
+	if pending_id.is_empty() or _loader == null:
+		return {}
+	return _loader.progress()
+
 func snapshot() -> Dictionary:
 	var rows := library.rows()
 	# What is happening to the scene being brought in, for its card: copying first, then each import stage.
@@ -219,6 +225,8 @@ func _apply_preset(id: String, item: Dictionary) -> void:
 		picture.get_image().save_jpg(library.thumbnail_path(id), 0.85)
 
 func remove(ids: Array) -> void:
+	# In a room the scene on show is the room's: it stays.
+	if ids.has(active_id) and app.has_method("room_scene_allows") and not app.room_scene_allows(): return
 	if ids.has(active_id) or ids.has(pending_id): deactivate()
 	for id in ids: _thumbnails.erase(str(id))
 	library.remove(ids)
@@ -235,7 +243,9 @@ func dimmed() -> float:
 	return _dimmed if _shown else 1.0
 
 func activate(id: String) -> void:
-	if (app.has_method("room_scene_allows") and not app.room_scene_allows()): return
+	if app.has_method("room_scene_allows") and not app.room_scene_allows():
+		if app.has_method("room_scene_denied"): app.room_scene_denied()
+		return
 	if not library.entries.has(id) or not pending_id.is_empty(): return
 	if id == active_id and _root != null: return
 	error = ""
@@ -316,6 +326,7 @@ func set_size_parts(stop: int, fine: float) -> bool:
 
 ## Shows the scene larger or smaller about the floor under the viewer, and remembers it for this scene.
 func set_size(value: float, stop: int = -1) -> bool:
+	if app.has_method("room_scene_allows") and not app.room_scene_allows(): return false
 	if not _shown or not library.entries.has(active_id): return false
 	if not library.set_size(active_id, value, stop):
 		error = "Could not save scene library"
@@ -608,6 +619,7 @@ func place_viewer(eye: Vector3, heading: float, _others: Array = []) -> bool:
 ## Where the viewer stands and faces now becomes where this scene is entered from then on,
 ## and the scene's card is photographed again from there.
 func set_entry() -> bool:
+	if app.has_method("room_scene_allows") and not app.room_scene_allows(): return false
 	if not _shown or not library.entries.has(active_id): return false
 	var ahead := -(app.xr_camera as Node3D).global_transform.basis.z
 	ahead.y = 0.0
@@ -813,6 +825,7 @@ func panorama() -> Sky:
 
 ## Puts a panorama behind the scene on show: a built-in one, one of the viewer's, or none ("").
 func set_backdrop(id: String) -> void:
+	if app.has_method("room_scene_allows") and not app.room_scene_allows(): return
 	if _root == null or _sky != null or not library.set_backdrop(active_id, id): return
 	_load_backdrop(id)
 	app._update_background()

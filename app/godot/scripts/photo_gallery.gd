@@ -698,15 +698,19 @@ func _refresh_visibility() -> void:
 	if photo._hole_material: photo._hole_material.render_priority = 0 if foreground else -128
 	if photo._placeholder_material: photo._placeholder_material.render_priority = 2 if foreground else -10
 	if mode in [Layout.WALL, Layout.FRAGMENTS]: photo.set_target_feedback(0)
+	# A panorama surrounds the viewer: no other preview may float inside it, also while it
+	# zooms in or loads. Returning to the overview brings them back.
+	var immersive: bool = photo.geometry != 0
 	if mode == Layout.SIDES:
 		for card in cards.values():
-			card.node.visible = true; card.node.material_override.set_shader_parameter("brightness", 1.0)
+			card.node.visible = not immersive; card.node.material_override.set_shader_parameter("brightness", 1.0)
 	else:
 		photo.panel.visible = focused_ready
 		if is_instance_valid(photo._placeholder): photo._placeholder.visible = focused_ready and photo.geometry == 0 and (photo._presentation_pending or photo._reveal_seconds > 0)
+		var entering: bool = immersive and focus >= 0 and photo.index == focus and not returning
 		for index in cards:
 			var card: Dictionary = cards[index]
-			card.node.visible = not (index == focus and focused_ready) and not (focused_ready and photo.geometry != 0)
+			card.node.visible = not (index == focus and focused_ready) and not (focused_ready and immersive) and not (entering and index != focus)
 			card.node.material_override.set_shader_parameter("brightness", 0.3 if focus >= 0 and index != focus else 1.0)
 	for index in cards:
 		var card: Dictionary = cards[index]
@@ -869,7 +873,7 @@ func _show_pointer(hand: String, origin: Vector3, hit: Dictionary) -> void:
 	var pointer: Dictionary = _pointers[hand]
 	var head := bool(beamless.get(hand, false))
 	pointer.rim.visible = head
-	pointer.line.visible = not hit.is_empty() and not head; pointer.dot.visible = not hit.is_empty()
+	pointer.line.visible = not hit.is_empty() and not head; pointer.dot.visible = not hit.is_empty() and HeadDot.shown(hand)
 	if hit.is_empty(): return
 	var target: Vector3 = hit.point
 	var direction := (target - origin).normalized()

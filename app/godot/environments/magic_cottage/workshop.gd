@@ -2,12 +2,15 @@ extends Node3D
 signal film_library_requested
 ## Haptic feedback for one controller: strength 0..1 and duration in seconds.
 signal pulse(hand: String, strength: float, seconds: float)
+## The crystal ball was touched while a co-watch room keeps the style as it is.
+signal style_refused
 ## The room took another style ("" is the attic itself); the player remembers it.
 signal style_changed(style: String)
 const Discovery := preload("discovery.gd")
 const Specimen := preload("specimen.gd")
 const Folio := preload("folio.gd")
 const Wand := preload("res://scripts/book_wand.gd")
+const HeadDot := preload("res://scripts/head_dot.gd")
 const Sound := preload("spell_audio.gd")
 const WandSpells := preload("wand_spells.gd")
 const Apparitions := preload("room_apparitions.gd")
@@ -643,6 +646,7 @@ func press(hand: String,ray: Variant) -> bool:
 		return true
 	if id=="Ball" or id=="Home":
 		if not style_locked: choose_style(next_style if id=="Ball" else "")
+		else: style_refused.emit()
 		pulse.emit(hand,.35,.05)
 		owners[hand] = true
 		return true
@@ -715,7 +719,7 @@ func aim(hand: String,ray: Variant,delta: float,wandless := false) -> void:
 	if wandless: wands[hand].visible = false
 	if spell >= WandSpells.FIRE:
 		var wand_ray := local_ray(ray)
-		magic.track(hand,room.to_local(wands[hand].tip.global_position),wand_ray[1])
+		magic.track(hand,room.to_local(wands[hand].tip.global_position),wand_ray[1],not wandless)
 	var dest := ""
 	var pointed := ""
 	if held.has(hand): dest = "Plant" if held[hand].id=="Jug" else "Kettle"
@@ -747,7 +751,7 @@ func aim(hand: String,ray: Variant,delta: float,wandless := false) -> void:
 	if wandless:
 		beams[hand].visible = false
 		# Aimed from the head, the dot would cover the page being read or the film.
-		if movie or not paper.is_empty(): dot.visible = false
+		if movie or not paper.is_empty() or not HeadDot.shown(hand): dot.visible = false
 	if not held.has(hand): return
 	var h: Dictionary = held[hand]
 	var r := local_ray(ray)

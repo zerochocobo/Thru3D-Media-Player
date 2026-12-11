@@ -117,10 +117,15 @@ internal class DlnaLibrary(
 
     fun thumbnailReader(id: String, url: String): DlnaThumbnailReader? {
         val endpoint = synchronized(this) { saved[id]?.let(::server) ?: found[id] } ?: return null
-        val media = DlnaClient.httpUri(url)?.takeIf { it.rawUserInfo == null } ?: return null
+        var media = DlnaClient.httpUri(url)?.takeIf { it.rawUserInfo == null } ?: return null
         if (listOf(endpoint.location, endpoint.controlUrl).none {
                 DlnaClient.httpUri(it)?.host.equals(media.host, ignoreCase = true)
-            }) return null
+            }) {
+            // Thumbnails are only fetched from the server itself; a proxy-adapter address
+            // (see reachable()) is read from the server host instead, without probing.
+            if (!DlnaClient.proxyAdapter(media.host)) return null
+            media = DlnaClient.httpUri(DlnaClient.serverHostAddress(endpoint, url) ?: return null) ?: return null
+        }
         return DlnaThumbnailReader(media)
     }
 
@@ -170,7 +175,7 @@ internal class DlnaLibrary(
                 media(DlnaClient.browse(endpoint, parent, diagnostics = parentDiagnostics), objectId, expectedKinds)
                     ?.takeIf { DlnaClient.httpUri(it.optString("uri")) != null } ?: error("DLNA item unavailable")
             }
-            val resolved = entry.getString("uri")
+            val resolved = reachable(endpoint, entry.getString("uri"))
             synchronized(this) {
                 references[resolved] = JSONObject().put("uri", resolved).put("object_id", objectId).put("server", endpoint.json())
                     .put("parent_id", parentId.orEmpty()).put("subtitle_origin", "directory")
@@ -185,6 +190,23 @@ internal class DlnaLibrary(
                 DlnaClient.log("playback_lookup outcome=$outcome metadata={$metadataDiagnostics} parent=$parent")
             }
         }
+    }
+
+    /** Some servers advertise media on a host the headset cannot reach, typically the virtual
+     *  adapter of a proxy tool on the server PC (198.18.x.x) while browsing works on the LAN address.
+     *  Only when the media host differs from the server, refuses a connection and the server host
+     *  accepts one on the same port is the server host used instead. Every open asks the server
+     *  for the item again, so this is checked again each time. */
+    private fun reachable(endpoint: DlnaClient.Server, uri: String): String {
+        val alternative = DlnaClient.serverHostAddress(endpoint, uri) ?: return uri
+        val media = DlnaClient.httpUri(uri) ?: return uri
+        if (DlnaClient.connects(media.host, DlnaClient.port(media))) return uri
+        if (!DlnaClient.connects(DlnaClient.httpUri(alternative)!!.host, DlnaClient.port(media))) {
+            if (PlaybackPrivacy.diagnostics) DlnaClient.log("media_host unreachable; server host refused too")
+            return uri
+        }
+        if (PlaybackPrivacy.diagnostics) DlnaClient.log("media_host unreachable; using the server host")
+        return alternative
     }
 
     @Synchronized private fun knownParent(serverId: String, objectId: String, uri: String?): String? {

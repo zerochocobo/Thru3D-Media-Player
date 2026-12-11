@@ -287,6 +287,26 @@ class WebVideoNetworkCaptureTest {
         val denied=MediaServerFailure("Denied",403)
         assertNull(WebVideoNetworkCapture({_,_,_ -> throw denied},{true}).resolve(page,media(candidate(file),direct=file)))
     }
+    @Test fun genericCaptureNamesWhyItFoundNothingWithoutAddresses() {
+        val file="https://cdn.test/secret-path/current.mp4?token=SECRET"
+        fun refusal(capture: WebVideoNetworkCapture, m: JSONObject): String {
+            assertNull(capture.resolve(page,m)); return capture.refusal.also {
+                assertFalse(it, it.contains("cdn") || it.contains("SECRET") || it.contains("secret"))
+            }
+        }
+        assertEquals("protected", refusal(resolver(emptyMap()), media(candidate(file),direct=file).put("protected",true)))
+        assertEquals("no_candidate", refusal(resolver(emptyMap()), media().put("blob",true)))
+        val denied=MediaServerFailure("Denied",403)
+        assertEquals("probe/1:http_403", refusal(WebVideoNetworkCapture({_,_,_ -> throw denied},{true}), media(candidate(file),direct=file)))
+        // The page's own file, but its duration is not the rendered one: the check's own line is named.
+        val wrongLength=refusal(resolver(mapOf(file to mp4(duration=30))), media(candidate(file),direct=file))
+        assertTrue(wrongLength, Regex("probe/1:IllegalArgumentException@WebVideoNetworkCapture:\\d+").matches(wrongLength))
+        val hls=refusal(resolver(mapOf("https://cdn.test/master.m3u8" to "not a playlist".toByteArray())),
+            media(candidate("https://cdn.test/master.m3u8","hls")).put("blob",true))
+        assertTrue(hls, hls.startsWith("manifest/1:"))
+        val capture=resolver(mapOf(file to mp4()))
+        assertNotNull(capture.resolve(page,media(candidate(file),direct=file))); assertEquals("", capture.refusal)
+    }
     @Test fun declaredInstagramFileUsesItsOriginalMpdUrlAndNeverBorrowsRangeAuthorization() {
         val document="https://www.instagram.com/reel/Chunk8-jurw/";val p=WebVideoPage.parse(document)
         val file="https://new-cdn.test/current.mp4?selection=exact";val partial=file+"&bytestart=901&byteend=999"

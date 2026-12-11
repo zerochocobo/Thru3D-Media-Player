@@ -182,6 +182,25 @@ func TestPlayerThunderVerificationAndCapabilityGate(t *testing.T) {
 		t.Fatal("disabled capability loaded mount")
 	}
 }
+func TestPlayerThunderDeclinedRefreshAsksForSignIn(t *testing.T) {
+	for _, body := range []string{
+		`{"error_code":4126,"error":"review_panel","error_description":"private-content","reviewurl":"https://i.xunlei.com/x"}`,
+		`{"error_code":4126,"error":"invalid_grant","error_description":"private-content"}`,
+	} {
+		playerFixture(t, func(r *http.Request) (string, error) { return body, nil })
+		err := (&PlayerThunder{PlayerCredential: PlayerCredential{RefreshToken: "r", DeviceID: strings.Repeat("a", 32)}}).Init(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "sign in required") || strings.Contains(err.Error(), "private-content") {
+			t.Fatal("declined refresh", err)
+		}
+	}
+	playerFixture(t, func(r *http.Request) (string, error) {
+		return `{"error_code":9,"error":"captcha_invalid","error_description":"private-content"}`, nil
+	})
+	err := (&PlayerThunder{PlayerCredential: PlayerCredential{RefreshToken: "r", DeviceID: strings.Repeat("a", 32)}}).Init(context.Background())
+	if err == nil || strings.Contains(err.Error(), "sign in required") {
+		t.Fatal("other refresh failures stay generic", err)
+	}
+}
 func TestPlayerThunderRepeatedExpiryStops(t *testing.T) {
 	calls := 0
 	playerFixture(t, func(r *http.Request) (string, error) {

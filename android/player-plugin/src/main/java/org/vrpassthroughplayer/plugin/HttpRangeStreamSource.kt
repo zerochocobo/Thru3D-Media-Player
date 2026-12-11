@@ -12,7 +12,9 @@ internal data class MediaStreamLink(val url: URI, val identity: String,
     val remote: Boolean = false, val headers: Map<String, String> = emptyMap(),
     val playback: MediaServerPlaybackContext? = null,
     /** Why a remote source is read through its server instead of its own address; a fixed label, or empty. */
-    val refusal: String = "")
+    val refusal: String = "",
+    /** For a remote source: the same file read through its media server, used when the remote address does not answer. */
+    val server: MediaStreamLink? = null)
 
 /** Authenticated, seekable original-file streaming. Only the local token is given to MPV. */
 internal class HttpRangeStreamSource(
@@ -20,6 +22,8 @@ internal class HttpRangeStreamSource(
     private val externalVideo: Boolean = false,
     retryInvalidProbe: Boolean = false,
     private val serverVideo: Boolean = false,
+    /** Told when a remote source's own address gave no response and its server is read instead. */
+    private val remoteFailed: (MediaServerFailure) -> Unit = {},
     private val resolve: (MediaServerHttp) -> MediaStreamLink,
 ) : StreamSource {
     private val http = MediaServerHttp(account)
@@ -53,7 +57,7 @@ internal class HttpRangeStreamSource(
         try {
             link = resolve(http)
             size = try {
-                probeSize(0)
+                probeRemoteOrServer()
             } catch (error: MediaServerFailure) {
                 if (!retryInvalidProbe || error.code != "Invalid byte range") throw error
                 // Some media CDNs report a one-byte range but send a full chunk only for 0-0.
@@ -62,6 +66,19 @@ internal class HttpRangeStreamSource(
             }
             wholeFileResponse = firstBody != null
         } catch (e: Exception) { http.close(); remoteHttp.close(); throw e }
+    }
+    @Volatile private var viaServer = false
+    /** A remote address that never answered (no HTTP status) is retried through the media server. */
+    private fun probeRemoteOrServer(): Long = try { probeSize(0) } catch (error: MediaServerFailure) {
+        val server = link.server
+        if (!link.remote || server == null || error.httpStatus != 0 || error.transportError.isEmpty() || closed) throw error
+        remoteFailed(error)
+        runCatching { android.util.Log.i("QuestPlayer", "Remote media address gave no response (" +
+            MediaServerConnectTrace.transportCategory(error.transportError) + ", " +
+            MediaServerConnectTrace.hostKind(link.url.host) + "); reading it through the media server") }
+        viaServer = true
+        link = server
+        probeSize(0)
     }
     private fun probeSize(end: Long): Long {
         val c = open(link, "bytes=0-$end")
@@ -119,7 +136,8 @@ internal class HttpRangeStreamSource(
     @Synchronized private fun current(failed: MediaStreamLink? = null): MediaStreamLink {
         mediaRequire(!closed, "Request cancelled")
         if (failed === link) {
-            val fresh = resolve(http)
+            val resolved = resolve(http)
+            val fresh = if (viaServer) resolved.server ?: resolved else resolved
             mediaRequire(fresh.identity == link.identity, "Video changed; reopen it")
             link = fresh
         }

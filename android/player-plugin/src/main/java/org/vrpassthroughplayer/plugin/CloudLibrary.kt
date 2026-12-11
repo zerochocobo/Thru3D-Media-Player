@@ -292,6 +292,7 @@ internal object CloudLibrary {
             .put("cloud_id", file.objectId).put("delete_effect", if (client.canDelete) "recycle" else "")
             .put("delete_reason", "File deletion unavailable for this source").apply {
                 if (file.folder && (client.canDelete || client.canRename)) put("delete_uri", CloudPaths.uri(child))
+                if (file.folder && !subtitlesOnly && BlurayFolderImage.named(file.name)) put("disc_uri", CloudPaths.uri(child))
                 if (!file.folder) put("uri", CloudPaths.uri(child)).put("kind", MediaKinds.fileNameKind(file.name))
             }
     }
@@ -477,6 +478,53 @@ internal object CloudLibrary {
                     val url = server.publish(disc, "video.iso", IsoMetadataMemory.key(identity(account), id, remote, disc.identity))
                     activeStreams.getOrPut(id) { ArrayList() }.add(server to url)
                     playbackCompanions[id] = CloudPlaybackPages.Playback(remote, identity(account), companions)
+                    url
+                }
+            } catch (error: Exception) { disc.close(); throw error }
+        }
+    }
+
+    /** A BDMV folder as one Blu-ray image under the video's lease; [uri] names the folder itself. */
+    fun blurayPlayable(uri: String, server: LocalStreamServer, cancellation: CloudCancellation? = null): String = safe {
+        preparePlayback(cancellation) { transport ->
+            val (id, remote) = split(CloudPaths.path(uri))
+            val account = credentials(id)
+            // Drives that list by object ID get each folder's own ID: BDMV's from the displayed page,
+            // its subfolders' from the BDMV listing. Files are opened by a client of their folder.
+            val folders = HashMap<String, String>()
+            folders[""] = playbackPages.childFolderId(id, identity(account), remote)
+            val clients = HashMap<String, CloudClient>()
+            fun client(path: String): CloudClient = synchronized(clients) {
+                clients.getOrPut(path) { drive(account, transport, synchronized(folders) { folders[path].orEmpty() }) }
+            }
+            val listed = HashMap<String, CloudFile>()
+            // Paths inside BDMV may be nested ("PLAYLIST/00001.mpls"); cloud paths join one name at a time.
+            fun inside(path: String) = path.split('/').filter { it.isNotEmpty() }.fold(remote) { at, name -> CloudPaths.child(at, name) }
+            val folder = object : BlurayFolderImage.Folder {
+                override fun list(path: String): List<BlurayFolderImage.Item>? {
+                    // Only folders seen in a listing are asked for, so a failure here is a real error.
+                    val files = client(path).list(inside(path))
+                    val prefix = if (path.isEmpty()) "" else "$path/"
+                    synchronized(folders) { files.filter { it.folder }.forEach { folders[prefix + it.name] = it.objectId.ifEmpty { it.id } } }
+                    synchronized(listed) { files.filter { !it.folder }.forEach { listed[prefix + it.name] = it } }
+                    return files.map { BlurayFolderImage.Item(it.name, it.size, it.folder) }
+                }
+                override fun open(path: String): StreamSource {
+                    val file = synchronized(listed) { listed.getValue(path) }
+                    val owner = client(path.substringBeforeLast('/', ""))
+                    return source(account, owner, owner.findForPlayback(inside(path), file)).also { part ->
+                        try { part.prepare() } catch (error: Exception) { part.close(); throw error }
+                    }
+                }
+            }
+            val disc = BlurayFolderSource.of(folder, IsoMetadataMemory.key(identity(account), id, remote))
+            try {
+                synchronized(this) {
+                    if (identity(credentials(id)) != identity(account)) throw CloudFailure("cloud_login_required")
+                    transport.checkActive()
+                    stopStreams()
+                    val url = server.publish(disc, "video.iso", IsoMetadataMemory.key(identity(account), id, remote, disc.identity))
+                    activeStreams.getOrPut(id) { ArrayList() }.add(server to url)
                     url
                 }
             } catch (error: Exception) { disc.close(); throw error }

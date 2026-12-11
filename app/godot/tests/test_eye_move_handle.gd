@@ -1,0 +1,145 @@
+extends SceneTree
+## The dot under the open panel while the eyes point (eye_move_handle.gd): it sits under everything
+## the menu draws, the eyes take it, a pinch on it moves the panel with the hand's ray as a grip
+## does, and opening the pinch ends the move. Controllers and hands that point themselves see none.
+const Menu := preload("res://scripts/ray_menu.gd")
+const Handle := preload("res://scripts/eye_move_handle.gd")
+const Gaze := preload("res://scripts/gaze_pinch.gd")
+const EYE := Vector3(0, 1.6, 0)
+var checks := 0
+var failures: Array[String] = []
+
+class App extends "res://scripts/main.gd":
+	var head := Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
+	var aim: Array = [Vector3(0, 1.6, 0), Vector3.FORWARD]
+	func _input_focused() -> bool: return true
+	func _head_tracked() -> bool: return true
+	func _head_pose() -> Variant: return head
+	func _ray(hand: String) -> Variant:
+		_head_rays[hand] = true
+		return aim
+
+func check(ok: bool, message: String) -> void:
+	checks += 1
+	if not ok: failures.append(message)
+
+func _initialize() -> void: run.call_deferred()
+
+func toward(point: Vector3) -> Array: return [EYE, (point - EYE).normalized()]
+
+func run() -> void:
+	# The handle by itself.
+	var menu: Node3D = Menu.new()
+	root.add_child(menu)
+	menu.position = Vector3(0, 1.6, -1.5)
+	menu._button(1, "A", Vector2(0, 0), Vector2(0.1, 0.06))
+	menu._button(2, "Low", Vector2(0.2, -0.4), Vector2(0.1, 0.06))
+	await process_frame
+	menu.visible = true
+	var rest: Variant = Handle.rest_point(menu)
+	var backdrop: MeshInstance3D = menu._backdrop
+	var floor_y: float = minf(backdrop.position.y - backdrop.mesh.size.y / 2, -0.43)
+	check(rest != null and is_equal_approx(rest.y, floor_y - Handle.GAP), "The dot rests under the lowest thing the menu draws (%s, floor %s)" % [rest, floor_y])
+	check(rest != null and is_equal_approx(rest.x, backdrop.position.x), "under the middle of the panel")
+	var handle: Node3D = Handle.new()
+	root.add_child(handle)
+	var world: Vector3 = menu.to_global(rest)
+	handle.place(menu, {"left_hand": toward(world), "right_hand": toward(world)}, EYE, false)
+	check(handle.visible and handle.hovered("right_hand") and handle.hovered("left_hand"), "The eyes on the dot take it for both hands: either may pinch")
+	handle.place(menu, {"right_hand": toward(world + Vector3(0.05, 0, 0))}, EYE, false)
+	check(handle.hovered("right_hand"), "and keep it 1.9 degrees off")
+	handle.place(menu, {"right_hand": toward(world + Vector3(0.08, 0, 0))}, EYE, false)
+	check(not handle.hovered("right_hand") and handle.visible, "3 degrees off lets go; the dot stays")
+	handle.place(menu, {"right_hand": toward(world + Vector3(0.05, 0, 0))}, EYE, false)
+	check(not handle.hovered("right_hand"), "1.9 degrees does not take it afresh")
+	handle.place(null, {}, EYE, false)
+	check(not handle.visible, "No menu, no dot")
+	menu.queue_free(); handle.queue_free()
+
+	# In the player.
+	var app := App.new(); app.settings_path = "user://eye_move_handle_%d.cfg" % Time.get_ticks_usec()
+	root.add_child(app); app.set_process(false)
+	if app.input_visuals: app.input_visuals.free(); app.input_visuals = null
+	app.recent_menu.dismiss(); app.photo_menu.dismiss(); app.video_menu.dismiss()
+	app.xr_camera.global_transform = Transform3D(Basis.IDENTITY, EYE)
+	var library: Node3D = app.recent_menu
+	library.visible = true; library.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -2)); library.refresh()
+	await process_frame
+	app._update_eye_move_handle()
+	check(not app.eye_move_handle.visible, "A controller or a hand's own ray gets no dot")
+	app.gaze_pinch.state = Gaze.ON; app.gaze_pinch._gaze_reported = true
+	app.gaze_pinch._driving = {"left_hand": true, "right_hand": true}
+	app.gaze_pinch._minute = Gaze._fresh_minute()
+	app.aim = [EYE, Vector3.RIGHT]
+	app._update_eye_move_handle()
+	var dot: Node3D = app.eye_move_handle
+	check(dot.visible and dot.menu == library, "With the eyes pointing the open library has its dot")
+	var lowest := INF
+	for button in library._buttons:
+		if button.node.is_visible_in_tree(): lowest = minf(lowest, button.node.global_position.y - button.rect.size.y / 2)
+	check(dot.global_position.y < lowest, "below every button (%s under %s)" % [dot.global_position.y, lowest])
+	check(not app._eye_handle_press("right_hand"), "A pinch with the eyes elsewhere does not move it")
+	app.aim = toward(dot.global_position)
+	app._update_eye_move_handle()
+	check(dot.hovered("right_hand"), "The eyes on the dot light it")
+	var before: Vector3 = library.global_position
+	app.hand_pointers["right_hand"].down = true; app.hand_pointers["right_hand"].ray = app.aim
+	app._dispatch_hand_input({"right_hand": {"pressed": true, "down": true, "source": "hand", "tracked": true}})
+	check(app.interface_move.capture.get("eye_handle", false) and app.interface_move.capture.hand == "right_hand", "A pinch on it takes hold of the panel")
+	var turned: Vector3 = (app.aim[1] as Vector3).rotated(Vector3.UP, deg_to_rad(-20))
+	for step in 10:
+		app.aim = [EYE, (app.aim[1] as Vector3).slerp(turned, (step + 1) / 10.0).normalized()]
+		app.hand_pointers["right_hand"].ray = app.aim
+		app._update_interface_move(); app._update_eye_move_handle()
+	check(library.global_position.x > before.x + 0.3, "The panel follows the hand's ray (%s -> %s)" % [before, library.global_position])
+	check(dot.visible and dot.held and dot.global_position.distance_to(library.to_global(dot.local)) < 0.001, "and the dot goes with it")
+	check(absf(rad_to_deg((dot.global_position - EYE).angle_to(app.aim[1]))) < 1.0, "staying under the ray")
+	app.hand_pointers["right_hand"].down = false
+	app._update_eye_move_handle()
+	check(app.interface_move.capture.is_empty() and not dot.held, "Opening the pinch ends the move")
+	var after: Vector3 = library.global_position
+	app._update_interface_move()
+	check(library.global_position.is_equal_approx(after), "and the panel stays")
+	# The clock pill above the dot: the eyes passing over it do not open Restart and Quit; a pinch does.
+	var actions: Node = library.app_actions
+	var clock := {"now": 1000}
+	actions.now_provider = func(): return clock.now
+	var pill: Node3D
+	for button in library._buttons:
+		if button.target == actions.STATUS: pill = button.node
+	check(pill != null, "The library has its clock pill")
+	if pill != null:
+		var front: Vector3 = pill.global_position + library.global_basis.z * 0.3
+		library.head_pointers["right_hand"] = true; library.eye_pointers["right_hand"] = true
+		library.update_pointer("right_hand", front, -library.global_basis.z, true)
+		clock.now += 600; library.update_pointer("right_hand", front, -library.global_basis.z, true)
+		check(not actions.expanded, "The eyes resting on the clock do not open it")
+		check(library.press_pointer("right_hand", front, -library.global_basis.z, true) and actions.expanded, "A pinch on it does")
+		library.release_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
+		library.press_pointer("right_hand", front, -library.global_basis.z, true); library.release_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
+		check(not actions.expanded, "and another closes it")
+		library.eye_pointers["right_hand"] = false; library.head_pointers["right_hand"] = false
+		library.update_pointer("right_hand", front + Vector3(5, 0, 0), -library.global_basis.z, true)
+		library.update_pointer("right_hand", front, -library.global_basis.z, true)
+		clock.now += 600; library.update_pointer("right_hand", front, -library.global_basis.z, true)
+		check(actions.expanded, "A controller's hover opens it as before")
+	# Reading: with the eyes pointing a palm sweep (or a turn of the head) turns no page.
+	if app.book:
+		library.visible = false
+		app.book.active = true; app.book.turns["palm"] = true
+		check(not app._book_waving(), "No palm waves over a book while the eyes point")
+		app.gaze_pinch._gaze_reported = false
+		check(app._book_waving(), "With hands that point themselves the wave is as before")
+		app.gaze_pinch._gaze_reported = true
+		app.book.active = false; library.visible = true
+	library.set_meta("space_locked", true)
+	app._update_eye_move_handle()
+	check(not dot.visible, "A panel locked in place has no dot")
+	library.remove_meta("space_locked")
+	app.gaze_pinch.choose(false)
+	app._update_eye_move_handle()
+	check(not dot.visible, "Eye pointing set aside: no dot")
+	app.queue_free(); await process_frame
+	for failure in failures: push_error(failure)
+	print("Eye move handle: %d checks, %d failures" % [checks, failures.size()])
+	quit(0 if failures.is_empty() else 1)

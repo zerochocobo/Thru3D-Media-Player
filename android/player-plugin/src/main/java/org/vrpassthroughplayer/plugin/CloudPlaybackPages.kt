@@ -65,5 +65,11 @@ internal class CloudPlaybackPages {
     @Synchronized fun folderId(account: String, identity: String, directory: String): String =
         pages[account]?.takeIf { it.identity == identity && it.directory == directory }?.selection?.folderId.orEmpty()
 
+    /** The object ID of a folder listed on the displayed page, for drives that list by ID. */
+    @Synchronized fun childFolderId(account: String, identity: String, path: String): String {
+        val page = pages[account]?.takeIf { it.identity == identity && it.directory == path.substringBeforeLast('/').ifEmpty { "/" } } ?: return ""
+        return page.selection.files.singleOrNull { it.folder && it.name == path.substringAfterLast('/') }?.let { it.objectId.ifEmpty { it.id } }.orEmpty()
+    }
+
     @Synchronized fun remove(account: String) { pages.remove(account) }
 }

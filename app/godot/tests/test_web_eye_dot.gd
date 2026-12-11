@@ -32,6 +32,18 @@ func run() -> void:
 	host.head_pointers[hand] = true; host.eye_pointers[hand] = true
 	check(int(host.ray_hit(aim.call()[0], aim.call()[1]).get("target", -1)) == host.WEB, "The ray lands on the page")
 	check(dot.call(), "On the full page the eyes' dot shows")
+	# The viewer's choice of no eye dot (head_dot.gd) is for menus: a page lights nothing up by itself.
+	var HeadDot: GDScript = load("res://scripts/head_dot.gd")
+	HeadDot.unseen[hand] = true
+	check(dot.call(), "With the eye dot off the page still shows where a pinch would land")
+	var toolbar: Dictionary = {}
+	for button in host._buttons:
+		if int(button.target) != host.WEB and int(button.target) >= 0 and button.enabled and button.node.is_visible_in_tree(): toolbar = button; break
+	if not toolbar.is_empty():
+		var from: Vector3 = toolbar.node.global_position + toolbar.node.global_basis.z.normalized() * 0.5
+		host.update_pointer(hand, from, -toolbar.node.global_basis.z.normalized(), true)
+		check(int(host._hover.get(hand, -1)) != host.WEB and not host._pointer(hand).dot.visible, "and the buttons around it show none")
+	HeadDot.unseen.clear()
 	browser.focus_regions[host.focus_tab()] = Rect2(0.2, 0.2, 0.6, 0.6); host.refresh(); host._process(0)
 	check(host.is_focused(), "The fixture is focused")
 	check(int(host.ray_hit(aim.call()[0], aim.call()[1]).get("target", -1)) == host.WEB, "The ray lands on the focused region")

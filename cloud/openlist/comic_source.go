@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/gin-gonic/gin"
@@ -31,7 +32,7 @@ func comicSourceRoutes(router *gin.Engine) {
 	router.POST("/archive-stream", func(g *gin.Context) {
 		var q cloudTarget
 		if g.ShouldBindJSON(&q) != nil {
-			g.JSON(200, gin.H{"code": 400, "message": "Archive source is not supported"})
+			g.JSON(200, gin.H{"code": 400, "message": "Archive source is not supported", "error_detail": "archive-stream check=request"})
 			return
 		}
 		var selected model.Obj
@@ -42,7 +43,9 @@ func comicSourceRoutes(router *gin.Engine) {
 		}
 		location, e := comicCloudSource(g.Request.Context(), q, op.GetStorageAndActualPath, get)
 		if e != nil {
-			g.JSON(200, gin.H{"code": 400, "message": "Archive source is not supported", "error_reason": "cloud_location_expired"})
+			// One fixed check name per refusal, never the driver's text (it may carry paths).
+			g.JSON(200, gin.H{"code": 400, "message": "Archive source is not supported", "error_reason": "cloud_location_expired",
+				"error_detail": "archive-stream check=" + comicSourceCheck(e)})
 			return
 		}
 		g.JSON(200, gin.H{"code": 200, "data": gin.H{"stream": location, "name": selected.GetName(), "id": selected.GetID(), "size": selected.GetSize(), "modified": cloudModified(selected)}})
@@ -53,22 +56,81 @@ func comicCloudSource(ctx context.Context, q cloudTarget,
 	resolve func(string) (driver.Driver, string, error),
 	get func(context.Context, driver.Driver, string) (model.Obj, error)) (string, error) {
 	if !cloudMount.MatchString(q.Mount) || q.Path == "/" || !strings.HasPrefix(q.Path, "/") || path.Clean(q.Path) != q.Path || strings.ContainsAny(q.Path, "\x00\\") || q.Size < 0 {
-		return "", errors.New("invalid archive source")
+		return "", comicSourceRefusal("path", "invalid archive source")
 	}
 	storage, actual, e := resolve(q.Mount + q.Path)
-	if e != nil || storage == nil || actual != q.Path || storage.GetStorage().MountPath != q.Mount || storage.GetStorage().Disabled {
-		return "", errors.New("archive source unavailable")
+	if e != nil || storage == nil {
+		return "", comicSourceRefusal("mount", "archive source unavailable")
+	}
+	if actual != q.Path || storage.GetStorage().MountPath != q.Mount {
+		return "", comicSourceRefusal("mount_path", "archive source unavailable")
+	}
+	if storage.GetStorage().Disabled {
+		return "", comicSourceRefusal("mount_disabled", "archive source unavailable")
 	}
 	file, e := get(ctx, storage, actual)
 	if e != nil {
 		return "", e
 	}
-	if file == nil || file.IsDir() || file.GetName() != path.Base(q.Path) || file.GetSize() <= 0 || (q.Size > 0 && file.GetSize() != q.Size) ||
-		(q.ID != "" && q.ID != q.Path && file.GetID() != "" && file.GetID() != q.ID) ||
-		(q.Modified > 0 && cloudModified(file) > 0 && q.Modified != cloudModified(file)) {
-		return "", errors.New("archive source changed")
+	if check := comicSourceMismatch(q, file); check != "" {
+		return "", comicSourceRefusal(check, "archive source changed")
 	}
-	return boundPlaybackLeaseURL(storage, q.Mount, actual, file, true)
+	location, e := boundPlaybackLeaseURL(storage, q.Mount, actual, file, true)
+	if e != nil {
+		return "", comicSourceRefusal("lease", e.Error())
+	}
+	return location, nil
+}
+
+// comicSourceCheckError names which check refused a source, for diagnostics only.
+type comicSourceCheckError struct{ check, message string }
+
+func (e *comicSourceCheckError) Error() string { return e.message }
+
+func comicSourceRefusal(check, message string) error {
+	return &comicSourceCheckError{check: check, message: message}
+}
+
+// comicSourceMismatch names the first property of the found object that does not match the request.
+func comicSourceMismatch(q cloudTarget, file model.Obj) string {
+	switch {
+	case file == nil:
+		return "missing"
+	case file.IsDir():
+		return "changed_folder"
+	case file.GetName() != path.Base(q.Path):
+		return "changed_name"
+	case file.GetSize() <= 0 || (q.Size > 0 && file.GetSize() != q.Size):
+		return "changed_size"
+	case q.ID != "" && q.ID != q.Path && file.GetID() != "" && file.GetID() != q.ID:
+		return "changed_id"
+	case q.Modified > 0 && cloudModified(file) > 0 && q.Modified != cloudModified(file):
+		return "changed_modified"
+	}
+	return ""
+}
+
+// comicSourceCheck turns a refusal into a fixed check name; other driver errors stay "lookup".
+func comicSourceCheck(e error) string {
+	var refused *comicSourceCheckError
+	switch {
+	case errors.As(e, &refused):
+		return refused.check
+	case errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded):
+		return "cancelled"
+	case errors.Is(e, errs.ObjectNotFound):
+		return "missing"
+	}
+	// Drivers' own archive lookups report these as plain text.
+	switch message := e.Error(); {
+	case strings.Contains(message, "ambiguous archive source"):
+		return "ambiguous"
+	case strings.Contains(message, "archive location expired"):
+		return "not_cached"
+	case strings.Contains(message, "archive file missing"):
+		return "missing"
+	}
+	return "lookup"
 }
 
 func comicSourceObject(ctx context.Context, storage driver.Driver, q cloudTarget) (model.Obj, error) {
@@ -84,7 +146,7 @@ func comicSourceObject(ctx context.Context, storage driver.Driver, q cloudTarget
 	}
 	if reader, ok := storage.(comicSourceReader); ok {
 		if len(q.ID) > 2048 || strings.ContainsAny(q.ID, "\x00\r\n") {
-			return nil, errors.New("invalid archive identity")
+			return nil, comicSourceRefusal("identity", "invalid archive identity")
 		}
 		id := q.ID
 		if id == q.Path {
@@ -103,14 +165,14 @@ func comicSourceObject(ctx context.Context, storage driver.Driver, q cloudTarget
 			return nil, err
 		}
 		if obj == nil {
-			return nil, errors.New("archive file missing")
+			return nil, comicSourceRefusal("missing", "archive file missing")
 		}
 		return &comicRecoveredSource{Obj: obj, link: link, created: time.Now()}, nil
 	}
 	if _, ok := storage.(driver.Getter); ok {
 		return op.GetUnwrap(ctx, storage, q.Path)
 	}
-	return nil, errors.New("archive location expired; refresh the folder")
+	return nil, comicSourceRefusal("not_cached", "archive location expired; refresh the folder")
 }
 
 func cachedSourceObject(storage driver.Driver, q cloudTarget) (model.Obj, error) {
@@ -133,7 +195,7 @@ func cachedSourceObject(storage driver.Driver, q cloudTarget) (model.Obj, error)
 			return nil
 		}
 		if selected != nil && (selected.GetID() != obj.GetID() || selected.GetSize() != obj.GetSize() || !selected.ModTime().Equal(obj.ModTime())) {
-			return errors.New("ambiguous archive source")
+			return comicSourceRefusal("ambiguous", "ambiguous archive source")
 		}
 		selected = obj
 		return nil

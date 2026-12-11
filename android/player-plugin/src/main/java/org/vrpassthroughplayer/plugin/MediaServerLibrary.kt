@@ -171,7 +171,12 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                 }
                 // Mark every successful branch, including the local account list.
                 payload.put("state", "ready")
-            } catch (e: Exception) { JSONObject().put("state", "error").put("error", if (e is MediaServerFailure) e.code else "Server unavailable") }
+            } catch (e: Exception) {
+                JSONObject().put("state", "error").put("error", if (e is MediaServerFailure) e.code else "Server unavailable").apply {
+                    // The status number only, so a diagnostic log can tell a refusal from an outage.
+                    if (e is MediaServerFailure && e.httpStatus > 0) put("http_status", e.httpStatus)
+                }
+            }
             if (jobs.remove(id, job) && !closed && !Thread.currentThread().isInterrupted)
                 emit(id, result.put("source", "medialib").put("server_id", req.optString("server_id")).put("action", req.optString("action"))
                     .put("generation", req.optInt("generation")).toString())
@@ -246,21 +251,36 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
         val account = getAccount(server)
         var request = "metadata"
         var refusal = ""
+        var remoteHost = ""
+        var remoteFailure: MediaServerFailure? = null
         val source = try {
-            HttpRangeStreamSource(account, serverVideo = true) { http ->
+            HttpRangeStreamSource(account, serverVideo = true, remoteFailed = {
+                remoteFailure = it; request = "server_original_range"
+            }) { http ->
                 mediaClient(account, http).stream(scene, sourceId).also { link ->
                     request = if (link.remote) "remote_original_range" else "server_original_range"
+                    remoteHost = if (link.remote) MediaServerConnectTrace.hostKind(link.url.host) else ""
                     refusal = link.refusal
                 }
             }
         } catch (error: MediaServerFailure) {
-            if (error.httpStatus != 404 && refusal.isEmpty()) throw error
+            val remote = request == "remote_original_range" || remoteFailure != null
+            if (error.httpStatus != 404 && refusal.isEmpty() && !remote) throw error
             // Only fixed labels and flags leave the account scope in playback diagnostics.
             // A redirect that lands on 404 points at a rewriting proxy or a storage link, not the item.
             val context = JSONObject().put("provider", account.provider).put("request", request)
                 .put("redirect", error.redirect.ifEmpty { "unknown" })
                 .put("explicit_version", sourceId.isNotEmpty())
             if (refusal.isNotEmpty()) context.put("remote_address", refusal)
+            // A source with its own address: the kind of host and how reaching it failed, never the address.
+            if (remote) {
+                context.put("remote_host", remoteHost.ifEmpty { "unknown" })
+                val direct = remoteFailure ?: error
+                MediaServerConnectTrace.transportCategory(direct.transportError).takeIf { it.isNotEmpty() }
+                    ?.let { context.put("remote_transport", it).put("remote_exception", direct.transportError.take(64)) }
+                if (remoteFailure == null && direct.httpStatus > 0) context.put("remote_http_status", direct.httpStatus)
+                context.put("via_server", remoteFailure != null)
+            }
             runCatching { URI(account.base).rawPath.orEmpty().trim('/').isNotEmpty() }
                 .onSuccess { context.put("has_base_path", it) }
             val failure = PlaybackFailure.from(error, "resolving").copy(mediaServer = context)

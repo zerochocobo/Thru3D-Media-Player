@@ -43,6 +43,7 @@ var total := 0
 var loaded_page := 0
 var generation := 0
 var pending := {}
+var _browse_sent := {} # request id -> ticks, for the media_server_browse record
 var labels := {}
 var covers := {}
 var textures := {}
@@ -160,6 +161,7 @@ func cancel() -> void:
 	detail_actions = ""
 	menu.system_text_input.cancel("media_server_search")
 	_location_pending.clear()
+	_browse_sent.clear()
 	sort_query.clear()
 	gallery.capture.clear()
 	_play_after_detail = {}
@@ -202,6 +204,7 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	var id: int = menu.platform.media_server_request(JSON.stringify(body))
 	if id > 0:
 		pending[id] = body
+		if action_name == "browse": _browse_sent[id] = Time.get_ticks_msec()
 		if action_name not in ["cover", "folder_artwork", "home_latest", "local_check"]: busy = true; menu.status = "Loading…"
 	elif action_name == "folder_artwork": _cache_folder_artwork(str(extra.get("scene_id", "")), {})
 	else: menu.status = "Server unavailable"
@@ -242,16 +245,43 @@ func _append_unique(target: Array, incoming: Array) -> int:
 			seen[str(item.get("id", ""))] = true; target.append(item); added += 1
 	return added
 
+## One record per folder or library page: what was asked and what came back, never titles, paths or the search text.
+func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
+	var kinds := {}
+	var incoming: Variant = data.get("entries", [])
+	if not incoming is Array: incoming = []
+	for node in incoming:
+		var kind := str(node.get("kind", "other")) if node is Dictionary else "other"
+		if kind not in ["container", "video", "image"]: kind = "other"
+		kinds[kind] = int(kinds.get(kind, 0)) + 1
+	var filtered := false
+	for field in ["genres", "tags", "exclude_tags", "performers", "studios"]:
+		if expected.get(field) is Array and not expected[field].is_empty(): filtered = true
+	if expected.get("favorites", false) or expected.has("watched") or int(expected.get("min_rating", 0)) > 0 or not str(expected.get("unclassified", "")).is_empty(): filtered = true
+	var fields := {"provider": str(server.get("provider", "")), "mode": str(expected.get("mode", "")),
+		"collection_type": str(expected.get("collection_type", "")).left(24), "page": int(expected.get("page", 1)),
+		"in_folder": not str(expected.get("parent_id", "")).is_empty(), "folder_depth": folder_path.size(),
+		"all_libraries": bool(expected.get("all_libraries", false)), "searched": not str(expected.get("q", "")).is_empty(),
+		"filtered": filtered, "state": str(data.get("state", "")), "returned": incoming.size(), "kinds": kinds,
+		"total": int(data.get("total", -1))}
+	if sent >= 0: fields.elapsed_ms = Time.get_ticks_msec() - sent
+	if data.get("state") != "ready":
+		fields.error = str(data.get("error", "")).left(60)
+		if int(data.get("http_status", 0)) > 0: fields.http_status = int(data.http_status)
+	Log.record("media_server_browse", fields)
+
 func receive(id: int, payload: String) -> bool:
 	if artwork.receive(id, payload): return true
 	if not pending.has(id): return false
 	var expected: Dictionary = pending[id]; pending.erase(id)
 	var data: Variant = JSON.parse_string(payload)
+	var sent: int = _browse_sent.get(id, -1); _browse_sent.erase(id)
 	if expected.action == "delete_file":
 		_receive_delete(expected, data)
 		return true
 	if not data is Dictionary or int(data.get("generation", -1)) != generation or data.get("server_id", "") != expected.server_id: return true
 	if str(expected.action).begins_with("local_"): local.receive(expected, data); return true
+	if expected.action == "browse": _record_browse(expected, data, sent)
 	if expected.action not in ["cover", "folder_artwork", "home_latest"]: busy = false
 	if expected.action == "detail" and not _play_after_detail.is_empty() and str(expected.get("scene_id", "")) == str(_play_after_detail.node.get("id", "")):
 		_play_with_parts(data.get("detail", {}) if data.get("state") == "ready" else {}); return true

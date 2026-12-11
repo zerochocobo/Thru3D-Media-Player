@@ -355,7 +355,97 @@ func _draw() -> void:
 # tested on its own plane, so panels may be angled (the library's side column); the nearest wins.
 # "point" is in this menu's space.
 func ray_hit(origin: Vector3, direction: Vector3) -> Dictionary:
-	return _nearest_hit(origin, direction, _buttons + _ray_blockers)
+	return _snap(origin, direction, _nearest_hit(origin, direction, _buttons + _ray_blockers))
+
+## The eyes shake a degree and land a little off what they look at (a Space Pro user's advice of
+## 2026-12-11), so a gaze ray resting on a menu's panel in the gaps between its buttons counts as the
+## button within SNAP_DEGREES, and the one it was on stays until KEEP_DEGREES. Only the target moves: the
+## point stays where the eyes are, so the dot is never held at a button's edge, and a ray that hits
+## another button takes it at once.
+## Only on the menu's own surface (its panels and ray blockers): off it nothing is snapped, so a menu
+## takes no pinch from the film, page or other menu beside it, and every `ray_hit(...).is_empty()`
+## in the app still means the eyes are off the menu. And only a button no farther than that surface:
+## a popup's panel hides the buttons under it from the eyes as it does from a ray.
+## Gaze rays only (eye_rays, set by main.gd each frame): mice and controllers aim exactly.
+const SNAP_DEGREES := 1.0
+const KEEP_DEGREES := 1.5
+## A button up to this wide or high (degrees) asks no precision of the eyes, and the dot is steadied on
+## it (gaze_pinch.gd BUTTON_SMOOTH_SECONDS). Not a page, a seek bar or a slider row: the place on
+## those is what is aimed at.
+const STEADY_SPAN_DEGREES := 12.0
+## Hand -> the gaze-driven pointer's ray this frame ([origin, direction]); absent for other hands.
+static var eye_rays: Dictionary = {}
+## The process frame a gaze ray last rested on an enabled button of at most STEADY_SPAN_DEGREES.
+static var eye_on_button_frame := -1
+## Hand -> the button target a gaze ray was on, for KEEP_DEGREES.
+var _eye_target: Dictionary = {}
+
+func _eye_hand(origin: Vector3, direction: Vector3) -> String:
+	for hand in eye_rays:
+		var ray: Array = eye_rays[hand]
+		if (ray[0] as Vector3).is_equal_approx(origin) and (ray[1] as Vector3).is_equal_approx(direction): return hand
+	return ""
+
+func _snap(origin: Vector3, direction: Vector3, hit: Dictionary) -> Dictionary:
+	if eye_rays.is_empty() or not visible: return hit
+	var hand := _eye_hand(origin, direction)
+	if hand.is_empty(): return hit
+	var input := _interaction_ray(origin, direction)
+	if not hit.is_empty() and int(hit.target) != NONE:
+		if hit.enabled:
+			_eye_target[hand] = int(hit.target)
+			for button in _buttons:
+				if int(button.target) != int(hit.target) or not button.enabled or not button.node.is_visible_in_tree(): continue
+				var on := _button_near(origin, direction, input, button)
+				if on.is_empty() or on.degrees > 0.0: continue
+				if on.span <= STEADY_SPAN_DEGREES: eye_on_button_frame = Engine.get_process_frames()
+				break
+		else: _eye_target.erase(hand)
+		return hit
+	# The menu's surface under the eyes: a blocker (`hit`) or a panel.
+	var surface := _pointer_hit_over(origin, direction, hit)
+	var kept := int(_eye_target.get(hand, NONE))
+	var best := {}
+	var best_angle := INF
+	if not surface.is_empty():
+		for button in _buttons:
+			if not button.enabled or not button.node.is_visible_in_tree(): continue
+			var limit := KEEP_DEGREES if int(button.target) == kept else SNAP_DEGREES
+			var near := _button_near(origin, direction, input, button)
+			if near.is_empty() or near.degrees > limit or near.degrees >= best_angle: continue
+			if float(near.distance) > float(surface.distance) + 0.0005: continue
+			best_angle = near.degrees
+			best = {"target": button.target, "point": near.point, "distance": near.distance, "enabled": true, "snapped": true,
+				"steady": near.span <= STEADY_SPAN_DEGREES}
+	if best.is_empty():
+		_eye_target.erase(hand)
+		return hit
+	_eye_target[hand] = int(best.target)
+	if best.steady: eye_on_button_frame = Engine.get_process_frames()
+	best.erase("steady")
+	return best
+
+## How far a ray passes outside a button (degrees, 0 on it), where it crosses the button's plane, and
+## the button's larger side seen from there (`span`, degrees).
+func _button_near(origin: Vector3, direction: Vector3, input: Array[Vector3], button: Dictionary) -> Dictionary:
+	var world_pointer := _eye_buffer_pointer(button.node)
+	var from: Vector3 = origin if world_pointer else input[0]
+	var inverse: Transform3D = button.node.global_transform.affine_inverse()
+	var start: Vector3 = inverse * from
+	var delta: Vector3 = inverse.basis * (direction if world_pointer else input[1]).normalized()
+	if delta.z >= -0.00001 or start.z <= 0.0: return {}
+	var local := start + delta * (-start.z / delta.z)
+	var half: Vector2 = button.rect.size * 0.5
+	var radius := minf(float(button.get("radius", 0.012)), minf(half.x, half.y))
+	var q := Vector2(absf(local.x), absf(local.y)) - (half - Vector2.ONE * radius)
+	var outside := q.max(Vector2.ZERO).length() + minf(maxf(q.x, q.y), 0.0) - radius
+	var world: Vector3 = button.node.global_transform * Vector3(local.x, local.y, 0)
+	var distance := from.distance_to(world)
+	if distance > ray_max_distance or distance < 0.001: return {}
+	# Measured in the button's own scale, as the rect is.
+	var scale: float = (button.node as Node3D).global_transform.basis.get_scale().x
+	return {"degrees": rad_to_deg(atan2(maxf(outside, 0.0) * scale, distance)), "point": to_local(world), "distance": distance,
+		"span": rad_to_deg(2.0 * atan2(maxf(half.x, half.y) * scale, distance))}
 
 func _nearest_hit(origin: Vector3, direction: Vector3, surfaces: Array, best: Dictionary = {}) -> Dictionary:
 	if not visible or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001:
@@ -489,13 +579,17 @@ func update_move_pointer(hand: String, origin: Vector3, point: Vector3, tracked:
 	_draw_pointer(hand, origin, point, tracked and visible and origin.is_finite() and point.is_finite(), true)
 	_update_highlights()
 
+## With the eyes' dot off (head_dot.gd unseen), what this hand is on still needs one: nothing there
+## lights up under the eyes. A web page's links do not; a menu's buttons do.
+func _eye_dot_needed(_hand: String) -> bool: return false
+
 func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool, hit: bool) -> void:
 	var pointer := _pointer(hand)
 	var head := bool(head_pointers.get(hand, false))
 	# A beam leaving the point between the eyes reads as a different streak in each eye.
 	pointer.line.visible = valid and not head
 	_style_dot(pointer, head)
-	pointer.dot.visible = valid and (hit or ((head or idle_dot) and not eye_pointers.get(hand, false)))
+	pointer.dot.visible = valid and (hit or ((head or idle_dot) and not eye_pointers.get(hand, false))) and (HeadDot.shown(hand) or _eye_dot_needed(hand))
 	if valid:
 		var mono := not _mono_pointer_projection().is_empty()
 		var tip := to_local(endpoint)

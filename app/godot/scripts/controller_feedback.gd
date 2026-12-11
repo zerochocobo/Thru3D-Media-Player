@@ -121,7 +121,7 @@ func update_hand(hand: String, pose: Variant, ray: Variant, point: Variant, enga
 	var color := Color(1.0, 0.73, 0.24) if engaged else Color(0.85, 0.94, 1.0)
 	nodes.line.material_override.set_shader_parameter("ray_color", Color(color, pointer_opacity * (0.5 if hit else 0.3)))
 	for key in ["rim", "dot"]:
-		nodes[key].visible = hit or head
+		nodes[key].visible = (hit or head) and HeadDot.shown(hand)
 		if hit or head:
 			nodes[key].global_position = endpoint - offset / length * 0.008
 			var size := clampf(length * 0.0055, 0.006, 0.4)

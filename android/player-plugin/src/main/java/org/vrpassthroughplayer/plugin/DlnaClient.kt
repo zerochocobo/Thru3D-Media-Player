@@ -495,6 +495,23 @@ internal object DlnaClient {
         return uri.toString().substringBefore('?') + if (query.isEmpty()) "" else "?" + query.joinToString("&")
     }
 
+    /** The media address with its host replaced by the server's (control, else description) host,
+     *  or null when they already match or either is not a plain HTTP address. */
+    fun serverHostAddress(server: Server, media: String): String? {
+        val uri = httpUri(media) ?: return null
+        val host = listOf(server.controlUrl, server.location).firstNotNullOfOrNull { httpUri(it)?.host } ?: return null
+        if (host.equals(uri.host, ignoreCase = true)) return null
+        val authority = (if (':' in host && !host.startsWith("[")) "[$host]" else host) +
+            (if (uri.port > 0) ":${uri.port}" else "")
+        return "${uri.scheme}://$authority${uri.rawPath.orEmpty()}${uri.rawQuery?.let { "?$it" }.orEmpty()}"
+            .takeIf { httpUri(it) != null }
+    }
+    fun port(uri: URI): Int = if (uri.port > 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+    /** 198.18.0.0/15: the benchmark range proxy tools use for TUN adapters and fake-IP DNS. */
+    fun proxyAdapter(host: String): Boolean = Regex("""^198\.1[89]\.\d{1,3}\.\d{1,3}$""").matches(host)
+    fun connects(host: String, port: Int, timeoutMs: Int = 1500): Boolean = runCatching {
+        java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), timeoutMs) }
+    }.isSuccess
     fun httpUri(value: String, base: String = ""): URI? = runCatching {
         require(value.isNotBlank())
         val uri = if (base.isEmpty()) URI(value) else URI(base).resolve(value)

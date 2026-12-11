@@ -14,7 +14,9 @@ internal object DvdFolderImage {
     private val NAME = Regex("(VIDEO_TS|VTS_(\\d\\d)_(\\d))\\.(IFO|BUP|VOB)")
 
     class Entry(val name: String, val size: Long)
-    class Extent(val name: String, val offset: Long, val size: Long)
+    /** [size] bytes of file [name] from its byte [source], at image byte [offset]; [total] is the file's length.
+     * A file usually has one extent; a 3D Blu-ray clip has one per interleaved run. */
+    class Extent(val name: String, val offset: Long, val size: Long, val source: Long = 0, val total: Long = size)
     class Layout(val header: ByteArray, val extents: List<Extent>, val size: Long)
     class Incomplete(reason: String) : IOException("DVD folder incomplete: $reason")
 

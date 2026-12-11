@@ -36,7 +36,7 @@ func _run() -> void:
 			state.stereo = stereo; menu.refresh()
 			await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 			check(view.get_texture().get_image().save_png(output.path_join("settings_%s_%s.png" % [language, "stereo" if stereo else "mono"])) == OK, "Render VR settings " + language)
-			check(menu._adjust_rows.size() == (5 if stereo else 4), "All picture sliders visible " + language)
+			check(menu._adjust_rows.size() == (6 if stereo else 5), "All picture sliders visible " + language)
 			for target in [Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM]:
 				var row: Dictionary = menu._adjust_rows[target]
 				check(row.button.enabled and row.label.text.contains("%"), "Usable slider with value " + language)

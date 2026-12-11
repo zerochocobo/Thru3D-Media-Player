@@ -98,6 +98,77 @@ func system_step(model: RefCounted, pointer: RefCounted, tracker: XRHandTracker,
 
 func angle(a: Vector3, b: Vector3) -> float: return rad_to_deg(a.angle_to(b))
 
+## One frame as main.gd runs it: track the eyes, then the hand with the runtime's click.
+func tracked_step(model: RefCounted, pointer: RefCounted, tracker: XRHandTracker, action: XRPositionalTracker,
+		eye: Vector3, pinched: bool) -> Dictionary:
+	var ray: Variant = model.track([Vector3(0, 1.6, 0), eye.normalized()], 1.0 / 72)
+	action.set_input("trigger_click", pinched)
+	var point: Variant = Hand.pinch_position(tracker, Transform3D.IDENTITY, 1.0) if tracker else null
+	var sample: Dictionary = model.sample("right_hand", tracker, ray, point, pointer.down, 1.0, action)
+	var event: Dictionary = pointer.update(sample, 1.0 / 72)
+	model.observe("right_hand", sample, event, pointer, point)
+	return event
+
+## A pinch is aimed where the eyes were when it began, not where PICO's click finds them (press_ray).
+func _press_lookback() -> void:
+	var a := Vector3(0, 0, -1)
+	var b := Vector3(-0.35, 0, -1).normalized()  # about 19 degrees off: the next button
+	var action := XRPositionalTracker.new()
+	action.name = "right_hand"
+	action.profile = Hand.HAND_PROFILES[0]
+
+	# The fingers start closing while the eyes are on A; they leave for B before the click arrives.
+	var model := gaze(Gaze.ON | Gaze.SYSTEM_PINCH)
+	var pointer := Hand.new()
+	var hand := lap_hand(Vector3(0.15, 0.85, -0.05), 0.8)
+	for i in 30: tracked_step(model, pointer, hand, action, a, false)
+	shape(hand, Vector3(0.15, 0.85, -0.05), 0.3)
+	for i in 4: tracked_step(model, pointer, hand, action, a, false)
+	for i in 4: tracked_step(model, pointer, hand, action, b, false)
+	var event := tracked_step(model, pointer, hand, action, b, true)
+	expect(event.pressed and angle(pointer.ray[1], a) < 1.0, "The click selects what the eyes were on when the pinch began (%.1f)" % angle(pointer.ray[1], a))
+	for i in 10: tracked_step(model, pointer, hand, action, b, true)
+	expect(pointer.down and angle(pointer.ray[1], a) < 1.0, "and the held pinch stays there while the eyes look on")
+	var minute: Dictionary = model.snapshot().minute
+	expect(minute.press_lookbacks == 1 and minute.onsets == 1 and minute.max_onset_ms >= 90 and minute.max_onset_ms <= 130
+		and minute.max_press_shift > 15.0, "The minute logs the lookback, the onset and the shift (%s)" % [minute])
+	tracked_step(model, pointer, hand, action, b, false)
+
+	# Eyes on B before the fingers start closing: B, as it always was.
+	shape(hand, Vector3(0.15, 0.85, -0.05), 0.8)
+	for i in 30: tracked_step(model, pointer, hand, action, b, false)
+	shape(hand, Vector3(0.15, 0.85, -0.05), 0.3)
+	for i in 8: tracked_step(model, pointer, hand, action, b, false)
+	event = tracked_step(model, pointer, hand, action, b, true)
+	expect(event.pressed and angle(pointer.ray[1], b) < 0.01, "A steady pinch is aimed exactly as before")
+	tracked_step(model, pointer, hand, action, b, false)
+
+	# Without joints: PRESS_LATENCY back.
+	var bare := gaze(Gaze.ON | Gaze.SYSTEM_PINCH)
+	var lapped := Hand.new()
+	for i in 30: tracked_step(bare, lapped, null, action, a, false)
+	for i in 3: tracked_step(bare, lapped, null, action, b, false)
+	event = tracked_step(bare, lapped, null, action, b, true)
+	expect(event.pressed and angle(lapped.ray[1], a) < 1.0 and bare.snapshot().minute.onsets_unknown == 1,
+		"Without joints the click looks back PRESS_LATENCY")
+	tracked_step(bare, lapped, null, action, b, false)
+	for i in 12: tracked_step(bare, lapped, null, action, b, false)
+	event = tracked_step(bare, lapped, null, action, b, true)
+	expect(event.pressed and angle(lapped.ray[1], b) < 0.01, "but not past the eyes' arrival a while ago")
+
+	# Onset mid-glance: the first frame the eyes settled.
+	var history := [[0.0, [Vector3.ZERO, a]], [0.1, [Vector3.ZERO, a]], [0.11, [Vector3.ZERO, a.slerp(b, 0.5)]],
+		[0.12, [Vector3.ZERO, b]], [0.13, [Vector3.ZERO, b]]]
+	expect(angle(Gaze.history_ray(history, 0.11)[1], b) < 0.01, "Onset mid-glance: where the eyes landed")
+	expect(angle(Gaze.history_ray(history, 0.1)[1], a) < 0.01, "Onset on the last frame before leaving: where they were")
+	# A hop of a few degrees is eased by the smoothing: no frame steps far, the eyes are moving all the same.
+	var eased := [[0.0, [Vector3.ZERO, a]], [0.1, [Vector3.ZERO, a]]]
+	var near := a.rotated(Vector3.UP, deg_to_rad(4.0))
+	for i in 4: eased.append([0.1 + (i + 1) / 72.0, [Vector3.ZERO, a.slerp(near, (i + 1) / 4.0)]]) 
+	for i in 4: eased.append([0.1 + (i + 5) / 72.0, [Vector3.ZERO, near]])
+	expect(angle(Gaze.history_ray(eased, 0.1 + 2.5 / 72.0)[1], near) < 0.01, "Onset during an eased hop: where it ended")
+	expect(Gaze.history_ray(history, -0.1) == null and Gaze.history_ray([], 0.0) == null, "No history that far back: none")
+
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	var saved := [Log.path, Log.rotated_path, Privacy.mode, Privacy.vault]
@@ -543,6 +614,8 @@ func _run() -> void:
 	expect(aside.hand_sample(joints, clicker, false) == joints and aside.hand_sample(joints, null, true) == joints, "Distrusted or without a click, the joints decide")
 	var resting: Dictionary = aside.hand_sample({"source": "hand", "provider": "joints"}, clicker, true)
 	expect(not resting.has("ray") and resting.get("provider") == "hand_profile", "A hand without a joint ray does not point")
+
+	_press_lookback()
 
 	Log.path = saved[0]; Log.rotated_path = saved[1]; Privacy.mode = saved[2]; Privacy.vault = saved[3]
 	if failures.is_empty(): print("PASS gaze pinch: %d checks" % checks)

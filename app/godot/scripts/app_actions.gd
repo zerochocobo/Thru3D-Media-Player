@@ -182,7 +182,10 @@ func update(hand: String, hit: Dictionary, tracked: bool = true) -> void:
 	if over:
 		_last_inside = now
 		if not _entered.has(hand): _entered[hand] = now; refresh_visuals()
-		if not expanded and not _hover_closed and now - int(_entered[hand]) >= ENTER_MS and not captured():
+		# The eyes rest on the pill on their way past it (and to the move dot under it): they open it
+		# with a pinch, as a hover would put Restart under the next one.
+		var eyes: Variant = host.get("eye_pointers")
+		if not expanded and not _hover_closed and now - int(_entered[hand]) >= ENTER_MS and not captured() 				and not (eyes is Dictionary and eyes.get(hand, false)):
 			expanded = true; redraw()
 	else:
 		if _entered.has(hand): _entered.erase(hand); refresh_visuals()

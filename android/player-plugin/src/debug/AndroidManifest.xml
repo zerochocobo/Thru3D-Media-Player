@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Hand tracking declarations come from the selected OpenXR vendor export
          preset in both Debug and Release; this shared AAR is platform neutral. -->
+    <!-- Co-watch voices, Debug only while co-watch is. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application>
         <!-- Explicit diagnostic component only; the shared production entry owns chooser registration. -->
         <activity android:name="org.vrpassthroughplayer.plugin.ExternalPlaybackProbeActivity"

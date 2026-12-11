@@ -2,6 +2,189 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.15",
+      "date": "2026-12-11",
+      "title": {
+        "zh": "蓝光播放、空间锁定与操作改善",
+        "zh_Hant": "藍光播放、空間鎖定與操作改善",
+        "en": "Blu-ray playback, space lock, and control improvements",
+        "ja": "ブルーレイ再生、空間ロック、操作の改善"
+      },
+      "items": [
+        {
+          "id": "bluray-folder-playback",
+          "text": {
+            "zh": "新增蓝光文件夹（BDMV）播放。在本地、USB、SMB 或兼容网盘选择光盘条目，即可播放 2D 或 3D 蓝光。左右眼 M2TS 为空时可用完整 SSIF 播放。115 网盘的蓝光文件夹实测因限流打开超时。",
+            "zh_Hant": "新增藍光資料夾（BDMV）播放。在本機、USB、SMB 或相容雲端硬碟的影片目錄中選擇光碟項目，即可播放 2D 或 3D 藍光。左右眼 M2TS 檔案為空時也可用完整的 SSIF 播放。實測 115 網盤上的藍光資料夾會因限流而開啟逾時。",
+            "en": "Play Blu-ray folders (BDMV) in 2D or 3D. Select the disc entry in a movie folder on local storage, USB, SMB, or a compatible cloud drive. Complete SSIF files can be used when the left- and right-eye M2TS files are empty. Blu-ray folders on 115 Netdisk timed out in testing due to rate limits.",
+            "ja": "ブルーレイフォルダー（BDMV）の2D・3D再生に対応しました。ローカルストレージ、USB、SMB、対応クラウドストレージの映画フォルダーでディスク項目を選択します。左右の映像のM2TSファイルが空でも、SSIFファイルが揃っていれば再生できます。115 Netdiskではレート制限により、テスト時にブルーレイフォルダーを開く処理がタイムアウトしました。"
+          }
+        },
+        {
+          "id": "space-lock-distance",
+          "text": {
+            "zh": "VR 视频的「屏幕」设置新增「锁定距离」，范围 0.3–3 米，默认 1 米。距离越短，空间锁定对头部移动越灵敏。",
+            "zh_Hant": "VR 影片的空間鎖定新增「鎖定距離」。在播放設定的「螢幕」頁可調整 0.3–3 公尺，預設 1 公尺。距離越短，畫面對頭部移動越靈敏。",
+            "en": "VR video now has a Lock distance slider under Screen in playback settings. Set it between 0.3 and 3 m, with a default of 1 m. Shorter distances make space lock more responsive to head movement.",
+            "ja": "VR動画の空間ロックに「ロック距離」を追加しました。再生設定の「スクリーン」で0.3〜3 mの範囲で調整できます。初期値は1 mで、距離が短いほど頭の動きに対する映像の反応が大きくなります。"
+          }
+        },
+        {
+          "id": "web-cinema-big-screen",
+          "text": {
+            "zh": "影院和私人沙滩新增「影院里网页放大屏」。开启后网页默认上大屏。从「播放（Beta）」返回时恢复原来的大屏，关闭设置也生效。Quest 3 影院已验证。",
+            "zh_Hant": "影院和私人沙灘新增「影院裡網頁放大螢幕」。開啟後網頁預設顯示在大螢幕上。原本在大螢幕上的網頁從「播放（Beta）」返回時也會回到大螢幕，設定關閉時同樣適用。已在 Quest 3 的影院場景驗證。",
+            "en": "Enable “Open pages on the big screen” to open web pages there by default in the cinema and on the Private beach. Pages already on the big screen return there after Play (Beta), even if the setting is off. Verified in the cinema on Quest 3.",
+            "ja": "シアターとプライベートビーチに「映画館ではウェブを大スクリーンに表示」を追加しました。有効にするとウェブページを大スクリーンで直接開きます。大スクリーンに表示していたページは、設定が無効でも「再生（Beta）」から戻ると大スクリーンに復帰します。Quest 3のシアターで確認済みです。"
+          }
+        },
+        {
+          "id": "gaze-dot-and-panel-drag",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO Space Pro 的「手势/眼动」新增「显示眼动点」，默认关，网页内容区仍按原规则显示。看向可移动面板下的白点，任一只手捏合即可拖动。",
+            "zh_Hant": "PICO Space Pro 的「手勢/眼動」頁新增「顯示眼動點」，預設關閉，網頁內容區仍依原有規則顯示定位點。看向可移動面板下方的白色圓點，用任一隻手捏合即可拖曳。",
+            "en": "The Gestures / Eyes tab on PICO Space Pro adds a Show eye dot switch, off by default. Web content keeps its existing pointer rules. Look at the white dot beneath a movable panel and pinch with either hand to drag it.",
+            "ja": "PICO Space Proの「ジェスチャー/視線」に「視線ドットを表示」を追加しました。初期設定はオフで、ウェブページ内では従来のルールで位置を表示します。移動できるパネルの下にある白い丸を見ながら、左右どちらかの手でピンチしてドラッグできます。"
+          }
+        },
+        {
+          "id": "gaze-menu-button-targeting",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "Space Pro 捏合时按手指开始合拢时的视线定位，小按钮更易点中，光点更稳。眼动时捏合打开时间电量面板，取消扫掌翻页，减少转头误翻。",
+            "zh_Hant": "改善 Space Pro 眼動點選。以手指開始合攏時的視線確認捏合，小按鈕更容易點選，光點更穩。眼動時，時間和電量面板改為捏合開啟，閱讀時關閉揮掌翻頁，避免轉頭誤翻頁。",
+            "en": "Gaze selection on Space Pro uses where you were looking when your fingers started closing. Small buttons are easier to select, and the gaze dot is steadier. With eye control on, pinch to open the clock and battery panel. Palm-swipe page turns are disabled while reading to prevent accidental turns when you move your head.",
+            "ja": "Space Proの視線選択では、ピンチで指を閉じ始めた時点の視線を参照します。小さなボタンが選びやすくなり、視線ドットも安定します。視線操作時はピンチで時刻とバッテリーのパネルを開きます。読書中は手のひらを振るページめくりを無効にし、頭を動かした際の誤操作を防ぎます。"
+          }
+        },
+        {
+          "id": "blu-ray-3d-base-view-fallback",
+          "text": {
+            "zh": "部分双层 3D 蓝光 ISO 可跨层保持 3D，已在 Quest 3 验证。左右眼无法配对时自动退回 2D。",
+            "zh_Hant": "改善 3D 藍光 ISO 相容性。部分雙層光碟可跨層維持 3D，已在 Quest 3 驗證。左右眼無法配對時會自動退回 2D。",
+            "en": "Improved 3D Blu-ray ISO compatibility. Some dual-layer discs now stay in 3D across the layer break, verified on Quest 3. Playback falls back to 2D if the left- and right-eye video cannot be paired.",
+            "ja": "3DブルーレイISOの互換性を改善しました。一部の2層ディスクは層の切り替え後も3D再生を続けられます。Quest 3で確認済みです。左右の映像をペアにできない場合は自動で2D再生に切り替わります。"
+          }
+        },
+        {
+          "id": "web-settings-tabs",
+          "text": {
+            "zh": "网页设置改为「常规」与「2D 转 3D」两页，默认打开常规页。面板更窄，避开底部按钮。",
+            "zh_Hant": "網頁設定分為「一般」和「2D 轉 3D」兩頁，預設開啟一般頁。面板更窄，也避開了底部按鈕。",
+            "en": "Web settings now open on the General tab, with a separate 2D to 3D tab. The panel is narrower and stays clear of the bottom buttons.",
+            "ja": "ウェブ設定を「一般」と「2D→3D」のタブに分け、最初は「一般」を表示します。パネルが細くなり、下部のボタンに重ならなくなりました。"
+          }
+        },
+        {
+          "id": "qiyu-mix-color-passthrough-brightness",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "进一步调低奇遇 MIX 在 VR700 运行时的彩色透视亮度。",
+            "zh_Hant": "進一步調低奇遇 MIX 在 VR700 執行環境中的彩色透視亮度。",
+            "en": "Further reduced color passthrough brightness on QIYU MIX with the VR700 runtime.",
+            "ja": "VR700ランタイムを使用するQIYU MIXで、カラーパススルーの明るさをさらに抑えました。"
+          }
+        },
+        {
+          "id": "media-server-remote-stream-fallback",
+          "text": {
+            "zh": "Emby、Jellyfin 和飞牛影视的远程片源地址无响应时，会尝试通过媒体服务器播放。",
+            "zh_Hant": "Emby、Jellyfin 和飛牛影視的遠端片源位址無回應時，會嘗試透過媒體伺服器播放。",
+            "en": "If a remote media URL gives no response, Emby, Jellyfin, and FN Media playback can retry through the media server.",
+            "ja": "Emby、Jellyfin、飛牛メディアでリモートの動画URLから応答がない場合、メディアサーバー経由で再生を再試行します。"
+          }
+        },
+        {
+          "id": "immersive-photo-view-cleanup",
+          "text": {
+            "zh": "单图模式看 180°、鱼眼和 360° 图片时隐藏手、手柄和射线，打开菜单或放大镜时恢复。照片墙、记忆碎片和两侧小图打开全景图时会隐藏其他预览。",
+            "zh_Hant": "單圖模式觀看 180°、魚眼和 360° 圖片時，手、控制器和射線會隱藏，開啟選單或放大鏡時再顯示。照片牆和記憶碎片放大全景圖時會立即隱藏其他小圖，兩側小圖模式也會隱藏側邊預覽。",
+            "en": "In Single image mode, hands, controllers, and pointers stay hidden while viewing 180°, fisheye, and 360° images. They reappear when you open the menu or magnifier. Photo wall and Memory fragments hide other thumbnails as soon as you open a panorama. Side previews also hides thumbnails while a panorama is open.",
+            "ja": "「単一写真」で180度、魚眼、360度の画像を見るときは、手、コントローラー、ポインターが非表示になり、メニューや拡大鏡を開くと再表示されます。「フォトウォール」と「記憶のかけら」ではパノラマを拡大し始めると他のサムネイルがすぐに消え、「サイド写真」でもパノラマの表示中は左右のプレビューを非表示にします。"
+          }
+        },
+        {
+          "id": "playback-settings-panel-clarity",
+          "text": {
+            "zh": "播放设置展开「2D 转 3D」或「AI 人像透视」时会收起另一组。较高面板的文字更清晰。",
+            "zh_Hant": "播放設定展開「2D 轉 3D」或「AI 人像透視」時，另一組會自動收合，較高面板的文字也更清晰。",
+            "en": "Expanding 2D-to-3D or AI portrait passthrough in playback settings collapses the other group. Text is clearer on tall panels.",
+            "ja": "再生設定で「2D→3D」または「AI 人物パススルー」を開くと、もう一方のグループは自動で閉じます。縦長のパネルでも文字が見やすくなりました。"
+          }
+        },
+        {
+          "id": "source-and-attic-diagnostics",
+          "text": {
+            "zh": "诊断日志增加蓝光退回 2D、网页接管、网盘开片、远程片源和目录加载信息，并记录阁楼幕布位置与朝向。",
+            "zh_Hant": "診斷記錄新增藍光退回 2D、網頁影片接手、雲端硬碟影片開啟、遠端片源連線和媒體伺服器目錄載入資訊，並記錄魔法閣樓布幕的位置與朝向。",
+            "en": "Diagnostic logs now include Blu-ray fallback to 2D, web-video handoffs, cloud-drive playback attempts, remote media connections, and media-server folder loading. They also record the position and orientation of the Wizard’s Attic screen.",
+            "ja": "診断ログに、ブルーレイの2D再生への切り替え、ウェブ動画の引き継ぎ、クラウドストレージの動画の読み込み、リモート動画への接続、メディアサーバーのフォルダー読み込みに関する情報を追加しました。魔法使いの屋根裏のスクリーンの位置と向きも記録します。"
+          }
+        },
+        {
+          "id": "thunder-verification-sign-in",
+          "text": {
+            "zh": "迅雷网盘续期遇到验证要求时会明确提示重新登录。",
+            "zh_Hant": "迅雷網盤續期遇到驗證要求時會明確提示重新登入。",
+            "en": "Thunder Netdisk now prompts you to sign in again if session renewal requires verification.",
+            "ja": "迅雷網盤のセッション更新で認証が求められたときに、再ログインを案内します。"
+          }
+        },
+        {
+          "id": "ai-passthrough-space-lock-and-focus",
+          "text": {
+            "zh": "修复部分 VR 视频开启 AI 人像透视后，空间锁定与手动立体对焦不生效的问题。",
+            "zh_Hant": "修正部分 VR 影片開啟 AI 人像透視後，空間鎖定與手動立體對焦失效的問題。",
+            "en": "Fixed space lock and manual stereo focus failing on some VR videos with AI portrait passthrough enabled.",
+            "ja": "一部のVR動画でAI 人物パススルーを有効にすると、空間ロックと手動立体フォーカスが効かなくなる問題を修正しました。"
+          }
+        },
+        {
+          "id": "dlna-unreachable-media-host",
+          "text": {
+            "zh": "修复部分 DLNA 服务器返回不可达地址导致的视频无法播放，并改善相关缩略图加载。",
+            "zh_Hant": "修正部分 DLNA 伺服器回傳無法連線的位址而導致影片無法播放的問題，並改善相關縮圖載入。",
+            "en": "Fixed playback when some DLNA servers return unreachable media addresses, and improved loading of affected thumbnails.",
+            "ja": "一部のDLNAサーバーが接続できないアドレスを返した場合に動画が再生できない問題を修正し、関連するサムネイルの読み込みも改善しました。"
+          }
+        },
+        {
+          "id": "decoder-fallback-playback",
+          "text": {
+            "zh": "修复硬解切换软解时可能中断播放的问题。",
+            "zh_Hant": "修正從硬體解碼切換到軟體解碼時可能出現的播放中斷。",
+            "en": "Fixed a playback interruption that could occur when switching from hardware to software decoding.",
+            "ja": "ハードウェアデコードからソフトウェアデコードに切り替わる際に、再生が中断することがある問題を修正しました。"
+          }
+        },
+        {
+          "id": "attic-hidden-wand-effects",
+          "text": {
+            "zh": "修复魔法阁楼中魔杖隐藏时，光效仍可能出现在眼前的问题。",
+            "zh_Hant": "修正魔法閣樓的魔杖隱藏時，光效仍可能出現在眼前的問題。",
+            "en": "Fixed wand effects sometimes appearing in front of your eyes in the Wizard’s Attic when the wand is hidden.",
+            "ja": "魔法使いの屋根裏で、杖が非表示でも光のエフェクトが目の前に現れることがある問題を修正しました。"
+          }
+        },
+        {
+          "id": "media-info-card-cleanup",
+          "text": {
+            "zh": "修复切换媒体信息页选项卡后卡片背景残留。",
+            "zh_Hant": "修正從媒體資訊頁切換分頁後可能殘留資訊卡背景的問題。",
+            "en": "Fixed media information card backgrounds sometimes remaining visible after switching tabs.",
+            "ja": "メディア情報ページからタブを切り替えた後に、情報カードの背景が残ることがある問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.14",
       "date": "2026-12-10",
       "title": {

@@ -18,6 +18,8 @@ var root := "user://co_watch/files"
 var _known: Dictionary = {}
 var _known_path := "user://co_watch/hashes.json"
 var _used: Dictionary = {}
+## sha -> {task, out}: whole-file checks running on a worker
+var _finishing := {}
 
 
 func _init(directory := "user://co_watch") -> void:
@@ -165,12 +167,22 @@ func put_piece(sha: String, description: Dictionary, index: int, data: PackedByt
 	marks.store_buffer(have)
 	marks.close()
 	if have.count(1) == count:
-		return _finish(sha, bytes)
+		finish(sha, bytes)
 	return true
 
 
-func _finish(sha: String, bytes: int) -> bool:
+## Every piece is here: the whole file is checked on a worker (a scene can be hundreds of
+## megabytes, too long to read through on the frame), then settle() puts it in place.
+func finish(sha: String, bytes: int) -> void:
+	if _finishing.has(sha) or has(sha):
+		return
 	var part := path_of(sha) + ".part"
+	var out := {"ok": false}
+	var task := WorkerThreadPool.add_task(func() -> void: out.ok = _whole_matches(part, sha, bytes))
+	_finishing[sha] = {"task": task, "out": out}
+
+
+static func _whole_matches(part: String, sha: String, bytes: int) -> bool:
 	var file := FileAccess.open(part, FileAccess.READ)
 	if file == null:
 		return false
@@ -180,14 +192,37 @@ func _finish(sha: String, bytes: int) -> bool:
 		whole.update(file.get_buffer(PIECE))
 	var length := file.get_length()
 	file.close()
-	if length != bytes or whole.finish().hex_encode() != sha:
-		# Every piece checked out, so only a disk fault gets here: start the file over.
-		forget(sha)
-		return false
-	DirAccess.remove_absolute(path_of(sha) + ".have")
-	DirAccess.rename_absolute(part, path_of(sha))
-	touch(sha)
-	return true
+	return length == bytes and whole.finish().hex_encode() == sha
+
+
+## Whether whole-file checks are still running.
+func finishing() -> bool:
+	return not _finishing.is_empty()
+
+
+## Puts files whose check is done in place; returns the hashes that failed it, which start over.
+func settle() -> Array[String]:
+	var failed: Array[String] = []
+	for sha: String in _finishing.keys():
+		var job: Dictionary = _finishing[sha]
+		if not WorkerThreadPool.is_task_completed(job.task):
+			continue
+		if not job.get("waited", false):
+			WorkerThreadPool.wait_for_task_completion(job.task)
+			job.waited = true
+		if not job.out.ok:
+			_finishing.erase(sha)
+			# Every piece checked out, so only a disk fault gets here: start the file over.
+			forget(sha)
+			failed.append(sha)
+			continue
+		# A part still open elsewhere cannot be renamed on some systems: tried again next time.
+		if not has(sha) and DirAccess.rename_absolute(path_of(sha) + ".part", path_of(sha)) != OK:
+			continue
+		_finishing.erase(sha)
+		DirAccess.remove_absolute(path_of(sha) + ".have")
+		touch(sha)
+	return failed
 
 
 ## Notes that a whole file was used now, so trimming keeps it longest.

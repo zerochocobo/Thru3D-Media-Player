@@ -216,6 +216,7 @@ const VR_GAUGES_ON := 614
 const VR_GAUGES_OFF := 615
 const VR_SPACE_LOCK_ON := 640
 const VR_SPACE_LOCK_OFF := 641
+const VR_SPACE_LOCK_DISTANCE := 642
 const SPATIAL_DISPARITY := 487
 const SPATIAL_FOV := 488
 const STEREO_FOCUS := 489
@@ -3353,10 +3354,16 @@ func _activate(target: int) -> void:
 		elif PipControls.active_slots(_state).has(target - PIP_COUNT): action_requested.emit("pip_slot_%d" % (target - PIP_COUNT))
 		refresh(); return
 	_pip_open = false
+	# One group open at a time: both open grew the panel past 3 m, too tall for its menu layer's
+	# fixed pixels, and blurred the text.
 	if target == ALPHA_GROUP:
-		_alpha_expanded = not _alpha_expanded; refresh(); return
+		_alpha_expanded = not _alpha_expanded
+		if _alpha_expanded: _depth_expanded = false
+		refresh(); return
 	if target == DEPTH_GROUP:
-		_depth_expanded = not _depth_expanded; refresh(); return
+		_depth_expanded = not _depth_expanded
+		if _depth_expanded: _alpha_expanded = false
+		refresh(); return
 	if target == SPACE_LOCK:
 		action_requested.emit("space_lock"); return
 	if target == WATCH:
@@ -4230,7 +4237,7 @@ func _draw_adjustments() -> void:
 		return
 func _draw_immersive_settings() -> void:
 	var stereo: bool = _state.get("stereo", false)
-	var top := _settings_frame(0.90 if stereo else 0.81)
+	var top := _settings_frame(0.99 if stereo else 0.90)
 	_draw_settings_tabs(top - 0.055)
 	var y := top - 0.16
 	var locked: bool = _state.get("space_lock", false)
@@ -4241,6 +4248,12 @@ func _draw_immersive_settings() -> void:
 		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 		_buttons.back().base_color = SELECTED if locked == option.value else TILE
 		_tips[option.target] = I18n.t("The picture stays where it is as your head moves. Position and depth / zoom pause while it is on; recenter to lock again where you are.")
+	y -= 0.09
+	_adjustment_row(VR_SPACE_LOCK_DISTANCE, "space_lock_distance", "Lock distance", Vector3(Surface.SpaceLock.MIN_RADIUS, Surface.SpaceLock.MAX_RADIUS, 0.05), y)
+	_tips[VR_SPACE_LOCK_DISTANCE] = I18n.t("Sets how sensitive space lock is: how far away the locked picture behaves. Nearer is more sensitive, so the picture changes more as your head moves; very near, it bends.")
+	_slider_tick(VR_SPACE_LOCK_DISTANCE, Surface.SpaceLock.MIN_RADIUS, I18n.t("Sensitive"), y)
+	_slider_tick(VR_SPACE_LOCK_DISTANCE, 1.0, "1 m", y)
+	_slider_tick(VR_SPACE_LOCK_DISTANCE, Surface.SpaceLock.MAX_RADIUS, I18n.t("Gentle"), y)
 	y -= 0.09
 	var title := _label(I18n.t("Show adjustment guides"), Vector3(-0.50, y, 0.004), TEXT_BODY)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -4402,7 +4415,7 @@ func _adjustment_default(key: String) -> Variant:
 		"view_horizontal": 0.0, "view_vertical": 0.0, "view_zoom": 0.0,
 		"screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": 30.0, "alpha_feather": 100.0, "alpha_shrink": 40.0,
 		"chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0,
-		"stereo_horizontal": 0.0, "stereo_vertical": 0.0, "stereo_focus": FOCUS_DEFAULT}.get(key)
+		"stereo_horizontal": 0.0, "stereo_vertical": 0.0, "stereo_focus": FOCUS_DEFAULT, "space_lock_distance": 1.0}.get(key)
 
 func _activate_slider_reset(target: int) -> bool:
 	for button in _buttons:
@@ -4478,6 +4491,7 @@ func _refresh_adjustments() -> void:
 		defaults["danmaku_transparency"] = 0.0
 		defaults["picture_sharpness"] = 50.0
 		defaults["stereo_focus"] = FOCUS_DEFAULT
+		defaults["space_lock_distance"] = 1.0
 		defaults[DepthPosition.KEY] = 0.0
 		defaults[DepthForeground.KEY] = 0.0
 		for key in Surface.ImmersiveAdjustments.KEYS: defaults[key] = 0.0
@@ -4512,6 +4526,7 @@ func _refresh_adjustments() -> void:
 		elif row.key in ["alpha_feather", "alpha_shrink", "chroma_similarity", "chroma_smoothness", "chroma_despill", "bar_transparency", "danmaku_transparency"]: row.label.text = "%d%%" % roundi(value)
 		elif row.key in ["stereo_horizontal", "stereo_vertical"]: row.label.text = "%+.2f%%" % value if value != 0 else "0.00%"
 		elif row.key == "stereo_focus": row.label.text = "%.2f m" % value
+		elif row.key == "space_lock_distance": row.label.text = "%.2f m" % value
 		elif row.key in Surface.ImmersiveAdjustments.KEYS: row.label.text = "%+.1f%%" % value if value != 0 else "0.0%"
 		row.fill.visible = fraction > 0
 		row.fill.mesh.size.x = maxf(0.001, fraction * row.width)

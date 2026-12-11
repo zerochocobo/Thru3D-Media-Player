@@ -35,6 +35,12 @@ class CloudDiagnosticsTest {
             CloudDiagnostics.checkCore(JSONObject().put("code", 500).put("error_detail", "guangya sign-in unavailable (HTTP 502)"), "/directory")
         }
         assertEquals("cloud_unavailable", outage.reason)
+        // A mount the core could not initialise because the refresh was declined arrives as an exception.
+        val declinedMount = CloudDiagnostics.failure("OpenList /archive-stream", Exception("proxyerror: cloud account " +
+            "initialization failed: failed init storage: thunder sign in required; refresh declined (4126)"))
+        assertEquals("cloud_login_required", declinedMount.reason)
+        assertEquals("cloud_unavailable", CloudDiagnostics.failure("OpenList /directory",
+            Exception("thunder login/API declined (9)")).reason)
         val exchange = CloudLoginFailure(Stage.EXCHANGE, SocketTimeoutException("private provider URL"))
         assertEquals("AUTH-EXCHANGE TIMEOUT", exchange.code)
     }

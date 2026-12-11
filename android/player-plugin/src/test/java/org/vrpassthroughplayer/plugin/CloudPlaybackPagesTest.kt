@@ -20,6 +20,16 @@ class CloudPlaybackPagesTest {
         for (complete in listOf(false, true))
             assertThrows(IllegalArgumentException::class.java) { cache.replace("other", "identity", "/movies", tooMany, complete) }
     }
+    @Test fun aListedFolderGivesItsOwnObjectId() {
+        // A BDMV folder is opened from its film folder's page; drives that list by ID need BDMV's own ID.
+        val cache = CloudPlaybackPages()
+        cache.replace("account", "identity", "/films/Film", listOf(CloudFile("BDMV", true, 0, "/films/Film/BDMV", objectId = "f42"),
+            CloudFile("CERTIFICATE", true, 0, "/films/Film/CERTIFICATE", objectId = "f43")), folderId = "f41")
+        assertEquals("f42", cache.childFolderId("account", "identity", "/films/Film/BDMV"))
+        assertEquals("", cache.childFolderId("account", "other", "/films/Film/BDMV"))
+        assertEquals("", cache.childFolderId("account", "identity", "/films/Other/BDMV"))
+        assertEquals("", cache.childFolderId("account", "identity", "/films/Film/STREAM"))
+    }
     private class NoDirectoryClient : CloudClient {
         var searches = 0
         var directoryRequests = 0

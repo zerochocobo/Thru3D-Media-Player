@@ -2367,7 +2367,7 @@ func update_inspect_pointer(origin: Vector3, direction: Vector3, hand: String = 
 	mesh.surface_add_vertex(to_local(endpoint))
 	mesh.surface_end()
 	_inspect_line.visible = not head
-	_inspect_dot.visible = hit
+	_inspect_dot.visible = hit and HeadDot.shown(hand)
 	if hit:
 		_inspect_dot.global_position = endpoint
 		var distance := view_camera.global_position.distance_to(endpoint) if view_camera else origin.distance_to(endpoint)

@@ -133,7 +133,8 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
                         if (child.isDirectory) entries.put(JSONObject().put("id", childPath).put("title", name).put("container", true)
                             .put("modified", child.lastModified().takeIf { it > 0 } ?: -1)
                             .put("delete_uri", "smb://$id/$childPath").put("can_delete", clean.isNotEmpty() && child.attributes and 0x401 == 0 && runCatching { MediaDeletePolicy.smbPath(childPath, true) }.isSuccess)
-                            .put("delete_reason", "File deletion unavailable for this source"))
+                            .put("delete_reason", "File deletion unavailable for this source")
+                            .apply { if (BlurayFolderImage.named(name) && !subtitlesOnly) put("disc_uri", "smb://$id/$childPath") })
                         else if (if (subtitlesOnly) SidecarSubtitles.supportedFile(name) else MediaKinds.listedFileName(name)) {
                             val kind = MediaKinds.fileNameKind(name)
                             entries.put(JSONObject().put("id", childPath).put("title", name).put("kind", kind)
@@ -329,6 +330,27 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
             }
         }
         return DvdFolderSource.of(files) { name -> source(uri.substringBeforeLast('/') + "/" + name) }
+    }
+
+    /** A BDMV folder, named by its own path, read as one Blu-ray image. */
+    fun blurayFolder(uri: String): BlurayFolderImage.Folder {
+        val rest = uri.removePrefix("smb://")
+        val server = server(rest.substringBefore('/'))
+        val folder = rest.substringAfter('/').trimEnd('/')
+        return object : BlurayFolderImage.Folder {
+            override fun list(path: String): List<BlurayFolderImage.Item>? {
+                val url = "smb://${server.host}/$folder/" + if (path.isEmpty()) "" else "$path/"
+                return connection(server).read { current ->
+                    SmbClientPolicy.file(url, current).use { directory ->
+                        if (!directory.exists() || !directory.isDirectory) return@read null
+                        val children = directory.listFiles()
+                        try { children.map { BlurayFolderImage.Item(it.name.trimEnd('/'), if (it.isDirectory) 0 else it.length(), it.isDirectory) } }
+                        finally { children.forEach { runCatching { it.close() } } }
+                    }
+                }
+            }
+            override fun open(path: String) = source("smb://${rest.substringBefore('/')}/$folder/$path")
+        }
     }
 
     fun pdfStream(uri: String): Pair<String, Long> {

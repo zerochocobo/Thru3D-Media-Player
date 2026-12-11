@@ -7,6 +7,11 @@ const ALPHA := 0.6
 const PRESSED_ALPHA := 0.85
 const RIM_SCALE := 1.35
 const RIM_ALPHA := 0.35
+## Hand -> its dot is not drawn: the eyes point with it and the viewer keeps the dot off (main.gd).
+## The eyes' own jitter shows in a dot that follows them; what they are on lights up without one.
+static var unseen := {}
+
+static func shown(hand: String) -> bool: return not unseen.get(hand, false)
 
 static func color(opacity: float = 1.0, pressed: bool = false) -> Color:
 	return Color(1, 1, 1, opacity * (PRESSED_ALPHA if pressed else ALPHA))

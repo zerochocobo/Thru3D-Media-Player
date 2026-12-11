@@ -350,7 +350,7 @@ func let_go() -> void:
 
 ## Puts a copy of one of the viewer's things in front of them, and starts decorating.
 func put(id: String, pose_name: String = "") -> bool:
-	if not library.items.has(id) or (app.has_method("room_scene_allows") and not app.room_scene_allows()): return false
+	if not library.items.has(id) or (app.has_method("room_scene_denied") and app.room_scene_denied()): return false
 	if not available():
 		error = unavailable()
 		return false

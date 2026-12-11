@@ -120,12 +120,14 @@ android {
         tasks.matching { it.name in ['mergeDebugAssets', 'packageDebugAssets'] }.configureEach { dependsOn stageCandidate }
     }
     buildTypes.debug.externalNativeBuild.cmake.arguments "-DQUEST_RVM_DISTILL_AB=${distillCandidate ? 'ON' : 'OFF'}"
-    buildTypes.debug.buildConfigField 'boolean', 'RVM_DISTILL_AB', Boolean.toString(!distillCandidate.isEmpty())
+    // The comparison build is Debug only (Build-Player refuses anything else); a field set on the build type
+    // alone came out false in the packaged classes on 2026-12-11, so the default carries it and release pins false.
+    buildTypes.release.buildConfigField 'boolean', 'RVM_DISTILL_AB', 'false'
     defaultConfig {
         minSdk 29
         consumerProguardFiles 'consumer-rules.pro'
         buildConfigField 'boolean', 'INCLUDE_DIAGNOSTIC_MODELS', includeDiagnostics.toString()
-        buildConfigField 'boolean', 'RVM_DISTILL_AB', 'false'
+        buildConfigField 'boolean', 'RVM_DISTILL_AB', Boolean.toString(!distillCandidate.isEmpty())
         buildConfigField 'boolean', 'NARRATION_ENABLED', 'true'
         manifestPlaceholders.externalPlaybackProbeEnabled = includeDiagnostics.toString()
         ndk { abiFilters 'arm64-v8a' }

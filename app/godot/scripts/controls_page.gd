@@ -19,6 +19,10 @@ const PINCH_HANDS := ["left_hand", "right_hand", "both"]
 const HAND_TRIAL := 7075
 ## The eye pointing row: On, then Off.
 const GAZE_PINCH := 7076
+## The row under it, only while the eyes point: the dot at the place looked at, On then Off.
+const GAZE_DOT := 7078
+## Whether that dot is drawn; the player keeps it (ui/eye_dot).
+var eye_dot := false
 ## How far the eye pointing row pushes the Gestures tab's hand row, list and preview down.
 const GAZE_ROW := 0.07
 var gaze_count: Node = null
@@ -215,6 +219,8 @@ func action(target: int) -> bool:
 		menu.setting_changed.emit("hand_trial", not hand_trial.active()); return true
 	if mode == 1 and target in [GAZE_PINCH, GAZE_PINCH + 1] and gaze_pinch and gaze_pinch.offered():
 		menu.setting_changed.emit("gaze_pinch", target == GAZE_PINCH); return true
+	if mode == 1 and target in [GAZE_DOT, GAZE_DOT + 1] and gaze_pinch and gaze_pinch.active():
+		menu.setting_changed.emit("eye_dot", target == GAZE_DOT); return true
 	if target in range(MODE, MODE + MODES.size()):
 		if target - MODE == 2: return true
 		menu.choices.reset(); mode = target - MODE; menu.scroll = 0; reset(); menu.refresh(); return true
@@ -330,7 +336,7 @@ func draw() -> void:
 		selection.clear()
 	var tabs := [0, 1, MAPPING]
 	for i in tabs.size():
-		menu._button(MODE + tabs[i], I18n.t(MODES[tabs[i]]), Vector2(-0.38 + i * 0.25, 0.35), Vector2(0.235, 0.065), true, "", mode == tabs[i])
+		menu._button(MODE + tabs[i], I18n.t("Gestures / Eyes" if tabs[i] == 1 and gesture_drop() > 0.0 else MODES[tabs[i]]), Vector2(-0.38 + i * 0.25, 0.35), Vector2(0.235, 0.065), true, "", mode == tabs[i])
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 	if mode != 1: menu._glyph(RESET_ALL, "refresh", Vector2(0.77, 0.35), 0.065, true, I18n.t("Restore defaults"))
 	if mode == 0:
@@ -341,6 +347,7 @@ func draw() -> void:
 	if mode == 1:
 		draw_experiments()
 		if gesture_drop() > 0.0: draw_gaze_pinch(0.265)
+		if gesture_drop() > GAZE_ROW: draw_gaze_dot(0.265 - GAZE_ROW)
 		label("Picture gesture hand", Vector2(-0.51, 0.265 - gesture_drop()), 18, INK, menu, 0.49)
 		for i in PINCH_HANDS.size():
 			menu._button(PINCH_HAND + i, I18n.t(["Left hand", "Right hand", "Both hands"][i]),
@@ -577,7 +584,9 @@ func label(text: String, point: Vector2, size: int, color: Color, parent: Node3D
 func draw_experiments() -> void:
 	if hand_trial != null and hand_trial.offered: draw_hand_trial(Vector2(0.555, 0.35), Vector2(0.50, 0.065), "Native gestures (experimental)")
 
-func gesture_drop() -> float: return GAZE_ROW if gaze_pinch != null and gaze_pinch.offered() else 0.0
+func gesture_drop() -> float:
+	if gaze_pinch == null or not gaze_pinch.offered(): return 0.0
+	return GAZE_ROW * (2 if gaze_pinch.active() else 1)
 
 func draw_hand_trial(centre: Vector2, size: Vector2, title: String) -> void:
 	var on: bool = hand_trial.active()
@@ -605,6 +614,15 @@ func draw_gaze_pinch(y: float) -> void:
 	elif on: menu._tips[GAZE_PINCH + 1] = I18n.t("Turns it off, and keeps it off at the next start: raise a hand to point, pinch to select. It comes back if no hand selects within %d s") % seconds
 	else: menu._tips[GAZE_PINCH + 1] = I18n.t("Off, and it stays off at the next start: raise a hand to point, pinch to select")
 
+## Under the eye pointing row while the eyes point: whether a dot marks the place looked at.
+func draw_gaze_dot(y: float) -> void:
+	label(I18n.t("Show eye dot"), Vector2(-0.51, y), 18, INK, menu, 0.49, false)
+	for i in 2:
+		menu._button(GAZE_DOT + i, I18n.t("Off") if i == 1 else I18n.t("On"), Vector2(0.10 + i * 0.25, y), Vector2(0.235, 0.06), true, "", eye_dot == (i == 0))
+		menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
+	menu._tips[GAZE_DOT] = I18n.t("A dot marks where you look on menus")
+	menu._tips[GAZE_DOT + 1] = I18n.t("No dot follows your eyes; the button you look at lights up, and the dot shows while you hold a pinch")
+
 ## Off while a hand has yet to select: what the pinch does, and the seconds left for it.
 func gaze_off_text() -> String:
 	return I18n.t("Confirm off  %d") % gaze_pinch.guard_left() if gaze_pinch.awaiting_hand() else I18n.t("Off")
@@ -623,6 +641,6 @@ func draw_gesture() -> void:
 	if row.kind in ["controls", "drag"] and bindings.pinch_hand == "left_hand": demo.scale.x = -1
 	menu.add_child(demo); menu._decorations.append(demo)
 	label(row.title, Vector2(0.07, 0.18 - drop), 20, INK, menu, 0.60)
-	label(row.hint, Vector2(0.07, -0.20 - drop), 18, INK, menu, 0.60)
+	label("Look, pinch, release" if row.kind == "select" and gaze_pinch != null and gaze_pinch.active() else row.hint, Vector2(0.07, -0.20 - drop), 18, INK, menu, 0.60)
 	label(row.scope, Vector2(0.07, -0.32 - drop), 18, menu.ACCENT, menu, 0.60)
 	menu._glyph(REPLAY, "play", Vector2(0.71, -0.32 - drop), 0.065, true, I18n.t("Replay"))

@@ -444,6 +444,7 @@ internal class LocalVideoLibrary(
                     .put("modified", it.lastModified().takeIf { time -> time > 0 } ?: -1)
                     .put("delete_uri", Uri.fromFile(it).toString()).put("can_delete", writable() && editablePath && directory.canWrite() && it.canonicalPath == it.absolutePath)
                     .put("delete_reason", "File deletion permission denied")
+                if (it.isDirectory && BlurayFolderImage.named(it.name)) entry.put("disc_uri", Uri.fromFile(it).toString())
                 if (!it.isDirectory) {
                     val kind = MediaKinds.fileNameKind(it.name)
                     entry.put("uri", Uri.fromFile(it).toString()).put("size", it.length()).put("kind", kind)

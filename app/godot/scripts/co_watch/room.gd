@@ -8,6 +8,7 @@ const People := preload("res://scripts/co_watch/people.gd")
 const SceneRoom := preload("res://scripts/co_watch/scene_room.gd")
 const Files := preload("res://scripts/co_watch/scene_files.gd")
 const Transfer := preload("res://scripts/co_watch/scene_transfer.gd")
+const Share := preload("res://scripts/co_watch/media_share.gd")
 
 const APP_ID := "Thru3D-cowatch1"
 ## Cloudflare for the world (codes 0-4), our Alibaba Cloud server for China (5-9).
@@ -15,6 +16,8 @@ const ROOM_SERVERS: Array[String] = ["http://127.0.0.1:8787", "http://127.0.0.1:
 const STUN: Array[String] = ["stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"]
 ## Connections for scene files per guest, and how long to wait for one to open.
 const FILE_LINKS := 2
+## Direct connections for what the host is watching, after the scene's.
+const MEDIA_LINKS := 3
 const DIRECT_WAIT := 20.0
 ## Above this the guest is asked before the host's scene is fetched.
 const ASK_ABOVE := 200 * 1024 * 1024
@@ -27,6 +30,12 @@ signal state_changed(state: State)
 signal knocked(peer_id: int)
 signal people_changed
 signal pose_received(peer_id: int, pose: Dictionary)
+## An Opus packet of someone's voice.
+signal voice_received(peer_id: int, packet: PackedByteArray)
+## Guest: what the host is watching changed.
+signal showing_received(info: Dictionary)
+## Guest: where the host's video is and whether it plays.
+signal clock_received(position_ms: int, playing: bool)
 ## Guest: the host's scene is ready to show. limited is true when files were missing and there
 ## was no direct connection to fetch them.
 signal scene_ready(list: Dictionary, local: Dictionary, limited: bool)
@@ -74,6 +83,14 @@ var _scene_waiting := false
 var _sequence := 0
 var _last_sequence: Dictionary = {}
 var _threads: Array[Thread] = []
+## What the host is watching ({} for nothing); the host's own, or a guest's copy of it.
+var showing: Dictionary = {}
+## Host: stream id -> file path or the player's own address of a network source.
+var media_streams: Dictionary = {}
+var _media_servers: Dictionary = {}
+## Guest: reads the host's media, and serves it to the player on the headset.
+var media_client: Share.Client
+var media_proxy: Share.Proxy
 
 
 static func available() -> bool:
@@ -192,6 +209,44 @@ func send_pose(head: Transform3D, left: Variant, right: Variant) -> void:
 	_pose.rpc(People.pack_pose(_sequence, head, left, right))
 
 
+## Twenty milliseconds of the viewer's voice, already coded; lost ones are not sent again.
+func send_voice(packet: PackedByteArray) -> void:
+	if state != State.OPEN or people.size() < 2 or packet.is_empty() or packet.size() > 1200:
+		return
+	_voice.rpc(packet)
+
+
+## Host: what it watches now, and the files or addresses its streams read from.
+func show_media(info: Dictionary, streams: Dictionary) -> void:
+	showing = info
+	media_streams.clear()
+	media_streams.merge(streams)
+	if state == State.OPEN and people.size() > 1:
+		_showing.rpc(info)
+
+
+## Host: its video's position, every second and when it pauses, plays or jumps.
+func send_clock(position_ms: int, playing: bool) -> void:
+	if state == State.OPEN and people.size() > 1:
+		_clock.rpc(position_ms, playing)
+
+
+## Guest: direct connections for the host's media, made once and kept while in the room.
+func open_media_links() -> void:
+	if is_host() or state != State.OPEN or media_client != null:
+		return
+	media_client = Share.Client.new()
+	media_proxy = Share.Proxy.new(media_client)
+	for index in MEDIA_LINKS:
+		var key := Vector2i(1, FILE_LINKS + index)
+		_links[key] = _make_link(1, key.y)
+		_links[key].connection.create_offer()
+
+
+func media_ready() -> bool:
+	return media_client != null and media_client.ready()
+
+
 ## Guest: whether to fetch a scene above ASK_ABOVE.
 func fetch_scene(yes: bool) -> void:
 	if not _scene_waiting:
@@ -210,6 +265,14 @@ func _process(_delta: float) -> void:
 		_senders[peer].poll()
 	if _receiver != null:
 		_receiver.poll()
+	for peer: int in _media_servers:
+		_media_servers[peer].poll()
+	if media_client != null:
+		var open := _open_channels(1, true)
+		if open.size() != media_client._lanes.size() or not open.all(func(channel: Object) -> bool: return media_client._lanes.has(channel)):
+			media_client.set_channels(open)
+		media_client.poll()
+		media_proxy.poll()
 
 
 # Connection
@@ -339,6 +402,9 @@ func _peer_left(id: int) -> void:
 			_links[key].connection.close()
 			_links.erase(key)
 	_senders.erase(id)
+	if _media_servers.has(id):
+		_media_servers[id].close()
+		_media_servers.erase(id)
 	_last_sequence.erase(id)
 	if people.erase(id) and is_host():
 		_roster.rpc(people)
@@ -359,6 +425,8 @@ func _hello(name: String) -> void:
 	_roster.rpc(people)
 	people_changed.emit()
 	_scene_list_for.rpc_id(sender, scene_text)
+	if not showing.is_empty():
+		_showing.rpc_id(sender, showing)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -382,6 +450,24 @@ func _pose(data: PackedByteArray) -> void:
 		return
 	_last_sequence[sender] = int(pose.sequence)
 	pose_received.emit(sender, pose)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _showing(info: Dictionary) -> void:
+	showing = info
+	showing_received.emit(info)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", POSE_CHANNEL)
+func _clock(position_ms: int, playing: bool) -> void:
+	clock_received.emit(position_ms, playing)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", POSE_CHANNEL)
+func _voice(data: PackedByteArray) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if people.has(sender) and data.size() <= 1200:
+		voice_received.emit(sender, data)
 
 
 # Scene
@@ -449,17 +535,18 @@ func _fetch_files() -> void:
 	scene_ready.emit(_scene_list if complete else SceneRoom.limited(_scene_list, _scene_local), _scene_local, not complete)
 
 
-func _open_channels(peer: int) -> Array:
+func _open_channels(peer: int, media := false) -> Array:
 	var open: Array = []
 	for key: Vector2i in _links:
-		if key.x == peer and _links[key].channel.get_ready_state() == WebRTCDataChannel.STATE_OPEN:
+		if key.x == peer and (key.y >= FILE_LINKS) == media and _links[key].channel.get_ready_state() == WebRTCDataChannel.STATE_OPEN:
 			open.append(_links[key].channel)
 	return open
 
 
+## The scene's links only: those for media stay for the room.
 func _close_links(peer: int) -> void:
 	for key: Vector2i in _links.keys():
-		if key.x == peer:
+		if key.x == peer and key.y < FILE_LINKS:
 			_links[key].connection.close()
 			_links.erase(key)
 
@@ -482,7 +569,7 @@ func _make_link(peer: int, index: int) -> Dictionary:
 @rpc("any_peer", "call_remote", "reliable")
 func _link_description(index: int, type: String, sdp: String) -> void:
 	var sender := multiplayer.get_remote_sender_id()
-	if index < 0 or index >= FILE_LINKS or not type in ["offer", "answer"] or not people.has(sender):
+	if index < 0 or index >= FILE_LINKS + MEDIA_LINKS or not type in ["offer", "answer"] or not people.has(sender):
 		return
 	var key := Vector2i(sender, index)
 	if not _links.has(key):
@@ -490,7 +577,13 @@ func _link_description(index: int, type: String, sdp: String) -> void:
 			return
 		_links[key] = _make_link(sender, index)
 	_links[key].connection.set_remote_description(type, sdp)
-	if is_host():
+	if is_host() and index >= FILE_LINKS:
+		if not _media_servers.has(sender):
+			_media_servers[sender] = Share.Server.new()
+			# The same dictionary: a new video is served to everyone already linked.
+			_media_servers[sender].streams = media_streams
+		_watch_media(sender)
+	elif is_host():
 		if not _senders.has(sender):
 			_senders[sender] = Transfer.Sender.new(scene_paths)
 		_watch_sender(sender)
@@ -506,6 +599,19 @@ func _watch_sender(peer: int) -> void:
 		if open.size() != count:
 			count = open.size()
 			_senders[peer].set_channels(open)
+		await get_tree().create_timer(0.25).timeout
+
+
+func _watch_media(peer: int) -> void:
+	if not _media_servers.has(peer) or _media_servers[peer].has_meta("watched"):
+		return
+	_media_servers[peer].set_meta("watched", true)
+	var count := 0
+	while _media_servers.has(peer) and state == State.OPEN:
+		var open := _open_channels(peer, true)
+		if open.size() != count:
+			count = open.size()
+			_media_servers[peer].set_channels(open)
 		await get_tree().create_timer(0.25).timeout
 
 
@@ -536,6 +642,15 @@ func _finish(reason: String) -> void:
 	_links.clear()
 	_senders.clear()
 	_receiver = null
+	for peer: int in _media_servers:
+		_media_servers[peer].close()
+	_media_servers.clear()
+	if media_proxy != null:
+		media_proxy.close()
+	media_proxy = null
+	media_client = null
+	showing = {}
+	media_streams.clear()
 	_knocking.clear()
 	people.clear()
 	if client != null:

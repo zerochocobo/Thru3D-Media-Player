@@ -26,6 +26,19 @@ internal class WebVideoNetworkCapture(
     var inspectedFiles = 0; private set
     var videoFiles = 0; private set
     var audioFiles = 0; private set
+    /** Why the last generic [resolve] found nothing: a fixed step name, and for a rejected
+     * manifest or file the failing check as exception type and this package's source line.
+     * Never a URL, header or exception message. Empty after a success. */
+    var refusal = ""; private set
+    private fun refused(tag: String): JSONObject? { refusal = tag.take(80); return null }
+    internal fun cause(error: Throwable): String = when (error) {
+        is MediaServerFailure -> if (error.httpStatus > 0) "http_${error.httpStatus}" else "transport_${error.code.take(24)}"
+        is InterruptedException -> "interrupted"
+        else -> {
+            val site = error.stackTrace.firstOrNull { it.className.startsWith("org.vrpassthroughplayer.plugin.") }
+            error.javaClass.simpleName.take(40) + (site?.let { "@${it.fileName?.substringBefore('.')}:${it.lineNumber}" } ?: "")
+        }
+    }
 
     companion object {
         fun matchesRenderedFile(media: JSONObject, width: Int, height: Int, duration: Double): Boolean {
@@ -423,16 +436,17 @@ internal class WebVideoNetworkCapture(
         return candidates
     }
     private fun resolve(page: WebVideoPage, media: JSONObject, boundPair: Pair<URI, URI>?, current: Boolean = false, segments: Boolean = false, exactFile: Boolean = false): JSONObject? {
-        if (media.optBoolean("protected")) return null
-        val candidates=loadObserved(media,segments) ?: return null
+        refusal = ""
+        if (media.optBoolean("protected")) return refused("protected")
+        val candidates=loadObserved(media,segments) ?: return refused("cookies_too_large")
         var direct = WebBrowserNetworkMedia.address(media.optString("source"))
         if (direct != null) for (i in 0 until candidates.length()) {
             val c = candidates.getJSONObject(i)
             if (c.optString("original_url") == direct.toString()) { direct = URI(c.getString("url")); break }
         }
-        if (exactFile && (direct == null || candidates.length() != 1 || resources.size != 1 || resources[direct]?.kind != "file")) return null
+        if (exactFile && (direct == null || candidates.length() != 1 || resources.size != 1 || resources[direct]?.kind != "file")) return refused("exact_file_unbound")
         if (direct != null && !resources.containsKey(direct)) {
-            val frame = WebBrowserNetworkMedia.address(media.optString("frame").substringBefore('#')) ?: return null
+            val frame = WebBrowserNetworkMedia.address(media.optString("frame").substringBefore('#')) ?: return refused("no_frame")
             val kind = when { direct.path.endsWith(".m3u8", true) -> "hls"; direct.path.endsWith(".mpd", true) -> "dash"; else -> "file" }
             val agent = media.optString("agent").takeIf { it.length in 1..2048 && it.none { c -> c < ' ' || c == '\u007f' } }
             val fallback = mapOf("referer" to frame.toString()) + (agent?.let { mapOf("user-agent" to it) } ?: emptyMap())
@@ -441,23 +455,27 @@ internal class WebVideoNetworkCapture(
         // Master+variant requests form one graph. Do not pick a leaf playlist which would
         // lose its external audio, or guess between unrelated players/ads in the same frame.
         val manifests = resources.values.filter { it.kind in setOf("hls", "dash") && (direct == null || direct == it.uri) }
-        if (manifests.isNotEmpty()) return runCatching { manifestInfo(page, media, manifests, current) }.getOrNull()
+        if (manifests.isNotEmpty()) return runCatching { manifestInfo(page, media, manifests, current) }
+            .getOrElse { refused("manifest/${manifests.size}:" + cause(it)) }
         val files = resources.values.filter { it.kind == "file" && (direct == null || direct == it.uri) }
-        if (files.isEmpty() || files.size > 8) return null
+        if (files.isEmpty()) return refused(if (direct == null) "no_candidate" else "no_file")
+        if (files.size > 8) return refused("files/${files.size}")
+        var firstProbeFailure = ""
         val probes = files.mapNotNull { resource ->
             runCatching {
                 probe(resource, media, allowAv1 = page.site == "twitch", allowMultipleMp4aTracks = page.site == "archive")
             }.getOrElse { error ->
                 if (exactFile && (error is MediaServerFailure || error is InterruptedException)) throw error
+                if (firstProbeFailure.isEmpty()) firstProbeFailure = cause(error)
                 null
             }
         }
         if (boundPair != null) {
-            if (files.size != 2 || files.map { it.uri }.toSet() != setOf(boundPair.first, boundPair.second) || probes.size != 2) return null
+            if (files.size != 2 || files.map { it.uri }.toSet() != setOf(boundPair.first, boundPair.second) || probes.size != 2) return refused("bound_pair")
             val expected = media.optDouble("duration", 0.0)
-            if (expected <= 0 || probes.any { it.info.duration <= 0 || kotlin.math.abs(it.info.duration - expected) > maxOf(.5, expected * .01) }) return null
-            val video = probes.singleOrNull { it.resource.uri == boundPair.first && it.info.video != "none" && it.info.audio == "none" } ?: return null
-            val audio = probes.singleOrNull { it.resource.uri == boundPair.second && it.info.video == "none" && it.info.audio != "none" } ?: return null
+            if (expected <= 0 || probes.any { it.info.duration <= 0 || kotlin.math.abs(it.info.duration - expected) > maxOf(.5, expected * .01) }) return refused("bound_pair_duration")
+            val video = probes.singleOrNull { it.resource.uri == boundPair.first && it.info.video != "none" && it.info.audio == "none" } ?: return refused("bound_pair_video")
+            val audio = probes.singleOrNull { it.resource.uri == boundPair.second && it.info.video == "none" && it.info.audio != "none" } ?: return refused("bound_pair_audio")
             return info(media, listOf(video.format, audio.format))
         }
         val muxed = probes.filter { it.info.video != "none" && it.info.audio != "none" }
@@ -473,13 +491,15 @@ internal class WebVideoNetworkCapture(
         }
         // Only pair whole representations with a site-supplied common content identity.
         // Same host/time proximity alone is insufficient (ads and preload commonly overlap).
+        if (probes.isEmpty()) return refused("probe/${files.size}:$firstProbeFailure")
         val groups = probes.groupBy { group(it.resource.uri) }
-        if (groups.size != 1 || groups.keys.single() == null) return null
+        if (groups.size != 1 || groups.keys.single() == null)
+            return refused(if (muxed.isNotEmpty()) "files_unbound/${files.size}" else "no_muxed_file/${probes.size}")
         val videos = probes.filter { it.info.video != "none" && it.info.audio == "none" }
         val audios = probes.filter { it.info.video == "none" && it.info.audio != "none" }
-        if (videos.isEmpty() || audios.isEmpty()) return null
+        if (videos.isEmpty() || audios.isEmpty()) return refused("unpaired")
         val expected = media.optDouble("duration", 0.0)
-        if (expected <= 0 || probes.any { !durationMatches(it.info.duration, expected) }) return null
+        if (expected <= 0 || probes.any { !durationMatches(it.info.duration, expected) }) return refused("pair_duration")
         return info(media, probes.map { it.format })
     }
 

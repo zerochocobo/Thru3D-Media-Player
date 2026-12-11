@@ -36,6 +36,16 @@ static func folder_title(uri: String, fallback: String) -> String:
 		if parts[at].to_upper() != "VIDEO_TS": return parts[at]
 	return fallback
 
+## A BDMV folder plays as its Blu-ray disc; listings mark it with disc_uri.
+static func bluray_folder(entry: Dictionary) -> bool:
+	return bool(entry.get("container", false)) and str(entry.get("title", "")).to_upper() == "BDMV" 		and not str(entry.get("disc_uri", "")).is_empty()
+
+## The film folder holding BDMV names the disc.
+static func bluray_title(uri: String) -> String:
+	var parts := uri.uri_decode().replace(":", "/").split("/", false)
+	if parts.size() >= 4 and parts[-1].to_upper() == "BDMV": return parts[-2]
+	return "Blu-ray"
+
 func reset() -> void:
 	uri = ""; titles = []; main = -1; first_view = false; playing = -1; _next = -1; _next_uri = ""; _sent = -1
 	menu_kind = ""; stereo = false; menu_session = false

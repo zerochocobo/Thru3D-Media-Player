@@ -467,6 +467,12 @@ func _run() -> void:
 	check(not disc.can_delete and not disc.can_rename, "The disc index is never renamed or deleted on its own")
 	check(menu._entry_row({"uri": "file:///big/VTS_01_1.VOB", "title": "VTS_01_1.VOB", "container": false}).icon == "video",
 		"The folder's VOB files stay ordinary videos")
+	# A Blu-ray folder: the BDMV folder brings a disc row ahead of it and stays browsable.
+	var bd_rows: Array = menu._entry_rows([{"id": "/big/Film/BDMV", "title": "BDMV", "container": true, "disc_uri": "file:///big/Film/BDMV"},
+		{"id": "/big/Film/CERTIFICATE", "title": "CERTIFICATE", "container": true}])
+	check(bd_rows.size() == 3 and bd_rows[0].icon == "disc" and bd_rows[0].kind == "video" and bd_rows[0].title == "Film"
+		and bd_rows[0].uri == "file:///big/Film/BDMV" and not bd_rows[0].can_delete and not bd_rows[0].can_rename
+		and bd_rows[1].get("folder", false) and bd_rows[2].get("folder", false), "A BDMV folder plays from a disc row named after the film folder")
 	menu.voice_picker_mode = true; menu.scene_picker_mode = true
 	menu.refresh()
 	check(menu.rows.any(func(row): return row.get("title", "") == "room.glb") and not menu.rows.any(func(row): return row.get("title", "") == "v00"), "The scene picker lists scene files and nothing else")

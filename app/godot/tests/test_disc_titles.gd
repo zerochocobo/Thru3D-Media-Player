@@ -177,6 +177,14 @@ func _run() -> void:
 	check(DiscTitles.folder_title("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3A/document/1A2B-3C4D%3AFilms%2FIkkyu%2FVIDEO_TS%2FVIDEO_TS.IFO", "DVD") == "Ikkyu",
 		"A storage document names the disc by its folder")
 	check(DiscTitles.folder_title("smb://nas/VIDEO_TS/VIDEO_TS.IFO", "DVD") == "DVD", "A disc at a source root keeps the generic name")
+	check(DiscTitles.bluray_title("smb://nas/share/Grand Budapest Hotel/BDMV") == "Grand Budapest Hotel", "A Blu-ray folder is named by the film folder holding BDMV")
+	check(DiscTitles.bluray_title("cloud://acc/BD/The%20Film%20(2014)/BDMV") == "The Film (2014)", "Cloud folder names are decoded")
+	check(DiscTitles.bluray_title("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3A/document/1A2B-3C4D%3AFilms%2FFilm%2FBDMV") == "Film",
+		"A storage document's BDMV is named by its parent folder")
+	check(DiscTitles.bluray_title("smb://nas/BDMV") == "Blu-ray", "A Blu-ray at a source root keeps the generic name")
+	check(DiscTitles.bluray_folder({"container": true, "title": "bdmv", "disc_uri": "smb://nas/a/bdmv"})
+		and not DiscTitles.bluray_folder({"container": true, "title": "BDMV"})
+		and not DiscTitles.bluray_folder({"container": false, "title": "BDMV", "disc_uri": "x"}), "Only a listed BDMV folder with a disc address plays as a disc")
 	var dvd := DiscTitles.new()
 	dvd.uri = "file:///episodes.iso"; dvd.menu_kind = "dvd"
 	check(dvd.menu_available() and not dvd.menu_unsupported(), "DVD menus use the existing ray/trigger menu path")

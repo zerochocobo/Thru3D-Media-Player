@@ -28,6 +28,13 @@ uniform float depth_convergence = 0.35;
 // Which way across the shown picture the eyes separate: the world's horizontal after the screen's turn
 // (and a single mirror axis), in shown UV, one unit being the turned picture's width (GitHub issue 18).
 uniform vec2 depth_axis = vec2(1.0, 0.0);
+// Stereo focus and space lock: each eye's sphere moves onto that eye (model units) and scales to the
+// focused depth or the lock distance, as in video_rvm_pair.gdshader. Without it the decoder's own
+// image (AI passthrough on the eye buffer, 2026-12-11) stayed on the 50 m sphere while locked.
+uniform float focus_scale = 1.0;
+uniform vec3 focus_offset = vec3(0.0);
+// Keeps the viewer's place inside the scaled sphere (zoom and position move the sphere off the viewer).
+uniform vec3 focus_centre = vec3(0.0);
 // Alpha-packed fisheye files (DeoVR six-block layout, PTMediaServer "_FISHEYE_F180_alpha"): the
 // mask is part of the color image itself; no model runs. packed_size is in the include.
 uniform bool packed_alpha = false;
@@ -139,6 +146,7 @@ float packed_mask(vec2 full_uv, int eye) {
 void vertex() {
 	eye_index = int(VIEW_INDEX);
 	media_direction = VERTEX;
+	VERTEX = VERTEX * focus_scale + focus_centre + (eye_index == 0 ? -focus_offset : focus_offset);
 	subtitle_patch_position = vec3(0.0);
 	subtitle_patch_eye = vec3(0.0);
 	if (subtitle_enabled && !separate_subtitles) {

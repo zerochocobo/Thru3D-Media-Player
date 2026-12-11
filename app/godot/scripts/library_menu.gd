@@ -2647,6 +2647,7 @@ func _rebuild_rows() -> void:
 				rows.assign(_folder_rows(entries, _entry_rows))
 			else:
 				for entry in entries:
+					if DiscTitles.bluray_folder(entry): _append_entry_rows(rows, entry); continue
 					var row := _entry_row(entry)
 					if bool(entry.get("volume", false)):
 						row.icon = "usb" if bool(entry.get("removable", false)) else "device"
@@ -2781,7 +2782,7 @@ func _rebuild_rows() -> void:
 			elif not cloud_accounts.mode.is_empty(): rows = cloud_accounts.rows()
 			else:
 				for entry in _cloud_entries:
-					rows.append(_entry_row(entry))
+					_append_entry_rows(rows, entry)
 	if section == Section.MEDIA_SERVER:
 		rows = server_browser.rows()
 	elif section == Section.WEB:
@@ -2979,7 +2980,22 @@ func _folder_rows(entries: Array, build: Callable) -> Array:
 	return _folder_rows_memo.rows.map(func(row): return row.duplicate())
 
 func _entry_rows(entries: Array) -> Array:
-	return entries.map(_entry_row)
+	var made: Array = []
+	for entry in entries:
+		_append_entry_rows(made, entry)
+	return made
+
+## A BDMV folder brings a playable disc row ahead of it; the folder stays browsable for its clips.
+func _append_entry_rows(rows: Array, entry: Dictionary, row: Dictionary = {}) -> void:
+	if DiscTitles.bluray_folder(entry):
+		var file := {"title": "BDMV", "uri": str(entry.disc_uri), "container": false, "kind": "video"}
+		for field in ["id", "modified", "cloud_id"]:
+			if entry.has(field): file[field] = entry[field]
+		var disc := _entry_row(file)
+		disc.title = DiscTitles.bluray_title(disc.uri); disc.icon = "disc"; disc.detail = ""
+		disc.can_delete = false; disc.can_rename = false
+		rows.append(disc)
+	rows.append(row if not row.is_empty() else _entry_row(entry))
 
 func _smb_entry_rows(entries: Array) -> Array:
 	var sidecars := ThumbnailPrefetch.smb_sidecars(entries)
@@ -2989,7 +3005,7 @@ func _smb_entry_rows(entries: Array) -> Array:
 		if row.get("kind") == "video":
 			var sidecar := ThumbnailPrefetch.smb_sidecar(sidecars, str(entry.get("title", "")))
 			if not sidecar.is_empty(): row["thumbnail_sidecar"] = sidecar
-		made.append(row)
+		_append_entry_rows(made, entry, row)
 	return made
 
 func _entry_row(entry: Dictionary) -> Dictionary:

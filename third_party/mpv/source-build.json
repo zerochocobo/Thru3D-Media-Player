@@ -127,9 +127,9 @@
     },
     {
       "name": "libavformat.so",
-      "sha256": "2900bcade57cf1f815db3f83db2eb5c61da357440490b1755654bb68a25fcbf6",
-      "bytes": 4572992,
-      "built_sha256": "c368a0feb118ee0b9ea8b04718ffa5fde49fae00a269726b48be89db08fe143f",
+      "sha256": "b8fdf888ec6ffaa5366e62efad43b39290511927f1b3feab34d8b5fc266dde19",
+      "bytes": 4577552,
+      "built_sha256": "d32323273e199a4036cfc1b2cb8403d2c30a9901f0b2484ab16ac2476c77336b",
       "needed": [
         "libavcodec.so",
         "libavutil.so",
@@ -175,7 +175,7 @@
     }
   ],
   "host_packages_sha256": "0d42dd4ec021254111a439214a2681bf37ca44ba2af04a9d97af479f2bd1dd33",
-  "build_receipt_sha256": "9e0c911585e1aeeee990fa63ff3313b9808475990052ecc2b5987dc5608ff4ea",
+  "build_receipt_sha256": "6fa01dc5d9f6ae78070d5d0bc9f857d230f45ad991165d1e95990193a8b06645",
   "meson": "1.11.0",
   "ninja": "1.11.1",
   "mvc_inputs_sha256": {
@@ -192,7 +192,7 @@
     "native/mpv/mvc/bluray_clpi_reader.c": "3b177cbdaeaadfa3221039cbbc04928cddd74603d3fe99b82c5efd76cf9ebc51",
     "native/mpv/mvc/dvd_nav.h": "25b541d04108c145d89b18c4f1cb790005a8c909ee26e7fe8459803813f83d79",
     "native/mpv/mvc/edge264mvc_all.c": "d23091d4f6559c828a5a8e70bb609487d484ea30176c6e60773f492661750382",
-    "native/mpv/mvc/ffmpeg_bd_mvc.c": "9ca0a5d1b456800419ebb7319fb624b1d3403e53e0ea8db3f200c33119e8e5fc",
+    "native/mpv/mvc/ffmpeg_bd_mvc.c": "336910e7d0052383d4525d6e907659cf7474ccc1d131226ebd18913fca15c58d",
     "native/mpv/mvc/ffmpeg_dvd_nav.c": "4bebd3f6cb04561d95a7d7e491bf9824fc2ab71ba07480d16b9df0a90def1aea",
     "native/mpv/mvc/ffmpeg_fs3d.c": "574757daf3adc9d47cf4ebf0fbc2e22441b6475ae3c46140d9b4e92a6111c350",
     "native/mpv/mvc/ffmpeg_h264_mvc.c": "75082a609c9f7b3cbcc2f3606d1eb08ba76ff5fb1d3c85966c9504540fbab9c5",
@@ -220,7 +220,7 @@
     "native/mpv/mvc/bluray_clpi_reader.c": "3b177cbdaeaadfa3221039cbbc04928cddd74603d3fe99b82c5efd76cf9ebc51",
     "native/mpv/mvc/dvd_nav.h": "25b541d04108c145d89b18c4f1cb790005a8c909ee26e7fe8459803813f83d79",
     "native/mpv/mvc/edge264mvc_all.c": "d23091d4f6559c828a5a8e70bb609487d484ea30176c6e60773f492661750382",
-    "native/mpv/mvc/ffmpeg_bd_mvc.c": "9ca0a5d1b456800419ebb7319fb624b1d3403e53e0ea8db3f200c33119e8e5fc",
+    "native/mpv/mvc/ffmpeg_bd_mvc.c": "336910e7d0052383d4525d6e907659cf7474ccc1d131226ebd18913fca15c58d",
     "native/mpv/mvc/ffmpeg_dvd_nav.c": "4bebd3f6cb04561d95a7d7e491bf9824fc2ab71ba07480d16b9df0a90def1aea",
     "native/mpv/mvc/ffmpeg_fs3d.c": "574757daf3adc9d47cf4ebf0fbc2e22441b6475ae3c46140d9b4e92a6111c350",
     "native/mpv/mvc/ffmpeg_h264_mvc.c": "75082a609c9f7b3cbcc2f3606d1eb08ba76ff5fb1d3c85966c9504540fbab9c5",

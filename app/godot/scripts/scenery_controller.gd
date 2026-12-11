@@ -130,8 +130,19 @@ func close() -> void:
 	app._menu_touched_ms=Time.get_ticks_msec()
 	if app.menu_composition: app.menu_composition.invalidate()
 
+## What a co-watch room keeps as the host set it: everyone in the room sees one scene.
+const ROOM_LOCKED: Array[String] = ["decor_mode", "scene_size", "scene_size_coarse", "scene_size_fine", "scene_backdrop",
+	"background_yaw", "attic_style", "attic_lift", "beach_hours", "beach_time_mode", "cinema_lights"]
+
+## In a room the scene cannot change: says so on the scene page and refuses.
+func _room_denied() -> bool:
+	if not app.has_method("room_scene_allows") or app.room_scene_allows(): return false
+	_error="Scene locked while in a room"
+	menu.refresh()
+	return true
+
 func select(mode: String,id: String,advance: bool = true) -> void:
-	if mode=="global" and (app.has_method("room_scene_allows") and not app.room_scene_allows()): return
+	if mode=="global" and _room_denied(): return
 	if not library.allowed(mode,id) or not _targets.has(mode) or _delete.has(id): return
 	# An imported scene sits on the dark background; choosing any background ends it.
 	if mode=="global" and is_instance_valid(app.get("scene_import")): app.scene_import.background_selected()
@@ -287,20 +298,24 @@ func _command(operation: String,value: Variant) -> void:
 	if operation in ["edit_beach_screen", "apply_beach_screen"] and app.screen_edit_lock.beach_locked() and app.screen_edit_lock.deny("", "beach_menu"): return
 	match operation:
 		"select": select(str(value.mode),str(value.id))
-		"preview_yaw": _background(str(value.mode)).set_yaw(float(value.value))
+		"preview_yaw":
+			if str(value.mode)!="global" or not _room_denied(): _background(str(value.mode)).set_yaw(float(value.value))
 		"atmosphere": app.atmosphere.command(str(value.mode),str(value.key),value.value)
 		"co_watch":
 			if is_instance_valid(app.get("co_watch")): app.co_watch.command(value)
 		"use_current": import_current(app.photo.background_source(),app.photo.display_name,str(value))
 		"add": _begin_import()
 		"scene_add": _begin_scene_import()
-		"scene_select": app.scene_import.activate(str(value))
+		"scene_select":
+			if not _room_denied(): app.scene_import.activate(str(value))
 		"scene_remove":
+			if value is Array and value.has(app.scene_import.active_id) and _room_denied(): return
 			app.scene_import.remove(value)
 			if not library.collection.sync_scenes(app.scene_import.library.entries): _error="Could not save background"
 		"scene_rename": app.scene_import.library.rename(str(value.id),str(value.title))
 		"scene_home": app.scene_import.home()
-		"scene_set_entry": app.scene_import.set_entry()
+		"scene_set_entry":
+			if not _room_denied(): app.scene_import.set_entry()
 		"gallery_get": app.scene_import.gallery_get(str(value))
 		"gallery_cancel": app.scene_import.gallery_cancel(str(value))
 		"gallery_anchor": app.scene_import.gallery_anchor(str(value))
@@ -338,6 +353,8 @@ func _command(operation: String,value: Variant) -> void:
 				if value.has(library.bindings[mode].get("id","")) and library.valid_mode(mode): select(mode,library.fallback(mode))
 		"adjust":
 			var mode:=str(value.mode); var key:=str(value.key)
+			# Leaving decorating always goes through: only taking up a change is refused.
+			if mode=="global" and key in ROOM_LOCKED and not (key=="decor_mode" and not bool(value.value)) and _room_denied(): return
 			if key=="decor_mode":
 				app.scene_decor.set_decorating(bool(value.value))
 				if app.scene_decor.decorating: menu.dismiss()

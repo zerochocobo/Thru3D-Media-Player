@@ -4,6 +4,27 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.15 — 2026-12-11
+
+- Play Blu-ray folders (BDMV) in 2D or 3D. Select the disc entry in a movie folder on local storage, USB, SMB, or a compatible cloud drive. Complete SSIF files can be used when the left- and right-eye M2TS files are empty. Blu-ray folders on 115 Netdisk timed out in testing due to rate limits.
+- VR video now has a Lock distance slider under Screen in playback settings. Set it between 0.3 and 3 m, with a default of 1 m. Shorter distances make space lock more responsive to head movement.
+- Enable “Open pages on the big screen” to open web pages there by default in the cinema and on the Private beach. Pages already on the big screen return there after Play (Beta), even if the setting is off. Verified in the cinema on Quest 3.
+- The Gestures / Eyes tab on PICO Space Pro adds a Show eye dot switch, off by default. Web content keeps its existing pointer rules. Look at the white dot beneath a movable panel and pinch with either hand to drag it.
+- Gaze selection on Space Pro uses where you were looking when your fingers started closing. Small buttons are easier to select, and the gaze dot is steadier. With eye control on, pinch to open the clock and battery panel. Palm-swipe page turns are disabled while reading to prevent accidental turns when you move your head.
+- Improved 3D Blu-ray ISO compatibility. Some dual-layer discs now stay in 3D across the layer break, verified on Quest 3. Playback falls back to 2D if the left- and right-eye video cannot be paired.
+- Web settings now open on the General tab, with a separate 2D to 3D tab. The panel is narrower and stays clear of the bottom buttons.
+- Further reduced color passthrough brightness on QIYU MIX with the VR700 runtime.
+- If a remote media URL gives no response, Emby, Jellyfin, and FN Media playback can retry through the media server.
+- In Single image mode, hands, controllers, and pointers stay hidden while viewing 180°, fisheye, and 360° images. They reappear when you open the menu or magnifier. Photo wall and Memory fragments hide other thumbnails as soon as you open a panorama. Side previews also hides thumbnails while a panorama is open.
+- Expanding 2D-to-3D or AI portrait passthrough in playback settings collapses the other group. Text is clearer on tall panels.
+- Diagnostic logs now include Blu-ray fallback to 2D, web-video handoffs, cloud-drive playback attempts, remote media connections, and media-server folder loading. They also record the position and orientation of the Wizard’s Attic screen.
+- Thunder Netdisk now prompts you to sign in again if session renewal requires verification.
+- Fixed space lock and manual stereo focus failing on some VR videos with AI portrait passthrough enabled.
+- Fixed playback when some DLNA servers return unreachable media addresses, and improved loading of affected thumbnails.
+- Fixed a playback interruption that could occur when switching from hardware to software decoding.
+- Fixed wand effects sometimes appearing in front of your eyes in the Wizard’s Attic when the wand is hidden.
+- Fixed media information card backgrounds sometimes remaining visible after switching tabs.
+
 ## 0.19.14 — 2026-12-10
 
 - Depth interpolation is now available for 2D-to-3D video and web pages. Choose Follow motion, Fit outlines, Blend, or Off. Blend is the default and helps the depth follow moving content.

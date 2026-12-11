@@ -116,5 +116,6 @@ internal class StorageDocumentTree(private val provider: Provider) {
         return JSONObject().put("id", uri).put("uri", uri).put("title", entry.name).put("container", entry.directory)
             .put("size", entry.size).put("modified", entry.modified).put("kind", if (entry.directory) "folder" else MediaKinds.fileNameKind(entry.name))
             .put("read_only", true).put("can_delete", false).put("can_rename", false)
+            .apply { if (entry.directory && BlurayFolderImage.named(entry.name)) put("disc_uri", uri) }
     }
 }

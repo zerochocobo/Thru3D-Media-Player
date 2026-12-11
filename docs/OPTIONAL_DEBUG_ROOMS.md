@@ -1,6 +1,6 @@
 # Optional Debug co-watch source
 
-Co-watch is Debug-only experimental source, not a feature advertised for Release 0.19.14. Main/scene-recovery references require its scripts, so those and the vendored Tube scripts are included. Tube retains its original MIT copyright/license. Internal vendor README and development/probe records are not copied.
+Co-watch is Debug-only experimental source, not a feature advertised for Release 0.19.15. Main/scene-recovery references require its scripts, so those and the vendored Tube scripts are included. Tube retains its original MIT copyright/license. Internal vendor README and development/probe records are not copied.
 
 Native support comes from the Godot [webrtc-native project](https://github.com/godotengine/webrtc-native). This export does not distribute its Android/Windows binaries or extension descriptor. Upstream/component notices are retained in app/godot/addons/webrtc_native. Prepared inputs are listed below for correspondence, not as a promise that an arbitrary upstream build matches these bytes. Supply/rebuild compatible inputs separately before enabling this scaffold; Release packaging excludes the directory.
 

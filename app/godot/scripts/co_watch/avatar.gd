@@ -26,6 +26,7 @@ var _label: Label3D
 var _materials: Array[StandardMaterial3D] = []
 var _body_yaw := 0.0
 var _faded := 1.0
+var _speaking: MeshInstance3D
 
 
 func _init(given_name := "", seat := 0) -> void:
@@ -109,6 +110,19 @@ func _init(given_name := "", seat := 0) -> void:
 	_label.no_depth_test = false
 	_label.position = Vector3(0, 0.24, 0)
 	_head.add_child(_label)
+	# Speaking: a ring of the person's colour under the name, lit while their voice is heard.
+	_speaking = MeshInstance3D.new()
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.05
+	ring.outer_radius = 0.06
+	_speaking.mesh = ring
+	var glow := _material(colour)
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_speaking.material_override = glow
+	_speaking.position = Vector3(0, 0.17, 0)
+	_speaking.visible = false
+	_speaking.name = "Speaking"
+	_head.add_child(_speaking)
 	visible = false
 
 
@@ -173,6 +187,16 @@ func show_at(now: float, delta: float) -> void:
 
 func head_position() -> Vector3:
 	return _head.position
+
+
+## Where this person's voice comes from.
+func head_node() -> Node3D:
+	return _head
+
+
+func set_speaking(on: bool) -> void:
+	if _speaking and _speaking.visible != on:
+		_speaking.visible = on
 
 
 func _set_fade(value: float) -> void:

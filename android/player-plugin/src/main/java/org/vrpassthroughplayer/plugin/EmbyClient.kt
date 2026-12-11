@@ -660,13 +660,9 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val remote = protocol in setOf("http", "https") || source.optBoolean("IsRemote")
         val url = if (remote) mediaAddress(source.optString("Path")) else null
         val refusal = if (remote) remoteRefusal(source.optString("Path"), url) else ""
-        if (url != null && refusal.isEmpty()) {
-            val headerData = source.optJSONObject("RequiredHttpHeaders") ?: JSONObject()
-            val headers = headerData.keys().asSequence().associateWith { headerData.getString(it) }
-            return MediaStreamLink(url, selectedId + ":" + source.optLong("Size") + ":" + source.optString("ETag"),
-                runCatching { subtitleLinks(id, source) }.getOrDefault(emptyList()), runCatching { audioLinks(source) }.getOrDefault(emptyList()),
-                url.path.substringAfterLast('/'), remote = true, headers = headers, playback = playback)
-        }
+        val identity = selectedId + ":" + source.optLong("Size") + ":" + source.optString("ETag")
+        val subtitles = runCatching { subtitleLinks(id, source) }.getOrDefault(emptyList())
+        val audio = runCatching { audioLinks(source) }.getOrDefault(emptyList())
         val streamArgs = mapOf("Static" to true, "MediaSourceId" to selectedId,
             "PlaySessionId" to playback.playSessionId)
         // A remote source whose address this player cannot open itself still plays through its server.
@@ -674,8 +670,17 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             .substringAfterLast('/').substringAfterLast('\\').ifBlank {
                 if (source.optString("Container").equals("iso", true)) "video.iso" else ""
             }
-        return MediaStreamLink(account.endpoint("Videos/${mediaId(id)}/stream?" + mediaQuery(streamArgs)),
-            selectedId + ":" + source.optLong("Size") + ":" + source.optString("ETag"), runCatching { subtitleLinks(id, source) }.getOrDefault(emptyList()), runCatching { audioLinks(source) }.getOrDefault(emptyList()), basename, playback = playback, refusal = refusal)
+        val server = MediaStreamLink(account.endpoint("Videos/${mediaId(id)}/stream?" + mediaQuery(streamArgs)),
+            identity, subtitles, audio, basename, playback = playback, refusal = refusal)
+        if (url != null && refusal.isEmpty()) {
+            val headerData = source.optJSONObject("RequiredHttpHeaders") ?: JSONObject()
+            val headers = headerData.keys().asSequence().associateWith { headerData.getString(it) }
+            // The source's own address may resolve only on the server's side (a Docker name, a LAN-only
+            // host behind a .strm file); the server can still read it for us (Space Pro, 2026-12-11).
+            return MediaStreamLink(url, identity, subtitles, audio,
+                url.path.substringAfterLast('/'), remote = true, headers = headers, playback = playback, server = server)
+        }
+        return server
     }
     /** Why a source's own address is not opened directly, as a fixed label; empty when it is. */
     private fun remoteRefusal(path: String, url: URI?): String = when {

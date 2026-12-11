@@ -35,6 +35,8 @@ var expires_at := DURATION
 var raid: Raid
 var marks: Array[Mark] = []
 var tips := {}
+## Hands whose wand is not drawn (a ray from the head): the enchantment has no tip to play on.
+var bare := {}
 var surfaces: SpellSurfaces
 var sound: Sound
 ## Brightest fireball burst this frame, 0..1. The baked room has no real-time lights, so the
@@ -55,19 +57,21 @@ func clear_magic() -> void:
 	expires_at = DURATION
 	raid = null
 	marks.clear()
-	tips.clear()
+	tips.clear(); bare.clear()
 	flash = 0.
 	begin()
 	finish()
 
-func track(hand: String, origin: Vector3, dir: Vector3) -> void:
+func track(hand: String, origin: Vector3, dir: Vector3, shown := true) -> void:
 	tips[hand] = origin
+	if shown: bare.erase(hand)
+	else: bare[hand] = true
 	if kind == FISH:
 		for mark in marks:
 			if mark.held and mark.hand == hand: mark.guide = origin+dir*1.35
 
 func untrack(hand: String) -> void:
-	tips.erase(hand)
+	tips.erase(hand); bare.erase(hand)
 	for i in range(marks.size()-1,-1,-1):
 		if marks[i].held and marks[i].hand == hand: marks.remove_at(i)
 
@@ -185,6 +189,8 @@ func step(delta: float, broth: Vector3) -> void:
 			sound.cue("ward_win" if raid.hits>=Raid.GOAL else "ward_lost",Vector3(0,2.65,-4.65),-4.,1.,3)
 	var tint: Color = TINT[kind-FIRE]
 	for hand in tips:
+		# Without a wand the tip is the point between the eyes: the beads would swarm in front of them.
+		if bare.has(hand): continue
 		var tip: Vector3 = tips[hand]
 		if elapsed < .85:
 			var u := elapsed/.85

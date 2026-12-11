@@ -52,7 +52,8 @@ var picking := false
 var depth := preload("res://scripts/web_browser_depth.gd").new()
 var depth_settings := false
 ## The settings popup's 2D to 3D group, collapsed whenever the popup opens (like the player's).
-const DEPTH_GROUP := 986040
+const DEPTH_GROUP := 986040 # the settings popup's 2D to 3D tab (depth_expanded)
+const GENERAL_TAB := 986041
 var depth_expanded := false
 var picture_settings := false
 var depth_choices := preload("res://scripts/choice_fields.gd").new(self)
@@ -722,8 +723,8 @@ func _activate(target: int) -> void:
 		refresh(); return
 	if target == browser.BASE + 17:
 		depth_settings = not depth_settings; picture_settings = false; depth_expanded = false; depth_choices.reset(); refresh(); effect_controls.refresh(); return
-	if target == DEPTH_GROUP:
-		depth_expanded = not depth_expanded; depth_choices.reset(); refresh(); return
+	if target in [DEPTH_GROUP, GENERAL_TAB]:
+		depth_expanded = target == DEPTH_GROUP; depth_choices.reset(); refresh(); return
 	browser.action(target)
 
 func _depth_preview(key: String, value: Variant) -> void:
@@ -749,7 +750,7 @@ func _depth_changed(key: String, value: Variant) -> void:
 		# Kept with the saved passwords in the browser's own sealed store.
 		browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_offer", "window": window_id, "on": bool(value)}))
 		browser.data["login_offer"] = bool(value); browser.next_poll = 0; refresh(); return
-	if key in ["web_clarity", "web_pause_on_handoff", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", DepthBackend.KEY, DepthMotion.KEY]:
+	if key in ["web_clarity", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", DepthBackend.KEY, DepthMotion.KEY]:
 		browser.menu.setting_changed.emit(key, value); refresh(); return
 	depth.change(key, float(value) / 100.0 if key == "strength" else value)
 	if key == "auto_3d_hidden":
@@ -761,107 +762,124 @@ func _depth_changed(key: String, value: Variant) -> void:
 	refresh()
 	browser.effects_changed.emit()
 
+## The settings popup: the page's own settings, and 2D to 3D on a second tab, so it stays shorter than
+## the page instead of running past it. A floating page shows it over its upper part, lifted
+## clear of the effect bar under a short page; on the cinema screen it opens above the near bar.
+const SETTINGS_SIZE_X := 0.86
+const SETTINGS_PITCH := 0.08
+const SETTINGS_LABEL := 0.25
+func settings_rect(height: float) -> Rect2:
+	var left := 0.13 - SETTINGS_SIZE_X / 2
+	if on_screen():
+		var bar_top: float = _backdrop.position.y + _backdrop.mesh.size.y / 2
+		return Rect2(left, bar_top + 0.03, SETTINGS_SIZE_X, height)
+	var top := HEADER.position.y - 0.045
+	var floor_y := display_rect().position.y + 0.02
+	return Rect2(left, maxf(top - height, floor_y), SETTINGS_SIZE_X, height)
+
+func _settings_label(text: String, x: float, y: float, room: float = SETTINGS_LABEL) -> void:
+	var label := _label(I18n.t(text), Vector3(x, y, 0.04), 18)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.render_priority = 32
+	# A long name wraps onto two smaller lines inside its column rather than running under the control.
+	if text_width(label.text, 18) > room:
+		set_label_size(label, 15); label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.width = room / label.pixel_size
+
+func _settings_field(row: Dictionary, x: float, y: float, width: float, align_right: bool = false) -> void:
+	var first := _buttons.size()
+	var field_width := 0.09 if row.get("switch", false) else width
+	var centre := Vector2(x + width - field_width / 2 if align_right or row.get("switch", false) else x + width / 2, y)
+	depth_choices.field(null, row, centre, field_width, 0.055)
+	for button in _buttons.slice(first):
+		button.node.position.z += 0.038; _depth_overlay_priority(button.node)
+
 func _draw_depth_settings() -> void:
 	var first_node := get_child_count()
-	const PITCH := 0.11
-	var group_y := 0.20
-	var curve_y := group_y - PITCH * (8 if depth_expanded else 1) - 0.02
+	var rows: Array = depth.rows()
+	var depth_fields := [["3D strength", rows[0]], [depth.Position.TITLE, rows[1]], [depth.Foreground.TITLE, rows[2]], ["3D rendering", rows[3]],
+		["3D when menus hide", {"key":"auto_3d_hidden", "value":depth.auto_3d_hidden, "switch":true,
+			"choices":[{"value":false,"label":"Off"},{"value":true,"label":"On"}],
+			"hint":"Automatically enable 2D to 3D when browser menus are hidden."}],
+		[DepthMotion.TITLE, DepthMotion.choice(browser.depth_motion)],
+		[DepthBackend.TITLE, DepthBackend.choice(browser.depth_backend)]]
+	var page_fields := [["Screen curve", {"key": "web_curve", "value": roundf(browser.curve), "slider": true, "span": Vector3(0, Bend.MAX_DEGREES, 1),
+		"unit": "°", "decimals": 0, "ticks": Bend.TICKS}]]
 	# The window's own size, as the player's screen size (the cinema screen sets its own).
-	var size_y := curve_y - (0.0 if on_screen() else PITCH)
-	var pause_y := size_y - PITCH
-	var clarity_y := pause_y - PITCH
-	var logins_y := clarity_y - PITCH - (0.04 if browser.clarity_pending() else 0.0)
-	var bottom := logins_y - 0.10
-	var panel := _quad(Vector2(0.98, 0.375 - bottom), Vector3(0.13, (0.375 + bottom) / 2, 0.028), PANEL, 30)
+	if not on_screen():
+		var low := ceilf(minimum_scale() * 100.0); var high := maxf(low + 1.0, floorf(maximum_scale() * 100.0))
+		page_fields.append(["Window size", {"key": WINDOW_SIZE, "value": clampf(roundf(global_basis.get_scale().x * 100.0), low, high), "slider": true,
+			"span": Vector3(low, high, 5), "unit": "%", "decimals": 0, "ticks": [100]}])
+	page_fields.append(["Page clarity", {"key": "web_clarity", "value": browser.clarity, "choices": [
+		{"value": "low", "label": "Low", "hint": "Smoother pages"}, {"value": "medium", "label": "Medium"},
+		{"value": "high", "label": "High", "hint": "Sharper text"}], "dropdown": true}])
+	page_fields.append(["Pause page while opening player", {"key": "web_pause_on_handoff", "value": browser.pause_on_handoff, "switch": true,
+		"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
+		"hint": "Pause the page's video as soon as you choose Play in player, instead of when the player is ready."}])
+	# Only where there is a big screen to open on: the cinema and the beach.
+	if not cinema().is_empty():
+		page_fields.append(["Open pages on the big screen", {"key": "web_cinema_screen", "value": browser.cinema_screen_default, "switch": true,
+			"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
+			"hint": "In the cinema and on the beach, pages open on the big screen, including when you come back from the player."}])
+	# Passwords: whether to offer saving after a login, and the saved ones behind a button.
+	page_fields.append(["Offer to save passwords", {"key": "web_login_offer", "value": bool(browser.data.get("login_offer", true)), "switch": true,
+		"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
+		"hint": "After you sign in, ask whether to save the password. Saved passwords fill in on your next visit."}])
+	const PAD := 0.05
+	const TITLE_H := 0.10
+	const TABS_H := 0.10
+	var pending := 0.035 if browser.clarity_pending() else 0.0
+	# One height for both pages, so switching tabs does not move the popup.
+	var rows_n := maxf(depth_fields.size(), page_fields.size() + pending / SETTINGS_PITCH)
+	var height := TITLE_H + TABS_H + SETTINGS_PITCH * rows_n + PAD * 0.5
+	var area := settings_rect(height)
+	var top := area.end.y
+	var panel := _quad(area.size, Vector3(area.get_center().x, area.get_center().y, 0.028), PANEL, 30)
 	add_child(panel); _decorations.append(panel); _pointer_panels.append(panel)
-	var title := _label(I18n.t("Settings"), Vector3(-0.30, 0.325, 0.04), 24)
+	var title := _label(I18n.t("Settings"), Vector3(area.position.x + PAD, top - TITLE_H / 2 - 0.005, 0.04), 22)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.render_priority = 32
-	_button(browser.BASE + 17, "", Vector2(0.54, 0.325), Vector2(0.08, 0.08), true, "close")
+	_button(browser.BASE + 17, "", Vector2(area.end.x - PAD - 0.03, top - TITLE_H / 2 - 0.005), Vector2(0.07, 0.07), true, "close")
 	_buttons.back().node.position.z = 0.04
 	_depth_overlay_priority(_buttons.back().node)
-	# 2D to 3D: strength (also the footer rail), convergence, foreground scale, rendering and auto 3D.
-	_button(DEPTH_GROUP, "", Vector2(0.13, group_y), Vector2(0.90, 0.07))
-	var header: Dictionary = _buttons.back()
-	header.node.position.z += 0.038; _depth_overlay_priority(header.node)
-	var caption := _label(I18n.t("2D to 3D"), Vector3(-0.43, 0, 0.004), 20, header.node)
-	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_icon("chevron_down" if depth_expanded else "next", Vector3(0.40, 0, 0.004), 0.034, MUTED, header.node)
-	_depth_overlay_priority(header.node)
-	if depth_expanded:
-		var rows: Array = depth.rows()
-		var fields := [["3D strength", rows[0]], [depth.Position.TITLE, rows[1]], [depth.Foreground.TITLE, rows[2]], ["3D rendering", rows[3]],
-			["3D when menus hide", {"key":"auto_3d_hidden", "value":depth.auto_3d_hidden, "switch":true,
-				"choices":[{"value":false,"label":"Off"},{"value":true,"label":"On"}],
-				"hint":"Automatically enable 2D to 3D when browser menus are hidden."}],
-			[DepthMotion.TITLE, DepthMotion.choice(browser.depth_motion)],
-			[DepthBackend.TITLE, DepthBackend.choice(browser.depth_backend)]]
-		for index in fields.size():
-			var y := group_y - PITCH * (index + 1)
-			var label := _label(I18n.t(fields[index][0]), Vector3(-0.30, y, 0.04), 20)
-			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.render_priority = 32
-			var first := _buttons.size()
-			var row: Dictionary = fields[index][1]
-			if row.get("switch", false): depth_choices.field(null, row, Vector2(0.50, y), 0.09, 0.055)
-			else: depth_choices.field(null, row, Vector2(0.30, y), 0.48, 0.055)
-			for button in _buttons.slice(first):
-				button.node.position.z += 0.038
-				_depth_overlay_priority(button.node)
-	# Screen curve: the page bends left/right by this arc (0 flat).
-	var curve_title := _label(I18n.t("Screen curve"), Vector3(-0.30, curve_y, 0.04), 20)
-	curve_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; curve_title.render_priority = 32
-	var curve_first := _buttons.size()
-	depth_choices.field(null, {"key": "web_curve", "value": roundf(browser.curve), "slider": true, "span": Vector3(0, Bend.MAX_DEGREES, 1),
-		"unit": "°", "decimals": 0, "ticks": Bend.TICKS}, Vector2(0.30, curve_y), 0.48, 0.055)
-	for button in _buttons.slice(curve_first):
-		button.node.position.z += 0.038; _depth_overlay_priority(button.node)
-	if not on_screen():
-		var size_title := _label(I18n.t("Window size"), Vector3(-0.30, size_y, 0.04), 20)
-		size_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; size_title.render_priority = 32
-		var size_first := _buttons.size()
-		var low := ceilf(minimum_scale() * 100.0); var high := maxf(low + 1.0, floorf(maximum_scale() * 100.0))
-		depth_choices.field(null, {"key": WINDOW_SIZE, "value": clampf(roundf(global_basis.get_scale().x * 100.0), low, high), "slider": true,
-			"span": Vector3(low, high, 5), "unit": "%", "decimals": 0, "ticks": [100]}, Vector2(0.30, size_y), 0.48, 0.055)
-		for button in _buttons.slice(size_first):
-			button.node.position.z += 0.038; _depth_overlay_priority(button.node)
-	var pause_title := _label(I18n.t("Pause page while opening player"), Vector3(-0.30, pause_y, 0.04), 20)
-	pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; pause_title.render_priority = 32
-	var pause_first := _buttons.size()
-	depth_choices.field(null, {"key": "web_pause_on_handoff", "value": browser.pause_on_handoff, "switch": true,
-		"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
-		"hint": "Pause the page's video as soon as you choose Play in player, instead of when the player is ready."}, Vector2(0.50, pause_y), 0.09, 0.055)
-	for button in _buttons.slice(pause_first):
-		button.node.position.z += 0.038; _depth_overlay_priority(button.node)
-	var clarity_title := _label(I18n.t("Page clarity"), Vector3(-0.30, clarity_y, 0.04), 20)
-	clarity_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; clarity_title.render_priority = 32
-	var clarity_first := _buttons.size()
-	depth_choices.field(null, {"key": "web_clarity", "value": browser.clarity, "choices": [
-		{"value": "low", "label": "Low", "hint": "Smoother pages"}, {"value": "medium", "label": "Medium"},
-		{"value": "high", "label": "High", "hint": "Sharper text"}]}, Vector2(0.30, clarity_y), 0.48, 0.055)
-	for button in _buttons.slice(clarity_first):
-		button.node.position.z += 0.038; _depth_overlay_priority(button.node)
-	if browser.clarity_pending():
-		var pending := _label(I18n.t("Restart to apply"), Vector3(0.30, clarity_y - 0.08, 0.04), 16)
-		pending.modulate = MUTED; pending.render_priority = 32
-	# Passwords: whether to offer saving after a login, and the saved ones behind a button.
-	var logins_title := _label(I18n.t("Offer to save passwords"), Vector3(-0.30, logins_y, 0.04), 20)
-	logins_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; logins_title.render_priority = 32
-	var logins_first := _buttons.size()
-	var saved: int = browser.data.get("logins", []).size()
-	_button(browser.prompts.MANAGE, I18n.t("Saved · %d") % saved, Vector2(0.26, logins_y), Vector2(0.24, 0.07))
-	_tips[browser.prompts.MANAGE] = I18n.t("Saved passwords")
-	depth_choices.field(null, {"key": "web_login_offer", "value": bool(browser.data.get("login_offer", true)), "switch": true,
-		"choices": [{"value": false, "label": "Off"}, {"value": true, "label": "On"}],
-		"hint": "After you sign in, ask whether to save the password. Saved passwords fill in on your next visit."}, Vector2(0.50, logins_y), 0.09, 0.055)
-	for button in _buttons.slice(logins_first):
-		button.node.position.z += 0.038; _depth_overlay_priority(button.node)
+	# General first; 2D to 3D on a page of its own.
+	var x := area.position.x + PAD
+	var inner := area.size.x - PAD * 2
+	var tab_y := top - TITLE_H - TABS_H / 2 + 0.01
+	var tab_w := (inner - 0.014) / 2
+	for tab in [[GENERAL_TAB, "General", not depth_expanded], [DEPTH_GROUP, "2D to 3D", depth_expanded]]:
+		var index := 0 if tab[0] == GENERAL_TAB else 1
+		_button(tab[0], I18n.t(tab[1]), Vector2(x + tab_w / 2 + index * (tab_w + 0.014), tab_y), Vector2(tab_w, 0.065))
+		var tab_button: Dictionary = _buttons.back()
+		if tab[2]:
+			tab_button.base_color = SELECTED
+			tab_button.node.material_override.set_shader_parameter("surface_color", SELECTED)
+		tab_button.node.position.z += 0.038; _depth_overlay_priority(tab_button.node)
+	var fields: Array = depth_fields if depth_expanded else page_fields
+	var label_w := 0.30
+	var control_x: float = x + label_w + 0.02
+	var control_w: float = inner - label_w - 0.02
+	var y := top - TITLE_H - TABS_H - SETTINGS_PITCH / 2 + 0.01
+	for field in fields:
+		var row: Dictionary = field[1]
+		# A lone switch leaves its name the row up to the switch.
+		var alone: bool = row.get("switch", false) and row.key != "web_login_offer"
+		_settings_label(field[0], x, y, inner - 0.12 if alone else label_w)
+		if row.key == "web_login_offer":
+			var saved: int = browser.data.get("logins", []).size()
+			_button(browser.prompts.MANAGE, I18n.t("Saved · %d") % saved, Vector2(control_x + 0.11, y), Vector2(0.22, 0.055))
+			_tips[browser.prompts.MANAGE] = I18n.t("Saved passwords")
+			_buttons.back().node.position.z += 0.038; _depth_overlay_priority(_buttons.back().node)
+		_settings_field(row, control_x, y, control_w)
+		y -= SETTINGS_PITCH
+		if row.key == "web_clarity" and pending > 0.0:
+			var note := _label(I18n.t("Restart to apply"), Vector3(control_x + control_w, y + SETTINGS_PITCH / 2 - 0.004, 0.04), 14)
+			note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; note.modulate = MUTED; note.render_priority = 32
+			y -= pending
 	_finish_choice_popups()
 	for index in range(first_node, get_child_count()):
 		var node := get_child(index) as Node3D
 		if node: _hold_nodes.append(node)
 	_sync_picture_hold()
 
-## Picture quality mode for the page (footer's right end): its switch on a row of its own, then the
-## player's own sharpness and denoise. No super resolution: Gecko's density needs a restart.
 func _draw_picture_settings() -> void:
 	var first_node := get_child_count()
 	var panel := _quad(Vector2(0.98, 0.50), Vector3(0.13, 0.125, 0.028), PANEL, 30)
@@ -1119,6 +1137,9 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 ## (eye_dot_rests) and they do not call the footer up, which only the eyes on the footer's own place do.
 func eyes_watch(hand: String) -> bool:
 	return bool(browser.input_host().eye_pointers.get(hand, false)) and is_focused() and not selecting
+## A page shows nothing under the eyes by itself, so the dot stays on it whatever the viewer chose
+## for menus; a focused region still rests it (eye_dot_rests).
+func _eye_dot_needed(hand: String) -> bool: return int(_hover.get(hand, NONE)) == WEB
 func eye_dot_rests(hand: String, origin: Vector3, direction: Vector3) -> bool:
 	if not eye_pointers.get(hand, false) or int(_hover.get(hand, NONE)) != WEB: return false
 	if browser.hand == hand or (pointer_held.is_valid() and pointer_held.call(hand)): return false

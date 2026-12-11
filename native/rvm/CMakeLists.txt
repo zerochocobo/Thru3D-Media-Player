@@ -24,7 +24,7 @@ add_library(quest_rvm SHARED rvm_backend.cpp rvm_channel_mean.cpp rvm_identity_t
     ../unity-scene/unity_scene.cpp ../unity-scene/etc2_encoder.cpp ../unity-scene/unity_scene_jni.cpp)
 target_compile_features(quest_rvm PRIVATE cxx_std_17)
 target_compile_definitions(quest_rvm PRIVATE QUEST_DIAGNOSTIC_MODELS=$<BOOL:${QUEST_DIAGNOSTIC_MODELS}>)
-set_source_files_properties(rvm_runtime_jni.cpp PROPERTIES COMPILE_DEFINITIONS
+set_source_files_properties(rvm_runtime_jni.cpp mnn_rvm_graph.cpp PROPERTIES COMPILE_DEFINITIONS
     "QUEST_RVM_DISTILL_AB=$<AND:$<CONFIG:Debug>,$<BOOL:${QUEST_RVM_DISTILL_AB}>>")
 target_include_directories(quest_rvm PRIVATE "${RVM_PROFILE_INCLUDE}")
 target_include_directories(quest_rvm SYSTEM PRIVATE "${MNN_SOURCE}/include")

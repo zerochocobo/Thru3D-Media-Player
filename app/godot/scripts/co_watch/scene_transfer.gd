@@ -103,7 +103,11 @@ class Receiver extends RefCounted:
 			# An empty file has nothing to ask for.
 			if int(item.bytes) == 0 and not files.has(str(item.sha)):
 				files.put_piece(str(item.sha), item, 0, PackedByteArray())
-			for piece in files.missing(str(item.sha), int(item.bytes)):
+			var missing := files.missing(str(item.sha), int(item.bytes))
+			# Every piece came last time but the whole was not checked yet: check it now.
+			if missing.is_empty() and not files.has(str(item.sha)):
+				files.finish(str(item.sha), int(item.bytes))
+			for piece in missing:
 				_todo.append(Vector2i(index, piece))
 				total += _size(index, piece)
 
@@ -122,13 +126,15 @@ class Receiver extends RefCounted:
 			_lanes.append({"channel": channel, "out": 0})
 
 	func done() -> bool:
-		return _todo.is_empty() and _pieces.is_empty()
+		return _todo.is_empty() and _pieces.is_empty() and not files.finishing()
 
 	func fraction() -> float:
 		return 1.0 if total == 0 else clampf(stored / float(total), 0.0, 1.0)
 
 	func poll() -> bool:
 		var busy := false
+		for sha in files.settle():
+			_start_over(sha)
 		for lane_index in _lanes.size():
 			var lane: Dictionary = _lanes[lane_index]
 			var channel: Object = lane.channel
@@ -157,6 +163,18 @@ class Receiver extends RefCounted:
 				busy = true
 				_take(channel.get_packet())
 		return busy
+
+	## A file failed its whole check: all of it is asked for again.
+	func _start_over(sha: String) -> void:
+		bad += 1
+		for file in wanted.size():
+			if str(wanted[file].sha) != sha:
+				continue
+			stored -= int(_stored_by_file.get(file, 0))
+			_stored_by_file.erase(file)
+			for piece in Files.piece_count(int(wanted[file].bytes)):
+				if not _todo.has(Vector2i(file, piece)) and not _pieces.has("%d:%d" % [file, piece]):
+					_todo.append(Vector2i(file, piece))
 
 	func _take(message: PackedByteArray) -> void:
 		if message.size() < HEADER or message[0] != DATA:

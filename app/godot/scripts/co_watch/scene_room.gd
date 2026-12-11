@@ -37,6 +37,9 @@ var visiting := false
 ## Why the last visit could not show the host's scene, if it could not.
 var failed := ""
 var manifest: Dictionary = {}
+## Where showing the host's scene has got to: "prepare" (copying it into place), "load", or "".
+var stage := ""
+var stage_fraction := -1.0
 
 
 # Host
@@ -341,6 +344,9 @@ func visit(list: Dictionary, local: Dictionary) -> bool:
 	for info in list.files:
 		if not local.has(str(info.sha)):
 			return false
+	await _copy_ahead(list, local)
+	stage = "load"
+	stage_fraction = -1.0
 	app.room_scene_changing = true
 	if app._cottage_screen.attached:
 		app._cottage_screen.detach(app.settings, app.settings_path)
@@ -400,6 +406,7 @@ func visit(list: Dictionary, local: Dictionary) -> bool:
 		if str(scenes.active_id) != str(scene.id):
 			# The scene did not load here: back to the guest's own, rather than a dark room.
 			failed = str(scenes.error) if not str(scenes.error).is_empty() else "Scene could not be read"
+			stage = ""
 			app.room_scene_changing = false
 			await leave()
 			return false
@@ -409,6 +416,7 @@ func visit(list: Dictionary, local: Dictionary) -> bool:
 		await _show(str(list.background))
 	app.room_scene_changing = false
 	app.set_room_scene_locked(true)
+	stage = ""
 	return true
 
 
@@ -521,6 +529,30 @@ static func _info(list: Dictionary, sha: String) -> Dictionary:
 ## A panorama is shown from a file named after its id: a copy for the visit, removed after it.
 ## Received files are kept under their hash alone; the readers go by the extension, so what is on
 ## show is a copy named for it, removed when the visit ends.
+## Copies what the visit shows into the viewing folder on a worker, so the frame keeps going
+## while hundreds of megabytes are written; _viewable then finds each copy already there.
+func _copy_ahead(list: Dictionary, local: Dictionary) -> void:
+	var pairs: Array = []
+	for id in list.panoramas:
+		pairs.append([id + ".image", str(local[list.panoramas[id].file])])
+	for id in list.items:
+		pairs.append(["%s.%s" % [id, list.items[id].ext], str(local[list.items[id].file])])
+	if list.has("scene"):
+		pairs.append(["%s.%s" % [list.scene.id, list.scene.ext], str(local[list.scene.file])])
+	stage = "prepare"
+	stage_fraction = 0.0
+	var count := {"done": 0}
+	var task := WorkerThreadPool.add_task(func() -> void:
+		for pair: Array in pairs:
+			_viewable(str(pair[0]), str(pair[1]))
+			count.done += 1)
+	while not WorkerThreadPool.is_task_completed(task):
+		stage_fraction = float(count.done) / maxf(1.0, pairs.size())
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	stage_fraction = 1.0
+
+
 static func _viewable(name: String, from: String) -> String:
 	var folder := JOURNAL.get_base_dir().path_join("viewing")
 	DirAccess.make_dir_recursive_absolute(folder)

@@ -35,6 +35,9 @@ var hand_gestures := HandGestureDiagnostics.new()
 const HandTrial := preload("res://scripts/hand_trial.gd")
 var hand_trial := HandTrial.new()
 const GazePinch := preload("res://scripts/gaze_pinch.gd")
+const RayMenuScript := preload("res://scripts/ray_menu.gd")
+const HeadDot := preload("res://scripts/head_dot.gd")
+const EyeMoveHandle := preload("res://scripts/eye_move_handle.gd")
 const ScenePropHands := preload("res://scripts/scene_import/scene_prop_hands.gd")
 var gaze_pinch := GazePinch.new()
 var _controller_raw_sticks := {}
@@ -181,9 +184,13 @@ const HEAD_POINTER_HAND := "right_hand"
 const HEAD_POINTER_IDLE_MS := 120000
 var _external_used_ms := -HEAD_POINTER_IDLE_MS
 var _head_rays := {}
+## Settings > Controls > Gestures: a dot where the eyes point (ui/eye_dot). Off unless chosen.
+var eye_dot := false
 ## External slot -> the hand its press went to, so the release reaches the same hand.
 var _external_routes := {}
 var interface_move := InterfaceMove.new()
+## The dot under the open panel that the eyes pinch to move it (eye_move_handle.gd).
+var eye_move_handle: Node3D
 var _controller_consumed := {}
 ## Real controller presses routed as "hand/action", so the release ends them even if that hand has since become a gesture.
 var _controller_presses := {}
@@ -320,10 +327,16 @@ var room_scene_locked := false
 var room_scene_changing := false
 ## Co-watch (co_watch/co_watch.gd): Debug builds with the WebRTC library only; null otherwise.
 var co_watch: Node
-const ROOM_SCENE_SETTINGS: Array[String] = ["attic_style", "attic_lift", "beach_hours", "beach_time_mode", "cinema_lights"]
+const ROOM_SCENE_SETTINGS: Array[String] = ["attic_style", "attic_lift", "beach_hours", "beach_time_mode", "cinema_lights", "background_yaw"]
 
 func room_scene_allows() -> bool:
 	return not room_scene_locked or room_scene_changing
+
+## Refuses a scene change asked for outside the scene page (the model viewer, a shortcut) with a word on why.
+func room_scene_denied() -> bool:
+	if room_scene_allows(): return false
+	screen_edit_lock.notify("Scene locked while in a room")
+	return true
 
 func set_room_scene_locked(on: bool) -> void:
 	room_scene_locked = on
@@ -406,6 +419,8 @@ func _ready() -> void:
 	controller_feedback = ControllerFeedback.new()
 	controller_feedback.woken.connect(func(hand, reason): Log.record("controller_wake", {"hand": hand, "reason": reason}))
 	origin.add_child(controller_feedback)
+	eye_move_handle = EyeMoveHandle.new()
+	add_child(eye_move_handle)
 	var board := Board.new()
 	calibration_board = board
 	board.name = "CalibrationBoard"
@@ -650,6 +665,8 @@ func _ready() -> void:
 	recent_menu.controls_page.external = external_input
 	recent_menu.controls_page.hand_trial = hand_trial
 	recent_menu.controls_page.gaze_pinch = gaze_pinch
+	eye_dot = bool(settings.get_value("ui", "eye_dot", false))
+	recent_menu.controls_page.eye_dot = eye_dot
 	recent_menu.catalog = video.recent_files
 	recent_menu.collections.store = favorites
 	recent_menu.file_actions.load(settings.get_value("library", "orders", {}))
@@ -840,6 +857,7 @@ func _ready() -> void:
 	recent_menu.web_browser.configure_quality(low_end_gpu, str(settings.get_value("web", "clarity", recent_menu.web_browser.vendor_clarity(QiyuController.runtime, QiyuController.vr700))))
 	recent_menu.web_browser.picture_quality = bool(settings.get_value("web", "picture_quality", false))
 	recent_menu.web_browser.pause_on_handoff = bool(settings.get_value("web", "pause_on_handoff", false))
+	recent_menu.web_browser.cinema_screen_default = bool(settings.get_value("web", "cinema_screen", false))
 	recent_menu.web_browser.depth_backend = _depth_backend()
 	recent_menu.web_browser.depth_motion = DepthMotion.load_value(settings)
 	recent_menu.web_browser.curve = WebBrowserBend.normalize_degrees(settings.get_value("web", "curve_degrees", 0.0))
@@ -1996,9 +2014,11 @@ func _move_pose(hand: String) -> Variant:
 	var controller: XRController3D = left_controller if hand == "left_hand" else right_controller
 	return controller.global_transform if controller and controller.get_is_active() and controller.get_has_tracking_data() and _controller_allowed(hand) else null
 
-func _begin_interface_move(hand: String, input: String) -> String:
+## `handle`: the eyes pinched the dot under `handle.menu` at `handle.point` (its space); the move
+## follows this hand's ray instead of a controller's pose.
+func _begin_interface_move(hand: String, input: String, handle: Dictionary = {}) -> String:
 	if not screen_edit_lock.capture.is_empty(): return "blocked.screen_edit_capture"
-	var pose: Variant = _move_pose(hand)
+	var pose: Variant = _move_pose(hand) if handle.is_empty() else _ray_move_pose(hand)
 	var head: Variant = _head_pose()
 	if pose == null or head == null: return "blocked.no_move_or_head_pose"
 	_video_control_tap = {} # Starting a grip cannot leave a deferred trigger tap behind.
@@ -2011,6 +2031,9 @@ func _begin_interface_move(hand: String, input: String) -> String:
 	var menu := _active_menu()
 	var ray: Variant = _ray(hand)
 	var hit: Dictionary = menu.grab_hit(ray[0], ray[1]) if menu and ray != null else {}
+	if not handle.is_empty():
+		if menu != handle.menu: return "ignored.no_move_target"
+		hit = {"point": handle.point}
 	if recent_menu and recent_menu.web_browser.active():
 		if hit.is_empty(): return "ignored.no_browser_grab_hit"
 		var host: Node3D = recent_menu.web_browser.windows.get(int(hit.get("window", 1)))
@@ -2064,6 +2087,7 @@ func _begin_interface_move(hand: String, input: String) -> String:
 	var anchor: Vector3 = menu.to_global(hit.point) if not hit.is_empty() else media_anchor
 	if interface_move.begin(hand, input, pose, targets, anchor, head, view_follow.enabled):
 		stick_controls.suspend()
+		if not handle.is_empty(): interface_move.capture["eye_handle"] = true
 		if surface: interface_move.capture["picture_center_identity"] = _picture_center_identity(surface)
 		if picture_center_guide: picture_center_guide.clear()
 	return "handled.interface_move" if not interface_move.capture.is_empty() else "blocked.interface_move_begin"
@@ -2132,9 +2156,63 @@ func _media_move_anchor(surface: Node3D, ray: Variant) -> Variant:
 	if surface.geometry == Geometry.Geometry.FISHEYE and acos(clampf(-point.normalized().z, -1, 1)) > deg_to_rad(surface.fisheye_fov) * 0.5: return null
 	return surface.panel.to_global(point)
 
+## A move the eyes started follows the hand's ray: from the eyes, turning with the pinching hand.
+func _ray_move_pose(hand: String) -> Variant:
+	var ray: Variant = _ray(hand)
+	return InterfaceMove.ray_pose(ray[0], ray[1]) if ray != null else null
+
+## The menu the eyes may move by the dot under it: the open one, when a grip could move it too.
+func _eye_handle_menu() -> Node3D:
+	if not gaze_pinch.owns_hands() or not _input_focused() or passthrough_window.drawing() or _watch_owned: return null
+	if ChineseInput.active() or _vr_passthrough_active() or (puzzle_game and puzzle_game.active): return null
+	if (photo_active and photo.inspect) or (recent_menu and recent_menu.web_browser.active()): return null
+	var menu := _active_menu()
+	if menu == null or not menu.visible or not menu.has_method("grab_hit") or not menu.has_method("space_locked") or menu.space_locked(): return null
+	# A bar that a grip cannot take hold of (the book's, the magazine's) has no handle either.
+	var backdrop: Variant = menu.get("_backdrop")
+	if not is_instance_valid(backdrop) or not (backdrop is Node3D) or not backdrop.is_visible_in_tree(): return null
+	var front: Vector3 = backdrop.global_position + backdrop.global_basis.z.normalized() * 0.3
+	return menu if not menu.grab_hit(front, -backdrop.global_basis.z).is_empty() else null
+
+func _update_eye_move_handle() -> void:
+	if eye_move_handle == null: return
+	var moving: bool = interface_move.capture.get("eye_handle", false)
+	if moving:
+		var hand: String = interface_move.capture.hand
+		# Bare-hand input is not dispatched during a move: the pinch opening ends it here.
+		if not hand_pointers.has(hand) or not hand_pointers[hand].down or hand_pointers[hand].ray == null:
+			_finish_interface_move(); moving = false
+	var menu: Node3D = eye_move_handle.menu if moving else _eye_handle_menu()
+	var rays := {}
+	if menu and not moving:
+		for hand in hand_pointers:
+			if gaze_pinch.drives(hand) and not hand_lock.blocked(hand) and not (hand == MousePointer.HAND and mouse_pointer.owning):
+				var ray: Variant = _ray(hand)
+				if ray != null and not _on_menu_button(menu, ray): rays[hand] = ray
+	eye_move_handle.place(menu, rays, xr_camera.global_position if xr_camera else Vector3.ZERO, moving)
+
+## A control under the eyes comes first; the dot takes what no control does (a bare panel or a
+## hover region under the bar does not keep the dot from the eyes).
+func _on_menu_button(menu: Node3D, ray: Array) -> bool:
+	var hit: Dictionary = menu.ray_hit(ray[0], ray[1])
+	return not hit.is_empty() and hit.get("enabled", true) and int(hit.get("target", -1)) != menu.NONE
+
+## A pinch with the eyes on the dot under the panel takes hold of the panel.
+func _eye_handle_press(hand: String) -> bool:
+	if eye_move_handle == null or not eye_move_handle.visible or eye_move_handle.held or not interface_move.capture.is_empty(): return false
+	if not gaze_pinch.drives(hand) or hand_lock.blocked(hand): return false
+	# The ray of the press itself (where the eyes were as the fingers closed), not last frame's hover.
+	var ray: Variant = _ray(hand)
+	var on: bool = eye_move_handle.hovered(hand) or (ray != null and eye_move_handle.degrees_from(ray) <= EyeMoveHandle.HOVER_DEGREES)
+	if not on or (ray != null and _on_menu_button(eye_move_handle.menu, ray)): return false
+	var route := _begin_interface_move(hand, "trigger_click", {"menu": eye_move_handle.menu, "point": eye_move_handle.local})
+	Log.record("eye_move_handle", {"hand": hand, "route": route, "menu": _menu_key(eye_move_handle.menu),
+		"degrees": snappedf(eye_move_handle.degrees_from(ray), 0.1) if ray != null else -1.0})
+	return route == "handled.interface_move"
+
 func _update_interface_move() -> void:
 	if interface_move.capture.is_empty(): return
-	var pose: Variant = _move_pose(interface_move.capture.hand)
+	var pose: Variant = _ray_move_pose(interface_move.capture.hand) if interface_move.capture.get("eye_handle", false) else _move_pose(interface_move.capture.hand)
 	var head: Variant = _head_pose()
 	if pose == null or head == null or not _input_focused(): interface_move.cancel(); stick_controls.suspend(); return
 	if interface_move.capture.get("vr_adjusting", false): return
@@ -2392,6 +2470,7 @@ func _process_main(delta: float) -> void:
 	screen_edit_lock.update()
 	_update_screen_rotation_control()
 	_update_interface_move()
+	_update_eye_move_handle()
 	_update_pip_input()
 	if book and book.active: _book_tick(delta)
 	if photo and video:
@@ -2906,7 +2985,8 @@ func _update_hand_input(delta: float) -> void:
 		gaze = GazePinch.gaze_ray(XRServer.get_tracker(GazePinch.TRACKER) as XRPositionalTracker,
 			xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale)
 	gaze = gaze_pinch.track(gaze, delta, _input_focused() and xr_origin != null and _head_tracked(),
-		xr_camera.global_transform.basis if xr_camera else Basis.IDENTITY)
+		xr_camera.global_transform.basis if xr_camera else Basis.IDENTITY,
+		RayMenuScript.eye_on_button_frame >= Engine.get_process_frames() - 1)
 	gaze_pinch.ray = gaze
 	# Once the eyes were seen no hand points by itself: no hand beams in this mode.
 	var gaze_owns := gaze_pinch.owns_hands()
@@ -2953,6 +3033,9 @@ func _update_hand_input(delta: float) -> void:
 				if hand_pose==null and sample.get("source")=="hand": hand_pose=sample.get("pose")
 		var event: Dictionary = hand_pointers[hand].update(sample, delta)
 		gaze_pinch.observe(hand, sample, event, hand_pointers[hand], point)
+		# Menus snap a gaze ray to a nearby button (ray_menu.gd SNAP_DEGREES); other rays aim exactly.
+		if gaze_pinch.drives(hand) and not (hand == MousePointer.HAND and mouse_pointer.owning): RayMenuScript.eye_rays[hand] = hand_pointers[hand].ray
+		else: RayMenuScript.eye_rays.erase(hand)
 		hand_gestures.observe(Time.get_ticks_msec(), hand, sample, event, hand_pointers[hand], _hand_gesture_context)
 		hand_trial.audit(hand, hand_pointers[hand].runtime_trusted)
 		if event.cancelled: _cancel_pointer(hand)
@@ -3133,6 +3216,8 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 	if prop_hands and ((scene_props.active and not scene_props.controller_grips_only) or not prop_hands.owned.is_empty()):
 		inputs = prop_hands.update(inputs, _prop_curls(inputs), _prop_on_menu, _delta)
 	if not interface_move.capture.is_empty(): return
+	for hand in inputs:
+		if inputs[hand].get("pressed", false) and _eye_handle_press(hand): return
 	if book and book.active and _book_waves(inputs, _delta): return
 	if photo_active:
 		inputs = inputs.duplicate(true)
@@ -3442,6 +3527,7 @@ func _ray(hand: String) -> Variant:
 		var mouse: Variant = mouse_pointer.ray(_head_pose())
 		if mouse != null:
 			_head_rays[hand] = true
+			HeadDot.unseen[hand] = false
 			return mouse
 	var ray: Variant = _device_ray(hand)
 	var head := false
@@ -3449,6 +3535,8 @@ func _ray(hand: String) -> Variant:
 		ray = _head_ray() if hand == HEAD_POINTER_HAND else null
 		head = ray != null
 	_head_rays[hand] = head or (ray != null and gaze_pinch.drives(hand))
+	# The eyes' dot is the viewer's choice; a held pinch turns with the hand and keeps its dot.
+	HeadDot.unseen[hand] = not eye_dot and not head and ray != null and gaze_pinch.drives(hand) and not gaze_pinch.pinching(hand)
 	return ray
 
 func _hand_ray(hand: String) -> bool:
@@ -3526,8 +3614,12 @@ func _hand_models_visible() -> bool:
 func _input_feedback_visible() -> bool:
 	if passthrough_window.drawing(): return true
 	if is_instance_valid(screen_edit_lock.control) and screen_edit_lock.control.visible: return true
-	# Photos remain interactive even when their controls are closed.
-	if photo_active: return true
+	# Flat photos and the gallery layouts remain interactive with their controls closed.
+	# An immersive picture is watched like immersive video: hands show only with its
+	# controls up, or while the magnifier is in use.
+	if photo_active:
+		if photo == null or photo.geometry == Geometry.Geometry.FLAT or photo.inspect: return true
+		if photo.gallery.mode != photo.gallery.Layout.SINGLE: return true
 	if _grab.has("rotate") or (is_instance_valid(screen_rotation_control) and screen_rotation_control._hover.values().has(ScreenRotationControl.ROTATE)): return true
 	# Cinema seat/move mode is an explicit interactive scene, separate from watching;
 	# so is a disc menu, whose buttons are pointed at on the screen.
@@ -4089,7 +4181,7 @@ func _save_flat_video_defaults(locked: bool = true) -> void:
 func _save_screen() -> void:
 	if _cottage_picture_active():
 		_sync_cinema_screen()
-		_cottage_screen.flush(settings, settings_path, true)
+		if _cottage_screen.flush(settings, settings_path, true): _log_attic_screen("saved")
 		return
 	if portrait_screen.active and not photo_active:
 		portrait_screen.remember(self)
@@ -4511,7 +4603,9 @@ func _book_debug_ray_now() -> Variant:
 	return [start, (spot - start).normalized()]
 
 func _book_waving() -> bool:
-	return book != null and book.active and book.turns.get("palm", false) and _active_menu() == null and _input_focused()
+	# With the eyes pointing the hands rest in the lap: a turn of the head moves them across the
+	# view just as a sweeping palm does, and pages turned by themselves.
+	return book != null and book.active and book.turns.get("palm", false) and _active_menu() == null and _input_focused() and not gaze_pinch.owns_hands()
 
 ## Palm waves over the open book; true when one turned a page (the hands' other input waits a frame).
 func _book_waves(inputs: Dictionary, delta: float) -> bool:
@@ -5845,6 +5939,7 @@ func _restore_subtitle_settings() -> void:
 	video.set_stereo_focus(float(settings.get_value("video", "stereo_focus_distance", video.stereo_focus)))
 	video.set_stereo_focus_mode(int(settings.get_value("video", "stereo_focus_mode", 0)))
 	video.set_space_lock(bool(settings.get_value("video", "space_lock", false)))
+	video.set_space_lock_distance(float(settings.get_value("video", "space_lock_distance", video.SpaceLock.DEFAULT_RADIUS)))
 	video.subtitle_position = video.SubtitleDepth.restore_position(settings)
 	video.subtitle_horizontal_center = video.SubtitleDepth.restore_center(settings, false)
 	video.subtitle_vertical_center = video.SubtitleDepth.restore_center(settings, true)
@@ -6095,7 +6190,7 @@ func _sync_airplay_password() -> void:
 		platform_plugin.airplay_receiver_require_password(bool(settings.get_value("casting", "airplay_require_password", false)))
 
 func _on_setting_changed(key: String, value: Variant) -> void:
-	if key in ROOM_SCENE_SETTINGS and not room_scene_allows(): return
+	if key in ROOM_SCENE_SETTINGS and room_scene_denied(): return
 	if key == "attic_style":
 		if cottage: cottage.choose_style(str(value))
 		else:
@@ -6308,6 +6403,11 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			_finish_app(true, bool(value))
 		"gaze_pinch":
 			_switch_gaze_pinch(bool(value))
+		"eye_dot":
+			eye_dot = bool(value)
+			settings.set_value("ui", "eye_dot", eye_dot); settings.save(settings_path)
+			recent_menu.controls_page.eye_dot = eye_dot
+			if recent_menu.visible: recent_menu._draw()
 		"web_clarity":
 			# Gecko's density is process-wide: the page raster changes at the next app start.
 			var browser: RefCounted = recent_menu.web_browser if recent_menu else null
@@ -6320,6 +6420,9 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		"web_pause_on_handoff":
 			settings.set_value("web", "pause_on_handoff", bool(value)); settings.save(settings_path)
 			if recent_menu: recent_menu.web_browser.pause_on_handoff = bool(value)
+		"web_cinema_screen":
+			settings.set_value("web", "cinema_screen", bool(value)); settings.save(settings_path)
+			if recent_menu: recent_menu.web_browser.cinema_screen_default = bool(value)
 		"web_picture_quality":
 			var browser: RefCounted = recent_menu.web_browser if recent_menu else null
 			if browser:
@@ -7036,6 +7139,7 @@ func _menu_state() -> Dictionary:
 		"immersive_adjustment_gauges": bool(settings.get_value("ui", "immersive_adjustment_gauges", true)),
 		"immersive_alignment_hand": controller_bindings.alignment_hand(),
 		"space_lock": video.space_lock.enabled,
+		"space_lock_distance": video.space_lock.radius,
 		"top_bottom": video.stereo_sbs and video.top_bottom, "stereo_half": video.stereo_sbs and video.stereo_half, "fisheye_fov": video.fisheye_fov,
 		"frame_sequential": video.frame_sequential, "frame_sequential_offered": video.frame_sequential_offered(),
 		"frame_sequential_refused": video.frame_sequential_refused(),
@@ -7792,12 +7896,30 @@ func _cottage_picture_active() -> bool:
 
 func _sync_cottage_film(requested_factor := -1.) -> void:
 	var frame: Transform3D = cottage.room.global_transform
+	var opening := not _cottage_screen.attached
 	_cottage_screen.front = cottage.screen_front
 	_cottage_screen.over = cottage.screen_over
 	_cottage_screen.sync(video, frame, settings, requested_factor)
 	cottage.film_pose = frame.affine_inverse() * video.panel.global_transform
 	cottage.film_size = video._flat.size
-	_cottage_screen.flush(settings, settings_path)
+	if opening: _log_attic_screen("open")
+	if _cottage_screen.flush(settings, settings_path): _log_attic_screen("saved")
+
+## Where the attic's picture stands and where the viewer is in the room: tells a picture that was
+## turned or moved and kept from a room that was set straight while the viewer looked elsewhere.
+func _log_attic_screen(why: String, room_turn: Variant = null) -> void:
+	if not cottage: return
+	var details := {"why": why, "style": cottage.style, "lift": snappedf(_attic_lift(), .01)}
+	# A save on leaving comes just after the picture let go of the room; what it saved still stands.
+	if _cottage_screen.attached or why == "saved": details.merge(_cottage_screen.describe())
+	var head: Variant = _head_pose()
+	if head != null:
+		var local: Transform3D = cottage.room.global_transform.affine_inverse() * head
+		details.head_yaw = _cottage_screen.yaw_left(-local.basis.z)
+		details.head_x = snappedf(local.origin.x - _cottage_screen.SEAT.x, .01)
+		details.head_z = snappedf(local.origin.z - _cottage_screen.SEAT.z, .01)
+	if room_turn != null: details.room_turn = room_turn
+	Log.record("attic_screen", details)
 
 func _sync_cinema_screen() -> void:
 	if video: video.set_curve_modes_available(_curve_modes_available())
@@ -7814,7 +7936,7 @@ func _sync_cinema_screen() -> void:
 	_sync_cinema_transport()
 	if not video: return
 	var cottage_fixed := _cottage_picture_active()
-	if _cottage_screen.attached and not cottage_fixed: _cottage_screen.detach(settings, settings_path)
+	if _cottage_screen.attached and not cottage_fixed and _cottage_screen.detach(settings, settings_path): _log_attic_screen("saved")
 	if portrait_screen.active and _alpha_keep_background() and (_cinema_scene_active() or (cottage and cottage.visible)):
 		# Portrait placement already owns the ordinary screen snapshot. The hall may
 		# stay visible, but must not pin the cutout back onto its movie screen.
@@ -8177,6 +8299,7 @@ func _sync_cottage(selected: bool, shown: bool, create := true) -> void:
 		cottage.archive.directory = settings_path.get_base_dir().path_join("magic_cottage")
 		cottage.film_library_requested.connect(_open_cottage_films)
 		cottage.pulse.connect(_cottage_pulse)
+		cottage.style_refused.connect(func() -> void: room_scene_denied())
 		cottage.wand_style = _attic_wand()
 		cottage.style_locked = room_scene_locked
 		cottage.style = _attic_style()
@@ -8228,7 +8351,9 @@ func _attic_wand() -> String:
 func _tick_cottage(delta: float) -> void:
 	if book: book.set_scene_wand(_attic_wand() if cottage.visible else "")
 	var pose: Variant = _head_pose()
-	if not cottage.aligned and pose != null: cottage.align_to(pose)
+	if not cottage.aligned and pose != null:
+		cottage.align_to(pose)
+		_log_attic_screen("align")
 	cottage.tick(delta,preload("res://scripts/session_usage.gd").milliseconds(),pose)
 	if not cottage.visible: return
 	var has_picture := _cottage_picture_active()
@@ -8742,7 +8867,11 @@ func _on_custom_background_saved(path: String, title: String, orientation: int) 
 func _recenter(restore_defaults: bool = true) -> void:
 	adjustment_grid.hide()
 	_model_viewer_eye_y = null
-	if cottage and _head_pose() != null: cottage.align_to(_head_pose())
+	if cottage and _head_pose() != null:
+		var before: Basis = cottage.global_transform.basis
+		cottage.align_to(_head_pose())
+		if cottage.visible:
+			_log_attic_screen("recenter", _cottage_screen.yaw_left(before.inverse() * -cottage.global_transform.basis.z))
 	if book and book.active: book.recenter()
 	if video: video.danmaku.recenter()
 	immersive_sticks.clear_feedback()
@@ -8969,6 +9098,11 @@ func _on_playback_adjustment(key: String, value: Variant) -> void:
 		return
 	if key in ["stereo_horizontal", "stereo_vertical"]:
 		if not photo_active: video.set_stereo_alignment(key, float(value))
+		return
+	if key == "space_lock_distance":
+		if photo_active: return
+		video.set_space_lock_distance(float(value))
+		settings.set_value("video", "space_lock_distance", video.space_lock.radius); settings.save(settings_path)
 		return
 	if key == "stereo_focus":
 		if photo_active: return
@@ -9732,10 +9866,9 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		var frame: Variant = co_watch.frame()
 		if frame is Transform3D:
 			report["head"] = var_to_str((frame as Transform3D).affine_inverse() * xr_camera.global_position)
-		var avatars := {}
-		for id in co_watch._avatars:
-			avatars[str(id)] = var_to_str(co_watch._avatars[id].head_position())
-		report["avatars"] = avatars
+		report["avatars"] = co_watch.debug_avatars()
+		report["voice_detail"] = co_watch.voice.report()
+		report["share"] = co_watch.share.report()
 		DirAccess.make_dir_recursive_absolute("user://diagnostics")
 		var file := FileAccess.open("user://diagnostics/co_watch.json", FileAccess.WRITE)
 		if file: file.store_string(JSON.stringify(report))

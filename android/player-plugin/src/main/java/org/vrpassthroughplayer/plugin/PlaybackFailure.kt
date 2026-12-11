@@ -66,6 +66,9 @@ internal data class PlaybackFailure(
             chain.filterIsInstance<DvdFolderImage.Incomplete>().firstOrNull()?.let {
                 return PlaybackFailure("disc_incomplete", stage, it.message.orEmpty(), exceptionType = "Incomplete")
             }
+            chain.filterIsInstance<BlurayFolderImage.Incomplete>().firstOrNull()?.let {
+                return PlaybackFailure("bluray_incomplete", stage, it.message.orEmpty(), exceptionType = "Incomplete")
+            }
             val typed = chain.firstOrNull { it is SocketTimeoutException || it is SSLException || it is UnknownHostException ||
                 it is ConnectException || it is SecurityException || it is StorageProviderUnavailable || it is FileNotFoundException }
                 ?: chain.firstOrNull { it is CloudFailure || it is MediaServerFailure } ?: error

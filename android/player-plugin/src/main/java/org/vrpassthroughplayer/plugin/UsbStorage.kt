@@ -355,7 +355,8 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             JSONArray().apply { for(row in rows) {
                 val name=row.getString("name"); val folder=row.getBoolean("directory"); val location=child(uri,name)
                 put(JSONObject().put("id",location).put("uri",location).put("title",name).put("container",folder).put("size",row.getLong("size"))
-                    .put("kind",if(folder) "folder" else MediaKinds.fileNameKind(name)).put("read_only",true).put("can_delete",false).put("can_rename",false))
+                    .put("kind",if(folder) "folder" else MediaKinds.fileNameKind(name)).put("read_only",true).put("can_delete",false).put("can_rename",false)
+                    .apply { if(folder && BlurayFolderImage.named(name)) put("disc_uri",location) })
             } }
         } finally { release(open) }
     }
@@ -389,6 +390,9 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         return PdfNetworkSource(source(uri), validate)
     }
     fun siblings(uri:String):JSONArray = directory(uri.substringBeforeLast('/'),false)
+    /** Every row of the folder [uri] names; null when it is missing. */
+    fun children(uri:String):JSONArray? = try { directory(uri,false) } catch(e:java.io.FileNotFoundException) { null }
+    fun descendant(uri:String,path:String)=path.split('/').fold(uri) { at,name -> child(at,name) }
     fun subtitleIdentity(path:String):String {
         val uri=current(path)
         val s=session(uri)

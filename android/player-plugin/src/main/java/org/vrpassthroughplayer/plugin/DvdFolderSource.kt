@@ -2,9 +2,10 @@ package org.vrpassthroughplayer.plugin
 
 import java.io.IOException
 
-/** The bytes of a [DvdFolderImage]: its generated header, then each folder file at its extent.
- * Files open on first use, and one reader holds a single file open at a time, so a disc of
- * many parts costs the origin no more handles or connections than one ISO would. */
+/** The bytes of a [DvdFolderImage]: its generated header, then each folder file at its extents.
+ * Files open on first use, and one reader keeps at most two files open: one for a DVD's VOB
+ * parts, the two views of a 3D Blu-ray clip alternating every few megabytes, so a disc of many
+ * parts costs the origin no more handles or connections than one ISO would, or one more. */
 internal class DvdFolderSource(private val layout: DvdFolderImage.Layout, private val file: (String) -> StreamSource) : StreamSource {
     companion object {
         /** [files]: the folder's raw names and sizes; [file] opens one by the folder's own spelling. */
@@ -26,7 +27,7 @@ internal class DvdFolderSource(private val layout: DvdFolderImage.Layout, privat
 
     override val size = layout.size
     /** Changes with any file's name or length; keys read caches kept across reopens. */
-    val identity: String get() = layout.extents.joinToString("/") { "${it.name}:${it.size}" }
+    val identity: String get() = layout.extents.distinctBy { it.name }.joinToString("/") { "${it.name}:${it.total}" }
     private val parts = HashMap<String, StreamSource>()
     private var closed = false
     override val forkable get() = true
@@ -38,7 +39,7 @@ internal class DvdFolderSource(private val layout: DvdFolderImage.Layout, privat
             parts[extent.name]?.let { return it }
         }
         val opened = file(extent.name) // May reach the network; never under the lock.
-        if (opened.size != extent.size) { opened.close(); throw IOException("DVD folder changed") }
+        if (opened.size != extent.total) { opened.close(); throw IOException("DVD folder changed") }
         return synchronized(parts) {
             val existing = parts[extent.name]
             if (closed || existing != null) { opened.close(); existing ?: throw IOException("Request cancelled") }
@@ -62,8 +63,7 @@ internal class DvdFolderSource(private val layout: DvdFolderImage.Layout, privat
     }
 
     override fun open(): StreamSource.Reader = object : StreamSource.Reader {
-        private var current: DvdFolderImage.Extent? = null
-        private var reader: StreamSource.Reader? = null
+        private val readers = LinkedHashMap<String, StreamSource.Reader>(4, .75f, true)
         private var done = false
         @Synchronized override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
             if (done) throw IOException("Request cancelled")
@@ -81,16 +81,16 @@ internal class DvdFolderSource(private val layout: DvdFolderImage.Layout, privat
                 val end = layout.extents.getOrNull(low + 1)?.offset ?: size
                 return minOf(length.toLong(), end - offset).toInt().also { buffer.fill(0, 0, it) }
             }
-            if (current !== extent) {
-                reader?.close(); reader = null; current = null
-                reader = part(extent).open(); current = extent
+            val reader = readers[extent.name] ?: run {
+                if (readers.size >= 2) readers.entries.first().let { readers.remove(it.key); it.value.close() }
+                part(extent).open().also { readers[extent.name] = it }
             }
             val wanted = minOf(length.toLong(), extent.size - inside).toInt()
-            return reader!!.read(inside, buffer, wanted).also { if (it !in 1..wanted) throw IOException("Invalid DVD folder read") }
+            return reader.read(extent.source + inside, buffer, wanted).also { if (it !in 1..wanted) throw IOException("Invalid DVD folder read") }
         }
         override fun close() {
-            val open = synchronized(this) { if (done) return; done = true; reader.also { reader = null; current = null } }
-            open?.close()
+            val open = synchronized(this) { if (done) return; done = true; readers.values.toList().also { readers.clear() } }
+            open.forEach { runCatching { it.close() } }
         }
     }
 

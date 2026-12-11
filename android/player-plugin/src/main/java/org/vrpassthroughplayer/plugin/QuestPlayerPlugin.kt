@@ -37,6 +37,20 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     private val keyboardDraft = SystemKeyboardDraft { activity }
     @UsedByGodot fun system_media_volume(): String = systemVolume.status()
     @UsedByGodot fun set_system_media_volume(percent: Double, showUi: Boolean): Long = systemVolume.set(percent, showUi)
+    // Co-watch voices (CoWatchVoice.kt); the microphone permission is declared only in Debug builds.
+    private val coWatchVoice = CoWatchVoice { activity?.applicationContext }
+    @UsedByGodot fun co_watch_voice_start(): String = if (closed.get()) "error" else coWatchVoice.start()
+    @UsedByGodot fun co_watch_voice_stop() = coWatchVoice.stop()
+    @UsedByGodot fun co_watch_voice_set(muted: Boolean, style: Int, tone: Boolean) {
+        coWatchVoice.muted = muted
+        coWatchVoice.style = style.coerceIn(0, CoWatchVoice.STYLES - 1)
+        coWatchVoice.tone = tone
+    }
+    @UsedByGodot fun co_watch_voice_take(): ByteArray = coWatchVoice.take()
+    @UsedByGodot fun co_watch_voice_put(peer: Long, packet: ByteArray) = coWatchVoice.put(peer, packet)
+    @UsedByGodot fun co_watch_voice_pcm(peer: Long): ByteArray = coWatchVoice.pcm(peer)
+    @UsedByGodot fun co_watch_voice_drop(peer: Long) = coWatchVoice.drop(peer)
+    @UsedByGodot fun co_watch_voice_status(): String = coWatchVoice.status()
     @Volatile private var signalsReady = false
     // Godot delivers every plugin signal through GLSurfaceView's event queue, which keeps running
     // while paused and in the first milliseconds after resume with no current EGL context. A handler
@@ -1047,6 +1061,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
     /** JSON with the opened disc's titles and the playing playlist; empty for other media. */
     @UsedByGodot fun mpv_disc_titles(id: Int): String = if (closed.get()) "" else mpv.discTitles(id)
+    @UsedByGodot fun mpv_share_url(id: Int): String = if (closed.get()) "" else mpv.shareUrl(id)
     /** The HDMV menu session's navigation state JSON. */
     @UsedByGodot fun mpv_disc_menu_state(): String = if (closed.get()) "{\"active\":false}" else MpvSourceNative.discMenuState()
     /** 24 bytes of little-endian int32 x, y, w, h, plane w, plane h, then premultiplied RGBA w*h; empty when unchanged. */
@@ -1514,7 +1529,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     override fun onGodotSetupCompleted() { activity?.let { CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
     override fun onMainPause() { synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
     override fun onMainResume() { CrashRecords.foreground(true); if (!closed.get()) { activity?.volumeControlStream = AudioManager.STREAM_MUSIC; listeningTasks.foreground(true); readingPages.foreground(true); dlnaForeground(true); systemVolume.foreground(true); musicPlayback.foreground(true); musicPreview.foreground(true); accounts.pause(false); panoramaBrowser.foreground(true); media.resume(); controlled.resume(); mpv.resume(); if (signalsReady) { sources.refreshLocalStorage(); emitSignal("android_lifecycle", "resume") } } }
-    override fun onMainDestroy() { close() }
+    override fun onMainDestroy() { coWatchVoice.stop(); close() }
     override fun onGodotTerminating() { close() }
 
     /** The system keyboard's own text and caret; see [SystemKeyboardDraft]. */
