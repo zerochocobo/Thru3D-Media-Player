@@ -34,6 +34,9 @@ func drag_direction(app: Node, mode: String, degrees: int) -> void:
 	check(saved.get_value(section, "background_yaw") == degrees and app.scenery.library.bindings[mode].yaw == degrees, mode + " saves the released angle")
 	menu.dismiss()
 
+func has_notice(panel: Node3D, target: int) -> bool:
+	return panel._buttons.any(func(button): return button.target == target and button.node.has_node("NewSceneDot"))
+
 func _run() -> void:
 	var directory:=ProjectSettings.globalize_path("res://../../build/output/scenery-integration-")+str(Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(directory)
@@ -45,15 +48,40 @@ func _run() -> void:
 	main._show_full_library()
 	main.recent_menu.section=main.LibraryMenu.Section.SETTINGS; main.recent_menu.tab=main.recent_menu.GENERAL_TAB; main.recent_menu.refresh()
 	check(not main.recent_menu._buttons.any(func(item): return item.target==main.recent_menu.TAB_BASE+main.recent_menu.BACKGROUND_TAB),"Global settings no longer expose a Background tab")
+	check(has_notice(main.recent_menu, main.recent_menu.SCENERY), "A saved dark background gets a scene footer marker")
+	check(scenery.show_builtin_notice(main.video_menu) and not scenery.show_builtin_notice(main.photo_menu),
+		"Only buttons opening the global picker offer new rooms")
+	scenery.open()
+	main.scenery_menu.show_adjust()
+	await process_frame
+	await process_frame
+	main.scenery_menu.dismiss()
+	check(scenery.show_builtin_notice(main.recent_menu), "A direct settings shortcut does not count as seeing a card")
 	var before: Array=main.recent_menu.rows.duplicate(true)
 	main.recent_menu._activate_footer(main.recent_menu.SCENERY)
 	check(main._active_menu()==main.scenery_menu,"Global footer owns modal input")
 	check(not main.recent_menu.visible,"Parent footer is hidden")
 	check(main.scenery_menu.mode=="global","Video/library defaults to global scope")
+	check(main.scenery_menu.builtin_page == 0 and has_notice(main.scenery_menu, main.scenery_menu.CARD),
+		"Opening from page two reveals the new cabin with its marker")
+	check(not has_notice(main.scenery_menu, main.scenery_menu.SCENERY), "The picker itself does not repeat the footer dot")
+	await process_frame
+	await process_frame
+	check(has_notice(main.scenery_menu, main.scenery_menu.CARD), "The card remains marked for this visit")
 	var menu_state: Dictionary=scenery.snapshot("global")
 	check(not menu_state.has("voice_manager") and not menu_state.has("subtitle_defaults") and menu_state.has("background"),"The scene menu state leaves out what moves with playback")
 	main._navigate_back()
 	check(main.recent_menu.visible and main.recent_menu.rows==before,"Close restores exact parent content")
+	check(not has_notice(main.recent_menu, main.recent_menu.SCENERY) and main.background.choice == "dark",
+		"Viewing a page clears the footer without changing scenes")
+	var disk := ConfigFile.new()
+	check(disk.load(settings_path) == OK and "christmas_cabin" in disk.get_value("ui", "seen_builtin_scenes", [])
+		and disk.get_value("appearance", "background") == "dark", "Save acknowledgement independently of scene selection")
+	scenery._load_builtin_notices(false)
+	main.recent_menu._activate_footer(main.recent_menu.SCENERY)
+	check(main.scenery_menu.builtin_page == 1 and not scenery.show_builtin_notice(main.video_menu),
+		"After acknowledgement the current scene opens on its own page again")
+	main.scenery_menu.dismiss()
 	var source:=directory.path_join("pano.png")
 	var image:=Image.create(128,64,false,Image.FORMAT_RGB8); image.fill(Color(.2,.3,.5)); image.save_png(source)
 	scenery.library.import_source({"path":source,"geometry":3},"Test panorama")

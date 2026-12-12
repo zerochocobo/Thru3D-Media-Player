@@ -239,6 +239,15 @@ func _run() -> void:
 		"Matting moved to that GPU by choice starts at 15 FPS, and the choice is saved")
 	main._on_setting_changed("matte_backend", "cpu")
 	check(main._matte_backend() == "cpu" and main._alpha_fps() == main.ALPHA_FPS_DEFAULT, "Back on the CPU the rate is 30 again")
+	check(main._library_settings().matte_model == "lite" and main._menu_state().get("matte_model", "") == "lite", "Matting starts with the new model")
+	main._on_setting_changed("matte_model", "fast")
+	check(main.settings.get_value("alpha", "matte_model", "") == "fast" and main._library_settings().matte_model == "fast"
+		and main._menu_state().get("matte_model", "") == "fast", "The standard matting model is saved and shown in both menus")
+	main._on_setting_changed("matte_model", "lite")
+	check(main.settings.get_value("alpha", "matte_model", "") == "lite", "And back to the new model")
+	main.low_end_gpu = false
+	check(main._alpha_fps_default() == 40 and main._menu_state().alpha_fps_default == 40, "Newer chips start AI passthrough at 40 FPS")
+	main.low_end_gpu = true
 	main._on_setting_changed("memory_mode", Quality.MEMORY_STANDARD)
 	check(not main.memory_saver and Quality.load_memory_choice(main.settings) == Quality.MEMORY_STANDARD, "Standard memory overrides the device and persists")
 	check(not main.recent_menu._display_rendering_rows(main._library_settings()).any(func(row): return row.get("key", "") == "qiyu_shadow_lift"), "Shadow lift is only offered on QIYU")

@@ -18,6 +18,7 @@ const HOLE := preload("res://shaders/web_browser_hole.gdshader")
 const Layer := preload("res://scripts/web_browser_layer.gd")
 const Page := preload("res://scripts/web_browser_page.gd")
 const Bend := preload("res://scripts/web_browser_bend.gd")
+const ScreenEdge := preload("res://scripts/screen_edge_mask.gd")
 var target: WeakRef
 var platform: Object
 var layer: RefCounted
@@ -47,8 +48,31 @@ var _flat_mesh: QuadMesh
 var _hole_material: ShaderMaterial
 var _bent_mesh: ArrayMesh
 var _bent_key := []
+var _screen_edge := Vector2.ZERO
+var _passthrough := false
+var _edge_material: ShaderMaterial
+var _edge_applied := Vector4.ZERO
 ## Why the layer's effect thread is being stopped ("idle" or "recovery"); empty when it is not.
 var _stopping := ""
+
+## Radius and inward feather in short-side units. The owner controls which windows get the style.
+func set_screen_style(edge: Vector2, passthrough := true) -> void:
+	if edge == _screen_edge and passthrough == _passthrough: return
+	_screen_edge = edge.clamp(Vector2.ZERO, Vector2.ONE * 0.5) if edge.is_finite() else Vector2.ZERO
+	_passthrough = passthrough
+
+## Against virtual scenery the projection's hole controls coverage. Over the camera it is
+## already clear, so the Android producer must instead supply the page layer's own alpha.
+func _apply_screen_style(size: Vector2) -> void:
+	var edge := ScreenEdge.parameters(size.aspect(), _screen_edge)
+	var material: ShaderMaterial = hole.material_override
+	if layer is Layer:
+		layer.screen_edge = edge if _passthrough else Vector4.ZERO
+		if _passthrough: edge = Vector4.ZERO
+	if material == _edge_material and edge == _edge_applied: return
+	material.set_shader_parameter("screen_edge", edge)
+	_edge_material = material
+	_edge_applied = edge
 
 func _release_for_transition() -> bool:
 	if AppTeardown.active: return true
@@ -121,7 +145,7 @@ func _create_layer() -> void:
 	var convert: bool = menu != null and (menu.depth.enabled or menu.depth.matte) and not menu.selecting
 	var matte: bool = menu != null and menu.depth.matte and not menu.selecting
 	var crop: Rect2 = menu.focus_crop() if menu else Rect2(0, 0, 1, 1)
-	var enhance := menu != null and _enhanced_2d(menu, convert)
+	var enhance := menu != null and _processed_2d(menu, convert)
 	if not layer.create(window_id, pixels, convert, crop, 1024 if menu and menu.browser.low_end else 1536, matte, enhance):
 		if convert and menu:
 			menu.depth.enabled = false; menu.depth.matte = false; menu.depth.error = "3D unavailable"; menu.refresh(); menu.browser.effects_changed.emit()
@@ -134,10 +158,11 @@ func _create_layer() -> void:
 		hole.material_override = _hole_material; hole.remove_meta("menu_overlay_own")
 	if menu: menu.set_meta("menu_browser_layer", true)
 
-## A 2D page goes through the picture quality thread while the mode is on; there is no such thread on
-## runtimes that put the page in the eye buffer.
-static func _enhanced_2d(menu: Node, conversion: bool) -> bool:
-	return not conversion and menu.picture_enhanced() and not _eye_page(menu)
+## The existing quality producer also draws at native resolution with just the screen mask.
+## Without either effect, Gecko continues to write directly into the OpenXR layer.
+func _processed_2d(menu: Node, conversion: bool) -> bool:
+	return not conversion and not menu.picture_failed and (menu.picture_enhanced() or
+		(_passthrough and _screen_edge != Vector2.ZERO)) and not _eye_page(menu)
 
 ## The page is drawn in the eye buffer: the runtime has no layer for it.
 static func _eye_page(_menu: Node) -> bool:
@@ -217,7 +242,7 @@ func _process(_delta: float) -> void:
 		if OS.get_name()=="Android": JavaClassWrapper.get_exception()
 	if layer and layer.quality and not layer.picture_failure().is_empty():
 		menu.picture_failed = true; status = "picture_" + layer.picture_error
-	var enhance := _enhanced_2d(menu, conversion)
+	var enhance := _processed_2d(menu, conversion)
 	if layer and not preparation_pending and (layer.stereo != conversion or layer.alpha != matte or (conversion and layer.source_crop != menu.focus_crop())
 			or (conversion and menu.depth.enabled and _layer_backend != menu.browser.depth_backend)
 			or (not conversion and layer.quality != enhance) or (layer is Page) != _eye_page(menu)):
@@ -303,6 +328,7 @@ func _process(_delta: float) -> void:
 			if JavaClassWrapper.get_exception(): attached = false; status = "surface_attach_failed"
 	if attached and int(state.get("generation", 0)) == generation and state.get("attached", false):
 		var shape: Dictionary = menu.page_shape(layout.size)
+		_apply_screen_style(layout.size)
 		var ready: bool = layer.present(layout.pose, layout.size, menu.focus_crop(), shape)
 		_quad = layout.size
 		_shape_hole(layout.size, shape)

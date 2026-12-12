@@ -28,6 +28,7 @@ var _desktop_seek_after := 0
 
 
 func _init() -> void:
+	super()
 	media = DesktopMediaState.new()
 	history_enabled = false
 	_remember_file = false

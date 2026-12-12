@@ -6,20 +6,24 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.15** (Android versionCode **160**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.16** (Android versionCode **162**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
 
+- Set up a flat screen for video or a browser window with its toolbar hidden. Choose rounded corners, feathered edges, outlines, neon, or one of four TV cabinets. Adjust the backdrop and ambient lighting in [Scene settings](docs/SCENERY.md).
+- Cast photos over DLNA to open them directly in the photo viewer. For flat 2D videos and photos, you can enable wrist rotation and twist the controller while holding the grip.
+- The experimental OpenXR build adds startup and controller support for Play For Dream YVR 1, YVR 2 and MR. See [OpenXR dependencies](docs/BUILD.md).
+
 - Play complete Blu-ray folders (BDMV) in 2D or 3D through a disc entry, including SSIF fallback when paired M2TS files are empty. Local/SMB playback was verified on Quest 3; cloud support depends on the provider and 115 folder opening timed out under rate limits. See [disc/source limits](docs/MEDIA_SERVERS.md).
 - Open web pages on the cinema/beach big screen by preference, and return to their original big screen after Play (Beta). See [browser display behavior](docs/WEB_BROWSER.md).
-- Space Pro eye controls offer an optional gaze dot and a pinch-drag handle below movable panels. Menu targeting uses pinch-start gaze and bounded button assistance; web contents retain their own pointing rules. See [eye-control scope](docs/INPUT_AND_VIEWING.md).
+- On PICO Space Pro, pinch and move one hand toward or away from you to adjust screen distance, immersive depth or panel distance. Pinch with both hands to resize video. Use the white dot below movable panels and browser windows with hand tracking, head pointing or a mouse. See [input controls](docs/INPUT_AND_VIEWING.md).
 
 - Depth interpolation for video and web 2D-to-3D: Follow motion, Fit outlines, Blend (default), or Off. This improves depth alignment rather than creating extra video frames, with a processing cost. See [depth behavior and limits](docs/MODELS.md).
 - Network playback shows read speed, buffering and Wi-Fi information; Settings → General offers an internet speed-test page. Measurements distinguish source reads from local proxy reads where available. See [network diagnostics](docs/MEDIA_SERVERS.md).
 
-- AI portrait passthrough lets videos and web pages use CPU or GPU matting. Older headsets default to CPU with a 30 fps cap; the cap is not guaranteed throughput. Still-photo portrait processing stays on GPU. See [matting scope and tradeoffs](docs/MODELS.md).
+- AI portrait passthrough defaults to a lightweight in-house model, **New (test)**. Switch back to **Standard** at any time. Video and web matting support CPU and GPU processing. Motion-aware mask interpolation is on by default. The adjustable limit goes up to 60 fps, with actual performance depending on the device and content. See [model requirements](docs/MODELS.md).
 - Media-server and password-based cloud sign-in forms can switch to the headset's system keyboard, including Chinese input, where available. See [account input](docs/MEDIA_SERVERS.md).
 
 - Choose CPU or GPU depth inference for video/web 2D-to-3D and quick photo conversion. With no saved choice, CPU is the default except on PICO Space Pro, which defaults to GPU. CPU video uses a smaller model; quality photo and panorama models retain their GPU paths. See [backend limits](docs/MODELS.md).
@@ -66,7 +70,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Media-server poster hover previews and optional automatic animated-cover playback; VR180/360° zoom out to about 0.25× and an imported scene capacity of 256.
 
 - Spatial reading for compatible EPUB, MOBI, AZW3, TXT and PDF from local, SMB, cloud and DLNA sources, with controller/hand page turns, bookmarks, search, read-aloud, typography and per-book reading time. See [reading source scope](docs/BOOK_SOURCE.md).
-- Wizard’s Attic: a seated wand scene with a Star Mirror, plants, potions and window defense. Fresh installs use it by default; existing scene choices are retained. Eleven alternate styles can be selected in Scene Settings or cycled with the crystal ball. Scene assets are supplied separately. See [scenery](docs/SCENERY.md).
+- New profiles start in Christmas Cabin. Watch the snow, play music, arrange gifts and adjust the screen. Wizard’s Attic has 12 redesigned rooms, starting with Clocktower Observatory. Existing scene choices are retained. [Scene assets](docs/EXTERNAL_RESOURCES.md) are supplied separately.
 - Play songs from library folders, add several songs to playlists, and filter Favorites by books or music.
 - Screen-adjustment ground grids, interpolation frame-rate readouts, and independent cloud-account browsing and cancellation.
 - Offline experience-folder implementation; demo videos, photos and sample books are separate assets. See [external resources](docs/EXTERNAL_RESOURCES.md).

@@ -6,7 +6,7 @@ Source-release scope, development entry points and detailed controls moved here 
 
 This repository contains application source, build scripts, third-party source pins/patches, and tests. Model weights, compiled dependencies, signing keys, personal media and development records are excluded.
 
-**A fresh clone does not yet build an APK without external dependencies and the exact runtime models.** The default matting model is a project-modified, distilled RVM model. Its weights are not hosted in this source release; the upstream RVM checkpoint is not a drop-in replacement. See [model requirements](MODELS.md) before starting an Android build. This source snapshot is not presented as a complete corresponding-source offer for an existing APK.
+**A fresh clone does not yet build an APK without external dependencies and the exact runtime models.** The default is the lightweight New (test) portrait model. Standard selects the distilled recurrent RVM. Supply both version-matched graphs separately. See [model requirements](MODELS.md) before starting an Android build. This source snapshot is not presented as a complete corresponding-source offer for an existing APK.
 
 The desktop Godot tests and native depth-stabilizer test can run without model weights or an Android toolchain.
 

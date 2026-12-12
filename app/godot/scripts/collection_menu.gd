@@ -315,6 +315,7 @@ func draw_header() -> void:
 		for i in 2:
 			menu._button(HOME_TAB + i, menu.I18n.t("Recent" if i == 0 else "Favorites"), Vector2(-0.35 + i * 0.30, menu._header_y()), Vector2(0.28, 0.07))
 			menu._lit(home_tab == i)
+			menu._tab_face(home_tab == i)
 		if store and store.protected and not store.locked:
 			menu._button(LOCK, "", menu._action_position(0.58), Vector2(0.08, 0.065), true, "lock")
 			menu._tips[LOCK] = menu.I18n.t("Lock favorites")

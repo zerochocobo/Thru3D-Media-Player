@@ -155,3 +155,7 @@ Featured sites add Hongguo Short Drama and Tencent Sports with the existing Play
 Open pages on the big screen is a default-off preference visible in cinema/beach scenes. When enabled, newly opened pages use the scene screen and pause the prior movie. Independently of that preference, a page that handed off from the big screen returns there after Play (Beta); a leftover movie URL no longer forces a floating window. Quest 3 cinema handoff/return was tested; beach and multi-window headset behavior lack the same verification.
 
 Web settings open on General and provide a separate 2D-to-3D tab in a narrower panel. Eye-dot preference does not remove the pointer from ordinary web content: focused regions retain the existing hide-dot behavior, and controls outside the page follow the disabled-dot preference. These are separate from menu button assistance.
+
+## 0.19.16 windows and playback
+
+A window can keep up to four tabs active on higher-performance headsets when memory allows. Bilibili can reuse content pages. Youku desktop playback at higher quality depends on an existing Widevine certificate on the headset. Floating windows retain a move handle when the toolbar is hidden and gestures are unlocked. The gaze dot remains visible on cloud sign-in pages and on picture-in-picture and AirPlay controls.

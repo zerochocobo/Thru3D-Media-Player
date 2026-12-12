@@ -1,9 +1,16 @@
 extends RefCounted
 ## Placement is relative to the seated room. Screen size is a fraction of the
-## picture fitted into the stone arch, so changing films preserves its proportions.
+## picture fitted into the arch, so changing films preserves its proportions.
 const SECTION := "magic_cottage"
 const HOME := Transform3D(Basis.IDENTITY, Vector3(0, 1.75, -4.725))
 const SEAT := Vector3(0, 1.15, 1.82)
+## All open rooms reserve the same 7.20 m aisle, including the space in front
+## of the side tables. Keep the chosen depth and height when dragging sideways.
+const SKIN_SIDE := 3.60
+## A 160% scope film tilted about 12 degrees has a wider horizontal projection.
+## Allow its corners out to the common inner edges of the tables. Only the
+## displayed scale is bounded here. The saved zoom returns when straightened.
+const SKIN_CORNER := 3.81
 const DEFAULTS := {"near":1.2, "far":6.6, "minimum":35., "maximum":135., "play_dim":.25}
 const RANGES := {"near":Vector3(.6, 4., .1), "far":Vector3(2., 6.6, .1),
 	"minimum":Vector3(20., 100., 5.), "maximum":Vector3(100., 160., 5.)}
@@ -15,6 +22,8 @@ const FRONT_CELL := .2
 const FRONT_LEFT := -4.6
 const FRONT_ZONE := -3.8
 const FRONT_NONE := -99.
+const WALL_STOP := -4.87
+const WALL_GAP := .03
 # The roof as a grid of heights over the floor between the front wall and the seat: the underside of
 # the lowest rafter, vault or hanging lamp in each cell. The same columns as the front wall, rows of
 # OVER_STEP from z = OVER_BACK toward the seat. Written by pack_workshop.gd for each skin.
@@ -23,8 +32,10 @@ const OVER_STEP := .1
 const OVER_BACK := -5.
 const OVER_FROM := 2.
 const OVER_NONE := 99.
-## Both empty in the attic itself, whose arch and roof are known.
+## Read the packed clearance maps for the current room, including the default attic.
 var front := PackedFloat32Array()
+## Half-width of a known clear opening in the front wall. Earlier rooms use the grid alone.
+var opening := 0.
 var over := PackedFloat32Array()
 var shown_pose := HOME
 ## The size drawn: the chosen size, or less where this room's roof comes down over the picture.
@@ -76,12 +87,12 @@ static func front_cell(value: float, count: int, start: float) -> int:
 
 ## The nearest the wall comes to the room anywhere behind a picture of these half extents.
 func front_depth(pos: Vector3, extents: Vector3) -> float:
-	if front.size() != FRONT_COLS * FRONT_ROWS: return -4.87
+	if front.size() != FRONT_COLS * FRONT_ROWS or absf(pos.x) + extents.x < opening: return WALL_STOP
 	var depth := FRONT_NONE
 	for row in range(front_cell(pos.y - extents.y, FRONT_ROWS, 0.), front_cell(pos.y + extents.y, FRONT_ROWS, 0.) + 1):
 		for col in range(front_cell(pos.x - extents.x, FRONT_COLS, FRONT_LEFT), front_cell(pos.x + extents.x, FRONT_COLS, FRONT_LEFT) + 1):
 			depth = maxf(depth, front[row * FRONT_COLS + col])
-	return maxf(depth + .03, -4.87)
+	return maxf(depth + WALL_GAP, WALL_STOP)
 
 ## The lowest the roof comes over a picture standing at pos, reaching `half` to either side along `right`.
 func headroom(pos: Vector3, right: Vector3, half: float) -> float:
@@ -126,8 +137,8 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 			# From the size on show, so a picture held down by the roof answers the first step.
 			factor = shown_factor * video.screen_scale / last_scale
 			mark_changed()
-		if not is_equal_approx(video.screen_rotation, last_angle):
-			angle = video.screen_rotation
+		if not is_equal_approx(video.base_screen_rotation, last_angle):
+			angle = video.base_screen_rotation
 			mark_changed()
 	var standing := upright(local_pose.basis, local_pose.origin)
 	if not standing.is_equal_approx(local_pose.basis):
@@ -135,7 +146,9 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 		mark_changed()
 	var base: Vector2 = video._screen_base
 	var fit := minf(4.5 / maxf(.01, base.x), 2.55 / maxf(.01, base.y))
-	var oriented := local_pose.basis * Basis(Vector3.FORWARD, deg_to_rad(angle))
+	# Fit the actual corners, but never save a 2D wrist tilt as the room's orientation.
+	var shown_angle: float = video.screen_rotation if is_equal_approx(video.base_screen_rotation, angle) else angle
+	var oriented := local_pose.basis * Basis(Vector3.FORWARD, deg_to_rad(shown_angle))
 	var half_extents := (oriented.x.abs() * base.x + oriented.y.abs() * base.y) * (.5 * fit)
 	# All four corners stay above the floor and inside the stone walls, even after a quarter turn.
 	var room_limit := minf(4.55 / maxf(.01, half_extents.x), 2.28 / maxf(.01, half_extents.y))
@@ -147,25 +160,34 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 	var pos := local_pose.origin
 	pos.x = clampf(pos.x, -4.55 + extents.x, 4.55 - extents.x)
 	pos.y = clampf(pos.y, .08 + extents.y, 4.64 - extents.y)
-	var wall_z := -4.87 + extents.z
+	var wall_z := WALL_STOP + extents.z
 	# Returning to the arch overrides personal depth limits until the next depth edit.
 	pos.z = maxf(wall_z, HOME.origin.z if at_arch_depth else clampf(pos.z, SEAT.z - limits.far, SEAT.z - limits.near))
 	local_pose.origin = pos
-	# A skin's wall can stand nearer than the attic's. The picture waits in front of it and goes
-	# back to its own depth in a room that has the space.
+	# Limit only the displayed offset. Preserve the original saved placement on
+	# return to the attic. A wide rolled picture can use the space past the aisle
+	# on both sides when centred. Its corners still use the measured clearance.
 	shown_pose = local_pose
+	shown_factor = factor
+	if opening > SKIN_CORNER:
+		shown_factor = minf(factor, SKIN_CORNER / maxf(.01, half_extents.x))
+		extents = half_extents * shown_factor
+		var travel := maxf(0., SKIN_SIDE - extents.x)
+		shown_pose.origin.x = clampf(pos.x, -travel, travel)
+		pos = shown_pose.origin
 	shown_pose.origin.z = maxf(pos.z, front_depth(pos, extents) + extents.z)
 	pos = shown_pose.origin
 	# Under a low roof the picture first comes down, then draws smaller, so its top corners stay in
 	# the room. Like the depth above this is only what is shown: the chosen size comes back elsewhere.
-	shown_factor = factor
 	var across := oriented.x.normalized()
 	var span := Vector2(half_extents.x, half_extents.z).length()
-	var roof := minf(4.64, headroom(pos, across, span * factor) - .04)
-	if half_extents.y * factor * 2. > roof - .08:
+	var roof := minf(4.64, headroom(pos, across, span * shown_factor) - .04)
+	# A float32 corner rounded up at the exact height limit must not trigger
+	# a whole step of the roof-fit search (for example 1.9:1 at 15 degrees).
+	if half_extents.y * shown_factor * 2. > roof - .08 + .000001:
 		# A narrower picture reaches under a higher part of the roof: the largest size that fits.
 		var fits := .2
-		var fails := factor
+		var fails := shown_factor
 		for attempt in 7:
 			var size_tried := (fits + fails) * .5
 			if half_extents.y * size_tried * 2. <= minf(4.64, headroom(pos, across, span * size_tried) - .04) - .08: fits = size_tried
@@ -183,7 +205,7 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 	last_angle = angle
 	video.cinema.enabled = false
 	video.screen_preset = ""
-	if not is_equal_approx(video.screen_rotation, angle) or video.screen_curve != 0. or video.curve_radius != 0.:
+	if not is_equal_approx(video.base_screen_rotation, angle) or video.screen_curve != 0. or video.curve_radius != 0.:
 		video.screen_rotation = angle
 		video.screen_curve = 0.
 		video.curve_radius = 0.

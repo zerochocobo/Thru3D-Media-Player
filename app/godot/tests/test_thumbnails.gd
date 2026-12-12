@@ -185,6 +185,22 @@ func _run() -> void:
 	Thumbnails.store(cover, wide)
 	var server_picture := menu._picture(menu.rows[0])
 	check(server_picture == Thumbnails.texture(cover), "Available server cover takes priority over a played frame")
+	menu.set_scene_overlay(true)
+	recent_tile.artwork = {"surface": recent_area}
+	menu._update_thumbnail_buttons()
+	check(recent_area.material_override.get_shader_parameter("picture") == Thumbnails.texture(uri),
+		"A bound animated card keeps ownership of its fitted frame")
+	recent_tile.erase("artwork")
+	menu._update_thumbnail_buttons()
+	menu.set_scene_overlay(false)
+	check(recent_area.material_override.shader == Menu.THUMBNAIL and recent_area.material_override.get_shader_parameter("picture") == server_picture,
+		"A cover loaded over the cinema survives returning to the ordinary menu")
+	menu._set_thumbnail(recent_area, null)
+	check(not recent_area.material_override.get_shader_parameter("has_picture") and not recent_area.get_meta("menu_capture_detail"),
+		"A cleared card shows its themed placeholder")
+	menu._update_thumbnail_buttons()
+	check(recent_area.material_override.get_shader_parameter("has_picture") and recent_area.get_meta("menu_capture_detail"),
+		"Restoring the picture also restores its capture detail")
 	check(menu.video_queue()[0].metadata.cover == cover, "Previous/next playback queue keeps cover metadata")
 	menu._cancel_covers(); reloaded.clear_all(); reloaded.save()
 	Thumbnails.protect_keys([uri])

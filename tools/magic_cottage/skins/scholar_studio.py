@@ -1,12 +1,5 @@
-"""Scholar's-studio skin of the attic: a waterside study in a Jiangnan garden on a wet morning.
-
-The room is a gable-fronted hall with its timber frame open to the roof: lacquered columns on
-stone drums carry cambered moon beams, queen posts and a king post, round purlins and flat
-rafters under grey roof bricks. The walls are white lime plaster over a grey brick dado. The front
-gable is pierced by a great moon gate under a name board, with a hexagonal ice-crack window to
-port and a fan window to starboard, all open to the garden. The sitter is on a luohan bed under a
-landscape scroll and a couplet; a painting table and a curio shelf stand to port, an altar table
-with the planter and jug, a hanging qin and a penjing stand to starboard. Run through bake_skin.py.
+"""Autumn waterside study. Bake the open timber pavilion and its furniture here.
+pack_workshop.gd adds the surrounding lake and riverside village at full depth.
 """
 import math
 import random
@@ -25,41 +18,23 @@ from scholar_studio_textures import CJK_FONT
 TAU = math.tau
 UP = Matrix.Identity(3)
 TO_X = Matrix.Rotation(math.pi / 2, 3, "Y")
-TO_PORT = Matrix.Rotation(-math.pi / 2, 3, "Y")
 TO_Y = Matrix.Rotation(-math.pi / 2, 3, "X")
-TO_BACK = Matrix.Rotation(math.pi / 2, 3, "X")
 rng = random.Random(1644)
 
-RIDGE, PITCH = 6.55, 0.389
-FRAMES = (0.0, 2.35)
-COLUMN_X, COLUMN_TOP = 4.30, 4.24
-DADO = 0.86
-GATE_X, GATE_Z, GATE_R, THRESHOLD = 0.0, 1.75, 2.60, 0.12
-DAYLIGHT = (0.84, 0.92, 1.0)
-LANTERN = (1.0, 0.62, 0.30)
-# The name board reads from the right, as garden boards do: Ting Yu Xuan, the Rain-Listening Studio.
-BOARD = "軒雨聽"
-# Lu You: "All night in the little tower I listened to the spring rain; / tomorrow at dawn the
-# deep lane will be selling apricot blossom." The first line hangs on the viewer's right.
-COUPLET = ("小樓一夜聽春雨", "深巷明朝賣杏花")
-# Zhuge Liang's "in stillness, reach far", on the long scroll over the armchairs, also from the right.
+VERANDA = 5.36
+LANTERN = (1.0, 0.55, 0.20)
+COUPLET = ("落霞與孤鶩齊飛", "秋水共長天一色")
 MOTTO = "寧靜致遠"
 
 begin((0.004, 0.005, 0.006))
 
 plaster_mat = material("Lime plaster", (0.86, 0.85, 0.80))
-brick_mat = material("Grey brick", (0.42, 0.44, 0.45))
-mould_mat = material("Brick moulding", (0.36, 0.38, 0.39))
-tile_mat = material("Floor bricks", (0.46, 0.45, 0.44))
-border_mat = material("Border bricks", (0.40, 0.40, 0.39))
-roof_mat = material("Roof bricks", (0.62, 0.63, 0.62))
+tile_mat = material("Elm boards", (0.46, 0.45, 0.44))
+roof_mat = material("Timber ceiling", (0.62, 0.63, 0.62))
 stone_mat = material("Drum stone", (0.58, 0.58, 0.55))
 lacquer_mat = material("Column lacquer", (0.36, 0.11, 0.07))
 beam_mat = material("Beam timber", (0.30, 0.13, 0.08))
-rafter_mat = material("Rafter timber", (0.33, 0.17, 0.10))
-lattice_mat = material("Window lattice", (0.30, 0.31, 0.32))
 board_mat = material("Board lacquer", (0.03, 0.03, 0.035))
-gold_mat = material("Board gold", (0.86, 0.66, 0.22), glow=1.0)
 pear_mat = material("Huanghuali", (0.60, 0.36, 0.15))
 zitan_mat = material("Zitan", (0.20, 0.09, 0.07))
 cane_mat = material("Cane mat", (0.74, 0.66, 0.46))
@@ -70,6 +45,7 @@ mount_mat = material("Scroll mount", (0.70, 0.72, 0.66))
 picture_mat = material("Landscape scroll", (0.80, 0.76, 0.62))
 paper_mat = material("Xuan paper", (0.90, 0.88, 0.80))
 ink_mat = material("Ink", (0.03, 0.03, 0.035))
+silk_mat = material("Silk shade", (0.92, 0.62, 0.33))
 lamp_mat = material("Lantern silk", (1.0, 0.72, 0.38), glow=3.0)
 tassel_mat = material("Red tassel", (0.60, 0.05, 0.04), glow=0.4)
 white_mat = material("White porcelain", (0.88, 0.90, 0.92))
@@ -84,9 +60,6 @@ leaf_mat = material("Pine green", (0.12, 0.30, 0.14))
 bark_mat = material("Pine bark", (0.22, 0.14, 0.09))
 moss_mat = material("Moss", (0.22, 0.34, 0.14))
 blossom_mat = material("Plum blossom", (0.90, 0.52, 0.60))
-qin_mat = material("Qin lacquer", (0.06, 0.03, 0.03))
-string_mat = material("Silk strings", (0.82, 0.76, 0.58))
-pearl_mat = material("Mother of pearl", (0.92, 0.92, 0.88))
 rock_mat = material("Scholar rock", (0.50, 0.50, 0.47))
 book_mat = material("Book covers", (0.12, 0.20, 0.36))
 
@@ -210,16 +183,6 @@ def placer(at, turn=UP):
     return lambda x, y, z: at + turn @ Vector((x, y, z))
 
 
-def roof(x):
-    """Underside of the roof bricks: two slopes falling from the ridge to the side walls."""
-    return RIDGE - PITCH * abs(x)
-
-
-def smooth(low, high, value):
-    t = min(1.0, max(0.0, (value - low) / (high - low)))
-    return t * t * (3 - 2 * t)
-
-
 def cuts(low, high, cell, near=0.02, over=0.05):
     """Stations across a wall: evenly spaced, with one just inside each end so the row that
     overshoots into the neighbouring wall stays out of sight."""
@@ -250,33 +213,6 @@ def solid(obj):
     return obj
 
 
-def gable(name, y_inner, y_outer, mat):
-    """A closed, gridded end wall under the two roof slopes, ready for cut(). Its outermost
-    stations lie beyond the side walls and under the floor; the next ones just inside the room."""
-    xs = [-4.58, -4.48] + [-4.2 + 0.3 * k for k in range(29)] + [4.48, 4.58]
-    # One station stands just clear of the dado's capping course; those below hide behind the dado.
-    zs = [-0.2, 0.02, 0.3, 0.6, DADO + 0.075] + [0.3 * k for k in range(4, 10)] + [2.96] + [0.3 * k for k in range(11, 23)]
-    ys = (y_inner, y_outer)
-    nx, nz = len(xs), len(zs)
-    verts = [(x, y, z) for y in ys for z in zs for x in xs]
-    grid = lambda i, j, k: k * nx * nz + j * nx + i
-    faces = []
-    for j in range(nz - 1):
-        for i in range(nx - 1):
-            faces.append((grid(i, j, 0), grid(i + 1, j, 0), grid(i + 1, j + 1, 0), grid(i, j + 1, 0)))
-            faces.append((grid(i, j, 1), grid(i, j + 1, 1), grid(i + 1, j + 1, 1), grid(i + 1, j, 1)))
-    for i in range(nx - 1):
-        faces.append((grid(i, 0, 0), grid(i, 0, 1), grid(i + 1, 0, 1), grid(i + 1, 0, 0)))
-        faces.append((grid(i, nz - 1, 0), grid(i + 1, nz - 1, 0), grid(i + 1, nz - 1, 1), grid(i, nz - 1, 1)))
-    for j in range(nz - 1):
-        faces.append((grid(0, j, 0), grid(0, j + 1, 0), grid(0, j + 1, 1), grid(0, j, 1)))
-        faces.append((grid(nx - 1, j, 0), grid(nx - 1, j, 1), grid(nx - 1, j + 1, 1), grid(nx - 1, j + 1, 0)))
-    wall = solid(mesh(name, verts, faces, mat))
-    # The wall stops a finger under the roof bricks, so none of it stands out in the dark above.
-    under = [(-5.2, -1.0), (5.2, -1.0), (5.2, roof(5.2) - 0.015), (0.0, RIDGE - 0.015), (-5.2, roof(5.2) - 0.015)]
-    return cut(wall, solid(prism("Roof line", under, min(ys) - 0.5, max(ys) + 0.5, mat)), "INTERSECT")
-
-
 def timber(name, xs, bottom, top, y, width, mat):
     """A beam across the room whose soffit and back follow curves: one closed piece."""
     verts = [(x, y + s * width / 2, z) for x in xs for s in (-1, 1) for z in (bottom(x), top(x))]
@@ -297,40 +233,6 @@ def plate(name, contour, x_from, x_to, mat):
     faces = [tuple(range(count)), tuple(reversed(range(count, count * 2)))]
     faces.extend((i, count + i, count + (i + 1) % count, (i + 1) % count) for i in range(count))
     return solid(mesh(name, verts, faces, mat))
-
-
-def offset(contour, distance, closed=True):
-    """Push an (x, z) contour outward by a distance, corner by corner."""
-    count = len(contour)
-    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(contour, contour[1:] + contour[:1]))
-    turn = 1 if area > 0 else -1
-    grown = []
-    for i, here in enumerate(contour):
-        before = contour[i - 1] if closed or i else here
-        after = contour[(i + 1) % count] if closed or i < count - 1 else here
-        normal = Vector((0, 0))
-        for a, b in ((before, here), (here, after)):
-            edge = Vector((b[0] - a[0], b[1] - a[1]))
-            if edge.length > 1e-6:
-                normal += Vector((edge.y, -edge.x)).normalized() * turn
-        normal.normalize()
-        grown.append((here[0] + normal.x * distance, here[1] + normal.y * distance))
-    return grown
-
-
-def moulding(name, inner, outer, proud, mat, closed=True):
-    """A flat brick architrave round an opening in the front wall: its face between two contours
-    and its outer edge, which returns through the wall so the plaster beside it stays in the open."""
-    count = len(inner)
-    last = count if closed else count - 1
-    y_face, y_wall = FRONT - proud, FRONT + 0.03
-    verts = [(x, y_face, z) for x, z in inner] + [(x, y_face, z) for x, z in outer]
-    faces = [(i, (i + 1) % count, count + (i + 1) % count, count + i) for i in range(last)]
-    face(mesh(name, verts, faces, mat), lambda c: (c.x, c.y - 1, c.z))
-    cx, cz = sum(p[0] for p in inner) / count, sum(p[1] for p in inner) / count
-    verts = [(x, y, z) for y in (y_face, y_wall) for x, z in outer]
-    faces = [(i, (i + 1) % count, count + (i + 1) % count, count + i) for i in range(last)]
-    face(mesh(name + " edge", verts, faces, mat), lambda c: (2 * c.x - cx, c.y, 2 * c.z - cz))
 
 
 def calligraphy(text, at, size, step, mat, turn=0.0, lean=0.0):
@@ -375,12 +277,6 @@ def tassel(at, scale=1.0, knot=True):
     if knot:
         red.blob(at + Vector((0, 0, -0.048 * scale)), 0.026 * scale, 0.024 * scale, 6, 3)
         soup(ochre_mat).spin(at, [(0.0175 * scale, -0.107 * scale), (0.0175 * scale, -0.088 * scale)], 6)
-
-
-def merged(base, extra, tol=0.08):
-    """Wall stations with a few forced ones: rows just outside whatever hangs on the wall, so the
-    plaster hidden behind it does not shade the plaster beside it."""
-    return sorted([b for b in base if all(abs(b - e) > tol for e in extra)] + list(extra))
 
 
 def hoof_table(mat, at, size, turn=UP, leg=0.05, waist=True, hump=True, top=0.04, apron=0.06):
@@ -459,28 +355,6 @@ def armchair(at, turn):
     s.box(p(0, -0.208, 0.445), (0.48, 0.016, 0.05), turn)
 
 
-def palace_lantern(at, soffit, light=20.0):
-    """A six-sided palace lantern on a cord from a beam: silk panels in a red frame under a
-    crown with six hooked corners, a tassel under every hook and a long one beneath."""
-    at = Vector(at)
-    frame, silk = soup(lacquer_mat), soup(lamp_mat)
-    silk.spin(at, [(0.10, 0.0), (0.158, 0.07), (0.158, 0.29), (0.10, 0.36)], 6)
-    frame.spin(at, [(0.165, 0.365), (0.19, 0.385), (0.07, 0.44), (0.03, 0.47)], 6)
-    frame.spin(at, [(0.04, -0.06), (0.11, -0.025), (0.115, -0.005)], 6)
-    frame.rod(at + Vector((0, 0, 0.47)), (at.x, at.y, soffit - 0.004), 0.012, 4)
-    for k in range(6):
-        a = k * TAU / 6
-        out = Vector((math.cos(a), math.sin(a), 0))
-        frame.rod(at + out * 0.168 + Vector((0, 0, 0.055)), at + out * 0.168 + Vector((0, 0, 0.30)), 0.012, 4)
-        frame.rod(at + out * 0.105 + Vector((0, 0, -0.005)), at + out * 0.168 + Vector((0, 0, 0.062)), 0.012, 4)
-        frame.rod(at + out * 0.168 + Vector((0, 0, 0.295)), at + out * 0.105 + Vector((0, 0, 0.362)), 0.012, 4)
-        frame.rod(at + out * 0.18 + Vector((0, 0, 0.39)), at + out * 0.26 + Vector((0, 0, 0.43)), 0.012, 4)
-        tassel(at + out * 0.26 + Vector((0, 0, 0.455)), 0.55, False)
-    tassel(at + Vector((0, 0, -0.05)))
-    for dx, dy in ((0.42, 0), (-0.42, 0), (0, 0.42), (0, -0.42)):
-        glow("Lantern light", at + Vector((dx, dy, 0.16)), light, LANTERN, 0.1)
-
-
 def porcelain(at, profile, body, bands=(), band=None, sides=12):
     """A thrown pot; painted bands are (from, to) fractions of its height."""
     at = Vector(at)
@@ -522,200 +396,105 @@ def pine(at, scale=1.0):
         soup(leaf_mat).blob(at + Vector(pad) * scale, wide * scale, 0.032 * scale, 7, 4)
 
 
-# --- Floor, side walls and roof -------------------------------------------------------------------
+# Three open bays on the water. Keep the low lintel, lattice and blind entirely
+# beyond the screen, including the packer's grid clearance and the yaw stop.
 room("Fabric | scholar's studio shell")
-BORDER = 0.45
-field_x, field_y = cuts(-HALF + BORDER, HALF - BORDER, 0.5, 0.0, 0.0)[1:-1], cuts(REAR + BORDER, FRONT - BORDER, 0.5, 0.0, 0.0)[1:-1]
-plane("Floor bricks", (0, 0, 0), (1, 0, 0), field_x, (0, 1, 0), field_y, tile_mat, (0, 1, 3))
-for sign in (-1, 1):
-    plane("Border bricks", (0, 0, 0), (sign, 0, 0), [HALF - BORDER, HALF - 0.02, HALF + 0.05], (0, 1, 0), cuts(REAR, FRONT, 0.5), border_mat, (0, 1, 3))
-plane("Border bricks", (0, 0, 0), (1, 0, 0), field_x, (0, 1, 0), [FRONT - BORDER, FRONT - 0.02, FRONT + 0.05], border_mat, (0, 1, 3))
-plane("Border bricks", (0, 0, 0), (1, 0, 0), field_x, (0, 1, 0), [REAR - 0.05, REAR + 0.02, REAR + BORDER], border_mat, (0, 1, 3))
-EAVE = roof(HALF) - 0.015
-# Rows of the dado: one just above the skirting and one just under the capping course, so the
-# rows those mouldings hide do not darken the brickwork between.
-DADO_LEVELS = [-0.05, 0.02, 0.108, 0.30, 0.58, DADO - 0.022, DADO + 0.01]
-RAIL_LOW, RAIL_HIGH = 3.06, 3.16
-PLASTER_LEVELS = [DADO + 0.055, DADO + 0.12, 1.30, 1.72, 2.14, 2.56, RAIL_LOW - 0.015, RAIL_HIGH + 0.015, 3.55, 3.95, 4.35, EAVE]
-# What hangs on each side wall: (y from, y to, z from, z to) of the fans to port, the long scroll
-# and the qin to starboard.
-HANGINGS = {-1: ((2.84, 3.40, 1.54, 2.06), (3.62, 4.34, 1.54, 2.06)), 1: ((-2.07, -0.45, 1.68, 2.22), (1.52, 1.72, 1.22, 2.48))}
-for sign in (-1, 1):
-    along = cuts(REAR, FRONT, 0.42)
-    plane("Brick dado", (sign * HALF, 0, 0), (0, 1, 0), along, (0, 0, 1), DADO_LEVELS, brick_mat, (0, 1, 1.5))
-    hung = HANGINGS[sign]
-    plane("Lime plaster", (sign * HALF, 0, 0), (0, 1, 0), merged(along, [v for h in hung for v in (h[0] - 0.03, h[1] + 0.03)]), (0, 0, 1),
-          merged(PLASTER_LEVELS, [v for h in hung for v in (h[2] - 0.03, h[3] + 0.03)]), plaster_mat, (0, 1, 1.5))
-    # A dark timber rail ties the bays together at the height of the rear lintel.
-    soup(beam_mat).span((sign * HALF - sign * 0.036, REAR + 0.01, RAIL_LOW), (sign * HALF - sign * 0.004, FRONT - 0.01, RAIL_HIGH), 14)
-    # A moulded brick course caps the dado, and a dark skirting runs along the floor.
-    soup(mould_mat).span((sign * HALF - sign * 0.035, REAR + 0.01, DADO - 0.012), (sign * HALF - sign * 0.004, FRONT - 0.01, DADO + 0.05), 14)
-    soup(mould_mat).span((sign * HALF - sign * 0.022, REAR + 0.01, 0.004), (sign * HALF - sign * 0.004, FRONT - 0.01, 0.10), 14)
-slope = [-4.58, -4.48] + [-4.0 + 0.5 * k for k in range(17)] + [4.48, 4.58]
-sweep("Roof bricks", [(x, roof(x)) for x in slope], cuts(REAR, FRONT, 0.5), roof_mat, 1.0)
+x_edge, lintel = 4.49, 3.95
+wood, red, trim = soup(beam_mat), soup(lacquer_mat), soup(pear_mat)
+# Separate boards let the seams darken naturally. No coplanar strips on top
+# of the baking samples: they would black out the entire row of vertices.
+plane("Underfloor", (0, 0, -0.022), (1, 0, 0), [-4.53, 4.53], (0, 1, 0), [REAR - 0.01, VERANDA], board_mat, EYE)
+for i in range(-18, 18):
+    x = 0.25 * i
+    plane("Elm boards", (x, 0, 0), (1, 0, 0), [0.0015, 0.2485], (0, 1, 0), cuts(REAR, VERANDA, 0.28, 0.03, 0.01), tile_mat, EYE)
+wood.box((0, VERANDA, 0.014), (9.06, 0.29, 0.10))
+trim.box((0, VERANDA - 0.148, 0.055), (9.06, 0.022, 0.015))
 
-# --- The timber frame: two bays of columns, moon beams, posts, purlins and rafters ---------------
-main_soffit = lambda x: 4.25 + 0.15 * (1 - (x / 4.3) ** 2)
-main_back = lambda x: main_soffit(x) + 0.36 - 0.13 * smooth(3.3, 4.3, abs(x))
-upper_soffit = lambda x: 5.12 + 0.07 * (1 - (x / 2.62) ** 2)
-upper_back = lambda x: upper_soffit(x) + 0.27 - 0.08 * smooth(1.9, 2.62, abs(x))
-PURLINS = ((0.0, RIDGE - 0.166, 0.10), (-2.25, roof(2.25) - 0.156, 0.09), (2.25, roof(2.25) - 0.156, 0.09),
-           (-COLUMN_X, roof(COLUMN_X) - 0.156, 0.09), (COLUMN_X, roof(COLUMN_X) - 0.156, 0.09))
-wood, red = soup(beam_mat), soup(lacquer_mat)
-for y in FRAMES:
-    timber("Moon beam", [-4.42 + 8.84 * k / 20 for k in range(21)], main_soffit, main_back, y, 0.26, beam_mat)
-    timber("Upper beam", [-2.62 + 5.24 * k / 12 for k in range(13)], upper_soffit, upper_back, y, 0.22, beam_mat)
-    wood.spin((0, y, upper_back(0) + 0.005), [(0.10, 0), (0.125, 0.06), (0.125, 0.40), (0.115, 0.72), (0.10, RIDGE - 0.272 - upper_back(0) - 0.005)], 10)
+# A quiet rear bay with plaster, paper doors and the bed. Both side walls stop
+# before the gallery; the angled sunlight can enter through all three sides.
+wall_z = [-0.08, 0.12, 0.82, 1.14, 1.58, 2.06, 2.57, 3.15, 3.85, 4.68, 5.36]
+rear_x = sorted(s * x for s in (-1, 1) for x in (0.465, 0.67, 1.045, 1.48, 1.59, 1.95, 2.46, 3.02, 3.63, 4.02, 4.34, 4.57))
+plane("Rear plaster", (0, REAR, 0), (1, 0, 0), rear_x, (0, 0, 1), wall_z, plaster_mat, (0, 1, 1))
+for sign in (-1, 1):
+    wall_x = sign * HALF
+    along = [-2.33, -2.16, -1.65, -1.04, -0.95, -0.175, 0.065] if sign < 0 else cuts(REAR, 0.06, 0.34)
+    plane("Rear return", (wall_x, 0, 0), (0, 1, 0), along, (0, 0, 1), wall_z, plaster_mat, (0, 0, 1))
+    for h in (0.10, 0.83, 3.05, 4.62):
+        wood.box((sign * 4.46, -1.11, h), (0.07, 2.36, 0.11))
+    wood.box((sign * 4.42, -2.21, 2.61), (0.14, 0.14, 5.22))
+    # The open side rails are outside the easel, curio cabinet and jug table.
+    wood.box((sign * x_edge, 2.68, 4.635), (0.19, 5.42, 1.27))
+    trim.box((sign * 4.39, 2.68, 4.08), (0.035, 5.42, 0.045))
+    for y0, y1 in ((0.10, 2.30), (2.30, VERANDA)):
+        fret(beam_mat, (wall_x, y0), (wall_x, y1), 0.13, 0.76, 0.086, 0.46, 0.061)
+        wood.box((wall_x, (y0 + y1) * 0.5, 0.785), (0.128, y1 - y0, 0.068))
+
+# The beam bottoms are higher than the 4.64 m screen stop even at the ends.
+plane("Timber ceiling", (0, 0, 5.25), (1, 0, 0), cuts(-4.91, 4.91, 0.55), (0, 1, 0), cuts(REAR, 5.93, 0.51), roof_mat, EYE)
+for i in range(-16, 17):
+    wood.box((i * 0.30, 1.84, 5.145), (0.105, 8.29, 0.195))
+for y in (-2.13, 0.10, 2.30, VERANDA):
+    z = lintel if y == VERANDA else 4.76
+    camber = lambda x: z + 0.042 * (1.0 - (x / HALF) ** 2)
+    timber("Cambered tie", [-4.74 + 0.395 * i for i in range(25)], camber, lambda x: 5.05, y, 0.31, beam_mat)
+    for h, tall, mat in ((z + 0.025, 0.055, beam_mat), (z + 0.079, 0.024, pear_mat)):
+        soup(mat).box((0, y - 0.162, h), (9.49, 0.04, tall))
+    if y == -2.13:
+        continue
     for sign in (-1, 1):
-        x = sign * COLUMN_X
-        soup(stone_mat).box((x, y, 0.022), (0.50, 0.50, 0.036))
-        soup(stone_mat).spin((x, y, 0.042), [(0.19, 0), (0.235, 0.045), (0.25, 0.105), (0.235, 0.165), (0.19, 0.21), (0.17, 0.214)], 16)
-        red.spin((x, y, 0.258), [(0.15, 0), (0.155, 0.55), (0.155, 1.15), (0.155, 1.75), (0.152, 2.35), (0.148, 2.95), (0.143, 3.50), (0.138, COLUMN_TOP - 0.262)], 12)
-        # A cushion block under the eave purlin, a fat queen post under the middle one.
-        wood.box((x, y, (main_back(4.3) + PURLINS[3][1] - 0.09) / 2), (0.20, 0.20, PURLINS[3][1] - 0.09 - main_back(4.3) - 0.01))
-        post = sign * 2.25
-        wood.spin((post, y, main_back(2.25) + 0.005), [(0.10, 0), (0.135, 0.05), (0.135, 0.30), (0.115, upper_soffit(2.25) - main_back(2.25) - 0.01)], 10)
-        wood.box((post, y, (upper_back(2.25) + PURLINS[1][1] - 0.09) / 2), (0.18, 0.18, PURLINS[1][1] - 0.09 - upper_back(2.25) - 0.008))
-        # The carved bracket in the angle of column and beam: a stepped cloud profile.
-        inner, tip = sign * (COLUMN_X - 0.16), sign * (COLUMN_X - 0.62)
-        cloud = [(inner, main_soffit(inner) - 0.008), (tip, main_soffit(tip) - 0.008)] + \
-                [(sign * (COLUMN_X - d), z) for d, z in ((0.60, 4.20), (0.52, 4.15), (0.48, 4.06), (0.39, 4.02), (0.36, 3.90), (0.27, 3.86), (0.24, 3.72), (0.16, 3.62))]
-        solid(prism("Beam bracket", cloud, y - 0.04, y + 0.04, lacquer_mat))
-        # Curled wings steady the king post on the upper beam.
-        wing = [(sign * 0.14, upper_back(0.14) + 0.006), (sign * 0.62, upper_back(0.62) + 0.006), (sign * 0.52, upper_back(0.5) + 0.10),
-                (sign * 0.38, upper_back(0.4) + 0.14), (sign * 0.30, upper_back(0.3) + 0.28), (sign * 0.14, upper_back(0.14) + 0.36)]
-        solid(prism("King post wing", wing, y - 0.035, y + 0.035, lacquer_mat))
-for x, z, radius in PURLINS:
-    wood.rod((x, REAR + 0.02, z), (x, FRONT - 0.02, z), radius, 8, None, 8)
+        x = sign * 4.48
+        # The first pair of pillars is let into the end of the plaster wall.
+        soup(stone_mat).spin((x, y, 0), [(0.208, 0), (0.229, 0.04), (0.224, 0.17), (0.175, 0.25)], 12)
+        trim.spin((x, y, 0.25), [(0.171, 0), (0.175, 0.038), (0.148, 0.059)], 12)
+        red.spin((x, y, 0), [(0.147, h) for h in (0.30, 0.62, 1.36, 2.14, 2.84, 3.41, z)], 12)
+        for j in range(3):
+            wood.box((x, y, z - 0.32 + 0.126 * j), (0.37 + 0.18 * j, 0.34, 0.124))
+        wood.strut((x, y, z - 0.82), (sign * 3.97, y, z - 0.05), 0.095, 0.13)
+
+# Fretwork and shutters frame the open front, with one partially rolled blind.
 for sign in (-1, 1):
-    # A tie beam joins the column heads along each wall, in lengths between the columns.
-    for a, b in ((REAR + 0.02, FRAMES[0] - 0.165), (FRAMES[0] + 0.165, FRAMES[1] - 0.165), (FRAMES[1] + 0.165, FRONT - 0.02)):
-        wood.span((sign * COLUMN_X - 0.055, a, 3.80), (sign * COLUMN_X + 0.055, b, 3.99), 4)
-    # Under each length hangs a fringe of fretwork, deeper where it meets the columns.
-    fringe = soup(lacquer_mat)
-    for a, b in ((REAR + 0.03, FRAMES[0] - 0.16), (FRAMES[0] + 0.16, FRAMES[1] - 0.16), (FRAMES[1] + 0.16, FRONT - 0.03)):
-        x, top, low, mid, bar = sign * COLUMN_X, 3.794, 3.50, 3.65, 0.03
-        cells = max(2, round((b - a) / 0.33))
-        pitch = (b - a - bar) / cells
-        fringe.span((x - bar / 2, a, low - bar / 2), (x + bar / 2, b, low + bar / 2), 3)
-        for k in range(cells + 1):
-            y = a + bar / 2 + pitch * k
-            ends = k in (0, cells)
-            fringe.box((x, y, (top + (low - 0.26 if ends else low)) / 2 + (0.0 if ends else bar / 4)), (bar, bar, top - (low - 0.26 if ends else low) - (0.0 if ends else bar / 2) - 0.004))
-            if ends:
-                fringe.box((x, y + (0.085 if k == 0 else -0.085), low - 0.20), (bar, 0.14, bar))
-                fringe.box((x, y + (0.14 if k == 0 else -0.14), low - 0.105), (bar, bar, 0.16))
-            if k < cells:
-                fringe.box((x, y + pitch * 0.34, mid), (bar, pitch * 0.68 - bar - 0.004, bar))
-                stem = (mid + bar / 2 + 0.002, top - 0.002) if k % 2 else (low + bar / 2 + 0.002, mid - bar / 2 - 0.002)
-                fringe.box((x, y + pitch * 0.68, (stem[0] + stem[1]) / 2), (bar, bar, stem[1] - stem[0]))
-rafters = soup(rafter_mat)
-count = 30
-for k in range(count):
-    y = REAR + 0.13 + (FRONT - REAR - 0.26) * k / (count - 1)
-    for sign in (-1, 1):
-        rafters.strut((sign * 0.07, y, roof(0.07) - 0.036), (sign * 4.46, y, roof(4.46) - 0.036), 0.10, 0.05, 4)
+    x, y = sign * 3.36, VERANDA
+    soup(stone_mat).spin((x, y, 0), [(0.203, 0.04), (0.212, 0.12), (0.203, 0.29), (0.155, 0.35)], 12)
+    trim.spin((x, y, 0.35), [(0.168, 0), (0.164, 0.061)], 12)
+    red.spin((x, y, 0), [(0.146, h) for h in (0.406, 0.76, 1.46, 2.09, 2.72, 3.42, lintel)], 12)
+    for j in range(3):
+        wood.box((x, y, 3.61 + 0.129 * j), (0.44 + 0.24 * j, 0.35, 0.126))
+    wood.strut((x, y, 3.14), (sign * 2.48, y, lintel), 0.128, 0.12)
+    for h in (0.19, 0.81, 0.97, 2.99, 3.14, 3.59):
+        wood.box((sign * 3.92, y, h), (0.91, 0.10, 0.078))
+    for j in range(7):
+        wood.box((sign * (3.55 + j * 0.123), y, 1.93), (0.036, 0.057, 3.74))
+    for i in range(2):
+        center = sign * (3.73 + i * 0.38)
+        for way in (-1, 1):
+            for h in (1.03, 2.93):
+                wood.strut((center + way * 0.182, y - 0.057, 1.98), (center, y - 0.057, h), 0.044, 0.044)
+for i in range(15):
+    soup(bamboo_mat).box((-1.76, VERANDA - 0.14, 3.925 - 0.045 * i), (2.68, 0.034, 0.043))
+for x in (-2.84, -0.68):
+    wood.box((x, VERANDA - 0.17, 3.61), (0.03, 0.022, 0.82))
+wood.rod((-3.14, VERANDA - 0.14, 3.23), (-0.38, VERANDA - 0.14, 3.23), 0.052, 8)
 
-# --- The front gable: the moon gate, the leak windows and the name board -------------------------
-front = gable("Lime plaster front", FRONT, FRONT + 0.17, plaster_mat)
-dip = math.asin((THRESHOLD - GATE_Z) / GATE_R)
+# Two large silk lanterns off axis. The tassels and the posts never sit between the
+# eye and the planter; keep the hanging lamps outside the inner projection cells.
+for x, y, z in ((-4.12, 1.81, 2.91), (4.12, 3.54, 2.92)):
+    wood.box((x, y, 4.89), (0.21, 0.16, 0.38))
+    wood.rod((x, y, z + 0.37), (x, y, 4.71), 0.015, 5)
+    for h in (-1, 1):
+        wood.spin((x, y, z), [(0.08, h * 0.445), (0.19, h * 0.415), (0.285, h * 0.35), (0.285, h * 0.316)], 8)
+        trim.spin((x, y, z), [(0.29, h * 0.35), (0.29, h * 0.336)], 8)
+    for i in range(8):
+        angle = i * math.tau / 8
+        u, v = x + 0.276 * math.cos(angle), y + 0.276 * math.sin(angle)
+        wood.rod((u, v, z - 0.33), (u, v, z + 0.33), 0.016, 5)
+    soup(silk_mat).spin((x, y, z), [(0.271, h * 0.082) for h in range(-4, 5)], 8)
+    glow("Lantern core", (x, y, z), 18, (1.0, 0.66, 0.27), 0.09)
+    wood.spin((x, y, z), [(0.01, -0.44), (0.10, -0.45)], 8)
+    trim.spin((x, y, z), [(0.125, -0.45), (0.125, -0.429)], 8)
+    tassel((x, y, z - 0.45), 1.24)
+    for dx, dy in ((-0.47, 0), (0.47, 0), (0, -0.47), (0, 0.47)):
+        glow("Amber light", (x + dx, y + dy, z), 33, LANTERN, 0.17)
 
-
-def moon(radius, sill, count=56):
-    """The gate's outline: a circle standing on a level threshold."""
-    low = math.asin((sill - GATE_Z) / radius)
-    return [(GATE_X + radius * math.cos(low + (math.pi - 2 * low) * k / count), GATE_Z + radius * math.sin(low + (math.pi - 2 * low) * k / count)) for k in range(count + 1)]
-
-
-# The hole in the plaster is a finger wider than the brick rim that frames the gate.
-RIM = GATE_R + 0.21
-cut(front, solid(prism("Moon gate cut", moon(RIM + 0.005, THRESHOLD), FRONT - 0.5, FRONT + 0.7, plaster_mat)))
-gate = moon(GATE_R - 0.012, THRESHOLD + 0.012)
-sleeve("Moon gate reveal", gate, FRONT - 0.04, FRONT + 0.175, mould_mat)
-moulding("Moon gate rim", gate, moon(GATE_R + 0.15, THRESHOLD + 0.012), 0.04, mould_mat, closed=False)
-moulding("Moon gate outer bead", moon(GATE_R + 0.15, THRESHOLD + 0.012), moon(RIM, THRESHOLD + 0.012), 0.02, brick_mat, closed=False)
-soup(stone_mat).span((-2.42, FRONT - 0.17, 0.004), (2.42, FRONT - 0.046, THRESHOLD + 0.008), 9)
-
-HEX_AT, HEX_R = (-3.5, 1.95), 0.56
-hexagon = [(HEX_AT[0] + HEX_R * math.cos(k * TAU / 6), HEX_AT[1] + HEX_R * math.sin(k * TAU / 6)) for k in range(6)]
-FAN_AT, FAN_IN, FAN_OUT, FAN_HALF = (3.5, 1.16), 0.46, 1.17, math.radians(30)
-fan_arc = lambda radius, k, n: (FAN_AT[0] + radius * math.sin(-FAN_HALF + 2 * FAN_HALF * k / n), FAN_AT[1] + radius * math.cos(-FAN_HALF + 2 * FAN_HALF * k / n))
-fan = [fan_arc(FAN_OUT, k, 12) for k in range(13)] + [fan_arc(FAN_IN, k, 6) for k in range(6, -1, -1)]
-bars = soup(lattice_mat)
-LATTICE_Y = FRONT + 0.075
-for name, outline in (("Hexagon window", hexagon), ("Fan window", fan)):
-    cut(front, solid(prism(name + " cut", offset(outline, 0.095), FRONT - 0.5, FRONT + 0.7, plaster_mat)))
-    inner = outline
-    sleeve(name + " reveal", inner, FRONT - 0.03, 5.172, mould_mat)
-    moulding(name + " rim", inner, offset(outline, 0.09), 0.03, mould_mat)
-    # A flat bar frames the lattice inside the reveal.
-    for a, b in zip(inner, inner[1:] + inner[:1]):
-        bars.strut((a[0], LATTICE_Y, a[1]), (b[0], LATTICE_Y, b[1]), 0.04, 0.045)
-
-
-def crack(cell, depth):
-    """Ice-crack lattice: split a pane with a bar between two of its sides, and each part again."""
-    area = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(cell, cell[1:] + cell[:1]))) / 2
-    if depth == 0 or area < 0.05:
-        return
-    sides = len(cell)
-    lengths = [math.dist(cell[i], cell[(i + 1) % sides]) for i in range(sides)]
-    first = max(range(sides), key=lambda i: lengths[i])
-    second = max((i for i in range(sides) if i != first and (i + 1) % sides != first and (first + 1) % sides != i), key=lambda i: lengths[i], default=None)
-    if second is None:
-        second = (first + 1) % sides
-    i, j = sorted((first, second))
-    on = lambda k: tuple(cell[k][c] + (cell[(k + 1) % sides][c] - cell[k][c]) * rng.uniform(0.32, 0.68) for c in (0, 1))
-    p, q = on(i), on(j)
-    bars.strut((p[0], LATTICE_Y, p[1]), (q[0], LATTICE_Y, q[1]), 0.036, 0.036)
-    crack([p] + cell[i + 1:j + 1] + [q], depth - 1)
-    crack([q] + cell[j + 1:] + cell[:i + 1] + [p], depth - 1)
-
-
-crack(list(hexagon), 5)
-# The fan window keeps its ribs and two hoops, like the sticks and guards of a folding fan.
-for radius in (FAN_IN + 0.24, FAN_IN + 0.48):
-    for k in range(8):
-        a, b = fan_arc(radius, k, 8), fan_arc(radius, k + 1, 8)
-        bars.strut((a[0], LATTICE_Y, a[1]), (b[0], LATTICE_Y, b[1]), 0.034, 0.034)
-for k in range(1, 6):
-    a, b = fan_arc(FAN_IN + 0.02, k, 6), fan_arc(FAN_OUT - 0.02, k, 6)
-    bars.strut((a[0], LATTICE_Y, a[1]), (b[0], LATTICE_Y, b[1]), 0.034, 0.034)
-
-# The dado crosses the front wall either side of the gate, under the windows.
-beside = lambda z: 2.44 if z < THRESHOLD + 0.02 else math.sqrt((RIM + 0.005) ** 2 - (z - GATE_Z) ** 2) + 0.006
-for sign in (-1, 1):
-    levels = DADO_LEVELS[1:]
-    verts = [(sign * (beside(z) + (HALF - 0.006 - beside(z)) * k / 6), FRONT - 0.016, z) for z in levels for k in range(7)]
-    faces = [(j * 7 + k, j * 7 + k + 1, (j + 1) * 7 + k + 1, (j + 1) * 7 + k) for j in range(len(levels) - 1) for k in range(6)]
-    face(mesh("Brick dado", verts, faces, brick_mat), lambda c: (c.x, 0, c.z))
-    soup(mould_mat).span((sign * (beside(DADO + 0.045) + 0.004), FRONT - 0.04, DADO - 0.012), (sign * (HALF - 0.04), FRONT - 0.004, DADO + 0.05), 4)
-    soup(mould_mat).span((sign * 2.46, FRONT - 0.03, 0.004), (sign * (HALF - 0.03), FRONT - 0.018, 0.10), 4)
-
-# The timber rail of the side walls returns along the front wall as far as the gate's rim.
-for sign in (-1, 1):
-    soup(beam_mat).span((sign * 2.58, FRONT - 0.036, RAIL_LOW), (sign * (HALF - 0.04), FRONT - 0.004, RAIL_HIGH), 4)
-
-# The name board over the gate: gold characters on black lacquer in a gilt frame, leaning out.
-BOARD_Z, BOARD_W, BOARD_H = 5.10, 2.36, 0.80
-BOARD_AT = Vector((0, FRONT - 0.09, BOARD_Z))
-tilt = Matrix.Rotation(math.radians(7), 3, "X")
-soup(board_mat).box(BOARD_AT, (BOARD_W, 0.04, BOARD_H), tilt)
-edge = soup(lacquer_mat)
-for z in (-1, 1):
-    edge.box(BOARD_AT + tilt @ Vector((0, -0.012, z * (BOARD_H / 2 + 0.032))), (BOARD_W + 0.13, 0.07, 0.065), tilt)
-    soup(gold_mat).box(BOARD_AT + tilt @ Vector((0, -0.026, z * (BOARD_H / 2 - 0.035))), (BOARD_W - 0.07, 0.008, 0.014), tilt)
-for x in (-1, 1):
-    edge.box(BOARD_AT + tilt @ Vector((x * (BOARD_W / 2 + 0.032), -0.012, 0)), (0.065, 0.07, BOARD_H - 0.004), tilt)
-    soup(gold_mat).box(BOARD_AT + tilt @ Vector((x * (BOARD_W / 2 - 0.035), -0.026, 0)), (0.014, 0.008, BOARD_H - 0.09), tilt)
-for k in range(len(BOARD)):
-    calligraphy(BOARD[k], BOARD_AT + tilt @ Vector(((k - (len(BOARD) - 1) / 2) * 0.70, -0.028, 0.0)), 0.60, (0, 0, 0), gold_mat, lean=math.radians(7))
-
-# --- The rear gable behind the sitter: the landscape scroll and its couplet ----------------------
-gable("Lime plaster rear", REAR, REAR - 0.12, plaster_mat)
-plane("Brick dado", (0, REAR + 0.016, 0), (1, 0, 0), cuts(-HALF + 0.03, HALF - 0.03, 0.45, 0.0, 0.0)[1:-1], (0, 0, 1), DADO_LEVELS[1:], brick_mat, (0, 1, 1))
-soup(mould_mat).span((-HALF + 0.04, REAR + 0.004, DADO - 0.012), (HALF - 0.04, REAR + 0.04, DADO + 0.05), 16)
-soup(mould_mat).span((-HALF + 0.03, REAR + 0.018, 0.004), (HALF - 0.03, REAR + 0.03, 0.10), 16)
 # The scroll: the painting between z 1.28 and 2.20 where the texture lays it, silk above and below.
 soup(mount_mat).span((-0.44, REAR + 0.008, 1.085), (0.44, REAR + 0.02, 2.645), 4)
 plane("Landscape scroll", (0, REAR + 0.03, 0), (1, 0, 0), [-0.36, -0.18, 0.0, 0.18, 0.36], (0, 0, 1), [1.28, 1.51, 1.74, 1.97, 2.20], picture_mat, (0, 1, 1.7))
@@ -758,12 +537,7 @@ for sign in (-1, 1):
                 for dx in (-1, 1):
                     joinery.box((x + dx * (LEAF - 0.134) * 3 / 8, y + 0.012, z), ((LEAF - 0.134) / 4 - 0.03, 0.024, 0.026))
 
-# --- Lanterns from the beams, and a standing lamp by the bed -------------------------------------
-palace_lantern((0, FRAMES[0], 3.80), main_soffit(0), 12.0)
-for sign in (-1, 1):
-    for y in FRAMES:
-        palace_lantern((sign * 3.58, y, 2.86), main_soffit(3.58))
-LAMP = Vector((-1.98, -1.92, 0))
+LAMP = Vector((-2.28, -1.86, 0))
 stand, shade = soup(zitan_mat), soup(lamp_mat)
 # A palace floor lamp: crossed feet braced to the post, a tray, and a square lantern that widens
 # upward under a little hipped roof with a tassel at each corner.
@@ -798,7 +572,7 @@ for sx in (-1, 1):
 for dx, dy in ((0.36, 0.10), (-0.20, 0.34), (0.10, -0.30)):
     glow("Standing lamp light", LAMP + Vector((dx, dy, 1.58)), 16, LANTERN, 0.1)
 
-# --- Port wall: a round fan and a folding fan, mounted and framed, over the painting table -------
+# Two framed fan paintings hang on the return beside the lamp.
 def framed(sign, y, z, wide, tall):
     """A hardwood frame with a silk mount on a side wall."""
     x = sign * HALF
@@ -810,7 +584,7 @@ def framed(sign, y, z, wide, tall):
 
 ART_X, RIGHT, RISE, OUT = -HALF + 0.03, Vector((0, 1, 0)), Vector((0, 0, 1)), Vector((1, 0, 0))
 # The round fan: a clump of orchid leaves and two flowers.
-FAN_Y, FAN_Z = 3.12, 1.80
+FAN_Y, FAN_Z = -1.34, 1.89
 framed(-1, FAN_Y, FAN_Z, 0.50, 0.46)
 plate("Round fan", [(FAN_Y + 0.205 * math.cos(k * TAU / 18), FAN_Z + 0.205 * math.sin(k * TAU / 18)) for k in range(18)], -HALF + 0.021, -HALF + 0.026, paper_mat)
 root = Vector((ART_X, FAN_Y - 0.05, FAN_Z - 0.135))
@@ -821,7 +595,7 @@ for a in (-0.9, -0.2, 0.6):
     blade(ink_mat, root + Vector((0, 0.015, 0.16)), RIGHT * math.sin(a + 0.4) + RISE * math.cos(a + 0.4), RIGHT * math.cos(a + 0.4) - RISE * math.sin(a + 0.4), 0.045, OUT, 0.22)
 soup(crimson_mat).box((ART_X - 0.001, FAN_Y + 0.11, FAN_Z - 0.085), (0.003, 0.024, 0.024))
 # The folding fan: a branch of plum in flower.
-LEAF_Y, LEAF_Z = 3.98, 1.80
+LEAF_Y, LEAF_Z = -0.56, 1.89
 framed(-1, LEAF_Y, LEAF_Z, 0.66, 0.46)
 pivot = (LEAF_Y, LEAF_Z - 0.245)
 arc = lambda radius, k, n: (pivot[0] + radius * math.sin(math.radians(-50 + 100 * k / n)), pivot[1] + radius * math.cos(math.radians(-50 + 100 * k / n)))
@@ -845,18 +619,6 @@ for sy in (-1, 1):
 calligraphy(MOTTO, (HALF - 0.032, SCROLL_Y - 0.435, SCROLL_Z), 0.25, (0, 0.29, 0), ink_mat, -math.pi / 2)
 soup(crimson_mat).box((HALF - 0.029, SCROLL_Y + 0.59, SCROLL_Z - 0.10), (0.003, 0.03, 0.03))
 
-# --- The qin on the starboard wall ----------------------------------------------------------------
-QIN_Y, QIN_X = 1.62, HALF - 0.05
-half = [(0.066, 1.24), (0.072, 1.30), (0.088, 1.50), (0.074, 1.54), (0.074, 1.70), (0.092, 1.74), (0.102, 2.12), (0.086, 2.18), (0.086, 2.40), (0.070, 2.46)]
-plate("Qin", [(QIN_Y + y, z) for y, z in half] + [(QIN_Y - y, z) for y, z in reversed(half)], QIN_X - 0.03, QIN_X + 0.022, qin_mat)
-soup(string_mat).box((QIN_X - 0.038, QIN_Y, 1.82), (0.008, 0.062, 1.04))
-soup(zitan_mat).box((QIN_X - 0.038, QIN_Y, 2.355), (0.014, 0.15, 0.022))
-for k in range(13):
-    soup(pearl_mat).stud((QIN_X - 0.031, QIN_Y - 0.058, 1.36 + 0.92 * (k / 12) ** 0.9), 0.009, (-1, 0, 0))
-soup(zitan_mat).rod((QIN_X + 0.04, QIN_Y, 2.56), (QIN_X - 0.05, QIN_Y, 2.57), 0.012, 5)
-soup(ochre_mat).run([(QIN_X - 0.035, QIN_Y, 2.565), (QIN_X - 0.035, QIN_Y, 2.46)], 0.008, 4)
-tassel((QIN_X - 0.045, QIN_Y, 1.27), 0.85)
-
 # --- Armchairs and a tea table in the rear starboard bay -----------------------------------------
 FACE_PORT = Matrix.Rotation(-math.pi / 2, 3, "Z")
 for y in (-1.80, -0.72):
@@ -866,62 +628,14 @@ soup(pear_mat).box((4.12, -1.26, 0.22), (0.30, 0.32, 0.02))
 porcelain((4.10, -1.20, 0.706), [(0.03, 0), (0.05, 0.015), (0.055, 0.05), (0.04, 0.062), (0.012, 0.075), (0.016, 0.09)], white_mat, ((0.25, 0.6),), cobalt_mat, 10)
 soup(white_mat).spin((4.08, -1.38, 0.706), [(0.018, 0), (0.033, 0.04), (0.035, 0.045)], 8)
 
-# --- A folding screen of ink bamboo across the rear port corner ----------------------------------
-corner = Vector((-4.34, -0.72, 0))
-heading = math.radians(-45)
-for k in range(4):
-    angle = heading + math.radians(28 if k % 2 == 0 else -28)
-    run = Vector((math.cos(angle), math.sin(angle), 0)) * 0.50
-    turn = Matrix.Rotation(angle, 3, "Z")
-    mid = corner + run / 2
-    face_out = turn @ Vector((0, 1, 0))
-    if face_out.dot(Vector((1, 1, 0))) < 0:
-        face_out = -face_out
-    frame = soup(zitan_mat)
-    for z in (0.10, 0.52, 1.76):
-        frame.box(mid + Vector((0, 0, z)), (0.50 - 0.086, 0.032, 0.04), turn)
-    for t in (0.04, 0.96):
-        frame.box(corner + run * t + Vector((0, 0, 0.90)), (0.04, 0.034, 1.78), turn)
-    frame.box(mid + Vector((0, 0, 0.31)), (0.40, 0.014, 0.37), turn)
-    soup(paper_mat).box(mid + Vector((0, 0, 1.14)), (0.412, 0.012, 1.19), turn)
-    # Ink bamboo on the silk: jointed stalks, and leaves hanging in sprays from the upper joints.
-    brush = soup(ink_mat)
-    across = turn @ Vector((1, 0, 0))
-    silk = lambda u, z: mid + face_out * 0.0085 + across * u + Vector((0, 0, z))
-    for stalk in range(1 + k % 2):
-        foot, lean = rng.uniform(-0.10, 0.10), rng.uniform(-0.10, 0.10)
-        rise = across * math.sin(lean) + Vector((0, 0, math.cos(lean)))
-        upright = Matrix((across, face_out, rise)).transposed()
-        joints = 4 + (k + stalk) % 2
-        for joint in range(joints):
-            wide = 0.020 - 0.003 * joint
-            brush.box(silk(foot, 0.60) + rise * (0.105 + joint * 0.20), (wide, 0.003, 0.188), upright)
-            if joint >= joints - 3:
-                knot = silk(foot, 0.60) + rise * (joint + 1) * 0.20
-                side = 1 if (joint + stalk) % 2 else -1
-                for fan in (-0.75, -0.2, 0.35, 0.95)[:3 + joint % 2]:
-                    angle = fan + side * 0.55 + rng.uniform(-0.12, 0.12)
-                    length = rng.uniform(0.13, 0.18)
-                    way = across * math.sin(angle) - Vector((0, 0, math.cos(angle)))
-                    flank = across * math.cos(angle) + Vector((0, 0, math.sin(angle)))
-                    start = knot + across * side * 0.02
-                    blade = [start, start + way * length * 0.4 + flank * length * 0.10, start + way * length, start + way * length * 0.4 - flank * length * 0.10]
-                    if (blade[1] - blade[0]).cross(blade[2] - blade[0]).dot(face_out) < 0:
-                        blade.reverse()
-                    brush.add(blade, [(0, 1, 2, 3)])
-    corner = corner + run
-
-# --- A footstool before the bed ------------------------------------------------------------------
-hoof_table(pear_mat, (0, -1.25, 0.004), (1.0, 0.26, 0.13), UP, 0.045, waist=False, hump=False, top=0.03, apron=0.035)
-
-# --- Port side: the painting table, a drum stool and the curio shelf ------------------------------
+# --- Port side: the painting table, the curio shelf ------------------------------
 room("West wall | scholar's studio painting table")
 ALONG = Matrix.Rotation(math.pi / 2, 3, "Z")
 TABLE = 0.82
-hoof_table(pear_mat, (-4.04, 3.55, 0.004), (1.76, 0.68, TABLE - 0.004), ALONG, 0.06)
-top = lambda x, y, z=0.0: (x, y, TABLE + z)
+hoof_table(pear_mat, (-4.11, 3.55, 0.004), (1.76, 0.59, TABLE - 0.004), ALONG, 0.06)
+top = lambda x, y, z=0.0: (-4.11 + (x + 4.04) * 0.85, y, TABLE + z)
 # A sheet under paperweights with a spray of bamboo begun on it.
-soup(paper_mat).box(top(-4.00, 3.52, 0.004), (0.46, 0.72, 0.006))
+soup(paper_mat).box(top(-4.00, 3.52, 0.004), (0.41, 0.72, 0.006))
 for y in (3.20, 3.84):
     soup(zitan_mat).box(top(-4.00, y, 0.016), (0.34, 0.03, 0.018))
 for k in range(5):
@@ -961,19 +675,12 @@ for k in range(5):
     soup(bamboo_mat).rod(top(-4.26, y, 0.35), top(-4.26, y, 0.35 - tall), 0.007, 5)
     soup(paper_mat if k % 2 else ink_mat).rod(top(-4.26, y, 0.35 - tall), top(-4.26, y, 0.30 - tall), 0.010, 5, 0.002)
 # Rolled paintings wait at the window end.
-for at, turn_by, length in (((-4.16, 4.34, 0.032), 0.10, 0.50), ((-4.06, 4.37, 0.032), -0.14, 0.44), ((-4.11, 4.355, 0.086), 0.0, 0.40)):
+for at, turn_by, length in (((-4.16, 4.34, 0.032), 0.10, 0.345), ((-4.06, 4.37, 0.032), -0.14, 0.38), ((-4.11, 4.355, 0.086), 0.0, 0.40)):
     way = Vector((math.cos(turn_by), math.sin(turn_by), 0)) * length / 2
     soup(paper_mat).rod(Vector(top(*at)) - way, Vector(top(*at)) + way, 0.028, 7)
     soup(indigo_mat).rod(Vector(top(*at)) - way * 0.15, Vector(top(*at)) + way * 0.15, 0.030, 7)
-# A porcelain drum stool stands ready at the table.
-porcelain((-3.53, 3.52, 0.004), [(0.13, 0), (0.17, 0.06), (0.195, 0.18), (0.195, 0.28), (0.17, 0.40), (0.13, 0.46)], white_mat, ((0.08, 0.2), (0.78, 0.92)), cobalt_mat, 12)
-for k in range(12):
-    a = k * TAU / 12
-    for z in (0.10, 0.38):
-        soup(cobalt_mat).stud((-3.53 + 0.186 * math.cos(a), 3.52 + 0.186 * math.sin(a), z), 0.014, (math.cos(a), math.sin(a), 0))
-
 # The curio shelf: a cupboard below, uneven pigeonholes above.
-SHELF_Y, SHELF_W, SHELF_X, SHELF_D, SHELF_H = 0.36, 1.64, -4.26, 0.36, 2.05
+SHELF_Y, SHELF_W, SHELF_X, SHELF_D, SHELF_H = 0.36, 1.64, -4.22, 0.36, 2.05
 case = soup(pear_mat)
 board = 0.032
 
@@ -1042,7 +749,7 @@ soup(zitan_mat).box(Vector(shelf(0.78, 1.50)) + Vector((-0.02, 0, 0.02)), (0.10,
 room("East wall | herbalist altar table")
 adopt_planter()
 dark = soup(zitan_mat)
-T0, T1, TX0, TX1 = 2.66, 4.46, 3.74, 4.42
+T0, T1, TX0, TX1 = 2.66, 4.46, 3.812, 4.43
 dark.span((TX0, T0, BENCH - 0.04), (TX1, T1, BENCH), 5)
 for y, sign in ((T0, -1), (T1, 1)):
     # Everted flanges curl up at both ends like the eaves of a roof.
@@ -1092,7 +799,7 @@ for twig in twigs:
 
 # --- Where the hearth stood: a tall flower stand with a penjing pine -----------------------------
 room("Kettle")
-STAND = (3.96, 0.94)
+STAND = (4.11, 0.94)
 hoof_table(zitan_mat, (STAND[0], STAND[1], 0.004), (0.38, 0.38, 1.02), UP, 0.042, hump=False)
 for sx in (-1, 1):
     soup(zitan_mat).box((STAND[0] + sx * 0.149, STAND[1], 0.20), (0.026, 0.25, 0.026))
@@ -1151,20 +858,16 @@ books((KANG[0] - 0.15, KANG[1] + 0.06, KANG[2] + 0.262), Matrix.Rotation(0.2, 3,
 
 # --- Light for the bake ---------------------------------------------------------------------------
 room(None)
-# Overcast daylight pours through the moon gate, level and a little down onto the floor bricks;
-# kept gentle, so the lanterns still show on the plaster.
-window_light("Garden daylight", (0, FRONT - 0.28, GATE_Z + 0.2), (4.0, 3.6), 330, DAYLIGHT, (math.radians(-82), 0, 0))
-window_light("Garden sky", (0, FRONT - 0.28, 3.3), (3.4, 1.4), 100, (0.78, 0.88, 1.0), (math.radians(-62), 0, 0))
-# The gate also glows sideways: cool light that is strong on the side walls beside it and fades
-# toward the rear of the room.
-glow("Moon gate glow", (0, FRONT - 0.12, GATE_Z + 0.65), 420, (0.80, 0.90, 1.0), 0.9)
-# The leak windows throw their own smaller light along the side walls.
-for x, z in ((HEX_AT[0], HEX_AT[1]), (FAN_AT[0], 2.0)):
-    window_light("Leak window light", (x, FRONT - 0.22, z), (0.9, 0.8), 45, DAYLIGHT, (math.radians(-86), 0, 0))
-
-# What the pale floor and walls throw back: a soft light up into the roof, and one onto the
-# front wall, which the daylight itself never reaches.
-window_light("Floor bounce", (0, 1.4, 0.5), (6.0, 5.0), 110, (0.92, 0.94, 1.0), (math.radians(180), 0, 0))
-window_light("Room bounce", (0, 0.2, 2.5), (6.5, 3.2), 120, (0.95, 0.95, 0.97), (math.radians(90), 0, 0))
+# Sunset over the opening, diffuse sky along the two open sides. A wide
+# overhead bounce keeps the ceiling legible when the film dims the room.
+window_light("Low sun", (1.6, 6.24, 4.04), (1.2, 1.3), 665, (1.0, 0.72, 0.45),
+             (math.radians(-59), 0, math.radians(-12)))
+window_light("Open sky", (0, 4.93, 3.38), (5.3, 2.42), 475, (1.0, 0.91, 0.77), (math.radians(-74), 0, 0))
+for sign in (-1, 1):
+    window_light("Lake bounce", (sign * 4.81, 2.48, 2.36), (4.24, 2.58), 255, (0.74, 0.89, 0.96),
+                 (math.radians(-80), 0, -sign * math.pi / 2))
+window_light("Floor bounce", (0, 1.6, 0.44), (6.0, 5.0), 215, (1.0, 0.78, 0.59), (math.pi, 0, 0))
+window_light("Study light", (0, 0.53, 2.82), (6.0, 2.22), 106, (1.0, 0.90, 0.76))
+window_light("Room bounce", (0, 0.18, 2.5), (6.5, 3.2), 158, (0.98, 0.85, 0.72), (math.pi / 2, 0, 0))
 
 finish("scholar_studio")

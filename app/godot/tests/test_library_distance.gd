@@ -6,8 +6,11 @@ var failures: Array[String] = []
 var directory := ProjectSettings.globalize_path("res://../../build/output/library-distance/" + str(Time.get_ticks_usec()))
 
 class DistanceMain extends "res://scripts/main.gd":
+	var simulate_headset := true
 	var test_ray: Variant
 	var move_pose := Transform3D.IDENTITY
+	func _configure_library_distance(preview: bool) -> void:
+		super._configure_library_distance(preview and not simulate_headset)
 	func _ray(_hand: String) -> Variant: return test_ray
 	func _move_pose(_hand: String) -> Variant: return move_pose
 
@@ -17,8 +20,9 @@ func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok: failures.append(message)
 
-func make_main(path: String) -> DistanceMain:
+func make_main(path: String, simulate_headset := true) -> DistanceMain:
 	var main := DistanceMain.new(); main.settings_path = path
+	main.simulate_headset = simulate_headset
 	root.add_child(main); main.set_process(false); main.report_timer.stop()
 	main.video.set_process(false); main.photo.set_process(false)
 	main.recent_menu.set_process(false); main.video_menu.set_process(false); main.photo_menu.set_process(false)
@@ -30,6 +34,11 @@ func make_main(path: String) -> DistanceMain:
 
 func distance(main: Node3D) -> float:
 	return main.recent_menu.to_global(main.recent_menu.panel_centre()).distance_to(main._head_pose().origin)
+
+func opening_depth(main: DistanceMain) -> float:
+	# The first toggle lays out the sidebar after placement, shifting the panel centre
+	# 13 cm sideways in the same plane. Measure that plane before the first recenter.
+	return main.recent_menu.to_local(main._head_pose().origin).z
 
 func begin_move(main: DistanceMain, hand: String, menu: Node3D) -> void:
 	var head: Transform3D = main._head_pose()
@@ -132,8 +141,36 @@ func migrate_saved_distance() -> void:
 		check(is_equal_approx(distance(restarted), expected), "The next startup keeps the recovered or valid distance")
 		restarted.queue_free(); await process_frame
 
+func default_distance() -> void:
+	var path := directory.path_join("default-distance.cfg")
+	var config := ConfigFile.new()
+	config.set_value("appearance", "background", "dark")
+	config.save(path)
+	var main := make_main(path, false)
+	check(is_equal_approx(opening_depth(main), 1.4), "Desktop preview keeps the original library distance")
+	main.queue_free(); await process_frame
+	main = make_main(path)
+	check(is_equal_approx(opening_depth(main), 2.0), "Every headset opens the library at two metres")
+	verify_recenter(main, 2.0)
+	check(not main.settings.has_section_key("ui", "library_distance"), "Opening and recentering do not save a manual preference")
+	main.settings.set_value("ui", "library_distance", "invalid")
+	check(is_equal_approx(main._library_distance(), 2.0), "Invalid distances fall back to the headset default")
+	main.queue_free(); await process_frame
+	for value in [1.4, 2.6, 5.0]:
+		config.set_value("ui", "library_distance", value)
+		config.save(path)
+		main = make_main(path)
+		var expected: float = value if value <= 4.0 else 2.0
+		check(is_equal_approx(opening_depth(main), expected), "Headsets keep manual distances including the former default")
+		main._recenter()
+		check(is_equal_approx(distance(main), expected), "Recenter restores the saved panel radius")
+		var saved := ConfigFile.new(); saved.load(path)
+		check(is_equal_approx(float(saved.get_value("ui", "library_distance", 0)), expected), "Obsolete distances migrate to the headset default on disk")
+		main.queue_free(); await process_frame
+
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(directory)
+	await default_distance()
 	for hand in ["left_hand", "right_hand"]:
 		var path := directory.path_join(hand + ".cfg")
 		var config := ConfigFile.new()
@@ -142,7 +179,7 @@ func run() -> void:
 		config.save(path)
 		var main := make_main(path)
 		main.xr_camera.transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0)); main._place_menu(main.recent_menu)
-		check(is_equal_approx(distance(main), Main.LIBRARY_DISTANCE_DEFAULT), "New settings use the existing default distance")
+		check(is_equal_approx(distance(main), 2.0), "Headsets place the library centre two metres from the viewer")
 		push_menu(main, hand, main.recent_menu)
 		var radius := distance(main)
 		check(radius > 2.3 and is_equal_approx(main._library_distance(), radius), "Grip plus the same-hand stick remembers the actual main-panel distance")

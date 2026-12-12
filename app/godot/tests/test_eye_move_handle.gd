@@ -66,7 +66,35 @@ func run() -> void:
 	library.visible = true; library.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -2)); library.refresh()
 	await process_frame
 	app._update_eye_move_handle()
-	check(not app.eye_move_handle.visible, "A controller or a hand's own ray gets no dot")
+	check(not app.eye_move_handle.visible, "A controller has its grip and gets no dot")
+	# A bare hand pointing by itself has no grip either: the dot is its way to move the panel.
+	app.hand_pointers["right_hand"].source = "hand"
+	app.aim = [EYE, Vector3.RIGHT]
+	app._update_eye_move_handle()
+	check(app.eye_move_handle.visible and app.eye_move_handle.menu == library, "A bare hand with its own ray gets the dot")
+	app.aim = toward(app.eye_move_handle.global_position)
+	app._update_eye_move_handle()
+	var own_before: Vector3 = library.global_position
+	app.hand_pointers["right_hand"].down = true; app.hand_pointers["right_hand"].ray = app.aim
+	app._dispatch_hand_input({"right_hand": {"pressed": true, "down": true, "source": "hand", "tracked": true}})
+	check(app.interface_move.capture.get("eye_handle", false), "and its pinch on the dot holds the panel")
+	app.aim = [EYE, (app.aim[1] as Vector3).rotated(Vector3.UP, deg_to_rad(-15)).normalized()]
+	app.hand_pointers["right_hand"].ray = app.aim
+	app._update_interface_move(); app._update_eye_move_handle()
+	check(library.global_position.x > own_before.x + 0.2, "which follows the hand's ray")
+	app.hand_pointers["right_hand"].down = false
+	app._update_eye_move_handle()
+	check(app.interface_move.capture.is_empty(), "to the pinch's end")
+	# Hands locked out (the browser's hand lock): nothing could take the dot, so none is shown.
+	app.hand_lock.release_guards["right_hand"] = true
+	app._update_eye_move_handle()
+	check(app.hand_lock.blocked("right_hand") and not app.eye_move_handle.visible, "Locked hands get no dot (blocked %s)" % app.hand_lock.blocked("right_hand"))
+	app.hand_lock.release_guards.clear()
+	app._update_eye_move_handle()
+	check(app.eye_move_handle.visible, "and it is back when they are unlocked")
+	app.hand_pointers["right_hand"].source = "none"
+	library.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -2)); library.refresh()
+	await process_frame
 	app.gaze_pinch.state = Gaze.ON; app.gaze_pinch._gaze_reported = true
 	app.gaze_pinch._driving = {"left_hand": true, "right_hand": true}
 	app.gaze_pinch._minute = Gaze._fresh_minute()

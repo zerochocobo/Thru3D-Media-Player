@@ -37,6 +37,41 @@ var finished_at := -1.
 var foes: Array[Visitor] = []
 var sparks: Array[Spark] = []
 var results := PackedInt32Array([0,0,0,0,0,0])
+var figures: MultiMeshInstance3D
+var plumage: ShaderMaterial
+
+func clear_draw() -> void:
+	if not is_instance_valid(figures): return
+	var ink:=figures.get_parent() as Brush
+	if ink: ink.inks.erase(plumage)
+	figures.hide()
+	figures.queue_free()
+	figures=null
+	plumage=null
+
+func _mount(ink: Brush) -> void:
+	if is_instance_valid(figures): return
+	var meshes: MeshLibrary=load("res://environments/magic_cottage/apparition_props.res")
+	var flock:=MultiMesh.new()
+	flock.transform_format=MultiMesh.TRANSFORM_3D
+	flock.use_custom_data=true
+	flock.use_colors=true
+	flock.mesh=meshes.get_item_mesh(3+breed)
+	flock.instance_count=MAX_ON_SCREEN
+	for i in MAX_ON_SCREEN: flock.set_instance_color(i,Color.WHITE)
+	flock.visible_instance_count=0
+	flock.custom_aabb=AABB(Vector3(-5,0,-6),Vector3(10,4,6))
+	plumage=ShaderMaterial.new()
+	plumage.shader=preload("apparition_props.gdshader")
+	plumage.set_shader_parameter("subject",3+breed)
+	var level: Variant=ink.inks[0].get_shader_parameter("room_light")
+	if level!=null: plumage.set_shader_parameter("room_light",level)
+	ink.inks.append(plumage)
+	figures=MultiMeshInstance3D.new()
+	figures.multimesh=flock
+	figures.material_override=plumage
+	figures.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ink.add_child(figures)
 
 func _init(style: Foe,audio: Sound) -> void:
 	breed=style
@@ -145,72 +180,73 @@ func chain(foe: Visitor) -> PackedVector3Array:
 	return points
 
 func draw(ink: Brush) -> void:
-	if finished_at>=0. and time-finished_at>2.8: return
-	for s in [-1.,1.]:
+	if finished_at>=0. and time-finished_at>2.8:
+		clear_draw()
+		return
+	_mount(ink)
+	plumage.set_shader_parameter("age",time)
+	figures.multimesh.visible_instance_count=foes.size()
+	for s: float in [-1.,1.]:
 		var gate := Vector3(3.5*s,1.99,-4.85)
 		for i in 3:
 			var index: int = [0,3,4][i] if s<0. else [1,2,5][i]
-			var p := gate+Vector3((i-1)*.15,.66,.02)
+			var p := gate+Vector3((i-1)*.15,.66-absf(i-1.)*.047,.02)
 			var colour := WIND if results[index]==0 else BRASS if results[index]==1 else DUSK
-			ink.jewel(p,Vector3(.031,.061,.023),colour)
-			if results[index]==1: ink.halo(p,.13,BRASS)
+			var axis:=Basis(Vector3.BACK,(1-i)*.24)
+			ink.jewel(p,Vector3(.036,.061,.023),colour,axis)
+			ink.jewel(p+Vector3.BACK*.021,Vector3(.018,.039,.013),PEARL if results[index]==1 else DUSK,axis)
+			if results[index]==1: ink.glint(p+Vector3.BACK*.038,.18,BRASS)
 		if finished_at>=0.:
 			var hue := BRASS if hits>=GOAL else WIND
 			var since := time-finished_at
-			ink.hoop(gate,Vector3.BACK,.25+.20*minf(1.,since),hue)
+			var fade:=1.-smoothstep(1.6,2.8,since)
+			var bloom:=smoothstep(.0,.54,since)
+			ink.wave(gate,Basis.IDENTITY,.28+.27*bloom,Color(hue,fade),s*since*.44,true)
 			if hits>=GOAL:
-				for k in 4:
-					var a:=k*TAU/4.
-					ink.line(gate+Vector3(cos(a),sin(a),0)*.28,gate+Vector3(cos(a+PI*.5),sin(a+PI*.5),0)*.28,.013,BRASS)
+				for k in 8:
+					var a:=k*TAU/8.-s*since*.15
+					var d:=Vector3(cos(a),sin(a),0.)
+					ink.streak(gate+d*.08,gate+d*(.35 if k%2 else .49)*bloom,.040,Color(PEARL,fade),.003)
+				ink.glint(gate,.48,Color(hue,fade))
 			continue
 		for foe in foes:
 			var age:=time-foe.born
 			if SIDES[foe.index]!=s or age>1.4: continue
-			ink.hoop(gate,Vector3.BACK,.31+.085*sin(age*PI/1.4),WIND)
-			ink.halo(gate,.65*(1.-age/1.4),WIND)
+			var flash:=sin(age*PI/1.4)
+			ink.wave(gate,Basis.IDENTITY,.31+.17*flash,Color(WIND,flash),s*age,true)
+			ink.halo(gate,.75,Color(WIND,flash*.73))
+			for k in 14:
+				var angle:=k*TAU/14.+age*s*(1.3 if k%2 else 2.4)
+				var tip:=gate+Vector3(cos(angle),sin(angle),.24*age)*(.28+.14*flash+.066*sin(k*3.44+age*5.))
+				ink.glint(tip,.083*flash,WIND if k%3 else PEARL)
 			break
-	for foe in foes: draw_foe(ink,foe)
+	for i in foes.size(): draw_foe(ink,foes[i],i)
 	for spark in sparks:
-		var u := (time-spark.born)/.60
-		for i in 7:
-			var a := TAU*i/7.
-			var d:=Vector3(cos(a),sin(a),.28*sin(a*3.))
-			ink.line(spark.point+d*(.06+u*.36),spark.point+d*(.14+u*.36),.018*(1.-u),BRASS)
-		ink.halo(spark.point,.54*(1.-u),PEARL)
+		var u := clampf((time-spark.born)/.60,0.,1.)
+		var tone: Color=[Color("#ff7943"),JADE_LIGHT,WIND][breed]
+		ink.wave(spark.point,Basis.IDENTITY,.16+.5*smoothstep(0.,1.,u),Color(tone,.78*(1.-u)),u)
+		ink.glint(spark.point,.96*(1.-u)*(1.-u),PEARL)
+		for i in 22:
+			var a := TAU*i/22.+.22*sin(4.38*i)
+			var d:=Vector3(cos(a),sin(a),.47*sin(a*3.))*(.45+.23*sin(13.7*i))
+			var q:=spark.point+d*(.15+u*(2.-u))-Vector3.UP*.20*u*u
+			ink.streak(q-d*.24*(1.-u),q,.008,Color(tone,1.-u),.047*(1.-u))
+			if i%3==0: ink.glint(q,.13*(1.-u),PEARL)
 
-func draw_foe(ink: Brush,foe: Visitor) -> void:
-	var p:=foe.position
+const JADE_LIGHT:=Color("#69ffd4")
+
+func draw_foe(ink: Brush,foe: Visitor,index: int) -> void:
+	# Visual banking and wing motion never change the target or its predictive path.
+	var age:=time-foe.born
 	var up:=Vector3.UP if absf(foe.heading.y)<.95 else Vector3.RIGHT
-	var frame:=Basis.looking_at(foe.heading,up)*Basis(Vector3.FORWARD,.15*sin(time*3.+foe.index))
-	frame=frame.scaled_local(Vector3.ONE*foe.size)
-	var body:=Color("#785d91") if breed==Foe.BAT else Color("#297c78") if breed==Foe.SCARAB else Color("#8888aa")
-	var accent:=Color("#f29d8a") if breed==Foe.BAT else BRASS if breed==Foe.SCARAB else WIND
-	ink.jewel(p,Vector3(.088,.095,.17),body,frame)
-	ink.jewel(p-frame.z*.145,Vector3(.084,.084,.086),body,frame)
-	ink.halo(p,.38*foe.size,body)
-	for s in [-1.,1.]:
-		ink.bead(p+frame*Vector3(s*.051,.029,-.214),.021*foe.size,PEARL)
-		var lift:=sin(time*(10. if breed==Foe.BAT else 16. if breed==Foe.SCARAB else 7.)+foe.index)*.14
-		var root:=p+frame*Vector3(s*.062,.025,-.055)
-		var elbow:=p+frame*Vector3(s*.239,.085+lift*.54,-.10)
-		var tip:=p+frame*Vector3(s*(.34 if breed==Foe.SCARAB else .45),lift,.04)
-		if breed==Foe.BAT:
-			var notch:=p+frame*Vector3(s*.24,-.03,.092)
-			ink.wing(root,elbow,notch,body)
-			ink.wing(elbow,tip,notch,DUSK)
-			ink.wing(root,notch,p+frame*Vector3(s*.12,-.06,.18),DUSK)
-			ink.wing(p+frame*Vector3(s*.022,.054,-.16),p+frame*Vector3(s*.083,.18,-.14),p+frame*Vector3(s*.083,.022,-.12),accent)
-		elif breed==Foe.SCARAB:
-			var back:=p+frame*Vector3(s*.17,lift*.7,.18)
-			ink.wing(root,tip,back,accent)
-			ink.wing(root,elbow,tip,PEARL)
-			ink.jewel(p+frame*Vector3(s*.058,.052,.015),Vector3(.07,.067,.16),BRASS,frame)
-		else:
-			ink.wing(root,elbow,tip,body)
-			for j in 3:
-				var end:=p+frame*Vector3(s*(.42-.07*j),lift-.04,.14+.047*j)
-				ink.wing(root,tip,end,WIND if j==1 else body)
-				tip=end
-			ink.wing(root,p+frame*Vector3(s*.04,.035,-.23),p+frame*Vector3(0,0,-.32),BRASS)
-		ink.line(root,elbow,.012*foe.size,accent)
-		ink.line(elbow,tip,.008*foe.size,accent)
+	var frame:=Basis.looking_at(foe.heading,up)*Basis(Vector3.FORWARD,.20*sin(age*2.2+foe.index))
+	var flock:=figures.multimesh
+	flock.set_instance_transform(index,Transform3D(frame.scaled_local(Vector3.ONE*foe.size),foe.position))
+	flock.set_instance_custom_data(index,Color(foe.index*0.153,0,0,0))
+	var accent: Color=[Color("#ff886f"),JADE_LIGHT,WIND][breed]
+	ink.halo(foe.position+frame.z*.09*foe.size,.59*foe.size,Color(accent,.32))
+	# A thin trail of dust separates the moving silhouettes from the dark timber.
+	for j in 9:
+		var u:=fposmod(time*1.56+j*.1111,1.)
+		var q:=path(foe,maxf(0.,age-u*.52))+Vector3(.09*sin(j*6.9+time*2.),-.13*u+.043*cos(j*4.),0.)
+		ink.glint(q,.061*foe.size,Color(accent,.88*sin(u*PI)))

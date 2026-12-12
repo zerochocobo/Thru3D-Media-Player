@@ -52,6 +52,7 @@ func check_persistence(video: Node, path: String) -> void:
 	video.open_local("file:///mirror_2D.mp4", "mirror_2D.mp4")
 	menu._adjustment = "screen"
 	menu.refresh()
+	menu._activate(Menu.SCREEN_ROTATION_GROUP)
 	video.set_screen_rotation(90)
 	var expected_states := [Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN, Vector2i.ZERO]
 	for id in [Menu.MIRROR_HORIZONTAL, Menu.MIRROR_VERTICAL, Menu.MIRROR_HORIZONTAL, Menu.MIRROR_RESET]:

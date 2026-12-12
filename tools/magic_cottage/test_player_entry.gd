@@ -40,6 +40,7 @@ func _run() -> void:
 	if main.cottage==null:
 		await _finish()
 		return
+	await _wait_for_room()
 	main._tick_cottage(.02)
 	main._sync_cinema_screen()
 	var w: Node3D=main.cottage
@@ -144,7 +145,7 @@ func _run() -> void:
 	main._sync_cinema_screen()
 	check(w.film_pose.is_equal_approx(watched) and is_equal_approx(main._cottage_screen.factor,.75),"Screen lock guards rotation and resize inside cottage")
 	main.screen_edit_lock.set_locked(false)
-	_test_arch_reset_and_corners()
+	await _test_arch_reset_and_corners()
 	for hand in ["left_hand","right_hand"]:
 		var p: Vector3=w.room.to_global(w.targets.Jug[0])
 		var origin: Vector3=main.xr_camera.global_position
@@ -186,6 +187,12 @@ func _run() -> void:
 	main.scenery.select("global","dark")
 	for i in 4: await process_frame
 	await _finish()
+
+func _wait_for_room() -> void:
+	for frame in 600:
+		if not main.ShaderWarmup.covering(main.cottage): return
+		await process_frame
+	check(false, "Timed out warming the current room")
 
 func _test_arch_reset_and_corners() -> void:
 	var w: Node3D = main.cottage
@@ -245,28 +252,39 @@ func _test_arch_reset_and_corners() -> void:
 	main._push_screen(.4)
 	main._sync_cottage_film()
 	check(is_equal_approx(film.SEAT.z - (w.room.global_transform.affine_inverse() * main.video.panel.global_transform).origin.z, 5.), "A push held at the far limit never reaches the display")
-	# In a skin the screen stops before that room's own front wall and returns in the attic.
+	# The arch and the largest picture must keep their depth through every style.
+	main._on_setting_changed("cottage_maximum", 160.)
 	main._on_setting_changed("cottage_reset", true)
 	main._sync_cinema_screen()
 	var Skins := preload("res://environments/magic_cottage/skins/catalog.gd")
 	for id in Skins.SKINS:
 		w.set_style(id)
+		await _wait_for_room()
 		main._sync_cinema_screen()
 		var half := Vector3(w.film_size.x, w.film_size.y, 0.) * .5
 		check(w.screen_front.size() == film.FRONT_COLS * film.FRONT_ROWS, "Skin %s knows its front wall" % id)
-		check(w.film_pose.origin.z >= film.front_depth(w.film_pose.origin, half) - .0001 and w.film_pose.origin.z >= film.HOME.origin.z - .0001 and w.film_pose.origin.z < -3.7,
+		check(is_equal_approx(film.opening, w.screen_opening), "The current opening belongs to " + id)
+		if id == "scholar_studio":
+			check(film.opening > 3.806 and is_equal_approx(film.front_depth(film.HOME.origin, Vector3(3.806, 1.75, 0)), film.WALL_STOP),
+				"The rolled scope film fits between both tables")
+			check(film.front_depth(Vector3(1., 1., -4.7), Vector3(3.2, .8, 0)) > film.WALL_STOP,
+				"Moving into the table still engages wall clearance")
+		check(w.film_pose.is_equal_approx(film.HOME) and w.film_pose.origin.z >= film.front_depth(w.film_pose.origin, half) - .0001,
 			"The screen at the arch stands clear of the wall in %s" % id, w.film_pose.origin.z)
-		# The roof of a skin holds a large picture down, and at the usual size leaves it alone.
 		check(w.screen_over.size() == film.FRONT_COLS * film.OVER_ROWS and is_equal_approx(w.film_size.x, 4.5) and is_equal_approx(w.film_pose.origin.y, 1.75),
 			"The usual picture fits under the roof of %s" % id, [w.film_size, w.film_pose.origin])
 		main._on_playback_adjustment("screen_scale", 160.)
 		main._sync_cinema_screen()
 		var top: float = w.film_pose.origin.y + w.film_size.y * .5
-		check(top <= film.headroom(w.film_pose.origin, Vector3.RIGHT, w.film_size.x * .5) - .039 and w.film_pose.origin.y - w.film_size.y * .5 >= .079 and w.film_size.x > 4.5,
+		check(top <= film.headroom(w.film_pose.origin, Vector3.RIGHT, w.film_size.x * .5) - .039 and w.film_pose.origin.y - w.film_size.y * .5 >= .079
+				and is_equal_approx(w.film_size.x, 7.2) and is_equal_approx(w.film_pose.origin.z, film.HOME.origin.z),
 			"The largest picture stays under the roof of %s" % id, [w.film_size, w.film_pose.origin])
-		main._on_playback_adjustment("screen_scale", 100.)
+		main._on_setting_changed("cottage_reset", true)
 		main._sync_cinema_screen()
 	w.set_style("")
+	await _wait_for_room()
 	main._sync_cinema_screen()
+	check(film.opening > film.SKIN_CORNER and is_equal_approx(film.opening, w.models.get_meta("screen_opening")),
+		"Returning from the study restores the observatory's own measured opening")
 	check(w.film_pose.is_equal_approx(film.HOME) and film.at_arch_depth and is_equal_approx(w.film_size.x, 4.5), "Back in the attic the screen is at its arch again", w.film_pose.origin)
 	main._reset_picture()

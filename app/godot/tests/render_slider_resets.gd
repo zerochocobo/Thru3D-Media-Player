@@ -79,6 +79,7 @@ func run() -> void:
 		state.geometry = 0
 	I18n.use("zh"); make_menu(); menu.section = 1; menu._adjustment = "screen"
 	menu.refresh(); await snapshot("video-screen-zh")
+	menu._activate(menu.SCREEN_ROTATION_GROUP); await snapshot("video-rotation-zh")
 	menu._adjustment = ""; menu.refresh(); await snapshot("playback-zh")
 	state.stereo = false; menu.section = 0; menu._depth_open = true; menu.refresh(); await snapshot("video-depth-zh")
 	make_menu(true); state.screen_scale = 2.0; menu._adjustment = "photo_view"; menu.refresh(); await snapshot("photo-zh")

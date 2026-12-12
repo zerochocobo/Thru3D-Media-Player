@@ -354,6 +354,7 @@ internal class MpvVideoBridge(
         val masks = LayerMaskSchedule<JSONObject>() // GL thread
         val masksMayBlend by lazy { !host.memorySaver && LayerMaskSchedule.debugBlend() }
         var maskBlends = 0L // GL thread: draws that mixed two masks
+        var maskVectorDraws = 0L // GL thread: of those, draws that moved the masks along the motion (MaskMotionFields)
         val abAge = if (BuildConfig.RVM_DISTILL_AB && alpha) RvmAbTrace("mask_age_us") else null
         var abMaskCaptureNs = 0L
         var abMaskMixed = false
@@ -747,7 +748,7 @@ internal class MpvVideoBridge(
                                 val quality = host.quality
                                 if (host.layer && (host.debugCopy || host.alphaLayer || quality)) host.copy = runCatching {
                                     LayerCopy(host.layerSurface!!, surfaceWidth, surfaceHeight, host.copyFlip, holdable = host.alphaLayer,
-                                        heldLimit = debugInt("debug.vrpp.layer.held", 8).coerceIn(2, 12),
+                                        heldLimit = debugInt("debug.vrpp.layer.held", LayerCopy.HELD_LIMIT).coerceIn(2, LayerCopy.HELD_LIMIT),
                                         // The output resolution setting caps the compositor window as it caps the RGBA frames.
                                         maxOutputWidth = debugInt("debug.vrpp.layer.window_max", host.maxWidth),
                                         compact = debugProperty("debug.vrpp.layer.compact").let { if (BuildConfig.DEBUG && it.isNotEmpty()) it == "1" else host.memorySaver },
@@ -1569,7 +1570,8 @@ internal class MpvVideoBridge(
                         status.put(if (fanout is LayerCopy) "layer_copy" else "layer_fanout",
                             fanout.stats().put("masks", session.layerMasks).put("audio_delay", session.audioDelay)
                             .put("mask_latency_ms", session.maskLatencyMs).put("masks_in_flight", session.cadence.size)
-                            .put("mask_blends", session.maskBlends).put("mask_interval_ms", session.masks.intervalMs))
+                            .put("mask_blends", session.maskBlends).put("mask_interval_ms", session.masks.intervalMs)
+                            .put("mask_vector_draws", session.maskVectorDraws).put("mask_motion_ms", MaskMotionFields.searchMs))
                     }
                     session.roi?.status()?.forEach { (key, value) -> status.put(key, if (value is List<*>) JSONArray(value) else value) }
                     session.model?.stats()?.forEach { (key, value) -> status.put(key, value) }
@@ -1617,6 +1619,12 @@ internal class MpvVideoBridge(
                     Trace.endSection()
                     if (status.optString("state") == "failed" || status.optBoolean("render_failed")) {
                         val failure = PlaybackFailure.native(status)
+                        // Whether the all-files permission was there when the system refused the file (XUH7N34Y).
+                        if (failure.reason == "file_access_denied") runCatching {
+                            android.util.Log.w("QuestPlayer", "Local file refused: all_files=" +
+                                (if (android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) 1 else 0) +
+                                " sdk=" + android.os.Build.VERSION.SDK_INT)
+                        }
                         // The parser found no MP4 index. Before saying the file is incomplete, look at its
                         // boxes through the same input, off this thread and while the source's reader still exists.
                         // A format nothing recognised: record what its first bytes look like (zero fill,
@@ -1900,9 +1908,12 @@ internal class MpvVideoBridge(
             if (!VideoLayerNative.createImage(MASK_SLOT, maskWidth, maskHeight, 1, false) || VideoLayerNative.acquireImage(MASK_SLOT) <= 0) return
             val edge = alphaEdge
             val nextRect = next?.value?.getJSONArray("model_content_rect")?.let { window -> FloatArray(4) { window.getDouble(it).toFloat() } }
+            // Both masks through one window, and the worker searched the motion between their pictures.
+            val field = if (next != null && nextRect != null && nextRect.contentEquals(rect)) MaskMotionFields.between(token, next.token) else null
             val drawn = VideoLayerNative.drawMask(MASK_SLOT, RenderBridgeNative.alphaTexture(session.renderer, token), rect, layout,
                 session.dims[0], session.dims[1], edge[0], edge[1],
-                next?.let { RenderBridgeNative.alphaTexture(session.renderer, it.token) } ?: 0, nextRect, weight)
+                next?.let { RenderBridgeNative.alphaTexture(session.renderer, it.token) } ?: 0, nextRect, weight,
+                field?.data, field?.width ?: 0, field?.height ?: 0, field?.id ?: 0L)
             if (VideoLayerNative.releaseImage(MASK_SLOT, false) && drawn) {
                 VideoLayerNative.maskDrawn()
                 if (BuildConfig.RVM_DISTILL_AB) {
@@ -1911,6 +1922,7 @@ internal class MpvVideoBridge(
                 }
                 // layerMasks stays the count of masks from the model: a mixed draw is the same two again.
                 if (next == null) session.layerMasks++ else session.maskBlends++
+                if (field != null) session.maskVectorDraws++
                 layerMask = "${session.layerMasks} $maskWidth $maskHeight"
             }
         } finally {
@@ -2362,6 +2374,7 @@ internal class MpvVideoBridge(
         session.host.layer || (session.renderer > 0 && session.owner == EGL14.eglGetCurrentContext())
     private fun retire(session: Session, token: Long) {
         check(!session.display.owns(token)) { "Cannot retire a Godot display claim" }
+        MaskMotionFields.remove(token)
         session.cadence.finished(token) // a capture the model dropped frees its room at once
         val lease = session.leases.remove(token) ?: return
         session.pairs.remove(token)
@@ -2594,7 +2607,7 @@ internal class MpvVideoBridge(
         const val HOLD_LIMIT_MS = 250L // a held layer frame goes on without its mask after this        /** Nominal swapchain size: the decoder sets the buffer size; layer rects are in these units. */
         const val LAYER_SURFACE_SIZE = 4096
         const val RVM_VIDEO_FPS = 30
-        val ALPHA_FPS_RANGE = 10..40
+        val ALPHA_FPS_RANGE = 10..60
         private const val SCOUT_BUFFERS = 4
         /** How long a failure waits for the MP4 box walk before it is reported without one. */
         private const val BOX_CHECK_WAIT_NS = 4_000_000_000L

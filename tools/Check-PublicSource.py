@@ -54,6 +54,11 @@ def check_files(files):
             errors.append(f'{name}: excluded private FNOS LAN relay configuration')
         if name.startswith('media-source/') or name == 'app/godot/data/experience.dat' or (name.startswith('app/godot/environments/magic_cottage/') and path.suffix not in {'.gd', '.gdshader', '.gdshaderinc', '.uid'}):
             errors.append(f'{name}: excluded scene or experience payload')
+        if name.startswith('app/godot/environments/christmas_cabin/') and path.name != 'room.tscn' and path.suffix not in {'.gd', '.gdshader', '.uid'}:
+            errors.append(f'{name}: excluded Christmas Cabin payload')
+        if name == 'models/manifest/matte_lite.json':
+            if set(json.loads(data)) != {'file', 'sha256', 'mnn', 'mnn_sha256', 'mnn_bytes', 'asset', 'license'}:
+                errors.append(f'{name}: expected only the lightweight matting deployment contract')
         if path.name.lower() in {'voice.json', 'voice.new', 'reference.wav'} or ('narration' in path.parts and 'voices' in path.parts) or data.startswith(b'T3VOICE1'):
             errors.append(f'{name}: excluded personal voice data')
         if name.startswith(('app/godot/environments/grand_cinema/', 'app/godot/environments/private_beach/', 'tools/beach/', 'app/godot/tests/render_private_beach', 'app/godot/tests/test_private_beach')):

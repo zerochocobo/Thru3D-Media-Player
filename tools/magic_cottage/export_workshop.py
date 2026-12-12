@@ -2,6 +2,7 @@
 import json
 import os
 import struct
+import sys
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -32,6 +33,18 @@ WHITE=float(MOOD.get("white",WHITE))
 AMBIENT=np.array(MOOD.get("ambient",[AMBIENT]*3),np.float32)
 # A skin with a hall of its own (build_starship.py) bakes its own light and keeps it beside its model.
 if SKIN.get("own_light"): BAKED=OUT/"skins"/SKIN["name"]/"baked-light.blend"
+
+# Optional offline vertex paint, applied after the light bake, before indexing.
+paint=None
+if SKIN.get("name")=="scholar_studio":
+    sys.path.insert(0,str(Path(__file__).resolve().parent/"skins"))
+    from scholar_studio_textures import paint
+elif SKIN.get("name")=="sun_temple":
+    sys.path.insert(0,str(Path(__file__).resolve().parent/"skins"))
+    from sun_temple_light import paint
+elif SKIN.get("master"):
+    sys.path.insert(0,str(Path(__file__).resolve().parent/"skins"))
+    from attic_light import paint, bake_proxy, distribute
 
 def styled(table,name):
     """The skin's entry for a Blender material: exact name first, then the longest prefix."""
@@ -69,6 +82,9 @@ def bake_light():
     bpy.ops.object.make_single_user(object=True,obdata=True)
     bpy.ops.object.convert(target="MESH")
     targets=[o for o in scene.objects if shipped(o)]
+    if SKIN.get("master"):
+        originals=targets
+        targets=[bake_proxy(originals)]
     for o in targets:
         attr=o.data.color_attributes.new("Baked light","FLOAT_COLOR","CORNER")
         o.data.color_attributes.active_color=attr
@@ -97,6 +113,8 @@ def bake_light():
         o.data.color_attributes.active_color=attr
     bpy.ops.object.bake(type="DIFFUSE",pass_filter={"DIRECT","INDIRECT"},target="VERTEX_COLORS")
     for o in targets: o.data.flip_normals()
+    if SKIN.get("master"):
+        distribute(targets[0],originals)
     print("WORKSHOP LIGHT BAKE",len(targets),"objects",round(time.time()-started,1),"s",flush=True)
     # About half an hour of GPU work: keep it, so the tone curve can be tuned by exporting again.
     bpy.ops.wm.save_as_mainfile(filepath=str(BAKED),copy=True)
@@ -107,7 +125,7 @@ graph=bpy.context.evaluated_depsgraph_get()
 lights=[]
 parts=defaultdict(lambda:defaultdict(list))
 pivot={}
-labels={"Fabric":"Shell","Glazing":"Lead","South wall":"Settle","West wall":"Library",
+labels={"Fabric":"Shell","Glazing":"Lead","South wall":"Settle","West wall":"Library","Planter":"Planter",
         "East wall | herbalist":"Dresser","East wall | singing":"Coffer","Front wall":"MirrorSeal",
         "Manuscript | Star":"Atlas","Manuscript | Moonbell":"Herbal","Manuscript | Projection":"Journal"}
 # The planter and what is fixed to it are their own node: the sitter can lift the pot to look at the plant.
@@ -172,6 +190,12 @@ for obj in scene.objects:
         low=((n.reshape(-1,3,3).mean(axis=1)[:,2]>.7)&(p.reshape(-1,3,3)[:,:,2].max(axis=1)<.15)).repeat(3)
         rgb=np.where(low[:,None],np.array(floor["colour"]),rgb)
     shade=np.minimum(1,rgb*light).round(3)
+    if paint: shade=paint(name,p,shade).clip(0,1).round(3)
+    # One draw per interactive prop. The gilding, labels, glaze and covers
+    # can share the polished finish once the light is baked into each corner.
+    if SKIN.get("master") and (group.startswith("Dose") or group in
+            ("Atlas","Herbal","Journal","MirrorSeal","Coffer","Planter","Jug")):
+        kind="sheen"
     axis=np.abs(n.reshape(-1,3,3).mean(axis=1)).argmax(axis=1).repeat(3)
     u=np.where(axis==0,p[:,1],p[:,0])
     v=np.where(axis==2,p[:,1],p[:,2])
@@ -203,7 +227,7 @@ def acc(arr,kind,typ,bounds=False):
 for kind,file in [("rock","rock_boulder_dry_diff_2k.jpg"),("oak","wood_table_001_diff_2k.jpg"),("plain",None),("ember",None),("cloth","coverlet.jpg"),("brew",None),("sheen",None),("wall",None),("floor",None),("fabric",None),("metal",None)]:
     pbr={"metallicFactor":.1,"roughnessFactor":.84}
     mat={"name":kind,"doubleSided":True,"pbrMetallicRoughness":pbr}
-    if file:
+    if file and not SKIN.get("master"):
         path=OUT/("coverlet.jpg" if kind=="cloth" else kind+".jpg")
         doc["images"].append({"mimeType":"image/jpeg","bufferView":view(path.read_bytes())})
         doc["textures"].append({"source":len(doc["images"])-1})

@@ -37,6 +37,7 @@ func _run() -> void:
 			menu.toggle()
 			menu._adjustment = "photo_curve" if mode == "photo" else "screen"
 			menu.refresh()
+			if mode != "photo": menu._activate(Menu.SCREEN_SHAPE_GROUP)
 			await process_frame
 			await RenderingServer.frame_post_draw
 			await RenderingServer.frame_post_draw

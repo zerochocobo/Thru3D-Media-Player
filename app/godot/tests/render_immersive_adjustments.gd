@@ -33,10 +33,10 @@ func _run() -> void:
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language); menu.visible = true; library.visible = false
 		for stereo in [true, false]:
-			state.stereo = stereo; menu.refresh()
+			state.stereo = stereo; menu._expanded_screen_group = Menu.VR_VIEW_GROUP; menu.refresh()
 			await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 			check(view.get_texture().get_image().save_png(output.path_join("settings_%s_%s.png" % [language, "stereo" if stereo else "mono"])) == OK, "Render VR settings " + language)
-			check(menu._adjust_rows.size() == (6 if stereo else 5), "All picture sliders visible " + language)
+			check(menu._adjust_rows.size() == 3, "Only position and zoom sliders visible " + language)
 			for target in [Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM]:
 				var row: Dictionary = menu._adjust_rows[target]
 				check(row.button.enabled and row.label.text.contains("%"), "Usable slider with value " + language)
@@ -45,16 +45,23 @@ func _run() -> void:
 			check(menu.ui_font().get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size < reset.rect.size.x - .02, "Reset caption fits " + language)
 			check(menu.text_width(I18n.t("Show adjustment guides"), menu.TEXT_BODY) < .33, "Adjustment guide caption fits before the switch " + language)
 			for target in [Menu.VR_GAUGES_ON, Menu.VR_GAUGES_OFF, Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM, 452] + ([Menu.ALIGNMENT_HORIZONTAL] if stereo else []):
+				if target == 452:
+					menu._activate(Menu.VR_ORIENTATION_GROUP)
+					check(menu._adjust_rows.size() == (2 if stereo else 1), "Rotation and applicable alignment sliders visible " + language)
 				menu._hover = {"right": target}; menu._update_tooltip()
 				check(menu._tooltip.visible and menu._tooltip.get_child(0).text == menu._tips[target], "Localized tooltip appears " + language + str(target))
 			menu._hover.clear(); menu._update_tooltip()
+			menu._activate(Menu.VR_VIEW_GROUP)
 		state.immersive_adjustment_gauges = false; state.stereo = true; menu.refresh()
 		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 		check(view.get_texture().get_image().save_png(output.path_join("settings_%s_gauges_off.png" % language)) == OK, "Render disabled gauge preference " + language)
 		state.space_lock = true; menu.refresh()
+		menu._activate(Menu.VR_LOCK_GROUP)
+		check(menu._adjust_rows.size() == 1 and menu._adjust_rows.has(Menu.VR_SPACE_LOCK_DISTANCE), "Only lock distance visible " + language)
 		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 		check(view.get_texture().get_image().save_png(output.path_join("settings_%s_space_lock.png" % language)) == OK, "Render space lock " + language)
 		check(menu.text_width(I18n.t("Space lock"), menu.TEXT_BODY) < .33, "Space lock caption fits before the switch " + language)
+		menu._activate(Menu.VR_VIEW_GROUP)
 		for target in [Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM]:
 			check(not menu._adjust_rows[target].button.enabled, "Space lock pauses slider " + language + str(target))
 		state.stereo_focus_mode = 2; menu._adjustment = "stereo_view"; menu.refresh()
@@ -68,7 +75,7 @@ func _run() -> void:
 		check(overlay.rows[0].clock.text.contains(I18n.t("Space lock")) and not overlay.rows[0].thumb.visible, "Locked gauge names the lock " + language)
 		check(view.get_texture().get_image().save_png(output.path_join("gauge_%s_space_lock.png" % language)) == OK, "Render locked gauge " + language)
 		feedback = []; overlay.refresh(); menu.visible = true; state.space_lock = false; menu.refresh()
-		state.viewing_eye = 1; menu.refresh()
+		state.viewing_eye = 1; menu._activate(Menu.VR_ORIENTATION_GROUP)
 		menu._hover = {"right": Menu.ALIGNMENT_HORIZONTAL}; menu._update_tooltip()
 		check(not menu._adjust_rows[Menu.ALIGNMENT_HORIZONTAL].button.enabled and menu._tooltip.visible, "Unavailable alignment still explains its requirements " + language)
 		await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw

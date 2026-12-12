@@ -38,7 +38,7 @@ func tap(menu: Node, target: int) -> void:
 	var button: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
 	var origin: Vector3 = button.node.to_global(Vector3(0, 0, 1))
 	var direction: Vector3 = -button.node.global_basis.z
-	check(menu.press_pointer("right", origin, direction, true), "Ray selects gauge preference")
+	check(menu.press_pointer("right", origin, direction, true), "Ray selects VR control " + str(target))
 	menu.release_pointer("right", origin, direction, true)
 
 func slide(menu: Node, key: String, fraction: float, main: Node) -> void:
@@ -203,13 +203,15 @@ func _run() -> void:
 	main.player_menu = menu; menu.visible = true; menu.section = 1; menu._adjustment = "screen"; menu.refresh()
 	var gauge_switch: Dictionary = menu._buttons.filter(func(item): return item.target == Menu.VR_GAUGES_ON)[0]
 	check(gauge_switch.base_color == menu.SELECTED and gauge_switch.rect.position.y > menu._adjust_rows[Menu.VR_HORIZONTAL].button.rect.position.y, "Enabled gauge switch sits above the VR sliders")
-	for target in [Menu.VR_GAUGES_ON, Menu.VR_GAUGES_OFF, Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM, Menu.ALIGNMENT_HORIZONTAL, 452, Menu.VR_RESET]:
+	for target in [Menu.VR_GAUGES_ON, Menu.VR_GAUGES_OFF, Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM, Menu.VR_RESET, Menu.ALIGNMENT_HORIZONTAL, 452]:
+		if target == Menu.ALIGNMENT_HORIZONTAL: tap(menu, Menu.VR_ORIENTATION_GROUP)
 		menu._hover = {"right": target}; menu._update_tooltip()
 		check(menu._tooltip != null and menu._tooltip.visible and not menu._tooltip.get_child(0).text.is_empty(), "Ray hover explains VR control " + str(target))
 	menu._hover.clear(); menu._update_tooltip()
 	main.controller_bindings.set_swapped("video_immersive/grip", true); menu.refresh()
-	check(menu._tips[Menu.ALIGNMENT_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold left Grip and move the left stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes.")
-		and menu._tips[Menu.VR_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick left / right to adjust horizontal position. Center the stick before changing axes."), "Menu tips follow the traded hands")
+	check(menu._tips[Menu.ALIGNMENT_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold left Grip and move the left stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes."), "Alignment tip follows the traded hands")
+	tap(menu, Menu.VR_VIEW_GROUP)
+	check(menu._tips[Menu.VR_HORIZONTAL] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick left / right to adjust horizontal position. Center the stick before changing axes."), "Position tip follows the traded hands")
 	main.controller_bindings.set_swapped("video_immersive/grip", false); menu.refresh()
 	check(menu._tips[Menu.VR_ZOOM] == preload("res://scripts/i18n.gd").t("Hold right Grip and move the right stick up / down to adjust depth / zoom. Center the stick before changing axes."), "Menu tips return with the default split")
 	var library := Library.new(); root.add_child(library); library.set_process(false)
@@ -232,6 +234,7 @@ func _run() -> void:
 	var saved_settings := ConfigFile.new(); saved_settings.load(main.settings_path)
 	check(saved_settings.get_value("ui", "immersive_adjustment_gauges", false), "Global choice saves the same preference independently of each video")
 	video.set_viewing_eye(1); menu.refresh()
+	tap(menu, Menu.VR_ORIENTATION_GROUP)
 	var disabled_row: Dictionary = menu._adjust_rows[Menu.ALIGNMENT_HORIZONTAL]
 	var disabled_origin: Vector3 = disabled_row.button.node.to_global(Vector3(disabled_row.width * .25, 0, 1))
 	var disabled_ray: Vector3 = -disabled_row.button.node.global_basis.z
@@ -249,7 +252,10 @@ func _run() -> void:
 	for prefix in ["file:///", "smb://server/share/", "cloud://account/", "medialib://server/"]:
 		var uri: String = prefix + "per_movie_180_LR.mp4"
 		video.open_local(uri, "per_movie_180_LR.mp4"); menu.refresh()
-		for key in Controls.KEYS + ["stereo_horizontal"]: slide(menu, key, .65, main)
+		tap(menu, Menu.VR_VIEW_GROUP)
+		for key in Controls.KEYS: slide(menu, key, .65, main)
+		tap(menu, Menu.VR_ORIENTATION_GROUP)
+		slide(menu, "stereo_horizontal", .65, main)
 		var expected := values(video)
 		check(expected.x > 0 and expected.y > 0 and expected.z > 0 and expected.w > 0, "All four settings sliders apply")
 		video.close_video(); fresh = Memory.new(path); fresh.load_saved(); video.mode_memory = fresh

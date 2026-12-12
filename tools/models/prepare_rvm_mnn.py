@@ -36,6 +36,7 @@ OUT = ROOT / 'build/rvm/mnn'
 ASSETS = ROOT / 'android/player-plugin/src/main/assets/rvm-mnn'
 MNNCONVERT = Path(os.environ.get('MNNCONVERT', 'mnnconvert'))
 STUDENT_MANIFEST = ROOT / 'models/manifest/rvm_student.json'
+LITE_MANIFEST = ROOT / 'models/manifest/matte_lite.json'
 PROFILES = json.loads((ROOT / 'models/manifest/rvm_profiles.json').read_text(encoding='utf-8'))['profiles']
 
 
@@ -145,6 +146,12 @@ def install():
     for name in ('rvm.mnn', 'rvm_quality.mnn', 'manifest.json'):
         (ASSETS / name).write_bytes((OUT / name).read_bytes())
     (ASSETS / 'RVM_GPL-3.0.txt').write_bytes((ROOT / 'models/licenses/RVM_GPL-3.0.txt').read_bytes())
+    # The single-frame matting net the user can choose instead: converted once and kept
+    # beside its source, since mnnconvert's bytes differ from run to run.
+    lite = json.loads(LITE_MANIFEST.read_text(encoding='utf-8'))
+    if sha(ROOT / lite['file']) != lite['sha256'] or sha(ROOT / lite['mnn']) != lite['mnn_sha256']:
+        raise SystemExit('Single-frame matting model differs from models/manifest/matte_lite.json')
+    (ASSETS / 'rvm_lite.mnn').write_bytes((ROOT / lite['mnn']).read_bytes())
     print(f'Installed MNN RVM model {manifest["mnn_sha256"][:12]} -> {ASSETS}')
 
 

@@ -107,7 +107,7 @@ func _run() -> void:
 	check(menu.rows.size() == 6, "Cancelled group click stays collapsed")
 
 	tap(menu, video_group_target(menu, "alpha"))
-	check(menu.rows.size() == 14 and menu.rows[4].icon == "chevron_down" and not menu.collections.privacy_expanded
+	check(menu.rows.size() == 15 and menu.rows[4].icon == "chevron_down" and not menu.collections.privacy_expanded
 		and menu.rows.slice(5, 7).map(func(row): return row.key) == ["alpha_auto_from_filename", "alpha_keep_background"],
 		"Ray expands only the passthrough settings with both behavior controls at the top")
 	var alpha_row := setting_row(menu, "alpha_profile")
@@ -125,8 +125,8 @@ func _run() -> void:
 	check(events.back() == ["alpha_profile", "512x512"], "Choosing a size reports it")
 	state.erase("alpha_cold"); state.erase("alpha_warming"); state.alpha_profile = "320x320"; menu.refresh()
 	var fps := setting_row(menu, "alpha_fps")
-	check(fps.slider and fps.span == Vector3(10, 40, 1) and fps.value == 30 and not str(fps.hint).is_empty(),
-		"Alpha frame rate is a 10-40 FPS slider defaulting to 30 with a passthrough hint")
+	check(fps.slider and fps.span == Vector3(10, 60, 1) and fps.value == 30 and not str(fps.hint).is_empty(),
+		"Alpha frame rate is a 10-60 FPS slider defaulting to 30 with a passthrough hint")
 	var feather := setting_row(menu, "alpha_feather")
 	var shrink := setting_row(menu, "alpha_shrink")
 	check(feather.value == 100 and shrink.value == 40 and shrink.span == Vector3(0, 100, 1),
@@ -141,11 +141,18 @@ func _run() -> void:
 		"Where the matting model runs follows the model size: GPU or CPU, each choice explained")
 	tap(menu, target(menu, "matte_backend", "cpu"))
 	check(events.back() == ["matte_backend", "cpu"], "Choosing where the matting model runs reports it")
+	var model := setting_row(menu, "matte_model")
+	check(model.choices.map(func(o): return o.value) == ["fast", "lite"] and model.value == "lite"
+		and model.choices.all(func(o): return not str(o.hint).is_empty()) and not str(model.info).is_empty()
+		and menu.rows.find(model) == menu.rows.find(setting_row(menu, "matte_backend")) + 1,
+		"The matting model follows where it runs: the new one unless the standard one was chosen")
+	tap(menu, target(menu, "matte_model", "fast"))
+	check(events.back() == ["matte_model", "fast"], "Choosing the standard matting model reports it")
 	check(not menu.rows.any(func(row): return row.get("key", "") == "alpha_precision"), "AI precision stays hidden")
 	check(alpha_row.choices[1].label.begins_with("320 ") and alpha_row.choices.filter(func(o): return o.label.contains(" ")).size() == 1,
 		"Only the 320 size is marked as the default")
 	tap(menu, video_group_target(menu, "subtitles"))
-	check(menu.rows.size() == 16 and menu._video_settings_expanded.get("alpha") and menu._video_settings_expanded.get("subtitles"),
+	check(menu.rows.size() == 17 and menu._video_settings_expanded.get("alpha") and menu._video_settings_expanded.get("subtitles"),
 		"Subtitle group opens with two collapsed categories beside Alpha")
 	var saved_events := events.size()
 	tap(menu, video_group_target(menu, "alpha"))

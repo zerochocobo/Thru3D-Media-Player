@@ -328,6 +328,51 @@ class EmbyRemoteStreamTest {
         }
     }
 
+    /** UN9QYBG2: the remote address itself answered 502 twice and the server was never asked. */
+    @Test fun remoteAddressBehindAFailingGatewayPlaysThroughItsServer() {
+        val bytes = ByteArray(4096) { (it % 251).toByte() }
+        for (gateway in listOf(502, 503, 504)) for (status in listOf(206, 500)) {
+            Fixture { _, _, _ -> Reply(gateway, body = byteArrayOf()) }.use { media ->
+                var serverStreams = 0
+                val remote = JSONObject().put("Id", "remote-source").put("Protocol", "Http").put("IsRemote", true)
+                    .put("SupportsDirectPlay", true).put("Path", media.url + "/private-film.mkv?sign=private")
+                Fixture { request, headers, _ ->
+                    val target = URI(request.split(' ')[1])
+                    if (target.path.endsWith("/PlaybackInfo")) Reply(body = JSONObject().put("MediaSources", JSONArray().put(remote)).toString().toByteArray())
+                    else if (!target.path.startsWith("/Videos/")) Reply(404, body = byteArrayOf())
+                    else {
+                        serverStreams++
+                        val range = LocalStreamServer.parseRange(headers["range"], bytes.size.toLong())!!
+                        if (status != 206) Reply(status, body = byteArrayOf())
+                        else Reply(206, "Content-Range: bytes ${range.first}-${range.second}/${bytes.size}\r\n", bytes.copyOfRange(range.first.toInt(), range.second.toInt() + 1))
+                    }
+                }.use { server -> LocalStreamServer().use { local ->
+                    val account = MediaServerAccount("fixture", "Test", server.url, "private-server-token", "emby", "user1")
+                    val library = MediaServerLibrary({ null }, { local }, { 1 }, emit = { _, _ -> }, getAccount = { account })
+                    try {
+                        if (status == 206) {
+                            val c = URI(library.playable(MediaLibraryUri.scene(account.id, "1"))).toURL().openConnection() as java.net.HttpURLConnection
+                            try {
+                                c.setRequestProperty("Range", "bytes=1024-1535")
+                                assertArrayEquals(bytes.copyOfRange(1024, 1536), c.inputStream.use { it.readBytes() })
+                            } finally { c.disconnect() }
+                        } else {
+                            val report = PlaybackFailure.from(assertThrows(Exception::class.java) { library.playable(MediaLibraryUri.scene(account.id, "1")) }).json()
+                            assertEquals(500, report.getInt("http_status"))
+                            val context = report.getJSONObject("media_server")
+                            assertEquals("server_original_range", context.getString("request"))
+                            assertEquals(gateway, context.getInt("remote_http_status"))
+                            assertFalse(context.has("remote_transport"))
+                            assertTrue(context.getBoolean("via_server"))
+                            assertFalse(report.toString().contains("private"))
+                        }
+                        assertTrue(serverStreams > 0)
+                    } finally { library.close() }
+                } }
+            }
+        }
+    }
+
     @Test fun remoteAddressThePlayerCannotOpenPlaysThroughItsServer() {
         val bytes = ByteArray(4096) { (it % 251).toByte() }
         for (provider in listOf("emby", "jellyfin", "fnos")) for ((path, label) in mapOf("" to "empty", "http://bad host/private.mkv" to "unparsed",

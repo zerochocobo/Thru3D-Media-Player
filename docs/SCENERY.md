@@ -42,7 +42,7 @@ The Scene menu offers six environment themes and optional screen mood light. Amb
 
 ## 0.19.0 Wizard’s Attic
 
-Wizard’s Attic (魔法阁楼 / 魔法閣樓 / 魔法使いの屋根裏; internal ID magic_cottage) is first among the eight built-in scenes. Fresh installs use it by default; existing installs retain their scene, and legacy settings without a saved background retain cinema. Seated wand interactions include the Star Mirror, plants, potions and window defense. Runtime scripts/shaders and source build/test tools are included. Full meshes, textures, audio and Blender masters remain outside public Git; see [external resources](EXTERNAL_RESOURCES.md). Room lighting is baked; device-specific observations do not establish untested headset acceptance.
+Wizard’s Attic (魔法阁楼 / 魔法閣樓 / 魔法使いの屋根裏; internal ID magic_cottage) was the default for new profiles from 0.19.0 through 0.19.15. Seated wand interactions include the Star Mirror, plants, potions and window defense. Runtime scripts/shaders and source build/test tools are included. Full meshes, textures, audio and Blender masters remain outside public Git; see [external resources](EXTERNAL_RESOURCES.md). Room lighting is baked; device-specific observations do not establish untested headset acceptance.
 
 ## 0.19.2 scene decoration
 
@@ -57,3 +57,9 @@ Build an individual style with `python tools/magic_cottage/bake_skin.py <name>` 
 ## 0.19.5 scene browsing
 
 Scene Gallery adds five categories and six movie-themed recommendation lists; My Scenes offers favorites, personal tags, an untagged filter and batch tag edits. Eligible JPG/PNG/WebP panoramas up to 16K on the longest side can be imported on compatible devices. Enlarged screens in alternate attic styles adjust position and displayed size to fit the roof without changing the saved size preference. Full scenery/material payloads and personal libraries remain external; public Scene Gallery server origins remain empty.
+
+## 0.19.16 Christmas Cabin and screen styles
+
+New profiles start in Christmas Cabin. Browse built-in scenes by page and use the bottom-bar marker to jump to newly available scenes. Christmas Cabin prepares effects on entry and supports snow, music, movable presents and screen adjustments. Clocktower Observatory is the default of the 12 redesigned Wizard’s Attic rooms.
+
+In the Scene menu, Screen style controls the edge treatment, cabinet, backdrop and ambient lighting. Four TV cabinets fit flat screens. Hide the browser toolbar to apply the style to a compatible page. Built-in rooms can restrict these options and provide their own lighting controls.

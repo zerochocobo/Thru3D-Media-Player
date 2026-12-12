@@ -72,6 +72,19 @@ func cancel() -> void: capture.clear()
 
 func pending() -> bool: return not capture.is_empty() and not capture.moved
 
+## Measure the same up direction in both aim planes. This removes yaw and pitch
+## even when panning with a raised controller. Use the heading as a stable
+## reference for a grip aimed almost straight up/down. Positive is clockwise.
+func wrist_turn() -> float:
+	var start: Transform3D = capture.pose
+	var current: Transform3D = capture.last_pose
+	var frame: Basis = capture.upright_basis
+	var up := frame.z if absf(start.basis.z.normalized().dot(frame.y)) > 0.95 else frame.y
+	var initial := start.basis.orthonormalized().transposed() * up
+	var now := current.basis.orthonormalized().transposed() * up
+	if absf(now.z) > 0.99: return NAN
+	return rad_to_deg(Vector2(initial.x, initial.y).angle_to(Vector2(now.x, now.y)))
+
 ## Only the gripping hand changes depth; a stick held before capture must return to centre.
 func adjust_distance(stick: Vector2, delta: float) -> bool:
 	if capture.is_empty() or not capture.head is Transform3D or not stick.is_finite() or not is_finite(delta) or delta <= 0: return false
@@ -79,6 +92,15 @@ func adjust_distance(stick: Vector2, delta: float) -> bool:
 	if not capture.depth_ready or absf(stick.y) <= 0.2 or absf(stick.x) >= absf(stick.y): return false
 	if capture.targets.all(func(target): return target.kind == "immersive"): return false
 	var amount := signf(stick.y) * (absf(stick.y) - 0.2) / 0.8 * DEPTH_SPEED * minf(delta, 0.1)
+	var depth := clampf(capture.depth + amount, capture.depth_limits.x, capture.depth_limits.y)
+	if is_equal_approx(depth, capture.depth): return false
+	capture.depth = depth; capture.moved = true
+	return true
+
+## The same depth from a hand's own travel (pinch_reach.gd), in metres.
+func push(amount: float) -> bool:
+	if capture.is_empty() or not capture.head is Transform3D or not is_finite(amount) or is_zero_approx(amount): return false
+	if capture.targets.all(func(target): return target.kind == "immersive"): return false
 	var depth := clampf(capture.depth + amount, capture.depth_limits.x, capture.depth_limits.y)
 	if is_equal_approx(depth, capture.depth): return false
 	capture.depth = depth; capture.moved = true

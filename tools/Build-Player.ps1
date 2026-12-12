@@ -16,8 +16,9 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     # A worktree has no keystore of its own: point at the main checkout's keystore/signing.
     [string]$SigningDirectory = '',
     # A separate package keeps emulator Debug diagnostics apart from an installed Release; .probe is the
-    # QUEST Debug twin of the Douyin frame probe package, driven by debug commands to verify the engine.
-    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe')][string]$DebugApplicationId = '',
+    # QUEST Debug twin of the Douyin frame probe package. The .cabinbench app uses its own settings
+    # for cold starts and idle scene comparisons on QUEST.
+    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench')][string]$DebugApplicationId = '',
     # PICO China uses the same identity, with a distinct channel and upload build number.
     [switch]$PicoChinaStore,
     # Optional Meta store identity, separate from the ordinary Quest application.
@@ -89,7 +90,12 @@ if ($XrVendor -eq 'OpenXR') {
 }
 $applicationId = if ($QuestStore) { 'com.thru3d.quest' } else { 'com.wapok.thru3d' }
 $applicationName = if ($QuestStore) { 'Thru3D Media Player XR' } else { 'Thru3D Media Player' }
-if ($DebugApplicationId -and -not $probeVerification) {
+$cabinBenchmark = $DebugApplicationId -eq 'com.wapok.thru3d.cabinbench'
+if ($cabinBenchmark) {
+    if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest') { throw 'The isolated cabin benchmark requires QUEST Debug.' }
+    $applicationId = $DebugApplicationId
+    $applicationName = 'Thru3D Cabin Benchmark'
+} elseif ($DebugApplicationId -and -not $probeVerification) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Pico') { throw 'The emulator application id is limited to PICO Debug builds.' }
     $applicationId = $DebugApplicationId
 }
@@ -170,6 +176,9 @@ if ($XrVendor -eq 'Pico' -and $BuildType -eq 'Release' -and -not $customApkName)
     $channelName = if ($PicoChinaStore) { 'PICO-CN-STORE' } else { 'PICO' }
     $ApkName = "Thru3D-$channelName-$appVersion-vc$expectedVersionCode-release-${releaseStamp}.apk"
 }
+if ($cabinBenchmark -and -not $customApkName) {
+    $ApkName = "Thru3D-QUEST-$appVersion-cabinbench-debug-${releaseStamp}.apk"
+}
 if ($UncompressedNativeLibraries -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-NO-NATIVE-COMPRESSION-release-${releaseStamp}.apk"
 }
@@ -193,7 +202,7 @@ if ($AndroidVersionCode -gt 0) {
 if ($DebugApplicationId -or $QuestStore -or $RvmDistillCandidate) {
     if ($null -eq $originalExportPresets) { $originalExportPresets = [IO.File]::ReadAllBytes($exportPresetsPath) }
     $packagePresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('package/unique_name="com.wapok.thru3d"', 'package/unique_name="' + $applicationId + '"')
-    if ($QuestStore -or $RvmDistillCandidate) {
+    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark) {
         $packagePresets = [regex]::Replace($packagePresets, '(?m)^package/name="[^"]*"', 'package/name="' + $applicationName + '"')
     }
     [IO.File]::WriteAllText($exportPresetsPath, $packagePresets, [Text.UTF8Encoding]::new($false))
@@ -260,6 +269,12 @@ $ErrorActionPreference = 'Continue'
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'Android plugin build failed; inspect build/output/logs/plugin-build.log.' }
 $pluginDirectory = Join-Path $projectDirectory 'addons\quest_player\bin'
+if ($XrVendor -eq 'OpenXR') {
+    & "$workspace/.venv/Scripts/python.exe" "$PSScriptRoot/environment/prepare_yvr_openxr.py" --aar "$pluginDirectory/yvr-openxr.aar"
+    if ($LASTEXITCODE -ne 0) { throw 'YVR OpenXR library packaging failed.' }
+    & "$workspace/.venv/Scripts/python.exe" "$PSScriptRoot/environment/prepare_yvr_openxr.py" --map "$pluginDirectory/yvr_input.tres"
+    if ($LASTEXITCODE -ne 0) { throw 'YVR input map preparation failed.' }
+}
 New-Item -ItemType Directory -Path $pluginDirectory -Force | Out-Null
 foreach ($variant in @('debug','release')) {
     & "$PSScriptRoot\Assert-AirplayPackaged.ps1" -ArchivePath "$workspace\android\player-plugin\build\outputs\aar\player-plugin-$variant.aar"
@@ -309,6 +324,13 @@ if (-not (Test-Path -LiteralPath $vendorsDirectory)) {
     Copy-Item -LiteralPath (Join-Path $ToolRoot 'openxr-vendors\5.1.0\asset\addons\godotopenxrvendors') -Destination (Split-Path $vendorsDirectory) -Recurse
 }
 
+$androidBuildScript = Join-Path $projectDirectory 'android\build\build.gradle'
+$androidTemplateVersion = Join-Path $projectDirectory 'android\.build_version'
+$androidImportIgnore = Join-Path $projectDirectory 'android\build\.gdignore'
+if (-not (Test-Path -LiteralPath $androidBuildScript) -or -not (Test-Path -LiteralPath $androidTemplateVersion) -or -not (Test-Path -LiteralPath $androidImportIgnore)) {
+    & "$PSScriptRoot/environment/Prepare-GodotAndroidTemplate.ps1" -ToolRoot $ToolRoot -ProjectDirectory $projectDirectory | Out-File (Join-Path $logDirectory 'android-template.log') -Encoding utf8
+}
+
 # With this fixed Godot/Vendors pair, immediate --import exit crashes on a fresh
 # extension scan. Let the editor finish its background metadata work before exit.
 # Godot warnings arrive on stderr; the exit code and the logged errors below decide.
@@ -319,19 +341,14 @@ if ($LASTEXITCODE -ne 0) { throw 'Godot import failed; inspect build/output/logs
 if ((Get-Content (Join-Path $logDirectory 'godot-import.log') -Raw) -match '(?m)^(SCRIPT ERROR:|SHADER ERROR:|ERROR:)') { throw 'Godot import reported errors.' }
 $apkPath = Join-Path $artifactDirectory $ApkName
 $exportArguments = @('--headless','--xr-mode','off','--path',$projectDirectory)
-$androidBuildScript = Join-Path $projectDirectory 'android\build\build.gradle'
-$androidTemplateVersion = Join-Path $projectDirectory 'android\.build_version'
-if (-not (Test-Path -LiteralPath $androidBuildScript) -or -not (Test-Path -LiteralPath $androidTemplateVersion)) {
-    & "$PSScriptRoot/environment/Prepare-GodotAndroidTemplate.ps1" -ToolRoot $ToolRoot -ProjectDirectory $projectDirectory | Out-File (Join-Path $logDirectory 'android-template.log') -Encoding utf8
-    if (-not (Test-Path -LiteralPath $androidBuildScript) -or -not (Test-Path -LiteralPath $androidTemplateVersion)) { throw 'Android build template installation failed.' }
-}
 if ($XrVendor -eq 'Pico') {
     # Stock selection remains first; the extra candidate path is gated to the PICO ranchu emulator.
     & (Join-Path $workspace '.venv\Scripts\python.exe') (Join-Path $PSScriptRoot 'environment\prepare_pico_emulator_egl.py') --workspace $workspace --tool-root $ToolRoot
     if ($LASTEXITCODE -ne 0) { throw 'PICO emulator EGL compatibility overlay failed.' }
 }
 # Keep the reviewed external launch guard reproducible when Godot recreates its template.
-& (Join-Path $workspace '.venv\Scripts\python.exe') (Join-Path $PSScriptRoot 'environment\prepare_android_host.py') --workspace $workspace
+$hostOptions = @(if ($XrVendor -eq 'OpenXR') { '--yvr' })
+& (Join-Path $workspace '.venv\Scripts\python.exe') (Join-Path $PSScriptRoot 'environment\prepare_android_host.py') --workspace $workspace @hostOptions
 if ($LASTEXITCODE -ne 0) { throw 'Godot Android launch guard preparation failed.' }
 # The browser AAR declares SDK37.2, and Godot's generated build must use the same
 # compiler/runtime dependency versions as the plugin. Keep the device target unchanged.
@@ -394,6 +411,9 @@ if ($manifestText -notmatch ('(?m)^\s*A: package="' + [regex]::Escape($applicati
 }
 if ($manifestText.Contains('android.permission.ACCESS_MEDIA_LOCATION')) {
     throw 'APK requests media GPS metadata access, which the player does not use.'
+}
+if ($XrVendor -eq 'OpenXR' -and $manifestText.Contains('android.permission.READ_PHONE_STATE')) {
+    throw 'OpenXR APK acquired an unnecessary phone-state permission during manifest merging.'
 }
 # Inspect the merged APK, not just the preset. Meta immersive apps target SDK 34;
 # the compile SDK may remain newer. Minimum SDK 32 excludes retired Quest 1 OSes.
@@ -464,6 +484,20 @@ if ($XrVendor -eq 'OpenXR' -and ($manifestText.Contains('com.oculus.supportedDev
 }
 $apkArchive = [IO.Compression.ZipFile]::OpenRead($apkPath)
 try {
+    if ($XrVendor -eq 'OpenXR') {
+        if ($manifestText.Contains('android.intent.category.HOME') -or -not $manifestText.Contains('android.intent.category.LAUNCHER') -or
+            -not $manifestText.Contains('com.yvr.systemcore') -or $manifestText -notmatch 'com\.yvr\.application\.mode[^\n]*\n[^\n]*"vr_only"') {
+            throw 'Unexpected YVR VR launch configuration.'
+        }
+        & "$workspace/.venv/Scripts/python.exe" "$PSScriptRoot/environment/prepare_yvr_openxr.py" --verify-apk $apkPath
+        if ($LASTEXITCODE -ne 0) { throw 'OpenXR loader verification failed.' }
+    } else {
+        if ($manifestText.Contains('com.yvr.application.mode') -or $manifestText.Contains('com.yvr.systemcore')) {
+            throw 'YVR configuration belongs only in the OpenXR distribution.'
+        }
+        & "$workspace/.venv/Scripts/python.exe" "$PSScriptRoot/environment/prepare_yvr_openxr.py" --verify-other-apk $apkPath
+        if ($LASTEXITCODE -ne 0) { throw 'YVR distribution isolation check failed.' }
+    }
     $abis = @($apkArchive.Entries | Where-Object { $_.FullName -match '^lib/([^/]+)/.+\.so$' } | ForEach-Object { $_.FullName.Split('/')[1] } | Sort-Object -Unique)
     if ($abis.Count -ne 1 -or $abis[0] -ne 'arm64-v8a') { throw 'APK has unexpected native architectures.' }
     if (@($apkArchive.Entries | Where-Object { $_.FullName -match '^lib/.*/libgodot_android\.so$' }).Count -ne 1) { throw 'APK must contain exactly one Godot engine library.' }
@@ -606,6 +640,9 @@ try {
     $panoramaVulkanManifest = Get-Content (Join-Path $workspace 'models/manifest/da360_panorama_vulkan.json') -Raw | ConvertFrom-Json
     if ($panoramaVulkanManifest.width -ne 1036 -or $panoramaVulkanManifest.height -ne 518 -or $panoramaVulkanManifest.usage -ne 'panorama_vulkan' -or $panoramaVulkanManifest.mnn_file -ne 'pano_depth_vulkan.mnn') { throw 'Vulkan panorama depth model profile differs.' }
     $requiredModels += ,@('depth-mnn/pano_depth_vulkan.mnn', $panoramaVulkanManifest.mnn_sha256)
+    # The single-frame matting net of the "Matting model" setting, in every build.
+    $matteLiteManifest = Get-Content (Join-Path $workspace 'models/manifest/matte_lite.json') -Raw | ConvertFrom-Json
+    $requiredModels += ,@($matteLiteManifest.asset, $matteLiteManifest.mnn_sha256)
     if ($IncludeDiagnostics) { $requiredModels += ,@('rvm-mnn/rvm_quality.mnn', $mnnManifest.quality_mnn_sha256) }
     if ($RvmDistillCandidate) {
         $requiredModels += ,@('rvm-mnn/rvm_candidate.mnn', $rvmCandidateHash)

@@ -35,6 +35,11 @@
       "path": "depth-mnn/depth_cpu.mnn",
       "bytes": 12794216,
       "sha256": "cd6398da5147fbddf411c357fd681c93562809c8633d5646ea0bba1a0c410445"
+    },
+    {
+      "path": "rvm-mnn/rvm_lite.mnn",
+      "bytes": 7705064,
+      "sha256": "5ed65a208cfc19074cac5cf29b341b2b1a907c8e49ea1bb505d8c4dba82d28ef"
     }
   ],
   "manifests": {

@@ -55,6 +55,12 @@ var brightness := Model.DEFAULT_BRIGHTNESS
 ## The picture's outer band dissolves into the halo, leaving no border between them, at the cost
 ## of the band itself: the glow covers it. Off, the halo stays behind a hard-edged picture.
 var soft_edge := false
+var color_room := true
+var show_floor := true
+var gentle := false
+var _color_mode := "follow"
+var _fixed := Color.WHITE
+var _phase := 0.0
 var samples := 0
 var failures := 0
 var path := ""
@@ -148,18 +154,34 @@ func set_look(new_reach: float, new_brightness: float) -> void:
 	brightness = clampf(new_brightness, 0.0, 1.0)
 
 
+## A constant colour needs no video readback. Invalidate any sample still in flight.
+func set_color_mode(mode: String, color: Color) -> void:
+	if _color_mode == mode and _fixed == color: return
+	_color_mode = mode
+	_fixed = color
+	_phase = 0.0
+	_generation += 1
+	_last_pts = -1
+	_next_ms = 0
+	_has_frame = false
+
+
+static func _behind(parent: Node, offset: float) -> float:
+	var frame := parent.get_node_or_null("ScreenSurround") if parent else null
+	return offset + (float(frame.rear_z()) if frame else 0.0)
+
 ## Per frame. `active`: passthrough visible behind a flat video that is open.
 func update(delta: float, video: Node, active: bool, floor_y: float) -> void:
 	var showing: bool = enabled and active and video != null and video.media.state in ["playing", "paused", "ended"] \
 		and not video.media.last_pair.is_empty()
 	_use_source(video)
-	if showing and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
+	if showing and _color_mode == "follow" and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
 		_sample(video)
 	var frame := {}
 	var panel: MeshInstance3D = video.panel if video != null and "panel" in video else null
 	if panel != null and is_instance_valid(panel):
 		frame = {"transform": panel.global_transform, "size": video._flat.size,
-			"flat": float(video.screen_curve) <= 0.0, "glow_z": VIDEO_GLOW_Z,
+			"flat": float(video.screen_curve) <= 0.0, "glow_z": _behind(panel, VIDEO_GLOW_Z),
 			"edge_priority": VIDEO_EDGE_PRIORITY, "cutout": bool(video.alpha_wanted())}
 	_step(delta, showing, active, frame, floor_y)
 
@@ -175,12 +197,13 @@ func update_browser(delta: float, window: Node, active: bool, floor_y: float) ->
 		var page: Node = window.surface
 		showing = enabled and active and page != null and page.hole != null and page.hole.visible and page.layer != null
 		var layout: Dictionary = window.page_layout()
-		# A page is read to its border, so it keeps a hard edge.
+		# The browser owns its coverage. Never tint over text with the legacy dissolve.
 		var depth: Variant = window.get("depth")
-		frame = {"transform": layout.pose, "size": layout.size, "flat": true, "glow_z": BROWSER_GLOW_Z,
+		var flat: bool = not window.has_method("page_shape") or window.page_shape(layout.size).is_empty()
+		frame = {"transform": layout.pose, "size": layout.size, "flat": flat, "glow_z": _behind(page.hole if page else null, BROWSER_GLOW_Z),
 			"edge_priority": BROWSER_EDGE_PRIORITY, "edge": false,
 			"cutout": depth != null and bool(depth.matte) and not bool(window.get("selecting"))}
-		if showing and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
+		if showing and _color_mode == "follow" and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
 			_sample_browser(window)
 	_step(delta, showing, active, frame, floor_y)
 
@@ -198,9 +221,17 @@ func _step(delta: float, showing: bool, active: bool, frame: Dictionary, floor_y
 	if not showing and _visibility <= 0.0 and not _lut_active and not _lut_busy and scale.is_equal_approx(Color.WHITE):
 		_has_frame = false
 		return
+	if showing and _color_mode != "follow":
+		if not _has_frame:
+			_latest = _fixed.srgb_to_linear()
+			_bar_target.fill(Vector3(_latest.r, _latest.g, _latest.b))
+			_tau = Model.HALO_FOLLOW
+			_has_frame = true
+		if _color_mode == "breathing": _phase = fposmod(_phase + delta * TAU / 6.0, TAU)
+	var response := maxf(_tau, .32) if gentle and _color_mode == "follow" else _tau
 	# The room returns to white whenever no video is showing.
 	if showing and _has_frame and room_chain:
-		var weight := Model.ease_weight(_tau, delta)
+		var weight := Model.ease_weight(response, delta)
 		_room_mid = _room_mid.lerp(Model.color_scale(_latest), weight)
 		scale = scale.lerp(_room_mid, weight)
 	elif showing and _has_frame:
@@ -213,14 +244,14 @@ func _step(delta: float, showing: bool, active: bool, frame: Dictionary, floor_y
 	# Samples arrive a few times a second at uneven gaps: two easing stages keep the halo moving
 	# at a continuous speed between them; a cut still follows quickly (Model.halo_tau).
 	var showing_frame := showing and _has_frame
-	var follow := Model.ease_weight(_tau if showing_frame else Model.HALO_FOLLOW, delta)
+	var follow := Model.ease_weight(response if showing_frame else Model.HALO_FOLLOW, delta)
 	for i in Model.BAR_SIZE:
 		var target: Vector3 = _bar_target[i] if showing_frame else Vector3.ZERO
 		_bar_mid[i] = _bar_mid[i].lerp(target, follow)
 		_bar[i] = _bar[i].lerp(_bar_mid[i], follow)
 	var fade_step := maxf(delta, 0.0) / FADE_DURATION
 	_visibility = clampf(_visibility + (fade_step if showing and _has_frame else -fade_step), 0.0, 1.0)
-	_apply_passthrough(active and enabled and tint_room)
+	_apply_passthrough(active and enabled and tint_room and color_room)
 	_place(frame, floor_y)
 
 
@@ -370,9 +401,10 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 			material.set_shader_parameter("extent", margin)
 			material.set_shader_parameter("display_referred", bool(debug_look.get("encode", true)))
 			material.set_shader_parameter("dimming", float(debug_look.get("dimming", 1.0 if tint_room else SCENERY_DIMMING)))
-			material.set_shader_parameter("strength", _visibility * Model.halo_strength(brightness))
+			var pulse := .76 + .24 * cos(_phase) if _color_mode == "breathing" else 1.0
+			material.set_shader_parameter("strength", pulse * _visibility * Model.halo_strength(brightness))
 	_place_floor(xform, size, floor_y)
-	if not debug_parts.floor: _floor.visible = false
+	if not show_floor or not debug_parts.floor: _floor.visible = false
 
 
 ## A rectangular frame in the picture's plane, rebuilt only when its outline changes.
@@ -394,19 +426,23 @@ func _set_frame(node: MeshInstance3D, outer: Vector2, inner: Vector2) -> void:
 
 func _place_floor(xform: Transform3D, size: Vector2, floor_y: float) -> void:
 	var basis := xform.basis.orthonormalized()
-	var right := basis.x
-	var up := basis.y
-	var bottom := xform.origin - up * size.y * 0.5 * xform.basis.y.length()
-	var height := bottom.y - floor_y
+	# Roll swaps the width and height at a quarter turn. Use the whole projected
+	# rectangle instead of following what used to be the bottom edge.
+	var across := xform.basis.x * size.x
+	var up := xform.basis.y * size.y
+	var height := xform.origin.y - (absf(up.y) + absf(across.y)) * .5 - floor_y
 	if height < 0.0:
 		_floor.visible = false
 		return
 	var share := lerpf(1.0, FLOOR_HIGH_SHARE, smoothstep(FLOOR_NEAR, FLOOR_FAR, height)) * clampf(height / FLOOR_CONTACT, 0.0, 1.0)
-	var flat_right := Vector3(right.x, 0, right.z)
-	if flat_right.length_squared() < 0.0001: flat_right = Vector3.RIGHT
+	var flat_right := Vector3.UP.cross(basis.z)
+	if flat_right.length_squared() < 0.0001: flat_right = Vector3(basis.x.x, 0, basis.x.z)
 	flat_right = flat_right.normalized()
 	var forward := flat_right.cross(Vector3.UP)
-	var length := size.x * xform.basis.x.length() * FLOOR_LENGTH
+	var length := (absf(across.dot(flat_right)) + absf(up.dot(flat_right))) * FLOOR_LENGTH
+	var rise := basis.z.cross(flat_right)
+	var bottom := xform.origin
+	if rise.y > .01: bottom -= rise * (absf(across.dot(rise)) + absf(up.dot(rise))) * .5
 	_floor.visible = true
 	_floor.global_transform = Transform3D(Basis(flat_right * length, forward * FLOOR_DEPTH, Vector3.UP), Vector3(bottom.x, floor_y + 0.002, bottom.z))
 	_floor_material.set_shader_parameter("opacity", FLOOR_OPACITY * share * _visibility)

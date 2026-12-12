@@ -313,6 +313,9 @@ static func system_click(interaction: XRPositionalTracker) -> Variant:
 	return click if click is bool else null
 
 ## The ray a click that arrives now is aimed along: the gaze at the pinch's onset (PRESS_LOOKBACK).
+## main.gd: whether a ray of this hand lands on something a pinch would act on (a menu's control).
+var lands: Callable
+
 func press_ray(hand: String, gaze: Array) -> Array:
 	var now := _elapsed
 	var onset := now - PRESS_LATENCY
@@ -331,6 +334,12 @@ func press_ray(hand: String, gaze: Array) -> Array:
 	var shift := rad_to_deg((chosen[1] as Vector3).angle_to(gaze[1]))
 	if counted: _minute.max_press_shift = maxf(_minute.max_press_shift, snappedf(shift, 0.1))
 	if shift <= FOLLOW_FROM: return gaze
+	# What lit up under the eyes is what the viewer pinched at: when the earlier gaze lands on
+	# nothing and the eyes are on a control now, they were settling onto it (a short hop from beside
+	# it), not leaving for the next thing.
+	if lands.is_valid() and not lands.call(hand, chosen) and lands.call(hand, gaze):
+		if counted: _minute.press_kept += 1
+		return gaze
 	if counted: _minute.press_lookbacks += 1
 	return chosen
 
@@ -567,7 +576,7 @@ func _flush() -> void:
 		"origin_strays": minute.origin_strays, "max_stray_origin_mm": minute.max_stray_origin_mm, "late_strays": minute.late_strays,
 		"jitter_mdeg": int(round(1000.0 * minute.raw_turn / maxf(minute.rest_frames, 1))),
 		"smoothed_jitter_mdeg": int(round(1000.0 * minute.smoothed_turn / maxf(minute.rest_frames, 1))),
-		"press_lookbacks": minute.press_lookbacks, "max_press_shift": minute.max_press_shift,
+		"press_lookbacks": minute.press_lookbacks, "press_kept": minute.press_kept, "max_press_shift": minute.max_press_shift,
 		"onset_ms": int(round(float(minute.onset_ms) / maxf(minute.onsets, 1))), "max_onset_ms": minute.max_onset_ms,
 		"onsets": minute.onsets, "onsets_unknown": minute.onsets_unknown})
 
@@ -578,7 +587,7 @@ static func _fresh_minute() -> Dictionary:
 		"strays": 0, "longest_stray_frames": 0, "max_stray_degrees": 0.0, "filter_seconds": 0.0,
 		"origin_strays": 0, "max_stray_origin_mm": 0, "late_strays": 0,
 		"rest_frames": 0, "raw_turn": 0.0, "smoothed_turn": 0.0,
-		"press_lookbacks": 0, "max_press_shift": 0.0, "onsets": 0, "onsets_unknown": 0, "onset_ms": 0, "max_onset_ms": 0}
+		"press_lookbacks": 0, "press_kept": 0, "max_press_shift": 0.0, "onsets": 0, "onsets_unknown": 0, "onset_ms": 0, "max_onset_ms": 0}
 
 ## True once, when nobody selected with a hand within HAND_GUARD_SECONDS of setting the eyes aside:
 ## they point again. Only focused time counts.

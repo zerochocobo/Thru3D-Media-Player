@@ -207,7 +207,10 @@ func _begin_step(session: Dictionary) -> void:
 				parent = parent.get_parent() as Node3D
 			var multi := item as MultiMeshInstance3D
 			if multi and multi.multimesh and multi.multimesh.visible_instance_count == 0 and multi.multimesh.instance_count > 0:
-				multis[multi.multimesh] = 0; multi.multimesh.visible_instance_count = -1
+				# One instance compiles the same instanced shader as the whole pool.
+				# Idle spell pools can reserve hundreds of overlapping sprites.
+				multis[multi.multimesh] = 0
+				multi.multimesh.visible_instance_count = 1
 			if not item.is_visible_in_tree() or _empty(item):
 				if session.unseen.size() < 16: session.unseen.append(str(item.name))
 	session.done += count
@@ -228,7 +231,8 @@ func _finish_step() -> void:
 	for parent in _step.parents:
 		if is_instance_valid(parent) and parent.visible: parent.visible = false
 	for multimesh in _step.multis:
-		if is_instance_valid(multimesh) and multimesh.visible_instance_count == -1: multimesh.visible_instance_count = _step.multis[multimesh]
+		if is_instance_valid(multimesh) and multimesh.visible_instance_count == 1:
+			multimesh.visible_instance_count = _step.multis[multimesh]
 	if ms >= SLOW_MS: session.batch = 1
 	elif ms <= QUICK_MS: session.batch = mini(MAX_BATCH, int(session.batch) * 2)
 	var names := _names(_step.items)

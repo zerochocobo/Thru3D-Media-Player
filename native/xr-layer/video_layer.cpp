@@ -194,8 +194,12 @@ GLuint masked_copy_program() {
 /** Alpha plan B: RVM's packed R8 mask (left | right model eyes) drawn over the whole frame layout into
  * the mask swapchain as (0, 0, 0, m), sampled exactly as video_rvm_pair.gdshader: eye UV -> model UV by
  * rect, nothing outside the model window (ROI), texel centres kept inside the content and this eye.
- * A frame between two masks shows them mixed by blend (0: the first alone), each through its own window. */
+ * A frame between two masks shows them mixed by blend (0: the first alone), each through its own window.
+ * With motion_on the two were made through one window and motion (two bytes a quarter-size pixel, quarter
+ * model pixels around 128: where the later mask's picture was in the earlier one's) moves each along its
+ * share first (native/rvm/mask_motion_jni.cpp). */
 GLuint mask_program = 0;
+GLuint mask_motion_texture = 0;
 GLuint mask_draw_program() {
     if (mask_program && glIsProgram(mask_program)) return mask_program;
     static const char* vertex = "#version 300 es\n"
@@ -204,14 +208,19 @@ GLuint mask_draw_program() {
         "precision highp float;\n"
         "uniform sampler2D mask; uniform vec4 rect; uniform int frame_layout; uniform vec2 model_size; uniform vec2 target;\n"
         "uniform sampler2D next_mask; uniform vec4 next_rect; uniform float blend;\n"
+        "uniform sampler2D motion; uniform float motion_on;\n"
         "uniform vec2 edge; // the player's edge feather/shrink: mask values remapped from [edge.x, edge.y] to [0, 1]\n"
         "out vec4 result;\n"
-        "float cutout(sampler2D source, vec4 window, vec2 local, float eye) {\n"
+        "float cutout(sampler2D source, vec4 window, vec2 local, float eye, float share) {\n"
         "  vec2 model_p = window.xy + local * window.zw;\n"
         "  if (any(lessThan(model_p, vec2(0.0))) || any(greaterThan(model_p, vec2(1.0)))) return 0.0;\n"
         "  vec2 first_center = max((ceil(window.xy * model_size - vec2(0.5)) + vec2(0.5)) / model_size, vec2(0.5) / model_size);\n"
         "  vec2 last_center = min((floor((window.xy + window.zw) * model_size - vec2(0.5)) + vec2(0.5)) / model_size, vec2(1.0) - vec2(0.5) / model_size);\n"
         "  vec2 p = clamp(model_p, first_center, last_center);\n"
+        "  if (motion_on > 0.0) {\n"
+        "    vec2 moved = (texture(motion, vec2((p.x + eye) * 0.5, p.y)).rg * 255.0 - 128.0) * 0.25 / model_size;\n"
+        "    p = clamp(p + moved * share, first_center, last_center);\n"
+        "  }\n"
         "  return clamp((texture(source, vec2((p.x + eye) * 0.5, p.y)).r - edge.x) / max(edge.y - edge.x, 0.001), 0.0, 1.0);\n"
         "}\n"
         "void main() {\n"
@@ -219,8 +228,8 @@ GLuint mask_draw_program() {
         "  float eye = 0.0; vec2 local = uv;\n"
         "  if (frame_layout == 1) { eye = step(0.5, uv.x); local.x = uv.x * 2.0 - eye; }\n"
         "  else if (frame_layout == 2) { eye = step(0.5, uv.y); local.y = uv.y * 2.0 - eye; }\n"
-        "  float m = cutout(mask, rect, local, eye);\n"
-        "  if (blend > 0.0) m = mix(m, cutout(next_mask, next_rect, local, eye), blend);\n"
+        "  float m = cutout(mask, rect, local, eye, blend);\n"
+        "  if (blend > 0.0) m = mix(m, cutout(next_mask, next_rect, local, eye, blend - 1.0), blend);\n"
         "  result = vec4(0.0, 0.0, 0.0, m);\n"
         "}\n";
     const GLuint vs = compile(GL_VERTEX_SHADER, vertex), fs = compile(GL_FRAGMENT_SHADER, fragment);
@@ -2157,12 +2166,15 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_destroyEnhancer(JNIEnv*, jc
 /** Alpha plan B: draws RVM's mask texture (R8, 2 x model width: left | right) into the whole acquired
  * image of [slot] laid out as the video frame (0 mono, 1 side by side, 2 top-bottom); rect maps eye UV
  * to model UV (the pair's model_content_rect). next_mask (0: none) is the following mask with its own
- * next_rect; blend in (0, 1] mixes it in for a frame between the two. */
+ * next_rect; blend in (0, 1] mixes it in for a frame between the two. motion (null: none; a direct buffer of
+ * 2 x motion_width by motion_height two-byte pixels, RvmNative.maskMotionField) moves the two masks along
+ * the motion between their pictures before they mix; motion_id names its content (uploaded when it changes). */
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawMask(JNIEnv* env, jclass, jint slot, jint mask, jfloatArray rect,
         jint frame_layout, jint model_width, jint model_height, jfloat edge_low, jfloat edge_high,
-        jint next_mask, jfloatArray next_rect, jfloat blend) {
+        jint next_mask, jfloatArray next_rect, jfloat blend, jobject motion, jint motion_width, jint motion_height, jlong motion_id) {
     std::lock_guard<std::mutex> lock(mutex);
+    static jlong motion_uploaded = 0; // mutex: motion_id of the field in mask_motion_texture
     Picture* target = picture(slot);
     if (!target || !target->acquired || mask <= 0 || !rect || env->GetArrayLength(rect) != 4 || model_width <= 0 || model_height <= 0
         || !glIsTexture(static_cast<GLuint>(mask))) return JNI_FALSE;
@@ -2176,6 +2188,9 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawMask(JNIEnv* env, jclas
         env->GetFloatArrayRegion(next_rect, 0, 4, next_window.data());
         for (float value : next_window) if (!std::isfinite(value)) mixed = false;
     }
+    const uint8_t* field = mixed && motion && motion_width > 0 && motion_height > 0 && motion_id > 0 && next_window == window
+        && env->GetDirectBufferCapacity(motion) >= static_cast<jlong>(motion_width) * 2 * motion_height * 2
+        ? static_cast<const uint8_t*>(env->GetDirectBufferAddress(motion)) : nullptr;
     Picture& p = *target;
     while (glGetError() != GL_NO_ERROR) {}
     GLenum status = GL_FRAMEBUFFER_COMPLETE;
@@ -2183,6 +2198,21 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawMask(JNIEnv* env, jclas
         DrawState saved;
         const GLuint program = mask_draw_program();
         if (!program) return JNI_FALSE;
+        if (field) {
+            glActiveTexture(GL_TEXTURE2);
+            if (!mask_motion_texture || !glIsTexture(mask_motion_texture)) { glGenTextures(1, &mask_motion_texture); motion_uploaded = 0; }
+            glBindTexture(GL_TEXTURE_2D, mask_motion_texture);
+            if (motion_uploaded != motion_id) {
+                GLint alignment = 4; glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+                GLint unpack = 0; glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack);
+                glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0); glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, motion_width * 2, motion_height, 0, GL_RG, GL_UNSIGNED_BYTE, field);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, alignment); glBindBuffer(GL_PIXEL_UNPACK_BUFFER, static_cast<GLuint>(unpack));
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                motion_uploaded = motion_id;
+            }
+        }
         GLuint framebuffer = 0;
         glGenFramebuffers(1, &framebuffer);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
@@ -2202,6 +2232,10 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawMask(JNIEnv* env, jclas
             glUniform1i(glGetUniformLocation(program, "next_mask"), 1);
             glUniform4f(glGetUniformLocation(program, "next_rect"), next_window[0], next_window[1], next_window[2], next_window[3]);
             glUniform1f(glGetUniformLocation(program, "blend"), mixed ? std::min(blend, 1.0f) : 0.0f);
+            // Unit 2 always holds a 2D texture: a sampler left on the default unit would share it with "mask".
+            glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, field ? mask_motion_texture : static_cast<GLuint>(mask)); glBindSampler(2, 0);
+            glUniform1i(glGetUniformLocation(program, "motion"), 2);
+            glUniform1f(glGetUniformLocation(program, "motion_on"), field ? 1.0f : 0.0f);
             glUniform1i(glGetUniformLocation(program, "frame_layout"), frame_layout);
             glUniform2f(glGetUniformLocation(program, "model_size"), static_cast<float>(model_width), static_cast<float>(model_height));
             glUniform2f(glGetUniformLocation(program, "target"), static_cast<float>(p.width), static_cast<float>(p.height));

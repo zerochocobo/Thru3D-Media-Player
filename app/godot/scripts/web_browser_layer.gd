@@ -40,6 +40,10 @@ var picture: JavaClass
 var _picture_sent := PackedFloat32Array()
 var _picture_poll := 0
 var picture_error := ""
+## The mask is relative to the actual OpenXR subimage, even for a focused or curved page.
+var screen_edge := Vector4.ZERO
+var _edge_sent := Vector4.ZERO
+var _edge_rect := Rect2i()
 
 static func initialize() -> void:
 	if provider or OS.get_name() != "Android": return
@@ -152,6 +156,27 @@ func configure_picture(values: PackedFloat32Array) -> void:
 	JavaClassWrapper.get_exception()
 	_picture_sent = values
 
+## The 3D producer already has the crop in each eye. The 2D one draws the entire page, so turn
+## the exact rounded subimage back into a top-left UV rectangle for its shader.
+func _edge_values(edge: Vector4, rect: Rect2i) -> PackedFloat32Array:
+	if edge == Vector4.ZERO: return PackedFloat32Array()
+	var size := Vector2(pixels)
+	var offset := Vector2(rect.position) / size
+	var extent := Vector2(rect.size) / size
+	return PackedFloat32Array([edge.x, edge.y, edge.z, edge.w, offset.x, offset.y, extent.x, extent.y])
+
+func _configure_screen_edge(rect: Rect2i) -> bool:
+	var edge := screen_edge if (quality or stereo) and not alpha else Vector4.ZERO
+	if edge != _edge_sent or (edge != Vector4.ZERO and rect != _edge_rect):
+		var values := _edge_values(edge, rect)
+		if stereo and effects: effects.screenEdge(id, values)
+		elif quality and picture: picture.screenEdge(id, values)
+		else: return false
+		if JavaClassWrapper.get_exception(): return false
+		_edge_sent = edge
+		_edge_rect = rect
+	return edge != Vector4.ZERO
+
 ## The 2D quality thread's failure (its page then shows nothing), polled at most every 250 ms.
 func picture_failure() -> String:
 	if not quality or not picture or Time.get_ticks_msec() < _picture_poll: return picture_error
@@ -198,6 +223,7 @@ func present(pose: Transform3D, size: Vector2, crop: Rect2, shape: Dictionary = 
 	if stereo: begin = Vector2i.ZERO; end = pixels
 	var values := PackedFloat32Array([local.origin.x, local.origin.y, local.origin.z,
 		q.x, q.y, q.z, q.w, size.x, size.y, begin.x, begin.y, end.x - begin.x, end.y - begin.y, flip_mode, kind, radius])
+	if _configure_screen_edge(Rect2i(begin, end - begin)): values.append(1.0)
 	var space := api.get_play_space()
 	if values != _sent or space != _space or _address == 0:
 		_address = bridge.updateEyeAlpha(id, space, values, 1, alpha) if stereo else bridge.update(id, space, values)

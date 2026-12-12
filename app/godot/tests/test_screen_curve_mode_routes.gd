@@ -52,6 +52,7 @@ func _run() -> void:
 	main._sync_cinema_screen()
 	var menu: Node3D = main.player_menu
 	menu.visible = true; menu._adjustment = "screen"; menu.refresh()
+	menu._activate(Player.SCREEN_SHAPE_GROUP)
 	check(main._curve_modes_available() and mode_field(menu), "Dark background exposes curve modes on startup")
 	check(main.video.screen_curve_mode == "horizontal", "New settings default to horizontal")
 	check(menu.choices.targets.values().filter(func(item): return item.get("key") == "screen_curve_mode" and item.get("kind") == "choose").size() == 3, "All three modes use adjacent buttons")
@@ -97,6 +98,8 @@ func _run() -> void:
 	var restored := preload("res://scripts/mpv_video_display.gd").new()
 	restored.restore_screen_curve(cfg, "screen"); restored.set_curve_modes_available(true)
 	check(restored.effective_curve_mode() == "spherical", "A fresh display restores the saved mode")
+	# Closing the active video refreshes the menu and may create a passthrough target.
+	main.video.close_video()
 	restored.free(); main.free()
 	var reopened := Main.new(); reopened.settings_path = output.path_join("settings.cfg")
 	reopened.display = SupportedDisplay.new(); root.add_child(reopened)

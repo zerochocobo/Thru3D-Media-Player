@@ -28,13 +28,48 @@ var _current_requests := {}
 var _last_current := ""
 var use_native_dialogs := not Engine.has_singleton("QuestPlayer")
 
-func setup(owner: Node, target: Node3D) -> void:
+# The catalogue before the first scene notice. Future additions are discovered
+# by ID from the actual picker, independent of app versions and card order.
+const PRE_NOTICE_BUILTINS := ["magic_cottage", "cinema", "private_beach", "belfast", "morning", "night", "dark", "passthrough"]
+var _new_builtins: Array = []
+var _seen_builtins: Array = []
+
+func _load_builtin_notices(first_run: bool) -> void:
+	var saved: Variant = app.settings.get_value("ui", "seen_builtin_scenes", PRE_NOTICE_BUILTINS)
+	_seen_builtins = saved.duplicate() if saved is Array else PRE_NOTICE_BUILTINS.duplicate()
+	_new_builtins.clear()
+	for item in menu.BUILTINS:
+		var id: String = item[0]
+		if not _seen_builtins.has(id) and library.allowed("global", id):
+			_new_builtins.append(id)
+	if mark_builtins_seen(_new_builtins.duplicate() if first_run else [app.background.choice]):
+		app.settings.save(app.settings_path)
+
+func mark_builtins_seen(ids: Array) -> bool:
+	var changed := false
+	for id in ids:
+		if id in _new_builtins:
+			_new_builtins.erase(id)
+			_seen_builtins.append(id)
+			changed = true
+	if changed: app.settings.set_value("ui", "seen_builtin_scenes", _seen_builtins.duplicate())
+	return changed
+
+func _menu_mode(source: Node3D) -> String:
+	if is_instance_valid(app.get("model_viewer")) and app.model_viewer.active: return "model"
+	return "image" if source == app.photo_menu or app.photo_active else "global"
+
+func show_builtin_notice(source: Node3D) -> bool:
+	return not _new_builtins.is_empty() and source != menu and _menu_mode(source) == "global"
+
+func setup(owner: Node, target: Node3D, first_run := false) -> void:
 	app=owner; menu=target
 	_targets={"global":app.background,"image":app.photo_background,"model":app.model_background}
 	if Engine.has_singleton("QuestPlayer"): library.platform=Engine.get_singleton("QuestPlayer")
 	library.directory=ProjectSettings.globalize_path(app.settings_path.get_base_dir().path_join("background_library")).simplify_path()
 	add_child(library); library.load_catalog()
 	menu.library=library; menu.state_provider=snapshot
+	_load_builtin_notices(first_run)
 	menu.command.connect(_command); menu.close_requested.connect(close)
 	library.changed.connect(func():
 		if app.photo and app.photo.panorama_tiles: app.photo.panorama_tiles.scene_import_busy = library.busy
@@ -95,8 +130,7 @@ func open(_source: Node3D = null) -> void:
 	if app.cinema_environment: app.cinema_environment.suspend()
 	if is_instance_valid(app.get("scene_decor")): app.scene_decor.let_go()
 	app._place_menu(menu,true)
-	var viewing: bool = is_instance_valid(app.get("model_viewer")) and app.model_viewer.active
-	menu.open("model" if viewing else "image" if _source==app.photo_menu or app.photo_active else "global")
+	menu.open(_menu_mode(_source), _new_builtins)
 
 ## A model file pressed in the file browser: the scene menu asks whether it is the scene or a thing in it.
 func offer_model(uri: String,title: String,bytes: int = -1) -> void:
@@ -127,6 +161,7 @@ func close() -> void:
 	if _return_browser: app.recent_menu.web_browser.set_scene_suspended(false)
 	_return_browser = false
 	_return.clear(); app.stick_controls.suspend()
+	app._refresh_session_controls()
 	app._menu_touched_ms=Time.get_ticks_msec()
 	if app.menu_composition: app.menu_composition.invalidate()
 
@@ -206,6 +241,7 @@ func _persist(mode: String) -> void:
 	for property in ["choice","custom_path","custom_title","custom_orientation","yaw","brightness"]:
 		var key: String={"choice":"background","yaw":"background_yaw","brightness":"background_brightness"}.get(property,property)
 		app.settings.set_value(section,key,background.get(property))
+	if mode == "global": mark_builtins_seen([background.choice])
 	app.settings.set_value(section,"background_asset_id",str(library.bindings.get(mode,{}).get("id","")))
 	app.settings.save(app.settings_path)
 
@@ -256,6 +292,13 @@ func snapshot(mode: String) -> Dictionary:
 	# redraws the whole menu, which stutters and flickers its buttons while a video plays.
 	state.erase("voice_manager"); state.erase("subtitle_defaults")
 	state["screen_edit_locked"] = app.screen_edit_lock.beach_locked()
+	if background.choice == "christmas_cabin" and mode == "global":
+		state["cabin"] = app.ChristmasCabin.options(app.settings)
+		state["cottage_screen"] = {"play_dim": state.cabin.play_dim}
+		state["cabin_screen_distance"] = app._cabin_screen_distance()
+		state["cabin_distance_range"] = app._cabin_distance_range()
+		state["cinema_picture_size"] = app._cinema_picture_size() * 100.0
+		state["screen_edit_locked"] = app.screen_edit_lock.locked()
 	if background.choice == "magic_cottage" and mode == "global":
 		var options := {}
 		for key in app._cottage_screen.DEFAULTS: options[key] = app._cottage_screen.option(app.settings, key)
@@ -297,10 +340,15 @@ func _command(operation: String,value: Variant) -> void:
 		return
 	if operation in ["edit_beach_screen", "apply_beach_screen"] and app.screen_edit_lock.beach_locked() and app.screen_edit_lock.deny("", "beach_menu"): return
 	match operation:
+		"builtins_seen":
+			if mark_builtins_seen(value): app.settings.save(app.settings_path)
 		"select": select(str(value.mode),str(value.id))
 		"preview_yaw":
 			if str(value.mode)!="global" or not _room_denied(): _background(str(value.mode)).set_yaw(float(value.value))
 		"atmosphere": app.atmosphere.command(str(value.mode),str(value.key),value.value)
+		"screen_style":
+			if app.screen_style.change(app.settings, value.scope, value.key, value.value):
+				app.settings.save(app.settings_path)
 		"co_watch":
 			if is_instance_valid(app.get("co_watch")): app.co_watch.command(value)
 		"use_current": import_current(app.photo.background_source(),app.photo.display_name,str(value))
@@ -370,7 +418,12 @@ func _command(operation: String,value: Variant) -> void:
 			elif key=="scene_backdrop": app.scene_import.set_backdrop(str(value.value))
 			elif key=="scene_screen_pin": app.scene_import.set_screen_pinned(bool(value.value))
 			elif key in ["attic_wand","attic_style","attic_lift"]: app._on_setting_changed(key,value.value)
+			elif key.begins_with("cabin_") and mode=="global" and _background(mode).choice=="christmas_cabin": app._on_setting_changed(key,value.value)
 			elif key.begins_with("cottage_") and mode=="global" and _background(mode).choice=="magic_cottage": app._on_setting_changed(key,value.value)
+			elif key=="cinema_picture_size" and mode=="global" and _background(mode).choice=="christmas_cabin":
+				if not app.screen_edit_lock.deny("", "resize"):
+					app._set_cinema_picture_size(float(value.value) / 100.0)
+					app.settings.save(app.settings_path)
 			elif key.begins_with("cinema_") or key.begins_with("beach_"): app._on_setting_changed(key,value.value)
 			else:
 				var background: Node=_background(mode)

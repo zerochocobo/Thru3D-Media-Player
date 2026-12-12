@@ -635,7 +635,9 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         private const val COMPACT_IMAGES = 4
         // Quest 3, RVM 320 at 30 FPS: delay 113 ms, 3-4 copies waiting; 40 ms covers the mask jitter.
         private const val PACKED_JITTER_MS = 40.0
-        private const val HELD_LIMIT = 8 // frames held for their masks at once (about 130 ms at 60 fps)
+        // Frames held for their masks at once: 200 ms at 60 fps. 8 until 2026-12-12: with the Alpha rate at 60 only
+        // the new matting model on the GPU returned masks inside 133 ms, the rest showed nearly every frame early.
+        const val HELD_LIMIT = 12
         private const val DEFAULT_DELAY_MS = 120L
         private const val MIN_DELAY_MS = 40L
         private const val MAX_DELAY_MS = 250L

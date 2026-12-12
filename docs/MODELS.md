@@ -8,6 +8,7 @@ Normal playback expects:
 
 ```text
 external-model-assets/
+  rvm-mnn/rvm_lite.mnn  lightweight portrait model, New (test)
   rvm-mnn/rvm.mnn       modified/distilled RVM, RGBA uint8-range input
   depth-mnn/depth_compat.mnn   ZipDepth video graph for GPU inference, 384×224 input
   depth-mnn/depth_cpu.mnn   the same network for CPU inference, 320×192 input
@@ -36,7 +37,7 @@ The importer checks every model against the committed catalog before copying, re
 | ZipDepth base | Fixed revision `91f3fd21e131641f51e8d35736d1958350180e3a` of https://github.com/fabiotosi92/ZipDepth; checkpoint/source pins in `zipdepth_video*.json` | Video/portrait: FP16 384×224 on the GPU at LOW priority, 320×192 on CPU threads (the default on XR2 Gen 1 headsets); equivalent dense 1×1 projections and clamped convex upsample rewrite, retaining learned global context. |
 | Depth Anything V2 Small | [ONNX model](https://huggingface.co/onnx-community/depth-anything-v2-small); source SHA256 in the runtime conversion manifest | Photos only: independent 518×518 model, aspect-preserving letterbox, content-only normalization. Folds input normalization, rewrite patch embedding/attention, and use MNN FP16 weights. |
 
-RVM uses four recurrent states independently for each eye. Runtime models are not generic arbitrary ONNX/MNN files; tensor names, dimensions, conventions and the patched MNN kernels are part of the interface contract.
+Standard RVM uses four recurrent states independently for each eye. Runtime models are not generic arbitrary ONNX/MNN files; tensor names, dimensions, conventions and the patched MNN kernels are part of the interface contract.
 
 Relevant tools:
 
@@ -177,3 +178,11 @@ On older headsets, CPU matting defaults to a 30 fps cap; manually selected GPU k
 Video/web depth interpolation offers Off, Follow motion, Fit outlines and Blend (default). It operates on depth maps, not video-frame interpolation or the separate matting model. CPU video takes prepared frames in order with bounded backlog; GPU retains its own path. The default processor changes only when no preference is saved: CPU on all headsets except Space Pro (swan), which keeps GPU. Web and fast-photo depth share that selection; still-photo detail/panorama/portrait limits remain.
 
 Motion matching, outline guidance and their blend add work. Quest 2/3 unattended tests showed higher 60 fps delivery, but full-4K Blend can lower throughput and some frames display one frame later; worn use, audio/video timing and PICO acceptance are not established. Web depth interpolation uses a dedicated worker except when web portrait matting is active. The existing seven-model catalog and external weights are unchanged. Separate research/matte_net training candidates, teacher outputs, datasets and server credentials are not part of this release source.
+
+## 0.19.16 portrait model selection
+
+New (test) is the default for video, web and photo matting. The lightweight network starts from RVM encoder weights and uses the existing tensor interface. It can retain more of a person and may also keep some background. Standard selects the recurrent RVM model. The two graphs have different hashes. Normal builds require both, even when only one is selected.
+
+The [deployment manifest](../models/manifest/matte_lite.json) identifies the graph and converted file. The prepared-assets path verifies all eight runtime files. For conversion-based preparation, supply both matching files at the paths recorded in the manifest. This repository contains neither model weights nor training data.
+
+Motion-aware interpolation is enabled by default for CPU and GPU matting. The new 60 fps limit and 40 fps default on newer devices are caps. Check the mask rate on the information page to see actual throughput.

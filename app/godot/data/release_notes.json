@@ -2,6 +2,258 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.16",
+      "date": "2026-12-12",
+      "title": {
+        "zh": "自研 AI 抠图、圣诞小屋与屏幕样式",
+        "zh_Hant": "自研 AI 摳圖、聖誕小屋與螢幕樣式",
+        "en": "In-house AI matting, Christmas Cabin, and screen styles",
+        "ja": "自社開発のAI切り抜き、クリスマスの山小屋、スクリーンのスタイル"
+      },
+      "items": [
+        {
+          "id": "portrait-matting-model-choice",
+          "text": {
+            "zh": "新增自研、自训练 AI 人像抠图模型，推理开销约减半。Quest 3 GPU 实测每对遮罩 34→19 毫秒。默认「新模型（测试）」，可切回「标准」。",
+            "zh_Hant": "新增自研、自行訓練的 AI 人像摳圖模型，推論開銷約減半。Quest 3 GPU 實測每對遮罩由 34 降至 19 毫秒。預設「新模型（測試）」，可切回「標準」。",
+            "en": "Added an in-house AI portrait matting model designed and trained by Thru3D. In a matched Quest 3 GPU test, processing time per stereo mask pair fell from 34 to 19 ms, nearly halving inference cost. New (test) is the default, and Standard remains available.",
+            "ja": "Thru3Dが独自に設計・学習したAI人物切り抜きモデルを追加しました。Quest 3のGPUで同条件の推論時間を比較すると、左右一組のマスクあたり34 msから19 msに短縮され、処理負荷は約半分になりました。初期設定は「新モデル（テスト）」で、「標準」に切り替えられます。"
+          }
+        },
+        {
+          "id": "christmas-cabin",
+          "text": {
+            "zh": "新增「圣诞小屋」，新配置默认进入。可赏雪、听圣诞音乐、摆礼物和调幕布。",
+            "zh_Hant": "新增「聖誕小屋」，全新設定預設進入。窗外飄雪，可聽聖誕音樂、從襪子取出禮物擺放，並調整布幕大小與距離。初次進入時會預熱畫面。",
+            "en": "The new Christmas Cabin is the default scene for new profiles. Watch the snow, listen to Christmas music, take gifts from stockings and place them around the room, or adjust the screen size and distance. The scene warms up on first entry.",
+            "ja": "新規設定の初期シーンに「クリスマスの山小屋」を追加しました。窓の外の雪やクリスマス音楽を楽しめます。靴下からプレゼントを取り出して飾ったり、スクリーンの大きさや距離を調整したりできます。初回入室時には描画を事前準備します。"
+          }
+        },
+        {
+          "id": "video-and-web-screen-styles",
+          "text": {
+            "zh": "新增「屏幕样式」，兼容视频和隐藏工具栏的网页。可选圆角、羽化、描边、霓虹、四款平面电视、背板与氛围光。",
+            "zh_Hant": "場景選單新增「螢幕樣式」。相容的影片與隱藏工具列的網頁可選圓角、透明羽化、描邊或霓虹，平面畫面可套用四款電視機身。背板與氛圍光也可調整。",
+            "en": "The scene menu now has a Screen style section with rounded corners, transparent feathering, outlines, and neon for compatible videos and web pages with toolbars hidden. Choose from four TV cabinets for flat screens and adjust backdrops and ambient lighting.",
+            "ja": "シーンメニューに「スクリーンのスタイル」を追加しました。対応する動画やツールバーを隠したウェブページに、角丸、透明なぼかし、輪郭線、ネオンを適用できます。平面表示では4種類のテレビ筐体を選択でき、背景板と間接照明も調整できます。"
+          }
+        },
+        {
+          "id": "gaze-pinch-depth-and-scale",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "Space Pro 眼动时可单手捏合推拉画面或面板，双手缩放视频。",
+            "zh_Hant": "Space Pro 眼動模式新增捏合推拉。單手可調整畫面遠近、沉浸深度或面板距離，雙手捏合可縮放影片。",
+            "en": "Eye control on Space Pro adds pinch-and-push gestures. Use one hand to adjust screen distance, immersive depth, or panel distance. Pinch with both hands to resize the video.",
+            "ja": "Space Proの視線操作に、ピンチしたまま手を前後に動かす操作を追加しました。片手でスクリーンの距離、没入映像の奥行き、パネルの距離を調整でき、両手のピンチで動画の表示を拡大・縮小できます。"
+          }
+        },
+        {
+          "id": "grip-wrist-rotation",
+          "text": {
+            "zh": "平面 2D 视频、图片可握持扭腕旋转，默认关。两类设置各只展开一组。",
+            "zh_Hant": "平面 2D 影片與圖片可在握持時轉動手腕旋轉，預設關閉。兩類設定各只展開一組。",
+            "en": "Hold the grip button and twist your wrist to rotate flat 2D videos and photos. This option is off by default. Video screen settings and photo settings each open one group at a time.",
+            "ja": "平面の2D動画と写真は、グリップを押したまま手首をひねって回転できます。初期設定はオフです。動画のスクリーン設定と写真設定は、それぞれ一度に1グループずつ開きます。"
+          }
+        },
+        {
+          "id": "dlna-cast-photos",
+          "text": {
+            "zh": "DLNA 投图自动进入看图模式。",
+            "zh_Hant": "透過 DLNA 投放的圖片會自動進入看圖模式。",
+            "en": "Photos cast via DLNA now open directly in photo mode.",
+            "ja": "DLNAでキャストした画像は自動で写真モードで開きます。"
+          }
+        },
+        {
+          "id": "play-for-dream-openxr",
+          "scope": [
+            "openxr"
+          ],
+          "text": {
+            "zh": "OpenXR 适配玩出梦想 YVR 1、YVR 2 和 MR 的启动及手柄。",
+            "zh_Hant": "OpenXR 套件加入玩出夢想 YVR 1、YVR 2 和 MR 的啟動與控制器支援。",
+            "en": "The shared OpenXR package adds startup and controller support for Play For Dream YVR 1, YVR 2, and MR headsets.",
+            "ja": "共通OpenXRパッケージに、Play For DreamのYVR 1、YVR 2、MRの起動とコントローラー操作への対応を追加しました。"
+          }
+        },
+        {
+          "id": "magic-attic-room-redesign",
+          "text": {
+            "zh": "重做魔法阁楼 12 套风格与法术，默认晚钟观星阁。统一幕布与交互，进场预热。",
+            "zh_Hant": "重做魔法閣樓 12 套風格，預設「晚鐘觀星閣」。統一布幕擺位與互動，重做魔法特效，並在進場時預熱。",
+            "en": "Redesigned all 12 Wizard’s Attic rooms, with Clocktower Observatory as the default. Screen placement and interactions are consistent across rooms, spell effects have been reworked, and effects are prepared on entry.",
+            "ja": "魔法使いの屋根裏の全12スタイルを刷新し、時計塔の天文室を標準にしました。スクリーンの配置と操作を揃え、魔法の演出を作り直し、入室時に事前準備を行います。"
+          }
+        },
+        {
+          "id": "portrait-mask-motion-and-frame-rate",
+          "text": {
+            "zh": "AI 人像透视上限 60 帧，新芯片默认 40。CPU/GPU 遮罩按运动补帧，信息页显示遮罩帧率。",
+            "zh_Hant": "AI 人像透視幀率上限提高到 60，新款頭戴裝置預設 40。遮罩補幀預設跟隨畫面運動，支援 CPU 和 GPU 摳圖，資訊頁可查看遮罩幀率。",
+            "en": "AI portrait passthrough supports a frame rate limit of up to 60 fps, with a 40 fps default on newer headsets. Mask interpolation now follows motion by default with CPU and GPU matting. See the mask frame rate on the information page.",
+            "ja": "AI 人物パススルーのフレームレート上限を60 fpsに引き上げ、新しいヘッドセットでは初期値を40 fpsにしました。CPUとGPUの切り抜きで、マスク補間が標準で映像の動きに追従します。情報ページでマスクのフレームレートを確認できます。"
+          }
+        },
+        {
+          "id": "space-pro-portrait-compositor",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "Space Pro 新系统的 AI 人像透视支持合成层，4K30 VR180 样片实测 30 帧。PICO 4、4 Pro 和 Neo3 改用眼缓冲。",
+            "zh_Hant": "Space Pro 新系統的 AI 人像透視支援合成層，4K30 VR180 樣片實測 30 幀。PICO 4、4 Pro 與 Neo3 改用眼睛緩衝區繪製。",
+            "en": "AI portrait passthrough uses a compositor layer for compatible videos on recent Space Pro system software. A 4K30 VR180 test clip played at 30 fps. PICO 4, 4 Pro, and Neo3 render portrait passthrough in the eye buffers.",
+            "ja": "Space Proの新しいシステムでは、対応動画のAI 人物パススルーにコンポジターレイヤーを使用します。4K30のVR180テスト映像で30 fpsを確認しました。PICO 4、4 Pro、Neo3ではアイバッファーに描画します。"
+          }
+        },
+        {
+          "id": "menu-visual-refresh",
+          "text": {
+            "zh": "重绘菜单、图标和缩略图。",
+            "zh_Hant": "重繪選單面板、圖示與縮圖，沿用現有配置與自訂配色。",
+            "en": "Refreshed menu panels, icons, and thumbnails using the existing layouts and custom color settings.",
+            "ja": "既存のレイアウトとカスタム配色を使いながら、メニューパネル、アイコン、サムネイルのデザインを刷新しました。"
+          }
+        },
+        {
+          "id": "builtin-scene-pages-and-discovery",
+          "text": {
+            "zh": "内置场景支持翻页，底栏提示并直达新增场景。",
+            "zh_Hant": "內建場景支援翻頁，有新場景時底部工具列會提示，開啟後可直接看到新增內容。",
+            "en": "Browse built-in scenes by page. The bottom bar marks newly available scenes and opens the page where you can find them.",
+            "ja": "内蔵シーンをページごとに表示します。新しいシーンがあると下部バーに印が付き、開くと追加されたシーンのページを表示します。"
+          }
+        },
+        {
+          "id": "gripless-panel-and-web-drag",
+          "text": {
+            "zh": "手势、头控和鼠标可用白点拖动面板与网页。网页移动图标改为四向箭头。",
+            "zh_Hant": "手勢、頭控和滑鼠也可用面板下的白點拖曳，網頁隱藏工具列時也能移動視窗。網頁移動圖示改為四向箭頭。",
+            "en": "Hand tracking, head pointing, and mouse input can use the white dot to drag panels and move browser windows with their toolbars hidden. The browser move icon is now a four-way arrow.",
+            "ja": "ハンドトラッキング、頭部ポインター、マウスでもパネル下の白い丸で移動できます。ツールバーを隠したブラウザーウィンドウも移動でき、移動アイコンは四方向矢印になりました。"
+          }
+        },
+        {
+          "id": "browser-live-tabs-and-bilibili",
+          "text": {
+            "zh": "改善 B 站站内跳转，高性能头显内存充足时可单窗保留 4 个活动标签。",
+            "zh_Hant": "瀏覽器改善 B 站站內跳轉。記憶體充足時，高效能頭戴裝置單一視窗可視需要保留最多 4 個活動分頁，錯誤提示也更明確。",
+            "en": "Improved navigation within Bilibili. On higher-performance headsets with enough memory, a browser window can keep up to four tabs active as needed. Error messages are more specific.",
+            "ja": "Bilibili内のリンク移動を改善しました。メモリーに余裕のある高性能ヘッドセットでは、必要に応じて1ウィンドウで最大4つのタブをアクティブに保てます。エラーの案内も具体的になりました。"
+          }
+        },
+        {
+          "id": "youku-desktop-playback",
+          "text": {
+            "zh": "已有 Widevine 证书时可尝试优酷桌面高清播放。",
+            "zh_Hant": "已有 Widevine 憑證的頭戴裝置可嘗試優酷桌面版高畫質播放。",
+            "en": "Headsets with an existing Widevine certificate can try higher-quality playback via Youku’s desktop player.",
+            "ja": "Widevine証明書があるヘッドセットでは、Youkuのデスクトップ向けプレーヤーで高画質再生を試せます。"
+          }
+        },
+        {
+          "id": "space-pro-library-default-distance",
+          "text": {
+            "zh": "独立媒体库默认距离统一为 2 米。",
+            "zh_Hant": "獨立媒體庫在所有頭戴裝置上的預設距離為 2 公尺，已儲存的距離不變。",
+            "en": "On all headsets, the standalone media library opens 2 m away unless you’ve saved a different distance.",
+            "ja": "すべてのヘッドセットで、メディアライブラリを単独で開くときの既定の距離を2 mにしました。保存済みの距離は変わりません。"
+          }
+        },
+        {
+          "id": "space-pro-gaze-web-controls",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "Space Pro 捏合更准。网页底栏可锁手势，网盘登录、画中画与 AirPlay 按钮保留眼动点。",
+            "zh_Hant": "Space Pro 改善反白按鈕的捏合命中。網頁底部工具列可直接鎖定手勢，雲端硬碟登入頁、子母畫面與 AirPlay 小視窗按鈕保留眼動點。",
+            "en": "On Space Pro, pinches target highlighted buttons more reliably. The browser toolbar gives direct access to hand lock, and the gaze dot stays visible on cloud sign-in pages and the controls of picture-in-picture and AirPlay windows.",
+            "ja": "Space Proでハイライトしたボタンをピンチで選びやすくなりました。ウェブの下部バーからハンド操作をロックできます。クラウドのログインページ、ピクチャーインピクチャー、AirPlayの小窓のボタンでは視線ドットを表示します。"
+          }
+        },
+        {
+          "id": "head-pointer-tooltip-behavior",
+          "text": {
+            "zh": "眼动、头控和鼠标的提示延后弹出，被遮按钮仍可点。",
+            "zh_Hant": "眼動、頭控和滑鼠停留片刻才顯示提示。被提示蓋住的按鈕仍可點選，閱讀中的提示不會被替換。",
+            "en": "Tooltips appear after a short dwell for gaze, head pointing, and mouse input. Covered buttons stay selectable, and the tooltip you are reading stays in place.",
+            "ja": "視線、頭部ポインター、マウスを短時間とどめるとヒントを表示します。ヒントの下のボタンも選択でき、読んでいるヒントはそのまま表示されます。"
+          }
+        },
+        {
+          "id": "media-server-gateway-fallback",
+          "text": {
+            "zh": "Emby、Jellyfin、飞牛影视的远程片源遇网关错误时尝试经服务器播放。",
+            "zh_Hant": "Emby、Jellyfin、飛牛影視的遠端片源遇到閘道錯誤時，會嘗試透過伺服器播放。",
+            "en": "Emby, Jellyfin, and FN Media retry through the media server when a remote source returns a gateway error.",
+            "ja": "Emby、Jellyfin、飛牛メディアでリモート動画のゲートウェイエラーが起きた場合、メディアサーバー経由で再試行します。"
+          }
+        },
+        {
+          "id": "network-buffer-read-diagnostics",
+          "text": {
+            "zh": "诊断增加网络跳读、MP4 音视频交错及迅雷失败类别。",
+            "zh_Hant": "診斷記錄新增網路跳讀、MP4 音視訊交錯及迅雷失敗類別。",
+            "en": "Diagnostics now report nonsequential network reads, MP4 audio/video interleaving, and Thunder request failure categories.",
+            "ja": "診断ログに、ネットワークの非連続読み込み、MP4の音声と映像のインターリーブ、迅雷リクエストのエラー種別を追加しました。"
+          }
+        },
+        {
+          "id": "playback-output-recovery",
+          "text": {
+            "zh": "跳转遇尺寸变化可重开。切换后无画面最快 12 秒自动重开。部分 1080p 及以下片源硬解失败后重开改软解。",
+            "zh_Hant": "跳轉遇到解析度變化時可重新開啟。切換後無畫面，最快 12 秒自動重新開啟。部分 1080p 及以下片源硬體解碼失敗後，重新開啟時改用軟體解碼。",
+            "en": "Playback can reopen when a seek crosses a resolution change. When no picture appears after a switch, eligible videos can reopen after as little as 12 seconds. Some sources up to 1080p reopen with software decoding after hardware decoding fails.",
+            "ja": "シーク先で解像度が変わる動画を開き直せるようにしました。切り替え後に映像が出ない場合、条件を満たすと最短12秒で開き直します。一部の1080p以下の動画では、ハードウェアデコードに失敗した後の開き直す際にソフトウェアデコードを使います。"
+          }
+        },
+        {
+          "id": "local-file-permission-message",
+          "text": {
+            "zh": "本地文件访问被拒时提示授权。",
+            "zh_Hant": "本機檔案存取被拒絕時會提示授權。",
+            "en": "If the system denies access to a local file, the player now prompts you to grant file access.",
+            "ja": "ローカルファイルへのアクセスが拒否された場合に、権限を許可するよう案内します。"
+          }
+        },
+        {
+          "id": "115-folder-entry-playback",
+          "text": {
+            "zh": "修复 115 网盘部分文件换片失败。",
+            "zh_Hant": "修正 115 網盤部分檔案切換播放失敗的問題。",
+            "en": "Fixed switching to certain files on 115 Netdisk.",
+            "ja": "115 Netdiskで一部のファイルに切り替えられない問題を修正しました。"
+          }
+        },
+        {
+          "id": "web-held-press-context-menu",
+          "text": {
+            "zh": "减少网页长按误弹右键菜单。",
+            "zh_Hant": "改善一般網頁的長按處理，避免捏合或扳機長按時誤開右鍵選單。",
+            "en": "Improved long-press handling on regular web pages to avoid unintended context menus when holding a pinch or trigger.",
+            "ja": "通常のウェブページで長押しの処理を改善し、ピンチやトリガーを押し続けたときに意図せずコンテキストメニューが開くことを防ぎます。"
+          }
+        },
+        {
+          "id": "qiyu-mix-passthrough-tones",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "修正奇遇 MIX 的 VR700 彩色透视发白。",
+            "zh_Hant": "修正奇遇 MIX 在 VR700 下彩色透視泛白、暗部偏亮的問題。",
+            "en": "Corrected washed-out color passthrough and overly bright shadows on QIYU MIX with the VR700 runtime.",
+            "ja": "VR700ランタイムのQIYU MIXで、カラーパススルーが白っぽくなり、暗部が明るくなりすぎる問題を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.15",
       "date": "2026-12-11",
       "title": {

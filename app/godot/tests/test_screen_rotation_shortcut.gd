@@ -57,6 +57,7 @@ func run() -> void:
 	main._update_screen_rotation_control()
 	check(not control.visible, "No permanent button or mark while the pointer is away")
 	menu.visible = true; menu.section = 1; menu._adjustment = "screen"; menu.refresh()
+	menu._activate(Menu.SCREEN_ROTATION_GROUP)
 	# Target 617 now belongs to the video aspect lock; the old switch is recognised by its caption and tip.
 	check(not menu.text_snapshot().contains("Rotation button") and not menu._tips.values().any(func(tip): return str(tip).contains("Rotation button")), "Rotation switch is removed entirely")
 	check(menu._adjust_rows[452].span == Vector3(-180, 180, 1), "Flat rotation slider still includes upside-down")

@@ -90,9 +90,11 @@ bool hook_properties() {
 // SXR draws colour cameras with a shader that swaps red and blue whenever the camera answers its PFD query, as the
 // MIX's do ("PFD supported but camera is not configured for PFD"). Their frames are in the right order, so warm
 // things came out blue and the room looked red. Put our own in its place: the source is in SXR's writable data,
-// compiled at each start. It keeps the order, and the room a little darker than the cameras give it, which users
-// found too bright. The tracking cameras use another shader.
-constexpr float kColorLevel = 0.65f;
+// compiled at each start. It keeps the order, and it decodes the frames' sRGB values to linear: SXR draws into an
+// sRGB target that encodes them again, so the room came out milky with shadows lifted (a MIX user's shot against the
+// system's own passthrough matched 0.83 * system^0.48, which is 0.65 encoded twice); dimming could not fix that.
+// The tracking cameras use another shader.
+constexpr float kColorLevel = 1.0f;
 
 void use_own_color_shader() {
     static bool done = false;
@@ -117,6 +119,7 @@ void use_own_color_shader() {
         "void main() {\n"
         "    vec3 c = vec3(0.0);\n"
         "    if (vTexcoord0.y > 0.0001 && vTexcoord0.y < 0.9999) c = texture(srcTex, vTexcoord0).rgb;\n"
+        "    c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));\n"
         "    outColor = vec4(c * %.3f, 1.0);\n"
         "}\n", kColorLevel);
     if (length <= 0 || size_t(length) >= kSize) return;

@@ -42,6 +42,12 @@ var idle := -1
 var meter := "player"
 ## Samples that came with a rate; without any, the record says how long, not how fast.
 var rated := 0
+## How mpv asked the proxy for this file (user report 2026-12-12: twice the bitrate delivered, buffer still
+## empty): the proxy's latest request and jump counts, the container mpv found and the MP4 interleave check's
+## conclusion. Counts and format names only.
+var requests := {}
+var file_format := ""
+var interleave := ""
 var _starving := false
 var _origin_bytes := -1.0
 var _counted_ms := 0
@@ -71,6 +77,7 @@ func begin(uri: String, location: Dictionary) -> void:
 	samples = 0; reading = 0; total = 0.0; peak = 0.0; last = -1.0; buffered = -1.0
 	starved = 0; stalls = 0; bitrate = 0.0; _starving = false; idle = -1; meter = "player"
 	rated = 0; _origin_bytes = -1.0; _counted_ms = 0; _window.clear()
+	requests = {}; file_format = ""; interleave = ""
 	_sample_ms = 0; _report_ms = 0; _reported = -1
 	# The link is kept across files; a new file asks again at its first sample.
 	_link_ms = 0
@@ -96,6 +103,11 @@ func step(now_ms: int, details: Dictionary, playing: bool, duration_ms: int, pla
 	idle = 1 if stopped in ["yes", "true"] else (0 if stopped in ["no", "false"] else -1)
 	var proxy: Variant = origin.call() if origin.is_valid() else {}
 	if not proxy is Dictionary: proxy = {}
+	var format := str(details.get("file_format", ""))
+	if not format.is_empty(): file_format = format.left(48)
+	var asked: Variant = proxy.get("requests")
+	if asked is Dictionary and not asked.is_empty(): requests = asked.duplicate()
+	if proxy.has("interleave"): interleave = str(proxy.interleave).left(48)
 	var counted := _number(proxy.get("bytes", -1.0)) if proxy.has("bytes") and proxy.has("rate") else -1.0
 	var sent := _number(proxy.get("source_bytes", -1.0)) if proxy.has("source_bytes") else -1.0
 	var best := "source" if sent >= 0 else ("proxy" if counted >= 0 else "player")
@@ -166,6 +178,12 @@ func summary(final: bool) -> Dictionary:
 	if rated > 0: result["mean_bytes_per_second"] = roundi(mean())
 	if peak > 0: result["peak_bytes_per_second"] = roundi(peak)
 	if bitrate > 0: result["file_bits_per_second"] = roundi(bitrate)
+	if not file_format.is_empty(): result["format"] = file_format
+	if not interleave.is_empty(): result["interleave"] = interleave
+	if not requests.is_empty():
+		var counts := {}
+		for key in requests: counts[str(key)] = roundi(_number(requests[key]))
+		result["requests"] = counts
 	return result
 
 func report(final: bool) -> void:

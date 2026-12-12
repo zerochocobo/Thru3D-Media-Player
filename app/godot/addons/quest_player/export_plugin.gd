@@ -21,6 +21,9 @@ class QuestPlayerExport extends EditorExportPlugin:
 		return platform is EditorExportPlatformAndroid
 
 	func _export_file(path: String, _type: String, _features: PackedStringArray) -> void:
+		if path == "res://addons/quest_player/bin/yvr_input.tres" and not get_option("xr_features/enable_khronos_plugin"):
+			skip()
+			return
 		if path != History.DATA: return
 		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 		var version := str(ProjectSettings.get_setting("application/config/version"))
@@ -36,7 +39,10 @@ class QuestPlayerExport extends EditorExportPlugin:
 			add_file(DECLARATION, FileAccess.get_file_as_bytes(DECLARATION), false)
 
 	func _get_android_libraries(_platform: EditorExportPlatform, debug: bool) -> PackedStringArray:
-		return PackedStringArray(["res://addons/quest_player/bin/player-plugin-%s.aar" % ("debug" if debug else "release"), "res://addons/quest_player/bin/web-browser-%s.aar" % ("debug" if debug else "release"), "res://addons/quest_player/bin/cloudcore.aar"])
+		var libraries := PackedStringArray(["res://addons/quest_player/bin/player-plugin-%s.aar" % ("debug" if debug else "release"), "res://addons/quest_player/bin/web-browser-%s.aar" % ("debug" if debug else "release"), "res://addons/quest_player/bin/cloudcore.aar"])
+		if get_option("xr_features/enable_khronos_plugin"):
+			libraries.append("res://addons/quest_player/bin/yvr-openxr.aar")
+		return libraries
 
 	# iQIYI QIYU's package manager calls a package a VR application (and schedules it as one) only
 	# when it carries this flag; the standard OpenXR package is the one QIYU headsets install.

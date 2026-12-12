@@ -20,6 +20,36 @@ func grab(main: Node, hand: String, point: Vector3) -> void:
 	main._on_controller_button("grip_click", hand)
 	check(not main.interface_move.capture.is_empty(), "Grip captures the aimed photo: " + hand)
 
+func twist(main: Node, degrees: float) -> void:
+	main.pose.basis *= Basis(Vector3.FORWARD, deg_to_rad(degrees))
+	main._update_interface_move()
+
+func verify_grip_rotation(main: Node, photo: Node) -> void:
+	grab(main, "left_hand", photo.panel.global_position)
+	twist(main, 10.0)
+	main._on_controller_release("grip_click", "left_hand")
+	check(is_zero_approx(photo.screen_rotation), "Photo wrist rotation defaults off")
+	main.settings.set_value("ui", "grip_rotation", true)
+	for mode in ["stereo_sbs", "depth_requested"]:
+		photo.set(mode, true); photo._apply_geometry()
+		grab(main, "left_hand", photo.panel.global_position)
+		twist(main, 10.0)
+		main._on_controller_release("grip_click", "left_hand")
+		check(is_zero_approx(photo.screen_rotation), "No wrist rotation on a 3D photo: " + mode)
+		photo.set(mode, false)
+	photo._apply_geometry()
+	grab(main, "left_hand", photo.panel.global_position)
+	twist(main, 0.5)
+	check(absf(photo.screen_rotation - 0.5) < 0.001, "A stationary ray still previews a fractional photo turn")
+	main._on_controller_release("grip_click", "left_hand")
+	check(absf(photo.screen_rotation - 0.5) < 0.001 and not photo._rotation_preview, "Releasing the grip keeps the photo angle without a quarter-turn snap")
+	grab(main, "right_hand", photo.panel.global_position)
+	twist(main, 1.25)
+	main._on_controller_release("grip_click", "right_hand")
+	check(absf(photo.screen_rotation - 1.75) < 0.001, "The next grip starts at the photo's previous angle")
+	check(photo._stereo_rotation() == 0, "Fine rotation cannot leak an unsupported angle into native stereo generation")
+	photo.set_screen_rotation(0); photo._image_rotations.clear()
+
 ## The browser window takes the same Grip + stick ← / → through the production route.
 func verify_browser_grip(main: Node) -> void:
 	main.photo_active = false
@@ -49,15 +79,18 @@ func run() -> void:
 	root.add_child(photo); photo.set_process(false); photo.gallery.set_process(false)
 	main.photo = photo; main.photo_active = true
 	var fixture := Image.create(64, 48, false, Image.FORMAT_RGB8); fixture.fill(Color.CORNFLOWER_BLUE)
+	photo._texture = ImageTexture.create_from_image(fixture)
 	fixture.save_png("user://grip.png"); photo.local_uri = ProjectSettings.globalize_path("user://grip.png")
 	photo.queue.assign([{"uri": photo.local_uri, "title": "Grip fixture"}]); photo.index = 0
 	var camera := Camera3D.new(); root.add_child(camera); camera.global_transform = main.head_pose; photo.view_camera = camera
 	var menu := preload("res://scripts/player_menu.gd").new(); root.add_child(menu); menu.set_process(false)
 	main.player_menu = menu; main.photo_menu = menu; menu.state_provider = main._menu_state; menu.visible = false
+	main.screen_rotation_control = main.ScreenRotationControl.new(); root.add_child(main.screen_rotation_control)
 	main._on_setting_changed("grid_in_3d_scenes", true)
 	check(not photo.ground_vertical, "Photo placement defaults to following the view")
 	photo.flat_pose = Transform3D(Basis(Vector3.RIGHT, 0.25), Vector3(0, 1.6, -3))
 	photo._apply_geometry(); photo.panel.visible = true
+	verify_grip_rotation(main, photo)
 	var initial_scale := photo.screen_scale
 	grab(main, "right_hand", photo.panel.global_position)
 	push(main, "right_hand", Vector2.ZERO); push(main, "right_hand", Vector2.RIGHT)
@@ -154,6 +187,8 @@ func run() -> void:
 	menu.toggle(); main.rays = {"right_hand": [menu.global_position + menu.global_basis.z, -menu.global_basis.z]}
 	main._begin_interface_move("right_hand", "grip_click")
 	check(main.interface_move.capture.targets.all(func(target): return target.kind == "menu"), "Menu-only capture excludes photo")
+	twist(main, 15.0)
+	check(main.interface_move.pending() and is_zero_approx(photo.screen_rotation), "An enabled wrist turn does not rotate a menu or the photo behind it")
 	push(main, "right_hand", Vector2.ZERO); push(main, "right_hand", Vector2.RIGHT)
 	check(photo.screen_scale == scale, "Moving a menu cannot resize a photo")
 	main._finish_interface_move(); menu.dismiss()
@@ -188,6 +223,7 @@ func run() -> void:
 			var saved := ConfigFile.new(); saved.load(main.settings_path)
 			check(is_equal_approx(saved.get_value("photo_screen", "layout_%d_scale" % layout, 0), photo.gallery.view_scale), "Release persists this layout's scale")
 	verify_browser_grip(main)
+	main.screen_rotation_control.free()
 	menu.free(); camera.free(); photo.free(); video.free(); main.free()
 	for failure in failures: push_error(failure)
 	print("Photo grip controls: %d checks, %d failures" % [checks, failures.size()])

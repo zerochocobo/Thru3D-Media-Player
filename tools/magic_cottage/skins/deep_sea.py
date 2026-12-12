@@ -1,12 +1,4 @@
-"""Deep-sea skin of the attic: a Victorian observation saloon on the sea floor.
-
-Iron girders with brass flanges carry a groined vault of green painted plates over mahogany
-wainscot and oxblood damask. The forward bulkhead holds one great round-cornered window in a
-bolted brass frame and two portholes; gas sconces burn warm against the cold light of the water.
-A buttoned leather chesterfield seats the sitter, a chart cabinet with globe and diving helmet
-stands to port, a mahogany sideboard carries the planter and jug to starboard, and an engine-order
-telegraph stands where the attic has its hearth. Run through bake_skin.py.
-"""
+"""Glass pressure gallery on the edge of a submarine canyon."""
 import math
 import random
 import sys
@@ -25,12 +17,6 @@ TO_BACK = Matrix.Rotation(math.pi / 2, 3, "X")
 TO_PORT = Matrix.Rotation(-math.pi / 2, 3, "Y")
 UP = Matrix.Identity(3)
 rng = random.Random(7)
-
-# The vault springs from the side walls at SPRING and is cut by a shallow cross arch in each bay.
-SPRING, RISE, CROWN, SAG = 2.35, 1.75, 4.05, 0.40
-GIRDERS = [-2.30, -0.525, 1.25, 3.025, 4.80]
-BAY = GIRDERS[1] - GIRDERS[0]
-DADO = 1.0
 
 begin((0.002, 0.010, 0.012))
 
@@ -161,58 +147,6 @@ def room(name):
         collection(name)
 
 
-def facing(gathered, verts, faces, wants):
-    """Add faces to a soup, each wound to look along its wanted direction."""
-    for corners, want in zip(faces, wants):
-        a, b, c = (Vector(verts[i]) for i in corners[:3])
-        order = corners if (b - a).cross(c - b).dot(want) > 0 else tuple(reversed(corners))
-        gathered.add([verts[i] for i in order], [tuple(range(len(order)))])
-
-
-def panel(origin, across, rise, out, mat):
-    """One field of framed panelling: a recessed border round a raised centre that stands a few
-    millimetres clear of it, so the bake shades the border toward the centre."""
-    origin, steps = Vector(origin), (0.0, 0.2, 0.8, 1.0)
-    grid = [origin + across * u + rise * v for v in steps for u in steps]
-    ring = [(j * 4 + i, j * 4 + i + 1, j * 4 + i + 5, j * 4 + i + 4) for j in range(3) for i in range(3) if (i, j) != (1, 1)]
-    facing(soup(mat), grid, ring, [out] * 8)
-    centre = origin + across * 0.5 + rise * 0.5
-    low = [origin + across * u + rise * v + out * 0.004 for u, v in ((0.19, 0.19), (0.81, 0.19), (0.81, 0.81), (0.19, 0.81))]
-    high = [p + out * 0.020 + (centre - p) * 0.06 for p in low]
-    sides = [(k, (k + 1) % 4, 4 + (k + 1) % 4, 4 + k) for k in range(4)]
-    facing(soup(mat), low + high, [(4, 5, 6, 7)] + sides, [out] + [(low[k] + low[(k + 1) % 4]) / 2 - centre for k in range(4)])
-
-
-def joinery(corner, along, out, stiles, tiers, frame, field, proud=0.04, stile=0.08, rail=0.08):
-    """Framed panelling on a wall. `stiles` are distances along the wall from `corner`, `tiers`
-    the (low, high) heights of each row of fields. Rails stop just short of the stiles and the
-    fields just short of both, leaving dark joints for the baked light to find."""
-    corner, along, out, up = Vector(corner), Vector(along), Vector(out), Vector((0, 0, 1))
-    turn = Matrix((along, out, up)).transposed()
-    wood = soup(frame)
-    low, high = tiers[0][0] - rail, tiers[-1][1] + rail
-    storeys = max(2, round((high - low) / 0.5))
-    for a in stiles:
-        for k in range(storeys):
-            wood.box(corner + along * a + out * (proud / 2) + up * (low + (high - low) * (k + 0.5) / storeys), (stile, proud, (high - low) / storeys), turn)
-    rails = [(low, tiers[0][0])] + [(a[1], b[0]) for a, b in zip(tiers, tiers[1:])] + [(tiers[-1][1], high)]
-    for a0, a1 in zip(stiles, stiles[1:]):
-        left, right = a0 + stile / 2 + 0.004, a1 - stile / 2 - 0.004
-        for z0, z1 in rails:
-            wood.box(corner + along * ((left + right) / 2) + out * (proud * 0.42) + up * ((z0 + z1) / 2), (right - left, proud * 0.84, z1 - z0), turn)
-        for z0, z1 in tiers:
-            panel(corner + along * (left + 0.004) + up * (z0 + 0.004) + out * 0.006, along * (right - left - 0.008), up * (z1 - z0 - 0.008), out, field)
-
-
-def z_long(x):
-    return SPRING + RISE * math.sqrt(max(0.0, 1 - (x / HALF) ** 2))
-
-
-def z_vault(x, y):
-    v = (((min(max(y, REAR), FRONT) - REAR) / BAY) % 1.0) * 2 - 1
-    return min(z_long(x), CROWN - SAG * v * v)
-
-
 def gauge(at, radius, turn, needle):
     """A brass-cased dial facing along the turned Z axis."""
     at = Vector(at)
@@ -249,318 +183,122 @@ def sconce(at, out):
     glow("Gas light", elbow + out * 0.22 + Vector((0, 0, 0.26)), 42, (1.0, 0.62, 0.28), 0.12)
 
 
-def grow(contour, by):
-    """Offset a closed counter-clockwise (x, z) contour outward."""
-    count, out = len(contour), []
-    for i, (x, z) in enumerate(contour):
-        ax, az = contour[i - 1]
-        bx, bz = contour[(i + 1) % count]
-        tx, tz = bx - ax, bz - az
-        size = math.hypot(tx, tz)
-        out.append((x + tz / size * by, z - tx / size * by))
-    return out
+room("Fabric | pressure gallery")
+FORE, AFT, WIDTH = 5.92, -3.48, 5.96
+sheet("Deck",(-WIDTH,AFT,0),(WIDTH*2,0,0),(0,FORE-AFT,0),parquet_mat,.336)
+sheet("Rear pressure wall",(-WIDTH,AFT,0),(2*WIDTH,0,0),(0,0,6.94),plate_mat,.43)
+
+# The barrel roof and side walls are continuous glass between steel frames.
+# Each frame sweeps a bolted brass flange either side of a thick inner casting.
+def ribs(y):
+    outline = [(-WIDTH,0),(-WIDTH,2.2)]
+    for i in range(33):
+        a=math.pi*i/32.
+        outline.append((-WIDTH*math.cos(a),2.36+4.38*math.sin(a)))
+    outline.extend([(WIDTH,2.2),(WIDTH,0)])
+    def section(d):
+        return [(x*(1.-d/WIDTH), z-max(0,z-2.36)*d/4.38) for x,z in outline]
+    def strip(p,q,m):
+        verts = [(x,y+dy,z) for d,dy in [p,q] for x,z in section(d)]
+        count=len(outline)
+        faces=[(i,i+1,i+count+1,i+count) for i in range(count-1)]
+        face(mesh("Gasket",verts,faces,m),lambda c:EYE)
+    profile = [((-.08,-.17),(.16,-.17),iron_mat),((.16,-.17),(.23,-.12),brass_mat),
+               ((.23,-.12),(.23,.12),plate_mat),((.23,.12),(.16,.17),brass_mat),
+               ((.16,.17),(-.08,.17),iron_mat),((-.08,.17),(-.08,-.17),iron_mat)]
+    for p,q,m in profile: strip(p,q,m)
+    for x,z in section(.065)[1:-1]:
+        soup(brass_mat).stud((x,y-.174,z),.045,(0,-1,0))
 
 
-def band(name, inner, outer, y, mat):
-    """A flat ring between two contours on the forward bulkhead, facing the room."""
-    count = len(inner)
-    verts = [(x, y, z) for x, z in inner] + [(x, y, z) for x, z in outer]
-    faces = [(i, (i + 1) % count, count + (i + 1) % count, count + i) for i in range(count)]
-    return face(mesh(name, verts, faces, mat), lambda c: (c.x, c.y - 5, c.z))
-
-
-def rim(name, contour, y_from, y_to, mat):
-    """The outer edge of a raised frame: a sleeve facing away from the opening."""
-    count = len(contour)
-    cx, cz = sum(p[0] for p in contour) / count, sum(p[1] for p in contour) / count
-    verts = [(x, y, z) for y in (y_from, y_to) for x, z in contour]
-    faces = [(i, (i + 1) % count, count + (i + 1) % count, count + i) for i in range(count)]
-    return face(mesh(name, verts, faces, mat), lambda c: (cx + (c.x - cx) * 3, c.y, cz + (c.z - cz) * 3))
-
-
-# --- Vault, girders and side walls ------------------------------------------------------------
-room("Fabric | deep sea vault")
-across = [-HALF * math.cos(math.pi * i / 30) for i in range(31)]
-along = [REAR - 0.1] + [REAR + BAY * k / 8 for k in range(33)] + [FRONT + 0.1]
-verts = [(x, y, z_vault(x, y)) for y in along for x in across]
-faces = [(j * 31 + i, j * 31 + i + 1, (j + 1) * 31 + i + 1, (j + 1) * 31 + i) for j in range(len(along) - 1) for i in range(30)]
-face_axis(mesh("Vault plating", verts, faces, plate_mat), 1.5)
-
-profile = []
-for i in range(41):
-    t = math.pi * i / 40
-    profile.append((-HALF * math.cos(t), min(SPRING + RISE * math.sin(t), CROWN - SAG)))
-
-
-def inward(points, depth):
-    """Lower a girder outline square to itself, toward the middle of the saloon."""
-    out = []
-    for i, (x, z) in enumerate(points):
-        ax, az = points[max(i - 1, 0)]
-        bx, bz = points[min(i + 1, len(points) - 1)]
-        tx, tz = bx - ax, bz - az
-        size = math.hypot(tx, tz)
-        out.append((x + tz / size * depth, z - tx / size * depth))
-    return out
-
-
-def girder(y, low, high, width, mat, name):
-    """Three sides of a box section following the vault across the saloon."""
-    top, bottom, count = inward(profile, low), inward(profile, high), len(profile)
-    verts = [(x, y + s * width / 2, z) for row in (top, bottom) for s in (-1, 1) for x, z in row]
-    at = lambda row, side, i: (row * 2 + side) * count + i
-    faces = []
-    for i in range(count - 1):
-        faces.append((at(1, 0, i), at(1, 0, i + 1), at(1, 1, i + 1), at(1, 1, i)))
-        for side in (0, 1):
-            faces.append((at(0, side, i), at(0, side, i + 1), at(1, side, i + 1), at(1, side, i)))
-    rib = mesh(name, verts, faces, mat)
-    for poly in rib.data.polygons:
-        toward = Vector((0, poly.center.y, 1.5)) - poly.center if abs(poly.normal.y) < 0.5 else Vector((0, poly.center.y - y, 0))
-        if poly.normal.dot(toward) < 0:
-            poly.flip()
-
-
-for y in (GIRDERS[0] + 0.09, GIRDERS[1], GIRDERS[2], GIRDERS[3]):
-    girder(y, -0.02, 0.22, 0.16, iron_mat, "Vault girder")
-    girder(y, 0.22, 0.26, 0.22, brass_mat, "Girder flange")
-    flange = inward(profile, 0.262)
-    for i in range(1, 40):
-        for s in (-1, 1):
-            soup(iron_mat).stud((flange[i][0], y + s * 0.07, flange[i][1]), 0.022, (-flange[i][0], 0, 1.0 - flange[i][1]))
-
-for sign in (-1, 1):
-    x = sign * HALF
-    span = (0, FRONT - REAR + 0.2, 0)
-    sheet("Wainscot backing", (x, REAR - 0.1, 0), span, (0, 0, DADO), shadow_mat, 0.6, (0, 1, 1))
-    sheet("Damask wall", (x, REAR - 0.1, DADO), span, (0, 0, SPRING + 0.02 - DADO), damask_mat, 0.35, (0, 1, 1))
-    wood, metal = soup(mahogany_mat), soup(brass_mat)
-    wood.rail((x - sign * 0.02, REAR, 0.08), (x - sign * 0.02, FRONT, 0.08), 0.04, 0.16, 10)
-    wood.rail((x - sign * 0.025, REAR, DADO + 0.03), (x - sign * 0.025, FRONT, DADO + 0.03), 0.05, 0.07, 10)
-    wood.rail((x - sign * 0.05, REAR, SPRING - 0.02), (x - sign * 0.05, FRONT, SPRING - 0.02), 0.10, 0.12, 10)
-    metal.rail((x - sign * 0.105, REAR, SPRING - 0.06), (x - sign * 0.105, FRONT, SPRING - 0.06), 0.012, 0.03, 10)
-    # A copper main runs the length of the saloon above the dado on brass saddles.
-    soup(copper_mat).run([(x - sign * 0.07, REAR + k * (FRONT - REAR) / 8, DADO + 0.17) for k in range(9)], 0.03, 8)
-    for k in range(16):
-        metal.spin((x - sign * 0.07, REAR + 0.25 + k * 0.445 - 0.03, DADO + 0.17), [(0.042, 0), (0.042, 0.06)], 8, TO_Y)
-    for y0, y1 in zip(GIRDERS, GIRDERS[1:]):
-        # Three framed panels in the wainscot between the iron pilasters.
-        joinery((x, 0, 0), (0, 1, 0), (-sign, 0, 0), [y0 + 0.17 + k * (y1 - y0 - 0.34) / 3 for k in range(4)], [(0.25, 0.90)], mahogany_mat, mahogany_mat)
-        # A gilt fillet frames the damask of each bay.
-        for z in (DADO + 0.30, SPRING - 0.22):
-            metal.rail((x - sign * 0.008, y0 + 0.24, z), (x - sign * 0.008, y1 - 0.24, z), 0.012, 0.025, 4)
-        for y in (y0 + 0.24, y1 - 0.24):
-            metal.post((x - sign * 0.008, y, (DADO + 0.30 + SPRING - 0.22) / 2), (0.012, 0.025, SPRING - 0.52 - DADO), 3)
-    for y in GIRDERS:
-        iron = soup(iron_mat)
-        iron.post((x - sign * 0.10, y, SPRING / 2), (0.20, 0.24, SPRING), 6)
-        metal.box((x - sign * 0.11, y, 0.09), (0.23, 0.29, 0.18))
-        metal.box((x - sign * 0.125, y, SPRING - 0.06), (0.27, 0.31, 0.14))
-        metal.box((x - sign * 0.105, y, DADO + 0.03), (0.215, 0.265, 0.05))
-        for k in range(10):
-            for s in (-1, 1):
-                metal.stud((x - sign * 0.20, y + s * 0.085, 0.30 + k * 0.21), 0.016, (-sign, 0, 0))
-    # No bracket on the starboard pilaster beside the planter and the jug: the table lamp stands there.
-    for y in GIRDERS[1:4] if sign < 0 else GIRDERS[1:3]:
-        sconce((x - sign * 0.20, y, 1.92), (-sign, 0, 0))
-
-room("Fabric | deep sea floor")
-sheet("Parquet", (-4.7, REAR - 0.2, 0), (9.4, 0, 0), (0, FRONT - REAR + 0.4, 0), parquet_mat, 0.5, (0, 1, 3))
-sheet("Saloon carpet", (-1.95, -2.24, 0.012), (3.9, 0, 0), (0, 6.6, 0), carpet_mat, 0.5, (0, 1, 3))
-for sign in (-1, 1):
-    soup(border_mat).rail((sign * 1.95, -2.24, 0.014), (sign * 1.95, 4.36, 0.014), 0.10, 0.008, 12)
-    soup(border_mat).rail((sign * 1.72, -2.01, 0.015), (sign * 1.72, 4.13, 0.015), 0.03, 0.008, 12)
-for y in (-2.24, 4.36):
-    soup(border_mat).rail((-2.0, y, 0.014), (2.0, y, 0.014), 0.10, 0.008, 8)
-for y in (-2.01, 4.13):
-    soup(border_mat).rail((-1.735, y, 0.015), (1.735, y, 0.015), 0.03, 0.008, 8)
-
-# --- Forward bulkhead: the great window and two portholes -------------------------------------
-room("Fabric | deep sea bulkheads")
-WINDOW_Z, WINDOW_A, WINDOW_B = 1.78, 2.60, 1.62
-window = []
-for i in range(72):
-    t = i * TAU / 72
-    c, s = math.cos(t), math.sin(t)
-    window.append((WINDOW_A * math.copysign(abs(c) ** 0.5, c), WINDOW_Z + WINDOW_B * math.copysign(abs(s) ** 0.5, s)))
-PORT_Z, PORT_R = 1.99, 0.50
-front = slab("Forward bulkhead", FRONT, FRONT + 0.16, bulkhead_mat)
-cut(front, prism("Window cut", window, FRONT - 0.5, FRONT + 0.7, bulkhead_mat))
-for sign in (-1, 1):
-    cut(front, cylinder_cutter((sign * 3.5, FRONT, PORT_Z), PORT_R))
-# The frame steps out twice: a broad bolted flange and a heavy bead round the glass.
-flange, bead = grow(window, 0.24), grow(window, 0.08)
-band("Window flange", bead, flange, FRONT - 0.05, brass_mat)
-rim("Window flange edge", flange, FRONT - 0.05, FRONT, brass_mat)
-band("Window bead", window, bead, FRONT - 0.11, brass_mat)
-rim("Window bead edge", bead, FRONT - 0.11, FRONT - 0.05, brass_mat)
-sleeve("Window reveal", window, FRONT - 0.11, FRONT + 0.17, iron_mat)
-for x, z in grow(window, 0.16)[::2]:
-    soup(iron_mat).spin((x, FRONT - 0.05, z), [(0.036, 0), (0.036, 0.022), (0.02, 0.034)], 6, TO_BACK)
-for sign in (-1, 1):
-    cx = sign * 3.5
-    circle = [(cx + PORT_R * math.cos(i * TAU / 40), PORT_Z + PORT_R * math.sin(i * TAU / 40)) for i in range(40)]
-    band("Porthole flange", circle, grow(circle, 0.13), FRONT - 0.06, brass_mat)
-    rim("Porthole flange edge", grow(circle, 0.13), FRONT - 0.06, FRONT, brass_mat)
-    sleeve("Porthole reveal", circle, FRONT - 0.06, FRONT + 0.37, iron_mat)
-    for x, z in grow(circle, 0.065)[::4]:
-        soup(iron_mat).spin((x, FRONT - 0.06, z), [(0.028, 0), (0.028, 0.02), (0.015, 0.03)], 6, TO_BACK)
-    # A dog latch and hinge lugs on the porthole, a depth gauge above it, a flood valve below.
-    soup(brass_mat).box((cx + sign * 0.66, FRONT - 0.07, PORT_Z), (0.10, 0.06, 0.16))
-    soup(brass_mat).box((cx - sign * 0.66, FRONT - 0.07, PORT_Z + 0.22), (0.08, 0.06, 0.10))
-    soup(brass_mat).box((cx - sign * 0.66, FRONT - 0.07, PORT_Z - 0.22), (0.08, 0.06, 0.10))
-    gauge((cx, FRONT, 2.90), 0.15, TO_BACK, 0.6 + sign)
-    soup(copper_mat).run([(cx, FRONT - 0.05, 0.0), (cx, FRONT - 0.05, PORT_Z - PORT_R - 0.16)], 0.035, 8)
-    soup(brass_mat).spin((cx, FRONT - 0.05, 0.66), [(0.055, 0), (0.055, 0.05)], 8)
-    soup(brass_mat).spin((cx, FRONT - 0.05, 1.22), [(0.055, 0), (0.055, 0.05)], 8)
-    valve((cx, FRONT - 0.08, 0.95), 0.13, TO_BACK)
-    # Risers between the window and the portholes carry the vault's water ballast.
-    for x, mat in ((sign * 2.86, copper_mat), (sign * 4.26, copper_mat)):
-        soup(mat).run([(x, FRONT - 0.06, k * 0.6) for k in range(7)], 0.04, 8)
-        for z in (0.5, 1.6, 2.7):
-            soup(brass_mat).spin((x, FRONT - 0.06, z), [(0.06, 0), (0.06, 0.05)], 8)
-
-sheet("Aft wainscot backing", (-4.7, REAR, 0), (9.4, 0, 0), (0, 0, DADO), shadow_mat, 0.6, (0, 1, 1))
-sheet("Aft bulkhead", (-4.7, REAR, DADO), (9.4, 0, 0), (0, 0, 3.4), bulkhead_mat, 0.4, (0, 1, 1))
-soup(mahogany_mat).rail((-4.5, REAR + 0.025, DADO + 0.03), (4.5, REAR + 0.025, DADO + 0.03), 0.05, 0.07, 12)
-soup(mahogany_mat).rail((-4.5, REAR + 0.02, 0.08), (4.5, REAR + 0.02, 0.08), 0.04, 0.16, 12)
-joinery((0, REAR, 0), (1, 0, 0), (0, 1, 0), [-4.50, -3.56], [(0.25, 0.90)], mahogany_mat, mahogany_mat)
-joinery((0, REAR, 0), (1, 0, 0), (0, 1, 0), [-2.24 + k * 6.74 / 8 for k in range(9)], [(0.25, 0.90)], mahogany_mat, mahogany_mat)
-# A watertight door behind the sitter's left shoulder.
-block("Door coaming", (-2.9, REAR + 0.03, 1.04), (1.16, 0.06, 2.08), brass_mat, 0.02)
-block("Watertight door", (-2.9, REAR + 0.06, 1.06), (0.94, 0.06, 1.88), iron_mat, 0.03)
-for k in range(9):
-    for x in (-3.31, -2.49):
-        soup(brass_mat).stud((x, REAR + 0.09, 0.22 + k * 0.21), 0.02, (0, 1, 0))
-for x in (-3.2, -3.0, -2.8, -2.6):
-    for z in (0.18, 1.94):
-        soup(brass_mat).stud((x, REAR + 0.09, z), 0.02, (0, 1, 0))
-valve((-2.9, REAR + 0.09, 1.15), 0.20, TO_Y, 0.10)
-for z in (0.55, 1.65):
-    soup(brass_mat).box((-3.40, REAR + 0.08, z), (0.16, 0.05, 0.09))
-    soup(iron_mat).box((-2.42, REAR + 0.10, z), (0.05, 0.05, 0.20))
-# The ship's clock over the chesterfield and a board of gauges to starboard.
-soup(brass_mat).hoop((0, REAR + 0.04, 2.18), 0.42, 0.05, TO_Y, 28, 6)
-soup(dial_mat).spin((0, REAR, 2.18), [(0.385, 0.0), (0.385, 0.03), (0.30, 0.031), (0.15, 0.032), (0.002, 0.033)], 28, TO_Y)
-for k in range(12):
-    a = k * TAU / 12
-    soup(ink_mat).box((0.33 * math.sin(a), REAR + 0.034, 2.18 + 0.33 * math.cos(a)), (0.03, 0.01, 0.07), Matrix.Rotation(-a, 3, "Y"))
-soup(ink_mat).rod((0, REAR + 0.04, 2.18), (0.19, REAR + 0.04, 2.30), 0.014, 4)
-soup(ink_mat).rod((0, REAR + 0.045, 2.18), (-0.10, REAR + 0.045, 2.47), 0.010, 4)
-soup(brass_mat).spin((0, REAR + 0.03, 2.18), [(0.04, 0), (0.04, 0.03)], 8, TO_Y)
-block("Gauge board", (2.9, REAR + 0.025, 1.78), (1.30, 0.05, 0.62), mahogany_mat, 0.012)
-for k in range(3):
-    x = 2.48 + k * 0.42
-    gauge((x, REAR + 0.05, 1.82), 0.16, TO_Y, 0.4 + k * 1.1)
-    soup(copper_mat).run([(x, REAR + 0.05, DADO + 0.07), (x, REAR + 0.05, 1.50)], 0.022, 6)
-    valve((x, REAR + 0.05, 1.28), 0.07, TO_Y, 0.07)
-for x in (-1.75, 1.75):
-    sconce((x, REAR, 1.98), (0, 1, 0))
-
-# --- Port side: the chart cabinet, a pipe manifold and the library ---------------------------
-room("West wall | deep sea chart cabinet")
-for k in range(4):
-    y = 1.84 + k * 0.68
-    block("Chart cabinet", (-4.14, y, 0.53), (0.70, 0.66, 0.94), mahogany_mat, 0.012)
-    for row in range(5):
-        z = 0.20 + row * 0.165
-        soup(mahogany_mat).box((-3.782, y, z), (0.02, 0.60, 0.14))
-        for s in (-1, 1):
-            soup(brass_mat).spin((-3.772, y + s * 0.17, z), [(0.012, 0), (0.012, 0.02), (0.022, 0.03), (0.018, 0.04)], 6, TO_X)
-block("Chart cabinet plinth", (-4.14, 2.86, 0.035), (0.66, 2.70, 0.07), iron_mat)
-block("Chart cabinet top", (-4.12, 2.86, 1.02), (0.78, 2.80, 0.045), mahogany_mat, 0.012)
-TOP = 1.043
-# The globe in its brass meridian.
-lathe("Globe stand", (-4.08, 2.16, TOP), [(0.17, 0), (0.17, 0.02), (0.05, 0.05), (0.03, 0.10), (0.045, 0.13), (0.02, 0.16)], brass_mat, 16)
-soup(globe_mat).ball((-4.08, 2.16, TOP + 0.45), 0.27, 16, 10)
-for a, b, size in [(0.5, 0.3, 0.11), (1.2, -0.2, 0.09), (5.6, 0.5, 0.12), (4.9, -0.1, 0.08), (2.6, 0.4, 0.10), (3.4, -0.5, 0.07)]:
-    centre = Vector((math.cos(a) * math.cos(b), math.sin(a) * math.cos(b), math.sin(b)))
-    soup(land_mat).spin(Vector((-4.08, 2.16, TOP + 0.45)) + centre * 0.262, [(size, 0), (size * 0.6, 0.012)], 7, centre.to_track_quat("Z", "Y").to_matrix())
-soup(brass_mat).hoop((-4.08, 2.16, TOP + 0.45), 0.30, 0.012, TO_Y @ Matrix.Rotation(0.5, 3, "Y"), 28, 5)
-soup(brass_mat).hoop((-4.08, 2.16, TOP + 0.16), 0.30, 0.012, UP, 28, 5)
-for a in (0.5, 0.5 + math.pi):
-    soup(brass_mat).rod((-4.08 + 0.30 * math.cos(a), 2.16 + 0.30 * math.sin(a), TOP + 0.16), (-4.08 + 0.10 * math.cos(a), 2.16 + 0.10 * math.sin(a), TOP + 0.02), 0.012, 5)
-# The diving helmet on its corselet.
-helm = Vector((-4.06, 3.02, TOP))
-lathe("Helmet corselet", helm, [(0.25, 0), (0.26, 0.03), (0.24, 0.08), (0.17, 0.15), (0.16, 0.19), (0.17, 0.20)], copper_mat, 16)
-soup(copper_mat).ball(helm + Vector((0, 0, 0.36)), 0.20, 14, 8)
-for turn, at in ((TO_X, (0.17, 0, 0.36)), (TO_Y, (0, 0.17, 0.37)), (TO_BACK, (0, -0.17, 0.37)), (UP, (0.03, 0, 0.53))):
-    soup(brass_mat).spin(helm + Vector(at), [(0.085, 0), (0.085, 0.05), (0.07, 0.055)], 10, turn)
-    soup(glass_mat).spin(helm + Vector(at), [(0.068, 0.05), (0.068, 0.058)], 10, turn)
-for k in range(8):
-    a = k * TAU / 8
-    soup(brass_mat).stud(helm + Vector((0.22 * math.cos(a), 0.22 * math.sin(a), 0.105)), 0.022, (math.cos(a), math.sin(a), 1.5))
-# Specimens in spirit.
-for y, r, h in ((3.62, 0.075, 0.30), (3.84, 0.06, 0.22), (4.03, 0.085, 0.36)):
-    soup(specimen_mat).spin((-4.10, y, TOP), [(r, 0), (r, h)], 10)
-    soup(brass_mat).spin((-4.10, y, TOP + h), [(r + 0.008, 0), (r + 0.008, 0.03), (r * 0.4, 0.045)], 10)
-glow("Specimen glow", (-3.85, 3.83, TOP + 0.25), 5, (0.35, 1.0, 0.55), 0.1)
-# A framed chart of soundings above the cabinet, lit by its own picture lamp.
-block("Chart frame", (-4.46, 2.86, 1.80), (0.05, 1.56, 0.86), mahogany_mat, 0.012)
-block("Sea chart", (-4.43, 2.86, 1.80), (0.012, 1.40, 0.70), parchment_mat)
-for k in range(7):
-    soup(ink_mat).box((-4.42, 2.26 + k * 0.2, 1.80), (0.004, 0.006, 0.70))
-for k in range(4):
-    soup(ink_mat).box((-4.42, 2.86, 1.52 + k * 0.187), (0.004, 1.40, 0.006))
-soup(globe_mat).spin((-4.425, 2.55, 1.86), [(0.20, 0), (0.20, 0.004)], 9, TO_X)
-soup(globe_mat).spin((-4.425, 3.22, 1.70), [(0.13, 0), (0.13, 0.004)], 7, TO_X)
-
-# Three risers with their valves and gauges between the second pair of pilasters.
-for k in range(3):
-    y = -0.02 + k * 0.38
-    soup(copper_mat).run([(-4.38, y, z * 0.47) for z in range(6)], 0.045, 8)
-    for z in (0.35, 1.02, 2.10):
-        soup(brass_mat).spin((-4.38, y, z), [(0.07, 0), (0.07, 0.05)], 8)
-    valve((-4.34, y, 1.36 + 0.02 * k), 0.12, TO_X)
-    gauge((-4.44, y, 1.78), 0.13, TO_X, 0.7 + k * 0.9)
-# The library fills the bay beside the sitter.
-for z in (0.05, 0.50, 0.90, 1.30, 1.70, 2.12):
-    block("Bookcase shelf", (-4.30, -1.42, z), (0.40, 1.44, 0.04), mahogany_mat)
-for y in (-2.14, -0.70):
-    soup(mahogany_mat).post((-4.30, y, 1.07), (0.40, 0.05, 2.14), 5)
-soup(mahogany_mat).box((-4.27, -1.42, 2.18), (0.46, 1.54, 0.08))
-for z in (0.07, 0.52, 0.92, 1.32, 1.72):
-    y = -2.10
-    while y < -0.80:
-        thick, tall = rng.uniform(0.035, 0.075), rng.uniform(0.24, 0.34)
-        soup(rng.choice(books)).box((-4.24 - rng.uniform(0, 0.03), y + thick / 2, z + tall / 2), (0.24, thick - 0.004, tall))
-        y += thick
-
-# --- Starboard: the sideboard under the planter and the jug -----------------------------------
-room("East wall | herbalist sideboard")
+for y in (-3.29,-.34,2.66,FORE):
+    ribs(y)
+for sign in (-1,1):
+    x=sign*5.86
+    block("Deck cove",(x,1.22,.37),(.19,9.4,.74),plate_mat)
+    block("Side sill",(x-.062*sign,1.22,.75),(.27,9.32,.088),brass_mat,.024)
+    for z in (.22,.62):
+        block("Inlay",(sign*5.73,1.22,z),(.08,9.32,.066),mahogany_mat,.013)
+    for y in (-.34,2.66,FORE):
+        sconce((sign*5.742,y,1.906),(-sign,0,0))
+    for x in (sign*3.83,sign*5.43):
+        z=2.36+4.38*math.sqrt(1.-(x/WIDTH)**2)
+        soup(iron_mat).rod((x,AFT,z),(x,FORE,z),.077,9)
+        soup(brass_mat).rod((x,AFT,z-.062),(x,FORE,z-.062),.032,7)
+    # Bow rail. A low rim leaves the wreck visible over the floor.
+block("Bow",(0,FORE,.20),(11.9,.29,.41),mahogany_mat,.035)
+block("Brass lip",(0,FORE,.431),(11.9,.33,.075),brass_mat,.023)
+block("Footlight",(0,FORE-.154,.135),(11.56,.032,.021),specimen_mat)
+for i in range(13):
+    x=(i-6)*.865
+    block("Buttress",(x,FORE-.191,.21),(.066,.092,.42),iron_mat)
+    soup(brass_mat).stud((x,FORE-.24,.32),.029,(0,-1,0))
+# Inlaid compass on the walking deck, radial spokes cut from contrasting woods.
+pos=Vector((0,2.19,.011))
+for i in range(64):
+    a=i*TAU/64.
+    b=a+TAU/64.
+    u=Vector((math.sin(a),math.cos(a),0))
+    v=Vector((math.sin(b),math.cos(b),0))
+    soup(border_mat).add([pos+1.61*u,pos+1.64*u,pos+1.64*v,pos+1.61*v],[(0,1,2,3)])
+    r=1.42 if i%4==0 else 1.53
+    soup(brass_mat).add([pos+u*r,pos+u*1.60,pos+v*.025+u*1.575],[(0,1,2)])
+    if i%4==0:
+        point=pos+u*(1.34 if i%8==0 else .84)
+        tangent=Vector((u.y,-u.x,0))*.145
+        soup(border_mat).add([pos,point,pos+u*.36+tangent],[(0,1,2)])
+        soup(mahogany_mat).add([pos,point,pos+u*.36-tangent],[(0,1,2)])
+# Sealed hatch with handwheel and copper returns on the pressure wall.
+hatch=Vector((0,AFT+.018,1.62))
+soup(iron_mat).spin(hatch,[(1.41,0),(1.38,.139)],36,TO_Y)
+soup(brass_mat).hoop(hatch+Vector((0,.157,0)),1.28,.065,TO_Y,36)
+valve(hatch+Vector((0,.154,0)),.37,TO_Y,.16)
+for i in range(20):
+    a=i*TAU/20
+    soup(brass_mat).stud(hatch+Vector((1.115*math.cos(a),.15,1.115*math.sin(a))),.046,(0,1,0))
+for s in (-1,1):
+    x=s*2.61
+    for j in range(4):
+        u=x+j*.243*s
+        soup(copper_mat).rod((u,AFT+.18,0),(u,AFT+.18,3.65),.081,8)
+        for z in (.28,1.2,3.16):
+            soup(brass_mat).spin((u,AFT+.18,z),[(.108,0),(.108,.076)],8)
+    block("Manifold",(x+s*.37,AFT+.184,3.64),(1.77,.42,.33),iron_mat,.046)
+    sconce((x+s*.37,AFT+.39,3.54),(0,1,0))
+room("West wall | research console")
+block("Survey stand",(-4.34,1.66,.483),(.774,2.95,.96),mahogany_mat,.034)
+block("Survey top",(-4.34,1.66,1.01),(.894,3.06,.096),brass_mat,.018)
+block("Chart key",(-4.34,1.22,1.064),(.602,1.54,.011),parchment_mat)
+for i in range(3):
+    y=.66+i*1.02
+    block("Cabinet panel",(-3.93,y,.46),(.048,.93,.74),iron_mat)
+    block("Cabinet drawer",(-3.895,y,.46),(.034,.84,.61),mahogany_mat)
+    soup(brass_mat).spin((-3.88,y,.54),[(.04,0),(.04,.043)],10,TO_X)
+block("Instrument bank",(-4.64,1.34,1.316),(.19,1.84,.49),iron_mat,.026)
+for i in range(3):
+    gauge((-4.53,.78+i*.56,1.32),.171,TO_X,1.+i*1.2)
+soup(brass_mat).spin((-4.34,2.61,1.059),[(.161,0),(.13,.083),(.05,.106),(.06,.179)],12)
+soup(globe_mat).ball((-4.34,2.61,1.539),.31,20,10)
+soup(brass_mat).hoop((-4.34,2.61,1.539),.349,.016,TO_X,24)
+for j in range(6):
+    turn=Matrix.Rotation(j*TAU/12,3,"Z")@TO_X
+    soup(border_mat).hoop((-4.34,2.61,1.539),.311,.006,turn,20,4)
+glow("Soundings",(-3.91,1.54,1.54),15,(.94,.68,.36))
+room("East wall | herbalist laboratory")
 adopt_planter()
-for k in range(3):
-    y = 2.76 + k * 0.68
-    block("Sideboard", (4.12, y, 0.61), (0.72, 0.66, 0.95), mahogany_mat, 0.012)
-    soup(mahogany_mat).box((3.752, y, 0.50), (0.02, 0.58, 0.62))
-    soup(mahogany_mat).box((3.742, y, 0.50), (0.02, 0.42, 0.46))
-    soup(mahogany_mat).box((3.752, y, 0.96), (0.02, 0.58, 0.17))
-    soup(brass_mat).spin((3.742, y, 0.96), [(0.012, 0), (0.012, 0.02), (0.026, 0.035), (0.02, 0.045)], 8, TO_PORT)
-    soup(brass_mat).spin((3.732, y + 0.17, 0.52), [(0.012, 0), (0.012, 0.02), (0.022, 0.03)], 6, TO_PORT)
-for y in (2.50, 3.44, 4.38):
-    for x in (3.84, 4.38):
-        lathe("Sideboard foot", (x, y, 0), [(0.035, 0), (0.06, 0.03), (0.06, 0.08), (0.04, 0.14)], mahogany_mat, 10)
-block("Sideboard top", (4.10, 3.44, BENCH - 0.022), (0.80, 2.14, 0.045), mahogany_mat, 0.012)
-# A low brass gallery rail guards the back and ends of the top.
-soup(brass_mat).run([(4.14, 2.42, BENCH + 0.07), (4.44, 2.42, BENCH + 0.07), (4.44, 4.46, BENCH + 0.07), (4.14, 4.46, BENCH + 0.07)], 0.01, 5)
-for at in [(4.14, 2.42), (4.44, 2.42), (4.44, 2.93), (4.44, 3.44), (4.44, 3.95), (4.44, 4.46), (4.14, 4.46)]:
-    soup(brass_mat).rod((at[0], at[1], BENCH), (at[0], at[1], BENCH + 0.07), 0.008, 5)
-# A table gas lamp and a specimen under the lamp.
-lathe("Table lamp", (4.14, 2.62, BENCH), [(0.085, 0), (0.085, 0.015), (0.03, 0.04), (0.022, 0.12), (0.05, 0.15), (0.055, 0.19), (0.03, 0.21)], brass_mat, 12)
-soup(flame_mat).spin((4.14, 2.62, BENCH + 0.21), [(0.03, 0), (0.06, 0.06), (0.06, 0.14), (0.035, 0.24)], 10)
-glow("Table lamp light", (3.90, 2.62, BENCH + 0.42), 12, (1.0, 0.62, 0.28), 0.1)
-soup(specimen_mat).spin((4.22, 4.28, BENCH), [(0.06, 0), (0.06, 0.24)], 10)
-soup(brass_mat).spin((4.22, 4.28, BENCH + 0.24), [(0.068, 0), (0.068, 0.03), (0.025, 0.045)], 10)
-# The fathometer on the wall of the aft bay, with its feed pipes.
-gauge((4.44, -1.40, 1.80), 0.30, TO_PORT, 2.2)
-for y in (-1.62, -1.18):
-    soup(copper_mat).run([(4.42, y, z * 0.5) for z in range(4)], 0.035, 8)
-    soup(brass_mat).spin((4.42, y, 1.1), [(0.055, 0), (0.055, 0.05)], 8)
-valve((4.38, -1.62, 1.30), 0.10, TO_PORT)
+for i in range(3):
+    y=2.95+i*.585
+    block("Chest",(4.176,y,.55),(.601,.573,1.03),mahogany_mat,.018)
+    block("Recess",(3.861,y,.54),(.027,.487,.81),iron_mat)
+    block("Drawer",(3.847,y,.53),(.021,.414,.717),mahogany_mat)
+    soup(brass_mat).stud((3.8365,y,.78),.025,(-1,0,0))
+block("Senior botanist's desk",(4.182,3.546,1.093),(.74,1.81,.074),mahogany_mat,.018)
+block("Cabinet trim",(4.189,3.546,1.033),(.729,1.79,.033),brass_mat)
+glow("Desk bounce",(4.11,3.41,2.071),18,(.98,.62,.31),.4)
 
 # --- Where the hearth stood: the engine-order telegraph ---------------------------------------
 room("Kettle")
-STAND = Vector((3.96, 0.94, 0))
+STAND = Vector((4.32, 0.94, 0))
 lathe("Telegraph pedestal", STAND, [(0.21, 0), (0.21, 0.04), (0.14, 0.08), (0.08, 0.15), (0.06, 0.52), (0.09, 0.57), (0.06, 0.63), (0.07, 0.92), (0.13, 0.99)], brass_mat, 20)
 HEAD = STAND + Vector((0, 0, 1.25))
 drum = soup(brass_mat)
@@ -619,11 +357,11 @@ for m in range(-10, 11):
 for k in range(39):
     soup(brass_mat).stud((-1.14 + k * 0.06, -1.38, 0.105), 0.012, (0, 1, 0))
 
-# --- Light for the bake ------------------------------------------------------------------------
 room(None)
-# The water's light comes in level through the great window and falls off down the carpet.
-window_light("Sea light", (0, FRONT - 0.3, WINDOW_Z), (4.6, 2.8), 210, (0.22, 0.80, 0.72), (math.radians(-84), 0, 0))
-for sign in (-1, 1):
-    glow("Porthole light", (sign * 3.5, FRONT - 0.4, PORT_Z), 22, (0.22, 0.80, 0.72), 0.3)
-
+window_light("Bow daylight",(0,5.41,2.73),(8.2,4.7),378,(.155,.86,.92))
+window_light("Shaft",(1.2,1.05,6.4),(8.,6.),541,(.26,.85,.96),(0.,0.,0.))
+glow("Reading light",(-2.31,-1.1,2.42),118,(.95,.49,.215),.65)
+glow("Port light",(2.77,-1.47,1.92),106,(1.,.51,.22),.5)
+for s in (-1,1):
+    glow("Sea bounce",(s*4.23,4.35,2.93),72,(.21,.77,.93),.66)
 finish("deep_sea")

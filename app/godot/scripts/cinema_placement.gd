@@ -26,7 +26,7 @@ func content_bottom(surface: Node3D) -> Transform3D:
 func configure(surface: Node3D, value: bool, head: Variant) -> void:
 	if enabled == value: return
 	if value:
-		free_rotation = surface.screen_rotation
+		free_rotation = surface.base_screen_rotation
 		capture(surface, surface.global_transform * surface.flat_pose)
 		if head is Transform3D:
 			height = bottom.origin.y - head.origin.y

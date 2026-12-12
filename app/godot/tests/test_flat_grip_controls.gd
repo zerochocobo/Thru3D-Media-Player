@@ -27,6 +27,65 @@ func grab(main: Node, video: Node, hand: String) -> void:
 	main._on_controller_button("grip_click", hand)
 	check(not main.interface_move.capture.is_empty(), "Either grip captures the flat video")
 
+func twist(main: Node, degrees: float) -> void:
+	main.pose.basis *= Basis(Vector3.FORWARD, deg_to_rad(degrees))
+	main._update_interface_move()
+
+func verify_grip_rotation(main: Node, video: Node) -> void:
+	video.set_flat_world_pose(Transform3D(Basis.IDENTITY, main.head_pose.origin + Vector3(0, 0, -3)))
+	video._apply_geometry(); video.panel.visible = true
+	grab(main, video, "right_hand")
+	twist(main, 12.0)
+	check(main.interface_move.pending() and is_zero_approx(video.screen_rotation), "A wrist turn alone leaves grip shortcuts available by default")
+	main._on_controller_release("grip_click", "right_hand")
+	main.settings.set_value("ui", "grip_rotation", true)
+	var initial: Transform3D = video.flat_pose
+	grab(main, video, "right_hand")
+	twist(main, 0.5)
+	check(absf(video.screen_rotation - 0.5) < 0.001 and video.flat_pose.is_equal_approx(initial), "A half-degree turn rotates the movie in place without moving the aim")
+	main._on_controller_release("grip_click", "right_hand")
+	check(absf(video.screen_rotation - 0.5) < 0.001, "Grip release keeps the fractional video angle")
+	grab(main, video, "left_hand")
+	main.pose.origin.x += 0.08
+	twist(main, -0.25)
+	main._on_controller_release("grip_click", "left_hand")
+	check(absf(video.screen_rotation - 0.25) < 0.001 and not video.flat_pose.origin.is_equal_approx(initial.origin), "The other hand can move the movie and fine-tune the previous angle together")
+	var pose: Transform3D = video.flat_pose
+	var rolled: Basis = pose.basis * Basis(Vector3.FORWARD, deg_to_rad(0.25))
+	check(video.panel.transform.basis.is_equal_approx(rolled), "The displayed quad follows the wrist, clockwise positive")
+	video.set_depth(true)
+	check(is_zero_approx(video.screen_rotation) and video.panel.transform.basis.is_equal_approx(pose.basis) and video.depth_view_axis() == Vector2.RIGHT, "2D to 3D restores the unbanked panel and horizontal parallax immediately")
+	video.set_depth(false)
+	check(video.panel.transform.basis.is_equal_approx(rolled), "Returning to 2D restores the exact wrist angle")
+	video.set_stereo_layout(2)
+	check(is_zero_approx(video.screen_rotation), "Top-bottom video ignores a saved wrist angle")
+	video.set_stereo_layout(0)
+	check(video.panel.transform.basis.is_equal_approx(rolled), "Leaving native stereo restores the wrist angle")
+	grab(main, video, "left_hand")
+	main.pose.basis *= Basis(Vector3.RIGHT, 0.16)
+	main._update_interface_move()
+	check(absf(video.screen_rotation - 0.25) < 0.001, "A pure pitch swing adds no roll")
+	main._on_controller_release("grip_click", "left_hand")
+	video.set_screen_rotation(0)
+	check(is_zero_approx(video.wrist_tilt), "An explicit rotation reset clears the 2D tilt")
+	var film := preload("res://environments/magic_cottage/film_screen.gd").new()
+	var config := ConfigFile.new()
+	film.sync(video, Transform3D.IDENTITY, config)
+	video.set_wrist_tilt(8.5)
+	film.sync(video, Transform3D.IDENTITY, config)
+	check(is_equal_approx(video.screen_rotation, 8.5) and is_zero_approx(film.angle) and is_zero_approx(config.get_value(film.SECTION, "rotation", 0.0)), "The attic fits the tilted corners without saving a transient angle for other movies")
+	video.set_wrist_tilt(0.0)
+	video.set_flat_world_pose(initial)
+	video.set_screen_scale(1.0)
+	for mode in ["stereo_sbs", "depth_requested"]:
+		video.set(mode, true); video._apply_geometry()
+		grab(main, video, "right_hand")
+		twist(main, 12.0)
+		main._on_controller_release("grip_click", "right_hand")
+		check(is_zero_approx(video.screen_rotation), "No wrist rotation on a 3D movie: " + mode)
+		video.set(mode, false)
+	main.settings.set_value("ui", "grip_rotation", false)
+
 func run() -> void:
 	var main := InputMain.new(); main.settings_path = "user://flat-grip-controls.cfg"
 	var video := Video.new(); video.history_enabled = false
@@ -40,6 +99,7 @@ func run() -> void:
 	menu.state_provider = main._menu_state; menu.visible = false
 	main.screen_rotation_control = main.ScreenRotationControl.new(); root.add_child(main.screen_rotation_control)
 	main.screen_edit_lock.control = main.ScreenEditLock.CornerControl.new(); root.add_child(main.screen_edit_lock.control)
+	verify_grip_rotation(main, video)
 	for alpha in [false, true]:
 		for stereo in [false, true]:
 			for hand in ["left_hand", "right_hand"]:

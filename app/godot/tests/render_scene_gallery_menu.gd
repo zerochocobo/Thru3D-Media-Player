@@ -281,9 +281,9 @@ func _run() -> void:
 	_check(corner.call().is_empty(), "A scene the viewer brought in themselves carries no credit line")
 	scenes.active = ""
 	selected_background[0] = "night"
-	menu.refresh()
+	menu.open("global")  # Reopens the built-in row on the Milky Way card.
 	_check(corner.call().begins_with("ESO/S. Brunier"), "The Milky Way panorama in use credits its source")
-	_check(menu._tips[menu.CARD + menu._cards.find_custom(func(card): return card.get("id") == "night")].contains("ESO/S. Brunier"), "And its card always does, in its tooltip")
+	_check(str(menu._tips.get(menu.CARD + menu._cards.find_custom(func(card): return card.get("id") == "night"), "")).contains("ESO/S. Brunier"), "And its card always does, in its tooltip")
 	selected_background[0] = "dark"
 	menu.refresh()
 	_check(corner.call().is_empty(), "With neither in use the corner is empty")

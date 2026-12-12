@@ -27,6 +27,20 @@ uniform float rim = 0.0;
 uniform float rim_width = 0.0016;
 uniform float sheen = 0.0;
 
+// Matches RayMenu.Finish. Only the visual face changes. Pointer bounds, masks and
+// control-bar opacity stay independent of the lighting. UVs are local to each panel
+// so both eyes, cached layers and the direct render see the same highlights.
+const int SHELL = 1;
+const int BUTTON = 2;
+const int FLOATING = 3;
+const int CURRENT_TAB = 4;
+const int CURRENT_NAV = 5;
+const int CURRENT_CHOICE = 6;
+const int FIELD = 7;
+const int TRANSPORT = 8;
+uniform int finish = 0;
+uniform vec4 accent : source_color;
+
 void fragment() {
     float radius = min(corner_radius, min(surface_size.x, surface_size.y) * 0.5);
     if ((UV.x < 0.5 && !round_left) || (UV.x >= 0.5 && !round_right)) radius = 0.0;
@@ -38,11 +52,41 @@ void fragment() {
         float seam = max(fwidth(UV.x), 0.0001);
         ALBEDO = mix(ALBEDO, swatch_accent.rgb, smoothstep(0.5 - seam, 0.5 + seam, UV.x));
     }
-    if (rim > 0.0 || sheen > 0.0) {
+    float top = 1.0 - UV.y;
+    float band = smoothstep(-rim_width - edge, -rim_width + edge, distance);
+    if (finish == SHELL || finish == TRANSPORT) {
+        // A broad reflected pool of the user's accent, anchored to the upper
+        // left of a sheet or under the play button on the transport.
+        vec2 center = finish == TRANSPORT ? vec2(0.5, 0.35) : vec2(0.08, -0.18);
+        vec2 delta = (UV - center) * vec2(1.32, 1.65);
+        float pool = max(0.0, 1.0 - dot(delta, delta));
+        float light = top * (1.0 - 0.52 * UV.x);
+        ALBEDO = mix(ALBEDO, accent.rgb, 0.10 * pool * pool);
+        ALBEDO = mix(ALBEDO, vec3(1.0), sheen * light);
+        ALBEDO = mix(ALBEDO, vec3(1.0), rim * band * (0.22 + 1.75 * light));
+    } else if (finish == CURRENT_TAB) {
+        vec2 p = (UV - vec2(0.5, 0.91)) * surface_size;
+        p.x = max(abs(p.x) - min(0.039, surface_size.x * 0.18), 0.0);
+        float mark = 1.0 - smoothstep(0.0025 - edge, 0.0025 + edge, length(p));
+        ALBEDO = mix(ALBEDO, accent.rgb, mark);
+    } else if (finish == CURRENT_NAV) {
+        vec2 p = (UV - vec2(0.014, 0.5)) * surface_size;
+        p.y = max(abs(p.y) - surface_size.y * 0.20, 0.0);
+        float mark = 1.0 - smoothstep(0.003 - edge, 0.003 + edge, length(p));
+        ALBEDO = mix(ALBEDO, accent.rgb, max(mark, 0.10 * (1.0 - UV.x)));
+    } else if (finish == CURRENT_CHOICE) {
+        ALBEDO = mix(ALBEDO, accent.rgb, 0.72 * band);
+    } else if (finish == FIELD) {
+        // Group the label and its editor without outlining both.
+        ALBEDO = mix(ALBEDO, vec3(1.0), 0.024);
+    } else if (finish == BUTTON || finish == FLOATING) {
+        float light = top * top * (1.0 - UV.x * 0.42);
+        float lift = finish == FLOATING ? 0.105 : 0.042;
+        ALBEDO = mix(ALBEDO, vec3(1.0), light * (lift + band * lift * 1.8));
+    } else if (rim > 0.0 || sheen > 0.0) {
         float luminance = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
         vec3 lift = luminance < 0.4 ? vec3(1.0) : vec3(0.0);
         ALBEDO = mix(ALBEDO, lift, sheen * (1.0 - UV.y));
-        float band = smoothstep(-rim_width - edge, -rim_width + edge, distance);
         ALBEDO = mix(ALBEDO, lift, band * rim * mix(0.45, 1.0, 1.0 - UV.y));
     }
     // Dense menu captures use solid plates so their text has full contrast even over video.

@@ -1,0 +1,127 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://environments/christmas_cabin/cabin.gd" id="18"]
+[ext_resource type="ArrayMesh" path="res://environments/christmas_cabin/interior.res" id="1"]
+[ext_resource type="Texture2D" path="res://environments/christmas_cabin/timber.webp" id="2"]
+[ext_resource type="Texture2D" path="res://environments/magic_cottage/skins/snow_cabin/oak.jpg" id="3"]
+[ext_resource type="Texture2D" path="res://environments/magic_cottage/skins/snow_cabin/rock.jpg" id="4"]
+[ext_resource type="Texture2D" path="res://environments/magic_cottage/skins/snow_cabin/fabric.jpg" id="5"]
+[ext_resource type="Texture2D" path="res://environments/christmas_cabin/wool_runner.webp" id="6"]
+[ext_resource type="Texture2D" path="res://environments/christmas_cabin/winter_view.webp" id="7"]
+[ext_resource type="Texture2D" path="res://environments/christmas_cabin/hearth.webp" id="8"]
+[ext_resource type="Shader" path="res://environments/christmas_cabin/hearth.gdshader" id="9"]
+[ext_resource type="ArrayMesh" path="res://environments/christmas_cabin/christmas_tree.res" id="10"]
+[ext_resource type="ArrayMesh" path="res://environments/christmas_cabin/christmas_wreath.res" id="11"]
+[ext_resource type="ArrayMesh" path="res://environments/christmas_cabin/christmas_stockings.res" id="12"]
+[ext_resource type="Shader" path="res://environments/christmas_cabin/snow.gdshader" id="13"]
+[ext_resource type="Texture2D" path="res://environments/christmas_cabin/winter_village.webp" id="14"]
+[ext_resource type="ArrayMesh" path="res://environments/christmas_cabin/stocking_rack.res" id="15"]
+[ext_resource type="Shader" path="res://environments/christmas_cabin/varnished_planks.gdshader" id="16"]
+[ext_resource type="ArrayMesh" path="res://environments/christmas_cabin/xmas_garlands.res" id="17"]
+
+[sub_resource type="ShaderMaterial" id="Plank"]
+shader = ExtResource("16")
+shader_parameter/timber = ExtResource("2")
+
+[sub_resource type="StandardMaterial3D" id="CarvedWood"]
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("3")
+texture_filter = 5
+
+[sub_resource type="StandardMaterial3D" id="Stone"]
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("4")
+
+[sub_resource type="StandardMaterial3D" id="Plaid"]
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("5")
+
+[sub_resource type="StandardMaterial3D" id="Rug"]
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("6")
+texture_filter = 5
+texture_repeat = false
+
+[sub_resource type="StandardMaterial3D" id="Furnishings"]
+shading_mode = 0
+vertex_color_use_as_albedo = true
+
+[sub_resource type="ShaderMaterial" id="Snow"]
+shader = ExtResource("13")
+shader_parameter/landscape = ExtResource("7")
+shader_parameter/tint = Vector3(0.72, 0.78, 0.92)
+
+[sub_resource type="ShaderMaterial" id="Village"]
+shader = ExtResource("13")
+shader_parameter/landscape = ExtResource("14")
+shader_parameter/density = 0.8
+
+[sub_resource type="QuadMesh" id="WinterPrint"]
+size = Vector2(5.273, 3.093)
+material = SubResource("Village")
+
+[sub_resource type="ShaderMaterial" id="Fire"]
+shader = ExtResource("9")
+shader_parameter/hearth = ExtResource("8")
+
+[node name="ChristmasCabin" type="Node3D"]
+script = ExtResource("18")
+
+[node name="CabinInterior" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = ExtResource("1")
+surface_material_override/0 = SubResource("Plank")
+surface_material_override/1 = SubResource("CarvedWood")
+surface_material_override/2 = SubResource("Stone")
+surface_material_override/3 = SubResource("Plaid")
+surface_material_override/4 = SubResource("Rug")
+surface_material_override/5 = SubResource("Furnishings")
+surface_material_override/6 = SubResource("Snow")
+surface_material_override/7 = SubResource("Fire")
+
+[node name="ChristmasTree" type="MeshInstance3D" parent="."]
+position = Vector3(-3.42, 0, -3.9)
+cast_shadow = 0
+mesh = ExtResource("10")
+
+[node name="Wreath" type="MeshInstance3D" parent="."]
+position = Vector3(0, 4.12, -4.79)
+cast_shadow = 0
+mesh = ExtResource("11")
+
+[node name="WinterPicture" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.75, -4.743)
+mesh = SubResource("WinterPrint")
+cast_shadow = 0
+
+[node name="StockingRack" type="MeshInstance3D" parent="."]
+position = Vector3(-2.45, 0, -0.23)
+rotation = Vector3(0, 0.874065, 0)
+mesh = ExtResource("15")
+cast_shadow = 0
+
+[node name="SantaStockings" type="MeshInstance3D" parent="StockingRack"]
+position = Vector3(0.04, 0.899, 0.228)
+scale = Vector3(1.55, 1.55, 1.55)
+cast_shadow = 0
+mesh = ExtResource("12")
+
+[node name="LargeStocking" type="Marker3D" parent="StockingRack" groups=["cabin_stocking_targets"]]
+position = Vector3(-0.23, 0.581, 0.29)
+metadata/radius = 0.244
+
+[node name="SmallStocking" type="Marker3D" parent="StockingRack" groups=["cabin_stocking_targets"]]
+position = Vector3(0.235, 0.634, 0.283)
+metadata/radius = 0.211
+
+[node name="GiftShelf" type="Marker3D" parent="StockingRack" groups=["cabin_gift_shelves"]]
+position = Vector3(0.055, 0.989, 0)
+metadata/half_size = Vector2(0.545, 0.19)
+
+[node name="Garlands" type="MeshInstance3D" parent="."]
+mesh = ExtResource("17")
+cast_shadow = 0

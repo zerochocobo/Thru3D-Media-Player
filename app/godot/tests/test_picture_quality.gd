@@ -186,6 +186,9 @@ func _run() -> void:
 	check("2560×1440 · Reduced for 2D to 3D" in page_3d and not ("output resolution" in page_3d), "A 4K source's 2D->3D eye names its own limit")
 	state.shown_picture = {"size": [0, 0], "upscaled": false, "reduced": false}
 	check(not ("Shown at" in str(menu._info_page())), "Nothing shown yet: no picture row")
+	const InfoPage := preload("res://scripts/media_info_page.gd")
+	check("25 FPS" in str(InfoPage.video_page({"alpha_mask_fps": 25.3})) and not ("Cut-out rate" in str(InfoPage.video_page({"alpha_mask_fps": 0.0}))),
+		"The information page shows the masks finished a second while AI passthrough makes them")
 	# The plugins tab: Anime4K's switch first; its mode and level appear beneath it only while it is on.
 	state.picture_quality_available = true
 	state.picture_quality = true

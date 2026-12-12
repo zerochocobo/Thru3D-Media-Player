@@ -1,5 +1,6 @@
 """Check template installation, idempotence and fail-closed handling of host changes."""
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -116,6 +117,54 @@ public class GuardHarness {
             host.write_text(TEMPLATE)
             self.assertTrue(MODULE.prepare(root))
             self.assertEqual(host.with_name(helper.name).read_bytes(), helper.read_bytes())
+
+    def test_openxr_vendor_preload_precedes_godot_and_is_removed_for_other_exports(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as directory:
+            root = Path(directory)
+            host = root / "app/godot/android/build/src/main/java/com/godot/game/GodotApp.java"
+            source = root / "android/host"
+            source.mkdir(parents=True)
+            host.parent.mkdir(parents=True)
+            host.write_text(TEMPLATE)
+            for name in ["GodotLaunchIntentGuard.java", "YvrOpenXR.java"]:
+                shutil.copyfile(ROOT / "android/host" / name, source / name)
+            self.assertTrue(MODULE.prepare(root, yvr=True))
+            self.assertFalse(MODULE.prepare(root, yvr=True))
+            self.assertLess(host.read_text().index(MODULE.YVR_PRELOAD), host.read_text().index("super.onCreate"))
+            self.assertTrue(MODULE.prepare(root))
+            self.assertNotIn(MODULE.YVR_PRELOAD, host.read_text())
+            self.assertFalse(host.with_name("YvrOpenXR.java").exists())
+
+    def test_play_for_dream_routing(self):
+        sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+        jars = sorted((Path(sdk) / "platforms").glob("android-*/android.jar")) if sdk else []
+        if not jars:
+            self.skipTest("Activate the Android SDK to test the loader's device selection")
+        with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as directory:
+            work = Path(directory)
+            harness = work / "DeviceCheck.java"
+            harness.write_text("""package com.godot.game;
+public class DeviceCheck {
+    static void check(boolean expected, String maker, String brand, String model) {
+        if (YvrOpenXR.isSupportedDevice(maker, brand, model) != expected) throw new AssertionError(model);
+    }
+    public static void main(String[] args) {
+        check(true, "YVR", "YVR", "YVR 1");
+        check(true, "YVR", "YVR", "YVR 2");
+        check(true, "Play For Dream", "YVR", "PFDM MR");
+        check(true, "OEM", "YVR", "Enterprise");
+        check(true, null, null, "YVR2");
+        check(false, "Pico", "Pico", "PICO 4 Ultra");
+        check(false, "Oculus", "Meta", "Quest 3");
+        check(false, "HTC", "HTC", "VIVE Focus 3");
+        check(false, null, null, "YVR-like");
+        check(false, null, null, null);
+    }
+}""", encoding="utf-8")
+            subprocess.run(["javac", "-cp", str(jars[-1]), "-d", directory,
+                            str(ROOT / "android/host/YvrOpenXR.java"), str(harness)], check=True)
+            subprocess.run(["java", "-cp", directory + os.pathsep + str(jars[-1]),
+                            "com.godot.game.DeviceCheck"], check=True)
 
     def test_missing_inputs_do_not_leave_a_partial_host_patch(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as directory:

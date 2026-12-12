@@ -7,13 +7,8 @@ from PIL import Image, ImageFilter
 
 ROOT=Path(__file__).resolve().parents[3]
 OUT=ROOT/"build/magic-cottage-design/skins"
-SCANS=ROOT/"app/godot/environments/private_beach"
 COVERLET=ROOT/"app/godot/environments/magic_cottage/coverlet.jpg"
 SIZE=1024
-
-def scan(name):
-    with Image.open(SCANS/name) as im:
-        return np.asarray(im.convert("RGB").resize((SIZE,SIZE),Image.Resampling.LANCZOS),np.float32)/255
 
 def save(skin,name,rgb):
     folder=OUT/skin
@@ -32,15 +27,8 @@ def starship():
     blotch=soft(rng.random((SIZE,SIZE)),40)
     plate=.66+(brushed-.5)*.34+(blotch-.5)*.5
     y,x=np.mgrid[0:SIZE,0:SIZE]
-    cell=SIZE//2
-    for axis in (x,y):
-        edge=axis%cell
-        plate=np.where(edge<4,plate*.35,np.where(edge<7,plate*1.18,plate))
-        plate=np.where(edge>cell-3,plate*.75,plate)
-    for cx in (34,cell-34):
-        for cy in (34,cell-34):
-            d=np.hypot(x%cell-cx,y%cell-cy)
-            plate=np.where(d<7,plate*(.55+.09*d),plate)
+    # Deck seams follow the circular hull. Keep the brushed sheet continuous.
+    plate+=.014*np.cos(y*np.pi/4.)
     save("starship","rock.jpg",plate[...,None]*np.array([.96,1.,1.05]))
     weave=.5+.5*np.sin((x+y)*np.pi/6)*np.sin((x-y)*np.pi/6)
     panel=.60+(weave-.5)*.16+(soft(rng.random((SIZE,SIZE)),(1,10))-.5)*.3

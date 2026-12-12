@@ -127,6 +127,7 @@ func _run() -> void:
 			menu.press_pointer("right_hand", menu.to_global(Vector3(Menu.SLIDER_LEFT + Menu.SLIDER_WIDTH * Menu.ScreenPresets.slider_fraction(2.0, menu._adjust_rows[450].span), distance_y, 1)), -menu.global_basis.z, true)
 			menu.release_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, true)
 			check(is_equal_approx(video.screen_distance, 2), "2m slider restores default distance")
+			menu._activate(Menu.SCREEN_SHAPE_GROUP)
 			var curve_row: Dictionary = menu._adjust_rows[Menu.SCREEN_CURVE_SLIDER]
 			var curve_y: float = curve_row.knob.position.y
 			var curve_knob: Object = curve_row.knob

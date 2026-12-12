@@ -75,6 +75,13 @@ func _initialize() -> void:
 		"A saved matting choice wins on any chip; anything else falls back to the chip's default")
 	check(MatteBackend.choice("cpu").value == "cpu" and MatteBackend.choice("gpu").choices.map(func(o): return o.label) == ["GPU", "CPU"],
 		"The matting choice offers GPU and CPU")
+	# Which matting model: the standard one unless the new one was saved.
+	const MatteModel := preload("res://scripts/matte_model.gd")
+	check(MatteModel.load_value(matte_file) == "lite" and MatteModel.normalize("quality") == "lite" and MatteModel.normalize(1) == "lite"
+		and MatteModel.normalize("fast") == "fast", "Without a saved choice, or with anything else saved, matting uses the new model")
+	matte_file.set_value("alpha", MatteModel.KEY, "fast")
+	check(MatteModel.load_value(matte_file) == "fast" and MatteModel.choice("fast").value == "fast"
+		and MatteModel.choice("lite").choices.map(func(o): return o.value) == ["fast", "lite"], "A saved standard model is kept and offered beside the new one")
 	# The first use of a model compiles it: the status line says so instead of the plain wait.
 	menu._state = {"has_video": true, "depth_requested": true, "depth_enabled": false, "model_cold": true}
 	menu.section = 0

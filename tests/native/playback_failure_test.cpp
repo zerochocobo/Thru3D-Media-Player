@@ -24,6 +24,12 @@ int main() {
     assert(playback_end_failure(-17, index).reason == "media_incomplete");
     assert(playback_end_failure(-13, index).reason == "media_incomplete");
     assert(playback_log_failure("cplayer", "moov atom not found").reason.empty());
+    const auto refused = playback_log_failure("file", "Cannot open file '/storage/emulated/0/Movies/private name.mp4': Permission denied");
+    assert(refused.reason == "file_access_denied" && refused.stage == "opening" && refused.detail.find("private") == std::string::npos);
+    assert(playback_end_failure(-13, refused).reason == "file_access_denied");
+    assert(playback_log_failure("file", "Cannot open file '/sdcard/gone.mp4': No such file or directory").reason == "not_found");
+    assert(playback_log_failure("file", "Cannot open file '/sdcard/a.mp4': Is a directory").reason.empty());
+    assert(playback_log_failure("stream", "Cannot open file 'x': Permission denied").reason.empty());
     assert(playback_exception_failure("MPV video output format did not become ready within 15 seconds").reason == "output_timeout");
     assert(playback_log_failure("ffmpeg", "SSL peer certificate cannot be authenticated").reason == "tls_failed");
     assert(playback_exception_failure(kSourceDimensionsExceeded).reason == "resolution_unsupported");

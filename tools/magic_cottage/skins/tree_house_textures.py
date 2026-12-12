@@ -1,7 +1,4 @@
-"""Surface textures for the tree house skin, all drawn here.
-Writes build/magic-cottage-design/skins/tree_house/*.jpg for pack_workshop.gd:
-bark for the living boughs, planks with the grain running up the walls and along the floor,
-shingles with the grain running down the roof slope, and a rush weave for the mat and cushions."""
+"""Chestnut bark, deck planks, woven sail canvas and rush baskets."""
 from pathlib import Path
 
 import numpy as np
@@ -32,31 +29,31 @@ def spread(field):
 
 def planks(rng):
     """Sawn timber: long grain along V with darker growth lines, a few knots and weather stains."""
-    grain = spread(soft(rng.random((SIZE, SIZE)), (1.1, 34)))
-    fine = spread(soft(rng.random((SIZE, SIZE)), (0.6, 9)))
+    grain = spread(soft(rng.random((SIZE, SIZE)), (2.5, 54)))
+    fine = spread(soft(rng.random((SIZE, SIZE)), (1.0, 23)))
     stain = spread(soft(rng.random((SIZE, SIZE)), (30, 90)))
-    lines = 0.5 + 0.5 * np.sin(grain * 38)
-    wood = 0.60 + (grain - 0.5) * 0.30 + (fine - 0.5) * 0.16 - lines ** 6 * 0.14 + (stain - 0.5) * 0.22
+    lines = 0.5 + 0.5 * np.sin(grain * 28)
+    wood = 0.56 + (grain - 0.5) * 0.23 + (fine - 0.5) * 0.115 - lines ** 6 * 0.078 + (stain - 0.5) * 0.19
     y, x = np.mgrid[0:SIZE, 0:SIZE]
-    for _ in range(7):
-        cx, cy, size = rng.integers(0, SIZE), rng.integers(0, SIZE), rng.uniform(9, 20)
+    for _ in range(2):
+        cx, cy, size = rng.integers(0, SIZE), rng.integers(0, SIZE), rng.uniform(12, 27)
         dx = np.minimum(abs(x - cx), SIZE - abs(x - cx))
         dy = np.minimum(abs(y - cy), SIZE - abs(y - cy)) * 0.45
         knot = np.exp(-(dx * dx + dy * dy) / (2 * size * size))
-        wood = wood * (1 - 0.55 * knot) + 0.10 * np.sin(np.hypot(dx, dy) * 0.9) * knot
+        wood = wood * (1 - 0.16 * knot) + 0.032 * np.sin(np.hypot(dx, dy) * 0.47) * knot
     return wood[..., None] * np.array([1.03, 1.0, 0.94])
 
 
 def bark(rng):
     """Deeply furrowed plates, a little taller than wide, with moss in the sheltered cracks."""
-    cells = spread(soft(rng.random((SIZE, SIZE)), (5, 15)))
+    cells = spread(soft(rng.random((SIZE, SIZE)), (14, 96)))
     ridge = 1 - np.abs(cells - 0.5) * 2
     furrow = np.clip((ridge - 0.80) * 6, 0, 1)
-    rough = spread(soft(rng.random((SIZE, SIZE)), (1.2, 3)))
+    rough = spread(soft(rng.random((SIZE, SIZE)), (1.6, 11)))
     patch = spread(soft(rng.random((SIZE, SIZE)), 46))
-    tone = 0.58 + (rough - 0.5) * 0.30 + (patch - 0.5) * 0.24 - furrow * 0.36
+    tone = 0.51 + (rough - 0.5) * 0.18 + (patch - 0.5) * 0.15 - furrow * 0.086
     rgb = tone[..., None] * np.array([1.04, 1.0, 0.93])
-    moss = np.clip((patch - 0.60) * 4, 0, 1) * (0.4 + 0.6 * furrow) * 0.55
+    moss = np.clip((patch - 0.60) * 4, 0, 1) * (0.4 + 0.6 * furrow) * 0.22
     return rgb * (1 - moss[..., None]) + moss[..., None] * np.array([0.40, 0.58, 0.24])
 
 
@@ -77,9 +74,9 @@ def tree_house():
     rng = np.random.default_rng(23)
     timber = planks(rng)
     save("planks.jpg", timber)
-    weathered = np.rot90(planks(rng)).copy()
-    grey = weathered.mean(axis=2, keepdims=True)
-    save("shingle.jpg", weathered * 0.6 + grey * 0.4)
+    warp = spread(soft(rng.random((SIZE, SIZE)), (.5, 20)))
+    weft = spread(soft(rng.random((SIZE, SIZE)), (25, .8)))
+    save("flax.jpg", (.50 + .13 * warp + .12 * weft)[..., None] * np.array([1.0, .98, .93]))
     save("bark.jpg", bark(rng))
     save("weave.jpg", weave(rng))
 

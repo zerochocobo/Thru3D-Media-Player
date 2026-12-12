@@ -360,6 +360,11 @@ func set_resize_feedback(capture: Dictionary, available: bool) -> void:
 		controls = true; refresh()
 	else: _update_resize_highlights()
 
+## The bar under a small window is a few small buttons beside a moving picture: with the eyes' dot
+## switched off for menus it still shows on them and on the resize handles.
+func _eye_dot_needed(hand: String) -> bool:
+	return int(_hover.get(hand, NONE)) != NONE or int(_resize_hover.get(hand, -1)) >= 0
+
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if not tracked: _held_buttons.erase(hand)
 	super.update_pointer(hand, origin, direction, tracked)

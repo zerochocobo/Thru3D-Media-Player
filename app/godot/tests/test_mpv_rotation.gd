@@ -114,7 +114,16 @@ func _run() -> void:
 	manual.media.last_pair = {"pts_us": 4200000}
 	manual.control.observed_position_ms = 4200
 	manual.playback_speed = 1.25
-	manual.set_screen_curve(120); manual.set_screen_rotation(90)
+	manual.set_screen_curve(120)
+	var cylinder: Mesh = manual.panel.mesh
+	manual.set_wrist_tilt(-7.25)
+	check(manual.cylinder_layer_compatible() and manual.panel.mesh == cylinder, "The wrist turns the whole native cylinder without rebending or leaving the layer")
+	manual._reopen_at(4200, true)
+	check(is_equal_approx(manual.screen_rotation, -7.25) and is_zero_approx(manual.base_screen_rotation), "Internal reopens retain fine tilt separately from the content orientation")
+	manual.opens.clear()
+	manual.media.frame_counter = 1
+	manual.media.last_pair = {"pts_us": 4200000}
+	manual.set_screen_rotation(90)
 	manual._layer_session = true
 	manual._update_layer()
 	check(manual.opens.size() == 1 and manual.opens[0].eye_buffer, "Manually rotated curved video leaves the incompatible native cylinder")

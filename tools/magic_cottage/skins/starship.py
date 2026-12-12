@@ -1,236 +1,180 @@
-"""Starship skin of the attic: an observation lounge on the attic's floor plan.
-
-A ribbed barrel hull instead of the timber roof, a bulkhead with one wide viewport and two
-portholes where the arch and lancets were, deck plates, lockers, a hydroponics bench under the
-planter and a lounge couch for the sitter. Run through bake_skin.py.
-"""
+"""Transfer station, day side. Swept decks around an offset hub and an uninterrupted orbital view."""
 import math
 import sys
 from pathlib import Path
-
-import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from skin_kit import *  # noqa: F401,F403
 
-SPRING, CROWN = 1.0, 3.6
-begin()
+begin((.012,.023,.047))
+alloy = material("Hull plating", (.54,.66,.78))
+seal = material("Viewport frame", (.068,.09,.133))
+carbon = material("Hull rib", (.23,.32,.41))
+deck = material("Deck plate", (.37,.44,.54))
+navy = material("Deck walkway", (.17,.25,.37))
+ice = material("Light strip", (.26,.74,.94), glow=1.0)
+amber = material("Amber guide light", (1.,.39,.105), glow=1.5)
+glass = material("Console top", (.018,.045,.078))
+leather = material("Couch cushion", (.38,.45,.52))
+copper = material("Rescue orange", (.85,.22,.058))
+rim = material("Chrome trim", (.45,.5,.55))
+ceramic = material("Couch shell", (.77,.83,.9))
+
+cx, cy = -.75, -2.10
+N = 54
+angles = [math.radians(-90+180*i/N) for i in range(N+1)]
 
 
-def hoop(name, at, radius, thick, mat, tilt=(0, 0, 0), segments=24):
-    """A light square-section ring: orbit lines and rims without the cost of a torus."""
-    verts, faces = [], []
-    for i in range(segments):
-        a = i * math.tau / segments
-        for r, z in ((radius - thick, -thick), (radius + thick, -thick), (radius + thick, thick), (radius - thick, thick)):
-            verts.append((r * math.cos(a), r * math.sin(a), z))
-    for i in range(segments):
-        j = (i + 1) % segments
-        for k in range(4):
-            faces.append((i * 4 + k, i * 4 + (k + 1) % 4, j * 4 + (k + 1) % 4, j * 4 + k))
-    obj = mesh(name, verts, faces, mat)
-    obj.location, obj.rotation_euler = at, tilt
-    return obj
+def point(a, r, z, slope=0.):
+    x = cx + r*math.sin(a)
+    return Vector((x,cy+r*math.cos(a),z-slope*x))
 
 
-def wire_globe(name, at, radius, core, line):
-    """A hologram: a small bright core inside three crossed orbit lines."""
-    oval(name + " core", at, (radius * 0.42,) * 3, core)
-    for tilt in ((0, 0, 0), (math.radians(90), 0, 0), (math.radians(90), 0, math.radians(90)), (math.radians(62), math.radians(20), 0)):
-        hoop(name + " line", at, radius, 0.009, line, tilt)
-
-hull_mat = material("Hull plating", (0.56, 0.60, 0.66), 0.45, 0.6)
-bulkhead_mat = material("Bulkhead", (0.48, 0.52, 0.58), 0.5, 0.6)
-rib_mat = material("Hull rib", (0.30, 0.33, 0.38), 0.4, 0.7)
-deck_mat = material("Deck plate", (0.34, 0.37, 0.42), 0.6, 0.5)
-walk_mat = material("Deck walkway", (0.22, 0.24, 0.28), 0.7, 0.3)
-frame_mat = material("Viewport frame", (0.10, 0.11, 0.13), 0.5, 0.6)
-strip_mat = material("Light strip", (0.62, 0.90, 1.0), 0.3, glow=2.0)
-amber_mat = material("Amber guide light", (1.0, 0.55, 0.16), 0.3, glow=2.0)
-screen_mat = material("Display glow", (0.10, 0.55, 0.68), 0.2, glow=1.2)
-grow_mat = material("Grow light", (1.0, 0.45, 0.85), 0.3, glow=2.0)
-holo_mat = material("Holo planet", (0.20, 0.62, 0.78), 0.3, glow=1.0)
-body_mat = material("Console body", (0.36, 0.39, 0.45), 0.5, 0.4)
-top_mat = material("Console top", (0.78, 0.80, 0.84), 0.35)
-chrome_mat = material("Chrome trim", (0.60, 0.66, 0.72), 0.2, 0.9)
-crate_mat = material("Cargo crate", (0.62, 0.36, 0.10), 0.7)
-trim_mat = material("Viewport trim", (0.26, 0.28, 0.33), 0.4, 0.7)
-shell_mat = material("Couch shell", (0.78, 0.80, 0.84), 0.3)
-cushion_mat = material("Couch cushion", (0.10, 0.26, 0.32), 0.9)
+def band(r0,z0,r1,z1,mat,slope=0.,gap=0.,every=0):
+    data, faces = [], []
+    for i,(a,b) in enumerate(zip(angles,angles[1:])):
+        if every and i % every == 0:
+            continue
+        data.extend((point(a,r0,z0,slope),point(b-gap,r0,z0,slope),
+                     point(b-gap,r1,z1,slope),point(a,r1,z1,slope)))
+        j = len(data)-4
+        faces.append((j,j+1,j+2,j+3))
+    face(mesh("Arc",data,faces,mat),lambda p: EYE)
 
 
-def section(steps=24):
-    """Hull outline as (x, z, inward normal), from the starboard deck edge over to port."""
-    points = [(HALF, 0.0, (-1, 0)), (HALF, SPRING * 0.5, (-1, 0))]
-    for i in range(steps + 1):
-        t = math.pi * i / steps
-        x, z = HALF * math.cos(t), SPRING + CROWN * math.sin(t)
-        nx, nz = -math.cos(t) / HALF, -math.sin(t) / CROWN
-        size = math.hypot(nx, nz)
-        points.append((x, z, (nx / size, nz / size)))
-    return points + [(-HALF, SPRING * 0.5, (1, 0)), (-HALF, 0.0, (1, 0))]
-
-
-# --- Hull, ribs and deck -------------------------------------------------------------------
-collection("Fabric | starship hull")
-outline = section()
-stations = [REAR + i * (FRONT + 0.2 - REAR) / 18 for i in range(19)]
-sweep("Hull plating", [(x, z) for x, z, _ in outline], stations, hull_mat)
-RIBS = [-2.12, -0.95, 0.22, 1.39, 2.56, 3.73, 4.70]
-smooth = section(40)
-for y in RIBS:
-    half = 0.13
-    inner = inset(smooth, 0.20)
-    outer = [(x, z) for x, z, _ in smooth]
-    count = len(smooth)
-    verts = [(x, y + s * half, z) for row in (outer, inner) for s in (-1, 1) for x, z in row]
-    at = lambda row, side, i: (row * 2 + side) * count + i
-    faces = []
-    for i in range(count - 1):
-        faces.append((at(1, 0, i), at(1, 0, i + 1), at(1, 1, i + 1), at(1, 1, i)))
-        for side in (0, 1):
-            faces.append((at(0, side, i), at(0, side, i + 1), at(1, side, i + 1), at(1, side, i)))
-    rib = mesh("Hull rib", verts, faces, rib_mat)
-    for poly in rib.data.polygons:
-        toward = Vector((0, poly.center.y, 1.7)) - poly.center if abs(poly.normal.y) < 0.5 else Vector((0, poly.center.y - y, 0))
-        if poly.normal.dot(toward) < 0:
-            poly.flip()
-    # A light line runs up each rib from the bench height and over the crown.
-    lit = [p for p in smooth if p[1] > 1.35]
-    sweep("Light strip", inset(lit, 0.206), [y - 0.035, y + 0.035], strip_mat)
-for t in (math.radians(38), math.radians(142)):
-    x, z = (HALF - 0.16) * math.cos(t), SPRING + (CROWN - 0.16) * math.sin(t)
-    block("Hull stringer", (x, (REAR + FRONT) / 2, z), (0.12, FRONT - REAR, 0.12), rib_mat, 0.012)
-for sign in (-1, 1):
-    block("Skirting", (sign * (HALF - 0.05), (REAR + FRONT) / 2, 0.09), (0.10, FRONT - REAR, 0.18), rib_mat, 0.012)
-    block("Skirting light", (sign * (HALF - 0.105), (REAR + FRONT) / 2, 0.15), (0.012, FRONT - REAR - 0.2, 0.035), amber_mat)
-
-collection("Fabric | starship deck")
-block("Subfloor", (0, (REAR + FRONT) / 2, -0.09), (9.0, FRONT - REAR + 0.3, 0.10), frame_mat)
-PLATE = 0.9
+collection("Fabric | promenade")
+# One surface per ring. Grooves and the power rail have their own edges, not overlays.
+for i in range(16):
+    start=.001+i*.45
+    if i in (7,8,9,10):
+        # Recessed perimeter of the turntable, with inset non-slip panels.
+        band(start,0,start+.45,0,seal)
+        band(start+.009,.007,start+.441,.007,carbon,gap=.002)
+    else:
+        band(start,0,start+.45,0,navy)
+for r in (3.06,5.04):
+    band(r,0.006,r+.056,.006,seal)
+    band(r+.015,.009,r+.041,.009,alloy,gap=.009)
+for a in angles[::3]:
+    beam("Turntable key",point(a,3.22,.012),point(a,3.36,.012),.036,.009,amber)
+    beam("Deck lock",point(a,4.62,.012),point(a,4.83,.012),.066,.009,seal)
+    beam("Mark",point(a,4.66,.019),point(a,4.79,.019),.028,.007,alloy)
+for r0,r1,mat in [(7.201,7.28,seal),(7.28,7.32,alloy),(7.32,8.45,seal),(8.45,8.55,alloy),
+                  (8.55,8.63,seal),(8.63,8.691,ice),(8.691,8.75,seal),(8.75,9.32,deck)]:
+    band(r0,0,r1,0,mat)
+band(7.338,.009,8.43,.009,deck,gap=.0026)
+for a in angles[::3]:
+    beam("Deck register",point(a,7.35,.012),point(a,7.50,.012),.022,.014,amber)
+for r,z,u,h,m in [(9.32,0,9.62,.36,carbon),(9.62,.36,9.63,.47,seal),(9.63,.47,9.84,.5,alloy),
+                  (9.84,.5,9.98,.30,seal),(9.98,.30,9.98,-.6,carbon)]:
+    band(r,z,u,h,m)
+sheet("Aft deck",(-10.73,-3.55,0.),(19.96,0,0),(0,1.45,0),navy,.46)
+# Broad luminous soffit sweeps down toward starboard, above the maximum screen.
 for i in range(10):
-    for j in range(8):
-        x, y = -HALF + PLATE * (i + 0.5), REAR + PLATE * (j + 0.5)
-        size_y = PLATE - 0.022 if j < 7 else PLATE - 0.022 + (FRONT - REAR - 8 * PLATE)
-        block("Deck plate", (x, y + (size_y - PLATE + 0.022) / 2, -0.03), (PLATE - 0.022, size_y, 0.06), walk_mat if i in (4, 5) else deck_mat, 0.008)
-for sign in (-1, 1):
-    block("Walkway light", (sign * 0.9, (REAR + FRONT) / 2, 0.002), (0.045, FRONT - REAR - 0.5, 0.008), amber_mat)
+    band(.001+i*.74,5.94,.001+(i+1)*.74,5.94,carbon,.106)
+for r,z,u,h,m in [(7.401,5.94,7.75,5.69,alloy),(7.75,5.69,8.04,5.69,seal),
+                   (8.04,5.69,8.13,5.69,ice),(8.13,5.69,8.25,5.69,seal),
+                   (8.25,5.69,9.31,5.69,carbon),(9.31,5.69,9.57,5.48,alloy),
+                   (9.57,5.48,9.92,5.48,seal),(9.92,5.48,9.95,6.24,alloy)]:
+    band(r,z,u,h,m,.106)
+for r in (3.42,5.09):
+    band(r,5.914,r+.13,5.914,seal,.106)
+    band(r+.054,5.902,r+.086,5.902,alloy,.106,gap=.008)
+band(8.27,5.674,9.28,5.674,navy,.106,gap=.0036)
+for deg in (-90,-69,-48,-30,44,65,86):
+    a = math.radians(deg)
+    inward = Vector((-math.sin(a),-math.cos(a),0))
+    base = point(a,9.68,.40)
+    neck = point(a+.054,9.65,4.82,.106)
+    head = point(a+.105,9.16,5.73,.106)
+    beam("Raked mullion",base,neck,.31,.33,seal,.026)
+    beam("Hinge",neck,head,.44,.41,alloy,.034)
+    beam("Bearing",point(a-.027,9.21,.02),base.lerp(neck,.20),.39,.36,carbon,.021)
+    beam("Porcelain spline",base+inward*.161,neck+inward*.161,.12,.102,alloy)
+    beam("Amber catch",base.lerp(neck,.29)+inward*.22,base.lerp(neck,.42)+inward*.22,.062,.046,amber)
 
-# --- Bulkheads: the viewport and portholes sit where the arch and lancets were --------------
-collection("Fabric | starship bulkheads")
-VIEW = [(-2.55, 0.30), (2.55, 0.30), (2.55, 3.00), (1.40, 4.15), (-1.40, 4.15), (-2.55, 3.00)]
-PORT, PORT_RADIUS = 1.75, 0.58
-front = slab("Forward bulkhead", FRONT, FRONT + 0.16, bulkhead_mat, outline=[(x, z) for x, z, _ in section(48)])
-cut(front, prism("Viewport cut", VIEW, FRONT - 0.5, FRONT + 0.7, bulkhead_mat))
-for sign in (-1, 1):
-    cut(front, cylinder_cutter((sign * 3.5, FRONT, PORT), PORT_RADIUS))
-    tube("Porthole sleeve", (sign * 3.5, FRONT + 0.02, PORT), PORT_RADIUS, 0.36, frame_mat)
-    ring("Porthole rim", (sign * 3.5, FRONT - 0.01, PORT), PORT_RADIUS + 0.03, 0.045, trim_mat)
-for a, b in zip(VIEW, VIEW[1:] + VIEW[:1]):
-    beam("Viewport frame", (a[0], FRONT + 0.02, a[1]), (b[0], FRONT + 0.02, b[1]), 0.16, 0.16, trim_mat, 0.02)
-for x, z in VIEW:
-    oval("Viewport bolt", (x, FRONT - 0.045, z), (0.06, 0.03, 0.06), trim_mat)
-block("Viewport sill light", (0, FRONT - 0.068, 0.215), (4.6, 0.012, 0.03), strip_mat)
-rear = slab("Aft bulkhead", REAR - 0.16, REAR, bulkhead_mat, outline=[(x, z) for x, z, _ in section(48)])
-# A sealed hatch behind the sitter's left shoulder.
-for x in (-3.45, -2.25):
-    block("Hatch post", (x, REAR + 0.05, 1.12), (0.14, 0.10, 2.24), rib_mat, 0.015)
-block("Hatch lintel", (-2.85, REAR + 0.05, 2.24), (1.34, 0.10, 0.14), rib_mat, 0.015)
-for x in (-3.13, -2.57):
-    block("Hatch leaf", (x, REAR + 0.025, 1.09), (0.54, 0.05, 2.14), body_mat, 0.012)
-block("Hatch light", (-2.85, REAR + 0.105, 2.40), (0.5, 0.012, 0.05), amber_mat)
+# Aft pressure door and recessed storage, closing the semicircle.
+sheet("Pressure wall",(-10.74,-3.52,0),(20,0,0),(0,0,7.19),carbon,.59)
+sheet("Aft roof",(-10.73,-3.55,7.077),(19.96,0,-2.116),(0,1.45,0),carbon,.55)
+for s in (-1,1):
+    x = cx+s*9.94
+    sheet("Return",(x,-3.55,0),(0,1.45,0),(0,0,7.16),seal,.40)
+    block("Airlock leaf",(s*.506,-3.42,1.42),(.99,.14,2.84),alloy,.04)
+    block("Airlock seal",(s*1.12,-3.37,1.54),(.18,.23,3.08),seal)
+    block("Status",(s*.89,-3.341,1.57),(.032,.025,1.92),ice)
+    for i in range(6):
+        x = s*(1.88+1.31*i)
+        block("Storage locker",(x,-3.36,1.63),(1.26,.27,3.18),alloy,.045)
+        block("Sight strip",(x,-3.21,1.93),(1.21,.04,.36),seal)
+        block("Storage latch",(x+.30,-3.18,1.94),(.24,.04,.08),amber)
+        block("Locker base",(x,-3.204,.34),(1.1,.06,.22),carbon)
+for x in (-.46,.46):
+    block("Port", (x,-3.34,2.02), (.66,.046,.88), carbon,.05)
+    block("Port shade",(x,-3.31,2.02),(.54,.032,.77),glass,.04)
+    for j in range(4):
+        block("Grip", (x,-3.309,1.16+.11*j), (.22,.065,.036),seal)
+block("Header",(0,-3.34,3.02),(2.46,.31,.19),seal)
+block("Door key",(0,-3.12,2.99),(.69,.10,.061),amber)
+glow("Aft wash",(0,-2.42,2.79),72,(1,.54,.32),.52)
 
-# --- Port side: lockers with a chart globe and two displays ---------------------------------
-collection("West wall | starship lockers")
-for k in range(5):
-    y = 1.80 + k * 0.60
-    block("Locker", (-4.12, y, 0.56), (0.72, 0.58, 1.08), body_mat, 0.015)
-    block("Locker door", (-3.752, y, 0.58), (0.02, 0.52, 0.92), rib_mat, 0.01)
-    block("Locker pull", (-3.735, y + 0.19, 0.62), (0.02, 0.03, 0.36), chrome_mat, 0.006)
-block("Locker top", (-4.11, 3.0, 1.12), (0.78, 3.06, 0.045), top_mat, 0.012)
-lathe("Globe stand", (-4.10, 3.0, 1.14), [(0.17, 0), (0.15, 0.03), (0.04, 0.05), (0.035, 0.20), (0.07, 0.22)], chrome_mat, 24)
-wire_globe("Chart globe", (-4.10, 3.0, 1.58), 0.27, strip_mat, holo_mat)
-for y in (2.0, 4.0):
-    block("Display foot", (-4.10, y, 1.17), (0.20, 0.30, 0.05), body_mat, 0.01)
-    panel = block("Display", (-4.10, y, 1.45), (0.03, 0.62, 0.42), frame_mat, 0.008)
-    lit = block("Display picture", (-4.082, y, 1.45), (0.006, 0.56, 0.36), screen_mat)
-    for part in (panel, lit):
-        part.rotation_euler = (0, math.radians(-10), 0)
+# Low, inward-facing flight instruments on independent pedestals.
+def console(x,y,angle):
+    origin = Vector((x,y,.834))
+    heading = Matrix.Rotation(math.radians(angle),3,"Z")
+    tilt = heading @ Matrix.Rotation(.53,3,"X")
+    def panel(at,size,mat,edge=.0,turn=tilt):
+        obj=block("Bridge",origin+turn@Vector(at),size,mat,edge)
+        obj.rotation_euler=turn.to_euler()
+    panel((0,0,-.43),(1.48,.56,.808),carbon,.048,heading)
+    panel((0,0,-.725),(1.55,.61,.146),seal,.018,heading)
+    panel((0,-.288,-.39),(1.40,.025,.034),amber,.0,heading)
+    panel((0,0,0),(1.88,.78,.135),alloy,.035)
+    panel((0,0,.083),(1.76,.683,.036),glass,.014)
+    for j in range(3):
+        r=.082+j*.074
+        for i in range(18):
+            a=math.tau*i/20+j*1.9
+            b=a+.32
+            p=lambda t: origin+tilt@Vector((-.42+r*math.cos(t),r*math.sin(t),.109))
+            beam("Radar trace",p(a),p(b),.010,.010,ice if j!=1 else amber)
+    for j in range(15):
+        h=.126+.223*(.5+.5*math.sin(j*1.33))
+        panel((.06+.05*j,-.156+h*.5,.106),(.021,h,.009),amber if j%5==0 else ice)
+    for j in range(6):
+        panel((.095+.12*j,-.247,.119),(.082,.057,.039),copper if j==0 else alloy)
+    glow("Readout",origin+Vector((0,-.32,.50)),8.,(.16,.6,1),.35)
 
-# --- Starboard: the hydroponics bench under the planter and the jug --------------------------
-collection("East wall | herbalist hydroponics")
-adopt_planter()
-for k in range(5):
-    y = 1.80 + k * 0.60
-    block("Bench locker", (4.12, y, 0.535), (0.72, 0.58, 1.03), body_mat, 0.015)
-    block("Bench drawer", (3.752, y, 0.80), (0.02, 0.52, 0.34), rib_mat, 0.01)
-    block("Bench drawer", (3.752, y, 0.36), (0.02, 0.52, 0.46), rib_mat, 0.01)
-    block("Bench pull", (3.735, y, 0.90), (0.02, 0.30, 0.03), chrome_mat, 0.006)
-block("Bench top", (4.11, 3.0, BENCH - 0.022), (0.78, 3.06, 0.045), top_mat, 0.012)
-# The grow lamp reaches out from the hull over the planter.
-for y in (3.42, 3.86):
-    beam("Lamp arm", (4.30, y, 2.36), (3.98, y, 2.36), 0.06, 0.06, rib_mat)
-block("Grow lamp", (4.03, 3.64, 2.325), (0.20, 0.62, 0.05), body_mat, 0.012)
-block("Grow lamp light", (4.03, 3.64, 2.297), (0.14, 0.54, 0.008), grow_mat)
-for k in range(3):
-    y = 1.86 + k * 0.30
-    lathe("Sample canister", (4.14, y, BENCH), [(0.075, 0), (0.075, 0.02), (0.065, 0.03), (0.065, 0.27), (0.075, 0.28), (0.075, 0.31), (0.0, 0.31)], chrome_mat, 20)
-    lathe("Sample light", (4.14, y, BENCH + 0.05), [(0.068, 0), (0.068, 0.20)], screen_mat, 20)
-
-# --- Where the hearth stood: a chart table with a hologram ------------------------------------
+collection("West wall | telemetry")
+console(-4.89,2.42,51)
+console(-5.72,.72,70)
 collection("Kettle")
-lathe("Chart table", (3.96, 0.94, 0), [(0.46, 0), (0.46, 0.05), (0.30, 0.10), (0.26, 0.70), (0.44, 0.78), (0.46, 0.84), (0.0, 0.84)], body_mat, 32)
-ring("Chart table rim", (3.96, 0.94, 0.84), 0.44, 0.022, chrome_mat).rotation_euler = (0, 0, 0)
-lathe("Projector lens", (3.96, 0.94, 0.84), [(0.20, 0), (0.20, 0.012), (0.0, 0.012)], strip_mat, 24)
-wire_globe("Hologram", (3.96, 0.94, 1.34), 0.30, strip_mat, holo_mat)
-hoop("Hologram ring", (3.96, 0.94, 1.34), 0.42, 0.012, amber_mat, (math.radians(74), math.radians(-14), 0))
+console(4.99,.25,-63)
+collection("East wall | herbalist lab")
+adopt_planter()
+block("Grow drawer",(4.18,3.54,.517),(.53,1.69,1.03),carbon,.036)
+block("Tray",(4.147,3.54,1.07),(.67,1.82,.12),ceramic,.026)
+block("Light trim",(4.15,3.54,.98),(.625,1.80,.046),ice)
+for i in range(11):
+    block("Filter",(3.902,2.82+i*.143,.52),(.047,.054,.66),seal,.008)
+glow("Grow bed",(4.0,3.28,2.19),34,(.85,.74,.55),.3)
 
-collection("Fabric | starship cargo")
-block("Cargo crate", (-3.85, -1.72, 0.36), (0.80, 0.80, 0.72), crate_mat, 0.03)
-block("Cargo crate", (-3.92, -1.76, 1.00), (0.62, 0.62, 0.56), crate_mat, 0.03)
-block("Cargo crate", (-2.95, -1.80, 0.29), (0.70, 0.58, 0.58), crate_mat, 0.03)
-block("Crate band", (-2.95, -1.80, 0.29), (0.712, 0.09, 0.592), frame_mat)
-for at in ((-3.85, -1.31, 0.50), (-2.95, -1.50, 0.40)):
-    block("Crate label", at, (0.26, 0.012, 0.16), top_mat)
-for at, size in [((-3.85, -1.72, 0.36), 0.80), ((-3.92, -1.76, 1.00), 0.62)]:
-    block("Crate band", at, (size + 0.012, 0.09, (0.72 if size > 0.7 else 0.56) + 0.012), frame_mat)
-for sign in (-1, 1):
-    block("Helm console", (sign * 3.5, FRONT - 0.30, 0.42), (1.0, 0.56, 0.84), body_mat, 0.02)
-    face = block("Helm display", (sign * 3.5, FRONT - 0.50, 0.90), (0.84, 0.34, 0.02), frame_mat, 0.008)
-    lit = block("Helm picture", (sign * 3.5, FRONT - 0.505, 0.915), (0.76, 0.28, 0.006), screen_mat)
-    for part in (face, lit):
-        part.rotation_euler = (math.radians(-38), 0, 0)
+collection("South wall | flight bench")
+block("Seat pedestal",(0,-1.94,.154),(2.49,.94,.308),carbon,.055)
+block("Couch shell",(0,-2.428,.83),(2.57,.22,1.15),ceramic,.065)
+for x in (-1.216,1.216):
+    block("Arm",(x,-1.94,.456),(.169,.956,.56),ceramic,.05)
+    block("Arm trim",(x,-1.94,.758),(.151,.89,.055),copper,.022)
+for x in (-.74,0,.74):
+    block("Seat",(x,-1.85,.375),(.718,.96,.168),leather,.07)
+    back=block("Backrest",(x,-2.221,.88),(.716,.212,.984),leather,.084)
+    back.rotation_euler[0]=.103
+    block("Headrest",(x,-2.13,1.261),(.61,.15,.188),copper,.067)
 
-# --- The sitter's couch: a low shell with loose cushions and a light under its edge ------------
-collection("South wall | starship couch")
-block("Couch shell", (0, -1.90, 0.19), (2.56, 0.90, 0.30), shell_mat, 0.05)
-block("Couch plinth", (0, -1.86, 0.03), (2.60, 0.80, 0.06), frame_mat)
-block("Couch underglow", (0, -1.40, 0.06), (2.50, 0.012, 0.025), strip_mat)
-block("Couch back", (0, -2.20, 0.74), (2.80, 0.16, 0.86), shell_mat, 0.05)
-for sign in (-1, 1):
-    block("Couch arm", (sign * 1.30, -1.95, 0.48), (0.20, 0.80, 0.42), shell_mat, 0.05)
-    block("Couch arm pad", (sign * 1.30, -1.94, 0.70), (0.16, 0.66, 0.04), cushion_mat, 0.015)
-for x in (-0.82, 0, 0.82):
-    block("Seat cushion", (x, -1.80, 0.41), (0.80, 0.78, 0.16), cushion_mat, 0.045)
-    back = block("Back cushion", (x, -2.08, 0.82), (0.80, 0.16, 0.62), cushion_mat, 0.05)
-    back.rotation_euler = (math.radians(-9), 0, 0)
-block("Headrest", (0, -2.16, 1.21), (2.50, 0.14, 0.14), cushion_mat, 0.05)
-
-# --- Light for the bake -----------------------------------------------------------------------
-for y in RIBS[:-1]:
-    for degrees in (22, 55, 90, 125, 158):
-        t = math.radians(degrees)
-        glow("Rib light", ((HALF - 0.5) * math.cos(t), y, SPRING + (CROWN - 0.5) * math.sin(t)), 11, (0.70, 0.90, 1.0))
-window_light("Planet light", (0, FRONT - 0.25, 2.2), (4.6, 3.2), 420, (0.55, 0.70, 1.0))
-for sign in (-1, 1):
-    glow("Porthole light", (sign * 3.5, FRONT - 0.35, PORT), 26, (0.55, 0.70, 1.0), 0.3)
-    for y in (-1.4, 0.4, 2.2, 4.0):
-        glow("Walkway glow", (sign * 0.9, y, 0.14), 4, (1.0, 0.58, 0.22), 0.05)
-        glow("Skirting glow", (sign * (HALF - 0.3), y, 0.2), 4, (1.0, 0.58, 0.22), 0.05)
-glow("Grow lamp glow", (4.03, 3.64, 2.18), 16, (1.0, 0.50, 0.88), 0.2)
-glow("Hologram glow", (3.96, 0.94, 1.32), 9, (0.35, 0.80, 1.0), 0.25)
-glow("Globe glow", (-4.10, 3.0, 1.58), 7, (0.35, 0.80, 1.0), 0.2)
-glow("Hatch glow", (-2.85, REAR + 0.3, 2.3), 6, (1.0, 0.58, 0.22), 0.1)
-
+window_light("Planet",(-3.56,4.81,2.78),(7.,4.),615,(.34,.69,1.))
+window_light("Top",(0,1.,5.32),(6.,6.),298,(.48,.72,1.),(0.,0.,0.))
+for x in (-5.,5.):
+    glow("Pendant",(x,-1.7,2.71),102,(.54,.77,1.),.67)
+for a in angles[::6]:
+    glow("Floor halo",point(a,8.67,.44),9,(.23,.65,1.),.47)
 finish("starship")

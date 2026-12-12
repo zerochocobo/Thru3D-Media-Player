@@ -235,7 +235,7 @@ func stat115(c *gin.Context) {
 		cloudListError(c, "stat115.driver", errors.New("native playback lookup unavailable"))
 		return
 	}
-	obj, err := reader.PlayerPlaybackTarget(ctx, p, t.ID)
+	obj, mode, err := playbackTarget(ctx, s, reader, t.Mount, p, t.ID, t.FolderID)
 	if err != nil {
 		cloudListError(c, "stat115.lookup", err)
 		return
@@ -248,11 +248,34 @@ func stat115(c *gin.Context) {
 		cloudListError(c, "stat115.stream", err)
 		return
 	}
-	mode := "exact_path"
-	if t.ID != "" {
-		mode = "object_id"
-	}
 	c.JSON(200, gin.H{"code": 200, "data": cloudListingObject(s, obj), "stream": location, "lookup": gin.H{"folder": mode, "elapsed_ms": time.Since(started).Milliseconds()}})
+}
+
+// The provider's path lookup can answer with a name spelled unlike the one the
+// folder page listed. The page's own entry then names the file: find it in its
+// folder by that exact name and open it by the ID found there. The first error
+// stands when the folder has no such single file.
+func playbackTarget(ctx context.Context, s any, reader cloudPlaybackReader, mount, remote, id, folderID string) (model.Obj, string, error) {
+	if id != "" {
+		obj, err := reader.PlayerPlaybackTarget(ctx, remote, id)
+		return obj, "object_id", err
+	}
+	obj, err := reader.PlayerPlaybackTarget(ctx, remote, "")
+	if err == nil || !strings.HasSuffix(err.Error(), "invalid playback object: other_name") {
+		return obj, "exact_path", err
+	}
+	native, ok := s.(cloudPageDriver)
+	if !ok {
+		return nil, "exact_path", err
+	}
+	listed, _, e := lookupCloudFile(ctx, native, mount, remote, folderID)
+	if e != nil || listed == nil || listed.IsDir() || !cloudID.MatchString(listed.GetID()) {
+		return nil, "exact_path", err
+	}
+	if obj, e = reader.PlayerPlaybackTarget(ctx, remote, listed.GetID()); e != nil {
+		return nil, "exact_path", err
+	}
+	return obj, "folder_child", nil
 }
 
 type cloudChildLookup interface {

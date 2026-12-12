@@ -4,6 +4,34 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.16 — 2026-12-12
+
+- Added an in-house AI portrait matting model designed and trained by Thru3D. In a matched Quest 3 GPU test, processing time per stereo mask pair fell from 34 to 19 ms, nearly halving inference cost. New (test) is the default, and Standard remains available.
+- The new Christmas Cabin is the default scene for new profiles. Watch the snow, listen to Christmas music, take gifts from stockings and place them around the room, or adjust the screen size and distance. The scene warms up on first entry.
+- The scene menu now has a Screen style section with rounded corners, transparent feathering, outlines, and neon for compatible videos and web pages with toolbars hidden. Choose from four TV cabinets for flat screens and adjust backdrops and ambient lighting.
+- Eye control on Space Pro adds pinch-and-push gestures. Use one hand to adjust screen distance, immersive depth, or panel distance. Pinch with both hands to resize the video.
+- Hold the grip button and twist your wrist to rotate flat 2D videos and photos. This option is off by default. Video screen settings and photo settings each open one group at a time.
+- Photos cast via DLNA now open directly in photo mode.
+- The shared OpenXR package adds startup and controller support for Play For Dream YVR 1, YVR 2, and MR headsets.
+- Redesigned all 12 Wizard’s Attic rooms, with Clocktower Observatory as the default. Screen placement and interactions are consistent across rooms, spell effects have been reworked, and effects are prepared on entry.
+- AI portrait passthrough supports a frame rate limit of up to 60 fps, with a 40 fps default on newer headsets. Mask interpolation now follows motion by default with CPU and GPU matting. See the mask frame rate on the information page.
+- AI portrait passthrough uses a compositor layer for compatible videos on recent Space Pro system software. A 4K30 VR180 test clip played at 30 fps. PICO 4, 4 Pro, and Neo3 render portrait passthrough in the eye buffers.
+- Refreshed menu panels, icons, and thumbnails using the existing layouts and custom color settings.
+- Browse built-in scenes by page. The bottom bar marks newly available scenes and opens the page where you can find them.
+- Hand tracking, head pointing, and mouse input can use the white dot to drag panels and move browser windows with their toolbars hidden. The browser move icon is now a four-way arrow.
+- Improved navigation within Bilibili. On higher-performance headsets with enough memory, a browser window can keep up to four tabs active as needed. Error messages are more specific.
+- Headsets with an existing Widevine certificate can try higher-quality playback via Youku’s desktop player.
+- On all headsets, the standalone media library opens 2 m away unless you’ve saved a different distance.
+- On Space Pro, pinches target highlighted buttons more reliably. The browser toolbar gives direct access to hand lock, and the gaze dot stays visible on cloud sign-in pages and the controls of picture-in-picture and AirPlay windows.
+- Tooltips appear after a short dwell for gaze, head pointing, and mouse input. Covered buttons stay selectable, and the tooltip you are reading stays in place.
+- Emby, Jellyfin, and FN Media retry through the media server when a remote source returns a gateway error.
+- Diagnostics now report nonsequential network reads, MP4 audio/video interleaving, and Thunder request failure categories.
+- Playback can reopen when a seek crosses a resolution change. When no picture appears after a switch, eligible videos can reopen after as little as 12 seconds. Some sources up to 1080p reopen with software decoding after hardware decoding fails.
+- If the system denies access to a local file, the player now prompts you to grant file access.
+- Fixed switching to certain files on 115 Netdisk.
+- Improved long-press handling on regular web pages to avoid unintended context menus when holding a pinch or trigger.
+- Corrected washed-out color passthrough and overly bright shadows on QIYU MIX with the VR700 runtime.
+
 ## 0.19.15 — 2026-12-11
 
 - Play Blu-ray folders (BDMV) in 2D or 3D. Select the disc entry in a movie folder on local storage, USB, SMB, or a compatible cloud drive. Complete SSIF files can be used when the left- and right-eye M2TS files are empty. Blu-ray folders on 115 Netdisk timed out in testing due to rate limits.

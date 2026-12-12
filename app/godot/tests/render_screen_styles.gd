@@ -1,0 +1,139 @@
+extends SceneTree
+## Review all four tabs, including the actual TV thumbnail imports, plus a rolled surface.
+const Menu := preload("res://scripts/scenery_menu.gd")
+const Library := preload("res://scripts/background_library.gd")
+const Style := preload("res://scripts/screen_style.gd")
+const I18n := preload("res://scripts/i18n.gd")
+const PHOTO := preload("res://backgrounds/previews/belfast.jpg")
+const OUTPUT := "res://../../build/output/screen-styles/"
+var view := SubViewport.new()
+var menu := Menu.new()
+var scene := "dark"
+var style := Style.new()
+var config := ConfigFile.new()
+var output := ProjectSettings.globalize_path(OUTPUT)
+
+func _initialize() -> void: run.call_deferred()
+
+func save(id: String) -> void:
+	if menu.visible:
+		var notice := menu.styles.notice(menu)
+		if not notice.is_empty() and not menu._labels.any(func(label): return label.text == notice):
+			push_error("Truncated screen style notice: " + id)
+			quit(1)
+			return
+	await process_frame
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	assert(image and not image.is_empty())
+	image.save_png(output.path_join(id+".png"))
+
+func run() -> void:
+	DirAccess.make_dir_recursive_absolute(output)
+	view.size = Vector2i(1100,840)
+	view.own_world_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(view)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 1.25
+	camera.position.z = 1.75
+	view.add_child(camera)
+	var library := Library.new()
+	library.directory = output.path_join("render-library")
+	view.add_child(library)
+	menu.library = library
+	menu.state_provider = func(_mode):
+		return {"selected":scene,"choice":scene,"status":"","busy":false,"mood_light":{"on":true,
+			"ambient_range":35.0,"ambient_brightness":60.0,"ambient_soft_edge":false,
+			"video":style.video,"web":style.web,"light":style.light}}
+	menu.command.connect(func(op, data):
+		if op == "screen_style": style.change(config,data.scope,data.key,data.value))
+	view.add_child(menu)
+	menu.open("global")
+	menu._activate(menu.ENTRY_MOOD)
+	I18n.use("zh")
+	menu.refresh()
+	await save("plain-zh")
+	for locale in ["zh","en","ja","zh_Hant"]:
+		I18n.use(locale)
+		var ui := menu.styles
+		menu._activate(ui.TAB)
+		menu._activate(ui.CARD+2)
+		await save("border-"+locale)
+		menu._activate(ui.TAB+1)
+		menu._activate(ui.CARD+4)
+		await save("tv-"+locale)
+		menu._activate(ui.TAB+2)
+		menu._choice_changed("style_light_mode","breathing")
+		await save("light-"+locale)
+		menu._activate(ui.TAB+3)
+		menu._activate(ui.TARGET+1)
+		menu._choice_changed("style_back","board")
+		await save("background-"+locale)
+		menu._activate(ui.TARGET)
+		scene = "christmas_cabin"
+		menu._activate(ui.TAB+1)
+		await save("cabin-tv-"+locale)
+		scene = "cinema"
+		menu._activate(ui.TAB+2)
+		await save("cinema-light-"+locale)
+		menu._activate(ui.TAB)
+		menu._activate(ui.TARGET+1)
+		await save("cinema-web-"+locale)
+		scene = "dark"
+		menu._activate(ui.TARGET)
+	menu.hide()
+	var panel := MeshInstance3D.new()
+	var matte := StandardMaterial3D.new()
+	matte.albedo_texture = PHOTO
+	matte.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	panel.material_override = matte
+	var screen := QuadMesh.new()
+	screen.size = Vector2(1.6,.9)
+	panel.mesh = screen
+	view.add_child(panel)
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = 47
+	for id in ["wood", "modern", "neon", "line"]:
+		style.video.frame = id
+		style.video.back = "shade"
+		style.video.stand = "feet"
+		Style._surround(panel,style.video,screen.size,{})
+		panel.transform = Transform3D(Basis.from_euler(Vector3(-.18,-.32,.16)),Vector3(-.16 if id == "wood" else -.03,.03,-.88))
+		await save("example-"+id)
+	panel.hide()
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty() and not await _movie(args[0]):
+		printerr("Could not display moving video")
+		quit(1)
+		return
+	print("Screen style renders complete")
+	quit()
+
+## Optional: pass a local video after -- to exercise a decoded frame in the actual player.
+func _movie(file: String) -> bool:
+	var player := preload("res://scripts/environments/cinema_desktop_video.gd").new()
+	view.add_child(player)
+	var uri := preload("res://scripts/environments/cinema_desktop_files.gd").video_uri(file)
+	if not player.open_local(uri, "Style test"): return false
+	var deadline := Time.get_ticks_msec()+10000
+	while Time.get_ticks_msec()<deadline and player.media.state!="playing": await process_frame
+	if player.media.state!="playing" or not player.panel.visible: return false
+	var start := player.control.display_position_ms()
+	for frame in ["plain","round","feather","wood","neon"]:
+		style.video.frame = frame
+		style.video.back = "off"
+		style.video.radius = 12.0
+		style.video.feather = 200.0
+		player.set_screen_rotation(-13.0)
+		player.set_screen_scale(1.0)
+		player.set_flat_world_pose(Transform3D(Basis(Vector3.UP,.12),Vector3(-.12,0,-1.45)))
+		style.sync_video(player,true,false)
+		await save("movie-"+frame)
+	while player.control.display_position_ms() < start+250 and Time.get_ticks_msec()<deadline: await process_frame
+	var elapsed := player.control.display_position_ms()-start
+	player.close_video()
+	print("Desktop video advanced %d ms" % elapsed)
+	return elapsed >= 250 and not player.panel.visible

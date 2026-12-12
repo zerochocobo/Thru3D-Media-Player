@@ -3,6 +3,8 @@ signal effects_changed
 ## The footer's hand lock was clicked; hand_locked mirrors viewing_hand_lock.gd for the windows.
 signal hand_lock_requested
 var hand_locked := false
+## The eyes point for bare hands (main.gd): the footer then carries the hand lock with the frame shown too.
+var eyes_point := false
 var _effects_active := false
 
 func person_passthrough_active() -> bool:
@@ -1148,7 +1150,8 @@ func _draw_window_body(host: Node) -> void:
 		status = str(handoff_error.message)
 		failure_log = handoff_error.has("report")
 	elif not issue.is_empty():
-		var messages := {"download_busy": "Too many downloads at once", "tab_limit": "Maximum 4 tabs", "tabs_busy": "Close a tab to free memory", "window_limit": "Window limit reached",
+		var messages := {"download_busy": "Too many downloads at once", "tab_limit": "Maximum 4 tabs", "window_limit": "Window limit reached",
+			"tabs_busy": "Close a tab first", "tabs_memory": "Not enough memory",
 			"invalid_address": "Invalid address", "bookmark_limit": "Bookmark limit reached", "storage_failed": "Unable to save changes"}
 		status = I18n.t(messages.get(issue, "Unable to open page"))
 	elif status.is_empty(): status = load_status(current)
@@ -1238,7 +1241,7 @@ func draw_toolbar_tools(host: Node, current: Dictionary, layout: Dictionary = {}
 	var icons := {PICK: "text_select", COPY: "copy", LOGIN_OFFER: "lock", BASE + 8: "floating_window" if host.on_screen() else "cinema_screen",
 		BASE + 19: "close" if host.selecting else "expand" if host.is_focused() else "region_focus",
 		BASE + 16: "depth", BASE + 17: "settings",
-		KEY_CONTROL + 7: "keyboard_hide", BASE + 15: "media_detect", host.MOVE: ""}
+		KEY_CONTROL + 7: "keyboard_hide", BASE + 15: "media_detect", host.MOVE: "move"}
 	var tips := {PICK: "Pick mode", COPY: "Copy selected text", LOGIN_OFFER: "Save password", BASE + 8: "Floating window" if host.on_screen() else "Cinema screen",
 		BASE + 19: "Cancel selection" if host.selecting else "Exit focus" if host.is_focused() else "Focus free region",
 		BASE + 16: "2D to 3D effect", BASE + 17: "Settings",
@@ -1253,10 +1256,6 @@ func draw_toolbar_tools(host: Node, current: Dictionary, layout: Dictionary = {}
 			elif host.depth.enabled: host._tips[target] += "\n" + I18n.t("3D on" if host.depth.state == "ready" else ("First use: preparing the model" if depth_cold() else "Preparing 3D"))
 		if target == BASE + 15: host._tips[target] += " · " + I18n.t("On" if selected else "Off") + "\n" + I18n.t("Replay the video after enabling")
 		if target == PICK: host._tips[target] += "\n" + I18n.t("Drag to select text; click a picture, video or link to save it")
-		if target == host.MOVE:
-			for x in [-0.012, 0.012]:
-				for y in [-0.024, 0.0, 0.024]:
-					host._buttons.back().node.add_child(host._quad(Vector2(0.008, 0.008), Vector3(x, y, 0.004), host.MUTED, 12))
 
 ## Which play buttons the bar shows: [Beta, the player's own].
 func play_buttons(host: Node, current: Dictionary) -> Array:

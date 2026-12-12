@@ -97,11 +97,15 @@ func run() -> void:
 	check(video.screen_distance == 2.0 and video.screen_scale == 2.0, "Video distance resets to 2m without changing size")
 	click(menu, row_for(menu, "screen_scale").reset)
 	check(video.screen_scale == 1.0 and video.screen_distance == 2.0, "Video percentage reset restores physical scale one")
+	menu._activate(Menu.SCREEN_ROTATION_GROUP)
+	video.set_wrist_tilt(0.35); menu.refresh_values()
+	click(menu, menu._buttons.filter(func(button): return button.target == Menu.ROTATION_RESET)[0])
+	check(is_zero_approx(video.wrist_tilt) and video.panel.transform.is_equal_approx(video.flat_pose), "Straighten clears a fractional wrist turn without moving the screen")
 	video.geometry = 1; video._apply_geometry(); main.settings.set_value("video", "alpha_fps", 35)
 	menu._adjustment = ""; menu.section = 1; menu.refresh(); menu._activate(menu.ALPHA_GROUP)
 	click(menu, row_for(menu, "alpha_fps").reset)
 	var saved_fps := ConfigFile.new(); saved_fps.load(main.settings_path)
-	check(main._alpha_fps() == 30 and saved_fps.get_value("video", "alpha_fps") == 30, "Alpha FPS resets and persists without touching other playback settings")
+	check(main._alpha_fps() == main._alpha_fps_default() and saved_fps.get_value("video", "alpha_fps") == main._alpha_fps_default(), "Alpha FPS resets and persists the device default without touching other playback settings")
 	menu.free(); main.free(); video.free()
 	# Shared subtitle fields own reset clicks until release; no preview writes or double commits.
 	var state := {"has_video": true, "source_uri": "file:///subtitle.mp4", "geometry": 1,

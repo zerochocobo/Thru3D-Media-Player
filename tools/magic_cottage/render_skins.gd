@@ -60,9 +60,19 @@ func _run() -> void:
 		main.cottage.pick_next_style()
 		var own: Array = main.cottage.targets.keys().filter(func(id): return id not in ["Ball", "Home"])
 		check(own == skin.targets, "Only the skin's own things answer the wand", own)
+	# advance() uses elapsed growth time and would reset a stage-only override.
+	main.cottage.archive.effective_ms = main.cottage.archive.FULL
 	main.cottage.archive.stage = 2
 	main.cottage.redraw_plant()
 	main._tick_cottage(.02)
+	# The player's first-use shader curtain is camera-relative and would
+	# otherwise end up in the published preview and on the crystal ball.
+	const Warmup := preload("res://scripts/shader_warmup.gd")
+	var veil := main.xr_camera.get_node_or_null("ShaderWarmVeil") as Node3D
+	for frame in 600:
+		if not Warmup.covering(main.cottage) and (not veil or not veil.visible): break
+		await process_frame
+	check(not Warmup.covering(main.cottage) and (not veil or not veil.visible), "The scene is ready before taking its preview")
 	var room: Transform3D = main.cottage.room.global_transform
 	for view in VIEWS:
 		main.xr_camera.global_position = room * Vector3(view[1])

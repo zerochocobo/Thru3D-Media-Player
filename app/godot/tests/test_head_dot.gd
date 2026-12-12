@@ -4,6 +4,7 @@ extends SceneTree
 const Main := preload("res://scripts/main.gd")
 const Menu := preload("res://scripts/ray_menu.gd")
 const PipWindow := preload("res://scripts/video_pip_window.gd")
+const HeadDot := preload("res://scripts/head_dot.gd")
 const Workshop := preload("res://environments/magic_cottage/workshop.gd")
 const EYE := Vector3(0, 1.6, 0)
 var checks := 0
@@ -144,8 +145,15 @@ func pips() -> void:
 	window.head_pointers = {"right_hand": true}
 	window.update_pointer("right_hand", button.node.global_position + clear, Vector3.FORWARD, true)
 	check(window._pointer("right_hand").dot.visible and not window._pointer("right_hand").line.visible, "The dot shows on a small window's buttons")
+	# The eyes' dot switched off for menus: the small window's buttons keep it.
+	HeadDot.unseen["right_hand"] = true
+	window.update_pointer("right_hand", button.node.global_position + clear, Vector3.FORWARD, true)
+	check(window._pointer("right_hand").dot.visible and window._hover["right_hand"] == button.target, "With the eyes' dot off it still shows on a small window's buttons")
+	check(button.node.material_override.get_shader_parameter("hovered") == true, "and the button is lit")
 	window.controls = false; window.refresh()
 	window.update_pointer("right_hand", clear, Vector3.FORWARD, true)
+	check(not window._pointer("right_hand").dot.visible, "but not on its picture")
+	HeadDot.unseen.clear()
 	check(not window._pointer("right_hand").dot.visible, "No dot on the small window's picture")
 	window.head_pointers = {}
 	window.update_pointer("right_hand", clear, Vector3.FORWARD, true)

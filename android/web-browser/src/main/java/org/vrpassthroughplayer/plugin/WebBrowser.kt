@@ -30,6 +30,8 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.MediaSession
+import org.vrpassthroughplayer.plugin.WebBrowserTabBudget.Memory
+import org.vrpassthroughplayer.plugin.WebBrowserTabBudget.Request as TabRequest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -42,6 +44,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     var translate: (String) -> String = { it }
     companion object {
         private const val EXTENSION_ID = "web-video@thru3d.local"
+        private const val LONG_TAP_NEVER_MS = 3_600_000
         private const val CONTEXT_WAIT_MS = 600L
         private const val PICK_CLICK_GUARD_MS = 1500L
         private const val SELECTION_WAIT_MS = 700L
@@ -97,6 +100,11 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     // Right clicks only come from pick mode: a page that cancels contextmenu must not
                     // hide what the user asked to save.
                     GeckoPreferenceController.setGeckoPref("dom.event.contextmenu.enabled", false, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
+                    // A trigger or pinch held on the page is a touch held still, and after this delay Gecko
+                    // makes it a long tap: a context menu instead of the click on release. A slow pinch
+                    // with the eyes aiming is held that long. The right click has its own way in (pick
+                    // mode's mouse button), so a held touch never becomes one.
+                    GeckoPreferenceController.setGeckoPref("ui.click_hold_context_menus.delay", LONG_TAP_NEVER_MS, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
                 }
         }
         private fun hardwareAv1(): Boolean = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
@@ -243,11 +251,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         var detachedThrough = 0L
         var needsSurface = false
     }
-    private val windows = (1..4).map(::Window)
-    private val windowLimit: Int get() = if (viewport().lowEnd) 2 else 4
+    private val windows = (1..WebBrowserTabBudget.MAX_TABS).map(::Window)
+    private val windowLimit: Int get() = if (viewport().lowEnd) 2 else WebBrowserTabBudget.MAX_TABS
     private var changingLayout = false
     private var layoutRevision = 0L
-    private fun liveLimit(count: Int = windows.count { it.tab != 0 }) = maxOf(2, count).coerceAtMost(windowLimit)
     private fun freeWindow(): Int? = (1..windowLimit).firstOrNull { id -> tabs.none { it.window == id } }
     private var focusedWindow = 1
     private var nextTabId = 0
@@ -316,15 +323,22 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     // Called from Godot's main thread several times per second: append, never reparse.
     @Volatile private var memoryCheckedAt = 0L
     @Volatile private var memoryTight = false
-    /** Background extraction beside Gecko can push 6 GB headsets into killing the page process. */
-    private fun memoryTight(): Boolean {
-        val now = SystemClock.uptimeMillis()
-        if (now - memoryCheckedAt > 2000) {
-            memoryCheckedAt = now
-            val manager = activity()?.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            val info = android.app.ActivityManager.MemoryInfo()
-            memoryTight = manager != null && runCatching { manager.getMemoryInfo(info); info.lowMemory || info.availMem < info.threshold * 2 }.getOrDefault(false)
+    /** Refresh on admission. Only the frequent status polls reuse the two-second sample. */
+    private fun readMemory(): Memory {
+        val manager = activity()?.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        val memory = when {
+            manager == null || runCatching { manager.getMemoryInfo(info) }.isFailure -> Memory.TIGHT
+            info.lowMemory -> Memory.LOW
+            info.availMem <= 0 || info.availMem < info.threshold * 2 -> Memory.TIGHT
+            else -> Memory.NORMAL
         }
+        memoryTight = memory != Memory.NORMAL
+        memoryCheckedAt = SystemClock.uptimeMillis()
+        return memory
+    }
+    private fun memoryTight(): Boolean {
+        if (SystemClock.uptimeMillis() - memoryCheckedAt > 2000) readMemory()
         return memoryTight
     }
     fun snapshot(): String = state.dropLast(1) + (if (state.length > 2) "," else "") + "\"session_ready\":" + cookies.isReady() + ",\"memory_tight\":" + memoryTight() + "}"
@@ -603,6 +617,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             .put("bilibili", bilibiliEnabled(tab)).put("douyin", douyinEnabled(tab)).put("weibo", WebBrowserWeibo.document(tab.url)).put("diagnostics", mediaDiagnosticsEnabled())
             .put("douyin_playback_log", DouyinPlaybackLog.document(tab.url))
             .put("redbull_prefer_avc", WebBrowserRedBull.preferAvc(tab.url))
+            // Youku takes its 1080p Widevine route without touch markers; only where the certificate is already here.
+            .put("youku_desktop", WebBrowserWidevine.youku(tab.url) && WebBrowserWidevine.ready())
 
     private fun sendNetworkPolicy(tab: Tab) {
         val message = networkPolicy(tab)
@@ -625,7 +641,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private fun ensure(): Tab? {
         current()?.let { return it }
         if (tabs.isNotEmpty()) {
-            if (!roomForTab(null)) return null
+            if (!roomForSession(null, TabRequest.NEW_TAB)) return null
             val created = createTab(focusedWindow)
             tabs.add(created); window().tab = created.id; layoutRevision++
             created.session.open(runtime!!); bindExtension(created)
@@ -704,6 +720,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             override fun onLocationChange(session: GeckoSession, url: String?,
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
                 if (!ownsSession(tab, session)) return
+                if (current() === tab && url != null && tab.url != url) clearTabError()
                 if (tab.url != url && (url == null || !WebBrowserTwitch.sameHandoffPage(tab.url, url))) {
                     tab.pauseToken = 0; tab.pauseReports.clear()
                     tab.sources.clear()
@@ -786,7 +803,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 if (!ownsSession(tab, session)) return null
 
-                if (current() !== tab || !WebBrowserAddress.navigable(uri) || !roomForTab(tab, true)) return null
+                if (current() !== tab || !WebBrowserAddress.navigable(uri) || !roomForSession(null, TabRequest.POPUP)) return null
                 hideInput(); suspendTab(tab); releaseDisplay(window(tab.window))
                 val child = createTab(tab.window, tab.id)
                 beginNavigation(child, uri)
@@ -1482,6 +1499,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     }
 
     private fun beginNavigation(tab: Tab, url: String) {
+        if (current() === tab) clearTabError()
         closePrompt(tab)
         tab.element = null; tab.contextArmed = 0
         if (url != "about:blank") tab.startPage = false
@@ -1834,22 +1852,28 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         tab.error = error
         publish()
     }
-    /** Extra visible windows expand the budget; background tabs still use the original two slots. */
-    private fun roomForTab(replacing: Tab?, popup: Boolean = false, expanding: Boolean = false): Boolean {
-        val manager = activity()?.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        val memory = android.app.ActivityManager.MemoryInfo()
-        manager?.getMemoryInfo(memory)
-        if (memory.lowMemory || (expanding && memoryTight())) { operationError = "tabs_busy"; publish(); return false }
-        if (tabs.size >= 4) { operationError = "tab_limit"; publish(); return false }
-        return roomForSession(replacing, popup, liveLimit(windows.count { it.tab != 0 } + if (expanding) 1 else 0))
+    private fun clearTabError() {
+        when (operationError) {
+            "tabs_busy", "tabs_memory", "tab_limit", "window_limit" -> operationError = ""
+        }
     }
-    private fun roomForSession(replacing: Tab?, popup: Boolean = false, limit: Int = liveLimit()): Boolean {
-        if (tabs.count { it.awake } < limit) return true
-        val candidate = tabs.filter { it.awake && !playbackHold.protects(it.id, it.navigation) && !it.protectedInput && !linked(it) &&
-            (windows.none { slot -> slot.tab == it.id } || (!popup && it === replacing)) &&
-            (it.savedState != null || it.url == "about:blank") }.minByOrNull { it.touched }
-        if (candidate == null) { operationError = "tabs_busy"; publish(); return false }
-        parkTab(candidate)
+    private fun liveTab(tab: Tab) = WebBrowserTabBudget.LiveTab(
+        tab.id, tab.touched, window(tab.window).tab == tab.id, tab.savedState != null || tab.url == "about:blank",
+        linked(tab), tab.protectedInput, playbackHold.protects(tab.id, tab.navigation))
+
+    private fun roomForSession(replacing: Tab?, request: TabRequest = TabRequest.WAKE): Boolean {
+        val live = tabs.filter { it.awake }.map(::liveTab)
+        val visible = windows.count { it.tab != 0 }
+        val memory = readMemory()
+        val plan = WebBrowserTabBudget.plan(request, tabs.size, live, visible, windowLimit, memory, replacing?.id)
+        if (plan.error != null || (plan.park == null && live.size >= WebBrowserTabBudget.target(visible, windowLimit))) {
+            WebBrowserTrail.mark("web.tabs", "request=$request result=${plan.error ?: "grow"} tabs=${tabs.size} " +
+                "live=${live.size} windows=$visible limit=$windowLimit memory=$memory linked=${live.count { it.linked }} " +
+                "input=${live.count { it.input }} held=${live.count { it.held }}")
+        }
+        if (plan.error != null) { operationError = plan.error; publish(); return false }
+        clearTabError()
+        plan.park?.let { id -> parkTab(tabs.first { it.id == id }) }
         return true
     }
     /** Close page docshells, scripts and decoders, retaining only Gecko's in-memory
@@ -1922,14 +1946,20 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         val retained = plan.tabs.map { it.id }.toSet()
         val visible = plan.selected.values.toSet()
         val required = tabs.count { it.id in retained && (it.awake || it.id in visible) }
-        val limit = liveLimit(plan.selected.size)
-        val reclaimable = tabs.filter { it.id in retained && it.awake && !playbackHold.protects(it.id, it.navigation) && it.id !in visible && !it.protectedInput && !linked(it) &&
-            (it.savedState != null || it.url == "about:blank") }.sortedBy { it.touched }
+        val limit = WebBrowserTabBudget.target(plan.selected.size, windowLimit)
+        val toPark = tabs.filter { it.id in retained && it.awake && it.id !in visible && liveTab(it).canPark }
+            .sortedBy { it.touched }.take(maxOf(0, required - limit))
+        val nextLive = required - toPark.size
         // Merging must not discard unsent fields or opener chains to meet the smaller
         // background target. Keep those sessions within the device's hard window budget.
-        if ((plan.selected.size > before.selected.size && memoryTight()) || required - windowLimit > reclaimable.size) {
+        if (nextLive > windowLimit) {
             operationError = "tabs_busy"; publish(); return false
         }
+        if (WebBrowserTabBudget.layoutNeedsHeadroom(before.selected.size, plan.selected.size,
+                tabs.count { it.awake }, nextLive) && readMemory() != Memory.NORMAL) {
+            operationError = "tabs_memory"; publish(); return false
+        }
+        clearTabError()
         changingLayout = true
         try {
             hideInput(); downTime = 0
@@ -1952,7 +1982,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             tabs.clear()
             plan.tabs.forEach { entry -> byId[entry.id]?.let { it.window = entry.window; tabs.add(it) } }
             windows.forEach { it.tab = plan.selected[it.id] ?: 0 }
-            reclaimable.take(maxOf(0, required - limit)).forEach(::parkTab)
+            toPark.forEach(::parkTab)
             if (tabs.isEmpty()) { active = false; focusedWindow = 1 }
             else {
                 plan.selected.values.forEach { id -> tabs.first { it.id == id }.let { wakeTab(it); bindDisplay(it) } }
@@ -2185,7 +2215,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 val separate = request.optString("action") == "new_window"
                 val destination = if (separate) freeWindow() else id
                 if (destination == null) { operationError = "window_limit"; publish(); return@dispatch }
-                if (!roomForTab(if (separate) null else tabs.firstOrNull { it.id == window(id).tab }, expanding = separate)) return@dispatch
+                val replacing = if (separate) null else tabs.firstOrNull { it.id == window(id).tab }
+                if (!roomForSession(replacing, if (separate) TabRequest.NEW_WINDOW else TabRequest.NEW_TAB)) return@dispatch
                 val tab = createTab(destination); tabs.add(tab); layoutRevision++; tab.session.open(runtime!!); bindExtension(tab)
                 selectTab(tab); tab.session.loadUri("about:blank")
             }
@@ -2767,8 +2798,13 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 .put("detached_through", slot.detachedThrough).put("needs_surface", slot.needsSurface))
         }
         val entries = JSONArray()
-        tabs.forEach { tab -> entries.put(JSONObject().put("id", tab.id).put("window", tab.window)
-            .put("title", tab.title).put("url", tab.url).put("sleeping", !tab.awake).put("protected", tab.protectedInput || linked(tab))) }
+        tabs.forEach { tab ->
+            val openerLinked = linked(tab)
+            entries.put(JSONObject().put("id", tab.id).put("window", tab.window)
+                .put("title", tab.title).put("url", tab.url).put("sleeping", !tab.awake)
+                .put("protected", tab.protectedInput || openerLinked)
+                .put("opener_linked", openerLinked).put("protected_input", tab.protectedInput))
+        }
         val slot = window()
         state = tabState(current()).put("engine", "GeckoView").put("active", active)
             .put("attached", slot.display != null).put("generation", slot.generation)

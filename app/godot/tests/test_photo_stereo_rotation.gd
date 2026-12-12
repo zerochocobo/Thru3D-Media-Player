@@ -109,12 +109,19 @@ func run() -> void:
 	photo.open_image(entries[0].uri, entries[0].title, entries); await settle()
 	photo.set_screen_curve(0); photo.set_flat_world_pose(Transform3D.IDENTITY)
 	host = DepthHost.new(); host.on_depth = deliver; host.photo_ready.connect(photo._on_ready); photo.platform = host
+	photo.set_wrist_tilt(-3.75)
+	check(photo.panel.global_basis.is_equal_approx(Basis(Vector3.FORWARD, deg_to_rad(-3.75))), "Fine tilt banks a flat photo without editing its pixels")
 	photo.set_depth(true); deliver(photo._display_request,1.0,0); await settle(); await render_pair(0)
+	check(host.calls.back().rotation == 0 and photo.panel.global_basis.is_equal_approx(Basis.IDENTITY), "Native photo conversion requests and displays the original quarter-turn angle")
+	photo.set_depth(false)
+	check(is_equal_approx(photo.screen_rotation, -3.75), "Disabling photo conversion restores the fine tilt")
+	photo.set_depth(true); await settle()
 	var original_center: Vector3 = photo.panel.global_position
 	var previous_key: String = photo._layer_source().key
 	for rotation in [90,180,270,0]:
 		var old_rotation := int(photo.screen_rotation)
 		check(photo.rotate_clockwise(), "Rotate action accepted")
+		check(is_zero_approx(photo.wrist_tilt), "An explicit quarter turn supersedes a suspended wrist angle")
 		check(host.calls.back().rotation == rotation, "Bridge receives the new angle")
 		check(photo._depth_busy and photo._presentation_pending and not photo.depth_enabled and photo._stereo_texture == null, "Wrong-direction pair is hidden until rebuilt")
 		check(photo.panel.global_position.is_equal_approx(original_center), "3D regeneration preserves the centre")

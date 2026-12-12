@@ -75,6 +75,8 @@ func _check_export_targets() -> void:
 	_check(bool(presets.get_value("preset.0.options", "meta_xr_features/quest_2_support", false)), "Quest export must include Quest 2")
 	_check(bool(presets.get_value("preset.0.options", "meta_xr_features/quest_3_support", false)), "Quest export must retain Quest 3/3S")
 	_check(int(presets.get_value("preset.2.options", "khronos_xr_features/vendors", -1)) == 0, "Generic OpenXR must use Khronos Other without HTC-specific requirements")
+	_check(not presets.get_value("preset.2.options", "package/show_as_launcher_app", true), "DreamOS rejects HOME on third-party applications")
+	_check(presets.get_value("preset.2.options", "package/show_in_app_library", false), "OpenXR must remain visible in the app library")
 
 func _check_controller_profiles(action_map: OpenXRActionMap) -> void:
 	_check(ProjectSettings.get_setting("xr/openxr/default_action_map") == "res://openxr_action_map.tres", "Startup must use the tested action map")
@@ -94,9 +96,19 @@ func _check_controller_profiles(action_map: OpenXRActionMap) -> void:
 				# QIYU's Touch-compatible profile (2026-11-18) carries the Touch bindings unchanged.
 				_check(path in [touch_profile, "/interaction_profiles/qiyu/touch_controller"] and component == touch_system_menu and binding.action.resource_name == "menu_button",
 					"Only Touch and its QIYU twin use a system-button path for an existing menu action")
-	for path in ["/interaction_profiles/bytedance/pico_neo3_controller", "/interaction_profiles/khr/simple_controller",
+	var tested_profiles := ["/interaction_profiles/bytedance/pico_neo3_controller", "/interaction_profiles/khr/simple_controller",
 		"/interaction_profiles/bytedance/pico4_controller", "/interaction_profiles/bytedance/pico4s_controller",
-		touch_profile, generic_profile]:
+		touch_profile, generic_profile]
+	var yvr_names := ["/interaction_profiles/yvr/touch_controller", "/interaction_profiles/yvr/touch_controller_yvr"]
+	for path in yvr_names: _check(not profiles.has(path), "Standard player contains a YVR-only profile")
+	var test_map := OS.get_environment("THRU3D_TEST_YVR_MAP")
+	if not test_map.is_empty():
+		var dedicated := load(test_map) as OpenXRActionMap
+		_check(dedicated != null and dedicated.interaction_profiles.size() == profiles.size() + 2, "YVR keeps standard fallback profiles and adds its two controller paths")
+		if dedicated:
+			for profile in dedicated.interaction_profiles: profiles[profile.interaction_profile_path] = profile
+		tested_profiles.append_array(yvr_names)
+	for path in tested_profiles:
 		_check(profiles.has(path), "Missing controller profile: " + path)
 		if not profiles.has(path): continue
 		var bindings := {}
@@ -110,6 +122,7 @@ func _check_controller_profiles(action_map: OpenXRActionMap) -> void:
 			_check(touch_system_menu in bindings.get("menu_button", []), "Touch keeps its menu shortcut on runtimes exposing the right system button")
 		var simple: bool = path.ends_with("/simple_controller")
 		var generic: bool = path == generic_profile
+		var yvr: bool = path.begins_with("/interaction_profiles/yvr/")
 		for hand in ["left", "right"]:
 			var user_path: String = "/user/hand/" + hand
 			var required := {"default_pose": "/input/aim/pose", "aim_pose": "/input/aim/pose",
@@ -126,6 +139,11 @@ func _check_controller_profiles(action_map: OpenXRActionMap) -> void:
 					"ax_button": first_button, "by_button": second_button})
 			if not generic and (simple or path.ends_with("/pico_neo3_controller") or hand == "left"):
 				required["menu_button"] = "/input/menu/click"
+			if yvr:
+				required.erase("haptic")
+				required["default_pose"] = "/input/grip/pose"
+				required["grip_click"] = "/input/squeeze/click"
+				if path.ends_with("_yvr"): required["aim_pose"] = "/input/grip/pose"
 			for action in required:
 				_check(user_path + required[action] in bindings.get(action, []), "%s %s missing %s" % [path, hand, action])
 		# The fallback must remain usable without vendor or optional pose extensions.

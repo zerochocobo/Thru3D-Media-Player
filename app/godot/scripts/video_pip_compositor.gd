@@ -45,6 +45,7 @@ var _main_common := PackedFloat32Array()
 var _main_generation := -1
 var _main_failed_generation := -1
 var _main_retry_after := 0
+var _alpha_logged := []
 var _main_cost_frames := 0
 var _avoid_main := PackedFloat32Array()
 var _avoid_generation := -1
@@ -174,11 +175,11 @@ func _fail_surface() -> Array:
 	_release_surface_mask(); pending.clear(); fallback = "surface_mask"
 	return [] # Next layer presentation check reopens on the shared-texture path.
 
-func release() -> void:
+func release(keep_main := false) -> void:
 	commit(false, false)
 	_release_surface_mask()
 	if manager.video_windows().is_empty(): _surface_failed_generation = -1
-	release_main()
+	if not keep_main: release_main()
 	var video: Node3D = manager.owner
 	if size != Vector2i.ZERO and video.get("video_layer"):
 		video.video_layer.invalidate()
@@ -193,11 +194,20 @@ func release() -> void:
 static func _chroma_wanted(video: Node3D) -> bool:
 	return video != null and video.has_method("chroma_wanted") and video.chroma_wanted()
 
+## AI Alpha on a headset whose compositor does not blend the video layer by a mask layer (LayerAlphaPolicy.picture: PICO
+## Space Pro's December system) takes the processed main without any window too: one draw a video frame,
+## its own alpha. The eye buffers sample an 8K source every refresh instead, which left 7-10 video fps and 30-36
+## of 72 there against 30 and 72 this way (log GXKN8BND, 2026-12-08).
+## The eye buffers keep what this draw does not carry: a mirrored picture and monochrome film.
+func alpha_picture() -> bool:
+	var video: Node3D = manager.owner
+	return video.get("_alpha_picture_allowed") == true and video.get("_layer_alpha_allowed") == false and video.alpha_requested 		and video.active_mirror() == Vector2i.ZERO and not video._mono_running()
+
 func needs_main() -> bool:
 	var video: Node3D = manager.owner
 	if video.portrait_requested() or _chroma_wanted(video): return false
 	var material: ShaderMaterial = video._binding.material
-	return enabled and not manager.video_windows().is_empty() and material != null and not video._binding.layer and (
+	return enabled and (not manager.video_windows().is_empty() or alpha_picture()) and material != null and not video._binding.layer and (
 		(material.get_shader_parameter("alpha_enabled") == true and material.get_shader_parameter("depth_enabled") != true)
 		or material.get_shader_parameter("packed_alpha") == true)
 
@@ -244,7 +254,8 @@ func prepare_main() -> bool:
 		# Keep needs_main() true so transparent PiP windows also take the sampled fallback.
 		# A compositor hole for the processed main would erase the selected scenery.
 		release_main(); return false
-	if (needs_main() and manager.video_windows().size() != manager.windows.size()) or not (needs_main() or prefers_main()) or not video.layer_enabled:
+	var windowed: bool = not manager.video_windows().is_empty()
+	if (needs_main() and windowed and manager.video_windows().size() != manager.windows.size()) or not (needs_main() or prefers_main()) or not video.layer_enabled:
 		release_main(); return false
 	# Transparent native windows need the main video beneath them in the compositor;
 	# otherwise an eye-buffer hole would erase that video's pixels behind transparent edges.
@@ -257,11 +268,9 @@ func prepare_main() -> bool:
 		main_cost_fallback = true; return false
 	# If the extra full-resolution pass is costly, keep the shared-frame main
 	# instead of repeatedly copying it or reducing the small windows' detail.
-	# Only transparent windows need to join the main's fallback path.
-	# PICO Space Pro's December system (LayerAlphaPolicy) has only the eye buffers to fall back to for AI
-	# Alpha, and 8K costs far more there: 29 video fps fell to 10 for a draw of 4.9 ms, just past the limit.
-	var eyes_cost_more: bool = video.alpha_requested and video.get("_layer_alpha_allowed") == false
-	if not eyes_cost_more and _main_generation == layer.generation and common == _main_common and _main_cost_frames >= 60 \
+	# Only transparent windows need to join the main's fallback path. Where alpha_picture() applies the eye
+	# buffers cost far more than this draw (4.9 ms, just past the limit, fell to 10 video fps from 29).
+	if not alpha_picture() and _main_generation == layer.generation and common == _main_common and _main_cost_frames >= 60 \
 		and int(metrics.get("main_gpu_samples", 0)) >= 60 and int(metrics.get("main_gpu_p95_us", 0)) > 1000000.0 / refresh_hz() * 0.35:
 		release(); _avoid_main = common; _avoid_generation = layer.generation
 		main_cost_fallback = true
@@ -274,32 +283,42 @@ func prepare_main() -> bool:
 	# Keep the entire transparent group on one path, including its main and subtitle.
 	if layer.capacity() < main_eyes + required + 1:
 		release_main(); return false
-	var wanted := main_dimensions(common)
+	# Picture quality mode has drawn this frame already (_sync_eye_quality): the picture takes that, at its size.
+	var enhanced: bool = alpha_picture() and video._binding.enhanced()
+	var sized := common.duplicate()
+	if enhanced: sized[8] = video._binding.enhanced_size().x; sized[9] = video._binding.enhanced_size().y
+	var wanted := main_dimensions(sized)
 	if wanted.x > layer.runtime_image_size.x or wanted.y > layer.runtime_image_size.y or wanted.x <= 0 or wanted.y <= 0: return false
-	if main_size != wanted or _main_generation != layer.generation:
+	# Closing a file destroys the slot's image and clears picture_size.
+	if main_size != wanted or _main_generation != layer.generation or Vector2i(layer.picture_size) != wanted:
 		if not video.platform.create_layer_image(Layer.PICTURE_SLOT, wanted.x, wanted.y, 1, false): return _fail_main()
 		layer.invalidate(); layer.picture_size = Vector2(wanted); main_size = wanted; _main_frame.clear(); _main_generation = layer.generation
 		_main_common.clear()
 	var ticket: Dictionary = video._binding.ticket
 	var frame := [layer.generation, ticket.get("session_id", 0), ticket.get("generation", 0), ticket.get("slot_token", 0), ticket.get("frame_id", 0)]
+	if enhanced: frame.append(video._eye_quality_stamp)
 	if frame != _main_frame or common != _main_common:
 		if common != _main_common:
 			_main_cost_frames = 0
 			metrics["main_gpu_samples"] = 0; metrics["main_gpu_p95_us"] = 0
 		if video.platform.acquire_layer_image(Layer.PICTURE_SLOT) <= 0: return _fail_main()
-		var color := RenderingServer.texture_get_native_handle(video._binding.color_texture())
+		var color := RenderingServer.texture_get_native_handle(video._binding.shown_texture() if enhanced else video._binding.color_texture())
 		var matte := RenderingServer.texture_get_native_handle(video._binding.alpha_rid) if video._binding.alpha_rid.is_valid() else 0
 		var unused := PackedFloat32Array(); unused.resize(48)
-		var external: bool = str(ticket.get("color_target", "")) == "external" and not video._binding.warped
+		var external: bool = str(ticket.get("color_target", "")) == "external" and not video._binding.warped and not enhanced
 		var drawn: bool = video.platform.render_pip_atlas(Layer.PICTURE_SLOT, color, external, matte, 8, main_eyes, common, unused)
 		var released: bool = video.platform.release_layer_image(Layer.PICTURE_SLOT, false)
 		if not drawn or not released: return _fail_main()
 		_main_frame = frame; _main_common = common
 		_main_cost_frames += 1
+		if not windowed and _alpha_logged != [ticket.get("session_id", 0), wanted]:
+			_alpha_logged = [ticket.get("session_id", 0), wanted]
+			DiagnosticLog.record("alpha_picture", {"size": [wanted.x, wanted.y], "eyes": main_eyes, "geometry": video.geometry, "external": external, "enhanced": enhanced})
 	main_ready = true
 	return true
 
 func _fail_main() -> bool:
+	if alpha_picture(): DiagnosticLog.record("alpha_picture_failed", {"size": [main_size.x, main_size.y]})
 	_main_failed_generation = manager.owner.video_layer.generation
 	_main_retry_after = Time.get_ticks_msec() + 2000; _main_frame.clear()
 	return false
@@ -328,7 +347,8 @@ func prepare(origin: Node3D, occupied: int) -> Array:
 	pending.clear()
 	_pending_cuts.clear()
 	if manager.video_windows().is_empty():
-		if size != Vector2i.ZERO or main_size != Vector2i.ZERO or _surface_mask_size != Vector2i.ZERO: release()
+		var keep := main_ready and needs_main() # AI Alpha's own picture stays without windows
+		if size != Vector2i.ZERO or _surface_mask_size != Vector2i.ZERO or (main_size != Vector2i.ZERO and not keep): release(keep)
 		return []
 	if not enabled: fallback = "debug_disabled"; return []
 	var video: Node3D = manager.owner

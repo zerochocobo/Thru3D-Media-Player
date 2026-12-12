@@ -1,0 +1,107 @@
+extends SceneTree
+## Exercise the production layer planner without an XR runtime.
+const Mask := preload("res://scripts/screen_edge_mask.gd")
+const Video := preload("res://scripts/mpv_video_display.gd")
+const Layer := preload("res://scripts/video_layer.gd")
+var checks := 0
+var failures: Array[String] = []
+
+class TestLayer extends "res://scripts/video_layer.gd":
+	var submission := PackedFloat32Array()
+	func _apply(_count: int, values: PackedFloat32Array, _orders := PackedInt32Array()) -> bool:
+		submission = values
+		return true
+
+class Host extends RefCounted:
+	var copies := 0
+	var releases := 0
+	var accept := true
+	func create_layer_image(slot: int, w: int, h: int, _levels: int, _static: bool) -> bool:
+		return slot == Layer.MAGNIFIER_SLOT and w == Mask.SIZE and h == Mask.SIZE
+	func acquire_layer_image(_slot: int) -> int: return 1
+	func copy_layer_texture(_slot: int, _id: int) -> bool:
+		copies += 1
+		return accept
+	func release_layer_image(_slot: int, _mips: bool) -> bool:
+		releases += 1
+		return true
+
+func check(ok: bool, message: String) -> void:
+	checks += 1
+	if not ok: failures.append(message)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func run() -> void:
+	for aspect in [2.0, 0.5, 1.0]:
+		var image := Mask.create(aspect, Vector2(0.1, 0.0625))
+		check(image.get_pixel(256, 256).a == 1.0, "Opaque centre")
+		for x in [0, 511]:
+			for y in [0, 511]: check(image.get_pixel(x, y).a == 0.0, "All corners are transparent")
+		for i in 32:
+			var horizontal := image.get_pixel(i, 256).a
+			var vertical := image.get_pixel(256, i).a
+			check(absf(horizontal - smoothstep(0, 32, (i + 0.5) * maxf(1, aspect))) < 0.005, "Horizontal gradient")
+			check(absf(vertical - smoothstep(0, 32, (i + 0.5) * maxf(1, 1.0 / aspect))) < 0.005, "Vertical gradient")
+			check(horizontal == image.get_pixel(511 - i, 256).a and vertical == image.get_pixel(256, 511 - i).a, "Mirror symmetry")
+	var corners := Mask.create(1.0, Vector2(0.08, 0))
+	check(corners.get_pixel(1, 1).a == 0.0 and corners.get_pixel(1, 256).a == 1.0, "Rounding alone preserves the straight edge")
+	var origin := XROrigin3D.new()
+	root.add_child(origin)
+	var video := Video.new()
+	origin.add_child(video)
+	video.set_process(false)
+	video.geometry = 0
+	video.stereo_sbs = true
+	video._flat.size = Vector2(3.2, 1.8)
+	var host := Host.new()
+	var layer := TestLayer.new(host)
+	video.video_layer = layer
+	video.platform = host
+	video._layer_session = true
+	layer.alpha_blend = true
+	layer.runtime_layers = 16
+	var style := Vector2(0.06, 0.03)
+	video.set_screen_style(style, false)
+	check(video._hole_material.get_shader_parameter("screen_edge") == video._screen_edge, "Virtual scenery uses the eye-buffer hole")
+	video._sync_window_mask(origin, false)
+	check(host.copies == 0 and layer.window_mask_owner == null, "No native mask over scenery")
+	video.set_screen_style(style, true)
+	check(video._hole_material.get_shader_parameter("screen_edge") == Vector4.ZERO, "No double feather over passthrough")
+	for curve in [0.0, 75.0]:
+		video.screen_curve = curve
+		video._sync_window_mask(origin, false)
+		check(layer.window_mask_owner == video and layer.window_mask[0] == float(curve > 0), "Native mask follows quad or cylinder")
+		for source in [Layer.SURFACE, Layer.PICTURE]:
+			check(layer.show(video, origin, source) and layer.window_mask_applied, "One mask beneath both original video layers")
+			var values := layer.submission
+			check(values.size() == 3 * Layer.STRIDE and values[27] == Layer.MASKED and values[Layer.STRIDE + 27] == Layer.MASKED, "Both eyes masked")
+			check(values[19] == source and values[Layer.STRIDE + 19] == source and values[2 * Layer.STRIDE + 27] == (Layer.MASK_WRITE | Layer.SOURCE_ALPHA), "Original source kept")
+	video._flat.size *= 1.5
+	video.set_screen_style(style, true)
+	video._sync_window_mask(origin, false)
+	check(host.copies == 1, "No new upload for moving, curving or uniformly resizing a screen")
+	layer.runtime_layers = layer.reserved_layers + 2
+	check(layer.show(video, origin) and not layer.window_mask_applied and layer.submission[27] == Layer.OPAQUE, "Limited layer budget leaves video intact")
+	layer.generation += 1
+	video._sync_window_mask(origin, false)
+	check(host.copies == 2, "A fresh XR session receives its own mask")
+	video._sync_window_mask(origin, true)
+	check(layer.window_mask_owner == null, "An existing portrait mask takes priority")
+	host.accept = false
+	for i in 3: video._sync_window_mask(origin, false)
+	check(host.copies == 3 and host.releases == 3 and layer.window_mask_owner == null, "Failed upload releases the image and does not retry every refresh")
+	layer.alpha_blend = false
+	video._sync_window_mask(origin, false)
+	check(layer.window_mask_owner == null and video._layer_session, "No blend extension keeps the original session")
+	video.geometry = 1
+	video.set_screen_style(style, true)
+	check(video.material.get_shader_parameter("screen_edge") == Vector4.ZERO, "Immersive presentations keep full coverage")
+	video.video_layer = null
+	video.platform = null
+	video._layer_session = false
+	origin.free()
+	for failure in failures: push_error(failure)
+	print("Video screen edge: %d checks, %d failures" % [checks, failures.size()])
+	quit(0 if failures.is_empty() else 1)

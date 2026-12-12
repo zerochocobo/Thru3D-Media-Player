@@ -121,6 +121,10 @@ var cloud_pagination := CloudPagination.new(self)
 const CloudBrowseError := preload("res://scripts/cloud_browse_error.gd")
 var cloud_error := CloudBrowseError.new(self)
 const AccountPanel := preload("res://scripts/account_panel.gd")
+## A sign-in page shows nothing under the eyes by itself: their dot stays on it whatever the viewer
+## chose for menus, as on a browser's page.
+func _eye_dot_needed(hand: String) -> bool:
+	return int(_hover.get(hand, NONE)) in [AccountPanel.WEB, AccountPanel.WEB_SCROLL]
 var account_panel: RefCounted = AccountPanel.new(self)
 const Quality := preload("res://scripts/display_quality.gd")
 const WatchPalette := preload("res://scripts/watch_palette.gd")
@@ -134,6 +138,7 @@ const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
+const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const HdrToSdr := preload("res://scripts/hdr_to_sdr.gd")
 const ChoiceFields := preload("res://scripts/choice_fields.gd")
@@ -1440,6 +1445,8 @@ func draw_view_modes(y: float = 0.445, left: float = 0.69) -> void:
 	for spec in [[VIEW_LIST, "list", "List view"], [VIEW_GRID, "grid", "Icon view"]]:
 		_button(int(spec[0]), "", Vector2(left + (0.11 if spec[1] == "grid" else 0.0), y), Vector2(0.09, 0.065), true, str(spec[1]))
 		_lit(view_mode == spec[1]); _tips[int(spec[0])] = I18n.t(str(spec[2]))
+		if view_mode != spec[1]: _quiet_face(_buttons.back())
+		_buttons.back().node.material_override.set_shader_parameter("corner_radius", 0.0325)
 		if view_mode == spec[1]:
 			var node: MeshInstance3D = _buttons.back().node
 			node.material_override.set_shader_parameter("surface_color", SELECTED)
@@ -2565,6 +2572,7 @@ func stop_storage(volume: Dictionary) -> void:
 func _draw_storage_stop(centre: Vector2) -> void:
 	if _external_volumes().is_empty(): return
 	_button(EJECT_STORAGE, "", centre, Vector2(0.075, 0.065), _storage_stop_pending.is_empty(), "stop")
+	_quiet_face(_buttons.back())
 	_tips[EJECT_STORAGE] = I18n.t("Stop this app's access to all USB storage")
 
 func _browse_local() -> int:
@@ -2768,6 +2776,8 @@ func _rebuild_rows() -> void:
 								rows.append(_about_info(I18n.t(str(license.name)), str(license.get("credit", license.license))))
 				else:
 					rows.append(_about_info("Thru3D Media Player", str(settings.get("version", ""))))
+					if ProjectSettings.get_setting("xr/openxr/default_action_map") == "res://addons/quest_player/bin/yvr_input.tres":
+						rows.append(_about_info("YVR SDK", I18n.t("Third parties, including YVR and its affiliates, may collect or receive app data.")))
 					rows.append({"title": I18n.t("On-device version history"), "icon": "history", "version_history": true})
 					rows.append({"title": I18n.t("Latest updates on website"), "icon": "globe", "online_history": true})
 					rows.append(_about_info("FFSky Studio", "© 2026 FFSky Studio"))
@@ -4092,6 +4102,7 @@ func _draw_compact() -> void:
 		for i in 2:
 			_button(Collections.HOME_TAB + i, I18n.t("Recent" if i == 0 else "Favorites"), Vector2(-0.20 + i * 0.30, 0.36), Vector2(0.28, 0.065))
 			_lit(collections.home_tab == i)
+			_tab_face(collections.home_tab == i)
 	else:
 		var usb := not archives.browsing and not _external_volumes().is_empty()
 		var title_x := -0.32 if usb else -0.45
@@ -4355,6 +4366,7 @@ func _draw() -> void:
 			_button(TAB_BASE + i, I18n.t(tabs[i]), Vector2(.13 + (position - (SETTING_ORDER.size()-1)*.5)*.20, .46), Vector2(0.19, 0.07))
 			set_label_size(_buttons.back().node.get_child(0), 18)
 			_lit(i == tab)
+			_tab_face(i == tab)
 		if controls_page.active():
 			controls_page.draw()
 			return
@@ -4396,6 +4408,7 @@ func _draw() -> void:
 	if not archives.browsing and section == Section.RECENT and collections.home_tab == 0:
 		# Drawn hidden over an empty list, so a file type with nothing in it shows it in place.
 		_button(CLEAR_HISTORY, "", _action_position(0.80), Vector2(0.09, 0.065), true, "trash")
+		_quiet_face(_buttons.back())
 		_buttons.back().node.visible = not rows.is_empty()
 		_tips[CLEAR_HISTORY] = _clear_history_tip()
 	if not archives.browsing and section == Section.DLNA:
@@ -4747,6 +4760,7 @@ func _voice_manager_entry(row: Dictionary, centre: Vector2, target: int) -> void
 
 func _setting_field(row: Dictionary, centre: Vector2, target: int) -> void:
 	_row_button(target, str(row.title), "", "", centre, false)
+	_style_face(_buttons.back().node, Finish.FIELD)
 	var button: Dictionary = _buttons.back()
 	button.enabled = false
 	var node: MeshInstance3D = button.node
@@ -5176,8 +5190,11 @@ func _video_alpha_rows(settings: Dictionary) -> Array[Dictionary]:
 	var matte := MatteBackend.choice(str(settings.get(MatteBackend.KEY, MatteBackend.GPU)))
 	matte.title = I18n.t(MatteBackend.TITLE); matte.info = MatteBackend.INFO
 	entries.append(matte)
+	var matte_model := MatteModel.choice(str(settings.get(MatteModel.KEY, MatteModel.LITE)))
+	matte_model.title = I18n.t(MatteModel.TITLE); matte_model.info = MatteModel.INFO
+	entries.append(matte_model)
 	entries.append({"title": I18n.t("Alpha passthrough FPS limit"), "key": "alpha_fps", "value": int(settings.get("alpha_fps", 30)),
-		"slider": true, "span": Vector3(10, 40, 1), "unit": " FPS", "reset_value": float(settings.get("alpha_fps_default", 30)), "hint": "Headset performance limits keep the cut-out a little behind the picture"})
+		"slider": true, "span": Vector3(10, 60, 1), "unit": " FPS", "reset_value": float(settings.get("alpha_fps_default", 30)), "hint": "Headset performance limits keep the cut-out a little behind the picture"})
 	# The same Alpha edge as the player settings (AlphaEdge defaults).
 	entries.append({"title": I18n.t("Alpha feather"), "key": "alpha_feather", "value": int(settings.get("alpha_feather", 100)),
 		"slider": true, "span": Vector3(0, 100, 1), "unit": "%", "reset_value": 100.0})
@@ -5271,19 +5288,14 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if picture else HORIZONTAL_ALIGNMENT_CENTER
 	name.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	name.position = Vector3(-(TILE_SIZE.x - 0.03) * 0.5 + 0.005 if picture else 0.0, -0.046 if short_tile else -0.06, 0.004)
-	var area := _quad(Vector2(TILE_SIZE.x - 0.02, 0.165), Vector3(0, 0.04, 0.003), UiTheme.color("placeholder") if picture else Color(TILE, 0.0), 12)
-	node.add_child(area)
 	var shown: Texture2D = _picture(row) if picture else null
 	if picture:
+		var area := _thumbnail_frame(Vector2(TILE_SIZE.x - 0.02, 0.165), Vector3(0, 0.04, 0.003))
+		node.add_child(area)
 		button.thumbnail_row = row
 		button.thumbnail_area = area
-		button.thumbnail_blank = area.material_override
-		area.material_override.set_shader_parameter("corner_radius", THUMBNAIL_RADIUS)
-		area.material_override.set_shader_parameter("rim", 0.10)
-		area.material_override.set_shader_parameter("sheen", 0.10)
-	if shown:
-		area.material_override = _thumbnail_frame(area, shown)
-		if section == Section.MEDIA_SERVER and row.has("scene") and not archives.browsing:
+		_set_thumbnail(area, shown)
+		if shown and section == Section.MEDIA_SERVER and row.has("scene") and not archives.browsing:
 			button["artwork"] = server_browser.artwork.binding(server_browser.cover_node(row), area, shown)
 	var glyph := _icon(icon, Vector3(0, 0.04, 0.005), 0.081 if picture and not folder_art else 0.125 if folder_art else 0.1, FOLDER if folder_art else MUTED if picture else UiTheme.color("text"), node)
 	glyph.material_override.render_priority = 13
@@ -5307,21 +5319,38 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 		var badge := _label(detail, Vector3(TILE_SIZE.x * 0.5 - 0.02, -0.03, 0.006), 13, node)
 		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		badge.render_priority = 14
-		badge.modulate = MUTED
+		badge.modulate = UiTheme.color("text") if picture else MUTED
+		if picture:
+			# Anchor the badge to its label even when a server animates a narrower cover.
+			var width := text_width(detail, 13)
+			var center := badge.position + Vector3(-width * 0.5 - 0.0005, 0.0005, -0.001)
+			var backing := _quad(Vector2(width + 0.007, 0.019), center, Color(PANEL, 0.84), 13)
+			backing.material_override.set_shader_parameter("corner_radius", 0.008)
+			backing.material_override.set_shader_parameter("keep_opacity", true)
+			node.add_child(backing)
 
-## A tile's picture, cut to the same corners as its empty plate.
-const THUMBNAIL_RADIUS := 0.016
+## Keep one material as pictures load and clear so the cinema overlay can restore its shader.
 const THUMBNAIL := preload("res://shaders/menu_thumbnail.gdshader")
-func _thumbnail_frame(area: MeshInstance3D, picture: Texture2D) -> ShaderMaterial:
+func _thumbnail_frame(size: Vector2, location: Vector3) -> MeshInstance3D:
+	var area := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = size
+	area.mesh = mesh
+	area.position = location
 	var frame := ShaderMaterial.new()
 	frame.shader = THUMBNAIL
 	frame.render_priority = 12
-	frame.set_shader_parameter("picture", picture)
-	frame.set_shader_parameter("surface_size", area.mesh.size)
-	frame.set_shader_parameter("corner_radius", THUMBNAIL_RADIUS)
-	# Pictures are captured at the menu layers' density, as the textured material was.
-	area.set_meta("menu_capture_detail", true)
-	return frame
+	frame.set_shader_parameter("surface_size", size)
+	frame.set_shader_parameter("surface_color", UiTheme.color("placeholder"))
+	frame.set_shader_parameter("tint", SELECTED)
+	area.material_override = frame
+	_apply_overlay_node(area)
+	return area
+
+func _set_thumbnail(area: MeshInstance3D, picture: Texture2D) -> void:
+	area.material_override.set_shader_parameter("picture", picture)
+	area.material_override.set_shader_parameter("has_picture", picture != null)
+	area.set_meta("menu_capture_detail", picture != null)
 
 ## The current choice is lit by colour (dark green tile, accent text), not a solid accent fill.
 ## Index = filter id: icon, tooltip.
@@ -5332,6 +5361,8 @@ const FILTER_ALL_WIDTH := 0.14
 
 ## The chosen file type wears the selected tile and accent ink; the others the plain ones.
 func _paint_filter(button: Dictionary, lit: bool) -> void:
+	button.node.material_override.set_shader_parameter("corner_radius", button.rect.size.y * 0.5)
+	_style_face(button.node, Finish.CURRENT_CHOICE if lit else Finish.BUTTON)
 	button.base_color = SELECTED if lit else TILE
 	button.foreground = ACCENT if lit else UiTheme.color("text")
 	for child in button.node.get_children():
@@ -5371,27 +5402,32 @@ func _apply_loaded_thumbnail() -> void:
 	_update_thumbnail_buttons(Thumbnails.loaded_key)
 
 func _update_thumbnail_buttons(loaded: String = "") -> void:
+	var changed: Array[Node] = []
 	for button in _buttons:
 		if not button.has("thumbnail_row") or not is_instance_valid(button.thumbnail_area): continue
 		var row: Dictionary = button.thumbnail_row
 		if not loaded.is_empty() and not _thumbnail_matches(row, loaded): continue
+		# A bound media-server track owns both the texture and its fitted size.
+		# The server refreshes its bindings when the real poster arrives.
+		var area: MeshInstance3D = button.thumbnail_area
+		if button.get("artwork", {}).get("surface") == area: continue
 		var shown := _picture(row, false)
-		if shown and button.has("thumbnail_blank"):
-			button.thumbnail_area.material_override = _thumbnail_frame(button.thumbnail_area, shown)
+		if not button.get("thumbnail_list", false):
+			if area.material_override.get_shader_parameter("picture") == shown: continue
+			_set_thumbnail(area, shown)
 		elif shown:
+			if area.visible and area.material_override is BaseMaterial3D and area.material_override.albedo_texture == shown: continue
 			var frame := _material(Color.WHITE, 12)
 			frame.albedo_texture = shown
-			button.thumbnail_area.material_override = frame
-		elif button.has("thumbnail_blank"):
-			button.thumbnail_area.material_override = button.thumbnail_blank
-			button.thumbnail_area.set_meta("menu_capture_detail", false)
-		elif not bool(button.get("thumbnail_list", false)):
-			button.thumbnail_area.material_override = _material(UiTheme.color("placeholder"), 12)
-		button.thumbnail_area.visible = shown != null or not bool(button.get("thumbnail_list", false))
+			area.material_override = frame
+		elif not area.visible: continue
+		area.visible = shown != null or not bool(button.get("thumbnail_list", false))
 		var placeholder: Variant = button.get("thumbnail_placeholder")
 		if is_instance_valid(placeholder): placeholder.visible = shown == null
 		var folder_badge: Variant = button.get("thumbnail_folder_badge")
 		if is_instance_valid(folder_badge): folder_badge.visible = shown != null
+		changed.append(button.node)
+	if not changed.is_empty(): _repainted(changed)
 
 func _thumbnail_matches(row: Dictionary, digest: String) -> bool:
 	for field in ["thumbnail_key", "uri", "cover", "folder_cover_key"]:
@@ -5556,11 +5592,13 @@ func _nav_button(target: int, text: String, icon: String, centre: Vector2, selec
 	var button: Dictionary = _buttons.back()
 	button.base_color = SELECTED if selected else Color(TILE, 0.0)
 	_side_pill(button)
+	if selected: _style_face(button.node, Finish.CURRENT_NAV)
 	var node: MeshInstance3D = button.node
 	var label: Label3D = node.get_child(0)
 	label.position.x = -0.08
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	label.modulate = ACCENT if selected else button.foreground
+	if selected: label.font = ui_bold_font()
 	label.font_size = roundi(label.font_size * CAPTION_GROW)
 	button["caption_grown"] = true
 	if target == NAV_BASE + Section.LOCAL and section == Section.RECENT and _experience_browse_mode() and experience_seen_version < Experience.GUIDE_VERSION:

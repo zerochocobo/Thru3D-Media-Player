@@ -165,22 +165,26 @@ func _run() -> void:
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	root.add_child(menu)
 	menu.toggle(); menu.section = 1; menu._adjustment = "screen"; menu.refresh()
-	var targets := menu._buttons.map(func(item): return item.target)
-	check(Menu.VR_SPACE_LOCK_ON in targets and Menu.VR_SPACE_LOCK_OFF in targets, "Screen page shows the space lock row")
+	var heading: Dictionary = menu._buttons.filter(func(item): return item.target == Menu.VR_LOCK_GROUP)[0]
 	for target in [Menu.VR_HORIZONTAL, Menu.VR_VERTICAL, Menu.VR_ZOOM]:
 		check(menu._adjust_rows.has(target) and not menu._adjust_rows[target].button.enabled, "Locked slider %d is paused" % target)
 		var row: Dictionary = menu._adjust_rows[target]
 		check(is_instance_valid(row.get("space_lock_icon")) and row.label.text.is_empty() and not row.knob.visible and not row.fill.visible,
 			"Locked slider %d shows a lock where its value and knob were" % target)
-	var switch: Dictionary = menu._buttons.filter(func(item): return item.target == Menu.VR_SPACE_LOCK_ON)[0]
-	check(is_instance_valid(switch.get("space_lock_icon")), "The switch that holds the lock carries the same lock")
 	var buzzed: Array[String] = []
 	menu.space_lock_blocked.connect(func(hand: String): buzzed.append(hand))
 	menu._activate(Menu.VR_ZOOM)
-	check(buzzed == [""] and switch.base_color == Menu.ACCENT, "Touching a paused slider lights up the switch")
-	state.space_lock = false; menu.refresh()
-	check(menu._adjust_rows[Menu.VR_ZOOM].button.enabled and not menu._adjust_rows[Menu.VR_ZOOM].label.text.is_empty(), "Unlocked, the slider shows its value again")
+	check(buzzed == [""] and heading.base_color == Menu.ACCENT, "Touching a paused slider lights up the space lock group")
+	menu._activate(Menu.VR_LOCK_GROUP)
+	var targets := menu._buttons.map(func(item): return item.target)
+	check(Menu.VR_SPACE_LOCK_ON in targets and Menu.VR_SPACE_LOCK_OFF in targets, "Space lock group shows the switch")
+	var switch: Dictionary = menu._buttons.filter(func(item): return item.target == Menu.VR_SPACE_LOCK_ON)[0]
+	check(is_instance_valid(switch.get("space_lock_icon")), "The switch that holds the lock carries the same lock")
+	menu.setting_requested.connect(func(key, value): state[key] = value)
 	menu._activate(Menu.VR_SPACE_LOCK_OFF)
+	menu._activate(Menu.VR_VIEW_GROUP)
+	check(menu._adjust_rows[Menu.VR_ZOOM].button.enabled and not menu._adjust_rows[Menu.VR_ZOOM].label.text.is_empty(), "Unlocked, the slider shows its value again")
+	menu._activate(Menu.VR_ZOOM)
 	check(buzzed.size() == 1, "Unlocked rows do not report the lock")
 
 	# Gauges turned off: a stick push on a paused control still answers with the lock.
@@ -194,6 +198,7 @@ func _run() -> void:
 	check(main._immersive_adjustment_sample().is_empty(), "Unlocked with gauges off, nothing shows")
 	main.settings.set_value("ui", "immersive_adjustment_gauges", true)
 
+	main.free()
 	for failure in failures: push_error(failure)
 	print("space lock: %d checks, %d failures" % [checks, failures.size()])
 	quit(1 if failures.size() > 0 else 0)

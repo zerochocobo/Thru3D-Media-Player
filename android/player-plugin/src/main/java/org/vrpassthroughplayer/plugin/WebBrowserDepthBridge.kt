@@ -92,6 +92,7 @@ object WebBrowserDepthBridge {
     @JvmStatic fun foreground(id: Int, scale: Float) { windows[id]?.foreground(scale) }
     /** Picture quality mode over the pair (WebBrowserPicture.look's values; empty for none). */
     @JvmStatic fun quality(id: Int, values: FloatArray) { windows[id]?.quality(values) }
+    @JvmStatic fun screenEdge(id: Int, values: FloatArray) { windows[id]?.screenEdge(values) }
     /** The player's steady or flat frame edges preference (MpvVideoBridge.depthSteady, depthFade) changed: redraw every window. */
     internal fun steadyChanged() { windows.values.forEach { it.redraw() } }
     @JvmStatic fun status(id: Int): String = windows[id]?.status() ?: "{}"
@@ -181,6 +182,8 @@ object WebBrowserDepthBridge {
         private var vao = 0
         @Volatile private var look: WebBrowserPicture.Look? = null
         private val picture = WebBrowserPicture() // GL thread
+        private var edge = WebBrowserScreenEdge.OFF
+        private var boundEdge = WebBrowserScreenEdge.OFF
         private var lastInference = 0L
         private var submittedRevision = -1L
         @Volatile private var submittedFrame = -1L
@@ -234,6 +237,10 @@ object WebBrowserDepthBridge {
             val next = WebBrowserPicture.look(values)
             if (next == null && look == null) return
             look = next; gl.post { dirty = true }
+        }
+        fun screenEdge(values: FloatArray) {
+            val next = if (matte) WebBrowserScreenEdge.OFF else WebBrowserScreenEdge.from(values)
+            gl.post { edge = next; dirty = true }
         }
         fun redraw() { gl.post { dirty = true } }
         fun status(): String = JSONObject().put("frames", frames).put("maps", maps).put("error", error)
@@ -544,9 +551,10 @@ object WebBrowserDepthBridge {
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program,"matte_map"),2)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program,"matte_enabled"),if (matte) 1 else 0)
             GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"matte_content"),1,matteContent,0)
+            if (edge !== boundEdge) { edge.bind(program); boundEdge = edge }
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             // A failed enhance leaves nothing drawn: the next tick draws the pair directly.
-            if (staged && !picture.finish(current!!, 2, matte)) return false
+            if (staged && !picture.finish(current, 2, matte || edge.enabled)) return false
             check(EGL14.eglSwapBuffers(display, target))
             return true
         }
@@ -602,17 +610,20 @@ uniform sampler2D color; uniform sampler2D depth; uniform vec4 content;
 uniform float shift; uniform float convergence; uniform bool stereo_pair;
 uniform sampler2D matte_map; uniform bool matte_enabled; uniform vec4 matte_content;
 in vec2 uv; out vec4 result;
+""" + WebBrowserScreenEdge.GLSL + """
 float nearAt(vec2 p){vec2 size=vec2(textureSize(depth,0))*vec2(0.5,1.0); vec2 q=clamp(content.xy+p*content.zw,vec2(0.5)/size,1.0-vec2(0.5)/size); return texture(depth,vec2(q.x*0.5,q.y)).r;}
 void main(){
- if(stereo_pair){result=texture(color,uv);return;}
  float eye=step(0.5,uv.x); vec2 p=vec2(fract(uv.x*2.0),uv.y);
+ // The edge belongs to the displayed plane, before either eye's depth displacement.
+ float coverage=screen_coverage(p);
+ if(stereo_pair){result=texture(color,uv);result.a*=coverage;return;}
  if(shift>0.0){float side=1.0-2.0*eye; float k=shift*0.5;
  float a=p.x-side*(1.0-convergence)*k,b=p.x+side*convergence*k; float lo=min(a,b),hi=max(a,b);
  for(int i=0;i<6;i++){float x=(lo+hi)*0.5; if(x+side*(nearAt(vec2(x,p.y))-convergence)*k>p.x)hi=x;else lo=x;}
  p.x=p.x-side*(nearAt(vec2((lo+hi)*0.5,p.y))-convergence)*k;}
  p=clamp(p,vec2(0),vec2(1)); float a=1.0;
  if(matte_enabled){vec2 half_pixel=0.5/vec2(textureSize(matte_map,0));a=texture(matte_map,clamp(matte_content.xy+p*matte_content.zw,half_pixel,1.0-half_pixel)).r;}
- result=vec4(texture(color,p).rgb*a,a);
+ result=vec4(texture(color,p).rgb*a,a*coverage);
 }
 """
 }

@@ -17,6 +17,12 @@ inline PlaybackFailure playback_log_failure(const std::string& prefix, const std
     if ((prefix == "vd" || prefix == "cplayer" || prefix.find("vd/") == 0) &&
         (text.find("Error opening decoder") != std::string::npos || text.find("Failed to initialize a video decoder") != std::string::npos))
         return {"decoder_failed", "decoding", "Video decoder could not be started"};
+    // The system refused a file on the headset's own storage (XUH7N34Y: resumed from recent files 16 s
+    // after a cold start, reported as a loading failure with no cause), or it is gone.
+    if (prefix == "file" && text.find("Cannot open file") == 0) {
+        if (text.find("Permission denied") != std::string::npos) return {"file_access_denied", "opening", "Local file permission denied"};
+        if (text.find("No such file or directory") != std::string::npos) return {"not_found", "opening", "Local file not found"};
+    }
     // An MP4 whose index was never written: the parser reached the end without one (JW3WUMWV).
     if (prefix.find("ffmpeg") == 0 && text.find("moov atom not found") != std::string::npos)
         return {"media_incomplete", "parsing", "MP4 index not found"};

@@ -51,6 +51,7 @@ func run() -> void:
 			if mode == "error": state.error = "The network connection was lost"; menu._failure_open = true
 			menu.refresh()
 			if mode == "screen":
+				if menu._expanded_screen_group != Player.SCREEN_SHAPE_GROUP: menu._activate(Player.SCREEN_SHAPE_GROUP)
 				check(menu._adjust_rows.has(Player.SCREEN_CURVE_SLIDER) and menu._adjust_rows[Player.SCREEN_CURVE_SLIDER].ticks.size() == 5, "Screen curve uses one slider with reference ticks")
 			if mode == "playback-buttons":
 				var target := Player.PLAYBACK_MODE_BUTTON + Player.PLAYBACK_MODES.find("repeat_all")

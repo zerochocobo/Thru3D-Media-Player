@@ -310,9 +310,9 @@ func _run() -> void:
 	viewport.get_texture().get_image().save_png(output.path_join("subtitles-pgs-adjustments.png"))
 	camera.fov = 60
 	# Default and changed values must retain the row geometry while reset visibility changes.
-	for sample in [{"name": "screen-default", "geometry": 0, "scale": 100, "rotation": 0, "speed": 1, "tab": 11},
-		{"name": "screen-changed", "geometry": 0, "scale": 300, "rotation": 45, "speed": 1, "tab": 11},
-		{"name": "screen-vr-changed", "geometry": 1, "scale": 300, "rotation": -90, "speed": 1, "tab": 11},
+	for sample in [{"name": "screen-default", "geometry": 0, "scale": 100, "rotation": 0, "speed": 1, "tab": Menu.SCREEN_SETTINGS},
+		{"name": "screen-changed", "geometry": 0, "scale": 300, "rotation": 45, "speed": 1, "tab": Menu.SCREEN_SETTINGS},
+		{"name": "screen-vr-changed", "geometry": 1, "scale": 300, "rotation": -90, "speed": 1, "tab": Menu.SCREEN_SETTINGS},
 		{"name": "playback-default", "geometry": 0, "scale": 100, "rotation": 0, "speed": 1, "tab": Menu.PLAYBACK_SETTINGS},
 		{"name": "playback-changed", "geometry": 0, "scale": 100, "rotation": 0, "speed": 2, "tab": Menu.PLAYBACK_SETTINGS}]:
 		state.geometry = sample.geometry
@@ -321,6 +321,10 @@ func _run() -> void:
 		state["playback_speed"] = sample.speed
 		menu._activate(sample.tab)
 		menu.refresh()
+		if sample.tab == Menu.SCREEN_SETTINGS:
+			var group := Menu.VR_ORIENTATION_GROUP if sample.geometry else Menu.SCREEN_ROTATION_GROUP
+			if menu._expanded_screen_group != group: menu._activate(group)
+			if not menu._adjust_rows.has(452): failures.append("Rotation slider missing")
 		for button in menu._buttons:
 			if not button.has("reset_key"): continue
 			var expected: bool = sample.rotation != 0 if button.target == Menu.ROTATION_RESET else sample.speed != 1

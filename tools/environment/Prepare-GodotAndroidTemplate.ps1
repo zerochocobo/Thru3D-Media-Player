@@ -13,8 +13,10 @@ $android=Join-Path $ProjectDirectory 'android'
 $destination=Join-Path $android 'build'
 $marker=Join-Path $android '.build_version'
 $buildScript=Join-Path $destination 'build.gradle'
+$ignore=Join-Path $destination '.gdignore'
 if((Test-Path -LiteralPath $buildScript) -and (Test-Path -LiteralPath $marker)){
     if(([IO.File]::ReadAllText($marker)).Trim() -ne $version){throw 'Existing Android template version differs; review it before replacing.'}
+    if(!(Test-Path -LiteralPath $ignore)){[IO.File]::WriteAllText($ignore,"`n")}
     Write-Output "Android template already prepared: $version"
     return
 }
@@ -44,5 +46,7 @@ New-Item -ItemType Directory -Force -Path $android | Out-Null
 # before applying our reproducible host/SDK overlays, without exporting a dummy APK.
 [IO.Compression.ZipFile]::ExtractToDirectory($source,$destination)
 if(!(Test-Path -LiteralPath $buildScript) -or !(Test-Path -LiteralPath (Join-Path $destination 'src/main/java/com/godot/game/GodotApp.java'))){throw 'Android source template is incomplete.'}
+# Godot's normal installer keeps Gradle's copied assets outside editor imports.
+[IO.File]::WriteAllText($ignore,"`n")
 [IO.File]::WriteAllText($marker,$version+"`n",[Text.UTF8Encoding]::new($false))
 Write-Output "Verified Android source template prepared: $version"

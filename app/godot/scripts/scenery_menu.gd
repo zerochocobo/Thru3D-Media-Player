@@ -11,11 +11,11 @@ const SceneBudget := preload("res://scripts/scene_import/scene_import_budget.gd"
 const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
 const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
 const RoomView := preload("res://scripts/co_watch/room_view.gd")
-const BUILTINS := [["wireframe","Wireframe space"],["magic_cottage","Wizard's Attic"],["cinema","Grand cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
+const BUILTINS := [["wireframe","Wireframe space"],["christmas_cabin","Christmas Cabin"],["magic_cottage","Wizard's Attic"],["cinema","Grand cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
 	["night","Milky Way panorama"],["dark","Dark background"],["passthrough","Passthrough"]]
-const PREVIEWS := ["magic_cottage","cinema","private_beach","belfast","morning","night"]
+const PREVIEWS := ["magic_cottage","christmas_cabin","cinema","private_beach","belfast","morning","night"]
 ## Built-in scenes that are modelled rooms, and the two that are no picture at all.
-const BUILTIN_SCENES := ["cinema","private_beach","magic_cottage"]
+const BUILTIN_SCENES := ["cinema","private_beach","magic_cottage","christmas_cabin"]
 const BUILTIN_PLAIN := ["dark","passthrough","wireframe"]
 const CARD := 200000
 const BACK := 10100
@@ -83,26 +83,30 @@ const ADJUST_ROW := .13
 const ADJUST_FOOT := .27
 const ADJUST_TALLEST := 1.16
 var screen_edit := preload("res://scripts/environments/private_beach_screen_edit.gd").new()
+const BUILTIN_PREVIOUS := 10260
+const BUILTIN_NEXT := 10261
 const MODE := 10200
 ## Atmosphere row: off, then the catalog's themes; how much falls; its recording on or off.
 const Atmosphere := preload("res://scripts/atmosphere/atmosphere_catalog.gd")
 const ATMOSPHERE := 10300
 const ATMOSPHERE_AMOUNT := 10320
 const ATMOSPHERE_SOUND := 10321
-const MoodLight := preload("res://scripts/passthrough_relight_model.gd")
+var styles := preload("res://scripts/screen_style_view.gd").new()
 ## The scene page ends in a row of ways into what goes with the scene.
 ## Numbered apart from every button above: a shared number sends the press to the other page.
 const ENTRY_ATMOSPHERE := 10130
 const ENTRY_MOOD := 10131
 const ENTRY_ROW := .12
 const ENTRY_HEIGHT := .075
-const SUB_ROW := .13
 var reveal_import_mode := ""
 var library: Node
 var state_provider: Callable
 var mode := "global"
 var view := "scene"
 var page := 0
+var builtin_page := 0
+var _new_builtins: Array = []
+var _new_on_page: Array = []
 var selected: Array = []
 var bulk := false
 var modal := ""
@@ -129,8 +133,7 @@ const SPINNER_SPEED := 5.0
 const LEFT := -.67
 const RIGHT := .67
 const CARD_SIZE := Vector2(.43,.28)
-## The scene page fits four cards a row: seven built-in scenes in two rows, then
-## three of the viewer's backgrounds beside the add card.
+## One independently paged row of built-ins, then three personal cards beside Add.
 const SCENE_CARD := Vector2(.32,.23)
 const SCENE_COLUMNS := 4
 const SCENE_PITCH := Vector2(.345,.24)
@@ -278,6 +281,7 @@ func _choice_previewed(key: String, value: Variant) -> void:
 		command.emit("preview_yaw", {"mode": mode, "value": value})
 
 func _choice_changed(key: String,value: Variant) -> void:
+	if view == "mood" and styles.change(self, key, value): return
 	if key == "decor_pose":
 		place_pose = str(value)
 		refresh()
@@ -302,7 +306,9 @@ func begin_beach_screen(head: Transform3D) -> void:
 	screen_edit.begin(parameters,head)
 	choices.reset(); view="beach_screen"; _notice=""; refresh()
 
-func open(value: String) -> void:
+func open(value: String, new_builtins: Array = []) -> void:
+	# Keep the markers in place throughout this visit, even after acknowledging a page.
+	_new_builtins = new_builtins.duplicate()
 	choices.reset()
 	reveal_import_mode = ""
 	mode = value if library.valid_mode(value) else "global"
@@ -361,6 +367,10 @@ func navigate_back() -> bool:
 	refresh(); return true
 
 func _process(delta: float) -> void:
+	# A shortcut may open the menu and replace the cards with settings in the same frame.
+	if not _new_on_page.is_empty() and is_visible_in_tree():
+		command.emit("builtins_seen", _new_on_page.duplicate())
+		_new_on_page.clear()
 	if is_instance_valid(_spinner) and visible: _spinner.rotation.z-=delta*SPINNER_SPEED
 	if not visible or not state_provider.is_valid() or has_pointer_capture() or editor.active(): return
 	_poll+=delta
@@ -386,6 +396,7 @@ func refresh() -> void:
 	_draw(); _apply_screen_lock(); arrange_surfaces(); composition_changed.emit()
 
 func _draw() -> void:
+	_new_on_page.clear()
 	_clear_layout(); choices.begin(mode + view + modal)
 	collection_view.stars.clear()
 	_spinner=null
@@ -400,13 +411,13 @@ func _draw() -> void:
 	elif view=="decor": height=DecorView.height(self)
 	elif view=="room": height=RoomView.height(self)
 	elif view=="atmosphere": height=.44
-	elif view=="mood": height=.40+(3*SUB_ROW if _state.get("mood_light",{}).get("on",false) else 0.0)
+	elif view=="mood": height=styles.height(self)
 	elif view=="adjust": height=_scene_adjust_height() if _scene_active() else 1.0 if _state.get("choice","")=="cinema" else .87 if _state.get("choice","")=="private_beach" else .62
 	elif view=="beach_screen": height=1.12
-	elif view=="cottage_screen": height=.96
+	elif view=="cottage_screen": height=.70 if _state.has("cabin") else .96
 	elif view in ["import","import_error"]: height=.82
 	# The attic's page grows by a row for the floating seat rather than closing its rows up.
-	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"): height=.87+(.13 if _state.has("attic_lift") else 0.0)
+	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"): height=1.0 if _state.has("attic_lift") or _state.has("cabin") else .87
 	if modal in ["collection_tags","collection_filter","collection_edit"]:
 		var count: int = library.collection.tags.size() + (3 if modal=="collection_filter" else 0)
 		height=.455 + .102 * (clampi(ceili(count/2.0),1,3)-1)
@@ -437,7 +448,7 @@ func _draw() -> void:
 	elif view=="gallery_films": title=I18n.t("Movie picks")
 	elif view=="gallery_pick": title=I18n.t(GalleryView.FILMS.get(gallery_film,"Movie picks"))
 	elif view=="atmosphere": title=I18n.t("Atmosphere")
-	elif view=="mood": title=I18n.t("Screen mood light")
+	elif view=="mood": title=I18n.t("Screen style")
 	elif view=="manage": title=I18n.t("Manage my scenes")
 	elif view=="review": title=I18n.t("Confirm panoramas")
 	elif view=="adjust": title=_selected_title()
@@ -449,7 +460,7 @@ func _draw() -> void:
 		var modes: Array = _tab_modes()
 		for i in modes.size():
 			_button(MODE+i,I18n.t(modes[i].label),Vector2(.12+i*.29,header_y),Vector2(.27,.065),true,"",modes[i].id==mode)
-	elif modal.is_empty() and (view not in ["gallery","gallery_films","gallery_pick"] or mode == "model"):
+	elif modal.is_empty() and view!="mood" and (view not in ["gallery","gallery_films","gallery_pick"] or mode == "model"):
 		for descriptor in library.visible_modes():
 			if descriptor.id==mode:
 				var scope_label:=_label(I18n.t(descriptor.label),Vector3(.51,header_y,.009),TEXT_AUX)
@@ -485,7 +496,7 @@ func _draw() -> void:
 	elif view == "decor": DecorView.draw(self)
 	elif view == "room": RoomView.draw(self)
 	elif view == "atmosphere": _draw_atmosphere(_top-.25)
-	elif view == "mood": _draw_mood_light(_top-.25)
+	elif view == "mood": styles.draw(self)
 	else: _draw_cards()
 	if view not in ["import","import_error","beach_screen","cottage_screen"] and modal not in ["requirements","issues"]:
 		# Why images were turned down belongs with the lists of scenes, not on a scene's own page.
@@ -585,11 +596,28 @@ func _draw_cards() -> void:
 		for item in BUILTINS:
 			if library.allowed(mode,item[0]): _cards.append({"id":item[0],"title":I18n.t(item[1]),"builtin":true})
 		var builtin_count:=_cards.size()
-		_rule(_top-SCENE_RULE.x)
-		# The built-in scenes say so on their cards; the viewer's own follow under their heading.
-		var builtin_y:=_top-SCENE_RULE.x-SCENE_RULE.w-SCENE_CARD.y*.5
+		var builtin_rule := _top - SCENE_RULE.x
+		_rule(builtin_rule)
+		var builtin_label_y := builtin_rule - SCENE_RULE.y
+		_left(I18n.t("Built-in scenes"), Vector2(LEFT,builtin_label_y), TEXT_BODY, .90)
+		var builtin_y := builtin_rule - SCENE_RULE.z
+		var builtin_pages := ceili(builtin_count / float(SCENE_COLUMNS))
+		if _locate:
+			var chosen_builtin := _cards.find_custom(func(row): return str(row.id) == _chosen())
+			if mode == "global" and not _new_builtins.is_empty():
+				var first_new := _cards.find_custom(func(row): return row.id in _new_builtins)
+				if first_new >= 0: chosen_builtin = first_new
+			builtin_page = maxi(0,chosen_builtin) / SCENE_COLUMNS
+		builtin_page = clampi(builtin_page,0,maxi(0,builtin_pages-1))
+		_paging(builtin_pages,builtin_label_y,RIGHT-.23,true)
+		var first_builtin := builtin_page * SCENE_COLUMNS
+		for i in range(first_builtin,mini(first_builtin+SCENE_COLUMNS,builtin_count)):
+			_card(_cards[i],i,_scene_slot(i-first_builtin,builtin_y),SCENE_CARD)
+			if mode == "global" and _cards[i].id in _new_builtins:
+				_new_on_page.append(_cards[i].id)
+		# Favourite built-ins remain eligible for the personal row on every built-in page.
 		var rows: Array = collection_view.filtered(self, _custom_rows(), _cards)
-		var custom_rule:=builtin_y-(_builtin_rows(builtin_count)-1)*SCENE_PITCH.y-SCENE_CARD.y*.5-SCENE_RULE.w
+		var custom_rule := builtin_y - SCENE_CARD.y*.5 - SCENE_RULE.w
 		_rule(custom_rule)
 		var label_y:=custom_rule-SCENE_RULE.y
 		var custom_y:=custom_rule-SCENE_RULE.z
@@ -622,7 +650,6 @@ func _draw_cards() -> void:
 		var pages:=ceili(rows.size()/float(per_page))
 		page=clampi(page,0,maxi(0,pages-1))
 		for item in rows.slice(page*per_page,page*per_page+per_page): _cards.append(item)
-		for i in builtin_count: _card(_cards[i],i,_scene_slot(i%SCENE_COLUMNS,builtin_y-(i/SCENE_COLUMNS)*SCENE_PITCH.y),SCENE_CARD)
 		var start := _cards.size() - mini(per_page,rows.size()-page*per_page)
 		for i in range(start,_cards.size()): _card(_cards[i],i,_scene_slot(i-start,custom_y),SCENE_CARD)
 		if rows.is_empty() and not filter.is_empty():
@@ -696,16 +723,14 @@ func _draw_cards() -> void:
 
 const EXTRA_ROW := .085
 
-func _builtin_rows(count: int) -> int:
-	return maxi(1,ceili(count/float(SCENE_COLUMNS)))
+func _in_builtin_row(y: float) -> bool:
+	var rule := _top - SCENE_RULE.x
+	return view == "scene" and y < rule and y > rule-SCENE_RULE.z-SCENE_CARD.y*.5-SCENE_RULE.w
 
-## Panel height that wraps the built-in rows, one row of the viewer's scenes, the row of
-## entries and the footer.
+## Both card rows reserve the same space on every page, including a single trailing card.
 func _scene_height() -> float:
-	var count:=0
-	for item in BUILTINS: if library.allowed(mode,item[0]): count+=1
-	var height:=SCENE_RULE.x+SCENE_RULE.w+SCENE_CARD.y+(_builtin_rows(count)-1)*SCENE_PITCH.y+SCENE_RULE.w
-	height+=SCENE_RULE.z+SCENE_CARD.y*.5+SCENE_RULE.w+ENTRY_ROW+SCENE_FOOTER.y
+	var row_height := SCENE_RULE.z + SCENE_CARD.y*.5 + SCENE_RULE.w
+	var height := SCENE_RULE.x + 2*row_height + ENTRY_ROW + SCENE_FOOTER.y
 	if not library.reviews.is_empty() or _state.get("can_import",false) or DecorView.offered(self) or RoomView.offered(self): height+=EXTRA_ROW
 	return height
 
@@ -722,7 +747,11 @@ func _draw_entries(y: float) -> void:
 		entries.append({"target":ENTRY_ATMOSPHERE,"icon":str(shown.icon),"text":I18n.t("Atmosphere")+" · "+I18n.t(str(shown.label)),"on":not chosen.is_empty()})
 	if _state.has("mood_light"):
 		var lit: bool=_state.mood_light.on
-		entries.append({"target":ENTRY_MOOD,"icon":"ambient_light","text":I18n.t("Screen mood light")+" · "+I18n.t("On" if lit else "Off"),"on":lit})
+		for scope in ["video", "web"]:
+			var style: Dictionary = _state.mood_light.get(scope, {})
+			if not style.is_empty() and styles.Style.active(style): lit = true
+		entries.append({"target":ENTRY_MOOD,"icon":"ambient_light","text":I18n.t("Screen style"),"on":lit,
+			"tip":I18n.t("Video borders, TVs and backdrops don't apply to the cinema, beach, attic or cabin screens.")})
 	var gap:=.025
 	var width:=(RIGHT-LEFT-gap*2)/3.0
 	for i in entries.size():
@@ -735,30 +764,8 @@ func _draw_entries(y: float) -> void:
 		var ink:=ACCENT if on else UiTheme.color("label") if enabled else UiTheme.color("disabled_ink")
 		_icon(str(entry.icon),Vector3(-width*.5+.04,0,.006),.036,ink,button.node)
 		_left(str(entry.text),Vector2(-width*.5+.075,0),TEXT_AUX,width-.125,ink,button.node)
-		_tips[int(entry.target)]=str(entry.text)
+		_tips[int(entry.target)]=entry.get("tip",entry.text)
 		_icon("next",Vector3(width*.5-.03,0,.006),.026,ink if enabled else UiTheme.color("disabled_ink"),button.node)
-
-## The screen's glow, for videos and browser pages alike: a switch, then its range and brightness,
-## and whether a video's edge dissolves into it.
-func _draw_mood_light(y: float) -> void:
-	var light: Dictionary=_state.get("mood_light",{})
-	if light.is_empty(): return
-	_left(I18n.t("Videos and web pages"),Vector2(LEFT,y),TEXT_BODY,.80)
-	choices.field(null,{"key":"mood_light","value":light.on,"choices":[],"switch":true,
-		"hint":"The picture's colours glow around the screen. Over passthrough they also tint the room."},Vector2(.61,y),.11,.07)
-	if not light.on: return
-	var keys:=["ambient_range","ambient_brightness"]
-	for i in keys.size():
-		y-=SUB_ROW
-		var limits: Vector2=MoodLight.PERCENT_LIMITS[keys[i]]
-		var preset: float=MoodLight.PERCENT_DEFAULTS[keys[i]]
-		_left(I18n.t(["Light range","Light brightness"][i]),Vector2(LEFT,y),TEXT_BODY,.40)
-		choices.field(null,{"slider":true,"key":keys[i],"value":light[keys[i]],"span":Vector3(limits.x,limits.y,5),"unit":"%","decimals":0,
-			"tick":preset,"reset_value":preset,"reset_when_changed":true},Vector2(.25,y),.82,.07)
-	y-=SUB_ROW
-	_left(I18n.t("Soft picture edge"),Vector2(LEFT,y),TEXT_BODY,.80)
-	choices.field(null,{"key":"ambient_soft_edge","value":light.get("ambient_soft_edge",false),"choices":[],"switch":true,
-		"hint":"A video's outer edge fades into the glow, with no border between them. The glow covers that edge and turns it pale. Off keeps the whole picture sharp, with the glow behind the screen."},Vector2(.61,y),.11,.07)
 
 ## The themes, how much of one, and its sound.
 func _draw_atmosphere(y: float) -> void:
@@ -801,7 +808,7 @@ func _card(item: Dictionary,index: int,point: Vector2,size: Vector2 = CARD_SIZE)
 		var inset:=_quad(size-Vector2.ONE*.005,Vector3(0,0,.003),TILE,11)
 		inset.material_override.set_shader_parameter("corner_radius",.012); node.add_child(inset)
 	# The beach's image lives with its resources, so builds without the scene do not carry it.
-	var preview_path: String="res://environments/private_beach/preview.jpg" if id=="private_beach" else "res://backgrounds/previews/"+id+".jpg"
+	var preview_path: String="res://environments/"+id+"/preview.jpg" if id in ["private_beach","christmas_cabin"] else "res://backgrounds/previews/"+id+".jpg"
 	var texture: Texture2D = load(preview_path) if item.get("builtin",false) and id in PREVIEWS else library.texture(id)
 	if scene: texture = scene_import.thumbnail(id) if item.get("thumb",false) and is_instance_valid(scene_import) else null
 	if texture:
@@ -848,6 +855,8 @@ func _card(item: Dictionary,index: int,point: Vector2,size: Vector2 = CARD_SIZE)
 		var badge:=_quad(Vector2(.035,.035),Vector3(layout.badge.x,layout.badge.y,.012),ACCENT,14)
 		badge.material_override.set_shader_parameter("corner_radius",.0175); node.add_child(badge)
 		_icon("check",Vector3(layout.badge.x,layout.badge.y,.015),.024,UiTheme.color("scene_check"),node).material_override.render_priority=16
+	elif mode == "global" and view == "scene" and item.get("builtin", false) and id in _new_builtins:
+		_scene_notice_dot(node, Vector3(layout.badge.x, layout.badge.y, .012))
 	if has_actions: collection_view.draw_more(self,index,point+Vector2(size.x*.5-.035,layout.caption.y))
 	if can_star: collection_view.draw_star(self,index,point,size,layout.caption.y,library.collection.key(item))
 	if view == "manage" and not item.get("modes",[]).is_empty():
@@ -878,11 +887,12 @@ func _builtin_title(id: String) -> String:
 		if item[0]==id: return I18n.t(item[1])
 	return id
 
-func _paging(pages: int,y: float,x: float = -.63) -> void:
+func _paging(pages: int,y: float,x: float = -.63,builtins: bool = false) -> void:
 	if pages<=1: return
-	_glyph(PREVIOUS,"previous",Vector2(x,y),.06,page>0)
-	_glyph(NEXT,"next",Vector2(x+.20,y),.06,page<pages-1)
-	_label("%d / %d"%[page+1,pages],Vector3(x+.10,y,.009),TEXT_AUX)
+	var current := builtin_page if builtins else page
+	_glyph(BUILTIN_PREVIOUS if builtins else PREVIOUS,"previous",Vector2(x,y),.06,current>0)
+	_glyph(BUILTIN_NEXT if builtins else NEXT,"next",Vector2(x+.20,y),.06,current<pages-1)
+	_label("%d / %d"%[current+1,pages],Vector3(x+.10,y,.009),TEXT_AUX)
 
 func personal_filter() -> String:
 	return "" if reveal_import_mode == mode else str(library.collection.filters.get(mode,""))
@@ -983,10 +993,19 @@ func _draw_adjust() -> void:
 			{"key":"beach_screen_light","value":_state.get("beach_screen_light",1.0),"choices":[{"value":0.0,"label":"Off"},{"value":.5,"label":"Low"},{"value":1.0,"label":"Medium"},{"value":1.6,"label":"High"}]}]
 		_button(BEACH_SCREEN,I18n.t("Screen placement"),Vector2(-.22,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
 		_button(CURRENT,I18n.t("Return to start"),Vector2(.44,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
-	elif choice=="magic_cottage":
-		# Like the cinema, the attic always opens facing its arch from the seat.
+	elif choice in ["magic_cottage","christmas_cabin"]:
 		rows=[{"key":"background_brightness","value":_state.get("brightness",1.0),"choices":[{"value":.5,"label":"50%"},{"value":.75,"label":"75%"},{"value":1.0,"label":"100%"},{"value":1.25,"label":"125%"}]}]
 		names=["Brightness"]
+		if _state.has("cabin"):
+			var cabin: Dictionary = _state.cabin
+			rows.append({"key":"cabin_style","value":cabin.style,"choices":[{"value":"classic","label":"Classic"},{"value":"warm","label":"Warm"},{"value":"cool","label":"Cool"}]})
+			names.append("Style")
+			rows.append({"key":"cabin_lift","value":roundi(cabin.seat_lift * 100.),"slider":true,"span":Vector3(0,60,5),
+				"unit":"cm","decimals":0,"nudge_step":5,"nudge_sides":true,"ticks":[0]})
+			names.append("Floating seat")
+			rows.append({"key":"cabin_volume","value":cabin.volume,"slider":true,"span":Vector3(0,100,5),
+				"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true})
+			names.append("Music volume")
 		if _state.has("attic_wand"):
 			var wands: Array=[]
 			for style in Wand.STYLES: wands.append({"value":style,"label":Wand.NAMES[style],"picture":Wand.picture(style)})
@@ -1011,7 +1030,7 @@ func _draw_adjust() -> void:
 	if not _scene_active() and choice=="cinema": names=["Cinema lighting","Cinema interaction","Viewing brightness","Screen ambient light"]
 	elif not _scene_active() and choice=="private_beach": names=["Time of day","Cinema interaction","Screen ambient light"]
 	elif _state.has("cottage_screen"):
-		rows.append({"key":"cottage_play_dim","value":_state.cottage_screen.play_dim,"choices":[{"value":1.,"label":"100%"},{"value":.5,"label":"50%"},{"value":.25,"label":"25%"},{"value":.1,"label":"10%"}]})
+		rows.append({"key":"cabin_play_dim" if _state.has("cabin") else "cottage_play_dim","value":_state.cottage_screen.play_dim,"choices":[{"value":1.,"label":"100%"},{"value":.5,"label":"50%"},{"value":.25,"label":"25%"},{"value":.1,"label":"10%"}]})
 		names.append("Scene brightness during playback")
 		_button(COTTAGE_SCREEN,I18n.t("Screen placement"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
 	# Five rows (a baked scene without a sky) close up to leave the buttons below their room.
@@ -1033,6 +1052,16 @@ func _draw_adjust() -> void:
 				if child is Label3D: child.modulate=MUTED
 
 func _draw_cottage_screen() -> void:
+	if _state.has("cabin"):
+		var span: Vector3 = _state.cabin_distance_range
+		_left(I18n.t("Screen distance"), Vector2(LEFT, _top-.26), TEXT_BODY, .45)
+		choices.field(null, {"slider":true,"key":"cabin_screen_distance","value":_state.cabin_screen_distance,
+			"span":span,"unit":"m","decimals":2,"nudge_step":span.z,"nudge_sides":true}, Vector2(.25,_top-.26), .82,.07)
+		_left(I18n.t("Picture size"), Vector2(LEFT, _top-.39), TEXT_BODY, .45)
+		choices.field(null, {"slider":true,"key":"cinema_picture_size","value":_state.cinema_picture_size,
+			"span":Vector3(40,100,5),"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true}, Vector2(.25,_top-.39), .82,.07)
+		_button(COTTAGE_RESET,I18n.t("Reset picture"),Vector2(.37,_bottom+.13),Vector2(.59,.075))
+		return
 	var labels := ["Nearest screen position","Farthest screen position","Minimum picture size","Maximum picture size"]
 	var keys := ["near","far","minimum","maximum"]
 	for i in keys.size():
@@ -1075,7 +1104,7 @@ func _activate(target: int) -> void:
 	if _screen_lock_target(target): command.emit("screen_lock_notice", ""); return
 	if choices.action(target): return
 	if target==COTTAGE_SCREEN: view="cottage_screen"; choices.reset(); refresh(); return
-	if target==COTTAGE_RESET: _choice_changed("cottage_reset", true); return
+	if target==COTTAGE_RESET: _choice_changed("cabin_screen_reset" if _state.has("cabin") else "cottage_reset", true); return
 	if target==SIZE_RESET: _choice_changed("scene_size",100.0); refresh(); return
 	if target in [BEACH_APPLY,BEACH_RESET] and has_pointer_capture(): return
 	if target==BEACH_SCREEN: command.emit("edit_beach_screen",null); return
@@ -1100,12 +1129,16 @@ func _activate(target: int) -> void:
 	if target==CONFIRM and modal=="entry":
 		modal=""; _notice=I18n.t("Entry point saved"); command.emit("scene_set_entry",null); refresh(); return
 	if target==ISSUES: modal="issues"; _issue_index=0; refresh(); return
+	if target in [BUILTIN_NEXT,BUILTIN_PREVIOUS]:
+		builtin_page += 1 if target==BUILTIN_NEXT else -1
+		refresh(); return
 	if target in [NEXT,PREVIOUS]:
 		if modal=="issues" or view=="import_error": _issue_index+=1 if target==NEXT else -1
 		else: page+=1 if target==NEXT else -1
 		refresh(); return
 	if target==ENTRY_ATMOSPHERE: view="atmosphere"; refresh(); return
-	if target==ENTRY_MOOD: view="mood"; refresh(); return
+	if target==ENTRY_MOOD: styles.enter(self); return
+	if styles.activate(self, target): return
 	if target>=ATMOSPHERE and target<=ATMOSPHERE+Atmosphere.THEMES.size():
 		command.emit("atmosphere",{"mode":mode,"key":"theme","value":"" if target==ATMOSPHERE else str(Atmosphere.THEMES[target-ATMOSPHERE-1].id)}); refresh(); return
 	if target==ATMOSPHERE_AMOUNT:
@@ -1167,7 +1200,14 @@ func stick_scroll(y: float,delta: float) -> void:
 	if choices.stick_scroll(y,delta) or not modal.is_empty() or has_pointer_capture(): return
 	if not is_finite(y) or absf(y)<.3: _scroll=0; return
 	_scroll-=y*delta*3
-	if absf(_scroll)>=1: page+=1 if _scroll>0 else -1; _scroll=0; refresh()
+	if absf(_scroll)>=1:
+		var step := 1 if _scroll>0 else -1
+		var hovered := _hover.values()
+		if view=="scene" and (not _buttons.any(func(b): return b.target==NEXT) or _buttons.any(func(b): return hovered.has(b.target) and _in_builtin_row(b.rect.get_center().y))):
+			builtin_page += step
+		else:
+			page += step
+		_scroll=0; refresh()
 
 func press_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: bool) -> bool:
 	if tracked and _screen_lock_target(int(ray_hit(origin,direction).get("target",NONE))): command.emit("screen_lock_notice", hand); return true
@@ -1175,7 +1215,8 @@ func press_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: bool
 	var hit:=ray_hit(origin,direction) if tracked else {}
 	if modal.is_empty() and view in ["scene","manage","review","gallery","gallery_pick","decor"] and not hit.is_empty() and hit.point.y<_top-.17 and hit.point.y>_bottom+.17:
 		var id := _card_at_target(int(hit.target))
-		_drag={"hand":hand,"target":int(hit.target),"id":id,"y":hit.point.y,"page":page,"moved":false}; return true
+		var builtins := _in_builtin_row(hit.point.y)
+		_drag={"hand":hand,"target":int(hit.target),"id":id,"y":hit.point.y,"page":builtin_page if builtins else page,"builtins":builtins,"moved":false}; return true
 	return super(hand,origin,direction,tracked)
 
 func update_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: bool) -> void:
@@ -1185,7 +1226,11 @@ func update_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: boo
 	var point: Variant=project_pointer(origin,direction,Transform3D.IDENTITY)
 	if point==null: return
 	if absf(point.y-float(_drag.y))>.04:
-		_drag.moved=true; page=int(_drag.page)+roundi((point.y-float(_drag.y))/.18); refresh()
+		_drag.moved=true
+		var dragged_page := int(_drag.page)+roundi((point.y-float(_drag.y))/.18)
+		if _drag.builtins: builtin_page=dragged_page
+		else: page=dragged_page
+		refresh()
 
 func release_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: bool) -> void:
 	app_actions.release(hand)

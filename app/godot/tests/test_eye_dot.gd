@@ -57,6 +57,14 @@ func _run() -> void:
 	page.gaze_pinch = gaze; page.mode = 1
 	library.refresh()
 	var targets := func() -> Array: return library._buttons.map(func(b): return b.target)
+	# A cloud drive's sign-in page: the dot stays on it with the dot off, as on a browser's page.
+	library._hover["right_hand"] = Library.AccountPanel.WEB
+	expect(library._eye_dot_needed("right_hand"), "The sign-in page keeps the eyes' dot")
+	library._hover["right_hand"] = Library.AccountPanel.WEB_SCROLL
+	expect(library._eye_dot_needed("right_hand"), "and so does its scroll bar")
+	library._hover["right_hand"] = page.GAZE_DOT
+	expect(not library._eye_dot_needed("right_hand"), "The menu's own buttons do not")
+	library._hover.erase("right_hand")
 	expect(page.GAZE_DOT in targets.call() and page.GAZE_DOT + 1 in targets.call(), "While the eyes point the dot row is drawn")
 	expect(is_equal_approx(page.gesture_drop(), 2 * page.GAZE_ROW), "and the rows below make room for two")
 	library._activate(page.GAZE_DOT)

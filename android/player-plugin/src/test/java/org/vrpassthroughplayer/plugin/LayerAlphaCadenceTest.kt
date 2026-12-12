@@ -63,6 +63,19 @@ class LayerAlphaCadenceTest {
         assertTrue(cadence.due(5_000 * ms - 1, 30))
     }
 
+    @Test fun sixtyFpsKeepsEveryFrameOfSixtyAndHalfOfOneTwenty() {
+        for ((source, expected) in listOf(60_000L to 600, 59_940L to 600, 120_000L to 300, 119_880L to 300)) {
+            var last = Long.MIN_VALUE
+            var kept = 0
+            for (frame in 0L until 600) {
+                val time = frame * 1_000_000_000_000L / source
+                if (!LayerAlphaCadence.frameDue(last, time, 60)) continue
+                last = time; kept++
+            }
+            assertEquals(expected, kept)
+        }
+    }
+
     @Test fun fortyFpsOnNtsc60SurvivesBothGates() {
         var lastCopy = Long.MIN_VALUE
         val inference = LayerAlphaCadence()

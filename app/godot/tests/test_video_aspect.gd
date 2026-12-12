@@ -238,6 +238,8 @@ func _ui(video: Node3D) -> void:
 		for cinema in [false,true]:
 			main.fixed_cinema = cinema; main._sync_cinema_screen()
 			menu.section = 1; menu._adjustment = "screen"; menu.refresh()
+			if menu._expanded_screen_group != Menu.SCREEN_SHAPE_GROUP:
+				check(click(menu, Menu.SCREEN_SHAPE_GROUP), "Open shape controls in ordinary/cinema settings")
 			check(menu.text_snapshot().contains(Menu.I18n.t("Per-eye ratio")), "Translated per-eye label in ordinary/cinema settings")
 			check(menu._adjust_rows.has(Menu.VIDEO_ASPECT_FACTOR), "Ratio slider visible in ordinary/cinema screen settings")
 			check(choose(menu, "21:9") and video.video_aspect_preset == "21:9", "Ray selection reaches last preset through dropdown scroll")

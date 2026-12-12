@@ -71,22 +71,20 @@ func run() -> void:
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	menu.adjustment_requested.connect(func(key, value):
 		if key == "screen_cinema": state.screen_cinema = value)
-	camera.add_child(menu); menu.position.y = -0.45; menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
+	camera.add_child(menu); menu.position.y = -0.54; menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language)
 		for cinema in [false, true]:
 			state.screen_cinema = cinema; menu.refresh()
+			if menu._expanded_screen_group != Menu.SCREEN_PLACEMENT_GROUP: menu._activate(Menu.SCREEN_PLACEMENT_GROUP)
 			check(menu.get_children().any(func(node): return node is Label3D and node.text == I18n.t("Upright screen")), "Screen settings show the localized upright placement title: " + language)
-			var targets := [Menu.SCREEN_CINEMA, Menu.SCREEN_CINEMA_OFF, Menu.SCREEN_SET_DEFAULT, Menu.SCREEN_AUTO_DEFAULT, 450, 451, Menu.SPATIAL_FOV, Menu.SETTINGS_CLOSE, 108]
-			# Curvature is a continuous slider since 2026-11-07, not four preset buttons.
-			check(menu._adjust_rows.has(Menu.SCREEN_CURVE_SLIDER), "Screen settings offer the curvature slider")
+			var targets := [Menu.SCREEN_CINEMA, Menu.SCREEN_CINEMA_OFF, Menu.SCREEN_SHAPE_GROUP, Menu.SCREEN_ROTATION_GROUP, Menu.SCREEN_RECENTER_GROUP, 450, 451, Menu.SPATIAL_FOV, Menu.SETTINGS_CLOSE, 108]
 			if cinema: targets.append_array([Menu.SCREEN_PRESET, Menu.SCREEN_PRESET + 1, Menu.SCREEN_PRESET + 2, Menu.SCREEN_PRESET + 3, Menu.SCREEN_EYE_LEVEL, Menu.SCREEN_EYE_LEVEL + 1])
 			else: check(menu._buttons.filter(func(item): return item.target >= Menu.SCREEN_PRESET and item.target < Menu.SCREEN_PRESET + 4).is_empty(), "Free mode hides cinema presets")
 			for target in targets:
 				var button: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
 				var node: Node3D = button.node
 				check(menu.ray_hit(node.to_global(Vector3(0, 0, 0.5)), -node.global_basis.z).get("target", -1) == target, "Every cinema/free control is reachable: " + language)
-			check(menu._adjust_rows.has(452) != cinema, "Rotation control is free-mode only")
 			check(menu._adjust_rows[451].span.y == 3000, "Size slider reaches 3000 percent in both modes")
 			await shot(viewport, language + ("-cinema-settings" if cinema else "-free-settings"))
 			var on: Node3D = menu._buttons.filter(func(item): return item.target == Menu.SCREEN_CINEMA)[0].node
@@ -94,8 +92,14 @@ func run() -> void:
 			check(is_instance_valid(menu._tooltip) and menu._tooltip.visible and menu._tooltip.get_child(0).text == menu._tips[Menu.SCREEN_CINEMA], "Cinema help is visible and complete: " + language)
 			await shot(viewport, language + ("-cinema-help" if cinema else "-free-help"))
 			menu.update_pointer("right_hand", Vector3.ZERO, Vector3.FORWARD, false)
+			menu._activate(Menu.SCREEN_SHAPE_GROUP)
+			check(menu._adjust_rows.has(Menu.SCREEN_CURVE_SLIDER), "Screen settings offer the curvature slider")
+			menu._activate(Menu.SCREEN_ROTATION_GROUP)
+			check(menu._adjust_rows.has(452) != cinema, "Rotation control is free-mode only")
+			menu._activate(Menu.SCREEN_RECENTER_GROUP)
 			for target in [Menu.SCREEN_AUTO_DEFAULT, Menu.SCREEN_SET_DEFAULT]:
 				var button: Node3D = menu._buttons.filter(func(item): return item.target == target)[0].node
+				check(menu.ray_hit(button.to_global(Vector3(0, 0, 0.5)), -button.global_basis.z).get("target", -1) == target, "Recenter control is reachable: " + language)
 				menu.update_pointer("right_hand", button.to_global(Vector3(0, 0, 0.5)), -button.global_basis.z, true)
 				check(menu._tooltip.visible and menu._tooltip.get_child(0).text == menu._tips[target], "Automatic/fixed help is visible and complete: " + language)
 				await shot(viewport, language + ("-cinema-" if cinema else "-free-") + ("automatic-help" if target == Menu.SCREEN_AUTO_DEFAULT else "fixed-help"))

@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, fog_disabled, shadows_disabled;
+#include "res://shaders/screen_edge.gdshaderinc"
 
 uniform samplerExternalOES page;
 uniform mat4 surface_transform = mat4(1.0);
@@ -36,5 +37,5 @@ void fragment() {
 	vec3 color = sum.rgb;
 	if (decode_srgb) { color = pow(max(color, vec3(0.0)), vec3(decode_gamma)); color = mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(0.04045, color)); }
 	ALBEDO = color;
-	ALPHA = matte ? sum.a : 1.0;
+	ALPHA = (matte ? sum.a : 1.0) * screen_coverage(UV);
 }

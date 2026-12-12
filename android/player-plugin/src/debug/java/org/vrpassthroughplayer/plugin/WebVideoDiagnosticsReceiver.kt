@@ -82,6 +82,7 @@ class WebVideoDiagnosticsReceiver : BroadcastReceiver() {
     private fun safeBrowserSnapshot(source: JSONObject): JSONObject {
         val safe = JSONObject()
         for (key in listOf("engine", "progress", "error", "active", "attached", "playing", "generation", "direct_selection",
+            "max_windows", "max_live_tabs", "memory_tight",
             "detached_through", "needs_surface", "extension", "videos", "tabs", "native_supported", "editing", "session_ready", "tab_id", "navigation", "focused_window", "operation_error", "live_tabs", "network_capture_enabled", "network_capture_available", "bilibili_beta_available", "douyin_beta_available", "weibo_beta_available", "tencent_beta_available", "mango_beta_available", "cctv_beta_available", "youku_beta_available", "iqiyi_beta_available", "niconico_beta_available", "twitch_beta_available", "tiktok_beta_available", "instagram_beta_available", "ted_beta_available", "redbull_beta_available", "streamable_beta_available", "reddit_beta_available", "naver_beta_available", "archive_beta_available", "odysee_beta_available", "dailymotion_beta_available", "retained_for_playback", "weibo_request", "weibo_selection", "beta_request", "beta_selection", "pause_token", "pause_confirmed")) {
             if (source.has(key)) safe.put(key, source.get(key))
         }
@@ -99,7 +100,9 @@ class WebVideoDiagnosticsReceiver : BroadcastReceiver() {
         }
         val tabs = org.json.JSONArray()
         for (entry in source.optJSONArray("tab_list")?.let { array -> (0 until array.length()).map { array.getJSONObject(it) } }.orEmpty()) {
-            tabs.put(JSONObject().put("id", entry.optInt("id")).put("window", entry.optInt("window")).put("sleeping", entry.optBoolean("sleeping")).put("protected", entry.optBoolean("protected")))
+            tabs.put(JSONObject().put("id", entry.optInt("id")).put("window", entry.optInt("window"))
+                .put("sleeping", entry.optBoolean("sleeping")).put("protected", entry.optBoolean("protected"))
+                .put("opener_linked", entry.optBoolean("opener_linked")).put("protected_input", entry.optBoolean("protected_input")))
         }
         safe.put("windows", windows).put("tab_list", tabs)
         for (key in listOf("snapshot_request", "snapshot_confirmed")) if (source.has(key)) safe.put(key, source.get(key))

@@ -69,11 +69,11 @@ def parquet():
     slant = Y + np.where(rising, half - xm, xm - half)
     course = (slant // width).astype(int) % 16
     column = (X // half).astype(int) % 4
-    tone = rng.uniform(0.66, 1.16, (16, 4)).astype(np.float32)[course, column]
+    tone = rng.uniform(0.86, 1.10, (16, 4)).astype(np.float32)[course, column]
     grain = np.where(rising, cloud(40, 1.3, -np.pi / 4), cloud(40, 1.3, np.pi / 4))
     seam = np.minimum(np.minimum(slant % width, width - slant % width) * 0.7071, np.minimum(X % half, half - X % half))
     wood = (0.64 + (grain - 0.5) * 0.20 + (cloud(50) - 0.5) * 0.06) * tone
-    wood *= 0.30 + 0.70 * np.clip((seam - 0.6) / 1.8, 0, 1)
+    wood *= 0.57 + 0.43 * np.clip((seam - 0.6) / 1.8, 0, 1)
     save("floor.jpg", wood[..., None] * np.array([1.0, 0.94, 0.86]))
 
 

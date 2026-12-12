@@ -200,9 +200,12 @@ static func video_page(state: Dictionary) -> Dictionary:
 	var depth := clean(state.get("portrait_depth_status", ""), 120)
 	if depth.is_empty() and bool(state.get("depth_requested", false)) and not str(state.get("depth_error", "")).is_empty():
 		depth = I18n.t("3D unavailable") + ": " + clean(state.get("depth_error", ""), 120)
+	var mask_fps := number(state.get("alpha_mask_fps", 0))
 	var playing := card(I18n.t("Now playing"), [
 		[I18n.t("Shown at"), shown_text], [I18n.t("Decoding"), decoding],
-		[I18n.t("Position"), position_text(state), "position"], [I18n.t("2D to 3D"), depth]])
+		[I18n.t("Position"), position_text(state), "position"], [I18n.t("2D to 3D"), depth],
+		# What the matting model manages, beside the limit the user set: frames between two masks mix them.
+		[I18n.t("Cut-out rate"), "%d FPS" % roundi(mask_fps) if mask_fps >= 1.0 else ""]])
 	var file := card(I18n.t("File"), [
 		[I18n.t("Size"), Presentation.size(int(size))],
 		[I18n.t("Modified"), modified_text(_modified(uri))],

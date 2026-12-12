@@ -61,7 +61,11 @@ class StubMenu extends Node3D:
 class Photo extends Node3D:
 	var local_uri := ""
 	var display_name := ""
+	var ephemeral_uri := ""
+	var opened: Array = []
 	func close_image() -> void: local_uri = ""
+	func open_image(uri: String, title: String, _entries: Array = [], _location: Dictionary = {}) -> bool:
+		local_uri = uri; display_name = title; opened.append(uri); return true
 
 class MirrorState extends Node:
 	var status := {}
@@ -76,6 +80,7 @@ class Owner extends Node:
 	var recent_menu := StubMenu.new()
 	var video_menu := StubMenu.new()
 	var player_menu: Node3D
+	var photo_menu := StubMenu.new()
 	var video_directory: Node = null
 	var video_queue_pages := preload("res://scripts/video_queue_pages.gd").new()
 	var video_queue: Array[Dictionary] = []
@@ -87,11 +92,15 @@ class Owner extends Node:
 	func _prepare_cast_switch() -> void: pass
 	func _show_full_library() -> void: recent_menu.show()
 	func _show_player_menu() -> void: player_menu.show()
-	func _close_current_media() -> void: video.close_video()
+	var closed := 0
+	func _close_current_media() -> void:
+		closed += 1
+		if photo_active: photo.close_image(); photo_active = false; player_menu = video_menu
+		else: video.close_video()
 	func _on_library_chosen(uri: String, title: String) -> void:
 		restored.append([uri, title]); video.open_library(uri, title)
 	func _on_menu_volume(value: float, muted: bool) -> void: video.audio_volume = value; video.audio_muted = muted
-	func dispose() -> void: photo.free(); recent_menu.free(); video_menu.free(); queue_free()
+	func dispose() -> void: photo.free(); recent_menu.free(); video_menu.free(); photo_menu.free(); queue_free()
 
 func check(ok: bool, message: String) -> void:
 	checks += 1
@@ -273,6 +282,33 @@ func run() -> void:
 	check(not bridge.published.ended and bridge.published.error, "Playback failure cannot consume the preset as natural EOF")
 	session.finish()
 	cast_default_depth(video, bridge)
+	# A phone gallery casts photos to the same transport (VQVDDVCB): they belong to photo mode.
+	session.detach(); session.previous = {}; owner.photo_active = false; owner.player_menu = owner.video_menu; video.close_video()
+	bridge.offer = {"action": "request", "token": 90, "uri": "http://192.168.1.20/item/90", "title": "Phone photo", "start_ms": 0, "kind": "image"}
+	bridge.batch.append(bridge.offer.duplicate()); poll(session)
+	check(session.token == 90 and session.photo_cast and owner.photo_active and owner.player_menu == owner.photo_menu, "A declared picture opens in photo mode")
+	check(owner.photo.opened.back() == "http://192.168.1.20/item/90" and owner.photo.ephemeral_uri == owner.photo.local_uri and video.cast_token == 0 and not video.media.accepts(video.media.session_id), "The picture never reaches the video player and leaves no record")
+	poll(session)
+	check(bridge.published.get("state") == "PLAYING" and int(bridge.published.get("token", 0)) == 90, "The sender sees its picture as shown")
+	bridge.batch.append({"action": "seek", "token": 90, "position_ms": 5000}); bridge.batch.append({"action": "pause", "token": 90}); poll(session)
+	check(session.token == 90 and owner.photo_active, "Transport commands have nothing to act on for a picture")
+	bridge.offer = {"action": "request", "token": 91, "uri": "http://192.168.1.20/item/91", "title": "Next photo", "start_ms": 0, "kind": "image"}
+	bridge.batch.append(bridge.offer.duplicate()); poll(session)
+	check(session.token == 91 and owner.photo.opened.back().ends_with("/91"), "Stepping through the phone gallery replaces the cast picture without asking")
+	var closed_before: int = owner.closed
+	bridge.batch.append({"action": "stop", "token": 91}); poll(session)
+	check(session.token == 0 and not session.photo_cast and not owner.photo_active and owner.closed == closed_before + 1, "Sender Stop closes the cast picture")
+	# No type from the sender, no extension: the demuxer's answer moves it before a minute of waiting.
+	bridge.offer = {"action": "request", "token": 92, "uri": "http://192.168.1.20/item/92", "title": "Untyped", "start_ms": 0, "kind": ""}
+	bridge.batch.append(bridge.offer.duplicate()); poll(session)
+	check(session.token == 92 and not session.photo_cast and video.cast_token == 92, "An untyped offer starts in the video player")
+	video.media.playback = {"details": {"file_format": "mov,mp4,m4a,3gp,3g2,mj2"}}; poll(session)
+	check(not session.photo_cast and video.cast_token == 92, "A real video stays where it is")
+	video.media.playback = {"details": {"file_format": "jpeg_pipe"}}; poll(session)
+	check(session.photo_cast and owner.photo_active and owner.photo.opened.back().ends_with("/92") and video.cast_token == 0 and session.token == 92, "A still picture found by the demuxer moves to photo mode under the same cast")
+	owner.photo.close_image(); owner.photo_active = false; owner.player_menu = owner.video_menu
+	closed_before = owner.closed; poll(session)
+	check(session.token == 0 and bridge.active == 0 and owner.closed == closed_before, "Leaving the picture in the headset ends the cast without closing what came after")
 	session.close(); menu.free(); library.free(); video.free(); owner.dispose()
 	await process_frame
 	for message in failures: push_error(message)

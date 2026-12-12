@@ -35,6 +35,7 @@
 #include "pgs_bitmap.h"
 #include "frame_geometry.h"
 #include "playback_failure.h"
+#include "decoder_memory.h"
 #include "disc_probe.h"
 #include "mkv_mvc_probe.h"
 #include "ts_mvc_probe.h"
@@ -188,6 +189,10 @@ std::string node_text(const mpv_node& node, const char* key) {
 int64_t node_integer(const mpv_node& node, const char* key) {
     const auto* value = member(node, key);
     return value && value->format == MPV_FORMAT_INT64 ? value->u.int64 : 0;
+}
+quest::AbandonedHardware& abandoned_hardware() {
+    static quest::AbandonedHardware memory;
+    return memory;
 }
 struct OwnedNode { mpv_node value{}; ~OwnedNode() { mpv_free_node_contents(&value); } };
 struct ActiveFlag {
@@ -755,6 +760,7 @@ struct Source final {
             // "yes" once mpv itself stopped reading (buffer full or end of file): a zero rate then is not a stalled source.
             ",\"cache_idle\":" + quote(property(core, "demuxer-cache-idle")) +
             ",\"container_fps\":" + quote(property(core, "container-fps")) +
+            ",\"file_format\":" + quote(property(core, "file-format")) +
             ",\"seekable\":" + quote(seekable) + ",\"partially_seekable\":" + quote(partial) + ",\"file_size\":" + quote(file_size) +
             ",\"paused\":" + quote(paused) + ",\"color_matrix\":" + quote(matrix) +
             ",\"color_range\":" + quote(range) + ",\"color_transfer\":" + quote(transfer) +
@@ -949,7 +955,10 @@ struct Source final {
                 int64_t wid = static_cast<int64_t>(reinterpret_cast<intptr_t>(layer_surface));
                 checked(mpv_set_option(core, "wid", MPV_FORMAT_INT64, &wid), "wid");
             } else {
-                option("vo", "libmpv"); option("hwdec", !fs3d.empty() ? fs3d_decoder() : hardware ? "mediacodec" : "no");
+                // A source whose MediaCodec decoder was given up on earlier in this process starts in software.
+                const bool remembered = hardware && fs3d.empty() && abandoned_hardware().contains(path);
+                if (remembered) __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Hardware decoder was abandoned for this source earlier; decoding in software");
+                option("vo", "libmpv"); option("hwdec", !fs3d.empty() ? fs3d_decoder() : hardware && !remembered ? "mediacodec" : "no");
             }
             if (!fs3d.empty()) option("vf", ("lavfi=[thru3d_fs3d=" + fs3d + "]").c_str());
             option("hwdec-codecs", "all");
@@ -1372,6 +1381,11 @@ struct Source final {
                     if (std::string_view(log->prefix) == "vd" &&
                         std::string_view(log->text).rfind("Attempting next decoding method", 0) == 0)
                         decoder_abandoned_us.store(startup_us());
+                    // Only a picture software can carry: a large one gets the hardware decoder again on its next open.
+                    if (quest::hardware_decoder_abandoned(log->prefix, log->text) &&
+                        quest::software_can_carry(std::atoll(property(core, "current-tracks/video/demux-w").c_str()),
+                                                  std::atoll(property(core, "current-tracks/video/demux-h").c_str())))
+                        abandoned_hardware().remember(path);
                     // FFmpeg patch 0010 skipped non-reference pictures to catch up. Only a count, so
                     // logged under playback privacy too.
                     long long skipped_pictures = 0;

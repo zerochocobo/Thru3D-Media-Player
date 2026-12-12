@@ -1,0 +1,31 @@
+{
+  "name": "attic",
+  "master": true,
+  "own_light": true,
+  "landscape": true,
+  "kinds": {
+    "Walnut joinery": "oak",
+    "Smoked oak": "oak",
+    "Radial oak": "floor",
+    "Burnished gilt": "sheen",
+    "Dressed stone": "rock",
+    "Celadon glaze": "sheen",
+    "Lamp honey": "brew",
+    "Candle heart": "brew",
+    "Backlit dial": "brew",
+    "Elixir": "brew",
+    "Tincture": "sheen",
+    "Old copper": "sheen"
+  },
+  "colours": {
+    "Walnut joinery": [1.0,0.81,0.64],
+    "Smoked oak": [0.55,0.44,0.45],
+    "Radial oak": [0.94,0.74,0.70],
+    "Dressed stone": [0.87,0.76,0.62]
+  },
+  "light": {"ambient": [0.086,0.086,0.14], "exposure": 1.86, "white": 1.55},
+  "textures": {
+    "oak": "res://environments/grand_cinema/cinema_wood_walnut.jpg",
+    "floor": "res://environments/private_beach/wood_table_001_diff_2k.jpg"
+  }
+}

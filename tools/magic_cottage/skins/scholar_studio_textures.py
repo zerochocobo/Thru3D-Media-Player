@@ -29,6 +29,40 @@ rng = np.random.default_rng(1644)
 Y, X = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
 
 
+def paint(name, positions, shade):
+    """Static vertex paint in Blender coordinates. No additional textures or runtime lights."""
+    x, y, z = positions.T
+    if name.startswith("Silk shade"):
+        # Translucence is painted on the opaque paper: a soft core and darker folds.
+        height = (z - np.where(x < 0, 2.91, 2.92)) / 0.33
+        inner = np.exp(-2.1 * (height - 0.08) ** 2)[:, None]
+        return np.array([0.635, 0.298, 0.095]) + inner * np.array([0.16, 0.415, 0.405])
+    if name.startswith("Elm boards"):
+        # Pool of sunlight from the open bay, occluded by the front columns.
+        # Use actual plank coordinates, not the view, so light stays put in stereo.
+        u = x + (5.36 - y) * 0.18
+        sun = np.clip((3.15 - np.abs(u)) * 1.8, 0., 1.) * np.clip((y + 0.42) / 4.5, 0., 1.)
+        lake = np.exp(-((u - 0.65) / 0.68) ** 2) * np.clip(y / 5., 0., 1.)
+        gain = 0.50 + 0.40 * sun + 0.16 * np.clip((y + 0.2) / 5., 0., 1.)
+        gain *= 0.98 + 0.055 * np.sin(np.floor(4 * x) * 5.24)
+        # Contact under fixed furniture and the wall returns. Skip moving props.
+        for cx, cy, w, d in [(-4.22, 1.18, .56, 1.12), (-4.11, 3.55, .51, 1.06),
+                             (4.11, .94, .44, .44), (4.12, 3.56, .51, 1.05),
+                             (4.13, -1.26, .58, 1.17), (-2.28, -1.86, .46, .46)]:
+            gain *= 1. - .48 * np.exp(-((x - cx) / w) ** 2 - ((y - cy) / d) ** 4)
+        result = shade * gain[:, None] + lake[:, None] * np.array([.102, .109, .089])
+        return result + (1 - sun[:, None]) * np.array([.0, .012, .028])
+    if name.startswith("Lime plaster"):
+        pool = np.exp(-((x + 2.28) / 1.5) ** 2 - ((z - 1.55) / 1.36) ** 2)
+        return shade * .80 + pool[:, None] * np.array([.245, .143, .053])
+    if name.startswith(("Beam timber", "Column lacquer", "Timber ceiling")):
+        # Recover the warm bounce along the timbers beside each hanging lamp.
+        dist = np.where(x < 0, y - 1.81, y - 3.54)
+        lit = np.exp(-((abs(x) - 4.12) ** 2 + dist ** 2 + (z - 2.92) ** 2) / 2.)
+        return shade * 1.16 + np.array([.056, .037, .033]) + lit[:, None] * np.array([.19, .099, .024])
+    return shade
+
+
 def save(name, rgb):
     OUT.mkdir(parents=True, exist_ok=True)
     Image.fromarray((np.clip(rgb, 0, 1) * 255).round().astype(np.uint8)).save(OUT / name, quality=92)

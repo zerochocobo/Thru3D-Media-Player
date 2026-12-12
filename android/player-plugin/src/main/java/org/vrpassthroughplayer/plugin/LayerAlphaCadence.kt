@@ -44,7 +44,9 @@ internal class LayerAlphaCadence(private val limit: Int = IN_FLIGHT) {
             val period = 1_000_000_000L / fps.coerceAtLeast(1)
             // At 40 Hz a 59.94 Hz movie needs alternating one- and two-frame gaps.
             // Both copy and inference select the same time slots, even after a busy frame.
-            if (fps > 30) return timestampNs / period != lastNs / period
+            // From 60 the slots would drop one frame of a 59.94 Hz movie every 17 s: every frame a period less a
+            // tenth after the last passes, so a 60 Hz movie shows whole and a 120 Hz one every other frame.
+            if (fps in 31..59) return timestampNs / period != lastNs / period
             return timestampNs - lastNs >= period * 9 / 10
         }
 

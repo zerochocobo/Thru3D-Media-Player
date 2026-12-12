@@ -136,7 +136,28 @@ internal class DlnaRenderer(private val trail: CastTrail = CastTrail.shared, pri
         return 1
     }
     private fun offerJson(o: Offer) = event("request", o).put("uri", o.uri).put("title", o.title).put("start_ms", o.start)
-        .put("from_token", o.from).put("playing", o.playing)
+        .put("from_token", o.from).put("playing", o.playing).put("kind", kind(o.uri, o.metadata))
+    /**
+     * "image" when the sender says so (item class, a resource's protocolInfo) or the address ends in a
+     * picture extension; otherwise "". A phone gallery casts photos to the same transport as videos
+     * (VQVDDVCB: a JPEG handed to the video player timed out after a minute).
+     */
+    internal fun kind(uri: String, metadata: String): String {
+        if (metadata.isNotBlank()) runCatching {
+            val document = xml(metadata)
+            val itemClass = document.getElementsByTagNameNS("*", "class").item(0)?.textContent.orEmpty().trim()
+            if (itemClass.startsWith("object.item.imageItem")) return "image"
+            if (itemClass.startsWith("object.item.videoItem") || itemClass.startsWith("object.item.audioItem")) return ""
+            val resources = document.getElementsByTagNameNS("*", "res")
+            for (i in 0 until resources.length) {
+                val resource = resources.item(i) as? org.w3c.dom.Element ?: continue
+                if (resource.textContent.trim() == uri) return if (resource.getAttribute("protocolInfo").contains(":image/", true)) "image" else ""
+            }
+            if (resources.length == 1 && (resources.item(0) as? org.w3c.dom.Element)?.getAttribute("protocolInfo").orEmpty().contains(":image/", true)) return "image"
+        }
+        val path = runCatching { URI(uri).path.orEmpty() }.getOrDefault("")
+        return if (MediaKinds.image(path)) "image" else ""
+    }
     private fun owned(peer: String): Offer {
         expire()
         val offer = pending ?: active ?: throw Fault(701, "Transition not available")

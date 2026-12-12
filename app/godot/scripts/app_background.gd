@@ -13,8 +13,9 @@ const BELFAST := "res://backgrounds/belfast_sunset_puresky.jpg"
 const MORNING := "res://backgrounds/kloppenheim_06_puresky.jpg"
 const NIGHT := "res://backgrounds/eso0932a.jpg"
 const BUILTINS := {"belfast": BELFAST, "morning": MORNING, "night": NIGHT}
+const CABIN_ROOM := "res://environments/christmas_cabin/room.tscn"
 ## "wireframe" is the model viewer's line-drawn space: no picture at all, its floor is drawn by the viewer.
-const CHOICES := ["belfast", "morning", "night", "dark", "passthrough", "custom", "cinema", "private_beach", "magic_cottage", "wireframe"]
+const CHOICES := ["belfast", "morning", "night", "dark", "passthrough", "custom", "cinema", "private_beach", "magic_cottage", "christmas_cabin", "wireframe"]
 var directory := "user://backgrounds"
 var library_directory := "user://background_library"
 var choice := "belfast"
@@ -28,6 +29,7 @@ var error := ""
 var sky: Sky
 var _material := PanoramaSkyMaterial.new()
 var _builtin: Texture2D
+var cabin_scene: PackedScene
 var _custom: Texture2D
 var _custom_source := {}
 var _builtin_requested := ""
@@ -47,12 +49,14 @@ static func magic_cottage_available() -> bool:
 	return ResourceLoader.exists("res://environments/magic_cottage/workshop.res")
 
 static func normalize_choice(value: String) -> String:
+	if value == "christmas_cabin" and not ResourceLoader.exists(CABIN_ROOM): value = "magic_cottage"
 	if value == "magic_cottage" and not magic_cottage_available(): value = "cinema"
 	if value == "private_beach" and not private_beach_available(): value = "cinema"
 	return CinemaFeature.normalize_background(value)
 
 func select(value: String) -> bool:
 	if value not in CHOICES: return false
+	if value == "christmas_cabin" and not ResourceLoader.exists(CABIN_ROOM): return false
 	if value == "magic_cottage" and not magic_cottage_available(): return false
 	if value == "private_beach" and not private_beach_available(): return false
 	if value == "cinema" and not CinemaFeature.enabled(): return false
@@ -60,6 +64,7 @@ func select(value: String) -> bool:
 	_generation += 1
 	choice = value
 	error = ""
+	if choice != "christmas_cabin": cabin_scene = null
 	# Keep only the selected built-in texture; finish an older async request
 	# before dispatching the latest selection so rapid switches cannot apply it.
 	if choice in BUILTINS and _builtin and _builtin.resource_path != BUILTINS[choice]: _builtin = null
@@ -70,9 +75,11 @@ func select(value: String) -> bool:
 	return true
 
 func _request_builtin() -> void:
-	var path: String = BUILTINS.get(choice, "")
-	if path.is_empty() or _builtin or not _builtin_requested.is_empty(): return
-	if ResourceLoader.load_threaded_request(path, "Texture2D") == OK:
+	var cabin := choice == "christmas_cabin"
+	var path: String = CABIN_ROOM if cabin else BUILTINS.get(choice, "")
+	if path.is_empty() or not _builtin_requested.is_empty(): return
+	if (cabin and cabin_scene) or (not cabin and _builtin): return
+	if ResourceLoader.load_threaded_request(path, "PackedScene" if cabin else "Texture2D") == OK:
 		_builtin_requested = path
 	else:
 		error = "Background unavailable"
@@ -101,6 +108,7 @@ func adopt(other: Node) -> void:
 	choice = other.choice; custom_path = other.custom_path; custom_title = other.custom_title
 	custom_orientation = other.custom_orientation; yaw = other.yaw; brightness = other.brightness
 	library_directory = other.library_directory
+	cabin_scene = other.cabin_scene
 	_builtin = other._builtin; _custom = other._custom; _custom_source = other._custom_source.duplicate(true)
 	error = ""; _apply()
 
@@ -275,14 +283,15 @@ func _process(_delta: float) -> void:
 		var path := _builtin_requested
 		var status := ResourceLoader.load_threaded_get_status(path)
 		if status == ResourceLoader.THREAD_LOAD_LOADED:
-			var texture := ResourceLoader.load_threaded_get(path) as Texture2D
+			var resource := ResourceLoader.load_threaded_get(path)
 			_builtin_requested = ""
-			if path == BUILTINS.get(choice, "") or choice not in BUILTINS: _builtin = texture
-			else: _request_builtin()
+			if choice == "christmas_cabin" and path == CABIN_ROOM: cabin_scene = resource as PackedScene
+			elif path == BUILTINS.get(choice, ""): _builtin = resource as Texture2D
+			_request_builtin()
 			_apply()
 		elif status == ResourceLoader.THREAD_LOAD_FAILED or status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			_builtin_requested = ""
-			if path == BUILTINS.get(choice, ""): error = "Background unavailable"
+			if path == BUILTINS.get(choice, "") or (choice == "christmas_cabin" and path == CABIN_ROOM): error = "Background unavailable"
 			else: _request_builtin()
 			_apply()
 	if _thread and not _thread.is_alive():
@@ -308,7 +317,7 @@ func _process(_delta: float) -> void:
 func _apply() -> void:
 	_material.panorama = _builtin if choice in BUILTINS else (_custom if choice == "custom" else null)
 	_material.energy_multiplier = brightness
-	loading = _thread != null or (choice in BUILTINS and not _builtin_requested.is_empty())
+	loading = _thread != null or ((choice in BUILTINS or choice == "christmas_cabin") and not _builtin_requested.is_empty())
 	changed.emit()
 
 func ready_sky() -> Sky:

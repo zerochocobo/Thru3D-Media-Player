@@ -53,6 +53,7 @@ func run() -> void:
 		"screen_distance": 2, "screen_scale": 100, "screen_curve": 0, "screen_cinema": false, "screen_dimensions": Vector2(1.9, 1.07)}
 	menu.global_position = Vector3(0, 1.0, -1.8)
 	menu.section = 1; menu._adjustment = "screen"; menu.visible = true; menu.refresh()
+	menu._activate(Menu.SCREEN_ROTATION_GROUP)
 	await capture(viewport, "settings")
 	menu._hover["mouse"] = 452; menu._update_highlights()
 	await capture(viewport, "settings-rotation-tooltip")

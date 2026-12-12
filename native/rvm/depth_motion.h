@@ -47,6 +47,9 @@ public:
         return assign(near_ref, near_out);
     }
 
+    /** Every pixel's vector of the last move (model pixels, smoothed): the pixel was at + (x, y) in the reference. */
+    const std::vector<float>& pixel_x() const { return px_; }
+    const std::vector<float>& pixel_y() const { return py_; }
     /** Block vectors of the last move (model pixels): this picture's block is at + (x, y) in the reference. */
     int blocks_wide() const { return bw_; }
     int blocks_high() const { return bh_; }

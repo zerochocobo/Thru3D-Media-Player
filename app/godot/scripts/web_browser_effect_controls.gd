@@ -114,10 +114,11 @@ func sync(now: int = -1) -> void:
 		if last_near < 0 or now - last_near >= LEAVE_MS: _hide_controls()
 
 func _state() -> Array:
-	return [host.on_screen(),host.toolbar_shown,host.picture_settings,host.browser.picture_quality,host.depth.enabled,host.depth.matte,host.depth.error,host.selecting,host.is_focused(),host.is_video_focused(),host.locating_video(),host.video_missing(),host.browser.keyboard_visible(host.window_id),host.browser.hand_locked,boosted,strength_open,I18n.language] if host else []
+	return [host.on_screen(),host.toolbar_shown,host.picture_settings,host.browser.picture_quality,host.depth.enabled,host.depth.matte,host.depth.error,host.selecting,host.is_focused(),host.is_video_focused(),host.locating_video(),host.video_missing(),host.browser.keyboard_visible(host.window_id),host.browser.hand_locked,host.browser.eyes_point,boosted,strength_open,I18n.language] if host else []
 
 ## Offered once the frame is hidden; a locked page keeps it so a controller can always unlock.
-func hand_lock_shown() -> bool: return host != null and (host.chrome_hidden() or host.browser.hand_locked)
+## Where the eyes point, a glance at the page is a pointer on it, so the lock is always in the bar.
+func hand_lock_shown() -> bool: return host != null and (host.chrome_hidden() or host.browser.hand_locked or host.browser.eyes_point)
 
 func set_hand_lock_progress(value: float) -> void:
 	if not is_instance_valid(hand_lock_ring): return

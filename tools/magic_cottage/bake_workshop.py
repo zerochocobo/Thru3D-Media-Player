@@ -1,27 +1,29 @@
-"""Rebuild the editable and shipped workshop assets from project sources."""
+"""Build and install the default attic. Keep the eleven skins' source hall intact.
+
+--repack uses the previously exported glb. --retone uses the baked lighting.
+--source also regenerates the shared source hall, charts, textiles and flora.
+"""
+import argparse
 import os
 from pathlib import Path
 import shutil
-import subprocess
 
 from PIL import Image
 
-from star_charts import build
-from coverlet import textile
+from bake_skin import run
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[1]
 OUT=ROOT/"build/magic-cottage-design"
 RUNTIME=ROOT/"app/godot/environments/magic_cottage"
 MASTER=HERE/"source/coastal-hall.blend"
-def blender(script, source=None, render=False):
-    args=["blender","--background",str(source) if source else "--factory-startup","--threads","8","--python-exit-code","1","--python",str(HERE/script)]
-    if render and os.environ.get("COTTAGE_CYCLES_DEVICE"):
-        args+=["--","--cycles-device",os.environ["COTTAGE_CYCLES_DEVICE"]]
-    subprocess.run(args,cwd=ROOT,check=True)
+ATTIC = OUT / "skins/attic"
+SPEC = HERE / "skins/attic.json"
 
-def main():
-    OUT.mkdir(parents=True,exist_ok=True)
+
+def rebuild_source():
+    from star_charts import build
+    from coverlet import textile
     build()
     textile()
     # The packer points the settle cloth at this imported copy (mipmapped, VRAM compressed).
@@ -29,27 +31,49 @@ def main():
     for name,source in [("rock","rock_boulder_dry_diff_2k.jpg"),("oak","wood_table_001_diff_2k.jpg")]:
         with Image.open(ROOT/"tools/beach/source/textures"/source) as im:
             im.resize((512,512),Image.Resampling.LANCZOS).save(OUT/(name+".jpg"),quality=86)
-    blender("build_hall.py")
+    run(["blender", "--background", "--factory-startup", "--threads", "8", "--python-exit-code", "1",
+         "--python", HERE / "build_hall.py"], OUT / "build-source.log")
     shutil.copyfile(OUT/"great-hall.blend",MASTER)
-    blender("export_workshop.py",MASTER)
-    godot=shutil.which("godot_console") or shutil.which("godot")
-    subprocess.run([godot,"--headless","--xr-mode","off","--path",str(ROOT/"app/godot"),"--log-file",str(OUT/"pack.log"),"--script",str(HERE/"pack_workshop.gd"),"--",str(OUT/"workshop.glb"),"res://environments/magic_cottage/workshop.res"],check=True)
-    subprocess.run([godot,"--headless","--xr-mode","off","--path",str(ROOT/"app/godot"),"--log-file",str(OUT/"spell-surfaces.log"),"--script",str(HERE/"bake_spell_surfaces.gd")],check=True)
-    subprocess.run([godot,"--headless","--xr-mode","off","--path",str(ROOT/"app/godot"),"--log-file",str(OUT/"flora-bake.log"),"--script",str(HERE/"bake_flora.gd")],check=True)
-    subprocess.run([godot,"--headless","--xr-mode","off","--path",str(ROOT/"app/godot"),"--log-file",str(OUT/"ivy-bake.log"),"--script",str(HERE/"bake_room_ivy.gd")],check=True)
-    subprocess.run([godot,"--headless","--xr-mode","off","--path",str(ROOT/"app/godot"),"--log-file",str(OUT/"apparition-props.log"),"--script",str(HERE/"bake_apparition_props.gd")],check=True)
-    blender("render_ingredients.py",MASTER,True)
-    plate=Image.new("RGBA",(256*6,256))
-    for i in range(6):
-        with Image.open(OUT/f"dose{i}.png") as icon:
-            plate.paste(icon,(i*256,0))
-    plate.save(RUNTIME/"ingredients.png",optimize=True)
-    blender("render_workshop.py",MASTER,True)
-    for name in ("workshop-alchemy","workshop-sofa"):
-        shutil.copyfile(OUT/(name+".jpg"),ROOT/"docs/design/magic-cottage"/(name+".jpg"))
-    with Image.open(OUT/"workshop-seat.jpg") as im:
-        im.thumbnail((512,320))
-        im.save(ROOT/"app/godot/backgrounds/previews/magic_cottage.jpg",quality=88)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    for option in ("source", "retone", "repack"):
+        mode.add_argument("--" + option, action="store_true")
+    args = parser.parse_args()
+    ATTIC.mkdir(parents=True, exist_ok=True)
+    godot = shutil.which("godot_console") or shutil.which("godot")
+    if not godot:
+        raise SystemExit("Godot not found")
+    engine = [godot, "--xr-mode", "off", "--path", ROOT / "app/godot", "--audio-driver", "Dummy"]
+
+    def script(name, *extra, render=False):
+        run([*engine, "--minimized" if render else "--headless", "--script", HERE / (name + ".gd"),
+             "--quit-after", "600", "--", *extra], ATTIC / (name + ".log"))
+
+    if args.source:
+        rebuild_source()
+    blender = ["--threads", "8", "--python-exit-code", "1", "--python"]
+    if not args.repack:
+        if not args.retone:
+            run(["blender", "--background", MASTER, *blender, HERE / "skins/attic.py"], ATTIC / "build.log")
+        source = ATTIC / ("baked-light.blend" if args.retone else "hall.blend")
+        env = dict(os.environ, COTTAGE_SKIN=str(SPEC))
+        env.setdefault("COTTAGE_BAKE_SAMPLES", "64")
+        run(["blender", "--background", source, *blender, HERE / "export_workshop.py"], ATTIC / "export.log", env)
+    candidate = ATTIC / "workshop.res"
+    script("pack_workshop", (ATTIC / "workshop.glb").as_posix(), candidate.as_posix(), SPEC.as_posix())
+    script("test_room_envelope", candidate.as_posix())
+    shutil.copyfile(candidate, RUNTIME / candidate.name)
+    script("bake_spell_surfaces")
+    if args.source:
+        script("bake_flora")
+    script("bake_room_ivy")
+    script("bake_apparition_props")
+    script("render_attic", (ATTIC / "render").as_posix(), "--publish", render=True)
+    run([*engine, "--headless", "--import"], ATTIC / "import.log")
+    print("Attic installed. Review the views in", ATTIC / "render")
 
 if __name__=="__main__":
     main()

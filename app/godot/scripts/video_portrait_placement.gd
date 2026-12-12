@@ -37,7 +37,7 @@ static func migrate(settings: ConfigFile) -> bool:
 
 static func capture(video: Node3D, follow: bool) -> Dictionary:
 	return {"screen_distance": video.screen_distance, "screen_scale": video.screen_scale,
-		"screen_rotation": video.screen_rotation, "screen_curve": video.screen_curve,
+		"screen_rotation": video.base_screen_rotation, "screen_curve": video.screen_curve,
 		"screen_preset": video.screen_preset, "pose": video.flat_pose, "follow": follow,
 		"cinema": {"enabled": video.cinema.enabled, "bottom": video.cinema.bottom, "height": video.cinema.height,
 			"placed": video.cinema.placed, "free_rotation": video.cinema.free_rotation}}

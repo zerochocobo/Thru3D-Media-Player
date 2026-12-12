@@ -5,15 +5,20 @@ package thunder
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
+	"io"
+	"net"
 	"net/url"
 	"reflect"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
@@ -83,7 +88,66 @@ func playerSafeError(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return errors.New("thunder request failed; sign in again if the session expired")
+	// The cause as a fixed word: the error's own text may quote an address or a token (KEB96U2A:
+	// an account that failed to initialise within 5 ms, faster than any exchange, with no cause kept).
+	return fmt.Errorf("thunder request failed (%s); sign in again if the session expired", playerErrorKind(err))
+}
+
+func playerErrorKind(err error) string {
+	var dns *net.DNSError
+	var timeout net.Error
+	var op *net.OpError
+	var record tls.RecordHeaderError
+	var verify *tls.CertificateVerificationError
+	var authority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var syntax *json.SyntaxError
+	var field *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &dns):
+		return "dns"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "timeout"
+	case errors.As(err, &record) || errors.As(err, &verify) || errors.As(err, &authority) ||
+		errors.As(err, &hostname) || errors.As(err, &invalid) || strings.Contains(err.Error(), "tls: "):
+		return "tls"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "refused"
+	case errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH):
+		return "unreachable"
+	case errors.As(err, &op) && op.Op == "dial":
+		return "connect"
+	case errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED):
+		return "reset"
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return "eof"
+	case errors.As(err, &op):
+		return "network"
+	case errors.As(err, &syntax) || errors.As(err, &field):
+		return "response"
+	case strings.Contains(err.Error(), "empty token"):
+		return "empty_token"
+	}
+	// Anything else by the type at the bottom of the chain, never by its message.
+	root := err
+	for {
+		next := errors.Unwrap(root)
+		if next == nil {
+			break
+		}
+		root = next
+	}
+	name := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' {
+			return r
+		}
+		return -1
+	}, fmt.Sprintf("%T", root))
+	if len(name) > 40 {
+		name = name[:40]
+	}
+	return "other:" + name
 }
 
 func PlayerVerificationURL(raw string) bool {

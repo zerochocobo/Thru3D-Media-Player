@@ -15,7 +15,7 @@ func sync(host: Node3D,video: Node3D,fraction := 1.0) -> bool:
 		detach(); return false
 	if _video!=video or _host!=host:
 		detach(); _video=video; _host=host
-		_saved={"screen_scale":video.screen_scale,"screen_curve":video.screen_curve,"screen_rotation":video.screen_rotation,
+		_saved={"screen_scale":video.screen_scale,"screen_curve":video.screen_curve,"screen_rotation":video.base_screen_rotation,
 			"curve_radius":video.curve_radius,"screen_preset":video.screen_preset,"flat_pose":video.flat_pose,
 			"cinema_enabled":video.cinema.enabled,"front_only":video._surface_front_only,
 			"subtitle_ground_provider":video.subtitle_ground_provider}

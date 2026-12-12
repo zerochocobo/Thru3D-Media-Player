@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -199,6 +203,23 @@ func TestPlayerThunderDeclinedRefreshAsksForSignIn(t *testing.T) {
 	err := (&PlayerThunder{PlayerCredential: PlayerCredential{RefreshToken: "r", DeviceID: strings.Repeat("a", 32)}}).Init(context.Background())
 	if err == nil || strings.Contains(err.Error(), "sign in required") {
 		t.Fatal("other refresh failures stay generic", err)
+	}
+}
+func TestPlayerThunderFailureNamesItsCauseWithoutItsText(t *testing.T) {
+	for want, cause := range map[string]error{
+		"dns":         &net.DNSError{Err: "no such host", Name: "private.example", IsNotFound: true},
+		"refused":     &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
+		"unreachable": &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)},
+		"reset":       &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)},
+		"eof":         io.ErrUnexpectedEOF,
+		"other:errors.errorString": errors.New("private-content https://private.example/?token=secret"),
+	} {
+		playerFixture(t, func(r *http.Request) (string, error) { return "", cause })
+		err := (&PlayerThunder{PlayerCredential: PlayerCredential{RefreshToken: "r", DeviceID: strings.Repeat("a", 32)}}).Init(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "thunder request failed ("+want+")") || strings.Contains(err.Error(), "private") ||
+			strings.Contains(err.Error(), "sign in required") {
+			t.Fatal(want, err)
+		}
 	}
 }
 func TestPlayerThunderRepeatedExpiryStops(t *testing.T) {

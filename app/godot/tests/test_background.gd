@@ -188,15 +188,17 @@ func check_panorama_direction() -> void:
 	viewport.queue_free(); await process_frame
 
 func check_first_run_backgrounds() -> void:
-	# A new install opens in the attic and keeps that as its own choice.
+	# A new install opens in the Christmas cabin and keeps that as its own choice.
 	var fresh := Main.new()
 	fresh.settings_path = folder.path_join("first-run.cfg")
 	root.add_child(fresh)
 	fresh.set_process(false)
 	fresh.report_timer.stop()
-	check(fresh.background.choice == "magic_cottage", "A new install starts in the wizard's attic")
+	check(fresh.background.choice == "christmas_cabin", "A new install starts in the Christmas cabin")
 	var saved := ConfigFile.new()
-	check(saved.load(fresh.settings_path) == OK and saved.get_value("appearance", "background", "") == "magic_cottage", "The attic is written as the new install's own choice")
+	check(saved.load(fresh.settings_path) == OK and saved.get_value("appearance", "background", "") == "christmas_cabin", "The cabin is written as the new install's own choice")
+	check(not fresh.scenery.show_builtin_notice(fresh.recent_menu) and "christmas_cabin" in saved.get_value("ui", "seen_builtin_scenes", []),
+		"New installs do not announce the starting room later")
 	fresh.queue_free()
 	await process_frame
 	# Settings from before the attic, never given a background, keep the grand cinema.
@@ -209,6 +211,7 @@ func check_first_run_backgrounds() -> void:
 	main.set_process(false)
 	main.report_timer.stop()
 	check(main.background.choice == "cinema", "An earlier install without a saved background keeps the grand cinema")
+	check(main.scenery.show_builtin_notice(main.recent_menu), "An earlier installation can discover the new cabin")
 	saved = ConfigFile.new()
 	check(saved.load(main.settings_path) == OK and saved.get_value("appearance", "background", "") == "cinema", "That earlier default is written down, so later defaults cannot move it")
 	var deadline := Time.get_ticks_msec() + 15000
@@ -264,7 +267,12 @@ func _run() -> void:
 	for id in ["dark","morning","night"]:
 		for index in main.scenery_menu._cards.size():
 			if str(main.scenery_menu._cards[index].id)==id:
-				field_tap(main.scenery_menu,main.scenery_menu.CARD+index); break
+				var picker: Node3D = main.scenery_menu
+				var wanted := floori(float(index) / picker.SCENE_COLUMNS)
+				for step in absi(wanted - picker.builtin_page):
+					field_tap(picker, picker.BUILTIN_NEXT if wanted > picker.builtin_page else picker.BUILTIN_PREVIOUS)
+				field_tap(picker, picker.CARD + index)
+				break
 		await settle(main.background)
 		check(main.background.choice==id,"Same-hand ray selects "+id)
 	config.load(main.settings_path)

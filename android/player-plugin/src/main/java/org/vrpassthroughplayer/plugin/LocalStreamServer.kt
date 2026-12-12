@@ -63,6 +63,7 @@ internal class LocalStreamServer : Closeable {
         @Synchronized fun failure(): PlaybackFailure? = cause
     }
     private val diagnostics = ConcurrentHashMap<String, Diagnostics>()
+    private val traces = ConcurrentHashMap<String, ProxyRequestTrace>()
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val pool = Executors.newCachedThreadPool { Thread(it, "QuestStreamServer").apply { isDaemon = true } }
     private val random = SecureRandom()
@@ -86,6 +87,7 @@ internal class LocalStreamServer : Closeable {
         val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
         meters[token] = TransferMeter()
         diagnostics[token] = Diagnostics()
+        traces[token] = ProxyRequestTrace()
         sources[token] = if (source is CloudStreamSource || (source is HttpRangeStreamSource && source.size >= 0) || source.forkable) {
             if (name.endsWith(".iso", true)) IsoReadCache(source, isoMemory) { meters[token]?.add(it) }
             else AdaptiveInterleaveSource(source, meters[token])
@@ -100,8 +102,9 @@ internal class LocalStreamServer : Closeable {
     fun progress(url: String): TransferMeter.Snapshot? = token(url)?.let { meters[it]?.snapshot() }
     fun failure(url: String): PlaybackFailure? = token(url)?.let { diagnostics[it]?.failure() }
     /** Upstream request state of a remote source (OriginReadState), empty for other sources. */
-    fun readState(url: String): Map<String, Long> =
-        token(url)?.let { sources[it]?.readSnapshot()?.filterKeys { key -> key.startsWith("origin_") } } ?: emptyMap()
+    fun readState(url: String): Map<String, Long> = token(url)?.let { key ->
+        (sources[key]?.readSnapshot()?.filterKeys { it.startsWith("origin_") } ?: emptyMap()) + (traces[key]?.snapshot() ?: emptyMap())
+    } ?: emptyMap()
     fun shareReadAhead(url: String) { token(url)?.let { key -> sources[key]?.shareReadAhead { meters[key]?.add(it) } } }
     fun listeningInput(url: String): ListeningInput? {
         val key=token(url) ?: return null
@@ -167,11 +170,11 @@ internal class LocalStreamServer : Closeable {
         val source=sources[parent] ?: return null
         if(closed)return null
         val key=ByteArray(16).also(random::nextBytes).joinToString(""){"%02x".format(it)}
-        sources[key]=source;meters[key]=meters[parent] ?: TransferMeter();diagnostics[key]=Diagnostics()
+        sources[key]=source;meters[key]=meters[parent] ?: TransferMeter();diagnostics[key]=Diagnostics();traces[key]=ProxyRequestTrace()
         return "http://127.0.0.1:${socket.localPort}/$key/${url.substringAfterLast('/')}"
     }
     @Synchronized fun revoke(url: String) { token(url)?.let { key ->
-        meters.remove(key);val source=sources.remove(key);diagnostics.remove(key)
+        meters.remove(key);val source=sources.remove(key);diagnostics.remove(key);traces.remove(key)
         if(source!=null && sources.values.none{it===source})source.close()
     } }
 
@@ -203,6 +206,9 @@ internal class LocalStreamServer : Closeable {
     private fun serve(client: Socket): Unit = client.use {
         var baiduRange: BaiduPlaybackReadTrace.PlayerRange? = null
         var rangeComplete = false
+        var trace: ProxyRequestTrace? = null
+        var traceEnd = -1L
+        var traceNext = -1L
         try {
             client.soTimeout = 30_000
             val input = BufferedInputStream(client.getInputStream())
@@ -245,6 +251,8 @@ internal class LocalStreamServer : Closeable {
             val responseHead = head.append("Connection: close\r\n\r\n").toString().toByteArray()
             if (parts[0] == "HEAD") { output.write(responseHead); return }
             baiduRange = (source as? AdaptiveInterleaveSource)?.baiduPlaybackTrace?.playerRange(start, range.second, end)
+            trace = traces[token]?.also { it.begin(start) }
+            traceEnd = end; traceNext = start
             val opening = diagnostics[token]?.begin() ?: 0
             val opened = try { source.open() } catch (error: Exception) { record(token, source, opening, error); return respond(output, 502, "Bad Gateway") }
             opened.use { reader ->
@@ -259,6 +267,7 @@ internal class LocalStreamServer : Closeable {
                 if (reader !is UpstreamMeteredReader && !source.sharedReadAheadActive) meter?.add(first)
                 output.write(responseHead)
                 output.write(buffer, 0, first); offset += first
+                trace?.sent(first, offset); traceNext = offset
                 baiduRange?.sent(first)
                 while (offset <= end && !closed) {
                     val count = read(token, source, reader, offset, buffer, minOf(buffer.size.toLong(), end - offset + 1).toInt())
@@ -266,6 +275,7 @@ internal class LocalStreamServer : Closeable {
                     if (reader !is UpstreamMeteredReader && !source.sharedReadAheadActive) meter?.add(count)
                     output.write(buffer, 0, count)
                     offset += count
+                    trace?.sent(count, offset); traceNext = offset
                     baiduRange?.sent(count)
                 }
                 output.flush()
@@ -276,6 +286,7 @@ internal class LocalStreamServer : Closeable {
         } finally {
             clients.remove(client)
             baiduRange?.finish(rangeComplete)
+            trace?.finish(traceNext, traceEnd)
         }
     }
 
@@ -332,6 +343,7 @@ internal class LocalStreamServer : Closeable {
         clients.forEach { runCatching { it.close() } }; clients.clear()
         sources.values.distinct().forEach { runCatching { it.close() } }
         diagnostics.clear()
+        traces.clear()
         sources.clear()
         meters.clear()
     }

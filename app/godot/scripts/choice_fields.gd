@@ -162,8 +162,12 @@ func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, heigh
 		var cell := (width - 0.014 * (options.size() - 1)) / options.size()
 		for index in options.size():
 			var option: Dictionary = options[index]
+			var selected := same(row.value, option.value)
 			var target := _button({"kind": "choose", "key": key, "value": option.value}, _option_label(option),
-				Vector2(centre.x - width/2 + cell/2 + index*(cell+0.014), centre.y), Vector2(cell, height), parent, same(row.value, option.value))
+				Vector2(centre.x - width/2 + cell/2 + index*(cell+0.014), centre.y), Vector2(cell, height), parent, selected)
+			var face: MeshInstance3D = menu._buttons.back().node
+			face.material_override.set_shader_parameter("corner_radius", height * 0.5)
+			if selected: menu._style_face(face, menu.Finish.CURRENT_CHOICE)
 			_appearance(option)
 			menu._tips[target] = menu.I18n.t(str(option.get("hint", row.get("hint", ""))))
 	else:

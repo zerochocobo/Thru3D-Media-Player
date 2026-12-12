@@ -80,6 +80,9 @@ const TEXT_TITLE := 20
 const TEXT_PAGE_TITLE := 24
 ## Captions on buttons and rows are set this much larger where the control has room for it.
 const CAPTION_GROW := 1.14
+## Visual roles in menu_surface.gdshader. PLAIN keeps utility quads (swatches,
+## masks, progress, markers) on their own colours and corner rules.
+enum Finish { PLAIN, SHELL, BUTTON, FLOATING, CURRENT_TAB, CURRENT_NAV, CURRENT_CHOICE, FIELD, TRANSPORT }
 const PANEL_RIM := 0.16
 const PANEL_SHEEN := 0.035
 const CONTROL_RIM := 0.07
@@ -171,6 +174,15 @@ var _tooltip_gaze_ms := -1
 const TOOLTIP_GAZE_MARGIN := 0.02
 ## Eye smoothing and overshoot cross the gap between a button and its tip in a few frames.
 const TOOLTIP_GAZE_GRACE_MS := 300
+## A hand's ray is put on a button to read about it; the eyes cross buttons on their way anywhere,
+## and rest on one to pinch it. A tip that came up at once covered the row above before the eyes
+## got there. From a head ray it waits until they have stayed this long.
+const TOOLTIP_GAZE_DWELL_MS := 700
+## Per head-ray hand: the button it is on and since when.
+var _tip_dwell := {}
+## Per head-ray hand: it is on a button the showing tip covers. That button lights and takes the
+## pinch, and its own tip waits: the eyes are reading the one in front of it.
+var _tip_covers := {}
 ## Battery and clock pill under the panel; kept across redraws.
 var device_status: Node3D
 var app_actions := preload("res://scripts/app_actions.gd").new(self)
@@ -303,6 +315,9 @@ func _refresh_theme() -> void:
 	# The tooltip and footer outlive ordinary layouts, so refresh them explicitly.
 	if is_instance_valid(_tooltip): _tooltip.free()
 	_tooltip = null
+	# Disc and capture overlays retain the shell but draw their own footers.
+	if _backdrop.get_meta("menu_original_shader", _backdrop.material_override.shader) == SURFACE:
+		_backdrop.material_override.set_shader_parameter("accent", ACCENT)
 	_redraw_theme()
 	transform = pose
 	_hover = hover
@@ -556,12 +571,17 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		_update_tooltip()
 
 ## Eyes go where the tip appears, so a ray from the head (eye gaze, mouse, head pointing) reading
-## the tip keeps its button hovered instead of hovering what the tip covers. Controller rays keep
-## clicking through the tip as before.
+## the tip keeps its button hovered. Where the tip lies over another button that button is the
+## eyes' as ever (it lights and a pinch clicks it): a tip must not take away what it covers. The
+## tip stays up while they are inside it, until the covered button's own tip is due.
+## Controller rays click through the tip as before.
 func _gaze_button_hit(hand: String, origin: Vector3, direction: Vector3) -> Dictionary:
 	var hit := ray_hit(origin, direction)
 	var tip := _tooltip_gaze_hit(hand, origin, direction)
-	if not tip.is_empty() and (hit.is_empty() or float(tip.distance) <= float(hit.distance) + 0.001): return tip
+	_tip_covers[hand] = not tip.is_empty() and not hit.is_empty() and hit.get("target") != tip.get("target")
+	if tip.is_empty(): return hit
+	if hit.is_empty(): return tip
+	if not (pointer_held.is_valid() and pointer_held.call(hand)): _tooltip_gaze_ms = Time.get_ticks_msec()
 	return hit
 
 ## Not enabled, so no click path can fire from it; the margin covers the gap above the button.
@@ -612,7 +632,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	# Recompute at trigger time. A stale hover or the other hand cannot click.
 	# A pinch while reading a tip neither clicks what the tip covers nor the button it describes.
 	# Decided before the update: a held trigger hides the tip.
-	var reading := tracked and not _tooltip_gaze_hit(hand, origin, direction).is_empty()
+	var reading: bool = tracked and _gaze_button_hit(hand, origin, direction).get("tooltip", false)
 	update_pointer(hand, origin, direction, tracked)
 	if reading: return true
 	var hit := ray_hit(origin, direction) if tracked else {}
@@ -694,6 +714,8 @@ func _set_backdrop(size: Vector2, centre: Vector2 = Vector2.ZERO) -> void:
 		_backdrop.material_override.set_shader_parameter("keep_opacity", false)
 	# Every ordinary layout starts with a panel; embedded pages may opt out afterwards.
 	_backdrop.material_override.set_shader_parameter("surface_color", PANEL)
+	# The backdrop survives a theme change, unlike the controls on it.
+	_style_face(_backdrop, Finish.SHELL)
 	_backdrop.mesh.size = size
 	_backdrop.position = Vector3(centre.x, centre.y, 0)
 	_backdrop.material_override.set_shader_parameter("surface_size", size)
@@ -731,6 +753,8 @@ func _button(target: int, text: String, centre: Vector2, size: Vector2, enabled:
 	var base := ACCENT if primary else TILE
 	var foreground := UiTheme.color("primary_ink") if primary else UiTheme.color("text")
 	var node := _quad(size, Vector3(centre.x, centre.y, 0.002), base, 11)
+	_style_face(node, Finish.BUTTON)
+	node.material_override.set_shader_parameter("corner_radius", minf(0.022, size.y * 0.31))
 	(parent if parent else self).add_child(node)
 	var label := _label(text, Vector3(0, -size.y * 0.26 if not icon.is_empty() else 0, 0.004), TEXT_BODY, node)
 	label.modulate = foreground if enabled else UiTheme.color("disabled_ink")
@@ -887,6 +911,7 @@ func _select_face(button: Dictionary, caption: Label3D, centre: Vector2, size: V
 func _round(target: int, icon: String, centre: Vector2, diameter: float, enabled: bool = true,
 		primary: bool = false, tip: String = "") -> void:
 	_button(target, "", centre, Vector2.ONE * diameter, enabled, icon, primary)
+	_style_face(_buttons.back().node, Finish.FLOATING)
 	_buttons.back().node.material_override.set_shader_parameter("corner_radius", diameter * 0.5)
 	if not tip.is_empty():
 		_tips[target] = tip
@@ -939,6 +964,8 @@ func refresh_session_controls(force: bool = false) -> void:
 	var scenery_ink:=UiTheme.color("label") if state.get("scenery_enabled",true) else UiTheme.color("disabled_ink")
 	_icon("panorama",Vector3(-.053,0,.006),.034,scenery_ink,scenery_button)
 	_label(I18n.t("Scene"),Vector3(.024,0,.006),TEXT_BODY,scenery_button).modulate=scenery_ink
+	if _buttons.back().enabled and state.get("new_scenery", false):
+		_scene_notice_dot(scenery_button, Vector3(.074, .030, .009))
 	_buttons.back().node.material_override.set_shader_parameter("corner_radius", FOOTER_DIAMETER * .5)
 	# Whatever else stands to the right of Scene takes two places; this one comes after them.
 	if state.get("decorating", false):
@@ -1010,6 +1037,16 @@ func refresh_session_controls(force: bool = false) -> void:
 	_update_highlights()
 	composition_layout_changed.emit()
 
+# An unclickable child of the existing control, with a rim for bright thumbnails.
+func _scene_notice_dot(parent: Node3D, at: Vector3) -> void:
+	var rim := _quad(Vector2.ONE * .027, at, PANEL, 16)
+	rim.name = "NewSceneDot"
+	rim.material_override.set_shader_parameter("corner_radius", .0135)
+	parent.add_child(rim)
+	var dot := _quad(Vector2.ONE * .020, Vector3(0, 0, .001), ACCENT, 17)
+	dot.material_override.set_shader_parameter("corner_radius", .010)
+	rim.add_child(dot)
+
 func _footer_button(target: int, icon: String, centre: Vector2, active: bool, enabled: bool, tip: String) -> void:
 	_round(target, icon, centre, FOOTER_DIAMETER, enabled, active, tip)
 	var button: Dictionary = _buttons.back()
@@ -1052,6 +1089,27 @@ func _icon(key: String, location: Vector3, size: float, color: Color, parent: No
 	if parent == self: _decorations.append(node)
 	return node
 
+func _style_face(node: MeshInstance3D, role: Finish) -> void:
+	node.material_override.set_shader_parameter("finish", role)
+	if role in [Finish.SHELL, Finish.CURRENT_TAB, Finish.CURRENT_NAV, Finish.CURRENT_CHOICE, Finish.TRANSPORT]:
+		node.material_override.set_shader_parameter("accent", ACCENT)
+
+## Inactive tabs share the panel, like _glyph. The normal highlight pass still
+## gives the whole button its hover colour and restores its resting appearance.
+func _tab_face(current: bool) -> void:
+	var button: Dictionary = _buttons.back()
+	if current:
+		_style_face(button.node, Finish.CURRENT_TAB)
+		var label: Label3D = button.node.get_child(0)
+		if ui_bold_font().get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size < button.rect.size.x - 0.025:
+			label.font = ui_bold_font()
+	else:
+		_quiet_face(button)
+
+func _quiet_face(button: Dictionary) -> void:
+	button.base_color = Color(TILE, 0.0)
+	button.node.material_override.set_shader_parameter("surface_color", button.base_color)
+
 func _quad(size: Vector2, location: Vector3, color: Color, priority: int) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mesh := QuadMesh.new()
@@ -1073,6 +1131,8 @@ func _quad(size: Vector2, location: Vector3, color: Color, priority: int) -> Mes
 	elif not Color(color, 1.0).is_equal_approx(Color(PANEL, 1.0)):
 		surface.set_shader_parameter("rim", CONTROL_RIM)
 	node.material_override = surface
+	if priority == 10 and Color(color, 1.0).is_equal_approx(Color(PANEL, 1.0)):
+		_style_face(node, Finish.SHELL)
 	_apply_overlay_node(node)
 	return node
 
@@ -1254,8 +1314,19 @@ func _update_tooltip() -> void:
 	# Cheap checks first: only a hovered button's tip is translated (same result, far less work).
 	# A hand holding its trigger is using the control under it, not reading about it.
 	var hovered_targets: Array = []
+	var now := Time.get_ticks_msec()
 	for hand in _hover:
-		if not pointer_held.is_valid() or not pointer_held.call(hand): hovered_targets.append(_hover[hand])
+		if pointer_held.is_valid() and pointer_held.call(hand): continue
+		if bool(head_pointers.get(hand, false)):
+			if _tip_covers.get(hand, false): _tip_dwell.erase(hand); continue
+			var dwell: Dictionary = _tip_dwell.get(hand, {})
+			if dwell.get("target") != _hover[hand]:
+				dwell = {"target": _hover[hand], "since": now}; _tip_dwell[hand] = dwell
+			# The tip already up for this button stays; a new one waits for the eyes to settle.
+			var showing: bool = is_instance_valid(_tooltip) and _tooltip.visible and _tooltip_owner.get("target") == _hover[hand]
+			if not showing and now - int(dwell.since) < TOOLTIP_GAZE_DWELL_MS: continue
+		else: _tip_dwell.erase(hand)
+		hovered_targets.append(_hover[hand])
 	for button in _buttons:
 		if not hovered_targets.has(button.target) or not (button.enabled or button.get("hover_disabled", false)): continue
 		if not button.node.is_visible_in_tree(): continue
@@ -1264,7 +1335,6 @@ func _update_tooltip() -> void:
 			shown = button
 			tip = candidate
 			break
-	var now := Time.get_ticks_msec()
 	if shown.is_empty():
 		if not _tooltip_gaze_grace(now): _hide_tooltip()
 		return

@@ -1,6 +1,7 @@
 {
   "name": "desert_tent",
   "view": "desert_tent",
+  "landscape": true,
   "own_light": true,
   "kinds": {
     "Canopy stripes": "fabric",

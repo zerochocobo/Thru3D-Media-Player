@@ -282,6 +282,9 @@ func _scenery_modal_routes() -> void:
 func _select_scene_backdrop(choice: String) -> void:
 	var menu: Node3D=main.scenery_menu
 	var card: int=menu._cards.find_custom(func(item): return item.id==choice)
+	var wanted := floori(float(card) / menu.SCENE_COLUMNS)
+	for i in absi(wanted - menu.builtin_page):
+		_click_scene_target(menu.BUILTIN_NEXT if wanted > menu.builtin_page else menu.BUILTIN_PREVIOUS)
 	_click_scene_target(menu.CARD+card)
 	var deadline:=Time.get_ticks_msec()+20000
 	while not main.scenery._pending.is_empty() and Time.get_ticks_msec()<deadline: await process_frame
@@ -651,6 +654,7 @@ func _curve_routes(full_screen: Transform3D, preferences: Dictionary) -> void:
 	main._on_playback_adjustment("screen_curve", 180)
 	check(is_equal_approx(main.video._curve_radius(), 24.0) and main.video.screen_curve <= rad_to_deg(32.0 / 24.0), "Continuous cinema preview cannot exceed the old Full curve")
 	main.player_menu.visible = true; main.player_menu._adjustment = "screen"; main.player_menu.refresh()
+	main.player_menu._activate(main.player_menu.SCREEN_SHAPE_GROUP)
 	var curve_row: Dictionary = main.player_menu._adjust_rows[main.player_menu.SCREEN_CURVE_SLIDER]
 	var curve_knob: Object = curve_row.knob
 	main._set_cinema_picture_size(0.4)

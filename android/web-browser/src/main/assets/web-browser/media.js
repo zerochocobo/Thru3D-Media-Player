@@ -1067,6 +1067,9 @@
     Thru3DDouyin.installVideoCanvasBypass(window);
     Thru3DDouyin.installAudioGraphBypass(window);
   }
+  // Youku reads the touch marker while its player boots; the policy reply that allows hiding it
+  // (a Widevine certificate is already on the headset) arrives before the player's scripts load.
+  let youkuTouchHidden = false;
   let douyinDiagnostics = false, douyinObservation = {};
   let douyinApiPaths = [], douyinDomAt = 0, douyinDomPage = '', douyinDom = {};
   const douyinDomCounts = () => {
@@ -1908,6 +1911,7 @@
       tedActionEnabled=ted;
       if(ted!==tedEnabled){tedEnabled=ted;tedCapture={};network=[];networkContext(true);changed();}
       const redbull=message.redbull===true&&typeof Thru3DRedBull!=='undefined'&&Thru3DRedBull.documentPage(location.href);
+      if (message.youku_desktop === true && !youkuTouchHidden && typeof Thru3DYouku !== 'undefined') youkuTouchHidden = Thru3DYouku.hideTouch(window);
       redbullPreferAvc = message.redbull_prefer_avc === true;
       if (redbullPreferAvc && !redbullAvcInstalled && typeof Thru3DRedBull !== 'undefined') {
         redbullAvcInstalled = Thru3DRedBull.installAvcPreference(() => redbullPreferAvc && !closed);

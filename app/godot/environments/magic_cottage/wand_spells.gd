@@ -55,6 +55,7 @@ func clear_magic() -> void:
 	elapsed = 0.
 	ready_at = 0.
 	expires_at = DURATION
+	if raid: raid.clear_draw()
 	raid = null
 	marks.clear()
 	tips.clear(); bare.clear()
@@ -107,7 +108,8 @@ func contact(origin: Vector3, dir: Vector3, models: Node3D) -> Dictionary:
 func cast(hand: String, origin: Vector3, dir: Vector3, models: Node3D) -> void:
 	if elapsed < ready_at: return
 	ready_at = elapsed+.28
-	track(hand,origin,dir)
+	# Press can arrive between two aim updates. Keep the tip hidden for head rays.
+	track(hand,origin,dir,not bare.has(hand))
 	var hit := contact(origin,dir,models)
 	var m := Mark.new()
 	m.hand = hand
@@ -195,12 +197,18 @@ func step(delta: float, broth: Vector3) -> void:
 		if elapsed < .85:
 			var u := elapsed/.85
 			var arc := broth.lerp(tip,u)+Vector3.UP*sin(PI*u)*.65
-			bead(arc,.05,tint)
-			bead(arc+Vector3.UP*.05,.018,IVORY)
+			glint(arc,.20,tint)
+			for j in 9:
+				var t := maxf(0.,u-(j+1)*.021)
+				var last := broth.lerp(tip,t)+Vector3.UP*sin(PI*t)*.65
+				streak(arc,last,.094*(1.-j/9.),Color(tint,1.-j/10.),.094*(1.-(j+1)/9.))
+				arc = last
 		var fade := clampf((expires_at-elapsed)/2.,0.,1.)
+		halo(tip,.108*fade,Color(tint,.63))
 		for i in 3:
 			var a := elapsed*3.4+TAU*i/3.
-			bead(tip+Vector3(cos(a),sin(a*1.6)*.5,sin(a))*.026,.009*fade,tint)
+			var at := tip+Vector3(cos(a),sin(a*1.6)*.5,sin(a))*.029
+			glint(at,(.022+.009*sin(a*2.))*fade,tint)
 	for m in marks: m.time = minf(m.time+delta,m.lifespan)
 	for i in marks.size():
 		var m := marks[i]
@@ -234,15 +242,25 @@ func fire(m: Mark) -> void:
 		var p := m.origin.lerp(m.point,m.time/m.flight)
 		sound.follow(m.flight_voice,p)
 		var axes := Basis(Quaternion(Vector3.UP,dir))
-		jewel(p,Vector3(.076,.125,.076),IVORY,axes)
-		halo(p,.54,EMBER)
+		# The hot wake rolls around its flight path. Shorter flames peel off and cool.
+		halo(p,.68,EMBER)
+		streak(p+dir*.09,p-dir*.23,.22,Color(GOLD,.82),.03)
+		glint(p,.23,Color(IVORY,.67))
 		for i in 6:
-			var a := m.time*14.+i*TAU/6.
-			var radial := axes*Vector3(cos(a),0,sin(a))
-			var root := p+radial*.064
-			var tip := p-dir*(.21+.12*(.5+.5*sin(a*3.+m.time*5.)))+radial*.10
-			wing(root-dir*.015,root+axes.x*.053,tip,GOLD if i%2 else EMBER)
-			halo(root-dir*.095,.16,GOLD)
+			var a := m.time*9.+i*2.4
+			var length := .42+.32*sin(i*3.74+m.time*6.)
+			var previous := p+dir*.048+axes*Vector3(cos(a),0,sin(a))*.052
+			for j in 6:
+				var u := (j+1)/6.
+				var turn := a-u*2.2
+				var radial := axes*Vector3(cos(turn),0,sin(turn))
+				var radius := .055+.034*sin(PI*u)
+				var next := p-dir*(u*length-.066)+radial*radius+Vector3.UP*.12*u*u
+				var hue := GOLD.lerp(Color("ff3b0b"),sqrt(u))
+				streak(previous,next,.153*(1.-u+.16),Color(hue,.78-u*.34),.153*(1.-u))
+				previous = next
+			var ember := p-dir*length+(previous-p)*.33
+			streak(ember,ember-dir*.062,.027,Color(GOLD,.78),.001)
 		return
 	if not m.arrived:
 		m.arrived = true
@@ -251,45 +269,69 @@ func fire(m: Mark) -> void:
 		sound.cue("fire_impact",m.point,-4.,1.,2)
 	var t := clampf((m.time-m.flight)/.8,0.,1.)
 	var center := m.point+m.frame.z*.07
-	halo(center,(1.-t)*.88,GOLD)
-	hoop(center,m.frame.z,.10+.65*t,EMBER.lerp(Color("#512438"),t))
-	for i in 12:
-		var a := i*TAU/12.
-		var ray := m.frame*Vector3(cos(a),sin(a),.24+.4*absf(sin(i*3.)))
-		var p := center+ray*(.10+.74*t)-Vector3.UP*.23*t*t
-		line(p,p+ray*(1.-t)*.13,.014*(1.-t),GOLD)
-		bead(p,.032*(1.-t),IVORY)
+	halo(center,1.36,Color(EMBER,(1.-t)*(1.-t)))
+	wave(center,m.frame,.10+.65*sqrt(t),Color(EMBER,.62*(1.-t)))
+	for i in 28:
+		var a := i*2.39996
+		var ray := m.frame*Vector3(cos(a),sin(a),.28+.43*absf(sin(i*3.)))
+		var speed := 1.02+.69*sin(i*8.15)
+		var p := center+ray*(.058+t*speed)-Vector3.UP*.63*t*t
+		var velocity := ray*speed-Vector3.UP*1.26*t
+		var shine := (1.-t)*(.78+.22*cos(i*3.2+14.*t))
+		streak(p,p-velocity*.13,.081*shine,Color(GOLD.lerp(EMBER,t),shine),0.)
+		glint(p,.095*shine,Color(IVORY,shine))
 	flash = maxf(flash,1.-t)
 
 func frost(m: Mark) -> void:
-	var size := .49*minf(1.,m.time*1.8)*clampf(m.lifespan-m.time,0.,1.)
+	var age := minf(1.,m.time*1.8)
+	var fade := clampf(m.lifespan-m.time,0.,1.)
+	var size := .49*age*fade
+	halo(m.point,.95*fade,Color(ICE,.56))
 	for i in 6:
-		var a := i*TAU/6.
+		var a := i*TAU/6.+.16
 		var ray := m.frame*Vector3(cos(a),sin(a),0)
 		var side := m.frame.z.cross(ray)
-		line(m.point,m.point+ray*size,.012,ICE)
-		for j in range(1,4):
-			var fork := m.point+ray*size*j*.22
-			for sign_x in [-1.,1.]:
-				line(fork,fork+(ray+side*sign_x)*size*(.22-.032*j),.007,IVORY)
-	bead(m.point,.043,IVORY)
+		var tip := m.point+ray*size
+		streak(m.point,tip,.074*fade,Color(ICE,.75),.028*fade)
+		glint(tip,.09*(.85+.35*sin(3.*m.time+i))*fade,ICE)
+		for sign_x: float in [-1.,1.]:
+			var elbow := m.point+(ray*.34+side*.092*sign_x)*size
+			wing(m.point,elbow,m.point+ray*.62*size,Color("699ec3") if sign_x<0 else Color("b4d9ee"))
+			for j in range(1,4):
+				var along := j*.244
+				var fork := m.point+ray*.49*fade*along
+				var growth := clampf((age-along)*5.,0.,1.)
+				var end := fork+(ray*.76+side*sign_x)*growth*.49*(.31-.042*j)*fade
+				streak(fork,end,.061*fade,ICE,.004)
+				if j==1 and growth>0.:
+					streak(end.lerp(fork,.47),end+ray*.044*growth*fade,.032*fade,ICE,.001)
+	glint(m.point,.34*fade,Color("e7feff"))
 
 func bolt(a: Vector3,b: Vector3,side: Vector3,seed_value: int,width: float) -> void:
 	var prev := a
-	for i in range(1,8):
-		var t := i/7.
-		var jag := sin(i*2.43+float(seed_value))*.17
-		var next := a.lerp(b,t)+side*sin(t*PI)*jag
-		line(prev,next,width*.68,Color("#e4dbff"))
-		halo(next,width*7.,Color("#a78dff"))
-		if i in [2,5]:
-			var twig:=next+(next-prev)*.37-side*signf(jag)*.15
-			line(next,twig,width*.35,Color("#b9afff"))
+	var segments := 17 if a.distance_to(b)>1.5 else 9
+	var scale := minf(.21,a.distance_to(b)*.16)
+	var across := a.direction_to(b).cross(side)
+	for i in range(1,segments+1):
+		var t := float(i)/segments
+		var pulse := seed_value*3.29+i*2.43
+		var jag := (.63*sin(pulse)+.37*cos(i*7.29+seed_value))*scale
+		var next := a.lerp(b,t)+(side*jag+across*(cos(pulse*.48)*scale*.69))*sin(t*PI)
+		var thickness := width*(1.1-.52*t)
+		streak(prev,next,thickness,Color("a189ff"),thickness*.91)
+		streak(prev,next,thickness*.27,Color("e6f6ff"))
+		if i%4 == 2:
+			var twig := next+(next-prev)*.33-side*signf(jag)*scale
+			streak(next,twig,thickness*.45,Color("c3adff"),thickness*.16)
+			streak(twig,twig+(b-next)*.12+across*(.065*sin(pulse)),thickness*.19,ICE,.001)
 		prev = next
 
 func lightning(m: Mark) -> void:
-	var width := .024*clampf(1.-m.time/m.lifespan,0.,1.)
+	var strength := clampf(1.-m.time/m.lifespan,0.,1.)
+	var width := .123*strength
 	var phase := mini(2,int(m.time*8.))
+	halo(m.point,.63*strength,Color("8667ff"))
+	glint(m.point,.35*strength,IVORY)
 	bolt(m.origin,m.point,m.frame.y,phase,width)
 	for i in range(1,m.forks.size()):
 		bolt(m.forks[i-1],m.forks[i],m.frame.y,phase+i,width*.86)
@@ -298,45 +340,67 @@ func lightning(m: Mark) -> void:
 		var a := TAU*i/3.+.52
 		var end := m.point+m.frame*Vector3(cos(a)*.74,sin(a)*.74,.11)
 		bolt(m.point,end,m.frame.x,phase+i+2,width*.65)
-		bead(end,width*2.,IVORY)
+		glint(end,width,ICE)
 
 func bell(m: Mark) -> void:
 	var hook := m.point+m.frame.z*.16
-	line(m.point,hook,.014,GOLD)
+	line(m.point,hook,.008,GOLD)
 	var pivot := Basis(Vector3.FORWARD,.30*sin(m.time*12.)*exp(-2.*m.time))
 	var scale_factor := minf(1.,(m.lifespan-m.time)*3.)
-	line(hook,hook+pivot*Vector3.DOWN*.12,.009,IVORY)
+	line(hook,hook+pivot*Vector3.DOWN*.12,.006,IVORY)
 	var shell := hook+pivot*Vector3.DOWN*.24
 	form(BELL,shell,pivot,Vector3.ONE*.16*scale_factor,GOLD)
-	bead(shell+pivot*Vector3.DOWN*.095,.037*scale_factor,IVORY)
-	if m.time < .8: hoop(shell,Vector3.UP,.16+.24*m.time,Color("#f1d49a"))
+	hoop(shell+pivot*Vector3.UP*.143,pivot.z,.026*scale_factor,GOLD)
+	var hammer := shell+pivot*Vector3.DOWN*.095+Vector3.RIGHT*.028*sin(m.time*15.)*exp(-m.time)
+	bead(hammer,.032*scale_factor,IVORY)
+	halo(hammer,.29*scale_factor,Color(GOLD,.65))
+	for i in 3:
+		var t := (m.time-i*.27)/1.45
+		if t <= 0. or t >= 1.: continue
+		wave(hammer,Basis(Vector3.RIGHT,-1.24),.13+.33*t,Color(GOLD,.74*(1.-t)))
+		for side: float in [-1.,1.]:
+			glint(hammer+Vector3(side*(.13+t*.31),t*.22,0),.1*(1.-t),IVORY)
 
 func rose(m: Mark) -> void:
-	var growth := clampf(m.time*.91,0.,1.)*clampf(m.lifespan-m.time,0.,1.)
-	for branch in [-1.,1.]:
+	var fade := clampf(m.lifespan-m.time,0.,1.)
+	var growth := clampf(m.time*1.22,0.,1.)*fade
+	for branch: float in [-1.,1.]:
 		var prev := m.point
-		for j in range(1,9):
-			var t := minf(j/8.,growth)
-			var p := m.point+m.frame*Vector3(branch*(.22*t+.06*sin(t*7.)),.86*t,.065*sin(t*PI))
-			line(prev,p,.013,JADE)
-			if j/8.>growth: break
-			var leaf := m.frame.rotated(m.frame.z,branch*(.8 if j%2 else -.8))
-			jewel(p,Vector3(.028,.067,.012),JADE,leaf)
-			if j in [4,7,8]:
-				for k in 5:
-					var a := k*TAU/5.
-					bead(p+m.frame*Vector3(cos(a)*.037,sin(a)*.037,.025),.032,Color("#e77796"))
-				bead(p+m.frame.z*.055,.022,GOLD)
+		for j in range(1,17):
+			var t := minf(j/16.,growth)
+			var reach := .24*t + .086*sin(t*8.) + .016*t*sin(2.*m.time+t*8.)
+			var p := m.point+m.frame*Vector3(branch*reach,(.79+branch*.052)*t,.081*sin(t*PI))
+			line(prev,p,.009-.005*t,JADE.darkened(.27*t))
+			if j/16.>growth: break
+			if j%2 == 0:
+				var leaf := m.frame.rotated(m.frame.z,branch*(.86 if j%4 else -.84))
+				jewel(p+leaf.y*.046,Vector3(.028,.067,.008)*fade,JADE,leaf)
+				streak(p,p+leaf.y*.105,.012*fade,Color("b9e078"),0.)
+			if j in [5,11,16]:
+				var bloom := smoothstep(t-.06,t+.27,m.time*1.22)*fade
+				var size := (.084+.032*t)*bloom
+				var petals := m.frame.rotated(m.frame.z,t*2.+branch*.27+.15*sin(m.time*2.))
+				form(BLOOM,p,petals,Vector3.ONE*size,Color.WHITE if j != 11 else Color("ffb2b6"))
+				glint(p+m.frame.z*size,.093*bloom,GOLD)
+				halo(p,.29*bloom,Color(Color("ff538c"),.43))
 			prev = p
+		for i in 4:
+			var drift := fposmod(m.time*.37+i*.25,1.)
+			var pos := m.point+m.frame*Vector3(branch*(.19+.15*sin(drift*5.+i)),growth*drift,.15)
+			glint(pos,.072*fade*sin(PI*drift),Color("ffb59d"))
 
 func star(m: Mark,index: int) -> void:
-	var pulse := .043+.007*sin(elapsed*3.+index)
-	bead(m.point,pulse,IVORY)
-	for axis in [m.frame.x,m.frame.y]:
-		line(m.point-axis*pulse*1.8,m.point+axis*pulse*1.8,.009,ICE)
+	var pulse := .34+.058*sin(elapsed*3.+index)
+	glint(m.point,pulse,IVORY)
+	halo(m.point,pulse*1.3,Color("639bff"))
+	for i in 4:
+		var a := i*PI*.5+PI*.25
+		streak(m.point,m.point+m.frame*Vector3(cos(a),sin(a),0)*pulse*.21,.023,Color(ICE,.7),0.)
 	if index>0:
 		var prev := marks[index-1].point
-		line(prev,prev.lerp(m.point,minf(1.,m.time*4.)),.010,Color("#72afd0"))
+		var end := prev.lerp(m.point,minf(1.,m.time*4.))
+		streak(prev,end,.038,Color(Color("72bcff"),.79))
+		glint(prev.lerp(end,fposmod(m.time*.54,1.)),.066,IVORY)
 
 func vortex(m: Mark) -> void:
 	var size := clampf(m.time*3.,0.,1.)*clampf(m.lifespan-m.time,0.,1.)
@@ -347,18 +411,27 @@ func vortex(m: Mark) -> void:
 		var radius := (.08+level*.34)*size
 		var p := base+Vector3(cos(a)*radius,(level-.35)*.81*size,sin(a)*radius)
 		var axes := Basis(Vector3.UP,-a)*Basis(Vector3.RIGHT,.4+sin(a)*.55)*Basis(Vector3.FORWARD,.3)
-		form(PAPER,p,axes,Vector3(.13,.18,.13)*size,IVORY if i%3 else GOLD)
-		line(p-axes.x*.041,p+axes.x*.041,.004,Color("#856041"))
+		var scale_factor := size*smoothstep(0.,.12,level)*(1.-smoothstep(.85,1.,level))
+		form(PAPER,p,axes,Vector3(.15,.215,.16)*scale_factor,IVORY if i%3 else GOLD)
+		glint(p+axes.x*.072,.083*scale_factor,IVORY)
+	for k in 2:
+		var prev := base
+		for j in 19:
+			var u := j/18.
+			var a := m.time*2.88+k*PI+u*7.8
+			var p := base+Vector3(cos(a)*(.08+u*.34),(u-.35)*.81,sin(a)*(.08+u*.34))*size
+			if j: streak(prev,p,.039*size,Color(GOLD,.48*sin(PI*u)))
+			prev = p
 
 func gate(m: Mark,index: int) -> void:
 	var p := m.point+m.frame.z*.05
 	var opening := clampf(m.time*3.,.02,1.)
-	var color := JADE if index==0 else GOLD
-	hoop(p,m.frame.z,.30*opening,color)
-	hoop(p,m.frame.z,.24*opening,IVORY)
+	var color := Color("44efc2") if index==0 else Color("ffb963")
+	wave(p,m.frame,.32*opening,color,elapsed*.74*(1. if not index else -1.),true)
 	for i in 6:
 		var a := elapsed*.7+i*TAU/6.
-		bead(p+m.frame*Vector3(cos(a),sin(a),0)*.27*opening,.023,color)
+		var rim := p+m.frame*Vector3(cos(a),sin(a),0)*.315*opening
+		glint(rim,(.09+.047*sin(i+elapsed*3.))*opening,color)
 	if marks.size()!=2: return
 	# The same moth dives into the first mouth and emerges from the second.
 	for i in 3:
@@ -367,11 +440,12 @@ func gate(m: Mark,index: int) -> void:
 		var t := 1.-2.*phase if index==0 else (phase-.5)*2.
 		var a := t*4.+i*2.
 		var pos := p+m.frame*Vector3(cos(a)*t*.36,sin(a*1.4)*t*.23,.67*t)
+		halo(pos,.17,Color(GOLD,.78))
+		jewel(pos,Vector3(.009,.041,.012),GOLD,m.frame)
 		for sign_x in [-1.,1.]:
 			var axes := m.frame.rotated(m.frame.y,sign_x*.65*sin(elapsed*20.+i))
-			var tip := pos+axes*Vector3(sign_x*.085,.048,0)
-			wing(pos,tip,pos+axes*Vector3(sign_x*.047,-.024,0),IVORY)
-			wing(pos,pos+axes*Vector3(sign_x*.047,-.024,0),pos+axes*Vector3(sign_x*.026,-.054,0),GOLD)
+			jewel(pos+axes*Vector3(sign_x*.048,.024,0),Vector3(.057,.034,.006),IVORY,axes.rotated(axes.z,sign_x*.56))
+			jewel(pos+axes*Vector3(sign_x*.032,-.033,0),Vector3(.036,.024,.005),GOLD,axes.rotated(axes.z,-sign_x*.69))
 
 func fish(m: Mark) -> void:
 	var pos := m.guide
@@ -388,53 +462,25 @@ func fish(m: Mark) -> void:
 	var up := Vector3.RIGHT if absf(forward.y)>.98 else Vector3.UP
 	koi(pos,Basis.looking_at(forward,up),m.time*1.7+float(m.hand.length()))
 
-## A koi about 34 cm long: a spine of five segments that ripples from head to tail, orange and ivory
-## patches, a dorsal fin, beating side fins, a forked veil tail, eyes, barbels and a few bubbles.
+## One continuous skin and a travelling wave. No per-frame mesh rebuild.
 func koi(pos: Vector3, axes: Basis, phase: float) -> void:
-	const LENGTHS := [.070,.075,.070,.060,.050]
-	const WIDTHS := [.048,.055,.050,.039,.024]
-	const BODY := [Color("#f2803a"),Color("#ef7432"),Color("#f07c36"),Color("#f38f44"),Color("#f5a352")]
-	var swim := elapsed*9.+phase
-	var spine: Array[Vector3] = [pos-axes.z*.16]
-	for k in LENGTHS.size():
-		var sway := .55*sin(swim-k*.95)*pow((k+1.)/LENGTHS.size(),1.4)
-		var heading := axes.rotated(axes.y,sway)
-		spine.append(spine[k]+heading.z*float(LENGTHS[k]))
-	for k in LENGTHS.size():
-		var a: Vector3 = spine[k]
-		var b: Vector3 = spine[k+1]
-		var along := (b-a).normalized()
-		var side := axes.y.cross(along).normalized()
-		var basis := Basis(side,axes.y,along)
-		jewel((a+b)*.5,Vector3(WIDTHS[k],WIDTHS[k]*1.22,float(LENGTHS[k])*.95),BODY[k],basis)
-		# Ivory patches lie over the back of the second and fourth segments, as on a kohaku.
-		if k in [1,3]:
-			jewel((a+b)*.5+axes.y*float(WIDTHS[k])*.38+side*.006*(k-2),Vector3(WIDTHS[k]*.86,WIDTHS[k]*.80,float(LENGTHS[k])*.70),Color("#fff3e2"),basis)
-	var head: Vector3 = spine[0]
-	var nose := head-axes.z*.035
-	jewel(head+axes.y*.012-axes.z*.008,Vector3(.040,.038,.040),Color("#d8462a"),axes)
-	for s: float in [-1.,1.]:
-		bead(head+axes.x*.038*s+axes.y*.018,.010,Color("#25182b"))
-		line(nose+axes.x*.012*s,nose+axes.x*.045*s+axes.z*.030-axes.y*.018,.0025,IVORY)
-		# Side fins open and close against the body.
-		var beat := .5+.5*sin(elapsed*6.+phase+s)
-		var root: Vector3 = spine[1]+axes.x*.045*s-axes.y*.020
-		wing(root,root+axes.z*.055,root+(axes.x*s*(.035+.035*beat)+axes.z*.030-axes.y*.030),Color(1.,.86,.70))
-	# Dorsal fin along the back from the second to the fourth segment.
-	var back := axes.y*.062
-	wing(spine[1]+back*.9,spine[3]+back*.7,spine[2]+back*1.75,Color(1.,.80,.60))
-	# The veil tail spreads into two lobes that trail the last segment's sway.
-	var tail: Vector3 = spine[spine.size()-1]
-	var trail := (tail-spine[spine.size()-2]).normalized()
-	var flare := axes.y.cross(trail).normalized()*.025*sin(swim-5.)
-	for s: float in [-1.,1.]:
-		var tip := tail+trail*.115+axes.y*.068*s+flare
-		wing(tail,tip,tail+trail*.075+axes.y*.016*s,Color(1.,.93,.82))
-		wing(tail,tip,tail+trail*.045+axes.y*.050*s,Color(1.,.70,.45))
-	halo((head+tail)*.5,.30,Color("#ffb066"))
-	for i in 4:
-		var u := fposmod(elapsed*.9+i*.25+phase,1.)
-		bead(tail+trail*(.03+.10*u)+Vector3.UP*.16*u+axes.x*.02*sin(i*2.3),.007*(1.-u)+.002,Color("#bfe9ff"))
+	var cycle := elapsed*9.+phase
+	var index := counts[FISH_BODY]
+	if index >= LIMITS[FISH_BODY]: return
+	form(FISH_BODY,pos,axes,Vector3.ONE,Color.WHITE)
+	batches[FISH_BODY].set_instance_custom_data(index,Color(fposmod(cycle/TAU,1.),0.,0.))
+	for side: float in [-1.,1.]:
+		var eye := pos+axes*Vector3(.043*side,.012,-.161)
+		bead(eye,.009,Color("23172b"))
+		bead(eye+axes*Vector3(.006*side,.003,-.003),.003,IVORY)
+		var nose := pos+axes*Vector3(.017*side,-.008,-.19)
+		line(nose,nose+axes*Vector3(.029*side,-.022,.027),.002,IVORY)
+	halo(pos,.41,Color(GOLD,.45))
+	var tail := pos+axes*Vector3(.067*sin(cycle-5.8),0,.25)
+	for i in 8:
+		var u := fposmod(elapsed*.84+i*.125+phase,1.)
+		var p := tail+axes*Vector3(.037*sin(i*3.2),.017*cos(i*2.),.04+.32*u)+Vector3.UP*.19*u
+		glint(p,.048*(1.-u),Color(ICE,1.-u))
 
 func moon(m: Mark) -> void:
 	var t := clampf(m.time/m.lifespan,0.,1.)
@@ -446,12 +492,20 @@ func moon(m: Mark) -> void:
 	if not outbound and not m.arrived: sweep_moon(m,m.point)
 	sweep_moon(m,p)
 	var axes := m.frame.rotated(m.frame.z,elapsed*5.)
-	var prev := Vector3.ZERO
-	for i in 13:
-		var a := lerpf(-2.23,2.23,i/12.)
-		var curr := p+axes*Vector3(cos(a)*.15,sin(a)*.15,0)
-		if i: line(prev,curr,.011+.025*sin(i*PI/13.),IVORY)
-		prev = curr
+	form(CRESCENT,p,axes,Vector3.ONE,Color.WHITE)
+	halo(p+axes.x*.117,.39,Color(GOLD,.63))
+	for s: float in [-1.,1.]:
+		var prev := p+axes*Vector3(-.088,.114*s,0)
+		glint(prev,.116,IVORY)
+		for i in range(1,10):
+			var age := maxf(0.,t-i*.012)
+			var along := 2.*age if age<.5 else (age-.5)*2.
+			var offset := m.frame.x*(.52*sin(PI*along))
+			var center := m.origin.lerp(m.point,along)+offset if age<.5 else m.point.lerp(returning_to,along)-offset
+			var frame := m.frame.rotated(m.frame.z,(elapsed-(t-age)*m.lifespan)*5.)
+			var at := center+frame*Vector3(-.088,.114*s,0)
+			streak(prev,at,.044,Color(IVORY,1.-i*.1),.034)
+			prev = at
 	if not outbound and not m.arrived:
 		m.arrived=true
 		sound.cue("moon_return",m.point,-7.)

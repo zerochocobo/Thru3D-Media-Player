@@ -85,5 +85,8 @@ func run() -> void:
 		print("Captured ",key," ",title.text)
 	chapters.close()
 	stage.queue_free()
-	await process_frame
+	# Stills step the simulation without yielding to the mixer. Give it time to
+	# release the last two cues without adding any frames to Movie Maker output.
+	if stills: await create_timer(.18).timeout
+	else: await process_frame
 	quit()

@@ -34,4 +34,22 @@ class LayerAlphaPolicyTest {
         assertFalse(spacePro("20261128140327", "0"))
         assertFalse(LayerAlphaPolicy.allowed("Oculus", "oculus", "eureka", "51154110173600510", "0"))
     }
+
+    @Test fun picoHeadsetsBeforeThe4UltraLeaveTheLayerForTheEyeBuffers() {
+        for (sdk in listOf(29, 32, 33)) {
+            assertFalse(LayerAlphaPolicy.allowed("Pico", "Pico", "PICOA8110", "5.13.7", sdk = sdk))
+            assertFalse(LayerAlphaPolicy.picture("Pico", "Pico", "PICOA8110", "5.13.7"))
+        }
+        assertTrue(LayerAlphaPolicy.allowed("Pico", "Pico", "sparrow", "5.14.0", sdk = 34))
+        assertTrue(LayerAlphaPolicy.allowed("Oculus", "oculus", "hollywood", "5115", sdk = 32)) // Quest 2
+        assertTrue(LayerAlphaPolicy.allowed("Pico", "Pico", "PICOA8110", "5.13.7", "1", 29))
+    }
+
+    @Test fun onlySpaceProsDecemberSystemTakesItsOwnPicture() {
+        assertTrue(LayerAlphaPolicy.picture("Pico", "Pico", "swan", "20261204022939"))
+        assertFalse(LayerAlphaPolicy.picture("Pico", "Pico", "swan", "20261128140327"))
+        assertFalse(LayerAlphaPolicy.picture("Oculus", "oculus", "eureka", "51154110173600510"))
+        assertTrue(LayerAlphaPolicy.picture("Oculus", "oculus", "eureka", "51154110173600510", "0"))
+        assertFalse(LayerAlphaPolicy.picture("Pico", "Pico", "swan", "20261204022939", "1"))
+    }
 }

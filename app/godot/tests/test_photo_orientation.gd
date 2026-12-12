@@ -2,6 +2,7 @@ extends SceneTree
 const Photo := preload("res://scripts/photo_display.gd")
 const Rotation := preload("res://scripts/screen_rotation_control.gd")
 const Menu := preload("res://scripts/photo_menu.gd")
+const Capture := preload("res://scripts/menu_composition.gd")
 const I18n := preload("res://scripts/i18n.gd")
 var checks := 0
 var failures: Array[String] = []
@@ -193,7 +194,51 @@ func layout_checks() -> void:
 			check(menu._buttons.filter(func(button): return button.target==target)[0].base_color==menu.SELECTED, "Exactly the chosen ground policy is highlighted")
 	menu.dismiss(); I18n.use("en")
 
+func grip_menu_checks() -> void:
+	photo.set_screen_rotation(0)
+	main.settings.set_value("ui", "grip_rotation", true)
+	menu.section = 1; menu.visible = true; menu.refresh()
+	for language in ["en", "zh", "zh_Hant", "ja"]:
+		I18n.use(language); menu.refresh()
+		var title := I18n.t(Menu.GRIP_ROTATION_TITLE)
+		check((language == "en" or title != Menu.GRIP_ROTATION_TITLE) and menu.text_snapshot().contains(title), "Wrist control is localized in " + language)
+		check(menu.text_width(title, Menu.TEXT_BODY) + menu.text_width("+179.9°", Menu.TEXT_AUX) < 0.40, "Wrist label leaves room for the angle in " + language)
+	var on: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.GRIP_ROTATION_ON)[0]
+	var reset: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.PHOTO_ROTATION_RESET)[0]
+	check(not reset.enabled, "Unrotated photo needs no reset")
+	photo.set_wrist_tilt(-0.26)
+	menu.refresh_values()
+	check(menu._buttons.filter(func(b): return b.target == Menu.PHOTO_ROTATION_RESET)[0].node == reset.node, "Turning the photo leaves the open menu's hit targets in place")
+	check(on.base_color == Menu.SELECTED and menu.text_snapshot().contains("-0.3°"), "Photos reflect the shared preference and a signed fine angle")
+	check(not on.rect.intersects(reset.rect) and reset.enabled, "Photo reset has a separate hit area")
+	tap_button(Menu.PHOTO_ROTATION_RESET)
+	check(is_zero_approx(photo.screen_rotation) and not menu._buttons.filter(func(b): return b.target == Menu.PHOTO_ROTATION_RESET)[0].enabled, "Straighten restores zero and disables itself")
+	tap_button(Menu.GRIP_ROTATION_OFF)
+	check(not main.settings.get_value("ui", "grip_rotation", true) and menu._buttons.filter(func(b): return b.target == Menu.GRIP_ROTATION_OFF)[0].base_color == Menu.SELECTED, "The photo menu updates the shared wrist setting")
+	menu.dismiss(); I18n.use("en")
+
+func check_group_capture(capture: Capture, title: String) -> void:
+	capture.update()
+	var items: Array[Dictionary] = []
+	capture._gather(menu, items, capture._root_pose().affine_inverse(), false)
+	var tag := I18n.language + " " + title
+	var captured := func(item):
+		return not item.shown or ((item.node.layers & camera.cull_mask) == 0 and capture.slots.any(
+			func(slot): return slot.used and not slot.empty and slot.nodes.has(item.node)))
+	check(capture.snapshot().active and items.all(captured), tag + " captures every visible photo setting")
+	for slot in capture.slots:
+		if not slot.used or slot.empty: continue
+		check(float(slot.raw.size.x) / slot.layer.quad_size.x >= Capture.DENSITY * capture._scale() * 0.9,
+			tag + " retains the menu capture density: " + str(slot.layer.quad_size))
+
 func group_checks() -> void:
+	# Exercise the tallest versions of Picture and Stereo effects, including wrist
+	# rotation, depth position, conversion mode and stretch edge stabilization.
+	var provider: Callable = menu.state_provider
+	menu.state_provider = func(): return {"has_image":true, "depth_available":true, "depth_mode_choice":true, "fill_mode":"stretch"}
+	var world := Node3D.new(); root.add_child(world)
+	var capture := Capture.new(); world.add_child(capture)
+	capture.configure(world, camera, null, [menu], false, true); capture.set_process(false)
 	menu.visible = true
 	menu.section = 0
 	menu._activate(11)
@@ -201,22 +246,37 @@ func group_checks() -> void:
 	check(menu._expanded_photo_group == Menu.PHOTO_PICTURE_GROUP, "Entering settings opens Picture")
 	for index in Menu.PHOTO_GROUPS.size():
 		var target: int = Menu.PHOTO_GROUPS[index][0]
-		if index > 0: tap_group(target)
+		if index > 0: tap_button(target)
 		check(menu._buttons.filter(func(b): return b.target in controls).size() == 1, "Only one group's controls are drawn")
 		check(menu._buttons.any(func(b): return b.target == controls[index]), "The selected group's controls are available")
+		check_group_capture(capture, Menu.PHOTO_GROUPS[index][1])
+		if target == Menu.PHOTO_BROWSE_GROUP:
+			var dropdown: Dictionary = menu._buttons.filter(func(b): return menu.choices.targets.get(b.target, {}).get("key") == "autoplay_effect")[0]
+			tap_button(dropdown.target)
+			check(menu.choices.opened == "autoplay_effect", "Image transition opens inside Photo browsing")
+			check_group_capture(capture, "Image transition")
+			menu.navigate_back()
+			check(menu.choices.opened.is_empty() and menu._expanded_photo_group == target, "Back closes just the transition list")
+			tap_button(dropdown.target)
+			tap_button(Menu.PHOTO_PICTURE_GROUP, -0.34)
+			check(menu.choices.opened.is_empty() and menu._expanded_photo_group == Menu.PHOTO_PICTURE_GROUP, "One press switches groups with a list open")
+			check_group_capture(capture, "Picture after transition list")
+			tap_button(target)
 		var expanded_height: float = menu._backdrop.mesh.size.y
-		tap_group(target)
+		tap_button(target)
 		check(menu._buttons.all(func(b): return b.target not in controls), "Closing the group removes its ray targets")
 		check(menu._backdrop.mesh.size.y < expanded_height, "The panel gets shorter when the group closes")
-		tap_group(target)
+		tap_button(target)
 	menu._activate(10)
 	menu._activate(11)
 	check(menu._buttons.any(func(b): return b.target == Menu.PHOTO_GROUND_VERTICAL_ON), "Reopening settings exposes Upright photo again")
 	menu.dismiss()
+	menu.state_provider = provider
+	capture.shutdown("test_complete"); world.free()
 
-func tap_group(target: int) -> void:
+func tap_button(target: int, x: float = 0.0) -> void:
 	var header: Dictionary = menu._buttons.filter(func(b): return b.target == target)[0]
-	var origin: Vector3 = header.node.global_position + menu.global_basis.z
+	var origin: Vector3 = header.node.to_global(Vector3(x, 0, 1))
 	menu.press_pointer("right_hand", origin, -menu.global_basis.z, true)
 	menu.release_pointer("right_hand", origin, -menu.global_basis.z, true)
 
@@ -259,11 +319,14 @@ func run() -> void:
 	photo.open_image(entries[0].uri,entries[0].title,entries); await settle()
 	photo.set_flat_world_pose(Transform3D(Basis.IDENTITY,Vector3(0,1.6,-3)))
 	var control:=Rotation.new(); root.add_child(control); main.screen_rotation_control=control
-	menu=Menu.new(); root.add_child(menu); menu.set_process(false); menu.state_provider=photo.snapshot; menu.setting_requested.connect(main._on_photo_adjustment)
+	menu=Menu.new(); root.add_child(menu); menu.set_process(false); menu.state_provider=main._photo_menu_state; menu.setting_requested.connect(main._on_photo_adjustment)
+	menu.adjustment_requested.connect(main._on_photo_adjustment)
 	main.photo_menu=menu; main.player_menu=menu
 	main.recent_menu=preload("res://scripts/library_menu.gd").new(); main.recent_menu.visible=false
 	main._update_screen_rotation_control(); check(not control.visible, "No permanent photo rotation button")
-	geometry_checks(); await input_checks(); layer_checks(); layout_checks(); group_checks()
+	geometry_checks(); await input_checks(); grip_menu_checks(); layer_checks(); layout_checks()
+	for language in ["zh", "zh_Hant", "ja", "en"]:
+		I18n.use(language); group_checks()
 	menu.free(); control.free(); photo.free(); camera.free(); main.video.free(); main.recent_menu.free(); main.free()
 	for failure in failures: push_error(failure)
 	print("Photo orientation: %d checks, %d failures"%[checks,failures.size()])

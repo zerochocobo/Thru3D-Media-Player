@@ -20,6 +20,37 @@ class WebBrowserNavigationTest {
             "https://m.bilibili.com/video/BV1xx411c7mD")) assertTrue(url, reuse(url))
     }
 
+    @Test fun bilibiliHeaderLinksStayInOneTabThroughChannelsAndLiveRooms() {
+        // Desktop homepage links include channels with and without a trailing slash.
+        var page = "https://www.bilibili.com/"
+        for (next in listOf("https://www.bilibili.com/v/popular/all", "https://www.bilibili.com/c/douga/",
+            "https://www.bilibili.com/c/car", "https://www.bilibili.com/c/life_experience/?spm_id_from=333.1007",
+            "https://www.bilibili.com/anime/", "https://www.bilibili.com/movie/", "https://www.bilibili.com/tv/",
+            "https://www.bilibili.com/documentary/", "https://www.bilibili.com/match/home/",
+            "https://live.bilibili.com", "https://live.bilibili.com/12345?spm_id_from=333.1007",
+            "https://live.bilibili.com/67890/", "https://www.bilibili.com/video/BV1xx411c7mD/")) {
+            assertTrue("$page -> $next", reuse(next, page))
+            page = next
+        }
+    }
+
+    @Test fun channelAndLiveRulesKeepPopupAndInitiatorChecks() {
+        for (url in listOf("https://www.bilibili.com/c/unknown/", "https://www.bilibili.com/c/game/login",
+            "https://www.bilibili.com/movie/payment", "https://www.bilibili.com/cheese/order/",
+            "https://www.bilibili.com/v/popular/all?%73tate=private", "https://live.bilibili.com/login",
+            "https://live.bilibili.com/12345/pay", "https://live.bilibili.com/12345?ticket=private",
+            "https://live.bilibili.com/12345#access_token=private", "https://live.bilibili.com:444/12345",
+            "https://live.bilibili.com.attacker.test/12345")) assertFalse(url, reuse(url))
+        val room = "https://live.bilibili.com/12345"
+        assertFalse(reuse(room, page = "https://www.youtube.com/"))
+        assertFalse(reuse(room, page = "https://live.bilibili.com/login"))
+        assertFalse(reuse(room, trigger = "https://live.bilibili.com/pay"))
+        assertFalse(reuse(room, trigger = "https://example.com/"))
+        assertFalse(reuse(room, trigger = null))
+        assertFalse(reuse(room, gesture = false))
+        assertFalse(reuse(room, redirect = true))
+    }
+
     @Test fun repeatedVisitsAndPlayerReturnsDoNotRequireAnotherPopupSlot() {
         // Playback keeps the browser sessions alive in 0.15.0. Returning must not
         // require an app restart or another child for every ordinary content link.

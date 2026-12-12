@@ -278,7 +278,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                 val direct = remoteFailure ?: error
                 MediaServerConnectTrace.transportCategory(direct.transportError).takeIf { it.isNotEmpty() }
                     ?.let { context.put("remote_transport", it).put("remote_exception", direct.transportError.take(64)) }
-                if (remoteFailure == null && direct.httpStatus > 0) context.put("remote_http_status", direct.httpStatus)
+                if (direct.httpStatus > 0) context.put("remote_http_status", direct.httpStatus)
                 context.put("via_server", remoteFailure != null)
             }
             runCatching { URI(account.base).rawPath.orEmpty().trim('/').isNotEmpty() }

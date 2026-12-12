@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Picture quality mode for a 2D browser page: Gecko draws into [surface] instead of the page's layer, and
  * each page frame is drawn into the layer's surface with the video's region enhanced (WebBrowserPicture).
- * Only while the mode has a video to work on; otherwise Gecko keeps drawing into the layer directly. */
+ * Also supplies screen coverage over passthrough. Without either, Gecko draws into the layer directly. */
 object WebBrowserQualityBridge {
     private val windows = ConcurrentHashMap<Int, Window>()
     private val stopping = ConcurrentHashMap<Int, AtomicInteger>()
@@ -33,6 +33,7 @@ object WebBrowserQualityBridge {
     @JvmStatic fun surface(id: Int): Surface? = windows[id]?.input
     /** WebBrowserPicture.look's values; empty for none (the page passes through). */
     @JvmStatic fun configure(id: Int, values: FloatArray) { windows[id]?.configure(values) }
+    @JvmStatic fun screenEdge(id: Int, values: FloatArray) { windows[id]?.screenEdge(values) }
     @JvmStatic fun status(id: Int): String = windows[id]?.status() ?: "{}"
     @JvmStatic fun requestStop(id: Int) {
         val old = stopping[id]
@@ -61,6 +62,8 @@ object WebBrowserQualityBridge {
         private val done = CountDownLatch(1)
         @Volatile var input: Surface? = null
         @Volatile private var look: WebBrowserPicture.Look? = null
+        private var edge = WebBrowserScreenEdge.OFF // GL thread
+        private var boundEdge = WebBrowserScreenEdge.OFF // uniforms start at zero after linking
         @Volatile private var error = ""
         @Volatile private var frames = 0L
         @Volatile private var enhanced = 0L
@@ -82,6 +85,14 @@ object WebBrowserQualityBridge {
             if (next == null && look == null) return
             look = next
             gl.post { if (latched) draw() }
+        }
+        fun screenEdge(values: FloatArray) {
+            val next = WebBrowserScreenEdge.from(values)
+            gl.post {
+                edge = next
+                // Redraw a paused page too, even if Gecko has stopped producing frames.
+                if (latched) runCatching { draw() }.onFailure { fail(it) }
+            }
         }
         fun status(): String = JSONObject().put("frames", frames).put("enhanced", enhanced).put("error", error)
             .put("draw_ms_avg", drawMs)
@@ -137,9 +148,10 @@ object WebBrowserQualityBridge {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oes)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "page"), 0)
             GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "transform"), 1, false, matrix, 0)
+            if (edge !== boundEdge) { edge.bind(program); boundEdge = edge }
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             if (staged) {
-                if (picture.finish(current!!, 1, false)) enhanced++
+                if (picture.finish(current, 1, edge.enabled)) enhanced++
                 else { draw(); return }
             }
             check(EGL14.eglSwapBuffers(display, target))
@@ -184,14 +196,20 @@ object WebBrowserQualityBridge {
     // The SurfaceTexture's own transform, as any consumer showing it on a surface.
     private const val VERTEX = """#version 300 es
 uniform mat4 transform;
-out vec2 uv;
-void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); uv=(transform*vec4(p,0,1)).xy; gl_Position=vec4(p*2.0-1.0,0,1); }
+out vec2 uv, page_uv;
+void main(){
+    vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
+    uv=(transform*vec4(p,0,1)).xy;
+    page_uv=vec2(p.x,1.0-p.y);
+    gl_Position=vec4(p*2.0-1.0,0,1);
+}
 """
     private const val FRAGMENT = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
 uniform samplerExternalOES page;
-in vec2 uv; out vec4 result;
-void main(){ result=vec4(texture(page,uv).rgb,1.0); }
+in vec2 uv, page_uv; out vec4 result;
+""" + WebBrowserScreenEdge.GLSL + """
+void main(){ result=vec4(texture(page,uv).rgb,screen_coverage(page_uv)); }
 """
 }

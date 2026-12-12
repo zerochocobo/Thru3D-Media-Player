@@ -34,6 +34,7 @@ uniform vec2 depth_axis = vec2(1.0, 0.0);
 uniform bool packed_alpha = false;
 #include "res://shaders/video_coordinates.gdshaderinc"
 #include "res://shaders/video_pip_coordinates.gdshaderinc"
+#include "res://shaders/screen_edge.gdshaderinc"
 #include "res://shaders/sharpness.gdshaderinc"
 #include "res://shaders/projected_subtitles.gdshaderinc"
 #include "res://shaders/bitmap_subtitles.gdshaderinc"
@@ -210,7 +211,7 @@ void fragment() {
 		vec2 plain_dy = dFdy(plain_p);
 		vec3 plain_rgb = minified_color(plain_p, plain_dx, plain_dy, plain_lo, plain_hi, plain_footprint_taps);
 		ALBEDO = outside_lens(media_direction) || outside_alignment(plain_shown) ? vec3(0.0) : color_grade(plain_rgb, FRAGCOORD.xy);
-		ALPHA = 1.0;
+		ALPHA = video_geometry == 0 ? screen_coverage(UV) : 1.0;
 		if (!separate_subtitles) {
 			vec4 plain_caption = caption_composite(ALBEDO, ALPHA, projected_caption());
 			plain_caption = caption_composite(plain_caption.rgb, plain_caption.a, bitmap_caption(raw_eye_uv(plain_uv)));
@@ -268,10 +269,14 @@ void fragment() {
 	if (outside_alignment(shown_uv)) { ALBEDO = vec3(0.0); ALPHA = alpha_enabled || packed_alpha ? 0.0 : 1.0; }
 	if (pip_outside(sample_direction, shown_uv)) { ALBEDO = vec3(0.0); ALPHA = alpha_enabled || packed_alpha ? 0.0 : 1.0; }
 	if (!separate_subtitles) {
-	vec4 composed = caption_composite(ALBEDO, ALPHA, projected_caption());
-	composed = caption_composite(composed.rgb, composed.a, bitmap_caption(raw_eye_uv(eye_uv(UV, media_direction))));
-	ALBEDO = composed.rgb;
-	ALPHA = composed.a;
+		// Apply screen coverage before captions, outside the native PiP atlas extraction.
+		if (!pip_enabled && video_geometry == 0) { ALPHA *= screen_coverage(UV); }
+		vec4 composed = caption_composite(ALBEDO, ALPHA, projected_caption());
+		composed = caption_composite(composed.rgb, composed.a, bitmap_caption(raw_eye_uv(eye_uv(UV, media_direction))));
+		ALBEDO = composed.rgb;
+		ALPHA = composed.a;
+	} else if (!pip_enabled && video_geometry == 0) {
+		ALPHA *= screen_coverage(UV);
 	}
 	// Eye-buffer PiP only: native atlas extraction ends before the caption block.
 	// Native centres retain their source; their narrow ring uses this same material.

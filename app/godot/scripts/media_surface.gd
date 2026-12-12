@@ -35,7 +35,17 @@ const CURVES := [0.0, 30.0, 60.0, 120.0]
 const CURVE_MODES := ["horizontal", "vertical", "spherical"]
 var screen_distance := SCREEN_DISTANCE
 var screen_scale := 1.0
-var screen_rotation := 0.0
+## The grip banks the entire panel, including its curve. Keep it separate from the
+## content orientation: generated stereo pairs only support quarter turns.
+var base_screen_rotation := 0.0
+var wrist_tilt := 0.0
+var screen_rotation: float:
+	get:
+		if wrist_tilt == 0.0 or not allows_wrist_tilt(): return base_screen_rotation
+		return wrapf(base_screen_rotation + wrist_tilt, -180.0, 180.0)
+	set(value):
+		base_screen_rotation = value
+		wrist_tilt = 0.0
 var screen_curve := 0.0
 var screen_curve_mode := "horizontal"
 var curve_modes_available := false
@@ -282,7 +292,7 @@ func _resolve_legacy_curve() -> void:
 
 ## Rotate the content before bending, keeping the chosen axis in the placement frame.
 func _curve_rotation() -> float:
-	return deg_to_rad(screen_rotation) + (PI * 0.5 if effective_curve_mode() == "vertical" else 0.0)
+	return deg_to_rad(base_screen_rotation) + (PI * 0.5 if effective_curve_mode() == "vertical" else 0.0)
 
 ## A native cylinder cannot rotate its image independently of its bending axis.
 func cylinder_layer_compatible() -> bool:
@@ -420,6 +430,14 @@ func screen_hit(origin: Vector3, direction: Vector3) -> Variant:
 		if uv.x >= -0.00001 and uv.x <= 1.00001 and uv.y >= -0.00001 and uv.y <= 1.00001:
 			return panel.to_global(local)
 	return null
+
+func allows_wrist_tilt() -> bool:
+	return geometry == Geometry.Geometry.FLAT and not stereo_sbs
+
+func set_wrist_tilt(degrees: float) -> void:
+	if not is_finite(degrees) or not allows_wrist_tilt(): return
+	wrist_tilt = wrapf(degrees, -180.0, 180.0)
+	_apply_flat_pose()
 
 func set_screen_rotation(value: float) -> void:
 	if not is_finite(value): return

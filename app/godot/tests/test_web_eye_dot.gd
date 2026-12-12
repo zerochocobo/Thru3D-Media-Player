@@ -44,6 +44,35 @@ func run() -> void:
 		host.update_pointer(hand, from, -toolbar.node.global_basis.z.normalized(), true)
 		check(int(host._hover.get(hand, -1)) != host.WEB and not host._pointer(hand).dot.visible, "and the buttons around it show none")
 	HeadDot.unseen.clear()
+	# The dot that moves the window: under the page and the bar below it, there with the toolbar hidden.
+	var Handle: GDScript = load("res://scripts/eye_move_handle.gd")
+	var rest: Variant = Handle.rest_point(host)
+	check(rest != null and rest.y < host.page_rect().position.y - 0.05, "The window's dot rests under its page (%s)" % [rest])
+	var lowest := INF
+	for item in host.effect_controls._buttons:
+		if item.node.is_visible_in_tree(): lowest = minf(lowest, host.to_local(item.node.global_position).y - item.rect.size.y / 2)
+	check(rest != null and (not is_finite(lowest) or rest.y < lowest - 0.05), "and under the bar below it (%s under %s)" % [rest, lowest])
+	host.set_toolbar_shown(false); host.refresh(); host._process(0)
+	rest = Handle.rest_point(host)
+	check(host.chrome_hidden() and rest != null, "With the toolbar hidden the dot is still there")
+	var grip: Vector3 = host.to_global(rest)
+	var eye: Vector3 = host.head().origin
+	var to_dot: Vector3 = (grip - eye).normalized()
+	var placed: Vector3 = host.global_position
+	check(host.begin_dot_move(hand, eye, to_dot, grip) and host.drag.get("dot", false) and host.drag.kind == host.MOVE, "A pinch on it moves the window as its title bar does")
+	var swung: Vector3 = to_dot.rotated(Vector3.UP, deg_to_rad(-12)).normalized()
+	host.update_pointer(hand, eye, swung, true)
+	check(host.global_position.distance_to(placed) > 0.1, "The window follows the ray (%s -> %s)" % [placed, host.global_position])
+	var far: float = host.global_position.distance_to(eye)
+	var where: Vector3 = host.to_global(rest)
+	host.drag["depth"] = true
+	check(host.title_move.push(-0.4), "The hand toward the head")
+	host.update_pointer(hand, eye, swung.rotated(Vector3.UP, deg_to_rad(-20)).normalized(), true)
+	check(host.global_position.distance_to(eye) < far - 0.2, "brings the window nearer (%s -> %s)" % [far, host.global_position.distance_to(eye)])
+	check(rad_to_deg((where - eye).angle_to(host.to_global(rest) - eye)) < 1.0, "along the line of sight to the dot, no longer swinging")
+	host.release_pointer(hand, eye, swung, true)
+	check(host.drag.is_empty(), "Opening the pinch ends the move")
+	host.set_toolbar_shown(true); host.refresh(); host._process(0)
 	browser.focus_regions[host.focus_tab()] = Rect2(0.2, 0.2, 0.6, 0.6); host.refresh(); host._process(0)
 	check(host.is_focused(), "The fixture is focused")
 	check(int(host.ray_hit(aim.call()[0], aim.call()[1]).get("target", -1)) == host.WEB, "The ray lands on the focused region")

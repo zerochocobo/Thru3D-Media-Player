@@ -1,6 +1,7 @@
 {
   "name": "sun_temple",
   "view": "sun_temple",
+  "landscape": true,
   "own_light": true,
   "kinds": {
     "Sandstone": "rock",
@@ -37,7 +38,7 @@
     "Woad-blue salt glaze": [0.12, 0.50, 0.52]
   },
   "ember": [0.70, 0.26, 0.04],
-  "light": {"ambient": [0.045, 0.040, 0.080], "exposure": 4.5},
+  "light": {"ambient": [0.063, 0.052, 0.080], "exposure": 2.35, "white": 2.1},
   "textures": {"rock": "ashlar.jpg", "wall": "relief.jpg", "oak": "frieze.jpg", "fabric": "ceiling.jpg"},
   "targets": ["Jug", "Plant"]
 }

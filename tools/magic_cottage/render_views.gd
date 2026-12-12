@@ -1,6 +1,7 @@
 extends "res://tests/render_cinema_player.gd"
 ## Fixed views of the cottage in the production main scene, for before/after art and culling checks.
 ## Args: <output dir>
+const BROTH := preload("res://environments/magic_cottage/workshop.gd").BROTH
 const VIEWS := [
 	["front", Vector3(0,1.15,1.82), Vector3(0,1.6,-4.)],
 	["left", Vector3(0,1.15,1.82), Vector3(-4.,1.3,0.)],
@@ -10,8 +11,8 @@ const VIEWS := [
 	["behind", Vector3(0,1.15,1.82), Vector3(0,1.0,5.)],
 	["up", Vector3(0,1.15,1.82), Vector3(0,4.5,-1.5)],
 	["corner", Vector3(-3.6,1.6,-3.8), Vector3(2.,1.,1.5)],
-	["hearth", Vector3(2.4,1.3,-.2), Vector3(3.96,1.09,-.94)],
-	["brew", Vector3(3.35,1.85,-.55), Vector3(3.96,1.05,-.94)],
+	["hearth", Vector3(2.4,1.3,-.2), BROTH],
+	["brew", Vector3(3.35,1.85,-.55), BROTH],
 	["bottles", Vector3(2.9,1.75,-2.3), Vector3(4.1,1.7,-3.0)],
 ]
 
@@ -43,6 +44,10 @@ func _run() -> void:
 		if not main._cottage_pending.is_empty(): main._sync_cottage(main._cottage_pending[0],main._cottage_pending[1])
 		await process_frame
 	for i in 4: await process_frame
+	for frame in 600:
+		if not main.ShaderWarmup.covering(main.cottage) and not main.shader_warmup.busy(): break
+		await process_frame
+	_close_menus()
 	main._tick_cottage(.02)
 	var room: Transform3D = main.cottage.room.global_transform
 	for view in VIEWS:

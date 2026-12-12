@@ -124,18 +124,23 @@ func _run() -> void:
 			main._place_menu(main.player_menu, true)
 			main.rays.clear(); main._update_controller_feedback(0.01)
 			await _shot("02-quick-controls-zh")
-		main.player_menu._adjustment = "screen"; main.player_menu.refresh()
+		main.player_menu._activate(main.player_menu.SCREEN_SETTINGS)
 		main._place_menu(main.player_menu, true)
 		check(main.player_menu._state.get("screen_scene_locked", false), "Scene-locked screen state reaches player menu " + language)
 		var targets: Array = main.player_menu._buttons.map(func(button): return button.target)
-		check(main.player_menu.CINEMA_PICTURE_SIZE in targets and main.player_menu.SCREEN_CURVE_SLIDER in targets,
-			"Scene screen page exposes picture size and continuous curve slider " + language)
+		check(main.player_menu.CINEMA_PICTURE_SIZE in targets and main.player_menu.SCREEN_CURVE_SLIDER not in targets,
+			"Scene screen page opens on picture size " + language)
 		check(main.player_menu.FREE_MOVEMENT in targets and main.player_menu.CINEMA_LIGHTS in targets and targets.filter(func(target): return target >= 9102 and target <= 9107).is_empty(),
 			"Movement and lights stay in the footer, not repeated on the screen page " + language)
 		check(450 not in targets and 451 not in targets, "Scene screen page omits incompatible distance/size sliders " + language)
 		_check_label_fit(main.player_menu, language)
 		main.rays.clear(); main._update_controller_feedback(0.01)
 		await _shot("02-screen-page-" + language)
+		main.player_menu._activate(main.player_menu.SCREEN_SHAPE_GROUP)
+		check(main.player_menu._adjust_rows.has(main.player_menu.SCREEN_CURVE_SLIDER) and not main.player_menu._adjust_rows.has(main.player_menu.CINEMA_PICTURE_SIZE),
+			"Scene screen shape exposes the continuous curve slider " + language)
+		_check_label_fit(main.player_menu, language)
+		await _shot("02-screen-shape-" + language)
 	for language in ["en", "zh"]:
 		I18n.use(language); _background_page()
 		main.rays.clear(); main._update_controller_feedback(0.01)

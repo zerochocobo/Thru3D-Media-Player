@@ -21,6 +21,8 @@ class FakeVideo extends "res://scripts/media_surface.gd":
 	func stereo_offset_uv() -> Vector2:
 		return offset
 	var focus_axis := Vector3.RIGHT
+	var _layer_alpha_allowed := true
+	var _alpha_picture_allowed := false
 	func stereo_focus_shape() -> Vector2:
 		return focus
 	func stereo_focus_axis() -> Vector3:
@@ -117,6 +119,10 @@ func _run() -> void:
 	video.focus_axis = Vector3.RIGHT
 	values = layer.layer_values(video, origin, VideoLayer.PICTURE, Vector2(S, S), 1, Vector2.ZERO, Vector4(0, 0, 1, 1), VideoLayer.OPAQUE, true)
 	_check(_near(_layer(values, 0)[13], video.SPHERE_RADIUS), "Focus never applies to a processed picture")
+	video._alpha_picture_allowed = true
+	values = layer.layer_values(video, origin, VideoLayer.PICTURE, Vector2(S, S), 1, Vector2.ZERO, Vector4(0, 0, 1, 1), VideoLayer.SOURCE_ALPHA, true)
+	_check(_near(_layer(values, 0)[13], 1.5) and _near(_layer(values, 1)[13], 1.5), "But to AI Alpha's own picture")
+	video._alpha_picture_allowed = false
 	video.focus = Vector2.ZERO
 
 	video.geometry = Geometry.Geometry.EQUIRECT_360

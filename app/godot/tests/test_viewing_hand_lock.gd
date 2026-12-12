@@ -342,6 +342,13 @@ func browser_cases() -> void:
 	var has_lock := func(): return footer._buttons.any(func(b): return b.target == footer.HAND_LOCK)
 	footer.sync(1000); footer.visible = true
 	check(not has_lock.call(), "Browser with its frame shown has no hand lock")
+	browser.eyes_point = true; footer.sync(1000); footer.visible = true
+	check(has_lock.call(), "Where the eyes point the lock is in the bar with the frame shown")
+	var shown_lock: Dictionary = footer._buttons.filter(func(b): return b.target == footer.HAND_LOCK)[0]
+	var shown_frame: Dictionary = footer._buttons.filter(func(b): return b.target == footer.CHROME)[0]
+	check(shown_lock.rect.end.x < shown_frame.rect.position.x and footer.reveal_bounds().encloses(shown_lock.rect.grow(-0.001)), "left of the frame button, inside what keeps the bar awake")
+	browser.eyes_point = false; footer.sync(1000); footer.visible = true
+	check(not has_lock.call(), "and it goes with the eyes")
 	footer._activate(footer.CHROME); footer.sync(1000); footer.visible = true
 	check(has_lock.call(), "Hiding the frame offers the hand lock")
 	var button: Dictionary = footer._buttons.filter(func(b): return b.target == footer.HAND_LOCK)[0]

@@ -1,6 +1,6 @@
 """Surface textures for the crystal cave skin, made from the project's own scans.
 Writes build/magic-cottage-design/skins/crystal_cave/*.jpg for pack_workshop.gd:
-a smooth worn stone for the floor, crate timber and a striped blanket weave."""
+a smooth worn stone for the floor, and a striped blanket weave."""
 from pathlib import Path
 
 import numpy as np
@@ -36,8 +36,7 @@ def levelled(rgb, mean, contrast, colour):
 def crystal_cave():
     boulder = SCANS / "rock_boulder_dry_diff_2k.jpg"
     # Only the floor is textured (the shell is bare rock colour): the scan worn smooth and pale.
-    save("floor.jpg", levelled(np.rot90(scan(boulder, 1.6)).copy(), 0.60, 0.75, 0.08) * np.array([0.97, 1.0, 1.04]))
-    save("oak.jpg", levelled(scan(SCANS / "wood_table_001_diff_2k.jpg"), 0.56, 1.4, 0.5))
+    save("floor.jpg", levelled(np.rot90(scan(boulder, 1.2)).copy(), 0.58, 0.93, 0.08) * np.array([0.97, 1.0, 1.04]))
     cloth = scan(COVERLET)
     lum = cloth @ np.array([0.2126, 0.7152, 0.0722], np.float32)
     lum = (lum - lum.min()) / (lum.max() - lum.min())

@@ -223,7 +223,7 @@ internal object OpenListBackend {
             val started = System.nanoTime()
             playbackTiming("locate_start parent_hint=${folderId.isNotEmpty()}")
             val response = call("POST", "/stat115", JSONObject().put("mount", mount).put("path", path).put("id", id).put("folder_id", folderId))
-            val mode = response.optJSONObject("lookup")?.optString("folder")?.takeIf { it in setOf("object_id", "exact_path") } ?: "unknown"
+            val mode = response.optJSONObject("lookup")?.optString("folder")?.takeIf { it in setOf("object_id", "exact_path", "folder_child") } ?: "unknown"
             playbackTiming("locate folder=$mode elapsed_ms=${(System.nanoTime() - started) / 1_000_000}")
             val item = response.getJSONObject("data")
             if (item.getBoolean("is_dir")) throw CloudFailure("cloud_file_missing")

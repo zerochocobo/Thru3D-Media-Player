@@ -1,9 +1,6 @@
-"""Sun temple skin of the attic: the inner hall of a river temple at dusk (an original design).
-
-Two rows of papyrus-bundle columns carry stone architraves under a flat ceiling painted with gold
-stars; the walls are ashlar with a painted register; the front wall is a battered pylon doorway
-with a cavetto cornice and a winged disc, open to the river. Fire bowls light it. Run through
-bake_skin.py.
+"""River sanctuary. A shaded open portico above the quay at sunset.
+Retain the seated guardians, ritual vessels and throne of the original sanctuary.
+The stairs, obelisks, river traffic and far shore are in concepts/sun_temple.gd.
 """
 import math
 import sys
@@ -15,14 +12,11 @@ from mathutils import Vector
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from skin_kit import *  # noqa: F401,F403
 
-CEILING = 4.62
-# One texture tile is 1.111 m tall: the painted register fills exactly the second tile up the wall.
-BAND = (1.0 / 0.9, 2.0 / 0.9)
-COLUMN_X, COLUMN_Y = 3.95, (-0.60, 1.85)
-ABACUS = 3.92
-DOOR = [(-2.60, 0.10), (2.60, 0.10), (2.32, 3.60), (-2.32, 3.60)]
-BOWLS = [(-2.60, -1.75), (2.60, -1.75), (-3.66, 0.05), (3.66, 0.05)]
-GUARDIANS = [(-3.75, 4.40), (3.75, 4.40)]
+CEILING, REAR = 5.88, -3.22
+COLUMN_X, COLUMN_Y = 4.72, (-1.75, 1.48, 4.78)
+ABACUS = 5.05
+BOWLS = [(-3.02, -1.91), (3.02, -1.91), (-4.07, 3.28), (4.12, -0.30)]
+GUARDIANS = [(-3.62, 5.60), (3.62, 5.60)]
 begin((0.02, 0.012, 0.02))
 
 stone_mat = material("Sandstone", (0.74, 0.62, 0.42))
@@ -59,7 +53,7 @@ def surface(name, point, nu, nv, mat, toward):
     verts = [point(i / nu, j / nv) for j in range(nv + 1) for i in range(nu + 1)]
     faces = [(j * (nu + 1) + i, j * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i)
              for j in range(nv) for i in range(nu)]
-    return face(mesh(name, verts, faces, mat), toward)
+    return face(mesh(name, verts, faces, mat), lambda _: toward)
 
 
 def cord(name, points, width, mat):
@@ -114,15 +108,7 @@ def course(name, start, end, width, z_low, z_high, mat, piece=0.82, edge=0):
         block(name, (mid.x, mid.y, (z_low + z_high) / 2), (length, width, z_high - z_low) if along_x else (width, length, z_high - z_low), mat, edge)
 
 
-def extrude_x(name, profile, x_from, x_to, mat, pieces=12):
-    """A (y, z) profile run along X in pieces: mouldings such as the cavetto cornice."""
-    count = len(profile)
-    verts = [(x_from + (x_to - x_from) * k / pieces, y, z) for k in range(pieces + 1) for y, z in profile]
-    faces = [(k * count + i, k * count + i + 1, (k + 1) * count + i + 1, (k + 1) * count + i) for k in range(pieces) for i in range(count - 1)]
-    return face(mesh(name, verts, faces, mat), lambda c: (c.x, 0, 1.5))
-
-
-def bundle(name, at, profile, mat, lobes=8, depth=0.07, segments=32):
+def bundle(name, at, profile, mat, lobes=8, depth=0.07, segments=24):
     """A lathe whose section is a ring of bound stems: the papyrus-bundle shaft."""
     verts = []
     for r, z in profile:
@@ -143,23 +129,23 @@ def bundle(name, at, profile, mat, lobes=8, depth=0.07, segments=32):
 
 def column(x, y):
     """A papyrus-bundle column with an open bell capital, painted bindings and a stone abacus."""
-    lathe("Column base", (x, y, 0), [(0.52, 0), (0.52, 0.09), (0.47, 0.14), (0.0, 0.14)], stone_mat, 24)
-    bundle("Column shaft", (x, y, 0), [(0.35, 0.14), (0.41, 0.36), (0.43, 0.75), (0.42, 1.4), (0.40, 2.1), (0.37, 2.7), (0.345, 3.02)], shaft_mat)
+    lathe("Column base", (x, y, 0), [(0.52, 0), (0.52, 0.09), (0.47, 0.14), (0.0, 0.14)], stone_mat, 16)
+    bundle("Column shaft", (x, y, 0), [(0.35, 0.14), (0.41, 0.36), (0.43, 0.75), (0.42, 1.4), (0.40, 2.65), (0.37, 3.750), (0.345, 4.070)], shaft_mat)
     for k, mat in enumerate((ochre_mat, lapis_mat, ochre_mat)):
-        band("Column foot band", (x, y, 0.16 + k * 0.05), 0.385 + k * 0.012, 0.03, 0.05, mat, 24)
+        band("Column foot band", (x, y, 0.16 + k * 0.05), 0.385 + k * 0.012, 0.03, 0.05, mat, 16)
     for k, mat in enumerate((gold_mat, lapis_mat, gold_mat, turquoise_mat, gold_mat)):
-        band("Column binding", (x, y, 3.02 + k * 0.045), 0.33, 0.035, 0.045, mat, 24)
-    bundle("Column capital", (x, y, 0), [(0.335, 3.245), (0.34, 3.40), (0.38, 3.56), (0.47, 3.70), (0.51, 3.76)], capital_mat, 16, 0.10)
-    band("Column capital rim", (x, y, 3.76), 0.0, 0.525, 0.035, gold_mat, 24)
+        band("Column binding", (x, y, 4.070 + k * 0.045), 0.33, 0.035, 0.045, mat, 16)
+    bundle("Column capital", (x, y, 0), [(0.335, 4.295), (0.34, 4.450), (0.38, 4.610), (0.47, 4.750), (0.51, 4.810)], capital_mat, 16, 0.10)
+    band("Column capital rim", (x, y, 4.810), 0.0, 0.525, 0.035, gold_mat, 16)
     # Painted petals rise up the bell.
     for k in range(16):
         a = k * math.tau / 16
         c, s = math.cos(a), math.sin(a)
         t = (-s, c)
-        verts = [(x + 0.352 * c - 0.05 * t[0], y + 0.352 * s - 0.05 * t[1], 3.26), (x + 0.352 * c + 0.05 * t[0], y + 0.352 * s + 0.05 * t[1], 3.26),
-                 (x + 0.445 * c, y + 0.445 * s, 3.66)]
-        face(mesh("Column petal", verts, [(0, 1, 2)], ochre_mat if k % 2 else white_mat), lambda c_: (x + 3 * c, y + 3 * s, 3.0))
-    block("Column abacus", (x, y, 3.795 + (ABACUS - 3.795) / 2), (0.66, 0.66, ABACUS - 3.795), stone_mat, 0.012)
+        verts = [(x + 0.352 * c - 0.05 * t[0], y + 0.352 * s - 0.05 * t[1], 4.310), (x + 0.352 * c + 0.05 * t[0], y + 0.352 * s + 0.05 * t[1], 4.310),
+                 (x + 0.445 * c, y + 0.445 * s, 4.710)]
+        face(mesh("Column petal", verts, [(0, 1, 2)], ochre_mat if k % 2 else white_mat), lambda c_: (x + 3 * c, y + 3 * s, 4.050))
+    block("Column abacus", (x, y, 4.845 + (ABACUS - 4.845) / 2), (0.66, 0.66, ABACUS - 4.845), stone_mat, 0.012)
 
 
 def tongue(at, tall, wide, lean, turn, mat):
@@ -204,8 +190,8 @@ def fire_bowl(x, y):
     tongue((x + 0.02, y - 0.03, 1.43), 0.18, 0.06, -0.04, 2.0, flame_core_mat)
     # A bed of glowing charcoal fills the bowl under the flames.
     blob("Flame bed", (x, y, 1.42), (0.20, 0.20, 0.05), flame_mat)
-    for k in range(6):
-        a = k * math.tau / 6 + 0.4
+    for k in range(3):
+        a = k * math.tau / 3 + 0.4
         blob("Charcoal", (x + 0.14 * math.cos(a), y + 0.14 * math.sin(a), 1.45), (0.05, 0.045, 0.035), coal_mat)
 
 
@@ -263,65 +249,22 @@ def painted_chest(at, size):
         block("Chest band", (face_x, y, z + 0.10 + dz), (0.016, l - 0.05, 0.035), gold_mat)
 
 
-# --- Walls, floor and ceiling ----------------------------------------------------------------------
-collection("Fabric | temple shell")
-LENGTH = FRONT - REAR + 0.30
-sheet("Stone flags", (-4.6, REAR - 0.12, 0), (9.2, 0, 0), (0, LENGTH, 0), floor_mat, 0.42, (0, 1.5, 20))
-sheet("Star ceiling", (-4.6, REAR - 0.12, CEILING), (9.2, 0, 0), (0, LENGTH, 0), ceiling_mat, 0.42, (0, 1.5, 0))
-for low, high, mat in ((0.0, BAND[0], stone_mat), (BAND[0], BAND[1], relief_mat), (BAND[1], CEILING, stone_mat)):
-    for sign in (-1, 1):
-        sheet("Side wall", (sign * HALF, REAR - 0.12, low), (0, LENGTH, 0), (0, 0, high - low), mat, 0.4, (0, 1.5, 1.5))
-    sheet("Rear wall", (-4.6, REAR, low), (9.2, 0, 0), (0, 0, high - low), mat, 0.4, (0, 1.5, 1.5))
-DADO = ((0.74, 0.80, ochre_mat), (0.806, 0.94, lapis_mat), (0.946, 1.00, red_mat))
-FRIEZE = (3.0 / 0.9, 4.0 / 0.9)
-for sign in (-1, 1):
-    for low, high, mat in DADO:
-        sheet("Dado line", (sign * (HALF - 0.008), REAR, low), (0, FRONT + 0.02 - REAR, 0), (0, 0, high - low), mat, 0.6, (0, 1.5, 0.9))
-        sheet("Dado line", (sign * 3.10, FRONT + 0.012, low), (sign * 1.40, 0, 0), (0, 0, high - low), mat, 0.6, (0, 1.5, 0.9))
-    sheet("Wall frieze", (sign * (HALF - 0.008), REAR, FRIEZE[0]), (0, FRONT + 0.02 - REAR, 0), (0, 0, FRIEZE[1] - FRIEZE[0]), frieze_mat, 0.4, (0, 1.5, 3.0))
-    sheet("Wall frieze", (sign * 3.12, FRONT + 0.012, FRIEZE[0]), (sign * 1.38, 0, 0), (0, 0, FRIEZE[1] - FRIEZE[0]), frieze_mat, 0.4, (0, 1.5, 3.0))
-for low, high, mat in DADO:
-    for sign in (-1, 1):
-        sheet("Dado line", (sign * 1.50, REAR + 0.008, low), (sign * 3.0, 0, 0), (0, 0, high - low), mat, 0.6, (0, 1.5, 0.9))
-sheet("Wall frieze", (-4.5, REAR + 0.008, FRIEZE[0]), (9.0, 0, 0), (0, 0, FRIEZE[1] - FRIEZE[0]), frieze_mat, 0.4, (0, 1.5, 3.0))
-for z in BAND:
-    for sign in (-1, 1):
-        course("Register moulding", (sign * (HALF - 0.02), REAR), (sign * (HALF - 0.02), FRONT), 0.04, z - 0.025, z + 0.025, stone_mat, 1.2, 0)
-    course("Register moulding", (-4.5, REAR + 0.02), (4.5, REAR + 0.02), 0.04, z - 0.025, z + 0.025, stone_mat, 1.2, 0)
-
-# The pylon doorway: a thick wall with a battered opening.
-front = slab("Pylon wall", FRONT + 0.02, FRONT + 0.18, stone_mat, z=(-0.3, CEILING + 0.18))
-cut(front, prism("Doorway cut", DOOR, FRONT - 0.5, FRONT + 0.7, stone_mat))
-for sign in (-1, 1):
-    sheet("Pylon register", (sign * 2.98, FRONT + 0.012, BAND[0]), (sign * 1.52, 0, 0), (0, 0, BAND[1] - BAND[0]), relief_mat, 0.4, (0, 1.5, 1.5))
-    # Battered jambs stand proud of the wall, with a painted fillet on the inner edge.
-    for k in range(6):
-        t0, t1 = k / 6, (k + 1) / 6
-        piece = [(2.60 + (2.32 - 2.60) * t0, 3.6 * t0), (3.06 + (2.76 - 3.06) * t0, 3.6 * t0), (3.06 + (2.76 - 3.06) * t1, 3.6 * t1 - 0.012), (2.60 + (2.32 - 2.60) * t1, 3.6 * t1 - 0.012)]
-        outward(prism("Door jamb", [(sign * px, pz) for px, pz in piece], FRONT - 0.10, FRONT + 0.03, stone_mat))
-    beam("Jamb fillet", (sign * 2.635, FRONT - 0.105, 0.0), (sign * 2.355, FRONT - 0.105, 3.60), 0.05, 0.012, lapis_mat)
-    beam("Jamb fillet", (sign * 2.705, FRONT - 0.105, 0.0), (sign * 2.425, FRONT - 0.105, 3.60), 0.035, 0.012, gold_mat)
-course("Door lintel", (-2.80, FRONT - 0.05), (2.80, FRONT - 0.05), 0.18, 3.60, 4.06, stone_mat, 0.8)
-spindle("Lintel roll", (-2.95, FRONT - 0.15, 4.10), [(0.0, 0), (0.055, 0), (0.055, 5.90), (0.0, 5.90)], gold_mat, 10, "x")
-CAVETTO = [(FRONT + 0.03, 4.15), (FRONT - 0.11, 4.15), (FRONT - 0.12, 4.26), (FRONT - 0.17, 4.37), (FRONT - 0.27, 4.47), (FRONT - 0.42, 4.53), (FRONT - 0.42, CEILING), (FRONT + 0.03, CEILING)]
-extrude_x("Cavetto cornice", CAVETTO, -3.05, 3.05, stone_mat, 14)
-for k in range(41):
-    x = -2.90 + k * 0.145
-    mat = (lapis_mat, ochre_mat, red_mat, ochre_mat, turquoise_mat, ochre_mat)[k % 6]
-    beam("Cornice leaf", (x, FRONT - 0.128, 4.20), (x, FRONT - 0.185, 4.37), 0.085, 0.012, mat)
-    beam("Cornice leaf", (x, FRONT - 0.19, 4.375), (x, FRONT - 0.335, 4.50), 0.085, 0.012, mat)
-# The winged disc on the lintel.
-blob("Sun disc", (0, FRONT - 0.15, 3.83), (0.19, 0.05, 0.19), gold_mat)
-blob("Sun disc heart", (0, FRONT - 0.19, 3.83), (0.12, 0.03, 0.12), red_mat)
-for sign in (-1, 1):
-    for k, (reach, drop, mat) in enumerate(((2.45, 0.16, lapis_mat), (1.95, 0.115, turquoise_mat), (1.40, 0.07, red_mat))):
-        wing = [(0.16, 3.93), (reach, 3.97), (reach + 0.07, 3.93 - drop * 0.6), (reach - 0.10, 3.93 - drop * 1.25), (0.16, 3.93 - drop * 1.5)]
-        outward(prism("Disc wing", [(sign * px, pz) for px, pz in wing], FRONT - 0.15 - 0.012 * (k + 1), FRONT - 0.14, mat))
-    for k in range(11):
-        px = 0.34 + k * 0.20
-        block("Wing quill", (sign * px, FRONT - 0.19, 3.865 - 0.004 * k), (0.022, 0.012, 0.21 - 0.006 * k), gold_mat)
-    cord("Disc serpent", [(sign * 0.17, FRONT - 0.17, 3.74), (sign * 0.27, FRONT - 0.17, 3.68), (sign * 0.22, FRONT - 0.17, 3.80)], 0.03, gold_mat)
-block("Door sill", (0, FRONT + 0.09, 0.05), (5.3, 0.22, 0.12), stone_mat)
+# The long joints catch bands of low light between the columns.
+collection("Fabric | terrace")
+for j in range(10):
+    for i in range(10):
+        x, y = (i-4.5)*1.2, -2.75+j*.94
+        surface("Stone flag", lambda u,v: (x+(u-.5)*1.188, y+(v-.5)*.929, 0), 4, 4, floor_mat, (0, 0, 2))
+block("Mortar", (0, 1.48, -.20), (12, 9.4, .386), basalt_mat)
+surface("Relief", lambda u,v: (12*u-6, REAR, v*CEILING), 32, 15, relief_mat, EYE)
+surface("Firmament", lambda u,v: (12*u-6, v*9.4+REAR, CEILING), 26, 18, ceiling_mat, EYE)
+for sign in (-1,1):
+    x = sign*5.82
+    block("Sanctum corner", (x, REAR+.64, 2.95), (.34, 1.34, 5.9), stone_mat)
+    for y in (-2.7, -.28, 2.67):
+        jar("Temple urn", (x*.944,y), 1.42, alabaster_mat, ((.37, red_mat), (.86, turquoise_mat)))
+for z,h,mat in ((.08,.16,basalt_mat),(3.70,.085,lapis_mat),(3.80,.075,gold_mat),(4.95,.16,stone_mat)):
+    course("Sanctum cornice", (-6,REAR), (6,REAR), .15, z, z+h, mat, 1.5)
 
 # A false door of nested frames behind the throne.
 for k, (w, h, d, mat) in enumerate(((2.9, 3.3, 0.05, stone_mat), (2.3, 2.95, 0.035, ochre_mat), (1.7, 2.6, 0.02, stone_mat))):
@@ -336,30 +279,37 @@ for k in range(5):
 # --- Columns and architraves ----------------------------------------------------------------------------
 collection("Fabric | temple colonnade")
 for sign in (-1, 1):
-    for y in (REAR, *COLUMN_Y):
-        column(sign * COLUMN_X, y)
-    course("Architrave", (sign * COLUMN_X, REAR), (sign * COLUMN_X, FRONT + 0.03), 0.78, ABACUS, CEILING, beam_mat)
-    course("Architrave fillet", (sign * (COLUMN_X - 0.394), REAR), (sign * (COLUMN_X - 0.394), FRONT), 0.012, ABACUS + 0.30, ABACUS + 0.44, ochre_mat, 1.2, 0)
-    course("Architrave fillet", (sign * (COLUMN_X - 0.398), REAR), (sign * (COLUMN_X - 0.398), FRONT), 0.012, ABACUS + 0.34, ABACUS + 0.40, lapis_mat, 1.2, 0)
+    x = sign * COLUMN_X
+    for y in COLUMN_Y:
+        column(x, y)
+    course("Architrave", (x, REAR), (x, 6.17), .89, ABACUS, CEILING, beam_mat, 1.52)
+    for z,h,mat in ((5.1,.08,lapis_mat),(5.19,.05,ochre_mat),(5.26,.48,frieze_mat),(5.77,.08,red_mat)):
+        course("Painted fascia", (x-sign*.45, REAR), (x-sign*.45, 6.17), .022, z, z+h, mat, 1.56)
 for y in COLUMN_Y:
-    course("Cross architrave", (-COLUMN_X + 0.39, y), (COLUMN_X - 0.39, y), 0.66, ABACUS + 0.10, CEILING, beam_mat)
-    for side in (-1, 1):
-        course("Cross fillet", (-COLUMN_X + 0.39, y + side * 0.334), (COLUMN_X - 0.39, y + side * 0.334), 0.012, ABACUS + 0.30, ABACUS + 0.44, ochre_mat, 1.2, 0)
-        course("Cross fillet", (-COLUMN_X + 0.39, y + side * 0.338), (COLUMN_X - 0.39, y + side * 0.338), 0.012, ABACUS + 0.34, ABACUS + 0.40, lapis_mat, 1.2, 0)
+    course("Lintel", (-4.27,y), (4.27,y), .65, ABACUS+.04, CEILING, beam_mat, 1.42)
+    for z, h, mat in ((5.12,.04,gold_mat),(5.18,.09,turquoise_mat),(5.29,.43,frieze_mat),(5.74,.07,gold_mat)):
+        course("Painted bands", (-4.27,y-.33), (4.27,y-.33), .018, z, z+h, mat, 1.42)
+# A winged sun on the outer architrave, with overlapping inlaid feathers.
+for sign in (-1,1):
+    for j in range(30):
+        x = sign*(.275+.095*j)
+        z = 5.42 + .095*math.sin(j*.103)
+        block("Flight feather", (x,4.421,z), (.086,.025,.46-j*.011), (lapis_mat, turquoise_mat, gold_mat)[j%3]).rotation_euler.y = sign*.28
+blob("Solar disc", (0,4.375,5.43), (.34,.095,.34), gold_mat)
+blob("Garnet", (0,4.308,5.43), (.238,.068,.238), red_mat)
 
 # --- Port side: jars and a painted chest ------------------------------------------------------------------
 collection("West wall | temple stores")
-painted_chest((-4.06, 3.25, 0.0), (0.66, 1.10, 0.46))
-jar("Painted jar", (-3.63, 2.50), 0.85, jar_mat, ((0.62, lapis_mat), (0.70, white_mat)))
-jar("Alabaster jar", (-3.96, 0.94), 1.25, alabaster_mat, ((0.58, lapis_mat), (0.66, ochre_mat)))
-jar("Painted jar", (-3.62, 1.22), 0.8, jar_mat, ((0.62, white_mat),))
-jar("Painted jar", (-4.22, 0.52), 0.9, jar_mat, ((0.62, turquoise_mat), (0.70, white_mat)))
+painted_chest((-4.63, 2.48, 0), (1.04, .67, .46))
+jar("Alabaster jar", (-4.24, .72), 1.24, alabaster_mat, ((.52, lapis_mat), (.63, ochre_mat)))
+jar("Painted jar", (-4.14, .09), .88, jar_mat, ((.67, white_mat),))
+jar("Painted jar", (-4.82, .23), 1., jar_mat, ((.58, turquoise_mat),))
 guardian(*GUARDIANS[0])
 
 # --- Starboard: the offering table under the planter and the jug --------------------------------------------
 collection("East wall | herbalist offering table")
 adopt_planter()
-TABLE = (4.06, 3.35)
+TABLE = (4.22, 3.35)
 block("Offering table plinth", (*TABLE, 0.06), (0.74, 1.24, 0.12), stone_mat, 0.012)
 for k in range(3):
     block("Offering table body", (TABLE[0], TABLE[1] + (k - 1) * 0.385, 0.53), (0.64, 0.38, 0.82), stone_mat, 0.01)
@@ -374,26 +324,7 @@ for dx, dy, r in ((0.22, -0.50, 0.085), (0.10, -0.54, 0.07), (0.20, -0.40, 0.06)
     blob("Offering bread", (TABLE[0] + dx, TABLE[1] + dy, BENCH + r * 0.45), (r, r, r * 0.5), bread_mat)
 lathe("Offering cup", (TABLE[0] - 0.24, TABLE[1] + 0.02, BENCH), [(0.03, 0), (0.035, 0.01), (0.012, 0.03), (0.012, 0.07), (0.05, 0.12), (0.055, 0.14), (0.0, 0.12)], gold_mat, 10)
 guardian(*GUARDIANS[1])
-jar("Painted jar", (4.24, 2.50), 0.8, jar_mat, ((0.62, lapis_mat),))
 
-# --- Where the hearth stood: a stele like a small obelisk ----------------------------------------------------
-collection("Kettle")
-STELE = (3.96, 0.94)
-block("Stele base", (*STELE, 0.11), (0.62, 0.62, 0.22), stone_mat, 0.015)
-needle = lathe("Stele", (*STELE, 0.22), [(0.34, 0), (0.32, 0.4), (0.30, 0.8), (0.28, 1.2), (0.26, 1.6), (0.245, 1.9)], shaft_mat, 4)
-needle.rotation_euler = (0, 0, math.pi / 4)
-tip = lathe("Stele tip", (*STELE, 2.12), [(0.245, 0), (0.12, 0.17), (0.0, 0.33)], gold_mat, 4)
-tip.rotation_euler = (0, 0, math.pi / 4)
-for k, (kind, mat) in enumerate((("square", gold_mat), ("bar", turquoise_mat), ("lozenge", red_mat), ("bar", lapis_mat), ("square", ochre_mat), ("lozenge", turquoise_mat), ("bar", gold_mat))):
-    z = 1.92 - k * 0.22
-    half = (0.34 - (z - 0.22) * 0.05) * math.sqrt(0.5) + 0.004
-    for axis in ("x", "y"):
-        at = (STELE[0] - half, STELE[1], z) if axis == "x" else (STELE[0], STELE[1] - half, z)
-        wide = 0.20 if kind == "bar" else 0.12
-        tall = 0.05 if kind == "bar" else 0.12
-        mark = block("Stele sign", at, (0.012, wide, tall) if axis == "x" else (wide, 0.012, tall), mat)
-        if kind == "lozenge":
-            mark.rotation_euler = (math.pi / 4, 0, 0) if axis == "x" else (0, math.pi / 4, 0)
 
 # --- Fire bowls ------------------------------------------------------------------------------------------------
 collection("Fabric | temple fires")
@@ -451,13 +382,11 @@ for x, y in BOWLS:
     glow("Fire bowl spill", (x + toward * 0.42, y, 1.30), 14, FIRE, 0.10)
 for x, y in GUARDIANS:
     glow("Lamp light", (x, y - 0.50, 0.78), 7, FIRE, 0.05)
-# The dusk comes in cool through the doorway: over the floor and onto the faces turned to it.
-window_light("Dusk", (0, FRONT - 0.25, 2.0), (4.4, 3.2), 330, DUSK)
-glow("Dusk on the floor", (0, 3.4, 0.9), 26, DUSK, 0.4)
-for y in (0.4, 2.4):
-    glow("Dusk between the columns", (0, y, 1.7), 26, DUSK, 0.5)
-glow("Afterglow on the sill", (0, 4.4, 0.4), 8, (1.0, 0.45, 0.42), 0.3)
-for y in (-0.6, 1.6):
-    glow("Sky in the nave", (0, y, 3.5), 12, (0.42, 0.40, 0.95), 0.5)
+# A grazing light from the west casts the shadows of the columns across the stone.
+window_light("Sun across the portico", (-7, 7.7, 3.8), (1.75, 1.6), 1750, (1.,.49,.19),
+             (Vector((0,1,.12))-Vector((-7,7.7,3.8))).to_track_quat("-Z","Y").to_euler())
+window_light("Reflected light", (0,6.5,2.55), (8.2,4.8), 560, (1.,.72,.52))
+glow("Sky fill", (2,1,3.55), 65, DUSK, .92)
+glow("River reflection", (3.58,4.5,1.9), 27, (1.,.69,.40), .6)
 
 finish("sun_temple")

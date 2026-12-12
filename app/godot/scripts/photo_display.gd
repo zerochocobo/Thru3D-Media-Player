@@ -12,6 +12,7 @@ var _rotation_preview := false
 var _rotation_depth := false
 var _rotation_portrait := false
 var _rotation_start := 0.0
+var _rotation_start_tilt := 0.0
 var ground_vertical := false
 var _placeholder_rotation := 0.0
 const MediaUri := preload("res://scripts/media_uri.gd")
@@ -80,6 +81,8 @@ var _navigation_direction := 1
 var platform: Object
 var catalog: RefCounted
 var history_enabled := true
+## A picture a LAN sender put here: no history entry, thumbnail or depth map outlives it.
+var ephemeral_uri := ""
 var local_uri := ""
 var display_name := ""
 var queue: Array[Dictionary] = []
@@ -325,7 +328,7 @@ func natural_screen_size(aspect: float) -> Vector2:
 func _curve_radius() -> float:
 	return _photo_curve_radius(_flat.size, _curve_rotation())
 
-func _curve_rotation() -> float: return deg_to_rad(slideshow.frame_rotation if slideshow.locked() else screen_rotation)
+func _curve_rotation() -> float: return deg_to_rad(slideshow.frame_rotation if slideshow.locked() else base_screen_rotation)
 
 func _apply_flat_pose() -> void:
 	super._apply_flat_pose()
@@ -580,6 +583,10 @@ func can_rotate_image() -> bool:
 	return geometry == Geometry.Geometry.FLAT and not loading and not _presentation_pending and not _transition_active \
 		and _texture != null and panel.visible and not gallery.overview() and not gallery.returning
 
+func allows_wrist_tilt() -> bool:
+	return super.allows_wrist_tilt() and not _metadata.get("native_stereo", false) \
+		and not depth_requested and not depth_enabled and not portrait_requested and not spatial_requested
+
 func autoplay_failed() -> bool:
 	return not error.is_empty() or ((depth_requested or auto_depth) and not depth_error.is_empty()) \
 		or ((portrait_requested or auto_portrait) and not portrait_error.is_empty()) \
@@ -643,7 +650,8 @@ func set_ground_vertical(enabled: bool) -> void:
 
 func begin_screen_rotation() -> void:
 	_rotation_preview = true; _rotation_depth = depth_enabled; _rotation_portrait = portrait_enabled
-	_rotation_start = screen_rotation
+	_rotation_start = base_screen_rotation
+	_rotation_start_tilt = wrist_tilt
 
 func set_screen_rotation(value: float) -> void:
 	if not is_finite(value): return
@@ -658,7 +666,10 @@ func _cancel_rotation_preview() -> void:
 	if not _rotation_preview: return
 	_rotation_preview = false
 	depth_enabled = _rotation_depth; portrait_enabled = _rotation_portrait
-	if geometry == Geometry.Geometry.FLAT: super.set_screen_rotation(_rotation_start)
+	if geometry == Geometry.Geometry.FLAT:
+		screen_rotation = _rotation_start
+		wrist_tilt = _rotation_start_tilt
+		_apply_geometry()
 
 func finish_screen_rotation(commit: bool) -> void:
 	if not _rotation_preview: return
@@ -669,16 +680,23 @@ func finish_screen_rotation(commit: bool) -> void:
 	if commit: _refresh_rotated_depth()
 	_process_spatial(); changed.emit()
 
+func straighten_image() -> void:
+	if not can_rotate_image() or _rotation_preview: return
+	_orient_image(0.0)
+
 func rotate_clockwise() -> bool:
 	if not can_rotate_image(): return false
+	_orient_image(base_screen_rotation + 90.0)
+	return true
+
+func _orient_image(angle: float) -> void:
 	close_inspect()
-	screen_rotation = fposmod(screen_rotation + 90.0, 360.0)
+	screen_rotation = fposmod(angle, 360.0)
 	_image_rotations[local_uri] = screen_rotation
 	_apply_geometry()
 	_refresh_rotated_depth()
 	_process_spatial()
 	changed.emit()
-	return true
 
 func _stereo_rotation(at: int = -1) -> int:
 	if (spatial_requested or spatial_preferred) and not portrait_requested and not auto_portrait: return 0
@@ -721,7 +739,7 @@ func _refresh_rotated_depth() -> void:
 
 ## A viewed picture's depth map may stay on disk where the history policy records the picture.
 func _keep_depth(id: int, uri: String) -> void:
-	if Methods.supports(platform, "keep_photo_depth"): platform.keep_photo_depth(id, preload("res://scripts/media_privacy.gd").cache_allowed(uri))
+	if Methods.supports(platform, "keep_photo_depth"): platform.keep_photo_depth(id, uri != ephemeral_uri and preload("res://scripts/media_privacy.gd").cache_allowed(uri))
 
 func select_image(target: int, direction: int = 0) -> bool:
 	if target < 0 or target >= queue.size(): return false
@@ -1988,12 +2006,12 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	elif auto_depth and geometry == 0 and not stereo_sbs and retained.is_empty(): set_depth(true)
 	mark = _mark("depth", mark)
 	var thumbnail_key := str(queue[index].get("thumbnail_key", local_uri)) if index >= 0 and index < queue.size() else local_uri
-	if result.has("thumbnail") and int(job.get("thumbnail_generation", Thumbnails.generation)) == Thumbnails.generation and not Thumbnails.has_played_picture(thumbnail_key):
+	if result.has("thumbnail") and local_uri != ephemeral_uri and int(job.get("thumbnail_generation", Thumbnails.generation)) == Thumbnails.generation and not Thumbnails.has_played_picture(thumbnail_key):
 		var stored := Thumbnails.store_encoded(thumbnail_key, result.thumbnail_jpg) if result.has("thumbnail_jpg") \
 			else Thumbnails.store(thumbnail_key, result.thumbnail)
 		if stored: result["thumbnail_cached"] = true
 	mark = _mark("thumbnail", mark)
-	if catalog and history_enabled and not source_location.has("online_source"):
+	if catalog and history_enabled and local_uri != ephemeral_uri and not source_location.has("online_source"):
 		if archive_mode: catalog.opened_container(archive_entry)
 		else:
 			catalog.opened(local_uri, display_name, false, "image")

@@ -63,3 +63,27 @@ test('secure transport upgrade preserves every signed selector and uses only the
   assert.equal(y.sameManifest(record.streams[0].url,manifest+'&new=selector'),false);
   assert.equal(y.sameManifest(record.streams[0].url,manifest.replace('new-related-cdn','other-cdn')),false);
 });
+test('Youku documents lose their touch markers; other sites and plain contexts are left alone',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../../main/assets/web-browser/youku.js'),'utf8')+'\nThru3DYouku';
+  const agent='Mozilla/5.0 (X11; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0';
+  const scope=href=>{
+    function Navigator(){}
+    Object.defineProperty(Navigator.prototype,'userAgent',{configurable:true,get:()=>agent});
+    Object.defineProperty(Navigator.prototype,'maxTouchPoints',{configurable:true,get:()=>5});
+    const view={Navigator,navigator:new Navigator(),ontouchstart:null,ontouchend:null};
+    return {location:{href},wrappedJSObject:view};
+  };
+  const exported=vm.runInNewContext(source,{URL,exportFunction:f=>f});
+  const youku=scope(page);
+  assert.equal(exported.hideTouch(youku),true);
+  assert.equal('ontouchstart' in youku.wrappedJSObject,false);
+  assert.equal('ontouchend' in youku.wrappedJSObject,false);
+  assert.equal(youku.wrappedJSObject.navigator.maxTouchPoints,0);
+  assert.equal(youku.wrappedJSObject.navigator.userAgent,agent);
+  const other=scope('https://www.youtube.com/watch?v=x');
+  assert.equal(exported.hideTouch(other),false);
+  assert.equal('ontouchstart' in other.wrappedJSObject,true);
+  assert.equal(other.wrappedJSObject.navigator.maxTouchPoints,5);
+  for(const lookalike of ['https://youku.com.example/','http://v.youku.com/','https://notyouku.com/'])assert.equal(exported.site(lookalike),false);
+  assert.equal(y.hideTouch(scope(page)),false);
+});

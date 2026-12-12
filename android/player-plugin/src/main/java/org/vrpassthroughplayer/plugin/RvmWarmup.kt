@@ -10,7 +10,8 @@ import java.io.File
 internal object RvmWarmup {
     fun cacheDirectory(context: Context) = File(context.cacheDir, "rvm-mnn").apply { mkdirs() }
 
-    val models = if (BuildConfig.INCLUDE_DIAGNOSTIC_MODELS) listOf("fast", "quality") else listOf("fast")
+    /** "lite": the single-frame net of the "Matting model" setting (matte_model.gd). */
+    val models = if (BuildConfig.INCLUDE_DIAGNOSTIC_MODELS) listOf("fast", "lite", "quality") else listOf("fast", "lite")
 
     /** Warms only the models included in this build; normal playback has one model.
      * Emits {"state": "cached"|"warming"|"ready"|"failed", "model", ...} through [report]. */
@@ -33,7 +34,9 @@ internal object RvmWarmup {
                 report(JSONObject().put("profile_key", profile).put("state", "failed").put("message", error.message))
                 return@post
             }
-            for (model in listOf(selected) + models.filter { it != selected }) warm(app, profile, model, report)
+            // The chosen model, then the others of a diagnostic build; an ordinary build compiles the other
+            // matting model only once the user chooses it.
+            for (model in listOf(selected) + models.filter { it != selected && BuildConfig.INCLUDE_DIAGNOSTIC_MODELS }) warm(app, profile, model, report)
         }
     }
 

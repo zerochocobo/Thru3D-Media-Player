@@ -76,5 +76,20 @@ const Thru3DYouku = (() => {
     return {id:record.id,page:document,revision:record.revision,expected_duration:record.duration,duration:video.duration,
       width:video.videoWidth,height:video.videoHeight,manifests,declarations:declared,declared_drm:'default'};
   };
-  return {address,page,json,sameManifest,normalize,owner,binding};
+  // Youku's player asks its server for clear MP4 only (720p at most) when
+  // 'ontouchstart' in window; without it the page takes the desktop Widevine route
+  // and the 1080p ladder. Android Gecko always exposes touch, so drop the markers on
+  // Youku documents before the player boots.
+  const site=value=>{const u=address(value);return !!u&&u.protocol==='https:'&&!u.port&&(u.hostname==='youku.com'||u.hostname.endsWith('.youku.com'));};
+  const hideTouch=(scope=window)=>{
+    if(typeof exportFunction!=='function'||!site(scope.location.href))return false;
+    try{
+      const view=scope.wrappedJSObject,navigatorPrototype=view?.Navigator?.prototype;if(!navigatorPrototype)return false;
+      for(const holder of [view,view.Window?.prototype,view.EventTarget?.prototype])
+        if(holder)for(const name of ['ontouchstart','ontouchmove','ontouchend','ontouchcancel'])try{delete holder[name];}catch(_){}
+      Object.defineProperty(navigatorPrototype,'maxTouchPoints',{configurable:true,enumerable:true,get:exportFunction(()=>0,scope)});
+      return !('ontouchstart' in view);
+    }catch(_){return false;}
+  };
+  return {address,page,json,sameManifest,normalize,owner,binding,site,hideTouch};
 })();

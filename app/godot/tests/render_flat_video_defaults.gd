@@ -28,6 +28,7 @@ func run() -> void:
 			state.spatial_fov_available = spatial
 			for saved in [false, true]:
 				state.screen_default_locked = not saved; menu.refresh()
+				if menu._expanded_screen_group != Menu.SCREEN_RECENTER_GROUP: menu._activate(Menu.SCREEN_RECENTER_GROUP)
 				var selected_target: int = Menu.SCREEN_SET_DEFAULT if saved else Menu.SCREEN_AUTO_DEFAULT
 				var button: Dictionary = menu._buttons.filter(func(row): return row.target == selected_target)[0]
 				var node: Node3D = button.node
@@ -40,13 +41,16 @@ func run() -> void:
 					var mode_button: Dictionary = menu._buttons.filter(func(row): return row.target == mode_target)[0]
 					var active: bool = (mode_target == Menu.SCREEN_SET_DEFAULT) == saved
 					check(mode_button.base_color == (Menu.SELECTED if active else Menu.TILE), "Automatic and locked modes have exclusive selected styling")
-				for target in [450, 451, 452, Menu.SETTINGS_CLOSE, 108] + ([Menu.SPATIAL_FOV] if spatial else []):
-					var row: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
-					check(menu.ray_hit(row.node.to_global(Vector3(0, 0, 0.5)), -row.node.global_basis.z).get("target", -1) == target, "Existing control remains reachable: " + str(target))
 				menu.cancel_pointer("right_hand")
 				await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 				var filename := "%s-%s-%s.png" % [language, "spatial" if spatial else "flat", "locked" if saved else "automatic"]
 				check(viewport.get_texture().get_image().save_png(output.path_join(filename)) == OK, "Screenshot saved: " + filename)
+				var groups := {Menu.SCREEN_PLACEMENT_GROUP: [450, 451, Menu.SETTINGS_CLOSE, 108] + ([Menu.SPATIAL_FOV] if spatial else []), Menu.SCREEN_ROTATION_GROUP: [452]}
+				for group in groups:
+					menu._activate(group)
+					for target in groups[group]:
+						var row: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
+						check(menu.ray_hit(row.node.to_global(Vector3(0, 0, 0.5)), -row.node.global_basis.z).get("target", -1) == target, "Existing control remains reachable: " + str(target))
 	for failure in failures: push_error(failure)
 	print("Flat video defaults render: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

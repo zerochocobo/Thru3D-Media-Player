@@ -136,18 +136,22 @@ func run() -> void:
 	for key in edits:
 		main._on_playback_adjustment(key, edits[key]); main._on_player_setting(key, edits[key])
 		check(picture(video) == baseline and main.settings.has_section_key("screen", "default_view"), "Locked callback cannot change " + key)
-	for row in menu._adjust_rows.values():
-		if row.key not in main.ScreenEditLock.KEYS: continue
-		check(not row.button.enabled and row.button.hover_disabled and menu._tips[row.button.target] == menu.I18n.t("Unlock to adjust"), "Disabled slider remains hit-testable with tooltip: " + row.key)
-		menu._adjust_target = row.button.target; menu._adjust_hand = "left_hand"; menu._set_adjustment_at(row.left + row.width)
-		check(picture(video) == baseline, "Stale slider capture cannot bypass lock: " + row.key)
-	menu._finish_adjustment()
-	for button in menu._buttons:
-		if menu.screen_lock_ui.protected_target(button.target):
-			check(not button.enabled, "All geometry controls disabled: " + str(button.target))
+	var groups := [Menu.SCREEN_PLACEMENT_GROUP, Menu.SCREEN_SHAPE_GROUP, Menu.SCREEN_ROTATION_GROUP, Menu.SCREEN_RECENTER_GROUP]
+	for group in groups:
+		if menu._expanded_screen_group != group: menu._activate(group)
+		check(menu._expanded_screen_group == group, "Lock allows browsing each screen group")
+		for row in menu._adjust_rows.values():
+			if row.key not in main.ScreenEditLock.KEYS: continue
+			check(not row.button.enabled and row.button.hover_disabled and menu._tips[row.button.target] == menu.I18n.t("Unlock to adjust"), "Disabled slider remains hit-testable with tooltip: " + row.key)
+			menu._adjust_target = row.button.target; menu._adjust_hand = "left_hand"; menu._set_adjustment_at(row.left + row.width)
+			check(picture(video) == baseline, "Stale slider capture cannot bypass lock: " + row.key)
+		menu._finish_adjustment()
+		for button in menu._buttons:
+			if menu.screen_lock_ui.protected_target(button.target):
+				check(not button.enabled, "All geometry controls disabled: " + str(button.target))
+		check(menu._buttons.any(func(b): return b.target == LockMenu.TOGGLE and b.enabled), "Unlock remains reachable")
 	for target in [menu.SCREEN_CINEMA, menu.SCREEN_SET_DEFAULT, menu.SCREEN_AUTO_DEFAULT, LockMenu.SAVE, menu.ROTATION_RESET]: menu._activate(target)
 	check(picture(video) == baseline, "Presets/reset/baseline buttons cannot bypass lock")
-	check(menu._buttons.any(func(b): return b.target == LockMenu.TOGGLE and b.enabled), "Unlock remains reachable")
 	guard._last_notice = -2000; guard.attempts.clear(); main.pulses.clear()
 	var notices: int = guard.notice_count
 	for i in 180: main._zoom_video(0.02, "left_hand")
@@ -184,15 +188,17 @@ func run() -> void:
 		check(not rotation.visible and video.hovered_corner == -1, "Locked screen hides editable corner affordances")
 	# Disabled controls still own the real ray hit and provide feedback before ChoiceFields captures.
 	menu.visible = true; menu.section = 1; menu._adjustment = "screen"; menu.refresh()
-	for button in menu._buttons:
-		if not menu.screen_lock_ui.protected_target(button.target) or not button.node.visible: continue
-		var origin: Vector3 = button.node.to_global(Vector3(0, 0, 0.4))
-		var direction: Vector3 = -button.node.global_basis.z
-		if menu.ray_hit(origin, direction).get("target", -1) != button.target: continue
-		guard.attempts.clear(); guard._last_notice = -2000; notices = guard.notice_count
-		check(menu.press_pointer("right_hand", origin, direction, true), "Disabled control consumes pointer " + str(button.target))
-		menu.release_pointer("right_hand", origin, direction, true)
-		check(guard.notice_count == notices + 1 and not menu.has_pointer_capture() and picture(video) == baseline, "Disabled pointer has feedback and cannot change value " + str(button.target))
+	for group in groups:
+		if menu._expanded_screen_group != group: menu._activate(group)
+		for button in menu._buttons:
+			if not menu.screen_lock_ui.protected_target(button.target) or not button.node.visible: continue
+			var origin: Vector3 = button.node.to_global(Vector3(0, 0, 0.4))
+			var direction: Vector3 = -button.node.global_basis.z
+			if menu.ray_hit(origin, direction).get("target", -1) != button.target: continue
+			guard.attempts.clear(); guard._last_notice = -2000; notices = guard.notice_count
+			check(menu.press_pointer("right_hand", origin, direction, true), "Disabled control consumes pointer " + str(button.target))
+			menu.release_pointer("right_hand", origin, direction, true)
+			check(guard.notice_count == notices + 1 and not menu.has_pointer_capture() and picture(video) == baseline, "Disabled pointer has feedback and cannot change value " + str(button.target))
 	# Menus continue to move, even with a configured linked/all movement scope.
 	menu.section = 0; menu._adjustment = ""; menu.refresh()
 	var play: Dictionary = menu._buttons.filter(func(b): return b.target == 102)[0]
@@ -244,7 +250,8 @@ func run() -> void:
 	check(not main.stick_controls.poll(Vector2(1,0), Vector2.ZERO).is_empty(), "Sticks resume after neutral")
 	main._on_playback_adjustment("screen_scale", 125.0)
 	check(is_equal_approx(video.screen_scale, 1.25), "Unlocked slider retains original percentage conversion")
-	menu.visible = true; menu.section = 1; menu._adjustment = "screen"; menu.refresh()
+	menu.visible = true; menu._activate(Menu.SCREEN_SETTINGS)
+	menu._activate(Menu.SCREEN_RECENTER_GROUP)
 	menu._activate(LockMenu.SAVE)
 	var saved: Variant = main.settings.get_value("screen", "default_view")
 	main._on_playback_adjustment("screen_scale", 140.0); menu._activate(menu.SCREEN_SET_DEFAULT)

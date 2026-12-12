@@ -26,6 +26,26 @@ class DlnaReceiverTest {
         assertNull(DlnaReceiver.senderAgent(mapOf("user-agent" to "\u0001\u0002")))
         assertNull(DlnaReceiver.senderAgent(emptyMap()))
     }
+    @Test fun castPictureIsNamedSoTheHeadsetOpensItAsAPicture() {
+        val r = DlnaRenderer()
+        fun didl(itemClass: String, protocol: String, uri: String) = "<DIDL-Lite xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item><title>t</title>" +
+            (if (itemClass.isEmpty()) "" else "<upnp:class>$itemClass</upnp:class>") + "<res protocolInfo=\"$protocol\">${uri.replace("&", "&amp;")}</res></item></DIDL-Lite>"
+        val bare = "http://192.168.0.5:8080/media/1a2b?t=1&k=2"
+        assertEquals("image", r.kind(bare, didl("object.item.imageItem.photo", "http-get:*:image/jpeg:*", bare)))
+        assertEquals("image", r.kind(bare, didl("", "http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_LRG", bare)))
+        assertEquals("", r.kind(bare, didl("object.item.videoItem", "http-get:*:video/mp4:*", bare)))
+        assertEquals("", r.kind(bare, didl("", "http-get:*:video/mp4:*", bare)))
+        // A sender's class wins over a misleading address; without metadata the address decides.
+        assertEquals("", r.kind("http://192.168.0.5/cover.jpg", didl("object.item.videoItem", "http-get:*:video/mp4:*", "http://192.168.0.5/cover.jpg")))
+        assertEquals("image", r.kind("http://192.168.0.5/DCIM/IMG_0001.JPG?size=full", ""))
+        assertEquals("image", r.kind("http://192.168.0.5/a.heic", "not xml"))
+        assertEquals("", r.kind(bare, "")); assertEquals("", r.kind("http://192.168.0.5/movie.mp4", ""))
+        r.action("AVTransport", "SetAVTransportURI", mapOf("InstanceID" to "0", "CurrentURI" to bare,
+            "CurrentURIMetaData" to didl("object.item.imageItem.photo", "http-get:*:image/jpeg:*", bare)), peer)
+        play(r)
+        val id = r.poll().getLong("pending_token")
+        assertEquals("image", r.accept(id).getString("kind"))
+    }
     @Test fun presetBeforePlayIsReportedAndConsumedOnlyAfterAcceptance() {
         val r = DlnaRenderer(); set(r)
         val uri = "http://192.168.0.5/next.mp4?a=1&b=2"

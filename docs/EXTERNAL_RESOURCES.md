@@ -1,6 +1,6 @@
 # External scene and experience resources
 
-This is a source release. Runtime code follows the hash-checked 0.19.15 release inputs. The earlier mixed-generation release retains its [0.19.7 source correspondence](source-snapshots/0.19.7.json). Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
+This is a source release. Runtime code follows the hash-checked 0.19.16 release inputs. The earlier mixed-generation release retains its [0.19.7 source correspondence](source-snapshots/0.19.7.json). Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
 
 ## Wizard’s Attic
 
@@ -82,3 +82,13 @@ Supply the eleven catalogued styles under `res://environments/magic_cottage/skin
 ## Optional Debug WebRTC
 
 The source-only co-watch scaffold additionally lists three separately supplied Debug dependencies (two native libraries and their descriptor). They are optional for this Release snapshot, not substitutes for model/scene inputs. Exact input hashes and the source/data boundary are described in [optional Debug dependencies](OPTIONAL_DEBUG_ROOMS.md).
+
+## 0.19.16 Christmas Cabin and attic updates
+
+The text scene, runtime scripts, shaders and procedural build tools are included. Supply the following under `res://environments/christmas_cabin/` with matching Godot imports.
+
+- Meshes and gifts use `interior.res`, `christmas_tree.res`, `christmas_wreath.res`, `christmas_stockings.res`, `stocking_rack.res`, `xmas_garlands.res` and `gifts.scn`.
+- Textures and previews use `christmas_wrap.png`, `fir_boughs.png`, `hearth.webp`, `timber.webp`, `winter_view.webp`, `winter_village.webp`, `wool_runner.webp` and `preview.jpg`. The cabin also reuses the snow cabin’s oak, rock and fabric textures.
+- Music uses `carol.ogg`. The updated tree house also requires `res://environments/magic_cottage/skins/tree_house/flax.jpg`.
+
+The walnut TV cabinet reuses `res://environments/grand_cinema/cinema_wood_walnut.jpg` from the cinema. Supply the matching texture and Godot import separately. The small screen-style thumbnails and tuner markings are included with the UI source. Full scene payloads and production gallery endpoints are excluded.

@@ -1,11 +1,5 @@
-"""Crystal cave skin of the attic: a natural cavern lit by its own crystals.
-
-One bumpy rock shell is walls and ceiling at once, with stalactites, stalagmites, rock shelves and
-a flowstone column. Great clusters of faceted crystals in amethyst, aqua and rose stand where the
-sitter looks (beside the mouth, on both walls, hanging from a dome in the roof ahead) and each
-washes the dark stone near it in its colour. The front wall is the ragged cave mouth behind a thin
-waterfall; a shallow pool lies in an alcove on the port side, a rock ledge carries the planter and
-the jug, and the seat is a carved stone bench under thick furs. Run through bake_skin.py.
+"""Basalt promontory under a calcite overhang, looking down an underground lake.
+The lit shore is baked here. The flooded galleries are built in concepts/crystal_cave.gd.
 """
 import math
 import random
@@ -27,9 +21,9 @@ begin((0.002, 0.003, 0.006))
 rock_mats = [material("Cave rock dark", (0.20, 0.21, 0.26)), material("Cave rock mid", (0.26, 0.28, 0.33)), material("Cave rock pale", (0.32, 0.34, 0.40))]
 rock_mat = rock_mats[1]
 floor_mat = material("Cave floor", (0.26, 0.28, 0.32))
-path_mat = material("Worn path", (0.40, 0.42, 0.46))
+
 drip_mat = material("Dripstone", (0.44, 0.44, 0.46))
-water_mat = material("Pool water", (0.05, 0.30, 0.32), glow=0.6)
+
 shroom_mat = material("Mushroom glow", (0.30, 1.0, 0.75), glow=2.0)
 stem_mat = material("Mushroom stem", (0.70, 0.78, 0.74))
 fur_mat = material("Grey fur", (0.50, 0.46, 0.42))
@@ -38,18 +32,17 @@ cream_mat = material("Cream fur", (0.82, 0.76, 0.64))
 cream_edge_mat = material("Cream fur edge", (0.46, 0.40, 0.32))
 blanket_mat = material("Woven blanket", (0.70, 0.30, 0.22))
 throw_mat = material("Woven throw", (0.24, 0.42, 0.46))
-wood_mat = material("Crate wood", (0.46, 0.32, 0.20))
+
 iron_mat = material("Camp iron", (0.12, 0.12, 0.14))
-rope_mat = material("Camp rope", (0.60, 0.50, 0.32))
+
 lamp_mat = material("Lantern flame", (1.0, 0.70, 0.30), glow=3.0)
-brass_mat = material("Lantern brass", (0.74, 0.56, 0.26), 0.3, 0.8)
-COLOURS = {"Amethyst": (0.62, 0.35, 1.0), "Aqua": (0.25, 0.85, 1.0), "Rose": (1.0, 0.40, 0.62)}
+
+COLOURS = {"Amethyst": (0.62, 0.35, 1.0), "Aqua": (0.25, 0.85, 1.0)}
 # Six tones of each colour, from the deep root (0) to the pale glowing core (5).
 TONES = 6
 crystal_mats = {name: [material("%s tone %d" % (name, tone), tuple(c * (0.25 + 0.15 * tone) for c in colour), glow=0.4 + 0.3 * tone)
                        for tone in range(TONES)] for name, colour in COLOURS.items()}
 KEY = Vector((-0.35, -0.55, 0.76)).normalized()
-BALLS = ((1.66, -1.15), (1.50, -1.08))
 
 
 # --- Helpers ----------------------------------------------------------------------------------------
@@ -60,13 +53,6 @@ def n(p, scale=1.0, offset=0.0):
 def ease(lo, hi, x):
     t = max(0.0, min(1.0, (x - lo) / (hi - lo)))
     return t * t * (3 - 2 * t)
-
-
-def relief(p):
-    """Layered bulges and folds of the rock, 0 … 1."""
-    soft = 0.5 + 0.5 * (0.55 * n(p, 0.42, 1) + 0.30 * n(p, 1.05, 2) + 0.15 * n(p, 2.5, 3))
-    fold = (1 - abs(n(p, 0.6, 4))) ** 2
-    return max(0.0, min(1.0, (0.62 * soft + 0.38 * fold - 0.22) / 0.5))
 
 
 class Soup:
@@ -177,16 +163,6 @@ def spike(name, base, tip, radius, mat, wander=0.04):
     return pillar(name, base, tip, lambda f: radius * (1 - f) ** 0.8 + 0.01, mat, 6, 4, wander, True)
 
 
-def kept_clear(p):
-    """Where no crystal may reach: the space the film moves through, the air over the planter,
-    and the crystal ball's two stands by the sitter's right hand."""
-    if abs(p.x) < 3.34 and p.y > -1.05 and p.z < 3.4:
-        return True
-    if math.hypot(p.x - 4.05, p.y - 3.64) < 0.5 and p.z < 2.5:
-        return True
-    return p.z < 1.35 and any(math.hypot(p.x - bx, p.y - by) < 0.4 for bx, by in BALLS)
-
-
 class Crystals:
     """Hexagonal crystals with pointed ends, drawn unlit. Each is banded along its length from a
     deep root to a pale core at the tip, every facet a tone lighter or darker by the way it faces,
@@ -224,24 +200,6 @@ class Crystals:
                 tone = band + (2 if bevel or lit > 0.3 else 1 if lit > -0.2 else 0)
                 self.soups[colour][min(TONES - 1, tone)].add(corners, [tuple(range(len(corners)))])
 
-    def cluster(self, colour, at, toward, size, count=6, energy=None):
-        at, toward = Vector(at), Vector(toward).normalized()
-        while kept_clear(at + toward * size * 1.05):
-            size *= 0.9
-        self.one(colour, at, toward, size, size * (0.15 if size < 1.2 else 0.12))
-        made = tries = 0
-        while made < count and tries < count * 8:
-            tries += 1
-            lean = (toward + Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1))).normalized() * rng.uniform(0.3, 0.95)).normalized()
-            off = lean - toward * lean.dot(toward)
-            length = size * rng.uniform(0.25, 0.78)
-            if kept_clear(at + off * size * 0.25 + lean * length * 1.05):
-                continue
-            self.one(colour, at + off * size * 0.25, lean, length, length * rng.uniform(0.13, 0.19))
-            made += 1
-        glow(colour + " glow", at + toward * min(size * 0.4, 0.6), (energy or 30) * size * 0.55, COLOURS[colour], 0.12)
-        return size
-
     def flush(self, label):
         """Build what has gathered into the current collection."""
         for colour, soups in self.soups.items():
@@ -256,350 +214,135 @@ class Crystals:
 def mushrooms(at, count, spread=0.25, big=0.09):
     for _ in range(count):
         x, y = at[0] + rng.uniform(-spread, spread), at[1] + rng.uniform(-spread, spread)
-        z = floor_z(x, y) if len(at) < 3 else at[2]
+        z = at[2]
         h, r = rng.uniform(0.08, 0.26), rng.uniform(0.045, big)
         lathe("Mushroom stem", (x, y, z - 0.02), [(0.0, 0.0), (0.018, 0.0), (0.013, h + 0.02), (0.0, h + 0.02)], stem_mat, 5)
         lathe("Mushroom cap", (x, y, z + h), [(r * 0.3, -0.005), (r, -0.01), (r * 0.86, r * 0.3), (r * 0.45, r * 0.52), (0.0, r * 0.58)], shroom_mat, 7)
-    glow("Mushroom glow", (at[0], at[1], (floor_z(at[0], at[1]) if len(at) < 3 else at[2]) + 0.3), 1.5 + count * 0.3, (0.35, 1.0, 0.75), 0.1)
+    glow("Mushroom glow", (at[0], at[1], at[2] + 0.3), 1.5 + count * 0.3, (0.35, 1.0, 0.75), 0.1)
 
 
-# --- The shell: a vault displaced into bulges and folds ---------------------------------------------
-SPRING, CROWN = 1.0, 4.0
-POOL = (-3.95, 1.45, 0.48, 0.95)
-DOME = (0.2, 2.7)
+# The basalt bench sits on a promontory jutting into the lake. A fracture along the
+# shore exposes the darker underlying beds. Ripples come within a metre of the plants.
+collection("Fabric | littoral shelf")
+def shore(x):
+    return 4.96 + .62 * math.sin(x * 1.24 + .6) + .42 * math.sin(x * 2.27) + .11 * math.sin(x * 4.1)
 
 
-def swell(x, z, y):
-    """How far the rock may push into the room from the smooth vault at this place."""
-    reach = 1.0 if z < 3.4 else 1.15
-    low = 1 - ease(1.35, 2.0, z)
-    if x > 0:
-        # The starboard foot stays put for the ledge; the wall stands back behind the planter.
-        reach += (0.06 - reach) * low
-        reach += (min(reach, 0.2) - reach) * ease(2.0, 2.5, y) * (1 - ease(2.4, 3.0, z))
-    else:
-        reach += (min(reach, 0.55) - reach) * low
-        # The alcove of the pool.
-        reach += (0.12 - reach) * ease(-0.1, 0.5, y) * (1 - ease(2.6, 3.2, y)) * (1 - ease(1.6, 2.4, z))
-    # A dome in the roof ahead of the sitter, where the great hanging cluster grows.
-    reach += (0.1 - reach) * (1 - ease(0.8, 1.7, math.hypot(x - DOME[0], y - DOME[1]))) * ease(3.2, 3.8, z)
-    return reach
+def paving_point(i, j):
+    x = i * .3 - 6.
+    y = -4.5 + (shore(x) + 4.5) * j / 32
+    q = Vector((x, y, 0))
+    return Vector((x + n(q, 2, 28) * .1, y + n(q, 2, 23) * .11, .017 * n(q, .75, 25) - .12 * ease(28, 32, j)))
 
 
-collection("Fabric | cave shell")
-outline = [(HALF, -0.3 + 1.3 * i / 8, -1.0, 0.0) for i in range(8)]
-ARC = 86
-for i in range(ARC + 1):
-    t = math.pi * i / ARC
-    nx, nz = -math.cos(t) / HALF, -math.sin(t) / CROWN
-    size = math.hypot(nx, nz)
-    outline.append((HALF * math.cos(t), SPRING + CROWN * math.sin(t), nx / size, nz / size))
-outline += [(-HALF, 1.0 - 1.3 * (i + 1) / 8, 1.0, 0.0) for i in range(8)]
-stations = [-2.85 + i * 0.175 for i in range(48)]
-vault = []
-for y in stations:
-    for x, z, nx, nz in outline:
-        reach = swell(x, z, y)
-        # Big bulges and folds, and over them a finer chipping so the bare rock has a surface.
-        d = reach * relief((x, y, z)) + min(reach, 0.5) * 0.11 * (n((x, y, z), 3.6, 40) + 0.6 * n((x, y, z), 7.5, 41))
-        d = max(d, 0.0)
-        px, pz = x + nx * d, z + nz * d
-        # Nothing may reach into the space the film can move through.
-        while y > -1.1 and abs(px) < 3.34 and pz < 3.42 and d > 0.001:
-            d *= 0.85
-            px, pz = x + nx * d, z + nz * d
-        # The rows are shaken along the cave so the facets do not line up in courses.
-        vault.append(Vector((px, y + 0.07 * n((x, y, z), 2.9, 45), pz)))
-count = len(outline)
-quads = [(r * count + i, r * count + i + 1, (r + 1) * count + i + 1, (r + 1) * count + i) for r in range(len(stations) - 1) for i in range(count - 1)]
-rock_sheet("Cave vault", vault, quads, lambda c: (0, c.y, 1.7))
+def flat_grid(name, nu, nv, point, mat):
+    verts = [point(i, j) for j in range(nv + 1) for i in range(nu + 1)]
+    faces = [(q, q+1, q+nu+2, q+nu+1) for j in range(nv) for i in range(nu) for q in [j * (nu+1) + i]]
+    faceted(mesh(name, verts, faces, mat))
 
 
-def ceiling(x, y):
-    return min((p for p in vault if p.z > 2.4), key=lambda p: (p.x - x) ** 2 + (p.y - y) ** 2).z
+flat_grid("Worn basalt", 40, 32, paving_point, floor_mat)
+for i in range(40):
+    a, b = paving_point(i, 32), paving_point(i + 1, 32)
+    for j, (extension, dz) in enumerate([(.07, -.13), (.12, -.29), (.02, -.50), (.05, -1.13)]):
+        c = paving_point(i, 32) + Vector((0, extension, dz))
+        d = paving_point(i+1, 32) + Vector((0, extension, dz))
+        face(mesh("Wet edge", [a,b,d,c], [(0,1,2,3)], rock_mats[(j+1)%3]), lambda p:(p.x, p.y + 1, 0))
+        a,b = c,d
+
+# Overhanging rib behind the seat, turning down over the left bank.
+def rib_point(a, j):
+    w = (a - 5.) / 43. * math.pi
+    profile = [(6.7, 3.3, -.91), (6.1, 3.49, .1), (6.3, 3.30, 1.42), (6.93, 3.68, 2.51),
+               (6.22, 3.18, 3.05), (6.86, 3.79, 4.69), (6.13, 3.8, 5.98), (5.2, 3.55, 6.43),
+               (3.32, 2.76, 6.91), (.75, 1.8, 7.61)]
+    m = min(j // 3, len(profile)-2)
+    rx, ry, z = Vector(profile[m]).lerp(Vector(profile[m+1]), (j/3 - m))
+    p = Vector((rx*math.cos(w), -ry*math.sin(w) + (1.5 if w<1 else 3.15) * abs(math.cos(w))**3, z))
+    return p + Vector((.57*n(p, .76, 1), .54*n(p, .71, 2), .43*n(p, .67, 3)))
 
 
-def wall_point(side, y, z):
-    return min((p for p in vault if p.x * side > 2.0 and p.z < 3.4), key=lambda p: (p.y - y) ** 2 + (p.z - z) ** 2).copy()
+verts = [rib_point(i,j) for j in range(28) for i in range(61)]
+rock_sheet("Folded basalt", verts, [(k,k+1,k+62,k+61) for k in range(len(verts)-61) if k % 61 != 60], lambda p: EYE)
+for i in range(17):
+    x, y = rng.uniform(-5.9,-4.99), rng.uniform(-1.9,5.6)
+    boulder("Scree", (x,y,rng.uniform(-.11,.5)), (rng.uniform(.49,.94), rng.uniform(.72,1.49), rng.uniform(.46,1.71)))
+# A calcite canopy with deep hollows and tapered flowstone.
+for x,y,z,w,h,d in [(-4.6,.84,7.1,3.6,5.1,1.61),(-2.,-1.71,7.2,3.94,3.68,1.84),
+                    (-5.34,4.56,6.76,3.51,3.08,1.5), (2.3,-1.81,7.62,3.3,4.02,2.03)]:
+    boulder("Flowstone", (x,y,z), (w,h,d), rock_mats[0], 3, .135)
+    for i in range(15):
+        px, py = x + rng.uniform(-w*.68,w*.68), y + rng.uniform(-h*.54,h*.54)
+        low = 3.81 if px < -4.45 or py > 5.39 else 5.04
+        spike("Pendant", (px,py,z), (px+.06,py-.02,rng.uniform(low,5.76)), rng.uniform(.15,.42), rng.choice(rock_mats))
+
+# Crystals grow out of a single fault. Sideways fans and the bright root fragments
+# repeat the same axis at smaller scales. The backlit far outcrop continues the vein.
+def geode(colour, base, length, axis, count, power):
+    cluster = Crystals()
+    p = Vector(base)
+    boulder("Crystal root", p - Vector((0,0,.15*length)), (.25*length,.37*length,.25*length), rock_mats[1], 2)
+    cluster.one(colour, p, axis, length, .112 * length)
+    for i in range(count):
+        f = (i + .3) / count
+        a = 2.4 * i
+        off = Vector((math.sin(a)*.46, math.cos(a), .0))
+        q = p + off * (.23*length) - Vector((0,0,.018*length))
+        lean = Vector(axis) + off * (.31 + .65*f)
+        scale = length * (1. - .8*f) * rng.uniform(.56,.85)
+        cluster.one(colour, q, lean, scale, rng.uniform(.108,.18) * scale)
+    cluster.flush("Quartz")
+    glow("Refraction", p + Vector(axis) * (.37*length), power, COLOURS[colour], .32 * length)
 
 
-# The rear wall bulges above and beside the seat and stands back behind it, up past the head of
-# a sitter whose seat floats (the player lifts it up to 0.6 m): the overhang starts above 2.3 m.
-cols, rows = 50, 30
-verts = []
-for j in range(rows + 1):
-    for i in range(cols + 1):
-        x, z = -4.8 + 9.6 * i / cols, -0.3 + 5.7 * j / rows
-        seat = (1 - ease(1.5, 2.1, abs(x))) * (1 - ease(2.3, 2.9, z))
-        reach = (0.12 + 0.55 * ease(1.3, 2.3, z) + 0.25 * ease(2.6, 3.8, abs(x))) * (1 - seat)
-        chip = 0.04 * (1 - seat) * (n((x, 0, z), 3.6, 42) + 0.6 * n((x, 0, z), 7.5, 43))
-        shake = 0.035 * (0 < i < cols) * (0 < j < rows)
-        verts.append((x + shake * n((x, 1, z), 2.9, 46), REAR - 0.02 + max(0.0, reach * relief((x, REAR - 3.0, z)) + chip), z + shake * n((x, 2, z), 2.9, 47)))
-quads = [(j * (cols + 1) + i, j * (cols + 1) + i + 1, (j + 1) * (cols + 1) + i + 1, (j + 1) * (cols + 1) + i) for j in range(rows) for i in range(cols)]
-rock_sheet("Cave rear wall", verts, quads, lambda c: (c.x, c.y + 1.0, c.z))
+for x,y,z,l,a,count,power,kind in [
+        (-5.01,3.23,.74,3.36,(.076,.23,1.),10,113,"Aqua"),
+        (-4.52,1.71,.56,1.10,(.16,-.34,1.),5,44,"Aqua"),
+        (-4.68,.87,.08,.60,(.16,-.34,1.),5,16,"Amethyst"),
+        (-3.79,6.54,-.06,2.10,(.36,.12,1.),7,78,"Aqua"),
+        (-3.63,5.76,-.06,1.27,(.21,.14,1.),5,24,"Aqua"),
+        (-3.3,-2.94,.28,1.92,(.18,.18,1.),7,41,"Amethyst"),
+        (3.86,-2.21,.56,2.35,(.39,-.21,1.),9,68,"Amethyst"),
+        (4.55,-.46,.08,.86,(.1,.36,1.),6,21,"Amethyst"),
+        (5.28,4.42,-.03,1.37,(.16,.34,1.),7,42,"Aqua")]:
+    geode(kind, (x,y,z), l, a, count, power)
+for x,y in [(-4.28,.17), (-4.21,1.35), (-4.16,3.86), (4.44,.13), (4.49,1.83)]:
+    mushrooms((x,y,0.), 5, .19)
+for i in range(55):
+    x = rng.uniform(-5.2,5.1)
+    y = shore(x) - rng.uniform(.08,.35)
+    boulder("Slate", (x,y,-.162), (rng.uniform(.08,.31), rng.uniform(.15,.28), .165), detail=1)
+# Wet rocks merge into the near island across the bank.
+for x,y,z,w in [(-3.65,6.71,-.38,1.14),(-3.63,5.93,-.37,.59),(-5.22,5.34,-.18,1.15),(5.91,4.08,-.21,1.55)]:
+    boulder("Wet crag", (x,y,z), (w,w*1.35,w*.5), detail=2)
 
-
-# The front wall: rings of rock around the mouth. The mouth is ragged all the way round, with
-# teeth of rock along the top, the sides and the sill, as far as the film and its pane allow.
-def reach_to(c, s, x0, x1, z0, z1, mid=2.25):
-    hits = []
-    if c > 1e-6:
-        hits.append(x1 / c)
-    if c < -1e-6:
-        hits.append(x0 / c)
-    if s > 1e-6:
-        hits.append((z1 - mid) / s)
-    if s < -1e-6:
-        hits.append((z0 - mid) / s)
-    return min(hits)
-
-
-SPOKES = 288
-mouth = []
-for i in range(SPOKES):
-    t = i * math.tau / SPOKES
-    c, s = math.cos(t), math.sin(t)
-    inner = reach_to(c, s, -2.25, 2.25, 0.475, 3.025) + 0.07
-    outer = reach_to(c, s, -2.66, 2.66, 0.095, 4.555) - 0.03
-    # Position along the rim in metres, so the teeth are the same size on every side.
-    rim = (inner * c, inner * s)
-    open_ = 0.72 + 0.45 * n((rim[0] * 0.9, rim[1] * 0.9, 0), 1.0, 6) + 0.35 * n((rim[0] * 2.6, rim[1] * 2.6, 0), 1.0, 7)
-    along = rim[0] if abs(s) > abs(c) * 0.75 else rim[1]
-    tooth = max(0.0, math.sin(along * (6.5 if s > 0.3 else 9.0) + 2.5 * n((rim[0], rim[1], 3), 0.7, 9))) ** 2
-    open_ -= (0.70 if s > 0.3 else 0.85) * tooth
-    open_ = max(0.03, min(0.97, open_))
-    r = inner + (outer - inner) * open_
-    mouth.append((r * c, 2.25 + r * s))
-for i in range(SPOKES):
-    (x0, z0), (x1, z1) = mouth[i], mouth[(i + 1) % SPOKES]
-    assert max(abs(x0), abs(x1)) < 2.66 and 0.095 < min(z0, z1) and max(z0, z1) < 4.555, "the mouth leaves its pane"
-    for f in (0.0, 0.2, 0.4, 0.6, 0.8):
-        x, z = x0 + (x1 - x0) * f, z0 + (z1 - z0) * f
-        assert not (abs(x) < 2.25 and 0.475 < z < 3.025), "the mouth cuts into the film"
-RINGS = 7
-verts = []
-for k in range(RINGS + 1):
-    for i in range(SPOKES):
-        t = i * math.tau / SPOKES
-        c, s = math.cos(t), math.sin(t)
-        x, z = mouth[i]
-        if k == 0:
-            verts.append((x, FRONT + 0.165, z))
-            continue
-        lip = 0.05 + 0.06 * (0.5 + 0.5 * n((c * 4, s * 4, 2), 1.0, 8))
-        x1, z1 = x + c * lip, z + s * lip
-        far = reach_to(c, s, -4.95, 4.95, -0.5, 5.7)
-        f = ((k - 1) / (RINGS - 1)) ** 1.15
-        px, pz = x1 + (far * c - x1) * f, z1 + (2.25 + far * s - z1) * f
-        back = 0.0 if k == 1 else (0.20 * relief((px, FRONT + 3.0, pz)) + 0.03 * (1 + n((px, 0, pz), 4.0, 44))) * math.sin(math.pi * min(1.0, f * 1.2)) ** 0.5
-        verts.append((px, FRONT + back, pz))
-quads = [(k * SPOKES + i, k * SPOKES + (i + 1) % SPOKES, (k + 1) * SPOKES + (i + 1) % SPOKES, (k + 1) * SPOKES + i) for k in range(RINGS) for i in range(SPOKES)]
-rock_sheet("Cave mouth wall", verts, quads, lambda c: (0, 0.5, 2.25))
-# Loose rock stands in the mouth itself, between the wall and the view: boulders on the sill,
-# stalagmites up both sides and dripstone from the top, all outside the film's rectangle.
-MOUTH_Y = FRONT + 0.085
-for x in (-2.05, -1.35, -0.75, 0.1, 0.85, 1.5, 2.1):
-    boulder("Sill boulder", (x + rng.uniform(-0.1, 0.1), MOUTH_Y, 0.16 + rng.uniform(0, 0.06)), (rng.uniform(0.2, 0.34), 0.062, rng.uniform(0.12, 0.17)), None, 2, 0.16)
-for x, top in ((-2.44, 1.75), (-2.52, 0.95), (2.42, 1.35), (2.50, 2.2), (2.56, 0.8), (-2.56, 2.5)):
-    spike("Mouth stalagmite", (x, MOUTH_Y, 0.05), (x + rng.uniform(-0.02, 0.02), MOUTH_Y, top), 0.062, drip_mat, 0.01)
-for x, low in ((-1.7, 3.25), (-0.9, 3.6), (-0.2, 3.15), (0.7, 3.5), (1.3, 3.2), (1.95, 3.7)):
-    spike("Mouth stalactite", (x, MOUTH_Y, 4.56), (x + rng.uniform(-0.03, 0.03), MOUTH_Y, low), 0.062, drip_mat, 0.01)
-
-
-# --- Floor: worn rock, rubble at the walls, a smooth path, the pool ---------------------------------
-def pool_q(x, y):
-    a = math.atan2(y - POOL[1], x - POOL[0])
-    k = 1 + 0.10 * math.sin(3 * a + 0.6) + 0.06 * math.sin(5 * a + 2.0)
-    return ((x - POOL[0]) / (POOL[2] * k)) ** 2 + ((y - POOL[1]) / (POOL[3] * k)) ** 2
-
-
-def floor_z(x, y):
-    edge = ease(3.45, 4.5, abs(x))
-    rear = (1 - ease(-2.6, -2.0, y)) * ease(1.8, 2.8, abs(x))
-    h = 0.34 * max(edge, rear * 0.7) * (0.45 + 0.55 * (0.5 + 0.5 * n((x, y, 0), 0.8, 9))) + 0.010 * n((x, y, 0), 1.7, 5)
-    wet = 1 - ease(0.75, 1.4, pool_q(x, y))
-    return h * (1 - wet) - 0.16 * wet
-
-
-collection("Fabric | cave floor")
-cols, rows = 40, 34
-verts = [(-4.8 + 9.6 * i / cols, -2.9 + 8.2 * j / rows) for j in range(rows + 1) for i in range(cols + 1)]
-verts = [(x, y, floor_z(x, y)) for x, y in verts]
-faces = [(j * (cols + 1) + i, j * (cols + 1) + i + 1, (j + 1) * (cols + 1) + i + 1, (j + 1) * (cols + 1) + i) for j in range(rows) for i in range(cols)]
-face(faceted(mesh("Cave floor", verts, faces, floor_mat)), lambda c: (c.x, c.y, 3))
-# The path, worn smooth from the mouth to the seat.
-ys = [-1.25 + i * 0.3 for i in range(21)]
-verts = []
-for y in ys:
-    mid = 0.38 * math.sin(y * 0.85 + 0.5)
-    half = 0.36 + 0.12 * n((0, y, 0), 0.9, 12)
-    for i in range(5):
-        x = mid + half * (i / 2 - 1) * (1 + 0.06 * n((i, y, 0), 2.0, 13))
-        verts.append((x, y, 0.022 if 0 < i < 4 else 0.012))
-faces = [(r * 5 + i, r * 5 + i + 1, (r + 1) * 5 + i + 1, (r + 1) * 5 + i) for r in range(len(ys) - 1) for i in range(4)]
-face(mesh("Worn path", verts, faces, path_mat), lambda c: (c.x, c.y, 3))
-shore = []
-for i in range(28):
-    a = i * math.tau / 28
-    k = 1.12 * (1 + 0.10 * math.sin(3 * a + 0.6) + 0.06 * math.sin(5 * a + 2.0))
-    shore.append((POOL[0] + POOL[2] * k * math.cos(a), POOL[1] + POOL[3] * k * math.sin(a), -0.05))
-mesh("Pool water", [(POOL[0], POOL[1], -0.05)] + shore, [(0, 1 + i, 1 + (i + 1) % 28) for i in range(28)], water_mat)
-for i in range(9):
-    a = rng.uniform(-1.9, 1.9)
-    x, y = min(-3.55, POOL[0] + POOL[2] * 1.3 * math.cos(a)), POOL[1] + POOL[3] * 1.22 * math.sin(a)
-    boulder("Pool stone", (x, y, floor_z(x, y) + 0.02), (rng.uniform(0.08, 0.17), rng.uniform(0.08, 0.17), rng.uniform(0.05, 0.10)), None, 1)
-
-# --- Dripstone ------------------------------------------------------------------------------------------
-collection("Fabric | cave dripstone")
-
-
-def free_spot(x, y):
-    """Whether a stalagmite may stand here: off the film's space, the pool, the ledge, the camp,
-    the great clusters and the crystal ball."""
-    if abs(x) < 3.42 and y > -1.05:
-        return False
-    if pool_q(x, y) < 2.2 or math.hypot(x - 3.96, y - 0.94) < 0.9 or any(math.hypot(x - bx, y - by) < 0.7 for bx, by in BALLS):
-        return False
-    if x > 3.2 and y > 2.0 or x < -3.2 and y > 3.6:
-        return False
-    if abs(x) < 2.3 and y < -1.0:
-        return False
-    return not (x < -2.6 and y < -1.0)
-
-
-for _ in range(70):
-    x, y = rng.uniform(-4.1, 4.1), rng.uniform(-2.1, 4.65)
-    if math.hypot(x - DOME[0], y - DOME[1]) < 1.3:
-        continue
-    top = ceiling(x, y)
-    length = rng.uniform(0.35, 1.4)
-    floor_limit = 3.42 if abs(x) < 3.35 and y > -1.05 else 2.35 if abs(x) < 2.0 else 2.55 if math.hypot(x - 4.05, y - 3.64) < 0.8 else 1.9
-    length = min(length, top - floor_limit)
-    if length > 0.22:
-        lean = Vector((rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), -length))
-        spike("Stalactite", (x, y, top + 0.2), Vector((x, y, top)) + lean, 0.06 + 0.09 * length, drip_mat)
-placed = 0
-while placed < 12:
-    x, y = rng.uniform(-4.25, 4.25), rng.uniform(-2.15, 4.6)
-    if free_spot(x, y):
-        h = rng.uniform(0.3, 1.1)
-        spike("Stalagmite", (x, y, floor_z(x, y) - 0.1), (x + rng.uniform(-0.05, 0.05), y + rng.uniform(-0.05, 0.05), floor_z(x, y) + h), 0.09 + 0.10 * h, drip_mat)
-        placed += 1
-# A flowstone column where a stalactite met its stalagmite, port of the sitter.
-COLUMN = (-3.82, -0.45)
-pillar("Flowstone column", (*COLUMN, -0.1), (COLUMN[0] + 0.1, COLUMN[1], ceiling(*COLUMN) + 0.3),
-       lambda f: 0.16 + 0.26 * abs(2 * f - 1) ** 1.6 + 0.04 * math.sin(f * 23), drip_mat, 9, 12, 0.07)
-for k in range(3):
-    lathe("Flowstone skirt", (COLUMN[0], COLUMN[1], 0.02 + k * 0.16), [(0.0, 0.0), (0.50 - k * 0.09, 0.0), (0.44 - k * 0.09, 0.10), (0.30 - k * 0.06, 0.17), (0.0, 0.18)], drip_mat, 9).rotation_euler = (0, 0, k * 0.5)
-# Rock shelves on the port wall.
-rock_block("Rock shelf", (-4.18, 3.3, 1.22), (0.78, 1.0, 0.20), rock_mats[2], 3, 0.04, 0.3)
-rock_block("Rock shelf", (-4.22, 2.9, 2.02), (0.62, 0.9, 0.17), rock_mats[1], 3, 0.04, 0.3)
-boulder("Boulder", (-4.2, 4.6, 0.25), (0.40, 0.30, 0.40))
-boulder("Boulder", (3.95, -2.0, 0.25), (0.50, 0.40, 0.36))
-boulder("Boulder", (-4.05, -0.95, 0.18), (0.36, 0.30, 0.26))
-boulder("Boulder", (3.85, -0.35, 0.16), (0.32, 0.38, 0.26))
-
-# --- Crystals: the room's lamps ----------------------------------------------------------------------------
-collection("Fabric | cave crystals")
-crystals = Crystals()
-# The great clusters stand where the sitter looks without turning: beside the mouth on both
-# sides, over the pool on the port wall, and hanging from the dome in the roof ahead.
-crystals.cluster("Amethyst", (-3.78, 4.15, 0.15), (0.14, -0.10, 1.0), 2.0, 13, 34)
-crystals.cluster("Aqua", wall_point(-1, 1.5, 0.95) + Vector((0.05, 0, 0)), (1.0, 0.0, 1.05), 1.7, 12, 34)
-dome = ceiling(*DOME)
-crystals.cluster("Rose", (DOME[0], DOME[1], dome + 0.1), (0.03, -0.08, -1.0), min(1.6, dome - 3.45), 14, 44)
-crystals.cluster("Aqua", (-3.65, 4.4, ceiling(-3.65, 4.4) + 0.05), (0.0, -0.45, -0.85), 0.9, 8, 26)
-crystals.cluster("Rose", (3.65, 4.3, ceiling(3.65, 4.3) + 0.05), (0.0, -0.45, -0.85), 0.9, 8, 26)
-# Lesser clusters behind and beside the sitter.
-crystals.cluster("Rose", (3.9, -1.55, 0.3), (-0.2, 0.15, 1.0), 1.15, 9, 18)
-crystals.cluster("Amethyst", (2.7, REAR + 0.3, 2.0), (-0.15, 1.0, 0.25), 0.70, 7, 16)
-crystals.cluster("Aqua", (-2.9, REAR + 0.3, 2.25), (0.2, 1.0, 0.1), 0.75, 7, 16)
-crystals.cluster("Amethyst", wall_point(-1, -1.5, 2.6), (1.0, 0.2, -0.1), 0.70, 7, 16)
-crystals.cluster("Rose", (-4.15, 3.2, 1.32), (0.4, -0.1, 1.0), 0.40, 5, 14)
-crystals.cluster("Aqua", (-4.2, 2.9, 2.10), (0.5, 0.2, 1.0), 0.34, 5, 14)
-crystals.flush("Crystal")
-for at, many in (((-3.3, 4.62), 6), ((3.75, -0.95), 5), ((-3.6, -2.05), 5), ((-3.45, 0.35), 5), ((-3.5, 2.55), 4), ((2.9, -2.1), 4), ((-4.15, 3.6, 1.33), 3)):
-    mushrooms(at, many)
-
-# --- Port rear: the prospector's camp ------------------------------------------------------------------------
-collection("West wall | prospector's camp")
-
-
-def crate(at, size, turn):
-    x, y, z = at
-    body = block("Crate", (x, y, z + size[2] / 2), size, wood_mat, 0.012)
-    body.rotation_euler = (0, 0, turn)
-    for k in (-1, 1):
-        band = block("Crate band", (x, y, z + size[2] / 2 + k * size[2] * 0.3), (size[0] + 0.02, size[1] + 0.02, 0.06), iron_mat)
-        band.rotation_euler = (0, 0, turn)
-
-
-crate((-3.45, -1.78, floor_z(-3.45, -1.78)), (0.78, 0.58, 0.50), 0.2)
-crate((-2.78, -1.98, 0.0), (0.56, 0.44, 0.38), -0.25)
-camp = Crystals()
-for colour, x, y, z in (("Aqua", -3.52, -1.74, 0.50), ("Rose", -3.30, -1.84, 0.50), ("Amethyst", -3.62, -1.92, 0.50), ("Amethyst", -2.78, -1.98, 0.38), ("Aqua", -2.90, -1.92, 0.38)):
-    camp.cluster(colour, (x, y, z + floor_z(x, y)), (rng.uniform(-0.3, 0.3), rng.uniform(-0.3, 0.3), 1.0), rng.uniform(0.2, 0.3), 3, 8)
-camp.flush("Raw crystal")
-# The pick leans on the wall; a coil of rope lies on the floor beside the crates.
-head = Vector((-4.12, -1.25, 1.05))
-line("Pick handle", [(-3.85, -1.05, floor_z(-3.85, -1.05)), tuple(head)], 0.022, wood_mat)
-line("Pick head", [tuple(head + Vector((0.0, -0.30, -0.10))), tuple(head + Vector((0.0, -0.15, 0.02))), tuple(head + Vector((0, 0, 0.04))), tuple(head + Vector((0.0, 0.15, 0.02))), tuple(head + Vector((0.0, 0.30, -0.10)))], 0.024, iron_mat)
-for k in range(4):
-    r = 0.20 - 0.012 * k
-    line("Rope coil", [(-3.0 + r * math.cos(a), -1.35 + r * math.sin(a), 0.03 + 0.035 * k) for a in [i * math.tau / 12 for i in range(12)]], 0.02, rope_mat, loop=True)
-# The lantern stands on a flat stone by the sitter's left hand.
-LAMP = (-2.05, -1.72)
-boulder("Lantern stone", (*LAMP, 0.17), (0.34, 0.30, 0.25), rock_mat, 2, 0.12)
-LZ = 0.40
-lathe("Lantern base", (*LAMP, LZ), [(0.0, 0.0), (0.075, 0.0), (0.075, 0.025), (0.05, 0.04), (0.0, 0.04)], brass_mat, 10)
-lathe("Lantern flame", (*LAMP, LZ + 0.04), [(0.0, 0.0), (0.045, 0.0), (0.058, 0.07), (0.045, 0.16), (0.0, 0.16)], lamp_mat, 8)
-lathe("Lantern cap", (*LAMP, LZ + 0.20), [(0.0, 0.0), (0.065, 0.0), (0.04, 0.05), (0.015, 0.07), (0.0, 0.07)], brass_mat, 10)
-for k in range(4):
-    a = k * math.tau / 4 + 0.4
-    line("Lantern cage", [(LAMP[0] + 0.062 * math.cos(a), LAMP[1] + 0.062 * math.sin(a), LZ + 0.03), (LAMP[0] + 0.062 * math.cos(a), LAMP[1] + 0.062 * math.sin(a), LZ + 0.21)], 0.005, iron_mat)
-line("Lantern handle", [(LAMP[0] + 0.07 * math.cos(a), LAMP[1], LZ + 0.22 + 0.10 * math.sin(a)) for a in [i * math.pi / 6 for i in range(7)]], 0.005, iron_mat)
-glow("Lantern light", (LAMP[0] + 0.1, LAMP[1] + 0.2, LZ + 0.3), 7, (1.0, 0.62, 0.28), 0.06)
-
-# --- Starboard: the rock ledge under the planter and the jug ---------------------------------------------------
-collection("East wall | herbalist ledge")
+collection("East wall | herbalist apothecary stone")
 adopt_planter()
-edge = [(4.52, 2.18), (4.25, 2.14), (3.95, 2.22)]
-edge += [(3.64 + 0.13 * n((0, y, 0), 1.9, 20), y) for y in [2.42 + 0.2 * i for i in range(11)]]
-edge += [(3.92, 4.60), (4.25, 4.68), (4.52, 4.66)]
-verts = [(4.2, 3.4, BENCH)] + [((x + 4.2) / 2, (y + 3.4) / 2, BENCH) for x, y in edge] + [(x, y, BENCH) for x, y in edge]
-count = len(edge)
-faces = [(0, 1 + i + 1, 1 + i) for i in range(count - 1)]
-faces += [(1 + i, 1 + i + 1, 1 + count + i + 1, 1 + count + i) for i in range(count - 1)]
-# Below the flat top the ledge runs down to the floor like a buttress of the wall.
-for level, (z, out) in enumerate(((1.02, -0.07), (0.72, -0.02), (0.36, 0.05), (-0.08, 0.12))):
-    for i, (x, y) in enumerate(edge):
-        push = (out + 0.10 * n((x, y, z), 1.6, 21)) * (1 if 0 < i < count - 1 else 0)
-        dy = (y - 3.4) / 1.3 * push * 0.5
-        verts.append((max(3.40, x - push), y + dy, z))
-    base = 1 + count * (level + 1)
-    faces += [(base + i, base + i + 1, base + count + i + 1, base + count + i) for i in range(count - 1)]
-ledge = faceted(mesh("Rock ledge", verts, faces, rock_mats[2]))
-face(ledge, lambda c: (c.x - 3.0, c.y, c.z + (5.0 if c.z > BENCH - 0.01 else 0.0)))
-# Boulders shoulder out from under the flat top, so the ledge is a heap of rock and not a block.
-for y, x, rx, ry, rz in ((2.52, 4.00, 0.50, 0.46, 0.50), (3.12, 4.04, 0.52, 0.42, 0.52), (3.72, 3.98, 0.48, 0.44, 0.50), (4.3, 4.03, 0.50, 0.42, 0.48)):
-    boulder("Ledge boulder", (x, y, 0.50), (rx, ry, rz), None, 2, 0.15)
-boulder("Ledge foot", (3.62, 2.35, 0.2), (0.26, 0.34, 0.30))
-boulder("Ledge foot", (3.60, 4.45, 0.16), (0.24, 0.30, 0.26))
-boulder("Ledge foot", (3.52, 3.3, 0.10), (0.16, 0.22, 0.16), None, 1)
-spike("Ledge stalagmite", (3.62, 1.95, 0.0), (3.60, 1.93, 0.85), 0.16, drip_mat)
-ledge_crystals = Crystals()
-# The starboard great cluster grows from the far end of the ledge, beside the mouth.
-ledge_crystals.cluster("Aqua", (4.12, 4.50, BENCH - 0.05), (-0.16, 0.02, 1.0), 1.6, 11, 34)
-ledge_crystals.cluster("Amethyst", (4.25, 2.40, BENCH), (-0.15, -0.1, 1.0), 0.26, 3, 10)
-ledge_crystals.flush("Ledge crystal")
-mushrooms((3.52, 2.9, 0.12), 3, 0.12, 0.06)
+# A polished ledge left when the cave was hollowed, with a pale vein just below its lip.
+block("Polished basalt", (4.276,3.48,BENCH-.067), (.90,2.12,.134), rock_mats[2], .025)
+block("Calcite line", (4.28,3.48,.989), (.902,2.09,.026), drip_mat, .007)
+for i in range(4):
+    w = .80 - .08 * math.sin(i*.85)
+    rock_block("Broken bed", (4.43,3.49,.126 + i*.24), (w+.13,2.16-i*.04,.305), rock_mats[i%3], 5,.023,.085)
+boulder("Root", (5.11,3.53,.11), (.87,1.62,1.03), rock_mats[1], 2)
 
-# --- Where the hearth stood: a great crystal on a rock plinth ---------------------------------------------------
+# The explorer has left a survey lamp and field notebook on a low stone step.
 collection("Kettle")
-boulder("Crystal plinth", (3.96, 0.94, 0.2), (0.50, 0.52, 0.42), rock_mat, 2, 0.16)
-great = Crystals()
-great.cluster("Amethyst", (3.96, 0.94, 0.50), (-0.08, 0.05, 1.0), 2.0, 13, 30)
-great.flush("Great crystal")
+rock_block("Stone", (4.56,1.14,.3), (1.26,1.48,.7), rock_mats[1], 5, .04)
+block("Lamp stand", (4.49,1.14,.656), (1.11,1.32,.086), drip_mat, .023)
+for x,y,z,size in [(4.23,1.44,.699,1.), (4.61,.97,.699,.72)]:
+    def spin(label, profile, mat):
+        return lathe(label, (x,y,z), [(r*size,h*size) for r,h in profile], mat, 10)
+    spin("Copper", [(.16,0.), (.158,.035), (.09,.083),(.11,.129)], iron_mat)
+    bulb = spin("Lamp", [(.09,.1), (.106,.14), (.089,.37), (.071,.41)], lamp_mat)
+    bulb.visible_shadow = False
+    spin("Vent", [(.118,.35), (.12,.38), (.045,.44), (.042,.49), (.0,.49)], iron_mat)
+    for s in [-1,1]:
+        beam("Guard", (x+s*.09*size,y,z+.063*size), (x+s*.10*size,y,z+.38*size), .012,.019,iron_mat)
+    glow("Lamplight", (x,y,z+.231*size), 17*size, (1.,.42,.13), .17)
+for i in range(2):
+    block("Journal", (4.18,.85,.73+i*.07), (.35,.47,.064), blanket_mat if i else throw_mat, .008).rotation_euler.z = .52*i
+
 
 # --- The seat: a carved stone bench piled with furs and blankets --------------------------------------------------
 # It stops short of the crystal ball's stands by the sitter's right hand.
@@ -655,9 +398,12 @@ pelt("Woven blanket", over[4:], 0.90, 0.30, 0.022, blanket_mat, blanket_mat, 5.0
 rock_block("Folded throw", (0.90, -1.72, 0.475), (0.46, 0.50, 0.11), throw_mat, 2, 0.008, 0.3)
 rock_block("Folded throw", (0.92, -1.73, 0.57), (0.40, 0.44, 0.08), blanket_mat, 2, 0.008, 0.3)
 
-# --- Light for the bake -------------------------------------------------------------------------------------------
-# The moon only rims the rock about the mouth; the crystals light the cave.
-window_light("Moonlight", (0, FRONT - 0.3, 2.3), (4.2, 3.2), 16, (0.55, 0.68, 1.0))
-glow("Pool glimmer", (POOL[0], POOL[1], 0.2), 4, (0.25, 0.9, 0.85), 0.3)
 
+# The off-axis skylight reflects off the pool and lights just the high facets of the roof.
+window_light("Moon shaft", (4.62, 6.98, 5.31), (5.12, 5.54), 978, (.49,.85,1.), (math.radians(-61), math.radians(29), 0))
+window_light("Pool bounce", (.36, 5.31, .38), (5.1,1.73), 142, (.16,.78,1.), (math.radians(-114),0,0))
+window_light("Cool penumbra", (1.,.26,4.87), (5.1,5.2), 73, (.52,.66,1.), (0,0,0))
+glow("Lamplight", (.35,-1.32,1.84), 21, (1.,.66,.44), .53)
+glow("Quartz", (-3.8,2.61,2.74), 48, (.33,.73,1.), .44)
+glow("Pool glint", (4.97,3.62,2.37), 47, (.40,.76,1.), .33)
 finish("crystal_cave")

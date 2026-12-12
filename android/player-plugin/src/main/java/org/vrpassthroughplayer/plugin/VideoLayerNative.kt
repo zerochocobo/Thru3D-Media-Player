@@ -59,9 +59,12 @@ internal object VideoLayerNative {
     /** A colour band times an R8 mask band of the same size, premultiplied: a photo's portrait cutout. */
     @JvmStatic external fun copyBandMasked(slot: Int, color: Int, mask: Int, y: Int, rows: Int): Boolean
     /** Alpha plan B: RVM's packed R8 mask drawn over the frame layout (0 mono, 1 SBS, 2 TB) into the
-     * acquired image of [slot] as alpha; rect maps eye UV to model UV (the pair's model_content_rect). */
+     * acquired image of [slot] as alpha; rect maps eye UV to model UV (the pair's model_content_rect).
+     * [motion] (MaskMotionFields; null: none) moves the two masks along the motion between their pictures
+     * before they mix; [motionId] names its content. */
     @JvmStatic external fun drawMask(slot: Int, mask: Int, rect: FloatArray, layout: Int, modelWidth: Int, modelHeight: Int,
-                                     edgeLow: Float, edgeHigh: Float, nextMask: Int, nextRect: FloatArray?, blend: Float): Boolean
+                                     edgeLow: Float, edgeHigh: Float, nextMask: Int, nextRect: FloatArray?, blend: Float,
+                                     motion: java.nio.ByteBuffer?, motionWidth: Int, motionHeight: Int, motionId: Long): Boolean
     /** Counts a released mask; [maskVersion] is what Godot polls before it shows the mask layer. */
     @JvmStatic external fun maskDrawn(): Long
     @JvmStatic external fun maskVersion(): Long

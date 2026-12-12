@@ -7,7 +7,7 @@ if (-not $VerifyOnly -and -not $FromDirectory) { throw 'Pass -FromDirectory with
 $sourceRoot = if ($VerifyOnly) { $assetRoot } else { (Resolve-Path -LiteralPath $FromDirectory).Path }
 # Verify the complete input before copying any file. The catalog is committed metadata.
 foreach ($asset in $catalog.assets) {
-    if ($asset.path -notmatch '^(rvm-mnn/rvm\.mnn|depth-mnn/(depth_compat|depth_cpu|photo_depth|photo_fast|pano_depth|pano_depth_vulkan)\.mnn)$') { throw 'Unexpected model asset path.' }
+    if ($asset.path -notmatch '^(rvm-mnn/(rvm|rvm_lite)\.mnn|depth-mnn/(depth_compat|depth_cpu|photo_depth|photo_fast|pano_depth|pano_depth_vulkan)\.mnn)$') { throw 'Unexpected model asset path.' }
     $source = Join-Path $sourceRoot $asset.path
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing model: $($asset.path). See docs/MODELS.md." }
     if ((Get-Item -LiteralPath $source).Length -ne $asset.bytes -or (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset.sha256) {

@@ -74,30 +74,86 @@ func _pack(destination: String) -> void:
 	for node in hall.get_children():
 		if node is MeshInstance3D:
 			turned += finish(node, materials)
-	# A skin's front wall has its own frames, sills and drapes: the film screen stops before them.
-	# and its own rafters, vault or tent overhead, which a large film must stay under. The attic keeps
-	# the limits film_screen.gd has always had: its roof clears the largest picture.
+	# Every interior, including the observatory, has its own window and roof clearances.
 	if not skin.is_empty():
 		hall.set_meta("screen_front", front_map())
 		hall.set_meta("screen_over", over_map())
+	# The sky and its reflections surround the building and must never enter
+	# the wall / roof maps. Only the room itself can limit the owner's screen.
+	if skin.get("landscape", false):
+		if not add_landscape():
+			quit(1)
+			return
 	hall.get_parent().remove_child(hall)
 	var packed := PackedScene.new()
 	var err := packed.pack(hall)
 	if err == OK:
 		err = ResourceSaver.save(packed, destination, ResourceSaver.FLAG_COMPRESS)
 	var triangles := 0
+	var vertices := 0
 	for node in hall.get_children():
 		if node is MeshInstance3D:
-			for surface in node.mesh.get_surface_count(): triangles += node.mesh.surface_get_array_index_len(surface) / 3
-	print("WORKSHOP PACK ", error_string(err), " ", hall.get_child_count(), " nodes, ", triangles, " triangles, ", turned, " of them turned to the seat")
+			for surface in node.mesh.get_surface_count():
+				triangles += node.mesh.surface_get_array_index_len(surface) / 3
+				vertices += node.mesh.surface_get_array_len(surface)
+	print("WORKSHOP PACK ", error_string(err), " ", hall.get_child_count(), " nodes, ", triangles, " triangles, ", vertices, " vertices, ", turned, " turned to the seat")
 	hall.free()
 	quit(err)
+
+## Build the distant scenery offline. A single indexed, unlit surface replaces all
+## three opaque windows. Share corners only when their baked colours match.
+func add_landscape() -> bool:
+	var directory: String = get_script().resource_path.get_base_dir().path_join("concepts")
+	var kit = load(directory.path_join("room_kit.gd")).new()
+	var script := load(directory.path_join(skin.name + ".gd")) as GDScript
+	if not script or not script.can_instantiate():
+		push_error("Cannot load landscape for " + skin.name)
+		return false
+	script.new().build_landscape(kit)
+	var points := PackedVector3Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+	var shared := {}
+	for i in kit.vertices.size():
+		var v: Vector3 = kit.vertices[i]
+		var color: Color = kit.colors[i]
+		var key := Vector4(v.x, v.y, v.z, color.to_rgba32() >> 8)
+		if not shared.has(key):
+			shared[key] = points.size()
+			points.append(v)
+			colors.append(color)
+		indices.append(shared[key])
+	if indices.is_empty():
+		push_error("Empty landscape")
+		return false
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var paint := StandardMaterial3D.new()
+	paint.resource_name = "landscape"
+	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paint.vertex_color_use_as_albedo = true
+	paint.vertex_color_is_srgb = true
+	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, paint)
+	var item := MeshInstance3D.new()
+	item.name = "Landscape"
+	item.mesh = mesh
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hall.add_child(item)
+	item.owner = hall
+	return true
 
 ## How far each patch of the front wall reaches into the room (see film_screen.gd front_depth).
 func front_map() -> PackedFloat32Array:
 	var depth := PackedFloat32Array()
 	depth.resize(Film.FRONT_COLS * Film.FRONT_ROWS)
 	depth.fill(Film.FRONT_NONE)
+	var opening := -Film.FRONT_LEFT
 	for node in hall.get_children():
 		if not node is MeshInstance3D: continue
 		for s in node.mesh.get_surface_count():
@@ -112,10 +168,17 @@ func front_map() -> PackedFloat32Array:
 				var hi := a.max(b).max(c)
 				# Only what belongs to the wall: nothing reaching back into the room, and not the floor.
 				if hi.z > Film.FRONT_ZONE or lo.z < -5.3 or hi.y < .05: continue
+				# Do not clamp a high ceiling into the last row of wall cells.
+				if lo.y >= Film.FRONT_ROWS * Film.FRONT_CELL: continue
+				# A rolled corner may still fit between the tables despite sharing
+				# their 20 cm cells. Keep the true inner edges before rounding.
+				if hi.z > Film.WALL_STOP - Film.WALL_GAP:
+					opening = minf(opening, maxf(0., maxf(lo.x, -hi.x)))
 				for row in range(Film.front_cell(lo.y, Film.FRONT_ROWS, 0.), Film.front_cell(hi.y, Film.FRONT_ROWS, 0.) + 1):
 					for col in range(Film.front_cell(lo.x, Film.FRONT_COLS, Film.FRONT_LEFT), Film.front_cell(hi.x, Film.FRONT_COLS, Film.FRONT_LEFT) + 1):
 						var at := row * Film.FRONT_COLS + col
 						depth[at] = maxf(depth[at], hi.z)
+	if skin.get("landscape", false): hall.set_meta("screen_opening", opening)
 	return depth
 
 ## The underside of whatever hangs over each patch of floor before the seat (see film_screen.gd headroom).
@@ -169,6 +232,12 @@ func seen(from: Vector3, point: Vector3) -> bool:
 
 func finish(item: MeshInstance3D, materials: Dictionary) -> int:
 	var held := str(item.name) in HELD
+	# New handles and lips change the bounding box, not where a hand grasps the
+	# original pot or ewer. Match the pivots of all the other packed rooms.
+	var pivot := item.position
+	if skin.get("master", false):
+		if item.name == &"Jug": pivot = Vector3(4.,1.34591,-3.0710878)
+		if item.name == &"Planter": pivot = Vector3(4.05,1.3305,-3.64)
 	var source := item.mesh as ArrayMesh
 	var mesh := ArrayMesh.new()
 	var turned := 0
@@ -179,12 +248,56 @@ func finish(item: MeshInstance3D, materials: Dictionary) -> int:
 			eyes.append(item.transform.affine_inverse() * (SEAT + offset + LIFT))
 	for s in source.get_surface_count():
 		var arrays := source.surface_get_arrays(s)
-		if not held: turned += face_seat(item, arrays, eyes)
+		if not held:
+			turned += face_seat(item, arrays, eyes)
+			if skin.get("landscape", false) and source.surface_get_material(s).resource_name != "sheen":
+				arrays = visible_from_seat(item, arrays)
+		if pivot != item.position:
+			arrays[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY,item.position-pivot) * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		mesh.surface_set_name(s, source.surface_get_name(s))
 		mesh.surface_set_material(s, room_material(source.surface_get_material(s), held, materials))
+	item.position = pivot
 	item.mesh = mesh
 	return turned
+
+## Reserve geometry for the open view. Fixed, unlit surfaces already use back-face
+## culling. Drop triangles facing away from every point of a box around both
+## eyes, covering the elevated seat, leaning and the desk inspection cameras.
+## Held objects, two-sided glaze and the settle are never processed here.
+func visible_from_seat(item: MeshInstance3D, arrays: Array) -> Array:
+	const CENTER := Vector3(0, 1.4, -.3)
+	const EXTENT := Vector3(2.7, 1.35, 3.)
+	var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var world := item.transform * positions
+	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var saved := PackedInt32Array()
+	var points := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uv := PackedVector2Array()
+	var mapped := PackedInt32Array()
+	mapped.resize(positions.size())
+	mapped.fill(-1)
+	for i in range(0, index.size(), 3):
+		var a := world[index[i]]
+		var face := (world[index[i+2]] - a).cross(world[index[i+1]] - a)
+		if face.dot(CENTER - a) + face.abs().dot(EXTENT) < 0.: continue
+		for j in range(i, i + 3):
+			var old := index[j]
+			if mapped[old] < 0:
+				mapped[old] = points.size()
+				points.append(positions[old])
+				colors.append(arrays[Mesh.ARRAY_COLOR][old])
+				if arrays[Mesh.ARRAY_TEX_UV] != null: uv.append(arrays[Mesh.ARRAY_TEX_UV][old])
+			saved.append(mapped[old])
+	if saved.is_empty(): return arrays
+	var result := []
+	result.resize(Mesh.ARRAY_MAX)
+	result[Mesh.ARRAY_INDEX] = saved
+	result[Mesh.ARRAY_VERTEX] = points
+	result[Mesh.ARRAY_COLOR] = colors
+	if not uv.is_empty(): result[Mesh.ARRAY_TEX_UV] = uv
+	return result
 
 ## Gives each seen back face its own vertices, wound and lit toward the viewer,
 ## which is how the double-sided material used to draw it.

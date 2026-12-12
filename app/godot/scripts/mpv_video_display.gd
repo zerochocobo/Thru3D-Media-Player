@@ -154,7 +154,7 @@ func capture_cast_view() -> Dictionary:
 	var result := {"mirror_horizontal": mirror_horizontal, "mirror_vertical": mirror_vertical}
 	for key in ImmersiveAdjustments.KEYS: result[key] = get(key)
 	for key in VideoAspect.FIELDS: result[key] = get(key)
-	for key in ["geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "screen_rotation", "viewing_eye", "stereo_horizontal", "stereo_vertical", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
+	for key in ["geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "fisheye_fov", "depth_requested", "auto_depth", "depth_strength", "alpha_requested", "profile", "base_screen_rotation", "wrist_tilt", "viewing_eye", "stereo_horizontal", "stereo_vertical", "loop_enabled", "audio_track_id", "audio_delay", "subtitle_delay"]:
 		result[key] = get(key)
 	result.tracks = _capture_track_choices()
 	return result
@@ -427,6 +427,15 @@ var _format_recovery: Array = ["", 0, 0] # uri, reopen position, attempts at tha
 ## A jump whose bytes never came (the server dropped the range request, CE77JYCT) reopens once at
 ## its target on a fresh connection; the same target starving again is reported.
 var _read_stall_recovery: Array = ["", -1] # uri, reopen position
+## A file that was already on screen and then waited out a switch or jump without a picture, though
+## its bytes were there (NC6K9ZSN: four flat/stereo switches in 3.4 s, the last session never bound
+## a frame): one fresh open at the same spot before the error is shown.
+var _output_recovery: Array = ["", -1] # uri, reopen position
+## That one reopen does not wait for the full timeout; the error after it still does.
+const OUTPUT_RESCUE_MS := 12000
+## The reopen itself is on its way: it gets the same twelve seconds once its data is there.
+var _output_rescue_wait := false
+var _shown_uri := ""
 ## Seconds buffered at the wanted spot below which an output wait with no bytes is the source's fault.
 const READ_STALL_CACHE_SECONDS := 1.0
 var _waiting_first := false
@@ -504,6 +513,12 @@ var _layer_seek_hold := false
 var _scrub_hold := false
 var _hole_material: ShaderMaterial
 var _alignment_border: ShaderMaterial
+const ScreenEdge := preload("res://scripts/screen_edge_mask.gd")
+var _screen_edge := Vector4.ZERO
+var _screen_over_passthrough := false
+var _uploaded_screen_edge := Vector4.ZERO
+var _screen_mask_failed := false
+var _mask_generation := -1
 var video_layer_shown := false # main renders the eye buffers transparent while true
 ## Source rotation the layer quad turns (a rotated file on the decoder surface keeps its coded orientation).
 var layer_rotation := 0
@@ -529,6 +544,8 @@ var alpha_probe := 0
 ## Alpha on the layer: Alpha keeps the decoder surface layer and RVM's mask becomes a compositor mask
 ## layer beneath it. The platform allows it (read once); see _layer_alpha() for the runtime's part.
 var _layer_alpha_allowed := false
+## Off the mask layer, Alpha draws its own compositor picture (LayerAlphaPolicy.picture) rather than the eye buffers.
+var _alpha_picture_allowed := false
 ## This session's decoder fans its frames out for Alpha (opened with Alpha on the layer): only such a
 ## session can turn Alpha on in place. Any other layer session reopens with Alpha instead.
 var _layer_alpha_host := false
@@ -644,6 +661,7 @@ func _ready() -> void:
 	if OS.get_name() == "Android" and Engine.has_singleton("QuestPlayer"):
 		platform = Engine.get_singleton("QuestPlayer")
 		_layer_alpha_allowed = PlatformMethods.supports(platform, "video_layer_alpha") and bool(platform.video_layer_alpha())
+		_alpha_picture_allowed = PlatformMethods.supports(platform, "video_alpha_picture") and bool(platform.video_alpha_picture())
 		if PlatformMethods.supports(platform, "set_mpv_alpha_edge"): platform.set_mpv_alpha_edge(alpha_edge.x, alpha_edge.y)
 		platform.connect("local_video_selected", _on_selected)
 		platform.connect("local_video_access", _on_local_access)
@@ -1824,6 +1842,10 @@ func set_alpha(enabled: bool) -> bool:
 func toggle_depth() -> bool:
 	return set_depth(is_zero_approx(portrait.strength) if portrait_requested() else not depth_requested)
 
+func allows_wrist_tilt() -> bool:
+	return super.allows_wrist_tilt() and not frame_sequential and not is_spatial_video() \
+		and not depth_requested and not depth_enabled and not alpha_requested and not cinema.active(self)
+
 func set_depth(enabled: bool) -> bool:
 	_cast_auto_depth_pending = false
 	if portrait_requested():
@@ -1840,6 +1862,7 @@ func set_depth(enabled: bool) -> bool:
 	depth_requested = enabled
 	if enabled:
 		alpha_requested = false
+	if wrist_tilt != 0.0: _apply_geometry()
 	_remember_mode()
 	_request_revision()
 	changed.emit()
@@ -3634,6 +3657,7 @@ func _present_pending() -> void:
 	if _waiting_first:
 		if control.in_flight > 0: _seek_event("target_presented")
 		_waiting_first = false
+		_shown_uri = local_uri; _output_rescue_wait = false
 		_opening_deadline_ms = 0
 		_output_deadline_ms = 0
 		var actual_position_ms := int(int(claimed.pts_us) / 1000)
@@ -3791,10 +3815,11 @@ func _on_error(id: int, payload: String) -> void:
 	subtitles.clear()
 	dual_subtitles.state.clear()
 	_recover = code == "MPV_GL_CONTEXT_RECREATED"
-	if not _recover and str(report.get("reason", "")) in ["source_format_changed", "source_frame_lost"] and media.frame_counter > 0:
+	if not _recover and str(report.get("reason", "")) in ["source_format_changed", "source_frame_lost"] and (media.frame_counter > 0 or seeking):
 		# A splice changed the picture size mid-file, or the decoder restarted there and dropped the
 		# frames waiting for display: reopen just past it. Reopening at the same spot twice means
-		# the cause is not behind the next keyframe, so the error stands.
+		# the cause is not behind the next keyframe, so the error stands. A jump that runs as a new
+		# session (2D to 3D, Alpha) has shown nothing of its own yet when it lands on the other size (A3VXCJY6).
 		var again: bool = _format_recovery[0] == local_uri and absi(_recover_ms - int(_format_recovery[1])) < FORMAT_RECOVERY_NEAR_MS
 		var attempt: int = int(_format_recovery[2]) + 1 if again else 1
 		if attempt <= FORMAT_RECOVERY_STEPS_MS.size():
@@ -3809,6 +3834,13 @@ func _on_error(id: int, payload: String) -> void:
 			_read_stall_recovery = [local_uri, _recover_ms]
 			_recover = true
 			Log.record("read_stall_reopen", {"session_id": id, "position_ms": _recover_ms})
+	_output_rescue_wait = false
+	if not _recover and code == "MPV_OUTPUT_TIMEOUT" and _shown_uri == local_uri and not local_uri.is_empty() 			and not bool(_loading_status.get("alpha_model_preparing", false)):
+		if _output_recovery[0] != local_uri or absi(_recover_ms - int(_output_recovery[1])) >= FORMAT_RECOVERY_NEAR_MS:
+			_output_recovery = [local_uri, _recover_ms]
+			_recover = true; _output_rescue_wait = true
+			Log.record("output_wait_reopen", {"session_id": id, "position_ms": _recover_ms})
+			DiagnosticLog.record("output_wait_reopen", {"session_id": id, "position_ms": _recover_ms})
 	if chroma.wanted():
 		if _recover:
 			# The reopen skips the saved lookup (pip.reopening) and keeps the suspended modes, so the key stays on.
@@ -3828,7 +3860,8 @@ func _check_open_timeout(now_ms: int) -> void:
 	if not _waiting_first or media.state in ["closed", "failed"]:
 		_opening_deadline_ms = 0
 		return
-	if now_ms < _opening_deadline_ms: return
+	if now_ms < _opening_deadline_ms and not (_output_rescue_wait and _output_recovery[0] == local_uri
+			and now_ms >= _opening_deadline_ms - (OPEN_TIMEOUT_MS - OUTPUT_RESCUE_MS) and _rescue_overdue(now_ms)): return
 	var id: int = media.session_id
 	_on_error(id, JSON.stringify({"code": "MPV_OPEN_TIMEOUT", "stage": "opening"}))
 	if platform and id > 0: platform.close_mpv_video(id)
@@ -3856,6 +3889,8 @@ func _check_playback_timeout(now_ms: int) -> void:
 	if not _waiting_first: _output_deadline_ms = 0
 	var code := ""
 	if _output_deadline_ms > 0 and now_ms >= _output_deadline_ms: code = "MPV_OUTPUT_TIMEOUT"
+	# Bytes still on their way are not a stuck picture: a starving read keeps the full wait.
+	elif _output_deadline_ms > 0 and now_ms >= _output_deadline_ms - (OUTPUT_TIMEOUT_MS - OUTPUT_RESCUE_MS) and _output_rescue_ready() 			and not _output_starving(_wait_timeout_reading(now_ms)): code = "MPV_OUTPUT_TIMEOUT"
 	var buffering := requested_play and media.frame_counter > 0 and not _waiting_first \
 		and str(media.playback.get("details", {}).get("paused_for_cache", "no")) == "yes"
 	if not buffering: _buffering_deadline_ms = 0
@@ -3893,6 +3928,24 @@ func _check_playback_timeout(now_ms: int) -> void:
 ## A remote source that sent nothing for the whole wait and holds nothing at the wanted spot: the
 ## server stopped answering (CE77JYCT, a jump past the cache: no byte in 30 s, then a dropped
 ## connection). Data already buffered there (UWAGV7XS, 106 s) or an unknown cache stays an output failure.
+## The reopened file has its data (or is on the headset) and nothing else is being prepared.
+func _rescue_overdue(now_ms: int) -> bool:
+	if bool(_loading_status.get("alpha_model_preparing", false)): return false
+	if local_uri.get_slice(":", 0).to_lower() in ["file", "usb", "content"]: return true
+	var reading := _wait_timeout_reading(now_ms)
+	return reading.has("cache_seconds") and is_finite(float(reading.cache_seconds)) and float(reading.cache_seconds) >= READ_STALL_CACHE_SECONDS
+
+func _output_rescue_ready() -> bool:
+	if local_uri.is_empty() or _shown_uri != local_uri or bool(_loading_status.get("alpha_model_preparing", false)): return false
+	var spot: int = control.target_ms if control.pending or control.in_flight > 0 else control.observed_position_ms
+	return _output_recovery[0] != local_uri or absi(spot - int(_output_recovery[1])) >= FORMAT_RECOVERY_NEAR_MS
+
+## Wider than _read_stalled: any source that is not on the headset itself (DLNA, cast and web addresses too).
+func _output_starving(reading: Dictionary) -> bool:
+	if local_uri.get_slice(":", 0).to_lower() in ["file", "usb", "content"] or not reading.has("cache_seconds"): return false
+	var cached := float(reading.cache_seconds)
+	return is_finite(cached) and cached < READ_STALL_CACHE_SECONDS
+
 func _read_stalled(reading: Dictionary) -> bool:
 	if not Loading.remote(local_uri) or bool(_loading_status.get("alpha_model_preparing", false)): return false
 	if not reading.has("cache_seconds"): return false
@@ -3994,7 +4047,8 @@ func loading_caption() -> String:
 ## count of what it has handed on so far (mpv's input rate there also counts data mpv already
 ## holds), "rate" in bytes per second, and "waiting" while a request to the source has no answer
 ## yet or a reader waits on a body that has stopped, and "source_bytes", the count of what the drive itself has sent where the cloud core keeps
-## one. Keys are missing where the proxy has no such counter; {} without a proxy.
+## one; "requests", the proxy's request and jump counts, and "interleave", the MP4 interleave check's
+## conclusion. Keys are missing where the proxy has no such counter; {} without a proxy.
 func _network_origin() -> Dictionary:
 	if not PlatformMethods.supports(platform, "get_mpv_loading_status"): return {}
 	var json := JSON.new()
@@ -4011,6 +4065,15 @@ func _network_origin() -> Dictionary:
 		result["waiting"] = float(read.origin_waiting) > 0 or ((reading is int or reading is float) and float(reading) > 0)
 	if read is Dictionary and (read.get("origin_received_bytes") is int or read.get("origin_received_bytes") is float):
 		result["source_bytes"] = float(read.origin_received_bytes)
+	# How mpv asks the proxy for the file: requests, jumps and how far back they reach (counts only).
+	if read is Dictionary:
+		var asked := {}
+		for key in read:
+			if str(key).begins_with("proxy_") and (read[key] is int or read[key] is float): asked[str(key).trim_prefix("proxy_")] = float(read[key])
+		if not asked.is_empty(): result["requests"] = asked
+	var interleave := str(media.playback.get("network_interleave_diagnostic", ""))
+	if bool(media.playback.get("network_interleave_suspect", false)) and interleave.is_empty(): interleave = "suspect"
+	if not interleave.is_empty(): result["interleave"] = interleave
 	return result
 
 ## Pauses and stops reading ahead, so an internet speed test has the line to itself; reading
@@ -5562,6 +5625,14 @@ func _copy_width_cap() -> int:
 ## output cap made it smaller than the source. A zero size while nothing is shown yet. for_3d: the size is
 ## one eye of 2D->3D's stereo pair, which the bridge draws at most 2560x2160 an eye (a 4K source 2560x1440),
 ## so a smaller size there is that limit, not the output resolution (user report, 2026-12-06).
+## Masks the matting model finishes a second while AI portrait passthrough plays on the mask layer (the
+## bridge's smoothed time between two masks); 0 when it is off, has not made two yet, or runs in the eye buffers.
+func alpha_mask_fps() -> float:
+	if not alpha_enabled: return 0.0
+	var copy: Variant = media.playback.get("layer_copy", media.playback.get("layer_fanout"))
+	var interval := float(copy.get("mask_interval_ms", 0.0)) if copy is Dictionary else 0.0
+	return 1000.0 / interval if is_finite(interval) and interval > 1.0 else 0.0
+
 func shown_picture() -> Dictionary:
 	var source := Vector2i(int(media.format.get("width", 0)), int(media.format.get("height", 0)))
 	var size := Vector2i.ZERO
@@ -5823,7 +5894,7 @@ var _eye_quality_failed := 0 # the session it failed in: that one keeps its fram
 func _sync_eye_quality() -> void:
 	var ticket := _binding.ticket
 	var wanted := _quality_wanted() and _eye_quality_possible() and not _layer_session and not _binding.layer and _binding.material != null \
-		and not ticket.is_empty() and not _frame_picture and not _fisheye_picture and not _chroma_picture and not chroma.wanted() and not _processed_picture and not _depth_picture \
+		and not ticket.is_empty() and not _frame_picture and not _fisheye_picture and not _chroma_picture and not chroma.wanted() and (not _processed_picture or pip.compositor.alpha_picture()) and not _depth_picture \
 		and _eye_quality_failed != media.session_id
 	var values := _picture_values() if wanted else PackedFloat32Array()
 	var source := Vector2i.ZERO
@@ -6133,6 +6204,7 @@ func _update_layer() -> void:
 	var layer_size := Vector2(float(media.playback.get("layer_surface_width", VideoLayer.SURFACE_SIZE)), \
 		float(media.playback.get("layer_surface_height", VideoLayer.SURFACE_SIZE)))
 	var previous_processed := _processed_picture
+	if pip.compositor.alpha_picture(): _sync_eye_quality() # Alpha's own picture is drawn from the enhanced frame
 	_processed_picture = pip.compositor.prepare_main() if origin != null else false
 	if previous_processed and not _processed_picture:
 		_picture_token = -1 # processed main owned slot 0; an older copy there no longer exists
@@ -6201,6 +6273,21 @@ func _update_layer() -> void:
 	# their own layer is unavailable, and restore the shader overlay on video-layer failure.
 	_sync_subtitle_surface()
 
+## Eye-buffer video fades directly. An opaque compositor video behind a rendered
+## scene fades by leaving part of that scene in the eye buffer. Over passthrough
+## the eye buffer is already clear and the video itself needs a compositor mask.
+func set_screen_style(edge: Vector2, over_passthrough: bool = false) -> void:
+	if not material or not _hole_material: return
+	var parameters := Vector4.ZERO
+	if edge != Vector2.ZERO and geometry == Geometry.Geometry.FLAT and _flat.size.y > 0.0:
+		parameters = ScreenEdge.parameters(_flat.size.x / _flat.size.y, edge)
+	if _screen_edge.is_equal_approx(parameters) and _screen_over_passthrough == over_passthrough: return
+	_screen_edge = parameters
+	_screen_over_passthrough = over_passthrough
+	material.set_shader_parameter("screen_edge", parameters)
+	_alignment_border.set_shader_parameter("screen_edge", parameters)
+	_hole_material.set_shader_parameter("screen_edge", Vector4.ZERO if over_passthrough else parameters)
+
 ## Window passthrough (set by main): its mask goes into the mask slot whenever the window changes,
 ## and VideoLayer.show() puts it beneath whichever opaque picture this video shows on the layer.
 var passthrough_window: RefCounted
@@ -6209,8 +6296,30 @@ var _window_mask_logged := ""
 
 func _sync_window_mask(origin: XROrigin3D, alpha_masked: bool) -> void:
 	var window: RefCounted = passthrough_window
+	if _mask_generation != video_layer.generation:
+		_mask_generation = video_layer.generation
+		_window_mask_revision = -1
+		_uploaded_screen_edge = Vector4.ZERO
 	var wanted: bool = window != null and window.on() and origin != null and not alpha_masked and window.rect.has_area() \
 		and window.valid_for(self)
+	# The same slot belongs to the portrait mask and the passthrough window
+	# first. VideoLayer.show() adds the optional mask only if all eyes,
+	# subtitles and PiP overlays already fit. Never reopen for a screen style.
+	if _screen_over_passthrough and _screen_edge != Vector4.ZERO and origin != null and video_layer.alpha_blend \
+			and geometry == Geometry.Geometry.FLAT and not alpha_masked and not alpha_requested and not chroma.wanted() \
+			and (window == null or not window.on()) and (_layer_session or _layer_seek_hold or _frame_picture or _binding.warped):
+		_window_mask_revision = -1
+		if _uploaded_screen_edge != _screen_edge:
+			_uploaded_screen_edge = _screen_edge
+			var image := ScreenEdge.create(_screen_edge.x / _screen_edge.y, Vector2(_screen_edge.z, _screen_edge.w))
+			_screen_mask_failed = not _upload_window_mask(image)
+			if _screen_mask_failed: DiagnosticLog.record("screen_edge_mask", {"state": "upload_failed"})
+		if not _screen_mask_failed:
+			video_layer.window_mask = video_layer.window_mask_values(self, origin, Vector2.ONE * ScreenEdge.SIZE)
+			video_layer.window_mask_owner = self
+			return
+	else:
+		_uploaded_screen_edge = Vector4.ZERO
 	if wanted and not video_layer.alpha_blend:
 		# No compositor blending on this runtime: the window shows the room only off the video layer.
 		if _window_mask_logged != "unsupported": DiagnosticLog.record("passthrough_window_mask", {"state": "unsupported"})
@@ -6224,14 +6333,7 @@ func _sync_window_mask(origin: XROrigin3D, alpha_masked: bool) -> void:
 	var mask: Dictionary = window.mask()
 	var size: Vector2i = mask.size
 	if _window_mask_revision != int(mask.revision):
-		var image: Image = mask.image
-		var texture := ImageTexture.create_from_image(image)
-		var uploaded: bool = platform.create_layer_image(VideoLayer.MAGNIFIER_SLOT, size.x, size.y, 1, false) \
-			and platform.acquire_layer_image(VideoLayer.MAGNIFIER_SLOT) > 0
-		if uploaded:
-			uploaded = platform.copy_layer_texture(VideoLayer.MAGNIFIER_SLOT, RenderingServer.texture_get_native_handle(texture.get_rid()))
-			uploaded = platform.release_layer_image(VideoLayer.MAGNIFIER_SLOT, false) and uploaded
-		if not uploaded:
+		if not _upload_window_mask(mask.image):
 			if _window_mask_logged != "upload_failed": DiagnosticLog.record("passthrough_window_mask", {"state": "upload_failed"})
 			_window_mask_logged = "upload_failed"
 			video_layer.window_mask = PackedFloat32Array(); video_layer.window_mask_owner = null
@@ -6242,6 +6344,15 @@ func _sync_window_mask(origin: XROrigin3D, alpha_masked: bool) -> void:
 			_window_mask_logged = "uploaded"
 	video_layer.window_mask = video_layer.window_mask_values(self, origin, Vector2(size))
 	video_layer.window_mask_owner = self
+
+func _upload_window_mask(image: Image) -> bool:
+	if not PlatformMethods.supports(platform, "copy_layer_texture"): return false
+	var size := image.get_size()
+	var texture := ImageTexture.create_from_image(image)
+	if not platform.create_layer_image(VideoLayer.MAGNIFIER_SLOT, size.x, size.y, 1, false) \
+			or platform.acquire_layer_image(VideoLayer.MAGNIFIER_SLOT) <= 0: return false
+	var copied: bool = platform.copy_layer_texture(VideoLayer.MAGNIFIER_SLOT, RenderingServer.texture_get_native_handle(texture.get_rid()))
+	return platform.release_layer_image(VideoLayer.MAGNIFIER_SLOT, false) and copied
 
 ## Plan B: RVM's mask (drawn by the bridge over the frame layout into the mask slot) as layers of the
 ## video's own shape and eyes beneath it; their rects scale from the nominal surface to the mask's size.
@@ -6786,7 +6897,8 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 	var alignment := Vector2(stereo_horizontal, stereo_vertical)
 	var spatial := [_spatial_video, spatial_metadata(), spatial_auto_disparity]
 	var view := [_view_basis, view_yaw, view_pitch, view_zoom, view_horizontal, view_vertical]
-	var rotation := screen_rotation
+	var rotation := base_screen_rotation
+	var tilt := wrist_tilt
 	var speed := playback_speed
 	var tracks := _capture_track_choices()
 	var narration_state := narration.capture_reopen()
@@ -6840,6 +6952,7 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 		view_horizontal = view[4]
 		view_vertical = view[5]
 		screen_rotation = rotation
+		wrist_tilt = tilt
 		set_playback_speed(speed, false)
 		_apply_stereo_view()
 		_apply_geometry()

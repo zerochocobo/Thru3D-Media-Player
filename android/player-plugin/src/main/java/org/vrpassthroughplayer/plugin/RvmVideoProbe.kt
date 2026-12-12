@@ -54,6 +54,10 @@ internal class RvmVideoProbe(
     private var appliedScoutShot = -1L
     private var appliedFrame = -1L
     private var appliedPts = -1L
+    // RVM worker only: motion between consecutive masks' pictures (MaskMotionFields).
+    private var motion = 0L
+    private var motionEarlier = 0L // slot token of the mask before
+    private var motionWindow = -1L
     // Worker timing (exponential averages, ms): inference call, whole drain, idle gap before a drain.
     @Volatile var processMs = 0.0; private set
     @Volatile var drainMs = 0.0; private set
@@ -180,6 +184,22 @@ internal class RvmVideoProbe(
             else active.process(id.modelGeneration, id.frameId, id.ptsUs,
                 input.left, input.right, leftAlpha, rightAlpha, 0, resetFirst, eyes)
             appliedFrame = id.frameId; appliedPts = id.ptsUs
+            if (MaskMotionFields.enabled && !diagnostic && output.optString("state") == "ready") {
+                val (width, height) = profile.split('x').map { it.toInt() }
+                if (motion == 0L) motion = RvmNative.maskMotionCreate(width, height)
+                if (motion != 0L) {
+                    val searched = System.nanoTime()
+                    val field = ByteBuffer.allocateDirect(width / 4 * 2 * (height / 4) * 2)
+                    // Another window or a cut is not one motion: the search starts over with this picture.
+                    val restart = resetFirst || input.windowId != motionWindow
+                    // Matting on the GPU leaves its pictures in the bridge's buffers: read once a mask.
+                    if (if (shared != null) RvmNative.maskMotionFieldBuffers(motion, shared[0], shared[1], eyes, restart, field)
+                        else RvmNative.maskMotionField(motion, input.left, input.right, eyes, restart, field))
+                        MaskMotionFields.put(id.slotToken, motionEarlier, input.windowId, field, width / 4, height / 4)
+                    motionEarlier = id.slotToken; motionWindow = input.windowId
+                    MaskMotionFields.searchMs = MaskMotionFields.searchMs * 0.9 + (System.nanoTime() - searched) / 1e6 * 0.1
+                }
+            }
             // A periodic check found nonfinite recurrent states: they were reset, skip this Alpha.
             if (output.optString("state") == "state_reset") return
             appliedWindow = input.windowId
@@ -309,6 +329,8 @@ internal class RvmVideoProbe(
         // Immediate native invalidation; the in-flight process retains its own inputs.
         previous?.close()
         obsolete.forEach { it.releaseBuffers(); release(it.identity.slotToken) }
+        // After any drain still running on the worker.
+        worker.post { if (motion != 0L) { RvmNative.maskMotionDestroy(motion); motion = 0L } }
     }
     private fun portraitObservation(result: JSONObject, planes: ByteBuffer, rect: FloatArray) {
         val dimensions = profile.split('x').map { it.toInt() }

@@ -1,6 +1,7 @@
 extends SceneTree
 const Menu := preload("res://scripts/library_menu.gd")
 const Fixture := preload("res://tests/test_web_browser_windows.gd")
+const I18n := preload("res://scripts/i18n.gd")
 var checks := 0
 var failures: Array[String] = []
 func check(ok: bool, message: String) -> void:
@@ -34,6 +35,24 @@ func run() -> void:
 		check(browser.live_window_ids().size() == id, "Status supports %d visible peer windows" % id)
 		for previous in poses: check(browser.windows[previous].global_transform.is_equal_approx(poses[previous]), "Adding a peer preserves every survivor's placement")
 		poses[id] = browser.windows[id].global_transform
+	var address: int = browser.BASE + 3
+	var old_tip: String = browser.windows[4]._tips[address]
+	var peer_tip: String = browser.windows[1]._tips[address]
+	var old_choice := I18n.choice
+	var messages := {"tab_limit": "Maximum 4 tabs", "tabs_busy": "Close a tab first", "tabs_memory": "Not enough memory"}
+	for language in ["en", "zh", "zh_Hant", "ja"]:
+		I18n.use(language)
+		for code in messages:
+			platform.browser.operation_error = code
+			browser.next_poll = 0; browser.tick()
+			var expected := I18n.t(messages[code])
+			check(language == "en" or expected != messages[code], "%s has a %s translation" % [code, language])
+			check(browser.windows[4]._tips[address] == expected + "\n" + old_tip, "%s shows the correct %s address bar message" % [code, language])
+			check(browser.windows[1]._tips[address] == peer_tip, "A tab error does not replace a peer's address")
+	I18n.use(old_choice)
+	platform.browser.operation_error = ""
+	browser.next_poll = 0; browser.tick()
+	check(browser.windows[4]._tips[address] == old_tip, "Clearing a tab error restores the address bar")
 	browser.tabs_open = true; browser.refresh_windows()
 	var fourth: Node3D = browser.windows[4]
 	check(not fourth._buttons.filter(func(button): return button.target == browser.BASE + 17)[0].enabled, "Four windows disable creating a fifth")

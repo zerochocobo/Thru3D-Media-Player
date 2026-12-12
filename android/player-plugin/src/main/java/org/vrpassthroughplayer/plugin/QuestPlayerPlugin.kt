@@ -1009,12 +1009,12 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Video 2D->3D "4K full resolution": pairs up to 3840 wide an eye; playing videos follow from their next frame. */
     @UsedByGodot fun set_depth_full_size(enabled: Boolean) { MpvVideoBridge.depthFullSize = enabled }
     @UsedByGodot fun set_depth_motion(mode: Int) { MpvVideoBridge.depthMotion = mode.coerceIn(0, 3) }
-    /** Where the 2D->3D depth model runs (depth_backend.gd): CPU threads with the smaller graph, or the GPU.
-     * Video, web and animated-picture sessions started afterwards use it; a running one keeps its own. */
     /** The headset whose 2D->3D depth model stays on the GPU without a choice of the user's: PICO Space Pro
      * (user decision, 2026-12-10). Every other one defaults to CPU threads (depth_backend.gd). */
     @UsedByGodot fun depth_gpu_default(): Boolean = UsbClaimPolicy.pico(android.os.Build.MANUFACTURER, android.os.Build.BRAND) &&
         android.os.Build.DEVICE.equals(LayerAlphaPolicy.SPACE_PRO, ignoreCase = true)
+    /** Where the 2D->3D depth model runs (depth_backend.gd): CPU threads with the smaller graph, or the GPU.
+     * Video, web and animated-picture sessions started afterwards use it; a running one keeps its own. */
     @UsedByGodot fun set_depth_backend(cpu: Boolean) {
         if (DepthNative.cpu != cpu) android.util.Log.i("QuestDepth", "video depth backend ${if (cpu) "cpu" else "gpu"}")
         DepthNative.cpu = cpu
@@ -1027,7 +1027,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
     @UsedByGodot fun set_depth_text_protection(enabled: Boolean) { mpv.setTextProtection(enabled) }
     @Volatile private var rvmModel = "fast"
-    /** "fast" (default) or "quality"; Alpha sessions opened afterwards use it. */
+    /** "fast" (default), "lite" (the single-frame net, matte_model.gd) or "quality"; Alpha sessions opened
+     * afterwards use it, on the GPU or CPU threads. */
     @UsedByGodot fun set_rvm_model(model: String): Boolean {
         if (model !in RvmWarmup.models || RvmNative.unavailable != null) return false
         RvmNative.selectGpuModel(model); rvmModel = model
@@ -1178,6 +1179,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Whether Alpha may keep the compositor layer (see [LayerAlphaPolicy]; debug builds compare the two
      * with the debug.vrpp.layer.alpha property), and the mask's "masks width height". */
     @UsedByGodot fun video_layer_alpha(): Boolean = LayerAlphaPolicy.allowed()
+    /** Off the mask layer, Alpha takes its own compositor picture rather than the eye buffers. */
+    @UsedByGodot fun video_alpha_picture(): Boolean = LayerAlphaPolicy.picture()
     @UsedByGodot fun video_layer_mask(): String = MpvVideoBridge.layerMask
     @UsedByGodot fun copy_layer_band_masked(slot: Int, color: Int, mask: Int, y: Int, rows: Int): Boolean =
         runCatching { VideoLayerNative.copyBandMasked(slot, color, mask, y, rows) }.getOrDefault(false)

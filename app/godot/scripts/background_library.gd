@@ -9,7 +9,7 @@ const Background := preload("res://scripts/app_background.gd")
 const Info := preload("res://scripts/image_info.gd")
 const Rules := preload("res://scripts/panorama_background_rules.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
-const MODES := [{"id":"global", "label":"Global", "default":"magic_cottage", "hidden":false,"section":"appearance","cinema":true},
+const MODES := [{"id":"global", "label":"Global", "default":"christmas_cabin", "hidden":false,"section":"appearance","cinema":true},
 	{"id":"image", "label":"Image mode", "default":"belfast", "hidden":false,"section":"photo_background","cinema":false},
 	{"id":"reading", "label":"Reading mode", "default":"", "hidden":true,"section":"reading_background","cinema":false},
 	# Panoramas like image mode, and the line-drawn space no other mode offers. No tab of its own:
@@ -39,7 +39,7 @@ func visible_modes() -> Array:
 
 func fallback(mode: String) -> String:
 	for item in MODES:
-		if item.id == mode: return str(item.default)
+		if item.id == mode: return Background.normalize_choice(str(item.default)) if mode == "global" else str(item.default)
 	return ""
 
 func valid_mode(mode: String) -> bool:
@@ -168,9 +168,10 @@ func bind(mode: String, id: String, yaw: float = 0, brightness: float = 1) -> bo
 
 func allowed(mode: String, id: String) -> bool:
 	if id == "magic_cottage" and not Background.magic_cottage_available(): return false
+	if id == "christmas_cabin" and not ResourceLoader.exists(Background.CABIN_ROOM): return false
 	if id == "private_beach" and not Background.private_beach_available(): return false
 	if id == "wireframe": return mode == "model"
-	return valid_mode(mode) and (assets.has(id) or id in ["belfast","morning","night","dark","passthrough"] or (mode_definition(mode).get("cinema",false) and id in ["cinema","private_beach","magic_cottage"]))
+	return valid_mode(mode) and (assets.has(id) or id in ["belfast","morning","night","dark","passthrough"] or (mode_definition(mode).get("cinema",false) and id in ["cinema","private_beach","magic_cottage","christmas_cabin"]))
 
 func rows() -> Array:
 	var result: Array = []

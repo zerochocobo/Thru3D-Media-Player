@@ -1,9 +1,4 @@
-"""Snow cabin skin of the attic: a log chalet under a steep roof, in falling snow.
-
-Round-log walls, an A-frame roof on rafters and collar ties, a gabled picture window where the arch
-was, a fieldstone fireplace where the hearth stood, a log-frame sofa under plaid cushions and a
-lit fir tree in the corner. Run through bake_skin.py.
-"""
+"""A cantilevered alpine lodge at dawn. The wraparound view is in concepts/snow_cabin.gd."""
 import math
 import random
 import sys
@@ -14,7 +9,7 @@ import bpy
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from skin_kit import *  # noqa: F401,F403
 
-EAVE, RIDGE = 2.2, 5.0
+W, BACK, BAY = 5.35, -3.55, 5.20
 begin(world=(0.01, 0.014, 0.03))
 rng = random.Random(4)
 
@@ -26,18 +21,10 @@ soot_mat = material("Soot", (0.03, 0.025, 0.02))
 flame_mat = material("Hearth flame", (1.0, 0.42, 0.06), glow=4)
 core_mat = material("Flame core", (1.0, 0.86, 0.40), glow=4)
 plaid_mat = material("Plaid wool", (0.55, 0.12, 0.10))
-rug_mat = material("Hearth rug", (0.50, 0.14, 0.12))
 fur_mat = material("Sheepskin", (0.86, 0.82, 0.74))
-iron_mat = material("Wrought iron", (0.06, 0.06, 0.065))
+iron_mat = material("Wrought iron", (0.085, 0.07, 0.076))
 lamp_mat = material("Lantern glass", (1.0, 0.72, 0.36), glow=3)
-fir_mat = material("Fir needle", (0.07, 0.22, 0.12))
-fairy_mat = material("Fairy light", (1.0, 0.80, 0.45), glow=3)
-snow_mat = material("Sill snow", (0.86, 0.90, 0.96))
 frame_mat = material("Window frame", (0.30, 0.19, 0.10))
-
-
-def roof(x):
-    return RIDGE - (RIDGE - EAVE) * abs(x) / HALF
 
 
 def log(name, a, b, radius, mat=log_mat, step=0.5, sides=8):
@@ -59,133 +46,139 @@ def log(name, a, b, radius, mat=log_mat, step=0.5, sides=8):
     return obj
 
 
-def log_wall(name, courses, radius, place):
-    """Stacked half-round courses seen from inside; place(a, k, station) gives each vertex."""
-    arc = [math.radians(d) for d in (-80, -40, 0, 40, 80)]
-    stations = 19
-    verts, faces = [], []
-    for s in range(stations):
-        for k in range(courses):
-            for a in arc:
-                verts.append(place(a, k, s / (stations - 1)))
-    per = courses * len(arc)
-    for s in range(stations - 1):
-        for i in range(per - 1):
-            faces.append((s * per + i, s * per + i + 1, (s + 1) * per + i + 1, (s + 1) * per + i))
-    return face(mesh(name, verts, faces, log_mat), lambda c: (0, 1.2, 1.4))
+
+copper = material("Burnished copper", (.66, .29, .105))
+blue = material("Slate linen", (.095, .235, .25))
+ochre = material("Ochre velvet", (.66, .32, .096))
+hide = material("Saddle hide", (.41, .165, .08))
+cream = material("Oatmeal piping", (.94, .79, .60))
 
 
-# --- Log walls, roof and floor ---------------------------------------------------------------
-collection("Fabric | cabin shell")
-R = EAVE / 14
-for sign in (-1, 1):
-    log_wall("Side logs", 7, R, lambda a, k, t, sign=sign: (sign * (HALF + 0.04 - R * math.cos(a)), REAR + t * (FRONT - REAR + 0.2), R + 2 * R * k + R * math.sin(a)))
-    log("Wall plate", (sign * (HALF - 0.10), REAR, EAVE + 0.06), (sign * (HALF - 0.10), FRONT + 0.1, EAVE + 0.06), 0.13)
-    for y in (REAR + 0.12, FRONT - 0.10):
-        log("Corner post", (sign * (HALF - 0.14), y, 0), (sign * (HALF - 0.14), y, EAVE + 0.1), 0.17)
-    sheet("Roof boards", (sign * (HALF + 0.05), REAR - 0.1, EAVE - 0.03), (0, FRONT - REAR + 0.4, 0), (-sign * (HALF + 0.05), 0, RIDGE - EAVE + 0.03), board_mat, 0.45, toward=(0, 1.2, 1.5))
-log_wall("Rear logs", 7, R, lambda a, k, t: (-HALF + t * 2 * HALF, REAR - 0.04 + R * math.cos(a), R + 2 * R * k + R * math.sin(a)))
-slab("Rear gable", REAR - 0.16, REAR, board_mat, outline=[(-4.6, EAVE - 0.02), (4.6, EAVE - 0.02), (0, RIDGE + 0.06)], z=(1.9, 5.2))
-log("Ridge log", (0, REAR, RIDGE - 0.14), (0, FRONT + 0.1, RIDGE - 0.14), 0.13)
-for i in range(7):
-    y = REAR + 0.25 + i * 1.14
-    for sign in (-1, 1):
-        beam("Rafter", (sign * (HALF - 0.08), y, EAVE + 0.02), (sign * 0.05, y, RIDGE - 0.16), 0.11, 0.15, log_mat, 0.012)
-for y in (-0.60, 1.75, 4.10):
-    log("Collar tie", (-1.95, y, 3.72), (1.95, y, 3.72), 0.10)
-    log("King post", (0, y, 3.72), (0, y, RIDGE - 0.2), 0.08)
-sheet("Floor boards", (-HALF, REAR, 0), (2 * HALF, 0, 0), (0, FRONT - REAR + 0.2, 0), board_mat, 0.45, toward=(0, 1, 2))
-sheet("Hearth rug", (-1.7, -0.9, 0.012), (3.4, 0, 0), (0, 2.6, 0), rug_mat, 0.42, toward=(0, 1, 2))
-for sign in (-1, 1):
-    block("Rug fringe", (sign * 1.74, 0.4, 0.008), (0.07, 2.6, 0.01), fur_mat)
+def lantern(x, y, z, top):
+    log("Flex", (x,y,z+.26), (x,y,top), .012, iron_mat, 5)
+    lathe("Frost glass", (x,y,z), [(.107,0), (.128,.034), (.10,.25)], lamp_mat, 12)
+    lathe("Copper shade", (x,y,z+.214), [(.21,0), (.21,.014), (.054,.119), (.044,.16)], copper, 14)
+    lathe("Rim", (x,y,z-.01), [(.125,0),(.125,.024)], iron_mat, 12)
+    glow("Pendant", (x-.14,y,z-.06), 21, (1,.57,.28), .21)
 
-# --- Front gable: a picture window under the roof line, two small casements beside it -----------
-collection("Fabric | cabin gable")
-VIEW = [(-2.5, 0.35), (2.5, 0.35), (2.5, 3.05), (0, 4.38), (-2.5, 3.05)]
-front = slab("Front gable", FRONT, FRONT + 0.16, board_mat, outline=[(-4.6, -0.1), (4.6, -0.1), (4.6, EAVE), (0, RIDGE + 0.05), (-4.6, EAVE)], z=(-0.3, 5.2))
-cut(front, prism("Picture window cut", VIEW, FRONT - 0.5, FRONT + 0.7, board_mat))
-for a, b in zip(VIEW, VIEW[1:] + VIEW[:1]):
-    log("Window log", (a[0], FRONT - 0.04, a[1]), (b[0], FRONT - 0.04, b[1]), 0.10)
-for x in (-1.25, 1.25):
-    block("Mullion", (x, FRONT + 0.06, (0.35 + 3.05 + (2.5 - abs(x)) * 0.532) / 2), (0.06, 0.06, 3.05 + (2.5 - abs(x)) * 0.532 - 0.35), frame_mat)
-block("Transom", (0, FRONT + 0.06, 3.05), (5.0, 0.06, 0.06), frame_mat)
-block("Sill", (0, FRONT - 0.10, 0.31), (5.3, 0.30, 0.08), log_mat, 0.02)
-block("Sill snow", (0, FRONT + 0.10, 0.39), (4.9, 0.10, 0.07), snow_mat, 0.03)
-for sign in (-1, 1):
-    pane = [(sign * 3.5 - 0.5, 1.0), (sign * 3.5 + 0.5, 1.0), (sign * 3.5 + 0.5, 2.0), (sign * 3.5 - 0.5, 2.0)]
-    cut(front, prism("Casement cut", pane, FRONT - 0.5, FRONT + 0.7, board_mat))
-    sleeve("Casement reveal", pane, FRONT + 0.02, FRONT + 0.38, frame_mat)
-    block("Casement bar", (sign * 3.5, FRONT + 0.20, 1.5), (0.04, 0.04, 1.0), frame_mat)
-    block("Casement bar", (sign * 3.5, FRONT + 0.20, 1.5), (1.0, 0.04, 0.04), frame_mat)
-    for a, b in zip(pane, pane[1:] + pane[:1]):
-        beam("Casement frame", (a[0], FRONT - 0.03, a[1]), (b[0], FRONT - 0.03, b[1]), 0.10, 0.10, log_mat, 0.015)
-    block("Casement snow", (sign * 3.5, FRONT + 0.22, 1.04), (0.96, 0.24, 0.06), snow_mat, 0.025)
 
-# --- The fireplace, where the attic's hearth stood ----------------------------------------------
-collection("Kettle")
-HEARTH_Y = 0.94
-for course in range(7):
-    z = 0.17 + course * 0.34
-    edge = -0.92 + (0.12 if course % 2 else 0)
-    while edge < 0.92:
-        width = min(rng.uniform(0.34, 0.62), 0.92 - edge)
-        if width < 0.2:
-            width = 0.92 - edge
-        centre = edge + width / 2
-        in_firebox = course < 3 and abs(centre) < 0.46
-        if not in_firebox:
-            depth = rng.uniform(0.66, 0.74)
-            block("Fireplace stone", (HALF - depth / 2, HEARTH_Y + centre, z), (depth, width - 0.02, 0.32), stone_mat, 0.03)
-        edge += width
-for course in range(3):
-    block("Chimney stone", (HALF - 0.27, HEARTH_Y - 0.26, 2.72 + course * 0.34), (0.54, 0.50, 0.32), stone_mat, 0.03)
-    block("Chimney stone", (HALF - 0.27, HEARTH_Y + 0.26, 2.72 + course * 0.34), (0.54, 0.50, 0.32), stone_mat, 0.03)
-block("Firebox", (HALF - 0.10, HEARTH_Y, 0.55), (0.20, 1.0, 1.1), soot_mat)
-block("Hearthstone", (HALF - 0.62, HEARTH_Y, 0.04), (1.24, 2.0, 0.08), stone_mat, 0.03)
-log("Mantel", (HALF - 0.78, HEARTH_Y - 1.0, 1.26), (HALF - 0.78, HEARTH_Y + 1.0, 1.26), 0.10)
-for dy, turn in ((-0.18, 0.2), (0.16, -0.25), (0.0, 0.05)):
-    log("Fire log", (HALF - 0.62, HEARTH_Y + dy - 0.26, 0.17 + abs(turn) * 0.3), (HALF - 0.36 + turn * 0.2, HEARTH_Y + dy + 0.26, 0.17), 0.065, dark_mat, 0.3)
-for dy, tall, lean in ((-0.20, 0.40, 0.03), (-0.07, 0.56, -0.03), (0.06, 0.66, 0.0), (0.19, 0.44, 0.02), (-0.13, 0.30, 0.09), (0.12, 0.32, 0.08), (0.0, 0.26, 0.12)):
-    lathe("Flame", (HALF - 0.50 + lean, HEARTH_Y + dy, 0.22), [(0.0, 0), (0.075, 0.05), (0.085, tall * 0.25), (0.045, tall * 0.62), (0.0, tall)], flame_mat, 8)
-    lathe("Flame core", (HALF - 0.52 + lean, HEARTH_Y + dy, 0.23), [(0.0, 0), (0.04, 0.04), (0.045, tall * 0.2), (0.0, tall * 0.55)], core_mat, 8)
-for dy in (-0.62, 0.66):
-    lathe("Mantel lantern", (HALF - 0.78, HEARTH_Y + dy, 1.36), [(0.05, 0), (0.05, 0.02), (0.035, 0.03), (0.035, 0.16), (0.05, 0.17), (0.0, 0.20)], lamp_mat, 10)
+collection("Fabric | alpine lodge")
+sheet("Pine boards", (-W,BACK,0), (2*W,0,0), (0,BAY-BACK,0), board_mat, .29)
+sheet("Lining", (-W,BACK,5.25), (2*W,0,0), (0,5.75-BACK,.85), board_mat, .6)
+sheet("Behind the seat", (-W,BACK,0), (2*W,0,0), (0,0,5.26), board_mat, .48)
+for x in (-5.24,-3.6,-1.8,0,1.8,3.6,5.24):
+    beam("Purlin", (x,BACK,5.10), (x,5.7,5.95), .19,.29, dark_mat)
+    block("Rear jamb",(x,BACK+.07,2.57),(.19,.17,5.14),log_mat)
+for z in (.28, 2.8, 5):
+    block("Rear plate", (0,BACK+.14,z),(10.6,.16,.18),log_mat)
+for s in (-1,1):
+    x = s*W
+    end = 3.85 if s < 0 else -.82
+    sheet("Log cabin", (x,BACK,0),(0,end-BACK,0),(0,0,6.08),board_mat,.37)
+    sheet("High wall", (x,end,3.48),(0,BAY-end,0),(0,0,2.64),board_mat,.5)
+    block("Kick board",(x,(end+BAY)/2,.16),(.21,BAY-end,.33),frame_mat)
+    for y in (-2.12,-.82,1.14,2.48,3.85,BAY):
+        block("Pier",(s*5.28,y,2.85),(.21,.18,5.7),log_mat)
+    for z in (.36,3.46):
+        block("Rebate",(s*5.24,.85,z),(.30,8.72,.105),log_mat)
+    block("Side beam",(s*5.11,.85,3.65),(.25,8.72,.34),dark_mat)
+sheet("Clerestory apron", (-W,BAY,3.49), (2*W,0,0), (0,0,2.66), board_mat, .48)
+for x in (-5.2,-3.03,2.84,5.2):
+    block("Bay post",(x,BAY,2.98),(.16,.18,5.97),dark_mat)
+    block("Inner bead",(x+.058,BAY-.102,1.93),(.026,.04,3.2),log_mat)
+block("Bay breast",(0,BAY,.14),(10.7,.25,.28),dark_mat)
+for z,w,h in ((.303,.42,.086),(3.47,.32,.31),(3.70,.42,.093),(5.48,.39,.34)):
+    block("Bay rail",(0,BAY,z),(10.7,w,h),log_mat,.012)
+for y in (-2.48,.78,3.69):
+    block("Tie",(0,y,5.10+.085*(y-BACK)),(10.57,.21,.36),frame_mat)
+    for s in (-1,1):
+        if y > -2:
+            beam("Knee",(s*5.14,y,3.8),(s*4.05,y,5.10+.085*(y-BACK)),.16,.16,log_mat)
+for x,y,z in ((4.16,1.71,2.18),(4.56,1.3,2.45),(-2.6,-2.57,1.96)):
+    lantern(x,y,z,5.24+.09*(y-BACK))
 
-# --- Starboard: a plank sideboard under the planter and the jug ---------------------------------
-collection("East wall | herbalist sideboard")
-adopt_planter()
-block("Sideboard top", (4.06, 3.42, BENCH - 0.03), (0.80, 1.86, 0.06), board_mat, 0.015)
-for y in (2.56, 4.28):
-    log("Sideboard leg", (3.74, y, 0), (3.74, y, BENCH - 0.06), 0.07)
-    log("Sideboard leg", (4.36, y, 0), (4.36, y, BENCH - 0.06), 0.07)
-block("Sideboard shelf", (4.06, 3.42, 0.42), (0.72, 1.70, 0.05), board_mat, 0.012)
-for y in (2.9, 3.35, 3.8):
-    lathe("Preserve jar", (4.10, y, 0.445), [(0.09, 0), (0.09, 0.20), (0.06, 0.24), (0.06, 0.27), (0.0, 0.27)], lamp_mat if y == 3.35 else stone_mat, 12)
+# The suspended hood faces the seat; its open front exposes the coals from both eye heights.
+X, Y = -4.61, 2.92
+collection("Fabric | suspended hearth")
+for j in range(3):
+    for i in range(4):
+        block("Stone", (X-.04,Y+(i-1.5)*.484,.082+j*.166),
+              (1.44,.477,.158),stone_mat,.015)
+block("Lintel",(X-.04,Y,.534),(1.50,2.08,.079),stone_mat,.02)
+lathe("Grate",(X,Y,.577),[(.55,0),(.62,.07),(.61,.11)],iron_mat,22)
+lathe("Smoke hood",(X,Y,1.49),[(.764,0),(.751,.076),(.225,.98),(.213,1.1),(.213,4.41)],iron_mat,24)
+for z,r in ((1.48,.772),(2.49,.24),(2.73,.225),(4.4,.224)):
+    lathe("Folded copper",(X,Y,z),[(r,0),(r,.046)],copper,24)
+for i in range(4):
+    a = i*math.pi/2
+    log("Char",(X-.4*math.cos(a),Y-.4*math.sin(a),.72),(X+.31*math.cos(a),Y+.27*math.sin(a),.81),.083,dark_mat)
+for i in range(12):
+    a = math.tau*i/12
+    x,y = X+.34*math.sin(a),Y+.34*math.cos(a)
+    h = rng.uniform(.20,.48)
+    f = lathe("Flame",(x,y,.69),[(.073,0),(.092,.10),(.048,h*.63),(.002,h)],flame_mat,7)
+    f.rotation_euler[1] = -.37*math.sin(a)
+    lathe("Embers",(x+.065,y-.05,.695),[(.05,0),(.054,.075),(.002,h*.56)],core_mat,6)
+lathe("Flame",(X,Y,.73),[(.18,0),(.19,.14),(.086,.45),(.004,.69)],flame_mat,11)
+glow("Fire",(X+.46,Y-.39,1.02),115,(1,.30,.064),.44)
+glow("Reflected warmth",(-3.46,2.45,.88),41,(1,.39,.14),.66)
 
-# --- Port: firewood, skis and a lit fir tree in the corner --------------------------------------
-collection("West wall | cabin stores")
+# Split wood faces out from the rack. Two skis lean on a rail beside it.
+for edge in (.07,1.75):
+    block("Rack",(-4.83,edge,.60),(.70,.062,1.20),iron_mat)
 for row in range(5):
-    for col in range(9 - row % 2):
-        y = 0.55 + col * 0.21 + (0.105 if row % 2 else 0)
-        log("Firewood", (-4.30, y, 0.11 + row * 0.185), (-3.72 + rng.uniform(-0.04, 0.04), y, 0.11 + row * 0.185), 0.095, log_mat, 0.6, 7)
-for y in (0.42, 2.48):
-    block("Wood rack post", (-3.95, y, 0.55), (0.06, 0.06, 1.1), iron_mat)
-for k, lean in enumerate((0.0, 0.07)):
-    ski = block("Ski", (-4.26 + lean, 2.86 + k * 0.16, 0.98), (0.02, 0.09, 1.95), plaid_mat, 0.008)
-    ski.rotation_euler = (0, math.radians(-7), 0)
-TREE = (-3.55, 3.95)
-log("Fir trunk", (TREE[0], TREE[1], 0), (TREE[0], TREE[1], 0.5), 0.07, dark_mat)
-lathe("Fir tub", (TREE[0], TREE[1], 0), [(0.20, 0), (0.24, 0.26), (0.0, 0.26)], iron_mat, 12)
-for tier in range(5):
-    wide, base = 0.78 - tier * 0.14, 0.34 + tier * 0.40
-    lathe("Fir bough", (TREE[0], TREE[1], base), [(0.0, 0), (wide, 0.04), (wide * 0.35, 0.34), (0.0, 0.62)], fir_mat, 14)
-    for k in range(7 - tier):
-        a = k * math.tau / (7 - tier) + tier
-        oval("Fairy light", (TREE[0] + wide * 0.80 * math.cos(a), TREE[1] + wide * 0.80 * math.sin(a), base + 0.09), (0.04, 0.04, 0.04), fairy_mat)
-oval("Tree star", (TREE[0], TREE[1], 2.60), (0.07, 0.03, 0.07), fairy_mat)
-for z, y in ((1.75, 1.2), (1.75, 2.0)):
-    block("Peg rail", (-4.30, 1.6, 1.80), (0.05, 1.4, 0.08), dark_mat)
-    lathe("Hung lantern", (-4.18, y, 1.46), [(0.0, 0.28), (0.06, 0.24), (0.07, 0.04), (0.05, 0.0), (0.0, 0.0)], lamp_mat, 10)
+    for col in range(7-row%2):
+        y,z = .22+(col+.5*(row%2))*.227,.12+row*.196
+        x = rng.uniform(-4.56,-4.45)
+        log("Bark",(-5.25,y,z),(x,y,z),.113,dark_mat,1,8)
+        log("Heart",(x-.01,y,z),(x+.005,y,z),.092,log_mat,1,8)
+block("Rack top",(-4.87,.91,1.16),(.86,1.77,.08),log_mat,.01)
+for i in range(2):
+    y = -.53+i*.21
+    beam("Ski",(-4.78,y,0),(-5.14,y,2.22),.054,.155,hide)
+    beam("Turned tip",(-5.14,y,2.2),(-5.08,y,2.34),.054,.155,hide)
+    block("Binding",(-4.86,y,.81),(.15,.15,.14),iron_mat)
+    block("Binding",(-4.94,y,1.19),(.15,.15,.09),copper)
+
+collection("East wall | herbalist trestle")
+adopt_planter()
+block("Bench",(4.17,3.55,BENCH-.044),(.716,1.80,.088),log_mat,.016)
+for y in (2.77,4.33):
+    for x in (3.912,4.43):
+        block("Leg",(x,y,.52),(.116,.109,1.048),frame_mat)
+block("Shelf",(4.17,3.55,.24),(.655,1.70,.066),log_mat)
+for y in (3.11,3.86):
+    block("Birch box",(4.17,y,.46),(.56,.69,.37),frame_mat,.018)
+    block("Pull",(3.877,y,.51),(.052,.17,.04),copper)
+
+collection("Fabric | reading nook")
+block("Plinth",(4.54,.20,.21),(1.29,4.3,.42),frame_mat)
+for i in range(4):
+    y = -1.4 + i*1.06
+    block("Seat",(4.53,y,.54),(1.3,1.05,.227),hide,.068)
+    block("Back",(5.03,y,.96),(.236,1.04,.82),hide,.075).rotation_euler[1] = .16
+    if i in (0,1,3):
+        pad=block("Pillow",(4.69,y,.97),(.254,.695,.65),blue if i%2 else ochre,.112)
+        pad.rotation_euler = (.11*i,.42,.14*i)
+# A folded throw follows the upholstery over the arris and breaks into loose tassels.
+path = [(4.86,.666),(4.48,.681),(4.03,.674),(3.90,.65),(3.86,.55),(3.851,.17)]
+verts=[]
+for i in range(23):
+    for j,(x,z) in enumerate(path):
+        fold = math.cos(i*1.13+j*.54)*.018
+        verts.append((x+fold if j>=4 else x,.14+i*.044,z+fold))
+mesh("Throw",verts,[(i,i+1,i+7,i+6) for i in range(132) if i%6<5],plaid_mat)
+for i in range(0,23):
+    x,y,z = verts[i*6+5]
+    beam("Fringe",(x,y,z),(x-.008,y+.008,z-.09),.012,.011,cream)
+block("Tray",(4.26,1.83,.687),(.76,.82,.065),log_mat,.016)
+for i in range(2):
+    block("Journal",(4.32,1.61,.75+i*.051),(.30,.29,.048),blue if i else ochre).rotation_euler[2] = .18*i
+lathe("Tea pot",(4.36,2.023,.72),[(.11,0),(.145,.062),(.15,.15),(.092,.253),(.054,.27),(.035,.31)], copper, 18)
+log("Spout",(4.30,2.06,.83),(4.17,2.15,.96),.04,copper)
+line("Bail",[(4.36+.12*math.cos(i*math.pi/10),2.023,.93+.21*math.sin(i*math.pi/10)) for i in range(11)],.013,iron_mat)
+lathe("Tea cup",(4.057,1.854,.72),[(.067,0),(.086,.14),(.074,.14),(.061,.03)],cream,14)
+lathe("Tea",(4.057,1.854,.835),[(.071,0),(.071,.004)],dark_mat,14)
 
 # --- The sitter's sofa: peeled logs, plaid cushions and a sheepskin -----------------------------
 collection("South wall | cabin sofa")
@@ -199,24 +192,12 @@ log("Sofa rail", (-1.36, -1.52, 0.20), (1.36, -1.52, 0.20), 0.065)
 block("Sofa deck", (0, -1.86, 0.26), (2.50, 0.72, 0.06), board_mat)
 for x in (-0.82, 0, 0.82):
     block("Seat cushion", (x, -1.84, 0.38), (0.80, 0.70, 0.18), plaid_mat, 0.05)
-    back = block("Back cushion", (x, -2.10, 0.80), (0.80, 0.18, 0.60), plaid_mat, 0.06)
+    back = block("Back cushion", (x, -2.17, 0.80), (0.80, 0.18, 0.64), plaid_mat, 0.06)
     back.rotation_euler = (math.radians(-8), 0, 0)
 block("Sheepskin fall", (0.82, -1.84, 0.49), (0.66, 0.64, 0.05), fur_mat, 0.02)
 
-# --- Light for the bake: the fire, lanterns, the tree, and snow light through the glass ----------
-glow("Firelight", (HALF - 0.75, HEARTH_Y, 0.55), 150, (1.0, 0.50, 0.18), 0.25)
-glow("Fire on the ceiling", (HALF - 1.3, HEARTH_Y, 1.6), 40, (1.0, 0.55, 0.22), 0.4)
-for dy in (-0.62, 0.66):
-    glow("Mantel lantern light", (HALF - 0.95, HEARTH_Y + dy, 1.46), 9, (1.0, 0.70, 0.36))
-for y in (1.2, 2.0):
-    glow("Hung lantern light", (-4.0, y, 1.6), 14, (1.0, 0.70, 0.36))
-glow("Tree light", (TREE[0] + 0.5, TREE[1] - 0.5, 1.2), 22, (1.0, 0.78, 0.42), 0.5)
-glow("Jar light", (3.85, 3.35, 0.6), 5, (1.0, 0.70, 0.36))
-window_light("Snow light", (0, FRONT - 0.2, 2.0), (4.6, 3.0), 300, (0.50, 0.66, 1.0))
-for sign in (-1, 1):
-    glow("Casement light", (sign * 3.5, FRONT - 0.3, 1.5), 14, (0.50, 0.66, 1.0), 0.3)
-glow("Reading light", (0.0, -1.2, 2.6), 26, (1.0, 0.66, 0.36), 0.5)
-for y in (0.4, 2.8):
-    glow("Rafter light", (0.0, y, 4.0), 30, (1.0, 0.70, 0.42), 0.6)
 
+window_light("First light",(0,4.82,1.9),(8,3),388,(1,.73,.65))
+window_light("Snow reflection",(4.95,1.7,2.1),(4,2.65),170,(.56,.68,1),(0,math.pi/2,0))
+glow("Reading light",(.4,-1.68,2.92),86,(1,.65,.36),1.1)
 finish("snow_cabin")

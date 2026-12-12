@@ -34,6 +34,7 @@ const REASONS := {
 	"not_found": "The media file was not found.",
 	"storage_full": "The headset's storage is full. Free up some space and try again.",
 	"storage_provider_failed": "The system file provider could not open this file. Try again.",
+	"file_access_denied": "The headset refused access to this file. Open Local files and allow file access, then try again.",
 	"source_missing": "The media file or cloud account was not found.",
 	"link_expired": "The media link has expired.",
 	"file_changed": "The media file changed. Refresh the folder.",
@@ -74,7 +75,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
-const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "source_missing",
+const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "source_missing",
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "media_incomplete", "network_timeout", "tls_failed", "host_not_found", "connection_failed",
 	"http_error", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "LOCAL_DOCUMENT_PROVIDER_FAILED",

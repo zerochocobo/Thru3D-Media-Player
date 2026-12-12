@@ -102,12 +102,13 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_producerSize(JNIEnv*, 
 // xyz, quaternion xyzw, size xy, crop xywh in top-left producer pixels, image-layout mode; then, for a
 // bent page, shape (1 cylinder, 2 sphere) and radius: xyz is then the centre of the cylinder or sphere,
 // the page's middle along its -Z, and size xy the page's width and height along the surface.
+// Optional field 16: the page producer writes straight-alpha screen coverage, for passthrough.
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(JNIEnv* env, jclass, jint id, jlong space, jfloatArray values) {
     auto* layer = slot(id);
     const auto count = values ? env->GetArrayLength(values) : 0;
-    if (!layer || !layer->swapchain || !space || (count != 14 && count != 16)) return 0;
-    std::array<float, 16> v{}; env->GetFloatArrayRegion(values, 0, count, v.data());
+    if (!layer || !layer->swapchain || !space || (count != 14 && count != 16 && count != 17)) return 0;
+    std::array<float, 17> v{}; env->GetFloatArrayRegion(values, 0, count, v.data());
     if (env->ExceptionCheck()) return 0;
     for (auto f : v) if (!std::isfinite(f)) return 0;
     if (v[7] <= 0 || v[8] <= 0 || !quest::image_rect_valid(v.data() + 9, layer->width, layer->height)) return 0;
@@ -138,6 +139,11 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_update(JNIEnv* env, jc
         target.subImage.swapchain = layer->swapchain;
         target.subImage.imageRect = quest::browser_image_rect(v.data() + 9);
         target.next = quest::image_layout_next(layer->layout, v[13], nullptr);
+        if (v[16] == 1.0f) {
+            // Keep the original RGB through the browser's sharpening and grading passes.
+            target.layerFlags |= XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
+                                 XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+        }
     });
     return static_cast<jlong>(reinterpret_cast<uintptr_t>(shape.address()));
 }

@@ -5,6 +5,19 @@ const Quality := preload("res://scripts/video_pip_quality.gd")
 var checks := 0
 var failures: Array[String] = []
 
+class EnhancingHost extends Host:
+	var texture := 0
+	func enhance_frame_texture(_source: int, _external: bool, width: int, height: int, _u: float, _v: float, _out_width: int, _out_height: int,
+			_columns: int, _rows: int, _sharpen: float, _step: float, _tolerance: float) -> int:
+		calls.append(["enhance", width, height]); return texture
+
+class QualityVideo extends MainVideo:
+	var quality := false
+	func _quality_wanted(_uri: String = "") -> bool: return quality
+	func _picture_values() -> PackedFloat32Array:
+		var values := PackedFloat32Array(); values.resize(40); values[0] = 0.5
+		return values
+
 class Host extends RefCounted:
 	var calls: Array = []
 	var draw_ok := true
@@ -27,7 +40,6 @@ class Surface extends "res://tests/test_video_pip.gd".Surface:
 	var platform: RefCounted
 	var video_layer: RefCounted
 	var alpha_requested := false
-	var _layer_alpha_allowed := true
 	func portrait_requested() -> bool: return false
 	var depth_requested := false
 	var packed_file := false
@@ -291,11 +303,7 @@ func run() -> void:
 	check(renderer.prepare_main(), "A transient main failure can recover from the same source lease")
 	renderer.metrics["main_gpu_samples"] = 120; renderer.metrics["main_gpu_p95_us"] = 13000
 	renderer._main_cost_frames = 60
-	video._layer_alpha_allowed = false; video.alpha_requested = true
-	check(renderer.prepare_main() and not renderer.main_cost_fallback, "Where AI Alpha has only the eye buffers besides, its main stays whatever it costs")
-	video._layer_alpha_allowed = true; video.alpha_requested = true
 	check(not renderer.prepare_main() and renderer.main_size == Vector2i.ZERO and renderer.size == Vector2i.ZERO, "An expensive transparent-main copy releases both caches and returns to shared-frame meshes")
-	video.alpha_requested = false
 	before_main = host.count_calls("draw"); main_creates = host.count_calls("create")
 	check(not renderer.prepare_main() and renderer.prepare(origin, 3).is_empty() and renderer.fallback == "transparent_cost" \
 		and host.count_calls("draw") == before_main and host.count_calls("create") == main_creates, "Unchanged expensive input stays on the safe mesh path without retries or native holes")
@@ -337,8 +345,8 @@ func run() -> void:
 	check(result.ok and player.geometry == 2 and player.stereo_layout() == 4 and player.swap_eyes and player.viewing_eye == 2, "Device format probe uses the production projection, layout and eye controls")
 	main.video = null; main.queue_free(); player.queue_free(); await process_frame
 	var xr_origin := XROrigin3D.new(); root.add_child(xr_origin)
-	var actual := MainVideo.new(); root.add_child(actual); actual.set_process(false); actual.test_origin = xr_origin
-	var actual_host := Host.new(); var actual_layer := MainLayer.new(actual_host)
+	var actual := QualityVideo.new(); root.add_child(actual); actual.set_process(false); actual.test_origin = xr_origin
+	var actual_host := EnhancingHost.new(); var actual_layer := MainLayer.new(actual_host)
 	actual.platform = actual_host; actual.video_layer = actual_layer
 	actual_layer.bound = true; actual_layer._flip = true; actual_layer._types = {"quad": true, "equirect": true}
 	actual_layer.runtime_layers = 16; actual_layer.runtime_image_size = Vector2i(4096, 4096)
@@ -359,6 +367,58 @@ func run() -> void:
 	check(not actual.video_layer_shown and actual_layer.overlays == 0 and actual.pip.windows.values().all(func(window): return not window.on_compositor), "Rejected main submission restores every window without submitting transparent overlays alone")
 	actual.layer_enabled = false; actual._picture_token = 23; actual._update_layer()
 	check(not actual._processed_picture and actual._picture_token == -1 and actual.pip.compositor.main_size == Vector2i.ZERO, "Leaving processed main invalidates old picture tokens before another slot-0 path can reuse them")
+	# AI Alpha without any PiP window (PICO Space Pro's December system, LayerAlphaPolicy).
+	actual.layer_enabled = true; actual_layer.accepted = true; actual.pip.clear()
+	actual._layer_alpha_allowed = true; actual._update_layer()
+	check(not actual._processed_picture and not actual.video_layer_shown, "A headset that blends its layers never draws Alpha's own picture")
+	actual._layer_alpha_allowed = false; actual._update_layer()
+	check(not actual._processed_picture and not actual.video_layer_shown, "A headset sent to the eye buffers (PICO before the 4 Ultra) draws no picture of its own either")
+	actual._alpha_picture_allowed = true
+	var alone := actual_layer.processed_calls
+	actual._update_layer()
+	check(actual._processed_picture and actual.video_layer_shown and actual_layer.processed_calls == alone + 1 and actual.pip.compositor.main_eyes == 2,
+		"Without layer blending Alpha shows its own cut-out picture on the compositor, no window needed")
+	var drawn := actual_host.count_calls("draw")
+	actual._update_layer()
+	check(actual._processed_picture and actual_host.count_calls("draw") == drawn, "It is drawn once a video frame, not every refresh")
+	actual._binding.ticket.frame_id += 1; actual._update_layer()
+	check(actual_host.count_calls("draw") == drawn + 1, "The next video frame draws it again")
+	actual.pip.compositor._main_cost_frames = 60; actual.pip.compositor.metrics["main_gpu_samples"] = 120; actual.pip.compositor.metrics["main_gpu_p95_us"] = 13000
+	actual._update_layer()
+	check(actual._processed_picture and not actual.pip.compositor.main_cost_fallback, "Its cost never sends it to the dearer eye buffers")
+	actual.alpha_over_scenery = true; actual._update_layer()
+	check(not actual._processed_picture and not actual.video_layer_shown, "Alpha over scenery stays in the eye buffers")
+	actual.alpha_over_scenery = false; actual.depth_requested = true; actual.material.set_shader_parameter("depth_enabled", true); actual._update_layer()
+	check(not actual._processed_picture, "2D to 3D keeps its own way")
+	actual.depth_requested = false; actual.material.set_shader_parameter("depth_enabled", false)
+	actual.geometry = 0; actual.mirror_horizontal = true; actual._update_layer()
+	check(not actual._processed_picture, "A mirrored picture stays in the eye buffers")
+	actual.mirror_horizontal = false; actual._apply_geometry(); actual._update_layer()
+	check(actual._processed_picture and actual.video_layer_shown, "A flat stereo picture takes it too")
+	actual.geometry = 1; actual._apply_geometry()
+	actual_layer.picture_size = Vector2.ZERO # closing a file destroyed the image
+	var created := actual_host.count_calls("create")
+	actual._update_layer()
+	check(actual._processed_picture and actual_host.count_calls("create") == created + 1, "An image destroyed by closing a file is created again")
+	# Picture quality mode: the picture is drawn from the frame the mode has drawn, once a frame.
+	actual_host.texture = RenderingServer.texture_get_native_handle(color.get_rid()) + 7
+	actual.quality = true; actual._binding.ticket["width"] = 2048; actual._binding.ticket["height"] = 1024
+	drawn = actual_host.count_calls("draw"); actual._update_layer(); actual._update_layer()
+	check(actual._processed_picture and actual_host.count_calls("enhance") == 1 and actual_host.count_calls("draw") <= drawn + 1, "Picture quality mode keeps Alpha's picture on the compositor")
+	actual.quality = false; actual._update_layer()
+	check(actual._processed_picture and not actual._binding.enhanced(), "Turning the mode off draws the plain frame again")
+	actual.pip.set_count(1, head); actual.pip.sync(); actual._update_layer()
+	check(actual._processed_picture and actual.pip.windows[1].on_compositor, "A window opened over it joins it on the compositor")
+	actual.pip.windows[1].image_mode = true; actual._update_layer()
+	check(actual._processed_picture and actual.pip.compositor.main_ready, "A picture window leaves it there")
+	actual.pip.windows[1].image_mode = false; actual.pip.clear(); actual._update_layer()
+	check(actual._processed_picture and actual.video_layer_shown, "Closing the last window keeps it")
+	actual_layer.accepted = false; actual._update_layer()
+	check(not actual.video_layer_shown and actual.panel.material_override != actual._hole_material, "A refused layer falls back to the eye buffers")
+	actual_layer.accepted = true
+	actual.alpha_requested = false; actual.material.set_shader_parameter("alpha_enabled", false); actual._update_layer()
+	check(not actual._processed_picture and actual.pip.compositor.main_size == Vector2i.ZERO, "Turning Alpha off releases the picture")
+	actual.pip.set_count(3, head); actual.pip.sync()
 	actual.layer_enabled = true; actual.alpha_requested = false; actual.material.set_shader_parameter("alpha_enabled", false)
 	actual_layer.accepted = true; actual._update_layer()
 	check(actual.video_layer_shown and actual._processed_picture and actual.pip.compositor.main_eyes == 2 \

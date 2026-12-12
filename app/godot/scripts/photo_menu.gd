@@ -73,6 +73,7 @@ const PHOTO_CACHE_ONE := 435
 const PHOTO_CACHE_TWO := 436
 const PHOTO_GROUND_VERTICAL_ON := 437
 const PHOTO_GROUND_VERTICAL_OFF := 439
+const PHOTO_ROTATION_RESET := 986079
 const PHOTO_DEPTH_MODE_BASE := 442 # + index in DEPTH_MODES
 const DEPTH_MODES := [
 	["progressive", "Fast, then fine", "Shows 3D right away, then switches to finer depth after a moment. The image shifts slightly when it switches."],
@@ -281,7 +282,7 @@ func refresh_values() -> void:
 		var new_layout := latest.duplicate()
 		# The music clock is not drawn here. Its regular updates must not rebuild
 		# photo buttons and clear the ray hover, pointer dot and tooltip.
-		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "loading_caption", "audio_storage", "audio_position", "audio_duration"]:
+		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "loading_caption", "audio_storage", "audio_position", "audio_duration", "screen_rotation"]:
 			old_layout.erase(key); new_layout.erase(key)
 		_state = latest
 		if old_layout != new_layout:
@@ -294,6 +295,8 @@ func refresh_values() -> void:
 			for button in _buttons:
 				if button.target == PHOTO_STRENGTH:
 					button.node.get_child(0).text = _depth_caption()
+				elif button.target == PHOTO_ROTATION_RESET:
+					_refresh_photo_rotation(button)
 			_update_highlights()
 
 func _can_depth() -> bool:
@@ -721,10 +724,24 @@ func _draw_photo_picture_rows(y: float) -> float:
 	var vertical: bool = _state.get("ground_vertical", false)
 	_photo_option(PHOTO_GROUND_VERTICAL_OFF, "Off", y, false, not vertical, "The photo tilts to face you when you move it up or down.")
 	_photo_option(PHOTO_GROUND_VERTICAL_ON, "On", y, true, vertical, "The photo stays upright like a picture on a wall when you move it up or down.")
+	if _state.get("has_image", false) and int(_state.get("geometry", 0)) == 0 and not _state.get("portrait_requested", false) \
+			and not _state.get("gallery_overview", false) and int(_state.get("layout", 0)) != Photo.Gallery.Layout.MAGAZINE:
+		y -= PHOTO_ROW
+		_draw_grip_rotation(y, true)
+		var caption := _label("", Vector3(-0.065, y, 0.004), TEXT_AUX)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_glyph(PHOTO_ROTATION_RESET, "refresh", Vector2(0.435, y), 0.07, false, I18n.t("Straighten"))
+		_buttons.back()["angle_label"] = caption
+		_refresh_photo_rotation(_buttons.back())
 	y -= PHOTO_ROW
 	_photo_value_row(PHOTO_COLOR, "Color & brightness", I18n.t(str(_state.get("color_grade", {}).get("preset", "Original"))), y, _state.get("has_image", false))
 	_tips[PHOTO_COLOR] = I18n.t("Saved for this image only")
 	return y
+
+func _refresh_photo_rotation(reset: Dictionary) -> void:
+	var angle := wrapf(float(_state.get("screen_rotation", 0.0)), -180.0, 180.0)
+	reset.angle_label.text = _rotation_caption(angle)
+	_set_button_enabled(reset, not is_zero_approx(angle))
 
 func _draw_photo_depth_rows(y: float) -> float:
 	var right := PHOTO_RIGHT_EDGE
@@ -928,6 +945,10 @@ func _activate(target: int) -> void:
 		setting_requested.emit("photo_edge_steady", target == PHOTO_STEADY_ON); refresh(); return
 	if target in [PHOTO_GROUND_VERTICAL_ON, PHOTO_GROUND_VERTICAL_OFF]:
 		setting_requested.emit("ground_vertical", target == PHOTO_GROUND_VERTICAL_ON); refresh(); return
+	if target in [GRIP_ROTATION_OFF, GRIP_ROTATION_ON]:
+		setting_requested.emit("grip_rotation", target == GRIP_ROTATION_ON); refresh(); return
+	if target == PHOTO_ROTATION_RESET:
+		adjustment_requested.emit("screen_rotation", 0.0); refresh(); return
 	if target == PHOTO_TRANSLATION: _adjustment = "comic_translation"; refresh(); return
 	if target == PHOTO_TRANSLATION_RETRY: action_requested.emit("translation_retry"); return
 	if target == PHOTO_COMIC: action_requested.emit("comic_toggle"); return

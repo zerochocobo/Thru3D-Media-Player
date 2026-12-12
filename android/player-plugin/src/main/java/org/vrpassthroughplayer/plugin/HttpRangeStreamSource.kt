@@ -22,7 +22,7 @@ internal class HttpRangeStreamSource(
     private val externalVideo: Boolean = false,
     retryInvalidProbe: Boolean = false,
     private val serverVideo: Boolean = false,
-    /** Told when a remote source's own address gave no response and its server is read instead. */
+    /** Told when a remote source's own address gave no usable response and its server is read instead. */
     private val remoteFailed: (MediaServerFailure) -> Unit = {},
     private val resolve: (MediaServerHttp) -> MediaStreamLink,
 ) : StreamSource {
@@ -68,13 +68,18 @@ internal class HttpRangeStreamSource(
         } catch (e: Exception) { http.close(); remoteHttp.close(); throw e }
     }
     @Volatile private var viaServer = false
-    /** A remote address that never answered (no HTTP status) is retried through the media server. */
+    /**
+     * A remote address that never answered (no HTTP status), or whose gateway answered that it could
+     * not reach the media (502, 503, 504: UN9QYBG2), is retried through the media server. A status
+     * about the request itself (403, 404) stands.
+     */
     private fun probeRemoteOrServer(): Long = try { probeSize(0) } catch (error: MediaServerFailure) {
         val server = link.server
-        if (!link.remote || server == null || error.httpStatus != 0 || error.transportError.isEmpty() || closed) throw error
+        val unanswered = error.httpStatus == 0 && error.transportError.isNotEmpty()
+        if (!link.remote || server == null || !(unanswered || error.httpStatus in GATEWAY_STATUSES) || closed) throw error
         remoteFailed(error)
-        runCatching { android.util.Log.i("QuestPlayer", "Remote media address gave no response (" +
-            MediaServerConnectTrace.transportCategory(error.transportError) + ", " +
+        runCatching { android.util.Log.i("QuestPlayer", "Remote media address gave no usable response (" +
+            (if (unanswered) MediaServerConnectTrace.transportCategory(error.transportError) else "http_${error.httpStatus}") + ", " +
             MediaServerConnectTrace.hostKind(link.url.host) + "); reading it through the media server") }
         viaServer = true
         link = server
@@ -227,6 +232,8 @@ internal class HttpRangeStreamSource(
     }
     companion object {
         private val SAFE_CONTENT_RANGE = Regex("bytes [0-9]{1,19}-[0-9]{1,19}/[0-9]{1,19}")
+        /** Answers from something in front of the media that could not reach it. */
+        private val GATEWAY_STATUSES = setOf(502, 503, 504)
         fun remote(uri: URI): HttpRangeStreamSource = HttpRangeStreamSource(
             // No saved account or token belongs to a standalone remote URL.
             MediaServerAccount("remote", "Remote", "http://127.0.0.1", "")) {

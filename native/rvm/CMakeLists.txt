@@ -19,7 +19,7 @@ if(NOT mnn_symbols_status EQUAL 0 OR NOT mnn_symbols MATCHES "VulkanRuntime")
 endif()
 unset(mnn_symbols)
 add_library(quest_rvm SHARED rvm_backend.cpp rvm_channel_mean.cpp rvm_identity_tile.cpp rvm_state_guard.cpp rvm_benchmark_jni.cpp
-    rvm_runtime_jni.cpp rvm_mnn_backend.cpp mnn_rvm_graph.cpp depth_runtime_jni.cpp depth_stabilizer.cpp photo_depth.cpp media_delete.cpp
+    rvm_runtime_jni.cpp mask_motion_jni.cpp rvm_mnn_backend.cpp mnn_rvm_graph.cpp depth_runtime_jni.cpp depth_stabilizer.cpp photo_depth.cpp media_delete.cpp
     # Scene import (experimental): Unity scene bundle unpacker and ETC2 texture encoder.
     ../unity-scene/unity_scene.cpp ../unity-scene/etc2_encoder.cpp ../unity-scene/unity_scene_jni.cpp)
 target_compile_features(quest_rvm PRIVATE cxx_std_17)

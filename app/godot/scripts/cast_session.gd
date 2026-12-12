@@ -11,6 +11,11 @@ var status := {}
 var _next_poll := 0
 var _ui_key := ""
 var _presented := 0
+## The active cast is a picture shown in photo mode; the sender's transport commands have nothing to act on.
+var photo_cast := false
+var _offer := {}
+## Container names FFmpeg gives a still picture read as a "video" (jpeg_pipe, png_pipe, ...).
+const STILL_FORMATS := ["image2", "gif", "apng", "avif"]
 
 func bind(owner_node: Node, bridge: Object) -> void:
 	host = owner_node; platform = bridge
@@ -89,7 +94,8 @@ func _present_offer() -> void:
 		return
 	_presented = int(pending.token)
 	DiagnosticLog.record("cast_offer", {"token": _presented, "busy": busy(), "follow_up": from_token > 0})
-	if not busy(): accept()
+	# A sender stepping through its gallery replaces the picture it put there itself.
+	if not busy() or (photo_cast and token > 0): accept()
 	elif host.photo_active: host._show_full_library()
 	else: host._show_player_menu()
 
@@ -100,6 +106,7 @@ func tick() -> void:
 	if not data is Dictionary: return
 	status = data
 	if token > 0 and int(data.get("active_token", 0)) != token: finish()
+	if token > 0 and photo_cast and not host.photo_active: finish()
 	if not pending.is_empty() and int(data.get("pending_token", 0)) != int(pending.token): pending = {}
 	if data.is_empty(): enabled = false
 	if token > 0 and int(data.get("active_token", 0)) == token: _update_navigation(data)
@@ -109,6 +116,9 @@ func tick() -> void:
 			if int(event.get("token", 0)) == int(data.get("pending_token", 0)): pending = event
 		elif int(event.get("token", 0)) == token and token > 0:
 			var video: Node = host.video
+			if photo_cast:
+				if str(event.get("action")) == "stop": finish()
+				continue
 			if (host.video != null and host.video.vr_passthrough.active()) and event.get("action") != "stop": continue
 			match str(event.get("action")):
 				"play":
@@ -121,7 +131,10 @@ func tick() -> void:
 				"volume": host._on_menu_volume(float(event.value), false)
 				"mute": host._on_menu_volume(unmute_level(video), bool(event.value))
 	_present_offer()
-	if token > 0:
+	if token > 0 and not photo_cast and _still_picture(): _move_to_photo()
+	if token > 0 and photo_cast:
+		platform.dlna_receiver_publish(JSON.stringify({"token": token, "state": "PLAYING", "position_ms": 0, "duration_ms": 0, "seekable": false}))
+	elif token > 0:
 		var video: Node = host.video
 		var state := "TRANSITIONING"
 		if video.media.state in ["failed", "closed", "ended"]: state = "STOPPED"
@@ -167,7 +180,9 @@ func accept() -> void:
 	_return_mirror()
 	_save_previous()
 	token = int(offer.token)
-	_start_player(str(offer.uri), str(offer.title), token, int(offer.get("start_ms", 0)), bool(offer.get("playing", true)))
+	_offer = {"uri": str(offer.uri), "title": str(offer.title)}
+	if str(offer.get("kind", "")) == "image": _start_photo(str(offer.uri), str(offer.title), "declared")
+	else: _start_player(str(offer.uri), str(offer.title), token, int(offer.get("start_ms", 0)), bool(offer.get("playing", true)))
 	_update_navigation(offer)
 	refresh()
 
@@ -197,7 +212,34 @@ func _save_previous() -> void:
 				previous.photo_queue = host.photo.queue.duplicate(true)
 				previous.photo_directory = host.photo.directory._context.duplicate(true)
 
+## The sender gave no type and the address has no extension: the player's demuxer is the first to know.
+func _still_picture() -> bool:
+	var video: Node = host.video
+	if video.cast_token != token or video.media.frame_counter > 0 or _offer.is_empty(): return false
+	var format := str(video.media.playback.get("details", {}).get("file_format", ""))
+	return format.ends_with("_pipe") or format in STILL_FORMATS
+
+func _move_to_photo() -> void:
+	_start_photo(str(_offer.uri), str(_offer.title), "detected")
+
+func _start_photo(uri: String, title: String, reason: String) -> void:
+	DiagnosticLog.record("cast_photo", {"token": token, "reason": reason})
+	host._cancel_video_queue_wait()
+	if host.video_directory: host.video_directory.cancel()
+	host.video_queue_pages.cancel(); host.video_queue_pages.context = {}; host.video_queue.clear()
+	host.recent_menu.dismiss(); host.video_menu.dismiss()
+	host._prepare_cast_switch()
+	host.stick_controls.suspend()
+	host.video.close_video(); host.video.cast_token = 0; host.video.cast_navigation = {}
+	host.playback_mode = "single"
+	photo_cast = true
+	host.photo_active = true; host.player_menu = host.photo_menu
+	host.photo.ephemeral_uri = uri
+	host.photo.open_image(uri, title, [], {"cast": true})
+	host._show_player_menu()
+
 func _start_player(uri: String, title: String, owner_token: int, start_ms: int, playing: bool) -> void:
+	photo_cast = false
 	host._cancel_video_queue_wait()
 	if host.video_directory: host.video_directory.cancel()
 	host.video_queue_pages.cancel(); host.video_queue_pages.context = {}; host.video_queue.clear()
@@ -213,6 +255,7 @@ func _start_player(uri: String, title: String, owner_token: int, start_ms: int, 
 func detach() -> void:
 	if supported(): platform.dlna_receiver_detach()
 	token = 0; pending = {}; _presented = 0; host.video.cast_token = 0; host.video.cast_navigation = {}
+	photo_cast = false; _offer = {}
 	refresh()
 
 func local_selection() -> void:
@@ -225,8 +268,11 @@ func local_selection() -> void:
 func finish() -> void:
 	var ended := token
 	if ended > 0 and Methods.supports(platform, "dlna_receiver_finish"): platform.dlna_receiver_finish(ended)
+	var picture := photo_cast
 	token = 0; host.video.cast_token = 0; host.video.cast_navigation = {}
-	if ended > 0: host._close_current_media()
+	photo_cast = false; _offer = {}
+	# A picture the user already left is not "current media" any more: leave what they opened since.
+	if ended > 0 and (not picture or host.photo_active): host._close_current_media()
 	refresh()
 
 func restore() -> void:

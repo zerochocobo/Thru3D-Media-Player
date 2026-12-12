@@ -120,3 +120,62 @@ func Test115ColdFolderIDSkipsPathSearchAfterRestartRefreshAndSort(t *testing.T) 
 		t.Fatal("folder cache retained a different ID", d)
 	}
 }
+
+type renamedPathFixture struct {
+	pagingFixture
+	asked    []string
+	children []model.Obj
+	byID     error
+}
+
+func (d *renamedPathFixture) PlayerPlaybackTarget(_ context.Context, remote, id string) (model.Obj, error) {
+	d.asked = append(d.asked, id)
+	if id == "" {
+		return nil, errors.New("invalid playback object: other_name")
+	}
+	if d.byID != nil {
+		return nil, d.byID
+	}
+	return testObj(id, "film.mp4", false), nil
+}
+
+func (d *renamedPathFixture) PlayerLookupChild(_ context.Context, folder model.Obj, name string) (model.Obj, error) {
+	var found model.Obj
+	for _, child := range d.children {
+		if child.GetName() == name {
+			if found != nil {
+				return nil, errors.New("ambiguous cloud path")
+			}
+			found = child
+		}
+	}
+	if found == nil {
+		return nil, errors.New("cloud file or folder not found")
+	}
+	return found, nil
+}
+
+func TestPathLookupNamedOtherwiseOpensTheFolderEntryByItsID(t *testing.T) {
+	d := &renamedPathFixture{children: []model.Obj{testObj("77", "film.mp4", false), testObj("78", "other.mp4", false)}}
+	obj, mode, err := playbackTarget(context.Background(), d, d, "/m", "/V/film.mp4", "", "42")
+	if err != nil || obj.GetID() != "77" || mode != "folder_child" || fmt.Sprint(d.asked) != "[ 77]" || d.lookups != 0 {
+		t.Fatalf("obj=%v mode=%s err=%v asked=%q lookups=%d", obj, mode, err, d.asked, d.lookups)
+	}
+	// A known ID is the file; nothing else is tried.
+	d.asked = nil
+	if obj, mode, err = playbackTarget(context.Background(), d, d, "/m", "/V/film.mp4", "9", "42"); err != nil || obj.GetID() != "9" || mode != "object_id" || len(d.asked) != 1 {
+		t.Fatalf("obj=%v mode=%s err=%v asked=%q", obj, mode, err, d.asked)
+	}
+	// No single file of that name in the folder, a folder of that name, or a refusal
+	// by ID: the first answer stands.
+	for name, f := range map[string]*renamedPathFixture{
+		"missing":   {children: []model.Obj{testObj("78", "other.mp4", false)}},
+		"ambiguous": {children: []model.Obj{testObj("77", "film.mp4", false), testObj("79", "film.mp4", false)}},
+		"folder":    {children: []model.Obj{testObj("77", "film.mp4", true)}},
+		"refused":   {children: []model.Obj{testObj("77", "film.mp4", false)}, byID: errors.New("playback file moved; refresh the folder")},
+	} {
+		if _, mode, err := playbackTarget(context.Background(), f, f, "/m", "/V/film.mp4", "", "42"); err == nil || err.Error() != "invalid playback object: other_name" || mode != "exact_path" {
+			t.Fatalf("%s: mode=%s err=%v", name, mode, err)
+		}
+	}
+}

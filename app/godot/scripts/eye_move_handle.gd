@@ -49,6 +49,7 @@ func _init() -> void:
 ## Under the middle of the menu's panel, clear of every button and bar it draws; null for a menu
 ## with no panel of its own.
 static func rest_point(target: Node3D) -> Variant:
+	if target.has_method("move_dot_point"): return target.move_dot_point()
 	var backdrop: Variant = target.get("_backdrop")
 	if not is_instance_valid(backdrop) or not (backdrop is MeshInstance3D) or not backdrop.is_visible_in_tree() or backdrop.mesh == null: return null
 	var inverse := target.global_transform.affine_inverse()

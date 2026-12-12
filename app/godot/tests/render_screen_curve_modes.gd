@@ -54,6 +54,7 @@ func _run() -> void:
 			var menu := Menu.new(); menu.state_provider = func(): return state
 			camera.add_child(menu); menu.position = Vector3(0, -0.15, -2)
 			menu.set_process(false); menu.toggle(); menu._adjustment = "screen"; menu.refresh()
+			menu._activate(Menu.SCREEN_SHAPE_GROUP)
 			assert(menu.choices.targets.values().any(func(item): return item.get("key") == "screen_curve_mode"))
 			assert(menu.choices.targets.values().filter(func(item): return item.get("key") == "screen_curve_mode" and item.get("kind") == "choose").size() == 3)
 			assert(not menu.choices.targets.values().any(func(item): return item.get("key") == "screen_curve_mode" and item.get("kind") == "open"))

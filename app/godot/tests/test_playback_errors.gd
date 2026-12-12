@@ -298,6 +298,12 @@ func _run() -> void:
 	video._recover = false; video.media.begin(37); video.media.frame_counter = 5; video.control.observed_position_ms = 258300
 	video._on_error(37, splice)
 	check(video._recover and video._recover_ms == 262300, "The seek target failing again steps further on")
+	# A3VXCJY6: with 2D to 3D on, a jump is a new session; it met the other size before showing a frame of its own.
+	video._recover = false; video._format_recovery = ["", 0, 0]; video.local_uri = "smb://saved/depth-jump.mp4"; video.media.begin(39)
+	video.control.observed_position_ms = 65023; video.control.seek_absolute(169373); video.control.take_pending(); menu.dismiss()
+	video._on_error(39, splice)
+	check(video._recover and video._recover_ms == 169373 and not menu.visible, "A size change met by a jump's new session reopens at the target")
+	video.local_uri = "smb://saved/jump.mp4"
 	video._recover = false; video.media.begin(38); video.media.frame_counter = 5; video.control.observed_position_ms = 3000
 	video.control.seek_absolute(996616); menu.dismiss()
 	video._on_error(38, JSON.stringify({"code": "MPV_GL_CONTEXT_RECREATED"}))
@@ -316,6 +322,35 @@ func _run() -> void:
 	check(video.media.error.is_empty(), "Output can still arrive before its deadline")
 	video._check_playback_timeout(500)
 	check(video.media.state == "failed" and host.closed.back() == 12, "Missing output fails visibly and closes the session")
+	# NC6K9ZSN: the file was on screen, then a run of flat/stereo switches left a session that never bound a frame.
+	video._recover = false; video.local_uri = "dlna://server/switched.mkv"; video._shown_uri = video.local_uri
+	video.media.begin(40); video._waiting_first = true; video._output_deadline_ms = 30500; video.control.observed_position_ms = 615000; menu.dismiss()
+	video._check_playback_timeout(12499)
+	check(not video._recover and video.media.error.is_empty(), "The switch has twelve seconds to show its picture")
+	video.media.playback = {"details": {"cache_duration": "0.2"}}; video._check_playback_timeout(12500)
+	check(not video._recover and video.media.error.is_empty(), "A remote read still starving keeps the full wait")
+	video.media.playback = {"details": {"cache_duration": "9.5"}}; video._loading_status = {"alpha_model_preparing": true}; video._check_playback_timeout(12500)
+	check(not video._recover and video.media.error.is_empty(), "A model still being prepared is not a stuck picture")
+	video._loading_status = {}; video._check_playback_timeout(12500)
+	check(video._recover and video._recover_ms == 615000 and host.closed.back() == 40 and not menu.visible, "A shown file whose switch never produced a picture reopens once where it was")
+	# The reopen is an open: twelve seconds once its data is there, the full minute while the source is still silent.
+	check(video._output_rescue_wait, "The reopen is remembered as the one retry")
+	video._recover = false; video.media.begin(42); video._waiting_first = true; video._opening_deadline_ms = 60500; video._output_deadline_ms = 0
+	video.media.playback = {}; video._check_open_timeout(12500)
+	check(video.media.error.is_empty(), "A reopen whose source has not answered keeps the opening wait")
+	video.media.playback = {"details": {"cache_duration": "6.0"}}; video._check_open_timeout(12499)
+	check(video.media.error.is_empty(), "The reopen has twelve seconds too")
+	video._check_open_timeout(12500)
+	check(not video._recover and video.media.state == "failed" and str(video.media.error_report.get("code", "")) == "MPV_OPEN_TIMEOUT" and not video._output_rescue_wait, "The reopen showing nothing either is reported after twelve seconds")
+	video.media.begin(43); video._waiting_first = true; video._opening_deadline_ms = 60500; video._check_open_timeout(30000)
+	check(video.media.error.is_empty(), "An ordinary open keeps its minute")
+	video._opening_deadline_ms = 0
+	video._recover = false; video.media.begin(41); video._waiting_first = true; video._output_deadline_ms = 30500; video.control.observed_position_ms = 615000
+	video.media.playback = {}; video._check_playback_timeout(30499)
+	check(not video._recover and video.media.error.is_empty(), "After the reopen the error waits the full thirty seconds")
+	video._check_playback_timeout(30500)
+	check(not video._recover and video.media.state == "failed" and str(video.media.error_report.get("code", "")) == "MPV_OUTPUT_TIMEOUT", "The reopen waiting out too is reported")
+	video.local_uri = "smb://saved/ordinary.mkv"
 	video.media.begin(13); video.media.frame_counter = 1; video._waiting_first = false
 	video.media.playback = {"details": {"paused_for_cache": "yes"}}
 	video.requested_play = false; video._check_playback_timeout(1000); video._check_playback_timeout(99000)
@@ -424,6 +459,11 @@ func _run() -> void:
 	check(Errors.report_category(full) == "files_network", "A full disk files under reaching the media")
 	for locale in ["zh", "zh_Hant", "ja"]:
 		check(I18n.translations[locale].has(Errors.REASONS.storage_full), "The full-disk message is translated: " + locale)
+	# XUH7N34Y: the system refusing a local file is named, with the way to allow it.
+	var refused := Errors.clean({"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "file_access_denied", "stage": "opening", "mpv_code": -13})
+	check(Errors.message(refused) == Errors.REASONS.file_access_denied and Errors.report_category(refused) == "files_network", "A refused local file is named: " + Errors.message(refused))
+	for locale in ["zh", "zh_Hant", "ja"]:
+		check(I18n.translations[locale].has(Errors.REASONS.file_access_denied), "The refused-file message is translated: " + locale)
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 4}}) == Errors.REASONS.media_damaged,
 		"Hardware errors with audio errors name damaged data")
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 0}}) == Errors.REASONS.source_frame_lost,

@@ -199,6 +199,10 @@ const MIRROR_RESET := 6122
 const MIRROR_STATES := ["Not flipped", "Left/right", "Up/down", "Both axes"]
 const ROTATION_PRESET := 620
 const ROTATION_ANGLES := [-90.0, 0.0, 90.0, 180.0]
+const GRIP_ROTATION_OFF := 624
+const GRIP_ROTATION_ON := 625
+const GRIP_ROTATION_TITLE := "Wrist rotation with Grip"
+const GRIP_ROTATION_TIP := "Hold Grip and twist your wrist to rotate flat 2D photos and videos."
 const SPEED_RESET := 472
 const SLIDER_RESET_BASE := 6000
 const GRADE_PAGE_RESET := 441
@@ -227,6 +231,16 @@ const FOCUS_MODES := ["Off", "Auto", "Manual"]
 ## Settings is a popup above the bar like subtitles: its own tab, tile and close targets keep the
 ## bar's controls (100+) usable while it is open.
 const SCREEN_SETTINGS := 473
+const SCREEN_PLACEMENT_GROUP := 650
+const SCREEN_SHAPE_GROUP := 651
+const SCREEN_ROTATION_GROUP := 652
+const SCREEN_RECENTER_GROUP := 653
+const VR_VIEW_GROUP := 654
+const VR_ORIENTATION_GROUP := 655
+const VR_LOCK_GROUP := 656
+const SCREEN_ROW := 0.09
+var _expanded_screen_group := SCREEN_PLACEMENT_GROUP # 0 keeps all groups closed.
+var _group_headers: Array[int] = []
 const CINEMA_SEAT := 9101
 const CINEMA_PICTURE_SIZE := 9108
 const SETTINGS_CLOSE := 474
@@ -290,6 +304,7 @@ const DEPTH_FOREGROUND := 463
 const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_backend"]
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
+const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
@@ -425,6 +440,7 @@ func _style_control_bar() -> void:
 	# A translucent plate belongs in the eye buffer. Capturing it in an underlay
 	# and using its alpha again for the projection hole would attenuate it twice.
 	# Buttons, labels and popups retain their independent high-resolution captures.
+	_style_face(_backdrop, Finish.TRANSPORT)
 	_backdrop.set_meta("control_bar", true)
 	_backdrop.set_meta("menu_eye_buffer", true)
 	# Before the compositor coverage pass, so the plate cannot refill
@@ -969,6 +985,7 @@ func _draw() -> void:
 	redraw_usec += Time.get_ticks_usec() - started
 
 func _draw_menu() -> void:
+	_group_headers.clear()
 	if not _state.get("danmaku", {}).get("available", false) or section != 0:
 		_danmaku_open = false
 	if _volume_source != str(_state.get("source_uri", "")):
@@ -1011,6 +1028,8 @@ func _draw_menu() -> void:
 	_subtitle_ids = {}
 	_subtitle_file_ids = {}
 	_adjust_rows = {}
+	_screen_measurement = null
+	_mirror_state = null
 	_preset_buttons = {}
 	if not _immersive_subtitles():
 		if choices.opened == "subtitle_distance": choices.reset()
@@ -1271,7 +1290,7 @@ func _back_filename(label: Label3D, width: float) -> void:
 	plate.position = Vector3(0, 0, -0.002)
 	plate.mesh.size = size
 	plate.material_override.set_shader_parameter("surface_size", size)
-	plate.material_override.set_shader_parameter("corner_radius", 0.008)
+	plate.material_override.set_shader_parameter("corner_radius", size.y * 0.5)
 	plate.visible = not label.text.is_empty()
 
 ## While watching, laid out like common VR players: a small translucent bar (title, then
@@ -2277,8 +2296,9 @@ func _plane_point(origin: Vector3, direction: Vector3, target: int = NONE) -> Va
 	return project_pointer(origin, direction, plane)
 
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
-	if tracked and screen_lock_ui.blocked(int(ray_hit(origin, direction).get("target", -1)), hand): return true
-	if tracked and space_lock_ui.blocked(int(ray_hit(origin, direction).get("target", -1)), hand): return true
+	var pressed_target := int(ray_hit(origin, direction).get("target", -1)) if tracked else NONE
+	if tracked and screen_lock_ui.blocked(pressed_target, hand): return true
+	if tracked and space_lock_ui.blocked(pressed_target, hand): return true
 	if has_expanded_library() and not _controls_pointer_capture():
 		if expanded_library.has_pointer_capture() or (tracked and ray_hit(origin, direction).get("library", false)):
 			super.update_pointer(hand, origin, direction, false)
@@ -2292,7 +2312,9 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	if not held_by.is_empty() and held_by != hand and choices.capture.get("item", {}).get("key", "") in HOLD_SUBTITLE_KEYS:
 		# The other hand's trigger brings the menu back for the rest of this hold.
 		_adjust_keep_menu = true; _sync_adjust_clear()
-	if choices.press(hand, origin, direction, tracked):
+	# A visible group header is navigation. Let it switch groups and dismiss the list in one press.
+	var switch_group := choices.capture.is_empty() and not choices.opened.is_empty() and pressed_target in _group_headers
+	if not switch_group and choices.press(hand, origin, direction, tracked):
 		var item: Dictionary = choices.capture.get("item", {}) if choices.capture.get("hand", "") == hand and held_by.is_empty() else {}
 		if item.get("kind", "") == "choose" and item.get("key", "") in HOLD_CHOICE_KEYS and tracked and ray_hit(origin, direction).get("enabled", false):
 			_begin_choice_hold(hand, str(item.key), int(choices.capture.target), false)
@@ -2695,6 +2717,7 @@ func _draw_playback_modes(top: float) -> void:
 		_tips[target] = I18n.t(PLAYBACK_MODE_TIPS[mode])
 		if mode == current:
 			button.base_color = SELECTED
+			_style_face(button.node, Finish.CURRENT_CHOICE)
 			_icon("check", Vector3(0.074, 0.025, 0.005), 0.026, ACCENT, button.node)
 
 ## "More": picture, sound and info settings; the arrow returns to the bar.
@@ -2718,7 +2741,7 @@ func _draw_panel() -> void:
 	var tile_rows := ceili(tiles.size() / 2.0)
 	var alpha_fps: bool = section == 1 and _enabled("alpha")
 	var depth_position_setting: bool = section == 1 and _cast_allowed(DepthPosition.KEY)
-	var height := 0.12 + tile_rows * 0.105 + (0.175 + ((0.085 + (0.44 if _alpha_expanded else 0.0)) if alpha_fps else 0.0) if section == 1 else 0.36)
+	var height := 0.12 + tile_rows * 0.105 + (0.175 + ((0.085 + (0.525 if _alpha_expanded else 0.0)) if alpha_fps else 0.0) if section == 1 else 0.36)
 	# Steady edges is for edge stretching only: with the layered fill its row leaves, title and all.
 	var depth_rows: Array = DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format")))) if section == 1 else []
 	var depth_foreground_setting: bool = section == 1 and _cast_allowed(DepthForeground.KEY)
@@ -2752,6 +2775,7 @@ func _draw_panel() -> void:
 		var choice: Dictionary = _setting_choices(operation)
 		if not choice.is_empty():
 			_buttons.back().enabled = false
+			_style_face(node, Finish.FIELD)
 			value.text = ""
 			choices.field(node, choice, Vector2(0.055, -0.017), 0.36, 0.04)
 	y -= tile_rows * 0.105 + 0.02
@@ -2790,7 +2814,7 @@ func _draw_panel() -> void:
 			_adjustment_row(PORTRAIT_SIZE, "portrait_scale", "Passthrough size", Vector3(Surface.SCALE_LIMITS.x * 100, Surface.SCALE_LIMITS.y * 100, 5), y)
 		if alpha_fps and _alpha_expanded:
 			y -= 0.085
-			_adjustment_row(454, "alpha_fps", "Alpha passthrough FPS limit", Vector3(10, 40, 1), y)
+			_adjustment_row(454, "alpha_fps", "Alpha passthrough FPS limit", Vector3(10, 60, 1), y)
 			_slider_tick(454, 30, "30", y)
 			var hint := _label(I18n.t("Headset performance limits keep the cut-out a little behind the picture"), Vector3(-0.50, y - 0.038, 0.004), 12)
 			hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -2810,6 +2834,10 @@ func _draw_panel() -> void:
 			var matte := _label(I18n.t(MatteBackend.TITLE), Vector3(-0.50, y, 0.004), TEXT_BODY)
 			matte.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			choices.field(null, MatteBackend.choice(str(_state.get(MatteBackend.KEY, MatteBackend.GPU))), Vector2(0.21, y), 0.46, 0.05)
+			y -= 0.085
+			var matte_model := _label(I18n.t(MatteModel.TITLE), Vector3(-0.50, y, 0.004), TEXT_BODY)
+			matte_model.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			choices.field(null, MatteModel.choice(str(_state.get(MatteModel.KEY, MatteModel.LITE))), Vector2(0.21, y), 0.46, 0.05)
 			if _state.get("portrait_requested", false):
 				y -= 0.085
 				var anchor := _label(I18n.t("Automatic distance"), Vector3(-0.50, y, 0.004), TEXT_BODY)
@@ -3079,6 +3107,7 @@ func _alpha_group_header(y: float) -> void:
 
 ## A row that folds the settings beneath it.
 func _group_header(target: int, title: String, expanded: bool, y: float, icon: String = "", preview_keys: Array = []) -> void:
+	_group_headers.append(target)
 	_button(target, "", Vector2(0, y), Vector2(1.02, 0.06))
 	var node: MeshInstance3D = _buttons.back().node
 	var caption := _label(I18n.t(title), Vector3(-0.50, 0, 0.004), TEXT_BODY, node)
@@ -3111,7 +3140,8 @@ func _settings_key() -> String:
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
 		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
-		_state.get("cottage_film_limits", {}), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
+		_state.get("grip_rotation", false),
+		_state.get("cottage_film_limits", {}), _state.get("cabin_distance_range", Vector3.ZERO), _state.get("screen_scene_picture", true), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
 		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false),
 		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("usb_reconnect_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _depth_expanded,
 		_state.get("picture_quality", false), _state.get("picture_quality_available", false), _state.get("picture_quality_supported", false),
@@ -3453,6 +3483,7 @@ func _activate(target: int) -> void:
 		_close_depth_slider()
 		# The bar's settings button opens Playback.
 		section = 2 if target == 12 else 1
+		if target == SCREEN_SETTINGS and _adjustment != "screen": _expanded_screen_group = SCREEN_PLACEMENT_GROUP
 		_adjustment = "screen" if target == SCREEN_SETTINGS else ""
 		refresh()
 		return
@@ -4015,6 +4046,7 @@ func _draw_settings_tabs(y: float) -> void:
 		set_label_size(_buttons.back().node.get_child(0), 18)
 		if (tab.id == SCREEN_SETTINGS and _adjustment == "screen") or (tab.id == PLAYBACK_SETTINGS and section == 1 and _adjustment.is_empty()) or (tab.id == 12 and section == 2):
 			_buttons.back().base_color = SELECTED
+		_tab_face(_buttons.back().base_color == SELECTED)
 	_glyph(SETTINGS_CLOSE, "close", Vector2(0.47, y), 0.055, true, I18n.t("Close"))
 
 func _slider_tick(target: int, value: float, label: String, y: float) -> void:
@@ -4027,117 +4059,158 @@ func _slider_tick(target: int, value: float, label: String, y: float) -> void:
 
 func _draw_screen_settings() -> void:
 	_settings_drawn = _settings_key()
-	if _state.get("has_video", false) and int(_state.get("geometry", 0)) != 0:
-		_draw_immersive_settings()
-		return
-	var limits: Dictionary = _state.get("cottage_film_limits", {})
-	var mirror_row: bool = _state.get("has_video", false) and not _state.get("disc_menu_session", false)
-	var mirror_height := 0.08 if mirror_row else 0.0
-	if not limits.is_empty():
-		var cottage_top := _settings_frame(.86 + mirror_height)
-		_draw_settings_tabs(cottage_top - .055)
-		screen_lock_ui.row(cottage_top - .15)
-		_adjustment_row(450, "screen_distance", "Screen distance", Vector3(limits.near, limits.far, .1), cottage_top - .24)
-		_adjustment_row(451, "screen_scale", "Screen size", Vector3(limits.minimum, maxf(limits.minimum+.01,limits.maximum), 5), cottage_top - .34)
-		_draw_video_aspect(cottage_top - .44)
-		_draw_screen_rotation(cottage_top - .65, true)
-		if mirror_row: _draw_mirror(cottage_top - .81)
-		_refresh_adjustments()
-		choices.bounds = Vector2(POPUP_BOTTOM + .015, cottage_top - .10)
-		choices.finish()
-		return
-	if CinemaFeature.enabled() and _state.get("screen_scene_locked", false):
-		# Movement and lights live in the scene settings and footer; this page shapes the picture.
-		var scene_curve: bool = _state.get("screen_scene_curve", true)
-		# The beach screen itself resizes; a picture-inside-the-wall size only fits the cinema.
-		var scene_picture: bool = _state.get("screen_scene_picture", true)
-		var lift := 0.0 if scene_picture else 0.09
-		var top := _settings_frame((0.56 if scene_curve else 0.40) - lift + 0.08 + mirror_height)
+	if not _state.get("has_video", false):
+		var top := _settings_frame(0.24)
 		_draw_settings_tabs(top - 0.055)
-		screen_lock_ui.row(top - 0.15)
-		top -= 0.08
-		# The fixed cinema screen keeps its wall; only the picture inside it scales.
-		if scene_picture: _adjustment_row(CINEMA_PICTURE_SIZE, "cinema_picture_size", "Picture size", Vector3(40, 100, 5), top - .16)
-		_draw_video_aspect(top - .25 + lift)
-		if mirror_row: _draw_mirror(top - .45 + lift)
-		if scene_curve: _draw_curve_slider(top - .45 + lift - mirror_height)
-		choices.bounds = Vector2(POPUP_BOTTOM + 0.015, top - 0.10)
+		_draw_screen_rotation(top - 0.16, false)
+		_refresh_adjustments()
 		choices.finish()
-		refresh_values()
 		return
-	var flat: bool = _state.get("has_video", false) and int(_state.get("geometry", 0)) == 0
-	var spatial_fov: bool = flat and _state.get("spatial_video", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees")
-	var cinema: bool = flat and _state.get("screen_cinema", false)
-	var curve_mode: bool = flat and not cinema and _state.get("screen_curve_modes_available", false)
-	var top := _settings_frame(0.24 + mirror_height + (0.835 if flat else 0.0) + (0.10 if cinema else 0.0) + (0.08 if spatial_fov else 0.0) + (0.09 if curve_mode else 0.0) + (0.075 if flat and not cinema else 0.0))
+	var immersive := int(_state.get("geometry", 0)) != 0
+	var groups := _immersive_screen_groups() if immersive else _flat_screen_groups()
+	# A source/scene change can remove the active group. Respect an explicit collapse.
+	if _expanded_screen_group != 0 and not groups.has(_expanded_screen_group):
+		_expanded_screen_group = groups.keys().front()
+	var height := 0.24 + groups.size() * 0.08
+	if groups.has(_expanded_screen_group): height += groups[_expanded_screen_group].height
+	var top := _settings_frame(height)
 	_draw_settings_tabs(top - 0.055)
-	var y := top - 0.16
-	if flat:
+	var y := top - 0.15
+	if not immersive:
 		screen_lock_ui.row(y)
 		y -= 0.08
-		var cinema_title := _label(I18n.t("Upright screen"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-		cinema_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		for option in [{"target": SCREEN_CINEMA_OFF, "label": "Off", "value": false}, {"target": SCREEN_CINEMA, "label": "On", "value": true}]:
-			_button(option.target, I18n.t(option.label), Vector2(0.16 + (0.1685 if option.value else -0.1685), y), Vector2(0.323, 0.055))
-			set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-			_buttons.back().base_color = SELECTED if cinema == option.value else TILE
-			_tips[option.target] = I18n.t("Keeps the screen perpendicular to the floor. Its bottom edge stays in place when you resize it. Push or pull to adjust its distance.")
+	for target in groups:
+		var group: Dictionary = groups[target]
+		var expanded: bool = target == _expanded_screen_group
+		_group_header(target, group.title, expanded, y, group.icon, group.preview)
+		if expanded:
+			group.draw.call(y - SCREEN_ROW)
+			y -= group.height
 		y -= 0.08
-		if cinema:
-			for index in ScreenPresets.ITEMS.size():
-				var preset: Dictionary = ScreenPresets.ITEMS[index]
-				_button(SCREEN_PRESET + index, I18n.t(preset.title) + "\n" + preset.detail, Vector2(-0.375 + index * 0.25, y), Vector2(0.235, 0.085))
-				set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
-				_tips[SCREEN_PRESET + index] = I18n.t("Apply size, distance and upright placement while preserving video proportions. Choose Save current settings to restore this setup when recentering.")
-			y -= 0.11
-			var height_title := _label(I18n.t("Eye level"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-			height_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			for index in EYE_LEVELS.size():
-				_button(SCREEN_EYE_LEVEL + index, I18n.t(["Cinema view", "Centered"][index]), Vector2(0.16 + (-0.1685 if index == 0 else 0.1685), y), Vector2(0.323, 0.05))
-				set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-				_tips[SCREEN_EYE_LEVEL + index] = I18n.t("Cinema view places your eyes about one-third up the screen; Centered aligns them with its center. You can also hold Grip and drag to adjust the height.")
-			y -= 0.08
-		_adjustment_row(450, "screen_distance", "Screen distance", Vector3(Surface.DISTANCE_LIMITS.x, Surface.DISTANCE_LIMITS.y, 0.1), y)
-		y -= 0.09
-		_adjustment_row(451, "screen_scale", "Screen size", Vector3(Surface.SCALE_LIMITS.x * 100, Surface.SCALE_LIMITS.y * 100, 5), y)
-		_screen_measurement = _label("", Vector3(0.16, y - 0.038, 0.004), TEXT_AUX)
-		_screen_measurement.modulate = MUTED
-		y -= 0.035
-		y -= 0.075
-		_draw_video_aspect(y)
-		y -= 0.20
-		var recenter_title := _label(I18n.t("When recentering"), Vector3(-0.50, y, 0.004), TEXT_BODY)
-		recenter_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		for option in [{"target": SCREEN_AUTO_DEFAULT, "label": "Latest settings", "locked": false}, {"target": SCREEN_SET_DEFAULT, "label": "Saved settings", "locked": true}]:
-			_button(option.target, I18n.t(option.label), Vector2(0.16 + (0.1685 if option.locked else -0.1685), y), Vector2(0.323, 0.055))
-			set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-			_buttons.back().base_color = SELECTED if bool(_state.get("screen_default_locked", false)) == option.locked else TILE
-		_tips[SCREEN_AUTO_DEFAULT] = I18n.t("Recenter keeps the latest screen size, distance and height.")
-		_tips[SCREEN_SET_DEFAULT] = I18n.t("Recenter restores the saved screen size, distance and height.")
-		y -= 0.08
-		_button(ScreenLockMenu.SAVE, I18n.t("Save current settings"), Vector2(0.16, y), Vector2(0.646, 0.055))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-		_tips[ScreenLockMenu.SAVE] = I18n.t("Recenter restores the saved screen size, distance and height.")
-		y -= 0.005
-		y -= 0.09
-		if curve_mode:
-			_draw_curve_mode(y)
-			y -= 0.09
-		_draw_curve_slider(y)
-		y -= 0.09
-	if not cinema:
-		_draw_screen_rotation(y, flat)
-		if flat: y -= .075
-	else: y += 0.09
-	if mirror_row:
-		y -= mirror_height
-		_draw_mirror(y)
-	if spatial_fov:
-		_button(SPATIAL_FOV, I18n.t("Match spatial video capture FOV"), Vector2(0, y - 0.09), Vector2(0.86, 0.055), bool(_state.get("spatial_fov_available", false)))
-		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+	if immersive: _draw_immersive_reset(y)
 	_refresh_adjustments()
-	choices.bounds = Vector2(POPUP_BOTTOM + 0.015, top - 0.10)
+	choices.bounds = Vector2(POPUP_BOTTOM + 0.005, top - 0.10)
 	choices.finish()
+
+func _flat_screen_groups() -> Dictionary:
+	var groups := {}
+	var limits: Dictionary = _state.get("cottage_film_limits", {})
+	var fixed := limits.is_empty() and CinemaFeature.enabled() and bool(_state.get("screen_scene_locked", false))
+	var free_screen := limits.is_empty() and not fixed
+	var upright := free_screen and bool(_state.get("screen_cinema", false))
+	if free_screen:
+		var spatial_fov: bool = _state.get("spatial_video", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees")
+		groups[SCREEN_PLACEMENT_GROUP] = {"title": "Position & size", "icon": "expand",
+			"preview": ["Screen distance", "Upright screen"],
+			"height": 3 * SCREEN_ROW + 0.035 + (0.20 if upright else 0.0) + (SCREEN_ROW if spatial_fov else 0.0),
+			"draw": _draw_screen_placement.bind(upright, spatial_fov)}
+	elif fixed:
+		# In a cinema only the picture inside the wall scales. The beach resizes the wall itself.
+		var picture: bool = _state.get("screen_scene_picture", true)
+		var cabin: Vector3 = _state.get("cabin_distance_range", Vector3.ZERO)
+		var preview := ["Picture size"] if picture else []
+		if cabin != Vector3.ZERO: preview.append("Screen distance")
+		if not preview.is_empty():
+			groups[SCREEN_PLACEMENT_GROUP] = {"title": "Position & size" if preview.size() > 1 else preview[0], "icon": "expand",
+				"preview": preview if preview.size() > 1 else [], "height": preview.size() * SCREEN_ROW, "draw": _draw_scene_placement.bind(picture, cabin)}
+	else:
+		groups[SCREEN_PLACEMENT_GROUP] = {"title": "Position & size", "icon": "expand", "preview": ["Screen distance", "Screen size"],
+			"height": 2 * SCREEN_ROW, "draw": _draw_cottage_placement.bind(limits)}
+
+	var curve := free_screen or (fixed and bool(_state.get("screen_scene_curve", true)))
+	var modes := free_screen and not upright and bool(_state.get("screen_curve_modes_available", false))
+	var ratio := "Per-eye ratio" if _state.get("stereo", false) or _state.get("depth_requested", false) else "Video ratio"
+	groups[SCREEN_SHAPE_GROUP] = {"title": "Ratio & curve" if curve else ratio, "icon": "aspect",
+		"preview": [ratio, "Curve mode" if modes else "Screen curve"] if curve else ["Ratio adjustment"],
+		"height": (2 + int(curve) + int(modes)) * SCREEN_ROW + 0.01, "draw": _draw_screen_shape.bind(curve, modes)}
+
+	var rotate := not fixed and not upright
+	var wrist: bool = rotate and (not free_screen or not _state.get("portrait_requested", false)) and _cast_allowed("screen_rotation")
+	var mirror := not bool(_state.get("disc_menu_session", false))
+	if rotate or mirror:
+		var preview := ["Straighten", GRIP_ROTATION_TITLE] if wrist else ["Straighten"]
+		if not rotate: preview = ["Flip horizontally", "Flip vertically"]
+		groups[SCREEN_ROTATION_GROUP] = {"title": "Rotation & flip" if rotate and mirror else "Rotation" if rotate else "Flip picture",
+			"icon": "photo_rotate" if rotate else "mirror_horizontal", "preview": preview,
+			"height": (2 * int(rotate) + int(wrist) + int(mirror)) * SCREEN_ROW, "draw": _draw_screen_orientation.bind(rotate, wrist, mirror)}
+	if free_screen:
+		groups[SCREEN_RECENTER_GROUP] = {"title": "Recenter settings", "icon": "recenter", "preview": ["Latest settings", "Saved settings"],
+			"height": 2 * SCREEN_ROW, "draw": _draw_screen_recenter}
+	return groups
+
+func _draw_cottage_placement(y: float, limits: Dictionary) -> void:
+	_adjustment_row(450, "screen_distance", "Screen distance", Vector3(limits.near, limits.far, 0.1), y)
+	_adjustment_row(451, "screen_scale", "Screen size", Vector3(limits.minimum, maxf(limits.minimum + 0.01, limits.maximum), 5), y - SCREEN_ROW)
+
+func _draw_scene_placement(y: float, picture: bool, cabin: Vector3) -> void:
+	if picture:
+		_adjustment_row(CINEMA_PICTURE_SIZE, "cinema_picture_size", "Picture size", Vector3(40, 100, 5), y)
+		y -= SCREEN_ROW
+	if cabin != Vector3.ZERO: _adjustment_row(450, "cabin_screen_distance", "Screen distance", cabin, y)
+
+func _draw_screen_placement(y: float, cinema: bool, spatial_fov: bool) -> void:
+	var cinema_title := _label(I18n.t("Upright screen"), Vector3(-0.50, y, 0.004), TEXT_BODY)
+	cinema_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	for option in [{"target": SCREEN_CINEMA_OFF, "label": "Off", "value": false}, {"target": SCREEN_CINEMA, "label": "On", "value": true}]:
+		_button(option.target, I18n.t(option.label), Vector2(0.16 + (0.1685 if option.value else -0.1685), y), Vector2(0.323, 0.055))
+		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+		_buttons.back().base_color = SELECTED if cinema == option.value else TILE
+		_tips[option.target] = I18n.t("Keeps the screen perpendicular to the floor. Its bottom edge stays in place when you resize it. Push or pull to adjust its distance.")
+	y -= SCREEN_ROW
+	if cinema:
+		for index in ScreenPresets.ITEMS.size():
+			var preset: Dictionary = ScreenPresets.ITEMS[index]
+			_button(SCREEN_PRESET + index, I18n.t(preset.title) + "\n" + preset.detail, Vector2(-0.375 + index * 0.25, y), Vector2(0.235, 0.085))
+			set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
+			_tips[SCREEN_PRESET + index] = I18n.t("Apply size, distance and upright placement while preserving video proportions. Choose Save current settings to restore this setup when recentering.")
+		y -= 0.11
+		var height_title := _label(I18n.t("Eye level"), Vector3(-0.50, y, 0.004), TEXT_BODY)
+		height_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		for index in EYE_LEVELS.size():
+			_button(SCREEN_EYE_LEVEL + index, I18n.t(["Cinema view", "Centered"][index]), Vector2(0.16 + (-0.1685 if index == 0 else 0.1685), y), Vector2(0.323, 0.05))
+			set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+			_tips[SCREEN_EYE_LEVEL + index] = I18n.t("Cinema view places your eyes about one-third up the screen; Centered aligns them with its center. You can also hold Grip and drag to adjust the height.")
+		y -= SCREEN_ROW
+	_adjustment_row(450, "screen_distance", "Screen distance", Vector3(Surface.DISTANCE_LIMITS.x, Surface.DISTANCE_LIMITS.y, 0.1), y)
+	y -= SCREEN_ROW
+	_adjustment_row(451, "screen_scale", "Screen size", Vector3(Surface.SCALE_LIMITS.x * 100, Surface.SCALE_LIMITS.y * 100, 5), y)
+	_screen_measurement = _label("", Vector3(0.16, y - 0.038, 0.004), TEXT_AUX)
+	_screen_measurement.modulate = MUTED
+	if spatial_fov:
+		y -= SCREEN_ROW + 0.035
+		_button(SPATIAL_FOV, I18n.t("Match spatial video capture FOV"), Vector2(0, y), Vector2(0.86, 0.055), bool(_state.get("spatial_fov_available", false)))
+		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+
+func _draw_screen_shape(y: float, curve: bool, modes: bool) -> void:
+	_draw_video_aspect(y)
+	y -= 0.10 + SCREEN_ROW
+	if modes:
+		_draw_curve_mode(y)
+		y -= SCREEN_ROW
+	if curve: _draw_curve_slider(y)
+
+func _draw_screen_orientation(y: float, rotate: bool, wrist: bool, mirror: bool) -> void:
+	if rotate:
+		_draw_screen_rotation(y, true)
+		y -= 2 * SCREEN_ROW
+	if wrist:
+		_draw_grip_rotation(y)
+		y -= SCREEN_ROW
+	if mirror: _draw_mirror(y)
+
+func _draw_screen_recenter(y: float) -> void:
+	var recenter_title := _label(I18n.t("When recentering"), Vector3(-0.50, y, 0.004), TEXT_BODY)
+	recenter_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	for option in [{"target": SCREEN_AUTO_DEFAULT, "label": "Latest settings", "locked": false}, {"target": SCREEN_SET_DEFAULT, "label": "Saved settings", "locked": true}]:
+		_button(option.target, I18n.t(option.label), Vector2(0.16 + (0.1685 if option.locked else -0.1685), y), Vector2(0.323, 0.055))
+		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+		_buttons.back().base_color = SELECTED if bool(_state.get("screen_default_locked", false)) == option.locked else TILE
+	_tips[SCREEN_AUTO_DEFAULT] = I18n.t("Recenter keeps the latest screen size, distance and height.")
+	_tips[SCREEN_SET_DEFAULT] = I18n.t("Recenter restores the saved screen size, distance and height.")
+	y -= SCREEN_ROW
+	_button(ScreenLockMenu.SAVE, I18n.t("Save current settings"), Vector2(0.16, y), Vector2(0.646, 0.055))
+	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+	_tips[ScreenLockMenu.SAVE] = I18n.t("Recenter restores the saved screen size, distance and height.")
 
 func _draw_mirror(y: float, title_x: float = -0.50) -> void:
 	var title := _label(I18n.t("Flip picture"), Vector3(title_x, y, 0.004), TEXT_BODY)
@@ -4177,8 +4250,24 @@ func _draw_screen_rotation(y: float, flat: bool) -> void:
 	if flat:
 		for index in ROTATION_ANGLES.size():
 			var angle: float = ROTATION_ANGLES[index]
-			_button(ROTATION_PRESET + index, "%+.0f°" % angle if angle in [-90.0, 90.0] else "%.0f°" % angle, Vector2(-0.375 + index * 0.25, y-.075), Vector2(0.235, 0.05))
+			_button(ROTATION_PRESET + index, "%+.0f°" % angle if angle in [-90.0, 90.0] else "%.0f°" % angle, Vector2(-0.375 + index * 0.25, y - SCREEN_ROW), Vector2(0.235, 0.05))
 			set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+
+func _draw_grip_rotation(y: float, photo: bool = false) -> void:
+	var title := _label(I18n.t(GRIP_ROTATION_TITLE), Vector3(-0.475 if photo else -0.50, y, 0.004), TEXT_BODY)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	for enabled in [false, true]:
+		var target := GRIP_ROTATION_ON if enabled else GRIP_ROTATION_OFF
+		var x := (0.275 if enabled else 0.055) if photo else 0.16 + (0.1685 if enabled else -0.1685)
+		_button(target, I18n.t("On" if enabled else "Off"), Vector2(x, y), Vector2(0.20, 0.075) if photo else Vector2(0.323, 0.055))
+		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
+		if enabled == bool(_state.get("grip_rotation", false)): _buttons.back().base_color = SELECTED
+		_tips[target] = I18n.t(GRIP_ROTATION_TIP)
+
+func _rotation_caption(value: float) -> String:
+	var angle := snappedf(value, 0.1)
+	if is_zero_approx(angle): return "0°"
+	return ("%+.0f°" if is_equal_approx(angle, roundf(angle)) else "%+.1f°") % angle
 
 func _draw_curve_mode(y: float) -> void:
 	var title := _label(I18n.t("Curve mode"), Vector3(-0.50, y, 0.004), TEXT_BODY)
@@ -4235,11 +4324,20 @@ func _draw_adjustments() -> void:
 	if _adjustment == "stereo_view":
 		_draw_stereo_view()
 		return
-func _draw_immersive_settings() -> void:
+
+func _immersive_screen_groups() -> Dictionary:
 	var stereo: bool = _state.get("stereo", false)
-	var top := _settings_frame(0.99 if stereo else 0.90)
-	_draw_settings_tabs(top - 0.055)
-	var y := top - 0.16
+	return {
+		VR_VIEW_GROUP: {"title": "Position & zoom", "icon": "move", "preview": ["Depth / zoom", "Show adjustment guides"],
+			"height": 4 * SCREEN_ROW, "draw": _draw_immersive_view},
+		VR_ORIENTATION_GROUP: {"title": "Rotation & alignment" if stereo else "Screen rotation", "icon": "photo_rotate",
+			"preview": ["Stereo horizontal alignment", "Screen rotation"] if stereo else ["Straighten"],
+			"height": (2 if stereo else 1) * SCREEN_ROW, "draw": _draw_immersive_orientation.bind(stereo)},
+		VR_LOCK_GROUP: {"title": "Space lock", "icon": "lock", "preview": ["On" if _state.get("space_lock", false) else "Off", "Lock distance"],
+			"height": 2 * SCREEN_ROW, "draw": _draw_immersive_lock},
+	}
+
+func _draw_immersive_lock(y: float) -> void:
 	var locked: bool = _state.get("space_lock", false)
 	var lock_title := _label(I18n.t("Space lock"), Vector3(-0.50, y, 0.004), TEXT_BODY)
 	lock_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -4248,13 +4346,15 @@ func _draw_immersive_settings() -> void:
 		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 		_buttons.back().base_color = SELECTED if locked == option.value else TILE
 		_tips[option.target] = I18n.t("The picture stays where it is as your head moves. Position and depth / zoom pause while it is on; recenter to lock again where you are.")
-	y -= 0.09
+	y -= SCREEN_ROW
 	_adjustment_row(VR_SPACE_LOCK_DISTANCE, "space_lock_distance", "Lock distance", Vector3(Surface.SpaceLock.MIN_RADIUS, Surface.SpaceLock.MAX_RADIUS, 0.05), y)
 	_tips[VR_SPACE_LOCK_DISTANCE] = I18n.t("Sets how sensitive space lock is: how far away the locked picture behaves. Nearer is more sensitive, so the picture changes more as your head moves; very near, it bends.")
 	_slider_tick(VR_SPACE_LOCK_DISTANCE, Surface.SpaceLock.MIN_RADIUS, I18n.t("Sensitive"), y)
 	_slider_tick(VR_SPACE_LOCK_DISTANCE, 1.0, "1 m", y)
 	_slider_tick(VR_SPACE_LOCK_DISTANCE, Surface.SpaceLock.MAX_RADIUS, I18n.t("Gentle"), y)
-	y -= 0.09
+
+func _draw_immersive_view(y: float) -> void:
+	var locked: bool = _state.get("space_lock", false)
 	var title := _label(I18n.t("Show adjustment guides"), Vector3(-0.50, y, 0.004), TEXT_BODY)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	for option in [{"target": VR_GAUGES_ON, "value": true}, {"target": VR_GAUGES_OFF, "value": false}]:
@@ -4262,7 +4362,7 @@ func _draw_immersive_settings() -> void:
 		set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 		_buttons.back().base_color = SELECTED if bool(_state.get("immersive_adjustment_gauges", true)) == option.value else TILE
 		_tips[option.target] = I18n.t("Show value gauges and centre markers while adjusting VR video. Applies to all videos.")
-	y -= 0.09
+	y -= SCREEN_ROW
 	var swapped_hands: bool = _state.get("immersive_alignment_hand", "right_hand") == "left_hand"
 	for row in [[VR_HORIZONTAL, "view_horizontal", "Horizontal position"], [VR_VERTICAL, "view_vertical", "Vertical position"], [VR_ZOOM, "view_zoom", "Depth / zoom"]]:
 		var span := Surface.ImmersiveAdjustments.limits(row[1]) * 100.0
@@ -4279,24 +4379,27 @@ func _draw_immersive_settings() -> void:
 		})[row[1]])
 		_slider_tick(row[0], 0.0, "0", y)
 		if locked: _tips[row[0]] = I18n.t("Space lock is on: your head's position sets this.")
-		y -= 0.09
+		y -= SCREEN_ROW
+
+func _draw_immersive_orientation(y: float, stereo: bool) -> void:
 	if stereo:
+		var swapped_hands: bool = _state.get("immersive_alignment_hand", "right_hand") == "left_hand"
 		_adjustment_row(ALIGNMENT_HORIZONTAL, "stereo_horizontal", "Stereo horizontal alignment", StereoView.HORIZONTAL, y)
 		_horizontal_alignment_ticks(y)
 		_adjust_rows[ALIGNMENT_HORIZONTAL].button.enabled = int(_state.get("viewing_eye", 0)) == 0
 		_adjust_rows[ALIGNMENT_HORIZONTAL].button["hover_disabled"] = true
 		_tips[ALIGNMENT_HORIZONTAL] = I18n.t("Hold left Grip and move the left stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes." if swapped_hands
 			else "Hold right Grip and move the right stick left / right to adjust stereo horizontal alignment. Available only for stereo video viewed with both eyes. Center the stick before changing axes.")
-		y -= 0.09
+		y -= SCREEN_ROW
 	_adjustment_row(452, "screen_rotation", "Screen rotation", Vector3(-90, 90, 1), y)
 	_tips[452] = I18n.t("Screen rotation has no controller shortcut. Point at this slider and hold the trigger to drag; Straighten restores 0 degrees.")
 	_slider_tick(452, 0.0, "0°", y)
 	_inline_reset(ROTATION_RESET, "Straighten", "screen_rotation", 0.0, y)
-	_button(VR_RESET, I18n.t("Reset VR adjustments"), Vector2(0, y - 0.10), Vector2(0.48, 0.055))
+
+func _draw_immersive_reset(y: float) -> void:
+	_button(VR_RESET, I18n.t("Reset VR adjustments"), Vector2(0, y), Vector2(0.48, 0.055))
 	_tips[VR_RESET] = I18n.t("Hold either Grip and press the same controller's stick to reset horizontal position, vertical position, depth / zoom and stereo horizontal alignment.")
 	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-	_refresh_adjustments()
-	choices.finish()
 
 func _horizontal_alignment_ticks(y: float) -> void:
 	for value in [StereoView.HORIZONTAL.x, 0.0, StereoView.HORIZONTAL.y]:
@@ -4405,6 +4508,8 @@ func _leaves_layer(key: String) -> bool:
 	return key in EYE_BUFFER_GRADES or not _state.get("grade_on_layer", true)
 
 func _adjustment_default(key: String) -> Variant:
+	if key == "cabin_screen_distance": return _state.cabin_distance_range.y
+	if key == "cinema_picture_size" and _state.get("cabin_distance_range", Vector3.ZERO) != Vector3.ZERO: return 85.0
 	if key in [DepthPosition.KEY, DepthForeground.KEY]: return 0.0
 	if key == "bar_transparency": return 14.0
 	if key == "danmaku_transparency": return 0.0
@@ -4413,7 +4518,7 @@ func _adjustment_default(key: String) -> Variant:
 	return {"screen_distance": Surface.SCREEN_DISTANCE, "screen_scale": 100.0, "cinema_picture_size": 100.0, "video_aspect_factor": 1.0,
 		"screen_curve": 0.0,
 		"view_horizontal": 0.0, "view_vertical": 0.0, "view_zoom": 0.0,
-		"screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": 30.0, "alpha_feather": 100.0, "alpha_shrink": 40.0,
+		"screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0,
 		"chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0,
 		"stereo_horizontal": 0.0, "stereo_vertical": 0.0, "stereo_focus": FOCUS_DEFAULT, "space_lock_distance": 1.0}.get(key)
 
@@ -4454,7 +4559,7 @@ func _refresh_slider_resets() -> void:
 		button.node.get_child(1).material_override.albedo_color = ACCENT if button.enabled else MUTED
 
 func _inline_reset(target: int, title: String, key: String, default_value: float, y: float) -> void:
-	_button(target, "", Vector2(-0.19, y), Vector2(0.17, 0.05))
+	_button(target, "", Vector2(-0.215, y), Vector2(0.17, 0.05))
 	var button: Dictionary = _buttons.back()
 	button["reset_key"] = key
 	button["reset_value"] = default_value
@@ -4484,9 +4589,9 @@ func _refresh_adjustments() -> void:
 			button.base_color = SELECTED if is_equal_approx(float(_state.get("screen_eye_level", 0.5)), EYE_LEVELS[button.target - SCREEN_EYE_LEVEL]) else TILE
 	var values: Dictionary = _state.get("grade_values", Grade.DEFAULTS)
 	for row in _adjust_rows.values():
-		var distance: bool = row.key in ["subtitle_distance", "screen_distance", "portrait_distance"]
+		var distance: bool = row.key in ["subtitle_distance", "screen_distance", "cabin_screen_distance", "portrait_distance"]
 		var position: bool = row.key == "subtitle_position"
-		var defaults := {"screen_curve": 0.0, "screen_scale": 100.0, "cinema_picture_size": 100.0, "screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": 30.0, "alpha_feather": 100.0, "alpha_shrink": 40.0, "chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0, "stereo_horizontal": 0.0, "stereo_vertical": 0.0}
+		var defaults := {"screen_curve": 0.0, "screen_scale": 100.0, "cinema_picture_size": 100.0, "screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0, "chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0, "stereo_horizontal": 0.0, "stereo_vertical": 0.0}
 		defaults["bar_transparency"] = 14.0
 		defaults["danmaku_transparency"] = 0.0
 		defaults["picture_sharpness"] = 50.0
@@ -4514,11 +4619,11 @@ func _refresh_adjustments() -> void:
 		if _adjustment == "screen" and row.key in ["screen_distance", "screen_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
 		if row.key in ["portrait_distance", "portrait_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
 		row.label.text = "%.1f m" % value if distance else ("%+.0f°" % value if position else ("%d K" % value if row.key == "temperature" else ("%+.2f EV" % value if row.key == "exposure" else "%.3f" % Grade.shown(row.key, value))))
-		if row.key == "screen_distance" and value < 10: row.label.text = "%.2f m" % value
+		if row.key in ["screen_distance", "cabin_screen_distance"] and value < 10: row.label.text = "%.2f m" % value
 		if row.key == "portrait_distance" and value < 10: row.label.text = "%.2f m" % value
 		if row.key in ["screen_scale", "cinema_picture_size", "portrait_scale", "picture_sharpness"]: row.label.text = "%d%%" % roundi(value)
 		elif row.key == "screen_curve": row.label.text = _curve_caption(value)
-		elif row.key == "screen_rotation": row.label.text = "%+.0f°" % value if value != 0 else "0°"
+		elif row.key == "screen_rotation": row.label.text = _rotation_caption(value)
 		elif row.key == "playback_speed": row.label.text = "%.2f×" % value
 		elif row.key in [DepthPosition.KEY, DepthForeground.KEY]: row.label.text = "%+.0f" % value if value != 0 else "0"
 		elif row.key == "video_aspect_factor": row.label.text = "%.3f×" % value
@@ -4571,7 +4676,10 @@ func _activate_adjustment(target: int) -> void:
 	if target == CLOSE:
 		dismiss()
 		return
-	if target == 400:
+	if _adjustment == "screen" and target in _group_headers:
+		choices.reset()
+		_expanded_screen_group = 0 if _expanded_screen_group == target else target
+	elif target == 400:
 		_adjustment = ""
 	elif _adjustment == "screen" and target == VIDEO_ASPECT_LOCK:
 		setting_requested.emit("video_aspect_locked", not _state.get("video_aspect_locked", false))
@@ -4607,6 +4715,8 @@ func _activate_adjustment(target: int) -> void:
 		setting_requested.emit("spatial_match_fov", true)
 	elif _adjustment == "screen" and target in [MIRROR_HORIZONTAL, MIRROR_VERTICAL, MIRROR_RESET]:
 		_activate_mirror(target)
+	elif _adjustment == "screen" and target in [GRIP_ROTATION_OFF, GRIP_ROTATION_ON]:
+		adjustment_requested.emit("grip_rotation", target == GRIP_ROTATION_ON)
 	elif _adjustment == "screen" and target == ROTATION_RESET:
 		adjustment_requested.emit("screen_rotation", 0.0)
 		adjustment_committed.emit()

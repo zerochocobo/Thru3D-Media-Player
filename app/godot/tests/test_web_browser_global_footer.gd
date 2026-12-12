@@ -223,11 +223,17 @@ func scene_return() -> void:
 	var pose: Transform3D = window.global_transform
 	for picker in [false,true]:
 		if not picker: browser.action(browser.BASE+6)
-		reveal(footer); press(window,footer,footer.SCENERY)
+		reveal(footer)
+		check(button(footer, footer.SCENERY).node.has_node("NewSceneDot") == (not picker),
+			"Web footer offers the new room only until its card has been seen")
+		press(window,footer,footer.SCENERY)
 		check(main.scenery_menu.visible and browser.scene_suspended and browser.opened and not window.visible, "Actual Scene action hides browser UI while keeping its session")
 		check(not browser.handoff and menu.web_video.pending == 0, "Scene opening cancels any pending native handoff")
 		browser.tick()
 		check(browser.opened and not platform.actions.has("hibernate"), "Hidden-menu polling cannot hibernate the original page")
+		# Allow the scene page to present its cards before leaving the picker.
+		await process_frame
+		await process_frame
 		if picker:
 			main.scenery.use_native_dialogs = false; main.scenery._begin_import()
 			check(menu.background_picker_mode and not browser.active(), "Scene image picker owns input without exposing browser underneath")

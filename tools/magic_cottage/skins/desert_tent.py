@@ -1,8 +1,6 @@
-"""Desert tent skin of the attic: a nomad's great tent in the dunes at night.
-
-A striped canopy hangs from a ridge pole and two rows of carved side poles and sags between them;
-patterned cloth panels hang for walls; carpets overlap on the sand; the front wall is the tent
-mouth with its flaps tied back. Brass lanterns light it. Run through bake_skin.py.
+"""A high night awning, tied up towards the moonlit dunes and down on the windward side.
+Keep the old carved lamps, travelling chests and cushioned divan. The open side frames
+the caravan and the campfires built in concepts/desert_tent.gd.
 """
 import math
 import sys
@@ -14,11 +12,9 @@ from mathutils import Vector
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from skin_kit import *  # noqa: F401,F403
 
-RIDGE, POLE_X, POLE_Z, WALL_TOP = 4.65, 3.6, 3.55, 2.45
-SAG_X, SAG_Y = 0.22, 0.26
-# Side poles stand at these stations; the cloth sags in the bays between them.
-BAYS = [-2.22, -0.05, 2.12, 4.72]
-MOUTH = [(-2.5, 0.12), (2.5, 0.12), (2.5, 3.05), (0.0, 4.42), (-2.5, 3.05)]
+RIDGE, POLE_X, POLE_Z = 6.27, 4.56, 5.39
+BAYS = [-2.64, .71, 4.25]
+REAR, FRONT = BAYS[0], BAYS[-1]
 begin((0.003, 0.005, 0.014))
 
 canopy_mat = material("Canopy stripes", (0.62, 0.20, 0.14))
@@ -73,18 +69,10 @@ def bay(y):
     return 0.0
 
 
-def eave_z(y):
-    return POLE_Z - SAG_Y * bay(y)
-
-
 def roof_z(x, y):
-    """Canopy height: hung from the ridge, lifted by the side poles, sagging between both."""
-    s = abs(x) / POLE_X
-    if s <= 1:
-        return RIDGE - (RIDGE - POLE_Z) * s - SAG_X * 4 * s * (1 - s) - SAG_Y * s * bay(y)
-    s = (abs(x) - POLE_X) / (HALF + 0.06 - POLE_X)
-    low = WALL_TOP - 0.10
-    return eave_z(y) + (low - eave_z(y)) * s - 0.07 * 4 * s * (1 - s)
+    # The off-centre ridge is held at the back and guyed just beyond the veranda.
+    u = (x + .92)/(POLE_X + .92 if x > -.92 else .92-POLE_X)
+    return RIDGE - (RIDGE-POLE_Z)*u - .85*u*(1-u) - .22*bay(y)
 
 
 def surface(name, point, nu, nv, mat, toward):
@@ -213,92 +201,50 @@ def chest(at, size, lid=0.06, straps=3):
     return z + h + lid
 
 
-# --- Canopy, walls and poles ------------------------------------------------------------------
-collection("Fabric | tent canopy")
-stations = [-2.46]
-for a, b in zip(BAYS, BAYS[1:]):
-    stations += [a + (b - a) * k / 8 for k in range(8)]
-stations += [BAYS[-1], 5.0]
-ROWS = len(stations) - 1
-across = [-POLE_X + 2 * POLE_X * i / 30 for i in range(31)]
-verts = [(x, y, roof_z(x, y)) for y in stations for x in across]
-faces = [(r * 31 + i, r * 31 + i + 1, (r + 1) * 31 + i + 1, (r + 1) * 31 + i) for r in range(ROWS) for i in range(30)]
-face_axis(mesh("Canopy", verts, faces, canopy_mat), 1.5)
-for sign in (-1, 1):
-    # The skirt falls from the pole line to the head of the wall panels.
-    skirt = [sign * (POLE_X + (HALF + 0.06 - POLE_X) * i / 4) for i in range(5)]
-    verts = [(x, y, roof_z(x, y)) for y in stations for x in skirt]
-    faces = [(r * 5 + i, r * 5 + i + 1, (r + 1) * 5 + i + 1, (r + 1) * 5 + i) for r in range(ROWS) for i in range(4)]
-    face_axis(mesh("Canopy skirt", verts, faces, skirt_mat), 1.5)
-    # Wall panels hang in soft folds.
-    fold = lambda y: sign * (HALF - 0.033 * (1 + math.cos(y * math.tau / 0.62)))
-    surface("Wall panel", lambda u, v: (fold(-2.45 + u * 7.45), -2.45 + u * 7.45, v * (WALL_TOP + 0.05)), 48, 7, wall_mat, lambda c: (0, c.y, 1.2))
-    # A valance of pennants with tassels hangs along the pole line.
-    x = sign * (POLE_X - 0.015)
-    verts, faces, heads = [], [], []
-    y = -2.30
-    while y < 4.75:
-        y1 = min(y + 0.36, 4.78)
-        base = len(verts)
-        verts += [(x, y, eave_z(y) + 0.02), (x, y1, eave_z(y1) + 0.02), (x, y1, eave_z(y1) - 0.12), (x, y, eave_z(y) - 0.12)]
-        heads.append((base, base + 1, base + 2, base + 3))
-        mid = (y + y1) / 2
-        tip = eave_z(mid) - 0.44
-        base = len(verts)
-        verts += [(x, y + 0.01, eave_z(y) - 0.12), (x, y1 - 0.01, eave_z(y1) - 0.12), (x, mid, tip)]
-        faces.append((base, base + 1, base + 2))
-        lathe("Tassel", (x, mid, tip - 0.13), [(0.008, 0), (0.030, 0.02), (0.022, 0.09), (0.032, 0.105), (0.010, 0.14)], tassel_mat, 6)
-        y = y1
-    face_axis(mesh("Valance pennants", verts, faces, valance_mat))
-    band_mesh = mesh("Valance band", verts, heads, valance_band_mat)
-    face_axis(band_mesh)
-    cord("Eave rope", [(sign * POLE_X, y, eave_z(y) - 0.02) for y in stations[1:-1]], 0.032, rope_mat)
-    for k, y in enumerate(BAYS):
-        pole((sign * POLE_X, y), POLE_Z + 0.02)
-        # Guy ropes run from each pole head down to pegs at the foot of the wall.
-        for reach in (-0.85, 0.85):
-            if BAYS[0] < y + reach < BAYS[-1]:
-                cord("Guy rope", [(sign * POLE_X, y, POLE_Z - 0.16), (sign * 4.36, y + reach, 0.10)], 0.022, rope_mat)
-                beam("Tent peg", (sign * 4.40, y + reach * 1.03, 0.0), (sign * 4.33, y + reach * 0.97, 0.20), 0.045, 0.045, wood_mat)
-
-# The ridge pole runs the length of the tent on a king pole behind the divan.
-spindle("Ridge pole", (0, -2.44, RIDGE - 0.075), [(0.06, 0), (0.06, 7.42)], wood_mat, 10, "y")
-for y in BAYS[1:3]:
-    spindle("Ridge binding", (0, y - 0.07, RIDGE - 0.075), [(0.066, 0), (0.072, 0.02), (0.072, 0.12), (0.066, 0.14)], rope_mat, 10, "y")
-pole((0, -2.245), RIDGE - 0.12, 0.075)
-
-collection("Fabric | tent ends")
-gable = [(x, roof_z(x, BAYS[0]) + 0.06) for x in [-4.62 + 9.24 * i / 44 for i in range(45)]]
-outline = [(-4.62, -0.3)] + gable + [(4.62, -0.3)]
-front = slab("Mouth wall", FRONT, FRONT + 0.16, wall_mat, outline=outline)
-cut(front, prism("Mouth cut", MOUTH, FRONT - 0.5, FRONT + 0.7, wall_mat))
-slab("Rear wall", REAR - 0.14, REAR, wall_mat, outline=outline)
-# Rope hem around the mouth, door poles, and the flaps tied back to them.
-for a, b in zip(MOUTH[1:], MOUTH[2:]):
-    cord("Mouth hem", [(a[0], FRONT - 0.01, a[1]), (b[0], FRONT - 0.01, b[1])], 0.056, rope_mat)
-    cord("Mouth hem", [(-a[0], FRONT - 0.01, a[1]), (-b[0], FRONT - 0.01, b[1])], 0.056, rope_mat)
-INNER = [(0.02, 4.40), (0.40, 4.02), (0.85, 3.70), (1.35, 3.44), (1.85, 3.24), (2.16, 3.07), (2.28, 2.70), (2.33, 2.20), (2.37, 1.78)]
-OUTER = [(0.02, 4.52), (0.50, 4.26), (1.00, 3.99), (1.50, 3.72), (2.05, 3.42), (2.62, 3.12), (2.64, 2.70), (2.64, 2.20), (2.62, 1.78)]
-for sign in (-1, 1):
-    verts, faces = [], []
-    for k, (a, b) in enumerate(zip(INNER, OUTER)):
-        deep = 0.05 if k % 2 else 0.0
-        verts += [(sign * a[0], FRONT - 0.13 - deep, a[1]),
-                  (sign * (a[0] * 0.6 + b[0] * 0.4), FRONT - 0.07 - deep * 1.4, a[1] * 0.6 + b[1] * 0.4),
-                  (sign * (a[0] * 0.25 + b[0] * 0.75), FRONT - 0.09 + deep * 0.5, a[1] * 0.25 + b[1] * 0.75),
-                  (sign * b[0], FRONT - 0.03, b[1])]
-    for k in range(len(INNER) - 1):
-        for i in range(3):
-            faces.append((k * 4 + i, k * 4 + i + 1, (k + 1) * 4 + i + 1, (k + 1) * 4 + i))
-    face(mesh("Door flap", verts, faces, flap_mat), lambda c: (0, 0, 1.5))
-    # Below the tie the gathered cloth hangs in a bundle against the door pole.
-    lathe("Door flap bundle", (sign * 2.50, FRONT - 0.13, 0.22), [(0.03, 0), (0.15, 0.07), (0.18, 0.45), (0.14, 1.10), (0.085, 1.50), (0.075, 1.60), (0.13, 1.72), (0.04, 1.80)], flap_mat, 10)
-    band("Flap tie", (sign * 2.50, FRONT - 0.13, 1.76), 0.078, 0.02, 0.07, paint_gold_mat, 10)
-    lathe("Tassel", (sign * 2.36, FRONT - 0.22, 1.42), [(0.01, 0), (0.045, 0.03), (0.03, 0.20), (0.045, 0.23), (0.012, 0.30)], tassel_mat, 6)
-    cord("Flap cord", [(sign * 2.44, FRONT - 0.20, 1.80), (sign * 2.36, FRONT - 0.22, 1.70)], 0.020, paint_gold_mat)
-    pole((sign * 2.70, FRONT - 0.07), 3.30, 0.055)
-    oval("Sand drift", (sign * 2.3, FRONT - 0.02, -0.03), (1.3, 0.5, 0.10), sand_mat)
-block("Mouth sill", (0, FRONT + 0.09, 0.05), (5.3, 0.22, 0.15), sand_mat)
+# An open asymmetric canopy, with doubled fabric at the seams and a scalloped border.
+collection("Fabric | awning")
+for x in (-POLE_X, POLE_X):
+    for y in BAYS:
+        pole((x, y), POLE_Z)
+    for start, end in zip(BAYS, BAYS[1:]):
+        def point(u, v):
+            y = start+(end-start)*v
+            w = u*x-(1-u)*.92
+            return w, y, roof_z(w,y) + .026*math.cos(u*math.tau*7)
+        surface("Sailcloth", point, 22, 7, canopy_mat, lambda _: EYE)
+        # Side panels run down to the ground only at the back and to the west.
+        def edge(u,v):
+            y = start+(end-start)*u
+            drop = .96 if x>0 else 1.0
+            if start==REAR:
+                drop = 1.
+            elif x>0:
+                drop = .16+.066*math.cos(u*math.tau)+.025*math.sin(8*math.pi*u)
+            elif x<0:
+                drop = 1.0-.91*u*u
+            return x*(1+.19*v)+.055*math.sin(13*math.pi*u)*v, y, (1-v*drop)*roof_z(x,y)-.05*v
+        surface("Windbreak", edge, 32, 10, wall_mat, lambda _: EYE)
+        for u in [0., 1.]:
+            a = edge(u,0.)
+            b = edge(u,1.)
+            cord("Edge seam", [a,b], .03, rope_mat)
+        if end==FRONT:
+            cord("Guy rope", [edge(1.,1.), (x*1.69, FRONT+2.3,0)], .027, rope_mat)
+    def valance(u,v):
+        x0 = x*u-.92*(1-u)
+        return x0, FRONT+.038*math.cos(u*math.tau*12), roof_z(x0,FRONT)-v*(.28+.16*math.sin(math.pi*6*u)**2)
+    surface("Valance", valance, 36, 3, skirt_mat, lambda _: EYE)
+    for j in range(6):
+        u = (j+.5)/6.
+        x0,y,z = valance(u,1.)
+        lathe("Tassel", (x0,y,z-.162), [(.026,0),(.013,.095),(.026,.12),(.009,.174)], paint_gold_mat, 6)
+        a,b = j/6.,(j+1)/6.
+        cord("Valance piping", [valance(a+(b-a)*i/6.,1.) for i in range(7)], .019, valance_mat)
+    cord("Front guy", [(x,FRONT,POLE_Z),(x*1.45,FRONT+3.6,0)], .032, rope_mat)
+surface("Divan curtain", lambda u,v: ((2*u-1)*POLE_X,REAR-.08*math.sin(30*u)**2,
+        v*roof_z((2*u-1)*POLE_X,REAR)), 44,12,wall_mat, lambda _: EYE)
+spindle("Ridge", (-.92,REAR, RIDGE-.055), [(.068,0),(.068,FRONT-REAR+.22)], wood_mat, 8,"y")
+pole((-.92, REAR+.12), RIDGE)
 # A hanging behind the divan, seen when the sitter turns round.
 sheet("Tapestry", (-1.665, REAR + 0.02, 0.89), (3.33, 0, 0), (0, 0, 2.22), tapestry_mat, 0.4)
 for z in (0.85, 3.15):
@@ -308,45 +254,27 @@ for k in range(17):
 
 # --- Sand and carpets -------------------------------------------------------------------------
 collection("Fabric | tent floor")
-sheet("Sand", (-4.62, REAR - 0.14, 0), (9.24, 0, 0), (0, FRONT + 0.2 - REAR + 0.14, 0), sand_mat, 0.42, (0, 1.5, 20))
-rug((0.0, 1.45), (4.44, 5.0), 0.0, 0.008, rug_red_mat, border_blue_mat, 0.16)
-rug((-3.42, 1.9), (1.75, 3.6), math.radians(-4), 0.015, plain_blue_mat, border_gold_mat)
-rug((3.05, 2.2), (1.55, 2.9), math.radians(5), 0.015, plain_wine_mat, border_gold_mat)
-rug((0.1, -1.62), (4.3, 1.75), math.radians(1.5), 0.021, kilim_mat, border_blue_mat, 0.07)
-rug((-1.35, 4.34), (1.25, 0.78), math.radians(82), 0.015, plain_gold_mat, border_red_mat, 0.05)
-rug((3.3, -1.2), (1.5, 1.9), math.radians(-8), 0.012, plain_blue_mat, border_red_mat)
-
-# --- Port side: the caravan's baggage ------------------------------------------------------------
+sheet("Sand", (-5.62, REAR-.32, 0), (11.24,0,0), (0, FRONT+.44-REAR,0), sand_mat, .37, (0,1.5,20))
+rug((.48,1.12), (3.03,5.18), -.09,.008, rug_red_mat, border_blue_mat,.10)
+rug((-2.56,-.37),(1.75,3.78), .031,.013, plain_blue_mat, border_gold_mat,.08)
+rug((.05,-1.78),(4.36,1.42), .0,.02, plain_wine_mat, border_gold_mat,.074)
 collection("West wall | caravan baggage")
-top = chest((-4.02, 3.42, 0.03), (0.66, 1.15, 0.50))
-chest((-4.05, 3.50, top), (0.48, 0.70, 0.30), 0.05, 2)
-for at, size, turn, lean in [((-3.98, 2.50, 0.20), (0.62, 0.52, 0.40), 0.12, 0.0), ((-4.08, 2.46, 0.56), (0.50, 0.46, 0.34), -0.2, 0.08),
-                             ((-3.95, 1.90, 0.17), (0.56, 0.48, 0.34), -0.1, 0.0)]:
-    bag = block("Saddle bag", at, size, kilim_mat, 0.10)
-    bag.rotation_euler = (lean, 0, turn)
-    strap = block("Bag strap", (at[0], at[1], at[2] + 0.004), (size[0] + 0.014, 0.07, size[2] + 0.014), leather_mat)
-    strap.rotation_euler = (lean, 0, turn)
-    for dy in (-0.16, 0, 0.16):
-        lathe("Tassel", (at[0] + size[0] / 2 + 0.01, at[1] + dy, at[2] - size[2] / 2 + 0.02), [(0.008, 0), (0.026, 0.02), (0.02, 0.10), (0.028, 0.115), (0.01, 0.14)], paint_gold_mat, 6)
-# Rolled carpets and water jars toward the rear corner.
-spindle("Rolled rug", (-4.22, 0.25, 0.14), [(0.0, 0), (0.14, 0), (0.14, 1.35), (0.0, 1.35)], plain_blue_mat, 12, "y")
-spindle("Rolled rug", (-3.95, 0.35, 0.12), [(0.0, 0), (0.12, 0), (0.12, 1.20), (0.0, 1.20)], plain_wine_mat, 12, "y")
-spindle("Rolled rug", (-4.10, 0.30, 0.36), [(0.0, 0), (0.12, 0), (0.12, 1.28), (0.0, 1.28)], kilim_mat, 12, "y")
-for at, scale in [((-4.05, -0.45), 1.0), ((-3.80, -0.85), 0.8), ((-4.15, -1.15), 1.1)]:
-    lathe("Water jar", (at[0], at[1], 0), [(0.10 * scale, 0), (0.20 * scale, 0.10 * scale), (0.24 * scale, 0.32 * scale), (0.18 * scale, 0.52 * scale),
-                                           (0.08 * scale, 0.62 * scale), (0.09 * scale, 0.72 * scale), (0.11 * scale, 0.74 * scale), (0.0, 0.74 * scale)], clay_mat, 14)
-lantern((-3.62, 4.42, 0.74), 1.45)
-lantern((-3.50, -1.95, 0.62), 1.2, True)
+top = chest((-4.23, 1.74,.0), (.68,1.08,.47))
+pillow((-4.19,1.74,top+.125), (.52,.92,.25), bolster_teal_mat, .12)
+for j in range(3):
+    spindle("Rolled rug", (-4.74+.28*j,-1.92,.14), [(0,0),(.145,0),(.145,1.62),(0,1.62)],
+            (plain_blue_mat,plain_wine_mat,kilim_mat)[j],12,"y")
+lantern((-4.05,3.92,.76),1.45)
 
 # --- Starboard: the carved chest under the planter and the jug --------------------------------------
 collection("East wall | herbalist chest")
 adopt_planter()
 for dx in (-0.30, 0.30):
     for dy in (-0.66, 0.66):
-        lathe("Chest foot", (4.05 + dx, 3.35 + dy, 0), [(0.045, 0), (0.07, 0.03), (0.05, 0.07), (0.07, 0.12)], dark_wood_mat, 8)
-block("Carved chest", (4.05, 3.35, 0.60), (0.74, 1.50, 0.98), dark_wood_mat, 0.012)
-block("Carved chest top", (4.05, 3.35, BENCH - 0.02), (0.80, 1.58, 0.04), wood_mat, 0.012)
-FACE = 4.05 - 0.37
+        lathe("Chest foot", (4.23 + dx, 3.35 + dy, 0), [(0.045, 0), (0.07, 0.03), (0.05, 0.07), (0.07, 0.12)], dark_wood_mat, 8)
+block("Carved chest", (4.23, 3.35, 0.60), (0.74, 1.50, 0.98), dark_wood_mat, 0.012)
+block("Carved chest top", (4.23, 3.35, BENCH - 0.02), (0.80, 1.58, 0.04), wood_mat, 0.012)
+FACE = 4.23 - 0.37
 for k in range(3):
     y = 3.35 + (k - 1) * 0.48
     for dz in (0.22, 0.98):
@@ -361,16 +289,16 @@ for k in range(3):
             boss = block("Chest stud", (FACE - 0.008, y + dy, dz), (0.014, 0.045, 0.045), brass_mat)
             boss.rotation_euler = (math.pi / 4, 0, 0)
 for y in (2.615, 4.085):
-    block("Chest strap", (4.05, y, 0.61), (0.76, 0.04, 1.00), brass_mat)
+    block("Chest strap", (4.23, y, 0.61), (0.76, 0.04, 1.00), brass_mat)
 # Cushions and a small chest beside it, a lantern on the sand beyond.
 top = chest((4.10, 1.92, 0.03), (0.56, 0.62, 0.36), 0.05, 2)
 pillow((4.10, 1.92, top + 0.075), (0.50, 0.48, 0.15), bolster_teal_mat, 0.2)
 pillow((4.08, 1.94, top + 0.20), (0.40, 0.42, 0.13), bolster_gold_mat, -0.25)
-lantern((3.62, 4.44, 0.74), 1.45)
+lantern((4.22, 1.08, .76), 1.45)
 
 # --- Where the hearth stood: a brazier ---------------------------------------------------------------
 collection("Kettle")
-HEARTH = (3.96, 0.94)
+HEARTH = (-4.42, 2.97)
 lathe("Brazier tray", (*HEARTH, 0.012), [(0.0, 0), (0.50, 0), (0.52, 0.03), (0.49, 0.03), (0.0, 0.015)], bronze_mat, 20)
 for k in range(3):
     a = math.radians(90 + k * 120)
@@ -385,9 +313,9 @@ for k in range(9):
 for dx, dy, tall in ((0.0, 0.02, 0.26), (-0.10, -0.06, 0.17), (0.11, -0.03, 0.20), (0.02, 0.13, 0.14)):
     lathe("Flame", (HEARTH[0] + dx, HEARTH[1] + dy, 0.70), [(0.02, 0), (0.055, tall * 0.25), (0.035, tall * 0.6), (0.004, tall)], flame_mat, 6)
 
-# --- By the divan: coffee on a brass tray, and a water pipe --------------------------------------------
+# --- By the divan: coffee on a brass tray --------------------------------------------
 collection("Fabric | tent comforts")
-TRAY = (2.34, -1.75)
+TRAY = (-2.44, -1.82)
 for k in range(4):
     a = math.radians(45 + k * 90)
     beam("Tray stand", (TRAY[0] + 0.30 * math.cos(a), TRAY[1] + 0.30 * math.sin(a), 0.0),
@@ -400,23 +328,12 @@ cord("Coffee pot handle", [(POT[0] - 0.05, POT[1], POT[2] + 0.20), (POT[0] - 0.1
 for k in range(4):
     a = math.radians(-30 + k * 55)
     lathe("Coffee cup", (TRAY[0] + 0.24 * math.cos(a), TRAY[1] + 0.24 * math.sin(a), 0.412), [(0.016, 0), (0.03, 0.03), (0.032, 0.045), (0.026, 0.045), (0.0, 0.03)], china_mat, 8)
-PIPE = (-2.18, -1.70)
-lathe("Pipe tray", (*PIPE, 0.022), [(0.0, 0), (0.24, 0), (0.26, 0.02), (0.24, 0.02), (0.0, 0.01)], brass_mat, 16)
-lathe("Pipe vase", (*PIPE, 0.035), [(0.07, 0), (0.12, 0.02), (0.15, 0.10), (0.13, 0.18), (0.05, 0.27), (0.04, 0.36), (0.0, 0.36)], glass_mat, 14)
-lathe("Pipe stem", (*PIPE, 0.38), [(0.045, 0), (0.05, 0.02), (0.022, 0.05), (0.02, 0.18), (0.035, 0.20), (0.035, 0.24), (0.018, 0.26), (0.018, 0.50), (0.06, 0.53),
-                                 (0.065, 0.55), (0.022, 0.57), (0.03, 0.63), (0.055, 0.68), (0.0, 0.68)], brass_mat, 10)
-oval("Coal", (PIPE[0], PIPE[1], 1.065), (0.04, 0.04, 0.02), coal_mat)
-cord("Pipe hose", [(PIPE[0] + 0.03, PIPE[1], 0.60), (PIPE[0] + 0.16, PIPE[1] + 0.06, 0.52), (PIPE[0] + 0.26, PIPE[1] + 0.16, 0.20), (PIPE[0] + 0.36, PIPE[1] + 0.26, 0.05),
-                   (PIPE[0] + 0.52, PIPE[1] + 0.20, 0.045), (PIPE[0] + 0.60, PIPE[1] + 0.02, 0.05), (PIPE[0] + 0.55, PIPE[1] - 0.10, 0.20), (PIPE[0] + 0.58, PIPE[1] - 0.12, 0.42)], 0.028, paint_red_mat)
-# Lanterns hang from brackets on the side poles and from the ridge behind the sitter.
-HUNG = [(sign * POLE_X, y + 0.40, 2.74, sign < 0 and y < 1) for sign in (-1, 1) for y in BAYS[1:3]]
-for x, y, z, ruby in HUNG:
-    beam("Lantern bracket", (x, y - 0.42, z + 0.02), (x, y + 0.03, z + 0.14), 0.035, 0.035, wood_mat)
-    cord("Lantern chain", [(x, y, z + 0.13), (x, y, z)], 0.014, brass_mat)
-    lantern((x, y, z), 1.0, ruby)
-for x in (-1.7, 1.7):
-    cord("Lantern chain", [(x, -1.95, roof_z(x, -1.95)), (x, -1.95, 2.95)], 0.014, brass_mat)
-    lantern((x, -1.95, 2.95), 1.25)
+# Lanterns on leather thongs. The lamps are part of the fixed roof, clear of the seat lift.
+HUNG = [(-4.23, 3.72, 3.12, False),(-4.15, .96, 2.25, True),(4.17, 1.39, 2.48, False),
+        (-1.88,-2.43, 2.68, False),(2.51,-2.43, 2.97, True)]
+for x,y,z,ruby in HUNG:
+    cord("Suspension", [(x,y,z),(x,y,roof_z(x,y)+.035)], .016, rope_mat)
+    lantern((x,y,z), 1.44, ruby)
 
 # --- The sitter's divan: a low frame, a plain mattress, bolsters and cushions ------------------------
 # It stops short of the crystal ball's stand by the sitter's right hand.
@@ -448,16 +365,11 @@ for x, y, z, ruby in HUNG:
     glow("Lantern light", (x + inward, y, z - 0.30), 22, RUBY if ruby else WARM, 0.08)
     glow("Lantern light below", (x, y, z - 0.68), 12, RUBY if ruby else WARM, 0.06)
     glow("Lantern light above", (x + inward, y, z + 0.30), 6, WARM, 0.06)
-for x in (-1.7, 1.7):
-    glow("Ridge lantern light", (x, -1.95, 2.18), 20, WARM, 0.08)
-    glow("Ridge lantern light", (x, -1.62, 2.70), 14, WARM, 0.08)
-for x, y in ((-3.62, 4.42), (3.62, 4.44)):
-    glow("Floor lantern light", (x * 0.95, y - 0.28, 0.42), 15, WARM, 0.07)
-    glow("Floor lantern light", (x, y, 0.92), 8, WARM, 0.07)
-glow("Floor lantern light", (-3.28, -1.80, 0.40), 10, RUBY, 0.07)
+for x,y in ((-4.05,3.92),(4.22,1.08)):
+    glow("Floor lantern", (x*.95,y-.23,.47), 21,WARM,.12)
 glow("Brazier light", (HEARTH[0], HEARTH[1], 1.12), 26, (1.0, 0.42, 0.14), 0.16)
-glow("Brazier light low", (HEARTH[0] - 0.55, HEARTH[1], 0.45), 7, (1.0, 0.36, 0.10), 0.10)
-window_light("Moonlight", (0, FRONT - 0.25, 2.2), (4.6, 3.4), 110, (0.42, 0.58, 1.0))
+glow("Brazier light low", (HEARTH[0] + 0.55, HEARTH[1], 0.45), 7, (1.0, 0.36, 0.10), 0.10)
+window_light("Moonlight", (0, FRONT - 0.25, 2.2), (4.6, 3.4), 230, (0.42, 0.58, 1.0))
 glow("Moon on the sand", (0, 4.3, 0.5), 10, (0.42, 0.58, 1.0), 0.3)
 
 finish("desert_tent")

@@ -9,6 +9,8 @@
 #include <string>
 #ifdef __ANDROID__
 #include <ctime>
+#include <android/log.h>
+#include <dlfcn.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
 #endif
@@ -73,17 +75,6 @@ constexpr IoPath kQiyuIoPaths[] = {
     {nullptr, "input/thumbrest/touch", kBool}, {nullptr, "input/grip/pose", kPose},
     {nullptr, "input/aim/pose", kPose}, {nullptr, "output/haptic", kHaptic},
 };
-#ifdef THRU3D_YVR_PROBE
-constexpr const char* kYvrController = "XR_YVR_controller_interaction";
-constexpr const char* kYvrProfile = "/interaction_profiles/yvr/touch_controller";
-constexpr const char* kYvrLegacyProfile = "/interaction_profiles/yvr/touch_controller_yvr";
-constexpr IoPath kYvrIoPaths[] = {
-    {nullptr, "input/grip/pose", kPose}, {nullptr, "input/aim/pose", kPose},
-    {nullptr, "input/trigger/value", kFloat}, {nullptr, "input/thumbstick", kVector2},
-};
-bool yvr_controller = false;
-#endif
-
 // Written by Godot when it creates the instance.
 bool color_scale_bias = false;
 bool qiyu_passthrough = false;
@@ -251,29 +242,28 @@ bool gaze_requested() {
 #endif
 }
 
+#include "yvr_openxr.inc"
+
 // _get_requested_extensions(xr_version) -> Dictionary {name: pointer to the bool Godot sets}.
 // All optional: Godot enables only those the runtime offers.
 // _on_register_metadata(metadata): Object arguments arrive as pointers to the object pointer.
 void call_virtual(GDExtensionClassInstancePtr, GDExtensionConstStringNamePtr, void* method, const GDExtensionConstTypePtr* args, GDExtensionTypePtr result) {
     if (method == &metadata_name) {
         const auto metadata = *static_cast<const GDExtensionObjectPtr*>(args[0]);
-#ifdef THRU3D_YVR_PROBE
-        // YVR's HelloXR and ALVR suggest these profiles without requiring the extension to be advertised.
-        register_controller_profile(metadata, "YVR touch controller", kYvrProfile, "", kYvrIoPaths);
-        register_controller_profile(metadata, "YVR legacy touch controller", kYvrLegacyProfile, "", kYvrIoPaths);
-#else
+        if (yvr::active) {
+            yvr::register_inputs(metadata);
+        }
         register_controller_profile(metadata, "QIYU touch controller", kQiyuProfile, kQiyuPassthrough, kQiyuIoPaths);
-#endif
         return;
     }
-#ifdef THRU3D_YVR_PROBE
-    request(result, kYvrController, &yvr_controller);
-#else
+    if (yvr::active) {
+        yvr::request_extensions(result);
+        return;
+    }
     request(result, kColorScaleBias, &color_scale_bias);
     request(result, kQiyuPassthrough, &qiyu_passthrough);
     if (hand_trial || gaze) request(result, kHandInteraction, &hand_interaction);
     if (gaze) request(result, kEyeGaze, &eye_gaze);
-#endif
 }
 
 void initialize(void*, GDExtensionInitializationLevel level) {
@@ -282,12 +272,12 @@ void initialize(void*, GDExtensionInitializationLevel level) {
     return;
 #endif
     if (level != GDEXTENSION_INITIALIZATION_CORE) return;
-#ifndef THRU3D_YVR_PROBE
-    // The request file is consumed either way, so a stale one never outlives a gaze launch.
-    const bool trial = consume_hand_trial();
-    gaze = gaze_requested();
-    hand_trial = trial && !gaze;
-#endif
+    yvr::initialize();
+    if (!yvr::active) {
+        const bool trial = consume_hand_trial();
+        gaze = gaze_requested();
+        hand_trial = trial && !gaze;
+    }
     class_name = name("Thru3DLayerExtensions");
     parent_name = name("OpenXRExtensionWrapper");
     requested_name = name("_get_requested_extensions");
@@ -324,6 +314,7 @@ int thru3d_gaze_state() { return gaze ? (eye_gaze ? 2 : 1) | (hand_interaction ?
 extern "C" THRU3D_EXPORT GDExtensionBool thru3d_layer_extensions_init(GDExtensionInterfaceGetProcAddress get,
         GDExtensionClassLibraryPtr p_library, GDExtensionInitialization* initialization) {
     library = p_library;
+    yvr::get_proc = get;
     const bool loaded = load(get, string_name_new, "string_name_new_with_latin1_chars")
         && load(get, string_new, "string_new_with_utf8_chars")
         && load(get, variant_from_type, "get_variant_from_type_constructor")

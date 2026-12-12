@@ -61,7 +61,8 @@ func reset_shown(menu: Node3D, target: int) -> bool:
 func _run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
 	var main := Main.new()
-	main.settings_path = "user://playback-settings-regression.cfg"
+	main.settings_path = ProjectSettings.globalize_path("res://../../build/output/playback-settings/settings.cfg")
+	DirAccess.make_dir_recursive_absolute(main.settings_path.get_base_dir())
 	var video := Video.new()
 	root.add_child(video)
 	video.set_process(false)
@@ -94,10 +95,31 @@ func _run() -> void:
 	menu.toggle()
 	check(click(menu, 11) and menu.section == 1 and menu._adjustment.is_empty() and click(menu, Menu.SCREEN_SETTINGS) and menu._adjustment == "screen", "Settings opens Playback; Screen is the second tab")
 	check(menu._buttons.any(func(b): return b.target == 102), "The bar stays under the settings popup")
-	check(menu._adjust_rows.size() == 5 and menu.text_snapshot().contains("Screen size") and menu._adjust_rows[Menu.VIDEO_ASPECT_FACTOR].key == "video_aspect_factor" and menu._adjust_rows[Menu.SCREEN_CURVE_SLIDER].key == "screen_curve", "Flat panel includes distance, size, ratio, curve and rotation")
+	check(menu._adjust_rows.size() == 2 and menu._adjust_rows[450].key == "screen_distance" and menu._adjust_rows[451].key == "screen_scale" and menu.text_snapshot().contains("Screen size"), "Screen opens on distance and size")
 	check(not menu.text_snapshot().contains("Audio track") and not menu.text_snapshot().contains("Subtitles") and not menu.text_snapshot().contains("3D depth"), "Screen panel contains no duplicate controls")
+	check(click(menu, Menu.SCREEN_SHAPE_GROUP) and menu._adjust_rows.size() == 2 and menu._adjust_rows[Menu.VIDEO_ASPECT_FACTOR].key == "video_aspect_factor" and menu._adjust_rows[Menu.SCREEN_CURVE_SLIDER].key == "screen_curve", "Shape replaces placement with ratio and curve")
+	check(click(menu, Menu.SCREEN_ROTATION_GROUP) and menu._adjust_rows.size() == 1 and menu._adjust_rows.has(452), "Rotation replaces shape")
 	check(not reset_shown(menu, Menu.ROTATION_RESET) and not click(menu, Menu.ROTATION_RESET), "Zero rotation hides and disables reset")
+	check(button(menu, Menu.GRIP_ROTATION_OFF).base_color == Menu.SELECTED, "Wrist rotation defaults off")
+	var grip_row: Rect2 = button(menu, Menu.GRIP_ROTATION_ON).rect
+	check(grip_row.end.y < button(menu, Menu.ROTATION_PRESET).rect.position.y and grip_row.position.y > button(menu, Menu.MIRROR_RESET).rect.end.y, "Wrist rotation sits between the presets and flip controls")
+	for language in ["zh", "zh_Hant", "ja", "en"]:
+		Menu.I18n.use(language); menu.refresh()
+		var title := Menu.I18n.t(Menu.GRIP_ROTATION_TITLE)
+		check(menu.text_snapshot().contains(title) and menu.text_width(title, Menu.TEXT_BODY) < button(menu, Menu.GRIP_ROTATION_OFF).rect.position.x + 0.49, "Wrist title clears the buttons in " + language)
+		check(menu.text_width(Menu.I18n.t("Screen rotation"), Menu.TEXT_BODY) < button(menu, Menu.ROTATION_RESET).rect.position.x + 0.49, "Screen rotation title clears Straighten in " + language)
+		check(menu._adjust_rows[452].label.position.x - menu.text_width("+179.9°", Menu.TEXT_BODY) > button(menu, Menu.ROTATION_RESET).rect.end.x, "Fine rotation clears Straighten in " + language)
+	check(click(menu, Menu.GRIP_ROTATION_ON) and button(menu, Menu.GRIP_ROTATION_ON).base_color == Menu.SELECTED, "Enabling wrist rotation immediately highlights On")
+	var grip_saved := ConfigFile.new()
+	check(grip_saved.load(main.settings_path) == OK and grip_saved.get_value("ui", "grip_rotation", false), "Wrist rotation is saved as a shared preference")
+	video.set_wrist_tilt(-0.26)
+	menu.refresh_values()
+	check(menu._adjust_rows[452].label.text == "-0.3°" and is_equal_approx(video.screen_rotation, -0.26), "Only the rotation caption rounds to tenths")
+	check(click(menu, Menu.GRIP_ROTATION_OFF) and button(menu, Menu.GRIP_ROTATION_OFF).base_color == Menu.SELECTED, "Wrist rotation can be disabled from the same row")
+	video.set_screen_rotation(0)
+	menu.refresh_values()
 	# Screen size spans 5-3000% on the presets' slider scale.
+	check(click(menu, Menu.SCREEN_PLACEMENT_GROUP), "Return to placement to adjust screen size")
 	var lowest: float = Video.SCALE_LIMITS.x * 100
 	var highest: float = Video.SCALE_LIMITS.y * 100
 	for scale in [Video.SCALE_LIMITS.x, 1.5, 3.0, Video.SCALE_LIMITS.y]:
@@ -114,8 +136,10 @@ func _run() -> void:
 	drag(menu, 451, 1)
 	check(is_equal_approx(video.screen_scale, Video.SCALE_LIMITS.y) and is_equal_approx(video._flat.size.x / video._flat.size.y, 16.0 / 9), "Maximum screen size preserves aspect")
 	check(menu._adjust_rows[451].label.text == "%d%%" % roundi(highest) and is_equal_approx(menu._adjust_rows[451].knob.position.x, Menu.SLIDER_LEFT + Menu.SLIDER_WIDTH), "Maximum drag displays the highest size at the end")
+	check(click(menu, Menu.SCREEN_ROTATION_GROUP), "Return to rotation to adjust the picture")
 	drag(menu, 452, 0.75)
 	check(video.screen_rotation == 90 and absf(video.panel.global_basis.x.y) > 0.99, "Rotation slider reaches clockwise 90 degrees")
+	check(menu._adjust_rows[452].label.text == "+90°", "Whole-degree labels retain their compact format")
 	check(reset_shown(menu, Menu.ROTATION_RESET) and is_equal_approx(button(menu, Menu.ROTATION_RESET).rect.get_center().y, button(menu, 452).rect.get_center().y), "Rotation reset appears on its slider row")
 	check(not button(menu, Menu.ROTATION_RESET).rect.intersects(button(menu, 452).rect), "Rotation reset does not overlap slider hit area")
 	video.caption.text = "第一行字幕\nSecond subtitle line"
@@ -142,7 +166,10 @@ func _run() -> void:
 		video.geometry = geometry
 		video._apply_geometry()
 		menu.refresh()
+		if not menu._adjust_rows.has(452):
+			check(click(menu, Menu.VR_ORIENTATION_GROUP), "Open immersive rotation")
 		var immersive_keys: Array = menu._adjust_rows.values().map(func(row): return row.key)
+		check(menu._buttons.all(func(b): return b.target not in [Menu.GRIP_ROTATION_ON, Menu.GRIP_ROTATION_OFF]), "Immersive playback omits wrist rotation")
 		check(immersive_keys.has("screen_rotation") and not immersive_keys.any(func(key): return key in ["screen_distance", "screen_scale", "video_aspect_factor", "screen_curve"]), "Immersive mode offers rotation and hides flat controls")
 		video.turn_view(0.2, 0.1)
 		video.zoom_view(0.1)
@@ -183,14 +210,14 @@ func _run() -> void:
 	menu.refresh()
 	check(not menu._adjust_rows.has(454) and menu._buttons.any(func(button): return button.target == menu.ALPHA_GROUP), "Alpha settings start folded under their header")
 	menu._activate(menu.ALPHA_GROUP)
-	check(menu._adjust_rows.has(454) and menu._adjust_rows.has(455) and menu._adjust_rows.has(456) and menu._adjust_rows[454].label.text == "30 FPS", "The Alpha header unfolds frame rate, feather and edge shrink")
+	check(menu._adjust_rows.has(454) and menu._adjust_rows.has(455) and menu._adjust_rows.has(456) and menu._adjust_rows[454].label.text == "40 FPS", "The Alpha header unfolds frame rate, feather and edge shrink")
 	drag(menu, 454, 1.0)
-	check(host.alpha_fps.back() == 40 and main._menu_state().alpha_fps == 40 and menu._adjust_rows[454].label.text == "40 FPS", "Alpha frame rate reaches the bridge while dragging")
+	check(host.alpha_fps.back() == 60 and main._menu_state().alpha_fps == 60 and menu._adjust_rows[454].label.text == "60 FPS", "Alpha frame rate reaches the bridge while dragging")
 	drag(menu, 454, 0.0)
 	var stored := ConfigFile.new()
 	check(host.alpha_fps.back() == 10 and stored.load(main.settings_path) == OK and stored.get_value("video", "alpha_fps") == 10, "Alpha frame rate persists on release at the 10 FPS minimum")
 	main._apply_alpha_fps(500)
-	check(host.alpha_fps.back() == 40, "Alpha frame rate is clamped to 40")
+	check(host.alpha_fps.back() == 60, "Alpha frame rate is clamped to 60")
 	video.geometry = 0
 	video._apply_geometry()
 	video.stereo_sbs = true

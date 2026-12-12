@@ -32,6 +32,9 @@ func apply() -> void:
 	var flashing := Time.get_ticks_msec() < flash_until
 	for button in menu._buttons:
 		var target := int(button.target)
+		if target == menu.VR_LOCK_GROUP:
+			button.base_color = menu.ACCENT if flashing else menu.TILE
+			continue
 		if target == menu.VR_SPACE_LOCK_ON:
 			button.base_color = menu.ACCENT if flashing else menu.SELECTED
 			_lock(button.node, button, Vector3(-0.12, 0, 0.004), 0.026)

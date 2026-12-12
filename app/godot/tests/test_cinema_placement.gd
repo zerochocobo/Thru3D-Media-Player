@@ -54,9 +54,11 @@ func run() -> void:
 	check(click(menu, Menu.SCREEN_CINEMA), "Cinema toggle is reachable by ray")
 	check(video.cinema.enabled and not main.view_follow.enabled, "Enabling cinema leaves follow mode")
 	check(video.screen_rotation == 0 and world(video).basis.y.is_equal_approx(Vector3.UP), "Cinema screen stands upright")
-	check(not menu._adjust_rows.has(452), "Cinema omits incompatible content-rotation control")
+	check(click(menu, Menu.SCREEN_ROTATION_GROUP) and not menu._adjust_rows.has(452), "Cinema omits incompatible content-rotation control")
+	check(click(menu, Menu.SCREEN_PLACEMENT_GROUP), "Return to cinema placement")
 	check(click(menu, Menu.SCREEN_CINEMA) and video.cinema.enabled, "Selecting On again keeps cinema enabled")
-	check(click(menu, Menu.SCREEN_CINEMA_OFF) and not video.cinema.enabled and menu._adjust_rows.has(452), "Off returns to free screen controls")
+	check(click(menu, Menu.SCREEN_CINEMA_OFF) and not video.cinema.enabled and click(menu, Menu.SCREEN_ROTATION_GROUP) and menu._adjust_rows.has(452), "Off returns to free screen controls")
+	check(click(menu, Menu.SCREEN_PLACEMENT_GROUP), "Return to free placement")
 	check(click(menu, Menu.SCREEN_CINEMA_OFF) and not video.cinema.enabled, "Selecting Off again keeps free mode")
 	check(click(menu, Menu.SCREEN_CINEMA) and video.cinema.enabled, "On restores cinema from free mode")
 	menu.dismiss()
@@ -169,7 +171,7 @@ func run() -> void:
 	video.set_screen_scale(5.0)
 	main._on_playback_adjustment("screen_distance", 3.0)
 	menu.dismiss(); menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
-	check(click(menu, Menu.ScreenLockMenu.SAVE) and main._flat_video_is_default(), "Set as default saves cinema placement and selected feedback")
+	check(click(menu, Menu.SCREEN_RECENTER_GROUP) and click(menu, Menu.ScreenLockMenu.SAVE) and main._flat_video_is_default(), "Set as default saves cinema placement and selected feedback")
 	menu.dismiss()
 	var saved := main._cinema_default(); var saved_size := main._flat_video_defaults()
 	check(saved_size.y == 5.0, "500 percent can be saved as the default")
@@ -223,7 +225,9 @@ func run() -> void:
 	main.settings_path = settings_path.get_base_dir(); main._set_cinema_mode(false); main._save_flat_video_defaults()
 	check(main._flat_video_defaults() == previous_view and main._cinema_default() == previous_mode, "Failed save rolls back both dimensions and mode/height")
 	main.settings_path = settings_path
-	menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS); click(menu, Menu.ScreenLockMenu.SAVE); menu.dismiss()
+	menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
+	check(click(menu, Menu.SCREEN_RECENTER_GROUP) and click(menu, Menu.ScreenLockMenu.SAVE), "Save free placement through recenter settings")
+	menu.dismiss()
 	main._set_cinema_mode(true); main._recenter()
 	check(not video.cinema.enabled, "Saving free mode then recentering restores free mode")
 	var before := world(video); video.set_screen_scale(60)
@@ -295,6 +299,8 @@ func run() -> void:
 
 func check_grid_scenes(main: Node3D, video: Node3D) -> void:
 	main.background = preload("res://scripts/app_background.gd").new()
+	# Let AppBackground._exit_tree finish pending scene loads when the test switches away.
+	root.add_child(main.background)
 	main.background._custom = GradientTexture2D.new()
 	main.rays.right_hand = [main.head_pose.origin, Vector3.FORWARD]
 	video.panel.show()

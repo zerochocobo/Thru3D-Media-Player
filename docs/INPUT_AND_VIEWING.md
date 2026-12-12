@@ -150,8 +150,14 @@ Open/reprocess admission counts only non-invalidated sessions and records fixed 
 
 ## 0.19.15 eyes, space lock and photos
 
-Space Pro Gestures / Eyes offers Show eye dot, off by default; held pinches still show a dot. A white disc/dot beneath grip-movable menus lets either hand pinch and drag, using the pinch-time gaze. It is not a distance slider or a general drag handle for browser windows, keyboards, PiP, books or the screen itself. Clock/battery panels require a pinch under eye control; other pointing modes keep hover behavior. Palm-swipe book turning is disabled for eye control, and hidden wands no longer show their tip effects.
+Space Pro Gestures / Eyes offers Show eye dot, off by default; held pinches still show a dot. A white disc/dot beneath grip-movable menus lets either hand pinch and drag, using the pinch-time gaze. The 0.19.16 controls below extend this behavior to browser windows and distance adjustment. Clock/battery panels require a pinch under eye control; other pointing modes keep hover behavior. Palm-swipe book turning is disabled for eye control, and hidden wands no longer show their tip effects.
 
 Eye selection can use recent gaze around finger-closing onset with bounded history/lookback; a premature pinch may select the previous target. Menu-only button assistance is constrained to the owning panel and does not reach through popups or snap web contents. Small-button smoothing is scoped separately from sliders/large surfaces; the drawn pointer is not moved onto a button center. Space Pro user-worn testing covered an earlier build; later two-hand handle, clock, page-turn and page-dot refinements are not the same acceptance claim.
 
 VR playback Screen settings add Lock distance 0.3–3 m (default 1 m); shorter values increase space-lock sensitivity to head movement. AI-passthrough VR space-lock/manual-stereo-focus handling is corrected. Single-layout 180/fisheye/360 photos hide hands/controllers/rays until menus or magnifier are open; flat/other layouts keep their scope. Panorama focus in Photo wall/Memory fragments immediately hides other thumbnails during transition/loading, and side previews hide their row. Hardware-to-software decoder transitions discard stale failed frames rather than aborting the whole session. Source/local checks do not establish every headset's visual or timing acceptance.
+
+## 0.19.16 pinch, drag and rotation
+
+With eye control on Space Pro, pinch and move a hand forward or back to adjust flat-screen distance or immersive depth. Pinch the white handle to move a panel or change its distance. Two hands can scale the video. Hand tracking, head pointing and mouse input can also use the handle on movable panels and floating web windows. The browser handle disappears when gestures are locked. Gaze, head and mouse tooltips wait briefly and leave covered buttons clickable.
+
+Grip-based wrist rotation is opt-in for flat 2D videos and photos. Stereo content stays upright. The standalone library opens 2 m away unless a distance was saved.

@@ -1,0 +1,9 @@
+{
+  "file": "models/source/matte_lite_h4_u8.onnx",
+  "sha256": "1c32a9d785576af68c9c191da976b680642c4f2fb6186d5f87da6cbc555871f9",
+  "mnn": "models/source/matte_lite_h4.mnn",
+  "mnn_sha256": "5ed65a208cfc19074cac5cf29b341b2b1a907c8e49ea1bb505d8c4dba82d28ef",
+  "mnn_bytes": 7705064,
+  "asset": "rvm-mnn/rvm_lite.mnn",
+  "license": "GPL-3.0 (encoder weights start from RVM's)"
+}

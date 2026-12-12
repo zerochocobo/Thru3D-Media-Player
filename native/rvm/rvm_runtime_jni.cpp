@@ -63,7 +63,8 @@ bool stereo_batch() {
     return enabled;
 }
 
-// "fast": distilled narrow-decoder RVM (default); "quality": the fused upstream network.
+// "fast": distilled narrow-decoder RVM (default); "lite": the single-frame net the user can choose
+// (matte_model.gd); "quality": the fused upstream network.
 const char* model_asset(const std::string& model) {
 #if QUEST_RVM_DISTILL_AB
     // Pin the arm across all runtime, readiness and cache queries until the next process.
@@ -74,6 +75,8 @@ const char* model_asset(const std::string& model) {
     if (candidate && model == "fast") return "rvm-mnn/rvm_candidate.mnn";
 #endif
     if (model == "fast") return "rvm-mnn/rvm.mnn";
+    // The single-frame net of research/matte_net behind the recurrent model's inputs and outputs (wrap.py).
+    if (model == "lite") return "rvm-mnn/rvm_lite.mnn";
 #if QUEST_DIAGNOSTIC_MODELS
     if (model == "quality") return "rvm-mnn/rvm_quality.mnn";
 #endif

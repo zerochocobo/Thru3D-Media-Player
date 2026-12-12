@@ -36,6 +36,15 @@ internal object RvmNative {
     @JvmStatic external fun zeroCopySupport(): Int
     /** Stereo display Alpha runs both eyes as one batch-2 inference; zero-copy bridges then stack their buffers. */
     @JvmStatic external fun stereoBatch(): Boolean
+    /** Motion between the pictures of consecutive masks (native/rvm/mask_motion_jni.cpp, MaskMotionFields);
+     * width and height: the model's input, multiples of 4. 0 when it cannot be made. */
+    @JvmStatic external fun maskMotionCreate(width: Int, height: Int): Long
+    @JvmStatic external fun maskMotionDestroy(handle: Long)
+    /** Float32 CHW model inputs of a finished mask (one eye: left twice); true when [out] (2 x width / 4 by
+     * height / 4 two-byte pixels) holds where this picture was in the one before it. */
+    @JvmStatic external fun maskMotionField(handle: Long, left: ByteBuffer, right: ByteBuffer, eyes: Int, restart: Boolean, out: ByteBuffer): Boolean
+    /** The same from the hardware buffers matting on the GPU read (one stacked buffer for the batch of two). */
+    @JvmStatic external fun maskMotionFieldBuffers(handle: Long, left: Long, right: Long, eyes: Int, restart: Boolean, out: ByteBuffer): Boolean
     /** Where the matting model runs (the user's setting, by default the chip: matte_backend.gd,
      * set_matte_backend): CPU threads instead of the GPU, for video and web sessions started afterwards. A
      * running session keeps its own. Still photos stay on the GPU. */
@@ -63,7 +72,7 @@ internal object RvmNative {
         return !fp32
     }
     /** Compile/tune once into the cache; returns {"profile_key","prepare_ms","gpu_ops"}. */
-    /** "fast" (distilled, default) or "quality"; applies to GPU runtimes prepared afterwards. */
+    /** "fast" (distilled, default), "lite" (single-frame) or "quality"; applies to runtimes prepared afterwards. */
     @JvmStatic external fun selectGpuModel(model: String)
     @JvmStatic external fun gpuCachePath(assets: android.content.res.AssetManager, profile: String, model: String): String
     @JvmStatic external fun warmupGpu(assets: android.content.res.AssetManager, profile: String, model: String): String

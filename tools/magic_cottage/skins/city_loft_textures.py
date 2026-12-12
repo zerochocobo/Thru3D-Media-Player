@@ -1,4 +1,4 @@
-"""Surface textures for the city loft skin: board-formed concrete, pale oak boards, a patterned
+"""Surface textures for the city loft skin: board-formed concrete, pale oak boards, a twill
 rug and a boucle weave. Writes build/magic-cottage-design/skins/city_loft/*.jpg for pack_workshop.gd."""
 from pathlib import Path
 
@@ -66,29 +66,13 @@ def boards(rng):
 
 
 def rug(rng):
-    """A flat-woven rug: one striped ribbon wandering in quarter turns over a cream ground.
-    Every cell of 0.28 m holds two quarter circles about opposite corners, and every ribbon crosses
-    a cell edge at its middle with the same stripes either way, so the pattern runs unbroken across
-    cells and across the texture's own edges in both directions."""
+    """Yarn-dyed wool with a fine diagonal twill and broad flecks in the nap."""
     y, x = np.mgrid[0:SIZE, 0:SIZE]
-    cells = 4
-    cell = SIZE // cells
-    fx, fy = (x % cell + 0.5) / cell, (y % cell + 0.5) / cell
-    turned = (rng.random((cells, cells)) < 0.5)[(y // cell) % cells, (x // cell) % cells]
-    fx = np.where(turned, 1 - fx, fx)
-    # Distance from the ribbon's centre line: arcs of radius half a cell about two opposite corners.
-    off = np.minimum(np.abs(np.hypot(fx, fy) - 0.5), np.abs(np.hypot(1 - fx, 1 - fy) - 0.5))
-    cream = np.array([0.86, 0.82, 0.73])
-    rust, teal, mustard = np.array([0.72, 0.42, 0.26]), np.array([0.36, 0.52, 0.53]), np.array([0.82, 0.68, 0.38])
-    rgb = np.empty((SIZE, SIZE, 3), np.float32)
-    rgb[:] = cream
-    rgb[off < 0.185] = teal
-    rgb[off < 0.135] = cream
-    rgb[off < 0.105] = rust
-    rgb[off < 0.030] = mustard
-    weave = 0.5 + 0.5 * np.sin(x * np.pi / 4) * np.sin(y * np.pi / 4)
-    nubs = stretch(soft(rng.random((SIZE, SIZE)), 1.6))
-    return rgb * (0.96 + (weave[..., None] - 0.5) * 0.10 + (nubs[..., None] - 0.5) * 0.20)
+    twill = np.sin((x + y * 2) * np.pi / 8) * np.sin(y * np.pi / 2)
+    flecks = stretch(soft(rng.random((SIZE, SIZE)), (2, 8)))
+    nap = stretch(soft(rng.random((SIZE, SIZE)), (0.7, 1.2)))
+    tone = 0.75 + twill * 0.071 + (flecks - 0.5) * 0.15 + (nap - 0.5) * 0.23
+    return tone[..., None] * np.array([1.00, 0.96, 0.92])
 
 
 def boucle(rng):

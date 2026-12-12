@@ -134,6 +134,25 @@ func _press_lookback() -> void:
 		and minute.max_press_shift > 15.0, "The minute logs the lookback, the onset and the shift (%s)" % [minute])
 	tracked_step(model, pointer, hand, action, b, false)
 
+	# The eyes were beside the button as the fingers closed and hopped onto it: it lit up, and the
+	# click is its. With the earlier gaze on a control too, the earlier one still wins.
+	for on_b in [true, false]:
+		model = gaze(Gaze.ON | Gaze.SYSTEM_PINCH)
+		model.lands = func(_hand: String, ray: Array) -> bool: return angle(ray[1], b) < 1.0 or (not on_b and angle(ray[1], a) < 1.0)
+		pointer = Hand.new()
+		hand = lap_hand(Vector3(0.15, 0.85, -0.05), 0.8)
+		for i in 30: tracked_step(model, pointer, hand, action, a, false)
+		shape(hand, Vector3(0.15, 0.85, -0.05), 0.3)
+		for i in 4: tracked_step(model, pointer, hand, action, a, false)
+		for i in 4: tracked_step(model, pointer, hand, action, b, false)
+		event = tracked_step(model, pointer, hand, action, b, true)
+		if on_b:
+			expect(event.pressed and angle(pointer.ray[1], b) < 1.0, "Nothing where the eyes were, a control where they are: the click is the lit control's (%.1f)" % angle(pointer.ray[1], b))
+			expect(model.snapshot().minute.press_kept == 1 and model.snapshot().minute.press_lookbacks == 0, "and the minute counts it")
+		else:
+			expect(event.pressed and angle(pointer.ray[1], a) < 1.0, "A control where the eyes were still takes the click")
+		tracked_step(model, pointer, hand, action, b, false)
+
 	# Eyes on B before the fingers start closing: B, as it always was.
 	shape(hand, Vector3(0.15, 0.85, -0.05), 0.8)
 	for i in 30: tracked_step(model, pointer, hand, action, b, false)

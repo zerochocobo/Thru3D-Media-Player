@@ -1,10 +1,11 @@
 shader_type spatial;
 // Clears the eye buffer to transparent black where the compositor video layer shows through.
-// Reverse subtract of opaque white gives zero colour and alpha over any background, opaque or not.
+// Keep premultiplied colour and alpha together where the screen fades into the scenery.
 // Drawn first among transparent objects. It writes depth: a scene's glows, glass and other blended
 // surfaces behind the screen are drawn later and would otherwise land on the hole, over the video.
 // Menus and anything else in front are nearer and still cover it.
-render_mode unshaded, blend_sub, cull_disabled, depth_draw_always, shadows_disabled, fog_disabled;
+render_mode unshaded, blend_mul, cull_disabled, depth_draw_always, shadows_disabled, fog_disabled;
+#include "res://shaders/screen_edge.gdshaderinc"
 
 // Surface UV rectangle to clear; the rest of the mesh stays (a photo's soft edge drawn beside it).
 uniform vec4 keep_rect = vec4(0.0, 0.0, 1.0, 1.0);
@@ -27,6 +28,8 @@ void fragment() {
 		vec2 content_uv = video_geometry == 0 ? (UV - content_rect.xy) / content_rect.zw : UV;
 		if (outside_alignment(aligned_eye_uv(eye_uv(content_uv, media_direction)))) { discard; }
 	}
-	ALBEDO = vec3(1.0);
-	ALPHA = 1.0;
+	float keep = video_geometry == 0 ? 1.0 - screen_coverage(UV) : 0.0;
+	if (keep >= 1.0) { discard; }
+	ALBEDO = vec3(keep);
+	ALPHA = keep;
 }

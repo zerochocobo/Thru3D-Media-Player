@@ -125,6 +125,9 @@ func save_settings(settings: ConfigFile) -> void:
 		if not directory_track.is_empty() and pair[0] not in ["mode", "volume"]: continue
 		settings.set_value("audio_player", pair[0], pair[1])
 
+func allows_scene_music() -> bool:
+	return focused and not video_active and paused and _preview_token == 0
+
 func video_blocks_audio() -> bool: return video_active and not play_during_video
 
 func blocked() -> bool: return paused or video_blocks_audio() or not focused or _preview_token > 0

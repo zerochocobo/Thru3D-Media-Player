@@ -74,7 +74,7 @@ func run() -> void:
 	main._on_playback_adjustment("screen_scale", 150.0)
 	main._save_playback_adjustments()
 	menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
-	check(click(menu, Menu.SCREEN_SET_DEFAULT), "Ray and trigger can save the visible default button")
+	check(click(menu, Menu.SCREEN_RECENTER_GROUP) and click(menu, Menu.SCREEN_SET_DEFAULT), "Ray and trigger can open recenter settings and save the current setup")
 	check(main._flat_video_defaults().is_equal_approx(Vector2(1.0, 1.5)), "Explicit save stores distance and size together")
 	check(main._menu_state().screen_is_default, "Saved combination is visibly selected")
 	menu.dismiss()
@@ -117,7 +117,7 @@ func run() -> void:
 	check(is_equal_approx(video.screen_scale, 2.1), "Internal placement without reset preserves current scale")
 	video.geometry = 1; video.set_screen_distance(3); video.set_screen_scale(2)
 	menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
-	check(not menu._buttons.any(func(button): return button.target == Menu.SCREEN_SET_DEFAULT), "Immersive settings omit the flat-only button")
+	check(not menu._buttons.any(func(button): return button.target in [Menu.SCREEN_RECENTER_GROUP, Menu.SCREEN_SET_DEFAULT]), "Immersive settings omit the flat-only recenter group")
 	menu.dismiss(); main._on_playback_adjustment("screen_set_default", true)
 	main._on_system_recentered()
 	check(pair(video) == Vector2(3, 2) and main._flat_video_defaults().is_equal_approx(Vector2(1.0, 1.5)), "Immersive recenter and save cannot change the flat pair or defaults")
@@ -132,6 +132,7 @@ func run() -> void:
 	video._apply_geometry(); main._place_screen(true)
 	menu.toggle(); menu._activate(Menu.SCREEN_SETTINGS)
 	check(click(menu, Menu.SLIDER_RESET_BASE + 450) and click(menu, Menu.SLIDER_RESET_BASE + 451), "Existing per-slider resets restore factory dimensions")
+	check(click(menu, Menu.SCREEN_RECENTER_GROUP), "Return to recenter settings")
 	# Saved settings is one side of a two-way choice: picking it again while chosen does nothing, so new
 	# values are saved by going through Latest settings.
 	check(pair(video).is_equal_approx(Vector2(2, 1)) and click(menu, Menu.SCREEN_AUTO_DEFAULT) and click(menu, Menu.SCREEN_SET_DEFAULT), "Factory values can be saved as the default pair: " + str(pair(video)))

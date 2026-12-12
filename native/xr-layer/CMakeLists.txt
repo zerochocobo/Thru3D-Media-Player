@@ -6,5 +6,5 @@ target_compile_options(quest_video_layer PRIVATE -Wall -Wextra -Werror)
 # Khronos headers only: Godot's own loader provides every function through xrGetInstanceProcAddr.
 target_include_directories(quest_video_layer PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/openxr/include"
     "${CMAKE_CURRENT_LIST_DIR}/gdextension")
-target_link_libraries(quest_video_layer PRIVATE GLESv3 EGL android log nativewindow)
+target_link_libraries(quest_video_layer PRIVATE GLESv3 EGL android log nativewindow dl)
 target_link_options(quest_video_layer PRIVATE "-Wl,-z,max-page-size=16384")

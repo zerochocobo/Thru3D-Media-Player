@@ -1091,6 +1091,30 @@ func draw_resize_handles(hover_only: bool = false) -> void:
 	for button in _buttons.slice(first_grip): _bend_node(button.node)
 func end_drag() -> void:
 	drag.clear(); title_move.cancel()
+## Where the dot that moves this window rests (eye_move_handle.gd), in this window's space: under
+## the page and the bar below it, so it is there with the toolbar hidden too. None on a cinema screen.
+const MOVE_DOT_GAP := 0.08
+func move_dot_point() -> Variant:
+	if on_screen() or selecting or not is_visible_in_tree(): return null
+	var rect := page_rect()
+	var low := rect.position.y
+	if effect_controls and effect_controls.is_visible_in_tree():
+		var inverse := global_transform.affine_inverse()
+		for item in effect_controls._buttons + effect_controls._ray_blockers:
+			var node: Variant = item.get("node")
+			if not is_instance_valid(node) or not (node is Node3D) or not node.is_visible_in_tree(): continue
+			var frame: Transform3D = inverse * node.global_transform
+			var half: Vector2 = item.rect.size / 2
+			for corner in [Vector2(-1, -1), Vector2(1, -1)]:
+				low = minf(low, (frame * Vector3(corner.x * half.x, corner.y * half.y, 0)).y)
+	return Vector3(rect.get_center().x, low - MOVE_DOT_GAP, 0.0)
+## The dot was pinched: the window moves as by its title bar.
+func begin_dot_move(hand: String, origin: Vector3, direction: Vector3, point: Vector3) -> bool:
+	if on_screen() or not drag.is_empty(): return false
+	browser.focus_window(window_id)
+	if not title_move.begin(hand, "trigger", ray_pose(origin, direction), [move_target("browser")], point, head()): return false
+	drag = {"hand": hand, "kind": MOVE, "dot": true}
+	return true
 func dismiss() -> void:
 	depth_choices.reset(); depth_settings = false; picture_settings = false
 	selecting = false; end_drag(); super()
@@ -1173,7 +1197,8 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		if peer.drag.get("hand", "") != hand: continue
 		if not tracked or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.00001: peer.end_drag(); return
 		if peer.drag.kind == MOVE:
-			peer.title_move.update(ray_pose(origin, direction), peer.head(), null)
+			# main.gd: the hand went toward or away from the head, and the window goes nearer or further.
+			peer.title_move.update(peer.title_move.capture.last_pose if peer.drag.get("depth", false) else ray_pose(origin, direction), peer.head(), null)
 			if peer.title_move.capture.is_empty(): peer.end_drag()
 			return
 		if peer.drag.kind == SELECT:

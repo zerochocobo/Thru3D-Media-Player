@@ -97,7 +97,7 @@ func _run() -> void:
 		await process_frame
 		if ranged.extra_cull_margin > 1000.0 or hidden.visible: saw_wide = true
 		if lamp.is_visible_in_tree() and lamp.layers != 0: saw_lamp = true
-		if sparks.multimesh.visible_instance_count != 0: saw_sparks = true
+		if sparks.multimesh.visible_instance_count == 1: saw_sparks = true
 		if not Warmup.covering(scene):
 			released = true
 			break
@@ -109,7 +109,7 @@ func _run() -> void:
 	_check(is_equal_approx(ranged.extra_cull_margin, 2.0) and is_equal_approx(ranged.visibility_range_end, 12.0), "Culling comes back")
 	_check(not hidden.visible, "Hidden parts are hidden again")
 	_check(saw_lamp and not night.visible, "Parts under a hidden parent are drawn once, and the parent is hidden again")
-	_check(saw_sparks and sparks.multimesh.visible_instance_count == 0, "An empty multimesh draws its instances once, then shows none again")
+	_check(saw_sparks and sparks.multimesh.visible_instance_count == 0, "An idle multimesh draws one instance, then shows none again")
 	_check(warmup.warmed("test_scene"), "The scene is remembered as warmed")
 
 	var again := Node3D.new()

@@ -8,7 +8,7 @@ extends Node
 const Files := preload("res://scripts/co_watch/scene_files.gd")
 const VERSION := 1
 const JOURNAL := "user://co_watch/visit.json"
-const BUILTIN: Array[String] = ["cinema", "private_beach", "magic_cottage", "belfast", "morning", "night", "dark", "passthrough"]
+const BUILTIN: Array[String] = ["cinema", "private_beach", "magic_cottage", "christmas_cabin", "belfast", "morning", "night", "dark", "passthrough"]
 ## Settings that belong to the scene. Seats, viewing positions, brightness, the wand and the
 ## weather stay each viewer's own.
 const SETTINGS := {
@@ -587,7 +587,7 @@ static func _copy_pose(library: Object, item: String, sha: String, from: String)
 ## scene is built again with the room's settings.
 func _show(id: String) -> void:
 	var scenery: Node = app.scenery
-	if str(app.background.choice) == id and id in ["cinema", "private_beach", "magic_cottage"]:
+	if str(app.background.choice) == id and id in ["cinema", "private_beach", "magic_cottage", "christmas_cabin"]:
 		scenery.select("global", "dark")
 		await _settled(func() -> bool: return str(app.background.choice) == "dark")
 	scenery.select("global", id)

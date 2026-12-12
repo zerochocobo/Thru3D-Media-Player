@@ -17,9 +17,22 @@ func run() -> void:
 				for following in [false, true]: orbit(hand, head_basis, grab, following)
 	repeated_grabs()
 	vertical_limits()
+	wrist_angles()
 	for failure in failures: push_error(failure)
 	print("Grip upright: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+func wrist_angles() -> void:
+	var move := Move.new()
+	var frame := Basis.from_euler(Vector3(0.2, -0.5, 0.4))
+	for pitch in [0.0, 0.6, -0.9, PI / 2, -PI / 2]:
+		var start := frame * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, deg_to_rad(179.9))
+		move.capture = {"upright_basis": frame, "pose": Transform3D(start, Vector3.ZERO)}
+		for yaw in [0.0, 0.55, -1.7] if absf(pitch) < 1 else [0.0]:
+			for degrees in [0.0, 0.15, -0.25, 17.5, -130.0]:
+				var basis := frame * Basis(Vector3.UP, yaw) * frame.transposed() * start * Basis(Vector3.FORWARD, deg_to_rad(degrees))
+				move.capture.last_pose = Transform3D(basis, Vector3.ZERO)
+				check(absf(move.wrist_turn() - degrees) < 0.001, "Tilt excludes panning at elevated aim and crosses the roll seam smoothly")
 
 func orbit(hand: String, head_basis: Basis, grab: Vector3, following: bool) -> void:
 	var head := Transform3D(head_basis, Vector3(0.2, 1.6, -0.3))

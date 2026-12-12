@@ -18,7 +18,8 @@ func run() -> void:
 	var menu := Menu.new(); menu.state_provider = func(): return state
 	camera.add_child(menu); menu.set_process(false); menu.visible = true
 	menu.position = Vector3(0,-0.5,-1.5)
-	menu.section = 1; menu._adjustment = "screen"
+	menu._activate(Menu.SCREEN_SETTINGS)
+	menu._activate(Menu.SCREEN_SHAPE_GROUP)
 	for language in ["zh","zh_Hant","en","ja"]:
 		Menu.I18n.use(language)
 		for cinema in [false,true]:

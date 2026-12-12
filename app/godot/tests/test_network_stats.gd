@@ -146,6 +146,20 @@ func run() -> void:
 	drive.step(14001, {"cache_speed": "9000000"}, true, 0, link, func(): return {})
 	drive.step(15001, {"cache_speed": "9000000"}, true, 0, link, func(): return {"bytes": sent + 500000.0, "rate": 500000.0})
 	check(drive.meter == "proxy" and is_equal_approx(drive.peak, 1250000.0) and drive.rated == 13 and drive.summary(false).meter == "proxy", "A second without the proxy's reading is a gap; mpv's rate does not become the proxy's peak")
+	# How mpv asks the proxy, the container and the MP4 interleave check go into the record.
+	var asked := Stats.new()
+	asked.begin("medialib://1/a", {"type": "server"})
+	for second in 6:
+		asked.step(second * 1000 + 1, {"cache_speed": "1000000", "file_format": "mov,mp4,m4a,3gp,3g2,mj2"}, true, 0, link,
+			func(): return {"bytes": 1000000.0 * (second + 1), "rate": 1000000.0, "interleave": "noninterleaved_tracks",
+				"requests": {"requests": 40.0 + second, "back_jumps": 12.0, "back_bytes": 30000000.0}})
+	var asked_record := asked.summary(false)
+	check(asked_record.format == "mov,mp4,m4a,3gp,3g2,mj2" and asked_record.interleave == "noninterleaved_tracks"
+		and int(asked_record.requests.requests) == 45 and int(asked_record.requests.back_jumps) == 12 and int(asked_record.requests.back_bytes) == 30000000,
+		"The record says how mpv asked the proxy for the file, its container and the interleave check")
+	asked.samples = 0 # Keeps this file out of the record counts checked below.
+	asked.begin("medialib://1/b", {"type": "server"})
+	check(not asked.summary(false).has("requests") and not asked.summary(false).has("format"), "The next file starts without them")
 	# The proxy asked the drive and waits for an answer while buffered video keeps playing.
 	var slow := Stats.new()
 	slow.begin("cloud://1/a.mkv", {})
