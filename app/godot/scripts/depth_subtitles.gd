@@ -1,6 +1,7 @@
 extends Node3D
 ## Presentation only. The existing subtitle controller still owns cues, timing, styles and tracks.
 ## A separate label/bitmap surface keeps the original flat/immersive layouts and preferences intact.
+const Style := preload("res://scripts/subtitle_style.gd")
 const Canvas := preload("res://scripts/flat_subtitle_canvas.gd")
 const Layer := preload("res://scripts/video_layer.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
@@ -80,7 +81,7 @@ func sync() -> void:
 		return
 	active = true
 	var source: Label3D = video.caption
-	var pose: Transform3D = video.subtitle_transform()
+	var pose: Transform3D = video.flat_subtitle_plane()
 	var screen: Vector2 = video._flat.size
 	var top: float = lower_edge(screen, video.screen_rotation) - 0.015 * video.screen_scale
 	var texture: Texture2D = video.bitmap_subtitles.texture
@@ -92,7 +93,7 @@ func sync() -> void:
 	elif texture and rect is Vector4 and video.material.get_shader_parameter("bitmap_subtitle_enabled") == true: next_kind = "bitmap"
 	var source_key: Array = [source.font]
 	for field in Canvas.FIELDS: source_key.append(source.get(field))
-	var next_key := [next_kind, source_key, texture, rect, rotation, pose, screen, top, source.pixel_size]
+	var next_key := [next_kind, source_key, texture, rect, rotation, pose, screen, top, source.pixel_size, video.subtitle_backdrop]
 	if next_key != _key:
 		_key = next_key
 		prepared = false # No old cue or old pose may hide the current fallback before submission.
@@ -107,9 +108,12 @@ func sync() -> void:
 			text.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 		text.pixel_size = source.pixel_size
 		# Top alignment grows down; reserve the enlarged outline above the glyph box as well.
-		var text_top := top - (source.outline_size + 1) * source.pixel_size
+		var padding := Style.BACKDROP_PADDING * source.font_size * source.pixel_size if video.subtitle_backdrop else Vector2.ZERO
+		var text_top := top - (source.outline_size + 1) * source.pixel_size - padding.y
 		text.global_transform = Transform3D(pose.basis, pose * Vector3(0, text_top, 0.01))
-		_clear_ground(text,text.get_aabb())
+		var bounds := text.get_aabb()
+		var margin := Vector3(padding.x, padding.y, 0)
+		_clear_ground(text, AABB(bounds.position - margin, bounds.size + 2.0 * margin))
 	elif kind == "bitmap":
 		var extent := Vector2(rect.z, rect.w) * screen
 		if rotation in [90, 270]: extent = Vector2(extent.y, extent.x)
@@ -141,16 +145,19 @@ func _clear_ground(surface: Node3D,bounds: AABB) -> void:
 
 func commit(submitted: bool) -> void:
 	var on_layer := active and prepared and submitted
+	var eye: int = video.effective_subtitle_eye()
 	text.visible = active and kind == "text"
-	var shown_faded := text.visible and not on_layer and _fade_text()
+	var shown_faded := text.visible and not on_layer and _fade_text(eye)
 	if faded and not shown_faded: faded.visible = false
-	text.layers = 0 if on_layer or shown_faded else 1
+	text.layers = 0 if on_layer or shown_faded or eye != 0 or video.subtitle_backdrop else 1
 	bitmap.visible = active and kind == "bitmap" and not on_layer
 	hole.visible = on_layer
+	if bitmap.visible: bitmap.material_override.set_shader_parameter("subtitle_eye", eye)
+	if hole.visible: hole.material_override.set_shader_parameter("subtitle_eye", eye)
 
-## Semi-transparent eye-buffer text is drawn from its canvas, faded as one layer.
-func _fade_text() -> bool:
-	if text.modulate.a >= 1.0: return false
+## The below-screen fallback uses the same capture as the subtitle layer.
+func _fade_text(eye: int) -> bool:
+	if not FadedCaption.needs_canvas(text, eye, video.subtitle_backdrop): return false
 	if not canvas:
 		canvas = Canvas.new()
 		add_child(canvas)
@@ -159,7 +166,7 @@ func _fade_text() -> bool:
 		text.add_child(faded)
 		Facing.apply(faded.material_override, not text.no_depth_test)
 	# The layer path's image limit: alternating limits would recapture the canvas every frame.
-	return faded.show_caption(text, canvas, video.video_layer.runtime_image_size if video.video_layer else Vector2i.ZERO)
+	return faded.show_caption(text, canvas, video.video_layer.runtime_image_size if video.video_layer else Vector2i.ZERO, eye, video.subtitle_backdrop)
 
 func layer_extras(origin: XROrigin3D) -> Array:
 	prepared = false
@@ -180,7 +187,7 @@ func layer_extras(origin: XROrigin3D) -> Array:
 		if not canvas:
 			canvas = Canvas.new()
 			add_child(canvas)
-		if not canvas.request(text, layers.runtime_image_size): return []
+		if not canvas.request_layer(text, layers.runtime_image_size, video.effective_subtitle_eye(), video.subtitle_backdrop): return []
 		if _uploaded_version != canvas.version:
 			if not video._copy_subtitle_canvas(canvas.viewport):
 				video._subtitle_layer_failed = true

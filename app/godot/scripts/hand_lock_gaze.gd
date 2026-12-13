@@ -9,8 +9,10 @@ const HELD_SECONDS := 0.5
 const SHOWN_SECONDS := 4.0
 ## The eyes may leave the mark this long (a blink, a stray sample) without losing the hold.
 const GRACE := 0.25
-const DISTANCE := 0.58
-const HEIGHT := 0.15
+## Keep the old eye distance and hit size, clear of the picture centre and subtitles.
+const DISTANCE := 0.60
+const SIDE := deg_to_rad(28.0)
+const DOWN := deg_to_rad(20.0)
 const APART := deg_to_rad(10.0)
 var target := Transform3D.IDENTITY
 var shown := false
@@ -41,9 +43,10 @@ func offer(ray: Variant, head: Transform3D, scale: float) -> void:
 		_left = SHOWN_SECONDS
 		return
 	var basis := head.basis.orthonormalized()
-	var place := Vector3(0, -HEIGHT, -DISTANCE)
-	if ray != null and (basis * place).angle_to(ray[1]) < APART: place.y = HEIGHT
-	target = Transform3D(basis, head.origin + basis * place * scale)
+	var place := Vector3.FORWARD.rotated(Vector3.RIGHT, -DOWN).rotated(Vector3.UP, -SIDE) * (DISTANCE * scale)
+	if ray != null and (head.origin + basis * place - ray[0]).angle_to(ray[1]) < APART:
+		place.x = -place.x
+	target = Transform3D(basis * Basis.looking_at(place), head.origin + basis * place)
 	cursor = target.origin
 	shown = true; _left = SHOWN_SECONDS
 	_since_pinch = INF; _armed.clear(); hit = false; _off = INF

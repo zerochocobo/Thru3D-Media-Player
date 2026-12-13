@@ -301,6 +301,7 @@ func _test_arch_reset_and_corners() -> void:
 			"The largest picture stays under the roof of %s" % id, [w.film_size, w.film_pose.origin])
 		main._on_setting_changed("cottage_reset", true)
 		main._sync_cinema_screen()
+		_check_web_ambience(w.vista.audio, id)
 	w.set_style("")
 	await _wait_for_room()
 	main._sync_cinema_screen()
@@ -308,3 +309,18 @@ func _test_arch_reset_and_corners() -> void:
 		"Returning from the study restores the observatory's own measured opening")
 	check(w.film_pose.is_equal_approx(film.HOME) and film.at_arch_depth and is_equal_approx(w.film_size.x, 4.5), "Back in the attic the screen is at its arch again", w.film_pose.origin)
 	main._reset_picture()
+
+func _check_web_ambience(audio: Node, id: String) -> void:
+	var uri: String = main.video.local_uri
+	main.video.local_uri = ""
+	var web: RefCounted = main.recent_menu.web_browser
+	web.opened = true
+	web.data = {"active": true, "playing": false}
+	main._tick_cottage(.5)
+	check(audio._enabled and audio._voices[0].playing, "An idle page allows ambience in " + id)
+	web.data.playing = true
+	main._tick_cottage(.5)
+	check(not audio._enabled and not audio._voices.any(func(voice): return voice.playing), "Web playback silences " + id)
+	web.close()
+	main.video.local_uri = uri
+	main._tick_cottage(.02)

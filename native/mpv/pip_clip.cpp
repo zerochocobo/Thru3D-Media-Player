@@ -49,12 +49,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_vrpassthroughplayer_plugin_PipCli
     jintArray flags,jfloatArray recipe,jobjectArray planes,jintArray rows,jintArray strides,jobject cancelled) {
     try {
         if(!flags||!recipe||!pictures||!planes||!rows||!strides||env->GetArrayLength(flags)!=6||env->GetArrayLength(pictures)>3||
-           env->GetArrayLength(recipe)>108||env->GetArrayLength(recipe)%36||env->GetArrayLength(planes)!=3||env->GetArrayLength(rows)!=3||env->GetArrayLength(strides)!=3)return false;
+           !quest::pipshot::valid_recipe_length(env->GetArrayLength(recipe))||env->GetArrayLength(planes)!=3||env->GetArrayLength(rows)!=3||env->GetArrayLength(strides)!=3)return false;
         Bitmap main(env,source);const int w=main.image.width,h=main.image.height;
         if(w>3840||h>3840||w%4||h%4)return false;
         jint mode[6],row[3],stride[3];env->GetIntArrayRegion(flags,0,6,mode);env->GetIntArrayRegion(rows,0,3,row);env->GetIntArrayRegion(strides,0,3,stride);
         std::vector<float> parameters(env->GetArrayLength(recipe));env->GetFloatArrayRegion(recipe,0,jsize(parameters.size()),parameters.data());
-        std::vector<quest::pipshot::Window> windows;for(size_t i=0;i<parameters.size();i+=36)windows.emplace_back(parameters.data()+i);
+        std::vector<quest::pipshot::Window> windows;for(size_t i=0;i<parameters.size();i+=quest::pipshot::stride)windows.emplace_back(parameters.data()+i);
         std::vector<std::unique_ptr<Bitmap>> locks;std::vector<quest::pipshot::Image> images;std::vector<jobject> refs;
         // Local refs are automatically reclaimed on return; Bitmap locks unwind before then.
         for(jsize i=0;i<env->GetArrayLength(pictures);++i){refs.push_back(env->GetObjectArrayElement(pictures,i));locks.emplace_back(std::make_unique<Bitmap>(env,refs.back()));images.push_back(locks.back()->image);}

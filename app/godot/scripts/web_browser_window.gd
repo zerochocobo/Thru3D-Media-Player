@@ -88,6 +88,13 @@ var _floating_pose := Transform3D.IDENTITY
 # Cinema mode: the page fills the far screen while its controls float near the viewer,
 # placed once like the cinema playback bar and left in place as the head turns.
 const CinemaMenuLayout := preload("res://scripts/environments/cinema_menu_layout.gd")
+const CINEMA_IDLE_MS := 3000
+enum CinemaView { PAGE, VIDEO, FULLSCREEN }
+var _cinema_hide_at := 0
+var _cinema_view := CinemaView.PAGE
+var _floating_toolbar := true
+## Main owns the grip drag. InterfaceMove.cancel() clears this same dictionary.
+var grip_capture := {}
 var _near_pose: Variant = null
 var _near_applied: Variant = null
 ## Recentering puts the controls back in front once; entering the screen otherwise reuses the remembered place.
@@ -141,7 +148,44 @@ func _ready() -> void:
 	effect_controls.composition_changed.connect(func(): composition_changed.emit())
 	effect_controls.composition_layout_changed.connect(func(): composition_layout_changed.emit())
 func page_input_blocked() -> bool: return depth.matte and not selecting
-func chrome_hidden() -> bool: return not on_screen() and (not toolbar_shown or page_input_blocked())
+func chrome_hidden() -> bool: return not toolbar_shown or (page_input_blocked() and not on_screen())
+
+func cinema_toolbar_required() -> bool:
+	# The start page, history and tab list live on the near panel itself.
+	return browser.start_page.active(window_id) or browser.overlay_open(window_id) \
+		or (browser.focused_window == window_id and browser.menu.system_text_input.active("web_browser"))
+
+func touch_cinema_toolbar(now: int) -> void:
+	_cinema_hide_at = now + CINEMA_IDLE_MS
+
+func _open_cinema_toolbar() -> void:
+	toolbar_shown = true
+	_cinema_view = CinemaView.PAGE
+	touch_cinema_toolbar(Time.get_ticks_msec())
+
+func _cinema_busy() -> bool:
+	return not drag.is_empty() or not grip_capture.is_empty() or not depth_choices.capture.is_empty() \
+		or depth_settings or picture_settings or selecting or picking or browser.keyboard_visible(window_id) \
+		or browser.prompts.logins_window == window_id or browser.dialog_open(window_id) \
+		or (browser.handoff and browser.owns_handoff(self, browser.handoff_context)) \
+		or (effect_controls and (effect_controls.has_pointer_capture() or effect_controls.strength_open))
+
+## Only change the three near rows. The floating window's hide command can start
+## 3D, cancel input and close another window's tabs or history.
+func _sync_cinema_toolbar(now: int) -> void:
+	var view := CinemaView.PAGE
+	if web_fullscreen: view = CinemaView.FULLSCREEN
+	elif is_video_focused(): view = CinemaView.VIDEO
+	if cinema_toolbar_required():
+		toolbar_shown = true
+		touch_cinema_toolbar(now)
+	elif toolbar_shown:
+		if _cinema_busy():
+			touch_cinema_toolbar(now)
+		elif now >= _cinema_hide_at or (view != CinemaView.PAGE and view != _cinema_view):
+			toolbar_shown = false
+	# Only collapse on entry. The user can reopen the toolbar while still watching.
+	_cinema_view = view
 
 func sync_page_beta_visibility() -> void:
 	if not browser or not browser.active(): return
@@ -157,7 +201,9 @@ func sync_page_beta_visibility() -> void:
 		"tab": tab, "navigation": navigation, "hidden": hidden}))
 
 func set_toolbar_shown(shown: bool) -> void:
-	if on_screen(): shown = true
+	if on_screen():
+		if not shown and cinema_toolbar_required(): return
+		if shown: touch_cinema_toolbar(Time.get_ticks_msec())
 	if toolbar_shown == shown: return
 	toolbar_shown = shown; depth_settings = false; picture_settings = false; depth_choices.reset()
 	if not shown and depth.auto_3d_hidden and not depth.enabled:
@@ -176,9 +222,7 @@ func sync_fullscreen(current: Dictionary) -> void:
 	var fullscreen_page: bool = current.get("fullscreen", false)
 	if fullscreen_page != web_fullscreen:
 		web_fullscreen = fullscreen_page; refresh()
-	if on_screen():
-		_fullscreen_restore = null; _fullscreen_active = false
-		set_toolbar_shown(true); return
+	if on_screen(): return
 	var context := Vector2i(int(current.get("tab_id", 0)), int(current.get("navigation", 0)))
 	var fullscreen: bool = current.get("fullscreen", false)
 	if context != _fullscreen_context or (not fullscreen and _fullscreen_active):
@@ -193,6 +237,7 @@ func head() -> Transform3D:
 	var value: Variant = provider.call() if provider.is_valid() else null
 	return value if value is Transform3D else Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
 func show_window() -> void:
+	if not visible and on_screen() and _overlay_before != null: _open_cinema_toolbar()
 	visible = true
 	# A hidden page keeps its world pose while the viewer turns, recenters or watches
 	# a VR video. Reopen it where it can be seen instead of behind the viewer.
@@ -352,10 +397,12 @@ func _sync_presentation() -> void:
 	# Like the player bar in the hall: chair backs and rails never cover the near controls.
 	if on_screen() and _overlay_before == null:
 		_overlay_before = scene_overlay; set_scene_overlay(true)
+		_floating_toolbar = toolbar_shown
+		_open_cinema_toolbar()
 	elif not on_screen() and _overlay_before != null:
 		set_scene_overlay(bool(_overlay_before)); _overlay_before = null
+		toolbar_shown = _floating_toolbar
 	if on_screen():
-		toolbar_shown = true; _fullscreen_restore = null
 		if not _screen_attached: _floating_pose = global_transform; _screen_attached = true
 		var anchor := move_centre()
 		# A title or grip drag moved the bar: keep it where it was put.
@@ -595,7 +642,8 @@ func page_world_point(uv: Vector2) -> Vector3:
 	var at := Vector2((uv.x - 0.5) * layout.size.x, (0.5 - uv.y) * layout.size.y)
 	var shape := page_shape(layout.size)
 	return layout.pose * (Vector3(at.x, at.y, 0.0) if shape.is_empty() else Bend.bend(at, shape.radius, shape.mode))
-func page_point(origin: Vector3, direction: Vector3) -> Variant:
+## For waking the footer use the physical screen edge, even for a letterboxed or very tall page.
+func page_point(origin: Vector3, direction: Vector3, screen_bounds: bool = false) -> Variant:
 	var layout := page_layout()
 	var shape := page_shape(layout.size)
 	if not shape.is_empty():
@@ -606,7 +654,11 @@ func page_point(origin: Vector3, direction: Vector3) -> Variant:
 	# The page is its own XR surface, outside the mono toolbar capture.
 	var point: Variant = project_pointer(origin, direction, global_transform.affine_inverse() * layout.pose, false)
 	if point == null: return null
-	return Vector2(point.x / layout.size.x + 0.5, 0.5 - point.y / layout.size.y)
+	var size: Vector2 = layout.size
+	if screen_bounds and on_screen():
+		var screen := cinema()
+		size = Vector2(screen.width, screen.height)
+	return Vector2(point.x / size.x + 0.5, 0.5 - point.y / size.y)
 func _process(_delta: float) -> void:
 	if not browser: queue_free(); return
 	if effect_controls: effect_controls.sync()
@@ -616,6 +668,9 @@ func _process(_delta: float) -> void:
 		return
 	if visible:
 		_sync_presentation()
+		if _screen_attached and toolbar_shown:
+			_sync_cinema_toolbar(Time.get_ticks_msec())
+			if not toolbar_shown: refresh()
 		_update_feedback()
 		_sync_picture_hold()
 		if not _screen_attached and not global_transform.is_equal_approx(_last_pose):
@@ -642,11 +697,12 @@ func _redraw_theme() -> void:
 	_update_feedback()
 
 func _draw() -> void:
-	sync_page_beta_visibility()
 	_clear_layout()
 	_picture_nodes.clear()
 	_hold_nodes.clear()
 	_sync_presentation()
+	if _screen_attached: _sync_cinema_toolbar(Time.get_ticks_msec())
+	sync_page_beta_visibility()
 	_backdrop.visible = not chrome_hidden()
 	if browser and (not page_input_blocked() or on_screen()): browser.draw_window(self)
 	depth_choices.begin("browser_depth_" + str(window_id))
@@ -698,11 +754,11 @@ func _raise_chrome(node: Node) -> void:
 		material.render_priority = int(material.get_meta("browser_priority")) + 16
 	for child in node.get_children(): _raise_chrome(child)
 func _activate(target: int) -> void:
-	if target == effect_controls.CHROME and on_screen(): return
+	if on_screen(): touch_cinema_toolbar(Time.get_ticks_msec())
 	browser.focus_window(window_id)
 	if depth_choices.action(target): return
 	if target == effect_controls.CHROME:
-		_fullscreen_restore = null
+		if not on_screen(): _fullscreen_restore = null
 		set_toolbar_shown(not toolbar_shown); return
 	if target == effect_controls.PICTURE:
 		picture_settings = not picture_settings; depth_settings = false; depth_choices.reset(); refresh(); effect_controls.refresh()

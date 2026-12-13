@@ -253,6 +253,7 @@ const MAGNIFIER_SKEW := 0.5 # largest crop shear (of its scale) the upright magn
 const PROXY_SIZE := 1024
 const UPLOAD_BYTES := 3 * 1024 * 1024 # per frame: one band texture upload plus a GPU copy
 var video_layer: VideoLayer
+var _yvr_openxr := Methods.yvr_openxr()
 var layer_enabled := true
 var layer_shown := false # main renders the eye buffers transparent while true
 var _full_image: Image # source of a later full texture while _texture is the proxy
@@ -1927,13 +1928,15 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	DiagnosticLog.trail("photo.texture", "idx=%d %dx%d proxy=%s" % [index, result.image.get_width(), result.image.get_height(),
 		"%dx%d" % [proxy.get_width(), proxy.get_height()] if proxy else "-"])
 	_display_proxy = proxy
-	if proxy and (_layer_possible(int(mode.geometry)) or (job.get("render_ready", false) and result.has("depth_data"))):
+	var yvr_panorama := _yvr_panorama(int(mode.geometry))
+	if proxy and not yvr_panorama and (_layer_possible(int(mode.geometry)) or (job.get("render_ready", false) and result.has("depth_data"))):
 		_texture = result.ready_texture if result.get("ready_proxy", false) and result.has("ready_texture") else ImageTexture.create_from_image(proxy)
 		_full_image = result.image
 		_texture_full = false
 	else:
 		_texture = result.ready_texture if not result.get("ready_proxy", false) and result.has("ready_texture") else ImageTexture.create_from_image(result.image)
-		_full_image = null
+		# Keep the source available if the user switches this panorama back to a flat layer.
+		_full_image = result.image if yvr_panorama and proxy else null
 		_texture_full = true
 	mark = _mark("texture", mark)
 	_size = Vector2(result.image.get_width(), result.image.get_height())
@@ -3397,9 +3400,14 @@ func _process_portrait() -> void:
 		if _portrait_thread.start(_read_portrait.bind(_portrait_job.payload)) != OK:
 			_portrait_thread = null; set_portrait(false, true); portrait_error = "Portrait unavailable"; changed.emit()
 
+## YVR 1 shows 360 pictures upside down on the equirect layer. Use the full eye-buffer
+## texture for that projection only, including a 360 picture selected after opening.
+func _yvr_panorama(projection: int) -> bool:
+	return _yvr_openxr and projection == Geometry.Geometry.EQUIRECT_360
+
 ## The layer can show this projection at all on this runtime.
 func _layer_possible(projection: int) -> bool:
-	return not _presentation_layer_failed and layer_enabled and video_layer != null and video_layer.available() and Methods.supports(platform, "copy_layer_band") \
+	return not _yvr_panorama(projection) and not _presentation_layer_failed and layer_enabled and video_layer != null and video_layer.available() and Methods.supports(platform, "copy_layer_band") \
 		and projection != Geometry.Geometry.FISHEYE and video_layer.supports(projection, screen_curve > 0.0)
 
 ## What the layer shows now: the generated stereo pair while 3D is on, else the photo itself.
@@ -3450,7 +3458,7 @@ func _origin() -> XROrigin3D:
 var _diagnosed_request := 0
 func _process_layer() -> void:
 	# Until selection accepts new pixels, leave the old native picture submitted.
-	if slideshow.waiting and loading:
+	if slideshow.waiting and loading and not _yvr_panorama(geometry):
 		var held := _layer_source()
 		var origin := _origin()
 		if layer_shown and origin != null and not held.is_empty() and held.image != null:
@@ -3525,7 +3533,7 @@ func _process_layer() -> void:
 		_logged_key = _layer_key if shown else ""
 		DiagnosticLog.record("photo_layer", layer_snapshot().merged({"shown": shown, "eligible": eligible,
 			"source": str(source.get("key", "")), "panel": panel.visible, "loading": loading, "placeholder": placeholder_visible(),
-			"transition": _transition_active, "reveal": _reveal_seconds, "overview": gallery.overview(), "origin": origin != null}))
+			"transition": _transition_active, "reveal": _reveal_seconds, "overview": gallery.overview(), "origin": origin != null}, _yvr_openxr))
 	layer_shown = shown
 
 func _hide_layer() -> void:

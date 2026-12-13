@@ -26,7 +26,9 @@ func _script(source: String) -> GDScript:
 	return script
 
 func _initialize() -> void:
-	var page_script := _script("extends Node\nvar hole: MeshInstance3D\nvar layer: RefCounted = RefCounted.new()\nvar pixels := Vector2i(1536, 864)\n")
+	var page_script := _script("extends Node\nvar hole: MeshInstance3D\nvar layer: RefCounted = RefCounted.new()\nvar pixels := Vector2i(1536, 864)\n" +
+		"var feather := false\nvar peak := 0.0\nfunc screen_halo(value: float) -> Dictionary:\n\tpeak = value if feather else 0.0\n" +
+		"\treturn {\"edge\":Vector2(.1, .05), \"overlay\":true} if peak > 0 else {}\n")
 	var window_script := _script("extends Node\nvar surface: Node\nvar pose := Transform3D(Basis.IDENTITY, Vector3(0, 1.4, -1.2))\n" +
 		"var size := Vector2(0.6, 0.9)\nfunc page_layout() -> Dictionary: return {\"pose\": pose, \"size\": size}\n" +
 		"func focus_crop() -> Rect2: return Rect2(0.2, 0.1, 0.3, 0.8)\nvar depth: RefCounted\nvar selecting := false\n")
@@ -61,9 +63,19 @@ func _initialize() -> void:
 	check(relight.scale.r > relight.scale.g * 1.5, "A red page tints the room red", relight.scale)
 	check(relight._floor != null and relight._floor.visible, "The floor shadow is shown under the window")
 	check(relight._edge != null and not relight._edge.visible, "A page keeps a hard edge")
+	page.feather = true
+	relight.update_browser(1.0 / 30.0, window, true, 0.0)
+	check(_covers(glow.mesh, Vector3(.29, .015, 0)) and not _covers(glow.mesh, Vector3.ZERO), "Only the perimeter gains light")
+	check(is_equal_approx(relight._glow_material.get_shader_parameter("overlay_feather"), .05 * .6 / .9) and page.peak > 0.0,
+		"Portrait web feather width uses the short side")
+	check(glow.mesh.get_surface_count() == 2 and glow.mesh.surface_get_material(0).render_priority < 25 \
+		and glow.mesh.surface_get_material(1).render_priority > 25, "Only the inner strip sits above the native page aperture")
 	# A video keeps its hard edge too, unless the viewer asks for the dissolve.
 	var video_frame := {"transform": Transform3D.IDENTITY, "size": Vector2(1.6, 0.9), "flat": true, "glow_z": Runtime.VIDEO_GLOW_Z, "edge_priority": Runtime.VIDEO_EDGE_PRIORITY}
 	relight._place(video_frame, 0.0)
+	check(page.peak == 0 and relight._glow_material.get_shader_parameter("overlay_feather") == 0.0,
+		"Moving back to the video clears the previous page's compensation")
+	page.feather = false
 	check(not relight._edge.visible and is_zero_approx(float(relight._glow_material.get_shader_parameter("band"))), "A video's picture keeps a hard edge by default")
 	relight.soft_edge = true
 	relight._place(video_frame, 0.0)

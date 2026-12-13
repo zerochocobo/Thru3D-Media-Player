@@ -19,9 +19,12 @@ uniform float power = 1.5;
 uniform float strength = 1.0;
 // Screen heights past the picture where the mesh ends; the glow fades to nothing before it.
 uniform float extent = 3.0;
-// The picture's outer band that dissolves into the halo, and the radius of its corners.
-// Zero while the picture keeps its hard edge: the halo then follows the square corners.
+// Corner radius, also the width of the legacy dissolve when part == 1.
 uniform float band = 0.1;
+// Only the passthrough movie/page layers sit underneath this shader. For those
+// the inner rim supplies the complementary share of the light, not a full veil.
+uniform float overlay_feather = 0.0;
+uniform float overlay_peak = 0.0;
 // Bright colours are held back: colour / (1 + hold * luminance). Least in the picture's own
 // band, more at its edge, and most far from it, where a wide glow would wash the room out;
 // the hold moves from near to far over about `hold_span` screen heights.
@@ -42,8 +45,7 @@ uniform bool display_referred = true;
 uniform float dimming = 1.0;
 
 varying vec2 local;
-// The halo is smooth, so part 0 is shaded per vertex of a mesh that is dense near the picture:
-// its fragments only blend.
+// The halo is shaded per vertex. Only a native overlay needs per-pixel feather coverage.
 varying vec4 shade;
 
 // The border colour in the direction of `point` from the picture's centre.
@@ -81,7 +83,13 @@ vec4 halo(vec2 point) {
 	float luminance = dot(colour, vec3(0.2126, 0.7152, 0.0722));
 	colour /= 1.0 + mix(hold_far, hold_near, 1.0 / (1.0 + d / hold_span)) * luminance;
 	// The compositor adds the eye buffer's colour as stored and keeps (1 - alpha) of the room.
-	return vec4(encode(min(colour * level, vec3(1.0))), clamp(level, 0.0, 1.0) * dimming);
+	float opacity = clamp(level, 0.0, 1.0) * dimming;
+	if (overlay_feather > 0.0) {
+		// Keep the movie's weight fixed during pulses and fades, without uploading
+		// an animated mask. Return to the usual dimming outside the contact edge.
+		opacity = mix(overlay_peak, min(opacity, overlay_peak), smoothstep(0.0, 0.05, d));
+	}
+	return vec4(encode(min(colour * level, vec3(1.0))), opacity);
 }
 
 void vertex() {
@@ -91,7 +99,11 @@ void vertex() {
 
 void fragment() {
 	vec4 result = shade;
-	if (part == 1) {
+	if (overlay_feather > 0.0) {
+		if (all(lessThan(abs(local), vec2(half_width, 0.5)))) {
+			result *= 1.0 - smoothstep(0.0, overlay_feather, -picture_distance(local));
+		}
+	} else if (part == 1) {
 		// 0 at the band's inner side, 1 at the picture's edge and past its rounded corners.
 		float across = clamp(1.0 + picture_distance(local) / band, 0.0, 1.0);
 		float cover = across * smoothstep(0.0, 1.0, across) * strength;

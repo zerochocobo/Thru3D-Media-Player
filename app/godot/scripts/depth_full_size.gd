@@ -11,8 +11,9 @@ const HINT := "4K videos keep their full detail in 2D to 3D: each eye 3840 wide 
 ## Sources wider than this are drawn smaller without the setting; it changes nothing for the rest.
 const LIMITED_WIDTH := 2560
 
-static func load_enabled(settings: ConfigFile) -> bool:
-	return bool(settings.get_value("video", KEY, DEFAULT))
+## Match the native stretch path on Adreno 7xx and newer. Only a manual choice is saved.
+static func load_enabled(settings: ConfigFile, gpu_default: bool) -> bool:
+	return bool(settings.get_value("video", KEY, gpu_default))
 
 static func choice(enabled: bool) -> Dictionary:
 	return {"key": KEY, "value": enabled, "choices": [

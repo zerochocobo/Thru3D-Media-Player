@@ -15,6 +15,9 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URL
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -22,6 +25,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.zip.GZIPOutputStream
+import javax.net.ssl.SSLException
 import kotlin.concurrent.thread
 
 /**
@@ -58,7 +62,9 @@ internal object DiagnosticLogs {
                 }
                 result.put("ok", true)
             } catch (failure: Throwable) {
-                result.put("ok", false).put("error", failure.message ?: failure.javaClass.simpleName)
+                // YvrOpenXR.preload selects both fallback and bundled loaders before Godot starts.
+                val loader = if (action == "upload") System.getenv("THRU3D_YVR_OPENXR") else null
+                result.put("ok", false).put("error", requestFailure(action, failure, loader))
             }
             report(result)
         }
@@ -285,6 +291,27 @@ internal object DiagnosticLogs {
         val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Thru3D/logs").apply { mkdirs() }
         File(folder, name).writeText(text)
         return Environment.DIRECTORY_DOWNLOADS + "/Thru3D/logs/" + name
+    }
+
+    /** Only bounded categories may reach the next YVR report. Never forward network addresses or reply text. */
+    internal fun requestFailure(action: String, failure: Throwable, yvrLoader: String?): String {
+        if (action != "upload" || (yvrLoader != "sdk" && yvrLoader != "system")) {
+            return failure.message ?: failure.javaClass.simpleName
+        }
+        val causes = generateSequence(failure) { it.cause }.take(8).toList()
+        // A wrapped TLS/timeout failure may also have a generic socket exception.
+        for (cause in causes) when (cause) {
+            is UnknownHostException -> return "dns"
+            is SocketTimeoutException -> return "timeout"
+            is SSLException, is java.security.cert.CertificateException -> return "tls"
+        }
+        if (causes.any { it is SocketException }) return "connection"
+        val reason = failure.message.orEmpty()
+        return when {
+            reason in setOf("rate_limited", "quota", "too_large", "format", "bad_reply") -> reason
+            Regex("http_[1-5][0-9]{2}").matches(reason) -> reason
+            else -> "other"
+        }
     }
 
     /** The problem type the user chose for an upload: the header's `Report: {"category", "note"}` line.

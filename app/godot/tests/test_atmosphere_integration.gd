@@ -29,6 +29,15 @@ func _run() -> void:
 	await settle(0.4)
 	check(air.field.theme == "rain" and air.field.particle_count() == 1120 and air.field.opacity > 0.0, "The library shows the global theme", [air.field.theme, air.field.particle_count(), air.field.opacity])
 	check(air.last.keep == "" and air.field.layers[0].material.get_shader_parameter("screen_half") == Vector2.ZERO, "Nothing to keep clear without a picture")
+	var browser: RefCounted = main.recent_menu.web_browser
+	browser.opened = true
+	browser.data = {"active": true, "playing": true}
+	air._process(2.0)
+	check(air.last.shown and air.last.keep == "" and not air.last.audible and air.sound.player.stream_paused, "Web playback quiets the rain while particles stay visible")
+	browser.data.playing = false
+	air._process(2.0)
+	check(air.last.audible and not air.sound.player.stream_paused, "Pausing the page brings back rain audio")
+	browser.close()
 
 	# The scene menu's row.
 	main.scenery.open(main.recent_menu)

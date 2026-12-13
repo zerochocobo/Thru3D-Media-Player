@@ -425,6 +425,8 @@ func run() -> void:
 		and actual.pip.windows.values().all(func(window): return window.on_compositor), "Opaque VR main retains both source eyes on its compositor while mono windows remain native")
 	actual_layer.accepted = false; actual._update_layer()
 	check(not actual.video_layer_shown and actual_layer.overlays > 0 and actual.pip.windows.values().all(func(window): return window.on_compositor), "Rejected opaque main may fall back independently without taking its native mono windows with it")
+	_check_projection(actual, actual_layer, color)
+	actual.pip.set_count(3, head); actual.pip.sync()
 	actual_layer.accepted = true; actual.layer_enabled = true; actual.geometry = 2; actual.alpha_requested = false
 	actual._binding.ticket.width = 2048; actual._binding.ticket.height = 1024
 	check(actual._show_fisheye_picture(xr_origin, []), "Fisheye main uses its existing picture path")
@@ -465,3 +467,53 @@ func run() -> void:
 	for failure in failures: push_error(failure)
 	print("Video PiP compositor: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+func _check_projection(video: QualityVideo, layer: MainLayer, image: Texture2D) -> void:
+	var main := preload("res://tests/test_video_pip.gd").RoutingMain.new()
+	var view := SubViewport.new()
+	main.video = video
+	main.display.configure(view, Environment.new(), null, true)
+	main.display.preview = false # Exercise headset background policy without a native XR session.
+	main.display.set_menu_layers(true)
+	main._sync_media_layer()
+	main.display.set_menu_layers(false)
+	check(view.transparent_bg, "Closing the player menu keeps the independently submitted PiP windows visible")
+
+	# Space Pro: the main panoramic copy exceeds its GPU budget while the small quads still fit.
+	layer.accepted = true
+	video.pip.compositor._main_cost_frames = 60
+	video.pip.compositor.metrics["main_gpu_samples"] = 120
+	video.pip.compositor.metrics["main_gpu_p95_us"] = 13000
+	video._update_layer()
+	main._sync_media_layer()
+	check(video.pip.compositor.main_cost_fallback and not video.video_layer_shown and view.transparent_bg,
+		"An expensive panorama stays in the eye buffers while PiP alone keeps projection alpha")
+	layer.overlays_accepted = false
+	video._update_layer()
+	main._sync_media_layer()
+	check(not view.transparent_bg and video.pip.active(), "Rejected PiP layers leave the sampled windows on an opaque projection")
+	layer.overlays_accepted = true
+	video._update_layer()
+	main._sync_media_layer()
+	check(view.transparent_bg, "A successful PiP retry restores alpha with the menu still closed")
+	video.set_browser_screen_owned(true)
+	main._sync_media_layer()
+	check(not view.transparent_bg, "A browser taking the screen releases the hidden video's underlays")
+	video.set_browser_screen_owned(false)
+	video.pip.windows[1].show_image(image)
+	video.pip.close(2)
+	main._sync_media_layer()
+	check(view.transparent_bg, "An image and one remaining native crop still need alpha")
+	video.pip.close(3)
+	main._sync_media_layer()
+	check(not view.transparent_bg and video.pip.active(), "The image alone needs no compositor hole")
+	video.pip.windows[1].restore_video()
+	video.pip.sync()
+	video._update_layer()
+	main._sync_media_layer()
+	check(view.transparent_bg, "Restoring the video crop requests alpha again")
+	video.pip.clear()
+	main._sync_media_layer()
+	check(not view.transparent_bg, "Closing the last PiP releases alpha without waiting for the next main frame")
+	main.free()
+	view.free()

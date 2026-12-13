@@ -102,6 +102,9 @@ var _video_aspect_dirty := false
 var video_aspect_locked := false
 var media := State.new()
 var _spatial_video := false # Source type survives seek/effect session generations.
+var _yvr_openxr := PlatformMethods.yvr_openxr()
+var spatial_layer_frames := 0
+var spatial_layer_us := 0
 const SpatialMetadata := preload("res://scripts/spatial_video_metadata.gd")
 var _spatial_metadata: Dictionary = {}
 var spatial_auto_disparity := true
@@ -296,11 +299,16 @@ var caption: Label3D
 const DepthSubtitles := preload("res://scripts/depth_subtitles.gd")
 var _depth_subtitles: Node3D
 var subtitle_below_screen := false
+var subtitle_backdrop := false
 # Older versions stored this per file. Keep their records accessible for privacy cleanup.
 var subtitle_layout_memory := preload("res://scripts/file_subtitle_layout_memory.gd").new()
 const ColorGrade := preload("res://scripts/color_grade.gd")
 var color_grade := ColorGrade.new()
 const SubtitleDepth := preload("res://scripts/subtitle_depth.gd")
+var subtitle_eye := 0:
+	set(value): subtitle_eye = SubtitleDepth.eye(value)
+var subtitle_pop_out := SubtitleDepth.DEFAULT_POP_OUT:
+	set(value): subtitle_pop_out = SubtitleDepth.pop_out(value)
 var subtitle_distance := 5.0:
 	set(value):
 		subtitle_distance = SubtitleDepth.distance(value)
@@ -523,9 +531,11 @@ const ScreenEdge := preload("res://scripts/screen_edge_mask.gd")
 var _screen_edge := Vector4.ZERO
 var _screen_over_passthrough := false
 var _uploaded_screen_edge := Vector4.ZERO
+var _screen_halo_alpha := 0.0
+var _uploaded_halo_alpha := 0.0
 var _screen_mask_failed := false
 var _mask_generation := -1
-var video_layer_shown := false # main renders the eye buffers transparent while true
+var video_layer_shown := false # Main picture only. PiP can be submitted independently.
 ## Source rotation the layer quad turns (a rotated file on the decoder surface keeps its coded orientation).
 var layer_rotation := 0
 var mirror_horizontal := false
@@ -2945,11 +2955,10 @@ func _place_caption() -> void:
 	caption.modulate.a = 1.0 - subtitle_transparency / 100.0
 	caption.outline_modulate.a = caption.modulate.a
 	if geometry == Geometry.Geometry.FLAT:
-		# Ordinary video captions stay on the screen, independent of immersive preferences.
-		var pose := subtitle_transform()
+		var pose := flat_subtitle_plane()
 		var screen := _upright_subtitle_size()
 		caption.font_size = roundi(40 * subtitle_size)
-		caption.outline_size = maxi(2, roundi(8 * subtitle_size))
+		caption.outline_size = SubtitleStyle.outline_size(appearance, subtitle_size)
 		var pixel_size := 0.0016 * screen_scale
 		caption.pixel_size = pixel_size
 		var margin := minf(0.06 * screen_scale, screen.y * 0.1)
@@ -2961,7 +2970,7 @@ func _place_caption() -> void:
 		var y := lerpf(bottom, top, subtitle_flat_position)
 		var anchor := pose * Vector3(0, y, 0.01)
 		caption.billboard = BaseMaterial3D.BILLBOARD_DISABLED
-		caption.layers = 1
+		caption.layers = 1 if effective_subtitle_eye() == 0 and not subtitle_backdrop else 0
 		projected_subtitles.clear(material)
 		caption.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		caption.global_transform = Transform3D(pose.basis, anchor)
@@ -2973,7 +2982,7 @@ func _place_caption() -> void:
 	caption.layers = 0 # The live text patch is drawn only by the video's shader.
 	var pose := subtitle_transform()
 	var viewer_position := view_camera.global_position if view_camera and view_camera.is_inside_tree() else pose.origin
-	projected_subtitles.update_patch(caption, material, anchor_basis, subtitle_shown_distance(), subtitle_direction == 1, subtitle_size, subtitle_style, pose, viewer_position, XRServer.world_scale)
+	projected_subtitles.update_patch(caption, material, anchor_basis, subtitle_shown_distance(), subtitle_direction == 1, subtitle_size, subtitle_style, pose, viewer_position, XRServer.world_scale, subtitle_backdrop)
 
 func seek_relative(delta_ms: int) -> bool:
 	if not cast_allows("seek"): return false
@@ -4402,6 +4411,23 @@ func software_decode_limited() -> bool:
 func _source_size() -> Vector2:
 	return Vector2(float(media.format.width), float(media.format.height))
 
+## Physical eye visibility is independent of swapped source halves. Duplicating a
+## single movie view is 2D. Disc menu buttons also share the PGS path.
+func stereo_subtitles() -> bool:
+	return not disc.menu_session and ((stereo_sbs and viewing_eye == 0) or depth_requested)
+
+func effective_subtitle_eye() -> int:
+	return subtitle_eye if stereo_subtitles() else 0
+
+func _subtitle_pop_out_active() -> bool:
+	return geometry == Geometry.Geometry.FLAT and subtitle_pop_out > 0.0 and subtitle_eye == 0 and stereo_subtitles()
+
+func flat_subtitle_plane() -> Transform3D:
+	var pose := subtitle_transform()
+	if not _subtitle_pop_out_active(): return pose
+	var viewer := view_camera.global_position if view_camera and view_camera.is_inside_tree() else global_position
+	return SubtitleDepth.flat_plane(pose, viewer, subtitle_pop_out)
+
 ## Mode-level policy, independent of intermittent model output. No subtitle preference is changed.
 func depth_subtitles_available() -> bool:
 	return geometry == Geometry.Geometry.FLAT and not portrait_requested() and not disc.menu_session
@@ -4424,9 +4450,10 @@ func _sync_depth_subtitles() -> void:
 		add_child(_depth_subtitles)
 	_depth_subtitles.sync()
 
-## A semi-transparent eye-buffer caption is drawn from its canvas, faded as one layer.
+## The same capture handles opacity, physical eye selection and the optional backdrop.
 func _fade_flat_caption(wanted: bool) -> bool:
-	if not wanted or not caption or caption.modulate.a >= 1.0:
+	var eye := effective_subtitle_eye()
+	if not wanted or not caption or not caption.visible or not FadedCaption.needs_canvas(caption, eye, subtitle_backdrop):
 		if _faded_caption: _faded_caption.visible = false
 		return false
 	if not _flat_subtitle_canvas:
@@ -4435,8 +4462,9 @@ func _fade_flat_caption(wanted: bool) -> bool:
 	if not _faded_caption:
 		_faded_caption = FadedCaption.new()
 		caption.add_child(_faded_caption)
+		SurfaceFacing.apply(_faded_caption.material_override, _surface_front_only)
 	# The layer path's image limit: alternating limits would recapture the canvas every frame.
-	return _faded_caption.show_caption(caption, _flat_subtitle_canvas, video_layer.runtime_image_size if video_layer else Vector2i.ZERO)
+	return _faded_caption.show_caption(caption, _flat_subtitle_canvas, video_layer.runtime_image_size if video_layer else Vector2i.ZERO, eye, subtitle_backdrop)
 
 func _sync_subtitle_surface() -> void:
 	if depth_subtitles_below():
@@ -4448,23 +4476,29 @@ func _sync_subtitle_surface() -> void:
 		_depth_subtitles.commit(_subtitle_on_layer)
 		return
 	if _depth_subtitles: _depth_subtitles.suspend()
-	# Hide the eye-buffer glyphs only after their exact current cue was submitted.
+	var eye := effective_subtitle_eye()
+	# A layer may replace only the exact current cue.
 	if caption:
 		var flat := geometry == Geometry.Geometry.FLAT
-		var on_layer: bool = _flat_subtitle_on_layer and _flat_subtitle_canvas and _flat_subtitle_canvas.matches(caption)
+		var on_layer: bool = _flat_subtitle_on_layer and _flat_subtitle_canvas and _flat_subtitle_canvas.matches(caption, subtitle_backdrop)
 		var faded := _fade_flat_caption(flat and not on_layer)
-		if flat: caption.layers = 0 if on_layer or faded else 1
+		# While the canvas is pending, avoid flashing unfiltered or unbacked text.
+		if flat: caption.layers = 0 if on_layer or faded or eye != 0 or subtitle_backdrop else 1
 	if not _subtitle_surface or not material: return
 	# The layer shows no shader overlays: subtitles go on their own surface above the hole.
 	var separate := portrait.active or active_mirror() != Vector2i.ZERO or not is_zero_approx(screen_rotation) or _layer_session or video_layer_shown
+	# Inline overlays share the movie surface. Use the independent patch for a
+	# per-eye VR caption or a bitmap at a different depth.
+	separate = separate or eye != 0 or (_subtitle_pop_out_active() and bitmap_subtitles.texture != null)
 	material.set_shader_parameter("separate_subtitles", separate)
 	if chroma.is_active(): chroma.sync_subtitles(material)
 	_subtitle_surface.visible = separate and panel.visible and not _subtitle_on_layer \
 		and (material.get_shader_parameter("subtitle_enabled") == true or material.get_shader_parameter("bitmap_subtitle_enabled") == true)
 	if not _subtitle_surface.visible: return
+	_subtitle_material.set_shader_parameter("subtitle_eye", eye)
 	if geometry == Geometry.Geometry.FLAT:
 		_subtitle_surface.mesh = _upright_subtitle_mesh()
-		_subtitle_surface.global_transform = subtitle_transform()
+		_subtitle_surface.global_transform = flat_subtitle_plane()
 	else:
 		# Each eye's ray through the sphere meets the caption plane where it would meet the plane
 		# itself, so drawing just the plane's patch is the same image. The whole VR180/360 sphere
@@ -4627,6 +4661,7 @@ func _sync_surface_facing() -> void:
 		caption.no_depth_test=not _surface_front_only
 		caption.double_sided=not _surface_front_only
 	if _depth_subtitles: _depth_subtitles.sync_surface_facing(_surface_front_only)
+	if _faded_caption: SurfaceFacing.apply(_faded_caption.material_override, _surface_front_only)
 	for target in [material,portrait.material,portrait.core,_hole_material,_alignment_border,_subtitle_material]:
 		SurfaceFacing.apply(target,_surface_front_only)
 	if _scene_overlay: SurfaceFacing.apply(_scene_overlay.material,_surface_front_only)
@@ -4783,6 +4818,7 @@ func layout_snapshot() -> Dictionary:
 			"render_layer": "flat_PGS_bitmap_overlay" if bitmap_subtitles.texture and geometry == Geometry.Geometry.FLAT \
 				else ("independent_Label3D" if geometry == Geometry.Geometry.FLAT else "video_projection_overlay"),
 			"size": subtitle_size, "flat_position": subtitle_flat_position, "rotation_independent": true,
+			"eye": effective_subtitle_eye(), "pop_out_percent": subtitle_pop_out if _subtitle_pop_out_active() else 0.0,
 			"distance_m": subtitle_distance, "position": subtitle_position, "direction": subtitle_direction,
 			"center_degrees": [subtitle_horizontal_position, subtitle_vertical_position],
 			"runtime_ipd_m": ProjectedSubtitles.runtime_ipd(),
@@ -5082,6 +5118,14 @@ func subtitle_shown_distance() -> float:
 ## The configuration shows on the compositor layer (independent of a reopen in progress).
 func layer_capable() -> bool:
 	return _layer_presentation() or (pip.video_windows().is_empty() and (_fisheye_layer_config() or _chroma_layer_config()))
+
+## Only committed windows punch a hole. A pending crop or an image window needs no underlay.
+func pip_layer_shown() -> bool:
+	if not pip.active() or not video_layer or browser_screen_owned or vr_passthrough.active(): return false
+	for slot in pip.windows:
+		var window: Node3D = pip.windows[slot]
+		if window.on_compositor and window.frame.is_visible_in_tree(): return true
+	return false
 
 ## A native recording owns its decoder session. Do not silently end it to change outputs.
 func pip_available(count: int = 1) -> bool:
@@ -6340,6 +6384,23 @@ func set_screen_style(edge: Vector2, over_passthrough: bool = false) -> void:
 	_alignment_border.set_shader_parameter("screen_edge", parameters)
 	_hole_material.set_shader_parameter("screen_edge", Vector4.ZERO if over_passthrough else parameters)
 
+## Over scenery the hole must erase the halo along with the background. Over the
+## camera only the native video needs compensation for the projection above it.
+func screen_halo(peak: float) -> Dictionary:
+	var joined := peak > 0.0 and _screen_edge.w > 0.0 and screen_curve <= 0.0
+	# Keep the optional surround (-127) behind the glow (-126), even during the fade.
+	var priority := -125 if joined and not _screen_over_passthrough else -128
+	if _hole_material and _hole_material.render_priority != priority:
+		_hole_material.render_priority = priority
+		_alignment_border.render_priority = priority + 1
+	_screen_halo_alpha = peak if joined and _screen_over_passthrough else 0.0
+	if not joined: return {}
+	var overlay := _screen_over_passthrough and video_layer_shown
+	if overlay and (not video_layer or not video_layer.window_mask_applied or video_layer.window_mask_owner != self \
+			or (passthrough_window != null and passthrough_window.on())):
+		return {}
+	return {"edge": Vector2(_screen_edge.z, _screen_edge.w), "overlay": overlay}
+
 ## Window passthrough (set by main): its mask goes into the mask slot whenever the window changes,
 ## and VideoLayer.show() puts it beneath whichever opaque picture this video shows on the layer.
 var passthrough_window: RefCounted
@@ -6361,9 +6422,11 @@ func _sync_window_mask(origin: XROrigin3D, alpha_masked: bool) -> void:
 			and geometry == Geometry.Geometry.FLAT and not alpha_masked and not alpha_requested and not chroma.wanted() \
 			and (window == null or not window.on()) and (_layer_session or _layer_seek_hold or _frame_picture or _binding.warped):
 		_window_mask_revision = -1
-		if _uploaded_screen_edge != _screen_edge:
+		var halo := _screen_halo_alpha if _screen_edge.w > 0.0 and screen_curve <= 0.0 else 0.0
+		if _uploaded_screen_edge != _screen_edge or _uploaded_halo_alpha != halo:
 			_uploaded_screen_edge = _screen_edge
-			var image := ScreenEdge.create(_screen_edge.x / _screen_edge.y, Vector2(_screen_edge.z, _screen_edge.w))
+			_uploaded_halo_alpha = halo
+			var image := ScreenEdge.create(_screen_edge.x / _screen_edge.y, Vector2(_screen_edge.z, _screen_edge.w), halo)
 			_screen_mask_failed = not _upload_window_mask(image)
 			if _screen_mask_failed: DiagnosticLog.record("screen_edge_mask", {"state": "upload_failed"})
 		if not _screen_mask_failed:
@@ -6462,10 +6525,14 @@ func _alpha_probe_layers(origin: XROrigin3D, layer_size: Vector2, extras: Array)
 		extras.append({"values": values, "order": layer[3]})
 	return true
 
-## Immersive (VR180/360) captions as their own quad layer: the projected caption plane is a quad in
-## space, which the compositor draws from each eye exactly as the eye-buffer patch shader did. The
-## canvas reaches the swapchain one frame after each redraw; the previous copy stays up meanwhile.
+## Use the same physical eye for all subtitle shapes, independent of video eye order.
 func _subtitle_layer_extras(origin: XROrigin3D) -> Array:
+	var extras := _prepare_subtitle_layers(origin)
+	for extra in extras:
+		extra.values[1] = effective_subtitle_eye() # OpenXR eyeVisibility, including cylinders and below-screen quads.
+	return extras
+
+func _prepare_subtitle_layers(origin: XROrigin3D) -> Array:
 	_subtitle_on_layer = false
 	_flat_subtitle_on_layer = false
 	if not _layer_session and not _layer_seek_hold and _feather_needs_eye_buffer(): return []
@@ -6477,6 +6544,8 @@ func _subtitle_layer_extras(origin: XROrigin3D) -> Array:
 	if geometry == Geometry.Geometry.FLAT:
 		if caption and caption.visible and not caption.text.is_empty(): return _flat_text_layer_extras(origin)
 		return _bitmap_layer_extras(origin)
+	# An immersive caption's projected plane is a quad in space. The canvas reaches the
+	# swapchain one frame after each redraw; the previous copy stays up meanwhile.
 	if not (_layer_session or _frame_picture or _fisheye_picture or _chroma_picture or _processed_picture) or _subtitle_layer_failed \
 		or material.get_shader_parameter("subtitle_enabled") != true or not projected_subtitles or not projected_subtitles.viewport \
 		or not PlatformMethods.supports(platform, "copy_layer_texture"):
@@ -6515,9 +6584,9 @@ func _flat_text_layer_extras(origin: XROrigin3D) -> Array:
 	if not _flat_subtitle_canvas:
 		_flat_subtitle_canvas = FlatSubtitleCanvas.new()
 		add_child(_flat_subtitle_canvas)
-	# A changed cue uses the original glyphs until its new capture is ready, never the old cue.
-	if not _flat_subtitle_canvas.request(caption, video_layer.runtime_image_size): return []
-	if not _flat_subtitle_canvas.fits_surface(caption, subtitle_transform(), _upright_subtitle_size()): return []
+	# A changed cue must never submit the old capture.
+	if not _flat_subtitle_canvas.request_layer(caption, video_layer.runtime_image_size, effective_subtitle_eye(), subtitle_backdrop): return []
+	if not _flat_subtitle_canvas.fits_surface(caption, flat_subtitle_plane(), _upright_subtitle_size()): return []
 	if _flat_subtitle_layer_version != _flat_subtitle_canvas.version:
 		_subtitle_layer_version = -1
 		if not _copy_subtitle_canvas(_flat_subtitle_canvas.viewport):
@@ -6569,7 +6638,7 @@ func _bitmap_layer_extras(origin: XROrigin3D) -> Array:
 	if not shown.has_area(): return []
 	var start := ((shown.position - cue.position) / cue.size * Vector2(size)).round()
 	var pixels := Rect2(start, ((shown.end - cue.position) / cue.size * Vector2(size)).round() - start)
-	var pose := subtitle_transform()
+	var pose := flat_subtitle_plane()
 	var scale := Vector2(pose.basis.x.length(), pose.basis.y.length())
 	pose.basis = pose.basis.orthonormalized()
 	var screen := upright_size * scale
@@ -6892,6 +6961,7 @@ func _show_frame_picture(origin: XROrigin3D, extras: Array) -> bool:
 		int(look[13])) if quality and look[13] > 0.5 else source
 	var stamp := [quality, size, look]
 	if token != _picture_token or stamp != _frame_picture_look:
+		var start_us := Time.get_ticks_usec() if _yvr_openxr and _spatial_video else 0
 		# A runtime may refuse a large swapchain (XR2 Gen 1 headsets): this file stays in the eye buffers.
 		if not platform.create_layer_image(VideoLayer.PICTURE_SLOT, size.x, size.y, 1, false):
 			_frame_picture_failed = true
@@ -6916,6 +6986,9 @@ func _show_frame_picture(origin: XROrigin3D, extras: Array) -> bool:
 			_frame_picture_failed = true
 			DiagnosticLog.record("frame_picture_failed", {"stage": "enhance" if quality else "copy", "size": [size.x, size.y]})
 			return false
+		if start_us > 0:
+			spatial_layer_us += Time.get_ticks_usec() - start_us
+			spatial_layer_frames += 1
 		_picture_token = token
 		# Drawn without Anime4K while its networks are linked: drawn again next frame, also when paused.
 		var linking: bool = not networks.is_empty() and PlatformMethods.supports(platform, "anime4k_picture_pending") 			and platform.anime4k_picture_pending()

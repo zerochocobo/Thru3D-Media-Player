@@ -132,6 +132,8 @@ func fixture(low:bool)->void:
 	browser.cinema_provider=func():return {"position":[0,3,-12],"width":10.0,"height":5.625}
 	host.set_mode("cinema");host.refresh();footer.near_hands.right=true;footer.sync(1000001200)
 	verify_hd(capture,footer,"projected near controls")
-	check(not footer._buttons.any(func(b):return b.target==footer.CHROME),"Projected near controls omit the frame-hide action")
+	check(footer._buttons.any(func(b):return b.target==footer.CHROME and b.enabled),"Projected near controls include the frame-hide action")
+	host._activate(footer.CHROME);footer.sync(1000001300)
+	verify_hd(capture,footer,"projected hidden frame with hand lock")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(host.depth.config_path))
 	world.free();platform.free();await process_frame

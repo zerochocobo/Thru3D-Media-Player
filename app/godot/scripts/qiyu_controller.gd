@@ -44,11 +44,21 @@ static func display_gamma() -> float:
 ## encodes the write and the stored values keep full precision.
 static var linear_eye_buffer := false
 
+## Menu plates, outlines and thumbnails take the pictures' decode too (shaders/qiyu_menu_decode.gdshaderinc):
+## the factory runtime left them grey and washed. 0 everywhere else.
+static func menu_decode_mode() -> int:
+	if not (runtime and page_decode): return 0
+	return 2 if linear_eye_buffer else 1
+
+static func apply_menu_decode() -> void:
+	RenderingServer.global_shader_parameter_set("qiyu_menu_decode", menu_decode_mode())
+
 static func register(platform: Object) -> void:
 	runtime = PlatformMethods.supports(platform, "video_layer_qiyu_passthrough") and bool(platform.video_layer_qiyu_passthrough())
 	if runtime and PlatformMethods.supports(platform, "gl_extension"):
 		var write_control := int(platform.gl_extension("GL_EXT_sRGB_write_control"))
 		linear_eye_buffer = write_control != 0
 		print("[QIYU] GL_EXT_sRGB_write_control=%d" % write_control)
+	apply_menu_decode()
 	# System screenshots of the app come out black on QIYU (2026-11-20): log what a capture sees.
 	if runtime and PlatformMethods.supports(platform, "capture_probe_start"): platform.capture_probe_start()

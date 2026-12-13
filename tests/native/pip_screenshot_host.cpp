@@ -17,7 +17,7 @@ int main(int argc,char** argv) {
         recipe>>geometry>>stereo>>tb>>half>>swap>>fov>>count;
         if(!recipe||count<0||count>3)return 4;
         std::vector<quest::pipshot::Window> windows;
-        for(int i=0;i<count;++i){float values[36];for(auto& v:values)recipe>>v;if(!recipe)return 5;windows.emplace_back(values);}
+        for(int i=0;i<count;++i){float values[quest::pipshot::stride];for(auto& v:values)recipe>>v;if(!recipe)return 5;windows.emplace_back(values);}
         std::vector<uint8_t> picture;std::vector<quest::pipshot::Image> images;
         if(argc==9){std::ifstream image(argv[6],std::ios::binary);picture.assign(std::istreambuf_iterator<char>(image),std::istreambuf_iterator<char>());
             const int w=std::stoi(argv[7]),h=std::stoi(argv[8]);if(picture.size()!=size_t(w)*h*4)return 6;

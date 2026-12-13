@@ -136,10 +136,29 @@ func _run() -> void:
 	video.free()
 	_depth_layers(origin)
 	_tint_layers(origin)
+	_immersive_layers(origin)
 	origin.free()
 	print("Subtitle layers: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: print("FAIL: " + failure)
 	quit(1 if failures.size() else 0)
+
+func _immersive_layers(origin: XROrigin3D) -> void:
+	var video := Video.new(); origin.add_child(video); video.set_process(false)
+	video.platform = Host.new(); video.video_layer = Layers.new(null)
+	video._layer_session = true; video.panel.visible = true
+	video.stereo_sbs = true; video.swap_eyes = true
+	video.caption.text = "VR"; video.caption.visible = true
+	for geometry in [1, 2, 3]:
+		video.geometry = geometry; video._apply_geometry(); video._place_caption()
+		video._check_subtitle_generation()
+		video._subtitle_layer_version = video.projected_subtitles.version # Already in the mocked swapchain.
+		for eye in [0, 1, 2]:
+			video.subtitle_eye = eye
+			var extras: Array = video._subtitle_layer_extras(origin)
+			check(extras.size() == 1 and extras[0].values[1] == eye, "VR subtitle layer follows the physical eye despite swapped views")
+	video.viewing_eye = 1
+	check(video.effective_subtitle_eye() == 0 and video.subtitle_eye == 2, "Duplicating a movie view restores binocular text without erasing the preference")
+	video.free()
 
 func _tint_layers(origin: XROrigin3D) -> void:
 	var video := Video.new(); origin.add_child(video); video.set_process(false)
@@ -203,6 +222,19 @@ func _depth_layers(origin: XROrigin3D) -> void:
 	var copies := host.copies
 	video._update_layer()
 	check(host.copies == copies, "Paused depth playback reuses both the picture and subtitle copies")
+	var at_default := layers.shown.slice(VideoLayer.STRIDE * 2)
+	video.subtitle_pop_out = 0.0
+	video._update_layer()
+	var on_screen := layers.shown.slice(VideoLayer.STRIDE * 2)
+	check(is_equal_approx(at_default[13], on_screen[13] * 0.85) and is_equal_approx(at_default[4], on_screen[4] * 0.85), "Default pop-out brings PGS forward without changing its apparent size")
+	for eye in [1, 2]:
+		video.subtitle_eye = eye
+		video._update_layer()
+		check(layers.shown[VideoLayer.STRIDE * 2 + 1] == eye and layers.shown[1] == 1 and layers.shown[VideoLayer.STRIDE + 1] == 2, "Only the PGS quad is restricted to the selected eye")
+		video.set_subtitle_below_screen(true)
+		check(layers.shown[VideoLayer.STRIDE * 2 + 1] == eye and video._depth_subtitles.hole.visible and video._depth_subtitles.hole.material_override.get_shader_parameter("subtitle_eye") == eye, "Below-screen layer and its hole use the same physical eye")
+		video.set_subtitle_below_screen(false)
+	video.subtitle_eye = 0
 	var pixels := PackedByteArray(); pixels.resize(300 * 50 * 4)
 	video.bitmap_subtitles.apply(video.material, cue, 1, pixels, 1.5, 0.5)
 	video._update_layer()
@@ -216,6 +248,9 @@ func _depth_layers(origin: XROrigin3D) -> void:
 	video._update_layer()
 	check(layers.shown.size() == VideoLayer.STRIDE * 3 and layers.shown[VideoLayer.STRIDE * 2] == 1,
 		"Curved 2D->3D submits the PGS cylinder section")
+	video.subtitle_eye = 2; video._update_layer()
+	check(layers.shown[VideoLayer.STRIDE * 2 + 1] == 2, "PGS cylinders use the same visibility as quads")
+	video.subtitle_eye = 0
 	video.set_screen_curve(0.0)
 	video.bitmap_subtitles.clear(video.material)
 	video._update_layer()
@@ -248,6 +283,11 @@ func _depth_layers(origin: XROrigin3D) -> void:
 		and video.panel.material_override == video.material
 		and video.material.get_shader_parameter("separate_subtitles") == false,
 		"A refused depth picture restores inline PGS in the eye buffers in the same frame")
+	video.subtitle_pop_out = 20; video._update_layer()
+	check(video._subtitle_surface.visible and video._subtitle_surface.global_transform.is_equal_approx(video.flat_subtitle_plane())
+		and video.material.get_shader_parameter("separate_subtitles") == true, "A popped-out PGS cue retains its depth after layer failure")
+	video.subtitle_eye = 2; video._update_layer()
+	check(video._subtitle_surface.visible and video._subtitle_material.get_shader_parameter("subtitle_eye") == 2, "PGS eye-buffer fallback filters the selected eye")
 	host.refuse_slot = -1
 	video._update_layer()
 	check(video.video_layer_shown and video._subtitle_on_layer and not video._subtitle_surface.visible,
@@ -263,7 +303,8 @@ func _depth_layers(origin: XROrigin3D) -> void:
 	video._apply_geometry()
 	video._update_layer()
 	check(not video.video_layer_shown and not video._subtitle_on_layer
-		and video.material.get_shader_parameter("bitmap_subtitle_enabled") == true,
+		and video.material.get_shader_parameter("bitmap_subtitle_enabled") == true and video.effective_subtitle_eye() == 0
+		and video.material.get_shader_parameter("separate_subtitles") == false,
 		"Turning conversion off retains the current PGS cue on the ordinary video shader")
 	video.free()
 	camera.free()

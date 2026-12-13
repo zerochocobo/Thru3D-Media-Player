@@ -15,7 +15,8 @@
 
 namespace quest::pipshot {
 constexpr double pi = 3.14159265358979323846;
-constexpr size_t stride = 36;
+constexpr size_t stride = 40;
+inline bool valid_recipe_length(size_t count) { return count <= 3 * stride && count % stride == 0; }
 struct Vec {
     double x=0, y=0, z=0;
     Vec operator+(Vec b) const { return {x+b.x,y+b.y,z+b.z}; }
@@ -42,15 +43,17 @@ struct Window {
     Vec x,y,z,anchor,left,right,forward,crop_right,up;
     double width=0,height=0,feather_x=0,feather_y=0,tangent_x=0,tangent_y=0;
     int source_eye=0,image=-1,orientation=1;
+    double image_x, image_y, image_w, image_h;
     explicit Window(const float* p):x{p[0],p[1],p[2]},y{p[3],p[4],p[5]},z{p[6],p[7],p[8]},
         anchor{p[9],p[10],p[11]},left{p[12],p[13],p[14]},right{p[15],p[16],p[17]},
         forward{p[22],p[23],p[24]},crop_right{p[25],p[26],p[27]},up{p[28],p[29],p[30]},
         width(p[18]),height(p[19]),feather_x(p[20]),feather_y(p[21]),tangent_x(p[31]),tangent_y(p[32]),
-        source_eye(0),image(-1),orientation(1) {
+        image_x(p[36]),image_y(p[37]),image_w(p[38]),image_h(p[39]) {
         for(size_t i=0;i<stride;++i)if(!std::isfinite(p[i])||std::abs(p[i])>=1e8f)throw std::runtime_error("Invalid window");
         for(size_t i=33;i<36;++i)if(p[i]!=std::floor(p[i]))throw std::runtime_error("Invalid window");
         source_eye=int(p[33]);image=int(p[34]);orientation=int(p[35]);
-        if(width<=0||height<=0||feather_x<0||feather_y<0||feather_x>.5||feather_y>.5||
+        if(image_x<0||image_y<0||image_w<.2f||image_h<.2f||image_x+image_w>1.000001||image_y+image_h>1.000001||
+           width<=0||height<=0||feather_x<0||feather_y<0||feather_x>.5||feather_y>.5||
            tangent_x<=0||tangent_y<=0||source_eye<0||source_eye>1||image< -1||image>2||orientation<1||orientation>8)
             throw std::runtime_error("Invalid window");
     }
@@ -244,6 +247,8 @@ inline void compose_rows(const Image& source,const std::vector<Image>& images,co
                 Color color{0,0,0,1};
                 if(window.image>=0) {
                     const double alpha=smooth(window.feather_x,std::min(u,1-u))*smooth(window.feather_y,std::min(v,1-v));
+                    u=window.image_x+u*window.image_w;
+                    v=window.image_y+v*window.image_h;
                     orient(window.orientation,u,v);const auto& image=images[window.image];
                     color=sample(image,0,0,image.width,image.height,u,v);
                     blend(row.data()+x*4,color,alpha,true);

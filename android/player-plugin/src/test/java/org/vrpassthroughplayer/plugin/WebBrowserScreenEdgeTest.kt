@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebBrowserScreenEdgeTest {
+    @Test fun optionalHaloAlphaMustLeaveRoomForThePage() {
+        val edge = floatArrayOf(1.6f, 1f, .02f, .05f, .2f, .1f, .6f, .4f)
+        for (peak in listOf(0f, .704f, .96f)) assertTrue(WebBrowserScreenEdge.from(edge + peak).enabled)
+        for (peak in listOf(-.1f, .97f, 1f, Float.NaN)) assertFalse(WebBrowserScreenEdge.from(edge + peak).enabled)
+        assertFalse(WebBrowserScreenEdge.from(edge + floatArrayOf(.6f, 0f)).enabled)
+    }
+
     @Test fun shapeAndCropMustBeUsableTogether() {
         val edge = floatArrayOf(1.6f, 1f, .02f, .05f, .2f, .1f, .6f, .4f)
         assertTrue(WebBrowserScreenEdge.from(edge).enabled)

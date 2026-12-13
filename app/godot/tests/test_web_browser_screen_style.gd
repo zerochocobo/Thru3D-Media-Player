@@ -52,6 +52,17 @@ func _initialize() -> void:
 	var values := page._edge_values(params, Rect2i(300, 375, 1200, 750))
 	check(values == PackedFloat32Array([1.6, 1, .03, .04, .125, .25, .5, .5]),
 		"The mask follows the displayed region, in top-left producer UV")
+	check(surface.screen_halo(.704).is_empty(), "A direct unmasked page has no light overlay")
+	for stereo in [false, true]:
+		page.quality = not stereo
+		page.stereo = stereo
+		check(surface.screen_halo(.704) == {"edge":edge, "overlay":true}, "A processed page uses the native overlay")
+		var joined := page._edge_values(params, Rect2i(300, 375, 1200, 750))
+		check(joined.slice(0, 8) == values and joined.size() == 9 and is_equal_approx(joined[8], .704),
+			"Only the optional ninth value changes for the halo")
+		surface.screen_halo(0.0)
+		check(page._edge_values(params, Rect2i(300, 375, 1200, 750)) == values, "Disabling the light restores the original producer input")
+	page.stereo = false
 	page.pixels = Vector2i(3072, 960)
 	check(page._edge_values(params, Rect2i(Vector2i.ZERO, page.pixels)).slice(4) == PackedFloat32Array([0, 0, 1, 1]),
 		"Each side of a stereo pair is already cropped")
@@ -67,6 +78,7 @@ func _initialize() -> void:
 	surface.hole.material_override = fallback
 	surface.set_screen_style(edge, true)
 	surface._apply_screen_style(Vector2(1, 2))
+	check(surface.screen_halo(.704) == {"edge":edge, "overlay":false}, "Draw behind a portrait eye-buffer page")
 	check(fallback.get_shader_parameter("screen_edge") == Vector4(1, 2, .03, .04),
 		"The eye-buffer fallback uses the same physical widths in portrait")
 	surface.set_screen_style(edge, false)

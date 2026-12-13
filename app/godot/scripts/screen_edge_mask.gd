@@ -2,6 +2,8 @@ extends RefCounted
 ## Screen coverage for opaque OpenXR surfaces above passthrough. The same signed
 ## distance is evaluated by screen_edge.gdshaderinc for the projection layer.
 const SIZE := 512
+## Keep a finite transition at maximum brightness, even on a coarse mask.
+const MAX_HALO_ALPHA := 0.96
 
 ## Surface dimensions, corner radius and inward feather, in short-side units.
 static func parameters(aspect: float, edge: Vector2) -> Vector4:
@@ -11,7 +13,8 @@ static func parameters(aspect: float, edge: Vector2) -> Vector4:
 
 ## The compositor multiplies the video by destination alpha. RGB is unused.
 ## Fill the straight strips at once, calculate only one corner and reflect it.
-static func create(aspect: float, edge: Vector2) -> Image:
+static func create(aspect: float, edge: Vector2, halo_alpha := 0.0) -> Image:
+	halo_alpha = clampf(halo_alpha, 0.0, MAX_HALO_ALPHA)
 	var p := parameters(aspect, edge)
 	var image := Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGBA8)
 	if p == Vector4.ZERO:
@@ -26,7 +29,7 @@ static func create(aspect: float, edge: Vector2) -> Image:
 	for x in nx:
 		var dx := (x + 0.5) * p.x / SIZE
 		if dx < p.w and ny < HALF:
-			tile.fill_rect(Rect2i(x, ny, 1, HALF - ny), Color(0, 0, 0, smoothstep(0.0, p.w, dx)))
+			tile.fill_rect(Rect2i(x, ny, 1, HALF - ny), Color(0, 0, 0, _feather(dx, p.w, halo_alpha)))
 		for y in ny:
 			var dy := (y + 0.5) * p.y / SIZE
 			var d := minf(dx, dy)
@@ -34,7 +37,7 @@ static func create(aspect: float, edge: Vector2) -> Image:
 			if maxf(dx, dy) < p.z: d = p.z - corner.length()
 			# Approximate fwidth at the arc using the local normal in mask texels.
 			var coverage := 1.0
-			if p.w > 0.0: coverage = smoothstep(0.0, p.w, d)
+			if p.w > 0.0: coverage = _feather(d, p.w, halo_alpha)
 			elif maxf(dx, dy) < p.z:
 				var pixel := corner.normalized().dot(Vector2(p.x, p.y)) / SIZE
 				coverage = clampf(d / pixel + 0.5, 0.0, 1.0)
@@ -42,7 +45,7 @@ static func create(aspect: float, edge: Vector2) -> Image:
 	for y in ny:
 		var dy := (y + 0.5) * p.y / SIZE
 		if dy < p.w and nx < HALF:
-			tile.fill_rect(Rect2i(nx, y, HALF - nx, 1), Color(0, 0, 0, smoothstep(0.0, p.w, dy)))
+			tile.fill_rect(Rect2i(nx, y, HALF - nx, 1), Color(0, 0, 0, _feather(dy, p.w, halo_alpha)))
 	var rect := Rect2i(0, 0, HALF, HALF)
 	image.blit_rect(tile, rect, Vector2i.ZERO)
 	tile.flip_x()
@@ -52,3 +55,9 @@ static func create(aspect: float, edge: Vector2) -> Image:
 	tile.flip_x()
 	image.blit_rect(tile, rect, Vector2i(0, HALF))
 	return image
+
+## The projection adds the halo over the native movie with alpha (1-c) * A.
+## Undo that attenuation once so the final movie weight is still c.
+static func _feather(distance: float, width: float, halo_alpha: float) -> float:
+	var c := smoothstep(0.0, width, distance)
+	return c / (1.0 - (1.0 - c) * halo_alpha)

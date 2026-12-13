@@ -233,6 +233,7 @@ func press(hand: String, action: String, ray: Variant, pose: Variant, head: Vari
 			var window: Node3D = windows[target.slot]
 			resize = {"slot": target.slot, "hand": hand, "corner": target.corner,
 				"edge": target.edge, "pose": window.global_transform, "size": window.size, "point": Vector2(target.point.x, target.point.y)}
+			if window.image_mode and target.edge >= 0: resize["image_rect"] = window.image_rect
 			_update_resize_feedback()
 			return true
 		for window in windows.values():
@@ -322,23 +323,49 @@ func _resize_to(origin: Vector3, direction: Vector3) -> void:
 	var size: Vector2 = resize.size
 	var window: Node3D = windows[resize.slot]
 	if int(resize.get("edge", -1)) >= 0:
-		if window.image_mode: return
 		var edge := int(resize.edge)
 		var axis := 1 if edge < 2 else 0
 		var sign_axis := 1.0 if edge in [0, 3] else -1.0
+		var travel := (point[axis] - (resize.point as Vector2)[axis]) * sign_axis
 		var next := size
-		next[axis] = clampf(size[axis] + (point[axis] - (resize.point as Vector2)[axis]) * sign_axis, 0.18, PipWindow.MAX_SIZE)
-		if next.is_equal_approx(size): return
+		if resize.has("image_rect"):
+			# Measure every drag against the whole oriented picture. The opposite
+			# side stays put in both window space and texture space.
+			var rect: Rect2 = resize.image_rect
+			var full: float = size[axis] / rect.size[axis]
+			var leading := edge in [0, 2]
+			var fixed: float = rect.end[axis] if leading else rect.position[axis]
+			var limit: float = fixed if leading else 1.0 - fixed
+			# Rect2 stores floats. 1 - 0.8f is just below 0.2f, including when
+			# reopening the opposite edge of an already minimum-width image.
+			var maximum := maxf(PipWindow.MIN_IMAGE_SPAN, minf(limit, PipWindow.MAX_SIZE / full))
+			var span := clampf(rect.size[axis] + travel / full, PipWindow.MIN_IMAGE_SPAN, maximum)
+			if is_equal_approx(span, 1.0):
+				span = 1.0
+				rect.position[axis] = 0.0
+			elif leading: rect.position[axis] = maxf(0.0, fixed - span)
+			rect.size[axis] = span
+			if rect == window.image_rect: return
+			window.image_rect = rect
+			next[axis] = full * span
+		else:
+			next[axis] = clampf(size[axis] + travel, 0.18, PipWindow.MAX_SIZE)
+			if next == window.size: return
+			window.custom_shape = true
 		var shift := Vector3.ZERO; shift[axis] = (next[axis] - size[axis]) * sign_axis / 2
-		window.custom_shape = true; window.set_size(next)
+		window.size = next
 		window.global_transform = initial * Transform3D(Basis.IDENTITY, shift)
+		window.refresh()
 		return
 	var sign_xy := Vector2(-1 if int(resize.corner) % 2 == 0 else 1, 1 if int(resize.corner) < 2 else -1)
 	var diagonal := size * sign_xy
 	var delta := Vector2(point.x, point.y) - (resize.point as Vector2)
 	# Bound the long edge for images so portrait images cannot grow arbitrarily tall.
 	var extent := maxf(size.x, size.y) if window.image_mode else size.x
-	var factor := clampf(1.0 + delta.dot(diagonal) / diagonal.length_squared(), 0.22 / extent, PipWindow.MAX_SIZE / extent)
+	# A freshly trimmed picture can be smaller than the usual minimum. Grabbing
+	# its corner must not make the image jump back to 22 cm.
+	var minimum := minf(0.22, extent) if window.image_mode else 0.22
+	var factor := clampf(1.0 + delta.dot(diagonal) / diagonal.length_squared(), minimum / extent, PipWindow.MAX_SIZE / extent)
 	window.set_size(size * factor)
 	window.global_transform = initial * Transform3D(Basis.IDENTITY, Vector3(diagonal.x, diagonal.y, 0) * (factor - 1.0) / 2)
 

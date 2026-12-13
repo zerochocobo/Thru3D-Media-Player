@@ -96,12 +96,42 @@ func cached(photo: Node3D, at: int, id: int) -> void:
 func dispose(photo: Node3D) -> void:
 	photo.close_image(); photo.free()
 
+func check_panorama(yvr: bool) -> void:
+	const MAP := "xr/openxr/default_action_map"
+	var previous: Variant = ProjectSettings.get_setting(MAP)
+	if yvr: ProjectSettings.set_setting(MAP, "res://addons/quest_player/bin/yvr_input.tres")
+	var photo := make_photo()
+	ProjectSettings.set_setting(MAP, previous)
+	photo.auto_depth = false
+	photo._select(0); photo._process(.3)
+	var payload := result()
+	payload.info["panorama"] = true
+	photo._prepare_display(payload, {"id":photo._request,"index":0,"serial":photo._serial})
+	tick(photo, 12)
+	check(photo.geometry == 3 and not photo.placeholder_visible() and photo.panel.visible, "Tagged 360 photo is presented")
+	if yvr:
+		check(photo._texture_full and photo._texture.get_width() == color.get_width() and not photo._hole.visible,
+			"YVR 360 uses the full eye-buffer texture and leaves no layer cutout")
+		check(photo.video_layer.submissions == 0 and photo.platform.bands == 0, "YVR 360 skips both layer uploads and submissions")
+		photo.set_projection(0); tick(photo, 12)
+		check(photo.layer_shown and photo.video_layer.submissions > 0, "Flat YVR photos still use a layer")
+		var count: int = photo.video_layer.submissions
+		photo.set_projection(3); tick(photo, 3)
+		check(photo.video_layer.submissions == count and not photo.layer_shown and not photo._hole.visible and photo._texture_full,
+			"Returning to 360 immediately retires the flat layer")
+	else:
+		check(photo.layer_shown and photo.video_layer.submissions > 0 and photo.platform.bands > 0,
+			"Other OpenXR devices retain the native 360 layer")
+	dispose(photo)
+
 func run() -> void:
 	color = Image.create(1024,1024,false,Image.FORMAT_RGBA8); color.fill(Color.RED)
 	proxy = Image.create(64,64,false,Image.FORMAT_RGBA8); proxy.fill(Color.RED)
 	depth = Image.create(518,518,false,Image.FORMAT_RF); depth.fill(Color(.7,0,0))
 	stereo = Image.create(2048,1024,false,Image.FORMAT_RGBA8); stereo.fill(Color.GREEN)
 	stereo.fill_rect(Rect2i(1024,0,1024,1024), Color.BLUE); stereo.generate_mipmaps()
+	check_panorama(true)
+	check_panorama(false)
 	var photo := make_photo()
 	var id := cold(photo)
 	check(photo._stereo_texture == null and photo._depth_textures_pending, "Layer path keeps its existing memory-saving deferred stereo texture")

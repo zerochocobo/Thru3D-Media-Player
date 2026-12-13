@@ -193,6 +193,9 @@ var controller_bindings := ControllerBindings.new()
 var external_input := ExternalInput.new()
 ## An external mouse aims for the right hand from the head; see mouse_pointer.gd.
 var mouse_pointer := MousePointer.new()
+const XRMouse := preload("res://scripts/xr_mouse.gd")
+var xr_mouse := XRMouse.new()
+var _mouse_tracker: XRPositionalTracker
 ## True while an external key drives the controller routing: no tracked controller is required.
 var _external_press := false
 ## Head pointer: with an external keyboard/gamepad in recent use and no controller ray, the view
@@ -234,10 +237,12 @@ const LOW_END_ALPHA_FPS := 15
 const ALPHA_FPS_LIMITS := Vector2i(10, 60)
 
 var display := DisplayController.new()
+var _yvr_openxr := PlatformMethods.yvr_openxr()
 var display_quality := Quality.DEFAULT
 ## GPU name used for the quality tier; empty reads the active renderer (tests may preset it).
 var gpu_adapter := ""
 var low_end_gpu := false
+var depth_full_size_default := false
 ## The memory saver in effect (Quality.memory_saver), for sources opened from now on.
 var memory_saver := false
 var status_label: Label3D
@@ -533,7 +538,9 @@ func _ready() -> void:
 	# layer video and photos) keep their own resolution.
 	display_quality = Quality.load_quality(settings)
 	if gpu_adapter.is_empty(): gpu_adapter = RenderingServer.get_video_adapter_name()
-	low_end_gpu = Quality.is_low_end_gpu(gpu_adapter)
+	var gpu_tier := Quality.gpu_tier(gpu_adapter)
+	low_end_gpu = gpu_tier == Quality.GpuTier.ADRENO_BELOW_700
+	depth_full_size_default = gpu_tier == Quality.GpuTier.ADRENO_700_PLUS
 	if not desktop and Engine.has_singleton("QuestPlayer"): QiyuController.register(Engine.get_singleton("QuestPlayer"))
 	QiyuController.load_shadow_lift(settings)
 	display.render_scale = Quality.render_scale(display_quality, low_end_gpu, QiyuController.runtime)
@@ -785,7 +792,7 @@ func _ready() -> void:
 		if PlatformMethods.supports(plugin, "set_depth_motion"):
 			plugin.set_depth_motion(DepthMotion.mode(DepthMotion.load_value(settings)))
 		if PlatformMethods.supports(plugin, "set_depth_full_size"):
-			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings))
+			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings, depth_full_size_default))
 		if PlatformMethods.supports(plugin, "set_depth_backend"):
 			plugin.set_depth_backend(_depth_backend() == DepthBackend.CPU)
 		if PlatformMethods.supports(plugin, "set_matte_backend"):
@@ -1019,6 +1026,9 @@ func _ready() -> void:
 		hand_trial.start(platform_plugin, OS.has_feature("pico"))
 		gaze_pinch.lands = _gaze_lands
 		gaze_pinch.start(platform_plugin, OS.has_feature("pico"), not bool(settings.get_value("ui", "eye_pointing", true)))
+		# Godot creates trackers at action-set setup, even before a mouse is connected.
+		_mouse_tracker = XRServer.get_tracker(XRMouse.TRACKER) as XRPositionalTracker
+		if OS.has_feature("pico"): Log.record("xr_mouse", {"phase": "start", "tracker": _mouse_tracker != null})
 		# The eye switch sits on the Gestures tab, and a headset that points with the eyes is used with
 		# bare hands: Controls opens there rather than on the controller tab.
 		if gaze_pinch.offered(): recent_menu.controls_page.mode = 1
@@ -1095,13 +1105,21 @@ func _on_external_input(payload: String) -> void:
 	if not data is Dictionary: return
 	controller_diagnostics.external(Time.get_ticks_msec(), data)
 	if data.get("kind") == "device" and data.get("layer") == "android":
+		var had_mouse := external_input.connected("mouse")
 		var changed := external_input.note_device(data)
-		if not external_input.connected("mouse") and mouse_pointer.owning:
-			mouse_pointer.reset(); _release_external()
+		if had_mouse and not external_input.connected("mouse"):
+			var held := xr_mouse.buttons != 0
+			xr_mouse.reset()
+			if mouse_pointer.owning or held:
+				mouse_pointer.reset(); _release_external()
 		if changed and recent_menu and recent_menu.controls_page.active() and recent_menu.controls_page.mode == recent_menu.ControlsPage.MAPPING:
 			recent_menu.refresh()
 		return
 	if data.get("layer") == "android" and data.get("kind") in ["mouse", "mouse_motion", "mouse_scroll"]:
+		if _mouse_tracker:
+			# A sampled hover with no buttons is evidence, not a click source.
+			if data.kind == "mouse" and data.get("action") == "move" and not data.get("buttons", 0): return
+			if not xr_mouse.accepts(data.kind, false): return
 		_on_external_mouse(data); return
 	# Keys Godot cannot name (media play/pause, PICO head control 1001) only arrive from Android.
 	if data.get("kind") != "key" or data.get("layer") != "android" or not data.has("keycode"): return
@@ -1134,7 +1152,26 @@ func _on_external_mouse(data: Dictionary) -> void:
 		for source in pressed: external_input.forget(source)
 		recent_menu.controls_page.capture(pressed[0])
 		return
+	if data.kind == "mouse_scroll" and mouse_pointer.owning:
+		var vertical := float(data.get("vertical", 0.0))
+		if is_finite(vertical) and vertical != 0.0 and external_input.slot_for("wheel:up" if vertical > 0.0 else "wheel:down").is_empty():
+			_mouse_drag_depth(clampf(vertical, -3.0, 3.0) * 0.1)
 	_apply_external(changes)
+
+## An unassigned wheel supplies just the missing depth of a mouse drag. It never
+## drives a stick or changes the resting picture. Positive scroll pushes away.
+func _mouse_drag_depth(metres: float) -> void:
+	var capture := interface_move.capture
+	if capture.get("mouse_grip", false) or capture.get("eye_source") == "mouse":
+		if interface_move.push(metres): _apply_move_distance()
+		return
+	var window := _dot_window()
+	if window and window.drag.hand == MousePointer.HAND:
+		window.title_move.push(metres)
+		return
+	var small := _pip_dot_move()
+	if small and small.movement.capture.get("external", false) and small.movement.capture.hand == MousePointer.HAND:
+		small.movement.push(metres)
 
 func _mouse_on_button(pressed: Array) -> bool:
 	if pressed != ["mouse:1"]: return false
@@ -1653,8 +1690,9 @@ func _on_controller_button(action: String, hand: String = "") -> void:
 		if controller_presence.controllers_only() and _input_focused():
 			_sync_controller_takeover()
 	# A real controller click hands aiming back to the controllers at once.
-	if not _external_press and action in ControllerBindings.BUTTONS: _external_used_ms = -HEAD_POINTER_IDLE_MS
-	if not _external_press and hand == MousePointer.HAND and action in ControllerBindings.BUTTONS: mouse_pointer.release()
+	if not _external_press and action in ControllerBindings.BUTTONS and _controller_allowed(hand):
+		_external_used_ms = -HEAD_POINTER_IDLE_MS
+		if not xr_mouse.buttons: mouse_pointer.release()
 	var context := _controller_input_context(hand) if ControllerDiagnostics.enabled() and action in ControllerDiagnostics.BUTTONS else {}
 	var route := _route_controller_button(action, hand)
 	if not _external_press and route != "blocked.hand_tracking_owns_input": _controller_presses[hand + "/" + action] = true
@@ -1686,6 +1724,13 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if action not in ControllerBindings.BUTTONS: return "ignored.touch_or_unknown"
 	if controller_bindings.blocked[hand].has(action): return "blocked.wait_button_release"
 	var first_press := controller_bindings.press(hand, action)
+	# A mouse click is a pointing gesture. In particular, the move handle lies outside
+	# the panel, where a physical video trigger would dismiss the menu on press.
+	if first_press and action == "trigger_click" and _external_press:
+		if hand == MousePointer.HAND and mouse_pointer.owning and external_input.held.has("mouse:1"):
+			_on_pointer_button(action, hand)
+			return "routed.mouse_pointer"
+		if _head_aims(hand) and _eye_handle_press(hand): return "handled.head_move"
 	# A plain grip on a hidden panel reveals this hand's ray on release; any other key
 	# pressed with it (a chord) keeps playback input invisible as before.
 	if action == "grip_click":
@@ -1822,7 +1867,12 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		_controller_consumed[consumed_key] = true; return "blocked.pending_move"
 	if action == "trigger_click" and _try_corner_resize(hand): return "handled.corner_resize"
 	if id.begins_with("move_") and _shortcut_allowed(id):
-		var move_route := _begin_interface_move(hand, action)
+		# A mapped mouse button supplies a logical grip, but never a tracked grip pose.
+		var mouse_grip := _external_press and hand == MousePointer.HAND and mouse_pointer.owning \
+			and str(external_input.held.find_key(hand + "/" + action)).begins_with("mouse:")
+		var move_route := _begin_interface_move(hand, action, {}, mouse_grip)
+		if mouse_grip and move_route.begins_with("handled.") and not interface_move.capture.is_empty():
+			interface_move.capture["mouse_grip"] = true
 		_controller_consumed[consumed_key] = true
 		return move_route
 	if controller_bindings.is_modifier(hand, action, _controller_context()):
@@ -2066,11 +2116,11 @@ func _move_pose(hand: String) -> Variant:
 
 ## `handle`: the eyes pinched the dot under `handle.menu` at `handle.point` (its space); the move
 ## follows this hand's ray instead of a controller's pose.
-func _begin_interface_move(hand: String, input: String, handle: Dictionary = {}) -> String:
+func _begin_interface_move(hand: String, input: String, handle: Dictionary = {}, mouse_grip: bool = false) -> String:
 	if not screen_edit_lock.capture.is_empty(): return "blocked.screen_edit_capture"
 	var photo_dot: bool = not handle.is_empty() and handle.menu == photo_magazine_controls
 	if photo_dot and photo_magazine_controls.move_dot_point() == null: return "ignored.no_move_target"
-	var pose: Variant = _move_pose(hand) if handle.is_empty() else _ray_move_pose(hand)
+	var pose: Variant = _ray_move_pose(hand) if mouse_grip or not handle.is_empty() else _move_pose(hand)
 	var head: Variant = _head_pose()
 	if pose == null or head == null: return "blocked.no_move_or_head_pose"
 	_video_control_tap = {} # Starting a grip cannot leave a deferred trigger tap behind.
@@ -2095,7 +2145,9 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {})
 		var host: Node3D = recent_menu.web_browser.windows.get(int(hit.get("window", 1)))
 		var world_point: Vector3 = menu.to_global(hit.point)
 		recent_menu.web_browser.focus_window(host.window_id)
-		if interface_move.begin(hand, input, pose, [host.move_target(_menu_key(host))], world_point, head): stick_controls.suspend()
+		if interface_move.begin(hand, input, pose, [host.move_target(_menu_key(host))], world_point, head):
+			host.grip_capture = interface_move.capture
+			stick_controls.suspend()
 		return "handled.browser_move" if not interface_move.capture.is_empty() else "blocked.browser_move"
 	var surface := _viewer()
 	var media_anchor: Variant = photo_magazine_controls.to_global(handle.point) if photo_dot else _media_move_anchor(surface, ray)
@@ -2158,7 +2210,7 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {})
 		if surface: interface_move.capture["picture_center_identity"] = _picture_center_identity(surface)
 		# Linked movement may bring a screen along with a menu. Only grabbing the
 		# picture itself with a controller can start a wrist turn.
-		if input == "grip_click" and hit.is_empty() and media_anchor != null and move_media and _wrist_turn_allowed(surface):
+		if not mouse_grip and input == "grip_click" and hit.is_empty() and media_anchor != null and move_media and _wrist_turn_allowed(surface):
 			interface_move.capture["wrist_start"] = surface.wrist_tilt
 		if picture_center_guide: picture_center_guide.clear()
 	return "handled.interface_move" if not interface_move.capture.is_empty() else "blocked.interface_move_begin"
@@ -2262,7 +2314,11 @@ func _ray_move_pose(hand: String) -> Variant:
 ## head) and the mouse. A controller has its grip and gets no dot.
 func _gripless(hand: String) -> bool:
 	if hand == MousePointer.HAND and mouse_pointer.owning: return true
-	return _hand_ray(hand) or gaze_pinch.drives(hand)
+	return _hand_ray(hand) or gaze_pinch.drives(hand) or _head_aims(hand)
+
+## Android head key, keyboard or gamepad with no physical controller aiming.
+func _head_aims(hand: String) -> bool:
+	return hand == HEAD_POINTER_HAND and not mouse_pointer.owning and _head_pointer_active() and (_hand_ray(hand) or _device_ray(hand) == null)
 
 ## The browser window being moved by its dot, or null.
 func _dot_window() -> Node3D:
@@ -2358,7 +2414,7 @@ func _update_eye_move_handle() -> void:
 	var small := _pip_dot_move()
 	if small:
 		var hand: String = small.movement.capture.hand
-		if not (hand == MousePointer.HAND and mouse_pointer.owning) and (not hand_pointers.has(hand) or not hand_pointers[hand].down or hand_pointers[hand].ray == null):
+		if not small.movement.capture.get("external", false) and (not hand_pointers.has(hand) or not hand_pointers[hand].down or hand_pointers[hand].ray == null):
 			small.movement.cancel()
 		else:
 			moving = true
@@ -2449,7 +2505,9 @@ func _eye_handle_press(hand: String) -> bool:
 		var pose: Variant = _ray_move_pose(hand)
 		var head: Variant = _head_pose()
 		var held: bool = pose != null and head != null and small.begin_dot_move(eye_move_handle.menu, hand, pose, head, eye_move_handle.local)
-		if held: stick_controls.suspend()
+		if held:
+			small.movement.capture["external"] = _external_press
+			stick_controls.suspend()
 		Log.record("eye_move_handle", {"hand": hand, "route": "handled.small_window" if held else "ignored.small_window", "menu": "pip"})
 		return held
 	if eye_move_handle.menu.has_method("begin_dot_move"):
@@ -2457,14 +2515,27 @@ func _eye_handle_press(hand: String) -> bool:
 		Log.record("eye_move_handle", {"hand": hand, "route": "handled.browser_window" if taken else "ignored.browser_window", "menu": "browser"})
 		return taken
 	var route := _begin_interface_move(hand, "trigger_click", {"menu": eye_move_handle.menu, "point": eye_move_handle.local})
-	if route == "handled.interface_move": interface_move.capture["eye_source"] = "mouse" if hand == MousePointer.HAND and mouse_pointer.owning else "hand"
+	if route == "handled.interface_move":
+		interface_move.capture["eye_source"] = ("mouse" if mouse_pointer.owning else "head") if _external_press else "hand"
 	Log.record("eye_move_handle", {"hand": hand, "route": route, "menu": _menu_key(eye_move_handle.menu),
 		"degrees": snappedf(eye_move_handle.degrees_from(ray), 0.1) if ray != null else -1.0})
 	return route == "handled.interface_move"
 
+func _apply_move_distance() -> void:
+	_update_interface_move()
+	var capture := interface_move.capture
+	if capture.has("cabin_distance"):
+		_set_cabin_screen_distance(capture.cabin_distance + capture.depth)
+	for target in capture.get("targets", []):
+		if target.kind == "screen" and is_instance_valid(target.node): target.node.set_screen_distance(_surface_distance(target.node))
+	if not capture.is_empty() and _active_menu(): _update_menu_pointer(capture.hand)
+
 func _update_interface_move() -> void:
 	if interface_move.capture.is_empty(): return
-	var pose: Variant = _ray_move_pose(interface_move.capture.hand) if interface_move.capture.get("eye_handle", false) else _move_pose(interface_move.capture.hand)
+	var mouse_grip: bool = interface_move.capture.get("mouse_grip", false)
+	if mouse_grip and not mouse_pointer.owning:
+		interface_move.cancel(); stick_controls.suspend(); return
+	var pose: Variant = _ray_move_pose(interface_move.capture.hand) if mouse_grip or interface_move.capture.get("eye_handle", false) else _move_pose(interface_move.capture.hand)
 	var head: Variant = _head_pose()
 	if pose == null or head == null or not _input_focused(): interface_move.cancel(); stick_controls.suspend(); return
 	if interface_move.capture.has("cabin_distance"):
@@ -2508,10 +2579,10 @@ func _reveal_ray(hand: String) -> void:
 func _on_pointer_button(action: String, hand: String) -> void:
 	if action == "trigger_click" and hand_trial.active() and not hand_trial.confirmed and hand_pointers.has(hand) and _device_ray(hand) != null:
 		hand_trial.confirm(hand_pointers[hand].source, hand_pointers[hand].provider)
-	if action == "trigger_click" and gaze_pinch.enabled() and not gaze_pinch.confirmed and _device_ray(hand) != null:
+	if not _external_press and action == "trigger_click" and gaze_pinch.enabled() and not gaze_pinch.confirmed and _device_ray(hand) != null:
 		gaze_pinch.confirm(hand_pointers[hand].source if hand_pointers.has(hand) else "controller",
 			hand_pointers[hand].provider if hand_pointers.has(hand) else "", gaze_pinch.drives(hand))
-	if action == "trigger_click" and gaze_pinch.awaiting_hand() and not hand_lock.blocked(hand): _confirm_hand_pointing(hand)
+	if not _external_press and action == "trigger_click" and gaze_pinch.awaiting_hand() and not hand_lock.blocked(hand): _confirm_hand_pointing(hand)
 	if hand_lock.press(action, hand): return
 	# The mouse has no grip either: its button on the dot under a panel moves the panel.
 	if action == "trigger_click" and hand == MousePointer.HAND and mouse_pointer.owning and _eye_handle_press(hand): return
@@ -2534,7 +2605,7 @@ func _on_pointer_button(action: String, hand: String) -> void:
 	if action == "trigger_click" and _picture_pinch_allowed(hand) and _beach_scene_press(hand): return
 	if action == "trigger_click" and _try_screen_rotation(hand): return
 	# The controller route presses a disc menu before this; a pinch has to ask here.
-	if action == "trigger_click" and _hand_ray(hand) and (_disc_menu_bar_press(hand) or _disc_menu_press(hand)): return
+	if action == "trigger_click" and (_hand_ray(hand) or (hand == MousePointer.HAND and mouse_pointer.owning)) and (_disc_menu_bar_press(hand) or _disc_menu_press(hand)): return
 	if _pip_pointer_press(action, hand): return
 	if action == "by_button" and hand == "right_hand" and video and video.captures.stop(): return
 	if action == "trigger_click" and _cinema_interaction_owns() and not _cinema_input_blocked():
@@ -2706,7 +2777,7 @@ func _process_main(delta: float) -> void:
 	if favorites: favorites.tick(Time.get_ticks_msec())
 	_update_seek_feedback(delta)
 	if _audio_save_after > 0 and Time.get_ticks_msec() >= _audio_save_after: _save_audio_preferences()
-	display.set_video_layer((video != null and not photo_active and video.video_layer_shown) or (photo != null and photo_active and photo.layer_shown))
+	_sync_media_layer()
 	_sync_display_policy()
 	_sync_cinema_screen()
 	_update_cinema_film_light(delta)
@@ -2777,6 +2848,14 @@ const REFRESH_SETTLE_MS := 1500
 var _refresh_wanted := 0.0
 var _refresh_since := 0
 
+## A PiP underlay still needs a transparent projection after the last menu closes,
+## even when the main panorama has fallen back to the eye buffers.
+func _sync_media_layer() -> void:
+	if photo_active:
+		display.set_video_layer(photo != null and photo.layer_shown)
+	else:
+		display.set_video_layer(video != null and (video.video_layer_shown or video.pip_layer_shown()))
+
 ## Refresh rate follows the playing video's frame rate; CPU/GPU levels stay high while playing.
 func _sync_display_policy() -> void:
 	var playing: bool = not _vr_passthrough_active() and video != null and not photo_active and not video.local_uri.is_empty() and video.media.state in ["playing", "paused"]
@@ -2785,10 +2864,13 @@ func _sync_display_policy() -> void:
 	# Narration synthesis was tuned at sustained-high (2026-10-18), before power saving became the
 	# default; it has no real-time margin to lose to lower clocks.
 	var inference: bool = playing and (video.alpha_requested or video.depth_requested or video.narration.running())
+	# A YVR spatial movie decodes both MV-HEVC views in software, even with effects off.
+	var yvr_spatial: bool = _yvr_openxr and playing and video.is_spatial_video()
+	var spatial_decode: bool = yvr_spatial and video.media.state == "playing"
 	var saving: bool = Quality.load_refresh_cap(settings, low_end_gpu) == Quality.POWER_SAVING_CAP
 	# The cinema hall and the beach draw a whole world into the eye buffers every refresh. Quest
 	# raises clocks on demand under sustained-low; PICO 4 Pro reported 14-17 fps idle there.
-	display.request_performance_demand((playing and not saving) or inference or _cinema_scene_active()
+	display.request_performance_demand(spatial_decode or (playing and not saving) or inference or _cinema_scene_active()
 		or (photo_active and photo != null and photo.depth_requested), Time.get_ticks_msec())
 	var rate := 0.0
 	# Opening the browser only pauses the native video. Its 90/120 Hz video rate then made Gecko
@@ -2800,7 +2882,8 @@ func _sync_display_policy() -> void:
 		return window.is_visible_in_tree() and is_instance_valid(window.surface) and window.surface.shown))
 	# GPU inference shares the GPU with every extra refresh: 8K VR180 Alpha ran 62 fps at 72 Hz,
 	# 40 at 90 and 25 at 120 on Quest 3 (2026-10-21). Alpha and 2D->3D keep the menu rate.
-	if playing and not browsing and not video.alpha_requested and not video.depth_requested:
+	# YVR spatial playback keeps the menu rate (72 Hz where supported), even for 30 fps.
+	if playing and not yvr_spatial and not browsing and not video.alpha_requested and not video.depth_requested:
 		var fps := str(video.media.playback.get("details", {}).get("container_fps", ""))
 		if fps.is_valid_float():
 			# Eye-buffer video (shaped screens, packed masks) renders every refresh: at most 90 Hz.
@@ -2851,7 +2934,7 @@ func _sample_playback_diagnostics(playing: bool) -> void:
 func _playback_diagnostic_sample() -> Dictionary:
 	var details: Dictionary = video.media.playback.get("details", {})
 	var menu := _active_menu()
-	return {"frames": video.presented_frames(), "xr_frames": Engine.get_frames_drawn(),
+	var sample := {"frames": video.presented_frames(), "xr_frames": Engine.get_frames_drawn(),
 		"eye": PlaybackDiagnostics.eye_sample(video.media.playback, video.media.last_pair) if not video.video_layer_shown else {},
 		"decoder_drops": str(details.get("decoder_frame_drop_count", "")).to_int(),
 		"vo_drops": str(details.get("vo_frame_drop_count", "")).to_int(),
@@ -2868,6 +2951,11 @@ func _playback_diagnostic_sample() -> Dictionary:
 		"cap": Quality.load_refresh_cap(settings, low_end_gpu), "performance": display.performance_levels,
 		"foveation": display.foveation_level, "relief": display.scene_relief, "render_scale": display.render_scale,
 		"inference": video.alpha_requested or video.depth_requested}.merged(_picture_copy_diagnostics()).merged(PlaybackDiagnostics.mask_sample(video.media.playback))
+	# The decoded pair can be copied to a picture layer even when the decoder itself has no surface.
+	if _yvr_openxr and video.is_spatial_video():
+		sample["yvr_spatial"] = PlaybackDiagnostics.spatial_sample(video.media.playback, video.media.last_pair,
+			video.spatial_layer_frames, video.spatial_layer_us)
+	return sample
 
 ## The picture settings on show and the layer copy's size and cost: paused or playing ("media"), a
 ## copy redraws with the head and draws every new frame, so its GPU time tells a slow frame's cause.
@@ -3004,12 +3092,7 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 		var held := left if interface_move.capture.hand == "left_hand" else right
 		var chord_pending: bool = interface_move.pending() and controller_bindings.down[interface_move.capture.hand].has("trigger_click")
 		if not chord_pending and interface_move.adjust_distance(held, delta):
-			_update_interface_move()
-			if interface_move.capture.has("cabin_distance"):
-				_set_cabin_screen_distance(interface_move.capture.cabin_distance + interface_move.capture.depth)
-			for target in interface_move.capture.get("targets", []):
-				if target.kind == "screen" and is_instance_valid(target.node): target.node.set_screen_distance(_surface_distance(target.node))
-			if menu and not interface_move.capture.is_empty(): _update_menu_pointer(interface_move.capture.hand)
+			_apply_move_distance()
 		if not chord_pending and _resize_gripped_media(held, delta):
 			stick_controls.suspend(); return "routed.flat_grip_size"
 		if not chord_pending and _resize_gripped_browser(held, delta):
@@ -3253,6 +3336,11 @@ func _sync_controller_takeover() -> void:
 func _update_hand_input(delta: float) -> void:
 	var inputs := {}
 	for hand in ["left_hand", "right_hand"]: controller_presence.update(hand, delta)
+	if _mouse_tracker and xr_origin and _input_focused():
+		var head: Variant = _head_pose()
+		if head is Transform3D:
+			xr_mouse.poll(_mouse_tracker, (xr_origin.global_transform * XRServer.get_reference_frame()).basis,
+				head, mouse_pointer, _on_external_mouse)
 	# Gaze and pinch: one ray from the eyes for both hands (gaze_pinch.gd); null leaves the hand rays.
 	var gaze: Variant = null
 	if gaze_pinch.active() and _input_focused() and xr_origin and _head_tracked():
@@ -3305,14 +3393,18 @@ func _update_hand_input(delta: float) -> void:
 				reference_position=HandPointer.palm_position(tracker,xr_origin.global_transform*XRServer.get_reference_frame(),XRServer.world_scale)
 				hand_pose=HandPointer.grip_pose(tracker,xr_origin.global_transform*XRServer.get_reference_frame(),XRServer.world_scale)
 				if hand_pose==null and sample.get("source")=="hand": hand_pose=sample.get("pose")
+		# Gripping a physical mouse can look like a pinch. Let the hand re-arm on
+		# an open sample after the mouse rests, without cancelling a mouse drag.
+		if _mouse_tracker and sample.get("source") == "hand" and xr_mouse.busy(): sample = {}
 		var event: Dictionary = hand_pointers[hand].update(sample, delta)
+		if event.pressed and sample.get("source") == "hand": mouse_pointer.release()
 		gaze_pinch.observe(hand, sample, event, hand_pointers[hand], point)
 		# Menus snap a gaze ray to a nearby button (ray_menu.gd SNAP_DEGREES); other rays aim exactly.
 		if gaze_pinch.drives(hand) and not (hand == MousePointer.HAND and mouse_pointer.owning): RayMenuScript.eye_rays[hand] = hand_pointers[hand].ray
 		else: RayMenuScript.eye_rays.erase(hand)
 		hand_gestures.observe(Time.get_ticks_msec(), hand, sample, event, hand_pointers[hand], _hand_gesture_context)
 		hand_trial.audit(hand, hand_pointers[hand].runtime_trusted)
-		if event.cancelled: _cancel_pointer(hand)
+		if event.cancelled and not (hand == MousePointer.HAND and mouse_pointer.owning) and not (_head_aims(hand) and _trigger_held(hand)): _cancel_pointer(hand)
 		var pointer: RefCounted = hand_pointers[hand]
 		inputs[hand] = event.merged({"source": pointer.source, "tracked": pointer.ray != null,
 			"sample_valid": sample.get("ray") != null,
@@ -3605,6 +3697,10 @@ func _on_input_session_changed() -> void:
 		puzzle_game.show_panel(true)
 	if favorites: favorites.focus_changed(_input_focused(), Time.get_ticks_msec())
 	if _input_focused(): return
+	if _mouse_tracker:
+		xr_mouse.reset()
+		mouse_pointer.reset()
+		_release_external()
 	adjustment_grid.hide()
 	if controller_feedback: controller_feedback.rebase()
 	_finish_flat_zoom()
@@ -3802,6 +3898,12 @@ func _eye() -> Vector3:
 	return Vector3(0, 1.6, 0)
 
 func _ray(hand: String) -> Variant:
+	# PICO still publishes a left aim pose while its hand profile is idle. Do not
+	# turn that stale pose into a blue beam beside the mouse. A real press takes over.
+	if mouse_pointer.owning and hand == "left_hand":
+		_head_rays[hand] = false
+		HeadDot.unseen[hand] = false
+		return null
 	if hand == MousePointer.HAND and mouse_pointer.owning and _input_focused() and not hand_lock.blocked(hand):
 		var mouse: Variant = mouse_pointer.ray(_head_pose())
 		if mouse != null:
@@ -3811,7 +3913,8 @@ func _ray(hand: String) -> Variant:
 	var ray: Variant = _device_ray(hand)
 	var head := false
 	if hand in ControllerBindings.HANDS and _head_pointer_active() and (ray == null or _hand_ray(hand)):
-		ray = _head_ray() if hand == HEAD_POINTER_HAND else null
+		# One resting dot. A left pinch uses that same head ray while held.
+		ray = _head_ray() if hand == HEAD_POINTER_HAND or (_hand_ray(hand) and hand_pointers[hand].down) else null
 		head = ray != null
 	_head_rays[hand] = head or (ray != null and gaze_pinch.drives(hand))
 	# The eyes' dot is the viewer's choice; a held pinch turns with the hand and keeps its dot.
@@ -3865,7 +3968,7 @@ func _device_ray(hand: String) -> Variant:
 	if controller_presence.controllers_only():
 		return null if controller_presence.blocks_hand_route(hand) else _controller_ray(hand)
 	if hand_pointers.has(hand) and hand_pointers[hand].source == "hand": return hand_pointers[hand].ray
-	if HandPointer.is_optical(_hand_tracker(hand)): return null
+	if HandPointer.is_optical(_hand_tracker(hand)) or HandPointer.is_hand_profile(_hand_action_tracker(hand)): return null
 	return _controller_ray(hand)
 
 ## Activity uses raw tracking-space metres, independently of the head, XR origin,
@@ -3921,6 +4024,9 @@ func _update_controller_feedback(delta: float) -> void:
 		# The mouse cursor aims from the head too, even with a resting controller still tracked.
 		# Only its own moves keep the transport up: a viewer shifting in the seat is not using it.
 		var mouse_aims: bool = focused and hand == MousePointer.HAND and mouse_pointer.owning and not hand_lock.blocked(hand)
+		# The menu draws its own cursor. In the room there is no panel to draw one,
+		# so keep the beamless reticle awake, including over a paused picture.
+		var room_mouse: bool = mouse_aims and menu == null and (photo_active or not _film_playing() or feedback_visible)
 		if mouse_aims: head = _head_pose()
 		if head is Transform3D: pose = head
 		controller_feedback.beamless[hand] = head is Transform3D or gaze_pinch.drives(hand)
@@ -3965,6 +4071,7 @@ func _update_controller_feedback(delta: float) -> void:
 		if controller_bindings.down[hand].has("grip_click") and stick_controls.active_hands.has(hand.trim_suffix("_hand")): _grip_tap.erase(hand)
 		if not photo_active and video and video.geometry != Geometry.Geometry.FLAT: world_pointer = captured
 		elif not photo_active and stick_controls.active_hands.has(hand.trim_suffix("_hand")) and not captured: world_pointer = false
+		if room_mouse and not (photo_active and photo.inspect): world_pointer = true
 		if _grab.has("rotate") or _screen_rotation_hit(ray, hand) or screen_edit_lock.hit(ray, hand):
 			world_pointer = false; engaged = true; pointer_engaged = true
 		if recent_menu and recent_menu.web_browser.active(): world_pointer = false
@@ -3976,7 +4083,7 @@ func _update_controller_feedback(delta: float) -> void:
 		# Beach: with no menu up and nothing playing, a controller aimed at the screen
 		# shows its ray to the exact spot, so corners and the panel can be found.
 		var screen_aim: Variant = _beach_screen_aim(hand, ray, menu)
-		if _head_dot_hidden(hand): screen_aim = null; world_pointer = false
+		if not room_mouse and _head_dot_hidden(hand): screen_aim = null; world_pointer = false
 		if screen_aim != null: point = screen_aim; world_pointer = true
 		# Decorating: each hand's ray shows what its grip would take, and ends on it.
 		var decorating: bool = not joint_mode and menu == null and scene_props != null and _props_live()
@@ -3992,7 +4099,7 @@ func _update_controller_feedback(delta: float) -> void:
 			world_pointer = true
 		alphas[hand] = controller_feedback.update_hand(hand, pose, ray, point, engaged, menu != null and not joint_aim, delta,
 			world_pointer, ({"position": Vector3.ZERO if mouse_aims else head.origin, "direction": mouse_pointer.direction() if mouse_aims else -head.basis.z} if head is Transform3D else _controller_activity(hand)) if pose != null and feedback_visible else {}, false, pointer_engaged,
-			feedback_visible or screen_aim != null or revealed, photo_active or screen_aim != null or decorating or joint_aim)
+			room_mouse or feedback_visible or screen_aim != null or revealed, room_mouse or photo_active or screen_aim != null or decorating or joint_aim)
 		if revealed and not feedback_visible and float(alphas[hand]) <= 0.0: _ray_reveal.erase(hand)
 		if menu and not photo_active and pose != null:
 			_menu_touched_ms = maxi(_menu_touched_ms, Time.get_ticks_msec() - int(controller_feedback.activity_age(hand) * 1000.0))
@@ -6084,6 +6191,9 @@ func _show_player_menu() -> void:
 		# Build the current bar before locating its centre. A never-opened photo bar
 		# still has RayMenu's placeholder backdrop and would otherwise face the wrong point.
 		_place_menu(player_menu)
+		if mouse_pointer.owning:
+			# Draw immediately even if the controls opened after this frame's hover pass.
+			_update_menu_pointer(MousePointer.HAND)
 
 func _browser_keeps_cinema_video() -> bool:
 	return _cinema_scene_active() and not photo_active and video != null and not video.local_uri.is_empty() and video.geometry == Geometry.Geometry.FLAT
@@ -6251,6 +6361,10 @@ func _close_current_media(restore_browser: bool = true) -> void:
 func _restore_subtitle_settings() -> void:
 	video.subtitle_auto_load = bool(settings.get_value("subtitles", "auto_load", true))
 	video.subtitle_below_screen = bool(settings.get_value("subtitles", "below_screen", false))
+	var backdrop: Variant = settings.get_value("subtitles", "backdrop", false)
+	video.subtitle_backdrop = backdrop is bool and backdrop
+	video.subtitle_eye = video.SubtitleDepth.eye(settings.get_value("subtitles", "eye", 0))
+	video.subtitle_pop_out = video.SubtitleDepth.pop_out(settings.get_value("subtitles", "pop_out_percent", video.SubtitleDepth.DEFAULT_POP_OUT))
 	video.subtitle_distance = float(settings.get_value("subtitles", "distance", 5.0))
 	video.subtitle_follow_view = bool(settings.get_value("subtitles", "follow_view", false))
 	video.subtitle_follow_horizontal_offset = video.SubtitleDepth.restore_follow(settings, false)
@@ -6347,7 +6461,7 @@ func _on_diagnostic_log(payload: String) -> void:
 			# A sent report starts the next one empty; a failed one keeps what the user chose and typed.
 			if ok:
 				for key in ["upload_error", "category", "note"]: diagnostic_state.erase(key)
-			else: diagnostic_state["upload_error"] = I18n.t("Too many uploads, try again later" if str(result.get("error", "")) in ["rate_limited", "quota"] else "Could not upload")
+			else: diagnostic_state["upload_error"] = I18n.t(Log.upload_failure(str(result.get("error", "")), _yvr_openxr, false))
 		"stop":
 			diagnostic_state.erase("url")
 		"recent":
@@ -6377,7 +6491,7 @@ func _on_quick_diagnostic(result: Dictionary) -> void:
 	match str(result.get("action", "")):
 		"upload":
 			if ok: quick_upload["code"] = str(result.get("code", ""))
-			else: quick_upload["error"] = I18n.t("Too many uploads, try again later" if str(result.get("error", "")) in ["rate_limited", "quota"] else "Could not upload")
+			else: quick_upload["error"] = I18n.t(Log.upload_failure(str(result.get("error", "")), _yvr_openxr, true))
 		"save":
 			if ok: quick_upload["path"] = str(result.get("path", ""))
 			else: quick_upload["save_error"] = I18n.t("Could not save")
@@ -6473,7 +6587,7 @@ func _library_settings() -> Dictionary:
 		DepthEdgeSteady.KEY: DepthEdgeSteady.load_enabled(settings),
 		DepthEdgeFade.KEY: DepthEdgeFade.load_enabled(settings),
 		DepthMotion.KEY: DepthMotion.load_value(settings),
-		DepthFullSize.KEY: DepthFullSize.load_enabled(settings),
+		DepthFullSize.KEY: DepthFullSize.load_enabled(settings, depth_full_size_default),
 		DepthBackend.KEY: _depth_backend(),
 		MatteBackend.KEY: _matte_backend(),
 		MatteModel.KEY: MatteModel.load_value(settings),
@@ -6481,6 +6595,8 @@ func _library_settings() -> Dictionary:
 		"depth_foreground_default": video.depth_foreground,
 		"video_auto_3d": video.default_auto_depth,
 		"depth_text_protection": false,
+		"subtitle_eye": video.subtitle_eye, "subtitle_pop_out": video.subtitle_pop_out,
+		"subtitle_backdrop": video.subtitle_backdrop,
 		"subtitle_distance": video.subtitle_distance, "subtitle_follow_view": video.subtitle_follow_view,
 		"subtitle_position": video.subtitle_position,
 		"subtitle_horizontal_position": video.subtitle_horizontal_position,
@@ -7051,6 +7167,18 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			for menu in [recent_menu, player_menu, photo_menu, music_menu]:
 				if menu.visible:
 					menu.refresh()
+		"subtitle_backdrop":
+			video.subtitle_backdrop = bool(value)
+			settings.set_value("subtitles", "backdrop", video.subtitle_backdrop)
+			settings.save(settings_path)
+		"subtitle_eye":
+			video.subtitle_eye = video.SubtitleDepth.eye(value)
+			settings.set_value("subtitles", "eye", video.subtitle_eye)
+			settings.save(settings_path)
+		"subtitle_pop_out":
+			_on_playback_adjustment(key, value)
+			settings.set_value("subtitles", "pop_out_percent", video.subtitle_pop_out)
+			settings.save(settings_path)
 		"subtitle_distance":
 			video.subtitle_distance = float(value)
 			settings.set_value("subtitles", "distance", video.subtitle_distance)
@@ -7343,6 +7471,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		"spatial_auto_disparity": video.set_spatial_auto_disparity(bool(value))
 		"spatial_match_fov":
 			if video.match_spatial_fov(): _save_screen()
+		"subtitle_eye", "subtitle_pop_out", "subtitle_backdrop": _on_setting_changed(key, value)
 		"subtitle_size", "subtitle_transparency", "subtitle_flat_position": _on_playback_adjustment(key, value); _save_playback_adjustments()
 		"loop": _set_playback_mode("repeat_one" if bool(value) else "single")
 		"reuse_last_mode": video.set_reuse_last_mode(bool(value))
@@ -7579,6 +7708,8 @@ func _menu_state() -> Dictionary:
 		"alpha_keep_background": _alpha_keep_background(),
 		"show_status_info": bool(settings.get_value("ui", "show_status_info", true)),
 		"show_fps": fps_overlay != null and fps_overlay.visible,
+		"subtitle_stereo": video.stereo_subtitles(), "subtitle_eye": video.subtitle_eye, "subtitle_pop_out": video.subtitle_pop_out,
+		"subtitle_backdrop": video.subtitle_backdrop,
 		"subtitle_size": video.subtitle_size * 100, "subtitle_flat_position": video.subtitle_flat_position * 100,
 		"subtitle_transparency": video.subtitle_transparency,
 		"subtitle_below_screen": video.depth_subtitles_below(),
@@ -7641,7 +7772,7 @@ func _menu_state() -> Dictionary:
 	result[DepthEdgeSteady.KEY] = DepthEdgeSteady.load_enabled(settings)
 	result[DepthEdgeFade.KEY] = DepthEdgeFade.load_enabled(settings)
 	result[DepthMotion.KEY] = DepthMotion.load_value(settings)
-	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings)
+	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings, depth_full_size_default)
 	result[DepthBackend.KEY] = _depth_backend()
 	result[MatteBackend.KEY] = _matte_backend()
 	result[MatteModel.KEY] = MatteModel.load_value(settings)
@@ -7932,9 +8063,16 @@ func _update_beach_time(delta: float) -> void:
 func _beach_surf_audible() -> bool:
 	return _beach_active() and _ambient_audio_free()
 
+func _web_media_playing() -> bool:
+	if not recent_menu is LibraryMenu: return false
+	var browser: RefCounted = recent_menu.web_browser
+	# The scene picker hides the windows without closing their tabs. Only an open
+	# browser owns its last snapshot, whose top-level playing flag covers all tabs.
+	return browser.opened and browser.data.get("playing", false)
+
 func _ambient_audio_free() -> bool:
 	if not _input_focused(): return false
-	if _film_playing(): return false
+	if _film_playing() or _web_media_playing(): return false
 	var music: Variant = music_menu.audio if music_menu else null
 	return music == null or music.paused or music.player == null or not music.player.playing
 
@@ -9784,6 +9922,8 @@ func _on_playback_adjustment(key: String, value: Variant) -> void:
 	elif key == "subtitle_flat_position":
 		if not is_finite(float(value)): return
 		video.subtitle_flat_position = clampf(float(value) / 100.0, 0.0, 1.0)
+	elif key == "subtitle_pop_out":
+		video.subtitle_pop_out = video.SubtitleDepth.pop_out(value)
 	elif key == "subtitle_distance":
 		video.subtitle_distance = float(value)
 	elif key in ["subtitle_horizontal_position", "subtitle_vertical_position"]:
@@ -10657,7 +10797,7 @@ func _sync_background_audio() -> void:
 		background_audio.set_context(has_video, focused)
 		if is_instance_valid(christmas_cabin):
 			var available: bool = background_audio.allows_scene_music() and not photo_active and not (book and book.active)
-			if available and recent_menu is LibraryMenu and recent_menu.web_browser.active(): available = false
+			if available and recent_menu is LibraryMenu and recent_menu.web_browser.opened: available = false
 			christmas_cabin.sync_music(available, focused)
 		background_audio.set_speech_gain(1.0 - photo.comic.preferences.duck / 100.0 if photo and photo_active and photo.comic.speech_state == "speaking" else 1.0)
 

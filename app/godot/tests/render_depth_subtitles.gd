@@ -52,6 +52,14 @@ func run() -> void:
 	var version: int = below.canvas.version
 	for i in 5: video._update_layer()
 	check(host.copies == copies and version == below.canvas.version, "Paused screen-down text never rerasterizes or uploads per frame")
+	video.subtitle_backdrop = true; video._update_layer()
+	check(not video._subtitle_on_layer and below.text.layers == 0 and not below.hole.visible, "Below-screen text waits for its backdrop")
+	await frames(); video._update_layer()
+	check(video._subtitle_on_layer and below.canvas._backdrop.visible and below.canvas.version == version + 1, "Paused below-screen text adds a backdrop in the same layer")
+	below.commit(false)
+	check(below.faded.visible and below.text.layers == 0 and not below.hole.visible, "Below-screen backdrop survives layer refusal")
+	video.subtitle_backdrop = false; video._update_layer(); await frames(); video._update_layer()
+	check(video._subtitle_on_layer and not below.canvas._backdrop.visible, "The below-screen layer also removes the backdrop")
 	var backdrop := MeshInstance3D.new(); viewport.add_child(backdrop); backdrop.mesh = QuadMesh.new()
 	var paint := StandardMaterial3D.new(); paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	paint.albedo_color = Color(0.16, 0.28, 0.38); backdrop.material_override = paint
@@ -59,11 +67,12 @@ func run() -> void:
 		for roll in [45.0, -45.0, 90.0]:
 			video.subtitle_size = size; video.set_screen_rotation(roll); video._place_caption()
 			video._update_layer(); await frames(); video._update_layer()
-			var local_top: Vector3 = video.subtitle_transform().affine_inverse() * below.text.global_transform * Vector3(0, below.text.get_aabb().end.y, 0)
+			var local_top: Vector3 = video.flat_subtitle_plane().affine_inverse() * below.text.global_transform * Vector3(0, below.text.get_aabb().end.y, 0)
 			check(local_top.y + (below.text.outline_size + 1) * below.text.pixel_size < below.lower_edge(video._flat.size, roll), "Every line stays below the rotated screen at size %s and roll %s" % [size, roll])
 			check(video._subtitle_on_layer and video.subtitle_below_screen, "The explicit below-screen configuration survives rotation")
 			backdrop.mesh.size = video._flat.size; backdrop.global_transform = video.panel.global_transform
 			camera.global_position = video.panel.global_position + Vector3(0, -0.3, 3.0)
+			below.sync() # Reproject from the new eye midpoint as playback does each frame.
 			below.commit(false) # Native layers are mocked; capture the actual fallback geometry.
 			await frames(2)
 			var image := viewport.get_texture().get_image()
@@ -132,7 +141,7 @@ func run() -> void:
 	video.bitmap_subtitles.apply(video.material, cue, 1, glyph_image.get_data())
 	video._update_layer()
 	check(video._subtitle_on_layer and below.kind == "bitmap" and below.hole.visible and not below.bitmap.visible, "PGS occupies the shared native slot below the screen")
-	var pgs_top: Vector3 = video.subtitle_transform().affine_inverse() * below.bitmap.global_transform * Vector3(0, below.bitmap.mesh.size.y * 0.5, 0)
+	var pgs_top: Vector3 = video.flat_subtitle_plane().affine_inverse() * below.bitmap.global_transform * Vector3(0, below.bitmap.mesh.size.y * 0.5, 0)
 	check(pgs_top.y < -video._flat.size.y * 0.5, "The entire PGS crop is below the screen")
 	video.material.set_shader_parameter("rotation_degrees", 90); video._update_layer()
 	check(below.bitmap.visible and not below.hole.visible and not video._subtitle_on_layer

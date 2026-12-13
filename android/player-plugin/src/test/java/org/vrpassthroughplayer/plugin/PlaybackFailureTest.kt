@@ -73,6 +73,7 @@ class PlaybackFailureTest {
     @Test fun providerTransportFailureIsNotAMissingFile() {
         val uri = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A/document/1234-ABCD%3Amovie.mp4"
         assertEquals("storage_provider_failed", PlaybackFailure.from(StorageProviderUnavailable(), "reading").reason)
+        assertEquals("usb_reopen", PlaybackFailure.from(java.io.IOException(UsbClaimPolicy.RECONNECT), "resolving").reason)
         val error = java.io.FileNotFoundException("Failed opening content provider: $uri")
         val report = PlaybackFailure.report("MPV_LOCAL_SOURCE_FAILED", error, "reading")
         assertEquals("storage_provider_failed", report.getString("reason"))

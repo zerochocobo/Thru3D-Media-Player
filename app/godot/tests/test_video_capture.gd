@@ -292,8 +292,9 @@ func run() -> void:
 	check(not exported_video._restore_capture_layout(), "Repeated status snapshots cannot reopen the decoder repeatedly")
 	exported_video._capture_layout_pending = true; exported_video._capture_preference_exists = true; exported_video.geometry = 1
 	check(not exported_video._restore_capture_layout() and exported_video.geometry == 1, "Explicit saved preference overrides capture metadata")
-	# This layout-only fixture never runs Photo._ready(), which normally parents this helper.
+	# This layout-only fixture never runs Photo._ready(), which normally parents these helpers.
 	photo.panorama_tiles.free()
+	photo.portrait_model.free()
 	exported_video.free(); photo.free(); Privacy.file_settings = original_memory
 	var playing_video := Video.new()
 	playing_video.requested_play = true; playing_video.media.state = "playing"

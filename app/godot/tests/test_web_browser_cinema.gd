@@ -97,6 +97,8 @@ func _run() -> void:
 			main.hand_pointers[hand].ray = [origin, direction]
 			main._dispatch_hand_input({hand: {"source": "hand", "tracked": true, "down": true, "pressed": true}})
 			check(host.drag.get("hand") == hand, "Either hand can pinch the cinema handle or empty bar")
+			host._cinema_hide_at = 0; host._process(0)
+			check(host.toolbar_shown, "A held title drag keeps the toolbar visible")
 			main.hand_pointers[hand].ray[1] = Basis(Vector3.UP, 0.12) * Basis(Vector3.RIGHT, 0.10) * direction
 			main._update_menu_pointer(hand); host._process(0)
 			check(not host.global_transform.is_equal_approx(before), "Pinch drag moves the near controls")
@@ -110,9 +112,12 @@ func _run() -> void:
 		main.hand_pointers[hand].ray = [main.eye.origin, (host.to_global(Vector3(0.79, host.PLAY_Y, 0.002)) - main.eye.origin).normalized()]
 		main._begin_interface_move(hand, "grip_click")
 		check(not main.interface_move.capture.is_empty(), "Grip captures the near cinema bar through Main")
+		host._cinema_hide_at = 0; host._process(0)
+		check(host.toolbar_shown, "A stationary grip protects the toolbar even before moving")
 		main.hand_pointers[hand].ray[1] = Basis(Vector3.UP, -0.15) * main.hand_pointers[hand].ray[1]
 		main._update_interface_move(); host._process(0); check_facing(host, main.eye.origin)
 		main.interface_move.cancel()
+		check(host.grip_capture.is_empty(), "Grip cancellation releases the idle timer")
 	# Tracking loss cancels pinch ownership without moving the page.
 	var origin: Vector3 = main.eye.origin
 	var direction := (host.to_global(Vector3(0.79, host.PLAY_Y, 0.002)) - origin).normalized()
@@ -144,9 +149,10 @@ func _run() -> void:
 	host.set_mode("cinema"); browser.refresh_windows(); host._process(0)
 	check((host.cinema_frame().affine_inverse() * host.global_transform).is_equal_approx(moved_rel), "Recentering once does not forget the remembered place")
 	check(not browser.cinema_bar_usable(Transform3D(Basis.IDENTITY, Vector3(0, 0, 3))) and not browser.cinema_bar_usable(Transform3D(Basis.IDENTITY, Vector3(0, 0, -9))), "A remembered place behind or far away is ignored")
+	check_cinema_toolbar(host, platform, main.eye.origin)
 	# A second selected window can coexist with the first window on the far screen.
 	platform.browser.windows = [{"id": 1, "tab_id": 1, "url": platform.browser.url}, {"id": 2, "tab_id": 2, "url": "https://example.com"}]
-	platform.browser.tab_list = [{"id": 1, "window": 1}, {"id": 2, "window": 2}]
+	platform.browser.tab_list = [{"id": 1, "window": 1, "url": platform.browser.url}, {"id": 2, "window": 2, "url": "https://example.com"}]
 	platform.browser.focused_window = 1
 	browser.next_poll = 0; browser.tick()
 	var second: Node3D = browser.windows[2]
@@ -166,10 +172,116 @@ func _run() -> void:
 	check(star_texture(second) == second.Icons.texture("star"), "Other window keeps its own independent bookmark state")
 	browser.saved.bookmarks = []; browser.refresh_windows()
 	check(star_texture(host) == host.Icons.texture("star"), "Confirmed bookmark removal clears the star")
+	browser.focus_window(2); browser.tabs_open = true; browser.refresh_windows()
+	host._cinema_hide_at = 0; host._process(0)
+	check(host.chrome_hidden() and browser.overlay_open(2) and second.toolbar_shown, "Idle cinema window cannot close a different window's tabs")
+	browser.tabs_open = false; browser.focus_window(1)
+	# Android reports playback across all tabs at the top level, even with no video in focus.
+	platform.browser.videos = []
+	platform.browser.playing = true
+	platform.browser.windows[0].playing = false
+	platform.browser.windows[1].playing = true
+	browser.next_poll = 0; browser.tick()
+	check(not main._ambient_audio_free(), "Playback in the other window silences the room")
+	browser.focus_window(2); browser.focus_window(1)
+	check(not main._ambient_audio_free(), "Focusing the idle window does not let room audio in between polls")
+	browser.set_scene_suspended(true)
+	check(not main._ambient_audio_free(), "Picking a scene keeps the playing page's audio priority")
+	platform.browser.playing = false
+	platform.browser.windows[1].playing = false
+	browser.next_poll = 0; browser.tick()
+	check(main._ambient_audio_free() and not host.visible, "The last page can finish while picking a scene")
+	browser.set_scene_suspended(false)
+	check(main._ambient_audio_free(), "Pausing the last playing page releases the room")
 	browser.close(); menu.free(); platform.free(); movie.free(); main.free(); await process_frame
 	print("Browser cinema: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)
+
+func check_cinema_toolbar(host: Node3D, platform: Object, eye: Vector3) -> void:
+	var browser: RefCounted = host.browser
+	var bar: Node3D = host.effect_controls
+	host.depth.auto_3d_hidden = true; host.depth.enabled = false
+	# Put the near controls across the film to exercise real hit priority and occlusion.
+	var centre: Vector3 = eye.lerp(host.page_world_point(Vector2(.5, .22)), .1)
+	host.global_transform = Transform3D(Basis.IDENTITY, centre - host.move_centre())
+	host._process(0); bar.sync()
+	var pose := host.global_transform
+	var direction := (centre - eye).normalized()
+	var hand := "right_hand"
+	host.eye_pointers[hand] = true
+	host.touch_cinema_toolbar(10000)
+	host._sync_cinema_toolbar(12999)
+	check(host.toolbar_shown and host._backdrop.visible, "The three rows start open for three seconds")
+	bar.observe_ray(hand, eye, direction, true, 12999)
+	host._sync_cinema_toolbar(13000)
+	check(host.toolbar_shown and host._cinema_hide_at == 15999, "Aiming at a toolbar control renews the timeout")
+	host._sync_cinema_toolbar(15999); host.refresh(); bar.sync()
+	check(not host.toolbar_shown and not host._backdrop.visible and not host.depth.enabled, "Idle collapse removes the panel without starting auto 3D")
+	check(host._buttons.size() == 1 and host._buttons[0].target == host.WEB and host._ray_blockers.is_empty(), "Only the far page remains interactive")
+	bar.near_hands.clear(); bar._hide_controls()
+	var bottom: Vector3 = (bar.global_position - eye).normalized()
+	var behind: Vector2 = host.page_point(eye, bottom)
+	check(Rect2(0, 0, 1, 1).has_point(behind), "The hidden footer also overlaps the film in this fixture")
+	var now := Time.get_ticks_msec()
+	for gaze in [true, false]:
+		host.eye_pointers[hand] = gaze
+		for ray in [direction, bottom]:
+			bar.observe_ray(hand, eye, ray, true, now)
+			bar.observe_ray(hand, eye, ray, true, now + 500)
+			check(not bar.visible and host.ray_hit(eye, ray).get("target") == host.WEB, "Looking through either hidden row reaches the film without revealing anything")
+			now += 600
+	var count: int = platform.pointers.size()
+	host.press_pointer(hand, eye, direction, true); host.release_pointer(hand, eye, direction, true)
+	check(platform.pointers.size() >= count + 2 and platform.pointers[count][0] == "down" and not host.toolbar_shown, "A tap through the former toolbar reaches Gecko")
+	host.eye_pointers[hand] = true
+	var below: Vector3 = (host.page_world_point(Vector2(.5, 1.08)) - eye).normalized()
+	bar.observe_ray(hand, eye, below, true, now)
+	check(not bar.visible, "Sweeping past the lower edge does not flash the footer")
+	bar.observe_ray(hand, eye, below, true, now + bar.ENTER_MS)
+	check(bar.visible and host.chrome_hidden(), "Dwelling just below the screen reveals the footer alone")
+	bar.observe_ray(hand, eye, direction, true, now + 1000)
+	check(bar.visible, "There is time to reach a footer placed to the side")
+	var icon: Dictionary = bar._buttons.filter(func(b): return b.target == bar.CHROME)[0]
+	var toggle: Vector3 = (icon.node.global_position - eye).normalized()
+	host.press_pointer(hand, eye, toggle, true); host.release_pointer(hand, eye, toggle, true)
+	check(host.toolbar_shown and host.global_transform.is_equal_approx(pose), "The footer restores the toolbar exactly where it was moved")
+	host.eye_pointers.erase(hand)
+	host.sync_fullscreen({"fullscreen": true})
+	check(host.chrome_hidden() and not host.depth.enabled, "Automatic fullscreen collapse also leaves 3D off")
+	host.sync_fullscreen({"fullscreen": false})
+	# A wide page leaves a gap above the lower edge of the actual screen.
+	host.page_size = Vector2(2.88, .9); host.refresh()
+	var wide: Dictionary = host.page_layout()
+	var edge: Vector3 = wide.pose * Vector3(0, -float(host.cinema().height) * .58, 0)
+	var edge_ray := (edge - eye).normalized()
+	check(host.page_point(eye, edge_ray).y > 1.16, "Letterboxed page ends well before the screen's reveal strip")
+	bar.near_hands.clear(); bar.entered = -1; bar._hide_controls()
+	bar.observe_ray(hand, eye, edge_ray, true, now + 2000)
+	bar.observe_ray(hand, eye, edge_ray, true, now + 2200)
+	check(bar.visible and host.chrome_hidden(), "A hand at the physical screen edge reveals the footer below a letterboxed page")
+	host.page_size = host.RECT.size
+	host.set_mode("floating"); host.refresh()
+	check(host.toolbar_shown, "The projected collapse does not transfer to the floating page")
+	host.set_toolbar_shown(false)
+	check(host.depth.enabled, "Floating manual hide still honors auto 3D")
+	host.depth.enabled = false; host.depth.auto_3d_hidden = false
+	host.set_mode("cinema"); host.refresh()
+	for state in ["tabs", "history", "settings", "address", "home"]:
+		match state:
+			"tabs": browser.tabs_open = true
+			"history": browser.history.opened = true
+			"settings": host.depth_settings = true
+			"address": browser.action(browser.BASE + 3)
+			"home": browser.data.url = "about:blank"
+		host.refresh(); host._cinema_hide_at = 0; host._process(0)
+		check(host.toolbar_shown and host._cinema_hide_at > 0, "No idle collapse during " + state)
+		browser.tabs_open = false; browser.history.reset(); host.depth_settings = false
+		browser.menu.system_text_input.cancel("web_browser"); browser.data.url = platform.browser.url
+	host.set_mode("floating"); host.refresh()
+	check(host.chrome_hidden(), "The floating page remembers a previous manual hide")
+	host.set_toolbar_shown(true); host.set_mode("cinema"); host.refresh()
+
 func check_facing(host: Node3D, eye: Vector3) -> void:
 	var facing := (eye - host.to_global(host.move_centre())).normalized()
 	check(host.global_basis.z.normalized().dot(facing) > 0.9999 and absf(host.global_basis.x.y) < 0.001, "Near bar normal faces the headset from its own centre without roll")

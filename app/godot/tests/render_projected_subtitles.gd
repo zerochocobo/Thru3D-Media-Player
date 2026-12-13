@@ -171,6 +171,28 @@ func _run():
 					if bounds.size.x == 0 or bounds != baseline: failures.append("Roll rotates or moves VR glyphs")
 					roll_samples.append({"geometry": geometry, "direction": direction, "eye": index, "roll": angle, "bounds": [bounds.position.x, bounds.position.y, bounds.size.x, bounds.size.y]})
 		video.set_screen_rotation(0)
+	# Exercise the production eye filter on the independent VR patch. Only the
+	# multiview index is supplied manually on this single-view desktop viewport.
+	var eye_shader := Shader.new()
+	var patch_source: String = video._subtitle_material.shader.code
+	eye_shader.code = patch_source.replace("void vertex() {", "uniform int probe_eye = 0;\nvoid vertex() {").replace("int(VIEW_INDEX)", "probe_eye")
+	video._subtitle_material.shader = eye_shader
+	video.stereo_sbs = true; video.swap_eyes = true
+	for geometry in [1, 2, 3]:
+		video.geometry = geometry; video._apply_geometry(); video.panel.visible = true
+		for selected in [1, 2]:
+			video.subtitle_eye = selected; video._place_caption(); video._sync_subtitle_surface()
+			if not video._subtitle_surface.visible or not video.material.get_shader_parameter("separate_subtitles"): failures.append("Single-eye VR captions must leave the inline shader")
+			for index in 2:
+				eye.position.x = (index - 0.5) * 0.063
+				video._subtitle_material.set_shader_parameter("probe_eye", index)
+				await process_frame
+				await RenderingServer.frame_post_draw
+				await RenderingServer.frame_post_draw
+				var pixels := viewport.get_texture().get_image()
+				if glyph_bounds(pixels).has_area() != (selected == index + 1): failures.append("VR geometry %s, selection %s, physical eye %s" % [geometry, selected, index])
+				pixels.save_png(output.path_join("geometry%d_selected%d_eye%d.png" % [geometry, selected, index]))
+	video.subtitle_eye = 0; video._sync_subtitle_surface()
 	video.projected_subtitles.clear(video.material)
 	video.material.set_shader_parameter("alpha_enabled", true)
 	await RenderingServer.frame_post_draw

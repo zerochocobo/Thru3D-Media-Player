@@ -9,6 +9,8 @@ var version := 0
 var anchor_basis := Basis.IDENTITY
 var viewport: SubViewport
 var label: Label
+var backdrop: Panel
+var _backdrop_style: StyleBoxFlat
 var _text := ""
 var _vertical := false
 var _size := 1.0
@@ -27,6 +29,13 @@ func _ready() -> void:
 	viewport.world_2d = World2D.new()
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(viewport)
+	backdrop = Panel.new()
+	backdrop.visible = false
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_backdrop_style = StyleBoxFlat.new()
+	_backdrop_style.bg_color = SubtitleStyle.BACKDROP_COLOR
+	backdrop.add_theme_stylebox_override("panel", _backdrop_style)
+	viewport.add_child(backdrop)
 	label = Label.new()
 	label.size = Vector2(PATCH_SIZE, PATCH_SIZE)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -47,12 +56,12 @@ func _ready() -> void:
 func clear(target: ShaderMaterial) -> void:
 	if target: target.set_shader_parameter("subtitle_enabled", false)
 
-func update_patch(caption: Label3D, target: ShaderMaterial, anchor: Basis, distance: float, vertical: bool = false, text_size: float = 1.0, text_style: String = SubtitleStyle.DEFAULT, surface_pose: Transform3D = Transform3D.IDENTITY, viewer_position: Vector3 = Vector3.ZERO, world_scale: float = 1.0) -> void:
+func update_patch(caption: Label3D, target: ShaderMaterial, anchor: Basis, distance: float, vertical: bool = false, text_size: float = 1.0, text_style: String = SubtitleStyle.DEFAULT, surface_pose: Transform3D = Transform3D.IDENTITY, viewer_position: Vector3 = Vector3.ZERO, world_scale: float = 1.0, with_backdrop := false) -> void:
 	if not viewport or not caption.visible or caption.text.is_empty():
 		clear(target)
 		return
 	text_style = SubtitleStyle.normalize(text_style)
-	if _text != caption.text or _vertical != vertical or not is_equal_approx(_size, text_size) or _style != text_style or not is_equal_approx(_opacity, caption.modulate.a):
+	if _text != caption.text or _vertical != vertical or backdrop.visible != with_backdrop or not is_equal_approx(_size, text_size) or _style != text_style or not is_equal_approx(_opacity, caption.modulate.a):
 		_opacity = caption.modulate.a
 		fade.set_opacity(_opacity) # Glyphs stay opaque; the finished canvas fades as one layer.
 		_size = text_size
@@ -61,15 +70,18 @@ func update_patch(caption: Label3D, target: ShaderMaterial, anchor: Basis, dista
 		label.add_theme_color_override("font_color", appearance.text_color)
 		label.add_theme_color_override("font_outline_color", appearance.outline_color)
 		label.add_theme_font_size_override("font_size", roundi(40 * _size))
-		label.add_theme_constant_override("outline_size", maxi(2, roundi(8 * _size)))
+		var outline := SubtitleStyle.outline_size(appearance, _size)
+		label.add_theme_constant_override("outline_size", outline)
 		_text = caption.text
 		_vertical = vertical
 		label.visible = not vertical
 		vertical_text.visible = vertical
 		if vertical:
-			vertical_text.set_text(_text, preload("res://scripts/ray_menu.gd").ui_font(), _size, appearance.text_color, appearance.outline_color)
+			vertical_text.set_text(_text, preload("res://scripts/ray_menu.gd").ui_font(), _size, appearance.text_color, appearance.outline_color, outline)
 		else:
 			label.text = _text
+		backdrop.visible = with_backdrop
+		if with_backdrop: _place_backdrop()
 		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 		version += 1
 	target.set_shader_parameter("subtitle_texture", viewport.get_texture())
@@ -77,6 +89,24 @@ func update_patch(caption: Label3D, target: ShaderMaterial, anchor: Basis, dista
 	anchor_basis = anchor
 	plane_pose = projection_plane(surface_pose, anchor, distance, viewer_position, world_scale)
 	target.set_shader_parameter("subtitle_world_to_patch", plane_pose.affine_inverse())
+
+func _place_backdrop() -> void:
+	var extent := Vector2.ZERO
+	var em := float(label.get_theme_font_size("font_size"))
+	if _vertical:
+		extent = vertical_text.content_size
+		em *= vertical_text.content_scale
+	else:
+		# Match the label's smart wrapping and explicit line breaks.
+		var breaks := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+		extent.x = label.get_theme_font("font").get_multiline_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, label.size.x, int(em), -1, breaks).x
+		for i in label.get_line_count():
+			extent.y += label.get_line_height(i)
+			if i > 0: extent.y += label.get_theme_constant("line_spacing")
+	var canvas := Vector2(viewport.size)
+	backdrop.size = (extent + SubtitleStyle.BACKDROP_PADDING * em * 2.0).ceil().min(canvas)
+	backdrop.position = (canvas - backdrop.size) * 0.5
+	_backdrop_style.set_corner_radius_all(roundi(SubtitleStyle.BACKDROP_RADIUS * em))
 
 static func projection_plane(surface_pose: Transform3D, anchor: Basis, distance: float, viewer_position: Vector3, world_scale: float = 1.0) -> Transform3D:
 	# Move the reference plane along its central viewing ray: preserve its video position,

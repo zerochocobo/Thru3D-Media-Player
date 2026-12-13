@@ -47,6 +47,8 @@ constexpr long long kHandTrialValidMs = 120000;
 // hand interaction for its own pinch; Godot enables each only if the runtime offers it. Those launches
 // are never hand trials. `adb shell setprop debug.vrpp.gaze 1` requests them anywhere, `0` nowhere.
 constexpr const char* kEyeGaze = "XR_EXT_eye_gaze_interaction";
+constexpr const char* kMouse = "XR_ANDROID_mouse_interaction";
+constexpr const char* kMouseProfile = "/interaction_profiles/android/mouse_interaction_android";
 constexpr int kPicoOs6Api = 36;
 // OpenXRExtensionWrapper.register_extension_wrapper() in Godot 4.7's extension API.
 constexpr GDExtensionInt kRegisterHash = 3218959716;
@@ -62,6 +64,11 @@ constexpr GDExtensionInt kRegisterIoPathHash = 3443511926;
 constexpr const char* kQiyuProfile = "/interaction_profiles/qiyu/touch_controller";
 enum IoType : int64_t { kBool = 0, kFloat = 1, kVector2 = 2, kPose = 3, kHaptic = 4 };
 struct IoPath { const char* hand; const char* sub; IoType type; };
+constexpr IoPath kMouseIoPaths[] = {
+    {nullptr, "input/aim/pose", kPose}, {nullptr, "input/select/click", kBool},
+    {nullptr, "input/secondary_android/click", kBool}, {nullptr, "input/tertiary_android/click", kBool},
+    {nullptr, "input/scroll_android/value", kVector2},
+};
 constexpr IoPath kQiyuIoPaths[] = {
     {"left", "input/x/click", kBool}, {"left", "input/x/touch", kBool},
     {"left", "input/y/click", kBool}, {"left", "input/y/touch", kBool},
@@ -82,6 +89,7 @@ bool hand_interaction = false;
 // This launch consumed a hand trial request (see consume_hand_trial).
 bool hand_trial = false;
 bool eye_gaze = false;
+bool mouse_interaction = false;
 // This launch asks for eye gaze (see gaze_requested).
 bool gaze = false;
 
@@ -154,20 +162,28 @@ struct Texts {
 
 template <size_t Count>
 void register_controller_profile(GDExtensionObjectPtr metadata, const char* display_name,
-        const char* profile, const char* extension, const IoPath (&paths)[Count]) {
+        const char* profile, const char* extension, const IoPath (&paths)[Count], const char* single_path = nullptr) {
     Name owner = name("OpenXRInteractionProfileMetadata");
     Name profile_method = name("register_interaction_profile");
     Name io_method = name("register_io_path");
     GDExtensionMethodBindPtr profile_bind = method_bind(&owner, &profile_method, kRegisterProfileHash);
     GDExtensionMethodBindPtr io_bind = method_bind(&owner, &io_method, kRegisterIoPathHash);
     if (!metadata || !profile_bind || !io_bind) return;
+    if (single_path) {
+        Name top_method = name("register_top_level_path");
+        GDExtensionMethodBindPtr top_bind = method_bind(&owner, &top_method, kRegisterProfileHash);
+        if (!top_bind) return;
+        Texts texts;
+        GDExtensionConstTypePtr args[] = {texts.add(display_name), texts.add(single_path), texts.add(extension)};
+        ptrcall(top_bind, metadata, args, nullptr);
+    }
     {
         Texts texts;
         GDExtensionConstTypePtr args[] = {texts.add(display_name), texts.add(profile), texts.add(extension)};
         ptrcall(profile_bind, metadata, args, nullptr);
     }
     for (const char* hand : {"left", "right"}) {
-        const std::string top = std::string("/user/hand/") + hand;
+        const std::string top = single_path ? single_path : std::string("/user/hand/") + hand;
         for (const IoPath& io : paths) {
             if (io.hand && std::strcmp(io.hand, hand) != 0) continue;
             const std::string path = top + "/" + io.sub;
@@ -177,6 +193,7 @@ void register_controller_profile(GDExtensionObjectPtr metadata, const char* disp
                 texts.add(path.c_str()), texts.add(extension), &type};
             ptrcall(io_bind, metadata, args, nullptr);
         }
+        if (single_path) break;
     }
 }
 
@@ -229,14 +246,21 @@ std::string property(const char* name) {
 }
 #endif
 
+bool pico_device() {
+#ifdef __ANDROID__
+    return property("ro.product.manufacturer").find("pico") != std::string::npos
+        || property("ro.product.brand").find("pico") != std::string::npos;
+#else
+    return false;
+#endif
+}
+
 bool gaze_requested() {
 #ifdef __ANDROID__
     const std::string forced = property("debug.vrpp.gaze");
     if (forced == "1") return true;
     if (forced == "0") return false;
-    const bool pico = property("ro.product.manufacturer").find("pico") != std::string::npos
-        || property("ro.product.brand").find("pico") != std::string::npos;
-    return pico && std::atoi(property("ro.build.version.sdk").c_str()) >= kPicoOs6Api;
+    return pico_device() && std::atoi(property("ro.build.version.sdk").c_str()) >= kPicoOs6Api;
 #else
     return false;
 #endif
@@ -254,6 +278,7 @@ void call_virtual(GDExtensionClassInstancePtr, GDExtensionConstStringNamePtr, vo
             yvr::register_inputs(metadata);
         }
         register_controller_profile(metadata, "QIYU touch controller", kQiyuProfile, kQiyuPassthrough, kQiyuIoPaths);
+        register_controller_profile(metadata, "Android mouse", kMouseProfile, kMouse, kMouseIoPaths, "/user/mouse");
         return;
     }
     if (yvr::active) {
@@ -264,6 +289,8 @@ void call_virtual(GDExtensionClassInstancePtr, GDExtensionConstStringNamePtr, vo
     request(result, kQiyuPassthrough, &qiyu_passthrough);
     if (hand_trial || gaze) request(result, kHandInteraction, &hand_interaction);
     if (gaze) request(result, kEyeGaze, &eye_gaze);
+    // Independent of gaze and OS version. Older runtimes can omit this optional profile.
+    if (pico_device()) request(result, kMouse, &mouse_interaction);
 }
 
 void initialize(void*, GDExtensionInitializationLevel level) {

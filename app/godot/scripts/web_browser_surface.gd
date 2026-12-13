@@ -61,6 +61,15 @@ func set_screen_style(edge: Vector2, passthrough := true) -> void:
 	_screen_edge = edge.clamp(Vector2.ZERO, Vector2.ONE * 0.5) if edge.is_finite() else Vector2.ZERO
 	_passthrough = passthrough
 
+func screen_halo(peak: float) -> Dictionary:
+	var joined := peak > 0.0 and _screen_edge.y > 0.0
+	var overlay := _passthrough and layer is Layer
+	if layer is Layer:
+		layer.halo_alpha = peak if joined and overlay else 0.0
+		if overlay and (layer.alpha or not (layer.quality or layer.stereo)): return {}
+	if not joined: return {}
+	return {"edge": _screen_edge, "overlay": overlay}
+
 ## Against virtual scenery the projection's hole controls coverage. Over the camera it is
 ## already clear, so the Android producer must instead supply the page layer's own alpha.
 func _apply_screen_style(size: Vector2) -> void:

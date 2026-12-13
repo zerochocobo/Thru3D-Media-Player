@@ -159,3 +159,7 @@ Web settings open on General and provide a separate 2D-to-3D tab in a narrower p
 ## 0.19.16 windows and playback
 
 A window can keep up to four tabs active on higher-performance headsets when memory allows. Bilibili can reuse content pages. Youku desktop playback at higher quality depends on an existing Widevine certificate on the headset. Floating windows retain a move handle when the toolbar is hidden and gestures are unlocked. The gaze dot remains visible on cloud sign-in pages and on picture-in-picture and AirPlay controls.
+
+## 0.19.18 cinema and beach controls
+
+On the Cinema and Beach big screens, the browser toolbar hides after three seconds of inactivity. Full-screen and video focus modes hide it immediately. Point at the lower edge of the screen to bring back the bottom bar. During web playback, ambient audio in Beach, Wizard’s Attic and ambience themes fades out. It returns when playback pauses or ends.

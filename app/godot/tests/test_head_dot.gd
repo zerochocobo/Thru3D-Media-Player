@@ -1,6 +1,5 @@
 extends SceneTree
-## A ray from the head (Space Pro's eyes, a mouse, head pointing) ends where the viewer looks: its dot
-## stays off films, photos and book pages, and shows for menus. Controllers keep their rays and wand.
+## Head-origin dots stay off playing films. A mouse keeps its cursor on photos and in idle scenes.
 const Main := preload("res://scripts/main.gd")
 const Menu := preload("res://scripts/ray_menu.gd")
 const PipWindow := preload("res://scripts/video_pip_window.gd")
@@ -83,7 +82,7 @@ func photos(app: App) -> void:
 	check(world_drawn(app), "A controller keeps its ray on a photo")
 	for source in ["eyes", "mouse", "head"]:
 		app.point_with(source)
-		check(not world_drawn(app), "No dot on a photo: " + source)
+		check(world_drawn(app) == (source == "mouse"), "Only the mouse keeps a head-origin dot on a photo: " + source)
 	app.photo.gallery.mode = 2
 	check(app.photo.gallery.overview() and world_drawn(app), "Picking on the photo wall keeps the dot")
 	app.photo.gallery.mode = 0

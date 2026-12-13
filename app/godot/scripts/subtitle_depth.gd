@@ -8,6 +8,32 @@ const DEFAULT_POSITION := 0.0
 const POSITION_LIMITS := Vector2(-60.0, 60.0)
 # Captions that follow the view sit this far from its centre, within sight.
 const FOLLOW_LIMITS := Vector2(-30.0, 30.0)
+const EYES := preload("res://scripts/stereo_view.gd").MODES
+const DEFAULT_POP_OUT := 15.0
+const POP_OUT_SPAN := Vector3(0, 30, 1)
+
+static func eye(value: Variant) -> int:
+	return int(value) if (value is int or value is float) and value in [0, 1, 2] else 0
+
+static func eye_row(value: Variant) -> Dictionary:
+	var choices := []
+	for index in EYES.size():
+		choices.append({"value": index, "label": EYES[index]})
+	return {"key": "subtitle_eye", "value": eye(value), "compact": true, "choices": choices}
+
+static func pop_out(value: Variant) -> float:
+	if not (value is int or value is float) or not is_finite(float(value)): return DEFAULT_POP_OUT
+	return clampf(float(value), POP_OUT_SPAN.x, POP_OUT_SPAN.y)
+
+static func pop_out_row(value: Variant) -> Dictionary:
+	return {"key": "subtitle_pop_out", "value": pop_out(value), "slider": true, "span": POP_OUT_SPAN,
+		"unit": "%", "reset_value": DEFAULT_POP_OUT, "hint": "With both eyes, 0% keeps subtitles on the screen. Increase to bring them closer."}
+
+## Move every point the same fraction of the way to the midpoint between the eyes.
+## This preserves the apparent size and baseline, including on an off-centre screen.
+static func flat_plane(screen: Transform3D, viewer: Vector3, percent: float) -> Transform3D:
+	var factor := 1.0 - pop_out(percent) / 100.0
+	return Transform3D(screen.basis.scaled(Vector3.ONE * factor), viewer.lerp(screen.origin, factor))
 
 static func position(value: float) -> float:
 	return clampf(value, POSITION_LIMITS.x, POSITION_LIMITS.y) if is_finite(value) else DEFAULT_POSITION

@@ -82,10 +82,13 @@ static func render_scale(choice: int, low_end: bool, qiyu: bool = false) -> floa
 	if choice == AUTO: return SCALES[QIYU_AUTO if qiyu else (0 if low_end else TIER_DEFAULT)]
 	return SCALES[clampi(choice, 0, SCALES.size() - 1)]
 
-## Adreno 6xx and older (XR2 Gen1 / XR2+) are low end; 7xx (XR2 Gen2) and unknown GPUs are not.
-static func is_low_end_gpu(adapter: String) -> bool:
+## Only a recognized Adreno selects either the XR2 Gen1 limits or the Gen2+ 4K default.
+enum GpuTier { OTHER, ADRENO_BELOW_700, ADRENO_700_PLUS }
+
+static func gpu_tier(adapter: String) -> GpuTier:
 	var found := RegEx.create_from_string("(?i)adreno\\D*(\\d{3})").search(adapter)
-	return found != null and int(found.get_string(1)) < 700
+	if found == null: return GpuTier.OTHER
+	return GpuTier.ADRENO_BELOW_700 if int(found.get_string(1)) < 700 else GpuTier.ADRENO_700_PLUS
 
 static func default_sharpness(low_end: bool) -> float:
 	return 0.0 if low_end else DEFAULT_SHARPNESS

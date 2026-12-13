@@ -54,7 +54,7 @@ static func decide(state: Dictionary) -> Dictionary:
 	elif shown and picture and state.get("photo_flat", false): keep = "photo"
 	elif shown and film: keep = "video"
 	var audible: bool = shown and state.get("sound_on", true) and not film and state.get("focused", true) \
-		and not state.get("music", false) and not state.get("speaking", false)
+		and not state.get("web_playing", false) and not state.get("music", false) and not state.get("speaking", false)
 	return {"theme": theme if shown else "", "shown": shown, "keep": keep, "audible": audible}
 
 func _photo_uri() -> String:
@@ -78,6 +78,7 @@ func _state() -> Dictionary:
 	var audio: Node = app.background_audio
 	return {"photo": not photo_uri.is_empty(), "photo_flat": app.photo != null and app.photo.geometry == 0 and not app.photo.gallery.overview(),
 		"video": video != null and video.has_active_presentation(), "video_flat": video != null and video.geometry == 0,
+		"web_playing": app._web_media_playing(),
 		"puzzle": _puzzle() != null, "puzzle_flat": _puzzle() != null and not _puzzle().spherical,
 		"music": audio != null and not audio.blocked(),
 		"speaking": app.photo_active and app.photo != null and app.photo.comic.speech_state == "speaking",

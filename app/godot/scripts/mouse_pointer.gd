@@ -15,6 +15,14 @@ var _yaw := 0.0
 var _pitch := 0.0
 var _placed := false
 
+## OpenXR supplies an absolute direction, already accelerated by the runtime.
+func aim(value: Vector3, head: Transform3D) -> void:
+	if not value.is_finite() or value.is_zero_approx(): return
+	_aim(value)
+	_placed = true
+	owning = true
+	_keep_in_view(head)
+
 ## A mouse move of (dx, dy) pointer counts; +y moves the cursor down as on a desktop.
 func move(dx: float, dy: float, head: Variant) -> void:
 	if not head is Transform3D or not is_finite(dx) or not is_finite(dy): return

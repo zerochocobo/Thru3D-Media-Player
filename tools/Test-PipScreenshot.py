@@ -26,7 +26,7 @@ def rotation(yaw=0, pitch=0):
     return np.array(((cy, 0, sy), (0, 1, 0), (-sy, 0, cy))) @ np.array(((1, 0, 0), (0, cp, -sp), (0, sp, cp)))
 
 
-def window(center=(0, 0, -1.5), pose=None, crop=None, image=-1, orientation=1, eye=0, size=(.7, .42)):
+def window(center=(0, 0, -1.5), pose=None, crop=None, image=-1, orientation=1, eye=0, size=(.7, .42), rect=(0,0,1,1)):
     pose = np.eye(3) if pose is None else pose
     crop = rotation(.55, .15) if crop is None else crop
     inverse = pose.T
@@ -34,11 +34,11 @@ def window(center=(0, 0, -1.5), pose=None, crop=None, image=-1, orientation=1, e
                 left=(inverse @ (np.array((-.0315, 0, 0))-center)).tolist(),
                 right=(inverse @ (np.array((.0315, 0, 0))-center)).tolist(), size=list(size), feather=[.025, .04],
                 crop=np.concatenate((-crop[:, 2], crop[:, 0], crop[:, 1])).tolist(), tangent=[.3, .18],
-                source_eye=eye, image=image, orientation=orientation)
+                source_eye=eye, image=image, orientation=orientation, rect=rect)
 
 
 def flatten(w):
-    return sum((w[k] for k in ("axes", "anchor", "left", "right", "size", "feather", "crop", "tangent")), []) + [w["source_eye"], w["image"], w["orientation"]]
+    return sum((w[k] for k in ("axes", "anchor", "left", "right", "size", "feather", "crop", "tangent")), []) + [w["source_eye"], w["image"], w["orientation"], *w["rect"]]
 
 
 def bilinear(data, u, v):
@@ -85,7 +85,8 @@ def oracle(data, image, flags, windows):
         alpha = np.prod(edge*edge*(3-2*edge), axis=-1)
         sample_uv = q.copy()
         if window["image"] >= 0:
-            a, b = q[..., 0].copy(), q[..., 1].copy()
+            x, y, width, height = window["rect"]
+            a, b = x + q[..., 0]*width, y + q[..., 1]*height
             orientation = window["orientation"]
             pairs = {1:(a,b), 2:(1-a,b), 3:(1-a,1-b), 4:(a,1-b), 5:(b,a), 6:(b,1-a), 7:(1-b,1-a), 8:(1-b,a)}
             color = bilinear(image, *pairs[orientation])
@@ -134,6 +135,7 @@ def main():
                     cases.append((f"projection-{'-'.join(map(str,flags))}", flags, [window(eye=swap if stereo else 0)]))
     for orientation in range(1,9):
         cases.append((f"image-{orientation}", (3,1,0,0,0,180), [window(), window(center=(.12,.05,-1.4),image=0,orientation=orientation)]))
+        cases.append((f"trim-{orientation}", (3,1,0,0,0,180), [window(image=0,orientation=orientation,rect=(.8,.15,.2,.55))]))
     cases += [("seam", (3,1,0,0,0,180), [window(center=(0,0,1.5),pose=rotation(math.pi))]),
               ("pole", (3,1,1,0,1,180), [window(center=(0,1.5,0),pose=rotation(pitch=math.pi/2),eye=1)]),
               ("three-windows", (1,1,0,0,0,180), [window(),window(center=(-.3,.1,-1.4)),window(center=(.25,.08,-1.3),image=0)]),

@@ -28,6 +28,7 @@ class Harness extends Main:
 
 class Pip extends RefCounted:
 	var cancels := 0
+	var movement := {"capture": {}}
 	func cancel_pointer(_hand: String) -> void: cancels += 1
 	func active() -> bool: return false
 	func release(_hand: String, _ray: Variant = null) -> bool: return false
@@ -399,6 +400,14 @@ func browser_cases() -> void:
 		aim.set_input("index_pinch", down)
 		for i in 3: main._update_hand_input(0.02)
 	check(platform.pointers.size() > events, "The same pinch clicks the page once unlocked")
+	browser.cinema_provider = func(): return {"position":[0,3,-12],"width":10.0,"height":5.625}
+	page.set_mode("cinema"); page.refresh()
+	page._cinema_hide_at = 0; page._process(0); footer.sync()
+	check(page.chrome_hidden() and has_lock.call(), "The idle cinema page offers a lock alongside the restore button")
+	footer._activate(footer.HAND_LOCK); footer._activate(footer.CHROME); footer.sync()
+	check(main.hand_lock.effective() and has_lock.call() and page.toolbar_shown, "Reopening the near toolbar cannot clear or strand the lock")
+	footer._activate(footer.HAND_LOCK)
+	check(not browser.hand_locked, "A controller can unlock the projected webpage")
 	# Each view keeps its own lock.
 	main.test_menu = null; library.visible = false
 	main.hand_lock.set_locked(true)
@@ -427,6 +436,13 @@ func gaze_mark_cases() -> void:
 	check(g.shown, "Two pinches bring up the mark")
 	var mark := [Vector3.ZERO, g.target.origin.normalized()]
 	check(Vector3.FORWARD.angle_to(mark[1]) > GazeUnlock.APART, "The mark comes up away from the eyes")
+	var right := g.target
+	var yaw := rad_to_deg(atan2(right.origin.x, -right.origin.z))
+	var down := rad_to_deg(asin(-right.origin.normalized().y))
+	check(yaw >= 25.0 and yaw <= 30.0 and down >= 18.0 and down <= 22.0, "The mark sits below and to the right, clear of centred subtitles")
+	check(right.basis.z.is_equal_approx(-right.origin.normalized()), "The ring faces the viewer at its new angle")
+	g.offer(mark, Transform3D(Basis(Vector3.UP, 0.3), Vector3.ZERO), 1.0)
+	check(g.target.is_equal_approx(right), "A raised hand cannot move a visible mark as the viewer turns towards it")
 	check(not run.call(mark, true, 100) and g.progress == 0.0, "The pinch that brought it up cannot unlock")
 	run.call(mark, false, 5); run.call(mark, true, 20)
 	check(g.holding and g.progress > 0.0, "A new pinch on the mark fills the ring")
@@ -440,8 +456,24 @@ func gaze_mark_cases() -> void:
 	check(g.shown, "One held pinch brings up the mark too")
 	run.call(ahead, false, 210)
 	check(not g.shown, "An unused mark goes away")
-	g.reset(); g.offer(mark, Transform3D.IDENTITY, 1.0)
-	check(g.target.origin.y > 0.0, "Eyes already where the mark goes: it comes up above instead")
+	var head := Transform3D(Basis.from_euler(Vector3(0.9, -0.5, 0.2)), Vector3(1, 1.6, 2))
+	var scale := 1.5
+	g.offer([head.origin, head.basis * mark[1]], head, scale)
+	var left := head.affine_inverse() * g.target.origin / scale
+	check(left.is_equal_approx(Vector3(-right.origin.x, right.origin.y, right.origin.z)), "Looking at the usual spot puts the mark at the lower left, even reclined")
+	g.update([head.origin, (g.target.origin - head.origin).normalized()], {"left_hand": false}, head, scale, 0.02)
+	check(g.hit, "The alternate mark accepts gaze at its visible centre")
+	var edge := g.target * Vector3(0.049 * scale, 0, 0)
+	var ray := [head.origin, (edge - head.origin).normalized()]
+	g.update(ray, {"left_hand": false}, head, scale, 0.02)
+	var indicator := Lock.Indicator.new(); root.add_child(indicator)
+	indicator.sync(g, ray, scale, true)
+	check(g.hit and indicator.cursor.visible, "The smaller artwork keeps the original five-centimetre aiming radius")
+	var small := indicator.icon.global_basis.x.length()
+	check(is_equal_approx(small, scale * 0.8) and is_equal_approx(indicator.ring.global_basis.x.length(), small), "Gaze scales down both icon and ring")
+	indicator.sync(g, ray, scale)
+	check(is_equal_approx(indicator.icon.global_basis.x.length(), scale) and is_equal_approx(indicator.ring.global_basis.x.length(), scale), "Switching back to hand pointing restores the full-size mark")
+	indicator.free()
 
 ## Space Pro: the eyes aim, the runtime's click pinches, the hands lie in the lap.
 func gaze_cases() -> void:

@@ -51,9 +51,15 @@ func run() -> void:
 	var original_pose: Transform3D = video.caption.global_transform
 	var original_cue: Dictionary = video.subtitles.cue.duplicate(true)
 	check(video._depth_subtitles == null and video.caption.layers == 1, "Ordinary 2D never creates the new presentation module")
+	check(video.subtitle_eye == 0 and video.subtitle_pop_out == 15.0 and video.flat_subtitle_plane().is_equal_approx(video.subtitle_transform()), "Default 3D settings leave 2D unchanged")
 	video.depth_requested = true; poll(video, host)
 	check(video.depth_subtitles_available() and not video.depth_subtitles_below() and video._depth_subtitles == null
-		and video.caption.layers == 1, "Conversion defaults to the exact original in-screen subtitle path")
+		and video.caption.layers == 1, "Conversion defaults to the in-screen subtitle path")
+	var projected_pose: Transform3D = video.caption.global_transform
+	check(projected_pose.origin.is_equal_approx(camera.global_position.lerp(original_pose.origin, 0.85))
+		and projected_pose.basis.is_equal_approx(original_pose.basis.scaled(Vector3.ONE * 0.85)), "Conversion brings text forward at constant angular size")
+	video.subtitle_pop_out = 0.0; poll(video, host)
+	check(video.caption.global_transform.is_equal_approx(original_pose), "Zero pop-out restores the original in-screen plane")
 	video.set_subtitle_below_screen(true); poll(video, host)
 	var below: Node3D = video._depth_subtitles
 	check(video.depth_subtitles_below() and below.text.visible and video.caption.layers == 0, "Conversion uses only the separate below-screen label")
@@ -73,6 +79,9 @@ func run() -> void:
 	check(text_top.y < -video._flat.size.y * 0.5,
 		"Multiline text including the top line lies entirely below the screen")
 	var below_pose: Transform3D = below.text.global_transform
+	video.subtitle_pop_out = 25.0; poll(video, host)
+	check(below.text.global_position.is_equal_approx(camera.global_position.lerp(below_pose.origin, 0.75)), "Pop-out applies to the below-screen text too")
+	video.subtitle_pop_out = 0.0; poll(video, host)
 	video.subtitle_ground_provider=ground_fixture
 	below.sync()
 	var cleared_text: Vector3=below.text.global_transform*below.text.get_aabb().position
@@ -118,6 +127,9 @@ func run() -> void:
 	var rect: Vector4 = video.material.get_shader_parameter("bitmap_subtitle_rect")
 	check(below.bitmap.visible and not below.text.visible and not video._subtitle_surface.visible, "PGS has one independent below-screen fallback")
 	check(below.bitmap.material_override.get_shader_parameter("bitmap_subtitle_texture") == texture, "PGS reuses the original decoded texture without OCR or redecoding")
+	video.subtitle_eye = 1; poll(video, host)
+	check(below.bitmap.material_override.get_shader_parameter("subtitle_eye") == 1, "Below-screen bitmap fallback only draws in the chosen eye")
+	video.subtitle_eye = 0; poll(video, host)
 	var bitmap_pose: Transform3D = below.bitmap.global_transform
 	poll(video, host)
 	check(texture == video.bitmap_subtitles.texture and bitmap_pose.is_equal_approx(below.bitmap.global_transform), "Paused PGS keeps its texture and stable position")
@@ -143,8 +155,9 @@ func run() -> void:
 	for geometry in [1, 2, 3, 4]:
 		video.geometry = geometry; check(not video.depth_subtitles_below(), "Immersive geometry is isolated: %d" % geometry)
 	video.geometry = 0
-	video.disc.menu_session = true; check(not video.depth_subtitles_below(), "Disc menu overlays are isolated")
-	video.disc.menu_session = false
+	video.subtitle_eye = 2
+	video.disc.menu_session = true; check(not video.depth_subtitles_below() and video.effective_subtitle_eye() == 0, "Disc menu overlays are isolated")
+	video.disc.menu_session = false; video.subtitle_eye = 0
 	video.alpha_requested = true; check(not video.depth_subtitles_below(), "Portrait mode is isolated")
 	video.alpha_requested = false
 	poll(video, host, {"bitmap": {}, "text": original_cue.text})
@@ -201,9 +214,16 @@ func run() -> void:
 	for key in ["subtitle_delay", "subtitle_size", "subtitle_style", "subtitle_line"]:
 		check(rows.any(func(row): return row.field.key == key), "Existing adjustment retained: " + key)
 	check(menu._state.subtitle_flat_position == 67.0, "Hiding a control cannot overwrite its preference")
+	check(not rows.any(func(row): return row.field.key in ["subtitle_eye", "subtitle_pop_out"]), "No stereo settings during 2D playback")
+	menu._state.subtitle_stereo = true
+	check(menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_pop_out"), "Flat 3D playback can adjust screen-down depth")
+	menu._state.subtitle_eye = 2
+	check(not menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_pop_out"), "A single eye has no binocular disparity control")
+	menu._state.subtitle_eye = 0
 	menu._state.geometry = 1; menu._state.subtitle_below_available = false; menu._state.subtitle_below_screen = false
 	check(not menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_below_screen"), "Immersive appearance never contains the screen-down toggle")
 	check(menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_distance"), "Immersive distance control stays available")
+	check(menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_eye") and not menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_pop_out"), "Immersive stereo offers eye selection without flat pop-out")
 	var bitmap_shader: Shader=below.bitmap.material_override.shader
 	var hole_shader: Shader=below.hole.material_override.shader
 	video.set_surface_front_only(true)

@@ -7,7 +7,7 @@ import java.io.File
 import java.util.function.BooleanSupplier
 
 internal object PipScreenshotNative {
-    private val loaded = try { System.loadLibrary("quest_mpv"); version() == 1 } catch (_: UnsatisfiedLinkError) { false }
+    private val loaded = try { System.loadLibrary("quest_mpv"); version() == 2 } catch (_: UnsatisfiedLinkError) { false }
     @JvmStatic private external fun version(): Int
     fun available() = loaded
     @JvmStatic external fun compose(source: Bitmap, images: Array<Bitmap>, output: String, mode: IntArray,
@@ -38,6 +38,15 @@ internal class PipScreenshot(pip: JSONObject, retain: (Int) -> File?, private va
                 values("size", 2); values("feather", 2); values("crop", 9); values("tangent", 2)
                 val eye = window.getInt("source_eye"); require(eye in 0..1); parameters.add(eye.toFloat())
                 val image = window.getJSONObject("image")
+                // Optional for older, uncropped layouts. Both exports sample the oriented preview.
+                val rect = if (image.has("rect")) {
+                    val array = image.getJSONArray("rect")
+                    require(array.length() == 4)
+                    List(4) { array.getDouble(it).toFloat() }.also { (x, y, w, h) ->
+                        require(x >= 0f && y >= 0f && w >= .2f && h >= .2f &&
+                            x + w <= 1.000001f && y + h <= 1.000001f)
+                    }
+                } else listOf(0f, 0f, 1f, 1f)
                 if (image.length() > 0) {
                     val id = image.getInt("id"); require(id > 0)
                     val orientation = image.getInt("orientation"); require(orientation in 1..8)
@@ -45,6 +54,7 @@ internal class PipScreenshot(pip: JSONObject, retain: (Int) -> File?, private va
                     parameters.add(leases.size.toFloat()); parameters.add(orientation.toFloat())
                     leases.add(id to file)
                 } else { parameters.add(-1f); parameters.add(1f) }
+                parameters.addAll(rect)
             }
         } catch (error: Throwable) { close(); throw error }
     }

@@ -3,7 +3,9 @@ render_mode unshaded, cull_disabled, depth_draw_never, depth_test_disabled, blen
 #include "res://shaders/projected_subtitles.gdshaderinc"
 #include "res://shaders/bitmap_subtitles.gdshaderinc"
 uniform int rotation_degrees = 0;
+uniform int subtitle_eye = 0;
 void vertex() {
+    if (subtitle_eye != 0 && subtitle_eye != int(VIEW_INDEX) + 1) { VERTEX = vec3(0.0); }
     subtitle_patch_position = vec3(0.0);
     subtitle_patch_eye = vec3(0.0);
     if (subtitle_enabled) {

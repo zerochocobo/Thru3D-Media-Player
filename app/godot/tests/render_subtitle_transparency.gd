@@ -32,7 +32,7 @@ func _caption(alpha: float) -> Label3D:
 	return label
 
 ## The eye-buffer view: a raw Label3D, or the production faded quad replacing it.
-func _eye(bg: Color, alpha: float, faded: bool) -> Image:
+func _eye(bg: Color, alpha: float, faded: bool, backdrop := false) -> Image:
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(640, 120)
 	viewport.own_world_3d = true
@@ -53,7 +53,7 @@ func _eye(bg: Color, alpha: float, faded: bool) -> Image:
 		var quad := Faded.new(); label.add_child(quad)
 		var ready := false
 		for attempt in 10:
-			ready = quad.show_caption(label, canvas, Vector2i.ZERO)
+			ready = quad.show_caption(label, canvas, Vector2i.ZERO, 0, backdrop)
 			if ready: break
 			await process_frame
 		check(ready, "Faded caption becomes ready")
@@ -94,12 +94,12 @@ func _uniform(opaque: Image, faded: Image, alpha: float, label: String) -> void:
 	check(covered > 500, label + " canvas has glyph coverage")
 	check(worst <= 2.5 / 255.0, "%s canvas fades uniformly at %.2f (max error %.4f)" % [label, alpha, worst])
 
-func _flat_canvas(alpha: float) -> Image:
+func _flat_canvas(alpha: float, backdrop := false) -> Image:
 	var label := _caption(alpha)
 	root.add_child(label)
 	var canvas := Canvas.new(); root.add_child(canvas)
 	for attempt in 10:
-		if canvas.request(label): break
+		if canvas.request(label, Vector2i.ZERO, 0, backdrop): break
 		await process_frame
 	await _frames(2)
 	var image := canvas.viewport.get_texture().get_image()
@@ -107,17 +107,32 @@ func _flat_canvas(alpha: float) -> Image:
 	label.queue_free(); canvas.queue_free()
 	return image
 
-func _patch_canvas(alpha: float) -> Image:
+func _patch_canvas(alpha: float, backdrop := false, vertical := false) -> Image:
 	var label := _caption(alpha); label.visible = true
 	root.add_child(label)
 	var patch := Patch.new(); root.add_child(patch)
 	await process_frame
-	patch.update_patch(label, ShaderMaterial.new(), Basis.IDENTITY, 2.0)
+	if backdrop: label.text = "字幕测试\nSubtitle"
+	patch.update_patch(label, ShaderMaterial.new(), Basis.IDENTITY, 2.0, vertical, 1.0, "white_black", Transform3D.IDENTITY, Vector3.ZERO, 1.0, backdrop)
 	await _frames(2)
 	var image := patch.viewport.get_texture().get_image()
 	image.convert(Image.FORMAT_RGBAF)
 	label.queue_free(); patch.queue_free()
 	return image
+
+func _check_backdrop(image: Image, name: String) -> void:
+	var plate := 0; var glyphs := 0
+	for y in image.get_height():
+		for x in image.get_width():
+			var c := image.get_pixel(x, y)
+			if c.a > 0.98 and c.r > 0.9: glyphs += 1
+			if absf(c.a - 0.55) < 0.01 and c.r < 0.01: plate += 1
+	check(glyphs > 200 and plate > 2000, "%s preserves white fill over 55%% black (%d glyph and %d backdrop pixels)" % [name, glyphs, plate])
+	check(image.get_pixel(0, 0).a < 0.01 and image.get_used_rect().size.x < image.get_width(), name + " leaves the area outside the cue transparent")
+	if not output.is_empty():
+		var copy := image.duplicate() as Image
+		copy.convert(Image.FORMAT_RGBA8)
+		copy.save_png(output.path_join("backdrop_" + name + ".png"))
 
 func _strip(images: Array) -> Image:
 	var w: int = images[0].get_width(); var h: int = images[0].get_height()
@@ -148,6 +163,17 @@ func _run() -> void:
 	for alpha in [0.5, 0.2]:
 		_uniform(flat_opaque, await _flat_canvas(alpha), alpha, "Flat/layer")
 		_uniform(patch_opaque, await _patch_canvas(alpha), alpha, "Immersive")
+	var backed := await _flat_canvas(1.0, true)
+	_check_backdrop(backed, "flat")
+	_uniform(backed, await _flat_canvas(0.5, true), 0.5, "Backed flat text")
+	for vertical in [false, true]:
+		var layout := "vertical" if vertical else "horizontal"
+		var patch := await _patch_canvas(1.0, true, vertical)
+		_check_backdrop(patch, layout)
+		_uniform(patch, await _patch_canvas(0.5, true, vertical), 0.5, "Backed " + layout)
+	var bright := Color(0.95, 0.95, 0.95)
+	var preview := [await _eye(bright, 1.0, false), await _eye(bright, 1.0, true, true), await _eye(bright, 0.5, true, true)]
+	if not output.is_empty(): _strip(preview).save_png(output.path_join("backdrop_comparison.png"))
 	print(JSON.stringify(report))
 	print("Subtitle transparency render checks=%d failures=%d" % [checks, failures.size()])
 	quit(1 if not failures.is_empty() else 0)

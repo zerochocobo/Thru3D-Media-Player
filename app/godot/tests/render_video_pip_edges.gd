@@ -23,7 +23,22 @@ func run() -> void:
 	window=PipWindow.new(); viewport.add_child(window); window.position.z=-2
 	var source:=Image.create(320,160,false,Image.FORMAT_RGBA8); source.fill(Color.WHITE)
 	var texture:=ImageTexture.create_from_image(source)
+	var patches:=Image.create(320,160,false,Image.FORMAT_RGBA8)
+	patches.fill(Color.RED)
+	patches.fill_rect(Rect2i(256,128,64,32), Color.GREEN)
+	window.show_image(ImageTexture.create_from_image(patches))
+	window.image_rect = Rect2(0.8,0.8,0.2,0.2)
+	window.set_size(Vector2(0.096,0.048))
+	var cropped := await draw()
+	for probe in [Vector2.ZERO,Vector2(0.035,0.014),Vector2(-0.035,-0.014)]:
+		var sample := pixel(cropped,probe)
+		check(sample.g > 0.95 and sample.r < 0.05, "Minimum crop displays only the selected bottom-right region")
+	check(pixel(cropped, Vector2(0.047,0)).a < 0.35, "Feather follows the new crop boundary")
+	window.restore_image()
+	var restored := await draw()
+	check(pixel(restored,Vector2.ZERO).r > 0.95, "Reset returns to the full texture")
 	for mode in ["image","video"]:
+		window.position = Vector3(0,0,-2)
 		if mode=="image": window.show_image(texture)
 		else:
 			window.restore_video(); window.frame.visible=true; window.picture.set_shader_parameter("color_texture",texture)

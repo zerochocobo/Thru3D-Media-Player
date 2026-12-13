@@ -7,6 +7,8 @@ const Icons := preload("res://scripts/menu_icons.gd")
 const RING_SHADER := "shader_type spatial; render_mode unshaded, cull_disabled, depth_draw_never; uniform float progress = 0.0; uniform vec4 tint : source_color = vec4(0.35,0.95,0.8,1.0); void fragment(){ vec2 p=UV-vec2(0.5); float r=length(p); float a=mod(atan(p.x,-p.y)+6.2831853,6.2831853)/6.2831853; float edge=smoothstep(0.39,0.41,r)*(1.0-smoothstep(0.46,0.48,r)); ALBEDO=tint.rgb; ALPHA=edge*(a<progress?1.0:0.18); }"
 ## After a web page's eye-buffer hole (25), which clears whatever was drawn over it; below popups (30).
 const PRIORITY := 26
+## Only shrink the floating gaze artwork. The eye cursor and the pinch target keep their size.
+const GAZE_SCALE := 0.8
 var icon: MeshInstance3D
 var ring: MeshInstance3D
 var cursor: MeshInstance3D
@@ -58,6 +60,8 @@ func sync(gesture: RefCounted, ray: Variant, world_scale: float, gaze := false) 
 	if not visible: return
 	global_transform = gesture.target
 	scale = Vector3.ONE * world_scale
+	icon.scale = Vector3.ONE * (GAZE_SCALE if gaze else 1.0)
+	ring.scale = icon.scale
 	ring.material_override.set_shader_parameter("progress", gesture.progress)
 	icon.material_override.albedo_color = Color(0.45, 1.0, 0.8) if gesture.hit else Color(0.8, 0.85, 0.88)
 	cursor.global_position = gesture.cursor

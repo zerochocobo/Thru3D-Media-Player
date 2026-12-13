@@ -136,6 +136,29 @@ func _initialize() -> void:
 	expect(not event.eye_output.has("superseded_decoder_images") and not event.eye_output.has("session") and not JSON.stringify(event).contains("private_value"), "Missing counters and private status are omitted")
 	event = windows.tick(20000, sample(60, {"path": "E:xr", "eye": eye.merged({"session": 2}, true)}))
 	expect(not event.has("eye_output"), "Opening a different decoder never differences unrelated counters")
+	expect(not clean.has("yvr_spatial") and not producer.has("yvr_spatial"), "Ordinary windows keep their existing fields")
+	var start := status.merged({"rendered": 10, "producer_render_us": 11000, "producer_slow_renders": 1,
+		"startup_native": {"file_loaded_us": 15000, "first_published_us": 145000}})
+	var end := start.merged({"published": 110, "rendered": 135, "producer_render_us": 2011000, "producer_slow_renders": 9}, true)
+	var initial := Windows.spatial_sample(start, pair, 5, 30000)
+	var final := Windows.spatial_sample(end, pair, 85, 430000)
+	windows = Windows.new()
+	windows.tick(0, sample(0, {"yvr_spatial": initial}))
+	event = windows.tick(10000, sample(100, {"yvr_spatial": final}))
+	var timing: Dictionary = event.get("yvr_spatial", {})
+	expect(event.path == "L" and not event.has("eye_output") and timing.get("first_pair_ms") == 130
+		and timing.get("pairs") == 100 and timing.get("pair_interval_ms") == 100.0, "Layer path retains the software pair cadence")
+	expect(timing.get("render_ms") == 16.0 and timing.get("slow_renders") == 8 and timing.get("layer_copies") == 80
+		and timing.get("layer_copy_ms") == 5.0, "Render and picture-copy times use their own counts")
+	expect(not timing.has("session") and not JSON.stringify(event).contains("private_value"), "Timing excludes identifiers and arbitrary status")
+	event = windows.tick(20000, sample(100, {"yvr_spatial": final}))
+	expect(event.yvr_spatial.pairs == 0 and not event.yvr_spatial.has("render_ms") and not event.yvr_spatial.has("layer_copy_ms"),
+		"Stalled windows keep zero counts without inventing durations")
+	for changes in [{"yvr_spatial": final.merged({"epoch": 4}, true)}, {"yvr_spatial": initial},
+			{"yvr_spatial": final, "seek_serial": 2}, {"yvr_spatial": final, "path": "E:xr"}]:
+		windows = Windows.new()
+		windows.tick(0, sample(0, {"yvr_spatial": final}))
+		expect(not windows.tick(10000, sample(100, changes)).has("yvr_spatial"), "Epoch, counter, seek and path changes invalidate timings")
 	# No media names or identifiers reach the event.
 	expect(not JSON.stringify(clean).contains("uri") and not JSON.stringify(clean).contains("title"), "The event carries no media identity")
 	print("Playback diagnostics: %d checks, %d failures" % [checks, failures.size()])

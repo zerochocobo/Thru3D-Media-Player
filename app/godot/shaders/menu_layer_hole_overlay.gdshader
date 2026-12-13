@@ -15,6 +15,11 @@ uniform vec2 erode = vec2(0.0);
 // the projection's alpha is cleared instead of scaled. Scaling both darkened every fractional edge
 // to menu*c*c + scene*(1-c) (Quest 3 2026-11-13). Passthrough keeps the scaled alpha.
 uniform bool opaque_scene = false;
+// A below-screen subtitle must only expose its compositor layer in the selected eye.
+uniform int subtitle_eye = 0;
+void vertex() {
+	if (subtitle_eye != 0 && subtitle_eye != int(VIEW_INDEX) + 1) { VERTEX = vec3(0.0); }
+}
 void fragment() {
 	if (UV.y < inset_v || UV.y > 1.0 - inset_v) { discard; }
 	float coverage = texture(menu_texture, UV).a;

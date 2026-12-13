@@ -921,6 +921,11 @@ struct Source final {
             // No yt-dlp ships with the app; on a failed open the built-in hook only spawns doomed
             // subprocesses, and Space Pro crashed (fdsan) inside that spawn window three times.
             option("ytdl", "no");
+            // A Matroska track can carry crop margins (276 rows top and bottom of a
+            // 3840x2160 HDR film). The layer path shows the whole decoded picture regardless; the
+            // eye-buffer path refused the cropped frame as a format change. An empty rectangle
+            // overrides the container crop, so both paths show the picture as decoded.
+            option("video-crop", "0x0+0+0");
             if (iso_input) {
                 option("demuxer", "lavf"); option("demuxer-lavf-format", "bd_mvc");
                 // Blu-ray AVC access points can need recovery frames after a seek.

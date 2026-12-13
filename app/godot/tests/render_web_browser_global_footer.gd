@@ -72,6 +72,9 @@ func run() -> void:
 	window.set_mode("cinema"); window.refresh(); main.hall = true; footer.sync(1000)
 	camera.size = 1.55; camera.global_transform = window.global_transform * Transform3D(Basis.IDENTITY,Vector3(.13,.36,1.5))
 	await capture("projected-near-menu")
+	window._cinema_hide_at = 0; window._process(0); footer.sync(1000)
+	await capture("projected-footer-only")
+	window._activate(footer.CHROME)
 	window.depth.enabled = true; window.depth.state = "ready"; footer.strength_open = true; footer.refresh(); footer.sync(1000)
 	await capture("projected-near-strength")
 	menu.free(); platform.free(); main.free(); view.free(); await process_frame

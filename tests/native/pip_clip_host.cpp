@@ -25,7 +25,8 @@ void video_window(const char* input,const char* output) {
     // Its distinct animated patch is created independently by the Python fixture.
     const float q=std::sqrt(.5f);
     float recipe[]={50,0,0,0,50,0,0,0,50, 0,0,1.5f, -.0315f,0,1.5f,.0315f,0,1.5f,
-        .7f,.42f,.025f,.04f, q,0,-q, q,0,q, 0,1,0, .03f,.03f, 1,-1,1};
+        .7f,.42f,.025f,.04f, q,0,-q, q,0,q, 0,1,0, .03f,.03f, 1,-1,1, 0,0,1,1};
+    static_assert(sizeof(recipe)/sizeof(float)==quest::pipshot::stride);
     for(int frame=0;frame<4;++frame) {
         if(!source.read(reinterpret_cast<char*>(pixels.data()),bytes))throw std::runtime_error("Missing colored source frame");
         // A rear window has no pixels in an original 180-degree hemisphere.

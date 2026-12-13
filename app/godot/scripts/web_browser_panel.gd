@@ -415,7 +415,9 @@ func tick() -> void:
 			if changed and (not opened or hand.is_empty()): menu.refresh()
 	if not active():
 		if opened and not scene_suspended: close()
-		return
+		# The page keeps playing behind the scene picker. Follow playback changes
+		# without restoring its windows or starting a handoff.
+		if not scene_suspended or not supported(): return
 	if Time.get_ticks_msec() < next_poll: return
 	next_poll = Time.get_ticks_msec() + 250
 	var raw := str(menu.platform.web_browser_status())
@@ -423,6 +425,7 @@ func tick() -> void:
 		var parsed: Variant = JSON.parse_string(raw)
 		if not parsed is Dictionary: return
 		_status_raw = raw; data = parsed
+	if scene_suspended: return
 	_record_webpage_playback()
 	LocalMediaLibrary.set_busy(menu.platform, "web", data.get("videos", []).any(func(item): return item is Dictionary and item.get("playing", false)))
 	_track_downloads()
@@ -1096,7 +1099,11 @@ func focus_window(id: int) -> void:
 	focused_window = id
 	if Methods.supports(menu.platform, "web_browser_command"):
 		menu.platform.web_browser_command(JSON.stringify({"action": "focus", "window": id}))
-	data.merge(window_state(id), true); _status_raw = ""; draft = str(data.get("url", "")); refresh_windows()
+	# The selected window's playing flag is local. Preserve the all-tab value until the next poll.
+	var any_playing: bool = data.get("playing", false)
+	data.merge(window_state(id), true)
+	data.playing = any_playing
+	_status_raw = ""; draft = str(data.get("url", "")); refresh_windows()
 func tab_command(command: String, id: int = 0, destination: int = 0) -> void:
 	history.reset()
 	cancel(); menu.system_text_input.cancel("web_browser")

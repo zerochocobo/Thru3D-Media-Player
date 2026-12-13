@@ -15,6 +15,28 @@ const SAVE_TIP := "Saved in the headset's Download/Thru3D/logs folder. Copy it w
 ## The Android crash ring; set once the plugin is known. Stage names, sizes and counts only.
 static var trail_sink: Object = null
 
+## Both the settings page and the playback failure panel use this result. Only YVR
+## keeps a reason for the next saved log. The Android callback can contain arbitrary text.
+static func upload_failure(error: String, yvr: bool, quick: bool) -> String:
+	if not yvr:
+		return "Too many uploads, try again later" if error in ["rate_limited", "quota"] else "Could not upload"
+	var reason := error
+	if error not in ["dns", "timeout", "tls", "connection", "too_large", "rate_limited", "quota", "format", "bad_reply"]:
+		var status := error.right(3).to_int()
+		reason = error if status >= 100 and status <= 599 and error == "http_%d" % status else "other"
+	record("yvr_log_upload_failed", {"reason": reason, "quick": quick})
+	match reason:
+		"rate_limited", "quota", "http_429": return "Too many uploads, try again later"
+		"dns": return "Cannot resolve the upload server"
+		"timeout": return "Upload timed out"
+		"tls": return "Secure upload connection failed"
+		"connection": return "Cannot connect to the upload server"
+		"too_large", "http_413": return "Log too large. Save it instead."
+		"format", "http_415": return "Log format rejected"
+		"bad_reply": return "Upload server response invalid"
+		"other": return "Could not upload. Save the log instead."
+	return "Upload server error"
+
 ## A step kept across a crash (see CrashTrail.kt). Cheap and safe from worker threads.
 static func trail(stage: String, detail: String = "") -> void:
 	if trail_sink: trail_sink.crash_trail(stage, detail)

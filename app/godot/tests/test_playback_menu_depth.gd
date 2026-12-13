@@ -9,6 +9,45 @@ func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok: failures.append(message)
 func _initialize() -> void: call_deferred("run")
+
+class TestDisplay extends "res://scripts/xr_display.gd":
+	func available_refresh_rates() -> Array: return [60.0, 72.0, 90.0]
+
+func check_spatial_policy(main: InputMain) -> void:
+	var original := main.display
+	main.display = TestDisplay.new()
+	main.video.media.playback = {"details": {"container_fps": "30"}}
+	main.video.stereo_sbs = true
+	main.video._spatial_video = true
+	main._sync_display_policy()
+	check(not main.display.performance_demand and main._refresh_wanted == 60.0 and not main._playback_diagnostic_sample().has("yvr_spatial"),
+		"Other devices retain power saving, source-matched refresh and their usual diagnostics for spatial video")
+	main._yvr_openxr = true
+	main.video._spatial_video = false
+	main._sync_display_policy()
+	check(not main.display.performance_demand and not main._playback_diagnostic_sample().has("yvr_spatial"),
+		"YVR ordinary SBS does not opt in to spatial policy")
+	main.video._spatial_video = true
+	main._sync_display_policy()
+	check(main.display.wanted_level() == "sustained_high" and main._refresh_wanted == 0.0 and main.display.menu_refresh_rate(main.display.available_refresh_rates()) == 72.0
+		and main._playback_diagnostic_sample().has("yvr_spatial"), "YVR spatial playback raises performance at the menu rate")
+	main.video.media.state = "paused"
+	main._sync_display_policy()
+	main.display.request_performance_demand(false, Time.get_ticks_msec() + main.display.PERFORMANCE_SETTLE_MS)
+	check(main.display.wanted_level() == "sustained_low", "Pausing the decoder releases the extra YVR demand after the usual delay")
+	main.video.media.state = "playing"
+	main._sync_display_policy()
+	check(main.display.wanted_level() == "sustained_high", "Resuming spatial playback raises performance immediately")
+	main.video._spatial_video = false
+	main._sync_display_policy()
+	main.display.request_performance_demand(false, Time.get_ticks_msec() + main.display.PERFORMANCE_SETTLE_MS)
+	check(not main.display.performance_demand and main._refresh_wanted == 60.0 and not main.settings.has_section_key("video", "refresh_cap"),
+		"Leaving spatial playback restores power saving without changing settings")
+	main.display = original
+	main._yvr_openxr = false
+	main.video.stereo_sbs = false
+	main.video.media.playback = {}
+
 func run() -> void:
 	var layer := OpenXRCompositionLayerEquirect.new()
 	layer.radius = INF
@@ -53,6 +92,7 @@ func run() -> void:
 		and main.recent_menu.rows[depth_row - 1].get("key") == "hand_model",
 		"Depth choices sit below the hand model in the interface group")
 	main.video.local_uri = "file:///depth-fixture.mp4"; main.video.media.begin(1); main.video.media.state = "playing"
+	check_spatial_policy(main)
 	main._show_player_menu()
 	var menu: Node3D = main.video_menu
 	var flat := menu.global_transform

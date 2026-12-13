@@ -23,13 +23,13 @@ public:
 };
 }
 extern "C" JNIEXPORT jint JNICALL
-Java_org_vrpassthroughplayer_plugin_PipScreenshotNative_version(JNIEnv*,jclass){return 1;}
+Java_org_vrpassthroughplayer_plugin_PipScreenshotNative_version(JNIEnv*,jclass){return 2;}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_PipScreenshotNative_compose(JNIEnv* env,jclass,jobject source,jobjectArray pictures,
     jstring output,jintArray flags,jfloatArray recipe,jobject cancelled) {
     try {
         if(!source||!pictures||!output||!flags||!recipe||!cancelled||env->GetArrayLength(flags)!=6||
-           env->GetArrayLength(pictures)>3||env->GetArrayLength(recipe)>108||env->GetArrayLength(recipe)%36)return false;
+           env->GetArrayLength(pictures)>3||!quest::pipshot::valid_recipe_length(env->GetArrayLength(recipe)))return false;
         jint mode[6];env->GetIntArrayRegion(flags,0,6,mode);
         std::vector<float> values(env->GetArrayLength(recipe));env->GetFloatArrayRegion(recipe,0,jsize(values.size()),values.data());
         std::vector<quest::pipshot::Window> windows;

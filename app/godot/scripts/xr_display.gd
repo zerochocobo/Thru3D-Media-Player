@@ -1,5 +1,7 @@
 class_name XrDisplay extends RefCounted
 
+const QiyuController := preload("res://scripts/qiyu_controller.gd")
+
 signal status_changed
 
 var xr: XRInterface
@@ -570,6 +572,12 @@ func capabilities() -> Dictionary:
 			var orientation := pose.basis.get_rotation_quaternion()
 			report["eye_origins"].append([pose.origin.x, pose.origin.y, pose.origin.z])
 			report["eye_quaternions"].append([orientation.x, orientation.y, orientation.z, orientation.w])
+		# Qiyu only: what each runtime tells us about the eyes, to compare the factory runtime with VR700.
+		if QiyuController.runtime or QiyuController.vr700:
+			report["eye_projections"] = []
+			for eye in range(xr.get_view_count()):
+				var p := xr.get_projection_for_view(eye, 1.0, 0.05, 100.0)
+				report["eye_projections"].append([p.x.x, p.y.y, p.z.x, p.z.y])
 		report["supported_blend_modes"] = xr.get_supported_environment_blend_modes()
 		if xr is OpenXRInterface:
 			report["applied_render_scale"] = xr.render_target_size_multiplier

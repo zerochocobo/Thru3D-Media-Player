@@ -18,6 +18,68 @@ func check(ok: bool, label: String) -> void:
 	if not ok: failures.append(label)
 func ray_to(window: Node3D, point: Vector2) -> Array:
 	return [window.to_global(Vector3(point.x,point.y,0.8)), -window.global_basis.z]
+func trim(pip: RefCounted, window: Node3D, edge: int, fraction: float) -> void:
+	var point: Vector2 = window.edge_point(edge)
+	var anchor: Vector3 = window.to_global(Vector3(-point.x, -point.y, 0))
+	var before: Vector2 = window.size
+	var rect: Rect2 = window.image_rect
+	var axis := 1 if edge < 2 else 0
+	var head := Transform3D.IDENTITY
+	var travel := -point * 2 * fraction / rect.size[axis]
+	travel[1 - axis] = 0.06 # Sliding along the edge must have no effect.
+	var ray := ray_to(window, point + travel)
+	check(pip.press("left_hand", "trigger_click", ray_to(window,point), head, head, true) and pip.resize.get("edge") == edge and pip.movement.capture.is_empty(), "Edge pinch takes priority over moving the window")
+	pip.update_input({"left_hand":ray},{},head,1000)
+	pip.update_input({"left_hand":ray},{},head,1010)
+	check(window._resize_active == 4 + edge and window._resize_handles[4 + edge].halo.visible, "The grabbed edge stays highlighted")
+	check(pip.release("left_hand","trigger_click"), "The same hand releases the crop")
+	var opposite: Vector2 = -window.edge_point(edge)
+	check(window.to_global(Vector3(opposite.x,opposite.y,0)).distance_to(anchor) < 0.0001, "Trimming keeps the opposite edge fixed")
+	check(is_equal_approx(window.size[1-axis], before[1-axis]) and (window.size / window.image_rect.size).is_equal_approx(before / rect.size), "Content scale and the other dimension stay fixed")
+	check(window.image_material.get_shader_parameter("image_rect").is_equal_approx(window.Edges.vector(window.image_rect)), "Displayed texture uses the visible rectangle")
+
+func exercise_trim(pip: RefCounted, window: Node3D, texture: Texture2D, pose: Transform3D) -> void:
+	window.global_transform = pose
+	window.show_image(texture)
+	var before: Vector2 = window.size
+	check(window._resize_handles.size() == 5, "Image has four edge strips and a scale corner")
+	for edge in 4:
+		trim(pip,window,edge,0.125)
+	check(window.image_rect.is_equal_approx(Rect2(0.125,0.125,0.75,0.75)) and window.size.is_equal_approx(before * 0.75), "Four margins are independent")
+	trim(pip,window,3,1.0)
+	trim(pip,window,1,1.0)
+	check(window.image_rect.is_equal_approx(Rect2(0.125,0.125,0.2,0.2)), "Opposite margins together leave one fifth per axis")
+	var corner: Vector2 = window.corner_point(3)
+	var head := Transform3D.IDENTITY
+	check(pip.press("right_hand","trigger_click",ray_to(window,corner),null,head) and pip.resize.get("corner") == 3, "Small crops retain the scale corner")
+	pip.update_input({"right_hand":ray_to(window,corner)},{},head,1100)
+	check(window.size.is_equal_approx(before * 0.2), "Small crops do not jump when grabbing a corner")
+	pip.update_input({"right_hand":ray_to(window,3 * corner)},{},head,1200)
+	pip.release("right_hand","trigger_click")
+	check(window.size.is_equal_approx(before * 0.4) and window.image_rect.is_equal_approx(Rect2(0.125,0.125,0.2,0.2)), "Scaling a cropped image keeps the selected pixels")
+	trim(pip,window,0,0.1)
+	trim(pip,window,2,0.2)
+	check(window.image_rect.is_equal_approx(Rect2(0.125,0.125,0.2,0.2)), "Scaling does not restart the minimum span")
+	for edge in 4: trim(pip,window,edge,-1.5)
+	check(window.image_rect.is_equal_approx(window.FULL_IMAGE) and window.size.is_equal_approx(2 * before), "Each edge can be pulled back to the original image bounds")
+	window.show_image(texture); window.global_transform = pose
+	trim(pip,window,0,0.9)
+	trim(pip,window,2,0.9)
+	check(window.image_rect.is_equal_approx(Rect2(0.8,0.8,0.2,0.2)), "Top and left cuts preserve the bottom-right pixels")
+	trim(pip,window,3,-0.25)
+	trim(pip,window,1,-0.25)
+	check(window.image_rect.size == Vector2(0.2,0.2), "A margin blocked by the opposite edge never falls below the capture minimum")
+	var reset: Dictionary = window._buttons.filter(func(b):return b.target == window.RESTORE_IMAGE)[0]
+	pip.press("right_hand","trigger_click",ray_to(window,reset.rect.get_center()),null,head)
+	pip.release("right_hand","trigger_click")
+	check(window.image_rect == window.FULL_IMAGE and window.size.is_equal_approx(before) and window.global_transform.is_equal_approx(pose), "Toolbar restores the full picture at its prior placement")
+	check(not window._buttons.any(func(b):return b.target == window.RESTORE_IMAGE), "Restore is absent on full images")
+	trim(pip,window,2,0.15)
+	window.show_image(texture)
+	check(window.image_rect == window.FULL_IMAGE, "Replacement images start whole")
+	window.live_source = true; window.refresh()
+	check(window._resize_handles.size() == 1 and window.window_hit.callv(ray_to(window,window.edge_point(3))).edge == -1, "AirPlay keeps its single scale corner")
+	window.live_source = false; window.refresh()
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var video := Surface.new(); var host := Host.new(); video.platform = host; root.add_child(video)
@@ -64,8 +126,7 @@ func run() -> void:
 				var opposite: Vector2 = -window.corner_point(corner)
 				check(window.to_global(Vector3(opposite.x,opposite.y,0)).distance_to(anchor) < 0.0001, "The opposite corner stays fixed during image resizing")
 				pip.release("right_hand","trigger_click")
-		for edge in 4:
-			check(window.window_hit.callv(ray_to(window,window.edge_point(edge))).get("edge",-1) == -1, "Images never expose free-aspect edge targets")
+		exercise_trim(pip, window, texture, pose)
 		for corner in [0, 1, 2]:
 			check(window.window_hit.callv(ray_to(window,window.corner_point(corner))).get("corner",-1) == -1, "Removed image corners have no resize target")
 	var ray := ray_to(window,Vector2.ZERO)

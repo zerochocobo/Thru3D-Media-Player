@@ -112,6 +112,13 @@ func run() -> void:
 	var right: Vector2i = Vector2i(camera.unproject_position(window.to_global(Vector3(0.1,0,0))))
 	check(picture.get_pixelv(left).r > picture.get_pixelv(left).g and picture.get_pixelv(right).g > picture.get_pixelv(right).r, "Static image shader displays the complete image with correct horizontal orientation")
 	check(window._buttons.size()==3 and window._buttons.all(func(b):return b.target in [1,5,6]), "Image toolbar separates close-window, replace-image, and return-to-video controls")
+	window.image_rect = Rect2(0.5,0,0.5,1)
+	window.position.x += window.size.x / 4
+	window.set_size(window.size * Vector2(0.5,1))
+	var cropped: Image = await draw()
+	cropped.save_png(output.path_join("image-trimmed.png"))
+	check(cropped.get_pixelv(left).r < 0.15 and cropped.get_pixelv(right).g > 0.7, "Trimmed content disappears while the retained half stays put")
+	check(window._buttons.size() == 4 and window._buttons.any(func(b):return b.target == window.RESTORE_IMAGE), "A trimmed picture offers restore in the existing toolbar")
 	window.queue_free(); await process_frame
 	camera.size=2.1; camera.position.x=-0.1
 	var library := preload("res://scripts/library_menu.gd").new()

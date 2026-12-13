@@ -79,8 +79,8 @@ static func defaults() -> Dictionary:
 		"right_hand/stick": ["stick:right"],
 		"left_hand/stick_up": ["key:%d" % KEY_UP],
 		"left_hand/stick_down": ["key:%d" % KEY_DOWN],
-		"right_hand/stick_up": ["joy:%d" % JOY_BUTTON_DPAD_UP, "wheel:up"],
-		"right_hand/stick_down": ["joy:%d" % JOY_BUTTON_DPAD_DOWN, "wheel:down"],
+		"right_hand/stick_up": ["joy:%d" % JOY_BUTTON_DPAD_UP],
+		"right_hand/stick_down": ["joy:%d" % JOY_BUTTON_DPAD_DOWN],
 		"right_hand/stick_left": ["joy:%d" % JOY_BUTTON_DPAD_LEFT, "key:%d" % KEY_LEFT, "key:%d" % KEY_MEDIAPREVIOUS],
 		"right_hand/stick_right": ["joy:%d" % JOY_BUTTON_DPAD_RIGHT, "key:%d" % KEY_RIGHT, "key:%d" % KEY_MEDIANEXT]}
 
@@ -126,6 +126,11 @@ func restore(data: Variant) -> void:
 		for source in data[slot]:
 			if source is String and accepts(str(slot), source) and source not in list: list.append(source)
 		overrides[str(slot)] = list
+	# A mapping saved while right click was unbound may only name its new slot.
+	if not overrides.has("right_hand/grip_click") and overrides.values().any(func(list): return "mouse:2" in list):
+		var grip := sources("right_hand/grip_click")
+		grip.erase("mouse:2")
+		overrides["right_hand/grip_click"] = grip
 	release_all()
 
 func release_all() -> void:

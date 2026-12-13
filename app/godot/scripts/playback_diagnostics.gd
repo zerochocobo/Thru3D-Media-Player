@@ -31,6 +31,36 @@ static func eye_sample(status: Dictionary, pair: Dictionary) -> Dictionary:
 		if status.has(key): sample[key] = int(status[key])
 	return sample
 
+## YVR software MV-HEVC delivers a stereo pair through the texture producer even on path L.
+## These are wall times: publication includes decoding and rendering, mpv can wait for the
+## playback clock in render, and the layer measurement includes acquiring/releasing its image.
+static func spatial_sample(status: Dictionary, pair: Dictionary, copies: int, copy_us: int) -> Dictionary:
+	var sample := eye_sample(status, pair)
+	if sample.is_empty(): return {}
+	sample["copies"] = copies
+	sample["copy_us"] = copy_us
+	var startup: Dictionary = status.get("startup_native", {})
+	var loaded := int(startup.get("file_loaded_us", -1))
+	var first := int(startup.get("first_published_us", -1))
+	if loaded >= 0 and first >= loaded: sample["first_pair_ms"] = roundi((first - loaded) / 1000.0)
+	return sample
+
+static func _spatial_window(first: Dictionary, last: Dictionary, seconds: float) -> Dictionary:
+	if first.is_empty() or last.is_empty(): return {}
+	for key in ["session", "epoch", "source", "output"]:
+		if first[key] != last[key]: return {}
+	var delta := {}
+	for key in ["published", "rendered", "producer_render_us", "producer_slow_renders", "copies", "copy_us"]:
+		if not first.has(key) or not last.has(key) or last[key] < first[key]: return {}
+		delta[key] = last[key] - first[key]
+	var result := {"output": last.output, "pairs": delta.published, "slow_renders": delta.producer_slow_renders,
+		"layer_copies": delta.copies}
+	if last.has("first_pair_ms"): result["first_pair_ms"] = last.first_pair_ms
+	if delta.published > 0: result["pair_interval_ms"] = snappedf(1000.0 * seconds / delta.published, 0.1)
+	if delta.rendered > 0: result["render_ms"] = snappedf(delta.producer_render_us / (1000.0 * delta.rendered), 0.1)
+	if delta.copies > 0: result["layer_copy_ms"] = snappedf(delta.copy_us / (1000.0 * delta.copies), 0.1)
+	return result
+
 ## AI cut-out (RVM): masks the model finished, newer frames that replaced a waiting one, the smoothed
 ## frame -> mask delay (the layer's own capture -> shown delay when the video is on the layer) and
 ## inference time. Absent while no cut-out runs.
@@ -128,6 +158,10 @@ func _finish(now_ms: int) -> Dictionary:
 	event["seeks"] = _seeks
 	event["since_seek_ms"] = _since_seek_ms
 	event["mixed"] = _mixed
+	if _start.has("yvr_spatial") and _latest.has("yvr_spatial") and not _mixed and _seeks == 0 \
+			and _start.path == _latest.path and _start.seek_serial == _latest.seek_serial:
+		var spatial := _spatial_window(_start.yvr_spatial, _latest.yvr_spatial, seconds)
+		if not spatial.is_empty(): event["yvr_spatial"] = spatial
 	var first: Dictionary = _start.get("eye", {})
 	var last: Dictionary = _latest.get("eye", {})
 	if not first.is_empty() and not last.is_empty() and _seeks == 0 and not _mixed and _state.path != "L":

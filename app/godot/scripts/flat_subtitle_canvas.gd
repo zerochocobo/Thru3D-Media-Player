@@ -3,6 +3,7 @@ extends Node
 ## an orthographic camera renders only on content changes, independently of the eye buffers.
 ## Label3D ignores Font.oversampling (Godot 4.7), so the copy is laid out RASTER_SCALE times larger
 ## and drawn that much smaller: the same layout, with the glyphs rasterised at the canvas resolution.
+const Style := preload("res://scripts/subtitle_style.gd")
 const RASTER_SCALE := 2.0
 const MAX_SIZE := Vector2i(4096, 2048)
 const MAX_PIXELS := 4 * 1024 * 1024
@@ -20,6 +21,10 @@ var _signature: Array = []
 var _source_font: Font
 var _draw_after := -1
 var _limit := MAX_SIZE
+var _canvas_required := false
+var _backdrop_enabled := false
+var _backdrop: MeshInstance3D
+var _content := Rect2()
 var _next: Dictionary = {} # The label values waiting for their glyphs.
 var _warmed := 0 # The version whose glyphs were last sent to the worker.
 var _task := -1 # Rasterising those glyphs off the main thread.
@@ -55,13 +60,23 @@ func signature(caption: Label3D) -> Array:
 		result.append(snappedf(caption.width, 0.001) if field == &"width" else caption.get(field))
 	return result
 
-func matches(caption: Label3D) -> bool:
-	return _signature == signature(caption)
+func matches(caption: Label3D, with_backdrop := false) -> bool:
+	return _backdrop_enabled == with_backdrop and _signature == signature(caption)
 
-func request(caption: Label3D, image_limit := Vector2i.ZERO) -> bool:
-	var limit := image_limit.min(MAX_SIZE) if image_limit.x > 0 and image_limit.y > 0 else MAX_SIZE
+## Single-eye and backed text need the canvas even when the compositor cannot accept it.
+## Keep one capture for both paths, checking the XR size only at submission.
+func request_layer(caption: Label3D, image_limit: Vector2i, eye: int, with_backdrop := false) -> bool:
+	if not request(caption, image_limit, eye, with_backdrop): return false
+	return image_limit.x <= 0 or image_limit.y <= 0 or viewport.size.min(image_limit) == viewport.size
+
+func request(caption: Label3D, image_limit := Vector2i.ZERO, eye := 0, with_backdrop := false) -> bool:
+	var required := eye != 0 or with_backdrop
+	var limit := image_limit.min(MAX_SIZE) if not required and image_limit.x > 0 and image_limit.y > 0 else MAX_SIZE
 	var key := signature(caption)
-	if key != _signature or limit != _limit:
+	var retry := required and not _canvas_required and not rect.has_area()
+	_canvas_required = required
+	if key != _signature or limit != _limit or retry or _backdrop_enabled != with_backdrop:
+		_backdrop_enabled = with_backdrop
 		_signature = key; _limit = limit
 		version += 1
 		_draw_after = -1; rect = Rect2()
@@ -116,18 +131,54 @@ func _plain_glyphs(font: Font) -> void:
 	if font is FontFile or font is SystemFont: font.generate_mipmaps = false
 	for fallback in font.fallbacks: _plain_glyphs(fallback)
 
+func _place_backdrop() -> void:
+	if not _backdrop_enabled:
+		if _backdrop: _backdrop.visible = false
+		return
+	if not _backdrop:
+		_backdrop = MeshInstance3D.new()
+		_backdrop.mesh = QuadMesh.new()
+		_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/menu_surface.gdshader")
+		material.render_priority = -5 # Behind both the outline and the glyphs.
+		material.set_shader_parameter("surface_color", Style.BACKDROP_COLOR)
+		material.set_shader_parameter("keep_opacity", true)
+		_backdrop.material_override = material
+		viewport.add_child(_backdrop)
+	var em := label.font_size / RASTER_SCALE
+	var padding := Style.BACKDROP_PADDING * em
+	_content = Rect2(_content.position - padding, _content.size + padding * 2.0)
+	_backdrop.visible = true
+	_backdrop.position = Vector3(_content.get_center().x, _content.get_center().y, -0.01)
+	_backdrop.mesh.size = _content.size
+	_backdrop.material_override.set_shader_parameter("surface_size", _content.size)
+	_backdrop.material_override.set_shader_parameter("corner_radius", Style.BACKDROP_RADIUS * em)
+
 func _fit(expected_version: int) -> void:
 	if expected_version != version: return
 	var bounds := label.get_aabb()
 	if bounds.size.x <= 0 or bounds.size.y <= 0: return
 	# Preserve the original origin/baseline. Padding includes outline and the bilinear footprint.
 	var margin := label.outline_size / RASTER_SCALE + 2.0
-	var minimum := (Vector2(bounds.position.x, bounds.position.y) - Vector2.ONE * margin) * RASTER_SCALE
-	var maximum := (Vector2(bounds.end.x, bounds.end.y) + Vector2.ONE * margin) * RASTER_SCALE
+	var glyphs := Rect2(bounds.position.x, bounds.position.y, bounds.size.x, bounds.size.y)
+	_content = glyphs
+	_place_backdrop()
+	var capture := glyphs.grow(margin).merge(_content.grow(2.0))
+	var minimum := capture.position * RASTER_SCALE
+	var maximum := capture.end * RASTER_SCALE
 	minimum = minimum.floor(); maximum = maximum.ceil()
 	var size := Vector2i(ceili((maximum.x - minimum.x) / 64) * 64, ceili((maximum.y - minimum.y) / 32) * 32)
-	if size.x > _limit.x or size.y > _limit.y or size.x * size.y > MAX_PIXELS: return
 	rect = Rect2(minimum / RASTER_SCALE, Vector2(size) / RASTER_SCALE)
+	if size.x > _limit.x or size.y > _limit.y or size.x * size.y > MAX_PIXELS:
+		if not _canvas_required:
+			rect = Rect2()
+			return
+		# Very long cues cannot fall back to binocular glyphs. Keep their entire
+		# logical rectangle and reduce only the render target's sample density.
+		var factor := minf(float(_limit.x) / size.x, float(_limit.y) / size.y)
+		factor = minf(factor, sqrt(float(MAX_PIXELS) / (size.x * size.y)))
+		size = Vector2i(Vector2(size) * factor).max(Vector2i.ONE)
 	viewport.size = size
 	camera.size = rect.size.y
 	camera.position = Vector3(rect.get_center().x, rect.get_center().y, 1.0)
@@ -143,7 +194,7 @@ func physical_size(caption: Label3D) -> Vector2:
 func fits_surface(caption: Label3D, surface: Transform3D, size: Vector2) -> bool:
 	# The existing video hole exposes this layer. Oversized text outside it must retain
 	# the original depth-independent label, rather than disappear behind the cinema scene.
-	var bounds := label.get_aabb()
+	var bounds := _content
 	var to_surface := surface.affine_inverse() * caption.global_transform
 	var screen := Rect2(-size * 0.5, size)
 	for x in [bounds.position.x, bounds.end.x]:

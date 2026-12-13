@@ -257,6 +257,13 @@ func _run() -> void:
 	library._choose(library.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "appearance")[0])
 	check(library.rows.filter(func(row): return row.get("key", "") == "subtitle_size")[0].value == video.subtitle_size * 100, "Expanded global size reflects playback's current value")
 	main._on_setting_changed("subtitle_size", 125)
+	main._on_setting_changed("subtitle_eye", 1)
+	main._on_player_setting("subtitle_pop_out", 24.0)
+	check(main._menu_state().subtitle_eye == 1 and main._library_settings().subtitle_pop_out == 24.0, "Playback and global menus share stereo settings")
+	main._on_playback_adjustment("subtitle_pop_out", 26.0)
+	check(video.subtitle_pop_out == 26 and main.settings.get_value("subtitles", "pop_out_percent") == 24.0, "A drag previews without saving")
+	main._on_setting_changed("subtitle_pop_out", 23.0)
+	main._on_player_setting("subtitle_eye", 2)
 	check(video.subtitle_size == 1.25 and main._menu_state().subtitle_size == 125 and main._library_settings().subtitle_size == 125, "Global and playback size agree")
 	for preset in Style.PRESETS:
 		library.scroll = library._max_scroll() # the style row lies below the first page
@@ -267,7 +274,7 @@ func _run() -> void:
 		check(click(library, target) and video.subtitle_style == preset.value, "Ray selects visual style " + preset.value)
 		video.caption.visible = true # A shown cue; polling hides it while no playback is ready.
 		video._place_caption()
-		check(video.caption.modulate == preset.text_color and video.caption.outline_modulate == preset.outline_color, "Flat subtitle receives fill and outline " + preset.value)
+		check(video.caption.modulate == preset.text_color and video.caption.outline_modulate == preset.outline_color and video.caption.outline_size == Style.outline_size(preset, 1.25), "Flat subtitle receives fill and outline " + preset.value)
 		for direction in [0, 1]:
 			video.geometry = 1; video.subtitle_direction = direction; video._apply_geometry(); video._place_caption()
 			check(video.projected_subtitles._style == preset.value and video.projected_subtitles._size == 1.25, "Same immersive cue updates style and size")
@@ -313,7 +320,9 @@ func _run() -> void:
 	var appearance_saved := ConfigFile.new()
 	check(appearance_saved.load(main.settings_path) == OK and appearance_saved.get_value("subtitles", "style") == "cyan_black" and appearance_saved.get_value("subtitles", "size") == 1.25, "Style and size persist together")
 	video.subtitle_size = 1.0; video.subtitle_style = Style.DEFAULT; video.subtitle_line = 0
+	video.subtitle_eye = 0; video.subtitle_pop_out = 0
 	main.settings = appearance_saved; main._restore_subtitle_settings()
+	check(video.subtitle_eye == 2 and video.subtitle_pop_out == 23.0, "The stereo preferences survive a restart")
 	check(video.subtitle_line == 2 and appearance_saved.get_value("subtitles", "line") == 2, "Display line persists and restores")
 	check(video.subtitle_size == 1.25 and video.subtitle_style == "cyan_black", "Startup restores the actual saved appearance")
 	for old_distance in [10.0, 0.5, 0.1]:
@@ -329,7 +338,9 @@ func _run() -> void:
 	check(is_equal_approx(video.subtitle_distance, 0.1), "Nearest test distance survives reload")
 	main.settings.set_value("subtitles", "style", {"bad": true}); main.settings.set_value("subtitles", "size", INF)
 	main.settings.set_value("subtitles", "line", 99)
+	main.settings.set_value("subtitles", "eye", "left"); main.settings.set_value("subtitles", "pop_out_percent", NAN)
 	main._restore_subtitle_settings()
+	check(video.subtitle_eye == 0 and video.subtitle_pop_out == 15.0, "Invalid stereo settings restore both eyes and default depth")
 	check(video.subtitle_line == 0, "Malformed saved display line restores all lines")
 	check(video.subtitle_style == Style.DEFAULT and video.subtitle_size == 1.0, "Malformed style and non-finite size return to readable defaults")
 	main._on_setting_changed("subtitle_size", 10)

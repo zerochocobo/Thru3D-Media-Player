@@ -127,6 +127,7 @@ func run() -> void:
 	# Keep eight menu/system reservations even with an unusually low runtime limit.
 	layers.runtime_layers = 9
 	video._layer_session = false; video.depth_requested = true; video.depth_enabled = true
+	video._place_caption() # Playback repositions the cue before submitting the new mode.
 	video._binding.warped = true
 	video._binding.ticket = {"session_id": 7, "width": 1280, "height": 720, "slot_token": 1, "warp_texture_id": 77}
 	check(video._subtitle_layer_extras(origin).is_empty() and not video._flat_subtitle_on_layer, "Insufficient budget never steals menu reservations")
@@ -136,8 +137,40 @@ func run() -> void:
 		and layers.shown.size() == Layer.STRIDE * 2, "Exact stereo budget retains video and original text, no overfull submission")
 	layers.runtime_layers = 11; video._update_layer()
 	check(video._flat_subtitle_on_layer and layers.shown.size() == Layer.STRIDE * 3 and layers.reserved_layers == 8, "One free layer restores text while all menu reservations remain")
+	copies = host.copies
+	video.subtitle_pop_out = 0.0; video._place_caption(); video._update_layer()
+	var screen_cue := layers.shown.slice(Layer.STRIDE * 2)
+	video.subtitle_pop_out = 30.0; video._place_caption(); video._update_layer()
+	var near_cue := layers.shown.slice(Layer.STRIDE * 2)
+	var centre := Vector3(screen_cue[2], screen_cue[3], screen_cue[4])
+	check(Vector3(near_cue[2], near_cue[3], near_cue[4]).is_equal_approx(camera.position.lerp(centre, 0.7))
+		and is_equal_approx(near_cue[13], screen_cue[13] * 0.7), "Compositor text moves towards the camera without apparent drift or magnification")
+	for eye in [2, 1]:
+		video.subtitle_eye = eye; video._place_caption(); video._update_layer()
+		check(layers.shown[Layer.STRIDE * 2 + 1] == eye and host.copies == copies, "Changing eye or depth reuses the current text capture")
+		layers.runtime_layers = 10; video._update_layer()
+		check(video.caption.layers == 0 and video._faded_caption.visible and video._faded_caption.material_override.get_shader_parameter("subtitle_eye") == eye, "An opaque single-eye caption keeps eye filtering without an available layer")
+		layers.runtime_layers = 11
+	layers.runtime_image_size = Vector2i(32, 32); video._update_layer()
+	check(not video._flat_subtitle_on_layer and video._faded_caption.visible and video.caption.layers == 0, "A small XR image limit still permits the single-eye canvas fallback")
+	layers.runtime_image_size = Vector2i(4096, 4096)
+	video.subtitle_eye = 0; video.subtitle_backdrop = true; video._place_caption(); video._update_layer()
+	check(not video._flat_subtitle_on_layer and video.caption.layers == 0 and not video._faded_caption.visible, "Toggle cannot flash unbacked text while the canvas is pending")
+	video.subtitle_eye = 1; video._place_caption()
+	await frames(4); video._update_layer()
+	check(video._flat_subtitle_on_layer and layers.shown[Layer.STRIDE * 2 + 1] == 1 and canvas._backdrop.visible, "Backdrop and glyphs share the left-eye layer")
+	copies = host.copies
+	video.subtitle_eye = 0; video._place_caption(); video._update_layer()
+	check(host.copies == copies and video._flat_subtitle_on_layer, "Changing eyes reuses the backed capture")
+	layers.runtime_image_size = Vector2i(32, 32); video._update_layer()
+	check(not video._flat_subtitle_on_layer and video._faded_caption.visible and video.caption.layers == 0, "Opaque backed text survives a small runtime limit in both eyes")
+	layers.runtime_image_size = Vector2i(4096, 4096)
+	video.subtitle_backdrop = false; video._update_layer(); await frames(4); video._update_layer()
+	check(not canvas._backdrop.visible and video._flat_subtitle_on_layer, "Switching off restores the unbacked capture")
+	video.subtitle_eye = 0; video.subtitle_pop_out = video.SubtitleDepth.DEFAULT_POP_OUT
 	layers.runtime_layers = 16
 	video._binding.warped = false; video.depth_requested = false; video.depth_enabled = false
+	video._place_caption()
 	video._layer_session = true
 	layers.refuse_show = true; video._update_layer()
 	check(not video._flat_subtitle_on_layer and video.caption.layers == 1, "Rejected submission restores visible eye-buffer caption")
@@ -192,6 +225,7 @@ func run() -> void:
 	host.refuse_slot = -1; video._subtitle_layer_failed = false
 	# Layout and crispness: desktop reconstruction of the submitted quad over a coloured background.
 	await render_comparison(viewport, camera, video)
+	await render_stereo(viewport, camera, video)
 	var menus := Menu.new()
 	menus.enabled = true
 	check(menus.layer_reservation() == 5 and Menu.DENSITY == 1320 and Menu.MAX_GROUPS == 5,
@@ -241,6 +275,48 @@ func render_comparison(viewport: SubViewport, camera: Camera3D, video: Node3D) -
 		check(a.extent.position.distance_to(b.extent.position) < 3.0 and a.extent.size.distance_to(b.extent.size) < 4.0, "Glyph extent and baseline are preserved")
 		samples.append({"text": text, "before": a, "after": b, "texture": canvas.viewport.size})
 	quad.free()
+
+func render_stereo(viewport: SubViewport, camera: Camera3D, video: Node3D) -> void:
+	video._layer_session = false; video._flat_subtitle_on_layer = false; video._subtitle_on_layer = false
+	video.stereo_sbs = true; video.swap_eyes = true
+	video.subtitle_flat_position = 0.5; video.caption.text = "Stereo"
+	video.set_flat_world_pose(Transform3D(Basis.IDENTITY, Vector3(0, 0, -1.5)))
+	var previous := 0.0
+	var baseline := Vector2.ZERO
+	for percent in [0, 15, 30]:
+		camera.position = Vector3.ZERO
+		video.subtitle_pop_out = percent
+		video._place_caption(); await frames(); video._place_caption(); video._sync_subtitle_surface()
+		var centers: Array[Vector2] = []
+		for index in 2:
+			camera.position.x = (index - 0.5) * 0.064
+			await frames(2)
+			var pixels := viewport.get_texture().get_image()
+			var stats := white_stats(pixels)
+			check(stats.count > 100, "Flat stereo text visible in both eyes")
+			centers.append(stats.extent.get_center())
+			pixels.save_png(output.path_join("popout_%d_eye%d.png" % [percent, index]))
+		var disparity := centers[0].x - centers[1].x
+		var middle := (centers[0] + centers[1]) * 0.5
+		if percent == 0: baseline = middle
+		var expected: float = 450.0 / tan(deg_to_rad(camera.fov * 0.5)) * 0.064 / (1.49 * (1.0 - percent / 100.0))
+		check(disparity > previous and absf(disparity - expected) < 1.5, "Flat pop-out increases convergence by the projected amount")
+		check(middle.distance_to(baseline) < 1.0 and absf(centers[0].y - centers[1].y) < 1.0, "Pop-out preserves the baseline and centre")
+		print("Flat pop-out %d%%: disparity %.2f px, centre shift %.2f px" % [percent, disparity, middle.distance_to(baseline)])
+		previous = disparity
+	camera.position = Vector3.ZERO
+	# A desktop viewport has VIEW_INDEX 0. The opaque canvas should be visible
+	# for a left-only caption, then completely absent for a right-only caption.
+	for eye in [1, 2]:
+		video.subtitle_eye = eye; video._place_caption(); video._sync_subtitle_surface()
+		await frames(5); video._sync_subtitle_surface(); await frames(2)
+		var stats := white_stats(viewport.get_texture().get_image())
+		check(stats.count > 100 if eye == 1 else stats.count == 0, "Only the selected physical eye sees opaque flat text")
+	video.caption.text = "Stereo\n".repeat(24)
+	video._place_caption(); video._sync_subtitle_surface(); await frames(6); video._sync_subtitle_surface()
+	var canvas: Node = video._flat_subtitle_canvas
+	check(video._faded_caption.visible and canvas.rect.size.y * canvas.RASTER_SCALE > canvas.viewport.size.y
+		and canvas.viewport.size.y <= canvas.MAX_SIZE.y, "Long single-eye text retains the full cue within the canvas limit")
 
 func white_stats(image: Image) -> Dictionary:
 	var count := 0; var center := Vector2.ZERO; var extent := Rect2()

@@ -86,6 +86,9 @@ internal data class PlaybackFailure(
                 typed is UnknownHostException -> "host_not_found"
                 typed is ConnectException -> "connection_failed"
                 typed is SecurityException -> "access_denied"
+                // An address kept from an earlier session whose drive this app cannot read now
+                // (the system holds it, or it is unplugged). The panel said "no specific cause".
+                typed.message == UsbClaimPolicy.RECONNECT -> "usb_reopen"
                 StorageDocumentReadPolicy.providerFailure(typed) -> "storage_provider_failed"
                 typed is FileNotFoundException && stage in setOf("opening", "resolving", "reading", "parsing") -> "not_found"
                 cloud?.reason == "cloud_login_required" -> "login_required"

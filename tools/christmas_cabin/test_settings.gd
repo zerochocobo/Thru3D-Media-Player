@@ -77,6 +77,12 @@ func _run() -> void:
 	main.background_audio.paused = true
 	main._sync_background_audio()
 	check(song != null and not song.stream_paused, "Idle music resumes")
+	var web: RefCounted = main.recent_menu.web_browser
+	web.opened = true
+	web.set_scene_suspended(true)
+	await create_timer(.35).timeout
+	check(song != null and song.stream_paused, "The scene picker over the browser keeps the carol paused")
+	web.close(true)
 	main.video.local_uri = "file:///test.mp4"
 	main.video.media.state = "paused"
 	main._sync_background_audio()

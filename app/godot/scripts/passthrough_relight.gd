@@ -12,6 +12,7 @@ extends Node
 ## buffer into a tiny bitmap; eye-buffer playback draws the bound frame into a small viewport.
 
 const Model := preload("res://scripts/passthrough_relight_model.gd")
+const ScreenEdge := preload("res://scripts/screen_edge_mask.gd")
 const Binding := preload("res://scripts/pair_texture_binding.gd")
 const Thumbnails := preload("res://scripts/thumbnail_cache.gd")
 const GLOW_SHADER := preload("res://shaders/passthrough_relight_glow.gdshader")
@@ -122,6 +123,7 @@ var _lut_allowed := false
 
 var _glow: MeshInstance3D
 var _glow_material: ShaderMaterial
+var _halo_owner: Node
 ## The picture's edge dissolve (shader part 1): a quad of the picture's own size.
 var _edge: MeshInstance3D
 var _edge_material: ShaderMaterial
@@ -180,7 +182,7 @@ func update(delta: float, video: Node, active: bool, floor_y: float) -> void:
 	var frame := {}
 	var panel: MeshInstance3D = video.panel if video != null and "panel" in video else null
 	if panel != null and is_instance_valid(panel):
-		frame = {"transform": panel.global_transform, "size": video._flat.size,
+		frame = {"surface": video, "transform": panel.global_transform, "size": video._flat.size,
 			"flat": float(video.screen_curve) <= 0.0, "glow_z": _behind(panel, VIDEO_GLOW_Z),
 			"edge_priority": VIDEO_EDGE_PRIORITY, "cutout": bool(video.alpha_wanted())}
 	_step(delta, showing, active, frame, floor_y)
@@ -200,7 +202,7 @@ func update_browser(delta: float, window: Node, active: bool, floor_y: float) ->
 		# The browser owns its coverage. Never tint over text with the legacy dissolve.
 		var depth: Variant = window.get("depth")
 		var flat: bool = not window.has_method("page_shape") or window.page_shape(layout.size).is_empty()
-		frame = {"transform": layout.pose, "size": layout.size, "flat": flat, "glow_z": _behind(page.hole if page else null, BROWSER_GLOW_Z),
+		frame = {"surface": page, "transform": layout.pose, "size": layout.size, "flat": flat, "glow_z": _behind(page.hole if page else null, BROWSER_GLOW_Z),
 			"edge_priority": BROWSER_EDGE_PRIORITY, "edge": false,
 			"cutout": depth != null and bool(depth.matte) and not bool(window.get("selecting"))}
 		if showing and _color_mode == "follow" and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
@@ -297,6 +299,7 @@ func timing() -> Dictionary:
 
 
 func release() -> void:
+	_bind_halo(null, 0.0)
 	set_enabled(false)
 	scale = Color.WHITE
 	_apply_passthrough(false)
@@ -306,6 +309,7 @@ func release() -> void:
 
 
 func _exit_tree() -> void:
+	_bind_halo(null, 0.0)
 	if _lut_active and _passthrough: _passthrough.set_passthrough_filter(0)
 	_lut_active = false
 
@@ -359,10 +363,19 @@ func _refresh_lut(tint: Color) -> void:
 
 # ---- halo and floor shadow -----------------------------------------------------------
 
+## Only the surface actually lit by this halo should compensate its native mask.
+func _bind_halo(surface: Node, peak: float) -> Dictionary:
+	if is_instance_valid(_halo_owner) and _halo_owner != surface:
+		_halo_owner.screen_halo(0.0)
+	_halo_owner = surface if surface and surface.has_method("screen_halo") else null
+	return _halo_owner.screen_halo(peak) if _halo_owner else {}
+
+
 func _place(frame: Dictionary, floor_y: float) -> void:
 	# A cut-out person has no screen to glow around: the halo's hole would show as a dark
 	# rectangle through the transparent picture, and the floor shadow would hang under nothing.
 	if _visibility <= 0.001 or frame.is_empty() or bool(frame.get("cutout", false)):
+		_bind_halo(null, 0.0)
 		if _glow: _glow.visible = false
 		if _edge: _edge.visible = false
 		if _floor: _floor.visible = false
@@ -374,35 +387,50 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 	# A curved screen does not have the flat rectangle the halo is shaped around.
 	var flat := bool(frame.flat)
 	_glow.visible = flat and debug_parts.glow
-	_edge.visible = flat and soft_edge and bool(frame.get("edge", true)) and debug_parts.edge
+	var profile := Model.halo_profile(reach)
+	var strength := Model.halo_strength(brightness)
+	var peak := minf(ScreenEdge.MAX_HALO_ALPHA, profile.x * strength)
+	var join := _bind_halo(frame.get("surface") if _glow.visible else null, peak)
+	var edge: Vector2 = join.get("edge", Vector2.ZERO)
+	var joined := edge.y > 0.0
+	var overlay: bool = join.get("overlay", false)
+	_edge.visible = flat and not joined and soft_edge and bool(frame.get("edge", true)) and debug_parts.edge
 	if flat:
 		var margin := Model.halo_margin(reach)
-		var profile := Model.halo_profile(reach)
 		glow_size = size + Vector2.ONE * margin * 2.0 * unit
-		# Neither part covers the picture's interior. The halo is a grid shaded per vertex.
-		var outline := [size, margin * unit]
+		# Extend the same halo grid under the entire feather, including the rounded corners.
+		var short_side := minf(size.x, size.y)
+		# Browser holes draw late. Only the inner strip may draw over the current
+		# hole, so the rest of the glow stays underneath neighbouring windows.
+		var split := overlay and int(frame.edge_priority) == BROWSER_EDGE_PRIORITY
+		var outline := [size, margin * unit, edge, split]
 		if _glow.mesh == null or _glow.get_meta("outline", []) != outline:
 			_glow.set_meta("outline", outline)
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Model.halo_arrays(size, margin * unit, unit))
-			_glow.mesh = mesh
-		_glow.global_transform = xform * Transform3D(Basis.IDENTITY, Vector3(0, 0, float(frame.glow_z)))
+			_glow.mesh = Model.halo_mesh(size, margin * unit, unit, edge, _glow_material, _edge_material if split else null)
+		# In the eye buffer the page or projection hole attenuates the light itself.
+		# Only native passthrough draws the light above the hole and needs a separate fade.
+		var z := float(frame.glow_z)
+		if joined: z = 0.0002 if overlay else -0.0002
+		_glow.global_transform = xform * Transform3D(Basis.IDENTITY, Vector3(0, 0, z))
+		var pulse := .76 + .24 * cos(_phase) if _color_mode == "breathing" else 1.0
+		_edge_material.set_shader_parameter("part", 0 if split else 1)
 		_set_frame(_edge, size, (size - Vector2.ONE * Model.EDGE_BAND * 2.0 * unit).max(Vector2.ZERO))
 		_edge.global_transform = xform * Transform3D(Basis.IDENTITY, Vector3(0, 0, EDGE_Z))
 		_edge_material.render_priority = int(frame.edge_priority)
 		for material in [_glow_material, _edge_material]:
+			material.set_shader_parameter("overlay_feather", edge.y * short_side / unit if overlay else 0.0)
+			material.set_shader_parameter("overlay_peak", peak)
 			material.set_shader_parameter("bar", _bar)
 			material.set_shader_parameter("unit", unit)
 			material.set_shader_parameter("half_width", size.x * 0.5 / unit)
 			material.set_shader_parameter("peak", profile.x)
 			material.set_shader_parameter("width", profile.y)
 			material.set_shader_parameter("power", Model.HALO_POWER)
-			material.set_shader_parameter("band", Model.EDGE_BAND if _edge.visible else 0.0)
+			material.set_shader_parameter("band", edge.x * short_side / unit if joined else (Model.EDGE_BAND if _edge.visible else 0.0))
 			material.set_shader_parameter("extent", margin)
 			material.set_shader_parameter("display_referred", bool(debug_look.get("encode", true)))
 			material.set_shader_parameter("dimming", float(debug_look.get("dimming", 1.0 if tint_room else SCENERY_DIMMING)))
-			var pulse := .76 + .24 * cos(_phase) if _color_mode == "breathing" else 1.0
-			material.set_shader_parameter("strength", pulse * _visibility * Model.halo_strength(brightness))
+			material.set_shader_parameter("strength", pulse * _visibility * strength)
 	_place_floor(xform, size, floor_y)
 	if not show_floor or not debug_parts.floor: _floor.visible = false
 
@@ -454,10 +482,7 @@ func _ensure_nodes() -> void:
 		_glow.name = "PassthroughRelightGlow"
 		_glow_material = ShaderMaterial.new()
 		_glow_material.shader = GLOW_SHADER
-		# First among transparent surfaces (right after the video's hole, -128): the glow stores
-		# straight colour for the compositor, so menus and pointers must blend over it, never under.
-		_glow_material.render_priority = -126
-		_glow.material_override = _glow_material
+		_glow_material.render_priority = VIDEO_EDGE_PRIORITY
 		_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_glow)
 	if _edge == null or not is_instance_valid(_edge):

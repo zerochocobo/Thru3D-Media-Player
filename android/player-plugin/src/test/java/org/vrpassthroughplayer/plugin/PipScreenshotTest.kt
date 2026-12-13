@@ -17,6 +17,24 @@ class PipScreenshotTest {
     }
     private fun recipe(vararg windows: JSONObject) = JSONObject().put("version",1).put("windows",JSONArray(windows.toList()))
 
+    @Test fun imageRectUsesOrientedCoordinatesAndVideoDefaultsToFullExtent() {
+        val trimmed = window(7).apply { getJSONObject("image").put("rect", JSONArray(listOf(.8,.15,.2,.55))) }
+        PipScreenshot(recipe(trimmed,window(),window(7)),{File("preview")},{}).use { job ->
+            val packed = job.packed()
+            assertEquals(120,packed.size)
+            assertArrayEquals(floatArrayOf(0f,6f,.8f,.15f,.2f,.55f),packed.copyOfRange(34,40),0f)
+            assertArrayEquals(floatArrayOf(-1f,1f,0f,0f,1f,1f),packed.copyOfRange(74,80),0f)
+            assertArrayEquals(floatArrayOf(1f,6f,0f,0f,1f,1f),packed.copyOfRange(114,120),0f)
+        }
+    }
+    @Test fun invalidImageBoundsAreRejectedBeforeLeasing() {
+        for (bounds in listOf(listOf(.0,.0,.1,.2),listOf(-.1,.0,.4,.2),listOf(.0,.7,.4,.5),listOf(.0,.5))) {
+            val bad = window(1).apply { getJSONObject("image").put("rect", JSONArray(bounds)) }
+            assertThrows(IllegalArgumentException::class.java) {
+                PipScreenshot(recipe(bad),{error("Unexpected preview read")},{})
+            }
+        }
+    }
     @Test fun pinBeforeWorkerAndReleaseEachLeaseExactlyOnce() {
         val retained=mutableListOf<Int>();val released=mutableListOf<Int>()
         val job=PipScreenshot(recipe(window(7),window(),window(7)),{id->retained.add(id);File("preview-$id.png")},{released.add(it)})

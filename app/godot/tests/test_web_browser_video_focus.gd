@@ -101,6 +101,16 @@ func run() -> void:
 	check(host.is_video_focused(), "Focus video replaces a free region")
 	host._activate(bar.VIDEO_FOCUS)
 	check(not host.is_focused(), "The video button leaves video focus")
+	browser.cinema_provider = func(): return {"position": [0, 3, -12], "width": 10.0, "height": 5.625}
+	host.set_mode("cinema"); host.refresh()
+	host.depth.auto_3d_hidden = true; host.depth.enabled = false
+	host._activate(bar.VIDEO_FOCUS)
+	check(host.toolbar_shown, "Requesting focus leaves controls available while waiting for a video")
+	browser.data.video_locate = {"request": browser.video_locate_request, "ports": 1, "frames": [frame(true, [0, 0], [player])]}
+	host.sync_page_state()
+	check(host.is_video_focused() and host.chrome_hidden() and not host.depth.enabled, "Successful focus immediately clears the projected toolbar without enabling 3D")
+	host._activate(bar.CHROME); host.refresh(); host._process(0)
+	check(host.toolbar_shown and host.is_video_focused(), "The projected toolbar can be reopened without leaving the video")
 	menu.free(); platform.free(); await process_frame
 	print("Browser video focus: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: push_error(failure)

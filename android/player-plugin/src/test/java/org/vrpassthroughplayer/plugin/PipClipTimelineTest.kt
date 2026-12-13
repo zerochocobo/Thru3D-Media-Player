@@ -14,6 +14,20 @@ class PipClipTimelineTest {
         put("crop",JSONArray(listOf(0,0,-1,1,0,0,0,1,0)));put("tangent",JSONArray(listOf(.3,.18)));put("source_eye",0)
         put("image",if(id==0)JSONObject() else JSONObject().put("id",id).put("orientation",1))
     }))
+    @Test fun trimmingRecordsNewBoundsWhileReusingTheSameImage() {
+        val retained = mutableListOf<Int>()
+        val timeline = PipClipTimeline(0,{retained.add(it);File("preview")},{})
+        timeline.add(0,recipe(7))
+        val trimmed = recipe(7)
+        trimmed.getJSONArray("windows").getJSONObject(0).getJSONObject("image").put("rect",JSONArray(listOf(.4,.2,.6,.3)))
+        timeline.add(100,trimmed)
+        timeline.add(200,recipe(7))
+        assertEquals(listOf(7),retained)
+        assertEquals(1f,timeline.at(99).packed()[38])
+        assertArrayEquals(floatArrayOf(.4f,.2f,.6f,.3f),timeline.at(100).packed().copyOfRange(36,40),0f)
+        assertEquals(1f,timeline.at(200).packed()[38])
+        timeline.close()
+    }
     @Test fun sourceTimeTracksMovesCloseAndOpeningMidClip() {
         val timeline=PipClipTimeline(100,{error("No images")},{})
         timeline.add(200,recipe(x=1.0));timeline.add(300,recipe(x=2.0));timeline.add(400,PipClipTimeline.empty())

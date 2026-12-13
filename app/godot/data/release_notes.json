@@ -2,6 +2,168 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.18",
+      "date": "2026-12-13",
+      "title": {
+        "zh": "立体字幕、画中画裁剪与鼠标操作",
+        "zh_Hant": "立體字幕、子母畫面裁切與滑鼠操作",
+        "en": "3D subtitles, picture-in-picture cropping, and mouse controls",
+        "ja": "3D字幕・ピクチャーインピクチャーの切り抜き・マウス操作"
+      },
+      "items": [
+        {
+          "id": "stereo-subtitle-controls",
+          "text": {
+            "zh": "新增立体字幕设置。3D 视频可选双眼、仅左眼或仅右眼显示字幕，平面 3D 还可调节字幕出屏距离。",
+            "zh_Hant": "新增立體字幕設定。3D 影片可選雙眼、僅左眼或僅右眼顯示字幕，平面 3D 還可調整字幕突出螢幕的距離。",
+            "en": "Choose to display subtitles in both eyes, the left eye only, or the right eye only in 3D video. Adjust how far subtitles pop out on a flat 3D screen.",
+            "ja": "3D動画の字幕を両目、左目のみ、右目のみに表示できます。平面3Dでは字幕が画面から手前に出る距離も調整できます。"
+          }
+        },
+        {
+          "id": "text-subtitle-legibility",
+          "text": {
+            "zh": "新增文字字幕的半透明黑底与高对比配色，调整样式时可预览字幕在明暗背景上的效果。",
+            "zh_Hant": "新增文字字幕的半透明黑底與高對比配色，調整樣式時可預覽字幕在明暗背景上的效果。",
+            "en": "Text subtitles have an optional translucent black backdrop and new high-contrast color schemes. Preview each style against light and dark backgrounds.",
+            "ja": "テキスト字幕に半透明の黒い背景と高コントラストの配色を追加しました。設定時に明るい背景と暗い背景で見え方を確認できます。"
+          }
+        },
+        {
+          "id": "pip-image-edge-crop",
+          "text": {
+            "zh": "新增画中画图片裁剪。用扳机或捏合拖动小窗任一边，宽和高各至少保留原图的 20%。可点「恢复整图」，截图和录像也会保留裁剪效果。",
+            "zh_Hant": "新增子母畫面圖片裁切。用扳機或捏合拖曳小視窗的任一邊，寬和高各至少保留原圖的 20%。可點選「還原整張圖片」，截圖和錄影也會保留裁切效果。",
+            "en": "Crop pictures in picture-in-picture by dragging any edge with the controller trigger or a pinch. At least 20% of the original width and height is kept. Choose Restore full image to undo the crop. Screenshots and recordings preserve the crop.",
+            "ja": "ピクチャーインピクチャーの画像は、トリガーやピンチで任意の辺をドラッグして切り抜けます。幅と高さはそれぞれ元の画像の20％以上が残ります。「画像全体に戻す」で元に戻せます。スクリーンショットや録画にも切り抜きが反映されます。"
+          }
+        },
+        {
+          "id": "pico-openxr-mouse",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "新增 PICO Space Pro 等兼容头显的蓝牙鼠标支持，可指向、点击和滚动。默认左键对应手柄扳机键，右键对应手柄握持键。",
+            "zh_Hant": "新增 PICO Space Pro 等相容頭戴裝置的藍牙滑鼠支援，可指向、點擊和捲動。預設左鍵對應控制器扳機鍵，右鍵對應控制器握持鍵。",
+            "en": "Added Bluetooth mouse support on compatible headsets such as PICO Space Pro, with pointing, clicking, and scrolling. By default, the left mouse button maps to the controller trigger and the right mouse button maps to the controller grip button.",
+            "ja": "PICO Space Proなどの対応ヘッドセットで、Bluetoothマウスによるポイント、クリック、スクロールに対応しました。初期設定では左ボタンがコントローラーのトリガーボタン、右ボタンがグリップボタンに対応します。"
+          }
+        },
+        {
+          "id": "mouse-head-panel-movement",
+          "text": {
+            "zh": "改善鼠标和头控操作。浏览媒体时保留鼠标光点，鼠标和头控都可用面板下方的白点拖动。按住鼠标右键可拖动面板或平面画面，拖动时可用滚轮调远近。",
+            "zh_Hant": "改善滑鼠與頭控操作。瀏覽媒體時保留滑鼠光點，滑鼠和頭控都可用面板下方的白點拖曳。按住滑鼠右鍵可拖曳面板或平面畫面，拖曳時可用滾輪調整遠近。",
+            "en": "The mouse pointer stays visible while browsing media. Use the drag handle below a panel with the mouse or head controls. Hold the right mouse button to move a panel or flat screen, and scroll while dragging to adjust its distance.",
+            "ja": "メディアの閲覧中にマウスポインターが表示され、マウスや頭の向きによる操作でパネル下の白いハンドルを使えます。マウスの右ボタンを押したままパネルや平面画面を動かし、ドラッグ中にホイールで距離を調整できます。"
+          }
+        },
+        {
+          "id": "cinema-web-toolbar",
+          "text": {
+            "zh": "改善影院和沙滩的网页大屏。工具栏闲置 3 秒后自动收起，全屏或聚焦视频时立即收起。指向幕布下沿可唤回底栏。",
+            "zh_Hant": "改善影院與沙灘的網頁大螢幕。工具列閒置 3 秒後自動收起，全螢幕或聚焦影片時立即收起。指向幕布下緣可喚回底部工具列。",
+            "en": "The browser toolbar on the Cinema and Beach big screens hides after three seconds of inactivity, or immediately in full-screen or video focus mode. Point below the screen to bring back the bottom bar.",
+            "ja": "シアターとビーチの大画面では、3秒間操作しないとブラウザーのツールバーが自動で隠れます。全画面表示や動画フォーカスではすぐに隠れ、スクリーンの下を指すと下部バーが再表示されます。"
+          }
+        },
+        {
+          "id": "web-playback-scene-audio",
+          "text": {
+            "zh": "改善网页观影的声音体验。网页媒体播放时，沙滩、阁楼和氛围主题的环境声会淡出，暂停或播完后恢复。",
+            "zh_Hant": "改善網頁觀影的聲音體驗。網頁媒體播放時，沙灘、閣樓與氛圍主題的環境音會淡出，暫停或播完後恢復。",
+            "en": "Ambient sounds in the Beach, Attic, and ambience themes fade out during web media playback and return when playback is paused or ends.",
+            "ja": "ウェブのメディアを再生すると、ビーチ、屋根裏部屋、雰囲気テーマの環境音がフェードアウトし、一時停止または再生終了で戻ります。"
+          }
+        },
+        {
+          "id": "feathered-screen-ambient-light",
+          "text": {
+            "zh": "改善视频和网页的羽化边缘，让画面与周围的氛围光自然衔接，减少透明接缝。",
+            "zh_Hant": "改善影片和網頁的羽化邊緣，讓畫面與周圍的氛圍光自然銜接，減少透明接縫。",
+            "en": "Feathered video and browser edges blend into the surrounding ambient light for a smoother transition.",
+            "ja": "動画やウェブ画面のぼかした縁を周囲の環境光になじませ、継ぎ目を目立ちにくくしました。"
+          }
+        },
+        {
+          "id": "video-depth-4k-default",
+          "text": {
+            "zh": "改善视频 2D 转 3D 的默认画质。Quest 3、PICO 4 Ultra、PICO Space Pro 等搭载 Adreno 7xx 或更新芯片的头显默认开启「4K 全分辨率」，已保存的选择优先。",
+            "zh_Hant": "改善影片 2D 轉 3D 的預設畫質。Quest 3、PICO 4 Ultra、PICO Space Pro 等搭載 Adreno 7xx 或更新晶片的頭戴裝置預設開啟「4K 全解析度」，優先沿用已儲存的選擇。",
+            "en": "Full 4K resolution is on by default for video 2D-to-3D conversion on headsets with Adreno 7xx or newer GPUs, including Quest 3, PICO 4 Ultra, and PICO Space Pro. Saved preferences take priority.",
+            "ja": "Quest 3、PICO 4 Ultra、PICO Space Proなど、Adreno 7xx以降のGPU搭載機種では、動画の2D→3D変換でフル4K解像度が既定で有効になります。保存済みの設定が優先されます。"
+          }
+        },
+        {
+          "id": "space-pro-gaze-unlock",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "改善 PICO Space Pro 的眼动解锁提示。悬浮图标缩小并移到视野侧下方，减少对画面的遮挡。",
+            "zh_Hant": "改善 PICO Space Pro 的眼動解鎖提示。懸浮圖示縮小並移到視野側下方，減少遮擋畫面。",
+            "en": "The floating gaze unlock icon on PICO Space Pro is smaller and sits lower and to the side, covering less of the picture.",
+            "ja": "PICO Space Proの視線操作用ロック解除アイコンを小さくし、映像に重なりにくいよう視野の斜め下に移動しました。"
+          }
+        },
+        {
+          "id": "yvr-spatial-and-feedback",
+          "scope": [
+            "openxr"
+          ],
+          "text": {
+            "zh": "改善 YVR 1、YVR 2 和玩出梦想 MR 的空间视频播放表现，并在日志上传失败时提供更具体的提示。",
+            "zh_Hant": "改善 YVR 1、YVR 2 與玩出夢想 MR 的空間影片播放表現，並在記錄檔上傳失敗時提供更明確的提示。",
+            "en": "YVR 1, YVR 2, and Play For Dream MR can request more processing power during spatial video playback and show more specific messages when log uploads fail.",
+            "ja": "YVR 1、YVR 2、Play For Dream MRでは、空間動画の再生時に処理性能を引き上げ、ログのアップロードに失敗した場合はより具体的なメッセージを表示します。"
+          }
+        },
+        {
+          "id": "yvr-360-photo-display",
+          "scope": [
+            "openxr"
+          ],
+          "text": {
+            "zh": "修复 YVR 1 等兼容头显上部分 360° 全景照片倒置或闪屏的问题。",
+            "zh_Hant": "修正 YVR 1 等相容頭戴裝置上部分 360° 全景照片倒置或閃爍的問題。",
+            "en": "Addressed upside-down or flickering 360° photos on YVR 1, YVR 2, and Play For Dream MR.",
+            "ja": "YVR 1、YVR 2、Play For Dream MRで一部の360°写真が上下逆さまになったり、ちらついたりする問題に対処しました。"
+          }
+        },
+        {
+          "id": "qiyu-menu-colors",
+          "scope": [
+            "qiyu"
+          ],
+          "text": {
+            "zh": "修复奇遇原厂运行时下菜单和缩略图颜色发灰的问题。",
+            "zh_Hant": "修正奇遇原廠執行環境下選單與縮圖色彩偏灰的問題。",
+            "en": "Fixed washed-out menus and thumbnails on the QIYU factory runtime.",
+            "ja": "QIYUの標準ランタイムでメニューやサムネイルの色がくすむ問題を修正しました。"
+          }
+        },
+        {
+          "id": "pip-visible-with-hidden-controls",
+          "text": {
+            "zh": "修复播放沉浸视频时，关闭主播放控制栏后画中画小窗可能消失的问题。",
+            "zh_Hant": "修正播放沉浸式影片時，關閉主播放控制列後子母畫面小視窗可能消失的問題。",
+            "en": "Fixed a case where hiding the main playback controls could make the picture-in-picture video disappear during immersive playback.",
+            "ja": "没入型動画の再生中にメインの再生コントロールを閉じると、ピクチャーインピクチャーの小窓が消えることがある問題を修正しました。"
+          }
+        },
+        {
+          "id": "mkv-crop-metadata-playback",
+          "text": {
+            "zh": "修复部分带裁剪信息的 MKV 在开启 HDR 转 SDR、2D 转 3D 或画质模式时无法显示的问题，此类视频会显示完整画面。",
+            "zh_Hant": "修正部分帶有裁切資訊的 MKV 在開啟 HDR 轉 SDR、2D 轉 3D 或畫質模式時無法顯示的問題，這類影片會顯示完整畫面。",
+            "en": "Fixed a case where MKV files with crop metadata could fail to display with HDR-to-SDR, 2D-to-3D, or picture quality mode enabled. These videos display the full frame.",
+            "ja": "クロップ情報を含む一部のMKVが、HDR→SDR、2D→3D、または画質モードを有効にすると表示できない問題を修正しました。該当する動画はフレーム全体を表示します。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.17",
       "date": "2026-12-13",
       "title": {

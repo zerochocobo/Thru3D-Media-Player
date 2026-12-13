@@ -5302,10 +5302,20 @@ func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictiona
 		result.append({"title": I18n.t("Subtitle pre-generation tasks"), "icon": "subtitle", "subtitle_queue": true})
 		return result
 
+	var eyes := SubtitleDepth.eye_row(settings.get("subtitle_eye", 0))
+	eyes.title = I18n.t("3D subtitle eye"); result.append(eyes)
+	var pop_out := SubtitleDepth.pop_out_row(settings.get("subtitle_pop_out", SubtitleDepth.DEFAULT_POP_OUT))
+	pop_out.title = I18n.t("Flat 3D subtitle pop-out")
+	pop_out.info = pop_out.hint; pop_out.erase("hint")
+	result.append(pop_out)
 	var size_row := SubtitleStyle.size_row(float(settings.get("subtitle_size", 100.0)))
 	size_row.title = I18n.t("Subtitle size"); result.append(size_row)
 	var transparency_row := SubtitleStyle.transparency_row(float(settings.get("subtitle_transparency", 0.0)))
 	transparency_row.title = I18n.t("Subtitle transparency"); result.append(transparency_row)
+	var backdrop := SubtitleStyle.backdrop_row(bool(settings.get("subtitle_backdrop", false)))
+	backdrop.title = I18n.t("Text subtitle backdrop"); result.append(backdrop)
+	var pgs_row := SubtitleStyle.pgs_row(settings.get("subtitle_pgs_tint", SubtitleStyle.PGS_DEFAULT))
+	pgs_row.title = I18n.t("PGS tint"); result.append(pgs_row)
 	var style_row := SubtitleStyle.style_row(settings.get("subtitle_style", SubtitleStyle.DEFAULT))
 	style_row.title = I18n.t("Subtitle color style"); result.append(style_row)
 	var line_row := SubtitleStyle.line_row(settings.get("subtitle_line", 0))
@@ -5322,7 +5332,7 @@ func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictiona
 			var value := float(settings.get(key, SubtitleDepth.DEFAULT if key == "subtitle_distance" else SubtitleDepth.DEFAULT_POSITION))
 			var row := SubtitleDepth.follow_row(key, value, int(settings.get("subtitle_direction", 0)) == 1) if follow and key != "subtitle_distance" else SubtitleDepth.slider_row(key, value)
 			var axis := "Horizontal" if key == "subtitle_horizontal_position" else "Vertical"
-			row.title = I18n.t("Subtitle distance" if key == "subtitle_distance" else axis + (" offset" if follow else " position"))
+			row.title = I18n.t("VR subtitle distance" if key == "subtitle_distance" else axis + (" offset" if follow else " position"))
 			result.append(row)
 	return result
 

@@ -161,3 +161,11 @@ VR playback Screen settings add Lock distance 0.3–3 m (default 1 m); shorter v
 With eye control on Space Pro, pinch and move a hand forward or back to adjust flat-screen distance or immersive depth. Pinch the white handle to move a panel or change its distance. Two hands can scale the video. Hand tracking, head pointing and mouse input can also use the handle on movable panels and floating web windows. The browser handle disappears when gestures are locked. Gaze, head and mouse tooltips wait briefly and leave covered buttons clickable.
 
 Grip-based wrist rotation is opt-in for flat 2D videos and photos. Stereo content stays upright. The standalone library opens 2 m away unless a distance was saved.
+
+## 0.19.18 stereo subtitles, mouse controls and picture-in-picture
+
+Use both eyes, the left eye or the right eye for subtitles in 3D video. Flat 3D screens also let you adjust the apparent distance between the picture and the subtitles. Text styles include high-contrast outlines and an optional translucent black background. Check a style against both preview backgrounds before choosing it.
+
+Compatible PICO headsets can receive Bluetooth mouse input through OpenXR. The default left and right buttons act as Trigger and Grip. Hold the right button to move a panel or flat screen, then turn the wheel while dragging to change its distance. Both a mouse and head pointing can use the white drag handle below a panel.
+
+To crop a still image in picture-in-picture, drag any edge with the trigger or a pinch. The crop retains at least 20% of the original width and 20% of the original height. Screenshots and recordings follow the visible crop. Select **Restore full image** to show the original again.

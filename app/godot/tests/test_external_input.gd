@@ -13,6 +13,7 @@ class InputMain extends "res://scripts/main.gd":
 	var focused := true
 	var head := Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0))
 	func _input_focused() -> bool: return focused
+	func _head_tracked() -> bool: return true
 	func _head_pose() -> Variant: return head
 
 func check(ok: bool, label: String) -> void:
@@ -115,13 +116,23 @@ func model() -> void:
 	check(mouse.feed_mouse(8, 1) == [{"slot": "right_hand/trigger_click", "pressed": true}], "The left mouse button presses the right trigger")
 	check(mouse.feed_mouse(8, 1).is_empty(), "A repeated button mask is not another press")
 	var pressed: Array = []
-	check(mouse.feed_mouse(8, 3, pressed) == [{"slot": "right_hand/grip_click", "pressed": true}] and pressed == ["mouse:2"], "The right button presses the right grip and is reported as newly pressed")
-	check(mouse.feed_mouse(8, 0).map(func(change): return change.pressed) == [false, false], "Letting go releases both")
+	check(mouse.feed_mouse(8, 3, pressed) == [{"slot": "right_hand/grip_click", "pressed": true}] and pressed == ["mouse:2"], "Right click adds the default grip")
+	check(mouse.feed_mouse(8, 0).map(func(change): return change.pressed) == [false, false], "Both mouse buttons release")
+	mouse.restore({"left_hand/menu_button": ["mouse:2"]})
+	check(mouse.slot_for("mouse:2") == "left_hand/menu_button" and "mouse:2" not in mouse.sources("right_hand/grip_click"), "Previously reassigned right click wins over the new default")
+	mouse.restore({"right_hand/grip_click": []})
+	check(mouse.slot_for("mouse:2").is_empty(), "Explicitly clearing grip still works")
+	mouse.restore_all()
+	check(mouse.assign("right_hand/grip_click", "mouse:2") and mouse.feed_mouse(8, 2).size() == 1, "An explicit right click binding still works")
+	mouse.feed_mouse(8, 0)
 	check(mouse.feed_mouse(8, 4).is_empty() and mouse.feed_mouse(8, 0).is_empty(), "The middle button is unbound by default")
 	check(mouse.assign("left_hand/ax_button", "mouse:4") and mouse.feed_mouse(8, 4) == [{"slot": "left_hand/ax_button", "pressed": true}], "A mouse button can be bound like a key")
 	check(not mouse.assign("left_hand/stick", "mouse:1"), "Mouse buttons do not bind to sticks")
 	# The wheel: each notch holds the right stick up or down briefly, like a flick.
 	var wheel := External.new()
+	check(wheel.feed_wheel(1, 0, 0).is_empty() and wheel.feed_wheel(-1, 0, 0).is_empty() and wheel.stick("right_hand") == Vector2.ZERO, "No default wheel stick")
+	wheel.assign("right_hand/stick_up", "wheel:up")
+	wheel.assign("right_hand/stick_down", "wheel:down")
 	var turned: Array = []
 	check(wheel.feed_wheel(1.0, 0.0, 1000, turned) == [{"slot": "right_hand/stick_up", "pressed": true}] and turned == ["wheel:up"] and wheel.stick("right_hand") == Vector2(0, 1), "A wheel notch away from the user holds the right stick up")
 	check(wheel.expire_wheels(1100).is_empty() and wheel.stick("right_hand") == Vector2(0, 1), "The hold lasts past the frame")
@@ -179,6 +190,8 @@ func integration() -> void:
 	check(not main._text_editor_focused(), "Ending the session returns keys to the mapping")
 	await head_pointer(main)
 	mouse_cursor(main)
+	xr_mouse_cursor(main)
+	await mouse_panels(main)
 	main._on_setting_changed("external_bindings", {"left_hand/ax_button": ["key:%d" % KEY_SPACE]})
 	var saved := ConfigFile.new(); saved.load(main.settings_path)
 	check(saved.get_value("input", "external_bindings", {}) == {"left_hand/ax_button": ["key:%d" % KEY_SPACE]}, "Mappings persist in the player settings")
@@ -233,6 +246,246 @@ func mouse_message(main: Node, data: Dictionary) -> void:
 	data["layer"] = "android"; data["device"] = 8
 	main._on_external_input(JSON.stringify(data))
 
+func mouse_panels(main: Node) -> void:
+	main.display.preview = false
+	main.recent_menu.dismiss()
+	main.player_menu.dismiss()
+	main._grab.clear()
+	main.video.local_uri = ""
+	main.mouse_pointer.aim(Vector3.FORWARD, main.head)
+	main._update_controller_feedback(6.0)
+	var nodes: Dictionary = main.controller_feedback.hands.right_hand.nodes
+	check(not nodes.is_empty() and nodes.dot.visible and not nodes.line.visible, "The room has a mouse dot even after the idle deadline")
+	main.video.local_uri = "file:///mouse-test.mp4"
+	main.video.media.begin(7)
+	main.video.media.state = "playing"
+	main._update_controller_feedback(0.016)
+	check(not nodes.is_empty() and not nodes.dot.visible, "Watching uninterrupted video hides the mouse")
+	main.video.media.state = "paused"
+	main._update_controller_feedback(0.016)
+	check(not nodes.is_empty() and nodes.dot.visible, "Pausing brings it back immediately")
+	main.video.media.state = "playing"
+	main._show_player_menu()
+	var bar: Node3D = main.player_menu
+	var cursor: Dictionary = bar._pointer("right_hand")
+	check(cursor.dot.visible and not cursor.line.visible, "The first frame of the playing bar already shows a dot without a beam")
+	main.hand_pointers.left_hand.source = "hand"
+	main.hand_pointers.left_hand.ray = [main.head.origin, Vector3.FORWARD]
+	main._update_menu_pointer("left_hand")
+	check(not bar._pointer("left_hand").line.visible and main._ray("left_hand") == null, "No left beam beside the mouse")
+	main.hand_pointers.left_hand.source = "none"
+	main.hand_pointers.left_hand.ray = null
+	for panel in [bar, main.recent_menu]:
+		panel.visible = true
+		panel.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -2))
+		if panel == main.recent_menu: panel.refresh()
+		await process_frame
+		main._update_eye_move_handle()
+		var dot: Node3D = main.eye_move_handle
+		check(dot.visible and dot.menu == panel, "Mouse gets a bottom handle on " + panel.name)
+		var start: Vector3 = panel.global_position
+		var direction := (dot.global_position - Vector3(0, 1.6, 0)).normalized()
+		main.mouse_pointer.aim(direction, main.head)
+		main._update_eye_move_handle()
+		mouse_message(main, {"kind": "mouse", "action": "down", "buttons": 1})
+		check(main.interface_move.capture.get("eye_source") == "mouse" and panel.visible, "Left click grabs the bottom handle without dismissing " + panel.name)
+		for i in 8:
+			main.mouse_pointer.aim(direction.rotated(Vector3.UP, -0.03 * (i + 1)), main.head)
+			main._update_interface_move()
+			main._update_eye_move_handle()
+		check(panel.global_position.x > start.x + 0.2 and dot.held, "Dragging moves " + panel.name)
+		var before_wheel: float = panel.global_position.distance_to(main.head.origin)
+		mouse_message(main, {"kind": "mouse_scroll", "vertical": -1.0})
+		check(panel.global_position.distance_to(main.head.origin) < before_wheel - 0.06, "Wheel pulls a held white handle closer")
+		mouse_message(main, {"kind": "mouse", "action": "up", "buttons": 0})
+		main._update_eye_move_handle()
+		check(main.interface_move.capture.is_empty() and panel.visible and not dot.held, "Release leaves the panel open")
+		panel.dismiss()
+	await mapped_mouse_grip(main)
+	main.video.local_uri = ""
+	main.video.media.state = "closed"
+	main.mouse_pointer.reset()
+	await head_and_hand_panels(main)
+	main.display.preview = true
+
+func mapped_mouse_grip(main: Node) -> void:
+	const Mouse := preload("res://scripts/xr_mouse.gd")
+	var tracker := XRControllerTracker.new()
+	main._mouse_tracker = tracker
+	tracker.set_tracker_profile(Mouse.PROFILE)
+	check(main.external_input.slot_for("mouse:2") == "right_hand/grip_click", "The default mapping drives the whole XR drag")
+	var frame := func(angle: float):
+		tracker.set_pose("mouse_ray", Transform3D(Basis(Vector3.UP, angle), Vector3.ZERO), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		main._update_hand_input(1.0 / 72.0)
+		main._update_interface_move()
+	frame.call(0.01)
+	for panel in [main.player_menu, main.recent_menu]:
+		panel.visible = true
+		panel.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -2))
+		panel.refresh()
+		await process_frame
+		frame.call(0.0)
+		var start: Vector3 = panel.global_position
+		tracker.set_input("mouse_right", true)
+		frame.call(0.0)
+		check(main.interface_move.capture.get("mouse_grip", false), "Mapped right button takes " + panel.name + " without a tracked controller")
+		for step in 6: frame.call(-0.03 * (step + 1))
+		check(panel.global_position.x > start.x + 0.2, "Mouse ray carries " + panel.name + " across frames")
+		var before: float = panel.global_position.distance_to(main.head.origin)
+		tracker.set_input("mouse_scroll", Vector2.UP)
+		frame.call(-0.18)
+		check(panel.global_position.distance_to(main.head.origin) < before - 0.07, "Wheel pulls the gripped panel closer")
+		tracker.set_input("mouse_scroll", Vector2.ZERO)
+		tracker.set_input("mouse_right", false)
+		frame.call(-0.18)
+		var released: Transform3D = panel.global_transform
+		tracker.set_input("mouse_scroll", Vector2.DOWN)
+		frame.call(0.02)
+		tracker.set_input("mouse_scroll", Vector2.ZERO)
+		check(panel.visible and main.interface_move.capture.is_empty() and released.is_equal_approx(panel.global_transform), "Mouse release ends both motion and depth")
+		panel.dismiss()
+	main.external_input.assign("right_hand/stick_up", "wheel:up")
+	main.recent_menu.visible = true
+	main.recent_menu.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -2))
+	frame.call(0.0)
+	tracker.set_input("mouse_right", true)
+	frame.call(0.0)
+	tracker.set_input("mouse_scroll", Vector2.DOWN)
+	frame.call(0.0)
+	check(main.external_input.stick("right_hand").y == 1.0 and main.interface_move.capture.get("depth", -1.0) == 0.0, "Explicit wheel binding takes priority over mouse drag depth")
+	tracker.set_input("mouse_right", false)
+	tracker.set_input("mouse_scroll", Vector2.ZERO)
+	frame.call(0.0)
+	main.recent_menu.dismiss()
+	main.external_input.release_all()
+	main.external_input.overrides.clear()
+	tracker.set_tracker_profile("")
+	frame.call(0.0)
+	main._mouse_tracker = null
+
+func head_and_hand_panels(main: Node) -> void:
+	var library: Node3D = main.recent_menu
+	for mode in ["hand", "head_key", "head_right_pinch", "head_left_pinch"]:
+		var hand := "left_hand" if mode == "head_left_pinch" else "right_hand"
+		var pointer: RefCounted = main.hand_pointers[hand]
+		main._external_used_ms = -main.HEAD_POINTER_IDLE_MS if mode == "hand" else Time.get_ticks_msec()
+		main.head.basis = Basis.IDENTITY
+		pointer.source = "none" if mode == "head_key" else "hand"
+		pointer.ray = null if mode == "head_key" else [main.head.origin, Vector3.FORWARD]
+		library.visible = true
+		library.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -2))
+		library.refresh()
+		await process_frame
+		main._update_eye_move_handle()
+		var dot: Node3D = main.eye_move_handle
+		check(dot.visible and dot.menu == library, mode + " offers the handle")
+		var start := library.global_position
+		var direction := (dot.global_position - Vector3(0, 1.6, 0)).normalized()
+		if mode == "hand": pointer.ray = [main.head.origin, direction]
+		else: main.head.basis = Basis.looking_at(direction)
+		main._update_eye_move_handle()
+		if mode == "head_key":
+			main._on_external_input(JSON.stringify({"layer":"android", "kind":"key", "keycode":1001, "action":"down"}))
+		else:
+			pointer.down = true
+			main._dispatch_hand_input({hand: {"pressed":true, "down":true, "source":"hand", "tracked":true}})
+		check(main.interface_move.capture.get("eye_handle", false) and library.visible, mode + " takes the handle")
+		for i in 8:
+			var turned := direction.rotated(Vector3.UP, -0.03 * (i + 1))
+			if mode == "hand": pointer.ray = [main.head.origin, turned]
+			else: main.head.basis = Basis.looking_at(turned)
+			main._update_interface_move()
+			main._update_eye_move_handle()
+		check(library.global_position.x > start.x + 0.2 and dot.held, mode + " moves panel")
+		if mode == "head_key":
+			main._on_external_input(JSON.stringify({"layer":"android", "kind":"key", "keycode":1001, "action":"up"}))
+		else:
+			pointer.down = false
+			main._dispatch_hand_input({hand: {"released":true, "down":false, "source":"hand", "tracked":true}})
+		main._update_eye_move_handle()
+		check(main.interface_move.capture.is_empty() and library.visible and not dot.held, mode + " releases without dismissal")
+		pointer.source = "none"
+		pointer.ray = null
+		library.dismiss()
+		main._update_eye_move_handle()
+	main.head.basis = Basis.IDENTITY
+	main._external_used_ms = -main.HEAD_POINTER_IDLE_MS
+
+func xr_mouse_cursor(main: Node) -> void:
+	const Mouse := preload("res://scripts/xr_mouse.gd")
+	var map := load("res://openxr_action_map.tres") as OpenXRActionMap
+	var profiles := map.interaction_profiles.filter(func(p): return p.interaction_profile_path == Mouse.PROFILE)
+	check(profiles.size() == 1, "Mouse has a separate OpenXR profile")
+	var paths := {"mouse_ray": ["aim/pose", 3], "mouse_left": ["select/click", 0],
+		"mouse_right": ["secondary_android/click", 0], "mouse_middle": ["tertiary_android/click", 0],
+		"mouse_scroll": ["scroll_android/value", 2]}
+	for profile in profiles:
+		for binding in profile.bindings:
+			var action: OpenXRAction = binding.action
+			var expected: Array = paths.get(action.resource_name, [])
+			check(not expected.is_empty() and binding.binding_path == Mouse.TRACKER + "/input/" + expected[0]
+				and action.action_type == expected[1] and action.toplevel_paths == PackedStringArray([Mouse.TRACKER])
+				and map.action_sets[0].actions.has(action), "Binding and type for " + action.resource_name)
+			paths.erase(action.resource_name)
+	check(paths.is_empty(), "Every mouse action bound")
+	var tracker := XRControllerTracker.new()
+	main._mouse_tracker = tracker
+	var poll := func(): main._update_hand_input(1.0 / 72.0)
+	mouse_message(main, {"kind": "device", "event": "added", "source": ["mouse"], "external": true})
+	tracker.set_tracker_profile(Mouse.PROFILE)
+	tracker.set_pose("mouse_ray", Transform3D.IDENTITY, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	tracker.set_input("mouse_left", true)
+	poll.call()
+	tracker.set_input("mouse_left", false)
+	poll.call()
+	check(not main.mouse_pointer.owning and main.external_input.held.is_empty(), "Connection with button held does not replay clicks")
+	var aim := Basis(Vector3.UP, -0.18)
+	tracker.set_pose("mouse_ray", Transform3D(aim, Vector3.ZERO), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	poll.call()
+	check(main.mouse_pointer.owning and main._ray("right_hand")[1].is_equal_approx(-aim.z), "Absolute mouse aim owns the right ray")
+	mouse_message(main, {"kind": "mouse_motion", "dx": 120, "dy": 90})
+	check(main._ray("right_hand")[1].is_equal_approx(-aim.z), "Window duplicate cannot move the XR ray")
+	main.mouse_pointer.release()
+	poll.call()
+	check(not main.mouse_pointer.owning, "Static XR pose leaves a controller in charge")
+	tracker.set_input("mouse_left", true)
+	poll.call()
+	check(main.external_input.held.get("mouse:1") == "right_hand/trigger_click" and main.mouse_pointer.owning, "OpenXR primary click uses existing binding")
+	mouse_message(main, {"kind": "mouse", "action": "up", "buttons": 0})
+	check(main.external_input.held.has("mouse:1"), "Window cannot release the OpenXR press")
+	tracker.set_input("mouse_left", false)
+	poll.call()
+	check(main.external_input.held.is_empty(), "OpenXR release follows press")
+	tracker.set_input("mouse_scroll", Vector2(0, 1))
+	poll.call()
+	check(main.external_input.stick("right_hand") == Vector2.ZERO, "OpenXR wheel has no default action")
+	tracker.set_input("mouse_scroll", Vector2.ZERO)
+	main.external_input.expire_wheels(Time.get_ticks_msec() + 1000)
+	tracker.set_input("mouse_right", true)
+	tracker.set_input("mouse_middle", true)
+	poll.call()
+	check(main.xr_mouse.buttons == 6 and main.external_input.held == {"mouse:2":"right_hand/grip_click"}, "Only the secondary button grips by default")
+	tracker.set_tracker_profile("")
+	poll.call()
+	check(not main.mouse_pointer.owning and main.external_input.held.is_empty(), "Lost profile releases held inputs")
+	mouse_message(main, {"kind": "mouse_motion", "dx": -10, "dy": 0})
+	check(main.mouse_pointer.owning, "Window mouse remains available without an active profile")
+	tracker.set_tracker_profile(Mouse.PROFILE)
+	tracker.set_input("mouse_right", false)
+	tracker.set_input("mouse_middle", false)
+	poll.call()
+	tracker.set_input("mouse_left", true)
+	poll.call()
+	check(main.external_input.held.has("mouse:1"), "Window movement does not block XR clicks")
+	main.focused = false
+	main._on_input_session_changed()
+	check(not main.mouse_pointer.owning and main.external_input.held.is_empty(), "Losing focus releases a held drag")
+	main.focused = true
+	poll.call()
+	check(not main.mouse_pointer.owning and main.external_input.held.is_empty(), "Resuming does not replay a held drag")
+	mouse_message(main, {"kind": "device", "event": "removed"})
+	main._mouse_tracker = null
+
 ## A mouse aims the right hand from the head; the cursor stays in the room until it would leave
 ## the view; a real controller button takes aiming back.
 func mouse_cursor(main: Node) -> void:
@@ -264,7 +517,7 @@ func mouse_cursor(main: Node) -> void:
 	mouse_message(main, {"kind": "mouse_motion", "dx": 0.0, "dy": 0.0, "buttons": 0})
 	check(main._ray("right_hand")[1].is_equal_approx(before), "The next mouse move takes it again where the cursor was")
 	mouse_message(main, {"kind": "mouse_scroll", "vertical": -1.0, "horizontal": 0.0})
-	check(main.external_input.stick("right_hand") == Vector2(0, -1), "The wheel drives the right stick through the routing")
+	check(main.external_input.stick("right_hand") == Vector2.ZERO, "The Android wheel leaves the stick centred")
 	main.external_input.expire_wheels(Time.get_ticks_msec() + 1000)
 	mouse_message(main, {"kind": "device", "event": "removed"})
 	check(not main.mouse_pointer.owning and not main.external_input.connected("mouse"), "Unplugging the mouse ends its cursor")

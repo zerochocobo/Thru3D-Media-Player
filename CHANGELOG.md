@@ -4,6 +4,24 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.18 — 2026-12-13
+
+- Choose to display subtitles in both eyes, the left eye only, or the right eye only in 3D video. Adjust how far subtitles pop out on a flat 3D screen.
+- Text subtitles have an optional translucent black backdrop and new high-contrast color schemes. Preview each style against light and dark backgrounds.
+- Crop pictures in picture-in-picture by dragging any edge with the controller trigger or a pinch. At least 20% of the original width and height is kept. Choose Restore full image to undo the crop. Screenshots and recordings preserve the crop.
+- Added Bluetooth mouse support on compatible headsets such as PICO Space Pro, with pointing, clicking, and scrolling. By default, the left mouse button maps to the controller trigger and the right mouse button maps to the controller grip button.
+- The mouse pointer stays visible while browsing media. Use the drag handle below a panel with the mouse or head controls. Hold the right mouse button to move a panel or flat screen, and scroll while dragging to adjust its distance.
+- The browser toolbar on the Cinema and Beach big screens hides after three seconds of inactivity, or immediately in full-screen or video focus mode. Point below the screen to bring back the bottom bar.
+- Ambient sounds in the Beach, Attic, and ambience themes fade out during web media playback and return when playback is paused or ends.
+- Feathered video and browser edges blend into the surrounding ambient light for a smoother transition.
+- Full 4K resolution is on by default for video 2D-to-3D conversion on headsets with Adreno 7xx or newer GPUs, including Quest 3, PICO 4 Ultra, and PICO Space Pro. Saved preferences take priority.
+- The floating gaze unlock icon on PICO Space Pro is smaller and sits lower and to the side, covering less of the picture.
+- YVR 1, YVR 2, and Play For Dream MR can request more processing power during spatial video playback and show more specific messages when log uploads fail.
+- Addressed upside-down or flickering 360° photos on YVR 1, YVR 2, and Play For Dream MR.
+- Fixed washed-out menus and thumbnails on the QIYU factory runtime.
+- Fixed a case where hiding the main playback controls could make the picture-in-picture video disappear during immersive playback.
+- Fixed a case where MKV files with crop metadata could fail to display with HDR-to-SDR, 2D-to-3D, or picture quality mode enabled. These videos display the full frame.
+
 ## 0.19.17 — 2026-12-13
 
 - The Private beach has new surf, cliffs, and vegetation. Pick up and toss shells, interact with crabs, and write in the sand. Waves wash away footprints and writing near the waterline. Fireworks and sparklers keep going after you let go. The scene warms up on entry.

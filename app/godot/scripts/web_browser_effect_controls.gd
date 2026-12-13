@@ -15,6 +15,10 @@ const HandLockIndicator := preload("res://scripts/hand_lock_indicator.gd")
 const SLIDER_X := 0.225
 const ENTER_MS := 120
 const LEAVE_MS := 650
+## Just outside the image. Leave time to turn from the screen to a bar moved to the side.
+const CINEMA_REVEAL := Rect2(0, 1, 1, 0.16)
+const CINEMA_REACH_MS := 1500
+var _reach_until := 0
 const GLOBAL_CENTRE := Vector2(0, -0.14)
 ## Page bottom to the footer's centre: clears the bottom resize grip (0.01–0.09 m below) by 0.02 m.
 const PAGE_GAP := 0.17
@@ -102,7 +106,6 @@ func sync(now: int = -1) -> void:
 	if busy_ring: busy_ring.visible=depth_preparing()
 	_tips[DEPTH]=_depth_tip()
 	_update_tooltip()
-	if now < 0: now = Time.get_ticks_msec()
 	var near: bool = not capture_hand.is_empty() or near_hands.values().has(true) or now < _error_until or host.video_missing()
 	if near:
 		last_near = now
@@ -111,10 +114,16 @@ func sync(now: int = -1) -> void:
 			if not visible: visible = true; composition_layout_changed.emit()
 	else:
 		entered = -1
-		if last_near < 0 or now - last_near >= LEAVE_MS: _hide_controls()
+		if last_near < 0 or (now - last_near >= LEAVE_MS and now >= _reach_until): _hide_controls()
 
 func _state() -> Array:
-	return [host.on_screen(),host.toolbar_shown,host.picture_settings,host.browser.picture_quality,host.depth.enabled,host.depth.matte,host.depth.error,host.selecting,host.is_focused(),host.is_video_focused(),host.locating_video(),host.video_missing(),host.browser.keyboard_visible(host.window_id),host.browser.hand_locked,host.browser.eyes_point,boosted,strength_open,I18n.language] if host else []
+	if not host: return []
+	var cinema: bool = host.on_screen()
+	return [cinema, host.toolbar_shown, cinema and host.cinema_toolbar_required(),
+		host.picture_settings, host.browser.picture_quality, host.depth.enabled, host.depth.matte,
+		host.depth.error, host.selecting, host.is_focused(), host.is_video_focused(), host.locating_video(),
+		host.video_missing(), host.browser.keyboard_visible(host.window_id), host.browser.hand_locked,
+		host.browser.eyes_point, boosted, strength_open, I18n.language]
 
 ## Offered once the frame is hidden; a locked page keeps it so a controller can always unlock.
 ## Where the eyes point, a glance at the page is a pointer on it, so the lock is always in the bar.
@@ -131,24 +140,37 @@ func set_strength_open(value: bool) -> void:
 
 func _hide_controls() -> void:
 	var shown:=visible
+	_reach_until = 0
 	visible=false; set_strength_open(false); clear_pointer_visuals()
 	if shown: composition_layout_changed.emit()
 
 func observe_ray(hand: String, origin: Vector3, direction: Vector3, tracked: bool, now: int = -1) -> void:
+	if now < 0: now = Time.get_ticks_msec()
 	var near := false
+	var below_screen := false
+	var cinema: bool = host and host.on_screen()
 	if tracked and host and host.visible:
-		var uv: Variant = host.page_point(origin, direction)
-		near = uv != null and Rect2(0,0,1,1).has_point(uv) and not host.eyes_watch(hand)
-		if host.on_screen():
-			var menu_point: Variant = host.project_pointer(origin,direction,Transform3D.IDENTITY,false)
-			if menu_point != null: near = near or near_menu_bounds().grow(.12).has_point(Vector2(menu_point.x,menu_point.y))
+		var uv: Variant = host.page_point(origin, direction, cinema)
+		var on_page: bool = uv != null and uv.x >= 0.0 and uv.x <= 1.0 and uv.y >= 0.0 and uv.y <= 1.0
+		if cinema:
+			below_screen = uv != null and uv.y > 1.0 and CINEMA_REVEAL.has_point(uv)
+			near = below_screen
+			if host.toolbar_shown and not on_page:
+				var menu_point: Variant = host.project_pointer(origin,direction,Transform3D.IDENTITY,false)
+				if menu_point != null: near = near or near_menu_bounds().grow(.12).has_point(Vector2(menu_point.x,menu_point.y))
+		else:
+			near = on_page and not host.eyes_watch(hand)
 		var point: Variant = project_pointer(origin, direction, Transform3D.IDENTITY, false)
-		if point != null:
+		# A hidden bar dragged across the film cannot be woken by watching or clicking the film.
+		if point != null and (not cinema or visible or not on_page):
 			near = near or reveal_bounds().has_point(Vector2(point.x,point.y))
 			if host.depth.enabled and strength_open: near = near or strength_bounds().has_point(Vector2(point.x,point.y))
 	near_hands[hand] = near
 	sync(now)
+	if below_screen and visible: _reach_until = now + CINEMA_REACH_MS
 	var hit: Dictionary = host.ray_hit(origin,direction) if tracked and host else {}
+	if cinema and host.toolbar_shown and hit.get("window",0) == host.window_id and hit.target not in [host.WEB, NONE]:
+		host.touch_cinema_toolbar(now)
 	if not hit.get("footer",false) or int(hit.get("window",0)) != host.window_id:
 		hit = {}
 	elif not hit.is_empty():
@@ -166,12 +188,10 @@ func reveal_bounds() -> Rect2:
 	return bounds.grow(0.025)
 
 func near_menu_bounds() -> Rect2:
+	if not host.toolbar_shown: return host.HEADER
 	var centre: Vector3 = host._backdrop.position
 	var size: Vector2 = host._backdrop.mesh.size
 	return Rect2(Vector2(centre.x,centre.y)-size/2,size)
-
-func strength_x() -> float:
-	return SLIDER_X - (0.075 if host and host.on_screen() else 0.0)
 
 func depth_preparing() -> bool:
 	return host and host.depth.enabled and host.depth.state!="ready" and host.depth.error.is_empty()
@@ -193,9 +213,9 @@ func _draw() -> void:
 	var video_icon := "close" if host.locating_video() else "expand" if host.is_video_focused() else "video_focus"
 	var video_tip := "No video found" if host.video_missing() else "Cancel" if host.locating_video() else "Exit focus" if host.is_video_focused() else "Focus video"
 	for item in [[CHROME,"browser_frame",-0.375,not host.toolbar_shown,"Hide browser frame" if host.toolbar_shown else "Show browser frame"],[VIDEO_FOCUS,video_icon,-0.225,host.locating_video() or host.is_video_focused(),video_tip],[FOCUS,focus_icon,-0.075,host.selecting or free_focused,focus_tip],[MATTE,"alpha",0.075,host.depth.matte,"Person passthrough"],[DEPTH,"depth",0.225,host.depth.enabled,"2D to 3D effect"]]:
-		if host.on_screen() and item[0] == CHROME: continue
-		if host.on_screen(): item[2] -= 0.075
-		_button(item[0],"",Vector2(item[2],0),Vector2.ONE*0.12,not host.page_input_blocked() if item[0] in [FOCUS,VIDEO_FOCUS] else true,item[1],item[3])
+		var enabled: bool = not host.page_input_blocked() if item[0] in [FOCUS,VIDEO_FOCUS] else true
+		if item[0] == CHROME and host.on_screen(): enabled = not host.cinema_toolbar_required()
+		_button(item[0],"",Vector2(item[2],0),Vector2.ONE*0.12,enabled,item[1],item[3])
 		_tips[item[0]] = I18n.t(item[4])
 		if item[0]==DEPTH:
 			busy_ring=preload("res://scripts/ui_busy_ring.gd").create(_buttons.back().node,0.12,ACCENT)
@@ -204,7 +224,7 @@ func _draw() -> void:
 			_tips[DEPTH]=_depth_tip()
 	if hand_lock_shown():
 		var hands_locked: bool = host.browser.hand_locked
-		_button(HAND_LOCK,"",Vector2(-0.45 if host.on_screen() else -0.525,0),Vector2.ONE*0.12,true,"hand_locked" if hands_locked else "hand_unlocked",hands_locked)
+		_button(HAND_LOCK,"",Vector2(-0.525,0),Vector2.ONE*0.12,true,"hand_locked" if hands_locked else "hand_unlocked",hands_locked)
 		_tips[HAND_LOCK] = I18n.t("Unlock hand gestures" if hands_locked else "Lock hand gestures")
 		hand_lock_ring = HandLockIndicator.make_ring(_buttons.back().node,0.128)
 		hand_lock_ring.material_override.render_priority = HandLockIndicator.PRIORITY
@@ -217,9 +237,9 @@ func _draw() -> void:
 	elif host.video_missing():
 		_label(I18n.t("No video found"), Vector3(0,0.095,0.006), 14).modulate = UiTheme.color("browser_error")
 	var keyboard_shown: bool = host.browser.keyboard_visible(host.window_id)
-	_button(KEYBOARD,"",Vector2(0.30 if host.on_screen() else 0.375,0),Vector2.ONE*0.12,true,"keyboard_hide" if keyboard_shown else "keyboard",keyboard_shown)
+	_button(KEYBOARD,"",Vector2(0.375,0),Vector2.ONE*0.12,true,"keyboard_hide" if keyboard_shown else "keyboard",keyboard_shown)
 	_tips[KEYBOARD] = I18n.t("Close keyboard" if keyboard_shown else "Show keyboard")
-	_button(PICTURE,"",Vector2(0.45 if host.on_screen() else 0.525,0),Vector2.ONE*0.12,true,"quality",host.picture_settings or host.browser.picture_quality)
+	_button(PICTURE,"",Vector2(0.525,0),Vector2.ONE*0.12,true,"quality",host.picture_settings or host.browser.picture_quality)
 	_tips[PICTURE] = I18n.t("Picture quality mode")
 	if global_footer: place_session_controls(GLOBAL_CENTRE)
 	if not host.depth.enabled or not strength_open: return
@@ -230,31 +250,31 @@ func _draw() -> void:
 	var panel := _quad(bounds.size,Vector3(bounds.get_center().x,bounds.get_center().y,0.001),Color(PANEL,1.0),10)
 	panel.material_override.set_shader_parameter("corner_radius",0.05)
 	add_child(panel); _decorations.append(panel); _block_rays(panel,panel.mesh.size,0.04)
-	_button(STRENGTH,"",Vector2(strength_x(),(RAIL.x+top)/2),Vector2(0.11,top-RAIL.x+0.04))
+	_button(STRENGTH,"",Vector2(SLIDER_X,(RAIL.x+top)/2),Vector2(0.11,top-RAIL.x+0.04))
 	var button: Dictionary = _buttons.back()
 	button.base_color = Color(TILE,0); button.node.material_override.set_shader_parameter("surface_color",button.base_color)
-	var rail := _quad(Vector2(0.012,RAIL.y-RAIL.x),Vector3(strength_x(),(RAIL.x+RAIL.y)/2,0.004),UiTheme.color("track"),14)
+	var rail := _quad(Vector2(0.012,RAIL.y-RAIL.x),Vector3(SLIDER_X,(RAIL.x+RAIL.y)/2,0.004),UiTheme.color("track"),14)
 	add_child(rail); _decorations.append(rail)
-	_decoration(Vector2(0.035,0.003),Vector2(strength_x(),RAIL.y),MUTED)
+	_decoration(Vector2(0.035,0.003),Vector2(SLIDER_X,RAIL.y),MUTED)
 	var recommended := lerpf(RAIL.x,RAIL.y,host.depth.Strength.VIDEO_DEFAULT)
-	_decoration(Vector2(0.05,0.004),Vector2(strength_x(),recommended),ACCENT)
-	_icon("star_filled",Vector3(strength_x()-0.048,recommended,0.004),0.022,ACCENT)
+	_decoration(Vector2(0.05,0.004),Vector2(SLIDER_X,recommended),ACCENT)
+	_icon("star_filled",Vector3(SLIDER_X-0.048,recommended,0.004),0.022,ACCENT)
 	fill = _quad(rail.mesh.size,rail.position,ACCENT,15); add_child(fill); _decorations.append(fill)
 	if boosted:
-		_decoration(Vector2(0.012,BOOST_HEIGHT),Vector2(strength_x(),RAIL.y+BOOST_HEIGHT/2),Color(UiTheme.color("warning"),0.35))
-		boost_fill = _quad(Vector2(0.012,BOOST_HEIGHT),Vector3(strength_x(),RAIL.y+BOOST_HEIGHT/2,0.004),UiTheme.color("warning"),15)
+		_decoration(Vector2(0.012,BOOST_HEIGHT),Vector2(SLIDER_X,RAIL.y+BOOST_HEIGHT/2),Color(UiTheme.color("warning"),0.35))
+		boost_fill = _quad(Vector2(0.012,BOOST_HEIGHT),Vector3(SLIDER_X,RAIL.y+BOOST_HEIGHT/2,0.004),UiTheme.color("warning"),15)
 		add_child(boost_fill); _decorations.append(boost_fill)
-		_decoration(Vector2(0.08,0.004),Vector2(strength_x(),RAIL.y),UiTheme.color("track_tick"))
-	knob = _quad(Vector2.ONE*0.03,Vector3(strength_x(),RAIL.x,0.006),UiTheme.color("knob"),17)
+		_decoration(Vector2(0.08,0.004),Vector2(SLIDER_X,RAIL.y),UiTheme.color("track_tick"))
+	knob = _quad(Vector2.ONE*0.03,Vector3(SLIDER_X,RAIL.x,0.006),UiTheme.color("knob"),17)
 	_style_slider_marker(knob); knob.material_override.set_shader_parameter("corner_radius",0.015); add_child(knob); _decorations.append(knob)
-	value_label = _label("",Vector3(strength_x(),top+0.038,0.006),16)
-	_button(BOOST,I18n.t("Boost"),Vector2(strength_x(),cap_y),BOOST_BUTTON_SIZE,true,"",boosted)
+	value_label = _label("",Vector3(SLIDER_X,top+0.038,0.006),16)
+	_button(BOOST,I18n.t("Boost"),Vector2(SLIDER_X,cap_y),BOOST_BUTTON_SIZE,true,"",boosted)
 	var caption: Label3D = _buttons.back().node.get_child(0)
 	var font_size := 13
 	while font_size>10 and text_width(caption.text,font_size)>BOOST_BUTTON_SIZE.x-0.014: font_size -= 1
 	set_label_size(caption,font_size)
 	caption.modulate = UiTheme.color("warning") if boosted else UiTheme.color("label")
-	_round(OFF,"power",Vector2(strength_x(),RAIL.x-0.055),0.075,true,false,I18n.t("Turn off 3D"))
+	_round(OFF,"power",Vector2(SLIDER_X,RAIL.x-0.055),0.075,true,false,I18n.t("Turn off 3D"))
 	var power: Dictionary = _buttons.back()
 	power.base_color=UiTheme.color("danger_surface");power.foreground=UiTheme.color("danger")
 	power.node.material_override.set_shader_parameter("surface_color",power.base_color)
@@ -291,7 +311,7 @@ func _sync_rail_hold() -> void:
 func strength_bounds() -> Rect2:
 	var bottom := RAIL.x-0.095
 	var top := RAIL.y+(BOOST_HEIGHT if boosted else 0.0)+0.128
-	return Rect2(strength_x()-0.065,bottom,0.13,top-bottom)
+	return Rect2(SLIDER_X-0.065,bottom,0.13,top-bottom)
 
 func _raise_rail(node: Node) -> void:
 	# The independent XR texture is behind the eye buffer. Its coverage mask

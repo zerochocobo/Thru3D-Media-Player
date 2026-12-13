@@ -129,7 +129,20 @@ func _check_yvr(origin: XROrigin3D) -> void:
 	video.geometry = Geometry.Geometry.FLAT
 	video._update_layer()
 	check(host.layers == [false, true, false, true] and host.positions.back() == 13400, "Returning to flat restores the decoder surface at the new position")
+	video._spatial_video = true; video.stereo_sbs = true
+	video._binding.ticket = _frame(10, host.session)
+	check(video._show_frame_picture(origin, []) and video.spatial_layer_frames == 1, "YVR stereo pair still reaches the picture layer and is timed")
+	check(video._show_frame_picture(origin, []) and video.spatial_layer_frames == 1, "A repeated submission does not count as another copy")
+	video._spatial_video = false; video._binding.ticket = _frame(11, host.session)
+	check(video._show_frame_picture(origin, []) and video.spatial_layer_frames == 1, "Ordinary YVR SBS copies are not timed")
 	video.view_camera.free(); video.free()
+	var generic := Video.new()
+	origin.add_child(generic); generic.set_process(false)
+	generic.platform = Host.new(); generic.video_layer = Layers.new(null)
+	generic.geometry = Geometry.Geometry.FLAT; generic.stereo_sbs = true; generic._spatial_video = true
+	generic._binding.ticket = _frame(10)
+	check(generic._show_frame_picture(origin, []) and generic.spatial_layer_frames == 0, "Other devices submit the same spatial pair without YVR timing")
+	generic.free()
 
 func _run() -> void:
 	var origin := XROrigin3D.new()

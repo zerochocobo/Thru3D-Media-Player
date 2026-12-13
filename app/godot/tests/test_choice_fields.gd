@@ -97,7 +97,7 @@ func _run() -> void:
 		"Depth interpolation offers off and three ways, the blend by default, each explained")
 	var full_size := setting_row(menu, "depth_full_size")
 	check(full_size.value == false and full_size.choices.map(func(o): return o.value) == [false, true] and not str(full_size.info).is_empty(),
-		"4K full resolution is off by default, with its cost explained")
+		"Without a GPU preference 4K full resolution falls back to off, with its cost explained")
 	tap(menu, video_group_target(menu, "depth"))
 	var alpha_point := origin(menu, video_group_target(menu, "alpha"))
 	menu.press_pointer("left_hand", alpha_point, -menu.global_basis.z, true)

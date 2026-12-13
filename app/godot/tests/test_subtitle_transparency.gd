@@ -20,6 +20,9 @@ func run() -> void:
 	app.settings_path = "user://subtitle-transparency.cfg"
 	app._restore_subtitle_settings()
 	check(video.subtitle_transparency == 0.0, "Existing configurations default to opaque")
+	check(not video.subtitle_backdrop, "Existing configurations have no backdrop")
+	app.settings.set_value("subtitles", "backdrop", "false"); app._restore_subtitle_settings()
+	check(not video.subtitle_backdrop, "Invalid settings do not enable the backdrop")
 	var library := Library.new(); root.add_child(library); library.set_process(false); app.recent_menu = library
 	library.settings_provider = app._library_settings; library.setting_changed.connect(app._on_setting_changed)
 	for value in [0.0, 40.0, 80.0, 120.0, -20.0]:
@@ -38,12 +41,21 @@ func run() -> void:
 		return state
 	app.player_menu = player
 	player.setting_requested.connect(app._on_player_setting)
-	for codec in ["subrip", "hdmv_pgs_subtitle"]:
+	for codec in ["subrip", "hdmv_pgs_subtitle", "dvd_subtitle"]:
 		video.media.playback = {"details":{"pgs_supported":true,"subtitle_tracks":[{"id":2,"codec":codec,"title":"Subtitle"}]}}
 		video.subtitles.select(2); player.visible = false; player.toggle(); player._activate(110)
 		if player._subtitle_detail_group() != "appearance": player._activate(player.SUBTITLE_APPEARANCE)
 		var fields: Array = player._subtitle_controls().filter(func(row):return row.get("field",{}).get("key") == "subtitle_transparency")
 		check(fields.size() == 1, "Transparency is available for " + codec)
+		var switches := player.choices.targets.keys().filter(func(id): return player.choices.targets[id].get("key") == "subtitle_backdrop")
+		check(switches.size() == (1 if codec == "subrip" else 0), "Offer the backdrop for text only: " + codec)
+		if codec == "subrip" and not switches.is_empty():
+			player._activate(switches[0])
+			check(video.subtitle_backdrop and player._subtitle_open and app._library_settings().subtitle_backdrop, "Playback switch changes global value without closing the panel")
+			var saved := ConfigFile.new(); saved.load(app.settings_path)
+			check(saved.get_value("subtitles", "backdrop", false) == true, "Playback switch saves backdrop")
+			video.subtitle_backdrop = false; app.settings.load(app.settings_path); app._restore_subtitle_settings()
+			check(video.subtitle_backdrop and app._menu_state().subtitle_backdrop, "Restored backdrop reaches the player")
 		player.dismiss()
 	library.visible = true; library.section = Library.Section.SETTINGS; library.tab = Library.VIDEO_TAB
 	library._video_settings_expanded = {"subtitles":true}; library._subtitle_settings_expanded = "appearance"; library.refresh()
@@ -57,6 +69,15 @@ func run() -> void:
 		check(library.ray_hit(origin,direction).get("target") == resets[0], "Reset is reachable by the controller ray")
 		library.press_pointer("left_hand",origin,direction,true); library.release_pointer("left_hand",origin,direction,true)
 		check(video.subtitle_transparency == 0.0 and app.settings.get_value("subtitles","transparency") == 0.0, "Ray reset restores and saves zero transparency")
+	var toggles := library.choices.targets.keys().filter(func(id): return library.choices.targets[id].get("key") == "subtitle_backdrop")
+	check(toggles.size() == 1, "Global subtitle settings expose one backdrop switch")
+	if not toggles.is_empty():
+		var button: Dictionary = library._buttons.filter(func(item): return item.target == toggles[0])[0]
+		var origin: Vector3 = button.node.to_global(Vector3(0, 0, 1)); var direction: Vector3 = -button.node.global_basis.z
+		check(library.ray_hit(origin, direction).get("target") == toggles[0], "Controller can reach backdrop switch")
+		library.press_pointer("left_hand", origin, direction, true); library.release_pointer("left_hand", origin, direction, true)
+		var saved := ConfigFile.new(); saved.load(app.settings_path)
+		check(not video.subtitle_backdrop and not app._menu_state().subtitle_backdrop and saved.get_value("subtitles", "backdrop", true) == false, "Global switch turns off the player's backdrop and saves")
 	video.caption.text = "Subtitle 字幕"; video.caption.visible = true
 	for geometry in [video.Geometry.Geometry.FLAT, video.Geometry.Geometry.HALF_EQUIRECT]:
 		video.geometry = geometry
@@ -68,6 +89,15 @@ func run() -> void:
 				check(is_equal_approx(video.projected_subtitles.fade.color.a,video.caption.modulate.a) and video.projected_subtitles.fade.visible == (value > 0.0), "Immersive canvas fades as one layer")
 				var version: int = video.projected_subtitles.version
 				video._place_caption(); check(video.projected_subtitles.version == version,"Unchanged alpha reuses canvas")
+	var patch := video.projected_subtitles
+	for direction in [0, 1]:
+		video.subtitle_direction = direction
+		video.subtitle_backdrop = true; video._place_caption()
+		var version: int = patch.version
+		video._place_caption()
+		check(patch.backdrop.visible and patch.version == version, "Paused backed cue reuses the projected canvas")
+		video.subtitle_backdrop = false; video._place_caption()
+		check(not patch.backdrop.visible and patch.version == version + 1, "Removing backdrop alone refreshes the projected cue")
 	video.geometry = video.Geometry.Geometry.FLAT
 	var headless := DisplayServer.get_name() == "headless"
 	for value in [50.0, 0.0]:

@@ -47,8 +47,12 @@ func reveal(footer: Node3D) -> void:
 	footer.near_hands.clear(); footer.entered = -1; footer.last_near = -1
 	footer.sync(now)
 	var origin: Vector3 = footer.to_global(Vector3(0,0,.3))
-	footer.observe_ray("right_hand",origin,-footer.global_basis.z,true,now)
-	footer.observe_ray("right_hand",origin,-footer.global_basis.z,true,now+150)
+	var direction := -footer.global_basis.z
+	if footer.host.on_screen():
+		origin = footer.host.head().origin
+		direction = (footer.host.page_world_point(Vector2(.5,1.08)) - origin).normalized()
+	footer.observe_ray("right_hand",origin,direction,true,now)
+	footer.observe_ray("right_hand",origin,direction,true,now+150)
 	now += 150
 func hover_status(router: Node3D, footer: Node3D) -> void:
 	var input := ray(footer, Actions.STATUS)
@@ -159,15 +163,23 @@ func run() -> void:
 	check(main.calls.has("cinema_lights_cycle") and main.calls.has("cinema_move_toggle"), "Scene controls use existing shared operations")
 	main.hall = false; footer.sync(now)
 	check(button(footer,footer.CINEMA_LIGHTS).is_empty() and button(footer,footer.FOLLOW).enabled, "Leaving scene removes conditional controls")
+	platform.browser.windows[0].url = "https://example.test/2"; browser.next_poll = 0; browser.tick()
 	for screen in [{"position":[0,3,-12],"width":10.0,"height":5.625}, {"position":[2,2,-7],"width":6.0,"height":3.4,"yaw":.2}]:
 		browser.cinema_provider = func(): return screen
 		window.set_mode("cinema"); window.refresh(); reveal(footer)
 		check(footer.global_position.distance_to(main.eye.origin) < 2.2 and footer.global_position.distance_to(window.page_layout().pose.origin) > 4.0, "Cinema/beach effects and global row stay near the viewer, away from the projected screen")
-		check(footer.global_footer and not button(footer,Actions.STATUS).is_empty() and button(footer,footer.CHROME).is_empty(), "Projected mode retains shared footer and omits frame-hide button")
-		check(footer._buttons.filter(func(b):return b.target>0).size() == 6, "Projected effects row has only the two focus modes, person passthrough, 3D, keyboard and picture quality")
-		window._activate(footer.CHROME); window.set_toolbar_shown(false)
+		check(footer.global_footer and not button(footer,Actions.STATUS).is_empty() and button(footer,footer.CHROME).enabled, "Projected mode retains shared footer and adds a working toolbar switch")
+		check(footer._buttons.filter(func(b):return b.target>0).size() == 7, "Projected effects row has the same seven actions as a floating page")
+		press(window,footer,footer.CHROME)
+		check(window.chrome_hidden() and not button(footer,footer.HAND_LOCK).is_empty(), "A projected page can hide the near toolbar and lock gestures")
+		press(window,footer,footer.CHROME)
+		check(window.toolbar_shown, "The same switch restores the near toolbar")
 		window.sync_fullscreen({"tab_id":2,"navigation":1,"fullscreen":true})
-		check(window.toolbar_shown and not window.chrome_hidden(), "Stale hide commands and webpage fullscreen cannot hide projected near menu")
+		check(not window.toolbar_shown and window.chrome_hidden(), "Entering fullscreen immediately folds the near toolbar")
+		reveal(footer); press(window,footer,footer.CHROME)
+		window.sync_fullscreen({"tab_id":2,"navigation":1,"fullscreen":true})
+		check(window.toolbar_shown, "Fullscreen polling leaves a reopened toolbar usable")
+		window.sync_fullscreen({"tab_id":2,"navigation":1,"fullscreen":false})
 		window.depth.matte = true; window.refresh(); footer.sync(now)
 		var menu_ray := ray(window,browser.BASE+2)
 		check(window.local_hit(menu_ray[0],menu_ray[1]).get("target") == browser.BASE+2 and not window._buttons.any(func(b):return b.target==window.WEB), "Person passthrough preserves near toolbar input while blocking webpage input")
@@ -177,7 +189,7 @@ func run() -> void:
 		window.position.x += .2; window._sync_presentation(); footer.sync(now)
 		check(not footer.global_transform.is_equal_approx(controls_pose) and window.page_layout().pose.is_equal_approx(page_pose), "Moving near menu carries both rows without moving projected webpage")
 	window.set_mode("floating"); window.refresh(); reveal(footer)
-	check(not button(footer,footer.CHROME).is_empty(), "Floating mode restores the optional frame-hide action")
+	check(window.chrome_hidden() and not button(footer,footer.CHROME).is_empty(), "Floating mode restores its previous frame setting and toggle")
 	# Main follow update applies the existing head-offset math to every floating window.
 	main.view_follow.set_enabled(true); main._update_view_follow()
 	var a: Node3D = browser.windows[2]; var b: Node3D = browser.windows[3]

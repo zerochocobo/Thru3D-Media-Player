@@ -1,4 +1,4 @@
-"""Execute the production browser stereo shaders in a hidden Windows OpenGL context.
+"""Execute the browser stereo and page shaders in a hidden Windows OpenGL context.
 
 This validates shader compilation, eye ordering and canonical Y on the host GPU;
 it does not replace Android SurfaceTexture/OpenXR or headset performance checks.
@@ -14,8 +14,9 @@ import numpy as np
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    source = (root / 'android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/WebBrowserDepthBridge.kt').read_text(encoding='utf-8')
-    shaders = [re.search(r'private const val ' + name + r' = """(.*?)"""', source, re.S)[1] for name in ['VERTEX', 'FRAGMENT']]
+    plugin = root / 'android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin'
+    edge = (plugin / 'WebBrowserScreenEdge.kt').read_text(encoding='utf-8')
+    shared = re.search(r'const val GLSL = """(.*?)"""', edge, re.S)[1]
     user, gdi, ogl = c.WinDLL('user32'), c.WinDLL('gdi32'), c.WinDLL('opengl32')
     def bind(lib, name, result, *args):
         f = getattr(lib, name); f.restype = result; f.argtypes = args; return f
@@ -44,20 +45,26 @@ def main():
     compile_shader = gl('glCompileShader',None,uint)
     get_shader = gl('glGetShaderiv',None,uint,uint,c.POINTER(integer))
     log = gl('glGetShaderInfoLog',None,uint,integer,c.POINTER(integer),c.c_char_p)
-    compiled = []
-    for kind,text in zip([0x8B31,0x8B30],shaders):
-        shader = create_shader(kind); data = c.c_char_p(text.encode())
-        shader_source(shader,1,c.byref(data),None); compile_shader(shader)
-        ok = integer(); get_shader(shader,0x8B81,c.byref(ok))
-        msg = c.create_string_buffer(8192); log(shader,len(msg),None,msg)
-        assert ok.value, msg.value.decode(); compiled.append(shader)
-    program = gl('glCreateProgram',uint)()
-    attach = gl('glAttachShader',None,uint,uint)
-    for shader in compiled: attach(program,shader)
-    gl('glLinkProgram',None,uint)(program)
-    ok = integer(); gl('glGetProgramiv',None,uint,uint,c.POINTER(integer))(program,0x8B82,c.byref(ok))
-    assert ok.value, 'Program link failed'
-    gl('glUseProgram',None,uint)(program)
+    def use_bridge(bridge):
+        source = (plugin / f'WebBrowser{bridge}Bridge.kt').read_text(encoding='utf-8')
+        source = source.replace('""" + WebBrowserScreenEdge.GLSL + """', shared)
+        # Use a regular texture for SurfaceTexture on the desktop.
+        source = source.replace('#extension GL_OES_EGL_image_external_essl3 : require', '').replace('samplerExternalOES', 'sampler2D')
+        program = gl('glCreateProgram',uint)()
+        for kind, name in [(0x8B31, 'VERTEX'), (0x8B30, 'FRAGMENT')]:
+            text = re.search(r'private const val ' + name + r' = """(.*?)"""', source, re.S)[1]
+            shader = create_shader(kind); data = c.c_char_p(text.encode())
+            shader_source(shader,1,c.byref(data),None); compile_shader(shader)
+            ok = integer(); get_shader(shader,0x8B81,c.byref(ok))
+            msg = c.create_string_buffer(8192); log(shader,len(msg),None,msg)
+            assert ok.value, msg.value.decode()
+            gl('glAttachShader',None,uint,uint)(program,shader)
+        gl('glLinkProgram',None,uint)(program)
+        ok = integer(); gl('glGetProgramiv',None,uint,uint,c.POINTER(integer))(program,0x8B82,c.byref(ok))
+        assert ok.value, 'Program link failed'
+        gl('glUseProgram',None,uint)(program)
+        return program
+    program = use_bridge('Depth')
     location = gl('glGetUniformLocation',integer,uint,c.c_char_p)
     uniform1i = gl('glUniform1i',None,integer,integer)
     uniform1f = gl('glUniform1f',None,integer,flt)
@@ -106,7 +113,28 @@ def main():
     texture(0,pair); uniform1i(location(program,b'stereo_pair'),1)
     packed=render(0)
     assert np.all(packed[:,:64,0]==200) and np.all(packed[:,:64,2]==0) and np.all(packed[:,64:,2]==220) and np.all(packed[:,64:,0]==0), 'Prewarped eyes crossed their halves'
-    report={'renderer':renderer,'version':version,'checks':['production ES shaders compile/link','mono eyes match','canonical top row','near disparity and eye order','opaque output','prewarped eye halves'], 'near_disparity_red_delta':delta,'passed':True}
+    # Render the same 64x32 rectangle once per eye and as a crop of the 2D page.
+    y, x = np.indices((32,64))
+    qx = .25 - (np.minimum(x,63-x)+.5)/32
+    qy = .25 - (np.minimum(y,31-y)+.5)/32
+    d = .25 - np.hypot(qx.clip(min=0),qy.clip(min=0)) - np.maximum(qx,qy).clip(max=0)
+    t = np.clip(d/.15,0,1)
+    coverage = t*t*(3-2*t)
+    for stereo in [True,False]:
+        if not stereo:
+            program = use_bridge('Quality')
+            gl('glUniformMatrix4fv',None,integer,integer,uint,ptr)(location(program,b'transform'),1,0,(flt*16)(*np.eye(4).flatten()))
+        uniform4f(location(program,b'screen_edge'),2,1,.25,.15)
+        uniform4f(location(program,b'edge_crop'),*( (0,0,1,1) if stereo else (.25,0,.5,1) ))
+        for peak in [.704,.96,0]:
+            uniform1f(location(program,b'screen_halo_alpha'),peak)
+            result = render(0)
+            if stereo:
+                assert np.array_equal(result[:,:64,3],result[:,64:,3])
+            assert np.array_equal(result[:,:,:3],pair[:,:,:3]), 'Page RGB changed'
+            alpha = (result[:,:64,3] if stereo else result[:,32:96,3])/255
+            assert np.max(abs(alpha*(1-(1-coverage)*peak)-coverage)) < .0021, 'Incorrect feather under the halo'
+    report={'renderer':renderer,'version':version,'checks':['production ES shaders compile/link','mono eyes match','canonical top row','near disparity and eye order','opaque output','prewarped eye halves','stereo and cropped 2D feather with halo'], 'near_disparity_red_delta':delta,'passed':True}
     out=root/'build/output/browser-depth'; out.mkdir(parents=True,exist_ok=True)
     (out/'gpu-shader.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(json.dumps(report))

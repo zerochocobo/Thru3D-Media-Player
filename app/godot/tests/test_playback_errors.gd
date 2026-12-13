@@ -479,6 +479,11 @@ func _run() -> void:
 	check(Errors.message(refused) == Errors.REASONS.file_access_denied and Errors.report_category(refused) == "files_network", "A refused local file is named: " + Errors.message(refused))
 	for locale in ["zh", "zh_Hant", "ja"]:
 		check(I18n.translations[locale].has(Errors.REASONS.file_access_denied), "The refused-file message is translated: " + locale)
+	# An old USB address with no readable drive behind it says where to open the drive.
+	var usb := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": "usb_reopen", "stage": "resolving"})
+	check(Errors.message(usb) == Errors.REASONS.usb_reopen and Errors.report_category(usb) == "files_network", "A USB drive to reopen is named: " + Errors.message(usb))
+	for locale in ["zh", "zh_Hant", "ja"]:
+		check(I18n.translations[locale].has(Errors.REASONS.usb_reopen), "The USB message is translated: " + locale)
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 4}}) == Errors.REASONS.media_damaged,
 		"Hardware errors with audio errors name damaged data")
 	check(Errors.message({"reason": "source_frame_lost", "decode_errors": {"video_hardware": 3, "audio": 0}}) == Errors.REASONS.source_frame_lost,
@@ -548,6 +553,26 @@ func _run() -> void:
 	var logged: Variant = JSON.parse_string(FileAccess.get_file_as_string(Log.path).strip_edges().get_slice("\n", 0))
 	check(logged is Dictionary and logged.event == "mpv_source_diagnostic" and logged.details.session_id == 4
 		and logged.details.native.stage == "core_terminate" and not "secret" in str(logged), "Stalled source is written to the exported log: " + str(logged))
+	var before := FileAccess.get_file_as_string(Log.path)
+	main._diagnostic_origins.assign(["settings"])
+	main._on_diagnostic_log(JSON.stringify({"action": "upload", "ok": false, "error": "dns"}))
+	check(main.diagnostic_state.upload_error == I18n.t("Could not upload") and FileAccess.get_file_as_string(Log.path) == before,
+		"Other headsets keep the generic message and the original log")
+	main._yvr_openxr = true
+	main._diagnostic_origins.assign(["settings", "quick"])
+	main._on_diagnostic_log(JSON.stringify({"action": "upload", "ok": false, "error": "dns"}))
+	main._on_diagnostic_log(JSON.stringify({"action": "upload", "ok": false, "error": "http_413"}))
+	check(main.diagnostic_state.upload_error == I18n.t("Cannot resolve the upload server")
+		and main.quick_upload.error == I18n.t("Log too large. Save it instead."), "Both YVR upload entry points explain the failure")
+	Log.upload_failure("http_500 secret", true, false)
+	var errors := FileAccess.get_file_as_string(Log.path).trim_prefix(before)
+	check(errors.count("yvr_log_upload_failed") == 3 and errors.contains("dns") and errors.contains("http_413")
+		and errors.contains("other") and not errors.contains("secret"), "Only bounded YVR upload failure categories reach the log")
+	for locale in ["zh", "zh_Hant", "ja"]:
+		for message in ["Cannot resolve the upload server", "Upload timed out", "Secure upload connection failed",
+				"Cannot connect to the upload server", "Log too large. Save it instead.", "Log format rejected",
+				"Upload server response invalid", "Could not upload. Save the log instead.", "Upload server error"]:
+			check(_translated(locale, message), "YVR upload failure translated: " + locale + " " + message)
 	Log.path = saved_log[0]; Log.rotated_path = saved_log[1]; Privacy.mode = saved_log[2]; Privacy.vault = saved_log[3]
 	main.free(); menu.free(); video.free()
 	if failures.is_empty(): print("Playback error checks passed: ", checks); quit(0)

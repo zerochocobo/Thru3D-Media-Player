@@ -1,6 +1,7 @@
 shader_type spatial;
 // Keep UI layer ordering, but let nearer controllers/hands occlude the surface.
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
+#include "res://shaders/qiyu_menu_decode.gdshaderinc"
 
 uniform vec4 surface_color : source_color = vec4(0.07, 0.08, 0.10, 0.97);
 uniform vec2 surface_size = vec2(1.0);
@@ -103,4 +104,5 @@ void fragment() {
         float border = smoothstep(-0.0025 - edge, -0.0025 + edge, distance);
         ALBEDO = mix(ALBEDO, hover_border.rgb, border);
     }
+    ALBEDO = qiyu_menu_color(ALBEDO, FRAGCOORD.xy);
 }

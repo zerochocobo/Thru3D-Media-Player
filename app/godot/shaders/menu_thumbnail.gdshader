@@ -1,6 +1,7 @@
 shader_type spatial;
 // One plate for the themed placeholder and the picture that replaces it.
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
+#include "res://shaders/qiyu_menu_decode.gdshaderinc"
 
 uniform sampler2D picture : source_color, filter_linear_mipmap;
 uniform vec2 surface_size = vec2(1.0);
@@ -29,5 +30,6 @@ void fragment() {
     float light = 1.0 - 2.0 * UV.y;
     ALBEDO = mix(texel.rgb, vec3(1.0), 0.14 * rim * max(light, 0.0));
     ALBEDO *= 1.0 - 0.10 * rim * max(-light, 0.0);
+    ALBEDO = qiyu_menu_color(ALBEDO, FRAGCOORD.xy);
     ALPHA = texel.a * (1.0 - smoothstep(-edge, edge, distance));
 }

@@ -45,7 +45,13 @@ func run() -> void:
 	library.visible = true
 	library._activate(Library.NAV_BASE + Library.Section.SETTINGS)
 	await settle(capture)
-	var browsing := used(capture)
+	# A hidden popup can be assigned a render bit while its layer is parked.
+	# Verify the parked state separately. Only visible planes have an aspect ratio.
+	var browsing := used(capture).filter(func(slot): return not slot.empty)
+	for slot in used(capture):
+		if slot.empty:
+			check(slot.layer.quad_size == Capture.HIDDEN_SIZE and slot.layer.sort_order == Capture.PARKED_ORDER and not slot.hole.visible,
+				"Unused library popup is parked without a hole")
 	check(browsing.map(func(slot): return slot.index) == [0, 1], "Library uses the panel and side-column slots: " + str(browsing.map(func(slot): return slot.index)))
 	for slot in browsing:
 		var density: float = slot.raw.size.x / slot.layer.quad_size.x
@@ -83,6 +89,14 @@ func run() -> void:
 			"Subtitle appearance stays on menu layers: " + str(style.value))
 		check(capture.slots.map(func(slot): return slot.raw.size) == fixed_sizes,
 			"Subtitle edits preserve fixed capture density: " + str(style.value))
+	state.subtitle_stereo = true
+	for geometry in [0, 1]:
+		state.geometry = geometry
+		for eye in [0, 1, 2]:
+			state.subtitle_eye = eye; player.refresh(); await settle(capture)
+			check(capture.snapshot().active and capture.slots.map(func(slot): return slot.raw.size) == fixed_sizes,
+				"Stereo eye and depth fields fit the existing subtitle menu slots")
+	state.subtitle_stereo = false; state.geometry = 0
 	player._activate(110); await settle(capture)
 
 	# On a headset the player's popups sit on their own tilted plane. Closed, that plane must not

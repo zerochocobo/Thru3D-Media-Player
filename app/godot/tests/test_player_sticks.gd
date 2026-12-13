@@ -16,6 +16,7 @@ class Trace extends Node3D:
 	var view_zoom := 0.0
 	var local_uri := "file:///stick-fixture.mp4"
 	var media := {"session_id": 1}
+	func space_locked_view() -> bool: return false
 	func seek_relative(delta: int) -> bool:
 		calls.append(["seek", delta])
 		return true

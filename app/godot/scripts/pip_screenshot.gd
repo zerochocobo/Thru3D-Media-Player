@@ -24,6 +24,9 @@ static func snapshot(video: Node3D) -> Dictionary:
 		if not window.visible or not window.frame.visible: continue
 		var image: Dictionary = window.capture_image.duplicate(true) if window.image_mode else {}
 		if window.image_mode and image.is_empty(): return {} # Never silently omit a visible image.
+		if window.image_mode and window.image_rect != window.FULL_IMAGE:
+			var rect: Rect2 = window.image_rect
+			image["rect"] = [rect.position.x, rect.position.y, rect.size.x, rect.size.y]
 		var inverse: Transform3D = window.global_transform.affine_inverse()
 		var basis: Basis = inverse.basis * video.panel.global_basis.scaled(Vector3.ONE * video.SPHERE_RADIUS)
 		var selected: Variant = window.picture.get_shader_parameter("pip_viewing_eye")

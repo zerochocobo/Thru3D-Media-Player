@@ -11,6 +11,26 @@ import java.util.zip.GZIPInputStream
 import kotlin.concurrent.thread
 
 class DiagnosticLogsTest {
+    @Test fun yvrUploadFailuresExposeOnlyBoundedReasons() {
+        val privateText = "https://private.invalid/report?token=private"
+        fun uploadReason(failure: Throwable) = DiagnosticLogs.requestFailure("upload", failure, "sdk")
+        val dns = java.net.UnknownHostException(privateText)
+        assertEquals(privateText, DiagnosticLogs.requestFailure("upload", dns, null))
+        assertEquals(privateText, DiagnosticLogs.requestFailure("upload", dns, "unknown"))
+        assertEquals(privateText, DiagnosticLogs.requestFailure("save", dns, "sdk"))
+        assertEquals("dns", DiagnosticLogs.requestFailure("upload", dns, "system"))
+        assertEquals("dns", uploadReason(java.io.IOException(dns)))
+        assertEquals("tls", uploadReason(javax.net.ssl.SSLHandshakeException(privateText)))
+        assertEquals("timeout", uploadReason(java.net.SocketTimeoutException(privateText)))
+        assertEquals("connection", uploadReason(java.net.ConnectException(privateText)))
+        for (reason in listOf("too_large", "rate_limited", "quota", "format", "bad_reply", "http_413", "http_502")) {
+            assertEquals(reason, uploadReason(IllegalStateException(reason)))
+        }
+        for (message in listOf(privateText, "http_500 $privateText", "http_999", "http_41")) {
+            assertEquals("other", uploadReason(IllegalStateException(message)))
+        }
+    }
+
     @Test fun compactExportRetainsReadRoutesAndSuppressedFramesWithoutMediaNames() {
         val uri = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A/document/1234-ABCD%3APrivateClip.mp4"
         val lines = listOf(

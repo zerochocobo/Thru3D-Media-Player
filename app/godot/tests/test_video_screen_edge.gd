@@ -3,6 +3,7 @@ extends SceneTree
 const Mask := preload("res://scripts/screen_edge_mask.gd")
 const Video := preload("res://scripts/mpv_video_display.gd")
 const Layer := preload("res://scripts/video_layer.gd")
+const Relight := preload("res://scripts/passthrough_relight.gd")
 var checks := 0
 var failures: Array[String] = []
 
@@ -66,6 +67,11 @@ func run() -> void:
 	layer.runtime_layers = 16
 	var feather := Vector2(0.06, 0.05)
 	video.set_screen_style(feather, false)
+	check(not video.screen_halo(.7).overlay and video._hole_material.render_priority > Relight.VIDEO_EDGE_PRIORITY,
+		"Virtual scenery and light are erased together")
+	video.screen_halo(0.0)
+	check(video._hole_material.render_priority == -128 and video._alignment_border.render_priority == -127,
+		"Leaving the shared edge restores the original depth order")
 	check(video._hole_material.get_shader_parameter("screen_edge") == video._screen_edge, "Virtual scenery uses the eye-buffer hole")
 	video._sync_window_mask(origin, false)
 	check(host.copies == 0 and layer.window_mask_owner == null and video._layer_wanted(), "No native mask or decoder change over scenery")
@@ -120,6 +126,39 @@ func run() -> void:
 	layer.alpha_blend = false
 	video._sync_window_mask(origin, false)
 	check(layer.window_mask_owner == null and video._layer_session, "No blend extension keeps the original session")
+	host.accept = true
+	video.screen_curve = 0
+	layer.alpha_blend = true
+	video._layer_alpha_allowed = true
+	layer.runtime_layers = 16
+	video.set_screen_style(feather, true)
+	video._sync_window_mask(origin, false)
+	video.video_layer_shown = layer.show(video, origin)
+	var lamp := Relight.new()
+	origin.add_child(lamp)
+	lamp.set_color_mode("breathing", Color.BLUE)
+	var frame := {"surface": video, "transform": Transform3D.IDENTITY, "size": video._flat.size, "flat": true,
+		"glow_z": Relight.VIDEO_GLOW_Z, "edge_priority": Relight.VIDEO_EDGE_PRIORITY}
+	var before := host.copies
+	var pulse := 0.0
+	for i in 30:
+		frame.transform = Transform3D(Basis(Vector3.UP, i * .03), Vector3(0, .5, -1 - .1 * i))
+		lamp._step(.1, true, true, frame, 0.0)
+		video._sync_window_mask(origin, false)
+		if i == 1: pulse = lamp._glow_material.get_shader_parameter("strength")
+	check(host.copies == before + 1 and video._uploaded_halo_alpha > 0.0, "Breathing and moving only upload the joined mask once")
+	check(lamp._glow_material.get_shader_parameter("strength") < pulse * .6, "The colour still pulses")
+	check(lamp._glow_material.get_shader_parameter("overlay_feather") > 0 and lamp._glow.global_basis.is_equal_approx(frame.transform.basis),
+		"The projection tracks the native feather through rotation")
+	layer.runtime_layers = layer.reserved_layers + 2
+	layer.show(video, origin)
+	lamp._place(frame, 0.0)
+	check(lamp._glow_material.get_shader_parameter("overlay_feather") == 0.0, "No veil over a native movie when the mask slot is unavailable")
+	lamp._step(.3, false, false, frame, 0.0)
+	video._sync_window_mask(origin, false)
+	check(host.copies == before + 2 and video._uploaded_halo_alpha == 0.0, "Closing the light restores the ordinary mask once")
+	lamp.free()
+	video.video_layer_shown = false
 	video.geometry = 1
 	video.set_screen_style(feather, true)
 	check(video.material.get_shader_parameter("screen_edge") == Vector4.ZERO, "Immersive presentations keep full coverage")

@@ -195,6 +195,23 @@ func run() -> void:
 	app._update_pip_input(); small.last_hover = Time.get_ticks_msec() - 1000
 	app._update_pip_input(); app._update_eye_move_handle()
 	check(not small.controls and not dot.visible, "The eyes away, the bar goes and the dot with it (controls %s, dot %s)" % [small.controls, dot.visible])
+	# Aim with the eyes, then drag the image's left edge with a held pinch.
+	small.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -1.5))
+	small.show_image(ImageTexture.create_from_image(Image.create(320,160,false,Image.FORMAT_RGBA8)))
+	app.aim = toward(small.to_global(Vector3(-small.size.x / 2,0,0)))
+	app._update_pip_input(); app._update_eye_move_handle()
+	check(small._resize_handles[6].halo.visible and not dot.hovered("right_hand"), "The gaze picks the image edge clear of the move dot")
+	app.hand_pointers["right_hand"].down = true; app.hand_pointers["right_hand"].ray = app.aim
+	app._dispatch_hand_input({"right_hand": {"pressed": true, "down": true, "source": "hand", "tracked": true}})
+	check(app.video.pip.resize.get("edge") == 2 and app.video.pip.movement.capture.is_empty(), "A gaze pinch on an edge starts trimming")
+	app.aim = Gaze.drag_ray({"origin":EYE, "direction":app.aim[1], "point":Vector3.ZERO},Vector3(0.08,0,0),1.0)
+	app.hand_pointers["right_hand"].ray = app.aim
+	app._update_pip_input(); app._update_eye_move_handle()
+	check(small.image_rect.position.x > 0.05 and is_equal_approx(small.image_rect.end.x,1.0), "Only the chosen edge moves with the hand")
+	app.hand_pointers["right_hand"].down = false
+	app._dispatch_hand_input({"right_hand": {"released": true, "down": false, "source": "hand", "tracked": true}})
+	check(app.video.pip.resize.is_empty() and small.image_rect.position.x > 0, "Opening the pinch commits the crop")
+	small.restore_image(); small.restore_video()
 	# A controller has its grip: no dot under the bar it shows.
 	app.gaze_pinch._driving = {}; app.gaze_pinch._gaze_reported = false
 	app.aim = toward(small.global_position)

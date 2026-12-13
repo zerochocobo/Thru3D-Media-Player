@@ -7,16 +7,19 @@ const MARGIN := 40.0
 const COLUMN_PITCH := 56.0
 var columns: Array[Dictionary] = []
 var content_scale := 1.0
+var content_size := Vector2.ZERO
 var font_scale := 1.0
 var text_color := Color.WHITE
 var outline_color := Color.BLACK
+var outline_size := 8
 var _server: TextServer
 var _font: Font
 
-func set_text(value: String, font: Font, text_size: float = 1.0, color: Color = Color.WHITE, outline: Color = Color.BLACK) -> void:
+func set_text(value: String, font: Font, text_size: float = 1.0, color: Color = Color.WHITE, outline: Color = Color.BLACK, thickness: int = 0) -> void:
 	font_scale = text_size
 	text_color = color
 	outline_color = outline
+	outline_size = thickness if thickness > 0 else maxi(2, roundi(8 * font_scale))
 	_clear_columns()
 	_server = TextServerManager.get_primary_interface()
 	_font = font
@@ -42,6 +45,7 @@ func set_text(value: String, font: Font, text_size: float = 1.0, color: Color = 
 		width = maxf(width, column.size.x)
 	width += maxf(0, columns.size() - 1) * COLUMN_PITCH * font_scale
 	content_scale = minf(1, minf((size.x - 2 * MARGIN) / width, available / maxf(1, height)))
+	content_size = Vector2(width, height) * content_scale
 	var right := (size.x / content_scale + maxf(0, columns.size() - 1) * COLUMN_PITCH * font_scale) / 2
 	var top := (size.y / content_scale - height) / 2
 	for index in columns.size():
@@ -73,7 +77,7 @@ func _draw() -> void:
 			point = Vector2.ZERO
 		else:
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE * content_scale)
-		_server.shaped_text_draw_outline(column.rid, get_canvas_item(), point, -1, -1, maxi(2, roundi(8 * font_scale)), outline_color)
+		_server.shaped_text_draw_outline(column.rid, get_canvas_item(), point, -1, -1, outline_size, outline_color)
 		_server.shaped_text_draw(column.rid, get_canvas_item(), point, -1, -1, text_color)
 
 func _clear_columns() -> void:

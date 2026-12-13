@@ -54,7 +54,7 @@ func _button(item: Dictionary, label: String, centre: Vector2, size: Vector2, pa
 
 func _option_label(option: Dictionary) -> String:
 	if option.get("literal", false): return str(option.label)
-	if option.has("text_color") and menu.I18n.language == "en": return "Aa"
+	if option.has("text_color"): return "A"
 	return menu.I18n.t(option.label)
 
 func _appearance(option: Dictionary) -> void:
@@ -70,12 +70,22 @@ func _appearance(option: Dictionary) -> void:
 			tile.material_override.set_shader_parameter("corner_radius", 0.006)
 			button.node.add_child(tile)
 	if not option.has("text_color"): return
-	var label: Label3D = menu._buttons.back().node.get_child(0)
+	# Preview both bright and dark footage inside the normal selection ring.
+	var sample: Dictionary = menu._buttons.back()
+	var size: Vector2 = sample.rect.size - Vector2.ONE * 0.012
+	var plate: MeshInstance3D = menu._quad(size, Vector3(0, 0, 0.002), Color("424955"), 14)
+	plate.material_override.set_shader_parameter("corner_radius", size.y / 2.0)
+	plate.material_override.set_shader_parameter("swatch_split", true)
+	plate.material_override.set_shader_parameter("swatch_accent", Color("d3d7de"))
+	sample.node.add_child(plate)
+	var label: Label3D = sample.node.get_child(0)
+	sample.caption_grown = true # Keep the sample's fill-to-outline ratio through menu relayout.
+	menu.set_label_size(label, 30)
 	label.modulate = option.text_color
 	label.outline_modulate = option.get("outline_color", Color.BLACK)
-	label.outline_size = 4 * menu.TEXT_RASTER_SCALE
-	label.outline_render_priority = label.render_priority
-	label.render_priority += 1
+	label.outline_size = preload("res://scripts/subtitle_style.gd").outline_size(option, label.font_size / 40.0)
+	label.outline_render_priority = 15
+	label.render_priority = 16
 
 func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, height: float = 0.06) -> void:
 	if row.get("range_slider", false):

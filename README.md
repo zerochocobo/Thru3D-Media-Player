@@ -6,12 +6,14 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.17** (Android versionCode **164**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.18** (Android versionCode **166**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
 
+- In 3D video, show subtitles in both eyes or just one. On a flat 3D screen, adjust how far the subtitles appear in front of the picture. Preview high-contrast text styles and a translucent black background against light and dark scenes.
+- Crop a picture-in-picture image by dragging any edge with the trigger or a pinch. Screenshots and recordings keep the crop. Choose **Restore full image** to undo it.
 - Turn a whole photo into a 3D model on the headset, or use Gaussian splatting for a portrait with or without its background. Pick up the result in Model Viewer and export it as `.splat`. Portrait mode requires an [optional 115 MB model](docs/MODELS.md).
 - Pick up shells and write in the sand on Private Beach. Waves wash away marks near the water. Eleven Wizard’s Attic rooms feature changing skies, weather and spatial sound. Props move aside during playback. See [scene resources](docs/EXTERNAL_RESOURCES.md).
 - Choose first and second languages for audio and subtitles under **Settings → Video → Subtitles**. Chinese, English and Japanese are available. Manual choices and saved tracks for each video take priority.
@@ -40,7 +42,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Baidu Netdisk playback can read through up to three connections, falling back to one when rejected. Actual speed depends on service and network limits; verification so far is local. See [media sources](docs/MEDIA_SERVERS.md).
 
 - Skeletal GLB animations in the model viewer and per-decoration actions: action selection, looping/shuffle, scrubbing/reset, 0.2×–4× speed and a 10:1 viewing scale. FBX and Gaussian files retain their separate support limits. See [models and animation](docs/SCENE_DECOR.md).
-- Optional 4K full resolution for video 2D-to-3D (up to 3840×2160 per eye), off by default and subject to GPU/interpolation limits; rotated video screens keep horizontal stereo disparity. Immersive alignment/depth controls can swap controller hands. See [viewing controls](docs/INPUT_AND_VIEWING.md).
+- 4K full resolution for video 2D-to-3D (up to 3840×2160 per eye) defaults to on for Adreno 7xx and newer GPUs and off elsewhere. It may cause dropped frames or prevent frame interpolation. Rotated video screens keep horizontal stereo disparity. Immersive alignment/depth controls can swap controller hands. See [viewing controls](docs/INPUT_AND_VIEWING.md).
 - 360 panorama stereo has its own remembered strength (25% default) and view-dependent high-resolution detail over a persistent full stereo base. See [panorama scope](docs/MODELS.md).
 
 - 360 panorama photo-to-3D with cached DA360 depth maps and first-use preparation feedback; for eligible approximately 2:1 non-stereo pictures in 360 mode. OpenCL and a reduced-resolution Vulkan graph are supported; standard photos on Vulkan-only headsets use ZipDepth fast mode. Weights are external source-build inputs. See [model/backend scope](docs/MODELS.md).
@@ -48,7 +50,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 - Local media library in Local files: scan selected folders and browse videos, photos, music, books and models; switch between a file grid and a media-server-style view with posters/NFO metadata. Background cover generation pauses during playback and has stop/resume controls. See [library details](docs/MEDIA_SERVERS.md).
 - GLB/FBX model viewer with actual-size references and its own line-drawn background; rotate/scale models or keep them in My Items. Compatible hand tracking supports pinch grabs and two-hand transforms in the viewer and decoration. Model payloads are supplied separately. See [models](docs/SCENE_DECOR.md).
-- Remappable external mouse controls: left click selects, right click acts as Grip, and the wheel maps to the right stick by default. PICO Space Pro additionally supports eye-gaze pointing with permission and PICO system pinch input. See [input scope](docs/INPUT_AND_VIEWING.md).
+- Use a Bluetooth mouse on compatible PICO headsets, including Space Pro. By default, left-click selects and right-click acts as Grip. Hold the right button to move a panel or flat screen and scroll while dragging to adjust its distance. Buttons can be remapped. Space Pro also supports gaze pointing with permission and PICO system pinch input. See [input controls](docs/INPUT_AND_VIEWING.md).
 
 - PikPak (Beta): official in-headset OAuth/PKCE sign-in, folder browsing and original-file playback. Free accounts currently allow about 5 GB/day through third-party apps. See [cloud and media servers](docs/MEDIA_SERVERS.md).
 - Frame-sequential 3D (FS3D) and compatible progressive Sony MVC transport streams, with source/frame-rate limits and 2D fallback for interlaced MVC. See [stereo codec scope](docs/BLURAY.md).
@@ -211,7 +213,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Photo distance/size controls and a separate 2–8× magnifier referenced to the displayed image; source-dependent file management.
 - Efficient compositor-layer video/photo presentation and high-resolution menus on supported devices, with capability-dependent fallback. Slow frames retain menu layer resolution.
 - Context-specific controller bindings, combinations, confirmed conflict swaps, interface movement and animated gesture guides.
-- Remembered per-video audio/subtitle selections, five text subtitle styles and anchored immersive stereo subtitles.
+- Remembered per-video audio/subtitle selections, eight text subtitle styles and anchored immersive stereo subtitles.
 - Double-click 3D/volume shortcuts, persistent volume/mute state and full-filename hover hints.
 - Direct main-feature playback of supported unencrypted standard/MVC 3D Blu-ray ISOs, including compatible multi-clip titles, with audio tracks and seeking.
 - Development source adds compatible H.264 MVC 3D MKV (MVC MKV) stereo playback, separate from SBS/TB packed video. See [Blu-ray and MVC MKV scope](docs/BLURAY.md); released APK capabilities follow their version notes.

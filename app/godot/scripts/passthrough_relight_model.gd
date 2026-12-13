@@ -228,38 +228,67 @@ static func room_tint(scale: Color, brightness: float) -> Color:
 	return Color.WHITE.lerp(scale, lerpf(0.25, 1.0, clampf(brightness, 0.0, 1.0)))
 
 
-static func _halo_lines(half: float, cells: int, offsets: PackedFloat32Array) -> PackedFloat32Array:
+static func _halo_lines(half: float, cells: int, offsets: PackedFloat32Array, inner: float, radius: float, unit: float) -> PackedFloat32Array:
 	var lines := PackedFloat32Array()
 	for index in range(offsets.size() - 1, -1, -1): lines.append(-half - offsets[index])
 	for index in cells + 1: lines.append(lerpf(-half, half, float(index) / cells))
 	for offset in offsets: lines.append(half + offset)
+	if inner < half:
+		# Subdivide near the corners, where the glow turns into the rectangle.
+		# Share the vertices across the old edge so there is no second seam.
+		var steps := ceili(radius / (0.025 * unit))
+		for i in range(1, steps + 1):
+			var at := half - radius * i / steps
+			lines.append(-at)
+			lines.append(at)
+		lines.append(-inner)
+		lines.append(inner)
+		lines.sort()
+		for i in range(lines.size() - 1, 0, -1):
+			if lines[i] == lines[i - 1]: lines.remove_at(i)
 	return lines
 
 
 ## Surface arrays of the halo around a `size` picture (metres), reaching `margin` metres past it:
-## a grid with the picture's own rectangle left out. The shader's fade starts at 0.7 of the reach.
-static func halo_arrays(size: Vector2, margin: float, unit: float) -> Array:
+## a grid omitting the opaque centre. Edge radius and feather use short-side units.
+static func halo_mesh(size: Vector2, margin: float, unit: float, edge: Vector2, glow: Material, rim: Material = null) -> ArrayMesh:
 	var offsets := PackedFloat32Array()
 	for ring in HALO_RINGS:
 		if ring * unit < margin * 0.7: offsets.append(ring * unit)
 	offsets.append(margin * 0.7)
 	offsets.append(margin)
 	var half := size * 0.5
-	var xs := _halo_lines(half.x, HALO_CELLS.x, offsets)
-	var ys := _halo_lines(half.y, HALO_CELLS.y, offsets)
+	var radius := edge.x * minf(size.x, size.y)
+	var feather := edge.y * minf(size.x, size.y)
+	# The inner arc reaches deepest on the 45-degree diagonal.
+	var inset := feather + maxf(0.0, radius - feather) * (1.0 - sqrt(0.5))
+	var inner := half - Vector2.ONE * inset
+	var xs := _halo_lines(half.x, HALO_CELLS.x, offsets, inner.x, radius, unit)
+	var ys := _halo_lines(half.y, HALO_CELLS.y, offsets, inner.y, radius, unit)
 	var vertices := PackedVector3Array()
 	for y in ys:
 		for x in xs: vertices.append(Vector3(x, y, 0))
 	var indices := PackedInt32Array()
+	var rim_indices := PackedInt32Array()
 	var columns := xs.size()
 	for row in ys.size() - 1:
 		for column in columns - 1:
 			# Cells of the picture itself: the compositor layer or the video panel covers them.
-			if column >= offsets.size() and column < offsets.size() + HALO_CELLS.x and row >= offsets.size() and row < offsets.size() + HALO_CELLS.y: continue
+			if xs[column] >= -inner.x and xs[column + 1] <= inner.x and ys[row] >= -inner.y and ys[row + 1] <= inner.y: continue
 			var at := row * columns + column
-			indices.append_array(PackedInt32Array([at, at + 1, at + columns + 1, at, at + columns + 1, at + columns]))
+			var inside := rim != null and xs[column] >= -half.x and xs[column + 1] <= half.x \
+				and ys[row] >= -half.y and ys[row + 1] <= half.y
+			var target := rim_indices if inside else indices
+			target.append_array(PackedInt32Array([at, at + 1, at + columns + 1, at, at + columns + 1, at + columns]))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_INDEX] = indices
-	return arrays
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, glow)
+	if not rim_indices.is_empty():
+		arrays[Mesh.ARRAY_INDEX] = rim_indices
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(1, rim)
+	return mesh

@@ -19,9 +19,11 @@ func _run() -> void:
 	check(Quality.load_sharpness(settings) == 0.2, "Photos default to gentle sharpening")
 	check(Quality.load_video_sharpness(settings) == 0.0, "Video defaults to no sharpening")
 	for adapter in ["Adreno (TM) 650", "Adreno (TM) 540"]:
-		check(Quality.is_low_end_gpu(adapter), "XR2 Gen1 class is low end: " + adapter)
-	for adapter in ["Adreno (TM) 740", "Adreno (TM) 830", "NVIDIA GeForce RTX 3060", ""]:
-		check(not Quality.is_low_end_gpu(adapter), "Not low end: " + adapter)
+		check(Quality.gpu_tier(adapter) == Quality.GpuTier.ADRENO_BELOW_700, "XR2 Gen1 class is low end: " + adapter)
+	for adapter in ["Adreno (TM) 740", "Adreno (TM) 840", "Qualcomm Adreno 830", "adreno 700"]:
+		check(Quality.gpu_tier(adapter) == Quality.GpuTier.ADRENO_700_PLUS, "Full 4K by default: " + adapter)
+	for adapter in ["NVIDIA GeForce RTX 3060", "Adreno", ""]:
+		check(Quality.gpu_tier(adapter) == Quality.GpuTier.OTHER, "Neither low end nor full 4K by default: " + adapter)
 	check(Quality.load_sharpness(settings, true) == 0.0, "Low-end devices default to no sharpening")
 	check(Quality.load_output_choice(settings) == Quality.AUTO_OUTPUT, "Output width defaults to auto")
 	check(Quality.output_width(Quality.AUTO_OUTPUT, true) == 4096 and Quality.output_width(Quality.AUTO_OUTPUT, false) == 0, "Auto output follows tier")
@@ -76,7 +78,11 @@ func _run() -> void:
 	settings.save(path)
 	var main := Main.new()
 	main.settings_path = path
+	main.gpu_adapter = "Adreno (TM) 740"
 	root.add_child(main)
+	check(main._library_settings().depth_full_size and main._menu_state().depth_full_size
+		and not main.settings.has_section_key("video", "depth_full_size"), "Both menus default to full 4K without saving a choice on Adreno 740")
+	main._on_setting_changed("depth_full_size", false)
 	check(main.wrist_watch.color_choice == "blue", "Watch restores its saved color on startup")
 	main.recent_menu.section = main.recent_menu.Section.SETTINGS
 	main.recent_menu.tab = main.recent_menu.DISPLAY_TAB
@@ -184,13 +190,15 @@ func _run() -> void:
 	await process_frame
 	main = Main.new()
 	main.settings_path = path
+	main.gpu_adapter = "Adreno (TM) 840"
 	root.add_child(main)
+	check(not main._library_settings().depth_full_size and not main._menu_state().depth_full_size, "Turning off full 4K survives restart on another 4K-capable GPU")
 	check(main.display.render_scale == 1.25, "Restart applies saved quality globally")
 	check(main.wrist_watch.color_choice == "white", "Restart restores the last watch color selected")
 	main._on_setting_changed("watch_color", "unknown")
 	check(main.wrist_watch.color_choice == "mint" and main._library_settings().watch_color == "mint", "Unknown color falls back consistently")
 	check(not main._library_settings().display_quality_pending, "Restart clears pending label")
-	check(not main.low_end_gpu and main.video.sharpness == 0.0, "Desktop renderer is not low end and keeps the saved sharpness")
+	check(not main.low_end_gpu and main.video.sharpness == 0.0, "Adreno 840 keeps the saved sharpness")
 	main.platform_plugin = host
 	main.recent_menu.section = main.recent_menu.Section.SETTINGS
 	main.recent_menu.refresh()
@@ -213,6 +221,9 @@ func _run() -> void:
 	main.settings_path = fresh_path
 	main.gpu_adapter = "Adreno (TM) 650"
 	root.add_child(main)
+	check(not main._library_settings().depth_full_size and not main._menu_state().depth_full_size, "Adreno 650 keeps full 4K off by default")
+	main._on_setting_changed("depth_full_size", true)
+	check(main._library_settings().depth_full_size and main._menu_state().depth_full_size, "Older GPUs still allow full 4K by choice")
 	check(main.display.render_scale == 1.0 and main._library_settings().display_quality == Quality.AUTO and not main._library_settings().display_quality_pending, "Low-end tier starts at Standard through auto quality")
 	check(main.low_end_gpu and main.video.sharpness == 0.0 and main.photo.sharpness == 0.0, "Low-end tier starts without sharpening")
 	check(main.get_viewport().msaa_3d == Viewport.MSAA_2X, "Low-end tier takes 2x multisampling")
@@ -276,6 +287,18 @@ func _run() -> void:
 	QiyuController.runtime = true
 	main._on_setting_changed("qiyu_shadow_lift", false)
 	check(is_equal_approx(float(main.video.material.get_shader_parameter("display_gamma")), 1.0), "Shadow lift turns off at once")
+	var was_linear := QiyuController.linear_eye_buffer
+	check(ProjectSettings.has_setting("shader_globals/qiyu_menu_decode") and int(ProjectSettings.get_setting("shader_globals/qiyu_menu_decode").value) == 0, "Menus are not decoded unless the QIYU factory runtime registers")
+	QiyuController.linear_eye_buffer = false
+	QiyuController.apply_menu_decode()
+	check(QiyuController.menu_decode_mode() == 1, "QIYU menus take the pictures' decode")
+	QiyuController.linear_eye_buffer = true
+	QiyuController.apply_menu_decode()
+	check(QiyuController.menu_decode_mode() == 2, "QIYU menus are dithered in a linear eye buffer")
+	QiyuController.runtime = false
+	QiyuController.apply_menu_decode()
+	check(QiyuController.menu_decode_mode() == 0, "Other headsets never decode menus")
+	QiyuController.linear_eye_buffer = was_linear
 	QiyuController.runtime = was_runtime
 	main.recent_menu.dismiss(); main.queue_free()
 	await process_frame

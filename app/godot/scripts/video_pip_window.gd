@@ -8,6 +8,10 @@ const ASPECT_LABELS := ["Source aspect", "16:9", "4:3", "1:1", "9:16"]
 const SOFT_EDGE_METRES := 0.012
 const RESIZE_CORNER := 3 # Bottom right; the opposite corner remains anchored.
 const RESIZE_EDGES := [3, 1] # Right and bottom, respectively.
+const IMAGE_EDGES := [0, 1, 2, 3]
+const FULL_IMAGE := Rect2(0, 0, 1, 1)
+const MIN_IMAGE_SPAN := 0.2
+const RESTORE_IMAGE := 30
 const HANDLE_HIT_RADIUS := 0.027
 const Edges := preload("res://scripts/video_pip_edges.gd")
 var slot := 1
@@ -41,6 +45,7 @@ var source_muted := true
 var image_loading := false
 var image_error := false
 var image_material := ShaderMaterial.new()
+var image_rect := FULL_IMAGE # Normalized in the oriented image, independent of the video crop.
 var capture_image: Dictionary = {} # Private preview lease, never a source URI or GPU readback.
 var pdf_document := {} # Runtime document lease and page index; never persisted.
 var _video_size := Vector2.ZERO
@@ -56,6 +61,7 @@ var armed_target := -1
 
 func show_image(texture: Texture2D) -> void:
 	if not image_mode: _video_size = size
+	image_rect = FULL_IMAGE
 	image_mode = true; image_loading = false; image_error = false
 	zoom_open = false; shape_open = false; selecting = false
 	image_material.shader = preload("res://shaders/pip_image.gdshader")
@@ -69,9 +75,24 @@ func show_image(texture: Texture2D) -> void:
 func restore_video() -> void:
 	image_loading = false; image_error = false
 	if image_mode: size = _video_size
+	image_rect = FULL_IMAGE
 	image_mode = false
 	image_material.set_shader_parameter("image_texture", null)
 	set_compositor(false); refresh()
+
+func restore_image() -> void:
+	if not image_mode or live_source or image_loading or image_rect == FULL_IMAGE: return
+	var whole := size / image_rect.size
+	var extent := maxf(whole.x, whole.y)
+	if extent <= MAX_SIZE:
+		# Undo the shift of the centre caused by cutting away unequal margins.
+		global_transform = Edges.cropped_pose(global_transform, -whole, image_rect)
+	else:
+		# The user enlarged the crop. Keep the restored image in reach.
+		whole *= MAX_SIZE / extent
+	image_rect = FULL_IMAGE
+	size = whole
+	refresh()
 
 var controls_root: Node3D
 
@@ -145,24 +166,28 @@ func _draw() -> void:
 	frame.mesh.size = size
 	picture.set_shader_parameter("pip_edge_feather", edge_feather())
 	image_material.set_shader_parameter("edge_feather", edge_feather())
+	if image_mode and not live_source:
+		image_material.set_shader_parameter("image_rect", Edges.vector(image_rect))
 	_update_rim_mesh(_compositor_cut)
 	# Keep the resting picture borderless. Hidden handles can reveal themselves
 	# immediately on a ray hit, without rebuilding the toolbar on every hover.
 	_add_resize_handle(RESIZE_CORNER, corner_point(RESIZE_CORNER), Vector2.ONE * 0.018)
-	if not image_mode:
-		for edge in RESIZE_EDGES:
-			_add_resize_handle(4 + edge, edge_point(edge), Vector2(0.028, 0.008) if edge == 1 else Vector2(0.008, 0.028))
+	for edge in resize_edges():
+		_add_resize_handle(4 + edge, edge_point(edge), Vector2(minf(0.028, size.x * 0.42), 0.008) if edge < 2 else Vector2(0.008, minf(0.028, size.y * 0.42)))
 	_update_resize_highlights()
 	if not controls_root.visible:
 		set_draw_order(draw_order); return
 	var ui_start := _decorations.size()
 	# Leave space below the bottom handle's forgiving hit area and highlight.
 	var y := -size.y / 2 - 0.078
-	var bar_width := 0.32 if live_source else 0.28 if image_mode else 0.48
-	var bar := _quad(Vector2(bar_width, 0.084), Vector3(0, y, 0.001), PANEL, 10)
+	var cropped := image_mode and not live_source and image_rect != FULL_IMAGE
+	var bar_width := 0.32 if live_source else 0.37 if cropped else 0.28 if image_mode else 0.48
+	var bar_x := 0.045 if cropped else 0.0
+	var bar := _quad(Vector2(bar_width, 0.084), Vector3(bar_x, y, 0.001), PANEL, 10)
 	add_child(bar); _decorations.append(bar); _block_rays(bar, bar.mesh.size)
-	controls_root.set_meta("menu_surface_bounds", Rect2(Vector2(-bar_width / 2, y - 0.045), Vector2(bar_width, 0.09)))
-	var badge := _label("AirPlay" if live_source else str(slot), Vector3(-bar_width / 2 - (0.065 if live_source else 0.025), y, 0.004), 16 if live_source else 20)
+	var bar_left := bar_x - bar_width / 2
+	controls_root.set_meta("menu_surface_bounds", Rect2(Vector2(bar_left, y - 0.045), Vector2(bar_width, 0.09)))
+	var badge := _label("AirPlay" if live_source else str(slot), Vector3(bar_left - (0.065 if live_source else 0.025), y, 0.004), 16 if live_source else 20)
 	# Glyph meshes can arrive after the initial capture bounds are measured.
 	badge.set_meta("menu_capture_bounds", AABB(Vector3(-0.02,-0.02,0),Vector3(0.04,0.04,0.001)))
 	_glyph(1, "close", Vector2(-0.10 if live_source else -0.09 if image_mode else -0.195, y), 0.064, true, I18n.t("Close window") if live_source else I18n.t("Close window %d") % slot)
@@ -176,6 +201,8 @@ func _draw() -> void:
 	if live_source: pass
 	elif image_mode:
 		_glyph(5, "image", Vector2(0.09, y), 0.064, not image_loading, I18n.t("Replace image"))
+		if cropped:
+			_glyph(RESTORE_IMAGE, "undo", Vector2(0.18, y), 0.064, not image_loading, I18n.t("Restore full image"))
 		if not pdf_document.is_empty():
 			var page_y := y - 0.085
 			var page_bar := _quad(Vector2(0.28, 0.075), Vector3(0, page_y, 0.001), PANEL, 10)
@@ -183,7 +210,7 @@ func _draw() -> void:
 			_glyph(7, "previous", Vector2(-0.095, page_y), 0.055, not image_loading and int(pdf_document.page) > 0, I18n.t("Previous page"))
 			_label("%d / %d" % [int(pdf_document.page) + 1, int(pdf_document.pages)], Vector3(0, page_y, 0.004), 16)
 			_glyph(8, "next", Vector2(0.095, page_y), 0.055, not image_loading and int(pdf_document.page) + 1 < int(pdf_document.pages), I18n.t("Next page"))
-			controls_root.set_meta("menu_surface_bounds", Rect2(Vector2(-0.14, page_y - 0.04), Vector2(0.28, 0.17)))
+			controls_root.set_meta("menu_surface_bounds", Rect2(Vector2(bar_left, page_y - 0.04), Vector2(bar_width, 0.17)))
 	elif image_loading:
 		_glyph(6, "video", Vector2(0.10, y), 0.064, true, I18n.t("Switch to video mode"))
 	else:
@@ -299,8 +326,9 @@ func _activate(target: int) -> void:
 		if target == 9: requested.emit(slot, "mute", 0.0 if source_muted else 1.0)
 		if target == 10: requested.emit(slot, "player", 1.0)
 		if target != 1: return
-	if image_mode and target not in [1, 5, 6, 7, 8]: return
+	if image_mode and target not in [1, 5, 6, 7, 8, RESTORE_IMAGE]: return
 	match target:
+		RESTORE_IMAGE: restore_image()
 		7, 8:
 			if not pdf_document.is_empty() and not image_loading: requested.emit(slot, "page", -1 if target == 7 else 1)
 		5: requested.emit(slot, "image", 0)
@@ -322,10 +350,14 @@ func corner_point(index: int) -> Vector2:
 func edge_point(index: int) -> Vector2:
 	return [Vector2(0, size.y / 2), Vector2(0, -size.y / 2), Vector2(-size.x / 2, 0), Vector2(size.x / 2, 0)][index]
 
+func resize_edges() -> Array:
+	if live_source or image_loading: return []
+	return IMAGE_EDGES if image_mode else RESIZE_EDGES
+
 func resize_handle(hit: Dictionary) -> int:
 	if int(hit.get("corner", -1)) == RESIZE_CORNER: return RESIZE_CORNER
 	var edge := int(hit.get("edge", -1))
-	return 4 + edge if not image_mode and edge in RESIZE_EDGES else -1
+	return 4 + edge if edge in resize_edges() else -1
 
 func _add_resize_handle(index: int, point: Vector2, mark_size: Vector2) -> void:
 	var node := Node3D.new(); node.position = Vector3(point.x, point.y, 0)
@@ -407,11 +439,21 @@ func window_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	if p == null: return {}
 	var point := Vector2(p.x, p.y)
 	var corner := -1
-	if point.distance_to(corner_point(RESIZE_CORNER)) < HANDLE_HIT_RADIUS: corner = RESIZE_CORNER
+	var nearest := HANDLE_HIT_RADIUS
+	var corner_distance := point.distance_to(corner_point(RESIZE_CORNER))
+	if corner_distance < nearest:
+		corner = RESIZE_CORNER
+		nearest = corner_distance
 	var edge := -1
-	if not image_mode and corner < 0:
-		for i in RESIZE_EDGES:
-			if point.distance_to(edge_point(i)) < HANDLE_HIT_RADIUS: edge = i
+	# Small crops can fit several handles inside a hit radius. Prefer the nearest
+	# and preserve the middle of a thin picture for moving the window.
+	for i in resize_edges():
+		var distance := point.distance_to(edge_point(i))
+		if distance >= nearest: continue
+		if image_mode and (absf(point.y) < size.y * 0.15 if i < 2 else absf(point.x) < size.x * 0.15): continue
+		nearest = distance
+		corner = -1
+		edge = i
 	# Includes the invisible corridor between picture, toolbar and zoom choices.
 	var below := 0.21 if zoom_open or shape_open or not pdf_document.is_empty() else 0.125
 	# Eyes on the dot under the bar are still on this window: the bar, and the dot with it, stay.

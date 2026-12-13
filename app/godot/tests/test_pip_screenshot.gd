@@ -70,6 +70,10 @@ func run() -> void:
 	check(is_equal_approx(float(Recipe.snapshot(video).windows[0].crop[0]), -sin(0.4)), "An active crop preview uses the displayed shader direction, not the old committed crop")
 	first.image_mode = true; first.capture_image = {"id": 8, "orientation": 6}
 	check(Recipe.snapshot(video).windows[0].image == {"id":8,"orientation":6}, "Static image composition refers only to an existing local preview lease")
+	first.image_rect = Rect2(0.25,0.125,0.5,0.75)
+	var trimmed: Dictionary = Recipe.snapshot(video).windows[0].image
+	first.image_rect = first.FULL_IMAGE
+	check(trimmed == {"id":8,"orientation":6,"rect":[0.25,0.125,0.5,0.75]} and not first.capture_image.has("rect"), "A screenshot or recording sample freezes the oriented image rectangle without changing the preview lease")
 	first.capture_image.clear()
 	check(Recipe.snapshot(video).is_empty(), "A visible image without pixels fails instead of silently exporting an incomplete screenshot")
 	capture.jobs.clear()

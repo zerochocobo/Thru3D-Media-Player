@@ -41,7 +41,7 @@ func run() -> void:
 	var native_surface: Node3D = host.surface
 	var initial_actions: Array = platform.actions.duplicate()
 	var initial_commands: Array = platform.browser_commands.duplicate()
-	for cinema in [false]: # Projected screens keep their near menu; covered by global-footer tests.
+	for cinema in [true, false]:
 		browser.cinema_provider = func(): return {"position":[0,3,-12],"width":10.,"height":5.625}
 		host.set_mode("cinema" if cinema else "floating"); host.refresh()
 		var layout: Dictionary = host.page_layout(); var size: Vector2 = host.page_size
@@ -49,9 +49,12 @@ func run() -> void:
 		check(not host.toolbar_shown and host.chrome_hidden() and not host.page_input_blocked(),"Pure page hides chrome while allowing webpage input")
 		var resize_targets := [host.RESIZE,host.RESIZE_RIGHT,host.RESIZE_BOTTOM]
 		check(host._buttons[0].target==host.WEB and host._buttons.all(func(b): return b.target==host.WEB or b.target in resize_targets),"Pure page keeps the webpage tile and resize targets, without toolbar controls")
-		check(resize_targets.all(func(t): return host._buttons.any(func(b): return b.target==t)),"Right, bottom and corner resize stay available without the frame")
-		check(resize_targets.all(func(t): return host._buttons.any(func(b): return b.target==t and not b.get("hover_marks", []).is_empty() and b.hover_marks.all(func(m): return not m.visible))),"Frameless grip marks stay hidden until the ray reaches them")
-		verify_frameless_resize(host)
+		if cinema:
+			check(host._buttons.size() == 1, "The projected page has no resize handles")
+		else:
+			check(resize_targets.all(func(t): return host._buttons.any(func(b): return b.target==t)),"Right, bottom and corner resize stay available without the frame")
+			check(resize_targets.all(func(t): return host._buttons.any(func(b): return b.target==t and not b.get("hover_marks", []).is_empty() and b.hover_marks.all(func(m): return not m.visible))),"Frameless grip marks stay hidden until the ray reaches them")
+			verify_frameless_resize(host)
 		layout = host.page_layout(); size = host.page_size
 		check(not host._backdrop.visible and host._decorations.is_empty(),"Top bar, side and bottom borders are all absent")
 		check(host._ray_blockers.is_empty(),"Invisible chrome cannot capture a page ray or drag")
@@ -72,9 +75,10 @@ func run() -> void:
 		footer.observe_ray("right",ray,direction,false,2000)
 		check(not footer.visible,"The pure-page controls retain their normal idle hide policy")
 		var icon: Dictionary = footer._buttons.filter(func(b): return b.target==footer.CHROME)[0]
-		var icon_ray: Vector3 = icon.node.global_position+footer.global_basis.z.normalized()*.3
-		footer.observe_ray("right",icon_ray,-footer.global_basis.z.normalized(),true,2100)
-		footer.observe_ray("right",icon_ray,-footer.global_basis.z.normalized(),true,2230)
+		var icon_ray: Vector3 = host.head().origin
+		var icon_direction: Vector3 = (icon.node.global_position - icon_ray).normalized()
+		footer.observe_ray("right",icon_ray,icon_direction,true,2100)
+		footer.observe_ray("right",icon_ray,icon_direction,true,2230)
 		check(footer.visible,"A ray at the new far-left icon wakes the hidden row")
 		click_chrome(host)
 		check(host.toolbar_shown and not host.chrome_hidden() and host._buttons.size()>1,"Same icon restores toolbar and borders")
