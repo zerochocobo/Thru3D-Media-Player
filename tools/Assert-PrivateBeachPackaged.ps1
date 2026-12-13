@@ -92,7 +92,7 @@ try {
         if (-not $match.Success) { throw "Beach audio has no exported mapping: $name" }
         Assert-EntryMatchesFile $match.Groups[1].Value (Join-Path $project $match.Groups[1].Value)
     }
-    foreach ($name in @('firework_spark.gdshader', 'body_halo.gdshader', 'sky_texture.gdshaderinc', 'time_sky_common.gdshaderinc', 'moon_surface.gdshaderinc', 'moving_shadow.gdshaderinc', 'ground_cover.gdshaderinc', 'sand.gdshader', 'sand_low.gdshader', 'rock.gdshader', 'props.gdshader', 'water.gdshader', 'water_low.gdshader', 'foliage.gdshader', 'grill.gdshader', 'moving_shadow_depth.gdshader', 'time_sky.gdshader', 'time_backdrop.gdshader', 'props_low.gdshader', 'foliage_low.gdshader', 'grill_low.gdshader')) {
+    foreach ($name in @('firework_spark.gdshader', 'body_halo.gdshader', 'sky_texture.gdshaderinc', 'time_sky_common.gdshaderinc', 'moon_surface.gdshaderinc', 'moving_shadow.gdshaderinc', 'ground_cover.gdshaderinc', 'rock.gdshader', 'props.gdshader', 'foliage.gdshader', 'grill.gdshader', 'moving_shadow_depth.gdshader', 'props_low.gdshader', 'foliage_low.gdshader', 'grill_low.gdshader')) {
         $relative = 'shaders/private_beach/' + $name
         if ((Read-EntryText $relative) -cne [IO.File]::ReadAllText((Join-Path $project $relative))) { throw "Packaged beach shader differs: $name" }
     }
@@ -102,6 +102,28 @@ try {
         $match = [regex]::Match($mapping, 'path="res://([^"]+\.gdc)"')
         if (-not $match.Success) { throw "Beach runtime script has no compiled mapping: $name" }
         $null = Require-Entry $match.Groups[1].Value
+    }
+    # Only the live beach belongs in Android. The former study and comparison shaders live on the authoring machine.
+    foreach ($obsolete in @('sand.gdshader','sand_low.gdshader','water.gdshader','water_low.gdshader','time_sky.gdshader','time_backdrop.gdshader')) {
+        if ($zip.GetEntry($prefix + 'shaders/private_beach/' + $obsolete)) { throw "Obsolete beach shader: $obsolete" }
+    }
+    if ($zip.Entries | Where-Object { $_.FullName -like ($prefix + 'tests/beach_reference/*') }) { throw 'Unexpected beach comparison resources.' }
+    foreach ($folder in @('environments/beach_v3/', 'environments/layered_beach/')) {
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $project $folder) -File) {
+            $relative = $folder + $file.Name
+            switch ($file.Extension) {
+                '.res' { Assert-EntryMatchesFile $relative $file.FullName }
+                '.gd' {
+                    $mapping = Read-EntryText ($relative + '.remap')
+                    $match = [regex]::Match($mapping, 'path="res://([^"]+\.gdc)"')
+                    if (-not $match.Success) { throw "Interactive beach script not compiled: $relative" }
+                    $null = Require-Entry $match.Groups[1].Value
+                }
+                { $_ -in '.gdshader', '.gdshaderinc' } {
+                    if ((Read-EntryText $relative) -cne [IO.File]::ReadAllText($file.FullName)) { throw "Packaged beach shader differs: $relative" }
+                }
+            }
+        }
     }
     Write-Output 'Private beach package verified: layout/navigation bundle, models, textures, firework/creature audio, shaders and runtime scripts.'
 } finally { $zip.Dispose() }

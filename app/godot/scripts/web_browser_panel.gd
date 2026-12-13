@@ -1162,7 +1162,11 @@ func _draw_window_body(host: Node) -> void:
 	var address_left: float = layout.left + 0.384
 	var address_width: float = layout.address - (0.128 if failure_log else 0.0)
 	host._button(BASE + 3, host._fit_title(caption, "", address_width - 0.04, 22), Vector2(address_left + address_width / 2, row), Vector2(address_width, host.TOOL_SIZE.y))
-	host._tips[BASE + 3] = (status + "\n" if not status.is_empty() else "") + (title + "\n" if not title.is_empty() else "") + address
+	if focused_window == host.window_id and menu.system_text_input.active("web_browser"):
+		var button: Dictionary = host._buttons.back()
+		menu.system_text_input.mirror.draw(host, button, button.node.get_child(0), address, address_width - 0.05, 22, menu.system_text_input.editor)
+	else:
+		host._tips[BASE + 3] = (status + "\n" if not status.is_empty() else "") + (title + "\n" if not title.is_empty() else "") + address
 	if failure_log: _draw_failure_log(host, Vector2(address_left + address_width + 0.068, row))
 	# Paste, history, bookmark and the tab list follow the address field.
 	var after: float = address_left + layout.address + 0.068

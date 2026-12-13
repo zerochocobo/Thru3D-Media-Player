@@ -132,7 +132,7 @@ func run() -> void:
 	check(platform.requests.size() == requests and menu.cloud_search.query == "电影", "Enter during composition only selects a word")
 	click(6)
 	check(platform.requests.size() == requests + 1 and platform.requests.back().query == "电影", "Second Enter performs real cloud search once")
-	menu.queue_free(); platform.free(); host.queue_free()
+	menu.free(); platform.free(); host.queue_free()
 	Chinese.configure(false); Chinese.close(); Chinese.popup.queue_free()
 	await process_frame
 	print("Chinese input checks=%d failures=%d" % [checks, failures.size()])

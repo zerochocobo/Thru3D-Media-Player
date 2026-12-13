@@ -54,10 +54,15 @@ func _run() -> void:
 	var original: ImageTexture = photo._texture
 	photo.preview_navigation(-.045)
 	check(photo.panel.position.x < photo.flat_pose.origin.x, "Held pinch gives immediate presentation movement")
+	var preview := photo.panel.position
+	photo.set_flat_world_pose(photo.global_transform * photo.flat_pose)
+	check(photo.panel.position.is_equal_approx(preview), "Reapplying the pose never magnifies a swipe preview twice")
 	check(photo.flat_pose.origin.x == 0, "Swipe preview preserves the saved screen pose")
 	photo.preview_navigation(0)
 	check(photo.panel.transform == photo.flat_pose, "Cancelled swipe restores the presentation pose")
+	photo._browse_until_ms = 0
 	photo.navigate(1)
+	check(photo._browse_until_ms > Time.get_ticks_msec(), "Manual navigation leaves time for another page before refining")
 	check(photo.placeholder_visible() and is_instance_valid(photo._departing), "Button selection animates away the old photo before decode")
 	check(photo._departing.material_override.get_shader_parameter("photo_texture") == original, "Departing surface retains its own colour")
 	photo._process(0.3)

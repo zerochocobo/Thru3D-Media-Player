@@ -50,9 +50,16 @@ def check_files(files):
             errors.append(f'{name}: excluded wand model or material payload')
         if name.startswith(('tools/pikpak_probe/', 'tools/kodi-samples/')) or name in {'tools/Test-PikPakLive.ps1', 'tools/Test-PikPakCore.ps1'}:
             errors.append(f'{name}: excluded private account/media probe tooling')
+        if name in {'app/godot/scripts/library_menu.gd', 'app/godot/tests/test_version_history.gd'}:
+            if re.search(rb'"update_url":\s*"https?://|I18n\.t\("Access code %s"\) % "|https?://(?:drive\.google\.com|pan\.(?:baidu|quark)\.(?:com|cn)|yun\.139\.com)/', data):
+                errors.append(f'{name}: embedded development share or access code')
+        if name in {'app/godot/scripts/portrait_model.gd', 'app/godot/tests/test_photo_portrait.gd'}:
+            for host in re.findall(rb'\[\s*"([^"]+)"\s*,\s*443\s*,\s*true', data):
+                if not host.endswith(b'.invalid'):
+                    errors.append(f'{name}: non-fixture model host')
         if name.startswith('tools/media/fnos-lan/'):
             errors.append(f'{name}: excluded private FNOS LAN relay configuration')
-        if name.startswith('media-source/') or name == 'app/godot/data/experience.dat' or (name.startswith('app/godot/environments/magic_cottage/') and path.suffix not in {'.gd', '.gdshader', '.gdshaderinc', '.uid'}):
+        if name.startswith('media-source/') or name == 'app/godot/data/experience.dat' or (name.startswith(('app/godot/environments/magic_cottage/', 'app/godot/environments/beach_v3/', 'app/godot/environments/layered_beach/')) and path.suffix not in {'.gd', '.gdshader', '.gdshaderinc', '.uid'}):
             errors.append(f'{name}: excluded scene or experience payload')
         if name.startswith('app/godot/environments/christmas_cabin/') and path.name != 'room.tscn' and path.suffix not in {'.gd', '.gdshader', '.uid'}:
             errors.append(f'{name}: excluded Christmas Cabin payload')
@@ -61,7 +68,7 @@ def check_files(files):
                 errors.append(f'{name}: expected only the lightweight matting deployment contract')
         if path.name.lower() in {'voice.json', 'voice.new', 'reference.wav'} or ('narration' in path.parts and 'voices' in path.parts) or data.startswith(b'T3VOICE1'):
             errors.append(f'{name}: excluded personal voice data')
-        if name.startswith(('app/godot/environments/grand_cinema/', 'app/godot/environments/private_beach/', 'tools/beach/', 'app/godot/tests/render_private_beach', 'app/godot/tests/test_private_beach')):
+        if name.startswith(('app/godot/environments/grand_cinema/', 'app/godot/environments/private_beach/', 'tools/beach/', 'app/godot/tests/render_private_beach', 'app/godot/tests/test_private_beach', 'app/godot/tests/beach_reference/', 'app/godot/tests/render_layered_beach')):
             errors.append(f'{name}: excluded generated scene model')
         approved_mesh = name in HAND_BUFFER_PINS
         approved_font = name in FONT_PINS

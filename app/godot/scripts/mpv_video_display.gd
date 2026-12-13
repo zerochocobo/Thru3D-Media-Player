@@ -32,6 +32,7 @@ var portrait := preload("res://scripts/video_portrait.gd").new()
 var _portrait_auto_explicit := false
 const PlaybackControl := preload("res://scripts/playback_control.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
+const TrackLanguage := preload("res://scripts/track_language.gd")
 const DiscTitles := preload("res://scripts/disc_titles.gd")
 var disc := DiscTitles.new()
 const DiscMenu := preload("res://scripts/disc_menu.gd")
@@ -230,6 +231,8 @@ var _frame_sequential_pending := false # a switch is queued behind the frame bei
 var _layout_basename := ""
 var _rvm_alpha := false # the bound pair carries an inferred Alpha
 var _clone_applied := false
+## Preferred track languages in order (TrackLanguage).
+var track_languages: Array = []
 var loop_enabled := false
 var requested_play := true:
 	get:
@@ -441,6 +444,8 @@ const READ_STALL_CACHE_SECONDS := 1.0
 var _waiting_first := false
 const StallWatch := preload("res://scripts/playback_stall_watch.gd")
 var _stall_watch := StallWatch.new()
+## [session, position_ms, first seen ms] of a standstill that is a starving read, not a stuck player.
+var _starved_stall := [0, 0, 0]
 var _opening_deadline_ms := 0
 var _output_deadline_ms := 0
 var _buffering_deadline_ms := 0
@@ -494,6 +499,7 @@ var _eye_buffer_only := false # the next open stays on the eye-buffer path (one-
 var _cast_frame_copy := false
 func _cast_frame_copy_allowed(layer: bool) -> bool:
 	return cast_token > 0 and not layer and layer_enabled and video_layer != null and video_layer.available() \
+		and not video_layer.video_requires_eye_buffer(geometry) \
 		and PlatformMethods.supports(platform, "set_mpv_rgba_frames") and PlatformMethods.supports(platform, "copy_layer_texture")
 ## This file left the layer for a shader effect: back on the layer once the effect is off again.
 var _layer_return_uri := ""
@@ -2621,8 +2627,10 @@ func _capture_track_choices() -> Dictionary:
 	choices.merge(_track_restore, true)
 	for channel in TrackMemory.CHANNELS:
 		if _track_restore.has(channel): continue
-		# A still-pending automatic subtitle choice is not the user's "off".
-		if channel == "subtitle" and _subtitle_auto_pending and not _track_choices.has("subtitle"): continue
+		# HDR conversion can reopen before the first track report is processed.
+		# Only carry the startup defaults across if the user actually chose them.
+		if channel == "audio" and audio_track_id == -1 and not _track_choices.has(channel): continue
+		if channel == "subtitle" and subtitles.requested_track == 0 and not _track_choices.has(channel): continue
 		if channel == dual_subtitles.CHANNEL and not dual_subtitles.enabled and not _track_choices.has(channel): continue
 		var id: int = dual_subtitles.state.requested_track if channel == dual_subtitles.CHANNEL else (audio_track_id if channel == "audio" else subtitles.requested_track)
 		var choice := TrackMemory.describe(id, _raw_tracks(channel))
@@ -2665,8 +2673,18 @@ func _restore_tracks() -> void:
 			if channel == "subtitle":
 				_subtitle_auto_pending = false
 				subtitle_file_error = ""
+	_prefer_audio_language()
 	_auto_select_subtitle()
 	dual_subtitles.restore()
+
+## The default audio id remains eligible while tracks arrive, including after an internal reopen.
+func _prefer_audio_language() -> void:
+	if not _remember_file or track_languages.is_empty() or audio_track_id != -1: return
+	if _clone_applied or _track_choices.has("audio") or _disc_tracks.has("audio"): return
+	var script := "zh_Hans" if I18n.language == "zh" else I18n.language
+	var audio := TrackLanguage.pick(_raw_tracks("audio"), track_languages, _subtitle_language, script)
+	if audio > 0 and set_audio_options(audio, audio_volume, audio_muted):
+		Log.record("track_language", {"channel": "audio", "session_id": media.session_id})
 
 func audio_timing_key() -> String: return _audio_timing_key
 
@@ -2747,13 +2765,21 @@ func set_subtitle_auto_load(enabled: bool) -> void:
 
 func _auto_select_subtitle() -> void:
 	if not subtitle_auto_load or not _subtitle_auto_pending or _track_restore.has("subtitle"): return
+	var target := "zh_Hans" if I18n.language == "zh" else I18n.language
+	if _remember_file and not track_languages.is_empty() and not _track_choices.has("subtitle"):
+		var subtitle := TrackLanguage.pick(subtitle_tracks(), track_languages, _subtitle_language, target)
+		if subtitle > 0:
+			if set_subtitle_track(subtitle, false):
+				_subtitle_auto_pending = false
+				Log.record("track_language", {"channel": "subtitle", "session_id": media.session_id})
+			return # Retry a rejected selection before considering unrelated sidecars.
 	var stems: Array[String] = [_layout_basename.get_basename().to_lower()]
 	# DLNA display titles can differ from the media filename; history keeps the original URI.
 	if local_uri.begins_with("http://") or local_uri.begins_with("https://") or local_uri.begins_with("smb://") \
 		or local_uri.begins_with("file://") or local_uri.begins_with("cloud://"):
 		var original := _subtitle_filename(local_uri).get_basename()
 		if not original.is_empty() and not stems.has(original): stems.append(original)
-	# Exact filenames win over language preferences; SRT, then ASS remain first.
+	# Without a preferred match, exact filenames win over the interface language.
 	var extensions := ["srt", "ass", "ssa", "vtt", "smi", "sami", "sub"]
 	for extension in extensions:
 		for track in subtitle_tracks():
@@ -2771,7 +2797,6 @@ func _auto_select_subtitle() -> void:
 		return
 	# Unlabelled tracks stay available for manual selection. Prefer an explicit Chinese
 	# script over generic zh, without treating Simplified and Traditional as equivalent.
-	var target := "zh_Hans" if I18n.language == "zh" else I18n.language
 	var selected := 0
 	var best_rank := 0
 	var best_format := extensions.size()
@@ -3983,6 +4008,20 @@ func _check_playback_stall(now_ms: int) -> void:
 	var verdict := _stall_watch.observe(active, float(position) if position.is_valid_float() else NAN, now_ms)
 	if verdict == StallWatch.NONE: return
 	var at := int(float(position) * 1000.0)
+	# A network source with nothing buffered is waiting for bytes (a drive sending 70 KB/s
+	# for a 3 MB/s film). Reopening throws away what did arrive and "stuck" names the wrong cause:
+	# give it the buffering wait at this spot, then say the data did not come.
+	if _output_starving(_wait_timeout_reading(now_ms)):
+		_stall_watch.forget()
+		if _starved_stall[0] != media.session_id or _starved_stall[1] != at: _starved_stall = [media.session_id, at, now_ms]
+		Log.record("mpv_playback_stall", {"session_id": media.session_id, "position_ms": at, "layer": _layer_session,
+			"decoder": media.decoder, "verdict": "starving", "waited_ms": now_ms - int(_starved_stall[2])})
+		if now_ms - int(_starved_stall[2]) < OUTPUT_TIMEOUT_MS: return
+		_starved_stall = [0, 0, 0]
+		var starved: int = media.session_id
+		_on_error(starved, JSON.stringify({"code": "MPV_BUFFER_TIMEOUT", "stage": "reading"}))
+		if platform: platform.close_mpv_video(starved)
+		return
 	Log.record("mpv_playback_stall", {"session_id": media.session_id, "position_ms": at, "layer": _layer_session,
 		"decoder": media.decoder, "audio_pts_us": details.get("audio_pts_us", null), "verdict": verdict})
 	if verdict == StallWatch.RECOVER:
@@ -5063,7 +5102,7 @@ func toggle_pip_slot(slot: int, head: Transform3D) -> void:
 ## grading and filters); anything else stays in the eye buffers.
 func _fisheye_layer_config() -> bool:
 	return geometry == Geometry.Geometry.FISHEYE and not _fisheye_failed and layer_enabled and video_layer != null \
-		and video_layer.available() and video_layer.supports(Geometry.Geometry.HALF_EQUIRECT, false) \
+		and video_layer.available() and video_layer.supports_surface(self, Geometry.Geometry.HALF_EQUIRECT) \
 		and not alpha_requested and not depth_requested and not chroma.wanted() and _fisheye_packed_layer() and (_fisheye_quality() or video_layer.grades(color_grade)) \
 		and int(media.format.get("source_rotation_degrees", 0)) == 0 and PlatformMethods.supports(platform, "remap_layer_fisheye")
 
@@ -5238,8 +5277,7 @@ func _chroma_layer_config() -> bool:
 	if not pip.video_windows().is_empty(): return false
 	if not layer_enabled or video_layer == null or not video_layer.available(): return false
 	var layer_geometry := Geometry.Geometry.HALF_EQUIRECT if geometry == Geometry.Geometry.FISHEYE else geometry
-	var curved := geometry == Geometry.Geometry.FLAT and screen_curve > 0.0
-	if not cylinder_layer_compatible() or not video_layer.supports(layer_geometry, curved): return false
+	if not video_layer.supports_surface(self, layer_geometry): return false
 	if active_mirror() != Vector2i.ZERO or not is_zero_approx(screen_rotation) or int(media.format.get("source_rotation_degrees", 0)) != 0: return false
 	return PlatformMethods.supports(platform, "draw_layer_chroma")
 
@@ -5319,12 +5357,20 @@ func _chroma_fail(stage: String, size: Vector2i) -> bool:
 	DiagnosticLog.record("chroma_picture_failed", {"stage": stage, "size": [size.x, size.y]})
 	return false
 
+## A feather mask over the camera feed requires the same destination alpha
+## blending as AI passthrough. Some runtimes advertise it but fail to preserve
+## the mask. Follow the platform policy there and fade the movie itself.
+func _feather_needs_eye_buffer() -> bool:
+	return _screen_over_passthrough and _screen_edge.w > 0.0 and geometry == Geometry.Geometry.FLAT \
+		and not (_layer_alpha_allowed and video_layer != null and video_layer.alpha_blend) \
+		and not alpha_wanted() and not chroma.wanted() and (passthrough_window == null or not passthrough_window.on())
+
 func _layer_presentation() -> bool:
 	if _stream_mesh_active(): return false
-	# Do not interrupt a native recording when a background change or mask failure
-	# requires sampled PiP edges. Such windows wait hidden until the recording ends.
-	var pip_ready := pip.video_windows().is_empty() or pip.compositor.direct_compatible() \
-		or (_layer_session and not captures.recording.is_empty())
+	# A recording owns its decoder session. Defer sampled edges until it ends.
+	var recording := _layer_session and not captures.recording.is_empty()
+	if not recording and _feather_needs_eye_buffer(): return false
+	var pip_ready := pip.video_windows().is_empty() or pip.compositor.direct_compatible() or recording
 	return pip_ready and layer_enabled and video_layer != null and (not alpha_requested or _layer_alpha()) and not depth_requested and not packed_file and not chroma.wanted() \
 		and video_layer.capacity() >= (2 if stereo_sbs else 1) + 1 \
 		and (local_uri.is_empty() or local_uri != _layer_blocked_uri) \
@@ -5334,7 +5380,7 @@ func _layer_presentation() -> bool:
 ## _layer_presentation() term by term, for the exported log when a layer session falls back.
 func _layer_presentation_terms() -> Dictionary:
 	return {"stream_mesh": _stream_mesh_active(), "pip_windows": pip.video_windows().size(),
-		"pip_direct": pip.compositor.direct_compatible(), "layer_enabled": layer_enabled,
+		"pip_direct": pip.compositor.direct_compatible(), "layer_enabled": layer_enabled, "feather_eye_buffer": _feather_needs_eye_buffer(),
 		"alpha": alpha_requested, "layer_alpha": alpha_requested and _layer_alpha(), "depth": depth_requested,
 		"packed": packed_file, "chroma": chroma.wanted(), "capacity": video_layer.capacity() if video_layer else -1, "stereo": stereo_sbs,
 		"blocked_uri": not local_uri.is_empty() and local_uri == _layer_blocked_uri,
@@ -5349,7 +5395,7 @@ var _layer_return_refused := ""
 func _layer_return_key() -> String:
 	return str([local_uri, color_grade.snapshot(), alpha_requested, depth_requested, stereo_sbs, top_bottom,
 		geometry, screen_curve, screen_rotation, active_mirror(), packed_file, chroma.wanted(), layer_enabled, pip.video_windows().size(), hdr_to_sdr_mode(),
-		picture_quality])
+		picture_quality, _feather_needs_eye_buffer()])
 
 ## Alpha may stay on the layer: allowed by the platform, and the runtime blends layers by the mask
 ## (XR_FB_composition_layer_alpha_blend). Without that blend the video layer would show uncut, so
@@ -5365,6 +5411,7 @@ func layer_block_reason() -> String:
 	if not pip.video_windows().is_empty(): return "pip"
 	if video_layer == null or not video_layer.available(): return "xr"
 	if chroma.wanted(): return "chroma"
+	if _feather_needs_eye_buffer(): return "feather"
 	# Alpha itself blocks the layer only where it may not use it; otherwise name the real blocker.
 	if alpha_requested and not _layer_alpha_allowed: return "alpha"
 	if alpha_requested and not video_layer.alpha_blend: return "blend" # runtime without XR_FB_composition_layer_alpha_blend
@@ -5836,6 +5883,8 @@ func picture_quality_blocker() -> String:
 ## by Godot's own frames: that needs the runtime's display times, not its latches.
 func picture_interpolation_blocker() -> String:
 	if QiyuController.sharp: return "sharp"
+	# Both the decoder copy and stereo-pair interpolation draw to compositor layers.
+	if not _layer_session and _feather_needs_eye_buffer(): return "mode"
 	if depth_requested: return _pair_interpolation_blocker()
 	# Anime4K works on each frame as it comes; the pictures in between would run its networks every refresh.
 	if _anime4k_running(): return "anime4k"
@@ -5936,6 +5985,7 @@ var alpha_copy_packed := false
 ## user asked for it at any size, 4K too, with the frame rate it costs; 2026-11-21).
 func picture_quality_available(uri: String = "") -> bool:
 	if uri.is_empty(): uri = local_uri
+	if not _layer_session and _feather_needs_eye_buffer() and not _eye_quality_possible(): return false
 	return picture_quality_supported() and (not alpha_requested or (not alpha_copy_packed if _layer_alpha() else _eye_quality_possible())) \
 		and (not depth_requested or (_eye_quality_possible() and PlatformMethods.supports(platform, "enhance_layer_texture"))) \
 		and not packed_file and not chroma.wanted() \
@@ -6221,7 +6271,7 @@ func _update_layer() -> void:
 	_sync_window_mask(origin, masked)
 	# Reserve main eyes and subtitles/masks before allocating complete PiP eye pairs.
 	var main_layers := 0
-	if _layer_session or _layer_seek_hold or _frame_picture or _fisheye_picture or _chroma_picture or _binding.warped:
+	if _layer_session or _layer_seek_hold or _frame_picture or _fisheye_picture or _chroma_picture or (_binding.warped and not _feather_needs_eye_buffer()):
 		main_layers = 2 if stereo_sbs or _binding.warped else 1
 	if _processed_picture: main_layers = pip.compositor.main_eyes
 	# Menu providers have already been reserved by main. A tight runtime budget drops
@@ -6231,7 +6281,9 @@ func _update_layer() -> void:
 		_subtitle_on_layer = false; _flat_subtitle_on_layer = false
 	var pip_layers: Array = pip.compositor.prepare(origin, main_layers + extras.size()) if pip.active() else []
 	extras.append_array(pip_layers)
-	var shown := (_layer_session or _layer_seek_hold) and media.accepts(media.session_id) \
+	# A late projection change can precede the decoder reopen, including during a seek hold.
+	var shown := (_layer_session or _layer_seek_hold) and not video_layer.video_requires_eye_buffer(geometry) \
+		and media.accepts(media.session_id) \
 		and (media.frame_counter > 0 or _layer_seek_hold) \
 		and media.state != "failed" and origin != null \
 		and video_layer.show(self, origin, VideoLayer.SURFACE, layer_size, -1, Vector2.ZERO, Vector4(0, 0, 1, 1),
@@ -6275,7 +6327,7 @@ func _update_layer() -> void:
 
 ## Eye-buffer video fades directly. An opaque compositor video behind a rendered
 ## scene fades by leaving part of that scene in the eye buffer. Over passthrough
-## the eye buffer is already clear and the video itself needs a compositor mask.
+## the eye buffer is already clear, so the video needs its own mask or shader.
 func set_screen_style(edge: Vector2, over_passthrough: bool = false) -> void:
 	if not material or not _hole_material: return
 	var parameters := Vector4.ZERO
@@ -6302,10 +6354,10 @@ func _sync_window_mask(origin: XROrigin3D, alpha_masked: bool) -> void:
 		_uploaded_screen_edge = Vector4.ZERO
 	var wanted: bool = window != null and window.on() and origin != null and not alpha_masked and window.rect.has_area() \
 		and window.valid_for(self)
-	# The same slot belongs to the portrait mask and the passthrough window
-	# first. VideoLayer.show() adds the optional mask only if all eyes,
-	# subtitles and PiP overlays already fit. Never reopen for a screen style.
+	# Portrait and the passthrough window take priority. Do not submit a
+	# disabled feather mask even while recording or leaving the decoder layer.
 	if _screen_over_passthrough and _screen_edge != Vector4.ZERO and origin != null and video_layer.alpha_blend \
+			and not _feather_needs_eye_buffer() \
 			and geometry == Geometry.Geometry.FLAT and not alpha_masked and not alpha_requested and not chroma.wanted() \
 			and (window == null or not window.on()) and (_layer_session or _layer_seek_hold or _frame_picture or _binding.warped):
 		_window_mask_revision = -1
@@ -6416,6 +6468,7 @@ func _alpha_probe_layers(origin: XROrigin3D, layer_size: Vector2, extras: Array)
 func _subtitle_layer_extras(origin: XROrigin3D) -> Array:
 	_subtitle_on_layer = false
 	_flat_subtitle_on_layer = false
+	if not _layer_session and not _layer_seek_hold and _feather_needs_eye_buffer(): return []
 	if depth_subtitles_below():
 		_sync_depth_subtitles()
 		var extras: Array = _depth_subtitles.layer_extras(origin)
@@ -6577,7 +6630,7 @@ func _show_depth_picture(origin: XROrigin3D, extras: Array = []) -> bool:
 	var ticket := _binding.ticket
 	var quality := _quality_wanted() and PlatformMethods.supports(platform, "enhance_layer_texture") \
 		and _depth_quality_failed != media.session_id
-	if not _binding.warped or geometry != Geometry.Geometry.FLAT or not video_layer.available() \
+	if not _binding.warped or geometry != Geometry.Geometry.FLAT or _feather_needs_eye_buffer() or not video_layer.available() \
 		or not video_layer.supports_surface(self) or not (quality or video_layer.grades(color_grade)) \
 		or not PlatformMethods.supports(platform, "copy_layer_texture"):
 		return false
@@ -6816,7 +6869,7 @@ func _stop_pair_interpolation() -> void:
 ## frame being sampled into both eye buffers every display frame. Same presentation rules as the surface.
 func _frame_picture_wanted() -> bool:
 	var ticket := _binding.ticket
-	return not _frame_picture_failed and not ticket.is_empty() and not _binding.layer and not _binding.warped \
+	return not _frame_picture_failed and not ticket.is_empty() and not _binding.layer and not _binding.warped and not _feather_needs_eye_buffer() \
 		and int(ticket.get("session_id", 0)) == media.session_id and media.state != "failed" \
 		and str(ticket.get("color_target", "")) != "external" and int(ticket.get("color_texture_id", 0)) > 0 \
 		and not local_uri.is_empty() and (local_uri == _layer_blocked_uri or (_cast_frame_copy and cast_token > 0)) \

@@ -41,6 +41,26 @@ var space: PhysicsDirectSpaceState3D
 
 func _initialize() -> void:
 	var paths := OS.get_cmdline_user_args()
+	# Replace only the outdoor mesh in installed rooms, keeping their imported
+	# textures, baked furniture, interactive nodes and clearance maps intact.
+	if paths.size() > 1 and paths[0] == "--landscapes":
+		for id in paths.slice(1):
+			var path := "res://environments/magic_cottage/skins/%s/room.res" % id
+			var source := load(path) as PackedScene
+			if not source:
+				quit(1)
+				return
+			hall = source.instantiate()
+			hall.get_node("Landscape").free()
+			skin = {"name": id}
+			var updated := PackedScene.new()
+			if not add_landscape() or updated.pack(hall) != OK or ResourceSaver.save(updated, path, ResourceSaver.FLAG_COMPRESS) != OK:
+				push_error("Landscape rebuild failed: " + id)
+				quit(1)
+				return
+			hall.free()
+		quit()
+		return
 	if paths.size() > 2: skin = JSON.parse_string(FileAccess.get_file_as_string(paths[2]))
 	if paths[0].ends_with(".res") or paths[0].ends_with(".tres"):
 		hall = (load(paths[0]) as PackedScene).instantiate()
@@ -100,8 +120,8 @@ func _pack(destination: String) -> void:
 	hall.free()
 	quit(err)
 
-## Build the distant scenery offline. A single indexed, unlit surface replaces all
-## three opaque windows. Share corners only when their baked colours match.
+## Build the distant scenery offline. Only moving pieces pay for animation
+## attributes. They share a second opaque surface with no texture fetches.
 func add_landscape() -> bool:
 	var directory: String = get_script().resource_path.get_base_dir().path_join("concepts")
 	var kit = load(directory.path_join("room_kit.gd")).new()
@@ -110,20 +130,60 @@ func add_landscape() -> bool:
 		push_error("Cannot load landscape for " + skin.name)
 		return false
 	script.new().build_landscape(kit)
+	if skin.name in ["captains_cabin","sun_temple","tree_house","scholar_studio","snow_cabin"]:
+		# Stars share the existing opaque surface. Store offsets about their
+		# centres in colour so the daytime triangles collapse to a point.
+		var stars := RandomNumberGenerator.new()
+		stars.seed = hash(skin.name)
+		kit.layer = 4
+		for i in 165:
+			var p := Vector3(0,stars.randf_range(.14,.81),-1.).rotated(Vector3.UP,stars.randf_range(-1.84,1.84))*53.
+			var radius := stars.randf_range(.044,.109)
+			var side := Vector3.RIGHT*radius
+			var top := Vector3.UP*radius
+			kit.tri_colors(p-side,p+side,p+top,Color(0,.5,radius*8.),Color(1,.5,radius*8.),Color(.5,1,radius*8.))
+	if kit.tags.size() * 3 != kit.vertices.size():
+		push_error("Missing landscape triangle tags in " + skin.name)
+		return false
+	var mesh := ArrayMesh.new()
+	for moving in [false, true]:
+		if not add_outdoor_surface(mesh, kit, moving): return false
+	var item := MeshInstance3D.new()
+	item.name = "Landscape"
+	item.mesh = mesh
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hall.add_child(item)
+	item.owner = hall
+	return true
+
+func add_outdoor_surface(mesh: ArrayMesh, kit, moving: bool) -> bool:
 	var points := PackedVector3Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
 	var shared := {}
-	for i in kit.vertices.size():
-		var v: Vector3 = kit.vertices[i]
-		var color: Color = kit.colors[i]
-		var key := Vector4(v.x, v.y, v.z, color.to_rgba32() >> 8)
-		if not shared.has(key):
-			shared[key] = points.size()
-			points.append(v)
-			colors.append(color)
-		indices.append(shared[key])
+	for tri in kit.tags.size():
+		var tag: Vector4 = kit.tags[tri]
+		if moving != (tag.x != 0.): continue
+		if not moving: tag.y = kit.colors[tri * 3].a
+		# Two sides of the same joint can have different pivots or phases.
+		if not shared.has(tag): shared[tag] = {}
+		var corners: Dictionary = shared[tag]
+		for i in range(tri * 3, tri * 3 + 3):
+			var v: Vector3 = kit.vertices[i]
+			var color: Color = kit.colors[i]
+			var key := Vector4(v.x, v.y, v.z, color.to_rgba32() >> 8)
+			if not corners.has(key):
+				corners[key] = points.size()
+				points.append(v)
+				colors.append(color)
+				if moving:
+					uv.append(Vector2(tag.x, tag.y))
+					uv2.append(Vector2(tag.z, tag.w))
+			indices.append(corners[key])
 	if indices.is_empty():
+		if moving: return true
 		push_error("Empty landscape")
 		return false
 	var arrays := []
@@ -131,21 +191,34 @@ func add_landscape() -> bool:
 	arrays[Mesh.ARRAY_VERTEX] = points
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = indices
-	var paint := StandardMaterial3D.new()
-	paint.resource_name = "landscape"
-	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.vertex_color_use_as_albedo = true
-	paint.vertex_color_is_srgb = true
-	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var mesh := ArrayMesh.new()
+	var material: Material
+	if moving:
+		arrays[Mesh.ARRAY_TEX_UV] = uv
+		arrays[Mesh.ARRAY_TEX_UV2] = uv2
+		var animated := ShaderMaterial.new()
+		animated.shader = load("res://environments/magic_cottage/motion/%s.gdshader" % skin.name)
+		if not animated.shader: return false
+		animated.resource_name = "landscape_motion"
+		material = animated
+	elif not skin.get("master", false) and skin.name != "attic":
+		var paint := ShaderMaterial.new()
+		paint.resource_name = "vista"
+		paint.shader = load("res://environments/magic_cottage/vistas/relief.gdshader")
+		var fields := load("res://environments/magic_cottage/vistas/relief.png") as Texture2D
+		if not paint.shader or not fields: return false
+		paint.set_shader_parameter("fields", fields)
+		material = paint
+	else:
+		var paint := StandardMaterial3D.new()
+		paint.resource_name = "landscape"
+		paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		paint.vertex_color_use_as_albedo = true
+		paint.vertex_color_is_srgb = true
+		paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+		material = paint
+	print(skin.name, " ", material.resource_name, " vertices ", points.size(), " triangles ", indices.size() / 3)
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, paint)
-	var item := MeshInstance3D.new()
-	item.name = "Landscape"
-	item.mesh = mesh
-	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	hall.add_child(item)
-	item.owner = hall
+	mesh.surface_set_material(mesh.get_surface_count() - 1, material)
 	return true
 
 ## How far each patch of the front wall reaches into the room (see film_screen.gd front_depth).

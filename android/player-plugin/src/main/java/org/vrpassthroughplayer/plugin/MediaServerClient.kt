@@ -227,7 +227,10 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                 throw when {
                     e is MediaServerFailure -> e
                     sendServerCredentials -> MediaServerFailure("Server unavailable", transportError = e.javaClass.simpleName)
-                    else -> RemoteMediaHttp.transportFailure(e)
+                    // ZEZVZYXJ: the server sent the video to another host and that host never answered.
+                    // Say which kind of host and how reaching it failed, never the address.
+                    else -> RemoteMediaHttp.transportFailure(e).let { MediaServerFailure(it.code, transportError = it.transportError,
+                        redirect = redirectKind(redirects, uri, target), redirectHost = MediaServerConnectTrace.hostKind(target.host)) }
                 }
             }
         }

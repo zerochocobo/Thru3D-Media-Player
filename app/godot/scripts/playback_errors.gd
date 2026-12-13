@@ -42,6 +42,7 @@ const REASONS := {
 	"disc_incomplete": "The DVD folder is incomplete. Play its VOB files instead.",
 	"bluray_incomplete": "The Blu-ray folder is incomplete. Play the M2TS files in its STREAM folder instead.",
 	"network_timeout": "Reading media timed out.",
+	"server_timeout": "The media server did not respond in time. Check the server and try again.",
 	"tls_failed": "Cannot verify the media server's certificate. Check its HTTPS configuration.",
 	"sender_local_address": "The video's segment addresses point to the sending device itself, which this headset cannot reach. Turn off the sender's proxy or cast a direct link.",
 	"host_not_found": "The media server could not be found.",

@@ -83,7 +83,15 @@ internal class HttpRangeStreamSource(
             MediaServerConnectTrace.hostKind(link.url.host) + "); reading it through the media server") }
         viaServer = true
         link = server
-        probeSize(0)
+        val served = probeSize(0)
+        // the library entry was a one-byte placeholder for an address only the remote host serves.
+        // No video is this small; what failed is still the remote address.
+        if (served in 0..PLACEHOLDER_BYTES) {
+            takeFirstBody()?.let(::release)
+            runCatching { android.util.Log.i("QuestPlayer", "Media server holds a $served-byte placeholder for the remote address") }
+            throw error
+        }
+        served
     }
     private fun probeSize(end: Long): Long {
         val c = open(link, "bytes=0-$end")
@@ -234,6 +242,7 @@ internal class HttpRangeStreamSource(
         private val SAFE_CONTENT_RANGE = Regex("bytes [0-9]{1,19}-[0-9]{1,19}/[0-9]{1,19}")
         /** Answers from something in front of the media that could not reach it. */
         private val GATEWAY_STATUSES = setOf(502, 503, 504)
+        private const val PLACEHOLDER_BYTES = 1024L
         fun remote(uri: URI): HttpRangeStreamSource = HttpRangeStreamSource(
             // No saved account or token belongs to a standalone remote URL.
             MediaServerAccount("remote", "Remote", "http://127.0.0.1", "")) {

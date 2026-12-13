@@ -28,6 +28,7 @@ func _process(delta: float) -> void:
 	online.tick(delta)
 
 func _draw() -> void:
+	if _confirm_detail and not _same_splat_photo(_state): _confirm_detail = false
 	if _adjustment == "bar_transparency": super._draw(); return
 	if online.opened:
 		_clear_layout(); online.draw(); _finish_surface_layout(); return
@@ -39,6 +40,7 @@ func _set_subtitle_detail(group: String) -> void:
 	super._set_subtitle_detail(group)
 
 func dismiss() -> void:
+	_confirm_detail = false
 	online.hide()
 	super.dismiss()
 
@@ -105,6 +107,12 @@ const PHOTO_LAYOUT := 415
 const PHOTO_RETURN := 416
 const PHOTO_SHUFFLE := 417
 const PHOTO_PORTRAIT := 418
+const PHOTO_SPLAT := 986099
+const PHOTO_SPLAT_DETAIL := 986100
+const PHOTO_SPLAT_CONFIRM := 986101
+const PHOTO_SPLAT_CANCEL := 986102
+var _confirm_detail := false
+var _confirm_photo := []
 const PHOTO_SPATIAL := 419
 const PHOTO_AUDIO := 430
 const PHOTO_STATIC := 432
@@ -216,6 +224,7 @@ func _draw_depth() -> void:
 
 func _reset_navigation() -> void:
 	super._reset_navigation()
+	_confirm_detail = false
 	_gallery_open = false
 	_layout_open = false
 	_wall_rows_open = false
@@ -223,6 +232,10 @@ func _reset_navigation() -> void:
 	_scenery_open = false
 
 func navigate_back() -> bool:
+	if _confirm_detail:
+		_confirm_detail = false
+		refresh()
+		return true
 	if online.back(): return true
 	if has_pointer_capture() or not choices.opened.is_empty(): return super.navigate_back()
 	if _scenery_open: _scenery_open = false
@@ -278,14 +291,19 @@ func refresh_values() -> void:
 			_update_highlights()
 		return
 	if latest != _state:
+		var cutout_changed: bool = latest.get("splat_available", false) and latest.get("portrait_enabled", false) != _state.get("portrait_enabled", false)
 		var old_layout := _state.duplicate()
 		var new_layout := latest.duplicate()
+		for layout in [old_layout,new_layout]:
+			var detail: Dictionary = layout.get("splat_model", {}).duplicate()
+			detail.erase("percent")
+			layout["splat_model"] = detail
 		# The music clock is not drawn here. Its regular updates must not rebuild
 		# photo buttons and clear the ray hover, pointer dot and tooltip.
 		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "loading_caption", "audio_storage", "audio_position", "audio_duration", "screen_rotation"]:
 			old_layout.erase(key); new_layout.erase(key)
 		_state = latest
-		if old_layout != new_layout:
+		if cutout_changed or old_layout != new_layout:
 			_draw()
 		else:
 			_refresh_depth()
@@ -315,6 +333,41 @@ func _bar_action_x(target: int) -> float:
 	return {PHOTO_AUDIO:-0.56 if _bar_has_return() else -0.42,PHOTO_LAYOUT:-0.28,PHOTO_RETURN:-0.42,
 		107:-0.14,100:0.0,108:0.14,FAVORITE:0.28,PHOTO_SCENERY:0.42,PHOTO_SHUFFLE:0.42,
 		PHOTO_ONLINE:online_x,PHOTO_SAVE:online_x + (0.14 if OnlinePanorama.AVAILABLE else 0.0)}.get(target,0.0)
+
+func _splat_photo(state: Dictionary) -> Array:
+	return [state.get("source_uri", ""), state.get("index", -1), state.get("portrait_enabled", false)]
+
+func _same_splat_photo(state: Dictionary) -> bool:
+	return state.get("splat_available", false) and not state.get("splat_requested", false) \
+		and _confirm_photo == _splat_photo(state) and state.get("splat_model", {}).get("state", "ready") != "ready"
+
+func _draw_splat_controls() -> void:
+	var active: bool = _state.get("splat_requested", false)
+	_status = _label(_fitted_photo_status(), Vector3(-.16, -.075, .004), 15)
+	_status.modulate = UiTheme.color("text") if _confirm_detail or active else MUTED
+	if not active and not _state.get("splat_available", false): return
+	var detail: Dictionary = _state.get("splat_model", {})
+	var cutout: bool = _state.get("portrait_enabled", false)
+	var left := Vector2(.20, -.075)
+	var right := Vector2(.30, -.075)
+	if _confirm_detail:
+		_round(PHOTO_SPLAT_CONFIRM, "check", left, .065, true, true, I18n.t("Download & convert"))
+		_round(PHOTO_SPLAT_CANCEL, "close", right, .065, true, false, I18n.t("Cancel"))
+		return
+	if active:
+		var downloading: bool = detail.get("state") == "loading"
+		_round(PHOTO_SPLAT_CANCEL, "close", left if detail.get("detail", false) else right, .065,
+			true, true, I18n.t("Cancel download" if downloading else "Cancel conversion"))
+		return
+	var person_tip := I18n.t("Create a 3D portrait without the background" if cutout else "Create a 3D portrait with more depth and keep the background")
+	if not detail.is_empty():
+		var needs_download: bool = detail.state != "ready"
+		if needs_download: person_tip += "\n" + I18n.t("First use requires a %s MB download") % detail.size
+		_round(PHOTO_SPLAT_DETAIL, "download" if needs_download else "quality", left, .065, true, false, person_tip)
+		if cutout: return
+	# Hosts without the optional inference method can still use the existing matte.
+	_round(PHOTO_SPLAT, "cube", right, .065, true, false,
+		person_tip if cutout else I18n.t("Turn the whole photo into a 3D model without a download"))
 
 func _draw_bar() -> void:
 	if _scenery_open:
@@ -353,8 +406,7 @@ func _draw_bar() -> void:
 		_depth_busy = _busy_ring(_buttons.back().node, 0.075)
 	_glyph(MODE, "view_mode", Vector2(0.41, 0.025), 0.075, has and not portrait and int(_state.get("layout", 0)) != 4, I18n.t("Image mode"))
 	_glyph(11, "settings", Vector2(0.5, 0.025), 0.075, has, I18n.t("Settings"))
-	_status = _label(_fit_title(_photo_status(), "", 0.76, 15), Vector3(-0.11, -0.075, 0.004), 15)
-	_status.modulate = MUTED
+	_draw_splat_controls()
 	_round(PHOTO_TRANSLATION, "translate", Vector2(0.4, -0.075), 0.065, has and _state.get("comic_supported", false), _state.get("translation_enabled", false), I18n.t("Comic translation"))
 	_round(PHOTO_COMIC_VOICE, "comic_voice", Vector2(0.5, -0.075), 0.065, has and _state.get("comic_supported", false), _state.get("comic_enabled", false), I18n.t("Comic reading"))
 	var has_selection: bool = has or _state.get("loading", false) or int(_state.get("count", 0)) > 0 or not str(_state.get("error", "")).is_empty()
@@ -931,6 +983,8 @@ func _translation_status() -> String:
 
 func _activate(target: int) -> void:
 	_consume_sample_control(target)
+	if _confirm_detail and target not in [PHOTO_SPLAT_CONFIRM, PHOTO_SPLAT_CANCEL]:
+		_confirm_detail = false
 	if target == 11 and section == 0:
 		_expanded_photo_group = PHOTO_PICTURE_GROUP
 	if target >= PHOTO_PICTURE_GROUP and target <= PHOTO_READING_GROUP:
@@ -1029,6 +1083,30 @@ func _activate(target: int) -> void:
 		_wall_rows_open = false
 		_layout_open = not _layout_open; _gallery_open = false; _mode_open = false; _close_depth_slider()
 		refresh(); return
+	if target == PHOTO_SPLAT_CANCEL:
+		if _confirm_detail:
+			_confirm_detail = false
+		elif _state.get("splat_requested", false):
+			action_requested.emit("photo_splat_cancel")
+		refresh(); return
+	if target in [PHOTO_SPLAT, PHOTO_SPLAT_DETAIL, PHOTO_SPLAT_CONFIRM]:
+		var detail: Dictionary = _state.get("splat_model", {})
+		if not _state.get("splat_available", false) or _state.get("splat_requested", false): return
+		if target == PHOTO_SPLAT and _state.get("portrait_enabled", false) and not detail.is_empty(): return
+		if target == PHOTO_SPLAT_CONFIRM:
+			if not _confirm_detail or not _same_splat_photo(_read_state()):
+				_confirm_detail = false
+				refresh(); return
+			_confirm_detail = false
+		elif target == PHOTO_SPLAT_DETAIL:
+			if detail.is_empty(): return
+			if detail.state != "ready":
+				_confirm_photo = _splat_photo(_state)
+				_confirm_detail = true
+				refresh(); return
+		_layout_open = false; _gallery_open = false; _mode_open = false; _close_depth_slider()
+		action_requested.emit("photo_splat" if target == PHOTO_SPLAT else "photo_splat_detail")
+		refresh(); return
 	if target == PHOTO_PORTRAIT:
 		_layout_open = false; _gallery_open = false; _mode_open = false; _close_depth_slider()
 		action_requested.emit("photo_portrait"); refresh(); return
@@ -1098,10 +1176,17 @@ func _inspect_tip() -> String:
 func _fitted_photo_status() -> String:
 	if _adjustment == "comic_translation": return _fit_title(_translation_status(), "", 0.78, TEXT_AUX)
 	if _adjustment == "comic_voice": return _fit_title(_photo_status(), "", 0.94, TEXT_AUX)
-	if section == 0 and _adjustment.is_empty() and not _scenery_open: return _fit_title(_photo_status(), "", 0.76, 15)
+	if section == 0 and _adjustment.is_empty() and not _scenery_open: return _fit_title(_photo_status(), "", .63, 15)
 	return _photo_status()
 
 func _photo_status() -> String:
+	var detail: Dictionary = _state.get("splat_model", {})
+	if _confirm_detail: return I18n.t("Portrait model (%s MB) · Select the checkmark to download and convert") % detail.size
+	if _state.get("splat_requested", false):
+		if detail.get("detail", false) and detail.state == "loading":
+			return I18n.t("Downloading portrait model… %s") % ("%d%%" % int(detail.percent))
+		var portrait: bool = detail.get("detail", false) or _state.get("portrait_enabled", false)
+		return I18n.t("Creating 3D portrait model…" if portrait else "Creating 3D scene model…")
 	if not str(_state.get("background_notice","")).is_empty(): return I18n.t(str(_state.background_notice))
 	if _adjustment == "comic_translation" or (_adjustment != "comic_voice" and _state.get("translation_enabled", false)):
 		return _translation_status()

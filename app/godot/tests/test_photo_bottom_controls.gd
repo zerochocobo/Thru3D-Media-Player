@@ -1,5 +1,7 @@
 extends SceneTree
 const Controls := preload("res://scripts/photo_magazine_controls.gd")
+const RayMenu := preload("res://scripts/ray_menu.gd")
+const Gaze := preload("res://scripts/gaze_pinch.gd")
 const Geometry := preload("res://scripts/video_geometry.gd")
 const I18n := preload("res://scripts/i18n.gd")
 var checks := 0
@@ -13,6 +15,7 @@ class Harness extends "res://scripts/main.gd":
 	var rays := {}
 	func _ray(hand: String) -> Variant: return rays.get(hand)
 	func _input_focused() -> bool: return true
+	func _head_tracked() -> bool: return true
 	func _controller_allowed(_hand: String) -> bool: return true
 
 func _initialize() -> void: run.call_deferred()
@@ -100,6 +103,106 @@ func visibility_checks() -> void:
 			app.photo.gallery.return_focus(); app.photo.gallery._process(1.0); controls.sync()
 			check(not controls.visible, "Wall overview has no full-photo controls")
 
+func gaze_checks() -> void:
+	await open_photo(0)
+	aim(app.photo.panel.global_position); reveal()
+	for distance in [1.5, 3.0, 6.0]:
+		for zoom in [1.0, 1.7]:
+			app.photo.set_hand_scale(zoom)
+			app.photo.set_flat_world_pose(app.xr_camera.global_transform * Transform3D(Basis.IDENTITY, Vector3(0, 0, -distance)))
+			controls.sync()
+			var centre: Node3D = button(Controls.ROTATE_IMAGE).node
+			var eye: Vector3 = app.xr_camera.global_position
+			var edge := Vector3.RIGHT * Controls.DIAMETER * 0.5
+			var span := rad_to_deg((centre.to_global(edge) - eye).angle_to(centre.to_global(-edge) - eye))
+			check(absf(span - Controls.ANGLE_DEGREES) < 0.06, "Same angular button diameter at %s m, zoom %s: %s" % [distance, zoom, span])
+			edge = Vector3.UP * Controls.DIAMETER * 0.5
+			var height := rad_to_deg((centre.to_global(edge) - eye).angle_to(centre.to_global(-edge) - eye))
+			check(absf(height - span) < 0.04, "Buttons stay round at %s m, zoom %s" % [distance, zoom])
+			var next: Node3D = button(Controls.NEXT_IMAGE).node
+			var ray := aim(next.to_global(Vector3.DOWN * 0.085))
+			check(not controls.owns_ray(ray[0], ray[1]), "Controller still aims exactly")
+			RayMenu.eye_rays["right_hand"] = ray
+			var hit: Dictionary = controls.ray_hit(ray[0], ray[1])
+			check(hit.get("snapped", false) and hit.target == Controls.NEXT_IMAGE and controls.input_menu() == controls, "Gaze near the edge selects next")
+			controls.update_pointer("right_hand", ray[0], ray[1], true)
+			check(controls._hover.get("right_hand") == Controls.NEXT_IMAGE, "Snapped gaze highlights the selected button")
+			check(button(Controls.NEXT_IMAGE).hover_marks[0].visible, "Selected button has a visible rim")
+			ray = aim(next.to_global(Vector3.DOWN * 0.11))
+			RayMenu.eye_rays["right_hand"] = ray
+			check(controls.owns_ray(ray[0], ray[1]), "Gaze retains a selected button through slight drift")
+			ray = aim(centre.global_position)
+			RayMenu.eye_rays["right_hand"] = ray
+			check(controls.ray_hit(ray[0], ray[1]).get("target") == Controls.ROTATE_IMAGE, "A direct hit wins immediately")
+			ray = aim(centre.to_global(Vector3.UP * 0.135))
+			RayMenu.eye_rays["right_hand"] = ray
+			check(not controls.owns_ray(ray[0], ray[1]), "Picture edge remains available to swipe")
+			RayMenu.eye_rays.clear()
+	var target: Node3D = button(Controls.NEXT_IMAGE).node
+	app._grab = {"hand": "right_hand"}; controls.sync()
+	app._grab.clear(); controls.sync()
+	check(is_instance_valid(target) and target == button(Controls.NEXT_IMAGE).node, "Dragging reuses the controls")
+	var press := aim(target.to_global(Vector3.DOWN * 0.085))
+	RayMenu.eye_rays["right_hand"] = press
+	check(controls.press_pointer("right_hand", press[0], press[1], true), "Near-edge gaze pinch activates the button")
+	RayMenu.eye_rays.clear()
+	await settle()
+	check(app.photo.index == 1, "Near-edge gaze selects exactly one photo")
+	app.photo.set_hand_scale(1.0)
+
+func move_dot_checks() -> void:
+	var dot: Node3D = app.eye_move_handle
+	for layout in [0, 1, 2, 3, 4]:
+		await open_photo(layout)
+		var hand := "right_hand" if layout % 2 == 0 else "left_hand"
+		aim(app.photo.panel.global_position, hand); reveal()
+		app._update_eye_move_handle()
+		check(not dot.visible, "Controllers keep grip movement without a dot")
+		app.gaze_pinch._driving[hand] = true
+		app._update_eye_move_handle()
+		check(dot.visible and dot.menu == controls, "Gaze offers the full-photo dot in layout %d" % layout)
+		if not dot.visible: return
+		var low: float = -Controls.ROW_GAP if layout == 4 else 0.0
+		check(dot.local.y < low - Controls.DIAMETER and dot.local.y > controls.to_local(controls.puzzle_pose().origin).y + 0.08, "Dot clears the buttons and puzzle entry")
+		var rotate := aim(button(Controls.ROTATE_IMAGE).node.global_position, hand)
+		RayMenu.eye_rays[hand] = rotate
+		app._update_eye_move_handle()
+		check(not dot.hovered(hand) and not app._eye_handle_press(hand), "A pinch on Rotate still belongs to the button")
+		var ray := aim(dot.global_position, hand)
+		RayMenu.eye_rays[hand] = ray
+		app._update_eye_move_handle()
+		check(dot.hovered(hand) and app._active_menu() == null and app._gaze_lands(hand, ray), "Dot takes a pinch outside the menu without button snap")
+		var edge := aim(controls.to_global(dot.local + Vector3.DOWN * 0.04), hand)
+		check(controls._near_photo_or_controls(edge[0], edge[1]), "Looking just below the dot keeps it visible")
+		app.rays[hand] = ray
+		var start: Vector3 = app.photo.panel.global_position
+		var point: Vector3 = ray[0] + Vector3.FORWARD * 0.4
+		var pointer: RefCounted = app.hand_pointers[hand]
+		pointer.down = true; pointer.ray = ray
+		var input := {"source":"hand", "pressed":true, "down":true, "tracked":true, "position":point}
+		app._dispatch_hand_input({hand: input})
+		check(app.interface_move.capture.get("photo_dot", false) and app.photo_hands.owners.is_empty() and not app.photo.gallery.has_capture(), "Only the picture move takes the pinch")
+		input.pressed = false
+		var lock := {"origin":ray[0], "direction":ray[1], "point":point}
+		for step in [0.05, 0.10]:
+			input.position = point + (Vector3.FORWARD if layout == 1 else Vector3.RIGHT) * step
+			pointer.ray = Gaze.drag_ray(lock, input.position, 1.0)
+			app.rays[hand] = pointer.ray
+			app._dispatch_hand_input({hand: input})
+			app._update_interface_move(); app._update_eye_move_handle()
+		var moved: Vector3 = app.photo.panel.global_position
+		check(moved.z < start.z - 0.05 if layout == 1 else moved.x > start.x + 0.05, "Hand moves the picture in layout %d" % layout)
+		check(dot.held and dot.global_position.is_equal_approx(controls.to_global(dot.local)), "The dot follows the photo")
+		pointer.down = false
+		app._update_eye_move_handle()
+		check(app.interface_move.capture.is_empty() and app.photo.index == 0 and not app.photo_menu.visible and not app.photo.gallery.returning, "Release neither changes pictures nor opens a menu")
+		app.rays.clear(); RayMenu.eye_rays.clear()
+		controls.sync(Time.get_ticks_msec() + Controls.LEAVE_MS + 1)
+		app._update_eye_move_handle()
+		check(not controls.visible and not dot.visible, "Dot hides with the photo controls")
+		app.gaze_pinch._driving.clear()
+		app.pinch_reach.cancel()
+
 func rotation_checks() -> void:
 	for layout in [0, 1, 2, 3, 4]:
 		await open_photo(layout)
@@ -113,7 +216,7 @@ func rotation_checks() -> void:
 				check(is_equal_approx(app.photo.screen_rotation, float((turn + 1) % 4) * 90), "Quarter turn %d in layout %d" % [turn, layout])
 				check(app.photo.panel.global_position.is_equal_approx(center) and app.photo.flat_pose.is_equal_approx(placement), "Rotation preserves exact centre and placement")
 				check(app.photo._texture == texture, "Rotation preserves decoded pixels")
-				check(controls.global_basis.orthonormalized().is_equal_approx((app.photo.global_transform * placement).basis.orthonormalized()), "Buttons remain upright in the placement plane")
+				check(controls.global_basis.x.normalized().is_equal_approx((app.photo.global_transform * placement).basis.x.normalized()), "Row stays level during photo rotation")
 				for corner in 4:
 					var point: Vector3 = controls.to_local(app.photo.panel.to_global(app.photo.screen_corner(corner)))
 					check(point.y >= 0.129, "Controls stay below the rotated image bounds")
@@ -228,6 +331,7 @@ func magazine_checks() -> void:
 			var origin: Vector3 = item.node.to_global(Vector3(0, 0, 1))
 			controls.update_pointer("right_hand", origin, -controls.global_basis.z, true)
 			check(controls._tooltip.visible and controls._tooltip.position.y + controls._tooltip.mesh.size.y * 0.5 < -Controls.ROW_GAP - 0.06, "Tooltip stays below both rows")
+			check(controls.move_dot_point().y + 0.023 < controls._tooltip.position.y - controls._tooltip.mesh.size.y * 0.5, "Tooltip clears the photo move dot")
 			var puzzle: Vector3 = controls.to_local(controls.puzzle_pose().origin)
 			check(puzzle.y + 0.04 < controls._tooltip.position.y - controls._tooltip.mesh.size.y * 0.5, "Puzzle entry stays below tooltip")
 	I18n.use("en")
@@ -244,7 +348,8 @@ func run() -> void:
 	app.set_process(false); app.photo.gallery.set_process(false); app.photo.history_enabled = false
 	app.display.preview = false; app.photo_active = true; app.player_menu = app.photo_menu
 	controls = app.photo_magazine_controls; controls.set_process(false)
-	await visibility_checks(); await rotation_checks(); await interaction_checks(); await magazine_checks()
+	await visibility_checks(); await gaze_checks(); await rotation_checks(); await interaction_checks(); await magazine_checks()
+	await move_dot_checks()
 	app.queue_free(); await process_frame
 	for failure in failures: push_error(failure)
 	print("Photo bottom controls: %d checks, %d failures" % [checks, failures.size()])

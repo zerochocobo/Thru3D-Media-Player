@@ -219,7 +219,7 @@ if ($DouyinPlaybackLog) {
 }
 if ($IncludeDiagnostics) {
     if ($null -eq $originalExportPresets) { $originalExportPresets = [IO.File]::ReadAllBytes($exportPresetsPath) }
-    $diagnosticPresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('exclude_filter="tests/*,media/*"', 'exclude_filter="tests/*"').Replace('include_filter="i18n/*.json,', 'include_filter="media/*.mp4,i18n/*.json,')
+    $diagnosticPresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('exclude_filter="tests/*,media/*', 'exclude_filter="tests/*').Replace('include_filter="input/*,i18n/*.json,', 'include_filter="media/*.mp4,input/*,i18n/*.json,')
     [IO.File]::WriteAllText($exportPresetsPath, $diagnosticPresets, [Text.UTF8Encoding]::new($false))
 }
 # Co-watch is Debug-only for now: its WebRTC library lists only debug builds, and a release export

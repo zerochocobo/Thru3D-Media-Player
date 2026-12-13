@@ -42,6 +42,17 @@ func _run() -> void:
 		check(skeleton != null and skeleton.get_bone_count() >= 26, "Fallback hand is fully rigged")
 		check(skeleton.get_child(skeleton.get_child_count() - 1) is XRHandModifier3D, "Fallback hand has tracked skeleton modifier")
 		check(visuals._has_mesh(entry.hand_fallback), "Fallback hand has skinned geometry")
+	# Space Pro keeps grip tracking when its optical hand leaves the camera.
+	for profile in ["ext/hand_interaction_ext", "microsoft/hand_interaction"]:
+		controllers[1].set_tracker_profile("/interaction_profiles/" + profile)
+		visuals.update_visibility(true)
+		var state: Dictionary = visuals.snapshot().right_hand
+		check(state.grip.tracked and not state.hand_visible and not state.controller_visible and state.controller_hidden_reason == "hand_profile", "Lost hand never becomes a controller: " + profile)
+		check(visuals.hands.left_hand.controller_gate.visible, "Hand profile suppresses only its own grip")
+	controllers[1].set_tracker_profile("/interaction_profiles/bytedance/pico4_controller")
+	visuals.update_visibility(true)
+	check(visuals.hands.right_hand.controller_gate.visible, "Switching back to a physical profile restores the controller")
+	controllers[1].set_tracker_profile("")
 	# Optical tracking wins even while emulated controller poses remain valid.
 	trackers[1].has_tracking_data = true
 	trackers[1].hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED

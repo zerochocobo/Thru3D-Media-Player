@@ -161,6 +161,36 @@ class EmbyRemoteStreamTest {
         assertEquals(listOf("film", "denied", "remote").map { "/$it/%5BGroup%5D%20Film.mkv?sign=a" }, requests.map { it.split(' ')[1] })
     }
 
+    @Test fun storageHostTheServerRedirectsToThatNeverAnswersIsNamedByKindAndCause() {
+        // ZEZVZYXJ: the server answers, its redirect points at a host nothing answers on.
+        val closedPort = java.net.ServerSocket(0).use { it.localPort }
+        Fixture { request, _, _ ->
+            val target = URI(request.split(' ')[1])
+            if (target.path.endsWith("/PlaybackInfo")) Reply(body = JSONObject().put("MediaSources", JSONArray().put(
+                JSONObject().put("Id", "local-source").put("Protocol", "File").put("SupportsDirectPlay", true))).toString().toByteArray())
+            else if (target.path.startsWith("/Videos/")) Reply(302, "Location: http://127.0.0.1:$closedPort/private-film.mkv?sign=private\r\n", byteArrayOf())
+            else Reply(404, body = byteArrayOf())
+        }.use { server -> LocalStreamServer().use { local ->
+            val account = MediaServerAccount("fixture", "Test", server.url, "private-server-token", "emby", "user1")
+            MediaServerHttp(account).use { http ->
+                val failure = assertThrows(MediaServerFailure::class.java) { http.openVideo(account.endpoint("Videos/1/stream"), "bytes=0-0") }
+                assertEquals("other_host", failure.redirect); assertEquals("loopback", failure.redirectHost)
+                assertEquals("ConnectException", failure.transportError); assertEquals(0, failure.httpStatus)
+            }
+            val library = MediaServerLibrary({ null }, { local }, { 1 }, emit = { _, _ -> }, getAccount = { account })
+            try {
+                val report = PlaybackFailure.from(assertThrows(Exception::class.java) { library.playable(MediaLibraryUri.scene(account.id, "1")) }).json()
+                val context = report.getJSONObject("media_server")
+                assertEquals("other_host", context.getString("redirect"))
+                assertEquals("loopback", context.getString("redirect_host"))
+                assertEquals("REFUSED", context.getString("redirect_transport"))
+                assertEquals("ConnectException", context.getString("redirect_exception"))
+                assertFalse(context.has("remote_host"))
+                assertFalse(report.toString().contains("private") || report.toString().contains("$closedPort"))
+            } finally { library.close() }
+        } }
+    }
+
     @Test fun httpsServerVideoFollowsAPlainHttpStorageLinkWithoutAccountHeaders() {
         val store = java.io.File.createTempFile("emby-tls", ".p12").apply { delete() }
         val password = "fixture".toCharArray()
@@ -371,6 +401,59 @@ class EmbyRemoteStreamTest {
                 } }
             }
         }
+    }
+
+    /** the server's own copy was a one-byte placeholder and the report said "unrecognized format". */
+    @Test fun aPlaceholderOnTheServerLeavesTheRemoteAddressAsTheFailure() {
+        Fixture { _, _, _ -> Reply(502, body = byteArrayOf()) }.use { media ->
+            var serverStreams = 0
+            val remote = JSONObject().put("Id", "remote-source").put("Protocol", "Http").put("IsRemote", true)
+                .put("SupportsDirectPlay", true).put("Path", media.url + "/private-film.mkv?sign=private")
+            Fixture { request, _, _ ->
+                val target = URI(request.split(' ')[1])
+                if (target.path.endsWith("/PlaybackInfo")) Reply(body = JSONObject().put("MediaSources", JSONArray().put(remote)).toString().toByteArray())
+                else if (!target.path.startsWith("/Videos/")) Reply(404, body = byteArrayOf())
+                else { serverStreams++; Reply(206, "Content-Range: bytes 0-0/1\r\n", byteArrayOf(0)) }
+            }.use { server -> LocalStreamServer().use { local ->
+                val account = MediaServerAccount("fixture", "Test", server.url, "private-server-token", "emby", "user1")
+                val library = MediaServerLibrary({ null }, { local }, { 1 }, emit = { _, _ -> }, getAccount = { account })
+                try {
+                    val report = PlaybackFailure.from(assertThrows(Exception::class.java) { library.playable(MediaLibraryUri.scene(account.id, "1")) }).json()
+                    assertEquals(502, report.getInt("http_status"))
+                    val context = report.getJSONObject("media_server")
+                    assertEquals(502, context.getInt("remote_http_status"))
+                    assertTrue(context.getBoolean("via_server"))
+                    assertEquals(1, serverStreams)
+                    assertFalse(report.toString().contains("private"))
+                } finally { library.close() }
+            } }
+        }
+    }
+
+    /** WGSAJFBQ: PlaybackInfo outlived the read timeout twice while browsing answered; the report named no cause. */
+    @Test fun playbackInfoTheServerWasSlowToAnswerIsAskedOnceMore() {
+        val source = JSONObject().put("Id", "source").put("Protocol", "File").put("Path", "/films/film.mkv").put("Container", "mkv")
+        for (slow in listOf(1, 9)) {
+            var asked = 0
+            Fixture { request, _, _ ->
+                if (URI(request.split(' ')[1]).path.endsWith("/PlaybackInfo") && asked++ < slow) Thread.sleep(700)
+                Reply(body = JSONObject().put("MediaSources", JSONArray().put(source)).toString().toByteArray())
+            }.use { server ->
+                val account = MediaServerAccount("fixture", "Test", server.url, "private-server-token", "emby", "user1")
+                MediaServerHttp(account, 2000, 250).use { http ->
+                    if (slow == 1) { EmbyClient(account, http).stream("1"); assertEquals(2, asked) }
+                    else {
+                        val failure = assertThrows(MediaServerFailure::class.java) { EmbyClient(account, http).stream("1") }
+                        assertEquals(2, asked)
+                        val report = PlaybackFailure.from(failure, "resolving").json()
+                        assertEquals("server_timeout", report.getString("reason"))
+                        assertFalse(report.toString().contains("private"))
+                    }
+                }
+            }
+        }
+        assertEquals("connection_failed", PlaybackFailure.from(MediaServerFailure("Server unavailable", transportError = "ConnectException"), "resolving").json().getString("reason"))
+        assertEquals("unknown", PlaybackFailure.from(MediaServerFailure("Server unavailable"), "resolving").json().getString("reason"))
     }
 
     @Test fun remoteAddressThePlayerCannotOpenPlaysThroughItsServer() {

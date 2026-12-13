@@ -222,7 +222,7 @@ internal class CloudStreamSource(
         private fun requestRange(offset: Long) {
             disconnect()
             var selected = currentLink()
-            var refreshed=false;var gatewayRetried=false;var busyRetries=0;var attempts=0;var timeoutRetried=false
+            var refreshed=false;var gatewayRetried=false;var linkRetries=0;var busyRetries=0;var attempts=0;var timeoutRetried=false
             val requestedEnd=minOf(rangeEnd, offset+minOf(windowBytes,size-offset)-1)
             while(true) {
                 var retry=false
@@ -285,6 +285,17 @@ internal class CloudStreamSource(
                         Thread.sleep(200);gatewayRetried=true;retry=true
                         break
                     }
+                    // the address lookup failed on name resolution or the connection, twice within
+                    // milliseconds. The network needs a moment the 200 ms above does not give it: wait and ask twice more.
+                    // ZFJGBEHZ: so does a download server that reset the connection twice within half a second.
+                    val step = request.getHeaderField("X-Thru3D-Read-Step"); val failed = request.getHeaderField("X-Thru3D-Read-Error")
+                    if (archivePacer == null && status == 502 && linkRetries < LINK_RETRY_WAITS_MS.size
+                        && (step == "link" && failed in setOf("dns", "connect", "refused", "unreachable", "network")
+                            || step == "proxy" && failed in setOf("dns", "connect", "refused", "unreachable", "reset"))) {
+                        disconnect()
+                        Thread.sleep(LINK_RETRY_WAITS_MS[linkRetries++]);retry=true
+                        break
+                    }
                     if (status !in setOf(200, 206)) {
                         throw PlaybackFailureException(PlaybackFailure.http(status).copy(sourceCode=reason,
                             cloud=readContext(request, started, attempts, offset)))
@@ -343,6 +354,8 @@ internal class CloudStreamSource(
         private class OriginSwitched : IOException("Origin ownership changed")
         const val READ_TIMEOUT_MS = 20000
         const val RETRY_READ_TIMEOUT_MS = 8000
+        /** Waits before asking again for an address the network could not fetch; shortened in tests. */
+        @Volatile internal var LINK_RETRY_WAITS_MS = longArrayOf(1000, 2000)
         val readSteps = setOf("lease", "storage", "link", "proxy", "first_part", "panic", "legacy")
         val readErrors = setOf("dns", "timeout", "canceled", "http", "tls", "connect", "refused", "unreachable", "reset", "pipe", "eof", "network", "not_found", "storage", "provider", "no_url", "other")
         /** The number a provider refused a download address with; never its message. */

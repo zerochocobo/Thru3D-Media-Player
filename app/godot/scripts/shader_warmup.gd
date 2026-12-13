@@ -7,8 +7,8 @@ extends Node
 ## A covered scene stays out of every camera and shadow pass until it is visible. Then a veil in
 ## the eye buffer (the runtime keeps showing it, steady in the room, while the app stalls) shows
 ## progress while the scene's materials are drawn a few groups per frame, each group with culling
-## widened so nothing out of view is left for later. Once a scene has warmed for this build and GPU
-## it is never covered again: the engine's own shader cache keeps the compiled programs.
+## widened so nothing out of view is left for later. Most scenes reuse a build/GPU signature.
+## Scenes with dynamic materials can request a fresh draw on each new scene instance.
 
 const I18n := preload("res://scripts/i18n.gd")
 const SECTION := "shader_warm"
@@ -39,9 +39,9 @@ var _label: Label3D
 var _alpha := 0.0
 var _primed := 0
 
-## Hides root's geometry until it is warmed; nothing happens once key has warmed on this build and GPU.
-static func cover(root: Node3D, key: String) -> void:
-	if instance != null and is_instance_valid(root): instance._cover(root, key)
+## always_draw also primes one-shot child render targets such as the beach's two shadow maps.
+static func cover(root: Node3D, key: String, always_draw := false) -> void:
+	if instance != null and is_instance_valid(root): instance._cover(root, key, always_draw)
 
 ## True while root's own warm-up still holds some of its geometry back.
 static func covering(root: Node3D) -> bool:
@@ -87,14 +87,14 @@ func forget_all() -> void:
 		settings.erase_section(SECTION)
 		if not settings_path.is_empty(): settings.save(settings_path)
 
-func _cover(root: Node3D, key: String) -> void:
-	if warmed(key): return
+func _cover(root: Node3D, key: String, always_draw := false) -> void:
+	if not always_draw and warmed(key): return
 	var index := _session_of(root)
 	var session: Dictionary
 	if index >= 0:
 		session = _sessions[index]
 	else:
-		session = {"root": root, "key": key, "groups": {}, "order": [], "done": 0, "batch": 1, "saved": {},
+		session = {"root": root, "key": key, "groups": {}, "order": [], "done": 0, "batch": 1, "saved": {}, "always_draw":always_draw,
 			"times": [], "started_us": 0, "elapsed_us": 0, "unseen": [],
 			# Off-screen pictures the scene draws itself (the attic's book pages): it is asked each step.
 			"extra": root.has_method("shader_warm_step")}
@@ -211,6 +211,10 @@ func _begin_step(session: Dictionary) -> void:
 				# Idle spell pools can reserve hundreds of overlapping sprites.
 				multis[multi.multimesh] = 0
 				multi.multimesh.visible_instance_count = 1
+			if session.always_draw:
+				var view := item.get_viewport() as SubViewport
+				if view and session.root.is_ancestor_of(view) and view.render_target_update_mode==SubViewport.UPDATE_DISABLED:
+					view.render_target_update_mode=SubViewport.UPDATE_ONCE
 			if not item.is_visible_in_tree() or _empty(item):
 				if session.unseen.size() < 16: session.unseen.append(str(item.name))
 	session.done += count

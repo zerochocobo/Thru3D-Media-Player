@@ -11,7 +11,9 @@ var rng := RandomNumberGenerator.new()
 func build_landscape(kit) -> void:
 	k = kit
 	rng.seed = 245
+	k.layer = 1
 	_vault()
+	k.layer = 0
 	_shore()
 	# The upper beds overlap behind the bench, with a cool shadow in their seams.
 	_wash(Vector3(-6.,-.5,4.2),Vector3(6.,-.5,4.2),Vector3(6.,9.,4.2),Vector3(-6.,9.,4.2),
@@ -98,6 +100,8 @@ func _crag(c: Vector3, spread: Vector3, layers: Array, colors: Array, sides := 1
 	# sedimentary beds visible as the surface passes from water to dry stone.
 	var radii := PackedFloat32Array()
 	var prev := PackedVector3Array()
+	# Keep the reflected caustic in the same draw as the wet lip of each nearby pillar.
+	var wet_base := layers.size() > 6 and c.z > -17.0 and c.z < -5.0
 	for i in sides:
 		radii.append(rng.randf_range(.82,1.21))
 	for j in layers.size():
@@ -111,6 +115,8 @@ func _crag(c: Vector3, spread: Vector3, layers: Array, colors: Array, sides := 1
 				p.y += (sin(a)*.7 + rng.randf_range(-.36,.36)) * minf(profile.y*.13, .5)
 			ring.append(p)
 		if j > 0:
+			if wet_base and j == 1: k.motion(6)
+			if wet_base and j == 4: k.motion(0)
 			for i in sides:
 				var facing := sin(TAU*i/sides + .55)
 				var lo: Color = colors[j-1]
@@ -174,11 +180,25 @@ func _cascade() -> void:
 		var w := Vector3.RIGHT * rng.randf_range(.012,.094)
 		var foam := Color("a2e9df").darkened(rng.randf_range(.12,.41))
 		var bend: Vector3 = top.lerp(foot,.25) + Vector3(.08,.0,.43)
-		_wash(foot-w*1.35,foot+w*1.35,bend+w,bend-w,foam,Color("478a99"))
-		_wash(bend-w,bend+w,top+w,top-w,Color("478a99"),Color("254459"))
+		# These short spans give the glints room to run downhill. _wash builds
+		# the matching inverted spans below the waterline with the same seed.
+		k.motion(1, i * .79)
+		var lip := Color("478a99")
+		for step in 6:
+			var a := step / 6.
+			var b := (step + 1) / 6.
+			var low := foot.lerp(bend, a)
+			var high := foot.lerp(bend, b)
+			var lower_width := w * lerpf(1.35, 1., a)
+			var upper_width := w * lerpf(1.35, 1., b)
+			_wash(low-lower_width, low+lower_width, high+upper_width, high-upper_width,
+				foam.lerp(lip, a), foam.lerp(lip, b))
+		_wash(bend-w,bend+w,top+w,top-w,lip,Color("254459"))
 		for j in 3:
 			var p := foot + Vector3(rng.randf_range(-.26,.26),rng.randf_range(.016,.34),rng.randf_range(-.27,.62))
+			k.motion(2, i * .137 + j * .36, p.y)
 			k.disc(p, Vector3.RIGHT * rng.randf_range(.047,.31), Vector3.UP*.055, foam, 5)
+		k.motion(0)
 	# A projecting lip and broken stone shoulders feed the spring.
 	for side: int in [-1,1]:
 		var bed := [Vector2(1.,0.),Vector2(.84,.18),Vector2(.76,1.3),Vector2(.57,3.6),Vector2(.92,4.9),Vector2(.30,7.6)]
@@ -186,7 +206,9 @@ func _cascade() -> void:
 			[Color("68c5be"), Color("355c72"), Color("22354b"), Color("2a405f"), Color("172a41"), Color("1d3042")],8)
 	for i in 86:
 		var p := Vector3(rng.randf_range(2.7,8.9),rng.randf_range(.16,11.),rng.randf_range(-12.5,-8.1))
+		k.motion(3, i * .413, p.x, p.y)
 		k.disc(p, Vector3.RIGHT*.013, Vector3.UP*rng.randf_range(.014,.063), Color("b6dcd6"), 4)
+	k.motion(0)
 
 
 func _lake() -> void:
@@ -205,8 +227,12 @@ func _lake() -> void:
 		var axis := Vector3(w,.0,.09*w)
 		var ripple := Vector3(.07*w,0,rng.randf_range(.021,.084))
 		var tone := Color("2d6276").lerp(Color("88ded4"), rng.randf()*(.88 if hot else .26))
+		if z > -3.5 and absf(x) < 4.8: continue # hidden under the shelf
+		k.motion(4, x * .86 + z * .63, x, z)
 		k.quad(p-axis,p+ripple,p+axis,p-ripple*.28,tone)
 	for j in 4:
 		var center := Vector3(-2.45,TIDE+.012+j*.005,-16.1)
 		var radius := .9 + .25*j
+		k.motion(5, float(j), center.x, center.z)
 		k.band(center,Vector3.RIGHT*radius,Vector3.BACK*radius*.67,.964,Color("75c8c5"),22,-.04,.62*PI)
+	k.motion(0)

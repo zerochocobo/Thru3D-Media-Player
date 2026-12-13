@@ -708,7 +708,12 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val args = linkedMapOf<String, Any>()
         if (userId.isNotEmpty()) args["UserId"] = userId
         if (sourceId.isNotEmpty()) args["MediaSourceId"] = sourceId
-        return get("Items/${mediaId(id)}/PlaybackInfo", args)
+        // WGSAJFBQ: the server took over 15 seconds to answer while its browsing was fine; it probes
+        // the file on this request. Ask once more before reporting it.
+        return try { get("Items/${mediaId(id)}/PlaybackInfo", args) } catch (error: MediaServerFailure) {
+            if (error.transportError != "SocketTimeoutException") throw error
+            get("Items/${mediaId(id)}/PlaybackInfo", args)
+        }
     }
 
     fun subtitlesForVersion(id: String, sourceId: String): List<MediaSubtitleLink> {

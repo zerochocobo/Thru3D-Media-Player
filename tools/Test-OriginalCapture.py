@@ -1,5 +1,6 @@
 """Production packet-copy integration: fixtures on Windows, the same C++ core on Linux, packet verification."""
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,16 @@ def prepare():
 
 def execute():
     binary = OUT / "clip-host"
+    # Opening this fd again by pathname with O_TRUNC would turn a read-only
+    # descriptor into a writable one. The writer must respect the borrowed fd.
+    readonly = OUT / "readonly.output"
+    readonly.write_bytes(b"unchanged")
+    with readonly.open("rb") as fd:
+        failed = subprocess.run([str(binary), str(OUT / "avc.mp4"), str(fd.fileno()), "0", "2000000", "-2"],
+                                text=True, capture_output=True, pass_fds=(fd.fileno(),))
+    error = json.loads(failed.stdout)
+    assert failed.returncode == 1 and error["state"] == "error" and error["code"] == -errno.EBADF, error
+    assert error["stage"] in ("header", "write", "trailer") and readonly.read_bytes() == b"unchanged", error
     cases = [
         ("avc-selected", "avc.mp4", 2500000, 5750000, 2, ""),
         ("avc-auto", "avc.mp4", 2500000, 5750000, -2, ""),
@@ -44,9 +55,9 @@ def execute():
     reports = []
     for name, source, start, end, audio, sidecar in cases:
         target = OUT / (name + ".output")
-        # Android writes through /proc/self/fd to a MediaStore pending descriptor too.
+        # Borrow an already open descriptor, as Android does with MediaStore.
         with target.open("wb+") as fd:
-            args = [str(binary), str(OUT / source), f"/proc/self/fd/{fd.fileno()}", str(start), str(end), str(audio)]
+            args = [str(binary), str(OUT / source), str(fd.fileno()), str(start), str(end), str(audio)]
             if sidecar:
                 args.append(str(OUT / sidecar))
             result = subprocess.run(args, text=True, capture_output=True, pass_fds=(fd.fileno(),))

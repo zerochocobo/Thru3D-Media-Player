@@ -418,6 +418,7 @@ func _draw() -> void:
 	elif view in ["import","import_error"]: height=.82
 	# The attic's page grows by a row for the floating seat rather than closing its rows up.
 	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"): height=1.0 if _state.has("attic_lift") or _state.has("cabin") else .87
+	if view=="adjust" and modal.is_empty() and _state.has("attic_world"): height=1.17
 	if modal in ["collection_tags","collection_filter","collection_edit"]:
 		var count: int = library.collection.tags.size() + (3 if modal=="collection_filter" else 0)
 		height=.455 + .102 * (clampi(ceili(count/2.0),1,3)-1)
@@ -1023,6 +1024,19 @@ func _draw_adjust() -> void:
 			rows.append({"key":"attic_lift","value":_state.attic_lift,"slider":true,"span":Vector3(0,_state.get("attic_lift_max",60),5),
 				"unit":"cm","decimals":0,"nudge_step":5,"nudge_sides":true,"ticks":[0]})
 			names.append("Floating seat")
+		if _state.has("attic_world"):
+			var world: Dictionary = _state.attic_world
+			var times := []
+			const Times = preload("res://environments/magic_cottage/vistas/conditions.gd").TIMES
+			for mode in Times: times.append({"value":mode,"label":Times[mode]})
+			rows.append({"key":"attic_time","value":world.time,"choices":times})
+			names.append("Time of day")
+			rows.append({"key":"attic_weather","value":world.weather,"choices":[{"value":"auto","label":"Auto"},
+				{"value":"clear","label":"Clear skies"},{"value":"mist","label":"Mist"},{"value":"storm","label":world.heavy}]})
+			names.append("Weather")
+			rows.append({"key":"attic_volume","value":world.volume,"slider":true,"span":Vector3(0,100,5),
+				"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true})
+			names.append("Ambient sound")
 	elif choice not in ["dark","passthrough"]:
 		rows=[{"key":"background_yaw", "value":_state.get("yaw", 0), "slider":true, "span":Vector3(0, 359, 1),
 			"unit":"°", "decimals":0, "nudge_step":1, "nudge_sides":true, "wrap":true, "ticks":range(0, 360, 45)},
@@ -1035,10 +1049,14 @@ func _draw_adjust() -> void:
 		_button(COTTAGE_SCREEN,I18n.t("Screen placement"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
 	# Five rows (a baked scene without a sky) close up to leave the buttons below their room.
 	var step:=_scene_adjust_step(rows.size()) if _scene_active() else .13 if rows.size()<=4 or _state.has("cottage_screen") else .115
+	if _state.has("attic_world") and not _scene_active(): step = .090
 	var lead:=_scene_adjust_lead() if _scene_active() else 0.0
 	if lead>0.0: DecorView.warn(self,DecorView.load_text(_scene_load())+" · "+DecorView.over_text(_scene_load()),_top-.215)
 	for i in rows.size():
 		var y:=_top-.25-lead-i*step
+		if _state.has("attic_world") and not _scene_active():
+			if i >= 3: y -= .018
+			if i >= 6: y -= .019
 		_left(I18n.t(names[i]),Vector2(LEFT,y),TEXT_BODY,.43)
 		choices.field(null,rows[i],Vector2(.61 if rows[i].get("switch",false) else .25,y),.11 if rows[i].get("switch",false) else .82,.07)
 		# Between the name and the − key: puts the scene back at the size it was modelled at.

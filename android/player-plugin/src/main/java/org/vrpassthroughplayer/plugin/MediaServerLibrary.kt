@@ -265,13 +265,22 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             }
         } catch (error: MediaServerFailure) {
             val remote = request == "remote_original_range" || remoteFailure != null
-            if (error.httpStatus != 404 && refusal.isEmpty() && !remote) throw error
+            // The server's own redirect to a storage host that could not be reached.
+            val redirected = error.redirectHost.isNotEmpty() && error.transportError.isNotEmpty()
+            // The server itself gave no HTTP answer: say how, so the report is not "no specific cause".
+            val unanswered = !redirected && error.httpStatus == 0 && error.transportError.isNotEmpty()
+            if (error.httpStatus != 404 && refusal.isEmpty() && !remote && !redirected && !unanswered) throw error
             // Only fixed labels and flags leave the account scope in playback diagnostics.
             // A redirect that lands on 404 points at a rewriting proxy or a storage link, not the item.
             val context = JSONObject().put("provider", account.provider).put("request", request)
                 .put("redirect", error.redirect.ifEmpty { "unknown" })
                 .put("explicit_version", sourceId.isNotEmpty())
             if (refusal.isNotEmpty()) context.put("remote_address", refusal)
+            if (redirected) context.put("redirect_host", error.redirectHost)
+                .put("redirect_transport", MediaServerConnectTrace.transportCategory(error.transportError).ifEmpty { "other" })
+                .put("redirect_exception", error.transportError.take(64))
+            if (unanswered && !remote) context.put("server_transport", MediaServerConnectTrace.transportCategory(error.transportError))
+                .put("server_exception", error.transportError.take(64))
             // A source with its own address: the kind of host and how reaching it failed, never the address.
             if (remote) {
                 context.put("remote_host", remoteHost.ifEmpty { "unknown" })

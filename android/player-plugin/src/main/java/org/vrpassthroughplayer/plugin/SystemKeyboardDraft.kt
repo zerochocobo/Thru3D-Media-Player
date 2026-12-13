@@ -2,6 +2,10 @@ package org.vrpassthroughplayer.plugin
 
 import android.app.Activity
 import android.text.Editable
+import android.text.Selection
+import android.text.SpanWatcher
+import android.text.Spannable
+import android.text.Spanned
 import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +24,7 @@ import org.json.JSONObject
 internal class SystemKeyboardDraft(private val activity: () -> Activity?) {
     @Volatile private var text = ""
     @Volatile private var caret = 0
+    private var anchor = 0
     @Volatile private var revision = 0L
     @Volatile private var attached: EditText? = null
     @Volatile private var attaching = false
@@ -30,13 +35,40 @@ internal class SystemKeyboardDraft(private val activity: () -> Activity?) {
         // onTextChanged runs right after Godot's own watcher queued the replayed keys, so the
         // draft is current before the render thread applies them.
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = capture(s, start + count)
-        override fun afterTextChanged(s: Editable?) = Unit
+        override fun afterTextChanged(s: Editable?) = observeSelection(s)
     }
 
-    private fun capture(value: CharSequence?, end: Int) {
+    // Selection spans move even when the keyboard edits no characters. Never count these
+    // moves as edits: PICO uses the edit count to decide whether to dismiss its keyboard.
+    private val selectionWatcher = object : SpanWatcher, android.text.NoCopySpan {
+        override fun onSpanAdded(s: Spannable, what: Any, start: Int, end: Int) = moved(s, what)
+        override fun onSpanRemoved(s: Spannable, what: Any, start: Int, end: Int) = Unit
+        override fun onSpanChanged(s: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = moved(s, what)
+        private fun moved(s: Spannable, what: Any) {
+            if (what === Selection.SELECTION_START || what === Selection.SELECTION_END) selection(s)
+        }
+    }
+
+    private fun observeSelection(s: Editable?) {
+        if (s == null) return
+        if (s.getSpanStart(selectionWatcher) < 0)
+            s.setSpan(selectionWatcher, 0, s.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        selection(s)
+    }
+
+    @Synchronized private fun selection(s: Spannable) {
+        val start = Selection.getSelectionStart(s)
+        val end = Selection.getSelectionEnd(s)
+        if (start !in 0..text.length || end !in 0..text.length || s.length != text.length) return
+        anchor = text.codePointCount(0, start)
+        caret = text.codePointCount(0, end)
+    }
+
+    @Synchronized private fun capture(value: CharSequence?, end: Int) {
         val content = value?.toString() ?: ""
         text = content
         caret = content.codePointCount(0, end.coerceIn(0, content.length))
+        anchor = caret
         revision++
     }
 
@@ -44,10 +76,10 @@ internal class SystemKeyboardDraft(private val activity: () -> Activity?) {
     val edits: Long get() = revision
 
     /** JSON {ready, revision, text, caret}; caret counts code points like Godot's String. */
-    fun read(): String {
+    @Synchronized fun read(): String {
         if (attached == null) attach()
         return JSONObject().put("ready", attached != null).put("revision", revision)
-            .put("text", text).put("caret", caret).toString()
+            .put("text", text).put("caret", caret).put("anchor", anchor).toString()
     }
 
     private fun attach() {
@@ -62,6 +94,7 @@ internal class SystemKeyboardDraft(private val activity: () -> Activity?) {
                         edit.addTextChangedListener(watcher)
                         attached = edit
                         capture(edit.text, edit.selectionEnd)
+                        observeSelection(edit.text)
                     }
                     if (!logged) { logged = true; Log.i("QuestKeyboardDraft", "engine_field_found=${edit != null}") }
                 }
@@ -79,6 +112,9 @@ internal class SystemKeyboardDraft(private val activity: () -> Activity?) {
     fun close() {
         val edit = attached ?: return
         attached = null
-        activity()?.runOnUiThread { edit.removeTextChangedListener(watcher) }
+        activity()?.runOnUiThread {
+            edit.removeTextChangedListener(watcher)
+            edit.text?.removeSpan(selectionWatcher)
+        }
     }
 }

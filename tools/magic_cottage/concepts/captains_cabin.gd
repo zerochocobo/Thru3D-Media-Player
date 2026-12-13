@@ -11,7 +11,9 @@ func build(kit) -> void:
 func build_landscape(kit) -> void:
 	k = kit
 	rng.seed = 14253
+	k.layer = 1
 	_horizon()
+	k.layer = 0
 	_water()
 	# Sheltered coast to port, then the beacon on the starboard head.
 	_headland(-1.29,.92,43.,6.24,Color("655c71"))
@@ -81,11 +83,13 @@ func _horizon() -> void:
 	for i in 13:
 		var a := rng.randf_range(-1.5,1.41)
 		var p := _polar(a,18.,rng.randf_range(2.6,5.88))
+		k.motion(6, i, p.x, p.z)
 		for side: float in [-1.,1.]:
 			var u := Vector3(cos(a),0,sin(a))*side
 			var elbow := p+u*.217+Vector3.UP*.126
 			k.tri(p,elbow,elbow-Vector3.UP*.054,Color("554657"))
 			k.tri(elbow,elbow-Vector3.UP*.054,elbow+u*.158-Vector3.UP*.025,Color("554657"))
+	k.motion(0)
 
 func _water() -> void:
 	var rings := [0.,9.,14.,24.,41.,68.,79.]
@@ -108,7 +112,9 @@ func _water() -> void:
 		var p := _polar(a,r,SEA+.024)
 		var u := Vector3(cos(a),0,sin(a))*rng.randf_range(.18,1.63)
 		var v := Vector3.UP*rng.randf_range(.029,.123)
+		k.motion(1, 1. if j < 174 else 0., p.x, p.z)
 		k.tri_colors(p-u,p+u,p+v,tint,tint,tint.lightened(.08))
+	k.motion(0)
 	# Two curling wakes emerge under the stern, spreading out between foam caps.
 	for side: float in [-1.,1.]:
 		for i in 47:
@@ -123,7 +129,9 @@ func _water() -> void:
 			for j in 5:
 				var f := p+edge*rng.randf_range(-1.42,.53)+Vector3.UP*.057
 				var v := edge*rng.randf_range(.17,.59)
+				k.motion(2, side, age, j)
 				k.tri_colors(f-v,f+v,f+Vector3(side*.17,rng.randf_range(.03,.17),-.83),wash,white,white)
+			k.motion(0)
 
 func _headland(mid: float, span: float, radius: float, height: float, hue: Color) -> void:
 	var low: Array[Vector3] = []
@@ -151,7 +159,9 @@ func _beacon(p: Vector3) -> void:
 		_fade(p+a*.85+Vector3.UP*1.5,p+b*.85+Vector3.UP*1.5,p+b*.49+Vector3.UP*5.6,p+a*.49+Vector3.UP*5.6,Color("78494a"),chalk.darkened(.17+.16*a.x))
 		k.tri(p+a*.89+Vector3.UP*6.83,p+b*.89+Vector3.UP*6.83,p+Vector3.UP*7.62,stone)
 	k.box(p+Vector3.UP*5.69,Vector3(1.82,.19,1.82),stone)
+	k.motion(7)
 	k.box(p+Vector3.UP*6.26,Vector3(.94,.97,.94),Color("ffdb8e"))
+	k.motion(0)
 	for i in 4:
 		k.box(p+Vector3(.53,6.26,.53).rotated(Vector3.UP,PI*i/2.),Vector3(.083,1.1,.083),stone)
 
@@ -162,6 +172,7 @@ func _schooner(p: Vector3, s: float, angle: float) -> void:
 	var n := Vector3.BACK.rotated(Vector3.UP,angle)*s
 	var wood := Color("493745")
 	var rope := Color("795357")
+	k.motion(3, angle, p.x, p.z)
 	for j in 8:
 		var t := j*.25-1.
 		var a := p+u*t*4.86
@@ -178,6 +189,7 @@ func _schooner(p: Vector3, s: float, angle: float) -> void:
 		k.beam(base,top,.103*s,.106*s,wood)
 		k.beam(top-v*.37,p+u*(i*10.4-6.59)+v*(1.86-i*.57),.029*s,.029*s,rope)
 		k.tri(top,top-v*.62,top+u*1.55-v*.51,Color("b34840"))
+		k.motion(4, angle, p.x, p.z)
 		for j in 6:
 			var row := j/6.
 			var level := base+v*(.65+row*4.83)
@@ -191,10 +203,13 @@ func _schooner(p: Vector3, s: float, angle: float) -> void:
 				var start_up := above+u*((width-.14167)*f)+n*(sin(f*PI)*.5)
 				var colour := Color("f4bc80").darkened((f-.45)*.35+.18)
 				_fade(start,end,end_up,start_up,colour.darkened(.23*(1.-row)),colour)
+		k.motion(3, angle, p.x, p.z)
 		k.beam(base+v*.634,base+v*.634+u*2.96,.07*s,.07*s,wood)
 		k.beam(base+v*5.49,base+v*5.49+u*2.13,.07*s,.07*s,wood)
 	k.tri_colors(p-u*6.06+v*1.98,p-u*2.03+v*1.31,p-u*1.99+v*6.03,Color("b8674c"),Color("ecb77e"),Color("ffd591"))
+	k.motion(5, angle, p.x, p.z)
 	for j in 19:
 		var t := rng.randf_range(-4.18,4.18)
 		var x := p+u*t+v*.092+n*rng.randf_range(.84,4.86)
 		k.tri(x-u,x+n*.32,x+u,Color("525769"))
+	k.motion(0)

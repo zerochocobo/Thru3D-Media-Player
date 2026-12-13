@@ -258,13 +258,33 @@ func _test_arch_reset_and_corners() -> void:
 	main._sync_cinema_screen()
 	var Skins := preload("res://environments/magic_cottage/skins/catalog.gd")
 	for id in Skins.SKINS:
-		w.set_style(id)
+		# Use the shipping menu, including the fade, threaded load and save.
+		main.scenery_menu.view = "adjust"
+		main.scenery_menu.refresh()
+		main.scenery_menu._choice_changed("attic_style", id)
+		for frame in 600:
+			if w.swap.is_empty(): break
+			main._tick_cottage(.02)
+			await process_frame
 		await _wait_for_room()
+		var saved := ConfigFile.new()
+		check(saved.load(main.settings_path)==OK and saved.get_value("magic_cottage","style","")==id
+			and w.style==id and w.vista!=null and w.vista.id==id, "Menu loads and saves "+id)
 		main._sync_cinema_screen()
 		var half := Vector3(w.film_size.x, w.film_size.y, 0.) * .5
 		check(w.screen_front.size() == film.FRONT_COLS * film.FRONT_ROWS, "Skin %s knows its front wall" % id)
 		check(is_equal_approx(film.opening, w.screen_opening), "The current opening belongs to " + id)
 		if id == "scholar_studio":
+			main.scenery_menu.view = "adjust"
+			main.scenery_menu.refresh()
+			for pair in [["attic_weather","storm"],["attic_time","dawn"],["attic_volume",35]]:
+				main.scenery_menu._choice_changed(pair[0],pair[1])
+			var local := ConfigFile.new()
+			local.load(main.settings_path)
+			var opts := preload("res://environments/magic_cottage/vistas/conditions.gd").options(local,id)
+			check(opts.time=="dawn" and opts.weather=="storm" and opts.volume==35.,"Room settings arrive on disk via picker")
+			check(w.vista.weather_mode=="storm" and w.vista.mode=="dawn" and is_equal_approx(w.vista.audio.volume,.35),"Live changes reach the study")
+			check(w.movie and not w.vista.keepsakes.visible and not w.vista.audio._enabled,"An active film keeps the new props and ambience asleep")
 			check(film.opening > 3.806 and is_equal_approx(film.front_depth(film.HOME.origin, Vector3(3.806, 1.75, 0)), film.WALL_STOP),
 				"The rolled scope film fits between both tables")
 			check(film.front_depth(Vector3(1., 1., -4.7), Vector3(3.2, .8, 0)) > film.WALL_STOP,

@@ -7,10 +7,15 @@ var rng := RandomNumberGenerator.new()
 func build_landscape(kit) -> void:
 	k = kit
 	rng.seed = 922
+	k.layer = 1
 	_dusk()
+	k.layer = 0
 	_valley()
+	k.layer = 3
 	_orchard()
+	k.layer = 0
 	_rope_bridge()
+	_fireflies()
 	# Lash the rain fly's two high corners to the mast and the port fork.
 	var hemp := Color("906239")
 	k.beam(Vector3(-4.9,5.77,-2.41), Vector3(-5.66,5.8,-3.22),.056,.056,hemp)
@@ -47,9 +52,12 @@ func _dusk() -> void:
 	for i in 12:
 		var p := Vector3(-5.8 + i * .77, 4.2 + .15 * absf(i-6) + rng.randf_range(-.25, .25), -24.)
 		var bend := Vector3.RIGHT.rotated(Vector3.BACK, rng.randf_range(-.4, .4))
+		# The shared root and individual beat phase let the two wings bank together.
+		k.motion(2, p.x, i * 2.13, float(i))
 		for s: int in [-1, 1]:
 			var v := bend * s * rng.randf_range(.12, .24)
-			k.tri(p, p + v * .55 + Vector3.UP * .09, p + v + Vector3.UP * .09, Color("5f5d56"))
+			k.tri(p, p + v * .46 + Vector3.UP * .11, p + v + Vector3.UP * .075, Color("55534f"))
+	k.motion(0)
 
 
 func _valley() -> void:
@@ -72,15 +80,51 @@ func _valley() -> void:
 				_wash(last * Vector3(1,0,1) + foot, base + foot, top, last, bottom, tone)
 			last = top
 			if layer > 0:
-				for j in 2:
-					var w := .48 + rng.randf() * .69
-					var b := base + Vector3.UP * (h - 1.1) - _around(a) * 1.2
-					b += _around(a + PI/2.) * (.66 if j else -.22)
-					var side := _around(a + PI/2.) * w
-					var tip := b + Vector3.UP * rng.randf_range(1.2, 3.6)
-					k.tri(b - side, b + side, tip, tone)
-					k.tri(b - side * .7 + Vector3.UP, b + side * .7 + Vector3.UP, tip + Vector3.UP * .4, tone)
+				# Keep the original four draws at each station. The nearer grove,
+				# bridge lights and fireflies use the same seeded stream.
+				var crown := .48 + rng.randf() * .69
+				var height := rng.randf_range(1.2, 3.6)
+				var breadth := .48 + rng.randf() * .69
+				var rise := rng.randf_range(1.2, 3.6)
+				var u := _around(a+PI/2.)
+				var root := base + Vector3.UP*(h-1.43) - _around(a)*1.16
+				var mix_leaf := .32 + .18*sin(i*3.87+layer) + .1*cos(a*12.)
+				var pine := tone.lerp(Color("294e50") if layer==2 else Color("567975"), mix_leaf)
+				k.layer = 3
+				var near := cos(a)>0.
+				if near:
+					_fir(root+u*(breadth-.95), u, crown, height+.67, pine, i+layer*127)
+				else:
+					k.tri_colors(root-u*crown,root+u*crown,root+Vector3.UP*height,tone,pine,pine)
+				# Lower clumps sit in front of the ridge at uneven heights. Two
+				# slanting faces give them a rounder outline than the emergent firs.
+				var q := root + u*(.24+.56*crown)-_around(a)*.57
+				var v := Vector3.UP*(rise*.65+.23)
+				var side := u*breadth*(1.32+.33*sin(i*5.4))
+				var sun := tone.lerp(Color("839572"),.08+.17*mix_leaf)
+				var left := q-side*.52+v*.93
+				var right := q+side*.36+v*(.86+.17*sin(i*2.4))
+				k.tri_colors(q-side,q+side*.91,left,pine,tone,sun)
+				k.tri_colors(left,q+side*.91,right,sun,tone,sun)
+				k.layer = 0
 
+# Six overlapping whorls form a broken silhouette. The leeward side catches
+# the peach sky while the opposite side falls back into the blue gorge.
+func _fir(p: Vector3, u: Vector3, width: float, height: float, green: Color, n: int) -> void:
+	var axis := Vector3.UP*height+u*(.11*sin(n*7.41)*height)
+	var w := u*minf(width,height*.225)
+	var lo := green.darkened(.105)
+	var light := green.lerp(Color("c6c391"),.09+.085*cos(n*3.47))
+	k.tri_colors(p-w*.54,p+w*.61,p+axis,lo,green,light)
+	for j in 6:
+		var s := 1. if j%2 else -1.
+		var t := .095+.105*j+.056*sin(7.61*n+j*3.78)
+		var reach := .83+.34*sin(n*3.98+j*1.31)
+		var out := w*s*(1.-t*.69)*reach
+		var bough := p+axis*t+out
+		var fork := p+axis*(t+.43*(1.-t))-out*.29
+		var root := p+axis*maxf(0.,t-.17)+out*.095
+		k.tri_colors(root,bough,fork,lo,light if s<0. else green,green)
 
 # Broad foliage pads, lit on their crown and cool underneath.
 func _crown(p: Vector3, w: float, green: Color, detail := false) -> void:
@@ -88,6 +132,9 @@ func _crown(p: Vector3, w: float, green: Color, detail := false) -> void:
 	for i in 7:
 		ring.append(p + _around(i * TAU / 7.) * w * rng.randf_range(.74, 1.21) + Vector3.UP * w * rng.randf_range(-.11,.11))
 	var lo := green.lerp(Color("142e32"), .59)
+	# Only the low, silhouetted boughs catch the breeze. Distant stands stay baked.
+	var sways := detail and p.y < 8.1
+	if sways: k.motion(1)
 	for i in 7:
 		var a := ring[i]
 		var b := ring[i-1]
@@ -106,6 +153,7 @@ func _crown(p: Vector3, w: float, green: Color, detail := false) -> void:
 				var edge := start.lerp(tip,.68)
 				k.tri_colors(start, edge-u, tip, lo, tint, tint.lightened(.045))
 				k.tri_colors(start, tip, edge+u, lo, tint, green)
+	if sways: k.motion(0)
 
 
 func _grove(root: Vector3, h: float, w: float, tint: Color) -> void:
@@ -185,7 +233,9 @@ func _nest(c: Vector3, x: Vector3, f: Vector3, fir: Color) -> void:
 	for i in range(-2,3):
 		var p := face + x * i * .965
 		k.box(p + Vector3.UP * 1.22, Vector3(.79, 2.36, .08), fir, frame)
+		k.motion(4, i * 1.92)
 		k.box(p + Vector3.UP * 1.37 - f * .05, Vector3(.58, 1.03, .053), honey, frame)
+		k.motion(0)
 		k.beam(p+Vector3.UP * .8 - f*.1, p + Vector3.UP * 2. - f*.1, .05,.06,fir)
 		k.beam(p + Vector3.UP * 1.43 - x*.35 - f*.1, p + Vector3.UP * 1.43 + x*.35 - f*.1, .05,.06,fir)
 	for s: int in [-1,1]:
@@ -198,5 +248,20 @@ func _nest(c: Vector3, x: Vector3, f: Vector3, fir: Color) -> void:
 			k.quad(b, a, a + f * 4.1, b + f * 4.1, Color("58413b").lightened(.036 * (j%2)))
 			k.beam(b,a,.18,.20,Color("b88652"))
 			k.beam(b,b + f * 4.1,.15,.16,Color("452e2e"))
+	k.motion(4, 4.81)
 	k.disc(face + Vector3.UP * 3.33 - f * .053, x*.44, Vector3.UP*.44, honey, 16)
+	k.motion(0)
 	k.band(face + Vector3.UP * 3.33 - f * .082, x*.50, Vector3.UP*.50, .85, fir, 16)
+
+
+func _fireflies() -> void:
+	# Small warm cores drift in two pockets of air beyond the rail. They never
+	# cross the movie, even when the owner requests the whole width of the deck.
+	for i in 32:
+		var west := i < 18
+		var p := Vector3(rng.randf_range(-6.5, -2.42) if west else rng.randf_range(3.66, 7.7),
+			rng.randf_range(.35, 3.25), rng.randf_range(-9.2, -5.87))
+		var r := rng.randf_range(.013, .028)
+		k.motion(3, rng.randf_range(.0, TAU), p.x, p.y)
+		k.disc(p, Vector3.RIGHT * r, Vector3.UP * r, Color("ffdb70"), 5)
+	k.motion(0)

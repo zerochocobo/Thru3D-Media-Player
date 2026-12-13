@@ -34,6 +34,20 @@ class CacheHost extends Host:
 	func preload_reading_photo(_uri: String) -> int: return 0
 	func activate_photo(_id: int) -> bool: return true
 
+class SplatHost extends Host:
+	var detail_runs := 0
+	func photo_splat_detail(_path: String, _rgb: PackedByteArray, _width: int, _height: int) -> PackedByteArray:
+		detail_runs += 1
+		return PackedByteArray()
+	var scene_token := 0
+	var saved := PackedByteArray()
+	func save_photo_splat(bytes: PackedByteArray) -> bool:
+		saved = bytes
+		return true
+	func prepare_photo_scene_depth(_id: int, token: int) -> bool:
+		scene_token = token
+		return true
+
 func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok: failures.append(message)
@@ -46,6 +60,11 @@ func _run() -> void:
 	app._update_background() # as opening a photo does: ends the flat-screen cinema presentation
 	app.photo.history_enabled = false; app.photo.mode_memory = Memory.new(folder.path_join("modes"))
 	var photo: Node3D = app.photo; var host := Host.new(); photo.platform = host
+	check(photo.portrait_model.site_order().is_empty(), "No download sites in the public source")
+	var global_sites := [["a.example.invalid",443,true,"/models/"],["b.example.invalid",443,true,"/models/"]]
+	var cn_sites := [["cn.example.invalid",443,true,"/models/"]] + global_sites
+	photo.portrait_model.world_sites = global_sites
+	photo.portrait_model.mainland_sites = cn_sites.slice(0, 1)
 	var image := Image.create(160,100,false,Image.FORMAT_RGBA8); image.fill(Color.WHITE)
 	var source := folder.path_join("source.png"); image.save_png(source)
 	photo.queue.assign([{"uri":"file://"+ProjectSettings.globalize_path(source),"title":"source.png"},{"uri":"file://second.png","title":"second.png"}])
@@ -92,6 +111,11 @@ func _run() -> void:
 	var mask := Image.create(320,100,false,Image.FORMAT_R8); mask.fill(Color.WHITE)
 	var path := folder.path_join("mask.r8"); FileAccess.open(path,FileAccess.WRITE).store_buffer(mask.get_data())
 	var payload := {"state":"ready","token":photo._portrait_epoch,"path":path,"width":320,"height":100,"format":"r8_sbs","strategy":"video_soft_shift_gpu","strength":1.0}
+	var silhouette := Image.create(160,100,false,Image.FORMAT_RGBA8)
+	silhouette.fill(Color.BLACK)
+	silhouette.fill_rect(Rect2i(45,10,70,80),Color.WHITE)
+	payload["source_mask"] = folder.path_join("original.t3di")
+	check(preload("res://scripts/raw_image.gd").write(silhouette, payload.source_mask), "Write the unwarped person matte")
 	photo._on_portrait(2,JSON.stringify(payload)); check(photo._portrait_next.is_empty(), "Wrong source cannot supply a portrait mask")
 	var stale := payload.duplicate(); stale.token -= 1
 	photo._on_portrait(1,JSON.stringify(stale)); check(photo._portrait_next.is_empty(), "Old toggle results never enable a new portrait request")
@@ -100,6 +124,25 @@ func _run() -> void:
 	while not photo.portrait_enabled and Time.get_ticks_msec()<deadline: await create_timer(0.01).timeout
 	check(photo.portrait_enabled and photo._portrait_texture.get_width() == 320, "Matching bounded per-eye matte enables transparent 3D photo rendering")
 	check(photo.material.get_shader_parameter("portrait_enabled") and photo.material.get_shader_parameter("photo_stereo"), "Portrait preserves the original generated stereo colour")
+	app.photo_menu.refresh()
+	var menu = app.photo_menu
+	var tr_text := preload("res://scripts/i18n.gd")
+	check(menu._buttons.any(func(b):return b.target == menu.PHOTO_SPLAT and b.enabled) and menu._tips[menu.PHOTO_SPLAT] == tr_text.t("Create a 3D portrait without the background"), "An offline host can still convert the cutout")
+	photo.platform = SplatHost.new()
+	menu.refresh()
+	check(menu._buttons.any(func(b):return b.target == menu.PHOTO_SPLAT_DETAIL and b.enabled) and not menu._buttons.any(func(b):return b.target == menu.PHOTO_SPLAT), "Cutout offers just the portrait conversion")
+	check(menu._tips[menu.PHOTO_SPLAT_DETAIL].contains(tr_text.t("Create a 3D portrait without the background")), "Portrait cutout describes the transparent result")
+	menu._activate(menu.PHOTO_SPLAT_DETAIL)
+	check(menu._confirm_detail and menu.navigate_back() and not menu._confirm_detail and not photo.portrait_splat.requested, "Back dismisses a pending download")
+	photo.platform = host
+	menu.refresh()
+	photo.portrait_splat.budget = 8000
+	app.photo_menu._activate(app.photo_menu.PHOTO_SPLAT)
+	photo.portrait_splat.tick(photo)
+	check(photo.portrait_splat.requested and photo.portrait_splat._mask_path == payload.source_mask, "Existing portrait only reuses its own source mask")
+	app._on_photo_action("photo_splat")
+	while photo.portrait_splat.worker and Time.get_ticks_msec()<deadline: await create_timer(.01).timeout
+	check(not app.model_viewer.active and photo.portrait_enabled and not photo.portrait_splat.worker, "Cancelling a conversion leaves the photo active")
 	app.photo_menu.refresh_values(); app.photo_menu._toggle_depth_slider()
 	check(app.photo_menu._can_depth() and app.photo_menu._buttons.any(func(b):return b.target == app.photo_menu.DEPTH and b.enabled), "The normal 3D slider remains usable inside portrait")
 	var back: Dictionary = app.photo_menu._buttons.filter(func(b):return b.target == app.photo_menu.PHOTO_RETURN)[0]
@@ -264,6 +307,132 @@ func _run() -> void:
 		check(Photo._read_portrait(invalid).is_empty(), "Malformed mask metadata is rejected")
 	FileAccess.open(path,FileAccess.WRITE).store_8(0)
 	check(Photo._read_portrait(payload).is_empty(), "Truncated mask payload cannot become a texture")
+	photo.close_image()
+	photo.set_layout_mode(0)
+	var single := SplatHost.new()
+	photo.platform = single
+	photo.auto_depth = false
+	photo.depth_strength = 1.0
+	photo.screen_rotation = 0
+	photo.queue.assign([{"uri":"file://"+ProjectSettings.globalize_path(source),"title":"source.png"}])
+	photo._accept({"image":image,"thumbnail":image,"info":{}}, {"id":19,"index":0})
+	photo.finish_transition()
+	var download = photo.portrait_model
+	download.directory = folder.path_join("portrait_models")
+	var detail_id: int = app.photo_menu.PHOTO_SPLAT_DETAIL
+	check(download.BYTES > 0 and download.BYTES <= 150000000 and download.SHA.length()==64, "The download is pinned and fits the 150 MB budget")
+	check(download.site_order()[0][3] == "/models/" and download.state() == "", "A clean install has no extra model")
+	for locale in ["zh-Hans-CN", "zh_CN", "en_CN", "zh", "zh-Hans"]:
+		check(download.model_sites(locale, "standard") == cn_sites, locale + " prefers OSS with R2 fallback")
+	for locale in ["zh-Hant", "zh_TW", "zh_HK", "zh-MO", "zh-Hans-SG", "en_US", "ja_JP"]:
+		check(download.model_sites(locale, "standard") == global_sites, locale + " keeps R2 only")
+	check(download.model_sites("en_US", "pico_cn_store") == cn_sites, "PICO China builds prefer OSS even in English")
+	check(download.site_order() == download.model_sites(OS.get_locale(), preload("res://scripts/distribution_channel.gd").current()), "Resolve device region when starting a transfer")
+	app.photo_menu.refresh()
+	var conversions: Array = menu._buttons.filter(func(b): return b.target in [detail_id, menu.PHOTO_SPLAT])
+	check(conversions.size() == 2 and conversions.all(func(b): return b.node.get_child(0).text.is_empty()), "Conversion buttons stay icon-only")
+	check(menu._tips[menu.PHOTO_SPLAT] == tr_text.t("Turn the whole photo into a 3D model without a download"), "Scene tooltip clarifies local conversion")
+	check(menu._tips[detail_id].contains("115 MB") and menu._tips[detail_id].contains(tr_text.t("Create a 3D portrait with more depth and keep the background")), "Portrait tip explains the background and download size")
+	app.photo_menu._activate(detail_id)
+	check(app.photo_menu._confirm_detail and download.state() == "" and not photo.portrait_splat.requested, "Before downloading the user sees the actual size")
+	check(menu._status.text == tr_text.t("Portrait model (%s MB) · Select the checkmark to download and convert") % 115 and menu._tips[menu.PHOTO_SPLAT_CONFIRM] == tr_text.t("Download & convert") and menu._tips[menu.PHOTO_SPLAT_CANCEL] == tr_text.t("Cancel"), "Visible download size and checkmark instructions with action tooltips")
+	app.photo_menu._activate(menu.PHOTO_SPLAT_CANCEL)
+	check(not app.photo_menu._confirm_detail and not photo.portrait_splat.requested, "Dismiss the download without starting a conversion")
+	app.photo_menu._activate(detail_id)
+	app.photo_menu._activate(menu.PHOTO_SPLAT_CONFIRM)
+	check(download.state() == download.LOADING and photo.portrait_splat.requested, "Accepting queues a download for the active photo")
+	check(menu._status.text == tr_text.t("Downloading portrait model… %s") % "0%", "Downloading and creating a model are distinct stages")
+	app.photo_menu._activate(menu.PHOTO_SPLAT_CANCEL)
+	check(download.state() == "" and not photo.portrait_splat.requested and single.scene_token == 0, "Cancel before network access")
+	var bad_model := preload("res://scripts/photo_portrait_splat.gd").build(image, near, Vector4(0,0,1,1), "", Vector3(0,0,3), Vector2(2,1.25), 8000,
+		{"path":source, "platform":single})
+	check(bad_model.get("failure") == "Download failed" and single.detail_runs == 0, "Corrupt weights never reach the native interpreter")
+	var human_field := Image.create(512,512,false,Image.FORMAT_RF)
+	human_field.fill(Color(.6,0,0))
+	human_field.fill_rect(Rect2i(128,0,128,512),Color(.2,0,0))
+	var guide := Image.create(512,512,false,Image.FORMAT_R8)
+	var packed := human_field.get_data()
+	packed.append_array(guide.get_data())
+	var builder = preload("res://scripts/photo_portrait_splat.gd")
+	var mip_source := image.duplicate() as Image
+	mip_source.generate_mipmaps()
+	var pixels: PackedByteArray = builder._detail_input(mip_source)
+	check(pixels.size() == 512*512*3 and mip_source.has_mipmaps(), "Native portrait input excludes mip levels without mutating the displayed photo")
+	var args := [image, near, Vector4(0,0,1,1), "", Vector3(0,0,3), Vector2(2,1.25), 8000]
+	var no_person: Dictionary = builder.build.callv(args+[{"prediction":packed}])
+	check(no_person.get("failure") == "No person detected", "No synthetic relief when the person guide is empty")
+	guide.fill_rect(Rect2i(128,0,256,512),Color.WHITE)
+	packed = human_field.get_data()
+	packed.append_array(guide.get_data())
+	var detailed: Dictionary = builder.build.callv(args+[{"prediction":packed}])
+	var basic: Dictionary = builder.build.callv(args)
+	var masked_args := args.duplicate()
+	masked_args[3] = payload.source_mask
+	var isolated: Dictionary = builder.build.callv(masked_args+[{"prediction":packed}])
+	check(isolated.has("points") and isolated.bounds.size.x < 1.1 and isolated.bounds.size.y < 1.2, "Enhanced cutout drops background points outside the original silhouette")
+	silhouette.fill_rect(Rect2i(0,0,20,100),Color(.22,.22,.22))
+	check(preload("res://scripts/raw_image.gd").write(silhouette, payload.source_mask), "Add a faint false positive outside the person")
+	var cleaned: Dictionary = builder.build.callv(masked_args+[{"prediction":packed}])
+	check(cleaned.has("points") and cleaned.bounds.size.x < 1.1, "Weak background residue does not leave a floating patch beside the cutout")
+	check(detailed.points.size() == basic.points.size() and detailed.points[0] == basic.points[0], "Enhancement preserves all points and background geometry")
+	check(detailed.bounds.size.z > .1 and detailed.bounds.position.z < 0 and detailed.bounds.end.z > 0, "Portrait gains depth even if the scene map is flat")
+	var left_depth := -1.0
+	var right_depth := -1.0
+	for point in detailed.points:
+		if absf(point.y) > .04: continue
+		if absf(point.x + .2) < .04: left_depth = point.z
+		if absf(point.x - .2) < .04: right_depth = point.z
+	check(left_depth > -.9 and right_depth > left_depth + .1, "Depth Base uses larger values toward the camera")
+	app.photo_menu.refresh()
+	app.photo_menu._activate(app.photo_menu.PHOTO_SPLAT)
+	check(menu._status.text == tr_text.t("Creating 3D scene model…"), "Whole image progress names the 3D model")
+	photo.portrait_splat.tick(photo)
+	var token := single.scene_token
+	check(token > 0 and single.requests.is_empty() and single.depth_requests.is_empty() and not photo.depth_requested, "Use raw scene depth, no stereo or matting job")
+	var depth_path := folder.path_join("scene.bin")
+	FileAccess.open(depth_path,FileAccess.WRITE).store_buffer(near.get_data())
+	var scene := {"state":"ready","path":depth_path,"scene_token":token,"width":518,"height":518,"rect":[0,0,1,1]}
+	photo._on_spatial_depth(18,JSON.stringify(scene))
+	check(not photo.portrait_splat.worker, "No stale scene depth")
+	photo._on_spatial_depth(19,JSON.stringify(scene))
+	deadline = Time.get_ticks_msec()+6000
+	var viewer = app.model_viewer
+	while not viewer.active and Time.get_ticks_msec()<deadline: await create_timer(.01).timeout
+	check(viewer.active and not app.photo_active and viewer.snapshot().gaussian and viewer.origin == "photo", "One click opens the model viewer")
+	var count: int = viewer.item().get("splats", 0)
+	check(count > 0 and count <= 8000 and not viewer.library.items.has(viewer.current), "Private generated model respects point budget")
+	var holder: Node3D = viewer.item().node
+	var head: Transform3D = viewer._head()
+	var hand_position: Vector3 = head.origin + viewer._level(-head.basis.z) * viewer.HAND_AHEAD + Vector3.DOWN * viewer.HAND_DROP
+	check(viewer.snapshot().scale_mode == "hand" and is_equal_approx(viewer.props.size_of(viewer.item()), viewer.HAND_SIZE), "A converted photo opens at hand size")
+	check(holder.global_position.is_equal_approx(hand_position), "A converted photo floats within reach")
+	viewer.command("size", "real")
+	viewer.command("reset", null)
+	check(viewer.scale_mode == "real" and is_equal_approx(holder.global_basis.get_scale().x, 1.0), "Reset respects a chosen size preset")
+	holder.global_basis = holder.global_basis.scaled(Vector3.ONE * .6)
+	await process_frame
+	await process_frame
+	viewer.command("reset", null)
+	check(viewer.scale_mode == "hand" and holder.global_position.is_equal_approx(hand_position), "Reset after free resizing returns to hand size")
+	check(single.saved.is_empty() and viewer.snapshot().can_export_photo, "No automatic export")
+	var core: Image = viewer._photo_cpu_core
+	check(core != null, "Keep the original float geometry until close")
+	var invalid := Image.create(2048, 1, false, Image.FORMAT_RGBAF)
+	invalid.fill(Color(0,0,0,0))
+	check(builder.encode(invalid, 1, 1.0).is_empty(), "Never save a zero-scale splat")
+	if viewer._photo_raster.material_override:
+		viewer._photo_raster.material_override.set_shader_parameter("splat_core", ImageTexture.create_from_image(invalid))
+	viewer.bar._activate(viewer.bar.EXPORT_SPLAT)
+	deadline = Time.get_ticks_msec()+6000
+	while viewer._photo_save and Time.get_ticks_msec()<deadline: await create_timer(.01).timeout
+	check(viewer.snapshot().photo_saved and single.saved.size() == count * 32, "Export writes complete records")
+	var exported := folder.path_join("portrait.splat")
+	FileAccess.open(exported,FileAccess.WRITE).store_buffer(single.saved)
+	var model := preload("res://scripts/model_viewer/gaussian_file.gd").new().read(exported, 300000)
+	check(model.has("points") and model.points.size() == count, "Photo reopens as standard .splat")
+	check(single.saved == builder.encode(core,count,1.0), "Export ignores lossy GPU readback")
+	viewer.close()
+	check(not viewer.active and not viewer._photo_raster and not viewer._photo_cpu_core, "Closing releases photo model")
 	app.queue_free(); await process_frame
 	call_deferred("finish")
 

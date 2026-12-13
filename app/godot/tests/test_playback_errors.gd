@@ -357,6 +357,21 @@ func _run() -> void:
 	check(video.media.error.is_empty() and video._buffering_deadline_ms == 0, "User pause never becomes a buffering error")
 	video.requested_play = true; video._check_playback_timeout(1000); video._check_playback_timeout(31000)
 	check(video.media.state == "failed" and host.closed.back() == 13, "Stalled buffering has a visible network error")
+	# a drive sending far less than the film needs. The clock stands still with nothing
+	# buffered and MPV not saying it buffers: that is a wait for data, not a stuck player.
+	video.local_uri = "cloud://saved/slow.mkv"; video.media.begin(14); video.media.state = "playing"; video.media.frame_counter = 9; video._waiting_first = false
+	var slow := {"details": {"paused": "no", "paused_for_cache": "no", "eof_reached": "no", "position_seconds": "9.677", "cache_duration": "0.0", "cache_speed": "70000"}}
+	video.media.playback = slow; video.requested_play = true; video._recover = false
+	for at in [100000, 104000, 108000, 112000, 129999]: video._check_playback_timeout(at)
+	check(not video._recover and video.media.error.is_empty() and video.media.state == "playing", "A starving read at a standstill is neither reopened nor called stuck")
+	for at in [130000, 134000]: video._check_playback_timeout(at)
+	check(video.media.state == "failed" and str(video.media.error_report.get("code", "")) == "MPV_BUFFER_TIMEOUT" and host.closed.back() == 14,
+		"Data that never comes is reported as a buffering timeout: " + str(video.media.error_report))
+	video.media.begin(15); video.media.state = "playing"; video.media.frame_counter = 9
+	video.media.playback = {"details": {"paused": "no", "paused_for_cache": "no", "eof_reached": "no", "position_seconds": "9.677", "cache_duration": "6.0"}}
+	for at in [200000, 204000]: video._check_playback_timeout(at)
+	check(video._stall_watch.recovered_at > 9.0 and video._starved_stall[0] == 0, "A standstill with data buffered still takes the reopen")
+	video._stall_watch.forget()
 	# CE77JYCT: a jump past the cache on a media server; no byte for 30 s, nothing buffered at the target.
 	var stall_details := {"details": {"cache_duration": "0.000000", "cache_speed": "0"}}
 	video._recover = false; video._loading_status = {}; video.local_uri = "medialib://server/vr180.mp4"

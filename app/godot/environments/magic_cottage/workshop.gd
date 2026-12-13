@@ -19,6 +19,14 @@ const SkyShader := preload("observatory.gdshader")
 const Skins := preload("skins/catalog.gd")
 const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const WARM_PREFIX := "magic_cottage:clocktower1:"
+const MOTION_WARM_PREFIX := "magic_cottage:vista2:"
+const Vista = preload("vistas/vista.gd")
+var vista: Vista
+var scene_settings: ConfigFile
+var ambient_enabled := false
+var high_quality := true
+var has_relief := false
+const FILM_ACTIVITY := .32
 const BallShader := preload("crystal_ball.gdshader")
 # The crystal ball stands by the sitter's right hand, clear of the screen wherever it is moved.
 const BALL := Vector3(1.66,1.0,1.15)
@@ -48,6 +56,7 @@ var volume := Folio.new()
 var skies: Array[ShaderMaterial] = []
 var sky_panes: Array[MeshInstance3D] = []
 var has_landscape := false
+var animated_landscape := false
 var homes := {}
 var targets := {}
 var held := {}
@@ -103,6 +112,10 @@ var screen_over := PackedFloat32Array()
 var light_fraction := 1.
 var room_materials := {}
 var room_shaders := {}
+var outdoor_motion: ShaderMaterial
+var moving_materials: Array[ShaderMaterial] = []
+var outdoor_time := 0.
+var outdoor_activity := 1.
 var sound := Sound.new()
 var kettle_marks := Node3D.new()
 var bookmark: MeshInstance3D
@@ -350,6 +363,8 @@ func _read_layout() -> void:
 	screen_front = models.get_meta("screen_front", PackedFloat32Array())
 	screen_opening = models.get_meta("screen_opening", 0.)
 	has_landscape = models.has_node("Landscape")
+	animated_landscape = has_landscape and models.get_node("Landscape").mesh.get_surface_count() > 1
+	has_relief = animated_landscape and models.get_node("Landscape").mesh.surface_get_material(0).resource_name == "vista"
 	screen_over = models.get_meta("screen_over", PackedFloat32Array())
 
 ## Restyles the same hall in place: another packed room with the same nodes, another view through
@@ -357,6 +372,11 @@ func _read_layout() -> void:
 ## The plant, its clock and the film screen carry over.
 func apply_skin(next: Dictionary) -> void:
 	for hand in ["left_hand","right_hand"]: cancel(hand)
+	if vista:
+		vista.quiet()
+		room.remove_child(vista)
+		vista.queue_free()
+		vista = null
 	pot_shift = Vector3.ZERO
 	if volume.visible: volume.close(true)
 	reset_spell()
@@ -372,6 +392,9 @@ func apply_skin(next: Dictionary) -> void:
 	room_materials.clear()
 	room_materials[ball_metal[0]] = ball_metal[1]
 	room_shaders.clear()
+	outdoor_motion = null
+	moving_materials.clear()
+	outdoor_activity = FILM_ACTIVITY if movie else 1.
 	var hidden: Array = skin.get("hidden", [])
 	# A skin with a hall of its own has no bookshelf or hearth: stand-ins keep their names
 	# answering, and what the skin did keep is taken from where it now stands.
@@ -390,6 +413,11 @@ func apply_skin(next: Dictionary) -> void:
 		for id in attic_targets:
 			if not skin.targets.has(id): targets.erase(id)
 	var view := str(skin.get("view", ""))
+	if has_relief and outdoor_motion and not view.is_empty():
+		vista = Vista.new()
+		room.add_child(vista)
+		vista.setup(view,high_quality,scene_settings,models.get_node("Landscape").get_active_material(0),moving_materials)
+		vista.film(movie)
 	for pane in sky_panes: pane.visible = skin.is_empty() or not has_landscape
 	if skin.is_empty() or not has_landscape:
 		var outdoors: Shader = SkyShader if view == "" else load("res://environments/magic_cottage/views/%s.gdshader" % view)
@@ -419,6 +447,7 @@ func set_seat_lift(meters: float, at_once := false) -> void:
 ## sitter's hand rise as far within it, so they stay where they were around the sitter.
 func place_seat() -> void:
 	room.position.y = -(seat_lift+spell_drop)
+	_place_keepsakes()
 	if spell != 0 and homes.has("Settle") and models.has_node("Settle"):
 		models.get_node("Settle").position = Vector3(homes.Settle)+Vector3.UP*seat_lift
 	# The ball rises on a longer stem; its foot stays on the floor.
@@ -431,6 +460,25 @@ func place_seat() -> void:
 		stem.scale.y = height
 		stem.position.y = height*.5
 	place_balls()
+
+func refresh_environment() -> void:
+	if vista: vista.configure(scene_settings)
+
+func _place_keepsakes() -> void:
+	if not vista: return
+	vista.keepsakes.position.y = seat_lift
+	for key in vista.keepsakes.targets:
+		if movie:
+			targets.erase(key)
+		else:
+			var hit: Array = vista.keepsakes.targets[key]
+			targets[key] = [hit[0]+vista.keepsakes.position, hit[1]]
+
+func _table_ray(ray: Variant) -> Array:
+	if ray == null or ray.is_empty(): return []
+	var r := local_ray(ray)
+	r[0] -= vista.keepsakes.position
+	return r
 
 ## A thin guide ray from the wand tip; aim() stretches it to what the wand is about to use.
 func beam() -> MeshInstance3D:
@@ -506,7 +554,7 @@ var _book_warm: Array = []
 ## different room must also warm the books, spell batches and apparitions.
 func warm_entry() -> void:
 	# Include a new material revision even on a debug upgrade with the same display version.
-	var key := WARM_PREFIX + style
+	var key := (MOTION_WARM_PREFIX if outdoor_motion else WARM_PREFIX) + style
 	if not ShaderWarmup.instance or ShaderWarmup.instance.warmed(key) or ShaderWarmup.covering(self): return
 	if skin.is_empty():
 		prepare_books()
@@ -632,6 +680,7 @@ func present(shown: bool) -> void:
 		if open_shelf!="": models.get_node(open_shelf).visible = true
 		open_shelf = ""
 		sound.quiet()
+		if vista: vista.quiet()
 		if spell >= WandSpells.FIRE: reset_spell()
 	visible = shown
 	if shown and pending_spell >= 0:
@@ -695,6 +744,9 @@ func set_hover(hand: String, id: String) -> void:
 		pulse.emit(hand,.10,.018)
 	for each in [was,id]:
 		if each=="" or each.begins_with("Dose"): continue
+		if vista and each.begins_with("Keep"):
+			vista.keepsakes.hover(each,hovered.values().has(each))
+			continue
 		var node := hover_node(each)
 		if each=="Ball" or each=="Home":
 			node.material_override.set_shader_parameter("focused",hovered.values().has(each))
@@ -733,6 +785,11 @@ func press(hand: String,ray: Variant) -> bool:
 		owners[hand] = true
 		return true
 	var id := target(ray)
+	if vista and id.begins_with("Keep"):
+		if not vista.keepsakes.press(hand,id,_table_ray(ray)): return false
+		owners[hand] = true
+		pulse.emit(hand,.23,.035)
+		return true
 	if spell >= WandSpells.FIRE and not volume.visible:
 		var r := local_ray(ray)
 		var tip: Vector3 = r[0]+r[1]*Wand.LENGTH
@@ -823,6 +880,7 @@ func aim(hand: String,ray: Variant,delta: float,wandless := false) -> void:
 		cancel(hand)
 		return
 	wands[hand].aim(ray[0],ray[1])
+	if vista and vista.keepsakes.hand == hand: vista.keepsakes.aim(hand,_table_ray(ray),delta)
 	if wandless: wands[hand].visible = false
 	if spell >= WandSpells.FIRE:
 		var wand_ray := local_ray(ray)
@@ -848,6 +906,7 @@ func aim(hand: String,ray: Variant,delta: float,wandless := false) -> void:
 		dot.scale=Vector3.ONE
 		dot.global_position=ray[0]+ray[1]*(mirror_depth-.028)
 	wands[hand].cast(pointed!="" or is_finite(mirror_depth) or held.has(hand) or volume.turn_hand==hand)
+	if vista and pointed.begins_with("Keep"): dot.scale = Vector3.ONE*.31
 	var tip: Vector3 = wands[hand].tip.global_position
 	if held.has(hand) or volume.closing: beams[hand].visible = false
 	elif dot.visible: show_beam(hand,tip,dot.global_position,.65)
@@ -859,6 +918,9 @@ func aim(hand: String,ray: Variant,delta: float,wandless := false) -> void:
 		beams[hand].visible = false
 		# Aimed from the head, the dot would cover the page being read or the film.
 		if movie or not paper.is_empty() or not HeadDot.shown(hand): dot.visible = false
+	if vista and vista.keepsakes.hand == hand:
+		dot.visible = false
+		beams[hand].visible = false
 	if not held.has(hand): return
 	var h: Dictionary = held[hand]
 	var r := local_ray(ray)
@@ -898,6 +960,10 @@ func stop_stream(hand: String) -> void:
 		pour_voice.erase(hand)
 
 func release(hand: String,ray: Variant) -> bool:
+	if vista and vista.keepsakes.hand == hand:
+		vista.keepsakes.release(hand,_table_ray(ray))
+		owners.erase(hand)
+		return true
 	var open_films: bool = owners.get(hand) is String
 	if not owners.erase(hand): return false
 	if open_films:
@@ -953,6 +1019,7 @@ func deposit(id: int) -> void:
 		if volume.visible and volume.kind=="Recipe": volume.rebuild(wall(),result.new)
 
 func cancel(hand: String) -> void:
+	if vista and vista.keepsakes.hand == hand: vista.keepsakes.release(hand,[])
 	release_pot(hand)
 	volume.release_hand(hand,true)
 	if magic: magic.untrack(hand)
@@ -1021,6 +1088,16 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 	if not visible: return
 	if pose!=null: eye = pose
 	scene_time += delta
+	if outdoor_motion:
+		# Integrate speed, so starting a film never sends a flock backwards.
+		var strength := move_toward(outdoor_activity, FILM_ACTIVITY if movie else 1., delta * .48)
+		outdoor_time += delta * (.35 + .65 * strength)
+		for material in moving_materials:
+			if strength != outdoor_activity: material.set_shader_parameter("activity", strength)
+			material.set_shader_parameter("scene_time", outdoor_time)
+		outdoor_activity = strength
+		if vista and not ShaderWarmup.covering(self):
+			if vista.tick(delta,outdoor_time,strength,ambient_enabled): apply_room_light()
 	if seat_lift != seat_lift_goal:
 		# About half a second to arrive: the sitter sees the room sink as the setting is dragged.
 		seat_lift = seat_lift_goal if absf(seat_lift-seat_lift_goal) < .002 else lerpf(seat_lift,seat_lift_goal,1.-exp(-delta*7.))
@@ -1088,9 +1165,10 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 		var p: Node3D=plant_glow.get_child(i)
 		var a:=scene_time*(.4+.04*(archive.species%5))+i*TAU/7.
 		p.position=plant.position+Vector3(cos(a)*.22,.15+fposmod(scene_time*.09+i*.047,.47),sin(a)*.22)
-	for mat in skies:
-		mat.set_shader_parameter("clock",scene_time)
-		mat.set_shader_parameter("age",age)
+	if skin.is_empty() or not has_landscape:
+		for mat in skies:
+			mat.set_shader_parameter("clock",scene_time)
+			mat.set_shader_parameter("age",age)
 	if volume.visible and volume.kind=="Recipe" and journal_stale!=(wall()-archive.unlocked_at>3600):
 		journal_stale = not journal_stale
 		volume.rebuild(wall())
@@ -1098,6 +1176,12 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 func set_film(active: bool) -> void:
 	if active==movie: return
 	movie=active
+	if vista:
+		if active:
+			for hand in wands:
+				if vista.keepsakes.hand == hand or str(hovered.get(hand,"")).begins_with("Keep"): cancel(hand)
+		vista.film(active)
+		_place_keepsakes()
 	if has_landscape: place_balls()
 	sound.set_movie(active)
 	skies[0].set_shader_parameter("playing",movie)
@@ -1107,6 +1191,51 @@ func set_brightness(value: float) -> void:
 	brightness=value
 	apply_room_light()
 
+func bind_motion(material: ShaderMaterial) -> void:
+	material.set_shader_parameter("scene_time", outdoor_time)
+	material.set_shader_parameter("activity", outdoor_activity)
+	moving_materials.append(material)
+
+## Reuse the baked room's own draw surfaces. Names are Blender material slots,
+## not surface indices. The incoming style is set before the public style id.
+func moving_interior(item: MeshInstance3D, base: BaseMaterial3D) -> ShaderMaterial:
+	var incoming: String = skin.get("view","")
+	var slot := base.resource_name
+	if slot == "ember":
+		var height := Vector2.ZERO
+		if incoming == "sun_temple":
+			if item.name == &"Shell": height = Vector2(-1.3335, .53)
+			if item.name in [&"Library", &"Dresser"]: height = Vector2(-.40125, .12)
+		elif incoming == "desert_tent" and item.name == &"Kettle":
+			height = Vector2(.22, .26)
+		if height.y <= 0.: return null
+		var flame := ShaderMaterial.new()
+		flame.shader = preload("motion/brazier.gdshader")
+		flame.set_shader_parameter("flame_profile", height)
+		return flame
+	if item.name != &"Shell" or not base.albedo_texture: return null
+	var kind := 0
+	if incoming == "deep_sea" and slot == "floor": kind = 1
+	if incoming == "crystal_cave" and slot == "floor": kind = 2
+	if incoming == "snow_cabin" and slot == "rock": kind = 3
+	if incoming == "tree_house" and slot == "floor": kind = 4
+	if has_relief:
+		if incoming == "scholar_studio" and slot == "oak": kind = 5
+		if incoming == "tea_house" and slot == "floor": kind = 6
+		if incoming == "sun_temple" and slot == "rock": kind = 7
+		if incoming == "city_loft" and slot == "floor": kind = 8
+		if incoming == "captains_cabin" and slot == "floor": kind = 9
+		if incoming == "starship" and slot == "rock": kind = 10
+		if incoming == "desert_tent" and slot == "floor": kind = 11
+	if kind == 0: return null
+	var lit := ShaderMaterial.new()
+	lit.shader = preload("motion/bounce.gdshader")
+	lit.set_shader_parameter("detail",base.albedo_texture)
+	lit.set_shader_parameter("gain",Vector3(base.albedo_color.r,base.albedo_color.g,base.albedo_color.b))
+	lit.set_shader_parameter("origin",item.position)
+	lit.set_shader_parameter("kind",kind)
+	return lit
+
 func prepare_room_materials(item: MeshInstance3D) -> void:
 	if item.mesh == null: return
 	for surface in item.mesh.get_surface_count():
@@ -1114,9 +1243,19 @@ func prepare_room_materials(item: MeshInstance3D) -> void:
 		if sheen:
 			if not room_shaders.has(sheen): room_shaders[sheen] = sheen.duplicate()
 			item.set_surface_override_material(surface, room_shaders[sheen])
+			if sheen.resource_name == "landscape_motion":
+				outdoor_motion = room_shaders[sheen]
+				bind_motion(outdoor_motion)
 			continue
 		var base := item.get_active_material(surface) as BaseMaterial3D
 		if base == null: continue
+		if animated_landscape and not skin.is_empty():
+			var moving := moving_interior(item,base)
+			if moving:
+				room_shaders[moving] = moving
+				item.set_surface_override_material(surface, moving)
+				bind_motion(moving)
+				continue
 		if base.resource_name == "brew" and item.name in [&"Kettle",&"Fire"]:
 			var hearth := ShaderMaterial.new()
 			hearth.shader = preload("hearth.gdshader")
@@ -1143,9 +1282,12 @@ func apply_room_light() -> void:
 	for base: BaseMaterial3D in room_materials:
 		var material: BaseMaterial3D = room_materials[base]
 		var color := base.albedo_color
+		if vista and base.resource_name not in ["brew","ember"]:
+			color *= Color(vista.fill.x,vista.fill.y,vista.fill.z)
 		material.albedo_color = Color(color.r * baked * tint.r, color.g * baked * tint.g, color.b * baked * tint.b, color.a)
 		material.emission_energy_multiplier = base.emission_energy_multiplier * level
 	for mat: ShaderMaterial in room_shaders.values(): mat.set_shader_parameter("room_light", Vector3(baked*tint.r, baked*tint.g, baked*tint.b))
+	if vista: vista.light(Vector3(baked*tint.r,baked*tint.g,baked*tint.b))
 	for mat in skies: mat.set_shader_parameter("brightness", level)
 	for glass in [ball,home_ball]:
 		if glass: glass.material_override.set_shader_parameter("room_light", brightness * light_fraction)

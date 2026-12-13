@@ -10,7 +10,9 @@ const Z := Vector3.BACK
 func build_landscape(kit) -> void:
 	k = kit
 	rng.seed = 271828
+	k.layer = 1
 	sky()
+	k.layer = 0
 	k.disc(-Y*.043, X*78., Z*78., Color("644456"),64)
 	for i in range(4):
 		var radius: float = [12.,19.,32.,49.][i]
@@ -30,8 +32,9 @@ func build_landscape(kit) -> void:
 			k.quad(a,b,b+Y*.023,a+Y*.023,left.lightened(.20))
 	# The moving silhouettes follow a single ridge, with real depth between them.
 	for i in 5:
-		var p := crest(1,-.26-i*.15,19.)
-		camel(p-Y*.045, .95+rng.randf()*.25, i in [1,4])
+		var bearing := -.26-i*.15
+		var p := crest(1,bearing,19.)
+		camel(p-Y*.045, .95+rng.randf()*.25, i in [1,4], bearing)
 	for t in [Vector3(-5.,.96,-8.5),Vector3(-8.,1.44,-7.),Vector3(-10.3,1.18,-4.6),Vector3(9.5,.85,-3.5)]:
 		tent(Vector3(t.x,-.025,t.z),t.y)
 	for j in 12:
@@ -77,16 +80,28 @@ func sky() -> void:
 		var w := .037+.074*pow(rng.randf(),3)
 		var t := X.rotated(Y,a)*w
 		var white := Color("7389c0").lerp(Color("fff1cf"),rng.randf())
+		if i%7 == 0: k.motion(1, a*51., w*15.)
 		k.tri(p-t,p+t,p+Y*w*1.45,white)
 		if i%41==0:
 			k.tri(p-t*.42,p+t*.42,p-Y*w*3.,white)
 			k.tri(p-Y*w*.45,p+Y*w*.55,p+t*3.,white)
+		k.motion(0)
+	# A trail stretches along its orbit, then shortens as the embers burn out.
+	for j in 2:
+		var p := Vector3(22.-j*39.,18.+j*4.,-53.)
+		k.motion(2, p.x, p.y, j*33.)
+		k.tri_colors(p-Y*.044,p+Y*.044,p+X*4.8+Y*1.9,Color("efe9cd"),Color("fffbde"),Color("425785"))
+	k.motion(0)
 	# Two arcs sharing their tips leave the actual sky visible in the crescent.
 	var moon := Vector3(-8.,15.,-55.)
+	k.layer = 5
 	for j in 48:
 		var a := lerpf(-2.23,2.23,j/48.)
 		var b := lerpf(-2.23,2.23,(j+1)/48.)
 		k.quad(arc(moon,a),arc(moon,b),inside(moon,b),inside(moon,a),Color("fff1c7"))
+	k.layer = 6
+	k.disc(moon-Z*.18,X*3.09,Y*3.09,Color("ffffe2"),48)
+	k.layer = 1
 
 func arc(o: Vector3, a: float) -> Vector3:
 	return o+Vector3(-cos(a),sin(a),0).rotated(Z,.52)*3.14
@@ -112,23 +127,28 @@ func tent(p: Vector3, s: float) -> void:
 	k.tri(tip+Y*.36,tip+Y*.15,tip+Y*.25-X*.56,Color("ab3445"))
 
 func fire(p: Vector3) -> void:
+	k.motion(3,p.x)
 	for i in range(40):
 		var a := X.rotated(Y,i*TAU/40.)
 		var b := X.rotated(Y,(i+1)*TAU/40.)
 		k.tri_colors(p,a*1.75+p,b*1.75+p,Color("ff8a31"),Color("644456"),Color("644456"))
 	for i in 9:
 		var q := p+X.rotated(Y,i*TAU/9.)*.13
+		k.motion(4,p.x,i)
 		k.tri(q-X*.12,q+X*.12,q+Y*rng.randf_range(.3,.67),Color("ff6f2a") if i%2 else Color("ffdb63"))
 	for i in 21:
 		var q := p+Y*rng.randf_range(.3,1.28)+X*rng.randf_range(-.26,.34)
+		k.motion(5,p.x,q.y)
 		k.tri(q-X*.008,q+Y*.045,q+X*.008,Color("ffc758"))
+	k.motion(0)
 
-func camel(p: Vector3, s: float, rider: bool) -> void:
+func camel(p: Vector3, s: float, rider: bool, bearing: float) -> void:
 	# Four bent legs, saddle blankets and a curved neck, cut against the afterglow.
 	var ink := Color("2b1c38")
 	var o := p+Y*s*.93
 	var side := Vector3(.89,0,.46)
 	var flank := Vector3(-.46,0,.89)
+	k.motion(6,bearing,p.y)
 	k.disc(o,side*.59*s,Y*.25*s,ink,10)
 	k.disc(o+Y*.18*s,side*.30*s,Y*.32*s,ink,9)
 	for i in 4:
@@ -137,8 +157,10 @@ func camel(p: Vector3, s: float, rider: bool) -> void:
 		var root := o+h*side*.43*s+flank*m*.092
 		var joint := root+(side*(h*.07+m*.09)-Y*.47)*s
 		var foot := root+(side*m*.21-Y*1.16)*s
+		k.motion(6,bearing,p.y,m*h)
 		k.beam(root,joint,.095*s,.133*s,ink)
 		k.beam(joint,foot,.055*s,.063*s,ink)
+	k.motion(6,bearing,p.y)
 	var neck := o-side*.66*s+Y*.074*s
 	var head := o-side*.91*s+Y*.66*s
 	k.beam(o-side*.29*s,neck,.19*s,.16*s,ink)
@@ -153,3 +175,4 @@ func camel(p: Vector3, s: float, rider: bool) -> void:
 		k.beam(o,hat,.181*s,.22*s,ink)
 		k.disc(hat,X*.135*s,Y*.158*s,ink,9)
 		k.beam(o+Y*.76*s,head,.054,.048,ink)
+	k.motion(0)

@@ -24,6 +24,7 @@ var current: Callable
 var draft_source: Object
 var draft_base := -1
 var draft_adopted := false
+var mirror := preload("res://scripts/input_mirror.gd").new()
 static var _origin: RegEx
 
 ## QIYU shows no system IME in VR (user, 2026-11-19: web sign-in fields took no input): every
@@ -108,7 +109,7 @@ func _focus(id: int) -> void:
 		ChineseInput.open(host, keyboard_id(),
 			func(operation, value): return _custom_action(operation, value) if _custom_alive(id) else false,
 			func(): return _custom_alive(id),
-			func(): return ("•".repeat(editor.text.length()) if editor.secret else editor.text).insert(editor.caret_column, "│"), start_latin,
+			func(): return mirror.preview(ChineseInput.popup, editor), start_latin,
 			not system_keyboard_hidden())
 		return
 	editor.grab_focus()
@@ -170,6 +171,7 @@ func cancel(tag: String = "", notify: bool = false) -> void:
 	if notify and callback.is_valid(): callback.call(value)
 
 func _end() -> void:
+	mirror.clear()
 	ChineseInput.close(keyboard_id())
 	context = ""; generation += 1
 	custom = false
@@ -215,10 +217,26 @@ func _adopt_android_draft() -> bool:
 	if not draft.get("ready", false) or int(draft.revision) <= draft_base: return false
 	draft_adopted = true
 	var text := _clean(str(draft.text))
-	if text == editor.text: return false
-	editor.text = text
-	editor.caret_column = clampi(int(draft.caret), 0, text.length())
-	return true
+	var replaced := text != editor.text
+	if replaced: editor.text = text
+	_sync_selection(draft)
+	return replaced
+
+func _sync_selection(draft: Dictionary) -> void:
+	var caret := clampi(int(draft.caret), 0, editor.text.length())
+	var anchor := clampi(int(draft.get("anchor", caret)), 0, editor.text.length())
+	editor.caret_column = caret
+	if anchor != caret: editor.select(mini(anchor, caret), maxi(anchor, caret))
+	else: editor.deselect()
+
+func tick(delta: float) -> void:
+	if not mirror.present(): return
+	if active() and not custom and draft_base >= 0 and mirror.poll_due(delta):
+		var draft := _android_draft()
+		# A selection-only update must never bring back text from another field.
+		if draft.get("ready", false) and int(draft.revision) > draft_base and _clean(str(draft.text)) == editor.text:
+			_sync_selection(draft)
+	mirror.tick(delta, editor if active() else null)
 
 func _submitted(_value: String) -> void:
 	if not active(): return

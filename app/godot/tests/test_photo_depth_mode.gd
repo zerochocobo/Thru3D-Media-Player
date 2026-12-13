@@ -72,6 +72,14 @@ func run() -> void:
 	photo._pump_refine()
 	check(platform.refined.is_empty(), "No refinement before the dwell")
 	photo._refine_due.at = 0
+	photo.defer_swipe_work()
+	photo._pump_refine()
+	check(platform.refined.is_empty(), "Pinching defers even a due refinement")
+	photo._browse_until_ms = 0
+	photo._prefetch_depth_request = 7
+	photo._pump_refine()
+	check(platform.refined.is_empty(), "The next picture gets its depth first")
+	photo._prefetch_depth_request = 0
 	photo._pump_refine()
 	check(platform.refined.size() == 1 and platform.refined[0][0] == 5 and is_equal_approx(platform.refined[0][1], 1.25), "Dwell elapsed: one refinement with the shown strength")
 	photo._pump_refine()
@@ -90,6 +98,7 @@ func run() -> void:
 	photo._pump_refine()
 	check(platform.refined.size() == 2, "Fast mode never refines")
 	photo.set_depth_mode("quality")
+	photo.defer_swipe_work()
 	photo._pump_refine()
 	check(platform.refined.size() == 3, "Quality mode refines a fast picture at once")
 	photo._display_request = 6

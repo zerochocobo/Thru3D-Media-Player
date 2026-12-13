@@ -20,11 +20,46 @@ func build(kit) -> void:
 func build_landscape(kit) -> void:
 	k = kit
 	rng.seed = 201613
+	k.layer = 1
 	_twilight()
+	k.layer = 0
 	_financial_district()
 	_bridge()
 	_rooftops()
 	_quays()
+	_last_train()
+
+func _last_train() -> void:
+	# The riverside viaduct passes between the near roofs and the next block.
+	# Cars are hidden behind the station walls at either end of their run.
+	var rail := Vector3(-1.5, -1.82, -20.2)
+	var concrete := Color("352e4e")
+	k.box(rail-Y*.19, Vector3(36.,.38,.89), concrete)
+	for j in 8:
+		var p := rail + X*(j-3.5)*4.73
+		k.box(p-Y*3.,Vector3(.48,5.43,.56),concrete)
+		_slit(p-X*.94+Z*.46-Y*.22,X*1.88,.042,Color("c38272"))
+	for side in [-1.,1.]:
+		var p: Vector3 = rail + X*side*16.4
+		k.box(p+Y*.53,Vector3(3.65,1.12,1.25),concrete)
+		k.box(p+Y*1.11,Vector3(4.35,.12,1.58),Color("554560"))
+		_slit(p-X*1.77+Z*.642+Y*.77,X*3.54,.10,AMBER)
+	# Car windows and different seat silhouettes travel with their own coach.
+	k.motion(5)
+	for j in 5:
+		var p := rail - X*j*2.91
+		k.box(p+Y*.45,Vector3(2.84,.77,.68), Color("897b92"))
+		var edge := p + Z*.352 - X*1.42
+		_slit(edge+Y*.11,X*2.84,.10,Color("ce4f52"))
+		_slit(edge+Y*.28,X*2.84,.45,Color("232442"))
+		for i in 6:
+			var pane := edge + X*(.08+i*.456) + Z*.012 + Y*.34
+			_slit(pane,X*.389,.315,Color("ffe79b") if (j+i)%3 else Color("eab283"))
+			if (i+j)%2:
+				_slit(pane+X*.12+Z*.009,X*.127,.11+.08*cos(7*i+j),concrete)
+		if j==0 or j==4:
+			_slit(edge+X*(2.66 if j==0 else .02)+Y*.18+Z*.016,X*.151,.11,MOON if j==0 else SIGNAL)
+	k.motion(0)
 
 func _strip(p: Vector3, u: Vector3, v: Vector3, bottom: Color, top: Color) -> void:
 	k.tri_colors(p, p + u, p + u + v, bottom, bottom, top)
@@ -48,7 +83,7 @@ func _twilight() -> void:
 		var q := _rad((i + 1) * TAU / 40.) * 128.
 		# Interpolate the aureole into the sky itself. The patch shares its
 		# perimeter with the ordinary bands so that it has no circular edge.
-		var cols := 10 if i in [37,38,39] else 1
+		var cols := 8 if i in [37,38,39] else 1
 		for x in cols:
 			var u := p.lerp(q, float(x)/cols)
 			var v := p.lerp(q, float(x+1)/cols)
@@ -76,7 +111,12 @@ func _twilight() -> void:
 		for j in 9:
 			var p := Vector3(x + rng.randf_range(-.54, .54), WATER + .014 + j*.004, rng.randf_range(-62., -22.))
 			var w := X * rng.randf_range(.17, 1.04)
-			k.tri(p, p + w, p + w * .75 + Z * rng.randf_range(.25, .97), Color("352c53").lerp(tint, rng.randf_range(.07, .56)))
+			var tip := p + w * .75 + Z * rng.randf_range(.25, .97)
+			var c := Color("352c53").lerp(tint, rng.randf_range(.07, .56))
+			if p.x > 0. and p.x < 47. and p.z > -46.:
+				k.motion(4,p.x+p.z)
+				k.tri(p, p+w, tip, c)
+				k.motion(0)
 
 func _financial_district() -> void:
 	# Thin silhouettes in the residual light, followed by freestanding blocks
@@ -142,7 +182,10 @@ func _building(top: Vector3, w: float, d: float, tier: int, style: int) -> void:
 				var light := hot if rng.randf() > .34 else Color("ffc5a1")
 				var tint := face.lerp(light, rng.randf_range(.11, .94-tier*.17))
 				var window := u * (fraction*.78)
+				var occupied: bool = (style*3 + col + floor_index*5 + side*7) % 9 == 0
+				if occupied: k.motion(1, float(style)*2.37 + float(col)*.91 + float(floor_index)*4.1)
 				_slit(pane, window, .43, tint)
+				if occupied: k.motion(0)
 				if tier == 1 or (tier == 2 and style%3 == 2):
 					_slit(pane+normal*.018 + window*.46, window*.048, .43, face)
 				if tier == 0:
@@ -158,7 +201,9 @@ func _building(top: Vector3, w: float, d: float, tier: int, style: int) -> void:
 	if style % 4 == 0:
 		k.box(top + Y*1.25, Vector3(w*.39, .92, d*.36), colour)
 		k.box(top + Y*2.72, Vector3(.071, 2.22, .071), colour)
+		k.motion(2, float(style)*.54)
 		k.box(top + Y*3.84, Vector3(.148,.22,.148), SIGNAL)
+		k.motion(0)
 
 func _bridge() -> void:
 	# A twin-towered suspension span, tilted to show the far carriageway.
@@ -177,6 +222,11 @@ func _bridge() -> void:
 			k.box(pier-Y*6.82,Vector3(1.75,1.68,3.18),paint.darkened(.56),axes)
 		k.box(tip+s*u*3.74-Y*4.15,Vector3(7.64,8.23,12.1),frame,axes)
 		k.box(tip+s*u*5.67-Y*.04, Vector3(12.4,.56,2.76),frame,axes)
+		# A covered approach hides the traffic wrap at each end of the span.
+		var tunnel := tip+s*u*4.2
+		k.box(tunnel+Y*1.32,Vector3(7.52,.27,3.21),frame,axes)
+		k.box(tunnel+Y*.74+out*1.41,Vector3(7.52,.99,.24),frame,axes)
+		k.box(tunnel+Y*1.08+out*1.54,Vector3(7.12,.09,.04),AMBER,axes)
 		for j in 6:
 			var p := tip + u*j*.86*s + out*4.28
 			k.box(p-Y*1.4,Vector3(.84,4.2,2.3),Color("282642"),axes)
@@ -199,8 +249,31 @@ func _bridge() -> void:
 			var b := foot + u*1.1 + Y*_cable(x+1.1)
 			k.quad(a, b, b+Y*.126, a+Y*.126, AMBER)
 			k.quad(foot, foot + u*.062, a + u*.062, a, frame)
-			_slit(foot+Y*.36, u*.64, .083, MOON if side > 0 else SIGNAL)
-			k.disc(a + Y*.091 + out*.064, u*.087, Y*.087, MOON, 5)
+			if i%4==0:
+				_slit(foot+Y*.36, u*.34, .072, AMBER)
+			var bulb := a + Y*.091 + out*.064
+			if side > 0:
+				k.disc(bulb, u*.087, Y*.087, MOON, 5)
+			else:
+				k.tri(bulb-u*.08,bulb+u*.08,bulb+Y*.12,AMBER)
+		# Two lanes. Each car wraps as a unit beyond the approaches. Keep the
+		# roofline above the guard rail and the lamps inset from the towers.
+		for i in 15:
+			var offset: float = i*4.4+1.32*sin(i*2.43+side)
+			var p: Vector3 = c+u*(offset-33.)+out*side*.57+Y*.36
+			var bus := i%6 == 1
+			var length_v := 1.86 if bus else .94
+			var height := .58 if bus else .34
+			var paintwork := Color("65547b") if i%3 else Color("b67058")
+			k.motion(3,offset,side)
+			k.box(p+Y*height*.5,Vector3(length_v,height,.42),paintwork,axes)
+			var face: Vector3 = p + out*.218 - u*length_v*.5
+			_slit(face+Y*height*.43+u*.097, u*(length_v-.194),height*.4,Color("332844"))
+			var tail: Vector3 = face+u*(length_v-.23 if side>0. else .02)
+			var head: Vector3 = face+u*(.02 if side>0. else length_v-.23)
+			_slit(tail+Y*.065, u*.21,.112,SIGNAL)
+			_slit(head+Y*.075, u*.21,.112,MOON)
+			k.motion(0)
 
 func _cable(x: float) -> float:
 	if absf(x) < 11.:
@@ -223,9 +296,12 @@ func _rooftops() -> void:
 					_slit(q + Z*.565 - X*.31 + Y*(.29+r*.136), X*.62, .058, Color("151931"))
 		var mast: Vector3 = p + X*1.95 - Z*.8
 		k.box(mast + Y*1.06, Vector3(.082,2.12,.082), Color("171d39"))
+		k.motion(2, p.x*.72)
 		k.box(mast + Y*2.18, Vector3(.128,.14,.128), SIGNAL)
+		k.motion(0)
 		for s in [-1.,1.]:
 			k.beam(mast+Z*s*.76, mast+Y*1.33, .036,.036, Color("373858"))
+
 func _quays() -> void:
 	var stone := Color("35304d")
 	# Terraced quays turn downriver beyond the closest roof. Thin ribbons
@@ -250,10 +326,14 @@ func _quays() -> void:
 		for i in 16:
 			var a := base+Z*rng.randf_range(3.1,27.)+X*rng.randf_range(-.58,.58)
 			var w := Z*rng.randf_range(.21,1.02)
+			k.motion(4, a.x*.97+a.z*3.74)
 			k.tri(a-w,a+w,a+X*.18,stone.lerp(AMBER,rng.randf_range(.07,.39)))
+			k.motion(0)
 	for i in 32:
 		var p := Vector3(7.5+i*.94, WATER+.16, -19.31)
 		for j in 9:
 			var a := p+Z*rng.randf_range(.0, 6.51)
 			var r := rng.randf_range(.16,.68)
+			k.motion(4, a.x*1.48+a.z*2.79)
 			k.tri(a-Z*r,a+Z*r,a+X*.11,stone.lerp(LILAC,rng.randf_range(.16,.62)))
+			k.motion(0)

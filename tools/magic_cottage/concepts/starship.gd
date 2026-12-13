@@ -25,9 +25,12 @@ func build(kit) -> void:
 func build_landscape(kit) -> void:
 	k = kit
 	rng.seed = 73219
+	k.layer = 1
 	_sky()
 	_limb()
+	k.layer = 0
 	_dock()
+	_tug()
 
 func _point(a: float, r: float, y: float, slope: float = 0.) -> Vector3:
 	var p := PIVOT + Vector3(sin(a) * r, y, -cos(a) * r)
@@ -75,8 +78,9 @@ func _limb() -> void:
 			_grad(_planet(a, stops[j]), _planet(b, stops[j]), _planet(b, stops[j + 1]),
 				_planet(a, stops[j + 1]), Color(tones[j]), Color(tones[j + 1]))
 	# Clouds follow the curvature of the planet, in broken strokes of unequal depth.
-	for i in 236:
-		var a := rng.randf_range(-.42, 1.52)
+	for i in 195:
+		var a := rng.randf_range(-1.16, 1.16)
+		k.motion(2,a)
 		var start := rng.randf_range(28.0, 43.57)
 		var span := rng.randf_range(.016, .18)
 		var width := rng.randf_range(.025, .38) * minf(1., (44. - start) * .63)
@@ -95,11 +99,14 @@ func _limb() -> void:
 			prev = tip
 			tail = low
 	for i in 24:
-		var spot := _planet(rng.randf_range(-.25, 1.), rng.randf_range(29, 37.5)) + Z * .3
+		var bearing := rng.randf_range(-1.16, 1.16)
+		k.motion(2,bearing)
+		var spot := _planet(bearing, rng.randf_range(29, 37.5)) + Z * .3
 		for j in 13:
 			var p := spot + X * rng.randfn(0., .84) + Y * rng.randfn(0., .32)
 			var s := rng.randf_range(.018, .070)
 			k.tri(p - X * s, p + X * s, p + Y * s, GOLD.lerp(WHITE, rng.randf()))
+	k.motion(0)
 
 func _dock() -> void:
 	# Looking through, not along, the axis of the neighbouring docking wheel.
@@ -108,6 +115,8 @@ func _dock() -> void:
 	var right := Y.cross(axis).normalized()
 	var top := axis.cross(right)
 	var back := center - axis * .51
+	# The inhabited rim and spokes rotate around the fixed transfer drum.
+	k.motion(1)
 	for i in 48:
 		var a := TAU * i / 48.
 		var b := TAU * (i + 1) / 48.
@@ -122,6 +131,7 @@ func _dock() -> void:
 			k.beam(back + r * .62, back + r * 4.5, .17, .17, STEEL)
 			k.beam(center + r * .64 + axis, center + r * 4.57, .09, .09, WHITE)
 			k.box(center + r * 4.96, Vector3(.31, .70, .66), COPPER, frame)
+	k.motion(0)
 	var tip := center + axis * 2.6
 	k.beam(back - axis, tip, 1.12, 1.12, STEEL)
 	for i in 5:
@@ -160,7 +170,9 @@ func _dock() -> void:
 	k.box(cap+X*2.17,Vector3(.47,.94,.96),DARK)
 	for s: float in [-1.,1.]:
 		k.beam(cap + Y*s*1.,cap + Y*s*4.2,.164,.168,WHITE)
+		k.motion(4, s*.73)
 		k.box(cap + Y*s*4.26, Vector3(.2,.23,.22), GOLD)
+		k.motion(0)
 		for j in 4:
 			k.beam(cap+Y*s*(1.7+.5*j)-X*.88,cap+Y*s*(1.7+.5*j)+X*.88,.09,.07,STEEL)
 	k.beam(cap + Z*.84,cap+Z*2.36,.22,.26,STEEL)
@@ -196,6 +208,32 @@ func _dock() -> void:
 			for row in 4:
 				var t := q - Y*(.94 + .32*row)
 				k.box(t,Vector3(3.89,.25,.41), STEEL if row%2 else Color("8091aa"))
+
+func _tug() -> void:
+	# Flying around a second berth. All three marks share one rigid transform.
+	var c := Vector3(-21.4, 7.9, -19.7)
+	k.motion(3)
+	k.box(c, Vector3(2.63,.67,.84), STEEL)
+	k.box(c + X*1.28, Vector3(.69,.8,.92), WHITE)
+	k.box(c + X*1.62, Vector3(.09,.41,.74), SEAL)
+	k.box(c + X*1.69, Vector3(.08,.24,.5), ICE)
+	for i in 3:
+		k.box(c + X*(.49-i*.65), Vector3(.56,.83,.96), WHITE if i != 1 else COPPER)
+		k.box(c + X*(.49-i*.65) + Y*.42, Vector3(.32,.05,.46), DARK)
+	for side: float in [-1., 1.]:
+		var engine := c-X*1.23+Z*side*.53
+		k.box(engine, Vector3(.76,.36,.32), DARK)
+		k.box(engine-X*.29, Vector3(.21,.42,.38), STEEL)
+		k.box(engine-X*.416, Vector3(.05,.27,.27), ICE)
+		var boom := c+Y*.14-X*.27
+		k.beam(boom,boom+Z*side*2.52,.098,.116,WHITE)
+		for j in 4:
+			var p := boom + Z*side*(.84+.44*j)
+			k.box(p, Vector3(1.72,.052,.402), Color("315a88"))
+		k.motion(3, .33 if side > 0 else .61)
+		k.box(boom+Z*side*2.54, Vector3(.14,.14,.14), GOLD)
+		k.motion(3)
+	k.motion(0)
 
 func _strip(a: float, b: float, r: float, y: float, r2: float, y2: float, color: Color, tilt: float = 0.) -> void:
 	k.quad(_point(a, r, y, tilt), _point(b, r, y, tilt), _point(b, r2, y2, tilt), _point(a, r2, y2, tilt), color)

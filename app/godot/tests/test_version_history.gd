@@ -1,6 +1,7 @@
 extends SceneTree
 
 const History := preload("res://scripts/version_history.gd")
+const I18n := preload("res://scripts/i18n.gd")
 const Menu := preload("res://scripts/library_menu.gd")
 const BrowserFixture := preload("res://tests/test_web_browser_panel.gd")
 const Channel := preload("res://scripts/distribution_channel.gd")
@@ -104,19 +105,63 @@ func _run() -> void:
 	main.settings_path = path
 	root.add_child(main)
 	var menu: Menu = main.recent_menu
+	menu.development_shares = {
+		"google": "https://example.invalid/builds/google",
+		"mobile": "https://example.invalid/builds/mobile",
+		"baidu": "https://example.invalid/builds/baidu",
+		"quark": "https://example.invalid/builds/quark",
+		"access_code": "DEMO",
+	}
 	var reader := menu.release_notes
 	if not menu.visible: menu.toggle()
 	menu._activate(Menu.NAV_BASE + Menu.Section.SETTINGS)
 	menu._activate(Menu.TAB_BASE + Menu.ABOUT_TAB)
 	var offline := menu.rows.find_custom(func(r): return r.has("version_history"))
 	var online := menu.rows.find_custom(func(r): return r.has("online_history"))
-	check(offline >= 0 and online == offline + 1, "Two permanent About rows")
+	var builds := menu.rows.find_custom(func(r): return r.get("about_page") == Menu.AboutPage.DEV_BUILDS)
+	check(offline >= 0 and online == offline + 1 and builds == online + 1, "About groups history, website and development builds")
+	ray(menu, Menu.ROW_BASE + builds)
+	var original_channel: Variant = ProjectSettings.get_setting(Channel.KEY)
+	var original_language := I18n.choice
+	for channel in ["standard", "pico_cn_store", "quest_store"]:
+		ProjectSettings.set_setting(Channel.KEY, channel)
+		for lang in ["zh", "en", "ja", "zh_Hant"]:
+			I18n.use(lang)
+			menu.refresh()
+			var expected := [I18n.t("China Mobile Cloud Drive"), I18n.t("Baidu Netdisk"), I18n.t("Quark Netdisk")]
+			if channel != "pico_cn_store": expected.push_front("Google Drive")
+			check(menu.rows.map(func(row): return row.title) == expected, channel + "/" + lang + " drive visibility and order")
+			check(menu.rows[-2].detail.contains("DEMO"), channel + "/" + lang + " visible Baidu access code")
+	ProjectSettings.set_setting(Channel.KEY, original_channel)
+	I18n.use(original_language)
+	menu.refresh()
+	ray(menu, Menu.ROW_BASE)
+	check(menu.section == Menu.Section.SETTINGS and menu._about_page == Menu.AboutPage.DEV_BUILDS and menu.status == "Could not open the browser", "Unavailable browser keeps drive picker visible")
+	ray(menu, Menu.ABOUT_HOME)
+	check(menu._about_page == Menu.AboutPage.HOME, "Picker up arrow restores About")
+	ray(menu, Menu.ROW_BASE + builds)
+	check(menu.navigate_back() and menu._about_page == Menu.AboutPage.HOME, "Back from picker restores About")
 	ray(menu, Menu.ROW_BASE + online)
 	check(menu.section == Menu.Section.SETTINGS and menu.tab == Menu.ABOUT_TAB and menu.status == "Could not open the browser" and not menu.web_browser.opened, "Unavailable browser leaves About visible with an error")
-	var original_channel: Variant = ProjectSettings.get_setting(Channel.KEY)
 	var original_platform := menu.platform
 	var bridge := BrowserFixture.Platform.new()
 	menu.attach_platform(bridge)
+	var links := [
+		["Google Drive", "https://example.invalid/builds/google"],
+		["移動雲盤", "https://example.invalid/builds/mobile"],
+		["百度網盤", "https://example.invalid/builds/baidu"],
+		["夸克網盤", "https://example.invalid/builds/quark"],
+	]
+	ProjectSettings.set_setting(Channel.KEY, "standard")
+	for i in links.size():
+		ray(menu, Menu.ROW_BASE + builds)
+		check(menu.rows[i].title == links[i][0], "Drive name and order %d" % i)
+		ray(menu, Menu.ROW_BASE + i)
+		menu.web_browser.tick()
+		check(menu.web_browser.active() and bridge.browser.url == links[i][1], "Embedded browser receives exact share URL %d" % i)
+		check(menu.unread_from == "0.17.9" and not reader.opened, "Drive link preserves offline notice")
+		menu._activate(Menu.NAV_BASE + Menu.Section.SETTINGS)
+		menu._activate(Menu.TAB_BASE + Menu.ABOUT_TAB)
 	for channel in ["standard", "pico_cn_store", "quest_store"]:
 		ProjectSettings.set_setting(Channel.KEY, channel)
 		bridge.browser.url = ""

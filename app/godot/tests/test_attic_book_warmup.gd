@@ -90,10 +90,15 @@ func _run() -> void:
 	room.choose_style("")
 	room.tick(.5, 0, null)
 	_check(Warmup.covering(room) and room.style == "scholar_studio" and not room.swap.is_empty(), "Return is queued under the veil")
+	var drew_landscape := false
 	for frame in 600:
 		if not Warmup.covering(room): break
 		await process_frame
-	_check(warmup.warmed(Workshop.WARM_PREFIX + "scholar_studio") and not warmup.warmed(Workshop.WARM_PREFIX), "Only the studio has finished")
+		for item in warmup._step.get("items", []):
+			if item == room.models.get_node("Landscape") and room.outdoor_motion in Warmup._materials(item):
+				drew_landscape = true
+	_check(drew_landscape, "The studio warms its moving geometry before the queued return")
+	_check(warmup.warmed(Workshop.MOTION_WARM_PREFIX + "scholar_studio") and not warmup.warmed(Workshop.WARM_PREFIX), "Only the studio has finished")
 	room.tick(.5, 0, null)
 	_check(room.style == "" and Warmup.covering(room) and room._book_warm.size() == 3, "Returning to the attic starts its own book warm-up")
 	var ray := [Workshop.SEAT, Workshop.SEAT.direction_to(room.homes.Jug)]

@@ -186,3 +186,9 @@ New (test) is the default for video, web and photo matting. The lightweight netw
 The [deployment manifest](../models/manifest/matte_lite.json) identifies the graph and converted file. The prepared-assets path verifies all eight runtime files. For conversion-based preparation, supply both matching files at the paths recorded in the manifest. This repository contains neither model weights nor training data.
 
 Motion-aware interpolation is enabled by default for CPU and GPU matting. The new 60 fps limit and 40 fps default on newer devices are caps. Check the mask rate on the information page to see actual throughput.
+
+## 0.19.17 optional portrait conversion
+
+Whole-photo conversion runs locally with the regular photo pipeline. Enhanced portrait conversion uses a separate [Microsoft DAViD Depth Base model](../third_party/player-licenses/david.txt) in addition to the eight prepared runtime files. Conversion runs on the headset. The downloader asks for confirmation before fetching the model and can resume a partial transfer.
+
+Supply `david-base-ae3fc2900b52.mnn` in `user://portrait_models/` or configure your own mirrors for the `/models/` path in [portrait_model.gd](../app/godot/scripts/portrait_model.gd). The expected file is 114,637,484 bytes with SHA-256 `ae3fc2900b5227cd2b26110bf5ca8013988cde9a6ab0a8553e8caefe76abd832`. The public build hides the enhanced option until a file or a mirror is available. Both conversion modes support `.splat` export.

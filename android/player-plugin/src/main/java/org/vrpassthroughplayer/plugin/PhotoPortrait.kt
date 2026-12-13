@@ -186,5 +186,6 @@ internal object PhotoPortrait {
     private fun metadata(file: File, width: Int, height: Int, rotation: Int) = JSONObject()
         .put("path",file.path).put("width",width).put("height",height)
         .put("format","r8_sbs").put("strategy","video_soft_shift_gpu")
+        .put("source_mask", File(file.parentFile, "mask.t3di").path)
         .put("rotation",rotation)
 }

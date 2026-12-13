@@ -163,6 +163,26 @@ internal class LocalStreamServer : Closeable {
         else -> false
     }
     fun finishIsoPreflight(url: String) { token(url)?.let { (sources[it] as? IsoReadCache)?.finishPreflight() } }
+    /** A second 115 link plus FFmpeg's concurrent probe/seek can exhaust the CDN slots.
+     * Give the export its own lifetime and diagnostics, but share the bounded origin pool. */
+    fun retainClip(url: String): String? {
+        val source = token(url)?.let { sources[it] } ?: return null
+        val provider = when (source) {
+            is AdaptiveInterleaveSource -> source.cloudProvider
+            is Mp4PlaybackSource -> source.cloudProvider
+            else -> null
+        }
+        if (provider != CloudDrive.OPEN115 && provider != CloudDrive.P115) return null
+        val lease = retain(url) ?: return null
+        try {
+            val meter = meters[token(lease)!!]
+            source.shareReadAhead { meter?.add(it) }
+            return lease
+        } catch (error: Throwable) {
+            revoke(lease)
+            throw error
+        }
+    }
     fun isoCacheStats(url: String): Map<String, Long>? = token(url)?.let { (sources[it] as? IsoReadCache)?.stats() }
     /** Retain the same read cache while the foreground player changes files. */
     @Synchronized fun retain(url: String): String? {

@@ -4,6 +4,28 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.17 — 2026-12-13
+
+- The Private beach has new surf, cliffs, and vegetation. Pick up and toss shells, interact with crabs, and write in the sand. Waves wash away footprints and writing near the waterline. Fireworks and sparklers keep going after you let go. The scene warms up on entry.
+- Turn photos into enhanced 3D portraits with Gaussian splatting. The first use asks you to confirm a roughly 115 MB download. Mainland China profiles prefer Alibaba Cloud OSS with resumable downloads. Whole photos can convert directly. Results open at handheld size in Model Viewer and can be exported as .splat.
+- Set your preferred and second-choice audio and subtitle languages under Settings → Video → Subtitles. Choose Chinese, English, or Japanese. The default follows the video, with manual and saved choices taking priority. Language preferences also apply when playback reopens for HDR-to-SDR conversion.
+- Address, link, and account fields now show the caret and selection. Long text scrolls with the caret. Tap the eye icon to reveal a password in supported in-app fields, or change the default in Privacy settings.
+- Full-size flat photos, picture-in-picture, and AirPlay windows have a white dot below their controls. Drag it to move the image or window, or push and pull to adjust its distance. The dot follows the controls’ visibility.
+- Open the latest development build share links from About in the in-app browser. Google Drive is listed first where available. The PICO China Store build shows mainland cloud drives.
+- Eleven Wizard’s Attic room styles add animated scenery, time of day, weather, room-specific interactions, and spatial audio. Interactive props tuck away and ambient motion eases during playback.
+- Photo pinch navigation is more forgiving, and automatic refinement waits after you switch photos. Bottom buttons keep a consistent apparent size and are easier to select with gaze. Fixed controller models sometimes appearing during hand tracking.
+- Network playback waits for buffering and shows a timeout if data still does not arrive. Cloud-drive link lookups and download connections can retry after a delay on DNS or connection errors, including downloads whose connection is reset.
+- Emby, Jellyfin, and FN Media retry when the playback info request times out, with clearer error messages. If the server fallback returns only a placeholder file, the player reports the original connection failure.
+- Diagnostics include the installed package type and the connection error when a media server redirects playback to another host.
+- Improved flat-video edge feathering in passthrough on affected devices. The compatible rendering path keeps the center opaque and disables compositor frame interpolation while active.
+- Fixed some photos failing to convert with portrait passthrough enabled and some exported Gaussian splat models failing to reopen.
+- Fixed A–B clip writes failing. When exporting a clip from the current 115 Netdisk video, the export can share playback connections and cache.
+- Opening a USB drive through the system file picker now retries if the storage service unexpectedly stops.
+- If an XBVR scene has multiple videos and one returns 404, the player tries another file for that scene.
+- YVR 1, YVR 2, and Play For Dream MR now render immersive video and the zero-disparity playback bar through the eye buffers. This addresses audio-only VR180 playback reported on YVR 1.
+- If passthrough is unavailable because the generic OpenXR package is installed on Quest, the passthrough button points you to the Quest build.
+- Corrected an inward shift in QIYU VR700 passthrough to improve alignment for both eyes.
+
 ## 0.19.16 — 2026-12-12
 
 - Added an in-house AI portrait matting model designed and trained by Thru3D. In a matched Quest 3 GPU test, processing time per stereo mask pair fell from 34 to 19 ms, nearly halving inference cost. New (test) is the default, and Standard remains available.

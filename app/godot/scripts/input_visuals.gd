@@ -89,12 +89,16 @@ func update_visibility(focused: bool, controller_opacity: Dictionary = {}, inter
 		var entry: Dictionary = hands[hand]
 		var tracker := XRServer.get_tracker("/user/hand_tracker/" + hand.trim_suffix("_hand")) as XRHandTracker
 		var optical: bool = HandInput.is_optical(tracker) and not controllers_in_use.get(hand, false)
+		# Space Pro keeps a valid grip on the hand profile even when its joints disappear.
+		var controller := XRServer.get_tracker(hand) as XRPositionalTracker
+		var hand_profile := HandInput.is_hand_profile(controller)
 		entry["focused"] = focused
 		entry["interaction_visible"] = interaction_visible
 		entry["optical"] = optical
 		entry["opacity_visible"] = float(controller_opacity.get(hand, 1.0)) > 0.0
 		entry.hand_gate.visible = focused and (interaction_visible or hands_in_use) and optical and not hidden_hands.get(hand, false) and show_hand_models
-		entry.controller_gate.visible = focused and interaction_visible and not optical and _pose_tracked(entry.grip) and float(controller_opacity.get(hand, 1.0)) > 0.0 and not hidden_hands.get(hand, false)
+		entry.controller_gate.visible = focused and interaction_visible and not optical and not hand_profile \
+			and _pose_tracked(entry.grip) and entry.opacity_visible and not hidden_hands.get(hand, false)
 		# A runtime container may exist before its drawable model, or retain hidden
 		# meshes. Neither condition may suppress the bundled controller fallback.
 		var ext_ready := entry.ext != null and _has_drawable_mesh(entry.ext, true)
@@ -103,7 +107,6 @@ func update_visibility(focused: bool, controller_opacity: Dictionary = {}, inter
 		entry["fb_ready"] = fb_ready
 		if entry.ext: entry.ext.visible = ext_ready
 		if entry.fb: entry.fb.visible = not ext_ready and fb_ready
-		var controller := XRServer.get_tracker(hand) as XRPositionalTracker
 		var pico_id := PicoModel.model_for_profile(str(controller.get_tracker_profile())) if controller else ""
 		_update_pico_model(entry, pico_id, hand == "left_hand", not ext_ready and not fb_ready)
 		var pico_ready: bool = entry.pico != null
@@ -152,6 +155,7 @@ func snapshot() -> Dictionary:
 		if not entry.get("focused", false): reason = "not_focused_or_head_untracked"
 		elif not entry.get("interaction_visible", false): reason = "interaction_hidden"
 		elif entry.get("optical", false): reason = "optical_hand"
+		elif HandInput.is_hand_profile(controller): reason = "hand_profile"
 		elif not _pose_tracked(entry.grip): reason = "grip_untracked"
 		elif not entry.get("opacity_visible", false): reason = "feedback_hidden"
 		elif not entry.grip.is_visible_in_tree(): reason = "ancestor_hidden"

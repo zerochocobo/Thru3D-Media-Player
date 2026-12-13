@@ -49,7 +49,8 @@ func _run() -> void:
 		["language", [Menu.TAB_BASE + Menu.GENERAL_TAB]], ["display", [Menu.TAB_BASE + Menu.DISPLAY_TAB]], ["credits", [Menu.TAB_BASE + Menu.ABOUT_TAB, Menu.ABOUT_HOME]], ["credits_end", []]]
 	if OS.get_environment("QUEST_ABOUT_PREVIEW_ONLY") == "1":
 		steps = [["about", [Menu.NAV_BASE + Menu.Section.SETTINGS, Menu.TAB_BASE + Menu.ABOUT_TAB]],
-			["language", [Menu.TAB_BASE + Menu.GENERAL_TAB]], ["display", [Menu.TAB_BASE + Menu.DISPLAY_TAB]], ["credits", [Menu.TAB_BASE + Menu.ABOUT_TAB, Menu.ABOUT_HOME]], ["credits_end", []]]
+			["dev_builds", []], ["language", [Menu.ABOUT_HOME, Menu.TAB_BASE + Menu.GENERAL_TAB]],
+			["display", [Menu.TAB_BASE + Menu.DISPLAY_TAB]], ["credits", [Menu.TAB_BASE + Menu.ABOUT_TAB, Menu.ABOUT_HOME]], ["credits_end", []]]
 	if OS.get_environment("QUEST_MODELS_PREVIEW_ONLY") == "1":
 		steps = [["settings", [Menu.NAV_BASE + Menu.Section.SETTINGS]], ["subtitles", [Menu.TAB_BASE + Menu.SUBTITLES_TAB]],
 			["background", [Menu.TAB_BASE + Menu.BACKGROUND_TAB]], ["about", [Menu.TAB_BASE + Menu.ABOUT_TAB]],
@@ -62,8 +63,9 @@ func _run() -> void:
 			menu._activate(target)
 			await process_frame
 			await process_frame
-		if step[0] == "credits":
-			menu._activate(Menu.ROW_BASE + menu.rows.find_custom(func(row): return row.get("about_page") == 2))
+		if step[0] in ["dev_builds", "credits"]:
+			var page := Menu.AboutPage.DEV_BUILDS if step[0] == "dev_builds" else Menu.AboutPage.CREDITS
+			menu._activate(Menu.ROW_BASE + menu.rows.find_custom(func(row): return row.get("about_page") == page))
 		if step[0] == "credits_end":
 			menu.scroll = menu._max_scroll()
 			menu._draw()

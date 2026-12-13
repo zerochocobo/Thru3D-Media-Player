@@ -9,6 +9,7 @@
 #include "depth_input_lift.h"
 #include "picture_bars.h"
 #include "photo_depth.h"
+#include "portrait_detail.h"
 #include "pano_stereo.h"
 #include "mnn_gpu.h"
 #include <MNN/Interpreter.hpp>
@@ -408,6 +409,23 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_createAsset(JNIEnv* env, jclass,
         registry.emplace_back(handle, std::move(depth));
         return handle;
     } catch (const std::exception& error) { fail(env, error.what()); return 0; }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_vrpassthroughplayer_plugin_DepthNative_portraitDetail(JNIEnv* env, jclass, jobject assets, jstring model,
+                                                               jbyteArray rgb, jint width, jint height) {
+    try {
+        constexpr int bytes = quest::PortraitDetail::pixels * 3;
+        require(rgb && env->GetArrayLength(rgb) == bytes, "Invalid photo dimensions");
+        std::vector<uint8_t> image(bytes);
+        env->GetByteArrayRegion(rgb, 0, bytes, reinterpret_cast<jbyte*>(image.data()));
+        const auto matte = open_model(env, assets, "rvm-mnn/rvm.mnn");
+        auto data = quest::PortraitDetail::predict(text(env, model).c_str(), image.data(), width, height,
+            AAsset_getBuffer(matte.get()), static_cast<size_t>(AAsset_getLength64(matte.get())));
+        auto result = env->NewByteArray(static_cast<jsize>(data.size()));
+        if (result) env->SetByteArrayRegion(result, 0, static_cast<jsize>(data.size()), reinterpret_cast<const jbyte*>(data.data()));
+        return result;
+    } catch (const std::exception& error) { fail(env, error.what()); return nullptr; }
 }
 
 /** Debug A/B of the video input size: a converted video model file instead of the packaged asset. */

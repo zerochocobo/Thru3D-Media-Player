@@ -13,7 +13,9 @@ func build(kit) -> void:
 func build_landscape(kit) -> void:
 	k = kit
 	rng.seed = 5293
+	k.layer = 1
 	_water()
+	k.layer = 0
 	_shelf()
 	_wreck()
 	_whale()
@@ -190,7 +192,8 @@ func _wreck() -> void:
 		_rock(p,rng.randf_range(1.49,2.43))
 
 func _whale() -> void:
-	var p := Vector3(-1.29,7.92,-19.95)
+	k.motion(1)
+	var p := Vector3(-1.29,7.92,-21.95)
 	var along := Vector3(.98,.093,-.162).normalized()
 	var side := Y.cross(along).normalized()
 	var up := along.cross(side)
@@ -226,6 +229,9 @@ func _whale() -> void:
 		k.quad(shoulder+along*.38,shoulder-along*.59,tip,tip+along*.24+up*.05,Color("0b4d5b"))
 		k.tri(shoulder-along*.51,tip,shoulder-along*1.46-up*.87+side*s*1.17,skin)
 	k.tri(p-along*3.12+up*.42,p-along*2.68+up*.99,p-along*1.7+up*.74,skin)
+	var far_eye := p+along*2.48+side*.983-up*.124
+	k.disc(far_eye,X*.113,Y*.088,Color("45757d"),12)
+	k.disc(far_eye+side*.021,X*.072,Y*.065,Color("011927"),12)
 	var eye := p+along*2.48-side*.983-up*.124
 	k.disc(eye,X*.113,Y*.088,Color("45757d"),12)
 	k.disc(eye-side*.021,X*.072,Y*.065,Color("011927"),12)
@@ -238,11 +244,15 @@ func _whale() -> void:
 			var u := p + along*a.x - up*a.y*sin(t) - side*(a.z*cos(t)+.031)
 			var v := p + along*b.x - up*b.y*sin(t) - side*(b.z*cos(t)+.031)
 			k.quad(u,v,v-up*.029,u-up*.029,Color("06313e") if j==0 else Color("447381"))
+			var u2 := u+side*2.*(a.z*cos(t)+.031)
+			var v2 := v+side*2.*(b.z*cos(t)+.031)
+			k.quad(u2,v2,v2-up*.029,u2-up*.029,Color("06313e") if j==0 else Color("447381"))
+	k.motion(0)
 
 func _shoals() -> void:
 	for i in 219:
 		var angle := rng.randf_range(.17,1.88)
-		var r := rng.randf_range(11.,26.)
+		var r := rng.randf_range(11.,16.8)
 		var v := Vector3(sin(angle),0,-cos(angle))
 		var side := v.cross(Y)
 		var p := v*r+Y*(1.19+r*(.31+.13*sin(angle*4.12)+rng.randfn(0.,.063)))
@@ -250,9 +260,13 @@ func _shoals() -> void:
 		var along := (side+Y*(rng.randf_range(-.14,.19)+.29*cos(angle*4.12)))*length_v
 		var high := Y*length_v*.40
 		var tint := Color("094357").lerp(Color("cbcc7d"),rng.randf()*.57)
+		# Keep each shoal's mean bearing while its members swim an ellipse.
+		k.motion(2,angle,r,p.y)
 		k.tri_colors(p-along,p+high,p+along,Color("06444e"),tint,Color("247780"))
 		k.tri(p-along,p-high*.61,p+along,Color("043140"))
+		k.tri(p-along*.12,p+high*.56,p+along*.64+high*.23,Color("649490"))
 		k.tri(p+along*.7,p+along*1.43+high,p+along*1.43-high,Color("093f49"))
+	k.motion(0)
 	for i in 630:
 		var a := rng.randf_range(-1.78,1.78)
 		var p := Vector3(sin(a),0,-cos(a))*rng.randf_range(8.4,21.)+Y*rng.randf_range(-2.,10.)
@@ -288,9 +302,11 @@ func _reef() -> void:
 	for j in 14:
 		var s := -1. if j%2 else 1.
 		var p := Vector3(s*rng.randf_range(7.,15.),.45,rng.randf_range(-18.,-7.))
-		for i in 16:
-			var q := p + Y*i*.33 + X*(sin(i*.61)*.21 + i*.053) + Z*rng.randf_range(-.26,.21)
+		for i in 13:
+			var q := p + Y*i*.40 + X*(sin(i*.61)*.21 + i*.053) + Z*rng.randf_range(-.26,.21)
 			var r := rng.randf_range(.016,.064)
 			var right := Vector3(1.,0.,.51*s).normalized()
-			k.band(q,right*r,Y*r,.81,Color("3d98a1"),7,-1.3,2.96)
+			k.motion(3,q.x,q.y,q.z)
+			k.band(q,right*r,Y*r,.81,Color("3d98a1"),5,-1.3,2.96)
 			k.tri(q+Y*r*.69,q+Y*r*.78-right*r*.55,q+Y*r,Color("b5ebd9"))
+	k.motion(0)

@@ -210,6 +210,70 @@ func _run() -> void:
 	video.geometry = 0; video._apply_geometry(); video._restore_tracks()
 	check(video.subtitles.requested_track == 15 and video._track_restore.is_empty(), "Returning to flat mode restores the retained PGS selection")
 	video.queue_free(); await process_frame
+	# preferred languages start a new file; a file's own memory and a manual pick win.
+	var preferred := player(directory.path_join("preferred"))
+	var preferred_host: Host = preferred.platform
+	preferred.track_languages = ["zh", "en"]
+	check(preferred.open_local("smb://server/share/other.mkv", "other.mkv"), "A file with no memory opens")
+	state(preferred, [AUDIO[0]], [SUBS[0]])
+	check(preferred.audio_track_id == 1 and preferred.subtitles.requested_track == 7, "With no Chinese track the second language starts")
+	state(preferred, AUDIO, SUBS)
+	check(preferred.audio_track_id == 1 and preferred.subtitles.requested_track == 7, "A track arriving after the choice does not switch it")
+	check(preferred.track_memory.lookup("smb://server/share/other.mkv").is_empty(), "A preferred language is not saved as the file's choice")
+	check(preferred.open_local("smb://server/share/third.mkv", "third.mkv"), "Another file opens")
+	state(preferred)
+	check(preferred.audio_track_id == 4 and preferred.subtitles.requested_track == 12, "Chinese audio and subtitles start when the file has them")
+	check(preferred.select_audio_track(1) and preferred.set_subtitle_track(7), "A manual pick is accepted")
+	state(preferred)
+	check(preferred.audio_track_id == 1 and preferred.subtitles.requested_track == 7, "A manual pick is not overridden by the preference")
+	check(preferred.open_local("smb://server/share/third.mkv", "third.mkv"), "The file opens again")
+	state(preferred)
+	check(preferred.audio_track_id == 1 and preferred.subtitles.requested_track == 7, "The file's remembered tracks win over the preference")
+	# The first report can reveal HDR and the tracks together. It reopens the file
+	# before the usual track selection pass, just as on Space Pro.
+	var embedded := [{"id": 1, "title": "中文（简体）", "language": "zh", "codec": "subrip", "external": false}]
+	preferred.track_languages = ["zh"]
+	preferred.set_hdr_to_sdr("on")
+	preferred.open_local("smb://server/share/hdr.mkv", "hdr.mkv")
+	var layer_id: int = preferred.media.session_id
+	preferred._layer_requested = true
+	preferred._on_state(layer_id, JSON.stringify({"state": "ready", "layer_active": true,
+		"details": {"hdr_source": true, "audio_tracks": AUDIO, "subtitle_tracks": embedded}}))
+	check(preferred.media.session_id != layer_id, "HDR conversion actually reopened the layer session")
+	state(preferred, AUDIO, embedded)
+	check(preferred.subtitles.requested_track == 1, "HDR conversion keeps the pending embedded Chinese subtitle preference")
+	check(preferred.audio_track_id == 4, "HDR conversion does not mistake the initial audio default for a manual choice")
+	preferred.set_subtitle_auto_load(false)
+	preferred.open_local("smb://server/share/late.mkv", "late.mkv")
+	preferred._reopen_after_context_loss(preferred.local_uri, "late.mkv", 0, true)
+	var with_sidecar := embedded + [{"id": 2, "title": "late.srt", "language": "en", "codec": "subrip", "external": true}]
+	state(preferred, AUDIO, with_sidecar)
+	check(preferred.subtitles.requested_track == 0 and preferred.audio_track_id == 4, "Context recovery respects disabled auto-load and pending audio")
+	preferred.set_subtitle_auto_load(true)
+	check(preferred.subtitles.requested_track == 1, "Enabling auto-load after recovery applies language order before sidecar fallback")
+	preferred.set_subtitle_track(0)
+	preferred.select_audio_track(-1)
+	preferred._reopen_at(0, false)
+	state(preferred, AUDIO, embedded)
+	preferred.set_subtitle_auto_load(true)
+	check(preferred.subtitles.requested_track == 0 and preferred.audio_track_id == -1, "Explicit Off and default audio survive a reopen and auto-load toggle")
+	preferred.set_subtitle_auto_load(false)
+	preferred.open_local("smb://server/share/toggle.mkv", "toggle.mkv")
+	state(preferred, [], with_sidecar)
+	preferred_host.subtitle_ok = false
+	var calls_before_toggle := preferred_host.calls.size()
+	preferred.set_subtitle_auto_load(true)
+	check(preferred_host.calls.slice(calls_before_toggle) == [["subtitle", preferred.media.session_id, 1]],
+		"Enabling auto-load tries the preferred embedded subtitle first, even when the native bridge is not ready")
+	preferred_host.subtitle_ok = true
+	state(preferred, [], with_sidecar)
+	check(preferred.subtitles.requested_track == 1, "The same preferred track is retried when the bridge is ready")
+	preferred.track_languages = []
+	check(preferred.open_local("smb://server/share/fourth.mkv", "fourth.mkv"), "A file opens with no preference set")
+	var before := preferred_host.calls.size()
+	state(preferred, AUDIO, [SUBS[0], SUBS[2]])
+	check(not preferred_host.calls.slice(before).any(func(c): return c[0] == "audio" and c[2] > 0), "No preference leaves the video's own audio track")
+	preferred.queue_free(); await process_frame
 	print("File track preferences: %d checks, %d failures" % [checks, failures.size()])
 	var report := FileAccess.open(directory.path_join("verification.json"), FileAccess.WRITE)
 	report.store_string(JSON.stringify({"checks": checks, "failures": failures,

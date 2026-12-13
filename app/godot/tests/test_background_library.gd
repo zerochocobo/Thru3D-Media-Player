@@ -126,6 +126,11 @@ func _run() -> void:
 	check(unsupported_pass.size()==1 and not unsupported_pass[0].enabled,"Unsupported passthrough stays visible but disabled")
 	check(menu._tips.get(menu.TEMP_PASSTHROUGH,"")==menu.I18n.t("Passthrough unavailable on this headset right now"),"Unsupported passthrough explains itself")
 	check(menu._activate_footer(menu.TEMP_PASSTHROUGH) and requests.is_empty(),"Unsupported passthrough ignores activation")
+	menu.session_controls_provider=func(): return {"passthrough_visible":true,"passthrough_supported":false,"wrong_package":true}
+	menu.refresh_session_controls()
+	check(menu._tips.get(menu.TEMP_PASSTHROUGH,"")==menu.I18n.t("This is not the Quest package. Install the Quest version to use passthrough."),"A package the Meta runtime gives no passthrough names the package to install")
+	var Display:=preload("res://scripts/xr_display.gd")
+	check(Display.wrong_package("Oculus",false) and not Display.wrong_package("Oculus",true) and not Display.wrong_package("Pico(XRT) by Pico et al",false) and not Display.wrong_package("Monado(XRT) by Collabora et al",false),"Only a non-Quest package on the Meta runtime is the wrong package")
 	check(library.remove_assets([id]),"Remove selected background")
 	check(library.bindings.global.id==library.fallback("global") and library.bindings.image.id==library.fallback("image"),"All mode references fall back")
 	check(FileAccess.file_exists(source) and FileAccess.file_exists(duplicate),"Original files remain")

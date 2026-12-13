@@ -4,6 +4,7 @@ extends Node
 ## swapchains without detaching/freeing them. An infinite-radius native equirect layer
 ## keeps text out of the eye buffer; the projection surface is only the compatibility fallback.
 const Composition := preload("res://scripts/menu_composition.gd")
+const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const Ui := preload("res://scripts/ray_menu.gd")
 const SHADER := preload("res://shaders/menu_zero_parallax.gdshader")
 const RAY_SHADER := preload("res://shaders/menu_zero_parallax_ray.gdshader")
@@ -70,6 +71,7 @@ func configure(viewer: Camera3D, compositor: Node, provider: Callable, low: bool
 ## invisible while its hit geometry still answered the rays, so PICO draws it in the eye buffer.
 ## The same vendor tests as VideoLayer's surface orientation policy.
 static func native_runtime(runtime_name: String, system_name: String, pico_build: bool) -> bool:
+	if PlatformMethods.yvr_openxr(): return false # Avoid the same equirect path as immersive video.
 	var runtime := runtime_name.strip_edges().to_lower()
 	return not (pico_build or runtime.contains("pico") or runtime.begins_with("pxr") or system_name.to_lower().contains("pico"))
 

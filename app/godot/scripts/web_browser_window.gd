@@ -1163,7 +1163,9 @@ func eyes_watch(hand: String) -> bool:
 	return bool(browser.input_host().eye_pointers.get(hand, false)) and is_focused() and not selecting
 ## A page shows nothing under the eyes by itself, so the dot stays on it whatever the viewer chose
 ## for menus; a focused region still rests it (eye_dot_rests).
-func _eye_dot_needed(hand: String) -> bool: return int(_hover.get(hand, NONE)) == WEB
+func _eye_dot_needed(hand: String) -> bool:
+	var id := int(_hover.get(hand, NONE))
+	return id == WEB or (browser != null and browser.menu.system_text_input.mirror.points_at(self, id))
 func eye_dot_rests(hand: String, origin: Vector3, direction: Vector3) -> bool:
 	if not eye_pointers.get(hand, false) or int(_hover.get(hand, NONE)) != WEB: return false
 	if browser.hand == hand or (pointer_held.is_valid() and pointer_held.call(hand)): return false

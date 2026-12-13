@@ -27,7 +27,7 @@ internal object OriginalClipNative {
     private val loaded = try { System.loadLibrary("quest_mpv"); version() == 1 } catch (_: UnsatisfiedLinkError) { false }
     @JvmStatic private external fun version(): Int
     fun supported() = loaded
-    @JvmStatic external fun export(id: Int, source: String, output: String, startUs: Long, endUs: Long,
+    @JvmStatic external fun exportToFd(id: Int, source: String, output: Int, startUs: Long, endUs: Long,
                                    audioIndex: Int, extraAudio: String, caFile: String, mode: String): String
     @JvmStatic external fun cancel(id: Int)
     @JvmStatic external fun prepare(id: Int)
@@ -44,7 +44,8 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                                private val release: (String) -> Unit,
                                private val sidecars: (String, String) -> List<SidecarAudio.Track>,
                                owner: (Int)->Long,flushAudio: (Int)->Unit,
-                               private val retainPip: (Int)->File?, private val releasePip: (Int)->Unit) {
+                               private val retainPip: (Int)->File?, private val releasePip: (Int)->Unit,
+                               private val retainClip: (String) -> String?) {
     private val screenshots = Executors.newSingleThreadExecutor { Thread(it, "OriginalScreenshot") }
     private val clips = Executors.newSingleThreadExecutor { Thread(it, "OriginalClip") }
     private val pictureBusy = AtomicBoolean()
@@ -135,9 +136,11 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                     }
                 }
                 require(StatFs(app.filesDir.path).availableBytes > 64L * 1024 * 1024) { "Not enough storage" }
-                // Resolve afresh: playback may close before this export finishes.
-                val resolved = resolve(source)
+                // Both paths own a lease that outlives the current playback session.
+                val shared = if (movie) retainClip(source) else null
+                val resolved = shared ?: resolve(source)
                 if (resolved.startsWith("http://127.0.0.1:")) lease = resolved
+                if (movie) android.util.Log.i("OriginalClip", "shared_115=${shared != null}")
                 task?.checkActive()
                 val uri = Uri.parse(resolved)
                 val path = when (uri.scheme) {
@@ -176,9 +179,14 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                 val report = if (movie) {
                     resolver.openFileDescriptor(pending, "rw")!!.use { output ->
                         check(!closed)
-                        JSONObject(OriginalClipNative.export(id, path, "/proc/self/fd/${output.fd}", request.getLong("start_us"),
+                        JSONObject(OriginalClipNative.exportToFd(id, path, output.fd, request.getLong("start_us"),
                             request.getLong("end_us"), request.optInt("audio_index", -1), extraAudio, MpvTlsTrust.prepare(app), mode.toString()))
-                    }.also { check(it.optString("state") == "saved") { it.optString("error", "Clip export failed") } }
+                    }.also {
+                        check(it.optString("state") == "saved") {
+                            android.util.Log.w("OriginalClip", "stage=${it.optString("stage")} code=${it.optInt("code")}")
+                            it.optString("error", "Clip export failed")
+                        }
+                    }
                 } else {
                     val retriever = MediaMetadataRetriever()
                     var retrieverOpen = true

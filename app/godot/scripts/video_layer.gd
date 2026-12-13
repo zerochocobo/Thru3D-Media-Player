@@ -62,6 +62,9 @@ var _qiyu_session := 0
 var _session := 0
 var _space := 0
 var _types := {} # Geometry -> natively supported
+## YVR 1 rejects the equirect video layer at xrEndFrame and drops the entire frame, including UI.
+## Apply the workaround across the YVR SDK family. Photos share this provider and retain _types.
+var immersive_video_eye_buffer := PlatformMethods.yvr_openxr()
 var bound := false
 ## Bumped on every session bind: a new session destroyed the previous swapchain and its surface.
 var generation := 0
@@ -246,8 +249,12 @@ func supports(geometry: int, curved: bool) -> bool:
 			return _types.get("equirect", false)
 	return false
 
+func video_requires_eye_buffer(projection: int) -> bool:
+	return immersive_video_eye_buffer and projection != Geometry.Geometry.FLAT
+
 func supports_surface(surface: Node3D, projection: int = -1) -> bool:
-	return surface.cylinder_layer_compatible() and supports(surface.geometry if projection < 0 else projection, surface.screen_curve > 0.0)
+	var shape: int = surface.geometry if projection < 0 else projection
+	return not video_requires_eye_buffer(shape) and surface.cylinder_layer_compatible() and supports(shape, surface.screen_curve > 0.0)
 
 ## Call every frame: binds the provider to the running session.
 func update_session() -> void:
@@ -283,6 +290,7 @@ func update_session() -> void:
 	picture_quality = true
 	_sent_count = -1
 	DiagnosticLog.record("video_layer_bound", {"bound": bound, "types": _types, "vertical_flip": _flip,
+		"immersive_video_eye_buffer": immersive_video_eye_buffer,
 		"surface_vertical_flip": _surface_flip, "runtime": runtime_name, "system": system_name,
 		"pico_build": pico_build, "hdr_surface": hdr_surface, "driver": driver, "settings": _settings, "color_scale_bias": color_scale_bias, "alpha_blend": alpha_blend})
 	if PlatformMethods.supports(platform, "video_layer_runtime_extensions"):

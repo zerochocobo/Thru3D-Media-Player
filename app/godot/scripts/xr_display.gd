@@ -121,6 +121,17 @@ func configure(target_viewport: Viewport, target_environment: Environment, inter
 	status_changed.emit()
 	return true
 
+## A package without the Quest device declarations on a Meta runtime ("Oculus Generic", 72 Hz only,
+## no passthrough). The runtime withholds what the Quest package would get.
+static func wrong_package(runtime_name: String, quest_build: bool) -> bool:
+	return not quest_build and runtime_name == "Oculus"
+
+static func package_kind() -> String:
+	return "quest" if OS.has_feature("quest") else "pico" if OS.has_feature("pico") else "openxr"
+
+func on_wrong_package() -> bool:
+	return xr != null and xr.is_initialized() and wrong_package(str(xr.get_system_info().get("XRRuntimeName", "")), OS.has_feature("quest"))
+
 func supports_passthrough() -> bool:
 	return not preview and xr != null and xr.is_initialized() and (room != null or XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND in xr.get_supported_environment_blend_modes())
 

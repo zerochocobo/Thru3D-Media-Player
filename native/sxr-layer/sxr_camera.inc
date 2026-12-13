@@ -10,6 +10,8 @@ constexpr int kCameraDevice = 0x8, kCameraUndistort = 0x11, kCameraRaw = 0x14, k
 constexpr int kSensorSize = 0xd0;
 // SvrCameraManager::Init's glm projections for the two eyes, 0x40 apart, used only when +0x1b (VST maps) is set.
 constexpr int kCameraVst = 0x1b, kCameraProjection = 0x378;
+// The matrices RenderCamera draws each eye's picture with, laid out like the projections.
+constexpr int kCameraModel = 0x2f8, kCameraView = 0x3f8;
 constexpr int64_t kCameraPatienceMs = 15000, kCalibrationPatienceMs = 1000;
 jobject camera_layers[2] = {};
 std::atomic<bool> camera_failed{false};
@@ -23,7 +25,7 @@ constexpr int64_t kColorAttachMs = 1500, kColorPatienceMs = 7000;
 // How Godot projects each eye: x scale, y scale, x offset, y offset. The camera layer lies over the eyes.
 std::atomic<float> eye_projection[8];
 std::atomic<bool> eye_projection_known{false};
-bool projection_logged = false;
+bool projection_logged = false, centre_logged = false;
 
 void set_eye_projection(const float p[8]) {
     for (int eye = 0; eye < 2; ++eye) {
@@ -31,6 +33,14 @@ void set_eye_projection(const float p[8]) {
         for (int i = 0; i < 4; ++i)
             if (!std::isfinite(q[i])) return;
         if (q[0] < 0.3f || q[0] > 5.f || q[1] < 0.3f || q[1] > 5.f || fabsf(q[2]) > 1.f || fabsf(q[3]) > 1.f) return;
+    }
+    // A headset whose two eyes do not see the same angle shows here (the runtime tells SXR one angle for both).
+    static float logged[8];
+    bool changed = false;
+    for (int i = 0; i < 8; ++i) changed |= fabsf(p[i] - logged[i]) > 1e-4f;
+    if (changed) {
+        memcpy(logged, p, sizeof(logged));
+        LOGI("eyes project %.4f,%.4f,%.4f,%.4f and %.4f,%.4f,%.4f,%.4f", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
     }
     for (int i = 0; i < 8; ++i) eye_projection[i].store(p[i], std::memory_order_relaxed);
     eye_projection_known.store(true, std::memory_order_release);
@@ -342,6 +352,26 @@ void match_eye_projection() {
     projection_logged = true;
 }
 
+// SXR draws the cameras' picture through each eye's view matrix, and Init also moves it by that matrix's own
+// shift (model = translate(view[3].xy)). The two cancel only against the eye places SXR fills in itself. With the
+// places turn_eyes gives it the picture is already laid out around the eye, so they left it a whole eye distance
+// toward the nose on SXR's plane 1 m away: 3.7 degrees for each eye, the room looked nearer than it is and the
+// eyes had to cross. Take both shifts out. Init writes its own again whenever the cameras start.
+void centre_camera_picture() {
+    if (!camera_manager[kCameraVst]) return;
+    for (int eye = 0; eye < 2; ++eye) {
+        auto model = (volatile float *)(camera_manager + kCameraModel + eye * 0x40); // glm, column-major
+        auto view = (volatile float *)(camera_manager + kCameraView + eye * 0x40);
+        const float x = view[12], y = view[13];
+        // Only what Init leaves: anything else is not understood, or already done.
+        if (model[12] != x || model[13] != y || (x == 0 && y == 0)) continue;
+        if (!centre_logged) LOGI("camera: eye %d picture was %.4f,%.4f off its eye, view at %.4f,%.4f,%.4f", eye, 2 * x, 2 * y, x, y, view[14]);
+        model[12] = -x;
+        model[13] = -y;
+    }
+    centre_logged = true;
+}
+
 // Runs the cameras while the frames want the room, and says whether there is a picture of it.
 bool camera_shows(bool wanted) {
     if (!camera_enable || camera_failed) return false;
@@ -358,7 +388,7 @@ bool camera_shows(bool wanted) {
         camera_manager[kCameraOk] = 0;
         camera_enable[0] = 1;
         camera_waiting_since = now;
-        projection_logged = false;
+        projection_logged = centre_logged = false;
         frame_stats = {};
         LOGI("camera: turned on, color=%d", camera_color.load());
         return false;
@@ -380,6 +410,7 @@ bool camera_shows(bool wanted) {
         }
         camera_waiting_since = 0;
         match_eye_projection();
+        centre_camera_picture();
         return true;
     }
     // A failing start is retried on every display refresh, so do not let it go on.

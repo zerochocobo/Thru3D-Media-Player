@@ -115,6 +115,10 @@ func _interpolation(video: Video, host: Host, origin: XROrigin3D) -> void:
 	video._show_depth_picture(origin, [])
 	check(host.pushed.is_empty() and host.enhanced[-1].texture == 90, "and the pair is drawn as ever")
 	layers.display = 9_000_000_000_000; layers.period = 13_888_889
+	video.set_screen_style(Vector2(0.0, 0.05), true)
+	check(video.picture_quality_available() and video.picture_interpolation_blocker() == "mode" and not video.picture_interpolating(),
+		"Eye-buffer feather retains image enhancement without claiming interpolated frames")
+	video.set_screen_style(Vector2.ZERO)
 	check(video.picture_interpolation_blocker() == "" and video.picture_interpolating(), "With them 2D to 3D can be interpolated")
 	video._show_depth_picture(origin, [])
 	check(host.pushed == [[90, 3840, 1080, 0, -1]], "The first pair is handed over, following none: %s" % [host.pushed])
@@ -239,7 +243,11 @@ func _run() -> void:
 	video._sync_picture_lock()
 	check(video.color_grade.curves_locked, "With the mode on offer, gamma and saturation wait for it under 3D too")
 
-	check(video._show_depth_picture(origin, []), "The pair is shown on the picture layer with the mode off")
+	video.set_screen_style(Vector2(0.05, 0.05), true)
+	check(not video._show_depth_picture(origin, []) and host.copied.is_empty(), "A feathered stereo pair over passthrough stays on the video shader")
+	video.set_screen_style(Vector2(0.05, 0.05), false)
+	check(video._show_depth_picture(origin, []), "The pair is shown on the picture layer over scenery with the mode off")
+	video.set_screen_style(Vector2.ZERO)
 	check(host.copied == [[VideoLayer.PICTURE_SLOT, 81]] and host.enhanced.is_empty(), "Off: the pair is copied as it is")
 	check(not video.layer_picture_baked(VideoLayer.PICTURE), "A copied pair leaves the layer's own filters on")
 

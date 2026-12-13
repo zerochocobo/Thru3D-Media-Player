@@ -10,6 +10,10 @@ const RETURN_TO_WALL := 6
 const ENTER_MS := 120
 const LEAVE_MS := 650
 const ROW_GAP := 0.20
+const DIAMETER := 0.12
+const ANGLE_DEGREES := 3.0
+const SCALE_PER_METRE := 2.0 * tan(deg_to_rad(ANGLE_DEGREES * 0.5)) / DIAMETER
+const ROW_OFFSET := Vector3(0, -0.13, 0.025)
 var app: Node3D
 var _state_key: Array = []
 var _single := false
@@ -49,35 +53,55 @@ func sync(now: int = -1) -> void:
 		return
 	_magazine = photo.magazine.active()
 	_return = photo.gallery.mode in [2, 3] and photo.gallery.focus >= 0
-	var factor: float = photo.screen_scale
-	# Keep the row upright in the placement plane as the photo rotates.
+	# Keep the row level as the photo rotates. Tilt toward the eye at the lower
+	# edge so the circles don't flatten when a tall photo is brought close.
 	var pose: Transform3D = photo.global_transform * photo.flat_pose
+	var inverse := pose.affine_inverse()
+	var eye: Vector3 = inverse * app.xr_camera.global_position
 	var bottom := 0.0
+	var front := 0.0
 	for corner in 4:
-		bottom = minf(bottom, (pose.affine_inverse() * photo.panel.to_global(photo.screen_corner(corner))).y)
-	global_transform = pose * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * factor), Vector3(0, bottom - 0.13 * factor, 0.025 * factor))
-	ray_max_distance = maxf(MAX_RAY_METRES, global_position.distance_to(app.xr_camera.global_position) + 2.0 * factor)
-	if not is_equal_approx(factor, _photo_scale):
-		_photo_scale = factor
+		var point: Vector3 = inverse * photo.panel.to_global(photo.screen_corner(corner))
+		bottom = minf(bottom, point.y)
+		front = maxf(front, point.z)
+	var edge := Vector3(0, bottom, 0)
+	var facing := Basis(Vector3.RIGHT, -atan2(eye.y - bottom, maxf(eye.z, 0.001)))
+	# Curved corners can project below the centre of the lower edge.
+	edge += facing.y * minf(0.0, front * facing.y.z)
+	# Include the gap below the picture in the eye-to-row distance. Ignore tiny head
+	# movements so the compositor needn't recapture the controls on every frame.
+	var gap := facing * ROW_OFFSET
+	var factor := maxf(0.01, eye.distance_to(edge) * SCALE_PER_METRE)
+	for i in 2:
+		factor = maxf(0.01, eye.distance_to(edge + gap * factor) * SCALE_PER_METRE)
+	var resized := absf(factor - _photo_scale) > 0.015 * _photo_scale
+	if resized: _photo_scale = factor
+	global_transform = pose * Transform3D(facing.scaled(Vector3.ONE * _photo_scale), edge + gap * _photo_scale)
+	ray_max_distance = maxf(MAX_RAY_METRES, global_position.distance_to(app.xr_camera.global_position) + 2.0 * _photo_scale)
+	if resized:
 		composition_layout_changed.emit()
 	# Input routing calls sync several times a frame; do not poll native status via snapshot().
-	var busy: bool = photo.loading or photo._presentation_pending or photo._transition_active or _moving_image() \
-		or photo.gallery._swap_phase != 0 or (photo._directory_reorder and photo.directory.loading)
+	var moving := _moving_image()
+	var busy := moving or _changing_image()
 	var position: int = photo.pending_index if photo.pending_index >= 0 else photo.index
 	var loop: bool = photo.queue_complete
 	var can_previous: bool = position > 0 if _magazine else photo.queue.size() > 1 and (loop or position > 0)
 	var can_next: bool = position >= 0 and photo.magazine.target(1) < photo.queue.size() if _magazine \
 		else photo.queue.size() > 1 and (loop or (position >= 0 and position + 1 < photo.queue.size()))
-	var key: Array = [photo.index, photo.queue.size(), busy, photo.magazine.single(photo.index), I18n.language,
-		_magazine, _return, can_previous, can_next, photo.gallery.mode]
+	# A pinch and a page turn change availability, not the geometry or icon textures.
+	var key: Array = [photo.magazine.single(photo.index), I18n.language, _magazine, _return, photo.gallery.mode]
+	var enabled: Array[bool] = [not busy and photo.index > 0, not busy and photo.index + 1 < photo.queue.size(), not busy,
+		not busy and can_previous, not busy, not busy and can_next, not moving]
 	if key != _state_key:
 		_state_key = key
-		_single = key[3]
-		_enabled = [not busy and photo.index > 0, not busy and photo.index + 1 < photo.queue.size(), not busy,
-			not busy and can_previous, not busy, not busy and can_next, not _moving_image()]
+		_single = key[0]
+		_enabled = enabled
 		refresh()
+	elif enabled != _enabled:
+		_enabled = enabled
+		for button in _buttons: _set_button_enabled(button, _enabled[button.target])
 	if now < 0: now = Time.get_ticks_msec()
-	var near := false
+	var near: bool = app.interface_move.capture.get("photo_dot", false)
 	for ray in _rays():
 		if _near_photo_or_controls(ray[0], ray[1]): near = true; break
 	if near:
@@ -111,10 +135,18 @@ func _near_photo_or_controls(origin: Vector3, direction: Vector3) -> bool:
 	var point: Vector3 = start + ray * (-start.z / ray.z)
 	var region := Rect2(Vector2(-0.36, -0.40 if _magazine else -0.20), Vector2(0.76 if _return else 0.72, 0.56 if _magazine else 0.36))
 	if region.has_point(Vector2(point.x, point.y)): return true
+	# Keep the row awake across the dot's whole hover area, including below the row.
+	var dot: Node3D = app.get("eye_move_handle")
+	if visible and dot and dot.menu == self and dot.degrees_from([origin, direction]) <= dot.KEEP_DEGREES: return true
 	if visible and _tooltip and _tooltip.visible:
 		var tip: Vector3 = _tooltip.to_local(global_transform * point)
 		if absf(tip.x) <= _tooltip.mesh.size.x * 0.5 + 0.04 and absf(tip.y) <= _tooltip.mesh.size.y * 0.5 + 0.04: return true
 	return false
+
+func move_dot_point() -> Variant:
+	if not visible or not eligible() or _moving_image() or _changing_image(): return null
+	# Between the tooltip and the optional puzzle entry, in the row's angular scale.
+	return Vector3(0, -0.19 - (ROW_GAP if _magazine else 0.0), 0)
 
 func puzzle_pose() -> Transform3D:
 	# Reserve tooltip room even before hover, so the puzzle target never jumps under a ray.
@@ -130,6 +162,11 @@ func _process(_delta: float) -> void:
 
 func _moving_image() -> bool:
 	return not app._grab.is_empty() or not app.interface_move.capture.is_empty() or not app.photo_hands.owners.is_empty() or app.photo.gallery.has_capture()
+
+func _changing_image() -> bool:
+	var photo: Node3D = app.photo
+	return photo.loading or photo._presentation_pending or photo._transition_active \
+		or photo.gallery._swap_phase != 0 or (photo._directory_reorder and photo.directory.loading)
 
 func owns_ray(origin: Vector3, direction: Vector3) -> bool:
 	if _moving_image() or (app.photo_menu.visible and app.photo_menu.has_pointer_capture()): return false
@@ -171,9 +208,19 @@ func _draw() -> void:
 		_action(i, icons[i], Vector2((i - 1) * 0.15, -ROW_GAP), tips[i], i == 2 and _single)
 
 func _action(target: int, icon: String, point: Vector2, tip: String, selected: bool = false) -> void:
-	_round(target, icon, point, 0.12, _enabled[target], selected, I18n.t(tip))
+	_round(target, icon, point, DIAMETER, _enabled[target], selected, I18n.t(tip))
 	_buttons.back()["hover_disabled"] = true
 	_buttons.back()["tip_below"] = true
+	var ring := _quad(Vector2.ONE * (DIAMETER + 0.012), Vector3(0, 0, -0.001), UiTheme.color("hover_border"), 10)
+	ring.material_override.set_shader_parameter("corner_radius", (DIAMETER + 0.012) * 0.5)
+	ring.visible = false
+	_buttons.back().node.add_child(ring)
+	_buttons.back()["hover_marks"] = [ring]
+	# A floating button has no backdrop. Supply just enough surface for RayMenu's
+	# gaze snap and retention. owns_ray still requires a button, never this surface.
+	var radius := DIAMETER * 0.5 + tan(deg_to_rad(KEEP_DEGREES)) / SCALE_PER_METRE
+	_hover_regions.append({"node": _buttons.back().node, "target": NONE, "enabled": false,
+		"hover_disabled": true, "rect": Rect2(-Vector2.ONE * radius, Vector2.ONE * 2.0 * radius), "radius": radius})
 
 func _update_tooltip() -> void:
 	super._update_tooltip()

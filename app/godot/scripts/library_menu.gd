@@ -124,7 +124,15 @@ const AccountPanel := preload("res://scripts/account_panel.gd")
 ## A sign-in page shows nothing under the eyes by itself: their dot stays on it whatever the viewer
 ## chose for menus, as on a browser's page.
 func _eye_dot_needed(hand: String) -> bool:
-	return int(_hover.get(hand, NONE)) in [AccountPanel.WEB, AccountPanel.WEB_SCROLL]
+	var id := int(_hover.get(hand, NONE))
+	return id in [AccountPanel.WEB, AccountPanel.WEB_SCROLL] or system_text_input.mirror.points_at(self, id)
+
+func show_typed_passwords() -> bool:
+	return settings_provider.is_valid() and bool(settings_provider.call().get("show_typed_passwords", false))
+
+func password_button(id: int, centre: Vector2, height: float, shown: bool, enabled: bool) -> void:
+	_button(id, "", centre, Vector2(0.096, height), enabled, "password_visible" if shown else "password_hidden", shown)
+	_tips[id] = I18n.t("Hide password" if shown else "Show password")
 var account_panel: RefCounted = AccountPanel.new(self)
 const Quality := preload("res://scripts/display_quality.gd")
 const WatchPalette := preload("res://scripts/watch_palette.gd")
@@ -132,6 +140,7 @@ const PlaybackMenuDepth := preload("res://scripts/playback_menu_depth.gd")
 const ScreenAdjustmentGrid := preload("res://scripts/screen_adjustment_grid.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekStep := preload("res://scripts/seek_step.gd")
+const TrackLanguage := preload("res://scripts/track_language.gd")
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
@@ -168,7 +177,11 @@ const WHATS_NEW := 37
 const VersionHistory := preload("res://scripts/version_history.gd")
 var unread_from := ""
 var release_notes := preload("res://scripts/release_notes_dialog.gd").new()
-var _about_page := 0 # app, credits
+enum AboutPage { HOME, DEV_BUILDS, CREDITS, LICENSES }
+## Optional development build links supplied by the distributor.
+var development_shares: Dictionary = {}
+const ABOUT_TITLES := ["", "Latest development builds", "Credits", "Open source licenses"]
+var _about_page: int = AboutPage.HOME
 var _video_settings_expanded := {}
 var _display_settings_expanded := {}
 var _subtitle_settings_expanded := ""
@@ -247,6 +260,7 @@ const TAKEOVER_USB := 93
 const EDITOR_SYSTEM_KEYBOARD := 94
 const SIBLING_PREVIOUS := 95
 const SIBLING_NEXT := 96
+const EDITOR_REVEAL := 97
 var _usb_takeover_pending := false
 const USB_RECONNECT := "USB drive changed; open it again from Local files"
 const USB_BUSY_EJECT := "USB device is in use; eject it in system settings, then retry"
@@ -364,6 +378,7 @@ var _siblings: Array = []
 var _siblings_owner: Array = []
 var _editor := {}                  # SMB or DLNA server; empty when not editing
 var _editor_system_keyboard := false
+var _editor_revealed := false
 var _field := 1
 var _shift := false
 var _symbols := false
@@ -586,6 +601,8 @@ func toggle() -> void:
 			_load_cloud(); refresh()
 
 func dismiss() -> void:
+	_editor_revealed = false
+	collections.revealed = false
 	_guide_experience_visit = false
 	directory_music.cancel_selection()
 	if path_menu.open: path_menu.close()
@@ -854,6 +871,11 @@ func attach_platform(value: Object) -> void:
 		platform.media_local_refresh_storage()
 
 func _on_android_lifecycle(state: String) -> void:
+	if state == "pause" and (_editor_revealed or account_panel.revealed or collections.revealed):
+		_editor_revealed = false
+		collections.revealed = false
+		account_panel.revealed = false
+		if visible: refresh()
 	if state in ["pause", "resume"]:
 		server_browser.artwork.foreground = state == "resume"
 		if state == "pause": server_browser.artwork.stop()
@@ -1133,6 +1155,7 @@ func stick_scroll_horizontal(x: float, delta: float) -> void:
 		server_browser.gallery.stick_scroll(x, delta)
 
 func _process(delta: float) -> void:
+	system_text_input.tick(delta)
 	directory_music.tick()
 	server_browser.poll()
 	server_browser.artwork.tick(Time.get_ticks_msec())
@@ -2702,6 +2725,7 @@ func _rebuild_rows() -> void:
 					rows.append_array(_video_alpha_rows(settings))
 				rows.append(_video_settings_group("subtitles", "Subtitles"))
 				if _video_settings_expanded.get("subtitles", false):
+					rows.append_array(_track_language_rows(settings))
 					rows.append_array(_subtitle_rows(settings))
 			elif tab == GENERAL_TAB:
 				var languages: Array = []
@@ -2719,6 +2743,8 @@ func _rebuild_rows() -> void:
 					rows.append(_choice_row("Require AirPlay password", "airplay_require_password", bool(settings.get("airplay_require_password", false)),
 						[{"value": true, "label": "On", "hint": airplay_password_hint}, {"value": false, "label": "Off", "hint": airplay_password_hint}]))
 					rows.back().info = airplay_password_hint
+					rows.append(_choice_row("Show passwords while typing by default", "show_typed_passwords", bool(settings.get("show_typed_passwords", false)),
+						[{"value": true, "label": "On"}, {"value": false, "label": "Off"}]))
 					rows.append(_choice_row("Playback and browsing history", "privacy_mode", settings.get("privacy_mode", "all"),
 						[{"value": "all", "label": "Record all"}, {"value": "local", "label": "Local only"}, {"value": "none", "label": "Do not record"}]))
 					rows.append(_choice_row("Per-file settings", "file_settings_memory", settings.get("file_settings_memory", "all"),
@@ -2766,27 +2792,39 @@ func _rebuild_rows() -> void:
 			elif tab == BACKGROUND_TAB:
 				rows.append({"title":I18n.t("Scene"),"icon":"panorama","setting":["scene_open",true]})
 			elif tab == ABOUT_TAB:
-				if _about_page in [2, 3]:
+				if _about_page == AboutPage.DEV_BUILDS:
+					if Distribution.current() != "pico_cn_store":
+						rows.append({"title": "Google Drive", "icon": "cloud",
+							"update_url": development_shares.get("google", "")})
+					rows.append({"title": I18n.t("China Mobile Cloud Drive"), "icon": "cloud",
+						"update_url": development_shares.get("mobile", "")})
+					rows.append({"title": I18n.t("Baidu Netdisk"), "icon": "provider_baidu", "detail": I18n.t("Access code %s") % development_shares.access_code if development_shares.get("access_code", "") != "" else "",
+						"update_url": development_shares.get("baidu", "")})
+					rows.append({"title": I18n.t("Quark Netdisk"), "icon": "provider_quark",
+						"update_url": development_shares.get("quark", "")})
+				elif _about_page in [AboutPage.CREDITS, AboutPage.LICENSES]:
 					var licenses: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://i18n/licenses.json"))
 					if licenses is Array:
 						for license in licenses:
-							if _about_page == 3:
+							if _about_page == AboutPage.LICENSES:
 								rows.append({"title": str(license.name), "detail": str(license.license), "icon": "info", "license_id": str(license.id)})
 							else:
 								rows.append(_about_info(I18n.t(str(license.name)), str(license.get("credit", license.license))))
 				else:
 					rows.append(_about_info("Thru3D Media Player", str(settings.get("version", ""))))
-					if ProjectSettings.get_setting("xr/openxr/default_action_map") == "res://addons/quest_player/bin/yvr_input.tres":
+					if PlatformMethods.yvr_openxr():
 						rows.append(_about_info("YVR SDK", I18n.t("Third parties, including YVR and its affiliates, may collect or receive app data.")))
 					rows.append({"title": I18n.t("On-device version history"), "icon": "history", "version_history": true})
 					rows.append({"title": I18n.t("Latest updates on website"), "icon": "globe", "online_history": true})
+					if development_shares.has_all(["google", "mobile", "baidu", "quark"]):
+						rows.append({"title": I18n.t(ABOUT_TITLES[AboutPage.DEV_BUILDS]), "icon": "cloud", "about_page": AboutPage.DEV_BUILDS})
 					rows.append(_about_info("FFSky Studio", "© 2026 FFSky Studio"))
 					rows.append(_about_info(I18n.t("Support"), DiagnosticLog.SUPPORT_EMAIL))
 					rows.append({"title": I18n.t("Report a problem"), "icon": "cloud", "report_problem": true})
 					rows.append(_about_info(I18n.t("Official website"), "https://thru3d.com"))
 					rows.append(_about_info(I18n.t("Source code"), "https://github.com/zerochocobo/Thru3D-Media-Player"))
-					rows.append({"title": I18n.t("Credits"), "icon": "info", "about_page": 2})
-					rows.append({"title": I18n.t("Open source licenses"), "icon": "info", "open_licenses": true})
+					rows.append({"title": I18n.t(ABOUT_TITLES[AboutPage.CREDITS]), "icon": "info", "about_page": AboutPage.CREDITS})
+					rows.append({"title": I18n.t(ABOUT_TITLES[AboutPage.LICENSES]), "icon": "info", "open_licenses": true})
 		Section.CLOUD:
 			if cloud_search.active: rows = cloud_search.rows()
 			elif not cloud_accounts.mode.is_empty(): rows = cloud_accounts.rows()
@@ -3352,7 +3390,7 @@ func _activate(target: int) -> void:
 	elif target == BACK:
 		_go_back()
 	elif target == ABOUT_HOME:
-		_about_page = 0
+		_about_page = AboutPage.HOME
 		scroll = 0.0
 		refresh()
 	elif target == REFRESH:
@@ -3512,10 +3550,12 @@ func _choose(row: Dictionary) -> void:
 			web_browser.open(preload("res://scripts/network_stats.gd").speed_test_url(I18n.language))
 			browser_pauses_video = false
 		return
-	if row.has("online_history"):
+	if row.has("online_history") or row.has("update_url"):
 		if web_browser.supported():
+			var url := str(row.update_url) if row.has("update_url") else VersionHistory.url(I18n.language)
+			_about_page = AboutPage.HOME
 			_activate(NAV_BASE + Section.WEB)
-			web_browser.open(VersionHistory.url(I18n.language))
+			web_browser.open(url)
 		else:
 			status = "Could not open the browser"
 			refresh()
@@ -3710,8 +3750,8 @@ func navigate_back() -> bool:
 		_go_back()
 	elif section == Section.SETTINGS:
 		if file_actions.return_from_settings(): pass
-		elif _about_page > 0:
-			_about_page = 0; scroll = 0.0; refresh()
+		elif _about_page != AboutPage.HOME:
+			_about_page = AboutPage.HOME; scroll = 0.0; refresh()
 		else: _activate(NAV_BASE + Section.RECENT)
 	else:
 		return false
@@ -3949,6 +3989,7 @@ func _connect_smb_found(found: Dictionary) -> void:
 	refresh()
 
 func _open_editor(server: Dictionary) -> void:
+	_editor_revealed = section != Section.DLNA and show_typed_passwords()
 	_cancel_smb_connect()
 	system_text_input.cancel()
 	_editor_system_keyboard = false
@@ -3975,8 +4016,8 @@ func _open_editor(server: Dictionary) -> void:
 	status = ""
 	_shift = false
 	_symbols = false
-	refresh()
 	_begin_editor_input()
+	refresh()
 
 func _editor_fields() -> Array:
 	return ["host", "port"] if section == Section.DLNA else FIELDS
@@ -4008,7 +4049,7 @@ func _begin_editor_input() -> void:
 	system_text_input.begin(tag, str(_editor[key]), 80 if key == "name" else 256,
 		update, update, update, valid,
 		_editor_system_keyboard, key == "password")
-	system_text_input.editor.select_all()
+	if key != "password": system_text_input.editor.select_all()
 
 func _use_editor_system_keyboard() -> void:
 	if _editor.is_empty() or _editor_busy(): return
@@ -4023,6 +4064,11 @@ func _editor_busy() -> bool:
 
 func _editor_input(target: int) -> void:
 	if _editor_busy() and target != CANCEL: return
+	if target == EDITOR_REVEAL and section != Section.DLNA:
+		_editor_revealed = not _editor_revealed
+		refresh()
+		return
+	if target in [CANCEL, SAVE, DELETE]: _editor_revealed = false
 	if target in [CANCEL, SAVE, DELETE]: _end_editor_input(target == SAVE)
 	var fields := _editor_fields()
 	var key: String = fields[_field]
@@ -4358,9 +4404,9 @@ func _draw() -> void:
 		_label(I18n.t("Subtitle pre-generation tasks"), Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
 	elif crumbs.is_empty():
 		var tabs: Array = SETTING_TABS if section == Section.SETTINGS else []
-		if section == Section.SETTINGS and tab == ABOUT_TAB and _about_page != 0:
+		if section == Section.SETTINGS and tab == ABOUT_TAB and _about_page != AboutPage.HOME:
 			tabs = []
-			_label(I18n.t("Open source licenses" if _about_page == 3 else "Credits"), Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
+			_label(I18n.t(ABOUT_TITLES[_about_page]), Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
 		for position in (SETTING_ORDER.size() if not tabs.is_empty() else 0):
 			var i: int = SETTING_ORDER[position]
 			_button(TAB_BASE + i, I18n.t(tabs[i]), Vector2(.13 + (position - (SETTING_ORDER.size()-1)*.5)*.20, .46), Vector2(0.19, 0.07))
@@ -4681,7 +4727,8 @@ func _draw_row(i: int) -> void:
 			_setting_field(row, Vector2(0.17, row_top - k * _pitch()), ROW_BASE + k)
 			return
 		_row_button(ROW_BASE + k, str(row.title), "" if row.get("about_info", false) else str(row.get("detail", "")), str(row.get("icon", "video")),
-			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB)
+			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB,
+			row.get("web_video", "") == "edit" and system_text_input.active("web_video"))
 		local_library.decorate_row(row, _buttons.back())
 		if row.has("tip"): _tips[ROW_BASE + k] = I18n.t(str(row.tip))
 		if not bool(row.get("enabled", true)):
@@ -5002,7 +5049,7 @@ func _diagnostic_rows(state: Dictionary) -> Array:
 ## About's link: General with Report a problem open at the top of the list.
 func _open_report_problem() -> void:
 	choices.reset()
-	_about_page = 0
+	_about_page = AboutPage.HOME
 	tab = GENERAL_TAB
 	_diagnostic_expanded = true
 	setting_changed.emit("diagnostic_log", "recent")
@@ -5118,6 +5165,23 @@ func _display_overlay_rows(settings: Dictionary) -> Array[Dictionary]:
 	scenes_row.info = "Non-3D scenes include black, passthrough and panorama backgrounds. Choose All scenes to include built-in and imported 3D environments."
 	for option in scenes_row.choices: option.hint = scenes_row.info
 	entries.append(scenes_row)
+	return entries
+
+func _track_language_rows(settings: Dictionary) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var first := TrackLanguage.normalize(settings.get(TrackLanguage.FIRST_KEY, ""))
+	var hint := "Audio and subtitles start in this language when the video has it. A choice you make for a video is kept."
+	var row := _choice_row("Audio and subtitle language", TrackLanguage.FIRST_KEY, first, TrackLanguage.choices("Video default"), true)
+	row.info = hint
+	for option in row.choices: option.hint = hint
+	entries.append(row)
+	if not first.is_empty():
+		var second_hint := "Used when the video has no track in the first language."
+		var second := _choice_row("Second language", TrackLanguage.SECOND_KEY, TrackLanguage.normalize(settings.get(TrackLanguage.SECOND_KEY, "")),
+			TrackLanguage.choices("No second language").filter(func(option): return option.value != first), true)
+		second.info = second_hint
+		for option in second.choices: option.hint = second_hint
+		entries.append(second)
 	return entries
 
 func _video_settings_group(group: String, title: String) -> Dictionary:
@@ -5562,7 +5626,7 @@ func _media_row_button(target: int, row: Dictionary, centre: Vector2) -> void:
 	directory_music.decorate(_buttons.back(), row)
 	if not archives.browsing: file_actions.draw_checkbox(target, row, centre + Vector2(-0.575, 0))
 
-func _row_button(target: int, title: String, detail: String, icon: String, centre: Vector2, selected: bool, two_lines: bool = false) -> void:
+func _row_button(target: int, title: String, detail: String, icon: String, centre: Vector2, selected: bool, two_lines: bool = false, editing_url: bool = false) -> void:
 	_button(target, _fit_title(title, "", 0.9, TEXT_BODY), centre, Vector2(1.24, 0.098), true, "", false, _list)
 	_lit(selected)
 	var node: MeshInstance3D = _buttons.back().node
@@ -5571,12 +5635,13 @@ func _row_button(target: int, title: String, detail: String, icon: String, centr
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	set_label_size(label, TEXT_BODY)
 	_icon(icon, Vector3(-0.565, 0, 0.004), 0.045, _buttons.back().foreground, node)
-	if not detail.is_empty():
+	if editing_url or not detail.is_empty():
 		if two_lines: label.position.y = 0.022
 		var info := _label(_fit_title(detail, "", 1.04, TEXT_AUX) if two_lines else detail,
 			Vector3(-0.48, -0.025, 0.004) if two_lines else Vector3(0.58, 0, 0.004), TEXT_AUX, node)
 		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if two_lines else HORIZONTAL_ALIGNMENT_RIGHT
 		info.modulate = MUTED
+		if editing_url: system_text_input.mirror.draw(self, _buttons.back(), info, detail, 1.04, TEXT_AUX, system_text_input.editor)
 
 ## Entries of the side column draw as a rounded pill inside the area that takes the ray.
 func _side_pill(button: Dictionary) -> void:
@@ -5617,7 +5682,7 @@ func _nav_button(target: int, text: String, icon: String, centre: Vector2, selec
 	_icon(icon, Vector3(-0.13, 0, 0.004), 0.05, ACCENT if selected else button.foreground, node)
 
 func _draw_about() -> void:
-	if _about_page != 0:
+	if _about_page != AboutPage.HOME:
 		_button(ABOUT_HOME, "", Vector2(0.80, 0.46), Vector2(0.09, 0.07), true, "up")
 
 func _about_info(title: String, detail: String) -> Dictionary:
@@ -5638,7 +5703,7 @@ func _open_version_history() -> void:
 	release_notes.open(self, unread_from)
 
 func _open_licenses() -> void:
-	_about_page = 3
+	_about_page = AboutPage.LICENSES
 	scroll = 0.0
 	refresh()
 
@@ -5676,19 +5741,30 @@ func _draw_editor() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	for i in fields.size():
 		var value := str(_editor[fields[i]])
-		if fields[i] == "password":
-			value = "•".repeat(value.length()) if not value.is_empty() else ("••••" if bool(_editor.has_password) else "")
+		var secret: bool = fields[i] == "password"
+		var editing := i == _field and not _editor_busy()
+		if secret and not _editor_revealed: value = "•".repeat(value.length())
 		var centre := Vector2(0.025 if i == 0 else 0.665, 0.30) if dlna_editor else Vector2(-0.12 + (i % 2) * 0.64, 0.36 - (i / 2) * 0.115)
-		if dlna_editor and i == 0 and value.is_empty(): value = "192.168.1.10"
+		if dlna_editor and i == 0 and value.is_empty() and not editing: value = "192.168.1.10"
 		var field_width := (0.91 if i == 0 else 0.31) if dlna_editor else 0.62
-		_button(FIELD_BASE + i, _fit_title(value, "", field_width - 0.10 if dlna_editor else 0.42, 21), centre, Vector2(field_width, 0.1), not _editor_busy(), "", i == _field)
+		if secret:
+			password_button(EDITOR_REVEAL, centre + Vector2(0.262, 0), 0.1, _editor_revealed, not _editor_busy())
+			centre.x -= 0.055
+			field_width -= 0.11
+		var width := field_width - 0.10 if dlna_editor else field_width - 0.20
+		_button(FIELD_BASE + i, "", centre, Vector2(field_width, 0.1), not _editor_busy(), "", i == _field)
 		var node: MeshInstance3D = _buttons.back().node
 		var label: Label3D = node.get_child(0)
-		label.position = Vector3(-field_width * 0.5 + 0.04 if dlna_editor else -0.17, -0.012, 0.004)
+		label.position = Vector3(-field_width * 0.5 + (0.04 if dlna_editor else 0.14), -0.012, 0.004)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var name := _label(I18n.t("IP address" if i == 0 else "Port") if dlna_editor else I18n.t(FIELD_NAMES[i]), Vector3(-field_width * 0.5 + 0.03 if dlna_editor else -0.28, 0.02 if dlna_editor else 0.0, 0.004), 17, node)
+		if editing:
+			system_text_input.mirror.draw(self, _buttons.back(), label, value, width, 21, system_text_input.editor if compact_input and system_text_input.active(_editor_text_context()) else null)
+		elif secret:
+			label.text = system_text_input.mirror.tail(self, value, width, 21) if not value.is_empty() else ("••••" if bool(_editor.has_password) else "")
+		else: label.text = _fit_title(value, "", width, 21)
+		var name := _label(I18n.t("IP address" if i == 0 else "Port") if dlna_editor else I18n.t(FIELD_NAMES[i]), Vector3(-field_width * 0.5 + 0.03, 0.02 if dlna_editor else 0.0, 0.004), 17, node)
 		name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		name.modulate = UiTheme.color("editor_ink") if dlna_editor and i == _field else MUTED
+		name.modulate = UiTheme.color("editor_ink") if i == _field else MUTED
 	if not compact_input:
 		var layer: Array = SYMBOLS if _symbols else KEYS
 		for r in layer.size():

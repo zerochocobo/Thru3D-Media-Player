@@ -29,6 +29,7 @@ const PERSON := 41
 const BOX := 42
 const LOCK := 43
 const KEEP := 50
+const EXPORT_SPLAT := 52
 const EXIT := 51
 const SHELF_BACK := 60
 const TABS := 61
@@ -199,7 +200,11 @@ func _draw_bar(extra: float) -> void:
 	if has_joints:
 		_round(JOINT_EDIT, "joints", Vector2(WIDTH * 0.5 - 0.035 - PITCH * 2 - ROUND * 0.5, top - 0.065), ROUND,
 			true, false, I18n.t("Edit joints"))
-	if not gaussian:
+	if _state.get("can_export_photo", false):
+		var saved: bool = _state.get("photo_saved", false)
+		_round(EXPORT_SPLAT, "check" if saved else "download", Vector2(WIDTH * 0.5 - 0.035 - PITCH - ROUND * 0.5, top - 0.065), ROUND,
+			not saved and not _state.get("photo_saving", false), saved, I18n.t("Save .splat to Downloads"))
+	elif not gaussian:
 		_round(KEEP, "star_filled" if kept else "star", Vector2(WIDTH * 0.5 - 0.035 - PITCH - ROUND * 0.5, top - 0.065), ROUND, not kept and not str(_state.get("id", "")).is_empty(), false,
 			I18n.t("In My items" if kept else "Add to My items"))
 	_round(EXIT, "close", Vector2(WIDTH * 0.5 - 0.035 - ROUND * 0.5, top - 0.065), ROUND, true, false, I18n.t("Close the model viewer"))
@@ -465,6 +470,7 @@ func _activate(target: int) -> void:
 				func(): return visible and view == "pose_name" and str(_state.id) == id)
 		POSE_NAME_BACK: cancel_pose_name(); refresh()
 		POSE_CONFIRM: command.emit("pose_save", editor.finish("pose_name", pose_draft))
+		EXPORT_SPLAT: command.emit("save_splat", null)
 		KEEP: command.emit("keep", null)
 		EXIT: command.emit("exit", null)
 		PREVIOUS:

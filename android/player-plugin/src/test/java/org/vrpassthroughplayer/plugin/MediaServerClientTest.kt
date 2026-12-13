@@ -429,6 +429,32 @@ class MediaServerClientTest {
             }
         }
     }
+    @Test fun xbvrSceneWhoseWidestFileIsGoneOpensItsNextCopy() {
+        val asked = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        fun scene(vararg files: Pair<Int, Int>) = JSONObject().put("id", 7).put("file", org.json.JSONArray(files.map { (id, width) ->
+            JSONObject().put("id", id).put("type", "video").put("filename", "film$id.mp4").put("video_width", width).put("size", 100) })).toString()
+        var body = scene(12 to 8192, 13 to 4096, 14 to 1920)
+        var gone = setOf("/api/dms/file/12")
+        Fixture { request, _, _ ->
+            val path = request.substringAfter(' ').substringBefore(' ').substringBefore('?')
+            if (path.startsWith("/api/dms/file/")) { asked.add(path); if (path in gone) Reply(404, body = byteArrayOf()) else Reply(206, body = byteArrayOf(0)) }
+            else Reply(body = body.toByteArray())
+        }.use { fixture ->
+            val a = MediaServerAccount("xbvr-test", "XBVR", fixture.url, "", "xbvr")
+            MediaServerHttp(a).use { http ->
+                val client = mediaClient(a, http)
+                // the listed 8K file answers 404; the 4K copy is opened instead.
+                assertEquals("/api/dms/file/13", client.stream("7").url.path)
+                assertEquals(listOf("/api/dms/file/12", "/api/dms/file/13"), asked.toList())
+                // Every copy gone: the widest is kept so the report names the 404.
+                asked.clear(); gone = setOf("/api/dms/file/12", "/api/dms/file/13", "/api/dms/file/14")
+                assertEquals("/api/dms/file/12", client.stream("7").url.path)
+                // A scene with one file is not asked ahead of playback.
+                asked.clear(); body = scene(12 to 8192)
+                assertEquals("/api/dms/file/12", client.stream("7").url.path); assertTrue(asked.isEmpty())
+            }
+        }
+    }
     @Test fun liveEmbyPublicPasswordlessUser() {
         val url = System.getenv("VRPP_EMBY_TEST_URL").orEmpty()
         assumeTrue("Optional local Emby integration", url.isNotEmpty())

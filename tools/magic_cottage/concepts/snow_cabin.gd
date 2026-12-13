@@ -30,6 +30,7 @@ func polar(angle: float, r: float, height: float) -> Vector3:
 func landscape() -> void:
 	# Warm eastern sky, three separated ridgelines and snowy facets catching the sunrise.
 	var heights := [-45., 1., 8., 16., 32., 85.]
+	k.layer = 1
 	var hues := [Color("8794ae"), Color("f4bda0"), Color("ffd3aa"), Color("d4969b"), Color("6a7296"), Color("1c304e")]
 	for i in 36:
 		var a := TAU * i / 36.
@@ -38,6 +39,7 @@ func landscape() -> void:
 			strip(polar(a,68,heights[j]),polar(b,68,heights[j]),polar(b,68,heights[j+1]),polar(a,68,heights[j+1]),hues[j],hues[j],hues[j+1],hues[j+1])
 	var sun := polar(.19,56.,10.0)
 	k.disc(sun, Vector3.RIGHT * 1.57, Vector3.UP * 1.57, Color("fffad8"))
+	k.layer = 0
 	for tier in 3:
 		var back := [Color("c1848a"),Color("80718b"),Color("666586")][tier] as Color
 		var face := [Color("fcd6b5"),Color("edbbab"),Color("bd9da3")][tier] as Color
@@ -125,6 +127,17 @@ func landscape() -> void:
 				var v := p + Vector3(cos(g)*l,y+sin(3*g)*.051,sin(g)*l)
 				k.tri_colors(q,v,tip,Color("14273c"),Color("202c41"),Color("49526b"))
 				k.tri_colors(q.lerp(tip,.34),v.lerp(tip,.17),tip+Vector3.UP*.03,Color("75849b"),Color("abb4cc"),Color("ddced1"))
+		# A single gust sometimes dislodges a pocket of powder from a high bough.
+		# Keep its origin on the visible face of the spruce, away from the glass.
+		if i == 6:
+			var twig := p + Vector3(-.63,.0,.78)*h*.084 + Vector3.UP*h*.72
+			for flake in 22:
+				var seed := fmod(flake*.618034,1.)
+				var center := twig + Vector3((seed-.5)*.14,0,0)
+				var side := Vector3(.78,0,.63)*(.012+.022*seed)
+				k.motion(5,seed,twig.y,h*.72)
+				k.tri(center-side,center+side,center+Vector3.UP*.041,Color("ece8ef"))
+			k.motion(0)
 	# Snowdrifts and the cedar railing, visible through the corner lights as well.
 	k.box(Vector3(0,-.14,-5.91),Vector3(11.5,.29,1.68),Color("a49eb6"))
 	for s in [-1.,1.]:
@@ -140,8 +153,12 @@ func landscape() -> void:
 		k.box(Vector3(s*6.24,.756,-1.33),Vector3(.17,.065,8.62),Color("d8d4e3"))
 	k.disc(Vector3(0,-.246,1.82),Vector3.RIGHT*8.73,Vector3.BACK*8.73,Color("a79aac"),48)
 	for i in 162:
-		var pos := polar(rng.randf_range(-1.35,1.35),rng.randf_range(7.8,10.),rng.randf_range(.05,5.))
-		k.disc(pos,Vector3.RIGHT*.016,Vector3.UP*.019,Color("fff4ee"),5)
+		var a := rng.randf_range(-1.35,1.35)
+		var pos := polar(a,rng.randf_range(10.25,14.),rng.randf_range(.05,5.))
+		var radius := .009+.013*fmod(i*.381966,1.)
+		k.motion(1,pos.y,pos.x,pos.z)
+		k.disc(pos,Vector3(cos(a),0,sin(a))*radius,Vector3.UP*radius,Color("fff4ee"),5)
+	k.motion(0)
 
 func _firelight() -> void:
 	# Hot seams along charred splits, amber tongues curling around cooler edges.
@@ -156,7 +173,9 @@ func _firelight() -> void:
 		a.y += .023*i
 		b.y -= .021*i
 		k.beam(a,b,.076,.076,Color("482227"))
+		k.motion(4,1.)
 		strip(a+n*.052,b+n*.052,b+n*.054+v*.032,a+n*.054+v*.022,Color("381d23"),Color("63201b"),Color("f16418"),Color("fcb337"))
+		k.motion(0)
 	for i in 18:
 		var x := rng.randf_range(-.455,.455)
 		var height := (.52-.45*absf(x))*rng.randf_range(.52,1.61)
@@ -167,6 +186,7 @@ func _firelight() -> void:
 		var wide := u*spread*.83
 		var core := Color("fff8ac")
 		var outside := Color("dc3611")
+		k.motion(2,i*2.39996,height)
 		for j in 6:
 			var t := (j+1.)/6.
 			var center := root+v*height*t+u*(bend*t+.079*t*sin(t*6.+i))+n*.033*t
@@ -181,6 +201,7 @@ func _firelight() -> void:
 			outside = edge
 	for i in 29:
 		var p := origin+u*rng.randf_range(-.45,.42)+v*rng.randf_range(.44,.737)+n*rng.randf_range(.13,.44)
+		k.motion(3,p.y,fmod(i*.618034,1.))
 		k.tri_colors(p-u*.009,p+u*.008,p+v*.033,Color("ffcd70"),Color("ff8b37"),Color("ff6621"))
 	# Fragmented reflection crossing the grain of the floor and hearth slab.
 	for i in 72:
@@ -189,7 +210,9 @@ func _firelight() -> void:
 		var p := Vector3(x,.003,-2.21+rng.randf_range(-.69,.61))
 		var width := Vector3.RIGHT*rng.randf_range(.048,.327)
 		var edge := Color("563420")
+		k.motion(4,falloff)
 		k.tri_colors(p-width,p+width,p+Vector3.BACK*.021,edge,edge,edge.lerp(Color("da8539"),falloff))
+	k.motion(0)
 
 func timber(p: Vector3) -> Color:
 	var heat := exp(-((p - Vector3(-3.4,.62,-2.27))/Vector3(1.74,1.8,1.96)).length_squared())

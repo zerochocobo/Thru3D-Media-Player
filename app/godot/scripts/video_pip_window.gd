@@ -378,6 +378,20 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		# A ray from the head over the picture itself: the dot would cover what the viewer watches.
 		_pointer(hand).dot.visible = false
 
+## The dot that moves this window (eye_move_handle.gd) is offered: a pointer with no grip is about.
+var move_dot := false
+const MOVE_DOT_GAP := 0.05
+## How far the bar and what hangs under it reach below the picture.
+func _controls_drop() -> float:
+	var drop := 0.21 if zoom_open or shape_open or not pdf_document.is_empty() else 0.125
+	if image_loading or image_error: drop = maxf(drop, 0.26 if not pdf_document.is_empty() else 0.17)
+	return drop
+## Where that dot rests, in this window's space: under the bar, and only while the bar shows, so a
+## resting picture has nothing under it.
+func move_dot_point() -> Variant:
+	if not move_dot or selecting or not is_visible_in_tree() or not controls_root or not controls_root.visible: return null
+	return Vector3(0, -size.y / 2 - _controls_drop() - MOVE_DOT_GAP, 0)
+
 func plane_point(origin: Vector3, direction: Vector3) -> Variant:
 	if not origin.is_finite() or not direction.is_finite(): return null
 	var inverse := global_transform.affine_inverse()
@@ -400,6 +414,8 @@ func window_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 			if point.distance_to(edge_point(i)) < HANDLE_HIT_RADIUS: edge = i
 	# Includes the invisible corridor between picture, toolbar and zoom choices.
 	var below := 0.21 if zoom_open or shape_open or not pdf_document.is_empty() else 0.125
+	# Eyes on the dot under the bar are still on this window: the bar, and the dot with it, stay.
+	if move_dot_point() != null: below = _controls_drop() + MOVE_DOT_GAP + 0.06
 	var width := maxf(size.x, 0.55)
 	if corner < 0 and edge < 0 and not Rect2(Vector2(-width / 2, -size.y / 2 - below), Vector2(width, size.y + below)).has_point(point): return {}
 	return {"point": p, "corner": corner, "edge": edge, "body": absf(p.x) <= size.x / 2 and absf(p.y) <= size.y / 2,

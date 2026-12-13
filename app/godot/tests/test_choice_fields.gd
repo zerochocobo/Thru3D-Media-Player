@@ -152,11 +152,14 @@ func _run() -> void:
 	check(alpha_row.choices[1].label.begins_with("320 ") and alpha_row.choices.filter(func(o): return o.label.contains(" ")).size() == 1,
 		"Only the 320 size is marked as the default")
 	tap(menu, video_group_target(menu, "subtitles"))
-	check(menu.rows.size() == 17 and menu._video_settings_expanded.get("alpha") and menu._video_settings_expanded.get("subtitles"),
+	check(menu.rows.size() == 18 and menu._video_settings_expanded.get("alpha") and menu._video_settings_expanded.get("subtitles"),
 		"Subtitle group opens with two collapsed categories beside Alpha")
 	var saved_events := events.size()
 	tap(menu, video_group_target(menu, "alpha"))
-	check(menu.rows.size() == 8 and menu._video_settings_expanded.get("subtitles") and not menu._video_settings_expanded.get("alpha"),
+	check(setting_row(menu, "track_language").value == "" and setting_row(menu, "track_language").choices.size() == 4
+		and not menu.rows.any(func(row): return row.get("key", "") == "track_language_second"),
+		"Track language starts on the video's default, with no second language to pick")
+	check(menu.rows.size() == 9 and menu._video_settings_expanded.get("subtitles") and not menu._video_settings_expanded.get("alpha"),
 		"Collapsing Alpha keeps the subtitle category entries visible")
 	tap(menu, video_group_target(menu, "subtitles"))
 	check(menu.rows.size() == 6 and menu.scroll <= menu._max_scroll() and is_instance_valid(menu._settings_scroll_hint) == (menu._max_scroll() > 0) and events.size() == saved_events,

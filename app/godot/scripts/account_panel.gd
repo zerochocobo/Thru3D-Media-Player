@@ -6,6 +6,8 @@ const Methods := preload("res://scripts/platform_methods.gd")
 const Focus := preload("res://scripts/web_browser_focus.gd")
 const PointerFilter := preload("res://scripts/web_pointer_filter.gd")
 const BASE := 2000
+const REVEAL := BASE + 32
+var revealed := false
 const FIELD := 2100
 const KEY := 2200
 const CAPTCHA := 2300
@@ -58,6 +60,8 @@ func active() -> bool: return not view.is_empty()
 func supported() -> bool: return Methods.supports(menu.platform, "account_open")
 
 func close() -> void:
+	revealed = false
+	_field_sent = ""
 	_end_field_input()
 	if session > 0:
 		var attempt: Dictionary = data.get("connect", {})
@@ -105,12 +109,15 @@ func start(type: String, selected_provider: String = "", id: String = "", defaul
 	if type == "server" and provider == "stash": fields.erase("username")
 	if type == "server" and provider == "plex": fields.assign(["name", "base"])
 	if type == "cloud" and provider not in ["115", "webdav", "thunder"]: fields.assign(["name"])
+	revealed = fields.has("password") and menu.show_typed_passwords()
+	_field_sent = ""
 	field = "base" if type == "server" or provider == "webdav" else "username"
 	if not field in fields: field = "name"
 	_defaults = {}
 	data = {}; revision = -1; challenge_revision = -1; title = "WebDAV" if type == "dav" else ("Search local network" if type == "discover" else provider_name(provider))
 	menu.scroll = 0.0; poll(); menu.refresh()
 	_begin_field_input()
+	if not _field_context().is_empty(): menu.refresh()
 
 func provider_name(value: String) -> String:
 	return I18n.t(menu.Icons.Providers.display_name_key(value))
@@ -180,6 +187,7 @@ func _record_connect(attempt: Dictionary, outcome: String = "") -> void:
 	preload("res://scripts/diagnostic_log.gd").record("media_server_connect", details)
 
 func lifecycle(state: String) -> void:
+	if state == "pause": revealed = false
 	paused = state == "pause"
 	if paused: _end_field_input(); web_cancel()
 	else: poll()
@@ -195,8 +203,18 @@ func decode(value: String) -> Texture2D:
 	return ImageTexture.create_from_image(image)
 
 func command(action: String, extra: Dictionary = {}) -> void:
+	revealed = false
 	_end_field_input(true)
+	_field_sent = ""
 	if session > 0: menu.platform.account_action(session, action, JSON.stringify(extra)); poll()
+	if view in ["form", "sms"]: menu.refresh()
+
+func _input_draft(key: String) -> String:
+	if key not in ["password", "sms"]: return str(data.get("fields", {}).get(key, ""))
+	if int(data.get(key + "_length", 0)) == 0: return ""
+	if Methods.supports(menu.platform, "account_input_draft"):
+		return str(menu.platform.account_input_draft(session, key))
+	return ""
 
 func _field_context() -> String:
 	var tag := "account_" + field
@@ -210,8 +228,10 @@ func _end_field_input(commit: bool = false) -> void:
 		var key: String = text_input.context.trim_prefix("account_")
 		var value: String = text_input.finish(text_input.context, _field_sent)
 		if value != _field_sent: menu.platform.account_input(session, key, "replace", value); poll()
+		_field_sent = ""
 		return
 	text_input.cancel()
+	_field_sent = ""
 
 func _begin_field_input() -> void:
 	_end_field_input()
@@ -220,12 +240,12 @@ func _begin_field_input() -> void:
 	var id := session
 	var key := field
 	var valid := func(): return menu.visible and session == id and field == key and view == "form" and not paused and not data.get("busy", false)
-	_field_sent = str(data.get("fields", {}).get(key, ""))
-	menu.system_text_input.begin(tag, _field_sent, 80 if key == "name" else 256,
+	_field_sent = _input_draft(key)
+	menu.system_text_input.begin(tag, _field_sent, 80 if key == "name" else (2048 if key == "password" else 256),
 		func(value):
 			if valid.call(): _field_sent = value; menu.platform.account_input(id, key, "replace", value); poll(),
 		func(_value): menu.refresh(), Callable(), valid, system_keyboard, key == "password")
-	menu.system_text_input.editor.select_all()
+	if key != "password": menu.system_text_input.editor.select_all()
 
 func _use_system_keyboard() -> void:
 	if view != "form" or session <= 0 or paused or data.get("busy", false): return
@@ -276,6 +296,11 @@ var _defaults := {}
 func action(target: int) -> bool:
 	if not active() or target < BASE: return false
 	if paused: return true
+	if target == REVEAL:
+		if view == "form" and fields.has("password") and not data.get("busy", false):
+			revealed = not revealed
+			menu.refresh()
+		return true
 	if target == BASE:
 		close(); menu._load_section(); menu.refresh(); return true
 	if target >= FIELD and target < FIELD + fields.size():
@@ -463,18 +488,28 @@ func draw_fields(enabled: bool) -> void:
 	if provider == "plex": names.base = "Server address (optional)"
 	for i in fields.size():
 		var key: String = fields[i]
-		var value := str(data.get("fields", {}).get(key, ""))
-		if key in ["password", "sms"]:
-			value = "•".repeat(mini(int(data.get(key + "_length", 0)), 32))
-			if key == "password" and value.is_empty() and data.get("has_password", false): value = I18n.t("Keep saved login")
+		var secret := key == "password"
+		var editing := enabled and key == field
+		var value := ""
+		if secret and not revealed: value = "•".repeat(int(data.get("password_length", 0)))
+		else: value = _input_draft(key)
+		if not editing and secret and value.is_empty() and data.get("has_password", false): value = I18n.t("Keep saved login")
 		var y := (0.48 if not _field_context().is_empty() else 0.30) - i * 0.087
-		menu._button(FIELD + i, "", Vector2(0.17, y), Vector2(1.2, 0.077), enabled, "", key == field)
+		if secret: menu.password_button(REVEAL, Vector2(0.722, y), 0.077, revealed, enabled)
+		var width := 1.09 if secret else 1.2
+		menu._button(FIELD + i, "", Vector2(-0.43 + width * 0.5, y), Vector2(width, 0.077), enabled, "", key == field)
 		var node: MeshInstance3D = menu._buttons.back().node
 		var label: Label3D = node.get_child(0)
-		label.text = I18n.t(names[key]); menu.set_label_size(label, 16); label.position = Vector3(-0.57, 0.012, 0.004); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var detail: Label3D = menu._label(menu._fit_title(value, "", 1.1, 19), Vector3(-0.57, -0.018, 0.004), 19, node)
+		var left := 0.03 - width / 2
+		label.text = I18n.t(names[key]); menu.set_label_size(label, 16); label.position = Vector3(left, 0.012, 0.004); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var detail: Label3D = menu._label("", Vector3(left, -0.018, 0.004), 19, node)
 		detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		detail.modulate = UiTheme.color("account_editor_ink") if key == field else UiTheme.color("label")
+		var input: RefCounted = menu.system_text_input
+		if editing:
+			input.mirror.draw(menu, menu._buttons.back(), detail, value, width - 0.08, 19, input.editor if input.active("account_" + key) else null)
+		elif secret or key == "sms": detail.text = input.mirror.tail(menu, value, width - 0.08, 19)
+		else: detail.text = menu._fit_title(value, "", width - 0.08, 19)
 
 func draw_keyboard(enabled: bool, offset: Vector2 = Vector2.ZERO) -> void:
 	if not _field_context().is_empty(): return

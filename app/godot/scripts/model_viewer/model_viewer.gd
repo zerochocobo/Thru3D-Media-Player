@@ -99,6 +99,11 @@ var _loading := false
 var _gaussian_thread: Thread
 var _gaussian_request := {}
 var _gaussian_token := 0
+var _photo_raster: MultiMeshInstance3D
+var _photo_cpu_core: Image
+var _photo_save: Thread
+var _save_token := 0
+var _photo_saved := false
 ## hand -> {start: direction, basis, bare, moved, from: the swing it began turning at}. `spent`: this
 ## press turns nothing more; `both`: it is one of two bare hands holding the model together.
 var _spins := {}
@@ -163,6 +168,9 @@ func _known(row: Dictionary) -> String:
 	return library.find(str(row.get("title", "")), int(row.get("bytes", -1)))
 
 func _show(row: Dictionary) -> void:
+	_photo_raster = null
+	_photo_cpu_core = null
+	_photo_saved = false
 	_pose_name = ""
 	bar.cancel_pose_name()
 	_loading = false
@@ -180,6 +188,24 @@ func _show(row: Dictionary) -> void:
 	current = ""
 	title = str(row.get("title", "")).get_basename() if not row.has("id") else str(library.items.get(str(row.id), {}).get("title", row.get("title", "")))
 	status = ""
+	if row.has("generated"):
+		# Session-only. Do not add private photos to the shared prop library or history.
+		var model: Dictionary = row.generated
+		source = [{"title": title}]
+		current = "photo_splat"
+		_waiting = {}
+		_loading = true
+		_photo_raster = GaussianRaster.new()
+		_photo_raster.prepare(model, _head)
+		# GLES readback on Space Pro clamps signed float positions to [0,1]
+		# and rounds the small covariances to zero. Keep the original CPU image
+		# until close or navigation. The worker holds its own reference on save.
+		_photo_cpu_core = model.image
+		var count: int = model.points.size()
+		props.show_gaussian(_photo_raster, model.bounds, _head(), current,
+			{"count": count, "drawn": count, "sampled": false, "camera_frame": false})
+		_refresh()
+		return
 	var known := _known(row)
 	if not known.is_empty():
 		_waiting = {}
@@ -268,6 +294,7 @@ func _poll_gaussian() -> void:
 		_props_changed()
 
 func _exit_tree() -> void:
+	if _photo_save: _photo_save.wait_to_finish()
 	if _gaussian_thread:
 		_gaussian_thread.wait_to_finish()
 
@@ -288,10 +315,16 @@ func _props_changed() -> void:
 	joints.bind(item.node)
 	_apply_display()
 	# Opened at the size it reads best at, turned the way it was last set upright.
-	scale_mode = initial_size(float(item.longest))
+	scale_mode = _default_size(item)
 	_place(item, true)
 	if decor and item.kind == "model": decor.photograph(item)
 	_refresh()
+
+## A photo reconstruction has no known physical size. Keep it within reach
+## instead of treating the builder's normalized dimensions as metres.
+func _default_size(entry: Dictionary) -> String:
+	if is_instance_valid(_photo_raster): return "hand"
+	return initial_size(float(entry.longest))
 
 ## The size a model opens at from its longest side: actual size when that is a size a room holds,
 ## a tenth or a hundredth when that brings it down to a couple of metres, else in the hand.
@@ -399,6 +432,22 @@ func straighten() -> void:
 		node.global_position.y = floor_y() + _half_extents(node.global_basis, entry.extent).y
 	library.remember_up(current, up)
 
+func _can_export_photo() -> bool:
+	return is_instance_valid(_photo_raster) and preload("res://scripts/platform_methods.gd").supports(app.photo.platform, "save_photo_splat")
+
+static func _write_photo(core: Image, count: int, platform: Object) -> bool:
+	var data := preload("res://scripts/photo_portrait_splat.gd").encode(core, count, 1.0)
+	return not data.is_empty() and is_instance_valid(platform) and bool(platform.save_photo_splat(data))
+
+func _export_photo() -> void:
+	if not _can_export_photo() or _photo_save or _photo_saved: return
+	_save_token = _gaussian_token
+	status = "Saving…"
+	_photo_save = Thread.new()
+	if _photo_save.start(_write_photo.bind(_photo_cpu_core, int(item().get("splats", 0)), app.photo.platform)) != OK:
+		_photo_save = null
+		status = "Could not save. Try again."
+
 func command(operation: String, value: Variant) -> void:
 	if joints.editing and operation.begins_with("animation_"): return
 	var entry := item()
@@ -425,7 +474,7 @@ func command(operation: String, value: Variant) -> void:
 						"shown_m": snappedf(props.size_of(entry), 0.001), "distance_m": snappedf(node.global_position.distance_to(_head().origin), 0.01)})
 		"reset":
 			if not entry.is_empty():
-				if scale_mode.is_empty(): scale_mode = initial_size(float(entry.longest))
+				if scale_mode.is_empty(): scale_mode = _default_size(entry)
 				_place(entry, false)
 		"straighten": straighten()
 		"turntable": turntable = bool(value)
@@ -516,6 +565,8 @@ func command(operation: String, value: Variant) -> void:
 				animation.seek(float(value.value), operation == "animation_seek")
 				bar.update_animation_clock(animation.position())
 			return
+		"save_splat":
+			_export_photo()
 		"keep":
 			if not current.is_empty() and not _is_gaussian(): library.keep(current)
 		"exit":
@@ -539,6 +590,8 @@ func _apply_display() -> void:
 
 func close() -> void:
 	if not active: return
+	_photo_raster = null
+	_photo_cpu_core = null
 	active = false
 	_edit_drag.clear()
 	props.controller_grips_only = false
@@ -728,6 +781,13 @@ func sticks(left: Vector2, right: Vector2, delta: float) -> bool:
 	return true
 
 func _process(delta: float) -> void:
+	if _photo_save and not _photo_save.is_alive():
+		var success: bool = _photo_save.wait_to_finish()
+		_photo_save = null
+		if active and _save_token == _gaussian_token:
+			_photo_saved = success
+			status = "Download/Thru3D/Portraits" if success else "Could not save. Try again."
+		if active: _refresh()
 	_poll_gaussian()
 	if not active: return
 	_copy()
@@ -793,7 +853,7 @@ func _card(row: Dictionary) -> Dictionary:
 	return card
 
 func _is_gaussian() -> bool:
-	return str(library.items.get(current, {}).get("kind", "")) == "gaussian"
+	return is_instance_valid(_photo_raster) or str(library.items.get(current, {}).get("kind", "")) == "gaussian"
 
 ## What the bar shows (model_viewer_bar.gd `_state`).
 func snapshot() -> Dictionary:
@@ -808,6 +868,9 @@ func snapshot() -> Dictionary:
 		"person": person, "box": box, "locked": locked, "kept": bool(library.items.get(current, {}).get("kept", false)), "status": status, "progress": progress,
 		"has_previous": source.size() > 1, "has_next": source.size() > 1}
 	state["gaussian"] = _is_gaussian()
+	state["can_export_photo"] = _can_export_photo()
+	state["photo_saved"] = _photo_saved
+	state["photo_saving"] = _photo_save != null
 	var limit := _preview_scale_limit(float(entry.longest)) if node else INF
 	state["limited_sizes"] = SCALES.keys().filter(func(mode): return float(SCALES[mode]) > limit)
 	state["splats"] = int(entry.get("splats", 0))

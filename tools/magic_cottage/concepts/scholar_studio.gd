@@ -29,7 +29,25 @@ func build_landscape(kit) -> void:
 	_landscape()
 	_bridge()
 	_village()
+	k.layer = 3
 	_maple()
+	k.layer = 0
+	_falling_leaves()
+	_koi()
+
+func _koi() -> void:
+	# Swim in a narrow arc below the veranda. Each fish has its own beat.
+	for i in 6:
+		var p := Vector3(-1.,WATER+.038,-8.25)
+		var red := Color("c54521") if i%2 else Color("ef8629")
+		k.motion(8,i*.94,.58+i*.11,i)
+		k.disc(p,X*.255,Z*.083,Color("f6ddad") if i%3 else red,12)
+		k.disc(p+X*.096+Y*.009,X*.091,Z*.069,red,7)
+		k.disc(p-X*.108+Y*.006,X*.047,Z*.052,red,6)
+		for s in [-1.,1.]:
+			k.tri(p-X*.16,p-X*.36+Z*.096*s,p-X*.295,red)
+			k.tri(p+X*.08,p-X*.041+Z*.126*s,p-X*.06,Color("e6ab77"))
+	k.motion(0)
 
 func _shade(a: Vector3, b: Vector3, c: Vector3, d: Vector3, low: Color, high: Color) -> void:
 	k.tri_colors(a,b,c,low,low,high)
@@ -46,6 +64,7 @@ func _landscape() -> void:
 	# The horizon is closed, even behind the seat. At the water level each
 	# silhouette continues down into a lower contrast, blue-green reflection.
 	var zenith := Color("759697")
+	k.layer = 1
 	var horizon := Color("ffebc8")
 	var air := Color("a0bfbe")
 	for i in 32:
@@ -59,16 +78,8 @@ func _landscape() -> void:
 	for i in 48:
 		var a := X.rotated(Z,i*TAU/48.)
 		var b := X.rotated(Z,(i+1)*TAU/48.)
-		# A disc and its soft halo are one piece, with no coplanar overlap.
+		# A separate halo would cut a seam through the continuous cloud layer.
 		k.tri(sun,sun+5.05*a,sun+5.05*b,Color("fffef0"))
-		for j in 2:
-			var inner := 5.05 if j == 0 else 9.
-			var outer := 9. if j == 0 else 25.
-			var ca := Color("fff2bf") if j == 0 else Color("f8e7bf")
-			var cb := Color("f8e7bf") if j == 0 else horizon.lerp(air,.33+.344*a.y)
-			var cc := Color("f8e7bf") if j == 0 else horizon.lerp(air,.33+.344*b.y)
-			k.tri_colors(sun+inner*a,sun+inner*b,sun+outer*b,ca,ca,cc)
-			k.tri_colors(sun+inner*a,sun+outer*b,sun+outer*a,ca,cc,cb)
 	for i in 17:
 		var p := Vector3(rng.randf_range(-45.,46.),rng.randf_range(20.,36.),-103.)
 		if absf(p.x-10.8)<15. and p.y<27.: p.y += 7.
@@ -77,6 +88,7 @@ func _landscape() -> void:
 		var c := Color("f7eacb").lerp(air,.08*rng.randf())
 		k.tri(p-w,p+rise,p+w,c)
 		k.tri(p-w,p-rise*.54,p+w,c)
+	k.layer = 0
 	for layer in 3:
 		_mountains(layer)
 	# Broken highlights. Narrow glints near the column of sunlight, broader
@@ -92,12 +104,15 @@ func _landscape() -> void:
 		var color := LAKE.lerp(Color("d2d4b7"),rng.randf_range(-.73,.86))
 		if absf(x+.10*z)<rng.randf_range(.16,1.04):
 			color = Color("fff6ca").lerp(LAKE,rng.randf_range(.0,.36))
+		k.motion(1,x,z)
 		k.quad(center-w,center-d,center+w,center+d,color)
 	for i in 7:
 		var p := Vector3(-4.+i*.72,5.9-absf(i-2)*.30+rng.randf_range(-.13,.13),-27.)
+		k.motion(2,p.x,p.y)
 		for sign_v in [-1.,1.]:
 			var v := X * float(sign_v)
 			k.tri(p,p+v*.25+Y*.16,p+v*.14+Y*.04,Color("4b5f5d"))
+	k.motion(0)
 
 func _mountains(layer: int) -> void:
 	var radius: float = [96.,54.,31.][layer]
@@ -223,6 +238,7 @@ func _boat() -> void:
 	# Black-awning boat, three-quarter view. The cane hoops and bow are
 	# picked out in reflected sunlight; the dark open end faces the reader.
 	var origin := Vector3(.48,WATER,-12.6)
+	k.motion(3)
 	var axis := X.rotated(Y,-.38)
 	var side := Z.rotated(Y,-.38)
 	var cane := Color("c19354")
@@ -276,7 +292,9 @@ func _boat() -> void:
 	for i in 16:
 		var p := origin+side*rng.randf_range(.41,.81)+axis*rng.randf_range(-1.91,1.91)
 		var w := axis*rng.randf_range(.04,.37)
+		k.motion(4,p.x,p.z)
 		k.quad(p-w,p-side*.028,p+w,p+side*.027,Color("c2d1bb"))
+	k.motion(0)
 
 func _house(pos: Vector3, span: float, height: float, plaster: Color) -> void:
 	var a := pos-X*span
@@ -454,6 +472,7 @@ func _foliage(pos: Vector3, size: float, col: Color, west := false) -> void:
 	var last := pos+(axis-outward*.16)*size
 	var shade := col.darkened(.22)
 	var highlight := Color("ffba44") if col.r>col.g else Color("99ac6d")
+	if col.r > col.g: k.motion(5,pos.x,pos.y,pos.z)
 	for i in range(1,15):
 		var angle := i*TAU/14.
 		var scale_v := size*(rng.randf_range(.74,1.14) if i<14 else 1.)
@@ -467,6 +486,24 @@ func _foliage(pos: Vector3, size: float, col: Color, west := false) -> void:
 		if i%2 == 0:
 			k.tri_colors(bud,v,v.lerp(tip,.59)+vertical*.064*size,lit,col,col.lightened(.1))
 		last = v
+	k.motion(0)
+
+func _falling_leaves() -> void:
+	# Each leaf lands at its own ring centre and drifts away on the surface.
+	for j in 7:
+		var at := Vector3(-3.95+j*.379,WATER+.015,-7.96-.58*sin(j*2.43))
+		var age := j*2.71
+		k.motion(6,at.x,at.z,age)
+		var w := .070 + .014*cos(j*3.1)
+		var hue := Color("eb7725") if j%2 else Color("d34b24")
+		for i in 5:
+			var ray := X.rotated(Y,PI*(.2+.4*i))
+			k.tri_colors(at,at+ray*w,at+ray.rotated(Y,.63)*w*.48,hue.darkened(.24),hue,hue.lightened(.13))
+			k.tri(at,at+ray*w,at+ray.rotated(Y,-.63)*w*.48,hue)
+		k.motion(7,at.x,at.z,age)
+		k.band(at,X*.31,Z*.31,.919,Color("d5d6b6"),16)
+		k.band(at,X*.225,Z*.225,.9,Color("64938e"),13)
+	k.motion(0)
 
 func _maple() -> void:
 	var base := Vector3(-6.38,WATER,-6.7)

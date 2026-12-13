@@ -6,11 +6,16 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.16** (Android versionCode **162**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.17** (Android versionCode **164**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
+
+- Turn a whole photo into a 3D model on the headset, or use Gaussian splatting for a portrait with or without its background. Pick up the result in Model Viewer and export it as `.splat`. Portrait mode requires an [optional 115 MB model](docs/MODELS.md).
+- Pick up shells and write in the sand on Private Beach. Waves wash away marks near the water. Eleven Wizard’s Attic rooms feature changing skies, weather and spatial sound. Props move aside during playback. See [scene resources](docs/EXTERNAL_RESOURCES.md).
+- Choose first and second languages for audio and subtitles under **Settings → Video → Subtitles**. Chinese, English and Japanese are available. Manual choices and saved tracks for each video take priority.
+- Drag the white dot below the controls to move a full-size flat photo, picture-in-picture window or AirPlay window. Push or pull to adjust its distance.
 
 - Set up a flat screen for video or a browser window with its toolbar hidden. Choose rounded corners, feathered edges, outlines, neon, or one of four TV cabinets. Adjust the backdrop and ambient lighting in [Scene settings](docs/SCENERY.md).
 - Cast photos over DLNA to open them directly in the photo viewer. For flat 2D videos and photos, you can enable wrist rotation and twist the controller while holding the grip.

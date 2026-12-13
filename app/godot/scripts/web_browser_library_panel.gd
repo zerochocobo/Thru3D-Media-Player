@@ -227,6 +227,7 @@ func _field(key: String) -> void:
 	menu().system_text_input.begin("web_library_" + key, str(draft.get(key, "")), 512 if key == "title" else 4096,
 		func(value): draft[key] = value; error = ""; menu().refresh(),
 		func(value): draft[key] = menu().system_text_input.finish("web_library_" + key, value); menu().refresh())
+	menu().refresh()
 func _finish_editor() -> void:
 	for key in ["title", "url"]:
 		draft[key] = menu().system_text_input.finish("web_library_" + key, str(draft.get(key, "")))
@@ -257,6 +258,10 @@ func draw_modal() -> bool:
 			var label: Label3D = menu()._label(I18n.t(spec[2]), Vector3(-0.40, spec[3] + 0.075, 0.004), 16)
 			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = menu().MUTED
 			_button(spec[0], menu()._fit_title(str(draft.get(spec[1], "")), "", 0.97, 18), 0.08, spec[3], 1.02)
+			var input: RefCounted = menu().system_text_input
+			if input.active("web_library_" + spec[1]):
+				var button: Dictionary = menu()._buttons.back()
+				input.mirror.draw(menu(), button, button.node.get_child(0), str(draft.get(spec[1], "")), 0.97, 18, input.editor)
 		_button(Action.PASTE, "", 0.70, -0.01, 0.10, true, "paste")
 		_button(Action.SAVE, I18n.t("Save"), 0.41, -0.28, 0.42, not str(draft.get("url", "")).strip_edges().is_empty())
 	else:

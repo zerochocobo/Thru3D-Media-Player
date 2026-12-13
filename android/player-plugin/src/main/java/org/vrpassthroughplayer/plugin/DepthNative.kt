@@ -16,6 +16,7 @@ internal object DepthNative {
     @JvmStatic private external fun createAsset(assets: AssetManager, cacheDirectory: String?, modelAsset: String, threads: Int): Long
     /** Independent still-photo model, same shared worker but separate compiled-program cache. */
     @JvmStatic external fun createPhoto(assets: AssetManager, cacheDirectory: String?): Long
+    @JvmStatic external fun portraitDetail(assets: AssetManager, model: String, rgb: ByteArray, width: Int, height: Int): ByteArray
     /** 512x512 ZipDepth still-photo model (fast map), same cache directory as [createPhoto]; [threads] > 0: on the CPU. */
     @JvmStatic external fun createPhotoFast(assets: AssetManager, cacheDirectory: String?, threads: Int): Long
     /** {"width","height","prepare_ms","backend","cpu_threads","gpu_ops","cpu_fallback_ops"} */

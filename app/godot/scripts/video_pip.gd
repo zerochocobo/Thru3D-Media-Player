@@ -251,6 +251,17 @@ func press(hand: String, action: String, ray: Variant, pose: Variant, head: Vari
 			"key": "pip_%d" % target.slot, "upright_facing": true}], anchor_point, head)
 	return false
 
+## The dot under a window's bar was pinched (eye_move_handle.gd): the window follows the hand's ray
+## as it does a grip, to the pinch's end. `local` is the dot in the window's space.
+func begin_dot_move(window: Node3D, hand: String, pose: Transform3D, head: Transform3D, local: Vector3) -> bool:
+	if windows.get(window.slot) != window or selecting > 0 or capturing(): return false
+	_raise(window.slot)
+	window.global_basis = Move.face_viewer(window.global_position, head)
+	if not movement.begin(hand, "trigger_click", pose, [{"node": window, "kind": "detail", "pose": window.global_transform,
+		"key": "pip_%d" % window.slot, "upright_facing": true}], window.to_global(local), head): return false
+	movement.capture["dot"] = true
+	return true
+
 func release(hand: String, action: String) -> bool:
 	var toolbar := false
 	if action == "trigger_click":
@@ -270,6 +281,8 @@ func update_input(rays: Dictionary, poses: Dictionary, head: Variant, now: int) 
 	if not active(): return
 	if not movement.capture.is_empty():
 		var pose: Variant = poses.get(movement.capture.hand)
+		# Held by its dot with the hand going toward or away from the head: only the distance changes.
+		if pose is Transform3D and movement.capture.get("depth_only", false): pose = movement.capture.last_pose
 		if pose is Transform3D and head is Transform3D: movement.update(pose, head, null)
 		else: movement.cancel()
 	if not resize.is_empty():

@@ -79,6 +79,22 @@ func _run() -> void:
 	_settle(video, false)
 	check(video.opens.size() == 5 and video.opens[4].layer, "A fallback from a held layer session returns as before")
 
+	# Feather can be enabled while the first frame of a layer return is pending.
+	video.set_screen_style(Vector2(0.05, 0.05), true)
+	video.media.last_pair = {"pts_us": 81234000}
+	_settle(video, true)
+	check(video.opens.size() == 6 and not video.opens[-1].layer and video.opens[-1].position == 81234,
+		"Passthrough feather switches once at the displayed movie position")
+	for width in [0.01, 0.08, 0.15]:
+		video.set_screen_style(Vector2(0.05, width), true)
+		_settle(video, false)
+	check(video.opens.size() == 6, "Adjusting feather width does not restart the movie")
+	video.set_screen_style(Vector2.ZERO, true)
+	video.media.last_pair = {"pts_us": 85678000}
+	_settle(video, false)
+	check(video.opens.size() == 7 and video.opens[-1].layer and video.opens[-1].position == 85678,
+		"Turning feather off restores the layer at the current position even after an interrupted return")
+
 	print("Layer return guard: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: print("FAIL: " + failure)
 	quit(1 if failures.size() else 0)

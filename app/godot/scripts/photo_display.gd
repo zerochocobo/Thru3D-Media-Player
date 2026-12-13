@@ -122,6 +122,9 @@ var _depth_texture: ImageTexture
 var placement_pending := true
 var portrait_requested := false
 var portrait_enabled := false
+var portrait_splat := preload("res://scripts/photo_portrait_splat.gd").new()
+var portrait_model := preload("res://scripts/portrait_model.gd").new()
+signal splat_created(model: Dictionary)
 var auto_portrait := false # Continue the user's choice within this album, including incompatible photos.
 var _portrait_auto_due := false
 var _portrait_switching := false # Keep the isolated presentation while the next source prepares.
@@ -154,6 +157,9 @@ var _depth_rebuild_seconds := 0.0
 ## refined (or converted in quality mode) earlier keeps its quality map in every mode.
 const DEPTH_MODES := ["progressive", "quality", "fast"]
 const REFINE_DWELL_MS := 800
+const BROWSE_DWELL_MS := 2800
+var _browse_until_ms := 0
+var _pinch_until_ms := 0
 const REFINE_BLEND_SECONDS := 0.45
 var depth_mode := "progressive"
 ## How a pair covers what near content uncovers: "fill" (default hole fill) or "stretch" (video's edge stretching).
@@ -391,6 +397,7 @@ func pan_hand(step: Vector2) -> void:
 	_apply_flat_pose()
 
 func _ready() -> void:
+	add_child(portrait_model)
 	initialize_surface(SHADER)
 	panorama_tiles.photo = self
 	# Tile vertices are already in the sphere's local coordinates.
@@ -537,6 +544,7 @@ func set_layout_mode(value: int) -> void:
 	if archive_mode: reading_layout = value
 	if value not in [0, 1, 2, 3, 4] or value == gallery.mode: return
 	var reload_spread: bool = magazine.active() or value == Gallery.Layout.MAGAZINE
+	_stop_portrait_splat()
 	magazine.cancel()
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested or auto_portrait: set_portrait(false)
@@ -572,8 +580,16 @@ func _replace_directory() -> void:
 		queue_complete = false; directory_error = "Images unavailable"
 	changed.emit()
 
+func defer_swipe_work() -> void:
+	# A short lease also expires if tracking or focus disappears without a release.
+	var now := Time.get_ticks_msec()
+	_pinch_until_ms = now + 100
+	_browse_until_ms = now + BROWSE_DWELL_MS
+
 func navigate(direction: int) -> bool:
 	if queue.size() <= 1 or direction == 0 or gallery._swap_phase != 0 or (_directory_reorder and directory.loading): return false
+	if geometry == Geometry.Geometry.FLAT and not autoplay.enabled:
+		_browse_until_ms = Time.get_ticks_msec() + BROWSE_DWELL_MS
 	if magazine.active(): return select_image(magazine.target(direction), 1 if direction > 0 else -1)
 	var target := (pending_index if pending_index >= 0 else index) + direction
 	if (geometry == Geometry.Geometry.FLAT or gallery.mode != 0) and queue_complete: target = posmod(target, queue.size())
@@ -747,6 +763,7 @@ func select_image(target: int, direction: int = 0) -> bool:
 	if not slideshow.begin(autoplay.effect, not autoplay.enabled): slideshow.clear(true)
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested and target == index: return false
+	_stop_portrait_splat()
 	if auto_portrait:
 		if target == index and not loading and _texture != null: return false
 		# Snapshot before disabling the old mask or restoring its ordinary curved mesh.
@@ -1057,6 +1074,9 @@ func preview_navigation(offset: float) -> void:
 	var previous := _swipe_offset
 	_swipe_offset = clampf(offset / 0.09, -1.0, 1.0) * minf(_flat.size.x * 0.14, 0.5)
 	if _transition_active or geometry != Geometry.Geometry.FLAT or (previous == 0.0 and _swipe_offset == 0.0): return
+	_apply_swipe_offset()
+
+func _apply_swipe_offset() -> void:
 	var surface := _placeholder if (loading or _presentation_pending) and placeholder_visible() else panel
 	surface.transform = flat_pose * Transform3D(Basis(Vector3.FORWARD, _placeholder_rotation if surface == _placeholder else deg_to_rad(screen_rotation)), Vector3.ZERO)
 	surface.position += flat_pose.basis * Vector3(_swipe_offset, 0, 0)
@@ -1212,6 +1232,7 @@ func _process(delta: float) -> void:
 		catalog.save()
 	_process_spatial()
 	_process_portrait()
+	if portrait_splat.requested or portrait_splat.worker: portrait_splat.tick(self)
 	_process_layer()
 	if not _directory_result.is_empty() and not loading and not _thread: _replace_directory()
 	_process_depth_jobs()
@@ -1300,7 +1321,8 @@ func _process(delta: float) -> void:
 	_maybe_start_spatial()
 	_process_presentation()
 	_remember_last_mode()
-	if not spatial_requested and not loading and not _presentation_pending and not _transition_active and _reveal_seconds == 0 and (portrait_requested or not gallery.overview()):
+	if Time.get_ticks_msec() >= _pinch_until_ms and not spatial_requested and not loading and not _presentation_pending \
+			and not _transition_active and _reveal_seconds == 0 and (portrait_requested or not gallery.overview()):
 		# The next picture's 3D comes before the GPU copy kept for returning to this one: on 115 comics
 		# that copy took ~2 s (each large upload restarts the settle) and the next spread waited for it.
 		if _forward_depth_pending(): _pump_depth_prefetch()
@@ -1626,6 +1648,8 @@ func _pump_refine() -> void:
 	var now := Time.get_ticks_msec()
 	if int(_refine_due.id) != id:
 		_refine_due = {"id":id, "at":now + (0 if mode == "quality" else REFINE_DWELL_MS)}
+	# Count the normal dwell within the browsing delay. Quality mode remains immediate.
+	if mode == "progressive" and (now < _browse_until_ms or _prefetch_depth_request != 0): return
 	if now < int(_refine_due.at): return
 	_refine_request = id
 	if not bool(platform.refine_photo_3d(id, depth_strength, DepthPosition.convergence(depth_position), _stereo_rotation(_depth_index(id)))):
@@ -1828,6 +1852,7 @@ func _remember_facts(target: int, info: Variant) -> void:
 	Thumbnails.Facts.remember(uri, {"kind": "image", "width": width, "height": height, "codec": str(info.get("codec", ""))})
 
 func _accept(result: Dictionary, job: Dictionary) -> void:
+	_stop_portrait_splat()
 	var depth_failed := bool(result.get("depth_failed", false))
 	result.erase("depth_failed") # A later explicit retry or cache promotion may succeed.
 	if spatial_requested: set_spatial(false, true)
@@ -2123,7 +2148,7 @@ func _set_flat_world_pose(pose: Transform3D, remember_viewing: bool) -> void:
 	if _transition_active:
 		_update_transition()
 	elif _swipe_offset != 0.0:
-		preview_navigation(_swipe_offset)
+		_apply_swipe_offset()
 	if _detail and inspect:
 		_detail.transform = movement * _detail.transform
 
@@ -2193,6 +2218,7 @@ func set_picture_mirror(axes: Vector2i) -> void:
 
 func set_projection(value: int) -> void:
 	if magazine.active(): return
+	_stop_portrait_splat()
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested or auto_portrait: set_portrait(false)
 	if value not in [0, 1, 2, 3]: return
@@ -2208,6 +2234,7 @@ func cycle_projection() -> void:
 
 func set_stereo_layout(layout: int) -> void:
 	if magazine.active(): return
+	_stop_portrait_splat()
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested or auto_portrait: set_portrait(false)
 	if layout not in [0, 1, 2]: return
@@ -2497,6 +2524,7 @@ func _pair_matches(data: Dictionary, at: int = -1) -> bool:
 	return is_equal_approx(float(data.get("convergence", 0.35)), DepthPosition.convergence(depth_position)) and _fill_matches(data)
 
 func set_depth(enabled: bool) -> bool:
+	if not enabled: _stop_portrait_splat()
 	if animation.available() and not portrait_requested and not spatial_requested:
 		return animation.set_depth(enabled)
 	if enabled: animation.freeze()
@@ -2847,6 +2875,8 @@ func snapshot() -> Dictionary:
 		"inspect": inspect, "zoom": magnification, "inspect_magnification": inspect_magnification,
 		"screen_distance": screen_distance, "screen_scale": screen_scale, "edge_feather_strength": edge_feather_strength,
 		"portrait_requested": portrait_requested, "portrait_enabled": portrait_enabled, "portrait_available": can_portrait(), "portrait_error": portrait_error,
+		"splat_available": can_photo_splat(), "splat_requested": portrait_splat.requested,
+		"splat_model": portrait_splat.detail_state(self),
 		"depth_requested": depth_requested, "depth_enabled": depth_enabled, "animation_depth":animation.depth_stats if animation.depth_mode else {},
 		"depth_panorama": panorama_depth(),
 		# The first conversion since install compiles the model's GPU programs first (panorama or flat model).
@@ -2921,7 +2951,7 @@ func can_spatial() -> bool:
 		and is_equal_approx(float(_display_depth_data.get("strength",-1)),depth_strength) and _fill_matches(_display_depth_data)))
 
 func _maybe_start_spatial() -> void:
-	if auto_portrait: return
+	if auto_portrait or portrait_splat.requested: return
 	if not _spatial_auto_due or not spatial_preferred or spatial_requested or not spatial_error.is_empty(): return
 	if loading or _transition_active or _reveal_seconds>0 or _depth_busy or _depth_rebuild_seconds>0: return
 	if not bool(_metadata.get("native_stereo",false)) and not depth_requested:
@@ -2944,6 +2974,7 @@ func set_spatial_mode(enabled: bool, enable_conversion: bool = false) -> bool:
 	changed.emit(); return true
 
 func set_spatial(enabled: bool, automatic: bool = false) -> bool:
+	if enabled: _stop_portrait_splat()
 	if enabled: animation.freeze()
 	if enabled and not spatial_requested and not can_spatial(): return false
 	if not automatic: spatial_preferred=enabled
@@ -2968,6 +2999,9 @@ func set_spatial(enabled: bool, automatic: bool = false) -> bool:
 
 func _on_spatial_depth(id: int, payload: String) -> void:
 	var result: Variant=JSON.parse_string(payload)
+	if result is Dictionary and portrait_splat.accepts(id, int(result.get("scene_token", 0))):
+		portrait_splat.receive(self, _read_depth(payload))
+		return
 	if not result is Dictionary or not spatial_requested or not _spatial_waiting or int(result.get("scene_token",0))!=_spatial_token or id!=_display_request: return
 	_spatial_waiting=false
 	var data:=_read_depth(payload)
@@ -3082,6 +3116,7 @@ func _release_full_photo(release_runtime: bool = true, release_reading_cache: bo
 	magazine.cancel()
 	if spatial_requested: set_spatial(false, true)
 	_spatial_auto_due = false; spatial_error=""
+	_stop_portrait_splat()
 	panorama_tiles.clear()
 	if portrait_requested: set_portrait(false, true)
 	_portrait_auto_due = false
@@ -3153,6 +3188,7 @@ func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 	if notify: changed.emit()
 
 func _exit_tree() -> void:
+	portrait_splat.close(self)
 	slideshow.clear()
 	comic.close()
 	close_image(false)
@@ -3163,10 +3199,31 @@ func _exit_tree() -> void:
 	_deferred_release_ids.clear()
 
 
-func can_portrait() -> bool:
+func can_photo_splat() -> bool:
+	return not _native_portrait_source() and not animation.available() and _selected_for_conversion() \
+		and (not portrait_requested or portrait_enabled) and (Methods.supports(platform, "prepare_photo_scene_depth") or _display_depth_data.has("image"))
+
+func _stop_portrait_splat() -> void:
+	portrait_splat.cancel(self)
+
+func toggle_photo_splat(detail: bool = false) -> void:
+	if portrait_splat.requested:
+		_stop_portrait_splat()
+	elif can_photo_splat():
+		finish_transition()
+		close_inspect()
+		autoplay.set_enabled(false)
+		portrait_error = ""
+		portrait_splat.begin(self, detail)
+	changed.emit()
+
+func _selected_for_conversion() -> bool:
 	var selected: bool = gallery.mode in [Gallery.Layout.SINGLE, Gallery.Layout.SIDES, Gallery.Layout.MAGAZINE] or (gallery.focus == index and gallery.progress >= 1 and not gallery.returning)
-	if not selected or spatial_requested or loading or _texture == null or _display_request <= 0 \
-		or _metadata.get("magazine_unregistered", false) or _metadata.get("native_stereo",false): return false
+	return selected and not spatial_requested and not loading and _texture != null and _display_request > 0 \
+		and not _metadata.get("magazine_unregistered", false) and not _metadata.get("native_stereo",false)
+
+func can_portrait() -> bool:
+	if not _selected_for_conversion(): return false
 	if _native_portrait_source(): return Methods.supports(platform,"prepare_photo_portrait_native")
 	return Methods.supports(platform,"prepare_photo_3d") and Methods.supports(platform,"prepare_photo_portrait")
 
@@ -3186,6 +3243,7 @@ func _maybe_start_portrait() -> void:
 	if can_portrait(): set_portrait(true, true)
 
 func set_portrait(enabled: bool, automatic: bool = false) -> bool:
+	_stop_portrait_splat()
 	if enabled: animation.freeze()
 	if enabled and not portrait_requested and not can_portrait(): return false
 	var was_session := portrait_session_active()
@@ -3275,7 +3333,8 @@ static func _read_portrait(result: Dictionary) -> Dictionary:
 	var mask := file.get_buffer(w*h)
 	var image := Image.create_from_data(w,h,false,Image.FORMAT_R8,mask)
 	image.generate_mipmaps()
-	return {"image":image,"strength":strength,"mask":mask,"rotation":int(result.get("rotation", 0))}
+	return {"image":image,"strength":strength,"mask":mask,"rotation":int(result.get("rotation", 0)),
+		"source_mask":str(result.get("source_mask",""))}
 
 ## A native cutout: the mask in the photo's own packing, plus the same mask at the photo's size for
 ## the compositor layer (bilinear, off the main thread; without it the eye buffers show the cutout).

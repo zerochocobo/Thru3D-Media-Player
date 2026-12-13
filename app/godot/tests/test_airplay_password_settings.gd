@@ -2,6 +2,7 @@ extends SceneTree
 const Main := preload("res://scripts/main.gd")
 const Menu := preload("res://scripts/library_menu.gd")
 const KEY := "airplay_require_password"
+const SHOW_TYPED := "show_typed_passwords"
 var checks := 0
 var failures: Array[String] = []
 
@@ -13,11 +14,11 @@ func check(value: bool, message: String) -> void:
 	checks += 1
 	if not value: failures.append(message)
 
-func click(menu: Node3D, value: bool) -> void:
+func click(menu: Node3D, value: bool, key: String = KEY) -> void:
 	var target := -1
 	for id in menu.choices.targets:
 		var item: Dictionary = menu.choices.targets[id]
-		if item.get("key") == KEY and item.get("value") == value: target = int(id)
+		if item.get("key") == key and item.get("value") == value: target = int(id)
 	check(target >= 0, "Both security choices are directly visible ray buttons")
 	if target < 0: return
 	tap(menu, target)
@@ -43,7 +44,7 @@ func run() -> void:
 	var camera := Camera3D.new(); camera.fov = 65; viewport.add_child(camera)
 	var menu := Menu.new(); camera.add_child(menu); menu.set_process(false)
 	menu.section = Menu.Section.SETTINGS; menu.tab = Menu.GENERAL_TAB; menu.visible = true
-	menu.settings_provider = func(): return {KEY: bool(main.settings.get_value("casting", KEY, false))}
+	menu.settings_provider = func(): return {KEY: bool(main.settings.get_value("casting", KEY, false)), SHOW_TYPED: bool(main.settings.get_value("privacy", SHOW_TYPED, false))}
 	menu.setting_changed.connect(main._on_setting_changed)
 	menu.refresh()
 	check(not menu.rows.any(func(row): return row.get("key") == KEY), "AirPlay password is hidden while Privacy is collapsed")
@@ -54,10 +55,16 @@ func run() -> void:
 	check(menu.collections.privacy_expanded and index == privacy_index + 2 and not menu.rows[index].value,
 		"Opening Privacy reveals the AirPlay setting after the archive password book, off by default")
 	menu._set_scroll(maxi(0, index - 3))
+	check(not menu.show_typed_passwords(), "New password fields start concealed")
+	click(menu, true, SHOW_TYPED)
+	check(menu.show_typed_passwords() and platform.values == [false], "Reveal preference is separate from AirPlay")
 	click(menu, true)
 	check(main.settings.get_value("casting", KEY) == true and platform.values.back(), "On persists the global option and applies it to native receiving")
 	var restarted := Main.new(); restarted.settings_path = path; restarted.settings.load(path); restarted.platform_plugin = platform
 	restarted._sync_airplay_password()
+	check(restarted.settings.get_value("privacy", SHOW_TYPED, false), "Reveal preference survives restart")
+	click(menu, false, SHOW_TYPED)
+	check(not menu.show_typed_passwords(), "Password concealment can be restored")
 	check(restarted.settings.get_value("casting", KEY) == true and platform.values.back(), "A fresh application restores and applies On")
 	menu.refresh(); click(menu, false)
 	check(main.settings.get_value("casting", KEY) == false and not platform.values.back(), "Off persists globally and restores direct connection")

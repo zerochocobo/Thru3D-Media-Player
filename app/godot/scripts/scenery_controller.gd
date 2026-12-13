@@ -305,6 +305,8 @@ func snapshot(mode: String) -> Dictionary:
 		state["cottage_screen"] = options
 		state["attic_wand"] = app._attic_wand()
 		state["attic_style"] = app.cottage.style if app.cottage else app._attic_style()
+		if state.attic_style != "":
+			state["attic_world"] = preload("res://environments/magic_cottage/vistas/conditions.gd").options(app.settings,state.attic_style)
 		state["attic_lift"] = roundi(app._attic_lift()*100.)
 		state["attic_lift_max"] = roundi(preload("res://environments/magic_cottage/workshop.gd").LIFT_MAX*100.)
 		state["screen_edit_locked"] = app.screen_edit_lock.locked()
@@ -417,7 +419,7 @@ func _command(operation: String,value: Variant) -> void:
 			elif key=="scene_size_fine": app.scene_import.set_size_parts(app.scene_import.library.size_stop(app.scene_import.active_id), float(value.value)/100.0)
 			elif key=="scene_backdrop": app.scene_import.set_backdrop(str(value.value))
 			elif key=="scene_screen_pin": app.scene_import.set_screen_pinned(bool(value.value))
-			elif key in ["attic_wand","attic_style","attic_lift"]: app._on_setting_changed(key,value.value)
+			elif key in ["attic_wand","attic_style","attic_lift","attic_time","attic_weather","attic_volume"]: app._on_setting_changed(key,value.value)
 			elif key.begins_with("cabin_") and mode=="global" and _background(mode).choice=="christmas_cabin": app._on_setting_changed(key,value.value)
 			elif key.begins_with("cottage_") and mode=="global" and _background(mode).choice=="magic_cottage": app._on_setting_changed(key,value.value)
 			elif key=="cinema_picture_size" and mode=="global" and _background(mode).choice=="christmas_cabin":

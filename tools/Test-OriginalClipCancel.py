@@ -21,14 +21,19 @@ int main(int argc, char** argv) {
     if (argc != 4) return 2;
     quest::capture::Control control;
     std::string result;
-    auto copy = [&] { result = quest::capture::clip(argv[1], argv[2], 0, 2000000, -2,
+    const bool cancel = std::string(argv[3]) == "cancel";
+    FILE* output = cancel ? std::tmpfile() : std::fopen(argv[2], "wb+");
+    if (!output) return 3;
+    auto copy = [&] { result = quest::capture::clip(argv[1], fileno(output), 0, 2000000, -2,
         "", "", "{\"version\":1,\"geometry\":0}", control); };
-    if (std::string(argv[3]) == "cancel") {
+    if (cancel) {
         std::thread worker(copy);
         std::cin.get();
         control.cancelled.store(true);
         worker.join();
     } else copy();
+    if (cancel && std::ftell(output) != 0) return 4;
+    std::fclose(output);
     std::cout << result.substr(0, result.size()-1) << ",\"cancelled\":"
         << (control.cancelled.load() ? "true" : "false") << "}" << std::endl;
 }

@@ -66,6 +66,7 @@ func choose(row: Dictionary) -> bool:
 	match str(row.web_video):
 		"edit":
 			menu.system_text_input.begin("web_video", address, 200, _changed, _submitted)
+			menu.refresh()
 		"paste":
 			_changed(menu.SystemTextInput.clean(DisplayServer.clipboard_get(), 200))
 			if menu.system_text_input.active("web_video"): menu.system_text_input.set_text("web_video", address)

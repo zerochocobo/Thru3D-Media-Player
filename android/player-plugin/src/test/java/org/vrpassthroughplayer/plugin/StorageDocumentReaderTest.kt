@@ -46,6 +46,30 @@ class StorageDocumentReaderTest {
         })
         assertEquals(listOf(initial), denied.suppressed.toList())
     }
+    @Test fun providerWhoseProcessDiedIsAskedAgainOnceItHasHadTimeToRestart() {
+        val waits = StorageDocumentReadPolicy.RESTART_WAITS_MS
+        StorageDocumentReadPolicy.RESTART_WAITS_MS = longArrayOf(30, 60)
+        try {
+            val value = Any(); val calls = mutableListOf<Long>()
+            fun attempt(succeedOn: Int): Any {
+                calls.add(System.nanoTime() / 1_000_000)
+                if (calls.size < succeedOn) throw if (calls.size == 2) StorageProviderUnavailable(RuntimeException("dead")) else remote()
+                return value
+            }
+            // resolver and direct both fail at once; the second waited attempt gets through.
+            assertSame(value, StorageDocumentReadPolicy.open(uri, { attempt(4) }, { attempt(4) }))
+            assertEquals(4, calls.size); assertTrue(calls[2] - calls[1] >= 25); assertTrue(calls[3] - calls[2] >= 55)
+            calls.clear()
+            val final = assertThrows(FileNotFoundException::class.java) { StorageDocumentReadPolicy.open(uri, { attempt(9) }, { attempt(9) }) }
+            assertEquals(4, calls.size); assertEquals(1, final.suppressed.size)
+            // A refusal that is not a dead provider is not waited on.
+            var asked = 0
+            assertThrows(SecurityException::class.java) {
+                StorageDocumentReadPolicy.open(uri, { asked++; throw remote() }, { asked++; throw SecurityException("revoked") })
+            }
+            assertEquals(2, asked)
+        } finally { StorageDocumentReadPolicy.RESTART_WAITS_MS = waits }
+    }
     @Test fun providerLeaseOutlivesItsDescriptorAndClosesExactlyOnce() {
         val closed = mutableListOf<String>()
         val descriptor = Closeable { closed.add("fd") }

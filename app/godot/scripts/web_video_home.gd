@@ -61,6 +61,9 @@ func draw() -> bool:
 	var text: String = panel.address if not panel.address.is_empty() else I18n.t("Website or video link")
 	var input := _caption(menu._fit_title(text, "", 0.82, 21), Vector2(-0.39, 0), 21, UiTheme.color("web_input_ink") if not panel.address.is_empty() else UiTheme.color("web_hint"), field.node)
 	input.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	if menu.system_text_input.active("web_home"):
+		input.modulate = UiTheme.color("web_input_ink")
+		menu.system_text_input.mirror.draw(menu, field, input, panel.address, 0.82, 21, menu.system_text_input.editor)
 	menu._button(PASTE, "", Vector2(0.565, 0.27), Vector2(0.12, 0.115), true, "paste")
 	menu._tips[PASTE] = I18n.t("Paste")
 	menu._button(BASE + 1, "", Vector2(0.725, 0.27), Vector2(0.12, 0.115), not panel.address.strip_edges().is_empty(), "next", true)
@@ -142,7 +145,9 @@ func action(target: int) -> bool:
 		return true
 	if target < BASE or target > BASE + 7: return false
 	match target - BASE:
-		0: menu.system_text_input.begin("web_home", panel.address, 4096, _edited, _open)
+		0:
+			menu.system_text_input.begin("web_home", panel.address, 4096, _edited, _open)
+			menu.refresh()
 		1: _open(panel.address)
 		2: menu.web_browser.open()
 		3: menu.web_browser.choose({"web_browser": "bookmarks"})

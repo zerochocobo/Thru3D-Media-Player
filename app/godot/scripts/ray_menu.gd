@@ -1019,7 +1019,8 @@ func refresh_session_controls(force: bool = false) -> void:
 		var on: bool = state.get("passthrough", false)
 		var choices: bool = _passthrough_choices_open and supported and not alpha
 		var centre := Vector2(follow_left + FOOTER_DIAMETER * 1.5 + FOOTER_GAP, _footer_centre.y)
-		var tip := "" if choices else I18n.t("Passthrough unavailable on this headset right now" if not supported
+		var tip := "" if choices else I18n.t(("This is not the Quest package. Install the Quest version to use passthrough." if state.get("wrong_package", false)
+			else "Passthrough unavailable on this headset right now") if not supported
 			else "Cannot switch during person passthrough" if alpha else
 			("Disable window passthrough" if state.get("passthrough_window", false) else "Disable temporary passthrough") if on
 			else ("Enable window passthrough" if window_mode else "Enable temporary passthrough"))

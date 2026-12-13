@@ -10,7 +10,9 @@ var rng := RandomNumberGenerator.new()
 func build_landscape(kit) -> void:
 	k = kit
 	rng.seed = 3409
+	k.layer = 1
 	sky()
+	k.layer = 0
 	river()
 	for s in [-1,1]:
 		for i in 9:
@@ -44,18 +46,30 @@ func build_landscape(kit) -> void:
 		var a := Vector3(p.x,WATER,p.z)
 		var h: float = p.y*.865
 		var v := a+Y*h
-		k.tri(a-X*h*1.1,a+Z*h,v,Color("fa9954"))
-		k.tri(a+Z*h,a+X*h*1.1,v,Color("a45053"))
+		# Narrow courses catch the light at slightly different angles.
+		var left := a-X*h*1.1
+		var right := a+X*h*1.1
+		var near := a+Z*h
+		for j in 27:
+			var u := j/27.
+			var t := (j+1.)/27.
+			var scale := .94+.032*sin(23.*j)+.041*t
+			var face := Color("fa9954")*scale
+			var shade := Color("a45053")*scale
+			k.quad(left.lerp(v,u),near.lerp(v,u),near.lerp(v,t),left.lerp(v,t),Color(face,1.))
+			k.quad(near.lerp(v,u),right.lerp(v,u),right.lerp(v,t),near.lerp(v,t),Color(shade,1.))
 		k.tri(v+Z*.05,v+(-X*1.1-Y)*h*.115+Z*.05,v+(Z-Y)*h*.115+Z*.05,Color("ffe79e"))
 	sail(Vector3(-1.45,WATER,-14.),.86)
 	sail(Vector3(8.24,WATER,-26.),1.12)
 	sail(Vector3(14.2,WATER,-12.),1.)
 	for i in 9:
 		var a := Vector3(5.3+i*.8,5.4+absf(4-i)*.26+rng.randf()*.34,-22.-rng.randf()*4.)
+		k.motion(1,a.x,a.y)
 		for s in [-1,1]:
 			var b: Vector3 = a+X*s*.23+Y*rng.randf_range(-.1,.17)
 			k.tri(a,b,b+Y*.065,Color("582e43"))
 			k.tri(b+Y*.065,b,b+X*s*.21-Y*.04,Color("582e43"))
+	k.motion(0)
 
 func sky() -> void:
 	for i in 64:
@@ -104,7 +118,9 @@ func river() -> void:
 		var w := X*rng.randf_range(.09,.76)
 		var c := Color("ee8762") if i%2==0 else Color("753244")
 		if absf(x/d+.277)<.071: c = Color("ffe386") if i%3 else Color("fffcbb")
+		if d < 24. or absf(x/d+.277)<.13: k.motion(2,x,d)
 		k.tri(p-w,p+w,p+Z*rng.randf_range(.02,.14),c)
+		k.motion(0)
 
 func shingle(p: Vector3, width: float) -> void:
 	for j in 15:
@@ -117,6 +133,7 @@ func shingle(p: Vector3, width: float) -> void:
 func palm(p: Vector3, h: float) -> void:
 	var o := p+Vector3(rng.randf_range(-.75,.75),h,0)
 	k.beam(p,o,h*.046,h*.05,Color("592e3a"))
+	if p.z > -30.: k.motion(3,o.x,o.z,h)
 	for i in 12:
 		var t := X.rotated(Y,TAU*i/12+rng.randf()*.34)
 		var v := t.cross(Y)*h*.038
@@ -131,6 +148,7 @@ func palm(p: Vector3, h: float) -> void:
 				var f := j*.21
 				var q := m.lerp(tip,f)
 				k.tri(q,q+v*s*1.38*(1.-f)-Y*h*.034+l*.12,q.lerp(tip,.29),c)
+	k.motion(0)
 
 func obelisk(p: Vector3, h: float) -> void:
 	k.box(p+Y*.29,Vector3(1.62,.6,1.62),Color("8d4337"))
@@ -172,6 +190,7 @@ func obelisk(p: Vector3, h: float) -> void:
 				k.quad(a-X*r,a+X*r,a+X*r+Y*.032,a-X*r+Y*.032,ink)
 
 func sail(p: Vector3, scale: float) -> void:
+	k.motion(4,p.x,p.z)
 	var o := p+Y*.27*scale
 	var tip := o+Vector3(-.93,3.45,0)*scale
 	var bow := o+X*scale*1.52
@@ -181,12 +200,35 @@ func sail(p: Vector3, scale: float) -> void:
 	k.beam(o,tip+X*1.91*scale-Y*.82*scale,.052,.052,Color("542333"))
 	var clew := bow+Y*.22
 	var peak := tip+X*1.88*scale-Y*.82*scale
-	k.tri_colors(o,peak,clew,Color("d26c43"),Color("ffcb78"),Color("ed8b54"))
-	k.tri_colors(o,peak,tip,Color("ffe3a5"),Color("fff4b8"),Color("ffd776"))
+	# Wind fills the panels between the taut edges of the lateen sail.
+	for side in [0,1]:
+		var end := tip if side else clew
+		var straw := Color("e59452") if not side else Color("ffda88")
+		var dusk := Color("a24c3d") if not side else Color("ce7c48")
+		for j in 8:
+			var u := j / 8.
+			var v := (j + 1) / 8.
+			var a := end.lerp(peak,u)
+			var b := end.lerp(peak,v)
+			var panel := straw.lerp(dusk, .24 + .2*cos(u*PI))
+			var seam := panel.darkened(.11 if j % 3 == 0 else .035)
+			k.motion(5,p.x,p.z,scale)
+			var c := o.lerp(a,.55)
+			var d := o.lerp(b,.55)
+			k.tri_colors(o,c,d,seam,panel,panel.lightened(.21))
+			k.tri_colors(c,a,b,panel,seam,straw)
+			k.tri_colors(b,d,c,straw,panel.lightened(.21),panel)
+	k.motion(4,p.x,p.z)
 	k.beam(tip,peak,.04,.04,Color("472134"))
+	k.beam(peak,bow,.018,.018,Color("6a3433"))
+	k.beam(tip,stern,.019,.019,Color("592b2d"))
+	k.motion(6,p.x,p.z,tip.x)
 	k.tri(tip,tip+X*.63,tip+Y*.22,Color("a63437"))
+	k.motion(4,p.x,p.z)
 	k.tri(o,tip,stern+Y*.28,Color("d2734d"))
 	for j in 24:
 		var q := p+Z*j*.107+Y*.033
 		var wid := X*rng.randf_range(.23,1.)*(1.-j/28.)
-		k.tri(q-wid,q+wid,q+Z*.09,Color("803442") if j<5 else Color("e4854b"))
+		k.motion(7,p.x,p.z,j)
+		k.tri(q-wid,q+wid,q+Z*.09,Color("803442") if j<5 else Color("ed9e59"))
+	k.motion(0)

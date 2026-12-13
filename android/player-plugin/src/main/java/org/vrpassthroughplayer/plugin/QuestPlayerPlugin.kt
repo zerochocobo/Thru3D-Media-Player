@@ -202,7 +202,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         mpv.awaitFileRelease(uri)
     }) { id, json -> if (!closed.get()) emitSignal("media_list", id, json) }
     private val originalCapture = OriginalCapture({ activity?.applicationContext }, sources::capturePlayable, sources::releaseMediaStream, sources::captureAudio,
-        { id->mpv.captureOwner(id) },{id->mpv.captureAudioFlush(id)}, { id->pipImages.retain(id) }, { id->pipImages.release(id) })
+        { id->mpv.captureOwner(id) },{id->mpv.captureAudioFlush(id)}, { id->pipImages.retain(id) }, { id->pipImages.release(id) },
+        { uri -> mpv.listeningSharedPath(uri)?.let(sources::retainClip) })
     private val embeddedCover = EmbeddedCover({ activity?.applicationContext }, sources::capturePlayable, sources::releaseMediaStream)
     private val localThumbnails = LocalThumbnailPrefetch({ activity?.applicationContext },
         smb = sources::smbThumbnail, dlna = sources::dlnaThumbnail, dlnaChildren = sources::dlnaThumbnailChildren)
@@ -588,6 +589,22 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun keep_photo_depth(id: Int, allowed: Boolean) { photos.keepDepth(id, allowed); photoPreloads.keepDepth(id, allowed) }
     @UsedByGodot fun discard_photo_depth(id: Int) { photos.discardDepth(id); photoPreloads.discardDepth(id) }
     @UsedByGodot fun prepare_photo_portrait(id: Int, token: Int, strength: Double): Boolean = !closed.get() && photos.portrait(id,token,strength.toFloat())
+    /** Worker thread only. The bundled catalogue's SHA-256 is verified by the caller. */
+    @UsedByGodot fun photo_splat_detail(path: String, rgb: ByteArray, width: Int, height: Int): ByteArray {
+        val app = activity?.applicationContext ?: return ByteArray(0)
+        if (closed.get() || DepthNative.unavailable != null) return ByteArray(0)
+        return runCatching {
+            val model = java.io.File(path).canonicalFile
+            require(model.toPath().startsWith(app.filesDir.canonicalFile.toPath()) && model.parentFile?.name == "portrait_models")
+            require(model.extension == "mnn" && model.length() in 1L..150_000_000L)
+            ModelPreparationGate.run {
+                check(!closed.get())
+                DepthNative.portraitDetail(app.assets, model.path, rgb, width, height)
+            }
+        }.getOrElse { ByteArray(0) }
+    }
+    @UsedByGodot fun save_photo_splat(data: ByteArray): Boolean =
+        !closed.get() && activity?.applicationContext?.let { PhotoSplatExport.save(it, data) } == true
     @UsedByGodot fun prepare_preloaded_photo_portrait(id: Int, token: Int, strength: Double): Boolean = !closed.get() &&
         (photoPreloads.portrait(id,token,strength.toFloat(),true) || photos.portrait(id,token,strength.toFloat(),true))
     /** Portrait cutout of a photo that already holds its eyes (layout 0 mono panorama, 1 SBS, 2 TB). */
@@ -947,6 +964,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun account_open(kind: String, provider: String, id: String, json: String): Int = if (closed.get()) -1 else accounts.open(kind, provider, id, json)
     @UsedByGodot fun account_list(kind: String): String = if (closed.get()) "null" else accounts.accounts(kind)
     @UsedByGodot fun account_snapshot(id: Int): String = if (closed.get()) "{}" else accounts.snapshot(id)
+    @UsedByGodot fun account_input_draft(id: Int, field: String): String = if (closed.get()) "" else accounts.inputDraft(id, field)
     @UsedByGodot fun account_input(id: Int, field: String, action: String, text: String) { if (!closed.get()) accounts.input(id, field, action, text) }
     @UsedByGodot fun account_action(id: Int, action: String, json: String) { if (!closed.get()) accounts.action(id, action, json) }
     @UsedByGodot fun account_cancel(id: Int) { accounts.cancel(id) }

@@ -76,13 +76,14 @@ func run() -> void:
 		check(state.fields.username == "张三" and platform.secrets[panel.session] == "密码Ab9", label + "saving keeps what was typed")
 		panel.start("server", "fnos"); await process_frame
 		check(not panel.system_keyboard and not button(menu, panel.KEY).is_empty(), label + "a new form starts on its own keys again")
-		panel.close(); menu.queue_free(); await process_frame
+		panel.close(); menu.free(); platform.free(); await process_frame
 	# QIYU shows no system keyboard in VR.
 	Chinese.android = true; Chinese.quest = false; Chinese.pico = false; Qiyu.runtime = true; Chinese.configure(true)
-	var qiyu_menu := Menu.new(); root.add_child(qiyu_menu); qiyu_menu.attach_platform(Platform.new()); qiyu_menu.visible = true; qiyu_menu.set_process(false)
+	var qiyu_platform := Platform.new()
+	var qiyu_menu := Menu.new(); root.add_child(qiyu_menu); qiyu_menu.attach_platform(qiyu_platform); qiyu_menu.visible = true; qiyu_menu.set_process(false)
 	qiyu_menu.account_panel.kind = "server"; qiyu_menu.account_panel.start("server", "fnos"); await process_frame
 	check(button(qiyu_menu, qiyu_menu.account_panel.BASE + 31).is_empty(), "QIYU has no system input button")
-	qiyu_menu.account_panel.close(); qiyu_menu.queue_free()
+	qiyu_menu.account_panel.close(); qiyu_menu.free(); qiyu_platform.free()
 	Chinese.android = saved[0]; Chinese.quest = saved[1]; Chinese.pico = saved[2]; Qiyu.runtime = saved[3]; Chinese.configure(saved[4])
 	print("account system input: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: print("FAIL ", failure)

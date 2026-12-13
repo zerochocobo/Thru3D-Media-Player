@@ -335,20 +335,30 @@ func app_checks() -> void:
 func app_settings_path() -> String:
 	return folder.path_join("app.cfg")
 
+func check_row_placement(app: Node3D) -> void:
+	var controls: Node3D = app.photo_magazine_controls
+	var eye: Vector3 = app.xr_camera.global_position
+	var edge: Vector3 = Vector3.UP * controls.DIAMETER * 0.5
+	var span := rad_to_deg((controls.to_global(edge) - eye).angle_to(controls.to_global(-edge) - eye))
+	check(absf(span - controls.ANGLE_DEGREES) < 0.06, "Magazine buttons keep their angular size at any zoom and distance")
+	var bottom := INF
+	for corner in 4:
+		var point: Vector3 = app.photo.panel.to_global(app.photo.screen_corner(corner))
+		bottom = minf(bottom, controls.to_local(point).y)
+	check(absf(bottom + controls.ROW_OFFSET.y) < 0.005, "The controls stay one row gap below the lower image edge")
+
 func inline_checks(app: Node3D) -> void:
 	var controls: Node3D = app.photo_magazine_controls
 	controls.set_process(false); wake_controls(controls)
 	check(controls.visible and not app.photo_menu.visible, "Magazine controls are available without summoning the main menu")
 	check(app.menu_composition.menus.has(controls) and controls.get_meta("menu_companion",false), "Inline controls share the native high-resolution menu pool")
 	check(not button(controls,0).enabled, "First image cannot shift to a previous pairing")
-	var before: Transform3D = app.photo.panel.global_transform.affine_inverse() * controls.global_transform
+	check_row_placement(app)
 	app.photo.set_screen_scale(2.0); controls.sync()
-	var enlarged: Transform3D = app.photo.panel.global_transform.affine_inverse() * controls.global_transform
-	check(enlarged.basis.get_scale().is_equal_approx(before.basis.get_scale()*2.0), "Button and tooltip scale doubles with the image")
-	check(is_equal_approx(enlarged.origin.y,before.origin.y*2.0), "Bottom gap and row position scale with the image")
+	check_row_placement(app)
 	var far_pose := Transform3D(Basis.from_euler(Vector3(.12,.3,.15)),Vector3(1,.4,-12))
 	app.photo.set_flat_world_pose(far_pose); controls.sync()
-	check((app.photo.panel.global_transform.affine_inverse()*controls.global_transform).is_equal_approx(enlarged), "Moving, rotating and pushing the image far away keeps the same attachment")
+	check_row_placement(app)
 	var target: Vector3 = button(controls,1).node.global_position
 	var ray := [app.xr_camera.global_position,(target-app.xr_camera.global_position).normalized()]
 	app.test_rays = {"right_hand":ray}

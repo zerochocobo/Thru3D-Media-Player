@@ -78,6 +78,7 @@ const FpsOverlay := preload("res://scripts/fps_overlay.gd")
 const PlaybackStatusOverlay := preload("res://scripts/playback_status_overlay.gd")
 const SeekFeedback := preload("res://scripts/seek_feedback.gd")
 const SeekStep := preload("res://scripts/seek_step.gd")
+const TrackLanguage := preload("res://scripts/track_language.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekOverlay := preload("res://scripts/seek_overlay.gd")
 const Background := preload("res://scripts/app_background.gd")
@@ -656,6 +657,7 @@ func _ready() -> void:
 	photo.catalog = video.recent_files
 	photo.history_enabled = video.history_enabled
 	photo.changed.connect(_on_photo_changed)
+	photo.splat_created.connect(_open_photo_splat)
 	photo.mode_lock_changed.connect(_on_mode_lock_changed.bind("photo"))
 	photo.restore_view_settings(settings)
 	add_child(photo)
@@ -681,6 +683,7 @@ func _ready() -> void:
 	book.bar.favorite_state = _favorite_state
 	book.bar.favorite_requested.connect(_toggle_favorite)
 	photo.sharpness = Quality.load_sharpness(settings, low_end_gpu)
+	photo.portrait_splat.budget = 120000 if low_end_gpu else 300000
 	photo.view_camera = camera
 	photo.video_layer = video.video_layer # one compositor layer provider for both players
 	if video.video_layer: video.video_layer.supersampling = Quality.load_supersampling(settings, low_end_gpu)
@@ -1558,6 +1561,12 @@ func _open_model_viewer(row: Dictionary, list: Array, from: String) -> void:
 	model_viewer_bar.refresh()
 	Log.record("model_viewer", {"stage": "open", "from": from, "listed": list.size()})
 
+func _open_photo_splat(model: Dictionary) -> void:
+	if not photo_active or not model_viewer or model_viewer.active or _vr_passthrough_active(): return
+	var title := str(photo.display_name).get_file().get_basename()
+	if title.is_empty(): title = I18n.t("Gaussian splat")
+	_open_model_viewer({"generated": model, "title": title + ".splat"}, [], "photo")
+
 func _on_model_viewer_closed(from: String) -> void:
 	prop_hands.cancel()
 	if scene_decor:
@@ -2059,6 +2068,8 @@ func _move_pose(hand: String) -> Variant:
 ## follows this hand's ray instead of a controller's pose.
 func _begin_interface_move(hand: String, input: String, handle: Dictionary = {}) -> String:
 	if not screen_edit_lock.capture.is_empty(): return "blocked.screen_edit_capture"
+	var photo_dot: bool = not handle.is_empty() and handle.menu == photo_magazine_controls
+	if photo_dot and photo_magazine_controls.move_dot_point() == null: return "ignored.no_move_target"
 	var pose: Variant = _move_pose(hand) if handle.is_empty() else _ray_move_pose(hand)
 	var head: Variant = _head_pose()
 	if pose == null or head == null: return "blocked.no_move_or_head_pose"
@@ -2072,7 +2083,11 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {})
 	var menu := _active_menu()
 	var ray: Variant = _ray(hand)
 	var hit: Dictionary = menu.grab_hit(ray[0], ray[1]) if menu and ray != null else {}
-	if not handle.is_empty():
+	if photo_dot:
+		# The attached row follows the picture. Its dot is outside the image hit area.
+		if menu != null and menu != photo_magazine_controls: return "ignored.no_move_target"
+		menu = null
+	elif not handle.is_empty():
 		if menu != handle.menu: return "ignored.no_move_target"
 		hit = {"point": handle.point}
 	if recent_menu and recent_menu.web_browser.active():
@@ -2083,7 +2098,7 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {})
 		if interface_move.begin(hand, input, pose, [host.move_target(_menu_key(host))], world_point, head): stick_controls.suspend()
 		return "handled.browser_move" if not interface_move.capture.is_empty() else "blocked.browser_move"
 	var surface := _viewer()
-	var media_anchor: Variant = _media_move_anchor(surface, ray)
+	var media_anchor: Variant = photo_magazine_controls.to_global(handle.point) if photo_dot else _media_move_anchor(surface, ray)
 	# Only the auditorium movie is fixed. Alpha cutouts retain the existing flat/VR gestures.
 	var fixed_cinema := (_cinema_scene_active() and not photo_active and not _person_passthrough()) or _cabin_picture_active()
 	var pinned := surface == video and _scene_screen_pinned()
@@ -2139,6 +2154,7 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {})
 	if interface_move.begin(hand, input, pose, targets, anchor, head, view_follow.enabled):
 		stick_controls.suspend()
 		if not handle.is_empty(): interface_move.capture["eye_handle"] = true
+		if photo_dot: interface_move.capture["photo_dot"] = true
 		if surface: interface_move.capture["picture_center_identity"] = _picture_center_identity(surface)
 		# Linked movement may bring a screen along with a menu. Only grabbing the
 		# picture itself with a controller can start a wrist turn.
@@ -2255,26 +2271,63 @@ func _dot_window() -> Node3D:
 		if window.drag.get("dot", false): return window
 	return null
 
+## The small windows' managers: the picture-in-picture's and the AirPlay mirror's.
+func _pip_managers() -> Array:
+	var managers := []
+	if video and video.get("pip") and not photo_active: managers.append(video.pip)
+	if is_instance_valid(airplay_session): managers.append(airplay_session.pip)
+	return managers
+
+## The manager whose window is being moved by its dot, or null.
+func _pip_dot_move() -> RefCounted:
+	for manager in _pip_managers():
+		if manager.movement.capture.get("dot", false): return manager
+	return null
+
+func _pip_owner(window: Node3D) -> RefCounted:
+	for manager in _pip_managers():
+		if manager.windows.values().has(window): return manager
+	return null
+
+## The small window whose bar is showing (the one looked at last): its dot is under that bar.
+func _pip_dot_window() -> Node3D:
+	var best: Node3D = null
+	for manager in _pip_managers():
+		for window in manager.windows.values():
+			if window.move_dot_point() != null and (best == null or window.last_hover > best.last_hover): best = window
+	return best
+
 func _dot_held_by(hand: String) -> bool:
 	if interface_move.capture.get("eye_handle", false) and interface_move.capture.hand == hand: return true
+	var small := _pip_dot_move()
+	if small and small.movement.capture.hand == hand: return true
 	var window := _dot_window()
 	return window != null and window.drag.hand == hand
 
-## The menu the eyes may move by the dot under it: the open one, when a grip could move it too.
-func _eye_handle_menu() -> Node3D:
-	if not _input_focused() or passthrough_window.drawing() or _watch_owned: return null
+## Whether a dot may show at all: a pointer with no grip is free to take it.
+func _eye_handle_offered() -> bool:
+	if not _input_focused() or passthrough_window.drawing() or _watch_owned: return false
 	# Hands locked out of the page cannot take the dot: none is shown.
 	var free: bool = hand_pointers.keys().any(func(hand: String) -> bool: return _gripless(hand) and not hand_lock.blocked(hand))
-	if not free and not (gaze_pinch.owns_hands() and not hand_lock.effective()): return null
-	if ChineseInput.active() or _vr_passthrough_active() or (puzzle_game and puzzle_game.active): return null
-	if photo_active and photo.inspect: return null
+	if not free and not (gaze_pinch.owns_hands() and not hand_lock.effective()): return false
+	if ChineseInput.active() or _vr_passthrough_active() or (puzzle_game and puzzle_game.active): return false
+	return not (photo_active and photo.inspect)
+
+## The menu the eyes may move by the dot under it: the open one, when a grip could move it too.
+func _eye_handle_menu() -> Node3D:
+	if not _eye_handle_offered(): return null
+	# A small window with its bar showing: the dot is under that bar, and goes when the bar does.
+	var small := _pip_dot_window()
+	if small: return small
 	# A browser window has its own dot, there with its toolbar hidden.
 	if recent_menu and recent_menu.web_browser.active():
 		var window: Variant = recent_menu.web_browser.windows.get(recent_menu.web_browser.focused_window)
 		return window if is_instance_valid(window) and window.move_dot_point() != null else null
 	var menu := _active_menu()
+	# The attached row only claims menu input on a button, never on the dot below it.
+	if photo_active and photo_magazine_controls and photo_magazine_controls.move_dot_point() != null: return photo_magazine_controls
 	if menu == null or not menu.visible or not menu.has_method("grab_hit") or not menu.has_method("space_locked") or menu.space_locked(): return null
-	# A bar that a grip cannot take hold of (the book's, the magazine's) has no handle either.
+	# A bar that a grip cannot take hold of (the book's) has no handle either.
 	var backdrop: Variant = menu.get("_backdrop")
 	if not is_instance_valid(backdrop) or not (backdrop is Node3D) or not backdrop.is_visible_in_tree(): return null
 	var front: Vector3 = backdrop.global_position + backdrop.global_basis.z.normalized() * 0.3
@@ -2284,6 +2337,10 @@ func _update_eye_move_handle() -> void:
 	if recent_menu: recent_menu.web_browser.eyes_point = gaze_pinch.owns_hands()
 	if eye_move_handle == null: return
 	var moving: bool = interface_move.capture.get("eye_handle", false)
+	if interface_move.capture.get("photo_dot", false):
+		photo_magazine_controls.sync()
+		if not photo_magazine_controls.visible:
+			_finish_interface_move(); moving = false
 	if moving and interface_move.capture.get("eye_source", "hand") == "hand":
 		var hand: String = interface_move.capture.hand
 		# Bare-hand input is not dispatched during a move: the pinch opening ends it here.
@@ -2296,6 +2353,21 @@ func _update_eye_move_handle() -> void:
 		if pinch_reach.axis(str(window.drag.hand)) == "depth":
 			window.drag["depth"] = true
 			window.title_move.push(pinch_reach.pushed(str(window.drag.hand)) * REACH_PANEL_GAIN)
+	# A small window moves by its own manager (video_pip.gd); the pinch's end and the hand's depth
+	# are handed to it here.
+	var small := _pip_dot_move()
+	if small:
+		var hand: String = small.movement.capture.hand
+		if not (hand == MousePointer.HAND and mouse_pointer.owning) and (not hand_pointers.has(hand) or not hand_pointers[hand].down or hand_pointers[hand].ray == null):
+			small.movement.cancel()
+		else:
+			moving = true
+			var deep: bool = pinch_reach.axis(hand) == "depth"
+			small.movement.capture["depth_only"] = deep
+			if deep: small.movement.push(pinch_reach.pushed(hand) * REACH_PANEL_GAIN)
+	var offered := _eye_handle_offered()
+	for manager in _pip_managers():
+		for item in manager.windows.values(): item.move_dot = offered
 	var menu: Node3D = eye_move_handle.menu if moving else _eye_handle_menu()
 	var rays := {}
 	if menu and not moving:
@@ -2308,9 +2380,9 @@ func _update_eye_move_handle() -> void:
 ## For gaze_pinch.press_ray: would a pinch along this ray take a control of the open menu (snapped
 ## as the eyes' ray is, ray_menu.gd), or the dot under it.
 func _gaze_lands(hand: String, ray: Array) -> bool:
+	if eye_move_handle and eye_move_handle.visible and eye_move_handle.degrees_from(ray) <= EyeMoveHandle.HOVER_DEGREES: return true
 	var menu := _active_menu()
 	if menu == null or not menu.has_method("ray_hit"): return false
-	if eye_move_handle and eye_move_handle.visible and eye_move_handle.degrees_from(ray) <= EyeMoveHandle.HOVER_DEGREES: return true
 	var had: bool = RayMenuScript.eye_rays.has(hand)
 	var before: Variant = RayMenuScript.eye_rays.get(hand)
 	RayMenuScript.eye_rays[hand] = ray
@@ -2372,6 +2444,14 @@ func _eye_handle_press(hand: String) -> bool:
 	var ray: Variant = _ray(hand)
 	var on: bool = eye_move_handle.hovered(hand) or (ray != null and eye_move_handle.degrees_from(ray) <= EyeMoveHandle.HOVER_DEGREES)
 	if not on or (ray != null and _on_menu_button(eye_move_handle.menu, ray)): return false
+	var small := _pip_owner(eye_move_handle.menu)
+	if small:
+		var pose: Variant = _ray_move_pose(hand)
+		var head: Variant = _head_pose()
+		var held: bool = pose != null and head != null and small.begin_dot_move(eye_move_handle.menu, hand, pose, head, eye_move_handle.local)
+		if held: stick_controls.suspend()
+		Log.record("eye_move_handle", {"hand": hand, "route": "handled.small_window" if held else "ignored.small_window", "menu": "pip"})
+		return held
 	if eye_move_handle.menu.has_method("begin_dot_move"):
 		var taken: bool = ray != null and eye_move_handle.menu.begin_dot_move(hand, ray[0], ray[1], eye_move_handle.menu.to_global(eye_move_handle.local))
 		Log.record("eye_move_handle", {"hand": hand, "route": "handled.browser_window" if taken else "ignored.browser_window", "menu": "browser"})
@@ -3455,7 +3535,8 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 	var pose := xr_camera.global_basis if xr_camera else Basis.IDENTITY
 	var result: Dictionary = photo_hands.update(inputs, enabled,
 		photo.screen_scale if flat_photo else 1.0,
-		pose, XRServer.world_scale, photo._serial if photo else -1)
+		pose, XRServer.world_scale, photo._serial if photo else -1, _delta)
+	if flat_photo and not photo_hands.mode.is_empty(): photo.defer_swipe_work()
 	for action in result.actions:
 		match action.operation:
 			"tap":
@@ -3484,7 +3565,7 @@ func _cancel_pointer(hand: String) -> void:
 	_release_cabin_gift_press(hand)
 	if model_viewer: model_viewer.cancel_space(hand)
 	if cottage: cottage.cancel(hand)
-	_beach_prop_release(hand)
+	_beach_prop_release(hand, true)
 	screen_edit_lock.cancel(hand)
 	if _grab.has("rotate") and _grab.hand == hand: _finish_screen_rotation(true)
 	if is_instance_valid(airplay_session): airplay_session.pip.cancel_pointer(hand)
@@ -4583,7 +4664,7 @@ func _pip_hand_pointer(hand: String) -> bool:
 	return hand_pointers.has(hand) and hand_pointers[hand].source == "hand"
 
 func _pip_move_pose(hand: String) -> Variant:
-	if not _pip_hand_pointer(hand): return _move_pose(hand)
+	if not _pip_hand_pointer(hand) and not _gripless(hand): return _move_pose(hand)
 	# Reuse the validated/stabilized ray for Meta aim, hand profiles and joint fallback.
 	# No controller grip or optional joint stream is required in hand mode.
 	var ray: Variant = _ray(hand)
@@ -5546,6 +5627,11 @@ func _on_photo_action(operation: String) -> void:
 				settings.set_value("photo","spatial_preferred",photo.spatial_preferred)
 				settings.set_value("effects","auto_3d",photo.auto_depth)
 				settings.save(settings_path)
+		"photo_splat_cancel":
+			if photo.portrait_splat.requested: photo.toggle_photo_splat()
+		"photo_splat", "photo_splat_detail":
+			_grab = {}; photo_hands.cancel(); memory_swipe.cancel(); stick_controls.suspend()
+			photo.toggle_photo_splat(operation == "photo_splat_detail")
 		"photo_portrait":
 			_grab = {}; photo_hands.cancel(); memory_swipe.cancel(); stick_controls.suspend()
 			photo.set_portrait(not photo.portrait_requested)
@@ -6224,7 +6310,7 @@ var _diagnostic_origins: Array[String] = []
 ## Versions and the settings that shape playback, on top of the log.
 func _diagnostic_header() -> String:
 	var info := {"version": str(ProjectSettings.get_setting("application/config/version", "")), "debug": OS.is_debug_build(),
-		"gpu": gpu_adapter, "low_end_gpu": low_end_gpu, DepthBackend.KEY: _depth_backend(), "depth_backend_chosen": settings.has_section_key("video", DepthBackend.KEY), MatteBackend.KEY: _matte_backend(), MatteModel.KEY: MatteModel.load_value(settings), "matte_backend_chosen": settings.has_section_key("alpha", MatteBackend.KEY), "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
+		"gpu": gpu_adapter, "package": display.package_kind(), "wrong_package": display.on_wrong_package(), "low_end_gpu": low_end_gpu, DepthBackend.KEY: _depth_backend(), "depth_backend_chosen": settings.has_section_key("video", DepthBackend.KEY), MatteBackend.KEY: _matte_backend(), MatteModel.KEY: MatteModel.load_value(settings), "matte_backend_chosen": settings.has_section_key("alpha", MatteBackend.KEY), "memory_mode": Quality.load_memory_choice(settings), "memory_saver": memory_saver,
 		"render_scale": display.render_scale, "refresh_cap": Quality.load_refresh_cap(settings, low_end_gpu), "output_width": Quality.load_output_choice(settings),
 		"alpha_fps": _alpha_fps(), "alpha_profile": video.default_profile, "background": str(settings.get_value("appearance", "background", "")),
 		"language": I18n.choice, "xr": display.capabilities() if display.has_method("capabilities") else {},
@@ -6327,10 +6413,15 @@ func _apply_memory_mode(plugin: Object) -> void:
 	if video: video.output_cap = output_cap
 	plugin.set_mpv_output_width(output_cap)
 
+## New videos start in these languages; the video already open keeps its tracks.
+func _apply_track_languages() -> void:
+	video.track_languages = TrackLanguage.order(settings.get_value("video", TrackLanguage.FIRST_KEY, ""), settings.get_value("video", TrackLanguage.SECOND_KEY, ""))
+
 func _restore_seek_settings() -> void:
 	video.seek_mode = video.SeekPolicy.normalize(settings.get_value("video", "seek_mode", video.SeekPolicy.SPEED))
 	video.bookmark_seek_mode = video.SeekPolicy.bookmark_override(settings.get_value("video", "bookmark_seek_mode", video.SeekPolicy.GLOBAL))
 	video.set_hdr_to_sdr(str(settings.get_value("video", "hdr_to_sdr", "")))
+	_apply_track_languages()
 
 func _restore_playback_speed() -> void:
 	var saved: Variant = settings.get_value("video", "playback_speed", 1.0)
@@ -6371,7 +6462,10 @@ func _library_settings() -> Dictionary:
 		"history": video.history_enabled, "privacy_mode": Privacy.mode, "file_settings_memory": Privacy.file_settings, "favorites_lock_level": favorites.lock_level if favorites else "relaxed",
 		"library_restore_position": bool(settings.get_value("library", "restore_position", true)),
 		"airplay_require_password": bool(settings.get_value("casting", "airplay_require_password", false)),
+		"show_typed_passwords": bool(settings.get_value("privacy", "show_typed_passwords", false)),
 		"seek_mode": video.SeekPolicy.normalize(video.seek_mode),
+		TrackLanguage.FIRST_KEY: TrackLanguage.normalize(settings.get_value("video", TrackLanguage.FIRST_KEY, "")),
+		TrackLanguage.SECOND_KEY: TrackLanguage.normalize(settings.get_value("video", TrackLanguage.SECOND_KEY, "")),
 		"hdr_to_sdr": video.hdr_to_sdr_mode(),
 		SeekStep.KEY: SeekStep.seconds(settings),
 		"scene_body_height": scene_import.body_height if scene_import != null else 0.0,
@@ -6429,6 +6523,12 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		_change_cabin_screen(key, value)
 		return
 	if key in ROOM_SCENE_SETTINGS and room_scene_denied(): return
+	if key in ["attic_time","attic_weather","attic_volume"]:
+		var id: String = cottage.style if cottage else _attic_style()
+		if preload("res://environments/magic_cottage/vistas/conditions.gd").save(settings,id,key,value):
+			settings.save(settings_path)
+			if cottage: cottage.refresh_environment()
+		return
 	if key == "attic_style":
 		if cottage: cottage.choose_style(str(value))
 		else:
@@ -6498,6 +6598,9 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		settings.set_value("library", "cloud_page_sizes", sizes); settings.save(settings_path)
 		recent_menu.refresh(); return
 	match key:
+		"show_typed_passwords":
+			if not value is bool: return
+			settings.set_value("privacy", key, value); settings.save(settings_path)
 		"airplay_require_password":
 			if not value is bool: return
 			settings.set_value("casting", key, value); settings.save(settings_path)
@@ -6570,6 +6673,11 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			video.seek_mode = video.SeekPolicy.normalize(value)
 			settings.set_value("video", "seek_mode", video.seek_mode)
 			settings.save(settings_path)
+		TrackLanguage.FIRST_KEY, TrackLanguage.SECOND_KEY:
+			settings.set_value("video", key, TrackLanguage.normalize(value))
+			settings.save(settings_path)
+			_apply_track_languages()
+			if recent_menu: recent_menu.refresh()
 		"hdr_to_sdr":
 			video.set_hdr_to_sdr(str(value))
 			settings.set_value("video", "hdr_to_sdr", video.hdr_to_sdr)
@@ -7822,7 +7930,10 @@ func _update_beach_time(delta: float) -> void:
 
 ## The sea is heard only when nothing else is: no playing video and no background music.
 func _beach_surf_audible() -> bool:
-	if not _beach_active() or not _input_focused(): return false
+	return _beach_active() and _ambient_audio_free()
+
+func _ambient_audio_free() -> bool:
+	if not _input_focused(): return false
 	if _film_playing(): return false
 	var music: Variant = music_menu.audio if music_menu else null
 	return music == null or music.paused or music.player == null or not music.player.playing
@@ -7910,9 +8021,9 @@ func _beach_scene_blocked(ray: Variant) -> bool:
 
 var _beach_prop_inputs := {}
 
-func _beach_prop_release(hand: String) -> bool:
+func _beach_prop_release(hand: String, cancelled := false) -> bool:
 	var owned := _beach_prop_inputs.erase(hand)
-	var returned: bool=beach_environment != null and beach_environment.beach.return_handheld(hand)
+	var returned: bool=beach_environment != null and beach_environment.beach.return_handheld(hand, cancelled)
 	if not owned and not returned: return false
 	_controller_consumed.erase(hand+"/trigger_click"); _vr_release_guard.erase(hand)
 	return true
@@ -7983,6 +8094,8 @@ func _beach_screen_grab(hand: String) -> bool:
 ## give a palm grip. Press/release routing owns pickup and return for both.
 func _update_beach_handhelds() -> void:
 	if not beach_environment or not beach_environment.beach.is_ready: return
+	var study: Variant = beach_environment.beach.beach_study
+	if study and study.active: study.begin_frame()
 	var poses := {}
 	if _beach_active() and _input_focused():
 		var space: Transform3D = xr_origin.global_transform * XRServer.get_reference_frame() if xr_origin else Transform3D.IDENTITY
@@ -7998,7 +8111,13 @@ func _update_beach_handhelds() -> void:
 			var ray: Variant = _ray(hand)
 			var reach: Variant = pose.origin if pose != null else null
 			if HandPointer.is_optical(tracker) and xr_origin: reach = HandPointer.pinch_position(tracker, space, XRServer.world_scale)
-			beach_environment.beach.aim_handheld(hand, reach, ray if not _beach_scene_blocked(ray) else null)
+			var blocked := _beach_scene_blocked(ray)
+			beach_environment.beach.aim_handheld(hand, reach, ray if not blocked else null)
+			if study and study.active and not blocked and HandPointer.is_optical(tracker):
+				var joint := XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP
+				if tracker.get_hand_joint_flags(joint) & HandPointer.POSITION_FLAGS == HandPointer.POSITION_FLAGS:
+					var tip: Vector3 = tracker.get_hand_joint_transform(joint).origin
+					if tip.is_finite(): study.fingertip(hand, space * (tip * XRServer.world_scale))
 	beach_environment.beach.handheld_poses = poses
 
 ## Where this hand's ray meets the beach screen, or null: only in watch mode, with
@@ -8752,6 +8871,8 @@ func _sync_cottage(selected: bool, shown: bool, create := true) -> void:
 		cottage.wand_style = _attic_wand()
 		cottage.style_locked = room_scene_locked
 		cottage.style = _attic_style()
+		cottage.scene_settings = settings
+		cottage.high_quality = not low_end_gpu
 		cottage.set_seat_lift(_attic_lift(), true)
 		cottage.style_changed.connect(func(style: String):
 			settings.set_value("magic_cottage", "style", style); settings.save(settings_path))
@@ -8800,10 +8921,11 @@ func _tick_cottage(delta: float) -> void:
 	if not cottage.aligned and pose != null:
 		cottage.align_to(pose)
 		_log_attic_screen("align")
+	var has_picture := cottage.visible and _cottage_picture_active()
+	if cottage.visible: cottage.set_film(has_picture)
+	cottage.ambient_enabled = cottage.visible and cottage.vista != null and not has_picture and _ambient_audio_free()
 	cottage.tick(delta,preload("res://scripts/session_usage.gd").milliseconds(),pose)
 	if not cottage.visible: return
-	var has_picture := _cottage_picture_active()
-	cottage.set_film(has_picture)
 	# Same rule as the cinema: a seek passes through buffering and paused, so the lights wait
 	# for a real stop instead of rising and falling with every jump.
 	var watching := has_picture and _film_dark()
@@ -8979,7 +9101,7 @@ func _person_passthrough() -> bool:
 func _session_controls_state() -> Dictionary:
 	return {"follow": view_follow.enabled, "follow_enabled": (not _cinema_scene_active() and not _cabin_picture_active()) or photo_active,
 		"passthrough_visible": _active_background() != null and (_active_background().choice != "passthrough" or _vr_video_present()),
-		"passthrough_supported": display.supports_passthrough(),
+		"passthrough_supported": display.supports_passthrough(), "wrong_package": display.on_wrong_package(),
 		"passthrough": passthrough_window.on() or (_vr_passthrough_active() if _vr_video_present() and not _person_passthrough() else display.applied_passthrough and not display.keep_scenery),
 		"alpha": _person_passthrough(),
 		"passthrough_mode": _passthrough_mode(), "passthrough_window": passthrough_window.on(),

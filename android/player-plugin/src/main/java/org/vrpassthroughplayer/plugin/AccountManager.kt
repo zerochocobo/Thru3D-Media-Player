@@ -126,6 +126,19 @@ internal class AccountManager(private val host: () -> Activity?) {
         }
     }
 
+    // Only the open form's new input. Saved credentials and tokens live outside inputs.
+    fun inputDraft(id: Int, field: String): String {
+        val s = session?.takeIf { it.id == id } ?: return ""
+        synchronized(s) {
+            if (s.cancelled || s.busy) return ""
+            return when {
+                field == "password" && s.state == "form" -> s.value(field)
+                field == "sms" && s.state == "sms" -> s.value(field)
+                else -> ""
+            }
+        }
+    }
+
     fun input(id: Int, field: String, action: String, text: String) {
         val s = session?.takeIf { it.id == id } ?: return
         if (action == "paste") {

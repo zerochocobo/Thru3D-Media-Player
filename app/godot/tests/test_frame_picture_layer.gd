@@ -3,6 +3,7 @@ extends SceneTree
 ## shown with the surface's own shape and eyes; the eye buffers keep the file when the layer cannot.
 const Video := preload("res://scripts/mpv_video_display.gd")
 const VideoLayer := preload("res://scripts/video_layer.gd")
+const MonoMenu := preload("res://scripts/mono_menu_capture.gd")
 const Geometry := preload("res://scripts/video_geometry.gd")
 var checks := 0
 var failures: Array[String] = []
@@ -33,6 +34,24 @@ class Layers extends "res://scripts/video_layer.gd":
 		shown = values
 		return count > 0
 
+class EffectHost extends Host:
+	var layers: Array[bool] = []
+	var positions: Array[int] = []
+	var session := 0
+	func mpv_supported() -> bool: return true
+	func set_mpv_video_layer(enabled: bool) -> void: layers.append(enabled)
+	func open_mpv_video(_uri: String, at: int, _stereo: bool, _profile: String, _alpha: bool, _vulkan: bool,
+			_depth: bool, _tb: bool, _exact: bool) -> int:
+		positions.append(at)
+		session += 1
+		return session
+	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, _at: int, _depth: bool, _tb: bool, _exact: bool) -> int:
+		session += 1
+		return session
+	func set_mpv_playing(_id: int, _playing: bool) -> void: pass
+	func remap_layer_fisheye() -> void: pass
+	func draw_layer_chroma() -> void: pass
+
 class Reopen extends "res://scripts/mpv_video_display.gd":
 	var opens: Array = []
 	func open_local(uri: String, _title: String, start_ms: int = 0, _restore_mode: bool = true,
@@ -50,12 +69,72 @@ func check(ok: bool, message: String) -> void:
 
 func _initialize() -> void: call_deferred("_run")
 
-func _frame(token: int) -> Dictionary:
-	return {"session_id": 5, "color_target": "texture", "color_texture_id": 40 + token, "width": 3840, "height": 1920, "slot_token": token}
+func _frame(token: int, session: int = 5) -> Dictionary:
+	return {"session_id": session, "color_target": "texture", "color_texture_id": 40 + token, "width": 3840, "height": 1920, "slot_token": token}
+
+func _check_yvr(origin: XROrigin3D) -> void:
+	const MAP := "xr/openxr/default_action_map"
+	var previous: Variant = ProjectSettings.get_setting(MAP)
+	ProjectSettings.set_setting(MAP, "res://addons/quest_player/bin/yvr_input.tres")
+	var video := Video.new()
+	var host := EffectHost.new()
+	origin.add_child(video); video.set_process(false)
+	video.view_camera = Camera3D.new(); origin.add_child(video.view_camera)
+	video.platform = host; video.video_layer = Layers.new(null)
+	check(not MonoMenu.native_runtime("YVR XR Runtime", "YVR YVR1", false), "YVR zero-parallax controls avoid the equirect layer")
+	check(not MonoMenu.native_runtime("OpenXR", "", false), "The vendor selection covers devices with different runtime names")
+	ProjectSettings.set_setting(MAP, previous)
+	check(MonoMenu.native_runtime("OpenXR", "", false), "Generic OpenXR retains native zero-parallax controls")
+	check(video.open_local("file:///yvr_180_LR.mp4", "yvr_180_LR.mp4") and video.geometry == Geometry.Geometry.HALF_EQUIRECT
+		and host.layers == [false], "A known VR180 source opens directly in the eye buffer")
+	for projection in [Geometry.Geometry.HALF_EQUIRECT, Geometry.Geometry.EQUIRECT_360, Geometry.Geometry.FISHEYE]:
+		video.geometry = projection
+		for stereo in [false, true]:
+			video.stereo_sbs = stereo
+			check(not video._layer_wanted(), "Immersive YVR video skips the decoder surface")
+			video._layer_blocked_uri = video.local_uri; video._binding.ticket = _frame(7, host.session)
+			check(not video._frame_picture_wanted(), "RGBA frames cannot reintroduce the rejected layer")
+			video._layer_blocked_uri = ""; video._binding.ticket = {}
+		video.chroma.requested = true
+		check(not video._chroma_layer_config(), "Chroma key also stays in the eye buffer")
+		video.chroma.requested = false
+	check(not video._fisheye_layer_config(), "Fisheye remapping cannot reintroduce the equirect layer")
+	video.cast_token = 3
+	check(not video._cast_frame_copy_allowed(false), "Immersive casts do not request an unused layer copy")
+	video.cast_token = 0
+	video.geometry = Geometry.Geometry.FLAT
+	for stereo in [false, true]:
+		video.stereo_sbs = stereo
+		check(video._layer_wanted(), "Flat YVR video keeps the decoder surface, including SBS")
+	check(video.open_local("file:///unmarked.mp4", "unmarked.mp4") and host.layers == [false, true], "Provisional flat playback uses the layer after VR")
+	video.media.state = "playing"; video.media.frame_counter = 1; video._layer_session = true
+	video._update_layer()
+	check(video.video_layer_shown, "The initial flat layer is submitted")
+	video.media.format = {"width": 4096, "height": 2048, "pixel_aspect": 1.0, "unapplied_rotation_degrees": 0}
+	video._thumbnail_busy = true # Hold the layout revision across a render tick.
+	video._complete_layout()
+	check(video.geometry == Geometry.Geometry.HALF_EQUIRECT and video._pending_revision.get("stereo", false), "The decoded format resolves to VR180 SBS")
+	video._update_layer()
+	check(not video.video_layer_shown and video.video_layer.shown.is_empty(), "Late VR detection hides the old layer even before the revision settles")
+	video._thumbnail_busy = false; video._try_revision()
+	video.media.state = "playing"; video.media.frame_counter = 1
+	video.media.last_pair = {"pts_us": 12500000}
+	video._update_layer()
+	check(host.layers == [false, true, false] and host.positions.back() == 12500, "Late VR detection reopens on the eye buffer at the shown position")
+	video._waiting_first = false; video._thumb_after_ms = -1
+	video.media.state = "playing"; video.media.frame_counter = 1
+	video.media.last_pair = {"pts_us": 13400000}
+	video._update_layer()
+	check(host.layers.size() == 3, "Immersive playback stays on the eye buffer without reopening again")
+	video.geometry = Geometry.Geometry.FLAT
+	video._update_layer()
+	check(host.layers == [false, true, false, true] and host.positions.back() == 13400, "Returning to flat restores the decoder surface at the new position")
+	video.view_camera.free(); video.free()
 
 func _run() -> void:
 	var origin := XROrigin3D.new()
 	root.add_child(origin)
+	_check_yvr(origin)
 	var video := Video.new()
 	origin.add_child(video)
 	video.set_process(false)
@@ -99,6 +178,12 @@ func _run() -> void:
 	check(not video._cast_frame_copy_allowed(true), "A layer session keeps its own surface")
 	video._cast_frame_copy = true
 	check(video._frame_picture_wanted(), "A cast's RGBA frame is shown on the picture layer")
+	video.geometry = Geometry.Geometry.FLAT
+	video.set_screen_style(Vector2(0.0, 0.05), true)
+	check(not video._frame_picture_wanted(), "A feathered movie over passthrough keeps RGBA on the video shader")
+	video.set_screen_style(Vector2.ZERO, true)
+	check(video._frame_picture_wanted(), "The RGBA layer returns without feather")
+	video.geometry = Geometry.Geometry.HALF_EQUIRECT
 	video._binding.ticket.color_target = "external"
 	check(not video._frame_picture_wanted(), "A cast's decoder image stays in the eye buffers")
 	video._binding.ticket = _frame(9)

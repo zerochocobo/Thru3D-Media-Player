@@ -3,8 +3,20 @@ extends RefCounted
 ## Colours represent the intended screen values. Faces are two-sided for these studies.
 var vertices := PackedVector3Array()
 var colors := PackedColorArray()
+## One tag per triangle. Static faces stay in the original position/colour format.
+var tags := PackedVector4Array()
+var tag := Vector4.ZERO
+var layer := 0 # Opaque vertex alpha selects masonry, sky or canopy.
+
+func motion(kind: int, a := 0., b := 0., c := 0.) -> void:
+	tag = Vector4(kind, a, b, c)
 
 func tri_colors(a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color) -> void:
+	tags.append(tag)
+	if layer and tag.x == 0.:
+		ca.a = layer / 255.
+		cb.a = ca.a
+		cc.a = ca.a
 	vertices.append(a)
 	vertices.append(b)
 	vertices.append(c)

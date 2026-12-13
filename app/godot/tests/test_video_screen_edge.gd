@@ -8,6 +8,8 @@ var failures: Array[String] = []
 
 class TestLayer extends "res://scripts/video_layer.gd":
 	var submission := PackedFloat32Array()
+	func available() -> bool: return true
+	func supports(_geometry: int, _curved: bool) -> bool: return true
 	func _apply(_count: int, values: PackedFloat32Array, _orders := PackedInt32Array()) -> bool:
 		submission = values
 		return true
@@ -62,12 +64,30 @@ func run() -> void:
 	video._layer_session = true
 	layer.alpha_blend = true
 	layer.runtime_layers = 16
-	var style := Vector2(0.06, 0.03)
-	video.set_screen_style(style, false)
+	var feather := Vector2(0.06, 0.05)
+	video.set_screen_style(feather, false)
 	check(video._hole_material.get_shader_parameter("screen_edge") == video._screen_edge, "Virtual scenery uses the eye-buffer hole")
 	video._sync_window_mask(origin, false)
-	check(host.copies == 0 and layer.window_mask_owner == null, "No native mask over scenery")
+	check(host.copies == 0 and layer.window_mask_owner == null and video._layer_wanted(), "No native mask or decoder change over scenery")
+	video.set_screen_style(feather, true)
+	for blend in [true, false]:
+		layer.alpha_blend = blend
+		video._layer_alpha_allowed = not blend
+		video._sync_window_mask(origin, false)
+		check(not video._layer_wanted() and video.layer_block_reason() == "feather", "A platform veto or missing blend extension puts feather on the shader")
+		check(host.copies == 0 and layer.window_mask_owner == null, "No destination alpha mask while leaving the layer")
+		check(video.material.get_shader_parameter("screen_edge") == video._screen_edge, "The movie itself carries the feather")
+	layer.alpha_blend = true
+	video._layer_alpha_allowed = false
+	video.captures.recording = {"id": 1}
+	check(video._layer_wanted(), "Feather waits for an existing decoder recording to end")
+	video.captures.recording.clear()
+	var style := Vector2(0.06, 0.0)
 	video.set_screen_style(style, true)
+	check(video._layer_wanted(), "Hard rounded corners keep the decoder layer")
+	video._layer_alpha_allowed = true
+	video.set_screen_style(feather, true)
+	check(video._layer_wanted(), "A runtime supporting destination alpha keeps hardware playback and interpolation")
 	check(video._hole_material.get_shader_parameter("screen_edge") == Vector4.ZERO, "No double feather over passthrough")
 	for curve in [0.0, 75.0]:
 		video.screen_curve = curve
@@ -79,7 +99,7 @@ func run() -> void:
 			check(values.size() == 3 * Layer.STRIDE and values[27] == Layer.MASKED and values[Layer.STRIDE + 27] == Layer.MASKED, "Both eyes masked")
 			check(values[19] == source and values[Layer.STRIDE + 19] == source and values[2 * Layer.STRIDE + 27] == (Layer.MASK_WRITE | Layer.SOURCE_ALPHA), "Original source kept")
 	video._flat.size *= 1.5
-	video.set_screen_style(style, true)
+	video.set_screen_style(feather, true)
 	video._sync_window_mask(origin, false)
 	check(host.copies == 1, "No new upload for moving, curving or uniformly resizing a screen")
 	layer.runtime_layers = layer.reserved_layers + 2
@@ -87,16 +107,21 @@ func run() -> void:
 	layer.generation += 1
 	video._sync_window_mask(origin, false)
 	check(host.copies == 2, "A fresh XR session receives its own mask")
+	video._layer_alpha_allowed = false
+	video._sync_window_mask(origin, false)
+	check(layer.window_mask_owner == null and layer.window_mask.is_empty() and host.copies == 2, "Switching to the shader clears the previous layer mask")
+	video.set_screen_style(style, true)
+	video._sync_window_mask(origin, false)
 	video._sync_window_mask(origin, true)
 	check(layer.window_mask_owner == null, "An existing portrait mask takes priority")
 	host.accept = false
 	for i in 3: video._sync_window_mask(origin, false)
-	check(host.copies == 3 and host.releases == 3 and layer.window_mask_owner == null, "Failed upload releases the image and does not retry every refresh")
+	check(host.copies == 4 and host.releases == 4 and layer.window_mask_owner == null, "Failed upload releases the image and does not retry every refresh")
 	layer.alpha_blend = false
 	video._sync_window_mask(origin, false)
 	check(layer.window_mask_owner == null and video._layer_session, "No blend extension keeps the original session")
 	video.geometry = 1
-	video.set_screen_style(style, true)
+	video.set_screen_style(feather, true)
 	check(video.material.get_shader_parameter("screen_edge") == Vector4.ZERO, "Immersive presentations keep full coverage")
 	video.video_layer = null
 	video.platform = null

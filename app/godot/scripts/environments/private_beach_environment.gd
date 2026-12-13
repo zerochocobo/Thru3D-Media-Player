@@ -24,19 +24,17 @@ const Handheld := preload("res://scripts/environments/private_beach_handheld.gd"
 const Crabs := preload("res://scripts/environments/private_beach_crabs.gd")
 const CelestialEggs := preload("res://scripts/environments/private_beach_celestial_easter_eggs.gd")
 const HALO := preload("res://shaders/private_beach/body_halo.gdshader")
-const SAND := preload("res://shaders/private_beach/sand.gdshader")
+const SAND := preload("res://environments/beach_v3/sand.gdshader")
 const GROUND_VISIBILITY := preload("res://shaders/private_beach/sand_visibility.gdshader")
 const ROCK := preload("res://shaders/private_beach/rock.gdshader")
-const WATER := preload("res://shaders/private_beach/water.gdshader")
+const WATER := preload("res://environments/beach_v3/breakers.gdshader")
 const PROPS := preload("res://shaders/private_beach/props.gdshader")
 const FOLIAGE := preload("res://shaders/private_beach/foliage.gdshader")
 const GRILL := preload("res://shaders/private_beach/grill.gdshader")
-const SKY := preload("res://shaders/private_beach/time_sky.gdshader")
-const BACKDROP := preload("res://shaders/private_beach/time_backdrop.gdshader")
+const SKY := preload("res://environments/layered_beach/sky.gdshader")
+const BACKDROP := preload("res://environments/layered_beach/sky_backdrop.gdshader")
 ## Adreno 6xx only (tools/beach/mobile_shaders.py low_outputs): same uniforms, cheaper fragments.
 const LOW_SHADERS := {
-	SAND: preload("res://shaders/private_beach/sand_low.gdshader"),
-	WATER: preload("res://shaders/private_beach/water_low.gdshader"),
 	PROPS: preload("res://shaders/private_beach/props_low.gdshader"),
 	FOLIAGE: preload("res://shaders/private_beach/foliage_low.gdshader"),
 	GRILL: preload("res://shaders/private_beach/grill_low.gdshader"),
@@ -132,6 +130,14 @@ var celestial_eggs: Node3D
 var _fire_light := Vector3.ZERO
 ## hand -> Transform3D grip pose, refreshed by the app every frame while presented.
 var handheld_poses: Dictionary = {}
+## The player starts on the interactive beach. Only offline comparison tools
+## need to install the original beach without the new overrides.
+const EXPERIENCE := "res://environments/beach_v3/experience.gd"
+const LAYERED := "res://tests/beach_reference/experiment.gd"
+const WARM_KEY := "private_beach_v3"
+var original_for_comparison := false
+var _loading_pages: Array[String] = []
+var beach_study: Variant
 var _night_mix := 0.0
 var surf_wanted := false
 var _surf: AudioStreamPlayer
@@ -159,11 +165,24 @@ func _begin_request() -> void:
 	if result!=OK:
 		error="Beach resources could not be requested"; loading=false; changed.emit(); return
 	_requested=_wanted; loading=true
+	if not original_for_comparison:
+		# Read and decompress the heavy resources with the main bundle. Keep
+		# GDScript construction and material binding on the scene thread.
+		for file in ["grove","hills","breaker","shore_models","sand_wind","sand_sole144","sand_sole192"]:
+			var page := "res://environments/beach_v3/%s.res"%file
+			if ResourceLoader.load_threaded_request(page)==OK: _loading_pages.append(page)
+
+func _finish_pages() -> Array[Resource]:
+	var pages: Array[Resource] = []
+	for page in _loading_pages: pages.append(ResourceLoader.load_threaded_get(page))
+	_loading_pages.clear()
+	return pages
 
 func set_presented(value: bool) -> void:
 	if value and not presented and not shore_props.is_empty(): ShoreProps.repaint(shore_props)
 	presented=value
 	visible=value and is_ready
+	if not value and beach_study: beach_study.suspend()
 	if not handheld.is_empty() and not value: Handheld.clear(handheld)
 	if not value: _stop_surf()
 	if not value and celestial_eggs: celestial_eggs.cancel()
@@ -267,27 +286,36 @@ func _play_pop(at: Vector3) -> void:
 func grab_handheld(hand: String,point: Variant,ray: Variant) -> bool:
 	if handheld.is_empty(): return false
 	if handheld.held.has(hand): return false
+	if beach_study and beach_study.active:
+		if beach_study.carrying(hand): return false
+		if beach_study.grab(hand, point, ray): return true
 	var index := -1
 	if point is Vector3: index=Handheld.near(handheld,point)
 	# The launch button sits beside the table and keeps its own ray.
 	if index<0 and ray is Array and ray.size()==2 and not firework_hit(ray[0],ray[1]): index=Handheld.ray_hit(handheld,ray[0],ray[1])
 	if not Handheld.take(handheld,index,hand): return false
+	if beach_study and beach_study.active: beach_study.took_stock(hand)
 	handheld_pulse.emit(hand,.35)
 	return true
 
-func return_handheld(hand: String) -> bool:
+func return_handheld(hand: String, cancelled := false) -> bool:
+	if beach_study and beach_study.active and beach_study.release_hand(hand, cancelled):
+		handheld_pulse.emit(hand,.18)
+		return true
 	if handheld.is_empty() or not Handheld.put_back(handheld,hand): return false
 	handheld_pulse.emit(hand,.18)
 	return true
 
 func handheld_ray_hit(origin: Vector3,direction: Vector3) -> bool:
+	if beach_study and beach_study.active and beach_study.ray_hit(origin, direction): return true
 	return not handheld.is_empty() and Handheld.ray_hit(handheld,origin,direction)>=0
 
 ## Items a hand could take right now, by reach or ray; empty when that hand already holds one.
 var _handheld_aim := {}
 func aim_handheld(hand: String,point: Variant,ray: Variant) -> bool:
 	var index := -1
-	if not handheld.is_empty() and not handheld.held.has(hand):
+	var studying: bool = beach_study != null and beach_study.active and beach_study.aim(hand,point,ray)
+	if not studying and not handheld.is_empty() and not handheld.held.has(hand):
 		if point is Vector3: index=Handheld.near(handheld,point)
 		if index<0 and ray is Array and ray.size()==2 and not firework_hit(ray[0],ray[1]): index=Handheld.ray_hit(handheld,ray[0],ray[1])
 	var entered: bool=index>=0 and _handheld_aim.get(hand,-1)!=index
@@ -301,10 +329,15 @@ func _update_night_props(delta := 0.0) -> void:
 	ShoreProps.show(shore_props,_night_mix,_viewer_eye())
 	var mouth: Vector3=viewer_mouth_provider.call() if viewer_mouth_provider.is_valid() else Vector3.INF
 	for event in Handheld.advance(handheld,delta,handheld_poses,_viewer_eye(),_night_mix,mouth):
+		if event.hand.begins_with("~sand"):
+			if event.get("sound","")=="pop" and handheld.held.has(event.hand):
+				_play_pop(handheld.held[event.hand].node.global_position)
+			continue
 		handheld_pulse.emit(event.hand,event.strength)
 		if event.get("sound","")=="pop" and handheld_poses.has(event.hand): _play_pop(handheld_poses[event.hand].origin)
 	ShoreProps.fly(shore_props,_night_mix,elapsed)
-	if not crabs.is_empty(): Crabs.advance(crabs,_night_mix,elapsed)
+	if beach_study and beach_study.active: beach_study.advance(delta, _viewer_eye(), handheld_poses)
+	elif not crabs.is_empty(): Crabs.advance(crabs,_night_mix,elapsed)
 	var light: Vector3=NightProps.show(night_props,_night_mix,elapsed)
 	if light.is_equal_approx(_fire_light): return
 	_fire_light=light
@@ -351,6 +384,9 @@ func release() -> void:
 	changed.emit()
 
 func _clear_content() -> void:
+	if beach_study:
+		beach_study.dispose()
+		beach_study = null
 	_scene_generation+=1
 	_screen_revision+=1; _screen_pending.clear(); screen_layout.clear()
 	_screen_committed_layout={}; _screen_preview_base={}; _screen_solids.clear(); _screen_drag_commit=false
@@ -387,16 +423,23 @@ func _process(delta: float) -> void:
 		if status!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			var path := _requested
 			var loaded: Resource = ResourceLoader.load_threaded_get(path) if status==ResourceLoader.THREAD_LOAD_LOADED else null
+			# Retain the loaded pages until the experience binds them.
+			var pages := _finish_pages()
 			_requested=""; loading=false
 			if path==_wanted:
 				if loaded is Bundle:
 					error=loaded.validate()
+					if pages.has(null): error="Beach materials unavailable"
 					if error.is_empty(): _install(loaded)
 				else: error="Beach bundle could not be loaded"
 				changed.emit()
 			elif not _wanted.is_empty(): _begin_request()
 			_update_processing()
 	if not is_ready or not presented: return
+	# Do not tick idle particle pools or the shore LOD while the warm-up
+	# temporarily makes hidden meshes visible for their first draw.
+	if ShaderWarmup.covering(_content): return
+	if beach_study: beach_study.finish_warmup()
 	elapsed+=delta
 	for material in _animated: material.set_shader_parameter("study_time",elapsed)
 	_cloud_elapsed+=delta
@@ -443,6 +486,7 @@ func _exit_tree() -> void:
 	if not _requested.is_empty():
 		ResourceLoader.load_threaded_get(_requested)
 		_requested=""
+	_finish_pages()
 	_clear_content()
 
 func prepare_movement() -> void:
@@ -754,6 +798,7 @@ func _material(shader: Shader) -> ShaderMaterial:
 	return material
 
 func _install(loaded: Resource) -> void:
+	original_for_comparison = original_for_comparison and OS.has_feature("editor")
 	var model := loaded.terrain.instantiate() as Node3D
 	var props := loaded.props.instantiate() as Node3D
 	var plants := loaded.vegetation.instantiate() as Node3D
@@ -772,13 +817,16 @@ func _install(loaded: Resource) -> void:
 	screen_layout=Screen.solve(bundle.config,navigation.ground,{})
 	_screen_committed_layout=screen_layout
 	_content=Node3D.new(); _content.name="BeachContent"; add_child(_content)
-	# Covered before the scenes join it: everything below compiles behind the first-use veil.
-	ShaderWarmup.cover(_content, "private_beach")
 	_content.add_child(model); _content.add_child(props); _content.add_child(plants); _content.add_child(grill)
 	var near_rock := props.find_child("Study_NearRock",true,false) as Node3D
 	var authored_rock: Dictionary=bundle.config.study.near_rock
 	near_rock.position+=Vector3(NEAR_ROCK_SPOT.x-float(authored_rock.x),navigation.ground(NEAR_ROCK_SPOT.x,NEAR_ROCK_SPOT.y)-navigation.ground(authored_rock.x,authored_rock.z),NEAR_ROCK_SPOT.y-float(authored_rock.z))
-	var sand := _material(SAND); var water := _material(WATER)
+	var sand := _material(_scene_shader(SAND,"sand"))
+	var water := _material(_scene_shader(WATER,"water"))
+	water.set_meta("beach_water",true)
+	if not original_for_comparison:
+		water.set_meta("layered_water",true)
+		water.set_shader_parameter("limited_sea",low_end)
 	_animated.assign([sand,water])
 	water.set_shader_parameter("wave_slopes",bundle.textures.wave_slopes)
 	water.set_shader_parameter("wave_slope_range",float(bundle.study.wave_slope_range))
@@ -858,7 +906,7 @@ func _install(loaded: Resource) -> void:
 		material.set_shader_parameter("base_color",color); material.set_shader_parameter("surface_roughness",roughness)
 		material.set_shader_parameter("wood_color",bundle.textures.wood_color)
 		return material,navigation.ground)
-	crabs=Crabs.build(_content,navigation.ground)
+	crabs=Crabs.build(_content,navigation.ground) if original_for_comparison else {"nodes":[]}
 	Handheld.Refreshments.add_skewers(handheld,Vector3(GRILL_SPOT.x,navigation.ground(GRILL_SPOT.x,GRILL_SPOT.y)+.955,GRILL_SPOT.y))
 	handheld.sounds={"fizz":_optional_stream("sparkler-fizz.wav"),"pops":["candle-pop-0.wav","candle-pop-1.wav","candle-pop-2.wav"].map(_optional_stream)}
 	for material in _surfaces: material.set_shader_parameter("fire_position",night_props.fire)
@@ -869,8 +917,8 @@ func _install(loaded: Resource) -> void:
 		return material)
 	var sea := MeshInstance3D.new(); sea.name="Beach_Water"
 	sea.mesh=Water.mesh(bundle.config); sea.material_override=water; _content.add_child(sea)
-	_sky_material=ShaderMaterial.new(); _sky_material.shader=SKY
-	backdrop_material=ShaderMaterial.new(); backdrop_material.shader=BACKDROP
+	_sky_material=ShaderMaterial.new(); _sky_material.shader=_scene_shader(SKY,"time_sky")
+	backdrop_material=ShaderMaterial.new(); backdrop_material.shader=_scene_shader(BACKDROP,"time_backdrop")
 	_cloud_image=Image.create_from_data(bundle.cloud_width,bundle.cloud_height,false,Image.FORMAT_R8,bundle.cloud_data)
 	for material in [water,_sky_material,backdrop_material]:
 		material.set_shader_parameter("cloud_coverage",bundle.textures.cloud_coverage)
@@ -910,6 +958,7 @@ func _install(loaded: Resource) -> void:
 	_halo.material_override=halo_material; _content.add_child(_halo)
 	for material in _surfaces: _shadow.bind(material)
 	_shadow.bind_receiver(sand)
+	if not original_for_comparison: _shadow.bind_receiver(water)
 	_sync_screen_casters()
 	var eye := _viewer_eye()
 	_shadow.focus=Vector3(roundf(eye.x),navigation.ground(eye.x,eye.z)+.5,roundf(eye.z))
@@ -922,8 +971,24 @@ func _install(loaded: Resource) -> void:
 	_sun.look_at(-_vector(bundle.layout.sun_direction),Vector3.UP)
 	_sun.light_color=Color(1,.94,.85); _sun.shadow_enabled=false
 	is_ready=true; visible=presented
+	if not original_for_comparison:
+		var experience := load(EXPERIENCE) as GDScript
+		if experience and experience.can_instantiate():
+			beach_study = experience.new()
+			beach_study.setup(self)
+			beach_study.set_enabled(true)
+		if not beach_study or not beach_study.active:
+			_clear_content()
+			error="Private beach materials unavailable"
+			return
 	_apply_lighting()
 	_apply_quality()
+	# Capture final layer masks and final shader overrides, not the source
+	# meshes' masks before the replacement foliage and beach are installed.
+	if beach_study:
+		beach_study.prepare_warmup()
+		ShaderWarmup.cover(_content,WARM_KEY,true)
+		if not ShaderWarmup.covering(_content): beach_study.finish_warmup()
 	_update_processing()
 
 func _add_center_chair(props: Node3D,model_chair: Array,ground_at: RefCounted) -> void:
@@ -960,6 +1025,24 @@ func set_low_end(value: bool) -> void:
 	low_end=value
 	if is_ready: _apply_quality()
 
+func _scene_shader(current: Shader, reference: String) -> Shader:
+	if not original_for_comparison: return current
+	var suffix := "_low" if low_end and reference in ["sand","water"] else ""
+	return load("res://shaders/private_beach/%s%s.gdshader"%[reference,suffix])
+
+func _compare_offline(probe: Dictionary) -> void:
+	if beach_study and beach_study.active: beach_study.set_enabled(false)
+	var layer := load(LAYERED) as GDScript
+	if not layer or not layer.can_instantiate(): return
+	layer.apply_variant(self,probe)
+	if not probe.get("v3",false) or not _content.has_node("LayeredBeach"): return
+	if not beach_study:
+		var experience := load(EXPERIENCE) as GDScript
+		if not experience or not experience.can_instantiate(): return
+		beach_study = experience.new()
+		beach_study.setup(self)
+	beach_study.set_enabled(true)
+
 var _probe_hidden: Array[Node3D] = []
 ## Debug A/B only (perf_tune beach_probe): hides node patterns and overrides shader
 ## parameters until the next probe; nothing is saved. Prints the scene inventory.
@@ -968,6 +1051,11 @@ func debug_probe(probe: Dictionary) -> void:
 	for node in _probe_hidden:
 		if is_instance_valid(node): node.visible=true
 	_probe_hidden.clear()
+	if probe.has("v3") and OS.is_debug_build():
+		probe = probe.duplicate()
+		probe.layered = bool(probe.v3) or bool(probe.get("layered", false))
+	if probe.has("layered") and original_for_comparison and OS.has_feature("editor"):
+		_compare_offline(probe)
 	for pattern in probe.get("hide",[]):
 		for node in _content.find_children(str(pattern),"Node3D",true,false):
 			if node.visible: node.visible=false; _probe_hidden.append(node)
@@ -1026,7 +1114,12 @@ static func sorted_triangles(source: Mesh,eye: Vector3,direction: int) -> ArrayM
 	return result
 
 func _apply_quality() -> void:
-	for material in _surfaces: material.set_shader_parameter("moving_shadow_enabled",not low_end)
+	if beach_study and beach_study.active:
+		beach_study.sand._surface.set_shader_parameter("limited",low_end)
+		beach_study.hills._material.set_shader_parameter("simple_stone",low_end)
+	for material in _surfaces:
+		material.set_shader_parameter("moving_shadow_enabled",not low_end)
+		if material.has_meta("layered_water"): material.set_shader_parameter("limited_sea", low_end)
 	for material in _surfaces+[backdrop_material]:
 		if material: material.shader=quality_shader(material.shader,low_end)
 
@@ -1130,7 +1223,7 @@ func _sky_materials() -> Array:
 	# Sky, its mesh backdrop and water reflections read one cloud and body state.
 	var result: Array=[_sky_material,backdrop_material]
 	for material in _animated:
-		if quality_shader(material.shader,false)==WATER: result.append(material)
+		if material.has_meta("beach_water") or material.has_meta("layered_water"): result.append(material)
 	return result
 
 func _apply_cloud_light() -> void:

@@ -37,6 +37,7 @@ internal class Mp4PlaybackSource(private val origin: StreamSource, val layout: M
     @Volatile private var closed = false
     init { require(origin.size == layout.originalSize) }
     val cloud get() = origin is CloudStreamSource
+    val cloudProvider get() = (origin as? CloudStreamSource)?.provider
     fun forkOrigin(): StreamSource? = origin.fork()
     fun stats() = transport.stats()
     override fun readSnapshot() = origin.readSnapshot() + transport.readSnapshot().mapKeys {"view_"+it.key}

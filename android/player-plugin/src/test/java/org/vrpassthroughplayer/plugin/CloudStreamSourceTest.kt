@@ -333,6 +333,35 @@ class CloudStreamSourceTest {
         }
     }
 
+    @Test fun addressLookupTheNetworkFailedIsAskedAgainAfterAWait() {
+        // name resolution failed while fetching the download address; both tries took 7 ms together.
+        val waits=CloudStreamSource.LINK_RETRY_WAITS_MS
+        CloudStreamSource.LINK_RETRY_WAITS_MS=longArrayOf(30,60)
+        // ZFJGBEHZ: the download server reset the connection twice within 433 ms on the first read.
+        for((at,expected) in listOf("link:dns" to 4,"link:refused" to 4,"link:provider" to 2,"proxy:reset" to 4,"proxy:refused" to 4,"proxy:timeout" to 2,"link:reset" to 2)) {
+            val step=at.substringBefore(':');val error=at.substringAfter(':')
+            val requests=AtomicInteger();val times=java.util.concurrent.ConcurrentLinkedQueue<Long>()
+            val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+            upstream.createContext("/file") { exchange ->
+                requests.incrementAndGet();times.add(System.nanoTime())
+                exchange.responseHeaders.add("X-Thru3D-Read-Step",step);exchange.responseHeaders.add("X-Thru3D-Read-Error",error)
+                exchange.sendResponseHeaders(502,0);exchange.close()
+            }
+            upstream.start()
+            try {
+                CloudStreamSource(10,{CloudLink("http://127.0.0.1:${upstream.address.port}/file") {emptyMap()}},::localConnection).use { source ->
+                    source.open().use { reader ->
+                        try {reader.read(0,ByteArray(10),10);fail("Persistent lookup failure accepted")}
+                        catch(failure: PlaybackFailureException){assertEquals(502,failure.failure.httpStatus)}
+                    }
+                }
+                assertEquals(at,expected,requests.get())
+                if(expected==4) { val at=times.toList();assertTrue(at[2]-at[1]>=25_000_000L && at[3]-at[2]>=55_000_000L) }
+            } finally {upstream.stop(0)}
+        }
+        CloudStreamSource.LINK_RETRY_WAITS_MS=waits
+    }
+
     @Test fun persistentGatewayFailureStopsAfterOneRetryAndKeepsItsStatus() {
         val requests=AtomicInteger()
         val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
@@ -384,7 +413,8 @@ class CloudStreamSourceTest {
             assertEquals("quark",cloud.getString("provider"))
             assertEquals("link",cloud.getString("step")); assertEquals("dns",cloud.getString("error"))
             assertEquals("43010",cloud.getString("provider_code"))
-            assertEquals(2,cloud.getInt("attempts")); assertTrue(cloud.getBoolean("from_start"))
+            // The first try, the gateway retry, and two waited retries for a lookup the network failed.
+            assertEquals(4,cloud.getInt("attempts")); assertTrue(cloud.getBoolean("from_start"))
             assertTrue(cloud.getLong("elapsed_ms") in 0..5000)
             assertTrue(cloud.getInt("sources_ok")>=1); assertTrue(cloud.getLong("since_ok_s") in 0..60)
             val odd=failure("/odd").cloud!!

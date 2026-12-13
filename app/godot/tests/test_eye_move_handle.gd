@@ -160,6 +160,51 @@ func run() -> void:
 		check(app._book_waving(), "With hands that point themselves the wave is as before")
 		app.gaze_pinch._gaze_reported = true
 		app.book.active = false; library.visible = true
+	# A picture-in-picture window: the dot is under its bar, and only while the bar shows.
+	library.visible = false
+	app.video.pip.set_count(1, app.head)
+	var small: Node3D = app.video.pip.windows[1]
+	small.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.6, -1.5))
+	app.aim = [EYE, Vector3.RIGHT]
+	app._update_pip_input(); app._update_eye_move_handle()
+	check(not small.controls and not dot.visible, "A small window at rest has no dot under it")
+	app.aim = toward(small.global_position)
+	app._update_pip_input(); small.hover_since = Time.get_ticks_msec() - 500
+	app._update_pip_input(); app._update_eye_move_handle()
+	check(small.controls and dot.visible and dot.menu == small, "Looked at, its bar shows and the dot with it (controls %s, dot %s)" % [small.controls, dot.visible])
+	var under: Vector3 = small.to_local(dot.global_position)
+	check(under.y < -small.size.y / 2 - 0.125 and is_zero_approx(under.x), "under the middle of the bar (%s)" % under)
+	app.aim = toward(dot.global_position)
+	app._update_pip_input(); app._update_eye_move_handle()
+	check(small.controls and dot.hovered("right_hand"), "The eyes on the dot keep the bar and light the dot")
+	var small_before: Vector3 = small.global_position
+	app.hand_pointers["right_hand"].down = true; app.hand_pointers["right_hand"].ray = app.aim
+	app._dispatch_hand_input({"right_hand": {"pressed": true, "down": true, "source": "hand", "tracked": true}})
+	check(app.video.pip.movement.capture.get("dot", false) and app.interface_move.capture.is_empty(), "A pinch on it takes hold of the window")
+	var swung: Vector3 = (app.aim[1] as Vector3).rotated(Vector3.UP, deg_to_rad(-20))
+	for step in 10:
+		app.aim = [EYE, (app.aim[1] as Vector3).slerp(swung, (step + 1) / 10.0).normalized()]
+		app.hand_pointers["right_hand"].ray = app.aim
+		app._update_pip_input(); app._update_eye_move_handle()
+	check(small.global_position.x > small_before.x + 0.3, "The window follows the hand's ray (%s -> %s)" % [small_before, small.global_position])
+	check(dot.visible and dot.held and dot.global_position.distance_to(small.to_global(dot.local)) < 0.001, "and the dot goes with it")
+	app.hand_pointers["right_hand"].down = false
+	app._update_eye_move_handle()
+	check(app.video.pip.movement.capture.is_empty() and not dot.held, "Opening the pinch ends the move (%s, held %s)" % [app.video.pip.movement.capture.keys(), dot.held])
+	app.aim = [EYE, Vector3.LEFT]
+	app._update_pip_input(); small.last_hover = Time.get_ticks_msec() - 1000
+	app._update_pip_input(); app._update_eye_move_handle()
+	check(not small.controls and not dot.visible, "The eyes away, the bar goes and the dot with it (controls %s, dot %s)" % [small.controls, dot.visible])
+	# A controller has its grip: no dot under the bar it shows.
+	app.gaze_pinch._driving = {}; app.gaze_pinch._gaze_reported = false
+	app.aim = toward(small.global_position)
+	app._update_pip_input(); small.hover_since = Time.get_ticks_msec() - 500
+	app._update_pip_input(); app._update_eye_move_handle()
+	check(small.controls and not dot.visible, "A controller's ray shows the bar without a dot (controls %s)" % small.controls)
+	app.gaze_pinch._driving = {"left_hand": true, "right_hand": true}; app.gaze_pinch._gaze_reported = true
+	app.video.pip.clear()
+	library.visible = true; app.aim = [EYE, Vector3.RIGHT]
+	app._update_eye_move_handle()
 	library.set_meta("space_locked", true)
 	app._update_eye_move_handle()
 	check(not dot.visible, "A panel locked in place has no dot")

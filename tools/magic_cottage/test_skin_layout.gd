@@ -32,6 +32,7 @@ func run() -> void:
 		w.set_style(style)
 		check(w.style == style, "Missing skin " + style)
 		check(w.has_landscape and w.models.has_node("Landscape"), "Full scenery in " + style)
+		check_motion(style)
 		for pane in w.sky_panes:
 			check(pane.visible == (style == ""), "Window visibility after switching to " + style)
 		for part in ["Planter", "Jug"]:
@@ -51,6 +52,44 @@ func run() -> void:
 	w.free()
 	print("SKIN LAYOUT checks ", checks, " failures ", errors)
 	quit(1 if errors else 0)
+
+func check_motion(style: String) -> void:
+	if style.is_empty():
+		check(not w.outdoor_motion and w.moving_materials.is_empty(), "No stale landscape animation in the observatory")
+		return
+	var landscape := w.models.get_node("Landscape") as MeshInstance3D
+	check(landscape.mesh.get_surface_count() == 2 and w.outdoor_motion != null, style + " requires one moving batch")
+	if w.outdoor_motion == null: return
+	var expected := 2
+	if style == "desert_tent": expected = 3
+	if style == "sun_temple": expected = 5
+	check(w.vista != null and w.has_relief,style + " missing environment")
+	check(w.moving_materials.size() == expected, style + " indoor effects")
+	check(w.outdoor_motion != landscape.mesh.surface_get_material(1), style + " local clock")
+	var start := w.outdoor_time
+	w.visible = false
+	w.tick(.12,0,null)
+	check(w.outdoor_time == start, style + " clock hidden")
+	w.visible = true
+	w.tick(.5,0,null)
+	check(is_equal_approx(w.outdoor_time-start,.5), style + " idle motion")
+	w.set_film(true)
+	w.tick(.1,0,null)
+	check(w.outdoor_activity < 1. and w.outdoor_activity > .32 and w.outdoor_time>start+.5, style + " smooth handoff")
+	w.tick(2.,0,null)
+	start = w.outdoor_time
+	w.tick(1.,0,null)
+	check(is_equal_approx(w.outdoor_time-start,.558), style + " film speed")
+	w.fade_lights(.25,2.)
+	for mat in w.moving_materials:
+		check(is_equal_approx(mat.get_shader_parameter("scene_time"), w.outdoor_time), style + " shared time")
+		check(is_equal_approx(mat.get_shader_parameter("activity"),.32), style + " film activity")
+		var light: Vector3 = mat.get_shader_parameter("room_light")
+		check(light.is_equal_approx(Vector3.ONE*pow(w.brightness*.25,1.23)), style + " follows room light")
+	w.set_film(false)
+	w.fade_lights(1.,2.)
+	w.tick(2.,0,null)
+	check(w.outdoor_activity == 1., style + " activity restored")
 
 func ray(point: Vector3) -> Array:
 	return [POSE.origin, (w.room.to_global(point) - POSE.origin).normalized()]

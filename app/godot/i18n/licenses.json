@@ -115,6 +115,14 @@
     ]
   },
   {
+    "id": "david-depth-base",
+    "name": "Microsoft DAViD Depth Base",
+    "license": "MIT",
+    "assets": [
+      "player-licenses/david.txt"
+    ]
+  },
+  {
     "id": "zipdepth",
     "name": "ZipDepth",
     "license": "MIT",

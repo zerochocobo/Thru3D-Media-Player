@@ -18,6 +18,10 @@ internal object StorageDocumentReadPolicy {
     fun providerFailure(error: Throwable): Boolean = error is StorageProviderUnavailable ||
         error is FileNotFoundException && error.message.orEmpty().startsWith("Failed opening content provider:")
 
+    @Volatile var RESTART_WAITS_MS = longArrayOf(500, 1500)
+    /** Called with the wait after which a restarted provider answered. */
+    @Volatile var restarted: (Long) -> Unit = {}
+
     fun <T> open(uri: String, normal: () -> T, direct: () -> T): T {
         try { return normal() }
         catch (initial: FileNotFoundException) {
@@ -25,11 +29,16 @@ internal object StorageDocumentReadPolicy {
                     StorageDocumentPolicy.parse(uri).document.path.isNotEmpty()
                 }.getOrDefault(false)) throw initial
             // One alternate read-only RPC, same URI/grant. Never guess a filesystem path.
-            try { return direct() }
-            catch (error: Exception) {
-                if (error !== initial) error.addSuppressed(initial)
-                throw error
+            var last: Exception = try { return direct() } catch (error: Exception) { error }
+            // The provider's process died (DeadObjectException 6 ms
+            // after the first failure). Android starts it again; ask once it has had time to.
+            for (wait in RESTART_WAITS_MS) {
+                if (!providerFailure(last)) break
+                try { Thread.sleep(wait) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
+                last = try { return normal().also { restarted(wait) } } catch (error: Exception) { error }
             }
+            if (last !== initial) last.addSuppressed(initial)
+            throw last
         }
     }
 }
@@ -60,6 +69,7 @@ internal object StorageDocumentReader {
         if (PlaybackPrivacy.diagnostics) android.util.Log.i("ThruStorage", "document_open stage=$stage" +
             (error?.let { " error=${it.javaClass.simpleName} cause=${it.cause?.javaClass?.simpleName ?: "none"}" } ?: ""))
     }
+    init { StorageDocumentReadPolicy.restarted = { wait -> trace("restart_succeeded_after_${wait}ms") } }
     private fun <T> observed(route: String, action: () -> T): T {
         if (route == "direct") trace("direct_start")
         try {

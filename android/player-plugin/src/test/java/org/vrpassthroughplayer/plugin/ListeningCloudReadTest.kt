@@ -75,6 +75,51 @@ class ListeningCloudReadTest {
             at+=n
         }
     }
+    @Test fun clipProbesAndPlaybackShare115SlotsWithIndependentLifetimes() {
+        val cdn = Cdn()
+        LocalStreamServer().use { server ->
+            val origin = cdn.source().apply { provider = CloudDrive.OPEN115 }
+            val playback = server.publish(origin, "vr180.mp4")
+            fun range(url: String, start: Long) {
+                val connection = URI(url).toURL().openConnection() as HttpURLConnection
+                try {
+                    connection.setRequestProperty("Range", "bytes=$start-${start + 4095}")
+                    assertEquals(206, connection.responseCode)
+                    val bytes = connection.inputStream.use { it.readBytes() }
+                    assertEquals(4096, bytes.size)
+                    bytes.forEachIndexed { i, byte -> assertEquals(((start + i) % 251).toByte(), byte) }
+                } finally { connection.disconnect() }
+            }
+            range(playback, 600_000_000)
+            // Playback paused: a previously opened body is still holding a slot.
+            val paused = origin.open()
+            verify(paused, 590_000_000)
+            assertTrue(cdn.active.get() > 0)
+            val clip = checkNotNull(server.retainClip(playback))
+            assertNotEquals(clip, playback)
+            assertTrue(origin.sharedReadAheadActive)
+            range(clip, 0)
+            range(clip, cdn.size - 4096)
+            verify(paused, 590_004_096)
+            paused.close()
+            range(playback, 600_004_096)
+            range(clip, 573_564_408)
+            server.revoke(clip)
+            assertNull(server.retainClip(clip))
+            range(playback, 600_008_192)
+            val second = checkNotNull(server.retainClip(playback))
+            server.revoke(playback)
+            range(second, 573_568_504)
+            server.revoke(second)
+            assertEquals(0, cdn.active.get())
+            assertTrue(cdn.peak.get() <= 2)
+            assertEquals(0, cdn.rejected.get())
+            assertEquals(1, cdn.resolutions.get())
+            val other = cdn.source().apply { provider = CloudDrive.BAIDU }
+            assertNull(server.retainClip(server.publish(other, "other.mp4")))
+            assertFalse(other.sharedReadAheadActive)
+        }
+    }
     @Test fun activationRetiresExistingPlaybackAndParkedBodiesBeforeAsrConnects() {
         val cdn=Cdn();val meter=TransferMeter()
         cdn.source().use { origin ->

@@ -94,6 +94,10 @@ internal data class PlaybackFailure(
                 cloud?.reason == "cloud_file_changed" -> "file_changed"
                 // History opens of a folder the provider can only address by its listed ID.
                 cloud?.reason in setOf("cloud_location_expired", "cloud_page_expired") -> "location_expired"
+                server?.code == "Server unavailable" && server.transportError.isNotEmpty() ->
+                    when (MediaServerConnectTrace.transportCategory(server.transportError)) {
+                        "TIMEOUT" -> "server_timeout"; "DNS" -> "host_not_found"; "TLS" -> "tls_failed"; else -> "connection_failed"
+                    }
                 server?.code == "Server does not support seeking" -> "range_unsupported"
                 server?.code == "Invalid byte range" -> "invalid_range"
                 server?.code == "Invalid media response" -> "not_media"

@@ -18,6 +18,8 @@ const FAVORITE_FOLDER := 12309
 const RETURN_HOME := 12310
 const UNDO := 12311
 const RESET := 12312
+const REVEAL := 12313
+var revealed := false
 const KEY := 12400
 const DIRECTORY_ROW := 12600
 const REMOVE_ROW := 12700
@@ -385,6 +387,7 @@ func _source_chip(row: Dictionary, centre: Vector2, parent: Node3D) -> void:
 
 func open_password(value: String, callback: Callable = Callable()) -> void:
 	if not store: return
+	revealed = not store.busy and menu.show_typed_passwords()
 	if store.busy: modal = "password"; menu.refresh(); return
 	menu.choices.reset(); menu._drag.clear(); menu._fling = 0.0; menu._hover.clear()
 	modal = "password"; operation = value; stage = "new" if value == "enable" else "verify"
@@ -392,6 +395,7 @@ func open_password(value: String, callback: Callable = Callable()) -> void:
 	menu.refresh()
 
 func close() -> void:
+	revealed = false
 	modal = ""; text = ""; first = ""; batch.clear(); after_unlock = Callable(); menu.refresh()
 
 func poll() -> void:
@@ -430,6 +434,7 @@ func _submit() -> void:
 	if stage == "new":
 		if text.length() != 4: message = "Use a 4-digit PIN"; menu.refresh(); return
 		first = text; text = ""; stage = "confirm"; menu.refresh(); return
+	revealed = false
 	if stage == "confirm" and first != text:
 		message = "Passwords do not match"; text = ""; first = ""; stage = "new"; menu.refresh(); return
 	var password := text; text = ""; first = ""; message = ""
@@ -513,6 +518,7 @@ func action(id: int) -> bool:
 	if modal == "password":
 		if store.busy: return true
 		if id == SUBMIT: _submit()
+		elif id == REVEAL: revealed = not revealed; menu.refresh()
 		elif id == ERASE: text = text.left(-1); menu.refresh()
 		elif id == SHIFT: shift = not shift; menu.refresh()
 		elif id == SYMBOLS: symbols = not symbols; menu.refresh()
@@ -602,8 +608,9 @@ func draw() -> void:
 	if stage in ["new", "confirm"]: title_text += " · " + ("2/2" if stage == "confirm" else "1/2")
 	menu._label(title_text, Vector3(0, 0.46, 0.004), 26)
 	var dots := PackedStringArray()
-	for i in 4: dots.append("●" if i < text.length() else "○")
+	for i in 4: dots.append((text[i] if revealed else "●") if i < text.length() else "○")
 	menu._label(" ".join(dots), Vector3(0, 0.34, 0.004), 24)
+	menu.password_button(REVEAL, Vector2(0.19, 0.34), 0.08, revealed, not store.busy)
 	for digit in range(1, 10):
 		menu._button(KEY + digit, str(digit), Vector2(-0.17 + ((digit - 1) % 3) * 0.17, 0.18 - ((digit - 1) / 3) * 0.12), Vector2(0.14, 0.10), not store.busy and text.length() < 4)
 	menu._button(KEY, "0", Vector2(0, -0.18), Vector2(0.14, 0.10), not store.busy and text.length() < 4)
