@@ -1,6 +1,7 @@
 extends Node3D
 
 signal session_control_requested(operation: String)
+signal cinema_tilt_requested(degrees: int)
 signal scenery_requested
 signal placement_changed
 signal composition_changed
@@ -30,17 +31,24 @@ const SCENERY := -1005
 const SCENE_SETTINGS := -1006
 ## Last on the right while the viewer is decorating: steps out of it.
 const DECOR_EXIT := -1007
-## In the viewer's own scene the movement button opens these, counted down from SCENE_STANCE:
-## three ways to watch in place, two ways to move, and making this spot the scene's entry point.
+const CINEMA_SEATS := -1008
+const SEAT_POSTURE := -1009
+## Shared items. A built-in seat offers postures and a reset. Imported
+## scenes have their own landing, movement and saved entry instead.
 const SCENE_STANCE := -1010
-const SCENE_STANCES := [["stand", "standing", "Stand"], ["sit", "seated", "Sit"], ["lie", "lying", "Lie down"],
-	["walk", "walking", "Free movement"], ["fly", "fly", "Fly"], ["entry", "entry_point", "Set as entry point"]]
+const SCENE_STANCES := [["stand", "standing", "Stand"], ["sit", "seated", "Sit"], ["recline", "reclining", "Recline"],
+	["lie", "lying", "Lie down"], ["walk", "walking", "Free movement"], ["fly", "fly", "Fly"],
+	["entry", "entry_point", "Set as entry point"], ["recenter", "recenter", "Recenter seat"]]
+const SEAT_CHOICES := [1, 2, 3, 7]
 var _scene_stances_open := false
 ## Resting the ray on the passthrough button lays its modes out beneath it; choosing one only
 ## decides what the button does next. Redraw draws a new window at once.
 const PASSTHROUGH_FULL := -1020
 const PASSTHROUGH_WINDOW := -1021
 const PASSTHROUGH_REDRAW := -1022
+const EYE_SWITCH := -1023
+const VIEW_TILT := -1025 # The next target belongs to the reset button.
+var _tilt_fields := preload("res://scripts/choice_fields.gd").new(self, VIEW_TILT)
 const PASSTHROUGH_CHOICES := [PASSTHROUGH_FULL, PASSTHROUGH_WINDOW, PASSTHROUGH_REDRAW]
 const PASSTHROUGH_DWELL_MS := 450
 const PASSTHROUGH_GRACE_MS := 600
@@ -280,6 +288,8 @@ func project_pointer(origin: Vector3, direction: Vector3, plane: Transform3D, mo
 
 func _init() -> void:
 	add_child(app_actions)
+	_tilt_fields.previewed.connect(_tilt_changed)
+	_tilt_fields.changed.connect(_tilt_changed)
 
 func _ready() -> void:
 	_connect_theme()
@@ -345,6 +355,7 @@ func dismiss() -> void:
 
 func clear_pointer_visuals() -> void:
 	app_actions.reset()
+	if footer_captured(): _tilt_fields.reset()
 	_hover.clear()
 	_hide_tooltip()
 	for pointer in _pointers.values():
@@ -540,11 +551,12 @@ func grab_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if not visible:
 		return
+	_tilt_fields.update(hand, origin, direction, tracked)
 	# One button hit test per hand: the quick controls and the pointer share it, unless the quick
 	# controls just rebuilt the buttons.
 	var button_hit := _gaze_button_hit(hand, origin, direction) if tracked else {}
 	var action_generation := _buttons_generation
-	app_actions.update(hand, button_hit, tracked)
+	_update_app_actions(hand, button_hit, tracked)
 	if action_generation != _buttons_generation and tracked: button_hit = _gaze_button_hit(hand, origin, direction)
 	if music_quick:
 		var generation := _buttons_generation
@@ -626,7 +638,25 @@ func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool
 
 func cancel_pointer(hand: String) -> void:
 	app_actions.cancel_hand(hand)
+	_tilt_fields.cancel(hand)
 	update_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
+
+func footer_captured(hand: String = "") -> bool:
+	return not _tilt_fields.capture.is_empty() and (hand.is_empty() or _tilt_fields.capture.hand == hand)
+
+func _release_footer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	app_actions.release(hand)
+	_tilt_fields.release(hand, origin, direction, tracked)
+
+func _update_app_actions(hand: String, hit: Dictionary, tracked: bool) -> void:
+	app_actions.update(hand, hit, tracked)
+	if app_actions.expanded: _close_tilt_panel()
+
+## Status, passthrough and tilt all use the same space below the footer.
+func _close_tilt_panel() -> void:
+	if _tilt_fields.targets.is_empty(): return
+	_scene_stances_open = false
+	refresh_session_controls(true)
 
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	# Recompute at trigger time. A stale hover or the other hand cannot click.
@@ -644,22 +674,44 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 
 func _activate_hit(hit: Dictionary) -> void:
 	if not hit.get("enabled", true): return
-	if app_actions.activate(int(hit.target), str(hit.get("hand", ""))): return
+	if _tilt_fields.targets.has(int(hit.target)):
+		_tilt_fields.press_hit(str(hit.hand), hit)
+		return
+	if app_actions.activate(int(hit.target), str(hit.get("hand", ""))):
+		if app_actions.expanded: _close_tilt_panel()
+		return
 	if music_quick and music_quick.activate(int(hit.target)): return
 	if _activate_footer(int(hit.target)): return
 	_activate(int(hit.target))
 
 func _activate_footer(target: int) -> bool:
+	if target == EYE_SWITCH:
+		session_control_requested.emit("toggle_eye_pointing")
+		return true
 	if target == SCENERY:
 		scenery_requested.emit(); return true
 	if target == SCENE_SETTINGS:
 		session_control_requested.emit("scene_settings"); return true
+	if target == CINEMA_SEATS:
+		session_control_requested.emit("cinema_seats"); return true
 	if target == DECOR_EXIT:
 		session_control_requested.emit("decor_exit")
 		refresh_session_controls(true)
 		return true
+	if target == SEAT_POSTURE:
+		_scene_stances_open = not _scene_stances_open
+		if _scene_stances_open and _footer_state.get("cinema_tilt") != null:
+			if app_actions.expanded: app_actions.reset()
+			_passthrough_choices_open = false
+			_passthrough_hover_since = -1
+		refresh_session_controls(true)
+		return true
 	if _scene_stance_target(target):
-		session_control_requested.emit("scene_" + str(SCENE_STANCES[SCENE_STANCE - target][0]))
+		var index := SCENE_STANCE - target
+		var seated := not str(_session_controls().get("seat_posture","")).is_empty()
+		if seated and index not in SEAT_CHOICES: return true
+		_scene_stances_open = false
+		session_control_requested.emit(("seat_" if seated else "scene_") + str(SCENE_STANCES[index][0]))
 		refresh_session_controls(true)
 		return true
 	if target in PASSTHROUGH_CHOICES:
@@ -693,6 +745,8 @@ func _sync_passthrough_choices() -> void:
 		if button.is_empty() or not button[0].enabled: _passthrough_hover_since = -1; return
 		if _passthrough_hover_since < 0: _passthrough_hover_since = now
 		if now - _passthrough_hover_since >= PASSTHROUGH_DWELL_MS:
+			if footer_captured(): return
+			if not _tilt_fields.targets.is_empty(): _scene_stances_open = false
 			_passthrough_choices_open = true; _passthrough_left_at = -1
 			refresh_session_controls(true)
 		return
@@ -949,9 +1003,12 @@ func refresh_session_controls(force: bool = false) -> void:
 	if not force and state == _footer_state: return
 	_footer_state = state.duplicate()
 	for index in range(_buttons.size() - 1, -1, -1):
-		if _buttons[index].target in [FOLLOW, TEMP_PASSTHROUGH, FREE_MOVEMENT, CINEMA_LIGHTS, SCENERY, SCENE_SETTINGS, DECOR_EXIT, app_actions.STATUS] or _buttons[index].target in PASSTHROUGH_CHOICES or _scene_stance_target(_buttons[index].target):
+		var target: int = _buttons[index].target
+		if target in [EYE_SWITCH, FOLLOW, TEMP_PASSTHROUGH, FREE_MOVEMENT, SEAT_POSTURE, CINEMA_LIGHTS, CINEMA_SEATS, SCENERY, SCENE_SETTINGS, DECOR_EXIT, app_actions.STATUS] \
+				or target in PASSTHROUGH_CHOICES or _scene_stance_target(target) or _tilt_fields.targets.has(target):
 			_buttons[index].node.free()
 			_buttons.remove_at(index)
+	_tilt_fields.begin("tilt" if _scene_stances_open and state.get("cinema_tilt") != null else "")
 	var show_passthrough: bool = state.get("passthrough_visible", false)
 	# Status is the anchor. Optional controls never shift it or the scenery entry.
 	var left := _footer_centre.x - STATUS_WIDTH * 0.5 - FOOTER_GAP - 2 * (FOOTER_DIAMETER + FOOTER_GAP)
@@ -967,11 +1024,9 @@ func refresh_session_controls(force: bool = false) -> void:
 	if _buttons.back().enabled and state.get("new_scenery", false):
 		_scene_notice_dot(scenery_button, Vector3(.074, .030, .009))
 	_buttons.back().node.material_override.set_shader_parameter("corner_radius", FOOTER_DIAMETER * .5)
-	# Whatever else stands to the right of Scene takes two places; this one comes after them.
-	if state.get("decorating", false):
-		var taken := 2 if state.get("cinema_visible", false) or not str(state.get("scene_move", "")).is_empty() else 0
-		_footer_button(DECOR_EXIT, "decor_exit", Vector2(scene_centre.x + .09 + FOOTER_GAP + FOOTER_DIAMETER * .5 + taken * (FOOTER_DIAMETER + FOOTER_GAP), _footer_centre.y),
-			true, true, I18n.t("Exit decorating"))
+	var posture := str(state.get("seat_posture",""))
+	var movement := str(state.get("scene_move",""))
+	if posture.is_empty() and movement.is_empty(): _scene_stances_open = false
 	if state.get("cinema_visible", false):
 		# Keep cinema controls beside Scene, clear of the music entry on the left.
 		var cinema_left:=scene_centre.x+.09+FOOTER_GAP
@@ -983,10 +1038,23 @@ func refresh_session_controls(force: bool = false) -> void:
 		var seat_return: bool = state.get("cinema_seat_return",false)
 		_footer_button(FREE_MOVEMENT,str(state.get("cinema_return_icon","seated")) if seat_return else "standing",Vector2(cinema_left+pitch+FOOTER_DIAMETER*.5,_footer_centre.y),
 			state.get("cinema_moving",false) and not seat_return,true,I18n.t(str(state.get("cinema_return_tip","Return to seat")) if seat_return else "Free movement"))
-	elif not str(state.get("scene_move","")).is_empty():
+		if state.get("cinema_seats", false):
+			var tip := I18n.t("Halls & seats")
+			var start := cinema_left + pitch*2
+			if state.get("decorating", false):
+				# Keep space for the adjacent exit control while decorating.
+				_footer_button(CINEMA_SEATS, "cinema_seats", Vector2(start+FOOTER_DIAMETER*.5,_footer_centre.y),false,true,tip)
+			else:
+				var width := maxf(.19, text_width(tip,TEXT_BODY)+.085)
+				_button(CINEMA_SEATS,tip,Vector2(start+width*.5,_footer_centre.y),Vector2(width,FOOTER_DIAMETER))
+				var seat: Dictionary = _buttons.back()
+				seat.node.material_override.set_shader_parameter("corner_radius",FOOTER_DIAMETER*.5)
+				seat.node.get_child(0).position.x = .025
+				seat.caption_grown = true
+				_icon("cinema_seats",Vector3(.042-width*.5,0,.006),.039,seat.foreground,seat.node)
+	elif not movement.is_empty():
 		# The viewer's own scene shows what the viewer is doing there; pressing it lays the choices
 		# out in a row beneath: every one a single press, none hidden behind another.
-		var movement:=str(state.scene_move)
 		var chosen:=SCENE_STANCES.filter(func(item): return item[0]==movement)
 		var anchor:=Vector2(scene_centre.x+.09+FOOTER_GAP+FOOTER_DIAMETER*.5,_footer_centre.y)
 		_footer_button(FREE_MOVEMENT,str(chosen[0][1]) if not chosen.is_empty() else "standing",anchor,_scene_stances_open,true,
@@ -996,19 +1064,43 @@ func refresh_session_controls(force: bool = false) -> void:
 		if _scene_stances_open:
 			var pitch:=FOOTER_DIAMETER+FOOTER_GAP
 			# A rule in a wider gap sets the postures, the ways of moving and the entry point apart.
-			var x:=anchor.x-pitch*4.0-FOOTER_GAP*4.0
-			for index in SCENE_STANCES.size():
-				var grouped:=index in [3,5]
+			var x:=anchor.x-pitch*5.0-FOOTER_GAP*4.0
+			for index in SCENE_STANCES.size()-1:
+				var grouped:=index in [4,6]
 				if grouped: x+=FOOTER_GAP*2.0
 				var item: Array=SCENE_STANCES[index]
 				_footer_button(SCENE_STANCE-index,str(item[1]),Vector2(x,_footer_centre.y-pitch),item[0]==movement,true,I18n.t(str(item[2])))
 				if grouped: _buttons.back().node.add_child(_quad(Vector2(.003,FOOTER_DIAMETER*.6),Vector3(-pitch*.5-FOOTER_GAP,0,0),UiTheme.color("divider"),11))
 				x+=pitch
 	else:
-		_scene_stances_open=false
-		# The attic has no ways of moving: its settings take the first place beside Scene.
 		if state.get("attic_settings",false):
 			_footer_button(SCENE_SETTINGS,"adjust",Vector2(scene_centre.x+.09+FOOTER_GAP+FOOTER_DIAMETER*.5,_footer_centre.y),false,true,I18n.t("Scene settings"))
+	# Append to the actual right edge, including the localised hall picker.
+	if not posture.is_empty():
+		var pitch := FOOTER_DIAMETER + FOOTER_GAP
+		var anchor := Vector2(_buttons.back().rect.end.x+FOOTER_GAP+FOOTER_DIAMETER*.5,_footer_centre.y)
+		var current: Array = SCENE_STANCES[1]
+		for index in SEAT_CHOICES:
+			if SCENE_STANCES[index][0] == posture: current = SCENE_STANCES[index]
+		_footer_button(SEAT_POSTURE,current[1],anchor,_scene_stances_open,true,I18n.t("Seat posture"))
+		if _scene_stances_open:
+			var x := anchor.x - 3. * pitch - FOOTER_GAP
+			if state.get("cinema_tilt") != null:
+				_draw_view_tilt(Vector2(x - pitch * .5, anchor.y - pitch), state.cinema_tilt)
+			for index in SEAT_CHOICES:
+				var item: Array = SCENE_STANCES[index]
+				if item[0] == "recenter": x += FOOTER_GAP
+				_footer_button(SCENE_STANCE-index,item[1],Vector2(x,anchor.y-pitch),item[0]==posture,true,I18n.t(item[2]))
+				x += pitch
+	if state.get("decorating",false):
+		var right: float = _buttons.back().rect.end.x
+		_footer_button(DECOR_EXIT, "decor_exit", Vector2(right+FOOTER_GAP+FOOTER_DIAMETER*.5,_footer_centre.y),
+			true, true, I18n.t("Exit decorating"))
+	if state.get("eye_switch", false):
+		var eyes: bool = state.get("eye_pointing", false)
+		var centre := Vector2(follow_left - FOOTER_GAP - FOOTER_DIAMETER * 0.5, _footer_centre.y)
+		_footer_button(EYE_SWITCH, "eye_pointing" if eyes else "hand_pointing", centre, eyes, true,
+			I18n.t("Switch to hand pointing" if eyes else "Switch to eye pointing"))
 	_footer_button(FOLLOW, "head_follow", Vector2(follow_left + FOOTER_DIAMETER * 0.5, _footer_centre.y),
 		state.get("follow", false), state.get("follow_enabled", true), I18n.t("Disable follow" if state.get("follow", false) else "Enable follow"))
 	if show_passthrough:
@@ -1047,6 +1139,28 @@ func _scene_notice_dot(parent: Node3D, at: Vector3) -> void:
 	var dot := _quad(Vector2.ONE * .020, Vector3(0, 0, .001), ACCENT, 17)
 	dot.material_override.set_shader_parameter("corner_radius", .010)
 	rim.add_child(dot)
+
+func _draw_view_tilt(right: Vector2, degrees: int) -> void:
+	const WIDTH := .39
+	var title := I18n.t("View tilt")
+	var title_width := text_width(title, TEXT_BODY) + .04
+	_tilt_fields.field(null, {"key": "cinema_tilt", "slider": true, "span": Vector3(0, 90, 1),
+		"value": degrees, "unit": "°", "decimals": 0, "value_width": .09, "reset_value": 0},
+		right - Vector2(WIDTH * .5, 0), WIDTH, FOOTER_DIAMETER)
+	var slider: Dictionary = _tilt_fields.sliders[VIEW_TILT]
+	var plate := _quad(Vector2(WIDTH + title_width, FOOTER_DIAMETER),
+		Vector3(.04 - title_width * .5, 0, -.001), PANEL, 11)
+	plate.material_override.set_shader_parameter("corner_radius", FOOTER_DIAMETER * .5)
+	slider.node.add_child(plate)
+	_label(title, Vector3(slider.left - .015 - title_width * .5, 0, .004), TEXT_BODY, slider.node)
+
+func _tilt_changed(_key: String, value: Variant) -> void:
+	var previous: Variant = _footer_state.get("cinema_tilt")
+	if previous == null or previous == int(value) or not _tilt_fields.sliders.has(VIEW_TILT): return
+	_footer_state.cinema_tilt = int(value)
+	var slider: Dictionary = _tilt_fields.sliders[VIEW_TILT]
+	_repainted([slider.node, slider.reset.node])
+	cinema_tilt_requested.emit(int(value))
 
 func _footer_button(target: int, icon: String, centre: Vector2, active: bool, enabled: bool, tip: String) -> void:
 	_round(target, icon, centre, FOOTER_DIAMETER, enabled, active, tip)

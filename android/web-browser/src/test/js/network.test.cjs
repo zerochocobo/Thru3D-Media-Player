@@ -314,6 +314,46 @@ test('redirects and cached responses cannot inherit another request origin crede
   f.request('https://cache.test/movie.mp4', { cache: true });
   f.flush(); assert.equal(p.last().length, 2); p.last().forEach(c => assert.deepEqual(c.headers, {}));
 });
+test('HLS cache hits do not overwrite or extend a sent redirect and fresh headers always win', () => {
+  const f=fixture(), p=f.connect(), w=f.browser.webRequest;
+  const original='https://page.test/video.m3u8', final='https://cdn.test/leaf.m3u8';
+  const responseHeaders=[{name:'Content-Type',value:'application/vnd.apple.mpegurl'}];
+  const d={tabId:1,frameId:0,documentId:'doc-1-0',documentUrl:'https://page.test/watch',method:'GET',
+    type:'xmlhttprequest',requestId:'redirect',url:original,requestHeaders:[{name:'Authorization',value:'origin'}]};
+  w.onSendHeaders.fire(d); w.onBeforeRedirect.fire({...d,redirectUrl:final});
+  const end={...d,url:final,statusCode:200,responseHeaders,requestHeaders:[{name:'Referer',value:'https://page.test/'}]};
+  w.onSendHeaders.fire(end);w.onHeadersReceived.fire(end);w.onCompleted.fire(end);f.flush();
+  const prior=p.last()[0];
+  assert.equal(prior.original_url,original);assert.deepEqual(prior.headers,{referer:'https://page.test/'});
+  f.advance(10000);f.request(final,{cache:true,responseHeaders});f.request('https://cdn.test/other.mp4');f.flush();
+  assert.deepEqual(p.last().find(c=>c.url===final),prior);
+  f.request(final,{responseHeaders,requestHeaders:[{name:'Origin',value:'https://page.test'}]});f.flush();
+  const fresh=p.last().find(c=>c.url===final);
+  assert.deepEqual(fresh.headers,{origin:'https://page.test'});assert.equal(fresh.original_url,final);
+  f.advance(1800001);f.request(final,{cache:true,responseHeaders});f.flush();
+  assert.deepEqual(p.last()[0].headers,{});
+});
+
+test('generic HLS keeps bounded private segment matches separate from candidates and clears on navigation',()=>{
+  const f=fixture(), p=f.connect();
+  const segment={responseHeaders:[{name:'Content-Type',value:'video/mp2t'}],requestHeaders:[{name:'Authorization',value:'private'}]};
+  for(const name of ['a','b'])f.request('https://cdn.test/'+name+'.m3u8');
+  for(let i=0;i<20;i++)f.request('https://cdn.test/'+i+'.ts',segment);
+  f.request('https://cdn.test/key.key',segment);
+  f.request('https://cdn.test/cached.ts',{...segment,cache:true});
+  f.request('https://cdn.test/other.ts',{...segment,documentId:'other'});
+  f.flush();
+  const records=p.messages.at(-1).hls_segments;
+  assert.equal(p.last().length,2);assert.equal(records.length,8);
+  assert.equal(records.at(-1).url,'https://cdn.test/19.ts');
+  assert.deepEqual(Object.keys(records[0]).sort(),['at','original_url','url']);
+  f.request('https://cdn.test/without-extension',segment);f.flush();
+  assert.equal(p.messages.at(-1).hls_segments.at(-1).url,'https://cdn.test/without-extension');
+  assert.equal(p.last().length,2);
+  p.port.onMessage.fire({type:'context',page:'https://page.test/next',enabled:true,reset:true});f.flush();
+  assert.deepEqual(p.messages.at(-1).hls_segments,[]);
+});
+
 test('tab, iframe, document and SPA navigation boundaries discard stale requests', () => {
   const f = fixture(), top = f.connect(), iframe = f.connect(1, 3, 'https://embed.test/player'), other = f.connect(2);
   f.request('https://cdn.test/frame.mp4', { frameId: 3, documentId: 'doc-1-3', documentUrl: 'https://embed.test/player' });

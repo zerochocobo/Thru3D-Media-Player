@@ -9,6 +9,7 @@ vec2 turn(vec2 p, float a) {
 	return vec2(p.x*c-p.y*s,p.y*c+p.x*s);
 }
 
+#include "rare_motion.gdshaderinc"
 void vertex() {
 	vec3 p = VERTEX;
 	float sec = pose.x;
@@ -18,7 +19,9 @@ void vertex() {
 	int tag = int(UV.x+.5);
 	float a = UV.y, b = UV2.x, c = UV2.y;
 	float end_mask = smoothstep(0.,.055,t)*(1.-smoothstep(.945,1.,t));
-	if (tag == 1) { // Humpback: caudal wave, pectoral roll, shifting caustic bands.
+	if (tag >= 30) {
+		animate_rare(tag,p,COLOR,vec3(a,b,c));
+	} else if (tag == 1) { // Humpback: caudal wave, pectoral roll, shifting caustic bands.
 		float tail = smoothstep(1.15,6.9,-p.x);
 		float swing = sin(sec*1.61+.47*p.x);
 		p.y += tail*1.04*swing + smoothstep(1.3,3.9,abs(p.z))*.49*sin(sec*1.39+.4*p.z);

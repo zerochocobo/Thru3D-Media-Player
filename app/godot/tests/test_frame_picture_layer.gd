@@ -34,6 +34,33 @@ class Layers extends "res://scripts/video_layer.gd":
 		shown = values
 		return count > 0
 
+class TimedPictures extends Layers:
+	var now := 1000000000
+	func predicted_display_ns() -> int: return now
+	func refresh_period_ns() -> int: return 13888889
+
+class ConvertedHost extends Host:
+	var pushes: Array = []
+	var phases: Array = []
+	var delay := 0.0
+	var refuse := false
+	func set_layer_picture_quality(_on: bool) -> void: pass
+	func enhance_layer_texture(slot, texture, _w, _h, _x, _y, _amount, _grade, _step, _tolerance) -> bool:
+		return copy_layer_texture(slot, texture)
+	func interpolate_frame_push(texture, w, h, id, before, direct, _amount, _grade, _step, _tolerance) -> bool:
+		pushes.append([texture, w, h, id, before, direct])
+		return not refuse
+	func interpolate_pair_show(_slot, _before, _after, _phase) -> bool: return true
+	func interpolate_pair_show_phase(_slot, before, after, phase) -> float:
+		phases.append([before, after, phase])
+		return phase
+	func interpolate_pair_draw_phase(slot, before, after, phase, _w, _h, _amount, _grade, _step, _tolerance) -> float:
+		return interpolate_pair_show_phase(slot, before, after, phase)
+	func set_mpv_pair_delay(_session, ms) -> bool:
+		delay = ms
+		return true
+	func interpolate_pair_release() -> void: pass
+
 class EffectHost extends Host:
 	var layers: Array[bool] = []
 	var positions: Array[int] = []
@@ -144,10 +171,69 @@ func _check_yvr(origin: XROrigin3D) -> void:
 	check(generic._show_frame_picture(origin, []) and generic.spatial_layer_frames == 0, "Other devices submit the same spatial pair without YVR timing")
 	generic.free()
 
+func _check_converted(origin: XROrigin3D) -> void:
+	var video := Video.new()
+	origin.add_child(video)
+	video.set_process(false)
+	var host := ConvertedHost.new()
+	var layers := TimedPictures.new(null)
+	video.platform = host
+	video.video_layer = layers
+	layers._flip = true
+	layers.picture_quality = true
+	video.geometry = Geometry.Geometry.FLAT
+	video.media.session_id = 5
+	video.media.state = "playing"
+	video.media.playback = {"details": {"container_fps": "25", "hdr_source": true}, "depth_updates": 0}
+	video.requested_play = true
+	video._waiting_first = false
+	video.local_uri = "file:///converted.mkv"
+	video._block_layer_for_hdr()
+	video.picture_quality = true
+	video.picture_interpolation = true
+	video.picture_upscale = 0
+	video._binding.ticket = _frame(1)
+	video._binding.ticket.pts_us = 0
+	check(video.picture_interpolation_blocker() == "mode", "Conversion without a picture layer cannot accept interpolation")
+	video._frame_picture = video._frame_picture_wanted()
+	check(video._frame_picture and video.picture_interpolating(), "Tone-mapped frames can use picture-layer interpolation")
+	video.stereo_sbs = true
+	check(video.picture_interpolation_blocker() == "mode", "A packed stereo frame cannot use single-picture motion")
+	video.stereo_sbs = false
+	video.media.playback.details.container_fps = "50"
+	check(video.picture_interpolation_blocker() == "fps", "The conversion still respects the film rate limit")
+	video.media.playback.details.container_fps = "25"
+	video._binding.ticket.width = 7680
+	check(video.picture_interpolation_blocker() == "size", "Use the actual converted texture size for the limit")
+	video._binding.ticket.width = 3840
+	check(video._show_frame_picture(origin, []) and host.copied == [[VideoLayer.PICTURE_SLOT, 41]], "The first converted frame shows immediately")
+	for tick in range(1, 10):
+		layers.now += layers.refresh_period_ns()
+		if tick % 3 == 0:
+			video._binding.ticket = _frame(1 + int(tick / 3))
+			video._binding.ticket.pts_us = int(tick / 3) * 40000
+		check(video._show_frame_picture(origin, []), "Converted picture at refresh %d" % tick)
+	check(host.pushes.size() == 4 and host.pushes[1] == [42, 3840, 1920, 1, 0, true], "Each converted colour texture is kept once")
+	check(host.phases.any(func(p): return p[2] > 0.0 and p[2] < 1.0), "25 fps frames produce intermediate pictures at 72 Hz")
+	check(host.delay > 67.0 and host.delay < 68.0, "Audio follows the converted picture hold")
+	video.video_layer_shown = true
+	check(video.interpolation_sample(200).get("between", 0) > 0, "The HUD counts converted frames without decoder-copy statistics")
+	layers.now += 200000000
+	check(video._show_frame_picture(origin, []) and host.copied.back()[1] == 44, "A paused video settles on the latest converted frame")
+	video._binding.ticket = _frame(5)
+	video._binding.ticket.pts_us = 160000
+	host.refuse = true
+	check(video._show_frame_picture(origin, []) and host.copied.back()[1] == 45, "Failure falls back to the converted source frame")
+	check(video.picture_interpolation_blocker() == "load" and host.delay == 0.0, "Failure clears audio delay and reports a stop")
+	video.retry_interpolation()
+	check(video.picture_interpolation_blocker() == "", "A stopped conversion can retry")
+	video.free()
+
 func _run() -> void:
 	var origin := XROrigin3D.new()
 	root.add_child(origin)
 	_check_yvr(origin)
+	_check_converted(origin)
 	var video := Video.new()
 	origin.add_child(video)
 	video.set_process(false)

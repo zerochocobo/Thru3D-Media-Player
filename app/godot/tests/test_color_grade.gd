@@ -120,6 +120,7 @@ func _run() -> void:
 	menu.toggle()
 	menu.section = 0; menu._subtitle_open = true; menu.refresh()
 	menu._activate(Menu.SUBTITLE_APPEARANCE)
+	if menu._subtitle_section != Menu.SUBTITLE_PLACEMENT: menu._activate(Menu.SUBTITLE_PLACEMENT)
 	check(menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_distance"), "Subtitle popup contains the distance slider")
 	menu.press_pointer("right", distance_origin(menu, 1.0), -menu.global_basis.z, true)
 	check(distance == 5 and commits == 0, "Ray press previews subtitle depth")
@@ -281,6 +282,7 @@ func _run() -> void:
 	menu.state_provider = func(): return {"has_video": true, "geometry": 1, "subtitle_distance": distance, "color_grade": grade.snapshot(), "grade_values": grade.values()}
 	menu._adjustment = ""; menu.section = 0; menu._subtitle_open = true; menu.refresh()
 	menu._activate(Menu.SUBTITLE_APPEARANCE)
+	if menu._subtitle_section != Menu.SUBTITLE_PLACEMENT: menu._activate(Menu.SUBTITLE_PLACEMENT)
 	held[0] = true
 	var subtitle_at := distance_origin(menu, 0.5)
 	check(subtitle_at != Vector3.ZERO, "The subtitle distance slider is drawn")

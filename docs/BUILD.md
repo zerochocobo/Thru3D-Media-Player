@@ -58,6 +58,8 @@ This uses `tools/mnn/patch_mnn_vrpp.py` to copy/patch the pristine source and bu
 4. Set `THRU3D_MPV_EXPORT` to your chosen output directory, then run `python3 tools/environment/mpv-linux/export_candidate.py`. It verifies the extension, ARM64 ELF, 16 KiB alignment and dependency closure, then writes a new `third_party/mpv/source-build.json` for your library hashes.
 5. Place the eight outputs under your Windows tool root's `mpv/source-frame/arm64-v8a`. Build in the same source checkout, or transfer the generated receipt to it together with the libraries.
 
+The 0.19.19 mpv build includes patches 0013 (audio layouts) and 0014 (stereo peak control). Keep their manifests in native/mpv/patches with the patches. To exercise the channel mappings on Linux, use FFmpeg with libopus to run `python3 tools/environment/mpv-linux/generate_audio_fixtures.py`, then run `bash tools/environment/mpv-linux/test_audio_layout.sh` against the patched source tree with THRU3D_MPV_WORK set. These commands generate test tones locally.
+
 The committed source-build receipt records reference library bytes. A different machine/toolchain may produce different binaries; rebuild/export a valid receipt instead of bypassing integrity checks. WSL is not asserted to have upstream mpv build support.
 
 ## Runtime models and APK
@@ -176,7 +178,7 @@ This source follows the fixed release input records, not temporary channel overr
 
 ## Dated release archives
 
-Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.19.18 Android source uses versionCode 166 and the PICO China store build uses 167.
+Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.19.19 Android source uses versionCode 168 and the PICO China store build uses 169.
 
 Public-source builds support saving diagnostic logs locally and sharing them on Wi-Fi. Remote diagnostic upload is disabled in this export.
 
@@ -188,7 +190,7 @@ Normal builds retain the pinned official GeckoView artifact. The optional -Douyi
 
 The pinned MIT Anime4K shaders, their license and embedded coefficients are source, not an external model payload. Run tools/anime4k/Generate-Anime4kGlsl.ps1 to recreate native/xr-layer/anime4k_glsl.h. The converter and optional numerical/GPU harnesses use user-supplied images/frames; no test media, model binary or benchmark capture is included. The project GPL license and upstream MIT notice remain separate.
 
-0.19.18 source follows the shared, hash-checked release inputs. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).
+0.19.19 source follows the shared, hash-checked release inputs. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).
 
 0.19.10 includes MPV patch 0011 (HLS loopback rebasing), FFmpeg patch 0012 (MediaCodec frame rate and VP9 transfer metadata), their source helpers and the frame-rate manifest. Keep patch hashes and input source receipts together; the existing licensing profile remains GPL mpv/FFmpeg with version3 enabled. PICO builds compile the source-only native/pico-input adapter and use the runtime library already on the headset.
 

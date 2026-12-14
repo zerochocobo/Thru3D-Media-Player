@@ -56,12 +56,7 @@ func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Re
 	_retired = _retired.filter(func(old: Array) -> bool: return not bridge.released(old[0]))
 	id = window; session = Layer.api.get_session()
 	stereo = convert; alpha = matte; source_crop = crop; pixels = size
-	if stereo:
-		# Same pair size as web_browser_layer.gd: the crop at the edge limit, twice as wide.
-		var selected := Vector2(size) * crop.size
-		var limit := clampi(edge_limit, 512, 1536)
-		var scale := minf(1.0, minf(float(limit) / selected.x, float(limit) / selected.y))
-		pixels = Vector2i(maxi(16, roundi(selected.x * scale)) * 2, maxi(16, roundi(selected.y * scale)))
+	if stereo: pixels = Layer.pair_pixels(size, crop, edge_limit)
 	_texture = ExternalTexture.new(); _texture.size = pixels
 	_token = int(bridge.create(id, _texture.get_external_texture_id(), pixels.x, pixels.y))
 	if JavaClassWrapper.get_exception() or _token <= 0: _token = 0; _texture = null; return false

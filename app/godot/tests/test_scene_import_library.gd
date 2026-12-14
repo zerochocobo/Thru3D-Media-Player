@@ -267,6 +267,13 @@ func _run() -> void:
 	controller.set_body_height(180.0)
 	_check(absf(shown.global_position.y - stood + 0.5) < 0.001 and app.settings.get_value("scene_import", "body_height", 0.0) == 180.0, "A taller body height stands taller, and is kept")
 	controller.set_body_height(170.0)
+	var standing_at: Vector3 = shown.global_position
+	controller.set_stance("recline")
+	_check(controller.stance() == "recline" and shown.global_position.is_equal_approx(standing_at + Vector3.UP * .8), "Reclining changes only eye height at the chosen landing")
+	_check(controller.set_entry() and controller.library.entry_pose(plaza) == 3, "Recline has a new entry index")
+	controller.set_stance("sit")
+	controller.home()
+	_check(controller.stance() == "recline" and is_equal_approx(controller.eye_height(), .8), "Reclined entries restore their eye height")
 	controller.set_stance("lie")
 	_check(absf(shown.global_position.y - stood - 0.8) < 0.001, "Lying down brings the eyes near the floor")
 	_check(controller.set_entry() and controller.library.entry_pose(plaza) == 2, "The entry point keeps the posture it was set with")

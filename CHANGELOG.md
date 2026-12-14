@@ -4,6 +4,30 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.19.19 — 2026-12-14
+
+- The Cinema adds the Scope and Studio halls. Switch halls from “Halls & seats.”
+- Connect to a Komga bookshelf to browse series and reading lists, read PDFs, EPUBs, and comics, and sync reading progress. You can find servers on your local network.
+- Choose a seated, reclined, or lying position. After taking a cinema seat, use the 0°–90° view tilt to keep the screen in front of you when lying down. Downloaded scenes support reclining.
+- Added support for standalone .opus, .mka, .ac3, and .eac3 music files.
+- On PICO Space Pro, switch between eye and hand pointing from the bottom bar for the current session.
+- PICO headsets that offer 120 Hz in their system software can now select up to 120 Hz for playback.
+- Improved multichannel video and music for common layouts up to 7.1, with less clipping when downmixed to stereo. The info panel shows source channels and actual output. Video playback tries another track when the current one is unsupported.
+- Set separate primary and fallback languages for audio and subtitles, with 27 languages to choose from. You can prefer original audio and automatically match subtitles to your app or system language.
+- Subtitle adjustments are grouped into quick controls, position and depth, and color and backdrop. One group opens at a time.
+- Flat-screen 3D subtitles can now pop out up to 60%. The default is 30%, and saved preferences take priority.
+- 2D-to-3D conversion on Quest and PICO uses higher per-eye resolution for web pages. Select older headsets now prefer composition layers for Edge Stretch when depth runs on the CPU.
+- Browse halls with in-room previews, then select a seat directly on the map and confirm. Each hall remembers its seat and screen settings, and playback carries over when switching halls.
+- Improved cinema lighting and detail on walls, seats, and speaker grilles. The Grand hall’s projector lenses light up and cast visible beams during playback.
+- All eleven themed Magic Attic rooms have updated props, lighting, and sounds, plus two new events per room.
+- Improved seating alignment in the Christmas Cabin and Magic Attic, with fine forward or backward adjustment and a recenter option.
+- Gaussian splat portraits show fewer dark seams when viewed at an angle. Reconvert the original photo to update an existing model.
+- Quark setup and hover tips explain possible speed limits for non-SVIP accounts. The player prompts you to retry if a cloud drive takes too long to provide a playback link.
+- Fixed cases where redirects, cached requests, or tagged segments broke Play Beta for some web videos. The player also identifies the main video more reliably.
+- Fixed frame interpolation failing after HDR-to-SDR conversion on flat video, and horizontal offsets in some interpolated frames.
+- Fixed false stall errors after audio sync adjustments, background music dropping too low during narration, and preview issues with some DLNA tracks.
+- Fixed gray masking in the Grand hall so the area outside widescreen films stays black.
+
 ## 0.19.18 — 2026-12-13
 
 - Choose to display subtitles in both eyes, the left eye only, or the right eye only in 3D video. Adjust how far subtitles pop out on a flat 3D screen.

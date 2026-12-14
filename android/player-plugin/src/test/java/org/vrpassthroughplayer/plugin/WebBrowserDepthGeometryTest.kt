@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebBrowserDepthGeometryTest {
+    @Test fun stereoOutputAllowsFullHdInEitherOrientation() {
+        assertTrue(WebBrowserDepthGeometry.validEyeSize(1920, 1080))
+        assertTrue(WebBrowserDepthGeometry.validEyeSize(1080, 1920))
+        assertTrue(WebBrowserDepthGeometry.validEyeSize(1920, 1920))
+        assertTrue(WebBrowserDepthGeometry.validEyeSize(2048, 16))
+        assertFalse(WebBrowserDepthGeometry.validEyeSize(2049, 1080))
+        assertFalse(WebBrowserDepthGeometry.validEyeSize(1080, 1921))
+        assertFalse(WebBrowserDepthGeometry.validEyeSize(15, 1536))
+        assertFalse(WebBrowserDepthGeometry.validEyeSize(1536, 15))
+    }
+
     private val identity = floatArrayOf(1f,0f,0f,0f, 0f,1f,0f,0f, 0f,0f,1f,0f, 0f,0f,0f,1f)
     @Test fun focusedTopLeftCornersSurviveProducerTransform() {
         // SurfaceTexture's producer flip is composed with the top-left focus crop.

@@ -16,7 +16,7 @@ import (
 )
 
 var diagnosticURL = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
-var diagnosticHeader = regexp.MustCompile(`(?im)(cookie|set-cookie|authorization)\s*[:=][^\r\n]*`)
+var diagnosticHeader = regexp.MustCompile(`(?im)(cookie|set-cookie|authorization|addition|user[_-]platform)["']?\s*[:=][^\r\n]*`)
 var diagnosticSecret = regexp.MustCompile(`(?i)("?(?:access_token|refresh_token|token|password|passwd|client_secret|secret|cookie|authorization|sign|signature|UID|CID|SEID|KID)"?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}&]+)`)
 
 // Keep provider codes/messages, never request bodies, headers or signed links.
@@ -65,6 +65,9 @@ func cloudListError(c *gin.Context, stage string, err error) {
 		detail = fmt.Sprintf("115 code: %d, message: %s", provider.Code, provider.Message)
 	}
 	result := gin.H{"code": 500, "message": "Cloud request failed", "error_detail": stage + "\n" + cloudDiagnosticText(detail)}
+	if strings.Contains(detail, "sign in required") {
+		result["error_reason"] = "cloud_login_required"
+	}
 	// A moved or deleted file is not a connection failure: let the player say so.
 	if errors.Is(err, sdk.ErrObjectNotFound) || errors.Is(err, errs.ObjectNotFound) {
 		result["error_reason"] = "cloud_file_missing"

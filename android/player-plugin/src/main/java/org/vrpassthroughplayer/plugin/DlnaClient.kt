@@ -33,7 +33,9 @@ internal object DlnaClient {
     private val documentKinds = setOf("subtitle", "scene", "book", "pdf", "archive")
     private val audioSuffixes = mapOf("audio/mpeg" to "mp3", "audio/mp4" to "m4a", "audio/x-m4a" to "m4a",
         "audio/flac" to "flac", "audio/x-flac" to "flac", "audio/ogg" to "ogg", "audio/wav" to "wav",
-        "audio/x-wav" to "wav", "audio/vnd.dts" to "dts", "audio/vnd.dts.hd" to "dtshd")
+        "audio/x-wav" to "wav", "audio/vnd.dts" to "dts", "audio/vnd.dts.hd" to "dtshd",
+        "audio/opus" to "opus", "audio/x-opus" to "opus", "audio/matroska" to "mka", "audio/x-matroska" to "mka",
+        "audio/ac3" to "ac3", "audio/x-ac3" to "ac3", "audio/eac3" to "eac3", "audio/x-eac3" to "eac3")
     private const val PV = "http://www.pv.com/pvns/"
 
     fun address(host: String, port: String, scheme: String = "http"): String {
@@ -353,7 +355,8 @@ internal object DlnaClient {
                 val res = resources.item(r) as Element
                 val info = res.getAttribute("protocolInfo")
                 val extension = resourceName(res).substringAfterLast('.', "").lowercase()
-                if (!imageItem && audio == null && (info.contains(":audio/") || extension in MediaKinds.audio)) audio = res
+                if (!imageItem && audio == null && (info.contains(":audio/", ignoreCase = true) || extension in MediaKinds.audio)
+                    && httpUri(res.textContent.trim(), base) != null) audio = res
                 if (!imageItem && !audioItem && (info.contains(":video/") || extension in VIDEO_EXTENSIONS)) { chosen = res; break }
                 if (imageItem && (info.contains(":image/") || extension in MediaKinds.images)) {
                     val dimensions = res.getAttribute("resolution").split('x').mapNotNull { it.toLongOrNull() }
@@ -377,8 +380,8 @@ internal object DlnaClient {
             val entry = JSONObject().put("id", item.getAttribute("id")).put("title", mediaTitle(title(item), res, kind)).put("container", false)
                 .put("uri", httpUri(res.textContent.trim(), base)?.toString() ?: res.textContent.trim()).put("kind", kind)
             if (kind == "video") entry.put("subtitles", subtitles(item, base))
-            if (kind == "audio" && !MediaKinds.audio(entry.getString("title"))) {
-                val mime = res.getAttribute("protocolInfo").split(':').getOrNull(2)?.lowercase()
+            if (kind == "audio" && MediaKinds.fileNameKind(entry.getString("title")) != "audio") {
+                val mime = res.getAttribute("protocolInfo").split(':').getOrNull(2)?.substringBefore(';')?.trim()?.lowercase()
                 audioSuffixes[mime]?.let { entry.put("audio_import_title", entry.getString("title") + "." + it) }
             }
             item.getAttribute("parentID").takeIf { it.isNotBlank() && it != "-1" }?.let { entry.put("parent_id", it) }

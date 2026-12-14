@@ -117,6 +117,8 @@ func run() -> void:
 	# Subtitles open on their appearance group; a second press would fold it.
 	if menu._subtitle_detail_group() != "appearance": menu._activate(Menu.SUBTITLE_APPEARANCE)
 	for key in ["subtitle_vertical_position", "subtitle_distance", "subtitle_size"]:
+		var group := Menu.SUBTITLE_COMMON if key == "subtitle_size" else Menu.SUBTITLE_PLACEMENT
+		if menu._subtitle_section != group: menu._activate(group)
 		var reset_target: int = menu.choices.targets.keys().filter(func(target): return menu.choices.targets[target].get("kind") == "reset" and menu.choices.targets[target].key == key)[0]
 		var button: Dictionary = menu._buttons.filter(func(item): return item.target == reset_target)[0]
 		var reset_point: Vector3 = button.node.to_global(Vector3(0, 0, 1))

@@ -178,7 +178,8 @@ func _run() -> void:
 	var closed_nodes: int = menu.get_child_count()
 	menu._choose(header)
 	var fields: Array = menu.rows.filter(func(row): return str(row.get("key", "")).begins_with("cloud_page_size/"))
-	check(fields.size() == Paging.DEFAULTS.size() and fields.all(func(row): return row.choices.size() == 1), "Expanded group builds summaries without constructing any option lists")
+	check(fields.map(func(row): return row.key) == Menu.AccountPanel.CLOUD_PROVIDERS.map(func(provider): return "cloud_page_size/" + provider), "Page size settings match the visible cloud providers")
+	check(fields.all(func(row): return row.choices.size() == 1), "Expanded group builds summaries without constructing any option lists")
 	var target := -1
 	for id in menu.choices.targets:
 		if menu.choices.targets[id].get("key") == "cloud_page_size/115_open": target = int(id); break
@@ -199,9 +200,30 @@ func _run() -> void:
 	menu.queue_free(); await process_frame; platform.free()
 	if FileAccess.file_exists(preference_path): DirAccess.remove_absolute(preference_path)
 	await thunder_browse_cases()
+	await web_login_browse_case("bitqiu", 48)
+	await web_login_browse_case("mobile139", 100)
 	print("cloud paging options checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)
+
+func web_login_browse_case(provider: String, page_size: int) -> void:
+	var platform := Platform.new()
+	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform)
+	menu.visible = true; menu.section = Menu.Section.CLOUD
+	menu.cloud_pagination.preferences.path = "user://test-web-login-paging-%d.cfg" % Time.get_ticks_usec()
+	var path := "/" + provider
+	menu._choose({"container": {"id": path, "title": provider, "provider": provider, "sort_orders": ["source"]}})
+	check(platform.calls.back().page_size == page_size and platform.calls.back().order == "source", provider + " opens with its supported default and original order")
+	check(Paging.choices(provider).map(func(option): return option.value) == [0, 48, 100], provider + " offers compatible page sizes")
+	platform.respond({"search_scopes": [], "entries": [{"id": path + "/Folder", "title": "Folder", "container": true, "cloud_id": "folder"}], "next_offset": -1})
+	check(menu.cloud_search.scopes.is_empty() and not menu.file_actions.supports_order("name_asc"), provider + " respects browse-only capabilities")
+	menu._choose(menu.rows[0])
+	check(platform.calls.back().folder == "folder" and platform.calls.back().order == "source", provider + " retains the remote folder ID and source order")
+	platform.respond({"search_scopes": []}); menu.cloud_pagination.jump(1)
+	check(platform.calls.back().offset == page_size and platform.calls.back().page_size == page_size, provider + " advances by its selected page size")
+	platform.respond({"search_scopes": [], "next_offset": -1})
+	check(menu._cloud_page == 1 and menu.status.is_empty(), provider + " displays the next page")
+	menu.queue_free(); await process_frame; platform.free()
 
 func thunder_browse_cases() -> void:
 	var platform := Platform.new()

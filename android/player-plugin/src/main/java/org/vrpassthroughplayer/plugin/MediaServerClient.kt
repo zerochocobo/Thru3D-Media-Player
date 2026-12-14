@@ -66,7 +66,7 @@ internal data class MediaServerAccount(val id: String, val name: String, val bas
             val fixups = ArrayList<String>()
             // Emby and Jellyfin apps take a bare host (and port) and assume http on 8096.
             val mediaBrowser = provider == "emby" || provider == "jellyfin"
-            val bareHost = (provider == "fnos" || mediaBrowser) && !input.contains("://")
+            val bareHost = (provider == "fnos" || provider == "komga" || mediaBrowser) && !input.contains("://")
             if (bareHost) fixups.add("scheme_added")
             if (mediaBrowser && input.contains('#')) {
                 // An address copied from the web app ends in #!/home or #/home.html; the API never takes a fragment.
@@ -83,7 +83,7 @@ internal data class MediaServerAccount(val id: String, val name: String, val bas
                     uri = URI(uri.scheme + "://" + uri.rawAuthority + api); fixups.add("web_path_removed")
                 }
             }
-            val defaultPort = when (provider) { "fnos" -> 8005; "emby", "jellyfin" -> 8096; else -> -1 }
+            val defaultPort = when (provider) { "komga" -> KomgaClient.DEFAULT_PORT; "fnos" -> 8005; "emby", "jellyfin" -> 8096; else -> -1 }
             if (defaultPort > 0 && uri.scheme == "http" && uri.port == -1 && uri.path.trim('/').isEmpty() &&
                 (bareHost || (provider == "fnos" && uri.host.matches(Regex("[0-9.]+"))))) {
                 fixups.add("port_defaulted")
@@ -143,12 +143,13 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
 
     private fun request(uri: URI, range: String?, json: JSONObject?, method: String,
         accept: String?, allowMediaRedirect: Boolean): HttpURLConnection {
-        mediaRequire(method in setOf("GET", "POST", "DELETE"), "Invalid server request")
+        mediaRequire(method in setOf("GET", "POST", "DELETE") || (account.provider == "komga" && method == "PUT" && uri.path.endsWith("/progression")), "Invalid server request")
         mediaRequire(account.accepts(uri), "Media address differs from server")
         var target = uri
         var sendServerCredentials = true
         repeat(6) { redirects ->
             mediaRequire(!closed && !Thread.currentThread().isInterrupted, "Request cancelled")
+            val session = if (account.provider == "komga") KomgaSessions.get(account) else null
             val c = target.toURL().openConnection() as HttpURLConnection
             synchronized(this) {
                 if (closed) { c.disconnect(); throw MediaServerFailure("Request cancelled") }
@@ -158,6 +159,7 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                 c.connectTimeout = connectTimeoutMs; c.readTimeout = readTimeoutMs; c.instanceFollowRedirects = false; c.useCaches = false
                 c.setRequestProperty("Accept-Encoding", "identity")
                 if (sendServerCredentials) when (account.provider) {
+                    "komga" -> KomgaSessions.authorize(account, c, session)
                     "plex" -> {
                         c.setRequestProperty("Accept", "application/json")
                         c.setRequestProperty("X-Plex-Product", "Thru3D")
@@ -193,6 +195,15 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                     c.outputStream.use { it.write(bytes) }
                 }
                 val status = c.responseCode
+                if (account.provider == "komga") {
+                    if (status == 401 && session != null && redirects == 0) {
+                        KomgaSessions.expire(account, session)
+                        release(c)
+                        return@repeat
+                    }
+                    if (status in 200..299) KomgaSessions.remember(account, c)
+                    if (status == 403) throw MediaServerFailure("Book access denied", status)
+                }
                 if (status in setOf(301, 302, 303, 307, 308)) {
                     val next = c.getHeaderField("Location")?.let { redirectTarget(target, it) }?.let {
                         // A fragment is never sent, so it does not make a video address different.
@@ -293,6 +304,7 @@ internal data class MediaCover(val uri: URI, val x: Int, val y: Int, val width: 
 internal fun mediaClient(account: MediaServerAccount, http: MediaServerHttp): MediaLibraryClient = when (account.provider) {
     "stash" -> StashClient(account, http)
     "emby", "jellyfin", "fnos" -> EmbyClient(account, http)
+    "komga" -> KomgaClient(account, http)
     "xbvr" -> XbvrClient(account, http)
     "plex" -> PlexClient(account, http)
     else -> throw MediaServerFailure("Unsupported server")

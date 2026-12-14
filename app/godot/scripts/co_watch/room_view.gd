@@ -86,7 +86,7 @@ static func _draw_start(menu: Node, room: Dictionary) -> void:
 	menu._left(I18n.t("Open a room"), Vector2(left, top), menu.TEXT_TITLE, .62).font = menu.ui_bold_font()
 	var allowed: bool = room.get("allowed", false)
 	menu._paragraph(I18n.t("Friends join with the room's code and see this scene with you.") if allowed
-		else I18n.t("Rooms open in the grand cinema, the private beach, or a 3D scene you can walk in."), Vector2(left, top - .09), .62)
+		else I18n.t("Rooms open in the Grand hall, on the private beach, or in a 3D scene you can walk in."), Vector2(left, top - .09), .62)
 	menu._button(OPEN, I18n.t("Open a room"), Vector2(left + .31, top - .43), Vector2(.62, .09), allowed and named, "", true)
 	if not named:
 		menu._tips[OPEN] = I18n.t("Choose a name first")

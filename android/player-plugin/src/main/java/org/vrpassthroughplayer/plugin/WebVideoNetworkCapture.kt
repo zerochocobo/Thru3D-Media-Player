@@ -13,7 +13,9 @@ internal class WebVideoNetworkCapture(
     private val fetch: (URI, Map<String, String>, Boolean) -> Pair<URI, ByteArray>,
     private val accepts: (WebVideoTrack) -> Boolean,
 ) {
-    private class Resource(val uri: URI, val kind: String, val headers: Map<String, String>)
+    private class Resource(val uri: URI, val kind: String, val headers: Map<String, String>,
+                           val original: String = uri.toString())
+    private class HlsFailure(val reason: String) : Exception()
     private class Probed(val resource: Resource, val info: WebVideoContainer.Info, val format: JSONObject)
     private val resources = LinkedHashMap<URI, Resource>()
     private val bodies = HashMap<URI, Pair<URI, ByteArray>>()
@@ -32,6 +34,7 @@ internal class WebVideoNetworkCapture(
     var refusal = ""; private set
     private fun refused(tag: String): JSONObject? { refusal = tag.take(80); return null }
     internal fun cause(error: Throwable): String = when (error) {
+        is HlsFailure -> error.reason
         is MediaServerFailure -> if (error.httpStatus > 0) "http_${error.httpStatus}" else "transport_${error.code.take(24)}"
         is InterruptedException -> "interrupted"
         else -> {
@@ -420,7 +423,7 @@ internal class WebVideoNetworkCapture(
         val scopedCookies = LinkedHashMap<String, JSONObject>()
         for (i in 0 until candidates.length()) {
             val c = candidates.getJSONObject(i); val uri = URI(c.getString("url"))
-            resources[uri] = Resource(uri, c.getString("kind"), headers(c.getJSONObject("headers")))
+            resources[uri] = Resource(uri, c.getString("kind"), headers(c.getJSONObject("headers")), c.getString("original_url"))
             val cookies = c.optJSONArray("cookies") ?: continue
             for (j in 0 until cookies.length()) {
                 val cookie = cookies.optJSONObject(j) ?: continue
@@ -626,10 +629,63 @@ internal class WebVideoNetworkCapture(
         }
     }
 
+    private inline fun <T> hlsRequest(stage: String, request: Resource, fetch: () -> T): T = try {
+        fetch()
+    } catch (error: MediaServerFailure) {
+        val redirect = error.redirect.takeIf { it in setOf("none", "same_host", "other_host") } ?: "unknown"
+        val headers = if (request.headers.isEmpty()) "no_headers" else "headers"
+        throw HlsFailure("${cause(error)}:$stage:$headers:$redirect")
+    }
+
+    // A receipt only identifies a segment. It never supplies credentials or an address to fetch.
+    // Require two distinct media segments, a matching complete timeline and one possible owner.
+    private fun playingLeaf(media: JSONObject, loaded: Map<Resource, Pair<Resource, String>>): Resource? {
+        if (!media.optBoolean("blob") || media.optString("source").isNotEmpty()) return null
+        val duration = media.optDouble("duration")
+        if (!duration.isFinite() || duration <= 0 || media.optInt("width") <= 0 || media.optInt("height") <= 0) return null
+        val records = media.optJSONArray("hls_segments") ?: return null
+        if (records.length() !in 2..8) return null
+        val receipts = (0 until records.length()).mapNotNull { i ->
+            val entry = records.optJSONObject(i) ?: return@mapNotNull null
+            listOf("url", "original_url").mapNotNull { key ->
+                val address = entry.optString(key)
+                address.takeIf { it.length <= 2048 && WebBrowserNetworkMedia.address(it) != null }
+            }.toSet()
+        }
+        val wanted = receipts.flatten().toSet()
+        val owners = mutableMapOf<String, MutableSet<Resource>>()
+        val matching = mutableSetOf<Resource>()
+        for ((leaf, response) in loaded) {
+            val (base, body) = response
+            val lines = body.lineSequence().map(String::trim).toList()
+            if (lines.any { it.startsWith("#EXT-X-STREAM-INF:") }) continue
+            var afterDuration = false
+            for (line in lines) {
+                if (line.startsWith("#EXTINF:")) afterDuration = true
+                if (line.isEmpty() || line.startsWith('#')) continue
+                if (afterDuration) {
+                    val uri = base.uri.resolve(line).toString()
+                    if (uri in wanted) owners.getOrPut(uri) { mutableSetOf() }.add(leaf)
+                }
+                afterDuration = false
+            }
+            if (runCatching { validateHls(lines, duration) }.isSuccess) matching.add(leaf)
+        }
+        val segments = mutableMapOf<Resource, MutableSet<String>>()
+        for (receipt in receipts) {
+            val address = receipt.filter { it in owners }.singleOrNull() ?: continue
+            val leaf = owners.getValue(address).singleOrNull() ?: continue
+            if (leaf in matching) segments.getOrPut(leaf) { mutableSetOf() }.add(address)
+        }
+        return segments.entries.singleOrNull()?.takeIf { it.value.size >= 2 }?.key
+    }
+
     private fun manifestInfo(page: WebVideoPage, media: JSONObject, manifests: List<Resource>, current: Boolean): JSONObject {
         require(manifests.size <= 6)
         if (manifests.any { it.kind == "dash" }) { require(manifests.size == 1); return dash(media, manifests.single()) }
-        val loaded = manifests.associateWith { text(it) }
+        val loaded = manifests.withIndex().associate { (i, request) ->
+            request to hlsRequest("playlist${i + 1}", request) { text(request) }
+        }
         if (current && loaded.values.all { (_, body) -> body.lineSequence().none { it.startsWith("#EXT-X-STREAM-INF:") } }) {
             // Mango can fetch both AVC and HEVC playlists at the same dimensions.
             // Only their actual media segments, excluding init, can disambiguate.
@@ -637,23 +693,67 @@ internal class WebVideoNetworkCapture(
             val pool = if (playing != null) mapOf(playing to loaded.getValue(playing)) else loaded
             return currentHlsLeaves(media, pool, retainManifest = page.site in setOf("youku", "mgtv"))
         }
-        val referenced = HashSet<URI>()
-        loaded.values.forEach { (base, body) -> body.lineSequence().map(String::trim).forEach { line ->
-            if (line.isNotEmpty() && !line.startsWith('#')) referenced.add(base.uri.resolve(line))
-            attrs(line)["URI"]?.let { referenced.add(base.uri.resolve(it)) }
-        } }
-        val roots = manifests.filter { it.uri !in referenced }
-        require(roots.size == 1)
-        val (base, body) = loaded.getValue(roots.single())
+        // Only join a browser-observed redirect by its complete original URL. Never transfer
+        // the parent's request headers to the redirected address or guess by host/path.
+        val generic = page.site == "browser" && !current
+        val byAddress = mutableMapOf<String, Resource>()
+        for (item in manifests) {
+            byAddress[item.uri.toString()] = item
+        }
+        if (generic) for (item in manifests) {
+            val previous = byAddress.put(item.original, item)
+            if (previous != null && previous !== item) throw HlsFailure("redirect_conflict")
+        }
+        fun playlist(base: Resource, value: String): Resource =
+            byAddress[base.uri.resolve(value).toString()] ?: target(base, value)
+        val parents = mutableMapOf<Resource, MutableSet<Resource>>()
+        for ((parent, response) in loaded) {
+            val (base, body) = response
+            if (generic && body.lineSequence().none { it.trimStart().startsWith("#EXT-X-STREAM-INF:") }) continue
+            for (line in body.lineSequence().map(String::trim)) {
+                val ref = when {
+                    line.isEmpty() -> null
+                    !line.startsWith('#') -> line
+                    !generic || line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF:") -> attrs(line)["URI"]
+                    else -> null
+                } ?: continue
+                val child = byAddress[base.uri.resolve(ref).toString()] ?: continue
+                parents.getOrPut(child) { mutableSetOf() }.add(parent)
+            }
+        }
+        val roots = manifests.filter { it !in parents }
+        val playing = if (generic && roots.size > 1) playingLeaf(media, loaded) else null
+        val root = when {
+            roots.size == 1 -> roots.single()
+            playing == null -> null
+            playing in roots -> playing
+            else -> parents[playing]?.singleOrNull()?.takeIf { it in roots }
+        } ?: throw HlsFailure("roots_${roots.size}_unbound")
+        val (base, body) = loaded.getValue(root)
         val lines = body.lineSequence().map(String::trim).toList()
         require(lines.firstOrNull() == "#EXTM3U")
         if (lines.none { it.startsWith("#EXT-X-STREAM-INF:") }) {
             validateHls(lines)
             val first = lines.firstOrNull { it.isNotEmpty() && !it.startsWith('#') } ?: error("Empty playlist")
             val init = lines.firstOrNull { it.startsWith("#EXT-X-MAP:") }?.let { attrs(it)["URI"] }
-            val sample = read(target(base, init ?: first, "file"), true).second
-            val container = WebVideoContainer.parse(sample) ?: WebVideoContainer.transportStream(sample) ?: error("Unknown HLS tracks")
+            val resource = target(base, init ?: first, "file")
+            val stage = if (init == null) "segment" else "init"
+            val sample = hlsRequest(stage, resource) { read(resource, true).second }
+            val container = WebVideoContainer.parse(sample) ?: WebVideoContainer.transportStream(sample) ?: run {
+                val kind = when {
+                    lines.any { it.startsWith("#EXT-X-KEY:") && attrs(it)["METHOD"] == "AES-128" } -> "aes128_declared"
+                    sample.size < 8 -> "short"
+                    sample[0] == 0x47.toByte() -> "ts_sync"
+                    String(sample, 0, 3, Charsets.US_ASCII) == "ID3" -> "id3"
+                    String(sample, 4, 4, Charsets.US_ASCII) == "ftyp" -> "mp4"
+                    String(sample, 0, minOf(64, sample.size), Charsets.US_ASCII).trimStart().startsWith("<") -> "markup"
+                    else -> "unknown"
+                }
+                throw HlsFailure("${stage}_tracks_$kind")
+            }
             require(container.video != "none" && container.audio != "none") // A leaf may be just one half of a master.
+            if (playing != null && (container.width != media.optInt("width") || container.height != media.optInt("height")))
+                throw HlsFailure("leaf_size")
             return info(media, listOf(format(base, container.video, container.audio, media.optInt("width"), media.optInt("height"))
                 .put("web_layout", media.optString("layout").take(64))))
         }
@@ -663,14 +763,15 @@ internal class WebVideoNetworkCapture(
         for (i in lines.indices) if (lines[i].startsWith("#EXT-X-STREAM-INF:")) {
             val a = attrs(lines[i]); val next = lines.getOrNull(i + 1) ?: continue
             if (next.isEmpty() || next.startsWith('#')) continue
-            val video = target(base, next)
+            val video = playlist(base, next)
+            if (playing != null && video !== playing) continue
             val resolution = a["RESOLUTION"].orEmpty().split('x')
             val codecs = a["CODECS"].orEmpty().split(',')
             val vc = codecs.firstOrNull { Regex("^(avc[13]|hvc1|hev1|vp09|av01).*", RegexOption.IGNORE_CASE).matches(it) } ?: "unknown"
             val ac = codecs.firstOrNull { it.startsWith("mp4a") || it == "opus" || it.startsWith("ac-3") || it.startsWith("ec-3") } ?: "unknown"
             val audioGroup = a["AUDIO"]?.let { group -> audios.filter { it["GROUP-ID"] == group }.sortedByDescending { it["DEFAULT"] == "YES" }.firstOrNull() }
             if (a.containsKey("AUDIO") && audioGroup == null) continue
-            val audio = audioGroup?.get("URI")?.let { target(base, it) }
+            val audio = audioGroup?.get("URI")?.let { playlist(base, it) }
             val vf = format(video, vc, if (audio != null) "none" else ac, resolution.getOrNull(0)?.toIntOrNull() ?: 0,
                 resolution.getOrNull(1)?.toIntOrNull() ?: 0).put("fps", a["FRAME-RATE"]?.toDoubleOrNull() ?: 0.0)
                 .put("tbr", (a["BANDWIDTH"]?.toDoubleOrNull() ?: 0.0) / 1000).put("web_layout", media.optString("layout").take(64))
@@ -683,12 +784,14 @@ internal class WebVideoNetworkCapture(
             val v = it.first.getJSONArray("formats").getJSONObject(0)
             v.optInt("width") == media.optInt("width") && v.optInt("height") == media.optInt("height")
         }
-        val pool = if (current) observed.filter { it in currentSize } else observed.ifEmpty { currentSize.ifEmpty { choices } }
+        val pool = if (current || playing != null) observed.filter { it in currentSize } else observed.ifEmpty { currentSize.ifEmpty { choices } }
         val chosen = pool.maxWithOrNull(compareBy<Pair<JSONObject, List<Resource>>> {
             val v = it.first.getJSONArray("formats").getJSONObject(0); v.optLong("width") * v.optLong("height")
         }.thenBy { it.first.getJSONArray("formats").getJSONObject(0).optDouble("tbr") }) ?: error("No compatible HLS variant")
-        chosen.second.forEach {
-            validateHls(text(it).second.lineSequence().map(String::trim).toList(), if (current) media.optDouble("duration") else 0.0)
+        chosen.second.forEachIndexed { i, request ->
+            val child = hlsRequest(if (i == 0) "variant" else "audio", request) { text(request) }
+            validateHls(child.second.lineSequence().map(String::trim).toList(),
+                if (current || playing != null) media.optDouble("duration") else 0.0)
         }
         return chosen.first
     }

@@ -57,6 +57,10 @@ func run() -> void:
 	check(main._playback_status_sample().is_empty() and not main._menu_state()[KEY], "Reload preserves off")
 	menu.show(); menu.section = 1; menu.refresh()
 	check(menu._panel_status.text.contains(I18n.t("Buffering…")), "Loading remains visible inside the menu")
+	video._audio_recovery.notify(true); overlay.refresh()
+	check(overlay.visible and overlay.text == I18n.t("Audio track unavailable. Switched tracks."), "A failed audio selection is reported with the menu open even when passive status is off")
+	video._audio_recovery.manual(0); overlay.refresh()
+	check(not overlay.visible, "A new audio choice clears the previous notice")
 	for language in ["en", "zh", "zh_Hant", "ja"]:
 		I18n.use(language); menu.hide(); library.show(); library.refresh()
 		library._set_scroll(library._max_scroll(), false)
@@ -76,7 +80,11 @@ func run() -> void:
 		if id >= 0 and fps_id >= 0:
 			var status_button: Dictionary = menu._buttons.filter(func(b): return b.target == id)[0]
 			var fps_button: Dictionary = menu._buttons.filter(func(b): return b.target == fps_id)[0]
-			check(status_button.rect.position.y > fps_button.rect.end.y and fps_button.rect.position.y > Menu.POPUP_BOTTOM + 0.05, language + " rows have no overlap or bottom clipping")
+			# The settings grid can put these switches in adjacent columns or on successive rows.
+			var status_rect: Rect2 = status_button.rect
+			var fps_rect: Rect2 = fps_button.rect
+			check(not status_rect.intersects(fps_rect, true) and minf(status_rect.position.y, fps_rect.position.y) > Menu.POPUP_BOTTOM + 0.05,
+				language + " status and FPS choices have no overlap or bottom clipping")
 			menu._hover = {"right_hand": id}; menu._update_tooltip()
 			await capture(view, "player-" + language)
 			menu._hover.clear(); menu._update_tooltip(); menu.choices.action(id)

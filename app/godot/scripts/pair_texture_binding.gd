@@ -17,8 +17,8 @@ static var _plain_variants := {}
 ## Every generated variant (plain or depth) to the pair shader it came from.
 static var _plain_sources := {}
 const PLAIN_OFF := ["alpha_enabled", "depth_enabled", "pip_enabled", "packed_alpha", "projection_mesh", "projection_uv_packed"]
-## Mono 2D->3D through the shader's own parallax (GPUs without the bridge's stereo pair: Quest 2 and the
-## PICO headsets on Adreno 650) draws with the full path specialised to it: these switches become
+## Mono 2D->3D through the shader's own parallax (no stereo pair, e.g. GPU depth on Quest 2)
+## draws with the full path specialised to it: these switches become
 ## constants, so the compiler drops the mask, packed Alpha, PiP, mesh and sharpening code and allocates
 ## registers for parallax, footprint, grade and captions alone. Minified, it reads the bridge's 2x reductions
 ## when the display asked for them (as the plain path does). perf_tune depth_shader turns it off.

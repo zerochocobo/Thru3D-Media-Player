@@ -8,6 +8,7 @@ const BASE := 8000
 const POPUP_ROWS := 6
 const PITCH := 0.071
 var menu: Node3D
+var _base: int
 var targets: Dictionary = {}
 var capture: Dictionary = {}
 var scope := ""
@@ -18,7 +19,9 @@ var popup: Dictionary = {}
 var anchor := Vector2.ZERO
 var bounds := Vector2(-0.44, 0.35)
 
-func _init(owner: Node3D) -> void: menu = owner
+func _init(owner: Node3D, first_target: int = BASE) -> void:
+	menu = owner
+	_base = first_target
 
 func reset() -> void:
 	_finish_slider()
@@ -33,7 +36,7 @@ static func same(a: Variant, b: Variant) -> bool:
 	return a == b
 
 func _button(item: Dictionary, label: String, centre: Vector2, size: Vector2, parent: Node3D = null, selected: bool = false) -> int:
-	var target := BASE + targets.size()
+	var target := _base + targets.size()
 	targets[target] = item
 	var field_z := 0.0
 	if parent != null:
@@ -207,7 +210,7 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 	var nudge_width := (0.14 if nudge_sides else 0.12) if row.has("nudge_step") else 0.0
 	var field_width := width - (0.0 if nudge_sides else reset_width) - nudge_width
 	var field_centre := centre if nudge_sides else centre - Vector2((width - field_width) * 0.5, 0)
-	var rail_width := field_width - (0.03 if nudge_sides or row.get("hide_value", false) else 0.15)
+	var rail_width := field_width - (0.03 if nudge_sides or row.get("hide_value", false) else float(row.get("value_width", .15)))
 	var target := _button({"kind": "slider", "key": row.key, "span": row.span}, "", field_centre, Vector2(field_width, height), parent)
 	if row.has("hint"): menu._tips[target] = menu.I18n.t(str(row.hint))
 	if row.has("source_uri"): targets[target].source_uri = row.source_uri
@@ -481,6 +484,10 @@ func action(target: int) -> bool:
 func press(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	if not capture.is_empty(): return true
 	var hit: Dictionary = menu.ray_hit(origin, direction) if tracked else {}
+	return press_hit(hand, hit)
+
+func press_hit(hand: String, hit: Dictionary) -> bool:
+	if not capture.is_empty(): return true
 	var target := int(hit.get("target", -1))
 	if not targets.has(target):
 		if not opened.is_empty():

@@ -1,9 +1,10 @@
 extends Node
 ## Decorating: the viewer's own models and pictures, standing where they were left in each
-## place. A place is an imported scene, a panorama, the dark background or passthrough; the
-## built-in 3D scenes are not decorated. What stands in a place is read when the place comes
+## place. The small VHS room also supports decoration. The large built-in
+## scenes reserve their budget for the scenery. Each layout is read when its place comes
 ## on show and written back whenever something there is moved.
 const Library := preload("res://scripts/scene_import/scene_props_library.gd")
+const VhsPictures := preload("res://scripts/environments/vhs_pictures.gd")
 const Props := preload("res://scripts/scene_import/scene_props.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
@@ -60,7 +61,7 @@ func setup(owner: Node) -> void:
 	props.setup(app)
 	props.play_model_animations = true
 	props.visible = false
-	props.arranged.connect(func() -> void: _dirty = true)
+	props.arranged.connect(_arranged)
 	props.changed.connect(_props_changed)
 	props.felt.connect(_felt)
 
@@ -73,6 +74,9 @@ func _key(passthrough: bool) -> String:
 	var scenes: Variant = app.get("scene_import")
 	if scenes != null and scenes.movable(): return "scene:" + str(scenes.active_id)
 	var choice := str(app.background.choice)
+	if choice == "cinema":
+		var room: Variant = app.get("grand_cinema_environment")
+		if room and room.active and room.hall_id == "vhs_cinema": return "vhs_cinema"
 	if choice in BUILTIN_SCENES: return ""
 	if choice == "dark":
 		# A scene on its way in, or the one being restored at startup, shows the dark background for a moment.
@@ -102,6 +106,7 @@ func present(hidden: bool, passthrough: bool) -> void:
 		if not hidden: _release()
 		return
 	if key == _held_place:
+		_update_prints()
 		_set_animation_visibility(true)
 		# Back from a moment out of sight (a system panel, a film): decorating goes on, without the how-to again.
 		if _resume:
@@ -131,6 +136,7 @@ func _release() -> void:
 
 ## Where this place's own space sits in the world: the scene itself, or the play area.
 func _space() -> Transform3D:
+	if place == "vhs_cinema": return app.grand_cinema_environment.global_transform
 	var scenes: Variant = app.get("scene_import")
 	if place.begins_with("scene:") and scenes != null:
 		var space: Variant = scenes.space()
@@ -143,7 +149,10 @@ func _process(delta: float) -> void:
 	var space := _space()
 	if not props.global_transform.is_equal_approx(space): props.global_transform = space
 	var scenes: Variant = app.get("scene_import")
-	props.set_dim(float(scenes.dimmed()) if place.begins_with("scene:") and scenes != null else 1.0)
+	if place == "vhs_cinema":
+		props.set_dim(app.grand_cinema_environment.print_brightness())
+	else:
+		props.set_dim(float(scenes.dimmed()) if place.begins_with("scene:") and scenes != null else 1.0)
 	_relight -= delta
 	if _relight <= 0.0:
 		_relight = 0.5
@@ -161,7 +170,19 @@ func _read_next() -> void:
 ## The thing being read now: {id, local, row}; empty between reads.
 var _reading := {}
 
+func _arranged() -> void:
+	_dirty = true
+	if place != "vhs_cinema" or props.holding(): return
+	# A newly imported picture belongs in front of the viewer until moved.
+	if _reading.is_empty(): VhsPictures.hang(props.selected, props.items)
+	_update_prints()
+
+func _update_prints() -> void:
+	if place == "vhs_cinema":
+		app.grand_cinema_environment.cover_prints(VhsPictures.occupied(props.items))
+
 func _props_changed() -> void:
+	_update_prints()
 	if props.busy or _reading.is_empty(): return
 	var asked := _reading
 	_reading = {}
@@ -309,7 +330,7 @@ func unavailable() -> String:
 ## the two together pass what this headset draws at full rate. Past it nothing is refused: the
 ## viewer is told, and chooses.
 func drawn() -> Dictionary:
-	var scene := 0
+	var scene: int = app.grand_cinema_environment.decor_base_triangles if place == "vhs_cinema" else 0
 	var scenes: Variant = app.get("scene_import")
 	if place.begins_with("scene:") and scenes != null:
 		var summary: Variant = scenes.library.entries.get(place.trim_prefix("scene:"), {}).get("summary", {})

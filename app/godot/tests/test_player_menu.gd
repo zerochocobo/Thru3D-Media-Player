@@ -556,8 +556,8 @@ func _run() -> void:
 	check(click(menu, 110) and menu._subtitle_open and not menu._subtitle_detail_group().is_empty(),
 		"VR CC popup opens its relevant detail pane")
 	if not menu._subtitle_appearance_open: click(menu, Menu.SUBTITLE_APPEARANCE)
-	check(menu._subtitle_open and menu.choices.sliders.size() == 6,
-		"Appearance provides distance, angle, size and styles")
+	check(menu._subtitle_open and click(menu, Menu.SUBTITLE_PLACEMENT) and menu.choices.sliders.size() == 3,
+		"Placement provides both axes and distance")
 	check(choose_setting(menu, "subtitle_vertical_position", -60) and video.subtitle_vertical_position == -60 and main.settings.get_value("subtitles", "horizontal_center_y_degrees") == -60 and menu._subtitle_open,
 		"CC angle applies and persists while keeping the popup open")
 	check(choose_setting(menu, "subtitle_distance", 2.0) and is_equal_approx(video.subtitle_distance, 2.0) and menu._subtitle_open,
@@ -568,9 +568,9 @@ func _run() -> void:
 	check(video.subtitle_vertical_position == -15 and video.subtitle_horizontal_center.y == -60, "Following captions keep their own offset below the view centre")
 	check(choose_setting(menu, "subtitle_vertical_position", -20) and video.subtitle_follow_horizontal_offset.y == -20 and video.subtitle_horizontal_center.y == -60
 		and main.settings.get_value("subtitles", "follow_horizontal_y_degrees") == -20, "A following offset applies and persists apart from the fixed position")
-	check(menu.choices.sliders.size() == 6, "An unmeasured picture keeps the distance slider for following captions")
+	check(menu.choices.sliders.size() == 3, "An unmeasured picture keeps the distance slider for following captions")
 	video.autofocus_measures = true; menu.refresh()
-	check(menu.choices.sliders.size() == 5, "Measured following captions hide the distance slider")
+	check(menu.choices.sliders.size() == 2, "Measured following captions hide the distance slider")
 	video.autofocus.distance = 1.0
 	check(is_equal_approx(video.subtitle_shown_distance(), 0.9), "Following captions sit just in front of the measured depth")
 	video.autofocus.reset()
@@ -588,7 +588,7 @@ func _run() -> void:
 	video.stereo_focus_mode = video.Focus.OFF
 	check(video._stereo_focus_centre().is_zero_approx(), "An unfocused sphere stays where zoom put it")
 	video.stereo_focus_mode = focus_state[0]; video.stereo_focus = focus_state[1]; video.view_zoom = focus_state[2]; video.stereo_sbs = focus_state[3]; video.geometry = focus_state[4]; video.viewing_eye = focus_state[5]
-	check(choose_setting(menu, "subtitle_follow_view", 0) and not video.subtitle_follow_view and menu.choices.sliders.size() == 6 and video.subtitle_vertical_position == -60,
+	check(choose_setting(menu, "subtitle_follow_view", 0) and not video.subtitle_follow_view and menu.choices.sliders.size() == 3 and video.subtitle_vertical_position == -60,
 		"Fixed captions return to their place and distance slider")
 	check(choose_setting(menu, "subtitle_direction", 1) and video.subtitle_direction == 1
 		and main.settings.get_value("subtitles", "direction") == 1 and main._library_settings().subtitle_direction == 1 and menu._subtitle_open,

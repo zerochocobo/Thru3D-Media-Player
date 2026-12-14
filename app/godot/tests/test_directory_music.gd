@@ -12,6 +12,7 @@ class Platform extends RefCounted:
 	var state := {}
 	var loads := []
 	var imports := []
+	var import_title := ""
 	func load_background_audio(_path: String, _position: float) -> int: return 0
 	func load_directory_audio(uri: String, position: float) -> int:
 		loads.append(uri); generation += 1
@@ -20,7 +21,8 @@ class Platform extends RefCounted:
 	func stop_background_audio() -> void: pass
 	func control_background_audio(_id: int, _playing: bool, _volume: float, _position: float) -> bool: return true
 	func background_audio_status() -> String: return JSON.stringify(state)
-	func import_background_audio(uri: String, _title: String) -> int:
+	func import_background_audio(uri: String, title: String) -> int:
+		import_title = title
 		imports.append(uri); return imports.size()
 	func load_result(id: String) -> void:
 		var result := {"state": "ready", "id": id, "path": "/private/" + id + ".flac", "label": id, "decoded": true}
@@ -46,7 +48,56 @@ func click(menu: Node, target: int) -> void:
 	menu.press_pointer("right_hand", origin, Vector3.FORWARD, true)
 	menu.release_pointer("right_hand", origin, Vector3.FORWARD, true)
 
+func check_import_picker() -> void:
+	var menu := Menu.new(); root.add_child(menu); menu.visible = true
+	menu.background_audio_provider = func(): return {"audio_preview_available": true}
+	var previews := []
+	var batches := []
+	menu.audio_preview_requested.connect(func(uri, title): previews.append({"uri": uri, "title": title}))
+	menu.audio_import_selected.connect(func(files): batches.append(files))
+	menu.section = Menu.Section.DLNA; menu._dlna_server = "nas"
+	menu._dlna_entries = [
+		{"kind": "audio", "title": "Birdsong", "id": "42", "uri": "http://nas/stream/42?key=123", "audio_import_title": "Birdsong.flac"},
+		{"kind": "audio", "title": "Unknown", "id": "43", "uri": "http://nas/stream/43"},
+		{"kind": "audio", "title": "Unsupported", "id": "44", "uri": "http://nas/stream/44", "audio_import_title": "Unsupported.bin"}]
+	menu.begin_audio_import()
+	check(menu.section == Menu.Section.DLNA and not button(menu, Menu.NAV_BASE + Menu.Section.DLNA).is_empty(), "Music import keeps its DLNA folder and navigation")
+	check(menu.rows.size() == 1 and menu.rows[0].title == "Birdsong", "A known DLNA audio type is selectable without changing the displayed title")
+	var song := {"uri": "dlna://nas/42", "title": "Birdsong.flac"}
+	click(menu, Menu.AUDIO_PREVIEW_BASE)
+	check(previews == [song] and menu.audio_selection.is_empty(), "Preview uses the stable DLNA identity and does not import")
+	click(menu, Menu.ROW_BASE)
+	check(menu.audio_selection.get(song.uri) == song and button(menu, Menu.ROW_BASE).base_color == menu.SELECTED, "Selection uses the same supported import filename")
+	click(menu, Menu.AUDIO_IMPORT_DONE)
+	check(batches == [[song]], "The selected song reaches import with its supported extension")
+	menu.visible = true; menu.section = Menu.Section.LOCAL
+	for uri in ["file:///music/Sea%20wind.wav", "content://provider/document/music%3A42"]:
+		menu._local_entries = [{"kind": "audio", "title": "Sea wind.wav", "uri": uri}]
+		menu.begin_audio_import()
+		click(menu, Menu.AUDIO_PREVIEW_BASE)
+		check(previews.back().uri == uri, "Preview preserves the original local URI for the platform resolver")
+		menu.dismiss(); menu.visible = true
+	var native := Player.Importer.new()
+	var desktop := Player.Importer.new()
+	var platform := Platform.new()
+	native.platform = platform
+	menu._local_entries = []
+	for name in ["Concert.MKA", "Surround.OPUS", "Track.AC3", "Track.EAC3", "Not offered.thd"]:
+		menu._local_entries.append({"title": name, "uri": "file:///music/" + name})
+	menu.begin_audio_import()
+	check(menu.rows.size() == 4 and not native.start("file:///other.thd", "other.thd"), "Only verified standalone music formats reach native validation")
+	for row in menu.rows:
+		var file := menu.directory_music.import_file(row)
+		check(row.kind == "audio" and not file.is_empty(), "Music folder and import picker agree on " + row.title)
+		check(not desktop.start(row.uri, row.title) and desktop.error == "Unsupported file type", "Desktop fallback does not advertise a native decoder for " + row.title)
+		check(native.start(file.uri, file.title) and platform.import_title == row.title.get_basename() + "." + row.title.get_extension().to_lower(), "Native import preserves the title and normalizes the suffix")
+		platform.background_audio_imported.emit(platform.imports.size(), JSON.stringify({"state": "error", "error": "This audio track can't be played."}))
+		check(not native.busy and native.error == "This audio track can't be played.", "A supported suffix cannot override a rejected layout")
+	native.free(); desktop.free()
+	menu.free()
+
 func run() -> void:
+	check_import_picker()
 	var menu := Menu.new(); root.add_child(menu); menu.visible = true
 	menu.section = Menu.Section.CLOUD; menu._cloud_stack = [{"id": "/music", "title": "Music"}]
 	var names := ["A.flac", "B.mp3", "Film.mp4", "Photo.png", "Novel.epub", "Film.srt", "Room.glb"]

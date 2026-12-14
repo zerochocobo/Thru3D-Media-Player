@@ -10,6 +10,7 @@ const Locomotion := preload("res://scripts/environments/cinema_locomotion.gd")
 const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Feature := preload("res://scripts/environments/cinema_feature.gd")
 const Description := preload("res://scripts/environments/cinema_loader.gd")
+const Halls := preload("res://scripts/environments/cinema_halls.gd")
 const MODEL_PATH := "res://environments/grand_cinema/cinema.glb"
 const MANIFEST_PATH := "res://environments/grand_cinema/manifest.json"
 const MAX_RAY_DISTANCE := 100.0
@@ -23,9 +24,23 @@ const OFF_IDLE_LEVEL := 0.12
 ## is the tracking origin moving (system recenter, headset taken off and put back on).
 const TRACKING_JUMP := 0.25
 
+var hall_id := Halls.GRAND
+var wall_art := 1
+var decor_base_triangles := 0
+var _fallback_hall := ""
+var _fallback_seat := ""
+var _model_path := MODEL_PATH
+var _light_path := Description.LIGHT_PATH
+var _off_path := Description.LIGHT_OFF_PATH
+var _screen_path := Description.SCREEN_LIGHT_PATH
 var is_ready := false
 var loading := false
 var error := ""
+const SeatPlacement := preload("res://scripts/seat_placement.gd")
+var seat_posture := "sit"
+## One angle for this viewer across halls. Only applied while seated.
+var view_tilt_degrees := 0
+var _level_rig_basis: Variant = null
 var interaction := "watch"
 var selected := false
 var active := false
@@ -57,6 +72,16 @@ var film_light: Array = [Color.BLACK, Color.BLACK, Color.BLACK]
 var _light_mix := 1.0
 var _light_target := 1.0
 var _light_materials: Array[Dictionary] = []
+var _prints: Array[StandardMaterial3D] = []
+var _covered_prints := {}
+var _projector: ShaderMaterial
+var _vhs_counter: ShaderMaterial
+var _counter_seconds := 0
+var _projection := 0.0:
+	set(value):
+		_projection = value
+		if _projector: _projector.set_shader_parameter("projection", value)
+var _projection_target := 0.0
 ## Set by the host while the XR session is not focused (headset off, system menu):
 ## that pose is not the viewer's, so it is neither followed nor compared.
 var tracking_paused := false
@@ -122,14 +147,21 @@ func set_interaction(value: String) -> bool:
 
 
 func home() -> bool:
-	if not active or not _movement:
-		return false
-	if not _movement.select_seat(str(_manifest.get("default_seat", ""))):
-		return false
+	return take_seat(str(_manifest.get("default_seat", "")))
+
+## Only requested when the seating chart opens. Keep the full manifest out
+## of the scene menu's polling and comparison of settings during playback.
+func seating_plan() -> Dictionary:
+	if not active or not _movement: return {}
+	return {"screen": _manifest.screen, "seats": _manifest.seats, "default": _manifest.default_seat,
+		"current": _movement.selected_seat, "last": _saved_seat_id()}
+
+func take_seat(id: String) -> bool:
+	if not active or not _movement or not _movement.select_seat(id): return false
 	saved_seat = str(_movement.selected_seat)
 	interaction = "watch"
 	suspend()
-	_align_head(_movement.eye_position, _movement.yaw)
+	_align_seat(_movement.eye_position, _movement.yaw)
 	_watch_seat()
 	changed.emit()
 	return true
@@ -137,16 +169,9 @@ func home() -> bool:
 ## Leaves free movement for the seat last sat in, or the default seat if that one is gone.
 func return_to_seat() -> bool:
 	if not active or not _movement or interaction != "move": return false
-	var seat := saved_seat if _movement.can_select_seat(saved_seat) else str(_manifest.get("default_seat", ""))
-	if not _movement.select_seat(seat): return false
-	_movement.set_moving(false)
-	saved_seat = str(_movement.selected_seat)
-	interaction = "watch"
-	suspend()
-	_align_head(_movement.eye_position, _movement.yaw)
-	_watch_seat()
-	changed.emit()
-	return true
+	var seat := _saved_seat_id()
+	if not _movement.can_select_seat(seat): seat = str(_manifest.get("default_seat", ""))
+	return take_seat(seat)
 
 func recenter_view() -> bool:
 	if not active or not _movement or not is_instance_valid(_rig) or not is_instance_valid(_camera): return false
@@ -181,28 +206,73 @@ func place_viewer(eye: Vector3, _heading: float, others: Array = []) -> bool:
 		if distance < best_distance and _movement.can_select_seat(id):
 			best = id
 			best_distance = distance
-	if best.is_empty() or not _movement.select_seat(best): return false
-	saved_seat = best
-	interaction = "watch"
-	suspend()
-	_align_head(_movement.eye_position, _movement.yaw)
-	_watch_seat()
-	changed.emit()
-	return true
+	return not best.is_empty() and take_seat(best)
+
+## The centred Grand Cinema layout removed the last chair in each row.
+## Resolve old preferences only when restoring a seat, never for live seat picks.
+func _saved_seat_id() -> String:
+	if _manifest.get("id") == "grand_cinema" and saved_seat.length() == 3 and saved_seat.ends_with("24") \
+			and _manifest.get("design", {}).get("seats_per_row") == 23 and not _movement._seats.has(saved_seat):
+		return saved_seat.left(1) + "23"
+	return saved_seat
 
 func _restore_saved_seat() -> void:
-	if _movement and not saved_seat.is_empty() and _movement.select_seat(saved_seat):
+	if _movement and not saved_seat.is_empty() and _movement.select_seat(_saved_seat_id()):
+		saved_seat = str(_movement.selected_seat)
 		interaction = "watch"
 
 ## Watching from a chosen seat. The beach has its own seats and opts out.
 func _seated() -> bool:
 	return active and interaction == "watch" and _movement != null and not str(_movement.selected_seat).is_empty()
 
+func has_seat() -> bool:
+	return _position_applied and _seated()
+
+## Changing posture while looking at the menu should not rotate the auditorium.
+func apply_seat_posture(value: String, face_screen: bool) -> void:
+	if not has_seat() or not value in SeatPlacement.POSTURES: return
+	seat_posture = value
+	var previous := _rig.global_transform
+	suspend()
+	_align_seat(_movement.eye_position, _movement.yaw, face_screen)
+	_last_head = _camera.position
+	if not previous.is_equal_approx(_rig.global_transform):
+		view_relocated.emit(previous, _rig.global_transform)
+
+func _align_seat(eye: Vector3, heading: float, turn := true) -> void:
+	var target := eye + Basis(Vector3.UP, heading) * SeatPlacement.offset(seat_posture)
+	if turn:
+		_align_head(target, heading)
+		_pitch_seat(heading)
+	else:
+		_rig.global_position += target - _camera.global_position
+
+## Pitch the rig down around the tracked eye so the whole hall appears higher
+## to a reclining viewer. The angle is a fixed offset from normal tracking.
+## Use the seat's right axis, never the direction of the ray operating the slider.
+func set_view_tilt(degrees: int) -> void:
+	if not has_seat(): return
+	var value := clampi(degrees, 0, 90)
+	if value == view_tilt_degrees: return
+	var previous := _rig.global_transform
+	view_tilt_degrees = value
+	_pitch_seat(_movement.yaw)
+	view_relocated.emit(previous, _rig.global_transform)
+
+func _pitch_seat(heading: float) -> void:
+	if view_tilt_degrees == 0 and _level_rig_basis == null: return
+	var eye := _camera.global_position
+	if _level_rig_basis == null: _level_rig_basis = _rig.global_basis
+	var right := Basis(Vector3.UP, heading).x
+	_rig.global_basis = Basis(right, -deg_to_rad(view_tilt_degrees)) * _level_rig_basis
+	_rig.global_position += eye - _camera.global_position
+	if view_tilt_degrees == 0: _level_rig_basis = null
+
 ## Puts the tracked eye back on the chosen seat, facing the screen. Tracking is untouched.
 func _reseat() -> bool:
 	if not _seated() or not _movement.select_seat(str(_movement.selected_seat)): return false
 	suspend()
-	_align_head(_movement.eye_position, _movement.yaw)
+	_align_seat(_movement.eye_position, _movement.yaw)
 	_last_head = _camera.position
 	return true
 
@@ -435,13 +505,7 @@ func pointer_release(hand: String, origin: Vector3, direction: Vector3, valid: b
 	hide_pointer(hand)
 	if target.get("kind", "") == "seat":
 		# Sitting ends free movement: the view settles facing the screen.
-		if _movement.select_seat(str(target.id)):
-			saved_seat = str(_movement.selected_seat)
-			interaction = "watch"
-			suspend()
-			_align_head(_movement.eye_position, _movement.yaw)
-			_watch_seat()
-			changed.emit()
+		take_seat(str(target.id))
 		return true
 	if target.get("valid", false) and _valid_destination(target.position):
 		if _movement.teleport_floor(target.position):
@@ -568,35 +632,111 @@ func suspend() -> void:
 
 
 func snapshot() -> Dictionary:
-	return {"ready": is_ready, "loading": loading, "error": error, "selected": selected, "active": active,
+	return {"hall": hall_id, "ready": is_ready, "loading": loading, "error": error, "selected": selected, "active": active,
 		"interaction": interaction, "seat": str(_movement.selected_seat) if _movement else "",
 		"screen": _manifest.get("screen", {}).duplicate(true), "capture_hand": _capture_hand,
 		"navigation_ms": int(_movement.navigation_prepare_ms) if _movement else 0}
 
 
+## Preflight the manifest before retiring the previous hall. A failed model
+## or navigation load reopens that hall without touching playback or settings.
+func switch_hall(id: String, seat: String) -> bool:
+	if loading or id == hall_id or (id not in Halls.PUBLIC and id != Halls.VHS): return false
+	var data := Halls.manifest(id)
+	if not Description.new()._validate_manifest(data).is_empty() or not Halls.ready_to_load(id): return false
+	if not seat.is_empty() and not data.seats.any(func(item): return item.id == seat): return false
+	if is_ready:
+		_fallback_hall = hall_id
+		_fallback_seat = _saved_seat_id()
+	_release_hall()
+	hall_id = id
+	saved_seat = seat
+	_load_hall(data)
+	return loading
+
+func _release_hall() -> void:
+	if _thread:
+		_thread.wait_to_finish()
+		_thread = null
+	suspend()
+	is_ready = false
+	_update_active()
+	if is_instance_valid(_model): _model.free()
+	_model = null
+	_projector = null
+	_vhs_counter = null
+	_light_materials.clear()
+	_prints.clear()
+	_covered_prints.clear()
+	_movement = null
+	_manifest = {}
+	_requested_model = false
+	interaction = "watch"
+
+func set_wall_art(index: int) -> void:
+	wall_art = index if index in [0, 1, 2] else 1
+	if hall_id != Halls.VHS or not _model: return
+	_prints.clear()
+	# Both movie posters share a single atlas. Keep a small margin at its seam.
+	var texture: Texture2D
+	if wall_art:
+		texture = load(Halls.path(hall_id, "drama.png" if wall_art == 1 else "sci_fi.png"))
+	for side in ["ArtLeft", "ArtRight"]:
+		var print_node := _model.find_child(side, true, false) as MeshInstance3D
+		if not print_node: continue
+		print_node.visible = texture != null and not _covered_prints.has(side)
+		if not texture:
+			print_node.material_override = null
+			continue
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_texture = texture
+		mat.uv1_scale = Vector3(.49, .98, 1)
+		mat.uv1_offset = Vector3(.005 if side == "ArtLeft" else .505, .01, 0)
+		print_node.material_override = mat
+		_prints.append(mat)
+	_tint_prints()
+
+func cover_prints(occupied: Dictionary) -> void:
+	if hall_id != Halls.VHS or not _model or _covered_prints == occupied: return
+	_covered_prints = occupied
+	for side in ["ArtLeft", "ArtRight"]:
+		var panel := _model.find_child(side, true, false) as MeshInstance3D
+		if panel: panel.visible = panel.material_override != null and not occupied.has(side)
+
+func print_brightness() -> float:
+	return lerpf(.22, .85, _light_mix)
+
+func _tint_prints() -> void:
+	var level := print_brightness()
+	for mat in _prints:
+		mat.albedo_color = Color(.96 * level, .82 * level, .71 * level)
+
 func _begin_loading() -> void:
+	_load_hall(Halls.manifest(hall_id))
+
+func _load_hall(data: Dictionary) -> void:
 	if not Feature.enabled(): return
 	loading = true
 	error = ""
-	var file := FileAccess.open(MANIFEST_PATH, FileAccess.READ)
-	if not file:
-		_fail("Cinema description unavailable")
-		return
-	var data: Variant = JSON.parse_string(file.get_as_text())
 	var validation := Description.new()._validate_manifest(data)
 	if not validation.is_empty():
 		_fail(validation)
 		return
 	_manifest = data
-	var status := ResourceLoader.load_threaded_request(MODEL_PATH, "PackedScene")
+	_model_path = Halls.path(hall_id, "cinema.glb")
+	_light_path = Halls.path(hall_id, "cinema_light.jpg")
+	_off_path = Halls.path(hall_id, "cinema_light_off.jpg")
+	_screen_path = Halls.path(hall_id, "cinema_screen_light.jpg")
+	var status := ResourceLoader.load_threaded_request(_model_path, "PackedScene")
 	if status != OK:
 		_fail("Cinema model unavailable (%s)" % error_string(status))
 		return
 	_requested_model = true
 	# Both independent bakes are required before presenting the room.
-	ResourceLoader.load_threaded_request(Description.LIGHT_PATH, "Texture2D")
-	ResourceLoader.load_threaded_request(Description.LIGHT_OFF_PATH, "Texture2D")
-	ResourceLoader.load_threaded_request(Description.SCREEN_LIGHT_PATH, "Texture2D")
+	ResourceLoader.load_threaded_request(_light_path, "Texture2D")
+	ResourceLoader.load_threaded_request(_off_path, "Texture2D")
+	ResourceLoader.load_threaded_request(_screen_path, "Texture2D")
 	_thread = Thread.new()
 	status = _thread.start(_prepare_movement.bind(_manifest.duplicate(true)))
 	if status != OK:
@@ -617,6 +757,13 @@ func set_lighting(mode: String, playing: bool) -> void:
 	_playing = playing
 	lights_on = light_mode == "on" or (light_mode == "auto" and not playing)
 	_update_light_target()
+
+## The booth follows the picture independently of the house-light switch and delay.
+func set_projecting(enabled: bool) -> void:
+	var target := 1.0 if enabled else 0.0
+	if target == _projection_target: return
+	_projection_target = target
+	set_process(true)
 
 func set_viewing_brightness(value: String, preview: bool = false) -> void:
 	var normalized := value if VIEWING_LIGHT_LEVELS.has(value) else "low"
@@ -639,17 +786,52 @@ func _update_light_target() -> void:
 
 func _prepare_light_materials() -> void:
 	_light_materials.clear()
+	_projector = null
+	_vhs_counter = null
+	_counter_seconds = 0
+	decor_base_triangles = 0
 	var seen := {}
 	for node in _model.find_children("*", "MeshInstance3D", true, false):
+		if hall_id == Halls.VHS:
+			decor_base_triangles += preload("res://scripts/scene_import/scene_import_audit.gd").mesh_triangles(node.mesh)
 		for index in node.mesh.get_surface_count():
 			var material := node.get_active_material(index) as ShaderMaterial
-			if not material or material.shader not in [Description.SURFACE_SHADER, Description.SEAT_SHADER, Description.FIXTURE_SHADER]: continue
+			if material and material.shader == Description.VHS_COUNTER_SHADER:
+				_vhs_counter = material
+				continue
+			if material and material.shader == Description.PROJECTOR_SHADER:
+				_projector = material
+				_projector.set_shader_parameter("projection", _projection)
+				continue
+			if not material or material.shader not in [Description.SURFACE_SHADER, Description.SEAT_SHADER, Description.FIXTURE_SHADER, Description.VHS_PROP_SHADER]: continue
 			if seen.has(material.get_instance_id()): continue
 			seen[material.get_instance_id()] = true
+			if material.shader == Description.VHS_PROP_SHADER:
+				_model.add_child(preload("res://scripts/environments/vhs_wall_clock.gd").new(material))
 			_light_materials.append({"material": material})
 	_apply_lighting()
+	# A paused picture may never produce another colour sample after a switch.
+	_apply_film_light()
+
+## Segments A–G follow the rim clockwise from the top, then the middle bar.
+const VFD_DIGITS := [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f]
+
+static func _vfd_pair(number: int) -> int:
+	@warning_ignore("integer_division")
+	return VFD_DIGITS[number / 10] | (VFD_DIGITS[number % 10] << 7)
+
+func set_vhs_position(position_ms: int) -> void:
+	if not _vhs_counter: return
+	@warning_ignore("integer_division")
+	var seconds := clampi(position_ms / 1000, 0, 99 * 3600 + 3599)
+	if seconds == _counter_seconds: return
+	_counter_seconds = seconds
+	@warning_ignore("integer_division")
+	var digits := Vector3i(_vfd_pair(seconds / 3600), _vfd_pair(seconds / 60 % 60), _vfd_pair(seconds % 60))
+	_vhs_counter.set_shader_parameter("digits", digits)
 
 func _apply_lighting() -> void:
+	_tint_prints()
 	for entry in _light_materials:
 		entry.material.set_shader_parameter("cinema_light_mix", _light_mix)
 
@@ -662,13 +844,18 @@ func set_debug_shader_probe(value: int) -> void:
 func set_film_light(colors: Array) -> void:
 	if colors.size() < 3: return
 	film_light = colors.duplicate()
+	_apply_film_light()
+
+func _apply_film_light() -> void:
 	for entry in _light_materials:
 		if entry.material.shader == Description.FIXTURE_SHADER: continue
 		for index in 3:
-			var color: Color = colors[index]
+			var color: Color = film_light[index]
 			entry.material.set_shader_parameter(FILM_UNIFORMS[index], Vector3(color.r, color.g, color.b))
 
 func _process(_delta: float) -> void:
+	if _projection != _projection_target:
+		_projection = move_toward(_projection, _projection_target, _delta * 3.0)
 	if not is_equal_approx(_light_mix, _light_target):
 		_light_mix = move_toward(_light_mix, _light_target, _delta * 1.25)
 		_apply_lighting()
@@ -677,22 +864,23 @@ func _process(_delta: float) -> void:
 		_thread = null
 		if not _movement or not _movement.navigation_ready:
 			_fail("Cinema navigation could not be prepared")
+			return
 	if loading and _requested_model and not is_instance_valid(_model):
-		var status := ResourceLoader.load_threaded_get_status(MODEL_PATH)
-		var light_status := ResourceLoader.load_threaded_get_status(Description.LIGHT_PATH)
-		var off_status := ResourceLoader.load_threaded_get_status(Description.LIGHT_OFF_PATH)
-		var screen_status := ResourceLoader.load_threaded_get_status(Description.SCREEN_LIGHT_PATH)
+		var status := ResourceLoader.load_threaded_get_status(_model_path)
+		var light_status := ResourceLoader.load_threaded_get_status(_light_path)
+		var off_status := ResourceLoader.load_threaded_get_status(_off_path)
+		var screen_status := ResourceLoader.load_threaded_get_status(_screen_path)
 		if light_status in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE] or off_status in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
 			_fail("Cinema lighting could not be loaded"); return
 		var lights_loaded := light_status == ResourceLoader.THREAD_LOAD_LOADED and off_status == ResourceLoader.THREAD_LOAD_LOADED
 		if status == ResourceLoader.THREAD_LOAD_LOADED and lights_loaded and screen_status != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			var light := ResourceLoader.load_threaded_get(Description.LIGHT_PATH) as Texture2D
-			var light_off := ResourceLoader.load_threaded_get(Description.LIGHT_OFF_PATH) as Texture2D
+			var light := ResourceLoader.load_threaded_get(_light_path) as Texture2D
+			var light_off := ResourceLoader.load_threaded_get(_off_path) as Texture2D
 			# Without the screen map the hall still works, lit by its house states only.
 			var screen: Texture2D = null
 			if screen_status == ResourceLoader.THREAD_LOAD_LOADED:
-				screen = ResourceLoader.load_threaded_get(Description.SCREEN_LIGHT_PATH) as Texture2D
-			var packed := ResourceLoader.load_threaded_get(MODEL_PATH) as PackedScene
+				screen = ResourceLoader.load_threaded_get(_screen_path) as Texture2D
+			var packed := ResourceLoader.load_threaded_get(_model_path) as PackedScene
 			if not packed:
 				_fail("Cinema model contains no scene")
 				return
@@ -700,18 +888,20 @@ func _process(_delta: float) -> void:
 			if not _model:
 				_fail("Cinema model contains no 3D root")
 				return
-			_model.name = "GrandCinema"
+			_model.name = hall_id.to_pascal_case()
 			_normalize_vertex_materials(_model)
 			Description.apply_seat_detail(_model)
 			Description.apply_baked_surfaces(_model, light, light_off, screen)
-			Description.apply_seat_lighting(_model)
+			Description.apply_seat_lighting(_model, hall_id, _manifest.screen)
+			if hall_id == Halls.VHS: set_wall_art(wall_art)
 			_prepare_light_materials()
 			_model.visible = false
 			add_child(_model)
-			ShaderWarmup.cover(_model, "cinema")
+			ShaderWarmup.cover(_model, "cinema" if hall_id == Halls.GRAND else hall_id)
 		elif status in [ResourceLoader.THREAD_LOAD_FAILED, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE]:
 			_fail("Cinema model could not be loaded")
 	if loading and _model and _movement:
+		_fallback_hall = ""
 		loading = false
 		is_ready = true
 		_restore_saved_seat()
@@ -720,11 +910,13 @@ func _process(_delta: float) -> void:
 	if active and not _position_applied:
 		_update_active()
 	_watch_tracking()
-	if not loading and not _thread and is_equal_approx(_light_mix, _light_target) and (_position_applied or not active) and not _seated():
+	if not loading and not _thread and is_equal_approx(_light_mix, _light_target) and _projection == _projection_target \
+			and (_position_applied or not active) and not _seated():
 		set_process(false)
 
 
 func _restore_original_rig() -> void:
+	_level_rig_basis = null
 	var previous := _rig.global_transform if is_instance_valid(_rig) else Transform3D.IDENTITY
 	var moved := _has_original_rig and is_instance_valid(_rig)
 	if moved: _rig.global_transform = _original_rig
@@ -737,6 +929,9 @@ func _update_active() -> void:
 	if _model:
 		_model.visible = active
 	if not active:
+		# Playback may stop outside the hall. Never show the previous lamp on re-entry.
+		_projection_target = 0.0
+		if _projection != 0.0: _projection = 0.0
 		suspend()
 		_restore_original_rig()
 		return
@@ -750,7 +945,8 @@ func _update_active() -> void:
 			set_process(true)
 			return
 		var previous := _rig.global_transform
-		_align_head(_movement.eye_position, _movement.yaw)
+		if _seated(): _align_seat(_movement.eye_position, _movement.yaw)
+		else: _align_head(_movement.eye_position, _movement.yaw)
 		_position_applied = true
 		_watch_seat()
 		if not previous.is_equal_approx(_rig.global_transform):
@@ -771,6 +967,14 @@ static func _head_tracked() -> bool:
 
 
 func _fail(message: String) -> void:
+	if not _fallback_hall.is_empty() or hall_id != Halls.GRAND:
+		push_warning("%s: %s" % [hall_id, message])
+		_release_hall()
+		hall_id = _fallback_hall if not _fallback_hall.is_empty() else Halls.GRAND
+		saved_seat = _fallback_seat
+		_fallback_hall = ""
+		_begin_loading()
+		return
 	error = message
 	loading = false
 	is_ready = false
@@ -791,6 +995,11 @@ func _exit_tree() -> void:
 func _align_head(position: Vector3, heading: float) -> void:
 	if not is_instance_valid(_rig) or not is_instance_valid(_camera):
 		return
+	# Solve heading in the physical horizontal plane before reapplying seat
+	# pitch. Walking also takes this path and keeps the level basis.
+	if _level_rig_basis != null:
+		_rig.global_basis = _level_rig_basis
+		_level_rig_basis = null
 	_rotate_around_head(wrapf(heading - _head_yaw(), -PI, PI))
 	_rig.global_position += position - _camera.global_position
 
@@ -805,7 +1014,7 @@ func _rotate_around_head(angle: float) -> void:
 
 
 func _head_yaw() -> float:
-	var forward := -_camera.global_basis.z
+	var forward := -SeatPlacement.upright(_camera.global_basis).z
 	return atan2(-forward.x, -forward.z)
 
 

@@ -134,6 +134,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun set_playback_privacy(mode: String, protectedFavorites: Boolean) {
         PlaybackPrivacy.mode = mode.takeIf { it in setOf("all", "local", "none") } ?: "none"
         PlaybackPrivacy.protectedFavorites = protectedFavorites
+        if (!PlaybackPrivacy.networkHistory) komgaProgress.clear()
         if (!PlaybackPrivacy.diagnostics) activity?.let(CloudRequestTrail::clear)
         OpenListBackend.updateDiagnostics()
         sources.serverPlaybackPrivacyChanged()
@@ -407,7 +408,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun control_background_audio(id: Int, playing: Boolean, volume: Double, position: Double): Boolean = musicPlayback.control(id, playing, volume, position)
     @UsedByGodot fun background_audio_status(): String = musicPlayback.status()
     @UsedByGodot fun stop_background_audio() = musicPlayback.stop()
-    private val musicPreview = BackgroundAudioPlayback({ activity?.applicationContext }, sources::audioDownload, sources::releasePhotoStream)
+    private val musicPreview = BackgroundAudioPlayback({ activity?.applicationContext }, ::directoryAudioSource, sources::releasePhotoStream)
     @UsedByGodot fun preview_background_audio(uri: String): Int = if (closed.get()) 0 else musicPreview.load(uri, 0.0, resolveUri = true)
     @UsedByGodot fun control_audio_preview(id: Int, playing: Boolean, volume: Double): Boolean = musicPreview.control(id, playing, volume, -1.0)
     @UsedByGodot fun seek_audio_preview(id: Int, position: Double): Boolean = musicPreview.seekTo(id, position)
@@ -754,6 +755,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
 
     /** 0: no eye gaze (not PICO OS 6); 1: requested but the runtime did not enable it; 2: on (layer_extensions.cpp). */
     @UsedByGodot fun gaze_pinch_state(): Int = runCatching { VideoLayerNative.gazePinch() }.getOrDefault(0)
+    @UsedByGodot fun is_space_pro(): Boolean = UsbClaimPolicy.pico(android.os.Build.MANUFACTURER, android.os.Build.BRAND) &&
+        android.os.Build.DEVICE.equals(LayerAlphaPolicy.SPACE_PRO, ignoreCase = true)
 
     @UsedByGodot fun set_ui_language(choice: String) {
         activity?.applicationContext?.let { UiLanguage.setChoice(it, choice) }
@@ -1021,6 +1024,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         MpvVideoBridge.depthStretch = mode == "stretch"
         return true
     }
+    /** Export target from XRDisplay. The generic OpenXR package keeps its own display policy. */
+    @UsedByGodot fun set_depth_layer_platform(platform: String) { mpv.depthLayerPlatform = platform }
     /** Video 2D->3D steady edges (with edge stretching): depth contours follow the picture's own. */
     @UsedByGodot fun set_depth_edge_steady(enabled: Boolean) { mpv.setDepthSteady(enabled); WebBrowserDepthBridge.steadyChanged() }
     @UsedByGodot fun set_depth_edge_fade(enabled: Boolean) { mpv.setDepthFade(enabled); WebBrowserDepthBridge.steadyChanged() }
@@ -1029,8 +1034,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun set_depth_motion(mode: Int) { MpvVideoBridge.depthMotion = mode.coerceIn(0, 3) }
     /** The headset whose 2D->3D depth model stays on the GPU without a choice of the user's: PICO Space Pro
      * (user decision, 2026-12-10). Every other one defaults to CPU threads (depth_backend.gd). */
-    @UsedByGodot fun depth_gpu_default(): Boolean = UsbClaimPolicy.pico(android.os.Build.MANUFACTURER, android.os.Build.BRAND) &&
-        android.os.Build.DEVICE.equals(LayerAlphaPolicy.SPACE_PRO, ignoreCase = true)
+    @UsedByGodot fun depth_gpu_default(): Boolean = is_space_pro()
     /** Where the 2D->3D depth model runs (depth_backend.gd): CPU threads with the smaller graph, or the GPU.
      * Video, web and animated-picture sessions started afterwards use it; a running one keeps its own. */
     @UsedByGodot fun set_depth_backend(cpu: Boolean) {
@@ -1139,6 +1143,14 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun anime4k_picture_refused(): Boolean = runCatching { VideoLayerNative.anime4kPictureRefused() }.getOrDefault(false)
     /** The picture layer's last frame went without Anime4K while its networks are being linked: draw it again. */
     @UsedByGodot fun anime4k_picture_pending(): Boolean = runCatching { VideoLayerNative.anime4kPicturePending() }.getOrDefault(false)
+    /** MPV already tone-mapped this flat frame. Keep motion and sharpening continuous across its centre. */
+    @UsedByGodot fun interpolate_frame_push(texture: Int, width: Int, height: Int, id: Long, before: Long, direct: Boolean,
+                                           sharpen: Float, grade: FloatArray, denoiseStep: Float, denoiseTolerance: Float): Boolean =
+        runCatching {
+            if (direct) VideoLayerNative.interpPairPushEnhanced(texture, width, height, id, before, sharpen,
+                grade.takeIf { it.size >= 11 }, denoiseStep, denoiseTolerance, eyes = 1)
+            else VideoLayerNative.interpPairPush(texture, width, height, id, before, eyes = 1)
+        }.getOrDefault(false)
     /** Frame interpolation for 2D->3D's stereo pairs on the picture layer: see [VideoLayerNative.interpPairPush]
      * and [VideoLayerNative.interpPairDrawPhase]. An empty [grade] leaves the colours as they are. */
     @UsedByGodot fun interpolate_pair_push(texture: Int, width: Int, height: Int, id: Long, before: Long): Boolean =
@@ -1160,7 +1172,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun interpolate_pair_show_phase(slot: Int, before: Long, after: Long, phase: Float): Float =
         runCatching { VideoLayerNative.interpPairShowPhase(slot, before, after, phase) }.getOrDefault(-1f)
     @UsedByGodot fun interpolate_pair_release() { runCatching { VideoLayerNative.interpPairRelease() } }
-    /** How much later than they arrive 2D->3D's interpolated pairs show (ms; 0: as they come): MPV delays the
+    /** How much later than they arrive interpolated pictures show (ms; 0: as they come): MPV delays the
      * audio as long. */
     @UsedByGodot fun set_mpv_pair_delay(id: Int, ms: Double): Boolean = !closed.get() && mpv.setPairDelay(id, ms)
     @UsedByGodot fun video_layer_limits(): String = runCatching { VideoLayerNative.compositorLimits() }.getOrDefault("0 0 0")
@@ -1311,6 +1323,15 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun comic_reader_ahead(epoch: Long,page: Int,width: Int,height: Int,rgb: ByteArray): Boolean = !closed.get() && mpv.comicAhead(epoch,page,width,height,rgb)
     @UsedByGodot fun comic_reader_warm() { if(!closed.get())mpv.comicWarm() }
     /** Reading mode. A book is opened for the reader's type settings; its pages are drawn on request. */
+    private val komgaProgress = KomgaProgress { id ->
+        KomgaReading.account(activity?.applicationContext ?: error("Server unavailable"),id)
+    }
+    @UsedByGodot fun komga_page_turn(session: String, page: Int) {
+        pdfs.progress(session,page)?.let { komgaProgress.turn(it,page.toString(),false) }
+    }
+    @UsedByGodot fun komga_book_turn(session: Int, at: String, end: Boolean) {
+        books.progress(session)?.let { komgaProgress.turn(it,at,end) }
+    }
     private val books = BookBridge({ activity?.applicationContext },
         { id, json -> if (!closed.get()) emitSignal("book_ready", id, json) },
         { id, page, path -> if (!closed.get()) emitSignal("book_page", id, page, path) },
@@ -1584,6 +1605,6 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         WebBrowserDepthBridge.closeAll()
         WebBrowserQualityBridge.closeAll()
         activity?.let { ExternalInputProbe.close(it); CaptureProbe.close(it) }
-        if (closed.compareAndSet(false, true)) { localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
+        if (closed.compareAndSet(false, true)) { localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
     }
 }

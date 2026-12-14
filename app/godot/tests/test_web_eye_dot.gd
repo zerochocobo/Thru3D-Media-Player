@@ -149,6 +149,7 @@ func run() -> void:
 	host.release_pointer(hand, second[0], second[1], true)
 	check(host.is_focused() and host.browser.focus_regions[host.focus_tab()].end.x > 0.65, "A controller draws the box with its own ray")
 	browser.focus_regions.erase(host.focus_tab()); host.refresh(); host._process(0)
+	menu.free(); platform.free()
 	if failures.is_empty(): print("PASS web eye dot: %d checks" % checks)
 	else:
 		for failure in failures: push_error("FAIL: " + failure)

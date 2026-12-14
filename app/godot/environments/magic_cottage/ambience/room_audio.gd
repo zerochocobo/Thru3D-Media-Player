@@ -53,6 +53,11 @@ var _spinning := false
 var _record_gain := 0.
 var _record_time := 0.
 var _rain := false
+const TAKES := ["coffee","tea","tap","log","wheel","coal"]
+const IMPACT := {"tea_house":"tile","scholar_studio":"tile","city_loft":"pane","tree_house":"canvas","captains_cabin":"canvas"}
+var _take := {}
+var _detail_gain := .29
+var _visit_gain := 1.
 
 
 func setup(id: String) -> void:
@@ -62,6 +67,7 @@ func setup(id: String) -> void:
 	_voices.clear()
 	_clips.clear()
 	_id = id
+	_take.clear()
 	_hand = HAND
 	# The third overlapping note is needed by instruments only. Reuse it
 	# for weather where the window opens on a rainy landscape.
@@ -99,6 +105,10 @@ func setup(id: String) -> void:
 		_stream(key)
 	for key: String in profile[3]:
 		_stream(key)
+		if key in TAKES:
+			_stream(key+"_1")
+			_stream(key+"_2")
+	if IMPACT.has(id): _stream(IMPACT[id])
 
 
 func _stream(key: String, loop := false) -> AudioStreamOggVorbis:
@@ -137,10 +147,30 @@ func quiet() -> void:
 	_master = 0.
 
 
-func event() -> void:
+func hint(night: float) -> void:
+	if not _enabled or _spinning or _voices[DETAIL].playing: return
+	_detail(night,0.,.115)
+	_detail_in = maxf(_detail_in,7.)
+
+func event(alternate := "") -> void:
 	# Trigger on the next tick, once we have the first position. Never play
 	# an old event on returning from a film.
 	_event_pending = not _voices.is_empty()
+	if not _event_pending: return
+	var key := "event_"+_id
+	_visit_gain = 1.
+	if alternate not in ["","calf","fawn","cone"]:
+		# A flyby, stag or whale call would be incongruous under a light effect.
+		var pool: Array = ROOMS[_id][2]
+		key = str(pool[0] if alternate in ["robin","boat","manta","spout","moths","station","fireworks"] else pool[-1])
+		if alternate in ["shafts","galaxy","rainbow","aurora","sunrise","halo","windows","flies"]:
+			_event_pending = false
+			return
+		if alternate=="robin": key = "swallow"
+		if alternate=="petal": key = "drip"
+		if alternate=="resonance": key = "crystal"
+		_visit_gain = .42
+	_voices[PASS].stream = _clips[key]
 
 
 func action(key: String, at: Vector3) -> void:
@@ -163,7 +193,9 @@ func action(key: String, at: Vector3) -> void:
 	var player := _voices[_hand]
 	if _log_voice == _hand: _log_voice = -1
 	player.stop()
-	player.stream = _clips[key]
+	var take := int(_take.get(key,0))
+	player.stream = _clips[key if take==0 else key+"_"+str(take)]
+	if key in TAKES: _take[key] = (take+_rng.randi_range(1,2))%3
 	_place(player, at)
 	var pitch := _rng.randf_range(.965, 1.035)
 	if key == "log":
@@ -184,8 +216,11 @@ func action(key: String, at: Vector3) -> void:
 	_detail_in = maxf(_detail_in, 6.)
 
 
-func _detail(night: float) -> void:
+func _detail(night: float, weather: float, amount := .29) -> void:
 	var key: String = ROOMS[_id][2][_rng.randi() % ROOMS[_id][2].size()]
+	_detail_gain = amount
+	if weather>.55 and IMPACT.has(_id):
+		key = IMPACT[_id]
 	if key == "swallow" and night > .58: return
 	var player := _voices[DETAIL]
 	var at := Vector3(_rng.randf_range(-5.,5.), _rng.randf_range(.6,4.), _rng.randf_range(-6.,-3.))
@@ -196,10 +231,12 @@ func _detail(night: float) -> void:
 		"cloth": at.z = 3.
 		"drip": at.y = .13
 		"groan": at.y = 3.7
+		"tile","canvas": at = Vector3(at.x,3.3,-2.17)
+		"pane": at = Vector3(4.65,1.99,-3.6)
 	player.stream = _clips[key]
 	_place(player, at)
 	player.pitch_scale = _rng.randf_range(.84, 1.16)
-	_gain(player, .29)
+	_gain(player, _detail_gain)
 	player.play()
 
 
@@ -242,7 +279,7 @@ func tick(delta: float, enabled: bool, weather: float, night: float, focus: Vect
 		if not player.playing: player.play(_rng.randf() * player.stream.get_length())
 	if _event_pending or passage.playing:
 		passage.position = focus
-		_gain(passage, (.39 + .31 * strength) * (1. - .51 * _record_gain))
+		_gain(passage, _visit_gain * (.39 + .31 * strength) * (1. - .51 * _record_gain))
 		if _event_pending:
 			passage.play()
 			_event_pending = false
@@ -260,10 +297,10 @@ func tick(delta: float, enabled: bool, weather: float, night: float, focus: Vect
 			if not rain.playing: rain.play(_rng.randf()*rain.stream.get_length())
 	for i in range(HAND, HAND_3 if _rain else HAND_3 + 1):
 		if _voices[i].playing: _gain(_voices[i], .65)
-	if _voices[DETAIL].playing: _gain(_voices[DETAIL], .29)
+	if _voices[DETAIL].playing: _gain(_voices[DETAIL], _detail_gain)
 	if not _enabled: return
 	_detail_in -= delta
 	if _detail_in <= 0.:
 		_detail_in = _rng.randf_range(17., 39.)
 		if not passage.playing and not _spinning and strength < .04:
-			_detail(night)
+			_detail(night,weather)

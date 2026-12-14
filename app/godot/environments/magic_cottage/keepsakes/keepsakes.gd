@@ -282,7 +282,7 @@ func _tea() -> void:
 	var rotation := Basis(Z,-.83*tilt)
 	var offset := Vector3(.042,.132,0)*lift
 	_pose(1,Models.POT,rotation,offset)
-	var height := .032+.026*smoothstep(.52,1.4,t) if starts.has("tea") else .032
+	var height := .043+.015*smoothstep(.52,1.4,t) if starts.has("tea") else .043
 	_pose(4,Vector3.ZERO,Basis.IDENTITY,UP*(height-.032))
 	var end := Vector3(.025,height,.018)
 	var start := Models.POT+rotation*(Models.SPOUT-Models.POT)+offset

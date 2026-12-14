@@ -146,6 +146,14 @@ func _ready() -> void:
 ## Where the depth model ran when the layer's effect started (web_browser_panel.gd depth_backend): the
 ## effect keeps its model, so a changed setting makes a new layer.
 var _layer_backend := ""
+var _package_kind := preload("res://scripts/xr_display.gd").package_kind()
+var _layer_edge_limit := 0
+
+## Only web 3D gets the larger per-eye output. Matte alone shares the producer but keeps its budget.
+static func effect_edge_limit(low_end: bool, depth: bool, package_kind: String) -> int:
+	if depth and package_kind in ["pico", "quest"]: return 1536 if low_end else 1920
+	return 1024 if low_end else 1536
+
 func _create_layer() -> void:
 	# No Android-surface swapchains (QIYU factory runtime): the page goes into the eye buffer.
 	var menu: Node = target.get_ref() if target else null
@@ -155,7 +163,8 @@ func _create_layer() -> void:
 	var matte: bool = menu != null and menu.depth.matte and not menu.selecting
 	var crop: Rect2 = menu.focus_crop() if menu else Rect2(0, 0, 1, 1)
 	var enhance := menu != null and _processed_2d(menu, convert)
-	if not layer.create(window_id, pixels, convert, crop, 1024 if menu and menu.browser.low_end else 1536, matte, enhance):
+	_layer_edge_limit = effect_edge_limit(menu.browser.low_end, menu.depth.enabled, _package_kind) if convert else 0
+	if not layer.create(window_id, pixels, convert, crop, _layer_edge_limit, matte, enhance):
 		if convert and menu:
 			menu.depth.enabled = false; menu.depth.matte = false; menu.depth.error = "3D unavailable"; menu.refresh(); menu.browser.effects_changed.emit()
 		elif enhance: menu.picture_failed = true
@@ -237,8 +246,14 @@ func _process(_delta: float) -> void:
 		menu.remove_meta("menu_browser_layer")
 	var conversion: bool = (menu.depth.enabled or menu.depth.matte) and not menu.selecting
 	var matte: bool = menu.depth.matte and not menu.selecting
+	# While matte stays on, toggling depth keeps both stereo and alpha true. Reallocate only if the
+	# selected region actually changes output size, following the same release handshake as a new crop.
+	var resize_pair := false
+	if conversion and matte and layer and layer.stereo and layer.alpha:
+		var limit := effect_edge_limit(menu.browser.low_end, menu.depth.enabled, _package_kind)
+		resize_pair = limit != _layer_edge_limit and Layer.pair_pixels(pixels, menu.focus_crop(), limit) != layer.pixels
 	var preparation_pending := false
-	if conversion and (not layer or not layer.stereo or layer.alpha != matte):
+	if conversion and (not layer or not layer.stereo or layer.alpha != matte or resize_pair):
 		if not preparation_api: preparation_api = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.WebBrowserDepthBridge")
 		var prepared: Variant = JSON.parse_string(str(preparation_api.prepare(window_id,menu.depth.enabled,matte))) if preparation_api else null
 		if OS.get_name()=="Android": JavaClassWrapper.get_exception()
@@ -252,7 +267,7 @@ func _process(_delta: float) -> void:
 	if layer and layer.quality and not layer.picture_failure().is_empty():
 		menu.picture_failed = true; status = "picture_" + layer.picture_error
 	var enhance := _processed_2d(menu, conversion)
-	if layer and not preparation_pending and (layer.stereo != conversion or layer.alpha != matte or (conversion and layer.source_crop != menu.focus_crop())
+	if layer and not preparation_pending and (layer.stereo != conversion or layer.alpha != matte or resize_pair or (conversion and layer.source_crop != menu.focus_crop())
 			or (conversion and menu.depth.enabled and _layer_backend != menu.browser.depth_backend)
 			or (not conversion and layer.quality != enhance) or (layer is Page) != _eye_page(menu)):
 		if attached:
@@ -357,6 +372,8 @@ func _trail_layer(menu: Node3D) -> void:
 	var detail := "w=%d path=%s on=%d menu=%d att=%d gen=%d/%d bound=%d sub=%d px=%dx%d quad=%.2fx%.2f st=%s" % [window_id, path,
 		int(shown), int(menu.is_visible_in_tree()), int(attached), generation, int(state.get("generation", 0)),
 		int(state.get("attached", false)), int(submitted), pixels.x, pixels.y, _quad.x, _quad.y, status]
+	if layer and layer.stereo:
+		detail += " eye=%dx%d" % [layer.pixels.x / 2, layer.pixels.y]
 	if detail == _trail_sent: return
 	_trail_sent = detail
 	DiagnosticLog.trail("web.layer", detail)

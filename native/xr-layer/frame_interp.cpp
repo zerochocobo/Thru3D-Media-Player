@@ -3,11 +3,11 @@
 // The shaders and their order are in interp_glsl.h; tools/frame_interp/harness.py runs the same on a PC.
 //
 // On the layer copy's thread and EGL context the frames are decoder buffers, and the picture in between
-// goes into a buffer of this file's own, which the layer copy then draws to the compositor surface as it
+// goes into a 2D texture of this file's own, which the layer copy then draws to the compositor surface as it
 // draws a decoder frame (sharpening, grade and the rest unchanged).
 //
-// On Godot's context the frames are 2D->3D's stereo pairs (the render bridge's textures, both eyes side
-// by side). A pair's texture is its slot's and is drawn over by a later frame, so each pair is copied
+// On Godot's context the frames are MPV's tone-mapped textures or 2D->3D's stereo pairs (both eyes
+// side by side). A texture is its slot's and is drawn over by a later frame, so each frame is copied
 // when it arrives. Shown at its own size, the copy is the pair as picture quality mode draws it
 // (video_layer.cpp's enhance_frame: denoised, sharpened, graded), made once for the pair, and each
 // refresh's picture goes straight into the picture layer's image: one pass over the picture a refresh.
@@ -56,7 +56,7 @@ struct Kept { GLuint texture = 0; jlong id = -1; };
 
 struct Engine {
     const bool external; // the frames are decoder images (the layer copy's thread), else textures (Godot's)
-    const int split;     // eye pictures across a frame
+    int split;           // eye pictures across a frame
     int width = 0, height = 0; // the frames' visible size everything below was made for
     int luma_width = 0, luma_height = 0, top = 0;
     int field_width[kLevels] = {}, field_height[kLevels] = {};
@@ -64,20 +64,14 @@ struct Engine {
     Pair pairs[kPairs]; int next_pair = 0;
     GLuint fbo = 0;
     GLuint luma_program = 0, search_program = 0, refine_program = 0, even_program = 0, soften_program = 0, between_program = 0;
-    // The picture in between. Decoder frames: a buffer the layer copy reads like a decoder's (10 bits a
-    // channel, like the surface).
-    AHardwareBuffer* mixed = nullptr; EGLImageKHR mixed_image = EGL_NO_IMAGE_KHR; GLuint mixed_texture = 0;
+    // Same GL texture for the write and every subsequent read, including the first strip.
+    GLuint mixed_texture = 0;
     // Stereo pairs: the copies of the pairs, and the picture in between as one more.
     Kept kept[kFrames]; int next_kept = 0;
     bool checked = false, supported = false, failed = false;
     bool srgb_control = false; // EXT_sRGB_write_control: writes to an sRGB image encode only while enabled
     void (*query_result)(GLuint, GLenum, GLuint64*) = nullptr;
     Timer estimate_timer, between_timer;
-    // Resolved through EGL like the layer copy's own, not linked.
-    PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC client_buffer = nullptr;
-    PFNEGLCREATEIMAGEKHRPROC create_image = nullptr;
-    PFNEGLDESTROYIMAGEKHRPROC destroy_image = nullptr;
-    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target = nullptr;
     Engine(bool external_frames, int eyes) : external(external_frames), split(eyes) {}
     GLenum frame_target() const { return external ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D; }
 };
@@ -158,18 +152,11 @@ void drop(Field& field) {
     field.result = 0;
 }
 
-void drop_mixed(Engine& e) {
-    drop(e.mixed_texture);
-    if (e.mixed) layer_copy::forget(e.mixed);
-    if (e.mixed_image != EGL_NO_IMAGE_KHR) { e.destroy_image(eglGetCurrentDisplay(), e.mixed_image); e.mixed_image = EGL_NO_IMAGE_KHR; }
-    if (e.mixed) { AHardwareBuffer_release(e.mixed); e.mixed = nullptr; }
-}
-
 void drop_sized(Engine& e) {
     for (Luma& luma : e.lumas) { drop(luma.texture); luma.id = -1; }
     for (Pair& pair : e.pairs) { drop(pair.forward); drop(pair.backward); pair.before = pair.after = -1; }
     for (Kept& frame : e.kept) { drop(frame.texture); frame.id = -1; }
-    drop_mixed(e);
+    drop(e.mixed_texture);
     e.width = e.height = 0;
 }
 
@@ -196,11 +183,6 @@ bool ensure_programs(Engine& e) {
         if (e.external) {
             if (all.find("GL_EXT_disjoint_timer_query") != std::string::npos)
                 e.query_result = reinterpret_cast<void (*)(GLuint, GLenum, GLuint64*)>(eglGetProcAddress("glGetQueryObjectui64vEXT"));
-            e.client_buffer = reinterpret_cast<PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC>(eglGetProcAddress("eglGetNativeClientBufferANDROID"));
-            e.create_image = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
-            e.destroy_image = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
-            e.image_target = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-            e.supported = e.supported && e.client_buffer && e.create_image && e.destroy_image && e.image_target;
         }
         if (!e.supported) log(ANDROID_LOG_WARN, "no half-float render targets: frame interpolation is off");
     }
@@ -272,18 +254,9 @@ bool ensure(Engine& e, int w, int h) {
     }
     if (!e.fbo) glGenFramebuffers(1, &e.fbo);
     if (e.external) {
-        glBindTexture(GL_TEXTURE_2D, 0);
-        AHardwareBuffer_Desc desc = {};
-        desc.width = static_cast<uint32_t>(w); desc.height = static_cast<uint32_t>(h); desc.layers = 1;
-        desc.format = AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM;
-        desc.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER;
-        if (AHardwareBuffer_allocate(&desc, &e.mixed) != 0 || !e.mixed) { e.mixed = nullptr; log(ANDROID_LOG_WARN, "no buffer for the picture in between"); return false; }
-        const EGLint attributes[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
-        e.mixed_image = e.create_image(eglGetCurrentDisplay(), EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, e.client_buffer(e.mixed), attributes);
-        if (e.mixed_image == EGL_NO_IMAGE_KHR) { drop_mixed(e); log(ANDROID_LOG_WARN, "no image for the picture in between"); return false; }
-        glGenTextures(1, &e.mixed_texture); glBindTexture(GL_TEXTURE_2D, e.mixed_texture);
-        e.image_target(GL_TEXTURE_2D, static_cast<GLeglImageOES>(e.mixed_image));
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        // The compositor surface has ten bits per channel. Sampling an external alias of
+        // this target could read the preceding picture until the first strip's glFlush.
+        e.mixed_texture = make(GL_RGB10_A2, w, h, 1, GL_LINEAR, GL_LINEAR);
     } else {
         // Encoded values as the pairs hold them (the render bridge's are GL_RGBA8 too). The picture in
         // between gets its texture when one is first asked for (pair_picture).
@@ -445,7 +418,6 @@ void release_engine(Engine& e) {
         if (*id) { glDeleteProgram(*id); *id = 0; }
     for (Timer* timer : {&e.estimate_timer, &e.between_timer}) { if (timer->query) glDeleteQueries(1, &timer->query); *timer = Timer{}; }
     e.checked = e.supported = e.failed = false; e.query_result = nullptr;
-    e.client_buffer = nullptr; e.create_image = nullptr; e.destroy_image = nullptr; e.image_target = nullptr;
 }
 
 Kept* kept_of(Engine& e, jlong id) {
@@ -458,10 +430,18 @@ Kept* kept_of(Engine& e, jlong id) {
 
 void frame_interp::release() { release_engine(copy_engine); }
 
-GLuint frame_interp::pair_slot(int width, int height, jlong id) {
+int frame_interp::pair_eyes() { return pair_engine.split; }
+
+GLuint frame_interp::pair_slot(int width, int height, jlong id, int eyes) {
     Engine& e = pair_engine;
-    if (width < 2 || height < 1 || (width & 1) || id < 0) return 0;
+    if ((eyes != 1 && eyes != 2) || width < eyes || height < 1 || width % eyes || id < 0) return 0;
     Saved saved;
+    // A mono picture may be just as wide as the previous stereo pair. Both the field
+    // dimensions and the shaders' eye clamps must change even at identical sizes.
+    if (e.split != eyes) {
+        release_engine(e);
+        e.split = eyes;
+    }
     if (!ensure(e, width, height)) return 0;
     Kept* frame = kept_of(e, id);
     if (!frame) {
@@ -487,9 +467,9 @@ bool frame_interp::pair_estimate(jlong id, jlong before_id) {
     return estimate_pair(e, before->texture, frame->texture, before_id, id, e.width, e.height);
 }
 
-bool frame_interp::pair_push(GLuint texture, int width, int height, jlong id, jlong before_id) {
+bool frame_interp::pair_push(GLuint texture, int width, int height, jlong id, jlong before_id, int eyes) {
     if (!texture || !glIsTexture(texture)) return false;
-    const GLuint copy = pair_slot(width, height, id);
+    const GLuint copy = pair_slot(width, height, id, eyes);
     if (!copy) return false;
     while (glGetError() != GL_NO_ERROR) {}
     glCopyImageSubData(texture, GL_TEXTURE_2D, 0, 0, 0, 0, copy, GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
@@ -577,7 +557,7 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpBlit(JNIEnv* env, jcl
     if (!first || !second || !estimate_pair(e, first, second, before_id, after_id, buffer_width, buffer_height)) return JNI_FALSE;
     const Pair* pair = pair_of(e, before_id, after_id);
     if (!pair || !between(e, first, second, pair, std::clamp(phase, 0.0f, 1.0f), buffer_width, buffer_height, e.mixed_texture)) return JNI_FALSE;
-    return layer_copy::blit(env, e.mixed, w, h, w, h, out_width, out_height, flip, quality, sharpen, window, grade, denoise_step, denoise_tolerance)
+    return layer_copy::blit_interpolated(env, e.mixed_texture, w, h, out_width, out_height, flip, quality, sharpen, window, grade, denoise_step, denoise_tolerance)
         ? JNI_TRUE : JNI_FALSE;
 }
 

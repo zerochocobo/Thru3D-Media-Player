@@ -7,18 +7,36 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class MediaServerDiscoveryTest {
-    private fun scanner(provider: String) = MediaServerDiscovery { url ->
+    private fun scanner(provider: String, requests: MutableList<String>? = null) = MediaServerDiscovery { url ->
         object : HttpURLConnection(url) {
             override fun connect() {}
             override fun disconnect() {}
             override fun usingProxy() = false
             override fun getOutputStream() = java.io.ByteArrayOutputStream()
-            override fun getResponseCode() = if (provider == "locked") 401 else 200
+            override fun getResponseCode(): Int {
+                if (url.port == 25600) {
+                    requests?.add("$requestMethod ${url.path}")
+                    assertNull(getRequestProperty("Authorization"))
+                    assertNull(getRequestProperty("Cookie"))
+                    assertNull(getRequestProperty("X-API-Key"))
+                    assertFalse(instanceFollowRedirects)
+                }
+                return when (provider) {
+                    "locked" -> 401
+                    "redirect" -> 302
+                    else -> 200
+                }
+            }
             override fun getInputStream(): java.io.InputStream {
                 assertNull(getRequestProperty("Authorization"))
                 assertNull(getRequestProperty("ApiKey"))
                 assertFalse(instanceFollowRedirects)
                 val body = when {
+                    requests != null && url.port != 25600 -> "<html>Unrelated server</html>"
+                    url.path == "/manifest.json" && provider in setOf("komga", "wrongClaim", "unclaimed") ->
+                        """{"name":"Komga","short_name":"Komga"}"""
+                    url.path == "/api/v1/claim" && provider == "wrongClaim" -> """{"isClaimed":"true"}"""
+                    url.path == "/api/v1/claim" -> """{"isClaimed":${provider != "unclaimed"}}"""
                     url.path == "/System/Info/Public" && provider == "fnos" -> """{"Id":"3","Version":"10.10.0","ProductName":"Jellyfin Server","OperatingSystem":"fnOS"}"""
                     url.path == "/System/Info/Public" && provider == "emby" -> """{"Id":"1","Version":"4","LocalAddresses":[],"RemoteAddresses":[],"ServerName":"NAS"}"""
                     url.path == "/System/Info/Public" && provider == "jellyfin" -> """{"Id":"2","Version":"10","ProductName":"Jellyfin Server"}"""
@@ -31,11 +49,27 @@ class MediaServerDiscoveryTest {
         }
     }
     @Test fun identifiesAllProvidersWithoutCredentialsOrPortGuessing() {
-        for (provider in listOf("emby", "jellyfin", "fnos", "stash", "xbvr")) scanner(provider).use {
+        for (provider in listOf("emby", "jellyfin", "fnos", "stash", "xbvr", "komga")) scanner(provider).use {
             assertEquals(provider, it.identify("http://192.168.31.185:12345")?.provider)
         }
         scanner("other").use { assertNull(it.identify("http://192.168.31.185:9999")) }
         scanner("locked").use { assertEquals("", it.identify("http://192.168.31.185:9999")?.provider) }
+    }
+    @Test fun scansKomgaDefaultPortUsingOnlyPublicGets() {
+        val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val found = java.util.concurrent.CopyOnWriteArrayList<MediaServerDiscovery.Found>()
+        scanner("komga", requests).use {
+            it.scan(MediaServerDiscovery.Subnet("192.0.2.1", 32)) { item -> found.add(item) }
+        }
+        assertEquals(listOf("GET /manifest.json", "GET /api/v1/claim"), requests)
+        assertEquals(listOf(MediaServerDiscovery.Found("http://192.0.2.1:25600", "komga", "Komga")), found)
+    }
+    @Test fun komgaRequiresMatchingManifestAndBooleanClaimStatus() {
+        val base = "http://192.0.2.1:25600"
+        scanner("unclaimed").use { assertEquals("komga", it.identify(base)?.provider) }
+        for (provider in listOf("other", "locked", "wrongClaim", "redirect")) {
+            scanner(provider).use { assertNotEquals("komga", it.identify(base)?.provider) }
+        }
     }
     @Test fun subnetBoundsAndBroadcastValidation() {
         val small = MediaServerDiscovery.Subnet("192.168.31.185", 24)

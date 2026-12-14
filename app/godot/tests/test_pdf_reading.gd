@@ -26,6 +26,8 @@ class Host extends RefCounted:
 	var pending := {}
 	var identity := {}
 	var request_identity := {}
+	var turned := []
+	func komga_page_turn(key: String, page: int) -> void: turned.append([key,page])
 	func pdf_open_at(uri: String, hint: String) -> int:
 		request_identity = JSON.parse_string(hint)
 		identity = {"uri":uri, "id":"9007199254740994", "size":3145925, "modified":1234567890000} if uri.begins_with("cloud://") else {}
@@ -137,6 +139,30 @@ func run() -> void:
 	photo.close_image(); check(not host.refs.has(key),"Reader releases final document reference")
 	check(catalog.list_recent().size()==1,"Reading many pages still keeps one PDF history entry")
 	check(not Privacy.record_allowed(pages[0].uri) and not Privacy.settings_allowed(pages[0].uri),"Runtime page capabilities do not enter persistent media records")
+	var remote := "medialib://srv/book/volume.pages"
+	var sample := {"uri":remote,"title":"Comic","kind":"pdf","rtl":"RIGHT_TO_LEFT"}
+	library.archives.open({"uri":"file:///book.PDF","title":"book.PDF","kind":"pdf"})
+	await opened(library)
+	key = library.archives.session; pages = library.archives.image_queue()
+	var old_direction: bool = photo.magazine.right_to_left
+	photo.magazine.right_to_left = false
+	check(photo.open_image(pages[0].uri,pages[0].title,pages,{}, {},sample),"Komga pages share the retained session")
+	photo.archive_origin = remote
+	await settle(photo)
+	check(photo.magazine.right_to_left and host.turned.is_empty(),"RTL volume opens without a remote write")
+	photo.set_layout_mode(4); await settle(photo)
+	photo.magazine.shift(1); await settle(photo)
+	check(host.turned == [[key,3]],"The last spread acknowledges its final page")
+	check(catalog.lookup(remote).get("book_at") == "0/1/0","Local resume points to the start of the spread")
+	Privacy.configure(Privacy.LOCAL)
+	photo.navigate(-1); await settle(photo)
+	check(host.turned.size() == 1,"Local-only mode suppresses remote progress")
+	Privacy.configure(Privacy.ALL)
+	photo.set_layout_mode(0); await settle(photo)
+	photo.close_image(); library.archives.close()
+	check(not photo.magazine.right_to_left,"Closing restores the user's own reading direction")
+	photo.magazine.right_to_left = old_direction
+	catalog.forget(remote)
 	var cloud_uri := "cloud://account/comics/book.PDF"
 	library.section=Library.Section.CLOUD
 	library._cloud_stack=[{"id":"account","title":"Drive"}]

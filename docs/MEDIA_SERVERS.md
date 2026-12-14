@@ -61,3 +61,7 @@ When first probing a remote media URL produces no HTTP status or returns 502, 50
 ## 0.19.16 photo casting and recovery
 
 DLNA photos open in photo mode without adding a recent video or a cached thumbnail. The same sender can replace the picture or stop the session. A previously displayed video can reopen once after a switch or seek leaves it without a picture for 12 seconds. Waiting for network data or model preparation can delay recovery.
+
+## Komga bookshelf
+
+Find your Komga server on the local network or enter its address and sign in. Browse series and reading lists, open comics, PDFs or EPUBs, and resume reading with progress synced to your Komga account. The per-server option to skip book details opens the reader directly.

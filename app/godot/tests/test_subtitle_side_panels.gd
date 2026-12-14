@@ -34,7 +34,89 @@ func field(menu: Node3D, key: String, kind: String = "") -> int:
 
 func _initialize() -> void: run.call_deferred()
 
+# Check live ray targets independently of the code that builds the sections.
+func check_sections(menu: Node3D, scenario: String, common: Array, placement: Array, colors: Array) -> void:
+	menu.refresh()
+	var seen := []
+	var expected := {Player.SUBTITLE_COMMON: common, Player.SUBTITLE_PLACEMENT: placement, Player.SUBTITLE_COLORS: colors}
+	for target in expected:
+		if menu._subtitle_section != target:
+			check(tap(menu, target), scenario + " header reachable: " + str(target))
+		var keys := []
+		for id in menu.choices.targets:
+			var item: Dictionary = menu.choices.targets[id]
+			if item.kind in ["reset", "nudge"]: continue
+			if item.key not in keys: keys.append(item.key)
+			var node: Node3D = button(menu, id).node
+			var hit: Dictionary = menu.ray_hit(node.to_global(Vector3(0, 0, 0.4)), -node.global_basis.z)
+			check(hit.get("target") == id and hit.get("enabled", false), scenario + " field reachable: " + item.key)
+		keys.sort()
+		var wanted: Array = expected[target].duplicate()
+		wanted.sort()
+		check(keys == wanted, scenario + " expected " + str(wanted) + ", got " + str(keys))
+		seen.append_array(keys)
+	var all: Array = menu._subtitle_controls().map(func(row): return row.field.key)
+	seen.sort(); all.sort()
+	check(seen == all, scenario + " every applicable adjustment is visible exactly once")
+	check(tap(menu, Player.SUBTITLE_COLORS) and menu.choices.targets.is_empty() and menu._subtitle_open, scenario + " fold leaves no hidden fields")
+
+func check_appearance() -> void:
+	var menu := Player.new()
+	root.add_child(menu); menu.set_process(false)
+	var state := {"has_video": true, "source_uri": "file:///test.mkv", "geometry": 0, "subtitle_below_available": true,
+		"subtitle_track": 1, "subtitle_options": [{"id": 1, "codec": "subrip"}], "subtitle_timing_key": "primary"}
+	menu.state_provider = func(): return state
+	menu.toggle(); menu._activate(110)
+	var sync_size := ["subtitle_delay", "subtitle_size"]
+	var text := sync_size + ["subtitle_line"]
+	var colors := ["subtitle_style", "subtitle_backdrop", "subtitle_transparency"]
+	var flat := ["subtitle_flat_position", "subtitle_below_screen"]
+	var stereo := ["subtitle_eye", "subtitle_pop_out"]
+	check_sections(menu, "Flat text", text, flat, colors)
+	state.subtitle_stereo = true
+	state.subtitle_options[0].codec = "ass"
+	check_sections(menu, "Flat stereo", text, flat + stereo, colors)
+	for eye in [1, 2]:
+		state.subtitle_eye = eye
+		check_sections(menu, "One eye %d" % eye, text, flat + ["subtitle_eye"], colors)
+	state.subtitle_eye = 0; state.subtitle_below_screen = true
+	check_sections(menu, "Below screen", text, ["subtitle_below_screen"] + stereo, colors)
+	state.subtitle_below_screen = false
+	for codec in ["hdmv_pgs_subtitle", "dvd_subtitle"]:
+		state.subtitle_options[0].codec = codec
+		check_sections(menu, codec, sync_size, flat + stereo, ["subtitle_pgs_tint", "subtitle_transparency"])
+	state.listening_enabled = true
+	check_sections(menu, "Live captions over bitmap track", ["subtitle_size", "subtitle_line"], flat + stereo, colors)
+	state.listening_enabled = false; state.subtitle_below_available = false
+	state.subtitle_options[0].codec = "webvtt"
+	var vr := ["subtitle_follow_view", "subtitle_direction", "subtitle_horizontal_position", "subtitle_vertical_position"]
+	for geometry in [1, 2, 3]:
+		state.geometry = geometry; state.subtitle_stereo = geometry != 2
+		state.subtitle_follow_view = geometry != 1; state.subtitle_distance_measured = geometry == 3
+		state.subtitle_direction = geometry % 2
+		var position := vr.duplicate()
+		if state.subtitle_stereo: position.append("subtitle_eye")
+		if not state.subtitle_distance_measured: position.append("subtitle_distance")
+		check_sections(menu, "Immersive geometry %d" % geometry, text, position, colors)
+	state.geometry = 0; state.subtitle_stereo = false
+	state.dual_subtitles_enabled = true; state.subtitle_edit_secondary = true
+	state.secondary_subtitle_track = 2; state.secondary_subtitle_timing_key = "secondary"; state.secondary_subtitle_delay = -1.5
+	var sidecar := {"id": 2, "codec": "sami", "external": true, "source_file": "test.smi", "encoding": "auto"}
+	state.subtitle_options.append(sidecar)
+	state.subtitle_encoding_row = preload("res://scripts/file_subtitle_encoding.gd").row(sidecar, state.source_uri)
+	check_sections(menu, "Secondary sidecar", ["secondary_subtitle_delay", "subtitle_size", "subtitle_line", "subtitle_encoding"], ["subtitle_flat_position"], colors)
+	check(tap(menu, Player.SUBTITLE_COMMON), "Open companion controls")
+	var delay := field(menu, "secondary_subtitle_delay", "slider")
+	check(menu.choices.targets[delay].subtitle_key == "secondary" and menu.choices.sliders[delay].label.text == "-1.5 s", "Companion retains its own sync key and time")
+	check(tap(menu, field(menu, "subtitle_encoding", "open")) and menu.choices.opened == "subtitle_encoding", "External encoding opens")
+	check(tap(menu, Player.SUBTITLE_COLORS) and menu.choices.opened.is_empty(), "Changing section dismisses the encoding list")
+	check(tap(menu, Player.SUBTITLE_CLOSE) and tap(menu, 110) and menu._subtitle_section == Player.SUBTITLE_COLORS, "The same movie remembers the section")
+	state.source_uri = "file:///next.mkv"; menu.refresh()
+	check(tap(menu, 110) and menu._subtitle_section == Player.SUBTITLE_COMMON, "A different movie starts on common adjustments")
+	menu.free()
+
 func run() -> void:
+	check_appearance()
 	for locale in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(locale)
 		for mode in 4:
@@ -151,13 +233,23 @@ func run() -> void:
 	library.setting_changed.connect(func(key, value): changes.append([key, value]))
 	library.visible = true; library.section = library.Section.SETTINGS; library.tab = library.VIDEO_TAB; library.refresh()
 	library._choose(library.rows.filter(func(row): return row.get("video_settings_group") == "subtitles")[0])
-	check(library.rows.filter(func(row): return row.has("subtitle_settings_group")).map(func(row): return row.subtitle_settings_group) == ["listening", "narration", "appearance"], "Global categories follow the same order")
-	for group in ["listening", "narration", "appearance", "listening"]:
+	check(library.rows.filter(func(row): return row.has("subtitle_settings_group")).map(func(row): return row.subtitle_settings_group) == ["listening", "narration", "appearance", "stereo", "vr"], "Subtitle categories share one level below audio and subtitles")
+	for group in ["listening", "narration", "appearance", "stereo", "vr", "listening"]:
 		library._choose(library.rows.filter(func(row): return row.get("subtitle_settings_group", "") == group)[0])
 		check(library._subtitle_settings_expanded == group and changes.is_empty(), "Opening a global category changes only expansion")
 		check(library.rows.any(func(row): return row.get("key") == "listening_source") == (group == "listening"), "Listening defaults are exclusive")
 		check(library.rows.any(func(row): return row.get("key") == "subtitle_size") == (group == "appearance"), "Appearance defaults are exclusive")
+		check(library.rows.any(func(row): return row.get("key") == "subtitle_eye") == (group == "stereo"), "Stereo defaults are exclusive")
+		check(library.rows.any(func(row): return row.get("key") == "subtitle_distance") == (group == "vr"), "VR defaults are exclusive")
 		check(library.rows.any(func(row): return row.get("voice_manager", false)) == (group == "narration"), "Original voice manager entry remains in its category")
+	settings.subtitle_follow_view = true
+	library._choose(library.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "vr")[0])
+	check(not library.rows.any(func(row): return row.get("key") == "subtitle_distance")
+		and library.rows.any(func(row): return row.get("key") == "subtitle_horizontal_position" and row.title == I18n.t("Horizontal offset"))
+		and library.rows.any(func(row): return row.get("key") == "subtitle_vertical_position" and row.title == I18n.t("Vertical offset")),
+		"Global follow uses offset controls instead of fixed placement")
+	library._choose(library.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "vr")[0])
+	check(library._subtitle_settings_expanded.is_empty() and changes.is_empty(), "Re-selecting the global group folds it without changing any setting")
 	check(settings.subtitle_size == 125.0 and settings.subtitle_defaults.listening_source == "ja", "Grouping preserves global defaults")
 	library.free()
 	for failure in failures: push_error(failure)

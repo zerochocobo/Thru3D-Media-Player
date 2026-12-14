@@ -100,6 +100,16 @@ internal object CloudLibrary {
         val candidate = CloudLoginFailure.at(CloudLoginFailure.Stage.MOUNT) { OpenListBackend.createPikpak(credential) }
         CloudLoginFailure.at(CloudLoginFailure.Stage.SAVE) { saveMount(candidate, name, id, commit) }
     }
+    fun connectWebSession(provider: String, addition: JSONObject, name: String, id: String? = null,
+        commit: ((() -> Unit) -> Unit) = { it() }) = safe {
+        require(CloudDrive.isWebSession(provider) && name.isNotBlank())
+        val old = id?.let(::credentials)
+        require(old == null || old.getString("provider") == provider)
+        val expectedMount = old?.getString("mount")
+        CloudLoginFailure.at(CloudLoginFailure.Stage.CORE) { OpenListBackend.start(appContext) }
+        val candidate = CloudLoginFailure.at(CloudLoginFailure.Stage.MOUNT) { OpenListBackend.createWebSession(provider, addition) }
+        CloudLoginFailure.at(CloudLoginFailure.Stage.SAVE) { saveMount(candidate, name, id, commit, expectedMount) }
+    }
     fun connectWebDav(name: String, base: String, username: String, password: String, id: String? = null,
         commit: ((() -> Unit) -> Unit) = { it() }) = safe {
         require(name.isNotBlank())
@@ -129,6 +139,7 @@ internal object CloudLibrary {
                 store.save(updated); saved = updated; accepted = true
                 if (id != null) revoke(id)
             } }
+            check(accepted)
         } finally {
             if (!accepted) runCatching { OpenListBackend.remove(candidate.getInt("core_id")) }
         }
@@ -175,7 +186,9 @@ internal object CloudLibrary {
     @Synchronized fun stopStreams() { activeStreams.keys.toList().forEach { revoke(it, false) } }
 
     private val sortedPages = HashMap<String, CloudSortedPages>()
-    fun searchScopes(provider: String): JSONArray = JSONArray().put("current").also {
+    fun searchScopes(provider: String): JSONArray = JSONArray().also {
+        if (CloudDrive.isWebSession(provider)) return@also
+        it.put("current")
         if (provider in setOf(CloudDrive.ONEDRIVE, CloudDrive.BAIDU)) it.put("tree")
         if (provider in setOf(CloudDrive.OPEN115, CloudDrive.ONEDRIVE, CloudDrive.BAIDU)) it.put("all")
     }
@@ -223,13 +236,15 @@ internal object CloudLibrary {
             .put("cloud_id", data.optString("id")).put("sort_orders", sortOrders(account.getString("provider")))
             .put("kind", MediaKinds.fileNameKind(name)).put("uri", if (data.getBoolean("is_dir")) "" else CloudPaths.uri(full))
     }
+    private fun sourceOnly(provider: String) = CloudDrive.isWebSession(provider) ||
+        provider in setOf(CloudDrive.OPEN123, CloudDrive.THUNDER, CloudDrive.GUANGYA, CloudDrive.PIKPAK)
     fun sortOrders(provider: String): JSONArray {
-        if (provider in setOf(CloudDrive.OPEN123, CloudDrive.THUNDER, CloudDrive.GUANGYA, CloudDrive.PIKPAK)) return JSONArray(listOf("source"))
+        if (sourceOnly(provider)) return JSONArray(listOf("source"))
         val orders = (CloudSortedPages.ORDERS + "source").filter { provider != CloudDrive.QUARK || !it.startsWith("size_") }
         return JSONArray(if (provider in setOf(CloudDrive.OPEN115, CloudDrive.WEBDAV)) orders + orders.map { "mixed_$it" } else orders)
     }
     fun effectiveOrder(provider: String, order: String): String =
-        if (provider in setOf(CloudDrive.OPEN123, CloudDrive.THUNDER, CloudDrive.GUANGYA, CloudDrive.PIKPAK)) "source" else if (provider == CloudDrive.QUARK && order.startsWith("size_")) "name_asc" else order
+        if (sourceOnly(provider)) "source" else if (provider == CloudDrive.QUARK && order.startsWith("size_")) "name_asc" else order
 
     fun browse(path: String, refresh: Boolean, offset: Int = 0, http: CloudTransport = CloudHttp, order: String = "", folderId: String = "", subtitlesOnly: Boolean = false, requestedSize: Int = CloudDrive.PAGE_SIZE): JSONObject = safe {
         val entries = JSONArray()
@@ -409,15 +424,22 @@ internal object CloudLibrary {
 
     fun playable(uri: String, server: LocalStreamServer, cancellation: CloudCancellation? = null): String = safe {
         preparePlayback(cancellation) { transport ->
+            // Each step that can wait on the drive leaves a mark: which one a slow open stopped at.
+            transport.mark("account")
             val (id, remote) = split(CloudPaths.path(uri))
             val account = credentials(id)
+            transport.mark("folder")
             val companions = playbackPages.forVideo(id, identity(account), remote)
+            transport.mark("drive")
             val client = drive(account, transport, companions.folderId)
+            transport.mark("locate")
             val file = locate(client, remote, companions.files.singleOrNull { it.id == remote && !it.folder })
             val source = source(account, client, file, objectLookup = true)
             if (source.provider == CloudDrive.BAIDU) source.baiduPlaybackTrace = BaiduPlaybackReadTrace()
             try {
+                transport.mark("link")
                 source.prepare()
+                transport.mark("publish")
                 synchronized(this) {
                     if (identity(credentials(id)) != identity(account)) throw CloudFailure("cloud_login_required")
                     transport.checkActive()

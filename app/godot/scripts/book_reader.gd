@@ -198,6 +198,11 @@ var _wanted := {}
 var _turn := {}
 var _queued := 0
 var _restore := ""
+var _komga_saved := -1.0
+var _komga_place := ""
+var _komga_web := false
+var _komga_back := false
+var _komga_jump := false
 var _memory := {} # uri -> position, for this run when history may not record it
 var _note := Label3D.new()
 var _spot := MeshInstance3D.new()
@@ -397,7 +402,8 @@ func _style() -> String:
 	return JSON.stringify({"columns": COLUMNS[font], "paper": look.paper, "ink": look.ink, "faint": look.faint, "font": _laid_font,
 		"picture": PaperPicture.absolute() if picture and PaperPicture.present() else "", "picture_strength": PICTURE_STRENGTH,
 		"spacing": SPACINGS[spacing], "paragraph": PARAGRAPHS[paragraph], "measure": MEASURES[measure],
-		"remaining": I18n.t("%d pages left in chapter"), "at": _restore})
+		"remaining": I18n.t("%d pages left in chapter"), "at": _restore, "komga_saved":_komga_saved,
+		"komga_web":_komga_web, "komga_back":_komga_back})
 
 func open(path: String, name: String) -> bool:
 	if not Methods.supports(platform, "book_open"): return false
@@ -415,6 +421,11 @@ func open(path: String, name: String) -> bool:
 	if bar: bar.forget() # The way back and the search belonged to the last book.
 	marks = _load_marks()
 	_restore = _saved()
+	_komga_saved = -1.0
+	_komga_place = ""
+	_komga_web = false; _komga_back = false; _komga_jump = false
+	if uri.begins_with("medialib://") and Privacy.cache_allowed(uri):
+		_komga_saved = float(catalog.lookup(uri).get("opened_at",0)) if catalog else 0.0
 	reading_seconds = _saved_seconds(); _active_ms = Time.get_ticks_msec()
 	_begin()
 	if not _placed: recenter()
@@ -447,10 +458,16 @@ func _on_ready(id: int, payload: String) -> void:
 		return
 	if not parsed is Dictionary or parsed.get("state") != "ready":
 		var code := str(parsed.get("error", "")) if parsed is Dictionary else ""
+		if code in ["Book access denied","Server authentication required","Book analysis pending","Book analysis failed","Book unavailable","Server removed","Server unavailable"]:
+			_fail(code); return
 		_fail({"BOOK_PROTECTED": "DRM-protected books are not supported", "BOOK_CACHE_FULL": "Not enough storage",
 			"PDF_PAGE_LIMIT": "This book is too long to open"}.get(code, "Book could not be opened")); return
 	# The chapter being read comes first; the whole book follows and replaces it at the same words.
 	var swapped := session == id and count > 0
+	_komga_web = parsed.has("komga_chapter")
+	if not swapped and _komga_saved >= 0.0:
+		_restore = str(parsed.get("komga_at",_restore))
+		_komga_saved = -1.0
 	var was_first := first_page()
 	var held_place := ""
 	if swapped:
@@ -469,6 +486,10 @@ func _on_ready(id: int, payload: String) -> void:
 		message = ""; page = _spread(_page_at(_restore)); _restyle(); return
 	message = ""
 	page = _spread(_page_at(held_place if not held_place.is_empty() else _restore))
+	# A new layout, including a type size change, does not count as a turn.
+	if uri.begins_with("medialib://") and not _komga_jump and first_page() < info.get("at",[]).size():
+		_komga_place = str(info.at[first_page()])
+	_komga_jump = false; _komga_back = false
 	_settle()
 
 ## Nothing of the book could be shown: say why, then put it away so the library comes back.
@@ -613,6 +634,27 @@ func _tell(words: String) -> void:
 	_note.text = I18n.t(words); _note.visible = true
 	_note_until = Time.get_ticks_msec() + 2500
 
+## WebPub page numbers are local to a chapter. Only fetch a different chapter on an explicit jump or turn.
+func open_komga_at(at: String, back := false) -> bool:
+	if not _komga_web or count < 1 or not MarkMemory.valid_at(at): return false
+	var chapter := int(at.get_slice("/",0))
+	if chapter < 0 or chapter >= int(info.get("komga_count",0)): return false
+	_komga_jump = true; _komga_back = back
+	narration.stop()
+	_restore = at
+	_auto_elapsed = 0
+	_generation += 1
+	_riffle = {}; model.turn(0.0); model.riffle(1.0,1)
+	platform.book_close(session)
+	_begin()
+	return true
+
+func _other_chapter(direction: int) -> bool:
+	if not _komga_web: return false
+	var chapter := int(info.get("komga_chapter",0)) + direction
+	if chapter < 0 or chapter >= int(info.get("komga_count",0)): return false
+	return open_komga_at(("%d/999999/0" if direction < 0 else "%d/0/0") % chapter,direction < 0)
+
 func can_turn(direction: int) -> bool:
 	var target := page + direction * _step()
 	return count > 0 and target >= 0 and target <= _last()
@@ -627,7 +669,7 @@ func turn(direction: int) -> bool:
 	return _lift(signi(direction), false)
 
 func _lift(direction: int, held: bool) -> bool:
-	if not can_turn(direction): return false
+	if not can_turn(direction): return _other_chapter(direction)
 	# A leaf leaves the right side at 0 and lands on the left at 1; turning back runs the other way.
 	_turn = {"direction": direction, "to": page + direction * _step(), "amount": 0.0 if direction > 0 else 1.0,
 		"target": 1.0 if direction > 0 else 0.0, "commit": true, "held": held}
@@ -875,6 +917,11 @@ func _remember() -> void:
 	var places: Array = info.get("at", [])
 	if count <= 0 or first_page() >= places.size(): return
 	var at := str(places[first_page()])
+	if uri.begins_with("medialib://") and _komga_place != at:
+		if not _komga_place.is_empty() and Privacy.cache_allowed(uri) and Methods.supports(platform,"komga_book_turn"):
+			var last_chapter := not _komga_web or int(info.get("komga_chapter",0)) == int(info.get("komga_count",1))-1
+			platform.komga_book_turn(session,at,last_chapter and not info.get("partial",false) and page >= count-1)
+		_komga_place = at
 	_memory[uri] = at
 	_seconds[uri] = int(reading_seconds)
 	if catalog and catalog.has_method("set_book_position"):
@@ -999,6 +1046,7 @@ func _auto_tick(delta: float) -> void:
 	if _auto_elapsed < auto_wait(): return
 	_auto_elapsed = 0.0
 	if can_turn(1): turn(1)
+	elif _other_chapter(1): return
 	elif not partial(): auto = false; _tell("The end of the book")
 
 func set_single(value: bool) -> void:
@@ -1135,7 +1183,7 @@ func place_of(index: int) -> String:
 ## Where a reading position falls now, or -1 while only part of the book is laid out and it lies beyond.
 func locate(at: String) -> int:
 	if count <= 0 or not MarkMemory.valid_at(at): return -1
-	if partial():
+	if partial() or _komga_web:
 		var chapters: Array = info.get("chapter", [])
 		var wanted := int(at.split("/")[0])
 		if chapters.is_empty() or wanted < int(chapters[0]) or wanted > int(chapters[chapters.size() - 1]): return -1

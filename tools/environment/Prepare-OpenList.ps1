@@ -59,6 +59,7 @@ New-Item -ItemType Directory -Force "$source\cloudcore", "$source\public\dist" |
 foreach ($adapter in $adapters) { Copy-Item -LiteralPath $adapter.FullName -Destination "$source\cloudcore\$($adapter.Name)" -Force }
 foreach ($adapter in $searchAdapters) {
     $packageRoot = if ($adapter.Directory.Name -eq 'gowebdav') { 'pkg' } else { 'drivers' }
+    New-Item -ItemType Directory -Force -Path (Join-Path $source "$packageRoot\$($adapter.Directory.Name)") | Out-Null
     Copy-Item -LiteralPath $adapter.FullName -Destination (Join-Path $source "$packageRoot\$($adapter.Directory.Name)\$($adapter.Name)") -Force
 }
 # Reapply the small driver changes to pristine files from the verified upstream archive.

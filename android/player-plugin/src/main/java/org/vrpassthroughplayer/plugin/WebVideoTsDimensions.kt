@@ -5,15 +5,15 @@ import java.io.ByteArrayOutputStream
 
 /** Reassemble only the PMT-selected video PID; reuse the pinned Media3 SPS parsers. */
 internal object WebVideoTsDimensions {
-    fun avc(data: ByteArray, pid: Int): Pair<Int, Int>? = dimensions(data,pid,false)
-    fun hevc(data: ByteArray, pid: Int): Pair<Int, Int>? = dimensions(data,pid,true)
+    fun avc(data: ByteArray, pid: Int, offset: Int = 0): Pair<Int, Int>? = dimensions(data,pid,false,offset)
+    fun hevc(data: ByteArray, pid: Int, offset: Int = 0): Pair<Int, Int>? = dimensions(data,pid,true,offset)
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun dimensions(data: ByteArray, pid: Int, hevc: Boolean): Pair<Int, Int>? = runCatching {
+    private fun dimensions(data: ByteArray, pid: Int, hevc: Boolean, offset: Int): Pair<Int, Int>? = runCatching {
         require(pid in 0..8190)
         val elementary = ByteArrayOutputStream()
         var continuity = -1
-        for (p in 0 until minOf(data.size - 187, 512 * 1024) step 188) {
+        for (p in offset until minOf(data.size - 187, offset + 512 * 1024) step 188) {
             require(data[p] == 0x47.toByte())
             if (((data[p + 1].toInt() and 31) shl 8 or (data[p + 2].toInt() and 255)) != pid) continue
             require(data[p + 1].toInt() and 0x80 == 0 && data[p + 3].toInt() and 0xc0 == 0)

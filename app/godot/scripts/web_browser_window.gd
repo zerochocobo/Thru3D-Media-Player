@@ -1278,7 +1278,7 @@ func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked:
 	for peer in browser.windows.values():
 		if peer.effect_controls: peer.effect_controls.app_actions.release(hand)
 	for peer in browser.windows.values():
-		if peer.effect_controls and peer.effect_controls.capture_hand == hand:
+		if peer.effect_controls and (peer.effect_controls.capture_hand == hand or peer.effect_controls.footer_captured(hand)):
 			peer.effect_controls.release_pointer(hand,origin,direction,tracked); return
 	for peer in browser.windows.values():
 		if peer.depth_choices.capture.get("hand", "") == hand:

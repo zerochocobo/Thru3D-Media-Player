@@ -48,6 +48,7 @@ var _native_token := 0
 var _native_loading := false
 var _native_ended := false
 var _native_poll := 0.0
+var _native_format := {}
 var _storage_revision := -1
 var _storage_used := 0
 var _preview_token := 0
@@ -164,7 +165,7 @@ func _poll_preview(delta: float) -> void:
 	if not state is Dictionary or int(state.get("generation", 0)) != _preview_token: return
 	var status := str(state.get("state", ""))
 	if status == "failed":
-		stop_preview(); _preview_error = "Audio preview unavailable"; changed.emit()
+		stop_preview(); _preview_error = _native_error(state, "Audio preview unavailable"); changed.emit()
 	elif status == "ended": stop_preview()
 	elif status == "ready":
 		var was_loading := _preview_loading
@@ -189,22 +190,43 @@ func _apply_context() -> void:
 	if not is_instance_valid(player): return
 	player.stream_paused = blocked()
 	_apply_gain()
-	if _preview_token > 0: importer.platform.control_audio_preview(_preview_token, focused and not video_blocks_audio() and not _preview_scrubbing, volume)
 	if _end_pending and not blocked(): _end_pending = false; adjacent(1, true)
 
 func set_speech_gain(value: float) -> void:
-	if is_equal_approx(value, _speech_gain): return
+	if not is_finite(value) or is_equal_approx(value, _speech_gain): return
 	_speech_gain = clampf(value, 0, 1); _apply_gain()
+
+# Preserve the user's existing mpv volume curve. Only the temporary fade
+# and speech attenuation are linear amplitudes, not slider percentages.
+func _mpv_volume(envelope: float) -> float:
+	return volume * pow(envelope * _speech_gain, 1.0 / 3.0)
 
 func _apply_gain() -> void:
 	var tail := clampf((duration() - position()) / 0.12, 0, 1) if duration() > 0 else 1.0
-	player.volume_linear = volume / 100.0 * minf(_entry_gain, tail) * _speech_gain
+	var envelope := minf(_entry_gain, tail)
+	player.volume_linear = volume / 100.0 * envelope * _speech_gain
 	if _native_token > 0:
-		importer.platform.control_background_audio(_native_token, not blocked(), volume * minf(_entry_gain, tail) * _speech_gain, -1.0)
+		importer.platform.control_background_audio(_native_token, not blocked(), _mpv_volume(envelope), -1.0)
+	if _preview_token > 0:
+		importer.platform.control_audio_preview(_preview_token, focused and not video_blocks_audio() and not _preview_scrubbing, _mpv_volume(1.0))
 
 func _stop_native() -> void:
 	if _native_token > 0 and is_instance_valid(importer.platform): importer.platform.stop_background_audio()
 	_native_token = 0; _native_loading = false; _native_ended = false
+	_native_format = {}
+
+static func _native_error(state: Dictionary, fallback: String) -> String:
+	var failure: Variant = state.get("audio_failure")
+	if failure is Dictionary and not failure.is_empty(): return "This audio track can't be played."
+	return fallback
+
+func _observe_format(state: Dictionary) -> bool:
+	var next := {"audio_codec": str(state.get("codec", "")), "audio_samplerate": int(state.get("sample_rate", 0)),
+		"audio_input_layout": str(state.get("input_layout", "")), "audio_channels": int(state.get("input_channels", 0)),
+		"audio_output_layout": str(state.get("channels", "")), "audio_output_channels": int(state.get("output_channels", 0))}
+	if _native_format == next: return false
+	_native_format = next
+	return true
 
 func set_context(video: bool, has_focus: bool) -> void:
 	if video_active == video and focused == has_focus: return
@@ -282,7 +304,8 @@ func toggle_pause() -> void:
 	if paused and _queue_finished:
 		select_track(queue[0] if mode == "sequence" and not queue.is_empty() else current); return
 	paused = not paused
-	if not paused and _loaded != current and not _native_loading: _request()
+	if not paused and _loaded != current and not _native_loading:
+		error = ""; _request()
 	elif not paused and player.stream and not player.playing: player.play(_resume_position)
 	_apply_context(); _notify()
 
@@ -293,7 +316,7 @@ func seek(seconds: Variant) -> bool:
 	if player.stream: player.seek(_resume_position)
 	if _native_token > 0:
 		if _native_ended: _loaded = ""; _request()
-		else: importer.platform.control_background_audio(_native_token, not blocked(), volume * _entry_gain * _speech_gain, _resume_position)
+		else: importer.platform.control_background_audio(_native_token, not blocked(), _mpv_volume(_entry_gain), _resume_position)
 	_notify(); return true
 
 func can_advance(step: int) -> bool:
@@ -335,6 +358,7 @@ func _request() -> void:
 	var row := track_info(current)
 	if row.is_empty(): return
 	if not str(row.path).begins_with("res://") and Importer.Methods.supports(importer.platform, "load_background_audio"):
+		_native_format = {}
 		if directory_track.is_empty(): _native_token = int(importer.platform.load_background_audio(str(row.path), _resume_position))
 		elif Importer.Methods.supports(importer.platform, "load_directory_audio"): _native_token = int(importer.platform.load_directory_audio(str(row.uri), _resume_position))
 		_native_loading = _native_token > 0; _native_ended = false
@@ -355,11 +379,14 @@ func _process(delta: float) -> void:
 			if state is Dictionary and int(state.get("generation", 0)) == _native_token:
 				var status := str(state.get("state", ""))
 				if status == "failed":
-					_stop_native(); _loaded = ""; paused = true; error = "Unsupported or damaged audio"; _notify()
+					_stop_native(); _loaded = ""; paused = true
+					error = _native_error(state, "Unsupported or damaged audio"); _notify()
 				elif status == "ready" or (status == "ended" and not _native_ended):
 					_resume_position = _number(state.get("position", 0), _resume_position, 0, 86400)
 					_remembered_duration = _number(state.get("duration", 0), _remembered_duration, 0, 86400)
-					if _native_loading: _native_loading = false; _loaded = current; changed.emit()
+					var format_changed := _observe_format(state)
+					if _native_loading or format_changed:
+						_native_loading = false; _loaded = current; changed.emit()
 					if status == "ended" and not _native_ended:
 						_native_ended = true; _finished()
 	if _thread and not _thread.is_alive():
@@ -477,7 +504,7 @@ func snapshot() -> Dictionary:
 		"audio_importing": importer.busy or not pending_imports.is_empty(), "audio_progress": importer.progress,
 		"audio_directory_import_name": str(_import_job.get("report", {}).get("label", "")),
 		"audio_pending": pending_imports.size(), "audio_failed": failed_imports.size(), "audio_revision": library.revision,
-		"audio_error": error if not error.is_empty() else (library.error if not library.error.is_empty() else importer.error)}
+		"audio_error": error if not error.is_empty() else (library.error if not library.error.is_empty() else importer.error)}.merged(_native_format)
 
 func _exit_tree() -> void:
 	_resume_position = position(); _remembered_duration = duration()

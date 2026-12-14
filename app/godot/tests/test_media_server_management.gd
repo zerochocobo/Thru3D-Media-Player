@@ -29,6 +29,16 @@ func _run() -> void:
 	check(choices[0].rect.position.x != choices[1].rect.position.x and is_equal_approx(choices[0].rect.position.y, choices[1].rect.position.y), "server choices use two compact columns")
 	check(choices[0].rect.position.y - choices[2].rect.position.y < 0.30, "chooser rows are not sparse")
 	check(not menu._buttons.any(func(button): return button.target >= Browser.ACTION + 100 and button.target < Browser.ACTION + 110), "chooser has no media navigation")
+	var panel: RefCounted = menu.account_panel
+	panel.choose(panel.rows()[0])
+	var discovery: int = panel.session
+	var books := {"name":"Komga", "provider":"komga", "base":"http://192.0.2.1:25600"}
+	platform.account_sessions[discovery].merge({"state":"discover", "busy":true, "revision":2, "result":{"servers":[books]}}, true)
+	panel.poll()
+	check(menu.rows.size() == 1 and menu.rows[0].title == "Komga" and menu.rows[0].detail == books.base, "LAN search lists Komga while discovery continues")
+	panel.choose(menu.rows[0])
+	check(discovery in platform.account_cancels and platform.account_calls.back() == ["open", "server", "komga", "", books], "selecting Komga stops discovery and prefills its name and address")
+	check(panel.view == "form" and panel.provider == "komga" and panel.fields.has("username") and panel.fields.has("password"), "discovered Komga opens its sign-in form")
 	menu.account_panel.close(); b.server = {}; b.view = "remove_servers"; b.servers = [{"id":"emby", "name":"Same name", "provider":"emby", "base":"http://nas:8096"}, {"id":"jellyfin", "name":"Same name", "provider":"jellyfin", "base":"http://nas:8097"}]; menu.refresh()
 	check(menu.rows.size() == 2 and menu.rows[0].detail == "Emby" and menu.rows[1].detail == "Jellyfin", "deletion rows distinguish same-name server types")
 	check(not menu._buttons.any(func(button): return button.target >= Browser.ACTION + 100 and button.target < Browser.ACTION + 110), "deletion has no irrelevant media tabs")

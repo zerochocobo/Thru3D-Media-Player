@@ -19,13 +19,9 @@ extends RefCounted
 ## its hand travel, and decide the pinch only where the runtime gives no click.
 ## The log tells the whole run: start, permission, first gaze, and a summary every minute.
 ##
-## The eyes can be set aside (Settings > Controls > Gestures, `choose`), and the choice is kept for
-## later starts once a hand has selected with it (`start`'s `aside`). Nothing restarts: the gaze is simply not read, and a hand points by itself
-## with its own joint ray (hand_pointer.gd, what 0.18.10 pointed with on this headset) and PICO's
-## click. The runtime's own hand aim is not used for that: KDEABEGK's recording shows it leaving the
-## eye. Whether a raised hand then points well enough on a Space Pro is not known, and its user may
-## have no controller, so setting the eyes aside has to be confirmed by selecting something with a
-## hand: HAND_GUARD_SECONDS without that and the eyes point again.
+## Settings saves the choice for later launches. The Space Pro footer changes it for this run only.
+## While paused a hand uses its own joint ray (hand_pointer.gd) and PICO's click. The runtime's
+## own hand aim still leaves the eye (KDEABEGK), so it cannot serve as the hand ray here.
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const Pointer := preload("res://scripts/hand_pointer.gd")
@@ -113,12 +109,12 @@ var system_pinch := false
 ## rest; hand_gesture_diagnostics.gd counts attempts from 0.4) counts as a click with open fingers.
 const SYSTEM_JOINT_LIMIT := 0.4
 var confirmed := false
-## The eyes are set aside for the rest of this run.
+var space_pro := false
+## The footer remains available in either mode, even when starting with eye pointing off.
+var quick_switch: bool:
+	get: return space_pro and offered()
+var startup_on := true
 var paused := false
-const HAND_GUARD_SECONDS := 20.0
-## While paused: the focused seconds since, and whether a hand has selected something.
-var _guard := 0.0
-var _hand_confirmed := false
 var _plugin: Object
 ## Hand -> {origin, direction, point}: the gaze ray and pinch point when the pinch closed.
 var _locks := {}
@@ -164,21 +160,21 @@ var _history: Array = []
 var _clicked := {}
 var _apart_at := {}
 
-## `aside`: the eyes were set aside in an earlier run and a hand selected then (main.gd saves that), so
-## this run starts with the hands pointing and waits for nothing.
+## `aside` is the saved preference from Settings.
 func start(plugin: Object, pico: bool, aside := false) -> void:
 	if not (pico and PlatformMethods.supports(plugin, "gaze_pinch_state")): return
 	_plugin = plugin
 	var reported := int(plugin.gaze_pinch_state())
 	state = clampi(reported & 3, OFF, ON)
 	if state == OFF: return
+	space_pro = PlatformMethods.supports(plugin, "is_space_pro") and plugin.is_space_pro()
+	startup_on = not aside
 	system_pinch = reported & SYSTEM_PINCH != 0
 	_minute = _fresh_minute()
 	var granted := _granted()
 	Log.record("gaze_pinch", {"phase": "start", "enabled": state == ON, "system_pinch": system_pinch, "permission": granted})
 	if aside and state == ON:
 		paused = true
-		_hand_confirmed = true
 		Log.record("gaze_pinch", {"phase": "paused", "reason": "saved", "ms": 0})
 	if granted: return
 	var tree := Engine.get_main_loop() as SceneTree
@@ -208,13 +204,13 @@ func offered() -> bool: return state == ON
 ## A pinch this hand holds: its ray turns with the hand, not the eyes.
 func pinching(hand: String) -> bool: return _locks.has(hand)
 
-## Sets the eyes aside, or takes them back. True when that changed anything.
-func choose(on: bool, reason := "user") -> bool:
-	if state != ON or paused != on: return false
+## Returns whether the pointing method changed. Saving a temporary choice needs no input reset.
+func choose(on: bool, remember := true) -> bool:
+	if not offered(): return false
+	if remember: startup_on = on
+	if active() == on: return false
 	if not _minute.is_empty() and _minute.frames > 0: _flush()
 	paused = not on
-	_guard = 0.0
-	_hand_confirmed = false
 	_locks.clear()
 	_driving.clear()
 	ray = null
@@ -227,20 +223,7 @@ func choose(on: bool, reason := "user") -> bool:
 	_history.clear()
 	_clicked.clear()
 	_apart_at.clear()
-	Log.record("gaze_pinch", {"phase": "paused" if paused else "resumed", "reason": reason, "ms": int(_elapsed * 1000.0)})
-	return true
-
-## Setting the eyes aside waits for a hand (or controller) to select something.
-func awaiting_hand() -> bool: return paused and not _hand_confirmed
-
-## Seconds left to select with a hand before the eyes point again.
-func guard_left() -> int: return ceili(maxf(HAND_GUARD_SECONDS - _guard, 0.0)) if awaiting_hand() else 0
-
-## A control was selected without the eyes (main.gd): the hands can point, the eyes stay aside.
-func hand_selected(source: String, provider: String) -> bool:
-	if not awaiting_hand(): return false
-	_hand_confirmed = true
-	Log.record("gaze_pinch", {"phase": "hand_confirmed", "source": source, "provider": provider, "ms": int(_guard * 1000.0)})
+	Log.record("gaze_pinch", {"phase": "paused" if paused else "resumed", "reason": "user" if remember else "footer", "ms": int(_elapsed * 1000.0)})
 	return true
 
 ## A hand pointing by itself while the eyes are set aside: `joints` is hand_pointer.gd's joint_sample,
@@ -589,14 +572,6 @@ static func _fresh_minute() -> Dictionary:
 		"rest_frames": 0, "raw_turn": 0.0, "smoothed_turn": 0.0,
 		"press_lookbacks": 0, "press_kept": 0, "max_press_shift": 0.0, "onsets": 0, "onsets_unknown": 0, "onset_ms": 0, "max_onset_ms": 0}
 
-## True once, when nobody selected with a hand within HAND_GUARD_SECONDS of setting the eyes aside:
-## they point again. Only focused time counts.
-func tick(delta: float, focused: bool) -> bool:
-	if not awaiting_hand() or not focused or not is_finite(delta): return false
-	_guard += clampf(delta, 0.0, 0.1)
-	if _guard < HAND_GUARD_SECONDS: return false
-	return choose(true, "no_hand_selection")
-
 ## The run's first select along a tracked ray (main.gd): logs which input made it.
 func confirm(source: String, provider: String, gaze: bool) -> void:
 	if state == OFF or confirmed: return
@@ -606,6 +581,6 @@ func confirm(source: String, provider: String, gaze: bool) -> void:
 
 func snapshot() -> Dictionary:
 	return {"state": ["off", "unavailable", "on"][state], "system_pinch": system_pinch,
-		"confirmed": confirmed, "paused": paused, "hand_confirmed": _hand_confirmed, "elapsed_ms": int(_elapsed * 1000.0),
+		"confirmed": confirmed, "paused": paused, "elapsed_ms": int(_elapsed * 1000.0),
 		"gaze_seen": _gaze_reported, "driving": _driving.keys().filter(func(hand): return _driving[hand]),
 		"permission": _granted(), "minute": _minute.duplicate()}

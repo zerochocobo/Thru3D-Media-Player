@@ -6,16 +6,21 @@ import java.io.ByteArrayInputStream
 import java.nio.file.Files
 
 class BackgroundAudioFilesTest {
-    @Test fun recordingLosslessAndDtsFilesFollowTheSameTransactionalLibraryRules() {
-        for (extension in listOf("m4a", "wav", "flac", "dts", "dtshd")) {
+    @Test fun musicFormatsFollowTheSameTransactionalLibraryRules() {
+        for (extension in listOf("mp3", "m4a", "ogg", "wav", "flac", "dts", "dtshd", "opus", "mka", "ac3", "eac3")) {
             assertTrue(MediaKinds.audio("Music.$extension".uppercase()))
             assertTrue(MediaKinds.supportedFileName("music #1?.$extension"))
+            assertEquals("audio", MediaKinds.fileNameKind("Music #1?.$extension".uppercase()))
+            assertEquals("audio", MediaKinds.kind("https://server/path/song.$extension?token=1"))
             val directory = folder()
             val saved = BackgroundAudioFiles.copy(ByteArrayInputStream(byteArrayOf(1, 2, 3)), directory, extension)
             assertTrue(saved.created)
             assertFalse(BackgroundAudioFiles.copy(ByteArrayInputStream(byteArrayOf(1, 2, 3)), directory, extension).created)
+            assertFalse(BackgroundAudioFiles.remove(directory, "${saved.file.path}.opus"))
+            assertFalse(BackgroundAudioFiles.remove(directory, "${saved.file.parent}/${saved.id}.thd"))
             assertTrue(BackgroundAudioFiles.remove(directory, saved.file.path)); directory.delete()
         }
+        assertFalse(MediaKinds.supportedFileName("Unverified.thd"))
         assertEquals(512L * 1024 * 1024, BackgroundAudioFiles.MAX_BYTES)
     }
     @Test fun sizeLimitUsesLongAndDoesNotLimitTheWholeLibrary() {

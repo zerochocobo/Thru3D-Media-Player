@@ -229,23 +229,34 @@ func _run() -> void:
 	click(menu, Menu.SETTINGS_CLOSE)
 	# A selected track opens subtitles on its appearance group (preconfiguration).
 	check(click(menu, 110) and menu._subtitle_open and menu._subtitle_appearance_open, "Selected subtitles open on their appearance")
-	check(menu.choices.sliders.size() == 4 and menu.text_snapshot().contains("Auto-load subtitles"), "Flat CC provides sync, size, transparency, vertical position and automatic loading switch")
+	check(menu.choices.sliders.size() == 2 and menu.text_snapshot().contains("Auto-load subtitles"), "Flat CC opens on sync and size with automatic loading")
+	check(click(menu, Menu.SUBTITLE_PLACEMENT) and menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_flat_position"), "Flat position is reachable by ray")
+	check(click(menu, Menu.SUBTITLE_COLORS) and menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_transparency"), "Color section provides transparency")
 	video.subtitles.select(2)
 	menu.refresh()
-	check(menu.choices.sliders.size() == 4 and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "PGS offers sync, size, transparency and vertical position while preserving bitmap colors")
+	check(menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_pgs_tint") and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "PGS replaces text samples with tint controls")
 	video.subtitles.select(1)
 	menu.refresh()
-	check(menu.choices.sliders.size() == 4, "Text controls return despite PGS also being listed")
+	check(menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "Text controls return despite PGS also being listed")
 	var saved_size: float = video.subtitle_size
 	check(click(menu, Menu.SUBTITLE_APPEARANCE) and menu.choices.sliders.is_empty() and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style") and video.subtitle_size == saved_size, "Collapsing hides all appearance controls without resetting settings")
-	check(click(menu, Menu.SUBTITLE_APPEARANCE) and menu._subtitle_appearance_open and menu.choices.sliders.size() == 4, "Ray reopens appearance without closing subtitle selection")
-	check(click(menu, 110) and click(menu, 110) and menu._subtitle_appearance_open and menu.choices.sliders.size() == 4, "Reopening subtitles restores the last detail group")
+	check(click(menu, Menu.SUBTITLE_APPEARANCE) and menu._subtitle_appearance_open and menu._subtitle_section == Menu.SUBTITLE_COLORS and menu.choices.sliders.size() == 1, "Ray reopens appearance without closing subtitle selection")
+	check(click(menu, 110) and click(menu, 110) and menu._subtitle_appearance_open and menu._subtitle_section == Menu.SUBTITLE_COLORS and menu.choices.sliders.size() == 1, "Reopening subtitles restores the last detail group")
 	check(click(menu, Menu.SUBTITLE_AUTO) and not video.subtitle_auto_load and menu._subtitle_open, "Automatic-loading switch is wired to the player")
 	stored.load(main.settings_path)
 	check(stored.get_value("subtitles", "auto_load") == false and main._menu_state().subtitle_auto_load == false, "Automatic-loading preference persists and refreshes menu state")
 	video.subtitle_auto_load = true; main._restore_subtitle_settings()
 	check(not video.subtitle_auto_load, "Automatic-loading preference survives settings reload")
 	main._on_player_setting("subtitle_auto_load", true)
+	main._on_setting_changed("subtitle_auto_load", false)
+	check(not main._menu_state().subtitle_auto_load and not main._library_settings().subtitle_auto_load, "The global and player auto-load switches share state")
+	main._on_setting_changed("subtitle_auto_load", true)
+	main._on_setting_changed("audio_language", "original")
+	main._on_setting_changed("subtitle_language", "zh")
+	main._on_setting_changed("subtitle_language_second", "ko")
+	main.settings.load(main.settings_path); video.track_preferences = {}; main._apply_track_languages()
+	check(main._library_settings().audio_language == "original" and video.track_preferences.subtitle_language == "zh"
+		and video.track_preferences.subtitle_language_second == "ko", "Independent startup preferences survive a settings reload")
 	# The global and playback panels share the same saved appearance and live renderer.
 	var library := Library.new()
 	library.settings_provider = main._library_settings
@@ -258,15 +269,16 @@ func _run() -> void:
 	check(library.rows.filter(func(row): return row.get("key", "") == "subtitle_size")[0].value == video.subtitle_size * 100, "Expanded global size reflects playback's current value")
 	main._on_setting_changed("subtitle_size", 125)
 	main._on_setting_changed("subtitle_eye", 1)
-	main._on_player_setting("subtitle_pop_out", 24.0)
-	check(main._menu_state().subtitle_eye == 1 and main._library_settings().subtitle_pop_out == 24.0, "Playback and global menus share stereo settings")
-	main._on_playback_adjustment("subtitle_pop_out", 26.0)
-	check(video.subtitle_pop_out == 26 and main.settings.get_value("subtitles", "pop_out_percent") == 24.0, "A drag previews without saving")
-	main._on_setting_changed("subtitle_pop_out", 23.0)
+	main._on_player_setting("subtitle_pop_out", 30.0)
+	check(main._menu_state().subtitle_eye == 1 and main._library_settings().subtitle_pop_out == 30.0, "Playback and global menus share stereo settings")
+	main._on_playback_adjustment("subtitle_pop_out", 45.0)
+	check(video.subtitle_pop_out == 45 and main.settings.get_value("subtitles", "pop_out_percent") == 30.0, "A drag previews without saving")
+	main._restore_subtitle_settings()
+	check(video.subtitle_pop_out == 30.0, "The previous maximum restores unchanged")
+	main._on_setting_changed("subtitle_pop_out", 60.0)
 	main._on_player_setting("subtitle_eye", 2)
 	check(video.subtitle_size == 1.25 and main._menu_state().subtitle_size == 125 and main._library_settings().subtitle_size == 125, "Global and playback size agree")
 	for preset in Style.PRESETS:
-		library.scroll = library._max_scroll() # the style row lies below the first page
 		library.refresh()
 		var target := -1
 		for id in library.choices.targets:
@@ -286,7 +298,7 @@ func _run() -> void:
 	main._on_player_setting("subtitle_style", "cyan_black")
 	# Both real ray menus control one display preference without changing narration.
 	video.narration.line = 1
-	library.scroll = library._max_scroll(); library.refresh()
+	library.refresh()
 	var line_target := -1
 	for id in library.choices.targets:
 		if library.choices.targets[id].get("key") == "subtitle_line" and library.choices.targets[id].get("value") == 2: line_target = id
@@ -294,6 +306,7 @@ func _run() -> void:
 	check(video.narration.line == 1, "Display line selection leaves narration independent")
 	menu.refresh()
 	if not menu._subtitle_appearance_open: click(menu, Menu.SUBTITLE_APPEARANCE)
+	check(click(menu, Menu.SUBTITLE_COMMON), "Return to common subtitle adjustments")
 	line_target = -1
 	for id in menu.choices.targets:
 		if menu.choices.targets[id].get("key") == "subtitle_line" and menu.choices.targets[id].get("value") == 1: line_target = id
@@ -322,7 +335,7 @@ func _run() -> void:
 	video.subtitle_size = 1.0; video.subtitle_style = Style.DEFAULT; video.subtitle_line = 0
 	video.subtitle_eye = 0; video.subtitle_pop_out = 0
 	main.settings = appearance_saved; main._restore_subtitle_settings()
-	check(video.subtitle_eye == 2 and video.subtitle_pop_out == 23.0, "The stereo preferences survive a restart")
+	check(video.subtitle_eye == 2 and video.subtitle_pop_out == 60.0, "The stereo preferences survive a restart")
 	check(video.subtitle_line == 2 and appearance_saved.get_value("subtitles", "line") == 2, "Display line persists and restores")
 	check(video.subtitle_size == 1.25 and video.subtitle_style == "cyan_black", "Startup restores the actual saved appearance")
 	for old_distance in [10.0, 0.5, 0.1]:
@@ -336,11 +349,17 @@ func _run() -> void:
 	main.settings = distance_saved
 	main._restore_subtitle_settings()
 	check(is_equal_approx(video.subtitle_distance, 0.1), "Nearest test distance survives reload")
+	main.settings.set_value("subtitles", "pop_out_percent", 15.0)
+	main._restore_subtitle_settings()
+	check(video.subtitle_pop_out == 15.0, "An explicitly saved former default is preserved")
+	main.settings.erase_section_key("subtitles", "pop_out_percent")
+	main._restore_subtitle_settings()
+	check(video.subtitle_pop_out == 30.0, "Missing pop-out preference uses the new default")
 	main.settings.set_value("subtitles", "style", {"bad": true}); main.settings.set_value("subtitles", "size", INF)
 	main.settings.set_value("subtitles", "line", 99)
 	main.settings.set_value("subtitles", "eye", "left"); main.settings.set_value("subtitles", "pop_out_percent", NAN)
 	main._restore_subtitle_settings()
-	check(video.subtitle_eye == 0 and video.subtitle_pop_out == 15.0, "Invalid stereo settings restore both eyes and default depth")
+	check(video.subtitle_eye == 0 and video.subtitle_pop_out == 30.0, "Invalid stereo settings restore both eyes and default depth")
 	check(video.subtitle_line == 0, "Malformed saved display line restores all lines")
 	check(video.subtitle_style == Style.DEFAULT and video.subtitle_size == 1.0, "Malformed style and non-finite size return to readable defaults")
 	main._on_setting_changed("subtitle_size", 10)

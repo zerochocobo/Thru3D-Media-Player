@@ -241,7 +241,7 @@ func RequestDiagnostics() string {
 }
 func driverLabel(s string) string {
 	switch s {
-	case "115 Open", "BaiduNetdisk", "AliyundriveOpen", "QuarkOpen", "123 Open", "Onedrive", "WebDav", "ThunderPlayer", "GuangyaPlayer", "PikPakPlayer":
+	case "115 Open", "BaiduNetdisk", "AliyundriveOpen", "QuarkOpen", "123 Open", "Onedrive", "WebDav", "ThunderPlayer", "GuangyaPlayer", "PikPakPlayer", "BitQiuPlayer", "Mobile139Player":
 		return strings.ReplaceAll(s, " ", "_")
 	}
 	return "other"

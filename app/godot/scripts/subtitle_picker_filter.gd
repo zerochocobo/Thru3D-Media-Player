@@ -113,7 +113,7 @@ func prepare() -> void:
 		menu.system_text_input.cancel("subtitle_filter")
 		if menu.cloud_search.subtitle_context: menu.cloud_search.close()
 		context = current; anchor = {}; remote_key = ""; generation += 1
-	if not active() or query.is_empty() or menu.section != menu.Section.CLOUD or cloud_complete():
+	if not active() or query.is_empty() or menu.section != menu.Section.CLOUD or "current" not in menu.cloud_search.scopes or cloud_complete():
 		if menu.cloud_search.subtitle_context: menu.cloud_search.close()
 		remote_key = ""; return
 	if menu._cloud_busy or menu._pending.values().has("cloud") or menu.cloud_error.opened: return

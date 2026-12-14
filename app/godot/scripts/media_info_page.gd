@@ -24,7 +24,9 @@ const PROJECTIONS := ["Flat", "VR180", "Fisheye", "360"]
 const CODECS := {"hevc": "HEVC", "h265": "HEVC", "h264": "H.264", "avc": "H.264", "av1": "AV1", "vp9": "VP9", "vp8": "VP8",
 	"mpeg2video": "MPEG-2", "mpeg1video": "MPEG-1", "mpeg4": "MPEG-4", "vc1": "VC-1", "prores": "ProRes", "mjpeg": "MJPEG",
 	"aac": "AAC", "ac3": "AC-3", "eac3": "E-AC-3", "dts": "DTS", "truehd": "TrueHD", "flac": "FLAC", "opus": "Opus",
-	"vorbis": "Vorbis", "mp3": "MP3", "mp2": "MP2", "alac": "ALAC", "pcm_s16le": "PCM", "pcm_s24le": "PCM",
+	"vorbis": "Vorbis", "mp3": "MP3", "mp2": "MP2", "alac": "ALAC",
+	"pcm_s16le": "LPCM", "pcm_s24le": "LPCM", "pcm_s32le": "LPCM", "pcm_s16be": "LPCM", "pcm_s24be": "LPCM",
+	"pcm_s32be": "LPCM", "pcm_bluray": "LPCM", "pcm_dvd": "LPCM",
 	"subrip": "SRT", "ass": "ASS", "ssa": "SSA", "webvtt": "VTT", "mov_text": "TX3G", "hdmv_pgs_subtitle": "PGS",
 	"dvd_subtitle": "VobSub", "dvb_subtitle": "DVB", "text": "TXT", "jpg": "JPEG", "jpeg": "JPEG", "png": "PNG",
 	"webp": "WebP", "rgba": ""}
@@ -107,14 +109,45 @@ static func bitrate(bytes: float, seconds: float) -> String:
 	var bits := bytes * 8.0 / seconds
 	return "%.1f Mbps" % (bits / 1000000.0) if bits >= 1000000.0 else "%d kbps" % roundi(bits / 1000.0)
 
-static func channels(count: int) -> String:
-	match count:
-		0: return ""
-		1: return I18n.t("Mono")
-		2: return "2.0"
-		6: return "5.1"
-		8: return "7.1"
-	return I18n.t("%d channels") % count
+## Only a known layout tells us where the speakers are. Six channels can also
+## mean 6.0, for example, or a sound field with two independent channels.
+const AUDIO_LAYOUTS := {"mono": 1, "stereo": 2, "2.1": 3, "3.0": 3, "3.0(back)": 3,
+	"4.0": 4, "quad": 4, "quad(side)": 4, "3.1": 4, "4.1": 5, "5.0": 5, "5.0(side)": 5,
+	"5.1": 6, "5.1(side)": 6, "6.0": 6, "6.0(front)": 6, "6.1": 7, "6.1(back)": 7,
+	"6.1(front)": 7, "7.0": 7, "7.0(front)": 7, "7.1": 8, "7.1(wide)": 8, "7.1(wide-side)": 8}
+
+static func channels(count: int, layout: String = "") -> String:
+	var name := layout.strip_edges().to_lower()
+	if AUDIO_LAYOUTS.has(name) and (count <= 0 or count == AUDIO_LAYOUTS[name]):
+		if name == "mono": return I18n.t("Mono")
+		if name == "stereo": return "2.0"
+		if name == "quad": return "4.0"
+		if name.ends_with("(side)"): return I18n.t("%s (side)") % ("4.0" if name == "quad(side)" else name.get_slice("(", 0))
+		if name.begins_with("7.1(wide"): return I18n.t("%s (wide)") % "7.1"
+		return name.get_slice("(", 0)
+	return I18n.t("%d channels") % count if count > 0 else ""
+
+## Video supplies the selected track's live details only for that row. Music
+## has the same fields on its own snapshot, with no track list.
+static func audio_path(details: Dictionary, track: Dictionary = {}) -> String:
+	var count := int(number(track.get("channels")))
+	if count <= 0: count = int(number(details.get("audio_channels")))
+	var layout := clean(details.get("audio_input_layout"), 32)
+	if layout.is_empty(): layout = clean(track.get("layout"), 32)
+	var source := channels(count, layout)
+	if track.get("layout_supported", true) == false:
+		return (source + " · " if not source.is_empty() else "") + I18n.t("Unavailable")
+	var output := channels(int(number(details.get("audio_output_channels"))), clean(details.get("audio_output_layout"), 32))
+	if output.is_empty() or output == source or source.is_empty(): return source
+	return source + " → " + (I18n.t("Stereo audio") if output == "2.0" else output)
+
+static func audio_summary(details: Dictionary, track: Dictionary = {}) -> String:
+	var rate := int(number(track.get("samplerate")))
+	if rate <= 0: rate = int(number(details.get("audio_samplerate")))
+	var codec := codec_name(track.get("codec", details.get("audio_codec", "")), track.get("profile", ""))
+	var parts := [codec, audio_path(details, track), ("%s kHz" % _khz(rate)) if rate > 0 else "",
+		I18n.t("External") if bool(track.get("external", false)) else ""]
+	return " · ".join(parts.filter(func(part): return not str(part).is_empty()))
 
 ## A local path for file:// and plain paths; "" for everything else.
 static func local_path(uri: String) -> String:
@@ -210,17 +243,18 @@ static func video_page(state: Dictionary) -> Dictionary:
 		[I18n.t("Size"), Presentation.size(int(size))],
 		[I18n.t("Modified"), modified_text(_modified(uri))],
 		[I18n.t("Format"), extension_name(uri, str(state.get("title", "")))]])
-	var current_audio := clean(details.get("audio_track_id", ""), 20)
+	var current_audio := int(number(details.get("audio_track_id")))
 	var audio_lines: Array = []
 	var audio_tracks := list(details.get("audio_tracks")).filter(func(track): return track is Dictionary and int(number(track.get("id", 0))) > 0)
-	for track in audio_tracks.slice(0, TRACKS):
-		var current: bool = clean(track.get("id", ""), 20) == current_audio and not current_audio.is_empty()
-		var count := int(number(track.get("channels", 0)))
-		var rate := int(number(track.get("samplerate", 0)))
-		if current and count <= 0: count = int(number(details.get("audio_channels", 0)))
-		if current and rate <= 0: rate = int(number(details.get("audio_samplerate", 0)))
-		audio_lines.append({"line": _track_text(track, [codec_name(track.get("codec", ""), track.get("profile", "")), channels(count),
-			("%s kHz" % _khz(rate)) if rate > 0 else "", I18n.t("External") if bool(track.get("external", false)) else ""]), "current": current})
+	var visible_tracks := audio_tracks.slice(0, TRACKS)
+	for track in audio_tracks.slice(TRACKS):
+		if int(number(track.get("id"))) == current_audio:
+			visible_tracks[-1] = track
+			break
+	for track in visible_tracks:
+		var current := int(number(track.get("id"))) == current_audio
+		var summary := audio_summary(details if current else {}, track)
+		audio_lines.append({"line": _track_text(track, [summary]), "summary": summary, "current": current})
 	if audio_tracks.size() > TRACKS: audio_lines.append({"line": I18n.t("%d more") % (audio_tracks.size() - TRACKS)})
 	var current_subtitle := int(number(state.get("subtitle_track", 0)))
 	var subtitle_lines: Array = []
@@ -402,7 +436,13 @@ static func _draw_card(menu: Node3D, item: Dictionary, left: float, top: float, 
 		if row is Dictionary:
 			var current := bool(row.get("current", false))
 			if current: menu._icon("check", Vector3(left + 0.034, y, 0.005), 0.024, menu.ACCENT)
-			var line: Label3D = menu._label(menu._fit_title(str(row.get("line", "")), "", width - 0.08, VALUE_SIZE), Vector3(left + 0.06, y, 0.005), VALUE_SIZE)
+			var text := str(row.get("line", ""))
+			var summary := str(row.get("summary", ""))
+			var suffix := ""
+			if not summary.is_empty() and menu.text_width("… · " + summary, VALUE_SIZE) <= width - 0.08:
+				suffix = " · " + summary
+				text = text.trim_suffix(suffix)
+			var line: Label3D = menu._label(menu._fit_title(text, suffix, width - 0.08, VALUE_SIZE), Vector3(left + 0.06, y, 0.005), VALUE_SIZE)
 			line.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		elif row is Array and row.size() >= 2:
 			var key: Label3D = menu._label(menu._fit_title(str(row[0]), "", keys, KEY_SIZE), Vector3(left + 0.022, y, 0.005), KEY_SIZE)

@@ -269,7 +269,7 @@ PANEL_JOINT = 0.012     # half of the dark reveal between neighbouring panels
 PANEL_CHAMFER = 0.03
 PANEL_BACKING = 0.05    # reveal backing sits this far behind the panel faces
 PANEL_BACKING_STRIP = 0.05  # half width of the backing behind each joint
-WAINSCOT_STEPS = 4      # straight pieces per board, following the stair line
+WAINSCOT_STEPS = 3      # straight pieces per board, following the stair line
 WAINSCOT_JOINT = 0.006
 WAINSCOT_TRIM = 0.015
 # Surround speakers and door hardware.
@@ -348,13 +348,14 @@ def preview_material(key, light):
     return mat
 
 
-def hall_export_material(key, images):
+def hall_export_material(key, images, tint=(1.0, 1.0, 1.0)):
     texture, factor = HALL_FINISH[key]
     if texture not in images:
         images[texture] = bpy.data.images.load(os.path.join(TEXTURE_DIR, TEXTURES[texture]["file"]))
         images[texture].pack()
     material = unlit_material("Hall" + key, image=images[texture], uv="Tile")
-    if factor != 1.0:
+    rgb = tuple(channel * factor for channel in tint)
+    if rgb != (1.0, 1.0, 1.0):
         # Image x constant exports as baseColorTexture with a baseColorFactor.
         nodes, links = material.node_tree.nodes, material.node_tree.links
         emission = next(n for n in nodes if n.type == "EMISSION")
@@ -363,7 +364,7 @@ def hall_export_material(key, images):
         mul.data_type = "RGBA"
         mul.blend_type = "MULTIPLY"
         mul.inputs[0].default_value = 1.0
-        mul.inputs[7].default_value = (factor, factor, factor, 1.0)
+        mul.inputs[7].default_value = (*rgb, 1.0)
         links.new(source, mul.inputs[6])
         links.new(mul.outputs[2], emission.inputs["Color"])
     return material
@@ -381,11 +382,10 @@ GLOWS = {
     "RowLetter": ((1.0, 0.72, 0.45), 2.0, (0.95, 0.70, 0.45)),
 }
 FIXED = {
-    # Visible but not lighting anything (black masking, unlit screen surface).
-    "Masking": (0.0035, 0.0035, 0.004),
-    # Same black as the masking: a smaller or letterboxed picture floats in a
-    # black void instead of revealing a grey screen surface around it.
-    "ScreenIdle": (0.0035, 0.0035, 0.004),
+    # Opaque digital black. Even a small linear offset reveals the full 1.43
+    # screen behind a scope picture, independently of the house lighting.
+    "Masking": (0.0, 0.0, 0.0),
+    "ScreenIdle": (0.0, 0.0, 0.0),
 }
 
 
@@ -555,7 +555,7 @@ class Hall:
             for row in range(self.rows + 1):
                 z = self.stair_start + row * self.pitch + self.tread * 0.5
                 floor = min(self.top, (row * self.steps + 1) * self.step_rise)
-                h.tube((x, floor, z), (x, floor + 0.98, z), 0.022, "Rail", segments=12)
+                h.tube((x, floor, z), (x, floor + 0.98, z), 0.022, "Rail", segments=8)
             start = (x, self.step_rise + 1.0, self.stair_start + self.tread * 0.5)
             end = (x, min(self.top, (self.rows * self.steps + 1) * self.step_rise) + 1.0,
                    self.stair_end + self.tread * 0.5)
@@ -628,9 +628,12 @@ class Hall:
                     f.quad_facing((xs, y, z0 - 0.035), (xs, y, z0 + 0.035), (xs, y + 0.62, z0 + 0.035), (xs, y + 0.62, z0 - 0.035), "Sconce", inward)
                     h.box((min(xs, xs - side * 0.07), y - 0.06, z0 - 0.07), (max(xs, xs - side * 0.07), y + 0.68, z0 + 0.07), "Metal",
                           faces="+y-y+z-z" + ("-x" if side > 0 else "+x"))
-                # Surround loudspeakers high on alternate bays.
-                if b % 2 == 1 and zc > self.screen_z + 4.0:
-                    self.surround_speaker(wall_x - side * depth, side, self.floor_line(zc) + 5.6, zc)
+                # Five bays beside the audience. Aim across the rake at seated
+                # ear height in the opposite outer column, clear of the sconces.
+                if 4 <= b <= 12 and b % 2 == 0:
+                    far = min(self.m["seats"], key=lambda s: (
+                        abs(s["eye_position"][2] - zc), side * s["eye_position"][0]))
+                    self.surround_speaker((x, self.floor_line(zc) + 5.6, zc), inward, far["eye_position"])
             self.build_side_door(side)
 
     def panels(self, x, side, near, far, material):
@@ -674,25 +677,34 @@ class Hall:
                     out.x = 0
                     self.hall.quad_facing(a, b, inner[(k + 1) % 4], inner[k], material, tuple(inward + out.normalized()))
 
-    def surround_speaker(self, wall, side, y, zc):
-        """Cabinet on a short wall bracket, framed grille cloth recessed in front."""
+    def surround_speaker(self, mount, normal, target):
+        """Aim one rigid cabinet at an actual seat, keeping its back clear of the panel."""
         h = self.hall
-        inward = (-side, 0, 0)
-        back = wall - side * SPEAKER_STANDOFF
-        front = back - side * SPEAKER_DEPTH
+        n = Vector(normal)
+        axis = (Vector(target) - Vector(mount)).normalized()
+        right = Vector((0, 1, 0)).cross(axis).normalized()
+        up = axis.cross(right)
         hh, hw, rim = 0.45, 0.30, SPEAKER_RIM
-        h.box((min(back, front), y - hh, zc - hw), (max(back, front), y + hh, zc + hw), "Reveal", faces="+y-y+z-z")
-        grille = front + side * SPEAKER_RECESS
-        outer = [(y - hh, zc - hw), (y - hh, zc + hw), (y + hh, zc + hw), (y + hh, zc - hw)]
-        inner = [(y - hh + rim, zc - hw + rim), (y - hh + rim, zc + hw - rim), (y + hh - rim, zc + hw - rim), (y + hh - rim, zc - hw + rim)]
+        clearance = SPEAKER_STANDOFF + hw * abs(n.dot(right)) + hh * abs(n.dot(up))
+        assert n.dot(axis) > 0
+        back = Vector(mount) + axis * (clearance / n.dot(axis))
+        front = back + axis * SPEAKER_DEPTH
+
+        def frame(centre, inset=0):
+            u, v = right * (hw - inset), up * (hh - inset)
+            return [centre - u - v, centre + u - v, centre + u + v, centre - u + v]
+
+        rear, outer, inner = frame(back), frame(front), frame(front, rim)
+        grille = frame(front - axis * SPEAKER_RECESS, rim)
+        h.quad_facing(*rear, "Reveal", -axis)
         for k in range(4):
-            (ya, za), (yb, zb) = outer[k], outer[(k + 1) % 4]
-            (yc, zcc), (yd, zd) = inner[(k + 1) % 4], inner[k]
-            h.quad_facing((front, ya, za), (front, yb, zb), (front, yc, zcc), (front, yd, zd), "Metal", inward)
-            h.quad_facing((front, yd, zd), (front, yc, zcc), (grille, yc, zcc), (grille, yd, zd), "Metal",
-                          tuple(Vector(inward) + (Vector((0, (y - yd) + (y - yc), (zc - zd) + (zc - zcc))).normalized())))
-        h.quad_facing(*[(grille, a, b) for a, b in inner], "Speaker", inward)
-        h.tube((wall, y, zc), (back, y, zc), 0.035, "Metal", segments=8)
+            j = (k + 1) % 4
+            outward = (outer[k] + outer[j]) * .5 - front
+            h.quad_facing(rear[k], rear[j], outer[j], outer[k], "Reveal", outward)
+            h.quad_facing(outer[k], outer[j], inner[j], inner[k], "Metal", axis)
+            h.quad_facing(inner[k], inner[j], grille[j], grille[k], "Metal", -outward)
+        h.quad_facing(*grille, "Speaker", axis)
+        h.tube(mount, back, 0.035, "Metal", segments=6)
 
     def build_side_door(self, side):
         h, f = self.hall, self.fix
@@ -800,6 +812,10 @@ class Hall:
         self.port(0.0, mid, 0.46, 0.34, zb, False)
         # Rear exits beside the cross aisle.
         for side in (-1.0, 1.0):
+            # The sixth pair flanks the booth, covering the length of the hall.
+            x = side * 7 * self.d["seat_pitch"]
+            target = min(self.m["seats"], key=lambda s: (s["row"], abs(s["eye_position"][0] - x)))
+            self.surround_speaker((x, y0 + 4.4, z), (0, 0, -1), target["eye_position"])
             xc = side * (self.rail + W) * 0.5
             x0, x1 = xc - 0.95, xc + 0.95
             self.double_door(lambda u, y, d: (u, y, z - d), xc, x1 - x0, y0, REAR_DOOR_LEAF)

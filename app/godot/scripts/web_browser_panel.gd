@@ -97,7 +97,12 @@ const TAP_SLOP_METRES := 0.015
 var menu: Node
 var opened := false
 var scene_suspended := false
-var data := {}
+var _screen_window := -1
+var _screen_position_ms := 0
+var data := {}:
+	set(snapshot):
+		data = snapshot
+		_screen_window = -1
 var draft := ""
 var hand := ""
 var point := Vector2(0.5, 0.5)
@@ -1544,14 +1549,24 @@ func action(target: int) -> bool:
 
 func _playhead(native_start: bool = false) -> int:
 	if handoff_context.get("sports_kind", "") == "hls": return 0
+	return _video_position_ms(data.get("videos", []), str(handoff_context.get("selection", "")), handoff_beta, native_start)
+
+## A window on the cinema screen can be different from the focused tab.
+func window_position_ms(id: int) -> int:
+	# Pick the video once per browser snapshot, even at 120 Hz.
+	if id != _screen_window:
+		_screen_window = id
+		_screen_position_ms = _video_position_ms(window_state(id).get("videos", []))
+	return _screen_position_ms
+
+static func _video_position_ms(videos: Array, selection := "", beta := false, native_start := false) -> int:
 	var best := {}; var score := -1.0
-	var selection := str(handoff_context.get("selection", ""))
-	for item in data.get("videos", []):
+	for item in videos:
 		if not selection.is_empty() and str(item.get("selection", "")) != selection: continue
 		var area := float(item.get("width", 0)) * float(item.get("height", 0))
-		var candidate := area + (1.0e12 if item.get("playing", false) else 0.0) + (1.0e15 if item.get("fullscreen", false) else 0.0) + (1.0e18 if handoff_beta and (item.get("bilibili_ready", false) or item.get("douyin_ready", false)) else 0.0)
+		var candidate := area + (1.0e12 if item.get("playing", false) else 0.0) + (1.0e15 if item.get("fullscreen", false) else 0.0) + (1.0e18 if beta and (item.get("bilibili_ready", false) or item.get("douyin_ready", false)) else 0.0)
 		if candidate > score: score = candidate; best = item
-	var seconds := float(best.get("beta_time", best.get("time", 0.0))) if native_start and handoff_beta else float(best.get("time", 0.0))
+	var seconds := float(best.get("beta_time", best.get("time", 0.0))) if native_start and beta else float(best.get("time", 0.0))
 	return int(clampf(seconds, 0.0, 604800.0) * 1000.0) if is_finite(seconds) else 0
 
 func clipboard_address() -> String:

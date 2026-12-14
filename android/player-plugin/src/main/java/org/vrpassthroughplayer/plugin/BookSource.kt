@@ -7,7 +7,7 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipFile
 
-internal class BookChapter(val title: String, val flow: BookFlow)
+internal class BookChapter(val title: String, val flow: BookFlow, val href: String = "")
 /** A table-of-contents row; [chapter] indexes [Book.chapters] and [anchor] may be empty. */
 internal class BookContents(val title: String, val depth: Int, val chapter: Int, val anchor: String)
 
@@ -155,7 +155,7 @@ internal class EpubBook(file: File) : Book {
                 if (flow.blocks.isEmpty()) continue
                 val name = listed.firstOrNull { it.path == document[0] }?.title
                     ?: (flow.blocks.firstOrNull { it is BookBlock.Text && it.heading > 0 } as? BookBlock.Text)?.text ?: ""
-                parsed += BookChapter(name, flow)
+                parsed += BookChapter(name, flow, document[0])
             }
             require(parsed.isNotEmpty()) { "BOOK_UNAVAILABLE" }
             chapters = parsed

@@ -17,8 +17,13 @@ if (-not (Test-Path -LiteralPath $runtimeEngine) -or
     Copy-Item -LiteralPath $ReleaseTemplate -Destination $runtimeEngine -Force
 }
 $extensions = @('.gd','.tscn','.tres','.gdshader','.gdshaderinc','.json','.cfg','.godot','.import','.uid','.svg','.png','.jpg','.jpeg','.webp','.otf','.ttf','.wav','.ogg','.glb','.gltf','.ctex','.scn','.sample','.fontdata','.res')
-$sourceFiles = & rg --files --hidden --no-ignore $project -g '!**/.godot/**' -g '!**/addons/**'
+# Keep Android staging, export settings and editor plugins out of the test
+# runtime. Main preloads the raster shaders and Tube's registered scripts.
+$sourceFiles = & rg --files --hidden --no-ignore $project -g '!**/.godot/**' -g '!**/addons/**' -g '!**/android/**' -g '!**/export_presets.cfg' -g '!**/tests/**' -g '!**/media/**' -g '!**/build/**' -g '!**/tmp*/**'
 if ($LASTEXITCODE -ne 0) { throw 'Unable to enumerate current project sources.' }
+$sourceFiles += & rg --files (Join-Path $project 'addons/gdgs/runtime') (Join-Path $project 'addons/tube') -g '*.gd' -g '*.gdshader' -g '*.uid'
+$sourceFiles += Join-Path $project 'tests/test_cinema_build_gate.tscn'
+$sourceFiles += Join-Path $project 'tests/test_cinema_build_gate.gd'
 $sourceFiles += & rg --files --hidden --no-ignore (Join-Path $project '.godot/imported')
 $sourceFiles += Join-Path $project '.godot/global_script_class_cache.cfg'
 foreach ($source in $sourceFiles) {
@@ -29,6 +34,7 @@ foreach ($source in $sourceFiles) {
     Copy-Item -LiteralPath $source -Destination $destination -Force
 }
 Copy-Item -LiteralPath (Join-Path $project '.godot/uid_cache.bin') -Destination (Join-Path $runtime '.godot/uid_cache.bin') -Force
+Copy-Item -LiteralPath (Join-Path $project 'data/experience.dat') -Destination (Join-Path $runtime 'data/experience.dat') -Force
 $projectConfig = Get-Content -LiteralPath (Join-Path $project 'project.godot') -Raw
 $projectConfig = $projectConfig.Replace('run/main_scene="res://scenes/main.tscn"', 'run/main_scene="res://tests/test_cinema_build_gate.tscn"')
 [IO.File]::WriteAllText((Join-Path $runtime 'project.godot'), $projectConfig, [Text.UTF8Encoding]::new($false))

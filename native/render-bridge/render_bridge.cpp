@@ -1189,7 +1189,8 @@ struct Bridge final {
     // sets one, which leaves stills and older callers as they were.
     int warp_cap = 0;
     // Native edge stretching: on for Adreno 7xx and newer (Quest 3 4K60: 56.5-57.7 video fps against 58.5-58.7
-    // in the eye buffers); XR2 Gen 1 class GPUs keep the shader. `setprop debug.vrpp.stretch.native 0|1` overrides.
+    // in the eye buffers) and on Adreno 650 with CPU depth in PICO/QUEST. A backend switch creates a
+    // new bridge, so the choice is stable here. `setprop debug.vrpp.stretch.native 0|1` overrides.
     GLuint stretch_2d_prog = 0, stretch_oes_prog = 0, stretch_sampler = 0;
     int stretch_native = -1, stretch_taps = 4; // debug.vrpp.stretch.taps 1: one colour tap when scaled
     uint64_t stretch_frames = 0;
@@ -2006,7 +2007,7 @@ struct Bridge final {
         if (warp_cap > 0 && slot.warp && slot.warp_w > 0) { W = slot.warp_w / 2; H = slot.warp_h; }
     }
     // Edge stretching as a stereo pair of the held color (see stretch_frame_body). 0: not enabled here.
-    GLuint stretch(jlong token, float shift, float convergence) {
+    GLuint stretch(jlong token, float shift, float convergence, bool allow650) {
         current();
         if (stretch_native < 0) {
             char value[PROP_VALUE_MAX] = {};
@@ -2015,7 +2016,8 @@ struct Bridge final {
             } else {
                 const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
                 const char* digits = renderer ? std::strpbrk(renderer, "0123456789") : nullptr;
-                stretch_native = renderer && std::strstr(renderer, "Adreno") && digits && atoi(digits) >= 700;
+                const int adreno = digits && std::strstr(renderer, "Adreno") ? atoi(digits) : 0;
+                stretch_native = adreno >= 700 || (adreno == 650 && allow650);
             }
             if (__system_property_get("debug.vrpp.stretch.taps", value) > 0 && std::strcmp(value, "1") == 0) stretch_taps = 1;
         }
@@ -3532,11 +3534,11 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_warp(JNIEnv* env, jclass,
     } catch (const std::exception& e) { error(env, e.what()); return 0; }
 }
 extern "C" JNIEXPORT jint JNICALL
-Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_stretch(JNIEnv* env, jclass, jlong id, jlong token, jfloat shift, jfloat convergence) {
+Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_stretch(JNIEnv* env, jclass, jlong id, jlong token, jfloat shift, jfloat convergence, jboolean allow650) {
     try {
         if (!std::isfinite(shift) || !std::isfinite(convergence) || shift < 0.f || shift > 0.2f || convergence < 0.f || convergence > 1.f)
             throw std::runtime_error("2D->3D stretch parameters invalid");
-        std::lock_guard<std::mutex> guard(registry_mutex); return static_cast<jint>(find(id).stretch(token, shift, convergence));
+        std::lock_guard<std::mutex> guard(registry_mutex); return static_cast<jint>(find(id).stretch(token, shift, convergence, allow650 == JNI_TRUE));
     } catch (const std::exception& e) { error(env, e.what()); return 0; }
 }
 extern "C" JNIEXPORT jboolean JNICALL

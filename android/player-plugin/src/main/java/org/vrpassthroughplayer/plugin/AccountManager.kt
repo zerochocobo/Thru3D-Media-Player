@@ -60,7 +60,7 @@ internal class AccountManager(private val host: () -> Activity?) {
     @Synchronized fun open(kind: String, provider: String, accountId: String, raw: String): Int {
         if (closed || kind !in setOf("cloud", "server", "dav", "discover") || raw.length > 4096) return -1
         if (kind == "cloud" && provider !in CloudDrive.PROVIDERS && !(BuildConfig.DEBUG && provider in CloudDrive.TRIAL_PROVIDERS) && !(provider == CloudDrive.P115 && accountId.isNotEmpty())) return -1
-        if (kind == "server" && provider !in setOf("emby", "jellyfin", "fnos", "stash", "xbvr", "plex")) return -1
+        if (kind == "server" && provider !in setOf("emby", "jellyfin", "fnos", "stash", "xbvr", "plex", "komga")) return -1
         cancel(session?.id ?: 0)
         val s = Session(ids.incrementAndGet(), kind, provider, accountId)
         session = s
@@ -181,7 +181,8 @@ internal class AccountManager(private val host: () -> Activity?) {
         val data = runCatching { if (raw.isEmpty()) JSONObject() else JSONObject(raw) }.getOrNull() ?: return
         if (action == "web") {
             synchronized(s) {
-                if (s.busy || s.kind != "cloud" || (s.provider != CloudDrive.P115 && s.provider != CloudDrive.GUANGYA && s.provider != CloudDrive.PIKPAK && !OpenListAuth.supported(s.provider))) return
+                if (s.busy || s.kind != "cloud" || (s.provider != CloudDrive.P115 && s.provider != CloudDrive.GUANGYA &&
+                    s.provider != CloudDrive.PIKPAK && !CloudDrive.isWebSession(s.provider) && !OpenListAuth.supported(s.provider))) return
                 s.error = ""; s.errorCode = ""; s.state = "web"; s.revision++
                 if (s.web == null) {
                     val authorized: (OpenListAuth.Credential) -> Boolean = { credential ->
@@ -203,6 +204,14 @@ internal class AccountManager(private val host: () -> Activity?) {
                     else if (s.provider == CloudDrive.PIKPAK) PikpakWebLogin(host, { credential ->
                         task(s) {
                             CloudLibrary.connectPikpak(credential, s.value("name").ifBlank { CloudDrive.providerName(s.provider) },
+                                s.accountId.ifEmpty { null }, { block -> commit(s, block) })
+                            commit(s) { s.state = "done"; s.inputs.values.forEach { it.clear() } }
+                            s.web?.close()
+                        }
+                    })
+                    else if (CloudDrive.isWebSession(s.provider)) InAppWebLogin(host, s.provider, { false }, webSession = { addition ->
+                        task(s) {
+                            CloudLibrary.connectWebSession(s.provider, addition, s.value("name").ifBlank { CloudDrive.providerName(s.provider) },
                                 s.accountId.ifEmpty { null }, { block -> commit(s, block) })
                             commit(s) { s.state = "done"; s.inputs.values.forEach { it.clear() } }
                             s.web?.close()
@@ -383,7 +392,9 @@ internal class AccountManager(private val host: () -> Activity?) {
         trace.address(raw, null)
         val address = MediaServerAccount.normalize(raw, s.provider)
         trace.address(raw, address)
-        val candidate = MediaServerAccount(old?.id ?: UUID.randomUUID().toString(), s.value("name").trim().take(80).ifBlank { providerName(s.provider) },
+        val sameServer = old?.base == address.base && old.username == s.value("username").trim()
+        val replaceIdentity = s.provider == "komga" && (!sameServer || (old?.username.isNullOrEmpty() && s.value("password").isNotEmpty()))
+        val candidate = MediaServerAccount(old?.id?.takeUnless { replaceIdentity } ?: UUID.randomUUID().toString(), s.value("name").trim().take(80).ifBlank { providerName(s.provider) },
             address.base, "", s.provider, old?.userId ?: "", s.value("username").trim())
         val secret = s.value("password")
         val sameLogin = old != null && old.base == candidate.base && old.username == candidate.username && secret.isEmpty()
@@ -400,7 +411,7 @@ internal class AccountManager(private val host: () -> Activity?) {
         trace.step("save")
         commit(s) { synchronized(MediaServerStore) {
             check(old == null || MediaServerStore.get(app, old.id) == old)
-            MediaServerStore.save(app, authenticated); trace.succeeded(); s.state = "done"; s.inputs.values.forEach { it.clear() }
+            MediaServerStore.save(app, authenticated, old?.id); trace.succeeded(); s.state = "done"; s.inputs.values.forEach { it.clear() }
         } }
     }
 
@@ -492,7 +503,9 @@ internal class AccountManager(private val host: () -> Activity?) {
     fun webAction(id: Int, action: String, x: Float, y: Float, text: String) {
         val s = session?.takeIf { it.id == id && !it.cancelled } ?: return
         synchronized(s) {
-            if (action == "reload" && s.web is CloudWebLogin) {
+            if (CloudDrive.isWebSession(s.provider) && s.busy) return
+            if ((action == "reload" && s.web is CloudWebLogin) ||
+                (CloudDrive.isWebSession(s.provider) && action in setOf("reload", "finish"))) {
                 if (s.busy) return
                 s.error = ""; s.errorCode = ""; s.revision++
             }
@@ -508,5 +521,5 @@ internal class AccountManager(private val host: () -> Activity?) {
         session = null
     }
     @Synchronized fun close() { closed = true; cancel(session?.id ?: 0); worker.shutdownNow() }
-    private fun providerName(provider: String) = mapOf("stash" to "Stash", "emby" to "Emby", "jellyfin" to "Jellyfin", "fnos" to "FN Media", "xbvr" to "XBVR", "plex" to "Plex")[provider] ?: provider
+    private fun providerName(provider: String) = mapOf("komga" to "Komga", "stash" to "Stash", "emby" to "Emby", "jellyfin" to "Jellyfin", "fnos" to "FN Media", "xbvr" to "XBVR", "plex" to "Plex")[provider] ?: provider
 }

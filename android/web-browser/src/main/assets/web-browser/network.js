@@ -52,6 +52,7 @@
     for (const [id, c] of state.items) if (now - c.at > TTL) state.items.delete(id);
     while (JSON.stringify([...state.items.values()]).length > (state.bilibili ? 96 : 192) * 1024) state.items.delete(oldest(state));
     try { state.port.postMessage({ type: "network", page: state.page, candidates: [...state.items.values()],
+      hls_segments: state.hlsSegments.filter(s => now - s.at <= 120000),
       naver:[...(state.naverData?.values()||[])],naver_capture:state.naverCapture||{},
       ...(state.dailymotionBodies?{dailymotion_bodies:[...state.dailymotionBodies.values()]}:{}),
       ...(state.dailymotionCapture?{dailymotion_capture:state.dailymotionCapture}:{}),
@@ -102,7 +103,7 @@
       dailymotion:typeof Thru3DDailymotion!=='undefined'&&Thru3DDailymotion.frame(s.url)&&Thru3DDailymotion.documentPage(s.tab.url),
       iqiyi: typeof Thru3DIqiyi !== 'undefined' && !!Thru3DIqiyi.page(s.url),
       privateContext: s.tab.incognito === true, cookieStore: typeof s.tab.cookieStoreId === 'string' ? s.tab.cookieStoreId : '',
-      items: new Map(), timer: null };
+      items: new Map(), hlsSegments: [], timer: null };
     const old = frames.get(id);
     if (old) { clearTimeout(old.timer); old.port.disconnect(); }
     frames.set(id, state);
@@ -144,6 +145,7 @@
       if (message.page !== state.page || message.reset === true || (message.enabled === true) !== state.enabled || bili !== state.bilibili || douyin !== state.douyin || weibo !== state.weibo || tencent !== state.tencent || mango !== state.mango || migu !== state.migu || cctv !== state.cctv || youku !== state.youku || iqiyi !== state.iqiyi || niconico !== state.niconico || twitch !== state.twitch || tiktok !== state.tiktok || instagram !== state.instagram || ted !== state.ted || redbull !== state.redbull || naver !== state.naver || reddit !== state.reddit || streamable !== state.streamable || archive !== state.archive || odysee !== state.odysee || dailymotion!==state.dailymotion) {
         // Bilibili can preload the next part before pushState. Retain only this document's
         // bounded observations; the content script must bind CID to the current part map.
+        state.hlsSegments = [];
         const sameBili = bili && state.bilibili && Thru3DBilibili.sameDocumentPage(message.page, state.page);
         const sameDouyin = douyin && state.douyin;
         const sameTencent = tencent && state.tencent;
@@ -438,7 +440,22 @@
       }
       if (type !== 'hls') return;
     }
-    if (!type || type === "segment" && !(state.tencent || state.mango || state.iqiyi || state.niconico || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion)) return;
+    const genericTs = !type && mime === 'video/mp2t';
+    if (genericTs || type === "segment" && !(state.tencent || state.mango || state.iqiyi || state.niconico || state.ted || state.redbull || state.naver || state.reddit || state.streamable || state.archive || state.odysee || state.dailymotion)) {
+      // Matching evidence only. A segment must never become a selectable file, carry
+      // credentials or evict its playlist. Don't observe keys, subtitles or init maps.
+      if (!state.enabled || (!genericTs && !/\.(?:ts|m4s|cmfv)$/i.test(u.pathname)) ||
+          request?.state !== state || !request.sent || request.url !== d.url ||
+          d.url.length > 2048 || request.original.length > 2048) return;
+      const playlists = [...state.items.values()].filter(c => c.kind === 'hls');
+      if (!playlists.length) return;
+      state.hlsSegments.push({url:d.url, original_url:request.original, at:request.at});
+      if (state.hlsSegments.length > 8) state.hlsSegments.shift();
+      if (playlists.length > 1 && !state.timer)
+        state.timer = setTimeout(() => { state.timer = null; publish(state); }, 250);
+      return;
+    }
+    if (!type) return;
     if(state.cctv && !state.enabled && (type!=='hls' || !Thru3DCctv.resource(u.href,'.m3u8')))return;
     if(state.migu && !state.enabled && (type!=='hls' || !Thru3DMigu.manifest(u.href)))return;
     if(state.niconico&&type!=="hls"&&!niconicoResponses?.resource(state,d.url))return;
@@ -468,6 +485,10 @@
       const body=state.dailymotionBodies?.get(d.url);if(body?.request_id===d.requestId)c.kind=body.format;
     }
     const previous = state.items.get(d.url);
+    // A cache hit has no onSendHeaders. Leave the original observation (including
+    // its timestamp) untouched. Every fresh request still replaces its own headers.
+    if (!request && type === 'hls' && previous?.kind === 'hls' &&
+        c.at >= previous.at && c.at - previous.at <= TTL) return;
     if (state.archive && c.kind === 'file') {
       c.request_original_url=c.original_url;
       // Native prefix/range reads use the already observed final URL. Keep its

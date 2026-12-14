@@ -3,8 +3,15 @@ extends RefCounted
 ## Rows are prepared in small frame budgets; drawing still uses LibraryMenu's viewport.
 const Methods := preload("res://scripts/platform_methods.gd")
 const Preferences := preload("res://scripts/cloud_paging_preferences.gd")
-const DEFAULTS := {"115_open": 200, "baidu": 1000, "aliyun_open": 200, "quark_open": 100, "123_open": 100, "onedrive": 200, "thunder": 100, "guangya": 100, "pikpak": 100, "webdav": 200}
-const NAMES := {"115_open": "115", "baidu": "Baidu", "aliyun_open": "Aliyun", "quark_open": "Quark", "123_open": "123 Cloud Drive", "onedrive": "OneDrive", "thunder": "Thunder Cloud Drive (Beta)", "guangya": "GuangYaPan", "pikpak": "PikPak (Beta)", "webdav": "WebDAV"}
+const DEFAULTS := {
+	"115_open": 200, "baidu": 1000, "aliyun_open": 200, "quark_open": 100, "123_open": 100, "onedrive": 200,
+	"thunder": 100, "guangya": 100, "pikpak": 100, "bitqiu": 48, "mobile139": 100, "webdav": 200,
+}
+const NAMES := {
+	"115_open": "115", "baidu": "Baidu", "aliyun_open": "Aliyun", "quark_open": "Quark", "123_open": "123 Cloud Drive", "onedrive": "OneDrive",
+	"thunder": "Thunder Cloud Drive (Beta)", "guangya": "GuangYaPan", "pikpak": "PikPak (Beta)",
+	"bitqiu": "BitQiu Drive (Beta)", "mobile139": "China Mobile Cloud Drive (Beta)", "webdav": "WebDAV",
+}
 const MAX_RAW := 12000
 const MAX_BYTES := 12 * 1024 * 1024
 const MAX_PAGE := 100000
@@ -65,7 +72,7 @@ func _init(owner: Node) -> void: menu = owner
 
 static func choices(provider: String) -> Array:
 	var result: Array = [{"value": 0, "label": "Auto (%d)" % int(DEFAULTS.get(provider, 200))}]
-	var cap := 1000 if provider in ["baidu", "webdav"] else (100 if provider in ["quark_open", "123_open", "thunder", "guangya", "pikpak"] else 200)
+	var cap := 1000 if provider in ["baidu", "webdav"] else (100 if provider in ["quark_open", "123_open", "thunder", "guangya", "pikpak", "bitqiu", "mobile139"] else 200)
 	for value in [48, 100, 200, 500, 1000]:
 		if value <= cap: result.append({"value": value, "label": str(value)})
 	return result
@@ -77,7 +84,8 @@ func settings_rows(settings: Dictionary) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = [{"title": menu.I18n.t("Cloud page sizes"), "group_header": true, "subgroup": true,
 		"cloud_paging_group": true, "icon": "chevron_down" if settings_expanded else "next"}]
 	if not settings_expanded: return rows
-	for name in DEFAULTS:
+	# Keep defaults for saved accounts even when a provider is unavailable for new sign-ins.
+	for name in menu.AccountPanel.CLOUD_PROVIDERS:
 		var key := "cloud_page_size/" + str(name)
 		var value := int(settings.get("cloud_page_sizes", {}).get(name, 0))
 		# Collapsed fields carry only their selected caption. Only the one opened

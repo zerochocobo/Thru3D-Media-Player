@@ -9,6 +9,10 @@ var checks := 0
 var failures: Array[String] = []
 var directory := ProjectSettings.globalize_path("res://../../build/output/view-follow")
 
+class SpacePro extends RefCounted:
+	func is_space_pro() -> bool: return true
+	func gaze_pinch_state() -> int: return Main.GazePinch.ON | Main.GazePinch.SYSTEM_PINCH
+
 class SupportedDisplay extends XrDisplay:
 	var supported := true
 	var reject := false
@@ -59,16 +63,65 @@ func default_menu(main: Node3D, menu: Node3D, drop: float) -> bool:
 		centre = head.origin - head.basis.z * main._library_distance()
 	return menu.to_global(menu.panel_centre()).is_equal_approx(centre) and faces_viewer(main, menu)
 
+func eye_switch_check(main: Node3D) -> void:
+	var home: Node3D = main.recent_menu
+	var music: Rect2 = button(home, home.MUSIC_OPEN).rect
+	var follow: Rect2 = button(home, Menu.FOLLOW).rect
+	check(button(home, Menu.EYE_SWITCH).is_empty(), "Ordinary headsets keep the original footer")
+	main.gaze_pinch.start(SpacePro.new(), true)
+	main._refresh_session_controls()
+	var eyes := button(home, Menu.EYE_SWITCH)
+	check(not eyes.is_empty() and eyes.base_color == Menu.ACCENT, "Space Pro shows the current eye pointing mode")
+	if eyes.is_empty(): return
+	check(music == button(home, home.MUSIC_OPEN).rect and follow == button(home, Menu.FOLLOW).rect and
+		music.end.x < eyes.rect.position.x and eyes.rect.end.x < follow.position.x, "Eye pointing fits between the unchanged music and follow buttons")
+	home.music_quick.expanded = true
+	home.refresh_music_quick_controls()
+	check(not button(home, home.music_quick.PLAY).rect.intersects(eyes.rect) and
+		button(home, home.MUSIC_OPEN).rect.end.x < eyes.rect.position.x, "Expanded music controls stay left of the shortcut")
+	check(click(home, Menu.EYE_SWITCH) and main.gaze_pinch.paused and button(home, Menu.EYE_SWITCH).base_color == Menu.TILE,
+		"Clicking the shortcut with music expanded switches to hands")
+	check(not main.settings.has_section_key("ui", "eye_pointing") and not main.music_menu.visible and not main.view_follow.enabled,
+		"Temporary Off leaves the saved preference, music and follow alone")
+	home.music_quick.expanded = false
+	home.refresh_music_quick_controls()
+	var section: int = home.section
+	var tab: int = home.tab
+	var page: RefCounted = home.controls_page
+	var mode: int = page.mode
+	home.section = home.Section.SETTINGS; home.tab = home.CONTROLS_TAB; page.mode = 1; home.refresh()
+	check(button(home, page.GAZE_PINCH).base_color == Menu.ACCENT and button(home, page.GAZE_DOT).is_empty(),
+		"While hands point, Settings still shows the saved On")
+	var disk := ConfigFile.new()
+	check(click(home, page.GAZE_PINCH + 1) and disk.load(main.settings_path) == OK and not disk.get_value("ui", "eye_pointing", true),
+		"Choosing the same Off in Settings saves immediately without an extra action")
+	check(click(home, Menu.EYE_SWITCH) and main.gaze_pinch.active() and not button(home, page.GAZE_DOT).is_empty(),
+		"Saved Off still has the shortcut and temporary On restores the dot row")
+	main.settings.save(main.settings_path)
+	disk.load(main.settings_path)
+	var restarted := Main.GazePinch.new()
+	restarted.start(SpacePro.new(), true, not disk.get_value("ui", "eye_pointing", true))
+	check(restarted.paused and restarted.quick_switch and button(home, page.GAZE_PINCH + 1).base_color == Menu.ACCENT,
+		"Temporary On cannot overwrite Off even across another save and restart")
+	check(click(home, page.GAZE_PINCH) and disk.load(main.settings_path) == OK and disk.get_value("ui", "eye_pointing", false),
+		"Saving On also works while the footer already has it on")
+	home.section = section; home.tab = tab; page.mode = mode; home.refresh()
+
 func footer_check(menu: Node3D, name: String) -> void:
+	var eyes := button(menu, Menu.EYE_SWITCH)
 	var follow := button(menu, Menu.FOLLOW)
 	var pass_button := button(menu, Menu.TEMP_PASSTHROUGH)
 	check(not follow.is_empty() and not pass_button.is_empty(), name + " includes both global footer controls")
 	if follow.is_empty() or pass_button.is_empty(): return
 	check(not follow.rect.intersects(pass_button.rect), name + " has separate ray targets")
+	check(not eyes.is_empty() and eyes.rect.end.x < follow.rect.position.x and is_equal_approx(eyes.rect.position.y, follow.rect.position.y),
+		name + " has eye pointing just left of follow")
 	check(is_equal_approx(follow.node.mesh.size.y, menu.device_status.HEIGHT), name + " controls and branded status share height")
 	check(follow.node.position.y + Menu.FOOTER_HIT_SIZE / 2 < menu._backdrop.position.y - menu._backdrop.mesh.size.y / 2,
 		name + " controls clear the panel")
 	for other in menu._buttons:
+		if other.target != Menu.EYE_SWITCH and other.node.get_parent() == menu and not eyes.is_empty():
+			check(not eyes.rect.intersects(other.rect), name + " eye switch clears " + str(other.target))
 		if other.target in [Menu.FOLLOW, Menu.TEMP_PASSTHROUGH] or other.node.get_parent() != menu: continue
 		check(not follow.rect.intersects(other.rect) and not pass_button.rect.intersects(other.rect), name + " footer does not overlap target " + str(other.target))
 
@@ -159,6 +212,7 @@ func _run() -> void:
 	main._show_full_library()
 	check(not main.view_follow.enabled and not main.temporary_passthrough, "Every startup disables session modes")
 	check(button(main.recent_menu, Menu.FOLLOW).base_color == Menu.TILE, "Initial follow button is off")
+	eye_switch_check(main)
 	footer_check(main.recent_menu, "Empty library")
 	check(click(main.recent_menu, Menu.TEMP_PASSTHROUGH) and main.temporary_passthrough and main.display.applied_passthrough,
 		"Empty library can enable temporary passthrough")
@@ -202,6 +256,7 @@ func _run() -> void:
 	check(placement(main, main.video).is_equal_approx(before), "Menu summons do not move screen")
 	check(faces_viewer(main, main.video_menu), "Following player faces the eye with the head's up reference")
 	footer_check(main.video_menu, "Player bar")
+	check(click(main.video_menu, Menu.EYE_SWITCH) and main.gaze_pinch.paused and main.video_menu.visible, "Player bar changes pointing in place")
 	for section in [1,2]:
 		main.video_menu.section = section; main.video_menu.refresh()
 		footer_check(main.video_menu, "Player section " + str(section))
@@ -328,6 +383,8 @@ func _run() -> void:
 	main.photo.finish_transition()
 	check(main.photo.panel.basis.is_equal_approx(main.photo.flat_pose.basis * Basis(Vector3.FORWARD,deg_to_rad(15))), "Finishing transition preserves photo content rotation")
 	footer_check(main.photo_menu, "Photo controls")
+	check(button(main.photo_menu, Menu.EYE_SWITCH).base_color == Menu.TILE and click(main.photo_menu, Menu.EYE_SWITCH) and main.gaze_pinch.active(),
+		"The player choice follows the user into photos and can be reversed there")
 	main.photo_menu._adjustment = "photo_view"; main.photo_menu.refresh()
 	footer_check(main.photo_menu, "Photo adjustment")
 	main.photo.gallery.mode = 2

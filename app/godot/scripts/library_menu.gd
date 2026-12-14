@@ -555,7 +555,7 @@ func _align_playback_panel() -> void:
 	transform = Transform3D(Basis.IDENTITY, Vector3(0, top + 0.08 - bottom, 0))
 
 func has_pointer_capture() -> bool:
-	return (path_menu.present and path_menu.open) or not release_notes.capture.is_empty() or not theme_editor.capture.is_empty() or not web_browser.hand.is_empty() or not _voice_drag.is_empty() or not audio_preview_seek.capture.is_empty() or not _drag.is_empty() or not choices.capture.is_empty() or not account_panel.web_hand.is_empty()
+	return footer_captured() or (path_menu.present and path_menu.open) or not release_notes.capture.is_empty() or not theme_editor.capture.is_empty() or not web_browser.hand.is_empty() or not _voice_drag.is_empty() or not audio_preview_seek.capture.is_empty() or not _drag.is_empty() or not choices.capture.is_empty() or not account_panel.web_hand.is_empty()
 
 func _place_device_status(centre: Vector2) -> void:
 	if release_notes.opened or theme_editor.opened or compact or playback_expanded:
@@ -785,13 +785,17 @@ func subtitle_picker_location() -> Dictionary:
 	return {"source": {Section.LOCAL: "local", Section.SMB: "smb", Section.CLOUD: "cloud"}.get(section, "local"),
 		"local": _subtitle_folders(_local_stack), "cloud": _subtitle_folders(_cloud_stack), "server": _smb_server, "path": _smb_path}
 
+func _picker_sections() -> Array:
+	if subtitle_picker_mode: return [Section.LOCAL, Section.SMB, Section.CLOUD]
+	return [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD]
+
 func _start_file_picker() -> void:
 	if _local_path() == Experience.FOLDER: _local_stack.clear(); _local_entries.clear()
 	media_browse_intent=0
 	audio_selection.clear()
 	collections.selection.clear(); file_actions.reset(); file_actions.enabled = false
 	cloud_search.close(); choices.reset(); account_panel.close()
-	if section not in ([Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD] if image_picker_mode or voice_picker_mode else [Section.LOCAL, Section.SMB, Section.CLOUD]): section = Section.LOCAL
+	if section not in _picker_sections(): section = Section.LOCAL
 	media_browse_intent = 2 if image_picker_mode else 0
 	media_filter = media_browse_intent; view_mode = str(_audio_import_context.get("view_mode", "grid")) if image_picker_mode else "list"; scroll = 0
 	_load_section(); refresh()
@@ -1067,7 +1071,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if release_notes.opened:
 		release_notes.release(self, hand, ray_hit(origin, direction) if tracked else {}); return
-	app_actions.release(hand)
+	_release_footer(hand, origin, direction, tracked)
 	if theme_editor.opened:
 		theme_editor.release(hand, origin, direction, tracked); return
 	var login_ray: Array = account_panel.web_ray(hand, origin, direction, tracked)
@@ -1573,7 +1577,7 @@ func _visible_media_row(row: Dictionary) -> bool:
 	if not row.has("uri") and not row.has("search_result"): return true
 	var kind := str(row.get("kind", "video"))
 	if subtitle_picker_mode: return SubtitleSources.supported(str(row.get("title", "")))
-	if audio_import_mode: return str(row.get("uri", "")).is_empty() or AudioCatalog.supported(str(row.get("title", "")))
+	if audio_import_mode: return str(row.get("uri", "")).is_empty() or not directory_music.import_file(row).is_empty()
 	if voice_picker_mode: return _voice_sample_source(row)
 	if kind == "book" and not preload("res://scripts/book_reader.gd").offered(): return false
 	if section in [Section.SETTINGS, Section.MEDIA_SERVER]: return true
@@ -2723,7 +2727,7 @@ func _rebuild_rows() -> void:
 				rows.append(_video_settings_group("alpha", "Video passthrough (Alpha)"))
 				if _video_settings_expanded.get("alpha", false):
 					rows.append_array(_video_alpha_rows(settings))
-				rows.append(_video_settings_group("subtitles", "Subtitles"))
+				rows.append(_video_settings_group("subtitles", "Audio and subtitles"))
 				if _video_settings_expanded.get("subtitles", false):
 					rows.append_array(_track_language_rows(settings))
 					rows.append_array(_subtitle_rows(settings))
@@ -2775,7 +2779,7 @@ func _rebuild_rows() -> void:
 				if body_height > 0.0:
 					rows.append({"title": I18n.t("Height in scene"), "key": "scene_body_height", "value": int(body_height),
 						"slider": true, "span": Vector3(140, 200, 1), "unit": " cm", "decimals": 0, "reset_value": 170.0,
-						"info": "In your own 3D scenes, standing, sitting and lying set your eye height from this, whatever your real posture."})
+						"info": "In your own 3D scenes, this sets your eye height for each posture."})
 				rows.append(_alpha_keep_background_row(settings))
 				rows.append(_display_settings_group("interface", "Interface and control bar"))
 				if _display_settings_expanded.get("interface", false):
@@ -3063,6 +3067,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 			"delete_uri": str(entry.get("delete_uri", "")), "can_delete": bool(entry.get("can_delete", false)), "delete_reason": str(entry.get("delete_reason", "File deletion unavailable for this source"))}
 		if section == Section.CLOUD and _cloud_stack.is_empty() and not cloud_search.active:
 			folder_row.icon = Icons.provider(str(entry.get("provider", "")))
+			if folder_row.icon == "provider_quark": folder_row.hover_tip = AccountPanel.QUARK_SPEED_NOTICE
 		for field in ["size", "modified", "cloud_id", "delete_effect", "child_count", "type", "can_rename"]:
 			if entry.has(field): folder_row[field] = entry[field]
 		if not artwork_location.is_empty() and not bool(entry.get("volume", false)):
@@ -3455,7 +3460,7 @@ func _choose(row: Dictionary) -> void:
 	if archives.browsing: archives.choose(row); return
 	if row.get("archive_password_book", false): archives.manage(); return
 	var pdf_file := preload("res://scripts/pdf_pages.gd").named(str(row.get("uri", "")), str(row.get("title", "")))
-	var book_pdf: bool = pdf_file and _file_browsing_plain() and (media_filter == BOOK_FILTER or row.get("kind", "") == "book")
+	var book_pdf: bool = pdf_file and not preload("res://scripts/pdf_pages.gd").komga(str(row.get("uri",""))) and _file_browsing_plain() and (media_filter == BOOK_FILTER or row.get("kind", "") == "book")
 	if not book_pdf and (not image_picker_mode or pdf_file) and not voice_picker_mode and not audio_import_mode and not subtitle_picker_mode and not row.get("folder", false) and row.get("kind", "") != "folder" and row.has("uri") and (row.get("kind", "") in ["archive", "pdf"] or archives.named(str(row.uri), str(row.get("title", "")))):
 		_save_folder_position(row); archives.open(row); return
 	_browse_return_restore = false
@@ -3523,10 +3528,11 @@ func _choose(row: Dictionary) -> void:
 		subtitle_selected.emit(uri, str(row.title), location)
 		return
 	if audio_import_mode and row.has("uri") and not str(row.uri).is_empty():
-		if not AudioCatalog.supported(str(row.get("title", ""))): return
+		var file := directory_music.import_file(row)
+		if file.is_empty(): return
 		var uri := str(row.uri)
 		if audio_selection.has(uri): audio_selection.erase(uri)
-		else: audio_selection[uri] = {"uri": uri, "title": str(row.title)}
+		else: audio_selection[uri] = file
 		refresh()
 		return
 	if row.get("storage_cache", false):
@@ -3582,7 +3588,7 @@ func _choose(row: Dictionary) -> void:
 		refresh()
 		return
 	if section == Section.MEDIA_SERVER:
-		if compact and row.has("scene"):
+		if compact and row.has("scene") and not server_browser.shelf.active():
 			server_browser._play(row.scene, int(row.scene.get("position_ms", -1)))
 			return
 		server_browser.choose(row)
@@ -4352,7 +4358,7 @@ func _draw() -> void:
 		if not reminder.is_empty() and not (image_picker_mode or voice_picker_mode or audio_import_mode or subtitle_picker_mode):
 			_button(WHATS_NEW, I18n.t("What's new"), Vector2(0.116, 0.49), Vector2(0.158, 0.065), true, "", true, _side)
 			_tips[WHATS_NEW] = I18n.t("What's new in %s") % reminder
-		var navigation: Array = [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD] if image_picker_mode or voice_picker_mode else [Section.LOCAL, Section.SMB, Section.CLOUD] if audio_import_mode or subtitle_picker_mode else NAV_ORDER
+		var navigation: Array = _picker_sections() if not _file_browsing_plain() else NAV_ORDER
 		if not Distribution.web_browser_enabled(): navigation = navigation.filter(func(item): return item != Section.WEB)
 		var receive_toggle := not (image_picker_mode or voice_picker_mode or audio_import_mode or subtitle_picker_mode) and PlatformMethods.supports(platform, "dlna_receiver_enable")
 		var navigation_span := 0.70 if receive_toggle else 0.80
@@ -4767,7 +4773,9 @@ func _draw_row(i: int) -> void:
 				title.text = str(row.title); detail.text = str(row.detail)
 
 func _decorate_audio_selection(row: Dictionary) -> void:
-	if not (audio_import_mode or background_picker_mode) or not row.has("uri") or (not background_picker_mode and not AudioCatalog.supported(str(row.get("title", "")))): return
+	if not (audio_import_mode or background_picker_mode) or not row.has("uri"): return
+	var file := {} if background_picker_mode else directory_music.import_file(row)
+	if not background_picker_mode and file.is_empty(): return
 	var selected := audio_selection.has(str(row.uri))
 	var button: Dictionary = _buttons.back()
 	if selected:
@@ -4778,7 +4786,7 @@ func _decorate_audio_selection(row: Dictionary) -> void:
 	_icon("check" if selected else "circle", marker, 0.035, ACCENT if selected else MUTED, button.node)
 	if background_picker_mode: return
 	var target := AUDIO_PREVIEW_BASE + int(button.target) - ROW_BASE
-	_audio_preview_rows[target] = row
+	_audio_preview_rows[target] = file
 	var playing := str(_audio_preview_state.get("audio_preview_uri", "")) == str(row.uri)
 	_round(target, "stop" if playing else "play", Vector2.ZERO, 0.073, bool(_audio_preview_state.get("audio_preview_available", false)), playing, I18n.t("Stop audio preview" if playing else "Preview audio (30 s)"))
 	var preview: MeshInstance3D = _buttons.back().node
@@ -5118,7 +5126,7 @@ func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 		entries.append(lift_row)
 	var refresh_choices: Array = []
 	var panel_rates: Array = settings.get("refresh_rates", [])
-	var refresh_caps := Quality.refresh_choices(bool(settings.get("low_end_gpu", false)), panel_rates)
+	var refresh_caps := Quality.refresh_choices(low_end, panel_rates, bool(settings.get("pico", false)))
 	for cap in refresh_caps:
 		refresh_choices.append({"value": cap, "label": Quality.REFRESH_NAMES[cap], "hint": Quality.refresh_hint(cap, panel_rates)})
 	var refresh_row := _choice_row("Playback refresh rate", "refresh_cap",
@@ -5169,19 +5177,22 @@ func _display_overlay_rows(settings: Dictionary) -> Array[Dictionary]:
 
 func _track_language_rows(settings: Dictionary) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
-	var first := TrackLanguage.normalize(settings.get(TrackLanguage.FIRST_KEY, ""))
-	var hint := "Audio and subtitles start in this language when the video has it. A choice you make for a video is kept."
-	var row := _choice_row("Audio and subtitle language", TrackLanguage.FIRST_KEY, first, TrackLanguage.choices("Video default"), true)
-	row.info = hint
-	for option in row.choices: option.hint = hint
-	entries.append(row)
-	if not first.is_empty():
-		var second_hint := "Used when the video has no track in the first language."
-		var second := _choice_row("Second language", TrackLanguage.SECOND_KEY, TrackLanguage.normalize(settings.get(TrackLanguage.SECOND_KEY, "")),
-			TrackLanguage.choices("No second language").filter(func(option): return option.value != first), true)
-		second.info = second_hint
-		for option in second.choices: option.hint = second_hint
-		entries.append(second)
+	var automatic := bool(settings.get("subtitle_auto_load", true))
+	entries.append({"title": I18n.t("Auto-load subtitles"), "key": "subtitle_auto_load",
+		"switch": true, "choices": [], "value": automatic, "hint": "Auto-load subtitles"})
+	for first in [TrackLanguage.SUBTITLE, TrackLanguage.AUDIO]:
+		var audio: bool = first == TrackLanguage.AUDIO
+		if not audio and not automatic: continue
+		var current := TrackLanguage.normalize(first, settings.get(first))
+		var row := _choice_row("Preferred audio language" if audio else "Preferred subtitle language",
+			first, current, TrackLanguage.choices(first))
+		row.info = "Prefer tracks marked as original, otherwise keep the video default." if audio else "Automatic uses the app language, or the headset language when set to System."
+		entries.append(row)
+		if current in ["", TrackLanguage.ORIGINAL]: continue
+		var second := TrackLanguage.AUDIO_SECOND if audio else TrackLanguage.SUBTITLE_SECOND
+		var fallback := TrackLanguage.language(settings.get(second))
+		entries.append(_choice_row("Fallback audio language" if audio else "Fallback subtitle language",
+			second, "" if fallback == current else fallback, TrackLanguage.choices(second, current)))
 	return entries
 
 func _video_settings_group(group: String, title: String) -> Dictionary:
@@ -5279,7 +5290,9 @@ func _subtitle_rows(settings: Dictionary) -> Array[Dictionary]:
 	var groups := [{"id": "listening", "title": "Live captions"}]
 	if settings.get("voice_manager", {}).get("narration_clone_supported", false):
 		groups.append({"id": "narration", "title": "Subtitle narration"})
-	groups.append({"id": "appearance", "title": "Subtitle adjustments"})
+	groups.append({"id": "appearance", "title": "Subtitle style"})
+	groups.append({"id": "stereo", "title": "3D subtitles"})
+	groups.append({"id": "vr", "title": "VR subtitle position"})
 	for group in groups:
 		var expanded: bool = _subtitle_settings_expanded == group.id
 		result.append({"title": I18n.t(group.title), "group_header": true, "subgroup": true, "subtitle_settings_group": group.id,
@@ -5302,28 +5315,33 @@ func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictiona
 		result.append({"title": I18n.t("Subtitle pre-generation tasks"), "icon": "subtitle", "subtitle_queue": true})
 		return result
 
-	var eyes := SubtitleDepth.eye_row(settings.get("subtitle_eye", 0))
-	eyes.title = I18n.t("3D subtitle eye"); result.append(eyes)
-	var pop_out := SubtitleDepth.pop_out_row(settings.get("subtitle_pop_out", SubtitleDepth.DEFAULT_POP_OUT))
-	pop_out.title = I18n.t("Flat 3D subtitle pop-out")
-	pop_out.info = pop_out.hint; pop_out.erase("hint")
-	result.append(pop_out)
-	var size_row := SubtitleStyle.size_row(float(settings.get("subtitle_size", 100.0)))
-	size_row.title = I18n.t("Subtitle size"); result.append(size_row)
-	var transparency_row := SubtitleStyle.transparency_row(float(settings.get("subtitle_transparency", 0.0)))
-	transparency_row.title = I18n.t("Subtitle transparency"); result.append(transparency_row)
-	var backdrop := SubtitleStyle.backdrop_row(bool(settings.get("subtitle_backdrop", false)))
-	backdrop.title = I18n.t("Text subtitle backdrop"); result.append(backdrop)
-	var pgs_row := SubtitleStyle.pgs_row(settings.get("subtitle_pgs_tint", SubtitleStyle.PGS_DEFAULT))
-	pgs_row.title = I18n.t("PGS tint"); result.append(pgs_row)
-	var style_row := SubtitleStyle.style_row(settings.get("subtitle_style", SubtitleStyle.DEFAULT))
-	style_row.title = I18n.t("Subtitle color style"); result.append(style_row)
-	var line_row := SubtitleStyle.line_row(settings.get("subtitle_line", 0))
-	line_row.title = I18n.t("Subtitle display"); result.append(line_row)
+	if group == "stereo":
+		var eyes := SubtitleDepth.eye_row(settings.get("subtitle_eye", 0))
+		eyes.title = I18n.t("3D subtitle eye"); result.append(eyes)
+		var pop_out := SubtitleDepth.pop_out_row(settings.get("subtitle_pop_out", SubtitleDepth.DEFAULT_POP_OUT))
+		pop_out.title = I18n.t("Flat 3D subtitle pop-out")
+		pop_out.info = pop_out.hint; pop_out.erase("hint")
+		result.append(pop_out)
+		return result
+	if group == "appearance":
+		var size_row := SubtitleStyle.size_row(float(settings.get("subtitle_size", 100.0)))
+		size_row.title = I18n.t("Subtitle size"); result.append(size_row)
+		var line_row := SubtitleStyle.line_row(settings.get("subtitle_line", 0))
+		line_row.title = I18n.t("Subtitle display"); result.append(line_row)
+		var style_row := SubtitleStyle.style_row(settings.get("subtitle_style", SubtitleStyle.DEFAULT))
+		style_row.title = I18n.t("Subtitle color style"); result.append(style_row)
+		var backdrop := SubtitleStyle.backdrop_row(bool(settings.get("subtitle_backdrop", false)))
+		backdrop.title = I18n.t("Text subtitle backdrop"); result.append(backdrop)
+		var pgs_row := SubtitleStyle.pgs_row(settings.get("subtitle_pgs_tint", SubtitleStyle.PGS_DEFAULT))
+		pgs_row.title = I18n.t("PGS tint"); result.append(pgs_row)
+		var transparency_row := SubtitleStyle.transparency_row(float(settings.get("subtitle_transparency", 0.0)))
+		transparency_row.title = I18n.t("Subtitle transparency"); result.append(transparency_row)
+		return result
+	if group != "vr": return result
 	var follow: bool = settings.get("subtitle_follow_view", false)
 	var mode := SubtitleDepth.mode_row(follow)
 	mode.title = I18n.t("Subtitle mode"); result.append(mode)
-	for key in ["subtitle_distance", "subtitle_direction", "subtitle_horizontal_position", "subtitle_vertical_position"]:
+	for key in ["subtitle_direction", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_distance"]:
 		if key == "subtitle_distance" and follow: continue
 		if key == "subtitle_direction":
 			var row := SubtitleDepth.direction_row(int(settings.get(key, 0)))

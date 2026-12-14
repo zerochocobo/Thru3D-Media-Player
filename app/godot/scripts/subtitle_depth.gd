@@ -9,8 +9,8 @@ const POSITION_LIMITS := Vector2(-60.0, 60.0)
 # Captions that follow the view sit this far from its centre, within sight.
 const FOLLOW_LIMITS := Vector2(-30.0, 30.0)
 const EYES := preload("res://scripts/stereo_view.gd").MODES
-const DEFAULT_POP_OUT := 15.0
-const POP_OUT_SPAN := Vector3(0, 30, 1)
+const DEFAULT_POP_OUT := 30.0
+const POP_OUT_SPAN := Vector3(0, 60, 1)
 
 static func eye(value: Variant) -> int:
 	return int(value) if (value is int or value is float) and value in [0, 1, 2] else 0

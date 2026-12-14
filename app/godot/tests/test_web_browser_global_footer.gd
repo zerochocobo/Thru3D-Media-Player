@@ -14,17 +14,25 @@ class ScenePlatform extends Fixture.Platform:
 class Host extends "res://scripts/main.gd":
 	var eye := Transform3D(Basis.IDENTITY, Vector3(0,1.6,0))
 	var hall := false
+	var tilt := 0
 	var alpha := false
+	var eyes := false
 	var calls: Array[String] = []
 	func _ready() -> void: pass
 	func _head_pose() -> Variant: return eye
 	func _cinema_scene_active() -> bool: return hall
 	func _session_controls_state() -> Dictionary:
 		return {"follow":view_follow.enabled,"follow_enabled":not hall,"passthrough_visible":true,"alpha":alpha,
-			"cinema_visible":hall,"cinema_lights":"auto"}
+			"eye_switch":true,"eye_pointing":eyes,
+			"cinema_visible":hall,"cinema_lights":"auto","cinema_seats":hall,
+			"seat_posture":"sit" if hall else "", "cinema_tilt":tilt if hall else null}
+	func _set_cinema_view_tilt(degrees: int) -> void:
+		tilt = degrees
+		_refresh_session_controls()
 	func _on_session_control(operation: String) -> void:
 		calls.append(operation)
 		if operation == "follow": view_follow.set_enabled(not view_follow.enabled)
+		if operation == "toggle_eye_pointing": eyes = not eyes
 		_refresh_session_controls()
 	func _on_app_action(operation: String, _menu: Node3D = null) -> void: calls.append(operation)
 	func _on_whisper_haptic(_hand: String) -> void: pass
@@ -97,6 +105,10 @@ func run() -> void:
 	check(footer._labels.any(func(label): return label.text == I18n.t(window.depth.error) and label.position.y > .06), "Effect error stays above the compact rows without covering global controls")
 	window.depth.error = ""; footer.sync(now)
 	# Shared action wiring and current state, through the real window hit router.
+	press(window,footer,footer.EYE_SWITCH)
+	check(main.eyes and button(footer,footer.EYE_SWITCH).base_color == footer.ACCENT, "Web footer can turn eye pointing on from hand mode")
+	press(window,footer,footer.EYE_SWITCH)
+	check(not main.eyes and button(footer,footer.EYE_SWITCH).base_color == footer.TILE, "A second tap restores hand pointing")
 	press(window,footer,footer.FOLLOW)
 	check(main.view_follow.enabled and button(footer,footer.FOLLOW).base_color == footer.ACCENT, "Follow dispatch updates the shared active state")
 	press(window,footer,footer.TEMP_PASSTHROUGH)
@@ -159,9 +171,26 @@ func run() -> void:
 	check(footer.visible and footer.device_status.is_visible_in_tree(), "Pure webpage retains shared controls")
 	main.hall = true; footer.sync(now)
 	check(not button(footer,footer.FOLLOW).enabled and not button(footer,footer.CINEMA_LIGHTS).is_empty(), "Scene capabilities update from the same provider")
+	press(window,footer,footer.EYE_SWITCH)
+	check(main.eyes and not button(footer,footer.FOLLOW).enabled, "The shortcut works when cinema disables follow")
 	press(window,footer,footer.CINEMA_LIGHTS); press(window,footer,footer.FREE_MOVEMENT)
 	check(main.calls.has("cinema_lights_cycle") and main.calls.has("cinema_move_toggle"), "Scene controls use existing shared operations")
+	press(window,footer,footer.SEAT_POSTURE)
+	press(window,footer,footer.VIEW_TILT,"left_hand",false)
+	check(window.has_pointer_capture() and main.tilt > 0, "Browser window starts tilt from the global footer")
+	var rail: Dictionary = footer._tilt_fields.sliders[footer.VIEW_TILT]
+	var end: Vector3 = rail.node.to_global(Vector3(rail.left + rail.width, 0, .3))
+	window.update_pointer("left_hand",end,-footer.global_basis.z,true)
+	window.release_pointer("left_hand",end,-footer.global_basis.z,true)
+	check(not window.has_pointer_capture() and main.tilt == 90, "Window routes tilt drag and release")
+	press(window,footer,footer.VIEW_TILT + 1)
+	check(main.tilt == 0, "Window reset levels the view")
+	press(window,footer,Actions.STATUS)
+	check(button(footer,footer.VIEW_TILT).is_empty() and footer.app_actions.expanded, "Status popup and tilt never overlap")
+	press(window,footer,footer.SEAT_POSTURE)
+	check(not footer.app_actions.expanded and not button(footer,footer.VIEW_TILT).is_empty(), "Reopening tilt closes status actions")
 	main.hall = false; footer.sync(now)
+	check(button(footer,footer.VIEW_TILT).is_empty(), "No slider outside the seated cinema")
 	check(button(footer,footer.CINEMA_LIGHTS).is_empty() and button(footer,footer.FOLLOW).enabled, "Leaving scene removes conditional controls")
 	platform.browser.windows[0].url = "https://example.test/2"; browser.next_poll = 0; browser.tick()
 	for screen in [{"position":[0,3,-12],"width":10.0,"height":5.625}, {"position":[2,2,-7],"width":6.0,"height":3.4,"yaw":.2}]:

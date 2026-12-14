@@ -9,4 +9,8 @@ internal object VideoDepthProfiles {
     val CPU = Profile("320x192", "depth-mnn/depth_cpu.mnn", 2)
 
     fun forBackend(cpu: Boolean): Profile = if (cpu) CPU else COMPATIBLE
+
+    /** PICO Neo 3, 4, 4 Pro and Quest 2 can spend GPU time on the stereo pair when depth runs on
+     * the CPU. Use the playing session's thread count, including while a backend switch is pending. */
+    fun allowStretch650(platform: String, threads: Int) = threads > 0 && (platform == "pico" || platform == "quest")
 }

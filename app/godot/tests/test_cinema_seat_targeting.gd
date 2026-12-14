@@ -85,15 +85,16 @@ func run() -> void:
 
 func _stability() -> void:
 	var marker: Vector3 = env._movement.seat_targets.marker("I12")
-	# Neighbour boundary at x=0. Acquire one seat immediately, tolerate tiny
+	# Acquire one seat immediately, tolerate tiny
 	# crossings for at most 120 ms, but switch immediately for clear movement.
-	var origin := Vector3(-.02, marker.y + 2, marker.z)
+	var edge: float = (marker.x + env._movement.seat_targets.marker("I13").x) * .5
+	var origin := Vector3(edge-.02, marker.y + 2, marker.z)
 	env._capture = {"aiming": true}
 	check(env._pointer_target(origin, Vector3.DOWN, 1000).id == "I12", "No dwell needed for acquisition")
-	origin.x = .02
+	origin.x = edge+.02
 	check(env._pointer_target(origin, Vector3.DOWN, 1080).id == "I12", "Small boundary jitter retains highlighted seat")
 	check(env._pointer_target(origin, Vector3.DOWN, 1121).id == "I13", "Retention expires without extending itself")
-	origin.x = -.2
+	origin.x = edge-.2
 	check(env._pointer_target(origin, Vector3.DOWN, 1130).id == "I12", "Clear change to neighbour is immediate")
 	origin = position(env._movement._seats.I12.exit_position) + Vector3.UP * 1.2
 	check(env._pointer_target(origin, Vector3.DOWN, 1140).kind == "floor", "Aiming at passage immediately clears seat retention")
@@ -113,7 +114,7 @@ func _blockers(source: Vector3) -> void:
 	check(env.ray_hit(source, direction, "I13").kind == "blocked", "Held candidate cannot bypass wall")
 	_restore_colliders(original_count)
 	var marker: Vector3 = env._movement.seat_targets.marker("I12")
-	env._movement._add_collider(AABB(Vector3(-1, 6.48, 19.5), Vector3(1, 3, .02)))
+	env._movement._add_collider(AABB(Vector3(marker.x-.5, marker.y-.6, 19.5), Vector3(1, 3, .02)))
 	var near_wall := Vector3(marker.x, marker.y + 2, 19.47)
 	check(env.ray_hit(near_wall, Vector3.DOWN).kind != "seat", "Assist connector cannot cross thin wall")
 	_restore_colliders(original_count)
@@ -149,9 +150,10 @@ func _release_and_visuals(source: Vector3) -> void:
 	check(env._capture_hand.is_empty(), "Tracking loss cancels capture")
 	var before := camera.global_position
 	check(not env.pointer_release("right_hand", source, direction, true) and camera.global_position == before, "Release after cancellation cannot teleport")
-	var boundary := Vector3(-.02, marker.y + 2, marker.z)
+	var edge: float = (marker.x + env._movement.seat_targets.marker("I12").x) * .5
+	var boundary := Vector3(edge-.02, marker.y + 2, marker.z)
 	env.pointer_press("right_hand", boundary, Vector3.DOWN)
 	check(env._capture.get("target_id", "") == "I12", "Boundary preview acquires first seat")
-	boundary.x = .02
+	boundary.x = edge+.02
 	env.pointer_release("right_hand", boundary, Vector3.DOWN, true)
 	check(env.saved_seat == "I12", "Small release drift commits the highlighted seat")

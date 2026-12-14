@@ -115,7 +115,7 @@ func _edit_name() -> void:
 		func(): return visible and modal == "name" and target_playlist == target)
 	editor.editor.select_all()
 
-func has_pointer_capture() -> bool: return not choices.capture.is_empty() or not _drag.is_empty()
+func has_pointer_capture() -> bool: return footer_captured() or not choices.capture.is_empty() or not _drag.is_empty()
 func allows_playback_sticks() -> bool: return false
 
 func navigate_back() -> bool:
@@ -211,6 +211,8 @@ func _status() -> String:
 	if int(_state.get("audio_failed", 0)) > 0: return I18n.t("Imports failed: %d") % int(_state.audio_failed)
 	if _state.get("audio_blocked", false): return I18n.t("Audio suspended")
 	if _state.get("audio_loading", false): return I18n.t("Loading audio")
+	if modal.is_empty() and not str(_state.get("audio_current", "")).is_empty():
+		return preload("res://scripts/media_info_page.gd").audio_summary(_state)
 	return ""
 
 func _text_action(id: int, title: String, y: float, enabled: bool = true) -> void:
@@ -662,7 +664,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		if next != offset: offset = next; refresh()
 
 func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
-	app_actions.release(hand)
+	_release_footer(hand, origin, direction, tracked)
 	if choices.capture.get("hand", "") == hand: choices.release(hand, origin, direction, tracked); return
 	if _drag.get("hand", "") != hand: return
 	var drag := _drag.duplicate(); _drag.clear()

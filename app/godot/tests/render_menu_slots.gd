@@ -82,6 +82,8 @@ func run() -> void:
 	player._activate(110)
 	# Subtitles open on their appearance group; a second press would fold it.
 	if player._subtitle_detail_group() != "appearance": player._activate(Player.SUBTITLE_APPEARANCE)
+	player._activate(Player.SUBTITLE_COLORS)
+	check(player.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "Text samples are drawn on the menu layer")
 	for style in player.SubtitleStyle.PRESETS:
 		state.subtitle_style = style.value; state.subtitle_size = 150.0
 		player.refresh(); await settle(capture)
@@ -90,10 +92,12 @@ func run() -> void:
 		check(capture.slots.map(func(slot): return slot.raw.size) == fixed_sizes,
 			"Subtitle edits preserve fixed capture density: " + str(style.value))
 	state.subtitle_stereo = true
+	player._activate(Player.SUBTITLE_PLACEMENT)
 	for geometry in [0, 1]:
 		state.geometry = geometry
 		for eye in [0, 1, 2]:
 			state.subtitle_eye = eye; player.refresh(); await settle(capture)
+			check(player.choices.targets.values().any(func(item): return item.get("key") == "subtitle_eye"), "Stereo placement is drawn on the menu layer")
 			check(capture.snapshot().active and capture.slots.map(func(slot): return slot.raw.size) == fixed_sizes,
 				"Stereo eye and depth fields fit the existing subtitle menu slots")
 	state.subtitle_stereo = false; state.geometry = 0

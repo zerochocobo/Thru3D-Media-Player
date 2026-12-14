@@ -6,6 +6,7 @@ The FN Media raster uses Pillow for transparent padding.
 from pathlib import Path
 import copy
 import re
+import shutil
 import xml.etree.ElementTree as ET
 from PIL import Image
 
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "third_party/provider-icons"
 OUTPUT = ROOT / "app/godot/assets/provider-icons"
 NS = "http://www.w3.org/2000/svg"
+APP_TILES = ("bitqiu.jpg", "mobile139.png")
 ET.register_namespace("", NS)
 
 # Visible geometry, rather than application tile backgrounds, determines the size.
@@ -106,8 +108,10 @@ if __name__ == "__main__":
     for name, bounds in BOUNDS.items():
         rebuild(name, bounds)
     rebuild_fnos()
+    for filename in APP_TILES:
+        shutil.copyfile(SOURCE / filename, OUTPUT / filename)
     notice = (SOURCE / "SOURCES.md").read_text(encoding="utf-8")
     for license_file in sorted(SOURCE.glob("LICENSE-*.txt")):
         notice += "\n\n" + license_file.name + "\n\n" + license_file.read_text(encoding="utf-8")
     (ROOT / "third_party/player-licenses/provider-icons.txt").write_text(notice, encoding="utf-8")
-    print(f"Prepared {len(BOUNDS) + 1} transparent provider icons in {OUTPUT}")
+    print(f"Prepared {len(BOUNDS) + 1 + len(APP_TILES)} provider icons in {OUTPUT}")

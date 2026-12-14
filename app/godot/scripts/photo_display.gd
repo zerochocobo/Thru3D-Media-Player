@@ -42,6 +42,8 @@ var archive_mode := false
 var _pdf_session := ""
 var archive_origin := ""
 var archive_entry := {}
+var _shelf_direction: Variant = null
+var _shelf_last_page := -1
 var archive_browser_session := false
 var _archive_previous_layout := 0
 var reading_layout := -1 # Shared PDF/archive preference; -1 migrates from the ordinary layout.
@@ -506,7 +508,11 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 	_pdf_session = pdf_key
 	archive_mode = preload("res://scripts/pdf_pages.gd").container_page(uri)
 	archive_entry = container.duplicate(true) if archive_mode else {}
+	_shelf_last_page = -1
 	if archive_mode:
+		if archive_entry.get("rtl","") in ["LEFT_TO_RIGHT","RIGHT_TO_LEFT"]:
+			_shelf_direction = magazine.right_to_left
+			magazine.right_to_left = archive_entry.rtl == "RIGHT_TO_LEFT"
 		_archive_previous_layout = gallery.mode
 		if reading_layout < 0:
 			reading_layout = Gallery.Layout.MAGAZINE if _archive_previous_layout == Gallery.Layout.MAGAZINE else Gallery.Layout.SINGLE
@@ -2040,7 +2046,16 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		if stored: result["thumbnail_cached"] = true
 	mark = _mark("thumbnail", mark)
 	if catalog and history_enabled and local_uri != ephemeral_uri and not source_location.has("online_source"):
-		if archive_mode: catalog.opened_container(archive_entry)
+		if archive_mode:
+			catalog.opened_container(archive_entry)
+			if preload("res://scripts/pdf_pages.gd").komga(archive_origin):
+				catalog.set_book_position(archive_origin, "0/%d/0" % index)
+				# Only a new, displayed page counts. Opening, preloading and re-rendering are read-only.
+				if _shelf_last_page >= 0 and _shelf_last_page != index and preload("res://scripts/media_privacy.gd").cache_allowed(archive_origin) and Methods.supports(platform,"komga_page_turn"):
+					var shown := index + 1
+					if result.get("magazine",false) and shown + 1 == queue.size(): shown += 1
+					platform.komga_page_turn(_pdf_session,shown)
+				_shelf_last_page = index
 		else:
 			catalog.opened(local_uri, display_name, false, "image")
 			catalog.set_location(local_uri, source_location if not source_location.is_empty() else preload("res://scripts/media_location.gd").infer(local_uri))
@@ -3164,6 +3179,8 @@ func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 	auto_portrait = false; _portrait_auto_due = false
 	comic.end_batch()
 	magazine.reset()
+	if _shelf_direction != null:
+		magazine.right_to_left = bool(_shelf_direction); _shelf_direction = null
 	var restore_archive_layout := archive_mode
 	if archive_mode:
 		reading_layout = gallery.mode

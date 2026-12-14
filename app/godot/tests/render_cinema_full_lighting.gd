@@ -28,11 +28,12 @@ func _run() -> void:
 	main._update_background(); main._sync_cinema_screen(); _close_menus()
 	check(main._cinema_scene_active(), "Full dual-baked production room loads", main.cinema_environment.error)
 	if not main._cinema_scene_active(): await _finish(); return
+	await _prepare_cinema_capture()
 	var environment: Node3D = main.cinema_environment
 	var model: Node3D = environment._model
 	check(model.find_children("*", "Light3D", true, false).is_empty(), "No dynamic room lights or shadow maps")
 	var ids: Array = environment._light_materials.map(func(entry): return entry.material.get_instance_id())
-	check(ids.size() <= 20, "Lighting shares materials across all 336 chairs", ids.size())
+	check(ids.size() <= 20, "Lighting shares materials across all 322 chairs", ids.size())
 	var seats := 0
 	for node in model.find_children("Seats_*", "MeshInstance3D", true, false):
 		var material := node.get_active_material(0) as ShaderMaterial
@@ -45,27 +46,33 @@ func _run() -> void:
 		check(has_off_blue, "Off-state blue is baked data, not default alpha: " + node.name)
 		seats += 1
 	check(seats == 168, "Original 84 near/far chunk pairs retained")
-	await _viewing_level_renders(environment)
+	var eye := _seat_eye("I12")
+	# Close-ups lean forward slightly. Keep the shared armrest half a seat
+	# pitch to the left, and the back of H12 directly in front of this eye.
+	var detail := eye + Vector3(0, .08, -.2)
+	var armrest := eye + Vector3(-CinemaBlueprint.SEAT_PITCH * .5, -.46, -.35)
+	var seatback := _seat_eye("H12") + Vector3(0, -.37, .1)
+	await _viewing_level_renders(environment, detail, seatback)
 	var views := [
-		["01-overview", Vector3(13, 10, 28), Vector3(0, 4, 15), 75.0],
-		["02-aisle", Vector3(12.4, 5.25, 16.9), Vector3(9.3, 3.85, 17.6), 62.0],
-		["03-wall", Vector3(13.1, 5.25, 17.4), Vector3(16.7, 4.8, 18.3), 60.0],
-		["04-front", Vector3(0, 2.1, 3.5), Vector3(0, 5, 25), 75.0],
-		["05-rear", Vector3(0, 7.95, 31), Vector3(0, 10, -4), 75.0],
-		["06-centre", Vector3(-.45, 5.25, 19.9), Vector3(0, 10, -4), 75.0],
-		["09-footwell", Vector3(-.45, 5.25, 19.9), Vector3(-.45, 4.05, 19.0), 75.0],
+		["01-overview", _lift(Vector3(13, 10, 28)), _lift(Vector3(0, 4, 15)), 75.0],
+		["02-aisle", _lift(Vector3(12.4, 5.25, 16.9)), _lift(Vector3(9.3, 3.85, 17.6)), 62.0],
+		["03-wall", _lift(Vector3(13.1, 5.25, 17.4)), _lift(Vector3(16.7, 4.8, 18.3)), 60.0],
+		["04-front", Vector3(0, 2.1, 3.5), _lift(Vector3(0, 5, 25)), 75.0],
+		["05-rear", _lift(Vector3(0, 7.95, 31)), Vector3(0, 10, -4), 75.0],
+		["06-centre", eye, Vector3(0, 10, -4), 75.0],
+		["09-footwell", detail, eye + Vector3(0, -CinemaBlueprint.SEATED_EYE_HEIGHT, -1.1), 75.0],
 		# The back of the chair ahead is what a seated viewer studies most closely.
-		["10-seatback", Vector3(-.45, 5.25, 19.9), Vector3(-.45, 4.35, 18.4), 40.0],
+		["10-seatback", detail, seatback, 40.0],
 		# Close details: the exit beside the screen, the projection booth, the armrest.
 		["13-door", Vector3(13.0, 1.65, 4.2), Vector3(16.7, 1.2, 1.4), 60.0],
-		["13-booth", Vector3(0, 7.95, 28.0), Vector3(0, 10.3, 32.4), 50.0],
-		["13-armrest", Vector3(-.45, 5.25, 19.9), Vector3(-.9, 4.71, 19.75), 45.0],
+		["13-booth", _lift(Vector3(0, 7.95, 28.0)), _lift(Vector3(0, 10.3, 32.4)), 50.0],
+		["13-armrest", detail, armrest, 45.0],
 		# Seated in the default chair: the headrest behind, the row ahead in front.
-		["14-seated-back", Vector3(-.45, 5.17, 20.1), Vector3(-.45, 4.9, 21.3), 75.0],
-		["14-seated-front", Vector3(-.45, 5.17, 20.1), Vector3(-.45, 4.6, 17.5), 75.0],
+		["14-seated-back", eye, _lift(Vector3(0, 4.9, 21.3)), 75.0],
+		["14-seated-front", eye, _lift(Vector3(0, 4.6, 17.5)), 75.0],
 	]
 	for view in views:
-		main.xr_camera.global_position = _lift(view[1]); main.xr_camera.look_at(_lift(view[2]), Vector3.UP); main.xr_camera.fov = view[3]
+		main.xr_camera.global_position = view[1]; main.xr_camera.look_at(view[2], Vector3.UP); main.xr_camera.fov = view[3]
 		for mode in ["on", "off"]:
 			# The off bake is the playing state; off with no film keeps a little house light.
 			if mode == "off":
@@ -78,6 +85,8 @@ func _run() -> void:
 				"draw_calls": viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
 				"primitives": viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME),
 				"objects": viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_OBJECTS_IN_FRAME)})
+			if view[0] == "13-booth":
+				await _check_projector(environment, frame, mode)
 			if view[0] == "06-centre":
 				main.video.requested_play = mode == "off"
 				# Auto raises the lights only after playback has stopped for a moment.
@@ -107,7 +116,7 @@ func _run() -> void:
 		for mode in ["on", "off"]:
 			main._on_setting_changed("cinema_lights", mode); environment._process(1.0)
 			for shift in [-.08, 0.0, .08]:
-				main.xr_camera.global_position = _lift(Vector3(shift, 5.25 + shift * .3, 19.9))
+				main.xr_camera.global_position = detail + Vector3(shift, shift * .3, 0)
 				main.xr_camera.look_at(fixture[1], Vector3.UP)
 				await process_frame; await process_frame
 				var frame := viewport.get_texture().get_image()
@@ -128,12 +137,13 @@ func _run() -> void:
 	main._on_setting_changed("cinema_lights", "auto"); environment._process(1.0)
 	main._show_player_menu(); main._place_menu(main.player_menu, true)
 	await _shot("08-production-controls")
+	_close_menus()
 	var textures := {}
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		for index in node.mesh.get_surface_count():
 			var material: Material = node.get_active_material(index)
 			if material is ShaderMaterial:
-				for key in ["surface_texture", "light_texture", "light_off_texture"]:
+				for key in ["surface_texture", "light_texture", "light_off_texture", "screen_texture"]:
 					var texture: Variant = material.get_shader_parameter(key)
 					if texture is Texture2D: textures[texture.get_instance_id()] = texture
 	# Film light: a red left strip reddens the left wall, a blue right strip the
@@ -155,6 +165,29 @@ func _run() -> void:
 	check(right_after.b > right_before.b + .05 and right_after.b > right_after.r, "Blue right strip blues the right wall", [right_before, right_after])
 	environment.set_film_light([Color(1, 1, 1), Color(1, 1, 1), Color(1, 1, 1)])
 	var grey := await _shot("11-film-reference-grey")
+	_check_masking(grey, "reference grey film light")
+	environment.set_projecting(false); environment._process(1.0)
+	var front := await _shot("11-film-reference-no-projector")
+	check(grey.get_data() == front.get_data(), "Switching the projector has no visible effect towards the screen")
+	environment.set_projecting(true); environment._process(1.0)
+	main.xr_camera.global_position = eye
+	main.xr_camera.look_at(Vector3(0, 14.77, 32.84), Vector3.UP); main.xr_camera.fov = 68.0
+	var rear := await _shot("13-projectors-from-I12")
+	for x in [-1.15, 1.15]:
+		var center := Vector2i(main.xr_camera.unproject_position(Vector3(x, 14.77, 32.83)))
+		check(rear.get_pixelv(center).get_luminance() > .9, "Projector visible from I12 during a film", center)
+	main.xr_camera.global_position = Vector3(9, eye.y, eye.z)
+	main.xr_camera.look_at(Vector3(0, 14.0, 28.0), Vector3.UP); main.xr_camera.fov = 48.0
+	var side := await _shot("13-projectors-side")
+	environment.set_projecting(false); environment._process(1.0)
+	var unprojected := await _shot("13-projectors-side-unlit")
+	for x in [-1.15, 1.15]:
+		var lens := Vector3(x, 14.77, 32.83)
+		var spot := lens.move_toward(Vector3(0, 11.89, -4), 3.0)
+		var pixel := Vector2i(main.xr_camera.unproject_position(spot))
+		var glow := side.get_pixelv(pixel).get_luminance() - unprojected.get_pixelv(pixel).get_luminance()
+		check(glow > .025 and glow < .30, "A soft shaft extends from each lens towards the screen", [pixel, glow])
+	environment.set_projecting(true); environment._process(1.0)
 	environment.set_film_light([dark, dark, dark])
 	main._on_setting_changed("cinema_lights", "auto")
 	check(grey.get_pixel(60, 480).get_luminance() > unlit.get_pixel(60, 480).get_luminance() + .02, "A reference-grey film lights the hall")
@@ -165,13 +198,36 @@ func _run() -> void:
 		texture_bytes += image.get_data_size()
 		texture_report.append({"path": texture.resource_path, "width": image.get_width(), "height": image.get_height(),
 			"compressed": image.is_compressed(), "mipmaps": image.has_mipmaps(), "bytes": image.get_data_size(), "format": image.get_format()})
-	check(texture_bytes <= 48 * 1024 * 1024, "Resident room texture payload stays within 48 MiB desktop compressed budget", texture_bytes)
+	check(texture_report.size() <= 10 and texture_bytes <= 32156464, "Centred seating retains the original room texture budget", texture_bytes)
 	check(texture_report.all(func(item): return item.compressed and item.mipmaps), "Every room texture is GPU-compressed and mipmapped")
-	check(performance_views.all(func(item): return item.draw_calls <= 140 and item.primitives <= 250000), "All desktop views fit scene draw/triangle budgets", performance_views)
+	check(performance_views.size() == 26 and performance_views.all(func(item): return item.draw_calls <= 110 and item.primitives <= 124025),
+		"All 13 views with lights on and off fit the original desktop peak", performance_views)
 	var file := FileAccess.open(output.path_join("performance.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify({"views": performance_views, "room_textures": texture_report, "room_texture_bytes": texture_bytes,
 		"lighting_materials": ids.size(), "hardware_scope": "Desktop GL only. Geometry and memory budgets are not Quest 2/PICO Neo3 frame-time measurements."}, "\t")); file.close()
 	await _finish()
+
+func _check_projector(environment: Node3D, playing: Image, mode: String) -> void:
+	# Keep the same camera and house bake during the automatic pause grace period.
+	main.video.media.state = "paused"; main.video.requested_play = false
+	main._sync_cinema_screen(); environment._process(0.1)
+	check(environment._projection > 0 and environment._projection < 1, "Projector fades on pause")
+	environment._process(1.0)
+	var paused := await _shot("13-booth-paused-" + mode)
+	var height := CinemaBlueprint.ROW_COUNT * CinemaBlueprint.ROW_RISER + 4.0
+	for x in [-1.15, 1.15]:
+		var center := Vector2i(main.xr_camera.unproject_position(Vector3(x, height, 32.83)))
+		var halo := Vector2i(main.xr_camera.unproject_position(Vector3(x + 0.15, height, 32.84)))
+		check(playing.get_pixelv(center).get_luminance() > .9 and paused.get_pixelv(center).get_luminance() < .12,
+			"Both lenses follow playback with house lights " + mode, [center, playing.get_pixelv(center), paused.get_pixelv(center)])
+		var glow := playing.get_pixelv(halo).get_luminance()
+		check(glow > paused.get_pixelv(halo).get_luminance() + .1 and glow < .65,
+			"Glass catches a soft halo with house lights " + mode, [halo, glow])
+	var middle := Vector2i(main.xr_camera.unproject_position(Vector3(0, height, 32.84)))
+	check(playing.get_pixelv(middle) == paused.get_pixelv(middle), "No projector in the inspection window")
+	main.video.media.state = "playing"; main.video.requested_play = true
+	main._sync_cinema_screen(); environment._process(1.0)
+	check(environment._projection == 1, "Resume relights the booth")
 
 ## Views were composed on the 0.45 m rake; keep each on the same row of the
 ## current blueprint (everything in front of the first row stays put).
@@ -180,15 +236,15 @@ func _lift(point: Vector3) -> Vector3:
 	var rows := clampf(floorf((point.z - first_edge) / CinemaBlueprint.ROW_PITCH) + 1.0, 0.0, CinemaBlueprint.ROW_COUNT)
 	return point + Vector3.UP * rows * (CinemaBlueprint.ROW_RISER - 0.45)
 
-func _viewing_level_renders(environment: Node3D) -> void:
+func _viewing_level_renders(environment: Node3D, detail: Vector3, seatback: Vector3) -> void:
 	var samples: Array = []
 	var dark := Color.BLACK
 	environment.set_film_light([dark, dark, dark])
 	for view in [
-		["overview", Vector3(13, 10, 28), Vector3(0, 4, 15), 75.0],
-		["seatback", Vector3(-.45, 5.25, 19.9), Vector3(-.45, 4.35, 18.4), 40.0]]:
-		main.xr_camera.global_position = _lift(view[1])
-		main.xr_camera.look_at(_lift(view[2]), Vector3.UP); main.xr_camera.fov = view[3]
+		["overview", _lift(Vector3(13, 10, 28)), _lift(Vector3(0, 4, 15)), 75.0],
+		["seatback", detail, seatback, 40.0]]:
+		main.xr_camera.global_position = view[1]
+		main.xr_camera.look_at(view[2], Vector3.UP); main.xr_camera.fov = view[3]
 		var previous := -1.0
 		for level in ["low", "dim", "soft"]:
 			environment.set_viewing_brightness(level, true)

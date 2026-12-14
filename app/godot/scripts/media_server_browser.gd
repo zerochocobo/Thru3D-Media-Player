@@ -9,17 +9,19 @@ const ArtworkTrack := preload("res://scripts/media_artwork_track.gd")
 const ACTION := 1000
 const KEY := 1400
 const DEFAULT_SORTS := ["created_at", "title", "date", "duration", "rating100"]
-const SORTS := DEFAULT_SORTS + ["random"]
-const SORT_NAMES := ["Date added", "Title", "Release date", "Duration", "Rating", "Random"]
-const SORT_ACTIONS := [ACTION + 170, ACTION + 171, ACTION + 172, ACTION + 173, ACTION + 174, ACTION + 178]
+const SORTS := DEFAULT_SORTS + ["random", "volume", "progress"]
+const SORT_NAMES := ["Date added", "Title", "Release date", "Duration", "Rating", "Random", "Volume number", "Last read"]
+const SORT_ACTIONS := [ACTION + 170, ACTION + 171, ACTION + 172, ACTION + 173, ACTION + 174, ACTION + 178, ACTION + 179, ACTION + 193]
 const DETAIL_MORE := ACTION + 188
 const DELETE_FILE := ACTION + 189
 const CONFIRM_DELETE := ACTION + 190
 const CANCEL_DELETE := ACTION + 191
 const AUTO_COVERS := ACTION + 192
+const SKIP_BOOK_DETAILS := ACTION + 194
 const FILTER_NAMES := {"genres": "Genres", "tags": "Tags", "performers": "Performers", "studios": "Studios"}
 const Gallery := preload("res://scripts/media_server_gallery.gd")
 var gallery: RefCounted = Gallery.new(self)
+var shelf := preload("res://scripts/komga_shelf.gd").new(self)
 var backdrop := preload("res://scripts/media_server_backdrop.gd").new(self)
 var artwork := preload("res://scripts/media_server_animation.gd").new(self)
 var local := preload("res://scripts/local_media_library.gd").new(self)
@@ -185,6 +187,7 @@ func clear_poster_memory() -> void:
 	_forget_cover_slots(); _prefetch.clear()
 
 func load_servers() -> void:
+	shelf.inspecting = false
 	forget_section()
 	cancel(); view = "servers"; server = {}; history.clear(); keyboard = ""; sources_open = false
 	menu._reset_navigation()
@@ -205,7 +208,7 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	if id > 0:
 		pending[id] = body
 		if action_name == "browse": _browse_sent[id] = Time.get_ticks_msec()
-		if action_name not in ["cover", "folder_artwork", "home_latest", "local_check"]: busy = true; menu.status = "Loading…"
+		if action_name not in ["cover", "folder_artwork", "home_latest", "local_check", "book_refresh"]: busy = true; menu.status = "Loading…"
 	elif action_name == "folder_artwork": _cache_folder_artwork(str(extra.get("scene_id", "")), {})
 	else: menu.status = "Server unavailable"
 
@@ -281,6 +284,9 @@ func receive(id: int, payload: String) -> bool:
 		return true
 	if not data is Dictionary or int(data.get("generation", -1)) != generation or data.get("server_id", "") != expected.server_id: return true
 	if str(expected.action).begins_with("local_"): local.receive(expected, data); return true
+	if expected.action == "book_refresh":
+		if shelf.active() and data.get("state") == "ready": shelf.refreshed(data.get("book",{}))
+		return true
 	if expected.action == "browse": _record_browse(expected, data, sent)
 	if expected.action not in ["cover", "folder_artwork", "home_latest"]: busy = false
 	if expected.action == "detail" and not _play_after_detail.is_empty() and str(expected.get("scene_id", "")) == str(_play_after_detail.node.get("id", "")):
@@ -332,6 +338,9 @@ func receive(id: int, payload: String) -> bool:
 			# Each library's newest items follow on their own, so the libraries show at once.
 			if gallery.home() and capabilities.get("home_latest", false): request("home_latest")
 			if local.active(): local.home_loaded()
+		"book_info":
+			detail = data.get("detail", {})
+			view = "book_info"
 		"browse":
 			var incoming: Array = data.get("entries", [])
 			if local.active(): incoming = incoming.map(func(node): return local.localize(node) if node is Dictionary else node)
@@ -414,6 +423,7 @@ func _resume_entries() -> Array:
 	return result.slice(0, 1)
 
 func home_recent_entries() -> Array:
+	if shelf.active(): return []
 	# The local library's recent files are file:// addresses that native code already matched.
 	if local.active(): return home_data.get("recent_opened", []).filter(func(node): return node is Dictionary and not node.get("container", false)).slice(0, 32)
 	var result: Array = []
@@ -582,6 +592,10 @@ func _save_display_preferences() -> void:
 
 func available_sorts() -> Array:
 	var result: Array = capabilities.get("sorts", DEFAULT_SORTS).filter(func(value): return value in SORTS)
+	if shelf.active():
+		if shelf.fixed_order(): return []
+		if not str(query.get("parent_id","")).begins_with("s-"): result.erase("volume")
+		if query.get("mode") != "series": result.append("progress")
 	if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server": result.erase("date")
 	return result
 
@@ -686,6 +700,7 @@ func rows() -> Array[Dictionary]:
 			if kind in capabilities.get("unclassified", []): result.append({"title": I18n.t("Uncategorized"), "detail": "", "icon": "folder", "unclassified": kind})
 			for item in candidates: result.append({"title": str(item.name), "detail": str(item.count) if int(item.get("count", -1)) >= 0 else "", "icon": "list", "facet": item})
 		"filters":
+			if shelf.active(): return shelf.filters()
 			for category in capabilities.get("facets", []): result.append({"title": I18n.t(FILTER_NAMES.get(category, category)), "detail": str(query.get(category, []).size() + query.get("exclude_" + category, []).size()), "icon": "list", "category": category})
 			if capabilities.get("descendants", false) and not query.get("favorites", false): result.append({"title": I18n.t("Include child tags"), "detail": "", "icon": "check" if query.get("descendants", false) else "circle", "toggle": "descendants"})
 			for flag in capabilities.get("filters", []):
@@ -729,6 +744,7 @@ func rows() -> Array[Dictionary]:
 	return result
 
 func _node_row(item: Dictionary) -> Dictionary:
+	if shelf.active() and not item.get("container",false): return {"title":str(item.title), "scene":item, "icon":"book", "detail":shelf.info(item).subtitle}
 	if item.get("container", false): return {"title": str(item.title), "detail": str(item.get("child_count", "")) if int(item.get("child_count", -1)) >= 0 else "", "icon": "folder", "container_node": item}
 	if item.get("kind") == "image": return {"title": str(item.get("title", "")), "detail": "", "icon": "image", "kind": "image", "uri": str(item.get("uri", "")), "scene": item}
 	if item.get("kind") in ["audio", "book", "pdf"]:
@@ -755,6 +771,7 @@ func choose(row: Dictionary) -> void:
 		server = row.server_account.duplicate(true); capabilities = server.get("capabilities", {"navigation": [], "facets": [], "filters": [], "sorts": ["created_at", "title"], "favorite_scope": "local", "search": true}); library_id = ""; textures.clear(); failed_covers.clear(); open_home()
 	elif row.has("resume"): _play(row.scene, int(row.scene.get("position_ms", -1)))
 	elif row.has("container_node"):
+		if shelf.active(): shelf.browse_group(row.container_node); return
 		_remember(); folder_path.append(row.container_node); query.parent_id = row.container_node.id; query.mode = "folders"; browse()
 	elif row.has("library"):
 		_remember(); library_id = str(row.library.id); actor_name = ""; labels.clear(); folder_path.clear()
@@ -769,6 +786,7 @@ func choose(row: Dictionary) -> void:
 			query[category] = [str(item.id)]; query.erase("exclude_" + category); query.erase("unclassified"); labels[category + "/" + str(item.id)] = str(item.name)
 		query.erase("mode"); query.erase("parent_id"); folder_path.clear(); browse()
 	elif row.has("scene"):
+		if shelf.active(): shelf.open(row.scene); return
 		# Pictures, songs and books of the local library open straight away, without a detail page.
 		if row.scene.get("kind") in ["image", "audio", "book", "pdf"]:
 			_play(row.scene, -1); return
@@ -793,6 +811,9 @@ func choose(row: Dictionary) -> void:
 	elif row.has("toggle"):
 		var key: String = row.toggle
 		match key:
+			"format": cycle(key, shelf.FORMAT)
+			"reading": cycle(key, shelf.READING)
+			"ready": cycle(key, [false,true])
 			"descendants": query[key] = not query.get(key, false)
 			"watched":
 				if not query.has(key): query[key] = true
@@ -976,6 +997,9 @@ func _navigate(section: String) -> void:
 	history.clear(); labels.clear(); folder_path.clear(); keyboard = ""; candidate_q = ""; actor_name = ""
 	query = {"page": 1, "q": "", "all_tags": true}
 	if section == "home": open_home()
+	elif shelf.active():
+		query.mode = section
+		browse()
 	elif section in FILTER_NAMES:
 		cancel(); kind = section; view = "facets"; get_candidates(); menu.refresh()
 	else:
@@ -1005,11 +1029,13 @@ func action(target: int) -> bool:
 		elif target in [ACTION + 185, ACTION + 186, ACTION + 187]:
 			var interval := Reports.DEFAULT_INTERVAL_MS if target == ACTION + 187 else report_interval_ms() + (-500 if target == ACTION + 185 else 500)
 			menu.setting_changed.emit(Reports.INTERVAL_KEY, Reports.normalize_interval(interval))
+		elif target == SKIP_BOOK_DETAILS and shelf.active():
+			shelf.toggle_skip_details()
 		elif target == AUTO_COVERS:
 			artwork.auto_covers = not artwork.auto_covers
 			menu.setting_changed.emit("autoplay_animated_covers", artwork.auto_covers)
 		menu.refresh(); return true
-	if target == ACTION + 180 and view in ["servers", "home"] and keyboard.is_empty():
+	if target == ACTION + 180 and (view in ["servers", "home"] or (shelf.active() and view == "scenes")) and keyboard.is_empty():
 		settings_open = true; gallery.capture.clear(); menu._drag.clear(); menu._fling = 0.0
 		menu.refresh(); return true
 	if sorting():
@@ -1027,6 +1053,7 @@ func action(target: int) -> bool:
 		else: set_display(["poster", "thumb", "list"][target - ACTION - 160])
 		return true
 	if not keyboard.is_empty(): return _keyboard_action(target)
+	if shelf.active() and shelf.action(target): return true
 	if gallery.action(target): return true
 	if target >= ACTION + 200 and target < ACTION + 200 + chips.size():
 		var chip: Dictionary = chips[target - ACTION - 200]
@@ -1057,6 +1084,7 @@ func action(target: int) -> bool:
 			if view == "servers": load_servers()
 			elif view == "home": open_home()
 			elif view == "detail" and not detail.is_empty(): request("detail", {"scene_id": str(detail.id)})
+			elif view == "book_info" and shelf.active() and not detail.is_empty(): shelf.request_info()
 			elif view in ["facets", "candidates"]: get_candidates()
 			elif loaded_page > 0 and entries.size() < total and not end_reached: more()
 			else: browse()
@@ -1104,6 +1132,9 @@ func _keyboard_action(target: int) -> bool:
 					if saved.size() > 100: saved.pop_front()
 					_save_filters()
 			elif view in ["candidates", "facets"]: candidate_q = text; get_candidates()
+			elif shelf.active():
+				query.q = text
+				browse()
 			else: query.q = text; query.erase("mode"); query.erase("parent_id"); folder_path.clear(); browse()
 	if target == ACTION + 25: menu.system_text_input.cancel("media_server_search")
 	menu.refresh(); return true
@@ -1207,6 +1238,7 @@ func _decode_task(key: String, path: String) -> void:
 ## Each frame: finished decodes become textures and fill their pictures; a page whose covers can
 ## only appear by redrawing redraws once.
 func poll() -> void:
+	if shelf.awaiting_return: shelf.poll_return()
 	gallery.tick()
 	if not _cover_retry.is_empty():
 		var now := Time.get_ticks_msec()
@@ -1287,7 +1319,7 @@ func prioritize_covers() -> void:
 			for row in menu.rows.slice(maxi(0, first - cols), first) + menu.rows.slice(first + drawn, first + drawn + 2 * cols):
 				var node: Dictionary = row.get("scene", row.get("container_node", {}))
 				if not node.is_empty(): ahead.append(node)
-	elif view in ["detail", "metadata"] and not detail.is_empty(): nodes.append(detail)
+	elif view in ["detail", "metadata", "book_info"] and not detail.is_empty(): nodes.append(detail)
 	var visible_keys: Array = nodes.map(func(node): return _request_image_key(_image_request(display_node(node) if media_content() else node)))
 	var visible_folders: Array = nodes.map(func(node): return str(node.get("id", ""))) if movie_folders() else []
 	_prefetch.clear()
@@ -1324,6 +1356,12 @@ func cover_ready(node: Dictionary) -> bool:
 
 ## A home "Latest" row's "All": the library, newest first.
 func open_latest(library: Dictionary) -> void:
+	if shelf.active():
+		_remember()
+		query = library.get("shelf",{}).duplicate(true)
+		query.q = ""
+		browse()
+		return
 	_remember(); library_id = str(library.get("id", "")); actor_name = ""; labels.clear(); folder_path.clear()
 	query = {"page": 1, "q": "", "mode": "library", "collection_type": str(library.get("collection_type", "")), "sort": "created_at", "direction": "DESC"}
 	browse(); menu.refresh()
@@ -1372,10 +1410,13 @@ func _media_tile(target: int, row: Dictionary, center: Vector2) -> void:
 	var size := tile_size()
 	menu._button(target, "", center, size, true, "", false, menu._list)
 	var card: MeshInstance3D = menu._buttons.back().node
-	var area := size - Vector2(0.016, 0.065)
-	var picture: MeshInstance3D = menu._quad(area, Vector3(0, 0.026, 0.004), menu.TILE, 12); card.add_child(picture)
+	var area := size - Vector2(0.016, 0.125 if shelf.active() else 0.065)
+	var picture: MeshInstance3D = menu._quad(area, Vector3(0, 0.051 if shelf.active() else 0.026, 0.004), menu.TILE, 12); card.add_child(picture)
 	cover_picture(picture, cover_node(row), area, menu._buttons.back(),
 		func() -> Node3D: return menu._icon(str(row.get("icon", "video")), Vector3(0, 0.026, 0.006), 0.055, menu.MUTED, card))
+	if shelf.active():
+		shelf.tile(card,target,cover_node(row),size)
+		return
 	var title: Label3D = menu._label(menu._fit_title(str(row.title), "", size.x - 0.025, 20), Vector3(0, -size.y / 2 + 0.034, 0.006), 20, card)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var info: Dictionary = menu.Presentation.info(row, menu.catalog)
@@ -1404,7 +1445,7 @@ func media_row(target: int, row: Dictionary, center: Vector2) -> void:
 	if lines.size() > 2: lines[1] = menu._fit_title(lines[1] + "…", "", 1.19, 20)
 	var title: Label3D = menu._label("\n".join(lines.slice(0, 2)), Vector3(-0.555, 0.044, 0.007), 20, card)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-	var info: Dictionary = menu.Presentation.info(row, menu.catalog)
+	var info: Dictionary = shelf.info(cover_node(row)) if shelf.active() else menu.Presentation.info(row, menu.catalog)
 	var meta: Label3D = menu._label(menu._fit_title(str(info.subtitle), "", 1.18, 14), Vector3(-0.555, -0.039, 0.007), 14, card)
 	meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; meta.modulate = menu.MUTED
 	menu._progress_on(card, float(info.ratio), Vector2(0.04, -0.052), 1.22)
@@ -1433,16 +1474,22 @@ func draw() -> void:
 		menu._tips[ACTION + 180] = I18n.t("Settings")
 	elif not management:
 		if local.active(): local.draw_header(top)
-		if view == "home" and focused():
+		if focused() and (view == "home" or (shelf.active() and view == "scenes")):
 			menu._button(ACTION + 180, "", Vector2(0.91, top), Vector2(0.09, 0.07), true, "settings"); menu._tips[ACTION + 180] = I18n.t("Settings")
-		if capabilities.get("search", true) or query.get("favorites", false) or view in ["facets", "candidates"]: menu._button(ACTION + 2, "", Vector2(0.55, top), Vector2(0.09, 0.07), view != "filters", "search")
-		menu._button(ACTION + 17, "", Vector2(0.67, top), Vector2(0.09, 0.07), not busy and view != "filters", "heart"); menu._tips[ACTION + 17] = I18n.t("Favorites" if capabilities.get("favorite_scope", "local") == "server" else "On-device favorites")
+		if (not shelf.active() or (not shelf.fixed_order() and view in ["home","scenes"])) and (capabilities.get("search", true) or query.get("favorites", false) or view in ["facets", "candidates"]): menu._button(ACTION + 2, "", Vector2(0.55, top), Vector2(0.09, 0.07), view != "filters", "search")
+		if shelf.active():
+			if shelf.skip_details() and view in ["home","scenes"]:
+				menu._button(ACTION + 17, "", Vector2(0.67, top), Vector2(0.09,0.07), not busy, "info")
+				menu._lit(shelf.inspecting)
+				menu._tips[ACTION + 17] = I18n.t("Show book details")
+		else: menu._button(ACTION + 17, "", Vector2(0.67, top), Vector2(0.09, 0.07), not busy and view != "filters", "heart"); menu._tips[ACTION + 17] = I18n.t("Favorites" if capabilities.get("favorite_scope", "local") == "server" else "On-device favorites")
 		menu._button(ACTION + 15, "", Vector2(0.79, top), Vector2(0.09, 0.07), view != "filters", "more"); menu._tips[ACTION + 15] = I18n.t("Server options")
 		var tabs: Array = [] if view in ["detail", "picture", "overview", "versions"] and capabilities.get("artwork", false) else _navigation()
 		for i in tabs.size():
 			var name: String = {"home": "Home", "all": "All", "folders": "Folders"}.get(tabs[i], FILTER_NAMES.get(tabs[i], tabs[i]))
+			if shelf.active(): name = shelf.TABS.get(tabs[i],name)
 			menu._button(ACTION + 100 + i, I18n.t(name), Vector2(-0.37 + i * 0.263, 0.49 if focused() else 0.345), Vector2(0.25, 0.063), view != "filters")
-			menu._lit((view == "home" and tabs[i] == "home") or (view == "scenes" and tabs[i] == ("folders" if query.get("mode", "") == "folders" else "all")) or (view == "facets" and tabs[i] == kind))
+			menu._lit((view == "home" and tabs[i] == "home") or (view == "scenes" and tabs[i] == (str(query.get("mode","all")) if shelf.active() else ("folders" if query.get("mode", "") == "folders" else "all"))) or (view == "facets" and tabs[i] == kind))
 		if view not in ["detail", "overview"] or not capabilities.get("artwork", false): _draw_context()
 	chips = []
 	for category in FILTER_NAMES:
@@ -1452,7 +1499,7 @@ func draw() -> void:
 	if view == "scenes":
 		if media_content():
 			for i in 3:
-				menu._button(ACTION + 160 + i, "", Vector2(0.33 + i * 0.1, 0.365), Vector2(0.085, 0.065), true, ["poster", "image", "list"][i]); menu._lit(scene_view() == ["poster", "thumb", "list"][i]); menu._tips[ACTION + 160 + i] = I18n.t(["Poster view", "Thumbnail view", "List view"][i])
+				menu._button(ACTION + 160 + i, "", Vector2(0.33 + i * 0.1, 0.365), Vector2(0.085, 0.065), true, (["book","image","list"] if shelf.active() else ["poster", "image", "list"])[i]); menu._lit(scene_view() == ["poster", "thumb", "list"][i]); menu._tips[ACTION + 160 + i] = I18n.t(["Books" if shelf.active() else "Poster view", "Thumbnail view", "List view"][i])
 				if scene_view() == ["poster", "thumb", "list"][i]:
 					var node: MeshInstance3D = menu._buttons.back().node
 					node.material_override.set_shader_parameter("surface_color", menu.SELECTED)
@@ -1460,7 +1507,7 @@ func draw() -> void:
 			menu._button(ACTION + 163, I18n.t(["Small", "Medium", "Large"][scene_size()]), Vector2(0.655, 0.365), Vector2(0.14, 0.065), scene_view() != "list")
 			menu._tips[ACTION + 163] = I18n.t("Poster size")
 		else: menu.draw_view_modes(0.245, 0.44)
-		menu._button(ACTION + 3, "", Vector2(0.81 if media_content() else 0.79, 0.365 if media_content() else 0.245), Vector2(0.08, 0.06), not busy, "filter"); menu._tips[ACTION + 3] = I18n.t("Filters")
+		menu._button(ACTION + 3, "", Vector2(0.81 if media_content() else 0.79, 0.365 if media_content() else 0.245), Vector2(0.08, 0.06), not busy and (not shelf.active() or not shelf.fixed_order()), "filter"); menu._tips[ACTION + 3] = I18n.t("Filters")
 		menu._button(ACTION + 4, sort_caption(true) if media_content() else "", Vector2(0.045 if media_content() else 0.68, 0.365 if media_content() else 0.245), Vector2(0.37, 0.065) if media_content() else Vector2(0.08, 0.06), not busy and not available_sorts().is_empty(), "" if media_content() else "sort")
 		if media_content(): menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 		menu._tips[ACTION + 4] = I18n.t("Sort") + " · " + sort_caption()
@@ -1481,6 +1528,7 @@ func draw() -> void:
 		if not busy and menu.status != "File deleted": menu._button(ACTION + 12, "", Vector2(0.79, -0.565), Vector2(0.08, 0.06), true, "refresh")
 	if menu.status == "Server authentication required" and not management:
 		_draw_sign_in_required()
+	elif view == "book_info" and shelf.active(): shelf.draw_info()
 	elif gallery.home(): gallery.draw_home()
 	elif gallery.rich_detail() and not detail.is_empty(): gallery.draw_detail()
 	elif view == "picture": gallery.draw_picture()
@@ -1522,22 +1570,28 @@ func _draw_settings() -> void:
 	var title: Label3D = menu._label(I18n.t("Settings"), Vector3(-0.325, 0.25, 0.043), 21)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.render_priority = 32
 	_dialog_button(ACTION + 181, "", Vector2(0.56, 0.25), Vector2(0.06, 0.06), false, "close")
-	var interval := report_interval_ms()
-	var label: Label3D = menu._label(I18n.t("Playback report interval"), Vector3(-0.325, 0.14, 0.043), 18)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.render_priority = 32
-	_dialog_button(ACTION + 185, "−", Vector2(-0.28, 0.035), Vector2(0.09, 0.08), false, "", interval > 500)
-	var value: Label3D = menu._label(I18n.t("%.1f s") % (interval / 1000.0), Vector3(0.08, 0.035, 0.043), 23)
-	value.render_priority = 32
-	_dialog_button(ACTION + 186, "+", Vector2(0.44, 0.035), Vector2(0.09, 0.08), false, "", interval < 20000)
-	_dialog_button(ACTION + 187, "", Vector2(0.56, 0.035), Vector2(0.06, 0.06), false, "refresh", interval != Reports.DEFAULT_INTERVAL_MS)
-	menu._tips[ACTION + 187] = I18n.t("Reset")
+	if shelf.active():
+		_draw_settings_toggle(SKIP_BOOK_DETAILS, I18n.t("Skip book details"), 0.075, shelf.skip_details())
+	else:
+		var interval := report_interval_ms()
+		var label: Label3D = menu._label(I18n.t("Playback report interval"), Vector3(-0.325, 0.14, 0.043), 18)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.render_priority = 32
+		_dialog_button(ACTION + 185, "−", Vector2(-0.28, 0.035), Vector2(0.09, 0.08), false, "", interval > 500)
+		var value: Label3D = menu._label(I18n.t("%.1f s") % (interval / 1000.0), Vector3(0.08, 0.035, 0.043), 23)
+		value.render_priority = 32
+		_dialog_button(ACTION + 186, "+", Vector2(0.44, 0.035), Vector2(0.09, 0.08), false, "", interval < 20000)
+		_dialog_button(ACTION + 187, "", Vector2(0.56, 0.035), Vector2(0.06, 0.06), false, "refresh", interval != Reports.DEFAULT_INTERVAL_MS)
+		menu._tips[ACTION + 187] = I18n.t("Reset")
 	var background: Label3D = menu._label(I18n.t("Library background"), Vector3(-0.325, -0.12, 0.043), 18)
 	background.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; background.render_priority = 32
 	for i in 3:
 		_dialog_button(ACTION + 182 + i, I18n.t(["Off", "Still image", "Slideshow"][i]), Vector2(-0.19 + i * 0.31, -0.23), Vector2(0.29, 0.08), backdrop.mode == ["off", "static", "slideshow"][i])
-	var animated: Label3D = menu._label(I18n.t("Auto-play animated covers"), Vector3(-0.325, -0.366, 0.043), 18)
-	animated.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; animated.render_priority = 32
-	_dialog_button(AUTO_COVERS, I18n.t("On" if artwork.auto_covers else "Off"), Vector2(0.45, -0.366), Vector2(0.20, 0.08), artwork.auto_covers)
+	_draw_settings_toggle(AUTO_COVERS, I18n.t("Auto-play animated covers"), -0.366, artwork.auto_covers)
+
+func _draw_settings_toggle(target: int, caption: String, y: float, selected: bool) -> void:
+	var label: Label3D = menu._label(caption, Vector3(-0.325, y, 0.043), 18)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.render_priority = 32
+	_dialog_button(target, I18n.t("On" if selected else "Off"), Vector2(0.45, y), Vector2(0.20, 0.08), selected)
 
 func _draw_sources_button() -> void:
 	menu._button(ACTION + 19, "", Vector2(-0.59, 0.62), Vector2(0.16, 0.07), true, "menu")
@@ -1597,6 +1651,13 @@ func _draw_context() -> void:
 	elif view == "saved": context = I18n.t("Saved searches")
 	elif query.get("favorites", false): context = I18n.t("Favorites" if capabilities.get("favorite_scope", "local") == "server" else "On-device favorites")
 	elif query.get("all_libraries", false): context = actor_name
+	if shelf.active():
+		var selections: Array[String] = []
+		if not str(query.get("q","")).is_empty(): selections.append(str(query.q))
+		if not str(query.get("format","")).is_empty(): selections.append(I18n.t("Comic" if query.format == "DIVINA" else str(query.format)))
+		if query.get("ready",false): selections.append(I18n.t("Ready to read"))
+		if not str(query.get("reading","")).is_empty(): selections.append(I18n.t({"READ":"Finished reading","IN_PROGRESS":"Reading","UNREAD":"Unread"}.get(query.reading,"")))
+		if not selections.is_empty(): context = " · ".join(selections)
 	if not folder_path.is_empty(): context += " / " + " / ".join(folder_path.map(func(node): return str(node.title)))
 	var label: Label3D = menu._label(menu._fit_title(context, "", 0.30 if media_content() else (0.84 if view == "scenes" else 1.0), 15), Vector3(-0.48, 0.365 if media_content() else (0.395 if focused() else 0.245), 0.004), 15); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.modulate = menu.MUTED
 

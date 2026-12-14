@@ -54,6 +54,8 @@ static func room_allowed(app: Node) -> bool:
 		return scenes.movable()
 	var choice := str(app.background.choice) if app.get("background") else ""
 	if choice == "cinema":
+		# Protocol v1 has a single seat coordinate system, the original auditorium.
+		if app.has_method("_current_hall") and app._current_hall() != "grand_cinema": return false
 		return app.has_method("_cinema_scene_active") and app._cinema_scene_active()
 	if choice == "private_beach":
 		return app.has_method("_beach_active") and app._beach_active()
@@ -440,9 +442,14 @@ func leave() -> void:
 	_restore(app.settings, journal)
 	app.settings.save(app.settings_path)
 	# The cinema keeps the seat it was given in memory too.
-	var cinema: Variant = app.get("cinema_environment")
+	var cinema: Variant = app.get("grand_cinema_environment")
 	if cinema is Node:
-		cinema.saved_seat = str(app.settings.get_value("appearance", "cinema_seat", ""))
+		var local_hall := str(cinema.Halls.restore(app.settings))
+		var seat := str(cinema.Halls.seat(app.settings, local_hall))
+		if cinema.hall_id != local_hall:
+			await _settled(func() -> bool: return not cinema.loading)
+			cinema.switch_hall(local_hall, "")
+		cinema.saved_seat = seat
 	visiting = false
 	manifest = {}
 	if app.cottage:
@@ -590,6 +597,12 @@ func _show(id: String) -> void:
 	if str(app.background.choice) == id and id in ["cinema", "private_beach", "magic_cottage", "christmas_cabin"]:
 		scenery.select("global", "dark")
 		await _settled(func() -> bool: return str(app.background.choice) == "dark")
+	if visiting and id == "cinema":
+		var hall: Variant = app.get("grand_cinema_environment")
+		if hall and hall.hall_id != "grand_cinema":
+			await _settled(func() -> bool: return not hall.loading)
+			hall.switch_hall("grand_cinema", "")
+			hall.saved_seat = str(app.settings.get_value("appearance", "cinema_seat", ""))
 	scenery.select("global", id)
 	await _settled(func() -> bool: return scenery._pending.is_empty())
 

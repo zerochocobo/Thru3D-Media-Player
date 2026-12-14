@@ -41,7 +41,7 @@ var subtitle_context := false
 
 func _init(owner: Node) -> void: menu = owner
 func supported() -> bool:
-	return Methods.supports(menu.platform, "media_cloud_search") and Methods.supports(menu.platform, "media_cloud_search_resolve")
+	return not scopes.is_empty() and Methods.supports(menu.platform, "media_cloud_search") and Methods.supports(menu.platform, "media_cloud_search_resolve")
 func observe(data: Dictionary) -> void:
 	if data.get("search_scopes") is Array: scopes = data.search_scopes.duplicate()
 func cancel() -> void:

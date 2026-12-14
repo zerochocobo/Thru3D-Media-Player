@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * No Android dialog, separate Activity, shell launch or image files. OAuth credentials stay in native code. */
 @SuppressLint("SetJavaScriptEnabled")
 internal class InAppWebLogin(private val host: () -> Activity?, private val provider: String,
-    private val connected: (String) -> Boolean, private val authorized: ((OpenListAuth.Credential) -> Boolean)? = null) : AccountWebLogin {
+    private val connected: (String) -> Boolean, private val authorized: ((OpenListAuth.Credential) -> Boolean)? = null,
+    private val webSession: ((JSONObject) -> Boolean)? = null) : AccountWebLogin {
     companion object { const val WIDTH = WebLoginViewport.WIDTH; const val HEIGHT = WebLoginViewport.HEIGHT }
     private val handler = Handler(Looper.getMainLooper())
     private val capturing = AtomicBoolean()
@@ -52,7 +53,8 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     private val oauth = OpenListAuth.supported(provider)
     private val recoveringOAuth = AtomicBoolean()
     private var oauthSession = if (oauth) OpenListOAuthSession(provider) else null
-    private val start = if (oauth) OpenListAuth.requestUrl(provider) else if (provider == CloudDrive.P115) "https://115.com/" else "https://pan.baidu.com/disk/main"
+    private val drive = if (CloudDrive.isWebSession(provider)) CloudWebSession(provider) else null
+    private val start = drive?.start ?: if (oauth) OpenListAuth.requestUrl(provider) else if (provider == CloudDrive.P115) "https://115.com/" else "https://pan.baidu.com/disk/main"
 
     private inner class LoginView(context: Context, window: android.view.Window) : RayKeyboardWebView(context, window) {
         override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
@@ -78,6 +80,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     override fun snapshot() = JSONObject().put("status", status).put("editing", editing && !touchActive).put("progress", progress)
         .put("width", WIDTH).put("height", HEIGHT).put("scroll_y", scrollY).put("scroll_range", scrollRange)
         .put("failed", web == null && status != "Loading…")
+        .apply { if (drive != null) put("desktop_only", true) }
         .apply { if (BuildConfig.DEBUG) put("debug_inputs", debugInputs).put("input_accepted", inputAccepted).put("oauth_probe", debugOAuthProbe).put("oauth_flow", oauthSession?.summary()) }
 
     override fun open() { handler.post {
@@ -114,6 +117,12 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                 override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String, result: JsPromptResult): Boolean { result.cancel(); return true }
             }
             view.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    if (drive != null && !closed && !request.isForMainFrame && request.method == "POST") {
+                        drive.driveRequest(request.url.toString(), request.method, request.requestHeaders)
+                    }
+                    return null
+                }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url.toString()
                     if (!CloudWebNavigation.allowed(url, provider, request.isForMainFrame)) {
@@ -160,6 +169,12 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                 }
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     if (oauthRejected) { view.stopLoading(); return }
+                    if (drive != null) {
+                        drive.navigation(url)
+                        if (!CloudWebNavigation.allowed(url, provider, true)) {
+                            view.stopLoading(); status = "Page unavailable. Try reloading."; return
+                        }
+                    }
                     status = if (url == "about:blank" && finished.get()) "Connecting…" else "Loading…"
                     editing = false; editor = null
                     if (oauth && provider == CloudDrive.QUARK && OpenListAuth.quarkBrokerCallback(url)) {
@@ -204,7 +219,9 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
             view.setDownloadListener { _, _, _, _, _ -> status = "Page unavailable. Try reloading." }
             val cookies = CookieManager.getInstance()
             cookies.setAcceptCookie(true); cookies.setAcceptThirdPartyCookies(view, true)
-            cookies.removeAllCookies {
+            if (drive != null) clearDriveCookies(cookies, drive) {
+                if (!closed && web === view) view.loadUrl(start)
+            } else cookies.removeAllCookies {
                 if (!closed && web === view) { WebStorage.getInstance().deleteAllData(); view.loadUrl(start) }
             }
         } catch (_: Exception) { detach(); status = "Web sign-in is unavailable on this device." }
@@ -236,7 +253,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     }
 
     private fun checkSession() {
-        if (closed || finished.get() || debugFixture) return
+        if (closed || drive != null || finished.get() || debugFixture) return
         if (oauth) {
             web?.let { view -> if (!consumeOAuth(view.url.orEmpty())) recoverOAuth(view) }; return
         }
@@ -372,7 +389,15 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                 "keyboard_close" -> { editing = false; editor = null; view.clearFocus() }
                 "back" -> if (view.canGoBack()) view.goBack()
                 "reload" -> { oauthRejected = false; debugOAuthProbe = JSONObject(); finished.set(false); if (oauth) { oauthSession = OpenListOAuthSession(provider); view.loadUrl(start) } else view.reload() }
-                "finish" -> { finished.set(false); checkSession() }
+                "finish" -> {
+                    if (drive == null) { finished.set(false); checkSession() }
+                    else if (!debugFixture) {
+                        val candidate = drive.finish(view.url.orEmpty(),
+                            CookieManager.getInstance().getCookie(drive.cookieUrl).orEmpty(), view.settings.userAgentString)
+                        if (candidate == null) status = "Sign in again."
+                        else if (webSession?.invoke(candidate) == true) status = ""
+                    }
+                }
                 "debug_inspect" -> if (BuildConfig.DEBUG) inspectInputs(view)
                 "debug_fixture" -> if (BuildConfig.DEBUG) {
                     debugFixture = true
@@ -408,16 +433,46 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
                 .put("density_dpi", view.resources.configuration.densityDpi).put("text_zoom", view.settings.textZoom)
         }
     }
+    // Android WebView shares its default store with the panorama viewer. Expire
+    // drive cookies only. Wait for the writes before starting a second account.
+    private fun clearDriveCookies(cookies: CookieManager, session: CloudWebSession, done: () -> Unit) {
+        val root = java.net.URI(session.start)
+        val domain = if (provider == CloudDrive.BITQIU) "bitqiu.com" else "139.com"
+        val origin = "https://" + root.host
+        WebStorage.getInstance().deleteOrigin(origin)
+        val paths = setOf("/", root.path, root.path.trimEnd('/'), java.net.URI(session.cookieUrl).path)
+        val names = paths.flatMap { path ->
+            cookies.getCookie(origin + path).orEmpty().split(';').map { it.substringBefore('=').trim() }
+        }.filter { it.matches(Regex("[a-zA-Z0-9_.-]{1,128}")) }.toSet()
+        if (names.isEmpty()) { done(); return }
+        val scopes = listOf("", "; Domain=" + root.host, "; Domain=" + domain)
+        var pending = names.size * paths.size * scopes.size
+        for (name in names) for (path in paths) for (scope in scopes) {
+            cookies.setCookie(origin + path, "$name=; Max-Age=0; Secure; HttpOnly; Path=$path$scope") {
+                if (--pending == 0) done()
+            }
+        }
+    }
+
     private fun detach() {
         web?.let { view ->
             viewport?.let { (it.parent as? ViewGroup)?.removeView(it) }
-            view.stopLoading(); view.clearHistory(); view.clearCache(true); view.destroy()
+            view.stopLoading(); view.clearHistory(); if (drive == null) view.clearCache(true); view.destroy()
         }
         web = null; viewport = null; geometry = null; editor = null; editing = false; touchActive = false; frameBytes = ByteArray(0)
         bitmap?.recycle(); bitmap = null
     }
     override fun close() {
         closed = true; frameBytes = ByteArray(0)
-        handler.post { detach(); CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }; WebStorage.getInstance().deleteAllData() }
+        drive?.close()
+        handler.post {
+            detach()
+            val cookies = CookieManager.getInstance()
+            if (drive != null) clearDriveCookies(cookies, drive) { cookies.flush() }
+            else {
+                cookies.removeAllCookies { cookies.flush() }
+                WebStorage.getInstance().deleteAllData()
+            }
+        }
     }
 }

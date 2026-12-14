@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Blueprint := preload("res://scripts/environments/cinema_blueprint.gd")
+const Resize := preload("res://scripts/environments/cinema_picture_resize.gd")
 const MODEL := "res://environments/grand_cinema/cinema.glb"
 const Loader := preload("res://scripts/environments/cinema_loader.gd")
 var checks := 0
@@ -17,8 +18,8 @@ func vector(values: Array) -> Vector3:
 func _initialize() -> void:
 	var data := Blueprint.manifest()
 	check(data.schema_version == 1 and data.units == "metres", "Manifest declares its schema and metre units")
-	check(data.seats.size() == 336 and data.design.row_count == 14 and data.design.seats_per_row == 24,
-		"GT auditorium has fourteen rows and twenty-four individually selectable seats per row")
+	check(data.seats.size() == 322 and data.design.row_count == 14 and data.design.seats_per_row == 23,
+		"GT auditorium has fourteen rows and twenty-three individually selectable seats per row")
 	check(is_equal_approx(data.screen.width / data.screen.height, 1.43), "The active screen is 1.43:1")
 	check(is_equal_approx(data.screen.width, 32.0) and data.screen.height > 22.3 and data.screen.height < 22.5,
 		"GT active screen measures 32 metres wide and about 22.38 metres high")
@@ -28,10 +29,17 @@ func _initialize() -> void:
 	check(is_equal_approx(float(data.screen.position[1]) - float(data.screen.height) * 0.5, Blueprint.SCREEN_BOTTOM)
 		and data.room.height - (float(data.screen.position[1]) + float(data.screen.height) * 0.5) < 3.0,
 		"Tall screen starts near the floor and reaches close to the ceiling")
-	check(data.default_seat == "I12", "Default seat is the ninth row, centre-left")
+	var screen := vector(data.screen.position)
+	var rise := (screen.y - 1.12) / 14.0
+	check(is_zero_approx(screen.x) and is_zero_approx(data.screen.yaw), "The screen faces the hall centreline")
+	check(data.default_seat == "I12" and data.spawn.seat_id == "I12", "Default seat is the centre of the ninth row")
 	var preferred := vector(_seat(data, "I12").eye_position)
 	var last := vector(_seat(data, "N12").eye_position)
-	check(preferred.is_equal_approx(Vector3(-0.45, 7.6, 20.1)), "Default seat uses the intended human eye position")
+	check(preferred.is_equal_approx(Vector3(0, 1.12 + 9 * rise, 20.1))
+		and vector(data.spawn.eye_position).is_equal_approx(preferred) and is_zero_approx(data.spawn.yaw),
+		"Default spawn sits on the screen axis in I12")
+	check(last.is_equal_approx(Vector3(0, screen.y, 29.1)) and (screen - last).normalized().is_equal_approx(Vector3.FORWARD),
+		"N12 looks directly at the screen centre with zero yaw and pitch")
 	var preferred_distance := preferred.z - float(data.screen.position[2])
 	var last_distance := last.z - float(data.screen.position[2])
 	var preferred_fov := rad_to_deg(2.0 * atan(float(data.screen.width) * 0.5 / preferred_distance))
@@ -45,17 +53,31 @@ func _initialize() -> void:
 	check(last_distance / float(data.screen.height) < 1.5, "Rear viewing distance stays within 1.5 screen heights")
 	var first_eye := vector(_seat(data, "A12").eye_position)
 	var rake := rad_to_deg(atan2(last.y - first_eye.y, last.z - first_eye.z))
-	check(rake > 21.7 and rake < 21.9, "22 degree rake keeps the middle rows near the screen centre without the old 33 degree plinths")
+	check(rake > 23.1 and rake < 23.2 and is_equal_approx(data.design.row_riser, rise)
+		and is_equal_approx(data.design.row_pitch, 1.8), "Uniform 23.14 degree rake preserves the 1.8m row pitch")
 	check(is_equal_approx(vector(_seat(data, "A02").eye_position).x - vector(_seat(data, "A01").eye_position).x, 0.9),
 		"Premium chairs sharing wide consoles keep a 0.9m pitch")
 	check(data.design.clear_row_passage >= 0.99 and data.design.clear_row_passage <= 1.01,
 		"Each chair shares a full one-metre front footwell/passage with its own deck")
 	var ids := {}
+	# The picture sits 35 mm in front of the backing. At maximum curvature its
+	# bottom corners are closer than any other point along the bottom edge.
+	var flat_z := screen.z + 0.035
+	var corner_z := flat_z + Resize.Border.at(Resize.MIN_RADIUS, float(data.screen.width) * 0.5 / Resize.MIN_RADIUS, 0.0).z
+	var flat_clearance := INF
+	var curved_clearance := INF
 	for seat: Dictionary in data.seats:
 		check(not ids.has(seat.id), "Seat %s is unique" % seat.id)
 		ids[seat.id] = true
 		var eye := vector(seat.eye_position)
 		var exit := vector(seat.exit_position)
+		var row := int(seat.row)
+		var column := int(seat.column)
+		check(row >= 1 and row <= 14 and column >= 1 and column <= 23
+			and seat.id == "%s%02d" % [String.chr(64 + row), column]
+			and eye.is_equal_approx(Vector3((column - 12) * 0.9, 1.12 + row * rise, 5.7 + (row - 1) * 1.8))
+			and is_equal_approx(exit.y, row * rise) and is_zero_approx(seat.yaw),
+			"Seat %s follows the centred layout and deck height" % seat.id)
 		var supported := false
 		for floor: Dictionary in data.walkable:
 			var minimum := vector(floor.min)
@@ -76,13 +98,17 @@ func _initialize() -> void:
 				var closest := Vector2(clampf(eye.x, minimum.x, maximum.x), clampf(eye.z, minimum.z, maximum.z))
 				check(Vector2(eye.x, eye.z).distance_to(closest) >= 0.22,
 					"Seat %s head clears collider %s" % [seat.id, bounds.id])
-		# A direct lower-screen sightline must clear every preceding centre seat back.
-		for previous in range(int(seat.row) - 1):
-			var back_z := Blueprint.FIRST_ROW_Z + previous * Blueprint.ROW_PITCH + Blueprint.SEAT_Z_OFFSET + Blueprint.SEAT_REAR
-			var fraction := (back_z - Blueprint.SCREEN_Z) / (eye.z - Blueprint.SCREEN_Z)
-			var ray_y := lerpf(Blueprint.SCREEN_BOTTOM, eye.y, fraction)
+		# Conservatively extend the full back height to its front face across the entire row.
+		for previous in range(row - 1):
+			var back_z := Blueprint.FIRST_ROW_Z + previous * Blueprint.ROW_PITCH + Blueprint.SEAT_Z_OFFSET + 0.10
 			var back_y := (previous + 1) * Blueprint.ROW_RISER + Blueprint.SEAT_BACK_TOP
-			check(ray_y > back_y, "Seat %s sees the lower screen over row %d" % [seat.id, previous + 1])
+			var flat_y := lerpf(Blueprint.SCREEN_BOTTOM, eye.y, (back_z - flat_z) / (eye.z - flat_z))
+			var curved_y := lerpf(Blueprint.SCREEN_BOTTOM, eye.y, (back_z - corner_z) / (eye.z - corner_z))
+			flat_clearance = minf(flat_clearance, flat_y - back_y)
+			curved_clearance = minf(curved_clearance, curved_y - back_y)
+			check(flat_y > back_y and curved_y > back_y, "Seat %s sees the lower screen over row %d" % [seat.id, previous + 1])
+	check(flat_clearance > 0.11 and curved_clearance > 0.005,
+		"Full-height bottom edge clears chair backs (flat %.4fm, maximum curve %.4fm)" % [flat_clearance, curved_clearance])
 	var rear_sightline_clearance := INF
 	for bounds: Dictionary in data.colliders:
 		if str(bounds.id).begins_with("seat_") and str(bounds.id).ends_with("_back"):
@@ -92,17 +118,20 @@ func _initialize() -> void:
 				var ray_y := lerpf(1.2, last.y, fraction)
 				rear_sightline_clearance = minf(rear_sightline_clearance, ray_y - maximum.y)
 	check(rear_sightline_clearance > 0.20, "Rear-row sightline clears preceding chair backs by more than 20cm")
-	for step in range(Blueprint.ROW_COUNT * Blueprint.STEPS_PER_ROW):
-		var expected := (step + 1) * Blueprint.STAIR_RISER
-		var stair_id := "stair_left_%02d_%d" % [step / Blueprint.STEPS_PER_ROW + 1, step % Blueprint.STEPS_PER_ROW]
-		var found := false
+	check(data.design.steps_per_row == 5 and is_equal_approx(data.design.stair_riser, rise / 5.0)
+		and is_equal_approx(data.design.stair_tread, 0.36), "Each row rises in five 15.4cm steps with 36cm treads")
+	for side in ["left", "right"]:
+		var stairs := {}
 		for floor: Dictionary in data.walkable:
-			if floor.id == stair_id:
-				found = is_equal_approx(float(floor.height), expected)
-		check(found, "Stair %s follows the four-step 0.18m rise" % stair_id)
-	check(data.walkable.filter(func(area): return str(area.id).begins_with("stair_left_")).size() == Blueprint.ROW_COUNT * 4,
-		"Each side staircase contains 56 human-sized steps")
-	check(Blueprint.STAIR_RISER <= 0.18 and Blueprint.STAIR_TREAD >= 0.44, "Aisle steps keep a comfortable 18cm rise and 45cm tread")
+			if str(floor.id).begins_with("stair_%s_" % side):
+				stairs[floor.id] = floor
+		check(stairs.size() == 70, "The %s aisle contains seventy steps" % side)
+		for step in range(70):
+			var stair_id := "stair_%s_%02d_%d" % [side, step / 5 + 1, step % 5]
+			var start_z := float(data.design.stair_start_z) + step * 0.36
+			check(stairs.has(stair_id) and is_equal_approx(stairs[stair_id].height, (step + 1) * rise / 5.0)
+				and is_equal_approx(stairs[stair_id].min[2], start_z) and is_equal_approx(stairs[stair_id].max[2], start_z + 0.36),
+				"Stair %s follows the uninterrupted five-step rise" % stair_id)
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	var error := document.append_from_file(MODEL, state)
@@ -120,9 +149,10 @@ func _initialize() -> void:
 			var far := meshes.filter(func(item: MeshInstance3D): return str(item.name).begins_with("Seats_") and str(item.name).ends_with("_far"))
 			var chunks := near + far
 			check(near.size() == data.design.row_count * 6 and far.size() == near.size(),
-				"Each row ships six four-seat runs, each with a detailed and a distant chair mesh")
-			check(Loader.apply_seat_detail(loaded) == chunks.size() and near.all(func(item): return item.visibility_range_end == Loader.SEAT_DETAIL_RANGE)
-				and far.all(func(item): return item.visibility_range_begin == Loader.SEAT_DETAIL_RANGE),
+				"Each row ships five four-seat runs and one three-seat run in both detail levels")
+			_check_seat_runs(chunks, data)
+			check(Loader.apply_seat_detail(loaded) == chunks.size() and near.all(func(item): return is_equal_approx(item.visibility_range_end, Loader.SEAT_DETAIL_RANGE))
+				and far.all(func(item): return is_equal_approx(item.visibility_range_begin, Loader.SEAT_DETAIL_RANGE)),
 				"Runtime switches every run between detailed and distant chairs at the same distance")
 			# Worst case actually drawn from the default seat: all architecture and
 			# distant chairs, plus detailed runs whose centres lie within the switch range.
@@ -168,6 +198,21 @@ func _initialize() -> void:
 			if "Fixtures" in names:
 				var fixtures: MeshInstance3D = meshes[names.find("Fixtures")]
 				check(fixtures.mesh.get_surface_count() >= 6, "Step, sconce, exit and screen fixtures keep their distinct colours")
+				var black_surfaces := 0
+				var black_points := PackedVector3Array()
+				for surface in fixtures.mesh.get_surface_count():
+					var material := fixtures.mesh.surface_get_material(surface) as StandardMaterial3D
+					var key := material.resource_name.get_slice(".", 0)
+					if key == "Masking" and material.albedo_color == Color.BLACK and material.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+						black_surfaces += 1
+						black_points = fixtures.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+				check(black_surfaces == 1, "Both black surfaces share one opaque digital-black draw")
+				for side in [-1.0, 1.0]:
+					for y in [Blueprint.SCREEN_BOTTOM, Blueprint.SCREEN_BOTTOM + Blueprint.SCREEN_HEIGHT]:
+						var edge := Vector3(side * Blueprint.SCREEN_WIDTH * .5, y, screen.z - .06)
+						check(_has_vertex(black_points, edge), "Black screen backing reaches %s" % edge)
+					check(_has_vertex(black_points, Vector3(side * Blueprint.ROOM_HALF_WIDTH, 0, screen.z - .12)),
+						"Black surround reaches the wall on side %d" % side)
 			if not chunks.is_empty():
 				var chunk: MeshInstance3D = chunks[0]
 				var arrays: Array = chunk.mesh.surface_get_arrays(0)
@@ -193,14 +238,19 @@ func _initialize() -> void:
 	var expected_json: Variant = JSON.parse_string(JSON.stringify(data, "\t", false))
 	check(manifest_json is Dictionary and manifest_json == expected_json, "Committed manifest matches its source blueprint")
 	if failures.is_empty():
-		print("CINEMA_GEOMETRY_OK checks=%d triangles=%d surfaces=%d default_fov=%.3f rear_fov=%.3f rake=%.3f rear_clearance=%.3f" % [checks,
-			triangles, surfaces, preferred_fov, last_fov, rake, rear_sightline_clearance])
+		print("CINEMA_GEOMETRY_OK checks=%d triangles=%d surfaces=%d default_fov=%.3f rear_fov=%.3f rake=%.3f rear_clearance=%.3f flat_clearance=%.4f curved_clearance=%.4f" % [checks,
+			triangles, surfaces, preferred_fov, last_fov, rake, rear_sightline_clearance, flat_clearance, curved_clearance])
 		quit(0)
 	else:
 		for failure in failures:
 			push_error(failure)
 		print("CINEMA_GEOMETRY_FAILED %d/%d" % [failures.size(), checks])
 		quit(1)
+
+func _has_vertex(vertices: PackedVector3Array, point: Vector3) -> bool:
+	for vertex in vertices:
+		if vertex.is_equal_approx(point): return true
+	return false
 
 func _meshes(node: Node) -> Array:
 	var found: Array = [node] if node is MeshInstance3D else []
@@ -212,6 +262,40 @@ func _seat(data: Dictionary, id: String) -> Dictionary:
 	for item: Dictionary in data.seats:
 		if item.id == id: return item
 	return {}
+
+func _check_seat_runs(chunks: Array, data: Dictionary) -> void:
+	var by_name := {}
+	for chunk: MeshInstance3D in chunks:
+		by_name[str(chunk.name)] = chunk
+	for row in range(1, 15):
+		for run in range(6):
+			var count := 3 if run == 5 else 4
+			var first_id := "%s%02d" % [String.chr(64 + row), 4 * run + 1]
+			var eye := vector(_seat(data, first_id).eye_position)
+			var origin := eye + Vector3((count - 1) * Blueprint.SEAT_PITCH * 0.5, -Blueprint.SEATED_EYE_HEIGHT, Blueprint.SEAT_LINE_FROM_EYE)
+			for detail in ["near", "far"]:
+				var key := "Seats_%02d%s_%s" % [row, String.chr(65 + run), detail]
+				var chunk: MeshInstance3D = by_name.get(key)
+				check(chunk != null and chunk.transform.origin.distance_to(origin) < 0.002,
+					"%s switches detail at the centre of its actual seats" % key)
+				if chunk == null: continue
+				# Only the tops of the headrests reach eye height. Measure their
+				# actual positions so a correct pivot cannot hide a shifted mesh.
+				var backs := {}
+				for surface in chunk.mesh.get_surface_count():
+					var vertices: PackedVector3Array = chunk.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+					for local: Vector3 in vertices:
+						var point := chunk.transform * local
+						if point.y < eye.y: continue
+						var slot := roundi((point.x - eye.x) / Blueprint.SEAT_PITCH)
+						var bounds: AABB = backs.get(slot, AABB(point, Vector3.ZERO))
+						backs[slot] = bounds.expand(point)
+				check(backs.size() == count, "%s contains %d chair backs" % [key, count])
+				for slot in range(count):
+					var back: AABB = backs.get(slot, AABB())
+					check(back.size.x > 0.5 and absf(back.get_center().x - (eye.x + slot * Blueprint.SEAT_PITCH)) < 0.005
+						and back.position.z > eye.z and back.end.y <= origin.y + Blueprint.SEAT_BACK_TOP,
+						"%s chair %d has its headrest centred behind the eye and within the sightline envelope" % [key, slot + 1])
 
 func _seat_bounds(chunks: Array, eye: Vector3) -> AABB:
 	var minimum := Vector3(INF, INF, INF)

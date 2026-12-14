@@ -61,6 +61,7 @@ func _run() -> void:
 		await physics_frame
 		check(voices[Audio.DETAIL].playing, "occasional details")
 		if room._rain: check(voices[Audio.HAND_3].playing, "rain at the window")
+		if Audio.IMPACT.has(id): check(voices[Audio.DETAIL].stream==room._clips[Audio.IMPACT[id]],"local rain")
 		room.event()
 		room.tick(.01, true, .1, 0., FAR, .5)
 		await physics_frame
@@ -84,6 +85,13 @@ func _run() -> void:
 			if key == "log":
 				room.tick(.8, true, 0., 0., FAR, .3)
 				check(voices[slot].position.is_equal_approx(Audio.HEARTH), "throw")
+			if key in Audio.TAKES:
+				var previous := voices[slot].stream
+				for repeat in 4:
+					var next := room._hand
+					room.action(key,CLOSE)
+					check(voices[next].stream!=previous,"alternate "+key)
+					previous = voices[next].stream
 			if key == "harp" or key == "crystal":
 				var pitches := {}
 				var count := 7 if key == "harp" else 3
@@ -108,7 +116,7 @@ func _run() -> void:
 		room.quiet()
 	room.setup("")
 	check(room.get_child_count() == 0, "base attic unchanged")
-	check(files.size() == 51, "all 51 clips")
+	check(files.size() == 66, "all 66 clips")
 	await _verify_record()
 	room.quiet()
 	check(playing() == 0, "quiet")

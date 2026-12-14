@@ -354,6 +354,7 @@ func _show_position() -> void:
 	_lines[1].text = "%d / %s" % [index + 1, "…" if reader.partial() else str(reader.count)]
 	var spent: String = reader.reading_time()
 	_lines[2].text = "" if reader.partial() else I18n.t("Read %d%%") % roundi(100.0 * index / maxf(reader.count - 1, 1.0))
+	if reader.info.has("komga_chapter"): _lines[2].text = "%s  %d / %d" % [I18n.t("Chapter"),int(reader.info.komga_chapter)+1,int(reader.info.komga_count)]
 	# How long this book has been read, beside how far.
 	if not spent.is_empty() and _scrub < 0.0: _lines[2].text = spent if _lines[2].text.is_empty() else _lines[2].text + " · " + spent
 	_lines[3].text = _clock()
@@ -672,20 +673,20 @@ func _rows() -> Array:
 	match mode:
 		"contents":
 			for row in reader.contents:
-				rows.append({"title": str(row.get("title", "")), "page": int(row.get("page", 0)), "depth": int(row.get("depth", 0))})
+				rows.append({"title": str(row.get("title", "")), "page": int(row.get("page", 0)), "depth": int(row.get("depth", 0)), "komga_at":row.get("komga_at","")})
 		"marks":
 			for index in reader.marks.size():
 				var mark: Dictionary = reader.marks[index]
 				var at: int = reader.locate(str(mark.at))
 				var words := str(mark.get("text", ""))
 				rows.append({"title": words if not words.is_empty() else I18n.t("Page %d") % (at + 1), "side": str(mark.get("chapter", "")),
-					"page": at, "remove": index})
+					"page": at, "remove": index, "komga_at":str(mark.at)})
 		"search":
 			var wanted := query.strip_edges().to_lower()
 			if not wanted.is_empty():
 				for row in reader.contents:
 					if str(row.get("title", "")).to_lower().contains(wanted):
-						rows.append({"title": str(row.title), "side": I18n.t("Chapter"), "page": int(row.get("page", 0))})
+						rows.append({"title": str(row.title), "side": I18n.t("Chapter"), "page": int(row.get("page", 0)), "komga_at":row.get("komga_at","")})
 			for hit in _hits:
 				var text := str(hit.get("text", ""))
 				var marked: Array = hit.get("mark", [])
@@ -788,7 +789,10 @@ func _activate(target: int) -> void:
 		var index := target - ROW
 		if index < rows.size():
 			var at := int(rows[index].page)
-			if at < 0: reader.tell_partial(); return
+			if at < 0:
+				if reader.open_komga_at(str(rows[index].get("komga_at",""))): dismiss()
+				else: reader.tell_partial()
+				return
 			leap(at)
 			dismiss()
 		return

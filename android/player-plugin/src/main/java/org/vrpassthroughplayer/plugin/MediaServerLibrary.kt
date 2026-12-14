@@ -25,10 +25,14 @@ internal object MediaServerStore {
         } }
     }
     fun get(context: Context, id: String) = accounts(context).find { it.id == id } ?: throw MediaServerFailure("Server removed")
-    @Synchronized fun save(context: Context, value: MediaServerAccount) {
-        val all = accounts(context).filterNot { it.id == value.id } + value
+    @Synchronized fun save(context: Context, value: MediaServerAccount, previous: String? = null) {
+        val all = accounts(context).filterNot { it.id == value.id || it.id == previous } + value
         mediaRequire(all.size <= 16, "Too many servers")
         store(context).save(JSONArray().apply { all.forEach { put(it.json(true)) } })
+        if (previous != null && previous != value.id) {
+            MediaServerLibrary.invalidate(previous)
+            File(context.cacheDir, "media-servers/$previous").deleteRecursively()
+        }
         MediaServerLibrary.invalidate(value.id)
     }
     @Synchronized fun remove(context: Context, id: String) {
@@ -153,7 +157,14 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                         val client = mediaClient(account, http)
                         when (req.optString("action")) {
                             "home" -> client.home(req)
-                            "home_latest" -> (client as? EmbyClient)?.homeLatest() ?: JSONObject().put("latest", JSONArray())
+                            "book_info" -> (client as? KomgaClient ?: throw MediaServerFailure("Server query unsupported")).info(req)
+                            "book_refresh" -> JSONObject().put("book",
+                                (client as? KomgaClient ?: throw MediaServerFailure("Server query unsupported")).detail(req.getString("scene_id")))
+                            "home_latest" -> when (client) {
+                                is EmbyClient -> client.homeLatest()
+                                is KomgaClient -> client.home(req)
+                                else -> JSONObject().put("latest", JSONArray())
+                            }
                             "favorite" -> client.favorite(req)
                             "delete_file" -> client.deleteFile(req)
                             "browse" -> client.browse(req)
@@ -387,6 +398,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
     companion object {
         private val instances = ConcurrentHashMap.newKeySet<MediaServerLibrary>()
         fun invalidate(server: String) {
+            KomgaSessions.forget(server)
             instances.forEach { instance ->
                 instance.reports.invalidate(server)
                 instance.jobs.filterValues { it.server == server }.keys.toList().forEach(instance::cancel)

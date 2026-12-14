@@ -120,7 +120,7 @@ func run() -> void:
 	menu.dismiss(); menu.toggle(); menu._activate(110)
 	if menu._subtitle_detail_group() != "appearance": menu._activate(Menu.SUBTITLE_APPEARANCE)
 	var pgs := row(menu)
-	check(not pgs.is_empty() and pgs.slider.label.text == "+2.5 s" and menu.choices.sliders.size() == 4, "PGS shares the per-video sync slider")
+	check(not pgs.is_empty() and pgs.slider.label.text == "+2.5 s" and menu.choices.sliders.size() == 2, "PGS shares the per-video sync slider")
 	check(not video.set_subtitle_delay(NAN) and not video.set_subtitle_delay(INF), "Non-finite UI requests cannot reach native playback")
 	video.close_video(); menu.free(); video.free(); main.free()
 	for failure in failures: push_error(failure)

@@ -15,10 +15,26 @@ internal object CloudRequestTrail {
         if (!PlaybackPrivacy.diagnostics) return ""
         val since = preferences(context).getLong("since_ms", 0) / 1000.0
         val lines = runCatching { DiagnosticLogs.logcat(null, "-t", "384", "-v", "epoch", "Thru3DCloud:I", "*:S") }.getOrDefault("")
-        return lines.lineSequence().filter {
+        return merged(lines.lineSequence().filter {
             val time = it.trimStart().substringBefore(' ').toDoubleOrNull()
             time != null && time >= since && "Thru3DCloud" in it
-        }.joinToString("\n")
+        }.toList(), since)
+    }
+    /** The system log rolls over within seconds on a busy headset (of one playback's
+     * steps only the cancel was left). Lines it no longer holds come from the app's own copy. */
+    private const val KEPT = 256
+    private val kept = java.util.ArrayDeque<Pair<Double, String>>()
+    internal fun merged(system: List<String>, since: Double): String {
+        val own = synchronized(kept) { kept.toList() }.filter { (time, line) ->
+            time >= since && system.none { it.endsWith("Thru3DCloud: $line") }
+        }.map { (time, line) -> time to "%14.3f kept I Thru3DCloud: %s".format(java.util.Locale.ROOT, time, line) }
+        if (own.isEmpty()) return system.joinToString("\n")
+        val stamped = system.map { (it.trimStart().substringBefore(' ').toDoubleOrNull() ?: 0.0) to it }
+        return (stamped + own).sortedBy { it.first }.joinToString("\n") { it.second }
+    }
+    internal fun keep(line: String, seconds: Double = System.currentTimeMillis() / 1000.0) = synchronized(kept) {
+        kept.addLast(seconds to line)
+        while (kept.size > KEPT) kept.removeFirst()
     }
     fun baiduBufferingHistory(cloudHistory: String): String {
         val first = cloudHistory.lineSequence().filter { "baidu_read layer=" in it }
@@ -35,14 +51,16 @@ internal object CloudRequestTrail {
         }.toList().takeLast(128).joinToString("\n")
     }
     fun record(line: String) {
-        if (PlaybackPrivacy.diagnostics) runCatching { android.util.Log.i("Thru3DCloud", line) }
+        if (!PlaybackPrivacy.diagnostics) return
+        keep(line)
+        runCatching { android.util.Log.i("Thru3DCloud", line) }
     }
 }
 
 /** Error DTOs contain bounded, redacted diagnostics, never a response body or stack trace. */
 internal object CloudDiagnostics {
-    private val header = Regex("(?im)(cookie|set-cookie|authorization)\\s*[:=][^\\r\\n]*")
-    private val secret = Regex("(?i)(\"?(?:access_token|refresh_token|token|password|passwd|client_secret|secret|cookie|authorization|sign|signature|UID|CID|SEID|KID)\"?\\s*[:=]\\s*)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\s,;}&]+)")
+    private val header = Regex("(?im)(cookie|set-cookie|authorization|addition)[\"']?\\s*[:=][^\\r\\n]*")
+    private val secret = Regex("(?i)(\"?(?:access_token|refresh_token|token|password|passwd|client_secret|secret|sign|signature|UID|CID|SEID|KID|Os_SSo_Sid|RMKEY|user[_-]platform)\"?\\s*[:=]\\s*)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\s,;}&]+)")
     private val url = Regex("(?i)https?://[^\\s<>\"']+")
     fun sanitize(value: String): String {
         val headers = header.replace(value) { "${it.groupValues[1]}: [redacted]" }
@@ -78,6 +96,8 @@ internal object CloudDiagnostics {
         if (message in setOf("Search expired. Search again", "Search scope unavailable", "Search result limit reached", "Folder too large to search", "Invalid search"))
             throw IllegalStateException(message)
         val detail = result.optString("error_detail").ifBlank { message }
+        if (result.optString("error_reason") in setOf("cloud_login_required", "cloud_membership_required"))
+            throw CloudFailure(result.getString("error_reason"), "OpenList $route · code $code", apiCode = code.takeIf { it != 0 })
         if (result.optString("error_reason") in setOf("cloud_page_expired", "cloud_location_expired", "cloud_metadata_limit"))
             throw CloudFailure(result.getString("error_reason"), detail, apiCode = code.takeIf { it != 0 })
         // Moved or deleted since it was listed or played: not a connection failure.

@@ -25,7 +25,6 @@ const GAZE_DOT := 7078
 var eye_dot := false
 ## How far the eye pointing row pushes the Gestures tab's hand row, list and preview down.
 const GAZE_ROW := 0.07
-var gaze_count: Node = null
 const SCENE := 7100
 const LAYER := 7110
 const SLOT := 7200
@@ -68,8 +67,7 @@ var demo: Node3D
 ## and pinch, always behind a restart; a second press confirms it.
 var hand_trial: RefCounted
 var trial_armed := false
-## gaze_pinch.gd, set by the player: PICO OS 6 runtimes with eye gaze. The switch sets the eyes aside
-## at once and without a restart; the player saves the choice once a hand has selected with it.
+## Settings displays the saved choice. The footer can temporarily point the other way.
 var gaze_pinch: RefCounted
 
 func _init(owner: Node3D) -> void: menu = owner
@@ -596,23 +594,15 @@ func draw_hand_trial(centre: Vector2, size: Vector2, title: String) -> void:
 	menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 	menu._tips[HAND_TRIAL] = I18n.t("On for this run; the next start returns to the default" if on else "Restarts to try the headset's own hand ray and pinch once")
 
-## A row of its own, named on the left with On and Off beside it: next to the tabs it read as a fourth
-## tab. Set aside, the name asks for a selection made with a hand first (gaze_pinch.gd).
 func draw_gaze_pinch(y: float) -> void:
-	var on: bool = gaze_pinch.active()
-	var waiting: bool = gaze_pinch.awaiting_hand()
-	var seconds := int(gaze_pinch.HAND_GUARD_SECONDS)
-	label(I18n.t("Select any button with a hand or controller") if waiting else I18n.t("Eye pointing"),
-		Vector2(-0.51, y), 18, menu.ACCENT if waiting else INK, menu, 0.49, false)
-	gaze_count = null
+	var eye_pointing: bool = gaze_pinch.startup_on
+	var title := "Eye pointing" if eye_pointing == gaze_pinch.active() else "Eye pointing at startup"
+	label(I18n.t(title), Vector2(-0.51, y), 18, INK, menu, 0.49, false)
 	for i in 2:
-		menu._button(GAZE_PINCH + i, gaze_off_text() if i == 1 else I18n.t("On"), Vector2(0.10 + i * 0.25, y), Vector2(0.235, 0.06), true, "", on == (i == 0))
+		menu._button(GAZE_PINCH + i, I18n.t("On" if i == 0 else "Off"), Vector2(0.10 + i * 0.25, y), Vector2(0.235, 0.06), true, "", eye_pointing == (i == 0))
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
-	if waiting:
-		gaze_count = menu._buttons.back().node.get_child(0)
-		menu._tips[GAZE_PINCH + 1] = I18n.t("Eye pointing comes back if no hand selects anything")
-	elif on: menu._tips[GAZE_PINCH + 1] = I18n.t("Turns it off, and keeps it off at the next start: raise a hand to point, pinch to select. It comes back if no hand selects within %d s") % seconds
-	else: menu._tips[GAZE_PINCH + 1] = I18n.t("Off, and it stays off at the next start: raise a hand to point, pinch to select")
+	menu._tips[GAZE_PINCH] = I18n.t("Use eye pointing now and at startup")
+	menu._tips[GAZE_PINCH + 1] = I18n.t("Use hand pointing now and at startup")
 
 ## Under the eye pointing row while the eyes point: whether a dot marks the place looked at.
 func draw_gaze_dot(y: float) -> void:
@@ -622,16 +612,6 @@ func draw_gaze_dot(y: float) -> void:
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 18)
 	menu._tips[GAZE_DOT] = I18n.t("A dot marks where you look on menus")
 	menu._tips[GAZE_DOT + 1] = I18n.t("No dot follows your eyes; the button you look at lights up, and the dot shows while you hold a pinch")
-
-## Off while a hand has yet to select: what the pinch does, and the seconds left for it.
-func gaze_off_text() -> String:
-	return I18n.t("Confirm off  %d") % gaze_pinch.guard_left() if gaze_pinch.awaiting_hand() else I18n.t("Off")
-
-## Each frame (main.gd): the seconds on the Off button run down without a redraw.
-func gaze_tick() -> void:
-	if gaze_count == null or not is_instance_valid(gaze_count) or gaze_pinch == null: return
-	var text := gaze_off_text()
-	if gaze_count.text != text: gaze_count.text = text
 
 func draw_gesture() -> void:
 	var row: Dictionary = GESTURES[selected_gesture]

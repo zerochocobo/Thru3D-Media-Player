@@ -43,6 +43,26 @@ class WebVideoTsDimensionsTest {
         assertEquals(704,info.width);assertEquals(396,info.height)
     }
 
+    @Test fun completeLeadingId3TagsPreserveTsPacketAlignmentAndCannotMaskBadInput() {
+        val pmt=ByteArray(188){0xff.toByte()}
+        byteArrayOf(0x47,0x50,0,0x10,0).copyInto(pmt)
+        "02b0170001c10000e100f0001be100f0000fe101f00000000000".chunked(2).map{it.toInt(16).toByte()}.toByteArray().copyInto(pmt,5)
+        val ts = pmt + packets(split=true)
+        val tag = byteArrayOf(73,68,51,4,0,0,0,0,0,0)
+        val padded = byteArrayOf(73,68,51,3,0,0,0,0,1,2) + ByteArray(130)
+        val footer = tag.clone().also { it[5]=16 }
+        val complete = footer + byteArrayOf(51,68,73) + footer.copyOfRange(3,10)
+        for (prefix in listOf(tag, padded, complete, tag + padded)) {
+            val info=WebVideoContainer.transportStream(prefix + ts)!!
+            assertEquals("avc1",info.video);assertEquals("mp4a.40.2",info.audio)
+            assertEquals(704,info.width);assertEquals(396,info.height)
+        }
+        for (bad in listOf(footer, tag.copyOf(9), tag + 0.toByte(), tag.clone().also {it[3]=5},
+            tag.clone().also {it[5]=1}, tag.clone().also {it[7]=-1}, tag.clone().also {it[6]=127},
+            complete.clone().also {it[19]=1}, ByteArray(7))) assertNull(WebVideoContainer.transportStream(bad + ts))
+        assertNull(WebVideoContainer.transportStream(tag + ts.clone().also { it[376]=0 }))
+    }
+
     @Test fun cctvUsesOnlyAnUnprotectedCompletePublishedTimelineForLowerResolutionFallback() {
         val id = "a".repeat(32)
         val document = "https://tv.cctv.com/2026/12/01/VIDE9Q11NytMEmcZPk2S74rY261201.shtml"

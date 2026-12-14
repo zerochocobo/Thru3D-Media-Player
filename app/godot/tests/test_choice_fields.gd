@@ -152,15 +152,30 @@ func _run() -> void:
 	check(alpha_row.choices[1].label.begins_with("320 ") and alpha_row.choices.filter(func(o): return o.label.contains(" ")).size() == 1,
 		"Only the 320 size is marked as the default")
 	tap(menu, video_group_target(menu, "subtitles"))
-	check(menu.rows.size() == 18 and menu._video_settings_expanded.get("alpha") and menu._video_settings_expanded.get("subtitles"),
-		"Subtitle group opens with two collapsed categories beside Alpha")
+	check(menu.rows.size() == 23 and menu._video_settings_expanded.get("alpha") and menu._video_settings_expanded.get("subtitles"),
+		"Subtitle group opens with four collapsed categories beside Alpha")
 	var saved_events := events.size()
 	tap(menu, video_group_target(menu, "alpha"))
-	check(setting_row(menu, "track_language").value == "" and setting_row(menu, "track_language").choices.size() == 4
-		and not menu.rows.any(func(row): return row.get("key", "") == "track_language_second"),
-		"Track language starts on the video's default, with no second language to pick")
-	check(menu.rows.size() == 9 and menu._video_settings_expanded.get("subtitles") and not menu._video_settings_expanded.get("alpha"),
+	check(setting_row(menu, "audio_language").value == "" and setting_row(menu, "subtitle_language").value == "auto"
+		and not menu.rows.any(func(row): return row.get("key", "") == "audio_language_second"),
+		"Audio defaults to the video, subtitles are automatic and video default needs no audio fallback")
+	check(menu.rows.size() == 14 and menu._video_settings_expanded.get("subtitles") and not menu._video_settings_expanded.get("alpha"),
 		"Collapsing Alpha keeps the subtitle category entries visible")
+	check(events.size() == saved_events, "Opening the section did not edit a language")
+	menu._set_scroll(menu.rows.find(setting_row(menu, "subtitle_auto_load")))
+	tap(menu, target(menu, "audio_language", null, "open"))
+	check(menu.choices.popup.choices.size() == 30, "Audio dropdown includes default, original, system and all languages")
+	tap(menu, target(menu, "audio_language", "original"))
+	tap(menu, target(menu, "subtitle_language", null, "open"))
+	tap(menu, target(menu, "subtitle_language", "zh"))
+	check(state.get("audio_language") == "original" and state.get("subtitle_language") == "zh", "Controller chooses original audio and Chinese subtitles independently")
+	check(not setting_row(menu, "subtitle_language_second").choices.any(func(option): return option.value == "zh"), "No duplicate fallback")
+	tap(menu, target(menu, "subtitle_auto_load", false))
+	check(not state.get("subtitle_auto_load", true) and not menu.rows.any(func(row): return row.get("key") == "subtitle_language")
+		and setting_row(menu, "audio_language").value == "original", "Disabling subtitles leaves audio preferences visible")
+	tap(menu, target(menu, "subtitle_auto_load", true))
+	check(setting_row(menu, "subtitle_language").value == "zh", "Re-enabling subtitles keeps the language")
+	saved_events = events.size()
 	tap(menu, video_group_target(menu, "subtitles"))
 	check(menu.rows.size() == 6 and menu.scroll <= menu._max_scroll() and is_instance_valid(menu._settings_scroll_hint) == (menu._max_scroll() > 0) and events.size() == saved_events,
 		"Collapsing both groups clamps scrolling without changing preferences")

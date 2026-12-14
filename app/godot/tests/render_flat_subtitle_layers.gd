@@ -140,11 +140,11 @@ func run() -> void:
 	copies = host.copies
 	video.subtitle_pop_out = 0.0; video._place_caption(); video._update_layer()
 	var screen_cue := layers.shown.slice(Layer.STRIDE * 2)
-	video.subtitle_pop_out = 30.0; video._place_caption(); video._update_layer()
+	video.subtitle_pop_out = 60.0; video._place_caption(); video._update_layer()
 	var near_cue := layers.shown.slice(Layer.STRIDE * 2)
 	var centre := Vector3(screen_cue[2], screen_cue[3], screen_cue[4])
-	check(Vector3(near_cue[2], near_cue[3], near_cue[4]).is_equal_approx(camera.position.lerp(centre, 0.7))
-		and is_equal_approx(near_cue[13], screen_cue[13] * 0.7), "Compositor text moves towards the camera without apparent drift or magnification")
+	check(Vector3(near_cue[2], near_cue[3], near_cue[4]).is_equal_approx(camera.position.lerp(centre, 0.4))
+		and is_equal_approx(near_cue[13], screen_cue[13] * 0.4), "Compositor text moves towards the camera without apparent drift or magnification")
 	for eye in [2, 1]:
 		video.subtitle_eye = eye; video._place_caption(); video._update_layer()
 		check(layers.shown[Layer.STRIDE * 2 + 1] == eye and host.copies == copies, "Changing eye or depth reuses the current text capture")
@@ -283,7 +283,7 @@ func render_stereo(viewport: SubViewport, camera: Camera3D, video: Node3D) -> vo
 	video.set_flat_world_pose(Transform3D(Basis.IDENTITY, Vector3(0, 0, -1.5)))
 	var previous := 0.0
 	var baseline := Vector2.ZERO
-	for percent in [0, 15, 30]:
+	for percent in [0, 15, 30, 60]:
 		camera.position = Vector3.ZERO
 		video.subtitle_pop_out = percent
 		video._place_caption(); await frames(); video._place_caption(); video._sync_subtitle_surface()

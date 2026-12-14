@@ -159,7 +159,9 @@ func return_from_settings(redraw: bool = true) -> bool:
 
 func order() -> String:
 	var value := Order.normalize(preferences().get("order", "name_asc"))
-	return value if supports_order(value) else "name_asc"
+	if supports_order(value): return value
+	if not supports_order("name_asc") and supports_order("source"): return "source"
+	return "name_asc"
 
 func sortable() -> bool:
 	if menu.archives.browsing: return true

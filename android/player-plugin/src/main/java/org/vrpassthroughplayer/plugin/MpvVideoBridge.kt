@@ -141,6 +141,7 @@ internal class MpvVideoBridge(
     @Volatile internal var decoderImageOff = false
         set(value) { field = value && debugProperty("debug.vrpp.mpv.vr700_direct") != "1" }
     @Volatile private var debugNormalDirectDisabled = false
+    @Volatile var depthLayerPlatform = ""
     private fun applyDirect(handle: Long, session: Session) {
         MpvSourceNative.setDirectKeepsCap(handle, !session.alpha)
         MpvSourceNative.setDirect(handle, direct(session))
@@ -344,7 +345,7 @@ internal class MpvVideoBridge(
         var debugTicks = 0L // GL thread
         var audioDelay = 0.0 // seconds MPV delays the audio by: the layer's measured hold for masks
         var depthHoldMs: Double? = null // host lock: 2D->3D's hold as last measured
-        /** 2D->3D frame interpolation shows each stereo pair this much later than it arrives (ms; Godot sets it). */
+        /** Interpolation on the picture layer shows each frame this much later than it arrives (ms; Godot sets it). */
         @Volatile var pairDelayMs = 0.0
         @Volatile var pairDelaySet = false // from then on the delay follows it even before a hold was measured
         var maskLatencyMs = 0.0 // GL thread: capture -> mask on the layer, smoothed
@@ -991,7 +992,7 @@ internal class MpvVideoBridge(
     fun setPairDelay(id: Int, ms: Double): Boolean {
         if (!ms.isFinite() || ms !in 0.0..500.0) return false
         val session = sessions[id] ?: return false
-        if (!session.depth) return false
+        if (!session.depth && (session.host.layer || session.alpha)) return false
         session.pairDelayMs = ms; session.pairDelaySet = true
         return true
     }
@@ -1554,10 +1555,10 @@ internal class MpvVideoBridge(
                         val depthDelay = if (session.depth) session.depthModel?.audioDelayMs else null
                         if (depthDelay != null) session.depthHoldMs = depthDelay
                         val depthHold = session.depthHoldMs
-                        // Frame interpolation shows each frame later too, by the copy's own steady delay; 2D->3D's
-                        // pairs by the delay Godot paces them with, on top of their hold.
+                        // Godot paces the picture layer (tone-mapped frames or stereo pairs). Only
+                        // stereo pairs also wait for a depth map. The decoder copy has its own delay.
                         val delay = if (session.layerAlpha) Math.round(session.host.frames?.holdMs ?: 0.0) / 1000.0
-                            else if (session.depth && (depthHold != null || session.pairDelaySet)) Math.round((depthHold ?: 0.0) + session.pairDelayMs) / 1000.0
+                            else if (session.pairDelaySet || (session.depth && depthHold != null)) Math.round((depthHold ?: 0.0) + session.pairDelayMs) / 1000.0
                             else if (session.depth) session.host.pipelineAudioDelay
                             else Math.round(session.host.copy?.holdMs ?: 0.0) / 1000.0
                         val step = if (session.depth) 0.008 else 0.02
@@ -2098,7 +2099,8 @@ internal class MpvVideoBridge(
     }
     /** The held color's native stereo pair: the fill warp, or edge stretching. */
     private fun stereoPair(session: Session, token: Long): Int =
-        if (depthStretch) RenderBridgeNative.stretch(session.renderer, token, session.depthShift, session.depthConvergence)
+        if (depthStretch) RenderBridgeNative.stretch(session.renderer, token, session.depthShift, session.depthConvergence,
+            VideoDepthProfiles.allowStretch650(depthLayerPlatform, session.depthSpec.threads))
         else RenderBridgeNative.warp(session.renderer, token, session.depthShift, session.depthConvergence)
     private fun preparePortrait(session: Session, pair: JSONObject) {
         val token = pair.getLong("slot_token")

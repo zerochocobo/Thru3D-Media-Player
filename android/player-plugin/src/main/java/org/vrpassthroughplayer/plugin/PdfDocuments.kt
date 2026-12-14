@@ -12,9 +12,11 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
     private val emit: (Int, String) -> Unit) : Closeable {
     interface Renderer : Closeable {
         val pages: Int
+        val komga: KomgaPlace? get() = null
         val sourceIdentity: JSONObject get() = JSONObject()
         fun validate() {}
         fun render(page: Int, edge: Int): File
+        fun renderReading(page: Int, edge: Int, request: CloudCancellation?) = render(page, edge)
     }
     private class Session(val uri: String, var references: Int = 1, var renderer: Renderer? = null,
         val cancellation: CloudCancellation = CloudCancellation())
@@ -33,6 +35,7 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
             if (!alive(key, session)) return@execute
             val result = try {
                 require(if (uri.startsWith("smb://")) PdfSmbSource.supported(uri)
+                    else if (uri.startsWith("medialib://")) runCatching { KomgaUri.parse(uri, true) }.isSuccess
                     else URI(uri).scheme in setOf("file", "content", "cloud", "usb")) { "PDF_UNAVAILABLE" }
                 val hint = if (identity.length <= 16384) runCatching { JSONObject(identity) }.getOrDefault(JSONObject()) else JSONObject()
                 val renderer = openRenderer(uri, session.cancellation, hint)
@@ -73,7 +76,7 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
     }
 
     /** Call only from an image IO worker, never the Godot or Android UI thread. */
-    fun resolve(uri: String, edge: Int, cancelled: () -> Boolean = { false }): String {
+    fun resolve(uri: String, edge: Int, request: CloudCancellation? = null, cancelled: () -> Boolean = { false }): String {
         val value = URI(uri)
         require(value.scheme == "pdfpage" && value.rawQuery == null && value.rawFragment == null) { "PDF_UNAVAILABLE" }
         val key = value.host ?: error("PDF_UNAVAILABLE")
@@ -87,10 +90,15 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
                 if (!alive(key, session) || cancelled()) throw InterruptedException()
                 val renderer = session.renderer ?: error("PDF_UNAVAILABLE")
                 require(page in 0 until renderer.pages) { "PDF_UNAVAILABLE" }
-                renderer.render(page, edge.coerceIn(256, 3072)).toURI().toString()
+                renderer.renderReading(page, edge.coerceIn(256, 3072), request).toURI().toString()
             }
         }
         return future.get()
+    }
+
+    fun progress(key: String, page: Int): KomgaPlace? = synchronized(lock) {
+        val renderer = sessions[key]?.renderer ?: return null
+        renderer.komga?.takeIf { page in 1..renderer.pages }
     }
 
     fun validate(uri: String) {
@@ -117,6 +125,7 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
 
     companion object {
         fun safeError(error: Exception): String = when {
+            error is MediaServerFailure -> error.code
             error.message in setOf("PDF_CACHE_FULL", "PDF_NETWORK_UNAVAILABLE", "PDF_PAGE_LIMIT", "PDF_NOT_SEEKABLE", "PDF_PASSWORD_UNSUPPORTED") -> error.message!!
             error is CloudFailure && error.reason == "cloud_location_expired" -> "PDF_LOCATION_EXPIRED"
             error is CloudFailure || error is PlaybackFailureException -> "PDF_NETWORK_UNAVAILABLE"

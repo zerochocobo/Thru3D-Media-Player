@@ -184,6 +184,9 @@ const SUBTITLE_BROWSE := 289
 const SUBTITLE_LISTENING := 22300
 const SUBTITLE_NARRATION := 22301
 const SUBTITLE_DETAIL_CLOSE := 22302
+const SUBTITLE_COMMON := 22303
+const SUBTITLE_PLACEMENT := 22304
+const SUBTITLE_COLORS := 22305
 const SUBTITLE_MAIN_WIDTH := 0.44
 const SUBTITLE_DETAIL_WIDTH := 1.10 - SUBTITLE_MAIN_WIDTH
 const SUBTITLE_DETAIL_X := (SUBTITLE_MAIN_WIDTH + SUBTITLE_DETAIL_WIDTH) / 2
@@ -558,6 +561,7 @@ var _depth_busy: MeshInstance3D
 var _subtitle_open := false
 var _subtitle_detail := ""
 var _subtitle_last_detail := ""
+var _subtitle_section := SUBTITLE_COMMON # 0 folds all three sections until the source changes.
 var _listening_detail_label: Label3D
 ## Older callers address the appearance column by its former disclosure flag.
 var _subtitle_appearance_open: bool:
@@ -704,7 +708,7 @@ func has_expanded_library() -> bool:
 	return is_instance_valid(expanded_library) and expanded_library.get_parent() == self and expanded_library.visible and visible
 
 func _controls_pointer_capture() -> bool:
-	return not choices.capture.is_empty() or not bookmarks.capture.is_empty() or not _seek_hand.is_empty() or not _volume_hand.is_empty() \
+	return footer_captured() or not choices.capture.is_empty() or not bookmarks.capture.is_empty() or not _seek_hand.is_empty() or not _volume_hand.is_empty() \
 		or not _depth_hand.is_empty() or not _adjust_hand.is_empty() or not _track_drag.is_empty()
 
 func ray_hit(origin: Vector3, direction: Vector3) -> Dictionary:
@@ -1043,6 +1047,7 @@ func _draw_menu() -> void:
 	if not _state.get("has_video", false) or _subtitle_source != str(_state.get("source_uri", "")):
 		_subtitle_open = false
 		_set_subtitle_detail("")
+		_subtitle_section = SUBTITLE_COMMON
 		_subtitle_offset = 0
 		_subtitle_files_open = false; _subtitle_files_offset = 0
 	_subtitle_source = str(_state.get("source_uri", ""))
@@ -1464,11 +1469,12 @@ func _draw_audio() -> void:
 		var target := AUDIO_ROW + index
 		_audio_ids[target] = int(track.value)
 		var title := I18n.t(str(track.label))
-		_button(target, _fit_title(title, "", 0.78, TEXT_BODY), Vector2(0, y), Vector2(0.92, 0.065))
+		var suffix := str(track.get("suffix", ""))
+		_button(target, _fit_title(title, suffix, 0.78, TEXT_BODY), Vector2(0, y), Vector2(0.92, 0.065))
 		var button: Dictionary = _buttons.back()
 		var label: Label3D = button.node.get_child(0)
 		set_label_size(label, TEXT_BODY); label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; label.position.x = -0.42
-		_tips[target] = title
+		_tips[target] = title + suffix
 		if int(track.value) == int(_state.get("audio_track_id", -1)):
 			button.base_color = SELECTED
 			_icon("check", Vector3(0.414, 0, 0.004), 0.029, ACCENT, button.node)
@@ -1544,7 +1550,6 @@ func _subtitle_groups() -> Array:
 func _subtitle_controls() -> Array:
 	var group := _subtitle_detail_group()
 	var listening: bool = _state.get("listening_enabled", false)
-	var pgs := not listening and _subtitle_tracks().any(func(track): return int(track.id) == int(_state.get("subtitle_track", 0)) and str(track.get("codec", "")) in ["hdmv_pgs_subtitle", "dvd_subtitle"])
 	var rows: Array = []
 	if group == "listening": return Listening.rows(_state)
 	if group == "narration" and NarrationSettings.FEATURE_ENABLED:
@@ -1564,8 +1569,10 @@ func _subtitle_controls() -> Array:
 			if _narration_on() and row.field.key == clone_after and _state.get("narration_voice_kind", "preset") == "custom" and _state.get("narration_clone_supported", false): rows.append({"clone_actions": true})
 		return rows
 	if group != "appearance": return rows
-	if not _state.get("listening_enabled", false):
-		var secondary: bool = _state.get("subtitle_edit_secondary", false)
+	var secondary: bool = _state.get("subtitle_edit_secondary", false)
+	var selected := int(_state.get("secondary_subtitle_track" if secondary else "subtitle_track", 0))
+	var pgs := not listening and _subtitle_tracks().any(func(track): return int(track.id) == selected and str(track.get("codec", "")) in ["hdmv_pgs_subtitle", "dvd_subtitle"])
+	if not listening:
 		var sync := SubtitleTiming.slider_row(float(_state.get("secondary_subtitle_delay" if secondary else "subtitle_delay", 0.0)), str(_state.get("source_uri", "")), str(_state.get("secondary_subtitle_timing_key" if secondary else "subtitle_timing_key", "")))
 		if secondary: sync.key = "secondary_subtitle_delay"
 		rows.append({"title": "Subtitle sync", "field": sync})
@@ -1588,18 +1595,85 @@ func _subtitle_controls() -> Array:
 	elif not _state.get("subtitle_below_screen", false):
 		rows.append({"title": "Vertical position", "field": {"key": "subtitle_flat_position", "value": _state.get("subtitle_flat_position", 0.0), "slider": true, "span": Vector3(0, 100, 1), "unit": "%", "reset_value": 0.0}})
 	rows.append({"title": "Subtitle size", "field": SubtitleStyle.size_row(float(_state.get("subtitle_size", 100.0)))})
-	rows.append({"title": "Subtitle transparency", "field": SubtitleStyle.transparency_row(float(_state.get("subtitle_transparency", 0.0)))})
 	if pgs:
 		rows.append({"title": "PGS tint", "field": SubtitleStyle.pgs_row(_state.get("subtitle_pgs_tint", SubtitleStyle.PGS_DEFAULT))})
 	else:
 		rows.append({"title": "Subtitle color style", "field": SubtitleStyle.style_row(_state.get("subtitle_style", SubtitleStyle.DEFAULT))})
 		rows.append({"title": "Text subtitle backdrop", "field": SubtitleStyle.backdrop_row(bool(_state.get("subtitle_backdrop", false)))})
 		rows.append({"title": "Subtitle display", "field": SubtitleStyle.line_row(_state.get("subtitle_line", 0))})
+	rows.append({"title": "Subtitle transparency", "field": SubtitleStyle.transparency_row(float(_state.get("subtitle_transparency", 0.0)))})
 	var encoding: Dictionary = _state.get("subtitle_encoding_row", {})
-	if not listening and not encoding.is_empty(): rows.append({"title": "Subtitle encoding", "field": encoding})
+	if not listening and not pgs and not encoding.is_empty(): rows.append({"title": "Subtitle encoding", "field": encoding})
 	if _state.get("subtitle_below_available", false):
 		rows.append({"title": "Below-screen subtitles", "field": {"key": "subtitle_below_screen", "value": bool(_state.get("subtitle_below_screen", false)), "switch": true, "choices": [], "hint": "Below-screen subtitles"}})
 	return rows
+
+## Arrange the controls already allowed for this track. Every field belongs to
+## exactly one section, including controls that only exist on some platforms.
+func _subtitle_section_rows(controls: Array) -> Array:
+	var common := []
+	var placement := []
+	var colors := []
+	var fields := {}
+	for row in controls:
+		var key: String = row.field.key
+		fields[key] = row.field.value
+		match key:
+			"subtitle_eye", "subtitle_pop_out", "subtitle_below_screen", "subtitle_flat_position", \
+			"subtitle_follow_view", "subtitle_direction", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_distance":
+				placement.append(row)
+			"subtitle_style", "subtitle_pgs_tint", "subtitle_backdrop", "subtitle_transparency":
+				colors.append(row)
+			_: common.append(row)
+
+	var positions := []
+	var short_position := ""
+	if fields.has("subtitle_follow_view"):
+		positions.append("Follow view" if fields.subtitle_follow_view else "Fixed position")
+		if fields.has("subtitle_distance"): positions.append("%.1f m" % fields.subtitle_distance)
+		short_position = positions.back()
+	elif fields.has("subtitle_eye"):
+		positions.append(SubtitleDepth.EYES[fields.subtitle_eye])
+		if fields.has("subtitle_pop_out"): positions.append(I18n.t("Pop-out %d%%") % fields.subtitle_pop_out)
+		short_position = positions.back()
+	elif fields.has("subtitle_flat_position"):
+		positions.append("%d%%" % fields.subtitle_flat_position)
+	elif fields.get("subtitle_below_screen", false):
+		positions.append("Below-screen subtitles")
+		short_position = "Below screen"
+
+	var appearance := []
+	var short_color := ""
+	if fields.has("subtitle_pgs_tint"):
+		for preset in SubtitleStyle.PGS_PRESETS:
+			if preset.value == fields.subtitle_pgs_tint: appearance.append(preset.label)
+		short_color = appearance[0]
+		appearance.append(I18n.t("Transparency %d%%") % fields.subtitle_transparency)
+	else:
+		appearance.append(SubtitleStyle.colors(fields.subtitle_style).hint)
+		short_color = "Backdrop on" if fields.subtitle_backdrop else "Backdrop off"
+		appearance.append(short_color)
+
+	var quick := []
+	var short_quick := "%d%%" % fields.subtitle_size
+	for key in ["subtitle_delay", "secondary_subtitle_delay"]:
+		if fields.has(key):
+			quick.append(I18n.t("Sync %.1f s") % fields[key])
+			short_quick = "%.1f s · " % fields[key] + short_quick
+	quick.append(I18n.t("Size %d%%") % fields.subtitle_size)
+
+	var rows := []
+	var place_title := "Position & depth" if fields.has("subtitle_eye") or fields.has("subtitle_follow_view") else "Subtitle position"
+	var color_title := "Color & transparency" if fields.has("subtitle_pgs_tint") else "Color & backdrop"
+	_append_subtitle_section(rows, SUBTITLE_COMMON, "Quick adjustments", "adjust", quick, short_quick, common)
+	_append_subtitle_section(rows, SUBTITLE_PLACEMENT, place_title, "move", positions, short_position, placement)
+	_append_subtitle_section(rows, SUBTITLE_COLORS, color_title, "image", appearance, short_color, colors)
+	return rows
+
+func _append_subtitle_section(rows: Array, target: int, title: String, icon: String, preview: Array, brief: String, controls: Array) -> void:
+	if controls.is_empty(): return
+	rows.append({"section": target, "title": title, "icon": icon, "preview": preview, "brief": brief})
+	if target == _subtitle_section: rows.append_array(controls)
 
 func video_text_subtitle(track: Dictionary) -> bool:
 	return str(track.get("codec", "")) in ["subrip", "ass", "ssa", "webvtt", "mov_text", "text", "sami", "microdvd", "subviewer", "ttml"]
@@ -1617,6 +1691,7 @@ func _draw_subtitles() -> void:
 	if not _subtitle_detail_group().is_empty() and not groups.any(func(group): return group.group == _subtitle_detail_group() and group.enabled):
 		_set_subtitle_detail("")
 	var rows := _subtitle_controls()
+	if _subtitle_appearance_open: rows = _subtitle_section_rows(rows)
 	var scrolling := tracks.size() > SUBTITLE_ROWS
 	var other_subtitles := _has_other_subtitles()
 	var files_error: bool = not str(_state.get("subtitle_file_error", "")).is_empty()
@@ -1775,6 +1850,10 @@ func _draw_subtitle_details(rows: Array, top: float, height: float) -> void:
 	var y := top - 0.13
 	for row in rows:
 		var pitch := _subtitle_detail_row_height(row)
+		if row.has("section"):
+			_group_header(row.section, row.title, row.section == _subtitle_section, y, row.icon, row.preview, 0.59, row.brief)
+			y -= pitch
+			continue
 		if row.get("listening_detail", false):
 			_listening_detail_label = _label("", Vector3(-0.285, y, 0.004), TEXT_AUX)
 			_listening_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -2310,7 +2389,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 			return expanded_library.press_pointer(hand, origin, direction, tracked)
 		var controls_hit := super.ray_hit(origin, direction) if tracked else {}
 		# Keep transport and timeline available; opening another popup folds the browser away.
-		if not controls_hit.is_empty() and int(controls_hit.target) not in [NONE, 100, 101, 102, 103, 107, 108, SEEK, FOLLOW, TEMP_PASSTHROUGH, SPACE_LOCK, WATCH]:
+		if not controls_hit.is_empty() and int(controls_hit.target) not in [NONE, 100, 101, 102, 103, 107, 108, SEEK, EYE_SWITCH, FOLLOW, TEMP_PASSTHROUGH, SPACE_LOCK, WATCH]:
 			expanded_library.dismiss()
 	if not _track_drag.is_empty(): return true
 	var held_by: String = choices.capture.get("hand", "")
@@ -2458,7 +2537,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		_set_volume_at(float(point.y))
 
 func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _tracked: bool) -> void:
-	app_actions.release(hand)
+	_release_footer(hand, _origin, _direction, _tracked)
 	if _choice_hold.get("hand", "") == hand:
 		_choice_hold.clear(); _sync_adjust_clear()
 	if _track_drag.get("hand") == hand:
@@ -3113,26 +3192,29 @@ func _alpha_group_header(y: float) -> void:
 	_group_header(ALPHA_GROUP, "AI portrait passthrough (Alpha)", _alpha_expanded, y)
 
 ## A row that folds the settings beneath it.
-func _group_header(target: int, title: String, expanded: bool, y: float, icon: String = "", preview_keys: Array = []) -> void:
+func _group_header(target: int, title: String, expanded: bool, y: float, icon: String = "", preview_keys: Array = [], width: float = 1.02, brief: String = "") -> void:
 	_group_headers.append(target)
-	_button(target, "", Vector2(0, y), Vector2(1.02, 0.06))
+	var edge := width / 2
+	_button(target, "", Vector2(0, y), Vector2(width, 0.06))
 	var node: MeshInstance3D = _buttons.back().node
-	var caption := _label(I18n.t(title), Vector3(-0.50, 0, 0.004), TEXT_BODY, node)
+	var caption := _label(I18n.t(title), Vector3(0.01 - edge, 0, 0.004), TEXT_BODY, node)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	if not icon.is_empty():
-		caption.position.x = -0.437
+		caption.position.x = 0.073 - edge
 		caption.font = ui_bold_font()
-		_icon(icon, Vector3(-0.478, 0, 0.004), 0.036, ACCENT if expanded else MUTED, node)
+		_icon(icon, Vector3(0.032 - edge, 0, 0.004), 0.036, ACCENT if expanded else MUTED, node)
 		if expanded: caption.modulate = ACCENT
 	if not expanded and not preview_keys.is_empty():
 		var options := PackedStringArray()
 		for key in preview_keys: options.append(I18n.t(key))
-		var right := 0.435
+		var right := edge - 0.075
 		var available := right - _caption_box(caption, CAPTION_GROW).end.x - 0.025
-		var preview := _label(_fit_title(" · ".join(options), "", available, TEXT_AUX), Vector3(right, 0, 0.004), TEXT_AUX, node)
+		var summary := " · ".join(options)
+		if not brief.is_empty() and text_width(summary, TEXT_AUX) > available: summary = I18n.t(brief)
+		var preview := _label(_fit_title(summary, "", available, TEXT_AUX), Vector3(right, 0, 0.004), TEXT_AUX, node)
 		preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		preview.modulate = MUTED
-	_icon("chevron_down" if expanded else "next", Vector3(0.475, 0, 0.004), 0.034, MUTED, node)
+	_icon("chevron_down" if expanded else "next", Vector3(edge - 0.035, 0, 0.004), 0.034, MUTED, node)
 
 ## Settings tiles drawn with a choice field keep their value label empty: the field shows the value.
 func _choice_tile(target: int) -> bool:
@@ -3566,6 +3648,10 @@ func _activate(target: int) -> void:
 			setting_requested.emit("subtitle_auto_load", not bool(_state.get("subtitle_auto_load", true)))
 			refresh()
 			return
+		if _subtitle_appearance_open and target in _group_headers:
+			choices.reset()
+			_subtitle_section = 0 if _subtitle_section == target else target
+			refresh(); return
 		if target in [SUBTITLE_LISTENING, SUBTITLE_NARRATION, SUBTITLE_APPEARANCE, SUBTITLE_DETAIL_CLOSE]:
 			var group: String = {SUBTITLE_LISTENING: "listening", SUBTITLE_NARRATION: "narration", SUBTITLE_APPEARANCE: "appearance", SUBTITLE_DETAIL_CLOSE: ""}[target]
 			if not group.is_empty() and not _subtitle_groups().any(func(item): return item.group == group and item.enabled): return

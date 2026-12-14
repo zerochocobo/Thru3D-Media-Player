@@ -43,7 +43,13 @@ func run() -> void:
 	check(Page.bitrate(1000000000, 1000) == "8.0 Mbps" and Page.bitrate(100000, 10) == "80 kbps" and Page.bitrate(10, 0) == "", "Average bitrate")
 	check(Page.frame_rate(23.976024) == "23.976 fps (24000/1001)" and Page.frame_rate(29.97003) == "29.97 fps (30000/1001)" and Page.frame_rate(25.0) == "25 fps"
 		and Page.frame_rate(29.9) == "29.9 fps" and Page.frame_rate(24.96) == "24.96 fps" and Page.frame_rate(0.0) == "" and Page.frame_rate(NAN) == "", "Info page: the exact rate, and its broadcast fraction")
-	check(Page.channels(6) == "5.1" and Page.channels(3) == "3 channels" and Page.channels(0) == "", "Channel layouts")
+	check(Page.channels(6) == "6 channels" and Page.channels(8) == "8 channels" and Page.channels(0) == "", "No invented speaker roles")
+	check(Page.channels(8, "7.1") == "7.1" and Page.channels(6, "5.1(side)") == "5.1 (side)" and Page.channels(8, "7.1(wide)") == "7.1 (wide)", "Known speaker layouts")
+	check(Page.channels(6, "7.1") == "6 channels" and Page.channels(4, "ambisonic 1") == "4 channels", "Conflicting or unknown layouts keep the count")
+	check(Page.audio_path({"audio_input_layout": "stereo", "audio_output_layout": "stereo"}) == "2.0", "No redundant stereo arrow")
+	check(Page.audio_path({"audio_output_layout": "stereo"}, {"channels": 6, "layout_supported": false}) == "6 channels · Unavailable", "Rejected layout has no implied output")
+	check(Page.audio_summary({"audio_input_layout": "7.1", "audio_output_layout": "stereo", "audio_channels": 8, "audio_output_channels": 2,
+		"audio_codec": "pcm_s24le", "audio_samplerate": 48000}) == "LPCM · 7.1 → Stereo audio · 48 kHz", "Music uses the same live audio format")
 
 	check(Page.place("file:///storage/emulated/0/Movies/VR/a%20b.mp4") == "Local files / Movies / VR", "Local folders under the storage root")
 	check(Page.place("smb://user:secret@nas/share/films/a.mkv") == "nas / share / films", "Never the user name or password")
@@ -54,8 +60,8 @@ func run() -> void:
 
 	var details := {"video_stream": {"codec": "hevc", "width": "7680", "height": "3840", "fps": "59.940", "profile": "Main 10"},
 		"codec": "hevc (H.265 / HEVC)", "hwdec_current": "mediacodec", "color_transfer": "pq", "file_size": "1000000000", "audio_track_id": "2",
-		"audio_channels": "2", "audio_samplerate": "48000",
-		"audio_tracks": [{"id": 1, "language": "jpn", "codec": "aac", "channels": 2, "samplerate": 48000},
+		"audio_channels": "6", "audio_samplerate": "48000", "audio_input_layout": "5.1", "audio_output_layout": "stereo", "audio_output_channels": "2",
+		"audio_tracks": [{"id": 1, "language": "jpn", "codec": "aac", "layout": "stereo", "channels": 2, "samplerate": 48000},
 			{"id": 2, "language": "eng", "title": "Director\u0001s cut\n", "codec": "eac3", "channels": 6, "samplerate": 48000}, "junk", null],
 		"subtitle_tracks": [{"id": 3, "language": "chi", "codec": "subrip", "external": true}, {"id": 4, "language": "", "codec": "hdmv_pgs_subtitle"}]}
 	var state := {"title": "Alps.mp4", "source_uri": "file:///sdcard/Movies/VR/Alps.mp4", "media_details": details, "duration_ms": 1000000,
@@ -67,7 +73,7 @@ func run() -> void:
 	check(found.get("Dynamic range") == "HDR10" and found.get("Average bitrate") == "8.0 Mbps" and found.get("Stereo") == "Side by side 3D · VR180", "Colour, bitrate, layout")
 	check(found.get("Position") == "1:01 / 16:40" and found.get("Decoding") == "Hardware decoding", "Now playing card")
 	check(page.place == "Local files / Movies / VR" and found.get("Format") == "MP4", "Where and what")
-	check(lines(page, "Audio") == ["Japanese · AAC · 2.0 · 48 kHz", "Director s cut · English · E-AC-3 · 5.1 · 48 kHz*"], "Audio tracks: odd entries skipped, title cleaned, current marked")
+	check(lines(page, "Audio") == ["Japanese · AAC · 2.0 · 48 kHz", "Director s cut · English · E-AC-3 · 5.1 → Stereo audio · 48 kHz*"], "Only the active track shows actual output")
 	check(lines(page, "Subtitles") == ["Chinese · SRT · External*", "Track 4 · PGS · Embedded"], "Subtitle tracks")
 	check(not MediaPage_key_changes(state), "The page's key ignores the moving position")
 
@@ -75,6 +81,8 @@ func run() -> void:
 	for id in range(1, 12): many.append({"id": id, "codec": "aac"})
 	page = Page.video_page({"media_details": {"audio_tracks": many}})
 	check(lines(page, "Audio").size() == Page.TRACKS + 1 and lines(page, "Audio").back() == "5 more", "Long track lists are counted")
+	page = Page.video_page({"media_details": {"audio_tracks": many, "audio_track_id": "9", "audio_input_layout": "7.1", "audio_output_layout": "stereo"}})
+	check(lines(page, "Audio").has("Track 9 · AAC · 7.1 → Stereo audio*") and lines(page, "Audio").back() == "5 more", "Active track remains visible in a long list")
 
 	for broken in [{}, {"media_details": "x"}, {"media_details": {"video_stream": [], "audio_tracks": {}, "subtitle_tracks": 5, "file_size": "lots"}},
 		{"media_details": {"video_stream": {"width": null, "fps": "nan?"}}, "shown_picture": {"size": ["a"]}, "duration_ms": "x", "geometry": 99},

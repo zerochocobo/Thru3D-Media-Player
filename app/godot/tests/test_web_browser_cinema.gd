@@ -183,9 +183,17 @@ func _run() -> void:
 	platform.browser.windows[1].playing = true
 	browser.next_poll = 0; browser.tick()
 	check(not main._ambient_audio_free(), "Playback in the other window silences the room")
+	check(main._cinema_screen_page() == host and not main._cinema_projecting(host),
+		"Playing a floating page does not light the projector behind an idle screen page")
+	platform.browser.windows[0].playing = true
+	browser.next_poll = 0; browser.tick()
+	check(main._cinema_projecting(main._cinema_screen_page()), "Playback on the large screen lights the projector")
+	platform.browser.windows[0].playing = false
+	browser.next_poll = 0; browser.tick()
 	browser.focus_window(2); browser.focus_window(1)
 	check(not main._ambient_audio_free(), "Focusing the idle window does not let room audio in between polls")
 	browser.set_scene_suspended(true)
+	check(main._cinema_screen_page() == null, "A suspended page releases the projection screen")
 	check(not main._ambient_audio_free(), "Picking a scene keeps the playing page's audio priority")
 	platform.browser.playing = false
 	platform.browser.windows[1].playing = false

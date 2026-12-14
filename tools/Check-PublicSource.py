@@ -59,6 +59,10 @@ def check_files(files):
                     errors.append(f'{name}: non-fixture model host')
         if name.startswith('tools/media/fnos-lan/'):
             errors.append(f'{name}: excluded private FNOS LAN relay configuration')
+        if name.startswith(('app/godot/backgrounds/previews/halls/', 'app/godot/environments/cinema_materials/',
+                            'app/godot/environments/scope_cinema/', 'app/godot/environments/studio_cinema/',
+                            'app/godot/environments/vhs_cinema/')):
+            errors.append(f'{name}: excluded generated cinema assets')
         if name.startswith('media-source/') or name == 'app/godot/data/experience.dat' or (name.startswith(('app/godot/environments/magic_cottage/', 'app/godot/environments/beach_v3/', 'app/godot/environments/layered_beach/')) and path.suffix not in {'.gd', '.gdshader', '.gdshaderinc', '.uid'}):
             errors.append(f'{name}: excluded scene or experience payload')
         if name.startswith('app/godot/environments/christmas_cabin/') and path.name != 'room.tscn' and path.suffix not in {'.gd', '.gdshader', '.uid'}:

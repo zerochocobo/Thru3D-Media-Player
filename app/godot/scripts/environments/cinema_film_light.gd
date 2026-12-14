@@ -37,6 +37,8 @@ var samples := 0
 var failures := 0
 var path := ""
 var enabled := true
+## Positive only for lightweight room reflections. Never allocate an eye-buffer capture there.
+var layer_only_interval_ms := 0
 var _generation := 0
 
 var _target: Array[Color] = [Color.BLACK, Color.BLACK, Color.BLACK]
@@ -89,7 +91,8 @@ func snapshot() -> Dictionary:
 func _sample(video: Node, picture_fraction: float) -> void:
 	var pair: Dictionary = video.media.last_pair
 	var layer: bool = video._binding.layer
-	_next_ms = Time.get_ticks_msec() + (LAYER_INTERVAL_MS if layer else EYE_BUFFER_INTERVAL_MS)
+	if layer_only_interval_ms>0 and not layer: return
+	_next_ms = Time.get_ticks_msec() + (layer_only_interval_ms if layer_only_interval_ms>0 else (LAYER_INTERVAL_MS if layer else EYE_BUFFER_INTERVAL_MS))
 	# A paused frame does not change: keep its colours without copying again.
 	if int(pair.get("pts_us", -1)) == _last_pts: return
 	_busy = true
@@ -101,6 +104,11 @@ func _sample(video: Node, picture_fraction: float) -> void:
 	if generation != _generation or not enabled: return
 	if image == null or image.is_empty():
 		failures += 1
+		if layer_only_interval_ms>0:
+			# Protected/unsupported buffers may never yield pixels. Let the
+			# last colour fade away and keep failed requests off the hot path.
+			_target = [IDLE_GLOW,IDLE_GLOW,IDLE_GLOW]
+			_next_ms = Time.get_ticks_msec()+3000
 		return
 	_last_pts = int(pair.get("pts_us", -1))
 	path = "layer" if layer else "eye_buffer"

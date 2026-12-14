@@ -10,6 +10,7 @@ import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLExt
 import android.opengl.EGLSurface
+import android.opengl.GLES30
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -97,7 +98,42 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
     // Frame interpolation (copy thread). A frame's place in time is its media timestamp; [offsetNs] carries
     // that to the clock the display's refreshes are on, following the frames' arrivals slowly, so the
     // picture's moment at each refresh does not inherit the jitter of single arrivals.
-    private class Timed(val image: Image, val sequence: Long, val pts: Long, val arrivedNs: Long)
+    private class Timed(val image: Image, val sequence: Long, val pts: Long, val arrivedNs: Long) {
+        var readFence = 0L
+    }
+    @Volatile private var pendingReads = 0L
+    @Volatile private var finishFallbacks = 0L
+
+    // The surface's swap fence protects the output. Image.close() independently lets the
+    // decoder overwrite the input, even if a queued estimate or draw still samples it.
+    // All reads use this thread's context, so only the last fence per image is needed.
+    private fun markRead(frame: Timed) {
+        if (context == EGL14.EGL_NO_CONTEXT || window == EGL14.EGL_NO_SURFACE) return
+        if (frame.readFence != 0L) GLES30.glDeleteSync(frame.readFence)
+        frame.readFence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        if (frame.readFence == 0L) { finishFallbacks++; GLES30.glFinish() }
+    }
+
+    private fun finishRead(frame: Timed) {
+        val fence = frame.readFence
+        if (fence == 0L) return
+        var status = GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 0L)
+        if (status == GLES30.GL_TIMEOUT_EXPIRED) {
+            pendingReads++
+            status = GLES30.glClientWaitSync(fence, 0, 50_000_000L)
+        }
+        if (status != GLES30.GL_ALREADY_SIGNALED && status != GLES30.GL_CONDITION_SATISFIED) {
+            finishFallbacks++
+            GLES30.glFinish()
+        }
+        GLES30.glDeleteSync(fence)
+        frame.readFence = 0L
+    }
+
+    private fun retire(frame: Timed) {
+        finishRead(frame)
+        runCatching { frame.image.close() }
+    }
     private val waiting = ArrayList<Timed>() // oldest first: the pair on show, then what arrived since
     private var lastPts = Long.MIN_VALUE
     private var offsetNs = 0.0
@@ -254,14 +290,18 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         // A pause or a stall moves every arrival after it: start from there rather than catch up.
         offsetNs = if (Math.abs(observed - offsetNs) > OFFSET_RESET_NS) observed else offsetNs + (observed - offsetNs) * OFFSET_FOLLOW
         val before = waiting.last()
-        waiting.add(Timed(image, sequence, pts, now))
+        val next = Timed(image, sequence, pts, now)
+        waiting.add(next)
         // The pair's motion now, so its first refresh finds it done.
         runCatching {
             val a = before.image.hardwareBuffer; val b = image.hardwareBuffer
             try {
                 if (a != null && b != null && context != EGL14.EGL_NO_CONTEXT && window != EGL14.EGL_NO_SURFACE &&
                     !VideoLayerNative.interpEstimate(a, b, before.sequence, sequence, w, h, image.width, image.height)) unsupported = true
-            } finally { a?.close(); b?.close() }
+            } finally {
+                markRead(before); markRead(next)
+                a?.close(); b?.close()
+            }
         }
         if (!ticking) { ticking = true; handler.post(tick) }
         return true
@@ -271,7 +311,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         interpolationDelayNs = 0L
         if (waiting.isEmpty()) return
         handler.removeCallbacks(tick); ticking = false
-        for (frame in waiting) runCatching { frame.image.close() }
+        for (frame in waiting) retire(frame)
         waiting.clear()
     }
 
@@ -286,6 +326,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
             // Nothing to pace by: the newest frame as it is, and the next frames draw at once.
             val newest = waiting.removeAt(waiting.size - 1)
             stopInterpolation()
+            finishRead(newest)
             draw(Held(newest.image, newest.sequence, SystemClock.uptimeMillis()))
             return
         }
@@ -293,17 +334,20 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         val latch = latchAfter(now, pace[0], period, pace[2])
         val rate = speed.takeIf { it > 0.0 } ?: 1.0
         val moment = ((latch - interpolationDelayNs - offsetNs) * rate).toLong()
-        while (waiting.size >= 2 && moment >= waiting[1].pts) runCatching { waiting.removeAt(0).image.close() }
+        while (waiting.size >= 2 && moment >= waiting[1].pts) retire(waiting.removeAt(0))
         val first = waiting[0]
         val second = waiting.getOrNull(1)
         val phase = if (second == null) 0f else phaseBetween(moment, first.pts, second.pts)
         try {
             if (phase > 0f && phase < 1f && second != null) {
-                render(first.image, first.sequence, second.image, second.sequence, phase)
+                try { render(first.image, first.sequence, second.image, second.sequence, phase) }
+                finally { markRead(first); markRead(second) }
                 shownSequence = first.sequence; shownPhase = phase
             } else {
                 val frame = if (phase >= 1f && second != null) second else first
-                if (shownSequence != frame.sequence || shownPhase != 0f || lookChanged()) render(frame.image, frame.sequence)
+                if (shownSequence != frame.sequence || shownPhase != 0f || lookChanged()) {
+                    try { render(frame.image, frame.sequence) } finally { markRead(frame) }
+                }
                 shownSequence = frame.sequence; shownPhase = 0f
             }
         } catch (failure: Throwable) {
@@ -596,6 +640,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         .put("interpolating", interpolationDelayNs > 0L).put("interpolation_delay_ms", interpolationDelayNs / 1e6)
         .put("output_frames", outputFrames.total).put("between", outputFrames.between).put("sample_ms", SystemClock.elapsedRealtime())
         .put("late", late.get()).put("interpolation_unsupported", unsupported).put("interpolation_overloaded", overloaded)
+        .put("pending_reads", pendingReads).put("finish_fallbacks", finishFallbacks)
         .put("anime4k", anime4kDrawn != null).put("anime4k_hdr", anime4kHdr).put("anime4k_overloaded", anime4kOverloaded)
         .put("anime4k_refused", VideoLayerNative.anime4kRefused())
         .put("estimate_gpu_ms", interpolationGpuMs[0]).put("between_gpu_ms", interpolationGpuMs[1])

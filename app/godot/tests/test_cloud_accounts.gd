@@ -38,6 +38,35 @@ func _run() -> void:
 		check(menu.account_panel.provider_name("123_open") != "123_open", "123 localized name: " + language)
 	menu.account_panel.close()
 	menu._activate(Menu.NAV_BASE + Menu.Section.CLOUD)
+	var quark := {"id": "/quark", "title": "Movies", "provider": "quark_open", "container": true}
+	platform.answer([quark, {"id": "/another", "title": "Baidu", "provider": "baidu", "container": true}])
+	check(menu.rows[0].get("hover_tip") == Menu.AccountPanel.QUARK_SPEED_NOTICE, "Bound Quark account explains its speed policy even after rename")
+	var original_language: String = menu.I18n.language
+	var original_view: String = menu.view_mode
+	for language in ["zh", "zh_Hant", "en", "ja"]:
+		menu.I18n.use(language)
+		var notice: String = menu.I18n.t(Menu.AccountPanel.QUARK_SPEED_NOTICE)
+		for view in ["grid", "list"]:
+			menu.view_mode = view
+			menu.refresh()
+			check(not menu.text_snapshot().contains(notice), "No persistent Quark notice on account list " + language)
+			menu._hover = {"right_hand": Menu.ROW_BASE}
+			menu._update_tooltip()
+			check(is_instance_valid(menu._tooltip) and menu._tooltip.visible and menu._tooltip.get_child(0).text == notice, "Hover shows Quark tip in " + view + " " + language)
+			menu._hover.clear()
+			menu._update_tooltip()
+			check(not is_instance_valid(menu._tooltip) or not menu._tooltip.visible, "Leaving Quark hides its tip")
+			check(menu._tips.get(Menu.ROW_BASE + 1, "") != notice, "No Quark tip on another account")
+	menu.I18n.use(original_language)
+	menu.view_mode = original_view
+	menu._choose(menu.rows[0])
+	platform.answer([{"id": "/quark/folder", "title": "Folder", "container": true}])
+	check(not menu.text_snapshot().contains("SVIP") and menu._footer_status().is_empty(), "Quark root has no persistent speed notice")
+	menu._choose(menu.rows[0])
+	platform.answer([])
+	check(not menu.text_snapshot().contains("SVIP") and menu._footer_status().is_empty(), "No speed notice in Quark folders")
+	menu._cloud_stack.clear()
+	menu._load_cloud()
 	var mounts := [{"id": "/first", "title": "115 home", "container": true}, {"id": "/second", "title": "Baidu", "container": true}]
 	platform.answer(mounts)
 	check(menu._buttons.any(func(b): return b.target == Actions.EDIT and b.enabled), "cloud edit is visible")

@@ -21,11 +21,14 @@ static func options(config: ConfigFile, id: String) -> Dictionary:
 		volume = clampf(float(config.get_value(SECTION,"ambient_volume",volume)),0.,100.)
 	var heavy: String = {"snow_cabin":"Snowfall","starship":"Ion storm","deep_sea":"Current",
 		"crystal_cave":"Spray","desert_tent":"Sandstorm","sun_temple":"Sandstorm"}.get(id,"Rain")
-	return {"time":time,"weather":weather,"volume":volume,"heavy":heavy}
+	var screen_light := bool(config.get_value(SECTION,"screen_light",true)) if config else true
+	return {"time":time,"weather":weather,"volume":volume,"heavy":heavy,"screen_light":screen_light}
 
 static func save(config: ConfigFile, id: String, key: String, value: Variant) -> bool:
 	if not SIGNATURE.has(id): return false
-	if key == "attic_volume":
+	if key == "attic_screen_light":
+		config.set_value(SECTION,"screen_light",bool(value))
+	elif key == "attic_volume":
 		config.set_value(SECTION,"ambient_volume",clampf(float(value),0.,100.))
 	elif key == "attic_time" and TIMES.has(str(value)):
 		config.set_value(SECTION,id+"_time",str(value))

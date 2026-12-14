@@ -1,0 +1,285 @@
+--- a/filters/f_swresample.c
++++ b/filters/f_swresample.c
+@@ -33,6 +33,7 @@
+ #include "options/m_option.h"
+ 
+ #include "f_swresample.h"
++#include "quest_stereo_peak.h"
+ #include "filter_internal.h"
+ 
+ struct priv {
+@@ -44,6 +45,8 @@
+     struct mp_aframe *pre_out_fmt; // format before final conversion
+     struct SwrContext *avrctx_out; // for output channel reordering
+     struct mp_resample_opts *opts; // opts requested by the user
++    struct quest_peak *peak;
++    double last_speed;
+     int reorder_out[MP_NUM_CHANNELS];
+     struct mp_aframe_pool *reorder_buffer;
+     struct mp_aframe_pool *out_pool;
+@@ -73,6 +76,7 @@
+         {"audio-resample-linear", OPT_BOOL(linear)},
+         {"audio-resample-cutoff", OPT_DOUBLE(cutoff), M_RANGE(0, 1)},
+         {"audio-normalize-downmix", OPT_BOOL(normalize)},
++        {"thru-stereo-peak", OPT_BOOL(stereo_peak)},
+         {"audio-resample-max-output-size", OPT_DOUBLE(max_output_frame_size)},
+         {"audio-swresample-o", OPT_KEYVALUELIST(avopts)},
+         {0}
+@@ -85,7 +89,10 @@
+ static double get_delay(struct priv *p)
+ {
+     int64_t base = p->in_rate * (int64_t)p->out_rate;
+-    return swr_get_delay(p->avrctx, base) / (double)base;
++    double delay = swr_get_delay(p->avrctx, base) / (double)base;
++    if (p->peak)
++        delay += p->peak->queued / (double)p->out_rate;
++    return delay;
+ }
+ static int get_out_samples(struct priv *p, int in_samples)
+ {
+@@ -94,6 +101,7 @@
+ 
+ static void close_lavrr(struct priv *p)
+ {
++    TA_FREEP(&p->peak);
+     swr_free(&p->avrctx);
+     swr_free(&p->avrctx_out);
+ 
+@@ -196,6 +204,19 @@
+             goto error;
+     }
+     mp_chmap_get_reorder(p->reorder_out, &out_lavc, &map_out);
++
++    // Protect only actual downmixes. Request float *before* the first
++    // swr_convert can quantize an overloaded sum to the AO integer format.
++    // The existing second converter then packs the requested output.
++    if (p->opts->stereo_peak && map_in.num > 2 && mp_chmap_is_stereo(&map_out)) {
++        p->peak = talloc_zero_size(p, quest_peak_size(p->out_rate));
++        MP_HANDLE_OOM(p->peak);
++        quest_peak_reset(p->peak, p->out_rate);
++        out_samplefmtp = AV_SAMPLE_FMT_FLT;
++        p->last_speed = 1;
++        MP_VERBOSE(p, "Thru3D stereo peak protection: %d Hz, %d frames\n",
++                   p->out_rate, p->peak->block * QP_DELAY);
++    }
+ 
+     p->pre_out_fmt = mp_aframe_create();
+     mp_aframe_set_rate(p->pre_out_fmt, p->out_rate);
+@@ -257,6 +278,8 @@
+ {
+     struct priv *p = f->priv;
+ 
++    if (p->peak)
++        quest_peak_reset(p->peak, p->out_rate);
+     p->current_pts = MP_NOPTS_VALUE;
+     TA_FREEP(&p->input);
+ 
+@@ -339,6 +362,13 @@
+     consume_in = MPMIN(consume_in, max_in);
+ 
+     int samples = get_out_samples(p, consume_in);
++    if (samples < 0)
++        goto error;
++    if (!in && p->peak) {
++        if (samples > INT_MAX - p->peak->queued)
++            goto error;
++        samples += p->peak->queued;
++    }
+     out = mp_aframe_create();
+     mp_aframe_config_copy(out, p->pool_fmt);
+     if (mp_aframe_pool_allocate(p->out_pool, out, samples) < 0)
+@@ -349,7 +379,8 @@
+         out_samples = resample_frame(p->avrctx, out, in, consume_in);
+         if (out_samples < 0 || out_samples > samples)
+             goto error;
+-        mp_aframe_set_size(out, out_samples);
++        if (!p->peak)
++            mp_aframe_set_size(out, out_samples);
+     }
+ 
+     struct mp_chmap out_chmap;
+@@ -358,7 +389,15 @@
+     if (!reorder_planes(out, p->reorder_out, &out_chmap))
+         goto error;
+ 
+-    if (!mp_aframe_config_equals(out, p->pre_out_fmt)) {
++    if (p->peak && samples) {
++        uint8_t **data = mp_aframe_get_data_rw(out);
++        if (!data || !data[0])
++            goto error;
++        out_samples = quest_peak_process(p->peak, (float *)data[0], out_samples, !in);
++        mp_aframe_set_size(out, out_samples);
++    }
++
++    if (out_samples && !mp_aframe_config_equals(out, p->pre_out_fmt)) {
+         struct mp_aframe *new = mp_aframe_create();
+         mp_aframe_config_copy(new, p->pre_out_fmt);
+         if (mp_aframe_pool_allocate(p->reorder_buffer, new, out_samples) < 0) {
+@@ -376,8 +415,12 @@
+ 
+     if (in) {
+         mp_aframe_copy_attributes(out, in);
++        if (p->peak)
++            p->last_speed = mp_aframe_get_speed(in);
+         p->current_pts = mp_aframe_end_pts(in);
+         mp_aframe_skip_samples(in, consume_in);
++    } else if (p->peak) {
++        mp_aframe_set_speed(out, p->last_speed);
+     }
+ 
+     if (out_samples) {
+--- a/filters/f_swresample.h
++++ b/filters/f_swresample.h
+@@ -22,6 +22,7 @@
+     bool linear;
+     double cutoff;
+     bool normalize;
++    bool stereo_peak;
+     int allow_passthrough;
+     double max_output_frame_size;
+     char **avopts;
+--- /dev/null
++++ b/filters/quest_stereo_peak.h
+@@ -0,0 +1,142 @@
++// Thru3D stereo downmix protection. The resampler owns the history and
++// compensates the queued duration. No code here runs on an AO callback.
++#pragma once
++#include <math.h>
++#include <stdbool.h>
++#include <stddef.h>
++#include <string.h>
++
++// Six ~1 ms blocks of lookahead. Inspect the reconstructed peaks in the
++// output block and the next four, allowing one more for the right FIR wing.
++// Eight blocks also retain the left wing at wraparound.
++enum { QP_TAPS = 32, QP_BLOCKS = 8, QP_DELAY = 6 };
++#define QP_CEILING 0.86f
++
++struct quest_peak {
++    int block, pos, queued;
++    float gain, step, next;
++    float limits[QP_BLOCKS];
++    float kernel[3][QP_TAPS];
++    float bound;
++    float pcm[][2];
++};
++
++static inline int quest_peak_block(int rate)
++{
++    int frames = rate / 1000 + (rate % 1000 != 0);
++    return frames < QP_TAPS / 2 ? QP_TAPS / 2 : frames;
++}
++
++static inline size_t quest_peak_size(int rate)
++{
++    return sizeof(struct quest_peak) + sizeof(float[2]) * QP_BLOCKS * quest_peak_block(rate);
++}
++
++static inline void quest_peak_reset(struct quest_peak *p, int rate)
++{
++    memset(p, 0, quest_peak_size(rate));
++    p->block = quest_peak_block(rate);
++    p->gain = p->next = 1;
++    for (int i = 0; i < QP_BLOCKS; i++)
++        p->limits[i] = 1;
++
++    // Three fractional phases plus the original samples. Each Blackman
++    // windowed sinc has unity DC gain. Track the L1 bound for a quiet fast path.
++    const double pi = 3.141592653589793;
++    for (int phase = 0; phase < 3; phase++) {
++        double sum = 0, norm = 0;
++        for (int j = 0; j < QP_TAPS; j++) {
++            double x = pi * (j - (QP_TAPS / 2 - 1) - (phase + 1) * 0.25);
++            double w = x / (QP_TAPS / 2);
++            double k = sin(x) / x * (0.42 + 0.5 * cos(w) + 0.08 * cos(2 * w));
++            p->kernel[phase][j] = k;
++            sum += k;
++        }
++        for (int j = 0; j < QP_TAPS; j++) {
++            p->kernel[phase][j] /= sum;
++            norm += fabs(p->kernel[phase][j]);
++        }
++        p->bound = fmaxf(p->bound, norm);
++    }
++}
++
++static inline float quest_peak_limit(struct quest_peak *p, int block)
++{
++    const int n = p->block, length = QP_BLOCKS * n;
++    int start = (block * n + length - (QP_TAPS / 2 - 1)) % length;
++    float max = 0, local = 0;
++    for (int i = 0; i < n + QP_TAPS - 1; i++) {
++        const float *v = p->pcm[(start + i) % length];
++        float a = fmaxf(fabsf(v[0]), fabsf(v[1]));
++        local = fmaxf(local, a);
++        if (i >= QP_TAPS / 2 - 1 && i < n + QP_TAPS / 2 - 1)
++            max = fmaxf(max, a);
++    }
++    if (local * p->bound <= QP_CEILING)
++        return 1;
++    for (int i = 0; i < n; i++) {
++        float left[3] = {0}, right[3] = {0};
++        int index = (start + i) % length;
++        for (int j = 0; j < QP_TAPS; j++) {
++            const float *v = p->pcm[index];
++            for (int k = 0; k < 3; k++) {
++                left[k]  += v[0] * p->kernel[k][j];
++                right[k] += v[1] * p->kernel[k][j];
++            }
++            if (++index == length)
++                index = 0;
++        }
++        for (int k = 0; k < 3; k++)
++            max = fmaxf(max, fmaxf(fabsf(left[k]), fabsf(right[k])));
++    }
++    return max > QP_CEILING ? QP_CEILING / max : 1;
++}
++
++static inline void quest_peak_envelope(struct quest_peak *p, int writing)
++{
++    int newest = (writing + QP_BLOCKS - 2) % QP_BLOCKS;
++    p->limits[newest] = quest_peak_limit(p, newest);
++    int playing = (writing + QP_BLOCKS - QP_DELAY) % QP_BLOCKS;
++    float now = p->limits[playing];
++    // All channels share one gain. Approach the most restrictive upcoming
++    // peak by its deadline and recover at most unity gain over ~120 ms.
++    p->gain = fminf(p->next, now);
++    p->next = fminf(now, p->gain + 1.0f / 120);
++    for (int i = 1; i <= QP_DELAY - 2; i++) {
++        float limit = p->limits[(playing + i) % QP_BLOCKS];
++        p->next = fminf(p->next, p->gain + (limit - p->gain) / i);
++    }
++    p->step = (p->next - p->gain) / p->block;
++}
++
++// Interleaved stereo in place. On drain the caller reserves queued extra
++// frames. Padding for the detector is never emitted, even on very short clips.
++static inline int quest_peak_process(struct quest_peak *p, float *data, int count,
++                                     bool drain)
++{
++    const int length = QP_BLOCKS * p->block, delay = QP_DELAY * p->block;
++    const int total = count + (drain ? delay : 0);
++    int out = 0;
++    for (int i = 0; i < total && (i < count || p->queued); i++) {
++        if (p->pos % p->block == 0)
++            quest_peak_envelope(p, p->pos / p->block);
++        for (int c = 0; c < 2; c++) {
++            float x = i < count ? data[2 * i + c] : 0;
++            p->pcm[p->pos][c] = isfinite(x) ? x : 0;
++        }
++        if (p->queued < delay) {
++            p->queued++;
++        } else {
++            const float *v = p->pcm[(p->pos + length - delay) % length];
++            data[2 * out] = v[0] * p->gain;
++            data[2 * out + 1] = v[1] * p->gain;
++            out++;
++        }
++        p->gain += p->step;
++        if (++p->pos == length)
++            p->pos = 0;
++    }
++    if (drain)
++        p->queued = 0;
++    return out;
++}

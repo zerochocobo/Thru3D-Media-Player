@@ -31,13 +31,61 @@ func _run() -> void:
 	java.free()
 	menu._activate(Menu.CLOUD_ACCOUNTS)
 	check(panel.view == "choose" and not menu._grid(), "cloud plus opens provider list in the VR menu")
-	check(menu.rows.size() == 10 and menu.rows[7].account_provider == "guangya" and menu.rows[8].account_provider == "pikpak" and menu.rows[0].account_provider == "115_open" and menu.rows[0].title == "115" and menu.rows.any(func(row): return row.get("account_provider", "") == "123_open") and not menu.rows.any(func(row): return row.get("account_provider", "") == "115" or row.has("account_dav")), "Public cloud entries include Thunder beta, GuangYaPan and PikPak beta in every build")
-	check(menu.rows[6].account_provider == "thunder" and menu.rows[9].account_provider == "webdav" and is_zero_approx(menu.scroll) and menu._buttons.any(func(b): return b.target == Menu.ROW_BASE + 6 and b.node.is_visible_in_tree()), "Thunder is above WebDAV and visible without scrolling")
+	check(menu.rows.map(func(row): return row.get("account_provider", "")) == [
+		"115_open", "baidu", "aliyun_open", "quark_open", "123_open", "onedrive",
+		"thunder", "guangya", "pikpak", "webdav",
+	], "Only available providers appear in Add cloud, with WebDAV last")
+	check(menu.rows[0].title == "115" and is_zero_approx(menu.scroll) and not menu.rows.any(func(row): return row.has("account_dav")), "Cloud grid starts with 115 and contains no server setup action")
 	check(range(menu.rows.size()).all(func(i): return menu._buttons.any(func(b): return b.target == Menu.ROW_BASE + i and b.node.is_visible_in_tree())), "Every cloud provider is visible on one page as an icon card")
 	check(menu._tips.get(Menu.ROW_BASE + 6, "") == menu.I18n.t("Beta. Unofficial integration; may be unstable."), "Visible Thunder entry retains its beta tooltip")
 	check(menu._tips.get(Menu.ROW_BASE + 8, "") == menu.I18n.t("Beta. Free accounts can play about 5 GB per day in other apps."), "PikPak entry explains its beta daily quota")
-	menu._activate(Menu.ROW_BASE + 9)
-	check(panel.view == "form" and panel.provider == "webdav", "Pressing the tenth provider card (WebDAV) opens its form")
+	var original_locale: String = menu.I18n.choice
+	for locale in ["zh", "zh_Hant", "en", "ja"]:
+		menu.I18n.use(locale); menu.refresh()
+		for provider in ["bitqiu", "mobile139"]:
+			check(not menu.rows.any(func(row): return row.get("account_provider") == provider) and not menu.text_snapshot().contains(panel.provider_name(provider)), provider + " is hidden in " + locale)
+		var quark := Menu.ROW_BASE + Accounts.CLOUD_PROVIDERS.find("quark_open")
+		var notice: String = menu.I18n.t(Accounts.QUARK_SPEED_NOTICE)
+		check(notice.contains("SVIP") and (locale == "en" or notice != Accounts.QUARK_SPEED_NOTICE), "Quark speed notice is localized in " + locale)
+		check(menu._tips.get(quark, "") == notice, "Quark explains its download speed policy before selection in " + locale)
+		menu._activate(quark)
+		for editing in [false, true]:
+			if editing: panel.start("cloud", "quark_open", "existing-quark")
+			panel.system_keyboard = editing; menu.refresh()
+			var notes := menu._labels.filter(func(label): return label.text == notice)
+			check(notes.size() == 1, "Quark shows its notice while adding or reconnecting in " + locale)
+			if not notes.is_empty():
+				var note: Label3D = notes.front()
+				var size := note.font.get_multiline_string_size(notice, HORIZONTAL_ALIGNMENT_CENTER,
+					note.width, note.font_size, -1, TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE) * note.pixel_size
+				check(size.x < 1.20 and note.position.y + size.y * 0.5 < button(menu, Accounts.FIELD).rect.position.y
+					and note.position.y - size.y * 0.5 > button(menu, Accounts.BASE + 7).rect.end.y,
+					"Quark notice fits between name and authorization in " + locale)
+		panel.open("cloud")
+	menu.I18n.use(original_locale); menu.refresh()
+	for provider in ["bitqiu", "mobile139"]:
+		panel.open("cloud", true)
+		panel.items = [{"id": "saved", "name": "Movies", "provider": provider}]
+		menu.refresh()
+		check(menu.rows[0].icon == "provider_" + provider, provider + " keeps its saved account icon")
+		menu._activate(Menu.ROW_BASE)
+		check(platform.account_calls.back() == ["open", "cloud", provider, "saved", {}], provider + " can still manage a saved account")
+		check(panel.view == "form" and panel.fields == ["name"] and not menu._buttons.any(func(b): return b.target == Accounts.BASE + 6), provider + " asks only for a display name")
+		check(menu.text_snapshot().contains(menu.I18n.t("Sign in on website")), provider + " shows the website sign-in button")
+		menu._activate(Accounts.BASE + 7)
+		check(platform.account_calls.back() == [panel.session, "web", {}], provider + " opens the in-app website")
+		var snapshot: Dictionary = platform.account_sessions[panel.session]
+		snapshot.state = "web"; snapshot.web = {"width": 1200, "height": 720}; snapshot.revision += 1; panel.poll()
+		check(panel.view == "web" and menu.text_snapshot().contains(menu.I18n.t("Finish sign-in")), provider + " has a finish button in the web panel")
+		menu._activate(Accounts.BASE + 21)
+		check(platform.web_calls.back().slice(0, 2) == [panel.session, "finish"], provider + " submits the website session to Android")
+		var before: int = platform.requests.size()
+		snapshot.state = "done"; snapshot.revision += 1; panel.poll()
+		check(not panel.active() and platform.requests.size() == before + 1 and platform.requests.back().path == "", provider + " returns to the refreshed drive list")
+		platform.answer([])
+		menu._activate(Menu.CLOUD_ACCOUNTS)
+	menu._activate(Menu.ROW_BASE + menu.rows.size() - 1)
+	check(panel.view == "form" and panel.provider == "webdav", "Pressing the last provider card (WebDAV) opens its form")
 	panel.close(); menu._activate(Menu.CLOUD_ACCOUNTS)
 	panel.choose(menu.rows.filter(func(row): return row.get("account_provider", "") == "webdav")[0])
 	check(panel.view == "form" and panel.provider == "webdav" and panel.fields == ["name", "base", "username", "password"] and panel.field == "base", "WebDAV is a remote connection form inside the cloud library")
@@ -174,7 +222,7 @@ func _run() -> void:
 	panel.action(Accounts.BASE)
 	check(menu._about_page == 3 and menu.rows.size() >= 10, "reader back returns to global license list")
 	panel.open("server")
-	check(menu.rows.size() == 7, "server chooser includes discovery and six types")
+	check(menu.rows[0].get("account_discover", false) and menu.rows.slice(1).map(func(row): return row.get("account_provider", "")) == ["emby", "jellyfin", "plex", "stash", "xbvr", "fnos", "komga"], "Server chooser includes discovery and all seven types")
 	panel.choose(menu.rows[1]); check(panel.fields.has("base") and panel.fields.has("password"), "server editor includes address and transient secret")
 	panel.action(Accounts.BASE + 6); check(platform.account_calls.back()[1] == "save_server", "server test and save uses backend")
 	menu.dismiss(); check(not panel.active() and panel.session == 0, "close explicitly cancels form")
@@ -183,6 +231,7 @@ func _run() -> void:
 		if row.get("account_provider", "") in ["115_open", "baidu", "aliyun_open", "quark_open", "onedrive", "guangya", "pikpak"]:
 			panel.choose(row)
 			check(panel.fields == ["name"], "OAuth form requests a name without cookie, password or QR fields")
+			check(menu.text_snapshot().contains("SVIP") == (row.account_provider == "quark_open"), "Only Quark warns of the SVIP speed limit")
 			check(menu.text_snapshot().contains(menu.I18n.t("Authorize")) and not menu.text_snapshot().contains(menu.I18n.t("Sign in on website")), "OAuth providers use the authorization entry")
 			panel.action(Accounts.BASE + 7)
 			check(platform.account_calls.back()[1] == "web", "OAuth authorization uses the in-app VR web panel")

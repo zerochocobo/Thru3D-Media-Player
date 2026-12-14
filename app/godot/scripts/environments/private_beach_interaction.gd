@@ -563,13 +563,21 @@ func _stand_up() -> void:
 			_land(point,_head_yaw()); _sync_tracking()
 			return
 
-func _sit(id: String) -> void:
+func has_seat() -> bool:
+	return active and _position_applied and interaction == "watch" and beach.seats.has(seat_id)
+
+func apply_seat_posture(value: String, face_screen: bool) -> void:
+	if not has_seat() or not value in SeatPlacement.POSTURES: return
+	seat_posture = value
+	_sit(seat_id, face_screen)
+
+func _sit(id: String, turn := true) -> void:
 	var seat: Dictionary=beach.seats[id]
 	var eye: Vector3=seat.eye
 	var screen: Vector3=beach.screen_layout.center
 	seat_id=id; interaction="watch"; _movement.set_moving(false); suspend()
 	var before := _rig.global_transform
-	_align_head(eye,atan2(eye.x-screen.x,eye.z-screen.z))
+	_align_seat(eye,atan2(eye.x-screen.x,eye.z-screen.z),turn)
 	_view_floor_y=beach.navigation.ground(eye.x,eye.z)
 	_last_head=Vector3.INF
 	if not before.is_equal_approx(_rig.global_transform) and not _quiet_relocation: view_relocated.emit(before,_rig.global_transform)

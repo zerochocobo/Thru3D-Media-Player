@@ -393,8 +393,14 @@ func _run() -> void:
 	check(settings_events.back() == ["depth_render", "fill"], "2D-to-3D view choice is reported")
 	check(not menu.rows.any(func(row): return row.get("key", "") == "depth_text_protection"), "Release hides 3D text protection in library settings")
 	menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == "subtitles")[0])
-	menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "appearance")[0])
-	var subtitle_rows: Array = menu.rows.filter(func(row): return str(row.get("key", "")).begins_with("subtitle_") and row.get("key", "") not in ["subtitle_task_mode", "subtitle_task_policy"])
+	var open_subtitles := func(group: String) -> void:
+		menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == group)[0])
+	var subtitle_rows: Array = []
+	for group in ["appearance", "vr", "stereo"]:
+		open_subtitles.call(group)
+		var fields := menu.rows.filter(func(row): return str(row.get("key", "")).begins_with("subtitle_") and row.get("key") not in ["subtitle_auto_load", "subtitle_language", "subtitle_language_second"])
+		check(fields.size() == {"appearance": 6, "vr": 5, "stereo": 2}[group], "Each subtitle section only exposes its own fields: " + group)
+		subtitle_rows.append_array(fields)
 	var subtitle_keys: Array = subtitle_rows.map(func(row): return row.key)
 	var subtitle_row := func(key: String) -> Dictionary: return subtitle_rows[subtitle_keys.find(key)] if key in subtitle_keys else {}
 	check(subtitle_row.call("subtitle_distance").get("slider", false) and subtitle_row.call("subtitle_distance").get("value") == 5.0,
@@ -406,17 +412,19 @@ func _run() -> void:
 	check(subtitle_row.call("subtitle_size").value == 100 and subtitle_row.call("subtitle_size").span == Vector3(50, 200, 5), "Global text size covers 50 to 200 percent")
 	check(subtitle_row.call("subtitle_style").get("choices", []).size() == 8 and subtitle_row.call("subtitle_style").get("compact", false), "Eight direct subtitle samples")
 	check(subtitle_row.call("subtitle_eye").value == 0 and subtitle_row.call("subtitle_eye").choices.size() == 3, "Global 3D captions default to both eyes")
-	check(subtitle_row.call("subtitle_pop_out").value == 15.0 and subtitle_row.call("subtitle_pop_out").reset_value == 15.0, "Global pop-out has a mild default and reset")
+	check(subtitle_row.call("subtitle_pop_out").value == 30.0 and subtitle_row.call("subtitle_pop_out").reset_value == 30.0, "Global pop-out defaults and resets to 30 percent")
 	choose_setting(menu, "subtitle_eye", 2)
 	check(settings_events.back() == ["subtitle_eye", 2], "Global subtitle eye selection is reported")
 	choose_setting(menu, "subtitle_pop_out", 0)
 	check(settings_events.back() == ["subtitle_pop_out", 0.0], "Global pop-out can return to the screen")
+	open_subtitles.call("appearance")
 	choose_setting(menu, "subtitle_pgs_tint", "cyan")
 	check(settings_events.back() == ["subtitle_pgs_tint", "cyan"], "Global PGS choice is independent of the text samples")
 	choose_setting(menu, "subtitle_size", 150)
 	check(settings_events.back() == ["subtitle_size", 150.0], "Global size slider applies on release")
 	choose_setting(menu, "subtitle_style", "yellow_black")
 	check(settings_events.back() == ["subtitle_style", "yellow_black"], "Visual sample selects the subtitle style")
+	open_subtitles.call("vr")
 	choose_setting(menu, "subtitle_direction", 1)
 	check(settings_events.back() == ["subtitle_direction", 1], "Global settings can choose vertical")
 	choose_setting(menu, "subtitle_horizontal_position", -60)

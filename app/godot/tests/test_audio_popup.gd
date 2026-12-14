@@ -80,6 +80,17 @@ func _run() -> void:
 	check(menu._audio_open and menu.choices.opened.is_empty() and not menu.allows_playback_sticks(), "Audio popup blocks playback stick shortcuts")
 	check(not menu.text_snapshot().contains("movie.si.mix.m4a") and menu._audio_ids.size() == 4, "No-sidecar direct list has all choices and no filename instruction")
 	check(menu.text_snapshot().contains("English") and menu.text_snapshot().contains("Japanese"), "Foreign audio tracks show language labels")
+	video.media.playback.details.merge({"audio_input_layout": "7.1", "audio_output_layout": "stereo", "audio_output_channels": 2})
+	video.media.playback.details.audio_tracks[0].title = "Long track name ".repeat(20)
+	video.media.playback.details.audio_tracks[1].merge({"channels": 4, "layout_supported": false})
+	for language in ["en", "zh", "zh_Hant", "ja"]:
+		I18n.use(language); menu.refresh_values()
+		var text: String = button(menu, choice(menu, 1)).node.get_child(0).text
+		check(text.begins_with(I18n.t("English")) and text.ends_with("7.1 → " + I18n.t("Stereo audio")) and menu.text_width(text, menu.TEXT_BODY) <= 0.78,
+			"Language and layout stay visible on long track names: " + language)
+		check(menu._tips[choice(menu, 2)].ends_with(I18n.t("Unavailable")) and not menu._tips[choice(menu, 2)].contains("→"), "Unsupported layout is marked without output: " + language)
+	I18n.use("en")
+	video.media.playback.details.audio_tracks[1].erase("layout_supported"); menu.refresh_values()
 	var angled_origin := menu.to_global(Vector3(0, 0, 0.5))
 	var angled_direction: Vector3 = (button(menu, choice(menu, 2)).node.global_position - angled_origin).normalized()
 	menu.press_pointer("left_hand", angled_origin, angled_direction, true)

@@ -26,11 +26,11 @@ func check(ok: bool, label: String, detail: Variant = "") -> void:
 	checks.append({"label": label, "passed": ok, "detail": str(detail)})
 	if not ok: failures.append(label + ": " + str(detail)); printerr("FAIL: " + failures.back())
 
-func _run() -> void:
+func _start_player() -> bool:
 	DirAccess.make_dir_recursive_absolute(output)
 	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() != "gl_compatibility":
 		push_error("Real desktop GL Compatibility is required for cinema render verification")
-		quit(2); return
+		quit(2); return false
 	var config := ConfigFile.new()
 	config.set_value("appearance", "background", "dark"); config.set_value("ui", "language", "en")
 	config.save(output.path_join("settings.cfg"))
@@ -63,8 +63,11 @@ func _run() -> void:
 	while main.cinema_environment.loading and Time.get_ticks_msec() < deadline: await create_timer(0.01).timeout
 	main._update_background(); main._sync_cinema_screen()
 	check(main._cinema_scene_active(), "Real bundled GLB and navigation become active", main.cinema_environment.snapshot())
-	if not main._cinema_scene_active(): await _finish(); return
-	check(main.cinema_environment._manifest.seats.size() == 336 and main.cinema_environment.snapshot().seat == "I12", "GT fixture has 336 seats and default I12")
+	return main._cinema_scene_active()
+
+func _run() -> void:
+	if not await _start_player(): await _finish(); return
+	await _prepare_cinema_capture()
 	check(is_equal_approx(main.xr_camera.fov, 75.0), "Production desktop camera retains its existing 75 degree vertical FOV")
 	_close_menus()
 	_look_at_screen()
@@ -76,14 +79,14 @@ func _run() -> void:
 		var expected := Vector2(32, 32.0 * format.size.y / format.size.x)
 		check(mesh_size.is_equal_approx(expected), "Real production mesh fits GT envelope for " + format.id, mesh_size)
 		_record_view("I12-" + format.id)
-		await _shot("01-I12-" + format.id)
+		var shot := await _shot("01-I12-" + format.id)
+		if format.id != "1_43": _check_masking(shot, format.id)
 	_set_video_source(Vector2i(640, 360))
 	# A reduced picture must sit in a black screen wall, not a grey frame.
 	main._on_playback_adjustment("cinema_picture_size", 60.0)
 	_look_at_screen()
 	var reduced := await _shot("01-I12-16x9-picture-60")
-	var outside := reduced.get_pixel(reduced.get_width() / 2, int(reduced.get_height() * 0.12))
-	check(outside.get_luminance() < 0.05, "Screen wall around a reduced picture stays black", outside)
+	_check_masking(reduced, "reduced", true)
 	main._on_playback_adjustment("cinema_picture_size", 100.0)
 	_look_at_screen()
 	var frame := await _shot("01-cinema-video")
@@ -95,8 +98,19 @@ func _run() -> void:
 			if pixel.r > 0.4 and pixel.r - pixel.b > 0.15: colored += 1
 	check(colored > 2000, "Actual rendered production video shader shows original saturated test image", colored)
 	check(_teleport_row("N12"), "Production teleport reaches last-row aisle")
-	_look_at_screen(); _record_view("N12-16x9")
-	await _shot("01-N12-16x9")
+	# Clear the pitch used to frame I12. Sit down from the aisle and capture
+	# the natural view without aiming the camera at the picture.
+	main.xr_camera.rotation = Vector3.ZERO
+	var marker: Vector3 = main.cinema_environment._movement.seat_targets.marker("N12")
+	_teleport_down(marker + Vector3.UP)
+	check(main.cinema_environment.snapshot().seat == "N12" and main.xr_camera.global_position.is_equal_approx(_seat_eye("N12")),
+		"Rear view uses the actual N12 seat rather than the standing aisle", main.xr_camera.global_position)
+	var centre: Vector2 = main.xr_camera.unproject_position(main.video.panel.global_position)
+	check(main.xr_camera.global_basis.is_equal_approx(Basis.IDENTITY) and centre.distance_to(Vector2(viewport.size) * .5) < .5,
+		"N12 puts the picture centre straight ahead with the head level", centre)
+	_record_view("N12-16x9")
+	var rear := await _shot("01-N12-16x9")
+	_check_masking(rear, "N12-16x9")
 	main.cinema_environment.home(); main._sync_cinema_screen(); _look_at_screen()
 	var rig_before: Transform3D = main.xr_origin.global_transform
 	var tracked_before: Transform3D = main.xr_camera.transform
@@ -109,10 +123,11 @@ func _run() -> void:
 	for level in [main._cinema_curve_presets()[3], main._cinema_curve_presets()[1]]:
 		main._on_player_setting("screen_curve", level)
 		check(main.cinema_screen_border.visible, "Curved cinema picture shows its border", level)
+		check(main.cinema_screen_border.material_override.albedo_color == Color.BLACK, "Curved border matches the opaque black screen", level)
 		main.xr_camera.global_position = Vector3(13, 14.0, 25.5)
 		main.xr_camera.look_at(Vector3(0, 8, 9), Vector3.UP)
 		await _shot("01-GT-curve-%d-overview" % roundi(level * 100))
-		main.xr_camera.global_position = Vector3(-10.35, 1.84, 5.7)
+		main.xr_camera.global_position = _seat_eye("A01")
 		main.xr_camera.look_at(Vector3(0, 9, -4), Vector3.UP)
 		await _shot("01-GT-curve-%d-front-left" % roundi(level * 100))
 	main._on_player_setting("screen_curve", 0.0)
@@ -124,6 +139,16 @@ func _run() -> void:
 			main._place_menu(main.player_menu, true)
 			main.rays.clear(); main._update_controller_feedback(0.01)
 			await _shot("02-quick-controls-zh")
+			check(_tap(main.player_menu, main.player_menu.CINEMA_SEATS) and main.scenery_menu.view == "seats",
+				"Production footer opens the seating chart")
+			if main.scenery_menu.view == "seats":
+				main.rays.clear(); main._update_controller_feedback(.01)
+				await _shot("02-seats-zh")
+				check(_tap(main.scenery_menu, main.scenery_menu.SeatMap.AREA + 4) and main.scenery_menu.seat_map.zone == 4,
+					"Production trigger opens the middle block")
+				main.rays.clear(); main._update_controller_feedback(.01)
+				await _shot("02-seats-detail-zh")
+				main.scenery_menu.dismiss()
 		main.player_menu._activate(main.player_menu.SCREEN_SETTINGS)
 		main._place_menu(main.player_menu, true)
 		check(main.player_menu._state.get("screen_scene_locked", false), "Scene-locked screen state reaches player menu " + language)
@@ -248,8 +273,40 @@ func _check_menu_occlusion() -> void:
 		"Cinema overlay preserves the actual lower-left footer pixels through foreground geometry")
 	blocker.free()
 
+func _prepare_cinema_capture() -> void:
+	check(main.cinema_environment._manifest.seats.size() == 322 and main.cinema_environment.snapshot().seat == "I12", "GT fixture has 322 seats and default I12")
+	var expected := Vector3(0, 1.12 + 9 * ((0.7 + 16.0 / 1.43 - 1.12) / 14.0), 20.1)
+	check(main.xr_camera.global_position.is_equal_approx(expected), "Default I12 camera is on the screen axis at seated height", main.xr_camera.global_position)
+	# These shots move the camera between rows. Don't let headset tracking
+	# recovery move it straight back to the default seat.
+	main.cinema_environment.tracking_paused = true
+	var deadline := Time.get_ticks_msec() + 20000
+	while (main.ShaderWarmup.covering(main.cinema_environment._model) or main.shader_warmup.busy()) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(not main.shader_warmup.busy() and not main.ShaderWarmup.covering(main.cinema_environment._model),
+		"Frame captures start after the shader warm-up veil disappears")
+
 func _look_at_screen() -> void:
 	main.xr_camera.look_at((main.video.global_transform * main.video.flat_pose).origin, Vector3.UP)
+
+## Project points inside the exposed backing. A fixed pixel near the top of
+## the viewport can miss the entire screen, even from the default seat.
+func _check_masking(frame: Image, label: String, sides := false) -> void:
+	var screen: Dictionary = main.cinema_environment._manifest.screen
+	var centre := Vector3(screen.position[0], screen.position[1], screen.position[2])
+	var picture: Vector3 = main.video.panel.global_position
+	var half: Vector2 = main.video._flat.size * .5
+	var points := [picture.lerp(centre, .5) + Vector3.UP * (half.y + screen.height * .5) * .5,
+		picture.lerp(centre, .5) + Vector3.DOWN * (half.y + screen.height * .5) * .5]
+	if sides:
+		for side in [-1, 1]: points.append(picture + Vector3.RIGHT * side * (half.x + screen.width * .5) * .5)
+	var camera: Camera3D = main.xr_camera
+	check(frame.get_pixelv(Vector2i(camera.unproject_position(picture))).get_luminance() > .1,
+		"Test picture is visible inside the masking: " + label)
+	for point in points:
+		var pixel := Vector2i(camera.unproject_position(point))
+		var color := frame.get_pixelv(pixel)
+		check(color == Color.BLACK, "Exposed backing is opaque black: " + label, [pixel, color])
 
 func _background_page() -> void:
 	_close_menus(); main._show_full_library()
@@ -288,25 +345,25 @@ func _choice(key: String, value: Variant) -> bool:
 			return _tap(menu, target)
 	return false
 
-func _seat_ray(id: String) -> Array:
-	for seat in main.cinema_environment._manifest.seats:
-		if str(seat.id) == id:
-			var eye := Vector3(seat.eye_position[0], seat.eye_position[1], seat.eye_position[2])
-			return [eye + Vector3(0, -0.1, 0.9), Vector3.FORWARD]
-	return []
+func _seat_eye(id: String) -> Vector3:
+	var eye: Array = main.cinema_environment._movement._seats[id].eye_position
+	return Vector3(eye[0], eye[1], eye[2])
+
+func _teleport_down(origin: Vector3) -> void:
+	main.rays.right_hand = [origin, Vector3.DOWN]
+	main.controller_feedback.wake("right_hand")
+	# Hold the right stick forward to aim, release to move; trigger owns menus.
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, .016)
+	main._process_sticks(Vector2.ZERO, Vector2(0, 1), .016)
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, .016)
+	main.rays.clear(); main._update_controller_feedback(.016)
 
 func _teleport_row(id: String) -> bool:
 	if not main._cinema_request_interaction("move"): return false
 	for seat in main.cinema_environment._manifest.seats:
 		if seat.id != id: continue
 		var point := Vector3(seat.exit_position[0], seat.exit_position[1], seat.exit_position[2])
-		main.rays.right_hand = [point + Vector3.UP * 1.65, Vector3.DOWN]
-		main.controller_feedback.wake("right_hand")
-		# Hold the right stick forward to aim, release to move; trigger owns menus.
-		main._process_sticks(Vector2.ZERO, Vector2.ZERO, .016)
-		main._process_sticks(Vector2.ZERO, Vector2(0, 1), .016)
-		main._process_sticks(Vector2.ZERO, Vector2.ZERO, .016)
-		main.rays.clear(); main._update_controller_feedback(.016)
+		_teleport_down(point + Vector3.UP * 1.65)
 		return main.xr_camera.global_position.is_equal_approx(point + Vector3.UP * 1.65)
 	return false
 

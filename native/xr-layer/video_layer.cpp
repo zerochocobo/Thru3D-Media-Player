@@ -2041,9 +2041,9 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_anime4kPictureRefused(JNIEn
 /** Frame interpolation for 2D->3D: keeps a copy of the stereo pair [texture] (width x height, both eyes
  * side by side) under [id] and estimates the motion from the pair kept as [before] (-1: none) to it. */
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpPairPush(JNIEnv*, jclass, jint texture, jint width, jint height, jlong id, jlong before) {
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpPairPush(JNIEnv*, jclass, jint texture, jint width, jint height, jlong id, jlong before, jint eyes) {
     std::lock_guard<std::mutex> lock(mutex);
-    return texture > 0 && frame_interp::pair_push(static_cast<GLuint>(texture), width, height, id, before) ? JNI_TRUE : JNI_FALSE;
+    return texture > 0 && frame_interp::pair_push(static_cast<GLuint>(texture), width, height, id, before, eyes) ? JNI_TRUE : JNI_FALSE;
 }
 
 /** enhanceTexture for the moment [phase] (0..1) between two kept pairs: the picture in between (or a
@@ -2059,7 +2059,7 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpPairDrawPhase(JNIEnv*
     jfloat values[kGradeAll];
     const bool graded = read_grade(env, grade, values);
     EnhanceSource from;
-    from.texture = texture; from.width = source_width; from.height = source_height; from.eyes_across = 2;
+    from.texture = texture; from.width = source_width; from.height = source_height; from.eyes_across = frame_interp::pair_eyes();
     return enhance_frame(enhance, target->acquired, target->width, target->height, true, from, sharpen, graded ? values : nullptr,
                          denoise_step, denoise_tolerance) ? phase : -1.0f;
 }
@@ -2068,15 +2068,15 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpPairDrawPhase(JNIEnv*
  * enlarging), for pairs shown at their own size: interpPairShow then needs no draw of the mode's. */
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_interpPairPushEnhanced(JNIEnv* env, jclass, jint texture, jint width, jint height, jlong id, jlong before,
-        jfloat sharpen, jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance) {
+        jfloat sharpen, jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance, jint eyes) {
     std::lock_guard<std::mutex> lock(mutex);
     if (texture <= 0) return JNI_FALSE;
-    const GLuint copy = frame_interp::pair_slot(width, height, id);
+    const GLuint copy = frame_interp::pair_slot(width, height, id, eyes);
     if (!copy) return JNI_FALSE;
     jfloat values[kGradeAll];
     const bool graded = read_grade(env, grade, values);
     EnhanceSource from;
-    from.texture = static_cast<GLuint>(texture); from.width = width; from.height = height; from.eyes_across = 2;
+    from.texture = static_cast<GLuint>(texture); from.width = width; from.height = height; from.eyes_across = eyes;
     if (!enhance_frame(enhance, copy, width, height, false, from, sharpen, graded ? values : nullptr, denoise_step, denoise_tolerance)) {
         frame_interp::pair_forget(id);
         return JNI_FALSE;

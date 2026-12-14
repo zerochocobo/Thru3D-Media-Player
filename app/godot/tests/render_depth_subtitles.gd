@@ -195,10 +195,11 @@ func run() -> void:
 	if menu._subtitle_appearance_open: menu._activate(Menu.SUBTITLE_APPEARANCE)
 	check(not menu.text_snapshot().contains(I18n.t("Below-screen subtitles")), "Main CC panel remains compact with appearance closed")
 	menu._activate(Menu.SUBTITLE_APPEARANCE)
+	menu._activate(Menu.SUBTITLE_PLACEMENT)
 	for language in ["zh", "zh_Hant", "ja", "en"]:
 		I18n.use(language); state.subtitle_below_screen = false; menu.refresh()
-		check(menu.text_snapshot().contains(I18n.t("Below-screen subtitles")) and menu._subtitle_appearance_open and menu._subtitle_controls().back().field.key == "subtitle_below_screen",
-			"Opt-in is last in subtitle appearance: " + language)
+		check(menu.text_snapshot().contains(I18n.t("Below-screen subtitles")) and menu._subtitle_appearance_open and menu._subtitle_section == Menu.SUBTITLE_PLACEMENT,
+			"Opt-in is in subtitle placement: " + language)
 		await frames(2)
 		var filename := "menu-%s-off.png" % language
 		viewport.get_texture().get_image().save_png(output.path_join(filename)); samples.append(filename)

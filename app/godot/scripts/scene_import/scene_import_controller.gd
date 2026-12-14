@@ -25,7 +25,8 @@ const THUMBNAIL_SIZE := Vector2i(384, 216)
 const THUMBNAIL_LAYER := 1 << 19
 const EYE_HEIGHT := 1.6
 ## Watching in place takes one of these; each is an eye height above the level the viewer is on.
-const POSTURES := ["stand", "sit", "lie"]
+## Entry files store indices. In particular, 2 has always meant lying down.
+const POSTURES := ["stand", "sit", "lie", "recline"]
 const BODY_HEIGHT_KEY := "body_height"
 ## Centimetres: the range of the setting and its default.
 const BODY_HEIGHT := Vector3(140, 200, 170)
@@ -523,7 +524,7 @@ func set_interaction(value: String) -> bool:
 func stance() -> String:
 	return motion.mode if motion.moving() else posture
 
-## Picks one of the five: stand, sit or lie stops where the viewer is; walk and fly start moving.
+## A posture stops at the viewer's own landing. Walk and fly start moving.
 func set_stance(value: String) -> void:
 	if not _shown: return
 	if value in POSTURES:
@@ -535,7 +536,11 @@ func set_stance(value: String) -> void:
 ## Eye height above the level the viewer is on, from their body height.
 func eye_height(pose: String = posture) -> float:
 	var standing := body_height / 100.0 - 0.1
-	return 0.4 if pose == "lie" else standing * 0.6875 if pose == "sit" else standing
+	match pose:
+		"lie": return 0.4
+		"recline": return standing * 0.50
+		"sit": return standing * 0.6875
+	return standing
 
 func set_body_height(centimetres: float) -> void:
 	body_height = clampf(centimetres, BODY_HEIGHT.x, BODY_HEIGHT.y)

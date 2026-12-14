@@ -74,8 +74,10 @@ func run() -> void:
 		menu.refresh(); menu._activate(110)
 		# Subtitles open on their appearance group; a second press would fold it.
 		if menu._subtitle_detail_group() != "appearance": menu._activate(Menu.SUBTITLE_APPEARANCE)
-		check(menu.choices.sliders.size() == 6, "Subtitle appearance actually shows all its slider fields")
-		await snapshot("subtitles-" + language)
+		for section in [menu.SUBTITLE_COMMON, menu.SUBTITLE_PLACEMENT, menu.SUBTITLE_COLORS]:
+			if menu._subtitle_section != section: menu._activate(section)
+			check(menu.choices.sliders.size() == {menu.SUBTITLE_COMMON: 2, menu.SUBTITLE_PLACEMENT: 3, menu.SUBTITLE_COLORS: 1}[section], "Each section shows the expected sliders")
+			await snapshot("subtitles-%s-%d" % [language, section])
 		state.geometry = 0
 	I18n.use("zh"); make_menu(); menu.section = 1; menu._adjustment = "screen"
 	menu.refresh(); await snapshot("video-screen-zh")

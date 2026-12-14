@@ -114,6 +114,11 @@ func run() -> void:
 	check(not menu.subtitle_filter.cloud_complete(), "Ordinary cached rows without a subtitle listing cannot claim completeness")
 	menu._subtitle_cloud_listing = complete_page
 	menu.subtitle_filter.close()
+	menu._load_cloud(true)
+	Picker.reply(menu, host, captions, {"offset": 0, "next_offset": 48, "total": 96, "raw_count": 48, "page_size": 48, "search_scopes": []})
+	click(menu, Filter.OPEN); await process_frame; await process_frame
+	check(menu.rows.size() == 1 and menu.status.is_empty() and host.searches.is_empty(), "A drive without remote search filters the visible subtitles locally")
+	menu.subtitle_filter.close()
 	# A sparse subtitle page with continuation is not a complete directory.
 	menu._load_cloud(true)
 	Picker.reply(menu, host, captions, {"offset": 0, "next_offset": 48, "total": 96, "raw_count": 48, "page_size": 48})

@@ -2,7 +2,7 @@
 
 Prepared 2026-10-26 for identifying connected services in Thru3D. These are
 third-party product marks; the WebDAV pictogram is original to this project.
-The retained SVG and PNG files provide the original artwork.
+The retained SVG, PNG and JPEG files provide the original artwork.
 
 | Mark | Retained source | Upstream source / credit |
 | --- | --- | --- |
@@ -21,6 +21,13 @@ The retained SVG and PNG files provide the original artwork.
 | Thunder Cloud Drive | `thunder.svg` | [Thunder Cloud official website](https://pan.xunlei.com/), [official combined SVG](https://static-pan.xunlei.com/_nuxt/dist/client/img/logo-pan-mix.9caf949.svg); vendor product mark |
 | GuangYaPan | `guangya-original.png`, `guangya.svg` | [GuangYaPan official website](https://www.guangyapan.com/), [official logo PNG](https://www.guangyapan.com/static/image/brand_logo_text.b577b15911.png); vector reconstruction of its white mark; vendor product mark |
 | PikPak | `pikpak-original.png`, `pikpak.svg` | [PikPak official website](https://mypikpak.com/), [official app icon PNG](https://mypikpak.com/android-chrome-512x512.png); vector reconstruction of its white mark; vendor product mark |
+| BitQiu Drive (比特球云盘) | `bitqiu.jpg` | [BitQiu on the App Store](https://apps.apple.com/cn/app/id1388178609), published by Hubei Shengtian Network Technology Co., Ltd. Original 512 × 512 app icon. |
+| China Mobile Cloud Drive (中国移动云盘) | `mobile139.png` | [China Mobile Cloud Drive](https://yun.139.com/w/) [official site icon](https://yun.139.com/w/static/img/LOGO.png). Original 80 × 80 PNG. |
+
+BitQiu and China Mobile Cloud Drive were added on 2026-12-14. The player
+retains both official files unchanged, fits the tiles within the menu's
+standard icon margin at runtime and preserves their colors in every theme.
+The marks belong to their respective owners.
 
 `tools/Prepare-ProviderIcons.py` reproducibly creates the runtime vectors in
 `app/godot/assets/provider-icons/`. Changes: remove application tile backgrounds

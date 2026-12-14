@@ -11,7 +11,7 @@ const SceneBudget := preload("res://scripts/scene_import/scene_import_budget.gd"
 const GalleryView := preload("res://scripts/scene_import/scene_gallery_view.gd")
 const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
 const RoomView := preload("res://scripts/co_watch/room_view.gd")
-const BUILTINS := [["wireframe","Wireframe space"],["christmas_cabin","Christmas Cabin"],["magic_cottage","Wizard's Attic"],["cinema","Grand cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
+const BUILTINS := [["wireframe","Wireframe space"],["christmas_cabin","Christmas Cabin"],["magic_cottage","Wizard's Attic"],["cinema","Cinema"],["private_beach","Private beach"],["belfast","Belfast sunset"],["morning","Morning sky"],
 	["night","Milky Way panorama"],["dark","Dark background"],["passthrough","Passthrough"]]
 const PREVIEWS := ["magic_cottage","christmas_cabin","cinema","private_beach","belfast","morning","night"]
 ## Built-in scenes that are modelled rooms, and the two that are no picture at all.
@@ -51,6 +51,9 @@ const GALLERY := 10125
 const COTTAGE_SCREEN := 10126
 const COTTAGE_RESET := 10127
 const SIZE_RESET := 10128
+const CHOOSE_SEAT := 10129
+const SeatMap := preload("res://scripts/environments/cinema_seat_map.gd")
+var seat_map: SeatMap
 const CottageFilm := preload("res://environments/magic_cottage/film_screen.gd")
 const AtticSkins := preload("res://environments/magic_cottage/skins/catalog.gd")
 const Wand := preload("res://scripts/book_wand.gd")
@@ -217,6 +220,13 @@ func show_adjust() -> void:
 	choices.reset()
 	mode="global"; view="adjust"; modal=""; bulk=false; selected.clear(); refresh()
 
+func show_seats(plan: Dictionary, direct: bool = false) -> void:
+	if plan.is_empty() or view == "seats" or editor.active() or not modal.is_empty(): return
+	seat_map = SeatMap.new(plan, view == "adjust" and mode == "global")
+	seat_map.direct = direct
+	choices.reset()
+	mode="global"; view="seats"; bulk=false; selected.clear(); refresh()
+
 ## What is being done to the scene on its way in, in the viewer's language.
 func _stage_text() -> String:
 	var scenes:=_scene_state()
@@ -339,13 +349,17 @@ func finish_import(result: Dictionary) -> void:
 
 func dismiss() -> void:
 	var was_visible:=visible
+	if view == "seats":
+		seat_map = null
+		view = "scene"
+		_clear_layout()
 	# Closing the menu on a notice is having read it.
 	if modal=="decor_notice": modal=""; command.emit("decor_notice_seen","")
 	editor.cancel(); choices.reset(); _drag.clear(); super()
 	if was_visible: close_requested.emit()
 
 func text_entry_active() -> bool: return editor.active()
-func has_pointer_capture() -> bool: return not choices.capture.is_empty() or not _drag.is_empty()
+func has_pointer_capture() -> bool: return footer_captured() or not choices.capture.is_empty() or not _drag.is_empty()
 func allows_playback_sticks() -> bool: return false
 
 func navigate_back() -> bool:
@@ -358,6 +372,14 @@ func navigate_back() -> bool:
 	elif modal=="model_file": dismiss(); return true
 	elif modal=="decor_notice": modal=""; command.emit("decor_notice_seen","")
 	elif not modal.is_empty(): modal = ""; selected.clear()
+	elif view=="seats":
+		if seat_map.zone >= 0: seat_map.zone = -1
+		elif seat_map.direct:
+			dismiss()
+			return true
+		else:
+			view = "adjust" if seat_map.from_adjust else "scene"
+			seat_map = null
 	elif view=="beach_screen": view="adjust"; screen_edit.values.clear()
 	elif view=="cottage_screen": view="adjust"
 	elif view == "gallery_pick": view = "gallery_films"; page = 0
@@ -392,6 +414,8 @@ func refresh() -> void:
 	if view=="beach_screen" and _state.get("choice","")!="private_beach":
 		view="scene"; screen_edit.values.clear()
 	if view=="cottage_screen" and not _state.has("cottage_screen"): view="scene"
+	if view=="seats" and not _state.get("cinema_seats", false): view="scene"
+	if view!="seats": seat_map=null
 	_signature = str(_state)
 	_draw(); _apply_screen_lock(); arrange_surfaces(); composition_changed.emit()
 
@@ -414,11 +438,13 @@ func _draw() -> void:
 	elif view=="mood": height=styles.height(self)
 	elif view=="adjust": height=_scene_adjust_height() if _scene_active() else 1.0 if _state.get("choice","")=="cinema" else .87 if _state.get("choice","")=="private_beach" else .62
 	elif view=="beach_screen": height=1.12
+	elif view=="seats": height=seat_map.height(self)
 	elif view=="cottage_screen": height=.70 if _state.has("cabin") else .96
 	elif view in ["import","import_error"]: height=.82
-	# The attic's page grows by a row for the floating seat rather than closing its rows up.
-	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"): height=1.0 if _state.has("attic_lift") or _state.has("cabin") else .87
-	if view=="adjust" and modal.is_empty() and _state.has("attic_world"): height=1.17
+	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"):
+		height=1.0 if _state.has("attic_lift") or _state.has("cabin") else .87
+		if _state.has("attic_world"): height=1.17
+		if _state.has("seat_forward"): height+=.08 if _state.has("attic_world") else .13
 	if modal in ["collection_tags","collection_filter","collection_edit"]:
 		var count: int = library.collection.tags.size() + (3 if modal=="collection_filter" else 0)
 		height=.455 + .102 * (clampi(ceili(count/2.0),1,3)-1)
@@ -455,13 +481,14 @@ func _draw() -> void:
 	elif view=="adjust": title=_selected_title()
 	elif view in ["beach_screen","cottage_screen"]: title=I18n.t("Screen placement")
 	elif view in ["import","import_error"]: title=I18n.t("Add panorama")
-	_left(title,Vector2(-.54 if back else LEFT,header_y),TEXT_PAGE_TITLE,.36 if view=="gallery" and modal.is_empty() else .80).font=ui_bold_font()
+	if view=="seats" and modal.is_empty(): seat_map.header(self, header_y)
+	else: _left(title,Vector2(-.54 if back else LEFT,header_y),TEXT_PAGE_TITLE,.36 if view=="gallery" and modal.is_empty() else .80).font=ui_bold_font()
 	# The model viewer's own scenes are chosen inside it: no tabs there, and no tab for it elsewhere.
 	if modal.is_empty() and view == "scene" and mode != "model":
 		var modes: Array = _tab_modes()
 		for i in modes.size():
 			_button(MODE+i,I18n.t(modes[i].label),Vector2(.12+i*.29,header_y),Vector2(.27,.065),true,"",modes[i].id==mode)
-	elif modal.is_empty() and view!="mood" and (view not in ["gallery","gallery_films","gallery_pick"] or mode == "model"):
+	elif modal.is_empty() and view not in ["mood","seats"] and (view not in ["gallery","gallery_films","gallery_pick"] or mode == "model"):
 		for descriptor in library.visible_modes():
 			if descriptor.id==mode:
 				var scope_label:=_label(I18n.t(descriptor.label),Vector3(.51,header_y,.009),TEXT_AUX)
@@ -489,6 +516,7 @@ func _draw() -> void:
 		_button(SAVE,I18n.t("Save"),Vector2(.51,_bottom+.09),Vector2(.30,.075),not draft.strip_edges().is_empty(),"",true)
 		_button(BACK,I18n.t("Cancel"),Vector2(.16,_bottom+.09),Vector2(.30,.075))
 	elif view == "adjust": _draw_adjust()
+	elif view == "seats": seat_map.draw(self)
 	elif view == "beach_screen": _draw_beach_screen()
 	elif view == "cottage_screen": _draw_cottage_screen()
 	elif view in ["import","import_error"]: _draw_import()
@@ -499,7 +527,7 @@ func _draw() -> void:
 	elif view == "atmosphere": _draw_atmosphere(_top-.25)
 	elif view == "mood": styles.draw(self)
 	else: _draw_cards()
-	if view not in ["import","import_error","beach_screen","cottage_screen"] and modal not in ["requirements","issues"]:
+	if view not in ["import","import_error","beach_screen","cottage_screen","seats"] and modal not in ["requirements","issues"]:
 		# Why images were turned down belongs with the lists of scenes, not on a scene's own page.
 		var show_issues: bool=modal.is_empty() and view in ["scene","manage","review"] and not library.import_progress.get("errors",[]).is_empty()
 		var status:=DecorView.status(self) if view=="decor" or modal=="model_file" else RoomView.status(self) if view=="room" else _scene_status()
@@ -670,14 +698,7 @@ func _draw_cards() -> void:
 		if DecorView.offered(self):
 			var decor_width:=(RIGHT-LEFT-.05)/3.0
 			var decor_x:=RIGHT-decor_width*.5 if not library.reviews.is_empty() or _state.get("can_import",false) else LEFT+decor_width*.5
-			_button(DECOR,"",Vector2(decor_x,extra_y),Vector2(decor_width,ENTRY_HEIGHT))
-			var decor_button: Node3D=_buttons.back().node
-			var decor_on: bool=DecorView.state(self).get("decorating",false)
-			var decor_ink:=ACCENT if decor_on else UiTheme.color("label")
-			_icon("cube",Vector3(-decor_width*.5+.04,0,.006),.036,decor_ink,decor_button)
-			_left(DecorView.entry_text(self),Vector2(-decor_width*.5+.075,0),TEXT_AUX,decor_width-.125,decor_ink,decor_button)
-			_icon("next",Vector3(decor_width*.5-.03,0,.006),.026,decor_ink,decor_button)
-			_tips[DECOR]=I18n.t("Put your own models and pictures in this scene")
+			_decor_entry(Vector2(decor_x,extra_y),decor_width)
 		# Watching together sits in the middle third; the button on the left gives up its extra width.
 		var room_shown:=RoomView.offered(self)
 		if room_shown:
@@ -723,6 +744,15 @@ func _draw_cards() -> void:
 		_paging(pages,_bottom+.12)
 
 const EXTRA_ROW := .085
+
+func _decor_entry(point: Vector2, width: float) -> void:
+	_button(DECOR,"",point,Vector2(width,ENTRY_HEIGHT))
+	var node: Node3D=_buttons.back().node
+	var ink:=ACCENT if DecorView.state(self).get("decorating",false) else UiTheme.color("label")
+	_icon("cube",Vector3(-width*.5+.04,0,.006),.036,ink,node)
+	_left(DecorView.entry_text(self),Vector2(-width*.5+.075,0),TEXT_AUX,width-.125,ink,node)
+	_icon("next",Vector3(width*.5-.03,0,.006),.026,ink,node)
+	_tips[DECOR]=I18n.t("Put your own models and pictures in this scene")
 
 func _in_builtin_row(y: float) -> bool:
 	var rule := _top - SCENE_RULE.x
@@ -987,6 +1017,8 @@ func _draw_adjust() -> void:
 			{"key":"cinema_interaction","value":_state.get("cinema_interaction","watch"),"choices":[{"value":"watch","label":"Watch"},{"value":"move","label":"Free movement"}]},
 			{"key":"cinema_viewing_brightness","value":_state.get("cinema_viewing_brightness","low"),"choices":[{"value":"soft","label":"Soft light"},{"value":"dim","label":"Dim"},{"value":"low","label":"Low light"}]},
 			{"key":"cinema_screen_light","value":_state.get("cinema_screen_light",true),"choices":[],"switch":true}]
+		if _state.get("cinema_seats", false):
+			_button(CHOOSE_SEAT,I18n.t("Halls & seats"),Vector2(-.22,_bottom+.13),Vector2(.46,.075))
 		_button(CURRENT,I18n.t("Return to start"),Vector2(.44,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",true)))
 	elif choice=="private_beach":
 		rows=[{"key":"beach_time_mode","value":_state.get("beach_time_mode","auto"),"choices":[{"value":"auto","label":"Auto"},{"value":"day","label":"Day"},{"value":"night","label":"Night"}]},
@@ -1024,6 +1056,11 @@ func _draw_adjust() -> void:
 			rows.append({"key":"attic_lift","value":_state.attic_lift,"slider":true,"span":Vector3(0,_state.get("attic_lift_max",60),5),
 				"unit":"cm","decimals":0,"nudge_step":5,"nudge_sides":true,"ticks":[0]})
 			names.append("Floating seat")
+		if _state.has("seat_forward"):
+			var slot := names.find("Floating seat") + 1
+			rows.insert(slot, {"key":"seat_forward","value":_state.seat_forward,"slider":true,"span":Vector3(-50,50,5),
+				"unit":"cm","decimals":0,"nudge_step":5,"nudge_sides":true,"ticks":[0]})
+			names.insert(slot, "Seat forward/back")
 		if _state.has("attic_world"):
 			var world: Dictionary = _state.attic_world
 			var times := []
@@ -1037,6 +1074,8 @@ func _draw_adjust() -> void:
 			rows.append({"key":"attic_volume","value":world.volume,"slider":true,"span":Vector3(0,100,5),
 				"unit":"%","decimals":0,"nudge_step":5,"nudge_sides":true})
 			names.append("Ambient sound")
+			rows.append({"key":"attic_screen_light","value":world.get("screen_light",true),"choices":[],"switch":true})
+			names.append("Screen ambient light")
 	elif choice not in ["dark","passthrough"]:
 		rows=[{"key":"background_yaw", "value":_state.get("yaw", 0), "slider":true, "span":Vector3(0, 359, 1),
 			"unit":"°", "decimals":0, "nudge_step":1, "nudge_sides":true, "wrap":true, "ticks":range(0, 360, 45)},
@@ -1049,14 +1088,14 @@ func _draw_adjust() -> void:
 		_button(COTTAGE_SCREEN,I18n.t("Screen placement"),Vector2(.44,_bottom+.13),Vector2(.46,.075))
 	# Five rows (a baked scene without a sky) close up to leave the buttons below their room.
 	var step:=_scene_adjust_step(rows.size()) if _scene_active() else .13 if rows.size()<=4 or _state.has("cottage_screen") else .115
-	if _state.has("attic_world") and not _scene_active(): step = .090
+	if _state.has("attic_world") and not _scene_active(): step = .080
 	var lead:=_scene_adjust_lead() if _scene_active() else 0.0
 	if lead>0.0: DecorView.warn(self,DecorView.load_text(_scene_load())+" · "+DecorView.over_text(_scene_load()),_top-.215)
 	for i in rows.size():
 		var y:=_top-.25-lead-i*step
 		if _state.has("attic_world") and not _scene_active():
 			if i >= 3: y -= .018
-			if i >= 6: y -= .019
+			if i >= (7 if _state.has("seat_forward") else 6): y -= .019
 		_left(I18n.t(names[i]),Vector2(LEFT,y),TEXT_BODY,.43)
 		choices.field(null,rows[i],Vector2(.61 if rows[i].get("switch",false) else .25,y),.11 if rows[i].get("switch",false) else .82,.07)
 		# Between the name and the − key: puts the scene back at the size it was modelled at.
@@ -1129,6 +1168,9 @@ func _activate(target: int) -> void:
 	if target==BEACH_APPLY: command.emit("apply_beach_screen",screen_edit.candidate()); refresh(); return
 	if target==BEACH_RESET: screen_edit.reset(_state.beach_screen_default); refresh(); return
 	if target==CLOSE: dismiss(); return
+	if target==CHOOSE_SEAT: session_control_requested.emit("cinema_seats"); return
+	if view=="seats" and modal.is_empty() and target!=BACK:
+		seat_map.activate(self,target); return
 	if collection_view.action(self,target) or GalleryView.action(self,target): return
 	if DecorView.activate(self,target): return
 	if RoomView.activate(self,target): return
@@ -1251,7 +1293,7 @@ func update_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: boo
 		refresh()
 
 func release_pointer(hand: String,origin: Vector3,direction: Vector3,tracked: bool) -> void:
-	app_actions.release(hand)
+	_release_footer(hand, origin, direction, tracked)
 	if choices.capture.get("hand","")==hand: choices.release(hand,origin,direction,tracked); return
 	if _drag.get("hand","")!=hand: return
 	var drag:=_drag.duplicate(); _drag.clear()

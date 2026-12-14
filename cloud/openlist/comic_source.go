@@ -43,6 +43,10 @@ func comicSourceRoutes(router *gin.Engine) {
 		}
 		location, e := comicCloudSource(g.Request.Context(), q, op.GetStorageAndActualPath, get)
 		if e != nil {
+			if strings.Contains(e.Error(), "sign in required") {
+				g.JSON(200, gin.H{"code": 400, "message": "Sign in again.", "error_reason": "cloud_login_required"})
+				return
+			}
 			// One fixed check name per refusal, never the driver's text (it may carry paths).
 			g.JSON(200, gin.H{"code": 400, "message": "Archive source is not supported", "error_reason": "cloud_location_expired",
 				"error_detail": "archive-stream check=" + comicSourceCheck(e)})

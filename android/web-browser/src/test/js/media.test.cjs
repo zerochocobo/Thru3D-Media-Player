@@ -202,6 +202,27 @@ test('one toolbar press initializes only the visible play control on the current
   assert.equal(clicks, 1);
 });
 
+test('generic segment evidence requires one unprotected blob in its current load epoch',()=>{
+  const f=fixture(), page=f.location.href;
+  f.native.onMessage.fire({action:'network_policy',enabled:true});f.flush();
+  const at=f.clock.now;
+  const send=()=>{
+    f.network.onMessage.fire({type:'network',page,candidates:['a','b'].map(id=>({url:'https://cdn.test/'+id+'.m3u8',at:f.clock.now,kind:'hls'})),
+      hls_segments:[{url:'https://cdn.test/0.ts',at:at-60000},{url:'https://cdn.test/1.ts',at}]});f.flush();
+  };
+  send();assert.deepEqual(f.report()[0].hls_segments,[{url:'https://cdn.test/1.ts',at}]);
+  f.clock.now+=1000;f.videos[0].currentSrc='blob:next';f.videos[0].emit('loadstart');send();
+  assert.deepEqual(f.report()[0].hls_segments,[]);
+  f.videos[0].emit('encrypted');send();assert.equal(f.report()[0].hls_segments,undefined);
+  const pair=fixture(2);
+  pair.native.onMessage.fire({action:'network_policy',enabled:true});
+  pair.network.onMessage.fire({type:'network',page:pair.location.href,
+    candidates:['a','b'].map(id=>({url:'https://cdn.test/'+id+'.m3u8',at:pair.clock.now,kind:'hls'})),
+    hls_segments:[{url:'https://cdn.test/1.ts',at:pair.clock.now}]});pair.flush();
+  assert.equal(pair.report().length,2);
+  for(const video of pair.report())assert.equal(video.hls_segments,undefined);
+});
+
 test('Delight keeps playing a detached video with the source nodes moved onto it', () => {
   const page = 'https://astalavr.com/videos/demo/example';
   const player = {getAttribute:()=>'STEREO_180_LR', querySelectorAll:()=>[]};

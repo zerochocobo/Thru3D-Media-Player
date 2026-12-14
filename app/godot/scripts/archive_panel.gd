@@ -163,6 +163,9 @@ func tick() -> void:
 
 func finish_open() -> void:
 	session = str(ready_data.get("session", ""))
+	if pdf and Pdf.komga(str(target.get("uri",""))):
+		_open_server_pages()
+		return
 	if pdf:
 		target.source_file = preload("res://scripts/media_location.gd").cloud_file(ready_data.get("source_file", target.get("source_file", {})), str(target.get("uri", "")))
 		if menu.collections.store: menu.collections.store.refresh_container_identity(str(target.get("uri", "")), target.source_file)
@@ -181,6 +184,29 @@ func finish_open() -> void:
 	menu._browse_activity()
 	menu._position_to_restore = menu.browse_memory.lookup(position_scope(), network()) if menu.restore_directory_position else {}
 	menu.refresh()
+
+## The viewer retains the native document during the synchronous chosen signal.
+## A streamed volume goes straight to its page, leaving the shelf and scroll position intact.
+func _open_server_pages() -> void:
+	if entries.is_empty():
+		message = "Book unavailable"; menu.refresh(); return
+	var metadata: Dictionary = ready_data.get("source_file",{})
+	var local: Dictionary = menu.catalog.lookup(target.uri) if menu.catalog else {}
+	var at := int(str(local.get("book_at","0")).get_slice("/",1))
+	var remote := int(metadata.get("read_page",0))
+	var newer: bool = not metadata.get("own_device",false) and float(metadata.get("modified",0)) > float(local.get("opened_at",0))
+	if remote > 0 and (str(local.get("book_at","")).is_empty() or newer):
+		at = 0 if metadata.get("completed",false) else remote - 1
+	at = clampi(at,0,entries.size() - 1)
+	var page_row: Dictionary = entries[at]
+	menu.collections.selected_location = origin_location.duplicate(true)
+	menu.collections.selected_entry = target.duplicate(true)
+	opened = false
+	menu.dismiss()
+	menu.chosen.emit(str(page_row.uri),menu.I18n.t("Page %d") % (at+1))
+	menu.platform.pdf_close(session)
+	_pdf_request = 0; session = ""; pdf = false
+	entries.clear(); ready_data.clear(); target.clear(); parent_context.clear()
 
 func source_key() -> String:
 	return JSON.stringify(["archive", target.get("uri", "")])
@@ -238,12 +264,15 @@ func directory_rows() -> Array[Dictionary]:
 	return result_rows
 
 func image_queue() -> Array[Dictionary]:
+	if Pdf.komga(str(target.get("uri",""))): return entries.duplicate()
 	var images: Array[Dictionary] = []
 	for row in directory_rows():
 		if row.get("kind", "") == "image": images.append(row)
 	return images
 
 func history_entry() -> Dictionary:
+	if Pdf.komga(str(target.get("uri",""))):
+		return {"uri":str(target.uri), "title":str(target.title), "kind":"pdf","rtl":target.get("rtl",""),"location":origin_location.duplicate(true)}
 	return {"uri":str(target.get("uri", "")), "title":str(target.get("title", "")), "kind":"pdf" if pdf else "archive",
 		"persisted":bool(target.get("persisted", false)), "location":favorite_location()}
 
@@ -379,7 +408,7 @@ func draw() -> void:
 	# Library/compact/cast views leave different backdrop sizes and centres.
 	# This modal owns its panel geometry as well as its fixed control coordinates.
 	menu._set_backdrop(Vector2(1.36, 1.18), Vector2.ZERO)
-	menu._label("PDF" if pdf else menu.I18n.t("Archive password book" if managing else "Comic archive"), Vector3(0, 0.49, 0.004), 25)
+	menu._label("Komga" if Pdf.komga(str(target.get("uri",""))) else "PDF" if pdf else menu.I18n.t("Archive password book" if managing else "Comic archive"), Vector3(0, 0.49, 0.004), 25)
 	menu._button(CLOSE, "", Vector2(0.58, 0.49), Vector2(0.08, 0.08), true, "close")
 	if not managing and pending > 0:
 		progress_label = menu._label(loading_text(), Vector3(0, 0, 0.004), 22); return

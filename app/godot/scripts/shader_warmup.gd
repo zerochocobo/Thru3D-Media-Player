@@ -156,6 +156,18 @@ static func _materials(item: GeometryInstance3D) -> Array[Material]:
 			if material: found.append(material)
 	return found
 
+## Hold the existing veil across an auditorium swap, including the interval
+## when the previous room is freed and the next one is still on disk.
+var _changing_hall := false
+
+func changing_hall(value: bool) -> void:
+	if _changing_hall == value: return
+	_changing_hall = value
+	if value:
+		if _label: _label.text = ""
+		_fade(1.0, FADE_SECONDS)
+	set_process(true)
+
 func _process(delta: float) -> void:
 	if _primed > 0:
 		_primed -= 1
@@ -166,6 +178,7 @@ func _process(delta: float) -> void:
 		_complete(session)
 		return
 	if session.is_empty():
+		if _changing_hall: return
 		_fade(0.0, delta)
 		if _sessions.is_empty() and _alpha <= 0.0 and _primed == 0: set_process(false)
 		return

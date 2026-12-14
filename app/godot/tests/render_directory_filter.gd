@@ -44,6 +44,7 @@ func run() -> void:
 	player.state_provider=func():return state
 	for language in ["zh","en","ja"]:
 		I18n.use(language); player.dismiss(); player.toggle(); player._activate(110)
+		if player._subtitle_section != Player.SUBTITLE_COLORS: player._activate(Player.SUBTITLE_COLORS)
 		await shot(view,language+"-subtitle-player")
 	view.queue_free(); await process_frame
 	print("Directory/subtitle UI previews failures=%d" % failures.size())

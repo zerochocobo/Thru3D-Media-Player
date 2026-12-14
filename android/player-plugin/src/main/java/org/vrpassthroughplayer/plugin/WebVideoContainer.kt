@@ -95,11 +95,35 @@ internal object WebVideoContainer {
         first != null && first and 0x01010000L == 0L && first and 0x02000000L != 0L
     }.getOrDefault(false)
 
+    // Only skip complete ID3v2 tags at the start. Never scan arbitrary payloads for sync bytes.
+    private fun tsOffset(d: ByteArray): Int {
+        var p = 0
+        while (p + 10 <= d.size && d[p] == 0x49.toByte() && d[p+1] == 0x44.toByte() && d[p+2] == 0x33.toByte()) {
+            val version = d[p+3].toInt()
+            val flags = d[p+5].toInt() and 255
+            require(version in 2..4 && d[p+4] != (-1).toByte() && flags and (255 ushr version) == 0)
+            var size = 0
+            for (i in p+6..p+9) {
+                require(d[i] >= 0)
+                size = (size shl 7) or d[i].toInt()
+            }
+            val end = p + 10 + size
+            require(end <= d.size)
+            if (version == 4 && flags and 0x10 != 0) {
+                require(end + 10 <= d.size && d[end] == 0x33.toByte() && d[end+1] == 0x44.toByte() && d[end+2] == 0x49.toByte())
+                require((3..9).all { d[p+it] == d[end+it] })
+                p = end + 10
+            } else p = end
+        }
+        return p
+    }
+
     /** A complete, single-packet PMT is enough to identify muxed TS. Split/malformed PSI
      * simply declines discovery; no elementary-stream payload is decoded here. */
     fun transportStream(d: ByteArray): Info? = runCatching {
-        require(d.size >= 188 * 3 && d[0] == 0x47.toByte() && d[188] == 0x47.toByte())
-        for (p in 0 until minOf(d.size - 187, 188 * 512) step 188) {
+        val offset = tsOffset(d)
+        require(d.size - offset >= 188 * 3 && (0..2).all { d[offset + 188 * it] == 0x47.toByte() })
+        for (p in offset until minOf(d.size - 187, offset + 188 * 512) step 188) {
             if (d[p] != 0x47.toByte() || d[p + 1].toInt() and 0x40 == 0) continue
             val control = (d[p + 3].toInt() ushr 4) and 3
             if (control !in 1..3 || control == 2) continue
@@ -122,8 +146,8 @@ internal object WebVideoContainer {
                 cursor += 5 + (((d[cursor + 3].toInt() and 15) shl 8) or (d[cursor + 4].toInt() and 255))
             }
             val dimensions = when(video) {
-                "avc1" -> WebVideoTsDimensions.avc(d,videoPid)
-                "hevc" -> WebVideoTsDimensions.hevc(d,videoPid)
+                "avc1" -> WebVideoTsDimensions.avc(d,videoPid,offset)
+                "hevc" -> WebVideoTsDimensions.hevc(d,videoPid,offset)
                 else -> null
             }
             if (video != "none" || audio != "none") return Info(video, audio, dimensions?.first ?: 0, dimensions?.second ?: 0, 0.0)

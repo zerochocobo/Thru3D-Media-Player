@@ -102,10 +102,10 @@ internal object VideoLayerNative {
                                        denoiseStep: Float, denoiseTolerance: Float): Boolean
     /** Smoothed GPU milliseconds of one pair's estimate ([which] 0) or one picture in between (1). */
     @JvmStatic external fun interpGpuMs(which: Int): Double
-    /** Frame interpolation for 2D->3D (Godot's render thread): keeps a copy of the stereo pair [texture]
-     * (both eyes side by side, [width] x [height]) under [id] and estimates the motion from the pair kept as
+    /** Picture layer interpolation (Godot's render thread): keeps [texture] (one converted frame or two
+     * eyes side by side, [width] x [height]) under [id] and estimates the motion from the picture kept as
      * [before] (-1: none) to it. The four pairs pushed last are kept. False when this GL cannot interpolate. */
-    @JvmStatic external fun interpPairPush(texture: Int, width: Int, height: Int, id: Long, before: Long): Boolean
+    @JvmStatic external fun interpPairPush(texture: Int, width: Int, height: Int, id: Long, before: Long, eyes: Int = 2): Boolean
     /** [enhanceTexture] for the moment [phase] (0..1) between two kept pairs: the picture in between (a
      * pair's own copy at 0 and 1) into the whole acquired image of [slot]. */
     @JvmStatic external fun interpPairDrawPhase(slot: Int, before: Long, after: Long, phase: Float, sourceWidth: Int, sourceHeight: Int,
@@ -114,7 +114,8 @@ internal object VideoLayerNative {
      * pairs shown at their own size; [interpPairShowPhase] then draws each refresh's picture straight into the
      * acquired image of [slot], one pass over the picture instead of two. */
     @JvmStatic external fun interpPairPushEnhanced(texture: Int, width: Int, height: Int, id: Long, before: Long,
-                                                   sharpen: Float, grade: FloatArray?, denoiseStep: Float, denoiseTolerance: Float): Boolean
+                                                   sharpen: Float, grade: FloatArray?, denoiseStep: Float, denoiseTolerance: Float,
+                                                   eyes: Int = 2): Boolean
     @JvmStatic external fun interpPairShowPhase(slot: Int, before: Long, after: Long, phase: Float): Float
     /** Frees the kept pairs and what was made for them (Godot's render thread). */
     @JvmStatic external fun interpPairRelease()

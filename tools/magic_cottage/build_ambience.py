@@ -377,14 +377,17 @@ def ink():
     return s.render(-35.)
 
 
-def actions():
-    yield ink()
+def actions(take=0):
+    if not take:
+        yield ink()
     lengths = {"feed":1.94,"log":2.6,"coffee":1.81,"tap":1.34,"chart":1.23,
                "shade":1.8,"tea":2.38,"chime":3.7,"bird":2.1,"crystal":2.48,"lantern":1.2,
                "coal":2.34,"wheel":1.76,"harp":1.94, "twig":1.42,"drip":2.5,"groan":2.36,
                "relay":.96,"bubbles":2.2,"swallow":1.98,"cloth":2.09, "spark":1.63}
     for key, dur in lengths.items():
-        s = Stem(key, dur)
+        if take and key not in ("tea", "coffee", "tap", "log", "wheel", "coal"):
+            continue
+        s = Stem(f"{key}_{take}" if take else key, dur)
         r = s.rng
         if key in ("feed","twig"):
             s.air(.04,.43,830,4800,.41,.14,1.5,26.)
@@ -413,8 +416,8 @@ def actions():
                 s.drop(a+v,r.uniform(270,1120)*(1+.5*v/n),r.uniform(.12,.47))
             s.knock(a+n+.083,798,.26,"ceramic")
         elif key == "tap":
-            for a in (.04,.203):
-                s.knock(a,459,.89,"ceramic")
+            for a in (.04,(.203,.248,.171)[take]):
+                s.knock(a,(459,413,493)[take],.89,"ceramic")
                 s.tone(a,.63,187,.76,4.7,.003,177.)
         elif key in ("relay","chart","shade"):
             s.knock(.03,391,.49)
@@ -441,7 +444,7 @@ def actions():
             s.knock(.04,798,.47,"metal")
             s.air(.11,.86,112,798,.59,.13)
         elif key in ("wheel","groan"):
-            for a in (.03,.62):
+            for a in (.03,(.62,.53,.75)[take]):
                 s.air(a,.64,130,1040,.51,.12,1.88,21.)
                 s.tone(a,.49,183,.57,3.,.1,234.,(1.,.62,.2,.23,.08),.53)
                 s.knock(a+.42,161,.63)
@@ -455,7 +458,21 @@ def actions():
             s.room(1.39,.59)
         else:
             s.room(.35,.24)
-        yield s.render(-21.)
+        yield s.render(-21. if not take else -22.)
+
+
+def variations():
+    for take in (1, 2):
+        yield from actions(take)
+    # Distant rainfall stays on the loop. The near excursions are sparse
+    # impacts on an eave or a pane, with their own baked early reflections.
+    for name, hz, decay in (("tile", 784, .34), ("pane", 1278, .23), ("canvas", 319, .18)):
+        s = Stem(name, 2.8)
+        for a in sorted(s.rng.uniform(.03, 2.12, 18)):
+            s.air(a, .11, 740, 4300, .12, .004)
+            s.tone(a, .23, hz*s.rng.uniform(.91, 1.09), s.rng.uniform(.08,.24), 8., .002)
+        s.room(decay, .27, 4300)
+        yield s.render(-26.)
 
 
 def record():
@@ -504,7 +521,7 @@ def record():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parts = [beds, events, actions, record]
+    parts = [beds, events, actions, record, variations]
     parser.add_argument("--only", choices=[p.__name__ for p in parts])
     args = parser.parse_args()
     OUT.mkdir(parents=True,exist_ok=True)

@@ -136,6 +136,11 @@ func run() -> void:
 	check(Storage.file_limit(audio.snapshot()).contains("512 MB"), "512 MiB remains the per-file limit")
 	check(Storage.device_space(audio.snapshot()).contains("20.0 GB") and Storage.device_space(audio.snapshot()).contains("128.0 GB"), "Device availability and total capacity are both visible")
 	check(music._storage_labels.is_empty(), "Capacity information is tucked away from the main music view")
+	music._state.merge({"audio_input_layout": "7.1", "audio_output_layout": "stereo", "audio_codec": "flac", "audio_samplerate": 96000}, true)
+	check(music._status() == "FLAC · 7.1 → " + music.I18n.t("Stereo audio") + " · 96 kHz", "Music shows input and actual output on the existing status line")
+	music._state.audio_error = "This audio track can't be played."
+	check(music._status() == music.I18n.t(music._state.audio_error), "Playback errors take priority over format details")
+	music.refresh()
 	var settings_ray := direction(music, Music.SETTINGS)
 	music.press_pointer("left_hand", Vector3.ZERO, settings_ray, true)
 	music.release_pointer("left_hand", Vector3.ZERO, settings_ray, true)

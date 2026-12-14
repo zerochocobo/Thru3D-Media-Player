@@ -33,6 +33,7 @@ var _portrait_auto_explicit := false
 const PlaybackControl := preload("res://scripts/playback_control.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
+const AudioRecovery := preload("res://scripts/audio_track_recovery.gd")
 const DiscTitles := preload("res://scripts/disc_titles.gd")
 var disc := DiscTitles.new()
 const DiscMenu := preload("res://scripts/disc_menu.gd")
@@ -234,8 +235,9 @@ var _frame_sequential_pending := false # a switch is queued behind the frame bei
 var _layout_basename := ""
 var _rvm_alpha := false # the bound pair carries an inferred Alpha
 var _clone_applied := false
-## Preferred track languages in order (TrackLanguage).
-var track_languages: Array = []
+## Snapshot at open so a changed global preference never switches the current movie.
+var track_preferences: Dictionary = {}
+var _track_order := {"audio": [], "subtitle": [], "script": ""}
 var loop_enabled := false
 var requested_play := true:
 	get:
@@ -369,6 +371,8 @@ const AudioTiming := preload("res://scripts/file_audio_timing.gd")
 var audio_timing := AudioTiming.new()
 var audio_delay := 0.0
 var _audio_delay_pending := false
+## The delay the native session last took: a new session starts from zero.
+var _audio_delay_applied := [0, 0.0]
 var _audio_timing_key := ""
 var subtitle_timing := SubtitleTiming.new()
 var subtitle_encoding := SubtitleEncoding.new()
@@ -409,6 +413,7 @@ var _history_save_ms := 0
 var _access_request := 0
 var _access_pending: Dictionary = {}
 var _audio_pending := false
+var _audio_recovery := AudioRecovery.new()
 var local_uri := ""
 var display_name := ""
 ## Progress, not a failure: shown as a loading caption while the document grant is checked.
@@ -1275,9 +1280,12 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	_cast_speed_pending = cast_token > 0 and not is_equal_approx(preferred_playback_speed, 1.0) and not cast_allows("playback_speed")
 	_open_trace.append({"stage": "dispatched", "time_ms": Time.get_ticks_msec(), "session_id": id})
 	_remember_file = restore_mode and id > 0
+	if restore_mode or cast_token > 0:
+		_track_order = TrackLanguage.resolve(track_preferences, I18n.choice, OS.get_locale())
 	_history_started = false
 	_file_permission_persisted = false
 	audio_track_id = -1
+	_audio_recovery = AudioRecovery.new()
 	_audio_timing_key = ""
 	audio_delay = 0.0
 	_audio_delay_pending = true
@@ -1403,6 +1411,8 @@ func close_video() -> void:
 	_chroma_session = 0
 	_chroma_stamp.clear()
 	_chroma_picture_cap = Vector2i.ZERO
+	if _pair_frame >= 0: _stop_pair_interpolation()
+	_frame_picture = false
 	_unbind()
 	_layer_session = false
 	_layer_requested = false # this close must not reopen the file again
@@ -1884,8 +1894,8 @@ func set_depth(enabled: bool) -> bool:
 	changed.emit()
 	return true
 
-## Flat QIYU playback, and flat 2D->3D through the shader's own parallax (GPUs without the bridge's
-## stereo pair: Quest 2, PICO on Adreno 650), minify the frame in the eye buffer: the bridge adds 2x
+## Flat QIYU playback and flat 2D->3D through the shader's own parallax (e.g. GPU depth on Adreno
+## 650) minify the frame in the eye buffer: the bridge adds 2x
 ## reductions to each copied frame so the shader blends two small levels instead of many full-size texels.
 ## Only the plain and depth variants read them; Alpha's frames never get them.
 func color_levels_wanted() -> int:
@@ -2150,22 +2160,19 @@ func _confirm_audio_whisper(details: Dictionary) -> void:
 func set_audio_options(track_id: int, volume: float, muted: bool) -> bool:
 	if track_id < -1 or not is_finite(volume) or volume < 0.0 or volume > 100.0 or not platform or not media.accepts(media.session_id):
 		return false
-	if system_volume.supported():
-		if not platform.set_mpv_audio(media.session_id, track_id, 100.0, false): return false
-		audio_track_id = track_id
-		_audio_pending = false
-		_sync_audio_timing()
-		changed.emit()
-		return true
-	if volume == 0.0:
+	var system := system_volume.supported()
+	if not system and volume == 0.0:
 		volume = audio_volume if audio_volume > 0.0 else 100.0
 		muted = true
-	if not platform.set_mpv_audio(media.session_id, track_id, volume, muted):
+	if not platform.set_mpv_audio(media.session_id, track_id, 100.0 if system else volume, false if system else muted):
 		return false
+	# A fresh audio clock (or video-only clock) gets the normal stall window.
+	if track_id != audio_track_id: _stall_watch.reset()
 	audio_track_id = track_id
-	audio_volume = volume
-	audio_muted = muted
-	audio_options_changed.emit(audio_volume, audio_muted)
+	if not system:
+		audio_volume = volume
+		audio_muted = muted
+		audio_options_changed.emit(audio_volume, audio_muted)
 	_audio_pending = false
 	_sync_audio_timing()
 	changed.emit()
@@ -2258,10 +2265,38 @@ func disc_menu_uv(origin: Vector3, direction: Vector3) -> Variant:
 func select_audio_track(track_id: int) -> bool:
 	if not captures.recording.is_empty(): captures.stop()
 	if not set_audio_options(track_id, audio_volume, audio_muted): return false
+	_audio_recovery.manual(track_id)
 	_clone_applied = true
 	prefer_clone_voice = clone_voice_track() > 0 and track_id == clone_voice_track()
 	_remember_track("audio", track_id)
 	return true
+
+## Keep the user's choice on disk. A decoder fallback belongs to this playback only.
+func _check_audio_failure(details: Dictionary) -> void:
+	if not media.accepts(media.session_id) or media.state == "ended": return
+	var event := _audio_recovery.observe(details, audio_track_id, _track_order.audio, _subtitle_language)
+	if event.is_empty(): return
+	var session := media.session_id
+	if not captures.recording.is_empty(): captures.stop()
+	var target := -1
+	for candidate in event.choices:
+		if set_audio_options(candidate, audio_volume, audio_muted):
+			target = candidate
+			break
+		_audio_recovery.rejected(candidate)
+	Log.record("audio_recovery", {"session_id": session, "track_id": event.track_id, "reason": event.reason,
+		"target": target, "action": "switch" if target > 0 else ("disable" if target == 0 else "fail")})
+	if media.session_id != session: return
+	if target < 0:
+		_on_error(session, JSON.stringify({"code": "MPV_AUDIO_UNAVAILABLE", "stage": "audio"}))
+		if platform: platform.close_mpv_video(session)
+		return
+	_clone_applied = true
+	_audio_recovery.notify(target > 0)
+
+func audio_recovery_caption() -> String:
+	if _waiting_first or not media.accepts(media.session_id) or media.state == "ended": return ""
+	return _audio_recovery.caption(Time.get_ticks_msec())
 
 ## Raising the volume unmutes (a muted slider shows 0, so a silent step up would look ignored);
 ## lowering keeps mute.
@@ -2689,10 +2724,13 @@ func _restore_tracks() -> void:
 
 ## The default audio id remains eligible while tracks arrive, including after an internal reopen.
 func _prefer_audio_language() -> void:
-	if not _remember_file or track_languages.is_empty() or audio_track_id != -1: return
+	if not (_remember_file or cast_token > 0) or _track_order.audio.is_empty() or audio_track_id != -1: return
 	if _clone_applied or _track_choices.has("audio") or _disc_tracks.has("audio"): return
-	var script := "zh_Hans" if I18n.language == "zh" else I18n.language
-	var audio := TrackLanguage.pick(_raw_tracks("audio"), track_languages, _subtitle_language, script)
+	# A first state report may already include the refusal. Let recovery filter the programme
+	# and disposition before applying the preferred language, instead of re-requesting the bad aid.
+	var failure: Variant = media.playback.get("details", {}).get("audio_failure")
+	if failure is Dictionary and not failure.is_empty(): return
+	var audio := TrackLanguage.pick_audio(_raw_tracks("audio"), _track_order.audio, _subtitle_language)
 	if audio > 0 and set_audio_options(audio, audio_volume, audio_muted):
 		Log.record("track_language", {"channel": "audio", "session_id": media.session_id})
 
@@ -2715,6 +2753,10 @@ func set_audio_delay(seconds: float) -> bool:
 	if not is_finite(seconds) or not media.accepts(media.session_id) or not PlatformMethods.supports(platform, "set_mpv_audio_delay"): return false
 	var value := AudioTiming.delay(seconds)
 	if not platform.set_mpv_audio_delay(media.session_id, value): return false
+	# MPV holds the picture while the sound covers the change: that wait is not a stalled clock.
+	var before := float(_audio_delay_applied[1]) if int(_audio_delay_applied[0]) == media.session_id else 0.0
+	_stall_watch.allow(int(absf(value - before) * 1000.0))
+	_audio_delay_applied = [media.session_id, value]
 	audio_delay = value; _audio_delay_pending = false
 	changed.emit()
 	return true
@@ -2776,8 +2818,9 @@ func set_subtitle_auto_load(enabled: bool) -> void:
 func _auto_select_subtitle() -> void:
 	if not subtitle_auto_load or not _subtitle_auto_pending or _track_restore.has("subtitle"): return
 	var target := "zh_Hans" if I18n.language == "zh" else I18n.language
-	if _remember_file and not track_languages.is_empty() and not _track_choices.has("subtitle"):
-		var subtitle := TrackLanguage.pick(subtitle_tracks(), track_languages, _subtitle_language, target)
+	var tracks := subtitle_tracks()
+	if (_remember_file or cast_token > 0) and not _track_order.subtitle.is_empty() and not _track_choices.has("subtitle"):
+		var subtitle := TrackLanguage.pick(tracks, _track_order.subtitle, _subtitle_language, _track_order.script)
 		if subtitle > 0:
 			if set_subtitle_track(subtitle, false):
 				_subtitle_auto_pending = false
@@ -2792,7 +2835,7 @@ func _auto_select_subtitle() -> void:
 	# Without a preferred match, exact filenames win over the interface language.
 	var extensions := ["srt", "ass", "ssa", "vtt", "smi", "sami", "sub"]
 	for extension in extensions:
-		for track in subtitle_tracks():
+		for track in tracks:
 			# Language labels such as "zh · SRT" are for display, not filename matching.
 			var filename := _subtitle_filename(str(track.get("filename", "")))
 			if filename.is_empty(): filename = str(track.get("title", "")).to_lower()
@@ -2801,7 +2844,7 @@ func _auto_select_subtitle() -> void:
 				return
 	# Server captions often have a generic display name instead of the video basename.
 	# A sole supported external caption needs no filename or language guess.
-	var external := subtitle_tracks().filter(func(track): return bool(track.get("external", false)))
+	var external := tracks.filter(func(track): return bool(track.get("external", false)))
 	if external.size() == 1:
 		if set_subtitle_track(int(external[0].id), false): _subtitle_auto_pending = false
 		return
@@ -2810,8 +2853,7 @@ func _auto_select_subtitle() -> void:
 	var selected := 0
 	var best_rank := 0
 	var best_format := extensions.size()
-	for track in subtitle_tracks():
-		if not bool(track.get("external", false)): continue
+	for track in external:
 		var language := _subtitle_language(track)
 		var rank := 2 if language == target else (1 if language == "zh" and target.begins_with("zh_") else 0)
 		var filename := _subtitle_filename(str(track.get("filename", "")))
@@ -2834,7 +2876,7 @@ static func _subtitle_language(track: Dictionary) -> String:
 	if not language.is_empty() and language != "zh": return language
 	# DLNA resource language is also carried by its display label (e.g. "zh · SRT").
 	var label := _subtitle_language_code(str(track.get("title", "")).get_slice("·", 0))
-	if language.is_empty(): language = label
+	if language.is_empty() or (language == "zh" and label in ["zh_Hans", "zh_Hant", "yue"]): language = label
 	if not language.is_empty() and language != "zh": return language
 	var filename := _subtitle_filename(str(track.get("filename", "")))
 	if filename.is_empty(): filename = str(track.get("title", "")).to_lower()
@@ -2854,17 +2896,18 @@ static func _subtitle_language(track: Dictionary) -> String:
 
 static func _subtitle_language_code(value: String) -> String:
 	var tag := value.strip_edges().to_lower().replace("_", "-")
+	if tag in ["粤语", "粵語", "广东话", "廣東話", "zh-yue"] or tag.begins_with("zh-yue-"): return "yue"
 	if tag.begins_with("zh-"):
 		var parts := tag.split("-")
-		if "hant" in parts: return "zh_Hant"
-		if "hans" in parts: return "zh_Hans"
+		if "hant" in parts or "cht" in parts: return "zh_Hant"
+		if "hans" in parts or "chs" in parts: return "zh_Hans"
 		return "zh_Hant" if "tw" in parts or "hk" in parts or "mo" in parts else ("zh_Hans" if "cn" in parts or "sg" in parts else "zh")
-	if tag in ["chs", "hans", "简体", "简体中文", "簡體中文"]: return "zh_Hans"
-	if tag in ["cht", "hant", "繁体", "繁體", "繁体中文", "繁體中文"]: return "zh_Hant"
-	if tag in ["zh", "zho", "chi", "cmn", "chinese", "中文"]: return "zh"
-	if tag in ["en", "eng", "english"] or tag.begins_with("en-"): return "en"
-	if tag in ["ja", "jpn", "jp", "japanese", "日本語", "日语", "日語"] or tag.begins_with("ja-"): return "ja"
-	return ""
+	if tag in ["chs", "hans", "简体", "简中", "简体中文", "簡體中文", "中文（简体）", "simplified chinese", "chinese (simplified)"]: return "zh_Hans"
+	if tag in ["cht", "hant", "繁体", "繁中", "繁體", "繁体中文", "繁體中文", "中文（繁體）", "traditional chinese", "chinese (traditional)"]: return "zh_Hant"
+	if tag in ["中文", "国语", "國語", "普通话", "普通話", "mandarin"]: return "zh"
+	if tag in ["日本語", "日语", "日語"]: return "ja"
+	if tag in ["韩语", "韓語", "한국어"]: return "ko"
+	return TrackLanguage.canonical(tag)
 
 func subtitle_tracks() -> Array[Dictionary]:
 	var tracks: Array[Dictionary] = []
@@ -3800,6 +3843,7 @@ func _on_state(id: int, payload: String) -> void:
 		set_playback_speed(preferred_playback_speed, false)
 	_apply_cast_default_depth()
 	_restore_tracks()
+	if id == media.session_id: _check_audio_failure(details)
 	if media.state == "ended":
 		_record_history(true)
 	if _debug_request > 0:
@@ -3816,7 +3860,7 @@ func _on_error(id: int, payload: String) -> void:
 	if media.logical_session_id > 0 and (report.has("logical_session_id") or report.has("generation")):
 		if int(report.get("logical_session_id", 0)) != media.logical_session_id or int(report.get("generation", 0)) != media.generation: return
 	# A failed replacement gets one attempt to restore the previous mode under the preserved image.
-	if str(report.get("code", "")) != "MPV_GL_CONTEXT_RECREATED" and mode_transition.recover(): return
+	if str(report.get("code", "")) not in ["MPV_GL_CONTEXT_RECREATED", "MPV_AUDIO_UNAVAILABLE"] and mode_transition.recover(): return
 	mode_transition.cancel()
 	_cancel_embedded_cover()
 	_thumbnail_sequence += 1
@@ -3936,6 +3980,8 @@ func _check_playback_timeout(now_ms: int) -> void:
 	var id: int = media.session_id
 	var reading := _wait_timeout_reading(now_ms)
 	if code == "MPV_OUTPUT_TIMEOUT" and _read_stalled(reading): code = "MPV_READ_STALL"
+	# 38 s without the drive answering, reported as a video output problem.
+	elif code == "MPV_OUTPUT_TIMEOUT" and _cloud_unanswered(): code = "MPV_CLOUD_TIMEOUT"
 	# Exported diagnostics: what the picture was still waiting for when the wait ran out.
 	DiagnosticLog.record("mpv_wait_timeout", {"code": code, "session_id": id, "state": media.state, "frames": media.frame_counter,
 		"waiting_first": _waiting_first, "requested_play": requested_play, "alpha": alpha_requested, "depth": depth_requested,
@@ -3956,8 +4002,13 @@ func _check_playback_timeout(now_ms: int) -> void:
 			"pair_offered": not _pending_pair.is_empty(), "thumbnail_busy": _thumbnail_busy, "pixel_busy": _pixel_busy,
 			"freeze_request": _freeze_request, "transition_capturing": mode_transition.capturing(),
 			"passthrough_hold": vr_passthrough.active() and vr_passthrough.source_session == id}}.merged(reading))
-	_on_error(id, JSON.stringify({"code": code, "stage": "output" if code == "MPV_OUTPUT_TIMEOUT" else "reading"}))
+	_on_error(id, JSON.stringify({"code": code, "stage": "output" if code == "MPV_OUTPUT_TIMEOUT" else "resolving" if code == "MPV_CLOUD_TIMEOUT" else "reading"}))
 	if platform: platform.close_mpv_video(id)
+
+## The cloud drive never produced an address to read: no player source exists yet, so nothing
+## about the picture has been tried.
+func _cloud_unanswered() -> bool:
+	return local_uri.begins_with("cloud://") and _waiting_first and media.frame_counter == 0 		and str(_loading_status.get("phase", "")) == "connecting"
 
 ## A remote source that sent nothing for the whole wait and holds nothing at the wanted spot: the
 ## server stopped answering (CE77JYCT, a jump past the cache: no byte in 30 s, then a dropped
@@ -4034,12 +4085,20 @@ func _check_playback_stall(now_ms: int) -> void:
 	Log.record("mpv_playback_stall", {"session_id": media.session_id, "position_ms": at, "layer": _layer_session,
 		"decoder": media.decoder, "audio_pts_us": details.get("audio_pts_us", null), "verdict": verdict})
 	if verdict == StallWatch.RECOVER:
-		call_deferred("_reopen_at", at, _layer_session, "stall")
+		call_deferred("_reopen_stalled", media.session_id, at, _layer_session, audio_track_id)
 		return
 	# The reopen froze at the same spot again: stop instead of reopening every minute.
 	var id: int = media.session_id
 	_on_error(id, JSON.stringify({"code": "MPV_PLAYBACK_STUCK", "stage": "output"}))
 	if platform: platform.close_mpv_video(id)
+
+func _reopen_stalled(id: int, at: int, layer: bool, track: int) -> void:
+	if not media.accepts(id): return
+	# An audio change can release the stopped clock in the same frame as the verdict.
+	if track != audio_track_id:
+		_stall_watch.forget()
+		return
+	_reopen_at(at, layer, "stall")
 
 func _on_released(id: int, _payload: String) -> void:
 	if id == media.session_id and _recover:
@@ -5932,16 +5991,29 @@ func picture_interpolation_blocker() -> String:
 	if depth_requested: return _pair_interpolation_blocker()
 	# Anime4K works on each frame as it comes; the pictures in between would run its networks every refresh.
 	if _anime4k_running(): return "anime4k"
-	if video_layer == null or not (video_layer.cadence_supported or video_layer.copy_cadence): return "runtime"
+	if _frame_picture:
+		if video_layer == null or not video_layer.frame_timed(): return "runtime"
+		if not _converted_frame_interpolation() or not PlatformMethods.supports(platform, "interpolate_frame_push"): return "mode"
+		if _pair_failed == media.session_id or (_pair_timeline != null and _pair_session == media.session_id and _pair_timeline.overloaded): return "load"
+	elif not _layer_session and not local_uri.is_empty() and local_uri == _hdr_blocked_uri:
+		return "mode" # No picture layer to receive the converted frames.
+	elif video_layer == null or not (video_layer.cadence_supported or video_layer.copy_cadence): return "runtime"
 	if alpha_requested or geometry == Geometry.Geometry.FISHEYE or packed_file or chroma.wanted(): return "mode"
 	var copy: Variant = media.playback.get("layer_copy")
 	if picture_quality and _quality_requested and copy is Dictionary and not _quality_copying(): return "mode"
 	if copy is Dictionary and (copy.get("interpolation_overloaded", false) or copy.get("interpolation_unsupported", false)): return "load"
 	var fps := str(media.playback.get("details", {}).get("container_fps", ""))
 	if fps.is_valid_float() and float(fps) > INTERPOLATION_MAX_FPS: return "fps"
-	var source: Vector2i = picture_upscale_sizes().source
+	var source: Vector2i = Vector2i(int(_binding.ticket.get("width", 0)), int(_binding.ticket.get("height", 0))) \
+		if _frame_picture else picture_upscale_sizes().source
 	if source.x * source.y > INTERPOLATION_MAX_PIXELS: return "size"
 	return ""
+
+## HDR conversion leaves the decoder surface. MPV has already tone-mapped the texture
+## we show on the picture layer. This path handles a single, flat image.
+func _converted_frame_interpolation() -> bool:
+	return _frame_picture and not _binding.ticket.is_empty() and not local_uri.is_empty() and _hdr_blocked_uri == local_uri \
+		and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not _frame_picture_failed
 
 func _pair_interpolation_blocker() -> String:
 	if video_layer == null or not video_layer.frame_timed(): return "runtime"
@@ -5961,7 +6033,8 @@ func _pair_interpolation_blocker() -> String:
 ## The copy is interpolating, or will with the next frames: the display then needs no multiple of the
 ## source's rate, and the lowest refresh rate leaves the GPU the most time for each picture.
 func picture_interpolating() -> bool:
-	return picture_quality and picture_interpolation and (_quality_requested or (depth_requested and _quality_wanted())) \
+	return picture_quality and picture_interpolation \
+		and (_quality_requested or (depth_requested and _quality_wanted()) or (_converted_frame_interpolation() and _frame_quality())) \
 		and picture_interpolation_blocker().is_empty()
 
 ## Qiyu's sharp display has no layers: the eye buffers' draw carries the mode, whatever the video.
@@ -6230,7 +6303,7 @@ func set_browser_screen_owned(value: bool) -> void:
 	_update_layer()
 
 func _update_layer() -> void:
-	# 2D->3D's frame interpolation ran, and not in the frame before this one: the mode, the file or the picture's place changed.
+	# Picture-layer interpolation ran, and not in the frame before this one: the mode, the file or the picture's place changed.
 	if _pair_frame >= 0 and Engine.get_process_frames() - _pair_frame > 1: _stop_pair_interpolation()
 	_record_interpolation()
 	if vr_passthrough.active() or browser_screen_owned or not video_layer:
@@ -6759,17 +6832,18 @@ const PAIR_IDLE := 0 # nothing between two pairs to show now: the pair on show i
 const PAIR_DRAWN := 1
 const PAIR_FAILED := -1 # no picture image
 
-## Frame interpolation for 2D->3D: this refresh's picture between two of the bridge's stereo pairs, drawn
+## This refresh's picture between two converted frames or two of the bridge's stereo pairs, drawn
 ## into the picture layer with the mode's sharpening and grade (the native side keeps a copy of each pair
 ## as it comes and the motion between them, each eye on its own; frame_interp.cpp). The timeline is
 ## PairInterpolation's. A pause ends in the newest pair, which the caller then draws as ever: it is the
 ## one the bridge redraws when the depth's strength changes.
-func _interpolate_pair(ticket: Dictionary, source: Vector2i, size: Vector2i, look: PackedFloat32Array) -> int:
+func _interpolate_pair(ticket: Dictionary, source: Vector2i, size: Vector2i, look: PackedFloat32Array, mono := false) -> int:
 	var display := video_layer.predicted_display_ns()
 	var period := video_layer.refresh_period_ns()
-	var warp := int(ticket.get("warp_texture_id", 0))
-	if display <= 0 or period <= 0 or warp <= 0: return PAIR_IDLE
+	var texture := int(ticket.get("color_texture_id" if mono else "warp_texture_id", 0))
+	if display <= 0 or period <= 0 or texture <= 0: return PAIR_IDLE
 	if _pair_timeline == null or _pair_session != media.session_id:
+		if _pair_frame >= 0: _stop_pair_interpolation()
 		_pair_timeline = PairInterpolation.new()
 		_pair_session = media.session_id; _pair_token = -1; _pair_stamp = []; _pair_drawn = Vector2i.ZERO
 		_pair_output_id = -1
@@ -6785,8 +6859,13 @@ func _interpolate_pair(ticket: Dictionary, source: Vector2i, size: Vector2i, loo
 	if token != _pair_token:
 		_pair_token = token
 		var ids := _pair_timeline.push(int(ticket.get("pts_us", 0)), display, period, playback_speed)
-		var kept: bool = platform.interpolate_pair_push_enhanced(warp, source.x, source.y, ids.x, ids.y, look[0], grade, look[17], look[18]) if direct \
-			else platform.interpolate_pair_push(warp, source.x, source.y, ids.x, ids.y)
+		var kept: bool
+		if mono:
+			kept = platform.interpolate_frame_push(texture, source.x, source.y, ids.x, ids.y, direct, look[0], grade, look[17], look[18])
+		elif direct:
+			kept = platform.interpolate_pair_push_enhanced(texture, source.x, source.y, ids.x, ids.y, look[0], grade, look[17], look[18])
+		else:
+			kept = platform.interpolate_pair_push(texture, source.x, source.y, ids.x, ids.y)
 		if not kept:
 			_pair_failed = media.session_id
 			DiagnosticLog.record("pair_interpolation_failed", {"source": [source.x, source.y], "step": "push"})
@@ -6802,7 +6881,7 @@ func _interpolate_pair(ticket: Dictionary, source: Vector2i, size: Vector2i, loo
 	# Kept as finished pictures, the pairs carry the look they came with: a slider reaches the next pairs.
 	var stamp := [pick.before, pick.after, pick.phase, size, PackedFloat32Array() if direct else look]
 	if stamp != _pair_stamp:
-		size = _depth_picture_image(source, size)
+		size = _depth_picture_image(source, size) if not mono else _frame_picture_image(size)
 		if size == Vector2i.ZERO or platform.acquire_layer_image(VideoLayer.PICTURE_SLOT) <= 0: return PAIR_FAILED
 		stamp[3] = size
 		var phase := -1.0
@@ -6827,13 +6906,19 @@ func _interpolate_pair(ticket: Dictionary, source: Vector2i, size: Vector2i, loo
 			return PAIR_IDLE
 		_pair_stamp = stamp
 		_picture_token = -1
-		_depth_picture_look = []
-		_depth_quality_drawn = true
-		_depth_picture_size = size
+		if mono:
+			_frame_picture_look = []
+			_frame_quality_drawn = true
+			_frame_picture_size = size
+			_picture_upscaled = size != source
+		else:
+			_depth_picture_look = []
+			_depth_quality_drawn = true
+			_depth_picture_size = size
 		if phase >= 1.0: _count_pair_output(pick.after, 0.0)
 		elif phase >= 0.0: _count_pair_output(pick.before, phase)
 	_pair_timeline.paced(display, period)
-	if media.playback.has("depth_updates"):
+	if not mono and media.playback.has("depth_updates"):
 		_pair_timeline.depth_counts(int(media.playback.depth_updates), int(media.playback.get("captured_frames", 0)))
 	if _pair_timeline.overloaded:
 		DiagnosticLog.record("pair_interpolation_overloaded", {"source": [source.x, source.y], "size": [size.x, size.y],
@@ -6861,7 +6946,7 @@ func interpolation_sample(now: int) -> Dictionary:
 	var sample := {"open": picture_open_id, "epoch": [media.session_id, media.generation, server_playback.seek_serial, depth_requested],
 		"state": state, "source": str(details.get("container_fps", "")).to_float()}
 	if state != "playing": return sample
-	if depth_requested:
+	if depth_requested or _converted_frame_interpolation():
 		if _pair_frame < 0 or _pair_session != media.session_id or not video_layer_shown: return sample
 		sample.merge({"total": _pair_drawn.x, "between": _pair_drawn.y, "time": now})
 	else:
@@ -6883,7 +6968,8 @@ func _pair_interpolation_report() -> Dictionary:
 const INTERPOLATION_LOG_MS := 10_000
 const COPY_LOG_KEYS := ["arrived", "drawn", "between", "late", "failed", "interpolating", "interpolation_delay_ms",
 	"interpolation_overloaded", "interpolation_unsupported", "estimate_gpu_ms", "between_gpu_ms", "gpu_ms", "latch_margin_ms",
-	"after_latch", "display_ahead_ms", "display_estimated", "period_ms", "lead_ms", "output_width", "output_height", "enlarged", "error"]
+	"after_latch", "display_ahead_ms", "display_estimated", "period_ms", "lead_ms", "output_width", "output_height", "enlarged",
+	"pending_reads", "finish_fallbacks", "error"]
 var _interpolation_logged_ms := -INTERPOLATION_LOG_MS
 
 func _record_interpolation() -> void:
@@ -6895,7 +6981,9 @@ func _record_interpolation() -> void:
 		"meta_latches": video_layer.cadence_supported, "copy_latches": video_layer.copy_cadence,
 		"refresh_ms": video_layer.refresh_period_ns() / 1e6, "fps": str(media.playback.get("details", {}).get("container_fps", "")),
 		"speed": playback_speed}
-	if depth_requested:
+	if _converted_frame_interpolation():
+		entry["converted"] = _pair_interpolation_report()
+	elif depth_requested:
 		entry["pairs"] = _pair_interpolation_report()
 		entry["depth_updates"] = media.playback.get("depth_updates", -1)
 		entry["captured_frames"] = media.playback.get("captured_frames", -1)
@@ -6946,6 +7034,17 @@ func _frame_picture_wanted() -> bool:
 		and (_frame_quality() or video_layer.grades(color_grade)) and video_layer.supports_surface(self) \
 		and PlatformMethods.supports(platform, "copy_layer_texture")
 
+func _frame_picture_image(size: Vector2i) -> Vector2i:
+	# A runtime may refuse a large swapchain (XR2 Gen 1 headsets): this file stays in the eye buffers.
+	if not platform.create_layer_image(VideoLayer.PICTURE_SLOT, size.x, size.y, 1, false):
+		_frame_picture_failed = true
+		DiagnosticLog.record("frame_picture_failed", {"stage": "create", "size": [size.x, size.y]})
+		return Vector2i.ZERO
+	if Vector2i(video_layer.picture_size) != size:
+		video_layer.invalidate()
+		video_layer.picture_size = Vector2(size)
+	return size
+
 func _show_frame_picture(origin: XROrigin3D, extras: Array) -> bool:
 	var ticket := _binding.ticket
 	var source := Vector2i(int(ticket.width), int(ticket.height))
@@ -6959,18 +7058,16 @@ func _show_frame_picture(origin: XROrigin3D, extras: Array) -> bool:
 	var size := Vector2i(source.x << int(networks[2]), source.y << int(networks[2])) if not networks.is_empty() \
 		else upscale_size(source, _upscale_kind(), 2 if stereo_sbs and not top_bottom else 1, 2 if stereo_sbs and top_bottom else 1,
 		int(look[13])) if quality and look[13] > 0.5 else source
+	if quality and look[19] > 0.5 and _converted_frame_interpolation():
+		var drawn := _interpolate_pair(ticket, source, size, look, true)
+		if drawn == PAIR_FAILED: return false
+		if drawn == PAIR_DRAWN:
+			return video_layer.show(self, origin, VideoLayer.PICTURE, Vector2(size), -1, Vector2.ZERO, Vector4(0, 0, 1, 1),
+				VideoLayer.OPAQUE, extras)
 	var stamp := [quality, size, look]
 	if token != _picture_token or stamp != _frame_picture_look:
 		var start_us := Time.get_ticks_usec() if _yvr_openxr and _spatial_video else 0
-		# A runtime may refuse a large swapchain (XR2 Gen 1 headsets): this file stays in the eye buffers.
-		if not platform.create_layer_image(VideoLayer.PICTURE_SLOT, size.x, size.y, 1, false):
-			_frame_picture_failed = true
-			DiagnosticLog.record("frame_picture_failed", {"stage": "create", "size": [size.x, size.y]})
-			return false
-		if Vector2i(video_layer.picture_size) != size:
-			video_layer.invalidate() # a new swapchain for this size
-			video_layer.picture_size = Vector2(size)
-		if platform.acquire_layer_image(VideoLayer.PICTURE_SLOT) <= 0:
+		if _frame_picture_image(size) == Vector2i.ZERO or platform.acquire_layer_image(VideoLayer.PICTURE_SLOT) <= 0:
 			return false
 		var copied: bool = false
 		if not networks.is_empty():
@@ -6995,6 +7092,8 @@ func _show_frame_picture(origin: XROrigin3D, extras: Array) -> bool:
 		_frame_picture_look = [] if linking else stamp
 		_frame_quality_drawn = quality
 		_frame_picture_size = size; _picture_upscaled = size != source
+		if _pair_frame >= 0 and token == _pair_token and _pair_timeline != null:
+			_count_pair_output(_pair_timeline.pushed() - 1, 0.0)
 	return video_layer.show(self, origin, VideoLayer.PICTURE, Vector2(size), -1, Vector2.ZERO, Vector4(0, 0, 1, 1),
 		VideoLayer.OPAQUE, extras)
 

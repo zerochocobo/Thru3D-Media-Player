@@ -6,6 +6,9 @@ const Methods := preload("res://scripts/platform_methods.gd")
 const WIDTH := 2048
 const EDGE := 1024
 const ALPHA_MIN := 0.14
+## Cap each depth step at four sample spacings. At a 30° turn this
+## leaves about two spacings of parallax for the elongated splat to span.
+const MAX_DEPTH_SLOPE := 4.0
 const Model := preload("res://scripts/portrait_model.gd")
 const SIDE := 512
 
@@ -132,7 +135,7 @@ func _fail(host, stage: String, reason: String = "Could not create 3D model") ->
 	host.changed.emit()
 
 ## .splat stores camera axes (right/down/forward), linear sigmas and WXYZ.
-## The mobile builder produces diagonal covariance only. Ignore texture padding.
+## A stretched sample has a circular cross section and one long axis.
 static func encode(core: Image, count: int, strength: float) -> PackedByteArray:
 	if not core or core.get_format() != Image.FORMAT_RGBAF or count < 1 or count > 300000 or not is_finite(strength) or strength <= 0: return PackedByteArray()
 	var src := core.get_data().to_float32_array()
@@ -147,14 +150,30 @@ static func encode(core: Image, count: int, strength: float) -> PackedByteArray:
 		out.encode_float(b, src[a])
 		out.encode_float(b+4, -src[a+1])
 		out.encode_float(b+8, -src[a+2] * strength)
-		out.encode_float(b+12, sqrt(src[a+4]))
-		out.encode_float(b+16, sqrt(src[a+7]))
-		out.encode_float(b+20, sqrt(src[a+9]) * strength)
+		var radial := src[a+15]
+		if radial > 0.0:
+			# C = radial I + v v^T. The last column of C - radial I
+			# points along v. Flip Y/Z for SPLAT, then use the equivalent
+			# opposite direction so the quaternion is near the identity.
+			var axis := Vector3(-src[a+6], src[a+8], (src[a+9] - radial) * strength)
+			var q := Quaternion(Vector3.BACK, axis.normalized())
+			var radius := sqrt(radial)
+			out.encode_float(b+12, radius)
+			out.encode_float(b+16, radius)
+			out.encode_float(b+20, sqrt(src[a+4] + src[a+7] - 2.0 * radial + src[a+9] * strength * strength))
+			out[b+28] = clampi(roundi(q.w * 128.0) + 128, 0, 255)
+			out[b+29] = clampi(roundi(q.x * 128.0) + 128, 0, 255)
+			out[b+30] = clampi(roundi(q.y * 128.0) + 128, 0, 255)
+			out[b+31] = 128 # rotating from +Z gives q.z == 0
+		else:
+			out.encode_float(b+12, sqrt(src[a+4]))
+			out.encode_float(b+16, sqrt(src[a+7]))
+			out.encode_float(b+20, sqrt(src[a+9]) * strength)
+			out.encode_u32(b+28, 0x808080ff)
 		out[b+24] = clampi(roundi(src[a+12] * 255), 0, 255)
 		out[b+25] = clampi(roundi(src[a+13] * 255), 0, 255)
 		out[b+26] = clampi(roundi(src[a+14] * 255), 0, 255)
 		out[b+27] = clampi(roundi(src[a+10] * 255), 2, 255)
-		out.encode_u32(b+28, 0x808080ff)
 	return out
 
 static func _detail_input(rgb: Image) -> PackedByteArray:
@@ -254,10 +273,16 @@ static func build(source: Image, depth: Image, rect: Vector4, mask_path: String,
 	# range to set the depth of a person standing against distant scenery.
 	var spread := maxf(0.12, person[int(person.size() * 0.97)] - person[int(person.size() * 0.03)])
 	var extent := minf(eye.z * 0.22, size.y * (bottom - top + 1) / h * 0.20)
-	var enhanced := PackedFloat32Array()
+	var relief := PackedFloat32Array()
 	if not detail.is_empty():
-		enhanced = _relief(detail, content, w, h, values, size.y, centre, spread, extent)
-		if enhanced.is_empty(): return {"failure":"No person detected"}
+		relief = _relief(detail, content, w, h, values, size.y, centre, spread, extent)
+		if relief.is_empty(): return {"failure":"No person detected"}
+	else:
+		relief.resize(values.size())
+		for i in values.size():
+			relief[i] = extent * 0.65 * tanh((values[i] - centre) * 2.1 / spread)
+	var pitch := maxf(size.x / w, size.y / h)
+	_limit_gradient(relief, alpha, w, pitch * MAX_DEPTH_SLOPE)
 	var points := PackedVector3Array()
 	var texels := PackedFloat32Array()
 	texels.resize(16 * limit)
@@ -271,7 +296,7 @@ static func build(source: Image, depth: Image, rect: Vector4, mask_path: String,
 		if points.size() == limit or not is_finite(values[i]): return {}
 		var x := i % w
 		var y := i / w
-		var z := enhanced[i] if not enhanced.is_empty() else extent * 0.65 * tanh((values[i] - centre) * 2.1 / spread)
+		var z := relief[i]
 		var k := 1.0 - z / eye.z
 		var p := Vector2((x + 0.5) / w - 0.5, 0.5 - (y + 0.5) / h) * size
 		p = p * k + Vector2(eye.x, eye.y) * (1.0 - k)
@@ -288,6 +313,29 @@ static func build(source: Image, depth: Image, rect: Vector4, mask_path: String,
 		texels[at+4] = sx * sx
 		texels[at+7] = sy * sy
 		texels[at+9] = 0.16 * sx * sy
+		if alpha[i] >= 128:
+			# Adapt the far-side stretch of ease_fill_shaders.h to a movable
+			# model. Both axes matter when a hand turns it. Never bridge a
+			# transparent cutout or the end of one row to the next.
+			var left := relief[i-1] if x > 0 and alpha[i-1] >= 128 else z
+			var right := relief[i+1] if x+1 < w and alpha[i+1] >= 128 else z
+			var up := relief[i-w] if y > 0 and alpha[i-w] >= 128 else z
+			var down := relief[i+w] if y+1 < h and alpha[i+w] >= 128 else z
+			var rise := maxf(maxf(left, right), maxf(up, down)) - z
+			var fall := z - minf(minf(left, right), minf(up, down))
+			var reach := maxf(rise * 0.72, fall * 0.26)
+			if reach > pitch * k:
+				# Stretch along the original camera ray, so the extra depth
+				# projects to zero in the source view even at the corners.
+				var v := (eye - point) * (reach / (eye.z - z))
+				var radial := sx * sy
+				texels[at+4] = radial + v.x * v.x
+				texels[at+5] = v.x * v.y
+				texels[at+6] = v.x * v.z
+				texels[at+7] = radial + v.y * v.y
+				texels[at+8] = v.y * v.z
+				texels[at+9] = radial + v.z * v.z
+				texels[at+15] = radial # unused colour padding, for export
 		texels[at+10] = opacity * opacity
 		texels[at+12] = color.r
 		texels[at+13] = color.g
@@ -296,6 +344,19 @@ static func build(source: Image, depth: Image, rect: Vector4, mask_path: String,
 	texels.resize(WIDTH * rows * 4)
 	return {"points": points, "bounds": bounds, "image": Image.create_from_data(
 		WIDTH, rows, false, Image.FORMAT_RGBAF, texels.to_byte_array())}
+
+## Same max(z[j] - slope * distance) envelope as photo_limit_gradient
+## (native/rvm/photo_depth.h), in model units. Two sweeps extend the far
+## surface toward the near one in O(pixels). A model can turn in either axis.
+static func _limit_gradient(z: PackedFloat32Array, alpha: PackedByteArray, w: int, slope: float) -> void:
+	for i in z.size():
+		if alpha[i] < 128: continue
+		if i % w != 0 and alpha[i-1] >= 128: z[i] = maxf(z[i], z[i-1] - slope)
+		if i >= w and alpha[i-w] >= 128: z[i] = maxf(z[i], z[i-w] - slope)
+	for i in range(z.size()-1, -1, -1):
+		if alpha[i] < 128: continue
+		if i % w != w-1 and alpha[i+1] >= 128: z[i] = maxf(z[i], z[i+1] - slope)
+		if i+w < z.size() and alpha[i+w] >= 128: z[i] = maxf(z[i], z[i+w] - slope)
 
 ## Keep the person's position in the scene. Fit the new local depth range using
 ## only solid person pixels. The guide NEVER multiplies the model's opacity.

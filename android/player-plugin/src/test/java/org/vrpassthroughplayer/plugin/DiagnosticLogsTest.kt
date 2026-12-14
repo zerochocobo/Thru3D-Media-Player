@@ -65,6 +65,8 @@ class DiagnosticLogsTest {
         assertEquals("(none in buffer)\n", DiagnosticLogs.otherProcessLines("11-23 19:42:37.101  7443  9359 W godot   : x", 7443))
     }
     @Test fun masksMediaNamesAccountsAndParameters() {
+        for (extension in BackgroundAudioFiles.extensions)
+            assertEquals("/Music/***.$extension", DiagnosticLogs.redact("/Music/Private track.$extension"))
         val line = """I QuestPlayer: open smb://alice:secret@192.168.1.5/Movies/My Holiday 2025.mkv """ +
             """http://127.0.0.1:18889/stream.mp4?token=abc&sign=1 {"title":"Private clip","access_token":"xyz"} me@example.com"""
         val masked = DiagnosticLogs.redact(line)

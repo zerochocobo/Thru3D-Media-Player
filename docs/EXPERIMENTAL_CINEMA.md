@@ -1,6 +1,12 @@
-# Grand cinema
+# Cinema halls
 
-From 0.13.5, Grand cinema is the new-user default global background and no longer has a test label. Saved choices remain. Photos independently default to Belfast Sunset. Debug and Release require complete scene resources, dual baked lighting and movement support.
+Use **Halls & seats** to preview Grand, Scope or Studio. Select a seat on the map and confirm. Playback continues when you change halls, and each one remembers your seat and screen settings. Once seated, adjust the view tilt from 0° to 90°. Downloaded scenes support reclining. New profiles start in Christmas Cabin and existing profiles retain their saved scene.
+
+## Additional hall assets
+
+The full package also checks the Scope, Studio and VHS resource sets. See tools/cinema/build_modern_halls.py and tools/cinema/build_vhs_room.py for generation, tools/Import-CinemaHalls.ps1 for installation and tools/Assert-CinemaPackaged.ps1 for the exact asset checks. Supply [external resources](EXTERNAL_RESOURCES.md) before running the checks.
+
+## Grand hall
 
 Movement uses the current in-app controller bindings and `cinema_locomotion.gd`, including free movement and floor/chair targeting. Recenter preserves the cinema position, the last seat is remembered, and viewing-brightness tiers preview immediately. Controls retain current locking/dragging behavior.
 

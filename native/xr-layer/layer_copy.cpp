@@ -42,32 +42,52 @@ const Api& api() { static const Api value; return value; }
 struct Wrapped { AHardwareBuffer* buffer; EGLImageKHR image; GLuint texture; };
 std::list<Wrapped> cache; // copy thread only, newest first
 constexpr size_t kCacheLimit = 16;
-GLuint program = 0;
-GLint scale_location = -1, flip_location = -1;
-// Picture quality mode: the copy with contrast-adaptive sharpening where the head looks and the player's
-// colour grade, so neither takes playback off the compositor layer.
-GLuint sharp_program = 0;
-GLint sharp_scale = -1, sharp_flip = -1, sharp_texel = -1, sharp_amount = -1, sharp_window = -1, sharp_eyes = -1, sharp_tint = -1;
-GLint sharp_rect = -1, sharp_boost = -1;
-// The plain copy over one rectangle of the picture: what lies outside the sharpening window.
-GLuint part_program = 0;
-GLint part_scale = -1, part_flip = -1, part_rect = -1;
 struct Box { float u0, v0, u1, v1; };
 // The colour grade's uniforms in one program (color_grade.gdshaderinc holds the same arithmetic).
 struct Grade { GLuint program = 0; GLint graded = -1, curved = -1, gain = -1, curve = -1, lift = -1, contrast = -1, saturation = -1; };
-Grade part_grade, sharp_grade, finish_grade;
-// Super resolution (FSR 1): sources under the display's density are enlarged with EASU into a texture
-// of the output's size, which the finishing program sharpens (RCAS) and grades onto the surface. Like
-// the sharpening it covers the window the head faces; around it the plain program's bilinear enlarges.
-GLuint easu_program = 0, finish_program = 0;
-GLint easu_rect = -1, easu_source = -1, easu_buffer = -1, easu_window = -1, easu_eyes = -1;
-GLint finish_rect = -1, finish_flip = -1, finish_scale = -1, finish_texel = -1, finish_amount = -1, finish_window = -1,
-    finish_eyes = -1, finish_tint = -1, finish_boost = -1;
+
+// The decoder imports external images. Interpolation produces a 2D texture in this
+// same context. Keep both sampler variants linked as source and intermediate frames
+// alternate, sharing the targets, processing code and output surface.
+struct CopyPrograms {
+    explicit CopyPrograms(bool external) : external(external) {}
+    const bool external;
+    GLuint program = 0;
+    GLint scale_location = -1, flip_location = -1;
+    // Picture quality mode: the copy with contrast-adaptive sharpening where the head looks and the player's
+    // colour grade, so neither takes playback off the compositor layer.
+    GLuint sharp_program = 0;
+    GLint sharp_scale = -1, sharp_flip = -1, sharp_texel = -1, sharp_amount = -1, sharp_window = -1, sharp_eyes = -1, sharp_tint = -1;
+    GLint sharp_rect = -1, sharp_boost = -1;
+    // The plain copy over one rectangle of the picture: what lies outside the sharpening window.
+    GLuint part_program = 0;
+    GLint part_scale = -1, part_flip = -1, part_rect = -1;
+    Grade part_grade, sharp_grade, finish_grade;
+    // Super resolution (FSR 1): sources under the display's density are enlarged with EASU into a texture
+    // of the output's size, which the finishing program sharpens (RCAS) and grades onto the surface. Like
+    // the sharpening it covers the window the head faces; around it the plain program's bilinear enlarges.
+    GLuint easu_program = 0, finish_program = 0;
+    GLint easu_rect = -1, easu_source = -1, easu_buffer = -1, easu_window = -1, easu_eyes = -1;
+    GLint finish_rect = -1, finish_flip = -1, finish_scale = -1, finish_texel = -1, finish_amount = -1, finish_window = -1,
+        finish_eyes = -1, finish_tint = -1, finish_boost = -1;
+
+    GLuint denoise_program = 0, easu_texture_program = 0;
+
+    GLuint link_input(const char* vertex, const char* fragment) const;
+    bool ensure_program();
+    bool ensure_sharp_program();
+    bool ensure_upscale_programs();
+    bool blit(JNIEnv* env, GLuint texture, jint width, jint height, jint buffer_width, jint buffer_height,
+              jint out_width, jint out_height, jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window,
+              jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame);
+    void release();
+};
+CopyPrograms decoder_programs(true), interpolated_programs(false);
+
 GLuint upscaled = 0, upscaled_fbo = 0;
 int upscaled_width = 0, upscaled_height = 0;
 // Denoising comes first, into a texture of the source's size that EASU or the finishing program reads
 // in place of the decoder's frame.
-GLuint denoise_program = 0, easu_texture_program = 0;
 GLuint denoised = 0, denoised_fbo = 0;
 int denoised_width = 0, denoised_height = 0;
 // Anime4K (the plugins tab): its networks' result takes the place of the denoised or enlarged texture.
@@ -99,7 +119,19 @@ GLuint compile(GLenum type, const char* source) {
     return shader;
 }
 
-bool ensure_program() {
+GLuint link(const char* vertex, const char* fragment);
+
+GLuint CopyPrograms::link_input(const char* vertex, const char* fragment) const {
+    if (external) return link(vertex, fragment);
+    std::string source(fragment);
+    const std::string sampler = "samplerExternalOES frame";
+    const auto at = source.find(sampler);
+    if (at == std::string::npos) return 0;
+    source.replace(at, sampler.size(), "sampler2D frame");
+    return link(vertex, source.c_str());
+}
+
+bool CopyPrograms::ensure_program() {
     if (program) return true;
     static const char* vertex = "#version 300 es\n"
         "uniform bool flip; out vec2 uv;\n"
@@ -113,21 +145,14 @@ bool ensure_program() {
         "precision highp float;\n"
         "uniform samplerExternalOES frame; uniform vec2 scale; in vec2 uv; out vec4 result;\n"
         "void main() { result = vec4(texture(frame, uv * scale).rgb, 1.0); }\n";
-    const GLuint vs = compile(GL_VERTEX_SHADER, vertex), fs = compile(GL_FRAGMENT_SHADER, fragment);
-    if (!vs || !fs) { if (vs) glDeleteShader(vs); if (fs) glDeleteShader(fs); return false; }
-    program = glCreateProgram();
-    glAttachShader(program, vs); glAttachShader(program, fs); glLinkProgram(program);
-    glDeleteShader(vs); glDeleteShader(fs);
-    GLint ok = 0; glGetProgramiv(program, GL_LINK_STATUS, &ok);
-    if (!ok) { log(ANDROID_LOG_WARN, "copy program does not link"); glDeleteProgram(program); program = 0; return false; }
+    program = link_input(vertex, fragment);
+    if (!program) return false;
     scale_location = glGetUniformLocation(program, "scale");
     flip_location = glGetUniformLocation(program, "flip");
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "frame"), 0);
     return true;
 }
-
-GLuint link(const char* vertex, const char* fragment);
 
 Grade grade_locations(GLuint id) {
     Grade at;
@@ -167,7 +192,7 @@ const char* const kRectVertex = "#version 300 es\n"
     "void main() { uv = mix(rect.xy, rect.zw, vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)));\n"
     "  gl_Position = vec4(uv.x * 2.0 - 1.0, (flip ? 1.0 - uv.y : uv.y) * 2.0 - 1.0, 0.0, 1.0); }\n";
 
-bool ensure_sharp_program() {
+bool CopyPrograms::ensure_sharp_program() {
     if (sharp_program && part_program) return true;
     const char* vertex = kRectVertex;
     static const char* plain = "#version 300 es\n"
@@ -177,7 +202,7 @@ bool ensure_sharp_program() {
         GRADE_GLSL
         "void main() { result = vec4(grade(texture(frame, uv * scale).rgb), 1.0); }\n";
     if (!part_program) {
-        part_program = link(vertex, plain);
+        part_program = link_input(vertex, plain);
         if (!part_program) return false;
         part_scale = glGetUniformLocation(part_program, "scale"); part_flip = glGetUniformLocation(part_program, "flip");
         part_rect = glGetUniformLocation(part_program, "rect");
@@ -209,7 +234,7 @@ bool ensure_sharp_program() {
         "  vec3 sharp = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);\n"
         "  sharp = grade(clamp(sharp + (e - 0.25 * (b + d + f + h)) * boost * weight, 0.0, 1.0));\n"
         "  result = vec4(mix(sharp, vec3(1.0, 0.0, 0.0), 0.3 * tint * weight), 1.0); }\n";
-    sharp_program = link(vertex, fragment);
+    sharp_program = link_input(vertex, fragment);
     if (!sharp_program) return false;
     sharp_scale = glGetUniformLocation(sharp_program, "scale"); sharp_flip = glGetUniformLocation(sharp_program, "flip");
     sharp_texel = glGetUniformLocation(sharp_program, "texel"); sharp_amount = glGetUniformLocation(sharp_program, "amount");
@@ -222,7 +247,7 @@ bool ensure_sharp_program() {
     return true;
 }
 
-bool ensure_upscale_programs() {
+bool CopyPrograms::ensure_upscale_programs() {
     if (easu_program && finish_program && denoise_program && easu_texture_program) return true;
     // FSR 1 EASU (AMD FidelityFX, MIT): twelve taps around the output pixel; the luma gradients of the
     // four nearest give an edge direction and length, which turn and stretch a Lanczos-like kernel along
@@ -264,7 +289,7 @@ bool ensure_upscale_programs() {
         "  result = vec4(mix(grade(mix(plain, sharp, weight)), vec3(1.0, 0.0, 0.0), 0.3 * tint * weight), 1.0); }\n";
     if (!easu_program) {
         // The enlarged texture's rows follow the picture's: no flip into it, whatever the surface wants.
-        easu_program = link(kRectVertex, easu);
+        easu_program = link_input(kRectVertex, easu);
         if (!easu_program) return false;
         easu_rect = glGetUniformLocation(easu_program, "rect"); easu_source = glGetUniformLocation(easu_program, "source");
         easu_buffer = glGetUniformLocation(easu_program, "extent"); easu_window = glGetUniformLocation(easu_program, "window");
@@ -283,7 +308,7 @@ bool ensure_upscale_programs() {
             "vec3 near(vec2 offset) { return texture(frame, uv * scale + offset * step).rgb; }\n"
             DENOISE_GLSL
             "void main() { result = window_weight(uv, 1.1) <= 0.0 ? vec4(0.0) : vec4(denoised(tolerance), 1.0); }\n";
-        denoise_program = link(kRectVertex, denoise);
+        denoise_program = link_input(kRectVertex, denoise);
         if (!denoise_program) return false;
         glUseProgram(denoise_program);
         glUniform1i(glGetUniformLocation(denoise_program, "frame"), 0);
@@ -305,7 +330,7 @@ bool ensure_upscale_programs() {
         glUniform1i(glGetUniformLocation(easu_texture_program, "flip"), 0);
     }
     if (!finish_program) {
-        finish_program = link(kRectVertex, finish);
+        finish_program = link_input(kRectVertex, finish);
         if (!finish_program) return false;
         finish_rect = glGetUniformLocation(finish_program, "rect"); finish_flip = glGetUniformLocation(finish_program, "flip");
         finish_scale = glGetUniformLocation(finish_program, "scale"); finish_texel = glGetUniformLocation(finish_program, "texel");
@@ -398,7 +423,7 @@ GLuint link(const char* vertex, const char* fragment) {
     glAttachShader(id, vs); glAttachShader(id, fs); glLinkProgram(id);
     glDeleteShader(vs); glDeleteShader(fs);
     GLint ok = 0; glGetProgramiv(id, GL_LINK_STATUS, &ok);
-    if (!ok) { log(ANDROID_LOG_WARN, "pack program does not link"); glDeleteProgram(id); return 0; }
+    if (!ok) { log(ANDROID_LOG_WARN, "layer copy program does not link"); glDeleteProgram(id); return 0; }
     return id;
 }
 
@@ -482,10 +507,7 @@ Packed* ensure_packed(int slot, int width, int height) {
 } // namespace
 
 namespace layer_copy {
-GLuint texture(AHardwareBuffer* buffer) { return api().ready() ? texture_for(buffer) : 0; }
-void forget(AHardwareBuffer* buffer) {
-    for (auto it = cache.begin(); it != cache.end(); ++it) if (it->buffer == buffer) { drop(*it); cache.erase(it); return; }
-}
+GLuint texture(AHardwareBuffer* buffer) { return buffer && api().ready() ? texture_for(buffer) : 0; }
 GLuint linked(const char* vertex, const char* fragment) { return link(vertex, fragment); }
 }
 
@@ -512,7 +534,7 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_setWindowDataSpace(JNIEnv* 
     return result == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
-/** Draws one decoder buffer over the current EGL surface (the copy thread's context): visible size
+/** Draws a decoder buffer or interpolated texture over the current EGL surface (the copy thread's context): visible size
  * width x height of a bufferWidth x bufferHeight buffer; flip: the buffer's first row at the top.
  * quality: picture quality mode. Inside window (the whole frame without one) it denoises (denoise_step
  * source pixels between the samples, denoise_tolerance above 0), enlarges with EASU when the output is
@@ -520,11 +542,11 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_setWindowDataSpace(JNIEnv* 
  * centre the window on yet). The grade applies to the whole frame. plugin: Anime4K's mode, tier and
  * doublings (null or mode 0: none), which take the place of the denoising and EASU over the whole frame;
  * frame names the picture, whose networks' result is kept for drawing it again (-1: run them anyway). */
-bool layer_copy::blit(JNIEnv* env, AHardwareBuffer* buffer, jint width, jint height,
+bool CopyPrograms::blit(JNIEnv* env, GLuint texture, jint width, jint height,
         jint buffer_width, jint buffer_height, jint out_width, jint out_height, jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade,
         jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame) {
-    if (!buffer || width <= 0 || height <= 0 || buffer_width < width || buffer_height < height ||
-        out_width <= 0 || out_height <= 0 || !api().ready()) return false;
+    if (!texture || width <= 0 || height <= 0 || buffer_width < width || buffer_height < height ||
+        out_width <= 0 || out_height <= 0) return false;
     const bool picture = quality == JNI_TRUE;
     anime4k::Settings networks;
     if (picture && plugin && env->GetArrayLength(plugin) >= 3 && !anime4k_refused) {
@@ -538,8 +560,6 @@ bool layer_copy::blit(JNIEnv* env, AHardwareBuffer* buffer, jint width, jint hei
     if (plugged && sharpen < 0.0f) sharpen = 0.0f;
     const bool sharp = picture && sharpen >= 0.0f && (sharpen > 0.0f || denoise_tolerance > 0.0f || larger || plugged);
     if (!(picture ? ensure_sharp_program() : ensure_program())) return false;
-    const GLuint texture = texture_for(buffer);
-    if (!texture) return false;
     while (glGetError() != GL_NO_ERROR) {}
     if (!timer.checked) {
         timer.checked = true;
@@ -563,7 +583,7 @@ bool layer_copy::blit(JNIEnv* env, AHardwareBuffer* buffer, jint width, jint hei
     glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_SCISSOR_TEST);
     const float sx = static_cast<float>(width) / buffer_width, sy = static_cast<float>(height) / buffer_height;
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture);
+    glBindTexture(external ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D, texture);
     jfloat graded[kGradeAll];
     const bool grading = picture && read_grade(env, grade, graded);
     // u, v, half width, half height (eye UV), eyes across, eyes down, longitude wraps, debug tint.
@@ -711,8 +731,15 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_blitBuffer(JNIEnv* env, jcl
         jint buffer_width, jint buffer_height, jint out_width, jint out_height, jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade,
         jfloat denoise_step, jfloat denoise_tolerance, jfloatArray plugin, jlong frame) {
     if (!hardware_buffer) return JNI_FALSE;
-    return layer_copy::blit(env, AHardwareBuffer_fromHardwareBuffer(env, hardware_buffer), width, height, buffer_width, buffer_height,
+    const GLuint input = layer_copy::texture(AHardwareBuffer_fromHardwareBuffer(env, hardware_buffer));
+    return decoder_programs.blit(env, input, width, height, buffer_width, buffer_height,
         out_width, out_height, flip, quality, sharpen, window, grade, denoise_step, denoise_tolerance, plugin, frame) ? JNI_TRUE : JNI_FALSE;
+}
+
+bool layer_copy::blit_interpolated(JNIEnv* env, GLuint texture, jint width, jint height, jint out_width, jint out_height,
+        jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance) {
+    return interpolated_programs.blit(env, texture, width, height, width, height, out_width, out_height, flip,
+            quality, sharpen, window, grade, denoise_step, denoise_tolerance, nullptr, -1);
 }
 
 /** The last draw went without Anime4K while its networks are being linked: draw the frame on show again. */
@@ -781,6 +808,11 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawPacked(JNIEnv*, jclass,
     return JNI_TRUE;
 }
 
+void CopyPrograms::release() {
+    for (GLuint* id : {&program, &sharp_program, &part_program, &easu_program, &finish_program, &denoise_program, &easu_texture_program})
+        if (*id) { glDeleteProgram(*id); *id = 0; }
+}
+
 /** The copy thread's GL objects, before its context goes. */
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_releaseBlit(JNIEnv*, jclass) {
@@ -797,8 +829,9 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_releaseBlit(JNIEnv*, jclass
     if (denoised_fbo) { glDeleteFramebuffers(1, &denoised_fbo); denoised_fbo = 0; }
     if (denoised) { glDeleteTextures(1, &denoised); denoised = 0; }
     denoised_width = denoised_height = 0;
-    for (GLuint* id : {&program, &sharp_program, &part_program, &easu_program, &finish_program, &denoise_program, &easu_texture_program,
-                       &pack_luma, &pack_chroma, &unpack}) if (*id) { glDeleteProgram(*id); *id = 0; }
+    decoder_programs.release();
+    interpolated_programs.release();
+    for (GLuint* id : {&pack_luma, &pack_chroma, &unpack}) if (*id) { glDeleteProgram(*id); *id = 0; }
     if (timer.query) glDeleteQueries(1, &timer.query);
     timer = Timer{};
 }

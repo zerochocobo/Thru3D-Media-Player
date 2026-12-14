@@ -354,6 +354,7 @@ func _run() -> void:
 	var packed := human_field.get_data()
 	packed.append_array(guide.get_data())
 	var builder = preload("res://scripts/photo_portrait_splat.gd")
+	_test_splat_fill()
 	var mip_source := image.duplicate() as Image
 	mip_source.generate_mipmaps()
 	var pixels: PackedByteArray = builder._detail_input(mip_source)
@@ -435,6 +436,37 @@ func _run() -> void:
 	check(not viewer.active and not viewer._photo_raster and not viewer._photo_cpu_core, "Closing releases photo model")
 	app.queue_free(); await process_frame
 	call_deferred("finish")
+
+func _test_splat_fill() -> void:
+	const Builder := preload("res://scripts/photo_portrait_splat.gd")
+	# A white square in front of a white wall isolates holes from dark artwork.
+	var white := Image.create(96,96,false,Image.FORMAT_RGB8)
+	white.fill(Color.WHITE)
+	var depth := Image.create(96,96,false,Image.FORMAT_RF)
+	depth.fill(Color.BLACK)
+	depth.fill_rect(Rect2i(32,32,32,32), Color.WHITE)
+	var eye := Vector3(0,0,3)
+	var built := Builder.build(white,depth,Vector4(0,0,1,1),"",eye,Vector2(2,2),10000)
+	var points: PackedVector3Array = built.points
+	var core: PackedFloat32Array = built.image.get_data().to_float32_array()
+	check(points.size() == 96*96, "The stretch keeps the original point budget")
+	var edge := 40*96 + 31
+	var at := edge*16
+	check(points[edge].z > points[0].z and points[edge].z < points[edge+1].z and points[edge+1].z > .2, "Only the far side rises toward a depth step")
+	check(is_equal_approx(points[edge].z, points[31*96+40].z), "Vertical and horizontal seams get the same fill")
+	check(core[15] == 0 and core[at+15] > 0 and core[at+9] > core[at+4], "Stretch steep edges and leave flat regions alone")
+	var axis := Vector3(core[at+6],core[at+8],core[at+9]-core[at+15])
+	check(axis.normalized().dot((eye-points[edge]).normalized()) > .9999, "The long axis projects along the source ray")
+	var path := folder.path_join("step.splat")
+	FileAccess.open(path,FileAccess.WRITE).store_buffer(Builder.encode(built.image, points.size(), 1.0))
+	var saved := preload("res://scripts/model_viewer/gaussian_file.gd").new().read(path,10000)
+	var decoded: PackedFloat32Array = saved.image.get_data().to_float32_array()
+	# SPLAT's Y and Z are reversed. Allow for its 8-bit quaternion components.
+	var restored := Vector3(-decoded[at+6],decoded[at+8],decoded[at+9]-core[at+15])
+	check(restored.distance_to(axis) < axis.length()*.025, "Export and reimport preserve the stretched covariance")
+	var gap := PackedFloat32Array([0,0,0,1, 0,0,0,0])
+	Builder._limit_gradient(gap,PackedByteArray([255,255,0,255, 255,255,0,255]),4,.1)
+	check(gap[1] == 0 and gap[4] == 0 and is_equal_approx(gap[7],.9), "Do not stretch across a cutout or wrap to the next row")
 
 func finish() -> void:
 	for failure in failures: push_error(failure)

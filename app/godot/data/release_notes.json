@@ -2,6 +2,217 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.19.19",
+      "date": "2026-12-14",
+      "title": {
+        "zh": "新影厅、Komga 书架与音视频改善",
+        "zh_Hant": "新影廳、Komga 書架與影音改善",
+        "en": "New cinema halls, Komga bookshelves, and playback improvements",
+        "ja": "新しいシアター・Komga本棚・音声と映像の改善"
+      },
+      "items": [
+        {
+          "id": "cinema-multiple-halls",
+          "text": {
+            "zh": "新增宽幕厅和精品厅，可在影院的「影厅与座位」中切换。",
+            "zh_Hant": "新增寬幕廳和精品廳，可在影院的「影廳與座位」中切換。",
+            "en": "The Cinema adds the Scope and Studio halls. Switch halls from “Halls & seats.”",
+            "ja": "シアターに「ワイド」と「ミニシアター」を追加しました。「シアターと座席」から切り替えられます。"
+          }
+        },
+        {
+          "id": "komga-bookshelves",
+          "text": {
+            "zh": "新增 Komga 书架，可在局域网搜索服务器，浏览系列和书单，阅读 PDF、EPUB 和漫画，并同步阅读进度。",
+            "zh_Hant": "新增 Komga 書架，可在區域網路搜尋伺服器，瀏覽系列和書單，閱讀 PDF、EPUB 和漫畫，並同步閱讀進度。",
+            "en": "Connect to a Komga bookshelf to browse series and reading lists, read PDFs, EPUBs, and comics, and sync reading progress. You can find servers on your local network.",
+            "ja": "ローカルネットワーク上のKomgaサーバーを検索し、本棚でシリーズや読書リストを閲覧できます。PDF、EPUB、コミックに対応し、読書の進み具合を同期できます。"
+          }
+        },
+        {
+          "id": "scene-seating-posture",
+          "text": {
+            "zh": "新增坐姿、斜躺和平躺。影院入座后可调 0°–90° 视角，平躺也能正对银幕。下载场景支持斜躺。",
+            "zh_Hant": "新增坐姿、斜躺和平躺。影院入座後可調整 0°–90° 視角，平躺也能正對銀幕。下載場景支援斜躺。",
+            "en": "Choose a seated, reclined, or lying position. After taking a cinema seat, use the 0°–90° view tilt to keep the screen in front of you when lying down. Downloaded scenes support reclining.",
+            "ja": "座る、もたれる、横になる姿勢を選べます。シアターでは着席後に視界の傾きを0°から90°まで調整でき、横になってもスクリーンを正面に見られます。ダウンロードしたシーンでも「もたれる」を選べます。"
+          }
+        },
+        {
+          "id": "standalone-surround-music-formats",
+          "text": {
+            "zh": "新增 .opus、.mka、.ac3、.eac3 独立音乐文件支持。",
+            "zh_Hant": "新增 .opus、.mka、.ac3、.eac3 獨立音樂檔案支援。",
+            "en": "Added support for standalone .opus, .mka, .ac3, and .eac3 music files.",
+            "ja": "音楽ファイルとして .opus、.mka、.ac3、.eac3 に対応しました。"
+          }
+        },
+        {
+          "id": "space-pro-eye-hand-shortcut",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "新增 Space Pro 底栏眼动与手势快捷切换，本次运行内生效。",
+            "zh_Hant": "新增 Space Pro 底部工具列的眼動與手勢快速切換，本次執行期間生效。",
+            "en": "On PICO Space Pro, switch between eye and hand pointing from the bottom bar for the current session.",
+            "ja": "PICO Space Proでは、下部バーから視線操作と手の指し示し操作を今回の起動中だけ切り替えられます。"
+          }
+        },
+        {
+          "id": "pico-playback-120hz",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "新增 PICO 播放刷新率「最高 120 Hz」选项，适用于系统提供 120 Hz 的头显。",
+            "zh_Hant": "新增 PICO 播放更新率「最高 120 Hz」選項，適用於系統提供 120 Hz 的頭戴裝置。",
+            "en": "PICO headsets that offer 120 Hz in their system software can now select up to 120 Hz for playback.",
+            "ja": "システムが120 Hzに対応するPICOヘッドセットでは、再生時のリフレッシュレートを最大120 Hzに設定できます。"
+          }
+        },
+        {
+          "id": "multichannel-audio-playback",
+          "text": {
+            "zh": "改善多声道视频与音乐，支持常见布局（最高 7.1），转立体声时减少削波。信息页显示源声道和实际输出，视频遇到不兼容音轨会尝试换轨。",
+            "zh_Hant": "改善多聲道影片與音樂，支援常見配置（最高 7.1），轉成立體聲時減少削波。資訊頁顯示來源聲道和實際輸出，影片遇到不相容音軌時會嘗試換軌。",
+            "en": "Improved multichannel video and music for common layouts up to 7.1, with less clipping when downmixed to stereo. The info panel shows source channels and actual output. Video playback tries another track when the current one is unsupported.",
+            "ja": "一般的な最大7.1chの構成で動画と音楽の再生を改善し、ステレオへのダウンミックス時のクリッピングを抑えます。情報画面には入力チャンネルと実際の出力を表示します。動画の音声が非対応の場合は別のトラックを試します。"
+          }
+        },
+        {
+          "id": "separate-track-language-preferences",
+          "text": {
+            "zh": "改善音轨与字幕选择。27 种语言可分别设置首选和备选，支持原声优先，字幕可按界面或系统语言自动匹配。",
+            "zh_Hant": "改善音軌與字幕選擇。可從 27 種語言為音軌和字幕分別設定首選及備選，支援原聲優先，字幕可依介面或系統語言自動比對。",
+            "en": "Set separate primary and fallback languages for audio and subtitles, with 27 languages to choose from. You can prefer original audio and automatically match subtitles to your app or system language.",
+            "ja": "音声と字幕の優先言語と予備言語を、27言語から別々に設定できます。オリジナル音声を優先でき、字幕はアプリまたはシステムの言語に合わせて自動選択できます。"
+          }
+        },
+        {
+          "id": "subtitle-adjustment-groups",
+          "text": {
+            "zh": "改善字幕调整，常用、位置与景深、颜色与底衬分组显示，一次展开一组。",
+            "zh_Hant": "改善字幕調整，常用、位置與景深、色彩與底襯採分組顯示，一次展開一組。",
+            "en": "Subtitle adjustments are grouped into quick controls, position and depth, and color and backdrop. One group opens at a time.",
+            "ja": "字幕調整を「よく使う設定」「位置と奥行き」「色と背景」に分け、1つずつ開けるようにしました。"
+          }
+        },
+        {
+          "id": "flat-stereo-subtitle-pop-out",
+          "text": {
+            "zh": "改善平面 3D 字幕出屏，最高 60%，默认 30%，已保存的数值优先。",
+            "zh_Hant": "改善平面 3D 字幕突出螢幕的距離，最高 60%，預設 30%，已儲存的數值優先。",
+            "en": "Flat-screen 3D subtitles can now pop out up to 60%. The default is 30%, and saved preferences take priority.",
+            "ja": "平面3D字幕の飛び出し量の上限を60％に引き上げました。既定値は30％で、保存済みの設定が優先されます。"
+          }
+        },
+        {
+          "id": "depth-conversion-clarity",
+          "scope": [
+            "quest",
+            "pico"
+          ],
+          "text": {
+            "zh": "改善 Quest 和 PICO 的 2D 转 3D。网页每眼分辨率更高，部分老机型在 CPU 推理的「边缘拉伸」模式下优先使用合成层。",
+            "zh_Hant": "改善 Quest 和 PICO 的 2D 轉 3D。網頁每眼解析度更高，部分舊款頭戴裝置在 CPU 推論的「邊緣拉伸」模式下優先使用合成層。",
+            "en": "2D-to-3D conversion on Quest and PICO uses higher per-eye resolution for web pages. Select older headsets now prefer composition layers for Edge Stretch when depth runs on the CPU.",
+            "ja": "QuestとPICOの2D→3D変換で、ウェブの片目あたりの解像度が向上しました。一部の旧機種では、CPUで深度を推定するエッジストレッチで合成レイヤーを優先します。"
+          }
+        },
+        {
+          "id": "cinema-hall-seat-picker",
+          "text": {
+            "zh": "改善影院选厅与选座。提供实景封面，可直接在座位图选座并确认。切厅保留播放，各厅记忆座位和幕布。",
+            "zh_Hant": "改善影院選廳與選座。各廳有實景封面，直接點選座位圖即可選座，再確認入座。各廳記憶座位和銀幕，換廳時維持播放。",
+            "en": "Browse halls with in-room previews, then select a seat directly on the map and confirm. Each hall remembers its seat and screen settings, and playback carries over when switching halls.",
+            "ja": "場内プレビューを見ながらホールを選び、座席マップで席を直接選んで確定できます。座席と画面設定はホールごとに保存され、ホールを替えても再生は引き継がれます。"
+          }
+        },
+        {
+          "id": "cinema-projection-and-vhs-clock",
+          "text": {
+            "zh": "改善影院灯光及墙面、座椅和音箱细节。巨幕厅放映时可见镜头与投射光束。",
+            "zh_Hant": "改善影院燈光、牆面、座椅和音箱細節。巨幕廳放映時可見放映機鏡頭亮起與投射光束。",
+            "en": "Improved cinema lighting and detail on walls, seats, and speaker grilles. The Grand hall’s projector lenses light up and cast visible beams during playback.",
+            "ja": "シアターの照明、壁、座席、スピーカーの細部を改善しました。大型スクリーンの上映中は映写機のレンズが光り、投影光が見えます。"
+          }
+        },
+        {
+          "id": "attic-interior-details",
+          "text": {
+            "zh": "改善魔法阁楼十一套换装房的道具、光影与音效，每间新增两种随机事件。",
+            "zh_Hant": "改善魔法閣樓十一套主題房的道具、光影與音效，每間新增兩種隨機事件。",
+            "en": "All eleven themed Magic Attic rooms have updated props, lighting, and sounds, plus two new events per room.",
+            "ja": "魔法の屋根裏部屋の11種類のテーマで、小物、光、音を改善し、各部屋に偶然起こるイベントを2種類ずつ追加しました。"
+          }
+        },
+        {
+          "id": "cabin-attic-seat-placement",
+          "text": {
+            "zh": "改善圣诞小屋和魔法阁楼的入座定位，支持前后微调与「座位归位」。",
+            "zh_Hant": "改善聖誕小屋和魔法閣樓的入座定位，支援前後微調與「座位歸位」。",
+            "en": "Improved seating alignment in the Christmas Cabin and Magic Attic, with fine forward or backward adjustment and a recenter option.",
+            "ja": "クリスマスの小屋と魔法の屋根裏部屋で着席位置の調整を改善しました。前後の微調整と「座り直す」が使えます。"
+          }
+        },
+        {
+          "id": "portrait-splat-depth-seams",
+          "text": {
+            "zh": "改善人像模型的高斯泼溅，减少斜看时的黑缝。可从原图重转已有模型。",
+            "zh_Hant": "改善人像模型的高斯潑濺，減少斜看時的黑縫。可從原圖重新轉換既有模型。",
+            "en": "Gaussian splat portraits show fewer dark seams when viewed at an angle. Reconvert the original photo to update an existing model.",
+            "ja": "人物モデルのガウシアンスプラッティングで、斜めから見たときの黒い継ぎ目を減らしました。既存のモデルには元の写真を再変換すると適用されます。"
+          }
+        },
+        {
+          "id": "cloud-drive-status-hints",
+          "text": {
+            "zh": "改善网盘提示。夸克绑定和悬停时提示非 SVIP 可能限速，网盘取播放地址超时会提示重试。",
+            "zh_Hant": "改善網盤提示。綁定或指向夸克帳號時提示非 SVIP 可能限速，網盤取得播放網址逾時會提示重試。",
+            "en": "Quark setup and hover tips explain possible speed limits for non-SVIP accounts. The player prompts you to retry if a cloud drive takes too long to provide a playback link.",
+            "ja": "Quarkのアカウント設定時やアカウントを指したときに、SVIP以外では速度が制限される場合があると表示します。クラウドから再生リンクが時間内に届かない場合は再試行を案内します。"
+          }
+        },
+        {
+          "id": "web-playback-beta-hls",
+          "text": {
+            "zh": "修复部分网页因跳转、缓存或分片标签无法「播放 Beta」，改善正片识别。",
+            "zh_Hant": "修正部分網頁影片因播放清單重新導向、快取或片段標籤導致「播放 Beta」失效的問題，改善正片辨識。",
+            "en": "Fixed cases where redirects, cached requests, or tagged segments broke Play Beta for some web videos. The player also identifies the main video more reliably.",
+            "ja": "再生リストのリダイレクト、キャッシュ、セグメントのタグによって一部のウェブ動画で「再生 Beta」が使えない問題を修正しました。本編の識別も改善しました。"
+          }
+        },
+        {
+          "id": "frame-interpolation-hdr-strips",
+          "text": {
+            "zh": "修复平面视频 HDR 转 SDR 后补帧失效及部分补帧画面横向错位。",
+            "zh_Hant": "修正平面影片 HDR 轉 SDR 後補幀失效，以及部分補幀畫面水平錯位。",
+            "en": "Fixed frame interpolation failing after HDR-to-SDR conversion on flat video, and horizontal offsets in some interpolated frames.",
+            "ja": "平面動画をHDRからSDRに変換した後にフレーム補間が効かない問題と、一部の補間フレームに横ずれが起きる問題を修正しました。"
+          }
+        },
+        {
+          "id": "playback-delay-and-music-fixes",
+          "text": {
+            "zh": "修复调整音频同步后误报卡死、朗读时背景音乐过轻及部分 DLNA 歌曲试听异常。",
+            "zh_Hant": "修正調整音訊同步後誤報卡住、朗讀時背景音樂過輕及部分 DLNA 歌曲試聽異常。",
+            "en": "Fixed false stall errors after audio sync adjustments, background music dropping too low during narration, and preview issues with some DLNA tracks.",
+            "ja": "音声同期を調整した後に誤って再生停止と判定する問題、読み上げ中にBGMが小さくなりすぎる問題、一部のDLNA楽曲を試聴できない問題を修正しました。"
+          }
+        },
+        {
+          "id": "cinema-black-masking",
+          "text": {
+            "zh": "修复巨幕厅幕外遮幅发灰，宽银幕影片放映时保持纯黑。",
+            "zh_Hant": "修正巨幕廳幕外遮幅偏灰，放映寬螢幕影片時維持純黑。",
+            "en": "Fixed gray masking in the Grand hall so the area outside widescreen films stays black.",
+            "ja": "大型スクリーンの周囲のマスキングが灰色になる問題を修正し、ワイド画面の上映中も黒く表示します。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.18",
       "date": "2026-12-13",
       "title": {

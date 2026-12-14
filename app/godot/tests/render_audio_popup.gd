@@ -27,8 +27,11 @@ func _run() -> void:
 			state.audio_options = [{"value": -1, "label": "Auto"},
 				{"value": 1, "label": I18n.t("Track %d") % 1 + " · " + I18n.t("English")},
 				{"value": 2, "label": I18n.t("Track %d") % 2 + " · " + I18n.t("Japanese")}, {"value": 0, "label": "Off"}]
+			state.audio_options[1].suffix = " · 7.1 → " + I18n.t("Stereo audio")
+			state.audio_options[2].suffix = " · " + I18n.t("%s (side)") % "5.1"
 			if view == "dubbing": state.audio_options.insert(1, {"value": 4, "label": "Dubbing"})
 			if view == "long-titles":
+				state.audio_options[1].label = I18n.t("English") + " · " + "Long multichannel track name ".repeat(5)
 				for index in range(3, 12): state.audio_options.insert(3, {"value": index, "label": "Director commentary / " + "長い音声タイトル".repeat(12)})
 			if view == "silent": state.audio_options = [{"value": -1, "label": "Auto"}, {"value": 0, "label": "Off"}]
 			if view not in ["empty-bar", "bookmarked-bar"]:
@@ -40,7 +43,7 @@ func _run() -> void:
 			var image := viewport.get_texture().get_image()
 			if image.save_png(output.path_join(language + "-" + view + ".png")) != OK: failures.append("Save failed")
 			for button in menu._buttons:
-				if menu.choices.targets.has(button.target):
+				if menu.choices.targets.has(button.target) or menu._audio_ids.has(button.target):
 					var label: Label3D = button.node.get_child(0)
 					var width := menu.FONT.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size
 					if width > button.rect.size.x: failures.append("Choice label overflow: " + language + "-" + view)

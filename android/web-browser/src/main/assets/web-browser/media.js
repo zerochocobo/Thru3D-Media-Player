@@ -181,7 +181,7 @@
     });
     video.pause();
   };
-  let networkPort, network = [], networkPage = location.href;
+  let networkPort, network = [], hlsSegments = [], networkPage = location.href;
   let networkEnabled = false;
   // Begin passive observation at document_start. Android's asynchronous native
   // policy can arrive after ThumbPlayer's first metadata request, just as on Weibo.
@@ -1154,6 +1154,7 @@
       if(priorNaverCount>0&&!naverData.length)traceNaverNetwork('declarations_cleared');
       dailymotionBodies=Array.isArray(message.dailymotion_bodies)?message.dailymotion_bodies.slice(0,6):[];
       network = Array.isArray(message.candidates) ? message.candidates.slice(0, 24) : [];
+      hlsSegments = Array.isArray(message.hls_segments) ? message.hls_segments.slice(-8) : [];
       douyinData = Array.isArray(message.douyin) ? message.douyin.slice(0,16) : [];
       douyinObservation = message.douyin_observation || {};
       douyinApiPaths = Array.isArray(message.douyin_api_paths) ? message.douyin_api_paths.slice(0,32) : [];
@@ -1562,6 +1563,9 @@
           /^https?:\/\//i.test(currentSource) && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
           video.played?.length > 0 && !live.some(other => other !== video && !other.paused),
         network: biliRoom ? (biliLive?.request ? [biliLive.request, ...biliLive.masterRequests] : []) : requests,
+        ...(networkEnabled && !protectedMedia && currentSource.startsWith('blob:') && live.length === 1 &&
+            requests.filter(c => c.kind === 'hls').length > 1 && hlsSegments.length ?
+          {hls_segments: hlsSegments.filter(s => s.at >= epoch.since && Date.now() - s.at <= 120000)} : {}),
         network_epoch: epoch.id, blob: currentSource.startsWith('blob:'),
         bilibili: biliMatched,
         ...(biliLive?.ready ? {bilibili_live:biliLive.live} : {}),

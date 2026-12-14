@@ -33,9 +33,11 @@ func start(uri: String, title: String, playlist: String = "") -> bool:
 	if busy: return false
 	error = ""; progress = 0.0; destination = playlist; _cancel = false
 	var filename := title.get_file()
-	if not Catalog.supported(filename): error = "Use MP3, M4A, OGG, WAV, FLAC or DTS audio"; changed.emit(); return false
+	var native_import := Methods.supports(platform, "import_background_audio")
+	if not Catalog.supported(filename) or (not native_import and Catalog.extension(filename) not in Catalog.DESKTOP_EXTENSIONS):
+		error = "Unsupported file type"; changed.emit(); return false
 	_title = filename.get_basename().left(150) + "." + Catalog.extension(filename)
-	if Methods.supports(platform, "import_background_audio"):
+	if native_import:
 		if _connected != platform:
 			_connected = platform
 			platform.connect("background_audio_imported", _receive)

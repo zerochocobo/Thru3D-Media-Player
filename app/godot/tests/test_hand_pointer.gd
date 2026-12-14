@@ -345,6 +345,14 @@ func _run() -> void:
 			main._update_hand_input(1.0 / 72)
 			main._update_menu_pointer("right_hand")
 	check(picks == initial_picks + 1 and other.ray != null, "Tracked runtime aim/select remains usable without skeletal tracking")
+	main.gaze_pinch.space_pro = true
+	main.gaze_pinch.paused = true
+	main._update_hand_input(1.0 / 72)
+	check(other.ray == null and main._device_ray("right_hand") == null, "Space Pro with eye pointing off ignores a runtime hand aim without any tracked joints")
+	main.gaze_pinch.paused = false
+	main.gaze_pinch.space_pro = false
+	main._update_hand_input(1.0 / 72)
+	check(other.ray != null, "Unpaused runtime hand aim is available again")
 	action_hand.invalidate_pose("aim")
 	main._update_hand_input(1.0 / 72)
 	check(other.ray == null and not main._controller_allowed("right_hand"), "Lost runtime aim cancels input without falling back to an emulated controller")

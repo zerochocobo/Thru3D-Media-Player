@@ -8,8 +8,14 @@ internal object CloudWebNavigation {
         // Login bridge frames are initialized with about:blank before navigation.
         if (!mainFrame && value == "about:blank") return true
         val uri = runCatching { URI(value) }.getOrNull() ?: return false
-        val domain = if (provider == CloudDrive.P115) "115.com" else "baidu.com"
-        return uri.scheme == "https" && uri.rawUserInfo == null && uri.port in setOf(-1, 443) &&
-            CloudDrive.within(uri.host, domain)
+        if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port !in setOf(-1, 443)) return false
+        fun within(domain: String) = CloudDrive.within(uri.host, domain)
+        return when (provider) {
+            CloudDrive.BITQIU -> within("bitqiu.com") || within("stnts.com")
+            CloudDrive.MOBILE139 -> within("yun.139.com") || within("10086.cn") || within("cmpassport.com")
+            CloudDrive.P115 -> within("115.com")
+            CloudDrive.BAIDU -> within("baidu.com")
+            else -> false
+        }
     }
 }

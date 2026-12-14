@@ -1,0 +1,21 @@
+{
+  "purpose": "Preserve ordered speaker roles in decoded audio and report stable unsupported layouts by track",
+  "base_files_sha256": {
+    "audio/decode/ad_lavc.c": "0cdecb64eaec49b59d67353cbd848e4872181d1e300ab73a22bb13a41e6ec72c",
+    "demux/demux_lavf.c": "94b1fecff9ae97560810c95d8e13a6f9c61889cea3fa692458f38f083a750718",
+    "filters/f_decoder_wrapper.c": "69a2249100a5a981c1f6c63d9f6b264759f0ca62a443a274dee047e1e904864d",
+    "filters/f_decoder_wrapper.h": "53c595588f320867daebf8a1a297c0a183f043cc6c11a8a3a1881a865bd80556",
+    "player/audio.c": "ca330115c9e1c1a5dbf163fc3f58f4c44a5838f520de181141294ed4c28a9199",
+    "player/command.c": "4df735d8ff52f7731eb1ba77f6b098b64a5d94f97b3d378473b020de3c2738fa"
+  },
+  "patched_files_sha256": {
+    "audio/decode/ad_lavc.c": "a86106fa50dd1abbbcbda50d038cc8ea12bc126ce35044c836e4b313205c803e",
+    "audio/quest_layout.h": "381ddcf19a6514c457ab70ccc9c5bebddfe95cdd5b0e918f0ccf606dd8f2498e",
+    "demux/demux_lavf.c": "3dd7281ab61d83967a186753f3c2293599c20962f66d4b5fb30603f2e66b403f",
+    "filters/f_decoder_wrapper.c": "32541811dce7a6c34ade6e1a088e4a473e2ef6ec7775d824f5ecf32f74e99e8d",
+    "filters/f_decoder_wrapper.h": "0e6d74d4db91a4589c5f59a5fcb5f3aefb8a6e266d140d09f5fbfbd6bb3cb074",
+    "player/audio.c": "fa80b1533111643ffcde912e6dabef2ef07b240ba44caeeb289c0d307359e98d",
+    "player/command.c": "799af8926545c000045f6c3aa4b6edb0e17a8ee0dd7b2b1d0165924d26c0fb61"
+  },
+  "patch_sha256": "af9a27c12be42c8fe703c722fa53a0c082b172b76e2884229859cdb7861fa52a"
+}

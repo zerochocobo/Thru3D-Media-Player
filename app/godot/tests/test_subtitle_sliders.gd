@@ -46,25 +46,30 @@ func _run() -> void:
 	menu._activate(110)
 	# Subtitles open on their details (2026-11-04); with no other group that is the appearance.
 	check(menu._subtitle_detail_group() == "appearance", "CC opens on its appearance details")
-	check(menu.choices.sliders.size() == 6 and menu.choices.opened.is_empty(), "CC uses sync, both centre axes, distance, text-size and transparency sliders")
-	for target in menu.choices.sliders.keys():
-		var slider: Dictionary = menu.choices.sliders[target]
-		var key: String = menu.choices.targets[target].key
-		var centre: Vector3 = menu.to_local(slider.node.global_position)
-		var start := Vector3(centre.x + slider.left, centre.y, 1)
-		var end := Vector3(start.x + slider.width, start.y, 1)
-		var before := saves.size()
-		check(menu.press_pointer("right", menu.to_global(start), -menu.global_basis.z, true), "Ray captures rail")
-		check(is_equal_approx(state[key], slider.span.x) and saves.size() == before and menu.has_pointer_capture(), "Press previews lower endpoint without saving")
-		menu.update_pointer("left", menu.to_global(end), -menu.global_basis.z, true)
-		check(is_equal_approx(state[key], slider.span.x), "Other hand cannot change captured slider")
-		menu.refresh_values()
-		menu.update_pointer("right", menu.to_global(end), -menu.global_basis.z, true)
-		check(is_equal_approx(state[key], slider.span.y), "Drag survives menu redraw and reaches upper endpoint")
-		menu.release_pointer("left", Vector3.ZERO, Vector3.ZERO, false)
-		check(menu.has_pointer_capture(), "Other hand cannot release captured rail")
-		menu.release_pointer("right", Vector3.ZERO, Vector3.ZERO, false)
-		check(saves.size() == before + 1 and not menu.has_pointer_capture(), "Tracking loss commits last preview once")
+	var rails := []
+	for section in [Menu.SUBTITLE_COMMON, Menu.SUBTITLE_COLORS, Menu.SUBTITLE_PLACEMENT]:
+		if section != menu._subtitle_section: menu._activate(section)
+		check(menu.choices.opened.is_empty(), "Changing sections does not open a chooser")
+		for id in menu.choices.sliders: rails.append(menu.choices.targets[id].key)
+		for target in menu.choices.sliders.keys():
+			var slider: Dictionary = menu.choices.sliders[target]
+			var key: String = menu.choices.targets[target].key
+			var centre: Vector3 = menu.to_local(slider.node.global_position)
+			var start := Vector3(centre.x + slider.left, centre.y, 1)
+			var end := Vector3(start.x + slider.width, start.y, 1)
+			var before := saves.size()
+			check(menu.press_pointer("right", menu.to_global(start), -menu.global_basis.z, true), "Ray captures rail")
+			check(is_equal_approx(state[key], slider.span.x) and saves.size() == before and menu.has_pointer_capture(), "Press previews lower endpoint without saving")
+			menu.update_pointer("left", menu.to_global(end), -menu.global_basis.z, true)
+			check(is_equal_approx(state[key], slider.span.x), "Other hand cannot change captured slider")
+			menu.refresh_values()
+			menu.update_pointer("right", menu.to_global(end), -menu.global_basis.z, true)
+			check(is_equal_approx(state[key], slider.span.y), "Drag survives menu redraw and reaches upper endpoint")
+			menu.release_pointer("left", Vector3.ZERO, Vector3.ZERO, false)
+			check(menu.has_pointer_capture(), "Other hand cannot release captured rail")
+			menu.release_pointer("right", Vector3.ZERO, Vector3.ZERO, false)
+			check(saves.size() == before + 1 and not menu.has_pointer_capture(), "Tracking loss commits last preview once")
+	check(rails == ["subtitle_delay", "subtitle_size", "subtitle_transparency", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_distance"], "Every immersive slider is reachable in exactly one section")
 	# Closing an active drag also saves once.
 	var target: int = menu.choices.sliders.keys().filter(func(id): return menu.choices.targets[id].key == "subtitle_vertical_position")[0]
 	var slider: Dictionary = menu.choices.sliders[target]
@@ -83,7 +88,11 @@ func _run() -> void:
 	menu.subtitle_requested.connect(func(id): state.subtitle_track = id)
 	menu.toggle(); menu._activate(110)
 	if menu._subtitle_detail_group() != "appearance": menu._activate(Menu.SUBTITLE_APPEARANCE)
-	check(menu.choices.sliders.size() == 4 and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "PGS has sync, size, position and transparency with no text-only style")
+	check(menu._subtitle_section == Menu.SUBTITLE_COMMON and menu.choices.sliders.size() == 2, "A new movie opens with sync and size")
+	menu._activate(Menu.SUBTITLE_PLACEMENT)
+	check(menu.choices.sliders.size() == 1, "PGS vertical position is adjustable")
+	menu._activate(Menu.SUBTITLE_COLORS)
+	check(menu.choices.sliders.size() == 1 and not menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "PGS has transparency and no text-only style")
 	var pgs_targets := menu.choices.targets.keys().filter(func(id): return menu.choices.targets[id].get("key") == "subtitle_pgs_tint")
 	check(pgs_targets.size() == 5 and menu.choices.opened.is_empty(), "PGS has original and four inline tint swatches")
 	for target_id in pgs_targets:

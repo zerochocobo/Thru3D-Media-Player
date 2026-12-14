@@ -1,5 +1,6 @@
 extends SceneTree
 const Surface := preload("res://scripts/web_browser_surface.gd")
+const Layer := preload("res://scripts/web_browser_layer.gd")
 const BrowserWindow := preload("res://scripts/web_browser_window.gd")
 var checks := 0
 var failures: Array[String] = []
@@ -9,6 +10,24 @@ func check(ok: bool, message: String) -> void:
 	if not ok and failures.size() < 20: failures.append(message)
 
 func _initialize() -> void:
+	var full := Rect2(0, 0, 1, 1)
+	for target in ["pico", "quest"]:
+		var older := Surface.effect_edge_limit(true, true, target)
+		var newer := Surface.effect_edge_limit(false, true, target)
+		check(older == 1536 and newer == 1920, target + " web 3D edge limits")
+		check(Surface.effect_edge_limit(true, false, target) == 1024 and Surface.effect_edge_limit(false, false, target) == 1536,
+			target + " matte alone retains its pixel budget")
+		check(Layer.pair_pixels(Vector2i(1440, 900), full, older) == Vector2i(2880, 900), "Low clarity keeps the full page without enlarging")
+		check(Layer.pair_pixels(Vector2i(1920, 1080), full, older) == Vector2i(3072, 864), "Older tier 16:9 pair")
+		check(Layer.pair_pixels(Vector2i(1080, 1920), full, older) == Vector2i(1728, 1536), "Older tier 9:16 pair")
+		check(Layer.pair_pixels(Vector2i(2400, 1500), full, newer) == Vector2i(3840, 1200), "Newer tier default page")
+		check(Layer.pair_pixels(Vector2i(1500, 2400), full, newer) == Vector2i(2400, 1920), "Newer tier portrait page")
+		check(Layer.pair_pixels(Vector2i(2400, 1500), Rect2(0.1, 0.1, 0.8, 0.72), newer) == Vector2i(3840, 1080), "Full HD focus crop")
+		check(Layer.pair_pixels(Vector2i(1920, 1080), Rect2(0.25, 0.25, 0.5, 0.5), older) == Vector2i(1920, 540), "Crop before resize")
+	check(Surface.effect_edge_limit(true, true, "openxr") == 1024 and Surface.effect_edge_limit(false, true, "openxr") == 1536,
+		"Generic OpenXR retains its web 3D limits")
+	check(Layer.pair_pixels(Vector2i(256, 256), Rect2(0, 0, 0.04, 0.04), 1920) == Vector2i(32, 16), "Minimum producer size")
+	check(Layer.pair_pixels(Vector2i(4096, 4096), full, 4096) == Vector2i(3840, 1920), "Maximum stereo surface")
 	check(Surface.logical_for(Vector2(1.44, 0.90)) == Vector2i(1440, 900), "Default CSS viewport is exactly 1440x900")
 	check(Surface.pixels_for(Vector2(1.44, 0.90), false) == Surface.PIXELS, "Default normal Surface matches Gecko runtime screen override")
 	check(Surface.pixels_for(Vector2(1.44, 0.90), true) == Surface.LOW_END_PIXELS, "Default low-end Surface matches Gecko runtime screen override")

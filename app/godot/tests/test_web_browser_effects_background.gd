@@ -50,7 +50,7 @@ func run() -> void:
 	check(main.display.applied_passthrough and main.temporary_passthrough, "Closing preserves a camera request that existed before browser matting")
 	main.temporary_passthrough = false; main._update_background()
 	check(not main.display.applied_passthrough, "Closing releases the browser's own camera request")
-	platform.free(); main.free(); await process_frame; await process_frame
+	main.free(); platform.free(); await process_frame; await process_frame
 	for failure in failures: push_error(failure)
 	print("Browser effects background: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

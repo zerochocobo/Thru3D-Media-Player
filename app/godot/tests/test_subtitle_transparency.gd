@@ -45,6 +45,7 @@ func run() -> void:
 		video.media.playback = {"details":{"pgs_supported":true,"subtitle_tracks":[{"id":2,"codec":codec,"title":"Subtitle"}]}}
 		video.subtitles.select(2); player.visible = false; player.toggle(); player._activate(110)
 		if player._subtitle_detail_group() != "appearance": player._activate(player.SUBTITLE_APPEARANCE)
+		if player._subtitle_section != player.SUBTITLE_COLORS: player._activate(player.SUBTITLE_COLORS)
 		var fields: Array = player._subtitle_controls().filter(func(row):return row.get("field",{}).get("key") == "subtitle_transparency")
 		check(fields.size() == 1, "Transparency is available for " + codec)
 		var switches := player.choices.targets.keys().filter(func(id): return player.choices.targets[id].get("key") == "subtitle_backdrop")

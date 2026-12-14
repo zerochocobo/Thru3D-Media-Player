@@ -29,8 +29,9 @@ func _run() -> void:
 
 	var details := {"video_stream": {"codec": "hevc", "width": "7680", "height": "3840", "fps": "59.940", "profile": "Main 10"},
 		"hwdec_current": "mediacodec", "color_transfer": "pq", "file_size": "45419279155", "duration_seconds": "3735", "audio_track_id": "1",
-		"audio_tracks": [{"id": 1, "language": "jpn", "codec": "aac", "channels": 2, "samplerate": 48000},
-			{"id": 2, "language": "eng", "codec": "eac3", "channels": 6, "samplerate": 48000}],
+		"audio_input_layout": "7.1", "audio_output_layout": "stereo", "audio_output_channels": 2,
+		"audio_tracks": [{"id": 1, "language": "jpn", "codec": "pcm_s24le", "channels": 8, "samplerate": 48000},
+			{"id": 2, "language": "eng", "codec": "eac3", "channels": 6, "layout": "5.1(side)", "samplerate": 48000}],
 		"subtitle_tracks": [{"id": 3, "language": "chi", "title": "简体中文", "codec": "subrip", "external": true},
 			{"id": 4, "language": "eng", "codec": "hdmv_pgs_subtitle"}]}
 	var video := {"has_video": true, "title": "Alps_VR180_8K_HDR.mp4", "source_uri": "file:///storage/emulated/0/Movies/VR/Alps_VR180_8K_HDR.mp4",

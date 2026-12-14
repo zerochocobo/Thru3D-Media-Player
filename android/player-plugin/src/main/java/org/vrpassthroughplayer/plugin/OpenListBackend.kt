@@ -11,7 +11,8 @@ import java.util.UUID
 /** Mount secrets live in the encrypted core database; account IDs keep cloud paths stable. */
 internal object OpenListBackend {
     private val drivers = OpenListAuth.drivers + (CloudDrive.WEBDAV to "WebDav") +
-        (CloudDrive.THUNDER to "ThunderPlayer") + (CloudDrive.GUANGYA to "GuangyaPlayer") + (CloudDrive.PIKPAK to "PikPakPlayer")
+        (CloudDrive.THUNDER to "ThunderPlayer") + (CloudDrive.GUANGYA to "GuangyaPlayer") + (CloudDrive.PIKPAK to "PikPakPlayer") +
+        (CloudDrive.BITQIU to "BitQiuPlayer") + (CloudDrive.MOBILE139 to "Mobile139Player")
     fun supported(provider: String) = provider in drivers
     @Volatile private var initialized = false
     @Synchronized fun updateDiagnostics(clear: Boolean = false) {
@@ -51,6 +52,28 @@ internal object OpenListBackend {
     }
     fun createGuangya(credential: JSONObject): JSONObject = create(CloudDrive.GUANGYA, GuangyaWebLogin.addition(credential))
     fun createPikpak(credential: JSONObject): JSONObject = create(CloudDrive.PIKPAK, PikpakWebLogin.addition(credential))
+    /** Copy only the headers needed by this driver. Other browser/session data stays out of the mount. */
+    fun createWebSession(provider: String, addition: JSONObject,
+        call: (String, String, JSONObject?) -> JSONObject = { method, route, body -> request(method, route, body) }): JSONObject {
+        val headers = CloudLoginFailure.at(CloudLoginFailure.Stage.CREDENTIAL) {
+            fun field(key: String, limit: Int): String {
+                val value = addition.opt(key)
+                require(value is String && value.isNotBlank() && value.length <= limit && value.all { it.code in 32..126 })
+                return value
+            }
+            when (provider) {
+                CloudDrive.BITQIU -> {
+                    val cookie = field("cookie", 16384)
+                    require(cookie.split(';').all { '=' in it && it.substringBefore('=').trim().isNotEmpty() })
+                    JSONObject().put("cookie", cookie).put("user_agent", field("user_agent", 512))
+                        .put("user_platform", field("user_platform", 128))
+                }
+                CloudDrive.MOBILE139 -> JSONObject().put("authorization", field("authorization", 16384))
+                else -> throw IllegalArgumentException()
+            }
+        }
+        return create(provider, headers, call)
+    }
     fun createWebDav(connection: RemoteWebDav.Connection): JSONObject =
         create(CloudDrive.WEBDAV, connection.addition()).apply {
             val fields = connection.metadata()
@@ -62,7 +85,8 @@ internal object OpenListBackend {
         require(storage.getString("mount_path") == account.getString("mount") && storage.getString("driver") == "WebDav")
         return RemoteWebDav.fromAddition(JSONObject(storage.getString("addition")))
     }
-    private fun create(provider: String, addition: JSONObject): JSONObject {
+    private fun create(provider: String, addition: JSONObject,
+        call: (String, String, JSONObject?) -> JSONObject = { method, route, body -> request(method, route, body) }): JSONObject {
         val mount = "/" + UUID.randomUUID().toString()
         val body = JSONObject().put("mount_path", mount).put("driver", drivers.getValue(provider))
             .put("addition", addition.toString()).put("cache_expiration", 5)
@@ -70,18 +94,19 @@ internal object OpenListBackend {
         var id = 0
         var stage = CloudLoginFailure.Stage.MOUNT
         try {
-            id = request("POST", "/create", body).getJSONObject("data").getInt("id")
+            id = call("POST", "/create", body).getJSONObject("data").getInt("id")
+            require(id > 0)
             val account = JSONObject().put("core_id", id).put("mount", mount).put("provider", provider)
             stage = CloudLoginFailure.Stage.ROOT
-            client(account).page("/")
+            Client(mount, provider, call = call).page("/")
             return account
         } catch (error: Exception) {
             // CreateStorage persists failed initializations too. Remove only this attempted mount.
-            if (id == 0) runCatching {
-                val all = request("GET", "/accounts?page=1&per_page=10000").getJSONObject("data").getJSONArray("content")
+            if (id <= 0) runCatching {
+                val all = call("GET", "/accounts?page=1&per_page=10000", null).getJSONObject("data").getJSONArray("content")
                 for (i in 0 until all.length()) if (all.getJSONObject(i).optString("mount_path") == mount) id = all.getJSONObject(i).getInt("id")
             }
-            if (id > 0) runCatching { remove(id) }
+            if (id > 0) runCatching { call("POST", "/delete?id=$id", null) }
             throw CloudLoginFailure(stage, error)
         }
     }
@@ -119,6 +144,7 @@ internal object OpenListBackend {
             require(offset >= 0 && offset <= Int.MAX_VALUE - pageSize &&
                 (canDelete || offset % pageSize == 0)) { "directory.request: invalid page offset" }
             require(CloudSortedPages.validOrder(order) && (!order.startsWith("mixed_") || provider in setOf(CloudDrive.OPEN115, CloudDrive.WEBDAV))) { "directory.request: invalid sort order" }
+            require(!CloudDrive.isWebSession(provider) || order == "source") { "directory.request: invalid sort order" }
             absolutePath(path)
             val started = System.nanoTime()
             val data = if (canDelete) call("POST", "/list115", JSONObject().put("mount", mount).put("path", path)
@@ -177,12 +203,14 @@ internal object OpenListBackend {
             throw CloudFailure("cloud_folder_too_large")
         }
         fun search(path: String, query: String, scope: String, kind: String, cursor: String, refresh: Boolean, cancellation: CloudCancellation? = null): JSONObject {
+            require(!CloudDrive.isWebSession(provider)) { "Search scope unavailable" }
             absolutePath(path)
             val body = JSONObject().put("mount", mount).put("path", path).put("query", query)
                 .put("scope", scope).put("kind", kind).put("cursor", cursor).put("refresh", refresh)
             return (if (cancellation == null) call("POST", "/search", body) else request("POST", "/search", body, cancellation)).getJSONObject("data")
         }
         fun resolveSearch(path: String, token: String, cancellation: CloudCancellation? = null): JSONObject {
+            require(!CloudDrive.isWebSession(provider)) { "Search scope unavailable" }
             absolutePath(path)
             val body = JSONObject().put("mount", mount).put("token", token)
             return (if (cancellation == null) call("POST", "/searchresolve", body) else request("POST", "/searchresolve", body, cancellation)).getJSONObject("data")
@@ -268,7 +296,8 @@ internal object OpenListBackend {
             require(!file.folder && file.size > 0)
             // Reuse the existing identity-bound proxy: transient CDN disconnects
             // become 502, allowing CloudStreamSource's single exact-range retry.
-            if (provider == CloudDrive.THUNDER || provider == CloudDrive.GUANGYA || provider == CloudDrive.PIKPAK) return resolveArchive(file)
+            if (provider == CloudDrive.THUNDER || provider == CloudDrive.GUANGYA || provider == CloudDrive.PIKPAK ||
+                CloudDrive.isWebSession(provider)) return resolveArchive(file)
             // Consume a single recent find() result instead of searching the same path twice.
             // Listed companions and subsequent link refreshes still verify identity afresh.
             var receipt = synchronized(this) {

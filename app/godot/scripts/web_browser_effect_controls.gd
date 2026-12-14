@@ -106,7 +106,7 @@ func sync(now: int = -1) -> void:
 	if busy_ring: busy_ring.visible=depth_preparing()
 	_tips[DEPTH]=_depth_tip()
 	_update_tooltip()
-	var near: bool = not capture_hand.is_empty() or near_hands.values().has(true) or now < _error_until or host.video_missing()
+	var near: bool = has_pointer_capture() or near_hands.values().has(true) or now < _error_until or host.video_missing()
 	if near:
 		last_near = now
 		if entered < 0: entered = now
@@ -175,7 +175,7 @@ func observe_ray(hand: String, origin: Vector3, direction: Vector3, tracked: boo
 		hit = {}
 	elif not hit.is_empty():
 		hit.point = to_local(host.to_global(hit.point))
-	app_actions.update(hand, hit, tracked)
+	_update_app_actions(hand, hit, tracked)
 	_hover[hand]=int(hit.get("target", NONE))
 	_update_highlights()
 
@@ -351,8 +351,9 @@ func _activate(target: int) -> void:
 		if not boosted and host.depth.strength>1.0: host._depth_changed("strength",100.0)
 		refresh()
 
-func has_pointer_capture() -> bool: return not capture_hand.is_empty()
+func has_pointer_capture() -> bool: return footer_captured() or not capture_hand.is_empty()
 func drag_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+	_tilt_fields.update(hand, origin, direction, tracked)
 	if capture_hand != hand: return
 	if not tracked: finish_drag(); return
 	var point: Variant = project_pointer(origin,direction,Transform3D.IDENTITY,false)
@@ -379,9 +380,10 @@ func finish_drag() -> void:
 	_sync_rail_hold()
 	if host: host._depth_changed("strength",host.depth.strength*100.0)
 func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
-	app_actions.release(hand)
+	_release_footer(hand, origin, direction, tracked)
 	if capture_hand == hand: drag_pointer(hand,origin,direction,tracked); finish_drag()
 func cancel_pointer(hand: String) -> void:
 	app_actions.cancel_hand(hand)
+	_tilt_fields.cancel(hand)
 	near_hands.erase(hand); _hover.erase(hand)
 	if capture_hand == hand: finish_drag()

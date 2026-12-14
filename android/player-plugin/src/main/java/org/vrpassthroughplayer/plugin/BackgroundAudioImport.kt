@@ -61,13 +61,17 @@ internal class BackgroundAudioImport(
                 }
                 val saved = input.use { BackgroundAudioFiles.copy(it, File(app.filesDir, "background-audio"), extension, length,
                     cancelled = { active != id || closed }, progress = { count, _ -> bytes = count },
-                    validate = { file -> BackgroundAudioNative.validate(app, file) { active != id || closed } }) }
+                    validate = { file ->
+                        val verdict = BackgroundAudioNative.probe(app, file) { active != id || closed }
+                        check(verdict != AudioValidation.UNSUPPORTED_LAYOUT) { AudioValidation.LAYOUT_ERROR }
+                        verdict == AudioValidation.PLAYABLE
+                    }) }
                 savedFile = saved
                 JSONObject().put("state", "ready").put("id", saved.id).put("path", saved.file.path)
                     .put("label", title.take(160)).put("bytes", saved.bytes).put("created", saved.created).put("decoded", true)
             } catch (error: Exception) {
                 val cancelled = closed || active != id || error.message == "AUDIO_CANCELLED"
-                val allowed = setOf("Audio file is empty or larger than 512 MB", "Not enough space to save audio", "Incomplete audio download", "Unsupported or damaged audio", "Could not save audio")
+                val allowed = setOf("Audio file is empty or larger than 512 MB", "Not enough space to save audio", "Incomplete audio download", "Unsupported or damaged audio", "Could not save audio", AudioValidation.LAYOUT_ERROR)
                 JSONObject().put("state", "error").put("cancelled", cancelled)
                     .put("error", error.message?.takeIf { it in allowed } ?: "Could not download audio")
             } finally {

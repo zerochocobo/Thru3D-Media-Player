@@ -18,9 +18,21 @@ internal class PdfBridge(private val context: () -> Context?,
     private var networkPrepared = false
     private val outputs = mutableSetOf<File>() // Guarded by the shared cache lock until copied.
     private fun cache() = File(context()?.cacheDir ?: error("PDF_UNAVAILABLE"), "pdf-pages")
-    private val documents = PdfDocuments({ source, cancellation, hint ->
+    private val documents = PdfDocuments(open@{ source, cancellation, hint ->
         val app = context() ?: error("PDF_UNAVAILABLE")
         val uri = Uri.parse(source)
+        if (uri.scheme == "medialib") return@open KomgaReading.pages(app, source, cancellation) {
+            synchronized(PhotoCache.lock) {
+                val root = cache()
+                root.mkdirs()
+                if (!prepared) {
+                    root.listFiles()?.filter { it.isFile && it.name.startsWith("page-") }?.forEach { it.delete() }
+                    prepared = true
+                }
+                check(root.usableSpace > PdfReadCache.RESERVE_BYTES + (32L shl 20)) { "PDF_CACHE_FULL" }
+                File.createTempFile("page-", ".img", root).also { outputs.add(it) }
+            }
+        }
         val input = if (uri.scheme in setOf("cloud", "smb", "usb")) streamInput(app, source, cancellation, hint) else null
         val proxy = input?.first
         val descriptor = proxy?.descriptor ?: if (uri.scheme == "file")
@@ -117,8 +129,9 @@ internal class PdfBridge(private val context: () -> Context?,
     fun retain(session: String) = documents.retain(session)
     fun release(session: String) = documents.release(session)
     fun resolve(uri: String, edge: Int) = documents.resolve(uri, edge)
-    fun resolveReading(uri: String, cancellation: CloudCancellation) = documents.resolve(uri, 3072) { cancellation.cancelled }
+    fun resolveReading(uri: String, cancellation: CloudCancellation) = documents.resolve(uri, 3072, cancellation) { cancellation.cancelled }
     fun validate(uri: String) = documents.validate(uri)
+    fun progress(key: String, page: Int) = documents.progress(key,page)
     fun releaseImage(uri: String) {
         runCatching {
             val value = Uri.parse(uri)

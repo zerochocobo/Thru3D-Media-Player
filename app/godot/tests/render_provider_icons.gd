@@ -4,17 +4,23 @@ const Menu := preload("res://scripts/library_menu.gd")
 const Icons := preload("res://scripts/menu_icons.gd")
 const CloudFixture := preload("res://tests/test_cloud_accounts.gd")
 const Servers := ["emby", "jellyfin", "plex", "stash", "xbvr", "fnos"]
-const Clouds := ["115_open", "baidu", "aliyun_open", "quark_open", "123_open", "onedrive", "thunder", "guangya", "pikpak", "webdav"]
+const Clouds := preload("res://scripts/account_panel.gd").CLOUD_PROVIDERS
 var output := ""
 var viewport: SubViewport
 var menu: Node
 
 func _initialize() -> void: call_deferred("_run")
 
-func capture(name: String) -> void:
+func capture(name: String, hover: int = -1) -> void:
 	menu._reset_navigation(); menu.refresh()
+	if hover >= 0:
+		menu._hover = {"right_hand": hover}
+		menu._update_tooltip()
 	await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 	viewport.get_texture().get_image().save_png(output.path_join(name + ".png"))
+	if hover >= 0:
+		menu._hover.clear()
+		menu._update_tooltip()
 
 func _run() -> void:
 	output = OS.get_environment("THRU3D_PROVIDER_PREVIEW_DIR")
@@ -56,10 +62,13 @@ func _run() -> void:
 	menu.section = Menu.Section.CLOUD
 	menu.account_panel.open("cloud"); menu.account_panel.paused = true
 	await capture("add-clouds")
+	menu.account_panel.start("cloud", "quark_open")
+	await capture("quark-authorization")
 	menu.account_panel.close(); menu._cloud_stack = []; menu._cloud_entries = []
 	for provider in Clouds:
 		menu._cloud_entries.append({"id": "/" + provider, "title": menu.account_panel.provider_name(provider) + " · 家庭影音", "provider": provider, "container": true})
 	menu.view_mode = "grid"; await capture("cloud-list")
+	await capture("cloud-quark-hover", Menu.ROW_BASE + Clouds.find("quark_open"))
 	menu.view_mode = "list"; await capture("cloud-list-rows")
 	for account in menu._cloud_entries.duplicate(true):
 		menu._cloud_stack = [account]; menu._cloud_entries = []

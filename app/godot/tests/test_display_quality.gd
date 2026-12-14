@@ -7,6 +7,12 @@ const QiyuController := preload("res://scripts/qiyu_controller.gd")
 class HostProbe extends RefCounted:
 	var requests: Array[bool] = []
 	func finish_app(restart: bool) -> void: requests.append(restart)
+class Neo3Display extends "res://scripts/xr_display.gd":
+	var rates := [72.0, 90.0, 120.0]
+	func available_refresh_rates() -> Array: return rates
+	func capabilities() -> Dictionary: return {"refresh_rates": rates}
+class VideoLayer extends "res://scripts/video_layer.gd":
+	func supports_surface(_surface: Node3D, _projection: int = -1) -> bool: return true
 var failures: Array[String] = []
 func check(value: bool, message: String) -> void:
 	if not value: failures.append(message)
@@ -300,9 +306,58 @@ func _run() -> void:
 	check(QiyuController.menu_decode_mode() == 0, "Other headsets never decode menus")
 	QiyuController.linear_eye_buffer = was_linear
 	QiyuController.runtime = was_runtime
+	check_neo3_refresh(main)
 	main.recent_menu.dismiss(); main.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(fresh_path)
 	for failure in failures: push_error(failure)
 	print("Global display quality: ", "passed" if failures.is_empty() else failures)
 	quit(0 if failures.is_empty() else 1)
+
+func check_neo3_refresh(main: Main) -> void:
+	var panel := Neo3Display.new()
+	main.display = panel
+	main._pico_build = true
+	var menu := main.recent_menu
+	menu.tab = menu.DISPLAY_TAB
+	menu.refresh()
+	menu._choose(menu.rows.filter(func(item): return item.get("display_settings_group") == "rendering")[0])
+	var row := func() -> Dictionary:
+		return menu.rows.filter(func(item): return item.get("key") == "refresh_cap")[0]
+	var initial: Dictionary = row.call()
+	check(main.low_end_gpu and initial.value == 72 and initial.choices.map(func(item): return item.value) == [120, 90, 72],
+		"Neo 3 lists 120 Hz on Adreno 650 and defaults to power saving")
+	menu._set_scroll(menu.rows.find(initial))
+	var target := -1
+	for id in menu.choices.targets:
+		var item: Dictionary = menu.choices.targets[id]
+		if item.get("key") == "refresh_cap" and item.get("value") == 120: target = id
+	check(target >= 0 and menu.choices.action(target), "The 120 Hz choice is clickable")
+	var saved := ConfigFile.new()
+	check(saved.load(main.settings_path) == OK and saved.get_value("video", "refresh_cap", 0) == 120 and row.call().value == 120,
+		"Selecting 120 Hz on Neo 3 updates the menu and persists")
+	main.video.video_layer = VideoLayer.new(null)
+	main.video.layer_enabled = true
+	main.video.local_uri = "file:///neo3.mp4"
+	main.video.media.state = "playing"
+	main.video.media.playback = {"details": {"container_fps": "60"}}
+	main._sync_display_policy()
+	main._refresh_since -= main.REFRESH_SETTLE_MS
+	main._sync_display_policy()
+	check(panel.refresh_preference == 120.0 and main._playback_diagnostic_sample().cap == 120
+		and JSON.parse_string(main._diagnostic_header().trim_prefix("Player: ")).refresh_cap == 120,
+		"Neo 3 matches 60 fps to 120 Hz and reports the selected cap")
+	panel.rates = [72.0, 90.0]
+	menu.refresh()
+	main._sync_display_policy()
+	check(main._refresh_wanted == 90.0 and row.call().value == 90 and row.call().choices.size() == 2
+		and main._playback_diagnostic_sample().cap == 90, "Withdrawing 120 Hz updates both the menu and playback")
+	panel.rates.append(120.0)
+	menu.refresh()
+	main._sync_display_policy()
+	check(main._refresh_wanted == 120.0 and row.call().value == 120, "The experimental mode returns without losing the preference")
+	var now := Time.get_ticks_msec()
+	for second in 5: main.video.check_refresh_load(120.0, false, now + (second + 1) * 1000, 80.0)
+	main._sync_display_policy()
+	check(main.video.refresh_overloaded and main._refresh_wanted == 0.0 and row.call().value == 120,
+		"Slow 120 Hz playback falls back to the menu rate for this film and keeps the preference")

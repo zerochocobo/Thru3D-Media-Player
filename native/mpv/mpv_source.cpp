@@ -42,6 +42,8 @@
 #include "fs3d_probe.h"
 #include "whisper_audio.h"
 #include "capture_audio_layout.h"
+#include "audio_layout_state.h"
+#include "audio_output_policy.h"
 
 void quest_mpv_initialize_android(JNIEnv*, jobject);
 
@@ -184,6 +186,10 @@ const mpv_node* member(const mpv_node& node, const char* key) {
 std::string node_text(const mpv_node& node, const char* key) {
     const auto* value = member(node, key);
     return value && value->format == MPV_FORMAT_STRING ? value->u.string : "";
+}
+bool node_flag(const mpv_node& node, const char* key) {
+    const auto* value = member(node, key);
+    return value && value->format == MPV_FORMAT_FLAG && value->u.flag;
 }
 // Integer track fields (channel count, sample rate) for the player's info page; 0 when absent.
 int64_t node_integer(const mpv_node& node, const char* key) {
@@ -421,7 +427,9 @@ struct Source final {
     int desired_audio_id = -1; double desired_volume = 100; bool desired_mute = false, audio_dirty = false;
     int desired_whisper = 0; uint64_t whisper_request = 0; bool whisper_dirty = false; // commands_mutex
     int whisper_level = 0; uint64_t whisper_serial = 0; std::string whisper_error; // control thread
-    bool capture_audio_layout_applied = false; // control thread, only our tagged PCM recordings
+    quest::audio::LayoutState audio_layouts; // control thread, scoped to this file
+    int capture_layout_track = 0;
+    std::string last_audio_route;
     double narration_gain = 1.0; bool narration_gain_dirty = false; // temporary; never changes aid/base volume
     uint64_t snapshot_sequence = 0; // control thread only
     std::string state = "opening", details = "{}", error, render_error, tls_ca_file, failure_reason, failure_stage;
@@ -625,20 +633,32 @@ struct Source final {
         { std::lock_guard<std::mutex> lock(commands_mutex); subtitle_file_busy = false; }
         return static_cast<int>(id);
     }
+    void clear_recorded_layout(mpv_handle* core) {
+        if (!capture_layout_track) return;
+        const char* remove[] = {"af", "remove", "@thru_capture_layout", nullptr};
+        mpv_command(core, remove);
+        capture_layout_track = 0;
+    }
     void snapshot(mpv_handle* core) {
-        if(!capture_audio_layout_applied) {
-            auto mask=property(core,"metadata/by-key/THRU3D_AUDIO_CHANNEL_MASK");
-            if(mask.empty())mask=property(core,"metadata/by-key/thru3d_audio_channel_mask");
-            if(!mask.empty()) {
-                const auto channels=property(core,"audio-params/channel-count");
-                const int count=channels.size()==1&&channels[0]>='0'&&channels[0]<='8'?channels[0]-'0':0;
-                const auto filter=quest::capture::audio_layout_filter(mask,count);
-                if(!filter.empty()) {
-                    const char* command[]={"af","add",filter.c_str(),nullptr};
-                    checked(mpv_command(core,command),"recorded audio channel layout");
-                    capture_audio_layout_applied=true;
-                }
-            }
+        const auto aid = property(core, "current-tracks/audio/id");
+        const int active = quest::audio::Layout::number(aid);
+        if (capture_layout_track != active) clear_recorded_layout(core);
+        const auto capture_mode = capture_metadata(core);
+        std::string input_layout, source_roles;
+        const auto decoded_layout = active ? property(core, "audio-params/channels") : "";
+        const auto* observed = audio_layouts.track(active);
+        const auto* rejected = audio_layouts.failure(active);
+        const auto* diagnostic = rejected ? rejected : observed;
+        if (diagnostic) source_roles = diagnostic->roles;
+        const auto layout_status = diagnostic ? diagnostic->status : "";
+        const auto sample_format = diagnostic ? diagnostic->format : "";
+        const auto layout_order = diagnostic ? diagnostic->order : "";
+        // A captured mask is global metadata but applies only to our embedded
+        // "Live audio" track. Adding an external dub must not inherit its af.
+        std::string recorded_mask;
+        if (!capture_mode.empty()) {
+            recorded_mask = property(core, "metadata/by-key/THRU3D_AUDIO_CHANNEL_MASK");
+            if (recorded_mask.empty()) recorded_mask = property(core, "metadata/by-key/thru3d_audio_channel_mask");
         }
         // All property reads happen before taking the status lock.
         const auto codec = property(core, "video-codec"), hwdec = property(core, "hwdec-current");
@@ -648,7 +668,6 @@ struct Source final {
         const auto matrix = property(core, "video-params/colormatrix"), range = property(core, "video-params/colorlevels");
         const auto transfer = property(core, "video-params/gamma"), paused = property(core, "pause");
         const auto audio_codec = property(core, "audio-codec"), ao = property(core, "current-ao");
-        const auto aid = property(core, "current-tracks/audio/id");
         const auto volume = property(core, "volume"), mute = property(core, "mute");
         const auto rate = property(core, "audio-params/samplerate"), channels = property(core, "audio-params/channel-count");
         const auto output_channels=property(core,"audio-out-params/channel-count"), output_layout=property(core,"audio-out-params/channels");
@@ -673,7 +692,6 @@ struct Source final {
                 if (type == "sub" && (text_codec == "subrip" || text_codec == "ass" || text_codec == "ssa" ||
                     text_codec == "webvtt" || text_codec == "mov_text" || text_codec == "text" || text_codec == "sami" ||
                     text_codec == "microdvd" || text_codec == "subviewer" || text_codec == "ttml")) text_subtitle_ids.push_back(id->u.int64);
-                const auto* external = member(track, "external");
                 const auto* stream_index = member(track, "ff-index");
                 list += "{\"id\":" + std::to_string(id->u.int64) + ",\"title\":" + quote(node_text(track, "title")) +
                     ",\"stream_index\":" + std::to_string(stream_index && stream_index->format == MPV_FORMAT_INT64 ? stream_index->u.int64 : -1) +
@@ -682,11 +700,52 @@ struct Source final {
                     ",\"profile\":" + quote(node_text(track, "codec-profile")) +
                     ",\"channels\":" + std::to_string(node_integer(track, "demux-channel-count")) +
                     ",\"samplerate\":" + std::to_string(node_integer(track, "demux-samplerate")) +
-                    ",\"external\":" + (external && external->format == MPV_FORMAT_FLAG && external->u.flag ? "true" : "false") + "}";
+                    ",\"external\":" + (node_flag(track, "external") ? "true" : "false");
+                if (type == "audio") {
+                    const auto* decoded = audio_layouts.track(static_cast<int>(id->u.int64));
+                    const bool current = active == id->u.int64;
+                    const auto order = node_text(track, "thru-order");
+                    auto name = quest::audio::input_layout(decoded, current ? decoded_layout : "",
+                                                           order, node_text(track, "demux-channels"));
+                    if (current && !recorded_mask.empty() && quest::capture::recorded_audio_track(
+                            node_flag(track, "external"), node_integer(track, "ff-index"),
+                            node_text(track, "title"), text_codec, order)) {
+                        const int count = quest::audio::Layout::number(channels);
+                        const auto filter = quest::capture::audio_layout_filter(recorded_mask, count);
+                        if (!filter.empty()) {
+                            if (!capture_layout_track) {
+                                const char* add[] = {"af", "add", filter.c_str(), nullptr};
+                                if (mpv_command(core, add) >= 0) capture_layout_track = active;
+                            }
+                            if (capture_layout_track) name = quest::capture::recorded_layout_name(recorded_mask);
+                        }
+                    }
+                    if (current) input_layout = name;
+                    list += ",\"layout\":" + quote(name);
+                    if (decoded && decoded->rejected()) list += ",\"layout_supported\":false";
+                    if (const auto* program = member(track, "program-id"); program && program->format == MPV_FORMAT_INT64)
+                        list += ",\"program_id\":" + std::to_string(program->u.int64);
+                    if (node_flag(track, "hearing-impaired")) list += ",\"hearing_impaired\":true";
+                    if (node_flag(track, "original")) list += ",\"original\":true";
+                    if (node_flag(track, "commentary")) list += ",\"commentary\":true";
+                    if (node_flag(track, "visual-impaired")) list += ",\"visual_impaired\":true";
+                }
+                list += '}';
             }
         }
         tracks_json += ']';
         subtitles_json += ']';
+        if (diagnostic) {
+            const auto route = std::to_string(diagnostic->track) + " " + layout_status + " " + source_roles +
+                " " + sample_format + " " + std::to_string(diagnostic->rate) + " " + output_layout;
+            if (!playback_privacy.load() && route != last_audio_route) {
+                __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource",
+                    "Audio track=%d order=%s roles=%s status=%s reason=%s rate=%d format=%s output=%s",
+                    diagnostic->track, layout_order.c_str(), source_roles.c_str(), layout_status.c_str(),
+                    diagnostic->reason.c_str(), diagnostic->rate, sample_format.c_str(), output_layout.c_str());
+                last_audio_route = route;
+            }
+        }
         { std::lock_guard<std::mutex> lock(commands_mutex); audio_track_ids = std::move(track_ids); subtitle_track_ids = std::move(subtitle_ids); text_subtitle_track_ids = std::move(text_subtitle_ids); }
         const auto subtitle_id = property(core, "current-tracks/sub/id");
         const bool subtitle_timeline_valid = !awaiting_seek_event && !seek_in_progress.load() && last_epoch.load() >= epoch_floor.load();
@@ -749,8 +808,8 @@ struct Source final {
             ",\"color_conversion_ready\":" + (color_conversion_ready.load() ? "true" : "false") +
             ",\"dolby_rendered_frames\":" + std::to_string(dolby_frames.load()) +
             ",\"dolby_rpu_decoders\":" + std::to_string(dolby_rpu_decoders.load()) +
-            ",\"capture_mode\":" + quote(capture_metadata(core)) +
-            ",\"capture_audio_layout_applied\":" + (capture_audio_layout_applied?"true":"false") +
+            ",\"capture_mode\":" + quote(capture_mode) +
+            ",\"capture_audio_layout_applied\":" + (capture_layout_track?"true":"false") +
             ",\"position_seconds\":" + quote(position) + ",\"duration_seconds\":" + quote(duration) +
             ",\"demuxer_start_time\":" + quote(property(core, "demuxer-start-time")) +
             ",\"cache_seconds\":" + quote(property(core, "cache-secs")) +
@@ -769,6 +828,11 @@ struct Source final {
             ",\"audio_observed_monotonic_ns\":" + std::to_string(audio_observed_ns) + ",\"audio_delay_seconds\":" + quote(audio_delay) +
             ",\"audio_clock_available\":" + (audio_pts == "null" ? "false" : "true") +
             ",\"audio_track_id\":" + quote(aid) + ",\"audio_tracks\":" + tracks_json +
+            ",\"audio_input_layout\":" + quote(input_layout) + ",\"audio_input_order\":" + quote(layout_order) +
+            ",\"audio_input_roles\":" + quote(source_roles) + ",\"audio_layout_status\":" + quote(layout_status) +
+            ",\"audio_sample_format\":" + quote(sample_format) +
+            ",\"required_primary_audio\":" + (required_primary_audio ? "true" : "false") +
+            ",\"audio_failure\":" + audio_layouts.failure_json(active) +
             ",\"subtitle_tracks\":" + subtitles_json + ",\"subtitle\":" + subtitle_json +
             ",\"pgs_supported\":" + (pgs_read ? "true" : "false") +
             ",\"playback_speed\":" + quote(property(core, "speed")) + ",\"volume\":" + quote(volume) + ",\"mute\":" + quote(mute) + ",\"audio_samplerate\":" + quote(rate) +
@@ -1002,13 +1066,11 @@ struct Source final {
             option("hr-seek", exact_start ? "yes" : "no");
             if (audio) { option("ao", "aaudio"); option("aaudio-performance-mode", "low-latency"); }
             if (audio) {
-                // Headsets play stereo. Handed 5.1, the system mixes or spatialises it itself, which users hear
-                // as muffled and reverberant with little left/right separation (issue 18; HereSphere sounds the
-                // same, SKYBOX and 4XVR mix to stereo first). AC3/EAC3/DTS downmix in the decoder with the stream's
-                // own coefficients; others use libswresample's matrix. setprop debug.vrpp.audio.system_mix 1 for A/B.
+                // Ask mpv to mix for headphones before AAudio (issue 18). This does not
+                // enable ad-lavc-downmix. Keep system mixing as a diagnostic A/B only.
                 char system_mix[PROP_VALUE_MAX] = {};
                 if (__system_property_get("debug.vrpp.audio.system_mix", system_mix) <= 0 || system_mix[0] != '1')
-                    option("audio-channels", "stereo");
+                    quest::audio::stereo_output(option);
             }
             // Network sources: a deep read-ahead absorbs Wi-Fi jitter for 8K bitrates.
             option("cache", "auto"); option("demuxer-readahead-secs", "20");
@@ -1197,7 +1259,8 @@ struct Source final {
                         set_audio = audio_dirty; audio_dirty = false;
                         set_whisper = whisper_dirty; whisper_dirty = false;
                         requested_whisper = desired_whisper; requested_whisper_serial = whisper_request;
-                        audio_id = desired_audio_id; volume = desired_volume * narration_gain; muted = desired_mute;
+                        audio_id = desired_audio_id; muted = desired_mute;
+                        volume = quest::audio::ducked_volume(desired_volume, narration_gain);
                         set_narration_gain = narration_gain_dirty; narration_gain_dirty = false;
                         set_subtitle = subtitle_dirty; subtitle_dirty = false;
                         subtitle_id = desired_subtitle_id; subtitle_command = desired_subtitle_command;
@@ -1259,7 +1322,11 @@ struct Source final {
                 if (set_speed) checked(mpv_set_property(core, "speed", MPV_FORMAT_DOUBLE, &speed), "MPV playback speed");
                 if (set_audio) {
                     const auto selected = audio_id < 0 ? "auto" : (audio_id == 0 ? "no" : std::to_string(audio_id));
+                    if (capture_layout_track && audio_id != capture_layout_track && audio_id >= 0)
+                        clear_recorded_layout(core);
                     checked(mpv_set_property_string(core, "aid", selected.c_str()), "MPV audio track");
+                    audio_layouts.select(audio_id);
+                    next_snapshot = std::chrono::steady_clock::now();
                     checked(mpv_set_property(core, "volume", MPV_FORMAT_DOUBLE, &volume), "MPV volume");
                     int mute = muted ? 1 : 0;
                     checked(mpv_set_property(core, "mute", MPV_FORMAT_FLAG, &mute), "MPV mute");
@@ -1359,6 +1426,8 @@ struct Source final {
                 if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
                     const auto* log = static_cast<const mpv_event_log_message*>(event->data);
                     log_modules.observe(log->prefix, log->text, startup_us());
+                    if (audio_layouts.observe(log->prefix, log->text))
+                        next_snapshot = std::chrono::steady_clock::now();
                     if (!playback_privacy.load()) __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "[%s] %s", log->prefix, log->text);
                     if (loaded && audio && !network_interleave_compat && !interleave_suspect.load() &&
                         (path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0) &&

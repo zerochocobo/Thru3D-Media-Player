@@ -34,7 +34,7 @@ func _run() -> void:
 		if operation=="adjust": events.append([value.key,value.value]); state[value.key]=value.value
 		elif operation=="home": events.append(["cinema_home",true]))
 	root.add_child(menu); menu.open("global")
-	check(menu._cards.any(func(item): return item.id=="cinema" and item.title=="Grand cinema"),"Scene cards include final cinema name")
+	check(menu._cards.any(func(item): return item.id=="cinema" and item.title=="Cinema"),"Scene card uses the cinema name")
 	check(menu._cards[0].id=="christmas_cabin" and menu._cards[0].title=="Christmas Cabin","The Christmas cabin leads the built-in scenes")
 	check(not menu._buttons.any(func(item): return item.target in [menu.FREE_MOVEMENT,menu.CINEMA_LIGHTS]),"Cinema shortcuts leave the shared footer")
 	tap(menu,menu.ADJUST)
@@ -64,6 +64,8 @@ func _run() -> void:
 	state.cinema_ready=true; state.status=""
 	for language in ["zh","zh_Hant","ja","en"]:
 		I18n.use(language); menu.refresh()
+		var title: String = {"zh":"影院","zh_Hant":"影院","ja":"シアター","en":"Cinema"}[language]
+		check(menu._selected_title()==title and menu._builtin_title("cinema")==title,"Cinema scene and settings title "+language)
 		for value in ["watch","move"]:
 			var control:=button(menu,target(menu,"cinema_interaction",value))
 			var label: Label3D=control.node.get_child(0)
@@ -71,5 +73,44 @@ func _run() -> void:
 			check(int(menu.ray_hit(origin(menu,int(control.target)),-menu.global_basis.z).get("target",-1))==int(control.target),"Interaction target remains unobstructed "+language+value)
 		for text in ["Scene","Image mode","Cinema lighting","Viewing brightness","Free movement","Return to start"]:
 			check(language=="en" or I18n.t(text)!=text,"Translation exists "+language+text)
+	_seat_chart(menu,state)
 	menu.free(); library.free()
 	print("CINEMA_BACKGROUND_MENU checks=%d failures=%d"%[checks,failures.size()]); quit(0 if failures.is_empty() else 1)
+
+func _seat_chart(menu: Node3D, state: Dictionary) -> void:
+	var data := preload("res://scripts/environments/cinema_blueprint.gd").manifest()
+	state.cinema_seats = true
+	menu.show_seats({"current":"I12","last":"I12","default":data.default_seat,"screen":data.screen,"seats":data.seats})
+	var map = menu.seat_map
+	check(map.selected == "I12" and not button(menu,map.CONFIRM).enabled,"Current centre seat cannot be confirmed again")
+	var actions: Array = menu._buttons.filter(func(item): return item.target >= map.ALL and item.target < map.SEAT)
+	check(actions.size() == 1 and actions[0].target == map.CONFIRM,"Only Take seat remains below the seating chart")
+	var found := {}
+	for zone in 9:
+		tap(menu,map.AREA+zone)
+		check(map.zone == zone,"Ray selects block %d" % zone)
+		var area: Rect2i = map._area(zone)
+		var targets: Array = menu._buttons.filter(func(item): return item.target >= map.SEAT and item.target < map.SEAT+40)
+		check(targets.size() == area.get_area() and targets.size() <= 40,"Only the visible seats in this block are interactive")
+		for b in targets:
+			var index: int = b.target - map.SEAT
+			var id: String = map._id(area.position.y + index/8,area.position.x + index%8)
+			var hit: Dictionary = menu.ray_hit(origin(menu, b.target), -menu.global_basis.z)
+			check(b.enabled and hit.get("target") == b.target and not found.has(id),"Unique, reachable seat "+id)
+			found[id] = true
+		tap(menu,targets.back().target)
+		check(map.selected == map._id(area.end.y-1,area.end.x-1),"Edge seat can be selected")
+		tap(menu,map.ALL)
+	check(data.seats.all(func(s): return found.has(s.id)),"Every authored chair is accessible")
+	tap(menu,map.AREA+4)
+	for language in ["zh","zh_Hant","ja","en"]:
+		I18n.use(language); menu.refresh()
+		for id in [map.ALL, map.CONFIRM]:
+			var b := button(menu,id)
+			var label: Label3D = b.node.get_child(0)
+			check(menu.text_width(label.text,int(label.font_size/menu.TEXT_RASTER_SCALE)) <= b.rect.size.x-.015,"Seat action fits "+language+label.text)
+		for key in ["All seats","Take seat"]:
+			check(language=="en" or I18n.t(key)!=key,"Seat action translated "+language+key)
+	state.cinema_seats = false
+	menu.refresh()
+	check(menu.view == "scene" and menu.seat_map == null, "Changing scenes discards the chart")

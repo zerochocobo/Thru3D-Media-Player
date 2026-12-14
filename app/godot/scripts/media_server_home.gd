@@ -90,7 +90,9 @@ func restore(value: Dictionary) -> void:
 func reset() -> void:
 	scroll = 0.0; scroll_target = 0.0; latest_starts.clear(); hero_index = 0; capture.clear()
 
-func libraries() -> Array: return gallery.libraries()
+func libraries() -> Array:
+	if browser.shelf.active() and gallery.libraries().size() == 1: return []
+	return gallery.libraries()
 func recent() -> Array: return gallery.recent()
 func latest() -> Array:
 	return browser.home_data.get("latest", []).filter(func(section): return section is Dictionary and not section.get("items", []).is_empty())
@@ -153,7 +155,7 @@ func draw() -> void:
 	var groups := latest()
 	for k in groups.size():
 		var group: Dictionary = groups[k]
-		var title := I18n.t("Latest") + " · " + str(group.get("library", {}).get("title", ""))
+		var title := I18n.t(str(group.library.title)) if browser.shelf.active() else I18n.t("Latest") + " · " + str(group.get("library", {}).get("title", ""))
 		# Photos are mostly landscape; films, records and books keep the upright card.
 		var shape := "wide" if str(group.get("library", {}).get("collection_type", "")) == "photos" else "poster"
 		top = _draw_row("latest:%d" % k, title, shape, group.items, LATEST + k * 100, top, int(latest_starts.get(str(group.get("library", {}).get("id", k)), 0)),
@@ -379,6 +381,14 @@ func _draw_row(name: String, title: String, kind: String, items: Array, base: in
 		var caption: Label3D = menu._label(menu._fit_title(label, "", image.x - 0.02, 17 if kind == "poster" else 18), Vector3(-image.x / 2 + 0.01, -card_size.y / 2 + TITLE_BAND / 2, 0.008), 17 if kind == "poster" else 18, card)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		menu._tips[base + i] = label
+		if browser.shelf.active() and kind == "poster":
+			var data: Dictionary = browser.shelf.info(item)
+			menu._tips[base + i] = label + "\n" + str(data.subtitle)
+			menu._progress_on(card,data.ratio,Vector2(0, card_size.y / 2 - image.y + 0.009), image.x - 0.03)
+			var badge: Label3D = menu._label(I18n.t(str(item.get("format",""))),Vector3(image.x / 2 - 0.012,card_size.y / 2 - 0.021,0.012),13,card)
+			badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			badge.outline_size = 7
+			badge.render_priority = 15
 		var duration := int(item.get("duration_ms", 0)); var position := int(item.get("position_ms", 0))
 		if kind != "library" and duration > 0 and position > 0:
 			var progress := clampf(float(position) / duration, 0, 1)

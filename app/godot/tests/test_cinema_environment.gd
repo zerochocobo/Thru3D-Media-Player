@@ -39,6 +39,64 @@ func check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	call_deferred("run")
 
+func _test_view_tilt(hall: Node3D, camera: Camera3D, original_rig: Transform3D) -> void:
+	var rig: Node3D = camera.get_parent()
+	var tracked := camera.transform
+	var eye := camera.global_position
+	var level := rig.global_basis
+	# Keep tracking fixed throughout each sweep. The tilt of the rig must
+	# stay identical regardless of where the viewer is actually looking.
+	for head_pitch in [0, -25, 45, 65, 90]:
+		camera.basis = Basis(Vector3.UP, .2) * Basis(Vector3.RIGHT, deg_to_rad(head_pitch))
+		var fixed := camera.transform
+		for requested in [0, 30, 90, 91, 45, 1, -1]:
+			hall.set_view_tilt(requested)
+			var offset := clampi(requested, 0, 90)
+			check(hall.view_tilt_degrees == offset, "Tilt stays within 0 to 90 degrees")
+			var pitch := Basis(Vector3.RIGHT, -deg_to_rad(offset))
+			check(rig.global_basis.is_equal_approx(pitch * level) and camera.transform == fixed,
+				"Fixed offset %d with head pitch %d" % [offset, head_pitch])
+			check(camera.global_position.is_equal_approx(eye), "Fixed tilt preserves eye position")
+			if head_pitch == offset:
+				check(camera.global_basis.is_equal_approx(Basis.IDENTITY), "Matching tilt restores a seated view at %d degrees" % head_pitch)
+			if head_pitch == 0 and offset == 90:
+				check((-camera.global_basis.z).is_equal_approx(Vector3.DOWN), "Full compensation pitches a level gaze down")
+	camera.basis = Basis(Vector3.UP, .2)
+	hall.set_view_tilt(30)
+	var compensation := Basis(Vector3.RIGHT, -deg_to_rad(30))
+	var pitched := rig.global_transform
+	camera.rotate_object_local(Vector3.UP, .5)
+	hall._watch_tracking()
+	check(rig.global_transform == pitched and camera.global_basis.is_equal_approx(compensation * Basis(Vector3.UP, .5)), "Looking around never steers the tilted room")
+	camera.basis = Basis(Vector3.UP, -.5)
+	camera.position += Vector3(.6, .1, -.4)
+	hall._watch_tracking()
+	check(camera.global_basis.is_equal_approx(compensation) and camera.global_position.is_equal_approx(eye), "A tracking jump preserves recline compensation")
+	hall._movement._seats.A1.yaw = .35
+	var facing := Basis(Vector3.UP, .35)
+	var view := facing * compensation
+	hall.take_seat("A1")
+	check(camera.global_basis.is_equal_approx(view), "Off-axis seat uses its own right axis")
+	hall.apply_seat_posture("recline", false)
+	var shifted: Vector3 = Vector3(0, 1.2, 1) + facing * hall.SeatPlacement.offset("recline")
+	check(camera.global_position.is_equal_approx(shifted) and camera.global_basis.is_equal_approx(view), "Posture only changes position in seat coordinates")
+	for repeat in 5: hall.recenter_view()
+	check(camera.global_basis.is_equal_approx(view) and camera.global_position.is_equal_approx(shifted), "Repeated recenter never compounds pitch")
+	hall.set_interaction("move")
+	check(rig.global_basis.y.is_equal_approx(Vector3.UP), "Walking restores gravity")
+	hall.set_view_tilt(0)
+	check(hall.return_to_seat() and camera.global_basis.is_equal_approx(view), "Returning restores the chosen seat tilt")
+	hall.set_presented(false)
+	check(rig.global_transform.is_equal_approx(original_rig), "No tilt leaks to immersive media")
+	hall.set_presented(true)
+	check(camera.global_basis.is_equal_approx(view), "Returning from immersive media reapplies the angle once")
+	hall.apply_seat_posture("sit", false)
+	hall._movement._seats.A1.yaw = 0.0
+	camera.transform = tracked
+	hall.take_seat("A2")
+	hall.set_view_tilt(0)
+	check(rig.global_basis.is_equal_approx(level) and camera.global_position.is_equal_approx(eye), "Zero restores original level seating")
+
 
 func run() -> void:
 	var rig := Node3D.new()
@@ -119,6 +177,7 @@ func run() -> void:
 	camera.transform = tracked_pose
 	check(environment.recenter_view() and camera.global_position.is_equal_approx(Vector3(2, 1.2, 1)) and absf(environment._head_yaw()) < 0.001,
 		"Recentring while seated returns to the seat facing the screen")
+	_test_view_tilt(environment, camera, original_rig)
 	check(environment.set_interaction("move"), "Free movement resumes from the chosen seat")
 	before = camera.global_position
 	environment.pointer_press("left_hand", floor_origin, Vector3.DOWN)
@@ -190,12 +249,17 @@ func run() -> void:
 	real_environment.select(true)
 	check(real_environment.active and real_environment.has_node("GrandCinema"), "Asynchronous completion presents the real auditorium")
 	check(real_environment.snapshot().seat == "I12", "Real auditorium selects the ninth-row centre seat")
-	check(real_environment._manifest.seats.size() == 336, "Expanded auditorium exposes all 14 by 24 seats")
-	check(camera.global_position.is_equal_approx(Vector3(-0.45, 7.6, 20.1)), "Expanded default seat uses its designed giant-screen sightline")
+	check(real_environment._manifest.seats.size() == 322, "Expanded auditorium exposes all 14 by 23 seats")
+	var row_riser := (0.7 + 16.0 / 1.43 - 1.12) / 14.0
+	check(camera.global_position.is_equal_approx(Vector3(0, 1.12 + 9 * row_riser, 20.1)), "I12 is on the screen axis at the ninth-row seated eye height")
 	check(frames > 1, "The main loop remains responsive while cinema navigation is prepared")
 	print("Cinema environment load: select=%dms complete=%dms frames=%d" % [selection_ms, Time.get_ticks_msec() - started, frames])
+	_validate_saved_seats(real_environment, camera)
 	_validate_expanded_auditorium(real_environment, camera)
+	real_environment.set_projecting(true); real_environment._process(1.0)
 	real_environment.select(false)
+	check(real_environment._projector.get_shader_parameter("projection") == 0.0 and real_environment._projection_target == 0.0,
+		"Leaving cinema clears the previous film's projector light")
 	real_environment.queue_free()
 	rig.queue_free()
 	await process_frame
@@ -216,6 +280,32 @@ func _position(value: Array) -> Vector3:
 	return Vector3(value[0], value[1], value[2])
 
 
+func _validate_saved_seats(environment: Node3D, camera: Camera3D) -> void:
+	var manifest: Dictionary = environment._manifest
+	var hall_id := str(manifest.id)
+	environment.select(false)
+	environment.saved_seat = "N24"
+	manifest.id = "other_hall"
+	environment.select(true)
+	check(environment.snapshot().seat == "I12" and environment.saved_seat == "N24", "Other halls leave missing seat preferences alone")
+	environment.select(false)
+	manifest.id = hall_id
+	environment.select(true)
+	check(environment.snapshot().seat == "N23" and environment.saved_seat == "N23"
+		and camera.global_position.is_equal_approx(_position(_seat(manifest, "N23").eye_position)), "Legacy N24 restores the nearest chair in the same row")
+	check(not environment._movement.can_select_seat("N24"), "Retired seat numbers remain unavailable to live seat selection")
+	check(environment.set_interaction("move"), "The migrated seat has a standing exit")
+	environment.saved_seat = "A24"
+	check(environment.return_to_seat() and environment.snapshot().seat == "A23" and environment.saved_seat == "A23",
+		"Returning from free movement also maps a saved front-row seat to its neighbour")
+	environment.select(false)
+	environment.saved_seat = "N12"
+	environment.select(true)
+	var screen := _position(manifest.screen.position)
+	check(environment.snapshot().seat == "N12" and is_equal_approx(camera.global_position.x, screen.x)
+		and is_equal_approx(camera.global_position.y, screen.y), "Restoring N12 puts the tracked eye level with the screen centre")
+
+
 func _validate_expanded_auditorium(environment: Node3D, camera: Camera3D) -> void:
 	var manifest: Dictionary = environment._manifest
 	var movement: RefCounted = environment._movement
@@ -226,8 +316,8 @@ func _validate_expanded_auditorium(environment: Node3D, camera: Camera3D) -> voi
 			valid_seats += 1
 			if movement.set_moving(true):
 				valid_exits += 1
-	check(valid_seats == 336, "All 336 expanded seat eye volumes remain collision-safe")
-	check(valid_exits == 336, "All 336 expanded seats preserve a full-body standing exit")
+	check(valid_seats == 322, "All 322 expanded seat eye volumes remain collision-safe")
+	check(valid_exits == 322, "All 322 expanded seats preserve a full-body standing exit")
 	check(environment.home(), "Expanded auditorium restores home after exhaustive seat validation")
 	check(environment.set_interaction("move"), "Expanded default seat leaves into its narrower authored row aisle")
 	var default_seat := _seat(manifest, "I12")
@@ -262,6 +352,6 @@ func _validate_expanded_auditorium(environment: Node3D, camera: Camera3D) -> voi
 	var before: Vector3 = camera.global_position
 	for frame in 30: environment.poll_sticks(Vector2(0, 1), Vector2.ZERO, 1.0 / 60.0)
 	check(camera.global_position.is_equal_approx(before), "Continuous stair walking stays disabled in teleport mode")
-	var rear := Vector3(12.4, 9.1, 27.0)
-	hit = environment.ray_hit(rear + Vector3.UP * 1.65, Vector3.DOWN)
+	var rear := Vector3(12.4, manifest.design.row_count * manifest.design.row_riser, 30.0)
+	hit = environment.ray_hit(rear + Vector3.UP * Locomotion.EYE_HEIGHT, Vector3.DOWN)
 	check(hit.get("valid", false), "Rear walkway remains a connected teleport destination")

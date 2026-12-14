@@ -81,6 +81,7 @@ func _run() -> void:
 	check(main.cinema_environment.is_ready and main._cinema_scene_active(), "Bundled imported GLB and navigation activate in main", main.cinema_environment.snapshot())
 	if not main._cinema_scene_active():
 		await _finish(); return
+	_projector_routes()
 	check(main.xr_camera.transform.is_equal_approx(original_camera_local), "Entering cinema changes rig without overwriting tracked camera local pose")
 	check(main.cinema_environment.snapshot().seat == "N11", "Production main restores the globally saved seat on its first cinema load")
 	var world_screen: Transform3D = main.video.global_transform * main.video.flat_pose
@@ -95,6 +96,7 @@ func _run() -> void:
 	_picture_gesture_routes(world_screen, preferences)
 	_playback_routes("cinema-watch", false)
 	_panel_reopen_routes()
+	_view_tilt_routes()
 	_footer_shortcut_routes()
 	await _seat_routes()
 	_movement_routes()
@@ -397,6 +399,7 @@ func _recenter_and_saved_seat_routes(world_screen: Transform3D) -> void:
 	var default_eye := Vector3(float(default_seat.eye_position[0]), float(default_seat.eye_position[1]), float(default_seat.eye_position[2]))
 	check(main.xr_camera.global_position.is_equal_approx(default_eye), "Global Return to start restores the default seat's full position and height")
 	check(main.settings.get_value("appearance", "cinema_seat", "") == "I12", "Explicit Return to start updates the remembered seat")
+	_seat_map(default_eye, tracked, world_screen)
 	_close_menus(); main._cinema_request_interaction("move"); _neutral()
 	eye = main.xr_camera.global_position
 	main.rays.right_hand = [eye, Vector3.DOWN]; _press("right_hand")
@@ -472,6 +475,30 @@ func _screen_light_routes() -> void:
 	check(main.cinema_film_light.enabled and main.cinema_environment.film_light[0].r < .01,
 		"Re-enabling screen light resumes sampling without lighting a blank screen")
 	main._on_setting_changed("cinema_lights", "auto")
+
+func _projector_routes() -> void:
+	var room: Node3D = main.cinema_environment
+	room._process(1.0)
+	check(room._projector != null and room._projector.get_shader_parameter("projection") == 1.0,
+		"A playing film lights the imported booth")
+	main.video._waiting_first = true
+	check(not main._cinema_projecting(null), "No projector light before the first picture")
+	main.video._waiting_first = false
+	main.photo_active = true
+	check(not main._cinema_projecting(null), "A photo does not light the projector")
+	main.photo_active = false
+	main.video.media.state = "buffering"
+	check(not main._cinema_projecting(null), "Initial buffering keeps the projector dark")
+	main.video.media.last_pair = {"frame_id": 1}
+	check(main._cinema_projecting(null), "A rebuffer keeps the projected frame lit")
+	main.video.media.last_pair = {}
+	main.video.media.state = "paused"; main.seek_feedback.phase = "preview"
+	check(main._cinema_projecting(null), "A stick seek keeps the projector lit")
+	main.seek_feedback.phase = ""
+	for state in ["paused", "ended", "closed", "error"]:
+		main.video.media.state = state
+		check(not main._cinema_projecting(null), "Projector extinguishes on " + state)
+	main.video.media.state = "playing"
 
 func _auto_light_routes() -> void:
 	var requested: bool = main.video.requested_play
@@ -672,6 +699,49 @@ func _curve_routes(full_screen: Transform3D, preferences: Dictionary) -> void:
 	main._on_player_setting("screen_curve", 0.0)
 	main.player_menu.dismiss()
 
+func _seat_map(default_eye: Vector3, tracked: Transform3D, screen: Transform3D) -> void:
+	var menu: Node3D = main.scenery_menu
+	var source: Node3D = main.recent_menu
+	source.subtitle_picker_mode = true
+	source.refresh_session_controls(true)
+	check(not source._buttons.any(func(b): return b.target == source.CINEMA_SEATS), "File pickers cannot open the chart behind the scene menu")
+	source.subtitle_picker_mode = false
+	source.refresh_session_controls(true)
+	check(source._buttons.any(func(b): return b.target == source.CINEMA_SEATS), "Seat map is in the live cinema footer")
+	source._activate_footer(source.CINEMA_SEATS)
+	check(menu.visible and menu.view == "seats", "Cinema shortcut opens the live seating chart")
+	if menu.view != "seats": return
+	_click_scene_target(menu.SeatMap.AREA + 4)
+	_click_scene_target(menu.SeatMap.SEAT + 2*8 + 4)
+	check(menu.seat_map.selected == "H13" and main.xr_camera.global_position.is_equal_approx(default_eye), "Previewing H13 leaves the viewer in I12")
+	_click_scene_target(menu.SeatMap.SEAT + 2*8 + 3)
+	check(menu.seat_map.selected == "H12", "A second preview replaces the first without committing")
+	_click_scene_target(menu.BACK)
+	check(menu.seat_map.zone == -1 and menu.seat_map.selected == "H12", "Back from a block keeps the preview")
+	_click_scene_target(menu.BACK)
+	check(not menu.visible and menu.seat_map == null, "Back from the footer chart bypasses unrelated scene settings")
+	check(main.settings.get_value("appearance","cinema_seat","") == "I12" and source.visible, "Cancelling returns to the library without saving a seat")
+	main.scenery.open(source)
+	menu.show_adjust()
+	_click_scene_target(menu.CHOOSE_SEAT)
+	_click_scene_target(menu.SeatMap.AREA + 7)
+	_click_scene_target(menu.SeatMap.SEAT + 3*8 + 3)
+	_click_scene_target(menu.SeatMap.CONFIRM)
+	check(not menu.visible and source.visible and main.cinema_environment.snapshot().seat == "N12", "Scene settings let the viewer take N12 from the chart")
+	check(is_zero_approx(main.xr_camera.global_position.x) and is_equal_approx(main.xr_camera.global_position.y, float(main.cinema_environment.snapshot().screen.position[1])), "The actual level seat is centred horizontally and vertically")
+	check(main.xr_camera.transform.is_equal_approx(tracked) and (main.video.global_transform * main.video.flat_pose).is_equal_approx(screen), "Seating preserves head tracking and the world screen")
+	check(main.settings.get_value("appearance","cinema_seat","") == "N12", "Confirm saves N12")
+	main._cinema_request_interaction("move")
+	main._on_session_control("cinema_seats")
+	_click_scene_target(menu.FREE_MOVEMENT)
+	check(not menu.visible and menu.seat_map == null and main.cinema_environment.snapshot().seat == "N12", "Returning to the last seat also closes a walking preview")
+	main._cinema_request_interaction("move")
+	main._on_session_control("cinema_seats")
+	_click_scene_target(menu.SeatMap.AREA + 4)
+	_click_scene_target(menu.SeatMap.SEAT + 3*8 + 3)
+	_click_scene_target(menu.SeatMap.CONFIRM)
+	check(main.cinema_environment.interaction == "watch" and main.cinema_environment.snapshot().seat == "I12" and main.xr_camera.global_position.is_equal_approx(default_eye), "Taking I12 ends walking and restores the centred position")
+
 func _close_menus() -> void:
 	if main.scenery_menu and main.scenery_menu.visible: main.scenery_menu.dismiss()
 	for menu in [main.recent_menu, main.video_menu, main.photo_menu, main.music_menu]:
@@ -782,14 +852,89 @@ func _release(hand: String, optical: bool = false) -> void:
 	elif hand == "right_hand": _neutral()
 	else: main._on_controller_release("ax_button", hand)
 
+func _view_tilt_routes() -> void:
+	var menu: Node3D = main.video_menu
+	var hall: Node3D = main.cinema_environment
+	var tracked: Transform3D = main.xr_camera.transform
+	var screen: Transform3D = main.video.global_transform * main.video.flat_pose
+	# Already lying down before opening the menu, rotated away from tracking north.
+	main.xr_camera.basis = Basis(Vector3.UP, .65) * Basis(Vector3.RIGHT, PI / 2)
+	hall.recenter_view()
+	main._show_player_menu()
+	var eye: Vector3 = main.xr_camera.global_position
+	check((menu.global_position - eye).normalized().dot(Vector3.UP) > .85, "A flat viewer can retrieve the tilt control")
+	var facing := Basis(Vector3.UP, hall._movement.yaw)
+	_tap_footer(menu.SEAT_POSTURE)
+	check(menu._tilt_fields.sliders.has(menu.VIEW_TILT), "Tilt slider shares the posture panel")
+	if menu._tilt_fields.sliders.has(menu.VIEW_TILT):
+		var local_panel: Transform3D = main.xr_origin.global_transform.affine_inverse() * menu.global_transform
+		var rail: Dictionary = menu._tilt_fields.sliders[menu.VIEW_TILT]
+		check(is_equal_approx(rail.knob.position.x, rail.left) and rail.width < .25, "Short tilt rail opens at its left end")
+		for degrees in [45, 1, 0, 67, 90]:
+			var slider: Dictionary = menu._tilt_fields.sliders[menu.VIEW_TILT]
+			var point: Vector3 = slider.node.to_global(Vector3(slider.left + slider.width * degrees / 90., 0, 0))
+			main.rays.right_hand = [eye, (point - eye).normalized()]
+			if degrees == 45: main._on_controller_button("trigger_click", "right_hand")
+			else: main._update_menu_pointer("right_hand")
+			check(slider.label.text == "%d°" % degrees, "Unsigned tilt readout follows the rail")
+			check(main.xr_camera.global_basis.is_equal_approx(facing * Basis(Vector3.RIGHT, deg_to_rad(90 - degrees))),
+				"Dragging right brings the hall up toward a supine viewer at %d degrees" % degrees)
+			check(menu.footer_captured("right_hand") and menu.has_pointer_capture() and hall.view_tilt_degrees == degrees,
+				"Held footer previews the angle %d" % degrees, hall.view_tilt_degrees)
+			check((main.xr_origin.global_transform.affine_inverse() * menu.global_transform).is_equal_approx(local_panel),
+				"Dragging does not move the panel out from under the ray")
+			check(main.xr_camera.global_position.is_equal_approx(eye) and (main.video.global_transform * main.video.flat_pose).is_equal_approx(screen),
+				"Tilting never displaces the eye or film relative to the seat")
+			if degrees == 1: menu.refresh()
+		main._on_controller_release("trigger_click", "right_hand")
+		check(not menu.has_pointer_capture() and main.xr_camera.global_basis.is_equal_approx(facing),
+			"A flat viewer faces the screen at the right end of the slider")
+		_tap_footer(menu.SCENE_STANCE - 7)
+		check(hall.view_tilt_degrees == 90 and main.xr_camera.global_basis.is_equal_approx(facing), "Re-seat preserves recline compensation")
+		_tap_footer(menu.SEAT_POSTURE)
+		_tap_footer(menu.VIEW_TILT + 1)
+		check(hall.view_tilt_degrees == 0 and main.xr_origin.global_basis.y.is_equal_approx(Vector3.UP), "Reset only levels the view")
+		if menu._tilt_fields.sliders.has(menu.VIEW_TILT):
+			var start: Vector3 = menu._tilt_fields.sliders[menu.VIEW_TILT].node.global_position
+			menu.press_pointer("left_hand", eye, (start - eye).normalized(), true)
+			menu.update_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
+			check(hall.view_tilt_degrees > 0 and not menu.has_pointer_capture(), "Tracking loss stops a left-hand drag")
+	main._set_cinema_view_tilt(0)
+	main.xr_camera.transform = tracked
+	hall.recenter_view()
+	for panel in [main.recent_menu, main.music_menu, main.scenery_menu]:
+		_close_menus()
+		if panel == main.music_menu: main._show_music_menu()
+		elif panel == main.scenery_menu: main.scenery.open()
+		else:
+			panel.set_compact(false)
+			panel.toggle()
+			main._place_menu(panel)
+		_tap_footer(panel.SEAT_POSTURE, panel)
+		_tap_footer(panel.VIEW_TILT, panel)
+		check(hall.view_tilt_degrees > 0 and not panel.has_pointer_capture(), "Tilt from " + panel.name)
+		_tap_footer(panel.VIEW_TILT + 1, panel)
+		check(hall.view_tilt_degrees == 0, "Level the view from " + panel.name)
+	_close_menus(); main.rays.clear()
+
 func _footer_shortcut_routes() -> void:
 	_close_menus(); main._cinema_request_interaction("watch"); main._on_setting_changed("cinema_lights","auto"); main._show_player_menu()
 	for expected in ["on","off","auto"]:
 		_tap_footer(main.player_menu.CINEMA_LIGHTS)
 		check(str(main.settings.get_value("appearance","cinema_lights",""))==expected,"Bottom light shortcut cycles the actual cinema lighting: "+expected)
 		check(main.player_menu.visible and not main.scenery_menu.visible,"Light shortcut acts directly without opening scene settings: "+expected)
+	var local_head: Transform3D = main.xr_camera.transform
+	var seated_eye: Vector3 = main.xr_camera.global_position
+	var facing := Basis(Vector3.UP, main.cinema_environment._movement.yaw)
+	for posture in ["recline", "lie", "sit"]:
+		_tap_footer(main.player_menu.SEAT_POSTURE)
+		var index: int = main.player_menu.SCENE_STANCES.map(func(item): return item[0]).find(posture)
+		_tap_footer(main.player_menu.SCENE_STANCE - index)
+		var expected: Vector3 = seated_eye + facing * main.SeatPlacement.offset(posture)
+		check(main.xr_camera.global_position.is_equal_approx(expected) and main.xr_camera.transform.is_equal_approx(local_head), "Footer seats the eye without changing tracking: " + posture)
 	_tap_footer(main.player_menu.FREE_MOVEMENT)
 	check(main.cinema_environment.interaction=="move" and main._active_menu()==null,"Bottom movement shortcut enters free movement and closes the menu")
+	check(main._session_controls_state().seat_posture.is_empty(), "No seat posture on foot")
 	var seat_before:=str(main.cinema_environment.saved_seat)
 	main._show_player_menu()
 	var movement: Array=main.player_menu._buttons.filter(func(item): return item.target==main.player_menu.FREE_MOVEMENT)
@@ -800,8 +945,9 @@ func _footer_shortcut_routes() -> void:
 	check(not seat_before.is_empty() and main.cinema_environment.snapshot().seat==seat_before,"Return to seat sits the viewer back in the seat they left")
 	_close_menus(); main.rays.clear()
 
-func _tap_footer(target: int) -> void:
-	var buttons: Array=main.player_menu._buttons.filter(func(item): return item.target==target)
+func _tap_footer(target: int, menu: Node3D = null) -> void:
+	if menu == null: menu = main.player_menu
+	var buttons: Array=menu._buttons.filter(func(item): return item.target==target)
 	check(not buttons.is_empty() and buttons[0].enabled,"Cinema footer action is visible and enabled: %d"%target)
 	if buttons.is_empty(): return
 	var head: Transform3D=main._head_pose()

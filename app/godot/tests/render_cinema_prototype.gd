@@ -29,13 +29,18 @@ func run() -> void:
 	cinema.camera.fov = 75.0
 	check(not cinema.manifest.is_empty(), "Runtime GLB loads from file")
 	if cinema.manifest.is_empty(): quit(1); return
-	check(cinema.stats.runtime_glb and cinema.stats.seats == 336, "All 336 GT seats and runtime asset identity")
-	check(cinema.stats.triangles == 728301, "Committed baked GT asset triangle count") # detail pass, 2026-10-25
+	check(cinema.stats.runtime_glb and cinema.stats.seats == 322, "All 322 GT seats and runtime asset identity")
+	var bake_path := ProjectSettings.globalize_path("res://../../tools/cinema/full_hall/build.json")
+	var bake: Variant = JSON.parse_string(FileAccess.get_file_as_string(bake_path))
+	check(bake is Dictionary and cinema.stats.triangles == bake.get("triangles"), "Runtime triangle count matches the committed bake")
+	check(cinema.stats.triangles <= 728301, "The baked GT mesh stays within the original triangle budget")
 	var seats: MeshInstance3D = cinema.environment_root.find_child("Seats_01A_near", true, false)
 	# Seats read their baked light from vertex colours through the seat shader.
 	var seat_material: Material = seats.get_active_material(0) if seats else null
 	check(seat_material is ShaderMaterial and seat_material.shader == preload("res://shaders/cinema_baked_seat.gdshader"), "Runtime seat chunks retain baked vertex lighting")
 	check(cinema.motion.selected_seat == "I12", "Default central GT seat from manifest")
+	check(cinema.camera.global_position.is_equal_approx(Vector3(0, 1.12 + 9 * ((0.7 + 16.0 / 1.43 - 1.12) / 14.0), 20.1)),
+		"Default I12 camera is on the screen axis at seated height")
 	check(cinema.movie != null, "Real Theora motion clip is attached")
 	await create_timer(0.6).timeout
 	check(cinema._video_size.x > 0, "Video decoder supplies texture dimensions")
@@ -59,7 +64,8 @@ func run() -> void:
 	check(difference > 1.0, "Rendered screen changes while the actual video plays")
 	cinema._toggle_seats()
 	await shot(viewport, "03-seat-map")
-	check(cinema.seat_buttons.size() == 336 and cinema.seat_picker.visible, "Seat picker exposes all 336 seats")
+	check(cinema.seat_buttons.size() == 322 and cinema.seat_picker.visible, "Seat picker exposes all 322 seats")
+	check(cinema.seat_buttons.has("N23") and not cinema.seat_buttons.has("N24"), "Seat map ends at the last actual chair")
 	_check_seat_map_bounds(cinema, viewport, "1440x960")
 	viewport.size = Vector2i(1280, 720)
 	await shot(viewport, "03-seat-map-1280x720")
@@ -76,11 +82,12 @@ func run() -> void:
 	var target: Dictionary = cinema.manifest.seats.filter(func(seat): return seat.id == "H12")[0]
 	var target_eye: Vector3 = Prototype._vector(target.eye_position)
 	var target_pixel := cinema.camera.unproject_position(target_eye + Vector3(0, -0.45, 0.1))
-	cinema._hover_seat = "N24"
+	cinema._hover_seat = "N23"
 	var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT; click.pressed = true; click.position = target_pixel
 	cinema._unhandled_input(click)
 	check(cinema.motion.selected_seat == "H12", "Mouse click recomputes visible seat ray instead of stale hover")
 	check(cinema.choose_seat("N12"), "Last row seat N12 is selectable")
+	check(cinema.camera.global_basis.is_equal_approx(Basis.IDENTITY), "The N12 camera faces the screen centre without pitching up")
 	_record_view(cinema, "N12-16x9")
 	await shot(viewport, "05-rear-side-seat")
 	check(cinema.set_moving(true), "Leave seat into collision-safe aisle")
@@ -144,8 +151,8 @@ func _record_view(cinema: Node3D, label: String) -> void:
 
 func _check_seat_map_bounds(cinema: Node3D, viewport: SubViewport, label: String) -> void:
 	var bounds := Rect2(Vector2.ZERO, Vector2(viewport.size)).grow(0.5)
-	check(bounds.encloses(cinema.seat_picker.get_global_rect()), "Whole 336-seat picker fits " + label + ": " + str(cinema.seat_picker.get_global_rect()))
+	check(bounds.encloses(cinema.seat_picker.get_global_rect()), "Whole 322-seat picker fits " + label + ": " + str(cinema.seat_picker.get_global_rect()))
 	var all_inside := true
 	for button: Button in cinema.seat_buttons.values():
 		if not bounds.encloses(button.get_global_rect()): all_inside = false; break
-	check(all_inside, "All 336 clickable seats fit " + label)
+	check(all_inside, "All 322 clickable seats fit " + label)

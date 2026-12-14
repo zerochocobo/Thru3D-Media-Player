@@ -16,8 +16,9 @@ class Bridge extends RefCounted:
 	func releaseWindowForResize(_window: int,_generation: int) -> bool: legacy_calls += 1;return false
 	var detaches := 0
 	func detachWindowBeforeSessionStop(_window: int,_generation: int) -> bool: detaches += 1;return true
-class Layer extends RefCounted:
+class FakeLayer extends RefCounted:
 	var stereo := false
+	var pixels := Vector2i.ZERO
 	var alpha := false
 	var source_crop := Rect2(0,0,1,1)
 	var sort_order := 0
@@ -36,7 +37,11 @@ class Layer extends RefCounted:
 class Producer extends Surface:
 	var created := 0
 	func _create_layer() -> void:
-		created += 1;layer=Layer.new();layer.stereo=true
+		created += 1;layer=FakeLayer.new();layer.stereo=true
+		var menu: Node = target.get_ref()
+		layer.alpha = menu.depth.matte
+		_layer_edge_limit = effect_edge_limit(menu.browser.low_end, menu.depth.enabled, _package_kind)
+		layer.pixels = preload("res://scripts/web_browser_layer.gd").pair_pixels(pixels, menu.focus_crop(), _layer_edge_limit)
 var checks := 0
 var failures: Array[String] = []
 func check(ok: bool,message: String) -> void:
@@ -49,7 +54,7 @@ func run() -> void:
 	var browser: RefCounted=menu.web_browser;browser.open("https://example.com/video");browser.next_poll=0;browser.tick()
 	var host: Node3D=browser.windows[1]
 	var producer:=Producer.new();producer.configure(host,platform,1);root.add_child(producer)
-	var old:=Layer.new();var preparation:=Preparation.new();var transfer:=Bridge.new()
+	var old:=FakeLayer.new();var preparation:=Preparation.new();var transfer:=Bridge.new()
 	producer.layer=old;producer.bridge=transfer;producer.preparation_api=preparation
 	producer.attached=true;producer.generation=42;producer.shown=true
 	producer.state={"generation":42,"attached":true,"tab_id":1};producer.state_poll=9223372036854775807
@@ -70,7 +75,7 @@ func run() -> void:
 	old.stop_ready=true;producer._process(0)
 	check(producer.created==1 and producer.layer!=old and transfer.legacy_calls==0,"Only the matching release and completed cleanup install the new producer")
 	# Leaving the browser while picture quality's thread is slow to stop (Quest 2, 2026-11-23: the view froze).
-	var idle:=Layer.new();idle.quality=true;producer.layer=idle;producer.attached=true;producer.retry_at=0;host.visible=false
+	var idle:=FakeLayer.new();idle.quality=true;producer.layer=idle;producer.attached=true;producer.retry_at=0;host.visible=false
 	for frame in 30: producer._process(0)
 	check(transfer.detaches==1 and idle.destroy_calls==30 and idle.asynchronous and producer.layer==idle,"A hidden window polls its slow cleanup each frame without detaching or waiting again")
 	host.visible=true;var created:=producer.created
@@ -80,7 +85,7 @@ func run() -> void:
 	idle.stop_ready=true;producer.retry_at=0;producer._process(0)
 	check(producer.layer!=idle and producer.created==created+1 and producer._stopping.is_empty(),"The reopened window gets a new layer once cleanup completes")
 	# The depth model moved to the CPU while the page converts (depth_backend.gd): the effect restarts on a new layer.
-	var converting:=Layer.new();converting.stereo=true;converting.stop_ready=true
+	var converting:=FakeLayer.new();converting.stereo=true;converting.stop_ready=true
 	producer.layer=converting;producer.attached=true;producer._layer_backend=browser.depth_backend;created=producer.created
 	for frame in 3: producer.retry_at=0;producer._process(0)
 	check(producer.layer==converting and converting.destroy_calls==0 and producer.created==created,"An unchanged depth model setting keeps the converting layer")
@@ -90,7 +95,33 @@ func run() -> void:
 		transfer.acknowledged=producer.generation;producer.retry_at=0;producer._process(0)
 	check(converting.destroy_calls>0 and producer.layer!=converting and producer.created==created+1 and producer._layer_backend=="cpu",
 		"A changed depth model setting restarts the page's effect on a new layer")
-	var hidden:=Layer.new();hidden.stop_ready=true;producer.layer=hidden;producer.attached=true;producer.retry_at=0;host.visible=false
+	producer._package_kind = "pico"
+	browser.low_end = true
+	host.depth.matte = true
+	for depth_on in [false, true, false]:
+		host.depth.enabled = depth_on
+		producer.layer.stop_ready = true
+		producer.attached = true
+		transfer.acknowledged = producer.generation
+		created = producer.created
+		for frame in 3:
+			producer.retry_at = 0
+			producer._process(0)
+		check(producer.created == created + 1 and producer.layer.alpha and producer._layer_edge_limit == (1536 if depth_on else 1024),
+			"Keeping matte on while toggling web 3D switches the surface budget exactly once")
+	# A small page fits both limits. Toggling depth should leave Gecko attached to the original producer.
+	producer.pixels = Vector2i(960, 600)
+	producer.resize_at = 9223372036854775807
+	producer.layer.pixels = Vector2i(1920, 600)
+	producer.layer.stop_ready = true
+	producer.attached = true
+	created = producer.created
+	host.depth.enabled = true
+	producer._process(0)
+	check(producer.attached and producer.created == created and producer.layer.destroy_calls == 0,
+		"Small source keeps the same surface when there is no resolution change")
+	host.depth.matte = false
+	var hidden:=FakeLayer.new();hidden.stop_ready=true;producer.layer=hidden;producer.attached=true;producer.retry_at=0;host.visible=false
 	producer._process(0)
 	check(producer.layer==null and not producer.attached and producer._stopping.is_empty(),"A hidden window drops its surface once cleanup completes")
 	host.visible=true

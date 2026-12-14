@@ -292,6 +292,8 @@ func snapshot(mode: String) -> Dictionary:
 	# redraws the whole menu, which stutters and flickers its buttons while a video plays.
 	state.erase("voice_manager"); state.erase("subtitle_defaults")
 	state["screen_edit_locked"] = app.screen_edit_lock.beach_locked()
+	if mode == "global" and background.choice == "cinema" and app.has_method("_can_choose_cinema_seat"):
+		state["cinema_seats"] = app._can_choose_cinema_seat()
 	if background.choice == "christmas_cabin" and mode == "global":
 		state["cabin"] = app.ChristmasCabin.options(app.settings)
 		state["cottage_screen"] = {"play_dim": state.cabin.play_dim}
@@ -310,6 +312,8 @@ func snapshot(mode: String) -> Dictionary:
 		state["attic_lift"] = roundi(app._attic_lift()*100.)
 		state["attic_lift_max"] = roundi(preload("res://environments/magic_cottage/workshop.gd").LIFT_MAX*100.)
 		state["screen_edit_locked"] = app.screen_edit_lock.locked()
+	if state.has("cabin") or state.has("attic_lift"):
+		state["seat_forward"] = app._seat_forward_cm
 	var selected: String=str(library.bindings.get(mode,{}).get("id",background.choice))
 	var status:=_error if not _error.is_empty() else library.error
 	if library.busy or _pending.has(mode): status="Loading…"
@@ -391,6 +395,18 @@ func _command(operation: String,value: Variant) -> void:
 		"decor_view":
 			app._open_model_viewer({"id":str(value)},app._model_item_rows(),"decor")
 		"home": app._on_setting_changed("cinema_home",true)
+		"take_cinema_seat":
+			if menu.view == "seats" and menu.mode == "global" and app._can_choose_cinema_seat() and app.cinema_environment.take_seat(str(value)):
+				app._after_cinema_seating()
+				menu.dismiss()
+		"switch_cinema_hall":
+			if menu.view == "seats" and menu.mode == "global" and app._can_choose_cinema_seat() and value is Dictionary \
+					and app._switch_cinema_hall(str(value.hall), str(value.seat)):
+				menu.dismiss()
+		"cinema_decor":
+			if menu.view == "seats" and menu.mode == "global" and app._can_choose_cinema_seat() \
+					and menu.seat_map.hall == menu.SeatMap.VHS:
+				app._set_cinema_decor(int(value))
 		"edit_beach_screen":
 			if app.background.choice=="private_beach" and app.beach_environment.is_ready:
 				menu.begin_beach_screen(app._beach_edit_pose())
@@ -419,7 +435,8 @@ func _command(operation: String,value: Variant) -> void:
 			elif key=="scene_size_fine": app.scene_import.set_size_parts(app.scene_import.library.size_stop(app.scene_import.active_id), float(value.value)/100.0)
 			elif key=="scene_backdrop": app.scene_import.set_backdrop(str(value.value))
 			elif key=="scene_screen_pin": app.scene_import.set_screen_pinned(bool(value.value))
-			elif key in ["attic_wand","attic_style","attic_lift","attic_time","attic_weather","attic_volume"]: app._on_setting_changed(key,value.value)
+			elif key=="seat_forward" and mode=="global": app._on_setting_changed(key,value.value)
+			elif key in ["attic_wand","attic_style","attic_lift","attic_time","attic_weather","attic_volume","attic_screen_light"]: app._on_setting_changed(key,value.value)
 			elif key.begins_with("cabin_") and mode=="global" and _background(mode).choice=="christmas_cabin": app._on_setting_changed(key,value.value)
 			elif key.begins_with("cottage_") and mode=="global" and _background(mode).choice=="magic_cottage": app._on_setting_changed(key,value.value)
 			elif key=="cinema_picture_size" and mode=="global" and _background(mode).choice=="christmas_cabin":

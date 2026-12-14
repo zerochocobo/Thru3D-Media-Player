@@ -12,8 +12,12 @@ class Platform extends Object:
 	signal book_page(id: int, page: int, path: String)
 	var opened_book := ""
 	var opened_pdf := ""
+	var style := {}
+	var turns := []
+	func komga_book_turn(id: int, at: String, finished: bool) -> void: turns.append([id,at,finished])
 	func book_open(uri: String, _style: String) -> int:
 		opened_book = uri
+		style = JSON.parse_string(_style)
 		return 7
 	func pdf_open(uri: String) -> int:
 		opened_pdf = uri
@@ -188,6 +192,27 @@ func _run() -> void:
 	platform.emit_signal("book_ready", 7, JSON.stringify({"state": "error", "error": "PDF_PAGE_LIMIT"}))
 	check(book.message == "This book is too long to open", "A book past the page limit says it is too long")
 	app.recent_menu.dismiss()
+
+	# Authorised WebPub chapters use the normal EPUB reader without requesting a complete file.
+	var remote := "medialib://test/book/sample.epub"
+	app._open_book(remote,"sample.epub")
+	book.single = true
+	var chapter := {"state":"ready","pages":3,"contents":[],"at":["0/0/0","0/2/0","0/5/0"],"chapter":[0,0,0],"chapters":["Intro","Text"],"komga_chapter":0,"komga_count":2,"komga_at":"0/2/0"}
+	platform.book_ready.emit(7,JSON.stringify(chapter))
+	check(book.page == 1 and platform.turns.is_empty(),"Resume at remote text without writing it back")
+	book.go_to(2)
+	check(platform.turns == [[7,"0/5/0",false]],"End of one chapter is not the end of a book")
+	check(book.turn(1) and platform.style.komga_web and platform.style.at == "1/0/0","Turn past the final page requests the following chapter")
+	chapter.erase("komga_at"); chapter.komga_chapter = 1; chapter.chapter = [1,1,1]; chapter.at = ["1/0/0","1/1/0","1/2/0"]
+	platform.book_ready.emit(7,JSON.stringify(chapter))
+	check(book.page == 0 and platform.turns.back() == [7,"1/0/0",false],"A chapter jump writes the new reading position")
+	check(book.locate("0/5/0") == -1,"A bookmark in a different chapter is not a page of this one")
+	book.go_to(2)
+	check(platform.turns.back() == [7,"1/2/0",true],"Only the last page of the last chapter completes the book")
+	book.go_to(0)
+	check(book.turn(-1) and platform.style.komga_back and platform.style.at.begins_with("0/"),"Backward turn requests the previous chapter's last page")
+	app._close_book_quietly()
+	book.single = false
 
 	# Cleared history stays cleared while the book is open; a rename carries the open book along.
 	book.active = true; book._failed_until = 0; book.uri = "file:///books/a.epub"

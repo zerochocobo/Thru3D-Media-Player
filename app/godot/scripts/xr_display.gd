@@ -507,12 +507,17 @@ const REFRESH_SLOW_MENU_SECONDS := 10
 static func refresh_slow(fps: float, rate: float) -> bool:
 	return rate > 90.5 and fps < rate * REFRESH_SLOW_RATIO
 
+## Use the same tolerance for showing a mode and requesting it. Keep the runtime's exact value.
+static func listed_refresh_rate(rate: float, available: Array) -> float:
+	var chosen := 0.0
+	for candidate in available:
+		if absf(float(candidate) - rate) < 0.5: chosen = float(candidate)
+	return chosen
+
 ## Display refresh rate; unsupported rates are ignored.
 func set_refresh_rate(rate: float) -> bool:
 	if not (xr is OpenXRInterface) or not xr.is_initialized() or preview: return false
-	var chosen := 0.0
-	for available in xr.get_available_display_refresh_rates():
-		if absf(float(available) - rate) < 0.5: chosen = float(available)
+	var chosen := listed_refresh_rate(rate, xr.get_available_display_refresh_rates())
 	if chosen <= 0.0: return false
 	xr.display_refresh_rate = chosen
 	DiagnosticLog.record("xr_refresh_rate", {"requested": rate, "applied": xr.display_refresh_rate})

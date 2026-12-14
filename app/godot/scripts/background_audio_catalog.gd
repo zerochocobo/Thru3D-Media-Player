@@ -14,7 +14,9 @@ const AMBIENCE := [
 	{"id": "gentle_rain", "label": "Gentle rain"},
 	{"id": "summer_night", "label": "Night crickets"},
 	{"id": "distant_city", "label": "Distant city"}]
-const EXTENSIONS := ["mp3", "m4a", "ogg", "wav", "flac", "dts", "dtshd"]
+## File discovery only. The decoder still validates the stream and speaker layout.
+const DESKTOP_EXTENSIONS := ["mp3", "ogg", "wav"]
+const EXTENSIONS := DESKTOP_EXTENSIONS + ["m4a", "flac", "dts", "dtshd", "opus", "mka", "ac3", "eac3"]
 const MAX_BYTES := 64 * 1024 * 1024
 
 static func extension(name: String) -> String:

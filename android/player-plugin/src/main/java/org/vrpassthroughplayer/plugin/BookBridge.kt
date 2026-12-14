@@ -17,7 +17,8 @@ internal class BookBridge(private val context: () -> Context?, private val ready
     private val page: (Int, Int, String) -> Unit, private val found: (Int, Int, String) -> Unit = { _, _, _ -> },
     private val remote: (String, CloudCancellation) -> PdfNetworkSource = { _, _ -> error("BOOK_UNAVAILABLE") }) : Closeable {
     private class Session(val id: Int, @Volatile var pages: BookSheets? = null, @Volatile var copy: File? = null,
-        val cancellation: CloudCancellation = CloudCancellation())
+        val cancellation: CloudCancellation = CloudCancellation(), var remotePosition: JSONObject? = null,
+        @Volatile var komga: KomgaPlace? = null, var streamed: KomgaWebPub? = null)
     private val lock = Any()
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "BookPages") }
     /** Searches run apart from page drawing; a newer search makes the one running give up. */
@@ -44,24 +45,57 @@ internal class BookBridge(private val context: () -> Context?, private val ready
             if (!current(next)) return@execute
             val result = try {
                 val started = System.nanoTime()
-                val file = source(Uri.parse(uri), next)
                 val look = BookStyle.parse(style).let { it.withFont(font(it.font)).withPicture(picture(it.picture)) }
+                val serverBook = uri.startsWith("medialib://")
+                val settings = if (serverBook) JSONObject(style) else JSONObject()
+                val file = if (serverBook && settings.optBoolean("komga_web")) null else try {
+                    source(Uri.parse(uri), next)
+                } catch (e: MediaServerFailure) {
+                    if (!serverBook || e.httpStatus != 403) throw e
+                    null
+                }
                 val name = Uri.parse(uri).lastPathSegment ?: uri
-                val saved = layouts(uri, file, look)
-                val pages = if (pdf(file)) PdfSheets(file, name.substringAfterLast('/').substringBeforeLast('.'), look)
+                val saved = file?.let { layouts(uri, it, look) }
+                var restored: String? = null
+                val pages = if (file == null) {
+                    val (server,bookId) = KomgaUri.parse(uri,false)
+                    val app = context() ?: error("BOOK_UNAVAILABLE")
+                    val account = KomgaReading.account(app,server)
+                    val web = KomgaWebPub.open(account,bookId,next.cancellation,settings) {
+                        mediaRequire(KomgaReading.account(app,server) == account,"Server removed")
+                    }
+                    next.streamed = web
+                    val chapters = KomgaChapters(web.chapters)
+                    next.komga = KomgaPlace(uri,"EPUB",chapters)
+                    restored = web.remote?.let(chapters::restore)
+                    BookPages(web,look,null,web.index..web.index)
+                } else if (pdf(file)) PdfSheets(file, name.substringAfterLast('/').substringBeforeLast('.'), look)
                     else Books.open(file, name).let { book ->
+                        if (uri.startsWith("medialib://")) {
+                            val chapters = KomgaChapters(book.chapters)
+                            next.komga = KomgaPlace(uri,"EPUB",chapters)
+                            restored = KomgaWebPub.remotePosition(next.remotePosition,settings)?.let(chapters::restore)
+                        }
                         if (saved?.isFile == true) BookPages(book, look, saved)
                         else try {
                             // The chapter being read first; the whole book follows without holding up the pages.
-                            chapter(style, book).let { at -> BookPages(book, look, null, at..at).also { whole(next, id, book, look, saved, at) } }
+                            val at = restored?.substringBefore('/')?.toIntOrNull() ?: chapter(style,book)
+                            BookPages(book, look, null, at..at).also { whole(next, id, book, look, saved, at) }
                         } catch (error: Throwable) { book.close(); throw error }
                     }
                 next.pages = pages
                 pages.describe().put("state", "ready").put("session", id).put("open_ms", (System.nanoTime() - started) / 1_000_000)
+                    .put("komga_at",restored).apply {
+                        next.streamed?.let { web ->
+                            put("komga_chapter",web.index).put("komga_count",web.chapters.size).put("partial",false)
+                            val rows = getJSONArray("contents")
+                            for (i in 0 until rows.length()) rows.getJSONObject(i).put("komga_at","$i/0/0")
+                        }
+                    }
             } catch (error: Throwable) {
                 dispose(next)
                 JSONObject().put("state", "error").put("session", id).put("error",
-                    error.message?.takeIf { it in setOf("BOOK_PROTECTED", "BOOK_CACHE_FULL", "PDF_PAGE_LIMIT") } ?: "BOOK_UNAVAILABLE")
+                    if (error is MediaServerFailure) error.code else error.message?.takeIf { it in setOf("BOOK_PROTECTED", "BOOK_CACHE_FULL", "PDF_PAGE_LIMIT") } ?: "BOOK_UNAVAILABLE")
             }
             if (current(next)) ready(id, result.toString()) else dispose(next)
         }
@@ -178,6 +212,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
     private fun download(uri: String, owner: Session): File {
         val network = remote(uri, owner.cancellation)
         network.use { input ->
+            if (uri.startsWith("medialib://")) owner.remotePosition = input.identity
             val size = input.source.size
             require(size in 1..SOURCE_BYTES) { "BOOK_UNAVAILABLE" }
             if (cache().usableSpace < size + (64L shl 20)) error("BOOK_CACHE_FULL")
@@ -212,6 +247,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
     private fun dispose(value: Session) {
         value.cancellation.cancel()
         runCatching { value.pages?.close() }; value.pages = null
+        runCatching { value.streamed?.close() }; value.streamed = null
         value.copy?.delete(); value.copy = null
     }
 
@@ -264,6 +300,8 @@ internal class BookBridge(private val context: () -> Context?, private val ready
         val file = File(path)
         if (file.parentFile?.name == "book-pages" && file.name.startsWith("page-")) file.delete()
     }
+
+    fun progress(id: Int): KomgaPlace? = synchronized(lock) { session?.takeIf { it.id == id }?.komga }
 
     fun close(id: Int) {
         val old = synchronized(lock) { session?.takeIf { it.id == id }?.also { session = null } } ?: return

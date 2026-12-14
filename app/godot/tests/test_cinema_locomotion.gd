@@ -157,8 +157,8 @@ func run() -> void:
 			valid_seats += 1
 			if movement.set_moving(true):
 				valid_exits += 1
-	check(valid_seats == 336, "All 336 cinema seat eye volumes are clear")
-	check(valid_exits == 336, "All 336 cinema seats have safe standing aisle exits")
+	check(valid_seats == 322, "All 322 cinema seat eye volumes are clear")
+	check(valid_exits == 322, "All 322 cinema seats have safe standing aisle exits")
 	movement.select_seat("I12")
 	movement.set_moving(true)
 	var front_exit := Vector3.ZERO

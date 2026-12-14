@@ -115,7 +115,7 @@ static func load_supersampling(settings: ConfigFile, low_end: bool = false) -> i
 ## Playback refresh rate: the highest rate a video may raise the display to. Matching the video's
 ## frame rate shows every frame for the same number of refreshes; higher rates cost GPU time and heat.
 ## Default to the 72 Hz power-saving cap. Higher caps remain opt-in for steadier video cadence;
-## saved choices are preserved, and low-end GPUs stop at 90 Hz.
+## saved choices are preserved when a runtime mode disappears.
 const REFRESH_CAPS := [120, 90, 72]
 const DEFAULT_REFRESH_CAP := 72
 const REFRESH_NAMES := {120: "Up to 120 Hz", 90: "Up to 90 Hz", 72: "72 Hz · Power saving"}
@@ -130,17 +130,24 @@ const REFRESH_TOP_90_HINT := "24 fps → 72 Hz, others 90 Hz · steadier picture
 ## narration still request sustained-high for their inference).
 const POWER_SAVING_CAP := 72
 
-## The saved cap; XR2 Gen1 class GPUs (Quest 2, PICO Neo3) stop at 90 Hz.
-static func load_refresh_cap(settings: ConfigFile, low_end: bool) -> int:
-	var value := int(settings.get_value("video", "refresh_cap", DEFAULT_REFRESH_CAP))
-	if not REFRESH_CAPS.has(value): value = DEFAULT_REFRESH_CAP
-	return mini(value, 90) if low_end else value
+## PICO Neo 3 can expose its experimental 120 Hz mode on Adreno 650. Require the actual
+## OpenXR mode on PICO. Other builds keep the XR2 Gen1 limit, including on Quest 2.
+static func _allows_120_hz(low_end: bool, available: Array, pico: bool) -> bool:
+	if pico: return XrDisplay.listed_refresh_rate(120.0, available) > 0.0
+	return not low_end
 
-## Caps the headset can use: low-end GPUs stop at 90 Hz, and a panel without 120 Hz (PICO) does not
-## list it. [available] is the runtime's list; empty (desktop, before XR starts) keeps every cap.
-static func refresh_choices(low_end: bool, available: Array = []) -> Array:
+static func load_refresh_cap(settings: ConfigFile, low_end: bool, available: Array = [], pico: bool = false) -> int:
+	var value := int(settings.get_value("video", "refresh_cap", DEFAULT_REFRESH_CAP))
+	if not REFRESH_CAPS.has(value): return DEFAULT_REFRESH_CAP
+	if value == 120 and not _allows_120_hz(low_end, available, pico): return 90
+	return value
+
+static func refresh_choices(low_end: bool, available: Array = [], pico: bool = false) -> Array:
 	var top := panel_top_rate(available)
-	return REFRESH_CAPS.filter(func(cap): return cap == DEFAULT_REFRESH_CAP or not ((low_end and cap > 90) or (top > 0.0 and cap > top + 0.5)))
+	return REFRESH_CAPS.filter(func(cap):
+		if cap == DEFAULT_REFRESH_CAP: return true
+		if cap == 120 and not _allows_120_hz(low_end, available, pico): return false
+		return top <= 0.0 or cap <= top + 0.5)
 
 static func panel_top_rate(available: Array) -> float:
 	var top := 0.0

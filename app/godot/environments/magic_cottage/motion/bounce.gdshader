@@ -13,12 +13,22 @@ uniform vec3 room_light = vec3(1.0);
 uniform vec3 fill = vec3(1.);
 uniform float response = 0.;
 uniform vec4 passage = vec4(0.);
+uniform vec3 daylight = vec3(0.);
+uniform vec3 window_tint = vec3(0.);
+uniform float solar_angle = 0.;
+uniform vec3 panel_origin = vec3(0.,1.75,-4.725);
+uniform vec3 panel_axis = vec3(.44,0.,0.);
+uniform mat3 spill = mat3(0.);
+uniform float miracle = 0.;
 
 void vertex() {
 	vec3 p = VERTEX + origin;
 	float t = scene_time;
 	vec3 bounce;
-	if (kind < 3) {
+	if (kind == 12) {
+		// Walls and furniture only get slow changes, no clock uploads.
+		bounce = vec3(0.);
+	} else if (kind < 3) {
 		// Refracted sunlight, two currents. Light grows stronger near the water.
 		float a = sin(p.x*2.96+p.z*1.61+t*.81);
 		float b = sin(p.z*3.72-p.x*1.17-t*1.17+a);
@@ -34,6 +44,10 @@ void vertex() {
 		vec3 d = p-vec3(-4.57,.78,-2.91);
 		bounce = vec3(.49,.23,.085)*(.47+heat)/(1.0+dot(d,d)*2.8);
 		bounce += vec3(.61,.28,.07)*response/(1.+dot(d,d));
+		float q = p.x+(p.z+5.2)*solar_angle;
+		float pane = smoothstep(.03,.15,abs(fract(q/1.8)-.5));
+		float fall = 1.-smoothstep(-4.6,2.65,p.z+1.3*p.y);
+		bounce += (daylight*(pane-.31)+vec3(.034,.086,.14))*fall;
 	} else if (kind == 4) {
 		float shadow = sin(1.84*p.x+sin(p.z*1.83+t*.77)+t*.32);
 		float edge = sin(3.37*p.z-p.x*2.01+t*.58);
@@ -45,7 +59,7 @@ void vertex() {
 		float bars = smoothstep(.08,.22,abs(fract(q.x*.73+w)-.5));
 		float sun = smoothstep(.0,.87,cos(q.x*.56+q.y*.43+w));
 		float pass = 1.-smoothstep(0.,4.1,abs(p.x-passage.x*.43));
-		bounce = vec3(.31,.22,.091)*(bars*sun-.26 + passage.w*pass*.82);
+		bounce = daylight*(bars*sun-.23 + passage.w*pass*.82);
 	} else if (kind == 8) {
 		float train = mod(t*2.42+17.,72.)-20.;
 		float sweep = 1.-smoothstep(.5,4.,abs(train*.42-p.x));
@@ -60,7 +74,19 @@ void vertex() {
 	} else {
 		bounce = vec3(.31,.123,.046)*(.22*sin(t*3.6+p.x)+response);
 	}
-	COLOR.rgb *= gain * room_light * fill * (1.0 + activity * bounce);
+	float exposure = clamp(.31-.105*p.z-.039*p.y,0.,1.);
+	vec3 light = fill + window_tint*exposure;
+	if (kind != 12) {
+		float cloud = .61+.39*sin(.084*t+.37*p.x+.29*p.z);
+		light += activity*(bounce*fill + daylight*exposure*(cloud-.54)*.39);
+	}
+	if (kind==7) light += miracle*vec3(.94,.68,.24)/(1.+.27*dot(p.xz,p.xz));
+	if (kind==2) light += miracle*vec3(.26,.45,.86)*(.5+.5*cos(3.2*length(p.xz)-t*4.));
+	vec3 d = p-panel_origin;
+	float side = clamp(dot(d,panel_axis),-1.,1.);
+	vec3 weights = vec3(max(-side,0.),1.-abs(side),max(side,0.));
+	vec3 film = (spill*weights)/(1.+.075*dot(d,d));
+	COLOR.rgb = gain*room_light*(COLOR.rgb*max(light,vec3(.18))+(COLOR.rgb+.14)*film);
 }
 
 void fragment() {

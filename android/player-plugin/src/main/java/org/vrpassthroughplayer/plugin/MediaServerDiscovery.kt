@@ -39,7 +39,7 @@ internal class MediaServerDiscovery(
     @Volatile private var closed = false
     @Volatile private var udp: DatagramSocket? = null
     private data class Response(val status: Int, val text: String)
-    private fun request(address: String, path: String, body: String? = null): Response? {
+    private fun request(address: String, path: String, body: String? = null, maxBytes: Int = 256 * 1024): Response? {
         if (closed || Thread.currentThread().isInterrupted) return null
         val connection = open(URL(address.trimEnd('/') + path))
         synchronized(this) { if (closed) { connection.disconnect(); return null }; connections.add(connection) }
@@ -55,8 +55,8 @@ internal class MediaServerDiscovery(
             val code = connection.responseCode
             val content = if (code == 200) connection.inputStream.use { stream ->
                 val bytes = java.io.ByteArrayOutputStream(); val buffer = ByteArray(4096)
-                while (!closed && bytes.size() < 256 * 1024) {
-                    val size = stream.read(buffer, 0, minOf(buffer.size, 256 * 1024 - bytes.size()))
+                while (!closed && bytes.size() < maxBytes) {
+                    val size = stream.read(buffer, 0, minOf(buffer.size, maxBytes - bytes.size()))
                     if (size < 0) break
                     bytes.write(buffer, 0, size)
                 }
@@ -64,6 +64,17 @@ internal class MediaServerDiscovery(
             } else ""
             Response(code, content)
         } catch (_: Exception) { null } finally { connections.remove(connection); connection.disconnect() }
+    }
+    private fun identifyKomga(address: String): Found? {
+        // Public, read-only GETs. A login challenge alone is common to unrelated servers.
+        fun json(path: String): JSONObject? {
+            val response = request(address, path, maxBytes = 8192) ?: return null
+            return runCatching { JSONObject(response.text) }.getOrNull()
+        }
+        val manifest = json("/manifest.json") ?: return null
+        if (manifest.optString("name") != "Komga" || manifest.optString("short_name") != "Komga") return null
+        if (json("/api/v1/claim")?.opt("isClaimed") !is Boolean) return null
+        return Found(address, "komga", "Komga")
     }
     private fun identifyPlex(address: String): Found? {
         val identity = request(address, "/identity")
@@ -101,6 +112,7 @@ internal class MediaServerDiscovery(
         val schema = runCatching { JSONObject(api?.text.orEmpty()) }.getOrNull()
         if (schema?.optJSONObject("info")?.optString("title")?.contains("XBVR", true) == true &&
             schema.optJSONObject("paths")?.has("/api/scene/list") == true) return Found(address, "xbvr", "XBVR")
+        identifyKomga(address)?.let { return it }
         if (listOf(info.status, graph?.status, api?.status).any { it == 401 || it == 403 }) return Found(address, "", "")
         return null
     }
@@ -128,11 +140,13 @@ internal class MediaServerDiscovery(
                 }
             } catch (_: Exception) { } finally { socket.close(); udp = null }
         })
-        for (host in subnet.hosts()) for (port in listOf(8005, 32400, 8096, 9999)) tasks.add(Callable {
+        val ports = listOf(8005, 32400, 8096, 9999, KomgaClient.DEFAULT_PORT)
+        for (host in subnet.hosts()) for (port in ports) tasks.add(Callable {
             val base = "http://$host:$port"
             if (!closed) when (port) {
                 8005 -> request(base, "/System/Info/Public")?.let { mediaBrowser(base, it) }?.takeIf { it.provider.isNotEmpty() }
                 32400 -> identifyPlex(base)
+                KomgaClient.DEFAULT_PORT -> identifyKomga(base)
                 else -> identify(base)
             }?.let(::publish)
         })

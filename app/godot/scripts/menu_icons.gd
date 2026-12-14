@@ -72,7 +72,9 @@ const PATHS := {
 	"film_cut": '<rect x="2" y="3" width="12" height="18" rx="1"/><path d="M5 3V21M11 3V21M2 8H14M2 16H14M17 14L22 7M18 18L13 11"/><circle cx="16" cy="16" r="2"/><circle cx="20" cy="20" r="2"/>',
 	"globe": '<circle cx="12" cy="12" r="9.4" fill="white" fill-opacity=".19"/><ellipse cx="12" cy="12" rx="4" ry="9.4"/><path d="M3 12H21"/>',
 	"seated": '<circle cx="10" cy="4" r="2"/><path d="M10 7V13H17V21M5 8V16H13M5 16V22M13 16V22"/>',
+	"cinema_seats": '<path d="M5 11V6Q5 3 8 3H16Q19 3 19 6V11M5 18V21M19 18V21"/><path d="M3 10Q5 10 6 13V14H18V13Q19 10 21 10L22 11V16Q22 19 19 19H5Q2 19 2 16V11Z"/>',
 	"entry_point": '<path d="M12 21C7 15 5 12 5 9A7 7 0 0 1 19 9C19 12 17 15 12 21Z"/><circle cx="12" cy="9" r="2.5"/>',
+	"reclining": '<circle cx="5" cy="6" r="2"/><path d="M7 9L11 14H18L21 19M2 10L8 18H16M8 18V21M16 18V21"/>',
 	"lying": '<circle cx="5" cy="12" r="2"/><path d="M9 13H21M2 18H22M2 18V21M22 18V21"/>',
 	"walking": '<circle cx="14" cy="4" r="2"/><path d="M13 7L11 14M13 8L9 10 8 13M13 8L16 11 19 11M11 14L14 17 14 22M11 14L7 21"/>',
 	"standing": '<circle cx="12" cy="4" r="2"/><path d="M12 7V14M6 10L12 8 18 10M12 14L8 22M12 14L16 22"/>',
@@ -111,6 +113,8 @@ const PATHS := {
 	# A frame whose corners carry the mask (official packed Alpha), unlike the live-matting person.
 	"packed_mask": '<rect x="2" y="4" width="20" height="16" rx="1.5"/><path d="M2 8H6V4M18 4V8H22M2 16H6V20M18 20V16H22"/><circle cx="12" cy="10" r="2.2"/><path d="M8 17Q12 12.5 16 17"/>',
 	"passthrough": '<path d="M3 8V3H8M16 3H21V8M21 16V21H16M8 21H3V16M4 12Q12 3 20 12Q12 21 4 12Z"/><circle cx="12" cy="12" r="2.5"/>',
+	"eye_pointing": '<path d="M1.5 12Q12 -1 22.5 12Q12 25 1.5 12Z"/><circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="1" fill="white" stroke="none"/><path d="M12 2V5M12 19V22M2 12H5M19 12H22"/>',
+	"hand_pointing": '<path d="M9 12V4a2 2 0 0 1 4 0v5l6 1.5q2 .5 2 3L19 22H9L3 14q-1-3 2-3l4 4Z"/>',
 	"password_visible": '<path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/>',
 	"password_hidden": '<path d="M3 3L21 21M9 5.8Q16 3.5 22 12L19 15.5M5 8L2 12Q9 22 16 18M9 10Q7 16 14 15"/>',
 	# The same eye inside a small dashed frame: only a drawn window shows the room.
@@ -260,7 +264,17 @@ static func texture(key: String, pixels: int = 96) -> Texture2D:
 		var image := Image.new()
 		if Providers.TEXTURES.has(key):
 			image = Providers.TEXTURES[key].get_image()
-			image.resize(pixels, pixels, Image.INTERPOLATE_LANCZOS)
+			if key in Providers.APP_TILES:
+				# Official app tiles fill the source image. Match the other marks' 104/128 footprint.
+				var inset := roundi(pixels * 12.0 / 128.0)
+				var side := pixels - 2 * inset
+				image.convert(Image.FORMAT_RGBA8)
+				image.resize(side, side, Image.INTERPOLATE_LANCZOS)
+				var tile := Image.create(pixels, pixels, false, Image.FORMAT_RGBA8)
+				tile.blit_rect(image, Rect2i(0, 0, side, side), Vector2i(inset, inset))
+				image = tile
+			else:
+				image.resize(pixels, pixels, Image.INTERPOLATE_LANCZOS)
 			image.fix_alpha_edges()
 			image.generate_mipmaps()
 			_textures[cache_key] = ImageTexture.create_from_image(image)

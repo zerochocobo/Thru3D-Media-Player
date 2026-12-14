@@ -15,6 +15,7 @@ var checks := 0
 class Photo extends Node3D:
 	var mode_memory := Memory.new()
 	var grade_memory := preload("res://scripts/file_photo_grade_memory.gd").new()
+	var mirror_memory := preload("res://scripts/photo_display.gd").MirrorMemory.new()
 	var history_enabled := true
 
 class Vault extends RefCounted:
@@ -93,10 +94,11 @@ func run() -> void:
 	var video := Video.new(); main.video = video
 	var photo := Photo.new(); main.photo = photo
 	main.atmosphere = preload("res://scripts/atmosphere/atmosphere_controller.gd").new()
-	main.add_child(main.atmosphere)
+	# Enter the scene tree so the controller owns its field and sound nodes during teardown.
+	root.add_child(main.atmosphere); main.atmosphere.set_process(false)
 	# Reading mode's bookmarks are cleared with the other per-file settings (2026-11-26).
 	main.book = preload("res://scripts/book_reader.gd").new()
-	for memory in stores(main) + [photo.grade_memory, main.atmosphere.memory, main.book.mark_memory, video.recent_files, video.bookmark_store]: memory.directory = directory.path_join(str(memory.get_instance_id()))
+	for memory in stores(main) + [photo.grade_memory, photo.mirror_memory, main.atmosphere.memory, main.book.mark_memory, video.recent_files, video.bookmark_store]: memory.directory = directory.path_join(str(memory.get_instance_id()))
 	root.add_child(video); video.set_process(false)
 	main.favorites = Favorites.new(directory.path_join("favorites"))
 	var menu := Library.new(); main.recent_menu = menu; root.add_child(menu); menu.set_process(false)
@@ -155,10 +157,15 @@ func run() -> void:
 	check(not FileAccess.file_exists(Thumbnails.path_for(LOCAL)) and not FileAccess.file_exists(Thumbnails.path_for(NETWORK)), "History clear removes thumbnails")
 	check_settings(main)
 	seed_history(main)
+	main._on_setting_changed("audio_language", "original")
+	main._on_setting_changed("subtitle_language", "zh")
 	clear_with_menu(menu, "file_settings_clear", "network"); check_settings(main, true)
 	check(fresh(video.recent_files).resume_position(LOCAL) == 12345 and fresh(video.recent_files).resume_position(NETWORK) == 12345,
 		"Network settings clear preserves local and network history")
 	clear_with_menu(menu, "file_settings_clear", "all"); check_settings(main, true, true)
+	var globals := ConfigFile.new(); globals.load(main.settings_path)
+	check(globals.get_value("video", "audio_language") == "original" and globals.get_value("video", "subtitle_language") == "zh",
+		"Clearing remembered tracks leaves independent global preferences intact")
 	check(menu.browse_memory.lookup("browse-network", true).get("index") == 8, "Clearing per-file settings leaves browser history intact")
 	check(fresh(video.recent_files).entries.size() == 2 and FileAccess.file_exists(Thumbnails.path_for(NETWORK))
 		and main.settings.get_value("ui", "language") == "ja", "Clearing all settings preserves history, thumbnails and global preferences")
@@ -193,7 +200,7 @@ func run() -> void:
 	for memory in stores(main):
 		check(memory.lookup(NETWORK).is_empty() and not memory.lookup(LOCAL).is_empty(), "Network clear scopes encrypted preferences by source")
 	Privacy.vault = null; Privacy.configure(Privacy.ALL); Privacy.configure_file_settings(Privacy.ALL)
-	menu.free(); video.free(); photo.free(); main.free()
+	menu.free(); video.free(); photo.free(); main.atmosphere.free(); main.book.free(); main.free()
 	Thumbnails.finish()
 	print("Independent privacy memory checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)

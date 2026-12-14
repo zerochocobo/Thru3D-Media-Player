@@ -50,6 +50,41 @@ def apply_dovi_patch(ffmpeg):
     (ffmpeg / '.quest-dovi-manifest.json').write_text(json.dumps(record, indent=2)+'\n')
 
 
+# Lift the audio layers in reverse order before checking earlier layers.
+# 0013 shares decoder_wrapper with 0001 and demux_lavf with 0011.
+AUDIO_PATCHES = (('0013', 'audio-layout'), ('0014', 'stereo-peak'))
+
+
+def audio_patch(mpv, number, layer, *, reverse):
+    applied = mpv/f'.quest-{layer}-applied.patch'
+    marker = mpv/f'.quest-{layer}-manifest.json'
+    directory = ROOT/'native/mpv/patches'
+    if reverse and not marker.exists() and not applied.exists():
+        return
+    patch = applied if reverse else directory/f'{number}-mpv-{layer}.patch'
+    record = json.loads((marker if reverse else directory/f'{layer}-manifest.json').read_text())
+    if sha(patch) != record['patch_sha256']:
+        raise ValueError(f'{layer} patch hash differs')
+    before, after = record['base_files_sha256'], record['patched_files_sha256']
+    if reverse:
+        before, after = after, before
+    for name, digest in before.items():
+        if sha(mpv/name) != digest:
+            raise ValueError(f'{layer} patch base changed: {name}')
+    flags = ['--reverse'] if reverse else []
+    subprocess.run(['git', 'apply', *flags, '--check', str(patch)], cwd=mpv, check=True)
+    subprocess.run(['git', 'apply', *flags, str(patch)], cwd=mpv, check=True)
+    for name, digest in after.items():
+        if sha(mpv/name) != digest:
+            raise ValueError(f'{layer} patched source differs: {name}')
+    if reverse:
+        marker.unlink()
+        applied.unlink()
+    else:
+        marker.write_text(json.dumps(record, indent=2)+'\n')
+        applied.write_bytes(patch.read_bytes())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache", type=Path, default=Path(os.environ.get('THRU3D_MPV_DOWNLOADS', str(Path.home() / '.cache/thru3d-mpv/downloads'))))
@@ -83,6 +118,8 @@ def main():
         marker.write_text(json.dumps(record, indent=2)+"\n")
         print(f"Extracted {record['name']} {record['revision']}", flush=True)
     mpv = base/"mpv"
+    for number, layer in reversed(AUDIO_PATCHES):
+        audio_patch(mpv, number, layer, reverse=True)
     http_patch = ROOT/"native/mpv/patches/0008-mpv-open-http-status.patch"
     # Remove this layer before the subtitle and capture patches verify shared files.
     applied_http_patch = mpv/".quest-open-http-applied.patch"
@@ -160,6 +197,8 @@ def main():
         raise ValueError("Regenerate the HLS loopback patch for the current native/mpv/hls_loopback.h")
     subprocess.run(["git", "apply", str(loopback_patch)], cwd=mpv, check=True)
     applied_loopback_patch.write_bytes(loopback_patch.read_bytes())
+    for number, layer in AUDIO_PATCHES:
+        audio_patch(mpv, number, layer, reverse=False)
     from mvc_patch import apply_mvc_patch
     ffmpeg_record = next(s for s in lock['sources'] if s['name'] == 'ffmpeg')
     apply_mvc_patch(base/'ffmpeg', args.cache/ffmpeg_record['archive'])

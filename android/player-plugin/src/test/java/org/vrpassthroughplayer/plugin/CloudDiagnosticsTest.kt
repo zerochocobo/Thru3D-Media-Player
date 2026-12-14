@@ -8,6 +8,20 @@ import java.net.SocketTimeoutException
 import org.vrpassthroughplayer.plugin.CloudLoginFailure.Stage
 
 class CloudDiagnosticsTest {
+    @Test fun stepsTheSystemLogNoLongerHoldsComeFromTheAppsOwnCopy() {
+        // of one playback's steps only the cancel was still in the system log.
+        CloudRequestTrail.keep("playback=7001 stage=worker_submit", 100.0)
+        CloudRequestTrail.keep("playback=7001 stage=account", 101.0)
+        CloudRequestTrail.keep("playback=7001 stage=cancel_requested", 138.0)
+        CloudRequestTrail.keep("playback=7000 stage=publish", 50.0)
+        val system = listOf("       138.000  1 2 I Thru3DCloud: playback=7001 stage=cancel_requested")
+        val lines = CloudRequestTrail.merged(system, 90.0).lines().filter { "playback=700" in it }
+        assertEquals(3, lines.size)
+        assertTrue(lines[0].endsWith("kept I Thru3DCloud: playback=7001 stage=worker_submit"))
+        assertTrue(lines[1].endsWith("playback=7001 stage=account"))
+        assertEquals(system[0], lines[2])
+        assertEquals(system[0], CloudRequestTrail.merged(system, 1e12)) // nothing kept is that recent
+    }
     @Test fun loginDiagnosticKeepsTheFailedStageAndStatusWithoutRawData() {
         val reply = JSONObject().put("code", 500).put("message", "failed to get user ID; 13100000000 private-user")
         val mount = assertThrows(CloudLoginFailure::class.java) {

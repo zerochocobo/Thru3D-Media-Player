@@ -19,7 +19,7 @@ const SkyShader := preload("observatory.gdshader")
 const Skins := preload("skins/catalog.gd")
 const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const WARM_PREFIX := "magic_cottage:clocktower1:"
-const MOTION_WARM_PREFIX := "magic_cottage:vista2:"
+const MOTION_WARM_PREFIX := "magic_cottage:vista3:"
 const Vista = preload("vistas/vista.gd")
 var vista: Vista
 var scene_settings: ConfigFile
@@ -34,6 +34,7 @@ const HOME_BALL := Vector3(1.48,.72,1.06)
 const Clock := preload("res://scripts/session_usage.gd")
 const ARCH := Vector3(0,2.325,-4.97)
 const SOIL := Vector3(4.05,1.523,-3.64)
+const Vessels = preload("keepsakes/vessels.gd")
 const BROTH := Vector3(4.24,1.09,-.94)
 const SEAT := Vector3(0,1.15,1.82)
 ## The floating seat (scene settings): the room sinks under the sitter and the settle stays with
@@ -60,6 +61,8 @@ var animated_landscape := false
 var homes := {}
 var targets := {}
 var held := {}
+var close_vessels := {}
+var bench_pot: Mesh
 var flying := {}
 var used_tint := StandardMaterial3D.new()
 var owners := {}
@@ -295,6 +298,7 @@ func stand_part(parent: Node3D, mesh: Mesh, radius: float) -> MeshInstance3D:
 	return part
 
 func style_room(id: String) -> String:
+	if id == "": return "res://environments/magic_cottage/workshop.res"
 	return "res://environments/magic_cottage/skins/%s/room.res" % id
 
 ## The next room the ball will open: every skin once, in a random order, before any repeats.
@@ -339,7 +343,7 @@ var style_locked := false
 func choose_style(id: String) -> void:
 	if not swap.is_empty() or id == style or (id != "" and not Skins.SKINS.has(id)): return
 	swap = {"to":id}
-	if id != "": ResourceLoader.load_threaded_request(style_room(id))
+	ResourceLoader.load_threaded_request(style_room(id))
 	sound.cue("attune",ball.position,-8.,1.,2)
 
 ## Changes the room at once.
@@ -348,9 +352,7 @@ func set_style(id: String) -> void:
 	if id == "":
 		if not skin.is_empty(): apply_skin({})
 	else:
-		var path := style_room(id)
-		var scene: PackedScene = ResourceLoader.load_threaded_get(path) if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED else load(path)
-		apply_skin({"scene":scene,"view":Skins.SKINS[id].view,"targets":Skins.SKINS[id].targets})
+		apply_skin({"scene":_loaded_room(id),"view":Skins.SKINS[id].view,"targets":Skins.SKINS[id].targets})
 	var changed := id != style
 	style = id
 	place_seat()
@@ -358,6 +360,12 @@ func set_style(id: String) -> void:
 	# A style's own hall and window view compile the first time it is shown.
 	if changed and is_node_ready(): warm_entry()
 	if changed: style_changed.emit(style)
+
+func _loaded_room(id: String) -> PackedScene:
+	var path := style_room(id)
+	if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
+		return ResourceLoader.load_threaded_get(path)
+	return load(path)
 
 func _read_layout() -> void:
 	screen_front = models.get_meta("screen_front", PackedFloat32Array())
@@ -382,7 +390,8 @@ func apply_skin(next: Dictionary) -> void:
 	reset_spell()
 	open_shelf = ""
 	skin = next
-	var scene: PackedScene = skin.get("scene", load("res://environments/magic_cottage/workshop.res"))
+	# Avoid loading the observatory as an eager fallback on every skin change.
+	var scene: PackedScene = skin.scene if skin.has("scene") else _loaded_room("")
 	room.remove_child(models)
 	models.queue_free()
 	models = scene.instantiate()
@@ -395,6 +404,17 @@ func apply_skin(next: Dictionary) -> void:
 	outdoor_motion = null
 	moving_materials.clear()
 	outdoor_activity = FILM_ACTIVITY if movie else 1.
+	close_vessels.clear()
+	bench_pot = null
+	var incoming: String = skin.get("view","")
+	if has_relief and Vessels.SCHEMES.has(incoming):
+		for key in ["Jug","Planter"]:
+			var vessel := models.get_node(key) as MeshInstance3D
+			# The bench is over six metres away. Prepare both meshes once, so
+			# picking one up changes no material and allocates no geometry.
+			vessel.mesh = Vessels.new().make(incoming,key=="Jug",high_quality,true)
+			close_vessels[key] = Vessels.new().make(incoming,key=="Jug",high_quality)
+			vessel.set_surface_override_material(0,null)
 	var hidden: Array = skin.get("hidden", [])
 	# A skin with a hall of its own has no bookshelf or hearth: stand-ins keep their names
 	# answering, and what the skin did keep is taken from where it now stands.
@@ -416,6 +436,8 @@ func apply_skin(next: Dictionary) -> void:
 	if has_relief and outdoor_motion and not view.is_empty():
 		vista = Vista.new()
 		room.add_child(vista)
+		for receiver: ShaderMaterial in room_shaders.values():
+			if receiver.shader == preload("motion/bounce.gdshader"): vista.receivers.append(receiver)
 		vista.setup(view,high_quality,scene_settings,models.get_node("Landscape").get_active_material(0),moving_materials)
 		vista.film(movie)
 	for pane in sky_panes: pane.visible = skin.is_empty() or not has_landscape
@@ -664,12 +686,9 @@ func redraw_plant() -> void:
 			var star := gem(plant_glow,.0045+(i%3)*.001,Specimen.PALETTE[archive.species])
 			star.scale = Vector3(.7,1.7,.7)
 
-func align_to(pose: Transform3D, yaw := 0.) -> void:
-	var front := -pose.basis.z
-	front.y = 0.
-	if front.length_squared() < .01: return
-	var basis_y := Basis(Vector3.UP,yaw)*Basis.looking_at(front.normalized())
-	global_transform = Transform3D(basis_y,pose.origin-basis_y*SEAT)
+func align_to(pose: Transform3D, yaw := 0., offset := Vector3.ZERO) -> void:
+	var basis_y := Basis(Vector3.UP,yaw)*preload("res://scripts/seat_placement.gd").upright(pose.basis)
+	global_transform = Transform3D(basis_y,pose.origin-basis_y*(SEAT+offset))
 	eye = pose
 	aligned = true
 
@@ -823,7 +842,7 @@ func press(hand: String,ray: Variant) -> bool:
 				if held[h].id=="Jug": return false
 		var source: MeshInstance3D = models.get_node(id)
 		var item := MeshInstance3D.new()
-		item.mesh = source.mesh
+		item.mesh = close_vessels.get(id,source.mesh)
 		for surface in source.mesh.get_surface_count():
 			item.set_surface_override_material(surface,source.get_surface_override_material(surface))
 		room.add_child(item)
@@ -850,6 +869,10 @@ func grab_pot(hand: String, ray: Variant) -> bool:
 	if not visible or ray == null or pot_hand != "" or volume.visible or owners.has(hand) or held.has(hand): return false
 	if target(ray,"Plant") != "Plant": return false
 	pot_hand = hand
+	if close_vessels.has("Planter") and not bench_pot:
+		var pot := models.get_node("Planter") as MeshInstance3D
+		bench_pot = pot.mesh
+		pot.mesh = close_vessels.Planter
 	set_hover(hand,"")
 	pulse.emit(hand,.30,.04)
 	return true
@@ -936,7 +959,7 @@ func aim(hand: String,ray: Variant,delta: float,wandless := false) -> void:
 		if not streams.has(hand):
 			streams[hand] = water
 			water.visible = true
-		var lip := item.position+item.basis*(Vector3(0,.171,.271) if skin.is_empty() else Vector3(0,.16,.20))
+		var lip := item.position+item.basis*(Vector3(0,.171,.271) if skin.is_empty() else Vessels.LIP)
 		var earth := plant.position+Vector3(.015,.02,.018)
 		water.material_override.set_shader_parameter("spout",lip)
 		water.material_override.set_shader_parameter("soil",earth)
@@ -1108,7 +1131,7 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 	# Keep a pending menu or co-watch change, then give the next hall its own session.
 	if not swap.is_empty() and not ShaderWarmup.covering(self):
 		skin_fade = move_toward(skin_fade,0.,delta*3.)
-		if skin_fade <= 0. and (swap.to == "" or ResourceLoader.load_threaded_get_status(style_room(swap.to)) != ResourceLoader.THREAD_LOAD_IN_PROGRESS):
+		if skin_fade <= 0. and ResourceLoader.load_threaded_get_status(style_room(swap.to)) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			var to: String = swap.to
 			swap = {}
 			set_style(to)
@@ -1142,7 +1165,11 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 			var rise := seat_lift+drop*lift if id=="Settle" else (.79+.12*sin(age*1.2+float(str(id).length())))*lift
 			models.get_node(id).position=Vector3(homes[id])+Vector3.UP*rise
 	pot_shift = pot_shift.lerp(pot_goal,1.-exp(-delta*9.))
-	if pot_hand == "" and pot_shift.length() < .002: pot_shift = Vector3.ZERO
+	if pot_hand == "" and pot_shift.length_squared() < .000004:
+		pot_shift = Vector3.ZERO
+		if bench_pot:
+			models.get_node("Planter").mesh = bench_pot
+			bench_pot = null
 	plant.position=SOIL+node_offset("Plant")+pot_shift
 	if models.has_node("Planter"): models.get_node("Planter").position = Vector3(homes["Planter"])+node_offset("Plant")+pot_shift
 	if targets.has("Plant"): targets["Plant"][0] = SOIL+pot_shift
@@ -1213,7 +1240,10 @@ func moving_interior(item: MeshInstance3D, base: BaseMaterial3D) -> ShaderMateri
 		flame.shader = preload("motion/brazier.gdshader")
 		flame.set_shader_parameter("flame_profile", height)
 		return flame
-	if item.name != &"Shell" or not base.albedo_texture: return null
+	if not base.albedo_texture: return null
+	if item.name != &"Shell":
+		if not has_relief or item.name not in [&"Library",&"Dresser"]: return null
+		return _receiver(item,base,12)
 	var kind := 0
 	if incoming == "deep_sea" and slot == "floor": kind = 1
 	if incoming == "crystal_cave" and slot == "floor": kind = 2
@@ -1227,13 +1257,20 @@ func moving_interior(item: MeshInstance3D, base: BaseMaterial3D) -> ShaderMateri
 		if incoming == "captains_cabin" and slot == "floor": kind = 9
 		if incoming == "starship" and slot == "rock": kind = 10
 		if incoming == "desert_tent" and slot == "floor": kind = 11
+	if has_relief and kind == 0:
+		if incoming=="snow_cabin" and slot in ["wall","oak","fabric"]: kind = 3
+		elif slot in ["wall","oak","fabric","rock"]: kind = 12
 	if kind == 0: return null
+	return _receiver(item,base,kind)
+
+func _receiver(item: MeshInstance3D, base: BaseMaterial3D, kind: int) -> ShaderMaterial:
 	var lit := ShaderMaterial.new()
 	lit.shader = preload("motion/bounce.gdshader")
 	lit.set_shader_parameter("detail",base.albedo_texture)
 	lit.set_shader_parameter("gain",Vector3(base.albedo_color.r,base.albedo_color.g,base.albedo_color.b))
 	lit.set_shader_parameter("origin",item.position)
 	lit.set_shader_parameter("kind",kind)
+	if kind==12: lit.resource_name = "indirect"
 	return lit
 
 func prepare_room_materials(item: MeshInstance3D) -> void:
@@ -1254,7 +1291,7 @@ func prepare_room_materials(item: MeshInstance3D) -> void:
 			if moving:
 				room_shaders[moving] = moving
 				item.set_surface_override_material(surface, moving)
-				bind_motion(moving)
+				if moving.resource_name != "indirect": bind_motion(moving)
 				continue
 		if base.resource_name == "brew" and item.name in [&"Kettle",&"Fire"]:
 			var hearth := ShaderMaterial.new()
@@ -1286,7 +1323,9 @@ func apply_room_light() -> void:
 			color *= Color(vista.fill.x,vista.fill.y,vista.fill.z)
 		material.albedo_color = Color(color.r * baked * tint.r, color.g * baked * tint.g, color.b * baked * tint.b, color.a)
 		material.emission_energy_multiplier = base.emission_energy_multiplier * level
-	for mat: ShaderMaterial in room_shaders.values(): mat.set_shader_parameter("room_light", Vector3(baked*tint.r, baked*tint.g, baked*tint.b))
+	for mat: ShaderMaterial in room_shaders.values():
+		mat.set_shader_parameter("room_light", Vector3(baked*tint.r, baked*tint.g, baked*tint.b))
+		if vista and mat.resource_name == "vessel": mat.set_shader_parameter("fill",vista.fill)
 	if vista: vista.light(Vector3(baked*tint.r,baked*tint.g,baked*tint.b))
 	for mat in skies: mat.set_shader_parameter("brightness", level)
 	for glass in [ball,home_ball]:

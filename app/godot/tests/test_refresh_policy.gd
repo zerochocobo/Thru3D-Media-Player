@@ -4,6 +4,7 @@ const Display := preload("res://scripts/xr_display.gd")
 const Quality := preload("res://scripts/display_quality.gd")
 const QUEST3 := [72.0, 80.0, 90.0, 120.0]
 const PICO := [72.0, 90.0]
+const NEO3_120 := [72.0, 90.0, 120.0]
 var failures: Array[String] = []
 var checks := 0
 func _initialize() -> void:
@@ -40,13 +41,26 @@ func _initialize() -> void:
 	setting(not Display.refresh_unswitchable(72.0, QUEST3) and not Display.refresh_unswitchable(90.0, PICO), "Quest and PICO rates stay switchable")
 	setting(not Display.refresh_unswitchable(72.0000076293945, [72.0, 90.0]), "A slightly off reading still matches its listed rate")
 	setting(not Display.refresh_unswitchable(0.0, [90.0]) and not Display.refresh_unswitchable(72.0, []), "An unknown rate or empty list keeps requesting")
-	# The setting: 72 Hz by default; low-end GPUs never offer or keep 120 Hz.
+	# The Neo 3 can report 120 Hz even on Adreno 650. The same GPU rule still applies to Quest 2.
 	var settings := ConfigFile.new()
 	setting(Quality.load_refresh_cap(settings, false) == 72, "Default cap is 72 Hz")
 	setting(Quality.load_refresh_cap(settings, true) == 72, "Low-end GPUs also default to 72 Hz")
+	setting(Quality.load_refresh_cap(settings, true, NEO3_120, true) == 72, "PICO 120 Hz stays opt-in")
 	settings.set_value("video", "refresh_cap", 120)
 	setting(Quality.load_refresh_cap(settings, false) == 120, "120 Hz is kept on capable GPUs")
 	setting(Quality.load_refresh_cap(settings, true) == 90, "Low-end GPUs stop at 90 Hz")
+	setting(Quality.refresh_choices(true, NEO3_120, false) == [90, 72] and Quality.load_refresh_cap(settings, true, NEO3_120, false) == 90,
+		"A non-PICO Adreno 650 still stops at 90 even with a listed 120 Hz mode")
+	for rates in [PICO, [72.0], [], [72.0, 90.0, 144.0]]:
+		for low_end in [false, true]:
+			setting(not Quality.refresh_choices(low_end, rates, true).has(120) and Quality.load_refresh_cap(settings, low_end, rates, true) <= 90,
+				"PICO needs an explicit 120 Hz mode, even with a saved choice: %s" % [rates])
+	for rates in [NEO3_120, [119.88, 72.0, 90.0]]:
+		setting(Quality.refresh_choices(true, rates, true) == [120, 90, 72] and Quality.load_refresh_cap(settings, true, rates, true) == 120,
+			"Neo 3 offers and restores the listed 120 Hz mode: %s" % [rates])
+		expect(59.94, rates, Quality.load_refresh_cap(settings, true, rates, true), rates.max(), "Neo 3 selects the actual reported rate")
+	settings.set_value("video", "refresh_cap", 90)
+	setting(Quality.load_refresh_cap(settings, true, NEO3_120, true) == 90, "The PICO experimental mode preserves a 90 Hz preference")
 	settings.set_value("video", "refresh_cap", 75)
 	setting(Quality.load_refresh_cap(settings, false) == 72, "Unknown values fall back to the default")
 	setting(Quality.refresh_choices(false) == [120, 90, 72] and Quality.refresh_choices(true) == [90, 72], "Low-end devices do not list 120 Hz")

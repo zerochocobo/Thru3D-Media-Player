@@ -5,8 +5,6 @@ extends MeshInstance3D
 
 ## As wide as the wall frame (SCREEN_FRAME in tools/cinema/build_hall.py).
 const WIDTH := 0.22
-## The hall's masking black (linear), so the border reads as part of the screen surround.
-const COLOR := Color(0.0035, 0.0035, 0.004)
 const COLUMNS := 48
 var _key := Vector3.ZERO
 
@@ -17,7 +15,7 @@ func _init() -> void:
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.albedo_color = COLOR.linear_to_srgb()
+	material.albedo_color = Color.BLACK # Match the opaque ScreenIdle and Masking surfaces.
 	material_override = material
 
 ## Shows the border round a picture of [size] bent to [radius]; a flat picture (radius 0) hides it.

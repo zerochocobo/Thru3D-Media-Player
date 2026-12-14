@@ -47,6 +47,33 @@ func _initialize() -> void:
 	watch.forget()
 	watch.observe(true, 50.0, 6000)
 	check(watch.observe(true, 50.0, 10000) == Watch.RECOVER, "Another file starts without the earlier recovery")
+
+	# the audio delay dragged from 0 to -10 s in seven steps; MPV held the picture for
+	# the sound, the clock stood at 8764.966 and the film was reopened, then reported stuck.
+	watch = Watch.new()
+	watch.observe(true, 8764.9, 0)
+	for step in [700, 600, 1300, 1350, 1650, 2150, 2250]: watch.allow(step)
+	var held := true
+	for i in range(1, 139): held = held and watch.observe(true, 8764.966, i * 100) == Watch.NONE
+	check(held, "The picture waiting 10 s for a moved audio delay is not a stall")
+	check(watch.observe(true, 8764.966, 14000) == Watch.NONE and watch.observe(true, 8764.966, 14100) == Watch.RECOVER,
+		"A clock still frozen 4 s past the allowance is a stall")
+	watch = Watch.new()
+	watch.allow(10000)
+	watch.observe(false, 0.0, 0); watch.observe(false, 0.0, 20000)
+	watch.observe(true, 100.0, 21000)
+	check(watch.observe(true, 100.0, 30900) == Watch.NONE, "A delay restored before the first frame keeps its allowance until playing")
+	watch.observe(true, 100.0, 31000)
+	check(watch.observe(true, 100.0, 34900) == Watch.NONE and watch.observe(true, 100.0, 35000) == Watch.RECOVER, "and no longer")
+	watch = Watch.new()
+	for i in range(100): watch.allow(10000)
+	watch.observe(true, 5.0, 0)
+	watch.observe(true, 5.0, 29900); watch.observe(true, 5.0, 30000)
+	check(watch.observe(true, 5.0, 33900) == Watch.NONE and watch.observe(true, 5.0, 34000) == Watch.RECOVER, "Allowances add up to at most 30 s")
+	watch = Watch.new()
+	watch.allow(10000); watch.forget()
+	watch.observe(true, 5.0, 1000)
+	check(watch.observe(true, 5.0, 5000) == Watch.RECOVER, "Another file does not inherit an allowance")
 	print("Playback stall watch: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: print("FAIL: " + failure)
 	quit(1 if failures.size() else 0)

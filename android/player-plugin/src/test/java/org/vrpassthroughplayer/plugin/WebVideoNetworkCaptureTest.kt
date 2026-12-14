@@ -924,6 +924,82 @@ class WebVideoNetworkCaptureTest {
         assertNull(resolver(data + (video to vod.replace("#EXT-X-ENDLIST", "").toByteArray())).resolve(page, m))
         assertNull(resolver(data + (video to vod.replace("#EXTINF", "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key\"\n#EXTINF").toByteArray())).resolve(page, m))
     }
+    @Test fun genericHlsLinksExactBrowserRedirectsWithoutCopyingHeadersOrLosingSeparateAudio() {
+        val master = "https://page.test/main.m3u8"
+        val video = "https://cdn.test/v.m3u8?new=1"
+        val audio = "https://audio.test/a.m3u8"
+        val body = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"en\",DEFAULT=YES,URI=\"a\"\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\",AUDIO=\"en\"\nv?s=a%2Fb\n"
+        val leaf = "#EXTM3U\n#EXTINF:10,\nsegment.ts\n#EXT-X-ENDLIST\n".toByteArray()
+        val files = mapOf(master to body.toByteArray(), video to leaf, audio to leaf)
+        val root = candidate(master,"hls",JSONObject().put("Authorization","parent"))
+        val v = candidate(video,"hls",JSONObject().put("Referer","video")).put("original_url","https://page.test/v?s=a%2Fb")
+        val a = candidate(audio,"hls",JSONObject().put("Authorization","audio")).put("original_url","https://page.test/a")
+        val requests = arrayListOf<Pair<URI,Map<String,String>>>()
+        val info = resolver(files,requests).resolve(page,media(v,root,a).put("blob",true))!!
+        val selected = WebVideoFormats.select(page,info){true}
+        assertEquals(URI(video),selected.video.url)
+        assertEquals(URI(audio),selected.audio!!.url)
+        assertEquals(mapOf("referer" to "video"),selected.video.headers)
+        assertEquals(mapOf("authorization" to "audio"),selected.audio!!.headers)
+        assertEquals(listOf(video,master,audio),requests.map { it.first.toString() })
+        assertNull(resolver(files).resolve(page,media(root,a,JSONObject(v.toString()).put("original_url","https://page.test/v?s=a/b"))))
+        val collision = "https://cdn.test/another.m3u8"
+        val duplicate = JSONObject(v.toString()).put("url",collision)
+        val rejected = resolver(files + (collision to leaf))
+        assertNull(rejected.resolve(page,media(root,v,a,duplicate)))
+        assertEquals("manifest/4:redirect_conflict",rejected.refusal)
+    }
+
+    @Test fun multipleHlsRootsNeedUniquePlayedSegmentsDurationAndDimensions() {
+        val full = "https://cdn.test/full.m3u8"
+        val other = "https://cdn.test/other.m3u8"
+        val master = "https://cdn.test/master.m3u8"
+        val init = "https://cdn.test/init.mp4"
+        fun vod(prefix: String) = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:5,\n$prefix-1.ts\n#EXTINF:5,\n$prefix-2.ts\n#EXT-X-ENDLIST\n".toByteArray()
+        val files = mapOf(full to vod("a"), other to vod("b"), init to mp4(),
+            master to "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\nfull.m3u8\n".toByteArray())
+        fun input(vararg paths: String, parent: Boolean = false): JSONObject {
+            val m = media(candidate(other,"hls"),candidate(full,"hls")).put("blob",true)
+            if (parent) m.getJSONArray("network").put(candidate(master,"hls"))
+            return m.put("hls_segments", JSONArray(paths.map { JSONObject().put("url","https://final.test/$it")
+                .put("original_url","https://cdn.test/$it") }))
+        }
+        for (parent in listOf(false,true)) {
+            val m = input("a-1.ts","a-2.ts",parent=parent)
+            val resolved = resolver(files).resolve(page,m)!!
+            assertEquals(URI(full), WebVideoFormats.select(page,resolved){true}.video.url)
+            assertNull(resolver(files).resolve(page,m.put("width",1280)))
+        }
+        val unbound = listOf(input(),input("a-1.ts","a-1.ts"),input("a-1.ts","init.mp4"),
+            input("a-1.ts","a-2.ts?different"),input("a-1.ts","a-2.ts","b-2.ts"),
+            input("a-1.ts","a-2.ts").put("duration",60),input("a-1.ts","a-2.ts").put("protected",true))
+        for (m in unbound) assertNull(resolver(files).resolve(page,m))
+        assertNull(resolver(files + (other to vod("a"))).resolve(page,input("a-1.ts","a-2.ts")))
+    }
+
+    @Test fun hlsReportsTheFailedRequestStageAndSampleShapeWithoutExposingData() {
+        val master = "https://cdn.test/master.m3u8?private=yes"
+        val leaf = "https://cdn.test/video.m3u8"
+        val body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\nvideo.m3u8\n"
+        val vod = "#EXTM3U\n#EXTINF:10,\nsegment.ts\n#EXT-X-ENDLIST\n"
+        fun why(url: String, data: String?, sample: String? = null): String {
+            val capture = WebVideoNetworkCapture({ uri,_,_ ->
+                val content = if (uri.toString() == url) data else sample
+                if (content == null) throw MediaServerFailure("private",403,redirect="other_host")
+                uri to content.toByteArray()
+            },{true})
+            assertNull(capture.resolve(page,media(candidate(url,"hls"))))
+            return capture.refusal
+        }
+        assertEquals("manifest/1:http_403:playlist1:no_headers:other_host",why(master,null))
+        assertEquals("manifest/1:http_403:variant:no_headers:other_host",why(master,body))
+        assertEquals("manifest/1:http_403:segment:no_headers:other_host",why(leaf,vod))
+        assertEquals("manifest/1:http_403:init:no_headers:other_host",why(leaf,vod.replace("#EXTINF","#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF")))
+        assertEquals("manifest/1:segment_tracks_markup",why(leaf,vod,"<html>private</html>"))
+        assertEquals("manifest/1:segment_tracks_aes128_declared",why(leaf,vod.replace("#EXTINF","#EXT-X-KEY:METHOD=AES-128,URI=\"private\"\n#EXTINF"),"abcdefghijk"))
+    }
+
     @Test fun extensionlessHlsLeafMustContainBothAudioAndVideo() {
         val root = "https://cdn.test/list"; val init = "https://cdn.test/init.mp4"
         val playlist = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:10,\nsegment.m4s\n#EXT-X-ENDLIST\n".toByteArray()
@@ -1004,15 +1080,17 @@ class WebVideoNetworkCaptureTest {
         requireNotNull(root); requireNotNull(ffmpeg)
         org.vrpassthroughplayer.plugin.MediaServerClientTest.Fixture { request, headers, _ ->
             assertEquals("session=synthetic", headers["cookie"])
-            val name = URI(request.split(' ')[1]).path.substringAfterLast('/')
+            val path = URI(request.split(' ')[1]).path
+            val name = path.substringAfterLast('/')
             val file = java.io.File(root, name); require(file.parentFile == java.io.File(root))
-            val data = file.readBytes()
+            val data = if (path.startsWith("/media/tagged/") && name.endsWith(".ts"))
+                byteArrayOf(73,68,51,4,0,0,0,0,0,0) + file.readBytes() else file.readBytes()
             val range = headers["range"]?.let { LocalStreamServer.parseRange(it, data.size.toLong()) }
             if (range == null) org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply(200, body = data)
             else org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply(206,
                 "Content-Range: bytes ${range.first}-${range.second}/${data.size}\r\n", data.copyOfRange(range.first.toInt(), range.second.toInt() + 1))
         }.use { origin ->
-            for (name in listOf("muxed.mp4", "sample-network.m3u8")) {
+            for (name in listOf("muxed.mp4", "sample-network.m3u8", "tagged/sample-network.m3u8")) {
                 val url = "${origin.url}/media/$name"
                 val cookies = JSONArray().put(JSONObject().put("name", "session").put("value", "synthetic")
                     .put("domain", URI(origin.url).host).put("path", "/media").put("hostOnly", true))
@@ -1026,7 +1104,7 @@ class WebVideoNetworkCaptureTest {
                 val descriptor = WebVideoFormats.select(page, capture.resolve(page, m)!!) { true }
                 LocalStreamServer().use { local -> WebVideoStreams { local }.use { streams ->
                     val leased = streams.prepare(descriptor)
-                    val log = java.io.File(root, "network-decode-$name.log")
+                    val log = java.io.File(root, "network-decode-${name.replace('/', '-')}.log")
                     val process = ProcessBuilder(ffmpeg, "-v", "error", "-ss", "2", "-i", leased, "-t", "1", "-map", "0:v", "-map", "0:a", "-f", "null", "-")
                         .redirectErrorStream(true).redirectOutput(log).start()
                     try {

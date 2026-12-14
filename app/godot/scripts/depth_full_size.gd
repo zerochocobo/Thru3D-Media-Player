@@ -1,6 +1,6 @@
 extends RefCounted
 ## Video 2D to 3D "4K full resolution" (user request, 2026-12-06). The native stereo pair (edge stretching
-## on Adreno 7xx GPUs, the layered fill) is drawn at most 2560x2160 an eye to hold the frame rate, so a 4K
+## on Adreno 7xx+ or PICO/QUEST 650 with CPU depth, and layered fill) is normally capped at 2560x2160 an eye, so a 4K
 ## source shows 2560x1440 an eye; on, the pair is drawn up to 3840 wide (MpvVideoBridge.depthFullSize).
 ## Quest 3, 4K60 edge stretching: about 52 instead of 57 video fps (docs/WARP_4K_PICTURE_LAYER_20261119_CN.md).
 ## One preference shared by the library and playback settings; a playing video follows from its next frame.
@@ -11,7 +11,7 @@ const HINT := "4K videos keep their full detail in 2D to 3D: each eye 3840 wide 
 ## Sources wider than this are drawn smaller without the setting; it changes nothing for the rest.
 const LIMITED_WIDTH := 2560
 
-## Match the native stretch path on Adreno 7xx and newer. Only a manual choice is saved.
+## Default to full size only on Adreno 7xx and newer. Only a manual choice is saved.
 static func load_enabled(settings: ConfigFile, gpu_default: bool) -> bool:
 	return bool(settings.get_value("video", KEY, gpu_default))
 

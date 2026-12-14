@@ -15,6 +15,13 @@ var position := -1.0
 var since_ms := 0
 var retry_after_ms := 0
 var recovered_at := -1.0
+## A changed audio delay makes MPV hold the picture until the sound has covered the change
+## (a drag to -10 s froze the clock for 10 s and was reopened, then reported stuck).
+## The allowance starts with the next sample taken while playing, so a reopen that restores
+## the delay before its first frame gets the whole of it.
+const ALLOWANCE_LIMIT_MS := 30000
+var _allowance_ms := 0
+var _allowed_until_ms := 0
 
 func reset() -> void:
 	position = -1.0
@@ -25,12 +32,24 @@ func forget() -> void:
 	reset()
 	retry_after_ms = 0
 	recovered_at = -1.0
+	_allowance_ms = 0
+	_allowed_until_ms = 0
+
+## The clock may stand still this much longer; calls add up (a slider drag arrives in steps).
+func allow(ms: int) -> void:
+	if ms > 0: _allowance_ms = mini(_allowance_ms + ms, ALLOWANCE_LIMIT_MS)
 
 ## active: the user wants playback and MPV reports it unpaused, not buffering, not at EOF,
 ## with no seek or decoder revision pending. Returns RECOVER when a reopen should start,
 ## STUCK when the stall repeats where the last reopen restarted.
 func observe(active: bool, seconds: float, now_ms: int) -> String:
 	if not active or not is_finite(seconds) or seconds < 0.0:
+		reset()
+		return NONE
+	if _allowance_ms > 0:
+		_allowed_until_ms = mini(maxi(_allowed_until_ms, now_ms) + _allowance_ms, now_ms + ALLOWANCE_LIMIT_MS)
+		_allowance_ms = 0
+	if now_ms < _allowed_until_ms:
 		reset()
 		return NONE
 	if recovered_at >= 0.0 and absf(seconds - recovered_at) > SAME_POSITION_S:

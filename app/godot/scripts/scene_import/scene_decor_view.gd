@@ -209,7 +209,7 @@ static func draw_add(menu: Node) -> void:
 	var decor := state(menu)
 	var free: bool = not decor.get("busy", false)
 	for option in [[ADD_MODEL, "cube", "3D model", "GLB · FBX · " + I18n.t("Smooth up to %s triangles") % count(int(decor.get("smooth_limit", 1000000))), -0.345],
-			[ADD_IMAGE, "image", "Picture", "JPG · PNG · WebP", 0.345]]:
+			[ADD_IMAGE, "image", "Image", "JPG · PNG · WebP", 0.345]]:
 		menu._button(option[0], "", Vector2(option[4], menu._top - 0.30), Vector2(0.65, 0.22), free)
 		var node: Node3D = menu._buttons.back().node
 		# What can be brought in is written on the button, not kept for a tip.

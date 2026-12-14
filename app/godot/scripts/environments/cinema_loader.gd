@@ -69,7 +69,11 @@ const LIGHT_OFF_PATH := "res://environments/grand_cinema/cinema_light_off.jpg"
 ## Screen light per strip (R/G/B = left/centre/right), scaled by film colour at runtime.
 const SCREEN_LIGHT_PATH := "res://environments/grand_cinema/cinema_screen_light.jpg"
 const SEAT_SHADER := preload("res://shaders/cinema_baked_seat.gdshader")
+const VHS_PROP_SHADER := preload("res://shaders/cinema_vhs_props.gdshader")
+const VHS_COUNTER_SHADER := preload("res://shaders/cinema_vhs_counter.gdshader")
 const FIXTURE_SHADER := preload("res://shaders/cinema_house_fixture.gdshader")
+const PROJECTOR_SHADER := preload("res://shaders/cinema_projector.gdshader")
+const Halls := preload("res://scripts/environments/cinema_halls.gd")
 
 static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Texture2D = null, screen: Texture2D = null) -> int:
 	if light == null:
@@ -94,7 +98,7 @@ static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Textur
 			count += 1
 	return count
 
-static func apply_seat_lighting(root: Node) -> int:
+static func apply_seat_lighting(root: Node, id := Halls.GRAND, screen: Dictionary = {}) -> int:
 	var shared := {}
 	var count := 0
 	for node in root.find_children("*", "MeshInstance3D", true, false):
@@ -106,21 +110,43 @@ static func apply_seat_lighting(root: Node) -> int:
 			# shimmer as a thin bright line under the picture during playback.
 			# Blender exports the swapped fixture materials as "Sconce.001" etc.
 			var base_name := source.resource_name.get_slice(".", 0)
-			var fixture := base_name in ["Sconce", "Star", "StageGlow"]
+			if id == Halls.VHS and base_name == "Vfd":
+				var counter := ShaderMaterial.new()
+				counter.shader = VHS_COUNTER_SHADER
+				counter.set_shader_parameter("tint", Color(source.albedo_color, 1.0))
+				node.set_surface_override_material(index, counter)
+				count += 1
+				continue
+			if base_name == "Booth" and Halls.LENSES.has(id):
+				var glass := ShaderMaterial.new()
+				glass.shader = PROJECTOR_SHADER
+				glass.render_priority = -120 # After layer holes, before controls and subtitles.
+				var centre: Array = screen.get("position", [0, CinemaBlueprint.SCREEN_BOTTOM + CinemaBlueprint.SCREEN_HEIGHT * .5, CinemaBlueprint.SCREEN_Z])
+				glass.set_shader_parameter("lens_center", Halls.LENSES[id])
+				glass.set_shader_parameter("screen_center", Vector3(centre[0], centre[1], centre[2]))
+				node.set_surface_override_material(index, glass)
+				count += 1
+				continue
+			# Both colours on the pleated shade belong to the same table lamp.
+			var fixture := base_name in ["Sconce", "Star", "StageGlow"] \
+				or (id == Halls.VHS and base_name in ["Paper", "PaperDark"])
 			if not seat and not fixture: continue
 			var key: String = "seat" if seat else base_name
 			if not shared.has(key):
 				var material := ShaderMaterial.new()
-				material.shader = SEAT_SHADER if seat else FIXTURE_SHADER
-				if seat: material.set_shader_parameter("surface_texture", source.albedo_texture)
-				else: material.set_shader_parameter("tint", Color(source.albedo_color, 1.0))
+				if seat:
+					material.shader = VHS_PROP_SHADER if id == Halls.VHS else SEAT_SHADER
+					material.set_shader_parameter("surface_texture", source.albedo_texture)
+				else:
+					material.shader = FIXTURE_SHADER
+					material.set_shader_parameter("tint", Color(source.albedo_color, 1.0))
 				shared[key] = material
 			node.set_surface_override_material(index, shared[key]); count += 1
 	return count
 
-## Chairs ship as coincident near/far meshes per four-seat run, each centred on
-## its run. Only runs around the viewer draw the detailed chair.
-const SEAT_DETAIL_RANGE := 4.5
+## Each run of up to four chairs ships as coincident near/far meshes. With
+## the centred layout, a 4.5 m switch put an extra run in detail at the back.
+const SEAT_DETAIL_RANGE := 4.3
 # No hysteresis: a remembered visibility state can go stale (state is kept per
 # camera pass, and menu captures render too), leaving neither chair version
 # drawn until the viewer crosses a threshold. Without a margin, near and far

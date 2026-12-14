@@ -1,6 +1,6 @@
 # External scene and experience resources
 
-This is a source release. Runtime code follows the hash-checked 0.19.18 release inputs. The earlier mixed-generation release retains its [0.19.7 source correspondence](source-snapshots/0.19.7.json). Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
+This is a source release. Runtime code follows the hash-checked 0.19.19 release inputs. The earlier mixed-generation release retains its [0.19.7 source correspondence](source-snapshots/0.19.7.json). Full APK reproduction also needs separately supplied licensed assets, models, native dependencies and signing configuration.
 
 ## Wizard’s Attic
 
@@ -98,6 +98,10 @@ The walnut TV cabinet reuses `res://environments/grand_cinema/cinema_wood_walnut
 Supply the following resources under `app/godot/environments/` before importing a full project into Godot.
 
 - Private Beach uses `beach_v3/breaker.res`, `grove.res`, `hills.res`, `sand_sole144.res`, `sand_sole192.res`, `sand_wind.res` and `shore_models.res` in the same directory. The shared shaders in `layered_beach/` ship with the source.
-- Wizard’s Attic uses 51 Ogg clips in `magic_cottage/ambience/` and the relief texture at `magic_cottage/vistas/relief.png`. See the [audio generator](../tools/magic_cottage/build_ambience.py) and [texture generator](../tools/magic_cottage/build_landscape_detail.py) for the required inputs.
+- Wizard’s Attic uses 66 Ogg clips in `magic_cottage/ambience/` and the relief texture at `magic_cottage/vistas/relief.png`. See the [audio generator](../tools/magic_cottage/build_ambience.py) and [texture generator](../tools/magic_cottage/build_landscape_detail.py) for the required inputs.
 
 Scene and [portrait model](MODELS.md) hosts and the diagnostic upload address are empty in this source distribution. About hides development builds until a distributor sets the four links in `development_shares` in `library_menu.gd` (`google`, `mobile`, `baidu` and `quark`). The optional `access_code` is visible to users and must be safe to publish. Tests use reserved example domains.
+
+## 0.19.19 cinema and attic resources
+
+Prepare the [cinema halls](EXPERIMENTAL_CINEMA.md) before Godot import. Supply the generated GLBs, manifests and lighting maps under the corresponding hall directories in app/godot/environments/, the shared grille texture in cinema_materials/ and the covers in app/godot/backgrounds/previews/halls/. The 66 attic clips include 15 additions for this release. Neither the generated scenes nor the audio recordings are bundled here.

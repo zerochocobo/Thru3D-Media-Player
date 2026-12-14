@@ -51,13 +51,13 @@ func run() -> void:
 	var original_pose: Transform3D = video.caption.global_transform
 	var original_cue: Dictionary = video.subtitles.cue.duplicate(true)
 	check(video._depth_subtitles == null and video.caption.layers == 1, "Ordinary 2D never creates the new presentation module")
-	check(video.subtitle_eye == 0 and video.subtitle_pop_out == 15.0 and video.flat_subtitle_plane().is_equal_approx(video.subtitle_transform()), "Default 3D settings leave 2D unchanged")
+	check(video.subtitle_eye == 0 and video.subtitle_pop_out == 30.0 and video.flat_subtitle_plane().is_equal_approx(video.subtitle_transform()), "Default 3D settings leave 2D unchanged")
 	video.depth_requested = true; poll(video, host)
 	check(video.depth_subtitles_available() and not video.depth_subtitles_below() and video._depth_subtitles == null
 		and video.caption.layers == 1, "Conversion defaults to the in-screen subtitle path")
 	var projected_pose: Transform3D = video.caption.global_transform
-	check(projected_pose.origin.is_equal_approx(camera.global_position.lerp(original_pose.origin, 0.85))
-		and projected_pose.basis.is_equal_approx(original_pose.basis.scaled(Vector3.ONE * 0.85)), "Conversion brings text forward at constant angular size")
+	check(projected_pose.origin.is_equal_approx(camera.global_position.lerp(original_pose.origin, 0.7))
+		and projected_pose.basis.is_equal_approx(original_pose.basis.scaled(Vector3.ONE * 0.7)), "Conversion brings text forward at constant angular size")
 	video.subtitle_pop_out = 0.0; poll(video, host)
 	check(video.caption.global_transform.is_equal_approx(original_pose), "Zero pop-out restores the original in-screen plane")
 	video.set_subtitle_below_screen(true); poll(video, host)
@@ -216,7 +216,10 @@ func run() -> void:
 	check(menu._state.subtitle_flat_position == 67.0, "Hiding a control cannot overwrite its preference")
 	check(not rows.any(func(row): return row.field.key in ["subtitle_eye", "subtitle_pop_out"]), "No stereo settings during 2D playback")
 	menu._state.subtitle_stereo = true
-	check(menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_pop_out"), "Flat 3D playback can adjust screen-down depth")
+	check(menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_pop_out" and row.field.span == Vector3(0, 60, 1)),
+		"Flat 3D playback offers 0 to 60 percent pop-out in one percent steps")
+	check(menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_pop_out" and row.field.reset_value == 30.0),
+		"Playback resets pop-out to 30 percent")
 	menu._state.subtitle_eye = 2
 	check(not menu._subtitle_controls().any(func(row): return row.field.key == "subtitle_pop_out"), "A single eye has no binocular disparity control")
 	menu._state.subtitle_eye = 0

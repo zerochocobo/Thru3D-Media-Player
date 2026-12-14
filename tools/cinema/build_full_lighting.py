@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
@@ -32,6 +33,18 @@ SCREEN_ZONES = 3
 SCREEN_ZONE_WATTS = 14500 / 3
 OUT = ROOT / 'build/output/cinema-full-lighting'
 SOURCE = HERE / 'full_hall'
+
+# Linear reflectance multipliers for the production scans only. Neutral
+# charcoal panels and carpet take their colour from the house lights or
+# picture. Keep the existing darker panel/step ratios and warm wood trim.
+FINISH_TINTS = {
+    'Fabric': (.54, .64, .80),
+    'FabricDeep': (.54, .64, .80),
+    'Cloud': (.62, .64, .66),
+    'Carpet': (.47, .60, .79),
+    'Tread': (.59, .72, .88),
+    'Riser': (.59, .72, .88),
+}
 
 
 def sha(path):
@@ -321,6 +334,46 @@ def verify_safety_diffusers(architecture, fixtures):
     return clearances
 
 
+def projection_ports(mesh, slots):
+    # Keep the baked emitters. At export the discs belong with their glass,
+    # independent of the wall sconces. Removing the centre of each triangle
+    # fan saves exactly the two triangles needed by its shaft of light.
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    lenses = [v for v in bm.verts if abs(v.co.x) < hall.BOOTH_HALF_WIDTH and len(v.link_faces) == 16
+              and all(f.material_index == slots['Sconce'] for f in v.link_faces)]
+    assert len(lenses) == 2 and all(abs(abs(v.co.x) - hall.BOOTH_PORT_X) < .001 for v in lenses)
+    centres = [v.co.copy() for v in lenses]
+    for v in lenses:
+        for face in v.link_faces:
+            face.material_index = slots['Booth']
+    bmesh.ops.dissolve_verts(bm, verts=lenses)
+    for centre in centres:
+        # Vertical ribbon. cinema_projector.gdshader turns it about the
+        # optical axis towards the viewer and tapers it at the lens.
+        verts = [bm.verts.new(centre + hall.G(0, height, -depth))
+                 for depth, height in [(.04, -.06), (.04, .06), (10, 1.8), (10, -1.8)]]
+        bm.faces.new(verts).material_index = slots['Booth']
+    bm.to_mesh(mesh)
+    bm.free()
+
+
+def export_glb(fixtures, image_quality=75):
+    # Blender 5.2 reads export_image_quality. Keep Grand's previous effective
+    # quality, and let the dark leather in the modern rooms opt in to 96.
+    # Keep both authored faces and their depths, but submit opaque black
+    # only once. The backing and the surround have identical export colours.
+    slots = {mat.name.split('.')[0]: i for i, mat in enumerate(fixtures.data.materials)}
+    assert hall.FIXED['ScreenIdle'] == hall.FIXED['Masking']
+    for face in fixtures.data.polygons:
+        if face.material_index == slots['ScreenIdle']:
+            face.material_index = slots['Masking']
+    projection_ports(fixtures.data, slots)
+    bpy.ops.export_scene.gltf(filepath=str(OUT/'cinema.glb'), export_format='GLB', export_texcoords=True,
+        export_normals=False, export_tangents=False, export_materials='EXPORT', export_image_format='JPEG', export_image_quality=image_quality,
+        export_vertex_color='NAME', export_vertex_color_name='DualLight', export_cameras=False, export_lights=False, export_animations=False, export_yup=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--samples', type=int, default=256)
@@ -379,7 +432,8 @@ def main():
         for poly in obj.data.polygons: poly.material_index = 0
     images = {}
     for i, material in enumerate(architecture.data.materials):
-        architecture.data.materials[i] = hall.hall_export_material(material.name.split('.')[0], images)
+        key = material.name.split('.')[0]
+        architecture.data.materials[i] = hall.hall_export_material(key, images, FINISH_TINTS.get(key, (1., 1., 1.)))
     for i, material in enumerate(fixtures.data.materials):
         key = material.name.split('.')[0]
         fixtures.data.materials[i] = hall.unlit_material(key, color=hall.GLOWS[key][2] if key in hall.GLOWS else hall.FIXED[key])
@@ -387,9 +441,7 @@ def main():
         if obj.type == 'LIGHT': bpy.data.objects.remove(obj, do_unlink=True)
     # Re-exportable checkpoint is disposable; editable source/inputs stay in tools/.
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'export.blend'))
-    bpy.ops.export_scene.gltf(filepath=str(OUT/'cinema.glb'), export_format='GLB', export_texcoords=True,
-        export_normals=False, export_tangents=False, export_materials='EXPORT', export_image_format='JPEG', export_jpeg_quality=95,
-        export_vertex_color='NAME', export_vertex_color_name='DualLight', export_cameras=False, export_lights=False, export_animations=False, export_yup=True)
+    export_glb(fixtures)
     raw = (OUT/'cinema.glb').read_bytes()
     document = json.loads(raw[20:20+struct.unpack_from('<I',raw,12)[0]])
     for mesh in document['meshes']:

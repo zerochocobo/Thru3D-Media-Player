@@ -6,17 +6,20 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.18** (Android versionCode **166**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.19.19** (Android versionCode **168**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 ## Features
 
-- In 3D video, show subtitles in both eyes or just one. On a flat 3D screen, adjust how far the subtitles appear in front of the picture. Preview high-contrast text styles and a translucent black background against light and dark scenes.
+- Switch between **Grand**, **Scope** and **Studio** without interrupting playback. Pick a seat on the map in [Halls & seats](docs/EXPERIMENTAL_CINEMA.md). Each hall remembers your seat and screen settings. Tilt the view from 0° to 90° to watch sitting up, reclining or lying down.
+- Find a [Komga bookshelf](docs/MEDIA_SERVERS.md) on your local network, browse series and reading lists, and sync your place in comics, PDFs and EPUBs.
+- Play common audio layouts up to 7.1 with reduced clipping on stereo downmix. The info panel shows both source channels and actual output. Videos can switch tracks if one is unsupported. Standalone playback includes `.opus`, `.mka`, `.ac3` and `.eac3` files.
+- In 3D video, show subtitles in both eyes or just one. On a flat 3D screen, adjust how far the subtitles appear in front of the picture (up to 60%, default 30%). Preview high-contrast text styles and a translucent black background against light and dark scenes.
 - Crop a picture-in-picture image by dragging any edge with the trigger or a pinch. Screenshots and recordings keep the crop. Choose **Restore full image** to undo it.
 - Turn a whole photo into a 3D model on the headset, or use Gaussian splatting for a portrait with or without its background. Pick up the result in Model Viewer and export it as `.splat`. Portrait mode requires an [optional 115 MB model](docs/MODELS.md).
 - Pick up shells and write in the sand on Private Beach. Waves wash away marks near the water. Eleven Wizard’s Attic rooms feature changing skies, weather and spatial sound. Props move aside during playback. See [scene resources](docs/EXTERNAL_RESOURCES.md).
-- Choose first and second languages for audio and subtitles under **Settings → Video → Subtitles**. Chinese, English and Japanese are available. Manual choices and saved tracks for each video take priority.
+- Set separate primary and fallback languages for audio and subtitles from 27 choices. Prefer original audio or match subtitles to the app or system language. Manual selections and saved tracks for each video take priority.
 - Drag the white dot below the controls to move a full-size flat photo, picture-in-picture window or AirPlay window. Push or pull to adjust its distance.
 
 - Set up a flat screen for video or a browser window with its toolbar hidden. Choose rounded corners, feathered edges, outlines, neon, or one of four TV cabinets. Adjust the backdrop and ambient lighting in [Scene settings](docs/SCENERY.md).
@@ -25,7 +28,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 - Play complete Blu-ray folders (BDMV) in 2D or 3D through a disc entry, including SSIF fallback when paired M2TS files are empty. Local/SMB playback was verified on Quest 3; cloud support depends on the provider and 115 folder opening timed out under rate limits. See [disc/source limits](docs/MEDIA_SERVERS.md).
 - Open web pages on the cinema/beach big screen by preference, and return to their original big screen after Play (Beta). See [browser display behavior](docs/WEB_BROWSER.md).
-- On PICO Space Pro, pinch and move one hand toward or away from you to adjust screen distance, immersive depth or panel distance. Pinch with both hands to resize video. Use the white dot below movable panels and browser windows with hand tracking, head pointing or a mouse. See [input controls](docs/INPUT_AND_VIEWING.md).
+- On PICO Space Pro, switch between eye and hand pointing on the bottom bar for the current session. Pinch and move one hand toward or away from you to adjust screen distance, immersive depth or panel distance. Pinch with both hands to resize video. Use the white dot below movable panels and browser windows with hand tracking, head pointing or a mouse. See [input controls](docs/INPUT_AND_VIEWING.md).
 
 - Depth interpolation for video and web 2D-to-3D: Follow motion, Fit outlines, Blend (default), or Off. This improves depth alignment rather than creating extra video frames, with a processing cost. See [depth behavior and limits](docs/MODELS.md).
 - Network playback shows read speed, buffering and Wi-Fi information; Settings → General offers an internet speed-test page. Measurements distinguish source reads from local proxy reads where available. See [network diagnostics](docs/MEDIA_SERVERS.md).
@@ -188,7 +191,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Bookmark-based A–B repeat playback with unified bookmark/loop management.
 - Blu-ray title switching and supported non-3D HDMV menus with ray selection; BD-J is identified but not executed. See [Blu-ray scope](docs/BLURAY.md).
 - Compressed comic reading, including compatible encrypted archives and private password associations; see [archive scope](docs/ARCHIVE_COMICS.md).
-- Grand cinema as the new-user global background, with film-driven lighting, dual bakes, seat memory and movement in Debug/Release; saved backgrounds remain and photos default independently to Belfast Sunset; [scene generation](docs/EXPERIMENTAL_CINEMA.md) and [controller model preparation](docs/CONTROLLER_ASSETS.md) use separately prepared resources.
+- The Grand hall uses film-driven lighting and two baked lighting states. Prepare [cinema assets](docs/EXPERIMENTAL_CINEMA.md) and [controller models](docs/CONTROLLER_ASSETS.md) separately.
 
 - Up to three shared-frame video PiP windows, region zoom, independent placement and optional static image windows; see [PiP scope](docs/PICTURE_IN_PICTURE.md).
 - Hand-tracked wrist watch with time/battery/progress and projected playback controls.
@@ -270,7 +273,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Spatial media and photo layouts
 
-- Native stereo HEIC/HEIF spatial photos and iPhone MV-HEVC spatial video playback; spatial video can use the supported people-passthrough path. Spatial-photo output is sRGB, not a native HDR claim.
+- View stereo HEIC/HEIF spatial photos in sRGB. For iPhone MV-HEVC spatial videos, FFmpeg decodes both views in software. Supported videos can use people passthrough.
 - Side thumbnails, one-to-three-row Photo Wall and Memory Fragments, with asynchronous loading feedback, expanded-photo dragging and remembered layouts.
 - AI portrait passthrough for compatible flat, VR180, fisheye and 360° panorama photos, including supported side-by-side/top-bottom images, with 0–200% stereo strength. Photo Wall and overview grids retain their own presentation.
 - Session-scoped head following for flat videos, single photos/portraits and menus; an independent environment-passthrough footer control. No permanent spatial-anchor or full-wall head-lock claim.

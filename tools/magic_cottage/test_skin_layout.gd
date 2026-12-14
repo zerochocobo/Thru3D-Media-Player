@@ -5,6 +5,7 @@ const Workshop := preload("res://environments/magic_cottage/workshop.gd")
 const Skins := preload("res://environments/magic_cottage/skins/catalog.gd")
 const Film := preload("res://environments/magic_cottage/film_screen.gd")
 const POSE := Transform3D(Basis.IDENTITY, Workshop.SEAT)
+const Placement := preload("res://scripts/seat_placement.gd")
 const HAND := "left_hand"
 var errors := 0
 var checks := 0
@@ -39,12 +40,29 @@ func run() -> void:
 			var node: MeshInstance3D = w.models.get_node(part)
 			if not origins.has(part): origins[part] = node.transform
 			check(node.mesh != null and node.transform.is_equal_approx(origins[part]), part + " changed on swap")
+			if not style.is_empty():
+				check(node.mesh.get_surface_count()==1 and node.get_active_material(0).shader==preload("res://environments/magic_cottage/keepsakes/vessels.gdshader"),style+" vessel batch "+part)
+				var packed := node.mesh.surface_get_arrays(0)
+				var vertices: PackedVector3Array = packed[Mesh.ARRAY_VERTEX]
+				var tip := Workshop.Vessels.LIP if part=="Jug" else Workshop.SOIL-node.position
+				var distance := 100.
+				for v in vertices: distance = minf(distance,v.distance_to(tip))
+				check(distance<.002,style+" vessel registration "+part)
+				check(absf(node.position.y+node.get_aabb().position.y-1.13)<.003,style+" bench "+part)
+				check(packed[Mesh.ARRAY_INDEX].size()<=1650,style+" bench geometry "+part)
+				var close: Mesh = w.close_vessels[part]
+				check(close.surface_get_array_index_len(0)<=9000,style+" hand geometry "+part)
+				check(close.surface_get_array_index_len(0)>packed[Mesh.ARRAY_INDEX].size(),style+" detail "+part)
 		for lift: float in [0., Workshop.LIFT_MAX]:
 			# Check the bud at rest and a mature specimen on the raised seat.
 			w.archive.effective_ms = 0 if lift == 0. else w.archive.FULL
 			w.set_seat_lift(lift, true)
-			w.tick(.016, w.archive.last_ms, POSE)
-			layout(lift, style != "")
+			for posture in ["recline", "lie", "sit"]:
+				var offset := Placement.offset(posture)
+				w.align_to(POSE, 0., offset)
+				w.tick(.016, w.archive.last_ms, POSE)
+				check(w.room.to_local(POSE.origin).is_equal_approx(Workshop.SEAT + offset + Vector3.UP * lift), style + " anchored " + posture)
+				layout(lift, style != "", posture)
 			if style != "":
 				interact()
 				near_screen()
@@ -62,6 +80,7 @@ func check_motion(style: String) -> void:
 	if w.outdoor_motion == null: return
 	var expected := 2
 	if style == "desert_tent": expected = 3
+	if style == "snow_cabin": expected = 5
 	if style == "sun_temple": expected = 5
 	check(w.vista != null and w.has_relief,style + " missing environment")
 	check(w.moving_materials.size() == expected, style + " indoor effects")
@@ -94,10 +113,10 @@ func check_motion(style: String) -> void:
 func ray(point: Vector3) -> Array:
 	return [POSE.origin, (w.room.to_global(point) - POSE.origin).normalized()]
 
-func layout(lift: float, skin: bool) -> void:
+func layout(lift: float, skin: bool, posture: String) -> void:
 	var anchors := {"Plant": Workshop.SOIL, "Jug": w.homes.Jug, "Ball": Workshop.BALL + Vector3.UP * lift}
 	if skin: anchors.Home = Workshop.HOME_BALL + Vector3.UP * lift
-	var label := "%s lift=%.1f " % [w.style if skin else "attic", lift]
+	var label := "%s %s lift=%.1f " % [w.style if skin else "attic", posture, lift]
 	check(w.home_ball.visible == skin and w.targets.has("Home") == skin, label + "home ball")
 	var eye := w.room.to_local(POSE.origin)
 	var blocked := {}
@@ -137,6 +156,8 @@ func interact() -> void:
 	check(w.plant.global_position.distance_to(POSE.origin) < .52, "Pot reaches the viewer")
 	var other := "right_hand"
 	check(w.press(other, ray(w.homes.Jug)), "Take the jug with the free hand")
+	check(w.held[other].node.mesh==w.close_vessels.Jug and w.models.get_node("Planter").mesh==w.close_vessels.Planter,"Near meshes on both hands")
+	check(w.models.get_node("Planter").get_surface_override_material(0)!=null,"Preserve planter lighting")
 	for i in 62:
 		w.aim(other, ray(w.plant.position), .016, true)
 		w.tick(.016, w.archive.last_ms, POSE)
@@ -145,6 +166,7 @@ func interact() -> void:
 	check(w.release(HAND, at) and w.pot_hand.is_empty(), "Release pot")
 	for i in 100: w.tick(.016, w.archive.last_ms, POSE)
 	check(w.plant.position.is_equal_approx(Workshop.SOIL) and w.models.get_node("Planter").position.is_equal_approx(w.homes.Planter), "Pot returns")
+	check(w.bench_pot==null and w.models.get_node("Planter").mesh!=w.close_vessels.Planter,"Restore bench mesh")
 	check(w.press(HAND, ray(w.homes.Jug)) and w.held.has(HAND), "Grab jug")
 	for i in 62: w.aim(HAND, at, .016, true)
 	check(w.streams.has(HAND) and w.archive.wet and w.pearls.get_child_count() > 0, "Pour onto plant")

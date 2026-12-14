@@ -213,7 +213,7 @@ func _run() -> void:
 	# preferred languages start a new file; a file's own memory and a manual pick win.
 	var preferred := player(directory.path_join("preferred"))
 	var preferred_host: Host = preferred.platform
-	preferred.track_languages = ["zh", "en"]
+	preferred.track_preferences = {"audio_language":"zh", "audio_language_second":"en", "subtitle_language":"zh", "subtitle_language_second":"en"}
 	check(preferred.open_local("smb://server/share/other.mkv", "other.mkv"), "A file with no memory opens")
 	state(preferred, [AUDIO[0]], [SUBS[0]])
 	check(preferred.audio_track_id == 1 and preferred.subtitles.requested_track == 7, "With no Chinese track the second language starts")
@@ -232,7 +232,7 @@ func _run() -> void:
 	# The first report can reveal HDR and the tracks together. It reopens the file
 	# before the usual track selection pass, just as on Space Pro.
 	var embedded := [{"id": 1, "title": "中文（简体）", "language": "zh", "codec": "subrip", "external": false}]
-	preferred.track_languages = ["zh"]
+	preferred.track_preferences = {"audio_language":"zh", "subtitle_language":"zh"}
 	preferred.set_hdr_to_sdr("on")
 	preferred.open_local("smb://server/share/hdr.mkv", "hdr.mkv")
 	var layer_id: int = preferred.media.session_id
@@ -268,11 +268,39 @@ func _run() -> void:
 	preferred_host.subtitle_ok = true
 	state(preferred, [], with_sidecar)
 	check(preferred.subtitles.requested_track == 1, "The same preferred track is retried when the bridge is ready")
-	preferred.track_languages = []
+	preferred.track_preferences = {}
 	check(preferred.open_local("smb://server/share/fourth.mkv", "fourth.mkv"), "A file opens with no preference set")
 	var before := preferred_host.calls.size()
 	state(preferred, AUDIO, [SUBS[0], SUBS[2]])
 	check(not preferred_host.calls.slice(before).any(func(c): return c[0] == "audio" and c[2] > 0), "No preference leaves the video's own audio track")
+	var ui := preload("res://scripts/i18n.gd")
+	ui.use("zh")
+	var voices := [{"id":1, "language":"zh", "codec":"aac"}, {"id":2, "language":"jpn", "codec":"aac", "original":true, "commentary":true}, {"id":3, "language":"jpn", "codec":"aac", "original":true}]
+	var captions := [{"id":1, "language":"zh-Hant", "codec":"subrip"}, {"id":2, "language":"eng", "codec":"subrip"}, {"id":3, "language":"zh-Hans", "codec":"subrip"}]
+	preferred.open_local("smb://server/share/chinese.mkv", "chinese.mkv")
+	state(preferred, [voices[0]], captions)
+	check(preferred.audio_track_id == -1 and preferred.subtitles.requested_track == 3, "A Chinese show automatically gets embedded Chinese captions, even with Chinese audio")
+	preferred.track_preferences = {"audio_language":"original", "subtitle_language":"zh"}
+	state(preferred, voices, captions)
+	check(preferred.audio_track_id == -1, "Updating the preference does not change a playing movie")
+	preferred.open_local("smb://server/share/dub.mkv", "dub.mkv")
+	state(preferred, voices, captions)
+	check(preferred.audio_track_id == 3 and preferred.subtitles.requested_track == 3, "Japanese original and Simplified Chinese subtitles can start together")
+	preferred.select_audio_track(1); preferred.set_subtitle_track(0)
+	preferred.open_local("smb://server/share/dub.mkv", "dub.mkv")
+	state(preferred, voices, captions)
+	check(preferred.audio_track_id == 1 and preferred.subtitles.requested_track == 0, "A manual dub and Off still win on reopen")
+	preferred.open_local("smb://server/share/unmarked.mkv", "unmarked.mkv")
+	state(preferred, voices.slice(0, 2), captions)
+	check(preferred.audio_track_id == -1 and preferred.subtitles.requested_track == 3, "Unmarked originals leave audio at the video default")
+	preferred.track_preferences = {"audio_language":"fr", "audio_language_second":"ja", "subtitle_language":"ko", "subtitle_language_second":"en"}
+	preferred.open_local("smb://server/share/fallback.mkv", "fallback.mkv")
+	state(preferred, voices, captions)
+	check(preferred.audio_track_id == 3 and preferred.subtitles.requested_track == 2, "Audio and subtitle fallback orders are independent")
+	preferred.set_subtitle_auto_load(false)
+	preferred.open_local("smb://server/share/no-captions.mkv", "no-captions.mkv")
+	state(preferred, voices, captions)
+	check(preferred.audio_track_id == 3 and preferred.subtitles.requested_track == 0, "Disabling automatic captions keeps audio preferences")
 	preferred.queue_free(); await process_frame
 	print("File track preferences: %d checks, %d failures" % [checks, failures.size()])
 	var report := FileAccess.open(directory.path_join("verification.json"), FileAccess.WRITE)

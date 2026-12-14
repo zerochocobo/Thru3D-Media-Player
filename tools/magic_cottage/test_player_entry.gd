@@ -96,6 +96,9 @@ func _run() -> void:
 	var stored:=ConfigFile.new()
 	stored.load(main.settings_path)
 	check(stored.has_section_key("magic_cottage","pose") and is_equal_approx(stored.get_value("magic_cottage","rotation"),90.),"Gesture saved to cottage preferences")
+	for posture in ["recline", "lie", "sit"]:
+		main._on_session_control("seat_"+posture)
+		check(w.film_pose.is_equal_approx(custom) and main.video.panel.global_transform.is_equal_approx(w.room.global_transform * custom), "Seat changes preserve the moved and rotated film: "+posture)
 	main.settings.set_value("screen","default_view",Vector2(2.1,.8))
 	main._recenter()
 	check(w.film_pose.is_equal_approx(custom),"Recentering follows the room without applying ordinary screen defaults")
@@ -277,12 +280,12 @@ func _test_arch_reset_and_corners() -> void:
 		if id == "scholar_studio":
 			main.scenery_menu.view = "adjust"
 			main.scenery_menu.refresh()
-			for pair in [["attic_weather","storm"],["attic_time","dawn"],["attic_volume",35]]:
+			for pair in [["attic_weather","storm"],["attic_time","dawn"],["attic_volume",35],["attic_screen_light",false]]:
 				main.scenery_menu._choice_changed(pair[0],pair[1])
 			var local := ConfigFile.new()
 			local.load(main.settings_path)
 			var opts := preload("res://environments/magic_cottage/vistas/conditions.gd").options(local,id)
-			check(opts.time=="dawn" and opts.weather=="storm" and opts.volume==35.,"Room settings arrive on disk via picker")
+			check(opts.time=="dawn" and opts.weather=="storm" and opts.volume==35. and not opts.screen_light and not w.vista.screen_enabled,"Room settings arrive on disk via picker")
 			check(w.vista.weather_mode=="storm" and w.vista.mode=="dawn" and is_equal_approx(w.vista.audio.volume,.35),"Live changes reach the study")
 			check(w.movie and not w.vista.keepsakes.visible and not w.vista.audio._enabled,"An active film keeps the new props and ambience asleep")
 			check(film.opening > 3.806 and is_equal_approx(film.front_depth(film.HOME.origin, Vector3(3.806, 1.75, 0)), film.WALL_STOP),

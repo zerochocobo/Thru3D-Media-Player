@@ -109,6 +109,39 @@ class DlnaLibraryTest {
         assertFalse(rows.getJSONObject(1).has("cover"))
     }
 
+    @Test fun standaloneMultichannelTracksUseAudioSuffixesOnlyForKnownMimeTypes() {
+        for ((type, extension) in mapOf("opus" to "opus", "matroska" to "mka", "ac3" to "ac3", "eac3" to "eac3")) {
+            for (prefix in listOf("", "x-")) {
+                val tracks = DlnaClient.didl(xml("""
+                    <item id="a"><dc:title>Concert</dc:title><res protocolInfo="http-get:*:audio/$prefix$type:*">/stream/42</res></item>
+                    <item id="b"><dc:title>Encore</dc:title><res protocolInfo="http-get:*:application/octet-stream:*">/encore.$extension</res></item>
+                """), "http://nas:8200/description.xml")
+                assertEquals(2, tracks.length())
+                assertEquals("audio", tracks.getJSONObject(0).getString("kind"))
+                assertEquals("Concert.$extension", tracks.getJSONObject(0).getString("audio_import_title"))
+                assertEquals("Encore.$extension", tracks.getJSONObject(1).getString("title"))
+            }
+        }
+    }
+
+    @Test fun musicImportUsesAnHttpResourceAndKeepsTheServerTitleSeparateFromTheFileName() {
+        val entries = DlnaClient.didl(xml("""
+            <item id="a"><dc:title>Birdsong</dc:title><class>object.item.audioItem.musicTrack</class>
+                <res protocolInfo="http-get:*:audio/flac:*">file:///music.flac</res>
+                <res protocolInfo="http-get:*:audio/FLAC;rate=48000:*">/stream/42?key=123</res></item>
+            <item id="b"><dc:title>Unknown</dc:title><res protocolInfo="http-get:*:audio/unknown:*">/stream/43</res></item>
+            <item id="c"><dc:title>Unavailable</dc:title><res protocolInfo="http-get:*:audio/wav:*">content://music/44</res></item>
+            <item id="d"><dc:title>Mix #1.FLAC</dc:title><res protocolInfo="http-get:*:audio/flac:*">/stream/45</res></item>
+        """), "http://nas:8200/description.xml")
+        assertEquals(3, entries.length())
+        assertEquals("Birdsong", entries.getJSONObject(0).getString("title"))
+        assertEquals("Birdsong.flac", entries.getJSONObject(0).getString("audio_import_title"))
+        assertEquals("http://nas:8200/stream/42?key=123", entries.getJSONObject(0).getString("uri"))
+        assertFalse(entries.getJSONObject(1).has("audio_import_title"))
+        assertEquals("Mix #1.FLAC", entries.getJSONObject(2).getString("title"))
+        assertFalse(entries.getJSONObject(2).has("audio_import_title"))
+    }
+
     @Test fun audioSamplesUseAudioResourcesInsteadOfAlbumArtOrVideoPreviews() {
         val entries = DlnaClient.didl(xml("""<item id="a"><dc:title>Sample</dc:title><class>object.item.audioItem.musicTrack</class>
             <res protocolInfo="http-get:*:image/jpeg:*">http://nas:8200/cover.jpg</res>

@@ -4,7 +4,7 @@ func build(id: String,_glow) -> void:
 	if id == "snow_cabin": _stag()
 	else: _squirrel()
 
-func _stag() -> void:
+func _stag(juvenile := false) -> void:
 	var fur := Color("ad6a49")
 	var chest := Color("784236")
 	var cream := Color("f2d7ab")
@@ -47,6 +47,7 @@ func _stag() -> void:
 		var ear := Vector3(.644,1.79,.194*side)
 		oval(ear,Vector3(.051,.078,.164),fur,8,4,Basis(X,-side*.52))
 		oval(ear+X*.032,Vector3(.025,.054,.135),cream,6,4,Basis(X,-side*.52))
+		if juvenile: continue
 		var a := Vector3(.747,1.794,side*.081)
 		for i in 5:
 			var b := a+Vector3(.035-.116*sin(i*.78),.157-.06*sin(i*.92),(.065+.025*sin(i))*side)

@@ -418,6 +418,7 @@ internal class MediaSources(
     /** Reading mode makes a seekable local copy of a book from a stream. */
     fun bookSource(uri: String, cancellation: CloudCancellation): PdfNetworkSource {
         return when (android.net.Uri.parse(uri).scheme) {
+            "medialib" -> KomgaReading.epub(context() ?: error("BOOK_UNAVAILABLE"), uri, cancellation)
             "usb", "smb", "cloud" -> pdfSource(uri, cancellation, JSONObject())
             "dlna", "http", "https" -> {
                 val address = if (uri.startsWith("dlna://")) dlna.playable(uri) else uri

@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <string>
 #include "live/live_capture.h"
+#include "audio_layout_state.h"
+#include "audio_output_policy.h"
 
 void quest_mpv_initialize_android(JNIEnv*, jobject);
 namespace {
@@ -14,6 +16,8 @@ struct Audio {
     bool loaded = false, ended = false, failed = false;
     uint64_t capture_owner = 0;
     double duration = 0, position = 0;
+    quest::audio::LayoutState layouts;
+    std::string format_fields;
     ~Audio() { quest::live::source_closing(capture_owner); if (core) mpv_terminate_destroy(core); quest::live::source_close(capture_owner); }
 };
 void check(int value) { if (value < 0) throw std::runtime_error("Audio decoder unavailable"); }
@@ -22,14 +26,61 @@ double number(mpv_handle* core, const char* key, double fallback = 0) {
     if (mpv_get_property(core, key, MPV_FORMAT_DOUBLE, &result) < 0 || !std::isfinite(result)) return fallback;
     return result;
 }
-std::string quoted_property(mpv_handle* core, const char* key) {
+std::string property(mpv_handle* core, const char* key) {
     char* raw = mpv_get_property_string(core, key);
-    std::string value = "\"";
-    if (raw) for (const unsigned char c : std::string(raw)) {
-        if (c == '"' || c == '\\') value += '\\';
-        if (c >= 32) value += static_cast<char>(c);
+    std::string value = raw ? raw : "";
+    mpv_free(raw); return value;
+}
+// Read a layout and its count atomically. The output may open between two
+// property reads during the first audio reconfiguration.
+struct Params {
+    std::string layout;
+    int count = 0, rate = 0;
+    Params(mpv_handle* core, const char* name) {
+        mpv_node node{};
+        if (mpv_get_property(core, name, MPV_FORMAT_NODE, &node) < 0) return;
+        if (node.format == MPV_FORMAT_NODE_MAP) {
+            for (int i = 0; i < node.u.list->num; ++i) {
+                const std::string_view key = node.u.list->keys[i];
+                const auto& item = node.u.list->values[i];
+                if (key == "channels" && item.format == MPV_FORMAT_STRING) layout = item.u.string;
+                if (key == "channel-count" && item.format == MPV_FORMAT_INT64) count = int(item.u.int64);
+                if (key == "samplerate" && item.format == MPV_FORMAT_INT64) rate = int(item.u.int64);
+            }
+        }
+        mpv_free_node_contents(&node);
     }
-    mpv_free(raw); return value + '"';
+};
+// Called on format changes, not on each 40 ms position poll. Validation,
+// previews, directory playback and the music queue use the same bridge.
+void update_format(Audio& audio) {
+    auto* core = audio.core;
+    const int id = quest::audio::Layout::number(property(core, "current-tracks/audio/id"));
+    const auto* decoded = audio.layouts.track(id);
+    const auto* failure = audio.layouts.failure(id);
+    if (failure) audio.failed = true;
+    const Params source(core, "audio-params"), output(core, "audio-out-params");
+    if (!failure && (source.rate <= 0 || source.count <= 0 || output.count <= 0 || output.layout.empty())) return;
+    const auto input = quest::audio::input_layout(decoded, source.layout,
+        property(core, "current-tracks/audio/thru-order"), property(core, "current-tracks/audio/demux-channels"));
+    const auto codec = property(core, "audio-codec-name");
+    // A demuxed track alone cannot prove that a playable audio frame reached the AO.
+    if (!audio.loaded && !failure) {
+        // Seeking at an Ogg page boundary without preroll can make Vorbis
+        // timestamps jump backwards even after an exact seek has completed.
+        if (codec == "vorbis" && property(core, "file-format") == "ogg")
+            mpv_set_property_string(core, "hr-seek-demuxer-offset", "1");
+        audio.loaded = true;
+    }
+    if (audio.ended && !audio.format_fields.empty() && !failure) return;
+    audio.format_fields = ",\"codec\":" + quest::json_quote(codec) +
+        ",\"channels\":" + quest::json_quote(output.layout) + // existing probe and diagnostics
+        ",\"sample_rate\":" + std::to_string(source.rate) +
+        ",\"input_channels\":" + std::to_string(source.count) +
+        ",\"output_channels\":" + std::to_string(output.count) +
+        ",\"input_layout\":" + quest::json_quote(input) +
+        ",\"layout_status\":" + quest::json_quote(decoded ? decoded->status : "") +
+        ",\"audio_failure\":" + audio.layouts.failure_json(id);
 }
 }
 extern "C" JNIEXPORT jlong JNICALL
@@ -41,7 +92,8 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_open(JNIEnv* env, jcla
         auto option = [&](const char* name, const char* value) { check(mpv_set_option_string(audio->core, name, value)); };
         option("config", "no"); option("load-scripts", "no"); option("terminal", "no");
         option("vid", "no"); option("sid", "no"); option("audio-display", "no");
-        option("audio-channels", "stereo"); option("audio-spdif", "");
+        quest::audio::stereo_output(option);
+        option("audio-spdif", "");
         option("ao", probe ? "null" : "aaudio"); option("volume", "0");
         option("pause", "yes"); option("idle", "yes"); option("keep-open", "no");
         option("cache", "no"); option("demuxer-max-bytes", "4MiB");
@@ -53,6 +105,7 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_open(JNIEnv* env, jcla
             const std::string ca_path(ca); env->ReleaseStringUTFChars(tls_ca_file, ca);
             if (!ca_path.empty()) option("tls-ca-file", ca_path.c_str());
         }
+        check(mpv_request_log_messages(audio->core, "info"));
         check(mpv_initialize(audio->core));
         audio->capture_owner = quest::live::source_open(audio->core);
         const char* raw = env->GetStringUTFChars(path, nullptr);
@@ -67,26 +120,35 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_status(JNIEnv* env, jclass, jlong handle) {
     auto* audio = reinterpret_cast<Audio*>(handle);
     if (!audio) return env->NewStringUTF("{\"state\":\"failed\"}");
+    bool refresh = false;
     for (int i = 0; i < 64; ++i) {
         const auto* event = mpv_wait_event(audio->core, 0);
         if (!event || event->event_id == MPV_EVENT_NONE) break;
-        // AUDIO_RECONFIG confirms decoded audio, rather than accepting a file extension.
-        if (event->event_id == MPV_EVENT_AUDIO_RECONFIG && number(audio->core, "audio-params/samplerate") > 0) audio->loaded = true;
+        if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) refresh = true;
+        if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
+            const auto* log = static_cast<const mpv_event_log_message*>(event->data);
+            if (audio->layouts.observe(log->prefix, log->text)) refresh = true;
+        }
         if (event->event_id == MPV_EVENT_END_FILE) {
             const auto* end = static_cast<const mpv_event_end_file*>(event->data);
             audio->ended = end->reason == MPV_END_FILE_REASON_EOF;
-            audio->failed = !audio->ended || !audio->loaded || end->error < 0;
+            audio->failed |= !audio->ended || !audio->loaded || end->error < 0;
         }
     }
+    if (refresh) update_format(*audio);
     audio->duration = number(audio->core, "duration", audio->duration);
     audio->position = number(audio->core, "time-pos", audio->position);
+    // On natural EOF mpv can close the AO while the last status read waits
+    // for queued samples to play. time-pos is then unavailable and would leave
+    // the progress bar parked at the beginning of the final output buffer.
+    if (audio->ended && !audio->failed && audio->duration > 0)
+        audio->position = audio->duration;
     int seekable = 0;
     mpv_get_property(audio->core, "seekable", MPV_FORMAT_FLAG, &seekable);
     const auto state = audio->failed ? "failed" : audio->ended ? "ended" : audio->loaded ? "ready" : "loading";
     std::string json = "{\"state\":\"" + std::string(state) + "\",\"position\":" + std::to_string(audio->position) +
-        ",\"duration\":" + std::to_string(audio->duration) + ",\"seekable\":" + (seekable ? "true" : "false") + ",\"codec\":" + quoted_property(audio->core, "audio-codec-name") +
-        ",\"channels\":" + quoted_property(audio->core, "audio-out-params/channels") +
-        ",\"sample_rate\":" + std::to_string(number(audio->core, "audio-params/samplerate")) + "}";
+        ",\"duration\":" + std::to_string(audio->duration) + ",\"seekable\":" + (seekable ? "true" : "false") +
+        audio->format_fields + "}";
     return env->NewStringUTF(json.c_str());
 }
 extern "C" JNIEXPORT jboolean JNICALL

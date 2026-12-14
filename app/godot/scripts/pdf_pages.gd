@@ -1,6 +1,10 @@
 extends RefCounted
 ## Document pages share the image UI but never persist session capabilities.
+static func komga(uri: String) -> bool:
+	return uri.begins_with("medialib://") and uri.get_slice("/",3) == "book" and uri.ends_with(".pages")
+
 static func named(uri: String, title: String = "") -> bool:
+	if komga(uri): return true
 	return title.get_extension().to_lower() == "pdf" or preload("res://scripts/media_uri.gd").filename(uri).get_extension().to_lower() == "pdf"
 
 static func page(uri: String) -> bool: return uri.begins_with("pdfpage://")

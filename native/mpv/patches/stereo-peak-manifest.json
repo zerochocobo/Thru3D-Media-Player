@@ -1,0 +1,13 @@
+{
+  "purpose": "Linked peak protection after stereo downmix and before output quantization",
+  "base_files_sha256": {
+    "filters/f_swresample.c": "0e18a459c7278bc75f69cd197705725e819b5b454aaea8848be177d2b835f479",
+    "filters/f_swresample.h": "01a4d833e1a01ed7a7fa16d89cc13dae064bee37149569722cade4d2011ddcfa"
+  },
+  "patched_files_sha256": {
+    "filters/f_swresample.c": "b798b2e0960aa34c488119347a17ca8c743be540f7be319062c148818a0e85ff",
+    "filters/f_swresample.h": "2e51ea1b8855e239304c872af6ce795f591a7119602f50ab765b77fc82b07b5d",
+    "filters/quest_stereo_peak.h": "edff414b7b9e1a1221149a6ebd2e6e93008bb4cecdd59360de2c8ee465856cf4"
+  },
+  "patch_sha256": "65e1b070d3c5802ccc258c585c1eb82a6041bc6dd1e8b7db46b066a96b6e3bd4"
+}

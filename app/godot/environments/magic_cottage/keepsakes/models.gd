@@ -1,6 +1,35 @@
 extends "turnery.gd"
 
 var hits := {}
+var contacts: Array[Vector4] = []
+
+func shadow(p: Vector3, radius: float, slot := 0) -> void:
+	contacts.append(Vector4(p.x,p.z,radius,slot))
+
+# Bake soft contact weights directly into the wood. A negative focus tag
+# identifies the pose which lifts off the tray, zero means stationary.
+func tabletop(wood: Color, timber: bool) -> void:
+	var nx := 24 if high else 16
+	var nz := 14 if high else 10
+	for j in nz+1:
+		for i in nx+1:
+			var p := Vector3(.448*(float(i)/nx-.5),0,.254*(float(j)/nz-.5))
+			var shade := 0.
+			var slot := 0
+			for c in contacts:
+				var d := Vector2(p.x-c.x,p.z-c.y).length()/c.z
+				var weight := .57*(1.-smoothstep(.36,1.28,d))
+				if weight>shade:
+					shade = weight
+					slot = int(c.w)
+			var grain := .036*sin(j*2.4+.46*sin(i*.44+j)) if timber else 0.
+			part(0,-slot)
+			point(p,wood.darkened(grain+(.0 if slot else shade)))
+			var k := points.size()-1
+			if slot:
+				colors[k] = Color(colors[k],shade)
+			if i and j: face(k-nx-2,k-nx-1,k,k-1)
+	part(0)
 const STROKES := [
 	[Vector3(-.081,.01,-.063),Vector3(-.082,.01,.037)],
 	[Vector3(-.143,.01,-.018),Vector3(-.14,.01,.049)],
@@ -46,9 +75,11 @@ func build(id: String, detailed: bool) -> ArrayMesh:
 		box(top+X*.097,Vector3(.305,.019,.037),wood.darkened(.19))
 	box(Vector3(0,-.023,0),Vector3(.445,.036,.252),wood.darkened(.4))
 	box(Vector3(0,-.009,0),Vector3(.451,.006,.256),GOLD)
-	box(Vector3(0,-.003,0),Vector3(.448,.006,.254),wood)
+	# Recess the backing so the shaded top is the only surface at y=0.
+	box(Vector3(0,-.0035,0),Vector3(.448,.005,.254),wood)
 	box(Vector3(0,-.032,.126),Vector3(.44,.002,.001),COPPER)
-	if id not in ["city_loft","starship","crystal_cave","deep_sea"]:
+	var timber := id not in ["city_loft","starship","crystal_cave","deep_sea"]
+	if timber:
 		for i in (26 if high else 12):
 			var p := Vector3(-.155+.028*sin(2.5*i),.0001,-.105+.208*fmod(.616317*i,1.))
 			var q := p+Vector3(.147+.095*sin(3.4*i),0,.002*sin(i))
@@ -74,13 +105,24 @@ func build(id: String, detailed: bool) -> ArrayMesh:
 		"captains_cabin": wheel()
 		"sun_temple": lyre()
 		"city_loft": vinyl()
+	tabletop(wood,timber)
 	return mesh()
 
 func scholar() -> void:
 	var p := X*-.083
 	target("ink",p+UP*.027,.113)
 	part(0,1)
-	box(p+UP*.005,Vector3(.163,.005,.213),BONE)
+	box(p+UP*.004,Vector3(.163,.005,.21),BONE.darkened(.19))
+	# Keep the writing area planar. Only the selvages curl into the rollers.
+	for j in 12:
+		var a := float(j)/6.-1.
+		var b := a+1./6.
+		var v := p+Z*(a*.098)+UP*(.0075+.009*pow(absf(a),12.))
+		var w := p+Z*(b*.098)+UP*(.0075+.009*pow(absf(b),12.))
+		quad(v-X*.081,v+X*.081,w+X*.081,w-X*.081,BONE.darkened(.19*pow(absf(a),7.)),BONE.darkened(.19*pow(absf(b),7.)))
+	for j in (46 if high else 17):
+		var a := p+Vector3(.068*sin(2.4*j),.0078,.072*sin(j*.71))
+		quad(a,a+Z*.0006,a+X*.009+Z*.001,a+X*.012,BONE.darkened(.09),BONE)
 	for side: float in [-1.,1.]:
 		var end := p+Z*.102*side+UP*.011
 		rod(end-X*.096,end+X*.096,.009,GOLD,10)
@@ -96,7 +138,20 @@ func scholar() -> void:
 	rod(NIB+UP*.169,NIB+UP*.2,.006,RED)
 	for i in STROKES.size():
 		part(4+i,1)
-		rod(STROKES[i][0],STROKES[i][1],.005,INK,6,.0027)
+		# The same timed gesture, with pressure, a dry edge and a lifted finish.
+		var start: Vector3 = STROKES[i][0]
+		var axis: Vector3 = STROKES[i][1]-start
+		var normal := axis.cross(UP).normalized()
+		for j in 9:
+			var t := float(j)/9.
+			var end := t+1./9.
+			var a := start+axis*t+normal*(.0013*sin(4.*t+i))
+			var b := start+axis*end+normal*(.0013*sin(4.*end+i))
+			var ra := normal*(.0037+.0011*cos(t*5.+i))
+			var rb := normal*(.0037+.0011*cos(end*5.+i))
+			if j==8: rb *= .61
+			quad(a-ra,a+ra,b+rb,b-rb,INK,INK.lightened(.055 if j>=6 else .006))
+			if high: quad(a+ra*1.16,a+ra*1.32,b+rb*1.28,b+rb*1.18,INK.lightened(.28),INK.lightened(.49))
 	# Unused nib segments collapse to a point. Handwriting never rebuilds the mesh.
 	for i in 48:
 		part(16+i,1)
@@ -113,6 +168,8 @@ func scholar() -> void:
 		oval(q,Vector3(.008,.006,.006),GOLD if i%3 else BONE,Basis(UP,a),6)
 
 func lodge() -> void:
+	shadow(X*-.102,.099)
+	gloss = .055
 	var p := Vector3(-.102,.063,0)
 	target("log",p,.105)
 	for i in 3:
@@ -122,12 +179,17 @@ func lodge() -> void:
 		rod(q-u,q+u,.034,WOOD if i else COPPER,12)
 		for s: float in [-1.,1.]:
 			rod(q+u*s,q+u*s*1.03,.029,GILT,10)
-			hoop(q+u*s*1.034,.017,.002,COPPER,along(u),12)
+			var cut := q+u*s*1.034
+			hoop(cut,.017,.0013,COPPER,along(u),12)
+			if high:
+				hoop(cut+UP*.002,.008,.001,WOOD,along(u),10)
+				rod(cut+UP*.026,cut+UP*.012+Z*.005,.0016,DARK,5,.0003)
 		for j in 4:
 			var bark := q+Vector3(0,sin(.91*j),cos(.91*j))*.034
 			rod(bark-u*(.89-.14*sin(j+i)),bark+u*(.56+.28*sin(2*j+i)),.002,Color("603220"),5,.0008)
 	part(0)
-	shadow(PALM-UP*PALM.y,.071)
+	gloss = .64
+	shadow(PALM-UP*PALM.y,.071,2)
 	target("coffee",PALM,.085)
 	var mug := PALM-UP*PALM.y
 	turn(mug,[[.001,.049,DARK],[.01,.056,RED],[.095,.059,RED],[.098,.061,BONE],[.106,.061,BONE],[.106,.055,BONE],[.093,.054,WOOD],[.093,0.,DARK]],22)
@@ -144,7 +206,8 @@ func lodge() -> void:
 		part(2,2)
 
 func tea() -> void:
-	shadow(POT-UP*.045,.076)
+	gloss = .56
+	shadow(POT-UP*.045,.076,1)
 	target("tea",POT,.096)
 	turn(POT,[[-.044,.036,DARK],[-.031,.062,TEAL],[.008,.071,ICE],[.027,.061,TEAL],[.035,.042,GOLD],[.041,.045,TEAL],[.05,.016,ICE],[.05,0.,TEAL]],20)
 	oval(POT+UP*.055,Vector3.ONE*.011,GOLD)
@@ -216,6 +279,7 @@ func stars() -> void:
 		box(LEVER+Vector3(.015*i-.023,.010,.055),Vector3(.009,.002,.014),GOLD)
 
 func port() -> void:
+	for i in 3: shadow(X*((i-1)*.097),.089)
 	# A miniature repeater of the salon window, with a moving reef fish.
 	var p := HUB-Z*.027
 	var axis := Basis(X,-.24)*FACE
@@ -294,6 +358,7 @@ func bird() -> void:
 		rod(p+Vector3(0,.065,-.042),p+Vector3((i-1)*.02,.037,-.158),.012,BLUE if i==1 else INK,7,.006)
 
 func cave() -> void:
+	for i in 3: shadow(X*((i-1)*.138),.076,1+i)
 	for i in 3:
 		var p := Vector3((i-1)*.138,.004,0)
 		var h := [ .16,.258,.196 ][i] as float
@@ -326,7 +391,7 @@ func cave() -> void:
 const LAMP := Vector3(-.102,0,0)
 const COAL := Vector3(.115,0,.011)
 func lantern() -> void:
-	shadow(LAMP,.09)
+	shadow(LAMP,.09,1)
 	target("lantern",LAMP+UP*.116,.108)
 	turn(LAMP,[[.001,.068,DARK],[.012,.081,GOLD],[.019,.07,COPPER],[.031,.052,GOLD],
 		[.053,.062,WOOD],[.18,.062,GOLD],[.194,.081,COPPER],[.202,.079,GILT],
@@ -359,6 +424,7 @@ func lantern() -> void:
 		oval(COAL+UP*.079,Vector3(.002,.005,.002),GILT,Basis.IDENTITY,6)
 
 func wheel() -> void:
+	shadow(Vector3.ZERO,.128)
 	box(Vector3(0,.017,0),Vector3(.205,.034,.147),COPPER)
 	turn(Vector3(0,.033,-.041),[[0.,.06,WOOD],[.021,.066,GOLD],[.034,.049,WOOD],
 		[.043,.038,DARK],[.121,.024,COPPER],[.169,.037,GOLD],[.169,0.,GOLD]],14)
@@ -382,6 +448,7 @@ func wheel() -> void:
 
 const STRINGS := 7
 func lyre() -> void:
+	for i in 3: shadow(X*((i-1)*.096),.086)
 	box(Vector3(0,.012,0),Vector3(.311,.024,.126),BLUE)
 	box(Vector3(0,.026,0),Vector3(.302,.007,.132),GOLD)
 	oval(Vector3(0,.057,0),Vector3(.15,.048,.046),COPPER,Basis.IDENTITY,18)
@@ -412,7 +479,7 @@ func vinyl() -> void:
 	box(Vector3(0,.02,0),Vector3(.398,.04,.237),WOOD)
 	box(Vector3(0,.04,0),Vector3(.389,.006,.231),COPPER)
 	box(Vector3(0,.045,0),Vector3(.378,.006,.223),Color("403946"))
-	shadow(DISC-UP*.009,.109)
+	shadow(Vector3.ZERO,.204)
 	rod(DISC-UP*.008,DISC,.105,Color("82909e"),32)
 	target("record",UP*.067,.184)
 	turn(DISC,[[0.,.103,DARK],[.005,.104,INK],[.005,.09,Color("374053")],[.005,.064,DARK],

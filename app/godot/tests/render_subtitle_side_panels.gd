@@ -45,6 +45,7 @@ func run() -> void:
 			state.listening_status_caption = listening.status_caption(10.0)
 			state.listening_detail_caption = listening.detail_caption(10.0)
 			menu._subtitle_files_open = mode == "files"
+			menu._subtitle_section = menu.SUBTITLE_COLORS if mode.begins_with("appearance-pgs") else (menu.SUBTITLE_PLACEMENT if mode == "appearance-immersive" else menu.SUBTITLE_COMMON)
 			menu._set_subtitle_detail("" if mode in ["collapsed", "files"] else ("narration" if mode == "language" or mode.begins_with("narration") else ("appearance" if mode.begins_with("appearance") else "listening"))); menu.refresh()
 			if mode == "language": menu.choices.opened = "narration_language"; menu.refresh()
 			for entry in menu._buttons:
@@ -65,10 +66,10 @@ func run() -> void:
 	library._video_settings_expanded["subtitles"] = true
 	for language in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(language)
-		for group in ["", "listening", "narration", "appearance"]:
+		for group in ["", "listening", "narration", "appearance", "stereo", "vr"]:
 			library._subtitle_settings_expanded = group; library.scroll = 4; library.refresh()
 			await shot(viewport, output.path_join(language + "-global-" + ("collapsed" if group.is_empty() else group) + ".png"))
-			if group == "appearance":
+			if group in ["appearance", "vr", "stereo"]:
 				library._set_scroll(library._max_scroll())
 				await shot(viewport, output.path_join(language + "-global-appearance-bottom.png"))
 	library.free(); viewport.queue_free(); await process_frame

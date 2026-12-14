@@ -76,17 +76,21 @@ static func shape_kind(mode: String) -> String:
 	var kind := "cylinder" if mode == "horizontal" else "equirect" if mode == "spherical" else ""
 	return kind if not kind.is_empty() and shape_supported(kind) else ""
 
+## Crop the Gecko raster before limiting the longer edge of each eye. The layer and the eye-buffer
+## page both take one side-by-side surface, so only the final width is doubled.
+static func pair_pixels(size: Vector2i, crop: Rect2, edge_limit: int) -> Vector2i:
+	var selected := Vector2(size) * crop.size
+	var limit := clampi(edge_limit, 512, 1920)
+	var scale := minf(1.0, float(limit) / maxf(selected.x, selected.y))
+	return Vector2i(maxi(16, roundi(selected.x * scale)) * 2, maxi(16, roundi(selected.y * scale)))
+
 func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Rect2(0, 0, 1, 1), edge_limit: int = 1536, matte: bool = false, enhance: bool = false) -> bool:
 	# The sharp QIYU display would not show it. Its pages are web_browser_page.gd's.
 	if QiyuController.sharp or not api or not provider or not api.is_running(): return false
 	id = window; pixels = size; source_pixels = size; session = api.get_session()
 	stereo = convert; source_crop = crop
 	alpha = matte
-	if stereo:
-		var selected := Vector2(size) * crop.size
-		var limit := clampi(edge_limit, 512, 1536)
-		var scale := minf(1.0, minf(float(limit) / selected.x, float(limit) / selected.y))
-		pixels = Vector2i(maxi(16, roundi(selected.x * scale)) * 2, maxi(16, roundi(selected.y * scale)))
+	if stereo: pixels = pair_pixels(size, crop, edge_limit)
 	surface = bridge.create(id, api.get_instance(), session, api.get_instance_proc_addr("xrGetInstanceProcAddr"), pixels.x, pixels.y)
 	if JavaClassWrapper.get_exception() or not surface: return false
 	if stereo:

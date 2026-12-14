@@ -3,11 +3,25 @@ extends Node3D
 const Conditions = preload("conditions.gd")
 var keepsakes := preload("../keepsakes/keepsakes.gd").new()
 var encounter := preload("../encounters/encounter.gd").new()
+var surprise := preload("../encounters/surprise.gd").new()
+var _visits := 0
+var _last_extra := 0
+var _hinted := false
+var _rain_memory := 0.
 var audio := preload("../ambience/room_audio.gd").new()
 var drift := MeshInstance3D.new()
 var particles := ShaderMaterial.new()
 var exterior: ShaderMaterial
 var surfaces: Array[ShaderMaterial]
+var receivers: Array[ShaderMaterial] = []
+const Sampler = preload("res://scripts/environments/cinema_film_light.gd")
+var sampler: Sampler
+var screen_enabled := true
+var _sample_age := 0.
+var _spill := Basis(Vector3.ZERO,Vector3.ZERO,Vector3.ZERO)
+var _screen_pose := Transform3D.IDENTITY
+var _screen_size := Vector2.ZERO
+var _session := -1
 var id: String
 var mode: String
 var weather_mode: String
@@ -48,6 +62,8 @@ func setup(style: String, high: bool, config: ConfigFile, relief: ShaderMaterial
 	audio.setup(id)
 	add_child(encounter)
 	encounter.setup(id,high)
+	add_child(surprise)
+	surprise.setup(id,high)
 	next_visit = rng.randf_range(8.,14.)
 	configure(config,true)
 
@@ -86,6 +102,8 @@ func _build_weather(high: bool) -> void:
 func configure(config: ConfigFile, initial := false) -> void:
 	var opts := Conditions.options(config,id)
 	audio.volume = opts.volume*.01
+	screen_enabled = opts.screen_light
+	if not screen_enabled: _reset_screen()
 	if mode != opts.time:
 		mode = opts.time
 		_phase_goal = Conditions.phase(mode)
@@ -137,13 +155,24 @@ func _apply() -> void:
 		if mat.resource_name == "landscape_motion":
 			mat.set_shader_parameter("sky_gain",sky)
 			mat.set_shader_parameter("weather",weather)
-		if mat.shader == preload("../motion/bounce.gdshader"): mat.set_shader_parameter("fill",fill)
+	var day := Vector3(.40,.25,.11)*phase.x+Vector3(.32,.266,.18)*sun+Vector3(.53,.25,.083)*phase.z
+	day *= (1.-weather*.76)*(1.-shade*.82)
+	if id in ["deep_sea","starship","crystal_cave"]: day = Vector3(.023,.09,.157)
+	var tint := (sky-Vector3.ONE)*.24+day*.19
+	if id=="snow_cabin": tint += Vector3(-.057,.032,.12)*weather
+	for mat in receivers:
+		mat.set_shader_parameter("fill",fill)
+		mat.set_shader_parameter("window_tint",tint)
+		if mat.resource_name != "indirect":
+			mat.set_shader_parameter("daylight",day)
+			mat.set_shader_parameter("solar_angle",.18+.41*(phase.x-phase.z))
 	light(last_light)
 
 func light(rgb: Vector3) -> void:
 	last_light = rgb
 	keepsakes.light(rgb*fill)
 	encounter.light(rgb*sky)
+	surprise.lighting = rgb*sky
 	particles.set_shader_parameter("room_light",rgb*sky)
 
 func _action(key: String, at: Vector3) -> void:
@@ -159,18 +188,107 @@ func _passage(value: Vector4) -> void:
 	exterior.set_shader_parameter("passage",value)
 	for mat in surfaces: mat.set_shader_parameter("passage",value)
 
+# The eye-buffer route would need another viewport. Ask the existing
+# compositor-layer sampler only while a flat film is actually playing.
+func update_screen(delta: float, video: Node, watching: bool, pose: Transform3D, size: Vector2) -> void:
+	if not _movie or not watching or not screen_enabled or video==null or video._binding==null or not video._binding.layer or video.media.last_pair.is_empty():
+		if sampler and sampler.enabled: _reset_screen()
+		return
+	var session := int(video.media.last_pair.get("session_id",-1))
+	if not sampler:
+		sampler = Sampler.new()
+		sampler.layer_only_interval_ms = 210 if _fine else 330
+		add_child(sampler)
+	elif session != _session: _reset_screen()
+	_session = session
+	sampler.set_enabled(true)
+	_sample_age += delta
+	if _sample_age<.05: return
+	var dt := _sample_age
+	_sample_age = 0.
+	sampler.update(dt,video,true,1.)
+	screen_light(sampler.colors,dt,pose,size)
+
+func screen_light(colors: Array, dt: float, pose := Transform3D(Basis.IDENTITY,Vector3(0,1.75,-4.725)), size := Vector2(4.5,2.55)) -> void:
+	if not _movie or not screen_enabled: return
+	var moved := not pose.is_equal_approx(_screen_pose) or not size.is_equal_approx(_screen_size)
+	var changed := moved
+	var alpha := 1.-exp(-maxf(dt,0.)*3.35)
+	var power := .29*clampf(size.x*size.y/11.475,.1,1.25)
+	for i in 3:
+		var c: Color = colors[i]
+		var rgb := Vector3(c.r,c.g,c.b)
+		var target := power*rgb/(.84+maxf(rgb.x,maxf(rgb.y,rgb.z)))
+		var next := _spill[i].lerp(target,alpha)
+		if _spill[i].distance_squared_to(next)>.00000016:
+			_spill[i] = next
+			changed = true
+	if not changed: return
+	_screen_pose = pose
+	_screen_size = size
+	for mat in receivers:
+		if moved:
+			mat.set_shader_parameter("panel_origin",pose.origin)
+			mat.set_shader_parameter("panel_axis",pose.basis.x.normalized()/maxf(size.x*.5,.4))
+		mat.set_shader_parameter("spill",_spill)
+
+func _reset_screen() -> void:
+	if sampler: sampler.set_enabled(false)
+	_sample_age = 0.
+	_session = -1
+	_spill = Basis(Vector3.ZERO,Vector3.ZERO,Vector3.ZERO)
+	for mat in receivers: mat.set_shader_parameter("spill",_spill)
+
+func _choose_visit() -> int:
+	if _visits==0: return 0
+	var dusk := phase.w+phase.z
+	if id=="scholar_studio" and _rain_memory>0. and weather<.43 and phase.w<.5 and _last_extra!=2:
+		_rain_memory = 0.
+		return 2
+	if rng.randf()>.42: return 0
+	var which := (3-_last_extra) if _last_extra else rng.randi_range(1,2)
+	if id=="scholar_studio" and which==2: which = 1
+	if id=="snow_cabin" and which==2 and phase.y>.68: which = 1
+	if id=="tree_house" and which==2 and dusk<.36: which = 1
+	if id=="desert_tent" and which==2 and (weather>.57 or dusk<.36): which = 1
+	return which if which!=_last_extra else 0
+
+func start_visit(which: int) -> void:
+	if _movie or seconds>=0.: return
+	var key := "" if which==0 else str(surprise.EVENTS[id][which-1])
+	surprise.start(key,encounter)
+	if which: _last_extra = which
+	elif _visits>0 and rng.randf()<.42: _last_extra = 0
+	_visits += 1
+	seconds = 0.
+	audio.event(key)
+
+func _windows(value: Vector2) -> void:
+	for mat in surfaces:
+		if mat.resource_name=="landscape_motion": mat.set_shader_parameter("offices",value)
+
+func _finish_visit() -> void:
+	if surprise.key=="windows": _windows(Vector2.ZERO)
+	if surprise.key in ["shafts","resonance"]:
+		for mat in receivers: mat.set_shader_parameter("miracle",0.)
+	seconds = -1.
+	_hinted = false
+	encounter.visible = false
+	surprise.visible = false
+	_passage(Vector4.ZERO)
+
 func quiet() -> void:
+	_reset_screen()
 	audio.quiet()
-	if seconds >= 0.:
-		seconds = -1.
+	if seconds >= 0. or _hinted:
+		_finish_visit()
 		next_visit = rng.randf_range(23.,57.)
-		encounter.visible = false
-		_passage(Vector4.ZERO)
 	response_age = -1.
 	_response(0.)
 
 func film(active: bool) -> void:
 	_movie = active
+	if not active: _reset_screen()
 	exterior.set_shader_parameter("fine",_fine and not active)
 	if active: quiet()
 	keepsakes.visible = not active
@@ -207,21 +325,25 @@ func tick(delta: float, clock: float, activity: float, audible: bool) -> bool:
 		response_age += delta
 		_response(smoothstep(0.,.23,response_age)*(1.-smoothstep(.47,1.,response_age/response_time)))
 		if response_age >= response_time: response_age = -1.
-	next_visit -= delta
-	if seconds < 0. and next_visit <= 0.:
-		seconds = 0.
-		encounter.visible = true
-		audio.event()
+	if id=="scholar_studio":
+		_rain_memory = 222. if weather>.56 else maxf(0.,_rain_memory-delta)
+	if seconds < 0.:
+		next_visit -= delta
+		if next_visit<=0.: start_visit(_choose_visit())
+		elif next_visit<1.42 and not _hinted:
+			_hinted = true
+			if audible: audio.hint(phase.w)
 	if seconds >= 0.:
 		seconds += delta
-		if seconds >= encounter.duration:
-			encounter.visible = false
-			seconds = -1.
+		if seconds >= surprise.duration:
+			_finish_visit()
 			next_visit = rng.randf_range(94.,212.)
-			_passage(Vector4.ZERO)
 		else:
-			encounter.sample(seconds)
-			var p := encounter.focus
-			_passage(Vector4(p.x,p.y,p.z,encounter.strength))
-	audio.tick(delta,audible,weather,phase.w,encounter.focus,encounter.strength if seconds>=0. else 0.)
+			surprise.sample(seconds,encounter,keepsakes)
+			var p := surprise.focus
+			_passage(Vector4(p.x,p.y,p.z,surprise.strength))
+			if surprise.key=="windows": _windows(Vector2(seconds/surprise.duration,surprise.strength))
+			if surprise.key in ["shafts","resonance"]:
+				for mat in receivers: mat.set_shader_parameter("miracle",surprise.strength)
+	audio.tick(delta,audible,weather,phase.w,surprise.focus,surprise.strength if seconds>=0. else 0.)
 	return changed

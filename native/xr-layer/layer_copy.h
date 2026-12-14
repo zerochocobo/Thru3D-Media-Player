@@ -8,29 +8,28 @@
 namespace layer_copy {
 /** The buffer as an external texture; each buffer is wrapped once and kept. 0 when that fails. */
 GLuint texture(AHardwareBuffer* buffer);
-/** Stops keeping [buffer]'s texture, before its owner releases the buffer. */
-void forget(AHardwareBuffer* buffer);
 /** A linked program, or 0 (the reason is logged). */
 GLuint linked(const char* vertex, const char* fragment);
-/** VideoLayerNative.blitBuffer's draw of one buffer over the current EGL surface. */
-bool blit(JNIEnv* env, AHardwareBuffer* buffer, jint width, jint height, jint buffer_width, jint buffer_height, jint out_width, jint out_height,
-          jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance,
-          jfloatArray plugin = nullptr, jlong frame = -1);
+/** Draw a complete GL_TEXTURE_2D from the copy context with the decoder path's picture settings. */
+bool blit_interpolated(JNIEnv* env, GLuint texture, jint width, jint height, jint out_width, jint out_height,
+                       jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade,
+                       jfloat denoise_step, jfloat denoise_tolerance);
 }
 
 namespace frame_interp {
 /** The layer copy's GL objects, before the copy thread's context goes. */
 void release();
 
-// 2D->3D's stereo pairs (both eyes side by side in one GL_RGBA8 texture), on Godot's render thread with
-// its context current; the GL state touched is put back.
+// MPV's tone-mapped frames or 2D->3D's stereo pairs (one or two eyes across a GL_RGBA8
+// texture), on Godot's render thread with its context current. The GL state touched is put back.
 /** Keeps a copy of the pair [texture] under [id] (the four pairs pushed last are kept) and estimates the
  * motion from the pair kept as [before_id] (-1: none) to it. False when this GL cannot interpolate. */
-bool pair_push(GLuint texture, int width, int height, jlong id, jlong before_id);
+bool pair_push(GLuint texture, int width, int height, jlong id, jlong before_id, int eyes);
 /** pair_push in parts, for a caller that draws the pair into its copy itself: the texture kept under
  * [id] (0: this GL cannot interpolate), then the motion once it is drawn; pair_forget drops a copy
  * that could not be drawn. */
-GLuint pair_slot(int width, int height, jlong id);
+GLuint pair_slot(int width, int height, jlong id, int eyes);
+int pair_eyes();
 bool pair_estimate(jlong id, jlong before_id);
 void pair_forget(jlong id);
 /** pair_picture drawn straight into [image], an sRGB texture of the pairs' size (a picture layer's). */

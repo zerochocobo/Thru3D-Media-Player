@@ -117,8 +117,8 @@ internal object RenderBridgeNative {
     @JvmStatic external fun textRegions(handle: Long, token: Long, regions: FloatArray, weights: FloatArray)
     @JvmStatic external fun releaseTextInput(handle: Long)
     @JvmStatic external fun warp(handle: Long, token: Long, shift: Float, convergence: Float): Int
-    /** 2D->3D edge stretching as a stereo pair (Adreno 7xx and newer); 0: shader parallax. */
-    @JvmStatic external fun stretch(handle: Long, token: Long, shift: Float, convergence: Float): Int
+    /** 2D->3D edge stretching as a stereo pair (Adreno 7xx+, optionally 650); 0: shader parallax. */
+    @JvmStatic external fun stretch(handle: Long, token: Long, shift: Float, convergence: Float, allow650: Boolean): Int
     /** The video stereo pair's size (both eyes); zero before the first pair. */
     @JvmStatic external fun warpSize(handle: Long): IntArray
     /** The playback's 2D->3D pair eye-width cap (2560, or 3840 for "4K full resolution"), from [token]'s frame on. */

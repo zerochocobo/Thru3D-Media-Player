@@ -244,8 +244,11 @@ func _run() -> void:
 		"reason": "sender_local_address", "stage": "reading", "http_status": 0})
 	check(Errors.message(sender_local) == Errors.REASONS.sender_local_address, "A sender-loopback playlist names the sender: " + Errors.message(sender_local))
 	check(Errors.report_category(sender_local) == "files_network", "A sender-loopback playlist files under reaching the media")
+	var no_audio := {"code": "MPV_AUDIO_UNAVAILABLE", "stage": "audio"}
+	check(Errors.report_category(no_audio) == "audio_subtitles" and Errors.message(no_audio) == "This audio track can't be played.", "Required audio failure stays separate from device output failure")
 	for locale in ["zh", "zh_Hant", "ja"]:
 		check(_translated(locale, Errors.REASONS.sender_local_address), "The sender-loopback message is translated: " + locale)
+		check(_translated(locale, Errors.STAGES.audio) and _translated(locale, "Audio track unavailable. Switched tracks."), "Audio stage and recovery are translated: " + locale)
 	check(Main.source_scheme("smb://user:pass@nas/a.mkv") == "smb" and Main.source_scheme("/storage/emulated/0/a.mkv") == "file"
 		and Main.source_scheme("HTTPS://x/y") == "https" and Main.source_scheme("") == "" and Main.source_scheme("a b://x") == "other", "Only the source's scheme is reported")
 	video.local_uri = "content://com.android.providers/document/1"
@@ -404,6 +407,20 @@ func _run() -> void:
 	video.media.playback = {"details": {"cache_duration": "106.406300", "cache_speed": "0"}}
 	video._check_playback_timeout(500)
 	check(not video._recover and str(video.media.error_report.get("code", "")) == "MPV_OUTPUT_TIMEOUT", "Buffered data without a picture stays an output timeout")
+	# 38 s in which the cloud drive never gave an address; nothing about the picture was tried.
+	var saved_uri: String = video.local_uri
+	video.local_uri = "cloud://1/film.mp4"; video._loading_status = {"remote": true, "phase": "connecting"}
+	video.media.begin(40); video._waiting_first = true; video._output_deadline_ms = 500; video.media.playback = {}; menu.dismiss()
+	video._check_playback_timeout(500)
+	check(not video._recover and str(video.media.error_report.get("code", "")) == "MPV_CLOUD_TIMEOUT"
+		and str(video.media.error_report.get("stage", "")) == "resolving", "A drive that never answered is not an output timeout: " + str(video.media.error_report))
+	check(I18n.t(video.media.error) == "网盘没有及时回应，请稍后重试。" and Errors.report_category(video.media.error_report, "MPV_CLOUD_TIMEOUT") == "files_network",
+		"It says so and files with the network failures: " + I18n.t(video.media.error))
+	video._loading_status = {"remote": true, "phase": "reading"}
+	video.media.begin(41); video._waiting_first = true; video._output_deadline_ms = 500; video.media.playback = {}; menu.dismiss()
+	video._check_playback_timeout(500)
+	check(str(video.media.error_report.get("code", "")) != "MPV_CLOUD_TIMEOUT", "Once the drive answered, a missing picture keeps its own report")
+	video.local_uri = saved_uri; video._loading_status = {}; video._recover = false
 	video.local_uri = "file:///sdcard/Movies/local.mp4"; video.media.begin(19); video._waiting_first = true; video._output_deadline_ms = 500
 	video.control.seek_absolute(5000); video.control.take_pending(); video.media.playback = stall_details; menu.dismiss()
 	video._check_playback_timeout(500)

@@ -13,6 +13,14 @@ const KEY := 2200
 const CAPTCHA := 2300
 const WEB := 2400
 const WEB_SCROLL := 2401
+const QUARK_SPEED_NOTICE := "Quark may limit non-SVIP speeds in third-party players, causing buffering. We recommend SVIP."
+# Public add and page-size menus. BitQiu and Mobile 139 stay out until headset sign-in works.
+const CLOUD_PROVIDERS := [
+	"115_open", "baidu", "aliyun_open",
+	"quark_open", "123_open", "onedrive",
+	"thunder", "guangya", "pikpak",
+	"webdav",
+]
 var menu: Node
 var view := ""
 var kind := ""
@@ -259,14 +267,15 @@ func rows() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if view == "choose":
 		if kind == "cloud":
-			for p in ["115_open", "baidu", "aliyun_open", "quark_open", "123_open", "onedrive", "thunder", "guangya", "pikpak", "webdav"]:
+			for p in CLOUD_PROVIDERS:
 				var row := {"title": provider_name(p), "icon": menu.Icons.provider(p), "account_provider": p}
 				if p == "thunder": row.tip = "Beta. Unofficial integration; may be unstable."
 				elif p == "pikpak": row.tip = "Beta. Free accounts can play about 5 GB per day in other apps."
+				elif p == "quark_open": row.tip = QUARK_SPEED_NOTICE
 				result.append(row)
 		else:
 			result.append({"title": I18n.t("Search local network"), "icon": "refresh", "account_discover": true})
-			for p in ["emby", "jellyfin", "plex", "stash", "xbvr", "fnos"]: result.append({"title": provider_name(p), "icon": menu.Icons.provider(p, "server"), "account_provider": p})
+			for p in ["emby", "jellyfin", "plex", "stash", "xbvr", "fnos", "komga"]: result.append({"title": provider_name(p), "icon": menu.Icons.provider(p, "server"), "account_provider": p})
 	elif view == "accounts":
 		for item in items: result.append({"title": str(item.name), "detail": provider_name(str(item.provider)), "icon": menu.Icons.provider(str(item.provider), "server" if kind == "server" else "cloud"), "account_edit": item})
 	elif view == "discover":
@@ -381,7 +390,7 @@ func _draw_server_choices() -> void:
 	menu._list = Node3D.new(); menu.add_child(menu._list); menu._decorations.append(menu._list); menu._bar_thumb = null
 	for i in range(1, menu.rows.size()):
 		var k := i - 1; var row: Dictionary = menu.rows[i]
-		menu._button(menu.ROW_BASE + i, str(row.title), Vector2(-0.17 + (k % 2) * 0.65, 0.24 - (k / 2) * 0.19), Vector2(0.60, 0.16), true, "", false, menu._list)
+		menu._button(menu.ROW_BASE + i, str(row.title), Vector2(-0.17 + (k % 2) * 0.65, 0.265 - (k / 2) * 0.157), Vector2(0.60, 0.144), true, "", false, menu._list)
 		var card: MeshInstance3D = menu._buttons.back().node
 		card.get_child(0).position.y = -0.048
 		menu._icon(str(row.icon), Vector3(0, 0.028, 0.004), 0.078, UiTheme.color("provider_ink"), card)
@@ -439,6 +448,11 @@ func draw() -> void:
 				if _editing_id(): menu._button(BASE + 6, I18n.t("Test and save"), Vector2(0.55 if compact else 0.3, actions), Vector2(0.4, 0.07), enabled)
 			elif kind == "server" or provider == "webdav": menu._button(BASE + 6, I18n.t("Test and save"), Vector2(0.3, actions), Vector2(0.4, 0.07), enabled, "", true)
 			else:
+				if provider == "quark_open":
+					var speed_note: Label3D = menu._label(I18n.t(QUARK_SPEED_NOTICE), Vector3(0.17, 0.29 if compact else 0.155, 0.004), menu.TEXT_BODY)
+					speed_note.modulate = UiTheme.color("warning")
+					speed_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					speed_note.width = 1.14 / speed_note.pixel_size
 				if provider == "thunder":
 					var note: Label3D = menu._label(I18n.t("Your username and password are used only for this sign-in and are not saved."), Vector3(0.17, 0.22 if compact else 0.069, 0.004), 16)
 					note.modulate = menu.MUTED
@@ -484,6 +498,7 @@ func _editing_id() -> bool: return bool(data.get("editing_account", false))
 func draw_fields(enabled: bool) -> void:
 	var names := {"name": "Name", "base": "Server address", "username": "Username", "password": "Password", "sms": "SMS code"}
 	if provider == "115": names.username = "115 account / phone number"
+	if provider == "komga": names.username = "Email (optional for API key)"; names.password = "Password or API key"
 	if provider == "stash": names.password = "API Key"
 	if provider == "plex": names.base = "Server address (optional)"
 	for i in fields.size():

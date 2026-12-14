@@ -46,6 +46,11 @@ def main():
                                       str(BUILDER/'prefix/arm64/lib/libmpv.so')], text=True)
     if not re.search(r'\bT\s+mpv_quest_source_frame_api_version(?:@@?[^\s]+)?\s*$', exports, re.M):
         raise ValueError('Source-frame extension handshake is absent from libmpv')
+    mpv_bytes = (BUILDER/'prefix/arm64/lib/libmpv.so').read_bytes()
+    if any(marker not in mpv_bytes for marker in (b'THRU3D_AUDIO_LAYOUT track=', b'thru-layout\0', b'thru-order\0')):
+        raise ValueError('Ordered audio layout support is absent from libmpv')
+    if b'thru-stereo-peak\0' not in mpv_bytes:
+        raise ValueError('Stereo downmix peak protection is absent from libmpv')
     destination_base = DEST.parent
     format_exports = subprocess.check_output([str(TOOLCHAIN/'llvm-nm'), '-D', '--defined-only',
                                              str(BUILDER/'prefix/arm64/lib/libavformat.so')], text=True)
@@ -108,6 +113,10 @@ def main():
         'mediacodec_framerate_patch_sha256': sha(ROOT/'native/mpv/patches/0012-ffmpeg-mediacodec-frame-rate.patch'),
         'open_http_status_patch_sha256': sha(ROOT/'native/mpv/patches/0008-mpv-open-http-status.patch'),
         'hls_loopback_patch_sha256': sha(ROOT/'native/mpv/patches/0011-mpv-hls-loopback-rebase.patch'),
+        'audio_layout_patch_sha256': sha(ROOT/'native/mpv/patches/0013-mpv-audio-layout.patch'),
+        'audio_layout_manifest_sha256': sha(ROOT/'native/mpv/patches/audio-layout-manifest.json'),
+        'stereo_peak_patch_sha256': sha(ROOT/'native/mpv/patches/0014-mpv-stereo-peak.patch'),
+        'stereo_peak_manifest_sha256': sha(ROOT/'native/mpv/patches/stereo-peak-manifest.json'),
         'dovi_rpu_patch_sha256': sha(ROOT/'native/mpv/patches/0002-ffmpeg-profile5-rpu.patch'),
         'architecture': 'arm64-v8a', 'elf_page_alignment': 16384,
         'build_command': 'buildall.sh --arch arm64 mpv',

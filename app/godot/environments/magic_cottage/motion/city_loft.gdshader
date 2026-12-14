@@ -2,12 +2,16 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled;
 #include "common.gdshaderinc"
 
+uniform vec2 offices = vec2(0.);
 void vertex() {
 	float t = scene_time;
 	if (UV.x < 1.5) {
 		// A few offices on different floors gradually go dark.
 		float dusk = smoothstep(.52,.72,sin(UV.y + t*.096));
 		COLOR.rgb *= 1.0 - .64*activity*dusk;
+		// The original occupied panes already sit on the actual facades.
+		float delay = clamp(.34+.008*VERTEX.x+.009*VERTEX.y+.084*sin(UV.y),.01,.69);
+		COLOR.rgb += offices.y*smoothstep(delay,delay+.06,offices.x)*vec3(.78,.54,.27);
 	} else if (UV.x < 2.5) {
 		float light = smoothstep(.56, .97, cos(t*2.46 + UV.y));
 		COLOR.rgb *= .45 + .67*activity*light;

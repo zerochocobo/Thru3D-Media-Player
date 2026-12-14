@@ -14,7 +14,9 @@ var output := ProjectSettings.globalize_path("res://../../build/output/gaze-pinc
 
 class Plugin extends RefCounted:
 	var state := 0
-	func has_java_method(method: String) -> bool: return method == "gaze_pinch_state"
+	var space_pro := false
+	func has_java_method(method: String) -> bool: return method in ["gaze_pinch_state", "is_space_pro"]
+	func is_space_pro() -> bool: return space_pro
 	func gaze_pinch_state() -> int: return state
 
 class TrialPlugin extends Plugin:
@@ -202,7 +204,8 @@ func _run() -> void:
 	var missing := gaze(Gaze.UNAVAILABLE)
 	expect(missing.enabled() and not missing.active(), "Requested without the extension: enabled, not active")
 	var on := gaze(Gaze.ON)
-	expect(on.active() and on.offered() and not on.choose(true) and not on.tick(100.0, true) and not missing.offered(), "On, with a switch that has nothing to take back; none without the extension")
+	expect(not on.quick_switch and not other.quick_switch, "Eye support alone does not add the Space Pro footer")
+	expect(on.active() and on.offered() and not on.choose(true) and not missing.offered(), "On, with a switch that has nothing to take back; none without the extension")
 	var started := logged().filter(func(entry): return entry.phase == "start")
 	expect(started.size() == 2 and started.back().enabled, "Each start is logged")
 	on.confirm("controller", "", false); on.confirm("hand", "joints", true)
@@ -567,48 +570,30 @@ func _run() -> void:
 	expect(aside.track(forward_ray, 1.0 / 72) == null and not aside.drives("right_hand"), "No gaze ray while they are aside")
 	expect(not aside.runtime_value_pinch(true), "The hands still select with PICO's click")
 	menu.refresh()
-	expect(aside.awaiting_hand() and aside.guard_left() == 20, "A hand has to select within 20 s")
-	var off_text := func() -> String: return str(menu._buttons.filter(func(button): return button.target == Page.GAZE_PINCH + 1)[0].node.get_child(0).text)
-	expect(off_text.call().ends_with("20") and off_text.call().length() > 3, "Off reads as the confirmation, with the seconds left (%s)" % off_text.call())
-	for i in 35: aside.tick(0.1, true)
-	var built: int = menu._buttons.size(); page.gaze_tick()
-	expect(off_text.call().ends_with("17") and menu._buttons.size() == built, "and counts down in place (%s)" % off_text.call())
-	aside._guard = 0.0
-	# Unfocused time does not run the guard; 20 focused seconds without a hand give the eyes back, once.
-	for i in 400: aside.tick(0.1, false)
-	var returns := 0
-	for i in 195: returns += int(aside.tick(0.1, true))
-	expect(returns == 0 and aside.paused, "The eyes stay aside for the first 19.5 s")
-	for i in 20: returns += int(aside.tick(0.1, true))
-	expect(returns == 1 and not aside.paused and aside.active(), "Without a hand's selection the eyes point again (%d)" % returns)
-	aside.track(forward_ray, 1.0 / 72)
-	expect(aside.owns_hands(), "and own the hands again")
-	# A hand's selection keeps them aside for the run.
-	aside.choose(false)
-	expect(aside.hand_selected("hand", "hand_profile") and not aside.hand_selected("hand", "hand_profile"), "A hand's selection confirms once")
-	menu.refresh()
-	expect(not off_text.call().ends_with("0") and not off_text.call().contains("1"), "Confirmed, Off is plain again (%s)" % off_text.call())
-	for i in 400: returns += int(aside.tick(0.1, true))
-	expect(returns == 1 and aside.paused and aside.guard_left() == 0, "Confirmed, the eyes stay aside")
+	var off_button: Dictionary = menu._buttons.filter(func(button): return button.target == Page.GAZE_PINCH + 1)[0]
+	expect(off_button.node.get_child(0).text == menu.I18n.t("Off") and off_button.base_color == menu.ACCENT, "Off applies immediately without a countdown")
+	for i in 600: aside.track(forward_ray, 0.1, i < 300 or i > 350)
+	expect(aside.paused and not aside.owns_hands(), "Inactivity and focus changes never restore eye pointing")
 	expect(aside.choose(true) and aside.active(), "The switch takes the eyes back")
+	aside.track(forward_ray, 1.0 / 72)
+	expect(aside.owns_hands(), "and the eyes own the hands again")
 	var phases: Array = logged().map(func(entry): return str(entry.get("phase", "")) + ":" + str(entry.get("reason", "")))
-	expect(phases.has("paused:user") and phases.has("resumed:no_hand_selection") and phases.has("hand_confirmed:") and phases.has("resumed:user"),
-		"The log tells each switch")
+	expect(phases.has("paused:user") and phases.has("resumed:user"), "The log tells each switch")
 
 	# A saved choice starts the run with the eyes aside, waiting for nothing; the switch takes them back.
 	var kept_plugin := Plugin.new()
+	kept_plugin.space_pro = true
 	kept_plugin.state = Gaze.ON | Gaze.SYSTEM_PINCH
 	var kept := Gaze.new()
 	kept.start(kept_plugin, true, true)
-	expect(kept.paused and not kept.active() and kept.offered() and not kept.awaiting_hand(), "A saved choice starts with the eyes aside")
-	var kept_returns := 0
-	for i in 400: kept_returns += int(kept.tick(0.1, true))
-	expect(kept_returns == 0 and kept.paused and kept.track(forward_ray, 1.0 / 72) == null, "and no guard gives them back")
-	expect(kept.choose(true) and kept.active(), "The switch takes them back")
+	expect(kept.paused and not kept.active() and kept.offered(), "A saved choice starts with the eyes aside")
+	expect(kept.track(forward_ray, 1.0 / 72) == null, "Saved Off ignores a tracked gaze")
+	expect(kept.quick_switch and kept.choose(true, false) and kept.active() and not kept.startup_on, "The Space Pro footer can temporarily enable a saved Off")
+	expect(kept.choose(false, false) and kept.paused and kept.quick_switch, "Temporary On can be reversed in place")
 	kept_plugin.state = Gaze.UNAVAILABLE
 	var absent := Gaze.new()
 	absent.start(kept_plugin, true, true)
-	expect(not absent.paused and not absent.offered(), "A saved choice does nothing where the eyes cannot point")
+	expect(not absent.paused and not absent.offered() and not absent.quick_switch, "No footer or saved choice without the gaze extension")
 	expect(logged().any(func(entry): return entry.get("phase") == "paused" and entry.get("reason") == "saved"), "The log tells the saved choice")
 
 	# Aside, a raised hand points with its own joint ray and selects with PICO's click; a hand in the lap does not point.

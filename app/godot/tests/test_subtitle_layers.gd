@@ -226,7 +226,12 @@ func _depth_layers(origin: XROrigin3D) -> void:
 	video.subtitle_pop_out = 0.0
 	video._update_layer()
 	var on_screen := layers.shown.slice(VideoLayer.STRIDE * 2)
-	check(is_equal_approx(at_default[13], on_screen[13] * 0.85) and is_equal_approx(at_default[4], on_screen[4] * 0.85), "Default pop-out brings PGS forward without changing its apparent size")
+	check(is_equal_approx(at_default[13], on_screen[13] * 0.7) and is_equal_approx(at_default[4], on_screen[4] * 0.7), "Default pop-out brings PGS forward without changing its apparent size")
+	video.subtitle_pop_out = 60.0
+	video._update_layer()
+	var at_max := layers.shown.slice(VideoLayer.STRIDE * 2)
+	check(is_equal_approx(at_max[13], on_screen[13] * 0.4) and is_equal_approx(at_max[4], on_screen[4] * 0.4), "Maximum pop-out preserves apparent PGS size at 40% of screen distance")
+	video.subtitle_pop_out = 0.0
 	for eye in [1, 2]:
 		video.subtitle_eye = eye
 		video._update_layer()

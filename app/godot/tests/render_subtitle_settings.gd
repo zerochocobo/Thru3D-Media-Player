@@ -50,13 +50,16 @@ func _run() -> void:
 		await shot(viewport, output.path_join("alpha_bottom_" + language + ".png"))
 		menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == "alpha")[0])
 		menu._choose(menu.rows.filter(func(row): return row.get("video_settings_group", "") == "subtitles")[0])
+		state.audio_language = "original"; state.subtitle_language = "zh"; state.subtitle_language_second = "en"
+		menu.refresh()
+		menu._set_scroll(menu.rows.find_custom(func(row): return row.get("video_settings_group") == "subtitles"))
+		check(menu.choices.targets.values().any(func(item): return item.get("key") == "audio_language")
+			and menu.choices.targets.values().any(func(item): return item.get("key") == "subtitle_language"), "Independent language dropdowns: " + language)
+		await shot(viewport, output.path_join("languages_" + language + ".png"))
 		menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "appearance")[0])
-		check(["subtitle_eye", "subtitle_pop_out", "subtitle_pgs_tint", "subtitle_size", "subtitle_transparency", "subtitle_backdrop", "subtitle_style", "subtitle_line", "subtitle_distance", "subtitle_direction", "subtitle_horizontal_position", "subtitle_vertical_position"].all(func(key): return menu.rows.any(func(row): return row.get("key", "") == key)), "All subtitle controls expand in their category: " + language)
-		menu._set_scroll(menu.rows.find_custom(func(row): return row.get("key") == "subtitle_eye"))
+		check(["subtitle_pgs_tint", "subtitle_size", "subtitle_transparency", "subtitle_backdrop", "subtitle_style", "subtitle_line"].all(func(key): return menu.rows.any(func(row): return row.get("key", "") == key)), "Global subtitle style covers text and bitmap: " + language)
 		check(menu.text_snapshot().contains(I18n.t("Text subtitle backdrop")), "Global text backdrop switch visible: " + language)
 		await shot(viewport, output.path_join("subtitles_top_" + language + ".png"))
-		menu._set_scroll(menu._max_scroll())
-		await shot(viewport, output.path_join("subtitles_" + language + ".png"))
 		var selected := 0; var previews := 0
 		for button in menu._buttons:
 			var item: Dictionary = menu.choices.targets.get(button.target, {})
@@ -73,7 +76,6 @@ func _run() -> void:
 			if button.base_color == menu.SELECTED: selected += 1
 		check(previews == Style.PRESETS.size() and selected == 1, "All styles visible and exactly one selection")
 		check_line_choices(menu, language)
-		check(menu.text_snapshot().contains(I18n.t("Subtitle direction")), "Explicit subtitle direction visible: " + language)
 		for button in menu._buttons:
 			if str(menu.choices.targets.get(button.target, {}).get("value", "")) != "cyan_black": continue
 			var origin: Vector3 = button.node.to_global(Vector3(0, 0, 1))
@@ -82,6 +84,13 @@ func _run() -> void:
 			await shot(viewport, output.path_join("hover_" + language + ".png"))
 			menu.update_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, false)
 			break
+		menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "stereo")[0])
+		check(["subtitle_eye", "subtitle_pop_out"].all(func(key): return menu.choices.targets.values().any(func(item): return item.get("key") == key)), "Global stereo controls visible: " + language)
+		await shot(viewport, output.path_join("global_stereo_" + language + ".png"))
+		menu._choose(menu.rows.filter(func(row): return row.get("subtitle_settings_group", "") == "vr")[0])
+		check(["subtitle_distance", "subtitle_follow_view", "subtitle_direction", "subtitle_horizontal_position", "subtitle_vertical_position"].all(func(key): return menu.choices.targets.values().any(func(item): return item.get("key") == key)), "Global VR controls visible: " + language)
+		check(menu.text_snapshot().contains(I18n.t("Subtitle direction")), "Explicit subtitle direction visible: " + language)
+		await shot(viewport, output.path_join("subtitles_" + language + ".png"))
 		# Settings fields beyond the visible list may neither draw nor take ray input.
 		menu._set_scroll(0)
 		for button in menu._buttons:
@@ -113,29 +122,55 @@ func _run() -> void:
 		for index in 2: player_state.subtitle_options[index].title = track_names[language][index]
 		for geometry in [0, 1]:
 			player_state.geometry = geometry
+			player_state.subtitle_below_available = geometry == 0
 			player.dismiss(); player.toggle(); player._activate(110)
-			check(player._subtitle_open and player._subtitle_appearance_open and not player.choices.sliders.is_empty(), "Player appearance starts expanded")
-			await shot(viewport, output.path_join("player_%s_%s_collapsed.png" % [language, "flat" if geometry == 0 else "immersive"]))
-			check(player._subtitle_appearance_open and player.choices.sliders.size() == (4 if geometry == 0 else 6), "Player disclosure opens all appropriate controls")
+			check(player._subtitle_open and player._subtitle_appearance_open and player._subtitle_section == Player.SUBTITLE_COMMON, "Player appearance starts on common controls")
+			check(player.choices.sliders.size() == 2, "Sync and size are visible together")
+			check_line_choices(player, language)
+			check_headers(player)
+			var kind := "flat" if geometry == 0 else "immersive"
+			await shot(viewport, output.path_join("player_%s_%s_common.png" % [language, kind]))
+			player._activate(Player.SUBTITLE_COMMON)
+			check(player.choices.targets.is_empty() and player._subtitle_appearance_open, "Folding the visible group removes its controls")
+			check_headers(player)
+			await shot(viewport, output.path_join("player_%s_%s_collapsed.png" % [language, kind]))
+			player._activate(Player.SUBTITLE_PLACEMENT)
+			check(player.choices.sliders.size() == (1 if geometry == 0 else 3), "Placement has geometry-specific sliders")
+			await shot(viewport, output.path_join("player_%s_%s_position.png" % [language, kind]))
+			player._activate(Player.SUBTITLE_COLORS)
 			var visual_styles := player.choices.targets.values().filter(func(item): return item.get("key") == "subtitle_style")
 			check(visual_styles.size() == Style.PRESETS.size(), "Player appearance contains all visual samples")
 			check(player.choices.targets.values().any(func(item): return item.get("key") == "subtitle_backdrop"), "Text playback has a backdrop switch: " + language)
-			check_line_choices(player, language)
+			check(player.choices.sliders.size() == 1, "Transparency belongs to the color group")
+			check_headers(player)
 			await shot(viewport, output.path_join("player_%s_%s_expanded.png" % [language, "flat" if geometry == 0 else "immersive"]))
 			player._activate(Player.SUBTITLE_APPEARANCE)
 			check(player._subtitle_open and player.choices.sliders.is_empty(), "Player collapse retains subtitle selection panel")
 			player_state.subtitle_stereo = true
 			player.dismiss(); player.toggle(); player._activate(110)
+			check(player._subtitle_section == Player.SUBTITLE_COLORS, "Reopening preserves color settings on the current video")
+			player._activate(Player.SUBTITLE_PLACEMENT)
 			check(player.choices.targets.values().filter(func(item): return item.get("key") == "subtitle_eye").size() == 3, "Stereo player offers all three physical eye selections")
 			check(player.choices.targets.values().any(func(item): return item.get("key") == "subtitle_pop_out") == (geometry == 0), "Pop-out belongs to flat stereo only")
+			check_headers(player)
 			await shot(viewport, output.path_join("stereo_%s_%s.png" % [language, "flat" if geometry == 0 else "immersive"]))
+			player._activate(Player.SUBTITLE_COMMON)
+			check_headers(player)
+			await shot(viewport, output.path_join("stereo_%s_%s_common.png" % [language, kind]))
 			player_state.subtitle_stereo = false
 		player_state.geometry = 0
+		player_state.subtitle_below_available = true
 		player_state.subtitle_options[0].codec = "hdmv_pgs_subtitle"
 		player.dismiss(); player.toggle(); player._activate(110)
-		check(player.choices.sliders.size() == 4 and not player.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "PGS exposes sync/size/transparency/position in every language")
+		check(player.choices.sliders.size() == 2 and not player.choices.targets.values().any(func(item): return item.get("key") == "subtitle_line"), "PGS shows sync and size without line selection")
+		check_headers(player)
+		player._activate(Player.SUBTITLE_PLACEMENT)
+		check(player.choices.sliders.size() == 1, "PGS position is available")
+		player._activate(Player.SUBTITLE_COLORS)
+		check(player.choices.sliders.size() == 1 and player.choices.targets.values().any(func(item): return item.get("key") == "subtitle_pgs_tint") and not player.choices.targets.values().any(func(item): return item.get("key") == "subtitle_style"), "PGS exposes transparency and tint in every language")
 		check(not player.choices.targets.values().any(func(item): return item.get("key") in ["subtitle_line", "subtitle_backdrop"]), "PGS does not offer text line filtering or backdrop")
 		await shot(viewport, output.path_join("player_%s_pgs.png" % language))
+		player._activate(Player.SUBTITLE_COMMON)
 		for seconds in [-1.5, 2.0]:
 			player_state.subtitle_delay = seconds; player.refresh()
 			var sync_ids := player.choices.sliders.keys().filter(func(id): return player.choices.targets[id].key == "subtitle_delay")
@@ -153,6 +188,18 @@ func _run() -> void:
 	for failure in failures: push_error(failure)
 	print("Subtitle settings render: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+func check_headers(menu: Node3D) -> void:
+	check(menu._group_headers == [Player.SUBTITLE_COMMON, Player.SUBTITLE_PLACEMENT, Player.SUBTITLE_COLORS], "All three subtitle headers are available")
+	for button in menu._buttons:
+		if button.target not in menu._group_headers: continue
+		var labels: Array = button.node.get_children().filter(func(child): return child is Label3D and not child.text.is_empty())
+		check(labels.size() == (1 if menu._subtitle_section == button.target else 2), "Only folded sections show summaries")
+		var edge := -0.25
+		for label in labels:
+			var box: Rect2 = menu._caption_box(label, 1.0)
+			check(box.position.x >= edge and box.end.x <= 0.24 and not label.text.ends_with("…"), I18n.language + " header fits in full: " + label.text)
+			edge = box.end.x
 
 func check_line_choices(menu: Node3D, language: String) -> void:
 	var count := 0

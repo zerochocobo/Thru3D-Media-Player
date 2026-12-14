@@ -32,7 +32,7 @@ object WebBrowserDepthBridge {
                          width: Int, height: Int, crop: FloatArray, matte: Boolean): Boolean {
         val host = context ?: return false
         if (id !in 1..4 || !output.isValid || !WebBrowserDepthGeometry.valid(crop) ||
-            sourceWidth !in 256..4096 || sourceHeight !in 256..4096 || width !in 16..2048 || height !in 16..1536) return false
+            sourceWidth !in 256..4096 || sourceHeight !in 256..4096 || !WebBrowserDepthGeometry.validEyeSize(width, height)) return false
         val window = Window(host, output, sourceWidth, sourceHeight, width, height, crop.copyOf(), matte)
         if (windows.putIfAbsent(id, window) != null) { window.stop(); return false }
         stopping.remove(id)

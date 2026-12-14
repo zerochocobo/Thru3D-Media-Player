@@ -24,7 +24,9 @@ const MESSAGES := {
 	"MPV_OUTPUT_TIMEOUT": "Video output timed out. Try opening the video again.",
 	"MPV_BUFFER_TIMEOUT": "Media buffering timed out. Check the connection.",
 	"MPV_READ_STALL": "The media server stopped sending data. Check the server and network.",
+	"MPV_CLOUD_TIMEOUT": "The cloud drive did not respond in time. Try again later.",
 	"MPV_PLAYBACK_STUCK": "Playback is stuck here. Restart the app or skip ahead.",
+	"MPV_AUDIO_UNAVAILABLE": "This audio track can't be played.",
 	"MPV_RVM_FAILED": "AI passthrough failed. Turn it off to play the video."
 }
 
@@ -71,7 +73,7 @@ const REASONS := {
 	"ai_processing_failed": "AI passthrough failed. Turn it off to play the video."
 }
 const STAGES := {"resolving": "Resolving media", "reading": "Reading media", "parsing": "Parsing media",
-	"decoding": "Decoding video", "output": "Initializing output", "opening": "Opening media",
+	"decoding": "Decoding video", "audio": "Decoding audio", "output": "Initializing output", "opening": "Opening media",
 	"ai_initialization": "Initializing AI passthrough", "ai_processing": "Processing AI passthrough"}
 const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -16: "nothing_to_play", -17: "unknown_format"}
 
@@ -80,7 +82,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "source_missing",
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "media_incomplete", "network_timeout", "tls_failed", "host_not_found", "connection_failed",
 	"http_error", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
-const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "LOCAL_DOCUMENT_PROVIDER_FAILED",
+const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE"]
 
 static func report_category(report: Dictionary, code: String = "") -> String:
@@ -88,7 +90,7 @@ static func report_category(report: Dictionary, code: String = "") -> String:
 	if code.is_empty(): code = str(report.get("code", ""))
 	if reason in FILES_NETWORK_REASONS or code in FILES_NETWORK_CODES or code.begins_with("STRM_"): return "files_network"
 	if reason.begins_with("ai_") or code == "MPV_RVM_FAILED": return "picture"
-	if reason == "audio_output_failed": return "audio_subtitles"
+	if reason == "audio_output_failed" or code == "MPV_AUDIO_UNAVAILABLE": return "audio_subtitles"
 	return "playback"
 
 ## The player's GPU slots: at most 8192 on a side and 8192x4320 pixels (mpv playback_failure.h).
