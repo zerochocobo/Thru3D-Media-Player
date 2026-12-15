@@ -1,6 +1,7 @@
 package org.vrpassthroughplayer.plugin
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -25,11 +26,50 @@ internal interface BookSheets : java.io.Closeable {
     fun excerpt(at: String): String = ""
 }
 
-/**
- * A PDF read in the book: its own pages, set on the reader's paper. Type size does not apply; the ink and
- * paper colours do, so night paper turns a printed page dark too.
- */
-internal class PdfSheets(file: File, private val title: String, private val look: BookStyle) : BookSheets {
+/** A fixed page number is the block in chapter zero in both viewers. */
+internal abstract class FixedSheets(private val title: String) : BookSheets {
+    override fun describe(): JSONObject {
+        val at = JSONArray(); val chapter = JSONArray()
+        for (page in 0 until pages) { at.put("0/$page/0"); chapter.put(0) }
+        return JSONObject().put("title", title).put("pages", pages).put("contents", JSONArray()).put("at", at)
+            .put("chapter", chapter).put("chapters", JSONArray().put("")).put("fixed", true)
+            .put("aspect", BookPages.WIDTH.toDouble() / BookPages.HEIGHT)
+    }
+
+    override fun text(page: Int): JSONObject = JSONObject().put("state", "ready")
+        .put("page_size", JSONArray(listOf(BookPages.WIDTH, BookPages.HEIGHT))).put("blocks", JSONArray())
+}
+
+/** The server already rasterized the page. Preserve its colours and fit it on the book leaf. */
+internal class KomgaSheets(private val source: KomgaReading.Pages, title: String, private val look: BookStyle) : FixedSheets(title) {
+    override val pages = source.pages
+    override fun render(page: Int, edge: Int): Bitmap {
+        val bytes = source.image(page)
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val side = maxOf(options.outWidth, options.outHeight)
+        require(side > 0) { "BOOK_UNAVAILABLE" }
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        while (side / options.inSampleSize > edge * 2) options.inSampleSize *= 2
+        val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: error("BOOK_UNAVAILABLE")
+        try {
+            val width = edge * BookPages.WIDTH / BookPages.HEIGHT
+            val scale = minOf(width.toFloat() / image.width, edge.toFloat() / image.height)
+            val dx = (width - image.width * scale) / 2f
+            val dy = (edge - image.height * scale) / 2f
+            return Bitmap.createBitmap(width, edge, Bitmap.Config.ARGB_8888).also {
+                val canvas = Canvas(it)
+                canvas.drawColor(look.paper)
+                canvas.drawBitmap(image, null, android.graphics.RectF(dx, dy, width - dx, edge - dy), Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+        } finally { image.recycle() }
+    }
+    override fun close() = source.close()
+}
+
+/** A PDF read in the book, set on the reader's paper in its ink and paper colours. */
+internal class PdfSheets(file: File, title: String, private val look: BookStyle) : FixedSheets(title) {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = try { PdfRenderer(descriptor) } catch (error: Throwable) {
         descriptor.close()
@@ -41,17 +81,6 @@ internal class PdfSheets(file: File, private val title: String, private val look
         if (pages < 1) { close(); error("BOOK_UNAVAILABLE") }
         if (pages > 20000) { close(); error("PDF_PAGE_LIMIT") }
     }
-
-    override fun describe(): JSONObject {
-        val at = JSONArray(); val chapter = JSONArray()
-        for (page in 0 until pages) { at.put("0/$page/0"); chapter.put(0) }
-        return JSONObject().put("title", title).put("pages", pages).put("contents", JSONArray()).put("at", at)
-            .put("chapter", chapter).put("chapters", JSONArray().put("")).put("fixed", true)
-            .put("aspect", BookPages.WIDTH.toDouble() / BookPages.HEIGHT)
-    }
-
-    override fun text(page: Int): JSONObject = JSONObject().put("state", "ready")
-        .put("page_size", JSONArray(listOf(BookPages.WIDTH, BookPages.HEIGHT))).put("blocks", JSONArray())
 
     /** The printed page as large as it fits on the leaf, drawn in the reader's ink on the reader's paper. */
     override fun render(page: Int, edge: Int): Bitmap {

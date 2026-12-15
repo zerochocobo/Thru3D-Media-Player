@@ -16,6 +16,7 @@ const CRUMB := BASE + 1000
 const EXTENSIONS := ["zip", "cbz", "rar", "cbr", "7z", "tar", "gz", "tgz", "xz", "bz2", "zipx", "001"]
 const Pdf := preload("res://scripts/pdf_pages.gd")
 var pdf := false
+var mobi := false
 var _pdf_request := 0
 var origin_location := {}
 var menu: Node
@@ -72,7 +73,7 @@ func manage() -> void:
 	close(); opened = true; managing = true; history = true; password = ""; message = ""; warning = ""; page = 0
 	book(); menu.refresh()
 
-func open(row: Dictionary) -> void:
+func open(row: Dictionary, as_mobi := false) -> void:
 	if _browsing and str(target.get("uri", "")) == str(row.get("uri", "")):
 		resume()
 		var requested: Dictionary = preload("res://scripts/media_location.gd").clean(row.get("location", {}))
@@ -101,9 +102,10 @@ func open(row: Dictionary) -> void:
 	if location.get("type") == "archive": target.title = str(location.source_title)
 	target.source_file = preload("res://scripts/media_location.gd").cloud_file(location.get("source_file", {
 		"uri":target.get("uri", ""), "id":target.get("cloud_id", ""), "size":target.get("size", 0), "modified":target.get("modified", -1)}), str(target.get("uri", "")))
-	pdf = Pdf.named(str(target.get("uri", "")), str(target.get("title", "")))
-	if not menu.PlatformMethods.supports(menu.platform, "pdf_open" if pdf else "archive_open"):
-		message = "PDF could not be opened" if pdf else "Archive reading unavailable"; menu.refresh(); return
+	mobi = as_mobi
+	pdf = mobi or Pdf.named(str(target.get("uri", "")), str(target.get("title", "")))
+	if not menu.PlatformMethods.supports(menu.platform, "mobi_open" if mobi else "pdf_open" if pdf else "archive_open"):
+		message = "Book could not be opened" if mobi else "PDF could not be opened" if pdf else "Archive reading unavailable"; menu.refresh(); return
 	if connected != menu.platform:
 		if is_instance_valid(connected) and connected.is_connected("archive_ready", receive): connected.disconnect("archive_ready", receive)
 		connected = menu.platform
@@ -118,13 +120,15 @@ func submit() -> void:
 		if not password.is_empty() and book("add", password): password = ""; message = ""
 		menu.refresh(); return
 	if pdf:
-		if menu.PlatformMethods.supports(menu.platform, "pdf_open_at"):
+		if mobi:
+			pending = menu.platform.mobi_open(str(target.uri), JSON.stringify(target.get("source_file", {})))
+		elif menu.PlatformMethods.supports(menu.platform, "pdf_open_at"):
 			pending = menu.platform.pdf_open_at(str(target.get("uri", "")), JSON.stringify(target.get("source_file", {})))
 		else: pending = menu.platform.pdf_open(str(target.get("uri", "")))
 		_pdf_request = pending
 	else: pending = menu.platform.archive_open(str(target.get("uri", "")), str(target.get("title", "")), password, persist)
 	progress = -1.0
-	message = "Loading…" if pending > 0 else ("PDF could not be opened" if pdf else "Archive could not be opened"); menu.refresh()
+	message = "Loading…" if pending > 0 else ("Book could not be opened" if mobi else "PDF could not be opened" if pdf else "Archive could not be opened"); menu.refresh()
 
 func receive(id: int, payload: String) -> void:
 	accept_result.call_deferred(id, payload)
@@ -148,9 +152,22 @@ func tick() -> void:
 	if not parsed is Dictionary or parsed.get("state") != "ready":
 		message = str(parsed.get("error", "Archive could not be opened")) if parsed is Dictionary else "Archive could not be opened"
 		if pdf:
-			message = Pdf.error_text(message)
 			# The pending browser reference also exists for failed opens.
 			menu.platform.pdf_close(str(_pdf_request)); _pdf_request = 0
+			if mobi and message == "MOBI_TEXT":
+				# Preserve the whole text and any illustrations in the normal reader.
+				var row := target.duplicate(true)
+				menu.collections.selected_entry = row
+				menu.collections.selected_location = origin_location.duplicate(true)
+				opened = false; pdf = false; mobi = false
+				target.clear(); parent_context.clear()
+				menu.dismiss()
+				menu.chosen.emit(str(row.uri), str(row.title))
+				return
+			if mobi:
+				message = {"BOOK_PROTECTED":"DRM-protected books are not supported", "PDF_UNAVAILABLE":"Book could not be opened",
+					"PDF_PAGE_LIMIT":"This book is too long to open"}.get(message, message)
+			message = Pdf.error_text(message)
 		if message == "Archive password required or incorrect":
 			book()
 			message = "Archive password required or incorrect"
@@ -163,8 +180,8 @@ func tick() -> void:
 
 func finish_open() -> void:
 	session = str(ready_data.get("session", ""))
-	if pdf and Pdf.komga(str(target.get("uri",""))):
-		_open_server_pages()
+	if mobi or Pdf.komga(str(target.get("uri",""))):
+		_open_direct_pages()
 		return
 	if pdf:
 		target.source_file = preload("res://scripts/media_location.gd").cloud_file(ready_data.get("source_file", target.get("source_file", {})), str(target.get("uri", "")))
@@ -187,16 +204,20 @@ func finish_open() -> void:
 
 ## The viewer retains the native document during the synchronous chosen signal.
 ## A streamed volume goes straight to its page, leaving the shelf and scroll position intact.
-func _open_server_pages() -> void:
+func _open_direct_pages() -> void:
 	if entries.is_empty():
 		message = "Book unavailable"; menu.refresh(); return
 	var metadata: Dictionary = ready_data.get("source_file",{})
-	var local: Dictionary = menu.catalog.lookup(target.uri) if menu.catalog else {}
+	var local: Dictionary = menu.catalog.lookup(target.uri) if menu.catalog and preload("res://scripts/media_privacy.gd").record_allowed(target.uri) else {}
 	var at := int(str(local.get("book_at","0")).get_slice("/",1))
-	var remote := int(metadata.get("read_page",0))
-	var newer: bool = not metadata.get("own_device",false) and float(metadata.get("modified",0)) > float(local.get("opened_at",0))
-	if remote > 0 and (str(local.get("book_at","")).is_empty() or newer):
-		at = 0 if metadata.get("completed",false) else remote - 1
+	if mobi:
+		var saved := str(local.get("book_at",""))
+		at = entries.find_custom(func(entry): return entry.get("book_at","") == saved)
+	else:
+		var remote := int(metadata.get("read_page",0))
+		var newer: bool = not metadata.get("own_device",false) and float(metadata.get("modified",0)) > float(local.get("opened_at",0))
+		if remote > 0 and (str(local.get("book_at","")).is_empty() or newer):
+			at = 0 if metadata.get("completed",false) else remote - 1
 	at = clampi(at,0,entries.size() - 1)
 	var page_row: Dictionary = entries[at]
 	menu.collections.selected_location = origin_location.duplicate(true)
@@ -205,7 +226,7 @@ func _open_server_pages() -> void:
 	menu.dismiss()
 	menu.chosen.emit(str(page_row.uri),menu.I18n.t("Page %d") % (at+1))
 	menu.platform.pdf_close(session)
-	_pdf_request = 0; session = ""; pdf = false
+	_pdf_request = 0; session = ""; pdf = false; mobi = false
 	entries.clear(); ready_data.clear(); target.clear(); parent_context.clear()
 
 func source_key() -> String:
@@ -264,13 +285,15 @@ func directory_rows() -> Array[Dictionary]:
 	return result_rows
 
 func image_queue() -> Array[Dictionary]:
-	if Pdf.komga(str(target.get("uri",""))): return entries.duplicate()
+	if mobi or Pdf.komga(str(target.get("uri",""))): return entries.duplicate()
 	var images: Array[Dictionary] = []
 	for row in directory_rows():
 		if row.get("kind", "") == "image": images.append(row)
 	return images
 
 func history_entry() -> Dictionary:
+	if mobi:
+		return {"uri":str(target.uri), "title":str(target.title), "kind":"book", "persisted":target.get("persisted",false), "location":origin_location.duplicate(true)}
 	if Pdf.komga(str(target.get("uri",""))):
 		return {"uri":str(target.uri), "title":str(target.title), "kind":"pdf","rtl":target.get("rtl",""),"location":origin_location.duplicate(true)}
 	return {"uri":str(target.get("uri", "")), "title":str(target.get("title", "")), "kind":"pdf" if pdf else "archive",
@@ -369,7 +392,7 @@ func close() -> void:
 	if _browsing: closing.emit()
 	menu.system_text_input.cancel("archive_password")
 	if pdf and menu.PlatformMethods.supports(menu.platform, "pdf_close"):
-		menu.platform.pdf_close(session if not session.is_empty() else str(_pdf_request))
+		if not session.is_empty() or _pdf_request > 0: menu.platform.pdf_close(session if not session.is_empty() else str(_pdf_request))
 	elif not managing and menu.PlatformMethods.supports(menu.platform, "archive_close"): menu.platform.archive_close("")
 	if was_browsing:
 		restore_parent()
@@ -377,7 +400,7 @@ func close() -> void:
 	_browsing = false; suspended = false; directory = ""; entries.clear(); session = ""; parent_context.clear()
 	opened = false; pending = 0; result = ""; password = ""; passwords.clear(); target.clear(); message = ""; warning = ""; ready_data.clear()
 	progress = -1.0; progress_label = null
-	pdf = false; _pdf_request = 0
+	pdf = false; mobi = false; _pdf_request = 0
 	origin_location.clear()
 
 func action(id: int) -> bool:
@@ -408,7 +431,7 @@ func draw() -> void:
 	# Library/compact/cast views leave different backdrop sizes and centres.
 	# This modal owns its panel geometry as well as its fixed control coordinates.
 	menu._set_backdrop(Vector2(1.36, 1.18), Vector2.ZERO)
-	menu._label("Komga" if Pdf.komga(str(target.get("uri",""))) else "PDF" if pdf else menu.I18n.t("Archive password book" if managing else "Comic archive"), Vector3(0, 0.49, 0.004), 25)
+	menu._label("MOBI" if mobi else "Komga" if Pdf.komga(str(target.get("uri",""))) else "PDF" if pdf else menu.I18n.t("Archive password book" if managing else "Comic archive"), Vector3(0, 0.49, 0.004), 25)
 	menu._button(CLOSE, "", Vector2(0.58, 0.49), Vector2(0.08, 0.08), true, "close")
 	if not managing and pending > 0:
 		progress_label = menu._label(loading_text(), Vector3(0, 0, 0.004), 22); return

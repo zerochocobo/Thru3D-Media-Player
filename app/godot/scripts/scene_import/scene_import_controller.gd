@@ -5,6 +5,7 @@ extends Node
 const Library := preload("res://scripts/scene_import/scene_import_library.gd")
 const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
 const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
+const Gaussian := preload("res://scripts/scene_import/scene_import_gaussian.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
 const Platform := preload("res://scripts/scene_import/scene_import_platform.gd")
@@ -43,7 +44,6 @@ const AMBIENT := 0.75
 const LIT_AMBIENT := 0.1
 const SLOW_SAMPLE_MS := 1000
 const SLOW_SETTLE := 0.35
-const SLOW_COLLECT_MS := 150
 ## How long the scene takes to dim for a film and come back, and how often the fade is applied.
 const DIM_SECONDS := 0.8
 const DIM_APPLY_SECONDS := 0.1
@@ -54,10 +54,17 @@ var pending_id := ""
 var error := ""
 var bake := 1.0
 var _root: Node3D
+var _gaussian: Gaussian
+## A scan can have a foot-level home while the viewer is currently in flight.
+var _spawn_grounded := false
+var _grounded := false
+var _pending_thumbnail := false
 var _sky: Sky
 var _source := ""
 var _shown := false
 var _selecting := false
+## One successful transition, only for this run. No room files or history stack.
+var _exit_target := {}
 var _spawn := Transform3D.IDENTITY
 var _thumbnails := {}
 ## Counts card pictures taken, so the menu notices one that replaced another.
@@ -72,9 +79,7 @@ var _film: Node = FilmLight.new()
 var _lamp := SpotLight3D.new()
 var _ambient_saved := {}
 var _lights: Array[Light3D] = []
-var _sampled_ms := 0
 var _thrown := Color.BLACK
-var _settle_due := false
 var _backdrop: ShaderMaterial
 var _loader: RefCounted
 var _layout := {}
@@ -127,6 +132,10 @@ func setup(owner: Node) -> void:
 	play_dim = clampf(float(app.settings.get_value(SECTION, "play_dim", 1.0)), 0.05, 1.0)
 	body_height = clampf(float(app.settings.get_value(SECTION, BODY_HEIGHT_KEY, BODY_HEIGHT.z)), BODY_HEIGHT.x, BODY_HEIGHT.y)
 	Unity.ensure_globals()
+	_film.fast_layer = app.get("modern_gpu") == true
+	# Reading the viewport four times a second cost about four FPS in imported
+	# rooms. Limit only that fallback, not the layer or asynchronous GPU copies.
+	_film.eye_buffer_interval_ms = SLOW_SAMPLE_MS
 	add_child(_film)
 	_lamp.shadow_enabled = false
 	_lamp.light_specular = 0.0
@@ -136,7 +145,7 @@ func setup(owner: Node) -> void:
 	add_child(_lamp)
 	var saved := str(app.settings.get_value(SECTION, "active", ""))
 	# Back to the scene the viewer left on, when the plain background it sits on is still chosen.
-	if library.entries.has(saved) and app.background.choice == "dark": activate.call_deferred(saved)
+	if library.entries.has(saved) and app.background.choice == "dark": activate.call_deferred(saved, false)
 
 func tier() -> String:
 	return Budget.LOW if app.get("low_end_gpu") else Budget.HIGH
@@ -164,7 +173,7 @@ func snapshot() -> Dictionary:
 		"stage": stage, "stage_progress": snappedf(fraction, 0.01) if fraction >= 0.0 else -1.0,
 		"error": error if not error.is_empty() else library.error, "bake": bake, "tier": tier(), "screen_light": screen_light,
 		"gallery": {"rows": gallery.snapshot(library.origins()), "anchor": str(app.settings.get_value(SECTION, "gallery_anchor", ""))},
-		"baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "size_stop": library.size_stop(active_id), "size_fine": library.size_fine(active_id), "own_sky": _sky != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": motion.prepared or motion.mode == Motion.FIXED}
+		"gaussian": _gaussian != null, "can_walk": can_walk(), "baked": _source == "unity" and _root != null, "movement": motion.mode, "posture": posture, "play_dim": play_dim, "size": library.size(active_id), "size_stop": library.size_stop(active_id), "size_fine": library.size_fine(active_id), "own_sky": _sky != null, "backdrop": library.backdrop(active_id), "screen_pinned": _pin is Transform3D, "shots": _shots, "floor_ready": _gaussian != null or motion.prepared or motion.mode == Motion.FIXED}
 
 func add(uri: String, title: String, bytes: int = -1) -> void:
 	error = ""
@@ -226,6 +235,8 @@ func _apply_preset(id: String, item: Dictionary) -> void:
 		picture.get_image().save_jpg(library.thumbnail_path(id), 0.85)
 
 func remove(ids: Array) -> void:
+	ids = ids.filter(func(id): return library.entries.has(str(id)))
+	if ids.is_empty(): return
 	# In a room the scene on show is the room's: it stays.
 	if ids.has(active_id) and app.has_method("room_scene_allows") and not app.room_scene_allows(): return
 	if ids.has(active_id) or ids.has(pending_id): deactivate()
@@ -243,24 +254,31 @@ func space() -> Variant:
 func dimmed() -> float:
 	return _dimmed if _shown else 1.0
 
-func activate(id: String) -> void:
+func _previous_environment(id: String) -> Dictionary:
+	if app.get("room_scene_changing") == true or library.visiting.has(id) or library.visiting.has(active_id): return {}
+	if not active_id.is_empty(): return {"scene": active_id}
+	var background := str(app.scenery.global_background_id()) if app.scenery.has_method("global_background_id") else str(app.background.choice)
+	return {} if background in ["", "dark", "custom"] else {"background": background}
+
+func activate(id: String, remember: bool = true) -> void:
 	if app.has_method("room_scene_allows") and not app.room_scene_allows():
 		if app.has_method("room_scene_denied"): app.room_scene_denied()
 		return
-	if not library.entries.has(id) or not pending_id.is_empty(): return
+	if not library.entries.has(id) or not pending_id.is_empty() or not Library.supported(library.source_path(id)): return
 	if id == active_id and _root != null: return
+	var previous := _previous_environment(id) if remember else {}
 	error = ""
 	pending_id = id
-	if app.background.choice != "dark":
+	if app.background.choice != "dark" or (app.scenery.has_method("global_background_pending") and app.scenery.global_background_pending()):
 		_selecting = true
 		app.scenery.select("global", "dark")
 		_selecting = false
 	_loader = Loader.new()
-	_loader.finished.connect(func(result: Dictionary) -> void: _loaded(result, id), CONNECT_ONE_SHOT)
-	_loader.start(library.source_path(id), tier(), {"cache_dir": library.directory})
+	_loader.finished.connect(_loaded.bind(id, previous, _loader.get_instance_id()), CONNECT_ONE_SHOT)
+	_loader.start(library.source_path(id), tier(), {"cache_dir": library.directory, "scene_size": library.size(id)})
 
-func _loaded(result: Dictionary, id: String) -> void:
-	var wanted := pending_id == id and library.entries.has(id)
+func _loaded(result: Dictionary, id: String, previous: Dictionary, request: int) -> void:
+	var wanted := _loader != null and _loader.get_instance_id() == request and pending_id == id and library.entries.has(id)
 	if wanted: _loader = null
 	pending_id = "" if wanted else pending_id
 	if not wanted or result.has("error"):
@@ -268,12 +286,14 @@ func _loaded(result: Dictionary, id: String) -> void:
 		if wanted: error = str(result.get("error", "Scene could not be read")).left(120)
 		return
 	_release()
+	_exit_target = previous
 	var info: Dictionary = result.info
 	_root = result.root
 	_sky = info.get("sky") as Sky
 	_backdrop = Unity.sky_backdrop(_sky)
 	_layout = info.layout
 	_source = str(info.get("source", ""))
+	if _source == "gaussian": _gaussian = _root.get_node("Splats") as Gaussian
 	_lights.assign(_root.find_children("*", "Light3D", true, false).filter(func(light: Node) -> bool: return light.has_meta(Loader.LIGHT_ENERGY)))
 	# The viewer's floor position lands on the scene's spawn point, facing what the spawn faces.
 	var origin := (app.xr_origin as Node3D).global_transform
@@ -284,15 +304,20 @@ func _loaded(result: Dictionary, id: String) -> void:
 	# A place the viewer picked for this scene comes before the one the scene or its layout gives.
 	var chosen: Variant = library.entry(id)
 	_spawn = chosen if chosen is Transform3D else (info.layout.spawn as Transform3D).orthonormalized()
+	if _gaussian:
+		_spawn_grounded = library.entry_grounded(id) if chosen is Transform3D else _layout.source == "floor"
 	var size := library.size(id)
 	_root.transform = facing * Transform3D(Basis.from_scale(Vector3.ONE * size), Vector3.ZERO) * _spawn.affine_inverse()
 	_size_lights(size)
 	_root.visible = false
 	app.add_child(_root)
-	ShaderWarmup.cover(_root, "scene:" + id)
+	if _gaussian:
+		_gaussian.head_provider = _eye_pose
+	else:
+		ShaderWarmup.cover(_root, "scene:" + id)
 	_sky_tint = (_sky.sky_material as ShaderMaterial).get_shader_parameter("tint") if _sky and _sky.sky_material is ShaderMaterial else null
 	if _source == "unity": Unity.set_look(_root, 1.0, bake)
-	motion.attach(_root, info.stats.bounds)
+	motion.attach(_root, info.stats.bounds, _gaussian != null, _gaussian.ground if _gaussian else null)
 	_pin = library.screen_pin(id)
 	_enter_pose(id)
 	if library.screen_pin(id) == null: _probe_screen(id)
@@ -300,10 +325,15 @@ func _loaded(result: Dictionary, id: String) -> void:
 	active_id = id
 	app.settings.set_value(SECTION, "active", id)
 	app.settings.save(app.settings_path)
+	# Replace a former capture-eye picture once when the automatic view changes.
+	var refresh_card := false
+	if _gaussian and chosen == null:
+		var previous_summary: Dictionary = library.entries[id].summary.get(tier(), {})
+		refresh_card = bool(previous_summary.get("floor_spawn", false)) != _spawn_grounded
 	if not result.get("cached", false): library.note_summary(id, tier(), info)
 	app._update_background()
 	# A room's scene is not the viewer's: no card picture for it.
-	if not library.visiting.has(id): _capture_thumbnail(id)
+	if not library.visiting.has(id): _capture_thumbnail(id, refresh_card)
 	var stats: Dictionary = info.get("stats", {})
 	var actions: Dictionary = info.get("actions", {})
 	var gallery_slug := str(library.entries[id].get("origin", ""))
@@ -312,6 +342,9 @@ func _loaded(result: Dictionary, id: String) -> void:
 		"cached": bool(result.get("cached", false)), "triangles": int(stats.get("triangles", 0)), "batches": int(stats.get("batches", 0)),
 		"over_budget": info.get("over_budget", []), "culled": int(actions.get("meshes_culled", 0)),
 		"bounds": stats.get("bounds", AABB()), "picked_entry": chosen is Transform3D}
+	if _gaussian:
+		_entry_report.merge({"splats": stats.splats, "drawn": stats.drawn, "can_walk": can_walk(), "entry_grounded": _spawn_grounded})
+		if _gaussian.ground: _entry_report["ground"] = _gaussian.ground.summary()
 	DiagnosticLog.record("scene_enter", diagnostic())
 	_view_due_ms = Time.get_ticks_msec() + VIEW_AFTER_MS
 	_view_deadline_ms = Time.get_ticks_msec() + VIEW_WAIT_MS
@@ -335,7 +368,7 @@ func set_size(value: float, stop: int = -1) -> bool:
 	error = ""
 	var factor := library.size(active_id) / size()
 	if is_equal_approx(factor, 1.0): return true
-	var under := _feet() + Vector3.UP * _raised
+	var under := _eye_pose().origin if _gaussian and not _grounded else _feet() + Vector3.UP * _raised
 	_root.global_transform = Transform3D(Basis.from_scale(Vector3.ONE * factor), under - under * factor) * _root.global_transform
 	motion.resize_home(_spawn.origin, factor)
 	_size_lights(size())
@@ -361,9 +394,27 @@ func _out(place: Transform3D) -> Transform3D:
 func background_selected() -> void:
 	if not _selecting: deactivate()
 
+## Exiting is distinct from stopping flight, returning to the entry point
+## and deleting a scene. Release first so a failed restore stays on dark.
+func exit_scene() -> bool:
+	if active_id.is_empty() or not pending_id.is_empty() or library.busy: return false
+	if app.get("room_scene_changing") == true or library.visiting.has(active_id): return false
+	if app.has_method("room_scene_allows") and not app.room_scene_allows(): return false
+	var previous := _exit_target
+	error = ""
+	deactivate()
+	var id := str(previous.get("scene", ""))
+	if library.entries.has(id) and not library.visiting.has(id) and FileAccess.file_exists(library.source_path(id)):
+		activate(id, false)
+	elif previous.has("background"):
+		app.scenery.select("global", str(previous.background))
+	return true
+
 func deactivate() -> void:
+	_exit_target = {}
 	if _root == null and active_id.is_empty() and pending_id.is_empty(): return
 	pending_id = ""
+	_loader = null
 	# A screen left fixed in the scene could be anywhere: it comes back in front of the viewer.
 	var pinned := screen_pinned()
 	_release()
@@ -378,10 +429,14 @@ func _release() -> void:
 	_dimmed = 1.0
 	_apply_dim()
 	_ambient(false)
-	_throw(Color.BLACK, Transform3D.IDENTITY, Vector2.ONE)
+	_stop_screen_light()
 	motion.detach()
 	if _root: _root.queue_free()
 	_root = null
+	_gaussian = null
+	_spawn_grounded = false
+	_grounded = false
+	_pending_thumbnail = false
 	_sky = null
 	_lights.clear()
 	_backdrop = null
@@ -400,9 +455,9 @@ func _release() -> void:
 func present(allowed: bool) -> bool:
 	_shown = allowed and _root != null
 	if _root: _root.visible = _shown
-	_ambient(_shown and _source != "unity")
+	_ambient(_shown and _source != "unity" and _gaussian == null)
 	if not _shown:
-		_throw(Color.BLACK, Transform3D.IDENTITY, Vector2.ONE)
+		_stop_screen_light()
 		motion.suspend()
 	return _shown
 
@@ -429,11 +484,20 @@ static func _screen_height(video: Node) -> float:
 ## it. It keeps following the viewer from there: only the viewer pins it.
 func _probe_screen(id: String) -> void:
 	# Lying, the viewer looks up: a screen ahead at floor level would be out of sight.
-	if _screen_task >= 0 or _root == null or posture == "lie": return
+	if _screen_task >= 0 or _root == null or posture == "lie" or app.get("video") == null: return
 	# Worked out in the scene's own space, where the viewer's metre is this long.
 	var metre := 1.0 / size()
 	var eye := _spawn.origin + Vector3.UP * eye_height() * metre
 	var heading := Basis(Vector3.UP, _spawn.basis.get_euler().y)
+	if _gaussian:
+		# No triangle mesh to probe. A floor entry uses the same eye height
+		# and lower screen limit as a mesh. A flying entry already is the eye.
+		var video: Node = app.video
+		_follow_place = Layout.default_screen(eye if _spawn_grounded else _spawn.origin, _spawn.origin.y if _spawn_grounded else -INF,
+			heading, float(video.screen_distance) * metre, INF, _screen_height(video) * metre)
+		_place_following()
+		if _calibrated: _follow_place = null
+		return
 	var reach := (maxf(float(app.video.screen_distance), Layout.SCREEN_NEAREST) + Layout.SCREEN_WALL_GAP) * metre
 	var jobs := Layout.probe_jobs(_root, eye, heading, reach)
 	var generation := _screen_generation
@@ -511,6 +575,12 @@ func _pin_held(video: Node) -> bool:
 func movable() -> bool:
 	return _shown
 
+func is_gaussian() -> bool:
+	return _gaussian != null
+
+func can_walk() -> bool:
+	return _gaussian == null or _gaussian.ground != null
+
 ## "watch" while the viewer stays put, "move" while walking or flying.
 var interaction: String:
 	get: return "move" if _shown and motion.moving() else "watch"
@@ -548,15 +618,18 @@ func set_body_height(centimetres: float) -> void:
 	app.settings.save(app.settings_path)
 	if _root: _settle()
 
+func _head_height() -> float:
+	var head := (app.xr_camera as Node3D).global_position.y - (app.xr_origin as Node3D).global_position.y
+	# A runtime without a floor keeps the head near its origin: that head is real, not untracked.
+	_calibrated = head >= TRACKED_HEAD or XrFloor.floorless
+	return head if _calibrated else eye_height("stand")
+
 ## Puts the eyes at the posture's height whatever the viewer's real posture is: the scene is raised
 ## by the difference between the real head height and the wanted one. Measured when called; real
 ## movement afterwards is followed as usual.
 func _settle() -> void:
 	if _root == null: return
-	var head := (app.xr_camera as Node3D).global_position.y - (app.xr_origin as Node3D).global_position.y
-	# A runtime without a floor keeps the head near its origin: that head is real, not untracked.
-	_calibrated = head >= TRACKED_HEAD or XrFloor.floorless
-	var wanted := (head if _calibrated else eye_height("stand")) - eye_height()
+	var wanted := _head_height() - (0.0 if _gaussian and not _grounded else eye_height())
 	_root.global_position.y += wanted - _raised
 	_raised = wanted
 	_place_screen()
@@ -567,6 +640,7 @@ func _settle() -> void:
 ## The posture a scene is entered with: the one saved with its entry point, else standing.
 func _enter_pose(id: String) -> void:
 	posture = POSTURES[library.entry_pose(id) % POSTURES.size()]
+	_grounded = _spawn_grounded
 	_raised = 0.0
 	_settle()
 
@@ -574,23 +648,31 @@ func _feet() -> Vector3:
 	var head := (app.xr_camera as Node3D).global_position
 	return Vector3(head.x, (app.xr_origin as Node3D).global_position.y, head.z)
 
+func _eye_pose() -> Transform3D:
+	return (app.xr_camera as Node3D).global_transform
+
 func poll_sticks(stick: Vector2, turn: Vector2, delta: float, _blocked: bool = false) -> bool:
 	if not _shown or not motion.moving(): return false
 	var before := _root.transform
 	motion.poll_sticks(stick, turn, delta, (app.xr_camera as Node3D).global_transform, _feet())
+	# Home may land on a floor even in flight mode. Only flying away from
+	# that spot switches to eye coordinates. Turning in place keeps the floor.
+	if _grounded and motion.mode == Motion.FLY and before.basis.is_equal_approx(_root.basis) and before.origin != _root.position:
+		_grounded = false
+		_raised = _head_height()
 	# A pinned screen goes with the scene.
 	if not before.is_equal_approx(_root.transform): _place_screen()
 	return true
 
 func pointer_press(hand: String, origin: Vector3, direction: Vector3) -> bool:
-	return _shown and motion.pointer_press(hand, origin, direction)
+	return _shown and motion.pointer_press(hand, origin, direction, _eye_pose().origin)
 
 func pointer_release(hand: String, origin: Vector3, direction: Vector3, valid: bool) -> bool:
 	if not _shown: return false
-	var before := _root.transform
 	var handled := motion.pointer_release(hand, origin, direction, valid, _feet())
-	if not before.is_equal_approx(_root.transform):
+	if motion.landed:
 		# A landing puts the new spot at the real floor; the posture's height is taken again from there.
+		_grounded = _gaussian != null
 		_raised = 0.0
 		_settle()
 	return handled
@@ -630,14 +712,15 @@ func set_entry() -> bool:
 	ahead.y = 0.0
 	# Looking straight up or down gives no heading: keep the one the scene is entered with now.
 	var heading := Basis.looking_at(ahead.normalized()) if ahead.length() > 0.2 else (_root.global_transform * _spawn).basis.orthonormalized()
-	# The point saved is on the level the viewer is on, without the rise that gives the posture its height.
-	var level := Vector3.UP * _raised
+	# Preserve an airborne viewpoint, otherwise save the standing level as on a mesh.
+	var level := _eye_pose().origin - _feet() if _gaussian and not _grounded else Vector3.UP * _raised
 	var place := (_root.global_transform.affine_inverse() * Transform3D(heading, _feet() + level)).orthonormalized()
-	if not library.set_entry(active_id, place, POSTURES.find(posture)):
+	if not library.set_entry(active_id, place, POSTURES.find(posture), _grounded):
 		error = "Could not save scene library"
 		return false
 	error = ""
 	_spawn = library.entry(active_id)
+	_spawn_grounded = _grounded
 	motion.mark_home(-level)
 	_capture_thumbnail(active_id, true)
 	return true
@@ -678,7 +761,8 @@ func _ambient_level() -> float:
 ## light and their own lamps, and the sky behind either. The screen's reflected light is not part of it.
 func _apply_dim() -> void:
 	if _root == null: return
-	if _source == "unity": Unity.set_look(_root, _dimmed, bake)
+	if _gaussian: _gaussian.set_dim(_dimmed)
+	elif _source == "unity": Unity.set_look(_root, _dimmed, bake)
 	elif not _ambient_saved.is_empty(): (app.get("display").environment as Environment).ambient_light_energy = _ambient_level()
 	for light in _lights: light.light_energy = float(light.get_meta(Loader.LIGHT_ENERGY)) * _dimmed
 	if _sky:
@@ -691,7 +775,7 @@ func _apply_dim() -> void:
 		app._update_background()
 
 ## How the imported scene stands now, for the diagnostic log: a scene that loads but cannot be seen
-## (Y75WCCZY, PICO Neo 3: the eye buffer drew almost nothing after it loaded) shows here whether
+## (PICO Neo 3: the eye buffer drew almost nothing after it loaded) shows here whether
 ## it was hidden, still warming, off to one side of the viewer or just dark.
 func diagnostic() -> Dictionary:
 	var report := _entry_report.duplicate()
@@ -761,36 +845,35 @@ func _log_view() -> void:
 func _process(delta: float) -> void:
 	_take_downloads()
 	_log_view()
+	if _pending_thumbnail and _shown and _gaussian and _gaussian.multimesh and _gaussian.multimesh.visible_instance_count != 0:
+		_pending_thumbnail = false
+		_capture_thumbnail(active_id, true)
 	if _shown: _fade(delta)
 	# Walking, a new film, a resize or anything that put the screen elsewhere: back to its place.
 	if screen_pinned() and not _pin_held(app.video): _place_screen()
 	# A scene restored before the headset tracks takes its height once the head is known.
-	if _shown and not _calibrated and not motion.moving(): _settle()
-	if not _shown or screen_light <= 0.0: return
+	if _shown and not _calibrated and (_gaussian or not motion.moving()): _settle()
+	if not _shown or screen_light <= 0.0 or _gaussian: return
 	var video: Node = app.get("video")
 	var playing: bool = video != null and not app.get("photo_active") and video.geometry == Geometry.Geometry.FLAT and video.has_active_presentation()
 	if not playing:
-		_throw(Color.BLACK, Transform3D.IDENTITY, Vector2.ONE)
+		_stop_screen_light()
 		return
-	# Reading a frame back from the eye buffer stalls a frame (measured: 4 samples a second cost
-	# about 4 fps), so that path is sampled once a second and smoothed here. Compositor-layer
-	# playback copies asynchronously and keeps the sampler's own pace.
+	_film.set_enabled(true)
+	_film.update(delta, video, true, 1.0)
+	# Only the one-second viewport fallback needs extra smoothing. Follow the
+	# sampler's actual cadence for everything else, including cuts.
 	var binding: Variant = video.get("_binding")
-	var slow: bool = binding == null or not binding.layer
-	var now := Time.get_ticks_msec()
-	if not slow:
-		_film.update(delta, video, true, 1.0)
-	elif now - _sampled_ms >= SLOW_SAMPLE_MS:
-		_film.update(1.0, video, true, 1.0)
-		_sampled_ms = now
-		_settle_due = true
-	elif _settle_due and now - _sampled_ms >= SLOW_COLLECT_MS:
-		# The sample asked for above has arrived by now; take it without asking for another.
-		_film.update(1.0, video, true, 1.0)
-		_settle_due = false
+	var slow: bool = binding == null or (not binding.layer and not _film.fast_eye_active(video))
 	var target: Color = (_film.colors[0] + _film.colors[1] + _film.colors[2]) / 3.0
 	_thrown = _thrown.lerp(target, 1.0 - exp(-delta / SLOW_SETTLE)) if slow else target
 	_throw(_thrown * screen_light, video.global_transform * video.flat_pose, video._flat.size)
+
+func _stop_screen_light() -> void:
+	# Discard a pending sample too, so it cannot relight the next scene.
+	if not _film.set_enabled(false): return
+	_thrown = Color.BLACK
+	_throw(Color.BLACK, Transform3D.IDENTITY, Vector2.ONE)
 
 ## One light for both kinds of scene: a real lamp for lit glTF materials, and the same
 ## position and colour handed to the unlit Unity surfaces through global uniforms.
@@ -819,7 +902,7 @@ func set_screen_light(level: float) -> void:
 	screen_light = clampf(level, 0.0, 1.0)
 	app.settings.set_value(SECTION, "screen_light", screen_light)
 	app.settings.save(app.settings_path)
-	if screen_light <= 0.0: _throw(Color.BLACK, Transform3D.IDENTITY, Vector2.ONE)
+	if screen_light <= 0.0: _stop_screen_light()
 
 func sky() -> Sky:
 	return _sky if _shown else null
@@ -863,7 +946,13 @@ func thumbnail(id: String) -> Texture2D:
 ## Photographs the scene from where it is entered: the first time it is on show, and again
 ## (`retake`) when the viewer moves the entry point.
 func _capture_thumbnail(id: String, retake: bool = false) -> void:
-	if not _shown or DisplayServer.get_name() == "headless" or (not retake and FileAccess.file_exists(library.thumbnail_path(id))): return
+	if DisplayServer.get_name() == "headless" or (not retake and FileAccess.file_exists(library.thumbnail_path(id))): return
+	# The raster waits for its first asynchronous depth sort before drawing.
+	# A scene opened behind a menu can also be hidden until the menu closes.
+	if _gaussian and (not _shown or _gaussian.multimesh.visible_instance_count == 0):
+		_pending_thumbnail = true
+		return
+	if not _shown: return
 	var scene := _root
 	for node in scene.find_children("*", "VisualInstance3D", true, false): (node as VisualInstance3D).layers |= THUMBNAIL_LAYER
 	var viewport := SubViewport.new()
@@ -890,7 +979,9 @@ func _capture_thumbnail(id: String, retake: bool = false) -> void:
 	camera.environment = surroundings
 	viewport.add_child(camera)
 	app.add_child(viewport)
-	var eyes := eye_height(POSTURES[library.entry_pose(id) % POSTURES.size()]) if library.entry(id) is Transform3D else EYE_HEIGHT
+	var eyes := EYE_HEIGHT
+	if _gaussian and not _spawn_grounded: eyes = 0.0
+	elif _spawn_grounded or library.entry(id) is Transform3D: eyes = eye_height(POSTURES[library.entry_pose(id) % POSTURES.size()])
 	# The scene may be raised for the viewer's posture; the picture is taken from the entry point itself.
 	camera.global_transform = _out(_spawn * Transform3D(Basis.IDENTITY, Vector3(0, eyes / size(), 0)))
 	camera.current = true

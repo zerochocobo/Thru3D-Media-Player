@@ -115,6 +115,7 @@ var _beach_ambient_saved := {}
 var cinema_screen_border: MeshInstance3D
 ## Samples the picture so the baked screen light follows the film.
 var cinema_film_light: Node
+var _film_light_receiver: Node3D
 var passthrough_relight: Node
 var _cinema_screen_saved := {}
 const MagicCottage := preload("res://environments/magic_cottage/workshop.gd")
@@ -250,7 +251,8 @@ var display_quality := Quality.DEFAULT
 ## GPU name used for the quality tier; empty reads the active renderer (tests may preset it).
 var gpu_adapter := ""
 var low_end_gpu := false
-var depth_full_size_default := false
+## Recognised Adreno 7xx and newer. Unknown adapters stay on conservative defaults.
+var modern_gpu := false
 ## The memory saver in effect (Quality.memory_saver), for sources opened from now on.
 var memory_saver := false
 var status_label: Label3D
@@ -402,6 +404,10 @@ var _window_view: Node3D
 ## Window passthrough: the room only through a window drawn on the picture (passthrough_window.gd).
 var passthrough_window := PassthroughWindow.new()
 var vr_passthrough_menu: Node3D
+var toolbox: Node3D
+var doodle: Node3D
+var _blocked_drawing_from_scene := false
+var _toolbox_previous_passthrough := false
 var _vr_source_key := ""
 var _vr_source_immersive := false
 var _vr_release_guard := {}
@@ -550,10 +556,12 @@ func _ready() -> void:
 	if gpu_adapter.is_empty(): gpu_adapter = RenderingServer.get_video_adapter_name()
 	var gpu_tier := Quality.gpu_tier(gpu_adapter)
 	low_end_gpu = gpu_tier == Quality.GpuTier.ADRENO_BELOW_700
-	depth_full_size_default = gpu_tier == Quality.GpuTier.ADRENO_700_PLUS
+	modern_gpu = gpu_tier == Quality.GpuTier.ADRENO_700_PLUS
 	if not desktop and Engine.has_singleton("QuestPlayer"): QiyuController.register(Engine.get_singleton("QuestPlayer"))
 	QiyuController.load_shadow_lift(settings)
 	display.render_scale = Quality.render_scale(display_quality, low_end_gpu, QiyuController.runtime)
+	display.dynamic_resolution = bool(settings.get_value("video", "dynamic_resolution", true))
+	display.scene_foveation = bool(settings.get_value("video", "scene_foveation", true))
 	_apply_memory_mode(null)
 	# Older GPUs (Quest 2, Neo3) take the cheaper 2x pass.
 	if low_end_gpu: display.eye_msaa = Viewport.MSAA_2X
@@ -614,7 +622,6 @@ func _ready() -> void:
 	video.thumbnail_ready.connect(_on_video_thumbnail_ready)
 	video.prefer_clone_voice = bool(settings.get_value("audio", "prefer_clone_voice", false))
 	video.narration.load_settings(settings)
-	video.listening.load_settings(settings)
 	subtitle_tasks = preload("res://scripts/subtitle_tasks.gd").new(video)
 	subtitle_tasks.load_settings(settings)
 	video.pip.load_settings(settings)
@@ -645,6 +652,10 @@ func _ready() -> void:
 	_restore_flat_video_settings()
 	video.restore_screen_curve(settings, "screen")
 	add_child(video)
+	# The video node receives its Android plugin in _ready().
+	if PlatformMethods.supports(video.platform, "listening_model_directory"):
+		video.listening.attach_model(video.platform.listening_model_directory())
+	video.listening.load_settings(settings)
 	_update_thumbnail_protection()
 	video.sharpness = Quality.load_video_sharpness(settings)
 	video.view_camera = camera
@@ -652,6 +663,11 @@ func _ready() -> void:
 	vr_passthrough_menu.name = "VrPassthroughExit"
 	add_child(vr_passthrough_menu)
 	vr_passthrough_menu.exit_requested.connect(_leave_vr_passthrough)
+	toolbox = preload("res://scripts/toolbox/tool_session.gd").new()
+	toolbox.name = "Toolbox"
+	add_child(toolbox)
+	toolbox.completed.connect(_toolbox_completed)
+	toolbox.confirmed.connect(_on_whisper_haptic)
 	video.vr_passthrough.failed.connect(_vr_passthrough_failed)
 	video.vr_passthrough.exit_ready.connect(_complete_vr_passthrough_exit)
 	video.passthrough_window = passthrough_window
@@ -759,6 +775,7 @@ func _ready() -> void:
 	recent_menu.background_audio_provider = background_audio.snapshot
 	recent_menu.music_requested.connect(func(): _show_music_management(false))
 	recent_menu.online_panoramas_requested.connect(_show_online_panoramas)
+	recent_menu.tool_requested.connect(_open_toolbox)
 	recent_menu.puzzle_requested.connect(func(): if puzzle_game: puzzle_game.open_hub())
 	recent_menu.puzzle_progress_provider=func(): return puzzle_game!=null and puzzle_game.has_progress()
 	recent_menu.puzzle_mode_provider=func(): return puzzle_game!=null and puzzle_game.is_mode_enabled()
@@ -779,6 +796,7 @@ func _ready() -> void:
 	add_child(recent_menu)
 	if Engine.has_singleton("QuestPlayer"):
 		var plugin := Engine.get_singleton("QuestPlayer")
+		display.configure_headset(plugin)
 		recent_menu.attach_platform(plugin)
 		plugin.connect("mpv_debug_command", _on_display_debug_command)
 		if plugin.has_signal("diagnostic_log"): plugin.connect("diagnostic_log", _on_diagnostic_log)
@@ -804,7 +822,7 @@ func _ready() -> void:
 		if PlatformMethods.supports(plugin, "set_depth_motion"):
 			plugin.set_depth_motion(DepthMotion.mode(DepthMotion.load_value(settings)))
 		if PlatformMethods.supports(plugin, "set_depth_full_size"):
-			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings, depth_full_size_default))
+			plugin.set_depth_full_size(DepthFullSize.load_enabled(settings, modern_gpu))
 		if PlatformMethods.supports(plugin, "set_depth_backend"):
 			plugin.set_depth_backend(_depth_backend() == DepthBackend.CPU)
 		if PlatformMethods.supports(plugin, "set_matte_backend"):
@@ -840,6 +858,7 @@ func _ready() -> void:
 	player_menu.subtitle_requested.connect(video.set_subtitle_track)
 	player_menu.secondary_subtitle_requested.connect(video.dual_subtitles.select)
 	player_menu.subtitle_files_requested.connect(video.request_subtitle_files)
+	player_menu.subtitle_search_requested.connect(video.subtitle_search.request)
 	player_menu.subtitle_file_requested.connect(func(filename): video.select_subtitle_file(filename, false, video.dual_subtitles.editing_secondary))
 	player_menu.subtitle_browse_requested.connect(_begin_subtitle_browse)
 	player_menu.depth_strength_requested.connect(_on_depth_strength.bind(false))
@@ -887,7 +906,7 @@ func _ready() -> void:
 	# size before distortion, and has no layer filter settings: quad menus are resampled twice. In
 	# the eye buffer they ride the single-projection fast path at the raised QIYU render scale.
 	# The VR700 runtime does the same: on the Dream Pro the control bar's quad layer cut playback
-	# from 55 to 15 FPS (log TEJS3GZY). Menus there in the eye buffer, and the mono playback menu
+	# from 55 to 15 FPS (log ). Menus there in the eye buffer, and the mono playback menu
 	# below without its equirect layer, keep the single projection layer: adapted from JZW5614's
 	# Dream Pro community fork, https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro (d47eb9d5b).
 	menu_composition.eye_buffer_only = QiyuController.runtime or QiyuController.vr700
@@ -896,6 +915,7 @@ func _ready() -> void:
 	if not display.preview: book.layers.configure(origin, display, low_end_gpu)
 	# The reading ring is a menu like the others: drawn in the eye buffer it was resampled and soft.
 	menu_composition.register_menu(book.bar)
+	menu_composition.register_menu(toolbox)
 	menu_composition.register_companion(ChineseInput.ensure(origin))
 	# Menus drawn into the eye buffer (QIYU's sharp menus, or no quad layers) met the scenery's depth
 	# and the web page's tile: seats hid them and the page covered the keyboard (QIYU user,
@@ -965,6 +985,7 @@ func _ready() -> void:
 		cinema_environment.hall_id = CinemaHalls.restore(settings)
 		cinema_environment.saved_seat = CinemaHalls.seat(settings, cinema_environment.hall_id)
 		cinema_environment.wall_art = CinemaHalls.art(settings)
+		cinema_environment.set_screen_light(_cinema_screen_light())
 		cinema_environment.configure(xr_origin, xr_camera)
 		cinema_environment.view_relocated.connect(_on_cinema_view_relocated)
 		cinema_environment.changed.connect(_on_cinema_environment_changed)
@@ -1030,6 +1051,11 @@ func _ready() -> void:
 		prop_hands = ScenePropHands.new(scene_props)
 		scenery_menu.scene_decor = scene_decor
 		_setup_model_viewer()
+	doodle = preload("res://scripts/toolbox/doodle_session.gd").new()
+	doodle.name = "Doodle"
+	add_child(doodle)
+	doodle.setup(self)
+	if menu_composition: menu_composition.register_menu(doodle.panel)
 	var co_watch_script := load("res://scripts/co_watch/co_watch.gd") as GDScript
 	if co_watch_script and co_watch_script.offered():
 		co_watch = co_watch_script.new()
@@ -1088,7 +1114,11 @@ func _ready() -> void:
 		"diagnostics_visible": status_label.visible, "calibration_visible": calibration_board.visible,
 		"menu_selection": "controller_ray_trigger_or_hand_pinch"})
 	Log.record("app_started", {"version": ProjectSettings.get_setting("application/config/version"), "os": OS.get_name()})
-	# Source distribution: private capture automation is excluded.
+	if OS.is_debug_build() and OS.get_name() == "Android":
+		if FileAccess.file_exists("user://test_toolbox_camera"):
+			add_child(preload("res://scripts/toolbox/tool_probe.gd").new())
+		if FileAccess.file_exists("user://test_doodle"):
+			add_child(preload("res://scripts/toolbox/doodle_probe.gd").new())
 
 ## Desktop preview: dragging with the mouse moves the picture, the wheel zooms immersive views.
 ## Evidence for external keyboards/gamepads only; desktop builds use the keyboard as a dev tool.
@@ -1370,6 +1400,12 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 	if action == "trigger_click": _book_trigger.erase(hand)
 	if hand_lock.blocked(hand):
 		controller_bindings.cancel_hand(hand); return "blocked.hand_lock"
+	if doodle and doodle.active:
+		controller_bindings.release(hand, action)
+		_controller_consumed.erase(hand + "/" + action)
+		if action == "trigger_click": doodle.release(hand)
+		elif action == "grip_click": doodle.release_grip(hand)
+		return "handled.doodle_release"
 	if action == "trigger_click" and _model_viewer_release(hand):
 		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action); return "handled.model_viewer_release"
 	if passthrough_window.drawing() and passthrough_window.draw_hand == hand and action == "trigger_click":
@@ -1451,6 +1487,9 @@ func _finish_interface_move() -> void:
 	interface_move.cancel(); stick_controls.suspend()
 
 func _on_pointer_release(action: String, hand: String) -> void:
+	if doodle and doodle.active:
+		if action == "trigger_click": doodle.release(hand)
+		return
 	if action == "trigger_click": _book_trigger.erase(hand)
 	if hand_lock.blocked(hand) or (action == "trigger_click" and hand_lock.release(hand)): return
 	if action == "trigger_click" and interface_move.capture.get("eye_source", "") == "mouse" and interface_move.capture.hand == hand:
@@ -1536,10 +1575,10 @@ func _prop_hand_pose(hand: String) -> Variant:
 	if hand_lock.blocked(hand) or not xr_origin or not _input_focused() or not HandPointer.is_optical(tracker): return null
 	return HandPointer.grip_pose(tracker, xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale)
 
-func _prop_touch(hand: String) -> Variant:
+func _prop_touch(hand: String, infer_tips: bool = false) -> Variant:
 	var tracker := _hand_tracker(hand)
 	if hand_lock.blocked(hand) or not xr_origin or not _input_focused() or not HandPointer.is_optical(tracker): return null
-	return HandPointer.pinch_position(tracker, xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale)
+	return HandPointer.pinch_position(tracker, xr_origin.global_transform * XRServer.get_reference_frame(), XRServer.world_scale, infer_tips)
 
 ## Props are live for the hands: decorating, or the model viewer open.
 func _props_live() -> bool:
@@ -1554,6 +1593,7 @@ func _setup_model_viewer() -> void:
 	model_viewer.floor_provider = _model_viewer_floor
 	model_viewer.ray_provider = _ray
 	model_viewer.closed.connect(_on_model_viewer_closed)
+	model_viewer.gaussian_accepted.connect(_on_gaussian_accepted)
 	model_viewer_bar = model_viewer.bar
 	_connect_session_controls(model_viewer_bar)
 	if menu_composition: menu_composition.register_menu(model_viewer_bar)
@@ -1620,6 +1660,17 @@ func _open_photo_splat(model: Dictionary) -> void:
 	if title.is_empty(): title = I18n.t("Gaussian splat")
 	_open_model_viewer({"generated": model, "title": title + ".splat"}, [], "photo")
 
+func _on_gaussian_accepted(prop_id: String) -> void:
+	# Restore the actual environment and the hands before asking it to place anything.
+	model_viewer.origin = "gaussian"
+	model_viewer.close()
+	if prop_id.is_empty():
+		scenery.open()
+		if scenery_menu.visible: scenery_menu.show_added_scene(false)
+	elif not scene_decor.put(prop_id):
+		scenery.open()
+		if scenery_menu.visible: scenery_menu.show_decor()
+
 func _on_model_viewer_closed(from: String) -> void:
 	prop_hands.cancel()
 	if scene_decor:
@@ -1627,6 +1678,7 @@ func _on_model_viewer_closed(from: String) -> void:
 		prop_hands.props = scene_props
 	_update_background()
 	Log.record("model_viewer", {"stage": "close", "to": from})
+	if from == "gaussian": return
 	if from == "decor" and scenery:
 		scenery.open()
 		if scenery_menu.visible: scenery_menu.show_decor()
@@ -1645,7 +1697,7 @@ func _model_folder_rows() -> Array:
 
 ## My items' models, newest first, for a model opened from the decorating page.
 func _model_item_rows() -> Array:
-	return scene_decor.library.rows().filter(func(row: Dictionary) -> bool: return str(row.kind) == "model") 		.map(func(row: Dictionary) -> Dictionary: return {"id": str(row.id), "title": str(row.title)})
+	return scene_decor.library.rows().filter(func(row: Dictionary) -> bool: return str(row.kind) in ["model", "gaussian"]) 		.map(func(row: Dictionary) -> Dictionary: return {"id": str(row.id), "title": str(row.title)})
 
 ## A press while the viewer is open. Empty when the press is not the viewer's (a menu takes it).
 func _model_viewer_button(action: String, hand: String, first: bool, bare: bool = false) -> String:
@@ -1718,6 +1770,11 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if hand_lock.blocked(hand): return "blocked.hand_lock"
 	if hand not in ControllerBindings.HANDS: return "ignored.invalid_hand"
 	if not _controller_allowed(hand): return "blocked.not_focused" if not _input_focused() else "blocked.hand_tracking_owns_input"
+	if (toolbox and toolbox.visible) or (doodle and doodle.active):
+		if action == "menu_button" or (action in ControllerBindings.BUTTONS and controller_bindings.press(hand, action)):
+			_on_pointer_button(action, hand)
+		_controller_consumed[hand + "/" + action] = true
+		return "routed.toolbox"
 	if ChineseInput.active():
 		if action == "menu_button" or (action in ControllerBindings.BUTTONS and controller_bindings.press(hand, action)):
 			_on_pointer_button(action, hand)
@@ -2593,6 +2650,18 @@ func _reveal_ray(hand: String) -> void:
 	if controller_feedback: controller_feedback.wake(hand)
 
 func _on_pointer_button(action: String, hand: String) -> void:
+	if doodle and doodle.active:
+		if action in ["by_button", "menu_button"]: _navigate_back()
+		elif action == "trigger_click": doodle.press(hand)
+		elif action == "grip_click" and not _external_press: doodle.grip(hand)
+		elif action == "ax_button" and not _external_press: doodle.shortcut(hand)
+		return
+	if toolbox and toolbox.visible:
+		if action in ["by_button","menu_button"]: toolbox.request_close()
+		elif action == "trigger_click":
+			if not _update_menu_pointer(hand,true): toolbox.action(hand)
+		elif action == "ax_button": toolbox.action(hand)
+		return
 	if action == "trigger_click" and hand_trial.active() and not hand_trial.confirmed and hand_pointers.has(hand) and _device_ray(hand) != null:
 		hand_trial.confirm(hand_pointers[hand].source, hand_pointers[hand].provider)
 	if not _external_press and action == "trigger_click" and gaze_pinch.enabled() and not gaze_pinch.confirmed and _device_ray(hand) != null:
@@ -2724,6 +2793,7 @@ func _head_tracked() -> bool:
 	return pose.has_tracking_data and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 
 func _on_system_recentered() -> void:
+	if doodle and doodle.active: doodle.suspend()
 	Log.record("system_recentered")
 	if controller_feedback: controller_feedback.rebase()
 	_recenter()
@@ -2746,14 +2816,28 @@ func _process_main(delta: float) -> void:
 	_apply_external(external_input.expire_wheels(Time.get_ticks_msec()))
 	hand_lock.sync_context()
 	preload("res://scripts/session_usage.gd").suspend("xr", not _input_focused())
+	if toolbox and toolbox.visible:
+		_tick_toolbox(delta)
+		return
 	if cottage: _tick_cottage(delta)
 	elif not _cottage_pending.is_empty(): _sync_cottage(_cottage_pending[0], _cottage_pending[1])
 	if _cabin_presented and not _cabin_aligned: _enter_christmas_cabin()
 	if _cabin_presented and christmas_cabin:
 		christmas_cabin.tick(delta, background.brightness, _cabin_picture_active() and _film_dark())
-		if _cabin_gifts: _tick_cabin_gifts()
+		if _cabin_gifts and not (doodle and doodle.active): _tick_cabin_gifts()
+	if doodle and doodle.active:
+		_tick_doodle(delta)
+		return
 	_tick_photo_autoplay(delta)
 	if subtitle_tasks: subtitle_tasks.tick()
+	if video.listening.poll_download():
+		if not video.listening.downloading():
+			video.listening.save(settings, false)
+			settings.save(settings_path)
+		video.changed.emit()
+		if recent_menu and recent_menu.visible and recent_menu.section == recent_menu.Section.SETTINGS \
+				and recent_menu.rows.any(func(row): return row.get("key") == "listening_model") and not recent_menu.has_pointer_capture():
+			recent_menu.refresh()
 	_guard_alpha_rate(delta)
 	cast_session.tick()
 	if is_instance_valid(airplay_session): airplay_session.tick()
@@ -2913,9 +2997,10 @@ func _sync_display_policy() -> void:
 			# The beach draws its whole world every refresh and measured 10 ms alone: 120 Hz halves the view.
 			if _beach_active(): cap = minf(cap, 72.0 if low_end_gpu else 90.0)
 			# Frame-sequential 3D shows one pair for two source frames: 48 a second is 24 pictures, at home on 72 Hz.
-			rate = display.video_refresh_rate(float(fps) * (0.5 if video.frame_sequential else 1.0), rates, cap)
-			# Frame interpolation fills every refresh whatever the source's rate: the lowest leaves it the most time.
-			if video.picture_interpolating(): rate = display.video_refresh_rate(72.0, rates, cap)
+			if video.picture_interpolating():
+				rate = display.interpolation_refresh_rate(rates, cap)
+			else:
+				rate = display.video_refresh_rate(float(fps) * (0.5 if video.frame_sequential else 1.0), rates, cap)
 	var now := Time.get_ticks_msec()
 	if not is_equal_approx(rate, _refresh_wanted):
 		_refresh_wanted = rate; _refresh_since = now
@@ -2925,12 +3010,12 @@ func _sync_display_policy() -> void:
 	# The cinema hall renders in the eye buffers: lighten it while playback runs above 90 Hz.
 	# The beach fills the whole view at every rate: 11.8 -> 9.0 ms from the centre lounger at night.
 	display.set_scene_relief(_cinema_scene_active() and not photo_active and (display.refresh_preference > 90.5 or _beach_active()))
-	_sample_playback_diagnostics(playing and video.media.state == "playing")
 	var refresh_now: float = display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0
 	var scenery := _active_background()
 	display.set_scale_allowed(not (playing and video != null and not video.video_layer_shown) and not (photo_active and photo != null and not photo.layer_shown))
 	display.set_scene_key("%d/%s/%s" % [scenery.get_instance_id(), scenery.choice, scenery.custom_path] if scenery else "")
 	display.note_frame(Time.get_ticks_usec(), refresh_now, display.session_state == "session_focussed" and not (shader_warmup and shader_warmup.busy()))
+	_sample_playback_diagnostics(playing and video.media.state == "playing")
 	var slow: Dictionary = frame_budget.tick(get_viewport(), refresh_now,
 		{"playing": playing, "passthrough": display.applied_passthrough, "menu_layers": display.menu_layers})
 	if not slow.is_empty():
@@ -2969,7 +3054,8 @@ func _playback_diagnostic_sample() -> Dictionary:
 		"menu_values_us": player_menu.values_usec if player_menu is PlayerMenu else 0,
 		"refresh": display.xr.display_refresh_rate if display.xr is OpenXRInterface and display.xr.is_initialized() else 0.0,
 		"cap": _refresh_cap(display.available_refresh_rates()), "performance": display.performance_levels,
-		"foveation": display.foveation_level, "relief": display.scene_relief, "render_scale": display.render_scale,
+		"foveation": display.wanted_foveation(), "relief": display.scene_relief,
+		"render_scale": display.render_scale, "render_fraction": display.render_fraction(),
 		"inference": video.alpha_requested or video.depth_requested}.merged(_picture_copy_diagnostics()).merged(PlaybackDiagnostics.mask_sample(video.media.playback))
 	# The decoded pair can be copied to a picture layer even when the decoder itself has no surface.
 	if _yvr_openxr and video.is_spatial_video():
@@ -3592,6 +3678,19 @@ func _picture_pinch_allowed(hand: String) -> bool:
 		or controller_bindings.allows_picture_pinch(hand)
 
 func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> void:
+	if doodle and doodle.active:
+		for hand in inputs:
+			if inputs[hand].get("cancelled", false): doodle.cancel(hand)
+			elif inputs[hand].get("released", false): doodle.release(hand)
+			elif inputs[hand].get("pressed", false): doodle.press(hand, true)
+			if not doodle.active: break
+		return
+	if toolbox and toolbox.visible:
+		for hand in inputs:
+			if inputs[hand].get("pressed",false):
+				_on_pointer_button("trigger_click",hand)
+				break
+		return
 	if puzzle_game and puzzle_game.active:
 		puzzle_game.hand_inputs(inputs); return
 	if _watch_owned and inputs.has("right_hand"):
@@ -3670,6 +3769,7 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 		if inputs[hand].get("released", false): _on_pointer_release("trigger_click", hand)
 
 func _cancel_pointer(hand: String) -> void:
+	if doodle and doodle.active: doodle.cancel(hand)
 	_book_trigger.erase(hand)
 	if _cabin_gifts and _cabin_gifts.carrying_hand == hand: _cancel_cabin_gift()
 	_release_cabin_gift_press(hand)
@@ -3916,6 +4016,12 @@ func _eye() -> Vector3:
 	return Vector3(0, 1.6, 0)
 
 func _ray(hand: String) -> Variant:
+	# A wrist palette belongs to the opposite pen. Neither the holding hand's
+	# own ray nor a recently used head pointer can take the pen's place.
+	if doodle and doodle.active and not doodle.music_open and hand in ControllerBindings.HANDS:
+		_head_rays[hand] = false
+		HeadDot.unseen[hand] = false
+		return _device_ray(hand) if hand == doodle.pen else null
 	# PICO still publishes a left aim pose while its hand profile is idle. Do not
 	# turn that stale pose into a blue beam beside the mouse. A real press takes over.
 	if mouse_pointer.owning and hand == "left_hand":
@@ -4063,7 +4169,7 @@ func _update_controller_feedback(delta: float) -> void:
 			if scene_held and beach_environment.screen_editing(): _sync_cinema_screen()
 			# A held scene gesture keeps its ray while the playback bar is open.
 			var valid_cinema_ray: bool = ray != null and focused and ((_cinema_interaction_owns() and not _cinema_input_blocked()) or scene_held)
-			if _beach_active() and beach_environment.scene_hover(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.FORWARD, focused and not _beach_scene_blocked(ray) and screen_edit_lock.beach_hover_allowed(ray)):
+			if _beach_active() and not (doodle and doodle.active) and beach_environment.scene_hover(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.FORWARD, focused and not _beach_scene_blocked(ray) and screen_edit_lock.beach_hover_allowed(ray)):
 				_scene_target_pulse(hand)
 			cinema_environment.update_pointer(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.FORWARD, valid_cinema_ray)
 		if scene_import and scene_import.movable():
@@ -4115,6 +4221,7 @@ func _update_controller_feedback(delta: float) -> void:
 		if joint_aim:
 			point = model_viewer.joint_pointer(ray, hand)
 			world_pointer = true
+		if doodle and doodle.active: world_pointer = false
 		alphas[hand] = controller_feedback.update_hand(hand, pose, ray, point, engaged, menu != null and not joint_aim, delta,
 			world_pointer, ({"position": Vector3.ZERO if mouse_aims else head.origin, "direction": mouse_pointer.direction() if mouse_aims else -head.basis.z} if head is Transform3D else _controller_activity(hand)) if pose != null and feedback_visible else {}, false, pointer_engaged,
 			room_mouse or feedback_visible or screen_aim != null or revealed, room_mouse or photo_active or screen_aim != null or decorating or joint_aim)
@@ -5118,7 +5225,7 @@ func _on_library_chosen(uri: String, title: String, retained_photo: Dictionary =
 	# A PDF chosen among the books is read in the book; elsewhere it opens as pages to browse.
 	# So is one kept as a book in the history or the favourites, whatever filter is showing.
 	var chosen_book: bool = recent_menu is LibraryMenu and str(recent_menu.collections.selected_entry.get("uri", "")) == uri and str(recent_menu.collections.selected_entry.get("kind", "")) == "book"
-	if recent_menu is LibraryMenu and (recent_menu.media_filter == recent_menu.BOOK_FILTER or chosen_book) and not preload("res://scripts/pdf_pages.gd").komga(uri) and preload("res://scripts/pdf_pages.gd").named(uri, title):
+	if recent_menu is LibraryMenu and (recent_menu.media_filter == recent_menu.BOOK_FILTER or chosen_book) and preload("res://scripts/pdf_pages.gd").named(uri, title):
 		_open_book(uri, title); return
 	if preload("res://scripts/archive_panel.gd").named(uri, title):
 		recent_menu.show(); recent_menu.archives.open({"uri":uri,"title":title}); return
@@ -6087,7 +6194,9 @@ func _disc_menu_hover() -> void:
 			return
 
 func _active_menu() -> Node3D:
+	if toolbox and toolbox.visible: return toolbox
 	if ChineseInput.active(): return ChineseInput.popup
+	if doodle and doodle.active and not doodle.music_open: return doodle.panel
 	if scenery_menu and scenery_menu.visible: return scenery_menu
 	if model_viewer and model_viewer.active and model_viewer_bar.visible: return model_viewer_bar
 	if _vr_passthrough_active(): return vr_passthrough_menu
@@ -6127,7 +6236,11 @@ func _library_preview_can_run() -> bool:
 
 ## Return one visible layer at a time, even when the browser is attached to the player bar.
 func _navigate_back() -> void:
+	if toolbox and toolbox.visible:
+		toolbox.request_close()
+		return
 	if ChineseInput.active(): ChineseInput.popup.navigate_back(); stick_controls.suspend(); return
+	if doodle and doodle.active: doodle.back(); return
 	if _vr_passthrough_active(): return
 	if _bar_appearance_return and player_menu and player_menu._adjustment == "bar_transparency":
 		player_menu._finish_adjustment(); player_menu._adjustment = ""
@@ -6595,6 +6708,8 @@ func _library_settings() -> Dictionary:
 		"hand_model": str(settings.get_value("ui", "hand_model", "auto")),
 		"show_fps": fps_overlay != null and fps_overlay.visible,
 		"display_quality": display_quality, "display_quality_pending": not is_equal_approx(display.render_scale, Quality.render_scale(display_quality, low_end_gpu, QiyuController.runtime or QiyuController.sharp)),
+		"dynamic_resolution": display.dynamic_resolution,
+		"scene_foveation": display.scene_foveation,
 		"sharpness": Quality.load_video_sharpness(settings),
 		"supersampling": Quality.load_supersampling(settings, low_end_gpu),
 		"refresh_cap": _refresh_cap(rates), "low_end_gpu": low_end_gpu, "refresh_rates": rates, "pico": _pico_build,
@@ -6611,7 +6726,7 @@ func _library_settings() -> Dictionary:
 		DepthEdgeSteady.KEY: DepthEdgeSteady.load_enabled(settings),
 		DepthEdgeFade.KEY: DepthEdgeFade.load_enabled(settings),
 		DepthMotion.KEY: DepthMotion.load_value(settings),
-		DepthFullSize.KEY: DepthFullSize.load_enabled(settings, depth_full_size_default),
+		DepthFullSize.KEY: DepthFullSize.load_enabled(settings, modern_gpu),
 		DepthBackend.KEY: _depth_backend(),
 		MatteBackend.KEY: _matte_backend(),
 		MatteModel.KEY: MatteModel.load_value(settings),
@@ -6639,7 +6754,7 @@ func _library_settings() -> Dictionary:
 		"background_loading": background.loading if background else false,
 		"background_error": background.error if background else "",
 		"cinema_lights": str(settings.get_value("appearance", "cinema_lights", "auto")),
-		"cinema_screen_light": bool(settings.get_value("appearance", "cinema_screen_light", true)),
+		"cinema_screen_light": _cinema_screen_light(),
 		"cinema_viewing_brightness": str(settings.get_value("appearance", "cinema_viewing_brightness", "low")),
 		"cinema_ready": cinema_environment.is_ready if cinema_environment else false,
 		"cinema_loading": cinema_environment.loading if cinema_environment else false,
@@ -6725,7 +6840,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		settings.save(settings_path)
 		return
 	if key.begins_with("listening_"):
-		if video.listening.set_option(key, value): video.listening.save(settings); settings.save(settings_path)
+		if key == "listening_model" and value in ["remove", "erase"] and subtitle_tasks.sense_in_use(): return
+		if key == "listening_pack_remove" and value in subtitle_tasks.packs_in_use(): return
+		if key == "listening_source" and value == "erase" and video.listening._pack_code in subtitle_tasks.packs_in_use(): return
+		if video.listening.set_option(key, value): video.listening.save(settings, key == "listening_enabled"); settings.save(settings_path)
 		recent_menu.refresh(); video.changed.emit(); return
 	if key.begins_with("subtitle_task_action/"):
 		if str(value) != "": subtitle_tasks.command({"operation": str(value), "id": key.trim_prefix("subtitle_task_action/")})
@@ -6956,6 +7074,14 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			# Apply at next startup: live OpenXR resizing fails to free GLES3 targets on Quest.
 			settings.set_value("video", "display_quality", display_quality)
 			settings.save(settings_path)
+		"dynamic_resolution":
+			display.dynamic_resolution = bool(value)
+			settings.set_value("video", key, display.dynamic_resolution)
+			settings.save(settings_path)
+		"scene_foveation":
+			display.scene_foveation = bool(value)
+			settings.set_value("video", key, display.scene_foveation)
+			settings.save(settings_path)
 		"qiyu_shadow_lift": # QiyuController.SHADOW_LIFT_KEY
 			QiyuController.shadow_lift = bool(value)
 			settings.set_value("video", QiyuController.SHADOW_LIFT_KEY, QiyuController.shadow_lift)
@@ -7010,7 +7136,10 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 			_update_cinema_film_light(0.0)
 			_update_background()
 		"cinema_screen_light":
-			settings.set_value("appearance", "cinema_screen_light", bool(value)); settings.save(settings_path)
+			var strength := float(value)
+			if strength not in [0.0, 0.5, 1.0, 1.6]: return
+			settings.set_value("appearance", "cinema_screen_light", strength); settings.save(settings_path)
+			if grand_cinema_environment: grand_cinema_environment.set_screen_light(strength)
 			_update_cinema_film_light(0.0)
 		"cinema_home":
 			if cinema_environment and cinema_environment.home():
@@ -7470,8 +7599,11 @@ func _on_player_setting(key: String, value: Variant) -> void:
 	if _cinema_video_locked() and key.begins_with("screen_"): return
 	if photo_active: return
 	if key.begins_with("listening_"):
+		if key == "listening_model" and value in ["remove", "erase"] and subtitle_tasks.sense_in_use(): return
+		if key == "listening_pack_remove" and value in subtitle_tasks.packs_in_use(): return
+		if key == "listening_source" and value == "erase" and video.listening._pack_code in subtitle_tasks.packs_in_use(): return
 		if video.listening.set_option(key, value):
-			video.listening.save(settings); settings.save(settings_path)
+			video.listening.save(settings, key == "listening_enabled"); settings.save(settings_path)
 			video.changed.emit()
 		return
 	if key.begins_with("narration_"):
@@ -7772,6 +7904,8 @@ func _menu_state() -> Dictionary:
 		"grade_on_layer": video.video_layer != null and video.video_layer.color_scale_bias,
 		"depth_error": video.portrait_error() if video.portrait_requested() else str(video.media.playback.get("depth_error", "")),
 		"text_subtitle_tracks": text_tracks.size(), "subtitle_options": text_tracks,
+		"subtitle_search": video.subtitle_search.state, "subtitle_search_revision": video.subtitle_search.revision,
+		"subtitle_search_filename": video._layout_basename,
 		"subtitle_track": video.subtitles.requested_track, "source_uri": video.local_uri,
 		"subtitle_auto_load": video.subtitle_auto_load,
 		"subtitle_delay": video.subtitle_delay,
@@ -7803,7 +7937,7 @@ func _menu_state() -> Dictionary:
 	result[DepthEdgeSteady.KEY] = DepthEdgeSteady.load_enabled(settings)
 	result[DepthEdgeFade.KEY] = DepthEdgeFade.load_enabled(settings)
 	result[DepthMotion.KEY] = DepthMotion.load_value(settings)
-	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings, depth_full_size_default)
+	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings, modern_gpu)
 	result[DepthBackend.KEY] = _depth_backend()
 	result[MatteBackend.KEY] = _matte_backend()
 	result[MatteModel.KEY] = MatteModel.load_value(settings)
@@ -7860,7 +7994,7 @@ func _menu_error() -> String:
 		"MISSING", "LOCAL_DOCUMENT_MISSING": error = "Video no longer exists. Select another file (MISSING)."
 		"LOCAL_DOCUMENT_PROVIDER_FAILED": error = "The system file provider could not open this file. Try again."
 		"TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT": error = "File access timed out. Try opening again."
-		"UNREADABLE": error = "Unable to read the video. Select another file."
+		"UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE": error = "Unable to read the video. Select another file."
 	if _usb_takeover_offer(): error = USB_TAKEOVER_ERROR
 	elif _usb_reconnect_offer(): error = USB_RECONNECT_ERROR
 	return I18n.t(error)
@@ -8106,6 +8240,7 @@ func _web_media_playing() -> bool:
 func _ambient_audio_free() -> bool:
 	if not _input_focused(): return false
 	if _film_playing() or _web_media_playing(): return false
+	if doodle and doodle.active and background_audio: return background_audio.allows_scene_music()
 	var music: Variant = music_menu.audio if music_menu else null
 	return music == null or music.paused or music.player == null or not music.player.playing
 
@@ -8152,6 +8287,8 @@ func _cinema_interaction_owns() -> bool:
 	return host != null and host.interaction != "watch"
 
 func _cinema_input_blocked() -> bool:
+	if doodle and doodle.active:
+		return not doodle.allows_motion()
 	return not _input_focused() or _active_menu() != null or not interface_move.capture.is_empty() \
 		or not _grab.is_empty() or not _inspect_blocked.is_empty() or photo_active or (puzzle_game != null and puzzle_game.active)
 
@@ -8736,12 +8873,21 @@ func _sync_cinema_screen() -> void:
 	var framed: bool = video.screen_curve > 0.0 and not video._cinema_alpha_overlay
 	cinema_screen_border.update(video._flat.size, video._curve_radius() if framed else 0.0)
 
+func _cinema_screen_light() -> float:
+	# Old boolean preferences map to Off (0) and the original Medium (1).
+	return float(settings.get_value("appearance", "cinema_screen_light", 1.0))
+
 func _update_cinema_film_light(delta: float) -> void:
-	if not cinema_environment or not cinema_environment.active or not video: return
+	if not cinema_environment or not cinema_environment.active or not video:
+		if cinema_film_light: cinema_film_light.set_enabled(false)
+		return
 	if not cinema_film_light:
 		cinema_film_light = CinemaFilmLight.new(); cinema_film_light.name = "CinemaFilmLight"; add_child(cinema_film_light)
-	var wanted: bool = float(settings.get_value("private_beach", "screen_light", 1.0))>0.0 if _beach_active() else bool(settings.get_value("appearance", "cinema_screen_light", true))
-	if cinema_film_light.set_enabled(wanted):
+		cinema_film_light.fast_layer = modern_gpu
+	var strength: float = beach_environment.beach.screen_light if _beach_active() else cinema_environment.screen_light
+	# A paused picture may never produce a new sample after switching scenes.
+	if cinema_film_light.set_enabled(strength > 0.0) or _film_light_receiver != cinema_environment:
+		_film_light_receiver = cinema_environment
 		cinema_environment.set_film_light(cinema_film_light.colors)
 	if not cinema_film_light.enabled: return
 	var screen: Dictionary = cinema_environment._manifest.get("screen", {})
@@ -8763,21 +8909,27 @@ func _sync_screen_styles() -> void:
 	if recent_menu is LibraryMenu and recent_menu.web_browser:
 		screen_style.sync_windows(recent_menu.web_browser.windows, transparent)
 
-## Screen mood light for the flat player (regular and 3D videos alike) and browser pages, over
-## passthrough, panoramas and imported scenes. The cinema and the beach light their own rooms
-## from the film.
+## A matte has no rectangular screen. Plain passthrough and window passthrough
+## keep the screen, so neither the camera nor the background choice is a veto.
 func _update_passthrough_relight(delta: float) -> void:
 	var wanted := relight_wanted
 	var scene_lit := _cinema_scene_active() or _beach_active()
 	var page := _passthrough_relight_page() if wanted and not scene_lit else null
+	var cutout: bool = recent_menu.web_browser.person_passthrough_active() if page else screen_style.video_cutout(video)
+	if cutout:
+		if passthrough_relight: passthrough_relight.suspend()
+		return
 	if not passthrough_relight:
 		if not wanted and page == null: return
 		passthrough_relight = PassthroughRelight.new(); passthrough_relight.name = "PassthroughRelight"; add_child(passthrough_relight)
 	var floor_y := xr_origin.global_position.y - XrFloor.offset() if xr_origin else 0.0
 	passthrough_relight.set_look(_ambient_value("ambient_range") / 100.0, _ambient_value("ambient_brightness") / 100.0)
-	passthrough_relight.soft_edge = screen_style.video.frame == "plain" and bool(settings.get_value("video", "ambient_soft_edge", false))
 	var options := screen_style.light
-	passthrough_relight.set_color_mode(options.light_mode, Color(screen_style.PALETTE[options.light_color]))
+	var extend: bool = options.light_style == "extend"
+	passthrough_relight.set_wrap(options.extension_wrap if extend else options.glow_wrap, _eye())
+	passthrough_relight.set_extension(extend, options.extension_range / 100.0, options.extension_brightness / 100.0)
+	passthrough_relight.soft_edge = not extend and screen_style.video.frame == "plain" and bool(settings.get_value("video", "ambient_soft_edge", false))
+	passthrough_relight.set_color_mode("follow" if extend else options.light_mode, Color(screen_style.PALETTE[options.light_color]))
 	passthrough_relight.gentle = options.gentle
 	passthrough_relight.show_floor = options.floor
 	passthrough_relight.color_room = options.tint
@@ -8791,7 +8943,9 @@ func _update_passthrough_relight(delta: float) -> void:
 	passthrough_relight.set_enabled(wanted)
 	var flat: bool = video != null and video.geometry == Geometry.Geometry.FLAT
 	var active: bool = not display.preview and flat and not photo_active and not scene_lit
-	passthrough_relight.update(delta, video, active, floor_y)
+	var plain_camera: bool = display.applied_passthrough and not display.keep_scenery \
+		and not screen_style.active(screen_style.video) and not passthrough_relight.soft_edge
+	passthrough_relight.update(delta, video, active, floor_y, plain_camera)
 
 ## The Scene menu's switch, for videos and browser pages alike, remembered with its range and
 ## brightness.
@@ -8799,10 +8953,14 @@ var relight_wanted := false
 
 ## For the Scene menu.
 func mood_light_state() -> Dictionary:
-	return {"on": relight_wanted, "ambient_range": _ambient_value("ambient_range"), "ambient_brightness": _ambient_value("ambient_brightness"),
+	var browser_open: bool = recent_menu is LibraryMenu and recent_menu.web_browser != null and recent_menu.web_browser.opened
+	var cutout: bool = recent_menu.web_browser.style_cutout() if browser_open else \
+		screen_style.video_cutout(video) and video.media.state not in ["closed", "failed"]
+	return {"on": relight_wanted and not cutout, "cutout": cutout,
+		"ambient_range": _ambient_value("ambient_range"), "ambient_brightness": _ambient_value("ambient_brightness"),
 		"ambient_soft_edge": bool(settings.get_value("video", "ambient_soft_edge", false)),
 		"video": screen_style.video.duplicate(), "web": screen_style.web.duplicate(), "light": screen_style.light.duplicate(),
-		"browser_open": recent_menu is LibraryMenu and recent_menu.web_browser != null and recent_menu.web_browser.opened,
+		"browser_open": browser_open,
 		"tint_supported": not passthrough_relight or passthrough_relight.lut_supported}
 
 ## Percent.
@@ -9177,7 +9335,8 @@ func _tick_cottage(delta: float) -> void:
 	var watching := has_picture and _film_dark()
 	cottage.fade_lights(_cottage_screen.limits.play_dim if watching else 1., delta)
 	if cottage.vista and has_picture:
-		cottage.vista.update_screen(delta,video,watching,cottage.film_pose,cottage.film_size)
+		cottage.vista.update_screen(delta,video,watching,cottage.film_pose,cottage.film_size,modern_gpu)
+	if doodle and doodle.active: return
 	for hand in ControllerBindings.HANDS:
 		var ray: Variant = _ray(hand)
 		if hand=="right_hand" and _cottage_mouse and xr_camera:
@@ -9293,7 +9452,9 @@ func _update_background() -> void:
 	else:
 		for key in _beach_ambient_saved: display.environment.set(key, _beach_ambient_saved[key])
 		_beach_ambient_saved.clear()
-		display.set_scenery(null if hide_scenery or wants_passthrough else scenery.ready_sky(), scenery.yaw)
+		# A missing sky can also mean a panorama is loading or the scene is hidden.
+		var plain_color := Color.BLACK if scenery.choice == "dark" else DisplayController.FALLBACK_COLOR
+		display.set_scenery(null if hide_scenery or wants_passthrough else scenery.ready_sky(), scenery.yaw, null, plain_color)
 	# An imported scene shows over the plain dark background, under the same rules as scenery.
 	if scene_import and scene_import.present(scenery.choice == "dark" and not hide_scenery and not wants_passthrough and not covering):
 		if scene_import.sky(): display.set_scenery(scene_import.sky(), 0.0, scene_import.backdrop())
@@ -9332,6 +9493,12 @@ func _connect_session_controls(menu: Node3D) -> void:
 	menu.scenery_requested.connect(func(): if scenery: scenery.open(menu))
 	menu.session_controls_provider = func():
 		var state:=_session_controls_state()
+		if doodle and doodle.active and (menu == music_menu or menu == recent_menu):
+			# The playlist and file picker return to the wrist. A scene change
+			# or movement shortcut would dismiss them without that handoff.
+			state.merge({"scenery_enabled": false, "cinema_visible": false, "cinema_seats": false,
+				"scene_move": "", "seat_posture": "", "cinema_tilt": null, "attic_settings": false}, true)
+			return state
 		if scenery and scenery.show_builtin_notice(menu): state["new_scenery"] = true
 		if menu == recent_menu and (recent_menu.image_picker_mode or recent_menu.audio_import_mode or recent_menu.subtitle_picker_mode or recent_menu.voice_picker_mode):
 			state["scenery_enabled"] = false
@@ -9439,7 +9606,7 @@ func _choose_seat_posture(action: String) -> void:
 func _session_controls_state() -> Dictionary:
 	var cinema_visible := _cinema_scene_active() and not photo_active
 	return {"follow": view_follow.enabled, "follow_enabled": (not _cinema_scene_active() and not _cabin_picture_active()) or photo_active,
-		"eye_switch": gaze_pinch.quick_switch, "eye_pointing": gaze_pinch.active(),
+		"eye_switch": gaze_pinch.quick_switch and not (doodle and doodle.active), "eye_pointing": gaze_pinch.active(),
 		"passthrough_visible": _active_background() != null and (_active_background().choice != "passthrough" or _vr_video_present()),
 		"passthrough_supported": display.supports_passthrough(), "wrong_package": display.on_wrong_package(),
 		"passthrough": passthrough_window.on() or (_vr_passthrough_active() if _vr_video_present() and not _person_passthrough() else display.applied_passthrough and not display.keep_scenery),
@@ -9452,6 +9619,8 @@ func _session_controls_state() -> Dictionary:
 		"cinema_return_icon": beach_environment.return_icon() if _beach_active() else "seated",
 		"cinema_return_tip": "Back to viewing spot" if _beach_active() else "Return to seat",
 		"decorating": scene_decor != null and scene_decor.decorating,
+		"scene_gaussian": scene_import != null and scene_import.is_gaussian(),
+		"scene_can_walk": scene_import == null or scene_import.can_walk(),
 		"scene_move": scene_import.stance() if scene_import != null and scene_import.movable() and not photo_active else "",
 		"seat_posture": _seat_posture if _seated_in_scene() else "",
 		"cinema_tilt": grand_cinema_environment.view_tilt_degrees if _can_tilt_cinema() else null,
@@ -9722,6 +9891,122 @@ func _clear_vr_passthrough_input() -> void:
 	stick_controls.suspend(); immersive_sticks.suspend(); immersive_sticks.clear_feedback()
 	_cancel_video_queue_wait()
 	video.pip.cancel_interaction()
+
+func _open_toolbox(kind: String) -> void:
+	if doodle and doodle.active: return
+	if kind == "doodle" and doodle and not toolbox.visible:
+		_open_doodle()
+		return
+	if toolbox.visible or kind not in toolbox.TITLES: return
+	var unavailable := ""
+	if not video.captures.recording.is_empty(): unavailable = "Stop recording before using tools"
+	elif not display.supports_passthrough() and not display.preview: unavailable = "Passthrough is unavailable"
+	_toolbox_previous_passthrough = temporary_passthrough
+	if unavailable.is_empty():
+		if _has_open_media(): _close_current_media(false)
+		if book and book.active: _close_book_quietly()
+		_end_window_passthrough()
+		temporary_passthrough = true
+		_update_background()
+		if not display.applied_passthrough and not display.preview: unavailable = "Passthrough is unavailable"
+	_clear_vr_passthrough_input()
+	for menu in [recent_menu,video_menu,photo_menu,music_menu,scenery_menu]:
+		if menu: menu.dismiss()
+	if mono_menu_capture: mono_menu_capture.stop()
+	toolbox.begin(kind,platform_plugin,_head_pose(),unavailable)
+
+func _open_doodle() -> void:
+	var from_scene := scenery_menu != null and scenery_menu.visible
+	if from_scene: scenery_menu.dismiss()
+	if not video.captures.recording.is_empty():
+		_blocked_drawing_from_scene = from_scene
+		_toolbox_previous_passthrough = temporary_passthrough
+		for menu in [recent_menu, video_menu, photo_menu, music_menu]:
+			if menu: menu.dismiss()
+		toolbox.begin("doodle", platform_plugin, _head_pose(), "Stop recording before using tools")
+		return
+	if _has_open_media(): _close_current_media(false)
+	if book and book.active: _close_book_quietly()
+	_end_window_passthrough()
+	_clear_vr_passthrough_input()
+	_suspend_cinema_move_stick()
+	if _move_host(): _move_host().suspend()
+	if scene_decor: scene_decor.set_decorating(false)
+	if beach_environment:
+		for hand in ControllerBindings.HANDS: beach_environment.cancel_for_hand_lock(hand)
+	for menu in [recent_menu, video_menu, photo_menu, music_menu]:
+		if menu: menu.dismiss()
+	if mono_menu_capture: mono_menu_capture.stop()
+	_update_background()
+	_sync_background_audio()
+	doodle.begin(from_scene)
+
+func _tick_doodle(delta: float) -> void:
+	adjustment_grid.hide()
+	_sync_background_audio()
+	if _background_save_after > 0 and Time.get_ticks_msec() >= _background_save_after: _save_background_preferences()
+	_update_cinema_film_light(delta)
+	_update_beach_time(delta)
+	if beach_environment: beach_environment.set_surf(_beach_surf_audible())
+	_update_hand_input(delta)
+	if not doodle.active: return
+	# A lost controller may never emit release. Only reconcile keys cancelled
+	# by the router, never end a live stroke or grab with a polled value.
+	for hand in ControllerBindings.HANDS:
+		if controller_bindings.blocked[hand].is_empty() or not _controller_allowed(hand) or _controller_ray(hand) == null: continue
+		var tracker := _hand_action_tracker(hand)
+		if not tracker: continue
+		for key in ["trigger_click", "grip_click", "ax_button"]:
+			if not controller_bindings.blocked[hand].has(key): continue
+			var down: Variant = tracker.get_input(key)
+			if down is bool and not down: _on_controller_release(key, hand)
+	doodle.tick(delta)
+	stick_controls.suspend()
+	immersive_sticks.suspend()
+	_update_controller_feedback(delta)
+	display.set_video_layer(video.video_layer_shown)
+	_sync_display_policy()
+
+func _tick_toolbox(delta: float) -> void:
+	adjustment_grid.hide()
+	_update_hand_input(delta)
+	if not toolbox.visible: return
+	var tips := {}
+	if toolbox.kind == "ruler" and _input_focused():
+		for hand in ControllerBindings.HANDS:
+			var tip: Variant = _prop_touch(hand)
+			if tip == null:
+				var pose: Variant = _move_pose(hand)
+				if pose != null: tip = pose.origin - pose.basis.z * (.05 * XRServer.world_scale)
+			if tip is Vector3 and tip.is_finite(): tips[hand] = tip
+	toolbox.tick(_head_pose() if _input_focused() else null,tips)
+	if not toolbox.visible: return
+	for hand in ControllerBindings.HANDS: _update_menu_pointer(hand)
+	stick_controls.suspend()
+	immersive_sticks.suspend()
+	_update_controller_feedback(delta)
+	display.set_video_layer(video.video_layer_shown)
+	_sync_display_policy()
+
+func _toolbox_completed(result: Dictionary) -> void:
+	temporary_passthrough = _toolbox_previous_passthrough
+	_clear_vr_passthrough_input()
+	_update_background()
+	if _blocked_drawing_from_scene:
+		_blocked_drawing_from_scene = false
+		scenery.open()
+		return
+	if result.has("generated"):
+		_open_model_viewer(result,[],"toolbox")
+	elif result.has("photo"):
+		var uri := str(result.photo.path)
+		photo_active = true
+		player_menu = photo_menu
+		photo.set_layout_mode(0)
+		photo.open_image(uri,str(result.photo.name),[],MediaLocation.infer(uri),
+			{"projection":"sphere" if result.panorama else "flat","layout":int(result.photo.get("layout",0 if result.panorama else 1))})
+		_show_player_menu()
+	else: _show_full_library()
 
 func _enter_vr_passthrough() -> void:
 	var head: Variant = _head_pose()
@@ -10250,7 +10535,7 @@ func _scene_move_caption() -> String:
 	var searching: bool = mode == "walk" and not scene_import.motion.prepared
 	if Time.get_ticks_msec() >= _scene_move_hint_until and not searching: return ""
 	if mode == "fixed": return ""
-	var lines := [I18n.t({"walk": "Free movement", "fly": "Fly"}[mode])]
+	var lines := [I18n.t("Teleport" if mode == "walk" and scene_import.is_gaussian() else {"walk": "Free movement", "fly": "Fly"}[mode])]
 	if searching: lines.append(I18n.t("Finding the floor…"))
 	elif mode == "walk": lines.append(I18n.t("Push either stick forward to aim, release to land · Sideways to turn"))
 	elif mode == "fly": lines.append(I18n.t("Push either stick forward or back to fly where you look · Sideways to turn"))
@@ -10368,7 +10653,7 @@ func _alpha_fps() -> int:
 ## this session only: RVM shares the GPU with the frames, and on Adreno 650 it starved them
 ## (drifting controllers). Not saved; the chosen rate returns when Alpha stops. Only for an XR2 Gen 1 class
 ## GPU that mattes on the GPU (user, 2026-12-09). Elsewhere it lowered the rate within seconds of every start
-## and won nothing: a PICO Space Pro stayed at 28 fps through 20, 15 and 10 (log YJAGT6JY: the eye buffers fill
+## and won nothing: a PICO Space Pro stayed at 28 fps through 20, 15 and 10 (log the eye buffers fill
 ## its GPU), and with the eye-buffer cut-out the picture waits for its mask, so the video fell to 10 fps too.
 ## With the model on the CPU (matte_backend.gd) fewer masks free no GPU time either. The first seconds of a
 ## session, when the model starts and frames hitch, do not count.
@@ -10762,6 +11047,9 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 		if command.has("relight_look") and passthrough_relight: passthrough_relight.debug_look = command.relight_look
 		if command.get("relight_tune") is Dictionary and passthrough_relight: passthrough_relight.tune(command.relight_tune)
 		if command.has("relight_state") and passthrough_relight: DiagnosticLog.record("passthrough_relight_state", passthrough_relight.snapshot())
+		if command.has("film_light_interval") and cinema_film_light and int(command.film_light_interval) in [-1,0,33,80]:
+			cinema_film_light.debug_interval_ms = int(command.film_light_interval)
+		if command.has("film_light_state") and cinema_film_light: DiagnosticLog.record("cinema_film_light_state", cinema_film_light.snapshot())
 		if command.has("relief_foveation"): display.debug_relief_foveation = int(command.relief_foveation); display._apply_foveation()
 		# Eye-buffer video cost: the plain-playback fast path on or off (on by default).
 		if video and command.has("plain_fast_path"): video.material.set_shader_parameter("plain_fast_path", bool(command.plain_fast_path))
@@ -10904,6 +11192,7 @@ func _on_app_action(operation: String, menu: Node3D) -> void:
 
 ## Only Settings writes the startup choice, even if the footer has already selected that mode.
 func _switch_gaze_pinch(on: bool, remember: bool) -> void:
+	if doodle and doodle.active: return
 	if not gaze_pinch.offered(): return
 	gaze_pinch.choose(on, remember)
 	if remember and bool(settings.get_value("ui", "eye_pointing", true)) != on:
@@ -10937,7 +11226,7 @@ var _focus_in_deferred := false
 
 func _notification(what: int) -> void:
 	# Godot sends FOCUS_IN from the render thread's event queue before the EGL context is current
-	# again: a menu rebuilt here would get GPU buffers 0 and crash the next draw (DNEX6363).
+	# again: a menu rebuilt here would get GPU buffers 0 and crash the next draw.
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN and not _focus_in_deferred:
 		_deferred_focus_in.call_deferred(); return
 	var usage := preload("res://scripts/session_usage.gd")
@@ -10961,6 +11250,9 @@ func _notification(what: int) -> void:
 		if photo: photo.autoplay.reset()
 		if photo_menu: photo_menu.online.cancel()
 		_background_app_paused = true
+		if is_instance_valid(doodle) and doodle.active:
+			doodle.suspend()
+			doodle.store.flush()
 		if background_audio: _sync_background_audio()
 		if background_audio:
 			background_audio.save_settings(settings); _save_background_preferences()
@@ -11015,6 +11307,7 @@ func _sync_background_audio() -> void:
 		background_audio.set_speech_gain(1.0 - photo.comic.preferences.duck / 100.0 if photo and photo_active and photo.comic.speech_state == "speaking" else 1.0)
 
 func _on_background_audio_changed() -> void:
+	if is_instance_valid(doodle) and doodle.active: doodle.refresh_music()
 	if is_instance_valid(music_menu) and music_menu.is_inside_tree(): music_menu.refresh_values()
 	if is_instance_valid(video_menu) and video_menu.is_inside_tree() and video_menu.visible and not video_menu.has_pointer_capture(): video_menu.refresh_values()
 	if is_instance_valid(photo_menu) and photo_menu.is_inside_tree() and photo_menu.visible and not photo_menu.has_pointer_capture(): photo_menu.refresh_values()
@@ -11175,6 +11468,8 @@ func _close_music_menu() -> void:
 		return
 	if music_menu: music_menu.dismiss()
 	stick_controls.suspend()
+	if doodle and doodle.active and doodle.music_open:
+		doodle.return_from_music(); return
 	if puzzle_game and puzzle_game.active and puzzle_game.music_open:
 		puzzle_game.return_from_music(); return
 	if _music_return_book and book and book.active:

@@ -234,6 +234,10 @@ func _gather(job: Dictionary, partial: String) -> Dictionary:
 
 ## One request to one site. Returns {} when the body ended normally, otherwise what stopped it.
 func _transfer(job: Dictionary, partial: String, held: int, site: Array) -> Dictionary:
+	return _transfer_path(job, partial, held, site, str(site[3]) + str(job.file).uri_encode())
+
+# Only the optional, pinned upstream ASR files opt into HTTPS redirects.
+func _transfer_path(job: Dictionary, partial: String, held: int, site: Array, path: String, redirects: int = 0) -> Dictionary:
 	var client := HTTPClient.new()
 	var proxy := OS.get_environment("HTTPS_PROXY") if OS.has_environment("HTTPS_PROXY") else OS.get_environment("https_proxy")
 	if bool(site[2]) and proxy.begins_with("http://") and OS.has_feature("pc"):
@@ -249,7 +253,7 @@ func _transfer(job: Dictionary, partial: String, held: int, site: Array) -> Dict
 	if client.get_status() != HTTPClient.STATUS_CONNECTED: return {"error": "No connection", "detail": "status %d" % client.get_status()}
 	var headers := PackedStringArray(["Accept: */*"])
 	if held > 0: headers.append("Range: bytes=%d-" % held)
-	if client.request(HTTPClient.METHOD_GET, str(site[3]) + str(job.file).uri_encode(), headers) != OK: return {"error": "No connection", "detail": "request"}
+	if client.request(HTTPClient.METHOD_GET, path, headers) != OK: return {"error": "No connection", "detail": "request"}
 	waited = Time.get_ticks_msec()
 	while client.get_status() == HTTPClient.STATUS_REQUESTING:
 		client.poll()
@@ -258,6 +262,18 @@ func _transfer(job: Dictionary, partial: String, held: int, site: Array) -> Dict
 		OS.delay_msec(10)
 	if not client.has_response(): return {"error": "No connection", "detail": "status %d after request" % client.get_status()}
 	var code := client.get_response_code()
+	if redirects > 0 and code in [301, 302, 303, 307, 308]:
+		var location := ""
+		for line in client.get_response_headers():
+			if line.to_lower().begins_with("location:"): location = line.substr(9).strip_edges()
+		client.close()
+		if location.begins_with("/") and not location.begins_with("//"):
+			return _transfer_path(job, partial, held, site, location, redirects - 1)
+		if location.begins_with("https://"):
+			var host := location.trim_prefix("https://").get_slice("/", 0)
+			if host in ["huggingface.co", "cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co", "cdn-lfs.hf.co"] or host.ends_with(".cdn.hf.co"):
+				return _transfer_path(job, partial, held, [host, 443, true], location.substr(8 + host.length()), redirects - 1)
+		return {"error": "Download failed"}
 	if code in [404, 410]: return {"state": WITHDRAWN}
 	if code == 416: return {"error": "Download failed", "restart": true}
 	if code not in [200, 206]: return {"error": "Download failed", "detail": "http %d" % code}
@@ -279,6 +295,7 @@ func _transfer(job: Dictionary, partial: String, held: int, site: Array) -> Dict
 			OS.delay_msec(5)
 		else:
 			waited = Time.get_ticks_msec()
+			if file.get_position() + chunk.size() > int(job.bytes): return {"error": "Download failed", "restart": true}
 			file.store_buffer(chunk)
 			if file.get_error() != OK: return {"error": "Not enough storage"}
 			_lock.lock()

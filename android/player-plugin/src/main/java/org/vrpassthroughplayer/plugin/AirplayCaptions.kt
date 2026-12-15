@@ -5,7 +5,6 @@ import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -39,11 +38,7 @@ internal class AirplayCaptions(private val context: () -> Context?) : AutoClosea
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
                 val app = context() ?: error("No application context")
-                val bundle = app.assets.open("moonshine/model.json").bufferedReader().use { JSONObject(it.readText()) }
-                    .getJSONObject("models").getJSONObject(language)
-                val directory = File(app.filesDir, "listening/$language")
-                NarrationModels.ensure(directory, bundle.getJSONObject("files"),
-                    { app.assets.open(bundle.getString("directory") + "/" + it) }, { current(token) }, {})
+                val directory = ListeningModels.prepareMoonshine(app, language, { current(token) })
                 if (!current(token)) return@execute
                 engine = synchronized(ListeningWorkGate.lock) {
                     if (current(token)) ListeningNative.create(directory.path, language) else 0L
@@ -52,7 +47,7 @@ internal class AirplayCaptions(private val context: () -> Context?) : AutoClosea
                 check(engine > 0)
                 synchronized(lock) { if (current(token)) { state = "ready"; publish(token) } }
                 schedule(token)
-            } catch (_: Exception) { fail(token) }
+            } catch (error: Exception) { fail(token, error.message == "model_missing") }
             catch (_: LinkageError) { fail(token) }
         }
         true
@@ -105,9 +100,9 @@ internal class AirplayCaptions(private val context: () -> Context?) : AutoClosea
 
     private data class Pcm(val bytes: ByteArray, val rate: Int, val channels: Int, val reset: Boolean)
 
-    private fun fail(token: Long) {
+    private fun fail(token: Long, missing: Boolean = false) {
         release()
-        synchronized(lock) { if (current(token)) { state = "listening_error"; audio.reset(); publish(token) } }
+        synchronized(lock) { if (current(token)) { state = if (missing) "model_missing" else "listening_error"; audio.reset(); publish(token) } }
     }
 
     private fun release() {

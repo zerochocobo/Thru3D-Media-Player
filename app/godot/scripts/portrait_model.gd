@@ -17,11 +17,14 @@ func _init() -> void:
 
 ## Use the device region rather than a network lookup or the player's UI language.
 ## A language-only Simplified Chinese locale is common on headsets.
-func model_sites(locale: String, channel: String) -> Array:
+static func model_mirrors(locale: String, channel: String, world: Array, mainland: Array) -> Array:
 	var tag := locale.replace("-", "_").to_lower()
-	var mainland := channel == "pico_cn_store" or "cn" in tag.split("_") or tag in ["zh", "zh_hans"]
-	var order: Array = mainland_sites + world_sites if mainland else world_sites
+	var prefer_cdn := channel == "pico_cn_store" or "cn" in tag.split("_") or tag in ["zh", "zh_hans"]
+	var order: Array = mainland + world if prefer_cdn else world
 	return order.map(func(site: Array): return [site[0], site[1], site[2], "/models/"])
+
+func model_sites(locale: String, channel: String) -> Array:
+	return model_mirrors(locale, channel, world_sites, mainland_sites)
 
 func site_order() -> Array:
 	if not sites.is_empty(): return super.site_order()
@@ -32,7 +35,7 @@ func _transfer(job: Dictionary, partial: String, held: int, site: Array) -> Dict
 	var started := Time.get_ticks_msec()
 	var outcome := super._transfer(job, partial, held, site)
 	if OS.is_debug_build():
-		var provider := "mainland" if mainland_sites.any(func(origin: Array): return origin[0] == site[0]) else "other"
+		var provider := "CDN" if MAINLAND.any(func(origin): return origin[0] == site[0]) else ("R2" if WORLD.any(func(origin): return origin[0] == site[0]) else "test")
 		var size := FileAccess.get_size(partial) if FileAccess.file_exists(partial) else 0
 		print("[PORTRAIT_MODEL] site=%s offset=%d size=%d elapsed_ms=%d complete=%s" % [
 			provider, held, size, Time.get_ticks_msec() - started, outcome.is_empty()])

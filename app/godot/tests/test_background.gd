@@ -152,6 +152,24 @@ func frame(viewport: SubViewport, name: String) -> Image:
 	image.save_png(output.path_join(name + ".png"))
 	return image
 
+func check_black_background(viewport: SubViewport, display: XrDisplay) -> void:
+	# The player is hidden for pixel reads. Give the backdrop a visible camera of its own.
+	var camera := Camera3D.new()
+	viewport.add_child(camera)
+	camera.make_current()
+	display.attach_backdrop(camera)
+	display.preview = false
+	for mode in ["opaque", "video", "menu", "restored"]:
+		display.set_menu_layers(mode == "menu")
+		display.set_video_layer(mode == "video")
+		var layered: bool = mode in ["video", "menu"]
+		check(display.backdrop.visible == layered and viewport.transparent_bg == layered, "Black background uses the expected path: " + mode)
+		if DisplayServer.get_name() != "headless":
+			var image := await frame(viewport, "black-" + mode)
+			check(image.get_pixel(80, 100) == Color.BLACK and image.get_pixel(640, 400) == Color.BLACK, "Rendered black is opaque #000000: " + mode)
+	display.preview = true
+	camera.queue_free()
+
 func check_panorama_direction() -> void:
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(256,256)
@@ -253,6 +271,7 @@ func _run() -> void:
 	main.background.directory = folder.path_join("backgrounds")
 	main.photo_background.directory = folder.path_join("photo-backgrounds")
 	check(main.background.choice == "dark" and main.display.environment.background_mode == Environment.BG_COLOR, "Saved dark background applies at startup")
+	check(main.display.environment.background_color == Color.BLACK, "Saved black background starts at opaque #000000")
 	main._on_setting_changed("background", "belfast")
 	await settle(main.background)
 	check(main.display.environment.background_mode == Environment.BG_SKY and not viewport.transparent_bg, "Belfast is opaque application sky")
@@ -360,6 +379,7 @@ func _run() -> void:
 	main.photo.close_image()
 	main._on_setting_changed("background","passthrough")
 	check(main.background.choice == "passthrough" and main.display.environment.background_mode == Environment.BG_COLOR and not viewport.transparent_bg, "Unavailable desktop passthrough falls back to opaque dark")
+	check(main.display.environment.background_color.is_equal_approx(XrDisplay.FALLBACK_COLOR), "Unavailable passthrough keeps its usual fallback color")
 	main._on_setting_changed("background","belfast")
 	await settle(main.background)
 	check(main.display.environment.background_mode == Environment.BG_SKY, "Leaving passthrough restores selected panorama")
@@ -442,7 +462,8 @@ func _run() -> void:
 	supported._on_session_event("session_begun")
 	check(viewport.transparent_bg and supported.environment.background_color.a == 0.0, "Session resume preserves transparent background")
 	main.photo_background.select("dark")
-	check(not supported.applied_passthrough and not viewport.transparent_bg and supported.environment.background_color.a == 1.0, "Dark is opaque and distinct from passthrough")
+	check(not supported.applied_passthrough and not viewport.transparent_bg and supported.environment.background_color == Color.BLACK, "Leaving passthrough restores opaque black in photo mode")
+	await check_black_background(viewport, supported)
 	main.visible = true
 	await check_png_backgrounds(main,viewport)
 	restored.queue_free(); viewport.queue_free(); await process_frame

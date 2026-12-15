@@ -1,6 +1,7 @@
 extends Node
 ## Coordinates modal ownership and transactional presentation using the existing renderers.
 const Catalog := preload("res://scripts/background_library.gd")
+const SceneLibrary := preload("res://scripts/scene_import/scene_import_library.gd")
 const Background := preload("res://scripts/app_background.gd")
 var app: Node
 var library := Catalog.new()
@@ -103,8 +104,8 @@ func setup(owner: Node, target: Node3D, first_run := false) -> void:
 			library.bind(mode.id,choice if library.allowed(mode.id,choice) else library.fallback(mode.id),background.yaw,background.brightness)
 
 func watch_scene_library(scenes: Node) -> void:
-	if scenes.catalog_loaded: library.collection.sync_scenes(scenes.entries)
-	scenes.added.connect(func(_id, _fresh): library.collection.sync_scenes(scenes.entries))
+	if scenes.catalog_loaded: library.collection.sync_scenes(scenes.catalog_entries())
+	scenes.added.connect(func(_id, _fresh): library.collection.sync_scenes(scenes.catalog_entries()))
 
 func _environment(id: String) -> Node:
 	if app.has_method("environment_for_background"): return app.environment_for_background(id)
@@ -135,9 +136,6 @@ func open(_source: Node3D = null) -> void:
 ## A model file pressed in the file browser: the scene menu asks whether it is the scene or a thing in it.
 func offer_model(uri: String,title: String,bytes: int = -1) -> void:
 	if _picker or not is_instance_valid(app.get("scene_import")): return
-	if preload("res://scripts/scene_import/scene_props_library.gd").kind_of(title, uri) == "gaussian":
-		app._open_model_viewer({"uri": uri, "title": title, "bytes": bytes}, app._model_folder_rows(), "library")
-		return
 	if not menu.visible: open()
 	menu.ask_model({"uri":uri,"title":title,"bytes":bytes})
 
@@ -176,11 +174,21 @@ func _room_denied() -> bool:
 	menu.refresh()
 	return true
 
+## A custom background is selected by its library ID, never by the generic
+## "custom" choice on the renderer. Remember only the committed environment.
+func global_background_id() -> String:
+	if app.background.choice != "custom": return str(app.background.choice)
+	return str(library.bindings.get("global", {}).get("id", ""))
+
+func global_background_pending() -> bool:
+	return _pending.has("global")
+
 func select(mode: String,id: String,advance: bool = true) -> void:
 	if mode=="global" and _room_denied(): return
 	if not library.allowed(mode,id) or not _targets.has(mode) or _delete.has(id): return
 	# An imported scene sits on the dark background; choosing any background ends it.
-	if mode=="global" and is_instance_valid(app.get("scene_import")): app.scene_import.background_selected()
+	# A queued selection has already notified the importer when requested.
+	if advance and mode=="global" and is_instance_valid(app.get("scene_import")): app.scene_import.background_selected()
 	if advance: _epochs[mode]=int(_epochs.get(mode,0))+1
 	_error=""
 	if library.assets.has(id) and not FileAccess.file_exists(library.image_path(id)):
@@ -331,6 +339,7 @@ func snapshot(mode: String) -> Dictionary:
 		pending=selected
 	state.merge({"selected":selected,"pending":pending,"choice":background.choice,"yaw":background.yaw,"brightness":background.brightness,
 		"busy":library.busy or not _pending.is_empty(),"status":status,"can_import":app.photo_active and app.photo.can_background(),"catalog":library.assets,"reviews":library.reviews,"import_progress":library.import_progress},true)
+	state["scene_locked"] = app.get("room_scene_changing") == true or (app.has_method("room_scene_allows") and not app.room_scene_allows())
 	if is_instance_valid(app.get("scene_import")): state["scene_import"]=app.scene_import.snapshot()
 	if is_instance_valid(app.get("scene_decor")) and mode=="global": state["scene_decor"]=app.scene_decor.snapshot()
 	# The model viewer's scene page is backgrounds only: no weather, no decorating.
@@ -362,10 +371,15 @@ func _command(operation: String,value: Variant) -> void:
 		"scene_add": _begin_scene_import()
 		"scene_select":
 			if not _room_denied(): app.scene_import.activate(str(value))
+		"scene_exit":
+			if _room_denied() or app.get("room_scene_changing") == true: return
+			if is_instance_valid(app.get("scene_import")) and app.scene_import.exit_scene():
+				_error = ""
+				menu.show_added_scene(false)
 		"scene_remove":
 			if value is Array and value.has(app.scene_import.active_id) and _room_denied(): return
 			app.scene_import.remove(value)
-			if not library.collection.sync_scenes(app.scene_import.library.entries): _error="Could not save background"
+			if not library.collection.sync_scenes(app.scene_import.library.catalog_entries()): _error="Could not save background"
 		"scene_rename": app.scene_import.library.rename(str(value.id),str(value.title))
 		"scene_home": app.scene_import.home()
 		"scene_set_entry":
@@ -373,6 +387,13 @@ func _command(operation: String,value: Variant) -> void:
 		"gallery_get": app.scene_import.gallery_get(str(value))
 		"gallery_cancel": app.scene_import.gallery_cancel(str(value))
 		"gallery_anchor": app.scene_import.gallery_anchor(str(value))
+		"spatial_drawing":
+			if menu.mode == "global" and not _room_denied() and app.get("room_scene_changing") != true:
+				app._open_toolbox("doodle")
+		"drawing_move", "drawing_put_away":
+			if _room_denied(): return
+			if app.scene_decor.change_drawing(int(value), operation == "drawing_put_away") and operation == "drawing_move":
+				menu.dismiss()
 		"decor_put":
 			# The thing arrives in front of the viewer: the menu gets out of its way.
 			var id := str(value.id) if value is Dictionary else str(value)
@@ -384,10 +405,13 @@ func _command(operation: String,value: Variant) -> void:
 		"decor_remove": app.scene_decor.remove(value)
 		"decor_notice_seen": app.scene_decor.seen_notice()
 		"decor_enter":
+			if _room_denied(): return
 			if app.scene_decor.enter(str(value)): menu.show_added_scene(false)
 		"model_as_scene":
+			if not SceneLibrary.supported(str(value.title), str(value.uri)) or _room_denied(): return
 			app.scene_import.add(str(value.uri),str(value.title),int(value.get("bytes",-1))); menu.show_added_scene()
 		"model_as_prop":
+			if _room_denied(): return
 			_place_files([value])
 		"model_view":
 			# Previous and next walk the folder it was picked in.
@@ -480,7 +504,8 @@ func _begin_scene_import() -> void:
 	if use_native_dialogs:
 		if not _scene_dialog:
 			_scene_dialog=FileDialog.new(); _scene_dialog.use_native_dialog=true; _scene_dialog.access=FileDialog.ACCESS_FILESYSTEM
-			_scene_dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE; _scene_dialog.filters=PackedStringArray(["*.glb,*.fbx,*.unity3d,*.assetbundle,*.bundle,*.ab,*.vrcw,*.omission;Scene"])
+			_scene_dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE
+			_scene_dialog.filters=PackedStringArray(["*." + ",*.".join(SceneLibrary.EXTENSIONS) + ";Scene"])
 			_scene_dialog.file_selected.connect(func(path): app.scene_import.add(str(path),str(path).get_file(),FileAccess.get_size(str(path))); menu.show_added_scene())
 			add_child(_scene_dialog)
 		_scene_dialog.popup_centered_ratio(.75); return
@@ -503,12 +528,12 @@ func _begin_prop_import(kind: String) -> void:
 				for path in paths: files.append({"uri":str(path),"title":str(path).get_file(),"bytes":FileAccess.get_size(str(path))})
 				_place_files(files))
 			add_child(_prop_dialog)
-		_prop_dialog.filters=PackedStringArray(["*.glb,*.fbx;3D model"] if kind=="model" else ["*.jpg,*.jpeg,*.png,*.webp;Picture"])
+		_prop_dialog.filters=PackedStringArray(["*.glb,*.fbx,*.ply,*.splat,*.sog,*.spz;3D model"] if kind=="model" else ["*.jpg,*.jpeg,*.png,*.webp;Picture"])
 		_prop_dialog.popup_centered_ratio(.75); return
 	_picker=true; _picker_purpose="prop"; menu.visible=false
 	var picker: Node3D=app.recent_menu
 	_picker_parent=picker.get_parent(); _picker_pose=picker.transform; _picker_compact=picker.compact
-	if kind=="model": picker.begin_scene_picker()
+	if kind=="model": picker.begin_scene_picker(true)
 	else: picker.begin_background_picker()
 	if picker.get_parent()!=app: picker.reparent(app,true)
 	picker.set_compact(false); app._place_menu(picker,true); picker.visible=true; picker.refresh()

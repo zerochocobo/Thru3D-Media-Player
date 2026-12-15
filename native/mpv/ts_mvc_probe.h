@@ -25,7 +25,8 @@ struct TsMvcInfo {
 // map of an ordinary stream. Only a stream that really carries both views goes on
 // to the second, which opens the pairing demuxer and decodes one stereo picture,
 // so a file this build cannot decode keeps the playback it always had.
-inline TsMvcInfo probe_ts_mvc(const std::string& path, const std::string& ca, DiscProbe& control) {
+inline TsMvcInfo probe_ts_mvc(const std::string& path, const std::string& ca, DiscProbe& control,
+                       const std::string& proxy = {}) {
     struct Reader {
         AVIOContext *source = nullptr, *io = nullptr;
         AVFormatContext *format = nullptr;
@@ -57,6 +58,7 @@ inline TsMvcInfo probe_ts_mvc(const std::string& path, const std::string& ca, Di
     } input;
     input.control = &control;
     AVDictionary *options = nullptr;
+    if (!proxy.empty()) av_dict_set(&options, "http_proxy", proxy.c_str(), 0);
     av_dict_set(&options, "tls_verify", "1", 0);
     if (!ca.empty()) av_dict_set(&options, "ca_file", ca.c_str(), 0);
     av_dict_set(&options, "rw_timeout", "45000000", 0);

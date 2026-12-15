@@ -198,8 +198,17 @@ func cachedSourceObject(storage driver.Driver, q cloudTarget) (model.Obj, error)
 		if q.Modified > 0 && cloudModified(obj) > 0 && cloudModified(obj) != q.Modified {
 			return nil
 		}
-		if selected != nil && (selected.GetID() != obj.GetID() || selected.GetSize() != obj.GetSize() || !selected.ModTime().Equal(obj.ModTime())) {
-			return comicSourceRefusal("ambiguous", "ambiguous archive source")
+		if selected != nil {
+			// a WebDAV folder page names its objects by path while a search of that
+			// folder lists them through the stock driver, without an ID. One side lacking an
+			// ID is the same file told twice, as long as size and time agree.
+			sameID := selected.GetID() == obj.GetID() || selected.GetID() == "" || obj.GetID() == ""
+			if !sameID || selected.GetSize() != obj.GetSize() || !selected.ModTime().Equal(obj.ModTime()) {
+				return comicSourceRefusal("ambiguous", "ambiguous archive source")
+			}
+			if selected.GetID() != "" {
+				return nil // keep the object that carries the identity
+			}
 		}
 		selected = obj
 		return nil

@@ -29,13 +29,15 @@ struct Fs3dInfo {
 
 // tag_only: read just far enough to find an explicit signal (a handful of packets,
 // no stream analysis); used to notice tagged files that were opened as 2D.
-inline Fs3dInfo probe_fs3d(const std::string& path, const std::string& ca, DiscProbe& control, bool tag_only = false) {
+inline Fs3dInfo probe_fs3d(const std::string& path, const std::string& ca, DiscProbe& control, bool tag_only = false,
+                       const std::string& proxy = {}) {
     struct Input {
         AVFormatContext *format = nullptr;
         AVPacket *packet = nullptr;
         ~Input() { av_packet_free(&packet); avformat_close_input(&format); }
     } input;
     AVDictionary *options = nullptr;
+    if (!proxy.empty()) av_dict_set(&options, "http_proxy", proxy.c_str(), 0);
     av_dict_set(&options, "tls_verify", "1", 0);
     if (!ca.empty()) av_dict_set(&options, "ca_file", ca.c_str(), 0);
     av_dict_set(&options, "rw_timeout", "45000000", 0);

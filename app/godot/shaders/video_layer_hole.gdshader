@@ -20,7 +20,11 @@ void vertex() {
 
 void fragment() {
 	if (near_side(media_direction)) { discard; }
-	if (any(lessThan(UV, keep_rect.xy)) || any(greaterThan(UV, keep_rect.xy + keep_rect.zw))) { discard; }
+	// A pixel centre can lie outside the quad while some MSAA samples are inside.
+	// For a full picture only the rasterizer knows which of those samples to clear.
+	if (video_geometry != 0 || any(notEqual(keep_rect, vec4(0.0, 0.0, 1.0, 1.0)))) {
+		if (any(lessThan(UV, keep_rect.xy)) || any(greaterThan(UV, keep_rect.xy + keep_rect.zw))) { discard; }
+	}
 	// Uniform branch: the spherical mapping runs only while a stereo alignment offset crops the
 	// edges. VR180/360 holes cover most of each eye, and the trigonometry per pixel cost frame
 	// rate on XR2 Gen1 headsets that scales with the display quality setting.
@@ -30,6 +34,6 @@ void fragment() {
 	}
 	float keep = video_geometry == 0 ? 1.0 - screen_coverage(UV) : 0.0;
 	if (keep >= 1.0) { discard; }
-	ALBEDO = vec3(keep);
+	ALBEDO = vec3(screen_edge.w > 0.0 ? layer_feather_rgb(keep) : keep);
 	ALPHA = keep;
 }

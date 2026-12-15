@@ -186,7 +186,15 @@ func _run() -> void:
 	check(menu.visible and menu.view == "decor", "Closing returns to the decorating page")
 	menu.dismiss()
 	main.recent_menu.model_file_chosen.emit(path.get_base_dir().path_join("missing.sog"), "missing.sog", 128)
-	check(viewer.active and viewer.origin == "library" and not menu.visible, "Gaussian file opens the viewer directly")
+	check(menu.visible and not viewer.active, "Gaussian file offers a destination")
+	for target in [DecorView.AS_VIEW, DecorView.AS_PROP]:
+		check(menu._buttons.any(func(item: Dictionary) -> bool: return item.target == target), "Gaussian destination %d" % target)
+	if not preload("res://scripts/scene_import/scene_import_library.gd").GAUSSIAN_SCENES:
+		check(not menu._buttons.any(func(item: Dictionary) -> bool: return item.target == DecorView.AS_SCENE), "No Gaussian scene action")
+		menu._activate(DecorView.AS_SCENE)
+		check(menu.visible and menu.modal == "model_file" and not viewer.active, "Stale scene action ignored")
+	menu._activate(DecorView.AS_VIEW)
+	check(viewer.active and viewer.origin == "library" and not menu.visible, "View opens a Gaussian file")
 	check(viewer.status == "Could not copy file", "Missing Gaussian file reports an error in the viewer")
 	viewer.close()
 	var args := OS.get_cmdline_user_args()

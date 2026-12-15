@@ -1,0 +1,31 @@
+extends RefCounted
+
+const BASE := 28200
+const ITEMS := [
+	{"kind": "ruler", "icon": "tool_rule", "title": "Spatial ruler", "detail": "Measure between two points"},
+	{"kind": "stereo", "icon": "tool_stereo", "title": "Spatial camera", "detail": "Take a 3D photo"},
+	{"kind": "panorama", "icon": "tool_panorama", "title": "Panorama camera", "detail": "2D panoramas · Beta"},
+	{"kind": "doodle", "icon": "tool_doodle", "title": "Spatial drawing", "detail": "Draw in 3D and save a model"},
+]
+
+static func draw(menu) -> void:
+	var header: Label3D = menu._label(menu.I18n.t("Toolbox"), Vector3(0.13, 0.47, 0.004), 28)
+	header.font = menu.ui_bold_font()
+	var columns := 2 if ITEMS.size() <= 4 else 3
+	for index in ITEMS.size():
+		var item: Dictionary = ITEMS[index]
+		var column := index % columns
+		var count := mini(columns, ITEMS.size() - index + column)
+		var center := Vector2(0.13 + 0.46 * (column - (count - 1) * 0.5), 0.17 if index < columns else -0.28)
+		menu._button(BASE + index, menu.I18n.t(item.title), center, Vector2(0.434, 0.42))
+		var button: Dictionary = menu._buttons.back()
+		button.caption_grown = true
+		var title: Label3D = button.node.get_child(0)
+		title.position.y = -0.027
+		title.font = menu.ui_bold_font()
+		menu.set_label_size(title, menu.TEXT_PAGE_TITLE)
+		menu._icon(item.icon, Vector3(0, 0.09, 0.004), 0.12, menu.ACCENT, button.node)
+		var detail: Label3D = menu._label(menu.I18n.t(item.detail), Vector3(0, -0.10, 0.004), menu.TEXT_BODY, button.node)
+		detail.modulate = menu.MUTED.lerp(button.foreground, 0.32)
+		detail.width = 0.39 / detail.pixel_size
+		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

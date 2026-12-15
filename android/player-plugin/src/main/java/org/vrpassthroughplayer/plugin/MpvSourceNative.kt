@@ -38,7 +38,8 @@ internal object MpvSourceNative {
                                    networkInterleaveCompat: Boolean = false, isoPlaylist: Int = -1,
                                    networkCacheMiB: Int = 256, requiredPrimaryAudio: Boolean = false, liveMirror: Boolean = false,
                                    tsMvc: Boolean = false, frameSequential: String = "",
-                                   detectFrameSequential: Boolean = false): Long
+                                   detectFrameSequential: Boolean = false,
+                                   proxyUrl: String = NetworkProxy.playback.proxyUrlFor(localPath)): Long
     /** ISO header/title preflight on the source worker. playlist -1 selects the longest title.
      * JSON: width, height, duration_us, mvc, playlist (selected) and the selectable titles. */
     @JvmStatic external fun beginDiscProbe(): Long
@@ -46,15 +47,15 @@ internal object MpvSourceNative {
     @JvmStatic external fun closeDiscProbe(handle: Long)
     @JvmStatic external fun probeDisc(handle: Long, path: String, playlist: Int): String
     /** MKV headers only, bounded to 8 MiB; same cancellation token/lease as ISO preflight. */
-    @JvmStatic external fun probeMkvMvc(handle: Long, path: String, tlsCaFile: String): String
+    @JvmStatic external fun probeMkvMvc(handle: Long, path: String, tlsCaFile: String, proxyUrl: String): String
     /** Transport stream (.mts/.m2ts/.ts): a bounded read of the leading bytes, ended at an ordinary
      * stream's program map. Only a stream carrying both MVC views is opened further, to decode one
      * stereo picture. JSON: mvc, present, width, height, header_bytes, reason. */
-    @JvmStatic external fun probeTsMvc(handle: Long, path: String, tlsCaFile: String): String
+    @JvmStatic external fun probeTsMvc(handle: Long, path: String, tlsCaFile: String, proxyUrl: String): String
     /** A file asked to play as frame-sequential 3D: its frame grid (first presentation time, exact
      * frame rate) and the eye order it states. Reads the header and about 40 pictures. JSON: usable,
      * tagged, tag, first, width, height, fps_num, fps_den, start_us, frames, read_bytes, codec, reason. */
-    @JvmStatic external fun probeFrameSequential(handle: Long, path: String, tlsCaFile: String): String
+    @JvmStatic external fun probeFrameSequential(handle: Long, path: String, tlsCaFile: String, proxyUrl: String): String
     /** The playing HDMV menu session (isoPlaylist -2): navigation state JSON, {"active":false} without one. */
     @JvmStatic external fun discMenuState(): String
     /** Occupied premultiplied RGBA of the menu's button plane at [version]; rect gets x, y, w, h, plane w, plane h. */

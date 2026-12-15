@@ -90,11 +90,33 @@
 
 // The finest level's vectors to a fraction of a pixel: a parabola through the match one pixel either
 // side of the vector found, along each axis.
+// A white stroke and its outline may stay in place while the background moves. Check pairs
+// of adjacent luma samples for a high-contrast edge at the same position in both frames.
+// Stagger the probes so regular horizontal/vertical strokes cannot all fall between them.
+// Carry the count in w until the final smoothing pass, which restores the search's still cost.
 #define INTERP_REFINE_GLSL \
     "#version 300 es\n" \
     "precision highp float;\n" \
     INTERP_MATCH_GLSL \
+    INTERP_CELLS_GLSL \
     "uniform sampler2D field; in vec2 uv; out vec4 result;\n" \
+    "uniform bool detectInk;\n" \
+    "float stableInk() {\n" \
+    "  ivec2 extent = textureSize(from, 0), pos = ivec2(uv * vec2(extent));\n" \
+    "  ivec4 lim = eye_cells(pos, extent); float hits = 0.0;\n" \
+    "  for (int y = -4; y < 4; y += 2) for (int x = -4; x < 4; x += 2) {\n" \
+    "    ivec2 probe = pos + ivec2(x, y) + ivec2((y & 2) / 2, (x & 2) / 2);\n" \
+    "    ivec2 a = clamp(probe, lim.xy, lim.zw);\n" \
+    "    ivec2 b = clamp(probe + ivec2(1), lim.xy, lim.zw);\n" \
+    "    vec2 p = vec2(texelFetch(from, a, 0).r, texelFetch(from, b, 0).r);\n" \
+    "    vec2 q = vec2(texelFetch(to, a, 0).r, texelFetch(to, b, 0).r);\n" \
+    "    vec2 diff = abs(p - q);\n" \
+    "    float same = 1.0 - smoothstep(0.055, 0.135, max(diff.x, diff.y));\n" \
+    "    float edge = min(abs(p.x - p.y), abs(q.x - q.y));\n" \
+    "    float bright = min(max(p.x, p.y), max(q.x, q.y));\n" \
+    "    hits += same * smoothstep(0.23, 0.36, edge) * smoothstep(0.61, 0.74, bright);\n" \
+    "  }\n" \
+    "  return hits; }\n" \
     "float vertex(float before, float at, float after) { float bend = before - 2.0 * at + after;\n" \
     "  return bend > 1e-5 ? clamp(0.5 * (before - after) / bend, -0.5, 0.5) : 0.0; }\n" \
     "void main() { vec2 centre = uv * size;\n" \
@@ -102,7 +124,7 @@
     "  float at = found.z;\n" \
     "  float dx = vertex(match(centre, v - vec2(pitch, 0.0)), at, match(centre, v + vec2(pitch, 0.0)));\n" \
     "  float dy = vertex(match(centre, v - vec2(0.0, pitch)), at, match(centre, v + vec2(0.0, pitch)));\n" \
-    "  result = vec4(v + vec2(dx, dy) * pitch, at, found.w); }\n"
+    "  result = vec4(v + vec2(dx, dy) * pitch, at, detectInk ? stableInk() : found.w); }\n"
 
 // Vectors that stand alone are errors more often than motion: each cell takes, of the nine vectors
 // around it, the one nearest to all the others (a vector median), which keeps the edges of moving things.
@@ -123,17 +145,24 @@
 
 // Then the field is softened, each cell towards its neighbours two cells around by how well they
 // matched: steps between cells would show as tears in the picture, a gradual change only stretches it.
+// Keep a cluster of stationary edges still, including the antialiased edges of the letters.
+// Apply this once after smoothing so nearby motion cannot pull the strokes along again.
 #define INTERP_SOFTEN_GLSL \
     "#version 300 es\n" \
     "precision highp float;\n" \
     INTERP_EYE_GLSL \
     INTERP_CELLS_GLSL \
     "uniform sampler2D field; uniform float firm; in vec2 uv; out vec4 result;\n" \
+    "uniform sampler2D searchResult; uniform bool lastPass;\n" \
     "void main() { ivec2 cell = ivec2(gl_FragCoord.xy); ivec4 cells = eye_cells(cell, textureSize(field, 0));\n" \
     "  vec4 own = texelFetch(field, cell, 0); vec2 sum = vec2(0.0); float total = 0.0;\n" \
+    "  float ink = 0.0;\n" \
     "  for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {\n" \
-    "    vec4 near = texelFetch(field, clamp(cell + ivec2(x, y), cells.xy, cells.zw), 0);\n" \
+    "    ivec2 at = cell + ivec2(x, y), bounded = clamp(at, cells.xy, cells.zw);\n" \
+    "    vec4 near = texelFetch(field, bounded, 0);\n" \
+    "    if (lastPass && all(equal(at, bounded))) ink += near.w * (max(abs(x), abs(y)) <= 1 ? 1.0 : 0.35);\n" \
     "    float w = exp(-0.35 * float(x * x + y * y)) / (near.z + firm); sum += near.xy * w; total += w; }\n" \
+    "  if (lastPass) { sum *= 1.0 - smoothstep(2.4, 3.6, ink); own.w = texelFetch(searchResult, cell, 0).w; }\n" \
     "  result = vec4(sum / total, own.zw); }\n"
 
 // The picture at `phase` between two frames (0: before, 1: after). Each frame's pixels move along its
@@ -144,8 +173,10 @@
 // is gone) and moving gained little over standing still (the field's w), the two frames cross-fade in
 // place, which reads as motion blur where moved guesses would tear. Across a cut (`cut`: the whole
 // field's mean match above x, and above y of what standing still would give) nothing moves: the nearer
-// frame shows as it is. `margin` is half a pixel of a frame that holds two eye pictures (0 for one
-// picture, whose edge the texture clamps to). `only` (1: before, 2: after) draws that frame as it is, and
+// frame shows as it is. A half-pixel margin keeps filtering inside the visible eye image,
+// including when the decoder allocated padded rows. For motion across the image boundary, fade
+// to the frame that still has real pixels instead of stretching the other one's edge.
+// `only` (1: before, 2: after) draws that frame as it is, and
 // `linear_output` writes linear light (an sRGB target, which encodes it again): 2D->3D's pictures go
 // straight into the picture layer's image.
 #define INTERP_BETWEEN_GLSL \
@@ -166,11 +197,18 @@
     "  if (whole.x > cut.x && whole.x > cut.y * whole.y) { result = shown(phase < 0.5 ? texture(before, uv * scale).rgb : texture(after, uv * scale).rgb); return; }\n" \
     "  vec4 f = texture(forward, clamp(uv, first, last)); f = texture(forward, clamp(uv - phase * f.xy * pixel, first, last));\n" \
     "  vec4 b = texture(backward, clamp(uv, first, last)); b = texture(backward, clamp(uv - (1.0 - phase) * b.xy * pixel, first, last));\n" \
-    "  vec3 early = texture(before, clamp(uv - phase * f.xy * pixel, low + margin, high - margin) * scale).rgb;\n" \
-    "  vec3 late = texture(after, clamp(uv - (1.0 - phase) * b.xy * pixel, low + margin, high - margin) * scale).rgb;\n" \
+    "  vec2 p = uv - phase * f.xy * pixel, q = uv - (1.0 - phase) * b.xy * pixel;\n" \
+    "  vec2 lo = low + margin, hi = high - margin;\n" \
+    "  vec3 early = texture(before, clamp(p, lo, hi) * scale).rgb;\n" \
+    "  vec3 late = texture(after, clamp(q, lo, hi) * scale).rgb;\n" \
     "  float we = (1.0 - phase) * (b.z + 0.004), wl = phase * (f.z + 0.004);\n" \
     "  vec3 moved = (early * we + late * wl) / (we + wl);\n" \
     "  vec2 fit = f.z < b.z ? f.zw : b.zw;\n" \
     "  float trust = 1.0 - smoothstep(doubt.x, doubt.y, fit.x) * smoothstep(0.4, 0.8, fit.x / max(fit.y, 1e-4));\n" \
     "  if (trust < 0.999) moved = mix(mix(texture(before, uv * scale).rgb, texture(after, uv * scale).rgb, phase), moved, trust);\n" \
+    "  vec2 d0 = min(p - lo, hi - p) * size, d1 = min(q - lo, hi - q) * size;\n" \
+    "  float valid0 = smoothstep(-0.5, 0.0, min(d0.x, d0.y));\n" \
+    "  float valid1 = smoothstep(-0.5, 0.0, min(d1.x, d1.y));\n" \
+    "  moved = mix(moved, early, valid0 * (1.0 - valid1));\n" \
+    "  moved = mix(moved, late, valid1 * (1.0 - valid0));\n" \
     "  result = shown(moved); }\n"

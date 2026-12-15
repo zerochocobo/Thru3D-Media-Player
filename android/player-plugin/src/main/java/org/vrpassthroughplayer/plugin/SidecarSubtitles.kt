@@ -1,6 +1,5 @@
 package org.vrpassthroughplayer.plugin
 
-import java.net.HttpURLConnection
 import java.net.URI
 import java.io.File
 
@@ -163,7 +162,7 @@ internal object SidecarSubtitles {
     private fun download(url: URI): ByteArray {
         var current = url
         repeat(4) {
-            val connection = current.toURL().openConnection() as HttpURLConnection
+            val connection = current.toURL().openMediaConnection()
             connection.connectTimeout = 3000; connection.readTimeout = 5000
             connection.instanceFollowRedirects = false
             try {

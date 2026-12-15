@@ -110,6 +110,7 @@ func restore() -> void:
 	if id == Tracks.UNRESOLVED:
 		if restore_attempted or video._subtitle_load_request > 0: return
 		var uri := str(choice.get("uri", "")); var filename := str(choice.get("file", ""))
+		if Tracks.SubtitleSources.stored(uri) and video.subtitle_search.state.get("busy") == "list": return
 		if uri.is_empty() and filename.is_empty(): return
 		restore_attempted = true
 		if not uri.is_empty(): video.select_subtitle_uri(uri, true, true)

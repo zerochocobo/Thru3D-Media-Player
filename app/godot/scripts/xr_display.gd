@@ -1,6 +1,7 @@
 class_name XrDisplay extends RefCounted
 
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
+const PlatformMethods := preload("res://scripts/platform_methods.gd")
 
 signal status_changed
 
@@ -17,6 +18,8 @@ var error_code := ""
 var render_scale := 1.0
 var scenery: Sky
 var scenery_rotation := Vector3.ZERO
+const FALLBACK_COLOR := Color(0.035, 0.045, 0.06)
+var _plain_color := FALLBACK_COLOR
 ## The video is on a compositor layer beneath the eye buffers: they render transparent (only then does
 ## Godot's blending keep correct alpha over the hole) and the backdrop draws the sky instead.
 var video_layer := false
@@ -84,8 +87,9 @@ func set_browser_layer(active: bool) -> void:
 	browser_layer = active
 	if environment: _set_background(applied_passthrough)
 
-func set_scenery(value: Sky, yaw_degrees: float = 0.0, spatial_backdrop: ShaderMaterial = null) -> void:
+func set_scenery(value: Sky, yaw_degrees: float = 0.0, spatial_backdrop: ShaderMaterial = null, plain_color: Color = FALLBACK_COLOR) -> void:
 	scenery = value
+	_plain_color = plain_color
 	_spatial_backdrop = spatial_backdrop
 	# PanoramaSkyMaterial puts the texture seam along the viewer's default -Z axis.
 	# Treat 0 degrees as the image centre facing forward; keep user rotation relative to it.
@@ -183,7 +187,7 @@ func _set_background(transparent: bool) -> void:
 	# Meta reconstruction passthrough needs a transparent environment color too.
 	# BG_CLEAR_COLOR inherits the project's opaque dark clear color.
 	environment.background_mode = Environment.BG_SKY if scenery and not transparent and not layer else Environment.BG_COLOR
-	environment.background_color = Color(0, 0, 0, 0) if transparent or layer else Color(0.035, 0.045, 0.06, 1.0)
+	environment.background_color = Color(0, 0, 0, 0) if transparent or layer else _plain_color
 	if backdrop:
 		backdrop.visible = (layer and not transparent) or keep
 		backdrop.material_override = _spatial_backdrop if _spatial_backdrop else _panorama_backdrop
@@ -192,6 +196,7 @@ func _set_background(transparent: bool) -> void:
 		if _spatial_backdrop: return
 		var sky_material := scenery.sky_material as PanoramaSkyMaterial if scenery else null
 		var panorama: Texture2D = sky_material.panorama if sky_material else null
+		material.set_shader_parameter("background", _plain_color)
 		material.set_shader_parameter("has_panorama", panorama != null)
 		material.set_shader_parameter("panorama", panorama)
 		material.set_shader_parameter("energy_multiplier", sky_material.energy_multiplier if sky_material else 1.0)
@@ -220,16 +225,20 @@ func set_foveation(level: int) -> void:
 	foveation_level = clampi(level, 0, 3)
 	_apply_foveation()
 
+func wanted_foveation() -> int:
+	if not scene_relief: return foveation_level
+	var relief := SCENE_RELIEF_FOVEATION if debug_relief_foveation < 0 else debug_relief_foveation
+	return maxi(foveation_level, relief)
+
 func _apply_foveation() -> void:
 	if xr is OpenXRInterface and xr.is_initialized() and "foveation_level" in xr:
-		var relief := SCENE_RELIEF_FOVEATION if debug_relief_foveation < 0 else debug_relief_foveation
-		var level := maxi(foveation_level, relief) if scene_relief else foveation_level
+		var level := wanted_foveation()
 		xr.foveation_dynamic = false
 		xr.foveation_level = level
 		DiagnosticLog.record("xr_foveation", {"level": level, "applied": xr.foveation_level, "scene_relief": scene_relief})
 
-## A heavy eye-buffer scene (the cinema hall) above 90 Hz: high fixed foveation. Video and menus
-## are compositor layers and keep their resolution. Applies and restores at runtime.
+## The beach at any rate and cinema halls above 90 Hz use high fixed foveation.
+## Only eye-buffer content loses peripheral detail. Compositor layers keep their resolution.
 ## The eye-buffer size never changes while the session runs: every live render_target_size_multiplier
 ## change leaks the old GLES3 targets on Quest (Godot 4.7.2, 8K playback: +44..82 MB per change, never
 ## freed). Shrinking per video open (layer relief, scene relief's 1.0x cap) reached 3 GB and froze the
@@ -237,8 +246,23 @@ func _apply_foveation() -> void:
 const SCENE_RELIEF_FOVEATION := 3
 ## Debug A/B only: replaces SCENE_RELIEF_FOVEATION when 0 or more.
 var debug_relief_foveation := -1
+## Keep the scene request while the switch is off so re-enabling it applies immediately.
+var _scene_relief_requested := false
+var scene_foveation := true:
+	set(enabled):
+		if scene_foveation == enabled: return
+		scene_foveation = enabled
+		set_scene_relief(_scene_relief_requested)
 var scene_relief := false
-func set_scene_relief(enabled: bool) -> void:
+var _space_pro := false
+
+## Display policies use the headset identity, independent of eye permissions.
+func configure_headset(platform: Object) -> void:
+	_space_pro = PlatformMethods.supports(platform, "is_space_pro") and platform.is_space_pro()
+
+func set_scene_relief(requested: bool) -> void:
+	_scene_relief_requested = requested
+	var enabled := requested and (scene_foveation or debug_relief_foveation >= 0)
 	if enabled == scene_relief: return
 	scene_relief = enabled
 	_apply_foveation()
@@ -284,7 +308,7 @@ var _last_frame := 0
 ## Once per frame. steady: a frame the app is meant to keep up in (session focused, nothing
 ## compiling); anything else, or a gap of a quarter second, starts the count again.
 func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
-	if not climb_enabled or refresh <= 0.0: return
+	if refresh <= 0.0 or (not climb_enabled and not dynamic_resolution): return
 	if not steady or _last_frame == 0 or now_usec - _last_frame > 250000:
 		_last_frame = now_usec; _window_start = now_usec; _window_frames = 0
 		if not steady: _short_windows = 0
@@ -298,16 +322,16 @@ func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
 	_short_windows = _short_windows + 1 if fps < refresh * CLIMB_SHORT else 0
 	if fps >= refresh * SCALE_GOOD: _raise_scale(now_usec, fps)
 	if _short_windows < CLIMB_WINDOWS: return
-	if _base_level() + _climb >= CLIMB_LEVELS.size() - 1:
-		if _lower_scale(now_usec, fps): _short_windows = 0
-		return
 	_short_windows = 0
+	if not climb_enabled or _base_level() + _climb >= CLIMB_LEVELS.size() - 1:
+		if dynamic_resolution and scale_allowed: _lower_scale(now_usec, fps)
+		return
 	_climb += 1
 	DiagnosticLog.record("xr_performance_climb", {"fps": snappedf(fps, .1), "refresh": refresh, "level": CLIMB_LEVELS[_base_level() + _climb]})
 	if xr != null and xr.is_initialized(): apply_performance_levels()
 
-## PICO, after the clocks reach boost: a scene that still misses frames renders a smaller eye buffer,
-## one step per two short seconds. Godot's OpenXR render region draws into the top-left of each
+## Every headset can reduce scene resolution after two slow seconds. PICO raises clocks
+## to boost first. Godot's OpenXR render region draws into the top-left of each
 ## swapchain image and the compositor scales it to the full view; nothing is reallocated (a live
 ## render_target_size_multiplier change leaks, see above). Menus and video are compositor layers
 ## and keep their resolution; a video or picture drawn in the eye buffer keeps it at full size.
@@ -329,18 +353,28 @@ var _scale_raised := false
 var _scene_key := ""
 var _render_api: OpenXRAPIExtension
 
-## False while a video or picture is drawn in the eye buffer: its resolution comes first.
+## The saved switch is independent of the current media path and PICO clock control.
+var dynamic_resolution := true:
+	set(enabled):
+		if dynamic_resolution == enabled: return
+		dynamic_resolution = enabled
+		_short_windows = 0
+		_last_frame = 0
+		_reset_scale()
+
+## A video or photo drawn into the eye buffer always keeps the selected resolution.
 var scale_allowed := true
 func set_scale_allowed(allowed: bool) -> void:
 	if allowed == scale_allowed: return
 	scale_allowed = allowed
-	if not allowed and _scale_step != 0:
-		_scale_step = 0; _scale_raised = false
-		_apply_render_region()
+	if not allowed: _reset_scale()
 
 func set_scene_key(key: String) -> void:
 	if key == _scene_key: return
 	_scene_key = key
+	_reset_scale()
+
+func _reset_scale() -> void:
 	_scale_hold = SCALE_HOLD_USEC; _scale_raised = false
 	if _scale_step != 0:
 		_scale_step = 0
@@ -349,18 +383,16 @@ func set_scene_key(key: String) -> void:
 func render_fraction() -> float:
 	return debug_render_fraction if debug_render_fraction > 0.0 else SCALE_STEPS[_scale_step]
 
-func _lower_scale(now_usec: int, fps: float) -> bool:
-	if not scale_allowed: return false
+func _lower_scale(now_usec: int, fps: float) -> void:
 	# Still short at the floor: the hold counts from here.
 	if _scale_step >= SCALE_STEPS.size() - 1:
 		_scale_since = now_usec; _scale_raised = false
-		return false
+		return
 	if _scale_raised and now_usec - _scale_since < SCALE_HOLD_USEC:
 		_scale_hold = mini(_scale_hold * 2, SCALE_HOLD_MAX_USEC)
 	_scale_raised = false; _scale_since = now_usec
 	_scale_step += 1
 	_apply_render_region(fps)
-	return true
 
 func _raise_scale(now_usec: int, fps: float) -> void:
 	if _scale_step == 0 or now_usec - _scale_since < _scale_hold: return
@@ -452,7 +484,7 @@ func check_refresh() -> void:
 
 ## A runtime whose current rate is missing from its own list cannot be switched: the Dream Pro (A7-P / A7-B)
 ## Monado (VR700/SXR) lists only 90 Hz, shows 72, and every request reset its frame pacer for a
-## second before SXR pulled it back to 72 - one reset every 2 s for a whole session (5C4MDV2Y,
+## second before SXR pulled it back to 72 - one reset every 2 s for a whole session (
 ## 2026-11-30). Quest and PICO always report a listed rate; 0 (not known yet) keeps requesting.
 static func refresh_unswitchable(current: float, available: Array) -> bool:
 	if not is_finite(current) or current <= 0.0 or available.is_empty(): return false
@@ -477,11 +509,19 @@ static func menu_refresh_rate(available: Array) -> float:
 	rates.sort()
 	return rates[0] if not rates.is_empty() else 0.0
 
+## Interpolation can fill any refresh. Only Space Pro opts into the shorter 90 Hz
+## frame budget, and only if both the user's cap and the runtime allow it.
+func interpolation_refresh_rate(available: Array, cap: float) -> float:
+	if _space_pro and cap >= 90.0:
+		var high := listed_refresh_rate(90.0, available)
+		if high > 0.0: return high
+	return listed_refresh_rate(72.0, available)
+
 ## Display rate for a video: the lowest rate up to [cap] Hz showing every frame for the same number
 ## of refreshes (24 -> 72, 30 -> 90, 60 -> 120 Hz). Without one, a 120 Hz cap or a cap at the panel's
 ## top rate shortens the uneven repeats with the fastest panel; lower caps keep the menu rate. PICO
 ## Space Pro lists only 72 and 90 Hz, so "Up to 90 Hz" left 60 fps at 72 while "Up to 120 Hz" gave it
-## 90 (log 97YFBNQN, user 2026-12-06).
+## 90 (log user 2026-12-06).
 static func video_refresh_rate(fps: float, available: Array, cap: float) -> float:
 	if not is_finite(fps) or fps < 10.0 or fps > 130.0: return 0.0
 	var panel: Array = available.map(func(rate): return float(rate)).filter(func(rate): return rate >= 59.5)
@@ -540,7 +580,10 @@ func capabilities() -> Dictionary:
 		"viewport_transparent_bg": viewport != null and viewport.transparent_bg,
 		"performance_levels": performance_levels,
 		"foveation_level": foveation_level,
+		"scene_foveation": scene_foveation,
 		"render_scale": render_scale,
+		"dynamic_resolution": dynamic_resolution,
+		"render_fraction": render_fraction(),
 		"menu_layers": menu_layers,
 		"browser_layer": browser_layer,
 		# Vendors can shrink the actual render region without changing the allocated eye buffers.

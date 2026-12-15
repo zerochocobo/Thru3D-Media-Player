@@ -168,6 +168,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                             "favorite" -> client.favorite(req)
                             "delete_file" -> client.deleteFile(req)
                             "browse" -> client.browse(req)
+                            "episode_group" -> (client as? EmbyClient ?: throw MediaServerFailure("Server query unsupported")).episodeGroup(req)
                             "folder_artwork" -> client.folderArtwork(req.getString("scene_id"))
                             "preview_backdrops" -> JSONObject().put("images",
                                 (client as? EmbyClient ?: throw MediaServerFailure("Server query unsupported"))

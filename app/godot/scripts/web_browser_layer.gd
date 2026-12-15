@@ -43,6 +43,8 @@ var picture_error := ""
 ## The mask is relative to the actual OpenXR subimage, even for a focused or curved page.
 var screen_edge := Vector4.ZERO
 var halo_alpha := 0.0
+var feather_strength := 1.0
+var _strength_sent := 1.0
 var _halo_sent := 0.0
 var _edge_sent := Vector4.ZERO
 var _edge_rect := Rect2i()
@@ -170,12 +172,14 @@ func _edge_values(edge: Vector4, rect: Rect2i) -> PackedFloat32Array:
 	var offset := Vector2(rect.position) / size
 	var extent := Vector2(rect.size) / size
 	var values := PackedFloat32Array([edge.x, edge.y, edge.z, edge.w, offset.x, offset.y, extent.x, extent.y])
-	if edge.w > 0.0 and halo_alpha > 0.0: values.append(halo_alpha)
+	if edge.w > 0.0 and (halo_alpha > 0.0 or feather_strength != 1.0):
+		values.append(halo_alpha)
+		if feather_strength != 1.0: values.append(feather_strength)
 	return values
 
 func _configure_screen_edge(rect: Rect2i) -> bool:
 	var edge := screen_edge if (quality or stereo) and not alpha else Vector4.ZERO
-	if edge != _edge_sent or (edge != Vector4.ZERO and (rect != _edge_rect or _halo_sent != halo_alpha)):
+	if edge != _edge_sent or (edge != Vector4.ZERO and (rect != _edge_rect or _halo_sent != halo_alpha or _strength_sent != feather_strength)):
 		var values := _edge_values(edge, rect)
 		if stereo and effects: effects.screenEdge(id, values)
 		elif quality and picture: picture.screenEdge(id, values)
@@ -183,6 +187,7 @@ func _configure_screen_edge(rect: Rect2i) -> bool:
 		if JavaClassWrapper.get_exception(): return false
 		_edge_sent = edge
 		_halo_sent = halo_alpha
+		_strength_sent = feather_strength
 		_edge_rect = rect
 	return edge != Vector4.ZERO
 

@@ -1,5 +1,5 @@
 extends "res://scripts/file_mode_memory.gd"
-## Only activation belongs to the video; language/translation remain global.
+## Each film remembers only its switch. The model, languages and lookahead are global.
 func _bank_path(bank: int) -> String: return directory.path_join("file_listening_%d.json" % bank)
 func _value_field() -> String: return "listening"
 func _valid_value(value: Variant) -> bool:

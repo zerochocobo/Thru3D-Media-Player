@@ -32,6 +32,8 @@ $adapterHashes += '/' + (($searchAdapters | ForEach-Object { "$($_.Directory.Nam
 $zipCompatibility = Join-Path $PSScriptRoot 'Set-OpenListZipCompatibility.ps1'
 $adapterHashes += '/zip-compatibility:' + (Get-FileHash -LiteralPath $zipCompatibility -Algorithm SHA256).Hash
 $requestPatch = Join-Path $PSScriptRoot 'openlist-request-context.patch'
+$copyPatch = Join-Path $PSScriptRoot 'openlist-copy.patch'
+$adapterHashes += '/copy:' + (Get-FileHash -LiteralPath $copyPatch -Algorithm SHA256).Hash
 $adapterHashes += '/request-context:' + (Get-FileHash -LiteralPath $requestPatch -Algorithm SHA256).Hash
 $fingerprint = "$revision/$mobileVersion/$adapterHashes/$((Get-FileHash $PSCommandPath -Algorithm SHA256).Hash)"
 $stamp = Join-Path $cache 'build.stamp'
@@ -67,7 +69,7 @@ foreach ($adapter in $searchAdapters) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $cache 'openlist.zip'))
 try {
-    foreach ($line in (Get-Content -LiteralPath $requestPatch)) {
+    foreach ($line in (Get-Content -LiteralPath $requestPatch,$copyPatch)) {
         if ($line -cmatch '^\+\+\+ b/(drivers/[a-z0-9_]+/[a-z0-9_]+\.go)$') {
             $relative = $Matches[1]
             $entry = $archive.GetEntry("OpenList-$revision/$relative")
@@ -77,6 +79,8 @@ try {
 } finally { $archive.Dispose() }
 & git -c "safe.directory=$($workspace.Replace('\','/'))" -C $workspace apply --no-index --whitespace=nowarn "--directory=.cache/openlist/OpenList-$revision" $requestPatch
 if ($LASTEXITCODE) { throw 'OpenList request context patch failed.' }
+& git -c "safe.directory=$($workspace.Replace('\','/'))" -C $workspace apply --no-index --whitespace=nowarn "--directory=.cache/openlist/OpenList-$revision" $copyPatch
+if ($LASTEXITCODE) { throw 'OpenList create-only upload patch failed.' }
 $storageModel = Join-Path $source 'internal\model\storage.go'
 $modelText = Get-Content $storageModel -Raw
 $originalTag = 'json:"addition" gorm:"type:text"'

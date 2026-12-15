@@ -51,7 +51,8 @@ var stage_fraction := -1.0
 static func room_allowed(app: Node) -> bool:
 	var scenes: Node = app.get("scene_import")
 	if scenes and not str(scenes.active_id).is_empty():
-		return scenes.movable()
+		# Protocol v1 cannot describe splats. Keep local captures out of room transfers.
+		return scenes.movable() and not scenes.is_gaussian()
 	var choice := str(app.background.choice) if app.get("background") else ""
 	if choice == "cinema":
 		# Protocol v1 has a single seat coordinate system, the original auditorium.
@@ -91,7 +92,7 @@ static func gather(app: Node, allow_saving := false) -> Dictionary:
 		add_panorama.call(id)
 		result.background = id if result.panoramas.has(id) else "dark"
 	var scenes: Node = app.get("scene_import")
-	if scenes and not str(scenes.active_id).is_empty() and scenes.library.entries.has(scenes.active_id):
+	if scenes and not str(scenes.active_id).is_empty() and scenes.library.entries.has(scenes.active_id) and not scenes.is_gaussian():
 		var id := str(scenes.active_id)
 		var entry: Dictionary = scenes.library.entries[id]
 		var scene := {"id": id, "ext": scenes.library.source_path(id).get_extension().to_lower(), "file": add_path.call(scenes.library.source_path(id))}
@@ -109,7 +110,7 @@ static func gather(app: Node, allow_saving := false) -> Dictionary:
 			var id := str(row.get("item", ""))
 			var item: Dictionary = decor.library.items.get(id, {})
 			var path: String = decor.library.source_path(id)
-			if item.is_empty() or not FileAccess.file_exists(path):
+			if item.is_empty() or path.get_extension().to_lower() not in ITEM_TYPES or not FileAccess.file_exists(path):
 				continue
 			if not result.items.has(id):
 				var record := {"ext": path.get_extension().to_lower(), "file": add_path.call(path)}
@@ -577,6 +578,7 @@ static func _length(path: String) -> int:
 static func _clear_viewing() -> void:
 	for name in ["viewing", "panoramas"]:
 		var folder := JOURNAL.get_base_dir().path_join(name)
+		if not DirAccess.dir_exists_absolute(folder): continue
 		for file in DirAccess.get_files_at(folder):
 			DirAccess.remove_absolute(folder.path_join(file))
 

@@ -7,6 +7,18 @@ static func provider(name: String, fallback: String = "cloud") -> String:
 
 # Original vector glyphs, generated once and shared by both ray menus.
 const PATHS := {
+	"toolbox": '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M8 7V5Q8 3 10 3H14Q16 3 16 5V7M2 13H22M7 12V15M17 12V15"/>',
+	"tool_scan": '<path d="M2 7V2H7M17 2H22V7M22 17V22H17M7 22H2V17M12 5L18 8.5V15.5L12 19L6 15.5V8.5ZM6 8.5L12 12L18 8.5M12 12V19"/>',
+	"tool_rule": '<path d="M2 16L16 2L22 8L8 22ZM5 13L7 15M8 10L11 13M11 7L13 9M14 4L17 7"/>',
+	"tool_stereo": '<rect x="2" y="6" width="20" height="14" rx="3"/><path d="M6 6V4H10V6"/><circle cx="7.5" cy="13" r="3.1"/><circle cx="16.5" cy="13" r="3.1"/>',
+	"tool_panorama": '<path d="M2 4Q12 8 22 4V20Q12 16 2 20ZM2 17L8 11L13 16L17 12L22 17"/><circle cx="12.5" cy="10" r="1"/>',
+	"tool_doodle": '<path d="M2 15C3 7 11 6 8 14S5 22 11 18S20 15 18 20M11 13L12 9L19 2L22 5L15 12ZM17 4L20 7"/>',
+	"doodle_round": '<path d="M9 11L18 2Q19 1 21 3Q23 5 22 6L13 15ZM13 7L17 11"/><path d="M12 16Q12 22 2 21C6 20 3 12 9 13Z" fill="white"/>',
+	"doodle_neon": '<path d="M5 16L16 5Q20 2 21 7Q21 8 19 10L9 20L5 16ZM3 22L6 19M5 8H2M8 5V2M16 19V22M19 16H22"/>',
+	"doodle_ribbon": '<path d="M2 15Q4 4 12 9T22 5M2 19Q4 8 12 13T22 9M2 23Q4 12 12 17T22 13"/>',
+	"doodle_stars": '<path d="M9 4Q10 11 16 12Q10 13 9 20Q8 13 2 12Q8 11 9 4Z" fill="white"/><path d="M18 2V8M15 5H21M19 16V20M17 18H21"/>',
+	"doodle_eraser": '<path d="M8 20L2 14L14 2L22 10L12 20H8ZM7 9L15 17M11 20H22"/>',
+	"redo": '<path d="M16 5L21 10L16 15M21 10H10A6 6 0 0 0 10 22"/>',
 	"mirror_horizontal": '<path d="M3 8h17m-5-5 5 5-5 5M21 16H4m5-5-5 5 5 5"/>',
 	"mirror_vertical": '<path d="M8 21V4m-5 5 5-5 5 5M16 3v17m-5-5 5 5 5-5"/>',
 	"book_larger": '<rect x="8" y="8" width="8" height="8" rx="1"/><path d="M3 8V3H8M16 3H21V8M21 16V21H16M8 21H3V16"/>',

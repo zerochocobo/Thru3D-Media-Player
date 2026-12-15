@@ -46,6 +46,41 @@ internal object OpenListBackend {
         catch (error: Exception) { throw CloudDiagnostics.failure("OpenList $route", error) }
         return CloudDiagnostics.checkCore(result, route)
     }
+    private fun copyTarget(account: JSONObject, path: String, folder: String, name: String) =
+        JSONObject().put("mount", account.getString("mount"))
+            .put("driver", drivers.getValue(account.getString("provider"))).put("path", path)
+            .put("folderID", folder).put("name", name)
+
+    fun createCopyFolder(account: JSONObject, path: String, folder: String, name: String, stop: CloudCancellation): Pair<String, String> {
+        val body = copyTarget(account, path, folder, name)
+        val key = Cloudcore.newTrackedRequest("browse", stop.owner.toLong())
+        return try {
+            stop.attachAction { Cloudcore.cancelRequest(key) }
+            val result = JSONObject(Cloudcore.createUploadFolder(key, body.toString()))
+            result.optString("result", "failed") to result.optString("folder")
+        } finally {
+            stop.detachAction()
+            Cloudcore.cancelRequest(key)
+        }
+    }
+
+    fun copyFile(account: JSONObject, path: String, folder: String, source: CopyInput, stop: CloudCancellation,
+                 progress: (Int) -> Unit): String {
+        val body = copyTarget(account, path, folder, source.file.name)
+            .put("size", source.size).put("modified", source.modified)
+        val key = Cloudcore.newTrackedRequest("upload", stop.owner.toLong())
+        return try {
+            stop.attachAction { Cloudcore.cancelRequest(key) }
+            val response = Cloudcore.uploadLocal(key, body.toString(), source.file.absolutePath) { progress(it.toInt()) }
+            JSONObject(response).optString("result", "failed")
+        } catch (_: Exception) {
+            "check"
+        } finally {
+            stop.detachAction()
+            Cloudcore.cancelRequest(key)
+        }
+    }
+
     fun create(credential: OpenListAuth.Credential) = create(credential.provider, credential.addition())
     fun createThunder(credential: JSONObject): JSONObject {
         return create(CloudDrive.THUNDER, ThunderAuth.credential(credential))
@@ -175,7 +210,7 @@ internal object OpenListBackend {
                     objectId = item.optString("id", child), canDelete = canDelete && item.optBoolean("can_delete"),
                     canRename = canRename && item.optBoolean("can_rename"))
             }
-            // A drive can hold different objects under one name (115; Quark in WF89HQYR). Keep their
+            // A drive can hold different objects under one name (115; Quark in ). Keep their
             // metadata visible; the row key still detects a row the provider sent twice, and find()
             // rejects ambiguous paths.
             if (files.map(::rowKey).toSet().size != files.size) throw CloudFailure(detail = "directory.page: provider repeated a row")

@@ -84,6 +84,7 @@ signal whisper_haptic(hand: String)
 signal subtitle_requested(track_id: int)
 signal secondary_subtitle_requested(track_id: int)
 signal subtitle_files_requested
+signal subtitle_search_requested(session: int, data: Dictionary)
 signal subtitle_file_requested(filename: String)
 signal subtitle_browse_requested
 signal depth_strength_requested(strength: float)
@@ -187,6 +188,8 @@ const SUBTITLE_DETAIL_CLOSE := 22302
 const SUBTITLE_COMMON := 22303
 const SUBTITLE_PLACEMENT := 22304
 const SUBTITLE_COLORS := 22305
+const SubtitleSearchPanel := preload("res://scripts/subtitle_search_panel.gd")
+var search_panel := SubtitleSearchPanel.new(self)
 const SUBTITLE_MAIN_WIDTH := 0.44
 const SUBTITLE_DETAIL_WIDTH := 1.10 - SUBTITLE_MAIN_WIDTH
 const SUBTITLE_DETAIL_X := (SUBTITLE_MAIN_WIDTH + SUBTITLE_DETAIL_WIDTH) / 2
@@ -774,6 +777,8 @@ func navigate_back() -> bool:
 		bookmarks.reset(); refresh()
 	elif not _adjustment.is_empty():
 		_finish_adjustment(); _adjustment = ""; refresh()
+	elif _subtitle_open and _subtitle_detail == "search" and search_panel.back():
+		refresh()
 	elif _subtitle_open and not _subtitle_detail_group().is_empty():
 		_set_subtitle_detail(""); refresh()
 	elif _subtitle_open and _subtitle_files_open:
@@ -797,6 +802,7 @@ func navigate_back() -> bool:
 	return true
 
 func dismiss() -> void:
+	search_panel.close()
 	_danmaku_open = false
 	if clone_panel.opened: clone_panel.close()
 	_failure_open = false
@@ -821,6 +827,7 @@ func dismiss() -> void:
 	super.dismiss()
 
 func _reset_navigation() -> void:
+	search_panel.close()
 	_danmaku_open = false
 	_pip_open = false
 	_audio_open = false; _audio_offset = 0
@@ -968,6 +975,7 @@ func _refresh_values() -> void:
 	_sync_adjust_clear()
 
 func _process(_delta: float) -> void:
+	if search_panel.editor.active(): search_panel.editor.tick(_delta)
 	var _ft := FrameTimer.start()
 	_process_menu()
 	FrameTimer.stop("menu.player_process", _ft)
@@ -983,6 +991,8 @@ func _process_menu() -> void:
 		refresh_values()
 
 func _draw() -> void:
+	search_panel.sync()
+	if not _subtitle_open or _subtitle_detail != "search": search_panel.close()
 	var started := Time.get_ticks_usec()
 	_draw_menu()
 	redraws += 1
@@ -1509,6 +1519,23 @@ func _narration_status() -> String:
 func _subtitle_tracks() -> Array:
 	return _state.get("subtitle_options", [])
 
+func _subtitle_list() -> Array:
+	var data: Dictionary = _state.get("subtitle_search", {})
+	if not data.get("ready", false): return _subtitle_tracks()
+	var rows := []
+	var active := {}
+	for track in _subtitle_tracks():
+		var uri := str(track.get("source_uri", ""))
+		if uri.begins_with("substore://"): active[uri] = track
+		else: rows.append(track)
+	for file in data.files:
+		var row: Dictionary = active.get(file.uri, {}).duplicate()
+		row.source_uri = file.uri
+		row.title = SubtitleSearchPanel.label(file)
+		if not row.has("id"): row.codec = file.format
+		rows.append(row)
+	return rows
+
 func _subtitle_label(track: Dictionary) -> String:
 	var title := str(track.get("title", "")).strip_edges()
 	if title.is_empty(): title = str(track.get("language", "")).strip_edges()
@@ -1520,12 +1547,13 @@ func _subtitle_detail_group() -> String:
 	return _subtitle_detail
 
 func _set_subtitle_detail(group: String) -> void:
+	if _subtitle_detail == "search" and group != "search": search_panel.close()
 	choices.reset()
 	_subtitle_detail = group
 	if not group.is_empty(): _subtitle_last_detail = group
 
 func _default_subtitle_detail() -> String:
-	var groups := _subtitle_groups().map(func(group): return group.group)
+	var groups := _subtitle_groups().filter(func(group): return group.enabled).map(func(group): return group.group)
 	if _subtitle_last_detail in groups: return _subtitle_last_detail
 	if _state.get("listening_enabled", false) and "listening" in groups: return "listening"
 	if _narration_on() and "narration" in groups: return "narration"
@@ -1542,9 +1570,12 @@ func _subtitle_groups() -> Array:
 	var authored_text := _subtitle_tracks().any(func(track): return int(track.id) == int(_state.get("subtitle_track", 0)) and video_text_subtitle(track))
 	if NarrationSettings.FEATURE_ENABLED and _state.get("narration_configurable", _state.get("narration_available", false) or (listening and authored_text)):
 		groups.append({"group": "narration", "title": "Subtitle narration", "target": SUBTITLE_NARRATION, "enabled": true, "state": _narration_on()})
-	# Retain the existing no-subtitle/PGS capability checks; appearance itself is independent of narration.
-	if not _state.get("listening_available", false) or _state.get("listening_enabled", false) or not _subtitle_tracks().is_empty():
-		groups.append({"group": "appearance", "title": "Subtitle adjustments", "target": SUBTITLE_APPEARANCE, "enabled": true})
+	var search: bool = not _state.get("subtitle_search", {}).is_empty()
+	if search:
+		groups.append({"group": "search", "title": "Search subtitles", "target": SubtitleSearchPanel.ENTRY, "enabled": true})
+	var adjustable: bool = not _state.get("listening_available", false) or listening or not _subtitle_tracks().is_empty()
+	if search or adjustable:
+		groups.append({"group": "appearance", "title": "Subtitle adjustments", "target": SUBTITLE_APPEARANCE, "enabled": adjustable})
 	return groups
 
 func _subtitle_controls() -> Array:
@@ -1552,6 +1583,7 @@ func _subtitle_controls() -> Array:
 	var listening: bool = _state.get("listening_enabled", false)
 	var rows: Array = []
 	if group == "listening": return Listening.rows(_state)
+	if group == "search": return [{"search": true}]
 	if group == "narration" and NarrationSettings.FEATURE_ENABLED:
 		var narration_rows := NarrationSettings.rows(_state)
 		var language_field: Dictionary = {}
@@ -1685,7 +1717,11 @@ func _draw_subtitles() -> void:
 	var before := get_children()
 	var dual: bool = _state.get("dual_subtitles_enabled", false)
 	var secondary: bool = dual and _state.get("subtitle_edit_secondary", false)
-	var tracks := _subtitle_tracks()
+	var tracks := _subtitle_list()
+	if not search_panel.focused.is_empty():
+		for i in tracks.size():
+			if tracks[i].get("source_uri") == search_panel.focused: _subtitle_offset = i
+		search_panel.focused = ""
 	_subtitle_offset = clampi(_subtitle_offset, 0, maxi(0, tracks.size() - SUBTITLE_ROWS))
 	var groups := _subtitle_groups()
 	if not _subtitle_detail_group().is_empty() and not groups.any(func(group): return group.group == _subtitle_detail_group() and group.enabled):
@@ -1748,8 +1784,11 @@ func _draw_subtitles() -> void:
 		y -= SUBTITLE_MAIN_PITCH
 	for index in range(_subtitle_offset, mini(tracks.size(), _subtitle_offset + SUBTITLE_ROWS)):
 		var track: Dictionary = tracks[index]
-		_subtitle_row(SUBTITLE_ROW + index + 1, int(track.id), _subtitle_label(track), y)
-		if dual:
+		var pending := not track.has("id")
+		_subtitle_row(SUBTITLE_ROW + index + 1, track.source_uri if pending else int(track.id), _subtitle_label(track), y)
+		if pending:
+			_buttons.back().enabled = str(_state.get("subtitle_file_loading", "")).is_empty()
+		elif dual:
 			var other_id := int(_state.get("subtitle_track", 0) if secondary else _state.get("secondary_subtitle_track", 0))
 			if (secondary and not video_text_subtitle(track)) or int(track.id) == other_id: _buttons.back().enabled = false
 		_tips[SUBTITLE_ROW + index + 1] = str(track.get("title", ""))
@@ -1829,6 +1868,7 @@ func _update_subtitle_status() -> void:
 		label.modulate = ACCENT if on else MUTED
 
 func _subtitle_detail_row_height(row: Dictionary) -> float:
+	if row.get("search", false): return 0.59
 	if row.get("listening_detail", false): return 0.10
 	if not row.has("field"): return SUBTITLE_SETTING_PITCH
 	# The feature switch sits in the column heading; only its language picker takes a row.
@@ -1844,12 +1884,15 @@ func _draw_subtitle_details(rows: Array, top: float, height: float) -> void:
 	add_child(panel); _decorations.append(panel); _block_rays(panel, panel.mesh.size)
 	var group := _subtitle_detail_group()
 	var switched := group in ["listening", "narration"]
-	var heading := _label(_fit_title(I18n.t({"listening": "Live captions", "narration": "Subtitle narration", "appearance": "Subtitle adjustments"}[group]), "", 0.40 if switched else 0.50, TEXT_TITLE), Vector3(-0.285, top - 0.05, 0.004), TEXT_TITLE)
+	var heading := _label(_fit_title(I18n.t({"listening": "Live captions", "narration": "Subtitle narration", "appearance": "Subtitle adjustments", "search": "Search subtitles"}[group]), "", 0.40 if switched else 0.50, TEXT_TITLE), Vector3(-0.285, top - 0.05, 0.004), TEXT_TITLE)
 	heading.font = ui_bold_font(); heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_glyph(SUBTITLE_DETAIL_CLOSE, "close", Vector2(0.28, top - 0.05), 0.055, true, I18n.t("Close"))
 	var y := top - 0.13
 	for row in rows:
 		var pitch := _subtitle_detail_row_height(row)
+		if row.get("search", false):
+			search_panel.draw(y, top - height + 0.055)
+			continue
 		if row.has("section"):
 			_group_header(row.section, row.title, row.section == _subtitle_section, y, row.icon, row.preview, 0.59, row.brief)
 			y -= pitch
@@ -1925,7 +1968,7 @@ func _draw_subtitle_task(y: float, status: bool) -> void:
 	var job: Dictionary = _state.get("subtitle_task", {})
 	var running: bool = not job.is_empty() and str(job.get("state", "")) not in ["complete", "cancelled", "error"]
 	var complete: bool = _state.get("listening_cache_complete", false) or job.get("original_complete", false)
-	var translated: bool = _state.get("subtitle_task_mode", "original") == "translated" and not str(_state.get("listening_target", "")).is_empty() and Listening.Protocol.language(str(_state.get("listening_source", "ja"))) != str(_state.get("listening_target", ""))
+	var translated: bool = _state.get("subtitle_task_mode", "original") == "translated" and not str(_state.get("listening_target", "")).is_empty() and Listening.Protocol.listening_language(str(_state.get("listening_source", "ja"))) != str(_state.get("listening_target", ""))
 	if not status:
 		var done: bool = complete and (not translated or _state.get("listening_translation_complete", false) or job.get("state") == "complete")
 		var caption := ("Generate full-film translation" if complete else "Pre-generate full-film translation") if translated else "Pre-generate full-film original subtitles"
@@ -2015,7 +2058,7 @@ func _draw_subtitle_files(y: float) -> float:
 func _immersive_subtitles() -> bool:
 	return _state.get("has_video", false) and int(_state.get("geometry", 0)) != 0
 
-func _subtitle_row(target: int, id: int, text: String, y: float) -> void:
+func _subtitle_row(target: int, id: Variant, text: String, y: float) -> void:
 	_subtitle_ids[target] = id
 	_button(target, text, Vector2(0, y), Vector2(0.36, 0.055))
 	var button: Dictionary = _buttons.back()
@@ -2023,7 +2066,7 @@ func _subtitle_row(target: int, id: int, text: String, y: float) -> void:
 	set_label_size(label, TEXT_BODY)
 	label.position.x = -0.16
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	if id == int(_state.get("secondary_subtitle_track", 0) if _state.get("subtitle_edit_secondary", false) else _state.get("subtitle_track", 0)) and not _state.get("listening_enabled", false):
+	if id is int and id == int(_state.get("secondary_subtitle_track", 0) if _state.get("subtitle_edit_secondary", false) else _state.get("subtitle_track", 0)) and not _state.get("listening_enabled", false):
 		button.base_color = SELECTED
 		_icon("check", Vector3(0.154, 0, 0.004), 0.029, ACCENT, button.node)
 
@@ -2052,7 +2095,7 @@ func stick_scroll_horizontal(x: float, delta: float) -> void:
 		expanded_library.stick_scroll_horizontal(x, delta)
 
 func _scroll_subtitles(rows: int) -> void:
-	var offset := clampi(_subtitle_offset + rows, 0, maxi(0, _subtitle_tracks().size() - SUBTITLE_ROWS))
+	var offset := clampi(_subtitle_offset + rows, 0, maxi(0, _subtitle_list().size() - SUBTITLE_ROWS))
 	if offset != _subtitle_offset:
 		_subtitle_offset = offset
 		refresh()
@@ -2566,11 +2609,14 @@ func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _track
 		_volume_hand = ""
 
 func _bar_key() -> String:
+	return str(_state.get("subtitle_search_revision", 0)) + ":" + _bar_content_key()
+
+func _bar_content_key() -> String:
 	return str([_state.get("danmaku", {}), _state.get("hand_lock_available", false), _state.get("subtitle_encoding_row", {}), _state.get("audio_play_during_video", false), _state.get("audio_current", ""), _state.get("audio_title", ""), _state.get("audio_paused", true), _state.get("audio_active", false),
 		_state.get("narration_voice_kind", "preset"), _state.get("narration_custom_voice", ""), _state.get("narration_personal_voices", []), _state.get("narration_voice_warning", ""), _state.get("narration_preview_status", ""), _state.get("narration_clone_state", {}).get("revision", 0)]) + _base_bar_key()
 
 func _base_bar_key() -> String:
-	return str([_state.get("reuse_last_mode", false), _state.get("chroma_requested", false), _state.get("chroma_available", false), _state.get("chroma_recording_blocked", false), _state.get("chroma_preset", "green"), _state.get("subtitle_task", {}), _state.get("subtitle_task_mode"), _state.get("listening_cache_complete"), _state.get("listening_translation_complete")]) + str([_state.get("listening_visible", _state.get("listening_available", false)), _state.get("listening_unavailable_hint", ""), _state.get("listening_available", false), _state.get("listening_enabled", false), _state.get("listening_source", "ja"), _state.get("listening_target", ""), _state.get("listening_lead", 12), _state.get("listening_state", "off")]) + str([_state.get("cast", {}), cast_state]) + str([_state.get("screen_scene_locked", false), _state.get("cinema_lights", "auto")]) + _capture_key() + str([_state.get("pip_slots", []), _state.get("pip_count", 0), _state.get("pip_available", true), int(_state.get("audio_whisper", 0)) > 0, _state.get("volume_writable", true), _state.get("whisper_available", false), _state.get("clone_voice", false), _state.get("geometry", 0), _state.get("has_video", false),
+	return str([_state.get("listening_pack_action"), _state.get("listening_pack_code"), _state.get("listening_packs"), _state.get("listening_cast"), _state.get("listening_model"), _state.get("listening_model_available"), _state.get("listening_model_installed"), _state.get("listening_model_action"), _state.get("listening_model_progress")]) + str([_state.get("reuse_last_mode", false), _state.get("chroma_requested", false), _state.get("chroma_available", false), _state.get("chroma_recording_blocked", false), _state.get("chroma_preset", "green"), _state.get("subtitle_task", {}), _state.get("subtitle_task_mode"), _state.get("listening_cache_complete"), _state.get("listening_translation_complete")]) + str([_state.get("listening_visible", _state.get("listening_available", false)), _state.get("listening_unavailable_hint", ""), _state.get("listening_available", false), _state.get("listening_enabled", false), _state.get("listening_source", "ja"), _state.get("listening_target", ""), _state.get("listening_lead", 12), _state.get("listening_state", "off")]) + str([_state.get("cast", {}), cast_state]) + str([_state.get("screen_scene_locked", false), _state.get("cinema_lights", "auto")]) + _capture_key() + str([_state.get("pip_slots", []), _state.get("pip_count", 0), _state.get("pip_available", true), int(_state.get("audio_whisper", 0)) > 0, _state.get("volume_writable", true), _state.get("whisper_available", false), _state.get("clone_voice", false), _state.get("geometry", 0), _state.get("has_video", false),
 		_state.get("spatial_video", false), _state.get("portrait_requested", false), _state.get("subtitle_below_screen", false), _state.get("subtitle_below_available", false), _state.get("error", ""),
 		_state.get("subtitle_stereo", false), _state.get("subtitle_eye", 0), _state.get("subtitle_pop_out", SubtitleDepth.DEFAULT_POP_OUT),
 		_state.get("subtitle_backdrop", false),
@@ -3652,8 +3698,9 @@ func _activate(target: int) -> void:
 			choices.reset()
 			_subtitle_section = 0 if _subtitle_section == target else target
 			refresh(); return
-		if target in [SUBTITLE_LISTENING, SUBTITLE_NARRATION, SUBTITLE_APPEARANCE, SUBTITLE_DETAIL_CLOSE]:
-			var group: String = {SUBTITLE_LISTENING: "listening", SUBTITLE_NARRATION: "narration", SUBTITLE_APPEARANCE: "appearance", SUBTITLE_DETAIL_CLOSE: ""}[target]
+		if _subtitle_detail == "search" and search_panel.activate(target): return
+		if target in [SUBTITLE_LISTENING, SUBTITLE_NARRATION, SUBTITLE_APPEARANCE, SUBTITLE_DETAIL_CLOSE, SubtitleSearchPanel.ENTRY]:
+			var group: String = {SUBTITLE_LISTENING: "listening", SUBTITLE_NARRATION: "narration", SUBTITLE_APPEARANCE: "appearance", SUBTITLE_DETAIL_CLOSE: "", SubtitleSearchPanel.ENTRY: "search"}[target]
 			if not group.is_empty() and not _subtitle_groups().any(func(item): return item.group == group and item.enabled): return
 			_set_subtitle_detail("" if _subtitle_detail_group() == group else group)
 			refresh(); return
@@ -3672,7 +3719,8 @@ func _activate(target: int) -> void:
 			_scroll_subtitles(-SUBTITLE_ROWS if target == SUBTITLE_UP else SUBTITLE_ROWS)
 			return
 		if _subtitle_ids.has(target):
-			if _state.get("subtitle_edit_secondary", false): secondary_subtitle_requested.emit(int(_subtitle_ids[target]))
+			if _subtitle_ids[target] is String: search_panel.send({"action": "select", "uri": _subtitle_ids[target]})
+			elif _state.get("subtitle_edit_secondary", false): secondary_subtitle_requested.emit(int(_subtitle_ids[target]))
 			else: subtitle_requested.emit(int(_subtitle_ids[target]))
 			refresh()
 			return

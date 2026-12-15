@@ -188,10 +188,11 @@ func _passage(value: Vector4) -> void:
 	exterior.set_shader_parameter("passage",value)
 	for mat in surfaces: mat.set_shader_parameter("passage",value)
 
-# The eye-buffer route would need another viewport. Ask the existing
-# compositor-layer sampler only while a flat film is actually playing.
-func update_screen(delta: float, video: Node, watching: bool, pose: Transform3D, size: Vector2) -> void:
-	if not _movie or not watching or not screen_enabled or video==null or video._binding==null or not video._binding.layer or video.media.last_pair.is_empty():
+# These rooms never allocate a readback viewport. They can use the compositor
+# surface or an asynchronous sample already available on the render bridge.
+func update_screen(delta: float, video: Node, watching: bool, pose: Transform3D, size: Vector2, modern_gpu := false) -> void:
+	var fast := modern_gpu and _fine
+	if not _movie or not watching or not screen_enabled or video==null or video._binding==null or video.media.last_pair.is_empty() or (not video._binding.layer and not fast):
 		if sampler and sampler.enabled: _reset_screen()
 		return
 	var session := int(video.media.last_pair.get("session_id",-1))
@@ -199,21 +200,28 @@ func update_screen(delta: float, video: Node, watching: bool, pose: Transform3D,
 		sampler = Sampler.new()
 		sampler.layer_only_interval_ms = 210 if _fine else 330
 		add_child(sampler)
-	elif session != _session: _reset_screen()
+	elif sampler.enabled and session != _session: _reset_screen()
+	sampler.fast_layer = fast
+	if not video._binding.layer and not sampler.fast_eye_active(video):
+		if sampler.enabled: _reset_screen()
+		return
 	_session = session
 	sampler.set_enabled(true)
 	_sample_age += delta
-	if _sample_age<.05: return
+	if not fast and _sample_age<.05: return
 	var dt := _sample_age
 	_sample_age = 0.
-	sampler.update(dt,video,true,1.)
+	var changed := sampler.update(dt,video,true,1.)
+	if fast and not changed and pose.is_equal_approx(_screen_pose) and size.is_equal_approx(_screen_size): return
 	screen_light(sampler.colors,dt,pose,size)
 
 func screen_light(colors: Array, dt: float, pose := Transform3D(Basis.IDENTITY,Vector3(0,1.75,-4.725)), size := Vector2(4.5,2.55)) -> void:
 	if not _movie or not screen_enabled: return
 	var moved := not pose.is_equal_approx(_screen_pose) or not size.is_equal_approx(_screen_size)
 	var changed := moved
-	var alpha := 1.-exp(-maxf(dt,0.)*3.35)
+	# Fast samples already blend between frames and follow a cut instantly.
+	# Keep the extra easing only for the sparse, low-cost path.
+	var alpha := 1. if sampler and sampler.fast_layer else 1.-exp(-maxf(dt,0.)*3.35)
 	var power := .29*clampf(size.x*size.y/11.475,.1,1.25)
 	for i in 3:
 		var c: Color = colors[i]

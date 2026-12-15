@@ -75,6 +75,88 @@ API void bh_retire(jlong id,jlong token) {
     Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_retire(host::env(),nullptr,id,token);glFinish();
     if(!Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_retired(host::env(),nullptr,id,token))host::last_error="Retire fence";
 }
+// Exercise the actual film-light JNI staging and poll on a desktop GL context. The right eye
+// is blue. The expected left eye is red on top and green below (canonical decoder rows).
+API int bh_test_film_light() {
+    auto require=[](bool ok,const char* why){if(!ok)throw std::runtime_error(why);};
+    jlong id=0;
+    try {
+        host::last_error.clear();
+        State restore;
+        for(int mode=0;mode<4;++mode) {
+            const bool warped=mode==3;
+            const int layout=warped?0:mode,w=mode==1?128:64,h=mode==2?72:36;
+            id=Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_createLayout(host::env(),nullptr,w,h,64,36,layout);
+            require(id!=0,"Film light bridge");
+            auto& b=find(id);
+            auto pattern=[](int width,int height,int eye) {
+                std::vector<unsigned char> rgba(width*height*4);
+                for(int y=0;y<height;++y)for(int x=0;x<width;++x) {
+                    const bool right=eye==1?x>=width/2:eye==2&&y>=height/2;
+                    const int index=4*(y*width+x);
+                    rgba[index+(right?2:y<(eye==2?height/4:height/2)?0:1)]=rgba[index+3]=255;
+                }
+                return rgba;
+            };
+            // A blank mono source proves the warp branch reads the generated pair.
+            const auto image=warped?std::vector<unsigned char>(w*h*4,0):pattern(w,h,layout);
+            const float crop[]={0,0,1,1};
+            const auto token=bh_capture(id,image.data(),w,h,crop);
+            require(token&&b.poll(b.find(token)),"Film light frame acquisition");
+            auto& slot=b.find(token);
+            if(warped) {
+                glGenTextures(1,&slot.warp);glBindTexture(GL_TEXTURE_2D,slot.warp);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+                slot.warp_w=2*w;slot.warp_h=h;
+                glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,2*w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pattern(2*w,h,1).data());
+            }
+            glBindBuffer(GL_PIXEL_PACK_BUFFER,slot.pbo[0]);glPixelStorei(GL_PACK_ROW_LENGTH,37);
+            glViewport(1,2,3,4);glEnable(GL_SCISSOR_TEST);glActiveTexture(GL_TEXTURE2);
+            auto state=[&](){
+                GLint pack=0,row=0,unit=0,v[4]={};
+                glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pack);glGetIntegerv(GL_PACK_ROW_LENGTH,&row);
+                glGetIntegerv(GL_ACTIVE_TEXTURE,&unit);glGetIntegerv(GL_VIEWPORT,v);
+                require(static_cast<GLuint>(pack)==slot.pbo[0]&&row==37&&unit==GL_TEXTURE2&&glIsEnabled(GL_SCISSOR_TEST)
+                    &&v[0]==1&&v[1]==2&&v[2]==3&&v[3]==4,"Film light changed GL state");
+                check_gl("Film light state");
+            };
+            auto stage=Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_stageFilmLight;
+            auto read=Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_readFilmLight;
+            stage(host::env(),nullptr,id,token,warped);
+            state();
+            require(b.light_fence&&slot.phase==Phase::held&&!slot.fence,"Film light replaced publication fence");
+            read(host::env(),nullptr,id,nullptr); // timed out or discarded
+            require(!b.light_fence&&!b.light_image&&!b.light_pbo,"Film light cancel");
+            state();
+            unsigned char pixels[Bridge::light_bytes]={};
+            host::Buffer output{pixels,sizeof(pixels)};
+            // A paused frame: no more uploads, swap or retirement to submit the pending fence.
+            stage(host::env(),nullptr,id,token,warped);
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
+            while(!read(host::env(),nullptr,id,reinterpret_cast<jobject>(&output))) {
+                require(host::last_error.empty()&&std::chrono::steady_clock::now()<deadline,"Film light paused poll");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            state();
+            require(!b.light_fence&&slot.phase==Phase::held&&pixels[0]==255&&pixels[sizeof(pixels)-3]==255,
+                "Film light paused frame");
+            std::memset(pixels,0,sizeof(pixels));
+            stage(host::env(),nullptr,id,token,warped);
+            bh_retire(id,token); // result remains readable after the source slot was returned
+            require(read(host::env(),nullptr,id,reinterpret_cast<jobject>(&output)),"Film light ready");
+            state();
+            require(pixels[0]==255&&pixels[1]==0&&pixels[2]==0&&pixels[sizeof(pixels)-3]==255,"Film light eye or orientation");
+            require(!b.light_fence&&host::last_error.empty(),"Film light completion");
+            stage(host::env(),nullptr,id,token,warped);
+            require(!host::last_error.empty()&&!b.light_fence,"Film light stale token");
+            host::last_error.clear();
+            glBindBuffer(GL_PIXEL_PACK_BUFFER,0);glPixelStorei(GL_PACK_ROW_LENGTH,0);
+            glActiveTexture(GL_TEXTURE0);glDisable(GL_SCISSOR_TEST);
+            bh_destroy(id);id=0;
+        }
+        return 1;
+    } catch(const std::exception& e) { if(id)bh_destroy(id);host::last_error=e.what();return 0; }
+}
 API int bh_stabilize(jlong id,const float* raw,const float* rgb,float* near,int reset) {
     try {
         auto& b=find(id);auto& s=host::stabilizers[id];if(!s)s=std::make_unique<quest::DepthStabilizer>(b.input_width,b.input_height);

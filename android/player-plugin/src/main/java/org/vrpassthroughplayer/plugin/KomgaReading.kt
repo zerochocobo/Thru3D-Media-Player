@@ -1,7 +1,6 @@
 package org.vrpassthroughplayer.plugin
 
 import android.content.Context
-import java.io.File
 import java.io.InputStream
 import org.json.JSONObject
 
@@ -71,7 +70,26 @@ internal object KomgaReading {
             override fun close() = release()
         }
 
-    fun pages(app: Context, uri: String, session: CloudCancellation, create: () -> File): PdfDocuments.Renderer {
+    fun restorePage(progress: JSONObject, settings: JSONObject, pages: Int): String? {
+        val saved = settings.optDouble("komga_saved", -1.0)
+        val page = progress.optInt("read_page")
+        if (saved < 0 || page <= 0 || pages <= 0) return null
+        if (settings.optString("at").isNotEmpty() && (progress.optBoolean("own_device") ||
+                progress.optDouble("modified", 0.0) <= saved)) return null
+        val index = if (progress.optBoolean("completed")) 0 else page.coerceAtMost(pages) - 1
+        return "0/$index/0"
+    }
+
+    /** Both viewers use the same authenticated page stream and the same persisted book URI. */
+    interface Pages : java.io.Closeable {
+        val pages: Int
+        val komga: KomgaPlace
+        val progress: JSONObject
+        fun validate()
+        fun image(page: Int, request: CloudCancellation? = null): ByteArray
+    }
+
+    fun pages(app: Context, uri: String, session: CloudCancellation): Pages {
         val (server,id) = KomgaUri.parse(uri,true)
         val account = account(app,server)
         val (media,progress) = MediaServerHttp(account).use { http ->
@@ -83,16 +101,16 @@ internal object KomgaReading {
             } finally { session.detachAction() }
         }
         mediaRequire(media.optString("mediaProfile") in setOf("PDF","DIVINA") || media.optBoolean("epubDivinaCompatible"),"Unsupported file type")
-        return object : PdfDocuments.Renderer {
-            override val pages = media.getInt("pagesCount")
+        return object : Pages {
+            override val pages = media.getInt("pagesCount").also { require(it in 1..20000) { "PDF_PAGE_LIMIT" } }
             override val komga = KomgaPlace(uri,media.getString("mediaProfile"))
-            override val sourceIdentity = progress.also { it.remove("locator") }
+            override val progress = progress.also { it.remove("locator") }
             override fun validate() {
                 session.checkActive()
                 mediaRequire(account(app,server) == account, "Server removed")
             }
-            override fun render(page: Int, edge: Int) = renderReading(page,edge,null)
-            override fun renderReading(page: Int, edge: Int, request: CloudCancellation?): File {
+            override fun image(page: Int, request: CloudCancellation?): ByteArray {
+                require(page in 0 until pages)
                 validate()
                 val http = MediaServerHttp(account,readTimeoutMs = 30000)
                 try {
@@ -101,9 +119,7 @@ internal object KomgaReading {
                     val bytes = pageBytes(account,http,id,page)
                     validate()
                     request?.checkActive()
-                    return create().also { file ->
-                        try { file.writeBytes(bytes) } catch (e: Exception) { file.delete(); throw e }
-                    }
+                    return bytes
                 } finally {
                     request?.detachAction()
                     session.detachAction()

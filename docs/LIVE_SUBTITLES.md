@@ -1,6 +1,6 @@
 # Live subtitles
 
-For eligible videos, including those with existing subtitle tracks or external subtitle files, enable Live subtitles and choose Chinese, English or Japanese as the speech language. The separate Moonshine Tiny Streaming model performs local recognition on the selected audio. Existing subtitle style/line controls support original and optional translated text. No microphone capture or synthesized interpretation is added.
+For eligible videos, including those with existing subtitle tracks or external subtitle files, enable Live subtitles and choose the original language explicitly. Moonshine Tiny Streaming includes English and Japanese. Select Mandarin, German, Spanish or Arabic to download a separate pack. Existing private Mandarin files are reused after verification. German, Spanish and Arabic are available for on-demand playback and whole-film jobs. Cast sessions retain the original three Moonshine languages. SenseVoice is a separate optional model for Japanese, Mandarin, English, Korean and Cantonese. The player saves the model and its input language globally and keeps their subtitles separate. Existing subtitle style/line controls support original and optional translated text. No microphone capture or synthesized interpretation is added.
 
 Video keeps playing while recognition prepares an 8/12/20-second lead. Seeking restarts work at the target and keeps the loaded model; progress and source errors are exposed. Some cloud sources and seeks still have long first-cue delays. Recognition completeness, accuracy, latency and minimum-device throughput are not guaranteed.
 
@@ -10,11 +10,11 @@ Translation is optional and sends recognized dialogue text/language choices to B
 
 ## Separate runtime and models
 
-`third_party/moonshine/model.json` pins upstream source revision 234f60faa0eb388b01cdf7e60aca232af37aefda (v0.1.5), the C API header and 24 files for the three Tiny Streaming bundles. `tools/environment/Prepare-Listening.ps1` builds the runtime from that source and verifies/downloads the pinned model files into ignored `models/listening/{zh,en,ja}/`. Activate the pinned Android toolchain first. `Build-ListeningRuntime.ps1` accepts `-ToolRoot` or `THRU3D_TOOL_ROOT`; it reuses the existing pinned full ONNX Runtime 1.28.0. The source patch and receipts check runtime lifetimes, ELF bindings and packaged hashes. Normal Build-Player prepares and verifies listening for Debug and Release and stops for missing/corrupt inputs.
+`third_party/moonshine/model.json` pins upstream source revision 234f60faa0eb388b01cdf7e60aca232af37aefda (v0.1.5), the C API header, both bundled models and the original Mandarin metadata. `app/godot/i18n/listening_packs.json` pins the compressed packs and each extracted file. `tools/environment/Prepare-Listening.ps1` builds the runtime from that source and verifies/downloads the pinned model files into ignored `models/listening/{en,ja}/`. Activate the pinned Android toolchain first. `Build-ListeningRuntime.ps1` accepts `-ToolRoot` or `THRU3D_TOOL_ROOT`; it reuses the existing pinned full ONNX Runtime 1.28.0. The source patch and receipts check runtime lifetimes, ELF bindings and packaged hashes. Normal Build-Player prepares and verifies listening for Debug and Release and stops for missing/corrupt inputs.
 
 The retained upstream LICENSE expressly covers these streaming speech models under MIT; the same file separately describes non-streaming legacy models and TTS data with other terms. Do not infer those other models have the same grant. This Git source includes metadata, header, license and preparation tools, without model payloads, native binaries, private transcripts, recordings, credentials or device captures. The existing narration/reference-recording provenance limitation remains; see [models](MODELS.md).
 
-实时字幕也可用于已有字幕的视频，本地识别中／英／日语音，可选联网翻译。逐片原文缓存遵循配置隐私策略；首次准备和跳转后可能等待较久。源码仓库不含模型权重、个人字幕／录音、设备数据或凭据。
+实时字幕也可用于已有字幕的视频。Moonshine 内置英语、日语，可选普通话、德语、西班牙语和阿拉伯语。SenseVoice 支持普通话、粤语、日语、英语和韩语。识别在本机进行，翻译可选联网。逐片原文缓存遵循配置隐私策略；首次准备和跳转后可能等待较久。源码仓库不含模型权重、个人字幕／录音、设备数据或凭据。
 
 ## Full-film subtitle tasks (0.14.1)
 
@@ -44,8 +44,12 @@ Eligible seekable DLNA cast audio can enable live recognition/translation manual
 
 ## 0.18.8 recognition and narration
 
-Japanese look-ahead and whole-film tasks use Silero speech segments with the existing Moonshine recognition runtime. Live captions tolerate short playback-position delays and reduce duplicates. Subtitle narration reuses voice prompts and stops retries after a cue's speech deadline. The source also retains a SenseVoice host prototype; it is not the shipped Japanese recognition engine. Recordings, transcripts, diagnostic exports and model weights remain excluded.
+Japanese look-ahead and whole-film tasks use Silero speech segments with the existing Moonshine recognition runtime. Live captions tolerate short playback-position delays and reduce duplicates. Subtitle narration reuses voice prompts and stops retries after a cue's speech deadline. Users can choose the downloadable SenseVoice model for Japanese on demand. Recordings, transcripts, diagnostic exports and model weights remain excluded.
 
 ## 0.18.9 translation scheduling and transport
 
 Live and whole-film translation prioritize upcoming captions, preserve completed translations after seeking and reuse HTTP(S) connections. Imminent untranslated lines can use the existing Edge route while other requests use Bing. Recognized text and selected languages are sent to those services; media audio/video and local logs are not uploaded by this flow. Provider availability and timeouts still apply. The transport has local-server tests; no private transcript, network report or manual real-provider probe is exported.
+
+## Online subtitle search
+
+Search by title and language. For a TV series, supply the season and episode to narrow the results. Select a result to download it for offline use. Searching uses an online service and is separate from on-device speech recognition. The public client uses the reserved host subtitles.example.invalid. Set your own relay in SubtitleSearchClient.kt before testing network searches. The APK client expects the /v1/subtitles/ routes. No relay deployment configuration or credentials are distributed.

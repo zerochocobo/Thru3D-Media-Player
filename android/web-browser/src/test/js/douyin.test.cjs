@@ -288,6 +288,86 @@ test('oversize, invalid JSON, HTTP errors and disconnect release all response fi
   assert.equal(f.timers.size,0);assert.equal(f.last().douyin.length,0);
  }
 });
+function liveFixture(href='https://live.douyin.com/12345?from=feed',avc=true){
+ let next=0,listener;
+ const nativeURL={createObjectURL(){return 'blob:https://live.douyin.com/'+(++next);}};
+ class NativeSource {
+  static isTypeSupported(type){
+   assert.equal(this,NativeSource);
+   return /avc1/.test(type)?avc:type!=='unknown';
+  }
+  addSourceBuffer(type){
+   if(this.closed)throw new Error('closed');
+   return {source:this,type};
+  }
+ }
+ class PageSource extends NativeSource {}
+ const page={URL:{...nativeURL},MediaSource:PageSource};
+ const scope={location:{href},wrappedJSObject:page,MediaSource:NativeSource,URL:nativeURL,
+  addEventListener(name,fn,capture){assert.equal(name,'error');assert.equal(capture,true);listener=fn;}};
+ scope.top=scope;
+ const guarded=vm.createContext({URL,exportFunction:fn=>fn});
+ vm.runInContext(fs.readFileSync(path.join(root,'douyin.js'),'utf8'),guarded);
+ const install=vm.runInContext('Thru3DDouyin.installLiveAvcFallback',guarded);
+ const stream=type=>{
+  const source=new PageSource(),currentSrc=page.URL.createObjectURL(source);
+  if(type)assert.deepEqual(source.addSourceBuffer(type),{source,type});
+  source.addSourceBuffer('audio/mp4;codecs=mp4a.40.2');
+  return {source,video:{localName:'video',currentSrc,isConnected:true,duration:Infinity,error:{code:3}}};
+ };
+ return {scope,page,install,stream,fail:(target,isTrusted=true)=>listener({target,isTrusted}),
+  support:type=>page.MediaSource.isTypeSupported(type)};
+}
+const liveProbe='video/mp4;codecs="hev1.1.6.L120.90"',liveBuffer='video/mp4;codecs=hev1.1.6.L93.B0';
+test('Douyin Live keeps HEVC until its live video fails decoding, then narrows only HEVC probes on retry',()=>{
+ for(const address of ['https://live.douyin.com/','https://live.douyin.com/12345/?from=feed']){
+  const f=liveFixture(address);
+  assert.equal(api.documentPage(address),false,'no short-video handoff');
+  assert.equal(f.install(f.scope),true);
+  assert.equal(f.support(liveProbe),true);
+  const {video}=f.stream(liveBuffer);
+  assert.equal(f.support(liveProbe),true);
+  f.fail(video);
+  for(const type of [liveProbe,liveBuffer,'VIDEO/MP4; codecs="hvc1.2.4.L120.90"'])assert.equal(f.support(type),false);
+  for(const type of ['video/mp4;codecs="avc1.64001f"','audio/mp4;codecs="mp4a.40.2"',
+   'video/mp4;codecs="hev1.1.6.L120.90,mp4a.40.2"',liveProbe+';other=1','video/webm','video/mp4;codecs="hev1'])
+   assert.equal(f.support(type),true);
+  assert.equal(f.support('unknown'),false);
+  f.scope.location.href='https://live.douyin.com/6789';
+  f.fail(video);
+  assert.equal(f.support(liveProbe),true,'previous room and late errors do not change a new room');
+  f.scope.location.href=address;
+  assert.equal(f.support(liveProbe),true,'no persistent downgrade');
+ }
+});
+test('Douyin Live ignores other errors, unrelated streams, protected media and failed SourceBuffer creation',()=>{
+ const f=liveFixture();assert.ok(f.install(f.scope));
+ const {video}=f.stream(liveBuffer);
+ f.fail(video,false);
+ for(const code of [1,2,4])f.fail({...video,error:{code}});
+ for(const changes of [{error:null},{localName:'audio'},{isConnected:false},{mediaKeys:{}},{duration:12},
+  {currentSrc:'blob:https://live.douyin.com/untracked'},{currentSrc:f.page.URL.createObjectURL({})}])f.fail({...video,...changes});
+ f.fail(f.stream('video/mp4;codecs=avc1.64001f').video);
+ const rejected=f.stream();
+ rejected.source.closed=true;
+ assert.throws(()=>rejected.source.addSourceBuffer(liveBuffer),/closed/);
+ f.fail(rejected.video);
+ assert.equal(f.support(liveProbe),true);
+ const noAvc=liveFixture(undefined,false);assert.ok(noAvc.install(noAvc.scope));
+ noAvc.fail(noAvc.stream('video/mp4;codecs="hvc1.2.4.L120.90"').video);
+ assert.equal(noAvc.support(liveProbe),true);
+});
+test('Douyin Live fallback requires the top-level official HTTPS player and extension APIs',()=>{
+ for(const href of [page,'http://live.douyin.com/123','https://live.douyin.com.evil/123',
+  'https://user@live.douyin.com/123','https://live.douyin.com:8443/123','https://live.douyin.com/about']){
+  const f=liveFixture(href);assert.equal(f.install(f.scope),false);
+  assert.equal(f.page.URL.createObjectURL,f.scope.URL.createObjectURL);
+ }
+ const f=liveFixture();
+ assert.equal(api.installLiveAvcFallback(f.scope),false);
+ f.scope.top={};assert.equal(f.install(f.scope),false);
+ f.scope.top=f.scope;delete f.scope.MediaSource;assert.equal(f.install(f.scope),false);
+});
 test('WebGL uploads of a video are skipped and their canvas hidden only on the official document',()=>{
  const calls=[];
  const style=()=>{const values={};return {values,getPropertyValue:k=>values[k]?.[0]||'',setProperty:(k,v,p)=>{values[k]=[v,p];}};};

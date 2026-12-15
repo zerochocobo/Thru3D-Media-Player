@@ -5,7 +5,7 @@ import org.json.JSONObject
 internal object ListeningTaskPolicy {
     fun same(spec: ListeningTaskSpec,front: JSONObject)=front.optString("media")==spec.media
     fun delegated(spec: ListeningTaskSpec,front: JSONObject)=same(spec,front) && front.optBoolean("listening") &&
-        front.optString("language")==spec.language && front.optInt("track",-1)==spec.track && front.optInt("playlist",-1)==spec.playlist
+        front.optString("backend",ListeningModels.BUILTIN)==spec.backend && front.optString("language")==spec.language && front.optInt("track",-1)==spec.track && front.optInt("playlist",-1)==spec.playlist
     fun blocked(spec: ListeningTaskSpec,front: JSONObject,active: Boolean,paused: Boolean,manual: Boolean,policy: String): String=when {
         !active || paused || manual -> "paused"
         front.optBoolean("protected_locked") -> "privacy_locked"

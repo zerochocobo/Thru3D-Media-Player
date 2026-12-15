@@ -45,13 +45,14 @@ internal object ListeningPolicy {
     fun clean(cue: Cue,language: String): Cue? {
         if(!accept(cue,language))return null
         var text=cue.text.replace(loop,"$1").trim()
-        if(language=="ja"){
+        val spoken=if(language=="auto")cue.language.ifEmpty{"auto"} else ""
+        if(language=="ja" || spoken=="ja"){
             text=text.split(Regex("""\s+""")).filter{it.isNotEmpty()&&!interjection.matches(it)}.joinToString(" ")
             // Above 12 characters per second is decoder garbage, not dialogue.
             if(text.count{it.isLetterOrDigit()}>12*maxOf(.5,cue.end-cue.start))return null
         }
         if(text.isEmpty())return null
-        return if(text==cue.text)cue else Cue(cue.start,cue.end,text)
+        return if(text==cue.text && spoken==cue.language)cue else cue.copy(text=text,language=spoken)
     }
     /** Languages whose look-ahead recognition uses Silero segments (measured on
      * Japanese films, 2026-11-23); others keep Moonshine's streaming VAD. */
@@ -66,29 +67,32 @@ internal object ListeningPolicy {
     /** media: the per-file settings key (sha256 hex) or empty; persist: the per-file
      * settings policy allows storing recognized text for this video. */
     data class Config(val enabled: Boolean=false,val language: String="ja",val lead: Int=12,val target: String="",
-                      val media: String="",val persist: Boolean=false,val network: Boolean=true) {
+                      val media: String="",val persist: Boolean=false,val network: Boolean=true,
+                      val backend: String=ListeningModels.BUILTIN,val request: Long=0) {
         val translation get()=target.isNotEmpty() && target!=language && !(language=="zh"&&target=="zh-Hans")
         companion object {
             fun parse(value: String): Config {
                 require(value.length<=1024)
                 val j=JSONObject(value)
-                require(j.get("enabled") is Boolean && j.getString("language") in setOf("zh","en","ja"))
+                val backend=j.optString("backend",ListeningModels.BUILTIN)
+                require(j.get("enabled") is Boolean && ListeningModels.supports(backend,j.getString("language")))
                 val lead=j.getDouble("lead");require(lead in setOf(8.0,12.0,20.0))
                 val target=j.optString("target","");require(target.length<=16&&target.all {it.isLetter()||it=='-'})
                 val media=j.optString("media","");require(media.isEmpty()||media.matches(Regex("[0-9a-f]{64}")))
                 return Config(j.getBoolean("enabled"),j.getString("language"),lead.toInt(),target,
-                    media,j.optBoolean("persist",false)&&media.isNotEmpty(),j.optBoolean("network",true))
+                    media,j.optBoolean("persist",false)&&media.isNotEmpty(),j.optBoolean("network",true),backend,j.optLong("request"))
             }
         }
     }
-    data class Cue(val start: Double,val end: Double,val text: String) {
+    data class Cue(val start: Double,val end: Double,val text: String,val language: String="") {
+        fun sameTarget(target: String) = language.isNotEmpty() && (language==target || language=="zh" && target=="zh-Hans")
         val key get()="$start:$end:$text"
-        fun json()=JSONObject().put("start",start).put("end",end).put("text",text)
+        fun json()=JSONObject().put("start",start).put("end",end).put("text",text).also{if(language.isNotEmpty())it.put("language",language)}
         companion object {
             fun parse(j: JSONObject): Cue? {
                 val a=j.optDouble("start");val b=j.optDouble("end");val text=j.optString("text").trim()
                 if(!a.isFinite()||!b.isFinite()||a<0||b<=a||b-a>15||text.isEmpty()||text.length>1000)return null
-                return Cue(a,b,text)
+                return Cue(a,b,text,j.optString("language").takeIf{it in ListeningModels.languages}.orEmpty())
             }
         }
     }

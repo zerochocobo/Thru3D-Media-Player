@@ -197,7 +197,8 @@ func _run() -> void:
 		if str(row.title).begins_with("rabbit"):
 			_check(int(item.splats) == 1179648 and int(item.drawn) > 1000000, "rabbit point count")
 		print(row.title, " points=", item.splats, " drawn=", item.drawn, " size=", item.extent, " load_ms=", Time.get_ticks_msec() - started)
-		_check(not library.keep(viewer.current), "splat cannot enter decoration library")
+		viewer.command("keep", null)
+		_check(library.items[viewer.current].kept, "splat can be kept in My items")
 		if DisplayServer.get_name() != "headless":
 			viewer.bar.visible = false
 			viewer.space.visible = false

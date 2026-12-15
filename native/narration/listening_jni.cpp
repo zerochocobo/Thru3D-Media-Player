@@ -1,4 +1,5 @@
 #include "jni_text.h"
+#include "reader_network.h"
 #include "moonshine-c-api.h"
 #include <algorithm>
 #include <atomic>
@@ -113,7 +114,7 @@ struct AudioReader {
     void check(){if(interrupt(this))throw std::runtime_error("listening_cancelled");}
     void open(std::string path,const std::string& ca,int track,double at,bool disc,int playlist,
               double mediaOrigin=std::numeric_limits<double>::quiet_NaN(),bool directAudio=true,
-              std::unique_ptr<ListeningReadAt> directInput={}) {
+              std::unique_ptr<ListeningReadAt> directInput={},const std::string& proxy={}) {
         // A cloud origin permits 15 s to connect and 20 s per read. Its indexed
         // header must not be cut off at an earlier 15 s whole-open deadline.
         // The operation stays on the cancellable worker; UI hold is still 45 s.
@@ -130,9 +131,7 @@ struct AudioReader {
         }
         format->interrupt_callback={interrupt,this};
         format->probesize=2*1024*1024;format->max_analyze_duration=3*AV_TIME_BASE;
-        AVDictionary* options=nullptr;
-        av_dict_set(&options,"rw_timeout","8000000",0);av_dict_set(&options,"tls_verify","1",0);
-        av_dict_set(&options,"protocol_whitelist","file,http,https,tcp,tls,crypto",0);
+        AVDictionary* options=quest::reader_network(proxy);
         av_dict_set(&options,"user_agent","Thru3D audio reader",0);
         if(!ca.empty())av_dict_set(&options,"ca_file",ca.c_str(),0);
         if(path.rfind("fd://",0)==0)path="/proc/self/fd/"+path.substr(5);
@@ -247,7 +246,16 @@ struct AudioReader {
         return spans;
     }
 };
+#if defined(__ANDROID__) || defined(THRU3D_SENSEVOICE)
+#define LISTENING_SENSE 1
+extern "C" void* thru3d_sense_create(const char*,const char*,const char*);
+extern "C" void thru3d_sense_destroy(void*);
+extern "C" int thru3d_sense_decode(void*,const float*,int64_t,const char**,const char**);
+#endif
 struct Engine {
+#ifdef LISTENING_SENSE
+    void* sense=nullptr;
+#endif
 #ifdef __ANDROID__
     struct EnvironmentLease {
         void* value;
@@ -276,6 +284,9 @@ extern "C" int thru3d_segmenter_accept(void* handle,const float* samples,int64_t
         void (*emit)(void* context,int64_t start,const float* samples,int64_t count),void* context);
 extern "C" int64_t thru3d_segmenter_open_start(void* handle);
 Engine::~Engine(){
+#ifdef LISTENING_SENSE
+    if(sense)thru3d_sense_destroy(sense);
+#endif
     if(segmenter)thru3d_segmenter_destroy(segmenter);
     if(stream>=0)moonshine_free_stream(model,stream);if(model>=0)moonshine_free_transcriber(model);
 }
@@ -330,12 +341,26 @@ extern "C" JNIEXPORT jlong JNICALL Java_org_vrpassthroughplayer_plugin_Listening
 extern "C" JNIEXPORT jlong JNICALL Java_org_vrpassthroughplayer_plugin_ListeningNative_createAhead(JNIEnv* env,jclass,jstring directory,jstring language,jstring vad){
     return listening_create(env,directory,language,AHEAD_SEGMENT,vad?narration_utf8(env,vad):std::string());
 }
+#ifdef LISTENING_SENSE
+extern "C" JNIEXPORT jlong JNICALL Java_org_vrpassthroughplayer_plugin_ListeningNative_createSense(
+        JNIEnv* env,jclass,jstring model,jstring tokens,jstring language,jstring vad){
+    try{
+        auto e=std::make_shared<Engine>();
+        e->vadPath=narration_utf8(env,vad);
+        if(e->vadPath.empty())throw std::runtime_error("listening_vad");
+        e->sense=thru3d_sense_create(narration_utf8(env,model).c_str(),narration_utf8(env,tokens).c_str(),narration_utf8(env,language).c_str());
+        if(!e->sense)throw std::runtime_error("listening_model_error");
+        std::lock_guard<std::mutex> guard(registryMutex);
+        auto id=++serial;engines[id]=e;return id;
+    }catch(const std::exception&){narration_error(env,"listening_model_error");return 0;}
+}
+#endif
 static void listening_open(JNIEnv* env,jlong id,jstring path,jint track,jstring ca,jdouble start,jboolean disc,jint playlist,double origin,bool directAudio=true,jobject input=nullptr){
     try{auto e=engine(id);if(e->cancelled)throw std::runtime_error("listening_cancelled");e->reader.reset();
         if(e->stream>=0){moonshine_free_stream(e->model,e->stream);e->stream=-1;}
         e->reader=std::make_unique<AudioReader>(&e->cancelled);
         e->reader->open(narration_utf8(env,path),narration_utf8(env,ca),track,start,disc==JNI_TRUE,playlist,origin,directAudio,
-                        input?std::make_unique<ListeningJavaInput>(env,input):nullptr);
+                        input?std::make_unique<ListeningJavaInput>(env,input):nullptr,input?std::string{}:quest::playback_proxy(env,path));
         e->offset=start;e->stopped=false;e->emitted=0;
         if(!e->vadPath.empty()){
             // A new reader position starts fresh speech state.
@@ -350,7 +375,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_ListeningN
 extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_ListeningNative_openWithClock(JNIEnv* env,jclass,jlong id,jstring path,jint track,jstring ca,jdouble start,jboolean disc,jint playlist,jdouble origin,jboolean directAudio,jobject input){
     listening_open(env,id,path,track,ca,start,disc,playlist,origin,directAudio==JNI_TRUE,input);
 }
-struct SegmentCue {double begin,end;std::string text;};
+struct SegmentCue {double begin,end;std::string text,language;};
 static std::string segment_step(const std::shared_ptr<Engine>& e){
     const auto began=std::chrono::steady_clock::now();
     auto pcm=e->reader->read();
@@ -358,6 +383,15 @@ static std::string segment_step(const std::shared_ptr<Engine>& e){
     struct Context {Engine* engine;std::vector<SegmentCue> cues;bool failed=false;} context{e.get(),{},false};
     auto emit=[](void* opaque,int64_t start,const float* samples,int64_t count){
         auto& c=*static_cast<Context*>(opaque);if(c.failed||count<=0)return;
+        if(c.engine->cancelled)return;
+#ifdef LISTENING_SENSE
+        if(c.engine->sense){
+            const char* text=nullptr;const char* language=nullptr;
+            if(thru3d_sense_decode(c.engine->sense,samples,count,&text,&language)!=0){c.failed=true;return;}
+            if(text[0])c.cues.push_back({c.engine->offset+start/16000.,c.engine->offset+(start+count)/16000.,text,language});
+            return;
+        }
+#endif
         std::vector<float> audio(samples,samples+count);transcript_t* transcript=nullptr;
         if(moonshine_transcribe_without_streaming(c.engine->model,audio.data(),uint64_t(count),16000,0,&transcript)!=0){c.failed=true;return;}
         // One subtitle per speech segment, as measured: segments are short (median
@@ -365,7 +399,7 @@ static std::string segment_step(const std::shared_ptr<Engine>& e){
         std::string text;
         for(uint64_t i=0;transcript&&i<transcript->line_count;++i){const auto& line=transcript->lines[i];
             if(line.text&&line.text[0])text+=(text.empty()?"":" ")+std::string(line.text);}
-        if(!text.empty())c.cues.push_back({c.engine->offset+start/16000.,c.engine->offset+(start+count)/16000.,text});
+        if(!text.empty())c.cues.push_back({c.engine->offset+start/16000.,c.engine->offset+(start+count)/16000.,text,{}});
     };
     const bool finish=e->reader->eof;
     if(thru3d_segmenter_accept(e->segmenter,pcm.data(),int64_t(pcm.size()),finish?1:0,emit,&context)!=0||context.failed)
@@ -387,7 +421,9 @@ static std::string segment_step(const std::shared_ptr<Engine>& e){
         <<",\"read_ms\":"<<std::chrono::duration<double,std::milli>(decoded-began).count()
         <<",\"inference_ms\":"<<std::chrono::duration<double,std::milli>(recognized-decoded).count()<<",\"cues\":[";
     for(size_t i=0;i<context.cues.size();++i){const auto& c=context.cues[i];
-        json<<(i?",":"")<<"{\"start\":"<<c.begin<<",\"end\":"<<std::min(through,c.end)<<",\"text\":"<<quote(c.text.c_str())<<'}';}
+        json<<(i?",":"")<<"{\"start\":"<<c.begin<<",\"end\":"<<std::min(through,c.end)<<",\"text\":"<<quote(c.text.c_str());
+        if(!c.language.empty())json<<",\"language\":"<<quote(c.language.c_str());
+        json<<'}';}
     json<<"]}";
     return json.str();
 }

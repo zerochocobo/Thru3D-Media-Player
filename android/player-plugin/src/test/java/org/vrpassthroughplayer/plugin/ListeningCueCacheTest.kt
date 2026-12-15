@@ -190,6 +190,26 @@ class ListeningCueCacheTest {
         short.cover(0.0,20.0);short.finish(20.0,100.0,20.0)
         assertTrue(short.complete(100.0))
     }
+    @Test fun onlyUnknownLocalTrackEndAllowsSmallContainerOverhang() {
+        fun drained(network:Boolean, end:Double, length:Double, trackEnd:Double?=null):ListeningCueCache {
+            val cache=ListeningCueCache.load(null,"eof",network)
+            cache.cover(0.0,end)
+            cache.finish(end,length,trackEnd)
+            return cache
+        }
+        // VP8/Vorbis sample with no track durations. Both streams end early.
+        val local=drained(false,154.7741875,155.775)
+        assertTrue(local.complete(155.775))
+        assertEquals(155.775,local.firstGap(155.775),0.00001)
+        assertEquals("source_incomplete",drained(true,154.7741875,155.775).error)
+        assertEquals("source_incomplete",drained(false,154.7741875,155.775,155.775).error)
+        assertEquals("source_incomplete",drained(false,8.99,10.0).error)
+        assertEquals("source_incomplete",drained(false,998.0,1000.0).error)
+        val gap=ListeningCueCache.load(null,"gap",false)
+        gap.cover(1.0,154.7741875)
+        gap.finish(154.7741875,155.775)
+        assertFalse(gap.complete(155.775))
+    }
     @Test fun translationWorkPagesPastTheLiveCaptionLimitAndResumesWithoutRepeats() {
         val cache=ListeningCueCache.load(null,"many",false)
         repeat(180){cache.add(cue(it*2.0,it*2.0+1,"line $it"))}

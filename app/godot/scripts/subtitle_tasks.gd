@@ -49,13 +49,13 @@ func command(value: Dictionary) -> bool:
 	return accepted
 
 func effective_target() -> String:
-	return video.listening.target if mode == "translated" and Protocol.language(video.listening.source) != video.listening.target else ""
+	return video.listening.target if mode == "translated" and Protocol.listening_language(video.listening.source) != video.listening.target else ""
 
 func enqueue() -> bool:
 	if video.listening.is_cast_source() or not video.listening.available(): return false
 	var uri: String = video.local_uri
 	return command({"operation": "enqueue", "session_id": video.media.session_id,
-		"media": Memory.key_for(uri), "title": video.display_name, "language": video.listening.source,
+		"media": Memory.key_for(uri), "title": video.display_name, "backend": video.listening.backend(), "language": video.listening.source,
 		"target": effective_target(),
 		"persist": Privacy.persist_allowed(uri), "network": not Privacy.is_local(uri)})
 
@@ -69,7 +69,7 @@ func tick() -> void:
 	command_context({"operation": "context", "session_id": video.media.session_id, "policy": policy, "memory": Privacy.file_settings,
 		"media": _current_media(), "network": video.listening.is_cast_source() or not Privacy.is_local(video.local_uri),
 		"playing": str(details.get("paused", "yes")) == "no", "buffering": str(details.get("paused_for_cache", "no")) == "yes",
-		"listening": video.listening.active(), "language": video.listening.source, "track": track,
+		"listening": video.listening.active(), "backend": video.listening.backend(), "language": video.listening.source, "track": track,
 		"playlist": int(video.disc.playing), "position": video.listening.playback_position(float(details.get("position_seconds", 0))),
 		"lead": video.listening.lead, "protected_locked": Privacy.vault != null and Privacy.vault.protected and Privacy.vault.locked})
 	var next: Variant = JSON.parse_string(video.platform.subtitle_tasks_status())
@@ -88,11 +88,11 @@ func _translate() -> void:
 	_work = next
 	translator.enabled = not _work.is_empty()
 	if not translator.enabled: return
-	var source := Protocol.language(str(_work.language))
+	var source := Protocol.listening_language(str(_work.language))
 	var target := str(_work.target)
 	var rows: Array = _work.get("cues", [])
 	# A malformed or overlong result must remain retryable, never count as translated.
-	if rows.any(func(row): return Protocol.normalize(str(row.text), source).length() > 1000):
+	if rows.any(func(row): return Protocol.normalize(str(row.text), Protocol.cue_language(row, source)).length() > 1000):
 		command({"operation": "translation_error", "id": _work.id}); translator.reset(); return
 	translator.observe_sentences(rows, source, target)
 	# Failed lines retry once their provider cools down; only a lasting outage
@@ -107,40 +107,57 @@ static func store(platform: Object, identity: Dictionary, cues: Array, client: R
 	var rows := []
 	for cue: Dictionary in cues:
 		var raw := str(cue.get("text", ""))
-		var key := Protocol.cache_key(Protocol.normalize(raw, client.source), client.source, client.target)
+		var lang := Protocol.cue_language(cue, client.source)
+		if lang == client.target: continue
+		var key := Protocol.cache_key(Protocol.normalize(raw, lang), lang, client.target)
 		var text := str(client.cache.get(key, {}).get("text", ""))
-		if not text.is_empty() and sent.get(raw) != text and str(cue.get("translation", "")) != text:
-			rows.append({"text": raw, "translation": text})
+		if not text.is_empty() and sent.get([lang, raw]) != text and str(cue.get("translation", "")) != text:
+			rows.append({"text": raw, "translation": text, "language": str(cue.get("language", ""))})
 	if rows.is_empty(): return
 	if platform.subtitle_translation_store(JSON.stringify({"cache_key": identity.cache_key, "cache_instance": identity.cache_instance, "target": client.target, "rows": rows})):
-		for row: Dictionary in rows: sent[row.text] = row.translation
+		for row: Dictionary in rows: sent[[Protocol.cue_language(row, client.source), row.text]] = row.translation
 	while sent.size() > 2048: sent.erase(sent.keys()[0])
 
 static func seed(cues: Array, client: RefCounted, source: String, target: String) -> void:
 	for cue: Dictionary in cues:
 		var translated := str(cue.get("translation", ""))
 		if translated.is_empty(): continue
-		var key := Protocol.cache_key(Protocol.normalize(str(cue.text), source), source, target)
+		var lang := Protocol.cue_language(cue, source)
+		if lang == target: continue
+		var key := Protocol.cache_key(Protocol.normalize(str(cue.text), lang), lang, target)
 		client.cache[key] = {"text": translated, "provider": "cache"}
 
 func _current_media() -> String:
 	return "" if video.listening.is_cast_source() else Memory.key_for(video.local_uri)
 
+func sense_in_use() -> bool:
+	for job: Dictionary in report.get("jobs", []):
+		if job.get("backend") == "sensevoice" and job.state in ["queued", "listening", "paused"]: return true
+	return false
+
+func packs_in_use() -> Array:
+	var used := []
+	for job: Dictionary in report.get("jobs", []):
+		if job.get("backend", "moonshine") == "moonshine" and job.state in ["queued", "listening", "paused"]:
+			used.append(job.language)
+	return used
+
 func snapshot() -> Dictionary:
 	var current := {}
 	var media := _current_media()
 	for job: Dictionary in report.get("jobs", []):
+		if job.get("backend", "moonshine") != video.listening.backend(): continue
 		if not media.is_empty() and job.media == media and job.language == video.listening.source and job.target == effective_target() and job.get("current", true) and job.state != "cancelled": current = job; break
-	return {"subtitle_tasks": report, "subtitle_task_mode": mode, "subtitle_task_policy": policy,
+	return {"subtitle_tasks": report, "listening_packs_in_use": packs_in_use(), "sense_in_use": sense_in_use(), "subtitle_task_mode": mode, "subtitle_task_policy": policy,
 		"subtitle_task": current, "subtitle_task_supported": supported() and not video.listening.is_cast_source(), "subtitle_task_notice": "" if video.listening.is_cast_source() else notice,
-		"listening_source": video.listening.source, "listening_target": video.listening.target, "listening_lead": video.listening.lead}
+		"listening_source": video.listening.source, "listening_target": video.listening.target, "listening_lead": video.listening.lead}.merged(video.listening.model_state())
 
 static func caption(job: Dictionary) -> String:
 	var state := str(job.get("state", "queued"))
 	var reason := str(job.get("reason", ""))
 	var label: String = {"queued": "Queued", "listening": "Transcribing", "translating": "Translating", "paused": "Paused", "complete": "Complete", "cancelled": "Cancelled", "error": "Retry required"}.get(state, "Queued")
 	if reason in ["playback_priority", "resources", "privacy_locked", "paused"]: label = "Waiting for playback" if reason == "playback_priority" else ("Waiting for resources" if reason == "resources" else "Paused")
-	if state == "error": label = {"source_unavailable": "Unable to read audio from the source", "source_incomplete": "Audio ended unexpectedly", "source_changed": "Source changed; add the task again", "model_changed": "Speech model changed; add the task again", "cache_write_error": "Unable to save subtitle cache", "cache_full": "Subtitle cache is full", "translation_error": "Translation failed; retry"}.get(reason, label)
+	if state == "error": label = {"source_unavailable": "Unable to read audio from the source", "source_incomplete": "Audio ended unexpectedly", "source_changed": "Source changed; add the task again", "model_missing": "Download speech model", "model_changed": "Speech model changed; add the task again", "cache_write_error": "Unable to save subtitle cache", "cache_full": "Subtitle cache is full", "translation_error": "Translation failed; retry"}.get(reason, label)
 	var result := I18n.t(label)
 	if state == "listening" and reason.is_empty():
 		result = I18n.t({"models": "Checking speech model…", "model_load": "Loading speech model…", "audio_open": "Opening audio…"}.get(str(job.get("phase", "")), "Transcribing"))

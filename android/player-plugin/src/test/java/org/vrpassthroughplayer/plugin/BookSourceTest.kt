@@ -180,16 +180,9 @@ class BookSourceTest {
         put16(0, 2); put32(4, raw.size.toLong()); put16(8, 1); put16(10, 4096)
         "MOBI".toByteArray().copyInto(head, 16); put32(20, 0xE8); put32(28, 65001); put32(36, 6)
         put32(108, 2); put16(0xF2, 1)
-        val records = listOf(head, text, picture)
-        val file = temp(".mobi")
-        java.io.DataOutputStream(file.outputStream()).use { out ->
-            out.write(ByteArray(60)); out.write("BOOKMOBI".toByteArray()); out.write(ByteArray(8)); out.writeShort(records.size)
-            var offset = 78 + records.size * 8 + 2
-            for (record in records) { out.writeInt(offset); out.writeInt(0); offset += record.size }
-            out.writeShort(0)
-            records.forEach(out::write)
-        }
+        val file = mobiFile(listOf(head, text, picture))
         Books.open(file, "a.mobi").use { book ->
+            assertTrue((book as MobiBook).layoutKey.isEmpty())
             assertEquals(listOf("第一章", "第二章"), book.chapters.map { it.title })
             assertEquals("甲乙丙。甲乙丙。", texts(book.chapters[0].flow)[1].text)
             val image = book.chapters[1].flow.blocks.filterIsInstance<BookBlock.Image>().single()
@@ -199,6 +192,103 @@ class BookSourceTest {
         // "abcabcabc": three literals, then a copy of 6 bytes from 3 back.
         MobiBook.palmdoc(byteArrayOf(3, 'a'.code.toByte(), 'b'.code.toByte(), 'c'.code.toByte(), 0x80.toByte(), (3 shl 3 or 3).toByte()), 6, decoded)
         assertEquals("abcabcabc", decoded.toString("UTF-8"))
+    }
+
+    private fun mobiFile(records: List<ByteArray>) = temp(".mobi").also { file ->
+        java.io.DataOutputStream(file.outputStream()).use { out ->
+            out.write(ByteArray(60)); out.write("BOOKMOBI".toByteArray()); out.write(ByteArray(8)); out.writeShort(records.size)
+            var offset = 78 + records.size * 8 + 2
+            for (record in records) { out.writeInt(offset); out.writeInt(0); offset += record.size }
+            out.writeShort(0)
+            records.forEach(out::write)
+        }
+    }
+
+    /** Without local resources, offset 3 lands on FDST locally but on a JPEG in the first half. */
+    private fun combinedMobi(localImages: List<ByteArray> = emptyList(), declareCount: Boolean = true, start: Int = 3): File {
+        fun header(version: Int, start: Int, vararg fields: Pair<Int, Int>): ByteArray {
+            val data = java.nio.ByteBuffer.allocate(0x108 + 16 + 12 + fields.size * 12)
+            data.putShort(0, 1).putShort(8, 1).putShort(10, 4096)
+            data.position(16)
+            data.put("MOBI".toByteArray()).putInt(0x108).putInt(28, 65001).putInt(36, version)
+            data.putInt(108, start).putInt(128, 0x40).putInt(192, 3)
+            data.position(0x108 + 16)
+            data.put("EXTH".toByteArray()).putInt(12 + fields.size * 12).putInt(fields.size)
+            for ((type, value) in fields) data.putInt(type).putInt(12).putInt(value)
+            return data.array()
+        }
+        val legacy = header(6, 2, 121 to 7, 125 to 4)
+        val kf8 = if (declareCount) header(8, start, 125 to localImages.size) else header(8, start)
+        val html = (2..4).joinToString("") { """<html><img src="kindle:embed:000$it?mime=image/jpg"/></html>""" }.toByteArray()
+        val fdst = java.nio.ByteBuffer.allocate(20).put("FDST".toByteArray()).putInt(12).putInt(1).putInt(0).putInt(html.size).array()
+        return mobiFile(listOf(legacy, "<p>legacy</p>".toByteArray(), "FONT".toByteArray(),
+            jpeg(1), jpeg(2), jpeg(3), "BOUNDARY".toByteArray(), kf8, html, "INDX".toByteArray()) + localImages.ifEmpty { listOf(fdst) })
+    }
+
+    private fun jpeg(id: Int) = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xe0.toByte(), id.toByte())
+
+    private fun checkComic(file: File, expected: List<ByteArray>) {
+        Books.open(file, "comic.mobi").use { book ->
+            assertTrue((book as MobiBook).layoutKey.isNotEmpty())
+            assertEquals(expected.size, book.chapters.size)
+            book.chapters.forEachIndexed { index, chapter ->
+                val image = chapter.flow.blocks.single() as BookBlock.Image
+                assertArrayEquals(expected[index], book.resource(image.path))
+            }
+        }
+    }
+
+    @Test fun combinedMobiSharesNumberedResourcesIncludingLeadingFont() {
+        val expected = (1..3).map(::jpeg)
+        checkComic(combinedMobi(), expected)
+        checkComic(combinedMobi(declareCount = false), expected)
+    }
+
+    @Test fun combinedMobiWithItsOwnKf8PicturesKeepsLocalNumbering() {
+        val local = (10..13).map(::jpeg)
+        checkComic(combinedMobi(local), local.drop(1))
+        checkComic(combinedMobi(local, declareCount = false, start = 10), local.drop(1))
+    }
+
+    @Test fun comicReadsOnlySelectedImagesAndUsesBookLocations() {
+        val file = combinedMobi()
+        val data = file.readBytes()
+        val reads = mutableListOf<ByteArray>()
+        var closed = false
+        val input = object : MobiInput {
+            override val size = data.size.toLong()
+            override fun read(offset: Long, length: Int) =
+                data.copyOfRange(offset.toInt(), offset.toInt() + length).also { reads.add(it) }
+            override fun close() { closed = true }
+        }
+        val target = temp(".img")
+        MobiComic.open(MobiBook(input, file.name), org.json.JSONObject()) { target.apply { writeBytes(it) } }.use { comic ->
+            assertEquals(3, comic.pages)
+            assertEquals("2/0/0", comic.position(2))
+            assertFalse(reads.any { it.contentEquals(jpeg(1)) })
+            assertArrayEquals(jpeg(3), comic.render(2, 256).readBytes())
+            assertArrayEquals(jpeg(1), comic.render(0, 3072).readBytes())
+            assertFalse(reads.any { it.contentEquals(jpeg(2)) })
+        }
+        assertTrue(closed)
+    }
+
+    @Test fun comicKeepsRepeatedImagesInReadingOrderAndFallsBackForText() {
+        fun open(body: String): MobiComic {
+            val head = java.nio.ByteBuffer.allocate(264).apply {
+                putShort(0,1); putShort(8,1); position(16); put("MOBI".toByteArray())
+                putInt(20,232); putInt(36,6); putInt(108,2)
+            }
+            val file = mobiFile(listOf(head.array(),body.toByteArray(),jpeg(1),jpeg(2)))
+            return MobiComic.open(MobiBook(file,file.name),org.json.JSONObject()) { bytes -> temp(".img").apply { writeBytes(bytes) } }
+        }
+        val cover = """<img recindex="00002"/>"""
+        open(cover + """<img recindex="00001"/>""" + cover).use {
+            assertEquals(listOf("0/0/0","0/1/0","0/2/0"),(0..2).map(it::position))
+            assertEquals(listOf(2,1,2),(0..2).map { page -> it.render(page,256).readBytes().last().toInt() })
+        }
+        for (prefix in listOf("",cover))
+            assertEquals("MOBI_TEXT",assertThrows(IllegalStateException::class.java) { open(prefix+"<p>story</p>") }.message)
     }
 
     /** Survey of real books: set BOOK_SAMPLES to a folder (and BOOK_SAMPLE_LIMIT); prints what fails to parse. */

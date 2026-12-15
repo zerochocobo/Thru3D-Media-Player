@@ -12,8 +12,9 @@ internal class WebVideoLiveHls(
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
     private val validateInitialization: (ByteArray) -> Unit,
     private val tencentTs: Boolean = false,
+    policy: ProxyPolicy = NetworkProxy.playback,
 ) : Closeable {
-    private val http = RemoteMediaHttp()
+    private val http = RemoteMediaHttp(policy = policy)
     private val resources = LinkedHashMap<URI, Resource>()
     private val playlistLock = Any()
     private val transfers = java.util.concurrent.Semaphore(4)

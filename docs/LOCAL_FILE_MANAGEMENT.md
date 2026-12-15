@@ -9,3 +9,7 @@ Host checks cover search-only ancestors, UTF-8, files/directories, symlink escap
 0.16.3 improves mounted-volume discovery, permission-aware fallback and typed document-provider transport failure handling. A grant is not proof that every provider can transfer a readable descriptor. Some PICO OS/provider routes remain incompatible; system eject followed by the app's retry can allow an app-managed route on tested combinations, without guaranteeing every filesystem/device. The in-app Stop action releases this application's USB readers/connections only; use system controls for actual eject/unmount. Caller data, provider descriptors and personal volume records are never part of public source.
 
 应用内“停止访问”只释放本应用读者／连接，不是系统卸载。部分PICO服务商问题仍未根治，系统弹出后重试仅为兼容组合的绕行，不承诺全部文件系统／设备可用。
+
+## Copy to a network destination
+
+Select local files, choose **Copy** and select an SMB share or a connected account on 115 Open, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive, OneDrive or WebDAV. Choose an existing folder or create one at the destination. The destination account must allow writes. The local originals stay in place.

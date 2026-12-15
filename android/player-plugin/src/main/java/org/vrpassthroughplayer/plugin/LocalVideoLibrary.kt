@@ -331,6 +331,18 @@ internal class LocalVideoLibrary(
         })
     }
 
+    fun copyInput(request: JSONObject): CopyInput {
+        val uri = Uri.parse(request.getString("uri"))
+        require(uri.scheme == "file" && uri.authority.isNullOrEmpty() && uri.query == null && uri.fragment == null)
+        val roots = LocalStorageVolumes.roots(host() ?: error("Storage unavailable"))
+        val file = MediaDeletePolicy.local(File(uri.path ?: ""), fileRoots(roots), forRename = true)
+        require(!removable(file) && file.canRead() && file.name == request.getString("title") &&
+            !file.name.startsWith('.') && file.name.none(Char::isISOControl))
+        val input = CopyInput(file, request.getLong("size"), request.getLong("modified"))
+        require(input.size > 0 && input.modified > 0 && input.unchanged())
+        return input
+    }
+
     fun renameFile(request: JSONObject, prepare: Boolean): JSONObject {
         val activity = host() ?: error("Storage device unavailable")
         val uri = Uri.parse(request.getString("uri"))

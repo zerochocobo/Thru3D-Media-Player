@@ -208,7 +208,10 @@ bool ensure_programs(Engine& e) {
     glUseProgram(e.search_program); glUniform1i(glGetUniformLocation(e.search_program, "parent"), 2);
     glUniform1f(glGetUniformLocation(e.search_program, "penalty"), kPenalty);
     for (GLuint id : {e.refine_program, e.even_program, e.soften_program}) { glUseProgram(id); glUniform1i(glGetUniformLocation(id, "field"), 2); }
+    glUseProgram(e.refine_program);
+    glUniform1i(glGetUniformLocation(e.refine_program, "detectInk"), kSoftenPasses > 0);
     glUseProgram(e.soften_program); glUniform1f(glGetUniformLocation(e.soften_program, "firm"), kFirm);
+    glUniform1i(glGetUniformLocation(e.soften_program, "searchResult"), 0);
     glUseProgram(e.between_program);
     glUniform1i(glGetUniformLocation(e.between_program, "before"), 0); glUniform1i(glGetUniformLocation(e.between_program, "after"), 1);
     glUniform1i(glGetUniformLocation(e.between_program, "forward"), 2); glUniform1i(glGetUniformLocation(e.between_program, "backward"), 3);
@@ -334,7 +337,13 @@ void estimate(Engine& e, Field& field, GLuint from, GLuint to) {
     glBindTexture(GL_TEXTURE_2D, field.work[source]); target(field.work[1 - source], e.field_width[0], e.field_height[0]);
     glDrawArrays(GL_TRIANGLES, 0, 3); source = 1 - source;
     glUseProgram(e.soften_program);
+    // Refine and smoothing use w for stroke evidence. The original zero-motion
+    // cost in level 0 must reach the mipmaps for the cut and confidence tests.
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, field.level[0]);
+    glActiveTexture(GL_TEXTURE2);
+    const GLint last_pass = glGetUniformLocation(e.soften_program, "lastPass");
     for (int pass = 0; pass < kSoftenPasses; ++pass) {
+        glUniform1i(last_pass, pass + 1 == kSoftenPasses);
         glBindTexture(GL_TEXTURE_2D, field.work[source]); target(field.work[1 - source], e.field_width[0], e.field_height[0]);
         glDrawArrays(GL_TRIANGLES, 0, 3); source = 1 - source;
     }
@@ -392,8 +401,7 @@ bool between(Engine& e, GLuint first, GLuint second, const Pair* pair, float pha
     glUniform2f(glGetUniformLocation(e.between_program, "scale"), static_cast<float>(e.width) / buffer_width, static_cast<float>(e.height) / buffer_height);
     glUniform2f(glGetUniformLocation(e.between_program, "size"), static_cast<float>(e.luma_width), static_cast<float>(e.luma_height));
     glUniform1f(glGetUniformLocation(e.between_program, "phase"), phase);
-    // One picture's edge is the texture's own; an eye's edge inside a pair is half a pixel from the other eye.
-    glUniform2f(glGetUniformLocation(e.between_program, "margin"), e.split > 1 ? 0.5f / e.width : 0.0f, e.split > 1 ? 0.5f / e.height : 0.0f);
+    glUniform2f(glGetUniformLocation(e.between_program, "margin"), 0.5f / e.width, 0.5f / e.height);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, pair ? pair->backward.result : 0);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, pair ? pair->forward.result : 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(e.frame_target(), second);

@@ -8,6 +8,12 @@ const MAX_CHARACTERS := 3000
 static func language(value: String) -> String:
 	return {"zh": "zh-Hans", "zh-CN": "zh-Hans", "zh_TW": "zh-Hant", "zh_Hant": "zh-Hant", "zh-TW": "zh-Hant"}.get(value, value) if value in LANGUAGES or value in ["zh", "zh-CN", "zh_TW", "zh_Hant", "zh-TW"] else "auto"
 
+static func listening_language(value: String) -> String:
+	return "yue" if value == "yue" else language(value)
+
+static func cue_language(cue: Dictionary, selected: String) -> String:
+	return listening_language(str(cue.get("language", "")) if selected == "auto" else selected)
+
 static func target_choices() -> Array:
 	var choices := []
 	for code in NarrationLanguages.NAMES:
@@ -24,7 +30,7 @@ static func normalize(value: String, source: String) -> String:
 		line = line.strip_edges()
 		if line.is_empty(): continue
 		# Preserve English word boundaries; CJK visual rows/columns have none.
-		if not result.is_empty() and source not in ["zh", "zh-Hans", "zh-Hant", "ja"]:
+		if not result.is_empty() and source not in ["zh", "zh-Hans", "zh-Hant", "ja", "yue"]:
 			if result.ends_with("-") and source == "en": result = result.left(-1)
 			else: result += " "
 		result += line

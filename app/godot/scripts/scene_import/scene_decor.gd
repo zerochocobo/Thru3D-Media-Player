@@ -16,6 +16,9 @@ const THUMBNAIL_SIZE := Vector2i(384, 216)
 ## A render layer the card camera alone sees (the scene importer's own is 1 << 19).
 const THUMBNAIL_LAYER := 1 << 18
 const HINT_MS := 8000
+## Exactly one result for an accepted put_at, including cancellation during a load.
+signal placement_finished(id: String, success: bool, message: String)
+var _placing := {}
 var app: Node
 var library := Library.new()
 var props: Node3D = Props.new()
@@ -27,7 +30,8 @@ var error := ""
 ## in front of them and it goes when they have read it.
 var notice := {}
 ## Reasons that hold wherever the thing is put: one newly brought in for these is not kept.
-const UNUSABLE := ["Model is too detailed to place", "Model has nothing to show", "Picture could not be read", "Unity scene bundles cannot be placed"]
+const UNUSABLE := ["Model is too detailed to place", "Model has nothing to show", "Picture could not be read", "Unity scene bundles cannot be placed",
+	"Could not read Gaussian splats", "Unsupported Gaussian splat format"]
 ## When the how-to line under the view stops showing.
 var hint_until := 0
 ## The place whose things are in memory: a place hidden for a moment keeps them.
@@ -45,9 +49,11 @@ var _covered := false
 var _adds: Array = []
 var _thumbnails := {}
 var _shots := 0
+var _taking_picture := false
 var _relight := 0.0
 var _entering := false
 var _enter_task := -1
+var _enter_copy := ""
 
 func setup(owner: Node) -> void:
 	app = owner
@@ -95,6 +101,7 @@ func present(hidden: bool, passthrough: bool) -> void:
 	var key := "" if hidden else _key(passthrough)
 	if key == place: return
 	place = key
+	_cancel_placement()
 	props.visible = not key.is_empty()
 	var was := decorating or _resume
 	set_decorating(false)
@@ -126,11 +133,12 @@ func reload() -> void:
 	place = "?"
 
 func _release() -> void:
+	_cancel_placement()
 	_set_animation_visibility(false)
+	_reading = {}
 	props.clear()
 	_queue.clear()
 	_unread.clear()
-	_reading = {}
 	_dirty = false
 	_held_place = ""
 
@@ -145,6 +153,9 @@ func _space() -> Transform3D:
 
 func _process(delta: float) -> void:
 	_copy_next()
+	if not _placing.is_empty():
+		var problem := _placement_problem(_placing.place_key, _placing.id)
+		if not problem.is_empty(): _cancel_placement(problem)
 	if place.is_empty(): return
 	var space := _space()
 	if not props.global_transform.is_equal_approx(space): props.global_transform = space
@@ -164,6 +175,17 @@ func _read_next() -> void:
 	var next: Dictionary = _queue.pop_front()
 	var id := str(next.id)
 	if not library.items.has(id): return
+	# Resuming an unchanged draft and pressing Save here again must not
+	# stack two copies. Never move or replace a different instance.
+	if next.has("place_key") and not _dirty:
+		for item in props.items:
+			if item.id != id or not item.node.transform.is_equal_approx(next.local): continue
+			for row in library.placed(place):
+				if row.item != id or not Library.unpack(row.at).is_equal_approx(next.local): continue
+				props.selected = item
+				_placing = {}
+				placement_finished.emit(id, true, "")
+				return
 	_reading = next
 	props.add(library.source_path(id), tier(), (app.xr_camera as Node3D).global_transform, id, str(library.items[id].kind), next.local)
 
@@ -186,13 +208,19 @@ func _props_changed() -> void:
 	if props.busy or _reading.is_empty(): return
 	var asked := _reading
 	_reading = {}
+	if asked.has("place_key"):
+		_finish_placement(asked)
+		return
 	if not str(props.error).is_empty():
 		# One being restored that this headset turns away keeps its place in the file.
 		if asked.has("row"): _unread.append(asked.row)
 		else: _refuse(asked, str(props.error))
 	elif not props.items.is_empty() and str(props.items.back().id) == str(asked.id):
 		var item: Dictionary = props.items.back()
-		if str(item.kind) == "model":
+		if str(item.kind) == "gaussian":
+			library.note_splats(str(asked.id), int(item.splats))
+		elif str(item.kind) == "model":
+			if library.items.get(item.id, {}).get("drawing", false): props.prepare_drawing(item)
 			library.note_triangles(str(asked.id), int(item.triangles))
 			var animation := ModelAnimation.new()
 			animation.bind(item.node, false)
@@ -303,17 +331,22 @@ func _show_notice() -> void:
 func seen_notice() -> void:
 	notice = {}
 
-func _save() -> bool:
+func _save(exclude_instance: int = 0) -> bool:
 	if not _dirty or _held_place.is_empty(): return true
 	_dirty = false
-	var rows: Array = props.layout(Library.pack)
+	var rows: Array = props.layout(Library.pack, exclude_instance)
 	# Being read, still waiting to be, or unreadable here: they keep their places.
 	if _reading.has("row"): rows.append(_reading.row)
 	for waiting in _queue:
 		if waiting.has("row"): rows.append(waiting.row)
 	rows.append_array(_unread)
+	if rows.size() > Library.MAX_PLACED:
+		error = "Too many models out at once"
+		return false
 	if library.set_placed(_held_place, rows): return true
 	error = library.error
+	# This is a layout failure, not a pending import that needs a second dialog.
+	library.error = ""
 	return false
 
 func _felt(hand: String, strength: float) -> void:
@@ -338,11 +371,20 @@ func drawn() -> Dictionary:
 		if kept is Dictionary: scene = int(kept.get("triangles", 0))
 	var out: int = props.triangles()
 	var smooth := int(props.limits(tier()).get("smooth_triangles", props.limits(tier()).total_triangles))
-	return {"scene": scene, "items": out, "total": scene + out, "smooth": smooth, "over": maxi(0, scene + out - smooth)}
+	return {"scene": scene, "items": out, "total": scene + out, "smooth": smooth, "over": maxi(0, scene + out - smooth), "splats": props.splats()}
 
 ## Whether things can be put where the viewer is now.
 func available() -> bool:
 	return not place.is_empty()
+
+## The model viewer hides the current place and uses a separate background. Check
+## the global background that closing it will reveal, including a hidden imported scene.
+func can_place_after_viewer() -> bool:
+	if app == null or (app.has_method("room_scene_allows") and not app.room_scene_allows()): return false
+	if app.get("temporary_passthrough") or app.background.choice == "passthrough": return true
+	var scenes: Variant = app.get("scene_import")
+	if scenes != null and not str(scenes.active_id).is_empty(): return true
+	return not _key(false).is_empty()
 
 func set_decorating(on: bool) -> void:
 	on = on and available() and (not app.has_method("room_scene_allows") or app.room_scene_allows())
@@ -386,6 +428,136 @@ func put(id: String, pose_name: String = "") -> bool:
 	set_decorating(true)
 	return true
 
+func _placement_problem(place_key: String, id: String) -> String:
+	if app.get("room_scene_locked") == true or app.get("room_scene_changing") == true or library.visiting.has(id) \
+			or (app.has_method("room_scene_allows") and not app.room_scene_allows()):
+		return "Scene locked while in a room"
+	if not available() or place != place_key or place != _held_place or not library.items.get(id, {}).get("drawing", false):
+		return "Decoration is not available in this scene"
+	var scenes: Variant = app.get("scene_import")
+	var scenery: Variant = app.get("scenery")
+	if (scenes != null and not str(scenes.pending_id).is_empty()) or (scenery != null and scenery.has_method("global_background_pending") and scenery.global_background_pending()):
+		return "Scene is busy. Try again."
+	if place.begins_with("scene:") and (scenes == null or place != "scene:" + str(scenes.active_id) or not scenes.space() is Transform3D):
+		return "Decoration is not available in this scene"
+	return ""
+
+## First placement of a drawing, already centred in its own GLB. The ordinary
+## put() intentionally normalises the size and faces the camera; this must not.
+func put_at(place_key: String, id: String, local: Transform3D) -> bool:
+	error = _placement_problem(place_key, id)
+	if not error.is_empty(): return false
+	if not _placing.is_empty():
+		error = "Scene is busy. Try again."
+		return false
+	var scale := local.basis.get_scale().x
+	if not local.is_finite() or scale <= 0.0 or local.basis.determinant() <= 0.0 \
+			or not local.basis.scaled(Vector3.ONE / scale).is_equal_approx(local.basis.orthonormalized()):
+		error = "Could not save decoration"
+		return false
+	_placing = {"id": id, "local": local, "place_key": place_key}
+	_queue.append(_placing)
+	return true
+
+func _cancel_placement(message: String = "Decoration is not available in this scene") -> void:
+	if _placing.is_empty(): return
+	var id := str(_placing.id)
+	if _reading.has("place_key"):
+		_reading = {}
+		props.cancel_model_load()
+	else:
+		_queue.erase(_placing)
+	_placing = {}
+	placement_finished.emit(id, false, message)
+
+func _finish_placement(asked: Dictionary) -> void:
+	var id := str(asked.id)
+	var problem := _placement_problem(asked.place_key, id)
+	var item: Dictionary = {}
+	if not str(props.error).is_empty():
+		if problem.is_empty(): problem = str(props.error)
+		props.error = ""
+	elif not props.items.is_empty() and str(props.items.back().id) == id:
+		item = props.items.back()
+	else:
+		problem = "Could not save decoration"
+	var was_dirty := _dirty
+	if problem.is_empty():
+		# Unlike restoring a row this is a new placement. Queueing or loading
+		# alone is not success: wait until its exact local transform is on disk.
+		props.prepare_drawing(item)
+		_dirty = true
+		if not _save(): problem = error
+	if not problem.is_empty():
+		if not item.is_empty():
+			props.remove(item)
+			_dirty = was_dirty
+	else:
+		error = ""
+		props.selected = item
+		library.note_triangles(id, int(item.triangles))
+		_picture(item)
+	_placing = {}
+	placement_finished.emit(id, problem.is_empty(), problem)
+
+## Live instance IDs distinguish two copies of one drawing. They never cross
+## a scene change or get stored in the library.
+func _drawing_rows() -> Array:
+	var result := []
+	if not available(): return result
+	var counts := {}
+	for item in props.items:
+		var model: Dictionary = library.items.get(item.id, {})
+		if not model.get("drawing", false): continue
+		counts[item.id] = int(counts.get(item.id, 0)) + 1
+		var label := str(model.title)
+		if counts[item.id] > 1: label += " · %d" % counts[item.id]
+		result.append({"instance": item.node.get_instance_id(), "id": item.id, "title": label})
+	return result
+
+func _drawing(instance: int) -> Dictionary:
+	if available():
+		for item in props.items:
+			if item.node.get_instance_id() == instance and library.items.get(item.id, {}).get("drawing", false): return item
+	return {}
+
+## Horizontal and vertical angles from the current view, distance in metres.
+func locate_drawing(instance: int) -> Dictionary:
+	var item := _drawing(instance)
+	if item.is_empty(): return {}
+	var head := app.xr_camera as Node3D
+	var p := head.global_transform.affine_inverse() * (item.node as Node3D).global_position
+	var flat := Vector2(p.x, p.z).length()
+	return {"distance": p.length() / XRServer.world_scale, "yaw": rad_to_deg(atan2(p.x, -p.z)) if flat > 0.0001 else 0.0,
+		"pitch": rad_to_deg(atan2(p.y, flat))}
+
+## Both operations are local to a single copy. Commit before freeing its node;
+## a failed write leaves both the visible and the stored arrangement unchanged.
+func change_drawing(instance: int, put_away: bool) -> bool:
+	var item := _drawing(instance)
+	if item.is_empty(): return false
+	error = _placement_problem(place, item.id)
+	if not error.is_empty(): return false
+	var node := item.node as Node3D
+	var before := node.transform
+	var was_dirty := _dirty
+	if not put_away:
+		var head: Transform3D = (app.xr_camera as Node3D).global_transform
+		var unit := XRServer.world_scale
+		var reach := float(item.radius) * node.global_basis.get_scale().x
+		node.global_position = head.origin - head.basis.z.normalized() * maxf(Props.ARRIVAL_AHEAD * unit, reach + .15 * unit)
+	_dirty = true
+	if not _save(instance if put_away else 0):
+		node.transform = before
+		_dirty = was_dirty
+		return false
+	if put_away:
+		props.remove(item)
+		_dirty = false
+	else:
+		props.selected = item
+	return true
+
 ## Files picked for decorating: each is copied in, then put in front of the viewer.
 func add_files(files: Array) -> void:
 	error = ""
@@ -395,6 +567,9 @@ func add_files(files: Array) -> void:
 
 func _copy_next() -> void:
 	if library.busy: return
+	if library.drawing_result:
+		library.drawing_result = false
+		library.error = ""
 	# A file that could not be brought in at all.
 	if not str(library.error).is_empty() and notice.is_empty():
 		notice = {"title": str(library.adding).get_basename(), "text": str(library.error), "args": [], "removed": false}
@@ -413,6 +588,8 @@ func _added(id: String, fresh: bool) -> void:
 ## Takes back the thing held last ("selected") or everything in this place ("all").
 func take_back(which: String) -> void:
 	if which == "all":
+		_cancel_placement()
+		_reading = {}
 		props.clear()
 		_queue.clear()
 		_unread.clear()
@@ -422,7 +599,9 @@ func take_back(which: String) -> void:
 
 ## Removes things from the library, and every copy of them from every place.
 func remove(ids: Array) -> void:
+	if not _placing.is_empty() and ids.has(_placing.id): _cancel_placement()
 	for id in ids:
+		if str(_reading.get("id", "")) == str(id): _reading = {}
 		props.remove_id(str(id))
 		_thumbnails.erase(str(id))
 		_queue = _queue.filter(func(row: Dictionary) -> bool: return str(row.id) != str(id))
@@ -439,23 +618,36 @@ func forget_scenes(ids: Array) -> void:
 ## A model becomes the scene itself: its file joins My scenes and opens.
 func enter(id: String) -> bool:
 	var scenes: Variant = app.get("scene_import")
-	if scenes == null or _entering or not library.items.has(id) or str(library.items[id].kind) != "model" or scenes.library.busy: return false
+	if scenes == null or _entering or not library.items.has(id) or str(library.items[id].kind) not in ["model", "gaussian"] or scenes.library.busy: return false
+	var gaussian := str(library.items[id].kind) == "gaussian"
+	if gaussian and not preload("res://scripts/scene_import/scene_import_library.gd").GAUSSIAN_SCENES: return false
 	var source := library.source_path(id)
 	var folder := ProjectSettings.globalize_path(str(scenes.library.directory).path_join("sources"))
 	DirAccess.make_dir_recursive_absolute(folder)
 	var copy := folder.path_join("%d.%s" % [Time.get_ticks_usec(), source.get_extension()])
+	if FileAccess.file_exists(copy): return false
 	var title := str(library.items[id].title) + "." + source.get_extension()
 	_entering = true
+	_enter_copy = copy
 	set_decorating(false)
-	_enter_task = WorkerThreadPool.add_task(func() -> void: _entered.call_deferred(copy, title, DirAccess.copy_absolute(source, copy)))
+	_enter_task = WorkerThreadPool.add_task(func() -> void:
+		var result := DirAccess.copy_absolute(source, copy)
+		var digest := FileAccess.get_sha256(copy) if gaussian and result == OK else ""
+		if gaussian and digest.is_empty(): result = ERR_FILE_CANT_READ
+		_entered.call_deferred(copy, title, result, digest))
 	return true
 
-func _entered(copy: String, title: String, result: int) -> void:
+func _entered(copy: String, title: String, result: int, digest: String) -> void:
+	if _enter_copy != copy: return
 	if _enter_task >= 0: WorkerThreadPool.wait_for_task_completion(_enter_task)
 	_enter_task = -1
+	_enter_copy = ""
 	_entering = false
 	var scenes: Variant = app.get("scene_import")
-	if result != OK or scenes == null or not scenes.library.adopt(copy, title, ""):
+	var opened := false
+	if result == OK and scenes != null:
+		opened = scenes.library.adopt(copy, title, "") if digest.is_empty() else scenes.library.adopt(copy, title, "", digest)
+	if not opened:
 		if FileAccess.file_exists(copy): DirAccess.remove_absolute(copy)
 		error = "Could not open this model as a scene"
 
@@ -487,6 +679,20 @@ func _picture(item: Dictionary) -> void:
 	else:
 		if DisplayServer.get_name() == "headless": return
 		var node: Node3D = item.node
+		if item.has("gaussian"):
+			# A freshly uploaded Gaussian is invisible until its first sort completes.
+			# Do not cache a background-only card or write it after deletion.
+			var raster: MultiMeshInstance3D = item.gaussian
+			for frame in 120:
+				if not is_instance_valid(raster) or not raster.is_visible_in_tree(): return
+				if raster.multimesh and raster.multimesh.visible_instance_count != 0: break
+				await get_tree().process_frame
+			if not is_instance_valid(raster) or not raster.multimesh or raster.multimesh.visible_instance_count == 0: return
+		# A batch of imports shares one card camera layer. Photograph one model at
+		# a time so another arriving at the same place never appears in its picture.
+		while _taking_picture: await get_tree().process_frame
+		if not is_instance_valid(node) or not node.is_visible_in_tree() or FileAccess.file_exists(library.thumbnail_path(id)): return
+		_taking_picture = true
 		var seen: Array = node.find_children("*", "VisualInstance3D", true, false)
 		for part in seen: (part as VisualInstance3D).layers |= THUMBNAIL_LAYER
 		var viewport := SubViewport.new()
@@ -516,10 +722,11 @@ func _picture(item: Dictionary) -> void:
 		await RenderingServer.frame_post_draw
 		image = viewport.get_texture().get_image()
 		viewport.queue_free()
+		_taking_picture = false
 		if is_instance_valid(node):
 			for part in seen:
 				if is_instance_valid(part): (part as VisualInstance3D).layers &= ~THUMBNAIL_LAYER
-		if image == null or image.is_empty(): return
+		if image == null or image.is_empty() or not is_instance_valid(node) or not library.items.has(id): return
 	DirAccess.make_dir_recursive_absolute(library.thumbnail_path(id).get_base_dir())
 	if image.get_format() != Image.FORMAT_RGB8: image.convert(Image.FORMAT_RGB8)
 	if image.save_jpg(library.thumbnail_path(id), 0.85) != OK: return
@@ -541,15 +748,19 @@ func snapshot() -> Dictionary:
 	var animated_selection: int = chosen.node.get_instance_id() if chosen.has("model_animation") and available() else 0
 	var problem := error if not error.is_empty() else str(library.error) if not str(library.error).is_empty() else str(props.error)
 	return {"rows": library.rows(place), "place": place, "available": available(), "why": unavailable(), "decorating": decorating,
-		"out": props.items.size(), "models": props.count("model"), "images": props.count("image"),
+		"out": props.items.size(), "models": props.count("model") + props.count("gaussian"), "images": props.count("image"),
 		"model_limit": int(limit.count), "image_limit": int(limit.images), "triangle_limit": int(limit.triangles), "smooth_limit": int(limit.get("smooth_triangles", limit.total_triangles)),
 		"waiting": _queue.size() + (1 if props.busy else 0), "unread": _unread.size(),
 		"busy": library.busy or not _adds.is_empty(), "adding": str(library.adding) if library.busy else "",
 		"progress": snappedf(library.progress(), 0.01) if library.busy else 0.0,
 		"load": drawn(), "error": problem, "notice": notice.duplicate(true), "selected": held, "selected_id": str(chosen.get("id", "")), "shots": _shots,
-		"animations": animated, "selected_animation": animated_selection,
+		"animations": animated, "selected_animation": animated_selection, "drawings": _drawing_rows(),
 		"entering": _entering, "stick_mode": props.stick_mode, "scenes": app.get("scene_import") != null, "viewer": app.get("model_viewer") != null}
 
 func _exit_tree() -> void:
+	_cancel_placement()
 	if _enter_task >= 0: WorkerThreadPool.wait_for_task_completion(_enter_task)
 	_enter_task = -1
+	if not _enter_copy.is_empty() and FileAccess.file_exists(_enter_copy): DirAccess.remove_absolute(_enter_copy)
+	_enter_copy = ""
+	_entering = false

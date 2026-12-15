@@ -243,7 +243,7 @@ func _label(text: String, position: Vector2, size: int = 17) -> Label3D:
 	return label
 
 ## [mark] draws the placeholder shown until (or instead of) the picture; a muted image icon by default.
-func _picture(node: Dictionary, center: Vector2, area: Vector2, parent: Node3D = null, eye := {}, mark := Callable()) -> void:
+func _picture(node: Dictionary, center: Vector2, area: Vector2, parent: Node3D = null, eye := {}, mark := Callable(), home_mode := "") -> void:
 	var menu: Node = browser.menu
 	var picture: MeshInstance3D = menu._quad(area, Vector3(center.x, center.y, 0.005), menu.TILE, 12)
 	if parent: parent.add_child(picture)
@@ -251,7 +251,7 @@ func _picture(node: Dictionary, center: Vector2, area: Vector2, parent: Node3D =
 	# Cards fill in place when the cover arrives; whole-page pictures keep redrawing.
 	if parent and not menu._buttons.is_empty() and menu._buttons.back().node == parent:
 		browser.cover_picture(picture, node, area, menu._buttons.back(), mark if mark.is_valid() else
-			func() -> Node3D: return menu._icon("image", Vector3(center.x, center.y, 0.008), minf(area.x, area.y) * 0.4, menu.MUTED, parent), eye)
+			func() -> Node3D: return menu._icon("image", Vector3(center.x, center.y, 0.008), minf(area.x, area.y) * 0.4, menu.MUTED, parent), eye, home_mode)
 		return
 	var texture: Texture2D = eye_texture(browser.image_texture(node), eye)
 	if texture:

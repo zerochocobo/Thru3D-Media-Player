@@ -5,6 +5,11 @@ const Quality := preload("res://scripts/display_quality.gd")
 const QUEST3 := [72.0, 80.0, 90.0, 120.0]
 const PICO := [72.0, 90.0]
 const NEO3_120 := [72.0, 90.0, 120.0]
+
+class Headset extends RefCounted:
+	var space_pro := false
+	func is_space_pro() -> bool: return space_pro
+
 var failures: Array[String] = []
 var checks := 0
 func _initialize() -> void:
@@ -23,7 +28,7 @@ func _initialize() -> void:
 	expect(60.0, QUEST3, 72, 0.0, "Power saving keeps 60 fps at the default")
 	expect(30.0, PICO, 120, 90.0, "PICO 30 fps uses 90 Hz")
 	expect(60.0, PICO, 120, 90.0, "Without 120 Hz uneven rates take the fastest panel")
-	expect(59.94, PICO, 90, 90.0, "A 90 Hz cap at the panel's top rate gives 60 fps 90 Hz (Space Pro, 97YFBNQN)")
+	expect(59.94, PICO, 90, 90.0, "A 90 Hz cap at the panel's top rate gives 60 fps 90 Hz (Space Pro)")
 	expect(23.976, PICO, 90, 72.0, "PICO keeps 24 fps on 72 Hz under a 90 Hz cap")
 	expect(30.0, PICO, 90, 90.0, "PICO 30 fps still uses 90 Hz")
 	expect(60.0, PICO, 72, 0.0, "PICO power saving keeps 60 fps at the default")
@@ -75,10 +80,54 @@ func _initialize() -> void:
 	display.foveation_level = 1; display.render_scale = 1.1
 	display.set_scene_relief(true)
 	setting(display.scene_relief and display.foveation_level == 1 and display.render_scale == 1.1, "Relief keeps the user's own foveation and scale")
-	setting(Display.SCENE_RELIEF_FOVEATION == 3, "Relief uses high foveation")
+	setting(display.wanted_foveation() == 3, "Relief uses high foveation without a platform plugin")
 	setting(not display.has_method("request_layer_relief") and not ("relief_max_scale" in display), "Nothing resizes the eye buffers at runtime")
 	display.set_scene_relief(false)
-	setting(not display.scene_relief, "Relief ends")
+	setting(not display.scene_relief and display.wanted_foveation() == 1, "Leaving the scene restores the saved level")
+	var headset := Headset.new()
+	headset.space_pro = true
+	var space := Display.new()
+	space.configure_headset(headset)
+	var saved := ConfigFile.new()
+	setting(space.interpolation_refresh_rate(PICO, Quality.load_refresh_cap(saved, false, PICO, true)) == 72.0, "Space Pro defaults to power saving")
+	saved.set_value("video", "refresh_cap", 90)
+	var restarted := ConfigFile.new()
+	restarted.parse(saved.encode_to_text())
+	setting(space.interpolation_refresh_rate(PICO, Quality.load_refresh_cap(restarted, false, PICO, true)) == 90.0, "Space Pro honors a saved 90 Hz limit after reload")
+	setting(space.interpolation_refresh_rate([72.0], 90) == 72.0, "Missing Space Pro mode falls back to 72 Hz")
+	setting(space.interpolation_refresh_rate([], 90) == 0.0, "No rates available")
+	setting(space.interpolation_refresh_rate([72.0, 89.98, 120.0], 120) == 89.98, "Use the listed mode up to 90 Hz even with a higher cap")
+	space.set_scene_relief(true)
+	setting(space.scene_foveation and space.scene_relief and space.wanted_foveation() == 3, "Space Pro also defaults to high foveation in eligible scenes")
+	space.scene_foveation = false
+	setting(not space.scene_relief and space.wanted_foveation() == 0 and space.dynamic_resolution, "Off drops scene foveation immediately and leaves dynamic resolution on")
+	space.scene_foveation = true
+	setting(space.wanted_foveation() == 3, "On restores the active scene request immediately")
+	space.scene_foveation = false
+	space.set_foveation(1)
+	space.set_scene_relief(false); space.set_scene_relief(true)
+	setting(space.wanted_foveation() == 1, "Off preserves the explicit baseline across scene changes")
+	space.debug_relief_foveation = 3
+	space.set_scene_relief(true)
+	setting(space.wanted_foveation() == 3, "A debug comparison can still request high foveation")
+	space.debug_relief_foveation = -1
+	space.set_scene_relief(true)
+	setting(space.wanted_foveation() == 1, "Ending a debug comparison returns to the saved choice")
+	space.set_scene_relief(false)
+	space.scene_foveation = true
+	setting(space.wanted_foveation() == 1, "On outside an eligible scene does not force foveation")
+	headset.space_pro = false
+	for platform in [headset, RefCounted.new()]:
+		display.configure_headset(platform)
+		for cap in [72, 90, 120]:
+			setting(display.interpolation_refresh_rate(QUEST3, cap) == 72.0 and display.interpolation_refresh_rate(PICO, cap) == 72.0,
+				"Quest and other PICO headsets keep 72 Hz for interpolation")
+		display.set_scene_relief(true)
+		setting(display.wanted_foveation() == 3, "Other headsets and older plugins keep high scene foveation")
+		display.scene_foveation = false
+		setting(display.wanted_foveation() == 1 and not display.capabilities().scene_foveation, "All headsets respect Off and report it")
+		display.set_scene_relief(false)
+		display.scene_foveation = true
 	# CPU/GPU levels: a seek's brief non-playing state must not drop sustained-high.
 	display.request_performance_demand(true, 1000)
 	setting(display.performance_demand, "Playback raises the levels at once")
@@ -118,7 +167,19 @@ func _initialize() -> void:
 	display.set_performance_demand(false)
 	display.climb_enabled = false
 	run.call(5.0, 30.0)
-	setting(display.wanted_level() == "sustained_low", "Without PICO the levels never climb")
+	setting(display.wanted_level() == "sustained_low" and display.render_fraction() < 1.0, "Non-PICO headsets scale by default without raising clocks")
+	display.dynamic_resolution = false
+	setting(display.render_fraction() == 1.0, "Switching off restores the full region immediately")
+	run.call(5.0, 30.0)
+	setting(display.render_fraction() == 1.0, "Non-PICO headsets respect Off")
+	display.dynamic_resolution = true
+	run.call(1.5, 30.0)
+	setting(display.render_fraction() == 1.0, "Switching back on waits for fresh slow frames")
+	run.call(1.0, 30.0)
+	setting(is_equal_approx(display.render_fraction(), .9), "Two new slow seconds lower the region one step")
+	display.set_scale_allowed(false)
+	run.call(5.0, 30.0)
+	setting(display.render_fraction() == 1.0, "Eye-buffer media stays full size on non-PICO headsets too")
 	# At boost and still short, the eye buffer renders smaller: a step per two short seconds.
 	var scaler := Display.new(); scaler.climb_enabled = true
 	var at := [10000000]
@@ -159,6 +220,43 @@ func _initialize() -> void:
 	setting(is_equal_approx(scaler.render_fraction(), .75), "The debug fraction wins")
 	scaler.set_render_fraction(-1.0)
 	setting(scaler.render_fraction() == 1.0, "A negative debug fraction returns to the policy")
+	# Space Pro the film and controls are on layers. The user can keep
+	# the scenery at full size without losing the clock boost.
+	space.climb_enabled = true
+	space.render_scale = 1.1
+	space.set_video_layer(true)
+	space.set_menu_layers(true)
+	var tick := 10000000
+	for hz in [72, 90]:
+		space.set_scene_key("cabin" if hz == 72 else "beach")
+		space.set_performance_demand(hz == 90)
+		setting(space.dynamic_resolution and space.scale_allowed, "Space Pro also defaults to dynamic resolution")
+		for frame in 900:
+			tick += 15625 # 64 fps
+			space.set_scale_allowed(true)
+			space.note_frame(tick, hz, true)
+		setting(space.wanted_level() == "boost" and is_equal_approx(space.render_fraction(), .7) and space.render_scale == 1.1,
+			"Space Pro can lower scene resolution after boost at %d Hz" % hz)
+		space.dynamic_resolution = false
+		setting(space.render_fraction() == 1.0 and not space.capabilities().dynamic_resolution, "Off restores and reports full size on Space Pro")
+		space.set_menu_layers(false)
+		space.set_scale_allowed(false)
+		space.set_scale_allowed(true)
+		space.set_performance_demand(hz != 90)
+		for frame in 600:
+			tick += 15625
+			space.note_frame(tick, hz, true)
+		setting(space.wanted_level() == "boost" and space.render_fraction() == 1.0, "Off survives media changes and still permits boost")
+		space.dynamic_resolution = true
+	space.set_render_fraction(.75)
+	setting(space.render_fraction() == .75, "An explicit debug comparison still works on Space Pro")
+	space.set_render_fraction(-1.0)
+	setting(space.render_fraction() == 1.0, "The full region returns after a debug comparison")
+	go.call(4.5, 50.0)
+	setting(scaler.render_fraction() < 1.0, "Other PICO devices still scale after a scene change")
+	headset.space_pro = true
+	scaler.configure_headset(headset)
+	setting(scaler.render_fraction() < 1.0, "Identifying Space Pro does not override the resolution switch")
 	# 120 Hz the headset cannot fill: 5 slow seconds in a row put the file on the slower rates.
 	setting(Display.refresh_slow(72.0, 120.0) and Display.refresh_slow(95.0, 120.0), "Below 80% of 120 Hz is slow")
 	setting(not Display.refresh_slow(108.0, 120.0), "Small misses keep 120 Hz")

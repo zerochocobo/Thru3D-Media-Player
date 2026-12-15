@@ -221,6 +221,17 @@ func run() -> void:
 	menu.section = 1; menu.refresh()
 	check(not menu._buttons.any(func(b): return b.target == 453), "Live source has no speed slider")
 	var library := Library.new(); root.add_child(library)
+	library.attach_platform(bridge); library.toggle()
+	var sidebar := library._buttons.filter(func(b): return b.target == CastPanel.TOGGLE or (b.target >= Library.NAV_BASE and b.target < Library.NAV_BASE + Library.NAV.size()))
+	check(sidebar.any(func(b): return b.target == Library.NAV_BASE + Library.Section.TOOLBOX), "Toolbox is present alongside cast reception")
+	check(not sidebar.is_empty() and sidebar.back().target == CastPanel.TOGGLE, "Cast reception is the last sidebar row")
+	if sidebar.size() >= 2:
+		var step: float = sidebar[0].node.position.y - sidebar[1].node.position.y
+		for i in range(1, sidebar.size()):
+			var row: Dictionary = sidebar[i]
+			check(is_equal_approx(row.node.mesh.size.y, sidebar[0].node.mesh.size.y), "Sidebar row %d has the same visible height" % i)
+			check(is_equal_approx(row.rect.size.y, sidebar[0].rect.size.y) and row.rect.size.y < step, "Sidebar row %d has an equal, separate ray target" % i)
+			check(is_equal_approx(sidebar[i - 1].node.position.y - row.node.position.y, step), "Sidebar row %d is evenly spaced" % i)
 	library.cast_state = {"pending": {"title": "New video"}}; library.refresh()
 	check(library._buttons.any(func(b): return b.target == CastPanel.ACCEPT) and library._buttons.any(func(b): return b.target == CastPanel.REJECT), "Busy photo/library prompt has accept and ignore ray buttons")
 	session.finish(); session.restore()

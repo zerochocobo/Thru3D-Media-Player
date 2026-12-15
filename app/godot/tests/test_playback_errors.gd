@@ -239,7 +239,7 @@ func _run() -> void:
 		and Errors.report_category({}, "LOCAL_DOCUMENT_MISSING") == "files_network" and Errors.report_category({"reason": "ai_gpu_unavailable"}) == "picture"
 		and Errors.report_category({"reason": "audio_output_failed"}) == "audio_subtitles" and Errors.report_category({"reason": "decoder_failed"}) == "playback"
 		and Errors.report_category({"code": "MPV_PLAYBACK_STUCK"}) == "playback", "The problem type follows the failure")
-	# CFY77JG9: a cast HLS playlist whose segments point at the sender's own loopback.
+	# a cast HLS playlist whose segments point at the sender's own loopback.
 	var sender_local := Errors.clean({"backend": "Android_libmpv", "code": "MPV_FRAME_PIPELINE_FAILED", "mpv_code": -13,
 		"reason": "sender_local_address", "stage": "reading", "http_status": 0})
 	check(Errors.message(sender_local) == Errors.REASONS.sender_local_address, "A sender-loopback playlist names the sender: " + Errors.message(sender_local))
@@ -293,7 +293,7 @@ func _run() -> void:
 	video.local_uri = "smb://saved/restart.ts"; video.media.begin(35); video.media.frame_counter = 5; video.control.observed_position_ms = 28780; menu.dismiss()
 	video._on_error(35, JSON.stringify({"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "source_frame_lost"}))
 	check(video._recover and video._recover_ms == 29780 and not menu.visible, "A decoder restart that loses queued frames reopens too")
-	# ZQE67AJW: a jump past a size change fails before the seek lands; reopen at the seek target, not the clock before it.
+	# a jump past a size change fails before the seek lands; reopen at the seek target, not the clock before it.
 	video._recover = false; video.local_uri = "smb://saved/jump.mp4"; video.media.begin(36); video.media.frame_counter = 5
 	video.control.observed_position_ms = 3000; video.control.seek_absolute(258244); video.control.take_pending(); menu.dismiss()
 	video._on_error(36, splice)
@@ -301,7 +301,7 @@ func _run() -> void:
 	video._recover = false; video.media.begin(37); video.media.frame_counter = 5; video.control.observed_position_ms = 258300
 	video._on_error(37, splice)
 	check(video._recover and video._recover_ms == 262300, "The seek target failing again steps further on")
-	# A3VXCJY6: with 2D to 3D on, a jump is a new session; it met the other size before showing a frame of its own.
+	# with 2D to 3D on, a jump is a new session; it met the other size before showing a frame of its own.
 	video._recover = false; video._format_recovery = ["", 0, 0]; video.local_uri = "smb://saved/depth-jump.mp4"; video.media.begin(39)
 	video.control.observed_position_ms = 65023; video.control.seek_absolute(169373); video.control.take_pending(); menu.dismiss()
 	video._on_error(39, splice)
@@ -313,7 +313,7 @@ func _run() -> void:
 	check(video._recover and video._recover_ms == 996616, "A context loss before a queued seek runs reopens at its target")
 	video._recover = false; video._format_recovery = ["", 0, 0]; video.local_uri = "smb://saved/ordinary.mkv"
 	video.media.begin(12); video._waiting_first = true; video._output_deadline_ms = 500
-	# H9AANRYT: the timeout record says whether the bytes the picture needed were arriving.
+	# the timeout record says whether the bytes the picture needed were arriving.
 	video._loading_started_ms = 100; video._loading_progress_ms = 0
 	video._loading_status = {"phase": "reading", "bytes": 5000, "read": {"origin_body_retries": 1, "origin_idle_ms": 20000}}
 	video.media.playback = {"details": {"cache_duration": "0.000000", "cache_speed": "0", "codec": "h264", "snapshot_sequence": 7}}
@@ -325,7 +325,7 @@ func _run() -> void:
 	check(video.media.error.is_empty(), "Output can still arrive before its deadline")
 	video._check_playback_timeout(500)
 	check(video.media.state == "failed" and host.closed.back() == 12, "Missing output fails visibly and closes the session")
-	# NC6K9ZSN: the file was on screen, then a run of flat/stereo switches left a session that never bound a frame.
+	# the file was on screen, then a run of flat/stereo switches left a session that never bound a frame.
 	video._recover = false; video.local_uri = "dlna://server/switched.mkv"; video._shown_uri = video.local_uri
 	video.media.begin(40); video._waiting_first = true; video._output_deadline_ms = 30500; video.control.observed_position_ms = 615000; menu.dismiss()
 	video._check_playback_timeout(12499)
@@ -375,7 +375,7 @@ func _run() -> void:
 	for at in [200000, 204000]: video._check_playback_timeout(at)
 	check(video._stall_watch.recovered_at > 9.0 and video._starved_stall[0] == 0, "A standstill with data buffered still takes the reopen")
 	video._stall_watch.forget()
-	# CE77JYCT: a jump past the cache on a media server; no byte for 30 s, nothing buffered at the target.
+	# a jump past the cache on a media server; no byte for 30 s, nothing buffered at the target.
 	var stall_details := {"details": {"cache_duration": "0.000000", "cache_speed": "0"}}
 	video._recover = false; video._loading_status = {}; video.local_uri = "medialib://server/vr180.mp4"
 	video.media.begin(14); video.media.frame_counter = 5; video._waiting_first = true; video._output_deadline_ms = 500
@@ -401,7 +401,7 @@ func _run() -> void:
 	video.control.seek_absolute(600000); video.control.take_pending(); video.media.playback = stall_details; menu.dismiss()
 	video._check_playback_timeout(500)
 	check(video._recover and video._recover_ms == 600000, "A later jump elsewhere gets its own reopen")
-	# UWAGV7XS: 106 s buffered at the target and still no picture is the output's fault.
+	# 106 s buffered at the target and still no picture is the output's fault.
 	video._recover = false; video.media.begin(18); video.media.frame_counter = 5; video._waiting_first = true; video._output_deadline_ms = 500
 	video.control.seek_absolute(700000); video.control.take_pending(); menu.dismiss()
 	video.media.playback = {"details": {"cache_duration": "106.406300", "cache_speed": "0"}}
@@ -433,6 +433,11 @@ func _run() -> void:
 	I18n.use("zh")
 	video.picker_error = "LOCAL_DOCUMENT_PROVIDER_FAILED"
 	check(main._menu_error() == "系统文件服务打开失败，请重试。", "Provider preflight failure stays distinct from missing or revoked access")
+	# SMWVMCAA: the native code carries a prefix the menu did not know; the panel showed the code itself.
+	video.picker_error = "LOCAL_DOCUMENT_UNREADABLE"
+	check(main._menu_error() == "无法读取该视频，请选择其他文件。", "An unreadable document is said in words: " + main._menu_error())
+	check(Errors.report_category({}, "LOCAL_DOCUMENT_UNREADABLE") == "files_network", "and its log files with the other file failures")
+	video.picker_error = "LOCAL_DOCUMENT_PROVIDER_FAILED"
 	check(Errors.message({"reason":"storage_provider_failed"}) != Errors.REASONS.not_found, "Provider RPC failures do not claim the file was removed")
 	# Decoder limits reach the user as numbers, through the same clean() boundary as the bridge report.
 	var decoder := {"hardware": true, "decoder": "c2.qti.av1.decoder", "mime": "video/av01", "device": "Quest 3",
@@ -456,13 +461,13 @@ func _run() -> void:
 	check(not timed_out.output_wait.has("path"), "Only known cache measurements enter the timeout report")
 	check(Errors.message(timed_out) == Errors.REASONS.output_timeout, "Output timeout shows the observed error")
 	# An 8K59.94 HEVC start past the advertised 48 fps keeps output_timeout. The rate alone is not the
-	# cause: Quest 3 and PICO 4 Ultra advertise 48 fps and play 8K59.94 in hardware (P7A8DD4G).
+	# cause: Quest 3 and PICO 4 Ultra advertise 48 fps and play 8K59.94 in hardware.
 	var rate_only := Errors.clean({"reason": "output_timeout", "stage": "output", "video": {"codec": "hevc", "width": 8192, "height": 4096, "fps": 59.94},
 		"decoder": {"hardware": true, "decoder": "c2.qti.hevc.decoder", "mime": "video/hevc", "peak_width": 8192, "peak_height": 4320, "peak_fps": 48,
 		"size_supported": true, "rate_supported": false, "exceeded": true}})
 	check(rate_only.reason == "output_timeout", "The report keeps the observed output error")
 	check(Errors.message(rate_only) == Errors.REASONS.output_timeout, "A rate past the advertised peak does not blame the decoder: " + Errors.message(rate_only))
-	# 5BTCCMEE: the same start with nothing buffered and almost nothing read never fed the decoder.
+	# the same start with nothing buffered and almost nothing read never fed the decoder.
 	var starved := rate_only.duplicate(true)
 	starved.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 1105.0, "paused_for_cache": false}
 	starved = Errors.clean(starved)
@@ -470,7 +475,7 @@ func _run() -> void:
 	var waiting := rate_only.duplicate(true)
 	waiting.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 30000000.0, "paused_for_cache": true}
 	check(Errors.message(Errors.clean(waiting)) == Errors.REASONS.network_timeout, "Pausing for the cache blames reading")
-	# P7A8DD4G: 16 MB/s arriving with nothing usable is not a slow read.
+	# 16 MB/s arriving with nothing usable is not a slow read.
 	var fast_read := rate_only.duplicate(true)
 	fast_read.output_wait = {"cache_seconds": 0.0, "cache_bytes_per_second": 15795057.0, "paused_for_cache": false}
 	check(Errors.message(Errors.clean(fast_read)) == Errors.REASONS.output_timeout, "A fast read is not a reading timeout: " + Errors.message(Errors.clean(fast_read)))
@@ -485,13 +490,13 @@ func _run() -> void:
 	check(Errors.report_category(incomplete) == Errors.report_category({"reason": "disc_incomplete"}), "An incomplete file is filed with reaching the media")
 	for locale in ["zh", "zh_Hant", "ja"]:
 		check(I18n.translations[locale].has(Errors.REASONS.media_incomplete), "The incomplete-file message is translated: " + locale)
-	# PC3S99N2: a full disk is named, not reported as a missing file.
+	# a full disk is named, not reported as a missing file.
 	var full := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": "storage_full", "stage": "resolving"})
 	check(Errors.message(full) == Errors.REASONS.storage_full, "A full disk is named: " + Errors.message(full))
 	check(Errors.report_category(full) == "files_network", "A full disk files under reaching the media")
 	for locale in ["zh", "zh_Hant", "ja"]:
 		check(I18n.translations[locale].has(Errors.REASONS.storage_full), "The full-disk message is translated: " + locale)
-	# XUH7N34Y: the system refusing a local file is named, with the way to allow it.
+	# the system refusing a local file is named, with the way to allow it.
 	var refused := Errors.clean({"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "file_access_denied", "stage": "opening", "mpv_code": -13})
 	check(Errors.message(refused) == Errors.REASONS.file_access_denied and Errors.report_category(refused) == "files_network", "A refused local file is named: " + Errors.message(refused))
 	for locale in ["zh", "zh_Hant", "ja"]:

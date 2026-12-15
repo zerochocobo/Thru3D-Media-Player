@@ -1,6 +1,5 @@
 package org.vrpassthroughplayer.plugin
 
-import java.net.HttpURLConnection
 import java.net.URI
 
 /** Only the small shortcut is downloaded. Media streaming remains MPV's job. */
@@ -9,7 +8,7 @@ internal object StrmHttp {
         var uri = URI(value)
         repeat(6) {
             if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrEmpty()) throw StrmFailure("STRM_INVALID_ADDRESS")
-            val request = uri.toURL().openConnection() as HttpURLConnection
+            val request = uri.toURL().openMediaConnection()
             try {
                 request.connectTimeout = 15000; request.readTimeout = 15000
                 request.instanceFollowRedirects = false; request.useCaches = false

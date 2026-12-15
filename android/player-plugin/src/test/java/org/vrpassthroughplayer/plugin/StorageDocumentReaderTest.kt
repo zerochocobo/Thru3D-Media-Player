@@ -7,6 +7,16 @@ import java.io.FileNotFoundException
 import java.io.IOException
 
 class StorageDocumentReaderTest {
+    @Test fun aFailedOpenIsLoggedAsOneOfAFewKindsNeverItsMessage() {
+        // SMWVMCAA: only "IllegalArgumentException" was known.
+        val kind = StorageDocumentReader::failureKind
+        assertEquals("no_root", kind(IllegalArgumentException("No root for 1A2B-3C4D")))
+        assertEquals("no_provider", kind(IllegalArgumentException("Unknown authority com.example.documents")))
+        assertEquals("bad_address", kind(IllegalArgumentException("Unknown URI content://media/external/file/7")))
+        assertEquals("missing", kind(RuntimeException("open failed", java.io.FileNotFoundException("/storage/1A2B/film.mp4: open failed: ENOENT (No such file or directory)"))))
+        assertEquals("none", kind(IllegalArgumentException()))
+        assertEquals("other", kind(IllegalStateException("private-name.mp4")))
+    }
     private val uri = StorageDocumentPolicy.document(StorageDocumentPolicy.id("1234-ABCD:Movies"),
         StorageDocumentPolicy.id("1234-ABCD:Movies/片+名%20 🎬.mp4"))
     private fun remote() = FileNotFoundException("Failed opening content provider: $uri")

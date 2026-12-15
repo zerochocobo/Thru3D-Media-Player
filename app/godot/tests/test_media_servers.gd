@@ -92,7 +92,35 @@ func _run() -> void:
 	check(menu.account_panel.view == "choose" and not b.setup, "resume retains in-app setup")
 	menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
 	check(b.pending.is_empty(), "leaving server cancels requests")
-	check(Menu.NAV_ORDER.find(Menu.Section.MEDIA_SERVER) + 1 == Menu.NAV_ORDER.find(Menu.Section.SETTINGS), "servers immediately above settings")
+	var toolbox := Menu.NAV_ORDER.find(Menu.Section.TOOLBOX)
+	check(Menu.NAV_ORDER.find(Menu.Section.MEDIA_SERVER) + 1 == toolbox and toolbox + 1 == Menu.NAV_ORDER.find(Menu.Section.SETTINGS), "toolbox between media servers and settings")
+	var launches: Array[String] = []
+	menu.tool_requested.connect(func(kind): launches.append(kind))
+	var entry := menu._buttons.filter(func(button): return button.target == Menu.NAV_BASE + Menu.Section.TOOLBOX)
+	check(entry.size() == 1, "toolbox appears in the sidebar")
+	if not entry.is_empty():
+		var direction: Vector3 = entry[0].node.global_position.normalized()
+		menu.press_pointer("right_hand", Vector3.ZERO, direction, true)
+		menu.release_pointer("right_hand", Vector3.ZERO, direction, true)
+	var cards := menu._buttons.filter(func(button): return button.target >= Menu.ToolCards.BASE and button.target < Menu.ToolCards.BASE + Menu.ToolCards.ITEMS.size())
+	check(menu.rows.is_empty() and cards.size() == 4, "four toolbox cards without a file")
+	for i in cards.size():
+		var card: Dictionary = cards[i]
+		check(card.rect.size.is_equal_approx(Vector2(0.434, 0.42)), "tool card size preserved")
+		var expected_center := Vector2(-0.10 if i % 2 == 0 else 0.36, 0.17 if i < 2 else -0.28)
+		check(card.rect.get_center().is_equal_approx(expected_center), "centered two-by-two toolbox")
+		for other in cards:
+			if other.target > card.target: check(not card.rect.intersects(other.rect), "tool cards do not overlap")
+		var direction: Vector3 = card.node.global_position.normalized()
+		check(menu.press_pointer("right_hand", Vector3.ZERO, direction, true), "card ray accepted")
+		menu.release_pointer("right_hand", Vector3.ZERO, direction, true)
+	check(launches == ["ruler", "stereo", "panorama", "doodle"], "only the four visible tools launch")
+	var sidebar := menu._buttons.filter(func(button): return button.target >= Menu.NAV_BASE and button.target < Menu.NAV_BASE + Menu.NAV.size())
+	for i in range(1, sidebar.size()):
+		check(sidebar[i - 1].rect.position.y > sidebar[i].rect.end.y, "sidebar targets separated at %d" % i)
+	menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
+	menu._activate(Menu.ToolCards.BASE)
+	check(launches.size() == cards.size(), "stale tool press ignored on home page")
 	for provider in ["emby", "jellyfin"]:
 		b.server = {"id": "test", "provider": provider}; b.view = "filters"
 		b.capabilities = {"facets": ["genres", "tags", "performers", "studios"], "filters": ["watched", "min_rating"]}

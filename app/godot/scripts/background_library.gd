@@ -80,8 +80,14 @@ func keep_visit(id: String) -> bool:
 	asset["created"] = int(Time.get_unix_time_from_system())
 	var target := directory.path_join(id + ".image")
 	if not FileAccess.file_exists(target) and DirAccess.copy_absolute(str(visiting[id]), target) != OK: return false
-	var image := Image.load_from_file(target)
+	# Room files have the private .image suffix. Decode by header, as on local import.
+	var bytes := FileAccess.get_size(target)
+	var header := Background.panorama_header(target, true)
+	var image: Image
+	if Background.panorama_file_issue(bytes, header, true).is_empty():
+		image = Background._decode_panorama(target, header, bytes, 1024).get("image")
 	if image and not image.is_empty():
+		Info.orient(image, int(asset.get("orientation", 1)))
 		image.resize(512, 256, Image.INTERPOLATE_BILINEAR)
 		image.save_jpg(thumbnail_path(id), 0.85)
 	_own_assets[id] = asset

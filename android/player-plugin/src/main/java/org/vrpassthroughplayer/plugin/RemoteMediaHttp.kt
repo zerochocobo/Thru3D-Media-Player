@@ -6,9 +6,12 @@ import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
 /** An upstream media URL from PlaybackInfo. It never receives the saved media-server token. */
-internal class RemoteMediaHttp : Closeable {
+internal class RemoteMediaHttp(private val policy: ProxyPolicy = NetworkProxy.playback) : Closeable {
     private val live = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     @Volatile private var closed = false
+    /** The last hop of the initial range probe, for diagnostics before any readers can open. */
+    @Volatile var lastRoute: java.net.Proxy.Type? = null
+        private set
 
     fun open(uri: URI, range: String, headers: Map<String, String>, sameOriginOnly: Boolean = false,
              quickProbe: Boolean = false): HttpURLConnection {
@@ -19,7 +22,10 @@ internal class RemoteMediaHttp : Closeable {
             mediaRequire(target.scheme in setOf("http", "https") && !target.host.isNullOrEmpty() && target.rawUserInfo == null, "Invalid remote media address")
             mediaRequire(!sameOriginOnly || sameOrigin(uri, target), "Remote media origin changed")
             mediaRequire(!closed && !Thread.currentThread().isInterrupted, "Request cancelled")
-            val c = target.toURL().openConnection() as HttpURLConnection
+            val url = target.toURL()
+            val route = policy.proxyFor(url)
+            lastRoute = route?.type()
+            val c = (if (route == null) url.openConnection() else url.openConnection(route)) as HttpURLConnection
             synchronized(this) {
                 mediaRequire(!closed, "Request cancelled")
                 live.add(c)

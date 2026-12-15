@@ -115,6 +115,23 @@
     ]
   },
   {
+    "id": "moonshine-asr",
+    "name": "Moonshine Tiny Streaming ASR",
+    "license": "MIT",
+    "assets": [
+      "player-licenses/moonshine-asr.txt"
+    ],
+    "credit": "Useful Sensors, Inc. (Moonshine AI) · MIT"
+  },
+  {
+    "id": "sensevoice-small",
+    "name": "SenseVoiceSmall (FunAudioLLM / FunASR)",
+    "license": "FunASR Model License 1.1",
+    "assets": [
+      "player-licenses/sensevoice.txt"
+    ]
+  },
+  {
     "id": "david-depth-base",
     "name": "Microsoft DAViD Depth Base",
     "license": "MIT",
@@ -520,7 +537,7 @@
   },
   {
     "id": "moonshine",
-    "name": "Moonshine Voice / streaming ASR models",
+    "name": "Moonshine Voice runtime",
     "license": "MIT / third-party notices",
     "assets": [
       "moonshine/NOTICE.txt",

@@ -77,7 +77,7 @@ func _run() -> void:
 	check(closed.size() == 1 and closed[0].busy == true and closed[0].provider == "emby", "The close event says the form was busy")
 
 	for entry in logged: check(not JSON.stringify(entry).contains("zconnect.cn"), "No address is logged")
-	menu.queue_free(); platform.free()
+	menu.free(); platform.free()
 	print("media_server_connect_log checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: printerr("FAIL: " + failure)
 	quit(1 if failures.size() > 0 else 0)

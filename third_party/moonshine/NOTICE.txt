@@ -3,11 +3,12 @@ Copyright (c) Moonshine AI / Useful Sensors and contributors.
 https://github.com/moonshine-ai/moonshine/tree/234f60faa0eb388b01cdf7e60aca232af37aefda
 
 Thru3D uses Moonshine's streaming speech recognition runtime and the
-tiny-streaming-zh, tiny-streaming-en and tiny-streaming-ja models.
-The model downloads and exact file hashes are recorded in model.json.
+Tiny Streaming English and Japanese models. Mandarin, German, Spanish and
+Arabic Tiny Streaming weights are available as optional downloads.
+The model URLs and hashes are pinned in model.json and listening_packs.json.
 The upstream LICENSE explicitly places all streaming speech-to-text models
 under MIT. Its legacy non-streaming, non-English Community License section
-does not describe the three streaming recognition models bundled here.
+does not apply to these streaming recognition models.
 
 The runtime is built from the pinned source with Thru3D lifetime fixes in
 tools/moonshine/patch_runtime.py and the shared ONNX Runtime 1.28.0 library.

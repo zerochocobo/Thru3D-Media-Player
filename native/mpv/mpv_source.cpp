@@ -1,6 +1,7 @@
 #include <jni.h>
 #include "video_output_policy.h"
 #include "network_read_policy.h"
+#include "playback_proxy_jni.h"
 #include "log_module_trail.h"
 #include <cstdio>
 #include <mpv/client.h>
@@ -432,6 +433,7 @@ struct Source final {
     std::string last_audio_route;
     double narration_gain = 1.0; bool narration_gain_dirty = false; // temporary; never changes aid/base volume
     uint64_t snapshot_sequence = 0; // control thread only
+    std::string http_proxy; // Immutable after create. The handle owns only this one network source.
     std::string state = "opening", details = "{}", error, render_error, tls_ca_file, failure_reason, failure_stage;
     int mpv_failure_code = 0; // status_mutex
     int failure_http_status = 0; // status_mutex
@@ -1117,6 +1119,7 @@ struct Source final {
                 option("demuxer-lavf-format", "matroska"); option("demuxer-lavf-probe-info", "no");
                 option("demuxer-readahead-secs", "0"); option("demuxer-max-bytes", "4MiB");
             }
+            if (!http_proxy.empty()) option("http-proxy", http_proxy.c_str());
             option("tls-verify", "yes");
             if (!tls_ca_file.empty()) option("tls-ca-file", tls_ca_file.c_str());
             // stream_curl treats a 206 that ends before Content-Range's total as EOF unless it is
@@ -1428,7 +1431,14 @@ struct Source final {
                     log_modules.observe(log->prefix, log->text, startup_us());
                     if (audio_layouts.observe(log->prefix, log->text))
                         next_snapshot = std::chrono::steady_clock::now();
-                    if (!playback_privacy.load()) __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "[%s] %s", log->prefix, log->text);
+                    if (!playback_privacy.load()) {
+                        if (http_proxy.empty()) {
+                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "[%s] %s", log->prefix, log->text);
+                        } else {
+                            const auto line = quest::proxied_mpv_log(log->prefix, log->text, http_proxy);
+                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "%s", line.c_str());
+                        }
+                    }
                     if (loaded && audio && !network_interleave_compat && !interleave_suspect.load() &&
                         (path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0) &&
                         std::string(log->prefix) == "curl") {
@@ -1474,7 +1484,7 @@ struct Source final {
                         next_snapshot = std::chrono::steady_clock::now();
                     }
                     // Keep a fixed cause, never a log line containing a signed address.
-                    // MPV patch 0011 found a playlist from another host pointing at loopback (CFY77JG9).
+                    // MPV patch 0011 found a playlist from another host pointing at loopback.
                     // Fixed text, logged under playback privacy too.
                     if (!hls_loopback_seen && quest::hls_loopback_log(log->text)) {
                         hls_loopback_seen = true;
@@ -1598,7 +1608,7 @@ struct Source final {
                         }
                         // The first request's end is not yet limited to the file size. MiniDLNA refuses
                         // an end past the file instead of shortening it, so videos under 32 MiB never
-                        // opened (TWH4258G). Ask once more without an end.
+                        // opened. Ask once more without an end.
                         if (http_status == 416 && !loaded && !open_range_tried && !live_mirror && !closing.load()) {
                             open_range_tried = true;
                             source_failure = {};
@@ -1907,7 +1917,7 @@ struct Source final {
                     const bool retryable = render_result == MPV_ERROR_GENERIC && floor > last_epoch.load() &&
                         floor == seek_retry_floor.load() && hardware_decoding.load();
                     if (retryable) seek_render_failure_floor.store(floor);
-                    // MPV moved from a failed MediaCodec to the next decoder (3SN5DW6K: Neo3 stalled
+                    // MPV moved from a failed MediaCodec to the next decoder (Neo3 stalled
                     // under a full GPU, software took over). The old decoder's queued images render
                     // as "buffer released". Wait briefly for the event thread to read MPV's log
                     // line, then retire them like flushed seek images; a bounded number, so a
@@ -2294,7 +2304,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_closeDiscProbe(JNIEnv*, jcla
     disc_probes.close(handle);
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeMkvMvc(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca) {
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeMkvMvc(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca, jstring proxy) {
     try {
         const auto job = disc_probes.get(handle);
         require(path && ca, "MKV header source missing");
@@ -2305,7 +2315,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeMkvMvc(JNIEnv* env, jcl
         require(utf != nullptr, "MKV TLS configuration unavailable");
         std::string trust(utf); env->ReleaseStringUTFChars(ca, utf);
         if (file.rfind("fd://", 0) == 0) file = "/proc/self/fd/" + file.substr(5);
-        const auto info = quest::probe_mkv_mvc(file, trust, *job);
+        const auto info = quest::probe_mkv_mvc(file, trust, *job, quest::proxy_text(env, proxy));
         const auto json = std::string("{\"mvc\":") + (info.mvc ? "true" : "false") +
             ",\"width\":" + std::to_string(info.width) + ",\"height\":" + std::to_string(info.height) +
             ",\"header_bytes\":" + std::to_string(info.read_bytes) + "}";
@@ -2313,7 +2323,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeMkvMvc(JNIEnv* env, jcl
     } catch (const std::exception& failure) { error(env, failure); return nullptr; }
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeTsMvc(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca) {
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeTsMvc(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca, jstring proxy) {
     try {
         const auto job = disc_probes.get(handle);
         require(path && ca, "TS header source missing");
@@ -2324,7 +2334,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeTsMvc(JNIEnv* env, jcla
         require(utf != nullptr, "TS TLS configuration unavailable");
         std::string trust(utf); env->ReleaseStringUTFChars(ca, utf);
         if (file.rfind("fd://", 0) == 0) file = "/proc/self/fd/" + file.substr(5);
-        const auto info = quest::probe_ts_mvc(file, trust, *job);
+        const auto info = quest::probe_ts_mvc(file, trust, *job, quest::proxy_text(env, proxy));
         const auto json = std::string("{\"mvc\":") + (info.mvc ? "true" : "false") +
             ",\"present\":" + (info.present ? "true" : "false") +
             ",\"width\":" + std::to_string(info.width) + ",\"height\":" + std::to_string(info.height) +
@@ -2333,7 +2343,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeTsMvc(JNIEnv* env, jcla
     } catch (const std::exception& failure) { error(env, failure); return nullptr; }
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeFrameSequential(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca) {
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeFrameSequential(JNIEnv* env, jclass, jlong handle, jstring path, jstring ca, jstring proxy) {
     try {
         const auto job = disc_probes.get(handle);
         require(path && ca, "Stereo preflight source missing");
@@ -2344,7 +2354,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_probeFrameSequential(JNIEnv*
         require(utf != nullptr, "Stereo preflight TLS configuration unavailable");
         std::string trust(utf); env->ReleaseStringUTFChars(ca, utf);
         if (file.rfind("fd://", 0) == 0) file = "/proc/self/fd/" + file.substr(5);
-        auto info = quest::probe_fs3d(file, trust, *job);
+        auto info = quest::probe_fs3d(file, trust, *job, false, quest::proxy_text(env, proxy));
         // libmpv brings libavfilter into the process; the pairing filter exists only in the patched build.
         using Lookup = const void* (*)(const char*);
         const auto lookup = reinterpret_cast<Lookup>(dlsym(RTLD_DEFAULT, "avfilter_get_by_name"));
@@ -2457,7 +2467,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
                                                          jboolean software_layer, jint layer_width, jint layer_height, jboolean iso_input,
                                                          jstring ca_file, jboolean interleave_compat, jint iso_playlist,
                                                          jint network_cache_mib, jboolean required_primary_audio, jboolean live_mirror,
-                                                         jboolean ts_mvc, jstring frame_sequential, jboolean detect_frame_sequential) {
+                                                         jboolean ts_mvc, jstring frame_sequential, jboolean detect_frame_sequential, jstring proxy) {
     try {
         require(extension_available(), "MPV source requires the verified private source-frame build");
         require(path && start >= 0, "Invalid MPV local source request");
@@ -2509,6 +2519,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_create(JNIEnv* env, jclass, 
                 read_extra_tracks(env, audio_files), read_extra_tracks(env, subtitle_files), exact_start == JNI_TRUE, layer_surface, vm,
                 software_layer == JNI_TRUE, layer_width, layer_height, iso_input == JNI_TRUE, std::move(tls_ca_file), interleave_compat == JNI_TRUE);
         } catch (...) { if (layer_surface) env->DeleteGlobalRef(layer_surface); throw; }
+        source->http_proxy = quest::proxy_text(env, proxy);
         source->required_primary_audio = required_primary_audio == JNI_TRUE;
         source->live_mirror = live_mirror == JNI_TRUE;
         source->ts_mvc = ts_mvc == JNI_TRUE;

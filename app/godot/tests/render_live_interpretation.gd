@@ -20,7 +20,7 @@ func run() -> void:
 	camera.add_child(menu); menu.position.y = -.35; menu.toggle(); menu.set_process(false)
 	for locale in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(locale)
-		for mode in ["bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting"]:
+		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting"]:
 			state.clear(); state.merge(baseline.duplicate(true))
 			var cast: bool = str(mode).begins_with("cast-")
 			var unavailable: bool = mode in ["cast-unseekable", "cast-waiting"]
@@ -32,6 +32,15 @@ func run() -> void:
 			state.listening_notice = I18n.t("Unable to open the audio track") if mode == "cast-failure" else ""
 			state.listening_state = "audio_error" if mode == "cast-failure" else "preparing"
 			state.subtitle_task_supported = not cast
+			state.listening_model_available = not cast
+			state.listening_model = "sensevoice" if mode == "sense" else "moonshine"
+			state.listening_model_installed = mode == "sense"
+			state.listening_model_action = {"download":"confirm", "progress":"loading"}.get(mode, "")
+			state.listening_model_progress = 56
+			if mode == "sense":
+				state.listening_source = "ko"
+				state.listening_detail_caption = "12 s"
+				state.subtitle_task = {"state":"listening", "progress":42, "id":"1"}
 			state.subtitle_options = [{"id": 1, "title": "English", "codec": "hdmv_pgs_subtitle" if mode in ["pgs", "cast-pgs"] else "subrip"}] if mode in ["embedded-off", "embedded-on", "pgs", "cast-failure", "cast-pgs"] else []
 			state.subtitle_track = 0 if state.subtitle_options.is_empty() else 1
 			state.subtitle_files_available = mode in ["sidecars", "sidecars-open"]

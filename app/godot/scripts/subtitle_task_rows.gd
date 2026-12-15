@@ -19,9 +19,10 @@ static func rows(report: Dictionary) -> Array[Dictionary]:
 			actions.append({"operation": "remove", "icon": "trash", "tip": "Remove"})
 		var progress := float(job.get("progress", 0)) / 100.0
 		if job.state == "translating": progress = float(job.get("translated", 0)) / maxf(1, float(job.get("total", 0)))
-		var detail := Tasks.caption(job)
+		var model := "SenseVoice" if job.get("backend", "moonshine") == "sensevoice" else "Moonshine"
+		var detail := model + " · " + Tasks.caption(job)
 		if float(job.get("speed", 0)) > 0 and job.state == "listening": detail += " · %.1f×" % float(job.speed)
-		result.append({"title": str(job.title), "hint": detail, "info": str(job.title) + "\n" + str(job.language) + (" → " + str(job.target) if not str(job.target).is_empty() else "") + "\n" + I18n.t("Session only" if not job.get("persistent", false) else "Saved cache"),
+		result.append({"title": str(job.title), "hint": detail, "info": str(job.title) + "\n" + model + " · " + str(job.language) + (" → " + str(job.target) if not str(job.target).is_empty() else "") + "\n" + I18n.t("Session only" if not job.get("persistent", false) else "Saved cache"),
 			"task_id": str(job.id), "task_actions": actions, "task_progress": progress})
 	if report.get("jobs", []).is_empty(): result.append({"title": I18n.t("No subtitle tasks"), "icon": "subtitle", "enabled": false})
 	else: result.append({"title": I18n.t("Clear finished tasks"), "icon": "trash", "setting": ["subtitle_task_command", {"operation": "clear_done"}]})

@@ -14,6 +14,7 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
         val pages: Int
         val komga: KomgaPlace? get() = null
         val sourceIdentity: JSONObject get() = JSONObject()
+        fun position(page: Int): String? = null
         fun validate() {}
         fun render(page: Int, edge: Int): File
         fun renderReading(page: Int, edge: Int, request: CloudCancellation?) = render(page, edge)
@@ -25,7 +26,8 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PdfPages") }
     private var closed = false
 
-    fun open(id: Int, uri: String, identity: String = "{}"): Int = synchronized(lock) {
+    fun open(id: Int, uri: String, identity: String = "{}",
+             mobi: ((String, CloudCancellation, JSONObject) -> Renderer)? = null): Int = synchronized(lock) {
         if (closed) return -1
         val key = id.toString()
         val session = Session(uri)
@@ -35,23 +37,25 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
             if (!alive(key, session)) return@execute
             val result = try {
                 require(if (uri.startsWith("smb://")) PdfSmbSource.supported(uri)
+                    else if (mobi != null) uri.substringBefore(':') in setOf("file", "content", "cloud", "usb", "dlna", "http", "https")
                     else if (uri.startsWith("medialib://")) runCatching { KomgaUri.parse(uri, true) }.isSuccess
                     else URI(uri).scheme in setOf("file", "content", "cloud", "usb")) { "PDF_UNAVAILABLE" }
                 val hint = if (identity.length <= 16384) runCatching { JSONObject(identity) }.getOrDefault(JSONObject()) else JSONObject()
-                val renderer = openRenderer(uri, session.cancellation, hint)
+                val renderer = (mobi ?: openRenderer)(uri, session.cancellation, hint)
                 session.renderer = renderer
                 require(renderer.pages in 1..20000) { "PDF_PAGE_LIMIT" }
                 val entries = JSONArray()
                 for (page in 0 until renderer.pages) entries.put(JSONObject()
                     .put("title", "%05d.png".format(java.util.Locale.ROOT, page + 1))
                     .put("kind", "image").put("uri", "pdfpage://$key/$page")
-                    .put("pdf_page", page).put("pdf_pages", renderer.pages))
+                    .put("pdf_page", page).put("pdf_pages", renderer.pages).put("book_at",renderer.position(page)))
                 JSONObject().put("state", "ready").put("session", key).put("entries", entries)
                     .put("source_file", renderer.sourceIdentity)
             } catch (error: Exception) {
                 runCatching { session.renderer?.close() }; session.renderer = null
                 session.cancellation.cancel()
-                JSONObject().put("state", "error").put("error", safeError(error))
+                JSONObject().put("state", "error").put("error", if (mobi != null &&
+                    error.message in setOf("MOBI_TEXT","BOOK_PROTECTED")) error.message else safeError(error))
             }
             if (alive(key, session)) emit(id, result.toString())
         }

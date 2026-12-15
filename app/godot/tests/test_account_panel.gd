@@ -206,7 +206,15 @@ func _run() -> void:
 		if entry.id in ["godot", "godot-third-party"]: continue
 		check(not menu._desktop_license_text(entry.id).is_empty(), "Bundled license text is readable: " + str(entry.id))
 	check(menu._desktop_license_text("yt-dlp").contains("Meriyah") or menu._desktop_license_text("yt-dlp").contains("meriyah"), "yt-dlp includes its EJS dependency notices")
-	check(menu._desktop_license_text("moonshine").contains("tiny-streaming-ja"), "Moonshine names the actual bundled streaming models")
+	check(menu._desktop_license_text("moonshine").contains("kaldi-native-fbank"), "Moonshine runtime keeps its dependency notices")
+	var asr := menu.rows.filter(func(row): return row.license_id == "moonshine-asr")
+	check(asr.size() == 1 and asr[0].detail == "MIT", "Moonshine ASR models have their own MIT row")
+	if not asr.is_empty():
+		menu._choose(asr[0])
+		var asr_text := "".join(panel.license_lines)
+		check(panel.view == "license" and asr_text.contains("tiny-streaming-ja") and asr_text.contains("tiny-streaming-ar"), "Reader names bundled and downloadable models")
+		check(asr_text.contains("Copyright (c) 2025 Useful Sensors, Inc.") and asr_text.contains("Permission is hereby granted"), "Reader shows the Moonshine model copyright and MIT grant")
+		panel.action(Accounts.BASE)
 	check(menu._desktop_license_text("moss-tts").contains("INT8"), "Narration identifies the adapted bundled model")
 	menu._about_page = 2; menu.refresh()
 	check(menu.rows.size() == catalog.size() and menu.rows.any(func(row): return row.title.contains("yt-dlp")), "Credits uses the same complete catalog")
@@ -236,7 +244,9 @@ func _run() -> void:
 			panel.action(Accounts.BASE + 7)
 			check(platform.account_calls.back()[1] == "web", "OAuth authorization uses the in-app VR web panel")
 			panel.open("cloud")
-	menu.free(); platform.free()
+	menu.queue_free()
+	await process_frame
+	platform.free()
 	print("in-app account checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)

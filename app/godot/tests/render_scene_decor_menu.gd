@@ -4,7 +4,9 @@ extends SceneTree
 const Menu := preload("res://scripts/scenery_menu.gd")
 const Library := preload("res://scripts/background_library.gd")
 const DecorView := preload("res://scripts/scene_import/scene_decor_view.gd")
+const GAUSSIAN_SCENES := preload("res://scripts/scene_import/scene_import_library.gd").GAUSSIAN_SCENES
 const I18n := preload("res://scripts/i18n.gd")
+const Palette := preload("res://scripts/ui_theme.gd")
 var commands: Array = []
 var failures: Array[String] = []
 var checks := 0
@@ -22,6 +24,7 @@ func _check(ok: bool, label: String) -> void:
 	if not ok: failures.append(label)
 
 func save_frame(viewport: SubViewport, camera: Camera3D, menu: Node3D, path: String) -> void:
+	if DisplayServer.get_name() == "headless": return
 	await create_timer(.15).timeout
 	await RenderingServer.frame_post_draw
 	var a := camera.unproject_position(menu.to_global(Vector3(-.80, menu._top + .055, 0)))
@@ -34,6 +37,61 @@ func _has(menu: Node, target: int) -> bool:
 
 func _enabled(menu: Node, target: int) -> bool:
 	return menu._buttons.any(func(button): return button.target == target and button.enabled)
+
+func _action(menu: Node3D, target: int) -> Dictionary:
+	for button in menu._buttons:
+		if button.target == target: return button
+	return {}
+
+func _model_layout(menu: Node3D, variant: String, as_scene := true) -> void:
+	var view: Rect2 = _action(menu, DecorView.AS_VIEW).get("rect", Rect2())
+	var place: Rect2 = _action(menu, DecorView.AS_PROP).get("rect", Rect2())
+	var enter: Rect2 = _action(menu, DecorView.AS_SCENE).get("rect", Rect2())
+	_check(view.get_area() > 1.8 * maxf(place.get_area(), enter.get_area()) and view.size.x > maxf(place.size.x, enter.size.x),
+		variant + ": the viewer has the largest, full-width card")
+	if as_scene:
+		_check(view.position.y >= maxf(place.end.y, enter.end.y) and place.get_center().x < 0.0
+			and enter.get_center().x > 0.0 and place.end.x <= enter.position.x,
+			variant + ": place and enter sit below the viewer, left and right")
+	else:
+		_check(view.position.y >= place.end.y and is_zero_approx(place.get_center().x) and not _has(menu, DecorView.AS_SCENE),
+			variant + ": only the centred placement action sits below the viewer")
+	# The camera is at the origin looking straight ahead. Test the actual ray targets,
+	# including the two sides of the large card, not just the captions or rectangles.
+	for fraction in [0.15, 0.5, 0.85]:
+		var direction := menu.to_global(Vector3(lerpf(view.position.x, view.end.x, fraction), 0, 0)).normalized()
+		_check(menu.ray_hit(Vector3.ZERO, direction).get("target") == DecorView.AS_VIEW,
+			variant + ": looking across the main card reaches the viewer")
+	_check(menu.ray_hit(Vector3.ZERO, Vector3.FORWARD).get("target") == DecorView.AS_VIEW,
+		variant + ": a centre press cannot switch scenes")
+
+func _press_model(menu: Node3D, target: int, operation: String) -> void:
+	var action := _action(menu, target)
+	_check(not action.is_empty(), "The file action is visible: %d" % target)
+	if action.is_empty(): return
+	var direction := Vector3.FORWARD if target == DecorView.AS_VIEW else (action.node as Node3D).global_position.normalized()
+	var file: Dictionary = menu.model_file.duplicate()
+	var before := commands.size()
+	menu.press_pointer("right_hand", Vector3.ZERO, direction, true)
+	menu.release_pointer("right_hand", Vector3.ZERO, direction, true)
+	menu.update_pointer("right_hand", Vector3.ZERO, direction, false)
+	if operation.is_empty():
+		_check(commands.size() == before and menu.modal == "model_file", "Disabled action does nothing: %d" % target)
+	else:
+		_check(commands.size() == before + 1 and commands.back() == [operation, file] and menu.modal.is_empty(),
+			operation + " receives the original URI, title and size exactly once")
+
+func _viewer_hover(viewport: SubViewport, camera: Camera3D, menu: Node3D, path: String) -> void:
+	var view := _action(menu, DecorView.AS_VIEW)
+	if view.is_empty(): return
+	var surface: ShaderMaterial = view.node.material_override
+	var idle: Color = surface.get_shader_parameter("surface_color")
+	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.FORWARD, true)
+	_check(menu._hover.get("right_hand") == DecorView.AS_VIEW and surface.get_shader_parameter("surface_color") != idle,
+		"Hovering the viewer visibly highlights its card")
+	await save_frame(viewport, camera, menu, path)
+	menu.update_pointer("right_hand", Vector3.ZERO, Vector3.FORWARD, false)
+	_check(surface.get_shader_parameter("surface_color") == idle, "Leaving the viewer card restores its normal colour")
 
 func _run() -> void:
 	var output := ProjectSettings.globalize_path("res://../../build/output/scene-decor/menu")
@@ -92,6 +150,11 @@ func _run() -> void:
 	menu._activate(DecorView.ADD)
 	_check(menu.modal == "decor_add", "Adding asks which kind of thing")
 	await save_frame(viewport, camera, menu, output.path_join("decor-add.png"))
+	for language in ["en", "ja"]:
+		I18n.use(language)
+		menu.refresh()
+		await save_frame(viewport, camera, menu, output.path_join("decor-add-%s.png" % language))
+	I18n.use("zh")
 	menu._activate(DecorView.ADD_IMAGE)
 	_check(commands.back() == ["decor_add", "image"] and menu.modal.is_empty(), "A picture opens the picture picker")
 	menu._activate(DecorView.ADD)
@@ -99,8 +162,10 @@ func _run() -> void:
 	_check(commands.back() == ["decor_add", "model"], "A model opens the model picker")
 
 	decor.rows = [{"id": "m1", "title": "青铜雕像", "kind": "model", "thumb": false, "placed": 2}, {"id": "p1", "title": "海报", "kind": "image", "thumb": true, "placed": 0},
-		{"id": "m2", "title": "A model with a very long file name indeed", "kind": "model", "thumb": false, "placed": 0}]
-	for index in 7: decor.rows.append({"id": "x%d" % index, "title": "物品 %d" % index, "kind": "image", "thumb": false, "placed": 0})
+		{"id": "m2", "title": "A model with a very long file name indeed", "kind": "model", "thumb": false, "placed": 0},
+		{"id": "g1", "title": "小兔", "kind": "gaussian", "splats": 125000, "thumb": false, "placed": 1}]
+	for index in 6: decor.rows.append({"id": "x%d" % index, "title": "物品 %d" % index, "kind": "image", "thumb": false, "placed": 0})
+	decor["load"] = {"scene": 0, "items": 0, "total": 0, "splats": 125000, "smooth": 1000000, "over": 0}
 	decor.out = 2
 	decor.selected = "青铜雕像"
 	decor.decorating = true
@@ -111,6 +176,13 @@ func _run() -> void:
 		menu.refresh()
 		await save_frame(viewport, camera, menu, output.path_join("decor-%s.png" % language))
 	_check(_has(menu, DecorView.VIEWS + 0) and not _has(menu, DecorView.VIEWS + 1), "A model's card opens it in the viewer; a picture's does not")
+	_check(_has(menu, DecorView.VIEWS + 3) and _has(menu, DecorView.ENTERS + 3) == GAUSSIAN_SCENES, "The Gaussian card offers supported actions")
+	if not GAUSSIAN_SCENES:
+		var before := commands.size()
+		menu._activate(DecorView.ENTERS + 3)
+		_check(commands.size() == before, "A stale scene action on a Gaussian card has no effect")
+	menu._activate(menu.CARD + 3)
+	_check(commands.back() == ["decor_put", "g1"], "Pressing a Gaussian places a copy")
 	menu._activate(DecorView.VIEWS + 0)
 	_check(commands.back() == ["decor_view", "m1"], "and asks for that model")
 	# How heavy each model is, what the place adds up to, and by how much it passes what plays smoothly.
@@ -194,29 +266,59 @@ func _run() -> void:
 	menu.refresh()
 
 	# A model file pressed in the file browser.
-	menu.ask_model({"uri": "file:///models/castle.glb", "title": "castle.glb", "bytes": 1200})
+	var castle := {"uri": "file:///models/castle.glb", "title": "castle.glb", "bytes": 1200}
+	menu.ask_model(castle)
 	_check(menu.modal == "model_file" and _enabled(menu, DecorView.AS_SCENE) and _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW), "A model file can be viewed, be the scene or be a thing in it")
-	for language in ["zh", "en", "ja"]:
+	for language in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(language)
 		menu.refresh()
+		_model_layout(menu, language)
 		await save_frame(viewport, camera, menu, output.path_join("model-file-%s.png" % language))
 	I18n.use("zh")
-	menu._activate(DecorView.AS_VIEW)
-	_check(commands.back()[0] == "model_view" and commands.back()[1].title == "castle.glb", "Viewing it hands the file to the model viewer")
-	menu.ask_model({"uri": "file:///models/castle.glb", "title": "castle.glb", "bytes": 1200})
-	menu._activate(DecorView.AS_PROP)
-	_check(commands.back()[0] == "model_as_prop" and commands.back()[1].title == "castle.glb", "Placing it hands the file to decorating")
+	menu.refresh()
+	await _viewer_hover(viewport, camera, menu, output.path_join("model-file-hover.png"))
+	_press_model(menu, DecorView.AS_VIEW, "model_view")
+	Palette.use("pearl")
+	menu.ask_model(castle)
+	_model_layout(menu, "Pearl")
+	await save_frame(viewport, camera, menu, output.path_join("model-file-pearl.png"))
+	_press_model(menu, DecorView.AS_PROP, "model_as_prop")
+	Palette.use(Palette.DEFAULT)
+
+	var long_name := "杭州西湖 · " + "断桥残雪 全景采集 2026-12-15 Reconstructed model ".repeat(4) + ".FBX"
+	menu.ask_model({"uri": "smb://server/models/" + long_name.uri_encode(), "title": long_name, "bytes": 34015782})
+	var shown := menu.text_snapshot()
+	_check(shown.contains("杭州西湖") and not shown.contains(long_name), "A long filename is shortened for display")
+	await save_frame(viewport, camera, menu, output.path_join("model-file-long.png"))
+	_press_model(menu, DecorView.AS_SCENE, "model_as_scene")
+	# Built-in examples have localized display titles, not filenames.
+	menu.ask_model({"uri": "file:///models/snow%20bear.SPZ?version=2#original", "title": "白熊百货", "bytes": 512})
+	_check(_enabled(menu, DecorView.AS_VIEW) and _enabled(menu, DecorView.AS_PROP), "A title without an extension uses the file URI")
+	_press_model(menu, DecorView.AS_VIEW, "model_view")
+	menu.ask_model({"uri": "file:///models/scan.splat", "title": "scan.splat", "bytes": 1280})
+	_check(_has(menu, DecorView.AS_SCENE) == GAUSSIAN_SCENES and _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW), "Gaussian files support viewing and placement")
+	_model_layout(menu, "Gaussian", GAUSSIAN_SCENES)
+	await save_frame(viewport, camera, menu, output.path_join("gaussian-file-zh.png"))
+	_press_model(menu, DecorView.AS_PROP, "model_as_prop")
 	menu.ask_model({"uri": "file:///models/world.unity3d", "title": "world.unity3d", "bytes": 1200})
-	_check(_enabled(menu, DecorView.AS_SCENE) and not _enabled(menu, DecorView.AS_PROP) and not _enabled(menu, DecorView.AS_VIEW), "A Unity scene bundle can only be the scene")
-	menu._activate(DecorView.AS_SCENE)
-	_check(commands.back()[0] == "model_as_scene" and commands.back()[1].title == "world.unity3d", "and opens as one")
+	_check(_enabled(menu, DecorView.AS_SCENE) and not _has(menu, DecorView.AS_PROP) and not _has(menu, DecorView.AS_VIEW), "A Unity bundle only shows the scene action")
+	await save_frame(viewport, camera, menu, output.path_join("model-file-unity.png"))
+	_press_model(menu, DecorView.AS_SCENE, "model_as_scene")
+	scenes.pending = "loading"
+	menu.ask_model(castle)
+	_check(not _enabled(menu, DecorView.AS_SCENE) and _enabled(menu, DecorView.AS_VIEW), "Loading another scene does not prevent viewing")
+	_press_model(menu, DecorView.AS_SCENE, "")
+	await save_frame(viewport, camera, menu, output.path_join("model-file-busy.png"))
+	scenes.pending = ""
 	decor.available = false
-	menu.ask_model({"uri": "file:///models/castle.glb", "title": "castle.glb", "bytes": 1200})
-	_check(not _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW), "Where nothing can be put, a model can still be viewed or be the scene")
+	menu.ask_model(castle)
+	_check(not _enabled(menu, DecorView.AS_PROP) and _enabled(menu, DecorView.AS_VIEW) and _enabled(menu, DecorView.AS_SCENE), "Where nothing can be put, a model can still be viewed or be the scene")
+	_press_model(menu, DecorView.AS_PROP, "")
 	await save_frame(viewport, camera, menu, output.path_join("model-file-builtin.png"))
 	menu.visible = true
+	sent = commands.size()
 	menu.navigate_back()
-	_check(not menu.visible, "Backing out of the question closes it")
+	_check(not menu.visible and sent == commands.size(), "Backing out of the question closes it without opening anything")
 	# Any menu opened while decorating has a way out of it at the end of its footer row.
 	var asked: Array = []
 	menu.session_control_requested.connect(func(operation): asked.append(operation))
@@ -226,9 +328,10 @@ func _run() -> void:
 	menu.session_controls_provider = func(): return {"decorating": true}
 	menu.refresh_session_controls(true)
 	_check(_enabled(menu, menu.DECOR_EXIT), "While decorating it has")
-	await create_timer(.15).timeout
-	await RenderingServer.frame_post_draw
-	viewport.get_texture().get_image().save_png(output.path_join("footer-decorating.png"))
+	if DisplayServer.get_name() != "headless":
+		await create_timer(.15).timeout
+		await RenderingServer.frame_post_draw
+		viewport.get_texture().get_image().save_png(output.path_join("footer-decorating.png"))
 	menu._activate_footer(menu.DECOR_EXIT)
 	_check(asked == ["decor_exit"], "and pressing it asks to stop")
 	for failure in failures: push_error(failure)

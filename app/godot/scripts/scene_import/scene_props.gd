@@ -5,8 +5,12 @@ extends Node3D
 ## smaller budget. This node sits at the origin of the place being decorated, so each thing's
 ## own transform is its place there. See docs/design/SCENE_DECOR_CN.md.
 const Loader := preload("res://scripts/scene_import/scene_import_loader.gd")
+const DoodleEffects := preload("res://scripts/toolbox/doodle_effects.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
+const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
+const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
+const GAUSSIAN_FULL := "Too many Gaussian splats in this scene. Put a Gaussian model away first."
 const CACHE := "user://scene_props/cache"
 ## A render layer of their own, so the two lamps below light props and nothing else.
 const LAYER := 1 << 5
@@ -22,10 +26,10 @@ const LAYER := 1 << 5
 const LIMITS := {
 	Budget.LOW: {"triangles": 2000000, "batches": 100000, "texture_bytes": 32 * 1024 * 1024, "texture_size": 1024,
 		"sky_width": 4096, "lights": 0, "file_bytes": 64 * 1024 * 1024, "total_triangles": 2000000, "smooth_triangles": 320000, "count": 6,
-		"images": 8, "image_size": 1024},
+		"images": 8, "image_size": 1024, "splats": 60000, "total_splats": 120000},
 	Budget.HIGH: {"triangles": 4000000, "batches": 100000, "texture_bytes": 64 * 1024 * 1024, "texture_size": 2048,
 		"sky_width": 4096, "lights": 0, "file_bytes": 128 * 1024 * 1024, "total_triangles": 4000000, "smooth_triangles": 1000000, "count": 8,
-		"images": 12, "image_size": 2048},
+		"images": 12, "image_size": 2048, "splats": 150000, "total_splats": 300000},
 }
 ## A new model arrives this long on its longest side, a picture this long, this far ahead and this far below the eyes.
 const ARRIVAL_SIZE := 0.4
@@ -125,6 +129,10 @@ var _dim := 1.0
 var _generation := 0
 ## The worker reading a picture; -1 when none. One at a time: `busy` holds the next back.
 var _picture_task := -1
+## One file decoder per prop collection. A discarded load still holds its slot until
+## joined; changing scenes repeatedly must not pile up SPZ/SOG decompression buffers.
+var _gaussian_thread: Thread
+var _gaussian_load := {}
 ## Tests stand in for the controllers through these: (hand) -> Transform3D or null, (hand) -> [origin, direction] or null.
 var pose_source := Callable()
 var ray_source := Callable()
@@ -185,6 +193,11 @@ func triangles() -> int:
 func count(kind: String) -> int:
 	return items.filter(func(item: Dictionary) -> bool: return str(item.kind) == kind).size()
 
+func splats() -> int:
+	var total := 0
+	for item in items: total += int(item.get("drawn", 0))
+	return total
+
 ## Reads `path` in the background. With `local` it goes where it stood (this node's space);
 ## without, in front of `head` (the viewer's head, in the world). `id` names it in the library.
 func add(path: String, tier: String, head: Transform3D, id: String = "", kind: String = "model", local: Variant = null) -> void:
@@ -192,7 +205,9 @@ func add(path: String, tier: String, head: Transform3D, id: String = "", kind: S
 	error = ""
 	refused = {}
 	if kind == "model" and Unity.is_bundle(path): error = "Unity scene bundles cannot be placed"
-	elif kind == "model" and count("model") >= int(limits(tier).count): error = "Too many models out at once"
+	elif kind in ["model", "gaussian"] and count("model") + count("gaussian") >= int(limits(tier).count): error = "Too many models out at once"
+	elif kind == "gaussian" and splats() >= int(limits(tier).total_splats): error = GAUSSIAN_FULL
+	elif kind == "gaussian" and FileAccess.get_size(path) > int(limits(tier).file_bytes): error = "File is too large to place"
 	elif kind == "image" and count("image") >= int(limits(tier).images): error = "Too many pictures out at once"
 	if not error.is_empty():
 		changed.emit()
@@ -200,6 +215,22 @@ func add(path: String, tier: String, head: Transform3D, id: String = "", kind: S
 	busy = true
 	var generation := _generation
 	var options := {"tier": tier, "head": head, "id": id, "local": local}
+	if kind == "gaussian":
+		# Sample every copy at the same resolution so its saved scale and pivot
+		# do not depend on the order other props were placed or restored in.
+		options["generation"] = generation
+		options["title"] = path.get_file().get_basename()
+		_gaussian_load = options
+		var budget := int(limits(tier).splats)
+		_gaussian_thread = Thread.new()
+		var decode := func() -> Dictionary: return GaussianFile.new().read(path, budget)
+		if _gaussian_thread.start(decode, Thread.PRIORITY_LOW) != OK:
+			_gaussian_thread = null
+			_gaussian_load = {}
+			busy = false
+			error = GaussianFile.BAD
+			changed.emit()
+		return
 	if kind == "image":
 		var edge := int(limits(tier).image_size)
 		_picture_task = WorkerThreadPool.add_task(func() -> void:
@@ -254,25 +285,84 @@ func _loaded(result: Dictionary, options: Dictionary, generation: int) -> void:
 		"triangles": int(stats.triangles), "batches": int(stats.batches), "texture_bytes": int(stats.texture_bytes),
 		"cached": bool(result.get("cached", false))}, options, ARRIVAL_SIZE)
 
-## A Gaussian model is already prepared by the viewer and uses the same holder
-## and grabbing code as a mesh. File units and bounds come from the asset.
-func show_gaussian(visual: Node3D, bounds: AABB, head: Transform3D, id: String, info: Dictionary) -> void:
+## Only for a GLB whose placement was withdrawn while the loader was running.
+## The loader owns its worker until _loaded receives and discards the stale tree.
+func cancel_model_load() -> void:
+	if not busy or _gaussian_thread or _picture_task >= 0: return
+	_generation += 1
+	busy = false
+
+## A drawing can glow even with its lamps off. Surface overrides belong only to
+## this copy. The cached mesh and a second copy in the viewer stay untouched.
+func prepare_drawing(item: Dictionary) -> void:
+	if item.has("drawing_effects"): return
+	var effects := DoodleEffects.attach(item.node, _dim)
+	if not effects.is_empty():
+		item["drawing_effects"] = effects
+	# Older mixed drawings may have a tube with a shader and stars without
+	# animation coordinates. Continue dimming their remaining PBR surfaces.
+	var lights := {}
+	for mesh: MeshInstance3D in item.node.find_children("*", "MeshInstance3D", true, false):
+		if not mesh.mesh: continue
+		for surface in mesh.mesh.get_surface_count():
+			var source := mesh.get_active_material(surface) as BaseMaterial3D
+			if not source or not source.emission_enabled: continue
+			if not lights.has(source):
+				var copy := source.duplicate() as BaseMaterial3D
+				lights[source] = copy
+				copy.emission_energy_multiplier = source.emission_energy_multiplier * _dim
+			mesh.set_surface_override_material(surface, lights[source])
+	if not lights.is_empty(): item["drawing_lights"] = lights
+
+func _gaussian_head() -> Transform3D:
+	var head: Variant = _head()
+	return head if head is Transform3D else Transform3D.IDENTITY
+
+func _poll_gaussian() -> void:
+	if _gaussian_thread.is_alive(): return
+	var result: Dictionary = _gaussian_thread.wait_to_finish()
+	_gaussian_thread = null
+	var options := _gaussian_load
+	_gaussian_load = {}
+	busy = false
+	if int(options.generation) != _generation: return
+	if result.has("error"):
+		error = str(result.error)
+		changed.emit()
+		return
+	var drawn := (result.points as PackedVector3Array).size()
+	if splats() + drawn > int(limits(str(options.tier)).total_splats):
+		error = GAUSSIAN_FULL
+		changed.emit()
+		return
+	var visual := GaussianRaster.new()
+	visual.prepare(result, _gaussian_head)
+	result["drawn"] = drawn
+	result["title"] = options.title
+	show_gaussian(visual, result.bounds, options.head, str(options.id), result, options.local)
+
+## The viewer and decoration share the same file orientation and centred grab box.
+func show_gaussian(visual: Node3D, bounds: AABB, head: Transform3D, id: String, info: Dictionary, local: Variant = null) -> void:
 	var holder := Node3D.new()
 	if info.get("camera_frame", true):
 		visual.basis = Basis(Vector3.RIGHT, PI)
 	visual.position = -(visual.basis * bounds.get_center())
+	if visual is VisualInstance3D: (visual as VisualInstance3D).layers |= LAYER
+	if visual.has_method("set_dim"): visual.set_dim(_dim)
 	holder.add_child(visual)
 	var extent := bounds.size
 	_arrive(holder, {"kind": "gaussian", "longest": maxf(extent.x, maxf(extent.y, extent.z)),
-		"radius": extent.length() * 0.5, "extent": extent, "triangles": 0, "batches": 1, "texture_bytes": 0,
+		"radius": extent.length() * 0.5, "extent": extent, "triangles": 0, "batches": 1,
+		"title": str(info.get("title", "")), "cached": false, "gaussian": visual,
+		"texture_bytes": int(info.drawn) * 68,
 		"splats": info.count, "sampled": info.sampled, "drawn": info.drawn},
-		{"head": head, "id": id, "local": null}, ARRIVAL_SIZE)
+		{"head": head, "id": id, "local": local}, ARRIVAL_SIZE)
 
 func _pictured(image: Image, path: String, options: Dictionary, generation: int) -> void:
+	if generation != _generation: return
 	# The pool keeps a finished task until it is collected.
 	if _picture_task >= 0: WorkerThreadPool.wait_for_task_completion(_picture_task)
 	_picture_task = -1
-	if generation != _generation: return
 	busy = false
 	if image == null or image.is_empty():
 		error = "Picture could not be read"
@@ -324,7 +414,7 @@ func clear() -> void:
 	if _picture_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_picture_task)
 		_picture_task = -1
-	busy = false
+	busy = _gaussian_thread != null
 	_holds.clear()
 	_pair.clear()
 	_hover.clear()
@@ -351,13 +441,15 @@ func remove(item: Dictionary) -> void:
 
 ## Every copy of a thing that left the library.
 func remove_id(id: String) -> void:
+	if not _gaussian_load.is_empty() and str(_gaussian_load.id) == id: _generation += 1
 	for item in items.filter(func(row: Dictionary) -> bool: return str(row.id) == id): remove(item)
 
 ## Where everything stands, for the library, with the animation configured for each copy.
-func layout(pack: Callable) -> Array:
+func layout(pack: Callable, exclude_instance: int = 0) -> Array:
 	var rows: Array = []
 	for item in items:
 		if str(item.id).is_empty(): continue
+		if exclude_instance != 0 and item.node.get_instance_id() == exclude_instance: continue
 		var row := {"item": str(item.id), "at": pack.call((item.node as Node3D).transform)}
 		var animation: Dictionary = item.get("animation", {})
 		if item.has("pose"): row["pose"] = item.pose
@@ -591,6 +683,7 @@ func sticks(left: Vector2, right: Vector2, delta: float) -> void:
 	hold.offset = offset
 
 func _process(_delta: float) -> void:
+	if _gaussian_thread: _poll_gaussian()
 	follow()
 	_point()
 
@@ -724,6 +817,10 @@ func set_dim(level: float) -> void:
 	_dim = clampf(level, 0.0, 1.0)
 	for item in items:
 		if item.has("surface"): (item.surface as StandardMaterial3D).albedo_color = Color(_dim, _dim, _dim)
+		if item.has("gaussian") and item.gaussian.has_method("set_dim"): item.gaussian.set_dim(_dim)
+		if item.has("drawing_effects"): DoodleEffects.set_dim(item.drawing_effects, _dim)
+		for source: BaseMaterial3D in item.get("drawing_lights", {}):
+			item.drawing_lights[source].emission_energy_multiplier = source.emission_energy_multiplier * _dim
 	_light()
 
 ## The two lamps make up for what the surroundings do not give: all of it over passthrough or a
@@ -748,6 +845,10 @@ func turn_key(degrees: float) -> void:
 
 func _pose(hand: String) -> Variant:
 	if not pose_source.is_null(): return pose_source.call(hand)
+	return grip_pose(hand)
+
+## The drawing palette uses the same wrist / grip as a held model, never the aim ray.
+func grip_pose(hand: String) -> Variant:
 	# A bare hand: its wrist, from the joints (main.gd); null with a controller in that hand.
 	var wrist: Variant = app._prop_hand_pose(hand) if app and app.has_method("_prop_hand_pose") else null
 	if wrist is Transform3D: return wrist
@@ -787,5 +888,10 @@ func snapshot() -> Dictionary:
 	return {"props": rows, "triangles": triangles(), "busy": busy, "error": error, "active": active, "held": _holds.keys(), "stick_mode": stick_mode, "hinted": str(hinted().get("id", "")), "key": _key.light_energy, "fill": _fill.light_energy if _fill.visible else 0.0}
 
 func _exit_tree() -> void:
+	if _gaussian_thread:
+		_gaussian_thread.wait_to_finish()
+		_gaussian_thread = null
+		_gaussian_load = {}
+		busy = false
 	if _picture_task >= 0: WorkerThreadPool.wait_for_task_completion(_picture_task)
 	_picture_task = -1

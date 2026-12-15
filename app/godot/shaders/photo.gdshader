@@ -56,6 +56,20 @@ vec4 photo_color(vec2 p) {
 		if (stereo_blend < 1.0) { return mix(texture(stereo_previous, local), texture(stereo_texture, local), stereo_blend); }
 		return texture(stereo_texture, local);
 	}
+	if (video_geometry == 3 && stereo_sbs && top_bottom) {
+		// A wrap at the back is a small step, not a full-image footprint.
+		// Otherwise the coarsest mip mixes the two eyes into a vertical line.
+		vec2 q = color_uv(vec2(fract(p.x), p.y));
+		vec2 dx = dFdx(q), dy = dFdy(q);
+		if (rotation_degrees == 90 || rotation_degrees == 270) {
+			dx.y -= round(dx.y);
+			dy.y -= round(dy.y);
+		} else {
+			dx.x -= round(dx.x);
+			dy.x -= round(dy.x);
+		}
+		return textureGrad(photo_texture, q, dx, dy);
+	}
 	return texture(photo_texture, color_uv(p));
 }
 
@@ -112,6 +126,10 @@ void fragment() {
 	vec4 color = photo_color(shown);
 	if (sharpness > 0.0) {
 		vec2 step_uv = max(vec2(1.0) / view_size(), fwidth(shown));
+		if (video_geometry == 3 && stereo_sbs && top_bottom) {
+			float dx = dFdx(shown.x), dy = dFdy(shown.x);
+			step_uv.x = max(1.0 / view_size().x, abs(dx - round(dx)) + abs(dy - round(dy)));
+		}
 		color.rgb = sharpen_rgb(color.rgb,
 			photo_color(shown + vec2(0.0, step_uv.y)).rgb,
 			photo_color(shown - vec2(0.0, step_uv.y)).rgb,

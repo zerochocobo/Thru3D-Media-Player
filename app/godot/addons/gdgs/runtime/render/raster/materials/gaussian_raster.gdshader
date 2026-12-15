@@ -8,6 +8,7 @@ uniform int core_width = 1;
 uniform highp sampler2D order_data : filter_nearest, repeat_disable;
 uniform int order_width = 1;
 uniform int point_count = 0;
+uniform float scene_brightness = 1.0;
 uniform mat4 splat_transform;
 const int SPLATS_PER_INSTANCE = 128;
 const float quad_extent = 3.0;
@@ -152,6 +153,6 @@ void fragment() {
 	if (!OUTPUT_IS_SRGB) {
 		albedo = srgb_to_linear(albedo);
 	}
-	ALBEDO = albedo;
+	ALBEDO = albedo * scene_brightness;
 	ALPHA = clamp(a, 0.0, 1.0);
 }

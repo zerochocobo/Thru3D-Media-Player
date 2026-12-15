@@ -13,6 +13,9 @@ New-Item -ItemType Directory -Path $listeningOutput -Force | Out-Null
 $listeningLog = Join-Path $listeningOutput 'test-live_interpretation.log'
 & $env:GODOT_EXE --headless --xr-mode off --path $projectDirectory --quit-after 1800 --script res://tests/test_live_interpretation.gd 2>&1 | Tee-Object -FilePath $listeningLog
 if ($LASTEXITCODE -ne 0 -or (Get-Content $listeningLog -Raw) -match '(?m)^(SCRIPT ERROR:|ERROR:)' -or (Get-Content $listeningLog -Raw) -notmatch 'Live interpretation: [0-9]+ checks, 0 failures') { throw 'Live interpretation regression failed.' }
+$modelLog = Join-Path $listeningOutput 'test-listening-model.log'
+& $env:GODOT_EXE --headless --xr-mode off --path $projectDirectory --quit-after 1800 --script res://tests/test_listening_model.gd 2>&1 | Tee-Object -FilePath $modelLog
+if ($LASTEXITCODE -ne 0 -or (Get-Content $modelLog -Raw) -match '(?m)^(SCRIPT ERROR:|ERROR:)' -or (Get-Content $modelLog -Raw) -notmatch 'Listening model: [0-9]+ checks, 0 failures') { throw 'Listening model regression failed.' }
 $configurationLog = Join-Path $listeningOutput 'test-subtitle-configuration.log'
 & $env:GODOT_EXE --headless --xr-mode off --path $projectDirectory --quit-after 1800 --script res://tests/test_subtitle_configuration.gd 2>&1 | Tee-Object -FilePath $configurationLog
 if ($LASTEXITCODE -ne 0 -or (Get-Content $configurationLog -Raw) -match '(?m)^(SCRIPT ERROR:|ERROR:)' -or (Get-Content $configurationLog -Raw) -notmatch 'Subtitle configuration: [0-9]+ checks, 0 failures') { throw 'Subtitle configuration and status regression failed.' }

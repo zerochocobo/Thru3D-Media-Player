@@ -9,7 +9,7 @@ import java.net.URI
  * credentials or generic endpoint are accepted; raw results stay in native code. */
 internal object OpenListQuarkExchange {
     fun exchange(nonce: String, cancellation: CloudCancellation = CloudCancellation(),
-        connect: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }): JSONObject {
+        connect: (URI) -> HttpURLConnection = openListLoginTransport()): JSONObject {
         require(nonce.matches(Regex("[A-Za-z0-9_-]{16,256}")))
         val connection = connect(URI("https://oauth.fnnas.com/api/v1/oauth/exchangeToken"))
         try {

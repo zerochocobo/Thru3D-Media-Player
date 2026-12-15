@@ -16,7 +16,8 @@ HEADER = os.path.join(os.path.dirname(__file__), "..", "..", "native", "xr-layer
 
 def shaders(path=HEADER):
     """The header's string macros, references to other macros resolved."""
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as header:
+        text = header.read()
     raw = {}
     for name, body in re.findall(r"#define (\w+) \\\n((?:.*\\\n)*.*\n)", text):
         raw[name] = re.findall(r'"(?:[^"\\]|\\.)*"|\b[A-Z_]{4,}\b', body)
@@ -100,18 +101,21 @@ class Interpolator:
             parent = texture
         result = self.ctx.texture(self.field_sizes[0], 4, dtype="f2")
         parent.use(2)
-        self.draw(self.refine, self.ctx.framebuffer([result]), field=2, lod=0.0, pitch=1.0, **common)
+        self.draw(self.refine, self.ctx.framebuffer([result]), field=2, lod=0.0, pitch=1.0,
+                  detectInk=self.soften_passes > 0, **common)
         for _ in range(self.even_passes):
             evened = self.ctx.texture(self.field_sizes[0], 4, dtype="f2")
             result.filter = (moderngl.NEAREST, moderngl.NEAREST)
             result.use(2)
             self.draw(self.even, self.ctx.framebuffer([evened]), field=2)
             result = evened
-        for _ in range(self.soften_passes):
+        parent.use(0)
+        for step in range(self.soften_passes):
             softened = self.ctx.texture(self.field_sizes[0], 4, dtype="f2")
             result.filter = (moderngl.NEAREST, moderngl.NEAREST)
             result.use(2)
-            self.draw(self.soften, self.ctx.framebuffer([softened]), field=2, firm=self.firm)
+            self.draw(self.soften, self.ctx.framebuffer([softened]), field=2, firm=self.firm,
+                      searchResult=0, lastPass=step + 1 == self.soften_passes)
             result = softened
         result.build_mipmaps()
         result.filter = (moderngl.LINEAR_MIPMAP_NEAREST, moderngl.LINEAR)
@@ -123,7 +127,7 @@ class Interpolator:
         before.use(0); after.use(1); forward.use(2); backward.use(3)
         self.draw(self.between, self.ctx.framebuffer([target]), before=0, after=1, forward=2, backward=3, scale=(1.0, 1.0),
                   size=tuple(float(v) for v in self.luma_size), phase=float(phase), cut=self.cut, doubt=self.doubt,
-                  margin=(0.5 / self.width, 0.5 / self.height) if self.eyes > 1 else (0.0, 0.0))
+                  margin=(0.5 / self.width, 0.5 / self.height))
         return np.round(np.clip(np.frombuffer(target.read(), np.float32), 0.0, 1.0) * 65535.0).astype(np.uint16).reshape(self.height, self.width, 3)
 
 

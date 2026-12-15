@@ -40,6 +40,17 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
         })
 
     companion object {
+        /** Only the short-lived Python child sees the browser's HTTP proxy. Remove
+         * inherited lowercase variables too, as urllib gives them precedence. */
+        internal fun extractorProxy(env: MutableMap<String, String>, policy: ProxyPolicy) {
+            if (!policy.enabled) return
+            env.keys.removeAll { it.lowercase() in setOf("http_proxy", "https_proxy", "all_proxy", "no_proxy") }
+            env["HTTP_PROXY"] = policy.url
+            env["HTTPS_PROXY"] = policy.url
+            env["NO_PROXY"] = policy.pythonBypass
+            env["THRU3D_PROXY_BYPASS"] = policy.geckoBypass
+        }
+
         /** Report counts and sizes without including candidate URLs or request headers. */
         internal fun captureSummary(step: String, media: JSONObject, selected: WebVideoTrack? = null): JSONObject {
             val source = media.optString("source")
@@ -481,7 +492,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
     private fun readBrowserResource(uri: java.net.URI, headers: Map<String, String>, prefix: Boolean,
         attempt: Attempt, deadline: Long): Pair<java.net.URI, ByteArray> {
         attempt.check(); check(System.nanoTime() < deadline)
-        val http = RemoteMediaHttp(); attempt.probe = http
+        val http = RemoteMediaHttp(policy = NetworkProxy.browser); attempt.probe = http
         try {
             return WebVideoBrowserResourceReader.read(uri, headers, prefix, http) {
                 attempt.check(); check(System.nanoTime() < deadline)
@@ -506,7 +517,7 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
     private fun readProjection(track: WebVideoTrack, attempt: Attempt): JSONObject? {
         attempt.check()
         if (track.transport != "file") return null
-        val http = RemoteMediaHttp()
+        val http = RemoteMediaHttp(policy = NetworkProxy.browser)
         attempt.probe = http
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25)
         try {
@@ -555,9 +566,10 @@ internal class WebVideoResolver(private val context: () -> Context?, private val
                 put("PYTHONHOME", python.absolutePath)
                 put("PYTHONDONTWRITEBYTECODE", "1")
                 put("HOME", python.absolutePath); put("TMPDIR", app.cacheDir.absolutePath)
-                // Debug device tests only: media requests already follow Android's proxy, the
-                // extractor (Python) reads only these variables.
-                if (BuildConfig.DEBUG) System.getProperty("https.proxyHost")?.takeIf { it.isNotBlank() }?.let { host ->
+                // Keep the existing debug Wi-Fi proxy fixture in default mode.
+                val route = NetworkProxy.browser
+                if (route.enabled) extractorProxy(this, route)
+                else if (BuildConfig.DEBUG) System.getProperty("https.proxyHost")?.takeIf { it.isNotBlank() }?.let { host ->
                     val proxy = "http://$host:${System.getProperty("https.proxyPort") ?: "80"}"
                     put("HTTPS_PROXY", proxy); put("HTTP_PROXY", proxy)
                 }

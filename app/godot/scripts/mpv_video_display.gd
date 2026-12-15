@@ -367,6 +367,7 @@ var captures := preload("res://scripts/video_capture.gd").new(self)
 var _capture_layout_pending := false
 var _capture_preference_exists := false
 var track_memory := TrackMemory.new()
+var subtitle_search := preload("res://scripts/subtitle_search.gd").new(self)
 const AudioTiming := preload("res://scripts/file_audio_timing.gd")
 var audio_timing := AudioTiming.new()
 var audio_delay := 0.0
@@ -440,11 +441,11 @@ var _recover_ms := 0
 const FORMAT_RECOVERY_STEPS_MS: Array[int] = [1000, 4000]
 const FORMAT_RECOVERY_NEAR_MS := 8000
 var _format_recovery: Array = ["", 0, 0] # uri, reopen position, attempts at that spot
-## A jump whose bytes never came (the server dropped the range request, CE77JYCT) reopens once at
+## A jump whose bytes never came (the server dropped the range request, ) reopens once at
 ## its target on a fresh connection; the same target starving again is reported.
 var _read_stall_recovery: Array = ["", -1] # uri, reopen position
 ## A file that was already on screen and then waited out a switch or jump without a picture, though
-## its bytes were there (NC6K9ZSN: four flat/stereo switches in 3.4 s, the last session never bound
+## its bytes were there (four flat/stereo switches in 3.4 s, the last session never bound
 ## a frame): one fresh open at the same spot before the error is shown.
 var _output_recovery: Array = ["", -1] # uri, reopen position
 ## That one reopen does not wait for the full timeout; the error after it still does.
@@ -534,6 +535,7 @@ var _hole_material: ShaderMaterial
 var _alignment_border: ShaderMaterial
 const ScreenEdge := preload("res://scripts/screen_edge_mask.gd")
 var _screen_edge := Vector4.ZERO
+var _feather_strength := 1.0
 var _screen_over_passthrough := false
 var _uploaded_screen_edge := Vector4.ZERO
 var _screen_halo_alpha := 0.0
@@ -626,7 +628,7 @@ var _fisheye_overloaded_uri := ""
 var _fisheye_slow_seconds := 0
 var _fisheye_checked_ms := 0
 ## Super resolution the headset cannot carry: a 60 fps 1080 x 1920 file enlarged to 1728 x 3840 held PICO 4
-## at 12-25 of 72 frames a second (log D7NHRSGV, 2026-11-26), which users see as a flashing picture. After
+## at 12-25 of 72 frames a second (log 2026-11-26), which users see as a flashing picture. After
 ## UPSCALE_SLOW_SECONDS in a row below UPSCALE_SLOW_RATIO of the refresh rate while it enlarges, this file
 ## shows at its own size; choosing a level again tries once more. Reopens of the same file keep the decision.
 const UPSCALE_SLOW_RATIO := 0.75
@@ -2480,6 +2482,7 @@ func set_subtitle_track(track_id: int, remember: bool = true) -> bool:
 	return true
 
 func _reset_subtitle_files() -> void:
+	subtitle_search.reset()
 	_encoding_pending.clear(); _encoding_result.clear(); _encoding_attempts.clear(); _encoding_choices.clear()
 	subtitle_files_revision += 1
 	subtitle_files.clear(); subtitle_files_state = "idle"; subtitle_file_error = ""; subtitle_file_loading = ""
@@ -2522,7 +2525,7 @@ func select_subtitle_file(filename: String, restoring: bool = false, secondary: 
 	changed.emit(); return true
 
 func select_subtitle_uri(uri: String, restoring: bool = false, secondary: bool = false) -> bool:
-	if not TrackMemory.SubtitleSources.valid_uri(uri) or not media.accepts(media.session_id) or _subtitle_load_request > 0 \
+	if not TrackMemory.SubtitleSources.playable(uri) or not media.accepts(media.session_id) or _subtitle_load_request > 0 \
 		or not PlatformMethods.supports(platform, "load_mpv_subtitle_uri"): return false
 	_subtitle_file_sequence += 1; _subtitle_load_request = _subtitle_file_sequence
 	_subtitle_files_session = media.session_id; _subtitle_loaded_track = 0; _subtitle_load_restore = restoring; _subtitle_load_secondary = secondary
@@ -2539,6 +2542,9 @@ func _on_subtitle_files(id: int, payload: String) -> void:
 	if id != media.session_id or not media.accepts(id): return
 	var result: Variant = JSON.parse_string(payload)
 	if not result is Dictionary: return
+	if result.get("operation") == "search":
+		subtitle_search.receive(id, result)
+		return
 	var request := int(result.get("request", 0))
 	if result.get("operation") == "encoding" and request > 0 and request == int(_encoding_pending.get("request", 0)):
 		_encoding_result = result
@@ -2691,6 +2697,7 @@ func _queue_track_restore(choices: Dictionary) -> void:
 
 func _restore_tracks() -> void:
 	if not platform or not media.accepts(media.session_id): return
+	subtitle_search.observe()
 	if _subtitle_files_session != media.session_id:
 		_subtitle_files_session = media.session_id
 		_subtitle_list_request = 0; _subtitle_load_request = 0; _subtitle_loaded_track = 0; subtitle_file_loading = ""
@@ -2706,6 +2713,7 @@ func _restore_tracks() -> void:
 			# A remembered arbitrary sibling must be loaded again before its MPV id can resolve.
 			var filename := str(_track_restore[channel].get("file", ""))
 			var uri := str(_track_restore[channel].get("uri", ""))
+			if TrackMemory.SubtitleSources.stored(uri) and subtitle_search.state.get("busy") == "list": continue
 			if channel == "subtitle" and (not filename.is_empty() or not uri.is_empty()) and not _subtitle_restore_attempted and media.playback.get("details", {}).has("subtitle_tracks"):
 				_subtitle_restore_attempted = true
 				if not uri.is_empty(): select_subtitle_uri(uri, true)
@@ -3886,7 +3894,7 @@ func _on_error(id: int, payload: String) -> void:
 	_output_deadline_ms = 0
 	_buffering_deadline_ms = 0
 	# A failure while a seek is still on its way reopens at the seek target, not at the clock from
-	# before it (ZQE67AJW: a jump past a size change reopened back where the jump began).
+	# before it (a jump past a size change reopened back where the jump began).
 	var seeking: bool = control.pending or control.in_flight > 0
 	_recover_ms = control.target_ms if seeking else control.observed_position_ms
 	control.reject()
@@ -3897,7 +3905,7 @@ func _on_error(id: int, payload: String) -> void:
 		# A splice changed the picture size mid-file, or the decoder restarted there and dropped the
 		# frames waiting for display: reopen just past it. Reopening at the same spot twice means
 		# the cause is not behind the next keyframe, so the error stands. A jump that runs as a new
-		# session (2D to 3D, Alpha) has shown nothing of its own yet when it lands on the other size (A3VXCJY6).
+		# session (2D to 3D, Alpha) has shown nothing of its own yet when it lands on the other size.
 		var again: bool = _format_recovery[0] == local_uri and absi(_recover_ms - int(_format_recovery[1])) < FORMAT_RECOVERY_NEAR_MS
 		var attempt: int = int(_format_recovery[2]) + 1 if again else 1
 		if attempt <= FORMAT_RECOVERY_STEPS_MS.size():
@@ -3992,7 +4000,7 @@ func _check_playback_timeout(now_ms: int) -> void:
 		"source_epoch": media.playback.get("last_source_epoch", 0), "epoch_floor": media.playback.get("epoch_floor", 0),
 		"seek_render_failure_floor": media.playback.get("seek_render_failure_floor", 0),
 		"seek_render_retries": media.playback.get("seek_render_retries", 0),
-		# Where a frame for this session stopped (H2ZGPV3T: the source had one and none was bound):
+		# Where a frame for this session stopped (the source had one and none was bound):
 		# native counters, the bridge's captures and claims, and what kept an offered pair unclaimed.
 		"frame_path": {"published": media.playback.get("published", -1), "acquired": media.playback.get("acquired", -1),
 			"released": media.playback.get("released", -1), "held_slots": media.playback.get("held_slots", -1),
@@ -4011,8 +4019,8 @@ func _cloud_unanswered() -> bool:
 	return local_uri.begins_with("cloud://") and _waiting_first and media.frame_counter == 0 		and str(_loading_status.get("phase", "")) == "connecting"
 
 ## A remote source that sent nothing for the whole wait and holds nothing at the wanted spot: the
-## server stopped answering (CE77JYCT, a jump past the cache: no byte in 30 s, then a dropped
-## connection). Data already buffered there (UWAGV7XS, 106 s) or an unknown cache stays an output failure.
+## server stopped answering (a jump past the cache: no byte in 30 s, then a dropped
+## connection). Data already buffered there (106 s) or an unknown cache stays an output failure.
 ## The reopened file has its data (or is on the headset) and nothing else is being prepared.
 func _rescue_overdue(now_ms: int) -> bool:
 	if bool(_loading_status.get("alpha_model_preparing", false)): return false
@@ -6030,8 +6038,7 @@ func _pair_interpolation_blocker() -> String:
 		if pair.x / 2 * pair.y > INTERPOLATION_MAX_EYE_PIXELS: return "depth_size"
 	return ""
 
-## The copy is interpolating, or will with the next frames: the display then needs no multiple of the
-## source's rate, and the lowest refresh rate leaves the GPU the most time for each picture.
+## An active interpolator can fill refreshes independently of the source frame rate.
 func picture_interpolating() -> bool:
 	return picture_quality and picture_interpolation \
 		and (_quality_requested or (depth_requested and _quality_wanted()) or (_converted_frame_interpolation() and _frame_quality())) \
@@ -6445,24 +6452,33 @@ func _update_layer() -> void:
 ## Eye-buffer video fades directly. An opaque compositor video behind a rendered
 ## scene fades by leaving part of that scene in the eye buffer. Over passthrough
 ## the eye buffer is already clear, so the video needs its own mask or shader.
-func set_screen_style(edge: Vector2, over_passthrough: bool = false) -> void:
+func set_screen_style(edge: Vector2, over_passthrough: bool = false, strength := 1.0) -> void:
 	if not material or not _hole_material: return
 	var parameters := Vector4.ZERO
 	if edge != Vector2.ZERO and geometry == Geometry.Geometry.FLAT and _flat.size.y > 0.0:
 		parameters = ScreenEdge.parameters(_flat.size.x / _flat.size.y, edge)
-	if _screen_edge.is_equal_approx(parameters) and _screen_over_passthrough == over_passthrough: return
+	if _screen_edge.is_equal_approx(parameters) and _screen_over_passthrough == over_passthrough and strength == _feather_strength: return
+	if strength != _feather_strength:
+		_feather_strength = strength
+		_uploaded_screen_edge = Vector4.ZERO
+		for target in [material, _alignment_border, _hole_material]:
+			target.set_shader_parameter("screen_feather_strength", strength)
 	_screen_edge = parameters
 	_screen_over_passthrough = over_passthrough
 	material.set_shader_parameter("screen_edge", parameters)
 	_alignment_border.set_shader_parameter("screen_edge", parameters)
 	_hole_material.set_shader_parameter("screen_edge", Vector4.ZERO if over_passthrough else parameters)
 
+func screen_feather_active() -> bool:
+	return _screen_edge.w > 0.0
+
 ## Over scenery the hole must erase the halo along with the background. Over the
 ## camera only the native video needs compensation for the projection above it.
-func screen_halo(peak: float) -> Dictionary:
-	var joined := peak > 0.0 and _screen_edge.w > 0.0 and screen_curve <= 0.0
-	# Keep the optional surround (-127) behind the glow (-126), even during the fade.
-	var priority := -125 if joined and not _screen_over_passthrough else -128
+func screen_halo(peak: float, plain_camera := false) -> Dictionary:
+	var joined := peak > 0.0 and _screen_edge.w > 0.0
+	# Clear the plain halo's inner row with the movie's own aperture too.
+	var clear_glow := (joined and not _screen_over_passthrough) or (plain_camera and peak > 0.0)
+	var priority := -125 if clear_glow else -128
 	if _hole_material and _hole_material.render_priority != priority:
 		_hole_material.render_priority = priority
 		_alignment_border.render_priority = priority + 1
@@ -6472,7 +6488,7 @@ func screen_halo(peak: float) -> Dictionary:
 	if overlay and (not video_layer or not video_layer.window_mask_applied or video_layer.window_mask_owner != self \
 			or (passthrough_window != null and passthrough_window.on())):
 		return {}
-	return {"edge": Vector2(_screen_edge.z, _screen_edge.w), "overlay": overlay}
+	return {"edge": Vector2(_screen_edge.z, _screen_edge.w), "overlay": overlay, "strength": _feather_strength}
 
 ## Window passthrough (set by main): its mask goes into the mask slot whenever the window changes,
 ## and VideoLayer.show() puts it beneath whichever opaque picture this video shows on the layer.
@@ -6495,11 +6511,11 @@ func _sync_window_mask(origin: XROrigin3D, alpha_masked: bool) -> void:
 			and geometry == Geometry.Geometry.FLAT and not alpha_masked and not alpha_requested and not chroma.wanted() \
 			and (window == null or not window.on()) and (_layer_session or _layer_seek_hold or _frame_picture or _binding.warped):
 		_window_mask_revision = -1
-		var halo := _screen_halo_alpha if _screen_edge.w > 0.0 and screen_curve <= 0.0 else 0.0
+		var halo := _screen_halo_alpha if _screen_edge.w > 0.0 else 0.0
 		if _uploaded_screen_edge != _screen_edge or _uploaded_halo_alpha != halo:
 			_uploaded_screen_edge = _screen_edge
 			_uploaded_halo_alpha = halo
-			var image := ScreenEdge.create(_screen_edge.x / _screen_edge.y, Vector2(_screen_edge.z, _screen_edge.w), halo)
+			var image := ScreenEdge.create(_screen_edge.x / _screen_edge.y, Vector2(_screen_edge.z, _screen_edge.w), halo, _feather_strength)
 			_screen_mask_failed = not _upload_window_mask(image)
 			if _screen_mask_failed: DiagnosticLog.record("screen_edge_mask", {"state": "upload_failed"})
 		if not _screen_mask_failed:

@@ -84,7 +84,12 @@ func _run() -> void:
 	if not menu.rows.is_empty(): menu._choose(menu.rows[0])
 	check(b.view == "book_info" and not menu.archives.opened and platform.opened.is_empty(),"series volume opens details first")
 	answer(platform,b,"book_info",{"detail":pdf})
-	check(button(menu,Browser.ACTION+80).node.get_child(0).text == I18n.t("Continue reading"),"partial progress offers Continue reading")
+	check(button(menu,Browser.ACTION+80).node.get_child(0).text == I18n.t("Comic mode"),"a volume offers the page viewer")
+	check(button(menu,Browser.ACTION+83).node.get_child(0).text == I18n.t("Book mode"),"the same volume offers the book viewer")
+	click(menu,Browser.ACTION+83)
+	check(chosen.size() == 1 and chosen[0][0] == pdf.uri and menu.collections.selected_entry.kind == "book" and platform.opened.is_empty(),"book mode keeps the volume URI without entering the comic viewer")
+	chosen.clear()
+	if not menu.visible: menu.toggle()
 	click(menu,Browser.ACTION+80)
 	check(menu.archives.opened and platform.opened == pdf.uri,"streamed pages use the document bridge")
 	var entries := []

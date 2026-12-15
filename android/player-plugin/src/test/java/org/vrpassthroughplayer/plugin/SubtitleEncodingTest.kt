@@ -82,6 +82,48 @@ class SubtitleEncodingTest {
             }
         } finally { folder.listFiles()?.forEach { it.delete() }; folder.delete() }
     }
+    @Test fun proxiedPlaybackKeepsImmutableDescriptorLeasesUntilReleaseOrStop() {
+        val original = "1\n00:00:02,000 --> 00:00:04,000\n字幕\n"
+        val file = java.io.File.createTempFile("movie-", ".srt")
+        val track = SidecarSubtitles.Track(file.path, file.name, "zh")
+        try {
+            file.writeText("\uFEFF$original", Charsets.UTF_16LE)
+            val closed = mutableListOf<String>()
+            var next = 20
+            SubtitleTextSources(::detect).use { sources ->
+                sources.useDescriptors { bytes ->
+                    assertEquals(original, bytes.toString(Charsets.UTF_8))
+                    val path = "/proc/self/fd/${next++}"
+                    SubtitleTextSources.Descriptor(path, java.io.Closeable { closed.add(path) })
+                }
+                val first = sources.prepare(track)
+                val second = sources.recode(first.location, "UTF-16LE")
+                assertEquals("/proc/self/fd/20", first.location)
+                assertEquals("/proc/self/fd/21", second.location)
+                assertEquals(track.title, second.title)
+                assertEquals(track.language, second.language)
+                assertEquals(file.name, sources.get(second.location)?.identity)
+                assertTrue(closed.isEmpty())
+                sources.release(first.location)
+                sources.release(first.location)
+                assertNull(sources.get(first.location))
+                assertEquals(listOf(first.location), closed)
+            }
+            assertEquals(listOf("/proc/self/fd/20", "/proc/self/fd/21"), closed)
+            SubtitleTextSources(::detect).use { sources ->
+                sources.useDescriptors { error("No descriptor") }
+                assertThrows(IllegalStateException::class.java) { sources.prepare(track) }
+            }
+            SubtitleTextSources(::detect).use { sources ->
+                sources.useDescriptors {
+                    sources.close() // The player stopped while the worker was writing.
+                    SubtitleTextSources.Descriptor("/proc/self/fd/22", java.io.Closeable { closed.add("late") })
+                }
+                assertThrows(IllegalStateException::class.java) { sources.prepare(track) }
+                assertEquals("late", closed.last())
+            }
+        } finally { file.delete() }
+    }
     @Test fun desktopFfmpegReadsNormalizedSamiSrtAndAss() {
         val executable = System.getenv("THRU3D_TEST_FFMPEG").orEmpty()
         org.junit.Assume.assumeTrue("Optional desktop demux integration requires THRU3D_TEST_FFMPEG", java.io.File(executable).isFile)

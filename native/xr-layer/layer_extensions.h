@@ -11,3 +11,8 @@ int thru3d_hand_trial_state();
 // XR_EXT_eye_gaze_interaction. 2: Godot created its instance with it. Plus 4 when it also has
 // XR_EXT_hand_interaction, the runtime's own pinch.
 int thru3d_gaze_state();
+
+// Optional PICO image capture. Binding the running session never opens a camera.
+bool thru3d_camera_enabled();
+bool thru3d_future_enabled();
+void thru3d_camera_shutdown(bool unbind);

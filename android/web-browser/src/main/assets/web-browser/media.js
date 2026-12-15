@@ -1066,6 +1066,8 @@
   if (douyinEnabled && typeof window !== 'undefined') {
     Thru3DDouyin.installVideoCanvasBypass(window);
     Thru3DDouyin.installAudioGraphBypass(window);
+  } else if (typeof Thru3DDouyin !== 'undefined' && typeof window !== 'undefined' && location.hostname === 'live.douyin.com') {
+    Thru3DDouyin.installLiveAvcFallback(window);
   }
   // Youku reads the touch marker while its player boots; the policy reply that allows hiding it
   // (a Widevine certificate is already on the headset) arrives before the player's scripts load.

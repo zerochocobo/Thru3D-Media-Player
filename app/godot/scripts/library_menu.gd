@@ -36,6 +36,7 @@ signal scene_picker_cancelled
 ## A model or scene file was pressed while browsing: the scene menu asks what to do with it.
 signal model_file_chosen(uri: String, title: String, bytes: int)
 var scene_picker_mode := false
+var _picking_prop := false
 var _image_picker_dlna_retry := {}
 signal subtitle_picker_cancelled
 signal subtitle_selected(uri: String, title: String, location: Dictionary)
@@ -51,6 +52,7 @@ const DirectoryMusic := preload("res://scripts/library_directory_music.gd")
 var directory_music := DirectoryMusic.new(self)
 signal music_requested
 signal online_panoramas_requested
+signal tool_requested(kind: String)
 const ONLINE_PANORAMAS := 985002
 signal music_toggle_requested
 signal audio_preview_requested(uri: String, title: String)
@@ -97,10 +99,11 @@ var archives := preload("res://scripts/archive_panel.gd").new(self)
 const FileActions := preload("res://scripts/library_file_actions.gd")
 var file_actions := FileActions.new(self)
 
-enum Section { RECENT, LOCAL, SMB, DLNA, CLOUD, SETTINGS, MEDIA_SERVER, WEB }
-const NAV := ["Home", "Local files", "SMB network", "DLNA network", "Cloud drives", "Settings", "Media servers", "Web videos"]
-const NAV_ICONS := ["history", "device", "server", "cast", "cloud", "settings", "media_library", "globe"]
-const NAV_ORDER := [Section.RECENT, Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD, Section.WEB, Section.MEDIA_SERVER, Section.SETTINGS]
+enum Section { RECENT, LOCAL, SMB, DLNA, CLOUD, SETTINGS, MEDIA_SERVER, WEB, TOOLBOX }
+const NAV := ["Home", "Local files", "SMB network", "DLNA network", "Cloud drives", "Settings", "Media servers", "Web videos", "Toolbox"]
+const NAV_ICONS := ["history", "device", "server", "cast", "cloud", "settings", "media_library", "globe", "toolbox"]
+const NAV_ORDER := [Section.RECENT, Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD, Section.WEB, Section.MEDIA_SERVER, Section.TOOLBOX, Section.SETTINGS]
+const ToolCards := preload("res://scripts/toolbox/tool_cards.gd")
 var web_video := preload("res://scripts/web_video_panel.gd").new(self)
 var web_browser := preload("res://scripts/web_browser_panel.gd").new(self)
 const ServerBrowser := preload("res://scripts/media_server_browser.gd")
@@ -163,10 +166,12 @@ var _voice_revision := -1
 var _voice_drag := {}
 const ControlsPage := preload("res://scripts/controls_page.gd")
 var controls_page := ControlsPage.new(self)
-const SETTING_TABS := ["Video", "VR subtitles", "Background", "About", "Display", "General", "Controls"]
+var network_settings := preload("res://scripts/network_settings.gd").new(self)
+const SETTING_TABS := ["Video", "VR subtitles", "Background", "About", "Display", "General", "Controls", "Network"]
 const GENERAL_TAB := 5
-const SETTING_ORDER := [GENERAL_TAB, DISPLAY_TAB, VIDEO_TAB, CONTROLS_TAB, ABOUT_TAB]
+const SETTING_ORDER := [GENERAL_TAB, DISPLAY_TAB, VIDEO_TAB, CONTROLS_TAB, NETWORK_TAB, ABOUT_TAB]
 const CONTROLS_TAB := 6
+const NETWORK_TAB := 7
 const DISPLAY_TAB := 4
 const VIDEO_TAB := 0
 const SUBTITLES_TAB := 1
@@ -442,6 +447,7 @@ func set_compact(value: bool, restore_playback: bool = false) -> void:
 				cloud_search.set(key, stored.duplicate(true) if stored is Array or stored is Dictionary else stored)
 			_media_filter_location = _media_filter_scope()
 	compact = value
+	if compact and section == Section.TOOLBOX: section = Section.RECENT
 	if section == Section.MEDIA_SERVER: server_browser.forget_section()
 	_drag = {}; _fling = 0.0; _hover.clear()
 	file_actions.reset(); choices.reset(); controls_page.reset(); account_panel.close(); _editor = {}; cloud_accounts.mode = ""
@@ -626,6 +632,7 @@ func dismiss() -> void:
 	file_actions.return_from_settings(false)
 	if voice_manager.opened: voice_manager.close()
 	_voice_drag.clear()
+	network_settings.leave()
 	system_text_input.cancel()
 	_stop_audio_preview()
 	var cancel_audio := audio_import_mode
@@ -663,12 +670,15 @@ func _file_browsing_plain() -> bool:
 
 func _voice_sample_source(row: Dictionary) -> bool:
 	if scene_picker_mode:
+		if _picking_prop:
+			return row.get("kind", "") == "scene" and preload("res://scripts/scene_import/scene_props_library.gd").viewable(str(row.get("title", "")), str(row.get("uri", "")))
 		return row.get("kind", "") == "scene" and preload("res://scripts/scene_import/scene_import_library.gd").supported(str(row.get("title", "")), str(row.get("uri", "")))
 	return row.get("kind", "video") in ["video", "audio"]
 
-func begin_scene_picker() -> void:
+func begin_scene_picker(for_prop: bool = false) -> void:
 	if audio_import_mode or subtitle_picker_mode or image_picker_mode or voice_picker_mode: return
 	_capture_file_picker_context()
+	_picking_prop = for_prop
 	voice_picker_mode = true; scene_picker_mode = true; voice_manager.opened = false
 	_open_picker_location(SCENE_PICKER_SCOPE)
 	_start_file_picker()
@@ -810,6 +820,7 @@ func _restore_audio_import_context() -> void:
 	background_picker_mode = false
 	voice_picker_mode = false
 	scene_picker_mode = false
+	_picking_prop = false
 	_image_picker_dlna_retry.clear()
 	audio_selection.clear()
 	_cancel_cloud()
@@ -827,6 +838,7 @@ func _on_choice_changed(key: String, value: Variant) -> void:
 	if key == UiTheme.EDIT_CUSTOM: theme_editor.open(); return
 	if voice_manager.sample.choose(key, value): return
 	if controls_page.choose(key, value): return
+	if network_settings.choose(key, value): return
 	setting_changed.emit(key, value)
 
 func _ready() -> void:
@@ -1173,6 +1185,7 @@ func _process(delta: float) -> void:
 	web_video.tick()
 	web_browser.tick()
 	if release_notes.opened: return
+	if visible and section == Section.SETTINGS and tab == NETWORK_TAB: network_settings.tick()
 	if visible and subtitle_queue_open and section == Section.SETTINGS and tab == VIDEO_TAB and Time.get_ticks_msec() > _subtitle_queue_poll and not has_pointer_capture() and choices.opened.is_empty():
 		_subtitle_queue_poll = Time.get_ticks_msec() + 800
 		var queue: Dictionary = settings_provider.call().get("subtitle_defaults", {}).get("subtitle_tasks", {})
@@ -1430,7 +1443,7 @@ func _grid() -> bool:
 	if section == Section.MEDIA_SERVER: return server_browser.grid()
 	if section == Section.LOCAL and local_library.page(): return false
 	if browser_content(true): return view_mode == "grid"
-	return section != Section.SETTINGS
+	return section not in [Section.SETTINGS, Section.TOOLBOX]
 
 func browser_content(allow_modal: bool = false) -> bool:
 	if archives.browsing: return true
@@ -1570,6 +1583,12 @@ func _media_filter_scope() -> String:
 		Section.RECENT: return str([section,collections.home_tab if collections else 0])
 	return str(section)
 
+func _mobi_comic(row: Dictionary) -> bool:
+	if media_filter != 2 or not _file_browsing_plain() or archives.browsing: return false
+	if section not in [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD]: return false
+	if row.get("folder",false) or row.get("kind","") == "folder" or not row.has("uri"): return false
+	return str(row.get("title","")).get_extension().to_lower() == "mobi" or preload("res://scripts/media_uri.gd").filename(str(row.uri)).get_extension().to_lower() == "mobi"
+
 func _visible_media_row(row: Dictionary) -> bool:
 	# Favourite folders have their own filter; Books and Music list only books and songs.
 	if (row.get("folder", false) or row.get("kind") == "folder") and _favorite_folder_filter() and media_filter in [BOOK_FILTER, MUSIC_FILTER]: return false
@@ -1583,7 +1602,7 @@ func _visible_media_row(row: Dictionary) -> bool:
 	if section in [Section.SETTINGS, Section.MEDIA_SERVER]: return true
 	match media_filter:
 		1: return kind == "video"
-		2: return kind in ["image", "pdf"] or (kind == "archive" and not image_picker_mode)
+		2: return kind in ["image", "pdf"] or (kind == "archive" and not image_picker_mode) or _mobi_comic(row)
 		BOOK_FILTER: return kind in ["book", "pdf"]
 		MUSIC_FILTER: return kind == "audio"
 		MODEL_FILTER: return kind == "scene"
@@ -2765,10 +2784,8 @@ func _rebuild_rows() -> void:
 								rows.append({"title": I18n.t("Remove favorites password"), "icon": "unlock", "privacy_action": "disable"})
 					rows.append_array(_record_cleanup_rows())
 				rows.append_array(_diagnostic_rows(settings.get("diagnostic_log", {})))
-				# Slow cloud drive, SMB or DLNA: the internet line is the one stretch a web page can measure.
-				# Below "Report a problem": that row must stay where users asked for a log already look.
-				if web_browser.supported():
-					rows.append({"title": I18n.t("Test internet speed"), "icon": "globe", "speed_test": true, "tip": SPEED_TEST_TIP})
+			elif tab == NETWORK_TAB:
+				rows.append_array(network_settings.rows())
 			elif tab == DISPLAY_TAB:
 				var theme_row := UiTheme.row(settings.get(UiTheme.KEY, UiTheme.current))
 				theme_row.title = I18n.t(theme_row.title); rows.append(theme_row)
@@ -3025,7 +3042,7 @@ func _artwork_scope() -> String:
 ## file-type switch filters the same rows (making them was a third of its Quest 3 frame).
 var _folder_rows_memo := {}
 func _folder_rows(entries: Array, build: Callable) -> Array:
-	var key := str([section, _local_stack, _smb_server, _smb_path, _dlna_server, _dlna_stack, scene_picker_mode,
+	var key := str([section, _local_stack, _smb_server, _smb_path, _dlna_server, _dlna_stack, scene_picker_mode, _picking_prop,
 		subtitle_picker_mode, _artwork_location(), entries.size(), entries.hash()])
 	if _folder_rows_memo.get("key") != key or not is_same(_folder_rows_memo.get("entries"), entries):
 		_folder_rows_memo = {"key": key, "entries": entries, "rows": build.call(entries)}
@@ -3199,6 +3216,12 @@ func _storage_cache_rows() -> Array:
 	for category in CACHE_CATEGORIES:
 		entries.append(_cache_clear_row(category, str(CACHE_CATEGORIES[category])))
 	entries.append(_cache_clear_row("all", "Clear all caches"))
+	if PlatformMethods.supports(platform, "subtitle_storage_bytes") and _cache_usage is Vector2i:
+		var bytes := int(_cache_result.get("subtitle_bytes", 0))
+		if bytes != 0:
+			var armed := _confirm == "remove_subtitle_downloads"
+			entries.append({"title": I18n.t("Saved subtitles"), "detail": I18n.t("Stop playback and try again") if bytes < 0 else _bytes(bytes),
+				"icon": "check" if armed else "trash", "selected": armed, "remove_subtitle_downloads": true})
 	return entries
 
 func _cache_clear_row(category: String, title: String) -> Dictionary:
@@ -3244,11 +3267,13 @@ func _exit_tree() -> void:
 	system_text_input.cancel()
 	if _cache_task >= 0: WorkerThreadPool.wait_for_task_completion(_cache_task); _cache_task = -1
 
-func _read_cache_usage() -> Dictionary:
+func _read_cache_usage(clear_subtitles := false) -> Dictionary:
 	var directory := DirAccess.open("user://")
 	var usage := {"thumbnails": Thumbnails.usage(true), "posters": Vector2i.ZERO,
 		"photos": preload("res://scripts/photo_preview_cache.gd").disk_usage(), "reading": Vector2i.ZERO,
 		"free": directory.get_space_left() if directory else -1}
+	if is_instance_valid(platform) and PlatformMethods.supports(platform, "subtitle_storage_bytes"):
+		usage.subtitle_bytes = platform.subtitle_storage_bytes(clear_subtitles)
 	if is_instance_valid(platform) and PlatformMethods.supports(platform, "photo_cache_usage"):
 		var photo_usage: Variant = JSON.parse_string(str(platform.photo_cache_usage()))
 		if photo_usage is Dictionary:
@@ -3335,6 +3360,10 @@ func _activate(target: int) -> void:
 	if section == Section.CLOUD and cloud_search.action(target): return
 	if section == Section.CLOUD and cloud_accounts.action(target): return
 	if section == Section.MEDIA_SERVER and server_browser.action(target): return
+	if section == Section.TOOLBOX and target >= ToolCards.BASE and target < ToolCards.BASE + ToolCards.ITEMS.size():
+		if not compact and not archives.browsing and _file_browsing_plain():
+			tool_requested.emit(ToolCards.ITEMS[target - ToolCards.BASE].kind)
+		return
 	if not _row_target(target) and target != CLEAR_HISTORY:
 		_confirm = ""
 	if target == CLOSE:
@@ -3346,6 +3375,8 @@ func _activate(target: int) -> void:
 		app_actions.activate(QUIT_APP, "")
 	elif target >= NAV_BASE and target < NAV_BASE + NAV.size():
 		if target == NAV_BASE + Section.WEB and not Distribution.web_browser_enabled(): return
+		if target == NAV_BASE + Section.TOOLBOX and (compact or not _file_browsing_plain()): return
+		network_settings.leave()
 		_end_editor_input()
 		# Capture before shared navigation cleanup cancels requests and resets scroll.
 		if target != NAV_BASE + section: server_browser.leave_section()
@@ -3381,6 +3412,7 @@ func _activate(target: int) -> void:
 		_load_section()
 		refresh()
 	elif target >= TAB_BASE and target < TAB_BASE + SETTING_TABS.size():
+		network_settings.leave()
 		subtitle_queue_open = false
 		cloud_pagination.settings_expanded = false
 		_video_settings_expanded.clear()
@@ -3458,9 +3490,14 @@ func _choose(row: Dictionary) -> void:
 	if web_video.choose(row): return
 	if not bool(row.get("enabled", true)): return
 	if archives.browsing: archives.choose(row); return
+	if section == Section.SETTINGS and tab == NETWORK_TAB and network_settings.activate(row): return
 	if row.get("archive_password_book", false): archives.manage(); return
+	if _mobi_comic(row):
+		_save_folder_position(row)
+		archives.open(row, true)
+		return
 	var pdf_file := preload("res://scripts/pdf_pages.gd").named(str(row.get("uri", "")), str(row.get("title", "")))
-	var book_pdf: bool = pdf_file and not preload("res://scripts/pdf_pages.gd").komga(str(row.get("uri",""))) and _file_browsing_plain() and (media_filter == BOOK_FILTER or row.get("kind", "") == "book")
+	var book_pdf: bool = pdf_file and _file_browsing_plain() and (media_filter == BOOK_FILTER or (media_filter != 2 and row.get("kind", "") == "book"))
 	if not book_pdf and (not image_picker_mode or pdf_file) and not voice_picker_mode and not audio_import_mode and not subtitle_picker_mode and not row.get("folder", false) and row.get("kind", "") != "folder" and row.has("uri") and (row.get("kind", "") in ["archive", "pdf"] or archives.named(str(row.uri), str(row.get("title", "")))):
 		_save_folder_position(row); archives.open(row); return
 	_browse_return_restore = false
@@ -3656,6 +3693,14 @@ func _choose(row: Dictionary) -> void:
 		_restore_folder_key = _folder_key()
 		if experience_open(): _restore_folder_position()
 		refresh()
+	elif row.has("remove_subtitle_downloads"):
+		if _confirm != "remove_subtitle_downloads":
+			_confirm = "remove_subtitle_downloads"
+		elif _cache_task < 0:
+			_confirm = ""
+			_cache_usage = false
+			_cache_task = WorkerThreadPool.add_task(func(): _cache_result = _read_cache_usage(true))
+		refresh()
 	elif row.has("clear_cache"):
 		var category := str(row.clear_cache)
 		var confirmation := "clear_cache/" + category
@@ -3710,6 +3755,8 @@ func navigate_back() -> bool:
 		return true
 	if web_browser.library.back(): return true
 	if collections.active(): collections.close(); return true
+	if section == Section.SETTINGS and tab == NETWORK_TAB and _general_settings_expanded.has("proxy"):
+		_set_general_settings_group("proxy", false); refresh(); return true
 	if section == Section.SETTINGS and tab == GENERAL_TAB:
 		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
 		if file_actions.return_from_settings(): return true
@@ -3754,6 +3801,8 @@ func navigate_back() -> bool:
 		else: return false
 	elif not _crumbs().is_empty():
 		_go_back()
+	elif section == Section.TOOLBOX:
+		_activate(NAV_BASE + Section.RECENT)
 	elif section == Section.SETTINGS:
 		if file_actions.return_from_settings(): pass
 		elif _about_page != AboutPage.HOME:
@@ -4361,11 +4410,21 @@ func _draw() -> void:
 		var navigation: Array = _picker_sections() if not _file_browsing_plain() else NAV_ORDER
 		if not Distribution.web_browser_enabled(): navigation = navigation.filter(func(item): return item != Section.WEB)
 		var receive_toggle := not (image_picker_mode or voice_picker_mode or audio_import_mode or subtitle_picker_mode) and PlatformMethods.supports(platform, "dlna_receiver_enable")
-		var navigation_span := 0.70 if receive_toggle else 0.80
+		# Distribute every row between the same endpoints, including the pinned receiver.
+		var nav_top := 0.36
+		var nav_bottom := -0.49 if receive_toggle else -0.44
+		var nav_rows := navigation.size() + int(receive_toggle)
+		var nav_step := minf(0.13, (nav_top - nav_bottom) / maxf(1, nav_rows - 1))
+		var nav_height := minf(0.088 if receive_toggle else 0.11, nav_step - 0.01)
 		for position in navigation.size():
 			var i: int = navigation[position]
-			_nav_button(NAV_BASE + i, I18n.t(NAV[i]), NAV_ICONS[i], Vector2(0, 0.36 - position * minf(0.13, navigation_span / maxf(1, navigation.size() - 1))), i == section, "Beta" if i == Section.WEB else "", 0.088 if receive_toggle else 0.11)
-		if receive_toggle: CastPanel.draw_sidebar_toggle(self, cast_state, _side)
+			_nav_button(NAV_BASE + i, I18n.t(NAV[i]), NAV_ICONS[i], Vector2(0, nav_top - position * nav_step), i == section, "Beta" if i == Section.WEB else "", nav_height)
+		if receive_toggle:
+			var divider := _quad(Vector2(0.34, 0.0015), Vector3(0, nav_bottom + nav_step * 0.5, 0.004), UiTheme.color("divider"), 11)
+			_side.add_child(divider); _decorations.append(divider)
+			var title := _fit_title(I18n.t("Receive video"), "", 0.175, ceili(TEXT_BODY * CAPTION_GROW))
+			_nav_button(CastPanel.TOGGLE, title, "cast", Vector2(0, nav_bottom), false, "", nav_height)
+			CastPanel.draw_sidebar_toggle(self, cast_state, _buttons.back())
 	if not controls_page.active():
 		var footer_y := -0.80 if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.focused() else -0.65
 		if web_video.home.active(): footer_y = web_video.home.footer_y()
@@ -4393,6 +4452,11 @@ func _draw() -> void:
 		return
 	if not archives.browsing and not _editor.is_empty():
 		_draw_editor()
+		return
+	if section == Section.TOOLBOX and not archives.browsing:
+		ToolCards.draw(self)
+		_draw_storage_stop(Vector2(0.80, 0.46))
+		_update_highlights()
 		return
 	if (section == Section.MEDIA_SERVER and not archives.browsing):
 		server_browser.draw()
@@ -4509,6 +4573,8 @@ func _draw() -> void:
 			_button(BACK, "", Vector2(-0.48, -0.515), Vector2(0.09, 0.07), true, "previous")
 			_tips[BACK] = I18n.t("Back")
 		_button(RESTART_APP, I18n.t("Restart app"), Vector2(0.10, -0.515), Vector2(0.42, 0.07), true, "refresh")
+		if tab == NETWORK_TAB and network_settings.restart_required:
+			_buttons.back()["idle_title"] = I18n.t("Restart to apply")
 		app_actions.bind_button(RESTART_APP, "restart_app")
 		_button(QUIT_APP, I18n.t("Close app"), Vector2(0.59, -0.515), Vector2(0.42, 0.07), true, "close")
 		app_actions.bind_button(QUIT_APP, "quit_app")
@@ -4566,7 +4632,9 @@ func _draw() -> void:
 		_tips[CloudBrowseError.OPEN] = I18n.t("Error details")
 	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	line.modulate = UiTheme.color("danger") if has_cloud_error else MUTED
-	if file_actions.uncertain or file_actions.pending > 0:
+	if file_actions.copier.phase == "copy":
+		_button(FileActions.Copy.OPEN, I18n.t("Copying file"), Vector2(0.58, -0.59), Vector2(0.44, 0.06))
+	elif file_actions.uncertain or file_actions.pending > 0:
 		_button(FileActions.CHECK_STATUS, I18n.t(file_actions.pending_text()), Vector2(0.66, -0.59), Vector2(0.30, 0.06), file_actions.pending == 0, "refresh")
 	directory_music.draw_notice()
 	path_menu.draw_popup()
@@ -4631,7 +4699,7 @@ func _set_thumbnail_reading(reading: bool) -> void:
 
 func _header_title() -> String:
 	if archives.browsing: return " / ".join(archives.crumbs())
-	if scene_picker_mode: return I18n.t("Choose scene file")
+	if scene_picker_mode: return I18n.t("3D model" if _picking_prop else "Choose scene file")
 	if voice_picker_mode: return I18n.t("Choose audio or video")
 	if image_picker_mode: return I18n.t("Choose panorama images" if background_picker_mode else "Choose image")
 	if audio_import_mode: return I18n.t("Import audio")
@@ -4732,9 +4800,9 @@ func _draw_row(i: int) -> void:
 		if row.has("choices") or row.get("slider", false) or row.has("button_label"):
 			_setting_field(row, Vector2(0.17, row_top - k * _pitch()), ROW_BASE + k)
 			return
+		var editing: bool = (row.get("web_video", "") == "edit" and system_text_input.active("web_video")) or row.get("proxy_editing", false)
 		_row_button(ROW_BASE + k, str(row.title), "" if row.get("about_info", false) else str(row.get("detail", "")), str(row.get("icon", "video")),
-			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB,
-			row.get("web_video", "") == "edit" and system_text_input.active("web_video"))
+			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB or row.has("proxy_field"), editing)
 		local_library.decorate_row(row, _buttons.back())
 		if row.has("tip"): _tips[ROW_BASE + k] = I18n.t(str(row.tip))
 		if not bool(row.get("enabled", true)):
@@ -5015,7 +5083,7 @@ const DIAGNOSTIC_NOTE_LIMIT := 200
 var _note_refresh_queued := false
 ## Set while the browser opens for something that needs the line to itself (the speed test).
 var browser_pauses_video := false
-const SPEED_TEST_TIP := "Opens a speed test in the browser. It measures the headset's internet line, not a cloud drive's own limit or a home server. During playback, the video's Info page shows what the source delivers."
+const SPEED_TEST_TIP := "Tests the browser’s current connection. For the actual read speed from a media source, see Info during playback."
 const DIAGNOSTIC_CRASH_HINT := "After a crash, the next launch saves a report to Download/Thru3D/logs. Saved and uploaded logs include it either way."
 const DIAGNOSTIC_COMPACT_HINT :="Frame-rate lines every 10 s and whenever playback struggles; warnings and errors all kept"
 func _diagnostic_rows(state: Dictionary) -> Array:
@@ -5113,6 +5181,12 @@ func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 	var scale_row := _choice_row("Render scale", "display_quality", int(settings.get("display_quality", Quality.DEFAULT)),
 		quality_choices, true, "Restart to apply" if settings.get("display_quality_pending", false) else "")
 	scale_row.info = Quality.SCALE_INFO; entries.append(scale_row)
+	entries.append({"title": I18n.t("Dynamic resolution"), "key": "dynamic_resolution",
+		"switch": true, "value": bool(settings.get("dynamic_resolution", true)), "choices": [],
+		"hint": "Dynamic resolution", "info": Quality.DYNAMIC_RESOLUTION_INFO})
+	entries.append({"title": I18n.t("Fixed foveated rendering"), "key": "scene_foveation",
+		"switch": true, "value": bool(settings.get("scene_foveation", true)), "choices": [],
+		"hint": "Fixed foveated rendering", "info": Quality.SCENE_FOVEATION_INFO})
 	if settings.get("qiyu_sharp_supported", false):
 		var sharp: bool = settings.get("qiyu_sharp", false)
 		var sharp_row := _choice_row("Sharp display", "qiyu_sharp", sharp, [{"value": false, "label": "Off"}, {"value": true, "label": "On"}], false,
@@ -5306,11 +5380,23 @@ func _subtitle_group_rows(settings: Dictionary, group: String) -> Array[Dictiona
 	var result: Array[Dictionary] = []
 	var defaults: Dictionary = settings.get("subtitle_defaults", {})
 	if group == "listening":
-		result.append(_choice_row("Original language", "listening_source", defaults.get("listening_source", "ja"), [{"value": "ja", "label": "Japanese"}, {"value": "zh", "label": "Chinese"}, {"value": "en", "label": "English"}]))
+		const Live := preload("res://scripts/live_interpretation.gd")
+		var backend := str(defaults.get("listening_model", Live.BUILTIN))
+		if defaults.get("listening_model_available", false):
+			result.append(_choice_row(Live.model_title(defaults), "listening_model", backend, Live.model_choices(defaults)))
+			if backend == Live.BUILTIN and defaults.get("listening_model_files", false) and defaults.get("listening_model_action", "") in ["", "failed", "remove_failed"] and not defaults.get("sense_in_use", false):
+				result.append({"title": I18n.t("Remove SenseVoice"), "icon": "trash", "setting": ["listening_model", "remove"]})
+		var source := Live.source_field(defaults)
+		result.append(_choice_row(source.title, source.key, source.value, source.choices))
 		var translation := _choice_row("Translation", "listening_target", defaults.get("listening_target", ""), [{"value": "", "label": "No translation"}] + preload("res://scripts/comic_translation_protocol.gd").target_choices())
 		translation.info = "Recognized text is sent to Microsoft"; result.append(translation)
 		result.append(_choice_row("Pre-generate", "subtitle_task_mode", defaults.get("subtitle_task_mode", "original"), [{"value": "original", "label": "Original subtitles"}, {"value": "translated", "label": "Original and translation"}]))
 		result.append(_choice_row("Background processing", "subtitle_task_policy", defaults.get("subtitle_task_policy", "playback"), [{"value": "playback", "label": "Playback first"}, {"value": "idle", "label": "Only while idle"}]))
+		if defaults.get("listening_model_available", false) and defaults.get("listening_pack_action", "").is_empty() and defaults.get("listening_model_action", "").is_empty():
+			for code in defaults.get("listening_pack_files", []):
+				if backend == Live.BUILTIN and source.value == code: continue
+				if code in defaults.get("listening_packs_in_use", []): continue
+				result.append({"title": I18n.t("Remove") + " · Moonshine · " + Live.language_name(code), "icon":"trash", "setting":["listening_pack_remove", code]})
 		# The task manager closes the section, matching the player column.
 		result.append({"title": I18n.t("Subtitle pre-generation tasks"), "icon": "subtitle", "subtitle_queue": true})
 		return result
@@ -5822,6 +5908,9 @@ func _activate_hit(hit: Dictionary) -> void:
 	if int(hit.target) == SCROLLBAR:
 		_scroll_to_bar(float(hit.point.y))
 	else:
+		if int(hit.target) in [RESTART_APP, QUIT_APP] and system_text_input.context.begins_with("proxy_"):
+			network_settings.finish_edit()
+			refresh()
 		super(hit)
 
 func move_focus(direction: int) -> void:

@@ -155,6 +155,17 @@ func _initialize() -> void:
 	check(Model.halo_margin(0.0) >= Model.HALO_MARGIN_LIMITS.x and Model.halo_margin(1.0) <= Model.HALO_MARGIN_LIMITS.y
 		and Model.halo_margin(0.0) < Model.halo_margin(0.5) and Model.halo_margin(0.5) < Model.halo_margin(1.0), "The mesh grows with the reach")
 	var edge := Model.halo_profile(0.5)
+	check(is_equal_approx(edge.y,(tight.y+wide.y)*.5) and Model.halo_profile(.35).y>tight.y*2, "Range widens from the first steps")
+	var profile := Model.halo_profile(Model.DEFAULT_REACH)
+	check(profile.y * profile.x * Model.halo_strength(Model.DEFAULT_BRIGHTNESS) > .30, "Default spread reaches the original broad glow")
+	var ext := preload("res://scripts/screen_extension.gd")
+	var black := _image(Color.BLACK)
+	check(ext.picture_inset(black)==Vector2.ZERO,"Black frame has no inferred crop")
+	black.fill_rect(Rect2i(0,3,w,h-6),Color.WHITE)
+	var inset := ext.picture_inset(black)
+	check(inset.x==0 and inset.y>3.0/h and inset.y<4.0/h, "Sample the picture inside letterbox bars")
+	black.fill_rect(Rect2i(0,0,w,3),Color.WHITE)
+	check(ext.picture_inset(black)==Vector2.ZERO,"Asymmetric dark content stays visible")
 	var far := Model.halo_margin(0.5)
 	check(absf(edge.x / pow(1.0 + pow(far / edge.y, Model.HALO_POWER), 1.0 / Model.HALO_POWER) - Model.HALO_CUTOFF) < 0.001, "The mesh ends where the glow meets the cutoff")
 

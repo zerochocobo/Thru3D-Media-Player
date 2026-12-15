@@ -19,20 +19,10 @@ static func background(menu: Node3D, size: Vector2, y: float) -> void:
 	var panel: MeshInstance3D = menu._quad(size, Vector3(0, y, 0.001), menu.PANEL, 10)
 	menu.add_child(panel); menu._decorations.append(panel); menu._block_rays(panel, size)
 
-## A fixed footer in the existing navigation bounds; the whole row is one ray target.
-static func draw_sidebar_toggle(menu: Node3D, state: Dictionary, parent: Node3D) -> void:
+## Add the switch to the library's last row without creating a separate ray target.
+static func draw_sidebar_toggle(menu: Node3D, state: Dictionary, button: Dictionary) -> void:
 	var receiving: bool = state.get("enabled", false)
-	var divider: MeshInstance3D = menu._quad(Vector2(0.34, 0.0015), Vector3(0, -0.41, 0.004), menu.UiTheme.color("divider"), 11)
-	parent.add_child(divider); menu._decorations.append(divider)
-	menu._button(TOGGLE, menu._fit_title(I18n.t("Receive video"), "", 0.183, menu.TEXT_BODY), Vector2(0, -0.49), Vector2(0.36, 0.09), true, "", false, parent)
-	var button: Dictionary = menu._buttons.back()
-	button.base_color = Color(menu.TILE, 0.0)
 	button.node.material_override.set_shader_parameter("surface_color", button.base_color)
-	menu._side_pill(button)
-	var label: Label3D = button.node.get_child(0)
-	label.position.x = -0.092
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	menu._icon("cast", Vector3(-0.135, 0, 0.004), 0.045, button.foreground, button.node)
 	var track: MeshInstance3D = menu._quad(Vector2(0.056, 0.029), Vector3(0.135, 0, 0.004), menu.SELECTED if receiving else menu.MUTED, 12)
 	track.material_override.set_shader_parameter("corner_radius", 0.0145)
 	button.node.add_child(track)

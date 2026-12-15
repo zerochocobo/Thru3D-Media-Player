@@ -129,9 +129,10 @@ func observe_sentences(sentences: Array, source_language: String, target_languag
 	source = source_language; target = target_language
 	var next := []
 	for sentence: Dictionary in sentences:
-		var text := Protocol.normalize(str(sentence.get("text", "")), source)
-		if text.is_empty() or text.length() > 1000 or source == target: continue
-		next.append({"text": text, "source": source, "target": target, "key": Protocol.cache_key(text, source, target)})
+		var lang := Protocol.cue_language(sentence, source)
+		var text := Protocol.normalize(str(sentence.get("text", "")), lang)
+		if text.is_empty() or text.length() > 1000 or lang == target: continue
+		next.append({"text": text, "source": lang, "target": target, "key": Protocol.cache_key(text, lang, target)})
 		if next.size() >= 64: break
 	var signature := str(next).sha256_text()
 	if signature == _signature: return

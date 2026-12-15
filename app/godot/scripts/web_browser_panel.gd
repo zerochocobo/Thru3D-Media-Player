@@ -10,6 +10,14 @@ var _effects_active := false
 func person_passthrough_active() -> bool:
 	return active() and windows.values().any(func(window): return window.visible and window.depth.matte and not window.selecting and not start_page.active(window.window_id))
 
+## Opening the scene picker hides the windows but keeps their tabs and mattes.
+func style_cutout() -> bool:
+	if not scene_suspended: return person_passthrough_active()
+	for id in live_window_ids():
+		var window: Node = windows.get(id)
+		if window and window.page_input_blocked() and not window_state(id).get("start_page", false): return true
+	return false
+
 func sync_effects() -> void:
 	var current := person_passthrough_active()
 	if current != _effects_active:
@@ -300,7 +308,7 @@ func _release_orphan_windows() -> void:
 static func default_clarity(low: bool) -> String: return "low" if low else "high"
 ## Headset-specific default before a saved choice: QIYU A091 "high"; the community VR700
 ## runtime (Dream Pro, A7-B) "medium", since it composites at 80% of the panel and "low" blurs pages
-## (GYZHJ2X4, 2026-12-01). "" falls back to default_clarity().
+## (2026-12-01). "" falls back to default_clarity().
 static func vendor_clarity(qiyu_runtime: bool, vr700: bool) -> String:
 	return "high" if qiyu_runtime else ("medium" if vr700 else "")
 

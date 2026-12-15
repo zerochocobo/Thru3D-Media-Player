@@ -75,6 +75,7 @@ internal class ListeningController(private val context: ()->Context?,private val
     private var identityLanguage=""
     private var cacheMedia=""
     private var cacheLanguage=""
+    private var cacheBackend=""
     private var cacheTrack=-1
     private var cachePlaylist=-1
     @Volatile private var readerEpoch=-1L
@@ -91,6 +92,12 @@ internal class ListeningController(private val context: ()->Context?,private val
     fun configure(value: String): Boolean {
         val next=runCatching {ListeningPolicy.Config.parse(value)}.getOrNull() ?: return false
         synchronized(lock){if(closed)return false;if(config==next)return true
+            if(config.backend!=next.backend || config.language!=next.language){
+                // Detach before publish: the old film may already be 100% complete.
+                val old=cueCache
+                cueCache=null;cacheLoaded=false;verifiedBytes=0;modelBytes=0
+                worker.execute { old?.flush(true);releaseEngine() }
+            }
             config=next;invalidate();identity="";failure=false;phase=if(next.enabled)"models" else "idle";through=position;state=if(next.enabled)"preparing" else "off";publish()
             if(!next.enabled)worker.execute {if(synchronized(lock){!config.enabled&&!busy})unload()}
         }
@@ -114,7 +121,7 @@ internal class ListeningController(private val context: ()->Context?,private val
         if(reason!="start")runCatching{Log.i("ListeningController","restart=$reason ahead=${"%.1f".format(java.util.Locale.ROOT,through-position)} late_clocks=$lateClocks")}
     }
     private fun fail(reason: String){invalidate();failure=true;state=reason;publish();playbackChanged()}
-    private fun publish(){report=JSONObject().put("epoch",epoch).put("state",state).put("buffered",buffered)
+    private fun publish(){report=JSONObject().put("request",config.request).put("backend",config.backend).put("language",config.language).put("epoch",epoch).put("state",state).put("buffered",buffered)
         .put("read_ms",readMs).put("inference_ms",inferenceMs).put("audio_spans",audioSpanCount)
         .put("phase",phase).put("model_progress",ListeningPolicy.percent(verifiedBytes.toDouble(),modelBytes.toDouble()))
         .put("model_loads",modelLoads).put("model_instance",engine)
@@ -176,12 +183,12 @@ internal class ListeningController(private val context: ()->Context?,private val
         // An ephemeral cast intentionally has no shared cache identity. Its
         // absence must not erase finalized ASR cues before every publish().
         val cacheChanged=if(config.media.isEmpty())cueCache!=null else
-            cueCache?.revoked==true || cacheMedia!=config.media || cacheLanguage!=config.language || cacheTrack!=track || cachePlaylist!=current.playlist || cueCache?.persistent!=config.persist
+            cueCache?.revoked==true || cacheMedia!=config.media || cacheLanguage!=config.language || cacheBackend!=config.backend || cacheTrack!=track || cachePlaylist!=current.playlist || cueCache?.persistent!=config.persist
         if(cacheChanged){
             val previous=cueCache;cueCache=null;cacheLoaded=false;cues.clear()
             if(previous!=null&&!previous.revoked&&previous.persistent==config.persist)worker.execute{previous.flush(true)}
         }
-        val key="${current.handle}:$selected:$track:$seek:${current.playlist}:${config.language}:${config.target}:${config.lead}"
+        val key="${current.handle}:$selected:$track:$seek:${current.playlist}:${config.backend}:${config.language}:${config.target}:${config.lead}"
         // Fast seeks can settle on an earlier keyframe after the optimistic
         // target clock was published. Do not miss that speech or wait for an
         // anchor horizon which the current-position work limit cannot reach.
@@ -204,7 +211,7 @@ internal class ListeningController(private val context: ()->Context?,private val
         if(buffered&&preparing&&!config.translation){preparing=false;state="ready";playbackChanged()}
         if(!preparing)state=if(through<position+1&&!eof)"catching_up" else "ready"
         // A queued task for this film transcribes for both; say so instead of a stale stage.
-        val handedOff=cueCache!=null && ListeningWorkGate.delegated(config.media,config.language,track,current.playlist)
+        val handedOff=cueCache!=null && ListeningWorkGate.delegated(config.media,config.language,track,current.playlist,config.backend)
         if(handedOff)phase="task" else if(phase=="task")phase="idle"
         publish()
         if(!busy && handedOff){
@@ -220,23 +227,20 @@ internal class ListeningController(private val context: ()->Context?,private val
             phase=stage;workerSinceNs=System.nanoTime()
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                loadCueCache(requested,track,current.playlist)
+                loadCueCache(requested,track,current.playlist,token)
                 if(!synchronized(lock){!closed&&token==epoch})return@execute
                 synchronized(lock){through=maxOf(through,cueCache?.coveredEnd(position) ?: 0.0);if(cueCache?.analyzed(duration)==true)eof=true}
-                if(ListeningWorkGate.delegated(requested.media,requested.language,track,current.playlist)) { phase="task";releaseEngine();return@execute }
+                if(ListeningWorkGate.delegated(requested.media,requested.language,track,current.playlist,requested.backend)) { phase="task";releaseEngine();return@execute }
                 // Cached text already covers the horizon: no model work, so no stale "checking model" stage.
                 if(synchronized(lock){eof || through>=ListeningPolicy.workHorizon(anchor,position,preparing,speed,config.lead)}){phase="idle";return@execute}
-                if(engine==0L||modelLanguage!=requested.language){
+                val modelKey=requested.backend+":"+requested.language
+                if(engine==0L||modelLanguage!=modelKey){
                     releaseEngine();val app=context() ?: error("listening_unavailable")
-                    val manifest=app.assets.open("moonshine/model.json").bufferedReader().use {JSONObject(it.readText())}
-                        .getJSONObject("models").getJSONObject(requested.language)
-                    val directory=File(app.filesDir,"listening/${requested.language}")
-                    val files=manifest.getJSONObject("files");verifiedBytes=0;modelBytes=files.keys().asSequence().sumOf {files.getJSONObject(it).getLong("bytes")}
-                    NarrationModels.ensure(directory,files,{app.assets.open(manifest.getString("directory")+"/"+it)},
-                        {synchronized(lock){!closed&&epoch==token}}, {verifiedBytes+=it})
-                    stage="model_load";phase=stage
-                    val vad=if(ListeningPolicy.segmented(requested.language))NarrationAssets.prepareVad(app){synchronized(lock){!closed&&epoch==token}}.path else ""
-                    engine=synchronized(ListeningWorkGate.lock){ListeningNative.createAhead(directory.path,requested.language,vad)};check(engine>0);modelLoads++;modelLanguage=requested.language
+                    engine=ListeningModels.create(app,requested.backend,requested.language,
+                        {synchronized(lock){!closed&&epoch==token}},
+                        {stage="model_load";phase=stage},
+                        {done,total->verifiedBytes=done;modelBytes=total})
+                    modelLoads++;modelLanguage=modelKey
                 }
                 if(!synchronized(lock){!closed&&token==epoch})return@execute
                 stage="audio_open";phase=stage
@@ -290,11 +294,11 @@ internal class ListeningController(private val context: ()->Context?,private val
                     // A line still being spoken completes in a later step; only
                     // settled time counts as covered.
                     cueCache?.cover(coverFrom,result.optDouble("settled",if(eof)through else through-ListeningCueCache.SETTLE_SECONDS))
-                    if(eof)cueCache?.finish(end,duration,result.optDouble("audio_end",0.0).takeIf{it>0} ?: duration)
+                    if(eof)cueCache?.finish(end,duration,result.optDouble("audio_end",0.0).takeIf{it>0})
                 }}
             }catch(error: Throwable){
                 val upstream=if(stage in setOf("audio_open","recognition")) runCatching {audioFailure(audio.path)}.getOrNull() else null
-                synchronized(lock){if(!closed&&token==epoch){diagnose(stage,error);fail(ListeningPolicy.failureState(stage,upstream))}}
+                synchronized(lock){if(!closed&&token==epoch){diagnose(stage,error);fail(if(error.message=="model_missing")"model_missing" else ListeningPolicy.failureState(stage,upstream))}}
             }
             finally {
                 flushCueCache(eof)
@@ -309,12 +313,13 @@ internal class ListeningController(private val context: ()->Context?,private val
     }
     private fun releaseEngine(){val previous=engine;engine=0;readerEpoch=-1;modelLanguage="";if(previous>0)synchronized(ListeningWorkGate.lock){ListeningNative.destroy(previous)};activeInput=null}
     /** Worker thread: file IO outside the lock. */
-    private fun loadCueCache(requested: ListeningPolicy.Config,track: Int,playlist: Int){
+    private fun loadCueCache(requested: ListeningPolicy.Config,track: Int,playlist: Int,token: Long){
         val (seconds,current)=synchronized(lock){duration to cueCache}
-        if(identityLanguage!=requested.language){
+        val modelKey=requested.backend+":"+requested.language
+        if(identityLanguage!=modelKey){
             val app=context() ?: return
-            modelIdentity=ListeningCueCache.modelIdentity(app.assets.open("moonshine/model.json").bufferedReader().use{JSONObject(it.readText())},requested.language)
-            identityLanguage=requested.language
+            modelIdentity=ListeningModels.identity(app,requested.backend,requested.language)
+            identityLanguage=modelKey
         }
         if(requested.media.isEmpty()||seconds<=0||modelIdentity.isEmpty()){synchronized(lock){cueCache=null;cacheLoaded=false};return}
         val key=ListeningCueCache.key(requested.media,seconds,requested.language,modelIdentity,track,playlist)
@@ -322,7 +327,7 @@ internal class ListeningController(private val context: ()->Context?,private val
         flushCueCache(true)
         val directory=if(requested.persist)context()?.let {ListeningCueCache.directory(it.filesDir)} else null
         val loaded=ListeningCueCache.obtainFor(directory,requested.media,seconds,requested.language,modelIdentity,track,playlist,requested.network)
-        synchronized(lock){if(!closed){cueCache=loaded;cacheLoaded=true;cacheMedia=requested.media;cacheLanguage=requested.language;cacheTrack=track;cachePlaylist=playlist}}
+        synchronized(lock){if(!closed&&token==epoch){cueCache=loaded;cacheLoaded=true;cacheBackend=requested.backend;cacheMedia=requested.media;cacheLanguage=requested.language;cacheTrack=track;cachePlaylist=playlist}}
     }
     private fun flushCueCache(force: Boolean){
         synchronized(lock){cueCache}?.flush(force)

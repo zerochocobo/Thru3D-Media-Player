@@ -41,10 +41,32 @@ internal object LayerThumbnail {
         // Enough pixels for the crop to fill the output, never more than the source has.
         val scale = min(min(1.0, MAX_COPY.toDouble() / max(bufferWidth, bufferHeight)),
             max(outWidth / (crop[2] * width).toDouble(), outHeight / (crop[3] * height).toDouble()))
-        val copy = Bitmap.createBitmap(max(1, (bufferWidth * scale).roundToInt()), max(1, (bufferHeight * scale).roundToInt()),
-            Bitmap.Config.ARGB_8888)
         val id = results.reserve()
-        if (id == 0) { copy.recycle(); return 0 }
+        if (id == 0) return 0
+        val copyWidth = max(1, (bufferWidth * scale).roundToInt())
+        val copyHeight = max(1, (bufferHeight * scale).roundToInt())
+        // PixelCopy can do GPU work before returning. Keep that and bitmap creation off the
+        // frame loop for the film light's recurring 16x9 samples. Snapshots still start inline.
+        if (outWidth == 16 && outHeight == 9 && results === this.results && maxOutput != MAX_COPY) {
+            if (!handler.post {
+                    if (results.state(id) == "pending")
+                        startCopy(id, results, surface, copyWidth, copyHeight, rotation, crop, outWidth, outHeight)
+                }) {
+                results.cancel(id)
+                return 0
+            }
+        } else startCopy(id, results, surface, copyWidth, copyHeight, rotation, crop, outWidth, outHeight)
+        return id
+    }
+
+    private fun startCopy(id: Int, results: FrameCopyResults, surface: Surface, copyWidth: Int, copyHeight: Int,
+                          rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int) {
+        val copy = try {
+            Bitmap.createBitmap(copyWidth, copyHeight, Bitmap.Config.ARGB_8888)
+        } catch (failure: Throwable) {
+            results.complete(id, "failed:${failure.javaClass.simpleName}")
+            return
+        }
         try {
             PixelCopy.request(surface, copy, { result ->
                 val completed = try {
@@ -55,7 +77,6 @@ internal object LayerThumbnail {
         } catch (failure: Throwable) {
             copy.recycle(); results.complete(id, "failed:${failure.javaClass.simpleName}")
         }
-        return id
     }
 
     private fun crop(copy: Bitmap, rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int): ByteArray {

@@ -3,6 +3,9 @@ extends RefCounted
 ## beside the card that adds one. A press on a card puts a copy in front of the viewer. Drawn
 ## into the menu with the menu's own parts; the menu only branches here for this one view.
 const I18n := preload("res://scripts/i18n.gd")
+const PropsLibrary := preload("res://scripts/scene_import/scene_props_library.gd")
+const SceneLibrary := preload("res://scripts/scene_import/scene_import_library.gd")
+const Art := preload("res://scripts/scene_import/model_choice_art.gd")
 const COLUMNS := 4
 const ROWS := 2
 ## The first card of every page adds a thing.
@@ -22,6 +25,9 @@ const AS_PROP := 10146
 const AS_VIEW := 10147
 const ANIMATION := 10148
 const PLACE_POSE := 10149
+const DRAWING_MOVE := 10150
+const DRAWING_TAKE := 10151
+const LOCATES := 1500000
 const REMOVES := 700000
 const ENTERS := 800000
 const VIEWS := 1400000
@@ -56,9 +62,15 @@ static func height(menu: Node) -> float:
 
 ## What is being drawn here: "1340K triangles in all (scene 380K + items 960K)".
 static func load_text(drawn: Dictionary) -> String:
-	var text := I18n.t("%s triangles in all") % count(int(drawn.get("total", 0)))
-	if int(drawn.get("scene", 0)) > 0: text += I18n.t(" (") + I18n.t("scene %s + items %s") % [count(int(drawn.scene)), count(int(drawn.get("items", 0)))] + I18n.t(")")
+	var total := int(drawn.get("total", 0))
+	var splats := int(drawn.get("splats", 0))
+	var text := I18n.t("%s triangles in all") % count(total) if total > 0 else ""
+	if splats > 0: text += (" · " if not text.is_empty() else "") + I18n.t("%s splats") % _splat_count(splats)
+	elif int(drawn.get("scene", 0)) > 0: text += I18n.t(" (") + I18n.t("scene %s + items %s") % [count(int(drawn.scene)), count(int(drawn.get("items", 0)))] + I18n.t(")")
 	return text
+
+static func _splat_count(amount: int) -> String:
+	return "%.0fK" % (amount / 1000.0) if amount >= 1000 else str(amount)
 
 static func over_text(drawn: Dictionary) -> String:
 	return I18n.t("Over the smooth-playback limit (%s) by %s: playback may drop frames") % [count(int(drawn.get("smooth", 0))), count(int(drawn.get("over", 0)))]
@@ -80,7 +92,8 @@ static func draw(menu: Node) -> void:
 	var top: float = menu._top
 	var y := top - 0.235
 	if available:
-		menu._left(I18n.t("%d placed here") % int(decor.get("out", 0)) + (" · " + load_text(drawn) if int(drawn.get("total", 0)) > 0 else ""), Vector2(menu.LEFT, y), menu.TEXT_BODY, 0.84, menu.MUTED)
+		var load_line := load_text(drawn)
+		menu._left(I18n.t("%d placed here") % int(decor.get("out", 0)) + (" · " + load_line if not load_line.is_empty() else ""), Vector2(menu.LEFT, y), menu.TEXT_BODY, 0.84, menu.MUTED)
 		if int(drawn.get("over", 0)) > 0:
 			warn(menu, over_text(drawn), y - 0.068)
 			top -= WARNING
@@ -99,7 +112,7 @@ static func draw(menu: Node) -> void:
 	var add_layout: Dictionary = menu._card_layout(menu.SCENE_CARD)
 	menu._icon("plus", Vector3(0, add_layout.image_y, 0.007), 0.06, menu.MUTED, add_card)
 	menu._left(I18n.t("Add"), add_layout.caption, menu.TEXT_AUX, add_layout.caption_width, menu.MUTED if busy else menu.UiTheme.color("label"), add_card)
-	menu._tips[ADD] = I18n.t("3D model") + " · " + I18n.t("Picture")
+	menu._tips[ADD] = I18n.t("3D model") + " · " + I18n.t("Gaussian splat") + " · " + I18n.t("Picture")
 	for index in range(menu.page * PER_PAGE, mini(rows.size(), menu.page * PER_PAGE + PER_PAGE)):
 		var card: Dictionary = rows[index].duplicate()
 		menu._cards.append(card)
@@ -156,9 +169,58 @@ static func draw_animation(menu: Node) -> void:
 	menu.choices.field(null, {"key": "decor_animation", "value": chosen.animation, "choices": actions,
 		"dropdown": true, "rows": 5, "width": FIELD_WIDTH}, Vector2(0.34, FIELD_Y), FIELD_WIDTH, 0.07)
 
+static func draw_drawing(menu: Node) -> void:
+	var rows: Array = state(menu).get("drawings", [])
+	var options := []
+	var title := ""
+	for row in rows:
+		options.append({"label": row.title, "literal": true, "value": row.instance})
+		if row.instance == menu.drawing_instance: title = str(row.title)
+	if menu.modal == "drawing_move":
+		menu._left(title, Vector2(menu.LEFT, .06), menu.TEXT_BODY)
+		menu._left(I18n.t("Move this copy in front of you?"), Vector2(menu.LEFT, -.02), menu.TEXT_BODY)
+		menu._button(menu.BACK, I18n.t("Cancel"), Vector2(.16, -.15), Vector2(.30, .075))
+		menu._button(menu.CONFIRM, I18n.t("Move"), Vector2(.51, -.15), Vector2(.30, .075), true, "", true)
+		return
+	if rows.size() > 1:
+		menu.choices.field(null, {"key": "drawing_instance", "value": menu.drawing_instance, "choices": options,
+			"dropdown": true, "rows": 5, "width": 1.28}, Vector2(0, .126), 1.28, .08)
+	else: menu._left(title, Vector2(menu.LEFT, .126), menu.TEXT_BODY)
+	var compass: Dictionary = menu.drawing_compass
+	compass.distance = menu._label("", Vector3(-.41, -.03, .009), menu.TEXT_TITLE)
+	compass.yaw = menu._label("", Vector3(.05, -.03, .009), menu.TEXT_TITLE)
+	compass.pitch = menu._label("", Vector3(.47, -.03, .009), menu.TEXT_TITLE)
+	compass.horizontal = menu._icon("next", Vector3(-.08, -.03, .009), .067, menu.ACCENT)
+	compass.vertical = menu._icon("arrow_up", Vector3(.34, -.03, .009), .067, menu.ACCENT)
+	update_compass(menu)
+	var unlocked: bool = not menu._state.get("scene_locked", false)
+	menu._button(DRAWING_TAKE, I18n.t("Put away"), Vector2(-.33, -.21), Vector2(.61, .08), unlocked)
+	menu._button(DRAWING_MOVE, I18n.t("Bring closer"), Vector2(.33, -.21), Vector2(.61, .08), unlocked)
+
+static func update_compass(menu: Node) -> void:
+	var compass: Dictionary = menu.drawing_compass
+	if compass.is_empty() or not is_instance_valid(menu.scene_decor): return
+	var angles: Dictionary = menu.scene_decor.locate_drawing(menu.drawing_instance)
+	if angles.is_empty(): return
+	var distance := "%.2f m" % angles.distance
+	var yaw := "%d°" % absi(roundi(angles.yaw))
+	var pitch := "%d°" % absi(roundi(angles.pitch))
+	var horizontal := PI if angles.yaw < 0 else 0.0
+	var vertical := PI if angles.pitch < 0 else 0.0
+	var reading := [distance, yaw, pitch, horizontal, vertical]
+	if compass.get("reading") == reading: return
+	compass.reading = reading
+	compass.distance.text = distance
+	compass.yaw.text = yaw
+	compass.pitch.text = pitch
+	compass.horizontal.rotation.z = horizontal
+	compass.vertical.rotation.z = vertical
+	menu.composition_nodes_changed.emit([compass.distance, compass.yaw, compass.pitch, compass.horizontal, compass.vertical])
+
 static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, available: bool, decor: Dictionary) -> void:
 	var size: Vector2 = menu.SCENE_CARD
-	var model := str(card.get("kind", "")) == "model"
+	var gaussian := str(card.get("kind", "")) == "gaussian"
+	var model := gaussian or str(card.get("kind", "")) == "model"
 	menu._button(menu.CARD + index, "", point, size, available)
 	var node: Node3D = menu._buttons.back().node
 	var layout: Dictionary = menu._card_layout(size)
@@ -180,6 +242,7 @@ static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, avai
 	var placed := int(card.get("placed", 0))
 	# How heavy a model is, once it has been read; then how many of it stand here.
 	var marks: Array = []
+	if gaussian: marks.append(I18n.t("%s splats") % _splat_count(int(card.splats)) if int(card.get("splats", 0)) > 0 else "3DGS")
 	if int(card.get("triangles", 0)) > 0: marks.append(count(int(card.triangles)))
 	if placed > 0: marks.append("×%d" % placed)
 	var text := " ".join(PackedStringArray(marks))
@@ -188,12 +251,23 @@ static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, avai
 	var chip: MeshInstance3D = menu._quad(Vector2(width, 0.042), centre, menu.PANEL, 14)
 	chip.material_override.set_shader_parameter("corner_radius", 0.008)
 	node.add_child(chip)
-	menu._icon("cube" if model else "image", centre + Vector3(-width * 0.5 + 0.025 if not text.is_empty() else 0.0, 0, 0.003), 0.026, menu.UiTheme.color("label"), node).material_override.render_priority = 16
+	var drawing: bool = card.get("drawing", false)
+	menu._icon("tool_doodle" if drawing else "cube" if model else "image", centre + Vector3(-width * 0.5 + 0.025 if not text.is_empty() else 0.0, 0, 0.003), 0.026, menu.UiTheme.color("label"), node).material_override.render_priority = 16
 	if not text.is_empty(): menu._label(text, centre + Vector3(0.015, 0, 0.003), 14, node).render_priority = 16
-	menu._tips[menu.CARD + index] = str(card.title) + " · " + I18n.t("3D model" if model else "Picture") + " · " + I18n.t("Press to place it in front of you" if available else "Decoration is not available in this scene")
+	var kind := "Gaussian splat" if gaussian else "3D model" if model else "Picture"
+	menu._tips[menu.CARD + index] = str(card.title) + " · " + I18n.t(kind) + " · " + I18n.t("Press to place it in front of you" if available else "Decoration is not available in this scene")
+	if drawing and available and decor.get("drawings", []).any(func(row): return row.id == card.id):
+		menu._round(LOCATES + index, "recenter", point + Vector2(.112, .067), .063, true, false, I18n.t("Locate"))
+		var locator: MeshInstance3D = menu._buttons.back().node
+		locator.position.z = .017
+		locator.material_override.render_priority = 14
+		for child in locator.get_children():
+			if child is MeshInstance3D: child.material_override.render_priority = 15
 	var actions: Array = [[REMOVES + index, "trash", 0.125, "Remove"]]
-	if model and decor.get("scenes", false): actions.append([ENTERS + index, "entry_point", 0.065, "Open as a scene"])
-	if model and decor.get("viewer", false): actions.append([VIEWS + index, "zoom", 0.005, "Open in the model viewer"])
+	if model and (not gaussian or SceneLibrary.GAUSSIAN_SCENES) and decor.get("scenes", false):
+		actions.append([ENTERS + index, "entry_point", 0.065, "Open as a scene"])
+	if model and decor.get("viewer", false):
+		actions.append([VIEWS + index, "zoom", 0.065 if actions.size() == 1 else 0.005, "Open in the model viewer"])
 	for action in actions:
 		var at := point + Vector2(float(action[2]), -0.094)
 		menu._glyph(int(action[0]), str(action[1]), at, 0.047, true, I18n.t(str(action[3])))
@@ -208,18 +282,21 @@ static func _card(menu: Node, card: Dictionary, index: int, point: Vector2, avai
 static func draw_add(menu: Node) -> void:
 	var decor := state(menu)
 	var free: bool = not decor.get("busy", false)
-	for option in [[ADD_MODEL, "cube", "3D model", "GLB · FBX · " + I18n.t("Smooth up to %s triangles") % count(int(decor.get("smooth_limit", 1000000))), -0.345],
+	for option in [[ADD_MODEL, "cube", "3D model", "GLB · FBX · PLY · SOG · SPZ · SPLAT", -0.345],
 			[ADD_IMAGE, "image", "Image", "JPG · PNG · WebP", 0.345]]:
 		menu._button(option[0], "", Vector2(option[4], menu._top - 0.30), Vector2(0.65, 0.22), free)
 		var node: Node3D = menu._buttons.back().node
 		# What can be brought in is written on the button, not kept for a tip.
 		menu._icon(option[1], Vector3(0, 0.05, 0.007), 0.07, menu.UiTheme.color("label") if free else menu.MUTED, node)
-		menu._label(I18n.t(option[2]), Vector3(0, -0.025, 0.009), menu.TEXT_BODY, node).modulate = menu.UiTheme.color("label") if free else menu.MUTED
+		var label := I18n.t(option[2]) + (" · " + I18n.t("Gaussian splat") if option[0] == ADD_MODEL else "")
+		menu._label(label, Vector3(0, -0.025, 0.009), menu.TEXT_BODY, node).modulate = menu.UiTheme.color("label") if free else menu.MUTED
 		menu._label(str(option[3]), Vector3(0, -0.07, 0.009), menu.TEXT_BODY - 3, node).modulate = menu.MUTED
-	menu._left(I18n.t("Models can be downloaded from sites such as sketchfab.com (GLB format)"), Vector2(menu.LEFT, menu._top - 0.47), menu.TEXT_BODY, 1.30, menu.MUTED)
+	menu._left(I18n.t("Smooth up to %s triangles") % count(int(decor.get("smooth_limit", 1000000))), Vector2(menu.LEFT, menu._top - 0.465), menu.TEXT_BODY, 1.30, menu.MUTED)
+	menu._left(I18n.t("Models can be downloaded from sites such as sketchfab.com (GLB format)"), Vector2(menu.LEFT, menu._top - 0.525), menu.TEXT_BODY, 1.30, menu.MUTED)
 
 ## A count of triangles the way the menus write large numbers.
 static func count(triangles: int) -> String:
+	if triangles < 5000: return str(triangles)
 	return I18n.t("%d0K") % roundi(triangles / 10000.0)
 
 ## Something asked for could not be done: what it was and why, until the viewer has read it.
@@ -238,32 +315,78 @@ static func draw_notice(menu: Node) -> void:
 		y -= 0.06
 	menu._button(menu.BACK, I18n.t("Got it"), Vector2(0.51, menu._bottom + 0.10), Vector2(0.30, 0.075))
 
-## A model file was pressed in the file browser: it can be the scene, or a thing in the scene on show.
+## Opening a file leaves the room intact by default. Keep its centre ray on
+## the viewer, with the two operations that change the room below it.
+static func can_view(file: Dictionary) -> bool:
+	return PropsLibrary.viewable(str(file.get("title", "")), str(file.get("uri", "")))
+
+static func file_header(menu: Node, y: float) -> void:
+	var file: Dictionary = menu.model_file
+	var title := str(file.get("title", "")).replace("\n", " ").replace("\r", " ").strip_edges()
+	var ext := PropsLibrary._extension(title, str(file.get("uri", "")))
+	var name := title.get_basename() if not title.get_extension().is_empty() else title
+	if name.is_empty(): name = I18n.t("3D model")
+	var bytes := int(file.get("bytes", -1))
+	var details := ext.to_upper()
+	if bytes > 0: details += ("  ·  " if not details.is_empty() else "") + String.humanize_size(bytes)
+	var metadata: Label3D = menu._label(details, Vector3(.545, y, .009), menu.TEXT_AUX)
+	metadata.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	metadata.modulate = menu.MUTED
+	var width: float = .99 - menu.text_width(details, menu.TEXT_AUX)
+	menu._left(name, Vector2(-.54, y), menu.TEXT_PAGE_TITLE, width).font = menu.ui_bold_font()
+
 static func draw_model_file(menu: Node) -> void:
 	var decor := state(menu)
-	var file: Dictionary = menu.model_file
 	var scenes: Dictionary = menu._scene_state()
-	var as_scene: bool = is_instance_valid(menu.scene_import) and not scenes.get("busy", false) and str(scenes.get("pending", "")).is_empty()
-	var holdable := preload("res://scripts/scene_import/scene_props_library.gd").kind_of(str(file.get("title", "")), str(file.get("uri", ""))) == "model"
-	var as_prop: bool = holdable and decor.get("available", false) and not decor.get("busy", false)
-	var viewable: bool = holdable and decor.get("viewer", false)
-	menu._left(str(file.get("title", "")), Vector2(menu.LEFT, menu._top - 0.215), menu.TEXT_BODY, 1.30, menu.MUTED)
-	# Looking at it first: it changes nothing, wherever the viewer is.
-	for option in [[AS_VIEW, "zoom", "View it", "Look at it, turn it and measure it", -0.45, viewable],
-			[AS_SCENE, "entry_point", "Enter as a scene", "Walk around inside it", 0.0, as_scene],
-			[AS_PROP, "cube", "Place in this scene", "Hold it, turn it and resize it", 0.45, as_prop]]:
-		menu._button(option[0], "", Vector2(option[4], menu._top - 0.40), Vector2(0.43, 0.22), option[5])
-		var node: Node3D = menu._buttons.back().node
-		var ink: Color = menu.UiTheme.color("label") if option[5] else menu.MUTED
-		# What each choice does is written on it: a tip only shows on a button that can be pressed.
-		menu._icon(option[1], Vector3(0, 0.05, 0.007), 0.07, ink, node)
-		menu._label(I18n.t(option[2]), Vector3(0, -0.025, 0.009), menu.TEXT_BODY, node).modulate = ink
-		menu._label(I18n.t(option[3]), Vector3(0, -0.07, 0.009), menu.TEXT_BODY - 3, node).modulate = menu.MUTED
-	# Why the model cannot be placed here is said in the open, under the choices.
-	var why := ""
-	if not holdable: why = "Unity scene bundles cannot be placed"
-	elif not decor.get("available", false): why = str(decor.get("why", "Decoration is not available in this scene"))
-	if not why.is_empty(): menu._left(I18n.t(why), Vector2(menu.LEFT, menu._top - 0.56), menu.TEXT_BODY, 1.30, menu.UiTheme.color("danger").lerp(menu.UiTheme.color("label"), 0.35))
+	var file: Dictionary = menu.model_file
+	var as_scene := SceneLibrary.supported(str(file.get("title", "")), str(file.get("uri", "")))
+	var locked := bool(menu._state.get("scene_locked", false))
+	var enter: bool = not locked and is_instance_valid(menu.scene_import) and not scenes.get("busy", false) and str(scenes.get("pending", "")).is_empty()
+	var enter_hint := "Scene locked while in a room" if locked else "Loading…" if not enter else "Replaces your current surroundings"
+	if not can_view(file):
+		# A Unity bundle cannot be displayed in the viewer or placed.
+		if as_scene: _main_choice(menu, AS_SCENE, "Enter as a scene", "This file only opens as a scene" if enter else enter_hint, enter)
+		return
+	_main_choice(menu, AS_VIEW, "View model", "Rotate, zoom and measure without changing scenes", decor.get("viewer", false))
+	var place: bool = not locked and decor.get("available", false) and not decor.get("busy", false)
+	var place_hint := "Move and resize it as a decoration"
+	if locked: place_hint = "Scene locked while in a room"
+	elif not decor.get("available", false): place_hint = "Decoration is not available in this scene"
+	elif decor.get("busy", false): place_hint = "Loading…"
+	_secondary_choice(menu, AS_PROP, -.3425 if as_scene else 0.0, "Place in this scene", place_hint, Art.PLACE, place)
+	if as_scene: _secondary_choice(menu, AS_SCENE, .3425, "Enter as a scene", enter_hint, Art.ENTER, enter)
+
+static func _main_choice(menu: Node, target: int, title: String, hint: String, enabled: bool) -> void:
+	menu._button(target, "", Vector2(0, menu._top - .328), Vector2(1.34, .30), enabled, "", true)
+	var button: Dictionary = menu._buttons.back()
+	button.caption_grown = true
+	var node: MeshInstance3D = button.node
+	node.material_override.set_shader_parameter("corner_radius", .036)
+	var ink: Color = button.foreground if enabled else menu.MUTED
+	var size := Vector2(.49, .276) if target == AS_VIEW else Vector2(.242, .242)
+	Art.draw(menu, node, Art.VIEW if target == AS_VIEW else Art.ENTER, Vector2(-.405, 0), size, enabled)
+	var x := -.125
+	menu._left(I18n.t(title), Vector2(x, .045), 36, .60, ink, node).font = menu.ui_bold_font()
+	menu._left(I18n.t(hint), Vector2(x, -.032), 19, .60, Color(ink, .92), node)
+	if enabled:
+		var circle: MeshInstance3D = menu._quad(Vector2.ONE * .095, Vector3(.554, 0, .005), ink, 12)
+		circle.material_override.set_shader_parameter("corner_radius", .0475)
+		node.add_child(circle)
+		var arrow: MeshInstance3D = menu._icon("next", Vector3(.554, 0, .009), .064, menu.ACCENT, node)
+		arrow.material_override.render_priority = 13
+
+static func _secondary_choice(menu: Node, target: int, x: float, title: String, hint: String, art: String, enabled: bool) -> void:
+	menu._button(target, "", Vector2(x, menu._top - .602), Vector2(.655, .194), enabled)
+	var button: Dictionary = menu._buttons.back()
+	button.caption_grown = true
+	var node: MeshInstance3D = button.node
+	node.material_override.set_shader_parameter("corner_radius", .028)
+	Art.draw(menu, node, art, Vector2(-.226, 0), Vector2.ONE * .146, enabled)
+	var ink: Color = button.foreground if enabled else menu.MUTED
+	menu._left(I18n.t(title), Vector2(-.122, .028), 23, .37, ink, node).font = menu.ui_bold_font()
+	var secondary: Color = menu.MUTED.lerp(ink, .25) if enabled else menu.MUTED
+	menu._left(I18n.t(hint), Vector2(-.122, -.031), 19, .423, secondary, node)
+	if enabled: menu._icon("next", Vector3(.278, .024, .008), .038, menu.MUTED, node)
 
 static func draw_delete(menu: Node) -> void:
 	menu._left(I18n.t("Remove from My items?"), Vector2(menu.LEFT, menu._top - 0.24), menu.TEXT_TITLE)
@@ -273,11 +396,26 @@ static func draw_delete(menu: Node) -> void:
 
 ## A press on this page; false when the target is not one of its own.
 static func activate(menu: Node, target: int) -> bool:
+	if menu.modal == "drawing_move" and target == menu.CONFIRM:
+		menu.modal = ""
+		menu.command.emit("drawing_move", menu.drawing_instance)
+		if menu.visible: menu.refresh()
+		return true
+	if menu.modal == "drawing" and target in [DRAWING_MOVE, DRAWING_TAKE]:
+		if menu._state.get("scene_locked", false): return true
+		if target == DRAWING_TAKE:
+			menu.modal = ""
+			menu.command.emit("drawing_put_away", menu.drawing_instance)
+		else: menu.modal = "drawing_move"
+		menu.choices.reset()
+		menu.refresh()
+		return true
 	if menu.modal == "decor_pose" and target == PLACE_POSE:
 		menu.modal = ""
 		menu.command.emit("decor_put", {"id": menu.pose_item, "pose": menu.place_pose})
 		return true
 	if target == AS_SCENE or target == AS_PROP or target == AS_VIEW:
+		if menu.modal != "model_file" or not menu._buttons.any(func(b): return b.target == target and b.enabled): return true
 		menu.modal = ""
 		menu.command.emit({AS_SCENE: "model_as_scene", AS_PROP: "model_as_prop", AS_VIEW: "model_view"}[target], menu.model_file)
 		return true
@@ -293,7 +431,14 @@ static func activate(menu: Node, target: int) -> bool:
 		menu.refresh()
 		return true
 	if menu.view != "decor" or not menu.modal.is_empty(): return false
-	if target == ADD: menu.modal = "decor_add"
+	if target >= LOCATES and target < LOCATES + menu._cards.size():
+		var id := str(menu._cards[target - LOCATES].id)
+		for row in state(menu).get("drawings", []):
+			if str(row.id) == id:
+				menu.drawing_instance = row.instance
+				menu.modal = "drawing"
+				break
+	elif target == ADD: menu.modal = "decor_add"
 	elif target == ANIMATION and not state(menu).get("animations", []).is_empty():
 		menu.decor_animation_instance = int(state(menu).get("selected_animation", 0))
 		menu.modal = "decor_animation"
@@ -303,6 +448,7 @@ static func activate(menu: Node, target: int) -> bool:
 		menu.command.emit("decor_view", str(menu._cards[target - VIEWS].id))
 		return true
 	elif target >= ENTERS and target < ENTERS + menu._cards.size():
+		if not menu._buttons.any(func(b): return b.target == target and b.enabled): return true
 		menu.command.emit("decor_enter", str(menu._cards[target - ENTERS].id))
 		return true
 	elif target >= REMOVES and target < REMOVES + menu._cards.size():

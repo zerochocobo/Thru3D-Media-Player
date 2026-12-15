@@ -83,7 +83,7 @@ const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", 
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "media_incomplete", "network_timeout", "tls_failed", "host_not_found", "connection_failed",
 	"http_error", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
-	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE"]
+	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
 
 static func report_category(report: Dictionary, code: String = "") -> String:
 	var reason := str(report.get("reason", ""))
@@ -103,15 +103,15 @@ static func message(report: Dictionary) -> String:
 	if reason == "resolution_unsupported" and not video.is_empty():
 		return I18n.t("Video %s is larger than the player supports (up to %s).") % [video, PLAYER_LIMIT]
 	# Data both decoders reject, in audio and video alike, is damaged or missing in the file itself.
-	# Neither the reading nor the decoder limit is the cause (P7A8DD4G: zero-filled 8K59.94 over 115).
+	# Neither the reading nor the decoder limit is the cause (zero-filled 8K59.94 over 115).
 	if reason in DAMAGE_REASONS and data_damaged(report): return REASONS.media_damaged
 	var decoder_info = report.get("decoder", {})
 	# A frame rate above the advertised peak alone does not stop playback: Quest 3 and PICO 4 Ultra
-	# both advertise 8192×4320@48 and play 8K59.94 HEVC in hardware (P7A8DD4G, MP09).
+	# both advertise 8192×4320@48 and play 8K59.94 HEVC in hardware (MP09).
 	var rate_only: bool = decoder_info is Dictionary and decoder_info.get("size_supported", false) == true 		and decoder_info.get("rate_supported", true) == false
 	var over_limit: bool = decoder_info is Dictionary and decoder_info.get("exceeded", false) == true and not rate_only 		and reason in ["output_timeout", "video_output_failed"]
 	# An output timeout with nothing buffered and little read means no video data reached the
-	# decoder (5BTCCMEE: 8K59.94 over WebDAV, 0 s cached at about 1 KB/s).
+	# decoder (8K59.94 over WebDAV, 0 s cached at about 1 KB/s).
 	if reason == "output_timeout" and _starved(report.get("output_wait", {})): return REASONS.network_timeout
 	if (reason == "decoder_capacity_exceeded" or over_limit) and not video.is_empty():
 		var limit := _limit_text(report.get("decoder", {}))

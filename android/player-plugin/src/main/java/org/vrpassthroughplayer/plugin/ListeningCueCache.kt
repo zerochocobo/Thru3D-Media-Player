@@ -14,7 +14,11 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
     private val cues=ArrayList<ListeningPolicy.Cue>()
     private val covered=ArrayList<DoubleArray>()
     private val hashes=HashMap<String,String>()
-    private fun hash(text: String)=hashes.getOrPut(text){sha256(text)}
+    private fun hash(text: String,language: String): String {
+        // Preserve the pre-existing single-language cache keys.
+        val key=if(language.isEmpty())text else "$language\u0000$text"
+        return hashes.getOrPut(key){sha256(key)}
+    }
     private val translations=linkedMapOf<String,MutableMap<String,String>>()
     private val ioLock=Any()
     private var revision=0L
@@ -60,7 +64,7 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
     @Synchronized fun add(cue: ListeningPolicy.Cue) {
         if(revoked || error=="cache_full")return
         // Resuming with context may move a completed line's boundary slightly.
-        if(cues(maxOf(0.0,cue.start-15),cue.end+15).any{it.text==cue.text && minOf(it.end,cue.end)-maxOf(it.start,cue.start)>minOf(it.end-it.start,cue.end-cue.start)*0.8})return
+        if(cues(maxOf(0.0,cue.start-15),cue.end+15).any{it.language==cue.language && it.text==cue.text && minOf(it.end,cue.end)-maxOf(it.start,cue.start)>minOf(it.end-it.start,cue.end-cue.start)*0.8})return
         val at=cues.binarySearchBy(cue.start){it.start}.let{if(it<0)-it-1 else it}
         if(at<cues.size && cues[at].start==cue.start && cues[at].end==cue.end){if(cues[at]==cue)return;cues[at]=cue}
         else{if(cues.size>=MAX_CUES){error="cache_full";return};cues.add(at,cue)}
@@ -74,29 +78,35 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
         covered.add(covered.indexOfFirst{it[0]>a}.let{if(it<0)covered.size else it},doubleArrayOf(a,b));originalRevision=++revision
     }
     /** Only after decoder/resampler/recognizer have all drained a real EOF. */
-    @Synchronized fun finish(end: Double,duration: Double,audioEnd: Double=duration) {
+    @Synchronized fun finish(end: Double,duration: Double,audioEnd: Double?=null) {
         if(revoked || !end.isFinite() || end<0 || duration<=0 || !duration.isFinite())return
-        if(!audioEnd.isFinite() || audioEnd<=0 || end+0.25<audioEnd){error="source_incomplete";return}
+        // Some local WebM files advertise a segment duration about one second
+        // past the final packet and omit track durations. Only tolerate that
+        // mismatch after a clean drain. Never relax a known track end or a
+        // network source where a short read can masquerade as EOF.
+        val expected=audioEnd ?: duration
+        val tolerance=if(audioEnd==null && !network) (duration*0.01).coerceIn(0.25,1.25) else 0.25
+        if(!expected.isFinite() || expected<=0 || end+tolerance<expected){error="source_incomplete";return}
         cover(minOf(end,duration),duration) // A valid audio track can end before video.
         if(terminal!=duration){terminal=duration;originalRevision=++revision}
     }
-    @Synchronized fun translation(text: String,target: String)=if(revoked)"" else translations[target]?.get(hash(text)).orEmpty()
-    @Synchronized fun translate(text: String,target: String,value: String): Boolean {
-        if(revoked || target.isEmpty() || target.length>16 || !target.all{it.isLetter()||it=='-'} || value.isBlank() || value.length>2000 || cues.none{it.text==text})return false
+    @Synchronized fun translation(text: String,target: String,language: String="")=if(revoked)"" else translations[target]?.get(hash(text,language)).orEmpty()
+    @Synchronized fun translate(text: String,target: String,value: String,language: String=""): Boolean {
+        if(revoked || target.isEmpty() || target.length>16 || !target.all{it.isLetter()||it=='-'} || value.isBlank() || value.length>2000 || cues.none{it.text==text && it.language==language})return false
         if(!translations.containsKey(target) && translations.size>=8){error="cache_full";return false}
-        val values=translations.getOrPut(target){linkedMapOf()};val hash=hash(text)
+        val values=translations.getOrPut(target){linkedMapOf()};val hash=hash(text,language)
         if(values[hash]!=value){values[hash]=value;++revision};return true
     }
-    @Synchronized fun translated(target: String)=if(target.isEmpty())0 else cues.count{translation(it.text,target).isNotEmpty()}
-    @Synchronized fun pending(target: String,limit: Int=32)=cues.asSequence().filter{translation(it.text,target).isEmpty()}.distinctBy{it.text}.take(limit).toList()
-    @Synchronized fun rows(items: List<ListeningPolicy.Cue>,target: String)=JSONArray(items.map{it.json().put("translation",translation(it.text,target))})
+    @Synchronized fun translated(target: String)=if(target.isEmpty())0 else cues.count{it.sameTarget(target)||translation(it.text,target,it.language).isNotEmpty()}
+    @Synchronized fun pending(target: String,limit: Int=32)=cues.asSequence().filter{!it.sameTarget(target)&&translation(it.text,target,it.language).isEmpty()}.distinctBy{it.language to it.text}.take(limit).toList()
+    @Synchronized fun rows(items: List<ListeningPolicy.Cue>,target: String)=JSONArray(items.map{it.json().put("translation",translation(it.text,target,it.language))})
     @Synchronized fun translationsSaved()=!persistent || revision==savedRevision
     @Synchronized fun retry(){if(error in setOf("source_incomplete","cache_write_error"))error=""}
     @Synchronized fun snapshot(force: Boolean): String? {
         if(revoked || directory==null || revision==savedRevision || (!force && System.nanoTime()-written<WRITE_INTERVAL_NS))return null
         return JSONObject().put("schema",SCHEMA).put("key",key).put("network",network).put("revision",revision)
             .put("recognizer",recognizer).put("terminal",terminal).put("covered",JSONArray(covered.map{JSONArray().put(it[0]).put(it[1])}))
-            .put("cues",JSONArray(cues.map{JSONArray().put(it.start).put(it.end).put(it.text)}))
+            .put("cues",JSONArray(cues.map{JSONArray().put(it.start).put(it.end).put(it.text).apply{if(it.language.isNotEmpty())put(it.language)}}))
             .put("translation_schema",1).put("translations",JSONObject(translations.mapValues{JSONObject(it.value)})).toString()
     }
     fun flush(force: Boolean=false): Boolean=synchronized(ioLock){val json=snapshot(force);if(json==null)error.isEmpty() else write(json)}
@@ -155,7 +165,8 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
         /** Records the model identity so a later model can still find these films. */
         fun obtainFor(directory: File?,media: String,duration: Double,language: String,model: String,
                       track: Int,playlist: Int,network: Boolean): ListeningCueCache {
-            val earlier=if(directory==null)emptyList() else remember(directory,language,model)
+            // Never offer SenseVoice results to Moonshine's legacy whole-film lookup, or vice versa.
+            val earlier=if(directory==null || model==ListeningModels.senseId)emptyList() else remember(directory,language,model)
                 .map{key(media,duration,language,it,track,playlist)}
             return obtain(directory,key(media,duration,language,model,track,playlist),network,earlier)
         }
@@ -181,7 +192,7 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
                 val spans=json.getJSONArray("covered");require(spans.length()<=MAX_CUES)
                 for(i in 0 until spans.length()){val s=spans.getJSONArray(i);val a=s.getDouble(0);val b=s.getDouble(1);require(a.isFinite()&&b.isFinite()&&a>=0&&b>a);cache.cover(a,b)}
                 val rows=json.getJSONArray("cues");require(rows.length()<=MAX_CUES)
-                for(i in 0 until rows.length()){val r=rows.getJSONArray(i);val cue=ListeningPolicy.Cue.parse(JSONObject().put("start",r.getDouble(0)).put("end",r.getDouble(1)).put("text",r.getString(2)));require(cue!=null);cache.add(cue)}
+                for(i in 0 until rows.length()){val r=rows.getJSONArray(i);val cue=ListeningPolicy.Cue.parse(JSONObject().put("start",r.getDouble(0)).put("end",r.getDouble(1)).put("text",r.getString(2)).put("language",r.optString(3)));require(cue!=null);cache.add(cue)}
                 val translated=if(json.optInt("translation_schema")==1)json.optJSONObject("translations") ?: JSONObject() else JSONObject();require(translated.length()<=8)
                 for(target in translated.keys()){
                     val values=translated.getJSONObject(target);require(values.length()<=MAX_CUES);val map=linkedMapOf<String,String>()

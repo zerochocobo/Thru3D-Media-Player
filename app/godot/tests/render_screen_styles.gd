@@ -37,7 +37,7 @@ func run() -> void:
 	root.add_child(view)
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 1.25
+	camera.size = 1.42
 	camera.position.z = 1.75
 	view.add_child(camera)
 	var library := Library.new()
@@ -46,7 +46,7 @@ func run() -> void:
 	menu.library = library
 	menu.state_provider = func(_mode):
 		return {"selected":scene,"choice":scene,"status":"","busy":false,"mood_light":{"on":true,
-			"ambient_range":35.0,"ambient_brightness":60.0,"ambient_soft_edge":false,
+			"ambient_range":75.0,"ambient_brightness":85.0,"ambient_soft_edge":false,
 			"video":style.video,"web":style.web,"light":style.light}}
 	menu.command.connect(func(op, data):
 		if op == "screen_style": style.change(config,data.scope,data.key,data.value))
@@ -67,7 +67,12 @@ func run() -> void:
 		await save("tv-"+locale)
 		menu._activate(ui.TAB+2)
 		menu._choice_changed("style_light_mode","breathing")
+		menu._choice_changed("style_glow_wrap",90.)
 		await save("light-"+locale)
+		menu._choice_changed("style_light_style","extend")
+		menu._choice_changed("style_extension_wrap",150.)
+		await save("extension-"+locale)
+		menu._choice_changed("style_light_style","glow")
 		menu._activate(ui.TAB+3)
 		menu._activate(ui.TARGET+1)
 		menu._choice_changed("style_back","board")

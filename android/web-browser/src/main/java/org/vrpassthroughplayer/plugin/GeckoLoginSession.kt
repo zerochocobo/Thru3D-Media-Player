@@ -74,6 +74,7 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
         try {
             if (session != null) return@dispatch
             val activity = host() ?: error("Activity unavailable")
+            val runtime = WebBrowser.engine(activity)
             diagnostics = activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
             // Match ordinary browsing, including its font visibility and site-data behavior.
             val current = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false)
@@ -84,6 +85,7 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
                 override fun onLoadRequest(s: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
                     if (load.placeholder(request.uri)) return GeckoResult.fromValue(
                         if (load.allowPlaceholderRequest()) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+                    if (!WebBrowser.proxyStartup.ready) return GeckoResult.fromValue(AllowOrDeny.DENY)
                     val next = permitted(request.uri, true)
                     if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) trace("popup", request.uri)
                     if (next != null && (next != request.uri || request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW)) {
@@ -128,7 +130,6 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
             }
             // Reuse the browser's default Gecko IME delegate and attached Android input host.
             // Passwords and field contents never enter the account snapshot.
-            val runtime = WebBrowser.engine(activity)
             current.open(runtime)
             input = LoginInput(activity).also { view ->
                 (activity.window.decorView as ViewGroup).addView(view, ViewGroup.LayoutParams(1, 1))
@@ -167,6 +168,13 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
                     // The display may already be bound while the extension installed;
                     // bindDisplay() then returns early, so hand the address over here.
                     if (display == null) bindDisplay() else loadWhenReady()
+                    publish()
+                }
+            }
+            if (!WebBrowser.proxyStartup.ready) WebBrowser.proxyStartup.whenReady { ok ->
+                dispatch {
+                    if (ok) loadWhenReady()
+                    else { failed = true; loading = false; trace("proxy_setup_failed", null) }
                     publish()
                 }
             }
@@ -290,6 +298,7 @@ class GeckoLoginSession(private val host: () -> Activity?, private val desktopOn
     }
     private fun loadWhenReady() {
         val current = session ?: return
+        if (!WebBrowser.proxyStartup.ready) return
         load.ready(display != null, paused, { url -> current.loadUri(url) }, { current.reload() })
     }
     private fun releaseDisplay() {

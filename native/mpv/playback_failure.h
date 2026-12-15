@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <string_view>
 
 namespace quest {
 struct PlaybackFailure {
@@ -17,16 +18,42 @@ inline PlaybackFailure playback_log_failure(const std::string& prefix, const std
     if ((prefix == "vd" || prefix == "cplayer" || prefix.find("vd/") == 0) &&
         (text.find("Error opening decoder") != std::string::npos || text.find("Failed to initialize a video decoder") != std::string::npos))
         return {"decoder_failed", "decoding", "Video decoder could not be started"};
-    // The system refused a file on the headset's own storage (XUH7N34Y: resumed from recent files 16 s
+    // The system refused a file on the headset's own storage (resumed from recent files 16 s
     // after a cold start, reported as a loading failure with no cause), or it is gone.
     if (prefix == "file" && text.find("Cannot open file") == 0) {
         if (text.find("Permission denied") != std::string::npos) return {"file_access_denied", "opening", "Local file permission denied"};
         if (text.find("No such file or directory") != std::string::npos) return {"not_found", "opening", "Local file not found"};
     }
-    // An MP4 whose index was never written: the parser reached the end without one (JW3WUMWV).
+    // An MP4 whose index was never written: the parser reached the end without one.
     if (prefix.find("ffmpeg") == 0 && text.find("moov atom not found") != std::string::npos)
         return {"media_incomplete", "parsing", "MP4 index not found"};
     return {};
+}
+
+// A proxied source logs what any other source logs. The one addition is the address the
+// user typed for the proxy, so write that as <proxy> and keep the rest of the line.
+// proxy is "http://host:port" or "http://[v6]:port", as validated in playback_proxy_jni.h.
+inline std::string proxied_mpv_log(std::string_view module, std::string_view text, std::string_view proxy) {
+    std::string line = "[" + std::string(module) + "] " + std::string(text);
+    const auto authority = proxy.substr(proxy.rfind("http://", 0) == 0 ? 7 : 0);
+    const auto colon = authority.rfind(':');
+    auto host = colon == authority.npos ? authority : authority.substr(0, colon);
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+    const auto erase = [&](std::string_view part) {
+        if (part.empty()) return;
+        for (size_t at = 0; at + part.size() <= line.size();) {
+            size_t n = 0;
+            while (n < part.size() && lower(line[at + n]) == lower(part[n])) n++;
+            if (n < part.size()) { at++; continue; }
+            line.replace(at, part.size(), "<proxy>");
+            at += 7;
+        }
+    };
+    erase(authority);
+    // A short name alone could be part of an unrelated word. With its port it is still removed above.
+    if (host.size() >= 4) erase(host);
+    if (host.size() >= 6 && host.front() == '[' && host.back() == ']') erase(host.substr(1, host.size() - 2));
+    return line;
 }
 
 // MPV patch 0011 logs this fixed text once per playlist from another host that lists loopback

@@ -30,6 +30,7 @@
 #include <vector>
 #include "frame_gpu_timing.h"
 #include "ease_fill_shaders.h"
+#include "stretch_draw.h"
 
 namespace {
 void check_gl(const char* operation) {
@@ -1192,7 +1193,8 @@ struct Bridge final {
     // in the eye buffers) and on Adreno 650 with CPU depth in PICO/QUEST. A backend switch creates a
     // new bridge, so the choice is stable here. `setprop debug.vrpp.stretch.native 0|1` overrides.
     GLuint stretch_2d_prog = 0, stretch_oes_prog = 0, stretch_sampler = 0;
-    int stretch_native = -1, stretch_taps = 4; // debug.vrpp.stretch.taps 1: one colour tap when scaled
+    StretchPath stretch_mode = StretchPath::Unset;
+    int stretch_taps = 4; // debug.vrpp.stretch.taps 1: one colour tap when scaled
     uint64_t stretch_frames = 0;
     // Steady edges (see steady_pack_body): set per upload with the near limit; off leaves the map as limited.
     bool steady = false, steady_failed = false;
@@ -1303,6 +1305,9 @@ struct Bridge final {
     uint64_t portrait_frames = 0;
     GLuint portrait_program = 0;
     GLuint shot_image = 0;
+    static constexpr int light_width = 16, light_height = 9, light_bytes = light_width * light_height * 4;
+    GLuint light_image = 0, light_pbo = 0;
+    GLsync light_fence = nullptr;
     GLuint portrait_mask_program = 0, portrait_mask_image = 0, portrait_input_image = 0, portrait_residual_image = 0;
     int portrait_input_width = 0, portrait_input_height = 0;
     GLuint portrait_input_pbo = 0;
@@ -1379,6 +1384,7 @@ struct Bridge final {
         if (copy_rect) glDeleteProgram(copy_rect);
         if (portrait_program) glDeleteProgram(portrait_program);
         glDeleteTextures(1, &shot_image);
+        clear_light();
         if (portrait_mask_program) glDeleteProgram(portrait_mask_program);
         glDeleteTextures(1, &portrait_mask_image); glDeleteTextures(1, &portrait_input_image);
         glDeleteTextures(1, &portrait_residual_image);
@@ -1631,6 +1637,67 @@ struct Bridge final {
             // Only the model-size render target is ever read back. RGBA rows are 4-byte aligned.
             glReadPixels(0, 0, input_width, input_height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         }
+    }
+    // Screen spill is an observer of the frame already on display. Its private fence and PBO
+    // outlive that slot, so neither the decoder lease nor any publication fence needs extending.
+    void clear_light() {
+        if (light_fence) glDeleteSync(light_fence);
+        if (light_pbo) glDeleteBuffers(1, &light_pbo);
+        if (light_image) glDeleteTextures(1, &light_image);
+        light_fence = nullptr; light_image = light_pbo = 0;
+    }
+    void stage_light(jlong token, bool warped) {
+        current(); auto& slot = find(token);
+        if (light_fence || slot.phase != Phase::held || (warped && !slot.warp))
+            throw std::runtime_error("Film light requires a displayed frame and an idle readback");
+        drain_gl("film light"); State state;
+        if (!light_image) image(light_image, light_width, light_height);
+        if (!light_pbo) {
+            glGenBuffers(1, &light_pbo);
+            if (!light_pbo) throw std::runtime_error("Film light PBO unavailable");
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, light_pbo);
+            glBufferData(GL_PIXEL_PACK_BUFFER, light_bytes, nullptr, GL_STREAM_READ);
+        }
+        target(light_image, light_width, light_height);
+        const float full[] = {0.f, 0.f, 1.f, 1.f};
+        GLuint prog = scale;
+        if (warped) {
+            // The generated 2D-to-3D texture packs both eyes horizontally.
+            glUseProgram(prog); glBindTexture(GL_TEXTURE_2D, slot.warp);
+            glUniform1i(glGetUniformLocation(prog, "source"), 0);
+            glUniform4fv(glGetUniformLocation(prog, "content_rect"), 1, full);
+            glUniform4f(glGetUniformLocation(prog, "eye_rect"), 0.f, 0.f, .5f, 1.f);
+            glUniform2f(glGetUniformLocation(prog, "eye_size"), slot.warp_w ? slot.warp_w * .5f : eye_width(),
+                        slot.warp_h ? slot.warp_h : eye_height());
+            glUniform1i(glGetUniformLocation(prog, "edge_fill"), 0);
+        } else {
+            prog = bind_scale(slot, full); eye_rect(prog, 0);
+        }
+        glUniform2f(glGetUniformLocation(prog, "footprint"), 1.f / light_width, 1.f / light_height);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, light_pbo);
+        glReadPixels(0, 0, light_width, light_height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        check_gl("Film light staging");
+        light_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (!light_fence) throw std::runtime_error("Film light fence unavailable");
+    }
+    bool read_light(unsigned char* pixels) {
+        current();
+        if (!light_fence) throw std::runtime_error("No pending film light");
+        // Submit a pending fence even if the video is paused and no further copy is queued.
+        // Like the lens probe, the owner only polls, never waits for the GPU.
+        const auto ready = glClientWaitSync(light_fence, GL_SYNC_FLUSH_COMMANDS_BIT, 0);
+        if (ready == GL_TIMEOUT_EXPIRED) return false;
+        if (ready == GL_WAIT_FAILED) throw std::runtime_error("Film light fence failed");
+        glDeleteSync(light_fence); light_fence = nullptr;
+        GLint pack = 0; glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, light_pbo);
+        const void* data = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, light_bytes, GL_MAP_READ_BIT);
+        if (data) std::memcpy(pixels, data, light_bytes);
+        const bool ok = data && glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(pack));
+        if (!ok) throw std::runtime_error("Film light readback failed");
+        return true;
     }
     // Tiny full-source colour fingerprint, staged before the existing copy fence is consumed.
     // Keep this independent of the inference crop and of zero-copy vs host-copy transport.
@@ -2009,19 +2076,13 @@ struct Bridge final {
     // Edge stretching as a stereo pair of the held color (see stretch_frame_body). 0: not enabled here.
     GLuint stretch(jlong token, float shift, float convergence, bool allow650) {
         current();
-        if (stretch_native < 0) {
+        if (stretch_mode == StretchPath::Unset) {
             char value[PROP_VALUE_MAX] = {};
-            if (__system_property_get("debug.vrpp.stretch.native", value) > 0 && (value[0] == '0' || value[0] == '1')) {
-                stretch_native = value[0] == '1';
-            } else {
-                const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
-                const char* digits = renderer ? std::strpbrk(renderer, "0123456789") : nullptr;
-                const int adreno = digits && std::strstr(renderer, "Adreno") ? atoi(digits) : 0;
-                stretch_native = adreno >= 700 || (adreno == 650 && allow650);
-            }
+            __system_property_get("debug.vrpp.stretch.native", value);
+            stretch_mode = stretch_path(reinterpret_cast<const char*>(glGetString(GL_RENDERER)), allow650, value[0]);
             if (__system_property_get("debug.vrpp.stretch.taps", value) > 0 && std::strcmp(value, "1") == 0) stretch_taps = 1;
         }
-        if (!stretch_native || warp_failed || layout != 0) return 0;
+        if (stretch_mode == StretchPath::EyeBuffer || warp_failed || layout != 0) return 0;
         auto& slot = find(token);
         if (slot.phase != Phase::held || (!slot.alpha_fence && !slot.alpha_valid) || slot.near.empty())
             throw std::runtime_error("2D->3D stretch requires a held color with a fresh near map");
@@ -2080,13 +2141,15 @@ struct Bridge final {
             std::copy(slot.text_weights.begin(), slot.text_weights.end(), opacity.begin());
             glUniform4fv(glGetUniformLocation(prog, "text_weights0"), 1, opacity.data());
             glUniform4fv(glGetUniformLocation(prog, "text_weights1"), 1, opacity.data() + 4);
-            glDrawArrays(GL_TRIANGLES, 0, 3);
+            const int strips = draw_stretch_pair(stretch_mode, W, H);
             frame_timer.stop();
             if (glGetError() != GL_NO_ERROR) throw std::runtime_error("2D->3D stretch GL error");
             if (slot.alpha_fence) glDeleteSync(slot.alpha_fence);
             slot.alpha_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             if (!slot.alpha_fence) throw std::runtime_error("2D->3D stretch fence unavailable");
             glFlush();
+            if (!stretch_frames && stretch_mode == StretchPath::Pair650)
+                __android_log_print(ANDROID_LOG_INFO, "QuestRenderBridge", "Adreno 650 stretch pair=%dx%d strips=%d", W * 2, H, strips);
             stretch_frames++;
         } catch (const std::exception& failure) {
             warp_failed = true;
@@ -3644,6 +3707,20 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_readPortraitInput(JNIEnv*
         auto* rgb = static_cast<float*>(direct_buffer(env, output,
             static_cast<size_t>(bridge.portrait_input_width)*bridge.portrait_input_height*3*sizeof(float), true));
         return bridge.read_portrait_input(rgb) ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
+}
+extern "C" JNIEXPORT void JNICALL
+Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_stageFilmLight(JNIEnv* env, jclass, jlong id, jlong token, jboolean warped) {
+    try { std::lock_guard<std::mutex> guard(registry_mutex); find(id).stage_light(token, warped == JNI_TRUE); }
+    catch (const std::exception& e) { error(env, e.what()); }
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_readFilmLight(JNIEnv* env, jclass, jlong id, jobject output) {
+    try {
+        std::lock_guard<std::mutex> guard(registry_mutex); auto& bridge = find(id);
+        if (!output) { bridge.clear_light(); drain_gl("film light fallback"); return JNI_FALSE; }
+        auto* pixels = static_cast<unsigned char*>(direct_buffer(env, output, Bridge::light_bytes, true));
+        return bridge.read_light(pixels) ? JNI_TRUE : JNI_FALSE;
     } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
 }
 extern "C" JNIEXPORT void JNICALL

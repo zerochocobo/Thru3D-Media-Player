@@ -13,26 +13,22 @@ extends RefCounted
 
 ## The viewer's two controls, 0..1: how far the halo spreads (a tight ring to the whole room)
 ## and how strongly the halo and the room tint show.
-const DEFAULT_REACH := 0.35
-const DEFAULT_BRIGHTNESS := 0.6
+const DEFAULT_REACH := 0.75
+const DEFAULT_BRIGHTNESS := 0.85
 ## The same two controls as the settings sliders show them. Brightness stops short of zero:
 ## the switch turns the light off.
-const PERCENT_DEFAULTS := {"ambient_range": 35.0, "ambient_brightness": 60.0}
+const PERCENT_DEFAULTS := {"ambient_range": DEFAULT_REACH * 100, "ambient_brightness": DEFAULT_BRIGHTNESS * 100}
 const PERCENT_LIMITS := {"ambient_range": Vector2(0, 100), "ambient_brightness": Vector2(20, 100)}
 
 ## Halo falloff past the picture's edge: peak / (1 + (d / width)^1.5)^(1 / 1.5), level near the
 ## edge and inversely proportional to distance far from it, like light from a long source.
-## A wider reach raises the peak past one, which shows as a solid ring at the edge, and
-## widens the level part.
+## Spread changes throughout the slider. The shader attenuates room coverage separately.
 const HALO_POWER := 1.5
-const HALO_PEAK := Vector2(0.62, 1.85) # tightest, widest
-const HALO_PEAK_EASE := 1.25
-const HALO_WIDTH := 0.063
-const HALO_WIDEN := 2.0
-const HALO_WIDEN_EASE := 6.0
+const HALO_PEAK := Vector2(0.94, 1.96)
+const HALO_WIDTH := Vector2(0.04, 0.28)
 ## The halo is cut where it has fallen to this fraction; the shader fades it out before that.
 const HALO_CUTOFF := 0.03
-const HALO_MARGIN_LIMITS := Vector2(1.4, 12.0)
+const HALO_MARGIN_LIMITS := Vector2(1.4, 19.0)
 ## The picture's own outer band dissolves into the halo, with corners of the same radius.
 const EDGE_BAND := 0.1
 ## The halo mesh: rings at these distances past the picture's edge (denser where the glow
@@ -208,8 +204,7 @@ static func scale_lut_image(scale: Color, resolution: int) -> Image:
 ## The falloff's peak and width for a reach; the shader takes them as they are.
 static func halo_profile(reach: float) -> Vector2:
 	var amount := clampf(reach, 0.0, 1.0)
-	return Vector2(lerpf(HALO_PEAK.x, HALO_PEAK.y, pow(amount, HALO_PEAK_EASE)),
-		HALO_WIDTH * (1.0 + HALO_WIDEN * pow(amount, HALO_WIDEN_EASE)))
+	return Vector2(lerpf(HALO_PEAK.x, HALO_PEAK.y, amount), lerpf(HALO_WIDTH.x, HALO_WIDTH.y, amount))
 
 
 ## How far past the picture's edge the glow mesh has to reach: where the falloff meets the cutoff.

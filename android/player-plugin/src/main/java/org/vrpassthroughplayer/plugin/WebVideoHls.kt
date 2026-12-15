@@ -6,8 +6,9 @@ import java.net.URI
 import java.util.LinkedHashMap
 
 /** VOD manifests and their resources remain behind the existing random-token loopback server. */
-internal class WebVideoHls(private val server: LocalStreamServer, private val strictOriginHeaders: Boolean = false) : Closeable {
-    private val http = RemoteMediaHttp()
+internal class WebVideoHls(private val server: LocalStreamServer, private val strictOriginHeaders: Boolean = false,
+    policy: ProxyPolicy = NetworkProxy.playback) : Closeable {
+    private val http = RemoteMediaHttp(policy = policy)
     private val published = ArrayList<String>()
     private val manifests = HashMap<URI, String>()
     private val visiting = HashSet<URI>()

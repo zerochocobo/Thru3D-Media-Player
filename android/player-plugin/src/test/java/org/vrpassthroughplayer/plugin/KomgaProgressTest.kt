@@ -12,6 +12,33 @@ import java.util.concurrent.TimeUnit
 
 class KomgaProgressTest {
     private val instant = Instant.parse("2026-12-01T00:00:01Z")
+
+    @Test fun fixedBookUsesSamePositionsAndResumePolicyAsComics() {
+        val progress = JSONObject().put("read_page",2).put("modified",105)
+        val settings = JSONObject().put("at","0/0/0")
+        assertNull(KomgaReading.restorePage(progress,settings,3))
+        settings.put("komga_saved",100)
+        assertEquals("0/1/0",KomgaReading.restorePage(progress,settings,3))
+        assertNull(KomgaReading.restorePage(progress.put("own_device",true),settings,3))
+        assertNull(KomgaReading.restorePage(progress.put("own_device",false).put("modified",99),settings,3))
+        settings.put("at","")
+        assertEquals("0/2/0",KomgaReading.restorePage(progress.put("read_page",10),settings,3))
+        assertEquals("0/0/0",KomgaReading.restorePage(progress.put("completed",true),settings,3))
+        val stream = object : KomgaReading.Pages {
+            override val pages = 3
+            override val komga = KomgaPlace("medialib://test/book/vol.pages","DIVINA")
+            override val progress = JSONObject()
+            override fun validate() {}
+            override fun image(page: Int, request: CloudCancellation?): ByteArray = error("no image required for opening")
+            override fun close() {}
+        }
+        KomgaSheets(stream,"Volume",BookStyle()).use {
+            val meta = it.describe()
+            assertEquals("Volume",meta.getString("title"))
+            assertTrue(meta.getBoolean("fixed"))
+            assertEquals("0/2/0",meta.getJSONArray("at").getString(2))
+        }
+    }
     private fun account(url: String) = MediaServerAccount("test","Reading",url,"key","komga")
     private fun chapter(href: String) = BookChapter("",BookFlow(listOf(
         BookBlock.Text("abcd",emptyList(),0,false),BookBlock.Text("efgh",emptyList(),0,false)),emptyMap()),href)

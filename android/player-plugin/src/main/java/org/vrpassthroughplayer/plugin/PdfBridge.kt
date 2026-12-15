@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.Closeable
 import java.io.File
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /** Android's platform renderer, with bounded pixels and disposable per-request output. */
@@ -21,16 +22,16 @@ internal class PdfBridge(private val context: () -> Context?,
     private val documents = PdfDocuments(open@{ source, cancellation, hint ->
         val app = context() ?: error("PDF_UNAVAILABLE")
         val uri = Uri.parse(source)
-        if (uri.scheme == "medialib") return@open KomgaReading.pages(app, source, cancellation) {
-            synchronized(PhotoCache.lock) {
-                val root = cache()
-                root.mkdirs()
-                if (!prepared) {
-                    root.listFiles()?.filter { it.isFile && it.name.startsWith("page-") }?.forEach { it.delete() }
-                    prepared = true
-                }
-                check(root.usableSpace > PdfReadCache.RESERVE_BYTES + (32L shl 20)) { "PDF_CACHE_FULL" }
-                File.createTempFile("page-", ".img", root).also { outputs.add(it) }
+        if (uri.scheme == "medialib") {
+            val stream = KomgaReading.pages(app, source, cancellation)
+            return@open object : PdfDocuments.Renderer {
+                override val pages = stream.pages
+                override val komga = stream.komga
+                override val sourceIdentity = stream.progress
+                override fun validate() = stream.validate()
+                override fun render(page: Int, edge: Int) = renderReading(page, edge, null)
+                override fun renderReading(page: Int, edge: Int, request: CloudCancellation?) = imageFile(stream.image(page, request))
+                override fun close() = stream.close()
             }
         }
         val input = if (uri.scheme in setOf("cloud", "smb", "usb")) streamInput(app, source, cancellation, hint) else null
@@ -55,14 +56,7 @@ internal class PdfBridge(private val context: () -> Context?,
             override fun render(page: Int, edge: Int): File {
                 val started = System.nanoTime()
                 proxy?.check()
-                val directory = cache()
-                synchronized(PhotoCache.lock) {
-                    directory.mkdirs()
-                    if (!prepared) {
-                        directory.listFiles()?.filter { it.isFile && it.name.startsWith("page-") }?.forEach { it.delete() }
-                        prepared = true
-                    }
-                }
+                val directory = pageDirectory()
                 return pdf.openPage(page).use { sheet ->
                     require(sheet.width > 0 && sheet.height > 0) { "PDF_UNAVAILABLE" }
                     val scale = edge.toDouble() / maxOf(sheet.width, sheet.height)
@@ -98,8 +92,28 @@ internal class PdfBridge(private val context: () -> Context?,
         }
     }, emit)
 
-    private fun streamInput(app: Context, uri: String, cancellation: CloudCancellation, hint: org.json.JSONObject): Pair<PdfProxyInput, org.json.JSONObject> {
-        val source = streamSource(uri, cancellation, hint)
+    private fun pageDirectory(): File = synchronized(PhotoCache.lock) {
+        val root = cache()
+        check(root.isDirectory || root.mkdirs()) { "PDF_CACHE_FULL" }
+        if (!prepared) {
+            root.listFiles()?.filter { it.isFile && it.name.startsWith("page-") }?.forEach { it.delete() }
+            prepared = true
+        }
+        root
+    }
+
+    private fun imageFile(bytes: ByteArray): File {
+        val root = pageDirectory()
+        check(root.usableSpace > PdfReadCache.RESERVE_BYTES + bytes.size) { "PDF_CACHE_FULL" }
+        val file = synchronized(PhotoCache.lock) { File.createTempFile("page-", ".img", root).also { outputs.add(it) } }
+        try { file.writeBytes(bytes); return file }
+        catch (error: Throwable) {
+            synchronized(PhotoCache.lock) { outputs.remove(file); file.delete() }
+            throw error
+        }
+    }
+
+    private fun cachedInput(app: Context, source: PdfNetworkSource): Pair<PdfReadCache, File> {
         var file: File? = null
         try {
             require(source.source.size > 0) { "PDF_UNAVAILABLE" }
@@ -112,16 +126,35 @@ internal class PdfBridge(private val context: () -> Context?,
                 }
                 File.createTempFile("source-", ".blocks", root).also { outputs.add(it) }
             }
-            val cached = PdfReadCache(source, file)
-            val path = file
-            return PdfProxyInput(app, cached) {
-                cancellation.cancel()
-                synchronized(PhotoCache.lock) { outputs.remove(path) }
-            } to source.identity
+            return PdfReadCache(source, file) to file
         } catch (error: Exception) {
-            source.close(); cancellation.cancel()
+            source.close()
             synchronized(PhotoCache.lock) { file?.let { outputs.remove(it); it.delete() } }
             throw error
+        }
+    }
+    private fun streamInput(app: Context, uri: String, cancellation: CloudCancellation, hint: JSONObject): Pair<PdfProxyInput, JSONObject> {
+        val source = streamSource(uri, cancellation, hint)
+        val (cached, path) = cachedInput(app, source)
+        fun release() {
+            cancellation.cancel()
+            synchronized(PhotoCache.lock) { outputs.remove(path) }
+        }
+        return try { PdfProxyInput(app, cached, ::release) to source.identity }
+        catch (error: Exception) { cached.close(); release(); throw error }
+    }
+
+    fun openMobi(id: Int, uri: String, identity: String) = documents.open(id, uri, identity) { address, cancel, hint ->
+        val app = context() ?: error("BOOK_UNAVAILABLE")
+        val parsed = Uri.parse(address)
+        if (parsed.scheme == "file") {
+            MobiComic.open(MobiBook(File(parsed.path ?: error("BOOK_UNAVAILABLE")), address), JSONObject(), ::imageFile)
+        } else {
+            val source = if (parsed.scheme == "content") PdfNetworkSource(ArchiveFileSource(app,address)) { cancel.checkActive() }
+                else streamSource(address, cancel, hint)
+            val (cached, path) = cachedInput(app, source)
+            val input = CachedMobiInput(cached) { synchronized(PhotoCache.lock) { outputs.remove(path) } }
+            MobiComic.open(MobiBook(input, address), source.identity, ::imageFile)
         }
     }
     fun open(id: Int, uri: String) = documents.open(id, uri)

@@ -1,4 +1,5 @@
 #include "jni_text.h"
+#include "reader_network.h"
 #include "voice_jobs.h"
 #include "voice_vad.h"
 #include <cmath>
@@ -18,9 +19,7 @@ struct Reader {
         if(!frame||!packet)throw std::runtime_error("voice_allocation");
         format=avformat_alloc_context();if(!format)throw std::runtime_error("voice_allocation");
         format->interrupt_callback={VoiceJob::interrupt,job};
-        AVDictionary* options=nullptr;
-        av_dict_set(&options,"rw_timeout","8000000",0);av_dict_set(&options,"tls_verify","1",0);
-        av_dict_set(&options,"protocol_whitelist","file,http,https,tcp,tls,crypto",0);
+        AVDictionary* options=quest::reader_network(quest::playback_proxy(e,input));
         av_dict_set(&options,"user_agent","Thru3D voice reader",0);
         auto trust=narration_utf8(e,ca);if(!trust.empty())av_dict_set(&options,"ca_file",trust.c_str(),0);
         auto path=narration_utf8(e,input);if(path.rfind("fd://",0)==0)path="/proc/self/fd/"+path.substr(5);

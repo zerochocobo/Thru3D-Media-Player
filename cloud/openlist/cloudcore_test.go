@@ -62,6 +62,8 @@ func TestBrowseAndRangeStream(t *testing.T) {
 		return out
 	}
 	assertCloudSearchCore(t, call)
+	assertUploadCore(t, call)
+	assertUploadDrivers(t, call)
 	assertBitQiuCore(t, call)
 	assertMobile139Core(t, call)
 	addition, _ := json.Marshal(map[string]any{"address": upstream.URL, "username": "fixture", "password": "private-secret", "root_folder_path": "/", "vendor": "other"})

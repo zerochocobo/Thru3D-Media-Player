@@ -54,9 +54,19 @@ def check_files(files):
             if re.search(rb'"update_url":\s*"https?://|I18n\.t\("Access code %s"\) % "|https?://(?:drive\.google\.com|pan\.(?:baidu|quark)\.(?:com|cn)|yun\.139\.com)/', data):
                 errors.append(f'{name}: embedded development share or access code')
         if name in {'app/godot/scripts/portrait_model.gd', 'app/godot/tests/test_photo_portrait.gd'}:
-            for host in re.findall(rb'\[\s*"([^"]+)"\s*,\s*443\s*,\s*true', data):
+            for host in re.findall(rb'\[\s*"([^"]+)"\s*,\s*(?:80|443)\s*,\s*(?:true|false)', data):
                 if not host.endswith(b'.invalid'):
                     errors.append(f'{name}: non-fixture model host')
+        if name.startswith(('cloud/subtitles/', 'tools/moonshine/publish_')) or name == 'tools/Test-SenseVoicePlayer.py':
+            errors.append(f'{name}: private service or publication tooling')
+        if name == 'app/godot/scripts/scene_import/scene_gallery.gd':
+            for region in (b'WORLD', b'MAINLAND'):
+                if not re.search(rb'(?m)^const ' + region + rb': Array = \[\]\s*$', data):
+                    errors.append(f'{name}: scene download list must be empty')
+        if name.endswith('/plugin/DiagnosticLogs.kt') and b'private const val UPLOAD_URL = ""' not in data:
+            errors.append(f'{name}: diagnostic upload must be disabled')
+        if name.endswith('/plugin/SubtitleSearchClient.kt') and b'https://subtitles.example.invalid/v1/subtitles/' not in data:
+            errors.append(f'{name}: supply a separate subtitle relay')
         if name.startswith('tools/media/fnos-lan/'):
             errors.append(f'{name}: excluded private FNOS LAN relay configuration')
         if name.startswith(('app/godot/backgrounds/previews/halls/', 'app/godot/environments/cinema_materials/',

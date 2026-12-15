@@ -47,7 +47,7 @@ fun main(args: Array<String>){
             ListeningCueCache.key(media,120.0,"en","model",0,-1),true)
         if(cache!=null){
             field(controller,"cueCache").set(controller,cache)
-            for((key,value) in mapOf("cacheMedia" to media,"cacheLanguage" to "en","cacheTrack" to 0,"cachePlaylist" to -1))field(controller,key).set(controller,value)
+            for((key,value) in mapOf("cacheMedia" to media,"cacheLanguage" to "en","cacheBackend" to "moonshine","cacheTrack" to 0,"cachePlaylist" to -1))field(controller,key).set(controller,value)
         }
         @Suppress("UNCHECKED_CAST") val cues=field(controller,"cues").get(controller) as MutableMap<String,ListeningPolicy.Cue>
         val first=ListeningPolicy.Cue(5.0,9.0,"Live speech becomes visible subtitles")
@@ -78,6 +78,21 @@ fun main(args: Array<String>){
         verify(JSONObject(controller.status()).getJSONArray("cues").length()==0,"$mode changing audio track rejects previous recognized text")
         controller.transportChanged()
         verify(JSONObject(controller.status()).getJSONArray("cues").length()==0,"$mode transport invalidates old visible cues")
+        // Simulate the last active reader with a complete film. Configuration
+        // must detach all results before the next worker tick, even in English
+        // where both models can decode the same track.
+        cues[next.key]=next
+        cache?.cover(0.0,120.0);cache?.finish(120.0,120.0);cache?.flush(true)
+        field(controller,"cueCache").set(controller,cache)
+        val switch=JSONObject().put("enabled",true).put("language","en").put("backend","sensevoice")
+            .put("media",media).put("persist",persistent).put("lead",12).put("request",1)
+        verify(controller.configure(switch.toString()),"$mode switch to SenseVoice")
+        val fresh=JSONObject(controller.status())
+        verify(fresh.getString("backend")=="sensevoice" && fresh.getLong("request")==1L,"$mode response generation")
+        verify(!fresh.optBoolean("cache_complete") && fresh.getJSONArray("cues").length()==0 &&
+            field(controller,"cueCache").get(controller)==null,"$mode previous results detached immediately")
+        verify(controller.configure(switch.put("request",2).toString()) &&
+            JSONObject(controller.status()).getLong("epoch")>fresh.getLong("epoch"),"$mode retry after download starts a fresh reader")
         controller.close()
         (field(controller,"worker").get(controller) as ExecutorService).awaitTermination(2,java.util.concurrent.TimeUnit.SECONDS)
     }

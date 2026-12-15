@@ -46,9 +46,11 @@ var cloud_committed_order := ""
 var cloud_rollback := {}
 const Rename := preload("res://scripts/library_rename.gd")
 var rename: RefCounted
+const Copy := preload("res://scripts/library_copy.gd")
+var copier: RefCounted
 
 func _init(owner: Node3D) -> void:
-	menu = owner; rename = Rename.new(owner)
+	menu = owner; rename = Rename.new(owner); copier = Copy.new(owner)
 
 func scope() -> String:
 	if menu.archives.browsing: return JSON.stringify(["archive", menu.archives.target.get("uri", ""), menu.archives.directory]).sha256_text()
@@ -130,6 +132,8 @@ func entry_state() -> String:
 
 var _cloud_state := {}
 func _entry_state(entries: Array) -> String:
+	if menu.section == menu.Section.LOCAL and menu.PlatformMethods.supports(menu.platform, "media_file_copy") and entries.any(copier.supported):
+		return "available"
 	var supported: bool = menu.PlatformMethods.supports(menu.platform, "media_file_delete") or \
 		(menu.PlatformMethods.supports(menu.platform, "media_file_rename_prepare") and menu.PlatformMethods.supports(menu.platform, "media_file_rename"))
 	if not supported: return ""
@@ -179,6 +183,7 @@ func load(value: Dictionary) -> void:
 	orders = value.duplicate(true)
 
 func reset() -> void:
+	copier.dismiss()
 	menu.system_text_input.cancel("file_rename")
 	editing = false; selection.clear(); modal = ""
 	_row_indices.clear()
@@ -250,7 +255,7 @@ func idle() -> bool:
 	return enabled and pending == 0 and not uncertain and not (menu.section == menu.Section.CLOUD and menu._cloud_busy)
 
 func selectable(row: Dictionary) -> bool:
-	return not row_uri(row).is_empty() and (delete_supported(row) or rename.supported(row))
+	return not row_uri(row).is_empty() and (delete_supported(row) or rename.supported(row) or copier.supported(row))
 
 func delete_supported(row: Dictionary) -> bool:
 	return row.get("can_delete", false) and menu.PlatformMethods.supports(menu.platform, "media_file_delete")
@@ -344,6 +349,7 @@ func cloud_failed() -> void:
 
 func action(id: int) -> bool:
 	if not modal.is_empty():
+		if modal == "copy": copier.action(id); return true
 		if modal == "rename": rename.action(id); return true
 		if id == CANCEL: modal = ""; menu.refresh_file_selection()
 		elif modal == "sort" and id == FOLDERS_FIRST: choose_order(order(), not folders_first())
@@ -369,6 +375,9 @@ func action(id: int) -> bool:
 			deleted_count = 0; batch_running = false; failed = false; plan_ready = false; modal = "delete"
 			prepare_folder()
 			menu.refresh_file_selection()
+		return true
+	if id == Copy.OPEN:
+		copier.open()
 		return true
 	if id == Rename.OPEN:
 		var row := selected_row()
@@ -405,7 +414,7 @@ func dispatch(inspect: bool) -> void:
 	menu.refresh_file_selection()
 
 func receive(id: int, payload: String) -> bool:
-	if rename.receive(id, payload): return true
+	if copier.receive(id, payload) or rename.receive(id, payload): return true
 	if pending <= 0 or id != pending: return false
 	pending = 0
 	var result: Variant = JSON.parse_string(payload)
@@ -488,6 +497,10 @@ func draw_entry(position: Vector2) -> void:
 func draw_footer() -> void:
 	var rows := selected_rows()
 	var compact: bool = menu.compact
+	if not compact and copier.phase == "copy": return
+	if compact and copier.phase == "copy":
+		menu._button(Copy.OPEN, menu.I18n.t("Copying file"), Vector2(0.27, -0.285), Vector2(0.46, 0.065))
+		return
 	if compact and (pending > 0 or uncertain):
 		var status_label: Label3D = menu._label(menu.I18n.t(pending_text()), Vector3(-0.49, -0.285, 0.004), 16)
 		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -499,6 +512,8 @@ func draw_footer() -> void:
 	var label: Label3D = menu._label(menu.I18n.t("%d selected") % rows.size(), Vector3(left, y, 0.004), 16 if compact else 18)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var row: Dictionary = rows[0] if rows.size() == 1 else {}
+	if rows.all(copier.supported):
+		menu._button(Copy.OPEN, menu.I18n.t("Copy to"), Vector2(-0.175 if compact else 0.106, y), Vector2(0.23, 0.065), idle())
 	if rename.supported(row) and rows.size() == 1:
 		menu._button(Rename.OPEN, menu.I18n.t("Rename"), Vector2(0.09 if compact else 0.38, y), Vector2(0.23, 0.065), rename.can_rename(row), "edit")
 	if rows.all(func(item): return delete_supported(item)):
@@ -510,6 +525,7 @@ func pending_text() -> String:
 	return "Reading folder contents…" if preparing else "Checking…" if checking else "Deleting…"
 
 func draw_modal() -> void:
+	if modal == "copy": copier.draw(); return
 	if modal == "rename": rename.draw(); return
 	var names_only: bool = modal == "sort" and menu.section == menu.Section.DLNA
 	var source_order: bool = menu.section == menu.Section.CLOUD and supports_order("source")

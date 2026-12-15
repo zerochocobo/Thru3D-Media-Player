@@ -156,7 +156,8 @@ func refresh_visuals() -> void:
 		material.set_shader_parameter("marker_outline", Color(button.foreground, 0.35) if confirm else Color.TRANSPARENT)
 		for child in button.node.get_children():
 			if child is Label3D:
-				child.text = title(operation); child.modulate = button.foreground
+				child.text = button.idle_title if button.has("idle_title") and not confirm and busy.is_empty() else title(operation)
+				child.modulate = button.foreground
 				if target in [RESTART, QUIT]:
 					var font_size := 18
 					while font_size > 16 and host.text_width(child.text, font_size) > 0.138: font_size -= 1

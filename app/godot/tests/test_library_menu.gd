@@ -604,7 +604,7 @@ func _run() -> void:
 	var paths := {Menu.Section.LOCAL: "file:///storage/emulated/0/", Menu.Section.CLOUD: "cloud://mount1/", Menu.Section.SMB: "smb://srv1/Video/"}
 	for section: int in paths:
 		menu.section = section
-		for name in ["room.SPZ", "room.compressed.ply", "room.SPLAT"]:
+		for name in ["room.SPZ", "room.compressed.ply", "room.SPLAT", "room.sog"]:
 			var uri: String = paths[section] + name
 			var entry := {"title": name, "uri": uri, "size": 128, "container": false}
 			var row := menu._entry_row(entry)

@@ -4,6 +4,28 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.0 — 2026-12-15
+
+- The new Toolbox includes a spatial ruler. On compatible headsets, take spatial photos and capture 2D 360° panoramas (beta).
+- Draw with your hands or controllers. Switch brushes from the wrist palette, resize and rotate drawings with both hands, save drafts, place artwork, and export GLB files.
+- Place .splat, .spz, .sog, and .ply Gaussian splat models as decorations.
+- Search for subtitles by title, season, episode, and language, then download them for offline use.
+- Download the on-device SenseVoice transcription model (about 240 MB) for Mandarin, Cantonese, Japanese, English, and Korean. Moonshine adds German, Spanish, and Arabic packs. Mandarin is now an on-demand download.
+- Network settings include a speed test. Set separate unauthenticated HTTP proxies for browsing and playback, with local-network bypass and a direct connection list. Restart the app to apply changes. Cloud drive downloads use a separate connection.
+- Copy local files to SMB, 115 Open, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive, OneDrive, or WebDAV, with an option to create the destination folder. Fixed lingering progress bars and improved 115 upload verification.
+- Ambient light settings add Picture extension. Glow and picture extension have separate wrap angles from 0° to 180°. Feathered edges stay smooth at low strengths. Fixed dark bands and flickering edges in passthrough.
+- Screen reflections in the Cinema, Beach, and other scenes respond faster to cuts on newer chipsets. Use buttons to adjust reflection strength in the Cinema and Beach.
+- Sidebar spacing now aligns the cast receiver with the other entries. The model menu prioritizes viewing, and a single button exits imported scenes.
+- Improved the Emby home screen and cover preloading. Long seasons support grouped episode lists and direct jumps. The player retries once if its first read from a media server times out before any data arrives.
+- Open image-only MOBI comics from the Images filter. Komga offers comic and book modes.
+- Improved downloads for models, scenes, and reading fonts in mainland China.
+- If an SMB server rejects passwordless guest access, the app tries an anonymous connection and remembers the working method.
+- Fixed full-screen flicker on some older Quest and PICO headsets when Edge Stretch uses CPU depth processing.
+- Fixed subtitle and picture edge artifacts during frame interpolation, and gray tint in the Pure Black background.
+- Fixed incorrect page order in some combined-format MOBI comics.
+- Fixed audio-only playback on some Douyin live streams by trying H.264 after a confirmed HEVC decoding error.
+- Fixed some WebDAV search results that would not open. Xunlei retries interrupted reads, and unreadable files from the system file picker display a clearer message.
+
 ## 0.19.19 — 2026-12-14
 
 - The Cinema adds the Scope and Studio halls. Switch halls from “Halls & seats.”

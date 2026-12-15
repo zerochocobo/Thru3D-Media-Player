@@ -1056,20 +1056,26 @@ func refresh_session_controls(force: bool = false) -> void:
 		# The viewer's own scene shows what the viewer is doing there; pressing it lays the choices
 		# out in a row beneath: every one a single press, none hidden behind another.
 		var chosen:=SCENE_STANCES.filter(func(item): return item[0]==movement)
+		var gaussian:=bool(state.get("scene_gaussian",false))
+		var movement_tip:=str(chosen[0][2]) if not chosen.is_empty() else "Stand"
+		if gaussian and movement=="walk": movement_tip="Teleport"
 		var anchor:=Vector2(scene_centre.x+.09+FOOTER_GAP+FOOTER_DIAMETER*.5,_footer_centre.y)
 		_footer_button(FREE_MOVEMENT,str(chosen[0][1]) if not chosen.is_empty() else "standing",anchor,_scene_stances_open,true,
-			I18n.t(str(chosen[0][2]) if not chosen.is_empty() else "Stand"))
+			I18n.t(movement_tip))
 		# Its light, brightness and panorama are one press away, where the cinema keeps its second shortcut.
 		_footer_button(SCENE_SETTINGS,"adjust",Vector2(anchor.x+FOOTER_DIAMETER+FOOTER_GAP,_footer_centre.y),false,true,I18n.t("Scene settings"))
 		if _scene_stances_open:
 			var pitch:=FOOTER_DIAMETER+FOOTER_GAP
 			# A rule in a wider gap sets the postures, the ways of moving and the entry point apart.
-			var x:=anchor.x-pitch*5.0-FOOTER_GAP*4.0
+			var can_walk:=bool(state.get("scene_can_walk",not gaussian))
+			var x:=anchor.x-pitch*(5.0 if can_walk else 4.0)-FOOTER_GAP*4.0
 			for index in SCENE_STANCES.size()-1:
-				var grouped:=index in [4,6]
+				if not can_walk and index==4: continue
+				var grouped:=index==6 or index==(4 if can_walk else 5)
 				if grouped: x+=FOOTER_GAP*2.0
 				var item: Array=SCENE_STANCES[index]
-				_footer_button(SCENE_STANCE-index,str(item[1]),Vector2(x,_footer_centre.y-pitch),item[0]==movement,true,I18n.t(str(item[2])))
+				var tip: String = "Teleport" if gaussian and item[0]=="walk" else str(item[2])
+				_footer_button(SCENE_STANCE-index,str(item[1]),Vector2(x,_footer_centre.y-pitch),item[0]==movement,true,I18n.t(tip))
 				if grouped: _buttons.back().node.add_child(_quad(Vector2(.003,FOOTER_DIAMETER*.6),Vector3(-pitch*.5-FOOTER_GAP,0,0),UiTheme.color("divider"),11))
 				x+=pitch
 	else:

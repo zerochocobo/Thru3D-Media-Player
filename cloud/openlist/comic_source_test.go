@@ -227,6 +227,39 @@ func TestComicSourceUsesListedObjectWithoutGenericGetOrFolderScan(t *testing.T) 
 	}
 }
 
+// browse a WebDAV folder, search inside it, open a result. The folder page and the
+// search hold the same file, one named by path and one without an ID.
+func TestComicSourceAcceptsAListedFileAlsoFoundBySearchWithoutAnID(t *testing.T) {
+	d := &deletionFixture{}
+	d.MountPath = "/12345678-1234-1234-1234-123456789abc"
+	when := time.Unix(1797000000, 0)
+	listed := &model.Object{ID: "/dav/Films/film.mkv", Path: "/dav/Films/film.mkv", Name: "film.mkv", Size: 4096, Modified: when}
+	found := &model.Object{Name: "film.mkv", Size: 4096, Modified: when}
+	key := d.MountPath + "/Films\x00source"
+	cursorCloudSessions[key] = &cursorCloudSession{storage: d, pages: map[int]cursorCloudPage{0: {objects: []model.Obj{listed}}}}
+	defer delete(cursorCloudSessions, key)
+	search := func(obj model.Obj) {
+		cloudSearchSessions["webdav-search"] = &searchSession{Storage: d, Request: cloudSearchRequest{Mount: d.MountPath},
+			Objects: map[string]model.Obj{"token": obj}, Paths: map[string]string{"token": "/Films/film.mkv"}}
+	}
+	defer delete(cloudSearchSessions, "webdav-search")
+	search(found)
+	for i := 0; i < 8; i++ { // map order decides which of the two is met first
+		selected, e := comicSourceObject(context.Background(), d, cloudTarget{Mount: d.MountPath, Path: "/Films/film.mkv", Size: 4096})
+		if e != nil || selected != listed {
+			t.Fatal("the same file told twice was refused or lost its identity", selected, e)
+		}
+	}
+	search(&model.Object{Name: "film.mkv", Size: 4096, Modified: when.Add(time.Hour)})
+	if _, e := comicSourceObject(context.Background(), d, cloudTarget{Mount: d.MountPath, Path: "/Films/film.mkv", Size: 4096}); e == nil || comicSourceCheck(e) != "ambiguous" {
+		t.Fatal("a different time is another file", e)
+	}
+	search(&model.Object{ID: "/dav/Other/film.mkv", Name: "film.mkv", Size: 4096, Modified: when})
+	if _, e := comicSourceObject(context.Background(), d, cloudTarget{Mount: d.MountPath, Path: "/Films/film.mkv", Size: 4096}); e == nil || comicSourceCheck(e) != "ambiguous" {
+		t.Fatal("two different identities stay ambiguous", e)
+	}
+}
+
 type comicRootFixture struct{ deletionFixture }
 
 func (d *comicRootFixture) GetRootPath() string { return "/Library" }

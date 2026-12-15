@@ -38,6 +38,35 @@ class RuntimeCompatibilityTest(unittest.TestCase):
         self.assertTrue(solver.core())
         self.assertTrue(solver.lib())
 
+    def test_extractor_uses_browser_bypass_on_each_target(self):
+        import urllib.request
+        from yt_dlp.networking._urllib import ProxyHandler
+        spec = importlib.util.spec_from_file_location('runtime_runner', ROOT / 'android/player-plugin/src/main/assets/web-video/extract.py')
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        route = 'http://127.0.0.1:7890'
+        proxies = {'http': route, 'https': route, 'no': 'localhost,127.0.0.1,::1,example.test'}
+        rules = 'localhost,127.0.0.0/8,[::1],example.test,[2001:db8::1],100.64.0.0/10,[2001:db8:abcd::]/48'
+        local = '<local>,192.168.0.0/16,10.0.0.0/8,[fc00::]/7,lan'
+        handler = ProxyHandler(proxies)
+
+        def proxied(url):
+            request = urllib.request.Request(url)
+            handler.proxy_open(request)
+            return request.host == '127.0.0.1:7890'
+
+        for lan in (True, False):
+            bypass = runner.browser_proxy_bypass(rules + (',' + local if lan else ''))
+            with patch.object(urllib.request, 'proxy_bypass_environment', bypass), \
+                 patch.object(urllib.request, 'proxy_bypass', bypass):
+                for host in ('localhost', '127.0.0.2', '[::1]', '[::1]:8080', '[2001:db8::1]:8443',
+                             'example.test', 'CDN.example.test', '100.64.0.1', '100.127.255.255', '[2001:db8:abcd::23]'):
+                    self.assertFalse(proxied('https://' + host + '/a'), host)
+                for host in ('192.168.2.1', '10.0.0.1', '[fd00::1234]', 'server', 'server.lan'):
+                    self.assertEqual(not lan, proxied('http://' + host + ':80/b'), host)
+                for host in ('example.test.other', 'otherexample.test', '192.169.2.1', '[2001:db8::1:8443]', '100.128.0.1'):
+                    self.assertTrue(proxied('https://' + host + '/b'), host)
+
     def test_production_entrypoint_keeps_output_and_cookie_boundary(self):
         from yt_dlp import YoutubeDL
         from yt_dlp.extractor.bilibili import BilibiliBaseIE

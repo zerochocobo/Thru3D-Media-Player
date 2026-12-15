@@ -3,8 +3,10 @@ extends Node3D
 ## aim an arc and land where it meets a floor, turn in steps. Flying has no landing: the stick
 ## carries the viewer along the line of sight. The scene slides around the viewer instead of the rig
 ## moving through it, so the player's screen, menus and tracking space are left alone.
-## No authored floor is needed: the arc is tested against the scene's own triangles.
+## The arc tests imported triangles or a scan's reconstructed ground and obstacles.
 const FIXED := "fixed"
+const I18n := preload("res://scripts/i18n.gd")
+const RayMenu := preload("res://scripts/ray_menu.gd")
 const WALK := "walk"
 const FLY := "fly"
 const MODES := [FIXED, WALK, FLY]
@@ -29,8 +31,10 @@ var mode := FIXED
 var fly_speed := 3.0
 ## How far the scene reaches corner to corner, in its own units.
 var _extent := 60.0
-## True once the scene's triangles can be tested; landings wait for it.
+## True once the scene's geometry can be tested; landings wait for it.
 var prepared := false
+## A release can be handled without finding a valid landing.
+var landed := false
 var _scene: Node3D
 var _home := Transform3D.IDENTITY
 var _shapes: Array[Dictionary] = []
@@ -41,33 +45,51 @@ var _fly_gesture := ""
 var _capture_hand := ""
 var _visuals := {}
 var _moved_to := WALK
+var _flight_only := false
+var _ground: RefCounted
+## A scan has its own movement choice for this visit, separate from mesh preferences.
+var _scan_move := WALK
 
-func attach(scene: Node3D, bounds: AABB) -> void:
+func attach(scene: Node3D, bounds: AABB, gaussian: bool = false, ground: RefCounted = null) -> void:
 	detach()
 	_scene = scene
 	_home = scene.transform
 	_extent = bounds.size.length()
 	_fit_fly_speed()
-	if mode != FIXED: _prepare()
+	if gaussian:
+		_ground = ground
+		prepared = _ground != null
+		_flight_only = not prepared
+		set_mode(WALK if prepared else FLY)
 
 func detach() -> void:
 	suspend()
 	_generation += 1
 	_scene = null
 	_shapes = []
+	_ground = null
+	_scan_move = WALK
 	prepared = false
+	landed = false
+	_flight_only = false
 	mode = FIXED
 
 func set_mode(value: String) -> void:
 	suspend()
 	mode = value if value in MODES else FIXED
+	if _flight_only:
+		# Without reconstructed ground, the billboards alone cannot support a landing.
+		if mode == WALK: mode = FLY
+		return
 	if mode != FIXED:
-		_moved_to = mode
+		if _ground: _scan_move = mode
+		else: _moved_to = mode
 		if _scene and not prepared: _prepare()
 
 ## The moving mode last used, for returning to movement without naming one.
 func resume_mode() -> String:
-	return _moved_to
+	if _ground: return _scan_move
+	return FLY if _flight_only else _moved_to
 
 func moving() -> bool:
 	return _scene != null and mode != FIXED
@@ -93,7 +115,7 @@ func mark_home(shift: Vector3 = Vector3.ZERO) -> void:
 	if _scene: _home = _scene.transform.translated(shift)
 
 func _prepare() -> void:
-	if _task >= 0 or prepared or _scene == null: return
+	if _task >= 0 or prepared or _scene == null or _flight_only: return
 	# Only meshes and transforms cross to the worker; the tree stays with the main thread.
 	var jobs: Array[Dictionary] = []
 	for node in _scene.find_children("*", "MeshInstance3D", true, false):
@@ -143,49 +165,63 @@ func _segment(a: Vector3, b: Vector3) -> Dictionary:
 	return result
 
 ## Whether a viewer can stand at `point` (scene space): head room above, nothing through the body.
-func _standable(point: Vector3) -> bool:
-	# The viewer keeps their own size in a scene shown larger or smaller.
-	var metre := 1.0 / _scene.global_basis.get_scale().x
+func _standable(point: Vector3, metre: float) -> bool:
+	if _ground: return _ground.standable(point, metre)
 	if not _segment(point + Vector3.UP * 0.3 * metre, point + Vector3.UP * HEADROOM * metre).is_empty(): return false
 	var chest := point + Vector3.UP * BODY_HEIGHT * metre
 	for side in [Vector3(BODY * metre, 0, 0), Vector3(0, 0, BODY * metre)]:
 		if not _segment(chest - side, chest + side).is_empty(): return false
 	return true
 
-## Where the arc from a hand lands, all in world space: {kind, position, points, valid}.
+## The arc and its hit are in world space. A steep surface can still show its slope.
 func ray_hit(origin: Vector3, direction: Vector3) -> Dictionary:
-	if not moving() or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001: return {}
+	if _flight_only or not moving() or not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.000001: return {}
 	var to_scene := _scene.global_transform.affine_inverse()
 	var to_world := _scene.global_transform
+	# The viewer keeps their own size in a scene shown larger or smaller.
+	var metre := 1.0 / to_world.basis.get_scale().x
 	var points := PackedVector3Array([origin])
 	var velocity := direction.normalized() * ARC_SPEED
 	var previous := origin
 	for step in range(1, ARC_STEPS + 1):
 		var t := step * ARC_STEP_SECONDS
 		var point := origin + velocity * t + Vector3.DOWN * 4.9 * t * t
-		var hit := _segment(to_scene * previous, to_scene * point) if prepared else {}
+		var hit := {}
+		if prepared:
+			var a := to_scene * previous
+			var b := to_scene * point
+			hit = _ground.segment(a, b, metre) if _ground else _segment(a, b)
 		if not hit.is_empty():
+			var normal := (to_world.basis * (hit.normal as Vector3)).normalized()
+			var surface := bool(hit.get("surface", true))
 			var floor := (hit.normal as Vector3).y >= MAX_SLOPE_COSINE
+			if _ground:
+				floor = surface and normal.y >= float(_ground.MIN_NORMAL_Y)
+			if normal.y < 0.0: normal = -normal
 			points.append(to_world * (hit.position as Vector3))
 			return {"kind": "floor" if floor else "blocked", "position": to_world * (hit.position as Vector3), "points": points,
-				"valid": floor and _standable(hit.position)}
+				"normal": normal, "slope_degrees": rad_to_deg(acos(clampf(normal.y, 0.0, 1.0))), "surface": surface,
+				"valid": floor and _standable(hit.position, metre)}
 		points.append(point)
 		previous = point
-	return {"kind": "miss", "position": previous, "points": points, "valid": false}
+	return {"kind": "miss", "position": previous, "points": points, "valid": false,
+		"normal": Vector3.UP, "slope_degrees": 0.0, "surface": false}
 
-func pointer_press(hand: String, origin: Vector3, direction: Vector3) -> bool:
+func pointer_press(hand: String, origin: Vector3, direction: Vector3, eye: Vector3 = Vector3.ZERO) -> bool:
 	if hand.is_empty() or not _capture_hand.is_empty() or mode != WALK: return false
 	_capture_hand = hand
-	update_pointer(hand, origin, direction)
+	update_pointer(hand, origin, direction, true, eye)
 	return true
 
 ## Landing: the scene moves so that the chosen point comes under the viewer's feet.
 func pointer_release(hand: String, origin: Vector3, direction: Vector3, valid: bool, feet: Vector3) -> bool:
-	if _capture_hand != hand: return false
+	landed = false
+	if hand.is_empty() or _capture_hand != hand: return false
 	var target := ray_hit(origin, direction) if valid else {}
 	_capture_hand = ""
 	hide_pointer(hand)
-	if target.get("valid", false): _scene.global_position += feet - (target.position as Vector3)
+	landed = bool(target.get("valid", false))
+	if landed: _scene.global_position += feet - (target.position as Vector3)
 	return true
 
 func cancel_pointer(hand: String) -> void:
@@ -202,8 +238,12 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, valid: bo
 		return
 	var visual := _visual(hand)
 	(visual.material as StandardMaterial3D).albedo_color = VALID if hit.valid else INVALID
-	(visual.ring as Node3D).global_position = (hit.position as Vector3) + Vector3.UP * MARKER_LIFT
-	(visual.ring as Node3D).visible = hit.kind != "miss"
+	var ring := visual.ring as Node3D
+	var up: Vector3 = hit.normal if _ground and hit.surface else Vector3.UP
+	ring.global_basis = Basis(Quaternion(Vector3.UP, up))
+	ring.global_position = (hit.position as Vector3) + up * MARKER_LIFT
+	ring.visible = hit.kind != "miss"
+	_ground_hint(visual, hit, eye)
 	var mesh := ImmediateMesh.new()
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	var points: PackedVector3Array = hit.points
@@ -216,6 +256,41 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, valid: bo
 	mesh.surface_end()
 	(visual.arc as MeshInstance3D).mesh = mesh
 	(visual.root as Node3D).visible = true
+
+## A brief readout while aiming. Only the landing ring tilts, never the horizon.
+func _ground_hint(visual: Dictionary, hit: Dictionary, eye: Vector3) -> void:
+	var label: Label3D = visual.get("grade")
+	if not _ground or hit.kind == "miss":
+		if label: label.visible = false
+		return
+	if not label:
+		label = Label3D.new()
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.font_size = 48
+		label.outline_size = 12
+		label.outline_modulate = Color("08181b")
+		label.outline_render_priority = 2
+		label.render_priority = 3
+		visual.root.add_child(label)
+		visual["grade"] = label
+	var degrees := roundi(float(hit.slope_degrees))
+	var message := I18n.t("No landing")
+	if hit.valid:
+		message = I18n.t("Level ground") if float(hit.slope_degrees) <= _ground.LEVEL_DEGREES else I18n.t("Slope ≈%d°") % degrees
+	elif hit.surface and hit.kind == "blocked":
+		message = I18n.t("Too steep ≈%d°") % degrees
+	if label.text != message:
+		label.font = RayMenu.ui_bold_font()
+		label.text = message
+	label.visible = true
+	label.modulate = Color("acffe1") if hit.valid else Color("ffaca0")
+	var distance := clampf(eye.distance_to(hit.position), 1.0, 9.0)
+	label.pixel_size = distance * .00054
+	# Keep text above the ring even when the viewer looks straight down.
+	var camera := get_viewport().get_camera_3d()
+	var up := camera.global_basis.y if camera else Vector3.UP
+	var screen_up := up.slide(eye.direction_to(hit.position)).normalized()
+	label.global_position = hit.position + screen_up * (.245 + distance * .028)
 
 func hide_pointer(hand: String) -> void:
 	if _visuals.has(hand): (_visuals[hand].root as Node3D).visible = false

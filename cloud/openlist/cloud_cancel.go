@@ -27,11 +27,14 @@ func NewRequest() (string, error) {
 // NewTrackedRequest links the Kotlin browse or playback generation to its Go stages.
 func NewTrackedRequest(kind string, number int64) (string, error) {
 	switch kind {
-	case "browse", "playback", "background":
+	case "browse", "playback", "background", "upload":
 	default:
 		kind = "background"
 	}
 	budget := 25 * time.Second
+	if kind == "upload" {
+		budget = 24 * time.Hour
+	}
 	if kind == "playback" {
 		budget = 90 * time.Second
 	}

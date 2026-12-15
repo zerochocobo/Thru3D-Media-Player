@@ -16,6 +16,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -29,19 +31,49 @@ import javax.crypto.spec.GCMParameterSpec
  * AES-GCM encrypted with a non-exportable Android Keystore key. Calls block: use a worker.
  * Playback URIs are smb://<server id>/<share>/<path>; [stream] turns them into a loopback
  * HTTP URL so MPV can seek. */
-internal class SmbLibrary(private val context: Context, private val streams: () -> LocalStreamServer) {
-    data class Server(val id: String, val name: String, val host: String, val domain: String,
-                      val user: String, val password: String)
+internal class SmbLibrary(private val store: File, private val nsdManager: () -> NsdManager,
+                          private val streams: () -> LocalStreamServer) {
+    constructor(context: Context, streams: () -> LocalStreamServer) : this(File(context.filesDir, "smb_servers.json"),
+        { context.getSystemService(Context.NSD_SERVICE) as NsdManager }, streams)
 
-    private val store = File(context.filesDir, "smb_servers.json")
-    private val contexts = HashMap<String, SmbConnection<CIFSContext>>()
+    enum class Login { GUEST, ANONYMOUS, ACCOUNT }
+
+    data class Server(val id: String, val name: String, val host: String, val domain: String,
+                      val user: String, val password: String, val anonymous: Boolean = false) {
+        val login get() = when {
+            user.isNotEmpty() -> Login.ACCOUNT
+            anonymous -> Login.ANONYMOUS
+            else -> Login.GUEST
+        }
+
+        fun newContext(preview: Boolean = false): CIFSContext {
+            val properties = SmbClientPolicy.properties(login != Login.ACCOUNT)
+            if (preview) {
+                properties.setProperty("jcifs.client.responseTimeout", "1100")
+                properties.setProperty("jcifs.client.connTimeout", "750")
+                properties.setProperty("jcifs.client.soTimeout", "1100")
+                properties.setProperty("jcifs.client.maxRequestRetries", "1")
+            }
+            val base = BaseContext(PropertyConfiguration(properties))
+            return when (login) {
+                Login.GUEST -> base.withGuestCredentials()
+                Login.ANONYMOUS -> base.withAnonymousCredentials()
+                Login.ACCOUNT -> base.withCredentials(NtlmPasswordAuthenticator(domain, user, password))
+            }
+        }
+    }
+
+    // An alternate login must never inherit a session from the rejected one.
+    private val contexts = HashMap<String, MutableMap<Login, SmbConnection<CIFSContext>>>()
+
+    private fun records() = if (store.isFile) JSONArray(store.readText()) else JSONArray()
 
     @Synchronized fun servers(): List<Server> {
-        if (!store.isFile) return emptyList()
-        val array = JSONArray(store.readText())
+        val array = records()
         return (0 until array.length()).map { array.getJSONObject(it) }.map {
             Server(it.getString("id"), it.optString("name"), it.getString("host"), it.optString("domain"),
-                it.optString("user"), it.optString("password_sealed").takeIf(String::isNotEmpty)?.let(::unseal) ?: "")
+                it.optString("user"), it.optString("password_sealed").takeIf(String::isNotEmpty)?.let(::unseal) ?: "",
+                it.optBoolean("anonymous"))
         }
     }
 
@@ -55,24 +87,70 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
     @Synchronized fun save(request: JSONObject): String {
         val host = SmbClientPolicy.address(request.getString("host"))
         val id = request.optString("id").ifEmpty { UUID.randomUUID().toString() }
-        val previous = servers().firstOrNull { it.id == id }
+        val saved = servers()
+        val previous = saved.firstOrNull { it.id == id }
         val password = request.optString("password").ifEmpty { previous?.password ?: "" }
-        val updated = servers().filter { it.id != id } + Server(id, request.optString("name").ifEmpty { host }, host,
-            request.optString("domain"), request.optString("user"), password)
+        val user = request.optString("user")
+        val anonymous = user.isEmpty() && previous?.login == Login.ANONYMOUS && previous.host.equals(host, true)
+        val updated = saved.filter { it.id != id } + Server(id, request.optString("name").ifEmpty { host }, host,
+            request.optString("domain"), user, password, anonymous)
         write(updated)
-        synchronized(contexts) { contexts.remove(id) }?.close()
+        closeConnections(id)
         return id
     }
 
-    @Synchronized fun remove(id: String) { write(servers().filter { it.id != id }); synchronized(contexts) { contexts.remove(id) }?.close() }
+    @Synchronized fun remove(id: String) { write(servers().filter { it.id != id }); closeConnections(id) }
+
+    @Volatile private var revision = UUID.randomUUID().toString()
+
+    @Synchronized fun copyTargets() = servers().map {
+        CopyEndpoint(it.id, it.name, "smb", revision, '/' in it.host)
+    }
+
+    fun copyFolders(dest: CopyEndpoint, path: String): JSONArray {
+        check(dest.revision == revision)
+        return browse(dest.id, path).also { check(dest.revision == revision) }
+    }
+
+    fun createCopyFolder(dest: CopyEndpoint, path: String, name: String, stop: CloudCancellation): String {
+        val server = synchronized(this) {
+            check(dest.revision == revision)
+            server(dest.id)
+        }
+        return SmbFileCopy.createFolder(connection(server).get(), server.host, path, name) {
+            stop.checkActive()
+            check(dest.revision == revision)
+        }
+    }
+
+    fun copyFile(dest: CopyEndpoint, path: String, source: CopyInput, stop: CloudCancellation,
+                 progress: (Int) -> Unit): String {
+        val (host, pool) = synchronized(this) {
+            check(dest.revision == revision)
+            val server = server(dest.id)
+            server.host to connection(server)
+        }
+        return SmbFileCopy.run(pool.get(), host, path, source, {
+            stop.checkActive()
+            check(dest.revision == revision)
+        }, progress)
+    }
 
     private fun write(list: List<Server>) {
         val array = JSONArray()
-        for (s in list) array.put(JSONObject().put("id", s.id).put("name", s.name).put("host", s.host).put("domain", s.domain)
-            .put("user", s.user).put("password_sealed", if (s.password.isEmpty()) "" else seal(s.password)))
+        for (s in list) array.put(record(s))
+        writeRecords(array)
+        revision = UUID.randomUUID().toString()
+    }
+
+    private fun record(s: Server) = JSONObject().put("id", s.id).put("name", s.name).put("host", s.host).put("domain", s.domain)
+        .put("user", s.user).put("anonymous", s.login == Login.ANONYMOUS)
+        .put("password_sealed", if (s.password.isEmpty()) "" else seal(s.password))
+
+    private fun writeRecords(array: JSONArray) {
         val temporary = File(store.parentFile, store.name + ".tmp")
         temporary.writeText(array.toString())
-        check(temporary.renameTo(store)) { "SMB server list write failed" }
+        Files.move(temporary.toPath(), store.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
     private fun server(id: String) = servers().firstOrNull { it.id == id } ?: error("Unknown SMB server")
@@ -80,14 +158,13 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
     private fun cifs(server: Server): CIFSContext = connection(server).get()
 
     private fun connection(server: Server): SmbConnection<CIFSContext> = synchronized(contexts) {
-        contexts.getOrPut(server.id) {
-            SmbConnection(create = {
-                val properties = SmbClientPolicy.properties(server.user.isEmpty())
-                val base = BaseContext(PropertyConfiguration(properties))
-                if (server.user.isEmpty()) base.withGuestCredentials()
-                else base.withCredentials(NtlmPasswordAuthenticator(server.domain, server.user, server.password))
-            }, dispose = ::closeLater)
+        contexts.getOrPut(server.id) { mutableMapOf() }.getOrPut(server.login) {
+            SmbConnection(create = { server.newContext() }, dispose = ::closeLater)
         }
+    }
+
+    private fun closeConnections(id: String) {
+        synchronized(contexts) { contexts.remove(id) }?.values?.forEach { it.close() }
     }
 
     /** Closing a pool whose server went silent can block on its transport; never on a request thread. */
@@ -96,10 +173,65 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
     }
 
     /** A listing outlived its deadline: drop the pool so the next request reconnects. */
-    fun retire(id: String) { synchronized(contexts) { contexts[id] }?.retireCurrent() }
+    fun retire(id: String) {
+        synchronized(contexts) { contexts[id]?.values?.toList() }?.forEach { it.retireCurrent() }
+    }
+
+    /** Only read-only entry points may try the other passwordless identity. */
+    internal fun <T> readWithLogin(server: Server, stage: String, discovered: Boolean = false, read: (Server) -> T): T {
+        fun checkActive() {
+            if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("SMB connection cancelled")
+        }
+        fun attempt(candidate: Server): T {
+            checkActive()
+            val label = "smb stage=$stage saved=${!discovered} login=${candidate.login}"
+            try {
+                val result = read(candidate)
+                checkActive()
+                if (discovered || candidate.login != server.login || stage != "file")
+                    SmbLanScan.log("$label ready")
+                return result
+            } catch (error: Exception) {
+                SmbLanScan.log("$label failed ${SmbClientPolicy.failureChain(error)}")
+                throw error
+            }
+        }
+        var selected = server
+        val result = try { attempt(server) } catch (error: Exception) {
+            if (server.login == Login.ACCOUNT || !SmbClientPolicy.needsCredentials(error)) throw error
+            selected = server.copy(anonymous = !server.anonymous)
+            attempt(selected)
+        }
+        if (discovered || selected.login != server.login) rememberLogin(selected, discovered)
+        return result
+    }
+
+    /** Do not recreate a removed server or overwrite credentials edited during a slow listing. */
+    @Synchronized private fun rememberLogin(selected: Server, discovered: Boolean) {
+        if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("SMB connection cancelled")
+        val array = records()
+        val rows = (0 until array.length()).map { array.getJSONObject(it) }
+        if (discovered) {
+            check(rows.none { it.getString("id") == selected.id || it.getString("host").equals(selected.host, true) }) {
+                "SMB server already saved. Refresh to retry"
+            }
+            writeRecords(array.put(record(selected)))
+            revision = UUID.randomUUID().toString()
+        } else {
+            val row = rows.firstOrNull { it.getString("id") == selected.id && it.getString("host") == selected.host &&
+                it.optString("user").isEmpty() } ?: throw java.io.InterruptedIOException("SMB account changed")
+            // A learned preference does not change the destination of an in-progress copy.
+            row.put("anonymous", selected.anonymous)
+            writeRecords(array)
+        }
+    }
 
     /** path "" lists shares; otherwise "share/dir/...". Folders first, then video files. */
-    fun browse(id: String, path: String, subtitlesOnly: Boolean = false): JSONArray = browse(server(id), path, subtitlesOnly)
+    fun browse(id: String, path: String, subtitlesOnly: Boolean = false): JSONArray {
+        val server = server(id)
+        val stage = if (path.isEmpty() && '/' !in server.host) "shares" else "directory"
+        return readWithLogin(server, stage) { browse(it, path, subtitlesOnly) }
+    }
 
     /** Probe a selected discovery result before saving it. Never replace an existing account. */
     fun connectDiscovered(request: JSONObject, probeId: String): JSONObject {
@@ -107,13 +239,11 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
         val existing = servers().firstOrNull { it.host.equals(host, ignoreCase = true) }
         val candidate = existing ?: Server(probeId, request.optString("name").ifEmpty { host }, host, "", "", "")
         try {
-            val entries = browse(candidate, "", false)
-            if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("SMB connection cancelled")
-            if (existing == null) save(JSONObject().put("id", candidate.id).put("name", candidate.name).put("host", host))
+            val entries = readWithLogin(candidate, "shares", discovered = existing == null) { browse(it, "", false) }
             return JSONObject().put("server_id", candidate.id).put("path", "")
                 .put("entries", entries).put("servers", serversJson())
         } finally {
-            if (existing == null) synchronized(contexts) { contexts.remove(candidate.id) }?.close()
+            if (existing == null) closeConnections(candidate.id)
         }
     }
 
@@ -364,7 +494,8 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
         val server = server(rest.substringBefore('/'))
         val path = rest.substringAfter('/')
         val url = "smb://${server.host}/$path"
-        return smbStreamSource(url, connection(server))
+        // Recents and favorites can open an old guest record without browsing it first.
+        return readWithLogin(server, "file") { smbStreamSource(url, connection(it)) }
     }
 
     fun thumbnailReader(uri: String): StreamSource.Reader {
@@ -373,15 +504,7 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
         require(path.split('/').none { it.isEmpty() || it == "." || it == ".." } && '\\' !in path)
         val server = server(rest.substringBefore('/'))
         // A preview never waits on the browsing executor or retires its transport.
-        val properties = SmbClientPolicy.properties(server.user.isEmpty()).apply {
-            setProperty("jcifs.client.responseTimeout", "1100")
-            setProperty("jcifs.client.connTimeout", "750")
-            setProperty("jcifs.client.soTimeout", "1100")
-            setProperty("jcifs.client.maxRequestRetries", "1")
-        }
-        val base = BaseContext(PropertyConfiguration(properties))
-        val context = if (server.user.isEmpty()) base.withGuestCredentials()
-            else base.withCredentials(NtlmPasswordAuthenticator(server.domain, server.user, server.password))
+        val context = server.newContext(preview = true)
         val handle = try { smbReader("smb://${server.host}/$path", context) }
             catch (error: Exception) { runCatching { context.close() }; throw error }
         return object : StreamSource.Reader by handle {
@@ -453,7 +576,7 @@ internal class SmbLibrary(private val context: Context, private val streams: () 
 
     /** mDNS _smb._tcp hosts seen within [timeoutMs]: [{name, host}]. */
     private fun mdns(timeoutMs: Long): JSONArray {
-        val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+        val nsd = nsdManager()
         val found = JSONArray()
         val seen = HashSet<String>()
         val pending = mutableListOf<NsdServiceInfo>()

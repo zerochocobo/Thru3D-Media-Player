@@ -10,6 +10,11 @@ import java.util.Properties
 
 /** CodeLibs uses jcifs.client.*, unlike the old jcifs-ng property prefix. */
 internal object SmbClientPolicy {
+    /** Never log exception messages: they may include a host, share or file name. */
+    fun failureChain(error: Throwable) = generateSequence(error) { it.cause }.take(4).joinToString(" <- ") { cause ->
+        cause.javaClass.simpleName + ((cause as? SmbException)?.let { " 0x" + Integer.toHexString(it.ntStatus) } ?: "")
+    }
+
     /** Only an authentication/permission rejection should open the credentials editor. */
     fun needsCredentials(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(16).any {
         it is SmbAuthException || it is SmbException && it.ntStatus in setOf(

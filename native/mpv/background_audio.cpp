@@ -6,6 +6,7 @@
 #include <string>
 #include "live/live_capture.h"
 #include "audio_layout_state.h"
+#include "playback_proxy_jni.h"
 #include "audio_output_policy.h"
 
 void quest_mpv_initialize_android(JNIEnv*, jobject);
@@ -84,7 +85,7 @@ void update_format(Audio& audio) {
 }
 }
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_open(JNIEnv* env, jclass, jobject context, jstring path, jboolean probe, jstring tls_ca_file) {
+Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_open(JNIEnv* env, jclass, jobject context, jstring path, jboolean probe, jstring tls_ca_file, jstring proxy) {
     try {
         quest_mpv_initialize_android(env, context);
         auto audio = std::make_unique<Audio>(); audio->core = mpv_create();
@@ -98,6 +99,8 @@ Java_org_vrpassthroughplayer_plugin_BackgroundAudioNative_open(JNIEnv* env, jcla
         option("pause", "yes"); option("idle", "yes"); option("keep-open", "no");
         option("cache", "no"); option("demuxer-max-bytes", "4MiB");
         option("demuxer-readahead-secs", "1"); option("ytdl", "no");
+        const auto http_proxy = quest::proxy_text(env, proxy);
+        if (!http_proxy.empty()) option("http-proxy", http_proxy.c_str());
         option("network-timeout", "10"); option("tls-verify", "yes");
         if (tls_ca_file) {
             const char* ca = env->GetStringUTFChars(tls_ca_file, nullptr);

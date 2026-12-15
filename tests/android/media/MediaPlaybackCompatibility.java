@@ -109,7 +109,7 @@ public class MediaPlaybackCompatibility {
     }
     private static long create(Context context, String url, String ca, Surface surface, boolean sequential, int position) {
         long handle = MpvSourceNative.create(context, url, position, true, true, 0, new String[0], new String[0],
-            true, surface, false, 8192, 4096, false, ca, sequential);
+            true, surface, false, 8192, 4096, false, ca, sequential, -1, 256, false, false, false, "", false, "");
         MpvSourceNative.setAudio(handle, -1, 0, true);
         MpvSourceNative.setPlaying(handle, true);
         return handle;
@@ -311,7 +311,8 @@ public class MediaPlaybackCompatibility {
 class MpvSourceNative {
     static native long create(Context context, String path, int position, boolean hardware, boolean audio, int width,
         String[] audioFiles, String[] subtitleFiles, boolean exact, Surface surface, boolean softwareLayer, int layerWidth,
-        int layerHeight, boolean iso, String ca, boolean sequential);
+        int layerHeight, boolean iso, String ca, boolean sequential, int playlist, int cacheMiB, boolean primaryAudio,
+        boolean liveMirror, boolean tsMvc, String frameSequential, boolean detectFrameSequential, String proxyUrl);
     static native String status(long handle);
     static native String acquire(long handle);
     static native boolean release(long handle, long token);

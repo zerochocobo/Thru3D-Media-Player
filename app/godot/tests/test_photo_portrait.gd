@@ -62,7 +62,7 @@ func _run() -> void:
 	var photo: Node3D = app.photo; var host := Host.new(); photo.platform = host
 	check(photo.portrait_model.site_order().is_empty(), "No download sites in the public source")
 	var global_sites := [["a.example.invalid",443,true,"/models/"],["b.example.invalid",443,true,"/models/"]]
-	var cn_sites := [["cn.example.invalid",443,true,"/models/"]] + global_sites
+	var cn_sites := [["cn.example.invalid",80,false,"/models/"]] + global_sites
 	photo.portrait_model.world_sites = global_sites
 	photo.portrait_model.mainland_sites = cn_sites.slice(0, 1)
 	var image := Image.create(160,100,false,Image.FORMAT_RGBA8); image.fill(Color.WHITE)
@@ -323,10 +323,10 @@ func _run() -> void:
 	check(download.BYTES > 0 and download.BYTES <= 150000000 and download.SHA.length()==64, "The download is pinned and fits the 150 MB budget")
 	check(download.site_order()[0][3] == "/models/" and download.state() == "", "A clean install has no extra model")
 	for locale in ["zh-Hans-CN", "zh_CN", "en_CN", "zh", "zh-Hans"]:
-		check(download.model_sites(locale, "standard") == cn_sites, locale + " prefers OSS with R2 fallback")
+		check(download.model_sites(locale, "standard") == cn_sites, locale + " prefers the mainland CDN with R2 fallback")
 	for locale in ["zh-Hant", "zh_TW", "zh_HK", "zh-MO", "zh-Hans-SG", "en_US", "ja_JP"]:
 		check(download.model_sites(locale, "standard") == global_sites, locale + " keeps R2 only")
-	check(download.model_sites("en_US", "pico_cn_store") == cn_sites, "PICO China builds prefer OSS even in English")
+	check(download.model_sites("en_US", "pico_cn_store") == cn_sites, "PICO China builds prefer the mainland CDN even in English")
 	check(download.site_order() == download.model_sites(OS.get_locale(), preload("res://scripts/distribution_channel.gd").current()), "Resolve device region when starting a transfer")
 	app.photo_menu.refresh()
 	var conversions: Array = menu._buttons.filter(func(b): return b.target in [detail_id, menu.PHOTO_SPLAT])

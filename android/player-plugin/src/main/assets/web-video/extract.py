@@ -202,9 +202,47 @@ def retry_transport(ydl):
     ydl.urlopen = patient
 
 
+def browser_proxy_bypass(rules):
+    """The pinned yt-dlp proxy selector and urllib's redirect handler both
+    consult urllib.request. Its default NO_PROXY matcher lacks CIDR and <local>."""
+    from ipaddress import ip_address, ip_network
+    networks, domains = [], set()
+    for rule in rules.split(','):
+        try:
+            networks.append(ip_network(rule.replace('[', '').replace(']', '')))
+        except ValueError:
+            domains.add(rule)
+
+    def bypass(hostport, proxies=None):
+        host = hostport.lower()
+        if host.startswith('['):
+            host = host[1:].partition(']')[0]
+        elif host.count(':') == 1:
+            host = host.partition(':')[0]
+        elif ':' in host:
+            # yt-dlp combines IPv6 and port without brackets. Let the bundled
+            # urllib handler call us again with the original [address]:port.
+            return False
+        host = host.rstrip('.')
+        try:
+            ip = ip_address(host)
+        except ValueError:
+            return (('<local>' in domains and '.' not in host and ':' not in host)
+                    or any(host == d or host.endswith('.' + d) for d in domains))
+        ip = getattr(ip, 'ipv4_mapped', None) or ip
+        return ip.is_unspecified or any(ip in subnet for subnet in networks)
+    return bypass
+
+
 def main():
     runtime, quickjs, page = sys.argv[1:]
     sys.path.insert(0, runtime)
+    rules = os.environ.get('THRU3D_PROXY_BYPASS')
+    if rules:
+        # This interpreter runs one extraction and exits. Leave the unconfigured
+        # browser and the desktop runners' environment untouched.
+        import urllib.request
+        urllib.request.proxy_bypass = urllib.request.proxy_bypass_environment = browser_proxy_bypass(rules)
     from yt_dlp import YoutubeDL
     from yt_dlp.globals import plugin_dirs
     from yt_dlp.extractor.bilibili import BilibiliBaseIE

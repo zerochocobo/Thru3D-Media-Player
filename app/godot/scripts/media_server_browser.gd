@@ -21,6 +21,7 @@ const SKIP_BOOK_DETAILS := ACTION + 194
 const FILTER_NAMES := {"genres": "Genres", "tags": "Tags", "performers": "Performers", "studios": "Studios"}
 const Gallery := preload("res://scripts/media_server_gallery.gd")
 var gallery: RefCounted = Gallery.new(self)
+var episodes := preload("res://scripts/media_server_episodes.gd").new(self)
 var shelf := preload("res://scripts/komga_shelf.gd").new(self)
 var backdrop := preload("res://scripts/media_server_backdrop.gd").new(self)
 var artwork := preload("res://scripts/media_server_animation.gd").new(self)
@@ -76,6 +77,7 @@ var _location_pending := {}
 ## rebuilding the page, JPEG decoding runs on worker threads, and lines next to the drawn ones are
 ## fetched ahead. Each full page rebuild cost a visible hitch per cover while scrolling.
 const COVER_REQUESTS := 4
+const HOME_PRELOAD_LIMIT := 2 # Leave room for newly visible covers during a fling.
 const TEXTURE_LIMIT := 96
 const TEXTURE_PIXELS := 40 * 512 * 512
 const DECODES_PER_FRAME := 3
@@ -83,6 +85,7 @@ var _waiting := {} # image key -> pictures to fill when it is ready
 var _redraw_keys := {} # image keys shown by drawing sites that cannot fill in place
 var _cover_queue := {} # image key -> request, in priority order, waiting for a free request
 var _prefetch := {} # image key -> request for lines just outside the drawn window
+var _home_preloads := {} # lower priority than live cards and the next banner slide
 ## Pictures the local library is still making: image key -> {"req", "at"}; asked for again later.
 var _cover_retry := {}
 const COVER_RETRY_MS := 3000
@@ -96,6 +99,57 @@ var _section_return := {}
 ## so previous/next stay within its parts instead of the surrounding library.
 var _play_after_detail := {}
 const PART_MARKER := "(?i)(?:^|[ ._-])(?:cd|part|pt|disc|disk)[ ._-]?[0-9]{1,9}(?=[ ._-]|$)"
+
+## One short measurement window per Emby opening. No ids, URLs, titles or payloads.
+## Frame gaps include time outside GDScript (rendering, Android and the XR runtime).
+const HOME_PARSE_THRESHOLD := 64 * 1024
+var _home_parsing := {}
+var _home_stats := {}
+var _home_sent := {}
+var _home_last_frame := 0
+var _home_finish_at := 0
+var _home_phase := ""
+
+func _begin_home_stats(start: int) -> void:
+	_home_stats = {"provider": "emby", "longest_frame_ms": 0, "draws": 0, "cover_failures": 0, "cache_hits": 0}
+	_home_last_frame = start
+	_home_finish_at = start + 60000000
+	_home_phase = "open"
+
+func _finish_home_stats(reason: String) -> void:
+	if _home_stats.is_empty(): return
+	_home_stats.end = reason
+	Log.record("media_server_home", _home_stats)
+	_home_stats = {}
+	_home_sent.clear()
+
+func _sample_home_frame() -> void:
+	var now := Time.get_ticks_usec()
+	var elapsed := (now - _home_last_frame) / 1000.0
+	if elapsed > _home_stats.longest_frame_ms:
+		_home_stats.longest_frame_ms = elapsed
+		_home_stats.longest_phase = _home_phase
+	_home_last_frame = now
+	if now >= _home_finish_at or not menu.visible:
+		_finish_home_stats("settled" if _home_sent.is_empty() else "waiting")
+	else:
+		_home_phase = "covers" if _home_sent.is_empty() else "waiting"
+
+## Large summaries include artwork and overviews. Keep the request pending while parsing
+## so navigation and cancellation still invalidate it through the usual generation check.
+func _poll_home_parsing() -> void:
+	for id in _home_parsing.keys():
+		var job: Dictionary = _home_parsing[id]
+		if not WorkerThreadPool.is_task_completed(job.task): continue
+		WorkerThreadPool.wait_for_task_completion(job.task)
+		_home_parsing.erase(id)
+		if job.generation != generation or not pending.has(id): continue
+		_apply_reply(id, job.result[0], job.arrived)
+
+func _notification(what: int) -> void:
+	# Only destruction joins unfinished JSON jobs. Navigation never waits for a worker.
+	if what == NOTIFICATION_PREDELETE:
+		for job in _home_parsing.values(): WorkerThreadPool.wait_for_task_completion(job.task)
 
 func leave_section() -> void:
 	if menu.section != menu.Section.MEDIA_SERVER or not _section_return.is_empty(): return
@@ -147,6 +201,7 @@ func open_location(location: Dictionary) -> void:
 
 func _init(owner: Node) -> void:
 	menu = owner
+	menu.tree_exiting.connect(_forget_cover_slots)
 	load_display_preferences()
 	var config := ConfigFile.new()
 	if config.load("user://settings/server_filters.cfg") == OK:
@@ -158,7 +213,16 @@ func _init(owner: Node) -> void:
 			if value is Array: favorites[id] = value.filter(func(item): return item is Dictionary and str(item.get("uri", "")).begins_with("medialib://" + str(id) + "/scene/")).slice(0, 1000)
 
 func cancel() -> void:
+	episodes.cancel()
+	_finish_home_stats("left")
 	artwork.clear()
+	# The fill callbacks reference this browser. A cancelled request will never
+	# deliver its image, even when this was the last page before the menu closed.
+	_forget_cover_slots()
+	_prefetch.clear()
+	_home_preloads.clear()
+	_cover_retry.clear()
+	_refresh_due = false
 	settings_open = false
 	detail_actions = ""
 	menu.system_text_input.cancel("media_server_search")
@@ -184,7 +248,7 @@ func clear_poster_memory() -> void:
 	covers.clear()
 	textures.clear()
 	failed_covers.clear()
-	_forget_cover_slots(); _prefetch.clear()
+	_forget_cover_slots(); _prefetch.clear(); _home_preloads.clear()
 
 func load_servers() -> void:
 	shelf.inspecting = false
@@ -204,18 +268,26 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 		if parent.get("id") == body.get("parent_id") and parent.get("type") in ["Series", "Season"]:
 			body.parent_type = parent.type
 			body.series_id = parent.get("series_id", "")
+	if not _home_stats.is_empty() and action_name in ["home", "home_latest"]:
+		_home_sent[action_name] = Time.get_ticks_usec()
 	var id: int = menu.platform.media_server_request(JSON.stringify(body))
 	if id > 0:
 		pending[id] = body
 		if action_name == "browse": _browse_sent[id] = Time.get_ticks_msec()
-		if action_name not in ["cover", "folder_artwork", "home_latest", "local_check", "book_refresh"]: busy = true; menu.status = "Loading…"
+		if action_name not in ["cover", "folder_artwork", "home_latest", "episode_group", "local_check", "book_refresh"]: busy = true; menu.status = "Loading…"
 	elif action_name == "folder_artwork": _cache_folder_artwork(str(extra.get("scene_id", "")), {})
 	else: menu.status = "Server unavailable"
 
+func emby_home() -> bool:
+	return server.get("provider") == "emby" and gallery.home()
+
 func open_home() -> void:
+	var start := Time.get_ticks_usec()
 	cancel(); view = "home"; entries = []; home_data = {}; folder_path = []; history.clear()
+	if server.get("provider") == "emby": _begin_home_stats(start)
 	query = {"page": 1, "q": "", "all_tags": true}; labels.clear(); actor_name = ""; library_id = ""; gallery.library_start = 0; gallery.recent_start = 0; gallery.home_strip = "libraries"; gallery.home_page.reset()
 	menu._reset_navigation(); request("home", {"library_id": library_id}); menu.refresh()
+	if not _home_stats.is_empty(): _home_stats.open_ms = (Time.get_ticks_usec() - start) / 1000.0
 
 func browse(reset: bool = true) -> void:
 	cancel()
@@ -236,7 +308,8 @@ func browse(reset: bool = true) -> void:
 	if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server":
 		entries = _local_favorites_query(); total = entries.size(); end_reached = true
 		menu.status = ""; menu._reset_navigation(); menu.refresh(); return
-	textures.clear(); failed_covers.clear()
+	if server.get("provider") != "emby": textures.clear()
+	failed_covers.clear()
 	menu._reset_navigation(); request("browse", query); menu.refresh()
 
 func _append_unique(target: Array, incoming: Array) -> int:
@@ -276,13 +349,44 @@ func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
 func receive(id: int, payload: String) -> bool:
 	if artwork.receive(id, payload): return true
 	if not pending.has(id): return false
+	var arrived := Time.get_ticks_usec()
+	var action_name: String = pending[id].action
+	if action_name in ["home", "home_latest"] and server.get("provider") == "emby":
+		if _home_sent.has(action_name):
+			_home_stats[action_name + "_wait_ms"] = (arrived - int(_home_sent[action_name])) / 1000.0
+			_home_stats[action_name + "_chars"] = payload.length()
+			_home_phase = action_name
+		if payload.length() >= HOME_PARSE_THRESHOLD:
+			var result := [null]
+			var task := WorkerThreadPool.add_task(func(): result[0] = JSON.parse_string(payload), false, "Emby home JSON")
+			_home_parsing[id] = {"task": task, "result": result, "generation": generation, "arrived": arrived}
+			return true
+	return _apply_reply(id, JSON.parse_string(payload), arrived)
+
+func _apply_reply(id: int, data: Variant, arrived: int) -> bool:
+	var action_name: String = pending[id].action
+	if not _home_sent.has(action_name): return _receive_data(id, data)
+	var start := Time.get_ticks_usec()
+	_home_sent.erase(action_name)
+	_home_phase = action_name
+	var handled := _receive_data(id, data)
+	if not _home_stats.is_empty():
+		_home_stats[action_name + "_parse_ready_ms"] = (start - arrived) / 1000.0
+		_home_stats[action_name + "_apply_ms"] = (Time.get_ticks_usec() - start) / 1000.0
+		_home_stats[action_name + "_ok"] = data is Dictionary and data.get("state") == "ready"
+		if _home_sent.is_empty(): _home_finish_at = Time.get_ticks_usec() + 3000000
+	return handled
+
+func _receive_data(id: int, data: Variant) -> bool:
 	var expected: Dictionary = pending[id]; pending.erase(id)
-	var data: Variant = JSON.parse_string(payload)
 	var sent: int = _browse_sent.get(id, -1); _browse_sent.erase(id)
 	if expected.action == "delete_file":
 		_receive_delete(expected, data)
 		return true
 	if not data is Dictionary or int(data.get("generation", -1)) != generation or data.get("server_id", "") != expected.server_id: return true
+	if expected.action == "episode_group":
+		episodes.receive(expected, data)
+		return true
 	if str(expected.action).begins_with("local_"): local.receive(expected, data); return true
 	if expected.action == "book_refresh":
 		if shelf.active() and data.get("state") == "ready": shelf.refreshed(data.get("book",{}))
@@ -302,6 +406,10 @@ func receive(id: int, payload: String) -> bool:
 		var key := _request_image_key(expected)
 		if data.get("state") == "ready" and not str(data.get("path", "")).is_empty():
 			covers[key] = str(data.path); _cover_arrived(key)
+		elif emby_home() and not _cover_wanted(key):
+			# An offscreen miss (including "Cover pending") must neither loop in
+			# the preload queue nor suppress a real attempt once the card appears.
+			_home_preloads.erase(key)
 		elif str(data.get("error", "")) == "Cover pending":
 			# The card keeps waiting and fills in place once the picture exists.
 			var req: Dictionary = expected.duplicate()
@@ -309,8 +417,13 @@ func receive(id: int, payload: String) -> bool:
 			_cover_retry[key] = {"req": req, "at": Time.get_ticks_msec() + COVER_RETRY_MS}
 		else:
 			failed_covers[key] = true
+			if not _home_stats.is_empty(): _home_stats.cover_failures += 1
 			if str(expected.get("image_type", "")) == "Backdrop": Log.record("media_server_cover_failed", {"image_type": "Backdrop", "width": int(expected.get("max_width", 0)), "error": str(data.get("error", ""))})
-			# Another image variant may stand in; only a page that shows this cover redraws.
+			if emby_home() and not _redraw_keys.has(key):
+				_retry_home_picture(key)
+				_pump_covers()
+				return true
+			# Older drawing sites need to rebuild the page to try the next variant.
 			var shown := _waiting.has(key) or _redraw_keys.has(key)
 			_waiting.erase(key); _redraw_keys.erase(key); _prefetch.erase(key)
 			if shown: menu.refresh(); return true
@@ -368,6 +481,13 @@ func receive(id: int, payload: String) -> bool:
 			candidate_total = int(data.get("total", 0)); candidate_page = int(expected.get("page", 1))
 			candidate_end = incoming.size() < 48 or candidates.size() >= candidate_total or added == 0
 		"detail":
+			var previous: Dictionary = {}
+			if expected.get("episode_switch", false):
+				previous = episodes.group
+				var next: Dictionary = data.get("detail", {})
+				if next.get("id") != expected.scene_id or not episodes.matches(next, previous):
+					menu.status = "Episode unavailable"; menu.refresh(); return true
+				gallery.detail_page.reset()
 			detail = data.get("detail", {}); view = "detail"
 			if local.active(): local.localize(detail)
 			gallery.image_start = 0; gallery.actor_start = 0; gallery.selected_image = 0
@@ -394,6 +514,7 @@ func receive(id: int, payload: String) -> bool:
 						detail.parts[index].position_ms = int(expected.recent_position_ms)
 						gallery.selected_part = index; gallery.part_start = mini((index / 2) * 2, maxi(0, detail.parts.size() - 2))
 			_restore_version_progress(str(expected.get("recent_uri", "")))
+			episodes.start(previous)
 		"favorite":
 			if str(detail.get("id", "")) == str(data.get("scene_id", "")):
 				detail.favorite = bool(data.get("favorite", false))
@@ -464,10 +585,12 @@ func open_versions() -> void:
 
 func context_state() -> Dictionary:
 	return {"view": view, "query": query.duplicate(true), "entries": entries.duplicate(true), "candidates": candidates.duplicate(true), "detail": detail.duplicate(true), "kind": kind,
+		"episode_group": episodes.group.duplicate(true) if view == "detail" else {},
 		"total": total, "loaded_page": loaded_page, "candidate_page": candidate_page, "candidate_total": candidate_total, "candidate_q": candidate_q, "labels": labels.duplicate(true), "folder_path": folder_path.duplicate(true), "scroll": menu.scroll, "end": end_reached, "candidate_end": candidate_end,
 		"position": menu.capture_position(), "library_id": library_id, "actor_name": actor_name, "gallery": gallery.state()}
 
 func restore_context(previous: Dictionary) -> void:
+	episodes.group = previous.get("episode_group", {})
 	view = previous.view; query = previous.query; entries = previous.entries; candidates = previous.candidates; detail = previous.detail; kind = previous.kind
 	total = previous.total; loaded_page = previous.loaded_page; candidate_page = previous.candidate_page; candidate_total = previous.candidate_total; candidate_q = previous.candidate_q
 	labels = previous.labels; folder_path = previous.folder_path; end_reached = previous.end; candidate_end = previous.candidate_end
@@ -484,6 +607,7 @@ func back() -> void:
 	if not detail_actions.is_empty():
 		if not busy: detail_actions = ""; menu.refresh()
 		return
+	if gallery.rich_detail() and episodes.close_pad(): return
 	if local.back(): return
 	cancel(); keyboard = ""
 	if not history.is_empty():
@@ -768,7 +892,15 @@ func choose(row: Dictionary) -> void:
 		cancel(); server = removing.duplicate(true); request("remove")
 	elif row.has("cancel_remove"): removing = {}; view = "remove_servers"; menu._reset_navigation()
 	elif row.has("server_account"):
-		server = row.server_account.duplicate(true); capabilities = server.get("capabilities", {"navigation": [], "facets": [], "filters": [], "sorts": ["created_at", "title"], "favorite_scope": "local", "search": true}); library_id = ""; textures.clear(); failed_covers.clear(); open_home()
+		server = row.server_account.duplicate(true)
+		capabilities = server.get("capabilities", {"navigation": [], "facets": [], "filters": [], "sorts": ["created_at", "title"], "favorite_scope": "local", "search": true})
+		library_id = ""
+		# Plain keys contain the account and item. Typed artwork also includes the
+		# variant, tag (when supplied) and size. Retry failures on a new visit.
+		if server.get("provider") != "emby": textures.clear()
+		failed_covers.clear()
+		open_home()
+		if server.get("provider") == "emby": return # open_home already refreshed the menu
 	elif row.has("resume"): _play(row.scene, int(row.scene.get("position_ms", -1)))
 	elif row.has("container_node"):
 		if shelf.active(): shelf.browse_group(row.container_node); return
@@ -821,7 +953,10 @@ func choose(row: Dictionary) -> void:
 				else: query.erase(key)
 			_: cycle(key, {"min_duration": [0, 600, 1200, 1800, 3600], "min_rating": [0, 20, 40, 60, 80], "resolution": ["", "FOUR_K", "SIX_K", "EIGHT_K"]}[key])
 	elif row.has("open_libraries"): _remember(); cancel(); view = "libraries"; menu._reset_navigation()
-	elif row.has("refresh_server"): folder_artwork.clear(); open_home()
+	elif row.has("refresh_server"):
+		folder_artwork.clear()
+		open_home()
+		if server.get("provider") == "emby": return
 	elif row.has("open_saved"): _remember(); cancel(); view = "saved"; menu._reset_navigation()
 	elif row.has("edit_server"): cancel(); menu.account_panel.open("server", true)
 	menu.refresh()
@@ -1168,6 +1303,7 @@ func image_texture(node: Dictionary, wait: Dictionary = {}) -> Texture2D:
 	if str(req.scene_id).is_empty(): return null
 	var key := _request_image_key(req)
 	if textures.has(key):
+		if not _home_stats.is_empty(): _home_stats.cache_hits += 1
 		var held: Texture2D = textures[key]
 		textures.erase(key); textures[key] = held # Most recently used last.
 		return held
@@ -1188,6 +1324,33 @@ func _wait_for(key: String, wait: Dictionary) -> void:
 	else:
 		if not _waiting.has(key): _waiting[key] = []
 		_waiting[key].append(wait)
+
+## Dropping an offscreen card must not leave a queued download or a closure holding
+## its old button. Let already running requests finish for the cache.
+func prune_home_waits() -> void:
+	for key in _waiting.keys():
+		var live: Array = _waiting[key].filter(func(wait): return is_instance_valid(wait.picture))
+		if not live.is_empty():
+			_waiting[key] = live
+			continue
+		_waiting.erase(key)
+		_cover_queue.erase(key)
+		_cover_retry.erase(key)
+
+## A revision can be missing on the server. Each live card chooses its own next
+## variant, including cards sharing the same image with a different aspect ratio.
+func _retry_home_picture(key: String) -> void:
+	var waits: Array = _waiting.get(key, [])
+	_waiting.erase(key)
+	_prefetch.erase(key)
+	var changed: Array = []
+	for wait in waits:
+		if not is_instance_valid(wait.picture) or not wait.picture.is_inside_tree() or not wait.has("fallback"): continue
+		var alternate: Dictionary = wait.fallback.call()
+		if alternate.is_empty() or failed_covers.has(_request_image_key(_image_request(alternate))): continue
+		var ready := image_texture(alternate, wait)
+		if ready: changed.append_array(wait.fill.call(ready))
+	if not changed.is_empty(): menu._repainted(changed)
 
 func _hold_texture(key: String, image: Image) -> Texture2D:
 	var texture := ImageTexture.create_from_image(image)
@@ -1221,6 +1384,19 @@ func _pump_covers(ahead: bool = true) -> void:
 			if source == _cover_queue: _cover_queue.erase(key)
 			if sent.has(key) or covers.has(key) or textures.has(key) or failed_covers.has(key) or not _cover_wanted(key): continue
 			request("cover", req); sent[key] = true
+	if not ahead or _home_preloads.is_empty(): return
+	# Disk hits also go through this budget. Never submit an entire page of
+	# speculative decodes ahead of a newly visible picture.
+	for key in _home_preloads.keys():
+		if textures.has(key) or failed_covers.has(key) or _waiting.has(key) or _decoding.has(key):
+			_home_preloads.erase(key)
+		elif covers.has(key):
+			if _decoding.size() >= HOME_PRELOAD_LIMIT: continue
+			_home_preloads.erase(key)
+			_decode(key)
+		elif sent.size() < HOME_PRELOAD_LIMIT and not sent.has(key):
+			request("cover", _home_preloads[key])
+			sent[key] = true
 
 func _cover_arrived(key: String) -> void:
 	if _waiting.has(key) or _prefetch.has(key): _decode(key)
@@ -1238,6 +1414,8 @@ func _decode_task(key: String, path: String) -> void:
 ## Each frame: finished decodes become textures and fill their pictures; a page whose covers can
 ## only appear by redrawing redraws once.
 func poll() -> void:
+	if not _home_stats.is_empty(): _sample_home_frame()
+	if not _home_parsing.is_empty(): _poll_home_parsing()
 	if shelf.awaiting_return: shelf.poll_return()
 	gallery.tick()
 	if not _cover_retry.is_empty():
@@ -1246,7 +1424,7 @@ func poll() -> void:
 			if int(_cover_retry[key].at) > now: continue
 			var req: Dictionary = _cover_retry[key].req; _cover_retry.erase(key)
 			if (_waiting.has(key) or _redraw_keys.has(key)) and _cover_wanted(key) and not _cover_queue.has(key): _cover_queue[key] = req
-	if not _cover_queue.is_empty() or not _prefetch.is_empty(): _pump_covers()
+	if not _cover_queue.is_empty() or not _prefetch.is_empty() or not _home_preloads.is_empty(): _pump_covers()
 	var made := 0
 	for key in _decoding.keys():
 		if made >= DECODES_PER_FRAME: break
@@ -1255,8 +1433,21 @@ func poll() -> void:
 		WorkerThreadPool.wait_for_task_completion(task); _decoding.erase(key)
 		_decode_lock.lock(); var image: Variant = _decoded.get(key); _decoded.erase(key); _decode_lock.unlock()
 		_prefetch.erase(key)
+		if not covers.has(key):
+			# Cache clearing invalidates the old task. A synchronous reader can also
+			# have removed a missing file and started a fresh request for this key.
+			if not _cover_queue.has(key) and not _cover_retry.has(key) and not pending.values().any(func(req): return req.action == "cover" and _request_image_key(req) == key):
+				_waiting.erase(key)
+			continue
 		if image == null:
-			covers.erase(key); _waiting.erase(key); continue
+			covers.erase(key)
+			if emby_home() and not _redraw_keys.has(key):
+				if not _cover_wanted(key): continue
+				if not _home_stats.is_empty(): _home_stats.cover_failures += 1
+				failed_covers[key] = true
+				_retry_home_picture(key)
+			else: _waiting.erase(key)
+			continue
 		made += 1
 		# A page that cannot wait may have loaded it meanwhile.
 		_fill(key, textures[key] if textures.has(key) else _hold_texture(key, image))
@@ -1291,13 +1482,19 @@ func show_cover(picture: MeshInstance3D, texture: Texture2D, area: Vector2, node
 
 ## [image_texture] for a picture drawn now: shows the cover if it is ready, otherwise fills
 ## [picture] in place when it arrives. [mark] draws the placeholder shown meanwhile.
-func cover_picture(picture: MeshInstance3D, node: Dictionary, area: Vector2, button: Dictionary = {}, mark: Callable = Callable(), eye: Dictionary = {}) -> bool:
+func cover_picture(picture: MeshInstance3D, node: Dictionary, area: Vector2, button: Dictionary = {}, mark: Callable = Callable(), eye: Dictionary = {}, home_mode := "") -> bool:
 	var placeholder: Array = [null]
+	var selected := [node]
 	var fill := func(texture: Texture2D) -> Array:
-		var changed := show_cover(picture, gallery.eye_texture(texture, eye), area, node, button, placeholder[0], eye)
+		var changed := show_cover(picture, gallery.eye_texture(texture, eye), area, selected[0], button, placeholder[0], eye)
 		for item in changed: menu._apply_overlay_node(item)
 		return changed
-	var texture := image_texture(node, {"fill": fill, "picture": picture})
+	var wait := {"fill": fill, "picture": picture}
+	if not home_mode.is_empty():
+		wait.fallback = func() -> Dictionary:
+			selected[0] = display_node(node, home_mode)
+			return selected[0]
+	var texture := image_texture(node, wait)
 	if texture:
 		show_cover(picture, gallery.eye_texture(texture, eye), area, node, button, null, eye); return true
 	if mark.is_valid(): placeholder[0] = mark.call()
@@ -1321,6 +1518,8 @@ func prioritize_covers() -> void:
 				if not node.is_empty(): ahead.append(node)
 	elif view in ["detail", "metadata", "book_info"] and not detail.is_empty(): nodes.append(detail)
 	var visible_keys: Array = nodes.map(func(node): return _request_image_key(_image_request(display_node(node) if media_content() else node)))
+	if emby_home(): visible_keys.append_array(_home_preloads.keys())
+	_home_preloads.clear()
 	var visible_folders: Array = nodes.map(func(node): return str(node.get("id", ""))) if movie_folders() else []
 	_prefetch.clear()
 	for node in ahead:
@@ -1339,12 +1538,17 @@ func prioritize_covers() -> void:
 			pending.erase(id)
 	for node in nodes: _request_folder_artwork(node)
 
-## Loads [node]'s cover ahead (the banner's next slide) with no picture waiting for it.
-func preload_cover(node: Dictionary) -> void:
+## Card plans are replaced as a unit and drained after live pictures and the banner.
+func preload_cover(node: Dictionary, home_card := false) -> void:
+	if node.is_empty() or not node.get("has_cover", true): return
 	var req := _image_request(node)
 	if str(req.scene_id).is_empty(): return
 	var key := _request_image_key(req)
 	if textures.has(key) or failed_covers.has(key): return
+	if home_card:
+		if not _waiting.has(key) and not _decoding.has(key) and not _prefetch.has(key) and not _cover_retry.has(key):
+			_home_preloads[key] = req
+		return
 	_prefetch[key] = req
 	if covers.has(key): _decode(key)
 	else: _pump_covers()
@@ -1456,7 +1660,10 @@ func media_row(target: int, row: Dictionary, center: Vector2) -> void:
 func draw() -> void:
 	if focused(): _draw_sources_button()
 	_forget_cover_slots()
-	if not keyboard.is_empty(): _draw_keyboard(); return
+	if not keyboard.is_empty():
+		_home_preloads.clear()
+		_draw_keyboard()
+		return
 	prioritize_covers()
 	var top: float = 0.62 if focused() else 0.46
 	menu._button(ACTION, "", Vector2(-0.40 if focused() else -0.52, top), Vector2(0.09, 0.07), view != "servers", "up")
@@ -1529,7 +1736,15 @@ func draw() -> void:
 	if menu.status == "Server authentication required" and not management:
 		_draw_sign_in_required()
 	elif view == "book_info" and shelf.active(): shelf.draw_info()
-	elif gallery.home(): gallery.draw_home()
+	elif gallery.home():
+		gallery.draw_home()
+		if not _home_stats.is_empty():
+			_home_stats.draws += 1
+			_home_stats.libraries = home_data.get("libraries", []).size()
+			_home_stats.latest_rows = home_data.get("latest", []).size()
+			var cards := 0
+			for strip in gallery.home_page.strips.values(): cards += strip.cards.size()
+			_home_stats.cards = cards
 	elif gallery.rich_detail() and not detail.is_empty(): gallery.draw_detail()
 	elif view == "picture": gallery.draw_picture()
 	elif view == "overview": gallery.draw_overview()

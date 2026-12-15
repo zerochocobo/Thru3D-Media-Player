@@ -50,6 +50,10 @@ internal class MpvVideoBridge(
 ) {
     private val worker = RvmWorkers.video
     private val subtitleWorker = Executors.newSingleThreadExecutor { Thread(it, "QuestSubtitleFiles") }
+    private val searchWorker = Executors.newSingleThreadExecutor { Thread(it, "SubtitleSearch") }
+    private val downloads by lazy {
+        DownloadedSubtitleStore(java.io.File(requireNotNull(context()).noBackupFilesDir, "subtitles"))
+    }
     private val companionWorker = Executors.newSingleThreadExecutor { Thread(it, "QuestCloudCompanions") }
     private val gate = MediaSessionGate()
     private val sessions = ConcurrentHashMap<Int, Session>()
@@ -131,9 +135,9 @@ internal class MpvVideoBridge(
     /** Normal playback shows the decoder image as well: no 8K RGBA render or bridge copy per frame.
      * With an output width cap, only sources wider than the cap get MPV's scaled RGBA (native
      * setDirectKeepsCap); narrower ones keep the decoder image, which the cap would not have changed.
-     * QIYU and XR2 Gen1 Auto is 4096: a 4K60 file copied every frame at full size (DZHSPUM9, FBMQHG6G).
+     * QIYU and XR2 Gen1 Auto is 4096: a 4K60 file copied every frame at full size.
      * Not on QIYU's VR700 runtime ([decoderImageOff]): there every decoder-image clip held the whole app to the
-     * video rate (30/60 fps files at 5-12 app FPS) while the copy path ran 8K60 at 58 (Dream Pro A7-P MHUCH5AQ, 0.19.5). */
+     * video rate (30/60 fps files at 5-12 app FPS) while the copy path ran 8K60 at 58 (Dream Pro A7-P 0.19.5). */
     private fun normalDirect(session: Session) = !session.inference && session.normalFastPath && !decoderImageOff &&
         !session.host.debugRgba && !session.host.rgbaFrames && !debugBorrowDisabled && !debugDirectDisabled && !debugNormalDirectDisabled
     /** QIYU VR700 runtime (QuestPlayerPlugin.set_vr700_sync): normal playback always takes MPV's RGBA copy.
@@ -252,6 +256,9 @@ internal class MpvVideoBridge(
         @Volatile var subtitleEncodingLoad: SubtitleEncodingLoad? = null
         @Volatile var subtitleFileLoad: SubtitleFileLoad? = null
         @Volatile var subtitleMemoryId = ""
+        @Volatile var searchClient: SubtitleSearchClient? = null
+        val searchRevision = AtomicInteger()
+        fun downloadKey() = DownloadedSubtitleStore.videoKey(uri, subtitleMemoryId, discPlaylist)
         @Volatile var audioLeases: List<String> = emptyList()
         var cloudCompanionsStarted = false // GL thread; discovery starts after first published frame
         /** Only once MPV no longer reads them. */
@@ -404,6 +411,7 @@ internal class MpvVideoBridge(
         var lastPostDrawFrame = -1L
         var lastPostDrawEpoch = -1L
         var drawnToken = 0L
+        var eyeLight: EyeFilmLight? = null
         /** 2D->3D: the depth graph of this generation (the setting when it was opened). */
         val depthSpec = DepthNative.videoModel()
         val dims = (if (depth) depthSpec.shape else profile).split('x').map { it.toInt() }
@@ -472,7 +480,7 @@ internal class MpvVideoBridge(
     }
     /** Sessions not yet disposed. A disposed one stays in [sessions] until the display lets go of its last frame
      * (cleanup on the GL thread); it holds no decoder slot a new open needs, and its render bridge is waited for
-     * in [draw]. Counting it refused opens long after the previous video closed (H3Q8UV2S, 12 s later). */
+     * in [draw]. Counting it refused opens long after the previous video closed (12 s later). */
     private fun liveSessions() = sessions.values.count { !it.disposed.get() }
     /** Every refused open says why, in the diagnostic log (the player only shows "still closing"). */
     private fun rejectOpen(reason: String, uri: String): Int {
@@ -578,6 +586,10 @@ internal class MpvVideoBridge(
                 }
                 host.markStartup("source_resolved_ms")
                 val tlsCaFile = MpvTlsTrust.forInput(app, path)
+                // Select once on the worker, after resolving .strm, aliases and local stream leases.
+                // The MPV handle and all independent header probes must use the same route.
+                val proxyUrl = NetworkProxy.playback.proxyUrlFor(path)
+                if (proxyUrl.isNotEmpty()) host.subtitleText.useDescriptors { bytes -> NativeSubtitleFile.open(app.cacheDir, bytes) }
                 val documentName = if (source.scheme == "content") StorageDocumentReader.displayName(app.contentResolver, source).orEmpty() else ""
                 val iso = Uri.parse(path).path.orEmpty().lowercase().endsWith(".iso") ||
                     source.path.orEmpty().lowercase().endsWith(".iso") || documentName.lowercase().endsWith(".iso")
@@ -601,7 +613,7 @@ internal class MpvVideoBridge(
                             var failure = first
                             if (host.closing || stopped || failure.message?.startsWith("Disc preflight ") != true) throw failure
                             if (DiscPreflightRetry.worthRetry(input, failure.message.orEmpty())) {
-                                // A drive read that stalled once (115: one 20 s range, PB2G6HKP) fails the whole
+                                // A drive read that stalled once (115: one 20 s range, ) fails the whole
                                 // preflight; the blocks already read are cached, so a second pass is cheap.
                                 android.util.Log.w("QuestMpvIso", "Preflight read failed; retrying once: " +
                                     DiscPreflightRetry.code(failure.message.orEmpty()))
@@ -632,7 +644,7 @@ internal class MpvVideoBridge(
                             check(!host.closing && !stopped) { "MKV probe cancelled" }
                             MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
                         }
-                        try { MpvSourceNative.probeMkvMvc(probe, path, tlsCaFile) }
+                        try { MpvSourceNative.probeMkvMvc(probe, path, tlsCaFile, proxyUrl) }
                         finally {
                             synchronized(host) { host.discProbe = 0 }
                             MpvSourceNative.closeDiscProbe(probe)
@@ -650,7 +662,7 @@ internal class MpvVideoBridge(
                             check(!host.closing && !stopped) { "TS probe cancelled" }
                             MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
                         }
-                        try { MpvSourceNative.probeTsMvc(probe, path, tlsCaFile) }
+                        try { MpvSourceNative.probeTsMvc(probe, path, tlsCaFile, proxyUrl) }
                         finally {
                             synchronized(host) { host.discProbe = 0 }
                             MpvSourceNative.closeDiscProbe(probe)
@@ -670,7 +682,7 @@ internal class MpvVideoBridge(
                             check(!host.closing && !stopped) { "Stereo probe cancelled" }
                             MpvSourceNative.beginDiscProbe().also { host.discProbe = it }
                         }
-                        try { MpvSourceNative.probeFrameSequential(probe, path, tlsCaFile) }
+                        try { MpvSourceNative.probeFrameSequential(probe, path, tlsCaFile, proxyUrl) }
                         finally {
                             synchronized(host) { host.discProbe = 0 }
                             MpvSourceNative.closeDiscProbe(probe)
@@ -773,7 +785,8 @@ internal class MpvVideoBridge(
                                 host.interleavePolicy.sequential, if (iso) host.discPlaylist else -1,
                                 networkCacheMiB(app, host.remote, session.inference, host.memorySaver),
                                 requiredPrimaryAudio = extra.any { it.requiredPrimary }, liveMirror = mirror, tsMvc = tsMvc != null,
-                                frameSequential = fs3d?.spec.orEmpty(), detectFrameSequential = fs3dAllowed && !host.frameSequential)
+                                frameSequential = fs3d?.spec.orEmpty(), detectFrameSequential = fs3dAllowed && !host.frameSequential,
+                                proxyUrl = proxyUrl)
                             check(host.handle > 0)
                             host.markStartup("native_created_ms")
                             host.loadingPhase = "reading"
@@ -1289,8 +1302,32 @@ internal class MpvVideoBridge(
         }
         return true
     }
+    fun subtitleStorage(clear: Boolean): Long = try {
+        if (clear && liveSessions() > 0) -1L else downloads.storage(clear)
+    } catch (_: Exception) { -1L }
+    fun subtitleSearch(id: Int, request: Int, payload: String): Boolean {
+        val session = sessions[id]?.takeIf(::active) ?: return false
+        val host = session.host
+        if (payload.length > 8192 || request <= 0 || host.discPlaylist == -2) return false
+        val revision = host.searchRevision.incrementAndGet()
+        host.searchClient?.cancel()
+        if (payload.isEmpty()) return true
+        searchWorker.execute {
+            fun current() = active(session) && host.searchRevision.get() == revision
+            if (!current()) return@execute
+            val result = try {
+                val client = host.searchClient ?: SubtitleSearchClient(downloads).also { host.searchClient = it }
+                client.run(host.downloadKey(), JSONObject(payload), ::current)
+            } catch (_: Exception) { JSONObject().put("error", "unavailable") }
+            if (current()) {
+                if (result.has("error")) android.util.Log.w("QuestPlayer", "subtitle_search failed: " + result.optString("error"))
+                event("mpv_subtitle_files", session, result.put("operation", "search").put("request", request))
+            }
+        }
+        return true
+    }
     fun loadSubtitleUri(id: Int, request: Int, uri: String): Boolean {
-        val name = runCatching { SidecarSubtitles.sourceName(uri) }.getOrNull() ?: return false
+        val name = DownloadedSubtitleStore.filename(uri) ?: runCatching { SidecarSubtitles.sourceName(uri) }.getOrNull() ?: return false
         return loadSubtitleFile(id, request, name, uri)
     }
     fun loadSubtitleFile(id: Int, request: Int, name: String, uri: String = ""): Boolean {
@@ -1318,7 +1355,7 @@ internal class MpvVideoBridge(
                     return@execute
                 }
                 // A remembered sidecar restored on reopen used to race the same sidecar loaded at open: before its
-                // track showed up, a second sub-add listed the file twice (Space Pro log UY78PK7T, 2026-12-05).
+                // track showed up, a second sub-add listed the file twice (Space Pro log 2026-12-05).
                 val queued = synchronized(host) {
                     host.subtitleLocations[key]?.takeIf { it in host.subtitleLeases }?.also { location ->
                         if (host.subtitleFileLoad?.request == request) host.subtitleFileLoad = SubtitleFileLoad(id, request, key,
@@ -1326,14 +1363,20 @@ internal class MpvVideoBridge(
                     }
                 }
                 if (queued != null) return@execute
-                val raw = if (uri.isEmpty()) openSubtitleFile(host.uri, name) else openSubtitleUri(uri)
+                val raw = when {
+                    uri.isEmpty() -> openSubtitleFile(host.uri, name)
+                    uri.startsWith(DownloadedSubtitleStore.PREFIX) -> downloads.open(host.downloadKey(), uri)
+                    else -> openSubtitleUri(uri)
+                }
                 location = try { host.subtitleText.prepare(raw).location } finally { releaseNetwork(raw.location) }
                 synchronized(host) {
                     if (!active(session) || host.closing || host.handle <= 0) {
                         host.subtitleText.release(location); host.subtitleFileLoad = null; return@execute
                     }
-                    val serial = MpvSourceNative.addSubtitleFile(host.handle, location, name)
+                    val stored = uri.startsWith(DownloadedSubtitleStore.PREFIX)
+                    val serial = MpvSourceNative.addSubtitleFile(host.handle, location, if (stored) raw.title else name)
                     check(serial > 0)
+                    if (stored) host.subtitleLanguages[location] = raw.language
                     host.subtitleLocations[key] = location
                     host.subtitleLeases = host.subtitleLeases + location
                     host.subtitleFileLoad = SubtitleFileLoad(id, request, key, serial, location)
@@ -1480,6 +1523,13 @@ internal class MpvVideoBridge(
                 check(session.host.owner == EGL14.eglGetCurrentContext()) { "MPV owner GL context changed" }
                 if (session.renderer > 0 || session.host.layer) {
                     if (session.renderer > 0) { pollRetirements(session); finishUploads(session) }
+                    // Sample the current display claim, even if a newer frame arrived after the
+                    // request. The private PBO remains valid after normal retirement of this slot.
+                    val light = session.eyeLight
+                    if (light != null && light.pending) {
+                        val token = if (session.display.drawn(session.drawnToken)) session.drawnToken else 0L
+                        light.draw(session.renderer, token, (session.pairs[token]?.optInt("warp_texture_id") ?: 0) > 0)
+                    }
                     if (session.display.drawn(session.drawnToken)) {
                         session.ownerDraws++
                         session.pairs[session.drawnToken]?.let { pair ->
@@ -1620,7 +1670,7 @@ internal class MpvVideoBridge(
                     Trace.endSection()
                     if (status.optString("state") == "failed" || status.optBoolean("render_failed")) {
                         val failure = PlaybackFailure.native(status)
-                        // Whether the all-files permission was there when the system refused the file (XUH7N34Y).
+                        // Whether the all-files permission was there when the system refused the file.
                         if (failure.reason == "file_access_denied") runCatching {
                             android.util.Log.w("QuestPlayer", "Local file refused: all_files=" +
                                 (if (android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) 1 else 0) +
@@ -2444,6 +2494,20 @@ internal class MpvVideoBridge(
         if (!active(session) || !session.host.layer) return 0
         return runCatching { LayerThumbnail.snapshot(session.host.layerSurface, outWidth, outHeight) }.getOrDefault(0)
     }
+    fun requestEyeLight(id: Int, token: Long): Int {
+        val session = sessions[id] ?: return 0
+        synchronized(session.lock) {
+            if (!active(session) || session.host.layer || session.renderer <= 0 || !session.display.drawn(token)) return 0
+            val light = session.eyeLight ?: EyeFilmLight().also { session.eyeLight = it }
+            return light.request()
+        }
+    }
+    fun takeEyeLight(id: Int, request: Int): ByteArray {
+        val session = sessions[id] ?: return EyeFilmLight.FAILED
+        synchronized(session.lock) {
+            return if (active(session)) session.eyeLight?.take(request) ?: EyeFilmLight.FAILED else EyeFilmLight.FAILED
+        }
+    }
     fun pinPair(id: Int, token: Long): Boolean {
         val session = sessions[id] ?: return false
         synchronized(session.lock) { return active(session) && session.display.pin(token) }
@@ -2495,6 +2559,7 @@ internal class MpvVideoBridge(
     private fun dispose(session: Session, closeHost: Boolean, reason: String = "closed") {
         if (!session.disposed.compareAndSet(false, true)) return
         if (closeHost) {
+            session.host.searchClient?.cancel()
             if (session.host.sourcePreparing && session.host.uri.startsWith("cloud://")) session.host.sourceCancellation.mark("cancel_requested")
             session.host.sourceCancellation.cancel()
         }
@@ -2626,6 +2691,7 @@ internal class MpvVideoBridge(
         gate.shutdown(); sessions.values.forEach { dispose(it, true, "shutdown") }
         Thread({narrationRuntime.close()},"NarrationRuntimeDispose").start()
         subtitleWorker.shutdownNow()
+        searchWorker.shutdownNow()
         companionWorker.shutdownNow()
         // Android may never deliver another draw during termination. Forget old
         // owner references and let each shared native context release its objects.

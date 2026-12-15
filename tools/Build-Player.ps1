@@ -18,7 +18,7 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     # A separate package keeps emulator Debug diagnostics apart from an installed Release; .probe is the
     # QUEST Debug twin of the Douyin frame probe package. The .cabinbench app uses its own settings
     # for cold starts and idle scene comparisons on QUEST.
-    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench')][string]$DebugApplicationId = '',
+    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing')][string]$DebugApplicationId = '',
     # PICO China uses the same identity, with a distinct channel and upload build number.
     [switch]$PicoChinaStore,
     # Optional Meta store identity, separate from the ordinary Quest application.
@@ -91,10 +91,13 @@ if ($XrVendor -eq 'OpenXR') {
 $applicationId = if ($QuestStore) { 'com.thru3d.quest' } else { 'com.wapok.thru3d' }
 $applicationName = if ($QuestStore) { 'Thru3D Media Player XR' } else { 'Thru3D Media Player' }
 $cabinBenchmark = $DebugApplicationId -eq 'com.wapok.thru3d.cabinbench'
-if ($cabinBenchmark) {
-    if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest') { throw 'The isolated cabin benchmark requires QUEST Debug.' }
+$asrTest = $DebugApplicationId -eq 'com.wapok.thru3d.asrtest'
+$filmLightTest = $DebugApplicationId -eq 'com.wapok.thru3d.filmlight'
+$drawingTest = $DebugApplicationId -eq 'com.wapok.thru3d.drawing'
+if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest) {
+    if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest') { throw 'The isolated player tests require QUEST Debug.' }
     $applicationId = $DebugApplicationId
-    $applicationName = 'Thru3D Cabin Benchmark'
+    $applicationName = if ($asrTest) { 'Thru3D ASR Test' } elseif ($filmLightTest) { 'Thru3D Film Light' } elseif ($drawingTest) { 'Thru3D Drawing Test' } else { 'Thru3D Cabin Benchmark' }
 } elseif ($DebugApplicationId -and -not $probeVerification) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Pico') { throw 'The emulator application id is limited to PICO Debug builds.' }
     $applicationId = $DebugApplicationId
@@ -176,6 +179,15 @@ if ($XrVendor -eq 'Pico' -and $BuildType -eq 'Release' -and -not $customApkName)
     $channelName = if ($PicoChinaStore) { 'PICO-CN-STORE' } else { 'PICO' }
     $ApkName = "Thru3D-$channelName-$appVersion-vc$expectedVersionCode-release-${releaseStamp}.apk"
 }
+if ($drawingTest -and -not $customApkName) {
+    $ApkName = "Thru3D-QUEST-$appVersion-drawing-test-debug-${releaseStamp}.apk"
+}
+if ($filmLightTest -and -not $customApkName) {
+    $ApkName = "Thru3D-QUEST-$appVersion-filmlight-debug-${releaseStamp}.apk"
+}
+if ($asrTest -and -not $customApkName) {
+    $ApkName = "Thru3D-QUEST-$appVersion-asrtest-debug-${releaseStamp}.apk"
+}
 if ($cabinBenchmark -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-cabinbench-debug-${releaseStamp}.apk"
 }
@@ -202,7 +214,7 @@ if ($AndroidVersionCode -gt 0) {
 if ($DebugApplicationId -or $QuestStore -or $RvmDistillCandidate) {
     if ($null -eq $originalExportPresets) { $originalExportPresets = [IO.File]::ReadAllBytes($exportPresetsPath) }
     $packagePresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('package/unique_name="com.wapok.thru3d"', 'package/unique_name="' + $applicationId + '"')
-    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark) {
+    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest) {
         $packagePresets = [regex]::Replace($packagePresets, '(?m)^package/name="[^"]*"', 'package/name="' + $applicationName + '"')
     }
     [IO.File]::WriteAllText($exportPresetsPath, $packagePresets, [Text.UTF8Encoding]::new($false))
@@ -471,7 +483,8 @@ if ($XrVendor -eq 'Pico' -and $manifestText.Contains('com.oculus.permission.HAND
 if ($XrVendor -ne 'Pico' -and $manifestText.Contains('com.picovr.permission.HAND_TRACKING')) { throw "$XrVendor APK contains PICO hand tracking configuration." }
 if ($XrVendor -eq 'Quest' -and $manifestText.Contains('pvr.app.type')) { throw 'Quest APK contains PICO VR configuration.' }
 if ($XrVendor -ne 'OpenXR' -and $manifestText.Contains('qiyu-sdk-flag')) { throw "$XrVendor APK contains QIYU VR configuration." }
-if (($XrVendor -eq 'OpenXR') -ne $manifestText.Contains('android.permission.CAMERA')) { throw "$XrVendor APK's camera permission is for the OpenXR package only (QIYU passthrough)." }
+if (($XrVendor -in @('Pico','OpenXR')) -ne $manifestText.Contains('android.permission.CAMERA')) { throw "$XrVendor APK has an incorrect CAMERA declaration (PICO and OpenXR only)." }
+if (($XrVendor -eq 'Quest') -ne $manifestText.Contains('horizonos.permission.HEADSET_CAMERA')) { throw "$XrVendor APK has an incorrect HEADSET_CAMERA declaration (Quest only)." }
 if ($XrVendor -eq 'Quest') {
     $devicesLine = @($manifestLines | Select-String 'com\.oculus\.supportedDevices')
     if ($devicesLine.Count -ne 1) { throw 'Quest APK must declare supported devices exactly once.' }

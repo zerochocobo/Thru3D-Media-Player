@@ -9,7 +9,7 @@ render_mode unshaded, cull_front, shadows_disabled, fog_disabled;
 uniform sampler2D panorama : source_color, filter_linear, repeat_enable;
 uniform bool has_panorama = false;
 uniform float energy_multiplier = 1.0;
-uniform vec3 background : source_color = vec3(0.035, 0.045, 0.06);
+uniform vec3 background : source_color;
 uniform mat3 orientation = mat3(1.0); // inverse of Environment.sky_rotation: world to sky space
 varying vec3 world_direction;
 

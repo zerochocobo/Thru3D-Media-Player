@@ -4,7 +4,7 @@ extends Node
 ## Video-driven lighting over passthrough for the flat player (regular and 3D videos):
 ##  1. Passthrough relight: the real room is tinted and dimmed by the picture's colour
 ##     (Meta XR_META_passthrough_color_lut through the Godot OpenXR Vendors plugin).
-##  2. Screen halo: picture-edge colours glow around the screen (passthrough_relight_glow).
+##  2. A diffuse halo, or detailed stereo strips following the screen (screen_extension).
 ##  3. Floor contact shadow under the screen (passthrough_relight_floor).
 ## The maths is in passthrough_relight_model.gd.
 ##
@@ -12,6 +12,8 @@ extends Node
 ## buffer into a tiny bitmap; eye-buffer playback draws the bound frame into a small viewport.
 
 const Model := preload("res://scripts/passthrough_relight_model.gd")
+const Extension := preload("res://scripts/screen_extension.gd")
+const Surround := preload("res://scripts/screen_surround.gd")
 const ScreenEdge := preload("res://scripts/screen_edge_mask.gd")
 const Binding := preload("res://scripts/pair_texture_binding.gd")
 const Thumbnails := preload("res://scripts/thumbnail_cache.gd")
@@ -110,6 +112,14 @@ var _next_ms := 0
 var _last_pts := -1
 var _generation := 0
 var _source := 0
+var _source_key := []
+var _extension: Extension
+var _extend := false
+var wrap_angle := 0.0
+var _viewer := Vector3.ZERO
+var _follow_feather := false
+var _extend_range := 0.55
+var _extend_brightness := 1.0
 var _page_sampler: Object
 
 var _passthrough: Object
@@ -147,6 +157,7 @@ func _ready() -> void:
 func set_enabled(value: bool) -> void:
 	if enabled == value: return
 	enabled = value
+	if not enabled and _needs_strips(): _hide_extension()
 	_generation += 1
 	_last_pts = -1; _next_ms = 0
 
@@ -154,6 +165,41 @@ func set_enabled(value: bool) -> void:
 func set_look(new_reach: float, new_brightness: float) -> void:
 	reach = clampf(new_reach, 0.0, 1.0)
 	brightness = clampf(new_brightness, 0.0, 1.0)
+
+
+func set_wrap(degrees: float, viewer: Vector3) -> void:
+	wrap_angle = clampf(degrees, 0., 180.) if is_finite(degrees) else 0.0
+	_viewer = viewer
+
+
+func set_extension(wanted: bool, amount: float, intensity: float) -> void:
+	_extend_range = clampf(amount, 0.05, 1.0)
+	_extend_brightness = clampf(intensity, 0.1, 1.0)
+	if wanted == _extend: return
+	_extend = wanted
+	# A style switch can reuse the same paused picture and mask.
+	if _follow_feather: return
+	_hide_extension()
+	_generation += 1
+	_last_pts = -1; _next_ms = 0
+
+
+func _needs_strips() -> bool:
+	return _extend or _follow_feather
+
+
+func _follow_edge(surface: Node) -> void:
+	var before := _needs_strips()
+	_follow_feather = surface != null and _color_mode == "follow" and debug_parts.glow \
+		and surface.has_method("screen_feather_active") and surface.screen_feather_active()
+	if before and not _needs_strips(): _hide_extension()
+
+
+func _hide_extension() -> void:
+	if _extension: _extension.clear()
+	_has_frame = false
+	_visibility = 0.0
+	_place({}, 0.0)
 
 
 ## A constant colour needs no video readback. Invalidate any sample still in flight.
@@ -172,11 +218,16 @@ static func _behind(parent: Node, offset: float) -> float:
 	var frame := parent.get_node_or_null("ScreenSurround") if parent else null
 	return offset + (float(frame.rear_z()) if frame else 0.0)
 
-## Per frame. `active`: passthrough visible behind a flat video that is open.
-func update(delta: float, video: Node, active: bool, floor_y: float) -> void:
+## Per frame for a flat-format video, including a curved virtual screen.
+func update(delta: float, video: Node, active: bool, floor_y: float, plain_camera := false) -> void:
 	var showing: bool = enabled and active and video != null and video.media.state in ["playing", "paused", "ended"] \
 		and not video.media.last_pair.is_empty()
-	_use_source(video)
+	var key := []
+	_follow_edge(video if showing else null)
+	if _needs_strips() and showing:
+		var pair: Dictionary = video.media.last_pair
+		key = [pair.get("session_id"), video._binding.layer, video.stereo_sbs, video.top_bottom, pair.get("surface_rotation_degrees")]
+	_use_source(video, key)
 	if showing and _color_mode == "follow" and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
 		_sample(video)
 	var frame := {}
@@ -184,7 +235,12 @@ func update(delta: float, video: Node, active: bool, floor_y: float) -> void:
 	if panel != null and is_instance_valid(panel):
 		frame = {"surface": video, "transform": panel.global_transform, "size": video._flat.size,
 			"flat": float(video.screen_curve) <= 0.0, "glow_z": _behind(panel, VIDEO_GLOW_Z),
-			"edge_priority": VIDEO_EDGE_PRIORITY, "cutout": bool(video.alpha_wanted())}
+			"edge_priority": VIDEO_EDGE_PRIORITY, "cutout": bool(video.alpha_wanted()), "plain_camera": plain_camera}
+		if _needs_strips() and showing:
+			frame.live = not video._binding.layer
+			frame.rear = _behind(panel, 0.0)
+		if showing and not frame.flat and (_needs_strips() or wrap_angle > 0.0):
+			frame.bend = {"radius":video._curve_radius(), "rotation":video._curve_rotation(), "mode":video.effective_curve_mode()}
 	_step(delta, showing, active, frame, floor_y)
 
 
@@ -192,7 +248,6 @@ func update(delta: float, video: Node, active: bool, floor_y: float) -> void:
 ## shown on its compositor layer lights the room the same way a video does.
 func update_browser(delta: float, window: Node, active: bool, floor_y: float) -> void:
 	var valid := window != null and is_instance_valid(window)
-	_use_source(window if valid else null)
 	var frame := {}
 	var showing := false
 	if valid:
@@ -201,24 +256,34 @@ func update_browser(delta: float, window: Node, active: bool, floor_y: float) ->
 		var layout: Dictionary = window.page_layout()
 		# The browser owns its coverage. Never tint over text with the legacy dissolve.
 		var depth: Variant = window.get("depth")
-		var flat: bool = not window.has_method("page_shape") or window.page_shape(layout.size).is_empty()
+		var shape: Dictionary = window.page_shape(layout.size) if window.has_method("page_shape") else {}
+		var flat := shape.is_empty()
 		frame = {"surface": page, "transform": layout.pose, "size": layout.size, "flat": flat, "glow_z": _behind(page.hole if page else null, BROWSER_GLOW_Z),
-			"edge_priority": BROWSER_EDGE_PRIORITY, "edge": false,
+			"edge_priority": BROWSER_EDGE_PRIORITY, "edge": false, "bend":shape, "page":true,
 			"cutout": depth != null and bool(depth.matte) and not bool(window.get("selecting"))}
-		if showing and _color_mode == "follow" and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
-			_sample_browser(window)
+		frame.rear = frame.glow_z
+	_follow_edge(window.surface if showing else null)
+	_use_source(window if valid else null, [window.surface, window.focus_crop()] if showing and _needs_strips() else [])
+	if showing and _color_mode == "follow" and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
+		_sample_browser(window)
 	_step(delta, showing, active, frame, floor_y)
 
 
-func _use_source(source: Object) -> void:
+func _use_source(source: Object, key: Array = []) -> void:
 	var id := source.get_instance_id() if source != null else 0
-	if id == _source: return
+	if id == _source and key == _source_key: return
+	_source_key = key
+	if _needs_strips(): _hide_extension()
 	_source = id
 	_generation += 1
 	_last_pts = -1; _next_ms = 0
 
 
 func _step(delta: float, showing: bool, active: bool, frame: Dictionary, floor_y: float) -> void:
+	if _needs_strips() and not showing and (_has_frame or _visibility > 0.0):
+		_hide_extension()
+		_generation += 1
+		_last_pts = -1
 	# Nothing shown and nothing left to fade: idle frames stay free while the light is on.
 	if not showing and _visibility <= 0.0 and not _lut_active and not _lut_busy and scale.is_equal_approx(Color.WHITE):
 		_has_frame = false
@@ -252,13 +317,17 @@ func _step(delta: float, showing: bool, active: bool, frame: Dictionary, floor_y
 		_bar_mid[i] = _bar_mid[i].lerp(target, follow)
 		_bar[i] = _bar[i].lerp(_bar_mid[i], follow)
 	var fade_step := maxf(delta, 0.0) / FADE_DURATION
-	_visibility = clampf(_visibility + (fade_step if showing and _has_frame else -fade_step), 0.0, 1.0)
+	var visible_frame: bool = showing and (_has_frame or frame.get("live", false))
+	_visibility = clampf(_visibility + (fade_step if visible_frame else -fade_step), 0.0, 1.0)
 	_apply_passthrough(active and enabled and tint_room and color_room)
 	_place(frame, floor_y)
 
 
 func snapshot() -> Dictionary:
 	return {"enabled": enabled, "samples": samples, "failures": failures, "path": path, "lut_supported": lut_supported,
+		"extension": _extend, "extension_visible": _extend and _extension != null and _extension.visible,
+		"feather_strips": _follow_feather and _extension != null and _extension.visible,
+		"extension_range": _extend_range, "extension_brightness": _extend_brightness, "wrap_angle": wrap_angle,
 		"lut_updates": lut_updates, "reach": reach, "brightness": brightness,
 		"scale": [snappedf(scale.r, .001), snappedf(scale.g, .001), snappedf(scale.b, .001)], "timing": timing(),
 		"intervals": [layer_interval_ms, eye_buffer_interval_ms, browser_interval_ms, lut_interval_ms],
@@ -298,8 +367,27 @@ func timing() -> Dictionary:
 	return out
 
 
+## Never fade the previous rectangular light over a newly transparent picture.
+## Invalidate pending samples and LUT uploads, but keep the nodes for the return.
+func suspend() -> void:
+	if not enabled and _visibility == 0.0 and not _lut_allowed and not _lut_active: return
+	set_enabled(false)
+	_visibility = 0.0
+	_has_frame = false
+	_bar.fill(Vector3.ZERO)
+	_bar_mid.fill(Vector3.ZERO)
+	scale = Color.WHITE
+	_room_mid = Color.WHITE
+	_apply_passthrough(false)
+	_place({}, 0.0)
+
+
 func release() -> void:
 	_bind_halo(null, 0.0)
+	if _extension:
+		_extension.clear()
+		_extension.queue_free()
+		_extension = null
 	set_enabled(false)
 	scale = Color.WHITE
 	_apply_passthrough(false)
@@ -319,7 +407,7 @@ func _exit_tree() -> void:
 func _apply_passthrough(allowed: bool) -> void:
 	if not lut_supported or _passthrough == null: return
 	_lut_allowed = allowed
-	var tint := Model.room_tint(scale, brightness)
+	var tint := Model.room_tint(scale, _extend_brightness if _extend else brightness)
 	var neutral := absf(tint.r - 1.0) < LUT_EPSILON and absf(tint.g - 1.0) < LUT_EPSILON and absf(tint.b - 1.0) < LUT_EPSILON
 	if not allowed or (neutral and not enabled):
 		if _lut_active:
@@ -364,11 +452,13 @@ func _refresh_lut(tint: Color) -> void:
 # ---- halo and floor shadow -----------------------------------------------------------
 
 ## Only the surface actually lit by this halo should compensate its native mask.
-func _bind_halo(surface: Node, peak: float) -> Dictionary:
+func _bind_halo(surface: Node, peak: float, plain_camera := false) -> Dictionary:
 	if is_instance_valid(_halo_owner) and _halo_owner != surface:
 		_halo_owner.screen_halo(0.0)
 	_halo_owner = surface if surface and surface.has_method("screen_halo") else null
-	return _halo_owner.screen_halo(peak) if _halo_owner else {}
+	if not _halo_owner: return {}
+	if plain_camera: return _halo_owner.screen_halo(peak, true)
+	return _halo_owner.screen_halo(peak)
 
 
 func _place(frame: Dictionary, floor_y: float) -> void:
@@ -376,6 +466,7 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 	# rectangle through the transparent picture, and the floor shadow would hang under nothing.
 	if _visibility <= 0.001 or frame.is_empty() or bool(frame.get("cutout", false)):
 		_bind_halo(null, 0.0)
+		if _extension and _extension.is_processing(): _extension.clear()
 		if _glow: _glow.visible = false
 		if _edge: _edge.visible = false
 		if _floor: _floor.visible = false
@@ -384,18 +475,44 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 	var size: Vector2 = frame.size
 	var unit := size.y
 	_ensure_nodes()
-	# A curved screen does not have the flat rectangle the halo is shaped around.
 	var flat := bool(frame.flat)
-	_glow.visible = flat and debug_parts.glow
+	var wrap_view := Vector2.ZERO
+	if wrap_angle > 0.0 and minf(size.x, size.y) > 0.0:
+		# One depth for both eyes, measured along the normal. Lateral head
+		# motion keeps the same physical surface and its stereo parallax.
+		var depth := (xform.affine_inverse() * _viewer).z
+		if depth > 0.0: wrap_view = Vector2(deg_to_rad(wrap_angle * .5), depth / unit)
+	var wrapped := wrap_view.x > 0.0
+	var strips: bool = _needs_strips() and debug_parts.glow and frame.has("surface") and minf(size.x, size.y) > 0.0
+	_glow.visible = (flat or wrapped) and debug_parts.glow and not _extend
 	var profile := Model.halo_profile(reach)
 	var strength := Model.halo_strength(brightness)
-	var peak := minf(ScreenEdge.MAX_HALO_ALPHA, profile.x * strength)
-	var join := _bind_halo(frame.get("surface") if _glow.visible else null, peak)
+	var intensity := _extend_brightness if _extend else minf(1.0, profile.x * strength)
+	# Keep the mask stable during the fade-in. A follow glow uses the same
+	# picture as extension through the feather, then fades into the wide halo.
+	var peak := ScreenEdge.MAX_HALO_ALPHA if strips else minf(0.80, intensity)
+	var plain: bool = frame.get("plain_camera", false)
+	var join := _bind_halo(frame.get("surface") if _glow.visible or strips else null, peak, plain)
+	var strip_span := 0.0
+	var join_at := 0.0
+	if strips:
+		_ensure_extension()
+		var amount := _extend_range if _extend else lerpf(.08, .28 if flat or wrapped else .75, reach)
+		var into_glow := _glow.visible and not join.is_empty()
+		var distance := Extension.distance_for_range(amount, _extend)
+		join_at = _extension.place(frame, distance, intensity * _visibility, join, peak, into_glow, wrap_view)
+		# The native mask limits strip opacity. Compensate only that case.
+		if join.get("overlay", false): strip_span = join_at
+		join = {}
+	elif _extension and _extension.is_processing():
+		_extension.clear()
 	var edge: Vector2 = join.get("edge", Vector2.ZERO)
 	var joined := edge.y > 0.0
 	var overlay: bool = join.get("overlay", false)
-	_edge.visible = flat and not joined and soft_edge and bool(frame.get("edge", true)) and debug_parts.edge
-	if flat:
+	_edge.visible = flat and not _extend and not strips and not joined and soft_edge and bool(frame.get("edge", true)) and debug_parts.edge
+	if (flat or wrapped) and not _extend:
+		_glow_material.render_priority = VIDEO_EDGE_PRIORITY - 1 if strips else VIDEO_EDGE_PRIORITY
+		_glow_material.set_shader_parameter("strip_span", strip_span)
 		var margin := Model.halo_margin(reach)
 		glow_size = size + Vector2.ONE * margin * 2.0 * unit
 		# Extend the same halo grid under the entire feather, including the rounded corners.
@@ -403,14 +520,27 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 		# Browser holes draw late. Only the inner strip may draw over the current
 		# hole, so the rest of the glow stays underneath neighbouring windows.
 		var split := overlay and int(frame.edge_priority) == BROWSER_EDGE_PRIORITY
-		var outline := [size, margin * unit, edge, split]
+		# Put the inner row just under the picture. The single quad then clips
+		# the subdivided ring, so both use the same multisample edge coverage.
+		var mesh_edge := Vector2(0, .001) if plain else edge
+		var bend: Dictionary = frame.get("bend", {}) if wrapped else {}
+		var outline := [size, margin * unit, mesh_edge, split, wrapped, bend, join_at if wrapped else 0.]
 		if _glow.mesh == null or _glow.get_meta("outline", []) != outline:
 			_glow.set_meta("outline", outline)
-			_glow.mesh = Model.halo_mesh(size, margin * unit, unit, edge, _glow_material, _edge_material if split else null)
+			_glow.extra_cull_margin = 128.0 if wrapped else 0.0
+			if wrapped:
+				_glow.mesh = _wrapped_halo(size, margin, bend, mesh_edge, split, join_at)
+			else:
+				_glow.mesh = Model.halo_mesh(size, margin * unit, unit, mesh_edge, _glow_material, _edge_material if split else null)
+		_glow_material.set_shader_parameter("wrap_view", wrap_view)
+		_edge_material.set_shader_parameter("wrap_view", wrap_view if split else Vector2.ZERO)
 		# In the eye buffer the page or projection hole attenuates the light itself.
 		# Only native passthrough draws the light above the hole and needs a separate fade.
 		var z := float(frame.glow_z)
-		if joined: z = 0.0002 if overlay else -0.0002
+		# Even a 2 mm offset exposes the room along one edge at an oblique angle.
+		if plain or strips: z = 0.0
+		_glow_material.set_shader_parameter("plain_camera", plain)
+		if joined: z = 0.0 if wrapped or overlay else -0.0002
 		_glow.global_transform = xform * Transform3D(Basis.IDENTITY, Vector3(0, 0, z))
 		var pulse := .76 + .24 * cos(_phase) if _color_mode == "breathing" else 1.0
 		_edge_material.set_shader_parameter("part", 0 if split else 1)
@@ -419,6 +549,7 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 		_edge_material.render_priority = int(frame.edge_priority)
 		for material in [_glow_material, _edge_material]:
 			material.set_shader_parameter("overlay_feather", edge.y * short_side / unit if overlay else 0.0)
+			material.set_shader_parameter("screen_feather_strength", join.get("strength", 1.0))
 			material.set_shader_parameter("overlay_peak", peak)
 			material.set_shader_parameter("bar", _bar)
 			material.set_shader_parameter("unit", unit)
@@ -433,6 +564,18 @@ func _place(frame: Dictionary, floor_y: float) -> void:
 			material.set_shader_parameter("strength", pulse * _visibility * strength)
 	_place_floor(xform, size, floor_y)
 	if not show_floor or not debug_parts.floor: _floor.visible = false
+
+
+func _wrapped_halo(size: Vector2, margin: float, bend: Dictionary, edge: Vector2, split: bool, join_at: float) -> ArrayMesh:
+	var half := size / (2.0 * size.y)
+	var mesh := Surround.wrap_ring(half, margin, bend, size.y, join_at)
+	mesh.surface_set_material(0, _glow_material)
+	if edge.y > 0.0:
+		var inner := Surround.feather_band(half, edge * minf(1.0, size.aspect()),
+			float(bend.get("radius", 0.0)) / size.y, float(bend.get("rotation", 0.0)), bend.get("mode") == "spherical")
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, inner.surface_get_arrays(0))
+		mesh.surface_set_material(1, _edge_material if split else _glow_material)
+	return mesh
 
 
 ## A rectangular frame in the picture's plane, rebuilt only when its outline changes.
@@ -510,9 +653,30 @@ func _ensure_nodes() -> void:
 
 # ---- frame sampling --------------------------------------------------------------------
 
+func _ensure_extension() -> void:
+	if not _extension:
+		_extension = Extension.new()
+		add_child(_extension)
+
+
+## Keep a packed pair for the outer strips. Only analyse a thumbnail of one
+## eye for the room tint, as before. Never retain the decoder's surface.
+func _sample_light(image: Image, copy: bool, pair: Dictionary = {}) -> Dictionary:
+	if not _needs_strips() or image == null: return await _analyse(image)
+	_ensure_extension()
+	if copy:
+		_extension.accept_copy(image)
+		var crop := eye_crop(pair)
+		image = image.get_region(Rect2i(Vector2i.ZERO, Vector2i(image.get_width() * crop.z, image.get_height() * crop.w)))
+		image.resize(Model.SAMPLE_SIZE.x, Model.SAMPLE_SIZE.y, Image.INTERPOLATE_BILINEAR)
+	return await _analyse(image, true)
+
 func _sample(video: Node) -> void:
 	var pair: Dictionary = video.media.last_pair
 	var layer: bool = video._binding.layer
+	if _needs_strips() and layer:
+		# A manual layout change can precede the next decoder ticket.
+		pair = pair.merged({"stereo_sbs":video.stereo_sbs, "top_bottom":video.top_bottom}, true)
 	_next_ms = Time.get_ticks_msec() + (layer_interval_ms if layer else eye_buffer_interval_ms)
 	if not _wants_sample(int(pair.get("pts_us", -1)), layer, video.media.state == "playing"):
 		_time("same_frame", 1.0)
@@ -526,7 +690,7 @@ func _sample(video: Node) -> void:
 	else: image = await _eye_buffer_image(video, pair)
 	var copied := Time.get_ticks_usec()
 	_time("copy", (copied - started) / 1000.0)
-	var light := await _analyse(image)
+	var light := await _sample_light(image, layer, pair) if generation == _generation and enabled else {}
 	_time("analyse", (Time.get_ticks_usec() - copied) / 1000.0)
 	_busy = false
 	if generation != _generation or not enabled: return
@@ -550,6 +714,7 @@ func _accept(image: Image, from: String) -> void:
 
 
 func _apply(light: Dictionary, from: String) -> void:
+	if _needs_strips() and _extension and light.has("inset"): _extension.set_inset(light.inset)
 	path = from
 	samples += 1
 	_latest = light.average
@@ -578,10 +743,13 @@ static func _light(image: Image) -> Dictionary:
 
 ## The perimeter blur is several milliseconds of script per sample, so it runs on a worker
 ## and the frame loop only waits for it. Empty when there was no picture.
-func _analyse(image: Image) -> Dictionary:
+func _analyse(image: Image, find_inset := false) -> Dictionary:
 	if image == null or image.is_empty(): return {}
 	var out := {}
-	var task := WorkerThreadPool.add_task(func() -> void: out.merge(_light(image)))
+	var task := WorkerThreadPool.add_task(func() -> void:
+		out.merge(_light(image))
+		if find_inset: out.inset = Extension.picture_inset(image)
+	)
 	while not WorkerThreadPool.is_task_completed(task):
 		await get_tree().process_frame
 	WorkerThreadPool.wait_for_task_completion(task)
@@ -599,8 +767,11 @@ static func eye_crop(pair: Dictionary) -> Vector4:
 func _layer_image(video: Node, pair: Dictionary) -> Image:
 	var platform: Object = video.platform
 	if platform == null: return null
-	var crop := eye_crop(pair)
+	var crop := Vector4(0,0,1,1) if _needs_strips() else eye_crop(pair)
 	var size := Model.SAMPLE_SIZE
+	if _needs_strips():
+		var eye := eye_crop(pair)
+		size = Vector2i(Extension.COPY_SIZE.x / eye.z, Extension.COPY_SIZE.y / eye.w)
 	var called := Time.get_ticks_usec()
 	var request: int = platform.request_mpv_layer_thumbnail(int(pair.session_id), int(pair.width), int(pair.height),
 		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y)
@@ -691,7 +862,7 @@ func _sample_browser(window: Node) -> void:
 	var input: Object = page.layer.input_surface() if page.layer else null
 	if input == null: return
 	var crop: Rect2 = window.focus_crop()
-	var size := Model.SAMPLE_SIZE
+	var size := Extension.COPY_SIZE if _needs_strips() else Model.SAMPLE_SIZE
 	var called := Time.get_ticks_usec()
 	var request: int = int(_page_sampler.requestSurface(input, int(page.pixels.x), int(page.pixels.y),
 		crop.position.x, crop.position.y, crop.size.x, crop.size.y, size.x, size.y))
@@ -717,7 +888,7 @@ func _sample_browser(window: Node) -> void:
 	if pending: _page_sampler.cancelSurface(request)
 	var copied := Time.get_ticks_usec()
 	_time("copy", (copied - called) / 1000.0)
-	var light := await _analyse(image)
+	var light := await _sample_light(image, true) if generation == _generation and enabled else {}
 	_time("analyse", (Time.get_ticks_usec() - copied) / 1000.0)
 	_busy = false
 	if generation != _generation or not enabled: return

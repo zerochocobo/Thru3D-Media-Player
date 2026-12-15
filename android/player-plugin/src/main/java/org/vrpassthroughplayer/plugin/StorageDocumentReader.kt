@@ -64,10 +64,26 @@ internal object StorageDocumentReader {
         }
     } catch (_: Exception) { null }
 
-    /** Fixed route and exception class only; never a URI, label, media name or exception message. */
+    /** Fixed route, exception class and one of a few fixed kinds; never a URI, label, media name or exception message. */
     private fun trace(stage: String, error: Exception? = null) {
         if (PlaybackPrivacy.diagnostics) android.util.Log.i("ThruStorage", "document_open stage=$stage" +
-            (error?.let { " error=${it.javaClass.simpleName} cause=${it.cause?.javaClass?.simpleName ?: "none"}" } ?: ""))
+            (error?.let { " error=${it.javaClass.simpleName} cause=${it.cause?.javaClass?.simpleName ?: "none"} kind=${failureKind(it)}" } ?: ""))
+    }
+    /** SMWVMCAA: an IllegalArgumentException from the resolver said nothing about why. The system's
+     * own wording tells a removed volume from an address no provider answers for. */
+    internal fun failureKind(error: Throwable): String {
+        val text = generateSequence(error) { it.cause }.take(4).joinToString(" ") { it.message.orEmpty() }.lowercase()
+        return when {
+            text.isBlank() -> "none"
+            "no root" in text || "missing root" in text -> "no_root"
+            "unknown authority" in text || "failed to find provider" in text -> "no_provider"
+            "unknown uri" in text || "unsupported uri" in text || "invalid uri" in text || "not a document" in text -> "bad_address"
+            "not a child" in text || "is not a descendant" in text || "is child" in text -> "outside_grant"
+            "permission" in text || "denied" in text -> "denied"
+            "no such file" in text || "enoent" in text || "not found" in text || "missing file" in text -> "missing"
+            "volume" in text || "not mounted" in text || "ejected" in text -> "volume"
+            else -> "other"
+        }
     }
     init { StorageDocumentReadPolicy.restarted = { wait -> trace("restart_succeeded_after_${wait}ms") } }
     private fun <T> observed(route: String, action: () -> T): T {

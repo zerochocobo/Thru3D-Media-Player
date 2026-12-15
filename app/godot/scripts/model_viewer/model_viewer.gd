@@ -11,6 +11,8 @@ extends Node3D
 ## main.gd owns the input and the menus round it; this node only does what it is asked, and says
 ## what it shows through `snapshot` (the bar's state).
 signal closed(origin: String)
+## A scene is already importing. A prop can be put down only after the viewer has closed.
+signal gaussian_accepted(prop_id: String)
 const Props := preload("res://scripts/scene_import/scene_props.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const ShaderWarmup := preload("res://scripts/shader_warmup.gd")
@@ -21,9 +23,6 @@ const ModelPose := preload("res://scripts/model_viewer/model_pose.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
 const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
-const GAUSSIAN_BUDGET_DESKTOP := 1_200_000
-const GAUSSIAN_BUDGET_MOBILE := 300_000
-const GAUSSIAN_BUDGET_LOW := 120_000
 ## What a model is shown at, by the size button's name.
 const SCALES := {"10x": 10.0, "real": 1.0, "10": 0.1, "100": 0.01}
 ## Actual size is chosen on opening for models between these lengths (longest side, metres).
@@ -102,6 +101,8 @@ var _gaussian_token := 0
 var _photo_raster: MultiMeshInstance3D
 var _photo_cpu_core: Image
 var _photo_save: Thread
+var _save_path := ""
+var _save_as_scene := false
 var _save_token := 0
 var _photo_saved := false
 ## hand -> {start: direction, basis, bare, moved, from: the swing it began turning at}. `spent`: this
@@ -189,7 +190,7 @@ func _show(row: Dictionary) -> void:
 	title = str(row.get("title", "")).get_basename() if not row.has("id") else str(library.items.get(str(row.id), {}).get("title", row.get("title", "")))
 	status = ""
 	if row.has("generated"):
-		# Session-only. Do not add private photos to the shared prop library or history.
+		# Session-only until the user explicitly places it or enters it as a scene.
 		var model: Dictionary = row.generated
 		source = [{"title": title}]
 		current = "photo_splat"
@@ -278,9 +279,7 @@ func _poll_gaussian() -> void:
 				props.show_gaussian(visual, result.bounds, _head(), current, result)
 	if _gaussian_request.is_empty():
 		return
-	var budget := GAUSSIAN_BUDGET_DESKTOP
-	if OS.get_name() == "Android":
-		budget = GAUSSIAN_BUDGET_LOW if tier() == Budget.LOW else GAUSSIAN_BUDGET_MOBILE
+	var budget := GaussianFile.budget(tier() == Budget.LOW)
 	var path := str(_gaussian_request.path)
 	var token := int(_gaussian_request.token)
 	_gaussian_request.clear()
@@ -295,6 +294,7 @@ func _poll_gaussian() -> void:
 
 func _exit_tree() -> void:
 	if _photo_save: _photo_save.wait_to_finish()
+	_discard_private_copy()
 	if _gaussian_thread:
 		_gaussian_thread.wait_to_finish()
 
@@ -310,14 +310,18 @@ func _props_changed() -> void:
 	if props.items.is_empty(): return
 	status = ""
 	var item: Dictionary = props.items.back()
-	library.note_triangles(current, int(item.triangles))
+	if library.items.get(current, {}).get("drawing", false): props.prepare_drawing(item)
+	if item.kind == "gaussian":
+		if not is_instance_valid(_photo_raster): library.note_splats(current, int(item.splats))
+	else: library.note_triangles(current, int(item.triangles))
 	animation.bind(item.node)
 	joints.bind(item.node)
 	_apply_display()
 	# Opened at the size it reads best at, turned the way it was last set upright.
 	scale_mode = _default_size(item)
 	_place(item, true)
-	if decor and item.kind == "model": decor.photograph(item)
+	if decor and (item.kind == "model" or library.items.get(current, {}).get("kept", false)):
+		decor.photograph(item)
 	_refresh()
 
 ## A photo reconstruction has no known physical size. Keep it within reach
@@ -433,7 +437,7 @@ func straighten() -> void:
 	library.remember_up(current, up)
 
 func _can_export_photo() -> bool:
-	return is_instance_valid(_photo_raster) and preload("res://scripts/platform_methods.gd").supports(app.photo.platform, "save_photo_splat")
+	return is_instance_valid(_photo_raster) and app != null and app.get("photo") != null and preload("res://scripts/platform_methods.gd").supports(app.photo.platform, "save_photo_splat")
 
 static func _write_photo(core: Image, count: int, platform: Object) -> bool:
 	var data := preload("res://scripts/photo_portrait_splat.gd").encode(core, count, 1.0)
@@ -448,10 +452,89 @@ func _export_photo() -> void:
 		_photo_save = null
 		status = "Could not save. Try again."
 
+func _destination_error(enter: bool) -> String:
+	if enter and not preload("res://scripts/scene_import/scene_import_library.gd").GAUSSIAN_SCENES: return "Unsupported scene format"
+	if app.has_method("room_scene_allows") and not app.room_scene_allows(): return "Scene locked while in a room"
+	if not enter and not decor.can_place_after_viewer(): return "Decoration is not available in this scene"
+	if library.busy or (enter and (not app.scene_import or app.scene_import.library.busy or not app.scene_import.pending_id.is_empty())):
+		return "Scene is busy. Try again."
+	return ""
+
+func _use_gaussian(enter: bool) -> void:
+	if not active or not decor or not _is_gaussian() or item().is_empty() or _photo_save: return
+	status = _destination_error(enter)
+	if not status.is_empty(): return
+	if not is_instance_valid(_photo_raster):
+		if enter:
+			if not decor.enter(current):
+				status = "Could not open this model as a scene"
+				return
+		elif not library.items[current].get("kept", true) and not library.keep(current):
+			status = "Could not save decoration"
+			return
+		gaussian_accepted.emit("" if enter else current)
+		return
+	# Encode straight into the chosen private library. No Download or recent-file copy.
+	var target: Node = app.scene_import.library if enter else library
+	var folder := ProjectSettings.globalize_path(str(target.directory).path_join("sources"))
+	var path := folder.path_join("generated-%d.splat" % Time.get_ticks_usec())
+	if FileAccess.file_exists(path) or DirAccess.make_dir_recursive_absolute(folder) != OK:
+		status = "Could not save. Try again."
+		return
+	_save_token = _gaussian_token
+	_save_as_scene = enter
+	_save_path = path
+	status = "Saving…"
+	_photo_save = Thread.new()
+	if _photo_save.start(_write_private_copy.bind(_photo_cpu_core, int(item().splats), path)) != OK:
+		_photo_save = null
+		_save_path = ""
+		status = "Could not save. Try again."
+
+static func _write_private_copy(core: Image, count: int, path: String) -> String:
+	var data := preload("res://scripts/photo_portrait_splat.gd").encode(core, count, 1.0)
+	if data.is_empty(): return ""
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if not file: return ""
+	file.store_buffer(data)
+	file.flush()
+	var written := file.get_error() == OK and file.get_length() == data.size()
+	file.close()
+	if not written: return ""
+	return FileAccess.get_sha256(path)
+
+func _discard_private_copy() -> void:
+	if not _save_path.is_empty() and FileAccess.file_exists(_save_path): DirAccess.remove_absolute(_save_path)
+	_save_path = ""
+
+func _finish_private_copy(result: String) -> void:
+	if active and _save_token == _gaussian_token:
+		status = _destination_error(_save_as_scene) if not result.is_empty() else "Could not save. Try again."
+		if status.is_empty():
+			var id := ""
+			if _save_as_scene:
+				if not app.scene_import.library.adopt(_save_path, title + ".splat", "", result):
+					status = str(app.scene_import.library.error)
+					if status.is_empty(): status = "Could not open this model as a scene"
+			else:
+				id = library.adopt_gaussian(_save_path, title, true, result)
+				if id.is_empty():
+					status = str(library.error)
+					if status.is_empty(): status = "Could not save decoration"
+			if status.is_empty():
+				_save_path = ""
+				gaussian_accepted.emit(id)
+				return
+	_discard_private_copy()
+
 func command(operation: String, value: Variant) -> void:
 	if joints.editing and operation.begins_with("animation_"): return
 	var entry := item()
 	match operation:
+		"gaussian_place", "gaussian_enter":
+			_use_gaussian(operation == "gaussian_enter")
+			if active: _refresh()
+			return
 		"previous", "next":
 			if source.size() > 1:
 				index = posmod(index + (-1 if operation == "previous" else 1), source.size())
@@ -568,7 +651,8 @@ func command(operation: String, value: Variant) -> void:
 		"save_splat":
 			_export_photo()
 		"keep":
-			if not current.is_empty() and not _is_gaussian(): library.keep(current)
+			if not current.is_empty() and not is_instance_valid(_photo_raster) and library.keep(current):
+				if decor and entry.has("gaussian"): decor.photograph(entry)
 		"exit":
 			close()
 			return
@@ -782,11 +866,13 @@ func sticks(left: Vector2, right: Vector2, delta: float) -> bool:
 
 func _process(delta: float) -> void:
 	if _photo_save and not _photo_save.is_alive():
-		var success: bool = _photo_save.wait_to_finish()
+		var result: Variant = _photo_save.wait_to_finish()
 		_photo_save = null
-		if active and _save_token == _gaussian_token:
-			_photo_saved = success
-			status = "Download/Thru3D/Portraits" if success else "Could not save. Try again."
+		if not _save_path.is_empty():
+			_finish_private_copy(str(result))
+		elif active and _save_token == _gaussian_token:
+			_photo_saved = bool(result)
+			status = "Download/Thru3D/Portraits" if _photo_saved else "Could not save. Try again."
 		if active: _refresh()
 	_poll_gaussian()
 	if not active: return
@@ -835,7 +921,7 @@ func _refresh() -> void:
 func _shelf_rows(tab: String) -> Array:
 	match tab:
 		"recent": return library.recent().filter(func(row: Dictionary) -> bool: return str(row.kind) in ["model", "gaussian"])
-		"items": return library.rows().filter(func(row: Dictionary) -> bool: return str(row.kind) == "model")
+		"items": return library.rows().filter(func(row: Dictionary) -> bool: return str(row.kind) in ["model", "gaussian"])
 		"folder": return folder
 	return []
 
@@ -868,6 +954,8 @@ func snapshot() -> Dictionary:
 		"person": person, "box": box, "locked": locked, "kept": bool(library.items.get(current, {}).get("kept", false)), "status": status, "progress": progress,
 		"has_previous": source.size() > 1, "has_next": source.size() > 1}
 	state["gaussian"] = _is_gaussian()
+	state["generated"] = is_instance_valid(_photo_raster)
+	state["gaussian_ready"] = decor != null and not entry.is_empty() and _photo_save == null
 	state["can_export_photo"] = _can_export_photo()
 	state["photo_saved"] = _photo_saved
 	state["photo_saving"] = _photo_save != null

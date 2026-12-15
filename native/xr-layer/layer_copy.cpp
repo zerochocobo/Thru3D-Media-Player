@@ -17,6 +17,7 @@
 #include <vector>
 #include "anime4k.h"
 #include "layer_copy.h"
+#include "draw_strips.h"
 #include "picture_glsl.h"
 
 namespace {
@@ -372,7 +373,7 @@ void draw_box(GLint location, const Box& box) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-/** draw_box for a pass over many pixels (picture_glsl.h, strip_count): the box in horizontal strips of a
+/** draw_box for a pass over many pixels (draw_strips.h, strip_count): the box in horizontal strips of a
  * view_width x view_height viewport, each but the last submitted before the next. Neighbouring strips
  * share the same computed edge, so no row is drawn twice or missed. */
 void draw_box_strips(GLint location, const Box& box, int view_width, int view_height, int weight) {

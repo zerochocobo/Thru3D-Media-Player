@@ -249,6 +249,8 @@ func driverLabel(s string) string {
 func operationLabel(route string) string {
 	s, _, _ := strings.Cut(route, "?")
 	switch s {
+	case "/upload-local":
+		return "upload"
 	case "/list", "/directory", "/list115", "/stat115", "/archive-stream", "/search", "/searchresolve", "/companions115", "/matches115", "/exists115", "/remove115", "/rename115", "/create", "/delete", "/update", "/account", "/accounts", "/comic":
 		return s[1:]
 	}

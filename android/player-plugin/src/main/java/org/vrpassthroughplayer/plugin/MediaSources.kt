@@ -27,6 +27,7 @@ internal class MediaSources(
     @Volatile private var fileManagementEnabled = false
     fun setFileManagement(enabled: Boolean) {
         fileManagementEnabled = enabled
+        if (!enabled) copies.cancel()
         local.setFileManagement(enabled)
     }
     private val dlna by lazy {
@@ -156,11 +157,7 @@ internal class MediaSources(
     }
     fun smbCancelBrowse() = smbBrowseRequests.cancel()
     private fun smbFailure(error: Throwable): JSONObject {
-        // Types and NT status only: messages can name hosts, shares and paths.
-        val chain = generateSequence(error) { it.cause }.take(4).joinToString(" <- ") { cause ->
-            cause.javaClass.simpleName + ((cause as? org.codelibs.jcifs.smb.impl.SmbException)?.let { " 0x" + Integer.toHexString(it.ntStatus) } ?: "")
-        }
-        android.util.Log.w("ThruSmb", "failure $chain")
+        android.util.Log.w("ThruSmb", "failure ${SmbClientPolicy.failureChain(error)}")
         return JSONObject().put("state", "error")
             .put("error", error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
     }
@@ -231,6 +228,11 @@ internal class MediaSources(
         CloudLibrary.remove(id)
         JSONObject()
     }
+
+    private val copies = LocalFileCopy({ smb }, { CloudLibrary.start(context() ?: error("Activity unavailable")) },
+        local::copyInput, { fileManagementEnabled && !stopped }) { id, result -> if (!stopped) emit(id, result) }
+    fun copyFile(json: String): Int = copies.request(nextId(), json)
+    fun cancelCopy(id: Int) = copies.cancel(id)
 
     fun renameFile(json: String, prepare: Boolean): Int {
         val id = nextId()
@@ -544,13 +546,10 @@ internal class MediaSources(
         webVideo.descriptor(uri) != null -> webVideo.prepare(webVideo.descriptor(uri)!!)
         uri.startsWith("webvideo:") -> error("Captured video session is no longer available")
         runCatching { WebVideoPage.parse(uri) }.isSuccess -> error("Resolve this video from the browser before playing")
-        uri.startsWith("dlna://") -> dlna.playable(uri)
-        (uri.startsWith("http://") || uri.startsWith("https://")) && java.net.URI(uri).path.orEmpty().endsWith(".iso", true) -> {
-            // Blu-ray preflight uses FFmpeg's independent HTTP reader; route it through Android TLS too.
-            val source = HttpRangeStreamSource.remote(java.net.URI(uri))
-            try { streams().publish(source, java.net.URI(uri).path.substringAfterLast('/')) }
-            catch (error: Exception) { source.close(); throw error }
+        uri.startsWith("dlna://") -> dlna.playable(uri).let { resolved ->
+            if (NetworkProxy.playback.proxyUrlFor(resolved).isEmpty()) resolved else httpPlayable(resolved)
         }
+        uri.startsWith("http://") || uri.startsWith("https://") -> httpPlayable(uri)
         uri.startsWith("medialib://") -> mediaServers.playable(uri)
         uri.startsWith("smb://") -> smb.stream(uri)
         uri.startsWith("usb://") -> usb.stream(uri, streams())
@@ -559,6 +558,15 @@ internal class MediaSources(
             CloudLibrary.playable(uri, streams(), cancellation)
         }
         else -> uri
+    }
+
+    /** Disc preflight has its own FFmpeg reader. Give every reader of an ISO the same local lease. */
+    private fun httpPlayable(address: String): String {
+        val target = java.net.URI(address)
+        if (!target.path.orEmpty().endsWith(".iso", true)) return address
+        val source = HttpRangeStreamSource.remote(target)
+        return try { streams().publish(source, target.path.substringAfterLast('/')) }
+        catch (error: Exception) { source.close(); throw error }
     }
 
     /** Extra M4A tracks beside a video (clone voice first). Local files, the MediaStore library and
@@ -715,6 +723,7 @@ internal class MediaSources(
 
     fun close() {
         stopped = true
+        copies.close()
         webVideo.close()
         externalVideo.close()
         CloudAccountChanges.unsubscribe(cloudAccountChanged)

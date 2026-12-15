@@ -6,23 +6,31 @@ const SECTION := "screen_style"
 const TV := ["modern", "silver", "retro", "wood"]
 const BORDERS := ["plain", "round", "feather", "line", "neon"]
 const PALETTE := Surround.PALETTE
+# Legacy storage uses 20 units for each percent of the short side.
+const FEATHER_UNITS := 20.0
+const DEFAULT_FEATHER := 15.0 * FEATHER_UNITS
 const DEFAULTS := {
-	"frame": "plain", "radius": 5.0, "feather": 100.0, "line_width": 1.0, "line_color": 7,
+	"frame": "plain", "radius": 5.0, "feather": DEFAULT_FEATHER, "feather_strength": 100.0, "line_width": 1.0, "line_color": 7,
 	"stand": "none", "back": "off", "back_color": 0, "extent": 40.0, "opacity": 70.0
 }
-const LIGHT := {"light_mode": "follow", "light_color": 2, "gentle": false, "floor": true, "tint": true}
+const LIGHT := {"light_style": "glow", "light_mode": "follow", "light_color": 2, "gentle": false,
+	"floor": true, "tint": true, "extension_range": 55.0, "extension_brightness": 100.0,
+	"glow_wrap": 0.0, "extension_wrap": 0.0}
 const OPTIONS := {
 	"frame": BORDERS + TV,
 	"stand": ["none", "feet", "base"], "back": ["off", "shade", "board"],
-	"light_mode": ["follow", "fixed", "breathing"]
+	"light_mode": ["follow", "fixed", "breathing"], "light_style": ["glow", "extend"]
 }
 const RANGES := {
-	"radius": Vector3(0, 25, 1), "feather": Vector3(0, 300, 5), "line_width": Vector3(.25, 4, .25),
+	"glow_wrap": Vector3(0, 180, 5), "extension_wrap": Vector3(0, 180, 5),
+	"extension_range": Vector3(5, 100, 5), "extension_brightness": Vector3(10, 100, 5),
+	"radius": Vector3(0, 25, 1), "feather": Vector3(0, 600, 5), "feather_strength": Vector3(0, 100, 5),
+	"line_width": Vector3(.25, 4, .25),
 	"extent": Vector3(5, 100, 5), "opacity": Vector3(5, 100, 5)
 }
 const PRESETS := {
 	"original":{"label":"Reset style", "values":{"frame":"plain", "back":"off"}},
-	"soft":{"label":"Soft blend", "values":{"frame":"feather", "radius":6.0, "feather":100.0, "back":"off"}},
+	"soft":{"label":"Soft blend", "values":{"frame":"feather", "radius":6.0, "feather":DEFAULT_FEATHER, "feather_strength":100.0, "back":"off"}},
 	"cinema":{"label":"Theater", "values":{"frame":"round", "radius":3.0, "back":"shade", "extent":80.0, "opacity":90.0}},
 	"glow":{"label":"Neon", "values":{"frame":"neon", "line_color":7, "line_width":1.0, "back":"shade", "extent":35.0, "opacity":60.0}}
 }
@@ -82,8 +90,8 @@ static func active(profile: Dictionary) -> bool:
 
 static func edge(profile: Dictionary) -> Vector2:
 	var radius := float(profile.radius) * .01 if profile.frame in ["round", "feather"] else 0.0
-	# 100% fades the outer 5% of the short side, independently of distance and orientation.
-	return Vector2(radius, float(profile.feather) * .0005 if profile.frame == "feather" else 0.0)
+	var enabled: bool = profile.frame == "feather" and float(profile.get("feather_strength", 100)) > 0.0
+	return Vector2(radius, float(profile.feather) / FEATHER_UNITS * .01 if enabled else 0.0)
 
 static func _surround(parent: Node3D, profile: Dictionary, size: Vector2, bend: Dictionary) -> void:
 	if not is_instance_valid(parent): return
@@ -104,10 +112,15 @@ static func _surround(parent: Node3D, profile: Dictionary, size: Vector2, bend: 
 func video_needs_update() -> bool:
 	return _video_used or active(video)
 
+## A matte removes the screen regardless of whether the room or scenery is behind it.
+## Include both the requested mask and the last one still on display during a transition.
+static func video_cutout(player: Node) -> bool:
+	return player != null and (player.alpha_wanted() or player.alpha_enabled or player.chroma_wanted())
+
 func sync_video(player: Node, allowed: bool, passthrough: bool) -> void:
 	if not player or not video_needs_update(): return
-	var show: bool = allowed and active(video) and not player.alpha_wanted() and not player.chroma_wanted()
-	player.set_screen_style(edge(video) if show else Vector2.ZERO, passthrough)
+	var show := allowed and active(video) and not video_cutout(player)
+	player.set_screen_style(edge(video) if show else Vector2.ZERO, passthrough, video.feather_strength * .01)
 	var bend := {}
 	if show and player.screen_curve > 0.0:
 		bend = {"mode": player.effective_curve_mode(), "radius": player._curve_radius(), "rotation": player._curve_rotation()}
@@ -120,7 +133,7 @@ func sync_windows(windows: Dictionary, passthrough: bool) -> void:
 		if not is_instance_valid(window) or not is_instance_valid(window.surface): continue
 		var show: bool = active(web) and window.visible and not window.toolbar_shown and not window.selecting \
 			and not window.picking and not window.page_input_blocked() and not window.on_screen()
-		window.surface.set_screen_style(edge(web) if show else Vector2.ZERO, passthrough)
+		window.surface.set_screen_style(edge(web) if show else Vector2.ZERO, passthrough, web.feather_strength * .01)
 		var size: Vector2 = window.page_layout().size if show else Vector2.ZERO
 		_surround(window.surface.hole, web if show else {}, size, window.page_shape(size) if show else {})
 	_web_used = active(web)

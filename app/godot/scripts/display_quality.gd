@@ -29,8 +29,10 @@ const DEFAULT_SUPERSAMPLING := 1
 
 ## Settings hover text: one sentence per setting, the numbers on each choice.
 const SCALE_INFO := "Eye-buffer resolution for the 3D scene and shader-drawn media; normal video, photos and menus are unaffected."
+const DYNAMIC_RESOLUTION_INFO := "Temporarily lowers scene resolution when the frame rate drops."
+const SCENE_FOVEATION_INFO := "Reduces peripheral detail to improve performance on the beach at any refresh rate and in cinemas above 90 Hz."
 ## Each choice also names this headset's own eye-buffer size: the earlier fixed QIYU example (1440 → 2160)
-## read as the ceiling on every headset (Space Pro, log UY78PK7T: ×1.5 there allocates 3888 × 3600 per eye).
+## read as the ceiling on every headset (Space Pro, log ×1.5 there allocates 3888 × 3600 per eye).
 const SCALE_HINTS := ["Headset's recommended eye-buffer size",
 	"1.21× pixels",
 	"1.56× pixels",
@@ -85,10 +87,14 @@ static func render_scale(choice: int, low_end: bool, qiyu: bool = false) -> floa
 ## Only a recognized Adreno selects either the XR2 Gen1 limits or the Gen2+ 4K default.
 enum GpuTier { OTHER, ADRENO_BELOW_700, ADRENO_700_PLUS }
 
-static func gpu_tier(adapter: String) -> GpuTier:
+static func adreno_number(adapter: String) -> int:
 	var found := RegEx.create_from_string("(?i)adreno\\D*(\\d{3})").search(adapter)
-	if found == null: return GpuTier.OTHER
-	return GpuTier.ADRENO_BELOW_700 if int(found.get_string(1)) < 700 else GpuTier.ADRENO_700_PLUS
+	return int(found.get_string(1)) if found else -1
+
+static func gpu_tier(adapter: String) -> GpuTier:
+	var number := adreno_number(adapter)
+	if number < 0: return GpuTier.OTHER
+	return GpuTier.ADRENO_BELOW_700 if number < 700 else GpuTier.ADRENO_700_PLUS
 
 static func default_sharpness(low_end: bool) -> float:
 	return 0.0 if low_end else DEFAULT_SHARPNESS
@@ -172,7 +178,7 @@ static func load_output_choice(settings: ConfigFile) -> int:
 ## low_end: an XR2 Gen1 class GPU or the memory saver. QIYU has no compositor video layer, so every
 ## video is shader-drawn: Auto keeps it at 4096 for frame rate and 5760 or the source width stay a choice
 ## (user, 2026-11-25; 8K in the eye buffer ran 18-31 FPS on A091). A wider output looked no sharper there,
-## since the eye buffer caps detail (log 3EWTGMDX, 2026-11-29).
+## since the eye buffer caps detail (log 2026-11-29).
 static func output_width(choice: int, low_end: bool, qiyu: bool = false) -> int:
 	if choice != AUTO_OUTPUT: return choice
 	return LOW_END_OUTPUT_WIDTH if low_end or qiyu else 0

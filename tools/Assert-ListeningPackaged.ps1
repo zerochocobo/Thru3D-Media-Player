@@ -15,7 +15,15 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
 try {
     $prefix = if ($ArchivePath.EndsWith('.apk')) { 'lib' } else { 'jni' }
+    if ($zip.Entries.Name -match '^sensevoice-.*\.(onnx|txt)(\.partial)?$|^model\.int8\.onnx$') {
+        throw 'Optional SenseVoice files must stay outside the player package.'
+    }
+    if ($zip.Entries.FullName -match '^assets/listening/(?!ja/|en/).+|moonshine-[a-z]+-[0-9a-f]+\.zip') {
+        throw 'Optional Moonshine weights must stay outside the player package.'
+    }
+    $packs = Join-Path $root 'app/godot/i18n/listening_packs.json'
     $checks = @(
+        @{ name="assets/listening_packs.json"; bytes=(Get-Item -LiteralPath $packs).Length; sha256=(Get-FileHash -LiteralPath $packs).Hash },
         @{ name="assets/moonshine/model.json"; bytes=(Get-Item -LiteralPath $manifestPath).Length; sha256=(Get-FileHash -LiteralPath $manifestPath).Hash },
         @{ name="$prefix/arm64-v8a/libmoonshine.so"; bytes=$runtime.bytes; sha256=$runtime.sha256 }
     )
@@ -23,7 +31,7 @@ try {
         $entry = $zip.GetEntry("$prefix/arm64-v8a/lib$library.so")
         if (-not $entry -or $entry.Length -le 0) { throw "Listening library missing: $library" }
     }
-    foreach ($language in @('zh', 'en', 'ja')) {
+    foreach ($language in @('en', 'ja')) {
         $model = $manifest.models.$language
         if ($model.directory -ne "listening/$language") { throw 'Unexpected listening model directory.' }
         foreach ($file in $model.files.PSObject.Properties) {

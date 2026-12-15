@@ -9,6 +9,10 @@ class WebBrowserScreenEdgeTest {
         for (peak in listOf(0f, .704f, .96f)) assertTrue(WebBrowserScreenEdge.from(edge + peak).enabled)
         for (peak in listOf(-.1f, .97f, 1f, Float.NaN)) assertFalse(WebBrowserScreenEdge.from(edge + peak).enabled)
         assertFalse(WebBrowserScreenEdge.from(edge + floatArrayOf(.6f, 0f)).enabled)
+        assertTrue(WebBrowserScreenEdge.from(edge + floatArrayOf(0f, .35f)).enabled)
+        assertTrue(WebBrowserScreenEdge.from(edge + floatArrayOf(.96f, .75f)).enabled)
+        assertFalse(WebBrowserScreenEdge.from(edge + floatArrayOf(1f, .8f)).enabled)
+        assertFalse(WebBrowserScreenEdge.from(edge + floatArrayOf(.6f, 1.01f)).enabled)
     }
 
     @Test fun shapeAndCropMustBeUsableTogether() {

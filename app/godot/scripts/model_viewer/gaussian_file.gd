@@ -3,6 +3,7 @@ extends RefCounted
 ## opacity and DC colour directly into the rasterizer's four texels per splat.
 const WIDTH := 2048
 const MAX_BYTES := 128 * 1024 * 1024
+const EXTENSIONS := ["splat", "ply", "spz", "sog"]
 const MAX_COUNT := 8_000_000
 const MAX_ATLAS_PIXELS := 4096 * 2048
 const BAD := "Could not read Gaussian splats"
@@ -25,6 +26,23 @@ var _vertices := PackedVector3Array()
 var _texels := PackedFloat32Array()
 var _bounds := AABB()
 var _used := 0
+
+static func budget(low_gpu: bool) -> int:
+	if OS.get_name() != "Android": return 1_200_000
+	return 120_000 if low_gpu else 300_000
+
+## Two scans can differ only between the samples used by the mesh cache.
+## Hash the private copy on the importing worker for both libraries.
+static func identify(result: Dictionary) -> Dictionary:
+	var path := str(result.get("path", ""))
+	if path.get_extension().to_lower() in EXTENSIONS and FileAccess.get_size(path) <= MAX_BYTES:
+		result["sha256"] = FileAccess.get_sha256(path)
+	return result
+
+static func source_id(path: String, digest: String = "") -> String:
+	if FileAccess.get_size(path) > MAX_BYTES: return ""
+	if digest.is_empty(): digest = FileAccess.get_sha256(path)
+	return digest.to_lower().left(32) if digest.length() == 64 and digest.is_valid_hex_number() else ""
 
 func read(path: String, budget: int) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)

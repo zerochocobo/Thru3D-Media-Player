@@ -20,6 +20,7 @@ const CORE_MARGIN := 3.0
 const SCREEN_PROBE_ANGLES := [0.0, 0.26, -0.26]
 const SCREEN_WALL_GAP := 0.3
 const SCREEN_NEAREST := 0.8
+const NEIGHBOURS := [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
 
 static func resolve(root: Node3D, bounds: AABB, sidecar: Dictionary = {}) -> Dictionary:
 	var floor_paths: Array[NodePath] = []
@@ -49,10 +50,7 @@ static func resolve(root: Node3D, bounds: AABB, sidecar: Dictionary = {}) -> Dic
 		# (a single object, a wall, a cliff) is looked at from outside, from its low edge.
 		var stand := _stand_point(root, items, core, floor_paths)
 		if not stand.is_empty():
-			var floor: Vector3 = stand.point
-			var toward := _detail_centre(items) - floor
-			toward.y = 0.0
-			layout.spawn = Transform3D(Basis.looking_at(toward.normalized()) if toward.length() > 0.5 else Basis.IDENTITY, floor)
+			layout.spawn = floor_spawn(stand.point, _detail_centre(items))
 		else:
 			var back := core.size.z * 0.5 + clampf(maxf(core.size.x, core.size.y) * 0.8, 2.0, 40.0)
 			var centre := core.get_center()
@@ -66,6 +64,19 @@ static func resolve(root: Node3D, bounds: AABB, sidecar: Dictionary = {}) -> Dic
 		layout.screen = Transform3D(spawn.basis, centre)
 		layout.screen_width = distance * 1.6
 	return layout
+
+## Both meshes and scans enter at foot level, looking horizontally at the detail.
+static func floor_spawn(point: Vector3, detail: Vector3) -> Transform3D:
+	var toward := detail - point
+	toward.y = 0.0
+	return Transform3D(Basis.looking_at(toward.normalized()) if toward.length() > 0.5 else Basis.IDENTITY, point)
+
+## Prefer the centre, but move off a wall or hole if there is an interior cell.
+static func interior_score(at: Vector2i, centre: Vector2, inside: Dictionary, edge_cost: float) -> float:
+	var score := Vector2(at).distance_squared_to(centre)
+	for offset: Vector2i in NEIGHBOURS:
+		if not inside.has(at + offset): score += edge_cost
+	return score
 
 static func _markers(root: Node, prefix: String) -> Array[Node3D]:
 	var found: Array[Node3D] = []
@@ -250,10 +261,7 @@ static func _stand_point(root: Node3D, items: Array[Dictionary], core: AABB, flo
 	var point := Vector3.ZERO
 	for member in chosen.members:
 		var at := Vector2i(member[0] % GRID, member[0] / GRID)
-		var score := Vector2(at).distance_squared_to(centre)
-		# Away from the edge of the floor when there is such a spot.
-		for offset in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-			if not inside.has(at + offset): score += GRID * GRID * 4.0
+		var score := interior_score(at, centre, inside, GRID * GRID * 4.0)
 		if score < best:
 			best = score
 			point = Vector3(core.position.x + (at.x + 0.5) * cell.x, member[1], core.position.z + (at.y + 0.5) * cell.y)

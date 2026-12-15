@@ -38,7 +38,7 @@ static func valid_choice(value: Variant) -> bool:
 	var matches: Variant = value.get("matches")
 	if not (matches is int or matches is float) or not is_finite(float(matches)) \
 		or float(matches) != floorf(float(matches)) or float(matches) < 1 or float(matches) > 4096: return false
-	return (value.size() == 7 or (value.size() == 8 and value.get("external", false) and (valid_file(value.get("file")) or SubtitleSources.valid_uri(value.get("uri"))))) and value.get("external") is bool and value.get("layout") is String \
+	return (value.size() == 7 or (value.size() == 8 and value.get("external", false) and (valid_file(value.get("file")) or SubtitleSources.playable(value.get("uri"))))) and value.get("external") is bool and value.get("layout") is String \
 		and value.layout.length() == 64 and value.layout.is_valid_hex_number(false)
 
 static func valid_file(value: Variant) -> bool:
@@ -71,7 +71,7 @@ static func describe(id: int, tracks: Array) -> Dictionary:
 			result.layout = layout(tracks)
 			result.matches = tracks.filter(func(t): return t is Dictionary and int(t.get("id", 0)) > 0 and identity(t) == identity(track)).size()
 			if bool(track.get("external", false)):
-				if SubtitleSources.valid_uri(track.get("source_uri")): result.uri = track.source_uri
+				if SubtitleSources.playable(track.get("source_uri")): result.uri = track.source_uri
 				elif valid_file(track.get("source_file")): result.file = track.source_file
 			return result
 	return {}

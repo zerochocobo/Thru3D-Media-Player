@@ -44,11 +44,21 @@ func run() -> void:
 	var ui: RefCounted = menu.styles
 	check(menu.view == "mood" and ui.scope == "video" and ui.tab == 0, "Entry opens video edges")
 	menu._activate(ui.CARD+2)
+	check(is_equal_approx(Style.edge(style.video).y,.15) and style.video.feather_strength == 100. and style.web.feather == 300.,
+		"New video and web feather defaults use a full-strength 15% fade")
 	menu._choice_changed("style_radius",7.0)
 	menu._choice_changed("style_feather",150.0)
 	main._sync_screen_styles()
 	main._update_passthrough_relight(.05)
 	check(Style.edge(style.video).is_equal_approx(Vector2(.07,.075)) and video._screen_edge != Vector4.ZERO, "Feather and corners combine")
+	menu._choice_changed("style_feather_radius",18.25)
+	menu._choice_changed("style_feather_strength",55.)
+	main._sync_screen_styles()
+	check(Style.edge(style.video).is_equal_approx(Vector2(.07,.1825)) and is_equal_approx(video._feather_strength,.55), "Separate feather radius and amount")
+	check(is_equal_approx(video.material.get_shader_parameter("screen_feather_strength"),.55) and style.web.feather_strength==100., "Only video receives the new strength")
+	menu._choice_changed("style_feather_strength",0.)
+	check(Style.edge(style.video)==Vector2(.07,0.) and style.video.feather==365., "Zero strength preserves corners and stored radius")
+	menu._choice_changed("style_feather_strength",55.)
 	check(not main.passthrough_relight.soft_edge, "No double fade with legacy glow")
 	menu._activate(ui.TARGET+1)
 	menu._activate(ui.CARD+1)
@@ -57,11 +67,32 @@ func run() -> void:
 	menu._choice_changed("style_back_color",5)
 	check(style.web.frame=="round" and style.web.back=="board" and style.video.back=="off", "Web settings stay separate")
 	menu._activate(ui.TAB+2)
+	check(style.light.glow_wrap == 0.0 and style.light.extension_wrap == 0.0, "Existing screens open without extra wrapping")
+	menu._choice_changed("style_glow_wrap",90.)
 	menu._choice_changed("style_light_mode","fixed")
 	menu._choice_changed("style_floor",false)
 	menu._choice_changed("style_tint",false)
 	menu._choice_changed("ambient_brightness",75)
 	check(main.mood_light_state().ambient_brightness==75 and style.light.light_mode=="fixed", "Both old and new light controls apply")
+	menu._choice_changed("style_light_style","extend")
+	menu._choice_changed("style_extension_range",80)
+	menu._choice_changed("style_extension_brightness",45)
+	menu._choice_changed("style_extension_wrap",155.)
+	main._update_passthrough_relight(.016)
+	var light: Node = main.passthrough_relight
+	check(light._extend and light._color_mode == "follow" and not light.soft_edge, "Extension only follows the picture")
+	check(is_equal_approx(light._extend_range,.8) and is_equal_approx(light._extend_brightness,.45),"Separate extension sliders")
+	check(light.wrap_angle == 155. and style.light.glow_wrap == 90., "Independent extension angle")
+	var stored := ConfigFile.new()
+	var loaded := Style.new()
+	check(stored.load(main.settings_path)==OK, "Extension settings saved")
+	loaded.restore(stored)
+	check(loaded.light==style.light and loaded.light.light_style=="extend", "Extension settings restored")
+	menu._choice_changed("style_light_style","glow")
+	main._update_passthrough_relight(.016)
+	check(not light._extend and light._color_mode=="fixed" and light.reach==.65 and light.brightness==.75, "Restores light source and previous sliders")
+	check(light.wrap_angle == 90. and style.light.extension_wrap == 155., "Glow restores its own angle")
+	menu._choice_changed("style_glow_wrap",0.)
 	menu._activate(ui.TARGET)
 	menu._activate(ui.TAB+1)
 	menu._activate(ui.CARD+4)
@@ -73,11 +104,17 @@ func run() -> void:
 	var restored := Style.new()
 	restored.restore(saved)
 	check(restored.video==style.video and restored.web==style.web and restored.light==style.light, "All tabs survive restart")
+	saved.set_value(Style.SECTION,"video",{"frame":"feather","feather":90.,"radius":25.})
+	restored.restore(saved)
+	check(Style.edge(restored.video).is_equal_approx(Vector2(.25,.045)) and restored.video.feather_strength==100., "Old settings keep exactly the original fade")
+	restored.change(saved,"video","preset","soft")
+	check(Style.edge(restored.video).is_equal_approx(Vector2(.06,.15)) and restored.video.feather_strength==100., "Soft preset uses a broad transition")
 	check(saved.get_value("video","ambient_soft_edge",false), "Legacy dissolve remains saved")
 	saved.set_value(Style.SECTION,"video",{"radius":NAN,"frame":"missing","line_color":88,"feather":-40})
 	restored.restore(saved)
 	check(restored.video.frame=="plain" and restored.video.radius==5.0 and restored.video.line_color==7 and restored.video.feather==0.0, "Bad preferences fail safely")
 	_scene_notices(menu)
+	_cutouts(main, menu)
 	menu.dismiss()
 	_video(main)
 	_web()
@@ -115,6 +152,90 @@ func _scene_notices(menu: Node) -> void:
 	menu.refresh()
 	check(ui.notice(menu).is_empty(), "Imported scenes do not inherit the previous built-in screen's restriction")
 	menu.state_provider = provider
+
+func _cutouts(main: Node, menu: Node) -> void:
+	var player: Node = main.video
+	var style: RefCounted = main.screen_style
+	var light: Node = main.passthrough_relight
+	var saved: Dictionary = style.video.duplicate()
+	var disk := FileAccess.get_file_as_bytes(main.settings_path)
+	player.media.format.width = 1920
+	player.media.format.height = 1080
+	player.set_screen_scale(1.0)
+	player.media.state = "paused"
+	player.media.last_pair = {"pts_us": 42}
+	style.video.frame = "feather"
+	style.video.back = "board"
+	style.light.floor = true
+	style.light.tint = true
+	main.display.preview = false
+	main.display.applied_passthrough = true
+	for kind in ["AI", "remaining mask", "packed", "chroma"]:
+		main._sync_screen_styles()
+		main._update_passthrough_relight(.5)
+		check(player._screen_edge.w > 0 and player.panel.has_node("ScreenSurround") and light._glow.visible,
+			"Plain camera background keeps styles before " + kind)
+		player.alpha_requested = kind == "AI"
+		player.alpha_enabled = kind == "remaining mask"
+		player.packed_file = kind == "packed"
+		player.packed_alpha = player.packed_file
+		player.chroma.requested = kind == "chroma"
+		main.display.applied_passthrough = kind != "chroma"
+		main._sync_screen_styles()
+		main._update_passthrough_relight(.001)
+		check(not player.panel.has_node("ScreenSurround") and player._screen_edge == Vector4.ZERO,
+			"No surround or edge for " + kind)
+		check(not light.enabled and not light._glow.visible and not light._edge.visible and not light._floor.visible \
+			and light._halo_owner == null and light.scale == Color.WHITE, "Cutout clears the light immediately for " + kind)
+		menu.refresh()
+		check(menu.view == "scene" and not menu._state.mood_light.on and menu._buttons.any(func(b): return b.target == menu.ENTRY_MOOD and not b.enabled),
+			"Scene menu disables styles for " + kind)
+		menu._activate(menu.ENTRY_MOOD)
+		check(menu.view == "scene" and main.relight_wanted, "No entry or preference change during " + kind)
+		player.alpha_requested = false
+		player.alpha_enabled = false
+		player.packed_file = false
+		player.packed_alpha = false
+		player.chroma.requested = false
+		main.display.applied_passthrough = true
+		menu.refresh()
+		menu._activate(menu.ENTRY_MOOD)
+		check(menu.view == "mood" and menu._state.mood_light.on, "Style controls return after " + kind)
+	main.passthrough_window.stage = "shown"
+	main.display.keep_scenery = true
+	main._sync_screen_styles()
+	main._update_passthrough_relight(.5)
+	check(player._screen_edge.w > 0 and light._glow.visible and not main.mood_light_state().cutout,
+		"Window passthrough does not remove the screen")
+	check(FileAccess.get_file_as_bytes(main.settings_path) == disk, "Transitions preserve saved preferences")
+	main.passthrough_window.stage = ""
+	main.display.keep_scenery = false
+	style.video.frame = "plain"
+	style.video.back = "off"
+	main._sync_screen_styles()
+	main._update_passthrough_relight(.5)
+	check(light._edge.visible and not light._glow_material.get_shader_parameter("plain_camera"),
+		"Soft picture edge keeps its own dissolve")
+	main.settings.set_value("video", "ambient_soft_edge", false)
+	main._update_passthrough_relight(.5)
+	check(light._glow_material.get_shader_parameter("plain_camera") and light._glow.global_transform.is_equal_approx(player.panel.global_transform) \
+		and player._hole_material.render_priority > light._glow_material.render_priority,
+		"Plain passthrough aligns the light and clears it with the picture")
+	player.alpha_requested = true
+	main._update_passthrough_relight(.001)
+	check(not light._glow.visible and player._hole_material.render_priority == -128, "Matting restores the original hole order")
+	player.alpha_requested = false
+	main.display.applied_passthrough = false
+	main._update_passthrough_relight(.5)
+	check(light._glow.visible and not light._glow_material.get_shader_parameter("plain_camera"),
+		"Returning to a virtual room clears camera-only dimming")
+	main.settings.set_value("video", "ambient_soft_edge", true)
+	main.display.preview = true
+	player.media.state = "closed"
+	player.media.last_pair = {}
+	style.video = saved
+	style.light.floor = false
+	style.light.tint = false
 
 func _video(main: Node) -> void:
 	var player: Node3D = main.video
@@ -207,7 +328,13 @@ func _web() -> void:
 	first.depth.matte = true
 	style.sync_windows(browser.windows,true)
 	check(first.surface._screen_edge==Vector2.ZERO, "Browser cut-out remains frameless")
+	check(browser.style_cutout(), "The web matte blocks the light")
+	browser.set_scene_suspended(true)
+	check(browser.style_cutout(), "Opening the scene picker keeps the web matte restriction")
 	first.depth.matte = false
+	check(not browser.style_cutout(), "Web styles return without a matte")
+	browser.set_scene_suspended(false)
+	first.set_toolbar_shown(false)
 	style.web.frame = "modern"
 	for zoom in [.6,1.0,2.4]:
 		first.global_transform = Transform3D(Basis.from_euler(Vector3(.2,.4,-.1)).scaled(Vector3.ONE*zoom),Vector3(.23,.83,-zoom*2))

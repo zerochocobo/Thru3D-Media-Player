@@ -64,4 +64,10 @@ DLNA photos open in photo mode without adding a recent video or a cached thumbna
 
 ## Komga bookshelf
 
-Find your Komga server on the local network or enter its address and sign in. Browse series and reading lists, open comics, PDFs or EPUBs, and resume reading with progress synced to your Komga account. The per-server option to skip book details opens the reader directly.
+Find your Komga server on the local network or enter its address and sign in. Browse series and reading lists, open comics, PDFs or EPUBs, and resume reading with progress synced to your Komga account. Choose comic or book mode. The per-server option to skip book details opens the reader directly.
+
+## Network settings
+
+Open **Settings → Network** for connection status and a speed test. Browsing and playback have separate settings for HTTP proxies without authentication. Local network bypass and direct connections by hostname, IP address or CIDR are available. Restart the app after changing these settings. Cloud drive downloads use independent connections. Browser sign-in does not determine how a drive connects for file transfers.
+
+For Emby, Jellyfin and fnOS Media, the player can ask the server to relay a remote source when it fails to respond or returns HTTP 502, 503 or 504. Playback rules apply to the headset’s connection to the media server. The server controls its own connection to the remote source.

@@ -252,7 +252,7 @@ internal class CloudStreamSource(
                     var responded = 0
                     val status = try { request.responseCode.also { responded = it } }
                         catch (stalled: SocketTimeoutException) {
-                            // No response headers in time (PB2G6HKP: one 115 range, 20 s). A fresh connection
+                            // No response headers in time (one 115 range, 20 s). A fresh connection
                             // for the same range usually answers; a second stall fails as before.
                             if (archivePacer != null || timeoutRetried || closed || done || originRetired ||
                                 Thread.currentThread().isInterrupted) throw stalled
@@ -288,10 +288,11 @@ internal class CloudStreamSource(
                     // the address lookup failed on name resolution or the connection, twice within
                     // milliseconds. The network needs a moment the 200 ms above does not give it: wait and ask twice more.
                     // ZFJGBEHZ: so does a download server that reset the connection twice within half a second.
+                    // BWHFVNJK: or closed it without a byte (Thunder, a film opened every second).
                     val step = request.getHeaderField("X-Thru3D-Read-Step"); val failed = request.getHeaderField("X-Thru3D-Read-Error")
                     if (archivePacer == null && status == 502 && linkRetries < LINK_RETRY_WAITS_MS.size
                         && (step == "link" && failed in setOf("dns", "connect", "refused", "unreachable", "network")
-                            || step == "proxy" && failed in setOf("dns", "connect", "refused", "unreachable", "reset"))) {
+                            || step == "proxy" && failed in setOf("dns", "connect", "refused", "unreachable", "reset", "eof"))) {
                         disconnect()
                         Thread.sleep(LINK_RETRY_WAITS_MS[linkRetries++]);retry=true
                         break

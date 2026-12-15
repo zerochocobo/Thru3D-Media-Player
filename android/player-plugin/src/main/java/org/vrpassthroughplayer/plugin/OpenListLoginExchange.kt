@@ -7,9 +7,13 @@ import java.net.CookiePolicy
 import java.net.HttpURLConnection
 import java.net.URI
 
+/** The native OAuth request and token exchange belong to the same login as the Gecko page. */
+internal fun openListLoginTransport(policy: ProxyPolicy = NetworkProxy.browser): (URI) -> HttpURLConnection =
+    { uri -> policy.openConnection(uri.toURL()) }
+
 /** One login attempt's APIpage cookies stay native and never share the browser profile. */
 internal class OpenListLoginExchange(private val cancellation: CloudCancellation,
-    private val connect: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }) {
+    private val connect: (URI) -> HttpURLConnection = openListLoginTransport()) {
     private val cookies = CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER)
 
     fun request(provider: String): String {

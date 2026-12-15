@@ -1,4 +1,5 @@
 extends SceneTree
+const EpisodeFixture := preload("res://tests/test_emby_episode_picker.gd")
 const Menu := preload("res://scripts/library_menu.gd")
 const Fixture := preload("res://tests/test_media_servers.gd")
 const Test := preload("res://tests/test_media_server_browser.gd")
@@ -116,8 +117,15 @@ func _check_play_outline(image: Image, camera: Camera3D, menu: Node) -> void:
 func _check_native_hover(capture: Node, menu: Node, page: String, output: String) -> void:
 	var target: int = Menu.ROW_BASE if page == "scenes" else (menu.server_browser.gallery.PART + 1 if page == "detail_favorite" else Browser.ACTION + 170)
 	if page == "settings": target = Browser.ACTION + 183
+	if page == "home_horizontal": target = menu.server_browser.gallery.LIBRARY + 8
+	if page == "home_vertical": target = menu.server_browser.gallery.home_page.LATEST + 100
+	if page == "episode_jump": target = menu.server_browser.episodes.CELL + 24
+	if page == "episode_pad": target = menu.server_browser.episodes.ACCEPT
 	var button: Dictionary = menu._buttons.filter(func(item): return item.target == target)[0]
-	var slot: Dictionary = capture.slots.filter(func(item): return item.used and item.nodes.has(button.node))[0]
+	var hit_slots: Array = capture.slots.filter(func(item): return item.used and item.nodes.has(button.node))
+	check(not hit_slots.is_empty() and button.node.is_visible_in_tree(), "Visible button belongs to a captured plane: " + page)
+	if hit_slots.is_empty() or not button.node.is_visible_in_tree(): return
+	var slot: Dictionary = hit_slots[0]
 	var pixel := _hover_pixel(button, slot.camera)
 	var before: Image = slot.raw.get_texture().get_image()
 	var pixels: Array = capture.slots.map(func(item): return item.raw.size)
@@ -286,10 +294,23 @@ func _run() -> void:
 	for language in ["zh", "zh_Hant", "en", "ja"]:
 		if not only.is_empty() and language != only.get_slice(":", 0): continue
 		preload("res://scripts/i18n.gd").use(language)
-		for page in ["servers", "server_settings", "home_settings", "home", "home_drag", "home_scrolled", "home_classic", "home_more", "home_single", "home_recent_more", "home_empty", "scenes", "scenes_small", "scenes_large", "scenes_thumb", "scenes_list", "sort", "facets", "candidates", "folders", "folders_sources", "detail", "detail_favorite", "detail_cd2", "detail_parts_more", "detail_images", "detail_long", "detail_title", "overview", "overview_end", "picture", "filters", "filters_sources", "options", "saved", "search", "favorites"]:
+		for page in ["servers", "server_settings", "home_settings", "home", "home_drag", "home_scrolled", "home_classic", "home_more", "home_single", "home_recent_more", "home_empty", "scenes", "scenes_small", "scenes_large", "scenes_thumb", "scenes_list", "sort", "facets", "candidates", "folders", "folders_sources", "detail", "episode_groups", "episode_jump", "episode_pad", "detail_favorite", "detail_cd2", "detail_parts_more", "detail_images", "detail_long", "detail_title", "overview", "overview_end", "picture", "filters", "filters_sources", "options", "saved", "search", "favorites"]:
 			if not only.is_empty() and not page in only.get_slice(":", 1).split(","): continue
 			b.view = page; b.query = {"page": 1, "q": "", "all_tags": true}; b.folder_path.clear(); b.entries = movies.duplicate(true); b.candidates = []; b.detail = {}
 			b.sort_query.clear()
+			b.episodes.cancel()
+			b.episodes.group = {}
+			if page.begins_with("episode_"):
+				var number := 37 if page == "episode_groups" else 837
+				b.view = "detail"
+				b.detail = movies[1].merged(EpisodeFixture.episode(number), true)
+				b.detail.title = ("Blue Hour" if language == "en" else "蓝色时刻") + " · E%d" % number
+				b.detail.has_cover = true
+				b.detail.backdrops = images
+				b.episodes.group = EpisodeFixture.batch(2, 100) if number == 37 else EpisodeFixture.batch(34, 1000)
+				if page == "episode_pad":
+					b.episodes.mode = b.episodes.JUMP
+					b.episodes.digits = "837"
 			b.settings_open = page in ["server_settings", "home_settings"]
 			if page == "server_settings": b.view = "servers"
 			if page == "sort": b.view = "scenes"; b.sort_query = {"sort": "duration", "direction": "ASC"}
@@ -347,12 +368,20 @@ func _run() -> void:
 					check(center.y + item.rect.size.y / 2 < 0.335, "Content stays below display controls: " + language + "/" + page)
 			await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 			_check_detail_text(menu, page, language)
+			if page.begins_with("episode_"):
+				var picker: Array = menu._buttons.filter(func(btn): return btn.target >= b.episodes.PREV and btn.target <= b.episodes.ACCEPT)
+				check(picker.size() == (16 if page == "episode_pad" else 29 if page == "episode_groups" else 33), "Episode picker control count " + page)
+				for btn in picker:
+					check(btn.node.is_visible_in_tree(), "Whole picker fits below the header " + language + "/" + page)
+					var caption: Label3D = btn.node.get_child(0)
+					check(caption.get_aabb().size.x <= btn.rect.size.x, "Picker label fits: " + language + "/" + caption.text)
 			if page == "detail_favorite": _check_play_outline(viewport.get_texture().get_image(), camera, menu)
 			viewport.get_texture().get_image().save_png(output.path_join(language + "-" + page + ".png"))
 			if language == "zh" and page in ["home", "scenes", "scenes_thumb", "scenes_list", "detail_favorite", "detail_images", "sort", "server_settings", "home_settings", "folders_sources", "filters", "options", "search"]:
 				await _check_hover_sweep(menu, page, viewport, camera, output)
 	var capture := Capture.new(); viewport.add_child(capture)
 	capture.configure(camera, camera, Display.new(), [menu], false, true); capture.set_process(false)
+	b.gallery.detail_page.reset()
 	for page in ["scenes", "detail", "detail_favorite", "sources", "sort", "settings"]:
 		b.settings_open = page == "settings"
 		b.sources_open = page == "sources"; b.keyboard = ""; b.view = "scenes" if page in ["sources", "sort"] else page; b.entries = movies; b.detail = capture_detail; b.display_preferences.profile = {"mode": "poster", "size": 1}; b.sort_query = {"sort": "title", "direction": "DESC"} if page == "sort" else {}; menu.refresh()
@@ -376,6 +405,30 @@ func _run() -> void:
 		if page in ["scenes", "detail_favorite", "sort", "settings"]: await _check_native_hover(capture, menu, page, output)
 		if page == "detail_favorite": await _check_artwork_capture(capture, menu)
 		if page == "sources": check(menu._backdrop.material_override.shader == menu.SURFACE, "Leaving details restores the ordinary library panel")
+	b.settings_open = false; b.view = "detail"; b.detail = EpisodeFixture.episode(837)
+	b.episodes.group = EpisodeFixture.batch(34, 1000)
+	b.gallery.detail_page.scroll_to(0.0)
+	menu.refresh()
+	for page in ["episode_jump", "episode_pad"]:
+		if page == "episode_pad": b.action(b.episodes.JUMP)
+		capture.update(); await process_frame; await RenderingServer.frame_post_draw; capture.update()
+		if page == "episode_pad":
+			for digit in [8, 3, 7]: b.action(b.episodes.DIGIT + digit)
+			capture.update(); await process_frame; await RenderingServer.frame_post_draw; capture.update()
+		await _check_native_hover(capture, menu, page, output)
+	b.episodes.cancel(); b.episodes.group = {}
+	# Exercise both adoption into a live strip and the first cards built in a new strip.
+	b.settings_open = false; b.view = "home"; b.home_data.libraries = libraries
+	b.home_data.latest = latest; b.home_data.recent_opened = movies
+	b.gallery.library_start = 0; b.gallery.recent_start = 0; b.gallery.home_page.reset()
+	menu.refresh(); capture.update(); await process_frame; await RenderingServer.frame_post_draw
+	for page in ["home_horizontal", "home_vertical"]:
+		if page == "home_horizontal": b.gallery.home_page.glide("libraries", 4)
+		else: b.gallery.home_page.scroll_to(b.gallery.home_page.max_scroll())
+		b.gallery.home_page.settle()
+		capture.update(); await process_frame; await RenderingServer.frame_post_draw
+		capture.update(); await process_frame; await RenderingServer.frame_post_draw
+		await _check_native_hover(capture, menu, page, output)
 	capture.shutdown("test_complete")
 	FileAccess.open(output.path_join("verification.json"), FileAccess.WRITE).store_string(JSON.stringify({"checks": checks, "failures": failures, "scope": "Desktop media layouts and production menu capture; native XR and physical headset viewing unverified"}, "\t"))
 	for failure in failures: push_error(failure)

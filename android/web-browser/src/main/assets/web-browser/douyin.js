@@ -1,6 +1,6 @@
-/* Passive Douyin adapter: public video metadata plus this document's observed
- * requests. No API replay or account-storage access; the page-visible changes are
- * installVideoCanvasBypass and installAudioGraphBypass below. */
+/* Douyin adapter: public video metadata and this document's observed requests.
+ * No API replay or account-storage access. The live player has its own codec
+ * fallback, independent of short-video playback and handoff. */
 const Thru3DDouyin = (() => {
   'use strict';
   // Firefox 135+ exposes the original numeric token to JSON revivers. Never
@@ -182,6 +182,64 @@ const Thru3DDouyin = (() => {
       object_request_matches:files.filter(r=>{try{const key=objectPath(new URL(r.url));return !!key&&tracks.some(({t})=>t.urls.some(u=>objectPath(new URL(u))===key));}catch(_){return false;}}).length,
       request_id_matches:files.filter(r=>p&&sourceId(r.url)===p.id).length};
   };
+  const livePath = value => {
+    try {
+      const u = new URL(value);
+      return u.protocol === 'https:' && u.host === 'live.douyin.com' && !u.username && !u.password &&
+        /^\/(?:\d+\/?)?$/.test(u.pathname) ? u.pathname : null;
+    } catch (_) { return null; }
+  };
+  // The live player rechecks MSE support on its own retry. Link the failed video
+  // to the codec actually accepted by its SourceBuffer, not to a capability probe
+  // or an unrelated preview. No media data, page reload or persistent override.
+  const installLiveAvcFallback = scope => {
+    if (scope.top !== scope || !livePath(scope.location.href) || typeof exportFunction !== 'function') return false;
+    try {
+      const page = scope.wrappedJSObject, mse = scope.MediaSource;
+      const create = scope.URL?.createObjectURL, add = mse?.prototype?.addSourceBuffer, supports = mse?.isTypeSupported;
+      if (!page?.URL || !page.MediaSource?.prototype || [create, add, supports].some(fn => typeof fn !== 'function')) return false;
+      // Douyin probes with quotes but adds the buffer without quotes.
+      const hevc = type => typeof type === 'string' &&
+        /^video\/mp4\s*;\s*codecs\s*=\s*("?)(?:hev1|hvc1)(?:\.[a-z0-9]+)*\1\s*$/i.test(type);
+      const sources = new WeakMap(), blobs = new Map();
+      let room;
+      const currentRoom = () => {
+        const path = livePath(scope.location.href);
+        if (path !== room?.path) room = {path, failed:false};
+        return room;
+      };
+      page.URL.createObjectURL = exportFunction(function (source) {
+        const url = Reflect.apply(create, scope.URL, arguments);
+        if (source instanceof mse) {
+          const entry = {room:currentRoom(), hevc:false};
+          sources.set(source, entry);
+          blobs.set(url, entry);
+          // Keep only recent blob names and flags, never the media objects.
+          if (blobs.size > 16) blobs.delete(blobs.keys().next().value);
+        }
+        return url;
+      }, scope);
+      page.MediaSource.prototype.addSourceBuffer = exportFunction(function (type) {
+        const buffer = Reflect.apply(add, this, arguments);
+        const entry = sources.get(this);
+        if (entry && typeof type === 'string' && /^video\//i.test(type)) entry.hevc = hevc(type);
+        return buffer;
+      }, scope);
+      page.MediaSource.isTypeSupported = exportFunction(function (type) {
+        if (hevc(type) && currentRoom().failed) return false;
+        return Reflect.apply(supports, mse, arguments);
+      }, scope);
+      scope.addEventListener('error', event => {
+        const video = event.target;
+        if (!event.isTrusted || video?.localName !== 'video' || !video.isConnected || video.mediaKeys ||
+            video.error?.code !== 3 || video.duration !== Infinity) return;
+        const entry = blobs.get(video.currentSrc);
+        if (!entry?.hevc || !entry.room.path || entry.room !== currentRoom()) return;
+        if (supports.call(mse, 'video/mp4; codecs="avc1.42E01E"')) entry.room.failed = true;
+      }, true);
+      return true;
+    } catch (_) { return false; }
+  };
   // GeckoView cannot hand WebGL a hardware-decoded video frame: its SurfaceTexture stays attached to the
   // compositor, the upload fails and Gecko fills the texture with its failure colour (51, 0, 51). Douyin's
   // enhancement canvas over low-resolution clips then covers the video in dark purple. Uploads of a video
@@ -229,5 +287,5 @@ const Thru3DDouyin = (() => {
       return true;
     } catch (_) { return false; }
   };
-  return {parse,page,documentPage,address,matches,sourceId,normalize,binding,owner,merge,direct,diagnostics,installVideoCanvasBypass,installAudioGraphBypass};
+  return {parse,page,documentPage,address,matches,sourceId,normalize,binding,owner,merge,direct,diagnostics,installLiveAvcFallback,installVideoCanvasBypass,installAudioGraphBypass};
 })();

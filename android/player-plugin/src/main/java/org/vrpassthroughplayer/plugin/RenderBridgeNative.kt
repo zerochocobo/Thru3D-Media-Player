@@ -109,6 +109,9 @@ internal object RenderBridgeNative {
     @JvmStatic external fun readPortraitMask(handle: Long, token: Long, mask: ByteBuffer)
     @JvmStatic external fun stagePortraitInput(handle: Long, token: Long, rect: FloatArray, width: Int, height: Int)
     @JvmStatic external fun readPortraitInput(handle: Long, rgb: ByteBuffer): Boolean
+    /** A separate screen-light PBO. Poll without waiting, or pass null to discard on failure. */
+    @JvmStatic external fun stageFilmLight(handle: Long, token: Long, warped: Boolean)
+    @JvmStatic external fun readFilmLight(handle: Long, rgba: ByteBuffer?): Boolean
     @JvmStatic external fun stagePortraitShot(handle: Long, token: Long)
     @JvmStatic external fun readPortraitShot(handle: Long, token: Long, rgba: ByteBuffer)
     @JvmStatic external fun restagePortraitFull(handle: Long, token: Long)

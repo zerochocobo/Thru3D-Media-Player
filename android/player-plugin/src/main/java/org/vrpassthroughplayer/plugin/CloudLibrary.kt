@@ -311,6 +311,49 @@ internal object CloudLibrary {
                 if (!file.folder) put("uri", CloudPaths.uri(child)).put("kind", MediaKinds.fileNameKind(file.name))
             }
     }
+    @Synchronized fun copyTargets(): List<CopyEndpoint> = (0 until saved.length()).mapNotNull { index ->
+        val account = saved.getJSONObject(index)
+        val provider = account.getString("provider")
+        if (provider !in LocalFileCopy.providers || account.optInt("core_id") <= 0 || !account.has("mount")) null
+        else CopyEndpoint(account.getString("id"), account.getString("name"), provider, account.getString("mount"))
+    }
+
+    private fun copyAccount(dest: CopyEndpoint) = credentials(dest.id).also {
+        check(dest.provider in LocalFileCopy.providers && it.getString("provider") == dest.provider &&
+            it.getString("mount") == dest.revision && it.getInt("core_id") > 0)
+    }
+
+    fun copyFolders(dest: CopyEndpoint, path: String, folder: String, offset: Int, stop: CloudCancellation): CloudPage {
+        val client = drive(copyAccount(dest), stop, folder)
+        return client.page(path, offset, offset == 0).also { copyAccount(dest) }
+    }
+
+    fun copyFile(dest: CopyEndpoint, path: String, folder: String, source: CopyInput, stop: CloudCancellation,
+                 progress: (Int) -> Unit): String = withCopyAccount(dest, stop) {
+        OpenListBackend.copyFile(it, path, folder, source, stop, progress)
+    }
+
+    fun createCopyFolder(dest: CopyEndpoint, path: String, folder: String, name: String,
+                         stop: CloudCancellation): Pair<String, String> = withCopyAccount(dest, stop) {
+        OpenListBackend.createCopyFolder(it, path, folder, name, stop)
+    }
+
+    private fun <T> withCopyAccount(dest: CopyEndpoint, stop: CloudCancellation, operation: (JSONObject) -> T): T {
+        val account = copyAccount(dest)
+        OpenListBackend.start(appContext)
+        val cancelOnChange: () -> Unit = { if (runCatching { copyAccount(dest) }.isFailure) stop.cancel() }
+        CloudAccountChanges.subscribe(cancelOnChange)
+        try {
+            copyAccount(dest)
+            stop.checkActive()
+            return operation(account)
+        } finally {
+            CloudAccountChanges.unsubscribe(cancelOnChange)
+            synchronized(sortedPages) { sortedPages.remove(dest.id) }
+            synchronized(this) { metadata[dest.id]?.invalidate("/"); playbackPages.remove(dest.id) }
+        }
+    }
+
     fun renameFile(request: JSONObject, prepare: Boolean, authorized: () -> Unit): JSONObject {
         val (id, remote) = split(CloudPaths.path(request.getString("uri")))
         val account = credentials(id)

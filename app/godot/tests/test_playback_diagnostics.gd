@@ -7,7 +7,7 @@ var checks := 0
 func sample(frames: int, changes: Dictionary = {}) -> Dictionary:
 	var result := {"frames": frames, "xr_frames": frames * 2, "decoder_drops": 0, "vo_drops": 0, "vo_late": 0, "avsync": "0.001", "cache": false, "container_fps": "59.94", "seek_serial": 0,
 		"path": "L", "menu": "", "menu_layers": false, "menu_layer_repaints": 0,
-		"refresh": 120.0, "cap": 120, "performance": "sustained_high", "foveation": 0, "relief": false, "render_scale": 1.1, "inference": false}
+		"refresh": 120.0, "cap": 120, "performance": "sustained_high", "foveation": 0, "relief": false, "render_scale": 1.1, "render_fraction": 1.0, "inference": false}
 	result.merge(changes, true)
 	return result
 
@@ -33,6 +33,12 @@ func _initialize() -> void:
 	expect(before_layers.get("menu_layers") == false and before_layers.get("window_ms") == 3000, "A change in menu composition starts a new window")
 	var with_layers: Dictionary = windows.tick(13000, sample(780, {"menu": "player", "menu_layers": true, "menu_layer_repaints": 12}))
 	expect(with_layers.get("menu_layers") == true and with_layers.get("menu_layer_repaints") == 3, "The window reports active menu layers and the repaint increment")
+	windows = Windows.new()
+	windows.tick(0, sample(0))
+	var full := windows.tick(3000, sample(180, {"render_fraction": 0.9}))
+	var reduced := windows.tick(6000, sample(360))
+	expect(full.get("render_fraction") == 1.0 and reduced.get("render_fraction") == 0.9 and reduced.get("render_scale") == 1.1,
+		"Render region changes split windows without changing the allocated scale")
 	# A seek closes the window; the one after it counts the seek and has no frame rate.
 	windows = Windows.new()
 	windows.tick(0, sample(0))
@@ -62,7 +68,7 @@ func _initialize() -> void:
 	expect(stopped.is_empty(), "A window keeps running without a change")
 	stopped = windows.tick(6000, {})
 	expect(stopped.get("window_ms") == 3000 and stopped.get("vo_drops") == 0, "Stopping closes the window at its last sample; a restarted counter is not negative")
-	# Pausing a second after the last sample does not halve the rates (Space Pro 4CS994CS).
+	# Pausing a second after the last sample does not halve the rates (Space Pro ).
 	windows = Windows.new()
 	windows.tick(0, sample(0))
 	windows.tick(1000, sample(60, {"menu": "player"}))

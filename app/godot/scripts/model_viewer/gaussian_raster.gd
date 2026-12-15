@@ -14,6 +14,14 @@ var _order_image: Image
 var _order_texture: ImageTexture
 var _rows := 0
 var _headless := false
+var _brightness := 1.0
+
+func set_dim(level: float) -> void:
+	var value := clampf(level, 0.0, 1.0)
+	if is_equal_approx(value, _brightness): return
+	_brightness = value
+	if material_override is ShaderMaterial:
+		material_override.set_shader_parameter("scene_brightness", _brightness)
 
 func prepare(model: Dictionary, viewer_head: Callable) -> void:
 	head_provider = viewer_head
@@ -29,6 +37,7 @@ func prepare(model: Dictionary, viewer_head: Callable) -> void:
 	var core: Image = model.image
 	var material := ShaderMaterial.new()
 	material.shader = ShaderCode
+	material.set_shader_parameter("scene_brightness", _brightness)
 	material.set_shader_parameter("splat_core", ImageTexture.create_from_image(core))
 	material.set_shader_parameter("core_width", core.get_width())
 	material.set_shader_parameter("order_data", _order_texture)
@@ -54,14 +63,15 @@ func _notification(what: int) -> void:
 		material_override.set_shader_parameter("splat_transform", global_transform)
 
 func _process(_delta: float) -> void:
-	if _headless or not is_visible_in_tree():
-		return
-	var head: Transform3D = head_provider.call()
-	var direction := (global_basis.inverse() * -head.basis.z).normalized()
+	if _headless or not multimesh: return
 	if _job.poll():
 		_order_image.set_data(ORDER_WIDTH, _rows, false, Image.FORMAT_RF, _job.front_bytes())
 		_order_texture.update(_order_image)
 		multimesh.visible_instance_count = -1
+	if not is_visible_in_tree() or not head_provider.is_valid() or not is_finite(global_basis.determinant()) or global_basis.determinant() == 0.0: return
+	var head: Variant = head_provider.call()
+	if not head is Transform3D: return
+	var direction := (global_basis.inverse() * -(head as Transform3D).basis.z).normalized()
 	if not _job.is_running() and _direction.dot(direction) < SORT_COS:
 		_direction = direction
 		_job.kick(direction)

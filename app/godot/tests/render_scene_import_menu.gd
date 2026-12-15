@@ -57,6 +57,7 @@ func _run() -> void:
 	menu.position = Vector3(0, 0, -2.2)
 	menu.open("global")
 	await save_frame(viewport, camera, menu, output.path_join("scene-empty.png"))
+	_check(not menu._buttons.any(func(b): return b.target == menu.EXIT_SCENE), "No exit without an imported scene")
 	menu._activate(menu.ADD)
 	_check(menu.modal == "add", "The add card asks what to add")
 	await save_frame(viewport, camera, menu, output.path_join("add.png"))
@@ -76,6 +77,9 @@ func _run() -> void:
 	scenes.baked = true
 	menu.refresh()
 	await save_frame(viewport, camera, menu, output.path_join("scene-list.png"))
+	_check(menu._buttons.any(func(b): return b.target == menu.EXIT_SCENE and b.enabled), "An imported scene has an exit in its header")
+	menu._activate(menu.EXIT_SCENE)
+	_check(commands.back() == ["scene_exit", null], "Exiting is a separate action from returning to the start")
 	_check(menu._cards.filter(func(card): return card.get("scene", false)).size() == 3 and menu._chosen() == "b2", "The viewer's 3D scenes sit in their own section, the one in use chosen")
 	_check(menu._cards.filter(func(card): return not card.get("builtin", false)).map(func(card): return card.id) == ["d4", "c3", "b2"], "The newest scene comes first")
 	var first: int = menu._cards.find_custom(func(card): return card.get("id") == "d4")
@@ -92,6 +96,7 @@ func _run() -> void:
 
 	menu._activate(menu.ADJUST)
 	_check(menu.view == "adjust", "A 3D scene in use can be adjusted")
+	_check(menu._buttons.any(func(b): return b.target == menu.EXIT_SCENE and b.enabled), "Scene settings offer the same exit")
 	await save_frame(viewport, camera, menu, output.path_join("adjust.png"))
 	menu._choice_changed("scene_screen_light", 1.0)
 	_check(commands.back() == ["adjust", {"mode": "global", "key": "scene_screen_light", "value": 1.0}], "Its screen light is a setting")

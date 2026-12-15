@@ -12,7 +12,8 @@ struct MkvMvcInfo { bool mvc = false; int width = 0, height = 0; int64_t read_by
 
 // Use the already resolved playback lease. No stream analysis, decoding, disk
 // cache or account lookup; the source worker keeps the lease alive until close.
-inline MkvMvcInfo probe_mkv_mvc(const std::string& path, const std::string& ca, DiscProbe& control) {
+inline MkvMvcInfo probe_mkv_mvc(const std::string& path, const std::string& ca, DiscProbe& control,
+                       const std::string& proxy = {}) {
     struct Reader {
         AVIOContext *source = nullptr, *io = nullptr;
         AVFormatContext *format = nullptr;
@@ -40,6 +41,7 @@ inline MkvMvcInfo probe_mkv_mvc(const std::string& path, const std::string& ca, 
     } input;
     input.control = &control;
     AVDictionary *options = nullptr;
+    if (!proxy.empty()) av_dict_set(&options, "http_proxy", proxy.c_str(), 0);
     av_dict_set(&options, "tls_verify", "1", 0);
     if (!ca.empty()) av_dict_set(&options, "ca_file", ca.c_str(), 0);
     av_dict_set(&options, "rw_timeout", "45000000", 0);

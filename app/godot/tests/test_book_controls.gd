@@ -12,6 +12,10 @@ class Platform extends Object:
 	signal book_page(id: int, page: int, path: String)
 	var opened_book := ""
 	var opened_pdf := ""
+	var opened_mobi := ""
+	func mobi_open(uri: String, _identity: String) -> int:
+		opened_mobi = uri
+		return 9
 	var style := {}
 	var turns := []
 	func komga_book_turn(id: int, at: String, finished: bool) -> void: turns.append([id,at,finished])
@@ -54,6 +58,24 @@ func _run() -> void:
 	menu._choose(usb_pdf)
 	check(book.active and platform.opened_book == usb_pdf.uri and platform.opened_pdf.is_empty(), "Choosing the same USB PDF under Books opens the book reader")
 	app._close_book_quietly()
+	var mobi := {"uri":"file:///example.MOBI","title":"example.MOBI","kind":"book"}
+	menu.media_filter = 2
+	check(menu._visible_media_row(mobi) and not menu._visible_media_row({"uri":"file:///a.txt","title":"a.txt","kind":"book"}), "Images includes MOBI but not other books")
+	menu.image_picker_mode = true
+	check(not menu._visible_media_row(mobi), "MOBI is never a wallpaper or photo pick")
+	menu.image_picker_mode = false
+	menu._choose(mobi)
+	check(platform.opened_mobi == mobi.uri and menu.archives.mobi and not book.active, "Images opens the MOBI as a comic")
+	menu.archives.accept_result(9, JSON.stringify({"state":"error","error":"MOBI_TEXT"}))
+	menu.archives.tick()
+	check(book.active and platform.opened_book == mobi.uri and not menu.archives.opened, "mixed content goes to the book reader")
+	app._close_book_quietly()
+	for kind in [0,menu.BOOK_FILTER]:
+		menu.media_filter = kind
+		platform.opened_mobi = ""
+		menu._choose(mobi)
+		check(book.active and platform.opened_book == mobi.uri and platform.opened_mobi.is_empty(),"All and Books keep the book reader")
+		app._close_book_quietly()
 	menu.media_filter = 0
 	menu.section = previous_section
 	menu.platform = previous_platform
@@ -211,6 +233,25 @@ func _run() -> void:
 	check(platform.turns.back() == [7,"1/2/0",true],"Only the last page of the last chapter completes the book")
 	book.go_to(0)
 	check(book.turn(-1) and platform.style.komga_back and platform.style.at.begins_with("0/"),"Backward turn requests the previous chapter's last page")
+	app._close_book_quietly()
+	platform.turns.clear()
+	var volume := "medialib://test/book/sample.pages"
+	menu.collections.selected_entry = {"uri":volume,"kind":"book"}
+	app._on_library_chosen(volume,"Volume")
+	check(book.active and platform.opened_book == volume and platform.style.komga_title == "Volume","Komga book choice takes precedence over page browsing")
+	platform.book_ready.emit(7, JSON.stringify({"state":"ready","fixed":true,"pages":3,"contents":[],"at":["0/0/0","0/1/0","0/2/0"],"chapter":[0,0,0],"chapters":[""],"komga_at":"0/1/0"}))
+	check(book.page == 1 and platform.turns.is_empty(),"fixed book resumes without writing progress")
+	var image := Image.create(20,30,false,Image.FORMAT_RGB8)
+	book._decoded(7,book._generation,1,"",image)
+	check(platform.turns.is_empty(),"initial fixed page display never writes server progress")
+	book.go_to(2)
+	check(platform.turns.is_empty(),"unloaded page is not marked as read")
+	book._decoded(7,book._generation,2,"",image)
+	check(platform.turns == [[7,"3",true]], "fixed book turn reports the same one-based page as comic mode")
+	app._close_book_quietly()
+	menu.catalog.set_book_position(volume,"0/0/0")
+	app._open_book(volume,"Volume")
+	check(platform.style.at == "0/0/0","a comic turn supersedes the book's in-memory place")
 	app._close_book_quietly()
 	book.single = false
 

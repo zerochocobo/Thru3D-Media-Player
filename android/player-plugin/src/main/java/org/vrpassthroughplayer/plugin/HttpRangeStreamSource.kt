@@ -2,6 +2,7 @@ package org.vrpassthroughplayer.plugin
 
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
@@ -24,10 +25,15 @@ internal class HttpRangeStreamSource(
     private val serverVideo: Boolean = false,
     /** Told when a remote source's own address gave no usable response and its server is read instead. */
     private val remoteFailed: (MediaServerFailure) -> Unit = {},
+    private val policy: ProxyPolicy = NetworkProxy.playback,
+    private val fallbackLog: (String) -> Unit = { android.util.Log.i("QuestPlayer", it) },
+    readTimeoutMs: Int = 15000,
     private val resolve: (MediaServerHttp) -> MediaStreamLink,
 ) : StreamSource {
-    private val http = MediaServerHttp(account)
-    private val remoteHttp = RemoteMediaHttp()
+    private val http = MediaServerHttp(account, readTimeoutMs = readTimeoutMs, policy = policy)
+    /** The player gives up on its own after 30 s without a byte; both waits together stay under that. */
+    private val retryReadTimeoutMs = readTimeoutMs * 2 / 3
+    private val remoteHttp = RemoteMediaHttp(policy)
     private fun open(link: MediaStreamLink, range: String) = when {
         link.remote -> remoteHttp.open(link.url, range, link.headers)
         serverVideo -> http.openVideo(link.url, range)
@@ -35,12 +41,19 @@ internal class HttpRangeStreamSource(
     }
     private fun release(connection: HttpURLConnection) { http.release(connection); remoteHttp.release(connection) }
     private var link: MediaStreamLink
+    @Volatile private var viaServer = false
     override val size: Long
     val wholeFileResponse: Boolean
     private var firstBody: HttpURLConnection? = null
     @Volatile private var closed = false
     private val readers = ConcurrentHashMap.newKeySet<RemoteReader>()
     private val origin = OriginReadState()
+    /** Emby answered the probe, then sent headers and no body for 15 s on the first read.
+     * Until a first byte has arrived, one timed-out read of the server is asked again on a new connection. */
+    @Volatile private var received = false
+    private val firstReadRetried = java.util.concurrent.atomic.AtomicBoolean()
+    private fun firstByteTimeout(error: Exception) = !received && !closed && archivePacer == null && !link.remote &&
+        (error is java.net.SocketTimeoutException || error is MediaServerFailure && error.transportError == "SocketTimeoutException")
     override fun readSnapshot(): Map<String, Long> = origin.snapshot()
     /** A server that answered and then stops sending is waited on here; the read state says so. */
     private inline fun waitingOnBody(read: () -> Int): Int {
@@ -67,10 +80,9 @@ internal class HttpRangeStreamSource(
             wholeFileResponse = firstBody != null
         } catch (e: Exception) { http.close(); remoteHttp.close(); throw e }
     }
-    @Volatile private var viaServer = false
     /**
      * A remote address that never answered (no HTTP status), or whose gateway answered that it could
-     * not reach the media (502, 503, 504: UN9QYBG2), is retried through the media server. A status
+     * not reach the media (502, 503, 504: ), is retried through the media server. A status
      * about the request itself (403, 404) stands.
      */
     private fun probeRemoteOrServer(): Long = try { probeSize(0) } catch (error: MediaServerFailure) {
@@ -78,19 +90,27 @@ internal class HttpRangeStreamSource(
         val unanswered = error.httpStatus == 0 && error.transportError.isNotEmpty()
         if (!link.remote || server == null || !(unanswered || error.httpStatus in GATEWAY_STATUSES) || closed) throw error
         remoteFailed(error)
-        runCatching { android.util.Log.i("QuestPlayer", "Remote media address gave no usable response (" +
-            (if (unanswered) MediaServerConnectTrace.transportCategory(error.transportError) else "http_${error.httpStatus}") + ", " +
-            MediaServerConnectTrace.hostKind(link.url.host) + "); reading it through the media server") }
+        // Switch to the library's authenticated endpoint. Never retry the original URL without its proxy.
+        // MediaServerHttp applies the same policy to the server and any redirects it returns.
+        val trace = "media_server_fallback remote_host=${MediaServerConnectTrace.hostKind(link.url.host)}" +
+            " remote_route=${routeLabel(remoteHttp.lastRoute)} remote_error=${failureLabel(error)}" +
+            " server_route=${routeLabel(policy.proxyFor(server.url.toURL())?.type())}"
+        fun record(result: String) { runCatching { fallbackLog("$trace result=$result") } }
+        record("attempt")
         viaServer = true
         link = server
-        val served = probeSize(0)
+        val served = try { probeSize(0) } catch (e: Exception) {
+            record(if (e is MediaServerFailure) failureLabel(e) else "failed")
+            throw e
+        }
         // the library entry was a one-byte placeholder for an address only the remote host serves.
         // No video is this small; what failed is still the remote address.
         if (served in 0..PLACEHOLDER_BYTES) {
             takeFirstBody()?.let(::release)
-            runCatching { android.util.Log.i("QuestPlayer", "Media server holds a $served-byte placeholder for the remote address") }
+            record("placeholder bytes=$served")
             throw error
         }
+        record("ok")
         served
     }
     private fun probeSize(end: Long): Long {
@@ -179,7 +199,20 @@ internal class HttpRangeStreamSource(
         override fun setRangeEnd(endInclusive: Long) {
             if (archivePacer != null) rangeEnd = minOf(endInclusive, size - 1)
         }
-        override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
+        override fun read(offset: Long, buffer: ByteArray, length: Int): Int = try {
+            readOnce(offset, buffer, length)
+        } catch (error: Exception) {
+            if (done || !firstByteTimeout(error) || !firstReadRetried.compareAndSet(false, true)) throw error
+            disconnect(); origin.timeoutRetried()
+            val usual = http.readTimeoutMs
+            http.readTimeoutMs = retryReadTimeoutMs
+            try { readOnce(offset, buffer, length) } catch (again: Exception) {
+                // Twice without a byte: the server is what did not answer, not the headset's network.
+                throw if (firstByteTimeout(again))
+                    MediaServerFailure("Server unavailable", transportError = "SocketTimeoutException") else again
+            } finally { http.readTimeoutMs = usual }
+        }
+        private fun readOnce(offset: Long, buffer: ByteArray, length: Int): Int {
             mediaRequire(!closed && !done && offset in 0 until size && length in 1..buffer.size)
             if (next != offset || offset > end || input == null) {
                 disconnect()
@@ -228,7 +261,7 @@ internal class HttpRangeStreamSource(
             }
             val n = waitingOnBody { input!!.read(buffer, 0, minOf(length.toLong(), end - offset + 1).toInt()) }
             mediaRequire(n > 0, "Stream interrupted")
-            origin.bytesRead()
+            origin.bytesRead(); received = true
             next = offset + n
             return n
         }
@@ -242,6 +275,13 @@ internal class HttpRangeStreamSource(
         private val SAFE_CONTENT_RANGE = Regex("bytes [0-9]{1,19}-[0-9]{1,19}/[0-9]{1,19}")
         /** Answers from something in front of the media that could not reach it. */
         private val GATEWAY_STATUSES = setOf(502, 503, 504)
+        private fun routeLabel(route: Proxy.Type?) = when (route) {
+            null -> "default"
+            Proxy.Type.DIRECT -> "direct"
+            else -> "proxy"
+        }
+        private fun failureLabel(error: MediaServerFailure) = if (error.httpStatus in 100..599) "http_${error.httpStatus}"
+            else MediaServerConnectTrace.transportCategory(error.transportError).ifEmpty { "failed" }
         private const val PLACEHOLDER_BYTES = 1024L
         fun remote(uri: URI): HttpRangeStreamSource = HttpRangeStreamSource(
             // No saved account or token belongs to a standalone remote URL.

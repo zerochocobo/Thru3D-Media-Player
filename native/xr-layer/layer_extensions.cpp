@@ -90,6 +90,8 @@ bool hand_interaction = false;
 bool hand_trial = false;
 bool eye_gaze = false;
 bool mouse_interaction = false;
+bool camera_image = false;
+bool ext_future = false;
 // This launch asks for eye gaze (see gaze_requested).
 bool gaze = false;
 
@@ -111,6 +113,8 @@ Name class_name{};
 Name parent_name{};
 Name requested_name{};
 Name metadata_name{};
+Name session_destroyed_name{};
+Name stopping_name{};
 int instance_tag = 0; // the extension instance: the class keeps no per-object state
 
 Name name(const char* text) {
@@ -131,6 +135,8 @@ void* virtual_data(void*, GDExtensionConstStringNamePtr method, uint32_t) {
     // StringNames are interned: the same text shares one pointer.
     if (std::memcmp(method, &requested_name, sizeof(Name)) == 0) return &requested_name;
     if (std::memcmp(method, &metadata_name, sizeof(Name)) == 0) return &metadata_name;
+    if (std::memcmp(method, &session_destroyed_name, sizeof(Name)) == 0) return &session_destroyed_name;
+    if (std::memcmp(method, &stopping_name, sizeof(Name)) == 0) return &stopping_name;
     return nullptr;
 }
 
@@ -272,6 +278,12 @@ bool gaze_requested() {
 // All optional: Godot enables only those the runtime offers.
 // _on_register_metadata(metadata): Object arguments arrive as pointers to the object pointer.
 void call_virtual(GDExtensionClassInstancePtr, GDExtensionConstStringNamePtr, void* method, const GDExtensionConstTypePtr* args, GDExtensionTypePtr result) {
+#ifdef __ANDROID__
+    if (method == &session_destroyed_name || method == &stopping_name) {
+        thru3d_camera_shutdown(method == &session_destroyed_name);
+        return;
+    }
+#endif
     if (method == &metadata_name) {
         const auto metadata = *static_cast<const GDExtensionObjectPtr*>(args[0]);
         if (yvr::active) {
@@ -290,7 +302,11 @@ void call_virtual(GDExtensionClassInstancePtr, GDExtensionConstStringNamePtr, vo
     if (hand_trial || gaze) request(result, kHandInteraction, &hand_interaction);
     if (gaze) request(result, kEyeGaze, &eye_gaze);
     // Independent of gaze and OS version. Older runtimes can omit this optional profile.
-    if (pico_device()) request(result, kMouse, &mouse_interaction);
+    if (pico_device()) {
+        request(result, kMouse, &mouse_interaction);
+        request(result, "XR_EXT_future", &ext_future);
+        request(result, "XR_PICO_camera_image", &camera_image);
+    }
 }
 
 void initialize(void*, GDExtensionInitializationLevel level) {
@@ -309,6 +325,8 @@ void initialize(void*, GDExtensionInitializationLevel level) {
     parent_name = name("OpenXRExtensionWrapper");
     requested_name = name("_get_requested_extensions");
     metadata_name = name("_on_register_metadata");
+    session_destroyed_name = name("_on_session_destroyed");
+    stopping_name = name("_on_state_stopping");
     GDExtensionClassCreationInfo4 info{};
     info.is_exposed = false;
     info.create_instance_func = create_instance;
@@ -334,6 +352,8 @@ bool load(GDExtensionInterfaceGetProcAddress get, T& function, const char* symbo
 } // namespace
 
 bool thru3d_color_scale_bias_enabled() { return color_scale_bias; }
+bool thru3d_camera_enabled() { return camera_image; }
+bool thru3d_future_enabled() { return ext_future; }
 bool thru3d_qiyu_passthrough_enabled() { return qiyu_passthrough; }
 int thru3d_hand_trial_state() { return hand_trial ? (hand_interaction ? 2 : 1) : 0; }
 int thru3d_gaze_state() { return gaze ? (eye_gaze ? 2 : 1) | (hand_interaction ? 4 : 0) : 0; }

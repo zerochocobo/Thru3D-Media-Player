@@ -69,7 +69,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     }
     fun enqueue(spec: ListeningTaskSpec): Boolean=synchronized(lock){
         if(closed||!loaded)return@synchronized false
-        val existing=jobs.values.firstOrNull{it.spec.media==spec.media&&it.spec.language==spec.language&&it.spec.target==spec.target&&it.spec.track==spec.track&&it.spec.playlist==spec.playlist&&it.spec.duration==spec.duration&&it.spec.model==spec.model}
+        val existing=jobs.values.firstOrNull{it.spec.media==spec.media&&it.spec.language==spec.language&&it.spec.target==spec.target&&it.spec.track==spec.track&&it.spec.playlist==spec.playlist&&it.spec.duration==spec.duration&&it.spec.backend==spec.backend&&it.spec.model==spec.model}
         if(existing!=null){existing.manual=false;existing.reason="";if(existing.state!="complete")existing.state="queued";changed();return@synchronized true}
         if(jobs.size>=32)return@synchronized false
         val id=java.util.UUID.randomUUID().toString();jobs[id]=Job(id,spec);changed();true
@@ -135,8 +135,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     private fun cache(job: Job): ListeningCueCache {
         job.cache?.takeIf{!it.revoked}?.let{return it}
         val app=context() ?: error("source_unavailable")
-        val manifest=app.assets.open("moonshine/model.json").bufferedReader().use{JSONObject(it.readText())}
-        val model=ListeningCueCache.modelIdentity(manifest,job.spec.language)
+        val model=ListeningModels.identity(app,job.spec.backend,job.spec.language)
         if(job.spec.model.isNotEmpty()&&job.spec.model!=model)error("model_changed")
         return ListeningCueCache.obtainFor(if(job.spec.persist)ListeningCueCache.directory(app.filesDir) else null,job.spec.media,
             job.spec.duration,job.spec.language,model,job.spec.track,job.spec.playlist,job.spec.network).also{job.cache=it}
@@ -145,6 +144,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     private fun delegate(job: Job){
         ListeningWorkGate.delegatedMedia=""
         if(delegated(job)&&!cancelled){
+            ListeningWorkGate.delegatedBackend=job.spec.backend
             ListeningWorkGate.delegatedLanguage=job.spec.language;ListeningWorkGate.delegatedTrack=job.spec.track
             ListeningWorkGate.delegatedPlaylist=job.spec.playlist;ListeningWorkGate.delegatedMedia=job.spec.media
         }
@@ -157,13 +157,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             if(cache.analyzed(job.spec.duration)){finishJob(job);return}
             if(shouldStop(job))return
             job.phase="models"
-            val bundle=app.assets.open("moonshine/model.json").bufferedReader().use{JSONObject(it.readText())}.getJSONObject("models").getJSONObject(job.spec.language)
-            val directory=File(app.filesDir,"listening/${job.spec.language}")
-            NarrationModels.ensure(directory,bundle.getJSONObject("files"),{app.assets.open(bundle.getString("directory")+"/"+it)},{!shouldStop(job)},{})
-            if(shouldStop(job))return
-            job.phase="model_load"
-            val vad=if(ListeningPolicy.segmented(job.spec.language))NarrationAssets.prepareVad(app){!shouldStop(job)}.path else ""
-            engine=synchronized(ListeningWorkGate.lock){ListeningNative.createAhead(directory.path,job.spec.language,vad)};check(engine>0)
+            engine=ListeningModels.create(app,job.spec.backend,job.spec.language,{!shouldStop(job)},{job.phase="model_load"})
             if(shouldStop(job))return
             job.phase="audio_open"
             resolved=shared(job.spec.uri)?.let(retain) ?: resolve(job.spec.uri)
@@ -205,7 +199,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
                 val rows=result.getJSONArray("cues")
                 for(i in 0 until rows.length())ListeningPolicy.Cue.parse(rows.getJSONObject(i))?.takeIf{it.end>coverFrom}?.let{ListeningPolicy.clean(it,job.spec.language)}?.let(cache::add)
                 cache.cover(coverFrom,minOf(job.spec.duration,result.getDouble("settled")))
-                if(result.getBoolean("eof")){cache.finish(through,job.spec.duration,result.optDouble("audio_end",0.0).takeIf{it>0} ?: job.spec.duration);through=-100.0}
+                if(result.getBoolean("eof")){cache.finish(through,job.spec.duration,result.optDouble("audio_end",0.0).takeIf{it>0});through=-100.0}
                 if(!cache.flush(result.getBoolean("eof")))error(cache.error)
                 if(cache.error.isNotEmpty())error(cache.error)
                 job.speed=(cache.coveredSeconds(job.spec.duration)-initial)/((System.nanoTime()-began)/1e9).coerceAtLeast(.001)
@@ -213,7 +207,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             }
             if(!shouldStop(job)&&cache.analyzed(job.spec.duration))finishJob(job)
         }catch(error:Throwable){
-            if(!shouldStop(job))synchronized(lock){job.state="error";job.reason=error.message?.takeIf{it in setOf("source_changed","source_incomplete","model_changed","cache_full","cache_write_error")} ?: "source_unavailable";revision++}
+            if(!shouldStop(job))synchronized(lock){job.state="error";job.reason=error.message?.takeIf{it in setOf("source_changed","source_incomplete","model_changed","model_missing","cache_full","cache_write_error")} ?: "source_unavailable";revision++}
         }finally{
             val previous=engine;engine=0
             if(previous>0)runCatching{synchronized(ListeningWorkGate.lock){ListeningNative.destroy(previous)}}
@@ -239,14 +233,14 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             val pending=cache.pending(job.spec.target)
             if(pending.isEmpty())continue
             return@synchronized JSONObject().put("id",job.id).put("cache_key",cache.key).put("cache_instance",cache.instance)
-                .put("language",job.spec.language).put("target",job.spec.target).put("cues",cache.rows(pending,job.spec.target)).toString()
+                .put("backend",job.spec.backend).put("language",job.spec.language).put("target",job.spec.target).put("cues",cache.rows(pending,job.spec.target)).toString()
         };"{}"
     }
     fun translations(j: JSONObject): Boolean {
         val cache=ListeningCueCache.find(j.optString("cache_key"),j.optLong("cache_instance")) ?: return false
         val rows=j.optJSONArray("rows") ?: return false
         if(rows.length()>64)return false
-        for(i in 0 until rows.length()){val row=rows.getJSONObject(i);cache.translate(row.getString("text"),j.getString("target"),row.getString("translation"))}
+        for(i in 0 until rows.length()){val row=rows.getJSONObject(i);cache.translate(row.getString("text"),j.getString("target"),row.getString("translation"),row.optString("language"))}
         io.execute{
             val saved=cache.flush(true)
             synchronized(lock){jobs.values.filter{it.cache===cache && !it.manual && it.state !in setOf("error","cancelled")}.forEach{job->
@@ -258,12 +252,12 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     fun status(): String=synchronized(lock){
         JSONObject().put("revision",revision).put("paused",allPaused).put("loaded",loaded).put("jobs",JSONArray(jobs.values.map{job->
             val cache=job.cache;val original=cache?.complete(job.spec.duration)==true
-            JSONObject().put("id",job.id).put("media",job.spec.media).put("title",job.spec.title).put("language",job.spec.language).put("target",job.spec.target)
+            JSONObject().put("id",job.id).put("media",job.spec.media).put("title",job.spec.title).put("backend",job.spec.backend).put("language",job.spec.language).put("target",job.spec.target)
                 .put("track",job.spec.track).put("playlist",job.spec.playlist).put("state",job.state).put("reason",if(job.state !in setOf("complete","cancelled","error")&&(!active||allPaused||job.manual))"paused" else if(job.state in setOf("queued","listening"))blocked(job).ifEmpty{job.reason} else job.reason)
                 .put("phase",job.phase).put("progress",ListeningPolicy.percent(cache?.coveredSeconds(job.spec.duration) ?: 0.0,job.spec.duration).coerceAtMost(if(original)100 else 99))
                 .put("original_complete",original).put("translated",cache?.translated(job.spec.target) ?: 0).put("total",cache?.count() ?: 0)
                 .put("speed",job.speed).put("persistent",job.spec.persist)
-                .put("current",ListeningTaskPolicy.same(job.spec,foreground)&&foreground.optInt("track",-1)==job.spec.track&&foreground.optInt("playlist",-1)==job.spec.playlist)
+                .put("current",ListeningTaskPolicy.same(job.spec,foreground)&&foreground.optString("backend",ListeningModels.BUILTIN)==job.spec.backend&&foreground.optInt("track",-1)==job.spec.track&&foreground.optInt("playlist",-1)==job.spec.playlist)
         })).toString()
     }
     private fun cancelActive(){cancelled=true;val value=engine;if(value>0)runCatching{ListeningNative.cancel(value)};val reader=activeInput;if(reader!=null)runCatching{io.execute{runCatching{reader.close()}}}}

@@ -198,6 +198,8 @@ internal class DlnaLibrary(
      *  accepts one on the same port is the server host used instead. Every open asks the server
      *  for the item again, so this is checked again each time. */
     private fun reachable(endpoint: DlnaClient.Server, uri: String): String {
+        // With a manual proxy only the proxy needs to be able to reach the origin.
+        if (NetworkProxy.playback.proxyUrlFor(uri).isNotEmpty()) return uri
         val alternative = DlnaClient.serverHostAddress(endpoint, uri) ?: return uri
         val media = DlnaClient.httpUri(uri) ?: return uri
         if (DlnaClient.connects(media.host, DlnaClient.port(media))) return uri

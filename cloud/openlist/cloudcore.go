@@ -148,6 +148,7 @@ func start(dataDir, keyHex string) (err error) {
 	comicRoutes(api)
 	comicSourceRoutes(api)
 	deletionRoutes(api)
+	api.POST("/upload-local", uploadLocal)
 	cursorListingRoutes(api)
 	searchRoutes(api)
 	readDiagnosticRoutes(api)

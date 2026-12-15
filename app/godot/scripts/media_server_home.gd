@@ -2,8 +2,8 @@ extends RefCounted
 ## Media server home (2026-12-02, phase 2 of docs/design/MEDIA_SERVER_HOME_AND_SCROLL_CN.md): a
 ## featured banner over the newest films, then rows of libraries, recently opened items and each
 ## library's newest additions, the way the official Emby apps lay out their home. The page scrolls
-## up and down a section at a time and each row sideways. Rows are drawn once; scrolling and
-## gliding only move nodes and repaint, never rebuild the page.
+## up and down a section at a time and each row sideways. Emby keeps the full row geometry,
+## but only cards in and near the viewport need buttons, labels and artwork.
 const I18n := preload("res://scripts/i18n.gd")
 const UiTheme := preload("res://scripts/ui_theme.gd")
 const LEFT := -0.50
@@ -65,6 +65,9 @@ var top_edge := TOP
 var _thumb: MeshInstance3D
 var _track_height := 0.0
 var _tick_ms := 0
+var _preload_dirty := false
+var _vertical_direction := 1
+var _previous_scroll := 0.0
 static var _shade: GradientTexture2D
 
 func _init(owner: RefCounted) -> void: _owner = weakref(owner)
@@ -138,6 +141,9 @@ func priority_nodes() -> Array:
 
 func draw() -> void:
 	var menu: Node = browser.menu
+	_preload_dirty = false
+	_vertical_direction = 1
+	_previous_scroll = scroll_target
 	sections.clear(); strips.clear(); hero = {}; _thumb = null; arrow_buttons.clear()
 	column = Node3D.new(); menu.add_child(column); menu._decorations.append(column)
 	var top := 0.0
@@ -165,7 +171,10 @@ func draw() -> void:
 	_draw_scrollbar(top)
 	scroll_target = clampf(scroll_target, 0.0, max_scroll()); scroll = scroll_target
 	_place_column(false)
-	for name in strips: _place_strip(name, false)
+	if browser.emby_home():
+		_preload_cards()
+	else:
+		for name in strips: _place_strip(name, false)
 
 ## The drawn page is still in the menu (another section's redraw frees it).
 func alive() -> bool:
@@ -260,7 +269,7 @@ func _show_slide(index: int, repaint: bool = true) -> void:
 	var fill := func(texture: Texture2D) -> Array:
 		if hero.is_empty() or int(hero.shown) != index: return []
 		_crop(picture, texture, area); menu._apply_overlay_node(picture); _lay_slide(); return [picture]
-	var texture: Texture2D = browser.image_texture(_backdrop(item), {"fill": fill, "picture": picture})
+	var texture: Texture2D = browser.image_texture(_backdrop(item), {"fill": fill, "picture": picture, "fallback": _backdrop.bind(item)})
 	if texture: _crop(picture, texture, area)
 	else: picture.material_override = menu._material(menu.TILE, 12); picture.remove_meta("cover_uv")
 	if shown.size() > 1: browser.preload_cover(_backdrop(shown[posmod(index + 1, shown.size())]))
@@ -330,7 +339,7 @@ func _fill_beside(index: int) -> void:
 	var fill := func(texture: Texture2D) -> Array:
 		if hero.is_empty() or int(hero.beside_index) != index: return []
 		_crop(beside, texture, hero.area); menu._apply_overlay_node(beside); _lay_slide(); return [beside]
-	var texture: Texture2D = browser.image_texture(_backdrop(hero.slides[index]), {"fill": fill, "picture": beside})
+	var texture: Texture2D = browser.image_texture(_backdrop(hero.slides[index]), {"fill": fill, "picture": beside, "fallback": _backdrop.bind(hero.slides[index])})
 	if texture: _crop(beside, texture, hero.area)
 	else: beside.material_override = menu._material(menu.TILE, 12); beside.remove_meta("cover_uv")
 
@@ -364,19 +373,47 @@ func _draw_row(name: String, title: String, kind: String, items: Array, base: in
 		"visible": int(spec.visible), "section": sections.back(), "arrows": arrows, "base": base, "items": items, "kind": kind}
 	strips[name] = strip
 	sections.back()["strip"] = name
-	for i in _order(start, count, int(spec.visible)):
-		var item: Dictionary = items[i]
-		menu._button(base + i, "", Vector2(LEFT + image.x / 2 + i * pitch, centre_y), card_size, true, "", false, shelf)
+	if browser.emby_home():
+		# Restore the scroll offset before deciding which rows to populate.
+		strip.window_start = -1
+		strip.options = options
+		strip.direction = 1
+	else:
+		_add_cards(strip, _order(start, count, int(spec.visible)), options)
+	if count > int(spec.visible):
+		menu._button(arrows[0], "‹", Vector2(LEFT - 0.035, centre_y), Vector2(0.05, 0.10), start > 0, "", false, node)
+		menu._button(arrows[1], "›", Vector2(RIGHT + 0.035, centre_y), Vector2(0.05, 0.10), start < count - int(spec.visible), "", false, node)
+		arrow_buttons[name] = menu._buttons.slice(-2)
+		for button in arrow_buttons[name]: button.node.visible = hovered_strip == name
+	return top + height
+
+func _card_picture(strip: Dictionary, index: int, options: Dictionary) -> Dictionary:
+	var item: Dictionary = strip.items[index]
+	if options.has("picture"): return options.picture.call(item, index)
+	if strip.kind == "library": return item
+	return browser.display_node(item, "poster" if strip.kind == "poster" else "thumb")
+
+func _add_cards(strip: Dictionary, indices: Array, options: Dictionary) -> void:
+	var menu: Node = browser.menu
+	var kind: String = strip.kind
+	var image: Vector2 = KINDS[kind].image
+	var card_size := Vector2(image.x, image.y + TITLE_BAND)
+	var centre_y := -HEADER - card_size.y / 2
+	var base: int = strip.base
+	var mode := "poster" if kind == "poster" else "thumb"
+	for i in indices:
+		var item: Dictionary = strip.items[i]
+		menu._button(base + i, "", Vector2(LEFT + image.x / 2 + i * strip.pitch, centre_y), card_size, true, "", false, strip.node)
 		var card: MeshInstance3D = menu._buttons.back().node
 		card.set_meta("cover_fill", true)
 		if int(options.get("selected", -1)) == i: menu._lit(true)
-		var picture_node: Dictionary = options.picture.call(item, i) if options.has("picture") else (item if kind == "library" else browser.display_node(item, "poster" if kind == "poster" else "thumb"))
-		strip.cards.append({"index": i, "node": card, "picture": picture_node})
+		var picture_node := _card_picture(strip, i, options)
+		strip.cards.append({"index": i, "node": card, "picture": picture_node, "button": menu._buttons.back()})
 		var picture_centre := Vector2(0, card_size.y / 2 - image.y / 2)
 		var letter: String = options.monogram.call(item, i) if options.has("monogram") else ""
 		var mark := Callable()
 		if not letter.is_empty(): mark = _monogram.bind(letter, picture_centre, card)
-		gallery._picture(picture_node, picture_centre, image - Vector2(0.01, 0.01), card, options.get("eye", {}), mark)
+		gallery._picture(picture_node, picture_centre, image - Vector2(0.01, 0.01), card, options.get("eye", {}), mark, mode if strip.has("window_start") else "")
 		var label: String = options.caption.call(item, i) if options.has("caption") else str(item.get("title", "Video"))
 		var caption: Label3D = menu._label(menu._fit_title(label, "", image.x - 0.02, 17 if kind == "poster" else 18), Vector3(-image.x / 2 + 0.01, -card_size.y / 2 + TITLE_BAND / 2, 0.008), 17 if kind == "poster" else 18, card)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -394,12 +431,84 @@ func _draw_row(name: String, title: String, kind: String, items: Array, base: in
 			var progress := clampf(float(position) / duration, 0, 1)
 			var bar_y := card_size.y / 2 - image.y + 0.009
 			card.add_child(menu._quad(Vector2((image.x - 0.03) * progress, 0.006), Vector3(-(image.x - 0.03) / 2 + (image.x - 0.03) * progress / 2, bar_y, 0.009), menu.ACCENT, 14))
-	if count > int(spec.visible):
-		menu._button(arrows[0], "‹", Vector2(LEFT - 0.035, centre_y), Vector2(0.05, 0.10), start > 0, "", false, node)
-		menu._button(arrows[1], "›", Vector2(RIGHT + 0.035, centre_y), Vector2(0.05, 0.10), start < count - int(spec.visible), "", false, node)
-		arrow_buttons[name] = menu._buttons.slice(-2)
-		for button in arrow_buttons[name]: button.node.visible = hovered_strip == name
-	return top + height
+
+## Retain one extra card at each end and the rows that are about to scroll into view.
+## Targets use the original item indices even during a fling or a jump to the last row.
+func _window_cards(strip: Dictionary, repaint: bool) -> void:
+	var top := float(strip.section.top) - scroll
+	var near := top < top_edge - BOTTOM + 0.10 and top + float(strip.section.height) > -0.10
+	var start := clampi(roundi(strip.offset), 0, maxi(0, strip.count - strip.visible)) if near else -1
+	if strip.window_start == start: return
+	if start >= 0 and strip.window_start >= 0:
+		strip.direction = signi(start - int(strip.window_start))
+	_preload_dirty = true
+	strip.window_start = start
+	var menu: Node = browser.menu
+	var indices := range(maxi(0, start - 1), mini(strip.count, start + strip.visible + 1)) if near else []
+	for slot in strip.cards.duplicate():
+		if slot.index in indices:
+			indices.erase(slot.index)
+			continue
+		var target: int = slot.button.target
+		menu._tips.erase(target)
+		menu._buttons.erase(slot.button)
+		for hand in menu._hover:
+			if menu._hover[hand] == target:
+				menu._hover[hand] = menu.NONE
+				menu._hide_tooltip()
+		strip.cards.erase(slot)
+		slot.node.free()
+	if repaint:
+		menu._buttons_generation += 1
+		browser.prune_home_waits()
+	if indices.is_empty(): return
+	if indices.front() < start: indices.append(indices.pop_front())
+	# Reuse LibraryMenu._recycle_rows' compositor path when a sibling is still present.
+	var kept: int = strip.cards.size()
+	var adopt := repaint and kept > 0
+	if adopt: menu.set_meta("composition_adopting", true)
+	_add_cards(strip, indices, strip.options)
+	if adopt:
+		menu.set_meta("composition_adopting", false)
+		menu.composition_nodes_added.emit(strip.cards.slice(kept).map(func(slot): return slot.node), strip.cards.front().node)
+	elif repaint:
+		menu.composition_layout_changed.emit()
+
+## No scene nodes or fill callbacks for the next page. Only plan again on a
+## card/row boundary, a change of direction, or a new glide destination.
+func _preload_cards() -> void:
+	if not _preload_dirty: return
+	_preload_dirty = false
+	if not browser.emby_home(): return
+	browser._home_preloads.clear()
+	var rows: Array = strips.values()
+	var first := rows.size()
+	var last := -1
+	for k in rows.size():
+		var row: Dictionary = rows[k]
+		if row.window_start < 0: continue
+		first = mini(first, k)
+		last = k
+		# A fast fling can land beyond the immediate neighbour. Start those
+		# downloads while the row is still gliding towards its target.
+		if int(row.target) != int(row.window_start) and capture.get("axis", "") != "x":
+			_preload_range(row, row.target, 1)
+	if last < 0: return
+	var adjacent := first - 1 if _vertical_direction < 0 else last + 1
+	if adjacent >= 0 and adjacent < rows.size():
+		_preload_range(rows[adjacent], rows[adjacent].target, 1)
+	for k in range(first, last + 1):
+		var row: Dictionary = rows[k]
+		var forward: bool = row.direction > 0
+		var start: int = row.window_start + row.visible if forward else row.window_start - 1
+		_preload_range(row, start, row.direction)
+
+func _preload_range(row: Dictionary, start: int, direction: int) -> void:
+	for offset in int(row.visible):
+		var i := start + offset * direction
+		if i < 0 or i >= row.count: break
+		if row.window_start >= 0 and i >= row.window_start - 1 and i <= row.window_start + row.visible: continue
+		browser.preload_cover(_card_picture(row, i, row.options), true)
 
 ## The letter a card without a picture shows, in place of the image icon.
 func _monogram(letter: String, centre: Vector2, card: Node3D) -> Node3D:
@@ -433,12 +542,19 @@ func _draw_scrollbar(height: float) -> void:
 func _place_column(repaint: bool = true) -> void:
 	if not alive() and repaint: return
 	if not is_instance_valid(column): return
+	if browser.emby_home() and scroll != _previous_scroll:
+		var direction := 1 if scroll > _previous_scroll else -1
+		if direction != _vertical_direction: _preload_dirty = true
+		_vertical_direction = direction
+		_previous_scroll = scroll
 	column.position.y = scroll
 	var window := top_edge - BOTTOM
 	for section in sections:
 		var upper: float = float(section.top) - scroll
 		var lower: float = upper + float(section.height) - SECTION_GAP
 		section.node.visible = upper >= -0.03 and lower <= window + 0.03
+		if section.has("strip") and strips[section.strip].has("window_start"):
+			_place_strip(section.strip, false, repaint)
 	if is_instance_valid(_thumb):
 		var size: float = _thumb.mesh.size.y
 		var travel := _track_height - size
@@ -448,10 +564,11 @@ func _place_column(repaint: bool = true) -> void:
 		if is_instance_valid(_thumb): changed.append(_thumb)
 		browser.menu.composition_nodes_changed.emit(changed)
 
-func _place_strip(name: String, repaint: bool = true) -> void:
+func _place_strip(name: String, repaint: bool = true, moving_column: bool = false) -> void:
 	var strip: Dictionary = strips[name]
 	if not is_instance_valid(strip.node): return
 	strip.node.position.x = -float(strip.offset) * float(strip.pitch)
+	if strip.has("window_start"): _window_cards(strip, repaint or moving_column)
 	var slack := EDGE_SLACK / float(strip.pitch)
 	for card in strip.cards:
 		var place: float = int(card.index) - float(strip.offset)
@@ -466,6 +583,7 @@ func glide(name: String, start: int) -> void:
 	if not strips.has(name): return
 	var strip: Dictionary = strips[name]
 	strip.target = clampi(start, 0, strip_limit(name))
+	if strip.has("window_start"): _preload_dirty = true
 	_remember_start(name, strip.target)
 	var menu: Node = browser.menu
 	var changed: Array = []
@@ -509,6 +627,7 @@ func settle() -> void:
 	for name in strips:
 		strips[name].offset = float(strips[name].target); _place_strip(name)
 	scroll = scroll_target; _place_column()
+	_preload_cards()
 	if capture.is_empty(): _settle_hero()
 
 func tick(elapsed: float) -> void:
@@ -525,6 +644,7 @@ func tick(elapsed: float) -> void:
 		scroll = lerpf(scroll, scroll_target, ease)
 		if absf(scroll - scroll_target) < 0.001: scroll = scroll_target
 		_place_column()
+	_preload_cards()
 	if not hero.is_empty() and capture.get("strip", "") != "hero" and (float(hero.slide) != 0.0 or float(hero.slide_to) != 0.0):
 		hero.slide = lerpf(float(hero.slide), float(hero.slide_to), ease)
 		if absf(float(hero.slide) - float(hero.slide_to)) < 0.004: _settle_hero()
@@ -534,6 +654,7 @@ func tick(elapsed: float) -> void:
 		var next: Dictionary = hero.slides[posmod(hero_index + 1, hero.slides.size())]
 		# Wait on a pointed banner, and for the next backdrop, so the slide never flashes empty.
 		if hovered.any(func(target): return target in [HERO_OPEN, HERO_PLAY, HERO_PREVIOUS, HERO_NEXT]) or not browser.cover_ready(_backdrop(next)):
+			if browser.emby_home(): browser.preload_cover(_backdrop(next))
 			hero.next_at = Time.get_ticks_msec() + 1000
 		else: _show_slide(hero_index + 1)
 

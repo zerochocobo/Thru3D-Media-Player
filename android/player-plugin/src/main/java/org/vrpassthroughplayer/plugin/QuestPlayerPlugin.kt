@@ -33,8 +33,31 @@ import javax.microedition.khronos.opengles.GL10
 @UnstableApi
 class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     private val closed = AtomicBoolean(false)
+    init { activity?.let { NetworkProxy.initialize(it) } }
+    private val proxyTest = NetworkProxyTestConnection()
     private val systemVolume = SystemMediaVolume { activity?.applicationContext }
     private val keyboardDraft = SystemKeyboardDraft { activity }
+    private val toolboxCamera = ToolboxCamera { activity }
+    private val toolSphere = ToolboxPixels.Sphere()
+    @UsedByGodot fun toolbox_resample(rgb: ByteArray, config: String): ByteArray = ToolboxPixels.resample(rgb, config)
+    @UsedByGodot fun toolbox_sphere(rgb: ByteArray, config: String): ByteArray = toolSphere.process(rgb, config)
+    // Called synchronously by the Godot scan worker after capture, never on the camera executor.
+    @UsedByGodot fun toolbox_scan_refine(core: ByteArray, views: ByteArray): ByteArray {
+        if (closed.get() || Looper.getMainLooper().isCurrentThread || !VideoLayerNative.available()) return ByteArray(0)
+        return runCatching { scanRefine(core, views) }.getOrNull() ?: ByteArray(0)
+    }
+    @androidx.annotation.Keep
+    private external fun scanRefine(core: ByteArray, views: ByteArray): ByteArray?
+    @androidx.annotation.Keep
+    private external fun scanControl(action: Int): Int
+    @UsedByGodot fun toolbox_scan_control(action: Int): Int =
+        if (!VideoLayerNative.available()) 0 else runCatching { scanControl(action) }.getOrDefault(0)
+    @UsedByGodot fun toolbox_camera_status(): String = toolboxCamera.status()
+    @UsedByGodot fun toolbox_camera_start(stereo: Boolean) = toolboxCamera.start(stereo)
+    @UsedByGodot fun toolbox_camera_take(): ByteArray = toolboxCamera.take()
+    @UsedByGodot fun toolbox_camera_stop() = toolboxCamera.stop()
+    @UsedByGodot fun toolbox_camera_save(rgb: ByteArray, width: Int, height: Int, panorama: Boolean) =
+        toolboxCamera.save(rgb, width, height, panorama)
     @UsedByGodot fun system_media_volume(): String = systemVolume.status()
     @UsedByGodot fun set_system_media_volume(percent: Double, showUi: Boolean): Long = systemVolume.set(percent, showUi)
     // Co-watch voices (CoWatchVoice.kt); the microphone permission is declared only in Debug builds.
@@ -54,7 +77,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @Volatile private var signalsReady = false
     // Godot delivers every plugin signal through GLSurfaceView's event queue, which keeps running
     // while paused and in the first milliseconds after resume with no current EGL context. A handler
-    // that builds a mesh there gets buffer 0 and the next glDrawArrays reads address 0 (11-18, DNEX6363).
+    // that builds a mesh there gets buffer 0 and the next glDrawArrays reads address 0 (11-18, ).
     // Signals from pause until the first draw with a context wait here and go out in order.
     private val heldSignals = ArrayDeque<Pair<String, Array<out Any?>>>()
     private var holdSignals = false
@@ -415,11 +438,15 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun audio_preview_status(): String = musicPreview.status()
     @UsedByGodot fun stop_audio_preview() = musicPreview.stop()
 
-    private val pdfs = PdfBridge({ activity?.applicationContext }, sources::pdfSource) { id, json ->
+    private val pdfs = PdfBridge({ activity?.applicationContext }, { uri, cancel, hint ->
+        if (uri.substringBefore(':') in setOf("dlna","http","https")) sources.bookSource(uri, cancel)
+        else sources.pdfSource(uri, cancel, hint)
+    }) { id, json ->
         if (!closed.get()) emitSignal("archive_ready", id, json)
     }
     @UsedByGodot fun pdf_open(uri: String): Int = if (closed.get()) -1 else pdfs.open(sources.nextId(), uri)
     @UsedByGodot fun pdf_open_at(uri: String, identity: String): Int = if (closed.get()) -1 else pdfs.openAt(sources.nextId(), uri, identity)
+    @UsedByGodot fun mobi_open(uri: String, identity: String): Int = if (closed.get()) -1 else pdfs.openMobi(sources.nextId(), uri, identity)
     @UsedByGodot fun pdf_retain(session: String): Boolean = !closed.get() && pdfs.retain(session)
     @UsedByGodot fun pdf_close(session: String) = pdfs.release(session)
     private fun resolveImage(uri: String, edge: Int): String = if (uri.startsWith("pdfpage://")) pdfs.resolve(uri, edge) else sources.photoPlayable(uri)
@@ -606,6 +633,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
     @UsedByGodot fun save_photo_splat(data: ByteArray): Boolean =
         !closed.get() && activity?.applicationContext?.let { PhotoSplatExport.save(it, data) } == true
+    @UsedByGodot fun save_drawing_glb(path: String): Boolean =
+        !closed.get() && activity?.applicationContext?.let { DrawingExport.save(it, path) } == true
     @UsedByGodot fun prepare_preloaded_photo_portrait(id: Int, token: Int, strength: Double): Boolean = !closed.get() &&
         (photoPreloads.portrait(id,token,strength.toFloat(),true) || photos.portrait(id,token,strength.toFloat(),true))
     /** Portrait cutout of a photo that already holds its eyes (layout 0 mono panorama, 1 SBS, 2 TB). */
@@ -896,6 +925,11 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun network_link(): String = runCatching {
         NetworkLink.snapshot(activity ?: return@runCatching "{}").toString()
     }.getOrDefault("{}")
+    @UsedByGodot fun network_proxy_settings(): String = NetworkProxy.settings()
+    @UsedByGodot fun network_proxy_save(json: String): String =
+        if (closed.get()) """{"error":"save"}""" else NetworkProxy.save(json)
+    @UsedByGodot fun network_proxy_test(json: String): Int = if (closed.get()) 0 else proxyTest.begin(json)
+    @UsedByGodot fun network_proxy_test_result(id: Int): String = proxyTest.poll(id)
     /** The headset's RAM in MiB (0 if unknown), for the automatic memory mode. */
     @UsedByGodot fun total_memory_mb(): Long = runCatching {
         val manager = activity?.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
@@ -959,6 +993,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }.getOrDefault("")
     @UsedByGodot fun media_file_management_enabled(enabled: Boolean) { if (!closed.get()) sources.setFileManagement(enabled) }
     @UsedByGodot fun media_file_delete(json: String): Int = if (closed.get()) -1 else sources.deleteFile(json)
+    @UsedByGodot fun media_file_copy(json: String): Int = if (closed.get()) -1 else sources.copyFile(json)
+    @UsedByGodot fun media_file_copy_cancel(id: Int) { if (!closed.get()) sources.cancelCopy(id) }
     @UsedByGodot fun media_file_rename_prepare(json: String): Int = if (closed.get()) -1 else sources.renameFile(json, true)
     @UsedByGodot fun media_file_rename(json: String): Int = if (closed.get()) -1 else sources.renameFile(json, false)
     @UsedByGodot fun media_file_delete_prepare(json: String): Int = if (closed.get()) -1 else sources.deleteFile(json, prepare = true)
@@ -1249,12 +1285,14 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     private val listeningTasks by lazy { ListeningTasks({activity?.applicationContext},sources::capturePlayable,
         sources::retainListening,mpv::listeningSharedPath,sources::releaseMediaStream,sources::prepareListening,
         sources::listeningInput,sources::retainListeningAudio) }
+    @UsedByGodot fun listening_model_directory(): String =
+        activity?.filesDir?.let { ListeningModels.directory(it).absolutePath }.orEmpty()
     @UsedByGodot fun subtitle_tasks_request(json: String): Boolean = !closed.get() && runCatching {
         val request=JSONObject(json)
         if(request.optString("operation")=="enqueue") {
             val spec=mpv.listeningTask(request.getInt("session_id"),request) ?: return@runCatching false
-            val manifest=activity?.assets?.open("moonshine/model.json")?.bufferedReader()?.use{JSONObject(it.readText())} ?: return@runCatching false
-            listeningTasks.enqueue(spec.copy(model=ListeningCueCache.modelIdentity(manifest,spec.language)))
+            val app=activity?.applicationContext ?: return@runCatching false
+            listeningTasks.enqueue(spec.copy(model=ListeningModels.identity(app,spec.backend,spec.language)))
         } else listeningTasks.command(if(request.optString("operation")=="context")mpv.listeningTaskContext(request) else request)
     }.getOrDefault(false)
     @UsedByGodot fun subtitle_tasks_status(): String = if(closed.get()) "{}" else listeningTasks.status()
@@ -1363,6 +1401,10 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun list_mpv_subtitle_files(id: Int, request: Int): Boolean = !closed.get() && mpv.listSubtitleFiles(id, request)
     @UsedByGodot fun load_mpv_subtitle_file(id: Int, request: Int, name: String): Boolean = !closed.get() && mpv.loadSubtitleFile(id, request, name)
     @UsedByGodot fun load_mpv_subtitle_uri(id: Int, request: Int, uri: String): Boolean = !closed.get() && mpv.loadSubtitleUri(id, request, uri)
+    @UsedByGodot fun mpv_subtitle_search(id: Int, request: Int, payload: String): Boolean =
+        !closed.get() && mpv.subtitleSearch(id, request, payload)
+    @UsedByGodot fun subtitle_storage_bytes(clear: Boolean): Long =
+        if (closed.get()) -1L else mpv.subtitleStorage(clear)
     @UsedByGodot fun set_mpv_subtitle_delay(id: Int, seconds: Double): Boolean = !closed.get() && mpv.setSubtitleDelay(id, seconds)
     @UsedByGodot fun set_mpv_subtitle_encoding(id: Int, request: Int, trackId: Int, encoding: String): Boolean =
         !closed.get() && mpv.setSubtitleEncoding(id, request, trackId, encoding)
@@ -1390,6 +1432,10 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun retain_mpv_frozen_frame(id: Long): Boolean = !closed.get() && mpv.retainFrozen(id)
     @UsedByGodot fun pin_mpv_pair(id: Int, token: Long): Boolean = !closed.get() && mpv.pinPair(id, token)
     @UsedByGodot fun release_mpv_pair_pin(id: Int, token: Long): Boolean = mpv.unpinPair(id, token)
+    @UsedByGodot fun request_mpv_eye_light(id: Int, token: Long): Int =
+        if (closed.get()) 0 else mpv.requestEyeLight(id, token)
+    @UsedByGodot fun take_mpv_eye_light(id: Int, request: Int): ByteArray =
+        if (closed.get()) EyeFilmLight.FAILED else mpv.takeEyeLight(id, request)
     @UsedByGodot fun request_mpv_layer_thumbnail(id: Int, width: Int, height: Int, rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int): Int =
         if (closed.get()) 0 else mpv.requestLayerThumbnail(id, width, height, rotation, crop, outWidth, outHeight)
     @UsedByGodot fun get_mpv_layer_thumbnail_state(request: Int): String = LayerThumbnail.state(request)
@@ -1466,6 +1512,10 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     override fun onMainRequestPermissionsResult(requestCode: Int, permissions: Array<String?>?, grantResults: IntArray?) {
+        if (requestCode == ToolboxCamera.REQUEST) {
+            toolboxCamera.permissionResult(grantResults?.singleOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            return
+        }
         if (!closed.get()) sources.onPermissionResult(requestCode,
             grantResults != null && grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED })
     }
@@ -1568,9 +1618,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     // Android can resume before Godot registers the plugin's native signals.
-    override fun onGodotSetupCompleted() { activity?.let { CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
-    override fun onMainPause() { synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
-    override fun onMainResume() { CrashRecords.foreground(true); if (!closed.get()) { activity?.volumeControlStream = AudioManager.STREAM_MUSIC; listeningTasks.foreground(true); readingPages.foreground(true); dlnaForeground(true); systemVolume.foreground(true); musicPlayback.foreground(true); musicPreview.foreground(true); accounts.pause(false); panoramaBrowser.foreground(true); media.resume(); controlled.resume(); mpv.resume(); if (signalsReady) { sources.refreshLocalStorage(); emitSignal("android_lifecycle", "resume") } } }
+    override fun onGodotSetupCompleted() { activity?.let { NetworkProxy.initialize(it); CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
+    override fun onMainPause() { toolboxCamera.pause(); synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
+    override fun onMainResume() { toolboxCamera.resume(); CrashRecords.foreground(true); if (!closed.get()) { activity?.volumeControlStream = AudioManager.STREAM_MUSIC; listeningTasks.foreground(true); readingPages.foreground(true); dlnaForeground(true); systemVolume.foreground(true); musicPlayback.foreground(true); musicPreview.foreground(true); accounts.pause(false); panoramaBrowser.foreground(true); media.resume(); controlled.resume(); mpv.resume(); if (signalsReady) { sources.refreshLocalStorage(); emitSignal("android_lifecycle", "resume") } } }
     override fun onMainDestroy() { coWatchVoice.stop(); close() }
     override fun onGodotTerminating() { close() }
 
@@ -1596,6 +1646,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     private fun close() {
+        toolboxCamera.close()
         keyboardDraft.close()
         artworkPlayer.close()
         CrashRecords.cleanExit()
@@ -1605,6 +1656,6 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         WebBrowserDepthBridge.closeAll()
         WebBrowserQualityBridge.closeAll()
         activity?.let { ExternalInputProbe.close(it); CaptureProbe.close(it) }
-        if (closed.compareAndSet(false, true)) { localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
+        if (closed.compareAndSet(false, true)) { proxyTest.close(); localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
     }
 }

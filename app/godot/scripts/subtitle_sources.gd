@@ -13,6 +13,15 @@ static func filename(uri: String) -> String:
 		path = path.substr(path.find(":") + 1)
 	return path.get_file()
 
+static func stored(uri: Variant) -> bool:
+	if not uri is String or not uri.begins_with("substore://local/"): return false
+	var name: String = uri.trim_prefix("substore://local/")
+	return name.length() == 68 and name.substr(64) in [".srt", ".ass", ".ssa", ".vtt"] \
+		and name.left(64).is_valid_hex_number(false) and name == name.to_lower()
+
+static func playable(uri: Variant) -> bool:
+	return stored(uri) or valid_uri(uri)
+
 static func valid_uri(uri: Variant) -> bool:
 	if not uri is String or uri.length() > 4096 or not uri.contains("://") or uri.contains("?") or uri.contains("#"): return false
 	var scheme: String = uri.get_slice("://", 0)

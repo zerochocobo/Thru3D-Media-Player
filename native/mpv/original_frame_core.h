@@ -22,10 +22,11 @@ inline void frame_size(int width, int height) {
     if (width <= 0 || height <= 0 || int64_t(width) * height > 40LL * 1024 * 1024)
         throw std::runtime_error("Full resolution capture unavailable");
 }
-inline Frame source_frame(const std::string& path, int64_t position, const std::string& ca, Control& control) {
+inline Frame source_frame(const std::string& path, int64_t position, const std::string& ca, Control& control,
+                          const std::string& proxy = {}) {
     if (position < 0) throw std::runtime_error("Could not capture source frame");
     Input input;
-    input.open(path, ca, control);
+    input.open(path, ca, control, proxy);
     const int video = av_find_best_stream(input.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     frame_check(video);
     const auto* stream = input.ctx->streams[video];

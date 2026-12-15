@@ -6,6 +6,8 @@ const Audit := preload("res://scripts/scene_import/scene_import_audit.gd")
 const Layout := preload("res://scripts/scene_import/scene_import_layout.gd")
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const Unity := preload("res://scripts/scene_import/scene_import_unity.gd")
+const Library := preload("res://scripts/scene_import/scene_import_library.gd")
+const Gaussian := preload("res://scripts/scene_import/scene_import_gaussian.gd")
 const MAX_JSON_BYTES := 64 * 1024 * 1024
 const MAX_SIDECAR_BYTES := 64 * 1024
 const MAX_NODES := 100000
@@ -45,13 +47,14 @@ func _report(stage: String, fraction: float = -1.0) -> void:
 ## Background load; `finished` fires on the main thread. One load at a time; call from the main thread.
 ## A cached scene is read by the engine's loader threads, anything else is imported on a worker.
 func start(path: String, tier: String, options: Dictionary = {}) -> void:
+	# The library card can refresh before the worker receives its first time slice.
+	_report("Loading scene")
 	Unity.ensure_globals()
 	# Callables do not keep a RefCounted alive; the task must outlive the caller's variable.
 	_active[get_instance_id()] = self
 	var cache_dir: String = options.get("cache_dir", Cache.ROOT)
 	var entry_key := _cache_key(path, tier, options)
 	if Cache.has(entry_key, cache_dir):
-		_report("Loading scene")
 		var cached: Node3D = await Cache.restore_async(entry_key, cache_dir)
 		if cached:
 			finished.emit({"root": cached, "info": cached.get_meta(Cache.META), "cached": true})
@@ -71,12 +74,15 @@ static func _release(id: int) -> void:
 	_active.erase(id)
 
 static func _cache_key(path: String, tier: String, options: Dictionary) -> String:
-	if not options.get("use_cache", true): return ""
+	if not options.get("use_cache", true) or Library.is_gaussian(path): return ""
 	return Cache.key(path, Cache.viewer_tier(tier) if options.get("model_animations", false) else tier)
 
 ## Returns {root, info, cached} or {error}. `info` is also stored on the root as metadata.
 ## Options: limits, cache_dir, use_cache, cull, model_animations (preserve GLB rig and morph tracks).
 func load_scene(path: String, tier: String, options: Dictionary = {}) -> Dictionary:
+	if Library.is_gaussian(path):
+		_report("Reading model")
+		return Gaussian.read(path, tier, float(options.get("scene_size", 1.0)))
 	Unity.ensure_globals()
 	var limits: Dictionary = options.get("limits", Budget.limits(tier))
 	var cache_dir: String = options.get("cache_dir", Cache.ROOT)

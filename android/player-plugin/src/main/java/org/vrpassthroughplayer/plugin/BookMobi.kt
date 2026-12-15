@@ -3,32 +3,50 @@ package org.vrpassthroughplayer.plugin
 import java.io.File
 import java.io.RandomAccessFile
 
+/** Absolute reads keep the parser independent of the local file or a bounded remote block cache. */
+internal interface MobiInput : java.io.Closeable {
+    val size: Long
+    fun read(offset: Long, length: Int): ByteArray
+    fun validate() {}
+}
+
+private class MobiFile(file: File) : MobiInput {
+    private val input = RandomAccessFile(file, "r")
+    override val size get() = input.length()
+    @Synchronized override fun read(offset: Long, length: Int): ByteArray {
+        input.seek(offset)
+        return ByteArray(length).also(input::readFully)
+    }
+    override fun close() = input.close()
+}
+
 /**
  * Kindle books: MOBI (PalmDOC or HUFF/CDIC text) and KF8/AZW3, alone or as the newer half of a combined
  * file. The text records are joined into the book's own markup and read like any other HTML; images are
  * the file's image records. Kindle DRM is refused.
  */
-internal class MobiBook(file: File, name: String) : Book {
+internal class MobiBook(private val access: MobiInput, name: String) : Book {
+    constructor(file: File, name: String) : this(MobiFile(file), name)
     override var title = name.substringAfterLast('/').substringBeforeLast('.'); private set
     override var language = ""; private set
     override val chapters: List<BookChapter>
     override val contents: List<BookContents>
-    private val access = RandomAccessFile(file, "r")
     private val offsets: LongArray
-    private var images = -1
+    private val resources: Int
+    /** Page breaks depend on which resources were actually readable. */
+    val layoutKey: String
 
     init {
         try {
-            val header = ByteArray(78)
-            access.readFully(header)
+            val header = access.read(0, 78)
             require(String(header, 60, 8, Charsets.ISO_8859_1) in setOf("BOOKMOBI", "TEXtREAd")) { "BOOK_UNAVAILABLE" }
             val count = u16(header, 76)
             require(count in 2..65535) { "BOOK_UNAVAILABLE" }
-            val table = ByteArray(count * 8)
-            access.readFully(table)
-            offsets = LongArray(count + 1) { if (it < count) u32(table, it * 8) else access.length() }
+            val table = access.read(78, count * 8)
+            offsets = LongArray(count + 1) { if (it < count) u32(table, it * 8) else access.size }
             var first = 0
-            var head = record(first)
+            val original = record(0)
+            var head = original
             var exth = exth(head)
             // A combined file carries the old book first and the KF8 one after its boundary record.
             exth[121]?.let { boundary ->
@@ -40,6 +58,8 @@ internal class MobiBook(file: File, name: String) : Book {
             require(u16(head, 12) == 0) { "BOOK_PROTECTED" }
             val utf8 = mobi(head) && u32(head, 28) == 65001L
             val charset = if (utf8 || !mobi(head)) Charsets.UTF_8 else charset("windows-1252")
+            resources = if (mobi(head)) resourceStart(original, first, head, exth) else -1
+            layoutKey = if (first > 0) "/mobi:$resources" else ""
             var text = ""
             if (mobi(head)) {
                 val headerLength = u32(head, 20).toInt()
@@ -48,7 +68,6 @@ internal class MobiBook(file: File, name: String) : Book {
                     String(head, nameAt, nameLength, charset).trim().takeIf { it.isNotEmpty() }?.let { title = it }
                 exth[503]?.let { String(it, charset).trim() }?.takeIf { it.isNotEmpty() }?.let { title = it }
                 exth[524]?.let { language = String(it, charset).trim() }
-                images = pictures(u32(head, 108), first)
                 val extra = if (headerLength >= 0xE4 && head.size >= 0xF4) u16(head, 0xF2) else 0
                 text = decode(head, first, extra, charset, if (u32(head, 36) >= 8) flow(u32(head, 192), first) else Long.MAX_VALUE)
             } else text = decode(head, first, 0, charset, Long.MAX_VALUE)
@@ -75,27 +94,38 @@ internal class MobiBook(file: File, name: String) : Book {
 
     private fun mobi(head: ByteArray) = head.size >= 24 && String(head, 16, 4, Charsets.ISO_8859_1) == "MOBI"
 
-    /** Pagination reads pictures from several threads; the file has one position. */
-    private fun record(index: Int): ByteArray = synchronized(access) {
+    fun validate() = access.validate()
+
+    private fun record(index: Int): ByteArray {
         val start = offsets[index]; val end = offsets[index + 1]
-        require(end >= start && end - start <= Books.RESOURCE_BYTES && end <= access.length()) { "BOOK_UNAVAILABLE" }
-        access.seek(start)
-        return ByteArray((end - start).toInt()).also(access::readFully)
+        require(end >= start && end - start <= Books.RESOURCE_BYTES && end <= offsets.last()) { "BOOK_UNAVAILABLE" }
+        return access.read(start, (end - start).toInt())
     }
 
-    /** The first image record. A combined file may count it from its start or from the KF8 half. */
-    private fun pictures(value: Long, first: Int): Int {
-        if (value !in 1 until 0xFFFFFFFF) return -1
-        for (candidate in listOf(value + first, value).map { it.toInt() }.distinct()) {
-            if (candidate !in 1 until offsets.size - 1) continue
-            val head = runCatching { access.seek(offsets[candidate]); ByteArray(4).also(access::readFully) }.getOrNull() ?: continue
-            if (picture(head)) return candidate
-        }
-        return value.toInt()
+    /** Both renditions can use the first header's resource table. Fonts occupy slots too. */
+    private fun resourceStart(original: ByteArray, first: Int, head: ByteArray, exth: Map<Int, ByteArray>): Int {
+        val index = u32(head, 108)
+        val absolute = index.toInt().takeIf { it in 1 until offsets.lastIndex } ?: -1
+        if (first == 0) return absolute
+
+        // With zero KF8 resources (EXTH 125), the relative offset can point at FDST. Treating it
+        // as an absolute offset instead may hit a perfectly valid JPEG halfway through a comic.
+        val shared = u32(original, 108).toInt().takeIf { it > u16(original, 8) && it < first }
+        val localCount = exth[125]?.takeIf { it.size == 4 }?.let { u32(it, 0) }
+        if (shared != null && localCount == 0L) return shared
+        val local = first + index
+        if (index > 0 && local < offsets.lastIndex && resourceRecord(local.toInt())) return local.toInt()
+        // A KF8 table stored after its header can also be addressed from the start of the file.
+        if (absolute > first && resourceRecord(absolute)) return absolute
+        return if (localCount == null && shared != null) shared else absolute
     }
 
-    private fun picture(head: ByteArray) = (head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte()) ||
-        String(head, Charsets.ISO_8859_1).let { it.startsWith("GIF8") || it.startsWith("PNG", 1) || it.startsWith("BM") }
+    private fun resourceRecord(index: Int): Boolean {
+        if (offsets[index + 1] - offsets[index] < 4) return false
+        val head = runCatching { access.read(offsets[index], 4) }.getOrNull() ?: return false
+        return (head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte()) ||
+            String(head, Charsets.ISO_8859_1).let { it == "FONT" || it == "GIF8" || it.startsWith("PNG", 1) || it.startsWith("BM") }
+    }
 
     /** The length of KF8's first flow, its XHTML; stylesheets and SVG follow it in other flows. */
     private fun flow(index: Long, first: Int): Long {
@@ -204,7 +234,7 @@ internal class MobiBook(file: File, name: String) : Book {
         return length
     }
 
-    /** "kindle:embed:000A?mime=..." in KF8, "recindex=00010" in old books: both count from the first image record. */
+    /** "kindle:embed:000A?mime=..." in KF8, "recindex=00010" in old books: both count from the first resource. */
     private fun reference(source: String): String {
         val value = source.trim()
         if (value.startsWith("kindle:embed:", true)) {
@@ -222,11 +252,13 @@ internal class MobiBook(file: File, name: String) : Book {
         return first.firstOrNull { it.text.length <= 40 && TextBook.chapter.matches(it.text) }?.text ?: ""
     }
 
-    override fun resource(path: String): ByteArray? {
-        val index = path.removePrefix("image:").toIntOrNull() ?: return null
-        if (images < 0 || images + index >= offsets.size - 1) return null
-        return runCatching { record(images + index) }.getOrNull()
+    fun image(path: String): ByteArray {
+        val index = path.removePrefix("image:").toIntOrNull() ?: error("BOOK_UNAVAILABLE")
+        require(resources >= 0 && index in 0 until offsets.lastIndex - resources) { "BOOK_UNAVAILABLE" }
+        return record(resources + index)
     }
+
+    override fun resource(path: String): ByteArray? = runCatching { image(path) }.getOrNull()
 
     override fun close() = access.close()
 

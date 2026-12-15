@@ -6,7 +6,7 @@ extends RefCounted
 const WINDOW_MS := 10000
 ## Changes inside a shorter window join it and mark it mixed: held seeks must not flood the log.
 const MIN_WINDOW_MS := 2000
-const STATE_KEYS := ["path", "menu", "menu_layers", "refresh", "cap", "performance", "foveation", "relief", "render_scale", "inference", "picture"]
+const STATE_KEYS := ["path", "menu", "menu_layers", "refresh", "cap", "performance", "foveation", "relief", "render_scale", "render_fraction", "inference", "picture"]
 const COUNTERS := ["decoder_drops", "vo_drops", "vo_late", "menu_layer_repaints", "menu_redraws", "menu_redraw_us", "menu_values_us", "copy_failed"]
 ## The layer copy's last size and cost (picture quality mode): what each video frame cost on the GPU.
 const LATEST_KEYS := ["copy_out", "copy_gpu_ms", "copy_draw_ms", "copy_window", "copy_deep"]
@@ -89,7 +89,7 @@ var _last_seek_ms := -1
 func tick(now_ms: int, sample: Dictionary) -> Dictionary:
 	if sample.is_empty():
 		# Counts end at the last playing sample, so the window does too: ending it at the stop
-		# divided one second of frames by two (Space Pro 4CS994CS: 30 fps "under the menu" was a pause).
+		# divided one second of frames by two (Space Pro 30 fps "under the menu" was a pause).
 		var closed := _finish(_latest_ms) if _start_ms >= 0 and now_ms - _start_ms >= MIN_WINDOW_MS and _latest_ms > _start_ms else {}
 		_start_ms = -1
 		return closed

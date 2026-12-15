@@ -1575,7 +1575,7 @@ func _prepare_cached_effect(target: int, neighbors: Array[int]) -> bool:
 	# frame stall delayed it ~0.5 s, and measured inference left stale frames at the idle level.
 	# Sustained overload (late frames or CPU) and memory admission still apply. A GPU above its 30%
 	# reserve with frames on time does not hold it: the same GPU runs this inference the moment the
-	# reader turns the page. Held back, forward pages in ZQXDV3WP (Quest 3, 3381x3542 eye buffers,
+	# reader turns the page. Held back, forward pages in (Quest 3, 3381x3542 eye buffers,
 	# GPU p95 0.87) waited ~2.3 s for on-demand 3D instead of ~0.25 s for a prepared pair.
 	var forward: bool = not neighbors.is_empty() and target == neighbors[0] \
 		and (resource_budget.reason in ["frame_stall", "settling", "ready"] or resource_budget.gpu_reserve_only)
@@ -2047,7 +2047,14 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	mark = _mark("thumbnail", mark)
 	if catalog and history_enabled and local_uri != ephemeral_uri and not source_location.has("online_source"):
 		if archive_mode:
-			catalog.opened_container(archive_entry)
+			var book_at := str(queue[index].get("book_at",""))
+			if archive_entry.get("kind") == "book" and not book_at.is_empty():
+				# A MOBI page keeps its original location, never its temporary page URI.
+				if catalog.opened(archive_origin, archive_entry.title, archive_entry.get("persisted",false), "book"):
+					catalog.set_location(archive_origin, source_location)
+					catalog.set_book_position(archive_origin, book_at)
+			else:
+				catalog.opened_container(archive_entry)
 			if preload("res://scripts/pdf_pages.gd").komga(archive_origin):
 				catalog.set_book_position(archive_origin, "0/%d/0" % index)
 				# Only a new, displayed page counts. Opening, preloading and re-rendering are read-only.

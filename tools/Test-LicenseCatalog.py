@@ -63,6 +63,18 @@ def main():
     anime4k_license = (ROOT / 'third_party/anime4k/LICENSE').read_text(encoding='utf-8').strip()
     anime4k_notice = (ROOT / 'third_party/player-licenses/anime4k.txt').read_text(encoding='utf-8').strip()
     assert anime4k_notice.endswith(anime4k_license), 'About notice must include the complete Anime4K license'
+    models = entries['moonshine-asr']
+    assert models['license'] == 'MIT' and models['assets'] == ['player-licenses/moonshine-asr.txt']
+    notice = (ROOT / 'third_party' / models['assets'][0]).read_text(encoding='utf-8')
+    upstream = (ROOT / 'third_party/moonshine/LICENSE').read_text(encoding='utf-8')
+    mit = upstream[upstream.index('MIT License\n'):upstream.index('SECTION 2 ---')].strip()
+    assert notice.strip().endswith(mit), 'Moonshine model notice must preserve the complete upstream MIT text'
+    packs = json.loads((ROOT / 'app/godot/i18n/listening_packs.json').read_text(encoding='utf-8'))
+    bundled, optional = notice.split('Optional downloads')
+    for code in ('ja', 'en'):
+        assert f'tiny-streaming-{code}' in bundled, code
+    for code in packs:
+        assert f'tiny-streaming-{code}' in optional, code
     web_runtime = json.loads((ROOT / 'third_party/web-video/runtime.json').read_text(encoding='utf-8'))
     assert entries['yt-dlp']['name'].startswith(f"yt-dlp {web_runtime['version']} / "), 'Stale yt-dlp version in About'
     print(f'About catalog: {len(entries)} entries, {len(assets)} readable assets, {len(provenance["files"])} verified notice sources')

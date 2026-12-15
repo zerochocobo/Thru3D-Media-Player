@@ -6,6 +6,9 @@
 }
 -keep class org.vrpassthroughplayer.plugin.UsbFsNative { *; }
 -keep class org.vrpassthroughplayer.plugin.NarrationNative { *; }
+-keep class org.vrpassthroughplayer.plugin.NativePlaybackProxy {
+    public static java.lang.String forInput(java.lang.String);
+}
 -keep class org.vrpassthroughplayer.plugin.ListeningNative { *; }
 -keep class org.vrpassthroughplayer.plugin.ListeningInput { *; }
 -keep class org.vrpassthroughplayer.plugin.VoiceCloneNative { *; }
@@ -27,3 +30,4 @@
     public boolean onChunk(long, float[]);
 }
 -keep class org.vrpassthroughplayer.plugin.PicoInputNative { *; }
+-keep class org.vrpassthroughplayer.plugin.ToolboxPico { *; }

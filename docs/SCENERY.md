@@ -63,3 +63,7 @@ Scene Gallery adds five categories and six movie-themed recommendation lists; My
 New profiles start in Christmas Cabin. Browse built-in scenes by page and use the bottom-bar marker to jump to newly available scenes. Christmas Cabin prepares effects on entry and supports snow, music, movable presents and screen adjustments. Clocktower Observatory is the default of the 12 redesigned Wizard’s Attic rooms.
 
 In the Scene menu, Screen style controls the edge treatment, cabinet, backdrop and ambient lighting. Four TV cabinets fit flat screens. Hide the browser toolbar to apply the style to a compatible page. Built-in rooms can restrict these options and provide their own lighting controls.
+
+## Picture extension and decorations
+
+The screen mood light can extend the picture beyond the edges of flat videos and browser pages. Glow and picture extension each have their own 0°–180° wrap setting. Imported Gaussian splat files in SPLAT, SPZ, SOG and PLY format can be placed as decorations. Spatial drawings can be saved as drafts, placed in the scene or exported as GLB files.

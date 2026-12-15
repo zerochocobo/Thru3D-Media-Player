@@ -62,16 +62,21 @@ class QuestPlayerExport extends EditorExportPlugin:
 		return "        <meta-data android:name=\"qiyu-sdk-flag\" android:value=\"true\" />\n"
 
 	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
-		# QIYU Dream Pro passthrough (qiyu_sxr.gd): the standard OpenXR package only, asked for on first use.
-		if get_option("xr_features/enable_khronos_plugin"):
-			return "    <uses-permission android:name=\"android.permission.CAMERA\" />\n" \
-				+ "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n" \
-				+ "    <uses-feature android:name=\"android.hardware.camera.autofocus\" android:required=\"false\" />\n"
+		# ToolboxCamera asks on demand. Quest needs only passthrough, not the avatar camera.
+		if get_option("xr_features/enable_meta_plugin"):
+			return "    <uses-permission android:name=\"horizonos.permission.HEADSET_CAMERA\" />\n"
+		# Both QIYU passthrough (OpenXR) and PICO's XR_PICO_camera_image use CAMERA.
+		var camera := "    <uses-permission android:name=\"android.permission.CAMERA\" />\n" \
+			+ "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n" \
+			+ "    <uses-feature android:name=\"android.hardware.camera.autofocus\" android:required=\"false\" />\n"
+		if get_option("xr_features/enable_khronos_plugin"): return camera
 		if not get_option("xr_features/enable_pico_plugin"): return ""
-		return "    <uses-permission android:name=\"com.picovr.permission.HAND_TRACKING\" />\n" \
+		return camera + "    <uses-permission android:name=\"com.picovr.permission.HAND_TRACKING\" />\n" \
 			+ "    <uses-permission android:name=\"com.picovr.permission.EYE_TRACKING\" />\n"
 
 	func _get_android_dependencies_maven_repos(_platform: EditorExportPlatform, _debug: bool) -> PackedStringArray:
+		if get_option("xr_features/enable_pico_plugin"):
+			return PackedStringArray(["https://maven.mozilla.org/maven2/", "https://artifact.bytedance.com/repository/Volcengine"])
 		if OS.has_environment("THRU3D_PROBE_MAVEN"):
 			return PackedStringArray([OS.get_environment("THRU3D_PROBE_MAVEN"), "https://maven.mozilla.org/maven2/"])
 		return PackedStringArray(["https://maven.mozilla.org/maven2/"])
@@ -82,4 +87,7 @@ class QuestPlayerExport extends EditorExportPlugin:
 		var gecko := "org.mozilla.geckoview:geckoview-arm64-v8a:159.0.20261022150525"
 		if OS.has_environment("THRU3D_PROBE_MAVEN"):
 			gecko = OS.get_environment("THRU3D_PROBE_COORDINATE")
-		return PackedStringArray(["androidx.media3:media3-exoplayer:1.11.1", "com.squareup.okhttp3:okhttp:4.12.0", "org.slf4j:slf4j-api:1.7.36", "org.bouncycastle:bcprov-jdk18on:1.85", "io.github.junkfood02.youtubedl-android:library:0.18.1", gecko])
+		var libraries := PackedStringArray(["androidx.media3:media3-exoplayer:1.11.1", "com.squareup.okhttp3:okhttp:4.12.0", "org.slf4j:slf4j-api:1.7.36", "org.bouncycastle:bcprov-jdk18on:1.85", "io.github.junkfood02.youtubedl-android:library:0.18.1", gecko])
+		if get_option("xr_features/enable_pico_plugin"):
+			libraries.append("com.pico.spatial.ml:readback:6.3.4")
+		return libraries

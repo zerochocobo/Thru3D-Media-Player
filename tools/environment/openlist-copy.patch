@@ -1,0 +1,189 @@
+--- a/drivers/123_open/driver.go
++++ b/drivers/123_open/driver.go
+@@ -185,7 +185,7 @@
+ 	// 尝试 SHA1 秒传
+ 	sha1Hash := file.GetHash().GetHash(utils.SHA1)
+ 	if len(sha1Hash) == utils.SHA1.Width {
+-		resp, err := d.sha1Reuse(parentFileId, file.GetName(), sha1Hash, file.GetSize(), 2)
++		resp, err := d.sha1Reuse(parentFileId, file.GetName(), sha1Hash, file.GetSize(), 1)
+ 		if err == nil && resp.Data.Reuse {
+ 			return File{
+ 				FileName: file.GetName(),
+@@ -205,7 +205,7 @@
+ 			return nil, err
+ 		}
+ 	}
+-	createResp, err := d.create(parentFileId, file.GetName(), etag, file.GetSize(), 2, false)
++	createResp, err := d.create(parentFileId, file.GetName(), etag, file.GetSize(), 1, false)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -231,6 +231,9 @@
+ 
+ 	// 3. 上传完毕
+ 	for range 60 {
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
+ 		uploadCompleteResp, err := d.complete(createResp.Data.PreuploadID)
+ 		// 返回错误代码未知，如：20103，文档也没有具体说
+ 		if err == nil && uploadCompleteResp.Data.Completed && uploadCompleteResp.Data.FileID != 0 {
+--- a/drivers/aliyundrive_open/upload.go
++++ b/drivers/aliyundrive_open/upload.go
+@@ -157,7 +157,7 @@
+ 		"parent_file_id":    dstDir.GetID(),
+ 		"name":              stream.GetName(),
+ 		"type":              "file",
+-		"check_name_mode":   "ignore",
++		"check_name_mode":   "refuse",
+ 		"local_modified_at": mtimeStr,
+ 		"local_created_at":  ctimeStr,
+ 	}
+--- a/drivers/baidu_netdisk/driver.go
++++ b/drivers/baidu_netdisk/driver.go
+@@ -273,7 +273,7 @@
+ 	ctime := stream.CreateTime().Unix()
+ 
+ 	// step.1 尝试读取已保存进度
+-	precreateResp, ok := base.GetUploadProgress[*PrecreateResp](d, d.AccessToken, contentMd5)
++	precreateResp, ok := base.GetUploadProgress[*PrecreateResp](d, d.AccessToken, contentMd5, path)
+ 	if !ok {
+ 		// 没有进度，走预上传
+ 		precreateResp, err = d.precreate(ctx, path, streamSize, blockListStr, contentMd5, sliceMd5, ctime, mtime)
+@@ -353,7 +353,7 @@
+ 
+ 		// 保存进度（所有错误都会保存）
+ 		precreateResp.BlockList = utils.SliceFilter(precreateResp.BlockList, func(s int) bool { return s >= 0 })
+-		base.SaveUploadProgress(d, precreateResp, d.AccessToken, contentMd5)
++		base.SaveUploadProgress(d, precreateResp, d.AccessToken, contentMd5, path)
+ 
+ 		if errors.Is(err, context.Canceled) {
+ 			return nil, err
+@@ -371,9 +371,12 @@
+ 			precreateResp = newPre
+ 			precreateResp.UploadURL = ""
+ 			// 覆盖掉旧的进度
+-			base.SaveUploadProgress(d, precreateResp, d.AccessToken, contentMd5)
++			base.SaveUploadProgress(d, precreateResp, d.AccessToken, contentMd5, path)
+ 			continue uploadLoop
+ 		}
++		return nil, err
++	}
++	if err := ctx.Err(); err != nil {
+ 		return nil, err
+ 	}
+ 	defer up(100)
+@@ -388,7 +391,7 @@
+ 	newFile.Ctime = ctime
+ 	newFile.Mtime = mtime
+ 	// 上传成功清理进度
+-	base.SaveUploadProgress(d, nil, d.AccessToken, contentMd5)
++	base.SaveUploadProgress(d, nil, d.AccessToken, contentMd5, path)
+ 	return fileToObj(newFile), nil
+ }
+ 
+@@ -400,7 +403,7 @@
+ 		"size":       strconv.FormatInt(streamSize, 10),
+ 		"isdir":      "0",
+ 		"autoinit":   "1",
+-		"rtype":      "3",
++		"rtype":      "0",
+ 		"block_list": blockListStr,
+ 	}
+ 
+--- a/drivers/baidu_netdisk/util.go
++++ b/drivers/baidu_netdisk/util.go
+@@ -307,7 +307,7 @@
+ 		"path":  path,
+ 		"size":  strconv.FormatInt(size, 10),
+ 		"isdir": strconv.Itoa(isdir),
+-		"rtype": "3",
++		"rtype": "0",
+ 	}
+ 	if mtime != 0 && ctime != 0 {
+ 		joinTime(form, ctime, mtime)
+--- a/drivers/onedrive/driver.go
++++ b/drivers/onedrive/driver.go
+@@ -131,7 +131,7 @@
+ 	data := base.Json{
+ 		"name":                              dirName,
+ 		"folder":                            base.Json{},
+-		"@microsoft.graph.conflictBehavior": "rename",
++		"@microsoft.graph.conflictBehavior": "fail",
+ 	}
+ 	// todo 修复文件夹 ctime/mtime, onedrive 可在 data 里设置 fileSystemInfo 字段, 但是此接口未提供 ctime/mtime
+ 	_, err := d.Request(url, http.MethodPost, func(req *resty.Request) {
+@@ -213,13 +213,8 @@
+ }
+ 
+ func (d *Onedrive) Put(ctx context.Context, dstDir model.Obj, stream model.FileStreamer, up driver.UpdateProgress) error {
+-	var err error
+-	if stream.GetSize() <= 4*1024*1024 {
+-		err = d.upSmall(ctx, dstDir, stream)
+-	} else {
+-		err = d.upBig(ctx, dstDir, stream, up)
+-	}
+-	return err
++	// Simple PUT would overwrite existing files. Use a create-only session even for small files.
++	return d.upBig(ctx, dstDir, stream, up)
+ }
+ 
+ func (d *Onedrive) GetDetails(ctx context.Context) (*model.StorageDetails, error) {
+--- a/drivers/onedrive/util.go
++++ b/drivers/onedrive/util.go
+@@ -240,7 +240,7 @@
+ 
+ func (d *Onedrive) upBig(ctx context.Context, dstDir model.Obj, stream model.FileStreamer, up driver.UpdateProgress) error {
+ 	url := d.GetMetaUrl(false, stdpath.Join(dstDir.GetPath(), stream.GetName())) + "/createUploadSession"
+-	metadata := map[string]any{"item": toAPIMetadata(stream)}
++	metadata := map[string]any{"item": map[string]any{"@microsoft.graph.conflictBehavior": "fail"}}
+ 	res, err := d.Request(url, http.MethodPost, func(req *resty.Request) {
+ 		req.SetBody(metadata).SetContext(ctx)
+ 	}, nil)
+@@ -284,6 +284,8 @@
+ 				switch {
+ 				case res.StatusCode >= 500 && res.StatusCode <= 504:
+ 					return fmt.Errorf("server error: %d", res.StatusCode)
++				case res.StatusCode == 202 && finish+byteSize == stream.GetSize():
++					return errors.New("last range not committed")
+ 				case res.StatusCode != 201 && res.StatusCode != 202 && res.StatusCode != 200:
+ 					data, _ := io.ReadAll(res.Body)
+ 					return errors.New(string(data))
+--- a/drivers/115_open/upload.go
++++ b/drivers/115_open/upload.go
+@@ -85,6 +85,12 @@
+ 		return err
+ 	}
+ 
++	committed := false
++	defer func() {
++		if !committed {
++			_ = bucket.AbortMultipartUpload(imur)
++		}
++	}()
+ 	fileSize := stream.GetSize()
+ 	chunkSize := calPartSize(fileSize)
+ 	ss, err := streamPkg.NewStreamSectionReader(stream, int(chunkSize), &up)
+@@ -134,17 +140,15 @@
+ 		up(float64(offset) * 100 / float64(fileSize))
+ 	}
+ 
+-	// callbackRespBytes := make([]byte, 1024)
++	if err := ctx.Err(); err != nil {
++		return err
++	}
+ 	_, err = bucket.CompleteMultipartUpload(
+ 		imur,
+ 		parts,
+ 		oss.Callback(base64.StdEncoding.EncodeToString([]byte(initResp.Callback.Value.Callback))),
+ 		oss.CallbackVar(base64.StdEncoding.EncodeToString([]byte(initResp.Callback.Value.CallbackVar))),
+-		// oss.CallbackResult(&callbackRespBytes),
+ 	)
+-	if err != nil {
+-		return err
+-	}
+-
+-	return nil
++	committed = err == nil
++	return err
+ }

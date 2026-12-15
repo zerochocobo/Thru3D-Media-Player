@@ -17,6 +17,7 @@ class Platform extends RefCounted:
 		return id
 	func entries(path: String) -> Array:
 		return [{"id": path + "/Hall.glb", "uri": "https://fixture/hall.glb?token=secret", "title": "Hall.glb", "kind": "scene", "size": 4096},
+			{"id": path + "/Scan.sog", "uri": "https://fixture/scan.sog?token=secret", "title": "Scan.sog", "kind": "scene", "size": 128},
 			{"id": path + "/Clip.mp4", "uri": "https://fixture/clip.mp4", "title": "Clip.mp4", "kind": "video"}]
 	func media_local_browse(path: String) -> int: return reply({"state": "ready", "path": path, "entries": entries(path)})
 	func media_smb_browse(server: String, path: String) -> int: return reply({"state": "ready", "server_id": server, "path": path, "entries": entries(path)})
@@ -68,6 +69,8 @@ func run() -> void:
 		menu._smb_server = "nas"; menu._smb_path = "share/models"
 		menu._load_section(); await settle(menu); menu.refresh()
 		var row := scene_row(menu)
+		check(menu.rows.any(func(item): return item.title == "Scan.sog") == preload("res://scripts/scene_import/scene_import_library.gd").GAUSSIAN_SCENES,
+			"Scene picker applies the Gaussian policy / %d" % source)
 		check(not row.is_empty(), "Scene files are listed / %d" % source)
 		if row.is_empty(): menu.free(); continue
 		picked.clear()
@@ -82,6 +85,13 @@ func run() -> void:
 		menu.visible = true; menu.begin_scene_picker(); await settle(menu)
 		check(menu.section == source and (source != Menu.Section.LOCAL or menu._local_path() == "/models"), "Looking around without picking changes nothing / %d" % source)
 		menu.dismiss()
+		menu.visible = true; menu.begin_scene_picker(true); await settle(menu)
+		var scans: Array = menu.rows.filter(func(item): return item.title == "Scan.sog")
+		check(scans.size() == 1, "Prop picker still lists the scan / %d" % source)
+		if scans.is_empty(): menu.dismiss()
+		else:
+			menu._choose(scans[0])
+			check(picked.back()[1] == "Scan.sog" and not menu.scene_picker_mode, "Place a Gaussian from the prop picker / %d" % source)
 		menu.visible = true; menu.begin_image_picker(); await settle(menu)
 		check(menu.section == Menu.Section.LOCAL and menu._local_path() == "/videos", "The image picker keeps its own place / %d" % source)
 		menu.dismiss()

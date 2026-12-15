@@ -49,6 +49,7 @@ var _hole_material: ShaderMaterial
 var _bent_mesh: ArrayMesh
 var _bent_key := []
 var _screen_edge := Vector2.ZERO
+var _feather_strength := 1.0
 var _passthrough := false
 var _edge_material: ShaderMaterial
 var _edge_applied := Vector4.ZERO
@@ -56,10 +57,15 @@ var _edge_applied := Vector4.ZERO
 var _stopping := ""
 
 ## Radius and inward feather in short-side units. The owner controls which windows get the style.
-func set_screen_style(edge: Vector2, passthrough := true) -> void:
-	if edge == _screen_edge and passthrough == _passthrough: return
+func set_screen_style(edge: Vector2, passthrough := true, strength := 1.0) -> void:
+	if edge == _screen_edge and passthrough == _passthrough and strength == _feather_strength: return
+	_feather_strength = strength
+	_edge_material = null
 	_screen_edge = edge.clamp(Vector2.ZERO, Vector2.ONE * 0.5) if edge.is_finite() else Vector2.ZERO
 	_passthrough = passthrough
+
+func screen_feather_active() -> bool:
+	return _screen_edge.y > 0.0
 
 func screen_halo(peak: float) -> Dictionary:
 	var joined := peak > 0.0 and _screen_edge.y > 0.0
@@ -68,7 +74,7 @@ func screen_halo(peak: float) -> Dictionary:
 		layer.halo_alpha = peak if joined and overlay else 0.0
 		if overlay and (layer.alpha or not (layer.quality or layer.stereo)): return {}
 	if not joined: return {}
-	return {"edge": _screen_edge, "overlay": overlay}
+	return {"edge": _screen_edge, "overlay": overlay, "strength":_feather_strength}
 
 ## Against virtual scenery the projection's hole controls coverage. Over the camera it is
 ## already clear, so the Android producer must instead supply the page layer's own alpha.
@@ -77,9 +83,11 @@ func _apply_screen_style(size: Vector2) -> void:
 	var material: ShaderMaterial = hole.material_override
 	if layer is Layer:
 		layer.screen_edge = edge if _passthrough else Vector4.ZERO
+		layer.feather_strength = _feather_strength
 		if _passthrough: edge = Vector4.ZERO
 	if material == _edge_material and edge == _edge_applied: return
 	material.set_shader_parameter("screen_edge", edge)
+	material.set_shader_parameter("screen_feather_strength", _feather_strength)
 	_edge_material = material
 	_edge_applied = edge
 

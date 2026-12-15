@@ -7,12 +7,19 @@ signal added(id: String, fresh: bool)
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
-const EXTENSIONS := ["glb", "fbx", "unity3d", "assetbundle", "bundle", "ab", "vrcw", "omission"]
+const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
+const GAUSSIAN_EXTENSIONS := GaussianFile.EXTENSIONS
+## Scene-only gate. Gaussian viewing, file discovery and decorations remain available.
+const GAUSSIAN_SCENES := false
+const EXTENSIONS := ["glb", "fbx", "unity3d", "assetbundle", "bundle", "ab", "vrcw", "omission"] + (GAUSSIAN_EXTENSIONS if GAUSSIAN_SCENES else [])
 const MAX_ENTRIES := 256
 const MAX_BYTES := 768 * 1024 * 1024
 var directory := "user://scene_import"
 var platform: Object
 var entries := {}
+# Preserve disabled entries verbatim across edits to ordinary scenes. They are
+# not candidates for startup, selection, room visits, deletion or activation.
+var _hidden := {}
 var catalog_loaded := false
 var busy := false
 var error := ""
@@ -29,7 +36,10 @@ static func _extension(title: String, uri: String = "") -> String:
 	return extension
 
 static func supported(title: String, uri: String = "") -> bool:
-	return _extension(title, uri) in EXTENSIONS
+	return _extension(title, uri) in EXTENSIONS and (GAUSSIAN_SCENES or not is_gaussian("", uri))
+
+static func is_gaussian(title: String, uri: String = "") -> bool:
+	return _extension(title, uri) in GAUSSIAN_EXTENSIONS
 
 static func _local_path(uri: String) -> String:
 	var path := uri.trim_prefix("file://").uri_decode()
@@ -47,6 +57,7 @@ var visiting: Dictionary = {}
 var _own: Dictionary = {}
 
 func visit(id: String, entry: Dictionary, path: String) -> void:
+	if _hidden.has(id) or not supported(str(entry.get("file", "")), path): return
 	if not _own.has(id): _own[id] = entries[id].duplicate(true) if entries.has(id) else null
 	entries[id] = entry
 	visiting[id] = path
@@ -71,9 +82,10 @@ func end_visit() -> void:
 	_own.clear()
 	visiting.clear()
 
-func _saved_entries() -> Dictionary:
-	if _own.is_empty(): return entries
-	var saved := entries.duplicate()
+## Favourites and tags must keep references to hidden scenes too.
+func catalog_entries() -> Dictionary:
+	if _own.is_empty() and _hidden.is_empty(): return entries
+	var saved := entries.merged(_hidden)
 	for id in _own:
 		if _own[id] == null: saved.erase(id)
 		else: saved[id] = _own[id]
@@ -89,6 +101,7 @@ func thumbnail_path(id: String) -> String:
 
 func load_catalog() -> void:
 	entries.clear()
+	_hidden.clear()
 	catalog_loaded = false
 	var parser := JSON.new()
 	var file := FileAccess.open(directory.path_join("library.json"), FileAccess.READ)
@@ -100,10 +113,15 @@ func load_catalog() -> void:
 		var entry: Variant = saved[id]
 		# Only names this library could have written, and only files that are still there.
 		if not entry is Dictionary or not str(id).is_valid_hex_number() or str(entry.get("file", "")) != "%s.%s" % [id, str(entry.get("file", "")).get_extension()]: continue
+		if not GAUSSIAN_SCENES and is_gaussian(str(entry.file)):
+			_hidden[str(id)] = entry
+			continue
 		if not supported(str(entry.file)) or not FileAccess.file_exists(_sources().path_join(str(entry.file))): continue
 		entries[str(id)] = {"title": str(entry.get("title", "")).left(160), "name": str(entry.get("name", "")).left(255), "file": str(entry.file), "bytes": int(entry.get("bytes", 0)),
 			"added": int(entry.get("added", 0)), "summary": entry.get("summary", {}) if entry.get("summary") is Dictionary else {}}
-		if _entry_valid(entry.get("entry")): entries[str(id)]["entry"] = entry.entry
+		if _entry_valid(entry.get("entry")):
+			entries[str(id)]["entry"] = entry.entry
+			if entry.get("entry_grounded") == true: entries[str(id)]["entry_grounded"] = true
 		if entry.get("backdrop") is String and not str(entry.backdrop).is_empty(): entries[str(id)]["backdrop"] = str(entry.backdrop).left(64)
 		if (entry.get("size") is float or entry.get("size") is int) and is_finite(entry.size) and not is_equal_approx(clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y), 1.0):
 			entries[str(id)]["size"] = clampf(entry.size, SIZE_RANGE.x, SIZE_RANGE.y)
@@ -187,13 +205,19 @@ func entry_pose(id: String) -> int:
 	var saved: Variant = entries.get(id, {}).get("entry")
 	return maxi(0, int(saved[4])) if _entry_valid(saved) and saved.size() == 5 else 0
 
-func set_entry(id: String, place: Transform3D, posture: int = 0) -> bool:
+## Older scans and viewpoints saved in flight store the eyes. Keep the five
+## coordinates unchanged and mark only scans saved while standing on a floor.
+func entry_grounded(id: String) -> bool:
+	return entries.get(id, {}).get("entry_grounded") == true
+
+func set_entry(id: String, place: Transform3D, posture: int = 0, grounded: bool = false) -> bool:
 	if not entries.has(id) or not place.is_finite(): return false
-	var previous: Variant = entries[id].get("entry")
+	var previous: Dictionary = entries[id].duplicate()
 	entries[id]["entry"] = [place.origin.x, place.origin.y, place.origin.z, place.basis.get_euler().y, posture]
+	if grounded: entries[id]["entry_grounded"] = true
+	else: entries[id].erase("entry_grounded")
 	if save_catalog(): return true
-	if previous == null: entries[id].erase("entry")
-	else: entries[id]["entry"] = previous
+	entries[id] = previous
 	return false
 
 static func _screen_valid(value: Variant) -> bool:
@@ -227,7 +251,7 @@ func save_catalog() -> bool:
 	var partial := directory.path_join("library.json.partial")
 	var file := FileAccess.open(partial, FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify({"version": 1, "entries": _saved_entries()}))
+	file.store_string(JSON.stringify({"version": 1, "entries": catalog_entries()}))
 	file.close()
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(partial), ProjectSettings.globalize_path(directory.path_join("library.json"))) == OK
 
@@ -251,11 +275,18 @@ func progress() -> float:
 func add(uri: String, title: String, bytes: int = -1) -> bool:
 	if busy: return false
 	error = ""
-	for id in entries:
-		if bytes > 0 and int(entries[id].bytes) == bytes and str(entries[id].get("name", "")) == title:
-			added.emit(id, false)
-			return false
-	if not supported(title, uri): error = "Unsupported scene format"
+	if not supported(title, uri):
+		error = "Unsupported scene format"
+		changed.emit()
+		return false
+	# Two scans at the same point budget can have the same name and byte count.
+	var gaussian := is_gaussian(title, uri)
+	if not gaussian:
+		for id in entries:
+			if bytes > 0 and int(entries[id].bytes) == bytes and str(entries[id].get("name", "")) == title:
+				added.emit(id, false)
+				return false
+	if gaussian and bytes > GaussianFile.MAX_BYTES: error = "Model file too large"
 	elif entries.size() >= MAX_ENTRIES: error = "Scene library is full"
 	if not error.is_empty():
 		changed.emit()
@@ -282,13 +313,19 @@ func add(uri: String, title: String, bytes: int = -1) -> bool:
 		return false
 	busy = true
 	_thread = Thread.new()
-	_thread.start(_copy.bind(path))
+	if _thread.start(_copy.bind(path, _extension(title, uri))) != OK:
+		_thread = null
+		busy = false
+		error = "Scene import unavailable"
 	changed.emit()
-	return true
+	return busy
 
 ## Takes a file the app itself brought in (a gallery download, already whole and checked) by
 ## moving it into the library. `origin` names the gallery scene, so its card knows it is here.
-func adopt(path: String, title: String, origin: String) -> bool:
+func adopt(path: String, title: String, origin: String, sha256: String = "") -> bool:
+	if not supported(path) or (not GAUSSIAN_SCENES and is_gaussian(title)):
+		error = "Unsupported scene format"
+		return false
 	if busy or entries.size() >= MAX_ENTRIES:
 		error = "" if busy else "Scene library is full"
 		return false
@@ -297,7 +334,7 @@ func adopt(path: String, title: String, origin: String) -> bool:
 	_origin = origin
 	# A first scene of all may come from the gallery: the folder picked files land in is not there yet.
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_sources()))
-	_finish({"state": "ready", "path": path, "bytes": FileAccess.get_size(path)})
+	_finish({"state": "ready", "path": path, "bytes": FileAccess.get_size(path), "sha256": sha256})
 	_origin = ""
 	return error.is_empty()
 
@@ -316,21 +353,22 @@ func cancel() -> void:
 		busy = false
 		changed.emit()
 
-func _copy(path: String) -> Dictionary:
+func _copy(path: String, extension: String) -> Dictionary:
 	var input := FileAccess.open(path, FileAccess.READ)
 	if input == null or input.get_length() <= 0 or input.get_length() > MAX_BYTES: return {"state": "error", "error": "Scene import unavailable"}
+	if extension in GAUSSIAN_EXTENSIONS and input.get_length() > GaussianFile.MAX_BYTES: return {"state": "error", "error": "Model file too large"}
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_sources()))
-	var target := _sources().path_join("%d.%s" % [Time.get_ticks_usec(), path.get_extension().to_lower()])
+	var target := _sources().path_join("%d.%s" % [Time.get_ticks_usec(), extension])
 	var output := FileAccess.open(target, FileAccess.WRITE)
 	if output == null: return {"state": "error", "error": "Could not save scene"}
 	while input.get_position() < input.get_length():
-		output.store_buffer(input.get_buffer(mini(1024 * 1024, input.get_length() - input.get_position())))
-		if output.get_error() != OK:
+		var chunk := input.get_buffer(mini(1024 * 1024, input.get_length() - input.get_position()))
+		if chunk.is_empty() or not output.store_buffer(chunk):
 			output.close()
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(target))
 			return {"state": "error", "error": "Could not save scene"}
 	output.close()
-	return {"state": "ready", "path": ProjectSettings.globalize_path(target), "bytes": input.get_length()}
+	return GaussianFile.identify({"state": "ready", "path": ProjectSettings.globalize_path(target), "bytes": input.get_length()})
 
 func _process(_delta: float) -> void:
 	if _thread and not _thread.is_alive():
@@ -342,7 +380,12 @@ func _on_imported(id: int, payload: String) -> void:
 	if id != _request: return
 	_request = 0
 	var parser := JSON.new()
-	_finish(parser.data if parser.parse(payload) == OK and parser.data is Dictionary else {"state": "error"})
+	var result: Dictionary = parser.data if parser.parse(payload) == OK and parser.data is Dictionary else {"state": "error"}
+	if GAUSSIAN_SCENES and result.get("state") == "ready" and is_gaussian(str(result.get("path", ""))):
+		_thread = Thread.new()
+		if _thread.start(GaussianFile.identify.bind(result)) == OK: return
+		_thread = null
+	_finish(result)
 
 func _finish(result: Dictionary) -> void:
 	busy = false
@@ -353,7 +396,20 @@ func _finish(result: Dictionary) -> void:
 		changed.emit()
 		return
 	var saved := str(result.get("path", ""))
-	var id := Cache.key(saved, "source")
+	if not supported(saved):
+		error = "Unsupported scene format"
+		changed.emit()
+		return
+	var id := ""
+	if is_gaussian(saved):
+		if FileAccess.get_size(saved) > GaussianFile.MAX_BYTES:
+			DirAccess.remove_absolute(saved)
+			error = "Model file too large"
+			changed.emit()
+			return
+		id = GaussianFile.source_id(saved, str(result.get("sha256", "")))
+	else:
+		id = Cache.key(saved, "source")
 	if id.is_empty():
 		DirAccess.remove_absolute(saved)
 		error = "Could not save scene"
@@ -390,6 +446,10 @@ func note_summary(id: String, tier: String, info: Dictionary) -> void:
 	entries[id].summary[tier] = {"triangles": int(stats.get("triangles", 0)), "batches": int(stats.get("batches", 0)),
 		"texture_bytes": int(stats.get("texture_bytes", 0)), "culled": int(actions.get("meshes_culled", 0)),
 		"over_budget": info.get("over_budget", []), "source": str(info.get("source", ""))}
+	if stats.has("splats"):
+		entries[id].summary[tier]["splats"] = stats.splats
+		entries[id].summary[tier]["drawn"] = stats.drawn
+		entries[id].summary[tier]["floor_spawn"] = info.get("layout", {}).get("source") == "floor"
 	save_catalog()
 
 func rename(id: String, title: String) -> bool:
@@ -409,7 +469,8 @@ func remove(ids: Array) -> bool:
 	for id in ids:
 		if not entries.has(str(id)): continue
 		var path := source_path(str(id))
-		for tier in [Budget.LOW, Budget.HIGH]: Cache.remove(Cache.key(path, tier), directory)
+		if not is_gaussian(path):
+			for tier in [Budget.LOW, Budget.HIGH]: Cache.remove(Cache.key(path, tier), directory)
 		DirAccess.remove_absolute(path)
 		if FileAccess.file_exists(thumbnail_path(str(id))): DirAccess.remove_absolute(thumbnail_path(str(id)))
 		entries.erase(str(id))

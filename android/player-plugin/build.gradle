@@ -25,7 +25,10 @@ def assetBundles = narrationBundles.collect { [bundle: it, root: "../../models/n
 assetBundles += [[bundle: textManifest, root: "../../models/text-protection/${textManifest.id}"]]
 
 def listeningManifest = new groovy.json.JsonSlurper().parse(file('../../third_party/moonshine/model.json'))
-listeningManifest.models.each { language, bundle -> assetBundles += [[bundle: bundle, root: "../../models/listening/${language}"]] }
+// Keep Mandarin metadata for existing installations and subtitle cache identities.
+['ja', 'en'].each { language ->
+    assetBundles += [[bundle: listeningManifest.models[language], root: "../../models/listening/${language}"]]
+}
 def narrationModels = file("../../models/narration/${narrationManifest.id}")
 def playerAssets = layout.buildDirectory.dir('playerAssets')
 def validateLicenseCatalog = tasks.register('validateLicenseCatalog') {
@@ -212,6 +215,10 @@ if (!godotApi.isPresent() || !file(godotApi.get()).isFile()) {
 dependencies {
     // The exported Godot APK supplies this library. Never package a second engine.
     compileOnly files(godotApi.get())
+    // The export plugin resolves the actual runtime libraries for PICO only.
+    compileOnly 'com.pico.spatial.ml:securemr:6.3.4'
+    compileOnly 'com.pico.spatial.ml:readback:6.3.4'
+    compileOnly 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
     compileOnly files("../../app/godot/addons/quest_player/bin/cloudcore.aar")
     implementation 'androidx.media3:media3-exoplayer:1.11.1'
     implementation project(':web-browser')

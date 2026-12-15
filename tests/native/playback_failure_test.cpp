@@ -46,7 +46,7 @@ int main() {
     assert(published_failure("", "", true, "").reason == "video_output_failed");
     assert(published_failure("network_timeout", "reading", true, kSourceFrameLost).reason == "network_timeout");
     assert(published_failure("", "", false, kSourceFrameLost).reason.empty());
-    // MPV patch 0011's fixed text, and the cause it names when opening still fails (CFY77JG9).
+    // MPV patch 0011's fixed text, and the cause it names when opening still fails.
     assert(hls_loopback_log("Thru3D HLS loopback reference rebased to the playlist host"));
     assert(hls_loopback_log("Thru3D HLS loopback reference left on this device"));
     assert(!hls_loopback_log("Failed to open http://127.0.0.1:9978/proxy"));
@@ -56,5 +56,13 @@ int main() {
     assert(hls_loopback_failure(playback_end_failure(-13, {}), false).reason == "unknown");
     assert(hls_loopback_failure(playback_end_failure(-17, {}), true).reason == "unknown_format");
     assert(hls_loopback_failure(playback_end_failure(-13, decoder), true).reason == "decoder_failed");
-    std::cout << "Playback failure native checks passed: 36\n";
+    // A proxied source keeps its log lines. Only the proxy the user entered is replaced.
+    assert(proxied_mpv_log("ffmpeg/demuxer", "mov: missing PTS in stream 0", "http://192.168.1.100:7890") == "[ffmpeg/demuxer] mov: missing PTS in stream 0");
+    assert(proxied_mpv_log("curl", "Failed to connect to 192.168.1.100 port 7890", "http://192.168.1.100:7890") == "[curl] Failed to connect to <proxy> port 7890");
+    assert(proxied_mpv_log("cplayer", "Set property: http-proxy=http://Proxy.Home:7890", "http://proxy.home:7890") == "[cplayer] Set property: http-proxy=http://<proxy>");
+    assert(proxied_mpv_log("curl", "Could not resolve proxy: proxy.home", "http://proxy.home:7890") == "[curl] Could not resolve proxy: <proxy>");
+    assert(proxied_mpv_log("curl", "connect to fd00::abc port 7890 via [fd00::abc]:7890", "http://[fd00::abc]:7890") == "[curl] connect to <proxy> port 7890 via <proxy>");
+    assert(proxied_mpv_log("curl", "nas:7890 refused; nasal tone kept", "http://nas:7890") == "[curl] <proxy> refused; nasal tone kept");
+    assert(proxied_mpv_log("curl", "HTTP error 502", "") == "[curl] HTTP error 502");
+    std::cout << "Playback failure native checks passed\n";
 }

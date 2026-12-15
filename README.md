@@ -6,14 +6,21 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.19.19** (Android versionCode **168**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.20.0** (Android versionCode **170**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
+**Building from source?** Provide your own download sites for the scene gallery and optional Moonshine language packs. Online subtitle search needs a [subtitle relay](docs/LIVE_SUBTITLES.md). Diagnostic uploads are disabled by default.
+
 ## Features
 
+- Measure distances with the **Toolbox** spatial ruler. On compatible headsets, take spatial photos or capture a 2D 360° panorama (beta).
+- Draw in space with your hands or controllers. Pick a brush on your wrist, resize or rotate with both hands, save drafts and export GLB files. You can also place Gaussian splat models (SPLAT, SPZ, SOG and PLY) in a scene.
+- Find subtitles by title, season, episode and language, then use the downloaded files offline. [Live subtitles](docs/LIVE_SUBTITLES.md) can also transcribe speech locally with Moonshine or the optional 240 MB SenseVoice model.
+- [Copy local files](docs/LOCAL_FILE_MANAGEMENT.md) to SMB, WebDAV, 115 Open, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive or OneDrive. Create a destination folder as you copy.
+- In [Settings → Network](docs/MEDIA_SERVERS.md), check connection speed and set separate HTTP proxies for web browsing and playback. You can bypass local networks or specify direct connections. Restart the app to apply proxy changes. Cloud drive downloads use a separate connection.
 - Switch between **Grand**, **Scope** and **Studio** without interrupting playback. Pick a seat on the map in [Halls & seats](docs/EXPERIMENTAL_CINEMA.md). Each hall remembers your seat and screen settings. Tilt the view from 0° to 90° to watch sitting up, reclining or lying down.
-- Find a [Komga bookshelf](docs/MEDIA_SERVERS.md) on your local network, browse series and reading lists, and sync your place in comics, PDFs and EPUBs.
+- Find a [Komga bookshelf](docs/MEDIA_SERVERS.md) on your local network, browse series and reading lists, and sync your place in comics, PDFs and EPUBs. Choose comic or book mode.
 - Play common audio layouts up to 7.1 with reduced clipping on stereo downmix. The info panel shows both source channels and actual output. Videos can switch tracks if one is unsupported. Standalone playback includes `.opus`, `.mka`, `.ac3` and `.eac3` files.
 - In 3D video, show subtitles in both eyes or just one. On a flat 3D screen, adjust how far the subtitles appear in front of the picture (up to 60%, default 30%). Preview high-contrast text styles and a translucent black background against light and dark scenes.
 - Crop a picture-in-picture image by dragging any edge with the trigger or a pinch. Screenshots and recordings keep the crop. Choose **Restore full image** to undo it.
@@ -31,7 +38,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - On PICO Space Pro, switch between eye and hand pointing on the bottom bar for the current session. Pinch and move one hand toward or away from you to adjust screen distance, immersive depth or panel distance. Pinch with both hands to resize video. Use the white dot below movable panels and browser windows with hand tracking, head pointing or a mouse. See [input controls](docs/INPUT_AND_VIEWING.md).
 
 - Depth interpolation for video and web 2D-to-3D: Follow motion, Fit outlines, Blend (default), or Off. This improves depth alignment rather than creating extra video frames, with a processing cost. See [depth behavior and limits](docs/MODELS.md).
-- Network playback shows read speed, buffering and Wi-Fi information; Settings → General offers an internet speed-test page. Measurements distinguish source reads from local proxy reads where available. See [network diagnostics](docs/MEDIA_SERVERS.md).
+- During network playback, see read speed, buffering and Wi-Fi status. Where available, the player shows upstream and local proxy reads separately.
 
 - AI portrait passthrough defaults to a lightweight in-house model, **New (test)**. Switch back to **Standard** at any time. Video and web matting support CPU and GPU processing. Motion-aware mask interpolation is on by default. The adjustable limit goes up to 60 fps, with actual performance depending on the device and content. See [model requirements](docs/MODELS.md).
 - Media-server and password-based cloud sign-in forms can switch to the headset's system keyboard, including Chinese input, where available. See [account input](docs/MEDIA_SERVERS.md).
@@ -112,7 +119,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Configurable external keyboard/gamepad controls with head aiming, improved OpenXR rendering and QIYU controller support. See [input and viewing controls](docs/INPUT_AND_VIEWING.md).
 - Vulkan photo 3D with a dedicated depth graph and reusable photo depth maps. See [GPU/model scope](docs/MODELS.md).
 
-- Scene Gallery, six environment themes and optional screen mood light for flat video and browser pages. See [scenery](docs/SCENERY.md).
+- In [Scene settings](docs/SCENERY.md), let the picture extend beyond the screen or cast a soft glow around flat videos and web pages. Set a separate wrap angle from 0° to 180° for each effect.
 - Library quick access and browser bookmark thumbnails.
 - Thunder Cloud Drive (Beta) with original-quality playback for compatible media. Imported scenes can keep their own lights and remember a fixed screen position.
 
@@ -179,7 +186,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Emby/Jellyfin media-version selection with per-file progress and viewing settings.
 - AI portrait passthrough memory saver, plus explicit diagnostic-log export/temporary Wi-Fi sharing; see [runtime settings](docs/RUNTIME_SETTINGS.md).
 
-- Live subtitles from eligible video audio: on-device Chinese/English/Japanese recognition, optional online translation and bilingual display, with privacy-aware per-video cue reuse; see [scope and preparation delay](docs/LIVE_SUBTITLES.md).
+- SenseVoice supports Mandarin, Cantonese, Japanese, English and Korean. Moonshine includes English and Japanese, with optional Mandarin, German, Spanish and Arabic packs. Eligible videos support online translation, bilingual display and reuse of cached captions according to your privacy settings.
 
 - Local/cloud PDF and paired magazine/comic reading, including RTL and PiP paging; see [document scope](docs/PDF_READING.md).
 - Comic reading/translation: dwell speech, translated overlays and existing voices, with bounded OCR and 19 targets; [network/model limits](docs/COMIC_READING.md) apply.

@@ -135,7 +135,8 @@ func _fail(host, stage: String, reason: String = "Could not create 3D model") ->
 	host.changed.emit()
 
 ## .splat stores camera axes (right/down/forward), linear sigmas and WXYZ.
-## A stretched sample has a circular cross section and one long axis.
+## The colour padding tags stretched photos (+radial variance) and
+## surface scans (-tangent variance). Zero keeps the axis-aligned path.
 static func encode(core: Image, count: int, strength: float) -> PackedByteArray:
 	if not core or core.get_format() != Image.FORMAT_RGBAF or count < 1 or count > 300000 or not is_finite(strength) or strength <= 0: return PackedByteArray()
 	var src := core.get_data().to_float32_array()
@@ -151,7 +152,9 @@ static func encode(core: Image, count: int, strength: float) -> PackedByteArray:
 		out.encode_float(b+4, -src[a+1])
 		out.encode_float(b+8, -src[a+2] * strength)
 		var radial := src[a+15]
-		if radial > 0.0:
+		if radial < 0.0:
+			if not _encode_disc(src,a,out,b,strength): return PackedByteArray()
+		elif radial > 0.0:
 			# C = radial I + v v^T. The last column of C - radial I
 			# points along v. Flip Y/Z for SPLAT, then use the equivalent
 			# opposite direction so the quaternion is near the identity.
@@ -175,6 +178,47 @@ static func encode(core: Image, count: int, strength: float) -> PackedByteArray:
 		out[b+26] = clampi(roundi(src[a+14] * 255), 0, 255)
 		out[b+27] = clampi(roundi(src[a+10] * 255), 2, 255)
 	return out
+
+## For tangent variance t, normal variance s and unit normal n:
+## C = t I - (t-s) n n^T. Pick the largest diagonal of t I - C so the
+## column stays well conditioned even when the disc is exactly edge-on.
+static func _encode_disc(src: PackedFloat32Array, a: int, out: PackedByteArray, b: int, strength: float) -> bool:
+	var t := -src[a+15]
+	var s := src[a+4]+src[a+7]+src[a+9]-2.0*t
+	if not is_finite(s) or s <= 0.0: return false
+	var diag := Vector3(t-src[a+4], t-src[a+7], t-src[a+9])
+	var axis: Vector3
+	match diag.max_axis_index():
+		0: axis = Vector3(diag.x,-src[a+5],-src[a+6])
+		1: axis = Vector3(-src[a+5],diag.y,-src[a+8])
+		_: axis = Vector3(-src[a+6],-src[a+8],diag.z)
+	if not axis.is_finite(): return false
+	var normal := axis.normalized() * Vector3(1,-1,-1) if axis.length_squared()>0 else Vector3.BACK
+	if normal.z < 0.0: normal = -normal
+	var rotation := Quaternion(Vector3.BACK,normal)
+	var major := t
+	var minor := s
+	if strength != 1.0:
+		# Scaling camera depth breaks circular symmetry. Diagonalize only
+		# the plane spanned by the normal and Z; its perpendicular stays at t.
+		var h := Vector2(normal.x,normal.y).length()
+		var u := Vector3(normal.x,normal.y,0)/h if h>0 else Vector3.RIGHT
+		var xx := t-(t-s)*h*h
+		var zz := (t-(t-s)*normal.z*normal.z)*strength*strength
+		var xz := -(t-s)*h*normal.z*strength
+		var angle := 0.5*atan2(2.0*xz,xx-zz)
+		var z := Vector3.BACK
+		rotation = Basis(u*cos(angle)+z*sin(angle),z.cross(u),z*cos(angle)-u*sin(angle)).get_rotation_quaternion()
+		major = 0.5*(xx+zz+sqrt((xx-zz)*(xx-zz)+4.0*xz*xz))
+		minor = t*s*strength*strength/major
+	out.encode_float(b+12, sqrt(major))
+	out.encode_float(b+16, sqrt(t))
+	out.encode_float(b+20, sqrt(minor))
+	out[b+28] = clampi(roundi(rotation.w*128.0)+128,0,255)
+	out[b+29] = clampi(roundi(rotation.x*128.0)+128,0,255)
+	out[b+30] = clampi(roundi(rotation.y*128.0)+128,0,255)
+	out[b+31] = clampi(roundi(rotation.z*128.0)+128,0,255)
+	return true
 
 static func _detail_input(rgb: Image) -> PackedByteArray:
 	# get_region() can retain the mip chain at level zero. JNI expects exactly

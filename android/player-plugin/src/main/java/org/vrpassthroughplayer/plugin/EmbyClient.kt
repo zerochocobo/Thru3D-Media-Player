@@ -116,6 +116,62 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
         return JSONObject().put("latest", sections)
     }
+    /** Season-scoped, lightweight data for the detail page. Never run this on
+     * the critical path of fetching the selected episode itself. */
+    fun episodeGroup(request: JSONObject): JSONObject {
+        mediaRequire(account.provider == "emby", "Server query unsupported")
+        val series = mediaId(request.getString("series_id"))
+        val season = mediaId(request.getString("season_id"))
+        val page = request.getInt("page")
+        mediaRequire(page in 1..4000, "Invalid server request")
+        val first = (page - 1) * 25 + 1
+        val path = "Shows/$series/Episodes"
+        fun read(offset: Int, limit: Int, minimum: Int? = null): JSONObject {
+            val args = linkedMapOf<String, Any>(
+                "UserId" to user(), "SeasonId" to season, "StartIndex" to offset, "Limit" to limit,
+                "EnableTotalRecordCount" to true, "EnableImages" to false, "EnableUserData" to (limit > 1))
+            if (minimum != null) args["MinIndexNumber"] = minimum
+            val result = get(path, args)
+            mediaRequire(result.getJSONArray("Items").length() <= limit, "Server query unsupported")
+            return result
+        }
+        // Use the server's default episode order. Date/title/random ordering in
+        // the original library is unrelated to the episode number in a season.
+        val result = read(first - 1, 25)
+        val count = result.getInt("TotalRecordCount")
+        if (count <= 50) return JSONObject()
+        var rows = result.getJSONArray("Items").objects()
+        val last = when {
+            count == request.optInt("count") && request.optInt("last") > 0 -> request.getInt("last")
+            first - 1 + rows.size == count && rows.isNotEmpty() -> rows.last().getInt("IndexNumber")
+            else -> read(count - 1, 1).getJSONArray("Items").getJSONObject(0).getInt("IndexNumber")
+        }
+        mediaRequire(last in 51..99999 && first <= last, "Server query unsupported")
+        // Offsets differ from numbers when there are gaps. Re-anchor by the
+        // real number, leaving holes disabled rather than renumbering episodes.
+        if (rows.firstOrNull()?.optInt("IndexNumber") != first)
+            rows = read(0, 25, first).getJSONArray("Items").objects()
+        val entries = JSONArray()
+        val seen = mutableSetOf<Int>()
+        for (raw in rows) {
+            val number = raw.optInt("IndexNumber")
+            if (number !in first..minOf(first + 24, last) || raw.optString("Type") != "Episode" ||
+                raw.optString("SeasonId", season) != season || raw.optString("SeriesId", series) != series ||
+                raw.optBoolean("IsMissing") || raw.optBoolean("IsVirtualItem") || raw.optString("LocationType") == "Virtual") continue
+            if (!seen.add(number)) continue
+            val id = mediaId(raw.getString("Id"))
+            val progress = raw.optJSONObject("UserData")
+            entries.put(JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
+                .put("kind", "video").put("type", "Episode").put("episode_number", number)
+                .put("series_id", series).put("season_id", season).put("title", raw.optString("Name").take(256))
+                .put("watched", progress?.optBoolean("Played") == true)
+                .put("duration_ms", raw.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
+                .put("position_ms", (progress?.optLong("PlaybackPositionTicks") ?: 0L).coerceAtLeast(0) / 10000))
+        }
+        return JSONObject().put("episode_group", JSONObject().put("count", count).put("last", last)
+            .put("page", page).put("items", entries))
+    }
+
     private fun browseArgs(request: JSONObject): LinkedHashMap<String, Any> {
         val page = request.optInt("page", 1).coerceIn(1, 100000)
         val folders = request.optString("mode") == "folders" ||
@@ -335,6 +391,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             }
         }
         if (data.optString("SeriesName").isNotBlank()) result.put("series_title", data.optString("SeriesName").take(256))
+        if (account.provider == "emby" && data.optString("Type") == "Episode" && data.optInt("ParentIndexNumber", -1) != 0) {
+            val number = data.optInt("IndexNumber")
+            if (number in 1..99999) result.put("episode_number", number)
+        }
         val variants = JSONObject()
         for (type in listOf("Primary", "Thumb", "Backdrop")) {
             val tag = if (type == "Backdrop") data.optJSONArray("BackdropImageTags")?.optString(0).orEmpty() else tags.optString(type)

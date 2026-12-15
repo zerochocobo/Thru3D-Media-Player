@@ -403,7 +403,7 @@ func _style() -> String:
 		"picture": PaperPicture.absolute() if picture and PaperPicture.present() else "", "picture_strength": PICTURE_STRENGTH,
 		"spacing": SPACINGS[spacing], "paragraph": PARAGRAPHS[paragraph], "measure": MEASURES[measure],
 		"remaining": I18n.t("%d pages left in chapter"), "at": _restore, "komga_saved":_komga_saved,
-		"komga_web":_komga_web, "komga_back":_komga_back})
+		"komga_web":_komga_web, "komga_back":_komga_back, "komga_title":title if uri.begins_with("medialib://") else ""})
 
 func open(path: String, name: String) -> bool:
 	if not Methods.supports(platform, "book_open"): return false
@@ -768,7 +768,10 @@ func _want_window() -> void:
 func _on_page(id: int, index: int, path: String) -> void:
 	if id != session or not active or path.is_empty() or not _pending.is_empty():
 		if not path.is_empty() and Methods.supports(platform, "book_discard"): platform.book_discard(path)
-		if _pending.is_empty(): _wanted.erase(index)
+		if id == session and _pending.is_empty():
+			_wanted.erase(index)
+			if active and path.is_empty() and preload("res://scripts/pdf_pages.gd").komga(uri) and index in open_pages():
+				_tell("Book unavailable")
 		return
 	WorkerThreadPool.add_task(_decode.bind(id, _generation, index, path))
 
@@ -784,6 +787,7 @@ func _decoded(id: int, generation: int, index: int, path: String, image: Image) 
 	if image == null or image.is_empty(): return
 	_textures[index] = ImageTexture.create_from_image(image)
 	_show()
+	if preload("res://scripts/pdf_pages.gd").komga(uri) and index in open_pages(): _remember()
 
 func _process(delta: float) -> void:
 	_sync_layers()
@@ -895,8 +899,13 @@ func _drop() -> void:
 		model.sound(randf_range(1.0,1.1),-6.0)
 
 func _saved() -> String:
-	if _memory.has(uri): return str(_memory[uri])
-	return str(catalog.lookup(uri).get("book_at", "")) if catalog and catalog.has_method("lookup") else ""
+	# The comic viewer can have advanced the same book since our last in-memory position.
+	var shared := preload("res://scripts/pdf_pages.gd").komga(uri) or title.get_extension().to_lower() == "mobi" or preload("res://scripts/media_uri.gd").filename(uri).get_extension().to_lower() == "mobi"
+	if _memory.has(uri) and not shared: return str(_memory[uri])
+	if catalog and catalog.has_method("lookup") and Privacy.record_allowed(uri):
+		var saved := str(catalog.lookup(uri).get("book_at", ""))
+		if not saved.is_empty(): return saved
+	return str(_memory.get(uri, ""))
 
 ## The file was renamed: the open book and this run's reading place follow it.
 func relocate(old_uri: String, new_uri: String) -> void:
@@ -916,11 +925,15 @@ func _remember() -> void:
 	if not _unrecorded.is_empty() and uri == _unrecorded: return
 	var places: Array = info.get("at", [])
 	if count <= 0 or first_page() >= places.size(): return
+	# A slow or failed page fetch must not advance local or remote progress.
+	if preload("res://scripts/pdf_pages.gd").komga(uri) and not open_pages().all(func(i): return _textures.has(i)): return
 	var at := str(places[first_page()])
 	if uri.begins_with("medialib://") and _komga_place != at:
 		if not _komga_place.is_empty() and Privacy.cache_allowed(uri) and Methods.supports(platform,"komga_book_turn"):
 			var last_chapter := not _komga_web or int(info.get("komga_chapter",0)) == int(info.get("komga_count",1))-1
-			platform.komga_book_turn(session,at,last_chapter and not info.get("partial",false) and page >= count-1)
+			var finished: bool = last_chapter and not info.get("partial",false) and page >= count-1
+			var position := str(count if finished else first_page() + 1) if preload("res://scripts/pdf_pages.gd").komga(uri) else at
+			platform.komga_book_turn(session,position,finished)
 		_komga_place = at
 	_memory[uri] = at
 	_seconds[uri] = int(reading_seconds)
@@ -1136,7 +1149,8 @@ func set_reach_step(value: int) -> void:
 	if _placed: _place()
 
 func _release() -> void:
-	if session > 0 and is_instance_valid(platform) and Methods.supports(platform, "book_close"): platform.book_close(session)
+	var closing := session if session > 0 else _request
+	if closing > 0 and is_instance_valid(platform) and Methods.supports(platform, "book_close"): platform.book_close(closing)
 	session = 0; _request = 0; _textures.clear(); _wanted.clear(); _turn = {}; _queued = 0
 	model.turn(0.0); model.set_pages(null, null)
 

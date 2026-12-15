@@ -68,6 +68,7 @@ var _playing := false
 var viewing_brightness := "low"
 var _viewing_preview := false
 const FILM_UNIFORMS := ["film_left", "film_center", "film_right"]
+var screen_light := 1.0
 var film_light: Array = [Color.BLACK, Color.BLACK, Color.BLACK]
 var _light_mix := 1.0
 var _light_target := 1.0
@@ -840,6 +841,11 @@ func set_debug_shader_probe(value: int) -> void:
 	for entry in _light_materials:
 		if entry.material.shader != Description.FIXTURE_SHADER: entry.material.set_shader_parameter("debug_probe", value)
 
+## Keep the original sample so switching levels while paused never compounds the gain.
+func set_screen_light(strength: float) -> void:
+	screen_light = strength
+	_apply_film_light()
+
 ## Film colours (linear, normalised) for the left, centre and right screen strips.
 func set_film_light(colors: Array) -> void:
 	if colors.size() < 3: return
@@ -851,7 +857,7 @@ func _apply_film_light() -> void:
 		if entry.material.shader == Description.FIXTURE_SHADER: continue
 		for index in 3:
 			var color: Color = film_light[index]
-			entry.material.set_shader_parameter(FILM_UNIFORMS[index], Vector3(color.r, color.g, color.b))
+			entry.material.set_shader_parameter(FILM_UNIFORMS[index], Vector3(color.r, color.g, color.b) * screen_light)
 
 func _process(_delta: float) -> void:
 	if _projection != _projection_target:

@@ -30,6 +30,9 @@ const BOX := 42
 const LOCK := 43
 const KEEP := 50
 const EXPORT_SPLAT := 52
+const GAUSSIAN_PLACE := 53
+const GAUSSIAN_ENTER := 54
+const SceneLibrary := preload("res://scripts/scene_import/scene_import_library.gd")
 const EXIT := 51
 const SHELF_BACK := 60
 const TABS := 61
@@ -204,7 +207,7 @@ func _draw_bar(extra: float) -> void:
 		var saved: bool = _state.get("photo_saved", false)
 		_round(EXPORT_SPLAT, "check" if saved else "download", Vector2(WIDTH * 0.5 - 0.035 - PITCH - ROUND * 0.5, top - 0.065), ROUND,
 			not saved and not _state.get("photo_saving", false), saved, I18n.t("Save .splat to Downloads"))
-	elif not gaussian:
+	elif not _state.get("generated", false):
 		_round(KEEP, "star_filled" if kept else "star", Vector2(WIDTH * 0.5 - 0.035 - PITCH - ROUND * 0.5, top - 0.065), ROUND, not kept and not str(_state.get("id", "")).is_empty(), false,
 			I18n.t("In My items" if kept else "Add to My items"))
 	_round(EXIT, "close", Vector2(WIDTH * 0.5 - 0.035 - ROUND * 0.5, top - 0.065), ROUND, true, false, I18n.t("Close the model viewer"))
@@ -227,6 +230,11 @@ func _draw_bar(extra: float) -> void:
 	if not gaussian:
 		_round(CLAY, "clay", Vector2(look, y), ROUND, true, str(_state.get("display", "texture")) == "clay", I18n.t("Clay"))
 		_round(LIGHT, "light", Vector2(look + PITCH, y), ROUND, true, false, I18n.t("Turn the light"))
+	else:
+		var ready := bool(_state.get("gaussian_ready", false))
+		_round(GAUSSIAN_PLACE, "cube", Vector2(look if SceneLibrary.GAUSSIAN_SCENES else look + PITCH * .5, y), ROUND, ready, false, I18n.t("Place in this scene"))
+		if SceneLibrary.GAUSSIAN_SCENES:
+			_round(GAUSSIAN_ENTER, "entry_point", Vector2(look + PITCH, y), ROUND, ready, false, I18n.t("Enter as a scene"))
 	_divider(look + PITCH * 1.5, y)
 	var tools := look + PITCH * 2
 	_round(PERSON, "human", Vector2(tools, y), ROUND, true, _state.get("person", true), I18n.t("1.70 m person for scale"))
@@ -471,6 +479,9 @@ func _activate(target: int) -> void:
 		POSE_NAME_BACK: cancel_pose_name(); refresh()
 		POSE_CONFIRM: command.emit("pose_save", editor.finish("pose_name", pose_draft))
 		EXPORT_SPLAT: command.emit("save_splat", null)
+		GAUSSIAN_PLACE: command.emit("gaussian_place", null)
+		GAUSSIAN_ENTER:
+			if SceneLibrary.GAUSSIAN_SCENES: command.emit("gaussian_enter", null)
 		KEEP: command.emit("keep", null)
 		EXIT: command.emit("exit", null)
 		PREVIOUS:

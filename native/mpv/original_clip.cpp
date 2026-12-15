@@ -3,6 +3,7 @@
 #include "embedded_cover_core.h"
 #ifndef THRU3D_CAPTURE_HOST
 #include "video_thumbnail_core.h"
+#include "playback_proxy_jni.h"
 #include <android/bitmap.h>
 #include <android/sharedmem.h>
 #include <jni.h>
@@ -74,7 +75,7 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_frame(JNIEnv* env,jclass,
         { std::lock_guard<std::mutex> lock(jobs_mutex); auto found=jobs.find(id); if(found!=jobs.end())control=found->second; }
         if (!control) throw std::runtime_error("Could not capture source frame");
         control->deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-        auto decoded = quest::capture::source_frame(text(env,source),position,text(env,ca),*control);
+        auto decoded = quest::capture::source_frame(text(env,source),position,text(env,ca),*control,quest::playback_proxy(env,source));
         if (quest::capture::Control::interrupt(control.get())) throw std::runtime_error("Could not capture source frame");
         return render_bitmap(env, *decoded, decoded->width, decoded->height);
     } catch (const std::exception& failure) {
@@ -183,7 +184,7 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_cover(JNIEnv* env,jclass,
         std::shared_ptr<quest::capture::Control> control;
         {std::lock_guard<std::mutex> lock(jobs_mutex);auto found=jobs.find(id);if(found!=jobs.end())control=found->second;}
         if(!control)return env->NewByteArray(0);
-        const auto bytes=quest::capture::embedded_cover(text(env,source),text(env,ca),*control);
+        const auto bytes=quest::capture::embedded_cover(text(env,source),text(env,ca),*control,quest::playback_proxy(env,source));
         auto result=env->NewByteArray(bytes.size());
         if(result&&!bytes.empty())env->SetByteArrayRegion(result,0,bytes.size(),reinterpret_cast<const jbyte*>(bytes.data()));
         return result;
@@ -196,7 +197,8 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_exportToFd(JNIEnv* env,jc
     { std::lock_guard<std::mutex> lock(jobs_mutex); auto found=jobs.find(id); if (found!=jobs.end()) control=found->second; }
     if (!control) return env->NewStringUTF("{\"state\":\"error\",\"error\":\"Clip export cancelled\"}");
     std::string result;
-    try { result=quest::capture::clip(text(env,source),output,start,end,audio,text(env,extra_audio),text(env,ca),text(env,mode),*control); }
+    try { result=quest::capture::clip(text(env,source),output,start,end,audio,text(env,extra_audio),text(env,ca),text(env,mode),*control,
+        quest::playback_proxy(env,source),quest::playback_proxy(env,extra_audio)); }
     catch (...) { result="{\"state\":\"error\",\"error\":\"Clip export failed\"}"; }
     return env->NewStringUTF(result.c_str());
 }

@@ -61,7 +61,7 @@ internal class BilibiliDanmaku : AutoCloseable {
 
     private fun download(cid: String, segment: Int): ByteArray {
         val url = URL("https://api.bilibili.com/x/v2/dm/web/seg.so?type=1&oid=$cid&segment_index=$segment")
-        val connection = url.openConnection() as HttpURLConnection
+        val connection = NetworkProxy.browser.openConnection(url)
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 4000

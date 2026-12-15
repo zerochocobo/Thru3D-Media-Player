@@ -39,7 +39,7 @@ The CodeLibs JCIFS jar is staged by Gradle with unused HTTP/HTTPS NTLM adapters 
 
 - Comic translation protocol reference: plainheart/bing-translate-api, pinned revision and original MIT notice under `third_party/bing-translate-api`. Runtime sessions are excluded. Adapted Godot sky coordinates retain `third_party/player-licenses/godot-sky.txt`. OCR payloads stay separate; see `docs/COMIC_READING.md`.
 
-- Live subtitle recognition: Moonshine v0.1.5 source pin, C API header and full upstream LICENSE in `third_party/moonshine`; source runtime patch/preparation in `tools/moonshine` and `tools/environment`. Tiny Streaming zh/en/ja metadata only, no weights or runtime binaries. OkHttp 4.12.0 and Okio 3.6.0 retain Apache-2.0 and public-suffix notices. Provider vectors retain source/modification credits in `provider-icons/SOURCES.md`, GPL/AGPL/CC license texts and packaged notices; trademark rights remain separate.
+- Live subtitle recognition: Moonshine v0.1.5 source pin, C API header and full upstream LICENSE in `third_party/moonshine`; source runtime patch/preparation in `tools/moonshine` and `tools/environment`. Tiny Streaming en/ja/zh/de/es/ar metadata only, no weights or runtime binaries. OkHttp 4.12.0 and Okio 3.6.0 retain Apache-2.0 and public-suffix notices. Provider vectors retain source/modification credits in `provider-icons/SOURCES.md`, GPL/AGPL/CC license texts and packaged notices; trademark rights remain separate.
 
 - Japanese comic synthesis uses Kuromoji/IPADIC 0.9.0, with Apache-2.0, IPADIC notice, contributor credits and exact artifact/dictionary checksums retained in `kuromoji`. No compiled jar/dictionary binary is published. The additional manga detector is metadata-only; see [comic resource preparation](../docs/COMIC_READING.md).
 
@@ -75,7 +75,7 @@ DA360 Small code is MIT (Insta360 Research Team), weights Apache-2.0; see player
 
 ## Optional Debug co-watch dependencies
 
-Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.19.19 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).
+Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.20.0 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).
 
 ## Play For Dream OpenXR
 

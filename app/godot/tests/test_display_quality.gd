@@ -46,11 +46,12 @@ func _run() -> void:
 		and Quality.scale_hint(Quality.AUTO, Vector2i(2592, 2400)) == "×1.0 on Quest 2 / PICO Neo3 class GPUs, ×1.1 otherwise · 2851 × 2640 per eye"
 		and Quality.scale_hint(Quality.AUTO, Vector2i(1832, 1920), true) == "×1.0 on Quest 2 / PICO Neo3 class GPUs, ×1.1 otherwise · 1832 × 1920 per eye"
 		and Quality.scale_hint(Quality.AUTO, Vector2i(1440, 1440), false, true) == "×1.25 per axis on QIYU · 1800 × 1800 per eye",
-		"Render scale hints give this headset's per-eye size, not a fixed QIYU example (Space Pro UY78PK7T)")
+		"Render scale hints give this headset's per-eye size, not a fixed QIYU example (Space Pro)")
 	I18n.language = "zh"
 	check(Quality.scale_hint(4, Vector2i(2592, 2400)) == "像素 ×2.25 · 每眼 3888 × 3600 · GPU 负载最高", "Render scale hint is translated")
 	I18n.language = saved_language
-	for hint in Quality.SCALE_HINTS + [Quality.SCALE_SIZE_HINT]:
+	for hint in Quality.SCALE_HINTS + [Quality.SCALE_SIZE_HINT, "Dynamic resolution", Quality.DYNAMIC_RESOLUTION_INFO,
+			"Fixed foveated rendering", Quality.SCENE_FOVEATION_INFO]:
 		for language in ["zh", "zh_Hant", "ja"]:
 			check(I18n.translations.get(language, {}).has(hint), "Render scale hint translated (%s): %s" % [language, hint])
 	check(Quality.eye_buffer_base(null) == Vector2i.ZERO, "No XR session: no per-eye size")
@@ -122,10 +123,15 @@ func _run() -> void:
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "overlays")[0])
 	main.recent_menu._choose(main.recent_menu.rows.filter(func(row): return row.get("display_settings_group") == "rendering")[0])
 	var rows: Array = main.recent_menu.rows.filter(func(row): return row.has("key") and row.key not in ["watch_color", "scene_body_height"])
-	check(rows.map(func(row): return row.key) == ["color_theme", "alpha_keep_background", "hand_model", "playback_menu_depth", "display_quality", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "immersive_adjustment_gauges", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
+	check(rows.map(func(row): return row.key) == ["color_theme", "alpha_keep_background", "hand_model", "playback_menu_depth", "display_quality", "dynamic_resolution", "scene_foveation", "refresh_cap", "supersampling", "sharpness", "show_status_info", "show_fps", "immersive_adjustment_gauges", "stick_seek_overlay", "grid_media", "grid_in_3d_scenes"],
 		"Expanded groups show each setting in order")
 	var fields := {}
 	for row in rows: fields[row.key] = row
+	check(fields.dynamic_resolution.get("switch", false) and fields.dynamic_resolution.value and main.display.dynamic_resolution,
+		"Existing settings without the new key show an enabled dynamic resolution switch")
+	check(fields.scene_foveation.get("switch", false) and fields.scene_foveation.value and main.display.scene_foveation,
+		"Existing settings without a scene foveation choice default to On")
+	main.recent_menu._set_scroll(main.recent_menu.rows.find(fields.display_quality))
 	check(fields.display_quality.choices.size() == Quality.SCALES.size() + 1 and fields.display_quality.choices[0].value == Quality.AUTO
 		and fields.refresh_cap.value == Quality.DEFAULT_REFRESH_CAP
 		and fields.supersampling.choices.size() == 3 and fields.supersampling.value == 1
@@ -147,10 +153,23 @@ func _run() -> void:
 	var explained := 0
 	for button in main.recent_menu._buttons:
 		var tip := str(main.recent_menu._tips.get(button.target, ""))
-		if tip in [I18n.t(Quality.SCALE_INFO), I18n.t(Quality.REFRESH_INFO), I18n.t(Quality.SUPERSAMPLING_INFO), I18n.t(Quality.SHARPNESS_INFO)] and not button.enabled and button.get("hover_disabled", false): explained += 1
-	check(explained == 4, "Pointing at the render scale, refresh rate, supersampling and sharpness titles explains them without making the rows clickable")
+		if tip in [I18n.t(Quality.SCALE_INFO), I18n.t(Quality.DYNAMIC_RESOLUTION_INFO), I18n.t(Quality.SCENE_FOVEATION_INFO),
+				I18n.t(Quality.REFRESH_INFO), I18n.t(Quality.SUPERSAMPLING_INFO), I18n.t(Quality.SHARPNESS_INFO)] and not button.enabled and button.get("hover_disabled", false): explained += 1
+	check(explained == 6, "Pointing at rendering titles explains them without making the rows clickable")
 	check(fields.sharpness.choices.all(func(option): return not str(option.get("hint", "")).is_empty())
 		and main.recent_menu._tips.values().has(I18n.t(Quality.SHARPNESS_HINTS[2])), "Each sharpness choice has a technical hint")
+	var switches: Array = main.recent_menu.choices.targets.keys().filter(func(id):
+		return main.recent_menu.choices.targets[id].get("key") == "dynamic_resolution")
+	check(switches.size() == 1 and main.recent_menu.choices.action(switches[0]), "The dynamic resolution switch is clickable")
+	var persisted := ConfigFile.new()
+	check(not main.display.dynamic_resolution and not main._library_settings().dynamic_resolution and not main._library_settings().display_quality_pending
+		and persisted.load(path) == OK and not persisted.get_value("video", "dynamic_resolution", true), "Off applies immediately and saves without a restart")
+	check(main.display.scene_foveation, "Switching off dynamic resolution leaves scene foveation enabled")
+	var foveation_targets: Array = main.recent_menu.choices.targets.keys().filter(func(id):
+		return main.recent_menu.choices.targets[id].get("key") == "scene_foveation")
+	check(foveation_targets.size() == 1 and main.recent_menu.choices.action(foveation_targets[0]), "The scene foveation switch is clickable")
+	check(not main.display.scene_foveation and not main._library_settings().scene_foveation and not main._library_settings().display_quality_pending
+		and persisted.load(path) == OK and not persisted.get_value("video", "scene_foveation", true), "Scene foveation applies and saves without a restart")
 	main._on_setting_changed("display_quality",2)
 	main._on_setting_changed("sharpness",0.6)
 	main._on_setting_changed("supersampling", 0)
@@ -200,6 +219,14 @@ func _run() -> void:
 	root.add_child(main)
 	check(not main._library_settings().depth_full_size and not main._menu_state().depth_full_size, "Turning off full 4K survives restart on another 4K-capable GPU")
 	check(main.display.render_scale == 1.25, "Restart applies saved quality globally")
+	check(not main.display.dynamic_resolution and not main._library_settings().dynamic_resolution, "Off survives restart and a render scale change")
+	main._on_setting_changed("dynamic_resolution", true)
+	check(main.display.dynamic_resolution and persisted.load(path) == OK and persisted.get_value("video", "dynamic_resolution", false),
+		"Turning dynamic resolution back on applies and saves")
+	check(not main.display.scene_foveation and not main._library_settings().scene_foveation, "Scene foveation Off survives restart and changes to dynamic resolution")
+	main._on_setting_changed("scene_foveation", true)
+	check(main.display.scene_foveation and persisted.load(path) == OK and persisted.get_value("video", "scene_foveation", false),
+		"Turning scene foveation back on applies and saves")
 	check(main.wrist_watch.color_choice == "white", "Restart restores the last watch color selected")
 	main._on_setting_changed("watch_color", "unknown")
 	check(main.wrist_watch.color_choice == "mint" and main._library_settings().watch_color == "mint", "Unknown color falls back consistently")

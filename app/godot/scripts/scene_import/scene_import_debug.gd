@@ -27,6 +27,8 @@ func run(host: Node, command: Dictionary) -> void:
 			_gallery(label, command)
 		"prop":
 			_prop(label, command)
+		"gaussian_prop":
+			if not _busy: _gaussian_prop(label, command)
 		"look":
 			if _root: Unity.set_look(_root, float(command.get("exposure", 1.0)), float(command.get("bake", 1.0)))
 			_report(label, {"look": _root != null})
@@ -204,6 +206,32 @@ func _prop(label: String, command: Dictionary) -> void:
 	state["scene"] = str(scenes.active_id) if scenes else ""
 	_report(label, state)
 
+## Exercise the device renderer without touching the viewer's saved room or its props.
+func _gaussian_prop(label: String, command: Dictionary) -> void:
+	_busy = true
+	var props := Props.new()
+	_host.add_child(props)
+	props.setup(_host)
+	var camera: Node3D = _host.xr_camera
+	props.head_source = func() -> Transform3D: return camera.global_transform
+	var started := Time.get_ticks_msec()
+	props.add(str(command.get("path", "")), _host.scene_decor.tier(), camera.global_transform, "", "gaussian")
+	while props.busy: await get_tree().process_frame
+	var state := {"error": props.error, "load_ms": Time.get_ticks_msec() - started, "drawn": props.splats()}
+	if not props.items.is_empty():
+		state["splats"] = props.items[0].splats
+		state["ready"] = await _sorted(props.items[0].gaussian)
+	props.queue_free()
+	_busy = false
+	_report(label, state)
+
+func _sorted(visual: MultiMeshInstance3D) -> bool:
+	for frame in 120:
+		if not is_instance_valid(visual): return false
+		if visual.multimesh and visual.multimesh.visible_instance_count != 0: return true
+		await get_tree().process_frame
+	return false
+
 func _clear() -> void:
 	if _root:
 		_root.queue_free()
@@ -263,14 +291,15 @@ func _loaded(result: Dictionary, label: String, tier: String, started: int) -> v
 	var head := (_host.xr_camera as Node3D).global_transform
 	var ahead := -head.basis.z
 	ahead.y = 0.0
-	var facing := Transform3D(Basis.looking_at(ahead.normalized()) if ahead.length() > 0.2 else Basis.IDENTITY, Vector3(head.origin.x, origin.origin.y, head.origin.z))
+	var eye := head.origin if info.get("source") == "gaussian" else Vector3(head.origin.x, origin.origin.y, head.origin.z)
+	var facing := Transform3D(Basis.looking_at(ahead.normalized()) if ahead.length() > 0.2 else Basis.IDENTITY, eye)
 	_root.transform = facing * (info.layout.spawn as Transform3D).orthonormalized().affine_inverse()
 	_host.add_child(_root)
 	if info.get("sky") is Sky: _host.display.set_scenery(info.sky, 0.0)
 	for frame in 3: await get_tree().process_frame
 	var probe := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	var stats: Dictionary = info.stats
-	_report(label, {"tier": tier, "cached": result.cached, "source": info.get("source", ""), "load_ms": load_ms,
+	var report := {"tier": tier, "cached": result.cached, "source": info.get("source", ""), "load_ms": load_ms,
 		"attach_ms": Time.get_ticks_msec() - attach, "meshes": stats.meshes, "triangles": stats.triangles, "batches": stats.batches,
 		"texture_bytes": stats.texture_bytes, "textures": stats.textures, "largest_texture": stats.largest_texture,
 		"actions": info.actions, "over_budget": info.over_budget, "layout": info.layout.source, "warnings": info.get("warnings", []),
@@ -278,7 +307,10 @@ func _loaded(result: Dictionary, label: String, tier: String, started: int) -> v
 		"texture_memory": Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED),
 		"static_memory": OS.get_static_memory_usage(),
 		# Whether decoded glTF textures could be GPU-compressed on this device at import time.
-		"etc2_compress": error_string(probe.compress(Image.COMPRESS_ETC2))})
+		"etc2_compress": error_string(probe.compress(Image.COMPRESS_ETC2))}
+	if stats.has("splats") and is_instance_valid(_root):
+		report.merge({"splats": stats.splats, "drawn": stats.drawn, "ready": await _sorted(_root.get_node("Splats"))})
+	_report(label, report)
 
 func _report(label: String, report: Dictionary) -> void:
 	report.label = label

@@ -102,7 +102,7 @@ class MockDisplay extends "res://scripts/xr_display.gd":
 	func supports_passthrough() -> bool: return true
 	func set_keep_scenery(v: bool) -> void: keep_scenery = v
 	func set_passthrough(v: bool) -> bool: requested_passthrough = v; applied_passthrough = v; return true
-	func set_scenery(_sky: Sky, _yaw: float = 0.0, _backdrop: ShaderMaterial = null) -> void: pass
+	func set_scenery(_sky: Sky, _yaw: float = 0.0, _backdrop: ShaderMaterial = null, _plain_color: Color = FALLBACK_COLOR) -> void: pass
 
 class VaultMock extends RefCounted:
 	func favorites_vault_save(_path: String, _data: String) -> bool: return true

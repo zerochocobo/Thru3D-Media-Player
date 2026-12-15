@@ -5,9 +5,10 @@ package org.vrpassthroughplayer.plugin
 internal object ListeningWorkGate {
     val lock=Any()
     @Volatile var delegatedMedia=""
+    @Volatile var delegatedBackend=ListeningModels.BUILTIN
     @Volatile var delegatedLanguage=""
     @Volatile var delegatedTrack=-1
     @Volatile var delegatedPlaylist=-1
-    fun delegated(media: String,language: String,track: Int,playlist: Int)=media.isNotEmpty() &&
+    fun delegated(media: String,language: String,track: Int,playlist: Int,backend: String=ListeningModels.BUILTIN)=backend==delegatedBackend && media.isNotEmpty() &&
         delegatedMedia==media && delegatedLanguage==language && delegatedTrack==track && delegatedPlaylist==playlist
 }

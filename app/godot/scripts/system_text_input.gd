@@ -2,12 +2,13 @@ extends RefCounted
 const ChineseInput := preload("res://scripts/chinese_input.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
-const CUSTOM_CONTEXTS := ["cloud_search", "media_server_search", "web_library_search", "web_library_title", "subtitle_filter",
-	"voice-name", "background_name", "scene_tag", "file_rename", "playlist_name", "pose_name", "smb_name", "smb_user", "account_name", "account_username", "archive_password"]
-const OPENXR_CUSTOM_CONTEXTS := ["smb_user", "file_rename", "playlist_name", "scene_tag", "pose_name"]
+const CUSTOM_CONTEXTS := ["cloud_search", "media_server_search", "web_library_search", "web_library_title", "subtitle_filter", "subtitle_search",
+	"voice-name", "background_name", "scene_tag", "file_rename", "copy_folder", "playlist_name", "pose_name", "smb_name", "smb_user", "account_name", "account_username", "archive_password"]
+const OPENXR_CUSTOM_CONTEXTS := ["smb_user", "file_rename", "copy_folder", "playlist_name", "scene_tag", "pose_name", "subtitle_search"]
 const LATIN_CONTEXTS := ["smb_user", "account_username", "archive_password"]
 ## Addresses start in Latin wherever the in-app keyboard edits them.
-const ADDRESS_CONTEXTS := ["web_browser", "web_home", "web_video", "web_library_url", "smb_host", "dlna_host", "dlna_port", "account_base"]
+const ADDRESS_CONTEXTS := ["web_browser", "web_home", "web_video", "web_library_url", "smb_host", "dlna_host", "dlna_port", "account_base",
+	"proxy_browser_host", "proxy_browser_port", "proxy_playback_host", "proxy_playback_port", "proxy_bypass_hosts"]
 ## A standard engine editor supplies Unicode, selection and IME composition.
 ## Android's engine bridge opens the installed system keyboard; OpenXR has no
 ## portable keyboard API. The 3D menu displays the draft, not another key layout.

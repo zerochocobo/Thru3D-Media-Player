@@ -78,10 +78,11 @@ struct Input {
         }
     }
     int64_t origin() const { return ctx->start_time == AV_NOPTS_VALUE ? 0 : ctx->start_time; }
-    void open(const std::string& path, const std::string& ca, Control& control) {
+    void open(const std::string& path, const std::string& ca, Control& control, const std::string& proxy = {}) {
         ctx = avformat_alloc_context(); if (!ctx) throw std::bad_alloc();
         ctx->interrupt_callback = {Control::interrupt, &control};
         AVDictionary* options = nullptr;
+        if (!proxy.empty()) av_dict_set(&options, "http_proxy", proxy.c_str(), 0);
         av_dict_set(&options, "tls_verify", "1", 0);
         if (!ca.empty()) av_dict_set(&options, "ca_file", ca.c_str(), 0);
         av_dict_set(&options, "rw_timeout", "15000000", 0);
@@ -144,17 +145,18 @@ inline Packet packet() { return {av_packet_alloc(), [](AVPacket* p) { av_packet_
 
 inline std::string clip(const std::string& path, int output_fd, int64_t start, int64_t end,
                         int selected_audio, const std::string& audio_path, const std::string& ca,
-                        const std::string& mode, Control& control) {
+                        const std::string& mode, Control& control,
+                        const std::string& proxy = {}, const std::string& audio_proxy = {}) {
     const char* stage = "input";
     try {
         if (start < 0 || end <= start) throw std::runtime_error("Recording is empty");
         Input input, extra;
-        input.open(path, ca, control);
+        input.open(path, ca, control, proxy);
         const int video = av_find_best_stream(input.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0); check(video);
         Input* audio_source = &input;
         int audio = selected_audio;
         if (!audio_path.empty()) {
-            extra.open(audio_path, ca, control); audio_source = &extra;
+            extra.open(audio_path, ca, control, audio_proxy); audio_source = &extra;
             audio = av_find_best_stream(extra.ctx, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0); check(audio);
         } else if (audio == -2) {
             audio = av_find_best_stream(input.ctx, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);

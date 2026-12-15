@@ -1,0 +1,192 @@
+extends "res://tests/test_live_interpretation.gd"
+const Library := preload("res://scripts/library_menu.gd")
+const Tasks := preload("res://scripts/subtitle_tasks.gd")
+const Model := preload("res://scripts/listening_model.gd")
+
+class StandIn extends Model:
+	var ready_to_use := false
+	func installed() -> bool: return ready_to_use
+	func remove() -> bool:
+		ready_to_use = false
+		return true
+
+class Store extends RefCounted:
+	var writes := []
+	func subtitle_translation_store(json: String) -> bool:
+		writes.append(JSON.parse_string(json))
+		return true
+
+class Film extends Video:
+	var listening: RefCounted
+	var local_uri := "file:///example.mp4"
+
+func run() -> void:
+	var cn := Model.download_sites("zh_CN", "standard")
+	var mainland := Model.MAINLAND.map(func(site): return [site[0], 80, false, "/models/"])
+	var world := Model.download_sites("en_US", "standard")
+	check(cn == Model.download_sites("en_US", "pico_cn_store"), "China store and device locale share one CDN policy")
+	check(world.all(func(site): return site[2] and site[1] == 443), "R2 and upstream retain HTTPS")
+	check(cn.filter(func(site): return not site[2]) == mainland, "Only the shared mainland CDN can use HTTP")
+	check(cn.all(func(site): return not str(site[0]).contains("aliyuncs.com")), "Never bypass the CDN to access OSS")
+	check(cn == mainland + world, "Both models use the same mainland CDN with global fallback")
+	var mirrors: Array = Model.WORLD
+	if not mirrors.is_empty():
+		check(world[0] == [mirrors[0][0],443,true,"/models/"], "International downloads use the R2 custom domain")
+	check(world.back()[0] == "huggingface.co", "Pinned upstream remains available")
+	var video := Film.new()
+	root.add_child(video)
+	var item := Listening.new(video)
+	video.listening = item
+	var model := StandIn.new("user://test_unused")
+	video.add_child(model)
+	item.model = model
+	var settings := ConfigFile.new()
+	settings.set_value(Listening.SECTION, "source", "en")
+	item.load_settings(settings)
+	check(item.source == "en" and item.backend() == "moonshine", "Upgrade preserves the existing original language")
+	check(not item.set_option("listening_source", "auto"), "Built-in rejects automatic recognition")
+	var menu := Menu.new()
+	menu.state_provider = func():
+		return {"has_video":true, "title":"Film", "duration_ms":240000, "subtitle_options":[], "subtitle_track":0}.merged(item.snapshot())
+	menu.setting_requested.connect(func(key, value): item.set_option(key, value))
+	root.add_child(menu)
+	menu.toggle()
+	menu.set_process(false)
+	menu._subtitle_open = true
+	menu.refresh()
+	menu._activate(menu.SUBTITLE_LISTENING)
+	var locale_before := Listening.I18n.choice
+	for locale in ["zh", "zh_Hant", "en", "ja"]:
+		Listening.I18n.use(locale)
+		menu.refresh()
+		var tip := ""
+		for key in menu.choices.targets:
+			if str(menu.choices.targets[key].get("value", "")) == "sensevoice":
+				tip = str(menu._tips.get(key, ""))
+		var labels := Listening.languages("sensevoice")
+		check(tip.contains("240 MB") and not tip.contains(Listening.I18n.t("Detect language")) and labels.all(func(option): return tip.contains(Listening.I18n.t(option.label))), "Player tooltip lists the five explicit SenseVoice languages in " + locale)
+		var builtin_tip := Listening.model_hint("moonshine")
+		check(not builtin_tip.contains(Listening.I18n.t("Korean")) and not builtin_tip.contains(Listening.I18n.t("Cantonese")), "Built-in tooltip excludes optional languages in " + locale)
+	Listening.I18n.use(locale_before)
+	menu.refresh()
+	check(choose(menu, "listening_model", "sensevoice") and not model.busy() and item._action == "confirm", "First click only asks about the download")
+	menu.refresh()
+	check(choose(menu, "listening_model", "install") and model.busy(), "Explicit consent queues the model")
+	menu.refresh()
+	check(choose(menu, "listening_model", "stop") and item.poll_download() and not model.busy(), "Cancel an unstarted download")
+	check(item.backend() == "moonshine" and not item.enabled, "Cancel keeps the active model and switch")
+	model.ready_to_use = true
+	item.report = {"cues":[{"text":"old"}], "cache_complete":true}
+	item.translator.cache["old"] = {"text":"old"}
+	menu.refresh()
+	check(choose(menu, "listening_model", "sensevoice") and item.source == "en", "First selection inherits the current compatible language")
+	check(item.report.is_empty() and item.translator.cache.is_empty(), "Switch immediately drops the old cue and translation")
+	menu.refresh()
+	check(choose(menu, "listening_source", "yue") and item.source == "yue", "Ray selects Cantonese")
+	var tasks := Tasks.new(video)
+	var library := Library.new()
+	var rows := library._subtitle_group_rows({"subtitle_defaults":tasks.snapshot()}, "listening")
+	check(rows[0].choices[1].hint == Listening.model_hint("sensevoice"), "Settings use the same language tooltip after install")
+	check(rows[0].key == "listening_model" and rows[1].choices.map(func(row): return row.value) == ["ja", "zh", "en", "ko", "yue"], "Settings mirror player languages")
+	check(not item.set_option("listening_source","auto") and not item.set_option("listening_source","fr") and item.source == "yue", "Invalid selections preserve the last explicit language")
+	item.save(settings)
+	settings.set_value(Listening.SECTION, "sense_source", "auto")
+	item.load_settings(settings)
+	check(item.source == "en" and settings.get_value(Listening.SECTION, "sense_source") == "en", "Legacy detection inherits the saved built-in language")
+	menu.refresh()
+	check(choose(menu, "listening_source", "ko"), "Ray selects Korean")
+	item.save(settings)
+	item.load_settings(settings)
+	check(item.source == "ko" and item.backend() == "sensevoice", "Settings preserve source per model")
+	check(item.set_option("listening_enabled",true), "Start recognition")
+	video.platform.report = {"backend":"moonshine", "language":"en", "cues":[{"text":"stale"}]}
+	item.tick()
+	check(item.report.is_empty() and video.platform.configurations.back().backend == "sensevoice", "Late reports from the old model are ignored")
+	video.platform.report = {"backend":"sensevoice", "language":"ko", "request":item._request-1, "cues":[{"text":"old"}]}
+	item._poll_at = 0
+	item.tick()
+	check(item.report.is_empty(), "An old request is ignored even after returning to the same model")
+	# Existing jobs with language tags must still translate correctly.
+	item.source = "auto"
+	var mixed := [{"start":0,"end":1,"text":"同","language":"ja","translation":"A"},
+		{"start":1,"end":2,"text":"同","language":"yue","translation":"B"},
+		{"start":2,"end":3,"text":"同","language":"zh"}]
+	item.report = {"state":"ready", "cues":mixed}
+	item.target = "zh-Hans"
+	Tasks.seed(mixed,item.translator,item.source,item.target)
+	item.translator.observe_sentences(mixed,item.source,item.target)
+	check(item.translator.entries.size() == 2 and item.translator.entries[1].source == "yue", "Per-cue language reaches the provider")
+	check(item.text_at(0.5) == "A\n同" and item.text_at(1.5) == "B\n同", "Identical writing in two languages keeps independent translations")
+	check(item.text_at(2.5) == "同" and item.translation_at(2.5) == 1 and item._due_untranslated(mixed).is_empty(), "Same-language cues need no translation")
+	var store := Store.new()
+	var sent := {}
+	for cue in mixed: cue.erase("translation")
+	for i in 2: Tasks.store(store, {"cache_key":"k","cache_instance":7}, mixed, item.translator, sent)
+	check(store.writes.size() == 1 and store.writes[0].rows.map(func(row): return row.language) == ["ja","yue"], "Persist both language tags, with no duplicate or same-target writes")
+	item.source = "ko"
+	video.cast_token = 10
+	check(item.backend() == "moonshine" and item.source == "en" and not item.model_state().listening_model_available, "Casting uses only the verified built-in path")
+	check(not item.set_option("listening_model","sensevoice"), "Cannot enable the optional model on a cast")
+	video.cast_token = 0
+	check(item.source == "ko" and item.backend() == "sensevoice", "Cast did not overwrite preference")
+	tasks.report = {"jobs":[{"state":"queued", "media":Memory.key_for(video.local_uri),"language":"en","target":"","backend":"sensevoice"}]}
+	item.set_option("listening_model","moonshine")
+	check(tasks.sense_in_use() and tasks.snapshot().subtitle_task.is_empty(), "Background work from another backend stays separate")
+	tasks.report = {}
+	rows = library._subtitle_group_rows({"subtitle_defaults":tasks.snapshot()}, "listening")
+	check(rows.any(func(row): return row.get("setting",[]) == ["listening_model","remove"]), "Settings can remove an unused model")
+	check(item.set_option("listening_model","remove") and model.installed() and item.set_option("listening_model","erase") and not model.installed(), "Remove needs confirmation")
+	item.set_option("listening_model","sensevoice")
+	item.set_option("listening_model","install")
+	model.cancel(Model.ID)
+	item.set_option("listening_enabled",false)
+	var folder := ProjectSettings.globalize_path("res://../../build/output/listening-model/" + str(Time.get_ticks_usec()))
+	DirAccess.make_dir_recursive_absolute(folder)
+	item.memory = Memory.new(folder)
+	var other := "file:///other.mp4"
+	item.reset_source(video.local_uri)
+	item.set_option("listening_enabled",true)
+	item.save(settings)
+	item.reset_source(other)
+	check(not item.enabled and item.backend() == "moonshine", "Changing films keeps the previous model until both files are ready")
+	model.ready_to_use = true
+	model.states[Model.ID] = {"state":Model.READY}
+	check(item.poll_download() and item.backend() == "sensevoice" and not item.enabled, "A confirmed download follows the user across films without enabling recognition")
+	item.save(settings, false)
+	check(item.memory.lookup(other).is_empty(), "Completing the download leaves the new film untouched")
+	var path := folder.path_join("settings.cfg")
+	check(settings.save(path) == OK, "Global settings saved")
+	var reloaded := ConfigFile.new()
+	var fresh := Listening.new(video)
+	fresh.model = model
+	fresh.memory = Memory.new(folder)
+	fresh.memory.load_saved()
+	check(reloaded.load(path) == OK, "Global settings restored")
+	fresh.load_settings(reloaded)
+	fresh.reset_source(video.local_uri)
+	check(fresh.enabled and fresh.backend() == "sensevoice" and fresh.source == "ko", "Remembered activation cannot restore an old model")
+	fresh.set_option("listening_model","moonshine")
+	fresh.save(reloaded, false)
+	fresh.reset_source(other)
+	check(not fresh.enabled and fresh.backend() == "moonshine" and fresh.source == "en", "The other film uses the global model with its own switch")
+	item.set_option("listening_model", "moonshine")
+	model.ready_to_use = false
+	item.set_option("listening_model", "sensevoice")
+	item.set_option("listening_model", "install")
+	model.cancel(Model.ID)
+	model.ready_to_use = true
+	model.states[Model.ID] = {"state": Model.READY}
+	video.cast_token = 11
+	item.reset_source("https://example.invalid/cast")
+	item.report = {"state":"ready"}
+	check(item.poll_download() and item.backend() == "moonshine" and item.report.get("state") == "ready", "A download ending mid-cast does not disturb its reader")
+	item.save(settings, false)
+	check(settings.get_value(Listening.SECTION, "model") == "sensevoice", "Saving while casting persists the global preference")
+	video.cast_token = 0
+	item.reset_source(other)
+	check(item.backend() == "sensevoice" and not item.enabled, "The cast override ends with the session")
+	library.free()
+	menu.free()
+	video.free()
+	print("Listening model: %d checks, %d failures" % [checks, failures.size()])
+	quit(0 if failures.is_empty() else 1)

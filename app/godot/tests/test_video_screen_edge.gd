@@ -49,6 +49,14 @@ func run() -> void:
 			check(absf(vertical - smoothstep(0, 32, (i + 0.5) * maxf(1, 1.0 / aspect))) < 0.005, "Vertical gradient")
 			check(horizontal == image.get_pixel(511 - i, 256).a and vertical == image.get_pixel(256, 511 - i).a, "Mirror symmetry")
 	var corners := Mask.create(1.0, Vector2(0.08, 0))
+	var last_mid := 1.
+	for strength in [.05, .25, .65, .95, 1.]:
+		var mid := Mask._feather(.075, .15, 0., strength)
+		check(mid < last_mid and mid >= .5, "Strength changes the fade profile")
+		last_mid = mid
+		for peak in [0., .96]:
+			check(Mask._feather(0., .15, peak, strength) == 0. and Mask._feather(.15, .15, peak, strength) == 1.,
+				"Both ends of the fade remain continuous")
 	check(corners.get_pixel(1, 1).a == 0.0 and corners.get_pixel(1, 256).a == 1.0, "Rounding alone preserves the straight edge")
 	var origin := XROrigin3D.new()
 	root.add_child(origin)

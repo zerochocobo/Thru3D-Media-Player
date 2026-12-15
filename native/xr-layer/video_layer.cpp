@@ -33,7 +33,9 @@
 #include "layer_layout.h"
 #include "pip_feather_shader.h"
 #include "layer_extensions.h"
+#include "pico_camera.h"
 #include "pip_shader_sources.h"
+#include "draw_strips.h"
 #include "picture_glsl.h"
 #include "layer_copy.h"
 #include "anime4k.h"
@@ -316,6 +318,7 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_bind(JNIEnv* env, jclass, j
         state.session = new_session;
         state.space = reinterpret_cast<XrSpace>(static_cast<uintptr_t>(space));
         state.get_proc = reinterpret_cast<PFN_xrGetInstanceProcAddr>(static_cast<uintptr_t>(get_proc));
+        thru3d_camera_bind(state.instance, state.session, state.get_proc);
         // Kept even when the lookups below fail: QIYU passthrough needs only these handles, and the
         // QIYU factory runtime has no Android-surface swapchains.
         state.logged_layout = {};
@@ -1796,22 +1799,6 @@ bool ensure_pass(GLuint& texture, GLuint& framebuffer, int& held_width, int& hel
     if (!complete) { log(ANDROID_LOG_WARN, "picture enhance framebuffer incomplete"); held_width = held_height = 0; return false; }
     held_width = width; held_height = height;
     return true;
-}
-
-/** One full-viewport pass of enhance_frame (a width x height viewport, its triangle drawn) in horizontal
- * strips cut by the scissor, each but the last submitted before the next (picture_glsl.h, strip_count).
- * Leaves the scissor test off, as enhance_frame keeps it. */
-void draw_strips(int width, int height, int weight) {
-    const int strips = strip_count(width, height, weight);
-    if (strips <= 1) { glDrawArrays(GL_TRIANGLES, 0, 3); return; }
-    glEnable(GL_SCISSOR_TEST);
-    for (int index = 0; index < strips; ++index) {
-        const int y0 = height * index / strips, y1 = height * (index + 1) / strips;
-        glScissor(0, y0, width, y1 - y0);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-        if (index + 1 < strips) glFlush();
-    }
-    glDisable(GL_SCISSOR_TEST);
 }
 
 /** Picture quality mode on a frame the layer copy never sees: draws [from] (a GL_TEXTURE_2D or the

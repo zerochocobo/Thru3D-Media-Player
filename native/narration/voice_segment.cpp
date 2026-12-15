@@ -1,4 +1,5 @@
 #include "jni_text.h"
+#include "reader_network.h"
 #include <algorithm>
 #include "voice_io.h"
 #include "voice_jobs.h"
@@ -40,8 +41,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_VoiceClone
         if(!std::isfinite(start)||!std::isfinite(end)||start<0||end-start<3-1e-6||end-start>10+1e-6||index<0)throw std::runtime_error("Invalid segment");
         Audio a;if(!a.packet||!a.frame)throw std::runtime_error("Allocation failed");
         a.format=avformat_alloc_context();if(!a.format)throw std::runtime_error("Allocation failed");a.format->interrupt_callback={Job::interrupt,job.get()};
-        AVDictionary* options=nullptr;av_dict_set(&options,"rw_timeout","8000000",0);av_dict_set(&options,"tls_verify","1",0);
-        av_dict_set(&options,"protocol_whitelist","file,http,https,tcp,tls,crypto",0);av_dict_set(&options,"user_agent","Thru3D voice reader",0);
+        AVDictionary* options=quest::reader_network(quest::playback_proxy(e,input));av_dict_set(&options,"user_agent","Thru3D voice reader",0);
         auto trust=narration_utf8(e,ca);if(!trust.empty())av_dict_set(&options,"ca_file",trust.c_str(),0);
         auto path=narration_utf8(e,input);if(path.rfind("fd://",0)==0)path="/proc/self/fd/"+path.substr(5);
         const AVInputFormat* demuxer=disc==JNI_TRUE?av_find_input_format("bd_mvc"):nullptr;

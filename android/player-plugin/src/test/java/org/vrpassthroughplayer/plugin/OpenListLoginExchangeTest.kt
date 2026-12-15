@@ -4,10 +4,14 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import org.vrpassthroughplayer.plugin.MediaServerClientTest.Fixture
+import org.vrpassthroughplayer.plugin.MediaServerClientTest.Reply
 
 class OpenListLoginExchangeTest {
     private class Response(private val code: Int, private val body: String = "",
@@ -56,6 +60,28 @@ class OpenListLoginExchangeTest {
             assertFalse(OpenListOAuthSession(provider).allowCallback(returned))
             assertNull(OpenListAuth.parse(OpenListAuth.ORIGIN + result, if (provider == CloudDrive.BAIDU) CloudDrive.ONEDRIVE else CloudDrive.BAIDU))
         }
+    }
+
+    @Test fun nativeLoginAndBothTokenExchangesUseTheBrowserTunnelWithoutDisclosingCredentials() {
+        val requests = CopyOnWriteArrayList<String>()
+        Fixture { line, headers, body ->
+            requests.add(line + headers["cookie"].orEmpty() + body)
+            Reply(502, body = ByteArray(0))
+        }.use { proxy ->
+            val transport = openListLoginTransport(ProxyPolicy.create("127.0.0.1", URI(proxy.url).port))
+            // Even if routing regresses, never send fixture credentials to production services.
+            fun connect(uri: URI) = transport(URI(uri.toString().replaceFirst(uri.host, "${uri.host}.invalid")))
+            val login = OpenListLoginExchange(CloudCancellation(), ::connect)
+            assertThrows(IOException::class.java) { login.request(CloudDrive.OPEN115) }
+            assertThrows(IOException::class.java) {
+                login.exchange("${OpenListAuth.ORIGIN}/115cloud/callback?code=private", CloudDrive.OPEN115)
+            }
+            assertThrows(IOException::class.java) {
+                OpenListQuarkExchange.exchange("private_nonce_12345678", connect = ::connect)
+            }
+        }
+        assertEquals(listOf("CONNECT api.oplist.org.invalid:443 HTTP/1.1",
+            "CONNECT api.oplist.org.invalid:443 HTTP/1.1", "CONNECT oauth.fnnas.com.invalid:443 HTTP/1.1"), requests)
     }
 
     @Test fun requestAndTokenRedirectsCannotEscapeTheSelectedProviderOrToolOrigin() {

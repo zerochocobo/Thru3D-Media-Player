@@ -338,7 +338,7 @@ class CloudStreamSourceTest {
         val waits=CloudStreamSource.LINK_RETRY_WAITS_MS
         CloudStreamSource.LINK_RETRY_WAITS_MS=longArrayOf(30,60)
         // ZFJGBEHZ: the download server reset the connection twice within 433 ms on the first read.
-        for((at,expected) in listOf("link:dns" to 4,"link:refused" to 4,"link:provider" to 2,"proxy:reset" to 4,"proxy:refused" to 4,"proxy:timeout" to 2,"link:reset" to 2)) {
+        for((at,expected) in listOf("link:dns" to 4,"link:refused" to 4,"link:provider" to 2,"proxy:reset" to 4,"proxy:refused" to 4,"proxy:eof" to 4,"link:eof" to 2,"proxy:timeout" to 2,"link:reset" to 2)) {
             val step=at.substringBefore(':');val error=at.substringAfter(':')
             val requests=AtomicInteger();val times=java.util.concurrent.ConcurrentLinkedQueue<Long>()
             val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
@@ -884,7 +884,7 @@ class CloudStreamSourceTest {
         } finally {upstream.stop(0)}
     }
 
-    /** PB2G6HKP: one 115 range got no response for 20 s and the whole disc preflight failed. */
+    /** one 115 range got no response for 20 s and the whole disc preflight failed. */
     @Test fun stalledResponseIsRetriedOnceOnAFreshConnection() {
         val requests=AtomicInteger()
         val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)

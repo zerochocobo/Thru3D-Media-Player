@@ -17,7 +17,7 @@ const RELEASE_RATIO := 0.30
 const CONFIRM_SAMPLES := 2
 const JOINT_HOLD_SECONDS := 0.25
 ## A joint pinch that opens and closes again this soon after a release is one flickering pinch,
-## not a second click (Space Pro FEQS6G48: 14% of pinches re-pressed within 300 ms, PICO 4 Pro 1%):
+## not a second click (Space Pro 14% of pinches re-pressed within 300 ms, PICO 4 Pro 1%):
 ## the fingers must open again before the next press.
 const REPRESS_SECONDS := 0.25
 ## MRTK3 StabilizedRay half-life, in metres of sample movement rather than seconds.
@@ -35,7 +35,7 @@ var _since_release := INF
 var absorbing := false
 ## PICO: the runtime's pinch_ext/value with PICO's own thresholds (its OpenXR pack presses above 0.8
 ## and releases at 0.25) instead of the runtime's boolean, which flickered with the fingers apart on
-## PICO 4 Ultra (TW55YY5H). Set by the player; other runtimes keep their own boolean.
+## PICO 4 Ultra. Set by the player; other runtimes keep their own boolean.
 const RUNTIME_PRESS_VALUE := 0.8
 const RUNTIME_RELEASE_VALUE := 0.25
 static var runtime_value_pinch := false
@@ -100,11 +100,16 @@ static func is_optical(tracker: XRHandTracker) -> bool:
 
 ## Motion gestures need the physical pinch, not the origin of the runtime's aim ray.
 ## Missing joints must not invalidate the independent official click/select path.
-static func pinch_position(tracker: XRHandTracker, space: Transform3D, scale: float) -> Variant:
+static func pinch_position(tracker: XRHandTracker, space: Transform3D, scale: float, infer_tips: bool = false) -> Variant:
 	if not is_optical(tracker) or not space.is_finite() or not is_finite(scale) or scale <= 0: return null
+	# The pinching fingers can hide one another. Drawing accepts valid
+	# estimates only while the index knuckle itself is still tracked.
+	var required := POSITION_FLAGS
+	if infer_tips and tracker.get_hand_joint_flags(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL) & POSITION_FLAGS == POSITION_FLAGS:
+		required = JOINT_FLAGS
 	var point := Vector3.ZERO
 	for joint in [XRHandTracker.HAND_JOINT_THUMB_TIP, XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP]:
-		if tracker.get_hand_joint_flags(joint) & POSITION_FLAGS != POSITION_FLAGS: return null
+		if tracker.get_hand_joint_flags(joint) & required != required: return null
 		var tip := tracker.get_hand_joint_transform(joint).origin
 		if not tip.is_finite(): return null
 		point += tip * 0.5

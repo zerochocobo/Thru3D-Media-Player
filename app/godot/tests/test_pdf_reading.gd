@@ -27,6 +27,10 @@ class Host extends RefCounted:
 	var identity := {}
 	var request_identity := {}
 	var turned := []
+	var mobi_session := -1
+	func mobi_open(uri: String, hint: String) -> int:
+		mobi_session = pdf_open_at(uri, hint)
+		return mobi_session
 	func komga_page_turn(key: String, page: int) -> void: turned.append([key,page])
 	func pdf_open_at(uri: String, hint: String) -> int:
 		request_identity = JSON.parse_string(hint)
@@ -38,6 +42,8 @@ class Host extends RefCounted:
 		if not refs.has(str(id)): return
 		var pages := []
 		for i in paths.size(): pages.append({"title":"%05d.png" % (i+1),"kind":"image","uri":"pdfpage://%d/%d" % [id,i],"pdf_page":i,"pdf_pages":paths.size()})
+		if id == mobi_session:
+			for i in pages.size(): pages[i].book_at = ["0/0/0","1/0/0","1/1/0"][i]
 		archive_ready.emit(id,JSON.stringify({"state":"ready","session":str(id),"entries":pages,"source_file":identity}))
 	func pdf_retain(key: String) -> bool:
 		if not refs.has(key): return false
@@ -163,6 +169,33 @@ func run() -> void:
 	check(not photo.magazine.right_to_left,"Closing restores the user's own reading direction")
 	photo.magazine.right_to_left = old_direction
 	catalog.forget(remote)
+	# Directly open a MOBI instead of entering a directory. There can be several pictures in one chapter.
+	var comic := "file:///numbered.mobi"
+	catalog.opened(comic,"numbered.mobi",false,"book")
+	catalog.set_book_position(comic,"1/0/0")
+	var open_mobi := func(uri: String, title: String):
+		var item: Dictionary = library.archives.history_entry()
+		photo.open_image(uri,title,library.archives.image_queue(),library.collections.selected_location,{},item)
+		photo.archive_origin = item.uri
+	library.chosen.connect(open_mobi)
+	library.section = Library.Section.LOCAL
+	library.media_filter = 2
+	library._local_entries = [{"title":"numbered.mobi","uri":comic,"kind":"book"}]
+	library.refresh()
+	var comics := library.rows.filter(func(row): return row.get("uri") == comic)
+	check(comics.size()==1, "MOBI is listed among images")
+	if comics.size() == 1:
+		library._choose(comics[0]); await opened(library); await settle(photo)
+		check(photo.archive_mode and photo.index == 1 and photo.queue.size() == 3, "MOBI opens directly at the book position")
+		check(host.refs.get(str(host.mobi_session)) == 1 and not library.archives.browsing,"only the reader holds the MOBI")
+		photo.navigate(1); await settle(photo)
+		check(catalog.lookup(comic).get("book_at") == "1/1/0" and catalog.lookup(comic).get("kind") == "book","comic turns store the chapter and image block on the original MOBI")
+		check(catalog.lookup(photo.local_uri).is_empty() and host.turned.size() == 1,"temporary MOBI page IDs are private and never posted to Komga")
+		photo.close_image()
+		check(not host.refs.has(str(host.mobi_session)), "MOBI closes after the last page consumer")
+	library.chosen.disconnect(open_mobi)
+	catalog.forget(comic)
+	library.media_filter = 2
 	var cloud_uri := "cloud://account/comics/book.PDF"
 	library.section=Library.Section.CLOUD
 	library._cloud_stack=[{"id":"account","title":"Drive"}]

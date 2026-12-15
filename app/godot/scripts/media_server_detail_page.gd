@@ -21,6 +21,7 @@ func restore(value: Dictionary) -> void:
 	scroll_target = float(value.get("detail_scroll", 0.0)); scroll = scroll_target
 	row_starts = value.get("row_starts", {}).duplicate()
 func reset() -> void:
+	browser.episodes.group = {}
 	scroll = 0.0; scroll_target = 0.0; row_starts.clear(); capture.clear(); hovered_strip = ""
 
 func pointed() -> String: return gallery.detail_strip
@@ -43,6 +44,7 @@ func draw() -> void:
 	sections.clear(); strips.clear(); hero = {}; _thumb = null; arrow_buttons.clear()
 	column = Node3D.new(); menu.add_child(column); menu._decorations.append(column)
 	var top := _draw_header(0.0)
+	top = browser.episodes.draw(self, top)
 	var rows: Array = []
 	if gallery.parts().size() > 1:
 		rows.append(["parts", I18n.t("Parts"), "wide", gallery.parts(), gallery.PART, {
@@ -186,6 +188,7 @@ func _draw_tags(top: float) -> float:
 	return top + height
 
 func action(target: int) -> bool:
+	if browser.episodes.action(target): return true
 	for name in strips:
 		var index: int = strips[name].arrows.find(target)
 		if index >= 0:

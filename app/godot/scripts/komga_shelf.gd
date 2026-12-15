@@ -68,13 +68,13 @@ func open(item: Dictionary) -> void:
 func request_info() -> void:
 	browser.request("book_info", {"scene_id":browser.detail.id, "parent_id":browser.query.get("parent_id","")})
 
-func _read(item: Dictionary) -> void:
+func _read(item: Dictionary, as_book := false) -> void:
 	_opened_id = str(item.id)
 	_opened_server = str(browser.server.id)
 	_refresh_at = 0
 	_latest_dirty = true
 	awaiting_return = true
-	if item.kind == "pdf":
+	if item.kind == "pdf" and not as_book:
 		var row := item.duplicate(true)
 		if not browser.folder_path.is_empty(): row.rtl = browser.folder_path.back().get("rtl","")
 		menu.archives.open(row)
@@ -144,13 +144,13 @@ func action(target: int) -> bool:
 			if skip_details() and browser.view in ["home", "scenes"]:
 				inspecting = not inspecting
 				menu.refresh()
-		80, 81, 82:
+		80, 81, 82, 83:
 			if browser.view != "book_info" or browser.busy: return true
 			var item: Dictionary = browser.detail
 			if target == browser.ACTION + 81: item = item.get("alternate",{})
 			if target == browser.ACTION + 82: item = item.get("next",{})
 			if not item.is_empty() and item.get("ready",false):
-				_read(item)
+				_read(item, target == browser.ACTION + 83)
 		_: return false
 	return true
 
@@ -170,8 +170,16 @@ func draw_info() -> void:
 	prose.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	prose.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	var ready: bool = item.get("ready",false) and not browser.busy
-	menu._button(browser.ACTION + 80,I18n.t("Continue reading" if data.ratio > 0 else "Read book"),Vector2(0.20,-0.20),Vector2(0.38,0.085),ready,"book",true)
+	# PDF, DIVINA and image-compatible EPUB have server pages. The other edition has its own ID.
+	var paged: bool = item.get("kind") == "pdf"
+	if paged:
+		menu._button(browser.ACTION + 80,I18n.t("Comic mode"),Vector2(0.19,-0.20),Vector2(0.36,0.085),ready,"image",true)
+		menu._button(browser.ACTION + 83,I18n.t("Book mode"),Vector2(0.59,-0.20),Vector2(0.36,0.085),ready,"book")
+	else:
+		menu._button(browser.ACTION + 80,I18n.t("Continue reading" if data.ratio > 0 else "Read book"),Vector2(0.19,-0.20),Vector2(0.36,0.085),ready,"book",true)
 	if item.has("alternate"):
-		menu._button(browser.ACTION + 81,str(item.alternate.format),Vector2(0.57,-0.20),Vector2(0.26,0.085),not browser.busy)
+		var label := str(item.alternate.format) if paged else I18n.t("Comic mode") + " · " + str(item.alternate.format)
+		menu._button(browser.ACTION + 81,label,Vector2(0.12,-0.34) if paged else Vector2(0.59,-0.20),Vector2(0.22,0.075) if paged else Vector2(0.36,0.085),ready)
 	if item.has("next"):
-		menu._button(browser.ACTION + 82,menu._fit_title(I18n.t("Up next") + " · " + str(item.next.title),"",0.70,18),Vector2(0.39,-0.34),Vector2(0.76,0.075),not browser.busy)
+		var width := 0.50 if paged and item.has("alternate") else 0.76
+		menu._button(browser.ACTION + 82,menu._fit_title(I18n.t("Up next") + " · " + str(item.next.title),"",width-0.06,18),Vector2(0.77-width/2,-0.34),Vector2(width,0.075),not browser.busy)

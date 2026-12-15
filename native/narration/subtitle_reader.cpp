@@ -1,5 +1,6 @@
 // Uses the exact FFmpeg headers/binaries already pinned for MPV. No video decode.
 #include "jni_text.h"
+#include "reader_network.h"
 #include "json.hpp"
 extern "C" {
 #include <libavformat/avformat.h>
@@ -23,7 +24,7 @@ struct SubtitleError : std::runtime_error {
     SubtitleError(const char* stage,int code=0):std::runtime_error(std::string("subtitle_")+stage+":"+std::to_string(code)) {}
 };
 struct Reader {
-    std::string path, ca;
+    std::string path, ca, proxy;
     int stream;
     int progress_stream=-1;
     AVFormatContext* format=nullptr;
@@ -42,9 +43,7 @@ struct Reader {
     void open(double position) {
         format=avformat_alloc_context();if(!format)throw std::runtime_error("Allocation failed");
         format->interrupt_callback={interrupt,this};
-        AVDictionary* options=nullptr;
-        av_dict_set(&options,"rw_timeout","8000000",0);av_dict_set(&options,"tls_verify","1",0);
-        av_dict_set(&options,"protocol_whitelist","file,http,https,tcp,tls,crypto",0);
+        AVDictionary* options=quest::reader_network(proxy);
         av_dict_set(&options,"user_agent","Thru3D subtitle reader",0);
         if(!ca.empty())av_dict_set(&options,"ca_file",ca.c_str(),0);
         std::string location=path.rfind("fd://",0)==0?"/proc/self/fd/"+path.substr(5):path;
@@ -155,6 +154,7 @@ int64_t next_reader=0;
 extern "C" JNIEXPORT jlong JNICALL Java_org_vrpassthroughplayer_plugin_NarrationNative_openReader(JNIEnv* e,jclass,jstring path,jint stream,jstring ca) {
     try {
         auto reader=std::make_shared<Reader>(narration_utf8(e,path),stream,narration_utf8(e,ca));
+        reader->proxy=quest::playback_proxy(e,path);
         std::lock_guard<std::mutex> lock(readers_mutex);auto id=++next_reader;readers[id]=reader;return id;
     } catch(const std::exception&) {narration_error(e,"Unable to prepare subtitle reader");return 0;}
 }
@@ -165,6 +165,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_org_vrpassthroughplayer_plugin_Narration
     try {
         if(playlist<-1||playlist>99999)throw std::runtime_error("Invalid title");
         auto reader=std::make_shared<Reader>(narration_utf8(e,path),stream,narration_utf8(e,ca),disc==JNI_TRUE,playlist);
+        reader->proxy=quest::playback_proxy(e,path);
         std::lock_guard<std::mutex> lock(readers_mutex);auto id=++next_reader;readers[id]=reader;return id;
     } catch(const std::exception&) {narration_error(e,"Unable to prepare subtitle reader");return 0;}
 }

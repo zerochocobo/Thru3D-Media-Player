@@ -42,12 +42,12 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
         if (base.normalize() != base || base.path.split('/').any { it == "." || it == ".." } ||
             !source.token.matches(Regex("[!-~]{1,4096}")) || source.token.any { it == '"' || it == '\\' }) return emptyList()
         val account = MediaServerAccount("web-video", "Web video", source.base, "", "emby")
-        val info = MediaServerHttp(account, connectTimeoutMs = 3000, readTimeoutMs = 3000).use { http ->
+        val info = MediaServerHttp(account, connectTimeoutMs = 3000, readTimeoutMs = 3000, policy = NetworkProxy.browser).use { http ->
             JSONObject(String(http.bytes(account.endpoint("System/Info/Public"), 64 * 1024), Charsets.UTF_8))
         }
         val provider = if (info.optString("ProductName").contains("jellyfin", ignoreCase = true)) "jellyfin" else "emby"
         val session = account.copy(key = source.token, provider = provider)
-        return MediaServerHttp(session, connectTimeoutMs = 3000, readTimeoutMs = 3000).use { http ->
+        return MediaServerHttp(session, connectTimeoutMs = 3000, readTimeoutMs = 3000, policy = NetworkProxy.browser).use { http ->
             val captions = EmbyClient(session, http).subtitlesForVersion(source.itemId, source.version)
             SidecarSubtitles.forServer(http, captions) { stream, name ->
                 synchronized(this) {
@@ -59,7 +59,7 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
     }
 
     /** Network worker only. Publish neither half until both Range probes have succeeded. */
-    fun prepare(descriptor: WebVideoDescriptor): String {
+    fun prepare(descriptor: WebVideoDescriptor, policy: ProxyPolicy = NetworkProxy.browser): String {
         synchronized(this) { check(!closed) { "Video session closed" } }
         val local = server()
         val published = ArrayList<String>()
@@ -72,7 +72,7 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
         }
         fun publish(track: WebVideoTrack, label: String): String {
             if (track.transport == "hls") {
-                return register(WebVideoHls(local)).prepare(track)
+                return register(WebVideoHls(local, policy = policy)).prepare(track)
             }
             if (track.transport == "live_hls") {
                 val contextHeaders = track.headers.filterKeys {
@@ -80,14 +80,14 @@ internal class WebVideoStreams(private val server: () -> LocalStreamServer,
                 }
                 return register(WebVideoLiveHls(local, track.url, track.headers,
                     { uri -> if (uri == track.url) track.headers else contextHeaders },
-                    tencentTs = descriptor.page.site == "tencent_sports_live",
+                    tencentTs = descriptor.page.site == "tencent_sports_live", policy = policy,
                     validateInitialization = { WebVideoBilibiliLive.checkInitialization(track, it, acceptsLive) })).prepare()
             }
             // Deliberately fail an expired lease. Refresh must first prove byte identity; silently
             // reusing old cached bytes for a different representation can corrupt playback.
             val source = try {
                 HttpRangeStreamSource(MediaServerAccount("web-video", "Web video", "http://127.0.0.1", ""),
-                    retryInvalidProbe = track.formatId == "captured-file") {
+                    retryInvalidProbe = track.formatId == "captured-file", policy = policy) {
                     MediaStreamLink(track.url, "${descriptor.page.id}:${track.formatId}", remote = true, headers = track.headers)
                 }
             } catch (error: MediaServerFailure) {

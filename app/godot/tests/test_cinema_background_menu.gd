@@ -27,7 +27,7 @@ func tap(menu: Node3D,id: int) -> void:
 func _initialize() -> void: _run.call_deferred()
 func _run() -> void:
 	I18n.use("en")
-	var state: Dictionary={"selected":"cinema","choice":"cinema","cinema_ready":true,"cinema_lights":"auto","cinema_interaction":"watch","cinema_viewing_brightness":"low","cinema_screen_light":true,"status":""}
+	var state: Dictionary={"selected":"cinema","choice":"cinema","cinema_ready":true,"cinema_lights":"auto","cinema_interaction":"watch","cinema_viewing_brightness":"low","cinema_screen_light":1.0,"status":""}
 	var library:=Catalog.new(); library.directory=ProjectSettings.globalize_path("res://../../build/output/cinema-menu-fixture"); root.add_child(library)
 	var menu:=Menu.new(); menu.library=library; menu.state_provider=func(_mode): return state
 	menu.command.connect(func(operation,value):
@@ -41,12 +41,12 @@ func _run() -> void:
 	check(menu.view=="adjust","Scene adjustment opens by ray")
 	check(target(menu,"background_yaw",null,"slider")<0,"Cinema has no panorama direction field")
 	check(target(menu,"cinema_interaction","move")>=0,"Movement lives in scene adjustments")
-	check(target(menu,"cinema_screen_light",false)>=0,"Screen light is an independent switch")
 	for level in ["soft","dim","low"]:
-		tap(menu,target(menu,"cinema_viewing_brightness",null,"open")); tap(menu,target(menu,"cinema_viewing_brightness",level))
+		tap(menu,target(menu,"cinema_viewing_brightness",level))
 		check(events.back()==["cinema_viewing_brightness",level],"Ray dispatches viewing brightness "+level)
-	tap(menu,target(menu,"cinema_screen_light",false))
-	check(events.back()==["cinema_screen_light",false],"Ray dispatches screen light")
+	for strength in [0.0,0.5,1.6,1.0]:
+		tap(menu,target(menu,"cinema_screen_light",strength))
+		check(events.back()==["cinema_screen_light",strength],"Ray chooses screen light "+str(strength))
 	var before:=events.size(); var move:=target(menu,"cinema_interaction","move"); var point:=origin(menu,move)
 	menu.press_pointer("left_hand",point,-menu.global_basis.z,true)
 	check(events.size()==before,"Choice waits for trigger release")
@@ -66,16 +66,50 @@ func _run() -> void:
 		I18n.use(language); menu.refresh()
 		var title: String = {"zh":"影院","zh_Hant":"影院","ja":"シアター","en":"Cinema"}[language]
 		check(menu._selected_title()==title and menu._builtin_title("cinema")==title,"Cinema scene and settings title "+language)
-		for value in ["watch","move"]:
-			var control:=button(menu,target(menu,"cinema_interaction",value))
-			var label: Label3D=control.node.get_child(0)
-			check(menu.text_width(label.text,int(label.font_size/menu.TEXT_RASTER_SCALE))<=control.rect.size.x,"Interaction text fits "+language+value)
-			check(int(menu.ray_hit(origin(menu,int(control.target)),-menu.global_basis.z).get("target",-1))==int(control.target),"Interaction target remains unobstructed "+language+value)
-		for text in ["Scene","Image mode","Cinema lighting","Viewing brightness","Free movement","Return to start"]:
+		_adjust_buttons(menu,state,language)
+		for text in ["Scene","Image mode","Cinema lighting","Viewing brightness","Free movement","Return to start","Screen ambient light","Off","Low","Medium","High"]:
 			check(language=="en" or I18n.t(text)!=text,"Translation exists "+language+text)
 	_seat_chart(menu,state)
 	menu.free(); library.free()
 	print("CINEMA_BACKGROUND_MENU checks=%d failures=%d"%[checks,failures.size()]); quit(0 if failures.is_empty() else 1)
+
+func _adjust_buttons(menu: Node3D, state: Dictionary, language: String) -> void:
+	var levels := {0.0:"Off",0.5:"Low",1.0:"Medium",1.6:"High"}
+	var movement := {"watch":"Watch","move":"Free movement"}
+	var scenes := {
+		"cinema":{"cinema_lights":{"auto":"Auto lights","on":"Lights on","off":"Lights off"},
+			"cinema_interaction":movement,"cinema_viewing_brightness":{"soft":"Soft light","dim":"Dim","low":"Low light"},"cinema_screen_light":levels},
+		"private_beach":{"beach_time_mode":{"auto":"Auto","day":"Day","night":"Night"},"cinema_interaction":movement,"beach_screen_light":levels}}
+	state.beach_time_mode = "auto"
+	state.beach_screen_light = 1.0
+	for scene: String in scenes:
+		state.choice = scene; state.selected = scene; menu.refresh()
+		var occupied: Array[Rect2] = []
+		for key: String in scenes[scene]:
+			check(target(menu,key,null,"open")<0,"No dropdown for "+key)
+			var y := INF
+			for value in scenes[scene][key]:
+				var text := I18n.t(scenes[scene][key][value])
+				var detail := language+" "+key+" "+text
+				var id := target(menu,key,value)
+				var control := button(menu,id)
+				check(not control.is_empty(),"Direct button exists "+detail)
+				if control.is_empty(): continue
+				var rect: Rect2 = control.rect
+				if is_inf(y): y = rect.position.y
+				check(is_equal_approx(y,rect.position.y) and not occupied.any(func(other): return other.intersects(rect)),"Separate buttons in one row "+detail)
+				occupied.append(rect)
+				var label: Label3D = control.node.get_child(0)
+				check(label.text==text and menu.text_width(label.text,int(label.font_size/menu.TEXT_RASTER_SCALE)) <= rect.size.x,"Full label fits "+detail)
+				check(int(menu.ray_hit(origin(menu,id),-menu.global_basis.z).get("target",-1))==id,"Reachable by ray "+detail)
+				check((control.base_color==menu.SELECTED)==(state[key]==value),"Current choice highlighted "+detail)
+		for strength in [0.5,1.6,0.0,1.0]:
+			var key := "cinema_screen_light" if scene=="cinema" else "beach_screen_light"
+			var count := events.size()
+			tap(menu,target(menu,key,strength))
+			check(events.size()==count+1 and events.back()==[key,strength] and menu.choices.opened.is_empty(),"One click selects "+scene+" "+str(strength))
+			check(button(menu,target(menu,key,strength)).get("base_color")==menu.SELECTED,"Selection updates immediately "+scene+" "+str(strength))
+	state.choice = "cinema"; state.selected = "cinema"; menu.refresh()
 
 func _seat_chart(menu: Node3D, state: Dictionary) -> void:
 	var data := preload("res://scripts/environments/cinema_blueprint.gd").manifest()

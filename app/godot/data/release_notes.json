@@ -2,6 +2,193 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.0",
+      "date": "2026-12-15",
+      "title": {
+        "zh": "VR 工具箱、空间涂鸦与字幕",
+        "zh_Hant": "VR 工具箱、空間塗鴉與字幕",
+        "en": "VR Toolbox, spatial drawing, and subtitles",
+        "ja": "VRツールボックス・空間お絵かき・字幕"
+      },
+      "items": [
+        {
+          "id": "toolbox-spatial-capture",
+          "text": {
+            "zh": "新增「工具箱」与空间尺。兼容头显可拍空间照片和普通 360° 全景（测试版）。",
+            "zh_Hant": "新增「工具箱」與空間尺。相容頭戴裝置可拍攝空間照片和一般 360° 全景（測試版）。",
+            "en": "The new Toolbox includes a spatial ruler. On compatible headsets, take spatial photos and capture 2D 360° panoramas (beta).",
+            "ja": "「ツールボックス」と空間測定を追加しました。対応ヘッドセットでは空間写真と通常の360°パノラマ（ベータ）を撮影できます。"
+          }
+        },
+        {
+          "id": "spatial-drawing",
+          "text": {
+            "zh": "新增「空间涂鸦」，可用手势或手柄作画，腕部换笔、双手缩放旋转，可存草稿、摆放作品和导出 GLB。",
+            "zh_Hant": "新增「空間塗鴉」，可用手勢或控制器作畫，透過手腕面板換筆、用雙手縮放旋轉，可儲存草稿、擺放作品和匯出 GLB。",
+            "en": "Draw with your hands or controllers. Switch brushes from the wrist palette, resize and rotate drawings with both hands, save drafts, place artwork, and export GLB files.",
+            "ja": "「空間お絵かき」では、手やコントローラーで描けます。手首のパレットでブラシを切り替え、両手で拡大縮小や回転ができます。下書き保存、作品の配置、GLB書き出しにも対応します。"
+          }
+        },
+        {
+          "id": "gaussian-decoration-and-scenes",
+          "text": {
+            "zh": "新增高斯模型摆件，支持 .splat、.spz、.sog、.ply。",
+            "zh_Hant": "新增高斯模型擺件，支援 .splat、.spz、.sog、.ply。",
+            "en": "Place .splat, .spz, .sog, and .ply Gaussian splat models as decorations.",
+            "ja": ".splat、.spz、.sog、.plyのガウシアンモデルを飾りとして配置できます。"
+          }
+        },
+        {
+          "id": "online-subtitle-search",
+          "text": {
+            "zh": "新增「字幕搜索」，按片名、季集和语言查找，下载后可离线选用。",
+            "zh_Hant": "新增「字幕搜尋」，可依片名、季集和語言查找，下載後可離線選用。",
+            "en": "Search for subtitles by title, season, episode, and language, then download them for offline use.",
+            "ja": "作品名、シーズン、話数、言語で字幕を検索できます。ダウンロードした字幕はオフラインで使えます。"
+          }
+        },
+        {
+          "id": "sensevoice-listening-model",
+          "text": {
+            "zh": "新增可下载的 SenseVoice 本地听写模型（约 240 MB），支持普通话、粤语、日语、英语和韩语。Moonshine 增加德语、西班牙语、阿拉伯语包，普通话改为按需下载。",
+            "zh_Hant": "新增可下載的 SenseVoice 本機語音辨識模型（約 240 MB），支援國語、粵語、日語、英語和韓語。Moonshine 新增德語、西班牙語、阿拉伯語套件，國語改為按需下載。",
+            "en": "Download the on-device SenseVoice transcription model (about 240 MB) for Mandarin, Cantonese, Japanese, English, and Korean. Moonshine adds German, Spanish, and Arabic packs. Mandarin is now an on-demand download.",
+            "ja": "標準中国語、広東語、日本語、英語、韓国語に対応する端末用SenseVoice文字起こしモデル（約240 MB）を追加しました。Moonshineではドイツ語、スペイン語、アラビア語を追加し、標準中国語も個別にダウンロードできます。"
+          }
+        },
+        {
+          "id": "separate-network-proxies",
+          "text": {
+            "zh": "新增「网络」与测速，网页和播放可分别设置免认证 HTTP 代理，支持局域网绕过和直连名单。重启生效，网盘下载使用独立连接。",
+            "zh_Hant": "新增「網路」與測速，網頁和播放可分別設定免認證 HTTP 代理伺服器，支援區域網路略過和直連清單。重新啟動後生效，網盤下載使用獨立連線。",
+            "en": "Network settings include a speed test. Set separate unauthenticated HTTP proxies for browsing and playback, with local-network bypass and a direct connection list. Restart the app to apply changes. Cloud drive downloads use a separate connection.",
+            "ja": "設定に「ネットワーク」と速度テストを追加しました。ウェブ閲覧と再生に認証不要のHTTPプロキシを個別に設定でき、LANや指定先を除外できます。再起動後に反映されます。クラウドのダウンロードには別の接続が使われます。"
+          }
+        },
+        {
+          "id": "local-copy-to-network",
+          "text": {
+            "zh": "新增本地文件复制到 SMB、115 Open、百度网盘、阿里云盘、123 云盘、OneDrive、WebDAV，支持新建目标文件夹。修复进度条残留，改善 115 上传核验。",
+            "zh_Hant": "新增本機檔案複製，可傳到 SMB、115 Open、百度網盤、阿里雲盤、123 雲盤、OneDrive、WebDAV，支援新增目的資料夾。修正進度列殘留，改善 115 上傳驗證。",
+            "en": "Copy local files to SMB, 115 Open, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive, OneDrive, or WebDAV, with an option to create the destination folder. Fixed lingering progress bars and improved 115 upload verification.",
+            "ja": "端末内のファイルをSMB、115 Open、百度網盤、阿里雲盤、123雲盤、OneDrive、WebDAVにコピーできます。コピー先のフォルダーも作成できます。進捗バーが残る問題を修正し、115のアップロード完了確認を改善しました。"
+          }
+        },
+        {
+          "id": "ambient-picture-extension",
+          "text": {
+            "zh": "新增氛围光「画面延伸」，光晕与延伸可各调 0°–180° 包裹角度。低强度羽化也有渐变，并修复透视暗圈和闪边。",
+            "zh_Hant": "新增氛圍光「畫面延伸」，光暈與延伸可分別調整 0°–180° 包覆角度。羽化強度較低時仍有漸層，並修正透視暗圈和邊緣閃爍。",
+            "en": "Ambient light settings add Picture extension. Glow and picture extension have separate wrap angles from 0° to 180°. Feathered edges stay smooth at low strengths. Fixed dark bands and flickering edges in passthrough.",
+            "ja": "環境光に「画面の延長」を追加しました。光の広がりと画面の延長で、包み込む角度をそれぞれ0°〜180°に調整できます。ぼかしを弱めても縁がなめらかになり、パススルー時の暗い帯やちらつきを修正しました。"
+          }
+        },
+        {
+          "id": "scene-screen-light-response",
+          "text": {
+            "zh": "改善影院、沙滩等场景反光，新款芯片更快跟随切镜，影院与沙滩可用按钮调强度。",
+            "zh_Hant": "改善影院、沙灘等場景反光，新款晶片更快跟隨切鏡，影院與沙灘可用按鈕調整強度。",
+            "en": "Screen reflections in the Cinema, Beach, and other scenes respond faster to cuts on newer chipsets. Use buttons to adjust reflection strength in the Cinema and Beach.",
+            "ja": "新しいチップの機種では、シアターやビーチなどの画面反射光が場面の切り替わりに素早く追従します。シアターとビーチではボタンで強さを選べます。"
+          }
+        },
+        {
+          "id": "model-and-scene-navigation",
+          "text": {
+            "zh": "改善侧栏与接收投屏入口的对齐。模型菜单优先查看，导入场景可一键退出。",
+            "zh_Hant": "改善側欄間距，接收投放入口與其他項目對齊。模型選單優先提供查看入口，匯入場景可一鍵退出。",
+            "en": "Sidebar spacing now aligns the cast receiver with the other entries. The model menu prioritizes viewing, and a single button exits imported scenes.",
+            "ja": "サイドバーの項目間隔を揃え、キャスト受信も同じ間隔で並ぶようにしました。モデルのメニューでは閲覧を選びやすくし、読み込んだシーンからはボタン一つで退出できます。"
+          }
+        },
+        {
+          "id": "emby-cover-prefetch",
+          "text": {
+            "zh": "改善 Emby 首页和封面预取，长剧可分组和跳集。媒体服务器首读未收到数据而超时时会重试一次。",
+            "zh_Hant": "改善 Emby 首頁和封面預載，長劇可分組和跳集。媒體伺服器首次讀取未收到資料而逾時時會重試一次。",
+            "en": "Improved the Emby home screen and cover preloading. Long seasons support grouped episode lists and direct jumps. The player retries once if its first read from a media server times out before any data arrives.",
+            "ja": "Embyのホーム画面と表紙の先読みを改善しました。話数の多いシリーズでは一覧をグループ表示し、話数へ直接移動できます。メディアサーバーからの初回読み込みでデータが届かずタイムアウトした場合は、一度再試行します。"
+          }
+        },
+        {
+          "id": "mobi-and-komga-viewers",
+          "text": {
+            "zh": "改善 MOBI 漫画，「图片」筛选可打开纯图漫画，Komga 支持漫画和书籍模式。",
+            "zh_Hant": "改善 MOBI 漫畫，「圖片」篩選可開啟純圖漫畫，Komga 支援漫畫和書籍模式。",
+            "en": "Open image-only MOBI comics from the Images filter. Komga offers comic and book modes.",
+            "ja": "「画像」フィルターから画像のみのMOBIコミックを開けます。Komgaではコミックモードと書籍モードを選べます。"
+          }
+        },
+        {
+          "id": "mainland-download-cdn",
+          "text": {
+            "zh": "改善中国大陆模型、场景和阅读字体的下载。",
+            "zh_Hant": "改善中國大陸模型、場景和閱讀字型的下載。",
+            "en": "Improved downloads for models, scenes, and reading fonts in mainland China.",
+            "ja": "中国本土でのモデル、シーン、読書用フォントのダウンロードを改善しました。"
+          }
+        },
+        {
+          "id": "smb-passwordless-fallback",
+          "text": {
+            "zh": "改善 SMB 无密码连接，访客被拒后尝试匿名并记住可用方式。",
+            "zh_Hant": "改善 SMB 無密碼連線，訪客遭拒後嘗試匿名並記住可用方式。",
+            "en": "If an SMB server rejects passwordless guest access, the app tries an anonymous connection and remembers the working method.",
+            "ja": "SMBのパスワードなし接続でゲストが拒否された場合は匿名接続を試し、接続できた方法を記憶します。"
+          }
+        },
+        {
+          "id": "older-headset-edge-stretch-flicker",
+          "scope": [
+            "quest",
+            "pico"
+          ],
+          "text": {
+            "zh": "修复部分旧款 Quest 和 PICO 的 CPU 边缘拉伸全屏闪动。",
+            "zh_Hant": "修正部分舊款 Quest 和 PICO 在 CPU 邊緣拉伸時的全畫面閃爍。",
+            "en": "Fixed full-screen flicker on some older Quest and PICO headsets when Edge Stretch uses CPU depth processing.",
+            "ja": "一部の旧型QuestとPICOで、CPU深度推定によるエッジストレッチ時に画面全体がちらつく問題を修正しました。"
+          }
+        },
+        {
+          "id": "interpolation-subtitle-boundaries",
+          "text": {
+            "zh": "修复补帧时字幕与画面边缘异常，以及「纯黑背景」发灰。",
+            "zh_Hant": "修正補幀時字幕與畫面邊緣異常，以及「純黑背景」偏灰。",
+            "en": "Fixed subtitle and picture edge artifacts during frame interpolation, and gray tint in the Pure Black background.",
+            "ja": "フレーム補間時の字幕と画面端の乱れ、および「純黒の背景」が灰色に見える問題を修正しました。"
+          }
+        },
+        {
+          "id": "combined-mobi-page-order",
+          "text": {
+            "zh": "修复部分合体 MOBI 漫画错页。",
+            "zh_Hant": "修正部分合體 MOBI 漫畫頁序錯誤。",
+            "en": "Fixed incorrect page order in some combined-format MOBI comics.",
+            "ja": "一部の複合形式MOBIコミックでページの順序がずれる問題を修正しました。"
+          }
+        },
+        {
+          "id": "douyin-live-codec-fallback",
+          "text": {
+            "zh": "修复部分抖音直播只出声，确认 HEVC 解码失败后尝试 H.264。",
+            "zh_Hant": "修正部分抖音直播只有聲音的問題，確認 HEVC 解碼失敗後嘗試 H.264。",
+            "en": "Fixed audio-only playback on some Douyin live streams by trying H.264 after a confirmed HEVC decoding error.",
+            "ja": "一部のDouyinライブ配信で音声しか再生されない問題を修正しました。HEVCのデコードエラーを確認した場合はH.264を試します。"
+          }
+        },
+        {
+          "id": "file-and-network-playback-recovery",
+          "text": {
+            "zh": "修复部分 WebDAV 搜索结果打不开，迅雷读数据断开时会重试，并改善系统文件读取提示。",
+            "zh_Hant": "修正部分 WebDAV 搜尋結果無法開啟，迅雷讀取資料時斷線會重試，並改善系統檔案讀取提示。",
+            "en": "Fixed some WebDAV search results that would not open. Xunlei retries interrupted reads, and unreadable files from the system file picker display a clearer message.",
+            "ja": "一部のWebDAV検索結果を開けない問題を修正しました。迅雷の読み込みが途切れた場合に再試行し、システムのファイル選択から読み込めない場合の案内も改善しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.19.19",
       "date": "2026-12-14",
       "title": {

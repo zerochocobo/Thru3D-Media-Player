@@ -30,12 +30,14 @@ inline CoverView find_embedded_cover(const AVFormatContext& format, int byte_lim
     return selected;
 }
 // Container headers only: no decoder, seek-to-frame, stream analysis or source copy.
-inline std::vector<uint8_t> embedded_cover(const std::string& path,const std::string& ca,Control& control) {
+inline std::vector<uint8_t> embedded_cover(const std::string& path,const std::string& ca,Control& control,
+                                           const std::string& proxy = {}) {
     Input input;
     input.ctx=avformat_alloc_context();if(!input.ctx)return {};
     control.deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     input.ctx->interrupt_callback={Control::interrupt,&control};
     AVDictionary* options=nullptr;
+    if (!proxy.empty()) av_dict_set(&options,"http_proxy",proxy.c_str(),0);
     av_dict_set(&options,"tls_verify","1",0);
     if(!ca.empty())av_dict_set(&options,"ca_file",ca.c_str(),0);
     av_dict_set(&options,"rw_timeout","3000000",0);

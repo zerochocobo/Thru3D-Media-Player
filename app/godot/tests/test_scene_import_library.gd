@@ -22,10 +22,15 @@ class Scenery extends Node:
 class Flat extends Node3D:
 	var size := Vector2(4.0, 2.25)
 
-class Film extends Node:
-	## Stands in for the film sampler: a steady warm picture.
-	var colors: Array[Color] = [Color(0.8, 0.4, 0.2), Color(0.8, 0.4, 0.2), Color(0.8, 0.4, 0.2)]
-	func update(_delta: float, _video: Node, _active: bool, _fraction: float) -> bool: return true
+class Film extends "res://scripts/environments/cinema_film_light.gd":
+	var tint := Color(0.8, 0.4, 0.2)
+	var asynchronous := false
+	var calls := 0
+	func fast_eye_active(_video: Node) -> bool: return asynchronous
+	func update(_delta: float, _video: Node, _active: bool, _fraction: float) -> bool:
+		calls += 1
+		colors.fill(tint)
+		return true
 
 class Video extends Node3D:
 	var geometry := 0
@@ -34,6 +39,7 @@ class Video extends Node3D:
 	var screen_distance := 3.0
 	var local_uri := "film.mp4"
 	var _flat := Flat.new()
+	var _binding := {"layer": false}
 	var playing := false
 	var placed := 0
 	func _init() -> void: add_child(_flat)
@@ -56,6 +62,7 @@ class App extends Node3D:
 	var xr_origin := Node3D.new()
 	var xr_camera := Node3D.new()
 	var low_end_gpu := false
+	var modern_gpu := true
 	var scene_import: Node
 	var portrait_screen := {"active": false}
 	var updates := 0
@@ -149,6 +156,8 @@ func _run() -> void:
 	app.scene_import = controller
 	app.add_child(controller)
 	controller.setup(app)
+	_check(controller._film.fast_layer and controller._film.eye_buffer_interval_ms == 1000,
+		"Modern GPU sampling is enabled but a viewport copy still costs at most one update per second")
 	_check(controller.library.entries.size() == 2 and controller.active_id.is_empty(), "The controller opens the same library with nothing active")
 	controller.activate(plaza)
 	_check(controller.pending_id == plaza and app.background.choice == "dark", "Using a scene switches to the dark background and starts loading")
@@ -183,11 +192,23 @@ func _run() -> void:
 	_check(app.display.environment.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR and is_equal_approx(app.display.environment.ambient_light_energy, Controller.AMBIENT),
 		"A glTF scene on show is given ambient light")
 	controller._film.queue_free()
-	controller._film = Film.new()
+	var film := Film.new()
+	controller._film = film
 	controller.add_child(controller._film)
 	await process_frame
 	_check(not controller._lamp.visible, "No screen light while nothing plays")
 	app.video.playing = true
+	controller._process(1. / 72.)
+	_check(film.enabled and controller._thrown.r > 0.0 and controller._thrown.r < 0.1,
+		"The sparse viewport fallback smooths the reflected light")
+	film.asynchronous = true
+	controller._process(1. / 72.)
+	_check(controller._thrown.is_equal_approx(film.tint), "An asynchronous eye-buffer cut needs no second fade")
+	film.asynchronous = false
+	app.video._binding.layer = true
+	film.tint = Color(0.6, 0.4, 0.1)
+	controller._process(1. / 72.)
+	_check(controller._thrown.is_equal_approx(film.tint), "The layer and the imported scene change colour together")
 	for frame in 40: await process_frame
 	_check(controller._lamp.visible and controller._lamp.light_color.r > controller._lamp.light_color.b
 		and controller._lamp.global_position.distance_to(Vector3(0, 1.5, -3)) < 0.3 and (-controller._lamp.global_transform.basis.z).dot(Vector3(0, 0, 1)) > 0.9,
@@ -196,11 +217,17 @@ func _run() -> void:
 	for step in 4: controller.cycle_screen_light()
 	_check(is_equal_approx(controller.screen_light, level) and controller.snapshot().has("screen_light"), "The screen light level cycles through its four settings")
 	while controller.screen_light > 0.0: controller.cycle_screen_light()
+	var stopped := film.calls
+	controller._process(1. / 72.)
 	await process_frame
+	_check(not film.enabled and film.calls == stopped and controller._thrown == Color.BLACK,
+		"Disabling the reflection stops sampling and clears the previous film")
 	_check(not controller._lamp.visible and app.settings.get_value("scene_import", "screen_light", 1.0) == 0.0, "Turned off, the screen throws no light, and the choice is kept")
 	while not is_equal_approx(controller.screen_light, 0.7): controller.cycle_screen_light()
+	controller._process(1. / 72.)
+	_check(film.enabled and controller._lamp.visible, "Re-enabling the light samples the current picture immediately")
 	controller.present(false)
-	_check(not shown.is_visible_in_tree() and not controller._lamp.visible and app.display.environment.ambient_light_source != Environment.AMBIENT_SOURCE_COLOR,
+	_check(not shown.is_visible_in_tree() and not controller._lamp.visible and not film.enabled and app.display.environment.ambient_light_source != Environment.AMBIENT_SOURCE_COLOR,
 		"Hidden, the scene takes its light and ambient with it")
 	controller.present(true)
 	_check(app.video.placed == 0, "Not pinned, the ordinary screen is left where it is")

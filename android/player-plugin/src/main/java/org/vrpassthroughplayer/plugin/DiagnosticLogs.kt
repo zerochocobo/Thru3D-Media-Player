@@ -106,6 +106,7 @@ internal object DiagnosticLogs {
         append(installation(context))
         append(storage(context))
         append(redact(header)).append('\n')
+        append("Network proxy: ").append(NetworkProxy.diagnosticModes()).append('\n')
         append(if (full) "Detail: full\n\n" else "Detail: compact (VrApi every 10 s and whenever frames, stale frames or free memory go wrong; " +
             "other periodic lines every 30 s; repeated messages merged)\n\n")
         append(webBetaSection()).append('\n')

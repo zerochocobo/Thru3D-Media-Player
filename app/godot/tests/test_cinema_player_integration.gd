@@ -454,18 +454,42 @@ func _viewing_brightness_routes() -> void:
 		"Closing settings returns to the exact original darkest playback state")
 
 func _screen_light_routes() -> void:
-	check(main._library_settings().cinema_screen_light, "Screen ambient light defaults on in production settings")
+	check(main._library_settings().cinema_screen_light == 1.0, "Screen ambient light defaults to the original Medium")
+	for legacy in [false, true]:
+		main.settings.set_value("appearance", "cinema_screen_light", legacy)
+		check(main._library_settings().cinema_screen_light == (1.0 if legacy else 0.0), "Old screen light switch loads as Off or Medium")
 	main._update_cinema_film_light(.016)
+	check(main.cinema_film_light.fast_layer == main.modern_gpu, "Screen light follows the GPU tier")
 	var colors: Array[Color] = [Color.RED, Color.GREEN, Color.BLUE]
 	main.cinema_film_light.colors = colors
 	main.cinema_environment.set_film_light(main.cinema_film_light.colors)
-	main._on_setting_changed("cinema_screen_light", false)
-	check(main.cinema_environment.film_light.all(func(color): return color == Color.BLACK), "Turning screen light off clears all film lighting immediately")
-	check(not main.cinema_film_light.enabled and not main._library_settings().cinema_screen_light,
-		"Disabled screen light stops sampling and updates the production menu state")
 	var saved := ConfigFile.new()
+	var receiver: ShaderMaterial
+	for entry in main.cinema_environment._light_materials:
+		if entry.material.shader != main.cinema_environment.Description.FIXTURE_SHADER:
+			receiver = entry.material
+			break
+	check(receiver != null, "Hall contains a surface receiving screen light")
+	for strength: float in [0.5, 1.6, 1.0]:
+		main._on_setting_changed("cinema_screen_light", strength)
+		saved.load(main.settings_path)
+		check(saved.get_value("appearance", "cinema_screen_light") == strength and main._library_settings().cinema_screen_light == strength,
+			"Screen light strength persists and appears in the menu " + str(strength))
+		check(main.cinema_film_light.enabled and main.cinema_environment.film_light == [Color.RED, Color.GREEN, Color.BLUE],
+			"Changing intensity preserves the sampled colours " + str(strength))
+		if receiver:
+			for index in 3:
+				var light: Vector3 = receiver.get_shader_parameter(main.cinema_environment.FILM_UNIFORMS[index])
+				var expected := Vector3.ZERO
+				expected[index] = strength
+				check(light.is_equal_approx(expected),
+					"Each zone immediately uses the original sample times the new gain " + str(strength))
+	main._on_setting_changed("cinema_screen_light", 0.0)
+	check(main.cinema_environment.film_light.all(func(color): return color == Color.BLACK), "Turning screen light off clears all film lighting immediately")
+	check(not main.cinema_film_light.enabled and main._library_settings().cinema_screen_light == 0.0,
+		"Disabled screen light stops sampling and updates the production menu state")
 	saved.load(main.settings_path)
-	check(saved.get_value("appearance", "cinema_screen_light", true) == false, "Screen light preference is saved to disk")
+	check(saved.get_value("appearance", "cinema_screen_light") == 0.0, "Screen light preference is saved to disk")
 	main._on_setting_changed("cinema_lights", "on")
 	check(main.cinema_environment.lights_on and main.cinema_environment.film_light[0] == Color.BLACK,
 		"House lights remain independent from disabled film lighting")

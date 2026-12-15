@@ -8,7 +8,8 @@ signal added(id: String, fresh: bool)
 const Cache := preload("res://scripts/scene_import/scene_import_cache.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const MODELS := ["glb", "fbx"]
-const GAUSSIANS := ["ply", "sog", "spz", "splat"]
+const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
+const GAUSSIANS := GaussianFile.EXTENSIONS
 const IMAGES := ["jpg", "jpeg", "png", "webp"]
 const MAX_ITEMS := 128
 const MAX_PLACED := 32
@@ -25,6 +26,8 @@ var items := {}
 var places := {}
 var busy := false
 var error := ""
+## A drawing reports its own save failure in the toolbox instead of opening the scene menu.
+var drawing_result := false
 var adding := ""
 ## Whether the file being copied in goes into My items (false: the model viewer, recently viewed only).
 var _adding_kept := true
@@ -138,8 +141,10 @@ func load_catalog() -> void:
 			"bytes": int(item.get("bytes", 0)), "added": int(item.get("added", 0)), "kind": kind,
 			# Written before the model viewer: everything was in My items, and nothing had been viewed.
 			"kept": bool(item.get("kept", true)), "seen": int(item.get("seen", 0))}
+		if kind == "model" and item.get("drawing") == true: items[id]["drawing"] = true
 		if item.get("up") is Array and item.up.size() == 2 and int(item.up[0]) in [0, 1, 2]: items[str(id)]["up"] = [int(item.up[0]), 1 if float(item.up[1]) >= 0.0 else -1]
 		if (item.get("triangles") is float or item.get("triangles") is int) and is_finite(item.triangles) and item.triangles > 0: items[str(id)]["triangles"] = int(item.triangles)
+		if kind == "gaussian" and (item.get("splats") is float or item.get("splats") is int) and is_finite(item.splats) and item.splats > 0: items[str(id)]["splats"] = int(item.splats)
 		if item.get("poses") is Dictionary:
 			var poses := {}
 			for key in item.poses:
@@ -179,6 +184,11 @@ func note_triangles(id: String, triangles: int) -> void:
 	items[id]["triangles"] = triangles
 	save_catalog()
 
+func note_splats(id: String, splats: int) -> void:
+	if not items.has(id) or splats <= 0 or int(items[id].get("splats", 0)) == splats: return
+	items[id]["splats"] = splats
+	save_catalog()
+
 ## My items, newest first, each with how many of it stand in `place`. Models only viewed are not among them.
 func rows(place: String = "") -> Array:
 	var result: Array = []
@@ -211,6 +221,7 @@ func find(title: String, bytes: int) -> String:
 	# the same file size). Resolve Gaussian files by content after the copy.
 	if kind_of(title) == "gaussian": return ""
 	for id in items:
+		if items[id].get("drawing", false): continue
 		if int(items[id].bytes) == bytes and str(items[id].get("name", "")) == title: return id
 	return ""
 
@@ -245,11 +256,13 @@ func trim(keep: String = "", cache_dir: String = "") -> Array:
 
 ## "Add to My items" in the model viewer: the copy already here is kept, nothing is copied again.
 func keep(id: String) -> bool:
-	if not items.has(id) or items[id].get("kept", true) or items[id].kind == "gaussian": return false
+	if not items.has(id) or items[id].get("kept", true): return false
+	var previous := int(items[id].get("added", 0))
 	items[id]["kept"] = true
 	items[id]["added"] = int(Time.get_unix_time_from_system())
 	if not save_catalog():
 		items[id]["kept"] = false
+		items[id]["added"] = previous
 		error = "Could not save decoration"
 		return false
 	changed.emit()
@@ -355,6 +368,7 @@ func progress() -> float:
 ## it goes into My items; false for one the model viewer opens, which stays among recently viewed.
 func add(uri: String, title: String, bytes: int = -1, kept: bool = true) -> bool:
 	if busy: return false
+	drawing_result = false
 	error = ""
 	var kind := kind_of(title, uri)
 	var known := find(title, bytes)
@@ -363,8 +377,9 @@ func add(uri: String, title: String, bytes: int = -1, kept: bool = true) -> bool
 		if kept: keep(known)
 		added.emit(known, false)
 		return false
-	if kind.is_empty() or (kind == "gaussian" and kept): error = "Unsupported file for decoration"
-	elif items.size() >= MAX_ITEMS: error = "My items is full"
+	if kind.is_empty(): error = "Unsupported file for decoration"
+	# Gaussian copies are identified by content, so check capacity after deduplication.
+	elif items.size() >= MAX_ITEMS and kind != "gaussian": error = "My items is full"
 	elif bytes > (MAX_IMAGE_BYTES if kind == "image" else MAX_MODEL_BYTES): error = "File is too large to place"
 	if not error.is_empty():
 		changed.emit()
@@ -393,9 +408,12 @@ func add(uri: String, title: String, bytes: int = -1, kept: bool = true) -> bool
 		return false
 	busy = true
 	_thread = Thread.new()
-	_thread.start(_copy.bind(path))
+	if _thread.start(_copy.bind(path)) != OK:
+		_thread = null
+		busy = false
+		error = "Could not copy file"
 	changed.emit()
-	return true
+	return busy
 
 func cancel() -> void:
 	if _request > 0 and Methods.supports(platform, "cancel_scene_file_import"): platform.cancel_scene_file_import(_request)
@@ -412,13 +430,14 @@ func _copy(path: String) -> Dictionary:
 	var output := FileAccess.open(target, FileAccess.WRITE)
 	if output == null: return {"state": "error", "error": "Could not copy file"}
 	while input.get_position() < input.get_length():
-		output.store_buffer(input.get_buffer(mini(1024 * 1024, input.get_length() - input.get_position())))
-		if output.get_error() != OK:
+		var amount := mini(1024 * 1024, input.get_length() - input.get_position())
+		var chunk := input.get_buffer(amount)
+		if chunk.size() != amount or not output.store_buffer(chunk):
 			output.close()
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(target))
 			return {"state": "error", "error": "Could not copy file"}
 	output.close()
-	return {"state": "ready", "path": ProjectSettings.globalize_path(target), "bytes": input.get_length()}
+	return GaussianFile.identify({"state": "ready", "path": ProjectSettings.globalize_path(target), "bytes": input.get_length()})
 
 func _process(_delta: float) -> void:
 	if _thread and not _thread.is_alive():
@@ -430,45 +449,127 @@ func _on_imported(id: int, payload: String) -> void:
 	if id != _request: return
 	_request = 0
 	var parser := JSON.new()
-	_finish(parser.data if parser.parse(payload) == OK and parser.data is Dictionary else {"state": "error"})
+	var result: Dictionary = parser.data if parser.parse(payload) == OK and parser.data is Dictionary else {"state": "error"}
+	if result.get("state") == "ready" and kind_of(str(result.get("path", ""))) == "gaussian":
+		_thread = Thread.new()
+		if _thread.start(GaussianFile.identify.bind(result)) == OK: return
+		_thread = null
+	_finish(result)
 
-func _finish(result: Dictionary) -> void:
+## The viewer encoded a generated model in our private sources directory. Return its
+## id directly: the caller decides whether to place it or enter it after leaving the viewer.
+func adopt_gaussian(path: String, title: String, kept: bool = true, sha256: String = "") -> String:
+	if busy: return ""
+	drawing_result = false
+	error = ""
+	var saved := ProjectSettings.globalize_path(path).simplify_path()
+	var folder := ProjectSettings.globalize_path(_sources()).simplify_path()
+	if saved.get_base_dir() != folder or saved.get_extension().to_lower() != "splat" or not FileAccess.file_exists(saved):
+		error = "Could not copy file"
+		return ""
+	# Reusing a registered path must never remove the source as a duplicate temporary file.
+	for id in items:
+		if str(items[id].file).nocasecmp_to(saved.get_file()) != 0: continue
+		if kept and not items[id].get("kept", true) and not keep(id): return ""
+		return str(id)
+	var size := FileAccess.get_size(saved)
+	if size <= 0 or size % 32 != 0 or size > MAX_MODEL_BYTES:
+		error = "File is too large to place" if size > MAX_MODEL_BYTES else "Could not read Gaussian splats"
+		DirAccess.remove_absolute(saved)
+		return ""
+	adding = title.strip_edges()
+	if adding.get_extension().to_lower() != "splat": adding += ".splat"
+	_adding_kept = kept
+	return _finish({"state": "ready", "path": saved, "bytes": size, "sha256": sha256}, false)
+
+## The drawing exporter has already read this standalone GLB back. Consume only a
+## private staging file, never a public export or another item's registered file.
+func adopt_generated_glb(path: String, title: String) -> String:
+	if busy: return ""
+	drawing_result = true
+	error = ""
+	var saved := ProjectSettings.globalize_path(path).simplify_path()
+	var folder := ProjectSettings.globalize_path(_sources()).simplify_path()
+	if saved.get_base_dir() != folder or saved.get_extension().to_lower() != "glb" or not FileAccess.file_exists(saved):
+		error = "Could not save decoration"
+		return ""
+	for id in items:
+		if str(items[id].file).nocasecmp_to(saved.get_file()) == 0:
+			if items[id].get("drawing", false) and not visiting.has(id): return str(id)
+			error = "Could not save decoration"
+			return ""
+	var file := FileAccess.open(saved, FileAccess.READ)
+	var size := file.get_length() if file else 0
+	var header := file.get_buffer(20) if size >= 20 else PackedByteArray()
+	if file: file.close()
+	if size > MAX_MODEL_BYTES or header.size() != 20 or header.decode_u32(0) != 0x46546c67 \
+			or header.decode_u32(4) != 2 or header.decode_u32(8) != size or header.decode_u32(16) != 0x4e4f534a \
+			or header.decode_u32(12) <= 0 or header.decode_u32(12) > size - 20:
+		error = "File is too large to place" if size > MAX_MODEL_BYTES else "Could not save decoration"
+		DirAccess.remove_absolute(saved)
+		return ""
+	adding = title.strip_edges()
+	if adding.get_extension().to_lower() != "glb": adding += ".glb"
+	_adding_kept = true
+	return _finish({"state": "ready", "path": saved, "bytes": size, "drawing": true}, false)
+
+func _finish(result: Dictionary, announce: bool = true) -> String:
 	busy = false
 	if result.get("state", "") != "ready":
 		if not result.get("cancelled", false): error = "Could not copy file"
 		changed.emit()
-		return
+		return ""
 	var saved := str(result.get("path", ""))
 	var kind := kind_of(saved)
-	var id := Cache.key(saved, "prop-source")
+	var id := GaussianFile.source_id(saved, str(result.get("sha256", ""))) if kind == "gaussian" else Cache.key(saved, "prop-source")
+	var drawing: bool = result.get("drawing", false)
 	var landed := ""
 	var fresh := false
 	if id.is_empty() or kind.is_empty() or int(result.get("bytes", 0)) > (MAX_IMAGE_BYTES if kind == "image" else MAX_MODEL_BYTES):
 		DirAccess.remove_absolute(saved)
 		error = "File is too large to place" if not id.is_empty() and not kind.is_empty() else "Could not copy file"
 	elif items.has(id):
+		if saved != source_path(id): DirAccess.remove_absolute(saved)
+		if drawing and visiting.has(id):
+			error = "Scene locked while in a room"
+		elif drawing and not items[id].get("drawing", false):
+			var previous: Dictionary = items[id].duplicate()
+			items[id]["drawing"] = true
+			items[id]["kept"] = true
+			if save_catalog(): landed = id
+			else:
+				items[id] = previous
+				error = "Could not save decoration"
+		elif not _adding_kept or items[id].get("kept", true) or keep(id): landed = id
+	elif items.size() >= MAX_ITEMS:
 		DirAccess.remove_absolute(saved)
-		landed = id
-		if _adding_kept and not items[id].get("kept", true): keep(id)
+		error = "My items is full"
 	else:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_sources()))
 		var file := "%s.%s" % [id, saved.get_extension().to_lower()]
 		var target := ProjectSettings.globalize_path(_sources().path_join(file))
 		# The platform leaves its copy in another folder of the same storage: a rename, else a copy.
-		if DirAccess.rename_absolute(saved, target) != OK and DirAccess.copy_absolute(saved, target) != OK: error = "Could not copy file"
-		if FileAccess.file_exists(saved): DirAccess.remove_absolute(saved)
+		var existing := FileAccess.file_exists(target)
+		if existing:
+			var existing_id := GaussianFile.source_id(target) if kind == "gaussian" else Cache.key(target, "prop-source")
+			if existing_id != id: error = "Could not copy file"
+		elif DirAccess.rename_absolute(saved, target) != OK and DirAccess.copy_absolute(saved, target) != OK:
+			error = "Could not copy file"
+		if saved != target and FileAccess.file_exists(saved): DirAccess.remove_absolute(saved)
 		if error.is_empty():
 			items[id] = {"title": adding.get_basename().left(160), "name": adding.left(255), "file": file, "bytes": int(result.get("bytes", 0)), "added": int(Time.get_unix_time_from_system()), "kind": kind,
 				"kept": _adding_kept, "seen": 0}
+			if drawing: items[id]["drawing"] = true
 			if save_catalog():
 				landed = id
 				fresh = true
 			else:
-				DirAccess.remove_absolute(target)
+				if not existing: DirAccess.remove_absolute(target)
 				items.erase(id)
 				error = "Could not save decoration"
 	changed.emit()
-	if not landed.is_empty(): added.emit(landed, fresh)
+	if announce and not landed.is_empty(): added.emit(landed, fresh)
+	return landed
 
 func rename(id: String, title: String) -> bool:
 	var clean := title.strip_edges().replace("\n", " ").replace("\r", " ").left(80)

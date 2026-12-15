@@ -76,7 +76,8 @@ func run() -> void:
 					if shader == hole: expected = 1.0 - expected
 					var actual := image.get_pixel(x, y)
 					var alpha_error := absf(actual.a - expected)
-					var color_error := absf(actual.r - expected)
+					var rgb := actual.srgb_to_linear().r if shader == hole and edge.y > 0.0 else actual.r
+					var color_error := absf(rgb - expected)
 					var diff := maxf(alpha_error, color_error)
 					worst = maxf(worst, diff)
 					# Hard arcs use quad derivatives rather than the analytic normal.

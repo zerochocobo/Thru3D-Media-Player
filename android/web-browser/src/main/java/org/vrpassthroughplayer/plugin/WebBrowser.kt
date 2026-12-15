@@ -52,6 +52,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         // Gecko owns a profile separate from Android WebView; account login pages share it.
         // A process has one runtime; recreating an Activity closes its sessions, not Gecko itself.
         private var runtime: GeckoRuntime? = null
+        internal lateinit var proxyStartup: GeckoProxyStartup
+            private set
         private var runtimeViewport: WebBrowserViewport? = null
         /** Saved website logins, shared by the process's one Gecko profile. */
         internal var logins: WebBrowserLogins? = null
@@ -81,12 +83,15 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         /** One process runtime; login sessions share the profile but have no ordinary tab delegates. */
         internal fun engine(owner: Activity): GeckoRuntime {
             check(Looper.myLooper() == Looper.getMainLooper())
+            NetworkProxy.initialize(owner.applicationContext)
             val profile = viewport()
             return runtime ?: GeckoRuntime.create(owner.applicationContext,
                 GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(false).consoleOutput(false)
                     .displayDensityOverride(profile.density).displayDpiOverride(profile.dpi)
                     .screenSizeOverride(profile.width, profile.height).loginAutofillEnabled(true).build()).also {
+                    proxyStartup = GeckoProxyStartup(NetworkProxy.browser)
                     runtime = it
+                    proxyStartup.start()
                     val store = WebBrowserLogins.open(owner.applicationContext).also { saved -> logins = saved }
                     it.autocompleteStorageDelegate = loginStorage(store)
                     // Gecko otherwise offers AV1 through its software decoder, so sites such as
@@ -652,6 +657,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         val tab = createTab(focusedWindow)
         tabs.add(tab); window().tab = tab.id; layoutRevision++
         tab.session.open(engine)
+        if (!proxyStartup.ready) proxyStartup.whenReady { dispatch { resumePendingPages() } }
         engine.webExtensionController.ensureBuiltIn("resource://android/assets/web-browser/", EXTENSION_ID)
             .accept({ installed ->
                 if (!closed.get() && installed != null) {
@@ -659,17 +665,36 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     cookies.bind(installed)
                     extensionState = "ready"
                     tabs.forEach(::bindExtension)
-                    tabs.filter { it.awake }.forEach { item -> item.pendingUrl?.let { url -> item.pendingUrl = null; item.session.loadUri(url) } }
-                    publish()
+                    resumePendingPages()
                 }
             }, { failure ->
                 WebBrowserTrail.mark("web.extension", "failed ${failure?.javaClass?.simpleName.orEmpty()}", force = true)
                 extensionState = "failed"
-                tabs.filter { it.awake }.forEach { item -> item.pendingUrl?.let { url -> item.pendingUrl = null; item.session.loadUri(url) } }
-                publish()
+                resumePendingPages()
             })
         publish()
         return tab
+    }
+
+    /** The extension may finish before the proxy or vice versa. An extension
+     * failure allows ordinary browsing, a proxy failure must never go direct. */
+    private fun loadOrQueue(tab: Tab, url: String) {
+        tab.pendingUrl = null
+        when {
+            proxyStartup.failed -> {
+                tab.loading = false
+                tab.error = "page_load_failed"
+                tab.errorReason = "proxy"
+                tab.render.loadFailed(SystemClock.uptimeMillis())
+            }
+            !proxyStartup.ready || extensionState == "pending" -> tab.pendingUrl = url
+            else -> tab.session.loadUri(url)
+        }
+    }
+    private fun resumePendingPages() {
+        if (closed.get()) return
+        tabs.filter { it.awake }.forEach { item -> item.pendingUrl?.let { loadOrQueue(item, it) } }
+        publish()
     }
 
     private fun newSession() = GeckoSession(GeckoSessionSettings.Builder()
@@ -719,7 +744,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(session: GeckoSession, url: String?,
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
-                if (!ownsSession(tab, session)) return
+                // Gecko's initial about:blank must not replace a queued URL or a proxy error.
+                if (!ownsSession(tab, session) || !proxyStartup.ready) return
                 if (current() === tab && url != null && tab.url != url) clearTabError()
                 if (tab.url != url && (url == null || !WebBrowserTwitch.sameHandoffPage(tab.url, url))) {
                     tab.pauseToken = 0; tab.pauseReports.clear()
@@ -765,6 +791,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             }
             override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
                 if (!ownsSession(tab, session)) return GeckoResult.fromValue(AllowOrDeny.DENY)
+                if (request.uri != "about:blank" && !proxyStartup.ready) return GeckoResult.fromValue(AllowOrDeny.DENY)
 
                 val newWindow = request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW
                 if (!WebBrowserAddress.navigable(request.uri) || (newWindow && !request.hasUserGesture)) {
@@ -841,7 +868,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
 
             }
             override fun onPageStart(session: GeckoSession, url: String) {
-                if (!ownsSession(tab, session)) return
+                if (!ownsSession(tab, session) || !proxyStartup.ready) return
                 // Gecko can report a website's app-launch start before our load
                 // policy rejects it. The live web document has not been replaced.
                 if (!WebBrowserAddress.navigable(url)) return
@@ -874,7 +901,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
 
             }
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                if (!ownsSession(tab, session)) return
+                if (!ownsSession(tab, session) || !proxyStartup.ready) return
                 if (!tab.awake) return
                 tab.loading = false
                 tab.progress = 100
@@ -1530,7 +1557,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         bindDisplay(tab)
         tab.session.setFocused(true)
         attachInput(tab)
-        if (extensionState == "pending") tab.pendingUrl = url else tab.session.loadUri(url)
+        loadOrQueue(tab, url)
         publish()
     }
 
@@ -1810,8 +1837,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         when (command) {
             "back" -> if (tab.fullScreen) tab.session.exitFullScreen() else if (tab.back) tab.session.goBack()
             "forward" -> if (tab.forward) tab.session.goForward()
-            "reload" -> { tab.errorPage = ""; tab.session.reload() }
-            "stop" -> { tab.session.stop(); tab.loading = false }
+            "reload" -> if (proxyStartup.ready) { tab.errorPage = ""; tab.session.reload() }
+            "stop" -> { tab.pendingUrl = null; tab.session.stop(); tab.loading = false }
             "pause" -> { active = false; tabs.forEach(::suspendTab); hideInput(); windows.forEach(::releaseDisplay) }
             "resume" -> {
                 active = true
@@ -1901,8 +1928,8 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         tab.session.open(runtime!!); tab.error = ""; operationError = ""; bindExtension(tab)
         if (restore) {
             val pending = tab.pendingUrl
-            if (pending != null) {
-                if (extensionState != "pending") { tab.pendingUrl = null; tab.session.loadUri(pending) }
+            if (pending != null || !proxyStartup.ready) {
+                loadOrQueue(tab, pending ?: tab.url)
             } else {
                 val saved = tab.savedState
                 // setActive(false) flushes asynchronously; closing immediately can retain the
@@ -2349,7 +2376,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             return
         }
         val engine = runtime
-        if (engine == null || !WebBrowserPick.web(address)) { notice("save_failed"); return }
+        if (engine == null || !proxyStartup.ready || !WebBrowserPick.web(address)) { notice("save_failed"); return }
         val builder = org.mozilla.geckoview.WebRequest.Builder(address)
         if (WebBrowserPick.web(page)) builder.referrer(page)
         org.mozilla.geckoview.GeckoWebExecutor(engine).fetch(builder.build()).accept({ response ->

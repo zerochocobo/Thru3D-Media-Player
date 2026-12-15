@@ -131,7 +131,8 @@ internal object MediaLibraryUri {
 
 /** A request scope; close disconnects live calls as well as preventing late requests. */
 internal class MediaServerHttp(private val account: MediaServerAccount,
-    private val connectTimeoutMs: Int = 10000, private val readTimeoutMs: Int = 15000) : Closeable {
+    private val connectTimeoutMs: Int = 10000, @Volatile internal var readTimeoutMs: Int = 15000,
+    private val policy: ProxyPolicy = NetworkProxy.playback) : Closeable {
     private val live = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     @Volatile private var closed = false
     fun open(uri: URI, range: String? = null, json: JSONObject? = null,
@@ -150,7 +151,7 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
         repeat(6) { redirects ->
             mediaRequire(!closed && !Thread.currentThread().isInterrupted, "Request cancelled")
             val session = if (account.provider == "komga") KomgaSessions.get(account) else null
-            val c = target.toURL().openConnection() as HttpURLConnection
+            val c = policy.openConnection(target.toURL())
             synchronized(this) {
                 if (closed) { c.disconnect(); throw MediaServerFailure("Request cancelled") }
                 live.add(c)

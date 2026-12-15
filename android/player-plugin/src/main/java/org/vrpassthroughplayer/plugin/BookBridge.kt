@@ -48,16 +48,21 @@ internal class BookBridge(private val context: () -> Context?, private val ready
                 val look = BookStyle.parse(style).let { it.withFont(font(it.font)).withPicture(picture(it.picture)) }
                 val serverBook = uri.startsWith("medialib://")
                 val settings = if (serverBook) JSONObject(style) else JSONObject()
-                val file = if (serverBook && settings.optBoolean("komga_web")) null else try {
+                val serverPages = serverBook && uri.endsWith(".pages")
+                val file = if (serverPages || settings.optBoolean("komga_web")) null else try {
                     source(Uri.parse(uri), next)
                 } catch (e: MediaServerFailure) {
                     if (!serverBook || e.httpStatus != 403) throw e
                     null
                 }
                 val name = Uri.parse(uri).lastPathSegment ?: uri
-                val saved = file?.let { layouts(uri, it, look) }
                 var restored: String? = null
-                val pages = if (file == null) {
+                val pages = if (serverPages) {
+                    val stream = KomgaReading.pages(context() ?: error("BOOK_UNAVAILABLE"), uri, next.cancellation)
+                    next.komga = stream.komga
+                    restored = KomgaReading.restorePage(stream.progress, settings, stream.pages)
+                    KomgaSheets(stream, settings.optString("komga_title",name), look)
+                } else if (file == null) {
                     val (server,bookId) = KomgaUri.parse(uri,false)
                     val app = context() ?: error("BOOK_UNAVAILABLE")
                     val account = KomgaReading.account(app,server)
@@ -71,6 +76,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
                     BookPages(web,look,null,web.index..web.index)
                 } else if (pdf(file)) PdfSheets(file, name.substringAfterLast('/').substringBeforeLast('.'), look)
                     else Books.open(file, name).let { book ->
+                        val saved = layouts(uri, file, look.key + (book as? MobiBook)?.layoutKey.orEmpty())
                         if (uri.startsWith("medialib://")) {
                             val chapters = KomgaChapters(book.chapters)
                             next.komga = KomgaPlace(uri,"EPUB",chapters)
@@ -102,10 +108,6 @@ internal class BookBridge(private val context: () -> Context?, private val ready
         id
     }
 
-    /**
-     * Where this book's page breaks for these type settings are kept between openings, so a long book
-     * opens at once the second time. Only the newest few books keep theirs.
-     */
     /** A font is only read from the app's own downloads: a font file, inside its files folder. */
     private fun font(path: String): String {
         if (path.isEmpty()) return ""
@@ -124,11 +126,12 @@ internal class BookBridge(private val context: () -> Context?, private val ready
             file.extension.lowercase() == "png" && file.length() < 4L * 1024 * 1024 } ?: ""
     }
 
-    private fun layouts(uri: String, file: File, look: BookStyle): File? = runCatching {
+    /** Keep page breaks for the most recent books, keyed by type settings and resource mapping. */
+    private fun layouts(uri: String, file: File, key: String): File? = runCatching {
         val directory = File(context()?.cacheDir ?: return@runCatching null, "book-layouts")
         if (!directory.isDirectory && !directory.mkdirs()) return@runCatching null
         val stamp = if (Uri.parse(uri).scheme == "file") file.lastModified() else 0L
-        val digest = java.security.MessageDigest.getInstance("SHA-1").digest("$uri|${file.length()}|$stamp|${look.key}".toByteArray())
+        val digest = java.security.MessageDigest.getInstance("SHA-1").digest("$uri|${file.length()}|$stamp|$key".toByteArray())
         val target = File(directory, digest.joinToString("") { "%02x".format(it) } + ".pages")
         if (target.isFile) target.setLastModified(System.currentTimeMillis())
         directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(LAYOUTS)?.forEach { it.delete() }
@@ -305,11 +308,13 @@ internal class BookBridge(private val context: () -> Context?, private val ready
 
     fun close(id: Int) {
         val old = synchronized(lock) { session?.takeIf { it.id == id }?.also { session = null } } ?: return
+        old.cancellation.cancel()
         worker.execute { dispose(old) }
     }
 
     override fun close() {
         val old = synchronized(lock) { if (closed) return; closed = true; session.also { session = null } }
+        old?.cancellation?.cancel()
         worker.execute { old?.let(::dispose) }
         worker.shutdown()
         searches.incrementAndGet(); searcher.shutdown()
