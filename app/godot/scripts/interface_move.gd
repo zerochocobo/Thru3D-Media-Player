@@ -214,7 +214,8 @@ func update(pose: Transform3D, head: Variant, follow: RefCounted) -> bool:
 			if target.get("cinema", false) and head is Transform3D:
 				# Grip translates the upright screen in its plane. Stick depth never changes height.
 				var normal: Vector3 = world.basis.z
-				world.origin += world.basis.x * displacement.dot(world.basis.x) + Vector3.UP * displacement.y - normal * capture.depth
+				var up := world.basis.y if target.has("scene_plane") else Vector3.UP
+				world.origin += world.basis.x * displacement.dot(world.basis.x) + up * displacement.dot(up) - normal * capture.depth
 				var distance: float = (head.origin - world.origin).dot(normal)
 				world.origin -= normal * (clampf(distance, target.distance_limits.x, target.distance_limits.y) - distance)
 			elif capture.head is Transform3D: world = motion * world

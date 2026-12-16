@@ -577,7 +577,7 @@ func _poll_beta_button() -> void:
 	if serial <= int(beta_button_seen.get(tab, 0)) or not data.get("active", false): return
 	beta_button_seen[tab] = serial
 	var selection := str(data.get("beta_selection", data.get("weibo_selection", "")))
-	if direct_target(data, selection).get("hongguo_ready", false) or not selected_beta_target(data, selection).is_empty():
+	if not selected_beta_target(data, selection).is_empty():
 		_begin_handoff(true, selection)
 	elif data.get("bilibili_beta_available", false):
 		DiagnosticLog.trail("web_beta.click", "entry=page valid_target=false")
@@ -711,21 +711,17 @@ func _begin_handoff(beta: bool = false, selection: String = "") -> void:
 	var direct := false
 	var spatial_auto := not beta and not selection.is_empty()
 	if spatial_auto and not Methods.supports(menu.platform, "web_video_open_captured"): return
-	var hongguo_click: bool = beta and direct_target(data, selection).get("hongguo_ready", false)
-	if hongguo_click or (not beta and not str(data.get("direct_selection", "")).is_empty() and Methods.supports(menu.platform, "web_video_open_captured")):
-		if not Methods.supports(menu.platform, "web_video_open_captured"): return
+	if not beta and not str(data.get("direct_selection", "")).is_empty() and Methods.supports(menu.platform, "web_video_open_captured"):
 		var fresh: Variant = JSON.parse_string(menu.platform.web_browser_status())
 		if not fresh is Dictionary or int(fresh.get("focused_window", 1)) != focused_window: return
 		for key in ["url", "tab_id", "navigation"]:
 			if fresh.get(key) != data.get(key): return
-		if not hongguo_click:
-			selection = str(fresh.get("direct_selection", ""))
-			if selection != str(data.get("direct_selection", "")): return
+		selection = str(fresh.get("direct_selection", ""))
+		if selection != str(data.get("direct_selection", "")): return
 		var target := direct_target(fresh, selection)
-		if hongguo_click and (not fresh.get("active", false) or not target.get("hongguo_ready", false)): return
 		if target.is_empty() or (spatial_auto and (not fresh.get("active", false) or not target.get("spatial_playing", false))): return
 		direct = true
-	if beta and not direct:
+	if beta:
 		# The button snapshot can be one poll behind a sidebar navigation or media change.
 		# Revalidate before pausing or disturbing an existing resolver.
 		var fresh: Variant = JSON.parse_string(menu.platform.web_browser_status())

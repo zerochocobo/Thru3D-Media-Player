@@ -1,7 +1,7 @@
 extends RefCounted
 ## One provider batch across live subtitles, reading and background film jobs.
 static var owner: WeakRef
-static var cooldown := {"Bing": 0, "Edge": 0}
+static var cooldown := {"Bing": 0, "Edge": 0, "LLM": 0}
 static var next_at := 0
 static var demand := {}
 ## Debug A/B only: scheduling as it was before 2026-11-24 (no preemption,

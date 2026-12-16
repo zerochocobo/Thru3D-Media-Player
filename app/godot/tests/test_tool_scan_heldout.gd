@@ -2,7 +2,7 @@ extends SceneTree
 ## Local GL test. Pass -- --export to write the synthetic training data, then
 ## -- --compare to evaluate held-fit.bin. Add --dim to both for a noisy
 ## curved surface with head-pose errors, or --appliance for a full orbit.
-## References never enter the scanner.
+## Add --detail for the 1024px texture path. References never enter the scanner.
 const Scan := preload("res://scripts/toolbox/tool_scan.gd")
 const Appliance := preload("res://tests/test_tool_scan_plain.gd")
 const Raster := preload("res://scripts/model_viewer/gaussian_raster.gd")
@@ -22,6 +22,7 @@ var dest := ProjectSettings.globalize_path("res://../../build/toolbox/")
 var failed := false
 var dim := false
 var orbit := false
+var detail := false
 
 class Replay:
 	var input: PackedByteArray
@@ -72,15 +73,17 @@ func _hit(origin: Vector3, ray: Vector3) -> Vector3:
 	if det<0: return Vector3.INF
 	return origin-ray*((b+sqrt(det))/a)
 
-func _eye(camera: Transform3D, gain: float, seed_value: int = 0, right: bool = false) -> Image:
-	var image := Image.create(512,512,false,Image.FORMAT_RGB8)
+func _eye(camera: Transform3D, gain: float, seed_value: int = 0, right: bool = false, scale: int = 1) -> Image:
+	var side := 512*scale
+	var image := Image.create(side,side,false,Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var origin := camera.origin
-	var step := camera.basis.x/F
-	for y in 512:
-		var start := camera.basis*Vector3(-255.5/F,(255.5-y+(.14 if right else 0.0))/F,-1)
-		for x in 512:
+	var step := camera.basis.x/(F*scale)
+	var principal := (side-1)*.5
+	for y in side:
+		var start := camera.basis*Vector3(-principal/(F*scale),(principal-y+(.14 if right else 0.0))/(F*scale),-1)
+		for x in side:
 			var ray := start+step*x
 			var hit := _hit(origin,ray)
 			var color: Color
@@ -103,8 +106,10 @@ func _frame(i: int) -> Dictionary:
 		var estimate := pose
 		estimate.origin += Vector3(sin(i),cos(i),.0)*.0014
 		estimate.basis *= Basis(Vector3.UP,.0018*sin(i))
-		return {"left":Appliance._eye(pose,false,390+i*2),"right":Appliance._eye(pose,true,391+i*2),
+		var packet := {"left":Appliance._eye(pose,false,390+i*2),"right":Appliance._eye(pose,true,391+i*2),
 			"fx":F,"fy":F,"cx":255.5,"cy":255.5,"baseline":BASELINE,"pose":estimate}
+		if detail: packet.detail_eye = Appliance._eye.bind(pose,false,390+i*2,2)
+		return packet
 	var view: Vector3 = TRAIN[i]
 	var left := _camera(view).translated_local(Vector3.LEFT*BASELINE*.5)
 	var right := left.translated_local(Vector3.RIGHT*BASELINE)
@@ -112,8 +117,10 @@ func _frame(i: int) -> Dictionary:
 	if dim and i>0:
 		tracked.origin += Vector3(sin(i),cos(i),0)*.001
 		tracked.basis *= Basis(Vector3.UP,.002*sin(i*3.7))
-	return {"left":_eye(left,view.z,371+2*i),"right":_eye(right,view.z,372+2*i,true),
+	var result := {"left":_eye(left,view.z,371+2*i),"right":_eye(right,view.z,372+2*i,true),
 		"fx":F,"fy":F,"cx":255.5,"cy":255.5,"baseline":BASELINE,"pose":tracked}
+	if detail: result.detail_eye = _eye.bind(left,view.z,371+2*i,false,2)
+	return result
 
 func _write(name: String, data: PackedByteArray) -> void:
 	var file := FileAccess.open(dest+name,FileAccess.WRITE)
@@ -198,7 +205,9 @@ func _measure(pose: Transform3D, reference: Image, image: Image) -> Dictionary:
 func _run() -> void:
 	dim = "--dim" in OS.get_cmdline_user_args()
 	orbit = "--appliance" in OS.get_cmdline_user_args()
-	if orbit: dest += "tower/"
+	detail = "--detail" in OS.get_cmdline_user_args()
+	if detail: dest += "detail-tower/" if orbit else ("detail-dim/" if dim else "detail/")
+	elif orbit: dest += "tower/"
 	elif dim: dest += "dim/"
 	DirAccess.make_dir_recursive_absolute(dest)
 	var args := OS.get_cmdline_user_args()
@@ -206,6 +215,9 @@ func _run() -> void:
 	var hits := PackedInt32Array()
 	for i in (16 if orbit else TRAIN.size()):
 		hits.append(scan.add(_frame(i)))
+	for view in scan._photos.views:
+		_check(view.pitch==(8 if detail else 4),"Wrong training texture density")
+		_check(view.rgb.get_size()==view.size*view.pitch,"Invalid cropped training observation")
 	print("Heldout training hits=",hits," retained views=",scan._photos.views.size())
 	var base := scan.finish(120000)
 	var core := scan.finish(120000,null,true)
@@ -252,11 +264,11 @@ func _run() -> void:
 			vp.add_child(visual)
 			visual.global_transform = scan._origin.affine_inverse()*Transform3D(scan._object_export.inverse(),Vector3.ZERO)
 			if name=="fit": visual.global_transform *= Transform3D(Basis(Vector3.RIGHT,Vector3.DOWN,Vector3.FORWARD),Vector3.ZERO)
-			for tick in 90:
-				await RenderingServer.frame_post_draw
-				if visual.multimesh.visible_instance_count!=0: break
+			var deadline := Time.get_ticks_msec()+12000
+			while visual.multimesh.visible_instance_count==0 and Time.get_ticks_msec()<deadline:
+				await create_timer(.01).timeout
 			_check(visual.multimesh.visible_instance_count!=0,"Raster sort timed out")
-			await RenderingServer.frame_post_draw
+			for tick in 3: await RenderingServer.frame_post_draw
 			var image := vp.get_texture().get_image()
 			var key := "held-%s-%d"%[name,i]
 			_check(image.save_png(dest+key+".png")==OK,"Render PNG failed")

@@ -82,7 +82,7 @@ class PlaybackFailureTest {
         assertEquals("not_found", PlaybackFailure.from(java.io.FileNotFoundException("missing"), "reading").reason)
         assertEquals("access_denied", PlaybackFailure.from(SecurityException("denied"), "reading").reason)
     }
-    /** V62ZM562: the loopback 502 hid a share that lists a file but refuses to open it. */
+    /** The loopback 502 hid a share that lists a file but refuses to open it. */
     @Test fun smbRefusalIsAccessDeniedAndKeepsItsStatus() {
         val native = PlaybackFailure.native(JSONObject().put("mpv_code", -13).put("http_status", 502)
             .put("error", "MPV playback: loading failed"))
@@ -233,5 +233,16 @@ class PlaybackFailureTest {
         assertEquals("media_incomplete", PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(agreed), "output", upstream).getString("reason"))
         assertEquals("stream_interrupted", PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED",
             PlaybackFailureException(PlaybackFailure.indexChecked(native, null)), "output", upstream).getString("reason"))
+    }
+    @Test fun aRemoteAddressThatCouldNotBeReachedSaysHow() {
+        // Connection refused, then only a placeholder on the server; the reason was "unknown".
+        fun reason(transport: String) = PlaybackFailure.from(MediaServerFailure("Remote media unavailable", transportError = transport), "resolving").reason
+        assertEquals("connection_failed", reason("ConnectException"))
+        assertEquals("host_not_found", reason("UnknownHostException"))
+        assertEquals("network_timeout", reason("SocketTimeoutException"))
+        assertEquals("tls_failed", reason("SSLHandshakeException"))
+        assertEquals("connection_failed", reason("SocketException"))
+        // An HTTP answer keeps its own reason.
+        assertEquals("not_found", PlaybackFailure.from(MediaServerFailure("Remote media unavailable", 404), "resolving").reason)
     }
 }

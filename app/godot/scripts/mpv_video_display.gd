@@ -231,6 +231,8 @@ var _layout_pending: Variant = null
 var frame_sequential := false
 var _frame_sequential_declined := false # the viewer turned it off for this file: its tag and name no longer decide
 var _frame_sequential_refused := "" # the file whose frames could not be paired
+var _multiview_uri := "" # the file whose decoder returns two views; kept in its mode record
+var _multiview_reopened := "" # the file opened again so that the layer shows both of its decoder views
 var _frame_sequential_pending := false # a switch is queued behind the frame being bound
 var _layout_basename := ""
 var _rvm_alpha := false # the bound pair carries an inferred Alpha
@@ -1259,6 +1261,9 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 		frame_sequential = false
 	if PlatformMethods.supports(platform, "set_mpv_frame_sequential"):
 		platform.set_mpv_frame_sequential(frame_sequential)
+	# Remembered from an earlier run: the layer session then draws both decoder views from its first frame.
+	if bool(mode_memory.lookup(uri).get("multiview", false)) and PlatformMethods.supports(platform, "set_mpv_multiview"):
+		platform.set_mpv_multiview(uri)
 	disc.before_open(platform, uri, not restore_mode, restore_mode and recent_files.lookup(uri).is_empty())
 	disc_menu.reset()
 	_quality_requested = layer and _quality_wanted(uri)
@@ -3662,6 +3667,7 @@ func _remember_mode(user_change: bool = true) -> void:
 		"packed_mask": saved_packed}
 	# Written only once it was on or the viewer turned it off: other files keep their records as they were.
 	if frame_sequential or _frame_sequential_declined: mode.frame_sequential = frame_sequential
+	if _multiview_uri == local_uri or bool(mode_memory.lookup(local_uri).get("multiview", false)): mode.multiview = true
 	if mirror_horizontal: mode.mirror_horizontal = true
 	if mirror_vertical: mode.mirror_vertical = true
 	if mode_memory.remember(local_uri, mode) and not mode_memory.save():
@@ -3715,6 +3721,15 @@ func _present_pending() -> void:
 	media.frame_counter += 1
 	var par := float(claimed.get("pixel_aspect", 1.0))
 	_spatial_video = _spatial_video or bool(claimed.get("spatial_video", false))
+	# Multi-layer HEVC on a two-view hardware decoder: the layer shows one view until the session is
+	# made again with the layer copy, which the backend now knows this file needs. Once per file.
+	if bool(claimed.get("multiview", false)) and _multiview_uri != local_uri and not local_uri.is_empty():
+		_multiview_uri = local_uri
+		if not bool(mode_memory.lookup(local_uri).get("multiview", false)): _remember_mode(false)
+	if bool(claimed.get("multiview_reopen", false)) and _multiview_reopened != local_uri and not local_uri.is_empty():
+		_multiview_reopened = local_uri
+		Log.record("multiview_reopen", {})
+		call_deferred("_reopen_at", -1, true, "multiview", false)
 	_accept_spatial_metadata(claimed)
 	media.format = {"width": int(claimed.width), "height": int(claimed.height),
 		"spatial_video": _spatial_video,
@@ -4517,10 +4532,9 @@ func _sync_depth_subtitles() -> void:
 		add_child(_depth_subtitles)
 	_depth_subtitles.sync()
 
-## The same capture handles opacity, physical eye selection and the optional backdrop.
+## Keep the compositor's glyph resolution on eye-buffer video and rejected layers.
 func _fade_flat_caption(wanted: bool) -> bool:
-	var eye := effective_subtitle_eye()
-	if not wanted or not caption or not caption.visible or not FadedCaption.needs_canvas(caption, eye, subtitle_backdrop):
+	if not wanted or not caption or not caption.visible or caption.text.is_empty():
 		if _faded_caption: _faded_caption.visible = false
 		return false
 	if not _flat_subtitle_canvas:
@@ -4530,8 +4544,7 @@ func _fade_flat_caption(wanted: bool) -> bool:
 		_faded_caption = FadedCaption.new()
 		caption.add_child(_faded_caption)
 		SurfaceFacing.apply(_faded_caption.material_override, _surface_front_only)
-	# The layer path's image limit: alternating limits would recapture the canvas every frame.
-	return _faded_caption.show_caption(caption, _flat_subtitle_canvas, video_layer.runtime_image_size if video_layer else Vector2i.ZERO, eye, subtitle_backdrop)
+	return _faded_caption.show_caption(caption, _flat_subtitle_canvas, effective_subtitle_eye(), subtitle_backdrop)
 
 func _sync_subtitle_surface() -> void:
 	if depth_subtitles_below():
@@ -4547,9 +4560,10 @@ func _sync_subtitle_surface() -> void:
 	# A layer may replace only the exact current cue.
 	if caption:
 		var flat := geometry == Geometry.Geometry.FLAT
-		var on_layer: bool = _flat_subtitle_on_layer and _flat_subtitle_canvas and _flat_subtitle_canvas.matches(caption, subtitle_backdrop)
+		var on_layer: bool = _flat_subtitle_on_layer and _flat_subtitle_canvas and _flat_subtitle_layer_version == _flat_subtitle_canvas.version \
+			and _flat_subtitle_canvas.matches(caption, subtitle_backdrop)
 		var faded := _fade_flat_caption(flat and not on_layer)
-		# While the canvas is pending, avoid flashing unfiltered or unbacked text.
+		# Show the current label while glyphs are pending, unless eye filtering or a backdrop is required.
 		if flat: caption.layers = 0 if on_layer or faded or eye != 0 or subtitle_backdrop else 1
 	if not _subtitle_surface or not material: return
 	# The layer shows no shader overlays: subtitles go on their own surface above the hole.
@@ -6399,7 +6413,7 @@ func _update_layer() -> void:
 		main_layers = 2 if stereo_sbs or _binding.warped else 1
 	if _processed_picture: main_layers = pip.compositor.main_eyes
 	# Menu providers have already been reserved by main. A tight runtime budget drops
-	# only the new text overlay, leaving the original Label3D and the video available.
+	# only the text overlay, leaving its eye-buffer capture and the video available.
 	if (_flat_subtitle_on_layer or depth_subtitles_below()) and main_layers + extras.size() > video_layer.capacity():
 		extras = extras.filter(func(extra): return int(extra.values[26]) != VideoLayer.SUBTITLE_SLOT)
 		_subtitle_on_layer = false; _flat_subtitle_on_layer = false

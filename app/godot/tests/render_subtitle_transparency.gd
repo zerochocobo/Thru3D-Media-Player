@@ -53,7 +53,7 @@ func _eye(bg: Color, alpha: float, faded: bool, backdrop := false) -> Image:
 		var quad := Faded.new(); label.add_child(quad)
 		var ready := false
 		for attempt in 10:
-			ready = quad.show_caption(label, canvas, Vector2i.ZERO, 0, backdrop)
+			ready = quad.show_caption(label, canvas, 0, backdrop)
 			if ready: break
 			await process_frame
 		check(ready, "Faded caption becomes ready")
@@ -99,7 +99,7 @@ func _flat_canvas(alpha: float, backdrop := false) -> Image:
 	root.add_child(label)
 	var canvas := Canvas.new(); root.add_child(canvas)
 	for attempt in 10:
-		if canvas.request(label, Vector2i.ZERO, 0, backdrop): break
+		if canvas.request(label, 0, backdrop): break
 		await process_frame
 	await _frames(2)
 	var image := canvas.viewport.get_texture().get_image()

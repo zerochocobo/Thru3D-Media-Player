@@ -13,6 +13,7 @@
 #include <android/log.h>
 #include <android/hardware_buffer.h>
 #include <media/NdkImage.h>
+#include <media/NdkMediaCodec.h>
 #include <sys/system_properties.h>
 #include <dlfcn.h>
 #include <array>
@@ -35,6 +36,7 @@
 #include "json_quote.h"
 #include "pgs_bitmap.h"
 #include "frame_geometry.h"
+#include "mvhevc_views.h"
 #include "playback_failure.h"
 #include "decoder_memory.h"
 #include "disc_probe.h"
@@ -105,6 +107,41 @@ std::string package_version(JNIEnv* env, jobject context) {
 }
 constexpr uint64_t kDecoderRateHook = 90;
 
+// Multi-layer HEVC (spatial video, Dolby Vision Profile 20) goes to the headset's video/x-mvhevc
+// hardware decoder where it has one (Quest 3: c2.qti.mvhevc.decoder, research/mvhevc_probe), in place
+// of the base-view decoder or the software pair decoder. 0: no such decoder. '1': a Dolby Vision
+// Profile 20 stream goes to the Dolby decoder, which applies the RPU. '2': the headset's Dolby decoder
+// does not list Profile 20 (or there is none), every multi-layer stream stays on the MV-HEVC one.
+// Debug builds: adb shell setprop debug.vrpp.mvhevc.hw 0 turns it off, 2 forces the second mode.
+char mvhevc_hardware() {
+    static const char found = [] {
+        // Not on the XR2 Gen 1 headsets (Quest 2, Quest Pro, PICO Neo3, PICO 4: board "kona"), whatever
+        // their codec list says; every newer chip is asked.
+        char board[PROP_VALUE_MAX] = {};
+        __system_property_get("ro.board.platform", board);
+        AMediaCodec* views = std::string_view(board) == "kona" ? nullptr : AMediaCodec_createDecoderByType("video/x-mvhevc");
+        if (!views) {
+            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "MV-HEVC hardware decoder absent (board %s)", board);
+            return '\0';
+        }
+        AMediaCodec_delete(views);
+        // The Dolby decoder must list Profile 20 itself (Quest 3 does, PICO Space Pro lists 5 and 8 only);
+        // MpvVideoBridge reads the codec list and leaves the answer in the environment before any open.
+        const char* listed = getenv("THRU3D_DOLBY_MULTIVIEW");
+        const bool dolby = listed && listed[0] == '1';
+        __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "MV-HEVC hardware decoder present (board %s, Dolby Vision Profile 20 decoder: %s)", board, dolby ? "yes" : "no");
+        return dolby ? '1' : '2';
+    }();
+#ifndef NDEBUG
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.vrpp.mvhevc.hw", value) > 0) {
+        if (value[0] == '0') return '\0';
+        if (value[0] == '2' && found) return '2';
+    }
+#endif
+    return found;
+}
+
 std::string property(mpv_handle* core, const char* key);
 
 // MediaCodec KEY_OPERATING_RATE for this file: the fastest video track's frame rate, rounded up
@@ -145,6 +182,10 @@ void set_decoder_rate(mpv_handle* core) {
     if (__system_property_get("debug.vrpp.mpv.skip_nonref", skip) > 0 && skip[0] == '1') setenv("THRU3D_MEDIACODEC_SKIP_NONREF", "1", 1);
     else unsetenv("THRU3D_MEDIACODEC_SKIP_NONREF");
 #endif
+    // FFmpeg patch 0015 then asks for the video/x-mvhevc decoder for multi-layer HEVC; "2" keeps a
+    // Dolby Vision Profile 20 stream on it too, "1" gives that one to the Dolby decoder.
+    if (const char views[2] = {mvhevc_hardware(), 0}; views[0]) setenv("THRU3D_MEDIACODEC_MVHEVC", views, 1);
+    else unsetenv("THRU3D_MEDIACODEC_MVHEVC");
     if (rate > 0) options += ",operating_rate=" + std::to_string(rate);
     // MediaCodec KEY_FRAME_RATE, the exact rate (FFmpeg patch 0012): PICO OS 6's system video
     // enhancement asks about each decoder and read 0 fps from operating-rate alone (2026-12 logs).
@@ -323,6 +364,12 @@ struct Source final {
     std::atomic<int> max_output_width{0};
     // Direct mode (Alpha): publish MPV's exported MediaCodec images; no full-resolution RGBA render.
     std::atomic<bool> direct{false};
+    // MV-HEVC probe (render thread): views per decoder image once known, and the pair drawing.
+    int probe_views = 0; int64_t probe_draw_us = 0; uint64_t probe_draws = 0;
+    quest::MvhevcViews probe_view_draw;
+    std::atomic<uint64_t> probe_joined_frames{0};
+    bool hardware_remembered_abandoned = false; // create(): this open starts in software
+    std::atomic<bool> multiview{false}; // this file's video went to the two-view hardware decoder
     // Frames are handed out in order, the oldest not yet taken first, instead of only the newest: a consumer that
     // runs a little late now and then (2D->3D beside its inference) lost the frame before the newest each time,
     // 113 of 2533 frames of a 60 fps file on a Quest 3. More than ORDERED_BACKLOG frames behind, the oldest go.
@@ -1028,12 +1075,15 @@ struct Source final {
             } else {
                 // A source whose MediaCodec decoder was given up on earlier in this process starts in software.
                 const bool remembered = hardware && fs3d.empty() && abandoned_hardware().contains(path);
+                hardware_remembered_abandoned = remembered;
                 if (remembered) __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Hardware decoder was abandoned for this source earlier; decoding in software");
                 option("vo", "libmpv"); option("hwdec", !fs3d.empty() ? fs3d_decoder() : hardware && !remembered ? "mediacodec" : "no");
             }
             if (!fs3d.empty()) option("vf", ("lavfi=[thru3d_fs3d=" + fs3d + "]").c_str());
             option("hwdec-codecs", "all");
-            option("vd-lavc-spatial-video", "yes");
+            // With an MV-HEVC hardware decoder the hardware returns both views: spatial video stays off
+            // the software pair decoder, unless this open decodes in software anyway.
+            option("vd-lavc-spatial-video", hardware && mvhevc_hardware() && !hardware_remembered_abandoned ? "no" : "yes");
             // Configure MediaCodec as ExoPlayer based players (Skybox, Pigasus) do: real-time
             // priority (KEY_PRIORITY, FFmpeg patch 0007) here, and the video's own frame rate as
             // KEY_OPERATING_RATE per file (decoder_rate_hook). Without them the Qualcomm decoder
@@ -1462,6 +1512,11 @@ struct Source final {
                     if (std::string_view(log->prefix) == "ffmpeg/video" &&
                         std::string_view(log->text).find("giving up on this decoder") != std::string_view::npos)
                         __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource", "MediaCodec feed stalled; MPV moves to the next decoder");
+                    // FFmpeg patch 0015 sent this stream to the MV-HEVC (or Dolby) hardware decoder: its
+                    // images carry two views. Logged before the decoder exists, so before any frame.
+                    if (std::string_view(log->prefix) == "ffmpeg/video" &&
+                        std::string_view(log->text).find("Multi-layer HEVC: requesting") != std::string_view::npos)
+                        multiview.store(true);
                     if (std::string_view(log->prefix) == "vd" &&
                         std::string_view(log->text).rfind("Attempting next decoding method", 0) == 0)
                         decoder_abandoned_us.store(startup_us());
@@ -1866,9 +1921,19 @@ struct Source final {
                 if (texture_redraw) force_texture_redraw.store(false);
                 const bool direct_requested = direct.load() &&
                     !(direct_keeps_cap.load() && quest::output_cap_shrinks(width, height, rotation, max_output_width.load()));
-                const bool direct_render = quest::can_export_decoder_image(direct_requested, texture_redraw, rotation,
+                bool direct_render = quest::can_export_decoder_image(direct_requested, texture_redraw, rotation,
                     hardware_decoding.load(), needs_color_conversion());
+                // MV-HEVC probe: take every hardware image; once the first one has shown how many views
+                // the decoder returns, the slot is the side-by-side (or single) RGBA picture drawn here.
+                const bool view_probe = multiview.load() && hardware_decoding.load() && !texture_redraw && rotation == 0;
+                const bool own_draw = view_probe && !direct_render; // nobody else wants the decoder image
+                if (view_probe) direct_render = true;
                 if (direct_render) { out_width = 16; out_height = 8; } // MPV still selects and times the frame
+                if (view_probe && (probe_views == 2 || (probe_views == 1 && own_draw))) {
+                    const auto joined_size = quest::frame_color_size(width * probe_views, height, 0, max_output_width.load());
+                    out_width = joined_size.width; out_height = joined_size.height;
+                }
+                bool joined = false;
                 if (target->color && (target->out_width != out_width || target->out_height != out_height)) {
                     glDeleteFramebuffers(1, &target->fbo); glDeleteTextures(1, &target->color); target->fbo = target->color = 0;
                 }
@@ -1902,6 +1967,35 @@ struct Source final {
                         continue;
                     }
                     if (render_result >= 0) dolby_frames.fetch_add(1);
+                }
+                if (view_probe && exported.exported && exported.image && exported.hardware_buffer) {
+                    AImage* image = reinterpret_cast<AImage*>(static_cast<uintptr_t>(exported.image));
+                    AHardwareBuffer* buffer = reinterpret_cast<AHardwareBuffer*>(static_cast<uintptr_t>(exported.hardware_buffer));
+                    const int views = quest::mvhevc_view_count(buffer);
+                    if (probe_views != views) {
+                        probe_views = views;
+                        __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource", "MV-HEVC probe: decoder image carries %d view(s)", views);
+                    }
+                    if (views == 2 || own_draw) {
+                        const auto size = quest::frame_color_size(width * views, height, 0, max_output_width.load());
+                        if (target->out_width != size.width || target->out_height != size.height) {
+                            glDeleteFramebuffers(1, &target->fbo); glDeleteTextures(1, &target->color); target->fbo = target->color = 0;
+                            allocate(*target, size.width, size.height); target->out_width = size.width; target->out_height = size.height;
+                        }
+                        const char* reason = "";
+                        const int64_t draw_start_us = startup_us();
+                        joined = probe_view_draw.draw(buffer, views, width, height, target->fbo, size.width, size.height, false, &reason);
+                        probe_draw_us += startup_us() - draw_start_us;
+                        if (++probe_draws % 240 == 0) {
+                            __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource", "MV-HEVC probe: %dx%d pair draw %.2f ms average",
+                                size.width, size.height, probe_draw_us / 240000.0);
+                            probe_draw_us = 0;
+                        }
+                        AImage_delete(image);
+                        require(joined, reason);
+                        exported.exported = 0;
+                        if (views == 2) { ticket.flags |= QUEST_MPV_SPATIAL_VIDEO; probe_joined_frames.fetch_add(1); }
+                    }
                 }
                 if (exported.exported && exported.image && exported.hardware_buffer) {
                     std::lock_guard<std::mutex> lock(frames_mutex);
@@ -1965,14 +2059,19 @@ struct Source final {
                 if (!valid || closing.load()) { invalid_frames.fetch_add(!valid); target->phase = Phase::free; drop_image(*target); continue; }
                 // The EOF redraw names the last source frame. In direct mode it has no image of its own and
                 // is skipped below, so record it first: otherwise EOF never resolves and looping stalls.
-                if (final_render && direct_render && !target->image && core_eof.load() && ticket.source_epoch >= epoch_floor.load())
+                if (final_render && direct_render && !joined && !target->image && core_eof.load() && ticket.source_epoch >= epoch_floor.load())
                     final_ticket = ticket;
                 // A redraw of a frame already exported has no image of its own: nothing new to publish.
-                if (direct_render && !target->image) { target->phase = Phase::free; continue; }
+                if (direct_render && !joined && !target->image) { target->phase = Phase::free; continue; }
                 const bool default_crop = ticket.crop_x0 == 0 && ticket.crop_y0 == 0 && ticket.crop_x1 == 0 && ticket.crop_y1 == 0;
                 const bool full_crop = ticket.crop_x0 == 0 && ticket.crop_y0 == 0 && ticket.crop_x1 == width && ticket.crop_y1 == height;
                 require(ticket.width == width && ticket.height == height && quest::frame_rotation(ticket.rotation_degrees) == rotation && (default_crop || full_crop),
                         quest::kSourceFrameFormatChanged);
+                if (joined && probe_views == 2) {
+                    // The published picture is the full-width pair, as the software pair decoder's is.
+                    ticket.width = width * 2;
+                    if (!default_crop) ticket.crop_x1 = width * 2;
+                }
                 auto observed_epoch = last_epoch.load();
                 while (observed_epoch < ticket.source_epoch &&
                        !last_epoch.compare_exchange_weak(observed_epoch, ticket.source_epoch)) {}
@@ -2045,7 +2144,8 @@ struct Source final {
         return "{\"producer_token\":" + std::to_string(layer_token) + ",\"color_texture_id\":0" +
             ",\"frame_id\":" + std::to_string(layer_frame) + ",\"pts_us\":" + std::to_string(layer_pts_us) +
             ",\"source_epoch\":" + std::to_string(last_epoch.load()) + ",\"render_sequence\":0,\"source_flags\":0" +
-            ",\"spatial_video\":false,\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) +
+            ",\"spatial_video\":false,\"multiview\":" + (multiview.load() ? "true" : "false") +
+            ",\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) +
             ",\"source_width\":" + std::to_string(width) + ",\"source_height\":" + std::to_string(height) +
             ",\"pixel_aspect\":" + std::to_string(par) + ",\"stereo_mode\":" + quote(stereo) +
             ",\"rotation_degrees\":0,\"surface_rotation_degrees\":" + std::to_string(rotation) +
@@ -2124,6 +2224,7 @@ struct Source final {
             ",\"source_flags\":" + std::to_string(t.flags) +
             ",\"spatial_video\":" + std::string(t.flags & QUEST_MPV_SPATIAL_VIDEO ? "true" : "false") +
             ",\"spatial_metadata\":" + spatial_json +
+            ",\"multiview\":" + (multiview.load() && hardware_decoding.load() ? "true" : "false") +
             ",\"width\":" + std::to_string(newest->image ? t.width : newest->out_width) +
             ",\"height\":" + std::to_string(newest->image ? t.height : newest->out_height) +
             ",\"source_width\":" + std::to_string(t.width) + ",\"source_height\":" + std::to_string(t.height) +

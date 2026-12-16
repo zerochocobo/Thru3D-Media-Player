@@ -76,7 +76,7 @@ internal data class PlaybackFailure(
             val server = chain.filterIsInstance<MediaServerFailure>().firstOrNull()
             val smb = chain.filterIsInstance<org.codelibs.jcifs.smb.impl.SmbException>().firstOrNull()
             val reason = when {
-                // Android reports a write the full disk refused as FileNotFoundException (PC3S99N2: the player's
+                // Android reports a write the full disk refused as FileNotFoundException (the player's
                 // own cache file, shown as "file not found" for a local video that was there).
                 chain.any { noSpace(it) } -> "storage_full"
                 SmbClientPolicy.needsCredentials(error) -> "access_denied"
@@ -100,6 +100,11 @@ internal data class PlaybackFailure(
                 server?.code == "Server unavailable" && server.transportError.isNotEmpty() ->
                     when (MediaServerConnectTrace.transportCategory(server.transportError)) {
                         "TIMEOUT" -> "server_timeout"; "DNS" -> "host_not_found"; "TLS" -> "tls_failed"; else -> "connection_failed"
+                    }
+                // The remote address refused the connection and the panel said "no specific cause".
+                server?.code == "Remote media unavailable" && server.transportError.isNotEmpty() ->
+                    when (MediaServerConnectTrace.transportCategory(server.transportError)) {
+                        "TIMEOUT" -> "network_timeout"; "DNS" -> "host_not_found"; "TLS" -> "tls_failed"; else -> "connection_failed"
                     }
                 server?.code == "Server does not support seeking" -> "range_unsupported"
                 server?.code == "Invalid byte range" -> "invalid_range"

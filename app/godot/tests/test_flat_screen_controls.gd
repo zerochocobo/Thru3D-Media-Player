@@ -106,25 +106,28 @@ func _run() -> void:
 			menu.refresh()
 			menu._activate(Menu.SCREEN_SETTINGS)
 			check(menu._adjustment == "screen", "%s opens distance editor" % mode)
-			var distance_y: float = menu._adjust_rows[450].button.node.position.y
-			menu.press_pointer("right_hand", menu.to_global(Vector3(Menu.SLIDER_LEFT + Menu.SLIDER_WIDTH, distance_y, 1)), -menu.global_basis.z, true)
+			# The − and + buttons occupy the ends of the old full-width track.
+			var distance_row: Dictionary = menu._adjust_rows[450]
+			var distance_y: float = distance_row.button.node.position.y
+			menu.press_pointer("right_hand", menu.to_global(Vector3(distance_row.left + distance_row.width, distance_y, 1)), -menu.global_basis.z, true)
 			check(video.screen_distance == 50 and is_equal_approx(video.panel.global_position.distance_to(eye), 50) and video.screen_scale == 1, "Distance slider moves screen without scaling")
 			menu.release_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, true)
 			var saved := ConfigFile.new()
 			check(saved.load(main.settings_path) == OK and saved.get_value("screen", "distance") == 50, "Distance saves on release")
-			menu.press_pointer("right_hand", menu.to_global(Vector3(Menu.SLIDER_LEFT, distance_y, 1)), -menu.global_basis.z, true)
+			menu.press_pointer("right_hand", menu.to_global(Vector3(distance_row.left, distance_y, 1)), -menu.global_basis.z, true)
 			menu.release_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, true)
 			check(is_equal_approx(video.screen_distance, 0.1) and is_equal_approx(video.panel.global_position.distance_to(eye), 0.1) and video.screen_scale == 1, "%s distance slider reaches 0.1m without resizing" % mode)
 			check(saved.load(main.settings_path) == OK and is_equal_approx(saved.get_value("screen", "distance"), 0.1), "0.1m distance saves on release")
-			var size_y: float = menu._adjust_rows[451].button.node.position.y
+			var size_row: Dictionary = menu._adjust_rows[451]
 			var aspect: float = video._flat.size.x / video._flat.size.y
-			menu.press_pointer("right_hand", menu.to_global(Vector3(Menu.SLIDER_LEFT, size_y, 1)), -menu.global_basis.z, true)
+			menu.press_pointer("right_hand", menu.to_global(Vector3(size_row.left, size_row.button.node.position.y, 1)), -menu.global_basis.z, true)
 			menu.release_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, true)
 			check(is_equal_approx(video.screen_scale, 0.05) and menu._adjust_rows[451].label.text == "5%" and is_equal_approx(video.screen_distance, 0.1), "%s size slider reaches 5%% without moving distance" % mode)
 			check(is_equal_approx(video._flat.size.x / video._flat.size.y, aspect), "5% size preserves per-eye aspect")
 			check(saved.load(main.settings_path) == OK and is_equal_approx(saved.get_value("screen", "scale"), 0.05), "5% size saves on release")
 			video.set_screen_scale(1)
-			menu.press_pointer("right_hand", menu.to_global(Vector3(Menu.SLIDER_LEFT + Menu.SLIDER_WIDTH * Menu.ScreenPresets.slider_fraction(2.0, menu._adjust_rows[450].span), distance_y, 1)), -menu.global_basis.z, true)
+			var default_x: float = distance_row.left + distance_row.width * Menu.ScreenPresets.slider_fraction(2.0, distance_row.span)
+			menu.press_pointer("right_hand", menu.to_global(Vector3(default_x, distance_y, 1)), -menu.global_basis.z, true)
 			menu.release_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, true)
 			check(is_equal_approx(video.screen_distance, 2), "2m slider restores default distance")
 			menu._activate(Menu.SCREEN_SHAPE_GROUP)

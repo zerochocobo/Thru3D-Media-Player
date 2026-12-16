@@ -10,6 +10,7 @@ const PLAYBACK_INFO := "For media servers and direct HTTP or HTTPS links. Cloud 
 const HOST_INFO := "Use an HTTP proxy that needs no login. Enter only its hostname or IP address."
 const TEST_INFO := "Ask this proxy to connect to example.com on port 443."
 const BYPASS_INFO := "Separate domains, IPs or networks (100.64.0.0/10) with commas. Domains include subdomains."
+const RESTART_NOTICE := "Proxy changed. Restart the app to apply."
 const LAN_INFO := "Connect directly to local addresses. This device always connects to itself directly."
 const ERRORS := {"port": "Invalid port", "host": "Invalid address", "bypass": "Invalid bypass list",
 	"invalid": "Invalid proxy settings", "auth": "Proxy requires a login", "timeout": "Connection timed out",
@@ -65,6 +66,8 @@ func rows() -> Array[Dictionary]:
 			result.append({"title": I18n.t("Proxy unavailable"), "icon": "info", "enabled": false})
 			return result
 		_draft = _saved.duplicate()
+	# Beside the fields that were changed, and back again whenever this page reopens before the restart.
+	if restart_required: result.append({"title": I18n.t(RESTART_NOTICE), "icon": "refresh", "restart_notice": true, "enabled": false})
 	_add_proxy(result, "browser")
 	_add_proxy(result, "playback")
 	result.append(menu._general_settings_group("proxy", "Advanced settings"))
@@ -187,6 +190,13 @@ func finish_edit() -> void:
 	if not tag.begins_with("proxy_"): return
 	var key := tag.trim_prefix("proxy_")
 	_commit(key, menu.system_text_input.finish(tag, _draft[key]))
+
+## The plugin compares the saved routes with the ones this process started with, so this survives
+## leaving the page: every Settings tab keeps its restart button lit until the app restarts.
+func pending() -> bool:
+	if not _saved.is_empty(): return restart_required
+	if not Methods.supports(menu.platform, "network_proxy_settings"): return false
+	return bool(_parse(menu.platform.network_proxy_settings()).get("restart_required", false))
 
 func leave() -> void:
 	if _next_link == 0: return

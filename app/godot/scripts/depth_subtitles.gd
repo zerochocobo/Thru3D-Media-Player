@@ -157,7 +157,6 @@ func commit(submitted: bool) -> void:
 
 ## The below-screen fallback uses the same capture as the subtitle layer.
 func _fade_text(eye: int) -> bool:
-	if not FadedCaption.needs_canvas(text, eye, video.subtitle_backdrop): return false
 	if not canvas:
 		canvas = Canvas.new()
 		add_child(canvas)
@@ -165,8 +164,7 @@ func _fade_text(eye: int) -> bool:
 		faded = FadedCaption.new()
 		text.add_child(faded)
 		Facing.apply(faded.material_override, not text.no_depth_test)
-	# The layer path's image limit: alternating limits would recapture the canvas every frame.
-	return faded.show_caption(text, canvas, video.video_layer.runtime_image_size if video.video_layer else Vector2i.ZERO, eye, video.subtitle_backdrop)
+	return faded.show_caption(text, canvas, eye, video.subtitle_backdrop)
 
 func layer_extras(origin: XROrigin3D) -> Array:
 	prepared = false

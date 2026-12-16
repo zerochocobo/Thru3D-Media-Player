@@ -1130,12 +1130,6 @@
     try { networkPort?.postMessage({ type: "context", page: location.href, enabled: networkEnabled, bilibili: bilibiliEnabled, douyin: douyinEnabled, weibo: weiboEnabled, tencent:tencentEnabled, mango:mangoEnabled, migu:miguEnabled, cctv:cctvEnabled, youku:youkuEnabled, iqiyi:iqiyiEnabled, niconico:niconicoEnabled, niconico_rendered:niconicoRendered, twitch:twitchEnabled, tiktok:tiktokEnabled, instagram:instagramEnabled, ted:tedEnabled, redbull:redbullEnabled, streamable:streamableEnabled, reddit:redditEnabled,naver:naverEnabled, archive:archiveEnabled, odysee:odyseeEnabled, dailymotion:dailymotionEnabled, reset }); } catch (_) {}
   };
   const mediaEpoch = new WeakMap();
-  const hongguoControl = typeof Thru3DHongguo !== 'undefined' && window === window.top &&
-    location.origin === Thru3DHongguo.origin ? Thru3DHongguo.create(() => {
-      if (closed || suspended || pauseLease || !networkEnabled || document.hidden) return null;
-      const video = Thru3DHongguo.current([...videos.keys()].filter(v => !encrypted.has(v)), network);
-      return video && {video, generation:mediaEpoch.get(video)?.id};
-    }, () => changed()) : null;
   const connectNetwork = () => {
     network = [];
     tencentData = [];mangoData=[];mangoCapture={};miguGraph=[];cctvGraph=[];
@@ -1282,7 +1276,6 @@
       return false;
     });
     const live = ordered.map(([v]) => v).filter(v => !v.ended && (v.currentSrc || v.readyState > 0));
-    const hongguo = hongguoControl?.sync();
     let sportsVideo = null;
     if (location.origin === 'https://sports.qq.com' && location.pathname === '/kbsweb/live-player.htm') {
       try {
@@ -1542,7 +1535,6 @@
       const iqiyiClicked=!!iqiyi&&iqiyiChoice?.video===video&&iqiyiChoice.source===currentSource&&iqiyiChoice.epoch===epoch.id&&
         iqiyiChoice.key===iqiyi.id+':'+iqiyi.revision&&Date.now()-iqiyiChoice.at<15000;
       items.push({ id: videos.get(video), width: video.videoWidth, height: video.videoHeight,
-        ...(hongguo?.video === video ? {hongguo_ready:true, hongguo_request:hongguo.request} : {}),
         ...(sportsVideo === video ? {sports_player:true} : {}),
         fullscreen: fullscreen(video) || !!owner && fullscreen(owner),
         source: !protectedMedia ? (resource ? resource.source : /^https?:\/\//i.test(video.currentSrc || '') ? video.currentSrc : '') : '',
@@ -2326,7 +2318,6 @@
     } else if (message?.action === "snapshot") send(message.snapshot_request);
     });
     port.onDisconnect.addListener(() => { if (port === connection) {
-      hongguoControl?.clear();
       directReturn.clear();
       closed = true; pauseLease = null; weiboChoice = null; bilibiliChoice=null;mangoChoice=null;
       mangoButton?.dispose();mangoButton=null;

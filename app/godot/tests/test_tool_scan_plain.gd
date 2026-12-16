@@ -37,15 +37,17 @@ static func _surface(p: Vector3) -> Color:
 		value += .012*sin(12.0*along)+.01*cos(p.y*11.0)
 	return Color(value,value+.004,value+.011)
 
-static func _eye(pose: Transform3D, right: bool, seed_value: int) -> Image:
-	var image := Image.create(512,512,false,Image.FORMAT_RGB8)
+static func _eye(pose: Transform3D, right: bool, seed_value: int, scale: int = 1) -> Image:
+	var side := 512*scale
+	var image := Image.create(side,side,false,Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var origin := pose.origin+pose.basis.x*(BASELINE if right else 0.0)
-	var step := pose.basis.x/F
-	for y in 512:
-		var left := pose.basis*Vector3(-255.5/F,(255.5-y+(.20 if right else .0))/F,-1)
-		for x in 512:
+	var step := pose.basis.x/(F*scale)
+	var principal := (side-1)*.5
+	for y in side:
+		var left := pose.basis*Vector3(-principal/(F*scale),(principal-y+(.20 if right else .0))/(F*scale),-1)
+		for x in side:
 			var ray := left+step*x
 			var hit: Variant = BODY.intersects_ray(origin,ray)
 			var color: Color

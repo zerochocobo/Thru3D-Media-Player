@@ -4,6 +4,26 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.1 — 2026-12-16
+
+- In Toolbox → Subtitle translation, select multiple videos from local storage, SMB, or cloud drives in a dedicated picker and generate full-length subtitles without playing them first. Pause or retry jobs, or translate again while keeping the recognized text. Choose a speech recognition model or download the recommended SenseVoice model when adding videos for the first time.
+- Use your own API key with an OpenAI-compatible translation service. DeepSeek is the default provider in Simplified and Traditional Chinese. Choose separate models for live speech and full-length subtitles, configure the service from your phone, set a translation style or proxy, view statistics, and clear source and translated text from the log. Failed requests fall back to Microsoft translation.
+- Save downloaded subtitles or the SRT files generated for a full video beside the video, with separate source and translated files. Enable Allow file management and use private folders for remote destinations. On local storage and SMB, a task can update its own translated file. On cloud drives, generated subtitles get a timestamp when the name is taken.
+- Add hardware decoding of both views in MV-HEVC spatial video, including Dolby Vision Profile 20 files. It is supported on Quest 3; PICO support is in development. With per-file memory enabled, recognized videos reopen directly in 3D.
+- Free screen is available in the Private Beach and the hidden screening room. Move and resize the screen, adjust its distance and horizontal curvature, and reset it while keeping its original orientation.
+- Turn on Reuse last picture settings to apply your most recent photo color adjustments to photos you have not adjusted individually. This option is off by default.
+- Display settings add Dynamic resolution and, for supported scenes, Fixed foveated rendering. Both are on by default and can be turned off separately.
+- Fine-tune flat-screen distance and size with the − and + buttons. Hold either button to keep adjusting.
+- Improved stitching for 2D 360° panoramas, reducing misalignment and uneven brightness when sweeping up and down, reversing direction, or returning to fill gaps.
+- Flat text subtitles are sharper on and below the screen in rendering modes such as passthrough with feathered screen edges.
+- The active subtitle track now appears near the top of the list. Downloaded subtitles have clearer delete controls, and you can remove an active download after switching tracks.
+- After you change proxy settings, the restart reminder stays visible as you switch between Settings tabs.
+- Improved web playback for Tencent Video, Youku, and Hongguo. Tencent Video can play in 4K on the web and through Play Beta when the membership and video support it. Hongguo can play at 720p on the web, and its Play Beta entry is temporarily unavailable.
+- Improved sign-in compatibility for Emby and Emby-compatible media libraries. Certain server rejections now trigger a retry using a compatible sign-in format.
+- The scene decoration warning now explains when a model is above the recommended polygon count but can still be placed with a possible drop in frame rate.
+- Remote media-server sources and direct playback links, including DLNA, now report more specific network errors for failed connections, unknown hosts, timeouts, or secure connection failures.
+- Fixed the controller B button failing to return to the folder while viewing photos. Enlarged photos return to the Photo Wall first. Also fixed deleting and renaming files from the library opened through the photo toolbar.
+
 ## 0.20.0 — 2026-12-15
 
 - The new Toolbox includes a spatial ruler. On compatible headsets, take spatial photos and capture 2D 360° panoramas (beta).

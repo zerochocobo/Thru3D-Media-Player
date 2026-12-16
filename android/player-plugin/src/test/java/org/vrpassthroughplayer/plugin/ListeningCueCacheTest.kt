@@ -219,6 +219,17 @@ class ListeningCueCacheTest {
             page.forEach{assertTrue(cache.translate(it.text,"zh-Hans","译文 $translated"));translated++}
         }
         assertEquals(180,translated);assertEquals(180,cache.translated("zh-Hans"))
+        // A translator that reads context gets the film on either side of a page, with what was chosen.
+        val page=cache.pending("en");val around=cache.neighbours(page.subList(10,20),"zh-Hans")
+        assertEquals(8,around.first.length());assertEquals("line 9",around.first.getJSONObject(7).getString("text"))
+        assertTrue(around.first.getJSONObject(7).getString("translation").startsWith("译文"))
+        assertEquals(4,around.second.length());assertEquals("line 20",around.second.getJSONObject(0).getString("text"))
+        assertEquals(0,cache.neighbours(page.subList(0,3),"en").first.length())
         assertEquals(32,cache.pending("en").size)
+        // Translating again drops one language; the recognized text and the other languages stay.
+        assertTrue(cache.translate("line 0","en","first line"))
+        assertTrue(cache.forget("zh-Hans"));assertFalse(cache.forget("zh-Hans"))
+        assertEquals(0,cache.translated("zh-Hans"));assertEquals(32,cache.pending("zh-Hans").size)
+        assertEquals(1,cache.translated("en"));assertEquals(180,cache.count())
     }
 }

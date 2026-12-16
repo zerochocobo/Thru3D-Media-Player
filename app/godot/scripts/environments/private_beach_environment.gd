@@ -2,6 +2,7 @@ extends Node3D
 ## Reusable scene host; no camera, XR initialization, input or global environment
 ## side effects. The app presents background_environment only while selected.
 signal changed
+signal screen_visibility_committed(hidden: bool)
 ## A handheld firework needs a controller pulse: on taking it and on each candle shot.
 signal handheld_pulse(hand: String,strength: float)
 const Bundle := preload("res://scripts/environments/private_beach_bundle.gd")
@@ -87,6 +88,7 @@ var _scene_generation := 0
 var _movement_generation := 0
 var _movement_wanted := false
 var screen_layout: Dictionary = {}
+var screen_hidden := false
 var screen_loading := false
 var screen_error := ""
 ## Optional live tracked eye in scene coordinates. Invalid tracking rejects
@@ -494,7 +496,7 @@ func prepare_movement() -> void:
 	_movement_wanted=true
 	if movement!=null or _movement_thread!=null: return
 	if _screen_thread!=null: movement_loading=true; return
-	var colliders := _collider_snapshot()
+	var colliders := _collider_snapshot(screen_hidden)
 	_movement_generation=_scene_generation
 	_movement_thread=Thread.new()
 	var result := _movement_thread.start(_prepare_movement.bind(bundle.navigation.duplicate(true),bundle.config.duplicate(true),colliders))
@@ -509,9 +511,9 @@ func _collider_snapshot(exclude_screen := false) -> Array:
 	# only dictionaries and arrays; it never touches scene nodes or rendering.
 	for node in _content.find_children("*","MeshInstance3D",true,false):
 		var name_ := str(node.name)
-		if not (name_.begins_with("Study_") or name_.begins_with("Table_") or name_.begins_with("Support_") or name_.begins_with("Foot_") or name_.begins_with("Screen_") or name_.begins_with("BayRock_") or name_=="Lamp"): continue
-		if name_.begins_with("Support_") or name_.begins_with("Foot_") or name_.begins_with("Screen_"):
+		if _screen_piece(name_):
 			if exclude_screen or _screen_node!=null: continue
+		elif not (name_.begins_with("Study_") or name_.begins_with("Table_") or name_.begins_with("BayRock_") or name_=="Lamp"): continue
 		var box: AABB = global_transform.affine_inverse()*node.global_transform*node.get_aabb()
 		# Thin front faces get a minimal volume; exact back/feet remain separate.
 		box=box.grow(.002)
@@ -527,10 +529,34 @@ static func _append_boxes(colliders: Array,boxes: Array[AABB]) -> void:
 func request_screen(changes: Dictionary,restore_view: Dictionary = {}) -> bool:
 	return _request_screen(changes,restore_view,false)
 
+## Keep the original meshes and layout. Swap the navigation graph and visibility
+## together, after checking that restoring the feet won't strand the viewer.
+func request_screen_hidden(hidden: bool) -> bool:
+	if not is_ready or screen_loading or screen_previewing() or hidden == screen_hidden: return false
+	var colliders := _collider_snapshot(hidden)
+	var boxes: Array[AABB] = []
+	if not hidden:
+		for item in colliders:
+			var id: String = item.id
+			if id == "screen_dynamic" or _screen_piece(id):
+				var low := _vector(item.min)
+				boxes.append(AABB(low, _vector(item.max) - low))
+	_screen_revision += 1
+	screen_error = ""
+	screen_loading = true
+	_screen_pending = {"layout":screen_layout, "colliders":colliders, "boxes":boxes, "hidden":hidden}
+	_start_screen_worker()
+	changed.emit()
+	return screen_loading
+
+static func _screen_piece(id: String) -> bool:
+	return id.begins_with("Screen_") or id.begins_with("Support_") or id.begins_with("Foot_")
+
 func _request_screen(changes: Dictionary,restore_view: Dictionary,drag_commit: bool) -> bool:
 	# Discrete edit/drag-release API. Keep the old complete layout while preparing
 	# connectivity, then swap geometry, uniforms and movement in one main-loop step.
 	if not is_ready: screen_error="Beach is not ready"; return false
+	if (screen_hidden and presented) or _screen_candidate.has("hidden") or _screen_pending.has("hidden"): return false
 	if screen_previewing() or (screen_loading and _screen_drag_commit and not drag_commit): return false
 	if not restore_view.is_empty() and (presented or not Movement.valid_view_record(restore_view)):
 		screen_error="Saved viewing position is unavailable"; return false
@@ -540,6 +566,7 @@ func _request_screen(changes: Dictionary,restore_view: Dictionary,drag_commit: b
 	if candidate.has("error"): screen_error=candidate.error; return false
 	var node := Screen.geometry(candidate,navigation.ground)
 	var boxes := Screen.collider_boxes(candidate,node); node.free()
+	if screen_hidden: boxes.clear()
 	var colliders := _collider_snapshot(true)
 	for box in boxes:
 		for collider in colliders:
@@ -558,6 +585,7 @@ func _request_screen(changes: Dictionary,restore_view: Dictionary,drag_commit: b
 ## A second drag may extend a pending drag commit. Discrete edits keep their
 ## existing atomic swap and take priority until their navigation is ready.
 func begin_screen_preview() -> bool:
+	if screen_hidden: return false
 	if not is_ready or not _screen_preview_base.is_empty() or (screen_loading and not _screen_drag_commit): return false
 	_screen_preview_base=screen_layout
 	_screen_solids=_collider_snapshot(true)
@@ -596,7 +624,7 @@ func preview_screen(changes: Dictionary) -> bool:
 
 ## Where a ray meets the panel, and whether that is one of its corners; {} on a miss.
 func screen_hit(origin: Vector3,direction: Vector3) -> Dictionary:
-	if screen_layout.is_empty(): return {}
+	if screen_hidden or screen_layout.is_empty(): return {}
 	var normal: Vector3=screen_layout.normal
 	var facing := direction.dot(normal)
 	if absf(facing)<.0001: return {}
@@ -614,7 +642,7 @@ func screen_hit(origin: Vector3,direction: Vector3) -> Dictionary:
 ## Corner brackets answer the ray: all four while aiming at the panel, the one under a corner lit.
 func show_screen_marks(hit: Dictionary) -> void:
 	for mark in _screen_marks: mark.visible=false
-	if hit.is_empty() or screen_layout.is_empty(): return
+	if screen_hidden or hit.is_empty() or screen_layout.is_empty(): return
 	if _screen_marks.is_empty(): _build_screen_marks()
 	var half: Vector2=screen_layout.half_size
 	var arm: float=clampf(float(hit.distance)*.035,.05,.6)
@@ -652,6 +680,7 @@ func _screen_hits_viewer(boxes: Array[AABB]) -> bool:
 	return not _screen_viewer_conflict(boxes).is_empty()
 
 func _screen_viewer_conflict(boxes: Array[AABB],restore_view: Dictionary = {}) -> String:
+	if boxes.is_empty(): return ""
 	var eye := Vector3(bundle.config.viewer.x,0,bundle.config.viewer.z)
 	eye.y=navigation.ground(eye.x,eye.z)+bundle.config.viewer.eye_height
 	if movement!=null: eye=movement.eye_position
@@ -696,7 +725,14 @@ func _poll_screen() -> void:
 			elif not restore_view.is_empty() and (presented or not prepared.restore_view(restore_view)): screen_error="Saved viewing position is unavailable"
 			elif restore_view.is_empty() and movement!=null and not prepared.adopt_view(movement,viewer_seated): screen_error="Current viewing position is no longer reachable"
 			else:
-				_commit_screen(_screen_candidate.layout)
+				if _screen_candidate.has("hidden"):
+					screen_hidden = _screen_candidate.hidden
+					show_screen_marks({})
+					_sync_screen_casters()
+					_update_screen_light_source(screen_layout.center,screen_layout.half_size)
+					screen_visibility_committed.emit(screen_hidden)
+				else:
+					_commit_screen(_screen_candidate.layout)
 				if movement!=null or _movement_wanted: movement=prepared; movement_loading=false
 			_finish_screen_job()
 			notify=true
@@ -720,7 +756,7 @@ func _commit_screen(layout: Dictionary,final := true) -> void:
 	else:
 		for mesh in _content.find_children("*","MeshInstance3D",true,false):
 			var name_ := str(mesh.name)
-			if name_.begins_with("Screen_") or name_.begins_with("Support_") or name_.begins_with("Foot_"): mesh.free()
+			if _screen_piece(name_): mesh.free()
 	_screen_node=node; _content.add_child(node); screen_layout=layout
 	if celestial_eggs: celestial_eggs.set_view_context(screen_layout,bundle.config.shore.points)
 	if final:
@@ -733,6 +769,20 @@ func _commit_screen(layout: Dictionary,final := true) -> void:
 		material.set_shader_parameter("screen_normal",layout.normal)
 		material.set_shader_parameter("screen_half_size",layout.half_size)
 
+var _light_center := Vector3.INF
+var _light_half := Vector2.INF
+
+func set_free_screen_light(center: Vector3, half_size: Vector2) -> void:
+	if not screen_hidden or (_light_center == center and _light_half == half_size): return
+	_update_screen_light_source(center,half_size)
+
+func _update_screen_light_source(center: Vector3, half_size: Vector2) -> void:
+	_light_center = center
+	_light_half = half_size
+	for material in _surfaces:
+		material.set_shader_parameter("screen_origin",center)
+		material.set_shader_parameter("screen_half_size",half_size)
+
 func _sync_screen_casters() -> void:
 	# The panel keeps its analytic projection; supports and feet cast real shadows.
 	if _shadow==null: return
@@ -740,7 +790,12 @@ func _sync_screen_casters() -> void:
 	var root_: Node=_screen_node if _screen_node!=null else _content
 	for mesh in root_.find_children("*","MeshInstance3D",true,false):
 		var name_ := str(mesh.name)
-		if name_.begins_with("Support_") or name_.begins_with("Foot_"): parts.append(mesh)
+		if not _screen_piece(name_): continue
+		mesh.visible = not screen_hidden
+		if not screen_hidden and not name_.begins_with("Screen_"): parts.append(mesh)
+	for material in _surfaces:
+		material.set_shader_parameter("screen_shadow_enabled",not screen_hidden)
+	_light_center = Vector3.INF
 	_screen_casters=_shadow.replace_casters(_screen_casters,parts)
 	_shadow_stale=true
 

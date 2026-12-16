@@ -4,7 +4,7 @@ extends RefCounted
 const Border := preload("res://scripts/environments/cinema_screen_border.gd")
 const MIN_RADIUS := 24.0
 
-static func begin(surface: Node3D, corner: int, ray: Array, size: float, drop: float, arc: float = -1.0) -> Dictionary:
+static func begin(surface: Node3D, corner: int, ray: Array, size: float, drop: float, arc: float = -1.0, free := false) -> Dictionary:
 	var plane: Transform3D = surface.panel.global_transform
 	plane.origin -= plane.basis.y * surface._flat.size.y * drop
 	var inverse := plane.affine_inverse()
@@ -12,7 +12,7 @@ static func begin(surface: Node3D, corner: int, ray: Array, size: float, drop: f
 	var point: Variant = _plane_point(origin, inverse.basis * ray[1])
 	if point == null: return {}
 	var capture := {"plane": plane, "dimensions": surface._flat.size / size, "corner": corner,
-		"arc": surface.screen_curve if arc < 0.0 else arc, "drop": drop, "size": size}
+		"arc": surface.screen_curve if arc < 0.0 else arc, "drop": drop, "size": size, "free": free}
 	var projected: Variant = _project_corner(capture, size, origin)
 	if projected == null or projected.length_squared() < 0.0001: return {}
 	var axis: Vector2 = projected.normalized()
@@ -21,7 +21,7 @@ static func begin(surface: Node3D, corner: int, ray: Array, size: float, drop: f
 	capture["offset"] = (projected - point).dot(axis)
 	return capture
 
-static func size_at(capture: Dictionary, ray: Array, minimum: float) -> float:
+static func size_at(capture: Dictionary, ray: Array, minimum: float, maximum := 1.) -> float:
 	var inverse: Transform3D = capture.plane.affine_inverse()
 	var origin: Vector3 = inverse * ray[0]
 	var point: Variant = _plane_point(origin, inverse.basis * ray[1])
@@ -29,34 +29,39 @@ static func size_at(capture: Dictionary, ray: Array, minimum: float) -> float:
 	var axis: Vector2 = capture.axis
 	var target: float = point.dot(axis) + float(capture.offset)
 	var low := minimum
-	var high := 1.0
+	var high := maximum
 	var first: Variant = _project_corner(capture, low, origin)
 	var last: Variant = _project_corner(capture, high, origin)
-	if first == null or last == null: return float(capture.size)
+	if first == null or (last == null and not capture.free): return float(capture.size)
 	var from: float = first.dot(axis)
-	var to: float = last.dot(axis)
+	# At a fixed arc the corner scales along a straight line. If the largest
+	# corner passes behind the hand, its projection goes to infinity first.
+	var to: float = last.dot(axis) if last != null else (INF if from >= 0. else -INF)
 	var increasing := to > from
 	if increasing:
 		if target <= from: return minimum
-		if target >= to: return 1.0
+		if target >= to: return maximum
 	else:
 		if target >= from: return minimum
-		if target <= to: return 1.0
+		if target <= to: return maximum
 	# Only while a corner is held; 16 steps resolve far below one screen pixel.
 	for _step in 16:
 		var middle := (low + high) * 0.5
 		var projected: Variant = _project_corner(capture, middle, origin)
-		if projected == null: return float(capture.size)
+		if projected == null:
+			if not capture.free: return float(capture.size)
+			high = middle
+			continue
 		if (projected.dot(axis) < target) == increasing: low = middle
 		else: high = middle
-	return clampf((low + high) * 0.5, minimum, 1.0)
+	return clampf((low + high) * 0.5, minimum, maximum)
 
 static func _project_corner(capture: Dictionary, size: float, origin: Vector3) -> Variant:
 	var dimensions: Vector2 = capture.dimensions * size
 	var side := 1.0 if int(capture.corner) % 2 == 1 else -1.0
 	var height := dimensions.y * (0.5 if int(capture.corner) < 2 else -0.5)
 	# Match the production fixed-angle resize, including the hall's old tightest radius.
-	var radius: float = maxf(MIN_RADIUS, dimensions.x / deg_to_rad(float(capture.arc))) if capture.arc > 0.0 else 0.0
+	var radius: float = maxf(0. if capture.free else MIN_RADIUS, dimensions.x / deg_to_rad(float(capture.arc))) if capture.arc > 0.0 else 0.0
 	var corner := Border.at(radius, side * dimensions.x * 0.5 / radius, height) if radius > 0 else Vector3(side * dimensions.x * 0.5, height, 0)
 	corner.y += dimensions.y * float(capture.drop)
 	return _plane_point(origin, corner - origin)

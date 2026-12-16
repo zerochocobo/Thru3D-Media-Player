@@ -924,7 +924,9 @@ func back_navigation() -> void:
 	tap(main, "by_button"); check(photo_menu.visible and not photo_menu._layout_open, "Photo layout Back returns to its transport")
 	photo_menu._adjustment = "photo_view"; photo_menu.refresh(); tap(main, "by_button")
 	check(photo_menu.visible and photo_menu._adjustment.is_empty(), "Photo appearance Back retains the image and transport")
-	tap(main, "by_button"); check(not photo_menu.visible and photo.local_uri == "file:///photo.jpg", "Plain photo transport Back hides controls without closing the image")
+	tap(main, "by_button"); check(photo.local_uri.is_empty() and not main.photo_active and library.visible, "Plain photo transport Back closes the image and returns to the library, as it does for a video")
+	library.dismiss(); photo.local_uri = "file:///photo.jpg"; main.photo_active = true; main.player_menu = photo_menu; photo_menu.dismiss()
+	tap(main, "by_button"); check(photo.local_uri.is_empty() and not main.photo_active and library.visible, "Back with the photo controls hidden also closes the image")
 	photo_menu.free(); photo.free(); main.player_menu = menu; main.photo_active = false
 	await process_frame # Drain fake-platform replies before releasing their signal owner.
 	if library.get_parent() != root: library.reparent(root)

@@ -53,6 +53,7 @@ const COTTAGE_SCREEN := 10126
 const COTTAGE_RESET := 10127
 const SIZE_RESET := 10128
 const CHOOSE_SEAT := 10129
+const FREE_RESET := 10134
 const EXIT_SCENE := 10132
 const SeatMap := preload("res://scripts/environments/cinema_seat_map.gd")
 var seat_map: SeatMap
@@ -458,6 +459,7 @@ func _draw() -> void:
 	elif view=="seats": height=seat_map.height(self)
 	elif view=="cottage_screen": height=.70 if _state.has("cabin") else .96
 	elif view in ["import","import_error"]: height=.82
+	if view=="adjust" and modal.is_empty() and not _scene_active() and _state.has("cinema_free_screen"): height += .13
 	if view=="adjust" and modal.is_empty() and _state.has("cottage_screen"):
 		height=1.0 if _state.has("attic_lift") or _state.has("cabin") else .87
 		if _state.has("attic_world"): height=1.17
@@ -1059,7 +1061,8 @@ func _draw_adjust() -> void:
 		rows=[{"key":"beach_time_mode","value":_state.get("beach_time_mode","auto"),"choices":[{"value":"auto","label":"Auto"},{"value":"day","label":"Day"},{"value":"night","label":"Night"}]},
 			{"key":"cinema_interaction","value":_state.get("cinema_interaction","watch"),"choices":[{"value":"watch","label":"Watch"},{"value":"move","label":"Free movement"}]},
 			{"key":"beach_screen_light","value":_state.get("beach_screen_light",1.0),"choices":SCREEN_LIGHT_LEVELS}]
-		_button(BEACH_SCREEN,I18n.t("Screen placement"),Vector2(-.22,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
+		if not _state.get("cinema_free_screen",false):
+			_button(BEACH_SCREEN,I18n.t("Screen placement"),Vector2(-.22,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
 		_button(CURRENT,I18n.t("Return to start"),Vector2(.44,_bottom+.13),Vector2(.46,.075),bool(_state.get("cinema_ready",false)))
 	elif choice in ["magic_cottage","christmas_cabin"]:
 		rows=[{"key":"background_brightness","value":_state.get("brightness",1.0),"choices":[{"value":.5,"label":"50%"},{"value":.75,"label":"75%"},{"value":1.0,"label":"100%"},{"value":1.25,"label":"125%"}]}]
@@ -1138,12 +1141,24 @@ func _draw_adjust() -> void:
 		# Between the name and the − key: puts the scene back at the size it was modelled at.
 		if rows[i].key=="scene_size_coarse":
 			_glyph(SIZE_RESET,"refresh",Vector2(-.205,y),.06,not is_equal_approx(float(_scene_state().get("size",1.0)),1.0),I18n.t("Reset scene size"))
+	if not _scene_active() and _state.has("cinema_free_screen"):
+		draw_free_screen(_top-.25-rows.size()*step)
 	if choice in ["cinema","private_beach"] and not _state.get("cinema_ready",true):
 		for button in _buttons:
 			if not choices.targets.has(button.target): continue
 			button.enabled=false; button.foreground=MUTED
 			for child in button.node.get_children():
 				if child is Label3D: child.modulate=MUTED
+
+func draw_free_screen(y: float) -> void:
+	var enabled: bool = _state.cinema_free_screen
+	var busy: bool = _state.choice == "private_beach" and _state.get("beach_screen_loading",false)
+	_left(I18n.t("Free screen"),Vector2(-.62 if view == "seats" else LEFT,y),TEXT_BODY,.63)
+	choices.field(null,{"key":"cinema_free_screen","value":enabled,"choices":[],"switch":true,"hint":"Free screen"},Vector2(.61,y),.11,.07)
+	if enabled: _glyph(FREE_RESET,"refresh",Vector2(.385,y),.064,not busy,I18n.t("Reset"))
+	if busy:
+		for button in _buttons:
+			if choices.targets.get(button.target,{}).get("key") == "cinema_free_screen": button.enabled = false
 
 func _draw_cottage_screen() -> void:
 	if _state.has("cabin"):
@@ -1197,6 +1212,7 @@ func _draw_beach_screen() -> void:
 func _activate(target: int) -> void:
 	if _screen_lock_target(target): command.emit("screen_lock_notice", ""); return
 	if choices.action(target): return
+	if target==FREE_RESET: _choice_changed("cinema_free_reset", true); return
 	if target==COTTAGE_SCREEN: view="cottage_screen"; choices.reset(); refresh(); return
 	if target==COTTAGE_RESET: _choice_changed("cabin_screen_reset" if _state.has("cabin") else "cottage_reset", true); return
 	if target==SIZE_RESET: _choice_changed("scene_size",100.0); refresh(); return
@@ -1360,6 +1376,8 @@ func cancel_pointer(hand: String) -> void:
 
 
 func _screen_lock_target(target: int) -> bool:
+	if target == FREE_RESET or choices.targets.get(target,{}).get("key") == "cinema_free_screen":
+		return bool(_state.get("free_screen_locked",false))
 	return bool(_state.get("screen_edit_locked", false)) and (target in [BEACH_SCREEN, BEACH_APPLY, BEACH_RESET, COTTAGE_SCREEN, COTTAGE_RESET] or (view in ["beach_screen","cottage_screen"] and choices.targets.has(target)))
 
 func _apply_screen_lock() -> void:

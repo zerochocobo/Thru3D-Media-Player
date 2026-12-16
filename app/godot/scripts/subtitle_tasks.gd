@@ -6,6 +6,7 @@ const Protocol := preload("res://scripts/comic_translation_protocol.gd")
 const Client := preload("res://scripts/comic_translation.gd")
 const WorkGate := preload("res://scripts/translation_work_gate.gd")
 const I18n := preload("res://scripts/i18n.gd")
+const Service := preload("res://scripts/translation_service.gd")
 var video: Node3D
 var translator: RefCounted
 var mode := "original"
@@ -21,6 +22,7 @@ func _init(owner: Node3D) -> void:
 	video = owner
 	translator = Client.new(owner, false)
 	translator.priority = 0; translator.request_spacing_ms = 2000
+	translator.llm_allowed = true; translator.use = "film"
 
 func load_settings(settings: ConfigFile) -> void:
 	mode = str(settings.get_value("subtitle_tasks", "mode", "original"))
@@ -43,6 +45,10 @@ func supported() -> bool: return Methods.supports(video.platform, "subtitle_task
 
 func command(value: Dictionary) -> bool:
 	if not supported() or (value.get("operation") == "enqueue" and video.listening.is_cast_source()): return false
+	if value.get("operation") == "retranslate":
+		# Nothing remembered here may answer for the lines about to be asked again.
+		translator.reset(true); _sent.clear(); _stamp = ""
+		if video.listening.has_method("forget_translations"): video.listening.forget_translations()
 	var accepted: bool = video.platform.subtitle_tasks_request(JSON.stringify(value))
 	notice = "" if accepted else I18n.t("Unable to add subtitle task")
 	_poll = 0
@@ -57,6 +63,14 @@ func enqueue() -> bool:
 	return command({"operation": "enqueue", "session_id": video.media.session_id,
 		"media": Memory.key_for(uri), "title": video.display_name, "backend": video.listening.backend(), "language": video.listening.source,
 		"target": effective_target(),
+		"persist": Privacy.persist_allowed(uri), "network": not Privacy.is_local(uri)})
+
+## A film picked in the library, not open: the headset reads its length and audio track itself.
+func enqueue_file(uri: String, title: String) -> bool:
+	if not supported() or uri.get_slice("://", 0) not in ["file", "smb", "cloud", "medialib", "dlna"]: return false
+	var target: String = video.listening.target if mode == "translated" and Protocol.listening_language(video.listening.source) != video.listening.target else ""
+	return command({"operation": "enqueue_uri", "uri": uri, "media": Memory.key_for(uri), "title": title.left(256),
+		"backend": video.listening.preferred, "language": video.listening.source, "target": target,
 		"persist": Privacy.persist_allowed(uri), "network": not Privacy.is_local(uri)})
 
 func tick() -> void:
@@ -94,6 +108,9 @@ func _translate() -> void:
 	# A malformed or overlong result must remain retryable, never count as translated.
 	if rows.any(func(row): return Protocol.normalize(str(row.text), Protocol.cue_language(row, source)).length() > 1000):
 		command({"operation": "translation_error", "id": _work.id}); translator.reset(); return
+	# The viewer's model gets what surrounds these lines and time to answer a long batch.
+	translator.film_before = _work.get("before", []); translator.film_after = _work.get("after", [])
+	translator.request_timeout = 45.0 if Service.ready() else 12.0
 	translator.observe_sentences(rows, source, target)
 	# Failed lines retry once their provider cools down; only a lasting outage
 	# stops the film for a manual retry.
@@ -112,20 +129,25 @@ static func store(platform: Object, identity: Dictionary, cues: Array, client: R
 		var key := Protocol.cache_key(Protocol.normalize(raw, lang), lang, client.target)
 		var text := str(client.cache.get(key, {}).get("text", ""))
 		if not text.is_empty() and sent.get([lang, raw]) != text and str(cue.get("translation", "")) != text:
-			rows.append({"text": raw, "translation": text, "language": str(cue.get("language", ""))})
+			rows.append({"text": raw, "translation": text, "language": str(cue.get("language", "")), "engine": str(client.cache.get(key, {}).get("engine", ""))})
 	if rows.is_empty(): return
 	if platform.subtitle_translation_store(JSON.stringify({"cache_key": identity.cache_key, "cache_instance": identity.cache_instance, "target": client.target, "rows": rows})):
 		for row: Dictionary in rows: sent[[Protocol.cue_language(row, client.source), row.text]] = row.translation
 	while sent.size() > 2048: sent.erase(sent.keys()[0])
 
 static func seed(cues: Array, client: RefCounted, source: String, target: String) -> void:
+	# With the viewer's own model in use, saved lines from another service, model
+	# or style note are translated again; "~" marks ones this setup already passed on.
+	var wanted: String = Service.engine(client.use) if client.llm_allowed else ""
 	for cue: Dictionary in cues:
 		var translated := str(cue.get("translation", ""))
 		if translated.is_empty(): continue
 		var lang := Protocol.cue_language(cue, source)
 		if lang == target: continue
+		var engine := str(cue.get("engine", ""))
+		if not wanted.is_empty() and engine.trim_suffix("~") != wanted: continue
 		var key := Protocol.cache_key(Protocol.normalize(str(cue.text), lang), lang, target)
-		client.cache[key] = {"text": translated, "provider": "cache"}
+		if not client.cache.has(key): client.cache[key] = {"text": translated, "provider": "cache", "engine": engine}
 
 func _current_media() -> String:
 	return "" if video.listening.is_cast_source() else Memory.key_for(video.local_uri)

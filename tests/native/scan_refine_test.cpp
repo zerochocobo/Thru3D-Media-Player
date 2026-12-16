@@ -57,6 +57,32 @@ void check() {
     assert(std::abs(core[2]+1)<.007f && core[10]>0 && core[10]<=1);
     assert(std::abs(core[4]+core[15])<1e-9 && core[9]>0);
     assert(!std::memcmp(core+16,old+16,64));
+    // Mixed-density training crops, including more than the old 18 views.
+    Bytes mixed;
+    const uint32_t v2[]={0x32565354,32};
+    append(mixed,v2);
+    for (int i=0;i<32;++i) {
+        const uint32_t pitch=i%2 ? 4 : 8;
+        const uint32_t grid[]={6,6,pitch};
+        append(mixed,grid);
+        const float camera[]={50,-50,2.5f,2.5f,0,1,0,0,0,0,1,0,0,0,0,1,0};
+        append(mixed,camera);
+        for (int j=0;j<36;++j) append(mixed,1.f);
+        for (unsigned j=0;j<36*pitch*pitch;++j) mixed.insert(mixed.end(),{182,91,73});
+    }
+    std::vector<float> children;
+    std::memcpy(core,old,sizeof(core));
+    assert(!scan_refine::fit(core,2,mixed.data(),mixed.size()-1));
+    mixed[16]=7;
+    assert(!scan_refine::fit(core,2,mixed.data(),mixed.size()));
+    mixed[16]=8;
+    mixed[4]=33;
+    assert(!scan_refine::fit(core,2,mixed.data(),mixed.size()));
+    mixed[4]=32;
+    assert(!std::memcmp(core,old,sizeof(core)));
+    assert(scan_refine::fit(core,2,mixed.data(),mixed.size(),nullptr,&children));
+    assert(children.empty() && core[12]>.62f);
+    assert(!std::memcmp(core+16,old+16,64));
     std::printf("Visible red %.3f -> %.3f. Hidden layer unchanged. Invalid input rejected.\n",old[12],core[12]);
 }
 }
@@ -70,9 +96,12 @@ int main(int argc, char** argv) {
     std::vector<float> core(b.size()/4);
     std::memcpy(core.data(),b.data(),b.size());
     const auto start=std::chrono::steady_clock::now();
-    if (!scan_refine::fit(core.data(),core.size()/16,v.data(),v.size())) return 4;
+    std::vector<float> children;
+    if (!scan_refine::fit(core.data(),core.size()/16,v.data(),v.size(),nullptr,&children)) return 4;
+    core.insert(core.end(),children.begin(),children.end());
+    assert(core.size()<=16*scan_refine::max_points);
     for (float x : core) if (!std::isfinite(x)) return 5;
     std::printf("%zu points, %.3f s\n",core.size()/16,
         std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count());
-    return std::ofstream(argv[3],std::ios::binary).write(reinterpret_cast<const char*>(core.data()),b.size()) ? 0 : 6;
+    return std::ofstream(argv[3],std::ios::binary).write(reinterpret_cast<const char*>(core.data()),core.size()*sizeof(float)) ? 0 : 6;
 }

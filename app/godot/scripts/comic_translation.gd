@@ -6,6 +6,8 @@ const Overlay := preload("res://scripts/comic_translation_overlay.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const WorkGate := preload("res://scripts/translation_work_gate.gd")
 const Transport := preload("res://scripts/translation_transport.gd")
+const Service := preload("res://scripts/translation_service.gd")
+const Llm := preload("res://scripts/translation_llm_protocol.gd")
 const SECTION := "comic_translation"
 const EDGE := "https://edge.microsoft.com/translate/translatetext"
 const UA := "Thru3D/ComicTranslation"
@@ -59,6 +61,20 @@ var urgent := false
 ## Keys of those lines. They go to Edge (about a third of Bing's time on the
 ## Quest) while lines translated ahead keep Bing's better wording.
 var urgent_keys := {}
+## The viewer's own model translates video subtitles; reading stays on Bing and Edge.
+var llm_allowed := false
+## Shown in the translation log: live, film, comic.
+var use := "comic"
+## The stored film on either side of the lines handed over; whole-film tasks only.
+var film_before: Array = []
+var film_after: Array = []
+var _service_revision := -1
+var _llm_single := false
+var _llm_note := "" # why the viewer's model handed this batch on; empty when it was not asked
+var _llm_mismatches := 0
+var _context_count := 0
+var _batch_at := 0
+var _tokens := [0, 0]
 
 func _init(owner: Node3D, visual: bool = true) -> void:
 	photo = owner
@@ -132,7 +148,9 @@ func observe_sentences(sentences: Array, source_language: String, target_languag
 		var lang := Protocol.cue_language(sentence, source)
 		var text := Protocol.normalize(str(sentence.get("text", "")), lang)
 		if text.is_empty() or text.length() > 1000 or lang == target: continue
-		next.append({"text": text, "source": lang, "target": target, "key": Protocol.cache_key(text, lang, target)})
+		var entry := {"text": text, "source": lang, "target": target, "key": Protocol.cache_key(text, lang, target)}
+		if sentence.has("start"): entry.start = float(sentence.start) # orders context for the viewer's model
+		next.append(entry)
 		if next.size() >= 64: break
 	var signature := str(next).sha256_text()
 	if signature == _signature: return
@@ -178,13 +196,14 @@ func _schedule() -> void:
 		if cache.has(entry.key) or pending.has(entry.key): continue
 		if failed.has(entry.key) and Time.get_ticks_msec() - int(failed[entry.key]) < RETRY_MS: continue
 		unique[entry.key] = entry
-	jobs = Protocol.batches(unique.values())
+	jobs = Protocol.batches(unique.values(), Llm.FILM_BATCH if use == "film" and _llm_ready() else Protocol.MAX_BATCH)
 	_next_at = maxi(_next_at, Time.get_ticks_msec() + 300) # Coalesce newly recognized spread pages.
 	_status()
 
 func tick(active: bool) -> void:
 	_active = active
 	if not enabled: return
+	if _service_revision != Service.revision: _service_changed()
 	if not active:
 		if is_instance_valid(_request):
 			generation += 1; _cancel_request(); current = []; _signature = ""
@@ -210,8 +229,24 @@ func tick(active: bool) -> void:
 	_sample("gate_wait_ms", Time.get_ticks_msec() - _wait_since); _wait_since = -1
 	current = _take_urgent()
 	state = "translating"
-	if not current.is_empty(): _count("urgent_edge"); _edge(); return
+	_llm_note = ""; _tokens = [0, 0]; _context_count = 0; _batch_at = Time.get_ticks_msec()
+	if not current.is_empty():
+		# Lines on screen now go to the viewer's model only while it has been answering quickly.
+		if _llm_ready() and Service.urgent_ok(): _count("urgent_llm"); _llm()
+		else: _count("urgent_edge"); _edge()
+		return
 	current = jobs.pop_front()
+	if _llm_ready(): _llm()
+	else: _microsoft()
+
+func _llm_ready() -> bool:
+	return llm_allowed and not WorkGate.legacy and Service.ready() and Time.get_ticks_msec() >= int(_cooldown.LLM)
+
+## Bing first, Edge when Bing is cooling down or the text holds our own markers.
+func _microsoft() -> void:
+	# A batch sized for the viewer's model is too long for Microsoft: the rest waits its turn.
+	if current.size() > Protocol.MAX_BATCH:
+		jobs.push_front(current.slice(Protocol.MAX_BATCH)); current = current.slice(0, Protocol.MAX_BATCH)
 	if current.any(func(entry): return "T3D" in str(entry.text)): _edge(); return
 	if Time.get_ticks_msec() < int(_cooldown.Bing): _edge(); return
 	if _session.is_empty() or Time.get_ticks_msec() >= _expires:
@@ -220,6 +255,69 @@ func tick(active: bool) -> void:
 		if WorkGate.legacy: _origin = "https://www.bing.com"
 		_bootstrap()
 	else: _bing()
+
+## A new service, model or style note: lines it did not translate are asked again.
+func _service_changed() -> void:
+	_service_revision = Service.revision
+	_cooldown.LLM = 0; _llm_mismatches = 0
+	if not llm_allowed: return
+	var wanted := Service.engine(use)
+	if wanted.is_empty(): return
+	for key: String in cache.keys():
+		if str(cache[key].get("engine", "")).trim_suffix("~") != wanted: cache.erase(key)
+	failed.clear(); _signature = ""; _overlay_dirty = true
+
+func _llm() -> void:
+	var film: Dictionary = Llm.film_context(current, entries, cache, film_before, film_after) if use == "film" else {}
+	var context: Array = [] if use == "film" else Llm.context_for(current, entries)
+	_context_count = context.size() + (film.earlier.size() + film.later.size() if not film.is_empty() else 0)
+	_llm_single = current.size() == 1 and context.is_empty() and film.is_empty()
+	var url := Llm.endpoint(str(Service.config.base_url))
+	_send("llm", url, Llm.headers(Service.key), HTTPClient.METHOD_POST, Llm.request_body(Service.config_for(use), current, context, Service.plain, film))
+
+func _llm_reply(result: int, code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+	var elapsed := Time.get_ticks_msec() - _sent_at
+	var name := Service.label(use)
+	if result == HTTPRequest.RESULT_SUCCESS and code == 400 and not Service.plain:
+		# A model that does not take a preset's extra fields: ask once more without them, and from then on.
+		Service.plain = true; _count("llm_plain"); _llm(); return
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		var reason := Service.reason_for(result, code)
+		push_warning("Translation llm failed: result %d, HTTP %d" % [result, code]) # No text, address or key.
+		_count("failures", "llm_" + reason)
+		Service.count(name, current.size(), elapsed, reason, 0, 0, true)
+		if reason == "key": Service.key_invalid = true
+		else:
+			var delay := 60000
+			var retry_after := header(headers, "retry-after")
+			if retry_after.is_valid_int(): delay = clampi(int(retry_after) * 1000, 1000, 600000)
+			_cooldown.LLM = Time.get_ticks_msec() + delay
+		_llm_note = reason; _microsoft(); return
+	var parsed := Llm.parse_reply(body.get_string_from_utf8(), current, _llm_single)
+	_tokens = [int(parsed.tokens_in), int(parsed.tokens_out)]
+	if parsed.reason != "":
+		_count("mismatch"); _count("failures", "llm_" + str(parsed.reason))
+		Service.count(name, current.size(), elapsed, str(parsed.reason), _tokens[0], _tokens[1], true)
+		_llm_note = str(parsed.reason)
+		if parsed.reason == "format":
+			_llm_mismatches += 1
+			# Several lines came back miscounted: ask for fewer at a time before giving up on the model.
+			if current.size() > 1 and _llm_mismatches < 3: _record("failed"); _resend(); return
+			if _llm_mismatches >= 3: _cooldown.LLM = Time.get_ticks_msec() + 60000; _llm_mismatches = 0
+		_microsoft(); return
+	_llm_mismatches = 0
+	_count("ok", "llm"); _sample_in("batch_ms", "llm", elapsed)
+	Service.count(name, current.size(), elapsed, "", _tokens[0], _tokens[1], true)
+	provider = str(Llm.PRESETS[Service.config.provider].label)
+	_finish(parsed.outputs, Service.engine(use))
+
+func _record(result: String, outputs: Array = []) -> void:
+	var pairs := []
+	for i in current.size(): pairs.append({"source": str(current[i].text), "text": str(outputs[i]) if i < outputs.size() else ""})
+	var asked := not _llm_note.is_empty() or (result == "ok" and provider not in ["Bing", "Edge"])
+	Service.record({"use": use, "service": provider if result == "ok" else "", "chain": Service.label(use) if asked else "", "lines": current.size(),
+		"ms": Time.get_ticks_msec() - _batch_at, "tokens_in": _tokens[0], "tokens_out": _tokens[1],
+		"result": _llm_note if not _llm_note.is_empty() else result, "context": _context_count, "pairs": pairs})
 
 func _headers(form: bool = false) -> PackedStringArray:
 	var result := PackedStringArray(["User-Agent: " + UA])
@@ -238,6 +336,7 @@ func _send(stage: String, url: String, headers: PackedStringArray, method: HTTPC
 			_transport = Transport.new(); _transport.count = _count; _transport.cost = _time
 			photo.add_child(_transport)
 		_transport.timeout = request_timeout
+		_transport.proxy = Service.proxy_for(url) if stage == "llm" else ""
 		_sent_at = Time.get_ticks_msec(); _count("requests", stage)
 		_request = _transport
 		if _transport.request(url, headers, method, body, _reply.bind(generation, stage)) != OK:
@@ -291,6 +390,7 @@ func _reply(result: int, code: int, headers: PackedStringArray, body: PackedByte
 	if stamp != generation: return
 	_cancel_request()
 	if not enabled or not _active or current.is_empty(): WorkGate.release(self); return
+	if stage == "llm": _llm_reply(result, code, headers, body); return
 	if stage != "edge": _remember_cookies(headers)
 	if stage == "session" and code in [301, 302, 303, 307, 308] and _redirects < 3:
 		var destination := header(headers, "location")
@@ -300,6 +400,7 @@ func _reply(result: int, code: int, headers: PackedStringArray, body: PackedByte
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
 		push_warning("Translation %s failed: result %d, HTTP %d" % [stage, result, code]) # No text or URL.
 		_count("failures", stage + "_" + ("timeout" if result == HTTPRequest.RESULT_TIMEOUT else str(code if code else result)))
+		Service.count("Edge" if stage == "edge" else "Bing", current.size(), Time.get_ticks_msec() - _sent_at, Service.reason_for(result, code))
 		_failure(stage, code, headers); return
 	if stage == "session":
 		if not _parse_session(body.get_string_from_utf8()): _failure(stage, 0, headers); return
@@ -314,6 +415,7 @@ func _reply(result: int, code: int, headers: PackedStringArray, body: PackedByte
 	if outputs.size() != current.size():
 		push_warning("Translation %s reply did not match the request" % stage)
 		_count("mismatch")
+		Service.count("Edge" if stage == "edge" else "Bing", current.size(), Time.get_ticks_msec() - _sent_at, "format")
 		if stage == "bing" and not WorkGate.legacy:
 			_mismatches += 1
 			if current.size() == 1 or _mismatches < 3: _resend(); return
@@ -321,7 +423,9 @@ func _reply(result: int, code: int, headers: PackedStringArray, body: PackedByte
 	if stage == "bing": _mismatches = 0
 	_count("ok", stage); _sample_in("batch_ms", stage, Time.get_ticks_msec() - _sent_at)
 	provider = "Edge" if stage == "edge" else "Bing"
-	_finish(outputs)
+	Service.count(provider, current.size(), Time.get_ticks_msec() - _sent_at, "")
+	# A line the viewer's model would not translate is marked so that the same setup does not ask again.
+	_finish(outputs, Service.engine(use) + "~" if not _llm_note.is_empty() and _llm_note in ["refused", "format"] and not Service.engine(use).is_empty() else "")
 
 ## Removes up to one batch of due lines from the queue, keeping the rest in order.
 func _take_urgent() -> Array:
@@ -400,16 +504,17 @@ func _failure(stage: String, code: int, headers: PackedStringArray) -> void:
 		_edge()
 	else: _finish([])
 
-func _finish(outputs: Array) -> void:
+func _finish(outputs: Array, engine: String = "") -> void:
 	# Each client keeps its own spacing below; the shared slot only separates requests.
 	WorkGate.release(self, maxi(500, request_spacing_ms) if WorkGate.legacy else 500)
 	var now := Time.get_ticks_msec()
 	consecutive_failures = 0 if outputs.size() == current.size() else consecutive_failures + 1
+	_record("ok" if outputs.size() == current.size() else "failed", outputs)
 	for i in current.size():
 		var key: String = current[i].key
 		if outputs.size() == current.size():
 			while cache.size() >= cache_limit: cache.erase(cache.keys()[0])
-			cache[key] = {"text": outputs[i], "provider": provider}
+			cache[key] = {"text": outputs[i], "provider": provider, "engine": engine}
 			if _seen.has(key): _sample("line_ms", [now - int(_seen[key]), now - stats_mark]); _seen.erase(key)
 		else:
 			while failed.size() >= 256: failed.erase(failed.keys()[0])

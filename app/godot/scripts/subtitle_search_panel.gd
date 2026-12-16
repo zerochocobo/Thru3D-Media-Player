@@ -16,12 +16,21 @@ const SEASON := 22408
 const EPISODE := 22409
 const CONFIRM := 22410
 const ROW := 22420
+const EXPORT := 22430
 const PAGE := 4
 const ROW_PITCH := 0.071
 const ERRORS := {"empty": "No subtitles found", "limited": "Try again later", "expired": "Search again to download",
 	"network_hour": "Network limit · retry at %s", "service_day": "Daily limit · retry at %s",
 	"invalid": "Check the title or subtitle file", "offline": "Check your network connection",
-	"budget": "Subtitle service unavailable", "storage": "Unable to save subtitle", "unavailable": "Subtitle service unavailable"}
+	"budget": "Subtitle service unavailable", "storage": "Unable to save subtitle", "unavailable": "Subtitle service unavailable",
+	"export_disabled": "Enable file management in General", "export_source": "No writable video folder",
+	"export_read_only": "This source is read-only", "export_drive": "This drive cannot upload subtitles",
+	"export_name": "Invalid file name", "export_missing": "Download the subtitle again",
+	"export_denied": "No permission to write here", "export_exists": "A subtitle with this name already exists",
+	"export_changed": "File changed; refresh the folder", "export_folder": "Check folder and write permissions",
+	"export_check": "Copy result uncertain. Check destination", "export_failed": "Unable to save subtitle",
+	"export_space": "Not enough storage space", "export_login": "Please sign in to your cloud account again",
+	"export_large": "Cloud folder too large", "export_record": "Saved, but the subtitle list was not updated"}
 var menu: Node
 var editor: RefCounted
 var session := -1
@@ -37,6 +46,7 @@ var offset := 0
 var rows := []
 var error := ""
 var confirm := ""
+var exported := ""
 var focused := ""
 var editing := -1
 var draft := ""
@@ -54,6 +64,7 @@ func _show(next: String) -> void:
 	page = next
 	offset = 0
 	confirm = ""
+	exported = ""
 	error = ""
 
 func sync() -> void:
@@ -100,6 +111,8 @@ func sync() -> void:
 			focused = data.saved
 			for item in items:
 				if item.ref == data.ref: item.uri = focused
+		"export":
+			exported = str(data.get("exported", ""))
 		"remove":
 			confirm = ""
 			for item in items:
@@ -141,6 +154,7 @@ func send(data: Dictionary) -> void:
 	menu.subtitle_search_requested.emit(session, data)
 
 func close() -> void:
+	confirm = ""
 	if editor.active(): editor.cancel()
 	editing = -1
 	if state().get("busy", "") in ["titles", "search"]: send({"action": "cancel"})
@@ -205,10 +219,24 @@ func back() -> bool:
 	return true
 
 func activate(target: int) -> bool:
-	if target < EDIT or target >= ROW + PAGE: return false
+	var saving := target >= EXPORT and target < EXPORT + PAGE
+	if not saving and (target < EDIT or target >= ROW + PAGE): return false
 	if editor.active(): _finish(editor.finish("subtitle_search", draft))
 	if not state().busy.is_empty() and target != BACK: return true
 	error = ""
+	exported = ""
+	if saving:
+		var at := offset + target - EXPORT
+		if page != "files" or at >= rows.size(): return true
+		var uri := str(rows[at].uri)
+		var remote := str(menu._state.get("source_uri", "")).get_slice("://", 0) in ["cloud", "smb"]
+		if remote and confirm != "export:" + uri:
+			confirm = "export:" + uri
+		else:
+			confirm = ""
+			send({"action": "export", "uri": uri})
+		menu.refresh()
+		return true
 	match target:
 		EDIT, SEASON, EPISODE: _edit(target)
 		FIND: _find()
@@ -221,8 +249,9 @@ func activate(target: int) -> bool:
 				if page not in ["language", "files"]: previous = page
 				_show(next)
 		CONFIRM: _search()
-		PREVIOUS: offset = maxi(0, offset - PAGE)
-		NEXT: offset += PAGE
+		PREVIOUS, NEXT:
+			confirm = ""
+			offset = maxi(0, offset + (PAGE if target == NEXT else -PAGE))
 		MORE: _search(true)
 		_:
 			var i := offset + target - ROW
@@ -250,8 +279,8 @@ func _button(id: int, text: String, x: float, y: float, width: float, enabled :=
 	menu._button(id, menu._fit_title(text, "", width - 0.028, menu.TEXT_BODY), Vector2(x, y), Vector2(width, 0.059), enabled)
 	menu._tips[id] = text
 
-func _caption(text: String, y: float) -> void:
-	menu._label(menu._fit_title(text, "", 0.56, menu.TEXT_AUX), Vector3(0, y, 0.004), menu.TEXT_AUX)
+func _caption(text: String, y: float) -> Label3D:
+	return menu._label(menu._fit_title(text, "", 0.56, menu.TEXT_AUX), Vector3(0, y, 0.004), menu.TEXT_AUX)
 
 func error_text() -> String:
 	var message := I18n.t(error)
@@ -285,7 +314,7 @@ func draw(y: float, footer: float) -> void:
 	_button(LIBRARY, I18n.t("Saved subtitles") + "  %d" % data.files.size(), 0.155, y, 0.27, free)
 	y -= 0.077
 	if not free:
-		_caption(I18n.t("Loading…"), y)
+		_caption(I18n.t("Saving…" if data.busy == "export" else "Loading…"), y)
 	elif page == "episode":
 		_caption(str(choice.title), y)
 		y -= 0.077
@@ -304,7 +333,7 @@ func draw(y: float, footer: float) -> void:
 				if data.language.contains(","): rows.append({"value": data.language})
 				for entry in TrackLanguage.choices(TrackLanguage.SUBTITLE):
 					if entry.value != "auto": rows.append(entry)
-	offset = clampi(offset, 0, maxi(0, rows.size() - 1) / PAGE * PAGE)
+	if free: offset = clampi(offset, 0, maxi(0, rows.size() - 1) / PAGE * PAGE)
 	var pager_y := y - PAGE * ROW_PITCH if page == "language" else footer
 	for i in range(offset, mini(rows.size(), offset + PAGE)):
 		var row: Dictionary = rows[i]
@@ -317,16 +346,27 @@ func draw(y: float, footer: float) -> void:
 				var year := int(row.get("year", 0))
 				title = I18n.t("TV series" if row.type == "tv" else "Movie") + (" · %d" % year if year > 0 else "") + " · " + str(row.title)
 			"language": title = language_label(row.value)
-			"results", "files":
+			"files":
 				title = str(row.format).to_upper() + " · " + label(row)
-				if page == "results":
-					icon = "check" if not _installed(row).is_empty() else ("next" if row.local else "download")
-				else:
-					icon = "trash"
-					for track in menu._subtitle_tracks():
-						if track.get("source_uri") == row.uri and int(track.id) in [menu._state.get("subtitle_track", 0), menu._state.get("secondary_subtitle_track", 0)]:
-							enabled = false
-					if confirm == row.uri: title = I18n.t("Delete") + "  ·  " + title
+				_caption(title, y + 0.008)
+				for track in menu._subtitle_tracks():
+					if track.get("source_uri") == row.uri and int(track.id) in [menu._state.get("subtitle_track", 0), menu._state.get("secondary_subtitle_track", 0)]:
+						enabled = false
+				if not enabled and confirm == row.uri: confirm = ""
+				var action := "Delete subtitle?" if confirm == row.uri else "Delete"
+				if not enabled: action = "Switch subtitles to delete"
+				_button(id, I18n.t(action), -0.131, y - 0.044, 0.318, enabled)
+				menu._tips[id] += " · " + title
+				var saving := confirm == "export:" + str(row.uri)
+				var save_id := EXPORT + i - offset
+				_button(save_id, I18n.t("Confirm" if saving else "Save beside video"), 0.166, y - 0.044, 0.248)
+				menu._tips[save_id] += " · " + title
+				if saving: menu._buttons.back().base_color = menu.SELECTED
+				y -= 0.104
+				continue
+			"results":
+				title = str(row.format).to_upper() + " · " + label(row)
+				icon = "check" if not _installed(row).is_empty() else ("next" if row.local else "download")
 		_button(id, title, 0.0, y, 0.58, enabled)
 		if not icon.is_empty():
 			var node: Node3D = menu._buttons.back().node
@@ -336,7 +376,11 @@ func draw(y: float, footer: float) -> void:
 			text.text = menu._fit_title(title, "", 0.49, menu.TEXT_BODY)
 			menu._icon(icon, Vector3(0.255, 0, 0.005), 0.028, menu.ACCENT if enabled else menu.MUTED, node)
 		y -= ROW_PITCH
-	if not error.is_empty(): _caption(error_text(), footer + 0.056)
+	if not error.is_empty(): _caption(error_text(), footer + 0.056).modulate = menu.WARNING
+	elif page == "files" and confirm.begins_with("export:"): _caption(I18n.t("Confirm this is your private folder"), footer + 0.056).modulate = menu.WARNING
+	elif page == "files" and not confirm.is_empty() and confirm in data.get("exports", {}).values():
+		_caption(I18n.t("The copy beside the video will stay"), footer + 0.056)
+	elif page == "files" and not exported.is_empty(): _caption(I18n.t("Saved") + " · " + exported, footer + 0.056)
 	elif page == "results" and not choice.is_empty():
 		var caption := str(choice.title)
 		if choice.type == "tv": caption += " · S%02dE%02d" % [season, episode]

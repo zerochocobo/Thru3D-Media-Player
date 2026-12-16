@@ -7,14 +7,20 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
-/** Errors crossing into Godot are codes, never server bodies or credential-bearing URLs. */
+/** Errors crossing into Godot are codes, never credential-bearing URLs. The one piece of a server's body that is
+ * kept is [serverDetail], on a refused sign-in only. */
 internal class MediaServerFailure(val code: String, val httpStatus: Int = 0, val transportError: String = "",
     /** For an HTTP status failure: "none", "same_host" or "other_host" (host and port) — never the address itself. */
     val redirect: String = "",
     /** For a refused redirect: the kind of host it pointed to (see MediaServerConnectTrace.hostKind). */
     val redirectHost: String = "",
     /** For a body refused as not media: the type the server named (type/subtype only), so a log can settle what it sent. */
-    val mediaType: String = "") : Exception(code)
+    val mediaType: String = "",
+    /** For a refused sign-in: the start of what the server answered, already cut and redacted
+     * (see MediaServerConnectTrace.serverDetail). Diagnostics only, never shown. */
+    val serverDetail: String = "") : Exception(code) {
+    fun withDetail(detail: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, detail)
+}
 internal fun redirectKind(redirects: Int, from: URI, to: URI): String =
     if (redirects == 0) "none" else if (from.host.equals(to.host, true) && from.port == to.port) "same_host" else "other_host"
 private val WEB_SCHEME = Regex("^https?(?=://)", RegexOption.IGNORE_CASE)
@@ -136,14 +142,15 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
     private val live = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     @Volatile private var closed = false
     fun open(uri: URI, range: String? = null, json: JSONObject? = null,
-        method: String = if (json == null) "GET" else "POST", accept: String? = null): HttpURLConnection =
-        request(uri, range, json, method, accept, allowMediaRedirect = false)
+        method: String = if (json == null) "GET" else "POST", accept: String? = null,
+        form: String? = null, errorDetail: Boolean = false): HttpURLConnection =
+        request(uri, range, json, method, accept, allowMediaRedirect = false, form = form, errorDetail = errorDetail)
 
     fun openVideo(uri: URI, range: String): HttpURLConnection =
         request(uri, range, null, "GET", null, allowMediaRedirect = account.provider in setOf("emby", "jellyfin", "fnos"))
 
     private fun request(uri: URI, range: String?, json: JSONObject?, method: String,
-        accept: String?, allowMediaRedirect: Boolean): HttpURLConnection {
+        accept: String?, allowMediaRedirect: Boolean, form: String? = null, errorDetail: Boolean = false): HttpURLConnection {
         mediaRequire(method in setOf("GET", "POST", "DELETE") || (account.provider == "komga" && method == "PUT" && uri.path.endsWith("/progression")), "Invalid server request")
         mediaRequire(account.accepts(uri), "Media address differs from server")
         var target = uri
@@ -180,6 +187,10 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                             else c.setRequestProperty("X-Emby-Token", account.key)
                         }
                         c.setRequestProperty(if (account.provider == "fnos") "X-Emby-Authorization" else "Authorization", authorization)
+                        // A NAS's own Emby-compatible server answered sign-in with 400. Such servers tend to
+                        // read only the older header that most third-party apps still send; Emby itself reads either.
+                        if (account.provider == "emby")
+                            c.setRequestProperty("X-Emby-Authorization", "MediaBrowser" + authorization.removePrefix("Emby"))
                     }
                     "xbvr" -> if (account.username.isNotEmpty()) c.setRequestProperty("Authorization", "Basic " +
                         java.util.Base64.getEncoder().encodeToString("${account.username}:${account.key}".toByteArray(Charsets.UTF_8)))
@@ -192,6 +203,12 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                     c.doOutput = true
                     c.setRequestProperty("Content-Type", "application/json")
                     val bytes = json.toString().toByteArray(Charsets.UTF_8)
+                    c.setFixedLengthStreamingMode(bytes.size)
+                    c.outputStream.use { it.write(bytes) }
+                } else if (form != null) {
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    val bytes = form.toByteArray(Charsets.UTF_8)
                     c.setFixedLengthStreamingMode(bytes.size)
                     c.outputStream.use { it.write(bytes) }
                 }
@@ -213,7 +230,7 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                     fun refused(code: String) = MediaServerFailure(code, status,
                         redirect = if (next == null) "" else redirectKind(redirects + 1, uri, next), redirectHost = MediaServerConnectTrace.hostKind(next?.host))
                     // Do not replay POST credentials through ambiguous redirect semantics.
-                    if (method != "GET" || json != null) throw refused("Check server address")
+                    if (method != "GET" || json != null || form != null) throw refused("Check server address")
                     if (next == null) throw refused("Invalid server response")
                     if (!sendServerCredentials || !account.accepts(next)) {
                         if (!allowMediaRedirect || next.scheme !in setOf("http", "https") || next.host.isNullOrEmpty() ||
@@ -228,10 +245,11 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                 } else {
                     val redirect = redirectKind(redirects, uri, target)
                     // A storage host's refusal says nothing about the account's sign-in.
+                    val detail = if (errorDetail && status !in 200..299) refusal(c) else ""
                     if (status == 401 || status == 403) throw MediaServerFailure(
-                        if (sendServerCredentials) "Server authentication required" else "Remote media access denied", status, redirect = redirect)
+                        if (sendServerCredentials) "Server authentication required" else "Remote media access denied", status, redirect = redirect, serverDetail = detail)
                     if (status !in 200..299) throw MediaServerFailure(
-                        if (sendServerCredentials) "Server request failed" else "Remote media unavailable", status, redirect = redirect)
+                        if (sendServerCredentials) "Server request failed" else "Remote media unavailable", status, redirect = redirect, serverDetail = detail)
                     return c
                 }
             } catch (e: Exception) {
@@ -248,9 +266,20 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
         }
         throw MediaServerFailure("Too many redirects")
     }
+    /** The type and first bytes of a refusal's body, raw; the caller redacts it before it is kept. */
+    private fun refusal(c: HttpURLConnection): String = runCatching {
+        val type = c.contentType.orEmpty().substringBefore(';').trim().take(48)
+        val head = c.errorStream?.use { stream ->
+            val buffer = ByteArray(512); var size = 0
+            while (size < buffer.size) { val n = stream.read(buffer, size, buffer.size - size); if (n < 0) break; size += n }
+            String(buffer, 0, size, Charsets.UTF_8)
+        }.orEmpty()
+        "$type $head".trim()
+    }.getOrDefault("")
     fun bytes(uri: URI, limit: Int, json: JSONObject? = null, textSubtitle: Boolean = false,
-        method: String = if (json == null) "GET" else "POST"): ByteArray {
-        val c = open(uri, json = json, method = method)
+        method: String = if (json == null) "GET" else "POST", form: String? = null,
+        errorDetail: Boolean = false): ByteArray {
+        val c = open(uri, json = json, method = method, form = form, errorDetail = errorDetail)
         try {
             mediaRequire(c.contentLengthLong <= limit, "Server response too large")
             if (textSubtitle) {

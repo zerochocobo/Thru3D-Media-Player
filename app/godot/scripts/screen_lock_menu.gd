@@ -25,6 +25,8 @@ func protected_target(target: int) -> bool:
 	if target >= menu.SCREEN_PRESET and target < menu.SCREEN_PRESET + menu.ScreenPresets.ITEMS.size(): return true
 	if target >= menu.SCREEN_EYE_LEVEL and target < menu.SCREEN_EYE_LEVEL + menu.EYE_LEVELS.size(): return true
 	if menu._adjust_rows.has(target): return menu._adjust_rows[target].key in Guard.KEYS
+	var nudged: Dictionary = menu._nudge_row(target)
+	if not nudged.is_empty(): return nudged.key in Guard.KEYS
 	if menu._adjust_rows.has(target - menu.SLIDER_RESET_BASE): return menu._adjust_rows[target - menu.SLIDER_RESET_BASE].key in Guard.KEYS
 	return str(menu.choices.targets.get(target, {}).get("key", "")) in Guard.KEYS
 

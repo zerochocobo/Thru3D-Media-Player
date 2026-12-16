@@ -46,10 +46,19 @@ var _matched_total := 0
 var _normal_views := 0
 var _normal_matched := 0
 var _sphere_pct := -1
+var _outside_stages := {"volume":0,"support":0,"silhouette":0}
+var _object_measured := 0
+var _object_kept := 0
+var _recent_weak: Array[bool] = []
+const QUALITY_WINDOW := 18
 ## A small subject alone can give a low frame-wide match rate. Also
-## require many splats without a fitted surface before withholding the tick.
+## look for missing surface normals or repeated failures to isolate a
+## usable object. Keep the angle ring and let the user finish either way.
 var scan_ready: bool:
-	get: return guide.ready and not (_sphere_pct>=30 and _normal_matched<12*_normal_views)
+	get:
+		if not guide.ready: return false
+		if _normal_matched>=12*_normal_views: return true
+		return _sphere_pct<30 and (_recent_weak.size()<QUALITY_WINDOW or _recent_weak.count(true)*3<QUALITY_WINDOW)
 var approximate_scale := false
 var finder := Transform3D.IDENTITY
 var progress := ""
@@ -199,6 +208,17 @@ func _accept_scan(result: Dictionary, now: int) -> void:
 			top_only = _side_views == 0
 	if not scan_reason.is_empty():
 		_reason_counts[scan_reason] = _reason_counts.get(scan_reason,0)+1
+	if focus.is_empty() and not result.has("focus_hits"):
+		if scan_reason=="outside":
+			var stage: String = result.get("outside_stage","")
+			if _outside_stages.has(stage): _outside_stages[stage] += 1
+		if result.has("direction"):
+			_recent_weak.append(poor_match or scan_reason=="weak_area")
+			if _recent_weak.size()>QUALITY_WINDOW: _recent_weak.pop_front()
+		if not poor_match and result.has("evidence"):
+			var kept: int = result.evidence.get("kept",0)
+			_object_kept += kept
+			_object_measured += clampi(result.evidence.get("measured",0),0,kept)
 	# A few fused points do not necessarily cover the side. Re-expose
 	# without requiring a 25 mm step or a 5 degree turn to unlock it.
 	if poor_match or (scan_reason=="weak_area" and not guide.ready):
@@ -228,6 +248,8 @@ func _report_scan(outcome: String, points: int = 0, fit_stats: Dictionary = {}) 
 		"fast_frames":_fast_frames,"poor_frames":_poor_frames,"overhead_frames":_overhead_frames,
 		"stale_frames":_stale_frames,"reasons":_reason_counts,
 		"sphere_pct":_sphere_pct,"refinement":fit_stats,
+		"outside_stages":_outside_stages,"object_measured_cells":_object_measured,"object_kept_cells":_object_kept,
+		"recent_weak":_recent_weak.count(true),"recent_frames":_recent_weak.size(),
 		"mean_depth_pct":roundi(float(_matched_total)/maxi(views,1)),"points":points})
 
 func _collect(now: int) -> void:

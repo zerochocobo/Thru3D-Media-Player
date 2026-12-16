@@ -5,6 +5,14 @@ const Fixture := preload("res://tests/test_toolbox.gd")
 const Session := preload("res://scripts/toolbox/tool_session.gd")
 const HEAD := Transform3D.IDENTITY
 const HAND := "right_hand"
+class CropInput extends "res://scripts/main.gd":
+	var aim: Variant
+	func _ready() -> void: pass
+	func _process(_delta: float) -> void: pass
+	func _notification(_what: int) -> void: pass
+	func _controller_allowed(_hand: String) -> bool: return true
+	func _ray(_hand: String) -> Variant: return aim
+
 var panel: Node3D
 var output := {}
 var checks := 0
@@ -57,6 +65,48 @@ func _drag(start: Vector2, end: Vector2) -> bool:
 	panel.update_pointer(HAND,Vector3.ZERO,last,true)
 	panel.release_pointer(HAND,Vector3.ZERO,last,true)
 	return _check(not panel.has_pointer_capture(), "Release ends the drag")
+
+## Run through the same input router as the headset. Calling release_pointer
+## directly in _drag bypasses the controller's consumed-button bookkeeping.
+func _routed_drag(full: Rect2) -> void:
+	var main := CropInput.new()
+	root.add_child(main)
+	main.toolbox = panel
+	var original: AABB = panel._box
+	var start := Vector2(full.end.x,full.get_center().y)
+	var stop := start-Vector2(full.size.x*.20,0)
+	var edge := [Vector3.ZERO,panel._mini.to_global(Vector3(start.x,start.y,0)).normalized()]
+	var inset := [Vector3.ZERO,panel._mini.to_global(Vector3(stop.x,stop.y,0)).normalized()]
+	for mode in ["trigger","pinch","cancel","tracking"]:
+		main.aim = edge
+		main._update_menu_pointer(HAND)
+		_check(not panel.has_pointer_capture() and panel._box.is_equal_approx(original), "Hover leaves crop unchanged")
+		if mode=="trigger":
+			main._route_controller_button("trigger_click",HAND)
+		else:
+			main._dispatch_hand_input({HAND:{"pressed":true}})
+		_check(panel.has_pointer_capture(),mode+" captures the edge")
+		main._dispatch_hand_input({"left_hand":{"released":true}})
+		main.aim = inset
+		main._update_menu_pointer(HAND)
+		var held: AABB = panel._box
+		_check(panel.has_pointer_capture() and held.end.x<original.end.x,mode+" moves while held by the owner")
+		main.aim = edge
+		match mode:
+			"trigger": main._route_controller_release("trigger_click",HAND)
+			"pinch": main._dispatch_hand_input({HAND:{"released":true}})
+			"cancel": main._dispatch_hand_input({HAND:{"cancelled":true}})
+			"tracking":
+				main.aim = null
+				main._update_menu_pointer(HAND)
+				main.aim = edge
+		main._update_menu_pointer(HAND)
+		_check(not panel.has_pointer_capture() and panel._box.is_equal_approx(held),mode+" freezes the last held crop, including after hover")
+		panel.cancel_pointer(HAND)
+		panel._box = original
+		panel._show_box()
+	main.toolbox = null
+	main.free()
 
 func _exercise() -> void:
 	var fixture := Fixture.new()
@@ -120,6 +170,7 @@ func _exercise() -> void:
 	if not await _crop_ready(): return
 	var bounds: AABB = panel._box
 	var full: Rect2 = mini.projection_rect(bounds)
+	_routed_drag(full)
 	if not _drag(full.position+full.size*.15,full.position+full.size*.85): return
 	_check(panel._box.size.x<bounds.size.x and panel._box.size.y<bounds.size.y and is_equal_approx(panel._box.size.z,bounds.size.z),
 		"A freehand rectangle in front view adjusts only XY")

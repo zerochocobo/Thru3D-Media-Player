@@ -1,0 +1,19 @@
+{
+  "purpose": "Device probe (THRU3D_MEDIACODEC_MVHEVC): multi-layer HEVC asks for a video/x-mvhevc decoder",
+  "framerate_patch_sha256": "006b2961ddce11da668c45918e3378d3cbfbdaad736ff9d5bf97ec2edded1ab0",
+  "base_files_sha256": {
+    "libavcodec/mediacodecdec.c": "892c04cf58ba39ab1e492db7ded629d32b65e95aa255186bc72a20c439994c39",
+    "libavcodec/mediacodecdec_common.c": "383cf20a2d220410fd7bf2fa1a9dc53b1b3743dc16f0da339f8f229b589cb60f"
+  },
+  "patched_files_sha256": {
+    "libavcodec/mediacodecdec.c": "6d914b09aecf68d351c4c9cd311aa019165838b2cc28c17da16166974576bc6b",
+    "libavcodec/mediacodecdec_common.c": "06b3430c8d050cccded44568a0d041db5ab4f0d3e79965da03cdde16d048a106"
+  },
+  "patch_sha256": "4edf6afb051ca30a50bbe5d0b29aba62a5382d6ac86d571406a9ed8148152a33",
+  "inputs_sha256": {
+    "tools/environment/mpv-linux/create_mediacodec_mvhevc_patch.py": "257deb0ab3f63e1578514e1598e30a1120fc4de76d09bfdda38062984b301a6d"
+  },
+  "reference_inputs_sha256": {
+    "tools/environment/mpv-linux/create_mediacodec_mvhevc_patch.py": "40e57f830114488461c303b8e5877d0188fec1695a0d67f7ae499173f264a0a2"
+  }
+}

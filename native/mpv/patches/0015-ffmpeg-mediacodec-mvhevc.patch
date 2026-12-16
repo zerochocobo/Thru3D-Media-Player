@@ -1,0 +1,117 @@
+--- a/libavcodec/mediacodecdec.c
++++ b/libavcodec/mediacodecdec.c
+@@ -27,6 +27,7 @@
+ #include <string.h>
+ 
+ #include "libavutil/avassert.h"
++#include "libavutil/dovi_meta.h"
+ #include "libavutil/common.h"
+ #include "libavutil/mem.h"
+ #include "libavutil/opt.h"
+@@ -419,6 +420,37 @@
+ #endif
+ 
+ #if CONFIG_HEVC_MEDIACODEC_DECODER
++// Thru3D patch 0015: an hvcC whose VPS declares more than one layer (MV-HEVC; vps_max_layers_minus1
++// follows the first six payload bits). Every array and NAL length is bounds-checked.
++static int quest_hevc_multilayer(const uint8_t *data, int size)
++{
++    int offset = 23;
++    if (!data || size < 23 || data[0] != 1)
++        return 0;
++    for (int array = 0; array < data[22]; array++) {
++        int type, count;
++        if (size - offset < 3)
++            return 0;
++        type = data[offset++] & 63;
++        count = AV_RB16(data + offset);
++        offset += 2;
++        for (int nal = 0; nal < count; nal++) {
++            int length;
++            if (size - offset < 2)
++                return 0;
++            length = AV_RB16(data + offset);
++            offset += 2;
++            if (length > size - offset)
++                return 0;
++            if (type == 32 && length >= 4 &&
++                (((data[offset + 2] & 3) << 4) | (data[offset + 3] >> 4)))
++                return 1;
++            offset += length;
++        }
++    }
++    return 0;
++}
++
+ static int hevc_set_extradata(AVCodecContext *avctx, FFAMediaFormat *format)
+ {
+     int i;
+@@ -539,6 +571,7 @@
+     int sdk_int;
+ 
+     const char *codec_mime = NULL;
++    int quest_any_profile = 0, quest_profile = 0;
+ 
+     FFAMediaFormat *format = NULL;
+     MediaCodecContext *s = avctx->priv_data;
+@@ -575,6 +608,28 @@
+ #if CONFIG_HEVC_MEDIACODEC_DECODER
+     case AV_CODEC_ID_HEVC:
+         codec_mime = "video/hevc";
++
++        if (getenv("THRU3D_MEDIACODEC_MVHEVC") &&
++            quest_hevc_multilayer(avctx->extradata, avctx->extradata_size)) {
++            // Thru3D patch 0015, device probe: Qualcomm's MV-HEVC decoder decodes both views and
++            // reads the parameter sets of both layers in band; it is given no csd-0.
++            // With Dolby Vision Profile 20 the Dolby decoder runs the same hardware component when
++            // asked for profile 0x100000 and applies the RPU: both views come out as BT.709 SDR.
++            // It lists Dolby profiles only, so the HEVC profile must not filter the decoder list.
++            const AVPacketSideData *dovi = av_packet_side_data_get(avctx->coded_side_data,
++                avctx->nb_coded_side_data, AV_PKT_DATA_DOVI_CONF);
++            const char *mode = getenv("THRU3D_MEDIACODEC_MVHEVC");
++            if (mode[0] != '2' && dovi && dovi->size >= sizeof(AVDOVIDecoderConfigurationRecord) &&
++                ((const AVDOVIDecoderConfigurationRecord *)dovi->data)->dv_profile == 20) {
++                codec_mime = "video/dolby-vision";
++                ff_AMediaFormat_setInt32(format, "profile", 0x100000);
++                quest_any_profile = 1;
++            } else {
++                codec_mime = "video/x-mvhevc";
++            }
++            av_log(avctx, AV_LOG_WARNING, "Multi-layer HEVC: requesting a %s decoder\n", codec_mime);
++            break;
++        }
+ 
+         ret = hevc_set_extradata(avctx, format);
+         if (ret < 0)
+@@ -691,7 +746,14 @@
+         ret = AVERROR_EXTERNAL;
+         goto done;
+     }
+-    if ((ret = ff_mediacodec_dec_init(avctx, s->ctx, codec_mime, format)) < 0) {
++    if (quest_any_profile) {
++        quest_profile = avctx->profile;
++        avctx->profile = AV_PROFILE_UNKNOWN;
++    }
++    ret = ff_mediacodec_dec_init(avctx, s->ctx, codec_mime, format);
++    if (quest_any_profile)
++        avctx->profile = quest_profile;
++    if (ret < 0) {
+         s->ctx = NULL;
+         goto done;
+     }
+--- a/libavcodec/mediacodecdec_common.c
++++ b/libavcodec/mediacodecdec_common.c
+@@ -790,6 +790,13 @@
+         profile = -1;
+         s->codec_name = ff_AMediaCodecList_getCodecNameByType(mime, profile, 0, avctx);
+     }
++    if (!s->codec_name && !strcmp(mime, "video/x-mvhevc")) {
++        // Thru3D patch 0015: PICO Space Pro (Android 16) marks the MV-HEVC decoder feature-special-codec,
++        // which keeps it out of the regular codec list this lookup reads; it still opens by name.
++        s->codec_name = av_strdup("c2.qti.mvhevc.decoder");
++        av_log(avctx, AV_LOG_WARNING, "Multi-layer HEVC: no listed video/x-mvhevc decoder, opening %s by name\n",
++               s->codec_name ? s->codec_name : "(none)");
++    }
+     if (!s->codec_name) {
+         av_log(avctx, AV_LOG_INFO, "Failed to getCodecNameByType(%s, %d)\n", mime, profile);
+         // getCodecNameByType() can fail due to missing JVM, while NDK

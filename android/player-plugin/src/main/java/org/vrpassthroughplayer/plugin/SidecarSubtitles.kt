@@ -44,7 +44,9 @@ internal object SidecarSubtitles {
         else -> false
     }
 
-    fun select(video: String, names: Collection<String>): List<String> {
+    fun select(video: String, names: Collection<String>): List<String> = ranked(video, names).take(automaticTrackLimit)
+
+    private fun ranked(video: String, names: Collection<String>): List<String> {
         val stem = video.substringBeforeLast('.')
         if (stem.isEmpty()) return emptyList()
         return names.filter {
@@ -52,12 +54,12 @@ internal object SidecarSubtitles {
                 it.substringAfterLast('.', "").lowercase() in extensions
         }.sortedWith(compareBy({ !it.substringBeforeLast('.').equals(stem, ignoreCase = true) },
             { when (it.substringAfterLast('.').lowercase()) { "srt" -> 0; "ass" -> 1; else -> 2 } },
-            { it.lowercase() })).take(automaticTrackLimit)
+            { it.lowercase() }))
     }
 
-    fun forLocal(video: File): List<Track> {
+    fun forLocal(video: File, skip: (Track) -> Boolean = { false }): List<Track> {
         val directory = video.parentFile ?: return emptyList()
-        return forDirectoryVideo(video.name,
+        return forDirectoryVideo(video.name, skip = skip,
             list = { path -> (if (path.isEmpty()) directory else File(directory, path)).list()?.toList().orEmpty() },
             isDirectory = { parent, entry ->
                 val folder = child(directory, parent, entry)
@@ -81,9 +83,10 @@ internal object SidecarSubtitles {
     /** Keep same-directory matches first. The exact episode directory determines the
      * ownership of language-only filenames such as 3_English.srt. */
     fun forDirectoryVideo(video: String, list: (String) -> List<String>,
-                          isDirectory: (String, String) -> Boolean, open: (String, String) -> Track?): List<Track> {
+                          isDirectory: (String, String) -> Boolean, skip: (Track) -> Boolean = { false },
+                          open: (String, String) -> Track?): List<Track> {
         val root = list("")
-        val tracks = select(video, root).mapNotNull { name -> runCatching { open("", name) }.getOrNull() }.toMutableList()
+        val tracks = automatic(video, root, skip) { open("", it) }.toMutableList()
         val stem = video.substringBeforeLast('.')
         if (tracks.size == automaticTrackLimit || stem.isBlank() || stem == "." || stem == ".." ||
             stem.any { it == '/' || it == '\\' || it.code < 32 }) return tracks
@@ -113,13 +116,28 @@ internal object SidecarSubtitles {
         return matches.firstOrNull { it == name } ?: matches.singleOrNull()
     }
 
-    fun forCloud(path: String, pageFiles: List<CloudFile>, publish: (CloudFile) -> String): List<Track> {
+    private fun automatic(video: String, names: Collection<String>, skip: (Track) -> Boolean, open: (String) -> Track?): List<Track> {
+        // An identical exported copy already has a private row. It must not consume
+        // one of the eight startup slots. Keep the same bound on failed lookups.
+        val tracks = ArrayList<Track>()
+        var remaining = automaticTrackLimit
+        for (name in ranked(video, names)) {
+            val track = runCatching { open(name) }.getOrNull()
+            if (track != null) {
+                if (skip(track)) continue
+                tracks.add(track)
+            }
+            if (--remaining == 0) break
+        }
+        return tracks
+    }
+
+    fun forCloud(path: String, pageFiles: List<CloudFile>, skip: (Track) -> Boolean = { false }, publish: (CloudFile) -> String): List<Track> {
         // Filter provided candidates only; the playback snapshot owns the discovery policy.
         val files = pageFiles.groupBy { it.name }.filterValues { it.size == 1 }
             .mapValues { it.value.single() }.filterValues { !it.folder && it.size > 0 }
-        return select(path.substringAfterLast('/'), files.keys).mapNotNull { name ->
-            // One inaccessible subtitle must not hide other tracks or fail video playback.
-            runCatching { Track(publish(files.getValue(name)), name) }.getOrNull()
+        return automatic(path.substringAfterLast('/'), files.keys, skip) { name ->
+            Track(publish(files.getValue(name)), name)
         }
     }
 

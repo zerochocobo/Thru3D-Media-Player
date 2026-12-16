@@ -409,9 +409,10 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 	var hit := start-delta*(start.z/delta.z)
 	_drag_box(Vector2(hit.x,hit.y))
 
-func release_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
+func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _tracked: bool) -> void:
+	# Keep the last held position. A release can arrive after the ray has
+	# already jumped to a different control or tracking source.
 	if _box_drag.get("hand","")==hand:
-		update_pointer(hand,origin,direction,tracked)
 		_box_drag = {}
 
 ## Keep actions at fixed positions between points, including while tracking is lost.
@@ -515,6 +516,7 @@ func _draw() -> void:
 	set_scene_overlay(true)
 
 func _activate_hit(hit: Dictionary) -> void:
+	if _phase == "crop" and not _box_drag.is_empty(): return
 	if _phase == "crop" and hit.target == PICK_PATCH:
 		var pos := control_point(hit)
 		_start_box(Vector2(pos.x,pos.y),hit.get("hand",""))

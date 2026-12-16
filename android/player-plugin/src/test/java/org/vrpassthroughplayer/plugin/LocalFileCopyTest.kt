@@ -75,6 +75,10 @@ class LocalFileCopyTest {
             assertEquals("copied", SmbFileCopy.run(context, host, "/fixture", input, {}, {}))
             assertArrayEquals(input.file.readBytes(), read(input.file.name))
             assertEquals("exists", SmbFileCopy.run(context, "$host/fixture", "/", input, {}, {}))
+            // Only a file of the size the caller left there gives way.
+            assertEquals("exists", SmbFileCopy.run(context, host, "/fixture", input, {}, {}, input.size + 1))
+            assertEquals("copied", SmbFileCopy.run(context, host, "/fixture", input, {}, {}, input.size))
+            assertArrayEquals(input.file.readBytes(), read(input.file.name))
             val before = list()
             var cancel = false
             assertThrows(IOException::class.java) {

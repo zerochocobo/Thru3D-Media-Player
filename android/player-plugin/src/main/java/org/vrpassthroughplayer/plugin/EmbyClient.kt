@@ -20,9 +20,10 @@ internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { ge
 internal class EmbyClient(private val account: MediaServerAccount, private val http: MediaServerHttp) : MediaLibraryClient {
     private fun user() = mediaId(account.userId)
     private fun get(path: String, args: Map<String, Any> = emptyMap(), body: JSONObject? = null,
-        method: String = if (body == null) "GET" else "POST"): JSONObject {
+        method: String = if (body == null) "GET" else "POST", form: String? = null,
+        errorDetail: Boolean = false): JSONObject {
         val raw = String(http.bytes(account.endpoint(path + if (args.isEmpty()) "" else "?" + mediaQuery(args)),
-            4 * 1024 * 1024, body, method = method), Charsets.UTF_8)
+            4 * 1024 * 1024, body, method = method, form = form, errorDetail = errorDetail), Charsets.UTF_8)
         return if (raw.isBlank()) JSONObject() else JSONObject(raw)
     }
     override fun capabilities(): JSONObject = MediaLibraryPresentation.capabilities(
@@ -45,13 +46,32 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         else mediaRequire(!(account.provider == "emby" && product.contains("jellyfin")) &&
             !(account.provider == "jellyfin" && product.contains("emby")), "Wrong server type")
         step("auth")
-        val auth = try { get("Users/AuthenticateByName", body = JSONObject().put("Username", username).put("Pw", password)) }
+        val auth = try { authenticate(username, password) }
             catch (_: org.json.JSONException) { throw MediaServerFailure("Invalid server response") }
         val token = auth.optString("AccessToken")
         mediaRequire(token.isNotBlank(), "Server authentication required")
         val user = auth.optJSONObject("User")?.optString("Id").orEmpty()
         mediaRequire(user.isNotEmpty(), "Invalid server response")
         return account.copy(key = token, userId = mediaId(user), username = username)
+    }
+    /** A NAS's Emby-compatible server answered the JSON sign-in with 400. After a 400 or 415 an Emby
+     * server gets one more try as a form, the shape older Emby apps post. Whatever the server said to either is
+     * kept, redacted, for the next log. */
+    private fun authenticate(username: String, password: String): JSONObject {
+        val secrets = listOf(username, password)
+        fun said(e: MediaServerFailure) = MediaServerConnectTrace.serverDetail(e.serverDetail, secrets)
+        val first = try {
+            return get("Users/AuthenticateByName", body = JSONObject().put("Username", username).put("Pw", password), errorDetail = true)
+        } catch (e: MediaServerFailure) { e }
+        if ((first.httpStatus != 400 && first.httpStatus != 415) || account.provider != "emby") throw first.withDetail(said(first))
+        try {
+            return get("Users/AuthenticateByName", method = "POST", errorDetail = true,
+                form = mediaQuery(mapOf("Username" to username, "Pw" to password, "Password" to password)))
+        } catch (second: MediaServerFailure) {
+            val both = (said(first) + " | form " + second.httpStatus + " " + said(second)).trim().take(400)
+            // A form the server understood and then refused the password of is the answer; otherwise the first refusal is.
+            throw (if (second.httpStatus == 401 || second.httpStatus == 403) second else first).withDetail(both)
+        }
     }
     override fun probe(): String {
         val info = get("System/Info/Public")

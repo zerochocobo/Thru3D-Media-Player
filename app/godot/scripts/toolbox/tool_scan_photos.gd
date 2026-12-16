@@ -1,7 +1,11 @@
 extends RefCounted
 ## Bounded, in-memory colour observations for an object scan. Keep only
 ## accepted object cells. Never retain the camera packet or a full frame.
-const LIMIT := 18
+const LIMIT := 32
+# Reserve enough room for every remaining 4x4 cell packet before spending
+# spare memory on detail. Includes the signed depth grid and packet headers.
+const PACKET_LIMIT := 40*1024*1024
+const STANDARD_BYTES := 128*128*52
 
 class View:
 	var camera: Transform3D
@@ -9,6 +13,7 @@ class View:
 	var lens: Vector2
 	var centre: Vector2
 	var size: Vector2i
+	var pitch := 4
 	var quality: float
 	var exposure := 0.0
 	var rgb: Image
@@ -19,10 +24,12 @@ var views: Array[View] = []
 var cancel := Semaphore.new()
 
 func remember(camera: Transform3D, target: Vector3, lens: Vector2, centre: Vector2, grid: Rect2i,
-		photo: Image, keep: PackedInt32Array, measured: PackedFloat32Array, depth: PackedFloat32Array) -> void:
+		photo: Image, keep: PackedInt32Array, measured: PackedFloat32Array, depth: PackedFloat32Array,
+		detail_eye: Callable = Callable()) -> void:
+	if grid.size.x>128 or grid.size.y>128: return
 	var direction := (camera.origin-target).normalized()
 	var slot := -1
-	var closest := cos(deg_to_rad(12.0))
+	var closest := cos(deg_to_rad(8.0))
 	var weakest := 0
 	var count := 0
 	for i in keep:
@@ -47,7 +54,7 @@ func remember(camera: Transform3D, target: Vector3, lens: Vector2, centre: Vecto
 				if dot>crowded:
 					crowded = dot
 					slot = j if views[j].quality<views[k].quality else k
-		if crowded<cos(deg_to_rad(25.0)):
+		if crowded<cos(deg_to_rad(14.0)):
 			if quality<=views[weakest].quality: return
 			slot = weakest
 	var view := View.new()
@@ -63,13 +70,48 @@ func remember(camera: Transform3D, target: Vector3, lens: Vector2, centre: Vecto
 	# Each cell covers four pixels centred on the left eye's +0.5 offset.
 	var rect := Rect2i(grid.position*2-Vector2i.ONE,grid.size*4)
 	if not Rect2i(Vector2i.ZERO,photo.get_size()).encloses(rect): return
+	var source := photo
+	if detail_eye.is_valid():
+		# Crop on depth cell boundaries so the calibrated projection still
+		# lands exactly at the centres of the retained 8x8 RGB patches.
+		var lo := grid.size
+		var hi := Vector2i.ZERO
+		for i in keep:
+			var cell := Vector2i(i%grid.size.x,i/grid.size.x)
+			lo = lo.min(cell)
+			hi = hi.max(cell)
+		lo = (lo-Vector2i.ONE).max(Vector2i.ZERO)
+		hi = (hi+2*Vector2i.ONE).min(grid.size)
+		var area := Rect2i(lo,hi-lo)
+		# A later camera may replace even a very small cropped view with a
+		# full standard grid. Reserve that fallback for every other slot.
+		var budget := PACKET_LIMIT-8-LIMIT*80-(LIMIT-1)*STANDARD_BYTES
+		for j in views.size():
+			if j!=slot:
+				var other := views[j]
+				budget -= maxi(0,other.size.x*other.size.y*(4+3*other.pitch*other.pitch)-STANDARD_BYTES)
+		if area.get_area()*196<=budget:
+			var full: Image = detail_eye.call()
+			if full and full.get_size()==photo.get_size()*2:
+				source = full
+				view.pitch = 8
+				view.centre -= Vector2(lo)
+				view.size = area.size
+				rect = Rect2i(rect.position*2+lo*8,area.size*8)
+				var cropped := PackedFloat32Array()
+				cropped.resize(area.get_area())
+				for y in area.size.y:
+					for x in area.size.x:
+						cropped[y*area.size.x+x] = view.depth[(y+lo.y)*grid.size.x+x+lo.x]
+				view.depth = cropped
 	var alpha := PackedByteArray()
-	alpha.resize(2*grid.get_area())
-	for i in keep: alpha[2*i+1] = 255
-	var mask := Image.create_from_data(grid.size.x,grid.size.y,false,Image.FORMAT_LA8,alpha)
+	alpha.resize(2*view.depth.size())
+	for i in view.depth.size():
+		if view.depth[i]!=0: alpha[2*i+1] = 255
+	var mask := Image.create_from_data(view.size.x,view.size.y,false,Image.FORMAT_LA8,alpha)
 	mask.resize(rect.size.x,rect.size.y,Image.INTERPOLATE_NEAREST)
-	view.rgb = Image.create(rect.size.x,rect.size.y,false,photo.get_format())
-	view.rgb.blit_rect_mask(photo.get_region(rect),mask,Rect2i(Vector2i.ZERO,rect.size),Vector2i.ZERO)
+	view.rgb = Image.create(rect.size.x,rect.size.y,false,source.get_format())
+	view.rgb.blit_rect_mask(source.get_region(rect),mask,Rect2i(Vector2i.ZERO,rect.size),Vector2i.ZERO)
 	if slot<0: views.append(view)
 	else: views[slot] = view
 
@@ -124,7 +166,7 @@ func paint(points: PackedVector3Array, normals: PackedVector3Array, axes: Basis,
 			var facing := .55 if normal==Vector3.ZERO else normal.dot((pose.origin-points[i]).normalized())
 			if facing<.26: continue
 			if d>0: support[i] += 1
-			var pixel := Vector2i((xy*4.0+Vector2(2,2)).floor())
+			var pixel := Vector2i(((xy+Vector2(.5,.5))*view.pitch).floor())
 			var c := photo.get_pixelv(pixel)
 			var weight := facing*facing/(z*z+.08)
 			weight *= weight*(1.0-.70*absf(error)/tolerance)
@@ -174,21 +216,27 @@ func paint(points: PackedVector3Array, normals: PackedVector3Array, axes: Basis,
 		data[at+13] = colour.y
 		data[at+14] = colour.z
 
-## Local worker to native fitter only. Grid cell (0,0) spans texture
-## pixels 0..3. The camera looks along -Z, with a signed vertical focal.
+## Grid coordinate i maps to (i+0.5)*pitch-0.5. The camera looks along -Z.
 func pack(axes: Basis) -> PackedByteArray:
+	var extended := views.size()>18
+	var packet_bytes := 8
+	for v in views:
+		if v.pitch!=4: extended = true
+		packet_bytes += 80+v.depth.size()*(4+3*v.pitch*v.pitch)
+	if packet_bytes>PACKET_LIMIT: return PackedByteArray()
 	var blob := PackedByteArray()
 	blob.resize(8)
-	blob.encode_u32(0,0x31565354)
+	blob.encode_u32(0,0x32565354 if extended else 0x31565354)
 	blob.encode_u32(4,views.size())
 	for v in views:
 		var inverse := (Transform3D(axes,Vector3.ZERO)*v.camera).affine_inverse()
 		var a := inverse.basis
 		var t := inverse.origin
 		var at := blob.size()
-		blob.resize(at+8)
+		blob.resize(at+(12 if extended else 8))
 		blob.encode_u32(at,v.size.x)
 		blob.encode_u32(at+4,v.size.y)
+		if extended: blob.encode_u32(at+8,v.pitch)
 		blob.append_array(PackedFloat32Array([v.lens.x,v.lens.y,v.centre.x,v.centre.y,v.exposure,
 			a.x.x,a.y.x,a.z.x,t.x,a.x.y,a.y.y,a.z.y,t.y,a.x.z,a.y.z,a.z.z,t.z]).to_byte_array())
 		blob.append_array(v.depth.to_byte_array())

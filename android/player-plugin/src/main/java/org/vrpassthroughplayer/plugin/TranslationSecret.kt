@@ -1,0 +1,55 @@
+package org.vrpassthroughplayer.plugin
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * The viewer's own translation API key, encrypted with a non-exportable Android
+ * Keystore key and kept out of backups. Never logged or written anywhere else.
+ */
+internal object TranslationSecret {
+    private const val ALIAS = "thru3d_translation_v1"
+    private const val MAX = 512
+
+    private fun wrapper(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: KeyGenerator
+            .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            }.generateKey()
+    }
+
+    private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "translation-key.bin"))
+
+    @Synchronized fun load(context: Context): String = runCatching {
+        val store = file(context)
+        if (!store.baseFile.exists() && !File(store.baseFile.path + ".bak").exists()) return ""
+        val data = store.readFully()
+        require(data.size in 29..(MAX + 28))
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, wrapper(), GCMParameterSpec(128, data, 0, 12)) }
+        String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)
+    }.getOrDefault("")
+
+    /** An empty [value] removes the stored key. */
+    @Synchronized fun save(context: Context, value: String): Boolean = runCatching {
+        val store = file(context)
+        if (value.isEmpty()) { store.delete(); return true }
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, wrapper()) }
+        val output = store.startWrite()
+        try { output.write(cipher.iv + cipher.doFinal(bytes)); store.finishWrite(output) }
+        catch (error: Exception) { store.failWrite(output); throw error }
+        true
+    }.getOrDefault(false)
+}

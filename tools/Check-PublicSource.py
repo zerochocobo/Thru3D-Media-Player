@@ -31,6 +31,7 @@ IMAGE_SOURCE_NOTICES += ['third_party/image/dav1d-COPYING.txt', 'third_party/ima
 # Exact project-generated effects; arbitrary audio and recordings remain excluded.
 PUZZLE_AUDIO_PINS = {'app/godot/audio/puzzle/rotate.wav': '2dab090f79861e99cae55434cda831922a7d0c0ac5cf94de8fc9c2c0249b5f06', 'app/godot/audio/puzzle/snap.wav': 'afe5db969224020aba863a236c86de92ecbfa0e1ec5a16d70a3caf0925191ed4', 'app/godot/audio/puzzle/success.wav': '65d1e4934a74344671febe19660979092eae2824ecda672eccf6711628d57b49', 'app/godot/audio/puzzle/launch.wav': '9672c6b35d2222fa66fcbea5598d4e68661488e63503d348a18c42ff2df530e9', 'app/godot/audio/puzzle/burst.wav': '0c1517ce01ebbca7b3ec5db7e4deaf408169bf61ee9ee79b7a698cfa3010fab4'}
 PATTERNS = {
+    'translation provider credential': re.compile(r'\b(?:sk-[A-Za-z0-9_-]{28,}|AIza[A-Za-z0-9_-]{35})\b'),
     'private machine path': re.compile(r'(?i)(?:[CG]:[/\\]+(?:Users[/\\]+dennis|devtools|GIT|code[/\\]+VRPassthroughPlayer)|/mnt/' + r'g/|/opt/' + r'quest-mpv)'),
     'GitHub credential': re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,})\b'),
     'AWS access key': re.compile(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'),
@@ -122,7 +123,8 @@ def check_files(files):
             errors.append(f'{name}: dated development record excluded')
         if name.endswith('store_capture_debug.gd') or 'local.properties' == path.name:
             errors.append(f'{name}: local-only configuration/tool')
-        if path.name.lower() in {'signing-identities.json', 'thru3d-signing.json', '.env'}:
+        if path.name.lower() in {'signing-identities.json', 'thru3d-signing.json', '.env',
+                                 'thru3d-translation.json', 'translation-key.bin', 'translation-key.bin.bak'}:
             errors.append(f'{name}: excluded signing identity or local credential configuration')
         if path.name.lower().startswith(('readme', 'changelog')) and name not in {'README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.zh-CN.md', 'third_party/README.md'}:
             errors.append(f'{name}: internal documentation excluded')

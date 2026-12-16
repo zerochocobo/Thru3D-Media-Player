@@ -19,6 +19,20 @@ int main() {
     assert(timeout.reason == "network_timeout" && timeout.detail.find("secret") == std::string::npos);
     assert(playback_end_failure(-17, timeout).reason == "unknown_format");
     assert(playback_end_failure(-13, timeout).reason == "network_timeout");
+    // A direct HTTP address that could not be reached names how.
+    const auto dns = playback_log_failure("curl", "transfer failed: Could not resolve hostname");
+    assert(dns.reason == "host_not_found" && playback_end_failure(-13, dns).reason == "host_not_found");
+    assert(playback_log_failure("curl", "transfer failed: Couldn't resolve host name").reason == "host_not_found");
+    assert(playback_log_failure("curl", "transfer failed: Could not connect to server").reason == "connection_failed");
+    assert(playback_log_failure("curl", "transfer failed: Couldn't connect to server").reason == "connection_failed");
+    assert(playback_log_failure("curl", "transfer failed: Timeout was reached").reason == "network_timeout");
+    assert(playback_log_failure("curl", "transfer failed: SSL connect error").reason == "tls_failed");
+    const auto hung_up = playback_log_failure("curl", "transfer failed: Server returned nothing (no headers, no data)");
+    assert(hung_up.reason == "connection_failed" && hung_up.stage == "reading");
+    assert(playback_log_failure("curl", "transfer failed: Failure when receiving data from the peer").reason == "connection_failed");
+    // Our own close of a transfer, and the same words from another module, say nothing.
+    assert(playback_log_failure("curl", "transfer failed: Failed writing received data to disk/application").reason.empty());
+    assert(playback_log_failure("sub", "transfer failed: Could not resolve hostname").reason.empty());
     const auto index = playback_log_failure("ffmpeg/demuxer", "mov,mp4,m4a,3gp,3g2,mj2: moov atom not found");
     assert(index.reason == "media_incomplete" && index.stage == "parsing");
     assert(playback_end_failure(-17, index).reason == "media_incomplete");

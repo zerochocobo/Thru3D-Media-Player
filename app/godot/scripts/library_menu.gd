@@ -36,6 +36,10 @@ signal scene_picker_cancelled
 ## A model or scene file was pressed while browsing: the scene menu asks what to do with it.
 signal model_file_chosen(uri: String, title: String, bytes: int)
 var scene_picker_mode := false
+## Films for whole-film subtitles: a picker like the others, where several can be ticked.
+var film_picker_mode := false
+const FILM_PICKER_DONE := 987111
+const FILM_PICKER_SCOPE := "film-picker:last-location"
 var _picking_prop := false
 var _image_picker_dlna_retry := {}
 signal subtitle_picker_cancelled
@@ -53,6 +57,7 @@ var directory_music := DirectoryMusic.new(self)
 signal music_requested
 signal online_panoramas_requested
 signal tool_requested(kind: String)
+signal translation_service_changed
 const ONLINE_PANORAMAS := 985002
 signal music_toggle_requested
 signal audio_preview_requested(uri: String, title: String)
@@ -167,6 +172,7 @@ var _voice_drag := {}
 const ControlsPage := preload("res://scripts/controls_page.gd")
 var controls_page := ControlsPage.new(self)
 var network_settings := preload("res://scripts/network_settings.gd").new(self)
+var translation_settings := preload("res://scripts/translation_settings.gd").new(self)
 const SETTING_TABS := ["Video", "VR subtitles", "Background", "About", "Display", "General", "Controls", "Network"]
 const GENERAL_TAB := 5
 const SETTING_ORDER := [GENERAL_TAB, DISPLAY_TAB, VIDEO_TAB, CONTROLS_TAB, NETWORK_TAB, ABOUT_TAB]
@@ -669,6 +675,7 @@ func _file_browsing_plain() -> bool:
 	return not (image_picker_mode or audio_import_mode or subtitle_picker_mode or voice_picker_mode or scene_picker_mode)
 
 func _voice_sample_source(row: Dictionary) -> bool:
+	if film_picker_mode: return file_actions.subtitle_film(row)
 	if scene_picker_mode:
 		if _picking_prop:
 			return row.get("kind", "") == "scene" and preload("res://scripts/scene_import/scene_props_library.gd").viewable(str(row.get("title", "")), str(row.get("uri", "")))
@@ -683,6 +690,22 @@ func begin_scene_picker(for_prop: bool = false) -> void:
 	_open_picker_location(SCENE_PICKER_SCOPE)
 	_start_file_picker()
 
+func begin_film_picker() -> void:
+	if audio_import_mode or subtitle_picker_mode or image_picker_mode or voice_picker_mode: return
+	_capture_file_picker_context()
+	translation_settings.leave()
+	voice_picker_mode = true; film_picker_mode = true; voice_manager.opened = false
+	_open_picker_location(FILM_PICKER_SCOPE)
+	_start_file_picker()
+
+## Back on the subtitle page, with the ticked films or with none when cancelled.
+func finish_film_picker(films: Array = []) -> void:
+	if not films.is_empty(): _remember_picker_location(FILM_PICKER_SCOPE)
+	_restore_audio_import_context()
+	translation_settings.open()
+	if films.is_empty(): refresh()
+	else: setting_changed.emit("subtitle_task_files", films)
+
 func begin_voice_picker() -> void:
 	if audio_import_mode or subtitle_picker_mode or image_picker_mode or voice_picker_mode: return
 	_capture_file_picker_context()
@@ -690,6 +713,7 @@ func begin_voice_picker() -> void:
 	_start_file_picker()
 
 func finish_voice_picker(uri: String = "", title: String = "", bytes: int = -1) -> void:
+	if film_picker_mode: finish_film_picker(); return
 	if scene_picker_mode:
 		if not uri.is_empty(): _remember_picker_location(SCENE_PICKER_SCOPE)
 		_restore_audio_import_context()
@@ -796,7 +820,7 @@ func subtitle_picker_location() -> Dictionary:
 		"local": _subtitle_folders(_local_stack), "cloud": _subtitle_folders(_cloud_stack), "server": _smb_server, "path": _smb_path}
 
 func _picker_sections() -> Array:
-	if subtitle_picker_mode: return [Section.LOCAL, Section.SMB, Section.CLOUD]
+	if subtitle_picker_mode or film_picker_mode: return [Section.LOCAL, Section.SMB, Section.CLOUD]
 	return [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD]
 
 func _start_file_picker() -> void:
@@ -820,6 +844,7 @@ func _restore_audio_import_context() -> void:
 	background_picker_mode = false
 	voice_picker_mode = false
 	scene_picker_mode = false
+	film_picker_mode = false
 	_picking_prop = false
 	_image_picker_dlna_retry.clear()
 	audio_selection.clear()
@@ -839,6 +864,7 @@ func _on_choice_changed(key: String, value: Variant) -> void:
 	if voice_manager.sample.choose(key, value): return
 	if controls_page.choose(key, value): return
 	if network_settings.choose(key, value): return
+	if translation_settings.choose(key, value): return
 	setting_changed.emit(key, value)
 
 func _ready() -> void:
@@ -1186,6 +1212,7 @@ func _process(delta: float) -> void:
 	web_browser.tick()
 	if release_notes.opened: return
 	if visible and section == Section.SETTINGS and tab == NETWORK_TAB: network_settings.tick()
+	if visible and section == Section.TOOLBOX: translation_settings.tick()
 	if visible and subtitle_queue_open and section == Section.SETTINGS and tab == VIDEO_TAB and Time.get_ticks_msec() > _subtitle_queue_poll and not has_pointer_capture() and choices.opened.is_empty():
 		_subtitle_queue_poll = Time.get_ticks_msec() + 800
 		var queue: Dictionary = settings_provider.call().get("subtitle_defaults", {}).get("subtitle_tasks", {})
@@ -2666,6 +2693,9 @@ func _load_section() -> void:
 
 func _rebuild_rows() -> void:
 	directory_music.reconcile()
+	if translation_settings.opened and section == Section.TOOLBOX and not archives.browsing:
+		rows.assign(translation_settings.rows())
+		scroll = clampf(scroll, 0, _max_scroll()); return
 	if subtitle_queue_open and section == Section.SETTINGS and tab == VIDEO_TAB:
 		rows.assign(preload("res://scripts/subtitle_task_rows.gd").rows(settings_provider.call().get("subtitle_defaults", {}).get("subtitle_tasks", {})))
 		scroll = clampf(scroll, 0, _max_scroll()); return
@@ -3042,7 +3072,7 @@ func _artwork_scope() -> String:
 ## file-type switch filters the same rows (making them was a third of its Quest 3 frame).
 var _folder_rows_memo := {}
 func _folder_rows(entries: Array, build: Callable) -> Array:
-	var key := str([section, _local_stack, _smb_server, _smb_path, _dlna_server, _dlna_stack, scene_picker_mode, _picking_prop,
+	var key := str([section, _local_stack, _smb_server, _smb_path, _dlna_server, _dlna_stack, scene_picker_mode, film_picker_mode, _picking_prop,
 		subtitle_picker_mode, _artwork_location(), entries.size(), entries.hash()])
 	if _folder_rows_memo.get("key") != key or not is_same(_folder_rows_memo.get("entries"), entries):
 		_folder_rows_memo = {"key": key, "entries": entries, "rows": build.call(entries)}
@@ -3318,6 +3348,9 @@ func _activate(target: int) -> void:
 		_remember_image_picker_location()
 		background_picker_mode = false
 		_restore_audio_import_context(); dismiss(); background_images_selected.emit(files); return
+	if target == FILM_PICKER_DONE and film_picker_mode:
+		if not audio_selection.is_empty(): finish_film_picker(audio_selection.values().duplicate(true))
+		return
 	if web_browser.action(target): return
 	if web_video.home.action(target): return
 	var cast_action := CastPanel.action(target)
@@ -3329,6 +3362,7 @@ func _activate(target: int) -> void:
 	if target==ONLINE_PANORAMAS: online_panoramas_requested.emit(); return
 	if _subtitle_task_buttons.has(target):
 		setting_changed.emit("subtitle_task_command", _subtitle_task_buttons[target].duplicate()); return
+	if _subtitle_home() and translation_settings.home.action(target): return
 	if _audio_preview_rows.has(target):
 		var row: Dictionary = _audio_preview_rows[target]
 		_audio_preview_scope = _audio_preview_scope_key()
@@ -3361,9 +3395,14 @@ func _activate(target: int) -> void:
 	if section == Section.CLOUD and cloud_accounts.action(target): return
 	if section == Section.MEDIA_SERVER and server_browser.action(target): return
 	if section == Section.TOOLBOX and target >= ToolCards.BASE and target < ToolCards.BASE + ToolCards.ITEMS.size():
-		if not compact and not archives.browsing and _file_browsing_plain():
-			tool_requested.emit(ToolCards.ITEMS[target - ToolCards.BASE].kind)
-		return
+		if translation_settings.opened: pass
+		elif ToolCards.ITEMS[target - ToolCards.BASE].kind == "translation":
+			if not archives.browsing: translation_settings.open()
+			return
+		else:
+			if not compact and not archives.browsing and _file_browsing_plain():
+				tool_requested.emit(ToolCards.ITEMS[target - ToolCards.BASE].kind)
+			return
 	if not _row_target(target) and target != CLEAR_HISTORY:
 		_confirm = ""
 	if target == CLOSE:
@@ -3377,6 +3416,7 @@ func _activate(target: int) -> void:
 		if target == NAV_BASE + Section.WEB and not Distribution.web_browser_enabled(): return
 		if target == NAV_BASE + Section.TOOLBOX and (compact or not _file_browsing_plain()): return
 		network_settings.leave()
+		translation_settings.leave()
 		_end_editor_input()
 		# Capture before shared navigation cleanup cancels requests and resets scroll.
 		if target != NAV_BASE + section: server_browser.leave_section()
@@ -3491,6 +3531,7 @@ func _choose(row: Dictionary) -> void:
 	if not bool(row.get("enabled", true)): return
 	if archives.browsing: archives.choose(row); return
 	if section == Section.SETTINGS and tab == NETWORK_TAB and network_settings.activate(row): return
+	if section == Section.TOOLBOX and translation_settings.activate(row): return
 	if row.get("archive_password_book", false): archives.manage(); return
 	if _mobi_comic(row):
 		_save_folder_position(row)
@@ -3505,6 +3546,11 @@ func _choose(row: Dictionary) -> void:
 	if not bool(row.get("enabled", true)): return
 	if voice_picker_mode and row.has("uri") and not str(row.uri).is_empty() and not row.get("folder", false) and row.get("kind", "") != "folder":
 		if not _voice_sample_source(row): return
+		if film_picker_mode:
+			var film := str(row.uri)
+			if audio_selection.has(film): audio_selection.erase(film)
+			else: audio_selection[film] = {"uri": film, "title": str(row.get("title", ""))}
+			refresh(); return
 		finish_voice_picker(str(row.uri), str(row.get("title", "")), int(row.get("size", -1))); return
 	if image_picker_mode and row.has("uri") and not str(row.uri).is_empty() and not row.get("folder", false) and row.get("kind", "") != "folder":
 		if row.get("kind", "") != "image" and not ImageInfo.is_image(str(row.uri), str(row.get("title", ""))): return
@@ -3734,6 +3780,9 @@ func navigate_back() -> bool:
 		directory_music.cancel_selection(); refresh_file_selection(); return true
 	if path_menu.present and path_menu.open: path_menu.close(); return true
 	if release_notes.opened: release_notes.close(self); return true
+	if translation_settings.opened and section == Section.TOOLBOX and not archives.browsing:
+		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
+		return translation_settings.back()
 	if subtitle_queue_open and section == Section.SETTINGS and tab == VIDEO_TAB:
 		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
 		subtitle_queue_open = false; scroll = 0; refresh(); return true
@@ -3802,7 +3851,7 @@ func navigate_back() -> bool:
 	elif not _crumbs().is_empty():
 		_go_back()
 	elif section == Section.TOOLBOX:
-		_activate(NAV_BASE + Section.RECENT)
+		if not translation_settings.back(): _activate(NAV_BASE + Section.RECENT)
 	elif section == Section.SETTINGS:
 		if file_actions.return_from_settings(): pass
 		elif _about_page != AboutPage.HOME:
@@ -3819,6 +3868,7 @@ func _retire_directory_reads() -> void:
 
 func _go_back() -> void:
 	if archives.browsing: archives.back(); return
+	if section == Section.TOOLBOX and translation_settings.back(): return
 	if cloud_pagination.opened:
 		cloud_pagination.action(CloudPagination.CLOSE); return
 	if file_actions.return_from_settings(): return
@@ -4437,7 +4487,9 @@ func _draw() -> void:
 		if image_picker_mode or voice_picker_mode:
 			if background_picker_mode:
 				_button(BACKGROUND_PICKER_DONE, I18n.t("Add panorama") + " (%d)" % audio_selection.size(), Vector2(.55,-.65),Vector2(.48,.075),not audio_selection.is_empty(),"plus")
-			_button(CLOSE, I18n.t("Cancel" if voice_picker_mode else "Close"), Vector2(-.30 if background_picker_mode else .13, -.65), Vector2(.30,.075))
+			if film_picker_mode:
+				_button(FILM_PICKER_DONE, I18n.t("Generate subtitles") + " (%d)" % audio_selection.size(), Vector2(.55,-.65), Vector2(.48,.075), not audio_selection.is_empty(), "", true)
+			_button(CLOSE, I18n.t("Cancel" if voice_picker_mode else "Close"), Vector2(-.30 if background_picker_mode or film_picker_mode else .13, -.65), Vector2(.30,.075))
 			_place_device_status(Vector2(0.13, -0.79))
 		else:
 			_place_device_status(Vector2(0.13, footer_y + 0.025))
@@ -4453,7 +4505,7 @@ func _draw() -> void:
 	if not archives.browsing and not _editor.is_empty():
 		_draw_editor()
 		return
-	if section == Section.TOOLBOX and not archives.browsing:
+	if section == Section.TOOLBOX and not archives.browsing and not translation_settings.opened:
 		ToolCards.draw(self)
 		_draw_storage_stop(Vector2(0.80, 0.46))
 		_update_highlights()
@@ -4469,6 +4521,9 @@ func _draw() -> void:
 	var cloud_managing: bool = not archives.browsing and section == Section.CLOUD and not cloud_accounts.mode.is_empty()
 	if cloud_managing:
 		pass # Account actions draw their own title and back target below.
+	elif translation_settings.opened and section == Section.TOOLBOX and not archives.browsing:
+		_button(BACK, "", Vector2(-0.52, 0.46), Vector2(0.09, 0.07), true, "back")
+		_label(translation_settings.title(), Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
 	elif subtitle_queue_open and section == Section.SETTINGS and tab == VIDEO_TAB:
 		_button(BACK, "", Vector2(-0.52, 0.46), Vector2(0.09, 0.07), true, "back")
 		_label(I18n.t("Subtitle pre-generation tasks"), Vector3(0.13, 0.46, 0.004), 24).font = ui_bold_font()
@@ -4573,8 +4628,9 @@ func _draw() -> void:
 			_button(BACK, "", Vector2(-0.48, -0.515), Vector2(0.09, 0.07), true, "previous")
 			_tips[BACK] = I18n.t("Back")
 		_button(RESTART_APP, I18n.t("Restart app"), Vector2(0.10, -0.515), Vector2(0.42, 0.07), true, "refresh")
-		if tab == NETWORK_TAB and network_settings.restart_required:
+		if network_settings.pending():
 			_buttons.back()["idle_title"] = I18n.t("Restart to apply")
+			_buttons.back()["attention"] = true
 		app_actions.bind_button(RESTART_APP, "restart_app")
 		_button(QUIT_APP, I18n.t("Close app"), Vector2(0.59, -0.515), Vector2(0.42, 0.07), true, "close")
 		app_actions.bind_button(QUIT_APP, "quit_app")
@@ -4606,7 +4662,7 @@ func _draw() -> void:
 		_place_device_status(Vector2(0.13, -0.79))
 	elif section == Section.LOCAL and local_library.page():
 		local_library.draw_footer()
-	elif section not in [Section.SETTINGS, Section.WEB] and not cloud_managing and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode:
+	elif section not in [Section.SETTINGS, Section.WEB] and not (section == Section.TOOLBOX and translation_settings.opened) and not cloud_managing and not subtitle_picker_mode and not image_picker_mode and not voice_picker_mode:
 		var filters := [0, FOLDER_FILTER, 1, 2, BOOK_FILTER] if _favorite_folder_filter() else [0, 1, 2, BOOK_FILTER]
 		# Folders list their songs; the favourites keep songs too.
 		if directory_music.directory() or _favorite_folder_filter(): filters.insert(filters.find(BOOK_FILTER), MUSIC_FILTER)
@@ -4699,6 +4755,7 @@ func _set_thumbnail_reading(reading: bool) -> void:
 
 func _header_title() -> String:
 	if archives.browsing: return " / ".join(archives.crumbs())
+	if film_picker_mode: return I18n.t("Choose films")
 	if scene_picker_mode: return I18n.t("3D model" if _picking_prop else "Choose scene file")
 	if voice_picker_mode: return I18n.t("Choose audio or video")
 	if image_picker_mode: return I18n.t("Choose panorama images" if background_picker_mode else "Choose image")
@@ -4723,7 +4780,11 @@ func _header_title() -> String:
 			return (str(names[0]) if names.size() > 0 else "DLNA") + ("" if path.is_empty() else " / " + path)
 	return ""
 
+func _subtitle_home() -> bool:
+	return section == Section.TOOLBOX and translation_settings.opened and translation_settings.page == "home" and not archives.browsing
+
 func _draw_rows() -> void:
+	if _subtitle_home(): translation_settings.home.draw(); return
 	if cloud_error.opened: cloud_error.draw_rows(); return
 	if cloud_error.shows_notice(): cloud_error.draw_notice(); return
 	if compact:
@@ -4780,7 +4841,7 @@ func _draw_row(i: int) -> void:
 		else:
 			var center := Vector2(-0.36 + (place % COLS) * GRID_PITCH.x, (0.22 if subtitle_filter.active() else 0.095 if (cloud_search.active and not archives.browsing) else GRID_TOP) - TILE_SIZE.y * 0.5 - (place / COLS) * GRID_PITCH.y)
 			_tile(ROW_BASE + k, row, center)
-			if background_picker_mode: _decorate_audio_selection(row)
+			if background_picker_mode or film_picker_mode: _decorate_audio_selection(row)
 			if not archives.browsing: collections.decorate_row(k, row, center, true, _list)
 	else:
 		if (section == Section.MEDIA_SERVER and not archives.browsing) and server_browser.media_content():
@@ -4809,6 +4870,12 @@ func _draw_row(i: int) -> void:
 			_buttons.back().enabled = false
 			_buttons.back().foreground = MUTED
 			_buttons.back().node.get_child(0).modulate = MUTED
+		if row.get("restart_notice", false):
+			var notice: Dictionary = _buttons.back()
+			notice.foreground = UiTheme.color("warning")
+			for child in notice.node.get_children():
+				if child is Label3D: child.modulate = notice.foreground; child.font = ui_bold_font()
+				elif child is MeshInstance3D: child.material_override.albedo_color = notice.foreground
 		_decorate_audio_selection(row)
 		if row.get("group_header", false):
 			var heading: Dictionary = _buttons.back()
@@ -4841,9 +4908,11 @@ func _draw_row(i: int) -> void:
 				title.text = str(row.title); detail.text = str(row.detail)
 
 func _decorate_audio_selection(row: Dictionary) -> void:
-	if not (audio_import_mode or background_picker_mode) or not row.has("uri"): return
-	var file := {} if background_picker_mode else directory_music.import_file(row)
-	if not background_picker_mode and file.is_empty(): return
+	var ticking := background_picker_mode or film_picker_mode
+	if not (audio_import_mode or ticking) or not row.has("uri"): return
+	if film_picker_mode and not file_actions.subtitle_film(row): return
+	var file := {} if ticking else directory_music.import_file(row)
+	if not ticking and file.is_empty(): return
 	var selected := audio_selection.has(str(row.uri))
 	var button: Dictionary = _buttons.back()
 	if selected:
@@ -4852,7 +4921,7 @@ func _decorate_audio_selection(row: Dictionary) -> void:
 	var marker:=Vector3(.53,0,.006)
 	if background_picker_mode and _grid(): marker=Vector3(button.node.mesh.size.x/2-.03,button.node.mesh.size.y/2-.03,.015)
 	_icon("check" if selected else "circle", marker, 0.035, ACCENT if selected else MUTED, button.node)
-	if background_picker_mode: return
+	if ticking: return
 	var target := AUDIO_PREVIEW_BASE + int(button.target) - ROW_BASE
 	_audio_preview_rows[target] = file
 	var playing := str(_audio_preview_state.get("audio_preview_uri", "")) == str(row.uri)

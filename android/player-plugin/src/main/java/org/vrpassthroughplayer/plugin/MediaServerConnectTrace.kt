@@ -6,7 +6,8 @@ import java.net.URI
 
 /** One media-server sign-in attempt for exported diagnostics (Godot records it as `media_server_connect`).
  * Only fixed step names, statuses, exception class names and the address's shape are kept:
- * never the address, user name, password, token or a server's response body. */
+ * never the address, user name, password or token. Of a server's response body only the start of a refused
+ * sign-in is kept, cut short and redacted by [serverDetail]. */
 internal class MediaServerConnectTrace(val serial: Int, private val provider: String,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private val started = clock()
@@ -34,6 +35,7 @@ internal class MediaServerConnectTrace(val serial: Int, private val provider: St
                 if (error.transportError.isNotEmpty()) value.put("transport", error.transportError)
                 if (error.redirect.isNotEmpty()) value.put("redirect", error.redirect)
                 if (error.redirectHost.isNotEmpty()) value.put("redirect_host", error.redirectHost)
+                if (error.serverDetail.isNotEmpty()) value.put("server_detail", error.serverDetail)
             }
             else -> value.put("error", "exception").put("exception", error.javaClass.simpleName)
         }
@@ -88,6 +90,15 @@ internal class MediaServerConnectTrace(val serial: Int, private val provider: St
                 !h.contains('.') || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home") || h.endsWith(".internal") -> "local_name"
                 else -> "domain"
             }
+        }
+        private val addressLike = Regex("""[A-Za-z][A-Za-z0-9+.-]*://\S+|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b|\b[0-9A-Fa-f]{24,}\b""")
+        /** What a server said when it refused a sign-in, safe to log: one line, at most 200 characters, with the
+         * typed user name and password, addresses and long hex strings (ids, tokens) replaced. */
+        fun serverDetail(raw: String, secrets: List<String>): String {
+            var text = raw.map { if (it.isISOControl() || it.isWhitespace()) ' ' else it }.joinToString("")
+            // Longest first, so a password that contains the user name goes whole.
+            secrets.filter { it.length >= 3 }.sortedByDescending { it.length }.forEach { text = text.replace(it, "<hidden>", ignoreCase = true) }
+            return text.replace(addressLike, "<address>").replace(Regex(" {2,}"), " ").trim().take(200)
         }
         fun inputScheme(raw: String): String {
             val input = raw.trim()

@@ -102,6 +102,13 @@ func run() -> void:
 	check(host.config.playback_mode == "browser" and host.config.browser_mode == "default", "Incomplete drafts cannot enter the saved preferences")
 	edit("browser_host", "１９２。１６８．１．２０")
 	check(host.config.browser_host == "192.168.1.20" and host.config.browser_mode == "manual" and restart_title() == "Restart to apply", "Address normalized and saved with restart hint")
+	check(menu.rows.find(row("restart_notice")) == menu.rows.find(row("key", "proxy_browser_mode")) - 1 and row("restart_notice").title == Network.RESTART_NOTICE, "A notice sits above the changed proxy")
+	menu._activate(Menu.TAB_BASE + Menu.DISPLAY_TAB)
+	check(restart_title() == "Restart to apply", "Other settings tabs keep the restart button lit")
+	menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
+	menu._activate(Menu.NAV_BASE + Menu.Section.SETTINGS)
+	menu._activate(Menu.TAB_BASE + Menu.NETWORK_TAB)
+	check(not row("restart_notice").is_empty() and restart_title() == "Restart to apply", "Leaving Settings and returning keeps the notice")
 	menu._choose(row("proxy_field", "browser_port"))
 	menu.system_text_input.set_text("proxy_browser_port", "7891")
 	menu._activate_hit({"target": Menu.RESTART_APP, "hand": "right_hand"})
@@ -159,13 +166,13 @@ func run() -> void:
 	check(row("key", "proxy_browser_mode").value == "manual" and row("key", "proxy_browser_mode").hint == Network.ERRORS.save, "A failed switch to default keeps the saved manual choice visible")
 	host.save_error = ""
 	pick("browser_mode", "default"); pick("playback_mode", "default")
-	check(menu.rows.size() == 5 and host.config.playback_mode == "default" and host.config.browser_mode == "default", "Both proxies can be disabled")
+	check(menu.rows.size() == 6 and host.config.playback_mode == "default" and host.config.browser_mode == "default", "Both proxies can be disabled")
 	for lang in ["zh", "zh_Hant", "ja"]:
 		I18n.use(lang)
 		menu.refresh()
 		check(restart_title() == I18n.t("Restart to apply") and restart_title() != "Restart to apply", lang + " localized restart notice")
 		for key in [Network.BROWSER_INFO, Network.PLAYBACK_INFO, Network.TEST_INFO, Network.BYPASS_INFO, Network.LAN_INFO, Network.HOST_INFO,
-			"Network status", "Browser proxy", "Playback proxy", "Advanced settings", "Same as browser", "HTTP proxy address", "Test connection", "Bypass LAN", "Bypass list"] + Network.ERRORS.values():
+			"Network status", "Browser proxy", "Playback proxy", "Advanced settings", "Same as browser", "HTTP proxy address", "Test connection", "Bypass LAN", "Bypass list", Network.RESTART_NOTICE] + Network.ERRORS.values():
 			check(I18n.t(key) != key, lang + " " + key)
 	I18n.use("zh")
 	menu._choose(row("speed_test"))

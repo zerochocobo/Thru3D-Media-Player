@@ -18,16 +18,24 @@ import java.util.concurrent.TimeUnit
  * Translation transport is shared by the Godot clients and feeds this result store. */
 internal class ListeningTasks(private val context: ()->Context?,private val resolve: (String)->String,
     private val retain: (String)->String?,private val shared: (String)->String?,private val release: (String)->Unit,
-    private val prepare: (String)->Unit,private val input: (String)->ListeningInput?,private val spans: (String,LongArray)->Unit):AutoCloseable {
+    private val prepare: (String)->Unit,private val input: (String)->ListeningInput?,private val spans: (String,LongArray)->Unit,
+    private val beside: (String)->SubtitleExport.Target?={null}):AutoCloseable {
     private class Job(val id: String,val spec: ListeningTaskSpec) {
         var state="queued";var manual=false;var reason="";var cache: ListeningCueCache?=null
         var speed=0.0;var phase="";var priority=false;var failures=0;var loading=false
+        var saving=false;var saved="";var saveError="";var renew=false
+        /** What this task left beside the film, newest last: only such a file gives way to a new translation. */
+        val exports=LinkedHashMap<String,SubtitleExport.Left>()
     }
+    private companion object{const val EXPORTS=16}
     private val lock=Any()
     private val jobs=linkedMapOf<String,Job>()
     private val worker=Executors.newSingleThreadExecutor{Thread(it,"SubtitleFilm")}
     private val io=Executors.newSingleThreadExecutor{Thread(it,"SubtitleStore")}
     private val clock=Executors.newSingleThreadScheduledExecutor{Thread(it,"SubtitleQueue")}
+    private val prober=Executors.newSingleThreadExecutor{Thread(it,"SubtitleProbe")}
+    private var adding=0
+    private var addError=""
     @Volatile private var closed=false
     @Volatile private var active=true
     @Volatile private var foreground=JSONObject()
@@ -50,7 +58,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     private fun saveLater(){if(closed)return;runCatching{io.execute{save()}}}
     private fun save(){
         val file=file() ?: return
-        val rows=synchronized(lock){JSONArray(jobs.values.filter{it.spec.durable&&it.state!="cancelled"}.map{JSONObject().put("id",it.id).put("spec",it.spec.json())})}
+        val rows=synchronized(lock){JSONArray(jobs.values.filter{it.spec.durable&&it.state!="cancelled"}.map{JSONObject().put("id",it.id).put("spec",it.spec.json()).put("exports",JSONObject(it.exports.mapValues{(_,left)->JSONObject().put("size",left.size).put("hash",left.digest)} as Map<*,*>))})}
         runCatching{
             val temporary=File(file.parentFile,file.name+".tmp")
             temporary.outputStream().use{it.write(JSONObject().put("schema",1).put("jobs",rows).toString().toByteArray());it.fd.sync()}
@@ -63,7 +71,9 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         runCatching{
             val json=JSONObject(file.readText());require(json.getInt("schema")==1)
             val rows=json.getJSONArray("jobs");require(rows.length()<=32)
-            val restored=(0 until rows.length()).map{val row=rows.getJSONObject(it);val spec=ListeningTaskSpec.parse(row.getJSONObject("spec"));Job(row.getString("id"),spec).also{j->j.manual=true;j.state="paused"}}
+            val restored=(0 until rows.length()).map{val row=rows.getJSONObject(it);val spec=ListeningTaskSpec.parse(row.getJSONObject("spec"));Job(row.getString("id"),spec).also{j->j.manual=true;j.state="paused"
+                row.optJSONObject("exports")?.let{saved->saved.keys().asSequence().take(EXPORTS).forEach{name->saved.optJSONObject(name)?.takeIf{left->left.optLong("size")>0&&name.length<=255&&left.optString("hash").length==64}
+                    ?.let{left->j.exports[name]=SubtitleExport.Left(left.getLong("size"),left.getString("hash"))}}}}}
             synchronized(lock){restored.filter{it.spec.durable}.forEach{jobs.putIfAbsent(it.id,it)};revision++}
         }
     }
@@ -73,6 +83,33 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         if(existing!=null){existing.manual=false;existing.reason="";if(existing.state!="complete")existing.state="queued";changed();return@synchronized true}
         if(jobs.size>=32)return@synchronized false
         val id=java.util.UUID.randomUUID().toString();jobs[id]=Job(id,spec);changed();true
+    }
+    /** Queues a film that is not open. Its length and audio track are read here, off the caller's thread;
+     *  the outcome shows in [status] as "adding" and "add_error". */
+    fun enqueueFile(request: JSONObject,probe: (String)->JSONObject,model: (String,String)->String): Boolean {
+        val uri=request.optString("uri")
+        if(uri.substringBefore(':') !in setOf("file","smb","cloud","medialib","dlna") || uri.substringBefore('?').endsWith(".iso",true))return false
+        synchronized(lock){if(closed||!loaded||jobs.size+adding>=32)return false;adding++;addError="";revision++}
+        return runCatching{prober.execute{
+            var resolved="";var failed=""
+            try{
+                resolved=resolve(uri)
+                val path=if(resolved.startsWith("http://")||resolved.startsWith("https://"))resolved
+                    else Uri.parse(resolved).takeIf{it.scheme=="file"}?.path ?: error("source_unavailable")
+                prepare(resolved)
+                val details=probe(path)
+                val duration=details.getDouble("duration");val tracks=details.getJSONArray("audio_tracks")
+                val rows=(0 until tracks.length()).map{tracks.getJSONObject(it)}
+                if(duration<=0 || rows.isEmpty())error("source_unavailable")
+                val track=(rows.firstOrNull{it.optBoolean("default")} ?: rows[0]).getInt("stream_index")
+                val spec=ListeningTaskSpec.parse(JSONObject(request.toString()).put("duration",duration).put("track",track)
+                    .put("playlist",-1).put("disc",false).put("origin",details.optDouble("start",0.0)))
+                val identity=try{model(spec.backend,spec.language)}catch(_: Exception){failed="model_missing";""}
+                if(failed.isEmpty() && !enqueue(spec.copy(model=identity)))failed="queue_full"
+            }catch(_: Throwable){if(failed.isEmpty())failed="source_unavailable"}
+            finally{if(resolved.isNotEmpty())runCatching{release(resolved)}}
+            synchronized(lock){adding--;if(failed.isNotEmpty())addError=failed;revision++}
+        }}.onFailure{synchronized(lock){adding--;revision++}}.isSuccess
     }
     fun command(j: JSONObject): Boolean=synchronized(lock){
         if(closed)return@synchronized false
@@ -95,6 +132,13 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             "pause"->{if(job==null)return@synchronized false;job.manual=true;job.state="paused";if(running===job)cancelActive()}
             "resume","retry"->{if(job==null)return@synchronized false;job.manual=false;job.reason="";job.failures=0;job.cache?.retry();job.state="queued"}
             "cancel"->{if(job==null)return@synchronized false;job.manual=true;job.state="cancelled";if(running===job)cancelActive()}
+            // Finished text goes beside the film on request; never on its own.
+            "save"->{if(job==null||job.saving||job.state!="complete")return@synchronized false;job.saving=true;job.saved="";job.saveError="";revision++;runCatching{io.execute{saveBeside(job)}};return@synchronized true}
+            // The recognized original stays; only this language is asked for again, from whoever translates now.
+            "retranslate"->{
+                if(job==null||job.state!="complete"||job.saving||job.spec.target.isEmpty())return@synchronized false
+                job.manual=false;job.reason="";job.failures=0;job.saved="";job.saveError="";job.renew=true;job.state="queued";renew()
+            }
             "first"->{if(job==null)return@synchronized false;val old=jobs.toMap();jobs.clear();jobs[job.id]=job;old.filterKeys{it!=job.id}.forEach{(id,value)->jobs[id]=value};if(running!==job)cancelActive()}
             "remove"->{if(job==null)return@synchronized false;if(running===job)cancelActive();jobs.remove(job.id)}
             else->return@synchronized false
@@ -107,8 +151,17 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         val memory=ActivityManager.MemoryInfo();(app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
         return memory.lowMemory || memory.availMem<256L*1024*1024 || (app.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus>=PowerManager.THERMAL_STATUS_SEVERE
     }
+    /** Call with [lock] held. A film whose text is not loaded yet waits for the loader below. */
+    private fun renew(){
+        jobs.values.filter{it.renew&&!it.loading}.forEach{job->
+            val cache=job.cache?.takeIf{!it.revoked} ?: return@forEach
+            job.renew=false;cache.forget(job.spec.target);job.state="translating";revision++
+            runCatching{io.execute{cache.flush(true)}}
+        }
+    }
     private fun tick()=synchronized(lock){
         if(closed || !loaded)return@synchronized
+        renew()
         // Loading existing text does not need a media connection. In particular,
         // a queued film may translate its cached originals while another film plays.
         if(active&&!allPaused&&!foreground.optBoolean("protected_locked")&&!resourcePressure()&&jobs.values.none{it.loading}){
@@ -224,6 +277,38 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         if(!cache.flush(true)){job.state="error";job.reason=cache.error;return}
         synchronized(lock){if(shouldStop(job))return;job.state=if(cache.complete(job.spec.duration)&&(job.spec.target.isEmpty() || cache.translated(job.spec.target)==cache.count()&&cache.translationsSaved()))"complete" else "translating";revision++}
     }
+    private fun saveBeside(job: Job){
+        val names=ArrayList<String>();val written=HashMap<String,SubtitleExport.Left>();var failed=""
+        try{
+            val app=context() ?: throw SubtitleExport.Failure("export_source")
+            if(job.spec.disc || job.spec.playlist>=0)throw SubtitleExport.Failure("export_source")
+            if(job.spec.uri.startsWith("usb://") || job.spec.uri.startsWith("content://"))throw SubtitleExport.Failure("export_read_only")
+            val cache=cache(job)
+            if(!cache.complete(job.spec.duration))throw SubtitleExport.Failure("export_missing")
+            val cues=cache.cues(0.0,Double.MAX_VALUE);val target=job.spec.target
+            val destination=beside(job.spec.uri);val stop=CloudCancellation("upload",0)
+            val files=ArrayList<Pair<String,(ListeningPolicy.Cue)->String>>()
+            files.add((if(job.spec.language=="auto")"und" else job.spec.language) to {cue->cue.text})
+            if(target.isNotEmpty())files.add(target to {cue->if(cue.sameTarget(target))cue.text else cache.translation(cue.text,target,cue.language)})
+            val known=synchronized(lock){HashMap(job.exports)}
+            for((language,line) in files){
+                val text=SubtitleExport.srt(cues,line)
+                // One language already there must not hide the other. A translation done again
+                // takes the place of the file this task left, or a dated name beside it on a drive.
+                try{
+                    val name=SubtitleExport.generated(destination,language,text,app.cacheDir,stop,known,language==target)
+                    names.add(name);written[name]=SubtitleExport.Left(text.size.toLong(),DownloadedSubtitleStore.digest(text))
+                }catch(e: SubtitleExport.Failure){if(failed.isEmpty())failed=e.code}
+            }
+        }catch(e: SubtitleExport.Failure){failed=e.code}
+        catch(_: Exception){failed="export_failed"}
+        synchronized(lock){
+            written.forEach{(name,left)->job.exports.remove(name);job.exports[name]=left}
+            while(job.exports.size>EXPORTS)job.exports.remove(job.exports.keys.first())
+            job.saving=false;job.saved=names.joinToString(", ");job.saveError=failed;revision++
+        }
+        if(written.isNotEmpty())save()
+    }
     /** Returns bounded finalized original lines; callers never enqueue the entire film at once. */
     fun translationWork(): String=synchronized(lock){
         if(!active || allPaused || closed || foreground.optBoolean("protected_locked"))return@synchronized "{}"
@@ -232,7 +317,9 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             val cache=job.cache ?: continue
             val pending=cache.pending(job.spec.target)
             if(pending.isEmpty())continue
+            val around=cache.neighbours(pending,job.spec.target)
             return@synchronized JSONObject().put("id",job.id).put("cache_key",cache.key).put("cache_instance",cache.instance)
+                .put("before",around.first).put("after",around.second)
                 .put("backend",job.spec.backend).put("language",job.spec.language).put("target",job.spec.target).put("cues",cache.rows(pending,job.spec.target)).toString()
         };"{}"
     }
@@ -240,7 +327,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         val cache=ListeningCueCache.find(j.optString("cache_key"),j.optLong("cache_instance")) ?: return false
         val rows=j.optJSONArray("rows") ?: return false
         if(rows.length()>64)return false
-        for(i in 0 until rows.length()){val row=rows.getJSONObject(i);cache.translate(row.getString("text"),j.getString("target"),row.getString("translation"),row.optString("language"))}
+        for(i in 0 until rows.length()){val row=rows.getJSONObject(i);cache.translate(row.getString("text"),j.getString("target"),row.getString("translation"),row.optString("language"),row.optString("engine"))}
         io.execute{
             val saved=cache.flush(true)
             synchronized(lock){jobs.values.filter{it.cache===cache && !it.manual && it.state !in setOf("error","cancelled")}.forEach{job->
@@ -250,18 +337,22 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         };return true
     }
     fun status(): String=synchronized(lock){
-        JSONObject().put("revision",revision).put("paused",allPaused).put("loaded",loaded).put("jobs",JSONArray(jobs.values.map{job->
+        JSONObject().put("revision",revision).put("paused",allPaused).put("loaded",loaded).put("adding",adding).put("add_error",addError).put("jobs",JSONArray(jobs.values.map{job->
             val cache=job.cache;val original=cache?.complete(job.spec.duration)==true
             JSONObject().put("id",job.id).put("media",job.spec.media).put("title",job.spec.title).put("backend",job.spec.backend).put("language",job.spec.language).put("target",job.spec.target)
                 .put("track",job.spec.track).put("playlist",job.spec.playlist).put("state",job.state).put("reason",if(job.state !in setOf("complete","cancelled","error")&&(!active||allPaused||job.manual))"paused" else if(job.state in setOf("queued","listening"))blocked(job).ifEmpty{job.reason} else job.reason)
                 .put("phase",job.phase).put("progress",ListeningPolicy.percent(cache?.coveredSeconds(job.spec.duration) ?: 0.0,job.spec.duration).coerceAtMost(if(original)100 else 99))
                 .put("original_complete",original).put("translated",cache?.translated(job.spec.target) ?: 0).put("total",cache?.count() ?: 0)
                 .put("speed",job.speed).put("persistent",job.spec.persist)
+                .put("saving",job.saving).put("saved",job.saved).put("save_error",job.saveError)
+                // The menu shows the film's picture and can open it; this report goes nowhere else.
+                .put("uri",if(job.spec.disc||job.spec.playlist>=0)"" else job.spec.uri)
+                .put("savable",!job.spec.disc&&job.spec.playlist<0&&job.spec.uri.substringBefore(':') in setOf("file","smb","cloud"))
                 .put("current",ListeningTaskPolicy.same(job.spec,foreground)&&foreground.optString("backend",ListeningModels.BUILTIN)==job.spec.backend&&foreground.optInt("track",-1)==job.spec.track&&foreground.optInt("playlist",-1)==job.spec.playlist)
         })).toString()
     }
     private fun cancelActive(){cancelled=true;val value=engine;if(value>0)runCatching{ListeningNative.cancel(value)};val reader=activeInput;if(reader!=null)runCatching{io.execute{runCatching{reader.close()}}}}
     fun foreground(value: Boolean)=synchronized(lock){active=value;if(!value){allPaused=true;cancelActive()};revision++}
     fun clear(networkOnly: Boolean)=synchronized(lock){if(running?.let{!networkOnly||it.spec.network}==true)cancelActive();jobs.entries.removeAll{!networkOnly||it.value.spec.network};changed()}
-    override fun close(){synchronized(lock){closed=true;cancelActive()};CloudAccountChanges.unsubscribe(accountChanged);clock.shutdownNow();worker.execute{io.execute{save()};io.shutdown()};worker.shutdown()}
+    override fun close(){synchronized(lock){closed=true;cancelActive()};CloudAccountChanges.unsubscribe(accountChanged);clock.shutdownNow();prober.shutdownNow();worker.execute{io.execute{save()};io.shutdown()};worker.shutdown()}
 }

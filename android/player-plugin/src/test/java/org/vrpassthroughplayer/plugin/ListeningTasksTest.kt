@@ -1,5 +1,6 @@
 package org.vrpassthroughplayer.plugin
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -65,7 +66,7 @@ class ListeningTasksTest {
         assertEquals(1,closed)
     }
     @Test fun applicationQueueDeduplicatesBoundsAndKeepsExplicitPauseUntilResume() {
-        ListeningTasks({null},{it},{null},{null},{},{},{null},{_,_->}).use { queue->
+        ListeningTasks({null},{if(it.startsWith("smb://"))"http://127.0.0.1/a" else it},{null},{null},{},{},{null},{_,_->}).use { queue->
             val deadline=System.nanoTime()+2_000_000_000
             while(!JSONObject(queue.status()).getBoolean("loaded")&&System.nanoTime()<deadline)Thread.sleep(5)
             assertTrue(JSONObject(queue.status()).getBoolean("loaded"))
@@ -74,6 +75,8 @@ class ListeningTasksTest {
             fun rows()=JSONObject(queue.status()).getJSONArray("jobs")
             assertEquals(1,rows().length())
             val id=rows().getJSONObject(0).getString("id")
+            // Only a finished, translated film can be translated again.
+            assertFalse(queue.command(JSONObject().put("operation","retranslate").put("id",id)))
             assertTrue(queue.command(JSONObject().put("operation","pause").put("id",id)))
             assertEquals("paused",rows().getJSONObject(0).getString("state"))
             assertTrue(queue.command(JSONObject().put("operation","context").put("media","different")))
@@ -87,6 +90,20 @@ class ListeningTasksTest {
             repeat(31){assertTrue(queue.enqueue(spec().copy(media="%064x".format(it))))}
             assertFalse(queue.enqueue(spec().copy(media="ff".repeat(32))))
             assertEquals(32,rows().length())
+            queue.clear(true);assertEquals(0,rows().length())
+            // A film that is not open is measured off-thread, then queued like any other.
+            fun settle(){val end=System.nanoTime()+2_000_000_000;while(JSONObject(queue.status()).getInt("adding")>0&&System.nanoTime()<end)Thread.sleep(5)}
+            val request=spec().json().put("uri","smb://server/films/a.mkv");request.remove("duration");request.remove("track")
+            val probed=JSONObject().put("duration",5400.125).put("start",0.5).put("audio_tracks",JSONArray()
+                .put(JSONObject().put("stream_index",1)).put(JSONObject().put("stream_index",2).put("default",true)))
+            assertFalse(queue.enqueueFile(JSONObject(request.toString()).put("uri","usb://disk/a.mkv"),{probed},{_,_->""}))
+            assertFalse(queue.enqueueFile(JSONObject(request.toString()).put("uri","smb://server/disc.ISO"),{probed},{_,_->""}))
+            assertTrue(queue.enqueueFile(request,{path->assertEquals("http://127.0.0.1/a",path);probed},{_,_->"ab".repeat(32)}));settle()
+            assertEquals(1,rows().length());assertEquals(2,rows().getJSONObject(0).getInt("track"));assertEquals("smb://server/films/a.mkv",rows().getJSONObject(0).getString("uri"));assertEquals("",JSONObject(queue.status()).getString("add_error"))
+            assertTrue(queue.enqueueFile(request,{JSONObject().put("duration",0.0).put("audio_tracks",JSONArray())},{_,_->""}));settle()
+            assertEquals("source_unavailable",JSONObject(queue.status()).getString("add_error"));assertEquals(1,rows().length())
+            assertTrue(queue.enqueueFile(JSONObject(request.toString()).put("media","cd".repeat(32)),{probed},{_,_->error("no model")}));settle()
+            assertEquals("model_missing",JSONObject(queue.status()).getString("add_error"))
             queue.clear(true);assertEquals(0,rows().length())
             assertTrue(queue.enqueue(spec()))
             queue.command(JSONObject().put("operation","context").put("memory","none"))

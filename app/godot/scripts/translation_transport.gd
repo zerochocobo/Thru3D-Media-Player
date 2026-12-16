@@ -9,6 +9,8 @@ extends Node
 const IDLE_MS := 30000 # servers drop idle keep-alive connections; start afresh after this
 var timeout := 12.0
 var body_size_limit := 2 * 1024 * 1024
+## "host:port" of an HTTP proxy for the next request, or empty to connect directly.
+var proxy := ""
 var count := Callable() # (group, name) diagnostics: connections opened/reused/retried
 var cost := Callable() # (name, usec) main-thread time spent polling
 var _connections := {} # "scheme://host:port" -> {"client": HTTPClient, "used_at": msec}
@@ -32,7 +34,7 @@ func request(url: String, headers: PackedStringArray, method: HTTPClient.Method,
 		host = authority.get_slice(":", 0); port = authority.get_slice(":", 1).to_int()
 	if host.is_empty() or port <= 0: return ERR_INVALID_PARAMETER
 	var sent := headers.duplicate(); sent.append("Accept-Encoding: gzip")
-	_job = {"key": ("https://" if secure else "http://") + host + ":" + str(port), "host": host, "port": port, "secure": secure,
+	_job = {"key": ("https://" if secure else "http://") + host + ":" + str(port) + ("|" + proxy if not proxy.is_empty() else ""), "proxy": proxy, "host": host, "port": port, "secure": secure,
 		"path": "/" if slash < 0 else rest.substr(slash), "headers": sent, "method": method, "body": body, "done": done,
 		"deadline": Time.get_ticks_msec() + int(timeout * 1000), "retried": false}
 	_start()
@@ -67,6 +69,11 @@ func _start() -> void:
 		_note("reused")
 		_job.client = client; _send(); return
 	client = HTTPClient.new()
+	var via := str(_job.get("proxy", ""))
+	var colon := via.rfind(":")
+	if colon > 0 and via.substr(colon + 1).is_valid_int():
+		if _job.secure: client.set_https_proxy(via.left(colon), via.substr(colon + 1).to_int())
+		else: client.set_http_proxy(via.left(colon), via.substr(colon + 1).to_int())
 	var error := client.connect_to_host(str(_job.host), int(_job.port), TLSOptions.client() if _job.secure else null)
 	if error != OK: _fail(HTTPRequest.RESULT_CANT_CONNECT); return
 	_note("opened")

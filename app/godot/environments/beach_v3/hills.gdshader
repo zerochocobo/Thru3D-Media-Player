@@ -26,6 +26,7 @@ uniform float sea_level;
 uniform float uprush_offset;
 uniform float land_slope;
 uniform vec3 screen_origin;
+uniform bool screen_shadow_enabled = true;
 uniform vec3 screen_normal;
 uniform vec3 screen_right;
 uniform vec3 screen_up;
@@ -198,7 +199,7 @@ void fragment() {
 	}
 	// A low sun can throw the screen's shadow beyond the central mesh.
 	float den = dot(moving_light_direction, screen_normal);
-	if (abs(den) >= .02 && moving_light_direction.y > 0.0) {
+	if (screen_shadow_enabled && abs(den) >= .02 && moving_light_direction.y > 0.0) {
 		float t = dot(screen_origin-p,screen_normal) / den;
 		if (t > 0.0) {
 			vec3 hit = p + t*moving_light_direction - screen_origin;

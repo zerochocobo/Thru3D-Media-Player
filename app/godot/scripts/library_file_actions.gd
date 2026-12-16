@@ -8,6 +8,7 @@ const CANCEL := 9103
 const CONFIRM := 9104
 const CHECK_STATUS := 9105
 const FOLDERS_FIRST := 9106
+const SUBTITLES := 9107
 const SELECT_BASE := 9200
 const ORDER_BASE := 9120
 var menu: Node3D
@@ -379,6 +380,13 @@ func action(id: int) -> bool:
 	if id == Copy.OPEN:
 		copier.open()
 		return true
+	if id == SUBTITLES:
+		# Whole-film subtitles for the ticked films, without playing them.
+		var films := []
+		for row: Dictionary in selected_rows():
+			if subtitle_film(row): films.append({"uri": str(row.uri), "title": str(row.get("title", ""))})
+		if not films.is_empty(): selection.clear(); menu.setting_changed.emit("subtitle_task_files", films)
+		return true
 	if id == Rename.OPEN:
 		var row := selected_row()
 		if rename.can_rename(row): rename.open(row)
@@ -512,12 +520,19 @@ func draw_footer() -> void:
 	var label: Label3D = menu._label(menu.I18n.t("%d selected") % rows.size(), Vector3(left, y, 0.004), 16 if compact else 18)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var row: Dictionary = rows[0] if rows.size() == 1 else {}
+	if not compact and rows.all(subtitle_film) and menu.PlatformMethods.supports(menu.platform, "subtitle_tasks_request"):
+		menu._button(SUBTITLES, "", Vector2(-0.12, y), Vector2(0.09, 0.065), idle(), "subtitle")
+		menu._tips[SUBTITLES] = menu.I18n.t("Generate subtitles")
 	if rows.all(copier.supported):
 		menu._button(Copy.OPEN, menu.I18n.t("Copy to"), Vector2(-0.175 if compact else 0.106, y), Vector2(0.23, 0.065), idle())
 	if rename.supported(row) and rows.size() == 1:
 		menu._button(Rename.OPEN, menu.I18n.t("Rename"), Vector2(0.09 if compact else 0.38, y), Vector2(0.23, 0.065), rename.can_rename(row), "edit")
 	if rows.all(func(item): return delete_supported(item)):
 		menu._button(DELETE_FILE, menu.I18n.t("Delete"), Vector2(0.37 if compact else 0.68, y), Vector2(0.24 if compact else 0.28, 0.065), idle(), "trash")
+
+func subtitle_film(row: Dictionary) -> bool:
+	var uri := row_uri(row)
+	return row.get("kind", "") == "video" and not row.get("folder", false) and not row.get("container", false) 		and uri.get_slice("://", 0) in ["file", "smb", "cloud", "medialib", "dlna"] and not uri.get_slice("?", 0).to_lower().ends_with(".iso")
 
 func pending_text() -> String:
 	if uncertain: return "Check status"

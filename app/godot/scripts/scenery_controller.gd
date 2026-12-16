@@ -300,6 +300,11 @@ func snapshot(mode: String) -> Dictionary:
 	# redraws the whole menu, which stutters and flickers its buttons while a video plays.
 	state.erase("voice_manager"); state.erase("subtitle_defaults")
 	state["screen_edit_locked"] = app.screen_edit_lock.beach_locked()
+	if mode == "global" and app.has_method("_free_screen_scene"):
+		var scene: String = app._free_screen_scene()
+		if not scene.is_empty():
+			state["cinema_free_screen"] = app._free_screen_enabled(scene)
+			state["free_screen_locked"] = app.screen_edit_lock.locked()
 	if mode == "global" and background.choice == "cinema" and app.has_method("_can_choose_cinema_seat"):
 		state["cinema_seats"] = app._can_choose_cinema_seat()
 	if background.choice == "christmas_cabin" and mode == "global":
@@ -328,7 +333,10 @@ func snapshot(mode: String) -> Dictionary:
 	elif background.choice in ["cinema","private_beach"] and app.cinema_environment and not app.cinema_environment.is_ready:
 		status="Loading cinema…" if app.cinema_environment.loading else str(app.cinema_environment.error)
 	elif status.is_empty():
-		if background.choice=="private_beach" and app.beach_environment.screen_restore_failed: status="Saved screen placement unavailable"
+		if background.choice=="private_beach" and state.get("beach_screen_loading",false): status="Applying…"
+		elif background.choice=="private_beach" and state.get("cinema_free_screen",false) and not str(state.get("beach_screen_error","")).is_empty():
+			status="Move away from the screen to restore it" if "viewer" in str(state.beach_screen_error) or "reachable" in str(state.beach_screen_error) else "Could not move screen"
+		elif background.choice=="private_beach" and app.beach_environment.screen_restore_failed: status="Saved screen placement unavailable"
 		elif background.choice=="private_beach" and app.beach_environment.view_restore_failed: status="Saved viewing position unavailable"
 		elif mode!=("model" if is_instance_valid(app.get("model_viewer")) and app.model_viewer.active else "image" if app.photo_active else "global"): status="Saved for this mode"
 		elif app.temporary_passthrough: status="Temporary passthrough active"
@@ -351,7 +359,7 @@ func snapshot(mode: String) -> Dictionary:
 
 func _command(operation: String,value: Variant) -> void:
 	if operation == "screen_lock_notice":
-		if app.screen_edit_lock.beach_locked(): app.screen_edit_lock.deny(str(value), "beach_menu")
+		if app.screen_edit_lock.locked(): app.screen_edit_lock.deny(str(value), "beach_menu")
 		return
 	if operation in ["edit_beach_screen", "apply_beach_screen"] and app.screen_edit_lock.beach_locked() and app.screen_edit_lock.deny("", "beach_menu"): return
 	match operation:
@@ -432,7 +440,7 @@ func _command(operation: String,value: Variant) -> void:
 					and menu.seat_map.hall == menu.SeatMap.VHS:
 				app._set_cinema_decor(int(value))
 		"edit_beach_screen":
-			if app.background.choice=="private_beach" and app.beach_environment.is_ready:
+			if app.background.choice=="private_beach" and app.beach_environment.is_ready and not app.beach_environment.beach.screen_hidden:
 				menu.begin_beach_screen(app._beach_edit_pose())
 		"apply_beach_screen":
 			if app.background.choice=="private_beach" and value is Dictionary:

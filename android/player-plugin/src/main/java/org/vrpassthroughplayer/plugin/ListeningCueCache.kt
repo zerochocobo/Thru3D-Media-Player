@@ -20,6 +20,8 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
         return hashes.getOrPut(key){sha256(key)}
     }
     private val translations=linkedMapOf<String,MutableMap<String,String>>()
+    // Which service, model and style note translated a line; absent for Bing and Edge.
+    private val engines=HashMap<String,MutableMap<String,String>>()
     private val ioLock=Any()
     private var revision=0L
     private var originalRevision=0L
@@ -91,15 +93,34 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
         if(terminal!=duration){terminal=duration;originalRevision=++revision}
     }
     @Synchronized fun translation(text: String,target: String,language: String="")=if(revoked)"" else translations[target]?.get(hash(text,language)).orEmpty()
-    @Synchronized fun translate(text: String,target: String,value: String,language: String=""): Boolean {
+    @Synchronized fun engine(text: String,target: String,language: String="")=if(revoked)"" else engines[target]?.get(hash(text,language)).orEmpty()
+    @Synchronized fun translate(text: String,target: String,value: String,language: String="",engine: String=""): Boolean {
         if(revoked || target.isEmpty() || target.length>16 || !target.all{it.isLetter()||it=='-'} || value.isBlank() || value.length>2000 || cues.none{it.text==text && it.language==language})return false
         if(!translations.containsKey(target) && translations.size>=8){error="cache_full";return false}
         val values=translations.getOrPut(target){linkedMapOf()};val hash=hash(text,language)
-        if(values[hash]!=value){values[hash]=value;++revision};return true
+        val tag=engine.takeIf{ENGINE.matches(it)}.orEmpty();val tags=engines.getOrPut(target){HashMap()}
+        if(values[hash]!=value || tags[hash].orEmpty()!=tag){values[hash]=value;if(tag.isEmpty())tags.remove(hash) else tags[hash]=tag;++revision};return true
+    }
+    /** Drops one language's translations so the film can be translated afresh; the original stays. */
+    @Synchronized fun forget(target: String): Boolean {
+        if(revoked)return false
+        val had=translations.remove(target)!=null;engines.remove(target)
+        if(had)++revision;return had
     }
     @Synchronized fun translated(target: String)=if(target.isEmpty())0 else cues.count{it.sameTarget(target)||translation(it.text,target,it.language).isNotEmpty()}
     @Synchronized fun pending(target: String,limit: Int=32)=cues.asSequence().filter{!it.sameTarget(target)&&translation(it.text,target,it.language).isEmpty()}.distinctBy{it.language to it.text}.take(limit).toList()
-    @Synchronized fun rows(items: List<ListeningPolicy.Cue>,target: String)=JSONArray(items.map{it.json().put("translation",translation(it.text,target,it.language))})
+    @Synchronized fun rows(items: List<ListeningPolicy.Cue>,target: String)=JSONArray(items.map{it.json().put("translation",translation(it.text,target,it.language)).put("engine",engine(it.text,target,it.language))})
+    /** The stored film on either side of [items], for a translator that reads context: text only. */
+    @Synchronized fun neighbours(items: List<ListeningPolicy.Cue>,target: String,before: Int=8,after: Int=4): Pair<JSONArray,JSONArray> {
+        val earlier=JSONArray();val later=JSONArray()
+        if(revoked || items.isEmpty())return earlier to later
+        val first=cues.indexOf(items.first());val last=cues.indexOf(items.last())
+        if(first<0 || last<first)return earlier to later
+        for(i in maxOf(0,first-before) until first){val cue=cues[i];earlier.put(JSONObject().put("start",cue.start).put("text",cue.text)
+            .put("translation",if(cue.sameTarget(target))cue.text else translation(cue.text,target,cue.language)))}
+        for(i in last+1..minOf(cues.size-1,last+after))later.put(JSONObject().put("start",cues[i].start).put("text",cues[i].text))
+        return earlier to later
+    }
     @Synchronized fun translationsSaved()=!persistent || revision==savedRevision
     @Synchronized fun retry(){if(error in setOf("source_incomplete","cache_write_error"))error=""}
     @Synchronized fun snapshot(force: Boolean): String? {
@@ -107,7 +128,8 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
         return JSONObject().put("schema",SCHEMA).put("key",key).put("network",network).put("revision",revision)
             .put("recognizer",recognizer).put("terminal",terminal).put("covered",JSONArray(covered.map{JSONArray().put(it[0]).put(it[1])}))
             .put("cues",JSONArray(cues.map{JSONArray().put(it.start).put(it.end).put(it.text).apply{if(it.language.isNotEmpty())put(it.language)}}))
-            .put("translation_schema",1).put("translations",JSONObject(translations.mapValues{JSONObject(it.value)})).toString()
+            .put("translation_schema",1).put("translations",JSONObject(translations.mapValues{JSONObject(it.value)}))
+            .put("engines",JSONObject(engines.filterValues{it.isNotEmpty()}.mapValues{JSONObject(it.value as Map<*,*>)})).toString()
     }
     fun flush(force: Boolean=false): Boolean=synchronized(ioLock){val json=snapshot(force);if(json==null)error.isEmpty() else write(json)}
     fun write(json: String): Boolean=synchronized(ioLock){
@@ -127,10 +149,11 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
     fun invalidate(){revoked=true}
     /** User deletion: this file only; the next obtain starts an empty cache. */
     fun delete(): Boolean {revoke();return synchronized(ioLock){directory==null || File(directory,"$key.json").let{!it.exists() || it.delete()}}}
-    fun revoke(){invalidate();synchronized(ioLock){synchronized(this){cues.clear();covered.clear();translations.clear();hashes.clear()}}}
+    fun revoke(){invalidate();synchronized(ioLock){synchronized(this){cues.clear();covered.clear();translations.clear();engines.clear();hashes.clear()}}}
 
     companion object {
         const val SCHEMA=2
+        private val ENGINE=Regex("[a-z0-9:~]{1,32}")
         // Bump when recognizer options change the text (listening_jni.cpp). Files
         // without the field are version 1 (6s VAD segments); 3 adds Silero segments
         // for Japanese (2 was never released).
@@ -199,12 +222,18 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
                     for(hash in values.keys()){val value=values.getString(hash);require(hash.matches(Regex("[a-f0-9]{64}"))&&value.isNotBlank()&&value.length<=2000);map[hash]=value}
                     cache.translations[target]=map
                 }
+                // Older files have no engines: every line then counts as Bing or Edge.
+                json.optJSONObject("engines")?.let{saved->for(target in saved.keys()){
+                    val known=cache.translations[target] ?: continue;val tags=saved.optJSONObject(target) ?: continue;val map=HashMap<String,String>()
+                    for(hash in tags.keys()){val tag=tags.optString(hash);if(known.containsKey(hash)&&ENGINE.matches(tag))map[hash]=tag}
+                    cache.engines[target]=map
+                }}
                 cache.terminal=json.optDouble("terminal",-1.0);require(cache.terminal.isFinite())
                 cache.recognizer=json.optInt("recognizer",1)
                 // Older settings: a finished film stays; a partial one is rebuilt.
                 if(cache.recognizer!=RECOGNIZER){require(cache.whole());cache.outdated=true}
                 cache.revision=maxOf(cache.revision,json.optLong("revision"));cache.originalRevision=cache.revision;cache.savedRevision=cache.revision
-            }.onFailure{cache.cues.clear();cache.covered.clear();cache.translations.clear();cache.terminal=-1.0;cache.revision=0;cache.originalRevision=0;cache.savedRevision=0
+            }.onFailure{cache.cues.clear();cache.covered.clear();cache.translations.clear();cache.engines.clear();cache.terminal=-1.0;cache.revision=0;cache.originalRevision=0;cache.savedRevision=0
                 cache.recognizer=RECOGNIZER;cache.outdated=false}
             return cache
         }

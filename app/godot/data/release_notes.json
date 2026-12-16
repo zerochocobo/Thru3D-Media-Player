@@ -2,6 +2,174 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.1",
+      "date": "2026-12-16",
+      "title": {
+        "zh": "字幕翻译与屏幕调节",
+        "zh_Hant": "字幕翻譯與螢幕調整",
+        "en": "Subtitle translation and screen controls",
+        "ja": "字幕翻訳・画面調整"
+      },
+      "items": [
+        {
+          "id": "subtitle-translation-tool",
+          "text": {
+            "zh": "新增「工具箱 → 字幕翻译」，独立窗口可批选本机、SMB 和网盘影片，无需播放即可生成整片字幕。可暂停、重试或保留原文重译。识别模型可切换，首次选片推荐下载 SenseVoice。",
+            "zh_Hant": "新增「工具箱 → 字幕翻譯」，可在獨立視窗批次選取本機、SMB 和網盤影片，無須播放即可產生整部影片的字幕。可暫停、重試，或保留原文重新翻譯。辨識模型可切換，首次選片會推薦下載 SenseVoice。",
+            "en": "In Toolbox → Subtitle translation, select multiple videos from local storage, SMB, or cloud drives in a dedicated picker and generate full-length subtitles without playing them first. Pause or retry jobs, or translate again while keeping the recognized text. Choose a speech recognition model or download the recommended SenseVoice model when adding videos for the first time.",
+            "ja": "「ツールボックス → 字幕翻訳」の専用ウィンドウで、本体、SMB、クラウドドライブの動画をまとめて選び、再生せずに全編の字幕を生成できます。一時停止、再試行、原文を保った再翻訳が可能です。音声認識モデルを切り替えられ、初めて動画を追加するときにはSenseVoiceのダウンロードが案内されます。"
+          }
+        },
+        {
+          "id": "custom-ai-subtitle-translation",
+          "text": {
+            "zh": "新增自带 API Key 的 OpenAI 兼容翻译，简繁中默认 DeepSeek。实时听译和整片字幕可分别选模型，支持手机填写、风格、代理、统计和清除记录文字，失败回退微软翻译。",
+            "zh_Hant": "新增自帶 API Key 的 OpenAI 相容翻譯，簡中和繁中介面預設選用 DeepSeek。即時語音翻譯與整部影片字幕可分別選擇模型，支援手機填寫、自訂風格、代理伺服器、統計和清除原文與譯文。失敗時會改用 Microsoft 翻譯。",
+            "en": "Use your own API key with an OpenAI-compatible translation service. DeepSeek is the default provider in Simplified and Traditional Chinese. Choose separate models for live speech and full-length subtitles, configure the service from your phone, set a translation style or proxy, view statistics, and clear source and translated text from the log. Failed requests fall back to Microsoft translation.",
+            "ja": "ご自身のAPIキーでOpenAI互換の翻訳サービスを使えます。簡体字・繁体字の中国語表示ではDeepSeekが既定です。リアルタイム翻訳と全編字幕で別々のモデルを選べます。スマートフォンからの設定、翻訳スタイル、プロキシ、統計表示、履歴の原文と訳文の消去に対応します。失敗時はMicrosoft翻訳に切り替わります。"
+          }
+        },
+        {
+          "id": "save-downloaded-subtitles",
+          "text": {
+            "zh": "新增字幕另存，已下载字幕和整片生成的原文、译文 SRT 可存到视频旁。需开启「允许文件管理」，远程限私人目录。本机和 SMB 可更新本任务导出的译文，网盘同名时按日期时间另存。",
+            "zh_Hant": "新增字幕另存，已下載字幕和整部影片生成的原文、譯文 SRT 可存到影片旁。需開啟「允許檔案管理」，遠端限私人目錄。本機和 SMB 可更新本任務匯出的譯文，網盤同名時加上日期時間另存。",
+            "en": "Save downloaded subtitles or the SRT files generated for a full video beside the video, with separate source and translated files. Enable Allow file management and use private folders for remote destinations. On local storage and SMB, a task can update its own translated file. On cloud drives, generated subtitles get a timestamp when the name is taken.",
+            "ja": "ダウンロードした字幕や、全編から生成した原文と訳文のSRTを動画と同じフォルダーに保存できます。「ファイル管理を許可」を有効にし、リモートでは個人用フォルダーを使用してください。本体とSMBではタスク自身が保存した訳文を更新でき、クラウドドライブで生成字幕の名前が重複した場合は日時を付けて別名で保存します。"
+          }
+        },
+        {
+          "id": "mvhevc-spatial-hardware-decoding",
+          "scope": [
+            "quest"
+          ],
+          "text": {
+            "zh": "新增 MV‑HEVC 空间视频双眼硬解，含杜比视界 Profile 20 片源，目前支持 Quest 3，PICO 开发中。逐片记忆可让已识别影片重开时直接立体播放。",
+            "zh_Hant": "新增 MV‑HEVC 空間影片雙眼硬體解碼，含杜比視界 Profile 20 片源，目前支援 Quest 3，PICO 開發中。逐片記憶可讓已識別影片重新開啟時直接立體播放。",
+            "en": "Add hardware decoding of both views in MV-HEVC spatial video, including Dolby Vision Profile 20 files. It is supported on Quest 3; PICO support is in development. With per-file memory enabled, recognized videos reopen directly in 3D.",
+            "ja": "MV-HEVC空間ビデオの左右映像をハードウェアデコードできるようになりました。Dolby Vision Profile 20の動画も対象です。現在はQuest 3に対応しており、PICOは開発中です。ファイルごとの記憶を有効にすると、認識済みの動画は次回から直接立体再生されます。"
+          }
+        },
+        {
+          "id": "scene-free-screen",
+          "text": {
+            "zh": "新增「自由屏幕」，适用于私人沙滩和隐藏观影厅。可移动、缩放画面，调节距离和水平曲面，保持原朝向并可复位。",
+            "zh_Hant": "新增「自由螢幕」，適用於私人沙灘和隱藏觀影廳。可移動螢幕、調整距離、大小和水平曲面，維持原朝向並可重設。",
+            "en": "Free screen is available in the Private Beach and the hidden screening room. Move and resize the screen, adjust its distance and horizontal curvature, and reset it while keeping its original orientation.",
+            "ja": "プライベートビーチと隠しシアターに「フリースクリーン」を追加しました。画面の向きを保ったまま位置、距離、サイズ、水平カーブを調整でき、元に戻すこともできます。"
+          }
+        },
+        {
+          "id": "photo-reuse-last-grade",
+          "text": {
+            "zh": "新增图片调色「沿用上次画面设置」，默认关。开启后，未单独调色的图片沿用最近一次调色。",
+            "zh_Hant": "新增圖片調色「沿用上次畫面設定」，預設關閉。開啟後，未個別調色的圖片會沿用最近一次調色。",
+            "en": "Turn on Reuse last picture settings to apply your most recent photo color adjustments to photos you have not adjusted individually. This option is off by default.",
+            "ja": "写真の色調整に「前回の画面設定を使う」を追加しました。オンにすると、個別に色を調整していない写真に直近の調整を適用します。初期設定はオフです。"
+          }
+        },
+        {
+          "id": "display-performance-switches",
+          "text": {
+            "zh": "显示设置新增「动态降分辨率」和「场景固定注视点渲染」开关，两项默认开启，可分别关闭。",
+            "zh_Hant": "顯示設定新增「動態降低解析度」與「場景固定注視點渲染」開關，兩項預設開啟，可分別關閉。",
+            "en": "Display settings add Dynamic resolution and, for supported scenes, Fixed foveated rendering. Both are on by default and can be turned off separately.",
+            "ja": "表示設定に「動的解像度」と、対応シーンの「固定フォービエイテッド描画」の切り替えを追加しました。どちらも初期設定はオンで、個別にオフにできます。"
+          }
+        },
+        {
+          "id": "screen-size-distance-nudge",
+          "text": {
+            "zh": "改善平面屏幕调节，点按或长按 −／＋ 可微调屏幕距离和大小。",
+            "zh_Hant": "改善螢幕調整，平面播放時可用 −／＋ 按鈕微調螢幕距離和大小，長按可連續調整。",
+            "en": "Fine-tune flat-screen distance and size with the − and + buttons. Hold either button to keep adjusting.",
+            "ja": "平面再生時の画面の距離と大きさを「−」「＋」ボタンで微調整できます。長押しすると連続して調整できます。"
+          }
+        },
+        {
+          "id": "mono-panorama-stitching",
+          "text": {
+            "zh": "改善普通 360° 全景拼接，减少上下扫拍、反向拍摄和回头补拍时的错位与亮度分块。",
+            "zh_Hant": "改善一般 360° 全景拼接，減少上下掃拍、反向拍攝和回頭補拍時的錯位與亮度不均。",
+            "en": "Improved stitching for 2D 360° panoramas, reducing misalignment and uneven brightness when sweeping up and down, reversing direction, or returning to fill gaps.",
+            "ja": "通常の360°パノラマの合成を改善しました。上下に振って撮影したり、逆方向に撮ったり、戻って撮り足したりする際のずれや明るさのむらを抑えます。"
+          }
+        },
+        {
+          "id": "flat-text-subtitle-clarity",
+          "text": {
+            "zh": "改善透视羽化等情况下屏幕内和屏幕下方的文字字幕清晰度。",
+            "zh_Hant": "改善平面文字字幕清晰度，透視加螢幕羽化等情況下，螢幕內和螢幕下方的字幕也更清晰。",
+            "en": "Flat text subtitles are sharper on and below the screen in rendering modes such as passthrough with feathered screen edges.",
+            "ja": "パススルーで画面の縁をぼかす場合などに、平面画面の内側と下に表示されるテキスト字幕がより鮮明になりました。"
+          }
+        },
+        {
+          "id": "subtitle-selection-and-delete",
+          "text": {
+            "zh": "改善字幕操作，当前字幕靠前，已下载字幕的删除入口更清楚，使用中的字幕切换后可删。",
+            "zh_Hant": "改善字幕操作，目前使用的字幕排在清單前面。已下載字幕新增刪除提示，使用中的字幕切換後即可刪除。",
+            "en": "The active subtitle track now appears near the top of the list. Downloaded subtitles have clearer delete controls, and you can remove an active download after switching tracks.",
+            "ja": "使用中の字幕を一覧の上部に表示するようにしました。ダウンロードした字幕の削除操作が分かりやすくなり、使用中の字幕は切り替えてから削除できます。"
+          }
+        },
+        {
+          "id": "proxy-restart-reminder",
+          "text": {
+            "zh": "修改代理后会持续提示重启生效，切换设置页也能看到。",
+            "zh_Hant": "改善代理伺服器設定，變更後會持續提示重新啟動才生效，切換設定頁面也看得到提醒。",
+            "en": "After you change proxy settings, the restart reminder stays visible as you switch between Settings tabs.",
+            "ja": "プロキシ設定を変更すると再起動を促す案内が表示され、設定のタブを切り替えても確認できます。"
+          }
+        },
+        {
+          "id": "web-tencent-youku-quality",
+          "text": {
+            "zh": "改善腾讯视频、优酷和红果短剧网页播放。符合会员和片源条件时，腾讯视频网页及「播放 Beta」可用 4K。红果网页可用 720P，暂撤「播放 Beta」。",
+            "zh_Hant": "改善騰訊視頻、優酷和紅果短劇網頁播放。符合會員和片源條件時，騰訊視頻網頁及「播放 Beta」可用 4K。紅果網頁可用 720P，暫時移除「播放 Beta」。",
+            "en": "Improved web playback for Tencent Video, Youku, and Hongguo. Tencent Video can play in 4K on the web and through Play Beta when the membership and video support it. Hongguo can play at 720p on the web, and its Play Beta entry is temporarily unavailable.",
+            "ja": "Tencent Video、Youku、Hongguoのウェブ再生を改善しました。Tencent Videoでは、会員プランと作品が対応していれば、ブラウザーと「再生 Beta」で4K再生できます。Hongguoはウェブで720pを利用でき、「再生 Beta」は一時休止しました。"
+          }
+        },
+        {
+          "id": "emby-compatible-login",
+          "text": {
+            "zh": "改善 Emby 和兼容媒体库登录，部分失败会改用兼容方式重试。",
+            "zh_Hant": "改善 Emby 及相容媒體庫的登入，部分遭伺服器拒絕的登入請求會自動用相容方式重試。",
+            "en": "Improved sign-in compatibility for Emby and Emby-compatible media libraries. Certain server rejections now trigger a retry using a compatible sign-in format.",
+            "ja": "EmbyおよびEmby互換のメディアライブラリへのログインの互換性を改善しました。サーバーから特定の拒否応答が返った場合は、互換性のある形式で再試行します。"
+          }
+        },
+        {
+          "id": "decoration-performance-notice",
+          "text": {
+            "zh": "改善场景摆件提示，超过建议面数仍可放置，但可能掉帧。",
+            "zh_Hant": "改善場景擺件提示，超過建議面數時明確說明仍可放置，但可能掉幀。",
+            "en": "The scene decoration warning now explains when a model is above the recommended polygon count but can still be placed with a possible drop in frame rate.",
+            "ja": "シーンの飾りが推奨ポリゴン数を超えても配置できる場合は、フレームレートが低下する可能性があることを案内します。"
+          }
+        },
+        {
+          "id": "remote-playback-error-details",
+          "text": {
+            "zh": "改善媒体服务器远程片源和 DLNA 等直连地址的报错，区分连接失败、找不到主机、超时和安全连接失败。",
+            "zh_Hant": "改善媒體伺服器遠端片源和 DLNA 等直連網址的錯誤訊息，分別提示連線失敗、找不到主機、逾時或安全連線失敗。",
+            "en": "Remote media-server sources and direct playback links, including DLNA, now report more specific network errors for failed connections, unknown hosts, timeouts, or secure connection failures.",
+            "ja": "メディアサーバーのリモート映像やDLNAなどの直接再生リンクで、接続失敗、ホストが見つからない、タイムアウト、安全な接続の失敗を区別して案内します。"
+          }
+        },
+        {
+          "id": "photo-back-and-file-actions",
+          "text": {
+            "zh": "修复看图时手柄 B 键无法返回，以及从图片工具栏打开媒体库后无法删除或重命名文件。照片墙放大图按 B 会先退回照片墙。",
+            "zh_Hant": "修正看圖時控制器 B 鍵無法返回目錄的問題，照片牆中放大的圖片會先退回照片牆。也修正了從圖片工具列開啟媒體庫後，刪除和重新命名無法生效的問題。",
+            "en": "Fixed the controller B button failing to return to the folder while viewing photos. Enlarged photos return to the Photo Wall first. Also fixed deleting and renaming files from the library opened through the photo toolbar.",
+            "ja": "写真の表示中にコントローラーのBボタンでフォルダーへ戻れない問題を修正しました。フォトウォールで拡大した写真は、先にフォトウォールへ戻ります。写真のツールバーからライブラリを開いた際に、ファイルの削除や名前の変更ができない問題も修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.0",
       "date": "2026-12-15",
       "title": {

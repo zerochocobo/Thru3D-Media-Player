@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include "anime4k.h"
+#include "../mpv/mvhevc_views.h"
 #include "layer_copy.h"
 #include "draw_strips.h"
 #include "picture_glsl.h"
@@ -737,6 +738,24 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_blitBuffer(JNIEnv* env, jcl
         out_width, out_height, flip, quality, sharpen, window, grade, denoise_step, denoise_tolerance, plugin, frame) ? JNI_TRUE : JNI_FALSE;
 }
 
+// MV-HEVC hardware decoding (research/mvhevc_probe): the views a decoder image carries, and
+// both of them side by side on the window. Copy thread, its context current.
+namespace { quest::MvhevcViews probe_views; }
+extern "C" JNIEXPORT jint JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_viewCount(JNIEnv* env, jclass, jobject hardware_buffer) {
+    return hardware_buffer ? quest::mvhevc_view_count(AHardwareBuffer_fromHardwareBuffer(env, hardware_buffer)) : 1;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_blitViews(JNIEnv* env, jclass, jobject hardware_buffer, jint width, jint height,
+        jint out_width, jint out_height, jboolean flip) {
+    if (!hardware_buffer) return JNI_FALSE;
+    const char* reason = "";
+    const bool drawn = probe_views.draw(AHardwareBuffer_fromHardwareBuffer(env, hardware_buffer), 2, width, height, 0,
+                                        out_width, out_height, flip == JNI_TRUE, &reason);
+    if (!drawn) log(ANDROID_LOG_WARN, std::string("MV-HEVC views not drawn: ") + reason);
+    return drawn ? JNI_TRUE : JNI_FALSE;
+}
+
 bool layer_copy::blit_interpolated(JNIEnv* env, GLuint texture, jint width, jint height, jint out_width, jint out_height,
         jboolean flip, jboolean quality, jfloat sharpen, jfloatArray window, jfloatArray grade, jfloat denoise_step, jfloat denoise_tolerance) {
     return interpolated_programs.blit(env, texture, width, height, width, height, out_width, out_height, flip,
@@ -818,6 +837,7 @@ void CopyPrograms::release() {
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_releaseBlit(JNIEnv*, jclass) {
     frame_interp::release();
+    probe_views.release();
     anime4k::destroy(anime4k_state);
     anime4k_refused = false;
     for (auto& entry : cache) drop(entry);

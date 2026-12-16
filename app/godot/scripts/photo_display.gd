@@ -2306,6 +2306,10 @@ func load_last_mode_preferences(settings: ConfigFile) -> void:
 	reuse_last_mode = enabled is bool and enabled
 	last_mode = LastMode.clean(settings.get_value("photo", "last_mode", {}))
 	if reuse_last_mode: mode_lock = {}
+	var carry: Variant = settings.get_value("photo", "reuse_last_grade", false)
+	reuse_last_grade = carry is bool and carry
+	var stored: Variant = settings.get_value("photo", "last_grade", {})
+	last_grade = grade_memory._normalize_value(stored) if reuse_last_grade and grade_memory._valid_value(stored) else {}
 
 func set_reuse_last_mode(enabled: bool) -> void:
 	if reuse_last_mode == enabled: return
@@ -2912,13 +2916,31 @@ func snapshot() -> Dictionary:
 		"stereo_strategy":_display_depth_data.get("strategy", "inverse_shader"), "stereo_ready":_stereo_texture != null,
 		"render_strength":_display_depth_data.get("strength", shown_depth_strength()),
 		"source_size": "%d × %d" % [int(shown_size.x), int(shown_size.y)], "error": error, "screen_curve": screen_curve,
-		"color_grade": color_grade.snapshot(), "grade_values": color_grade.values(), "grade_on_layer": video_layer != null and video_layer.color_scale_bias,
+		"reuse_last_grade": reuse_last_grade, "color_grade": color_grade.snapshot(), "grade_values": color_grade.values(), "grade_on_layer": video_layer != null and video_layer.color_scale_bias,
 		"layer_available": _layer_possible(geometry)}
 
-## The image's saved grade, or Original for one never graded.
+## Off: each image keeps its own grade and an ungraded one shows Original. On: an image with no
+## grade of its own shows the last grade the user set.
+var reuse_last_grade := false
+var last_grade := {}
+var _grade_inherited := false
+
+## The image's saved grade; failing that the carried one, or Original.
 func restore_color_grade() -> void:
-	color_grade.restore(grade_memory.lookup(local_uri) if not local_uri.is_empty() else {})
+	var saved: Dictionary = grade_memory.lookup(local_uri) if not local_uri.is_empty() else {}
+	# Any photo adjustment used to store the untouched grade too; that is not a grade of its own.
+	_grade_inherited = reuse_last_grade and not local_uri.is_empty() and not last_grade.is_empty() 		and (saved.is_empty() or saved == ColorGrade.new().snapshot())
+	color_grade.restore(last_grade if _grade_inherited else saved)
 	_apply_color_grade()
+
+func set_reuse_last_grade(enabled: bool) -> void:
+	reuse_last_grade = enabled
+	var carried := _grade_inherited
+	last_grade = color_grade.snapshot() if enabled and not local_uri.is_empty() else {}
+	_grade_inherited = false
+	# Switched off on an image wearing the carried grade: it goes back to its own.
+	if not enabled and carried: restore_color_grade()
+	changed.emit()
 
 func _apply_color_grade() -> void:
 	for target in [material, _detail_material]: color_grade.apply(target)
@@ -2936,12 +2958,18 @@ func adjust_color_grade(key: String, value: Variant) -> bool:
 		_:
 			if not ColorGrade.DEFAULTS.has(key) or typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(value)): return false
 			color_grade.adjust(key, value)
+	_grade_inherited = false; _grade_edited = true
 	_apply_color_grade()
 	changed.emit()
 	return true
 
+var _grade_edited := false
 func save_color_grade() -> void:
-	if local_uri.is_empty() or not grade_memory.remember(local_uri, color_grade.snapshot()): return
+	# A carried grade stays the carried one: only what the user set on this image is stored for it.
+	if local_uri.is_empty() or _grade_inherited: return
+	if reuse_last_grade and _grade_edited: last_grade = color_grade.snapshot()
+	_grade_edited = false
+	if not grade_memory.remember(local_uri, color_grade.snapshot()): return
 	grade_memory.save()
 
 func can_background() -> bool:

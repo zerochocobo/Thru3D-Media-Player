@@ -179,6 +179,9 @@ func _run() -> void:
 	check(platform.calls.back().operation == "check" and platform.calls.back().target.uri == prefix + replacement, "SMB delete read-back keeps the same literal path")
 	platform.respond(platform.calls.size(), "ready", {"exists":false})
 	check(menu._smb_entries.size() == 1 and menu._smb_entries[0].uri == prefix + neighbor, "SMB delete preserves the similarly named neighbor")
+	# Ticked films can be sent to whole-film subtitles without playing them; folders and discs cannot.
+	var actions: RefCounted = menu.file_actions
+	check(actions.subtitle_film({"kind": "video", "uri": "smb://nas/a.mkv"}) and not actions.subtitle_film({"kind": "video", "uri": "smb://nas/a.ISO"}) and not actions.subtitle_film({"kind": "video", "uri": "usb://d/a.mkv"}) and not actions.subtitle_film({"kind": "image", "uri": "smb://nas/a.jpg"}) and not actions.subtitle_film({"kind": "video", "uri": "smb://nas/d", "container": true}), "only playable films from sources that can be read unattended")
 	menu.queue_free(); await process_frame; platform.free()
 	print("library file actions checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)

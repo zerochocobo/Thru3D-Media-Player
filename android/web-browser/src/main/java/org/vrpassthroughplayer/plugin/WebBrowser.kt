@@ -171,7 +171,6 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         val tencentClicks = mutableMapOf<WebExtension.Port, Long>()
         val miguClicks = mutableMapOf<WebExtension.Port, Long>()
         val cctvClicks = mutableMapOf<WebExtension.Port, Long>()
-        val hongguoClicks = mutableMapOf<WebExtension.Port, Long>()
         val mangoClicks = mutableMapOf<WebExtension.Port, Long>()
         val youkuClicks = mutableMapOf<WebExtension.Port, Long>()
         val niconicoClicks = mutableMapOf<WebExtension.Port, Long>()
@@ -891,7 +890,6 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 tab.navigation++; tab.pauseToken = 0; tab.pauseReports.clear()
                 tab.weiboRequest = 0; tab.weiboSelection = ""; tab.weiboClicks.clear()
                 tab.betaRequest = 0; tab.betaSelection = ""; tab.bilibiliClicks.clear()
-                tab.hongguoClicks.clear()
                 tab.tencentClicks.clear();tab.mangoClicks.clear();tab.miguClicks.clear();tab.cctvClicks.clear();tab.youkuClicks.clear();tab.niconicoClicks.clear();tab.twitchClicks.clear();tab.tiktokClicks.clear();tab.instagramClicks.clear();tab.instagramReturns.clear();tab.tedClicks.clear();tab.redbullClicks.clear();tab.naverClicks.clear();tab.naverReturns.clear();tab.redditClicks.clear();tab.streamableClicks.clear();tab.archiveClicks.clear();tab.odyseeClicks.clear();tab.dailymotionClicks.clear();tab.iqiyiClicks.clear();tab.douyinClicks.clear()
                 tab.media.clear(); tab.mediaTrace.clear(); tab.sources.clear(); tab.fullScreen = false; tab.editor = null; tab.editing = false; tab.keyboardVisible = false
                 tab.error = ""; tab.progress = 0; tab.httpStatus = 0
@@ -1215,13 +1213,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                             if (sports != null) captureIdentity += ":sports:" + java.security.MessageDigest.getInstance("SHA-256")
                                 .digest(sports.getString("url").toByteArray()).joinToString("") { "%02x".format(it) }
                             val direct = directFile != null
-                            val hongguoReady = direct && port.sender.isTopLevel && tab.url.startsWith("https://hongguoduanju.com/") &&
-                                item.optString("frame") == tab.url && item.optBoolean("hongguo_ready")
                             if (directFile != null) captureIdentity += ":file:" + java.security.MessageDigest.getInstance("SHA-256")
                                 .digest((item.optString("source") + "\n" + directFile.getString("url")).toByteArray())
                                 .joinToString("") { "%02x".format(it) }
                             safe.put(JSONObject().put("direct_ready", direct).put("width", item.optInt("width").coerceIn(0, 32768))
-                                .put("hongguo_ready", hongguoReady)
                                 .put("sports_kind", if (sportsVod && tencent != null && item.optBoolean("tencent_ready")) "vod" else sports?.getString("kind"))
                                 .put("spatial_file", direct && port.sender.isTopLevel && item.optString("frame") == tab.url && item.optBoolean("spatial_file"))
                                 .put("spatial_playing", direct && port.sender.isTopLevel && item.optString("frame") == tab.url && item.optBoolean("spatial_playing"))
@@ -1321,12 +1316,6 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                                     tab.betaRequest = ++nextBetaRequest; tab.betaSelection = captureIdentity
                                 }
                                 val cctvClick = item.optLong("cctv_request")
-                                val hongguoClick = item.optLong("hongguo_request")
-                                if (hongguoReady && hongguoClick in 1..Int.MAX_VALUE.toLong() && hongguoClick > (tab.hongguoClicks[port] ?: 0) &&
-                                    active && current() === tab && tab.pauseToken == 0L) {
-                                    tab.hongguoClicks[port] = hongguoClick
-                                    tab.betaRequest = ++nextBetaRequest; tab.betaSelection = captureIdentity
-                                }
                                 if (cctv != null && cctvClick > (tab.cctvClicks[port] ?: 0) &&
                                     cctvClick in 1..Int.MAX_VALUE.toLong() && active && current() === tab && tab.pauseToken == 0L) {
                                     tab.cctvClicks[port] = cctvClick
@@ -1460,7 +1449,6 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     override fun onDisconnect(port: WebExtension.Port) {
                         tab.ports.remove(port); tab.media.remove(port); tab.mediaTrace.remove(port); tab.sources.remove(port); tab.pauseReports.remove(port); tab.weiboClicks.remove(port)
                         tab.bilibiliClicks.remove(port)
-                        tab.hongguoClicks.remove(port)
                         tab.tencentClicks.remove(port);tab.mangoClicks.remove(port);tab.miguClicks.remove(port);tab.cctvClicks.remove(port);tab.youkuClicks.remove(port);tab.niconicoClicks.remove(port);tab.twitchClicks.remove(port);tab.tiktokClicks.remove(port);tab.instagramClicks.remove(port);tab.instagramReturns.entries.removeAll{it.value.first===port};tab.tedClicks.remove(port);tab.redbullClicks.remove(port);tab.naverClicks.remove(port);tab.naverReturns.entries.removeAll{it.value.first===port};tab.redditClicks.remove(port);tab.streamableClicks.remove(port);tab.archiveClicks.remove(port);tab.odyseeClicks.remove(port);tab.dailymotionClicks.remove(port);tab.iqiyiClicks.remove(port);tab.douyinClicks.remove(port)
                         updateFullscreen(tab); publish()
                     }

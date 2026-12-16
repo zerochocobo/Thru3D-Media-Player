@@ -91,6 +91,17 @@ static func rectification(packet: Dictionary, max_width: int) -> Dictionary:
 	return {"w":w,"h":h,"fx":f,"fy":f,"cx":(w-1)*.5,"cy":(h-1)*.5,
 		"baseline":delta.length(),"pose":Transform3D(rect,left.origin),"configs":configs}
 
+## Run synchronously on the capture worker only for an accepted keyframe.
+## Double the sampling density with the same rays, never upscale the 512px preview.
+static func _detail_eye(platform: Object, packet: Dictionary, lens: Dictionary) -> Image:
+	var config := lens.duplicate()
+	config.width *= 2
+	config.height *= 2
+	config.f *= 2
+	var pixels: PackedByteArray = platform.toolbox_resample(packet.bytes.slice(packet.start,packet.start+packet.w*packet.h*3),JSON.stringify(config))
+	if pixels.size()!=config.width*config.height*3: return null
+	return Image.create_from_data(config.width,config.height,false,Image.FORMAT_RGB8,pixels)
+
 static func process(platform: Object, packet: Dictionary, head: Transform3D, centre: Basis, scanner: RefCounted, scene: bool, panorama: bool, stereo_sphere: bool = false, focus: Dictionary = {}) -> Dictionary:
 	var offset: int = packet.start
 	var length: int = packet.w*packet.h*3
@@ -98,6 +109,10 @@ static func process(platform: Object, packet: Dictionary, head: Transform3D, cen
 		var left: Dictionary = packet.lenses[0]
 		var lens: Dictionary = left.lens.duplicate()
 		lens.r = _rotation((head.basis*left.pose.basis).inverse()*centre)
+		if not stereo_sphere:
+			# The optical centre also travels when the wearer only turns their head.
+			var eye_m: Vector3 = centre.inverse()*(head*left.pose.origin)
+			lens.eye_m = [eye_m.x,eye_m.y,eye_m.z]
 		if stereo_sphere:
 			if packet.lenses.size() != 2: return {}
 			var right: Dictionary = packet.lenses[1]
@@ -126,6 +141,8 @@ static func process(platform: Object, packet: Dictionary, head: Transform3D, cen
 		frame.pose = head*frame.pose
 		frame.scene = scene
 		if not focus.is_empty(): frame.focus = focus
+		elif not scene and packet.w>=frame.w*2 and packet.h>=frame.h*2:
+			frame.detail_eye = _detail_eye.bind(platform,packet,frame.configs[0])
 		var added: int = scanner.add(frame)
 		var result := {"added":added,"matched_pct":frame.get("matched_pct",0),"too_far":frame.get("too_far",false),
 			"reason":frame.get("reason","")}
@@ -135,6 +152,7 @@ static func process(platform: Object, packet: Dictionary, head: Transform3D, cen
 			result.target = frame.target
 			result.direction = (eye-frame.target).normalized()
 			result.evidence = frame.get("evidence",{})
+		if frame.has("outside_stage"): result.outside_stage = frame.outside_stage
 		if added > 0:
 			result.snapshot = scanner.preview()
 			if not focus.is_empty():

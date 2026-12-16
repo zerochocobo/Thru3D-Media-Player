@@ -45,11 +45,14 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_vrpassthroughplayer_plugin_VoiceCl
         auto job=voice_job(id);Reader a;a.open(e,path,ca,disc==JNI_TRUE,playlist,job.get());
         a.format->probesize=2*1024*1024;a.format->max_analyze_duration=3*AV_TIME_BASE;
         if(avformat_find_stream_info(a.format,nullptr)<0||VoiceJob::interrupt(job.get()))throw std::runtime_error("voice_probe_failed");
-        std::ostringstream json;json<<"{\"paused\":\"yes\",\"duration\":"<<(a.format->duration>0?a.format->duration/double(AV_TIME_BASE):0)<<",\"audio_tracks\":[";
+        // Full precision: a whole-film subtitle task is keyed by this length to the millisecond.
+        std::ostringstream json;json.precision(12);json<<"{\"paused\":\"yes\",\"duration\":"<<(a.format->duration>0?a.format->duration/double(AV_TIME_BASE):0)
+            <<",\"start\":"<<(a.format->start_time==AV_NOPTS_VALUE?0:a.format->start_time/double(AV_TIME_BASE))<<",\"audio_tracks\":[";
         bool first=true;
         for(unsigned i=0;i<a.format->nb_streams;++i){auto* s=a.format->streams[i];if(s->codecpar->codec_type!=AVMEDIA_TYPE_AUDIO)continue;
             if(!first)json<<',';first=false;
-            json<<"{\"id\":"<<i+1<<",\"stream_index\":"<<i<<",\"language\":"<<quoted(tag(s->metadata,"language"))<<",\"title\":"<<quoted(tag(s->metadata,"title"))<<'}';
+            json<<"{\"id\":"<<i+1<<",\"stream_index\":"<<i<<",\"language\":"<<quoted(tag(s->metadata,"language"))<<",\"title\":"<<quoted(tag(s->metadata,"title"))
+                <<",\"default\":"<<((s->disposition&AV_DISPOSITION_DEFAULT)?"true":"false")<<'}';
         }
         json<<"]}";return e->NewStringUTF(json.str().c_str());
     }catch(const std::exception&){narration_error(e,"voice_probe_failed");return nullptr;}

@@ -6,6 +6,7 @@ const ITEMS := [
 	{"kind": "stereo", "icon": "tool_stereo", "title": "Spatial camera", "detail": "Take a 3D photo"},
 	{"kind": "panorama", "icon": "tool_panorama", "title": "Panorama camera", "detail": "2D panoramas · Beta"},
 	{"kind": "doodle", "icon": "tool_doodle", "title": "Spatial drawing", "detail": "Draw in 3D and save a model"},
+	{"kind": "translation", "icon": "globe", "title": "Subtitle translation", "detail": "Whole-film subtitles · your own AI model"},
 ]
 
 static func draw(menu) -> void:

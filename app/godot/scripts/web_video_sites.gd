@@ -41,7 +41,7 @@ const NATIVE_PLAYBACK := ["Bilibili", "YouTube", "Weibo", "Tencent Video", "Mang
 # Foreign badges use an ordinary Featured journey with device playback, seek and return.
 # Verified Chinese playback routes retain their per-site availability checks.
 const BETA_PLAYBACK := ["Bilibili", "Weibo", "Tencent Video", "Mango TV", "Douyin",
-	"iQIYI", "Migu Video", "Hongguo Short Drama", "Tencent Sports",
+	"iQIYI", "Migu Video", "Tencent Sports",
 	"Niconico", "TikTok", "Instagram Reels", "Internet Archive", "TED", "Dailymotion"]
 const BETA_ICON := "play" # Same triangle as the page's Play Beta action.
 # Only Chinese sites retain a URL-only presentation fallback. Foreign Beta

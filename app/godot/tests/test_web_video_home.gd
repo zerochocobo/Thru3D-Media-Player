@@ -57,8 +57,8 @@ func _run() -> void:
 		menu.web_browser.close()
 	check(not Sites.BETA_PLAYBACK.has("CCTV"), "CCTV has no Featured Beta badge")
 	var hongguo: Dictionary = Sites.FEATURED[26]
-	check(I18n.t(hongguo.name) == "红果短剧" and Sites.supports_beta(hongguo) and not Sites.supports_native(hongguo), "Hongguo's device-verified webpage playback earns the Featured Beta badge")
-	check(not Sites.supports_beta_url(hongguo.url), "Hongguo requires the current episode before offering playback")
+	check(I18n.t(hongguo.name) == "红果短剧" and not Sites.supports_beta(hongguo) and not Sites.supports_native(hongguo), "Hongguo stays in Featured without a playback badge")
+	check(not Sites.supports_beta_url(hongguo.url) and not Sites.supports_beta_url(hongguo.url + "player/7716027118269778969"), "Hongguo homepage and episodes do not advertise Beta")
 	menu.web_video.home.action(Home.SITE_BASE + 26)
 	check(menu.web_browser.opened and platform.browser.url == "https://hongguoduanju.com/", "Hongguo card opens the public homepage")
 	menu.web_browser.close()

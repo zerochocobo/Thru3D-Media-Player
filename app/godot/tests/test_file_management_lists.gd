@@ -6,7 +6,14 @@ var failures: Array[String] = []
 
 class Harness extends "res://scripts/main.gd":
 	func _ready() -> void: set_process(false)
+class Idle:
+	func active() -> bool: return false
+class Bar extends "res://scripts/player_menu.gd":
+	func _ready() -> void: pass
 class Reader extends Node3D:
+	var vr_passthrough := Idle.new()
+	var view_camera: Camera3D
+	var loading := false
 	var local_uri := ""
 	var queue: Array[Dictionary] = []
 	var closed := 0
@@ -245,7 +252,22 @@ func _run() -> void:
 	menu.update_pointer("left_hand", origin + Vector3(0, 0.06, 0), direction, true)
 	menu.release_pointer("left_hand", origin, direction, true)
 	check(not menu.file_actions.has_selection(), "Dragging from a checkbox scrolls or cancels without toggling selection")
-	main.free(); menu.queue_free(); await process_frame; platform.free()
+	# A picture's library hangs under the photo bar; closing the picture must not drop the operation.
+	menu.file_actions.reset(); fixture(menu); menu.current_file_provider = func(): return main.photo.local_uri
+	var bar := Bar.new(); main.add_child(bar); main.photo_menu = bar; main.player_menu = bar
+	menu.reparent(bar, false); bar.expanded_library = menu; bar.visible = true; menu.visible = true
+	main.photo_active = true; main.photo.local_uri = "file:///disk/a.mp4"
+	main.photo.queue.assign(menu._local_entries.map(func(entry): return {"uri": entry.uri}))
+	menu.compact = true; menu.refresh(); pick(menu, 1)
+	var doomed := str(menu.file_actions.selected_row().uri); var listed := menu._local_entries.size()
+	platform.before_write = Callable()
+	menu._activate(Actions.DELETE_FILE); menu._activate(Actions.CONFIRM)
+	check(platform.calls.back().operation == "delete" and str(platform.calls.back().target.get("uri", "")) == doomed, "Deleting from a picture's library still sends the chosen file to the platform")
+	await process_frame
+	check(not main.photo_active and menu.get_parent() == main and menu.visible and not menu.compact, "The library leaves the closed picture's bar and stays on show")
+	platform.respond("ready", {"deleted":true})
+	check(menu._local_entries.size() == listed - 1 and menu.status == "File deleted", "The deletion completes after the picture closes")
+	menu.free(); main.free(); await process_frame; platform.free()
 	print("File management lists: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
 	quit(0 if failures.is_empty() else 1)

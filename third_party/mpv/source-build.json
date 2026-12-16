@@ -20,6 +20,7 @@
   "mediacodec_stall_patch_sha256": "bcaad46528971fb17d84ec08cc6fb18a56ca3b646c59873a7143e8f0c5706a63",
   "mediacodec_skip_patch_sha256": "33052a2eed6835349470c797247f033e4b4bd9e7aec7ecf2f37d1942a4c7dde9",
   "mediacodec_framerate_patch_sha256": "006b2961ddce11da668c45918e3378d3cbfbdaad736ff9d5bf97ec2edded1ab0",
+  "mediacodec_mvhevc_patch_sha256": "4edf6afb051ca30a50bbe5d0b29aba62a5382d6ac86d571406a9ed8148152a33",
   "open_http_status_patch_sha256": "2d7f9777ab092f38dc250ed3c735117d26faaaba97149e5dc8fda908a82a89c9",
   "hls_loopback_patch_sha256": "805a2d98dac612a2ab2416a71ccd162f78a040952c06c02fd80436b41464cb10",
   "audio_layout_patch_sha256": "af9a27c12be42c8fe703c722fa53a0c082b172b76e2884229859cdb7861fa52a",
@@ -89,9 +90,9 @@
     },
     {
       "name": "libavcodec.so",
-      "sha256": "d1034f21af98ab6a29f8e7d6685ee9236b4b85811e532541c92acc48912a3a89",
-      "bytes": 12569400,
-      "built_sha256": "2bde87d9bbd0f594302c3637c5bba03a6a328b5f492787a7dbff49320775fc1c",
+      "sha256": "63a8d929beb94c5fee917eb5e79ca8aa78bb2e62ccbf89f9faf24548b7e7019e",
+      "bytes": 12570216,
+      "built_sha256": "d5385785a53539f709cd3dc65b638968d51a9ad570e644e82124dde1e19d82a2",
       "needed": [
         "libswresample.so",
         "libavutil.so",
@@ -179,7 +180,7 @@
     }
   ],
   "host_packages_sha256": "0d42dd4ec021254111a439214a2681bf37ca44ba2af04a9d97af479f2bd1dd33",
-  "build_receipt_sha256": "ae727c0cff16f11b879443c0085f085560c076fae6cf3a8b0a1a8663d2ff4c29",
+  "build_receipt_sha256": "b5038de1a7fe9cf99cdb03c3357f1f810bf777047d27682c7f8cadfbebdcd4a7",
   "meson": "1.11.0",
   "ninja": "1.11.1",
   "mvc_inputs_sha256": {

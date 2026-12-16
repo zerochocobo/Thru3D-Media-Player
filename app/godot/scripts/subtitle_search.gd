@@ -37,7 +37,7 @@ func _send(data: Dictionary) -> void:
 	state.saved = ""
 	if not video.platform.mpv_subtitle_search(state.session, sequence, JSON.stringify(data)):
 		state.busy = ""
-		state.error = "unavailable"
+		state.error = "export_failed" if data.action == "export" else "unavailable"
 	revision += 1
 	state.revision = revision
 
@@ -52,14 +52,15 @@ func request(session: int, data: Dictionary) -> void:
 		state.completed = ""
 		revision += 1
 		state.revision = revision
-	elif state.busy.is_empty() and action in ["titles", "search", "download", "remove", "select"]:
-		if action in ["remove", "select"]:
+	elif state.busy.is_empty() and action in ["titles", "search", "download", "remove", "select", "export"]:
+		if action in ["remove", "select", "export"]:
 			var uri := str(data.get("uri", ""))
 			if not Sources.stored(uri) or not state.files.any(func(row): return row.uri == uri): return
 			if action == "select":
 				video.select_subtitle_uri(uri, false, video.dual_subtitles.editing_secondary)
 				return
-			if video._subtitle_load_request > 0 or in_use(uri): return
+			if action == "remove" and (video._subtitle_load_request > 0 or in_use(uri)): return
+			data = {"action": action, "uri": uri}
 		_send(data)
 	video.changed.emit()
 
@@ -76,8 +77,9 @@ func receive(session: int, result: Dictionary) -> void:
 	state.error = str(result.get("error", ""))
 	state.retry_at = str(result.get("retry_at", ""))
 	state.saved = str(result.get("saved", ""))
+	state.exported = str(result.get("exported", ""))
 	state.ref = str(result.get("ref", ""))
-	for field in ["files", "choice", "hint", "titles", "items"]:
+	for field in ["files", "choice", "hint", "titles", "items", "exports"]:
 		if result.has(field): state[field] = result[field]
 	if result.has("files"):
 		state.ready = true

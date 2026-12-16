@@ -82,6 +82,11 @@ internal object VideoLayerNative {
      * the window's work back while no direction is known. [plugin]: Anime4K's mode, tier and doublings
      * (null: none), over the whole frame in place of the denoising and EASU; its result is kept for
      * [frame] (-1: none), so the frame drawn again does not run the networks again. */
+    /** MV-HEVC probe: the views a decoder image carries (2 from Qualcomm's MV-HEVC decoder), and both
+     * drawn side by side over the whole window. Copy thread. */
+    @JvmStatic external fun viewCount(buffer: android.hardware.HardwareBuffer): Int
+    @JvmStatic external fun blitViews(buffer: android.hardware.HardwareBuffer, width: Int, height: Int,
+                                      outWidth: Int, outHeight: Int, flip: Boolean): Boolean
     @JvmStatic external fun blitBuffer(buffer: android.hardware.HardwareBuffer, width: Int, height: Int, bufferWidth: Int, bufferHeight: Int,
                                        outWidth: Int, outHeight: Int, flip: Boolean, quality: Boolean, sharpen: Float,
                                        window: FloatArray?, grade: FloatArray?, denoiseStep: Float, denoiseTolerance: Float,

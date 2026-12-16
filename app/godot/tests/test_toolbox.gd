@@ -63,6 +63,60 @@ class Device:
 		saved_size = Vector2i(w,h)
 		phase = "saved"
 
+class DetailDevice:
+	var requests: Array[int] = []
+	func toolbox_resample(source: PackedByteArray, cfg: String) -> PackedByteArray:
+		var config: Dictionary = JSON.parse_string(cfg)
+		requests.append(config.width)
+		var pixels := PackedByteArray()
+		pixels.resize(int(config.width)*int(config.height)*3)
+		pixels.fill(source[0])
+		return pixels
+
+class DetailScanner:
+	var source: Image
+	func add(frame: Dictionary) -> int:
+		if frame.has("detail_eye"): source = frame.detail_eye.call()
+		return 0
+
+func _detail_test() -> void:
+	var device := DetailDevice.new()
+	var scanner := DetailScanner.new()
+	var raw := PackedByteArray()
+	raw.resize(1024*1024*6)
+	raw[0] = 91
+	raw[1024*1024*3] = 29
+	var lens := {"w":1024,"h":1024,"fx":718.0,"fy":718.0,"cx":511.5,"cy":511.5}
+	var packet := {"w":1024,"h":1024,"start":0,"bytes":raw,"lenses":[
+		{"lens":lens,"pose":Identity},{"lens":lens,"pose":Transform3D(Basis.IDENTITY,Vector3.RIGHT*.063)}]}
+	Frames.process(device,packet,Identity,Basis.IDENTITY,scanner,false,false)
+	check(device.requests==[512,512,1024],"keep live depth at 512 and use a native detail eye")
+	check(scanner.source!=null and scanner.source.get_size()==Vector2i(1024,1024) and scanner.source.get_data()[0]==91,"detail always comes from the left eye")
+	var photos := preload("res://scripts/toolbox/tool_scan_photos.gd").new()
+	var low := Image.create(512,512,false,Image.FORMAT_RGB8)
+	var depth := PackedFloat32Array()
+	depth.resize(36)
+	depth.fill(.6)
+	var indices := PackedInt32Array([7,8,9,13,15,19,20,21])
+	var grid := Rect2i(12,20,6,6)
+	var fetch := func(): return scanner.source
+	photos.remember(Identity,Vector3.FORWARD,Vector2(180,-180),Vector2(128,128),grid,low,indices,depth,depth,fetch)
+	var view = photos.views[0]
+	check(view.pitch==8 and view.size==Vector2i(5,5) and view.centre==Vector2(58,54),"crop shifts lens by exact cell count")
+	check(view.rgb.get_pixel(16,16).r==0 and view.rgb.get_pixel(8,8).r>0,"missing cells stay unobserved")
+	photos.remember(Transform3D(Basis.IDENTITY,Vector3(.6,0,0)),Vector3.FORWARD,Vector2(180,-180),Vector2(128,128),grid,low,indices,depth,depth)
+	var bytes := photos.pack(Basis.IDENTITY)
+	check(bytes.decode_u32(0)==0x32565354 and bytes.decode_u32(16)==8 and bytes.size()==8+160+25*196+36*52,"mixed detail and ordinary observations")
+	var scan := preload("res://scripts/toolbox/tool_scan.gd")
+	var model := {}
+	var points := PackedFloat32Array()
+	for i in 24:
+		points.append_array(PackedFloat32Array([i*.001,0,0,0,.0001,0,0,.0001,0,.0001,1,0,.4,.5,.6,0]))
+	var cut := AABB(Vector3(-.001,-.1,-.1),Vector3(.0215,.2,.2))
+	check(scan._install_fit(model,points.to_byte_array(),cut) and model.points.size()==21,"split points obey the crop")
+	points[12] = NAN
+	check(not scan._install_fit(model,points.to_byte_array()) and model.points.size()==21,"invalid refinement leaves previous output intact")
+
 func _packet(pair: bool = true, scan: bool = false) -> PackedByteArray:
 	var cfg := {"stereo":pair,"w":256,"h":192,"fx":128,"fy":128,"cx":127.5,"cy":95.5,
 		"q":[0,0,0,1],"t":[-.03,0,0],"right_fx":132,"right_fy":130,"right_cx":125.5,"right_cy":94,
@@ -89,6 +143,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var fake := Device.new()
 	fake.packet = _packet()
+	_detail_test()
 	var frame := Frames.unpack(fake.packet)
 	var rect := Frames.rectification(frame,128)
 	check(rect.w == 128 and rect.h == 96 and rect.fx > 66,"common crop corrects both eyes")
@@ -98,7 +153,13 @@ func _run() -> void:
 	check(Frames.rectification(Frames.unpack(_packet(false)),512).is_empty(),"mono cannot substitute for stereo")
 	check(Frames.process(fake,Frames.unpack(_packet(false)),Identity,Basis.IDENTITY,null,false,true,true).is_empty(),"3D panorama must have both eyes")
 	var side_view := Transform3D(Basis(Vector3.UP,-PI*.5),Vector3.ZERO)
+	var moving := Transform3D(side_view.basis,Vector3(.25,.08,-.2))
+	var centre := Basis(Vector3.UP,.37)
+	Frames.process(fake,frame,moving,centre,null,false,true)
+	var eye: Array = fake.sphere_cfg.eye_m
+	check(Vector3(eye[0],eye[1],eye[2]).is_equal_approx(centre.inverse()*(moving*frame.lenses[0].pose.origin)), "mono uses the optical centre in panorama axes")
 	var sweep := Frames.process(fake,frame,side_view,Basis.IDENTITY,null,false,true,true)
+	check(not fake.sphere_cfg.has("eye_m"),"stereo retains the original baseline")
 	check(sweep.grid.size() == 48*24 and fake.planes == [256*192*6,255,255],"both original RGB planes reach the stitcher in order")
 	check(is_equal_approx(fake.sphere_cfg.yaw,PI*.5) and fake.sphere_cfg.r != fake.sphere_cfg.right.r and fake.sphere_cfg.right.fx == 132,"optical axes independent of sweep heading")
 	var tilted := Transform3D(Basis(Vector3.BACK,.30),Vector3.ZERO)

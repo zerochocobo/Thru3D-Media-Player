@@ -211,6 +211,15 @@ const GRIP_ROTATION_TITLE := "Wrist rotation with Grip"
 const GRIP_ROTATION_TIP := "Hold Grip and twist your wrist to rotate flat 2D photos and videos."
 const SPEED_RESET := 472
 const SLIDER_RESET_BASE := 6000
+## − and + beside a screen placement slider: these plus the slider's own target.
+const NUDGE_DOWN := 600000
+const NUDGE_UP := 800000
+const NUDGE_KEYS := ["screen_distance", "cabin_screen_distance", "screen_scale", "cinema_picture_size"]
+## Held, a nudge button repeats after the delay.
+const NUDGE_DELAY_MS := 400
+const NUDGE_REPEAT_MS := 125
+## {hand, target, next_ms, on}: the nudge button under a held trigger.
+var _nudge: Dictionary = {}
 const GRADE_PAGE_RESET := 441
 const StereoView := preload("res://scripts/stereo_view.gd")
 const VIEWING_EYE := 480
@@ -578,6 +587,8 @@ var _subtitle_status_label: Label3D
 var _subtitle_group_states := {}
 var _subtitle_offset := 0
 var _subtitle_scroll := 0.0
+var _subtitle_first_id := 0
+var _subtitle_browsing := false
 var _subtitle_source := ""
 var _subtitle_ids: Dictionary = {}
 var _subtitle_files_open := false
@@ -848,6 +859,7 @@ func _reset_navigation() -> void:
 	_subtitle_files_open = false
 	_subtitle_offset = 0
 	_subtitle_scroll = 0.0
+	_subtitle_browsing = false
 	section = 0
 	_mode_open = false
 	_volume_open = false
@@ -982,6 +994,7 @@ func _process(_delta: float) -> void:
 
 func _process_menu() -> void:
 	_apply_held_choice()
+	_repeat_nudge()
 	_sync_adjust_clear()
 	_process_capture_hover()
 	if _favorite_notice_until > 0 and Time.get_ticks_msec() >= _favorite_notice_until and not has_pointer_capture():
@@ -1710,6 +1723,19 @@ func _append_subtitle_section(rows: Array, target: int, title: String, icon: Str
 func video_text_subtitle(track: Dictionary) -> bool:
 	return str(track.get("codec", "")) in ["subrip", "ass", "ssa", "webvtt", "mov_text", "text", "sami", "microdvd", "subviewer", "ttml"]
 
+func _subtitle_order(tracks: Array, secondary: bool) -> Array:
+	# Restoration can finish after the picker opens. Freeze the order once the user
+	# starts browsing so a late track or a click cannot move the row under the ray.
+	if not _subtitle_browsing:
+		_subtitle_first_id = 0 if _state.get("listening_enabled", false) else int(_state.get("secondary_subtitle_track" if secondary else "subtitle_track", 0))
+	var order := range(tracks.size())
+	if _subtitle_first_id > 0:
+		var first := tracks.find_custom(func(track): return track.get("id") == _subtitle_first_id)
+		if first > 0:
+			order.remove_at(first)
+			order.push_front(first)
+	return order
+
 func _draw_subtitles() -> void:
 	if clone_panel.opened:
 		clone_panel.draw()
@@ -1718,9 +1744,13 @@ func _draw_subtitles() -> void:
 	var dual: bool = _state.get("dual_subtitles_enabled", false)
 	var secondary: bool = dual and _state.get("subtitle_edit_secondary", false)
 	var tracks := _subtitle_list()
+	var order := _subtitle_order(tracks, secondary)
 	if not search_panel.focused.is_empty():
-		for i in tracks.size():
-			if tracks[i].get("source_uri") == search_panel.focused: _subtitle_offset = i
+		for i in order.size():
+			if tracks[order[i]].get("source_uri") == search_panel.focused:
+				_subtitle_offset = i
+				_subtitle_browsing = true
+				break
 		search_panel.focused = ""
 	_subtitle_offset = clampi(_subtitle_offset, 0, maxi(0, tracks.size() - SUBTITLE_ROWS))
 	var groups := _subtitle_groups()
@@ -1782,7 +1812,8 @@ func _draw_subtitles() -> void:
 	if not listening_only:
 		_subtitle_row(SUBTITLE_ROW, 0, I18n.t("Off"), y)
 		y -= SUBTITLE_MAIN_PITCH
-	for index in range(_subtitle_offset, mini(tracks.size(), _subtitle_offset + SUBTITLE_ROWS)):
+	for i in range(_subtitle_offset, mini(tracks.size(), _subtitle_offset + SUBTITLE_ROWS)):
+		var index: int = order[i]
 		var track: Dictionary = tracks[index]
 		var pending := not track.has("id")
 		_subtitle_row(SUBTITLE_ROW + index + 1, track.source_uri if pending else int(track.id), _subtitle_label(track), y)
@@ -1868,7 +1899,7 @@ func _update_subtitle_status() -> void:
 		label.modulate = ACCENT if on else MUTED
 
 func _subtitle_detail_row_height(row: Dictionary) -> float:
-	if row.get("search", false): return 0.59
+	if row.get("search", false): return 0.71 if search_panel.page == "files" else 0.59
 	if row.get("listening_detail", false): return 0.10
 	if not row.has("field"): return SUBTITLE_SETTING_PITCH
 	# The feature switch sits in the column heading; only its language picker takes a row.
@@ -2097,6 +2128,7 @@ func stick_scroll_horizontal(x: float, delta: float) -> void:
 func _scroll_subtitles(rows: int) -> void:
 	var offset := clampi(_subtitle_offset + rows, 0, maxi(0, _subtitle_list().size() - SUBTITLE_ROWS))
 	if offset != _subtitle_offset:
+		_subtitle_browsing = true
 		_subtitle_offset = offset
 		refresh()
 
@@ -2458,6 +2490,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	var clone_row: bool = clone_panel.opened and not hit.is_empty() and clone_panel.actions.get(int(hit.target), {}).get("operation", "") in ["caption", "original", "clone", "save_name", "use", "preview", "rename_name"]
 	if not hit.is_empty() and hit.get("enabled", false) and (clone_row or _audio_ids.has(int(hit.target)) or disc_titles.has_row(int(hit.target)) or _subtitle_ids.has(int(hit.target)) or _subtitle_file_ids.has(int(hit.target))):
 		var kind := "clone" if clone_row else ("audio" if _audio_ids.has(int(hit.target)) else ("disc" if disc_titles.has_row(int(hit.target)) else ("files" if _subtitle_file_ids.has(int(hit.target)) else "subtitle")))
+		if kind == "subtitle": _subtitle_browsing = true
 		_track_drag = {"hand": hand, "target": int(hit.target), "plane": control_plane(int(hit.target)), "point": control_point(hit), "kind": kind,
 			"offset": clone_panel.offset if kind == "clone" else (_audio_offset if kind == "audio" else (disc_titles.offset if kind == "disc" else (_subtitle_files_offset if kind == "files" else _subtitle_offset))), "moved": false, "source": str(_state.get("source_uri", ""))}
 		return true
@@ -2468,6 +2501,11 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 		_seek_hand = hand
 		_seek_start = _seek_at(_input_point(hit).x)
 		_seek_preview = _seek_start
+		return true
+	if not hit.is_empty() and hit.get("enabled", false) and not _nudge_row(int(hit.target)).is_empty():
+		_end_nudge()
+		_nudge = {"hand": hand, "target": int(hit.target), "next_ms": Time.get_ticks_msec() + NUDGE_DELAY_MS, "on": true}
+		_nudge_slider(int(hit.target))
 		return true
 	if not hit.is_empty() and hit.get("enabled", false) and _adjust_rows.has(int(hit.target)):
 		if not _adjust_hand.is_empty() and _adjust_hand != hand: return false
@@ -2508,6 +2546,7 @@ func cancel_for_hand_lock(hand: String) -> void:
 		_restore_after_adjustment()
 	if _choice_hold.get("hand", "") == hand:
 		_choice_hold.clear(); _restore_after_adjustment()
+	if _nudge.get("hand", "") == hand: _nudge.clear()
 	if _depth_hand == hand: _depth_hand = ""; _restore_after_adjustment()
 	cancel_pointer(hand)
 
@@ -2557,6 +2596,8 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 			if _seek_card_possible(): _refresh_status(); _refresh_seek_card()
 	_track_seek_hover(hand, origin, direction, tracked)
 	if hand == _volume_hand and (not visible or not tracked): _volume_hand = ""
+	# A held − or + repeats only while the ray stays on it.
+	if hand == _nudge.get("hand", ""): _nudge["on"] = tracked and visible and int(ray_hit(origin, direction).get("target", NONE)) == int(_nudge.target)
 	if hand == _adjust_hand:
 		if not visible or not tracked:
 			_finish_adjustment()
@@ -2581,6 +2622,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 
 func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _tracked: bool) -> void:
 	_release_footer(hand, _origin, _direction, _tracked)
+	if _nudge.get("hand", "") == hand: _end_nudge()
 	if _choice_hold.get("hand", "") == hand:
 		_choice_hold.clear(); _sync_adjust_clear()
 	if _track_drag.get("hand") == hand:
@@ -3276,7 +3318,7 @@ func _settings_key() -> String:
 		_state.get("immersive_adjustment_gauges", true), _state.get("immersive_alignment_hand", "right_hand"), _state.get("space_lock", false), _state.get("video_auto_3d", false),
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
 		_state.get("grip_rotation", false),
-		_state.get("cottage_film_limits", {}), _state.get("cabin_distance_range", Vector3.ZERO), _state.get("screen_scene_picture", true), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
+		_state.get("cottage_film_limits", {}), _state.get("cabin_distance_range", Vector3.ZERO), _state.get("screen_scene_free", false), _state.get("screen_scene_picture", true), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
 		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false),
 		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("usb_reconnect_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _depth_expanded,
 		_state.get("picture_quality", false), _state.get("picture_quality_available", false), _state.get("picture_quality_supported", false),
@@ -3667,6 +3709,7 @@ func _activate(target: int) -> void:
 		if not _enabled("subtitles"): return
 		_subtitle_open = not _subtitle_open
 		_set_subtitle_detail(_default_subtitle_detail() if _subtitle_open else "")
+		_subtitle_browsing = false
 		_subtitle_offset = 0
 		_subtitle_files_open = false; _subtitle_files_offset = 0
 		_subtitle_scroll = 0.0
@@ -3685,11 +3728,12 @@ func _activate(target: int) -> void:
 			choices.reset()
 			refresh()
 			return
-		if target == SUBTITLE_DUAL:
-			setting_requested.emit("dual_subtitles", not bool(_state.get("dual_subtitles_enabled", false))); refresh(); return
-		if target in [SUBTITLE_PRIMARY, SUBTITLE_SECONDARY]:
+		if target in [SUBTITLE_DUAL, SUBTITLE_PRIMARY, SUBTITLE_SECONDARY]:
 			choices.reset(); _subtitle_offset = 0; _subtitle_scroll = 0.0
-			setting_requested.emit("subtitle_edit_secondary", target == SUBTITLE_SECONDARY); refresh(); return
+			_subtitle_browsing = false
+			if target == SUBTITLE_DUAL: setting_requested.emit("dual_subtitles", not bool(_state.get("dual_subtitles_enabled", false)))
+			else: setting_requested.emit("subtitle_edit_secondary", target == SUBTITLE_SECONDARY)
+			refresh(); return
 		if target == SUBTITLE_AUTO:
 			setting_requested.emit("subtitle_auto_load", not bool(_state.get("subtitle_auto_load", true)))
 			refresh()
@@ -3719,6 +3763,7 @@ func _activate(target: int) -> void:
 			_scroll_subtitles(-SUBTITLE_ROWS if target == SUBTITLE_UP else SUBTITLE_ROWS)
 			return
 		if _subtitle_ids.has(target):
+			_subtitle_browsing = true
 			if _subtitle_ids[target] is String: search_panel.send({"action": "select", "uri": _subtitle_ids[target]})
 			elif _state.get("subtitle_edit_secondary", false): secondary_subtitle_requested.emit(int(_subtitle_ids[target]))
 			else: subtitle_requested.emit(int(_subtitle_ids[target]))
@@ -4245,6 +4290,11 @@ func _flat_screen_groups() -> Dictionary:
 			"preview": ["Screen distance", "Upright screen"],
 			"height": 3 * SCREEN_ROW + 0.035 + (0.20 if upright else 0.0) + (SCREEN_ROW if spatial_fov else 0.0),
 			"draw": _draw_screen_placement.bind(upright, spatial_fov)}
+	elif fixed and _state.get("screen_scene_free", false):
+		var distances: Vector2 = _state.free_screen_range
+		var sizes: Vector2 = _state.free_screen_size
+		groups[SCREEN_PLACEMENT_GROUP] = {"title":"Position & size", "icon":"expand", "preview":["Screen distance","Screen size"],
+			"height":2 * SCREEN_ROW, "draw":_draw_bounded_placement.bind({"near":distances.x,"far":distances.y,"minimum":sizes.x,"maximum":sizes.y})}
 	elif fixed:
 		# In a cinema only the picture inside the wall scales. The beach resizes the wall itself.
 		var picture: bool = _state.get("screen_scene_picture", true)
@@ -4256,7 +4306,7 @@ func _flat_screen_groups() -> Dictionary:
 				"preview": preview if preview.size() > 1 else [], "height": preview.size() * SCREEN_ROW, "draw": _draw_scene_placement.bind(picture, cabin)}
 	else:
 		groups[SCREEN_PLACEMENT_GROUP] = {"title": "Position & size", "icon": "expand", "preview": ["Screen distance", "Screen size"],
-			"height": 2 * SCREEN_ROW, "draw": _draw_cottage_placement.bind(limits)}
+			"height": 2 * SCREEN_ROW, "draw": _draw_bounded_placement.bind(limits)}
 
 	var curve := free_screen or (fixed and bool(_state.get("screen_scene_curve", true)))
 	var modes := free_screen and not upright and bool(_state.get("screen_curve_modes_available", false))
@@ -4279,7 +4329,7 @@ func _flat_screen_groups() -> Dictionary:
 			"height": 2 * SCREEN_ROW, "draw": _draw_screen_recenter}
 	return groups
 
-func _draw_cottage_placement(y: float, limits: Dictionary) -> void:
+func _draw_bounded_placement(y: float, limits: Dictionary) -> void:
 	_adjustment_row(450, "screen_distance", "Screen distance", Vector3(limits.near, limits.far, 0.1), y)
 	_adjustment_row(451, "screen_scale", "Screen size", Vector3(limits.minimum, maxf(limits.minimum + 0.01, limits.maximum), 5), y - SCREEN_ROW)
 
@@ -4607,6 +4657,11 @@ const SLIDER_WIDTH := 0.40
 
 func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: float, geometry: Dictionary = {}) -> void:
 	var g := geometry if not geometry.is_empty() else _slider_geometry()
+	# The log track is too coarse for exact placement, so it gives up both ends to − and +.
+	var nudge := _adjustment == "screen" and key in NUDGE_KEYS and geometry.is_empty() and not editing_picture()
+	if nudge:
+		g = g.duplicate()
+		g.left += 0.065; g.width -= 0.13; g.hit = 0.02
 	var heading_text := _fit_title(I18n.t(title), "", 0.18, g.title_size) if editing_picture() else I18n.t(title)
 	var heading := _label(heading_text, Vector3(g.title_x, y, 0.004), g.title_size)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -4639,6 +4694,43 @@ func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: 
 		reset["reset_slider"] = target
 		reset["reset_value"] = float(default_value)
 		_adjust_rows[target]["reset"] = reset
+	if nudge:
+		var ends: Array[Dictionary] = []
+		for up in [false, true]:
+			_glyph((NUDGE_UP if up else NUDGE_DOWN) + target, "plus" if up else "minus", Vector2(left + width + 0.04 if up else left - 0.04, y), 0.045, _adjust_rows[target].button.enabled)
+			_buttons.back().base_color = TILE
+			ends.append(_buttons.back())
+		_adjust_rows[target]["nudges"] = ends
+
+## The slider row a − or + button belongs to.
+func _nudge_row(target: int) -> Dictionary:
+	for base in [NUDGE_UP, NUDGE_DOWN]:
+		if target >= base and _adjust_rows.has(target - base) and _adjust_rows[target - base].has("nudges"): return _adjust_rows[target - base]
+	return {}
+
+func _nudge_slider(target: int) -> bool:
+	var row := _nudge_row(target)
+	if row.is_empty(): return false
+	var current := float(row.get("value", row.span.x))
+	var value := ScreenPresets.nudged(current, target >= NUDGE_UP, row.span, row.key in ["screen_distance", "cabin_screen_distance"])
+	if is_equal_approx(value, current): return false
+	adjustment_requested.emit(row.key, value)
+	refresh_values()
+	return true
+
+func _repeat_nudge() -> void:
+	if _nudge.is_empty(): return
+	if not visible or not pointer_held.is_valid() or not pointer_held.call(_nudge.hand):
+		_end_nudge(); return
+	var now := Time.get_ticks_msec()
+	if not _nudge.get("on", true) or now < int(_nudge.next_ms): return
+	_nudge.next_ms = now + NUDGE_REPEAT_MS
+	_nudge_slider(int(_nudge.target))
+
+func _end_nudge() -> void:
+	if _nudge.is_empty(): return
+	_nudge.clear()
+	adjustment_committed.emit()
 
 ## A grade value the compositor layer cannot carry: gamma and saturation, or any grade when the
 ## runtime lacks colour scale/bias.
@@ -4694,6 +4786,10 @@ func _grade_page_needs_reset() -> bool:
 
 func _refresh_slider_resets() -> void:
 	for row in _adjust_rows.values():
+		var ends: Array = row.get("nudges", [])
+		for index in ends.size():
+			var at := float(row.get("value", row.span.x))
+			_set_button_enabled(ends[index], row.button.enabled and (at < row.span.y - 0.0001 if index == 1 else at > row.span.x + 0.0001))
 		if not row.has("reset"): continue
 		var button: Dictionary = row.reset
 		button.enabled = row.button.enabled and not is_equal_approx(float(row.get("value", button.reset_value)), button.reset_value)

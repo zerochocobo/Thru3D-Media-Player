@@ -103,7 +103,7 @@ func run() -> void:
 	await direct_file_checks()
 	spatial_play_checks()
 	spatial_cover_checks()
-	hongguo_click_checks()
+	hongguo_web_only_checks()
 	sports_toolbar_checks()
 	video.free(); main.free(); menu.free(); platform.free(); await process_frame
 	await format_checks()
@@ -182,20 +182,20 @@ func direct_file_checks() -> void:
 		if direct: check_transfer_failure("captured_file", {"step": "file_descriptor", "source_kind": "http", "file": 1})
 		else: check_transfer_failure("legacy", {"step": "network_capture", "source_kind": "blob", "hls": 1})
 
-func hongguo_click_checks() -> void:
-	var url := "https://hongguoduanju.com/"
+func hongguo_web_only_checks() -> void:
+	var url := "https://hongguoduanju.com/player/7716027118269778969"
+	# A stale message from the former 360p overlay must not pause a new episode.
+	var before := platform.direct_requests.size()
 	var episode := {"id": "2", "selection": "episode", "direct_ready": true, "hongguo_ready": true, "time": 8.0}
 	platform.browser.merge({"url": url, "active": true, "pause_confirmed": false, "direct_selection": "",
 		"videos": [episode, {"id": "3", "selection": "next", "direct_ready": true}],
 		"beta_request": 200, "beta_selection": "next"}, true)
 	menu.web_browser.open(url); poll()
-	check(not menu.web_browser.handoff, "A preloaded Hongguo file cannot start page Beta")
+	check(not menu.web_browser.beta_available(platform.browser) and not menu.web_browser.handoff, "Hongguo has no toolbar Beta or preload handoff")
 	platform.browser.beta_request = 201; platform.browser.beta_selection = "episode"; poll()
-	check(menu.web_browser.handoff_beta and menu.web_browser.handoff_waiting_pause, "Hongguo page Beta waits for pause")
+	check(not menu.web_browser.handoff and not menu.web_browser.handoff_waiting_pause, "Stale Hongguo Beta click keeps playback in the page")
 	platform.browser.pause_confirmed = true; poll()
-	check(platform.direct_requests.back() == [url, "episode"], "Hongguo opens the clicked episode with another file preloaded")
-	resolve_ready(); menu.web_browser.restore_playback(false, 18000)
-	check(platform.commands.any(func(c): return c.action == "restore_direct" and c.selection == "episode" and c.position_ms == 18000), "Hongguo restores the clicked episode")
+	check(platform.direct_requests.size() == before, "A retired Hongguo Beta click never opens the old direct file")
 	platform.browser.erase("beta_request"); platform.browser.erase("beta_selection")
 
 func sports_toolbar_checks() -> void:

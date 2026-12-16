@@ -1,0 +1,90 @@
+extends SceneTree
+## Desktop preview of Toolbox > Translation service and its log page.
+const Menu := preload("res://scripts/library_menu.gd")
+const I18n := preload("res://scripts/i18n.gd")
+const Service := preload("res://scripts/translation_service.gd")
+
+class Platform extends "res://tests/test_dlna_menu.gd".Platform:
+	func dlna_receiver_enable(_value: bool) -> bool: return true
+	func phone_form_start(_json: String) -> String: return '{"address":"192.168.1.5:8791/ab2c"}'
+	func phone_form_poll() -> String: return '{"state":"waiting"}'
+	func phone_form_stop() -> void: pass
+	func subtitle_tasks_request(_json: String) -> bool: return true
+	func media_local_browse(_path: String) -> int: return 0
+
+func _initialize() -> void: call_deferred("_render")
+
+func _render() -> void:
+	var output := ProjectSettings.globalize_path("res://../../build/translation-settings")
+	DirAccess.make_dir_recursive_absolute(output)
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1600, 1100); viewport.own_world_3d = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var camera := Camera3D.new()
+	camera.fov = 65
+	viewport.add_child(camera)
+	var platform := Platform.new()
+	var menu := Menu.new()
+	camera.add_child(menu); menu.attach_platform(platform); menu.toggle()
+	Service.stats_path = "user://render_translation_stats.json"
+	Service.config = Service.defaults(); Service.platform = platform; Service.keep_text = true
+	Service.apply({"mode": "llm", "style": "variety"}); Service.key = "sk-preview-key-4821"
+	Service.stats = {"since": 1, "engines": {}}; Service.log.clear()
+	for i in 12: Service.count(Service.label(), 8, 700 + i * 40, "", 400, 120, true)
+	Service.count(Service.label(), 0, 0, "refused"); Service.count("Bing", 8, 420, "")
+	Service.record({"use": "live", "service": Service.label(), "chain": Service.label(), "lines": 8, "ms": 812, "context": 6, "pairs": [{"source": "おはようございます", "text": "早上好"}, {"source": "今日はいい天気ですね", "text": "今天天气真好"}]})
+	Service.record({"use": "film", "service": "Bing", "chain": Service.label(), "lines": 8, "ms": 1320, "result": "refused", "pairs": [{"source": "原文", "text": "译文"}]})
+	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX)
+	var errors := 0
+	var state := {"subtitle_task_mode": "translated", "listening_target": "zh-Hans", "listening_source": "ja",
+		"listening_model_available": true, "listening_model": "sensevoice", "listening_model_installed": true, "listening_model_files": true, "listening_model_offered": true, "listening_model_action": "",
+		"subtitle_tasks": {"jobs": [
+		{"id": "a", "title": "深夜食堂 第一集.mkv", "state": "listening", "progress": 62, "speed": 8.5, "uri": "smb://nas/a.mkv", "language": "ja", "target": "zh-Hans"},
+		{"id": "b", "title": "旅行纪录片 京都的秋天 4K HDR.mp4", "state": "complete", "savable": true, "saved": "旅行纪录片.ja.srt", "uri": "file:///sdcard/b.mp4", "language": "ja", "target": "zh-Hans"},
+		{"id": "c", "title": "综艺 第 12 期.mp4", "state": "error", "reason": "source_unavailable", "progress": 18, "uri": "cloud://x/c.mp4", "language": "ja", "target": ""},
+		{"id": "d", "title": "Documentary.mkv", "state": "translating", "translated": 320, "total": 900, "uri": "smb://nas/d.mkv", "language": "en", "target": "zh-Hans"},
+		{"id": "e", "title": "Queued film.mkv", "state": "queued", "progress": 0, "uri": "smb://nas/e.mkv", "language": "ja", "target": "zh-Hans"}]}}
+	var filled: Dictionary = state.subtitle_tasks
+	menu.settings_provider = func(): return {"subtitle_defaults": state}
+	for language in ["zh", "en", "ja"]:
+		I18n.use(language)
+		menu.translation_settings.open()
+		for shot in ["home", "empty", "model", "confirm", "target", "settings", "phone", "log", "file"]:
+			if shot == "home": state.subtitle_tasks = filled
+			if shot == "empty": state.subtitle_tasks = {"jobs": [], "adding": 0}
+			if shot == "model": menu._activate(menu.translation_settings.home.MODEL)
+			if shot == "confirm": state.merge({"listening_model": "moonshine", "listening_model_installed": false, "listening_model_files": false, "listening_model_action": "confirm"}, true)
+			if shot == "target":
+				state.merge({"listening_model": "sensevoice", "listening_model_installed": true, "listening_model_files": true, "listening_model_action": ""}, true)
+				menu.navigate_back(); menu._activate(menu.translation_settings.home.TARGET)
+			if shot == "settings": menu.navigate_back(); menu._activate(menu.translation_settings.home.SERVICE)
+			if shot == "phone": menu._choose(menu.rows.filter(func(r): return r.get("translation_action") == "phone")[0])
+			if shot == "file":
+				menu.navigate_back()
+				menu._choose(menu.rows.filter(func(r): return r.get("translation_action") == "file_page")[0])
+			if shot == "log":
+				menu._choose(menu.rows.filter(func(r): return r.get("translation_action") == "log")[0])
+				menu._choose(menu.rows.filter(func(r): return r.get("translation_log") == 1)[0])
+			menu.refresh()
+			for frame in 3: await RenderingServer.frame_post_draw
+			if viewport.get_texture().get_image().save_png(output.path_join("%s-%s.png" % [shot, language])) != OK: errors += 1
+		# Choosing films: the picker "Add films" opens.
+		menu.navigate_back(); menu.navigate_back()
+		menu._activate(menu.translation_settings.home.ADD)
+		menu._local_stack = [{"id": "/storage/emulated/0/Movies", "title": "Movies"}]
+		menu._local_entries = [{"title": "深夜食堂 第一集.mkv", "uri": "file:///storage/emulated/0/Movies/a.mkv", "size": 1048576000, "modified": 100},
+			{"id": "/storage/emulated/0/Movies/series", "title": "Series", "container": true},
+			{"title": "旅行纪录片.mp4", "uri": "file:///storage/emulated/0/Movies/b.mp4", "size": 30000000, "modified": 200},
+			{"title": "photo.jpg", "uri": "file:///storage/emulated/0/Movies/p.jpg", "size": 3000000, "modified": 300}]
+		menu._rebuild_rows(); menu.refresh()
+		menu._choose(menu.rows.filter(func(r): return str(r.get("uri", "")).ends_with("a.mkv"))[0])
+		for frame in 3: await RenderingServer.frame_post_draw
+		if viewport.get_texture().get_image().save_png(output.path_join("pick-%s.png" % language)) != OK: errors += 1
+		menu._activate(Menu.CLOSE)
+		menu.translation_settings.leave()
+	Service.config = Service.defaults(); Service.key = ""; Service.platform = null; Service.log.clear(); Service.stats = {"since": 0, "engines": {}}
+	menu.free(); platform.free(); viewport.queue_free()
+	await process_frame
+	print("Translation settings previews, errors=", errors)
+	quit(1 if errors else 0)

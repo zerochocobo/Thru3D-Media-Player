@@ -15,6 +15,16 @@ inline PlaybackFailure playback_log_failure(const std::string& prefix, const std
         return {"tls_failed", "reading", "TLS certificate verification failed"};
     if (network && (text.find("timed out") != std::string::npos || text.find("Timeout") != std::string::npos))
         return {"network_timeout", "reading", "Network read timed out"};
+    // An HTTP address cast by a phone failed six times within 2 s each and nothing said why.
+    // stream_curl logs "transfer failed: " and libcurl's own fixed wording for the error.
+    if (prefix == "curl" && text.find("transfer failed") == 0) {
+        const auto says = [&](const char* part) { return text.find(part) != std::string::npos; };
+        if (says("resolve host")) return {"host_not_found", "opening", "Host name not resolved"};
+        if (says("connect to server") || says("onnection refused")) return {"connection_failed", "opening", "Connection refused or unreachable"};
+        if (says("SSL connect error")) return {"tls_failed", "opening", "TLS handshake failed"};
+        if (says("returned nothing") || says("receiving data from the peer") || says("sending data to the peer"))
+            return {"connection_failed", "reading", "Connection closed by the server"};
+    }
     if ((prefix == "vd" || prefix == "cplayer" || prefix.find("vd/") == 0) &&
         (text.find("Error opening decoder") != std::string::npos || text.find("Failed to initialize a video decoder") != std::string::npos))
         return {"decoder_failed", "decoding", "Video decoder could not be started"};

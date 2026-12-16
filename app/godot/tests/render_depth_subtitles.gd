@@ -103,17 +103,23 @@ func run() -> void:
 	video.set_screen_curve(0.0)
 	# A changed cue may not punch through the cinema to reveal the old native image.
 	video.caption.text = "新字幕不能显示旧句\nFresh cue"; video._place_caption(); video._update_layer()
-	check(not video._subtitle_on_layer and below.text.layers == 1 and not below.hole.visible, "New cue falls back until its exact capture is ready")
+	check(not video._subtitle_on_layer and below.text.layers == 1 and not below.hole.visible and not below.faded.visible, "New cue falls back until its exact capture is ready")
 	await frames(); video._update_layer()
 	check(video._subtitle_on_layer and below.hole.visible, "New cue recovers the native layer")
 	layers.runtime_layers = 10; video._update_layer()
-	check(video.video_layer_shown and not video._subtitle_on_layer and below.text.layers == 1 and not below.hole.visible, "Low layer budget retains visible subtitles and all menu reservations")
+	check(video.video_layer_shown and not video._subtitle_on_layer and below.text.layers == 0 and below.faded.visible and not below.hole.visible,
+		"Low layer budget retains high-resolution text and all menu reservations")
+	version = below.canvas.version
+	check(below.canvas.label.font_size == 2 * below.text.font_size and below.faded.material_override.get_shader_parameter("bitmap_subtitle_texture") == below.canvas.viewport.get_texture(),
+		"Opaque below-screen fallback uses the compositor's double-size glyphs")
 	layers.runtime_layers = 16; video._update_layer()
+	check(video._subtitle_on_layer and not below.faded.visible, "Restoring the below-screen layer removes the eye-buffer copy")
 	layers.runtime_image_size = Vector2i(32, 32); video._update_layer(); await frames(); video._update_layer()
-	check(not video._subtitle_on_layer and below.text.layers == 1 and not below.hole.visible, "Small runtime texture limits keep readable fallback")
+	check(not video._subtitle_on_layer and below.text.layers == 0 and not below.hole.visible and below.faded.visible and below.canvas.version == version,
+		"Small runtime texture limits keep the same below-screen capture")
 	layers.runtime_image_size = Vector2i(4096, 4096); video._update_layer(); await frames(); video._update_layer()
 	layers.refuse_show = true; video._update_layer()
-	check(not below.hole.visible and below.text.layers == 1 and not video._subtitle_on_layer, "Rejected submission cannot leave a hole or hide text")
+	check(not below.hole.visible and below.text.layers == 0 and below.faded.visible and not video._subtitle_on_layer, "Rejected submission cannot leave a hole or hide text")
 	layers.refuse_show = false; video._update_layer()
 	copies = host.copies; layers.generation += 1; video._update_layer()
 	check(host.copies > copies and video._subtitle_on_layer, "XR generation changes refresh the screen-down text swapchain")

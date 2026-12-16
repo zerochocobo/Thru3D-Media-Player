@@ -5,7 +5,7 @@ package org.vrpassthroughplayer.plugin
  * Only process-local metadata is retained. */
 internal class CloudPlaybackPages {
     data class Selection(val files: List<CloudFile> = emptyList(), val complete: Boolean = false, val folderId: String = "")
-    class Playback(val path: String, val identity: String, val page: Selection) {
+    class Playback(val path: String, val identity: String, val page: Selection, val video: CloudFile? = null) {
         val cancellation = CloudCancellation()
         private var found: List<CloudFile>? = null
         private var searchAttempts = 0

@@ -389,14 +389,14 @@ static func _complete(samples: PackedFloat32Array, left: Image, right: Image, gr
 ## Store unclipped metric observations, never an RGB camera image.
 func _align_object(points: PackedVector3Array, ids: PackedInt32Array, pose: Transform3D,
 		fx: float, fy: float, cx: float, cy: float, grid: Rect2i, stride: int,
-		photo: Image, measured: PackedFloat32Array) -> PackedByteArray:
+		photo: Image, measured: PackedFloat32Array, detail_eye: Callable = Callable()) -> PackedByteArray:
 	var refined := PackedByteArray()
 	refined.resize(points.size())
 	var inverse := pose.affine_inverse()
 	var depths := PackedFloat32Array()
 	depths.resize(points.size())
 	for i in ids: depths[i] = -(inverse*points[i]).z
-	_photos.remember(_origin*pose,_origin*_target,Vector2(fx,-fy),Vector2(cx,cy),grid,photo,ids,measured,depths)
+	_photos.remember(_origin*pose,_origin*_target,Vector2(fx,-fy),Vector2(cx,cy),grid,photo,ids,measured,depths,detail_eye)
 	var duplicate := false
 	for view in _recent:
 		var previous: Transform3D = view.inverse
@@ -721,6 +721,7 @@ func _add_focus(frame: Dictionary, disparity: PackedFloat32Array, grid: Rect2i,
 
 func add(frame: Dictionary) -> int:
 	frame.erase("evidence")
+	frame.erase("outside_stage")
 	frame.erase("target")
 	var local := frame.has("focus")
 	frame["reason"] = "focus_miss" if local else "few_depth"
@@ -873,6 +874,7 @@ func add(frame: Dictionary) -> int:
 				floor_rgb += Vector3(c.r,c.g,c.b)
 			floor_rgb /= ring.size()
 	var keep := PackedInt32Array()
+	var in_volume := 0
 	for i in sample:
 		var world := positions[i]
 		if not scene:
@@ -881,7 +883,8 @@ func add(frame: Dictionary) -> int:
 				delta.y += clampf(-delta.y,0.0,down)
 				if delta.length_squared()>radius*radius: continue
 			elif not _in_volume(world): continue
-			elif not is_finite(floor_y) and world.y<center.y-radius-down and not _at_base(positions,i,grid.size.x,world.y):
+			in_volume += 1
+			if not first and not is_finite(floor_y) and world.y<center.y-radius-down and not _at_base(positions,i,grid.size.x,world.y):
 				continue
 		# A gap across the lower silhouette can join two object edges
 		# through empty space. Its source pixels show the floor behind
@@ -900,10 +903,14 @@ func add(frame: Dictionary) -> int:
 				if outer: continue
 				if (gap or world.y<=floor_y) and not _at_base(positions,i,grid.size.x,floor_y): continue
 		keep.append(i)
+	var above_support := keep.size()
 	if refined and not scene:
 		keep = _trim_silhouette(keep,positions,photo,grid,stride)
 	if keep.size()<MIN_VALID:
 		frame.reason = "outside"
+		if not scene:
+			# First filter taking this view below the fusion threshold.
+			frame.outside_stage = "volume" if in_volume<MIN_VALID else ("support" if above_support<MIN_VALID else "silhouette")
 		return 0
 	_floor_y = floor_y
 	_floor_rgb = floor_rgb
@@ -937,6 +944,7 @@ func add(frame: Dictionary) -> int:
 	frame.reason = ""
 	if not scene:
 		frame["evidence"] = _evidence(keep,measured_only,positions,grid.size,pose.origin+pose.basis.x*(baseline*.5))
+		frame.evidence.kept = keep.size()
 		if frame.evidence.measured<40 or frame.evidence.area<6: frame.reason = "weak_area"
 	var valid := PackedByteArray()
 	valid.resize(positions.size())
@@ -944,7 +952,7 @@ func add(frame: Dictionary) -> int:
 	var detail := 2 if scene or size.x<w*2 else 4
 	var eye := _origin*pose.origin
 	var overlap := PackedByteArray()
-	if refined and not scene: overlap = _align_object(positions,keep,pose,fx,fy,cx,cy,grid,stride,left,measured_only)
+	if refined and not scene: overlap = _align_object(positions,keep,pose,fx,fy,cx,cy,grid,stride,left,measured_only,frame.get("detail_eye",Callable()))
 	var points := 0
 	_new_from = _positions.size()
 	for i in keep:
@@ -1275,15 +1283,21 @@ func finalize_scan(crop: Variant, platform: Object) -> Dictionary:
 	var started := Time.get_ticks_msec()
 	var model := finish(MAX_VOXELS,crop,true)
 	var views := _photos.views.size()
+	var high_res := 0
+	for view in _photos.views:
+		if view.pitch == 8: high_res += 1
+	var initial := 0 if model.is_empty() else int(model.points.size())
 	var fit := false
 	if views>=2 and not model.is_empty() and platform and not _photos.cancel.try_wait():
 		var size: int = model.points.size()*64
 		var core: PackedByteArray = model.image.get_data().slice(0,size)
 		var result: PackedByteArray = platform.toolbox_scan_refine(core,_photos.pack(_object_export))
-		if result.size()==size: fit = _install_fit(model,result)
+		if result.size()>=size and result.size()<=MAX_VOXELS*64 and result.size()%64==0:
+			fit = _install_fit(model,result,crop)
 	_photos.views.clear()
 	if not model.is_empty():
-		model.fit_stats = {"views":views,"optimized":fit,"ms":Time.get_ticks_msec()-started}
+		model.fit_stats = {"views":views,"detail_views":high_res,"optimized":fit,"fit_version":2 if fit else 0,
+			"initial":initial,"final":model.points.size(),"ms":Time.get_ticks_msec()-started}
 	return model
 
 func cancel_fit() -> void:
@@ -1291,7 +1305,8 @@ func cancel_fit() -> void:
 
 ## Rebuild colours, the renderer's independent sorting positions, and the
 ## grab box together. Discard points contradicted by multiple observations.
-static func _install_fit(model: Dictionary, raw: PackedByteArray) -> bool:
+static func _install_fit(model: Dictionary, raw: PackedByteArray, crop: Variant = null) -> bool:
+	if raw.is_empty() or raw.size()%64 or raw.size()>MAX_VOXELS*64: return false
 	var data := raw.to_float32_array()
 	var points := PackedVector3Array()
 	var bounds := AABB()
@@ -1299,6 +1314,10 @@ static func _install_fit(model: Dictionary, raw: PackedByteArray) -> bool:
 		var p := Vector3(data[i],data[i+1],data[i+2])
 		if not p.is_finite() or not (data[i+10]>0 and data[i+10]<=1): return false
 		if data[i+10]<.01: continue
+		if crop is AABB and not crop.has_point(p): continue
+		if not (data[i+4]>0 and data[i+7]>0 and data[i+9]>0): return false
+		for channel in range(4,16):
+			if not is_finite(data[i+channel]): return false
 		var at := points.size()*16
 		if at!=i:
 			for j in 16: data[at+j] = data[i+j]

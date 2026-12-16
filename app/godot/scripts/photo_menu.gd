@@ -128,6 +128,7 @@ const PHOTO_COLOR := 986070
 const PHOTO_GRADE_PRESET := 986071
 const PHOTO_GRADE_PAGE := 986075
 const PHOTO_GRADE_RESET := 986078
+const PHOTO_GRADE_REUSE := 986081
 const SCENERIES := ["belfast", "morning", "night", "dark", "passthrough", "custom", "global_custom"]
 const SCENERY_NAMES := ["Belfast sunset", "Morning sky", "Milky Way panorama", "Dark background", "Passthrough", "Custom panorama", "Global custom panorama"]
 const LAYOUT_ORDER := [0, 4, 1, 2, 3]
@@ -591,7 +592,7 @@ func _draw_adjustments() -> void:
 ## The video grading page in the photo panel's own frame; values belong to the image on show.
 func _draw_color_grade() -> void:
 	var keys: Array = Grade.PAGES[_grade_page]
-	var height := 0.47 + keys.size() * 0.09
+	var height := 0.555 + keys.size() * 0.09
 	var top := 0.25
 	_set_backdrop(Vector2(1.55, height), Vector2(0, top + 0.07 - height / 2))
 	_button(PHOTO_ADJUST_BACK, "", Vector2(-0.66, top), Vector2(0.09, 0.065), true, "up")
@@ -614,7 +615,11 @@ func _draw_color_grade() -> void:
 	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
 	_button(PHOTO_GRADE_RESET, I18n.t("Reset custom"), Vector2(0.25, bottom), Vector2(0.46, 0.06), enabled)
 	set_label_size(_buttons.back().node.get_child(0), TEXT_BODY)
-	_place_device_status(Vector2(0, bottom - 0.11))
+	var carried: bool = _state.get("reuse_last_grade", false)
+	var carry := _label(I18n.t("Reuse last picture settings"), Vector3(0.36, bottom - 0.085, 0.004), TEXT_BODY)
+	carry.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_button(PHOTO_GRADE_REUSE, "", Vector2(0.435, bottom - 0.085), Vector2(0.09, 0.065), true, "check" if carried else "checkbox", carried)
+	_place_device_status(Vector2(0, bottom - 0.195))
 	_refresh_adjustments()
 
 func _grade_target_ready() -> bool:
@@ -625,6 +630,8 @@ func _activate_color_grade(target: int) -> void:
 	if target == CLOSE: dismiss(); return
 	if target == PHOTO_ADJUST_BACK: _adjustment = ""
 	elif target >= PHOTO_GRADE_PAGE and target < PHOTO_GRADE_PAGE + 3: _grade_page = target - PHOTO_GRADE_PAGE
+	elif target == PHOTO_GRADE_REUSE:
+		adjustment_requested.emit("reuse_last_grade", not _state.get("reuse_last_grade", false)); adjustment_committed.emit()
 	elif not _grade_target_ready(): return
 	elif target >= PHOTO_GRADE_PRESET and target < PHOTO_GRADE_PRESET + Grade.PRESETS.size():
 		adjustment_requested.emit("grade_preset", Grade.PRESETS[target - PHOTO_GRADE_PRESET]); adjustment_committed.emit()

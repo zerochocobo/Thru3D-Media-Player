@@ -411,7 +411,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         sources::releaseMediaStream, sources::sidecarSubtitles, sources::streamProgress, sources::streamFailure,
         sources::subtitleFiles, sources::openSubtitleFile, sources::subtitleIdentity, sources::enableInterleaveCache,
         sources::finishIsoPreflight, sources::voiceReference, sources::openSubtitleUri, sources::playbackView, sources::prepareListening, sources::retainListeningAudio, sources::listeningInput,
-        webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState)
+        webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState, sources::subtitleTarget)
     private val backgroundAudio = BackgroundAudioImport({ activity?.applicationContext }, sources::audioDownload, sources::releasePhotoStream) { id, json ->
         if (!closed.get()) emitSignal("background_audio_imported", id, json)
     }
@@ -929,6 +929,20 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun network_proxy_save(json: String): String =
         if (closed.get()) """{"error":"save"}""" else NetworkProxy.save(json)
     @UsedByGodot fun network_proxy_test(json: String): Int = if (closed.get()) 0 else proxyTest.begin(json)
+    /** "host:port" of the saved proxy route [scope] (browser or playback) for [url], or empty to connect directly. */
+    @UsedByGodot fun translation_proxy_for(scope: String, url: String): String =
+        (if (scope == "browser") NetworkProxy.browser else NetworkProxy.playback).let { policy ->
+            if (policy.proxyUrlFor(url).isEmpty()) "" else (if (':' in policy.host) "[${policy.host}]" else policy.host) + ":" + policy.port
+        }
+    @UsedByGodot fun translation_key_load(): String = activity?.let { TranslationSecret.load(it.applicationContext) } ?: ""
+    @UsedByGodot fun translation_key_save(value: String): Boolean =
+        !closed.get() && activity?.let { TranslationSecret.save(it.applicationContext, value) } == true
+    private val phoneForm = PhoneForm()
+    /** A page on this headset's Wi-Fi address for typing settings on a phone; see [PhoneForm]. */
+    @UsedByGodot fun phone_form_start(json: String): String =
+        if (closed.get()) """{"error":"closed"}""" else runCatching { phoneForm.start(JSONObject(json)).toString() }.getOrDefault("""{"error":"invalid"}""")
+    @UsedByGodot fun phone_form_poll(): String = phoneForm.poll().toString()
+    @UsedByGodot fun phone_form_stop() { phoneForm.stop() }
     @UsedByGodot fun network_proxy_test_result(id: Int): String = proxyTest.poll(id)
     /** The headset's RAM in MiB (0 if unknown), for the automatic memory mode. */
     @UsedByGodot fun total_memory_mb(): Long = runCatching {
@@ -1110,6 +1124,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** The next open only: the file's frames alternate eyes (frame-sequential 3D). The source pairs
      * them into full side by side, or plays the file as it always did when it cannot. */
     @Volatile private var videoFrameSequential = false
+    /** Per-file memory: this file's video is multi-layer HEVC on the two-view hardware decoder, so a
+     * layer session starts with the layer copy that draws both views. */
+    @UsedByGodot fun set_mpv_multiview(uri: String) { if (!closed.get()) mpv.rememberMultiview(uri) }
     @UsedByGodot fun set_mpv_frame_sequential(enabled: Boolean) { videoFrameSequential = enabled }
     @Volatile private var discTitle = -1
     /** One next open only: the Blu-ray playlist to play; -1 plays the longest title, -2 the disc's HDMV menu. */
@@ -1284,7 +1301,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun listening_ready(id: Int,epoch: Long) {if(!closed.get())mpv.listeningReady(id,epoch)}
     private val listeningTasks by lazy { ListeningTasks({activity?.applicationContext},sources::capturePlayable,
         sources::retainListening,mpv::listeningSharedPath,sources::releaseMediaStream,sources::prepareListening,
-        sources::listeningInput,sources::retainListeningAudio) }
+        sources::listeningInput,sources::retainListeningAudio,sources::subtitleTarget) }
     @UsedByGodot fun listening_model_directory(): String =
         activity?.filesDir?.let { ListeningModels.directory(it).absolutePath }.orEmpty()
     @UsedByGodot fun subtitle_tasks_request(json: String): Boolean = !closed.get() && runCatching {
@@ -1293,6 +1310,13 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
             val spec=mpv.listeningTask(request.getInt("session_id"),request) ?: return@runCatching false
             val app=activity?.applicationContext ?: return@runCatching false
             listeningTasks.enqueue(spec.copy(model=ListeningModels.identity(app,spec.backend,spec.language)))
+        } else if(request.optString("operation")=="enqueue_uri") {
+            // A film that is not open: read its length and audio track without playing it.
+            val app=activity?.applicationContext ?: return@runCatching false
+            listeningTasks.enqueueFile(request,{path->
+                val job=VoiceCloneNative.createJob()
+                try{JSONObject(VoiceCloneNative.probe(job,path,MpvTlsTrust.forInput(app,path),false,-1))} finally{VoiceCloneNative.cancelJob(job)}
+            },{backend,language->ListeningModels.identity(app,backend,language)})
         } else listeningTasks.command(if(request.optString("operation")=="context")mpv.listeningTaskContext(request) else request)
     }.getOrDefault(false)
     @UsedByGodot fun subtitle_tasks_status(): String = if(closed.get()) "{}" else listeningTasks.status()
@@ -1647,6 +1671,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
 
     private fun close() {
         toolboxCamera.close()
+        phoneForm.stop()
         keyboardDraft.close()
         artworkPlayer.close()
         CrashRecords.cleanExit()

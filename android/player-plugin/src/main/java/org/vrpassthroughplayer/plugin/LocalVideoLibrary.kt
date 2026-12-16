@@ -331,6 +331,26 @@ internal class LocalVideoLibrary(
         })
     }
 
+    fun subtitleTarget(value: String): SubtitleExport.Target? {
+        val uri = Uri.parse(value)
+        if (uri.scheme != "file" || !uri.authority.isNullOrEmpty() || uri.query != null || uri.fragment != null) return null
+        val file = File(uri.path ?: return null)
+        val opened = CopyInput(file, file.length(), file.lastModified())
+        fun folder(): File {
+            val roots = LocalStorageVolumes.roots(host() ?: throw SubtitleExport.Failure("export_source"))
+            if (removable(file)) throw SubtitleExport.Failure("export_read_only")
+            val parent = file.parentFile ?: throw SubtitleExport.Failure("export_source")
+            if (!writable() || !parent.canWrite()) throw SubtitleExport.Failure("export_denied")
+            if (!opened.unchanged() || opened.size < 1) throw SubtitleExport.Failure("export_changed")
+            try { MediaDeletePolicy.local(file, fileRoots(roots), forRename = true) }
+            catch (_: IllegalArgumentException) { throw SubtitleExport.Failure("export_source") }
+            return parent
+        }
+        return SubtitleExport.Target(file.name, { source, stop, expected -> SubtitleExport.replaceLocal(folder(), source, stop, expected) }) {
+            source, stop -> SubtitleExport.writeLocal(folder(), source, stop)
+        }
+    }
+
     fun copyInput(request: JSONObject): CopyInput {
         val uri = Uri.parse(request.getString("uri"))
         require(uri.scheme == "file" && uri.authority.isNullOrEmpty() && uri.query == null && uri.fragment == null)

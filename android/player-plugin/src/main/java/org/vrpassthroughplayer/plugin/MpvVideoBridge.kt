@@ -30,7 +30,7 @@ internal class MpvVideoBridge(
     /** Library URI -> extra M4A tracks beside the video (clone voice); blocks, called on the worker. */
     private val sidecarAudio: (String) -> List<SidecarAudio.Track> = { emptyList() },
     private val releaseNetwork: (String) -> Unit = {},
-    private val sidecarSubtitles: (String, String) -> List<SidecarSubtitles.Track> = { _, _ -> emptyList() },
+    private val sidecarSubtitles: (String, String, (SidecarSubtitles.Track) -> Boolean) -> List<SidecarSubtitles.Track> = { _, _, _ -> emptyList() },
     private val networkProgress: (String) -> TransferMeter.Snapshot? = { null },
     private val networkFailure: (String) -> PlaybackFailure? = { null },
     private val subtitleFiles: (String) -> List<String> = { emptyList() },
@@ -47,6 +47,7 @@ internal class MpvVideoBridge(
     private val awaitBrowserRelease: () -> Boolean = { true },
     private val openAirplay: (String) -> ParcelFileDescriptor? = { null },
     private val networkReadState: (String) -> Map<String, Long> = { emptyMap() },
+    private val subtitleTarget: (String) -> SubtitleExport.Target? = { null },
 ) {
     private val worker = RvmWorkers.video
     private val subtitleWorker = Executors.newSingleThreadExecutor { Thread(it, "QuestSubtitleFiles") }
@@ -181,6 +182,10 @@ internal class MpvVideoBridge(
         /** Where this host's decoder writes for the layer: the GPU copy (Alpha) or the debug hand-off. */
         val frames: LayerFrames? get() = copy ?: fanout
         val debugCopy = BuildConfig.DEBUG && debugProperty("debug.vrpp.layer.copy") == "1"
+        // MV-HEVC: the copy draws both views of a decoder image side by side (LayerCopy.drawViews).
+        /** This source's video is multi-layer HEVC on the headset's two-view hardware decoder (seen on an
+         * earlier open in this process): a layer session draws both views through the layer copy. */
+        val viewProbe = uri in multiviewSources
         val copyFlip = debugProperty("debug.vrpp.layer.copy_flip") != "0"
         val debugFanout = BuildConfig.DEBUG && try {
             Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
@@ -257,6 +262,9 @@ internal class MpvVideoBridge(
         @Volatile var subtitleFileLoad: SubtitleFileLoad? = null
         @Volatile var subtitleMemoryId = ""
         @Volatile var searchClient: SubtitleSearchClient? = null
+        @Volatile var exportTarget: SubtitleExport.Target? = null
+        @Volatile var exportStop: CloudCancellation? = null
+        val exportedNames = ConcurrentHashMap<String, String>()
         val searchRevision = AtomicInteger()
         fun downloadKey() = DownloadedSubtitleStore.videoKey(uri, subtitleMemoryId, discPlaylist)
         @Volatile var audioLeases: List<String> = emptyList()
@@ -565,6 +573,7 @@ internal class MpvVideoBridge(
                 host.markStartup("browser_release_ms")
                 val app = context() ?: error("Activity unavailable")
                 // Keep Host.uri (history, modes and companions) on the shortcut, resolving only the input.
+                dolbyMultiview // once, on this worker: the native source reads the answer
                 val mirror = uri.startsWith("airplayvideo://")
                 val resolved = if (mirror) uri else preparedView?.url ?: resolveNetwork(uri, host.sourceCancellation)
                 val source = Uri.parse(resolved)
@@ -714,7 +723,8 @@ internal class MpvVideoBridge(
                 host.markStartup("audio_sidecars_resolved_ms")
                 host.sidecars = extra.mapNotNull { it.descriptor }
                 host.audioLeases = extra.filter { it.location.startsWith("http://127.0.0.1:") }.map { it.location }
-                val captions = if (deferCloud || mirror) emptyList() else prepareSubtitles(host, sidecarSubtitles(uri, resolved))
+                if (!iso && !mirror) host.exportTarget = runCatching { subtitleTarget(uri) }.getOrNull()
+                val captions = if (deferCloud || mirror) emptyList() else discoverSubtitles(host, resolved)
                 host.subtitleMemoryId = runCatching { subtitleIdentity(uri) }.getOrDefault("")
                 host.markStartup("subtitle_sidecars_resolved_ms")
                 host.subtitleLeases = captions.map { it.location }
@@ -759,7 +769,7 @@ internal class MpvVideoBridge(
                                 // Where the output cap shrinks the picture the copy reports it (scaled_down) and Godot
                                 // turns the mode off for the file: the decoder's own surface shows more than that copy.
                                 val quality = host.quality
-                                if (host.layer && (host.debugCopy || host.alphaLayer || quality)) host.copy = runCatching {
+                                if (host.layer && (host.debugCopy || host.viewProbe || host.alphaLayer || quality)) host.copy = runCatching {
                                     LayerCopy(host.layerSurface!!, surfaceWidth, surfaceHeight, host.copyFlip, holdable = host.alphaLayer,
                                         heldLimit = debugInt("debug.vrpp.layer.held", LayerCopy.HELD_LIMIT).coerceIn(2, LayerCopy.HELD_LIMIT),
                                         // The output resolution setting caps the compositor window as it caps the RGBA frames.
@@ -771,7 +781,7 @@ internal class MpvVideoBridge(
                                         sharpen = if (host.alphaLayer) 0f else debugInt("debug.vrpp.layer.sharpen", 0).coerceIn(0, 100) / 100f,
                                         windowDegrees = debugInt("debug.vrpp.layer.window", 0).coerceIn(0, 180).toFloat(),
                                         budgetMs = debugInt("debug.vrpp.layer.budget", (LayerCopy.DEFAULT_BUDGET_MS * 10).toInt()).coerceIn(10, 200) / 10.0,
-                                        tint = debugInt("debug.vrpp.layer.tint", 0) == 1)
+                                        tint = debugInt("debug.vrpp.layer.tint", 0) == 1, viewProbe = host.viewProbe)
                                         .also { it.keepFrames = host.alphaLayer; it.speed = host.speed }
                                 }.onFailure { android.util.Log.w("QuestPlayer", "Layer copy unavailable", it) }.getOrNull()
                                 if (host.layer && host.copy == null && host.debugFanout) host.fanout = runCatching {
@@ -817,7 +827,7 @@ internal class MpvVideoBridge(
             if (host.closing || stopped) return@execute
             val audio = if (host.audio) runCatching { sidecarAudio(host.uri) }.getOrDefault(emptyList()) else emptyList()
             val captions = if (!host.closing && !stopped) runCatching {
-                prepareSubtitles(host, sidecarSubtitles(host.uri, host.networkLease.orEmpty()))
+                discoverSubtitles(host, host.networkLease.orEmpty())
             }.getOrDefault(emptyList()) else emptyList()
             synchronized(host) {
                 val freshCaptions = captions.filter { !host.subtitleLocations.containsKey(it.title) && host.subtitleFileLoad?.name != it.title }
@@ -1212,6 +1222,20 @@ internal class MpvVideoBridge(
         }
         return true
     }
+    private fun discoverSubtitles(host: Host, resolved: String): List<SidecarSubtitles.Track> {
+        val records = if (host.exportTarget == null) emptyMap() else
+            runCatching { downloads.exports(host.downloadKey()) }.getOrDefault(emptyMap())
+        val tracks = sidecarSubtitles(host.uri, resolved) { track ->
+            val uri = records[track.title]
+            if (uri != null && SubtitleExport.matches(track, uri)) {
+                host.exportedNames[track.title] = uri
+                releaseNetwork(track.location)
+                true
+            } else false
+        }
+        return prepareSubtitles(host, tracks)
+    }
+
     private fun prepareSubtitles(host: Host, tracks: List<SidecarSubtitles.Track>): List<SidecarSubtitles.Track> =
         tracks.mapNotNull { track ->
             try { if (host.closing || stopped) null else host.subtitleText.prepare(track) }
@@ -1293,7 +1317,8 @@ internal class MpvVideoBridge(
         subtitleWorker.execute {
             if (!active(session)) return@execute
             val result = try {
-                JSONObject().put("state", "ready").put("files", JSONArray(subtitleFiles(session.host.uri)))
+                val names = subtitleFiles(session.host.uri).filterNot { session.host.exportedNames.containsKey(it) }
+                JSONObject().put("state", "ready").put("files", JSONArray(names))
             } catch (error: Exception) {
                 JSONObject().put("state", "error").put("error", if (error is SecurityException || error is java.nio.file.AccessDeniedException)
                     "Subtitle folder access denied" else "Unable to list subtitle files")
@@ -1311,13 +1336,33 @@ internal class MpvVideoBridge(
         if (payload.length > 8192 || request <= 0 || host.discPlaylist == -2) return false
         val revision = host.searchRevision.incrementAndGet()
         host.searchClient?.cancel()
+        host.exportStop?.cancel()
         if (payload.isEmpty()) return true
         searchWorker.execute {
             fun current() = active(session) && host.searchRevision.get() == revision
             if (!current()) return@execute
             val result = try {
-                val client = host.searchClient ?: SubtitleSearchClient(downloads).also { host.searchClient = it }
-                client.run(host.downloadKey(), JSONObject(payload), ::current)
+                val input = JSONObject(payload)
+                val key = host.downloadKey()
+                if (input.optString("action") == "export") {
+                    val stop = CloudCancellation("upload", request)
+                    host.exportStop = stop
+                    try {
+                        if (!current()) return@execute
+                        val uri = input.getString("uri")
+                        if (host.uri.startsWith("usb://") || host.uri.startsWith("content://")) {
+                            JSONObject().put("error", "export_read_only")
+                        } else SubtitleExport.run(downloads, key, uri, host.exportTarget, requireNotNull(context()).cacheDir, stop).also {
+                            if (it.has("exported")) host.exportedNames[it.getString("exported")] = uri
+                        }
+                    } finally { host.exportStop = null }
+                } else {
+                    val client = host.searchClient ?: SubtitleSearchClient(downloads).also { host.searchClient = it }
+                    client.run(key, input, ::current).also {
+                        if (input.optString("action") == "remove" && !it.has("error"))
+                            host.exportedNames.values.removeAll { value -> value == input.optString("uri") }
+                    }
+                }
             } catch (_: Exception) { JSONObject().put("error", "unavailable") }
             if (current()) {
                 if (result.has("error")) android.util.Log.w("QuestPlayer", "subtitle_search failed: " + result.optString("error"))
@@ -1776,6 +1821,7 @@ internal class MpvVideoBridge(
         try {
             check(source.getBoolean("source_ticket_valid") && source.getBoolean("producer_fence_ready") && source.getBoolean("owner_context_shared"))
             if (source.optBoolean("spatial_video")) session.spatial = true
+            if (source.optBoolean("multiview")) rememberMultiview(session.host.uri)
             val width = source.getInt("width"); val height = source.getInt("height")
             check(!session.stereo || (if (session.topBottom) height else width) % 2 == 0)
             val eyeWidth = if (session.stereo && !session.topBottom) width / 2 else width
@@ -1985,6 +2031,21 @@ internal class MpvVideoBridge(
     }
     /** Layer frame: an identity only, the picture is already on the compositor's surface. Offered to
      * Godot like a completed pair so its claim/seek/EOF bookkeeping is unchanged. */
+    /** Whether a Dolby Vision decoder lists Profile 20 (MV-HEVC, 0x100000); the native source reads it
+     * from the environment when it first looks for the MV-HEVC decoder. */
+    private val dolbyMultiview: Boolean by lazy {
+        val rows = MultiviewCodecs.rows()
+        val listed = MultiviewCodecs.dolbyMultiview(rows)
+        rows.forEach { runCatching { android.util.Log.i("QuestPlayer", "Multi-view decoder: $it") } }
+        runCatching { android.system.Os.setenv("THRU3D_DOLBY_MULTIVIEW", if (listed) "1" else "0", true) }
+        listed
+    }
+    private val multiviewSources: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    /** Also Godot's per-file memory, before an open: the file went to the two-view decoder in an earlier run. */
+    fun rememberMultiview(uri: String) {
+        if (multiviewSources.size >= 256) multiviewSources.clear()
+        multiviewSources.add(uri)
+    }
     private fun captureLayer(session: Session, source: JSONObject): Boolean {
         val producer = source.getLong("producer_token")
         val epoch = source.getLong("source_epoch")
@@ -1992,6 +2053,17 @@ internal class MpvVideoBridge(
         if (epoch < session.sourceEpoch) { MpvSourceNative.release(session.host.handle, producer); return true }
         session.sourceEpoch = epoch
         val token = ++layerTokens
+        if (source.optBoolean("multiview")) {
+            // The decoder writes two views and the compositor shows the first. Only the layer copy draws
+            // both, and it is made with the session: Godot opens the file again, which now has one.
+            rememberMultiview(session.host.uri)
+            if (session.host.copy == null) source.put("multiview_reopen", true)
+        }
+        if (session.host.copy?.views == 2) {
+            // The surface holds the full-width pair, as a software-decoded spatial video's frame does.
+            session.spatial = true
+            source.put("spatial_video", true).put("width", source.getInt("width") * 2).put("source_width", source.getInt("source_width") * 2)
+        }
         val width = source.getInt("width"); val height = source.getInt("height")
         val pair = source.put("slot_token", token).put("mpv_source_handle", session.host.handle)
             .put("session_id", session.id).put("logical_session_id", session.scope.logicalSessionId).put("generation", session.scope.generation)
@@ -2558,6 +2630,7 @@ internal class MpvVideoBridge(
     /** reason (diagnostics only): "replaced", "closed", "failed" or "shutdown". */
     private fun dispose(session: Session, closeHost: Boolean, reason: String = "closed") {
         if (!session.disposed.compareAndSet(false, true)) return
+        session.host.exportStop?.cancel()
         if (closeHost) {
             session.host.searchClient?.cancel()
             if (session.host.sourcePreparing && session.host.uri.startsWith("cloud://")) session.host.sourceCancellation.mark("cancel_requested")

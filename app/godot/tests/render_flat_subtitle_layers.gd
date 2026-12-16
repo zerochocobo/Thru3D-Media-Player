@@ -20,6 +20,18 @@ func frames(count := 3) -> void:
 		await process_frame
 		await RenderingServer.frame_post_draw
 
+func eye_canvas_visible(video: Node3D) -> bool:
+	return not video._flat_subtitle_on_layer and video.caption.layers == 0 and video._faded_caption != null \
+		and video._faded_caption.is_visible_in_tree() and video._faded_caption.material_override.get_shader_parameter("bitmap_subtitle_texture") == video._flat_subtitle_canvas.viewport.get_texture()
+
+## First-use glyphs are prepared on a worker and may need more than four uncapped frames.
+func wait_for_caption(video: Node3D) -> void:
+	for attempt in 30:
+		if video._flat_subtitle_on_layer or eye_canvas_visible(video): return
+		await frames(1)
+		video._sync_subtitle_surface()
+	check(false, "Timed out waiting for the current subtitle capture")
+
 ## Hinting rounds each size's line height by itself: up to one logical pixel an edge and line.
 func same_layout(captured: AABB, original: AABB, caption: Label3D) -> bool:
 	var slack := 1.0 + caption.text.count("
@@ -72,7 +84,7 @@ func run() -> void:
 	var baseline_bounds: AABB = video.caption.get_aabb()
 	video._update_layer()
 	check(video.caption.layers == 1 and not video._flat_subtitle_on_layer, "Initial capture keeps the original glyphs visible")
-	await frames(4)
+	await wait_for_caption(video)
 	video._update_layer()
 	var canvas: Node = video._flat_subtitle_canvas
 	check(video._flat_subtitle_on_layer and video.caption.layers == 0, "Ready caption is submitted once and removed from the eye buffer")
@@ -121,8 +133,8 @@ func run() -> void:
 	layers.runtime_layers = 12; layers.alpha_blend = true; video.stereo_sbs = true
 	video.alpha_requested = true; video._layer_alpha_allowed = true
 	video._update_layer()
-	check(video.video_layer_shown and layers.shown.size() == Layer.STRIDE * 4 and video.caption.layers == 1
-		and not video._flat_subtitle_on_layer, "Alpha mask has priority over text when the reserved budget is full: shown=%s count=%s layers=%s alpha=%s" % [video.video_layer_shown, layers.shown.size()/Layer.STRIDE, video.caption.layers, video._layer_alpha()])
+	check(video.video_layer_shown and layers.shown.size() == Layer.STRIDE * 4 and eye_canvas_visible(video),
+		"Alpha mask keeps its layer and the eye buffer displays the same capture")
 	video.alpha_requested = false; layers.alpha_blend = false; video.stereo_sbs = false
 	# Keep eight menu/system reservations even with an unusually low runtime limit.
 	layers.runtime_layers = 9
@@ -133,8 +145,8 @@ func run() -> void:
 	check(video._subtitle_layer_extras(origin).is_empty() and not video._flat_subtitle_on_layer, "Insufficient budget never steals menu reservations")
 	layers.runtime_layers = 10
 	video._update_layer()
-	check(video.video_layer_shown and not video._flat_subtitle_on_layer and video.caption.layers == 1
-		and layers.shown.size() == Layer.STRIDE * 2, "Exact stereo budget retains video and original text, no overfull submission")
+	check(video.video_layer_shown and eye_canvas_visible(video)
+		and layers.shown.size() == Layer.STRIDE * 2, "Exact stereo budget retains video and high-resolution text, no overfull submission")
 	layers.runtime_layers = 11; video._update_layer()
 	check(video._flat_subtitle_on_layer and layers.shown.size() == Layer.STRIDE * 3 and layers.reserved_layers == 8, "One free layer restores text while all menu reservations remain")
 	copies = host.copies
@@ -173,11 +185,11 @@ func run() -> void:
 	video._place_caption()
 	video._layer_session = true
 	layers.refuse_show = true; video._update_layer()
-	check(not video._flat_subtitle_on_layer and video.caption.layers == 1, "Rejected submission restores visible eye-buffer caption")
+	check(eye_canvas_visible(video), "Rejected submission restores the same capture in the eye buffer")
 	layers.refuse_show = false
 	video.caption.text = "新的一句，不能继续显示旧字幕"; video._place_caption(); video._update_layer()
-	check(not video._flat_subtitle_on_layer and video.caption.layers == 1, "Changed cue never submits the stale previous text")
-	await frames(4); video._update_layer()
+	check(not video._flat_subtitle_on_layer and video.caption.layers == 1 and not video._faded_caption.visible, "Changed cue never submits the stale previous text")
+	await wait_for_caption(video); video._update_layer()
 	check(video._flat_subtitle_on_layer, "Changed cue becomes an independent layer when ready")
 	layers.generation += 1; video._layer_generation = layers.generation
 	copies = host.copies; video._update_layer()
@@ -197,18 +209,19 @@ func run() -> void:
 			video._place_caption(); await frames(); video._place_caption()
 			var expected_pose: Transform3D = video.caption.global_transform
 			var expected_bounds: AABB = video.caption.get_aabb()
-			video._update_layer(); await frames(4); video._update_layer()
+			video._update_layer(); await wait_for_caption(video); video._update_layer()
 			var actual_bounds: AABB = canvas.label.get_aabb()
 			check(video.caption.global_transform.is_equal_approx(expected_pose), "Size/position controls keep original placement")
 			check(same_layout(actual_bounds, expected_bounds, video.caption), "50/100/200 percent retains the font metrics: %s / %s" % [actual_bounds, expected_bounds])
 	video.subtitle_size = 1.0; video.subtitle_flat_position = 0.0; video._place_caption()
-	video._update_layer(); await frames(4); video._update_layer()
-	layers.runtime_image_size = Vector2i(32, 32); video._update_layer(); await frames(4); video._update_layer()
-	check(not video._flat_subtitle_on_layer and video.caption.layers == 1, "Too-small runtime texture limit leaves the original caption visible")
-	layers.runtime_image_size = Vector2i(4096, 4096); video._update_layer(); await frames(4); video._update_layer()
-	check(video._flat_subtitle_on_layer, "Restored image limit recovers the caption layer")
+	video._update_layer(); await wait_for_caption(video); video._update_layer()
+	revision = canvas.version; copies = host.copies
+	layers.runtime_image_size = Vector2i(32, 32); video._update_layer()
+	check(eye_canvas_visible(video) and canvas.version == revision, "Small runtime image limit does not shrink or invalidate the eye-buffer capture")
+	layers.runtime_image_size = Vector2i(4096, 4096); video._update_layer()
+	check(video._flat_subtitle_on_layer and not video._faded_caption.visible and host.copies == copies, "Restoring the layer reuses its capture without a duplicate")
 	video.caption.position.y += 20.0; video._update_layer()
-	check(not video._flat_subtitle_on_layer and video.caption.layers == 1, "Text outside the video hole cannot disappear behind the scene")
+	check(eye_canvas_visible(video), "Text outside the video hole cannot disappear behind the scene")
 	video._place_caption(); video._update_layer()
 	for style in video.SubtitleStyle.PRESETS:
 		video.subtitle_style = style.value; video._place_caption(); video._update_layer()
@@ -221,9 +234,9 @@ func run() -> void:
 	check(not video._flat_subtitle_on_layer and layers.shown.size() == Layer.STRIDE, "Subtitle off removes the layer immediately")
 	video.caption.visible = true; video._flat_subtitle_layer_version = -1
 	host.refuse_slot = Layer.SUBTITLE_SLOT; video._update_layer()
-	check(video._subtitle_layer_failed and video.caption.layers == 1 and video.video_layer_shown, "Upload failure retains video and readable fallback")
+	check(video._subtitle_layer_failed and eye_canvas_visible(video) and video.video_layer_shown, "Upload failure retains video and the full-resolution capture")
 	host.refuse_slot = -1; video._subtitle_layer_failed = false
-	# Layout and crispness: desktop reconstruction of the submitted quad over a coloured background.
+	await check_passthrough_feather(video, host, layers)
 	await render_comparison(viewport, camera, video)
 	await render_stereo(viewport, camera, video)
 	var menus := Menu.new()
@@ -239,42 +252,76 @@ func run() -> void:
 	print("Flat subtitle layers: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
 
+## Space Pro on the December firmware vetoes the passthrough mask. Reuse the
+## screen-edge test's feather parameters and the subtitle test's mock XR host.
+func check_passthrough_feather(video: Node3D, host: Host, layers: Existing.Layers) -> void:
+	video._layer_alpha_allowed = false
+	layers.alpha_blend = true
+	video._layer_session = false
+	video.set_screen_style(Vector2(0.06, 0.05), true)
+	var edge: Vector4 = video._screen_edge
+	var canvas: Node = video._flat_subtitle_canvas
+	var copies := host.copies
+	for depth in [false, true]:
+		video.depth_requested = depth; video.depth_enabled = depth; video._binding.warped = depth
+		video.caption.text = "透视羽化字幕 %d" % int(depth)
+		video._place_caption(); video._update_layer()
+		check(video.caption.layers == 1 and not video._faded_caption.visible, "Fresh text is visible while the new glyphs are pending")
+		await wait_for_caption(video)
+		var revision: int = canvas.version
+		for frame in 4:
+			video._place_caption(); video._sync_subtitle_surface(); video._update_layer()
+			await frames(1)
+		check(not video.video_layer_shown and video.layer_block_reason() == "feather" and video.material.get_shader_parameter("screen_edge") == edge,
+			"Passthrough feather remains on the video shader")
+		check(eye_canvas_visible(video) and canvas.label.font_size == 80 and canvas.label.text == video.caption.text
+			and not canvas._backdrop_enabled and lost_at_half_size(canvas.viewport.get_texture().get_image()) > 1.5,
+			"Opaque feathered playback uses full-resolution text without a backdrop, depth=%s" % depth)
+		check(canvas.version == revision and host.copies == copies, "Eye-buffer captions reuse pixels without XR uploads")
+	video.caption.visible = false; video._update_layer()
+	check(not video._faded_caption.visible, "Turning off subtitles clears the feathered eye-buffer caption")
+	video.depth_requested = false; video.depth_enabled = false; video._binding.warped = false
+	video.set_screen_style(Vector2.ZERO, true)
+	layers.alpha_blend = false
+
 func render_comparison(viewport: SubViewport, camera: Camera3D, video: Node3D) -> void:
 	video.panel.visible = false
 	camera.position = Vector3.ZERO
 	var background := WorldEnvironment.new(); viewport.add_child(background)
 	background.environment = Environment.new(); background.environment.background_mode = Environment.BG_COLOR
 	background.environment.background_color = Color(0.05, 0.25, 0.5)
-	var quad := MeshInstance3D.new(); quad.mesh = QuadMesh.new(); viewport.add_child(quad)
-	var material := ShaderMaterial.new(); var shader := Shader.new()
-	shader.code = "shader_type spatial; render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never; uniform sampler2D tex: source_color, filter_linear, repeat_disable; void fragment(){vec4 c=texture(tex,UV); ALBEDO=c.a>0.0001?c.rgb/c.a:vec3(0.0); ALPHA=c.a;}"
-	material.shader = shader; quad.material_override = material
 	var canvas: Node = video._flat_subtitle_canvas
 	for text in ["字幕边缘 清晰轮廓", "繁體字幕 複雜筆畫", "日本語 字幕の輪郭", "Subtitle edges 012345", "双语字幕 😀\nSecond line"]:
 		video.caption.text = text; video.caption.visible = true; video._place_caption()
 		video.caption.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 0, -0.8))
 		video.caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		canvas.request(video.caption)
-		await frames(4)
-		check(canvas.request(video.caption), "Capture ready for pixel comparison")
+		video._sync_subtitle_surface()
+		await wait_for_caption(video)
 		var captured: Image = canvas.viewport.get_texture().get_image()
 		check(captured.get_used_rect().has_area(), "Capture contains visible glyphs")
 		captured.save_png(output.path_join("source_%d.png" % samples.size()))
-		quad.mesh.size = canvas.physical_size(video.caption); quad.global_transform = canvas.pose(video.caption)
-		material.set_shader_parameter("tex", canvas.viewport.get_texture())
-		quad.visible = false; video.caption.layers = 1
+		video._fade_flat_caption(false); video.caption.layers = 1
 		await frames(); var before := viewport.get_texture().get_image()
-		quad.visible = true; video.caption.layers = 0
+		video._sync_subtitle_surface()
+		check(eye_canvas_visible(video), "The production eye-buffer quad replaces the original glyphs")
 		await frames(); var after := viewport.get_texture().get_image()
 		before.save_png(output.path_join("before_%d.png" % samples.size()))
 		after.save_png(output.path_join("after_%d.png" % samples.size()))
 		var a := white_stats(before); var b := white_stats(after)
 		check(a.count > 100 and b.count > a.count * 0.9, "Solid white strokes retain contrast: %s / %s" % [a.count, b.count])
+		var region := Rect2i(320, 360, 560, 180)
+		var detail := edges(after.get_region(region)) / maxf(edges(before.get_region(region)), 0.001)
+		check(detail > 1.1, "Eye-buffer strokes retain more edge detail than the original label: %.2f" % detail)
+		if samples.is_empty():
+			var comparison := Image.create_empty(480, 160, false, before.get_format())
+			var crop := Rect2i(360, 410, 480, 80)
+			comparison.blit_rect(before, crop, Vector2i.ZERO)
+			comparison.blit_rect(after, crop, Vector2i(0, 80))
+			comparison.save_png(output.path_join("eye-buffer-comparison.png"))
 		# Thresholded ink centroids change with edge coverage; the layout's box locates the text.
 		check(a.extent.get_center().distance_to(b.extent.get_center()) < 1.0, "Glyph bounds centre remains within one output pixel")
 		check(a.extent.position.distance_to(b.extent.position) < 3.0 and a.extent.size.distance_to(b.extent.size) < 4.0, "Glyph extent and baseline are preserved")
-		samples.append({"text": text, "before": a, "after": b, "texture": canvas.viewport.size})
-	quad.free()
+		samples.append({"text": text, "before": a, "after": b, "edge_ratio": detail, "texture": canvas.viewport.size})
 
 func render_stereo(viewport: SubViewport, camera: Camera3D, video: Node3D) -> void:
 	video._layer_session = false; video._flat_subtitle_on_layer = false; video._subtitle_on_layer = false
@@ -286,7 +333,9 @@ func render_stereo(viewport: SubViewport, camera: Camera3D, video: Node3D) -> vo
 	for percent in [0, 15, 30, 60]:
 		camera.position = Vector3.ZERO
 		video.subtitle_pop_out = percent
-		video._place_caption(); await frames(); video._place_caption(); video._sync_subtitle_surface()
+		video._place_caption(); video._sync_subtitle_surface(); await wait_for_caption(video)
+		video._place_caption(); video._sync_subtitle_surface()
+		check(eye_canvas_visible(video), "Binocular pop-out uses the high-resolution eye-buffer capture")
 		var centers: Array[Vector2] = []
 		for index in 2:
 			camera.position.x = (index - 0.5) * 0.064

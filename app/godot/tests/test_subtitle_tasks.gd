@@ -93,6 +93,26 @@ func run() -> void:
 	var rows := Rows.rows(queue)
 	check(rows.size() == 3 and is_equal_approx(float(rows[1].task_progress), .35), "Queue progress and global controls")
 	check(not rows[1].has("choices") and rows[1].task_actions.any(func(action): return action.operation == "cancel") and rows[1].task_actions.any(func(action): return action.operation == "first"), "Cancel and priority are direct buttons")
+	# A film ticked in the library is queued without playing it; discs and removable drives are not.
+	check(tasks.enqueue_file("smb://nas/films/a.mkv", "a.mkv") and video.platform.commands.back().operation == "enqueue_uri" and video.platform.commands.back().uri == "smb://nas/films/a.mkv" and str(video.platform.commands.back().media).length() == 64 and video.platform.commands.back().network == true, "A library film is queued by address")
+	check(not tasks.enqueue_file("usb://disk/a.mkv", "a.mkv"), "A removable drive's film is not queued this way")
+	check(Rows.rows({"jobs": [], "adding": 2})[1].title == Rows.I18n.t("Reading %d films…") % 2 and Rows.rows({"jobs": [], "adding": 2}).size() == 2, "Films being read are shown")
+	check(Rows.rows({"jobs": [], "add_error": "model_missing"})[1].title == Rows.I18n.t("Download speech model"), "A film that could not be added says why")
+	# Translating a film again forgets what this session remembered of its lines.
+	tasks.translator.cache["k"] = {"text": "旧译文"}; tasks._sent[["ja", "台詞"]] = "旧译文"; tasks._stamp = "old"
+	check(tasks.command({"operation": "retranslate", "id": "job"}) and tasks.translator.cache.is_empty() and tasks._sent.is_empty() and tasks._stamp == "" and video.platform.commands.back().operation == "retranslate", "Translating again starts from nothing remembered")
+	# A finished film offers its text beside the video; the outcome follows the state.
+	var done := job.duplicate(); done.state = "complete"; done.savable = true
+	var finished := Rows.rows({"jobs": [done]})[1]
+	check(finished.task_actions.map(func(action): return action.operation) == ["save", "remove"], "A finished savable task has save and remove")
+	done.saving = true
+	check(not Rows.rows({"jobs": [done]})[1].task_actions.any(func(action): return action.operation == "save") and str(Rows.rows({"jobs": [done]})[1].hint).ends_with(Rows.I18n.t("Saving…")), "No second save while one runs")
+	done.saving = false; done.saved = "film.ja.srt, film.zh-Hans.srt"
+	check(str(Rows.rows({"jobs": [done]})[1].hint).ends_with(Rows.I18n.t("Saved") + " film.ja.srt, film.zh-Hans.srt"), "Saved names are shown")
+	done.saved = ""; done.save_error = "export_read_only"
+	check(str(Rows.rows({"jobs": [done]})[1].hint).ends_with(Rows.I18n.t("This source is read-only")), "A refusal says why")
+	done.savable = false
+	check(not Rows.rows({"jobs": [done]})[1].task_actions.any(func(action): return action.operation == "save"), "Discs and read-only sources offer no save")
 	var library := Library.new(); root.add_child(library); library.set_process(false)
 	library.settings_provider = func(): return {"subtitle_defaults": {"subtitle_tasks": queue}}
 	library.section = library.Section.SETTINGS; library.tab = library.VIDEO_TAB; library.subtitle_queue_open = true

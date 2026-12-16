@@ -24,15 +24,18 @@ internal object SmbFileCopy {
         }
     }
 
+    /** [replace] is the size of a file the caller left under this name: that file alone gives way (SMB2 and later). */
     fun run(context: CIFSContext, host: String, path: String, input: CopyInput,
-            checkActive: () -> Unit, progress: (Int) -> Unit): String {
+            checkActive: () -> Unit, progress: (Int) -> Unit, replace: Long = -1): String {
         require(LocalFileCopy.validPath(path, true) && ('/' in host || path != "/"))
         require(LocalFileCopy.validPath("/" + input.file.name, true))
         val directory = "smb://$host" + path.trimEnd('/') + "/"
         val temporary = "thru3d-" + UUID.randomUUID() + ".part"
         fun child(name: String) = SmbClientPolicy.file(directory + name, context)
+        fun ours(file: org.codelibs.jcifs.smb.impl.SmbFile) =
+            replace > 0 && file.isFile && file.attributes and 0x400 == 0 && file.length() == replace
         checkActive()
-        if (child(input.file.name).use { it.exists() }) return "exists"
+        if (child(input.file.name).use { it.exists() && !ours(it) }) return "exists"
         if (!input.unchanged()) return "changed"
         child(temporary).use { it.createNewFile() }
         var committed = false
@@ -45,11 +48,13 @@ internal object SmbFileCopy {
             child(temporary).use { temp ->
                 check(temp.isFile && temp.length() == input.size)
                 child(input.file.name).use { target ->
-                    if (target.exists()) return "exists"
+                    val taken = target.exists()
+                    if (taken && !ours(target)) return "exists"
                     checkActive()
                     try {
-                        temp.renameTo(target, false)
+                        temp.renameTo(target, taken)
                     } catch (error: Exception) {
+                        if (taken && error.javaClass.simpleName == "SmbUnsupportedOperationException") return "exists"
                         // Some servers fail the final CLOSE on the old path after a successful
                         // rename. Never replay it. Only recover when the temp name is gone and
                         // every byte under the new name matches the still-unchanged source.

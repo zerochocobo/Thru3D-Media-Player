@@ -23,6 +23,7 @@ func _run() -> void:
 	for i in menu.ToolCards.ITEMS.size():
 		var entry: Dictionary = menu.ToolCards.ITEMS[i]
 		targets[entry.kind] = menu.ToolCards.BASE + i
+		if entry.kind == "translation": continue
 		if entry.kind == "doodle":
 			main.video.captures.recording = {"id":"recording"}
 			menu._activate(menu.ToolCards.BASE+i)
@@ -50,7 +51,10 @@ func _run() -> void:
 		if not menu.visible or main.toolbox.visible or main.doodle.active or menu.section != menu.Section.TOOLBOX or main.temporary_passthrough != before:
 			errors += 1
 			push_error("tool exit "+entry.kind)
-	# Keep scan-to-viewer coverage while the scanner card is hidden.
+	# Keep internal scan-to-viewer coverage while the scanner card is hidden.
+	if targets.has("scan"):
+		errors += 1
+		push_error("scanner must not appear in the release toolbox")
 	var fixture := preload("res://tests/test_tool_scan.gd").new()
 	var scanner := preload("res://scripts/toolbox/tool_scan.gd").new()
 	scanner.add(fixture._pair(0,false))
@@ -96,7 +100,7 @@ func _run() -> void:
 				errors += 1
 				push_error("360 FullTB file did not reopen as left-over-right stereo")
 			main.photo.close_image()
-	print("Toolbox main: %d enter/back cycles, model, 3 camera modes and 360 FullTB reopen, %d failures" % [targets.size(), errors])
+	print("Toolbox main: %d enter/back cycles, model, 3 camera modes and 360 FullTB reopen, %d failures" % [targets.size() - 1, errors])
 	main.queue_free()
 	await process_frame
 	quit(1 if errors else 0)

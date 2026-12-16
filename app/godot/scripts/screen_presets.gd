@@ -24,3 +24,22 @@ static func slider_fraction(value: float, span: Vector3) -> float:
 
 static func slider_value(fraction: float, span: Vector3) -> float:
 	return clampf(snappedf(span.x * pow(span.y / span.x, clampf(fraction, 0, 1)), span.z), span.x, span.y)
+
+## Steps of the − and + buttons beside these sliders, as [below this value, step]: about 1–2% of
+## the value on round numbers, where the log slider moves 6% for each hundredth of its length.
+const DISTANCE_STEPS := [[1.0, 0.01], [10.0, 0.05], [INF, 0.5]]
+const SIZE_STEPS := [[200.0, 1.0], [1000.0, 5.0], [INF, 25.0]]
+
+## The next round value above or below; a value between steps lands on the nearest one that way.
+static func nudged(value: float, up: bool, span: Vector3, distance: bool) -> float:
+	var step := 0.0
+	for tier in (DISTANCE_STEPS if distance else SIZE_STEPS):
+		step = tier[1]
+		# Stepping down from a tier's edge takes the finer steps below it.
+		if is_equal_approx(value, tier[0]):
+			if up: continue
+			break
+		if value < tier[0]: break
+	var cells := value / step
+	var next := (floorf(cells + 0.001) + 1.0) * step if up else (ceilf(cells - 0.001) - 1.0) * step
+	return clampf(next, span.x, span.y)

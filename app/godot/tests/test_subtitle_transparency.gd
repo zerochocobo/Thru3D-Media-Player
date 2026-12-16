@@ -110,16 +110,13 @@ func run() -> void:
 			await process_frame
 		if headless:
 			# No frame is drawn: the capture never completes, so the original label stays in use.
-			check(not shown, "Uncaptured transparent caption keeps the original label")
+			check(not shown, "Uncaptured caption keeps the original label")
 			continue
-		check(shown == (value > 0.0), "Eye-buffer caption uses the faded canvas only when transparent")
-		if value > 0.0:
-			var canvas: Node = video._flat_subtitle_canvas
-			check(canvas.label.modulate.a == 1.0 and canvas.label.outline_modulate.a == 1.0, "Flat canvas captures opaque glyphs")
-			check(is_equal_approx(canvas.fade.color.a, 0.5) and canvas.fade.visible, "Flat canvas fades as one layer")
-			check(video._faded_caption.get_parent() == video.caption and video._faded_caption.visible, "Faded caption follows the caption's visibility")
-		else:
-			check(not video._faded_caption.visible, "Opaque captions keep the original label")
+		check(shown, "Both opaque and transparent eye-buffer captions use the canvas")
+		var canvas: Node = video._flat_subtitle_canvas
+		check(canvas.label.modulate.a == 1.0 and canvas.label.outline_modulate.a == 1.0, "Flat canvas captures opaque glyphs")
+		check(is_equal_approx(canvas.fade.color.a, 1.0 - value / 100.0) and canvas.fade.visible == (value > 0.0), "Flat canvas fades as one layer")
+		check(video._faded_caption.get_parent() == video.caption and video._faded_caption.visible, "Eye-buffer caption follows the caption's visibility")
 	video._fade_flat_caption(false)
 	check(not video._faded_caption or not video._faded_caption.visible, "Layer or immersive display hides the faded caption")
 	var bitmap := Bitmap.new(); var material := ShaderMaterial.new(); material.shader = preload("res://shaders/subtitle_surface.gdshader")

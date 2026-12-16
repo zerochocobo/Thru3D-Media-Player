@@ -124,7 +124,7 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
     }
 
     fun copyFile(dest: CopyEndpoint, path: String, source: CopyInput, stop: CloudCancellation,
-                 progress: (Int) -> Unit): String {
+                 progress: (Int) -> Unit, replace: Long = -1): String {
         val (host, pool) = synchronized(this) {
             check(dest.revision == revision)
             val server = server(dest.id)
@@ -133,7 +133,7 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
         return SmbFileCopy.run(pool.get(), host, path, source, {
             stop.checkActive()
             check(dest.revision == revision)
-        }, progress)
+        }, progress, replace)
     }
 
     private fun write(list: List<Server>) {
@@ -403,14 +403,34 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
         }
     }
 
-    fun sidecarSubtitles(uri: String): List<SidecarSubtitles.Track> {
+    fun subtitleTarget(uri: String): SubtitleExport.Target? {
+        val rest = uri.removePrefix("smb://")
+        val dest = copyTargets().singleOrNull { it.id == rest.substringBefore('/') } ?: return null
+        val path = rest.substringAfter('/', "")
+        val parent = "/" + path.substringBeforeLast('/', "")
+        if (!LocalFileCopy.validPath("/$path", true) || (!dest.directShare && parent == "/")) return null
+        fun publish(source: CopyInput, stop: CloudCancellation, replace: Long): String {
+            val server = synchronized(this) {
+                if (dest.revision != revision) throw SubtitleExport.Failure("export_changed")
+                server(dest.id)
+            }
+            stop.checkActive()
+            SmbClientPolicy.file("smb://${server.host}/$path", cifs(server)).use {
+                if (!it.isFile || it.attributes and 0x400 != 0) throw SubtitleExport.Failure("export_changed")
+            }
+            return copyFile(dest, parent, source, stop, {}, replace)
+        }
+        return SubtitleExport.Target(path.substringAfterLast('/'), ::publish) { source, stop -> publish(source, stop, -1) }
+    }
+
+    fun sidecarSubtitles(uri: String, skip: (SidecarSubtitles.Track) -> Boolean): List<SidecarSubtitles.Track> {
         val rest = uri.removePrefix("smb://")
         val server = server(rest.substringBefore('/'))
         val path = rest.substringAfter('/')
         val folder = path.substringBeforeLast('/', "")
         if (folder.isEmpty() && !server.host.contains('/')) return emptyList()
         val directory = "smb://${server.host}/" + if (folder.isEmpty()) "" else "$folder/"
-        return smbSubtitleTracks(path.substringAfterLast('/'), directory, connection(server)) { source, name ->
+        return smbSubtitleTracks(path.substringAfterLast('/'), directory, connection(server), skip) { source, name ->
             streams().publish(source, name)
         }
     }
@@ -631,9 +651,10 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
 }
 
 internal fun smbSubtitleTracks(video: String, directory: String, connection: SmbConnection<CIFSContext>,
+                               skip: (SidecarSubtitles.Track) -> Boolean = { false },
                                publish: (StreamSource, String) -> String): List<SidecarSubtitles.Track> {
     fun url(path: String): String = directory + if (path.isEmpty()) "" else "$path/"
-    return SidecarSubtitles.forDirectoryVideo(video,
+    return SidecarSubtitles.forDirectoryVideo(video, skip = skip,
         list = { path ->
             connection.read { current -> SmbClientPolicy.file(url(path), current).use { it.list().toList() } }
         },

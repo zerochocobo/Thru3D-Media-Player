@@ -176,6 +176,7 @@ func _run() -> void:
 	check(scan.preview().is_empty(), "No preview until a valid match")
 	var start := Time.get_ticks_msec()
 	var n := scan.add(first)
+	check(first.evidence.kept>=first.evidence.measured and first.evidence.measured>0,"Object measurements exclude filled cells")
 	var elapsed := Time.get_ticks_msec()-start
 	check(n>500 and absf(float(first.get("distance",0))-.64)<.01,"Near centre has calibrated metric depth")
 	var model := scan.finish(120000)
@@ -226,6 +227,7 @@ func _run() -> void:
 		stray.pose = Transform3D(Basis.IDENTITY, Vector3(3,0,0))
 		check(scan.add(stray)==0 and scan.finish(300000).points.size()==coarse.points.size(),
 			"Object mode stays locked to the original subject after tracking moves away")
+		check(stray.get("outside_stage")=="volume","Off-subject depth was rejected by the volume, not the base")
 	else: check(false,"No valid object")
 	first.scene = true
 	check(scan.add(first)==0,"Mixing scene and object modes must be rejected")

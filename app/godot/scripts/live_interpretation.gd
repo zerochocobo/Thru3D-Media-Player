@@ -8,6 +8,8 @@ const I18n := preload("res://scripts/i18n.gd")
 const Tasks := preload("res://scripts/subtitle_tasks.gd")
 const CastCapabilities := preload("res://scripts/cast_capabilities.gd")
 const WorkGate := preload("res://scripts/translation_work_gate.gd")
+const Service := preload("res://scripts/translation_service.gd")
+const Settings := preload("res://scripts/translation_settings.gd")
 const SECTION := "live_interpretation"
 const FAILURES := ["listening_error", "unsupported_audio", "source_busy", "source_error", "audio_error"]
 const Model := preload("res://scripts/listening_model.gd")
@@ -31,6 +33,8 @@ var _pack_select := false
 var _cast_language := ""
 var _failed_packs := {}
 var preferred := BUILTIN
+## The SenseVoice download has been put to the viewer once; tools that prefer it ask no more.
+var offered := false
 var _languages := {BUILTIN:"ja"}
 var _action := ""
 var _installed := false
@@ -115,7 +119,8 @@ func model_state() -> Dictionary:
 		"listening_pack_action":_pack_action, "listening_pack_code":_pack_code, "listening_packs":_downloaded,
 		"listening_pack_files":_pack_files, "listening_cast":is_cast_source(),
 		"listening_model_action":_action, "listening_model_error":model.states.get(Model.ID,{}).get("error","") if model else "",
-		"listening_model_installed":_installed, "listening_model_files":_has_files, "listening_model_progress":_progress}
+		"listening_model_installed":_installed, "listening_model_files":_has_files, "listening_model_progress":_progress,
+		"listening_model_offered":offered or _installed or preferred == SENSE}
 
 # Both menus use the same language names as the selector, including before download.
 static func model_hint(id: String) -> String:
@@ -172,6 +177,7 @@ func _model_option(value: String) -> bool:
 	match value:
 		BUILTIN, SENSE:
 			if model.busy(): return false
+			offered = true
 			_refresh_installation()
 			if value == SENSE and not _installed: _action = "confirm"
 			else: _select(value)
@@ -329,6 +335,10 @@ func _poll_pack() -> bool:
 	_pack_select = false
 	return true
 
+## A film being translated again: lines kept in memory must not be stored back as its answer.
+func forget_translations() -> void:
+	translator.reset(true); _stored.clear(); _cache_instance = -1; _poll_at = 0
+
 func _reset_output() -> void:
 	_failure_state = ""; _failure_until = 0
 	translator.reset(true); _stored.clear(); report = {}; _epoch = -1; _payload = ""
@@ -344,6 +354,7 @@ func _init(owner: Node3D) -> void:
 	translator.request_spacing_ms = 2000
 	translator.request_timeout = 4.0 # Bing then Edge stays inside the shortest lookahead
 	translator.cache_limit = 2000
+	translator.llm_allowed = true; translator.use = "live"
 
 func load_settings(settings: ConfigFile) -> void:
 	var old := str(settings.get_value(SECTION, "source", "ja"))
@@ -357,6 +368,7 @@ func load_settings(settings: ConfigFile) -> void:
 	if preferred == SENSE and not _languages.has(SENSE):
 		if supports_language(SENSE, _languages[BUILTIN]): _languages[SENSE] = _languages[BUILTIN]
 		else: preferred = BUILTIN
+	offered = settings.get_value(SECTION, "model_offered", false) == true or preferred == SENSE
 	target = str(settings.get_value(SECTION, "target", ""))
 	if target not in Protocol.LANGUAGES: target = ""
 	var value: Variant = settings.get_value(SECTION, "lead", 12)
@@ -367,6 +379,7 @@ func save(settings: ConfigFile, remember_activation: bool = true) -> void:
 	settings.set_value(SECTION,"source",_languages[BUILTIN])
 	if _languages.has(SENSE): settings.set_value(SECTION,"sense_source",_languages[SENSE])
 	settings.set_value(SECTION,"model",preferred)
+	settings.set_value(SECTION,"model_offered",offered)
 	for key in ["target", "lead"]: settings.set_value(SECTION, key, get(key))
 	if settings.has_section_key(SECTION, "enabled"): settings.erase_section_key(SECTION, "enabled")
 	if remember_activation and not is_cast_source() and memory.remember(_source, {"enabled": enabled}): memory.save()
@@ -587,7 +600,7 @@ func _log_minute(translate: bool) -> void:
 		details.merge({"requests": stats.get("requests", {}), "ok": stats.get("ok", {}),
 			"failures": stats.get("failures", {}), "mismatch": stats.get("mismatch", 0), "preempted": stats.get("preempted", 0),
 			"lines": stats.get("line_ms", []).size(), "shown": due.size(), "shown_translated": due.reduce(func(sum, row): return sum + int(row[0]), 0),
-			"legacy": WorkGate.legacy})
+			"legacy": WorkGate.legacy, "service": Service.diagnostics()})
 	DiagnosticLog.record("live_translation", details)
 
 ## Diagnostic digest of a native listening report: fixed keys and numbers only.
@@ -733,7 +746,7 @@ func status_caption(position: float) -> String:
 			return I18n.t("Translation busy · retrying in %d s, showing original") % ceili(waiting / 1000.0)
 		if translator.failing(): return I18n.t("Some lines untranslated · showing original")
 		var pending: int = translator.pending_count()
-		if pending > 0: return I18n.t("Translating · %d pending") % pending
+		if pending > 0: return I18n.t("Translating · %d pending") % pending + (" · " + Service.label() if Service.ready() else "")
 		if shown == 0: return I18n.t("Some lines untranslated · showing original")
 	return ""
 
@@ -760,7 +773,12 @@ static func rows(state: Dictionary) -> Array:
 		result.append({"title": model_title(state), "field":{"key":"listening_model","value":state.listening_model,"choices":model_choices(state)}})
 	var field := source_field(state)
 	result.append({"title": field.title, "field": field})
-	result.append({"title": "Translation", "field": {"key": "listening_target", "value": state.get("listening_target", ""), "hint": "Recognized text is sent to Microsoft", "choices": [{"value": "", "label": "No translation"}] + Protocol.target_choices()}})
+	result.append({"title": "Translation", "field": {"key": "listening_target", "value": state.get("listening_target", ""), "hint": "Recognized text is sent to your own model" if Service.ready() else "Recognized text is sent to Microsoft", "choices": [{"value": "", "label": "No translation"}] + Protocol.target_choices()}})
+	if Service.ready() and not str(state.get("listening_target", "")).is_empty():
+		var styles := []
+		for id: String in Service.Protocol.STYLE_IDS:
+			if id != "custom" or not str(Service.config.style_custom).is_empty(): styles.append({"value": id, "label": Settings.STYLE_LABELS[id]})
+		result.append({"title": "Style", "field": {"key": "translation_style", "value": Service.config.style, "dropdown": true, "choices": styles}})
 	if not state.get("listening_live_source", false):
 		result.append({"title": "Audio lookahead", "field": {"key": "listening_lead", "value": state.get("listening_lead", 12), "choices": [
 			{"value": 8, "label": "8 s"}, {"value": 12, "label": "12 s"}, {"value": 20, "label": "20 s"}]}})

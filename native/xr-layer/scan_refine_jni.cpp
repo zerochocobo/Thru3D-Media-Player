@@ -21,8 +21,8 @@ Java_org_vrpassthroughplayer_plugin_QuestPlayerPlugin_scanRefine(
     if (!core || !views) return nullptr;
     const jsize bytes = env->GetArrayLength(core);
     const jsize size = env->GetArrayLength(views);
-    if (bytes < stride || bytes > 120000 * stride || bytes % stride != 0 ||
-            size <= 0 || size > 20 * 1024 * 1024) return nullptr;
+    if (bytes < stride || bytes > jsize(scan_refine::max_points)*stride || bytes % stride != 0 ||
+            size <= 0 || size > jsize(scan_refine::max_packet)) return nullptr;
 
     try {
         // Region copies leave the Java heap unpinned throughout the fit.
@@ -30,15 +30,19 @@ Java_org_vrpassthroughplayer_plugin_QuestPlayerPlugin_scanRefine(
         std::unique_ptr<float[]> points(new float[bytes / sizeof(float)]);
         env->GetByteArrayRegion(core, 0, bytes, reinterpret_cast<jbyte*>(points.get()));
         if (env->ExceptionCheck()) return nullptr;
+        std::vector<float> children;
         {
             std::unique_ptr<uint8_t[]> packet(new uint8_t[size]);
             env->GetByteArrayRegion(views, 0, size, reinterpret_cast<jbyte*>(packet.get()));
             if (env->ExceptionCheck()) return nullptr;
-            if (!scan_refine::fit(points.get(), bytes / stride, packet.get(), size, &progress)) return nullptr;
+            if (!scan_refine::fit(points.get(), bytes / stride, packet.get(), size, &progress, &children)) return nullptr;
         }
-        const auto result = env->NewByteArray(bytes);
+        const jsize extra=jsize(children.size()*sizeof(float));
+        const auto result = env->NewByteArray(bytes+extra);
         if (!result) return nullptr;
         env->SetByteArrayRegion(result, 0, bytes, reinterpret_cast<const jbyte*>(points.get()));
+        if (extra && !env->ExceptionCheck())
+            env->SetByteArrayRegion(result, bytes, extra, reinterpret_cast<const jbyte*>(children.data()));
         return env->ExceptionCheck() ? nullptr : result;
     } catch (...) {
         // No C++ exception, including allocation failure, may cross the JNI boundary.

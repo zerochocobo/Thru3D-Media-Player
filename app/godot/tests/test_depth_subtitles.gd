@@ -193,8 +193,15 @@ func run() -> void:
 		"Explicitly selecting below-screen subtitles works after a quarter turn")
 	video.set_subtitle_below_screen(false)
 	video.set_screen_rotation(0.0)
-	check(not below.active and video.caption.layers == 1 and video.caption.global_transform.is_equal_approx(original_pose),
-		"Straighten restores the saved in-screen position immediately")
+	check(not below.active and video.caption.global_transform.is_equal_approx(original_pose),
+		"Straighten restores the saved in-screen position immediately: %s / %s" % [video.caption.global_transform, original_pose])
+	var canvas: Node = video._flat_subtitle_canvas
+	var quad: MeshInstance3D = video._faded_caption
+	if quad and quad.is_visible_in_tree():
+		check(video.caption.layers == 0 and canvas.matches(video.caption) and canvas.label.text == video.caption.text
+			and quad.global_position.is_equal_approx(canvas.pose(video.caption).origin), "Straighten places only the current high-resolution cue")
+	else:
+		check(video.caption.visible and video.caption.layers == 1, "Straighten keeps the current label visible while preparing glyphs")
 	video.set_subtitle_below_screen(true); video.depth_requested = false; poll(video, host)
 	check(below.active and below.text.visible, "Ordinary 2D also uses the opted-in presentation module")
 	video._unbind()

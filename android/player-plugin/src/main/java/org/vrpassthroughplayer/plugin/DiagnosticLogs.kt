@@ -145,6 +145,7 @@ internal object DiagnosticLogs {
         }
         SystemVideoPostProcessing.section().takeIf { it.isNotEmpty() }?.let { append(it).append('\n') }
         append(runCatching { DisplayHdr.section(context) }.getOrDefault("== Display HDR ==\n(unreadable)\n")).append('\n')
+        append(runCatching { MultiviewCodecs.section() }.getOrDefault("== Multi-view decoders ==\n(unreadable)\n")).append('\n')
         append(runCatching { NetworkLink.section(context) }.getOrDefault("== Network link ==\n(unreadable)\n")).append('\n')
         append(redact(CrashRecords.exportSection(context))).append('\n')
         append(redact(otherProcessesSection())).append('\n')

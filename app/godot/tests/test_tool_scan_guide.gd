@@ -68,6 +68,27 @@ func _result(direction: Vector3, evidence: Dictionary = GOOD) -> Dictionary:
 		"evidence":evidence,"snapshot":{"count":120}}
 
 func _quality() -> void:
+	# A small object can fill the direction ring but lose many views
+	# during selection. The warning must clear with better observations.
+	var small := Capture.new()
+	for i in 18:
+		var frame := _result(Vector3.UP if i==0 else _view(i*45),{"measured":64,"kept":80,"area":9,"bottom":true})
+		frame.matched_pct = 7
+		frame.snapshot.sphere_pct = 18
+		if i>=12:
+			frame.added = 0
+			frame.reason = "outside"
+			frame.outside_stage = ["volume","support","silhouette"][i%3]
+		small._accept_scan(frame,i)
+	_check(small.guide.ready and not small.scan_ready,"Weak views prevent a misleading completion tick")
+	_check(small._outside_stages=={"volume":2,"support":2,"silhouette":2},"Record only the first filter to drop below the threshold")
+	_check(small._object_measured==12*64 and small._object_kept==12*80,"Rejected views never inflate retained-cell counts")
+	for i in 13:
+		var better := _result(_view(i*45),BASE)
+		better.matched_pct = 7
+		better.snapshot.sphere_pct = 18
+		small._accept_scan(better,100+i)
+	_check(small.scan_ready,"A small object with reliable recent observations still qualifies")
 	# Two aggregate field examples, followed by the independent thresholds
 	# and the compatibility path for snapshots without a surface estimate.
 	for sample in [[56,7,37,false],[44,8,41,false],[9,11,30,false],[9,12,40,true],[9,5,29,true],[9,5,-1,true]]:
@@ -123,6 +144,7 @@ func _retries() -> void:
 	var miss := _result(_view(270),BASE)
 	miss.added = 0
 	miss.reason = "outside"
+	miss.outside_stage = "private text"
 	capture._accept_scan(miss,400)
 	_check(g.count==7 and g.current==6 and not g.ready and capture.poor_match,"A failed shot updates orientation only")
 	_check(capture.scan_reason=="outside" and capture._last==null,"Next exposure is allowed after a failed match")

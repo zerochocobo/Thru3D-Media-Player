@@ -42,7 +42,11 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
                           * (0 sizes it by [budgetMs] of GPU time a frame) and [tint] to mark the window. */
                          private val quality: Boolean = false, deep: Boolean = false, private val sharpen: Float = 0f,
                          private val windowDegrees: Float = 0f, private val budgetMs: Double = DEFAULT_BUDGET_MS,
-                         private val tint: Boolean = false) : LayerFrames {
+                         private val tint: Boolean = false,
+                         /** MV-HEVC probe: draw both views of a decoder image that carries two ([drawViews]). */
+                         private val viewProbe: Boolean = false) : LayerFrames {
+    /** Views per frame on the compositor surface: 2 once the MV-HEVC probe has drawn a pair. */
+    @Volatile var views = 1; private set
     private val thread = HandlerThread("LayerCopy").apply { start() }
     private val handler = Handler(thread.looper)
     private val reader = ImageReader.newInstance(width, height, ImageFormat.PRIVATE,
@@ -467,6 +471,7 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         if (closed || context == EGL14.EGL_NO_CONTEXT) return
         val (w, h, outW, outH) = sizes(image)
         lastSize = "${w}x$h of ${image.width}x${image.height} to ${outW}x$outH"
+        if (viewProbe && after == null && drawViews(image, sequence, w, h, outW, outH)) return
         if (!ensureWindow(outW, outH)) return
         if (deep || quality) tagDataSpace(image)
         val buffer = image.hardwareBuffer ?: return
@@ -513,6 +518,20 @@ internal class LayerCopy(private val target: Surface, width: Int, height: Int, p
         else { failed.incrementAndGet(); lastError = "swap 0x" + Integer.toHexString(EGL14.eglGetError()) }
         val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1e6
         drawMs = if (drawMs == 0.0) ms else drawMs * 0.95 + ms * 0.05
+    }
+
+    /** MV-HEVC probe: a decoder image that carries two views goes side by side onto a window twice as
+     * wide, without the picture settings. False for every other image, which is then drawn as usual. */
+    private fun drawViews(image: Image, sequence: Long, w: Int, h: Int, outW: Int, outH: Int): Boolean {
+        val buffer = image.hardwareBuffer ?: return false
+        try {
+            if (VideoLayerNative.viewCount(buffer) != 2 || !ensureWindow(outW * 2, outH)) return false
+            if (!VideoLayerNative.blitViews(buffer, w, h, outW * 2, outH, flip)) return false
+        } finally { buffer.close() }
+        views = 2
+        if (EGL14.eglSwapBuffers(display, window)) { drawn.incrementAndGet(); presented = sequence; outputFrames.submitted(sequence, 0f) }
+        else { failed.incrementAndGet(); lastError = "swap 0x" + Integer.toHexString(EGL14.eglGetError()) }
+        return true
     }
 
     private fun draw(frame: Held) {

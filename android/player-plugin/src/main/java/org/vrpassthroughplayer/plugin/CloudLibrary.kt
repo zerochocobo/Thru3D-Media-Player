@@ -489,7 +489,7 @@ internal object CloudLibrary {
                     stopStreams()
                     val url = server.publish(source, file.name, IsoMetadataMemory.key(identity(account), id, file.objectId, file.size, file.modified))
                     activeStreams.getOrPut(id) { ArrayList() }.add(server to url)
-                    playbackCompanions[id] = CloudPlaybackPages.Playback(remote, identity(account), companions)
+                    playbackCompanions[id] = CloudPlaybackPages.Playback(remote, identity(account), companions, file)
                     url
                 }
             } catch (error: Exception) { source.close(); throw error }
@@ -504,12 +504,43 @@ internal object CloudLibrary {
         owner.value.add(server to url)
         return url
     }
-    fun sidecarSubtitles(uri: String, server: LocalStreamServer): List<SidecarSubtitles.Track> = safe {
+    fun subtitleTarget(uri: String): SubtitleExport.Target {
+        val (id, remote) = split(CloudPaths.path(uri))
+        val selected = companionSelection(id, credentials(id), remote)
+        val target = copyTargets().singleOrNull { it.id == id }
+        // No drive here can swap one file for another safely: a taken name is left alone.
+        return SubtitleExport.Target(remote.substringAfterLast('/'), dated = true) { source, stop ->
+            val dest = target ?: throw SubtitleExport.Failure("export_drive")
+            val parent = remote.substringBeforeLast('/').ifEmpty { "/" }
+            // A film that is not open in the player (a finished task in the toolbox) is looked
+            // up afresh by its path; the playing one is still held to the object that was opened.
+            if (selected == null) return@Target withCopyAccount(dest, stop) { account ->
+                val hint = playbackPages.folderId(id, identity(account), parent)
+                val folder = SubtitleExport.cloudFolder(remote, hint) { drive(account, stop, it) }
+                stop.checkActive()
+                OpenListBackend.copyFile(account, parent, folder, source, stop) {}
+            }
+            val video = selected.video ?: throw SubtitleExport.Failure("export_changed")
+            fun checkPlayback() {
+                stop.checkActive()
+                if (selected.cancellation.cancelled || selected !== companionSelection(id, credentials(id), remote) ||
+                    video.id != remote || video.name != remote.substringAfterLast('/')) throw SubtitleExport.Failure("export_changed")
+            }
+            checkPlayback()
+            withCopyAccount(dest, stop) { account ->
+                val folder = SubtitleExport.cloudFolder(video, selected.page.folderId) { drive(account, stop, it) }
+                checkPlayback()
+                OpenListBackend.copyFile(account, parent, folder, source, stop) {}
+            }
+        }
+    }
+
+    fun sidecarSubtitles(uri: String, server: LocalStreamServer, skip: (SidecarSubtitles.Track) -> Boolean): List<SidecarSubtitles.Track> = safe {
         val (id, remote) = split(CloudPaths.path(uri))
         val account = credentials(id)
         val selected = companionSelection(id, account, remote) ?: return@safe emptyList()
         val client = drive(account, selected.cancellation, selected.page.folderId)
-        SidecarSubtitles.forCloud(remote, selected.automatic(client)) { publishCompanion(account, client, it, server, selected) }
+        SidecarSubtitles.forCloud(remote, selected.automatic(client), skip) { publishCompanion(account, client, it, server, selected) }
     }
     fun sidecarAudio(uri: String, server: LocalStreamServer): List<SidecarAudio.Track> = safe {
         val (id, remote) = split(CloudPaths.path(uri))

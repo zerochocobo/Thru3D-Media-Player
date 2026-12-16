@@ -20,7 +20,6 @@ var version := 0
 var _signature: Array = []
 var _source_font: Font
 var _draw_after := -1
-var _limit := MAX_SIZE
 var _canvas_required := false
 var _backdrop_enabled := false
 var _backdrop: MeshInstance3D
@@ -63,21 +62,20 @@ func signature(caption: Label3D) -> Array:
 func matches(caption: Label3D, with_backdrop := false) -> bool:
 	return _backdrop_enabled == with_backdrop and _signature == signature(caption)
 
-## Single-eye and backed text need the canvas even when the compositor cannot accept it.
-## Keep one capture for both paths, checking the XR size only at submission.
+## The XR image limit applies only to submission. The eye buffer can still display
+## the full capture, even when there is no room for it on the compositor.
 func request_layer(caption: Label3D, image_limit: Vector2i, eye: int, with_backdrop := false) -> bool:
-	if not request(caption, image_limit, eye, with_backdrop): return false
+	if not request(caption, eye, with_backdrop): return false
 	return image_limit.x <= 0 or image_limit.y <= 0 or viewport.size.min(image_limit) == viewport.size
 
-func request(caption: Label3D, image_limit := Vector2i.ZERO, eye := 0, with_backdrop := false) -> bool:
+func request(caption: Label3D, eye := 0, with_backdrop := false) -> bool:
 	var required := eye != 0 or with_backdrop
-	var limit := image_limit.min(MAX_SIZE) if not required and image_limit.x > 0 and image_limit.y > 0 else MAX_SIZE
 	var key := signature(caption)
 	var retry := required and not _canvas_required and not rect.has_area()
 	_canvas_required = required
-	if key != _signature or limit != _limit or retry or _backdrop_enabled != with_backdrop:
+	if key != _signature or retry or _backdrop_enabled != with_backdrop:
 		_backdrop_enabled = with_backdrop
-		_signature = key; _limit = limit
+		_signature = key
 		version += 1
 		_draw_after = -1; rect = Rect2()
 		var font: Font = key[0]
@@ -170,13 +168,13 @@ func _fit(expected_version: int) -> void:
 	minimum = minimum.floor(); maximum = maximum.ceil()
 	var size := Vector2i(ceili((maximum.x - minimum.x) / 64) * 64, ceili((maximum.y - minimum.y) / 32) * 32)
 	rect = Rect2(minimum / RASTER_SCALE, Vector2(size) / RASTER_SCALE)
-	if size.x > _limit.x or size.y > _limit.y or size.x * size.y > MAX_PIXELS:
+	if size.x > MAX_SIZE.x or size.y > MAX_SIZE.y or size.x * size.y > MAX_PIXELS:
 		if not _canvas_required:
 			rect = Rect2()
 			return
 		# Very long cues cannot fall back to binocular glyphs. Keep their entire
 		# logical rectangle and reduce only the render target's sample density.
-		var factor := minf(float(_limit.x) / size.x, float(_limit.y) / size.y)
+		var factor := minf(float(MAX_SIZE.x) / size.x, float(MAX_SIZE.y) / size.y)
 		factor = minf(factor, sqrt(float(MAX_PIXELS) / (size.x * size.y)))
 		size = Vector2i(Vector2(size) * factor).max(Vector2i.ONE)
 	viewport.size = size
@@ -192,8 +190,7 @@ func physical_size(caption: Label3D) -> Vector2:
 	return rect.size * caption.pixel_size * Vector2(caption.global_basis.x.length(), caption.global_basis.y.length())
 
 func fits_surface(caption: Label3D, surface: Transform3D, size: Vector2) -> bool:
-	# The existing video hole exposes this layer. Oversized text outside it must retain
-	# the original depth-independent label, rather than disappear behind the cinema scene.
+	# The existing video hole exposes this layer. Keep text outside it in the eye buffer.
 	var bounds := _content
 	var to_surface := surface.affine_inverse() * caption.global_transform
 	var screen := Rect2(-size * 0.5, size)

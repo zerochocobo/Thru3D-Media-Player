@@ -12,6 +12,7 @@ const LEGACY_CANCEL := -5606
 const ENTER_MS := 250
 const LEAVE_MS := 700
 const CONFIRM_MS := 5000
+const BLINK_MS := 600
 const SIZE := Vector2(0.36, 0.205)
 const ACTIONS := {RESTART: "restart_app", QUIT: "quit_app"}
 var host: Node3D
@@ -33,6 +34,8 @@ var _arrow: MeshInstance3D
 var _bindings := {}
 var _minute := -1
 var _hover_closed := false
+var _attention := false
+var _blink := 0
 
 func _init(menu: Node3D) -> void: host = menu
 
@@ -56,6 +59,7 @@ func begin_layout() -> void:
 	expanded = false; armed = ""; error = false
 	_hover_closed = false
 	_entered.clear(); _bindings.clear(); _owner = ""; _released = false
+	_attention = false
 	if is_instance_valid(_arrow): _arrow.free()
 	_panel = null; _caption = null; _duration = null; _arrow = null
 
@@ -152,8 +156,17 @@ func refresh_visuals() -> void:
 		button.base_color = Palette.color("selected") if confirm and not danger else host.TILE
 		button["hover_color"] = Palette.color("hover")
 		button.foreground = Palette.color("text").lerp(Palette.color("danger"), 0.60) if danger else Palette.color("text")
+		# A change that waits for a restart: warning ink and outline, with a slow blink of the fill.
+		var waiting: bool = button.get("attention", false) and not confirm and busy.is_empty()
+		if waiting:
+			_attention = true
+			button.foreground = Palette.color("warning")
+			if _blink == 0:
+				# The lit half keeps the caption readable against its own colour.
+				button.base_color = Color(host.TILE.lerp(Palette.color("warning"), 0.30), host.TILE.a)
+				button.foreground = Palette.color("text")
 		var material: ShaderMaterial = button.node.material_override
-		material.set_shader_parameter("marker_outline", Color(button.foreground, 0.35) if confirm else Color.TRANSPARENT)
+		material.set_shader_parameter("marker_outline", Color(Palette.color("warning"), 0.9) if waiting else Color(button.foreground, 0.35) if confirm else Color.TRANSPARENT)
 		for child in button.node.get_children():
 			if child is Label3D:
 				child.text = button.idle_title if button.has("idle_title") and not confirm and busy.is_empty() else title(operation)
@@ -199,6 +212,9 @@ func captured() -> bool:
 func _process(_delta: float) -> void:
 	if not host.is_visible_in_tree(): return
 	tick(now_provider.call())
+	if _attention and Time.get_ticks_msec() / BLINK_MS % 2 != _blink:
+		_blink = 1 - _blink
+		refresh_visuals()
 	if expanded and Usage.milliseconds() / 60000 != _minute: refresh_visuals()
 
 func tick(now: int) -> void:

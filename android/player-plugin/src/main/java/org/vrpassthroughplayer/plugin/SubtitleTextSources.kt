@@ -82,7 +82,7 @@ internal class SubtitleTextSources(private val detect: (ByteArray) -> List<Subti
     companion object {
         private fun filename(location: String): String = if (location.startsWith("http://"))
             URI(location).path.substringAfterLast('/') else File(location).name
-        private fun read(location: String): ByteArray {
+        fun read(location: String): ByteArray {
             if (!location.contains("://")) return File(location).inputStream().use(::bounded)
             val uri = URI(location)
             // Raw network subtitles already have an authenticated, scoped loopback lease.

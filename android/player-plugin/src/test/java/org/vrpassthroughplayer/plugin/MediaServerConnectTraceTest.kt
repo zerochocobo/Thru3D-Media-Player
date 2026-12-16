@@ -104,6 +104,80 @@ class MediaServerConnectTraceTest {
         }
     }
 
+    @Test fun signInSuitsEmbyCompatibleServersAndKeepsWhatTheyRefuse() {
+        val info = Reply(body = """{"Id":"1","Version":"4.8","ServerName":"NAS"}""".toByteArray())
+        val token = Reply(body = """{"AccessToken":"t","User":{"Id":"u1"}}""".toByteArray())
+        fun signIn(provider: String, handle: (String, Map<String, String>, String) -> Reply): MediaServerAccount = Fixture(handle).use { fixture ->
+            val account = MediaServerAccount("device", "Test", fixture.url, "", provider)
+            MediaServerHttp(account).use { EmbyClient(account, it).login("user", "pw") }.also { signed ->
+                MediaServerHttp(signed).use { it.bytes(signed.endpoint("after"), 1024) }
+            }
+        }
+        // Every Emby request carries both headers; a server that takes the JSON sign-in is asked once.
+        val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
+        signIn("emby") { request, headers, _ ->
+            seen.add(request.split(' ')[1].substringAfterLast('/') + ":" + headers["authorization"].orEmpty().substringBefore(',') + ":" +
+                headers["x-emby-authorization"].orEmpty().substringBefore(',') + ":" + headers["content-type"].orEmpty())
+            if (!headers["x-emby-authorization"].orEmpty().contains("DeviceId=\"device\"")) Reply(500, body = byteArrayOf())
+            else if (request.contains("System/Info/Public")) info else token
+        }
+        val both = "Emby Client=\"Thru3D\":MediaBrowser Client=\"Thru3D\""
+        assertEquals(listOf("Public:$both:", "AuthenticateByName:$both:application/json", "after:$both:"), seen.toList())
+
+        // A NAS's own Emby-compatible server that answers the JSON sign-in with 400 gets a form.
+        seen.clear()
+        signIn("emby") { request, headers, body ->
+            if (request.contains("System/Info/Public")) return@signIn info
+            if (!request.contains("AuthenticateByName")) return@signIn token
+            seen.add(headers.containsKey("x-emby-authorization").toString() + ":" + headers["content-type"])
+            if (headers["content-type"] == "application/json") Reply(400, body = byteArrayOf())
+            else if (body == "Username=user&Pw=pw&Password=pw") token else Reply(500, body = byteArrayOf())
+        }
+        assertEquals(listOf("true:application/json", "true:application/x-www-form-urlencoded"), seen.toList())
+
+        // Jellyfin keeps its one header and its one sign-in.
+        var plain = 0
+        val other = login("jellyfin") { request, headers, _ ->
+            if (headers.containsKey("x-emby-authorization")) Reply(500, body = byteArrayOf())
+            else if (request.contains("System/Info/Public")) info else { plain++; Reply(400, body = byteArrayOf()) }
+        }
+        assertEquals(400, other.first?.httpStatus)
+        assertEquals(1, plain)
+
+        // Refused both ways: the first refusal is reported, with what the server said each time.
+        val refused = login("emby") { request, headers, _ ->
+            if (request.contains("System/Info/Public")) info
+            else if (headers["content-type"] == "application/json") Reply(400, "Content-Type: application/json\r\n",
+                "{\"msg\":\"name USER at 192.168.1.20:8021\nmissing X-Emby-Client\"}".toByteArray())
+            else Reply(404, body = "no form here".toByteArray())
+        }
+        assertEquals("Server request failed", refused.first?.code)
+        assertEquals(400, refused.first?.httpStatus)
+        assertEquals("application/json {\"msg\":\"name <hidden> at <address> missing X-Emby-Client\"} | form 404 no form here",
+            refused.first?.serverDetail)
+        val trace = MediaServerConnectTrace(1, "emby").apply { step("auth"); failed(refused.first!!, false) }
+        assertEquals(refused.first?.serverDetail, trace.snapshot().getString("server_detail"))
+
+        // A form the server understood and then refused the password of is a wrong password.
+        val wrong = login("emby") { request, headers, _ ->
+            if (request.contains("System/Info/Public")) info
+            else Reply(if (headers["content-type"] == "application/json") 400 else 401, body = byteArrayOf())
+        }
+        assertEquals("Server authentication required", wrong.first?.code)
+        assertEquals(401, wrong.first?.httpStatus)
+        // Any other refusal is not retried. (403 here: the desktop JDK gives no body for a 401 to a streamed POST.)
+        var tries = 0
+        val denied = login("emby") { request, _, _ ->
+            if (request.contains("System/Info/Public")) info else { tries++; Reply(403, body = "Invalid user or password".toByteArray()) }
+        }
+        assertEquals(1, tries)
+        assertEquals("Invalid <hidden> or password", denied.first?.serverDetail)
+
+        assertEquals("a <address> b <address> c <address>", MediaServerConnectTrace.serverDetail(
+            "a http://nas.local:8096/x?api_key=1 b 10.0.0.2 c 0123456789abcdef0123456789abcdef", emptyList()))
+        assertEquals(200, MediaServerConnectTrace.serverDetail("x".repeat(600), listOf("ab")).length)
+    }
+
     @Test fun signInReadsPublicInfoFirstAndNamesWhatIsWrong() {
         // A ZSpace remote-access gateway without its own session sends API calls to its home page.
         val gateway = login("emby") { _, _, _ -> Reply(302, "Location: https://www.zspace.cn/\r\n", byteArrayOf()) }

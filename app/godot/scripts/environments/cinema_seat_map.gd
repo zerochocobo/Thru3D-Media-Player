@@ -154,7 +154,8 @@ func _can_decorate(menu) -> bool:
 
 func height(menu) -> float:
 	if hall != VHS: return 1.26
-	return .74 if current.is_empty() or _can_decorate(menu) else .59
+	var extra := .12 if menu._state.has("cinema_free_screen") else 0.
+	return (.74 if current.is_empty() or _can_decorate(menu) else .59) + extra
 
 func _format(id: String) -> String:
 	var spec: Dictionary = halls[id].screen
@@ -214,9 +215,14 @@ func draw(menu) -> void:
 		menu._left(I18n.t("Movie posters"),Vector2(-.62,y),menu.TEXT_BODY,.30)
 		for i in WALL_ART.size():
 			menu._button(DECOR+i,I18n.t(WALL_ART[i]),Vector2(-.1+i*.291,y),Vector2(.273,.08),true,"",i==decor)
+		if menu._state.has("cinema_free_screen"):
+			y -= .12
+			menu.draw_free_screen(y)
 		var decorate := _can_decorate(menu)
 		var offset := .28 if decorate and current.is_empty() else 0.0
-		if decorate: menu._decor_entry(Vector2(-offset,y-.127),.49)
+		if decorate:
+			menu._button(menu.DECOR, menu.DecorView.entry_text(menu), Vector2(-offset,y-.127), Vector2(.49,.085))
+			menu._tips[menu.DECOR] = I18n.t("Put your own models and pictures in this scene")
 		if current.is_empty(): menu._button(CONFIRM,I18n.t("Return to seat"),Vector2(offset,y-.127),Vector2(.49,.085))
 		return
 	_art.screen(menu,Vector2(0,.127),.84 if zone>=0 else 1.07)

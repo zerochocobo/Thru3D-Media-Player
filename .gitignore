@@ -98,3 +98,7 @@ thru3d-signing.json
 **/places.sqlite*
 **/logins.json
 **/key4.db
+
+# Local subtitle translation credentials
+thru3d-translation.json
+translation-key.bin*

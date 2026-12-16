@@ -16,7 +16,7 @@ internal class DownloadedSubtitleStore(private val directory: File) {
         fun filename(uri: String): String? =
             uri.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)?.takeIf(name::matches)
 
-        private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+        fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
         fun videoKey(uri: String, usb: String, playlist: Int): String {
             require(uri.substringBefore("://") in setOf("file", "smb", "cloud", "medialib", "content", "usb", "dlna"))
@@ -142,11 +142,33 @@ internal class DownloadedSubtitleStore(private val directory: File) {
         return SidecarSubtitles.Track(file.absolutePath, row.getString("label") + "." + row.getString("format"), row.getString("language"))
     }
 
+    // Keep export records on the movie, never on a download row reused across movies.
+    @Synchronized fun recordExport(key: String, uri: String, name: String) {
+        open(key, uri)
+        edit(key) { movie, _ ->
+            val exports = movie.optJSONObject("exports") ?: JSONObject()
+            movie.put("exports", exports.put(name, uri))
+        }
+    }
+
+    @Synchronized fun exports(key: String): Map<String, String> {
+        if (data == null && !index.isFile) return emptyMap()
+        val movie = read().optJSONObject(key) ?: return emptyMap()
+        val exports = movie.optJSONObject("exports") ?: return emptyMap()
+        return exports.keys().asSequence().mapNotNull { name ->
+            val uri = exports.optString(name)
+            if (filename(uri)?.let { File(directory, it).isFile } == true) name to uri else null
+        }.toMap()
+    }
+
     @Synchronized fun remove(key: String, uri: String) {
         val file = File(directory, requireNotNull(filename(uri)))
-        edit(key) { _, items ->
+        edit(key) { movie, items ->
             val at = (0 until items.length()).first { items.getJSONObject(it).getString("uri") == uri }
             items.remove(at)
+            movie.optJSONObject("exports")?.let { records ->
+                records.keys().asSequence().filter { records.optString(it) == uri }.toList().forEach { records.remove(it) }
+            }
         }
         if (rows(read()).none { it.getString("uri") == uri }) file.delete()
     }

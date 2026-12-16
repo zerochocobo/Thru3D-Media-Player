@@ -78,7 +78,7 @@ static func parse_edge(data: Variant, count: int, target: String) -> Array:
 		output.append(text)
 	return output
 
-static func batches(entries: Array) -> Array:
+static func batches(entries: Array, limit: int = MAX_BATCH) -> Array:
 	var groups := {}
 	for entry: Dictionary in entries:
 		if not groups.has(entry.source): groups[entry.source] = []
@@ -88,7 +88,7 @@ static func batches(entries: Array) -> Array:
 		var batch := []; var characters := 0
 		for entry: Dictionary in group:
 			var size: int = entry.text.length() + 20
-			if batch.size() >= MAX_BATCH or characters + size > MAX_CHARACTERS:
+			if batch.size() >= limit or characters + size > MAX_CHARACTERS:
 				output.append(batch); batch = []; characters = 0
 			batch.append(entry); characters += size
 		if not batch.is_empty(): output.append(batch)

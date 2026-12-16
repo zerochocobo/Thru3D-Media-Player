@@ -25,9 +25,11 @@ internal class MediaSources(
     private val usb: UsbStorage = UsbStorage(host, emit) { refreshLocalStorage() }
     private val local: LocalVideoLibrary = LocalVideoLibrary(host, emit, usb) { localLibrary }
     @Volatile private var fileManagementEnabled = false
+    @Volatile private var subtitleUpload: CloudCancellation? = null
     fun setFileManagement(enabled: Boolean) {
         fileManagementEnabled = enabled
         if (!enabled) copies.cancel()
+        if (!enabled) subtitleUpload?.cancel()
         local.setFileManagement(enabled)
     }
     private val dlna by lazy {
@@ -233,6 +235,29 @@ internal class MediaSources(
         local::copyInput, { fileManagementEnabled && !stopped }) { id, result -> if (!stopped) emit(id, result) }
     fun copyFile(json: String): Int = copies.request(nextId(), json)
     fun cancelCopy(id: Int) = copies.cancel(id)
+
+    /** Capture playback metadata only. All upload and permission work runs on the subtitle worker. */
+    fun subtitleTarget(uri: String): SubtitleExport.Target? {
+        val destination = when {
+            uri.startsWith("cloud://") -> CloudLibrary.subtitleTarget(uri)
+            uri.startsWith("smb://") -> smb.subtitleTarget(uri)
+            uri.startsWith("file://") -> local.subtitleTarget(uri)
+            else -> null
+        } ?: return null
+        fun guarded(stop: CloudCancellation, write: () -> String): String {
+            subtitleUpload = stop
+            return try {
+                if (!fileManagementEnabled) throw SubtitleExport.Failure("export_disabled")
+                if (stopped) throw SubtitleExport.Failure("export_changed")
+                stop.checkActive()
+                write()
+            } finally { subtitleUpload = null }
+        }
+        val replace = destination.replace?.let { swap ->
+            { source: CopyInput, stop: CloudCancellation, expected: Long -> guarded(stop) { swap(source, stop, expected) } }
+        }
+        return SubtitleExport.Target(destination.video, replace, destination.dated) { source, stop -> guarded(stop) { destination.write(source, stop) } }
+    }
 
     fun renameFile(json: String, prepare: Boolean): Int {
         val id = nextId()
@@ -608,9 +633,9 @@ internal class MediaSources(
     }
     }
 
-    fun sidecarSubtitles(uri: String, playbackUri: String): List<SidecarSubtitles.Track> = try {
+    fun sidecarSubtitles(uri: String, playbackUri: String, skip: (SidecarSubtitles.Track) -> Boolean): List<SidecarSubtitles.Track> = try {
         webVideo.serverSubtitles(playbackUri) ?: when {
-            uri.startsWith("file://") -> SidecarSubtitles.forLocal(java.io.File(android.net.Uri.parse(uri).path ?: ""))
+            uri.startsWith("file://") -> SidecarSubtitles.forLocal(java.io.File(android.net.Uri.parse(uri).path ?: ""), skip)
             local.documents.owns(uri) -> {
                 val rows = local.documents.siblings(uri)
                 val entries = (0 until rows.length()).map(rows::getJSONObject).filter { !it.optBoolean("container") }.associateBy { it.getString("title") }
@@ -621,7 +646,7 @@ internal class MediaSources(
                     try { SidecarSubtitles.Track(streams().publish(source, name), name) } catch (error: Exception) { source.close(); throw error }
                 }.getOrNull() }
             }
-            uri.startsWith("smb://") -> smb.sidecarSubtitles(uri)
+            uri.startsWith("smb://") -> smb.sidecarSubtitles(uri, skip)
             uri.startsWith("usb://") -> {
                 val rows = usb.siblings(uri)
                 val names = (0 until rows.length()).map(rows::getJSONObject).filter { !it.optBoolean("container") }.map { it.getString("title") }
@@ -632,7 +657,7 @@ internal class MediaSources(
             uri.startsWith("http://") || uri.startsWith("https://") -> SidecarSubtitles.forDlna(dlna.subtitles(uri)) { source, name -> streams().publish(source, name) }
             uri.startsWith("cloud://") -> {
                 CloudLibrary.start(context() ?: error("Activity unavailable"))
-                CloudLibrary.sidecarSubtitles(uri, streams())
+                CloudLibrary.sidecarSubtitles(uri, streams(), skip)
             }
             else -> emptyList()
         }

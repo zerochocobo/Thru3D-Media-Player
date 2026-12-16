@@ -73,7 +73,7 @@ static func _splat_count(amount: int) -> String:
 	return "%.0fK" % (amount / 1000.0) if amount >= 1000 else str(amount)
 
 static func over_text(drawn: Dictionary) -> String:
-	return I18n.t("Over the smooth-playback limit (%s) by %s: playback may drop frames") % [count(int(drawn.get("smooth", 0))), count(int(drawn.get("over", 0)))]
+	return I18n.t("Over the smooth limit (%s) by %s: it can still be placed, frames may drop") % [count(int(drawn.get("smooth", 0))), count(int(drawn.get("over", 0)))]
 
 ## A line that has to be seen: tinted plate, warning ink. Returns the line.
 static func warn(menu: Node, text: String, y: float) -> void:
@@ -291,7 +291,7 @@ static func draw_add(menu: Node) -> void:
 		var label := I18n.t(option[2]) + (" · " + I18n.t("Gaussian splat") if option[0] == ADD_MODEL else "")
 		menu._label(label, Vector3(0, -0.025, 0.009), menu.TEXT_BODY, node).modulate = menu.UiTheme.color("label") if free else menu.MUTED
 		menu._label(str(option[3]), Vector3(0, -0.07, 0.009), menu.TEXT_BODY - 3, node).modulate = menu.MUTED
-	menu._left(I18n.t("Smooth up to %s triangles") % count(int(decor.get("smooth_limit", 1000000))), Vector2(menu.LEFT, menu._top - 0.465), menu.TEXT_BODY, 1.30, menu.MUTED)
+	menu._left(I18n.t("Smooth up to %s triangles; larger models can still be placed, frames may drop") % count(int(decor.get("smooth_limit", 1000000))), Vector2(menu.LEFT, menu._top - 0.465), menu.TEXT_BODY, 1.30, menu.MUTED)
 	menu._left(I18n.t("Models can be downloaded from sites such as sketchfab.com (GLB format)"), Vector2(menu.LEFT, menu._top - 0.525), menu.TEXT_BODY, 1.30, menu.MUTED)
 
 ## A count of triangles the way the menus write large numbers.
