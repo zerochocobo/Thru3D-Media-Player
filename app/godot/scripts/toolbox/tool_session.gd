@@ -4,6 +4,7 @@ extends "res://scripts/ray_menu.gd"
 signal completed(result: Dictionary)
 signal confirmed(hand: String)
 const Capture := preload("res://scripts/toolbox/tool_capture.gd")
+const Quality := Capture.Scan.Quality
 const Ruler := preload("res://scripts/toolbox/tool_ruler.gd")
 const Finder := preload("res://scripts/toolbox/tool_finder.gd")
 const Preview := preload("res://scripts/toolbox/tool_scan_preview.gd")
@@ -138,7 +139,11 @@ func request_close() -> void:
 		_cropping = false
 		_sync()
 		return
-	if _phase == "aim":
+	if _phase in ["finishing","refining"] and capture.quality != 0:
+		capture.stop_build()
+	elif capture and capture.state in ["quality","proof"]:
+		_discard = not _discard
+	elif _phase == "aim":
 		_aim_until = 0
 	elif _discard:
 		_discard = false
@@ -170,7 +175,8 @@ func _sync() -> void:
 	if next == "ready" and _aim_until > 0: next = "aim"
 	if next == "capture" and kind == "scan" and capture.views > 0: next = "scanning"
 	if next in ["capture","scanning"] and capture.paused: next = "paused"
-	if next in ["paused","interrupted"] and _discard: next = "discard"
+	if next == "finishing" and capture.model_quality != 0: next = "refining"
+	if next in ["paused","interrupted","quality","proof"] and _discard: next = "discard"
 	if next == "paused" and kind == "scan" and capture.reviewing:
 		next = "building_preview" if capture.miniature.is_empty() else "review"
 		if _cropping and next=="review": next = "crop"
@@ -178,7 +184,9 @@ func _sync() -> void:
 	if next != _phase or offer != _show_fill:
 		if offer and not _show_fill and not _discard and not _last_hand.is_empty(): confirmed.emit(_last_hand)
 		_show_fill = offer
-		if _phase in ["review","crop"]:
+		# During refinement the last completed result remains inspectable.
+		var preserve := _phase in ["proof","refining"] and next in ["proof","refining"]
+		if not preserve and _phase in ["review","crop","proof","refining"]:
 			_mini.reset()
 			_crop_frame.reset()
 			_box_drag = {}
@@ -195,7 +203,11 @@ func _sync() -> void:
 			_region = {}
 			_mini.show_model(capture.miniature)
 			_anchor = null
-		if _phase == "error": _preview.reset()
+		if next == "proof" and not is_same(_mini._model,capture.model):
+			_mini.show_model(capture.model,null,_platform,preserve)
+		if next in ["quality","proof","error"]: _preview.reset()
+		if not preserve and (next in ["quality","proof"] or (next == "finishing" and capture.quality != 0)):
+			_anchor = null
 		if _phase == "saved" and not _last_hand.is_empty(): confirmed.emit(_last_hand)
 		refresh()
 	var changed := false
@@ -204,6 +216,9 @@ func _sync() -> void:
 		var ready: bool = capture.scan_ready
 		var state: int = g.mask | ((g.current+1)<<8) | (int(g.top)<<12) | (int(g.bottom)<<13) | (int(_phase=="review")<<14)
 		state |= int(ready)<<15
+		if capture.photo_mode:
+			state |= (int(capture.can_build)<<16) | (int(not capture.snapshot.is_empty())<<17)
+			if _ring_state >= 0 and (state ^ _ring_state) & (3<<16): refresh()
 		if state != _ring_state:
 			_ring_state = state
 			_scan_map.position = Vector3(-.36,.145,.006) if _phase=="review" else Vector3(-.405,-.042,.006)
@@ -229,6 +244,9 @@ func _sync() -> void:
 		if kind == "scan" and capture and capture.views and _phase in ["scanning","paused","review","building_preview"]:
 			var g = capture.guide
 			stats = I18n.t("Sides %d/8   Top %s   Base %s") % [g.count,"✓" if g.top else "○","✓" if g.bottom else "○"]
+			if capture.photo_mode: stats = I18n.t("%d photos") % capture.views
+		elif _phase == "refining":
+			stats = "→ " + I18n.t(_quality_name(capture.quality))
 		if _stats.text != stats:
 			_stats.text = stats
 			changed = true
@@ -248,6 +266,14 @@ func _message() -> String:
 		"permission": return I18n.t("Allow camera access to continue")
 		"starting": return I18n.t("Starting camera…")
 		"building_preview": return I18n.t("Preparing preview…")
+		"quality":
+			if capture.build_failed: return I18n.t("Could not build model · Retry or change quality")
+			return I18n.t("Check the shape first or go straight to full detail")
+		"proof":
+			if capture.build_failed: return I18n.t("Processing failed · Previous model kept")
+			if _mini.render_failed: return I18n.t("Preview unavailable · You can still open the model")
+			if not _mini.visible: return I18n.t("Preparing preview…")
+			return I18n.t("Opening ends processing · Save in the viewer")
 		"crop":
 			if _empty_box: return I18n.t("Too few points · Widen the frame")
 			return I18n.t("Drag the frame to set width and depth" if _crop_top else "Drag the frame to set width and height")
@@ -260,8 +286,15 @@ func _message() -> String:
 		"aim": return I18n.t("Look straight ahead · %d" if kind == "panorama" else "Look at the subject · %d") % maxi(1,ceili((_aim_until-Time.get_ticks_msec())/1000.0))
 		"saving": return I18n.t("Saving…")
 		"saved": return I18n.t("Saved to %s") % capture.saved.directory
-		"finishing":
+		"finishing","refining":
 			if kind=="panorama": return I18n.t("Finishing panorama…")
+			if capture.stopping: return I18n.t("Stopping…")
+			if capture.quality != 0:
+				var stage := "Refining surface detail · %d%%"
+				if capture.quality != Quality.CONTINUE and capture.fit_percent < 35:
+					stage = "Matching photos · %d%%"
+				elif capture.quality == Quality.DRAFT: stage = "Building preview · %d%%"
+				return I18n.t(stage) % capture.fit_percent
 			if capture.fit_percent>0: return I18n.t("Refining surface detail · %d%%") % capture.fit_percent
 			return I18n.t("Building 3D model…")
 		"ready":
@@ -275,6 +308,11 @@ func _message() -> String:
 			if kind == "stereo": return I18n.t("Hold still")
 			if _show_fill: return I18n.t("Full circle captured")
 			if _head == null: return I18n.t("Waiting for tracking…")
+			if kind == "scan" and capture.photo_mode and capture.focus.is_empty():
+				if capture.moving_fast: return I18n.t("Slow down and hold still")
+				if not capture.can_build: return I18n.t("Move around the object · %d/%d photos") % [capture.views,capture.MIN_PHOTOS]
+				if capture.views < 36: return I18n.t("Capture more angles for better detail")
+				return I18n.t("Finish or add more angles")
 			if kind == "scan" and not capture.focus.is_empty():
 				if capture.focus_passes>=capture.PASSES: return I18n.t("Area rescanned · Check the preview")
 				if capture.moving_fast: return I18n.t("Slow down and hold still")
@@ -305,9 +343,26 @@ func _scan_message() -> String:
 	if g.count < 8: return I18n.t("Move around the object to fill the ring")
 	return I18n.t("Scan the top from above")
 
+func _quality_name(level: int) -> String:
+	if level == Quality.DRAFT: return "Quick preview"
+	if level == Quality.STANDARD: return "Standard"
+	return "Full detail"
+
+func _draw_quality_buttons() -> void:
+	var actions := [PRIMARY,SECONDARY,THIRD]
+	var levels := [Quality.DRAFT,Quality.STANDARD,Quality.FULL]
+	var times := ["About 30–60 s","About 5–10 min","10+ minutes"]
+	for i in 3:
+		var x := (i-1)*.31
+		_button(actions[i],I18n.t(_quality_name(levels[i])),Vector2(x,-.047),Vector2(.29,.08),true,"",i==0)
+		_label(I18n.t(times[i]),Vector3(x,-.113,.006),16).modulate = MUTED
+	set_scene_overlay(true)
+
 func _draw_review() -> void:
 	_set_backdrop(Vector2(1.0,.64))
-	var title := _label(I18n.t("Preview model"),Vector3(-.445,.261,.006),22)
+	var proof := _phase in ["proof","refining"]
+	var caption := _quality_name(capture.model_quality) if proof else "Preview model"
+	var title := _label(I18n.t(caption),Vector3(-.445,.261,.006),22)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	title.font = ui_bold_font()
 	_stats = _label("",Vector3(.344,.261,.006),17)
@@ -315,18 +370,30 @@ func _draw_review() -> void:
 	_stats.modulate = ACCENT
 	_round(EXIT_TOOL,"close",Vector2(.429,.261),.078,true,false,I18n.t("Back"))
 	_hint = _label(_message(),Vector3(0,-.199,.006),17)
-	_text_button(PICK_PATCH," ",Vector2(0,.005),_mini.SIZE)
+	if not proof: _text_button(PICK_PATCH," ",Vector2(0,.005),_mini.SIZE)
 	_round(TURN_LEFT,"previous",Vector2(-.36,.015),.095,true,false,I18n.t("Turn left"))
 	_round(TURN_RIGHT,"next",Vector2(.36,.015),.095,true,false,I18n.t("Turn right"))
 	_round(TIP_UP,"chevron_up",Vector2(.36,.139),.095,true,false,I18n.t("View from above"))
 	_round(TIP_DOWN,"chevron_down",Vector2(.36,-.109),.095,true,false,I18n.t("View from below"))
+	if _phase == "refining":
+		_button(PRIMARY,I18n.t("Stop"),Vector2(0,-.261),Vector2(.29,.08),not capture.stopping)
+		set_scene_overlay(true)
+		return
+	if proof:
+		var draft: bool = capture.model_quality == Quality.DRAFT
+		var shift := .31 if draft else .16
+		_button(PRIMARY,I18n.t("Use this model"),Vector2(-shift,-.261),Vector2(.29,.08),true,"",true)
+		if draft: _button(SECONDARY,I18n.t("Standard"),Vector2(0,-.261),Vector2(.29,.08))
+		_button(THIRD,I18n.t("Full detail" if draft else "Continue refining"),Vector2(shift,-.261),Vector2(.29,.08))
+		set_scene_overlay(true)
+		return
 	if not _region.is_empty():
 		_round(CLEAR_PATCH,"undo",Vector2(-.36,-.109),.095,true,false,I18n.t("Clear selection"))
 	else:
 		_button(CROP_MODEL,I18n.t("Crop model"),Vector2(-.371,-.109),Vector2(.194,.074))
 	var done: bool = capture.scan_ready and _region.is_empty()
 	_button(PRIMARY,I18n.t("Continue scanning" if _region.is_empty() else "Rescan area"),Vector2(-.17,-.261),Vector2(.32,.08),true,"",not done)
-	_button(SECONDARY,I18n.t("Finish scan"),Vector2(.17,-.261),Vector2(.32,.08),true,"",done)
+	_button(SECONDARY,I18n.t("Finish scan"),Vector2(.17,-.261),Vector2(.32,.08),capture.can_build,"",done)
 	set_scene_overlay(true)
 
 func _draw_crop() -> void:
@@ -440,7 +507,7 @@ func _draw() -> void:
 	if _phase == "ruler":
 		_draw_ruler()
 		return
-	if _phase == "review":
+	if _phase in ["review","proof","refining"]:
 		_draw_review()
 		return
 	if _phase == "crop":
@@ -451,6 +518,8 @@ func _draw() -> void:
 	var heading: String = TITLES[kind]
 	if kind == "panorama" and capture:
 		heading = "2D panorama"
+	elif _phase == "quality": heading = "Model quality"
+	elif _phase == "finishing" and capture.quality != 0: heading = _quality_name(capture.quality)
 	var title := _label(I18n.t(heading),Vector3(-.382,.083,.005),22)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	title.font = ui_bold_font()
@@ -465,18 +534,24 @@ func _draw() -> void:
 		_label(I18n.t(instruction),Vector3(centre,.035,.006),16).modulate = MUTED
 	var ring := kind == "scan" and _phase in ["scanning","paused"]
 	_hint = _label(_message(),Vector3(.041 if ring else centre,-.007 if guide else .009,.006),23 if guide else (18 if ring else 19))
+	if _phase == "quality":
+		_hint.position.y = .028
+		_draw_quality_buttons()
+		return
 	if guide: _hint.font = ui_bold_font()
 	var first := ""
 	var second := ""
 	var third := ""
 	match _phase:
 		"blocked": first = "Back"
+		"finishing":
+			if capture.quality != 0 and not capture.stopping: first = "Stop"
 		"error": first = "Retry"
 		"choose":
 			first = "2D panorama"
 			second = "3D panorama · In development"
 		"interrupted":
-			first = "View model"
+			first = "Finish scan" if capture.photo_mode else "View model"
 			second = "Rescan"
 		"aim": first = "Cancel"
 		"discard":
@@ -499,6 +574,10 @@ func _draw() -> void:
 		"scanning":
 			first = "Preview model"
 			second = "Pause"
+	if _phase in ["scanning","paused"] and kind == "scan" and capture.photo_mode:
+		first = "Finish scan"
+		second = "Pause" if _phase == "scanning" else "Resume"
+		third = "Preview model"
 	var labels := [first,second,third]
 	var actions := [PRIMARY,SECONDARY,THIRD]
 	if _show_fill:
@@ -511,6 +590,9 @@ func _draw() -> void:
 		if labels[i] == "": continue
 		var primary := i == 0 and (_show_fill or _phase not in ["aim","capture"])
 		var enabled: bool = _phase != "choose" or actions[i] == PRIMARY
+		if _phase in ["scanning","paused"] and kind == "scan" and capture.photo_mode:
+			if i == 0: enabled = capture.can_build
+			if i == 2: enabled = not capture.snapshot.is_empty()
 		_button(actions[i],I18n.t(labels[i]),Vector2(x,-.081),Vector2(width,.08),enabled,"",primary)
 		x += width+.02
 	set_scene_overlay(true)
@@ -573,7 +655,7 @@ func _activate(target: int) -> void:
 			_cropping = false
 		_sync()
 		return
-	if _phase == "review" and target in [TIP_UP,TIP_DOWN]:
+	if _phase in ["review","proof","refining"] and target in [TIP_UP,TIP_DOWN]:
 		_mini.tilt(1 if target == TIP_UP else -1)
 		return
 	if _phase == "review" and target == CLEAR_PATCH:
@@ -582,7 +664,7 @@ func _activate(target: int) -> void:
 		refresh()
 		_sync()
 		return
-	if _phase == "review" and target in [TURN_LEFT,TURN_RIGHT]:
+	if _phase in ["review","proof","refining"] and target in [TURN_LEFT,TURN_RIGHT]:
 		_mini.turn(-1 if target == TURN_LEFT else 1)
 		return
 	if target == EXIT_TOOL or _phase == "blocked":
@@ -594,9 +676,26 @@ func _activate(target: int) -> void:
 			_sync()
 		return
 	if target not in [PRIMARY,SECONDARY,THIRD]: return
+	if _phase in ["scanning","paused"] and kind == "scan" and capture.photo_mode:
+		if target == PRIMARY: capture.finish_scan()
+		elif target == SECONDARY: capture.set_paused(_phase == "scanning")
+		else: capture.review_scan()
+		_sync()
+		return
 	match _phase:
 		"choose","error":
 			if target == PRIMARY: _restart(kind == "panorama")
+		"quality":
+			if target == PRIMARY: capture.build_scan(Quality.DRAFT)
+			elif target == SECONDARY: capture.build_scan(Quality.STANDARD)
+			else: capture.build_scan(Quality.FULL)
+		"finishing","refining":
+			if target == PRIMARY: capture.stop_build()
+		"proof":
+			if target == PRIMARY: capture.use_model()
+			elif target == SECONDARY: capture.build_scan(Quality.STANDARD)
+			elif capture.model_quality == Quality.STANDARD: capture.build_scan(Quality.CONTINUE)
+			else: capture.build_scan(Quality.FULL)
 		"interrupted":
 			if kind == "panorama": return
 			if target == PRIMARY: capture.finish_scan()
@@ -678,7 +777,7 @@ func tick(head: Variant, tips: Dictionary) -> void:
 			_place_ruler(head,unit)
 		elif _anchor == null or (_box_drag.is_empty() and (_anchor.basis.z.dot(head.basis.z) < .78 or _anchor.origin.distance_to(head.origin) > .45*unit)):
 			_anchor = head
-			if _phase in ["review","crop"]:
+			if _phase in ["review","crop","proof","quality","refining"] or (_phase == "finishing" and capture.quality != 0):
 				global_transform = head*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*unit),Vector3(0,-.08,-1.21)*unit)
 			else:
 				global_transform = optical*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*unit),Vector3(0,-.39,-1.21)*unit)

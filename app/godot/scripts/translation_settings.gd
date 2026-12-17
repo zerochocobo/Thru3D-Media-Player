@@ -1,6 +1,7 @@
 extends RefCounted
-## Toolbox > Translation service: the viewer's own OpenAI-compatible model, how its key
-## gets into the headset, and what recent batches did. The key is shown as dots only.
+## Toolbox > Subtitle translation and the pages under it. Translation service is drawn by
+## translation_form.gd (the services as cards, one service's form); this holds the pages that
+## are lists: options, the model list, the settings file, and what recent batches did.
 const I18n := preload("res://scripts/i18n.gd")
 const Service := preload("res://scripts/translation_service.gd")
 const Protocol := preload("res://scripts/translation_llm_protocol.gd")
@@ -10,6 +11,7 @@ const Privacy := preload("res://scripts/media_privacy.gd")
 const TITLE := "Translation service"
 const HOME := "Subtitle translation"
 const Home := preload("res://scripts/subtitle_tool_page.gd")
+const Form := preload("res://scripts/translation_form.gd")
 const TaskRows := preload("res://scripts/subtitle_task_rows.gd")
 const FILE_NAME := "thru3d-translation.json"
 const FILE_ERRORS := {
@@ -18,37 +20,32 @@ const FILE_ERRORS := {
 	"text": "Put the value of %s in double quotes",
 	"missing": "The file needs a %s line",
 	"provider": "Unknown service: %s",
-	"address": "The API address must start with http:// or https://",
+	"address": "Invalid address",
 	"proxy": "Unknown connection: %s",
 	"placeholder": "Replace PASTE-YOUR-KEY-HERE with your own key",
 	"key": "The key has spaces or characters a key cannot have"}
 const STYLE_LABELS := {"general": "General use", "daily": "Everyday", "variety": "Variety show", "anime": "Anime", "intimate": "Late night", "custom": "Custom"}
 const USE_LABELS := {"live": "Live captions", "film": "Whole film", "comic": "Comics"}
-const RESULT_LABELS := {"ok": "OK", "failed": "Failed", "timeout": "Timed out", "limit": "Rate limited", "refused": "Refused",
+const RESULT_LABELS := {"ok": "OK", "failed": "Failed", "timeout": "Timed out", "limit": "Rate limited", "refused": "Refused", "thinking": "Thinking only",
 	"format": "Unexpected reply", "key": "Key rejected", "network": "No connection", "other": "Service error"}
-const LIMITS := {"base_url": 300, "model": 120, "film_model": 120, "style_custom": Protocol.STYLE_LIMIT, "api_key": 512}
+const LIMITS := {"film_model": 120, "style_custom": Protocol.STYLE_LIMIT}
 
 var menu: Node3D
 var home: RefCounted
+var form: RefCounted
 var opened := false
 var page := "home"
 var _next_refresh := 0
 var _shown := ""
 var _model_action := ""
 var notice := ""
-var _models: Array = []
 var _expanded := -1
 var _reset_armed := false
-var _request: HTTPRequest
-var _pending := ""
-var _started := 0
-var _phone := {}
-var _next_poll := 0
 var _refresh_queued := false
 var file_folders: Array = ["/sdcard/Download", "/sdcard/Documents", "/sdcard"]
 
 func _init(owner: Node3D) -> void:
-	menu = owner; home = Home.new(owner, self)
+	menu = owner; home = Home.new(owner, self); form = Form.new(owner, self)
 
 func show_page(name: String) -> void:
 	page = name; notice = ""; _shown = ""; _model_action = ""; menu.scroll = 0.0; menu.choices.reset(); menu.refresh()
@@ -64,19 +61,31 @@ func back() -> bool:
 	_reset_armed = false
 	if page != "home":
 		if page == "model": home.leave_model()
-		page = "home" if page in ["settings", "source", "target", "model"] else "settings"; notice = ""; menu.scroll = 0.0; menu.choices.reset(); menu.refresh(); return true
+		if page == "form": form.shut()
+		if page == "settings": form.result = ""
+		page = _parent(); notice = ""; menu.scroll = 0.0; menu.choices.reset()
+		if page == "form": form.open(form.provider)
+		menu.refresh(); return true
 	leave(); menu.scroll = 0.0; menu.refresh()
 	return true
+
+## Where the back button leads from the page shown.
+func _parent() -> String:
+	match page:
+		"settings", "source", "target", "model": return "home"
+		"models": return "form"
+	return "settings"
 
 func leave() -> void:
 	if not opened: return
 	if page == "model": home.leave_model()
-	finish_edit(); _stop_phone(); _cancel_request()
+	finish_edit(); form.close()
 	opened = false; notice = ""
 
 func title() -> String:
 	if page == "model": return I18n.t(Home.Live.model_title(home.defaults()))
-	return I18n.t({"home": HOME, "log": "Log and totals", "models": "Model", "file": "Settings file", "source": "Original language", "target": "Translation"}.get(page, TITLE))
+	if page == "form": return Form.label(form.provider)
+	return I18n.t({"home": HOME, "log": "Log and totals", "models": "Model", "file": "Settings file", "options": "Options", "source": "Original language", "target": "Translation"}.get(page, TITLE))
 
 func _changed(stored: bool = true) -> void:
 	if not stored: notice = "Could not save the key"
@@ -86,66 +95,33 @@ func rows() -> Array[Dictionary]:
 	if page == "home": return [] # Drawn as cards by the tool page.
 	if page in ["source", "target", "model"]: return home.choice_rows(page)
 	if page == "log": return _log_rows()
-	if page == "models": return _model_rows()
+	if page == "models": return form.model_rows()
 	if page == "file": return _file_rows()
+	if page != "options": return [] # The services and a service's form are drawn by translation_form.gd.
 	var config: Dictionary = Service.config
-	var result: Array[Dictionary] = [menu._choice_row("Translate with", "translation_mode", config.mode,
-		[{"value": "microsoft", "label": "Microsoft"}, {"value": "llm", "label": "My own model"}])]
-	result[0].info = "Subtitles go to Microsoft Translator, or to an OpenAI-compatible service you set up here. If your service fails or is slow, that batch goes to Microsoft."
-	if config.mode == "llm":
-		var providers := []
-		for id: String in Protocol.PROVIDERS: providers.append({"value": id, "label": I18n.t("Custom") if id == "custom" else Protocol.PRESETS[id].label})
-		var service: Dictionary = menu._choice_row("Service", "translation_provider", config.provider, providers)
-		service.dropdown = true
-		result.append(service)
-		result.append(_field("base_url", "API address", "https://…/v1"))
-		result.append(_field("model", "Model", "—"))
-		var film := _field("film_model", "Model for whole films", I18n.t("Same as above"))
-		film.info = "Whole-film subtitles are in no hurry: a stronger model of the same service can translate them. It costs more and takes longer."
-		result.append(film)
-		result.append({"title": I18n.t("Get model list"), "icon": "list", "translation_action": "models",
-			"detail": I18n.t("Loading…") if _pending == "models" else "", "enabled": _pending.is_empty() and not Protocol.models_endpoint(str(config.base_url)).is_empty()})
-		var key_row := _field("api_key", "API key", I18n.t("Not set") if Service.needs_key() else I18n.t("Not needed"))
-		if Service.key_invalid: key_row.title += " · " + I18n.t("Key rejected")
-		result.append(key_row)
-		var waiting: bool = not _phone.is_empty()
-		result.append({"title": I18n.t("Type on a phone or computer"), "icon": "phone", "translation_action": "phone", "proxy_field": "phone",
-			"detail": (I18n.t("Same Wi-Fi · open in a browser:") + " " + str(_phone.get("address", ""))) if waiting else I18n.t("Opens a page on this headset for 20 minutes"),
-			"selected": waiting, "enabled": Methods.supports(menu.platform, "phone_form_start")})
-		result.append({"title": I18n.t("Paste key from clipboard"), "icon": "paste", "translation_action": "paste"})
-		result.append({"title": I18n.t("Import settings file"), "icon": "folder", "translation_action": "file_page", "detail": FILE_NAME})
-		var styles := []
-		for id: String in Protocol.STYLE_IDS: styles.append({"value": id, "label": STYLE_LABELS[id]})
-		var style: Dictionary = menu._choice_row("Style", "translation_style", config.style, styles)
-		style.dropdown = true
-		style.info = "A short note added to the instructions, to suit what you watch."
-		result.append(style)
-		if config.style == "custom": result.append(_field("style_custom", "Style note", I18n.t("Up to 500 characters")))
-		var proxy: Dictionary = menu._choice_row("Connection", "translation_proxy", config.proxy,
-			[{"value": "direct", "label": "Direct"}, {"value": "browser", "label": "Browser proxy"}, {"value": "playback", "label": "Playback proxy"}])
-		proxy.info = "The proxies are set in Settings > Network."
-		result.append(proxy)
-		result.append({"title": I18n.t("Test"), "icon": "check" if notice == "Working" else "globe", "translation_action": "test",
-			"detail": I18n.t("Testing…") if _pending == "test" else "", "enabled": _pending.is_empty() and Service.complete()})
-	result.append({"title": I18n.t("Log and totals"), "icon": "list", "translation_action": "log"})
-	if not notice.is_empty(): result.append({"title": I18n.t(notice), "icon": "info", "enabled": false})
+	var styles := []
+	for id: String in Protocol.STYLE_IDS: styles.append({"value": id, "label": STYLE_LABELS[id]})
+	var style: Dictionary = menu._choice_row("Style", "translation_style", config.style, styles)
+	style.dropdown = true
+	style.info = "A short note added to the instructions, to suit what you watch."
+	var result: Array[Dictionary] = [style]
+	if config.style == "custom": result.append(_field("style_custom", "Style note", I18n.t("Up to 500 characters")))
+	var film := _field("film_model", "Model for whole films", I18n.t("Same as for live captions"))
+	film.info = "Whole-film subtitles are in no hurry: a stronger model of the same service can translate them. It costs more and takes longer."
+	result.append(film)
+	var proxy: Dictionary = menu._choice_row("Connection", "translation_proxy", config.proxy,
+		[{"value": "direct", "label": "Direct"}, {"value": "browser", "label": "Browser proxy"}, {"value": "playback", "label": "Playback proxy"}])
+	proxy.info = "The proxies are set in Settings > Network."
+	result.append(proxy)
 	return result
 
-## One place for whole-film subtitles: the queue, what it produces, and who translates.
-## Tasks are still added from the player, where the film's audio is open.
 func _field(key: String, label: String, empty: String) -> Dictionary:
 	var editing: bool = menu.system_text_input.active("translation_" + key)
-	var text: String = Service.key_hint() if key == "api_key" else str(Service.config[key])
+	var text := str(Service.config[key])
 	if editing: text = menu.system_text_input.editor.text
 	elif text.is_empty(): text = empty
-	return {"title": I18n.t(label), "detail": text, "icon": "lock" if key == "api_key" else "edit",
+	return {"title": I18n.t(label), "detail": text, "icon": "edit",
 		"translation_field": key, "proxy_field": key, "proxy_editing": editing}
-
-func _model_rows() -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	for id: String in _models:
-		result.append({"title": id, "icon": "check" if id == Service.config.model else "next", "translation_model": id, "selected": id == Service.config.model})
-	return result
 
 static func _clock(at: float) -> String:
 	var time := Time.get_datetime_dict_from_unix_time(int(at) + int(Time.get_time_zone_from_system().bias) * 60)
@@ -157,12 +133,16 @@ func _log_rows() -> Array[Dictionary]:
 	for name: String in engines:
 		var row: Dictionary = engines[name]
 		var failed := int(row.requests) - int(row.ok)
-		var detail: String = I18n.t("%d requests · %d lines · median %d ms · slowest tenth %d ms") % [int(row.requests), int(row.lines), Service.percentile(row.ms, 0.5), Service.percentile(row.ms, 0.9)]
+		# Times are of answers that worked: with none, there is no time to show (not 0 ms).
+		var timed: bool = int(row.ok) > 0 and not (row.ms as Array).is_empty()
+		var median := "%d ms" % Service.percentile(row.ms, 0.5) if timed else "—"
+		var slowest := "%d ms" % Service.percentile(row.ms, 0.9) if timed else "—"
+		var detail: String = I18n.t("%d requests · %d lines · median %s · slowest tenth %s") % [int(row.requests), int(row.lines), median, slowest]
 		if failed > 0:
 			var reasons := []
 			for reason: String in row.fallback: reasons.append("%s %d" % [I18n.t(RESULT_LABELS.get(reason, "Service error")), int(row.fallback[reason])])
 			detail += " · " + ", ".join(reasons)
-		if int(row.tokens_in) + int(row.tokens_out) > 0: detail += " · " + I18n.t("%d + %d tokens") % [int(row.tokens_in), int(row.tokens_out)]
+		if int(row.tokens_in) + int(row.tokens_out) > 0: detail += " · " + I18n.t("Input %d · output %d tokens") % [int(row.tokens_in), int(row.tokens_out)]
 		result.append({"title": name, "detail": detail, "icon": "info", "proxy_field": "total", "translation_action": "none"})
 	if engines.is_empty(): result.append({"title": I18n.t("No requests yet"), "icon": "info", "enabled": false})
 	else: result.append({"title": I18n.t("Select again to reset" if _reset_armed else "Reset totals"), "icon": "trash", "translation_action": "reset", "selected": _reset_armed})
@@ -198,7 +178,7 @@ func choose(key: String, value: Variant) -> bool:
 		Service.set_keep_text(str(value) == "on"); _expanded = -1
 		_changed(); menu.refresh()
 		return true
-	if field not in ["mode", "provider", "style", "proxy"]: return false
+	if field not in ["style", "proxy"]: return false
 	notice = ""
 	Service.apply({field: str(value)})
 	_changed(); menu.refresh()
@@ -211,19 +191,12 @@ func activate(row: Dictionary) -> bool:
 	if row.has("subtitle_pick"):
 		if not home.pick(row.subtitle_pick): page = "home"; menu.scroll = 0.0
 	elif row.has("translation_model"):
-		Service.apply({"model": str(row.translation_model)}); _changed(); page = "settings"; menu.scroll = 0.0
+		form.pick(str(row.translation_model))
 	elif row.has("translation_log"):
 		_expanded = -1 if _expanded == int(row.translation_log) else int(row.translation_log)
 	elif row.has("translation_field"): _edit(str(row.translation_field))
 	else:
 		match str(row.get("translation_action", "")):
-			"models": _send("models")
-			"test": _send("test")
-			"phone": _toggle_phone()
-			"paste":
-				var text: String = menu.platform.media_clipboard_text() if Methods.supports(menu.platform, "media_clipboard_text") else DisplayServer.clipboard_get()
-				import_text(text)
-			"file_page": page = "file"; notice = ""; menu.scroll = 0.0
 			"file": _import_file()
 			"file_sample": _write_sample()
 			"file_delete":
@@ -310,9 +283,8 @@ func _edit(key: String) -> void:
 	var commit := func(value: String):
 		_commit(key, value)
 		menu.refresh()
-	# The stored key is never put back into the field: typing replaces it.
-	menu.system_text_input.begin("translation_" + key, "" if key == "api_key" else str(Service.config[key]), int(LIMITS[key]),
-		_text_changed, commit, func(_value: String): menu.refresh(), Callable(), false, key == "api_key")
+	menu.system_text_input.begin("translation_" + key, str(Service.config[key]), int(LIMITS[key]),
+		_text_changed, commit, func(_value: String): menu.refresh())
 
 func _text_changed(_text: String) -> void:
 	if _refresh_queued: return
@@ -324,106 +296,14 @@ func _refresh_editor() -> void:
 	if is_instance_valid(menu) and menu.system_text_input.context.begins_with("translation_"): menu.refresh()
 
 func _commit(key: String, value: String) -> void:
-	if key == "api_key":
-		# Leaving the field empty keeps the stored key.
-		if not value.strip_edges().is_empty(): _changed(Service.apply({}, value))
-		return
-	Service.apply({key: TextInput.half_width(value.strip_edges()) if key == "base_url" else value.strip_edges()})
+	Service.apply({key: value.strip_edges()})
 	_changed()
 
 func finish_edit() -> void:
 	var tag: String = menu.system_text_input.context
-	if not tag.begins_with("translation_"): return
+	if not tag.begins_with("translation_") or tag.begins_with(Form.TAG): return
 	var key := tag.trim_prefix("translation_")
-	_commit(key, menu.system_text_input.finish(tag, "" if key == "api_key" else str(Service.config[key])))
-
-func _toggle_phone() -> void:
-	if not _phone.is_empty():
-		_stop_phone(); return
-	var providers := []
-	for id: String in Protocol.PROVIDERS: providers.append({"value": id, "label": I18n.t("Custom") if id == "custom" else Protocol.PRESETS[id].label})
-	var config: Dictionary = Service.config
-	var spec := {"title": "Thru3D · " + I18n.t(TITLE), "submit": I18n.t("Save"), "done": I18n.t("Saved. You can close this page."),
-		"note": I18n.t("Sent straight to the headset over your Wi-Fi. An empty key keeps the one already saved."),
-		"fields": [
-			{"id": "provider", "label": I18n.t("Service"), "type": "select", "value": config.provider, "options": providers},
-			{"id": "base_url", "label": I18n.t("API address"), "value": config.base_url, "max": LIMITS.base_url, "hint": "https://…/v1"},
-			{"id": "api_key", "label": I18n.t("API key"), "type": "password", "max": LIMITS.api_key},
-			{"id": "model", "label": I18n.t("Model"), "value": config.model, "max": LIMITS.model},
-			{"id": "style_custom", "label": I18n.t("Style note"), "type": "textarea", "value": config.style_custom, "max": LIMITS.style_custom}]}
-	var reply: Variant = JSON.parse_string(str(menu.platform.phone_form_start(JSON.stringify(spec))))
-	if reply is Dictionary and reply.has("address"):
-		_phone = reply; notice = ""; _next_poll = 0
-	else:
-		notice = "Connect the headset to Wi-Fi first" if reply is Dictionary and reply.get("error") == "wifi" else "Could not open the page"
-
-func _stop_phone() -> void:
-	if _phone.is_empty(): return
-	_phone = {}
-	if Methods.supports(menu.platform, "phone_form_stop"): menu.platform.phone_form_stop()
-
-func _phone_values(values: Dictionary) -> void:
-	var incoming := {"mode": "llm"}
-	var old: Dictionary = Service.config
-	for field in ["provider", "base_url", "model", "style_custom"]:
-		if values.get(field) is String: incoming[field] = values[field]
-	# A new service with the old address and model untouched means "use that service's own".
-	if incoming.get("provider", old.provider) != old.provider:
-		for field in ["base_url", "model"]:
-			if incoming.get(field) == old[field]: incoming.erase(field)
-	if incoming.get("style_custom") == old.style_custom: incoming.erase("style_custom")
-	var stored := Service.apply(incoming, values.api_key if values.get("api_key") is String else null)
-	notice = "Saved from the phone" if stored else ""
-	_changed(stored)
-
-func _cancel_request() -> void:
-	if is_instance_valid(_request): _request.cancel_request()
-	_pending = ""
-
-func _send(kind: String) -> void:
-	var config: Dictionary = Service.config
-	var url: String = Protocol.models_endpoint(str(config.base_url)) if kind == "models" else Protocol.endpoint(str(config.base_url))
-	if url.is_empty() or not _pending.is_empty(): return
-	if not is_instance_valid(_request):
-		_request = HTTPRequest.new(); _request.timeout = 15.0
-		menu.add_child(_request)
-		_request.request_completed.connect(_reply)
-	var proxy := Service.proxy_for(url).rsplit(":", true, 1)
-	if proxy.size() == 2 and proxy[1].is_valid_int():
-		_request.set_http_proxy(proxy[0], int(proxy[1])); _request.set_https_proxy(proxy[0], int(proxy[1]))
-	else:
-		_request.set_http_proxy("", -1); _request.set_https_proxy("", -1)
-	var target: String = {"zh": "zh-Hans", "zh_Hant": "zh-Hant", "ja": "ja"}.get(I18n.language, "ja")
-	var error := _request.request(url, Protocol.headers(Service.key), HTTPClient.METHOD_GET) if kind == "models" else \
-		_request.request(url, Protocol.headers(Service.key), HTTPClient.METHOD_POST, Protocol.request_body(config, [{"text": "Good morning.", "source": "en", "target": target}], [], Service.plain))
-	if error != OK:
-		notice = "No connection"; return
-	_pending = kind; notice = ""; _started = Time.get_ticks_msec()
-
-func _reply(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
-	var kind := _pending
-	_pending = ""
-	if kind.is_empty(): return
-	var text := body.get_string_from_utf8()
-	if kind == "test" and result == HTTPRequest.RESULT_SUCCESS and code == 400 and not Service.plain:
-		# The model does not take this preset's extra fields: try the bare request, and keep to it.
-		Service.plain = true; _send("test")
-		if not _pending.is_empty(): return
-	if result != HTTPRequest.RESULT_SUCCESS or code < 200 or code > 299:
-		notice = RESULT_LABELS[Service.reason_for(result, code)]
-		if code > 0 and Service.reason_for(result, code) == "other": notice = "HTTP %d" % code
-	elif kind == "models":
-		_models = Protocol.parse_models(text)
-		if _models.is_empty(): notice = "This service did not list its models. Type the model name."
-		else:
-			page = "models"; menu.scroll = 0.0
-	else:
-		var reply := Protocol.parse_reply(text, [{"text": "Good morning.", "source": "en", "target": ""}], true)
-		if str(reply.reason).is_empty():
-			notice = "Working"
-			Service.key_invalid = false
-		else: notice = RESULT_LABELS[reply.reason]
-	if opened and is_instance_valid(menu): menu.refresh()
+	_commit(key, menu.system_text_input.finish(tag, str(Service.config[key])))
 
 func tick() -> void:
 	if not opened: return
@@ -445,13 +325,4 @@ func tick() -> void:
 			var shown := page + str(home.choice_rows(page)) if page != "home" else ""
 			if shown != _shown: _shown = shown; menu.refresh()
 		return
-	if _phone.is_empty(): return
-	var now := Time.get_ticks_msec()
-	if now < _next_poll: return
-	_next_poll = now + 500
-	var state: Variant = JSON.parse_string(str(menu.platform.phone_form_poll()))
-	if not state is Dictionary or state.get("state") == "waiting": return
-	_phone = {}
-	if state.get("values") is Dictionary: _phone_values(state.values)
-	else: notice = "The page has closed"
-	if not menu.has_pointer_capture() and not menu.system_text_input.active(): menu.refresh()
+	form.tick()

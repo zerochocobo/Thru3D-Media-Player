@@ -363,6 +363,20 @@ internal class LocalVideoLibrary(
         return input
     }
 
+    fun moveFile(request: JSONObject, authorize: () -> Unit): JSONObject {
+        val uri = Uri.parse(request.getString("uri"))
+        require(uri.scheme == "file" && uri.authority.isNullOrEmpty() && uri.query == null && uri.fragment == null)
+        val roots = fileRoots(LocalStorageVolumes.roots(host() ?: error("Storage device unavailable")))
+        val file = MediaDeletePolicy.local(File(uri.path ?: ""), roots, forRename = true)
+        check(writable() && !removable(file) && file.canRead()) { "File deletion permission denied" }
+        val root = roots.map { it.canonicalFile }.filter { file.toPath().startsWith(it.toPath()) }.maxBy { it.path.length }
+        val local = MediaFileMove.Local(root, { from, to -> android.system.Os.rename(from, to) }, { Uri.fromFile(it).toString() })
+        return MediaFileMove.run(local, file.absolutePath, request) {
+            authorize()
+            check(writable()) { "File management is off" }
+        }
+    }
+
     fun renameFile(request: JSONObject, prepare: Boolean): JSONObject {
         val activity = host() ?: error("Storage device unavailable")
         val uri = Uri.parse(request.getString("uri"))

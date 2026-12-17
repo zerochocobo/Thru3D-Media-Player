@@ -35,10 +35,13 @@ internal object KomgaSessions {
 
 /** The persisted identity is independent of page, session, display title and the server's file path. */
 internal object KomgaUri {
-    private val idPattern = Regex("[A-Za-z0-9-]{1,60}")
-    fun id(value: String) = value.also { mediaRequire(idPattern.matches(it), "Invalid media identity") }
-    fun book(server: String, book: String, pages: Boolean) =
-        "medialib://${id(server)}/book/${id(book)}." + if (pages) "pages" else "epub"
+    fun id(value: String) = value.also {
+        mediaRequire(it.length <= 60 && MediaLibraryUri.validItemId(it), "Invalid media identity")
+    }
+    fun book(server: String, book: String, pages: Boolean): String {
+        mediaRequire(server.length <= 60 && MediaLibraryUri.validServerId(server), "Invalid media identity")
+        return "medialib://$server/book/${id(book)}." + if (pages) "pages" else "epub"
+    }
     fun parse(uri: String, pages: Boolean): Pair<String, String> {
         val address = URI(uri)
         val server = address.host ?: throw MediaServerFailure("Invalid media identity")
@@ -73,9 +76,6 @@ internal class KomgaClient(private val account: MediaServerAccount, private val 
 
     private fun condition(field: String, value: String) =
         JSONObject().put(field, JSONObject().put("operator", "is").put("value", value))
-    private fun results(nodes: List<JSONObject>, count: Int) =
-        JSONObject().put("total", count).put("entries", JSONArray(nodes))
-
     /** Only server-side filters are paged. A 48-item page must never become a false last page. */
     private fun list(request: JSONObject, size: Int): JSONObject {
         val mode = request.optString("mode")
@@ -123,13 +123,14 @@ internal class KomgaClient(private val account: MediaServerAccount, private val 
                 json("$kind/list?$paging$sort", search)
             }
         }
-        val items = objects(data.getJSONArray("content")).map { if (kind == "books") book(it) else group(it, kind) }
-        return results(items, data.getInt("totalElements"))
+        return data.getJSONArray("content").mediaPage(data.getInt("totalElements"), page + 1, "id") {
+            if (kind == "books") book(it) else group(it, kind)
+        }
     }
     override fun browse(request: JSONObject) = list(request, 48)
 
     override fun home(request: JSONObject): JSONObject {
-        val libs = objects(libraries()).map {
+        val libs = libraries().mediaRows("id") {
             JSONObject().put("id",KomgaUri.id(it.getString("id"))).put("title",title(it))
                 .put("collection_type","books").put("has_cover",false)
         }

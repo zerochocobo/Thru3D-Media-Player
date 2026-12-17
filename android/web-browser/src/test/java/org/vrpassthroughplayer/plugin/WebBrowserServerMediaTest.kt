@@ -12,6 +12,16 @@ class WebBrowserServerMediaTest {
             WebBrowserServerMedia.original(source, page))
     }
 
+    @Test fun underscoreItemAndVersionSurviveWebPlaybackWithoutAcceptingEncodedPaths() {
+        val url = "http://192.0.2.10:8096/videos/film_1/master.m3u8?MediaSourceId=src_1&api_key=t"
+        val item = WebBrowserServerMedia.source(url, page)!!
+        assertEquals("film_1", item.itemId)
+        assertEquals("src_1", item.version)
+        assertTrue(item.original.contains("/videos/film_1/stream?"))
+        for (bad in listOf("..", "a%2Fb", "a/b", "a".repeat(65)))
+            assertNull(WebBrowserServerMedia.source(url.replace("film_1", bad), page))
+    }
+
     @Test fun streamsAndTranscodesMapToTheStaticStream() {
         assertEquals("http://192.0.2.10:8096/emby/videos/42/stream?Static=true&MediaSourceId=abc&api_key=token",
             WebBrowserServerMedia.original("http://192.0.2.10:8096/emby/videos/42/master.m3u8?MediaSourceId=abc&api_key=token&VideoCodec=h264", page))

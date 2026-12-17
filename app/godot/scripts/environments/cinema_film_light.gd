@@ -350,7 +350,7 @@ func _layer_image(video: Node, pair: Dictionary) -> Image:
 	if platform == null: return null
 	var crop := eye_crop(pair)
 	var request: int = platform.request_mpv_layer_thumbnail(int(pair.session_id), int(pair.width), int(pair.height),
-		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), SAMPLE_SIZE.x, SAMPLE_SIZE.y)
+		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), SAMPLE_SIZE.x, SAMPLE_SIZE.y, true)
 	if request <= 0: return null
 	var deadline := Time.get_ticks_msec() + 500
 	while Time.get_ticks_msec() < deadline:

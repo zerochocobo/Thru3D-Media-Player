@@ -35,7 +35,7 @@ var _frame := ""
 var quality := false
 var _picture_sent := PackedFloat32Array()
 
-## Whether this runtime cannot give the browser a compositor layer, or would not show it. Asked once per instance.
+## Whether this runtime cannot give the browser a compositor layer, or would not show it (QIYU) or not upright (Wave). Asked once per instance.
 static func needed() -> bool:
 	var api: OpenXRAPIExtension = Layer.api
 	if not api or not api.is_running(): return false
@@ -46,7 +46,7 @@ static func needed() -> bool:
 			or (OS.is_debug_build() and FileAccess.file_exists("user://browser_page_texture"))
 	return _needed
 
-static func layerless(create_swapchain: int) -> bool: return create_swapchain == 0 or QiyuController.sharp
+static func layerless(create_swapchain: int) -> bool: return create_swapchain == 0 or QiyuController.sharp or Layer.unflippable()
 
 func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Rect2(0, 0, 1, 1), edge_limit: int = 1536, matte: bool = false, _quality: bool = false) -> bool:
 	if not Layer.api or not Layer.api.is_running(): return false

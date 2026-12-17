@@ -198,18 +198,31 @@ internal object OpenListBackend {
             if (total < -1 || items.length() > pageSize || canDelete && (total < 0 || offset > total ||
                 offset.toLong() + items.length() > total || items.length() == 0 && offset < total))
                 throw CloudFailure(detail = "directory.page: offset=$offset, total=$total, rows=${items.length()}")
-            val files = (0 until items.length()).mapNotNull { i ->
-                val item = items.getJSONObject(i)
-                val name = item.getString("name")
-                // A provider row with no representable path must not break all other rows.
-                // Advance the cursor by raw rows below, including these unavailable entries.
-                if (!CloudPaths.validName(name)) return@mapNotNull null
+            val ids = List(items.length()) { items.optJSONObject(it)?.cloudObjectId("id").orEmpty() }
+            val slots = arrayOfNulls<CloudFile>(items.length())
+            val pathOnly = HashMap<String, Int>()
+            for (i in ids.indices) {
+                val item = items.optJSONObject(i) ?: continue
+                val name = item.opt("name") as? String ?: continue
+                val directory = try { item.getBoolean("is_dir") } catch (_: org.json.JSONException) { continue }
+                if (!CloudPaths.validName(name)) continue
+                if (ids[i].isEmpty()) {
+                    // 115 needs an object ID. Path-based drivers such as WebDAV can use
+                    // a unique name, but picking either of two indistinguishable rows is unsafe.
+                    if (canDelete) continue
+                    val previous = pathOnly.putIfAbsent(name, i)
+                    if (previous != null) {
+                        slots[previous] = null
+                        continue
+                    }
+                }
                 val child = CloudPaths.child(path, name)
-                CloudFile(name, item.getBoolean("is_dir"), item.optLong("size"), child,
+                slots[i] = CloudFile(name, directory, item.optLong("size"), child,
                     modified = if (item.has("modified_ms")) item.optLong("modified_ms", -1) else runCatching { java.time.OffsetDateTime.parse(item.optString("modified")).toInstant().toEpochMilli() }.getOrDefault(-1),
-                    objectId = item.optString("id", child), canDelete = canDelete && item.optBoolean("can_delete"),
+                    objectId = if (item.isNull("id")) child else ids[i], canDelete = canDelete && item.optBoolean("can_delete"),
                     canRename = canRename && item.optBoolean("can_rename"))
             }
+            val files = slots.filterNotNull()
             // A drive can hold different objects under one name (115; Quark in ). Keep their
             // metadata visible; the row key still detects a row the provider sent twice, and find()
             // rejects ambiguous paths.
@@ -218,7 +231,7 @@ internal object OpenListBackend {
             if (!canDelete && next != -1 && next != offset + pageSize) throw CloudFailure(detail = "directory.page: invalid continuation")
             val cacheHit = if (canDelete) data.optJSONObject("paging")?.opt("cache_hit") else data.opt("cache_hit")
             return CloudPage(files, next, total, pageSize, items.length(),
-                (0 until items.length()).map { items.getJSONObject(it).optString("id", items.getJSONObject(it).optString("name")) },
+                ids.mapIndexed { i, id -> cloudPageKey(id, slots[i]?.name, offset, i) },
                 ListingFreshness.fromCacheHit(cacheHit))
         }
         /** 115 object IDs are unique. Elsewhere the ID may be absent, so the name stays part of the key:

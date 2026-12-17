@@ -186,6 +186,33 @@ func _run() -> void:
 	check(not panel.presented(), "Tracking loss does not displace the palette")
 	panel.dismiss()
 
+	var floating := state.merged({"floating":true,"stick_toggle":true,"draft":false},true)
+	panel.open(floating)
+	panel.tick(Transform3D.IDENTITY, .016)
+	var anchor := panel.global_transform
+	check(panel.presented() and anchor.origin.x < 0 and anchor.origin.z < 0, "One right controller has a left-of-centre palette")
+	check(_item(DoodlePanel.SWAP).is_empty() and not _item(DoodlePanel.HIDE_PALETTE).is_empty(), "Replace wrist swap with a stick hint")
+	var turned := Transform3D(Basis(Vector3.UP,.45),Vector3.RIGHT*.1)
+	panel.tick(turned, .016)
+	check(panel.global_transform == anchor, "Head movement does not drag the buttons under the ray")
+	_click(DoodlePanel.HIDE_PALETTE)
+	check(not panel.composition_visible() and panel.pointer_hit(Vector3.ZERO, _ray(DoodlePanel.UNDO)).is_empty(), "Tucked palette stops capturing rays")
+	panel.toggle_floating(turned)
+	check(panel.presented() and panel.global_position.is_equal_approx(turned * anchor.origin), "Stick recalls at the current view")
+	var behind := Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
+	panel.toggle_floating(behind)
+	check(panel.presented() and panel.global_position.is_equal_approx(behind * anchor.origin), "One click recalls an out-of-view palette")
+	panel.open(floating.merged({"stick_toggle":false},true))
+	panel.tick(Transform3D.IDENTITY, .016)
+	check(_item(DoodlePanel.HIDE_PALETTE).is_empty(), "No unreachable stick shortcut on a simple profile")
+	panel.tuck_floating()
+	panel.tick(Transform3D.IDENTITY, 2., null, true)
+	panel.tick(Transform3D.IDENTITY, .3)
+	check(not panel.presented(), "Simple controller gets an uninterrupted drawing interval")
+	panel.tick(Transform3D.IDENTITY, 1.)
+	check(panel.presented(), "Simple controller can reach tools again without a stick")
+	panel.dismiss()
+
 	for locale in ["zh","zh_Hant","en","ja"]:
 		I18n.use(locale)
 		for theme in ["default","pearl"]:
@@ -223,6 +250,13 @@ func _run() -> void:
 			for name in ["ribbon","stars","eraser","butterflies"]:
 				panel.sync(state.merged({"brush":name, "can_move":false}, true))
 				await _shot(theme + "-" + name)
+			panel.open(floating)
+			panel.tick(Transform3D.IDENTITY, .016)
+			camera.global_transform = panel.global_transform.orthonormalized().translated_local(Vector3.BACK)
+			await _shot(theme + "-solo")
+			panel.sync(floating.merged({"adjusting":true}, true))
+			await _shot(theme + "-solo-adjust")
+			camera.global_transform = Transform3D.IDENTITY
 			panel.dismiss()
 	I18n.use("zh")
 	Palette.use("default")

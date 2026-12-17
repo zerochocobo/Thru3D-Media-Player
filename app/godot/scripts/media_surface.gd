@@ -413,23 +413,24 @@ func screen_hit(origin: Vector3, direction: Vector3) -> Variant:
 	if effective_curve_mode() == "spherical":
 		var hit: Variant = ScreenSphere.hit(_flat.size, _curve_radius(), start, ray)
 		return panel.to_global(hit) if hit != null else null
-	var rotation := _curve_rotation()
+	var cylinder_hit := hit_cylinder(_flat.size, _curve_radius(), _curve_rotation(), start, ray)
+	return panel.to_global(start + ray * cylinder_hit) if is_finite(cylinder_hit) else null
+
+## Ray parameter in panel coordinates. Shared with room props occluded by the movie.
+static func hit_cylinder(size: Vector2, radius: float, rotation: float, start: Vector3, ray: Vector3) -> float:
 	start = start.rotated(Vector3.FORWARD, rotation)
 	ray = ray.rotated(Vector3.FORWARD, rotation)
-	var radius := _curve_radius()
 	var a := ray.x * ray.x + ray.z * ray.z
 	var b := start.x * ray.x + (start.z - radius) * ray.z
 	var c := start.x * start.x + (start.z - radius) * (start.z - radius) - radius * radius
 	var discriminant := b * b - a * c
-	if a < 0.000001 or discriminant < 0.0: return null
+	if a < 0.000001 or discriminant < 0.0: return INF
 	for distance in [(-b - sqrt(discriminant)) / a, (-b + sqrt(discriminant)) / a]:
 		if distance <= 0.0: continue
 		var point: Vector3 = start + ray * distance
-		var local := point.rotated(Vector3.FORWARD, -rotation)
-		var uv := surface_uv(local)
-		if uv.x >= -0.00001 and uv.x <= 1.00001 and uv.y >= -0.00001 and uv.y <= 1.00001:
-			return panel.to_global(local)
-	return null
+		var flat := Vector3(atan2(point.x, radius - point.z) * radius, point.y, 0.).rotated(Vector3.FORWARD, -rotation)
+		if absf(flat.x) <= size.x * .50001 and absf(flat.y) <= size.y * .50001: return distance
+	return INF
 
 func allows_wrist_tilt() -> bool:
 	return geometry == Geometry.Geometry.FLAT and not stereo_sbs

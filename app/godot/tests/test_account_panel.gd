@@ -231,7 +231,37 @@ func _run() -> void:
 	check(menu._about_page == 3 and menu.rows.size() >= 10, "reader back returns to global license list")
 	panel.open("server")
 	check(menu.rows[0].get("account_discover", false) and menu.rows.slice(1).map(func(row): return row.get("account_provider", "")) == ["emby", "jellyfin", "plex", "stash", "xbvr", "fnos", "komga"], "Server chooser includes discovery and all seven types")
-	panel.choose(menu.rows[1]); check(panel.fields.has("base") and panel.fields.has("password"), "server editor includes address and transient secret")
+	panel.choose(menu.rows[1]); check(panel.fields.has("host") and panel.fields.has("port") and panel.fields.has("password"), "server editor includes address and transient secret")
+	# 2026-12-17: http | https, domain or IP and port share one row; the switch is a session action.
+	var http_button := button(menu, Accounts.SCHEME_HTTP)
+	var https_button := button(menu, Accounts.SCHEME_HTTPS)
+	var host_button := button(menu, Accounts.FIELD + panel.fields.find("host"))
+	var port_button := button(menu, Accounts.FIELD + panel.fields.find("port"))
+	var row_parts := [http_button, https_button, host_button, port_button]
+	check(row_parts.all(func(part): return not part.is_empty()), "the address row has its switch, host and port")
+	if row_parts.all(func(part): return not part.is_empty()):
+		check(row_parts.all(func(part): return absf(part.rect.get_center().y - host_button.rect.get_center().y) < 0.001), "switch, host and port sit on one row")
+		var overlaps := false
+		for i in row_parts.size():
+			for j in range(i + 1, row_parts.size()): overlaps = overlaps or row_parts[i].rect.intersects(row_parts[j].rect)
+		check(not overlaps and http_button.rect.end.x <= host_button.rect.position.x and host_button.rect.end.x <= port_button.rect.position.x, "the row's parts do not overlap")
+		check(http_button.base_color == menu.ACCENT and https_button.base_color != menu.ACCENT, "a new address starts on http")
+		var name_button := button(menu, Accounts.FIELD)
+		var client_button := button(menu, Accounts.FIELD + panel.fields.find("client"))
+		check(not client_button.is_empty() and client_button.rect.end.x >= port_button.rect.end.x - 0.001 and name_button.rect.position.x <= http_button.rect.position.x + 0.001, "the name row spans the address row's width")
+		if not client_button.is_empty():
+			# 2026-12-17: a client name the user may type, beside the name; blank shows Thru3D dimmed.
+			check(absf(client_button.rect.get_center().y - name_button.rect.get_center().y) < 0.001 and not name_button.rect.intersects(client_button.rect), "the client name sits beside the name")
+			check(client_button.node.get_child(1).text == "Thru3D" and menu._tips.has(client_button.target), "a blank client name shows Thru3D and explains itself")
+	check(panel.fields == ["name", "client", "host", "port", "username", "password"], "Emby asks for a client name after the name")
+	panel.action(Accounts.SCHEME_HTTPS)
+	check(platform.account_calls.back()[1] == "scheme" and platform.account_calls.back()[2].get("https", false) == true, "https asks the session to switch")
+	# A server that refuses the app says so in its own words, not as a wrong password.
+	var refused: Dictionary = platform.account_sessions[panel.session]
+	refused.error = "Server refused access"; refused.error_detail = "请使用群公告中允许的客户端进行访问"; refused.error_code = "SERVER-INFO HTTP 403"; refused.revision += 1
+	panel.poll(); menu.refresh()
+	check(menu.text_snapshot().contains("请使用群公告中允许的客户端进行访问"), "the server's refusal is shown")
+	refused.error = ""; refused.erase("error_detail"); refused.erase("error_code"); refused.revision += 1; panel.poll()
 	panel.action(Accounts.BASE + 6); check(platform.account_calls.back()[1] == "save_server", "server test and save uses backend")
 	menu.dismiss(); check(not panel.active() and panel.session == 0, "close explicitly cancels form")
 	panel.open("cloud")

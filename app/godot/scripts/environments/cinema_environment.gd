@@ -16,7 +16,7 @@ const MANIFEST_PATH := "res://environments/grand_cinema/manifest.json"
 const MAX_RAY_DISTANCE := 100.0
 const CHAIR_LANDING_TRIES := 24
 const SeatTargets := preload("res://scripts/environments/cinema_seat_targets.gd")
-const VIEWING_LIGHT_LEVELS := {"low": 0.0, "dim": 0.08, "soft": 0.20}
+const VIEWING_LIGHT_LEVELS := Description.VIEWING_LIGHT_LEVELS
 ## Manual "off" with no film: a blank screen throws no light, so a little house
 ## light keeps the hall from going pitch black.
 const OFF_IDLE_LEVEL := 0.12
@@ -897,7 +897,7 @@ func _process(_delta: float) -> void:
 			_model.name = hall_id.to_pascal_case()
 			_normalize_vertex_materials(_model)
 			Description.apply_seat_detail(_model)
-			Description.apply_baked_surfaces(_model, light, light_off, screen)
+			Description.apply_baked_surfaces(_model, light, light_off, screen, hall_id)
 			Description.apply_seat_lighting(_model, hall_id, _manifest.screen)
 			if hall_id == Halls.VHS: set_wall_art(wall_art)
 			_prepare_light_materials()

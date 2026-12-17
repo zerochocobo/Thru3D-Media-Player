@@ -226,9 +226,48 @@ func _run() -> void:
 	directory.free()
 	menu.free(); platform.free()
 	check_assigned_folder_covers()
+	check_skipped_items()
 	for failure in failures: push_error(failure)
 	print("common server browser checks=%d failures=%d" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+func check_skipped_items() -> void:
+	var platform := Fixture.Platform.new()
+	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform); menu.toggle(); menu.section = Menu.Section.MEDIA_SERVER
+	var b: RefCounted = menu.server_browser
+	b.cancel(); b.server = {"id": "profile", "provider": "emby"}; b.capabilities = CAPS
+	b.query = {"mode": "folders", "parent_id": "dir_1"}
+	b.browse()
+	platform.answer(request_id(b, "browse"), {"entries": page(1, 47), "total": 98, "skipped": 1})
+	check(b.entries.size() == 47 and b.total == 97 and not b.end_reached, "A skipped item does not truncate a full server page")
+	var saved: Dictionary = b.context_state()
+	b.browse()
+	platform.answer(request_id(b, "browse"), {"entries": page(1, 1), "total": 1})
+	check(b.total == 1 and b.end_reached, "A fresh query clears skipped counts")
+	b.restore_context(saved)
+	b.more()
+	var id := request_id(b, "browse")
+	check(id > 0 and platform.requests[id].start_index == 48, "Restoring the list keeps the server offset")
+	platform.answer(id, {"entries": page(49, 46), "total": 98, "skipped": 2})
+	check(b.total == 95 and not b.end_reached, "Skipped counts accumulate over server pages")
+	b.more()
+	id = request_id(b, "browse")
+	check(id > 0 and platform.requests[id].start_index == 96, "Subsequent pages advance past all skipped items")
+	platform.answer(id, {"entries": page(97, 2), "total": 98})
+	check(b.total == 95 and b.entries.size() == 95 and b.end_reached, "The final page counts visible entries only")
+	b.server = {"id": "profile", "provider": "plex"}; b.query = {}
+	b.browse()
+	platform.answer(request_id(b, "browse"), {"entries": [], "total": 98, "filtered_out": 48})
+	check(b.total == 50 and not b.end_reached and b.entries.is_empty(), "A full Plex page of other types keeps More available")
+	b.more()
+	id = request_id(b, "browse")
+	check(id > 0 and platform.requests[id].page == 2, "Plex continues by page after filtering")
+	platform.answer(id, {"entries": page(49, 46), "total": 98, "skipped": 1, "filtered_out": 1})
+	check(b.total == 48 and not b.end_reached, "Filtered and malformed items both occupy server positions")
+	b.more()
+	platform.answer(request_id(b, "browse"), {"entries": [], "total": 98, "filtered_out": 2})
+	check(b.entries.size() == 46 and b.total == 46 and b.end_reached, "A final filtered page keeps the previous videos")
+	menu.free(); platform.free()
 
 func check_assigned_folder_covers() -> void:
 	var platform := Fixture.Platform.new()

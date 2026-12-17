@@ -26,11 +26,17 @@ void fragment() {
 	}
 	float across = mod(side, 2.0) < 1.0 ? inward : 1.0 - inward;
 	vec2 p = horizontal ? vec2(UV.x, across) : vec2(across, UV.x);
-	vec2 shown = aligned_eye_uv(p);
+	vec2 shown = aligned_eye_uv(trimmed_uv(p));
 	if (depth_enabled && !stereo_sbs) { shown = depth_parallax(shown, mirror_view()); }
 	vec2 raw = raw_eye_uv(shown);
 	vec2 lo = max(extension_inset, vec2(0.5) / view_size());
 	vec2 hi = vec2(1.0) - lo;
+	if (any(notEqual(video_trim, vec4(0.0)))) {
+		vec2 a = raw_eye_uv(aligned_eye_uv(trimmed_uv(vec2(0.0))));
+		vec2 b = raw_eye_uv(aligned_eye_uv(trimmed_uv(vec2(1.0))));
+		lo = min(a, b) + vec2(0.5) / view_size();
+		hi = max(a, b) - vec2(0.5) / view_size();
+	}
 	// Only move samples landing in the bars. Preserve the height of the
 	// horizon on the sides of a letterboxed video.
 	raw = clamp(raw, lo, hi);

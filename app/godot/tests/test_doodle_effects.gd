@@ -2,6 +2,7 @@ extends SceneTree
 ## Run with -- --render to capture the six live and reloaded brushes, or
 ## -- --roundtrip after verify_canvas.py -- --effects to test Blender's GLB.
 ## -- --movie renders the same fixture into 128 frames at 24 fps.
+## --render --pressure shows a light-to-full-to-light squeeze on each brush.
 const Canvas := preload("res://scripts/toolbox/doodle_canvas.gd")
 const Ink := Canvas.Ink
 const Fx := Ink.Effects
@@ -21,18 +22,74 @@ func check(test: bool, label: String) -> void:
 		failures += 1
 		push_error(label)
 
-func _draw(c: Node3D) -> void:
+func _draw(c: Node3D, pressure := false) -> void:
 	seed(67334)
 	for j in 6:
 		c.brush = Ink.BRUSHES[j]
 		c.color = Color(TINT[j])
 		c.diameter = .037 if j in [2,3] else .022
+		if pressure: c.diameter = .012 if j == 5 else .025
 		for i in range(81):
 			var t := i/80.0
 			var p := Vector3((t-.5)*.75,(2.5-j)*.115 + .018*sin(t*TAU*1.5),0)
-			if i == 0: check(c.begin_stroke(p),"Begin "+c.brush)
-			else: c.extend_stroke(p)
+			var width := .15 + .85*smoothstep(0,.55,t)*(1.0-smoothstep(.60,1.0,t)) if pressure else 1.0
+			if i == 0: check(c.begin_stroke(p,width),"Begin "+c.brush)
+			else: c.extend_stroke(p,width)
 		c.end_stroke()
+
+func _pressure(c: Canvas) -> void:
+	for kind in Ink.BRUSHES:
+		c.reset()
+		c.brush = kind
+		c.diameter = .025
+		check(c.begin_stroke(Vector3.ZERO,.15), "Light dot "+kind)
+		var tiny := c._tail.mesh.get_aabb().size.length()
+		c.extend_stroke(Vector3.ZERO,1.0)
+		c.extend_stroke(Vector3.ZERO,.15)
+		c.end_stroke()
+		check(c.bounds().size.length() > 6.0*tiny and c.snapshot().strokes[0].points.size()==1, "Stationary dot retains peak "+kind)
+		c.reset()
+		c.mirror = true
+		c.straight = true
+		c.begin_stroke(Vector3(.1,0,0),.15)
+		for i in range(1,13): c.extend_stroke(Vector3(.1+.06*i,0,0),minf(.2+.1*i,1.0))
+		c.extend_stroke(Vector3(.84,0,0),.15)
+		c.end_stroke()
+		var pair: Dictionary = bytes_to_var(var_to_bytes(c.snapshot()))
+		var bounds := c.bounds()
+		var stroke: Dictionary = pair.strokes[0]
+		if kind in Ink.SCATTER:
+			check(stroke.stars[-2].x > stroke.stars[0].x*2, "Particle size tracks pressure "+kind)
+		else:
+			check(is_equal_approx(stroke.widths[0],.15) and stroke.widths[-2]>.95 and is_equal_approx(stroke.widths[-1],.15), "Ruler taper "+kind)
+		check(c.restore(pair) and c.bounds().is_equal_approx(bounds) and _faces(c)==c.triangles(), "Mirrored draft preserves size "+kind)
+	c.reset()
+	c.brush = "neon"
+	c.diameter = .025
+	c.begin_stroke(Vector3.ZERO,.15)
+	for i in range(1,26):
+		c.extend_stroke(Vector3.RIGHT*(i*.03),1.0 if i==12 else .15)
+	c.end_stroke()
+	var data := c.snapshot()
+	var s: Dictionary = Ink.read(data)[0]
+	check(s.widths.size()==26 and s.widths[12]==1.0, "Pressure survives chunk boundaries")
+	check(not c.can_erase(Vector3(.09,.022,0)) and c.can_erase(Vector3(.36,.022,0)), "Hit test follows tube radius")
+	for row in [s, Canvas.Model._simpler(s)]:
+		var ink := Ink.new()
+		ink.add(row)
+		var surface: Ink.Surface = ink.surfaces.values()[0]
+		check(Array(surface.vertices).any(func(p): return absf(p.y)>.010 and is_equal_approx(p.x,.36)), "Pressure peak survives export")
+		check(is_equal_approx(surface.uv[0].y,.025*.5*.15), "Halo follows tube radius")
+	c.undo()
+	c.redo()
+	check(c.snapshot().strokes[0].widths == s.widths, "Pressure survives undo and redo")
+	for bad in [NAN,INF,0.0,1.1]:
+		data.strokes[0].widths[2] = bad
+		check(not c.restore(data) and c.snapshot().strokes[0].widths == s.widths, "Reject invalid pressure without losing drawing")
+	data.strokes[0].widths = PackedFloat32Array([.4])
+	check(not c.restore(data), "Reject mismatched pressure count")
+	data.strokes[0].erase("widths")
+	check(c.restore(data) and c.can_erase(Vector3(.09,.022,0)), "Old drafts stay full width")
 
 func _faces(c: Node3D) -> int:
 	var total := 0
@@ -231,26 +288,28 @@ func run() -> void:
 		print("DOODLE_MOVIE ",checks," checks, ",failures," failed")
 		quit(1 if failures else 0)
 		return
-	var path := folder.path_join("Effects-return.glb" if "--roundtrip" in args else "Effects.glb")
+	var pressure := "--pressure" in args
+	var path := folder.path_join("Effects-return.glb" if "--roundtrip" in args else ("Pressure.glb" if pressure else "Effects.glb"))
 	if "--roundtrip" not in args:
 		if "--render" not in args:
 			_mirror(c)
 			_limits(c)
 			_bench(c)
+			_pressure(c)
 		c.reset()
-		_draw(c)
+		_draw(c, pressure)
 		check(_faces(c)==c.triangles(),"All strokes retain their triangle count")
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
 		var result: Dictionary = c.export_glb(path)
 		print("Effects ",result)
 		check(result.get("triangles")==c.triangles(),"File matches preview")
-		if "--render" in args: await _render(c,"Effects")
+		if "--render" in args: await _render(c,"Pressure" if pressure else "Effects")
 	c.free()
 	var cache := folder.path_join("effects-%d"%Time.get_ticks_usec())
 	for cached in [false,true]:
 		var model := _loaded(path,cache,cached)
 		if model:
-			if cached and "--render" in args: await _render(model,"Reopened")
+			if cached and "--render" in args: await _render(model,"ReopenedPressure" if pressure else "Reopened")
 			model.free()
 	print("DOODLE_EFFECTS ",checks," checks, ",failures," failed")
 	quit(1 if failures else 0)

@@ -3,7 +3,7 @@ extends RefCounted
 const CornerControl := preload("res://scripts/screen_lock_control.gd")
 const KEYS := ["screen_distance", "screen_scale", "screen_rotation", "screen_curve", "screen_curve_mode",
 	"screen_cinema", "screen_preset", "screen_eye_level", "screen_set_default", "cinema_picture_size", "cabin_screen_distance", "cabin_screen_reset",
-	"video_aspect_preset", "video_aspect_factor", "spatial_match_fov", "portrait_distance", "portrait_scale"]
+	"video_aspect_preset", "video_aspect_factor", "video_trim", "spatial_match_fov", "portrait_distance", "portrait_scale"]
 var host: Node
 var control: Node3D
 var capture := {}

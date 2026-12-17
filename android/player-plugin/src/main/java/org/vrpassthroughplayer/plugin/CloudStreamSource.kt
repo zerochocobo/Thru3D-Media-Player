@@ -298,7 +298,10 @@ internal class CloudStreamSource(
                         break
                     }
                     if (status !in setOf(200, 206)) {
-                        throw PlaybackFailureException(PlaybackFailure.http(status).copy(sourceCode=reason,
+                        val refused = PlaybackFailure.http(status).let {
+                            // "access denied" read as a permission problem; the provider was busy.
+                            if (reason == "cdn_connections_limited") it.copy(reason = "connections_limited") else it }
+                        throw PlaybackFailureException(refused.copy(sourceCode=reason,
                             cloud=readContext(request, started, attempts, offset)))
                     }
                     val type = request.contentType.orEmpty().lowercase()
@@ -338,6 +341,7 @@ internal class CloudStreamSource(
                 .put("elapsed_ms", (System.nanoTime() - started) / 1_000_000).put("attempts", attempts)
                 .put("from_start", offset == 0L).put("sources_ok", deliveredSources.get())
                 .put("since_ok_s", if (last == 0L) -1 else (System.nanoTime() - last) / 1_000_000_000)
+                .also { context -> upstreamDetail(request.getHeaderField("X-Thru3D-Upstream-Detail")).forEach { (key, value) -> context.put(key, value) } }
         }
         fun disconnect() {
             // Disconnect first to unblock a pending read during logout or player shutdown.
@@ -359,6 +363,17 @@ internal class CloudStreamSource(
         @Volatile internal var LINK_RETRY_WAITS_MS = longArrayOf(1000, 2000)
         val readSteps = setOf("lease", "storage", "link", "proxy", "first_part", "panic", "legacy")
         val readErrors = setOf("dns", "timeout", "canceled", "http", "tls", "connect", "refused", "unreachable", "reset", "pipe", "eof", "network", "not_found", "storage", "provider", "no_url", "other")
+        private val connectionsDetail = Regex("^(?:pmt=([0-9]{1,3})-([0-9]{1,3}) )?active=([0-9]{1,4}) idle_ms=(-1|[0-9]{1,12})$")
+        /** The cloud core's numbers when the provider refused for its connection count: the provider's own
+         * count and limit when given, this process's other reads on the drive, and ms since the last ended. */
+        fun upstreamDetail(header: String?): Map<String, Any> {
+            val match = connectionsDetail.matchEntire(header ?: return emptyMap()) ?: return emptyMap()
+            val (used, limit, active, idle) = match.destructured
+            return buildMap {
+                if (used.isNotEmpty()) put("provider_connections", "$used-$limit")
+                put("other_reads", active.toInt()); put("since_read_ms", idle.toLong())
+            }
+        }
         /** The number a provider refused a download address with; never its message. */
         val providerCode = Regex("-?[0-9]{1,12}")
         /** Cloud sources in this process that received their first media response. */

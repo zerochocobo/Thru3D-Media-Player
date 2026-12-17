@@ -28,6 +28,8 @@ func _run() -> void:
 	var config := ConfigFile.new()
 	config.set_value("appearance", "background", "dark")
 	config.set_value("appearance", "cinema_picture_size", 0.65)
+	config.set_value("screen", "curve_degrees", 27.)
+	config.set_value("magic_cottage", "curve_degrees", 75.)
 	config.save(output.path_join("settings.cfg"))
 	viewport = SubViewport.new()
 	viewport.size = Vector2i(1536, 864)
@@ -93,6 +95,10 @@ func _run() -> void:
 	if not movie:
 		_check_corner_drag(anchor)
 		_check_distance_controls()
+		_check_room_curve("christmas_cabin", 120.)
+		_check_corner_drag(anchor)
+		_check_arc_clearance()
+		main._on_player_setting("screen_curve", 0.)
 	_close_menus()
 	if movie and DisplayServer.get_name() != "headless":
 		main.xr_camera.fov = 65
@@ -131,6 +137,7 @@ func _run() -> void:
 			var expected := Vector2(format_size) * minf(5.18 / format_size.x, 3.0 / format_size.y)
 			check(main.video._flat.size.is_equal_approx(expected), "Full picture fits %s" % format_size, main.video._flat.size)
 		main._on_player_setting("cinema_picture_size", 70.0)
+		main._on_player_setting("screen_curve", 120.)
 	main._show_player_menu()
 	main._sync_cinema_screen()
 	check(main.video.panel.global_transform.is_equal_approx(anchor), "Opening controls preserves the screen pose")
@@ -139,11 +146,15 @@ func _run() -> void:
 	await _select_scene("dark")
 	check(main.christmas_cabin == null and main._cinema_screen_saved.is_empty(), "Leaving releases the room and returns ordinary placement")
 	check(main._menu_state().cabin_distance_range == Vector3.ZERO, "Ordinary playback has no cabin distance controls")
+	if not movie: check(is_equal_approx(main.video.screen_curve, 27.), "Leaving the cabin restores the ordinary arc")
 	main._on_player_setting("cabin_screen_reset", true)
 	check(is_equal_approx(main.settings.get_value("appearance", "cinema_picture_size"), 0.65), "Cinema retains its own picture size")
 	await _select_scene("christmas_cabin")
 	check(is_equal_approx(main._cinema_picture_size(), 0.70), "Returning restores cabin zoom")
 	check(is_equal_approx(main.video.screen_distance, 4.3), "Returning restores cabin distance independently")
+	if not movie:
+		check(is_equal_approx(main.video.screen_curve, 120.) and main.settings.get_value("magic_cottage", "curve_degrees") == 75.,
+			"Cabin arc survives re-entry independently of the attic")
 	main._save_background_preferences()
 	var reloaded := ConfigFile.new()
 	reloaded.load(main.settings_path)
@@ -215,6 +226,22 @@ func _check_corner_drag(anchor: Transform3D) -> void:
 		"Pulling the corner inward scales the picture around the fixed wall centre")
 	main.rays.clear()
 	_close_menus()
+
+func _check_arc_clearance() -> void:
+	main._on_player_setting("cinema_picture_size", 100.)
+	for arc in [0.1, 30., 60., 90., 120., 180.]:
+		main._on_playback_adjustment("screen_curve", arc)
+		for depth in [6.545, 6.4, 5.8, 5.1, 4.7, 3.]:
+			main._on_playback_adjustment("cabin_screen_distance", depth)
+			var clear := true
+			for column in 49:
+				var edge: Vector3 = main.video.surface_point(Vector3(main.video._flat.size.x * column / 96., main.video._flat.size.y * .5, 0.))
+				var available: Vector2 = main._cabin_screen_clearance(main.MagicCottage.SEAT.z - depth + edge.z)
+				clear = clear and 2. * absf(edge.x) <= available.x + .001 and 2. * edge.y <= available.y + .001
+			check(clear and main._cinema_picture_size() == 1., "Cabin clears props at %s degrees and %s m" % [arc, depth])
+	main._on_player_setting("screen_curve", 120.)
+	main._reset_picture()
+	check(main.video.screen_curve == 120., "Repositioning retains the cabin arc")
 
 func _check_distance_controls() -> void:
 	var state: Dictionary = main._menu_state()

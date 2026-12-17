@@ -13,6 +13,8 @@ static func begin(surface: Node3D, corner: int, ray: Array, size: float, drop: f
 	if point == null: return {}
 	var capture := {"plane": plane, "dimensions": surface._flat.size / size, "corner": corner,
 		"arc": surface.screen_curve if arc < 0.0 else arc, "drop": drop, "size": size, "free": free}
+	# With no minimum radius the whole arc scales uniformly, including a rotated film.
+	if free: capture["unit_corner"] = surface.screen_corner(corner) / size
 	var projected: Variant = _project_corner(capture, size, origin)
 	if projected == null or projected.length_squared() < 0.0001: return {}
 	var axis: Vector2 = projected.normalized()
@@ -57,11 +59,12 @@ static func size_at(capture: Dictionary, ray: Array, minimum: float, maximum := 
 	return clampf((low + high) * 0.5, minimum, maximum)
 
 static func _project_corner(capture: Dictionary, size: float, origin: Vector3) -> Variant:
+	if capture.free: return _plane_point(origin, capture.unit_corner * size - origin)
 	var dimensions: Vector2 = capture.dimensions * size
 	var side := 1.0 if int(capture.corner) % 2 == 1 else -1.0
 	var height := dimensions.y * (0.5 if int(capture.corner) < 2 else -0.5)
 	# Match the production fixed-angle resize, including the hall's old tightest radius.
-	var radius: float = maxf(0. if capture.free else MIN_RADIUS, dimensions.x / deg_to_rad(float(capture.arc))) if capture.arc > 0.0 else 0.0
+	var radius: float = maxf(MIN_RADIUS, dimensions.x / deg_to_rad(float(capture.arc))) if capture.arc > 0.0 else 0.0
 	var corner := Border.at(radius, side * dimensions.x * 0.5 / radius, height) if radius > 0 else Vector3(side * dimensions.x * 0.5, height, 0)
 	corner.y += dimensions.y * float(capture.drop)
 	return _plane_point(origin, corner - origin)

@@ -22,6 +22,27 @@ func _init(host: RefCounted) -> void:
 func active() -> bool:
 	return browser.server.get("provider") == "komga"
 
+## Stored beside the account's display settings, independently of its poster/list layout.
+func library_mode(fallback := "all") -> String:
+	var modes: Variant = browser._display_settings().get("book_views", {})
+	var mode: Variant = modes.get(browser.library_id) if modes is Dictionary else null
+	return mode if mode in ["all", "series"] else fallback
+
+func remember_mode(mode: String) -> void:
+	if browser.library_id.is_empty() or mode not in ["all", "series"] or mode == library_mode(""): return
+	var settings: Dictionary = browser._display_settings()
+	var modes: Variant = settings.get("book_views", {})
+	if not modes is Dictionary: modes = {}
+	modes[browser.library_id] = mode
+	browser.display_preferences[str(browser.server.id)] = settings.merged({"book_views":modes}, true)
+	browser._save_display_preferences()
+
+func selected_tab() -> String:
+	var mode := str(browser.query.get("mode", "all"))
+	if mode == "folders" and not browser.folder_path.is_empty():
+		return str(browser.folder_path.front().get("shelf_group", "all"))
+	return "all" if mode in ["library", "ondeck"] else mode
+
 func browse_group(item: Dictionary) -> void:
 	browser._remember()
 	browser.folder_path.append(item)

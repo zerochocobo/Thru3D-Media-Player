@@ -46,7 +46,7 @@ inline bool needs_sdr_color_conversion(std::string_view transfer, bool dolby_pro
 }
 
 // The first frames of a file can sit just before zero (MP4 edit lists, B-frame delay:
-// -0.067 s in user log Y6RB97HN). Godot keeps the source paused after a seek until the
+// -0.067 s in a playback report). Godot keeps the source paused after a seek until the
 // first frame arrives, so refusing such a frame froze every seek back to the start.
 // They are shown as zero.
 inline int64_t shown_pts_us(int64_t pts_us) { return pts_us < 0 ? 0 : pts_us; }
@@ -86,6 +86,31 @@ struct SeekFrameRetry {
         return !desired_play && !seek_pending && ready(active_floor, published_epoch, failed_floor, now_us);
     }
 };
+
+// A speed-mode skip forward. MPV rounds an absolute keyframe seek back to the keyframe at or
+// before the target; 8K VR keyframes are about 5 s apart, so a 3 s skip landed on the keyframe
+// it started from, every time. MPV rounds a relative keyframe seek forward instead, so the skip
+// becomes "this far from MPV's own clock" and lands on the first keyframe at or after the target.
+// Its clock is the one MPV's seek adds to (time-pos). A clock already at or past the target
+// (still the last requested time) still moves on to the next keyframe. Without a clock or a
+// duration, or close to the end where there may be no later keyframe for a forward seek to
+// find, it stays the absolute keyframe seek.
+struct KeyframeSeek {
+    bool relative = false;
+    double seconds = 0.0; // relative: the step from MPV's clock; absolute: the target
+};
+
+inline constexpr double FORWARD_KEYFRAME_TAIL_S = 10.0;
+
+inline KeyframeSeek forward_keyframe_seek(int64_t target_ms, bool clock_known, double clock_s,
+                                          bool duration_known, double duration_s) {
+    const double target_s = static_cast<double>(target_ms) / 1000.0;
+    if (!clock_known || !duration_known || !(clock_s >= 0.0) || !(duration_s > 0.0) ||
+        target_s > duration_s - FORWARD_KEYFRAME_TAIL_S)
+        return {false, target_s};
+    const double step = target_s - clock_s;
+    return {true, step > 0.001 ? step : 0.001};
+}
 
 inline bool layer_video_chain_failed(bool layer, bool software_layer, bool error,
                                      std::string_view prefix, std::string_view message) {

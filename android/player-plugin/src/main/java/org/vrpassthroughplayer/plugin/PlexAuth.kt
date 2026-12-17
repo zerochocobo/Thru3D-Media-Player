@@ -58,13 +58,13 @@ internal class PlexAuth(private val clientId: String, private val origin: String
     fun cancelProbes() { java.util.ArrayList(scopes).forEach { it.close() } }
     override fun close() { closed = true; http.close(); cancelProbes() }
     companion object {
-        fun parseServers(data: JSONArray): List<Server> = data.objects().filter {
+        fun parseServers(data: JSONArray): List<Server> = data.mediaRows("clientIdentifier") { it }.filter {
             it.optString("provides").split(',').contains("server") && it.optString("accessToken").isNotBlank()
         }.take(64).mapNotNull { server ->
             val id = server.optString("clientIdentifier")
-            if (!id.matches(Regex("[A-Za-z0-9-]{1,64}"))) return@mapNotNull null
+            if (!MediaLibraryUri.validItemId(id)) return@mapNotNull null
             val httpsRequired = server.optBoolean("httpsRequired")
-            val connections = (server.optJSONArray("connections") ?: JSONArray()).objects().flatMap connection@ { connection ->
+            val connections = (server.optJSONArray("connections") ?: JSONArray()).mediaRows("uri") { it }.flatMap connection@ { connection ->
                 val base = runCatching { MediaServerAccount.address(connection.getString("uri")) }.getOrNull() ?: return@connection emptyList()
                 val uri = URI(base); val host = uri.host
                 // An address published for the server must not resolve to the headset's loopback.

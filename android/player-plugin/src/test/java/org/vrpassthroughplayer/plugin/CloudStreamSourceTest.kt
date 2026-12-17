@@ -630,6 +630,7 @@ class CloudStreamSourceTest {
         val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         upstream.createContext("/file") { exchange ->
             requests.incrementAndGet();exchange.responseHeaders.add("X-Thru3D-Upstream-Reason","cdn_connections_limited")
+            exchange.responseHeaders.add("X-Thru3D-Upstream-Detail","pmt=2-2 active=1 idle_ms=4200")
             exchange.sendResponseHeaders(403,0);exchange.close()
         }
         upstream.start()
@@ -639,11 +640,24 @@ class CloudStreamSourceTest {
             },::localConnection).use { source ->
                 source.open().use { reader ->
                     try {reader.read(0,ByteArray(10),10);fail("Persistent busy response accepted")}
-                    catch(error: PlaybackFailureException){assertEquals("cdn_connections_limited",error.failure.sourceCode)}
+                    catch(error: PlaybackFailureException){
+                        assertEquals("cdn_connections_limited",error.failure.sourceCode)
+                        // named as the provider's connection limit, with its numbers, not as access denied.
+                        assertEquals("connections_limited",error.failure.reason)
+                        val cloud=error.failure.cloud!!
+                        assertEquals("2-2",cloud.getString("provider_connections"))
+                        assertEquals(1,cloud.getInt("other_reads"));assertEquals(4200L,cloud.getLong("since_read_ms"))
+                    }
                 }
             }
             assertEquals(7,requests.get());assertEquals(1,resolutions.get())
         } finally {upstream.stop(0)}
+    }
+
+    @Test fun connectionDetailKeepsNumbersOnly() {
+        assertEquals(mapOf<String,Any>("other_reads" to 0,"since_read_ms" to -1L),CloudStreamSource.upstreamDetail("active=0 idle_ms=-1"))
+        for(junk in listOf(null,"","pmt=2-2","active=1 idle_ms=5 host=cdn.example","pmt=1234-2 active=0 idle_ms=0","active=-1 idle_ms=0"))
+            assertEquals(emptyMap<String,Any>(),CloudStreamSource.upstreamDetail(junk))
     }
 
     @Test fun upstreamHttpStatusSurvivesTheLocal502AndIsScopedToItsStream() {

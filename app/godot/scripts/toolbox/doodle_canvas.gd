@@ -17,6 +17,10 @@ var mirror := false
 var mirror_plane := Plane(Vector3.RIGHT,0)
 var _line := false
 var _glyphs := []
+var _glyph_widths := PackedFloat32Array()
+var _ruler_profile := PackedVector2Array()
+var _width := 1.0
+var _start_width := 1.0
 var _refine := false
 var _ruler_step := 0.0005
 var _copies := 1
@@ -114,16 +118,42 @@ func reset() -> void:
 	star_basis = Basis.IDENTITY
 	_line = false
 	_glyphs.clear()
+	_glyph_widths.clear()
 	_refine = false
 	_copies = 1
 	straight = false
 	mirror = false
 	mirror_plane = Plane(Vector3.RIGHT,0)
 	_change([])
-	_materials.clear()
+	# Discard the draft's colours, but retain the nine compiled programs for
+	# new drawings, recovered drafts and subsequent visits to this tool.
+	for key in _materials.keys():
+		if not _materials[key] is Shader: _materials.erase(key)
 	_undo.clear()
 	_redo.clear()
 	_next = 1
+
+## One real first dab per brush, with the same vertex formats, shaders and
+## additive passes as the live tail. Never enter stroke history or the draft.
+func brush_samples() -> Node3D:
+	var samples := Node3D.new()
+	for kind in Ink.BRUSHES:
+		var dab := Ink.stroke(1, kind, color, diameter)
+		if kind in Ink.SCATTER:
+			dab.star_basis = Basis.IDENTITY
+			Ink.push_star(dab, Vector3.ZERO, Vector2(diameter * .5, 0))
+		else:
+			Ink.push(dab, Vector3.ZERO)
+		var ink := Ink.new()
+		ink.add(dab)
+		var item := MeshInstance3D.new()
+		item.name = kind
+		item.mesh = ink.mesh(_materials)
+		item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# ShaderWarmup shows hidden items only for their own covered frame.
+		item.hide()
+		samples.add_child(item)
+	return samples
 
 func _visual() -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -201,13 +231,17 @@ func _hit(point: Vector3) -> int:
 			for j in maxi(1,pts.size()-1):
 				if pts.size()>1 and Geometry3D.get_closest_point_to_segment(p,pts[j],pts[j+1]).distance_to(p)>reach: continue
 				var path := Ink.bolt_path(s,j)
+				var width := maxf(s.widths[j],s.widths[mini(j+1,pts.size()-1)])
 				for k in range(1,path.size()):
 					var start := path[1] if k==3 and path.size()==5 else path[k-1]
-					if Geometry3D.get_closest_point_to_segment(p,start,path[k]).distance_to(p)<=rubber+s.diameter*0.4: return i
+					if Geometry3D.get_closest_point_to_segment(p,start,path[k]).distance_to(p)<=rubber+s.diameter*width*0.4: return i
 		else:
-			if p.distance_to(pts[0]) <= reach: return i
+			if p.distance_to(pts[0]) <= rubber + s.diameter*s.widths[0]*.5: return i
 			for j in range(1, pts.size()):
-				if p.distance_to(Geometry3D.get_closest_point_to_segment(p, pts[j-1], pts[j])) <= reach: return i
+				var near := Geometry3D.get_closest_point_to_segment(p, pts[j-1], pts[j])
+				if p.distance_to(near) > reach: continue
+				var t := near.distance_to(pts[j-1]) / pts[j].distance_to(pts[j-1])
+				if p.distance_to(near) <= rubber + s.diameter*.5*lerpf(s.widths[j-1],s.widths[j],t): return i
 	return -1
 
 func can_erase(point: Vector3) -> bool:
@@ -230,13 +264,13 @@ func _erase(p: Vector3) -> void:
 func _valid_pair(point: Vector3) -> bool:
 	return Ink.valid(point) and (_copies == 1 or Ink.valid(Ink.reflected(point,_plane)))
 
-func begin_stroke(point: Vector3) -> bool:
+func begin_stroke(point: Vector3, width: float = 1.0) -> bool:
 	if _erasing or not _current.is_empty() or not Ink.valid(point): return false
 	if brush == "eraser":
 		_erasing = true
 		_erase(point)
 		return true
-	if brush not in Ink.BRUSHES or not is_finite(diameter): return false
+	if brush not in Ink.BRUSHES or not is_finite(diameter) or not is_finite(width): return false
 	_line = straight
 	_refine = false
 	# Ignore less than half a millimetre of physical movement even when
@@ -261,6 +295,9 @@ func begin_stroke(point: Vector3) -> bool:
 			return false
 	_full = false
 	_current = Ink.stroke(_next, brush, swatch, clampf(diameter, 0.001, 0.25))
+	_width = clampf(width,Ink.MIN_WIDTH,1.0)
+	_start_width = _width
+	_ruler_profile.clear()
 	_next += 1
 	_tip = point
 	_first = 0
@@ -268,28 +305,30 @@ func begin_stroke(point: Vector3) -> bool:
 		_current.seed = randi()
 		_rng.seed = _current.seed
 		_current.star_basis = star_basis.orthonormalized()
-		_star(point, true)
-	else: Ink.push(_current, point)
+		_star(point, true, _width)
+	else: Ink.push(_current, point, _width)
 	_tail = _visual()
 	_paint()
 	return true
 
-func _star(point: Vector3, first: bool) -> void:
+func _star(point: Vector3, first: bool, width: float) -> void:
 	var size: float = _current.diameter
 	var offset := Vector3.ZERO
 	if not first and not _line:
 		offset = Vector3(_rng.randf_range(-0.25, 0.25), _rng.randf_range(-0.25, 0.25), _rng.randf_range(-0.25, 0.25)) * size
 	var fly: bool = _current.brush == "butterflies"
 	var scale := 3.5 if fly else 1.0
-	var spec := Vector2(scale*size*(0.5 if first else _rng.randf_range(0.28 if fly else 0.21, 0.5)), _rng.randf_range(-0.52, 0.52))
+	# Keep density and the triangle budget independent of trigger travel.
+	var spec := Vector2(scale*size*width*(0.5 if first else _rng.randf_range(0.28 if fly else 0.21, 0.5)), _rng.randf_range(-0.52, 0.52))
 	Ink.push_star(_current, point+offset if _valid_pair(point+offset) else point, spec)
 	_next_star = scale*size * _rng.randf_range(1.2, 1.8)
 
-func _scatter(point: Vector3) -> void:
+func _scatter(point: Vector3, previous_width: float) -> void:
 	var distance := point.distance_to(_tip)
 	# Do not accumulate the arc length of a motionless hand's jitter.
 	if distance < clampf(_current.diameter*0.2, 0.002, 0.005): return
 	var direction := (point-_tip)/distance
+	var span := distance
 	var changed := false
 	# After a tracking jump or while working at very small scale, spread
 	# a bounded number of particles across this frame's travelled span.
@@ -302,11 +341,42 @@ func _scatter(point: Vector3) -> void:
 		_tip += direction*step
 		distance -= step
 		remaining -= 1
-		_star(_tip, false)
+		_star(_tip, false, lerpf(previous_width, _width, 1.0-distance/span))
 		changed = true
 	_next_star -= distance
 	_tip = point
 	if changed and not _line: _paint()
+
+## Keep pressure changes by distance along the ruler. Re-aiming the
+## line moves them with it, and easing off only tapers the very end.
+func _ruler_sample(length: float) -> void:
+	while not _ruler_profile.is_empty() and _ruler_profile[-1].x >= length-.001:
+		_ruler_profile.resize(_ruler_profile.size()-1)
+	if length < .001: return
+	_ruler_profile.append(Vector2(length,_width))
+	var n := _ruler_profile.size()
+	if n < 2: return
+	# Uniform lines still use one segment. Bound the work on a long drag
+	# by discarding the sample best predicted by its two neighbours.
+	var best := INF
+	var remove := -1
+	var a := Vector2(0,_start_width)
+	for i in n-1:
+		var b := _ruler_profile[i]
+		var c := _ruler_profile[i+1]
+		var error := absf(b.y - lerpf(a.y,c.y,(b.x-a.x)/(c.x-a.x)))
+		if error < best:
+			best = error
+			remove = i
+		a = b
+	if best < .005 or n > 12: _ruler_profile.remove_at(remove)
+
+func _ruler_width(distance: float) -> float:
+	var a := Vector2(0,_start_width)
+	for b in _ruler_profile:
+		if distance <= b.x: return lerpf(a.y,b.y,(distance-a.x)/(b.x-a.x))
+		a = b
+	return _width
 
 ## The ruler replaces a provisional line. Moving the tip back after
 ## reaching the budget must still be able to shorten it.
@@ -321,7 +391,7 @@ func _preview_line(point: Vector3) -> void:
 		_current.seed = s.seed
 		_current.star_basis = s.star_basis
 		_rng.seed = s.seed
-		_star(origin,true)
+		_star(origin,true,_start_width)
 		var fly: bool = s.brush == "butterflies"
 		# Bound the amount rebuilt on a ruler drag, still cover its full
 		# length. Settled and freehand particles keep the ordinary budget.
@@ -334,31 +404,51 @@ func _preview_line(point: Vector3) -> void:
 			if triangles()+Ink.particle_faces(s.brush)*_copies>LIMIT:
 				_full = true
 				break
-			_star(origin.lerp(point,float(i)/steps),false)
+			# Reposition cached glyphs with their original sizes. Newly
+			# added ones use the pressure when the ruler reached that slot.
+			if _glyph_widths.size() < i: _glyph_widths.append(_width)
+			_star(origin.lerp(point,float(i)/steps),false,_glyph_widths[i-1])
 	else:
-		Ink.push(_current,origin)
+		Ink.push(_current,origin,_start_width)
+		_ruler_sample(length)
 		if length >= .001:
-			var steps := clampi(ceili(length/(s.diameter*1.85)),1,16) if s.brush == "lightning" else 1
+			var bolt: bool = s.brush == "lightning"
+			var steps := clampi(ceili(length/(s.diameter*1.85)),1,16) if bolt else _ruler_profile.size()
 			for i in range(1,steps+1):
-				if s.brush == "lightning" and _total+Ink.bolt_faces(i)*_copies>LIMIT:
+				var faces := Ink.bolt_faces(i) if bolt else (i*24+20 if s.brush=="ribbon" else (i+1)*16)
+				if _total+faces*_copies>LIMIT:
 					_full = true
 					break
-				Ink.push(_current, origin.lerp(point,float(i)/steps))
+				var t := float(i)/steps if bolt else _ruler_profile[i-1].x/length
+				var width := _ruler_width(length*t) if bolt else _ruler_profile[i-1].y
+				Ink.push(_current, point if i==steps else origin.lerp(point,t), width)
 	_tip = point
 	_paint()
 
-func extend_stroke(point: Vector3) -> void:
-	if not Ink.valid(point): return
+func extend_stroke(point: Vector3, width: float = 1.0) -> void:
+	if not Ink.valid(point) or not is_finite(width): return
 	if _erasing:
 		_erase(point)
 		return
 	if _current.is_empty() or not _valid_pair(point): return
+	var previous_width := _width
+	_width = clampf(width,Ink.MIN_WIDTH,1.0)
+	# A stationary dab grows as the trigger is squeezed. Lifting in
+	# place must not shrink the whole dot or append coincident rings.
+	if _current.points.size() == 1 and _width > _start_width and point.distance_to(_current.points[0]) < .001:
+		_start_width = _width
+		if _current.brush in Ink.SCATTER:
+			_current.stars[0].x = _current.diameter * _width * (1.75 if _current.brush == "butterflies" else .5)
+			_glyphs.clear()
+		else: _current.widths[0] = _width
+		_paint()
+		return
 	if _line:
 		if (_refine and not _full) or point.distance_to(_tip) >= _ruler_step: _preview_line(point)
 		return
 	if _full: return
 	if _current.brush in Ink.SCATTER:
-		_scatter(point)
+		_scatter(point, previous_width)
 		return
 	_tip = point
 	var pts: PackedVector3Array = _current.points
@@ -382,7 +472,7 @@ func _append(point: Vector3) -> void:
 	if count > 1 and triangles() + added*_copies > LIMIT:
 		_full = true
 		return
-	Ink.push(_current, point)
+	Ink.push(_current, point, _width)
 	_paint()
 
 ## Leave a point of look-ahead before sealing a chunk. This keeps the
@@ -455,6 +545,7 @@ func end_stroke() -> void:
 	_total += _current.tris*_copies
 	_paint_into(_settled)
 	_glyphs.clear()
+	_glyph_widths.clear()
 	if _preview.is_empty():
 		_regroup(_current.group, _settled)
 		_remove_node(_tail)
@@ -476,6 +567,8 @@ func snapshot() -> Dictionary:
 		if s.has("reflection"): item.reflection = s.reflection
 		if s.brush in Ink.SCATTER:
 			item.merge({"seed":s.seed, "star_basis":s.star_basis, "stars":s.stars.duplicate()})
+		elif s.widths.count(1.0) != s.widths.size():
+			item.widths = s.widths.duplicate()
 		rows.append(item)
 	return {"version":1, "strokes":rows}
 

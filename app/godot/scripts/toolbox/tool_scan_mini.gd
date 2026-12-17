@@ -19,6 +19,8 @@ var _step := 0
 var _tilt := 0
 var _slice := Vector2(-INF,INF)
 var _pending := false
+var _renderer: Object
+var render_failed := false
 
 func _init() -> void:
 	set_meta("menu_overlay_own", true)
@@ -28,6 +30,8 @@ func _init() -> void:
 func reset() -> void:
 	visible = false
 	_model = {}
+	_renderer = null
+	render_failed = false
 	_view = {}
 	_region = {}
 	_step = 0
@@ -43,11 +47,16 @@ func _exit_tree() -> void:
 		_thread = null
 	reset()
 
-func show_model(model: Dictionary, crop: Variant = null) -> void:
+func show_model(model: Dictionary, crop: Variant = null, renderer: Object = null, keep_view := false) -> void:
+	var yaw := _step if keep_view else 0
+	var pitch := _tilt if keep_view else 0
 	reset()
+	_step = yaw
+	_tilt = pitch
 	if not model.get("points") is PackedVector3Array or model.points.is_empty(): return
 	if not model.get("image") is Image or not model.get("bounds") is AABB: return
 	_model = model
+	_renderer = renderer
 	_slice = _depth_range(crop, 0)
 	_request()
 
@@ -106,7 +115,7 @@ static func _rotation(step: int, tilt_steps: int) -> Basis:
 ## Local panel metres, +Y up. Use only a complete frame and its matching
 ## depth buffer. In particular, don't unproject an old image at a new angle.
 func pick(local_xy: Vector2) -> Dictionary:
-	if not visible or _thread != null or _view.is_empty() or not local_xy.is_finite(): return {}
+	if _renderer or not visible or _thread != null or _view.is_empty() or not local_xy.is_finite(): return {}
 	var offset := local_xy / SIZE * PIXELS
 	var pixel := PIXELS*.5 + Vector2(offset.x, -offset.y)
 	if not Rect2(Vector2.ZERO, PIXELS).has_point(pixel): return {}
@@ -168,12 +177,28 @@ func select_region(region: Dictionary) -> void:
 	else: _region = {}
 	if not _view.is_empty(): _present()
 
+# The trained model needs translucent, oriented ellipses. Keep the
+# depth-selectable disc renderer exclusively for capture and cropping.
+static func _trained(renderer: Object, core: Image, count: int, bounds: AABB, yaw: int, pitch: int) -> Dictionary:
+	var b := _rotation(yaw,pitch)
+	var c := bounds.get_center()
+	var header := PackedFloat32Array([b.x.x,b.y.x,b.z.x,b.x.y,b.y.y,b.z.y,b.x.z,b.y.z,b.z.z,
+		c.x,c.y,c.z,_scale(bounds,pitch)])
+	var pixels: PackedByteArray = renderer.toolbox_photo_scan(6,header.to_byte_array(),core.get_data().slice(0,count*64))
+	if pixels.size() != W*H*4: return {}
+	var image := Image.create_from_data(W,H,false,Image.FORMAT_RGBA8,pixels)
+	image.generate_mipmaps()
+	return {"image":image}
+
 func _request() -> void:
 	if _thread:
 		_pending = true
 		return
 	_thread = Thread.new()
-	if _thread.start(_project.bind(_model.points, _model.image, _model.bounds, _step, _tilt, _slice)) != OK:
+	var job := _project.bind(_model.points, _model.image, _model.bounds, _step, _tilt, _slice)
+	if _renderer: job = _trained.bind(_renderer, _model.image, _model.points.size(), _model.bounds, _step, _tilt)
+	if _thread.start(job) != OK:
+		render_failed = true
 		_thread = null
 		return
 	set_process(true)
@@ -187,7 +212,11 @@ func _process(_delta: float) -> void:
 		_pending = false
 		_request()
 		return
-	if _model.is_empty() or result.is_empty(): return
+	if _model.is_empty(): return
+	render_failed = result.is_empty()
+	if render_failed:
+		preview_changed.emit()
+		return
 	_view = result
 	if _plane == null:
 		var quad := QuadMesh.new()

@@ -817,12 +817,18 @@ func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null) -
 	if target == index and not loading and _texture != null: return false
 	comic.clear()
 	magazine.cancel()
+	if magazine.active(): magazine.begin_turn(target, direction)
 	var swipe_offset := _swipe_offset
 	finish_transition()
 	if _reveal_seconds > 0:
 		_placeholder.visible = false; _reveal_seconds = 0.0
 	var cached: Dictionary = _prefetched.get(target, {})
 	if not reading_render.complete(cached): cached = {}
+	if magazine.active() and not cached.is_empty():
+		var joined: bool = cached.get("info", {}).has("spread_layout") or cached.get("result", {}).get("magazine", false)
+		if joined != (magazine.count(target) == 2):
+			_drop_prefetch(target)
+			cached = {}
 	if cached.is_empty(): cached = _recent_files.get(target, {})
 	_promoted_depth_request = 0
 	_incoming_depth_result = {}
@@ -932,7 +938,7 @@ func _on_ready(id: int, payload: String) -> void:
 		changed.emit(); return
 	_on_metadata(id, _serial, pending_index, info)
 	DiagnosticLog.record("photo_source_ready", {"request":id, "index":pending_index, "wait_ms":Time.get_ticks_msec() - _loading_started_ms,
-		"remote":bool(_loading_status.get("remote", false))})
+		"remote":bool(_loading_status.get("remote", false))}.merged(source_size_record(info)))
 	_next_decode = {"id": id, "serial": _serial, "index": pending_index, "info": info, "direction": _requested_direction}
 	magazine.decorate(_next_decode)
 	# Native depth reads the source file itself: run it beside the colour decode rather than after it.
@@ -1119,13 +1125,14 @@ static func _decode(job: Dictionary) -> Dictionary:
 		str(header.codec), job.get("prefetch", false), job.has("magazine_first")])
 	if int(header.width) > 8192 or int(header.height) > 8192 or int(header.width) * int(header.height) > 32 * 1024 * 1024:
 		return {"error": "Image too large"}
+	var sideways := int(info.get("orientation", 1)) in [5, 6, 7, 8]
+	var width := int(header.height) if sideways else int(header.width)
+	var height := int(header.width) if sideways else int(header.height)
 	if job.get("prefetch", false):
 		var estimate := int(header.width) * int(header.height) * 16 / 3
 		var limit: int = int(job.get("cache_image_limit", preload("res://scripts/reading_render_cache.gd").IMAGE_BYTES if job.get("reading", false) else CACHE_IMAGE_BYTES))
 		if job.has("magazine_first"):
 			var first_image: Image = job.magazine_first.image
-			var width := int(header.height) if int(info.get("orientation", 1)) >= 5 else int(header.width)
-			var height := int(header.width) if int(info.get("orientation", 1)) >= 5 else int(header.height)
 			var ratio := float(first_image.get_width()) / first_image.get_height() + float(width) / height
 			var joined_height := mini(4096, mini(maxi(first_image.get_height(), height), int(8192.0 / ratio)))
 			estimate = maxi(estimate, int(ratio * joined_height * joined_height * 16.0 / 3.0))
@@ -1138,6 +1145,8 @@ static func _decode(job: Dictionary) -> Dictionary:
 					Info.orient(thumbnail, int(job.info.get("orientation", 1)))
 					return {"uncached": true, "thumbnail": thumbnail, "info": info}
 			return {"uncached": true, "info": info}
+	if job.get("check_wide_second", false) and width > height:
+		return {"wide_second":true}
 	var image := Image.new()
 	if raw or header.codec == "rgba":
 		var file := FileAccess.open(path, FileAccess.READ)
@@ -1167,8 +1176,8 @@ static func _decode(job: Dictionary) -> Dictionary:
 	steps.orient = Time.get_ticks_usec() - decode_started
 	DiagnosticLog.trail("photo.image.done", "idx=%d" % int(job.get("index", -1)))
 	var thumbnail: Image = null
-	# PDF directory previews must not generate thumbnails from rendered pages.
-	if not job.get("skip_thumbnail", false):
+	# Never replace a page's own thumbnail with a cached spread or a rendered PDF.
+	if not job.get("skip_thumbnail", false) and not info.has("spread_layout"):
 		thumbnail = Image.new()
 		var thumb_path := str(job.info.get("thumbnail_path", ""))
 		if thumb_path.is_empty() or thumbnail.load_jpg_from_buffer(FileAccess.get_file_as_bytes(thumb_path)) != OK:
@@ -1218,6 +1227,7 @@ static func _decode(job: Dictionary) -> Dictionary:
 	var result := {"image": image, "proxy": proxy, "info": info,
 		"source_info": source_info, "magazine": spread, "comic_rects": comic_rects,
 		"decode_ms":(Time.get_ticks_usec() - decode_started) / 1000.0, "spread_encode_ms":spread_encode_ms}
+	Magazine.restore_spread(result)
 	if thumbnail: result.merge({"thumbnail": thumbnail, "thumbnail_jpg": Thumbnails.encode(thumbnail)})
 	return result
 
@@ -1537,7 +1547,10 @@ func _trim_depth_cache() -> void:
 		var result: Dictionary = entry.get("result", {})
 		result.erase("ready_texture"); result.erase("ready_proxy"); result.erase("warming_texture")
 		var image: Image = result.get("image")
-		if image != null and image.get_data_size() > CACHE_IMAGE_BYTES: entry.erase("result")
+		if image != null and image.get_data_size() > CACHE_IMAGE_BYTES:
+			# Unregistered (e.g. desktop) spreads have no joined source to reload.
+			if result.get("magazine", false) and entry.info.get("magazine_unregistered", false): _drop_prefetch(at)
+			else: entry.erase("result")
 		seen.clear(); bytes = reading_render.memory(_prefetched, seen) + render_cache.optional_memory(seen)
 
 func _release_cache_for_foreground(except_id: int) -> void:
@@ -1907,6 +1920,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		old_surface.transform = panel.transform
 	_display_request = int(job.id)
 	index = int(job.index)
+	magazine.displayed(index)
 	pending_index = -1
 	local_uri = str(queue[index].uri)
 	display_name = str(queue[index].get("title", local_uri.get_file()))
@@ -3457,6 +3471,24 @@ func _process_portrait() -> void:
 func _yvr_panorama(projection: int) -> bool:
 	return _yvr_openxr and projection == Geometry.Geometry.EQUIRECT_360
 
+## the source and decoded sizes, the memory budget and the ratio kept, so a log shows
+## whether a picture was shown smaller than it is. Numbers from the bridge are checked before use.
+static func source_size_record(info: Dictionary) -> Dictionary:
+	var record := {}
+	var width = info.get("width", 0)
+	var height = info.get("height", 0)
+	if (width is int or width is float) and (height is int or height is float) and width > 0 and height > 0:
+		record["size"] = [int(width), int(height)]
+	var decoded_width = info.get("decoded_width", 0)
+	var decoded_height = info.get("decoded_height", 0)
+	if (decoded_width is int or decoded_width is float) and (decoded_height is int or decoded_height is float) \
+		and decoded_width > 0 and decoded_height > 0:
+		record["decoded"] = [int(decoded_width), int(decoded_height)]
+	for key in ["sample", "budget_mp"]:
+		var value = info.get(key)
+		if (value is int or value is float) and value > 0 and value < 1000000: record[key] = snappedf(float(value), 0.001)
+	return record
+
 ## The layer can show this projection at all on this runtime.
 func _layer_possible(projection: int) -> bool:
 	return not _yvr_panorama(projection) and not _presentation_layer_failed and layer_enabled and video_layer != null and video_layer.available() and Methods.supports(platform, "copy_layer_band") \
@@ -3526,7 +3558,7 @@ func _process_layer() -> void:
 			"available": video_layer != null and video_layer.available(), "possible": _layer_possible(geometry),
 			"eligible": _layer_eligible(), "source": str(source.get("key", "")), "texture_full": _texture_full,
 			"full_image": _full_image != null, "geometry": geometry, "curve": screen_curve, "depth": depth_enabled,
-			"panel": panel.visible, "transition": _transition_active, "placeholder": placeholder_visible()})
+			"panel": panel.visible, "transition": _transition_active, "placeholder": placeholder_visible()}.merged(source_size_record(_metadata)))
 	var eligible: bool = _layer_eligible(true) and not source.is_empty() and source.image != null
 	if _presentation_pending and not eligible:
 		_upload = {}
@@ -3583,9 +3615,10 @@ func _process_layer() -> void:
 		_ensure_full_texture() # the eye-buffer magnifier samples the full picture
 	if shown != layer_shown or (shown and str(_upload.get("key", "")) == "" and _layer_key != _logged_key):
 		_logged_key = _layer_key if shown else ""
+		# The new state overrides the snapshot's: its "shown" is still the old one.
 		DiagnosticLog.record("photo_layer", layer_snapshot().merged({"shown": shown, "eligible": eligible,
 			"source": str(source.get("key", "")), "panel": panel.visible, "loading": loading, "placeholder": placeholder_visible(),
-			"transition": _transition_active, "reveal": _reveal_seconds, "overview": gallery.overview(), "origin": origin != null}, _yvr_openxr))
+			"transition": _transition_active, "reveal": _reveal_seconds, "overview": gallery.overview(), "origin": origin != null}, true))
 	layer_shown = shown
 
 func _hide_layer() -> void:

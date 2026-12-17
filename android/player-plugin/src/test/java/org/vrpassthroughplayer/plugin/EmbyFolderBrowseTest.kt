@@ -9,6 +9,93 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EmbyFolderBrowseTest {
+    @Test fun underscoreIdsSurviveBrowsingCoversAndPlaybackWithoutRelaxingServerHostsOrPaths() {
+        val id = "film_" + "Ab7".repeat(7) + "_9"
+        assertEquals(28, id.length)
+        val movie = JSONObject().put("Id", id).put("Type", "Movie").put("ParentId", "dir_1")
+            .put("ImageTags", JSONObject().put("Primary", "rev"))
+            .put("MediaSources", JSONArray().put(JSONObject().put("Id", "source_1").put("Protocol", "File")))
+        val paths = CopyOnWriteArrayList<String>()
+        MediaServerClientTest.Fixture { request, _, _ ->
+            val path = URI(request.split(' ')[1]).path
+            paths.add(path)
+            when {
+                path.endsWith("/Items") && query(request)["ParentId"] == "dir_1" -> reply(listOf(movie), query(request))
+                path.endsWith("/Images") -> MediaServerClientTest.Reply(body = "[]".toByteArray())
+                else -> MediaServerClientTest.Reply(body = movie.toString().toByteArray())
+            }
+        }.use { fixture ->
+            val account = MediaServerAccount("test", "Test", fixture.url, "fake", "emby", "user1")
+            MediaServerHttp(account).use { http ->
+                val client = EmbyClient(account, http)
+                val request = JSONObject().put("mode", "folders").put("parent_id", "dir_1")
+                val row = client.browse(request).getJSONArray("entries").getJSONObject(0)
+                assertEquals("dir_1", row.getString("parent_id"))
+                assertEquals("test" to id, MediaLibraryUri.parse(row.getString("uri")))
+                assertEquals("test" to id, MediaLibraryUri.photoIdentity(MediaLibraryUri.photo("test", id)))
+                assertEquals(Triple("test", id, "src_1"), MediaLibraryUri.identity(MediaLibraryUri.scene("test", id, "src_1")))
+                assertEquals(id, row.getJSONObject("cover_image").getString("id"))
+                assertEquals("/Items/$id/Images/Primary/0", client.image(id, "Primary", 0, "rev", 512).path)
+                assertEquals(row.getString("uri"), client.detail(id).getString("uri"))
+                assertEquals("/Videos/$id/stream", client.stream(id, "source_1").url.path)
+                assertTrue("/Users/user1/Items/$id" in paths && "/Items/$id/PlaybackInfo" in paths)
+                val count = paths.size
+                for (bad in listOf(".", "..", "../x", "a/b", "a\\b", "a?x", "a#x", "a%2fb", "a:b", "a b", "a".repeat(65))) {
+                    assertThrows(MediaServerFailure::class.java) { client.browse(request.put("parent_id", bad)) }
+                    assertThrows(MediaServerFailure::class.java) { client.stream(bad) }
+                    assertThrows(MediaServerFailure::class.java) { client.cover(bad) }
+                    assertThrows(MediaServerFailure::class.java) { MediaLibraryUri.scene("test", bad) }
+                    assertThrows(MediaServerFailure::class.java) { MediaLibraryUri.photo("test", bad) }
+                }
+                assertEquals(count, paths.size)
+                assertThrows(MediaServerFailure::class.java) { MediaLibraryUri.scene("bad_host", id) }
+                assertThrows(MediaServerFailure::class.java) { MediaLibraryUri.photo("bad_host", id) }
+            }
+        }
+    }
+
+    @Test fun malformedItemsAreIsolatedAndStillCountTowardsTheServerOffset() {
+        fun movie(id: String) = JSONObject().put("Type", "Movie").put("Id", id)
+        val movies = (1..50).map { movie("video_$it") }
+        movies[36].put("Id", "../unsafe")
+        val requests = CopyOnWriteArrayList<Map<String, String>>()
+        MediaServerClientTest.Fixture { request, _, _ ->
+            val args = query(request)
+            requests.add(args)
+            when (args["ParentId"]) {
+                "bad" -> reply(listOf(movie("bad/path")), args)
+                "empty" -> reply(emptyList(), args)
+                "mixed" -> {
+                    val rows = JSONArray().put(movie("ok_1")).put(JSONObject.NULL).put(JSONObject()).put(movie("x").put("Id", JSONObject.NULL))
+                        .put(movie("bad").put("MediaSources", JSONArray().put(1))).put(movie("ok_2"))
+                    MediaServerClientTest.Reply(body = JSONObject().put("Items", rows).put("TotalRecordCount", 6).toString().toByteArray())
+                }
+                else -> reply(movies, args)
+            }
+        }.use { fixture ->
+            val account = MediaServerAccount("test", "Test", fixture.url, "fake", "emby", "user1")
+            MediaServerHttp(account).use { http ->
+                val client = EmbyClient(account, http)
+                val request = JSONObject().put("mode", "folders").put("parent_id", "dir_1")
+                val first = client.browse(request)
+                assertEquals(50, first.getInt("total"))
+                assertEquals(1, first.getInt("skipped"))
+                val rows = first.getJSONArray("entries")
+                assertEquals(47, rows.length())
+                val second = client.browse(request.put("page", 2).put("start_index", rows.length() + first.getInt("skipped")))
+                assertEquals("48", requests.last()["StartIndex"])
+                assertEquals((1..50).filter { it != 37 }.map { "video_$it" },
+                    (rows.objects() + second.getJSONArray("entries").objects()).map { it.getString("id") })
+                request.put("page", 1)
+                val mixed = client.browse(request.put("parent_id", "mixed"))
+                assertEquals(4, mixed.getInt("skipped"))
+                assertEquals(listOf("ok_1", "ok_2"), mixed.getJSONArray("entries").objects().map { it.getString("id") })
+                assertEquals(0, client.browse(request.put("parent_id", "empty")).getJSONArray("entries").length())
+                assertThrows(MediaServerFailure::class.java) { client.browse(request.put("parent_id", "bad")) }
+            }
+        }
+    }
+
     @Test fun deleteRequiresFreshPermissionAndExactlyTheConfirmedFile() {
         val file = "/fixture/Disposable Part 2.mp4"
         val item = JSONObject().put("Id", "123").put("Name", "Disposable").put("CanDelete", true)

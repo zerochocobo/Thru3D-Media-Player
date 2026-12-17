@@ -130,7 +130,7 @@ func set_audio_options(track_id: int, volume: float, muted: bool) -> bool:
 	return true
 
 
-func seek_absolute(position_ms: int, _mode: String = "", _loop_return: bool = false) -> bool:
+func seek_absolute(position_ms: int, _mode: String = "", _loop_return: bool = false, _forward_keyframe: bool = false) -> bool:
 	if not _has_desktop_video() or control.duration_ms <= 0:
 		return false
 	control.seek_absolute(position_ms)
@@ -216,7 +216,8 @@ func mode_action_allowed(operation: String) -> bool:
 		and not operation.begins_with("projection_") and not operation.begins_with("stereo_") and not operation.begins_with("fov_")
 
 
-func _request_revision(_position_ms: int = -1, _mode: String = "", _source_reset: bool = false, _initial_layout: bool = false) -> void:
+func _request_revision(_position_ms: int = -1, _mode: String = "", _source_reset: bool = false, _initial_layout: bool = false,
+		_forward_keyframe: bool = false) -> void:
 	# A desktop surface change never enters the Android MPV slot lifecycle.
 	geometry = Geometry.Geometry.FLAT
 	_apply_geometry()

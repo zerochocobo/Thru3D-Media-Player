@@ -2,6 +2,7 @@ extends SceneTree
 const Menu := preload("res://scripts/player_menu.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const CastCapabilities := preload("res://scripts/cast_capabilities.gd")
+const Service := preload("res://scripts/translation_service.gd")
 var failures := []
 var checks := 0
 func _initialize() -> void: run.call_deferred()
@@ -20,7 +21,7 @@ func run() -> void:
 	camera.add_child(menu); menu.position.y = -.35; menu.toggle(); menu.set_process(false)
 	for locale in ["zh", "zh_Hant", "en", "ja"]:
 		I18n.use(locale)
-		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting"]:
+		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting", "engine"]:
 			state.clear(); state.merge(baseline.duplicate(true))
 			var cast: bool = str(mode).begins_with("cast-")
 			var unavailable: bool = mode in ["cast-unseekable", "cast-waiting"]
@@ -46,6 +47,12 @@ func run() -> void:
 			state.subtitle_files_available = mode in ["sidecars", "sidecars-open"]
 			state.subtitle_files = ["movie.en.srt", "movie.ja.ass"] if state.subtitle_files_available else []
 			if cast: CastCapabilities.apply(state, state.cast)
+			# The viewer's own model translates; another one is saved to switch to.
+			Service.config = Service.defaults(); Service.keys = {}; Service.key = ""; Service.profiles = {}; Service.platform = null
+			if mode == "engine":
+				Service.keys = {"deepseek": "sk-preview-0001", "gemini": "g-preview-0002"}
+				Service.profiles = {"gemini": {"base_url": Service.Protocol.PRESETS.gemini.base, "model": "gemini-3.5-flash-lite", "film_model": ""}}
+				Service.apply({"mode": "llm", "provider": "deepseek", "style": "variety"})
 			menu.refresh() # A source change closes popups before the user opens this one.
 			menu._subtitle_files_open = mode == "sidecars-open"
 			menu._subtitle_open = true; menu._set_subtitle_detail("appearance" if mode == "appearance" else "listening"); menu.refresh()

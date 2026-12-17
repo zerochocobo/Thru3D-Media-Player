@@ -11,7 +11,7 @@ var output := ProjectSettings.globalize_path("res://../../build/output/video-asp
 
 class Host extends "res://tests/test_file_mode_memory.gd".Host:
 	var revisions := 0
-	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, _position: int, _depth: bool = false, _top_bottom: bool = false, _exact: bool = false) -> int:
+	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, _position: int, _depth: bool = false, _top_bottom: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int:
 		revisions += 1
 		return 0
 

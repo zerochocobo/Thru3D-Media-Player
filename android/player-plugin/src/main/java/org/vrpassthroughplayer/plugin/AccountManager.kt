@@ -24,10 +24,16 @@ internal class AccountManager(private val host: () -> Activity?) {
     private fun context(): Context = host()?.applicationContext ?: error("Activity unavailable")
 
     private class Session(val id: Int, val kind: String, val provider: String, val accountId: String) : AccountSessionGuard() {
-        val inputs = listOf("name", "base", "username", "password", "sms").associateWith { AccountInput() }
+        val inputs = listOf("name", "base", "host", "port", "client", "username", "password", "sms").associateWith { AccountInput() }
         @Volatile var state = "form"
         var error = ""
         var errorCode = ""
+        /** A media server's own words when it refused sign-in (MediaServerFailure.serverMessage). */
+        var errorDetail = ""
+        /** The media-server form's address switch; host and port are the other two parts (MediaServerAddressForm). */
+        var https = false
+        /** The user edited the port, so switching http/https no longer fills or clears it. */
+        var portEdited = false
         var busy = false
         var revision = 0
         var old: MediaServerAccount? = null
@@ -71,8 +77,11 @@ internal class AccountManager(private val host: () -> Activity?) {
                 s.old = if (accountId.isEmpty()) null else MediaServerStore.get(app, accountId)
                 require(s.old == null || s.old!!.provider == provider)
                 s.set("name", s.old?.name ?: data.optString("name", providerName(provider)))
-                s.set("base", s.old?.base ?: data.optString("base", if (provider == "plex") "" else "http://"))
+                val parts = MediaServerAddressForm.split(s.old?.base ?: data.optString("base"))
+                s.https = parts.https; s.set("host", parts.host)
+                s.set("port", if (s.old == null && parts.host.isEmpty()) MediaServerAddressForm.usualPort(provider) else parts.port)
                 s.set("username", s.old?.username ?: "")
+                s.set("client", s.old?.client ?: "")
             } else if (kind == "cloud") {
                 CloudLibrary.start(app)
                 val all = CloudLibrary.accounts()
@@ -107,6 +116,7 @@ internal class AccountManager(private val host: () -> Activity?) {
                 s.plexPin != null && SystemClock.elapsedRealtime() >= s.plexExpiresAt
             val fields = JSONObject()
             for ((name, input) in s.inputs) fields.put(name, if (name in setOf("password", "sms")) "" else input.text())
+            if (s.kind == "server") fields.put("base", serverBase(s, preview = true))
             val value = JSONObject().put("id", id).put("state", s.state).put("busy", s.busy)
                 .put("error", if (pairingExpired) "Pairing code expired" else s.error).put("pairing_expired", pairingExpired)
                 .put("revision", s.revision).put("fields", fields).put("password_length", s.inputs.getValue("password").length)
@@ -116,6 +126,8 @@ internal class AccountManager(private val host: () -> Activity?) {
                 .put("has_password", (s.old?.key?.isNotEmpty() == true || RemoteWebDav.retainsSavedLogin(s.savedWebDavLogin, s.value("base"), s.value("username")))).put("result", s.result)
                 .put("editing_account", s.accountId.isNotEmpty())
             if (s.errorCode.isNotEmpty()) value.put("error_code", s.errorCode)
+            if (s.errorDetail.isNotEmpty()) value.put("error_detail", s.errorDetail)
+            if (s.kind == "server") value.put("https", s.https).put("port_default", if (s.https) "443" else "80")
             s.connect?.let { value.put("connect", it.snapshot()) }
             s.challenge?.let { c ->
                 value.put("prompt", android.util.Base64.encodeToString(c.prompt, android.util.Base64.NO_WRAP))
@@ -155,6 +167,8 @@ internal class AccountManager(private val host: () -> Activity?) {
                         if (value.length > 2048) s.error = "Input too long"
                         else if (value.isNotEmpty() && value.none { it == '\u0000' || it == '\n' || it == '\r' }) {
                             s.inputs.getValue(field).clear(); s.inputs.getValue(field).append(value)
+                            if (field == "port") s.portEdited = true
+                            if (field == "host" && s.kind == "server") hostScheme(s)
                         }
                     }
                 } catch (_: Exception) { synchronized(s) { if (!s.cancelled) s.error = "Account settings unavailable" } }
@@ -165,20 +179,51 @@ internal class AccountManager(private val host: () -> Activity?) {
         synchronized(s) {
             if (s.cancelled || s.busy || text.length > 4096) return
             val input = s.inputs[field] ?: return
+            if (field == "port" && action == "append" && text.any { it !in '0'..'9' }) return
             when (action) {
                 "append" -> input.append(text)
                 "backspace" -> input.backspace()
                 "clear" -> input.clear()
                 "replace" -> if (text.none { it == '\u0000' || it == '\n' || it == '\r' }) { input.clear(); input.append(text) }
             }
+            if (field == "port") s.portEdited = true
+            if (field == "host" && s.kind == "server") hostScheme(s)
             s.revision++
         }
+    }
+
+    /** A scheme typed or pasted into the host field moves to the http/https switch. */
+    private fun hostScheme(s: Session) {
+        val (scheme, rest) = MediaServerAddressForm.pastedScheme(s.value("host"))
+        if (scheme != null) { s.set("host", rest); setHttps(s, scheme) }
+    }
+    /** A new form's untouched port follows the switch: the usual port for http, blank (443) for https. */
+    private fun setHttps(s: Session, https: Boolean) {
+        if (s.https == https) return
+        s.https = https
+        if (s.old != null || s.portEdited) return
+        val usual = MediaServerAddressForm.usualPort(s.provider)
+        if (https && s.value("port") == usual) s.set("port", "")
+        else if (!https && s.value("port").isEmpty()) s.set("port", usual)
+    }
+    /** The server address the form names: blank for an empty host (Plex's optional address). [preview] never throws. */
+    private fun serverBase(s: Session, preview: Boolean = false): String {
+        if (s.value("host").isBlank()) return ""
+        return if (preview) runCatching { MediaServerAddressForm.compose(s.https, s.value("host"), s.value("port")) }.getOrDefault("")
+        else MediaServerAddressForm.normalize(s.https, s.value("host"), s.value("port"), s.provider).second.base
     }
 
     fun action(id: Int, action: String, raw: String) {
         val s = session?.takeIf { it.id == id && !it.cancelled } ?: return
         if (raw.length > 4096) return
         val data = runCatching { if (raw.isEmpty()) JSONObject() else JSONObject(raw) }.getOrNull() ?: return
+        if (action == "scheme") {
+            synchronized(s) {
+                if (s.busy || s.kind != "server" || s.state != "form") return
+                setHttps(s, data.optBoolean("https")); s.revision++
+            }
+            return
+        }
         if (action == "web") {
             synchronized(s) {
                 if (s.busy || s.kind != "cloud" || (s.provider != CloudDrive.P115 && s.provider != CloudDrive.GUANGYA &&
@@ -259,13 +304,14 @@ internal class AccountManager(private val host: () -> Activity?) {
     private fun task(s: Session, work: () -> Unit): Boolean {
         synchronized(s) {
             if (closed || s.cancelled || s.busy) return false
-            s.busy = true; s.error = ""; s.errorCode = ""; s.revision++
+            s.busy = true; s.error = ""; s.errorCode = ""; s.errorDetail = ""; s.revision++
         }
         try { worker.execute {
             if (s.cancelled || closed) return@execute
             try { work() } catch (e: Exception) {
                 synchronized(s) { if (!s.cancelled) {
                     if (e is MediaServerFailure && e.httpStatus > 0) s.result.put("http_status", e.httpStatus)
+                    if (e is MediaServerFailure) s.errorDetail = e.serverMessage
                     if (e is CloudLoginFailure) s.errorCode = e.code
                     s.connect?.takeIf { it.failure === e }?.let { s.errorCode = it.errorCode(e) }
                     s.error = when (e) {
@@ -388,14 +434,15 @@ internal class AccountManager(private val host: () -> Activity?) {
 
     private fun saveServer(s: Session, app: Context, trace: MediaServerConnectTrace) {
         val old = s.old
-        val raw = s.value("base")
-        trace.address(raw, null)
-        val address = MediaServerAccount.normalize(raw, s.provider)
+        val (raw, address) = try { MediaServerAddressForm.normalize(s.https, s.value("host"), s.value("port"), s.provider) }
+            catch (e: MediaServerFailure) { trace.address(if (s.https) "https://" else "http://", null); throw e }
         trace.address(raw, address)
         val sameServer = old?.base == address.base && old.username == s.value("username").trim()
+        val client = if (s.provider in setOf("emby", "jellyfin", "fnos")) MediaServerAccount.clientName(s.value("client")) else ""
+        trace.customClient = client.isNotEmpty()
         val replaceIdentity = s.provider == "komga" && (!sameServer || (old?.username.isNullOrEmpty() && s.value("password").isNotEmpty()))
         val candidate = MediaServerAccount(old?.id?.takeUnless { replaceIdentity } ?: UUID.randomUUID().toString(), s.value("name").trim().take(80).ifBlank { providerName(s.provider) },
-            address.base, "", s.provider, old?.userId ?: "", s.value("username").trim())
+            address.base, "", s.provider, old?.userId ?: "", s.value("username").trim(), client)
         val secret = s.value("password")
         val sameLogin = old != null && old.base == candidate.base && old.username == candidate.username && secret.isEmpty()
         trace.sameLogin = sameLogin
@@ -444,7 +491,7 @@ internal class AccountManager(private val host: () -> Activity?) {
             s.plexToken = null; s.plexServers = servers; s.state = "plex_servers"
             s.result = JSONObject().put("servers", JSONArray(servers.map { it.publicJson() }))
         }
-        val manual = s.value("base").trim()
+        val manual = serverBase(s)
         if (manual.isNotBlank()) {
             val identity = auth.identify(manual)
             val server = servers.firstOrNull { it.id == identity } ?: throw MediaServerFailure("Server authentication required")

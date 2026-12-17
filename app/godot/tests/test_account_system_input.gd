@@ -46,7 +46,7 @@ func run() -> void:
 		await process_frame
 		var editor: RefCounted = menu.system_text_input
 		var label := "profile %s: " % [profile]
-		check(panel.field == "base" and not editor.active(), label + "the address field starts on the form's own keys")
+		check(panel.field == "host" and not editor.active(), label + "the domain or IP field starts on the form's own keys")
 		var switch_button := button(menu, panel.BASE + 31)
 		check(not switch_button.is_empty() and switch_button.enabled and switch_button.rect.size.x >= 0.5, label + "the form shows a system input button")
 		if switch_button.is_empty(): menu.queue_free(); continue
@@ -57,16 +57,20 @@ func run() -> void:
 		menu.press_pointer("right_hand", point + normal, -normal, true)
 		menu.release_pointer("right_hand", point + normal, -normal, true)
 		await process_frame
-		check(editor.active("account_base") and not editor.custom and not Chinese.active() and editor.editor.has_focus(), label + "the ray press opens the system editor on the address")
+		check(editor.active("account_host") and not editor.custom and not Chinese.active() and editor.editor.has_focus(), label + "the ray press opens the system editor on the address")
 		check(button(menu, panel.KEY).is_empty(), label + "the form's own letter keys leave")
 		type_text("192.168.1.5：5666"); await process_frame
 		var state: Dictionary = platform.account_sessions[panel.session]
-		check(state.fields.base == "192.168.1.5:5666", label + "a full-width colon in the address becomes half-width: %s" % state.fields.base)
-		menu._activate(panel.FIELD + 2); await process_frame
+		check(state.fields.host == "192.168.1.5:5666", label + "a full-width colon in the address becomes half-width: %s" % state.fields.host)
+		menu._activate(panel.FIELD + panel.fields.find("port")); await process_frame
+		check(editor.active("account_port") and not editor.custom, label + "the port has its own field on the system keyboard")
+		type_text("5666"); await process_frame
+		check(state.fields.port == "5666", label + "the port reaches the session: %s" % state.fields.port)
+		menu._activate(panel.FIELD + panel.fields.find("username")); await process_frame
 		check(editor.active("account_username") and not editor.custom and not editor.editor.secret, label + "the user name stays on the system keyboard")
 		type_text("张三"); await process_frame
 		check(state.fields.username == "张三", label + "a Chinese user name reaches the session: %s" % state.fields.username)
-		menu._activate(panel.FIELD + 3); await process_frame
+		menu._activate(panel.FIELD + panel.fields.find("password")); await process_frame
 		check(editor.active("account_password") and editor.editor.secret and editor.editor.virtual_keyboard_type == LineEdit.KEYBOARD_TYPE_PASSWORD, label + "the password asks for a masked editor")
 		type_text("密码Ab9"); await process_frame
 		check(platform.secrets.get(panel.session, "") == "密码Ab9" and not menu.text_snapshot().contains("密码Ab9"), label + "the password stays out of the labels")

@@ -20,7 +20,7 @@ func _run() -> void:
 	var choices: Array = menu._buttons.filter(func(button): return button.target >= Menu.ROW_BASE + 1 and button.target <= Menu.ROW_BASE + providers.size())
 	check(choices.size() == providers.size() and choices.all(func(button): return button.rect.position.y > -0.3), "all choices stay above network discovery")
 	panel.start("server", "plex")
-	check(panel.fields == ["name", "base"] and panel.field == "base", "Plex has an optional address and no password collection")
+	check(panel.fields == ["name", "host", "port"] and panel.field == "host", "Plex has an optional address and no password collection")
 	check(menu._buttons.any(func(button): return button.target == Accounts.BASE + 27), "Plex offers official account authorization")
 	panel.action(Accounts.BASE + 27)
 	check(platform.account_calls.back()[1] == "plex_authorize", "authorization is requested from the native account session")

@@ -12,6 +12,10 @@ const FILM_BATCH := 24
 const FILM_EARLIER := 8
 const FILM_LATER := 4
 const FILM_OUTPUT_TOKENS := 4000
+## A model that thinks however it is asked spends tokens before it answers: this much more,
+## and the time to spend them. Live captions still wait only their 4 s; whole films are its use.
+const THINKING_TOKENS := 8000
+const THINKING_WAIT := 180.0
 
 ## `extra` is merged into the request body: each service names "no reasoning"
 ## differently, and a custom endpoint gets nothing it may reject. Models and
@@ -23,7 +27,9 @@ const PRESETS := {
 	"openai": {"label": "OpenAI", "base": "https://api.openai.com/v1", "model": "gpt-6-luna", "key": true, "extra": {"reasoning_effort": "none"}, "limit": "max_completion_tokens", "temperature": false},
 	"deepseek": {"label": "DeepSeek", "base": "https://api.deepseek.com", "model": "deepseek-flash", "key": true, "extra": {"thinking": {"type": "disabled"}}},
 	"openrouter": {"label": "OpenRouter", "base": "https://openrouter.ai/api/v1", "model": "", "key": true, "extra": {}},
-	"ollama": {"label": "Ollama", "base": "http://192.168.1.2:11434/v1", "model": "", "key": false, "extra": {}},
+	# No address to start from: a made-up one looks like a setting and gets asked. `address` is what
+	# the form fills in around the computer's IP. "none" turns thinking off where the model can.
+	"ollama": {"label": "Ollama", "base": "", "model": "", "key": false, "extra": {"reasoning_effort": "none"}, "address": {"port": 11434, "path": "/v1"}},
 	"custom": {"label": "Custom", "base": "", "model": "", "key": false, "extra": {}},
 }
 const PROVIDERS := ["gemini", "openai", "deepseek", "openrouter", "ollama", "custom"]
@@ -56,6 +62,82 @@ static func endpoint(base: String) -> String:
 static func models_endpoint(base: String) -> String:
 	var url := endpoint(base)
 	return "" if url.is_empty() else url.left(-"/chat/completions".length()) + "/models"
+
+## The address as the form shows it: http | https, the host, the port and the path. An
+## empty address gives the service's own starting scheme and path.
+static func split_base(base: String, provider: String = "custom") -> Dictionary:
+	var preset: Dictionary = PRESETS.get(provider, {}).get("address", {})
+	var parts := {"https": not preset.has("port"), "host": "", "port": "", "path": str(preset.get("path", ""))}
+	var url := base.strip_edges()
+	var mark := url.find("://")
+	if mark < 0: return parts
+	parts.https = url.left(mark).to_lower() == "https"
+	var rest := url.substr(mark + 3)
+	var slash := rest.find("/")
+	var authority := rest if slash < 0 else rest.left(slash)
+	var path := "" if slash < 0 else rest.substr(slash)
+	while path.ends_with("/"): path = path.left(-1)
+	var colon := authority.rfind(":")
+	if colon > authority.rfind("]") and colon > authority.rfind("@"):
+		parts.port = authority.substr(colon + 1); authority = authority.left(colon)
+	parts.host = authority; parts.path = path
+	return parts
+
+static func join_base(parts: Dictionary) -> String:
+	var host := str(parts.get("host", ""))
+	if host.is_empty(): return ""
+	var port := str(parts.get("port", ""))
+	return ("https://" if parts.get("https", false) else "http://") + host + (":" + port if not port.is_empty() else "") + str(parts.get("path", ""))
+
+## The port a blank port field stands for.
+static func default_port(parts: Dictionary, provider: String = "custom") -> int:
+	var preset: Dictionary = PRESETS.get(provider, {}).get("address", {})
+	if preset.has("port") and not parts.get("https", false): return int(preset.port)
+	return 443 if parts.get("https", false) else 80
+
+static func _home_network(host: String) -> bool:
+	return host_class("http://" + host) == "local" or ("." not in host and not host.begins_with("["))
+
+static func home_network(base: String) -> bool:
+	var host := str(split_base(base).host).to_lower()
+	return not host.is_empty() and _home_network(host)
+
+## "localhost" on a headset is the headset.
+static func loopback(base: String) -> bool:
+	var host := str(split_base(base).host).to_lower()
+	return host == "localhost" or host.begins_with("127.") or host == "[::1]"
+
+## What a viewer typed for an address, made into one the service answers at: a bare IP or
+## name gets its scheme (plain http inside the home network), Ollama its port, and a server on
+## the home network the /v1 path. `chosen` is what the form already shows (https, port, path),
+## kept unless the text says otherwise. A whole URL is taken as written. "" when it is no address.
+static func normalize_base(text: String, provider: String = "custom", chosen: Dictionary = {}) -> String:
+	var url := text.strip_edges()
+	for pair: Array in [["：", ":"], ["。", "."], ["／", "/"], ["　", " "]]: url = url.replace(pair[0], pair[1])
+	url = url.strip_edges()
+	if url.is_empty() or url.length() > 400 or " " in url or "\n" in url or "\t" in url: return ""
+	var whole := "://" in url
+	if whole and not (url.to_lower().begins_with("http://") or url.to_lower().begins_with("https://")): return ""
+	var typed := split_base(url if whole else "http://" + url)
+	var host := str(typed.host).to_lower()
+	if host.is_empty() or host.ends_with("."): return ""
+	var port := str(typed.port)
+	if port.is_empty() and str(url if not whole else url.get_slice("://", 1)).get_slice("/", 0).ends_with(":"): return ""
+	if not port.is_empty() and (not port.is_valid_int() or int(port) < 1 or int(port) > 65535): return ""
+	var preset: Dictionary = PRESETS.get(provider, {}).get("address", {})
+	var parts := {"host": host, "https": typed.https, "port": port, "path": str(typed.path)}
+	if not whole:
+		parts.https = bool(chosen.https) if chosen.get("https") is bool else not _home_network(host)
+		if port.is_empty(): parts.port = str(chosen.get("port", ""))
+		if str(typed.path).is_empty(): parts.path = str(chosen.get("path", ""))
+		if str(parts.path).is_empty() and _home_network(host): parts.path = "/v1"
+	if not preset.is_empty():
+		# Ollama listens on its own port over plain http; an https front for it is on 443.
+		if str(parts.port).is_empty() and not parts.https: parts.port = str(preset.port)
+		# Its own /api paths are not the OpenAI-compatible ones.
+		if str(parts.path).is_empty() or str(parts.path) == "/api" or str(parts.path).begins_with("/api/"): parts.path = str(preset.path)
+	var result := join_base(parts)
+	return result if not endpoint(result).is_empty() else ""
 
 ## Only the host class may be logged, never the address.
 static func host_class(base: String) -> String:
@@ -144,7 +226,7 @@ static func film_context(batch: Array, ordered: Array, cache: Dictionary, before
 
 ## `plain` sends only what every OpenAI-compatible service accepts: for a model
 ## that answered HTTP 400 to the tuned request. `film` is film_context()'s result.
-static func request_body(config: Dictionary, batch: Array, context: Array, plain: bool = false, film: Dictionary = {}) -> String:
+static func request_body(config: Dictionary, batch: Array, context: Array, plain: bool = false, film: Dictionary = {}, thinks: bool = false) -> String:
 	var single := batch.size() == 1 and context.is_empty() and film.is_empty()
 	var characters := 0
 	for entry: Dictionary in batch: characters += str(entry.text).length()
@@ -162,10 +244,56 @@ static func request_body(config: Dictionary, batch: Array, context: Array, plain
 	if plain: return JSON.stringify(body)
 	if preset.get("temperature", true): body.temperature = 0
 	# Roughly three tokens a character covers CJK into any language, plus the JSON around it.
-	body[str(preset.get("limit", "max_tokens"))] = mini(MAX_OUTPUT_TOKENS if film.is_empty() else FILM_OUTPUT_TOKENS, 96 + characters * 3 + batch.size() * 16)
+	var cap := MAX_OUTPUT_TOKENS if film.is_empty() else FILM_OUTPUT_TOKENS
+	# A model at home costs nothing a token, and one that thinks spends them before it answers.
+	if thinks: cap += THINKING_TOKENS
+	body[str(preset.get("limit", "max_tokens"))] = cap if thinks or home_network(str(config.get("base_url", ""))) else mini(cap, 96 + characters * 3 + batch.size() * 16)
 	var extra: Dictionary = preset.get("extra", {})
 	for key: String in extra: body[key] = extra[key]
 	return JSON.stringify(body)
+
+## A local model that thinks may leave the thinking in front of its answer, sometimes
+## without the opening tag.
+static func _unthink(text: String) -> String:
+	text = text.strip_edges()
+	var close := text.rfind("</think>")
+	if close >= 0: return text.substr(close + 8).strip_edges()
+	return "" if text.begins_with("<think>") else text
+
+## What a service says is wrong, in its own words: one short line, never the key.
+static func error_text(body: String, key: String = "") -> String:
+	var data: Variant = _json(body.left(4096))
+	var error: Variant = data.get("error", data.get("message")) if data is Dictionary else null
+	if error is Dictionary: error = error.get("message")
+	if not error is String: return ""
+	var text := str(error).replace("\n", " ").replace("\r", " ").replace("\t", " ").strip_edges()
+	if not key.is_empty(): text = text.replace(key, "…")
+	return text.left(90)
+
+## Why an answer that came back is no translation, for the form to show: a fixed reason and,
+## where the model wrote something, the start of it on one line (never the key).
+static func answer_problem(body: String, key: String = "") -> Dictionary:
+	var data: Variant = _json(body.left(65536))
+	var choices: Variant = data.get("choices") if data is Dictionary else null
+	if not choices is Array or choices.is_empty() or not choices[0] is Dictionary:
+		return {"reason": "The answer is not a chat reply. Check the address", "said": error_text(body, key)}
+	var choice: Dictionary = choices[0]
+	var message: Variant = choice.get("message")
+	if str(choice.get("finish_reason", "")) == "content_filter" or (message is Dictionary and message.get("refusal") is String and not str(message.refusal).is_empty()):
+		return {"reason": "The model refused to translate", "said": ""}
+	var content := str(message.content) if message is Dictionary and message.get("content") is String else ""
+	var thought := false
+	if message is Dictionary:
+		for field: String in ["reasoning_content", "reasoning"]:
+			if message.get(field) is String and not str(message[field]).strip_edges().is_empty(): thought = true
+	var answer := _unthink(content)
+	if answer.is_empty():
+		if thought or content.strip_edges().begins_with("<think>") or str(choice.get("finish_reason", "")) == "length":
+			return {"reason": "The model kept thinking and gave no translation", "said": "", "thinking": true}
+		return {"reason": "The model answered with nothing", "said": ""}
+	var said := answer.replace("\n", " ").replace("\r", " ").replace("\t", " ").strip_edges()
+	if not key.is_empty(): said = said.replace(key, "…")
+	return {"reason": "The model did not answer with a translation", "said": said.left(60)}
 
 static func headers(key: String) -> PackedStringArray:
 	var result := PackedStringArray(["User-Agent: Thru3D/Translation", "Content-Type: application/json", "Accept: application/json"])
@@ -210,7 +338,9 @@ static func parse_reply(body: String, batch: Array, single: bool) -> Dictionary:
 		result.reason = "refused"; return result
 	if not content is String or str(content).strip_edges().is_empty():
 		result.reason = "refused"; return result
-	var text := _unfence(str(content))
+	var text := _unfence(_unthink(str(content)))
+	if text.is_empty():
+		result.reason = "refused"; return result
 	if single:
 		# Some models answer in the batch shape even when asked for bare text.
 		if text.begins_with("{") and "\"lines\"" in text:
@@ -267,8 +397,10 @@ static func merge_config(previous: Dictionary, incoming: Dictionary) -> Dictiona
 	if provider != str(next.get("provider", "")) and not incoming.has("film_model"): next.film_model = ""
 	next.provider = provider
 	if incoming.get("base_url") is String:
+		# A bare IP or a name without http:// is completed, not dropped.
 		var base := str(incoming.base_url).strip_edges()
-		if base.is_empty() or not endpoint(base).is_empty(): next.base_url = base
+		var fixed := normalize_base(base, provider)
+		if base.is_empty() or not fixed.is_empty(): next.base_url = fixed
 	if incoming.get("model") is String: next.model = str(incoming.model).strip_edges().left(120)
 	if incoming.get("film_model") is String: next.film_model = str(incoming.film_model).strip_edges().left(120)
 	if incoming.get("style") is String:
@@ -319,7 +451,7 @@ static func parse_file(text: String) -> Dictionary:
 	var provider := str(data.provider).strip_edges().to_lower()
 	if provider not in PROVIDERS: return {"error": "provider", "detail": str(data.provider).left(40)}
 	data.provider = provider
-	if data.has("base_url") and endpoint(str(data.base_url)).is_empty(): return {"error": "address", "detail": ""}
+	if data.has("base_url") and normalize_base(str(data.base_url), provider).is_empty(): return {"error": "address", "detail": ""}
 	if provider in ["ollama", "custom"] and not data.has("base_url"): return {"error": "missing", "detail": "base_url"}
 	if str(data.get("model", PRESETS[provider].model)).strip_edges().is_empty(): return {"error": "missing", "detail": "model"}
 	if data.has("proxy") and str(data.proxy) not in ["direct", "browser", "playback"]: return {"error": "proxy", "detail": str(data.proxy).left(40)}

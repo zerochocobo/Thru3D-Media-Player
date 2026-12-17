@@ -202,7 +202,7 @@ void fragment() {
 	if (!alpha_enabled && !depth_enabled && !pip_enabled && !packed_alpha && !projection_mesh && !projection_uv_packed
 			&& sharpness <= 0.0 && plain_fast_path) {
 		vec2 plain_uv = eye_uv(UV, media_direction);
-		vec2 plain_shown = aligned_eye_uv(plain_uv);
+		vec2 plain_shown = aligned_eye_uv(trimmed_uv(plain_uv));
 		int plain_eye = source_eye();
 		vec2 plain_size = view_size();
 		vec2 plain_p = clamp(raw_eye_uv(plain_shown), vec2(0.5) / plain_size, vec2(1.0) - vec2(0.5) / plain_size);
@@ -228,7 +228,7 @@ void fragment() {
 	if (projection_mesh && abs(COLOR.r - float(source_eye())) > 0.25) { discard; }
 	vec3 sample_direction = pip_direction(UV, media_direction);
 	vec2 shown_uv = projection_mesh ? UV : eye_uv(pip_uv(UV), sample_direction);
-	shown_uv = aligned_eye_uv(shown_uv);
+	shown_uv = aligned_eye_uv(trimmed_uv(shown_uv));
 	if (depth_enabled && !stereo_sbs && !pip_enabled) { shown_uv = depth_parallax(shown_uv, pip_viewing_eye > 0 ? pip_viewing_eye - 1 : mirror_view()); }
 	vec2 local_uv = raw_eye_uv(shown_uv);
 	int eye = source_eye();

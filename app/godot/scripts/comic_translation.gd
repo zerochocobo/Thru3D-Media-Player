@@ -273,7 +273,7 @@ func _llm() -> void:
 	_context_count = context.size() + (film.earlier.size() + film.later.size() if not film.is_empty() else 0)
 	_llm_single = current.size() == 1 and context.is_empty() and film.is_empty()
 	var url := Llm.endpoint(str(Service.config.base_url))
-	_send("llm", url, Llm.headers(Service.key), HTTPClient.METHOD_POST, Llm.request_body(Service.config_for(use), current, context, Service.plain, film))
+	_send("llm", url, Llm.headers(Service.key), HTTPClient.METHOD_POST, Llm.request_body(Service.config_for(use), current, context, Service.plain, film, Service.thinks))
 
 func _llm_reply(result: int, code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
 	var elapsed := Time.get_ticks_msec() - _sent_at
@@ -293,7 +293,14 @@ func _llm_reply(result: int, code: int, headers: PackedStringArray, body: Packed
 			if retry_after.is_valid_int(): delay = clampi(int(retry_after) * 1000, 1000, 600000)
 			_cooldown.LLM = Time.get_ticks_msec() + delay
 		_llm_note = reason; _microsoft(); return
-	var parsed := Llm.parse_reply(body.get_string_from_utf8(), current, _llm_single)
+	var text := body.get_string_from_utf8()
+	var parsed := Llm.parse_reply(text, current, _llm_single)
+	var thinking: bool = parsed.reason != "" and bool(Llm.answer_problem(text).get("thinking", false))
+	if thinking and not Service.thinks:
+		# Only thinking came back: the model thinks however it is asked. Give it room, and this batch again.
+		Service.thinks = true; _count("llm_thinking"); _llm(); return
+	# Still only thinking with room to spare: say so, not "refused" (the model never declined).
+	if thinking: parsed.reason = "thinking"
 	_tokens = [int(parsed.tokens_in), int(parsed.tokens_out)]
 	if parsed.reason != "":
 		_count("mismatch"); _count("failures", "llm_" + str(parsed.reason))
@@ -335,7 +342,8 @@ func _send(stage: String, url: String, headers: PackedStringArray, method: HTTPC
 		if not is_instance_valid(_transport):
 			_transport = Transport.new(); _transport.count = _count; _transport.cost = _time
 			photo.add_child(_transport)
-		_transport.timeout = request_timeout
+		# A model that thinks gets its time on whole films; live captions keep their own limit.
+		_transport.timeout = maxf(request_timeout, Llm.THINKING_WAIT) if stage == "llm" and use == "film" and Service.thinks else request_timeout
 		_transport.proxy = Service.proxy_for(url) if stage == "llm" else ""
 		_sent_at = Time.get_ticks_msec(); _count("requests", stage)
 		_request = _transport
@@ -425,7 +433,7 @@ func _reply(result: int, code: int, headers: PackedStringArray, body: PackedByte
 	provider = "Edge" if stage == "edge" else "Bing"
 	Service.count(provider, current.size(), Time.get_ticks_msec() - _sent_at, "")
 	# A line the viewer's model would not translate is marked so that the same setup does not ask again.
-	_finish(outputs, Service.engine(use) + "~" if not _llm_note.is_empty() and _llm_note in ["refused", "format"] and not Service.engine(use).is_empty() else "")
+	_finish(outputs, Service.engine(use) + "~" if not _llm_note.is_empty() and _llm_note in ["refused", "thinking", "format"] and not Service.engine(use).is_empty() else "")
 
 ## Removes up to one batch of due lines from the queue, keeping the rest in order.
 func _take_urgent() -> Array:

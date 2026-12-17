@@ -97,6 +97,8 @@ internal data class PlaybackFailure(
                 cloud?.reason == "cloud_file_changed" -> "file_changed"
                 // History opens of a folder the provider can only address by its listed ID.
                 cloud?.reason in setOf("cloud_location_expired", "cloud_page_expired") -> "location_expired"
+                // 115's file lookup gave no answer in 15 s and the panel said "no specific cause".
+                cloud != null && cloud.httpStatus == 0 && cloudTimedOut(cloud.detail.ifBlank { cloud.message.orEmpty() }) -> "cloud_timeout"
                 server?.code == "Server unavailable" && server.transportError.isNotEmpty() ->
                     when (MediaServerConnectTrace.transportCategory(server.transportError)) {
                         "TIMEOUT" -> "server_timeout"; "DNS" -> "host_not_found"; "TLS" -> "tls_failed"; else -> "connection_failed"
@@ -121,6 +123,11 @@ internal data class PlaybackFailure(
             return PlaybackFailure(reason, stage, named, server?.httpStatus ?: cloud?.httpStatus ?: 0,
                 sourceCode = cloud?.reason ?: server?.code ?: smb?.let { "SMB 0x%08X".format(it.ntStatus) }.orEmpty(),
                 exceptionType = typed.javaClass.simpleName)
+        }
+
+        /** The cloud core's own wording when a request to the drive ran out of time (Go's net/http and context). */
+        fun cloudTimedOut(detail: String): Boolean = detail.lowercase().let {
+            "context deadline exceeded" in it || "i/o timeout" in it || "client.timeout exceeded" in it || "tls handshake timeout" in it
         }
 
         /** ENOSPC from any layer: the errno name or the text libcore and the kernel give it. */
@@ -166,6 +173,11 @@ internal data class PlaybackFailure(
                 decodeErrors = decodeErrors)
             val stream = DecoderCapacity.stream(details) ?: return failure
             val decoder = runCatching { DecoderCapacity.describe(stream) }.getOrNull()
+            // HEVC Rext (4:2:2 camera footage) started the hardware decoder, which never gave a picture.
+            // "Try again" cannot help; name the format instead. Software decoding ("no") is not this case.
+            if (stream.hevcRext && details?.optString("hwdec_current") != "no" &&
+                failure.reason in setOf("output_timeout", "video_output_failed", "decoder_failed"))
+                return failure.copy(reason = "video_profile_unsupported", stage = "decoding", video = stream.json(), decoder = decoder)
             return withCapacity(failure, stream.json(), decoder)
         }
 

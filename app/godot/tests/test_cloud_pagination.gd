@@ -125,6 +125,7 @@ func _run() -> void:
 	check(probe.finished and probe.menu._cloud_page == 1, "Device probe observes committed page before completing")
 	print("cloud pagination checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)
-	menu.queue_free()
+	probe.free()
+	menu.free()
 	platform.free()
 	quit(0 if failures.is_empty() else 1)

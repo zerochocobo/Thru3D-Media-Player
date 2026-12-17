@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -522,6 +523,10 @@ func TestCdnConnectionLimitDoesNotInvalidateTheVerifiedDownloadTicket(t *testing
 		w := playbackRecoveryRequest(handler, uri)
 		if w.Code != 403 || w.Header().Get("X-Thru3D-Upstream-Reason") != "cdn_connections_limited" || w.Body.Len() != 0 {
 			t.Fatal("busy denial misclassified", w.Code)
+		}
+		// 115's count and limit, and that no other read of this process was open.
+		if detail := w.Header().Get("X-Thru3D-Upstream-Detail"); !regexp.MustCompile(`^pmt=3-2 active=0 idle_ms=(-1|[0-9]+)$`).MatchString(detail) {
+			t.Fatal("busy denial detail", detail)
 		}
 	}
 	if d.links.Load() != 1 || len(lease.links) != 1 {

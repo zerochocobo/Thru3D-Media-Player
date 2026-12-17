@@ -1053,10 +1053,11 @@ test('Plex offset HLS returns to the same Blob player on the original movie time
 test('Jellyfin web ApiKey originals trigger the existing server handoff without fullscreen',()=>{
   const page='http://127.0.0.1:8096/web/#/video';
   const f=fixture(1,false,{page,fullscreen:false});
-  const v=f.videos[0];v.currentSrc='http://127.0.0.1:8096/Videos/a123bc/stream.mp4?Static=true&mediaSourceId=v1&deviceId=d&ApiKey=synthetic&Tag=e#t=120';
+  const v=f.videos[0];v.currentSrc='http://127.0.0.1:8096/Videos/a_123bc/stream.mp4?Static=true&mediaSourceId=v1&deviceId=d&ApiKey=synthetic&Tag=e#t=120';
   v.currentTime=120;v.videoWidth=8192;v.videoHeight=4096;
   v.emit('loadstart');v.emit('play');f.flush();
   const first=f.report()[0];assert.equal(first.server_play,true);assert.equal(first.fullscreen,false);
+  assert.ok(first.source.includes('/Videos/a_123bc/'));
   assert.equal(first.time,120);assert.ok(!first.source.includes('#t='));assert.ok(first.source.includes('ApiKey=synthetic'));
   v.currentSrc=v.currentSrc.replace('v1','v2');v.emit('loadstart');v.emit('play');f.flush();
   assert.notEqual(f.report()[0].id,first.id,'a different server version receives a fresh handoff identity');

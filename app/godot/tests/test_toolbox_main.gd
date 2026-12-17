@@ -36,6 +36,10 @@ func _run() -> void:
 		menu._activate(menu.ToolCards.BASE+i)
 		for tick in 3: await process_frame
 		if entry.kind == "doodle":
+			# As in test_doodle_session, the palette opens after the first brush warm-up.
+			var until := Time.get_ticks_msec() + 30000
+			while main.doodle.active and not main.doodle.panel.visible and Time.get_ticks_msec() < until:
+				await process_frame
 			if not main.doodle.active or not main.doodle.panel.visible or menu.visible or main._active_menu() != main.doodle.panel \
 					or main.toolbox.visible or main.toolbox.capture or main.temporary_passthrough != before:
 				errors += 1
@@ -51,10 +55,10 @@ func _run() -> void:
 		if not menu.visible or main.toolbox.visible or main.doodle.active or menu.section != menu.Section.TOOLBOX or main.temporary_passthrough != before:
 			errors += 1
 			push_error("tool exit "+entry.kind)
-	# Keep internal scan-to-viewer coverage while the scanner card is hidden.
 	if targets.has("scan"):
 		errors += 1
-		push_error("scanner must not appear in the release toolbox")
+		push_error("Object scanning should be hidden in the toolbox")
+	# Exercise the internal scan-to-viewer handoff without exposing a card.
 	var fixture := preload("res://tests/test_tool_scan.gd").new()
 	var scanner := preload("res://scripts/toolbox/tool_scan.gd").new()
 	scanner.add(fixture._pair(0,false))

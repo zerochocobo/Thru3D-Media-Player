@@ -9,6 +9,8 @@ class PlexDiscoveryTest {
     @Test fun recognizesPublicIdentityWithoutCredentialsAndRejectsDtdOrUnrelatedXml() {
         for ((body, expected) in listOf(
             """<?xml version="1.0"?><MediaContainer machineIdentifier="machine-123" version="1.43" claimed="1"/>""" to "plex",
+            """<MediaContainer machineIdentifier="machine_123" version="1.43"/>""" to "plex",
+            """<MediaContainer machineIdentifier="../bad" version="1.43"/>""" to null,
             """<!DOCTYPE MediaContainer><MediaContainer machineIdentifier="machine" version="1.43"/>""" to null,
             """<MediaContainer size="0"/>""" to null,
             """<html>unrelated</html>""" to null)) {

@@ -3,6 +3,7 @@ package cloudcore
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -44,5 +45,38 @@ func TestCloudReadDiagnosticsKeepOnlyBoundedNonAddressMessages(t *testing.T) {
 	recordReadDiagnostic(403, "cdn_cookie_missing", "no cookie value", true)
 	if len(readDiagnosticSnapshot()) != 0 {
 		t.Fatal("disabled diagnostics retained a message")
+	}
+}
+
+func TestPlaybackReadsCountOthersAndTheLastDeliveredEnd(t *testing.T) {
+	mount := "/reads-" + t.Name()
+	first := beginPlaybackRead(mount)
+	second := beginPlaybackRead(mount)
+	if others, idle := second.others(); others != 1 || idle != -1 {
+		t.Fatal("other read not counted", others, idle)
+	}
+	first.delivered = true
+	first.end()
+	first.end() // Once only.
+	if others, idle := second.others(); others != 0 || idle < 0 {
+		t.Fatal("delivered end not recorded", others, idle)
+	}
+	refused := beginPlaybackRead(mount)
+	ended := playbackReads.ended[mount]
+	refused.end() // A refused read neither stays counted nor becomes the last delivered end.
+	if playbackReads.ended[mount] != ended || playbackReads.active[mount] != 1 {
+		t.Fatal("refused read moved the counts")
+	}
+	second.end()
+	if _, ok := playbackReads.active[mount]; ok {
+		t.Fatal("finished mount kept a count")
+	}
+	probe := beginPlaybackRead(mount)
+	defer probe.end()
+	if got := connectionsDetail("115 pmt 3-2", probe); !regexp.MustCompile(`^pmt=3-2 active=0 idle_ms=[0-9]+$`).MatchString(got) {
+		t.Fatal(got)
+	}
+	if got := connectionsDetail("https://private.invalid/pmt 3-2", probe); !regexp.MustCompile(`^active=0 idle_ms=[0-9]+$`).MatchString(got) {
+		t.Fatal(got)
 	}
 }

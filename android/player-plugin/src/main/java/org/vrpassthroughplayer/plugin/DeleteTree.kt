@@ -13,6 +13,7 @@ internal class DeleteTree(val entries: List<Entry>) {
         .digest(entries.sortedBy { it.path }.joinToString("\n") { JSONObject().put("path", it.path).put("dir", it.folder)
             .put("size", it.size).put("modified", it.modified).toString() }.toByteArray()).joinToString("") { "%02x".format(it) }
     fun summary() = JSONObject().put("plan", fingerprint).put("files", entries.count { !it.folder })
+        .put("recycled", entries.count { !it.folder && it.path.split('/').any { part -> part.equals(MediaFileMove.BIN, true) } })
         .put("folders", entries.count { it.folder } - 1).put("preview", true)
     fun verify(request: JSONObject) { check(request.optString("plan") == fingerprint) { "Folder changed; check its contents again" } }
     companion object {

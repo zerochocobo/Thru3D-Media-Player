@@ -33,7 +33,7 @@ class Host extends RefCounted:
 	var frame_sequential_next := false
 	func set_mpv_frame_sequential(enabled: bool) -> void: frame_sequential_next = enabled
 	func set_mpv_playing(id: int, playing: bool) -> void: calls.append(["play", id, playing])
-	func revise_mpv_video(id: int, stereo: bool, alpha: bool, profile: String, position: int, _depth: bool = false, _top_bottom: bool = false, _exact: bool = false) -> int:
+	func revise_mpv_video(id: int, stereo: bool, alpha: bool, profile: String, position: int, _depth: bool = false, _top_bottom: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int:
 		calls.append(["revise", id, stereo, alpha, profile, position])
 		return revision_id
 	func set_mpv_audio(id: int, track: int, volume: float, muted: bool) -> bool:

@@ -2,6 +2,210 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.2",
+      "date": "2026-12-17",
+      "title": {
+        "zh": "去黑边、字幕翻译与播放改善",
+        "zh_Hant": "去黑邊、字幕翻譯與播放改善",
+        "en": "Black bar removal, subtitle translation, and playback improvements",
+        "ja": "黒帯の除去・字幕翻訳・再生の改善"
+      },
+      "items": [
+        {
+          "id": "flat-video-black-bar-removal",
+          "text": {
+            "zh": "独立 2D 屏幕新增「去黑边」，默认关。自动尽量保留硬字幕，跳转时保持裁框。手动四边裁切按片记忆，氛围光随画面更新。",
+            "zh_Hant": "獨立 2D 螢幕新增「去黑邊」，預設關閉。自動模式盡量保留內嵌字幕，跳轉時維持裁切範圍。手動四邊裁切會逐片記憶，氛圍光隨畫面更新。",
+            "en": "Remove black bars from regular 2D videos on standalone screens. Automatic mode tries to preserve burned-in subtitles and keeps the confirmed crop while seeking. Manual mode supports four-edge trimming and per-video memory. Ambient light follows the cropped picture. Off by default.",
+            "ja": "通常の2D動画用に「黒帯を除去」を追加しました。独立した画面で使え、初期設定はオフです。自動では焼き付け字幕をできる限り残し、シーク中も確定した切り抜き範囲を保持します。手動では四辺を調整して動画ごとに記憶でき、環境光も切り抜き後の映像に追従します。"
+          }
+        },
+        {
+          "id": "pico-mvhevc-spatial-hardware-decoding",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO Space Pro 新增 MV‑HEVC 空间视频双眼硬解，含杜比视界 Profile 20 SDR 播放。PICO 4 Ultra 理论兼容，未实测。",
+            "zh_Hant": "新增 PICO Space Pro 的 MV‑HEVC 空間影片雙眼硬體解碼，含杜比視界 Profile 20 片源的 SDR 播放。PICO 4 Ultra 理論相容，尚未在實機驗證。",
+            "en": "PICO Space Pro adds hardware decoding of both views in MV-HEVC spatial videos, including SDR playback of Dolby Vision Profile 20 files. PICO 4 Ultra is expected to be compatible and is awaiting testing on the headset.",
+            "ja": "PICO Space ProでMV-HEVC空間ビデオの左右映像をハードウェアデコードできるようになりました。Dolby Vision Profile 20の動画もSDRで再生できます。PICO 4 Ultraは対応見込みで、実機確認はこれからです。"
+          }
+        },
+        {
+          "id": "pico-space-pro-system-volume",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO Space Pro 播放音量与头显联动，调节时显示系统音量条，并保留音量增强。",
+            "zh_Hant": "PICO Space Pro 的播放音量與頭戴裝置連動，調整時顯示系統音量列，並保留音量增強。",
+            "en": "Playback volume on PICO Space Pro now follows the headset. Adjustments show the system volume bar, and volume boost is still available.",
+            "ja": "PICO Space Proの再生音量がヘッドセットの音量と連動します。調整中はシステムの音量バーが表示され、音量ブーストも利用できます。"
+          }
+        },
+        {
+          "id": "controller-media-delete-undo",
+          "text": {
+            "zh": "新增手柄删除／撤销组合键，默认未绑定。开启文件管理后，可将本机和 SMB 视频、图片移入「已删除」，支持自动切下一项、还原和批量移动。浏览时隐藏点开头目录。",
+            "zh_Hant": "新增影片和圖片的控制器刪除、復原組合鍵，預設未綁定。開啟「允許檔案管理」後，可將本機和 SMB 檔案移到「已刪除」，並自動切換到下一項。支援復原、還原和批次移動到其他目錄。一般瀏覽時會隱藏以點開頭的目錄。",
+            "en": "Set controller shortcuts to delete or undo deletion for videos and photos. With file management enabled, the shortcuts move local or SMB files to Deleted and advance to the next item. You can undo, restore files, or move multiple files to another folder. The shortcuts are unassigned by default. Folders beginning with a dot are hidden in regular browsing.",
+            "ja": "動画と写真の削除・取り消しにコントローラーの組み合わせを設定できます。「ファイル管理を許可」を有効にすると、本体やSMBのファイルを「削除済み」に移動して次の項目に進みます。取り消し、復元、別フォルダーへの一括移動にも対応します。初期設定では未割り当てです。 通常の閲覧ではドットで始まるフォルダーを非表示にします。"
+          }
+        },
+        {
+          "id": "room-horizontal-screen-curves",
+          "text": {
+            "zh": "圣诞小屋、魔法阁楼及换装房支持平面影片水平曲面。",
+            "zh_Hant": "聖誕小屋和魔法閣樓支援調整平面影片的水平曲面，包含閣樓換裝房。",
+            "en": "Adjust horizontal screen curvature for flat videos in the Christmas Cabin and Magic Attic, including the attic dressing rooms.",
+            "ja": "クリスマス小屋と魔法の屋根裏部屋では、平面動画の画面の水平カーブを調整できます。屋根裏の着せ替え部屋にも対応します。"
+          }
+        },
+        {
+          "id": "translation-service-configuration",
+          "text": {
+            "zh": "「翻译服务」改为卡片与表单，可选协议、获取模型列表，测试通过后保存。各服务独立保存设置和 Key，失败时显示原因。",
+            "zh_Hant": "重新設計「翻譯服務」設定頁，可選 HTTP／HTTPS、取得模型清單，測試通過後儲存。各服務獨立儲存設定和 Key，Ollama 等服務測試失敗時會顯示原因。",
+            "en": "The redesigned Translation Service page offers an HTTP or HTTPS selector and model discovery, and saves settings after a successful test. Each service stores its own configuration and key. Tests for services such as Ollama now explain failures.",
+            "ja": "「翻訳サービス」設定を刷新しました。HTTP／HTTPSの選択、モデル一覧の取得、テスト成功後の保存に対応します。設定とAPIキーはサービスごとに保存され、Ollamaなどのテストが失敗した場合は原因を表示します。"
+          }
+        },
+        {
+          "id": "translation-thinking-and-live-selection",
+          "text": {
+            "zh": "整片字幕支持思考型模型。实时听译可查看当前模型并切换已保存的服务。",
+            "zh_Hant": "整部影片字幕支援思考型模型，即時聽譯可查看目前的服務和模型，並切換已儲存的服務。",
+            "en": "Full-film subtitle translation can use reasoning models. The live translation panel shows the current service and model and lets you switch between saved services.",
+            "ja": "全編の字幕翻訳で推論モデルに対応しました。リアルタイム翻訳には現在のサービスとモデルが表示され、保存済みのサービスに切り替えられます。"
+          }
+        },
+        {
+          "id": "media-server-address-and-refusal",
+          "text": {
+            "zh": "媒体服务器可分栏填协议、地址、端口，也可整段粘贴。Emby、Jellyfin 和飞牛可自填客户端名称，拒绝时显示原因。",
+            "zh_Hant": "改善媒體伺服器設定，位址拆成協定、網域或 IP、連接埠，仍可貼上完整位址。Emby、Jellyfin 和飛牛支援自訂用戶端名稱，並可顯示伺服器回傳的拒絕原因。",
+            "en": "Media server setup now has separate fields for protocol, host or IP address, and port, and still accepts pasted URLs. Emby, Jellyfin, and fnOS support a configurable client name and can show the server's reason when it refuses access.",
+            "ja": "メディアサーバーの設定を、プロトコル、ホスト名またはIPアドレス、ポートの欄に分けました。URL全体の貼り付けにも対応します。Emby、Jellyfin、飛牛ではクライアント名を設定でき、サーバーがアクセスを拒否した理由も表示できます。"
+          }
+        },
+        {
+          "id": "grand-cinema-ceiling",
+          "text": {
+            "zh": "巨幕厅采用悬挂吸音板和暖光，开灯时纹理和切角更清楚。",
+            "zh_Hant": "巨幕廳改用懸掛式吸音板和兩側暖光，開燈時毛氈紋理和切角更清楚。",
+            "en": "The Grand Cinema has suspended acoustic panels and warm side lighting. Felt texture and angled edges are clearer with the lights on.",
+            "ja": "大スクリーンシアターの天井に吊り下げ式吸音パネルと両側の暖色照明を採用しました。点灯時にフェルトの質感や斜めの縁が見やすくなります。"
+          }
+        },
+        {
+          "id": "spatial-drawing-first-stroke",
+          "text": {
+            "zh": "空间涂鸦预加载画笔，改善手势连画。扳机力度可控线宽和粒子大小，单手柄可绘画和唤出工具板。",
+            "zh_Hant": "空間塗鴉預先載入筆刷，改善手勢連畫。扳機按壓深淺可控制線條粗細和粒子大小，單支控制器也能繪畫並叫出工具板。",
+            "en": "Spatial Drawing preloads brushes and handles quick hand strokes more reliably. Analog trigger travel adjusts stroke width and particle size. A single controller can draw and bring up the palette.",
+            "ja": "空間お絵かきではブラシを事前に読み込み、手で素早く続けて描きやすくなりました。アナログトリガーで線幅とパーティクルの大きさを調整でき、コントローラー1本で描画とパレット表示ができます。"
+          }
+        },
+        {
+          "id": "subtitle-task-status-readability",
+          "text": {
+            "zh": "字幕任务长提示缩小显示，退出选片清除加载提示，重启后保留完成状态。",
+            "zh_Hant": "字幕任務的長提示會縮小顯示，離開選片會清除載入提示。已完成的任務在重新啟動後仍顯示完成。",
+            "en": "Long subtitle task messages shrink to fit, and loading messages clear when the video picker closes. Finished tasks still show as complete after restarting.",
+            "ja": "字幕タスクの長い案内は文字を小さく表示し、選択画面を閉じると読み込み表示が消えます。完了済みのタスクはアプリの再起動後も完了と表示されます。"
+          }
+        },
+        {
+          "id": "higher-resolution-photo-decoding",
+          "text": {
+            "zh": "改善 JPEG、PNG 和 WebP 大图解码，内存允许时保留更高分辨率。",
+            "zh_Hant": "改善 JPEG、PNG 和 WebP 大圖解碼，記憶體足夠時保留較高解析度。",
+            "en": "Large JPEG, PNG, and WebP images retain more resolution when memory allows.",
+            "ja": "メモリーに余裕がある場合、大きなJPEG、PNG、WebP画像をより高い解像度で表示します。"
+          }
+        },
+        {
+          "id": "htc-vive-wave-compatibility",
+          "scope": [
+            "openxr"
+          ],
+          "text": {
+            "zh": "改善 HTC VIVE Wave 性能、Focus 3 手柄及手势适配，修复网页和网盘登录页倒置。",
+            "zh_Hant": "改善 HTC VIVE Wave 相容性，補上 Focus 3 控制器對應和手勢宣告，調整效能檔位，並修正網頁與網盤登入頁面上下顛倒的問題。",
+            "en": "Improved HTC VIVE Wave compatibility with Focus 3 controller bindings, a hand-tracking declaration, and adjusted performance settings. Fixed upside-down browser and cloud sign-in pages.",
+            "ja": "HTC VIVE Waveの互換性を改善しました。Focus 3のコントローラー割り当てとハンドトラッキングの宣言を追加し、パフォーマンス設定を調整しました。ウェブページやクラウドのログイン画面が上下逆に表示される問題も修正しました。"
+          }
+        },
+        {
+          "id": "network-playback-start-recovery",
+          "text": {
+            "zh": "前置音频仍在读取的 MP4 会延长起播等待，媒体服务器探测超时可重试一次。",
+            "zh_Hant": "改善網路影片開啟，音訊排在畫面前的 MP4 只要仍在讀取就會延長等待，媒體伺服器探測無回應而逾時會重試一次。",
+            "en": "Improved network playback startup. MP4 files with audio stored before video get more time while data is still arriving. A media server probe retries once if it times out without a response.",
+            "ja": "ネットワーク再生の開始を改善しました。映像より先に音声が格納されたMP4は、読み込みが進んでいる間、待ち時間を延長します。メディアサーバーの確認が応答なしでタイムアウトした場合は一度再試行します。"
+          }
+        },
+        {
+          "id": "hevc-rext-and-cloud-timeout-messages",
+          "text": {
+            "zh": "网盘超时、115 同时连接数受限和 HEVC Rext 硬解失败会显示具体原因。",
+            "zh_Hant": "網盤逾時、115 同時連線數受限和 HEVC Rext 硬體解碼失敗時會顯示具體原因。",
+            "en": "Playback shows specific errors for cloud drive timeouts, 115 connection limits, and unsupported HEVC Rext hardware decoding.",
+            "ja": "クラウドドライブのタイムアウト、115の同時接続数制限、HEVC Rextのハードウェアデコード非対応について、具体的なエラーを表示します。"
+          }
+        },
+        {
+          "id": "forward-keyframe-seek",
+          "text": {
+            "zh": "修复速度定位快进停在原地，含手柄摇杆。跳至目标后的关键帧，实际步长可能更长。",
+            "zh_Hant": "修正速度定位向前快轉停在原地，控制器搖桿短推和長按連跳也適用。跳到目標後的關鍵影格，實際步長可能更長。",
+            "en": "Fixed forward skips staying at the same position in fast seek mode, including single and repeated controller stick skips. Playback jumps to a keyframe after the target, so the actual jump may be longer.",
+            "ja": "高速シークで早送りしても同じ位置に戻る問題を修正しました。スティックを短く倒す操作と倒し続ける操作にも適用します。移動先より後のキーフレームを使うため、設定より長く移動する場合があります。"
+          }
+        },
+        {
+          "id": "media-listing-and-pagination",
+          "text": {
+            "zh": "修复部分 Emby 目录、封面和播放异常。媒体服务器和网盘可跳过坏条目，Plex 筛选后可继续翻页。",
+            "zh_Hant": "修正部分 Emby 目錄無法開啟、封面和播放入口失效的問題。媒體伺服器與網盤清單可略過異常項目，Plex 篩選後仍可繼續翻頁。",
+            "en": "Fixed some Emby folders, covers, and playback entries failing to open. Media server and cloud drive lists can skip invalid entries, and Plex keeps later pages available after filtering.",
+            "ja": "一部のEmbyフォルダーを開けず、表紙や再生の項目も機能しない問題を修正しました。メディアサーバーやクラウドドライブの一覧では不正な項目をスキップでき、Plexでは絞り込み後も次のページに進めます。"
+          }
+        },
+        {
+          "id": "komga-and-comic-navigation",
+          "text": {
+            "zh": "Komga 记住书籍／系列视图，修复漫画重复拼页，默认摇杆跟随从右至左的阅读方向。",
+            "zh_Hant": "Komga 會記住書籍／系列檢視，修正漫畫重複拼頁，預設搖桿操作會跟隨由右至左的閱讀方向。",
+            "en": "Komga remembers the Books or Series view. Fixed repeated comic page pairing, and default stick navigation follows right-to-left reading order.",
+            "ja": "Komgaで書籍・シリーズの表示を記憶するようになりました。コミックの見開きが重複する問題を修正し、初期設定のスティック操作は右から左の読書方向に従います。"
+          }
+        },
+        {
+          "id": "close-playback-return-to-source",
+          "text": {
+            "zh": "修复关闭网盘或媒体服务器影片后误回首页，可返回原列表或上次浏览处。",
+            "zh_Hant": "修正從網盤或媒體伺服器開啟影片後，關閉播放有時返回首頁的問題。現在會回到原清單或保留上次瀏覽位置。",
+            "en": "Fixed playback sometimes returning to the home screen after closing a video from a cloud drive or media server. The app now returns to the source list or keeps your last browsing location.",
+            "ja": "クラウドドライブやメディアサーバーから開いた動画を閉じるとホーム画面に戻ることがある問題を修正しました。元の一覧に戻るか、直前の閲覧位置を保持します。"
+          }
+        },
+        {
+          "id": "pico-eye-tracking-declaration",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "修正 PICO 安装包的眼动功能声明格式。",
+            "zh_Hant": "修正 PICO 安裝套件的眼動功能宣告格式。",
+            "en": "Corrected the eye-tracking declaration format in the PICO package.",
+            "ja": "PICO版パッケージのアイトラッキング機能の宣言形式を修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.1",
       "date": "2026-12-16",
       "title": {

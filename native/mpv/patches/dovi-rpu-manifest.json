@@ -8,8 +8,8 @@
   "patched_files_sha256": {
     "libavcodec/mediacodecdec.c": "5e6011fcee888fb77cc43478bead9a5fedd9f627d599579b700baae4151a20a4",
     "configure": "2c215a40a0bae811e325d3395b2d2a33697fd574a55945ccd9c44b3b8f88fb94",
-    "libavcodec/quest_dovi_mediacodec.h": "648af1eba65ada9f5a3d8c4d84eedeac5c301a02eaf72cea0ab28bcf0119f0c6"
+    "libavcodec/quest_dovi_mediacodec.h": "663f8569d99338c23cd09d7c5febb628a1ab477ee034ff0d3b8597e5274f27b3"
   },
-  "patch_sha256": "ac25f48b5dce159a0cdf5880500dbe13055b8b72bf03fd8763971ddd0367ad3a",
+  "patch_sha256": "2288b7b19fad121154c952566a491b03a55ccb5d3160217ef613d0e58dc14562",
   "scope": "HEVC MediaCodec Dolby Vision Profile 5 RPU only; other profiles unchanged"
 }

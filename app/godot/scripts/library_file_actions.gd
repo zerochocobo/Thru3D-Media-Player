@@ -48,9 +48,12 @@ var cloud_rollback := {}
 const Rename := preload("res://scripts/library_rename.gd")
 var rename: RefCounted
 const Copy := preload("res://scripts/library_copy.gd")
+const Move := preload("res://scripts/library_move.gd")
+var mover: RefCounted
 var copier: RefCounted
 
 func _init(owner: Node3D) -> void:
+	mover = Move.new(owner)
 	menu = owner; rename = Rename.new(owner); copier = Copy.new(owner)
 
 func scope() -> String:
@@ -184,6 +187,7 @@ func load(value: Dictionary) -> void:
 	orders = value.duplicate(true)
 
 func reset() -> void:
+	mover.dismiss()
 	copier.dismiss()
 	menu.system_text_input.cancel("file_rename")
 	editing = false; selection.clear(); modal = ""
@@ -253,7 +257,7 @@ func selection_target(id: int) -> bool:
 	return id >= SELECT_BASE and id < SELECT_BASE + menu._drawn_slots()
 
 func idle() -> bool:
-	return enabled and pending == 0 and not uncertain and not (menu.section == menu.Section.CLOUD and menu._cloud_busy)
+	return enabled and pending == 0 and mover.pending == 0 and not uncertain and not (menu.section == menu.Section.CLOUD and menu._cloud_busy)
 
 func selectable(row: Dictionary) -> bool:
 	return not row_uri(row).is_empty() and (delete_supported(row) or rename.supported(row) or copier.supported(row))
@@ -350,6 +354,7 @@ func cloud_failed() -> void:
 
 func action(id: int) -> bool:
 	if not modal.is_empty():
+		if modal == "move": mover.action(id); return true
 		if modal == "copy": copier.action(id); return true
 		if modal == "rename": rename.action(id); return true
 		if id == CANCEL: modal = ""; menu.refresh_file_selection()
@@ -358,6 +363,9 @@ func action(id: int) -> bool:
 		elif modal == "delete" and id == CONFIRM and idle() and plan_ready:
 			batch_running = true; dispatch(false)
 		elif id == CHECK_STATUS and uncertain and pending == 0: dispatch(true)
+		return true
+	if id in [Move.OPEN, Move.DELETED]:
+		mover.choose(id == Move.DELETED)
 		return true
 	if selection_target(id):
 		var index: int = menu._row_index(id - SELECT_BASE)
@@ -422,6 +430,7 @@ func dispatch(inspect: bool) -> void:
 	menu.refresh_file_selection()
 
 func receive(id: int, payload: String) -> bool:
+	if mover.receive(id, payload): return true
 	if copier.receive(id, payload) or rename.receive(id, payload): return true
 	if pending <= 0 or id != pending: return false
 	pending = 0
@@ -432,7 +441,7 @@ func receive(id: int, payload: String) -> bool:
 	elif preparing:
 		preparing = false
 		if result.get("state") == "ready" and result.get("preview", false):
-			for key in ["plan", "files", "folders"]: target[key] = result.get(key, 0)
+			for key in ["plan", "files", "folders", "recycled"]: target[key] = result.get(key, 0)
 			target["counts_known"] = result.get("counts_known", true)
 			prepare_index += 1; prepare_folder()
 		else:
@@ -467,6 +476,9 @@ func receive(id: int, payload: String) -> bool:
 
 func draw_header() -> void:
 	if not sortable(): return
+	if mover.available() and mover.folder().get_file() != Move.BIN and menu._experience_browse_mode() and not menu.film_picker_mode and not menu.directory_music.selecting:
+		menu._button(Move.DELETED, "", menu._action_position(0.14), Vector2(0.09, 0.065), idle(), "history")
+		menu._tips[Move.DELETED] = menu.I18n.t("Deleted files")
 	menu._button(SORT, "", menu._action_position(0.25), Vector2(0.09, 0.065), sort_enabled(), "sort")
 	menu._tips[SORT] = menu.I18n.t("Sort")
 	draw_entry(menu._action_position(0.36))
@@ -523,10 +535,15 @@ func draw_footer() -> void:
 	if not compact and rows.all(subtitle_film) and menu.PlatformMethods.supports(menu.platform, "subtitle_tasks_request"):
 		menu._button(SUBTITLES, "", Vector2(-0.12, y), Vector2(0.09, 0.065), idle(), "subtitle")
 		menu._tips[SUBTITLES] = menu.I18n.t("Generate subtitles")
+	var movable: bool = mover.available() and rows.all(Move.supported)
+	if movable:
+		var restore: bool = mover.folder().get_file() == Move.BIN
+		menu._button(Move.OPEN, menu.I18n.t("Restore files" if restore else "Move to"), Vector2(-0.245 if compact else 0.045, y), Vector2(0.155, 0.065), idle())
 	if rows.all(copier.supported):
-		menu._button(Copy.OPEN, menu.I18n.t("Copy to"), Vector2(-0.175 if compact else 0.106, y), Vector2(0.23, 0.065), idle())
+		var x := (-0.075 if compact else 0.215) if movable else (-0.175 if compact else 0.106)
+		menu._button(Copy.OPEN, menu.I18n.t("Copy to"), Vector2(x, y), Vector2(0.155 if movable else 0.23, 0.065), idle())
 	if rename.supported(row) and rows.size() == 1:
-		menu._button(Rename.OPEN, menu.I18n.t("Rename"), Vector2(0.09 if compact else 0.38, y), Vector2(0.23, 0.065), rename.can_rename(row), "edit")
+		menu._button(Rename.OPEN, menu.I18n.t("Rename"), Vector2(0.125 if compact else 0.415, y), Vector2(0.21, 0.065), rename.can_rename(row), "edit")
 	if rows.all(func(item): return delete_supported(item)):
 		menu._button(DELETE_FILE, menu.I18n.t("Delete"), Vector2(0.37 if compact else 0.68, y), Vector2(0.24 if compact else 0.28, 0.065), idle(), "trash")
 
@@ -540,6 +557,7 @@ func pending_text() -> String:
 	return "Reading folder contents…" if preparing else "Checking…" if checking else "Deleting…"
 
 func draw_modal() -> void:
+	if modal == "move": mover.draw(); return
 	if modal == "copy": copier.draw(); return
 	if modal == "rename": rename.draw(); return
 	var names_only: bool = modal == "sort" and menu.section == menu.Section.DLNA
@@ -584,6 +602,10 @@ func draw_modal() -> void:
 		menu._label(menu.I18n.t("Playback will stop before deletion"), Vector3(0.13, -0.075, 0.004), 17).modulate = menu.ACCENT
 	if has_folders and plan_ready and items.all(func(item): return not item.get("folder", false) or item.get("counts_known", true)):
 		menu._label(menu.I18n.t("%d files · %d folders") % [files, folders], Vector3(0.13, -0.13 if current_affected else -0.10, 0.004), 17)
+		var recycled := 0
+		for item in items: recycled += int(item.get("recycled", 0))
+		if recycled and not failed and pending == 0 and not uncertain:
+			menu._label(menu.I18n.t("Includes %d files in Deleted files") % recycled, Vector3(0.13, -0.21, 0.004), 17).modulate = menu.ACCENT
 	menu._label(menu.I18n.t(pending_text()) if pending > 0 else menu.I18n.t(menu.status) if failed or uncertain else "", Vector3(0.13, -0.21, 0.004), 16)
 	menu._button(CANCEL, menu.I18n.t("Hide" if pending > 0 else "Cancel"), Vector2(-0.12, -0.38), Vector2(0.40, 0.08))
 	menu._button(CHECK_STATUS if uncertain else CONFIRM, menu.I18n.t("Check status" if uncertain else "Delete"), Vector2(0.38, -0.38), Vector2(0.40, 0.08), pending == 0 and (uncertain or (enabled and plan_ready)), "refresh" if uncertain else "trash")

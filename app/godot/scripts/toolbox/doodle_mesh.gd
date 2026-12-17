@@ -4,6 +4,7 @@ extends RefCounted
 const BANDS := ["ff4666", "ff993e", "ffd74c", "24d5b4", "8161ff"]
 const BRUSHES := ["round", "neon", "ribbon", "stars", "lightning", "butterflies"]
 const SCATTER := ["stars","butterflies"]
+const MIN_WIDTH := 0.15
 const Effects := preload("res://scripts/toolbox/doodle_effects.gd")
 const BUTTERFLY_FACES := 112
 const BLOCK_SEGMENTS := {"ribbon":128,"lightning":64,"butterflies":24}
@@ -24,7 +25,7 @@ static func reflected(p: Vector3, plane: Plane) -> Vector3:
 
 static func stroke(id: int, brush: String, color: Color, diameter: float) -> Dictionary:
 	return {"id":id, "brush":brush, "color":color, "diameter":diameter,
-		"points":PackedVector3Array(), "dirs":PackedVector3Array(), "axes":PackedVector3Array(), "arc":PackedFloat32Array(),
+		"points":PackedVector3Array(), "widths":PackedFloat32Array(), "dirs":PackedVector3Array(), "axes":PackedVector3Array(), "arc":PackedFloat32Array(),
 		"stars":PackedVector2Array(), "breaks":PackedByteArray(), "folds":0, "tris":0}
 
 static func push_star(s: Dictionary, p: Vector3, spec: Vector2) -> void:
@@ -54,6 +55,8 @@ static func read(data: Dictionary) -> Array:
 		if pts.is_empty() or total + 16*pts.size() > LIMIT: return []
 		last = src.id
 		var s := stroke(last, src.brush, src.color, src.diameter)
+		# Old drafts are full width. Scatter already stores the final size of each glyph.
+		if src.has("widths") and (s.brush in SCATTER or not src.widths is PackedFloat32Array or src.widths.size() != pts.size()): return []
 		if src.has("reflection"):
 			var plane: Variant = src.reflection
 			if not plane is Plane or not valid_plane(plane): return []
@@ -76,7 +79,9 @@ static func read(data: Dictionary) -> Array:
 		else:
 			for i in pts.size():
 				if not valid(pts[i]) or (i and pts[i].distance_squared_to(pts[i-1]) < 1e-10): return []
-				push(s, pts[i])
+				var width: float = src.widths[i] if src.has("widths") else 1.0
+				if not (width >= MIN_WIDTH and width <= 1.0): return []
+				push(s, pts[i], width)
 		total += s.tris
 		if total > LIMIT: return []
 		out.append(s)
@@ -170,11 +175,12 @@ static func would_fold(s: Dictionary, p: Vector3) -> bool:
 	var distance_sq := minf(delta.length_squared(), pts[n-2].distance_squared_to(pts[n-1]))
 	return (1.0 - dot)*s.diameter*s.diameter > 1.85*distance_sq
 
-static func push(s: Dictionary, p: Vector3) -> void:
+static func push(s: Dictionary, p: Vector3, width: float = 1.0) -> void:
 	var pts: PackedVector3Array = s.points
 	var n := pts.size()
 	var fold := would_fold(s, p)
 	pts.append(p)
+	s.widths.append(width)
 	s.arc.append(s.arc[n-1] + p.distance_to(pts[n-1]) if n else 0.0)
 	if n == 0:
 		s.bounds = AABB(p, Vector3.ZERO)
@@ -252,7 +258,6 @@ func place_particle(shape: RefCounted, p: Vector3) -> void:
 
 func _emit(s: Dictionary, first: int, stop: int, simple: bool) -> void:
 	var pts: PackedVector3Array = s.points
-	var radius: float = s.diameter * 0.5
 	if s.brush == "lightning":
 		_bolt(s, first, stop)
 		return
@@ -260,6 +265,7 @@ func _emit(s: Dictionary, first: int, stop: int, simple: bool) -> void:
 		for i in range(first,pts.size() if stop < 0 else stop):
 			particle(s,i,reflected(pts[i],s.reflection) if s.has("reflection") else pts[i])
 		return
+	var radius: float = s.diameter * 0.5 * s.widths[first]
 	var rainbow: bool = s.brush == "ribbon"
 	var sides := 6 if simple else SIDES
 	var ink: Surface
@@ -270,7 +276,7 @@ func _emit(s: Dictionary, first: int, stop: int, simple: bool) -> void:
 	if pts.size() == 1:
 		if rainbow:
 			_ribbon(pts[0] - Vector3.RIGHT * radius, pts[0] + Vector3.RIGHT * radius,
-				Basis(Vector3.UP, Vector3.BACK, Vector3.RIGHT), Basis(Vector3.UP, Vector3.BACK, Vector3.RIGHT), radius, true, true)
+				Basis(Vector3.UP, Vector3.BACK, Vector3.RIGHT), Basis(Vector3.UP, Vector3.BACK, Vector3.RIGHT), radius, radius, true, true)
 		else: _dot(ink, pts[0], radius, sides)
 		return
 	var start := -1
@@ -279,18 +285,20 @@ func _emit(s: Dictionary, first: int, stop: int, simple: bool) -> void:
 		var b := _end_frame(s, i, false)
 		var cap_a: bool = i == 0 or s.breaks[i] != 0
 		var cap_b: bool = i == pts.size()-2 or s.breaks[i+1] != 0
+		var next_radius: float = s.diameter * 0.5 * s.widths[i+1]
 		if rainbow:
-			_ribbon(pts[i], pts[i+1], a, b, radius, cap_a, cap_b, s.arc[i], s.arc[i+1])
+			_ribbon(pts[i], pts[i+1], a, b, radius, next_radius, cap_a, cap_b, s.arc[i], s.arc[i+1])
 		else:
 			if cap_a or start < 0:
 				ink.tuning = Vector2(s.arc[i], radius)
 				start = _ring(ink, pts[i], a, radius, sides)
 				if cap_a: _cap(ink, start, pts[i], -a.z, sides, false)
-			ink.tuning = Vector2(s.arc[i+1], radius)
-			var finish := _ring(ink, pts[i+1], b, radius, sides)
+			ink.tuning = Vector2(s.arc[i+1], next_radius)
+			var finish := _ring(ink, pts[i+1], b, next_radius, sides)
 			_connect(ink, start, finish, sides)
 			if cap_b: _cap(ink, finish, pts[i+1], b.z, sides, true)
 			start = finish
+		radius = next_radius
 
 static func _ring(buf: Surface, p: Vector3, frame: Basis, radius: float, sides: int, latitude: float = 0.0) -> int:
 	var first := buf.vertices.size()
@@ -337,16 +345,16 @@ static func _quad(buf: Surface, a: Vector3, b: Vector3, c: Vector3, d: Vector3, 
 
 ## Five solid stripes. Only the outer edges have side walls. Coincident
 ## interior faces would fight when looking along the ribbon.
-func _ribbon(p: Vector3, q: Vector3, a: Basis, b: Basis, r: float, start: bool, finish: bool, d0: float = 0.0, d1: float = 0.0) -> void:
-	var ah := a.y * (0.14*r)
-	var bh := b.y * (0.14*r)
-	var x := p - a.x*r
-	var y := q - b.x*r
+func _ribbon(p: Vector3, q: Vector3, a: Basis, b: Basis, ra: float, rb: float, start: bool, finish: bool, d0: float = 0.0, d1: float = 0.0) -> void:
+	var ah := a.y * (0.14*ra)
+	var bh := b.y * (0.14*rb)
+	var x := p - a.x*ra
+	var y := q - b.x*rb
 	for j in 5:
 		var buf := _surface("Band%d" % j)
 		buf.tuning = Vector2(d0,d1)
-		var u := p + a.x * ((j+1)*0.4-1.0)*r
-		var v := q + b.x * ((j+1)*0.4-1.0)*r
+		var u := p + a.x * ((j+1)*0.4-1.0)*ra
+		var v := q + b.x * ((j+1)*0.4-1.0)*rb
 		_quad(buf, x-ah, y-bh, u-ah, v-bh, -a.y, -b.y)
 		_quad(buf, u+ah, v+bh, x+ah, y+bh, a.y, b.y)
 		if j == 0: _quad(buf, x+ah, y+bh, x-ah, y-bh, -a.x, -b.x)
@@ -380,13 +388,17 @@ static func bolt_faces(n: int) -> int:
 	return 48 if n == 0 else 32 * (n + (n+1)/4)
 
 ## Reuse the fork's centreline for erasing and sampling its thin tip.
+static func bolt_radius(s: Dictionary, i: int) -> float:
+	return s.diameter*0.22*s.widths[i]
+
 static func bolt_path(s: Dictionary, i: int) -> PackedVector3Array:
-	var r: float = s.diameter*0.22
+	var r := bolt_radius(s,i)
 	if s.points.size()==1:
 		var p: Vector3 = s.points[0]
 		return PackedVector3Array([p+Vector3(2,4,0)*r,p-Vector3.RIGHT*r,p+Vector3.RIGHT*r,p-Vector3(2,4,0)*r])
 	var a: Vector3 = s.points[i]
 	var b: Vector3 = s.points[i+1]
+	r = .5*(r + bolt_radius(s,i+1))
 	var axis: Vector3 = s.axes[i]
 	var direction: Vector3 = s.dirs[i]
 	var side := axis * (1 if sin(2.36*i-0.2)>0 else -1)
@@ -405,9 +417,9 @@ static func bolt_path(s: Dictionary, i: int) -> PackedVector3Array:
 func _bolt(s: Dictionary, first: int, stop: int) -> void:
 	var buf := _surface("Bolt_" + s.color.to_html(false))
 	buf.effect = true
-	var r: float = s.diameter*0.22
 	var pts: PackedVector3Array = s.points
 	if pts.size()==1:
+		var r := bolt_radius(s,0)
 		var dot := bolt_path(s,0)
 		_rod(buf,dot[0],dot[1],r,r,0.0,r*5)
 		_rod(buf,dot[1],dot[2],r,r,r*5,r*7)
@@ -415,9 +427,12 @@ func _bolt(s: Dictionary, first: int, stop: int) -> void:
 		return
 	for i in range(first, pts.size()-1 if stop < 0 else stop):
 		var path := bolt_path(s,i)
+		var ra := bolt_radius(s,i)
+		var rb := bolt_radius(s,i+1)
+		var r := .5*(ra+rb)
 		var t: float = 0.5*(s.arc[i]+s.arc[i+1])
-		_rod(buf,path[0],path[1],r,r,s.arc[i],t)
-		_rod(buf,path[1],path[2],r,r,t,s.arc[i+1])
+		_rod(buf,path[0],path[1],ra,r,s.arc[i],t)
+		_rod(buf,path[1],path[2],r,rb,t,s.arc[i+1])
 		if path.size()>3:
 			_rod(buf,path[1],path[3],r*0.66,r*0.4,t,t+r*5)
 			_rod(buf,path[3],path[4],r*0.4,r*0.055,t+r*5,t+r*10)

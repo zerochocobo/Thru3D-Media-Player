@@ -10,6 +10,11 @@ uniform int viewing_eye = 0; // 0 stereo, 1 logical left, 2 logical right (after
 uniform int pip_viewing_eye = 0; // private window override; 0 follows the main stereo view
 uniform vec2 stereo_offset = vec2(0.0); // total displacement in displayed per-eye UV
 uniform int rotation_degrees = 0;
+// Margins in visible screen coordinates, before mirroring and file rotation.
+uniform vec4 video_trim = vec4(0.0);
+vec2 trimmed_uv(vec2 p) {
+	return video_trim.xy + p * (vec2(1.0) - video_trim.xy - video_trim.zw);
+}
 // 0 flat, 1 half-equirect 180, 2 equidistant fisheye 180.
 uniform int video_geometry = 0;
 uniform vec2 source_size = vec2(1920.0, 1080.0);

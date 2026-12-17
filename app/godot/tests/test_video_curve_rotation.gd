@@ -66,11 +66,14 @@ func _run() -> void:
 						video._sync_subtitle_surface()
 						var caption_vertices: PackedVector3Array = video._subtitle_surface.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 						var aligned := caption_vertices.size() == vertices.size()
+						# The viewer is at the origin. Stereo bitmap cues use the same
+						# rays as the movie but move toward the viewer by the pop-out setting.
+						var depth := 1. - video.subtitle_pop_out * .01 if video.stereo_sbs else 1.
 						for index in mini(caption_vertices.size(), vertices.size()):
 							var point: Vector3 = video._subtitle_surface.to_global(caption_vertices[index])
 							# A half turn gives an equivalent symmetric surface with reversed vertex order.
-							if absf(angle) != 180.0: aligned = aligned and point.distance_to(video.panel.to_global(vertices[index])) < 0.00001
-						check(video._subtitle_surface.visible and aligned, "Bitmap cues stay on the rotated curved picture by default")
+							if absf(angle) != 180.0: aligned = aligned and point.distance_to(video.panel.to_global(vertices[index]) * depth) < 0.00001
+						check(video._subtitle_surface.visible and aligned, "Bitmap cues follow the rotated arc at the configured stereo depth")
 						video.bitmap_subtitles.clear(video.material)
 					if not compatible:
 						check(video.layer_block_reason() == "shape", "Fallback identifies the unsupported shape")

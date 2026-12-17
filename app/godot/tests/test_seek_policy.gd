@@ -17,14 +17,16 @@ class BindingProbe extends "res://scripts/pair_texture_binding.gd":
 class Host extends RefCounted:
 	var opens: Array = []
 	var revisions: Array = []
+	var forwards: Array = []
 	var pair: Dictionary = {}
 	func mpv_supported() -> bool: return true
 	func open_mpv_video(uri: String, start: int, _stereo: bool, _profile: String, _alpha: bool, _vulkan: bool,
 		_depth: bool, _tb: bool, exact: bool) -> int:
 		opens.append([uri, start, exact]); return 7
 	func revise_mpv_video(id: int, _stereo: bool, _alpha: bool, _profile: String, target: int,
-		_depth: bool, _tb: bool, exact: bool) -> int:
-		revisions.append([id, target, exact]); return 0 # Keep the request queued to exercise busy retries.
+		_depth: bool, _tb: bool, exact: bool, forward_keyframe: bool = false) -> int:
+		revisions.append([id, target, exact]); forwards.append(forward_keyframe)
+		return 0 # Keep the request queued to exercise busy retries.
 	func set_mpv_playing(_id: int, _playing: bool) -> void: pass
 	func close_mpv_video(_id: int) -> void: pass
 	func claim_mpv_pair(_id: int, _token: int) -> String: return JSON.stringify(pair)
@@ -126,20 +128,25 @@ func _run() -> void:
 	video.control.observe(6033, 60000)
 	video.seek_relative(10000)
 	check(bridge.revisions.back() == [7, 16033, false], "Manual jumps after the handoff still use keyframe mode")
+	check(bridge.forwards.back() == true, "A speed-mode skip forward asks for the keyframe after the target")
+	clear_pending(video)
+	video.control.observe(6033, 60000)
+	video.seek_relative(-3000)
+	check(bridge.revisions.back() == [7, 3033, false] and bridge.forwards.back() == false, "A speed-mode skip back keeps the keyframe before the target")
 	clear_pending(video)
 	main._on_setting_changed("seek_mode", Policy.EXACT)
 	video.open_local(uri, "Movie", 12000, false)
 	check(bridge.opens.back() == [uri, 12000, true], "Precise preference propagates to initial/resumed opening")
 	video.control.observe(5000, 60000)
 	video.seek_relative(10000)
-	check(bridge.revisions.back() == [7, 15000, true], "Forward shortcut uses precise preference")
+	check(bridge.revisions.back() == [7, 15000, true] and bridge.forwards.back() == false, "Forward shortcut uses precise preference, not keyframe rounding")
 	clear_pending(video)
 	video.seek_relative(-1000)
 	check(bridge.revisions.back() == [7, 4000, true], "Backward shortcut uses precise preference")
 	clear_pending(video)
 	main._on_setting_changed("seek_mode", Policy.SPEED)
 	main._on_menu_seek(23456)
-	check(bridge.revisions.back() == [7, 23456, false], "Timeline route propagates speed without changing the requested timestamp")
+	check(bridge.revisions.back() == [7, 23456, false] and bridge.forwards.back() == false, "Timeline route propagates speed without changing the requested timestamp")
 	main._on_setting_changed("seek_mode", Policy.EXACT)
 	video._try_revision()
 	check(bridge.revisions.back() == [7, 23456, false], "A queued target retains its captured policy across a setting change")
@@ -157,7 +164,7 @@ func _run() -> void:
 	clear_pending(video)
 	main._on_setting_changed("seek_mode", Policy.SPEED)
 	video.bookmark_action("seek", str(marker.id), scope)
-	check(bridge.revisions.back() == [7, 23456, false], "Inherited bookmark follows a later global speed change")
+	check(bridge.revisions.back() == [7, 23456, false] and bridge.forwards.back() == false, "Inherited bookmark follows a later global speed change, landing before the mark")
 	clear_pending(video)
 	main._on_bookmark_mode_requested(Policy.EXACT, scope)
 	video.bookmark_action("seek", str(marker.id), scope)

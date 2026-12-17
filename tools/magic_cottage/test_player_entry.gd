@@ -5,6 +5,9 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	var config:=ConfigFile.new()
 	config.set_value("appearance","background","dark")
+	config.set_value("screen","curve_degrees",27.)
+	config.set_value("screen","curve_mode","spherical")
+	config.set_value("christmas_cabin","curve_degrees",120.)
 	config.save(output.path_join("settings.cfg"))
 	viewport=SubViewport.new()
 	viewport.own_world_3d=true
@@ -47,6 +50,9 @@ func _run() -> void:
 	check(w.visible and w.aligned,"Seated placement from tracked eye")
 	check(is_equal_approx(main.video._flat.size.x,4.5) and w.movie,"Player surface fits portal")
 	check(not main._cinema_video_locked() and main._screen_rotation_allowed(),"Flat film accepts normal rotation control")
+	_check_room_curve("magic_cottage", 90.)
+	_check_wand_arc(w)
+	_check_ball_clearance(w)
 	var base: BaseMaterial3D=w.room_materials.keys()[0]
 	main._tick_cottage(1.)
 	check(is_equal_approx(w.light_fraction,.25) and is_equal_approx(w.skies[1].get_shader_parameter("brightness"),.25) and w.room_materials[base].albedo_color.r < base.albedo_color.r,"Playback dims room materials and windows")
@@ -87,6 +93,7 @@ func _run() -> void:
 	main._turn_picture(-.28,.08)
 	main._on_playback_adjustment("screen_rotation",90.)
 	main._save_screen()
+	_check_wand_arc(w)
 	var custom: Transform3D=w.film_pose
 	check(custom.origin.x>.5 and is_equal_approx(main.video.screen_rotation,90.),"Drag and rotation survive the next placement update")
 	var aimed:=Vector3(w.SEAT)
@@ -142,6 +149,7 @@ func _run() -> void:
 	main._sync_cinema_screen()
 	main._tick_cottage(.02)
 	check(w.film_pose.is_equal_approx(watched) and is_equal_approx(main._cottage_screen.factor,.75),"New presentation reloads saved room placement")
+	check(main.video.screen_curve == 90. and main.settings.get_value("christmas_cabin","curve_degrees") == 120., "Film reopens with the attic arc only")
 	main.screen_edit_lock.set_locked(true)
 	main._on_playback_adjustment("screen_rotation",0.)
 	main._zoom_video(.5)
@@ -180,6 +188,7 @@ func _run() -> void:
 	for i in 4: await process_frame
 	check(main.cottage==null and main._cinema_screen_saved.is_empty(),"Leaving releases room and screen mount")
 	check(is_equal_approx(main.video.screen_rotation,12.) and is_equal_approx(main.video.screen_scale,1.),"Ordinary screen rotation and scale restored")
+	check(main.video.screen_curve == 27. and main.video.effective_curve_mode() == "spherical", "Ordinary arc and mode restored")
 	main.scenery.select("global","magic_cottage")
 	for frame in 600:
 		if main.cottage: break
@@ -190,6 +199,28 @@ func _run() -> void:
 	main.scenery.select("global","dark")
 	for i in 4: await process_frame
 	await _finish()
+
+func _check_wand_arc(w: Node3D) -> void:
+	var eye: Vector3 = w.SEAT
+	var point: Vector3 = w.film_pose * main.video.surface_point(Vector3(w.film_size.x * .41, w.film_size.y * .31, 0.))
+	var distance: float = w.film_distance([eye, (point - eye).normalized()])
+	check(absf(distance - eye.distance_to(point)) < .001, "Wand and movie meet at the curved surface at %s degrees rotation" % main.video.screen_rotation)
+
+func _check_ball_clearance(w: Node3D) -> void:
+	var film = main._cottage_screen
+	var pose: Transform3D = film.HOME
+	# Put the curved right edge through the crystal's stand. The centre plane
+	# is still well behind the crystal, so a flat collision test would miss it.
+	var x := 1.98
+	pose.origin.x = w.BALL.x - x
+	pose.origin.z = w.BALL.z - (w.film_radius - sqrt(w.film_radius * w.film_radius - x * x))
+	main.video.set_flat_world_pose(w.room.global_transform * pose)
+	main._sync_cinema_screen()
+	check(not w.ball.visible and not w.targets.has("Ball"), "Curved screen hides the intersecting crystal and its hit target")
+	main._on_player_setting("screen_curve", 0.)
+	check(w.ball.visible and w.targets.has("Ball"), "Flattening clears the crystal and restores interaction")
+	main._on_setting_changed("cottage_reset", true)
+	main._on_player_setting("screen_curve", 90.)
 
 func _wait_for_room() -> void:
 	for frame in 600:
@@ -218,10 +249,14 @@ func _test_arch_reset_and_corners() -> void:
 	film.detach(main.settings, main.settings_path)
 	main.settings.load(main.settings_path)
 	main._sync_cinema_screen()
+	check(main.video.screen_curve == 90., "Reset and reattach keep the attic arc")
 	check(w.film_pose.is_equal_approx(film.HOME) and is_equal_approx(film.factor, 1.) and is_equal_approx(film.limits.far, 5.),
 		"Reopening keeps the screen at the arch and preserves personal limits")
 	var layer := preload("res://scripts/video_layer.gd").new(null)
-	for corner in [1, 3]:
+	for pair in [[1, 0.], [3, 0.], [1, 90.], [3, 90.]]:
+		var corner: int = pair[0]
+		var arc: float = pair[1]
+		main._on_player_setting("screen_curve", arc)
 		var maximum := 135. if corner == 1 else 115.
 		main._on_setting_changed("cottage_maximum", maximum)
 		main._reset_picture()
@@ -240,10 +275,10 @@ func _test_arch_reset_and_corners() -> void:
 				main._sync_cinema_screen()
 				main._update_grab()
 				var quad := layer.layer_values(main.video, main.xr_origin)
-				stable = stable and quad.size() >= layer.STRIDE and is_equal_approx(quad[13], width)
+				stable = stable and quad.size() >= layer.STRIDE and absf(quad[13] * (quad[14] if arc > 0. else 1.) - width) < .0001
 				stable = stable and is_equal_approx(main.video._flat.size.x, width) and w.film_size.is_equal_approx(main.video._flat.size)
 				stable = stable and (w.room.global_transform * w.film_pose).is_equal_approx(main.video.panel.global_transform)
-			check(stable, "Corner %d at %.0f%% stops or reverses with matching mesh, layer and hit bounds" % [corner, target * 100.])
+			check(stable, "Corner %d at %.0f%%, %.0f degrees stops or reverses with matching mesh, layer and hit bounds" % [corner, target * 100., arc])
 		main._on_controller_release("trigger_click", "right_hand")
 		_close_menus()
 		check(is_equal_approx(w.film_pose.origin.z, film.HOME.origin.z), "Resizing at the arch preserves its depth")
@@ -274,6 +309,8 @@ func _test_arch_reset_and_corners() -> void:
 		check(saved.load(main.settings_path)==OK and saved.get_value("magic_cottage","style","")==id
 			and w.style==id and w.vista!=null and w.vista.id==id, "Menu loads and saves "+id)
 		main._sync_cinema_screen()
+		check(is_equal_approx(main.video.screen_curve, 90.) and w.film_radius > 0., "Room retains the attic curve in " + id)
+		_check_wand_arc(w)
 		var half := Vector3(w.film_size.x, w.film_size.y, 0.) * .5
 		check(w.screen_front.size() == film.FRONT_COLS * film.FRONT_ROWS, "Skin %s knows its front wall" % id)
 		check(is_equal_approx(film.opening, w.screen_opening), "The current opening belongs to " + id)
@@ -302,6 +339,15 @@ func _test_arch_reset_and_corners() -> void:
 		check(top <= film.headroom(w.film_pose.origin, Vector3.RIGHT, w.film_size.x * .5) - .039 and w.film_pose.origin.y - w.film_size.y * .5 >= .079
 				and is_equal_approx(w.film_size.x, 7.2) and is_equal_approx(w.film_pose.origin.z, film.HOME.origin.z),
 			"The largest picture stays under the roof of %s" % id, [w.film_size, w.film_pose.origin])
+		main._on_playback_adjustment("screen_curve", 180.)
+		main._on_playback_adjustment("screen_distance", 2.)
+		main._sync_cinema_screen()
+		var edge: Vector3 = w.film_pose * main.video.screen_corner(1)
+		check(edge.z <= film.SEAT.z - .599 and is_equal_approx(film.SEAT.z - film.local_pose.origin.z, 2.),
+			"Near arc stays in front of the seat without overwriting depth in " + id, edge)
+		main._on_player_setting("screen_curve", 0.)
+		check(is_equal_approx(film.SEAT.z - w.film_pose.origin.z, 2.), "Flattening restores the chosen distance in " + id)
+		main._on_player_setting("screen_curve", 90.)
 		main._on_setting_changed("cottage_reset", true)
 		main._sync_cinema_screen()
 		_check_web_ambience(w.vista.audio, id)

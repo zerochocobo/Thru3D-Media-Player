@@ -82,7 +82,7 @@ internal class MediaServerDiscovery(
         // Identity is public; reject DTDs and only recognize Plex's bounded identity document.
         val plex = text.length < 8192 && !text.contains("<!DOCTYPE", true) &&
             Regex("<MediaContainer\\b").containsMatchIn(text) &&
-            Regex("machineIdentifier=\"[A-Za-z0-9-]{1,64}\"").containsMatchIn(text) &&
+            Regex("machineIdentifier=\"${MediaLibraryUri.ITEM_PATTERN}\"").containsMatchIn(text) &&
             Regex("version=\"[^\"]{1,80}\"").containsMatchIn(text)
         if (identity?.status == 200 && plex) return Found(address, "plex", "Plex")
         return null

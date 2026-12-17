@@ -5,6 +5,7 @@ const BUTTONS := ["ax_button", "by_button", "grip_click", "trigger_click", "prim
 const AXES := ["stick_left", "stick_right", "stick_up", "stick_down"]
 const HANDS := ["left_hand", "right_hand"]
 const MODIFIERS := ["grip_click", "trigger_click"]
+const FILE_CHORDS := ["trash_video", "trash_photo", "undo_trash_video", "undo_trash_photo"]
 const SCOPES := ["video", "video_flat", "video_immersive", "photo"]
 const FIXED_ACTIONS := ["move_video", "move_photo"]
 var overrides := {}
@@ -56,6 +57,10 @@ func _init() -> void:
 		entry("turn_180_photo", "Turn 180° (360°)", "photo", []),
 		entry("previous_video", "Previous video", "video", []),
 		entry("next_video", "Next video", "video", []),
+		entry("trash_video", "Delete current video", "video", []),
+		entry("trash_photo", "Delete current photo", "photo", []),
+		entry("undo_trash_video", "Undo last deletion", "video", []),
+		entry("undo_trash_photo", "Undo last deletion", "photo", []),
 		entry("passthrough_video", "Temporary passthrough", "video", []),
 		entry("passthrough_photo", "Temporary passthrough", "photo", []),
 		entry("follow_video", "Head follow", "video", []),
@@ -122,6 +127,9 @@ func clean_binding(value: Variant, id: String) -> Dictionary:
 ## B/Y alone navigates back; only chords and the matching photo close may use them.
 ## A plain video trigger is reserved for UI selection, corner resizing and showing/hiding controls.
 func reserved(id: String, input: String, modifiers: Array) -> bool:
+	# Also applies to the assignment editor and restored settings. Axes auto-repeat.
+	if id in FILE_CHORDS:
+		return input not in ["ax_button", "by_button", "primary_click"] or modifiers != MODIFIERS
 	return (input == "grip_click" and not is_fixed(id)) or (input == "by_button" and modifiers.is_empty() and id != "photo_close") \
 		or (input == "trigger_click" and modifiers.is_empty() and str(definition(id).get("scope", "")).begins_with("video"))
 
@@ -307,6 +315,7 @@ func resolve(hand: String, input: String, context: String) -> String:
 		if not applies(item.scope, context): continue
 		for value in (item.defaults if is_fixed(item.id) else overrides.get(item.id, item.defaults)):
 			if value.hand != hand or value.input != input: continue
+			if item.id in FILE_CHORDS and reserved(item.id, input, value.modifiers): continue
 			if not value.modifiers.all(func(mod): return down[hand].has(mod)): continue
 			if value.modifiers.size() > longest:
 				chosen = item.id; longest = value.modifiers.size()

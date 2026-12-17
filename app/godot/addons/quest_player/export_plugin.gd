@@ -50,16 +50,26 @@ class QuestPlayerExport extends EditorExportPlugin:
 	# PICO's own OpenXR build step (PXR_BuildProcessor.cs) declares an application for controllers and
 	# hands as "handtracking" plus "controller" and the hand tracking permission, and one for hands
 	# alone by leaving "controller" out. Godot's vendors plugin writes only "handtracking".
-	# Gaze and pinch (gaze_pinch.gd) needs the eye tracking declaration PICO's build step writes, without
-	# its calibration at launch. The vendors plugin would ask for the permission at every start; the
-	# project turns that off and the player asks when the user enables gaze and pinch.
+	# PICO Store matches eye tracking against boolean true, unlike the integer 1 for controllers.
+	# https://developer-cn.picoxr.com/document/distribute/app-feature-mapping/
+	# Keep launch calibration off. Gaze and pinch requests permission only when enabled.
 	func _get_android_manifest_application_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
 		if get_option("xr_features/enable_pico_plugin"):
 			return "        <meta-data android:name=\"controller\" android:value=\"1\" />\n" \
-				+ "        <meta-data android:name=\"picovr.software.eye_tracking\" android:value=\"1\" />\n" \
+				+ "        <meta-data android:name=\"picovr.software.eye_tracking\" android:value=\"true\" />\n" \
 				+ "        <meta-data android:name=\"eyetracking_calibration\" android:value=\"false\" />\n"
 		if not get_option("xr_features/enable_khronos_plugin"): return ""
 		return "        <meta-data android:name=\"qiyu-sdk-flag\" android:value=\"true\" />\n"
+
+	# HTC's launcher treats an application as VR only with this launch category (Godot's vendors
+	# plugin adds it for HTC). Godot places these contents directly in the activity and its launcher
+	# alias, so the category needs its own filter, like the vendors plugin's IMMERSIVE_HMD. OpenXR only.
+	func _get_android_manifest_activity_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
+		if not get_option("xr_features/enable_khronos_plugin"): return ""
+		return "            <intent-filter>\n" \
+			+ "                <action android:name=\"android.intent.action.MAIN\" />\n" \
+			+ "                <category android:name=\"com.htc.intent.category.VRAPP\" />\n" \
+			+ "            </intent-filter>\n"
 
 	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
 		# ToolboxCamera asks on demand. Quest needs only passthrough, not the avatar camera.
@@ -69,7 +79,11 @@ class QuestPlayerExport extends EditorExportPlugin:
 		var camera := "    <uses-permission android:name=\"android.permission.CAMERA\" />\n" \
 			+ "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n" \
 			+ "    <uses-feature android:name=\"android.hardware.camera.autofocus\" android:required=\"false\" />\n"
-		if get_option("xr_features/enable_khronos_plugin"): return camera
+		# HTC VIVE Wave starts its hand tracking service only for applications declaring this feature
+		# (HTC's Unity plugin and Godot's vendors plugin both write it); optional, so other headsets
+		# still install the OpenXR package. Without it XR_EXT_hand_tracking stayed idle (issue 23).
+		if get_option("xr_features/enable_khronos_plugin"):
+			return camera + "    <uses-feature android:name=\"wave.feature.handtracking\" android:required=\"false\" />\n"
 		if not get_option("xr_features/enable_pico_plugin"): return ""
 		return camera + "    <uses-permission android:name=\"com.picovr.permission.HAND_TRACKING\" />\n" \
 			+ "    <uses-permission android:name=\"com.picovr.permission.EYE_TRACKING\" />\n"

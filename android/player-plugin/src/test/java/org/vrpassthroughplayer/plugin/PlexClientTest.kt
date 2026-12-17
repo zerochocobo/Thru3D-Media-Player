@@ -21,6 +21,26 @@ class PlexClientTest {
         request.contains("/library/metadata/12?") -> reply("""{"MediaContainer":{"Metadata":[$movie]}}""")
         else -> reply("""{"MediaContainer":{"size":1,"totalSize":97,"Metadata":[$movie]}}""")
     }
+    @Test fun typeFiltersCanEmptyAPageWithoutMaskingUnreadableVideos() {
+        fun browse(rows: String): JSONObject {
+            Fixture { _, _, _ -> reply("""{"MediaContainer":{"Metadata":[$rows]}}""") }.use { fixture ->
+                val account = MediaServerAccount("vr", "Test", fixture.url, "fixture", "plex")
+                MediaServerHttp(account).use { http -> return PlexClient(account, http).browse(JSONObject()) }
+            }
+        }
+        val hidden = """{"type":"track","ratingKey":"1"},{"type":"show"}"""
+        val filtered = browse(hidden)
+        assertEquals(0, filtered.getJSONArray("entries").length())
+        assertEquals(2, filtered.getInt("filtered_out"))
+        assertEquals(0, filtered.getInt("skipped"))
+        val mixed = browse("""$hidden,{"type":"movie"},$movie""")
+        assertEquals(4, mixed.getInt("total"))
+        assertEquals(2, mixed.getInt("filtered_out"))
+        assertEquals(1, mixed.getInt("skipped"))
+        assertEquals(1, mixed.getJSONArray("entries").length())
+        val failure = assertThrows(MediaServerFailure::class.java) { browse("""null,{},{"type":"movie","ratingKey":"bad/path"}""") }
+        assertEquals("Invalid server response", failure.code)
+    }
     @Test fun librariesBrowseFiltersAndMetadataUseCommonContract() {
         val requests = mutableListOf<String>()
         Fixture { request, headers, _ ->

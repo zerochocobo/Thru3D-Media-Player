@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	sdk "github.com/OpenListTeam/115-sdk-go"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
@@ -106,6 +107,64 @@ func markReadFailure(c *gin.Context, step string, err error) {
 	if code, ok := providerCode(err); ok {
 		c.Header("X-Thru3D-Provider-Code", strconv.FormatInt(code, 10))
 	}
+}
+
+// playbackReads counts the reads in flight on each mount and when one that delivered media last ended.
+// When 115 refuses for its connection count (the next film opened seconds after the
+// last one closed), whether this process still held other reads is the first thing to know.
+var playbackReads = struct {
+	sync.Mutex
+	active map[string]int
+	ended  map[string]time.Time
+}{active: map[string]int{}, ended: map[string]time.Time{}}
+
+type playbackRead struct {
+	mount     string
+	delivered bool // set by the handler: only a read that sent media counts as the last one to end
+	once      sync.Once
+}
+
+func beginPlaybackRead(mount string) *playbackRead {
+	playbackReads.Lock()
+	playbackReads.active[mount]++
+	playbackReads.Unlock()
+	return &playbackRead{mount: mount}
+}
+
+func (r *playbackRead) end() {
+	r.once.Do(func() {
+		playbackReads.Lock()
+		defer playbackReads.Unlock()
+		if playbackReads.active[r.mount]--; playbackReads.active[r.mount] <= 0 {
+			delete(playbackReads.active, r.mount)
+		}
+		if r.delivered {
+			playbackReads.ended[r.mount] = time.Now()
+		}
+	})
+}
+
+// others: the reads on the same mount besides this one, and milliseconds since one that delivered
+// media ended (-1 when none has yet in this process).
+func (r *playbackRead) others() (int, int64) {
+	playbackReads.Lock()
+	defer playbackReads.Unlock()
+	idle := int64(-1)
+	if at, ok := playbackReads.ended[r.mount]; ok {
+		idle = time.Since(at).Milliseconds()
+	}
+	return max(playbackReads.active[r.mount]-1, 0), idle
+}
+
+// connectionsDetail is numbers only: 115's own count and limit ("115 pmt 2-2"), when it gave them,
+// then this process's other reads on the mount and how long ago the last one ended.
+func connectionsDetail(message string, read *playbackRead) string {
+	active, idle := read.others()
+	detail := "active=" + strconv.Itoa(active) + " idle_ms=" + strconv.FormatInt(idle, 10)
+	if m := cloudReadPmt.FindStringSubmatch(message); m != nil {
+		detail = "pmt=" + m[1] + "-" + m[2] + " " + detail
+	}
+	return detail
 }
 
 // providerCode is the number the provider's API refused with: enough to look the refusal up,

@@ -14,6 +14,12 @@ class Provider extends OpenXRExtensionWrapper:
 
 static var api: OpenXRAPIExtension
 static var provider: Provider
+## HTC's VIVE Wave runtime shows an Android-surface swapchain bottom-up and has no
+## XR_FB_composition_layer_image_layout to flip it (GitHub issue 23: browser and cloud sign-in
+## pages upside down). There pages and mirrors go through the eye buffer (web_browser_page.gd,
+## AirPlay's texture), whose sampling follows the SurfaceTexture's own transform.
+static var _unflippable_instance := 0
+static var _unflippable := false
 static var bridge: JavaClass
 var id := 0
 var surface: JavaObject
@@ -78,6 +84,21 @@ static func shape_kind(mode: String) -> String:
 	var kind := "cylinder" if mode == "horizontal" else "equirect" if mode == "spherical" else ""
 	return kind if not kind.is_empty() and shape_supported(kind) else ""
 
+## Whether a layer here would show upside down with no way to flip it (see _unflippable).
+static func unflippable() -> bool:
+	if not api or not api.is_running(): return false
+	var instance := api.get_instance()
+	if instance != _unflippable_instance:
+		_unflippable_instance = instance
+		var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
+		var info: Dictionary = xr.get_system_info() if xr else {}
+		_unflippable = upside_down_runtime(str(info.get("XRRuntimeName", "")), str(info.get("OpenXRSystemName", "")),
+			preload("res://scripts/video_layer.gd")._enabled("OpenXRFbCompositionLayerImageLayoutExtension"))
+	return _unflippable
+
+static func upside_down_runtime(runtime_name: String, system_name: String, image_layout: bool) -> bool:
+	return not image_layout and XrDisplay.wave_runtime(runtime_name, system_name)
+
 ## Crop the Gecko raster before limiting the longer edge of each eye. The layer and the eye-buffer
 ## page both take one side-by-side surface, so only the final width is doubled.
 static func pair_pixels(size: Vector2i, crop: Rect2, edge_limit: int) -> Vector2i:
@@ -87,8 +108,9 @@ static func pair_pixels(size: Vector2i, crop: Rect2, edge_limit: int) -> Vector2
 	return Vector2i(maxi(16, roundi(selected.x * scale)) * 2, maxi(16, roundi(selected.y * scale)))
 
 func create(window: int, size: Vector2i, convert: bool = false, crop: Rect2 = Rect2(0, 0, 1, 1), edge_limit: int = 1536, matte: bool = false, enhance: bool = false) -> bool:
-	# The sharp QIYU display would not show it. Its pages are web_browser_page.gd's.
-	if QiyuController.sharp or not api or not provider or not api.is_running(): return false
+	# The sharp QIYU display would not show it, and Wave would show it upside down.
+	# Their pages are web_browser_page.gd's.
+	if QiyuController.sharp or unflippable() or not api or not provider or not api.is_running(): return false
 	id = window; pixels = size; source_pixels = size; session = api.get_session()
 	stereo = convert; source_crop = crop
 	alpha = matte

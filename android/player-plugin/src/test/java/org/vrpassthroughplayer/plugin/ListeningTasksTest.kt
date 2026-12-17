@@ -65,6 +65,22 @@ class ListeningTasksTest {
         }
         assertEquals(1,closed)
     }
+    @Test fun aFilmWhoseStoredTextIsWholeCountsAsFinishedAfterARestart() {
+        val dir=java.nio.file.Files.createTempDirectory("tasks").toFile()
+        try {
+            fun spec(target: String)=ListeningTaskSpec("a".repeat(64),"file:///sdcard/a.mp4","A","ja",target,100.0,1,-1,false,0.0,true,false)
+            val cache=ListeningCueCache.load(dir,"k",false)
+            cache.add(ListeningPolicy.Cue(10.0,12.0,"おはよう"));cache.cover(0.0,100.0);cache.finish(100.0,100.0)
+            assertTrue(cache.flush(true))
+            assertTrue(ListeningTasks.finished(ListeningCueCache.load(dir,"k",false),spec("")))
+            assertFalse("Untranslated lines are not finished",ListeningTasks.finished(ListeningCueCache.load(dir,"k",false),spec("zh-Hans")))
+            assertTrue(cache.translate("おはよう","zh-Hans","早上好","","Bing"));assertTrue(cache.flush(true))
+            // What the queue sees on its next start: the text read back from disk.
+            assertTrue(ListeningTasks.finished(ListeningCueCache.load(dir,"k",false),spec("zh-Hans")))
+            val partial=ListeningCueCache.load(dir,"p",false);partial.cover(0.0,40.0);assertTrue(partial.flush(true))
+            assertFalse("A film recognized only in part stays paused",ListeningTasks.finished(ListeningCueCache.load(dir,"p",false),spec("")))
+        } finally { dir.deleteRecursively() }
+    }
     @Test fun applicationQueueDeduplicatesBoundsAndKeepsExplicitPauseUntilResume() {
         ListeningTasks({null},{if(it.startsWith("smb://"))"http://127.0.0.1/a" else it},{null},{null},{},{},{null},{_,_->}).use { queue->
             val deadline=System.nanoTime()+2_000_000_000

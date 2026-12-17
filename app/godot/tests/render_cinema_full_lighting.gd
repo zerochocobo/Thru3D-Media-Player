@@ -53,6 +53,7 @@ func _run() -> void:
 	var armrest := eye + Vector3(-CinemaBlueprint.SEAT_PITCH * .5, -.46, -.35)
 	var seatback := _seat_eye("H12") + Vector3(0, -.37, .1)
 	await _viewing_level_renders(environment, detail, seatback)
+	await _check_ceiling_fill(environment)
 	var views := [
 		["01-overview", _lift(Vector3(13, 10, 28)), _lift(Vector3(0, 4, 15)), 75.0],
 		["02-aisle", _lift(Vector3(12.4, 5.25, 16.9)), _lift(Vector3(9.3, 3.85, 17.6)), 62.0],
@@ -206,6 +207,47 @@ func _run() -> void:
 	file.store_string(JSON.stringify({"views": performance_views, "room_textures": texture_report, "room_texture_bytes": texture_bytes,
 		"lighting_materials": ids.size(), "hardware_scope": "Desktop GL only. Geometry and memory budgets are not Quest 2/PICO Neo3 frame-time measurements."}, "\t")); file.close()
 	await _finish()
+
+func _check_ceiling_fill(environment: Node3D) -> void:
+	# Reproduce the reported hot spots without any colour from the screen.
+	var camera: Camera3D = main.xr_camera
+	camera.global_position = _seat_eye("N19")
+	camera.fov = 75.0
+	_look_at_screen()
+	camera.rotation_degrees.x = 44.0
+	var felt: ShaderMaterial
+	for entry in environment._light_materials:
+		var mat: ShaderMaterial = entry.material
+		if mat.shader != environment.Description.SURFACE_SHADER: continue
+		if mat.get_shader_parameter("panel_fill_start") == null: continue
+		if mat.get_shader_parameter("panel_fill_start") < 1.0:
+			check(felt == null, "Only one surface has the house fill")
+			felt = mat
+	check(felt != null, "Grand felt carries the house fill")
+	if not felt: return
+	environment.set_lighting("on", false)
+	environment._process(1.0)
+	var frame := await _shot("15-ceiling-on")
+	var gap := frame.get_pixel(450, 400).get_luminance()
+	var lip := frame.get_pixel(450, 410).get_luminance()
+	var face := frame.get_pixel(450, 470).get_luminance()
+	var side := frame.get_pixel(752, 460).get_luminance()
+	check(lip > gap + .035 and lip < gap + .09 and side < lip and face > side + .035 and face < gap + .11,
+		"N19 sees a faint bevel and a subdued felt face against the gap", [gap, lip, face, side])
+	# Compare against the original lighting equation on the same loaded mesh.
+	var start: float = felt.get_shader_parameter("panel_fill_start")
+	environment.set_film_light([Color(.45, .12, .03), Color(.77, .2, .05), Color(1.05, .29, .1)])
+	for level in ["low", "dim", "soft"]:
+		environment.set_viewing_brightness(level)
+		environment.set_lighting("auto", true)
+		environment._process(1.0)
+		var playing := await _shot("15-ceiling-" + level)
+		felt.set_shader_parameter("panel_fill_start", 1.0)
+		var reference := await _shot("15-ceiling-" + level + "-reference")
+		check(playing.get_data() == reference.get_data(), "Felt fill leaves playback unchanged: " + level)
+		felt.set_shader_parameter("panel_fill_start", start)
+	environment.set_viewing_brightness("low")
+	environment.set_film_light([Color.BLACK, Color.BLACK, Color.BLACK])
 
 func _check_projector(environment: Node3D, playing: Image, mode: String) -> void:
 	# Keep the same camera and house bake during the automatic pause grace period.

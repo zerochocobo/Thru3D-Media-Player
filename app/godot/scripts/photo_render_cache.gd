@@ -81,6 +81,7 @@ func capture_current() -> Dictionary:
 	# Reuse that reference rather than decoding it again when returning to the photo.
 	if result.is_empty() and photo._full_image != null:
 		result = {"image":photo._full_image, "info":photo._display_info}
+		photo.Magazine.restore_spread(result)
 		if photo._display_proxy != null: result["proxy"] = photo._display_proxy
 	if not result.has("image") and photo._display_depth_data.is_empty(): return {}
 	if photo._texture != null and (photo._texture_full or result.has("proxy")):

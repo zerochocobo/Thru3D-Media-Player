@@ -16,7 +16,7 @@ func _run() -> void:
 		var platform := Platform.new(); menu.attach_platform(platform); menu.visible = true
 		menu.section = Menu.Section.CLOUD
 		var a: RefCounted = menu.account_panel
-		for page in ["cloud_choose", "cloud_edit", "115", "115_open", "baidu", "aliyun_open", "quark_open", "onedrive", "webdav", "sms", "captcha", "server_choose", "emby", "stash", "dav", "license", "web", "web_keyboard"]:
+		for page in ["cloud_choose", "cloud_edit", "115", "115_open", "baidu", "aliyun_open", "quark_open", "onedrive", "webdav", "sms", "captcha", "server_choose", "emby", "emby_refused", "stash", "dav", "license", "web", "web_keyboard"]:
 			a.close()
 			match page:
 				"cloud_choose": a.open("cloud")
@@ -35,9 +35,12 @@ func _run() -> void:
 					a.kind = "cloud"; a.start("cloud", "webdav")
 					a.data.fields.name = "WebDAV"; a.data.fields.base = "http://nas.example:19798/dav"; a.data.fields.username = "user@example.org"; a.data.password_length = 12
 				"server_choose": a.open("server")
-				"emby", "stash":
-					menu.section = Menu.Section.MEDIA_SERVER; a.kind = "server"; a.start("server", page)
-					a.data.fields.name = "客厅 NAS"; a.data.fields.base = "https://media.example.org:8096"; a.data.fields.username = "dennis"; a.data.password_length = 18
+				"emby", "emby_refused", "stash":
+					menu.section = Menu.Section.MEDIA_SERVER; a.kind = "server"; a.start("server", "stash" if page == "stash" else "emby")
+					a.data.fields.name = "客厅 NAS"; a.data.fields.host = "192.168.31.20"; a.data.fields.port = "8096"; a.data.fields.username = "dennis"; a.data.password_length = 18
+					if page == "emby_refused":
+						a.data.https = true; a.data.port_default = "443"; a.data.fields.host = "xtcloud.shop"; a.data.fields.port = ""
+						a.data.error = "Server refused access"; a.data.error_detail = "请使用群公告中允许的客户端进行访问"; a.data.error_code = "SERVER-INFO HTTP 403"
 				"dav":
 					a.kind = "cloud"; a.start("dav"); a.view = "dav"
 					a.data.result = {"enabled": true, "addresses": ["http://192.168.31.100:9867/"], "password": "••••••••••••"}

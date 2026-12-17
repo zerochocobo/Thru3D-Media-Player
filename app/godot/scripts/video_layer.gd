@@ -481,8 +481,11 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 	pose.basis = pose.basis.orthonormalized()
 	var shape := PackedFloat32Array()
 	var type := 0
+	var source_trim := Rect2(0, 0, 1, 1)
 	if surface.geometry == Geometry.Geometry.FLAT:
 		var size: Vector2 = surface._flat.size * Vector2(scale.x, scale.y) * (Vector2.ONE - 2.0 * inset)
+		if surface.has_method("layer_trim"):
+			source_trim = surface.layer_trim(surface.layer_rotation if source_kind == SURFACE else 0)
 		if surface.has_method("layer_content_scale"): size *= surface.layer_content_scale()
 		if surface.screen_curve <= 0.0:
 			shape = PackedFloat32Array([size.x, size.y])
@@ -541,6 +544,8 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 				rect = Rect2(0, source * image.y * 0.5, image.x, image.y * 0.5)
 			else:
 				rect = Rect2(source * image.x * 0.5, 0, image.x * 0.5, image.y)
+		if source_trim != Rect2(0, 0, 1, 1):
+			rect = Rect2(rect.position + source_trim.position * rect.size, rect.size * source_trim.size)
 		if surface.geometry == Geometry.Geometry.FLAT and inset != Vector2.ZERO:
 			rect = Rect2(rect.position + rect.size * inset, rect.size * (Vector2.ONE - 2.0 * inset))
 		var pixel_start := Vector2(roundf(rect.position.x), roundf(rect.position.y))

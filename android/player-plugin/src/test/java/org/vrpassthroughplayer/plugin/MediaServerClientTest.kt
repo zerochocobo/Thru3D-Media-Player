@@ -749,4 +749,45 @@ class MediaServerClientTest {
             }
         }
     }
+
+    /** TRRBPWEX: the first request for the video, the size probe, gets no response headers in time. */
+    private fun silentProbeServer(stalls: Int, probes: java.util.concurrent.atomic.AtomicInteger, body: (String) -> Unit) {
+        val bytes = ByteArray(10) { it.toByte() }
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+        val pool = java.util.concurrent.Executors.newCachedThreadPool()
+        val release = java.util.concurrent.CountDownLatch(1)
+        pool.execute { runCatching { while (true) { val peer = server.accept(); pool.execute { runCatching { peer.use {
+            val reader = peer.getInputStream().bufferedReader(); var start = 0; var end = bytes.size - 1
+            while (true) { val line = reader.readLine() ?: break; if (line.isEmpty()) break
+                Regex("(?i)range: bytes=(\\d+)-(\\d*)").find(line)?.let { start = it.groupValues[1].toInt(); it.groupValues[2].toIntOrNull()?.let { e -> end = e } } }
+            if (start == 0 && end == 0 && probes.incrementAndGet() <= stalls) release.await()
+            val out = peer.getOutputStream()
+            out.write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $start-$end/${bytes.size}\r\nContent-Length: ${end - start + 1}\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n".toByteArray())
+            out.write(bytes, start, end - start + 1); out.flush()
+        } } } } } }
+        try { body("http://127.0.0.1:${server.localPort}") } finally { release.countDown(); server.close(); pool.shutdownNow() }
+    }
+    @Test fun probeWithoutResponseHeadersIsAskedOnceMore() {
+        val probes = java.util.concurrent.atomic.AtomicInteger()
+        silentProbeServer(1, probes) { url ->
+            HttpRangeStreamSource(MediaServerAccount("id", "test", url, "fixture-key"), readTimeoutMs = 300) { MediaStreamLink(URI(url), "identity") }.use { source ->
+                assertEquals(10L, source.size)
+                assertEquals(2, probes.get()); assertEquals(1L, source.readSnapshot()["origin_timeout_retries"])
+                source.open().use { reader -> assertTrue(reader.read(0, ByteArray(10), 10) > 0) }
+            }
+        }
+    }
+    @Test fun probeSilentTwiceStaysTheServerNotAnswering() {
+        val probes = java.util.concurrent.atomic.AtomicInteger()
+        silentProbeServer(9, probes) { url ->
+            val started = System.nanoTime()
+            val error = assertThrows(MediaServerFailure::class.java) {
+                HttpRangeStreamSource(MediaServerAccount("id", "test", url, "fixture-key"), readTimeoutMs = 300) { MediaStreamLink(URI(url), "identity") }
+            }
+            val waited = (System.nanoTime() - started) / 1_000_000
+            assertTrue("300 ms, then 200 ms: $waited", waited in 450..850)
+            assertEquals("server_timeout", PlaybackFailure.from(error, "resolving").reason)
+            assertEquals(2, probes.get())
+        }
+    }
 }

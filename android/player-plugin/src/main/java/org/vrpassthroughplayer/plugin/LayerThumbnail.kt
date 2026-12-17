@@ -12,7 +12,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Library picture of a video shown on the compositor layer: the decoder writes straight into the
+ * Library pictures and lighting or crop samples from a video on the compositor layer. The decoder writes straight into the
  * layer's surface, so neither Godot nor MPV ever holds the frame. PixelCopy reads the surface's last
  * queued buffer once (one GPU draw into a small bitmap); nothing changes on the per-frame path.
  */
@@ -32,7 +32,7 @@ internal object LayerThumbnail {
     /** [width] x [height] is the displayed frame (after [rotation], clockwise); [crop] is (x, y, w, h)
      * of it in UV, row 0 on top. Returns a request id for [take], or 0 when nothing was requested. */
     fun request(surface: Surface?, width: Int, height: Int, rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int,
-                maxOutput: Int = 1024, results: FrameCopyResults = this.results): Int {
+                maxOutput: Int = 1024, results: FrameCopyResults = this.results, background: Boolean = false): Int {
         if (surface == null || !surface.isValid || width <= 0 || height <= 0 || crop.size != 4 ||
             outWidth !in 1..maxOutput || outHeight !in 1..maxOutput || rotation % 90 != 0) return 0
         val turned = rotation % 180 != 0
@@ -45,9 +45,9 @@ internal object LayerThumbnail {
         if (id == 0) return 0
         val copyWidth = max(1, (bufferWidth * scale).roundToInt())
         val copyHeight = max(1, (bufferHeight * scale).roundToInt())
-        // PixelCopy can do GPU work before returning. Keep that and bitmap creation off the
-        // frame loop for the film light's recurring 16x9 samples. Snapshots still start inline.
-        if (outWidth == 16 && outHeight == 9 && results === this.results && maxOutput != MAX_COPY) {
+        // PixelCopy may do GPU work before returning. The caller chooses how
+        // to start it since library pictures and periodic samples can be the same size.
+        if (background) {
             if (!handler.post {
                     if (results.state(id) == "pending")
                         startCopy(id, results, surface, copyWidth, copyHeight, rotation, crop, outWidth, outHeight)

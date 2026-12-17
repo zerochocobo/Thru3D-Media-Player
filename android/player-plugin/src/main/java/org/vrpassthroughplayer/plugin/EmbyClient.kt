@@ -7,10 +7,6 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.UUID
 
-internal fun mediaId(id: String): String {
-    mediaRequire(id.matches(Regex("[A-Za-z0-9-]{1,64}")), "Invalid media identity")
-    return id
-}
 internal fun mediaQuery(values: Map<String, Any>): String = values.entries.joinToString("&") {
     URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value.toString(), "UTF-8")
 }
@@ -39,7 +35,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         // Like the official apps, read the public server info first: an address that is not the server's API
         // (a web page, a NAS sign-in gateway, the wrong port) fails here instead of on the credential POST.
         step("info")
-        val info = try { get("System/Info/Public") } catch (_: org.json.JSONException) { throw MediaServerFailure("Check server address") }
+        // errorDetail: a shared server that admits only listed apps already refuses here, with a line saying so.
+        val info = try { get("System/Info/Public", errorDetail = true) }
+            catch (_: org.json.JSONException) { throw MediaServerFailure("Check server address") }
+            catch (e: MediaServerFailure) { throw e.withDetail(MediaServerConnectTrace.serverDetail(e.serverDetail, emptyList())) }
         mediaRequire(info.has("Id") || info.has("Version") || info.has("ServerName"), "Check server address")
         val product = info.optString("ProductName").lowercase()
         if (account.provider == "fnos") mediaRequire(MediaServerDiscovery.isFnOs(info), "Wrong server type")
@@ -62,12 +61,13 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         fun said(e: MediaServerFailure) = MediaServerConnectTrace.serverDetail(e.serverDetail, secrets)
         val first = try {
             return get("Users/AuthenticateByName", body = JSONObject().put("Username", username).put("Pw", password), errorDetail = true)
-        } catch (e: MediaServerFailure) { e }
+        } catch (e: MediaServerFailure) { e.withMessage(MediaServerConnectTrace.hideSecrets(e.serverMessage, secrets)) }
         if ((first.httpStatus != 400 && first.httpStatus != 415) || account.provider != "emby") throw first.withDetail(said(first))
         try {
             return get("Users/AuthenticateByName", method = "POST", errorDetail = true,
                 form = mediaQuery(mapOf("Username" to username, "Pw" to password, "Password" to password)))
-        } catch (second: MediaServerFailure) {
+        } catch (refused: MediaServerFailure) {
+            val second = refused.withMessage(MediaServerConnectTrace.hideSecrets(refused.serverMessage, secrets))
             val both = (said(first) + " | form " + second.httpStatus + " " + said(second)).trim().take(400)
             // A form the server understood and then refused the password of is the answer; otherwise the first refusal is.
             throw (if (second.httpStatus == 401 || second.httpStatus == 403) second else first).withDetail(both)
@@ -84,22 +84,26 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         } else get("Users/${user()}/Items", mapOf("Limit" to 1, "Recursive" to true, "IncludeItemTypes" to "Movie,Episode,Video"))
         return info.optString("Version")
     }
+    private fun JSONArray.summaries(include: (JSONObject) -> Boolean = { true }): List<JSONObject> =
+        mediaRows("Id") { if (include(it)) summary(it) else null }
+
     override fun home(request: JSONObject): JSONObject {
-        val libraries = get("Users/${user()}/Views").getJSONArray("Items").objects()
-            .filter { it.optString("CollectionType") !in setOf("music", "books", "games", "livetv", "channels", "audiobooks") }
+        val libraries = get("Users/${user()}/Views").getJSONArray("Items").summaries {
+            it.optString("CollectionType") !in setOf("music", "books", "games", "livetv", "channels", "audiobooks")
+        }
         val home = JSONObject().put("capabilities", capabilities()).put("total", libraries.size)
             .put("recent", JSONArray()).put("resume", JSONArray()).put("recent_opened", JSONArray())
-            .put("libraries", JSONArray(libraries.map(::summary))).put("library_id", "")
+            .put("libraries", JSONArray(libraries)).put("library_id", "")
         try {
             val args = linkedMapOf<String, Any>("Recursive" to true, "IncludeItemTypes" to "Movie,Episode,Video",
                 "Limit" to 16, "StartIndex" to 0, "SortBy" to "DatePlayed", "SortOrder" to "Descending",
                 "Fields" to "MediaSources,MediaStreams,PrimaryImageAspectRatio", "EnableUserData" to true, "EnableImages" to true,
                 "ImageTypeLimit" to 128)
-            val watched = get("Users/${user()}/Items", args).getJSONArray("Items").objects().filter { item ->
+            val watched = get("Users/${user()}/Items", args).getJSONArray("Items").summaries { item ->
                 val state = item.optJSONObject("UserData") ?: JSONObject()
                 state.optLong("PlaybackPositionTicks") > 0 || state.optInt("PlayCount") > 0 || state.optBoolean("Played") ||
                     state.optString("LastPlayedDate").isNotBlank()
-            }.map(::summary).filter { !it.optBoolean("container") }
+            }.filter { !it.optBoolean("container") }
             home.put("recent_opened", JSONArray(watched))
                 .put("resume", JSONArray(watched.filter { it.optLong("position_ms") > 0 &&
                     (it.optLong("duration_ms") <= 0 || it.optLong("position_ms") < it.optLong("duration_ms") - 1000) }))
@@ -115,7 +119,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     fun homeLatest(): JSONObject {
         val excluded = runCatching { get("Users/${user()}").optJSONObject("Configuration")?.optJSONArray("LatestItemsExcludes") }
             .getOrNull()?.let { list -> (0 until list.length()).map { list.optString(it) }.toSet() } ?: emptySet()
-        val libraries = get("Users/${user()}/Views").getJSONArray("Items").objects().filter {
+        val libraries = get("Users/${user()}/Views").getJSONArray("Items").summaries {
             it.optString("CollectionType") !in setOf("music", "books", "games", "livetv", "channels", "audiobooks", "boxsets", "playlists") &&
                 it.optString("Id") !in excluded
         }
@@ -123,16 +127,16 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         for (library in libraries.take(12)) {
             val items = try {
                 val raw = String(http.bytes(account.endpoint("Users/${user()}/Items/Latest?" + mediaQuery(linkedMapOf(
-                    "ParentId" to library.getString("Id"), "Limit" to 16, "GroupItems" to true, "EnableUserData" to true,
+                    "ParentId" to library.getString("id"), "Limit" to 16, "GroupItems" to true, "EnableUserData" to true,
                     "Fields" to "MediaSources,MediaStreams,PrimaryImageAspectRatio,Overview,ProductionYear",
                     "EnableImageTypes" to "Primary,Backdrop,Thumb", "ImageTypeLimit" to 1))), 4 * 1024 * 1024), Charsets.UTF_8)
                 // fnOS lists library folders among a library's newest items; they are not titles.
-                JSONArray(raw).objects().filter { it.optString("Type") != "CollectionFolder" }.map(::summary)
+                JSONArray(raw).summaries { it.optString("Type") != "CollectionFolder" }
             } catch (error: Exception) {
                 if (error is MediaServerFailure && error.code in setOf("Request cancelled", "Server authentication required")) throw error
                 continue // One library's failure leaves the other rows.
             }
-            if (items.isNotEmpty()) sections.put(JSONObject().put("library", summary(library)).put("items", JSONArray(items)))
+            if (items.isNotEmpty()) sections.put(JSONObject().put("library", library).put("items", JSONArray(items)))
         }
         return JSONObject().put("latest", sections)
     }
@@ -160,7 +164,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val result = read(first - 1, 25)
         val count = result.getInt("TotalRecordCount")
         if (count <= 50) return JSONObject()
-        var rows = result.getJSONArray("Items").objects()
+        var rows = result.getJSONArray("Items").mediaRows("Id") { it }
         val last = when {
             count == request.optInt("count") && request.optInt("last") > 0 -> request.getInt("last")
             first - 1 + rows.size == count && rows.isNotEmpty() -> rows.last().getInt("IndexNumber")
@@ -170,7 +174,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         // Offsets differ from numbers when there are gaps. Re-anchor by the
         // real number, leaving holes disabled rather than renumbering episodes.
         if (rows.firstOrNull()?.optInt("IndexNumber") != first)
-            rows = read(0, 25, first).getJSONArray("Items").objects()
+            rows = read(0, 25, first).getJSONArray("Items").mediaRows("Id") { it }
         val entries = JSONArray()
         val seen = mutableSetOf<Int>()
         for (raw in rows) {
@@ -178,8 +182,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             if (number !in first..minOf(first + 24, last) || raw.optString("Type") != "Episode" ||
                 raw.optString("SeasonId", season) != season || raw.optString("SeriesId", series) != series ||
                 raw.optBoolean("IsMissing") || raw.optBoolean("IsVirtualItem") || raw.optString("LocationType") == "Virtual") continue
-            if (!seen.add(number)) continue
-            val id = mediaId(raw.getString("Id"))
+            val id = raw.optString("Id")
+            if (!MediaLibraryUri.validItemId(id) || !seen.add(number)) continue
             val progress = raw.optJSONObject("UserData")
             entries.put(JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
                 .put("kind", "video").put("type", "Episode").put("episode_number", number)
@@ -263,8 +267,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             return unclassified(args, missing, page)
         }
         val result = get("Users/${user()}/Items", args)
-        return JSONObject().put("entries", JSONArray(result.getJSONArray("Items").objects().map(::summary)))
-            .put("total", result.getInt("TotalRecordCount")).put("page", page)
+        return result.getJSONArray("Items").mediaPage(result.getInt("TotalRecordCount"), page, "Id", ::summary)
     }
     private fun fnosChildren(request: JSONObject, page: Int): JSONObject {
         val parent = mediaId(request.getString("parent_id"))
@@ -280,14 +283,15 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
         val path = if (seasons) "Seasons" else "Episodes"
         val result = get("Shows/$series/$path", args)
-        val items = result.getJSONArray("Items").objects()
+        val items = result.getJSONArray("Items")
         // The seasons endpoint returns all seasons even when sent a limit and offset.
-        val window = if (seasons) items.drop(start) else items
-        val total = if (seasons) items.size else maxOf(result.optInt("TotalRecordCount"), start + items.size)
-        val entries = window.take(48).map { item ->
+        val offset = if (seasons) start else 0
+        val total = if (seasons) items.length() else maxOf(result.optInt("TotalRecordCount"), start + items.length())
+        val window = JSONArray()
+        for (i in offset until minOf(offset + 48, items.length())) window.put(items.get(i))
+        return window.mediaPage(total, page, "Id") { item ->
             summary(item).put("series_id", series).apply { if (!seasons) put("season_id", parent) }
         }
-        return JSONObject().put("entries", JSONArray(entries)).put("total", total).put("page", page)
     }
     override fun folderArtwork(id: String): JSONObject {
         val result = get("Users/${user()}/Items", mapOf("ParentId" to mediaId(id), "Recursive" to false,
@@ -312,16 +316,15 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         while (true) {
             args["StartIndex"] = offset
             val result = get("Users/${user()}/Items", args)
-            val items = result.getJSONArray("Items").objects()
-            for (item in items) {
-                val node = summary(item)
+            val items = result.getJSONArray("Items")
+            for (node in items.summaries()) {
                 if (node.getJSONArray(kind).length() == 0) {
                     if (matched in start until start + 48) out.put(node)
                     matched++
                 }
             }
-            offset += items.size
-            if (items.isEmpty() || offset >= result.optInt("TotalRecordCount", offset)) break
+            offset += items.length()
+            if (items.length() == 0 || offset >= result.optInt("TotalRecordCount", offset)) break
         }
         return JSONObject().put("entries", out).put("total", matched).put("page", page)
     }

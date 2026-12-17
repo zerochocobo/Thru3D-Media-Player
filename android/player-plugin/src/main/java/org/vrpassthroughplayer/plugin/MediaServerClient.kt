@@ -18,8 +18,34 @@ internal class MediaServerFailure(val code: String, val httpStatus: Int = 0, val
     val mediaType: String = "",
     /** For a refused sign-in: the start of what the server answered, already cut and redacted
      * (see MediaServerConnectTrace.serverDetail). Diagnostics only, never shown. */
-    val serverDetail: String = "") : Exception(code) {
-    fun withDetail(detail: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, detail)
+    val serverDetail: String = "",
+    /** For a sign-in the server refused with 403 and a line of plain text (e.g. a shared server's "use a client from
+     * our announcement"): that line, shown to the user beside "Server refused access" so a refusal of the app is not
+     * read as a wrong password. */
+    val serverMessage: String = "") : Exception(code) {
+    fun withDetail(detail: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, detail, serverMessage)
+    fun withMessage(message: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, serverDetail, message)
+}
+/** What a 403 said in words a person can read: a short plain-text body, or the message of a small JSON one.
+ * A web page (a proxy's block page) or anything long says nothing to show. One line, at most 160 characters. */
+internal fun refusalMessage(type: String, body: String): String {
+    val kind = type.lowercase()
+    val text = when {
+        kind == "text/plain" -> body
+        kind.endsWith("json") -> runCatching {
+            val value = org.json.JSONTokener(body).nextValue()
+            when (value) {
+                is String -> value
+                is JSONObject -> listOf("message", "Message", "error", "Error", "detail").firstNotNullOfOrNull { key ->
+                    value.optString(key).takeIf { it.isNotBlank() } }.orEmpty()
+                else -> ""
+            }
+        }.getOrDefault("")
+        else -> ""
+    }
+    val line = text.map { if (it.isISOControl() || it.isWhitespace()) ' ' else it }.joinToString("")
+        .replace(Regex(" {2,}"), " ").trim()
+    return if (line.isEmpty() || line.contains('<') || line.length > 160) "" else line
 }
 internal fun redirectKind(redirects: Int, from: URI, to: URI): String =
     if (redirects == 0) "none" else if (from.host.equals(to.host, true) && from.port == to.port) "same_host" else "other_host"
@@ -54,9 +80,16 @@ internal fun mediaRequire(value: Boolean, code: String = "Invalid server respons
 internal data class MediaServerAddress(val base: String, val fixups: List<String>)
 
 internal data class MediaServerAccount(val id: String, val name: String, val base: String, val key: String,
-    val provider: String = "stash", val userId: String = "", val username: String = "") {
+    val provider: String = "stash", val userId: String = "", val username: String = "",
+    /** Emby, Jellyfin, fnOS: the Client name this app gives the server, typed by the user; blank is Thru3D. */
+    val client: String = "") {
     fun json(secret: Boolean = false) = JSONObject().put("id", id).put("name", name).put("base", base)
-        .put("provider", provider).apply { if (secret) { put("key", key); put("user_id", userId); put("username", username) } }
+        .put("provider", provider).apply {
+            if (secret) { put("key", key); put("user_id", userId); put("username", username) }
+            if (client.isNotEmpty()) put("client", client)
+        }
+    /** The Client value of the MediaBrowser authorization header. */
+    fun clientName() = client.ifEmpty { DEFAULT_CLIENT }
     fun endpoint(path: String) = URI(base.trimEnd('/') + "/" + path.trimStart('/'))
     fun accepts(uri: URI): Boolean {
         val home = URI(base)
@@ -65,9 +98,20 @@ internal data class MediaServerAccount(val id: String, val name: String, val bas
             uri.rawUserInfo == null && uri.fragment == null
     }
     companion object {
+        const val DEFAULT_CLIENT = "Thru3D"
+        const val CLIENT_MAX = 40
+        /** Shared servers may admit only the client names their owner lists. The user can type another name here;
+         * the app ships none. It goes inside a quoted header value, so printable ASCII without quote or backslash. */
+        fun clientName(raw: String): String {
+            val value = raw.trim()
+            mediaRequire(value.length <= CLIENT_MAX && value.all { it in ' '..'~' && it != '"' && it != '\\' }, "Invalid client name")
+            return if (value == DEFAULT_CLIENT) "" else value
+        }
         fun address(raw: String, provider: String = ""): String = normalize(raw, provider).base
         /** What a sign-in form accepts, plus which corrections were applied (fixed names, for diagnostics). */
-        fun normalize(raw: String, provider: String = ""): MediaServerAddress {
+        /** defaultPorts: a bare host gets the provider's usual port. The split form (MediaServerAddressForm) says
+         * its own port, where blank means 80 or 443, so it passes false. */
+        fun normalize(raw: String, provider: String = "", defaultPorts: Boolean = true): MediaServerAddress {
             var input = raw.trim()
             val fixups = ArrayList<String>()
             // Emby and Jellyfin apps take a bare host (and port) and assume http on 8096.
@@ -90,7 +134,7 @@ internal data class MediaServerAccount(val id: String, val name: String, val bas
                 }
             }
             val defaultPort = when (provider) { "komga" -> KomgaClient.DEFAULT_PORT; "fnos" -> 8005; "emby", "jellyfin" -> 8096; else -> -1 }
-            if (defaultPort > 0 && uri.scheme == "http" && uri.port == -1 && uri.path.trim('/').isEmpty() &&
+            if (defaultPorts && defaultPort > 0 && uri.scheme == "http" && uri.port == -1 && uri.path.trim('/').isEmpty() &&
                 (bareHost || (provider == "fnos" && uri.host.matches(Regex("[0-9.]+"))))) {
                 fixups.add("port_defaulted")
                 return MediaServerAddress(URI("http", null, uri.host, defaultPort, null, null, null).toASCIIString(), fixups)
@@ -101,9 +145,82 @@ internal data class MediaServerAccount(val id: String, val name: String, val bas
     }
 }
 
+/**
+ * The sign-in form's address as three parts (user, 2026-12-17: many users cannot type a port): http or https
+ * (http by default), a domain or IP, and a port where blank means 80 or 443. A new form starts with the
+ * provider's usual port filled in, so a LAN server still works untouched.
+ * The host field may still hold a whole pasted address: its own scheme moves to the switch as it is typed,
+ * and a port written into it (host:port) wins over the port field.
+ */
+internal object MediaServerAddressForm {
+    data class Parts(val https: Boolean, val host: String, val port: String)
+    /** What a new form's port field starts with. */
+    fun usualPort(provider: String): String = when (provider) {
+        "emby", "jellyfin" -> "8096"; "fnos" -> "8005"; "komga" -> KomgaClient.DEFAULT_PORT.toString(); "plex" -> "32400"; else -> ""
+    }
+    private val SCHEME = Regex("""^\s*([A-Za-z][A-Za-z0-9+.-]*)://""")
+    /** A saved or discovered address back into the form; a default port is left blank. */
+    fun split(base: String): Parts {
+        val text = base.trim()
+        val https = text.startsWith("https://", true)
+        val rest = text.replace(SCHEME, "")
+        if (rest.isEmpty()) return Parts(https, "", "")
+        val uri = runCatching { URI((if (https) "https://" else "http://") + rest) }.getOrNull()
+        if (uri?.host == null) return Parts(https, rest, "")
+        val port = if (uri.port == -1 || uri.port == (if (https) 443 else 80)) "" else uri.port.toString()
+        return Parts(https, uri.host + uri.rawPath.orEmpty().trimEnd('/'), port)
+    }
+    /** A scheme typed or pasted into the host field: the scheme it names (null for none) and the rest. */
+    fun pastedScheme(host: String): Pair<Boolean?, String> {
+        val found = SCHEME.find(host) ?: return null to host
+        return when (found.groupValues[1].lowercase()) {
+            "http" -> false to host.substring(found.range.last + 1)
+            "https" -> true to host.substring(found.range.last + 1)
+            else -> null to host
+        }
+    }
+    /** The address the parts name, before MediaServerAccount.normalize; fixups records what was taken apart. */
+    fun compose(https: Boolean, host: String, port: String, fixups: MutableList<String> = ArrayList()): String {
+        // Full-width colon and slash come from a system IME left in Chinese.
+        var rest = host.trim().replace('：', ':').replace('／', '/')
+        var secure = https
+        pastedScheme(rest).let { (scheme, after) ->
+            if (scheme != null) { secure = scheme; rest = after; fixups.add("host_scheme") }
+            else mediaRequire(!SCHEME.containsMatchIn(rest), "Invalid server address") // ftp:// and the like
+        }
+        rest = rest.trim()
+        mediaRequire(rest.isNotEmpty() && rest.none { it.isWhitespace() }, "Invalid server address")
+        val cut = rest.indexOfAny(charArrayOf('/', '?', '#')).let { if (it < 0) rest.length else it }
+        var authority = rest.substring(0, cut)
+        val path = rest.substring(cut)
+        var number = port.trim()
+        val inline = Regex("""^(\[[^\]]*]|[^:\[\]]*):(\d*)$""").matchEntire(authority)
+        if (inline != null) {
+            authority = inline.groupValues[1]
+            if (inline.groupValues[2].isNotEmpty()) { number = inline.groupValues[2]; fixups.add("host_port") }
+        } else if (authority.count { it == ':' } >= 2 && !authority.startsWith("[")) authority = "[$authority]" // bare IPv6
+        mediaRequire(authority.isNotEmpty(), "Invalid server address")
+        if (number.isNotEmpty()) mediaRequire(number.length <= 5 && number.all { it in '0'..'9' } && number.toInt() in 1..65535, "Invalid port")
+        return (if (secure) "https://" else "http://") + authority + (if (number.isEmpty()) "" else ":$number") + path
+    }
+    fun normalize(https: Boolean, host: String, port: String, provider: String): Pair<String, MediaServerAddress> {
+        val fixups = ArrayList<String>()
+        val raw = compose(https, host, port, fixups)
+        val address = MediaServerAccount.normalize(raw, provider, defaultPorts = false)
+        return raw to address.copy(fixups = fixups + address.fixups)
+    }
+}
+
 internal object MediaLibraryUri {
+    private val serverId = Regex("[A-Za-z0-9-]{1,64}")
+    // Item IDs are path segments and cover cache filenames. The server ID is a URI host.
+    internal const val ITEM_PATTERN = "[A-Za-z0-9_-]{1,64}"
+    private val itemId = Regex(ITEM_PATTERN)
+    fun validServerId(id: String) = serverId.matches(id)
+    fun validItemId(id: String) = itemId.matches(id)
+
     fun photo(server: String, id: String): String {
-        mediaRequire(server.matches(Regex("[A-Za-z0-9-]{1,64}")) && id.matches(Regex("[A-Za-z0-9-]{1,64}")))
+        mediaRequire(validServerId(server) && validItemId(id))
         return "medialib://$server/photo/$id"
     }
     fun isPhoto(value: String): Boolean = value.startsWith("medialib://") &&
@@ -115,7 +232,7 @@ internal object MediaLibraryUri {
         return u.host to id
     }
     fun scene(server: String, id: String, sourceId: String = ""): String {
-        mediaRequire(server.matches(Regex("[A-Za-z0-9-]{1,64}")) && id.matches(Regex("[A-Za-z0-9-]{1,64}")))
+        mediaRequire(validServerId(server) && validItemId(id))
         mediaRequire(sourceId.length <= 256 && sourceId.none { it.isISOControl() }, "Invalid media identity")
         return "medialib://$server/scene/$id" + if (sourceId.isEmpty()) "" else "?" + mediaQuery(mapOf("source" to sourceId))
     }
@@ -133,6 +250,30 @@ internal object MediaLibraryUri {
             u.host != null && scene(u.host, id, source) == value, "Invalid media identity")
         return Triple(u.host, id, source)
     }
+}
+
+internal fun mediaId(id: String): String {
+    mediaRequire(MediaLibraryUri.validItemId(id), "Invalid media identity")
+    return id
+}
+
+/** Only map local data here. HTTP, envelope validation and direct item actions must still fail strictly. */
+internal fun JSONArray.mediaRows(idKey: String, convert: (JSONObject) -> JSONObject?): List<JSONObject> =
+    (0 until length()).mapNotNull { index ->
+        val row = optJSONObject(index) ?: return@mapNotNull null
+        val id = row.opt(idKey)
+        if (id !is String && id !is Number) return@mapNotNull null
+        try { convert(row) }
+        catch (_: org.json.JSONException) { null }
+        catch (e: MediaServerFailure) { if (e.code == "Invalid media identity") null else throw e }
+    }
+
+internal fun JSONArray.mediaPage(total: Int, page: Int, idKey: String, convert: (JSONObject) -> JSONObject): JSONObject {
+    val entries = mediaRows(idKey, convert)
+    // A wholly unreadable response should remain distinguishable from an empty directory.
+    mediaRequire(length() == 0 || entries.isNotEmpty(), "Invalid server response")
+    return JSONObject().put("entries", JSONArray(entries)).put("total", total).put("page", page)
+        .put("skipped", length() - entries.size)
 }
 
 /** A request scope; close disconnects live calls as well as preventing late requests. */
@@ -180,7 +321,7 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                     "stash" -> if (account.key.isNotEmpty()) c.setRequestProperty("ApiKey", account.key)
                     "emby", "jellyfin", "fnos" -> {
                         val scheme = if (account.provider == "emby") "Emby" else "MediaBrowser"
-                        var authorization = "$scheme Client=\"Thru3D\", Device=\"VR headset\", DeviceId=\"${account.id}\", Version=\"0.2\""
+                        var authorization = "$scheme Client=\"${account.clientName()}\", Device=\"VR headset\", DeviceId=\"${account.id}\", Version=\"0.2\""
                         if (account.key.isNotEmpty()) {
                             // Jellyfin 12 disables legacy token headers; keep its token in the MediaBrowser header.
                             if (account.provider != "emby") authorization += ", Token=\"${account.key}\""
@@ -245,7 +386,11 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                 } else {
                     val redirect = redirectKind(redirects, uri, target)
                     // A storage host's refusal says nothing about the account's sign-in.
-                    val detail = if (errorDetail && status !in 200..299) refusal(c) else ""
+                    val said = if (errorDetail && status !in 200..299) refusal(c) else null
+                    val detail = said?.let { "${it.first} ${it.second}".trim() }.orEmpty()
+                    val message = if (status == 403 && sendServerCredentials && said != null) refusalMessage(said.first, said.second) else ""
+                    if (message.isNotEmpty()) throw MediaServerFailure("Server refused access", status, redirect = redirect,
+                        serverDetail = detail, serverMessage = message)
                     if (status == 401 || status == 403) throw MediaServerFailure(
                         if (sendServerCredentials) "Server authentication required" else "Remote media access denied", status, redirect = redirect, serverDetail = detail)
                     if (status !in 200..299) throw MediaServerFailure(
@@ -267,15 +412,15 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
         throw MediaServerFailure("Too many redirects")
     }
     /** The type and first bytes of a refusal's body, raw; the caller redacts it before it is kept. */
-    private fun refusal(c: HttpURLConnection): String = runCatching {
+    private fun refusal(c: HttpURLConnection): Pair<String, String> = runCatching {
         val type = c.contentType.orEmpty().substringBefore(';').trim().take(48)
         val head = c.errorStream?.use { stream ->
             val buffer = ByteArray(512); var size = 0
             while (size < buffer.size) { val n = stream.read(buffer, size, buffer.size - size); if (n < 0) break; size += n }
             String(buffer, 0, size, Charsets.UTF_8)
         }.orEmpty()
-        "$type $head".trim()
-    }.getOrDefault("")
+        type to head
+    }.getOrDefault("" to "")
     fun bytes(uri: URI, limit: Int, json: JSONObject? = null, textSubtitle: Boolean = false,
         method: String = if (json == null) "GET" else "POST", form: String? = null,
         errorDetail: Boolean = false): ByteArray {
@@ -359,10 +504,7 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         val vars = variables(request)
         val found = query("query Browse(\$page: FindFilterType, \$criteria: SceneFilterType) { findScenes(filter: \$page, scene_filter: \$criteria) { count scenes { $SUMMARY } } }", vars)
             .getJSONObject("findScenes")
-        val entries = JSONArray()
-        val scenes = found.getJSONArray("scenes")
-        for (i in 0 until scenes.length()) entries.put(summary(scenes.getJSONObject(i)))
-        return JSONObject().put("entries", entries).put("total", found.getInt("count")).put("page", vars.getJSONObject("page").getInt("page"))
+        return found.getJSONArray("scenes").mediaPage(found.getInt("count"), vars.getJSONObject("page").getInt("page"), "id", ::summary)
     }
     override fun candidates(request: JSONObject): JSONObject {
         val kind = request.optString("kind", "tags")
@@ -375,7 +517,7 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         return JSONObject().put("entries", result.getJSONArray(kind)).put("total", result.getInt("count")).put("page", page)
     }
     fun rawScene(id: String): JSONObject {
-        mediaRequire(id.matches(Regex("[0-9]{1,20}")))
+        mediaId(id)
         return query("query Scene(\$id: ID!) { findScene(id: \$id) { $SUMMARY details tags { id name } performers { id name } scene_markers { id title seconds } paths { stream screenshot } } }",
             JSONObject().put("id", id)).optJSONObject("findScene") ?: throw MediaServerFailure("Video unavailable")
     }
@@ -394,7 +536,8 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         val files = scene.optJSONArray("files") ?: JSONArray()
         // Keep all names; only an unambiguous single file is used to infer projection.
         val file = if (files.length() == 1) files.getJSONObject(0) else JSONObject()
-        return JSONObject().put("id", scene.getString("id")).put("uri", MediaLibraryUri.scene(account.id, scene.getString("id")))
+        val id = mediaId(scene.getString("id"))
+        return JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
             .put("title", scene.optString("title").take(256).ifBlank { file.optString("basename", "Video") })
             .put("basename", file.optString("basename")).put("duration_ms", (file.optDouble("duration", 0.0) * 1000).toLong().coerceAtLeast(0))
             .put("width", file.optInt("width")).put("height", file.optInt("height"))
@@ -407,7 +550,7 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         return account.endpoint("").resolve(link)
     }
     override fun coverFallback(id: String): MediaCover? {
-        mediaRequire(id.matches(Regex("[0-9]{1,20}")))
+        mediaId(id)
         val paths = query("query Cover(\$id: ID!) { findScene(id: \$id) { paths { vtt } } }", JSONObject().put("id", id))
             .optJSONObject("findScene")?.optJSONObject("paths") ?: return null
         val link = paths.optString("vtt")
@@ -424,7 +567,7 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         return MediaStreamLink(link, data.optString("updated_at") + files.toString(), basename = files.getJSONObject(0).optString("basename"))
     }
     override fun audio(id: String, stream: MediaStreamLink): List<MediaAudioLink> {
-        mediaRequire(id.matches(Regex("[0-9]{1,20}")))
+        mediaId(id)
         if (stream.basename.isBlank()) return emptyList()
         // Only consume audio endpoints the server advertises. A sibling disk path is not a URL.
         val scene = query("query CompanionAudio(\$id: ID!) { findScene(id: \$id) { sceneStreams { url label mime_type } } }",
@@ -442,7 +585,7 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         }
     }
     override fun subtitles(id: String, stream: MediaStreamLink): List<MediaSubtitleLink> {
-        mediaRequire(id.matches(Regex("[0-9]{1,20}")))
+        mediaId(id)
         val scene = query("query Captions(\$id: ID!) { findScene(id: \$id) { captions { language_code caption_type } paths { caption } } }",
             JSONObject().put("id", id)).optJSONObject("findScene") ?: return emptyList()
         val path = scene.optJSONObject("paths")?.optString("caption").orEmpty()

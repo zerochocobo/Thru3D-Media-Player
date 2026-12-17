@@ -130,22 +130,38 @@ static func process(platform: Object, packet: Dictionary, head: Transform3D, cen
 		if grid.size() != 48*24: return {}
 		if grid.count(0) != grid.size(): return {"grid":grid}
 		return finish_sphere(platform,false,stereo_sphere)
+	# The native bank counts unique views independently of the stereo guide.
+	var retained := -1
+	var no_preview := {}
+	if scanner and not scene and scanner.get("photo_scan"):
+		var eye: Dictionary = packet.lenses[0]
+		var lens: Dictionary = eye.lens
+		var world: Transform3D = head*eye.pose
+		var cv := Basis(Vector3.RIGHT,Vector3.DOWN,Vector3.FORWARD)*world.basis.transposed()
+		var meta := [packet.w,packet.h,lens.fx,lens.fy,lens.cx,lens.cy]
+		meta.append_array(_rotation(cv))
+		meta.append_array([world.origin.x,world.origin.y,world.origin.z])
+		var status: PackedByteArray = platform.toolbox_photo_scan(1,PackedFloat32Array(meta).to_byte_array(),packet.bytes.slice(offset,offset+length))
+		if status.size() != 1 or status[0] > 120: return {"photo_error":true}
+		retained = status[0]
+		no_preview = {"added":0,"matched_pct":0,"retained":retained}
 	var frame := rectification(packet,512 if scanner else packet.w)
-	if frame.is_empty(): return {}
+	if frame.is_empty(): return no_preview
 	for i in 2:
 		var rgb: PackedByteArray = platform.toolbox_resample(packet.bytes.slice(offset,offset+length),JSON.stringify(frame.configs[i]))
-		if rgb.size() != frame.w*frame.h*3: return {}
+		if rgb.size() != frame.w*frame.h*3: return no_preview
 		frame["left" if i == 0 else "right"] = Image.create_from_data(frame.w,frame.h,false,Image.FORMAT_RGB8,rgb)
 		offset += length
 	if scanner:
 		frame.pose = head*frame.pose
 		frame.scene = scene
 		if not focus.is_empty(): frame.focus = focus
-		elif not scene and packet.w>=frame.w*2 and packet.h>=frame.h*2:
+		elif not scene and not scanner.get("photo_scan") and packet.w>=frame.w*2 and packet.h>=frame.h*2:
 			frame.detail_eye = _detail_eye.bind(platform,packet,frame.configs[0])
 		var added: int = scanner.add(frame)
 		var result := {"added":added,"matched_pct":frame.get("matched_pct",0),"too_far":frame.get("too_far",false),
 			"reason":frame.get("reason","")}
+		if retained >= 0: result.retained = retained
 		if not scene and focus.is_empty() and frame.has("target"):
 			# Follow the optical centre even when this pair yielded no surface.
 			var eye: Vector3 = frame.pose.origin+frame.pose.basis.x*(frame.baseline*.5)

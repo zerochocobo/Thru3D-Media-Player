@@ -23,12 +23,13 @@ class BindingProbe extends "res://scripts/pair_texture_binding.gd":
 
 class Host extends RefCounted:
 	var revisions: Array = []
+	var forwards: Array = []
 	var pair := {}
 	var revision_id := 0
 	var acknowledge := true
 	var playing: Array = []
-	func revise_mpv_video(id: int, _stereo: bool, _alpha: bool, _profile: String, target: int, _depth: bool, _tb: bool, exact: bool) -> int:
-		revisions.append([id, target, exact]); return revision_id
+	func revise_mpv_video(id: int, _stereo: bool, _alpha: bool, _profile: String, target: int, _depth: bool, _tb: bool, exact: bool, forward_keyframe: bool = false) -> int:
+		revisions.append([id, target, exact]); forwards.append(forward_keyframe); return revision_id
 	func set_mpv_playing(_id: int, value: bool) -> void: playing.append(value)
 	func set_mpv_audio(_id: int, _volume: float, _muted: bool, _track: int) -> void: pass
 	func close_mpv_video(_id: int) -> void: pass
@@ -56,7 +57,7 @@ func reset(main: Node3D, host: RefCounted, position: int = 30000, duration: int 
 	main.video.media.playback = {"details": {"seekable": "yes"}}
 	main.video.control.observe(position, duration); main.video.requested_play = true
 	main.video.geometry = 0; main.video._layer_session = true; main.video.seek_mode = "speed"
-	main.video._binding.ticket.clear(); host.revisions.clear(); host.revision_id = 0; host.acknowledge = true
+	main.video._binding.ticket.clear(); host.revisions.clear(); host.forwards.clear(); host.revision_id = 0; host.acknowledge = true
 	main.video_menu._reset_navigation(); main.video_menu.dismiss()
 	main.display.preview = true; main.photo_active = false
 	tick(main, Vector2.ZERO, Vector2.ZERO)
@@ -145,6 +146,7 @@ func run() -> void:
 				var step: int = 10000 * direction
 				check(host.revisions.size() == 1 and host.revisions[0][1] == 30000 + step and main.seek_feedback.target_ms == 30000 + step,
 					"A short push jumps the shared default step at once: %s/%s/%s" % [geometry, hand, direction])
+				check(host.forwards == [direction > 0], "Only a push forward asks for the keyframe after the target: %s/%s/%s" % [geometry, hand, direction])
 				check(overlay.visible and overlay.clock.text.contains(Feedback.time(30000 + step)) and not menu.visible, "Hidden transport has passive progress feedback")
 				tick(main, Vector2.ZERO, Vector2.ZERO)
 				check(host.revisions.size() == 1 and main.seek_feedback.phase == "waiting", "Releasing a tap waits for its frame without a second request")
@@ -311,12 +313,12 @@ func run() -> void:
 	check(main.seek_feedback.phase == "done", "The refined frame completes the tap")
 	reset(main, host); host.revision_id = 8; video.seek_mode = "exact"
 	tick(main, Vector2.ZERO, Vector2(1, 0)); tick(main, Vector2.ZERO, Vector2.ZERO)
-	check(host.revisions.size() == 1 and host.revisions[0][2] == true, "A remote precise tap stays one precise request")
+	check(host.revisions.size() == 1 and host.revisions[0][2] == true and host.forwards == [false], "A remote precise tap stays one precise request")
 	reset(main, host); video.local_uri = "file:///fixture/movie.mp4"; video._layer_session = true; host.revision_id = 8; video.seek_mode = "exact"
 	tick(main, Vector2.ZERO, Vector2(1, 0))
 	present(main, host, 38000)
 	for frame in 9: tick(main, Vector2.ZERO, Vector2(1, 0))
-	check(host.revisions.size() == 2 and host.revisions[1][2] == false, "Held steps scrub by keyframe")
+	check(host.revisions.size() == 2 and host.revisions[1][2] == false and host.forwards == [true, true], "Held steps scrub by keyframe, forward of each target")
 	present(main, host, 48000); tick(main, Vector2.ZERO, Vector2.ZERO)
 	check(host.revisions.size() == 3 and host.revisions[2] == [8, 50000, true], "Precise mode refines the same target on release")
 	for blocker in ["narration", "listening", "disc", "iso", "eye_buffer"]:

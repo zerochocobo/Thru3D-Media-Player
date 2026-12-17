@@ -228,6 +228,8 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 		c.Status(http.StatusGone)
 		return
 	}
+	read := beginPlaybackRead(lease.mount)
+	defer read.end()
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	archiveRead := c.Request.Header.Get("X-Thru3D-Archive-Read") == "1"
 	var trace *baiduProxyRange
@@ -285,6 +287,7 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 	if err == nil && writer.failed != 0 {
 		err = cloudnet.HttpStatusCodeError(writer.failed)
 	}
+	read.delivered = writer.written
 	if served && err != nil && writer.written && c.Request.Context().Err() == nil && refusedPlaybackPart(err) {
 		// Unlike one long response, parts meet an expired ticket halfway: the player's
 		// single reconnect must not spend itself on the same ticket.
@@ -316,6 +319,9 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 			step = "first_part"
 		}
 		markReadFailure(c, step, err)
+		if reason == "cdn_connections_limited" {
+			c.Header("X-Thru3D-Upstream-Detail", connectionsDetail(message, read))
+		}
 		c.Header("X-Thru3D-Upstream-Reason", reason)
 		c.Status(status)
 	}

@@ -8,7 +8,7 @@ var web_calls: Array = []
 func account_open(kind: String, provider: String, id: String, json: String) -> int:
 	account_next += 1
 	account_sessions[account_next] = {"id": account_next, "state": "form", "busy": false, "revision": 1,
-		"editing_account": not id.is_empty(), "fields": {"name": provider, "base": "http://", "username": ""}, "password_length": 0, "sms_length": 0}
+		"editing_account": not id.is_empty(), "fields": {"name": provider, "base": "http://", "host": "", "port": "8096" if kind == "server" else "", "client": "", "username": ""}, "https": false, "port_default": "80", "password_length": 0, "sms_length": 0}
 	account_calls.append(["open", kind, provider, id, JSON.parse_string(json)])
 	return account_next
 func account_list(_kind: String) -> String:

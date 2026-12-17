@@ -774,6 +774,9 @@ static func rows(state: Dictionary) -> Array:
 	var field := source_field(state)
 	result.append({"title": field.title, "field": field})
 	result.append({"title": "Translation", "field": {"key": "listening_target", "value": state.get("listening_target", ""), "hint": "Recognized text is sent to your own model" if Service.ready() else "Recognized text is sent to Microsoft", "choices": [{"value": "", "label": "No translation"}] + Protocol.target_choices()}})
+	if not str(state.get("listening_target", "")).is_empty():
+		# Which service translates, and a switch to the others saved in the toolbox.
+		result.append({"title": "Translation service", "field": {"key": "translation_engine", "value": Service.choice(), "dropdown": true, "choices": Service.choices()}})
 	if Service.ready() and not str(state.get("listening_target", "")).is_empty():
 		var styles := []
 		for id: String in Service.Protocol.STYLE_IDS:

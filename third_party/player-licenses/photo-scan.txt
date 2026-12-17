@@ -1,0 +1,39 @@
+3D object reconstruction
+
+U²-NetP foreground estimation by Xuebin Qin et al.
+https://github.com/xuebinqin/U-2-Net
+Apache License 2.0
+The ONNX conversion is distributed by rembg.
+https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+
+OpenCV 4.12.0 for Android, OpenCV team and contributors
+https://github.com/opencv/opencv/tree/4.12.0
+Apache License 2.0
+
+OpenCL headers, The Khronos Group Inc.
+https://github.com/KhronosGroup/OpenCL-Headers/tree/v2024.10.24
+Apache License 2.0
+
+rembg
+https://github.com/danielgatis/rembg
+MIT License
+
+Copyright (c) 2020 Daniel Gatis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

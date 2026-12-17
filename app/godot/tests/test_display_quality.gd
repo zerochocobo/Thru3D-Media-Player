@@ -300,6 +300,7 @@ func _run() -> void:
 	QiyuController.sharp_supported = true
 	QiyuController.sharp = true
 	check(sharp_rows.call().size() == 1 and sharp_rows.call()[0].value == true and sharp_rows.call()[0].hint == "", "Sharp display is on by default")
+	check(not main.recent_menu._display_rendering_rows(main._library_settings()).any(func(row): return row.get("key", "") == "dynamic_resolution"), "Running sharp display hides dynamic resolution")
 	main._on_setting_changed("qiyu_sharp", false)
 	check(sharp_rows.call()[0].value == false and sharp_rows.call()[0].hint == "Restart to apply" and QiyuController.sharp, "Sharp display waits for a restart")
 	main._on_setting_changed("qiyu_sharp", true)

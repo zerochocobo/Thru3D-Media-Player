@@ -30,12 +30,16 @@ internal object DecoderCapacity {
         val width = video.optString("width").toIntOrNull() ?: return null
         val height = video.optString("height").toIntOrNull() ?: return null
         if (width <= 0 || height <= 0) return null
-        return Stream(video.optString("codec"), width, height, video.optString("fps").toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() } ?: 0.0)
+        return Stream(video.optString("codec"), width, height, video.optString("fps").toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() } ?: 0.0,
+            video.optString("profile").takeIf { it.length <= 32 && it.all { c -> c.isLetterOrDigit() || c in " _.-" } }.orEmpty())
     }
 
-    data class Stream(val codec: String, val width: Int, val height: Int, val fps: Double) {
+    /** profile: FFmpeg's profile name (e.g. "Main 10", "Rext"), empty when unknown. */
+    data class Stream(val codec: String, val width: Int, val height: Int, val fps: Double, val profile: String = "") {
         fun json(): JSONObject = JSONObject().put("codec", codec).put("width", width).put("height", height)
-            .put("fps", Math.round(fps * 100) / 100.0)
+            .put("fps", Math.round(fps * 100) / 100.0).also { if (profile.isNotEmpty()) it.put("profile", profile) }
+        /** HEVC range extensions: 4:2:2 / 4:4:4 or 12-bit camera footage. No headset MediaCodec decodes it. */
+        val hevcRext get() = codec == "hevc" && profile == "Rext"
     }
 
     /** The hardware decoder closest to handling the stream, with its advertised limits and verdict. */

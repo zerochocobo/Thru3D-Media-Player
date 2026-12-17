@@ -259,6 +259,39 @@ internal class MediaSources(
         return SubtitleExport.Target(destination.video, replace, destination.dated) { source, stop -> guarded(stop) { destination.write(source, stop) } }
     }
 
+    private val moveLock = Any()
+    fun moveFile(json: String): Int {
+        val id = nextId()
+        network.execute {
+            var uri = ""
+            val result = try {
+                val request = JSONObject(json)
+                uri = request.getString("uri")
+                synchronized(moveLock) {
+                    val authorized = { check(fileManagementEnabled && !stopped) { "File management is off" } }
+                    authorized()
+                    require(!request.optBoolean("folder") && (uri.startsWith("file://") || uri.startsWith("smb://")))
+                    beforeMutation(uri)
+                    if (uri.startsWith("smb://")) smb.moveFile(request, authorized)
+                    else local.moveFile(request, authorized).also { done ->
+                        val from = Uri.parse(uri).path
+                        val to = Uri.parse(done.getString("new_uri")).path
+                        if (from != null) runCatching {
+                            localLibrary.fileMoved(from, if (request.getString("operation") == "trash") null else to,
+                                done.getLong("size"), done.getLong("modified"))
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                val safe = error.message?.takeIf { it in setOf(MediaFileMove.CHANGED, MediaFileMove.EXISTS,
+                    MediaFileMove.UNKNOWN, "File management is off", "File deletion permission denied", "File is read-only") }
+                JSONObject().put("state", "error").put("error", safe ?: MediaFileMove.FAILED)
+            }
+            if (!stopped) emit(id, result.put("source", "file_move").put("uri", uri).toString())
+        }
+        return id
+    }
+
     fun renameFile(json: String, prepare: Boolean): Int {
         val id = nextId()
         network.execute {

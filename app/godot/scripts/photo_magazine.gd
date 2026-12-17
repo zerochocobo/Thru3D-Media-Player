@@ -2,6 +2,9 @@ extends RefCounted
 ## Sequential source requests reuse PhotoDisplay's decoder, cancellation and compositor.
 ## Pair corrections belong to the current album session, never to global file-mode memory.
 var single_pages := {}
+# A page seen on its own before a wide scan must also be reachable on the way back.
+var _starts := {}
+var _back_pair := false
 var right_to_left := false # Global reading preference; reset() clears only album-specific pairing.
 var first := {}
 var first_request := 0
@@ -16,11 +19,27 @@ func active() -> bool:
 	return photo.gallery.mode == photo.Gallery.Layout.MAGAZINE
 
 func single(at: int) -> bool:
-	return at >= 0 and at < photo.queue.size() and single_pages.has(str(photo.queue[at].uri))
+	return at >= 0 and at < photo.queue.size() and single_pages.get(str(photo.queue[at].uri), false)
+
+func begin_turn(at: int, direction: int) -> void:
+	var from: int = photo.pending_index if photo.pending_index >= 0 else photo.index
+	_back_pair = direction < 0 and at + 2 == from
+	if direction == 0 and at != photo.index: _starts.clear()
+
+func displayed(at: int) -> void:
+	if active() and photo.archive_mode: _starts[at] = true
+
+## Only books auto-detect wide scans. An ordinary photo album may intentionally pair landscapes.
+## A manual choice (including false) wins until the book is closed.
+func check_width(at: int) -> bool:
+	return photo.archive_mode and active() and at >= 0 and at < photo.queue.size() and not single_pages.has(str(photo.queue[at].uri))
+
+func note_wide(at: int) -> void:
+	if check_width(at): single_pages[str(photo.queue[at].uri)] = true
 
 func count(at: int) -> int:
 	if at < 0 or at >= photo.queue.size(): return 0
-	return 1 if single(at) or at + 1 >= photo.queue.size() or single(at + 1) else 2
+	return 1 if single(at) or at + 1 >= photo.queue.size() or single(at + 1) or _starts.has(at + 1) else 2
 
 func target(direction: int) -> int:
 	var at: int = photo.pending_index if photo.pending_index >= 0 else photo.index
@@ -29,7 +48,7 @@ func target(direction: int) -> int:
 func target_from(at: int, direction: int) -> int:
 	if direction > 0: return at + count(at)
 	if at <= 0: return -1
-	return at - 1 if single(at - 1) or (at >= 2 and single(at - 2)) else maxi(0, at - 2)
+	return at - 1 if at == 1 or count(at - 2) == 1 else at - 2
 
 func cancel() -> void:
 	first.clear()
@@ -39,9 +58,10 @@ func cancel() -> void:
 		remove_file(str(transfer.path)); transfer = {}
 
 func reset() -> void:
-	cancel(); single_pages.clear()
+	cancel(); single_pages.clear(); _starts.clear()
 
 func reload() -> void:
+	if not active(): _starts.clear()
 	var at: int = photo.pending_index if photo.pending_index >= 0 else photo.index
 	if at < 0: return
 	photo._release_full_photo(true, false) # Pairing changes can reuse the original page files.
@@ -50,12 +70,15 @@ func reload() -> void:
 func toggle_single() -> void:
 	if not active() or photo.loading or photo.index < 0: return
 	var uri: String = photo.queue[photo.index].uri
-	if not single_pages.erase(uri): single_pages[uri] = true
+	single_pages[uri] = not single(photo.index)
+	_starts.clear()
 	reload()
 
 func shift(direction: int) -> void:
 	if not active(): return
 	var at: int = photo.pending_index if photo.pending_index >= 0 else photo.index
+	if at + direction < 0 or at + direction >= photo.queue.size(): return
+	_starts.clear()
 	photo.select_image(at + direction, direction)
 
 ## Called before accepting a decoded source. Never request both pages concurrently:
@@ -64,9 +87,18 @@ func prepare(result: Dictionary, job: Dictionary) -> bool:
 	if not active() or result.has("error"):
 		cancel(); return false
 	if result.get("magazine_registered", false): return false
+	if result.get("wide_second", false):
+		note_wide(int(job.index) + 1)
+		if _back_pair:
+			photo._select(int(job.index) + 1, -1)
+		else:
+			_show_first(job)
+		return true
 	if result.get("magazine", false):
 		cancel()
-		if not job.has("magazine_path"): return false
+		if not job.has("magazine_path"):
+			remember_spread(result)
+			return false
 		# Native depth and person masks must read the entire joined spread, never page two.
 		var registered_job := job.duplicate(); registered_job.erase("magazine_first")
 		transfer = {"result":result, "job":registered_job, "path":job.magazine_path}
@@ -76,7 +108,14 @@ func prepare(result: Dictionary, job: Dictionary) -> bool:
 		transfer["id"] = photo._request
 		if photo._request <= 0: ready(photo._request, {"state":"error"})
 		return true
-	if count(int(job.index)) == 1: return false
+	var at := int(job.index)
+	if result.image.get_width() > result.image.get_height() and check_width(at):
+		note_wide(at)
+		# Opening in the middle of an unread volume, the nearer page comes first.
+		if _back_pair:
+			photo._select(at + 1, -1)
+			return true
+	if count(at) == 1: return false
 	first = result
 	first_request = int(job.id)
 	var uri := str(photo.queue[int(job.index) + 1].uri)
@@ -87,10 +126,24 @@ func prepare(result: Dictionary, job: Dictionary) -> bool:
 		photo._on_ready(photo._request, JSON.stringify({"state": "ready", "path": preload("res://scripts/media_uri.gd").decode_path(uri.trim_prefix("file://"))}))
 	return true
 
+func _show_first(job: Dictionary) -> void:
+	# The second request became current on Android. Restore the original lease for depth and OCR.
+	var at := int(job.index)
+	if photo.platform and (not photo.Methods.supports(photo.platform, "activate_photo") or not photo.reading_render.activate(first_request, at)):
+		photo._select(at, int(job.direction))
+		return
+	photo._release_photo(int(job.id))
+	var page := first
+	first = {}
+	photo._request = first_request
+	first_request = 0
+	photo._prepare_display(page, {"id":photo._request, "serial":job.serial, "index":at, "info":page.info, "direction":job.direction})
+
 func decorate(job: Dictionary) -> void:
 	if first.is_empty(): return
 	job["magazine_first"] = first.duplicate() # Cancellation must not clear the worker's source snapshot.
 	job["magazine_rtl"] = right_to_left
+	job["check_wide_second"] = job.has("index") and check_width(int(job.index) + 1)
 	if photo.Methods.supports(photo.platform, "prepare_photo_3d") or photo.Methods.supports(photo.platform, "prepare_photo_depth"):
 		DirAccess.make_dir_recursive_absolute(cache_directory)
 		job["magazine_path"] = cache_directory.path_join("spread-%d-%d-%d.t3di" % [Time.get_ticks_usec(), photo.get_instance_id(), photo._serial])
@@ -102,7 +155,6 @@ func ready(id: int, info: Variant) -> bool:
 	remove_file(str(pending.path)) # PhotoBridge owns its own source copy after ready.
 	if int(pending.job.serial) != photo._serial or not active(): return true
 	var result: Dictionary = pending.result
-	result["magazine_registered"] = true
 	if info is Dictionary and info.get("state") == "ready":
 		result.info = info.duplicate()
 		result.info["panorama"] = false
@@ -114,8 +166,20 @@ func ready(id: int, info: Variant) -> bool:
 		result.info["magazine_unregistered"] = true
 		if id > 0: photo._release_photo(id, true)
 		photo._request = 0
+	remember_spread(result)
 	photo._prepare_display(result, pending.job)
 	return true
+
+## The registered file already contains BOTH pages. Its info survives colour eviction
+## and layer-backed recapture, even when the decoded result and its flags are gone.
+static func remember_spread(result: Dictionary) -> void:
+	result["magazine_registered"] = true
+	result.info["spread_layout"] = {"magazine":true, "magazine_registered":true,
+		"comic_rects":result.comic_rects, "source_info":result.source_info}
+
+static func restore_spread(result: Dictionary) -> void:
+	if result.info.has("spread_layout"):
+		result.merge(result.info.spread_layout, true)
 
 func cleanup_job(job: Dictionary) -> void:
 	var path := str(job.get("magazine_path", ""))

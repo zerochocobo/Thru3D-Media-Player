@@ -3,6 +3,7 @@ extends SceneTree
 const Menu := preload("res://scripts/library_menu.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const Service := preload("res://scripts/translation_service.gd")
+const Form := preload("res://scripts/translation_form.gd")
 
 class Platform extends "res://tests/test_dlna_menu.gd".Platform:
 	func dlna_receiver_enable(_value: bool) -> bool: return true
@@ -29,12 +30,14 @@ func _render() -> void:
 	camera.add_child(menu); menu.attach_platform(platform); menu.toggle()
 	Service.stats_path = "user://render_translation_stats.json"
 	Service.config = Service.defaults(); Service.platform = platform; Service.keep_text = true
-	Service.apply({"mode": "llm", "style": "variety"}); Service.key = "sk-preview-key-4821"
+	Service.apply({"mode": "llm", "style": "variety"}); Service.keys = {Service.config.provider: "sk-preview-key-4821"}; Service.key = "sk-preview-key-4821"
 	Service.stats = {"since": 1, "engines": {}}; Service.log.clear()
 	for i in 12: Service.count(Service.label(), 8, 700 + i * 40, "", 400, 120, true)
 	Service.count(Service.label(), 0, 0, "refused"); Service.count("Bing", 8, 420, "")
+	# A model that only ever thought: no time, its tokens all the same.
+	for i in 4: Service.count("Ollama · qwen3.5:4b", 0, 0, "thinking", 660, 1180, true)
 	Service.record({"use": "live", "service": Service.label(), "chain": Service.label(), "lines": 8, "ms": 812, "context": 6, "pairs": [{"source": "おはようございます", "text": "早上好"}, {"source": "今日はいい天気ですね", "text": "今天天气真好"}]})
-	Service.record({"use": "film", "service": "Bing", "chain": Service.label(), "lines": 8, "ms": 1320, "result": "refused", "pairs": [{"source": "原文", "text": "译文"}]})
+	Service.record({"use": "film", "service": "Bing", "chain": Service.label(), "lines": 8, "ms": 1320, "result": "thinking", "pairs": [{"source": "原文", "text": "译文"}]})
 	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX)
 	var errors := 0
 	var state := {"subtitle_task_mode": "translated", "listening_target": "zh-Hans", "listening_source": "ja",
@@ -44,13 +47,16 @@ func _render() -> void:
 		{"id": "b", "title": "旅行纪录片 京都的秋天 4K HDR.mp4", "state": "complete", "savable": true, "saved": "旅行纪录片.ja.srt", "uri": "file:///sdcard/b.mp4", "language": "ja", "target": "zh-Hans"},
 		{"id": "c", "title": "综艺 第 12 期.mp4", "state": "error", "reason": "source_unavailable", "progress": 18, "uri": "cloud://x/c.mp4", "language": "ja", "target": ""},
 		{"id": "d", "title": "Documentary.mkv", "state": "translating", "translated": 320, "total": 900, "uri": "smb://nas/d.mkv", "language": "en", "target": "zh-Hans"},
-		{"id": "e", "title": "Queued film.mkv", "state": "queued", "progress": 0, "uri": "smb://nas/e.mkv", "language": "ja", "target": "zh-Hans"}]}}
+		{"id": "e", "title": "Queued film.mkv", "state": "queued", "progress": 0, "uri": "smb://nas/e.mkv", "language": "ja", "target": "zh-Hans"},
+		{"id": "f", "title": "网盘里的电影.mkv", "state": "complete", "savable": true, "save_error": "export_check", "uri": "cloud://x/f.mkv", "language": "ja", "target": "zh-Hans"}]}}
 	var filled: Dictionary = state.subtitle_tasks
 	menu.settings_provider = func(): return {"subtitle_defaults": state}
 	for language in ["zh", "en", "ja"]:
 		I18n.use(language)
 		menu.translation_settings.open()
-		for shot in ["home", "empty", "model", "confirm", "target", "settings", "phone", "log", "file"]:
+		var form: RefCounted = menu.translation_settings.form
+		form.transport = func(_kind, _url): pass
+		for shot in ["home", "empty", "model", "confirm", "target", "settings", "form", "ollama", "refused", "thinking", "phone", "saved", "options", "log", "file"]:
 			if shot == "home": state.subtitle_tasks = filled
 			if shot == "empty": state.subtitle_tasks = {"jobs": [], "adding": 0}
 			if shot == "model": menu._activate(menu.translation_settings.home.MODEL)
@@ -59,13 +65,26 @@ func _render() -> void:
 				state.merge({"listening_model": "sensevoice", "listening_model_installed": true, "listening_model_files": true, "listening_model_action": ""}, true)
 				menu.navigate_back(); menu._activate(menu.translation_settings.home.TARGET)
 			if shot == "settings": menu.navigate_back(); menu._activate(menu.translation_settings.home.SERVICE)
-			if shot == "phone": menu._choose(menu.rows.filter(func(r): return r.get("translation_action") == "phone")[0])
-			if shot == "file":
-				menu.navigate_back()
-				menu._choose(menu.rows.filter(func(r): return r.get("translation_action") == "file_page")[0])
+			if shot == "form": menu._activate(Form.CARD + Form.services().find(Service.config.provider))
+			if shot == "ollama": menu.navigate_back(); menu._activate(Form.CARD + Form.services().find("ollama"))
+			if shot == "refused":
+				for character in "192.168.1.5": form._type("append", character)
+				form.submit(); form.reply(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray())
+			if shot == "thinking":
+				form.draft.model = "qwen3:8b"; form.submit()
+				form.reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify({"choices": [{"finish_reason": "length", "message": {"content": "", "reasoning": "Okay, the user wants"}}]}).to_utf8_buffer())
+				form.draft.model = ""
+			if shot == "phone": menu._activate(Form.PHONE)
+			if shot == "saved":
+				menu._activate(Form.PHONE); form.submit()
+				form.reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify({"data": [{"id": "qwen3:8b"}]}).to_utf8_buffer())
+				form._started -= 2300
+				form.reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify({"choices": [{"message": {"content": "おはようございます。"}}]}).to_utf8_buffer())
+			if shot == "options": menu._activate(Form.OPTIONS)
 			if shot == "log":
-				menu._choose(menu.rows.filter(func(r): return r.get("translation_action") == "log")[0])
+				menu.navigate_back(); menu._activate(Form.LOG)
 				menu._choose(menu.rows.filter(func(r): return r.get("translation_log") == 1)[0])
+			if shot == "file": menu.navigate_back(); menu._activate(Form.IMPORT)
 			menu.refresh()
 			for frame in 3: await RenderingServer.frame_post_draw
 			if viewport.get_texture().get_image().save_png(output.path_join("%s-%s.png" % [shot, language])) != OK: errors += 1

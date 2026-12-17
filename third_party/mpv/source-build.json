@@ -27,7 +27,7 @@
   "audio_layout_manifest_sha256": "fd2ae0d819806e922f65e856f8422e1a1ed2e7e7722c66cce3e62e45db511553",
   "stereo_peak_patch_sha256": "65e1b070d3c5802ccc258c585c1eb82a6041bc6dd1e8b7db46b066a96b6e3bd4",
   "stereo_peak_manifest_sha256": "e6f4505b3195c1f5cec07e1b88ef767237c8f14c41c02e46c6020566b677d549",
-  "dovi_rpu_patch_sha256": "ac25f48b5dce159a0cdf5880500dbe13055b8b72bf03fd8763971ddd0367ad3a",
+  "dovi_rpu_patch_sha256": "2288b7b19fad121154c952566a491b03a55ccb5d3160217ef613d0e58dc14562",
   "architecture": "arm64-v8a",
   "elf_page_alignment": 16384,
   "build_command": "buildall.sh --arch arm64 mpv",
@@ -90,9 +90,9 @@
     },
     {
       "name": "libavcodec.so",
-      "sha256": "63a8d929beb94c5fee917eb5e79ca8aa78bb2e62ccbf89f9faf24548b7e7019e",
-      "bytes": 12570216,
-      "built_sha256": "d5385785a53539f709cd3dc65b638968d51a9ad570e644e82124dde1e19d82a2",
+      "sha256": "4f5edb1e79cb346c901dacd660620d58bb108f2f78cad52700801c861a623b82",
+      "bytes": 12573128,
+      "built_sha256": "f3b6196f662584760782a18f0baad6c1c0081c536484988e5d6fa7fdf9e9cb98",
       "needed": [
         "libswresample.so",
         "libavutil.so",
@@ -180,7 +180,7 @@
     }
   ],
   "host_packages_sha256": "0d42dd4ec021254111a439214a2681bf37ca44ba2af04a9d97af479f2bd1dd33",
-  "build_receipt_sha256": "b5038de1a7fe9cf99cdb03c3357f1f810bf777047d27682c7f8cadfbebdcd4a7",
+  "build_receipt_sha256": "1f2da3e73300a7af9ffc2b6872a19e9297c11e418e646b72e2518ebe5b880653",
   "meson": "1.11.0",
   "ninja": "1.11.1",
   "mvc_inputs_sha256": {

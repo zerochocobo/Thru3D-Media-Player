@@ -55,6 +55,28 @@ func read(path: String, budget: int) -> Dictionary:
 		"splat": result = _splat(file, budget)
 		"spz": result = _spz(file, budget)
 		_: return {"error": UNSUPPORTED}
+	return _finish_read(result)
+
+## Preserve the trained axes. The generated viewer uses Godot coordinates,
+## whereas saved .splat files use right/down/forward coordinates.
+func from_scan(data: PackedByteArray) -> Dictionary:
+	if data.size() < 20*32 or data.size() > 140000*32 or data.size()%32: return {}
+	var count := int(data.size()/32.0)
+	_reserve(count)
+	var flip := Quaternion(1,0,0,0)
+	for at in range(0,data.size(),32):
+		var size := Vector3(data.decode_float(at+12),data.decode_float(at+16),data.decode_float(at+20))
+		if not size.is_finite() or minf(size.x,minf(size.y,size.z))<=0: return {}
+		var rotation := Quaternion(data[at+29]-128,data[at+30]-128,data[at+31]-128,data[at+28]-128)
+		_add(Vector3(data.decode_float(at),-data.decode_float(at+4),-data.decode_float(at+8)),
+			Vector3(log(size.x),log(size.y),log(size.z)),flip*rotation,float(data[at+27])/255.0,
+			Vector3(data[at+24],data[at+25],data[at+26])/255.0)
+	if _used != count: return {}
+	var model := _finish_read({"count":count,"sampled":false})
+	model.image.set_meta("scan_splat",data)
+	return model
+
+func _finish_read(result: Dictionary) -> Dictionary:
 	if result.has("error"):
 		return result
 	if _used == 0:

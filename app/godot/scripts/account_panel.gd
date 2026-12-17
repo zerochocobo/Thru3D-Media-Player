@@ -7,6 +7,9 @@ const Focus := preload("res://scripts/web_browser_focus.gd")
 const PointerFilter := preload("res://scripts/web_pointer_filter.gd")
 const BASE := 2000
 const REVEAL := BASE + 32
+## The media-server address is three parts (user, 2026-12-17): this http/https switch, domain or IP, port.
+const SCHEME_HTTP := BASE + 33
+const SCHEME_HTTPS := BASE + 34
 var revealed := false
 const FIELD := 2100
 const KEY := 2200
@@ -113,13 +116,16 @@ func start(type: String, selected_provider: String = "", id: String = "", defaul
 		defaults = defaults.merged({"name": provider_name(provider)})
 	session = menu.platform.account_open(type, provider, id, JSON.stringify(defaults))
 	view = "discover" if type == "discover" else ("dav" if type == "dav" else "form")
-	fields.assign(["name", "base", "username", "password"] if type == "server" or (type == "cloud" and provider == "webdav") else ["name", "username", "password"])
+	if type == "server": fields.assign(["name", "host", "port", "username", "password"])
+	elif type == "cloud" and provider == "webdav": fields.assign(["name", "base", "username", "password"])
+	else: fields.assign(["name", "username", "password"])
 	if type == "server" and provider == "stash": fields.erase("username")
-	if type == "server" and provider == "plex": fields.assign(["name", "base"])
+	if type == "server" and provider == "plex": fields.assign(["name", "host", "port"])
+	if type == "server" and provider in ["emby", "jellyfin", "fnos"]: fields.insert(1, "client")
 	if type == "cloud" and provider not in ["115", "webdav", "thunder"]: fields.assign(["name"])
 	revealed = fields.has("password") and menu.show_typed_passwords()
 	_field_sent = ""
-	field = "base" if type == "server" or provider == "webdav" else "username"
+	field = "host" if type == "server" else ("base" if provider == "webdav" else "username")
 	if not field in fields: field = "name"
 	_defaults = {}
 	data = {}; revision = -1; challenge_revision = -1; title = "WebDAV" if type == "dav" else ("Search local network" if type == "discover" else provider_name(provider))
@@ -249,7 +255,7 @@ func _begin_field_input() -> void:
 	var key := field
 	var valid := func(): return menu.visible and session == id and field == key and view == "form" and not paused and not data.get("busy", false)
 	_field_sent = _input_draft(key)
-	menu.system_text_input.begin(tag, _field_sent, 80 if key == "name" else (2048 if key == "password" else 256),
+	menu.system_text_input.begin(tag, _field_sent, 80 if key == "name" else (2048 if key == "password" else (5 if key == "port" else (40 if key == "client" else 256))),
 		func(value):
 			if valid.call(): _field_sent = value; menu.platform.account_input(id, key, "replace", value); poll(),
 		func(_value): menu.refresh(), Callable(), valid, system_keyboard, key == "password")
@@ -375,6 +381,9 @@ func action(target: int) -> bool:
 			web_selecting = false; web_focus = Focus.FULL; web_filters.clear()
 			web_action("mobile" if data.get("web", {}).get("desktop", false) else "desktop")
 		31: _use_system_keyboard()
+		33, 34:
+			if view == "form" and kind == "server" and not data.get("busy", false):
+				command("scheme", {"https": target == SCHEME_HTTPS})
 	return true
 
 func input(action_name: String, text: String) -> void:
@@ -485,22 +494,29 @@ func draw() -> void:
 	elif view == "web": draw_web()
 	var error := str(data.get("error", ""))
 	var error_code := str(data.get("error_code", ""))
+	var server_said := str(data.get("error_detail", ""))
 	if error.begins_with("Sign-in declined ("):
 		error = I18n.t("Sign-in declined (%s).").replace("%s", error.trim_prefix("Sign-in declined (").trim_suffix(")."))
+	elif not server_said.is_empty(): error = I18n.t("Server refused access: %s").replace("%s", server_said)
 	else: error = I18n.t(error)
 	if bool(data.get("busy", false)) and view != "plex_link": error = I18n.t("Connecting…")
 	if not error.is_empty():
 		var label: Label3D = menu._label(error + (" (" + error_code + ")" if not error_code.is_empty() else ""),
 			Vector3(0.15, 0.56 if compact else 0.375, 0.006), 17)
 		if not error_code.is_empty(): label.modulate = UiTheme.color("danger")
+		if not server_said.is_empty() and not bool(data.get("busy", false)):
+			# The server's own sentence can be long: two lines over the form's width.
+			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			label.width = 1.2 / label.pixel_size
 
 func _editing_id() -> bool: return bool(data.get("editing_account", false))
 func draw_fields(enabled: bool) -> void:
-	var names := {"name": "Name", "base": "Server address", "username": "Username", "password": "Password", "sms": "SMS code"}
+	var names := {"name": "Name", "base": "Server address", "host": "Domain or IP", "port": "Port", "client": "Client name", "username": "Username", "password": "Password", "sms": "SMS code"}
 	if provider == "115": names.username = "115 account / phone number"
 	if provider == "komga": names.username = "Email (optional for API key)"; names.password = "Password or API key"
 	if provider == "stash": names.password = "API Key"
-	if provider == "plex": names.base = "Server address (optional)"
+	if provider == "plex": names.host = "Domain or IP (optional)"
+	var row := 0
 	for i in fields.size():
 		var key: String = fields[i]
 		var secret := key == "password"
@@ -509,10 +525,23 @@ func draw_fields(enabled: bool) -> void:
 		if secret and not revealed: value = "•".repeat(int(data.get("password_length", 0)))
 		else: value = _input_draft(key)
 		if not editing and secret and value.is_empty() and data.get("has_password", false): value = I18n.t("Keep saved login")
-		var y := (0.48 if not _field_context().is_empty() else 0.30) - i * 0.087
+		if key == "port" or key == "client": row -= 1 # beside the host / the name, on its row
+		var y := (0.48 if not _field_context().is_empty() else 0.30) - row * 0.087
+		row += 1
 		if secret: menu.password_button(REVEAL, Vector2(0.722, y), 0.077, revealed, enabled)
 		var width := 1.09 if secret else 1.2
-		menu._button(FIELD + i, "", Vector2(-0.43 + width * 0.5, y), Vector2(width, 0.077), enabled, "", key == field)
+		var start := -0.43
+		if key == "host":
+			_draw_scheme(y, enabled)
+			start = -0.13; width = 0.66
+		elif key == "port":
+			start = 0.55; width = 0.22
+		elif key == "name" and fields.has("client"):
+			width = 0.64
+		elif key == "client":
+			start = 0.23; width = 0.54
+		menu._button(FIELD + i, "", Vector2(start + width * 0.5, y), Vector2(width, 0.077), enabled, "", key == field)
+		if key == "client": menu._tips[FIELD + i] = I18n.t("Blank is Thru3D. Change it only if the server admits only certain clients; using another app's name may break the server owner's rules and get the account banned.")
 		var node: MeshInstance3D = menu._buttons.back().node
 		var label: Label3D = node.get_child(0)
 		var left := 0.03 - width / 2
@@ -521,10 +550,21 @@ func draw_fields(enabled: bool) -> void:
 		detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		detail.modulate = UiTheme.color("account_editor_ink") if key == field else UiTheme.color("label")
 		var input: RefCounted = menu.system_text_input
-		if editing:
+		if key == "port" and value.is_empty() and not (editing and input.active("account_port")):
+			# Blank is the scheme's own port; shown dimmed as a hint, not a value.
+			detail.text = str(data.get("port_default", "80")); detail.modulate = menu.MUTED
+		elif key == "client" and value.is_empty() and not (editing and input.active("account_client")):
+			detail.text = "Thru3D"; detail.modulate = menu.MUTED
+		elif editing:
 			input.mirror.draw(menu, menu._buttons.back(), detail, value, width - 0.08, 19, input.editor if input.active("account_" + key) else null)
 		elif secret or key == "sms": detail.text = input.mirror.tail(menu, value, width - 0.08, 19)
 		else: detail.text = menu._fit_title(value, "", width - 0.08, 19)
+
+## http | https before the host field; the lit one is the address's scheme.
+func _draw_scheme(y: float, enabled: bool) -> void:
+	var https := bool(data.get("https", false))
+	menu._button(SCHEME_HTTP, "http", Vector2(-0.365, y), Vector2(0.13, 0.077), enabled, "", not https)
+	menu._button(SCHEME_HTTPS, "https", Vector2(-0.215, y), Vector2(0.15, 0.077), enabled, "", https)
 
 func draw_keyboard(enabled: bool, offset: Vector2 = Vector2.ZERO) -> void:
 	if not _field_context().is_empty(): return

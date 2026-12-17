@@ -43,6 +43,26 @@ class PlaybackFailureTest {
         }
     }
 
+    @Test fun hevcRextOnTheHardwareDecoderNamesTheFormat() {
+        // 4K 59.58 HEVC Rext from a camera; MediaCodec started and never gave a picture.
+        fun status(profile: String, hwdec: String, reason: String = "output_timeout") = JSONObject()
+            .put("failure_reason", reason).put("failure_stage", "output").put("details", JSONObject()
+                .put("hwdec_current", hwdec).put("video_stream", JSONObject().put("codec", "hevc")
+                    .put("width", "3840").put("height", "2160").put("fps", "59.579903").put("profile", profile)))
+        val rext = PlaybackFailure.native(status("Rext", "mediacodec")).json()
+        assertEquals("video_profile_unsupported", rext.getString("reason"))
+        assertEquals("decoding", rext.getString("stage"))
+        assertEquals("Rext", rext.getJSONObject("video").getString("profile"))
+        assertEquals("video_profile_unsupported", PlaybackFailure.native(status("Rext", "", "video_output_failed")).reason)
+        // Software decoding, other profiles and causes that are not the decoder keep their reason.
+        assertEquals("output_timeout", PlaybackFailure.native(status("Rext", "no")).reason)
+        assertNotEquals("video_profile_unsupported", PlaybackFailure.native(status("Main 10", "mediacodec")).reason)
+        assertEquals("network_timeout", PlaybackFailure.native(status("Rext", "mediacodec", "network_timeout")).reason)
+        // A profile name is only kept when it looks like one.
+        assertEquals("", DecoderCapacity.stream(JSONObject().put("video_stream", JSONObject().put("codec", "hevc")
+            .put("width", "3840").put("height", "2160").put("profile", "https://x/y")))!!.profile)
+    }
+
     @Test fun outputTimeoutKeepsOnlyAvailableCacheMeasurements() {
         val details = JSONObject().put("cache_duration", "0.25").put("cache_speed", "0").put("paused_for_cache", "yes")
             .put("url", "https://secret.example/private")
@@ -198,6 +218,15 @@ class PlaybackFailureTest {
         assertEquals("login_required", PlaybackFailure.report(shortcut.code, shortcut, "resolving").getString("reason"))
         assertEquals("source_missing", PlaybackFailure.from(CloudFailure("cloud_file_missing")).reason)
         assertEquals("location_expired", PlaybackFailure.from(CloudFailure("cloud_location_expired")).reason)
+        // the cloud core's file lookup ran out of time; the panel said "no specific cause".
+        val lookup = CloudFailure(detail = "OpenList /stat115 · code 500 stat115.lookup Get \"https://x/y\": context deadline exceeded")
+        val named = PlaybackFailure.report("MPV_LOCAL_SOURCE_FAILED", lookup, "resolving")
+        assertEquals("cloud_timeout", named.getString("reason"))
+        assertEquals("cloud_unavailable", named.getString("source_code"))
+        assertEquals("cloud_timeout", PlaybackFailure.from(CloudFailure(detail = "read tcp 1.2.3.4:443: i/o timeout")).reason)
+        assertEquals("unknown", PlaybackFailure.from(CloudFailure(detail = "OpenList /stat115 · code 500 something else")).reason)
+        // A status the drive did send keeps its own reason.
+        assertEquals("http_error", PlaybackFailure.from(CloudFailure(detail = "context deadline exceeded", httpStatus = 502)).reason)
     }
 
     @Test fun detailsNeverContainSignedAddressesCredentialsOrResponseBodies() {

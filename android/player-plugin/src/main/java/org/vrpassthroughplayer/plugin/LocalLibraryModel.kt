@@ -146,6 +146,23 @@ internal data class LocalLibraryData(
     val signatures: Map<String, Int> = emptyMap(),
     val items: List<LocalItem> = emptyList(),
 ) {
+    /** Only insert into folders actually visited by the scanner. The next scan rebuilds film details. */
+    fun moved(old: String, to: String?, size: Long, modified: Long): LocalLibraryData {
+        val entry = entries.firstOrNull { it.path == old }
+        val item = items.firstOrNull { it.path == old }
+        val parent = to?.substringBeforeLast('/')
+        val root = if (parent != null && parent in directories && parent.split('/').none { it.startsWith('.') })
+            locations.filter { parent == it.path || parent.startsWith(it.path + "/") }.maxByOrNull { it.path.length } else null
+        val incoming = if (root != null && to != null) {
+            val name = to.substringAfterLast('/')
+            val kind = item?.kind ?: if (entry != null || LocalLibraryRecognizer.isVideo(name)) "video" else LocalLibraryFiles.kind(name)
+            kind?.let { LocalItem(to, root.path, modified, size, entry?.added ?: item?.added ?: modified, it) }
+        } else null
+        if (entry == null && item == null && incoming == null) return this
+        return copy(entries = entries.filterNot { it.path == old || it.path == incoming?.path },
+            items = items.filterNot { it.path == old || it.path == incoming?.path } + listOfNotNull(incoming))
+    }
+
     fun json(): JSONObject = JSONObject().put("version", VERSION).put("built", built).put("unsupported", unsupported)
         .put("locations", JSONArray(locations.map { it.json() }))
         .put("directories", JSONObject().apply { directories.forEach { (path, time) -> put(path, time) } })

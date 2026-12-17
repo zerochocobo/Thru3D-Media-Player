@@ -72,7 +72,7 @@ class EffectHost extends Host:
 		positions.append(at)
 		session += 1
 		return session
-	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, _at: int, _depth: bool, _tb: bool, _exact: bool) -> int:
+	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, _at: int, _depth: bool, _tb: bool, _exact: bool, _forward_keyframe: bool = false) -> int:
 		session += 1
 		return session
 	func set_mpv_playing(_id: int, _playing: bool) -> void: pass

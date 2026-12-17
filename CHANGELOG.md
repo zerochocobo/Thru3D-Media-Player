@@ -4,6 +4,29 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.2 — 2026-12-17
+
+- Remove black bars from regular 2D videos on standalone screens. Automatic mode tries to preserve burned-in subtitles and keeps the confirmed crop while seeking. Manual mode supports four-edge trimming and per-video memory. Ambient light follows the cropped picture. Off by default.
+- PICO Space Pro adds hardware decoding of both views in MV-HEVC spatial videos, including SDR playback of Dolby Vision Profile 20 files. PICO 4 Ultra is expected to be compatible and is awaiting testing on the headset.
+- Playback volume on PICO Space Pro now follows the headset. Adjustments show the system volume bar, and volume boost is still available.
+- Set controller shortcuts to delete or undo deletion for videos and photos. With file management enabled, the shortcuts move local or SMB files to Deleted and advance to the next item. You can undo, restore files, or move multiple files to another folder. The shortcuts are unassigned by default. Folders beginning with a dot are hidden in regular browsing.
+- Adjust horizontal screen curvature for flat videos in the Christmas Cabin and Magic Attic, including the attic dressing rooms.
+- The redesigned Translation Service page offers an HTTP or HTTPS selector and model discovery, and saves settings after a successful test. Each service stores its own configuration and key. Tests for services such as Ollama now explain failures.
+- Full-film subtitle translation can use reasoning models. The live translation panel shows the current service and model and lets you switch between saved services.
+- Media server setup now has separate fields for protocol, host or IP address, and port, and still accepts pasted URLs. Emby, Jellyfin, and fnOS support a configurable client name and can show the server's reason when it refuses access.
+- The Grand Cinema has suspended acoustic panels and warm side lighting. Felt texture and angled edges are clearer with the lights on.
+- Spatial Drawing preloads brushes and handles quick hand strokes more reliably. Analog trigger travel adjusts stroke width and particle size. A single controller can draw and bring up the palette.
+- Long subtitle task messages shrink to fit, and loading messages clear when the video picker closes. Finished tasks still show as complete after restarting.
+- Large JPEG, PNG, and WebP images retain more resolution when memory allows.
+- Improved HTC VIVE Wave compatibility with Focus 3 controller bindings, a hand-tracking declaration, and adjusted performance settings. Fixed upside-down browser and cloud sign-in pages.
+- Improved network playback startup. MP4 files with audio stored before video get more time while data is still arriving. A media server probe retries once if it times out without a response.
+- Playback shows specific errors for cloud drive timeouts, 115 connection limits, and unsupported HEVC Rext hardware decoding.
+- Fixed forward skips staying at the same position in fast seek mode, including single and repeated controller stick skips. Playback jumps to a keyframe after the target, so the actual jump may be longer.
+- Fixed some Emby folders, covers, and playback entries failing to open. Media server and cloud drive lists can skip invalid entries, and Plex keeps later pages available after filtering.
+- Komga remembers the Books or Series view. Fixed repeated comic page pairing, and default stick navigation follows right-to-left reading order.
+- Fixed playback sometimes returning to the home screen after closing a video from a cloud drive or media server. The app now returns to the source list or keeps your last browsing location.
+- Corrected the eye-tracking declaration format in the PICO package.
+
 ## 0.20.1 — 2026-12-16
 
 - In Toolbox → Subtitle translation, select multiple videos from local storage, SMB, or cloud drives in a dedicated picker and generate full-length subtitles without playing them first. Pause or retry jobs, or translate again while keeping the recognized text. Choose a speech recognition model or download the recommended SenseVoice model when adding videos for the first time.

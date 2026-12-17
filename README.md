@@ -6,7 +6,7 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.20.1** (Android versionCode **172**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.20.2** (Android versionCode **174**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -14,11 +14,15 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Features
 
+- Remove black bars on standalone 2D screens. Automatic cropping tries to keep burned-in subtitles visible and holds the crop during seeks. Trim each edge manually to save a crop per video. The feature is off by default.
+- With [file management](docs/LOCAL_FILE_MANAGEMENT.md) enabled, assign controller shortcuts to move local or SMB videos and photos to Deleted and undo the move. Both shortcuts start unassigned.
+- Paste a [media server](docs/MEDIA_SERVERS.md) URL or enter the protocol, host and port separately. Emby, Jellyfin and fnOS also let you set a client name and see why a server declined a connection.
+- Experimental HTC VIVE Wave support in the OpenXR build includes Focus 3 controller bindings and a display fallback for browser and cloud sign-in pages. Headset verification is pending.
 - Measure distances with the **Toolbox** spatial ruler. On compatible headsets, take spatial photos or capture a 2D 360° panorama (beta).
 - Draw in space with your hands or controllers. Pick a brush on your wrist, resize or rotate with both hands, save drafts and export GLB files. You can also place Gaussian splat models (SPLAT, SPZ, SOG and PLY) in a scene.
 - Find subtitles by title, season, episode and language, then use the downloaded files offline. [Live subtitles](docs/LIVE_SUBTITLES.md) can also transcribe speech locally with Moonshine or the optional 240 MB SenseVoice model.
 - In **Toolbox → Subtitle translation**, queue local, SMB or cloud videos without starting playback. Pause, retry or translate again using the same transcript. Save downloaded subtitles or separate source and translated SRT files beside the video with file management enabled.
-- Use Microsoft translation or bring your own API key for an OpenAI-compatible service. Choose separate models for live and full-video translation. Failed requests fall back to Microsoft. See [what gets sent and how to clear records](docs/LIVE_SUBTITLES.md).
+- Use Microsoft or test and save your own OpenAI-compatible translation services, including Ollama. Switch saved services during live translation or choose a reasoning model for full videos. Failed requests fall back to Microsoft. See [what gets sent and how to clear records](docs/LIVE_SUBTITLES.md).
 - Move, resize or curve a **Free screen** in the Private Beach or hidden screening room. Press or hold − and + for fine adjustments to flat-screen size and distance. Dynamic resolution and fixed foveated rendering for supported scenes can be switched independently.
 - [Copy local files](docs/LOCAL_FILE_MANAGEMENT.md) to SMB, WebDAV, 115 Open, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive or OneDrive. Create a destination folder as you copy.
 - In [Settings → Network](docs/MEDIA_SERVERS.md), check connection speed and set separate HTTP proxies for web browsing and playback. You can bypass local networks or specify direct connections. Restart the app to apply proxy changes. Cloud drive downloads use a separate connection.
@@ -283,7 +287,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Spatial media and photo layouts
 
-- View stereo HEIC/HEIF photos in sRGB. On Quest 3, hardware decoding handles both views of MV-HEVC spatial videos, including Dolby Vision Profile 20. Per-file memory lets recognized videos reopen in 3D. PICO hardware support is in development.
+- View stereo HEIC/HEIF photos in sRGB. Quest 3 and PICO Space Pro can decode both views of MV-HEVC spatial videos in hardware, including Dolby Vision Profile 20 files. Space Pro plays these files in SDR. PICO 4 Ultra still needs headset testing. Per-file memory lets recognized videos reopen in 3D.
 - Side thumbnails, one-to-three-row Photo Wall and Memory Fragments, with asynchronous loading feedback, expanded-photo dragging and remembered layouts.
 - AI portrait passthrough for compatible flat, VR180, fisheye and 360° panorama photos, including supported side-by-side/top-bottom images, with 0–200% stereo strength. Photo Wall and overview grids retain their own presentation.
 - Session-scoped head following for flat videos, single photos/portraits and menus; an independent environment-passthrough footer control. No permanent spatial-anchor or full-wall head-lock claim.

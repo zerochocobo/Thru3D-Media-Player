@@ -98,7 +98,8 @@ internal object MpvSourceNative {
     @JvmStatic external fun subtitleBitmap(handle: Long, version: Long): ByteArray
     @JvmStatic external fun subtitleBitmapTinted(handle: Long, version: Long, rgb: Int): ByteArray
     @JvmStatic external fun subtitleBitmapStyled(handle: Long, version: Long, rgb: Int, opacity: Float): ByteArray
-    @JvmStatic external fun seek(handle: Long, positionMs: Long, exact: Boolean = true): Boolean
+    /** forwardKeyframe: a speed-mode skip forward lands on the first keyframe at or after the target, not before it. */
+    @JvmStatic external fun seek(handle: Long, positionMs: Long, exact: Boolean = true, forwardKeyframe: Boolean = false): Boolean
     /** Present at most fps source frames per second (0 = all), chosen by scheduled display time before rendering. */
     @JvmStatic external fun setFrameCap(handle: Long, fps: Int)
     /** Frames are acquired in order (at most two behind) instead of only the newest. */

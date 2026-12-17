@@ -23,7 +23,7 @@ class Host extends "res://tests/test_file_mode_memory.gd".Host:
 		next_id += 1
 		return id
 	func set_mpv_playing(id: int, value: bool) -> void: playing.append([id, value])
-	func revise_mpv_video(id: int, _stereo: bool, _alpha: bool, _profile: String, _position: int, _depth: bool = false, _top: bool = false, _exact: bool = false) -> int:
+	func revise_mpv_video(id: int, _stereo: bool, _alpha: bool, _profile: String, _position: int, _depth: bool = false, _top: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int:
 		var next := next_id; next_id += 1; revisions.append([id, next]); return next
 	func close_mpv_video(id: int) -> void: closed.append(id)
 	func freeze_mpv_pair(_id: int, _token: int, _request: int) -> bool: return true

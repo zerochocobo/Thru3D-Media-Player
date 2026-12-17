@@ -472,17 +472,25 @@ $headFeatureIndex = $headFeature[0].LineNumber - 1
 $headFeatureBlock = $manifestLines[$headFeatureIndex..($headFeatureIndex + 3)] -join "`n"
 if ($headFeatureBlock -notmatch 'android:required[^\r\n]*=true') { throw 'Immersive APK must require 6DoF headtracking hardware.' }
 $vendorManifest = @(switch ($XrVendor) {
-    'Pico' { @('handtracking', 'Hand_Tracking_HighFrequency', 'pvr.app.type', 'pxr.sdk.version_code', 'com.picovr.permission.HAND_TRACKING') }
+    'Pico' { @('handtracking', 'Hand_Tracking_HighFrequency', 'pvr.app.type', 'pxr.sdk.version_code', 'com.picovr.permission.HAND_TRACKING', 'com.picovr.permission.EYE_TRACKING') }
     'Quest' { @('com.oculus.feature.PASSTHROUGH', 'com.oculus.permission.HAND_TRACKING', 'oculus.software.handtracking') }
-    'OpenXR' { @('qiyu-sdk-flag') }
+    'OpenXR' { @('qiyu-sdk-flag', 'wave.feature.handtracking', 'com.htc.intent.category.VRAPP') }
 })
 foreach ($expected in (@('org.vrpassthroughplayer.plugin.QuestPlayerPlugin','org.khronos.openxr.intent.category.IMMERSIVE_HMD', $applicationId) + $vendorManifest)) {
     if (-not $manifestText.Contains($expected)) { throw "APK manifest is missing: $expected" }
 }
-if ($XrVendor -eq 'Pico' -and $manifestText.Contains('com.oculus.permission.HAND_TRACKING')) { throw 'PICO APK contains Meta hand tracking configuration.' }
+if ($XrVendor -eq 'Pico') {
+    # aapt2 prints the typed value on the line immediately following android:name.
+    $eyeTracking = @($manifestLines | Select-String -CaseSensitive 'android:name[^\r\n]*="picovr\.software\.eye_tracking"')
+    if ($eyeTracking.Count -ne 1 -or $manifestLines[$eyeTracking[0].LineNumber] -cnotmatch 'android:value[^\r\n]*=true\s*$') {
+        throw 'PICO Store requires picovr.software.eye_tracking as boolean true in the APK manifest.'
+    }
+    if ($manifestText.Contains('com.oculus.permission.HAND_TRACKING')) { throw 'PICO APK contains Meta hand tracking configuration.' }
+}
 if ($XrVendor -ne 'Pico' -and $manifestText.Contains('com.picovr.permission.HAND_TRACKING')) { throw "$XrVendor APK contains PICO hand tracking configuration." }
 if ($XrVendor -eq 'Quest' -and $manifestText.Contains('pvr.app.type')) { throw 'Quest APK contains PICO VR configuration.' }
 if ($XrVendor -ne 'OpenXR' -and $manifestText.Contains('qiyu-sdk-flag')) { throw "$XrVendor APK contains QIYU VR configuration." }
+if ($XrVendor -ne 'OpenXR' -and ($manifestText.Contains('wave.feature.') -or $manifestText.Contains('com.htc.intent.category.VRAPP'))) { throw "$XrVendor APK contains HTC VIVE Wave configuration." }
 if (($XrVendor -in @('Pico','OpenXR')) -ne $manifestText.Contains('android.permission.CAMERA')) { throw "$XrVendor APK has an incorrect CAMERA declaration (PICO and OpenXR only)." }
 if (($XrVendor -eq 'Quest') -ne $manifestText.Contains('horizonos.permission.HEADSET_CAMERA')) { throw "$XrVendor APK has an incorrect HEADSET_CAMERA declaration (Quest only)." }
 if ($XrVendor -eq 'Quest') {
@@ -495,6 +503,8 @@ if ($XrVendor -eq 'Quest') {
 if ($XrVendor -eq 'OpenXR' -and ($manifestText.Contains('com.oculus.supportedDevices') -or $manifestText.Contains('com.oculus.permission.HAND_TRACKING') -or $manifestText.Contains('pvr.app.type'))) {
     throw 'Standard OpenXR APK contains vendor-specific device/hand-tracking configuration.'
 }
+& "$workspace/.venv/Scripts/python.exe" -B "$workspace/research/object_scan/android/prepare_runtime.py" --verify-apk $apkPath
+if ($LASTEXITCODE -ne 0) { throw 'Photo scanner APK verification failed.' }
 $apkArchive = [IO.Compression.ZipFile]::OpenRead($apkPath)
 try {
     if ($XrVendor -eq 'OpenXR') {

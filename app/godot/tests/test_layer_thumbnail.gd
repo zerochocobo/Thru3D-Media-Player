@@ -21,8 +21,8 @@ class BridgeProbe extends RefCounted:
 	var pending := 2 # polls answered "pending" before the result
 	var outcome := "ready"
 	var shade := 200
-	func request_mpv_layer_thumbnail(id: int, width: int, height: int, rotation: int, crop: PackedFloat32Array, w: int, h: int) -> int:
-		requests.append({"id": id, "width": width, "height": height, "rotation": rotation, "crop": crop, "size": Vector2i(w, h)})
+	func request_mpv_layer_thumbnail(id: int, width: int, height: int, rotation: int, crop: PackedFloat32Array, w: int, h: int, background: bool) -> int:
+		requests.append({"id": id, "width": width, "height": height, "rotation": rotation, "crop": crop, "size": Vector2i(w, h), "background":background})
 		return requests.size()
 	func get_mpv_layer_thumbnail_state(_request: int) -> String:
 		if pending > 0:
@@ -81,6 +81,7 @@ func _initialize() -> void:
 	check(bridge.requests.size() == 1, "One copy per attempt")
 	while video._layer_thumbnail_busy: await process_frame
 	var request: Dictionary = bridge.requests[0]
+	check(not request.background, "Library thumbnail still starts inline")
 	check(bridge.pins == 0, "The layer path pins no decoder pair")
 	check(request.id == 3 and request.width == 7680 and request.height == 3840 and request.rotation == 0
 		and request.size == Thumbnails.SIZE, "Request carries the session, displayed size and picture size")
@@ -88,6 +89,12 @@ func _initialize() -> void:
 	check(near(request.crop, [eye.x * 0.5, eye.y, eye.z * 0.5, eye.w]), "Crop lies inside the left eye: " + str(request.crop))
 	check(Thumbnails.has(uri) and str(video._thumbnail_result.get("state")) == "stored", "Copied layer frame becomes the library picture")
 	check(video._thumb_after_ms < 0, "A stored picture ends the attempts")
+	var lamp := preload("res://scripts/passthrough_relight.gd").new()
+	root.add_child(lamp)
+	var probe := await lamp._layer_image(video,video.media.last_pair,true)
+	check(probe != null and bridge.requests.back().size == request.size and bridge.requests.back().background,
+		"Same size black bar probe explicitly starts in background")
+	lamp.queue_free()
 	video.queue_free()
 
 	# Top-bottom 360: the top view, a quarter of the panorama.

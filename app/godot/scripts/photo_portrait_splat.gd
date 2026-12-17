@@ -139,6 +139,10 @@ func _fail(host, stage: String, reason: String = "Could not create 3D model") ->
 ## surface scans (-tangent variance). Zero keeps the axis-aligned path.
 static func encode(core: Image, count: int, strength: float) -> PackedByteArray:
 	if not core or core.get_format() != Image.FORMAT_RGBAF or count < 1 or count > 300000 or not is_finite(strength) or strength <= 0: return PackedByteArray()
+	# Repacking a trained model as discs would discard its rotations.
+	if strength == 1.0 and core.has_meta("scan_splat"):
+		var original: PackedByteArray = core.get_meta("scan_splat")
+		if original.size() == count*32: return original
 	var src := core.get_data().to_float32_array()
 	if src.size() < count * 16: return PackedByteArray()
 	var out := PackedByteArray()

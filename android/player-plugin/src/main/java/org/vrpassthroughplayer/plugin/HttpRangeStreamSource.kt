@@ -85,7 +85,7 @@ internal class HttpRangeStreamSource(
      * not reach the media (502, 503, 504: ), is retried through the media server. A status
      * about the request itself (403, 404) stands.
      */
-    private fun probeRemoteOrServer(): Long = try { probeSize(0) } catch (error: MediaServerFailure) {
+    private fun probeRemoteOrServer(): Long = try { probeServer() } catch (error: MediaServerFailure) {
         val server = link.server
         val unanswered = error.httpStatus == 0 && error.transportError.isNotEmpty()
         if (!link.remote || server == null || !(unanswered || error.httpStatus in GATEWAY_STATUSES) || closed) throw error
@@ -99,7 +99,7 @@ internal class HttpRangeStreamSource(
         record("attempt")
         viaServer = true
         link = server
-        val served = try { probeSize(0) } catch (e: Exception) {
+        val served = try { probeServer() } catch (e: Exception) {
             record(if (e is MediaServerFailure) failureLabel(e) else "failed")
             throw e
         }
@@ -112,6 +112,16 @@ internal class HttpRangeStreamSource(
         }
         record("ok")
         served
+    }
+    /** TRRBPWEX: an Emby server with a very large library sent no response headers for 15 s to the first
+     * request for a video. As for the first body read, one timed-out request to the server is
+     * asked again on a new connection with the shorter wait. A remote address is not: its fallback is the server. */
+    private fun probeServer(): Long = try { probeSize(0) } catch (error: MediaServerFailure) {
+        if (closed || link.remote || error.httpStatus != 0 || error.transportError != "SocketTimeoutException") throw error
+        origin.timeoutRetried()
+        val usual = http.readTimeoutMs
+        http.readTimeoutMs = retryReadTimeoutMs
+        try { probeSize(0) } finally { http.readTimeoutMs = usual }
     }
     private fun probeSize(end: Long): Long {
         val c = open(link, "bytes=0-$end")

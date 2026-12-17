@@ -35,10 +35,29 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     private val closed = AtomicBoolean(false)
     init { activity?.let { NetworkProxy.initialize(it) } }
     private val proxyTest = NetworkProxyTestConnection()
-    private val systemVolume = SystemMediaVolume { activity?.applicationContext }
+    private val systemVolume = SystemMediaVolume(is_space_pro()) { activity?.applicationContext }
     private val keyboardDraft = SystemKeyboardDraft { activity }
     private val toolboxCamera = ToolboxCamera { activity }
     private val toolSphere = ToolboxPixels.Sphere()
+    @androidx.annotation.Keep
+    private external fun photoScan(action: Int, header: ByteArray, pixels: ByteArray, assets: android.content.res.AssetManager): ByteArray?
+    @androidx.annotation.Keep
+    private external fun photoScanControl(action: Int): Int
+
+    private val photoTrainer by lazy {
+        runCatching {
+            System.loadLibrary("quest_photo_scan")
+            photoScanControl(2) == 1
+        }.getOrDefault(false)
+    }
+    @UsedByGodot fun toolbox_photo_scan_enabled(): Boolean = photoTrainer
+    @UsedByGodot fun toolbox_photo_scan_control(action: Int): Int =
+        if (photoTrainer && action in -1..1) photoScanControl(action) else 0
+    @UsedByGodot fun toolbox_photo_scan(action: Int, header: ByteArray, pixels: ByteArray): ByteArray {
+        if (!toolbox_photo_scan_enabled() || (action != 0 && (closed.get() || Looper.getMainLooper().isCurrentThread))) return ByteArray(0)
+        val assets = activity?.assets ?: return ByteArray(0)
+        return runCatching { photoScan(action, header, pixels, assets) }.getOrNull() ?: ByteArray(0)
+    }
     @UsedByGodot fun toolbox_resample(rgb: ByteArray, config: String): ByteArray = ToolboxPixels.resample(rgb, config)
     @UsedByGodot fun toolbox_sphere(rgb: ByteArray, config: String): ByteArray = toolSphere.process(rgb, config)
     // Called synchronously by the Godot scan worker after capture, never on the camera executor.
@@ -1007,6 +1026,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }.getOrDefault("")
     @UsedByGodot fun media_file_management_enabled(enabled: Boolean) { if (!closed.get()) sources.setFileManagement(enabled) }
     @UsedByGodot fun media_file_delete(json: String): Int = if (closed.get()) -1 else sources.deleteFile(json)
+    @UsedByGodot fun media_file_move(json: String): Int = if (closed.get()) -1 else sources.moveFile(json)
     @UsedByGodot fun media_file_copy(json: String): Int = if (closed.get()) -1 else sources.copyFile(json)
     @UsedByGodot fun media_file_copy_cancel(id: Int) { if (!closed.get()) sources.cancelCopy(id) }
     @UsedByGodot fun media_file_rename_prepare(json: String): Int = if (closed.get()) -1 else sources.renameFile(json, true)
@@ -1283,8 +1303,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun video_layer_count(): Int = runCatching { VideoLayerNative.layerCount() }.getOrDefault(0)
     @UsedByGodot fun video_layer_address(index: Int): Long = runCatching { VideoLayerNative.layerAddress(index) }.getOrDefault(0L)
     @UsedByGodot fun revise_mpv_video(id: Int, stereo: Boolean, alpha: Boolean, profile: String, positionMs: Int, depth: Boolean,
-                                      topBottom: Boolean, exactSeek: Boolean): Int =
-        if (closed.get()) -1 else mpv.revise(id, stereo, alpha, profile, positionMs, depth, topBottom, exactSeek)
+                                      topBottom: Boolean, exactSeek: Boolean, forwardKeyframe: Boolean): Int =
+        if (closed.get()) -1 else mpv.revise(id, stereo, alpha, profile, positionMs, depth, topBottom, exactSeek, forwardKeyframe)
     /** Background OpenCL compile of the 2D->3D depth model; progress via "rvm_warmup" (profile_key "depth"). */
     @UsedByGodot fun warm_depth() {
         val host = activity ?: return
@@ -1460,8 +1480,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         if (closed.get()) 0 else mpv.requestEyeLight(id, token)
     @UsedByGodot fun take_mpv_eye_light(id: Int, request: Int): ByteArray =
         if (closed.get()) EyeFilmLight.FAILED else mpv.takeEyeLight(id, request)
-    @UsedByGodot fun request_mpv_layer_thumbnail(id: Int, width: Int, height: Int, rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int): Int =
-        if (closed.get()) 0 else mpv.requestLayerThumbnail(id, width, height, rotation, crop, outWidth, outHeight)
+    @UsedByGodot fun request_mpv_layer_thumbnail(id: Int, width: Int, height: Int, rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int,
+                                                background: Boolean): Int =
+        if (closed.get()) 0 else mpv.requestLayerThumbnail(id, width, height, rotation, crop, outWidth, outHeight, background)
     @UsedByGodot fun get_mpv_layer_thumbnail_state(request: Int): String = LayerThumbnail.state(request)
     @UsedByGodot fun request_mpv_layer_snapshot(id: Int, outWidth: Int, outHeight: Int): Int =
         if (closed.get()) 0 else mpv.requestLayerSnapshot(id, outWidth, outHeight)

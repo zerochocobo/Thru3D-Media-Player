@@ -2,6 +2,7 @@ extends SceneTree
 ## Toolbox > Translation service: the page in the library menu, the phone form,
 ## clipboard and file import, and the log page. The key never reaches a row.
 const Menu := preload("res://scripts/library_menu.gd")
+const Form := preload("res://scripts/translation_form.gd")
 const Service := preload("res://scripts/translation_service.gd")
 const Listening := preload("res://scripts/live_interpretation.gd")
 const Protocol := preload("res://scripts/translation_llm_protocol.gd")
@@ -38,6 +39,13 @@ func button(menu: Menu, target: int) -> Dictionary:
 		if item.target == target: return item
 	return {}
 
+## Whether any label on the menu, at any depth, carries the text.
+func written(node: Node, text: String) -> bool:
+	if node is Label3D and node.is_visible_in_tree() and text in node.text: return true
+	for child in node.get_children():
+		if written(child, text): return true
+	return false
+
 func row(menu: Menu, key: String, value: Variant = null) -> Dictionary:
 	for item: Dictionary in menu.rows:
 		if item.has(key) and (value == null or item[key] == value): return item
@@ -56,8 +64,8 @@ func _run() -> void:
 	menu.translation_service_changed.connect(func(): saves[0] += 1; Service.save(settings))
 	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX)
 	var page: RefCounted = menu.translation_settings
-	var card: int = Menu.ToolCards.BASE + Menu.ToolCards.ITEMS.size() - 1
-	check(Menu.ToolCards.ITEMS.back().kind == "translation" and menu.rows.is_empty(), "the card is the last tool")
+	var card: int = Menu.ToolCards.BASE
+	check(Menu.ToolCards.ITEMS.front().kind == "translation" and menu.rows.is_empty(), "subtitle translation is the first tool")
 	menu._activate(card)
 	# Home is a tool of its own: add films, one card per task, the translator beneath.
 	check(page.opened and page.page == "home" and page.title() == "Subtitle translation", "the card opens the subtitle home")
@@ -128,8 +136,10 @@ func _run() -> void:
 		and not menu.film_picker_mode and menu.section == Menu.Section.TOOLBOX and page.opened and page.page == "home", "the ticked films go to the queue and the tool is back")
 	picked.clear(); menu._activate(home.ADD)
 	check(picked.is_empty() and menu.film_picker_mode, "asked once: the next add goes straight to the films")
+	menu.status = "Loading…"
 	menu._activate(Menu.CLOSE)
 	check(picked.is_empty() and not menu.film_picker_mode and menu.section == Menu.Section.TOOLBOX and page.opened and page.page == "home", "cancel comes back with nothing")
+	check(menu.status.is_empty(), "and the picker's listing status does not follow it back")
 	menu._activate(home.ADD); menu.dismiss()
 	check(not menu.film_picker_mode and menu.section == Menu.Section.TOOLBOX, "a closing menu ends the picker")
 	if not menu.visible: menu.toggle()
@@ -176,7 +186,22 @@ func _run() -> void:
 			I18n.use(language)
 			kept.save_error = code
 			check(menu.text_width(home.detail(kept), menu.TEXT_AUX) <= home.BAR_WIDTH, "%s fits the card in %s" % [code, language])
+	# Every other state is read whole too, at most one size down.
+	var states := [{"state": "queued", "progress": 100}, {"state": "translating", "translated": 9999, "total": 9999}, {"state": "paused"}, {"state": "cancelled"}, {"state": "error"},
+		{"state": "queued", "reason": "playback_priority", "progress": 100}, {"state": "queued", "reason": "resources", "progress": 100}]
+	for phase in ["", "models", "model_load", "audio_open"]: states.append({"state": "listening", "progress": 100, "speed": 12.3, "phase": phase})
+	for reason in ["source_unavailable", "source_incomplete", "source_changed", "model_missing", "model_changed", "cache_write_error", "cache_full", "translation_error"]:
+		states.append({"state": "error", "reason": reason})
+	for row: Dictionary in home.Live.BASE_LANGS + home.Live.PACK_LANGS + home.Live.EXTRA_LANGS:
+		for target: Dictionary in home.target_choices():
+			states.append({"state": "complete", "language": row.value, "target": target.value, "saved": "a.srt"})
+	for language in ["zh", "zh_Hant", "ja", "en"]:
+		I18n.use(language)
+		var cut := states.filter(func(job): return menu.text_width(home.detail(job), home.line_size(home.detail(job))) > home.BAR_WIDTH)
+		check(cut.is_empty(), "no state line is cut off in %s: %s" % [language, cut.map(func(job): return home.detail(job))])
 	I18n.use("en")
+	var long_line := {"state": "error", "reason": "model_changed"}
+	check(home.line_size(home.detail(long_line)) == menu.TEXT_AUX - 1 and home.line_size(home.detail({"state": "paused"})) == menu.TEXT_AUX, "a line that is too long goes one size down, others stay")
 	kept.save_error = ""; kept.saved = "Film B.ja.srt, Film B.zh-Hans.srt"
 	page._next_refresh = 0; page.tick()
 	check(home.detail(kept).begins_with("Saved · ") and "简体中文" in home.detail(kept) and menu._tips[home.CARD + 4 + 1] == ask + "\nSaved\nFilm B.ja.srt\nFilm B.zh-Hans.srt", "a save names its files under the button")
@@ -203,77 +228,199 @@ func _run() -> void:
 	check(menu._labels.any(func(l): return is_instance_valid(l) and l.text == home.I18n.t("Reading %d films…") % 2), "films being read hold a card")
 	tasks_state.subtitle_tasks = {"jobs": []}
 	menu._activate(home.SERVICE)
-	check(page.page == "settings" and menu.rows.size() == 2 and menu.rows[0].key == "translation_mode", "Microsoft shows only the switch and the log")
-	menu._on_choice_changed("translation_mode", "llm")
-	check(Service.config.mode == "llm" and saves[0] == 1 and settings.get_value("translation_service", "mode") == "llm", "the choice is saved")
-	check(not row(menu, "translation_field", "api_key").is_empty() and row(menu, "translation_field", "api_key").detail == "Not set", "an empty key says so")
-	check(not Service.ready() and not row(menu, "translation_action", "test").enabled, "no test without a key")
-	# Clipboard: a bare key, then junk.
+	var form: RefCounted = page.form
+	var sent := []
+	form.transport = func(kind, url): sent.append([kind, url])
+	var ids: Array = Form.services()
+	var ok := JSON.stringify({"choices": [{"message": {"content": "おはようございます。"}}]}).to_utf8_buffer()
+	var none := PackedStringArray()
+	var shows := func(text: String) -> bool: return written(menu, text)
+	# The services are cards, as the media servers are; the one translating is lit.
+	check(page.page == "settings" and menu.rows.is_empty() and ids[0] == "microsoft" and ids.size() == 7 and button(menu, Form.CARD + 7).is_empty(), "the services are cards, Microsoft first")
+	check(Service.config.mode == "microsoft" and button(menu, Form.CARD).base_color == menu.SELECTED and button(menu, Form.CARD + 1).base_color != menu.SELECTED, "Microsoft is lit while it translates")
+	# A service with an address of its own asks for a model and a key, and nothing else.
+	menu._activate(Form.CARD + ids.find("deepseek"))
+	check(page.page == "form" and page.title() == "DeepSeek" and button(menu, Form.HTTP).is_empty() and button(menu, Form.FIELD).is_empty() and not button(menu, Form.FIELD + 2).is_empty() and not button(menu, Form.FIELD + 3).is_empty(), "DeepSeek asks for a model and a key")
+	check(form.field == "key" and button(menu, Form.SUBMIT).enabled and not button(menu, Form.KEY).is_empty(), "the key takes the keyboard, and Test and save is on the page")
+	menu._activate(Form.SUBMIT)
+	check(sent.is_empty() and form.status == "Enter the API key first" and shows.call("Enter the API key first") and Service.config.mode == "microsoft", "no test without a key, and the page says what is missing")
+	menu._activate(Form.KEY + 21); menu._activate(Form.BASE + 1); menu._activate(Form.KEY + 27); menu._activate(Form.KEY + 27)
+	check(form.draft.key == "sKk" and not form.shift, "the keyboard types into the field, shift for one letter")
+	menu._activate(Form.BASE + 4); menu._activate(Form.BASE + 3)
+	check(form.draft.key == "sK", "backspace deletes, and a key has no spaces")
 	platform.clipboard = "  sk-clipboard-key-0001\n"
-	menu._choose(row(menu, "translation_action", "paste"))
-	check(platform.stored == "sk-clipboard-key-0001" and Service.ready(), "a pasted key is stored by the platform")
-	check(row(menu, "translation_field", "api_key").detail == "••••0001", "only the last four characters show")
-	check(not JSON.stringify(menu.rows).contains("clipboard-key") and not settings.encode_to_text().contains("clipboard-key"), "the key is in no row and not in settings")
-	platform.clipboard = "two words"
-	menu._choose(row(menu, "translation_action", "paste"))
-	check(platform.stored == "sk-clipboard-key-0001" and page.notice == "No key or settings found", "junk does not replace the key")
-	platform.clipboard = JSON.stringify({"provider": "ollama", "base_url": "http://192.168.1.9:11434/v1", "model": "qwen3:8b", "style": "anime"})
-	menu._choose(row(menu, "translation_action", "paste"))
-	check(Service.config.provider == "ollama" and Service.config.model == "qwen3:8b" and Service.config.style == "anime" and platform.stored == "sk-clipboard-key-0001", "a settings file without a key keeps the key")
-	# Choices.
+	menu._activate(Form.BASE + 5)
+	check(form.draft.key == "sk-clipboard-key-0001" and not shows.call("clipboard-key") and shows.call("•••••"), "a pasted key replaces the field and shows as dots")
+	menu._activate(Form.REVEAL)
+	check(shows.call("sk-clipboard-key-0001"), "the eye shows what was typed")
+	menu._activate(Form.REVEAL)
+	menu._activate(Form.SUBMIT)
+	check(sent == [["test", "https://api.deepseek.com/chat/completions"]] and form.busy == "test" and not button(menu, Form.SUBMIT).enabled and shows.call("Testing…"), "Test and save asks the service")
+	check(Service.config.mode == "microsoft" and platform.stored.is_empty(), "nothing is saved before the test has passed")
+	form.reply(HTTPRequest.RESULT_SUCCESS, 401, none, PackedByteArray())
+	check(form.status == "Key rejected" and form.field == "key" and Service.config.mode == "microsoft" and platform.stored.is_empty() and page.page == "form", "a rejected key is named and nothing is saved")
+	menu._activate(Form.SUBMIT); form._started -= 1500
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, ok)
+	check(Service.config.mode == "llm" and Service.config.provider == "deepseek" and Service.config.model == "deepseek-flash" and platform.stored == "sk-clipboard-key-0001" and Service.ready(), "a test that passes saves the service and its key")
+	check(page.page == "settings" and "DeepSeek" in form.result and "1.5 s" in form.result and shows.call(form.result) and saves[0] >= 1 and settings.get_value("translation_service", "mode") == "llm", "the cards come back with the result")
+	check(button(menu, Form.CARD + ids.find("deepseek")).base_color == menu.SELECTED and button(menu, Form.CARD).base_color != menu.SELECTED and shows.call("In use · deepseek-flash"), "the card in use is lit and names its model")
+	check(not settings.encode_to_text().contains("clipboard-key") and not shows.call("clipboard-key"), "the key is in no label and not in settings")
+	# The saved key is used again, shown only by its last four characters.
+	menu._activate(Form.CARD + ids.find("deepseek"))
+	check(form.field == "model" and form.draft.key.is_empty() and shows.call("••••0001 · Saved"), "only the last four characters of a saved key show")
+	menu._activate(Form.SUBMIT)
+	check(form._candidate.key == "sk-clipboard-key-0001" and sent.size() == 3, "an untouched key field keeps the saved key")
+	# A model that rejects the preset's extra fields is asked again without them.
+	form.reply(HTTPRequest.RESULT_SUCCESS, 400, none, PackedByteArray())
+	check(form._plain and form.busy == "test" and sent.size() == 4, "HTTP 400 retries the test with the bare request")
+	form.reply(HTTPRequest.RESULT_SUCCESS, 400, none, PackedByteArray())
+	check(form.status == "HTTP 400" and form.busy.is_empty(), "a second 400 is reported")
+	menu._activate(Form.SUBMIT)
+	form.reply(HTTPRequest.RESULT_SUCCESS, 404, none, JSON.stringify({"error": {"message": "model \"x\" not found\nsk-clipboard-key-0001"}}).to_utf8_buffer())
+	check(form.status == "HTTP 404 · model \"x\" not found …", "other failures show the status and the service's own words, never the key")
+	menu._activate(Form.SUBMIT); form.reply(HTTPRequest.RESULT_TIMEOUT, 0, none, PackedByteArray())
+	check(form.status == "Timed out", "a service that does not answer in time is named")
+	# A model that thinks is allowed: the test is asked again with room and time for the thinking.
+	var thinking := JSON.stringify({"choices": [{"finish_reason": "length", "message": {"content": "", "reasoning": "Let me think about how to translate this greeting carefully"}}]}).to_utf8_buffer()
+	menu._activate(Form.SUBMIT); form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, thinking)
+	check(form.busy == "test" and form._thinks and form._request == null and shows.call("The model is thinking. Waiting longer…"), "an answer that is only thinking is asked again, saying so")
+	check("\"max_tokens\":%d" % (Protocol.MAX_OUTPUT_TOKENS + Protocol.THINKING_TOKENS) in Protocol.request_body(form._candidate.config, [{"text": "a", "source": "en", "target": "ja"}], [], false, {}, true), "with room for the thinking, even on a paid service")
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, thinking)
+	check(form.status == "The model kept thinking and gave no translation" and form.busy.is_empty(), "only a second answer of thinking alone is reported")
+	menu._activate(Form.SUBMIT); form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, JSON.stringify({"choices": [{"message": {"content": "<think>hm</think>"}}]}).to_utf8_buffer())
+	check(form.busy == "test" and form._thinks, "thinking left in the answer counts too")
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, JSON.stringify({"choices": [{"message": {"content": "Okay, so greeting. </think>
+
+おはようございます。"}}]}).to_utf8_buffer())
+	check(Service.thinks and Service.config.mode == "llm" and "Thinks: suited to whole films" in form.result and page.page == "settings", "a model that thinks is saved, marked as best for whole films")
+	menu._activate(Form.CARD + ids.find("deepseek"))
+	menu._activate(Form.SUBMIT); form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, JSON.stringify({"choices": [{"message": {"content": "I'm sorry, but as an AI language model I cannot help with that request because it may violate the policy sk-clipboard-key-0001 and other things"}}]}).to_utf8_buffer())
+	check(form.status.begins_with("The model did not answer with a translation: I'm sorry, but as an AI") and not form.status.contains("clipboard-key"), "an answer that is no translation is quoted, never the key")
+	menu._activate(Form.SUBMIT); form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, JSON.stringify({"choices": [{"finish_reason": "content_filter", "message": {"content": ""}}]}).to_utf8_buffer())
+	check(form.status == "The model refused to translate", "a refusal is named")
+	menu._activate(Form.SUBMIT); form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, "<html>login</html>".to_utf8_buffer())
+	check(form.status == "The answer is not a chat reply. Check the address", "a page that is no chat reply points at the address")
+	# The list button brings the service's models; picking one fills the field.
+	menu._activate(Form.LIST)
+	check(sent.back() == ["models", "https://api.deepseek.com/models"] and shows.call("Loading…"), "the list button asks for the models")
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, JSON.stringify({"data": [{"id": "b-model"}, {"id": "a-model"}]}).to_utf8_buffer())
+	check(page.page == "models" and menu.rows.size() == 2 and menu.rows[0].title == "a-model", "models are listed in order")
+	var asked := sent.size()
+	menu._choose(menu.rows[0])
+	check(page.page == "form" and form.draft.model == "a-model" and form.field == "model" and sent.size() == asked and Service.config.model == "deepseek-flash", "picking one returns to the form and saves nothing yet")
+	check(menu.navigate_back() and page.page == "settings", "back leaves the form")
+	menu._activate(Form.CARD + ids.find("deepseek"))
+	check(form.draft.model == "a-model", "what was typed is still there on coming back")
+	# Ollama: the computer's IP is all that has to be typed.
+	menu.navigate_back(); menu._activate(Form.CARD + ids.find("ollama"))
+	check(page.title() == "Ollama" and not button(menu, Form.HTTP).is_empty() and button(menu, Form.HTTP).base_color != button(menu, Form.HTTPS).base_color and button(menu, Form.FIELD + 3).is_empty() and form.field == "host", "Ollama asks for an address and a model, no key")
+	check(shows.call("11434") and form.draft.host.is_empty() and form.draft.port.is_empty(), "no made-up address; the usual port shows dimmed")
+	asked = sent.size()
+	menu._activate(Form.SUBMIT)
+	check(sent.size() == asked and form.status == "Enter the domain or IP first", "an empty address is asked for")
+	for character in "192.168.1.9": form._type("append", character)
+	menu._activate(Form.SUBMIT)
+	check(sent.back() == ["models", "http://192.168.1.9:11434/v1/models"] and form.draft.host == "192.168.1.9" and not form.draft.https, "a bare IP is enough: http, Ollama's port and /v1 are filled in")
+	form.reply(HTTPRequest.RESULT_CANT_CONNECT, 0, none, PackedByteArray())
+	check(form.status.begins_with("No answer. Check the IP; Ollama must listen") and Service.config.provider == "deepseek", "a computer that does not answer says what to check")
+	menu._activate(Form.SUBMIT)
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, JSON.stringify({"data": []}).to_utf8_buffer())
+	check(form.status == "No models are installed in Ollama yet" and form.field == "model", "an Ollama without models says so")
+	menu._activate(Form.SUBMIT)
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, JSON.stringify({"data": [{"id": "qwen3:8b"}, {"id": "gemma3:4b"}]}).to_utf8_buffer())
+	check(page.page == "models" and menu.rows[0].title == "gemma3:4b", "its models are offered when none is chosen")
+	menu._choose(menu.rows[1])
+	check(page.page == "form" and sent.back() == ["test", "http://192.168.1.9:11434/v1/chat/completions"] and form.draft.model == "qwen3:8b", "picking one goes straight on to the test")
+	check("\"reasoning_effort\":\"none\"" in Protocol.request_body(form._candidate.config, [{"text": "a", "source": "en", "target": "ja"}], []) and "\"max_tokens\":%d" % Protocol.MAX_OUTPUT_TOKENS in Protocol.request_body(form._candidate.config, [{"text": "a", "source": "en", "target": "ja"}], []), "a model at home is asked not to think and is not held to a few tokens")
+	form._started -= 6000
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, ok)
+	check(Service.config.provider == "ollama" and Service.config.base_url == "http://192.168.1.9:11434/v1" and Service.config.model == "qwen3:8b" and Service.ready(), "Ollama is saved once it answers")
+	check(Service.key.is_empty() and not platform.stored.contains("\"ollama\"") and Service.keys.get("deepseek") == "sk-clipboard-key-0001", "the key of another service is not carried over to this one, and stays its own")
+	check("live captions wait only 4 s" in form.result, "a slow answer warns about live captions")
+	# Each service keeps what it was saved with: one press switches back, the pencil edits.
+	check(not button(menu, Form.EDIT + ids.find("deepseek")).is_empty() and shows.call("Saved · deepseek-flash") and button(menu, Form.EDIT + ids.find("ollama")).is_empty(), "a saved service shows its model and a pencil")
+	asked = sent.size()
+	menu._activate(Form.CARD + ids.find("deepseek"))
+	check(page.page == "settings" and sent.size() == asked and Service.config.provider == "deepseek" and Service.config.model == "deepseek-flash" and Service.key == "sk-clipboard-key-0001" and Service.ready(), "one press brings a saved service back, key and all")
+	check(Service.profiles.ollama.base_url == "http://192.168.1.9:11434/v1" and Service.profiles.ollama.model == "qwen3:8b" and settings.get_value("translation_service", "profiles").ollama.model == "qwen3:8b" and not settings.encode_to_text().contains("clipboard-key"), "the other service is kept in settings, never its key")
+	menu._activate(Form.CARD + ids.find("ollama"))
+	check(Service.config.provider == "ollama" and Service.config.base_url == "http://192.168.1.9:11434/v1" and Service.config.model == "qwen3:8b" and Service.key.is_empty() and Service.ready(), "and so does Ollama, with its own address")
+	var reloaded := ConfigFile.new(); Service.save(reloaded)
+	Service.load_settings(reloaded, platform)
+	check(Service.config.provider == "ollama" and Service.profiles.deepseek.model == "deepseek-flash" and Service.keys.get("deepseek") == "sk-clipboard-key-0001", "both come back after a restart")
+	check(Service.read_keys("sk-old-single-key", "openai") == {"openai": "sk-old-single-key"} and Service.read_keys("{\"keys\": {\"gemini\": \" g-key-123 \", \"nope\": \"x\", \"openai\": 5}}", "openai") == {"gemini": "g-key-123"}, "one key from before belongs to the service in use; a map is read by service")
+	menu._activate(Form.CARD + ids.find("ollama"))
+	form.draft.model = ""; menu._activate(Form.SUBMIT)
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, JSON.stringify({"data": [{"id": "qwen3:8b"}]}).to_utf8_buffer())
+	check(form.busy == "test" and form.draft.model == "qwen3:8b" and page.page == "form", "a single model is taken without asking")
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, ok)
+	# What gets typed for an address is put right.
+	menu._activate(Form.CARD + ids.find("ollama"))
+	form.draft.host = "localhost"; form.draft.scheme_set = false; menu._activate(Form.SUBMIT)
+	form.reply(HTTPRequest.RESULT_CANT_CONNECT, 0, none, PackedByteArray())
+	check(form.status == "localhost is this headset. Enter the computer's IP", "localhost on a headset is the headset")
+	form.draft.host = "https://my.example.com:8443/ollama/v1"; form.draft.port = ""; form.draft.scheme_set = false
+	menu._activate(Form.FIELD + 2)
+	check(form.draft.https and form.draft.host == "my.example.com/ollama/v1" and form.draft.port == "8443" and form.field == "model", "a whole address typed for the host is split into its parts")
+	form.draft.host = "192.168.1.9：11434/api/chat"; form.draft.port = ""; form.draft.scheme_set = false
+	check(form._tidy() and not form.draft.https and form.draft.host == "192.168.1.9" and form.draft.port.is_empty() and form._base() == "http://192.168.1.9:11434/v1", "a full-width colon and Ollama's own path are put right")
+	menu._activate(Form.HTTPS)
+	check(form.draft.https and form._base() == "https://192.168.1.9/v1" and shows.call("443"), "http | https is a choice, and the blank port follows it")
+	form.draft.host = "ftp://x"; menu._activate(Form.SUBMIT)
+	check(form.status == "Invalid address" and form.field == "host", "what is no address is refused, not dropped in silence")
+	check(Protocol.merge_config({}, {"provider": "ollama", "base_url": "192.168.1.7"}).base_url == "http://192.168.1.7:11434/v1" and Protocol.merge_config({}, {"provider": "custom", "base_url": "192.168.1.7:1234"}).base_url == "http://192.168.1.7:1234/v1", "a file or a stored setting with a bare IP is completed the same way")
+	# Phone page: this service's fields, never the stored key.
+	menu.navigate_back(); menu._activate(Form.EDIT + ids.find("deepseek"))
+	check(page.page == "form" and page.title() == "DeepSeek", "the pencil opens a saved service's form")
+	form.draft.key = "sk-clipboard-key-0001"; form.draft.model = "deepseek-flash"
+	menu._activate(Form.SUBMIT); form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, ok)
+	menu._activate(Form.CARD + ids.find("deepseek"))
+	menu._activate(Form.PHONE)
+	check(form.waiting() and shows.call("192.168.1.5:8791/ab2c") and button(menu, Form.PHONE).base_color == menu.ACCENT, "the address to type is on the page")
+	var fields: Array = platform.form.fields
+	check(fields.any(func(f): return f.id == "api_key" and f.type == "password" and not f.has("value")) and not fields.any(func(f): return f.id == "base_url"), "the form never carries the stored key")
+	check(not JSON.stringify(platform.form).contains("clipboard-key"), "nor anywhere else in it")
+	platform.answer = {"state": "received", "values": {"model": "deepseek-pro", "api_key": "sk-from-phone-9999"}}
+	form._next_poll = 0; page.tick()
+	check(not form.waiting() and form.busy == "test" and form.draft.model == "deepseek-pro", "what was typed on the phone goes straight to the test")
+	form.reply(HTTPRequest.RESULT_SUCCESS, 200, none, ok)
+	check(platform.stored == "sk-from-phone-9999" and Service.config.model == "deepseek-pro" and page.page == "settings", "and is saved once it passes")
+	menu._activate(Form.CARD + ids.find("deepseek")); menu._activate(Form.PHONE)
+	platform.answer = {"state": "stopped"}
+	form._next_poll = 0; page.tick()
+	check(form.status == "The page has closed", "an expired page says so")
+	platform.answer = {"state": "waiting"}
+	menu.navigate_back()
+	# Microsoft is one press; the viewer's own service stays set up.
+	menu._activate(Form.CARD)
+	check(Service.config.mode == "microsoft" and Service.config.provider == "deepseek" and platform.stored == "sk-from-phone-9999" and button(menu, Form.CARD).base_color == menu.SELECTED, "Microsoft takes over with one press")
+	check(button(menu, Form.OPTIONS).is_empty() and not button(menu, Form.IMPORT).is_empty() and not button(menu, Form.LOG).is_empty() and not shows.call("Variety") and not shows.call("General use"), "Microsoft takes no style: no options, and no style named, while it translates")
+	asked = sent.size()
+	menu._activate(Form.CARD + ids.find("deepseek"))
+	check(Service.config.mode == "llm" and Service.config.model == "deepseek-pro" and sent.size() == asked and page.page == "settings", "and the saved service comes back with one press")
+	# A set-up that is not finished says so instead of quietly using Microsoft.
+	Service.config.model = ""; menu.refresh()
+	check(shows.call("Not finished: subtitles go to Microsoft") and Service.missing() == "model" and not Service.ready(), "an unfinished service is marked on its card")
+	menu.navigate_back()
+	check("Not finished" in button(menu, page.home.SERVICE).node.get_child(0).text, "and on the tool's own page")
+	Service.config.model = "deepseek-pro"
+	menu._activate(home.SERVICE)
+	# Options: what applies to any service.
+	check(not button(menu, Form.OPTIONS).is_empty() and shows.call("Options · General use"), "the viewer's own model has its options, named by the style")
+	menu._activate(Form.OPTIONS)
+	check(page.page == "options" and menu.rows[0].key == "translation_style" and not row(menu, "translation_field", "film_model").is_empty(), "options hold the style, the whole-film model and the connection")
 	menu._on_choice_changed("translation_proxy", "playback")
 	menu._on_choice_changed("translation_style", "custom")
 	check(Service.config.proxy == "playback" and not row(menu, "translation_field", "style_custom").is_empty(), "custom style opens its note")
-	menu._on_choice_changed("translation_provider", "deepseek")
-	check(Service.config.base_url == "https://api.deepseek.com" and Service.config.model == "deepseek-flash", "a preset brings its address and model")
 	check(not menu.translation_settings.choose("depth_backend", "cpu"), "other settings are not ours")
-	# Phone form.
-	menu._choose(row(menu, "translation_action", "phone"))
-	var phone := row(menu, "translation_action", "phone")
-	check(phone.detail.contains("192.168.1.5:8791/ab2c") and phone.selected, "the address to type is on the row")
-	var fields: Array = platform.form.fields
-	check(fields.any(func(f): return f.id == "api_key" and f.type == "password" and not f.has("value")), "the form never carries the stored key")
-	check(not JSON.stringify(platform.form).contains("clipboard-key"), "nor anywhere else in it")
-	platform.answer = {"state": "received", "values": {"provider": "openai", "base_url": "https://api.deepseek.com", "model": "deepseek-flash", "api_key": "sk-from-phone-9999", "style_custom": "Keep names."}}
-	page._next_poll = 0; page.tick()
-	check(Service.config.provider == "openai" and Service.config.base_url == "https://api.openai.com/v1" and Service.config.model == "gpt-6-luna", "a new service with untouched fields takes its own address and model")
-	check(platform.stored == "sk-from-phone-9999" and Service.config.style_custom == "Keep names." and page.notice == "Saved from the phone", "phone values are applied once")
-	check(row(menu, "translation_action", "phone").selected == false, "the form row is idle again")
-	menu._choose(row(menu, "translation_action", "phone"))
-	platform.answer = {"state": "stopped"}
-	page._next_poll = 0; page.tick()
-	check(page.notice == "The page has closed", "an expired page says so")
-	# Model list and test replies.
-	page._pending = "models"
-	page._reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify({"data": [{"id": "b-model"}, {"id": "a-model"}]}).to_utf8_buffer())
-	check(page.page == "models" and menu.rows.size() == 2 and menu.rows[0].title == "a-model", "models are listed in order")
-	menu._choose(menu.rows[0])
-	check(page.page == "settings" and Service.config.model == "a-model", "picking one returns to the page")
-	page._pending = "test"
-	page._reply(HTTPRequest.RESULT_SUCCESS, 401, PackedStringArray(), PackedByteArray())
-	check(page.notice == "Key rejected", "a rejected key is named")
-	page._pending = "test"
-	page._reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify({"choices": [{"message": {"content": "おはようございます。"}}]}).to_utf8_buffer())
-	check(page.notice == "Working", "a translated line passes the test")
-	page._pending = "test"
-	page._reply(HTTPRequest.RESULT_SUCCESS, 500, PackedStringArray(), PackedByteArray())
-	check(page.notice == "HTTP 500", "other failures show the status")
-	# A model that rejects the preset's extra fields is asked again without them.
-	Service.plain = false; page._pending = "test"
-	page._reply(HTTPRequest.RESULT_SUCCESS, 400, PackedStringArray(), PackedByteArray())
-	check(Service.plain and page._pending == "test", "HTTP 400 retries the test with the bare request")
-	page._reply(HTTPRequest.RESULT_SUCCESS, 400, PackedStringArray(), PackedByteArray())
-	check(page.notice == "HTTP 400" and page._pending.is_empty(), "a second 400 is reported")
-	menu._on_choice_changed("translation_provider", "deepseek")
-	menu._on_choice_changed("translation_provider", "openai")
-	check(not Service.plain, "another service starts with its tuned request again")
+	check(menu.navigate_back() and page.page == "settings", "back leaves the options")
 	# Settings file: steps, a sample written by the headset, mistakes named.
 	var folder := OS.get_user_data_dir().path_join("translation_file_test")
 	DirAccess.make_dir_recursive_absolute(folder)
 	var file_path := folder.path_join("thru3d-translation.json")
 	DirAccess.remove_absolute(file_path)
 	page.file_folders = [folder]
-	menu._choose(row(menu, "translation_action", "file_page"))
+	menu._activate(Form.IMPORT)
 	check(page.page == "file" and row(menu, "translation_action", "file").detail == "File not found" and row(menu, "translation_action", "file_delete").is_empty(), "the file page opens with nothing found")
 	menu._choose(row(menu, "translation_action", "file"))
 	check(page.notice.begins_with("File not found"), "importing nothing says where to put the file")
@@ -296,9 +443,12 @@ func _run() -> void:
 	check(Service.keep_text, "the log keeps lines unless told not to")
 	Service.count("OpenAI · a-model", 3, 800, "", 120, 30, true)
 	Service.count("OpenAI · a-model", 0, 0, "refused")
+	Service.count("OpenAI · a-model", 0, 0, "thinking", 700, 8000, true)
+	Service.count("Ollama · thinker", 0, 0, "thinking", 600, 1200, true)
 	Service.record({"use": "film", "service": "Bing", "chain": "OpenAI · a-model", "lines": 2, "ms": 900, "result": "refused", "context": 4, "pairs": [{"source": "原文一", "text": "译文一"}, {"source": "原文二", "text": "译文二"}]})
-	menu._choose(row(menu, "translation_action", "log"))
-	check(page.page == "log" and menu.rows[0].title == "OpenAI · a-model" and menu.rows[0].detail.contains("2 requests") and menu.rows[0].detail.contains("Refused 1") and menu.rows[0].detail.contains("120 + 30"), "totals by service")
+	menu._activate(Form.LOG)
+	check(page.page == "log" and menu.rows[0].title == "OpenAI · a-model" and menu.rows[0].detail.contains("3 requests") and menu.rows[0].detail.contains("median 800 ms") and menu.rows[0].detail.contains("Refused 1") and menu.rows[0].detail.contains("Thinking only 1") and menu.rows[0].detail.contains("Input 820 · output 8030 tokens"), "totals by service")
+	check(menu.rows[1].title == "Ollama · thinker" and menu.rows[1].detail.contains("median — · slowest tenth —") and not menu.rows[1].detail.contains("0 ms"), "no answer worked: no time, not 0 ms")
 	var entry := row(menu, "translation_log", 0)
 	check(entry.title.contains("Whole film") and entry.detail.contains("OpenAI · a-model → Refused") and entry.detail.contains("4 lines of context"), "a handed-on batch shows who refused")
 	var before := menu.rows.size()
@@ -321,19 +471,37 @@ func _run() -> void:
 	check(Service.stats.engines.is_empty() and Service.log.size() == 1, "the second clears totals, not the log")
 	# Back: log → settings → cards; leaving the section closes the form.
 	check(menu.navigate_back() and page.page == "settings" and page.opened, "back leaves the log first")
-	menu._choose(row(menu, "translation_action", "phone"))
+	menu._activate(Form.CARD + ids.find(Service.config.provider)); menu._activate(Form.PHONE)
 	var stops := platform.stops
-	check(menu.navigate_back() and page.opened and page.page == "home" and "OpenAI" in button(menu, page.home.SERVICE).node.get_child(0).text, "back returns home, which names the service in use")
-	check(menu.navigate_back() and not page.opened and platform.stops == stops + 1 and menu.rows.is_empty(), "back closes the page and the phone form")
+	check(menu.navigate_back() and page.page == "settings" and platform.stops == stops + 1 and not form.waiting(), "leaving the form closes the phone page")
+	check(menu.navigate_back() and page.opened and page.page == "home" and Form.label(Service.config.provider) in button(menu, page.home.SERVICE).node.get_child(0).text, "back returns home, which names the service in use")
+	check(menu.navigate_back() and not page.opened and menu.rows.is_empty() and form.drafts.is_empty(), "back closes the page and forgets what was typed")
 	menu._activate(card); menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
 	check(not page.opened, "another section closes it too")
 	# The listening panel offers the style only while the viewer's model is in use.
 	var state := {"listening_available": true, "listening_enabled": true, "listening_target": "zh-Hans", "listening_source": "ja"}
 	var style := Listening.rows(state).filter(func(r): return r.get("field", {}).get("key") == "translation_style")
 	check(style.size() == 1 and style[0].field.value == Service.config.style, "the listening panel has the style row")
+	var engine := func() -> Dictionary:
+		var found := Listening.rows(state).filter(func(r): return r.get("field", {}).get("key") == "translation_engine")
+		return found[0].field if found.size() == 1 else {}
+	var used := str(Service.config.provider)
+	check(engine.call().value == used and engine.call().choices[0].value == "microsoft" and engine.call().choices.any(func(c): return c.value == used and str(c.label).contains(str(Service.config.model))), "the listening panel names the service and model that translate")
+	check(engine.call().choices.any(func(c): return c.value == "ollama" and c.label == "Ollama · qwen3:8b"), "and offers the other saved services")
+	check(Service.choose("microsoft") and engine.call().value == "microsoft" and Listening.rows(state).filter(func(r): return r.get("field", {}).get("key") == "translation_style").is_empty(), "with Microsoft it says so, and there is no style")
+	check(Service.choose("ollama") and Service.config.provider == "ollama" and Service.ready() and not Listening.rows(state).filter(func(r): return r.get("field", {}).get("key") == "translation_style").is_empty(), "switching there to a saved model brings the style back")
+	check(not Service.choose("openai") and Service.config.provider == "ollama", "a service never set up is not switched to")
+	state.listening_target = ""
+	check(engine.call().is_empty(), "without translation there is no service row")
+	state.listening_target = "zh-Hans"
 	Service.apply({"mode": "microsoft"})
 	check(Listening.rows(state).filter(func(r): return r.get("field", {}).get("key") == "translation_style").is_empty(), "not with Microsoft")
-	check(not JSON.stringify(Service.diagnostics()).contains("from-phone"), "diagnostics carry no key")
+	check(not JSON.stringify(Service.diagnostics()).contains("from-phone") and not JSON.stringify(Service.diagnostics()).contains("file-key"), "diagnostics carry no key")
+	# The address Ollama used to start from was an example: it is not kept as the viewer's own.
+	var example := ConfigFile.new()
+	for field in ["mode", "provider", "base_url", "model"]: example.set_value(Service.SECTION, field, {"mode": "llm", "provider": "ollama", "base_url": "http://192.168.1.2:11434/v1", "model": ""}[field])
+	Service.load_settings(example, platform)
+	check(Service.config.provider == "ollama" and Service.config.base_url.is_empty() and Service.missing() == "address", "the old example address is cleared")
 	# Chinese viewers start on DeepSeek; a Gemini preset that never had a key was not a choice.
 	var untouched := ConfigFile.new()
 	var old := ConfigFile.new()

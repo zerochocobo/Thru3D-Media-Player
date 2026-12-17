@@ -20,6 +20,9 @@ const JOINT_HOLD_SECONDS := 0.25
 ## not a second click (Space Pro 14% of pinches re-pressed within 300 ms, PICO 4 Pro 1%):
 ## the fingers must open again before the next press.
 const REPRESS_SECONDS := 0.25
+## A tool may accept a fast second joint pinch in its work area, only
+## after the fingertips clearly separated for two consecutive samples.
+const WIDE_OPEN_RATIO := 0.50
 ## MRTK3 StabilizedRay half-life, in metres of sample movement rather than seconds.
 const RAY_HALF_LIFE := 0.01
 var source := "none"
@@ -31,6 +34,9 @@ var _confirmed := 0
 var _lost := 0.0
 var _menu_down := false
 var _since_release := INF
+## Optional work-area check on the filtered ray. Menus keep the full debounce.
+var allow_quick_pinch: Callable
+var _wide_samples := 0
 ## Set while a re-close right after a release is held back until the fingers open again.
 var absorbing := false
 ## PICO: the runtime's pinch_ext/value with PICO's own thresholds (its OpenXR pack presses above 0.8
@@ -269,6 +275,7 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 	if next_source == "hand" and ((native and not input.get("pinched") is bool) or (not native and not is_finite(ratio))): next_ray = null
 	if next_source == "hand" and next_provider == "hand_profile" and runtime_trusted: _audit_runtime(input, delta)
 	var changed := next_source != source or next_provider != provider
+	if changed or next_ray == null: _wide_samples = 0
 	if not native and next_source == "hand" and not changed and ray != null and next_ray == null:
 		_lost += clampf(delta, 0, 0.1)
 		if _lost < JOINT_HOLD_SECONDS:
@@ -308,7 +315,13 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 		return event
 	# Reacquisition while pinching cannot activate anything. First open, then pinch.
 	var opening := ratio > RELEASE_RATIO
-	if armed and not down and ratio <= PRESS_RATIO and _since_release < REPRESS_SECONDS: absorbing = true
+	if ratio >= WIDE_OPEN_RATIO:
+		_wide_samples = mini(_wide_samples + 1, CONFIRM_SAMPLES)
+	elif _wide_samples < CONFIRM_SAMPLES:
+		_wide_samples = 0
+	if armed and not down and not absorbing and ratio <= PRESS_RATIO and _since_release < REPRESS_SECONDS:
+		absorbing = _wide_samples < CONFIRM_SAMPLES or not allow_quick_pinch.is_valid() or not allow_quick_pinch.call(ray)
+		if absorbing: _wide_samples = 0
 	elif absorbing and opening: absorbing = false
 	var closing := ratio <= PRESS_RATIO and not absorbing
 	if (not armed and opening) or (armed and not down and closing) or (down and opening):
@@ -323,6 +336,7 @@ func update(input: Dictionary, delta: float) -> Dictionary:
 				_since_release = 0.0
 			else:
 				down = true
+				_wide_samples = 0
 				event.pressed = true
 	else:
 		_confirmed = 0

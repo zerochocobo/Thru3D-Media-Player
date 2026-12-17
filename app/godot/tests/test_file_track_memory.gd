@@ -37,7 +37,7 @@ class Host extends RefCounted:
 	func set_mpv_subtitle(id: int, track: int) -> bool:
 		calls.append(["subtitle", id, track]); return subtitle_ok
 	func revise_mpv_video(id: int, _stereo: bool, _alpha: bool, _profile: String, _position: int,
-		_depth: bool = false, _top_bottom: bool = false, _exact: bool = false) -> int:
+		_depth: bool = false, _top_bottom: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int:
 		serial += 1; calls.append(["revise", id, serial]); return serial
 
 class Interrupted extends "res://scripts/file_track_memory.gd":

@@ -255,6 +255,7 @@ const VR_ORIENTATION_GROUP := 655
 const VR_LOCK_GROUP := 656
 const SCREEN_ROW := 0.09
 var _expanded_screen_group := SCREEN_PLACEMENT_GROUP # 0 keeps all groups closed.
+var trim_panel := preload("res://scripts/video_trim_panel.gd").new(self)
 var _group_headers: Array[int] = []
 const CINEMA_SEAT := 9101
 const CINEMA_PICTURE_SIZE := 9108
@@ -786,6 +787,8 @@ func navigate_back() -> bool:
 		disc_titles.reset(); refresh()
 	elif bookmarks.opened:
 		bookmarks.reset(); refresh()
+	elif _adjustment == "screen" and trim_panel.editing():
+		choices.reset(); trim_panel.cancel(); refresh()
 	elif not _adjustment.is_empty():
 		_finish_adjustment(); _adjustment = ""; refresh()
 	elif _subtitle_open and _subtitle_detail == "search" and search_panel.back():
@@ -813,6 +816,7 @@ func navigate_back() -> bool:
 	return true
 
 func dismiss() -> void:
+	trim_panel.cancel()
 	search_panel.close()
 	_danmaku_open = false
 	if clone_panel.opened: clone_panel.close()
@@ -838,6 +842,7 @@ func dismiss() -> void:
 	super.dismiss()
 
 func _reset_navigation() -> void:
+	trim_panel.cancel()
 	search_panel.close()
 	_danmaku_open = false
 	_pip_open = false
@@ -2468,7 +2473,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 			expanded_library.dismiss()
 	if not _track_drag.is_empty(): return true
 	var held_by: String = choices.capture.get("hand", "")
-	if not held_by.is_empty() and held_by != hand and choices.capture.get("item", {}).get("key", "") in HOLD_SUBTITLE_KEYS:
+	if not held_by.is_empty() and held_by != hand and _clearing_slider(choices.capture.get("item", {})):
 		# The other hand's trigger brings the menu back for the rest of this hold.
 		_adjust_keep_menu = true; _sync_adjust_clear()
 	# A visible group header is navigation. Let it switch groups and dismiss the list in one press.
@@ -2477,7 +2482,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 		var item: Dictionary = choices.capture.get("item", {}) if choices.capture.get("hand", "") == hand and held_by.is_empty() else {}
 		if item.get("kind", "") == "choose" and item.get("key", "") in HOLD_CHOICE_KEYS and tracked and ray_hit(origin, direction).get("enabled", false):
 			_begin_choice_hold(hand, str(item.key), int(choices.capture.target), false)
-		elif item.get("kind", "") == "slider" and item.get("key", "") in HOLD_SUBTITLE_KEYS:
+		elif _clearing_slider(item):
 			_adjust_pressed_ms = Time.get_ticks_msec(); _adjust_seen_ms = _adjust_pressed_ms; _adjust_keep_menu = false
 		return true
 	if not bookmarks.capture.is_empty(): return true
@@ -3319,7 +3324,7 @@ func _settings_key() -> String:
 		_state.get("screen_edit_locked", false), _state.get("screen_default_locked", false), _state.get("screen_cinema", false), _state.get("screen_scene_locked", false), _state.get("screen_scene_curve", true), _state.get("cinema_lights", "auto"),
 		_state.get("grip_rotation", false),
 		_state.get("cottage_film_limits", {}), _state.get("cabin_distance_range", Vector3.ZERO), _state.get("screen_scene_free", false), _state.get("screen_scene_picture", true), _state.get("screen_curve_modes_available", false), _state.get("screen_curve_mode", "horizontal"),
-		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false),
+		_state.get("video_aspect_preset", "original"), _state.get("video_aspect_locked", false), _state.get("depth_requested", false), trim_panel.key(),
 		_state.get("error", ""), _state.get("error_report", {}), _state.get("usb_takeover_offer", false), _state.get("usb_reconnect_offer", false), _state.get("diagnostic_upload", {}), _alpha_expanded, _depth_expanded,
 		_state.get("picture_quality", false), _state.get("picture_quality_available", false), _state.get("picture_quality_supported", false),
 		_state.get("picture_quality_blocker", ""), _state.get("picture_upscale", 0), _state.get("picture_upscale_blocker", ""), _state.get("picture_denoise", 0), _state.get("picture_upscale_available", true),
@@ -3379,8 +3384,10 @@ func _setting_choices(operation: String) -> Dictionary:
 func _ready() -> void:
 	super()
 	choices.changed.connect(func(key, value):
+		if key in ["trim_x","trim_y"]: return
 		if not clone_panel.sample.choose(key, value): setting_requested.emit(key, value))
-	choices.previewed.connect(func(key, value): adjustment_requested.emit(key, value))
+	choices.previewed.connect(func(key, value):
+		if not trim_panel.preview(key, value): adjustment_requested.emit(key, value))
 
 func _seek_bar(y: float) -> void:
 	_button(SEEK, "", Vector2(0, y), Vector2(BAR_SEEK + 0.06, 0.05), _can_seek())
@@ -3511,6 +3518,7 @@ func _activate(target: int) -> void:
 	_consume_sample_control(target)
 	if screen_lock_ui.blocked(target): return
 	if space_lock_ui.blocked(target): return
+	if trim_panel.activate(target): return
 	if section == 0 and _subtitle_open and target == SUBTITLE_CACHE_DELETE:
 		setting_requested.emit("listening_cache_delete", true); refresh(); return
 	if section == 0 and _subtitle_open and target in [SUBTITLE_GENERATE, SUBTITLE_TASK_CANCEL, SUBTITLE_TASKS]:
@@ -3639,6 +3647,7 @@ func _activate(target: int) -> void:
 	if target >= EYE_BUFFER_NOTE and target < EYE_BUFFER_NOTE + 1000: return
 	bookmarks.reset()
 	if _settings_popup() and _settings_open() and (target in [11, SETTINGS_CLOSE, MODE, DiscPanel.BUTTON] or _bar_target(target)):
+		trim_panel.cancel()
 		# The bar under the popup: its settings button and close fold settings away; other
 		# controls fold it away and act, like the subtitle and video mode popups.
 		_finish_adjustment()
@@ -3652,6 +3661,7 @@ func _activate(target: int) -> void:
 		if target in [11, SETTINGS_CLOSE]:
 			return
 	if target in [11, 12, PLAYBACK_SETTINGS, SCREEN_SETTINGS]:
+		trim_panel.cancel()
 		_failure_open = false
 		_error_details_open = false
 		_finish_adjustment()
@@ -4125,6 +4135,10 @@ var _choice_hold: Dictionary = {}
 func _clears_menu(key: String) -> bool:
 	return Grade.DEFAULTS.has(key) or key in [DepthPosition.KEY, DepthForeground.KEY] or key in ADJUST_CLEAR_KEYS or key in Surface.ImmersiveAdjustments.KEYS
 
+func _clearing_slider(item: Dictionary) -> bool:
+	return (item.get("kind", "") == "slider" and item.key in HOLD_SUBTITLE_KEYS) \
+		or (item.get("kind", "") == "range_slider" and item.key in ["trim_x","trim_y"])
+
 func _grade_preset_target(target: int) -> bool:
 	return target >= GRADE_PRESET_BASE and target < GRADE_PRESET_BASE + Grade.PRESETS.size()
 
@@ -4156,11 +4170,11 @@ func _menu_hold() -> Dictionary:
 		if row.is_empty() or not _clears_menu(str(row.key)) or not is_instance_valid(row.button.node): return {}
 		return {"hand": _adjust_hand, "keep": [row.button.node, row.heading, row.label, row.track, row.fill, row.knob]}
 	var slider: Dictionary = choices.capture.get("item", {})
-	if slider.get("kind", "") == "slider" and slider.get("key", "") in HOLD_SUBTITLE_KEYS:
+	if _clearing_slider(slider):
 		# Its rail, fill, knob and value ride on the slider's own button, found again after a redraw.
 		for button in _buttons:
 			var item: Dictionary = choices.targets.get(int(button.target), {})
-			if item.get("kind", "") == "slider" and item.get("key", "") == slider.key: return {"hand": str(choices.capture.hand), "keep": [button.node]}
+			if item.get("kind", "") == slider.kind and item.get("key", "") == slider.key: return {"hand": str(choices.capture.hand), "keep": [button.node]}
 		return {}
 	if not _choice_hold.get("applied", false): return {}
 	var keep: Array = []
@@ -4245,6 +4259,9 @@ func _slider_tick(target: int, value: float, label: String, y: float) -> void:
 
 func _draw_screen_settings() -> void:
 	_settings_drawn = _settings_key()
+	if trim_panel.editing():
+		trim_panel.draw()
+		return
 	if not _state.get("has_video", false):
 		var top := _settings_frame(0.24)
 		_draw_settings_tabs(top - 0.055)
@@ -4308,12 +4325,12 @@ func _flat_screen_groups() -> Dictionary:
 		groups[SCREEN_PLACEMENT_GROUP] = {"title": "Position & size", "icon": "expand", "preview": ["Screen distance", "Screen size"],
 			"height": 2 * SCREEN_ROW, "draw": _draw_bounded_placement.bind(limits)}
 
-	var curve := free_screen or (fixed and bool(_state.get("screen_scene_curve", true)))
+	var curve := free_screen or bool(_state.get("screen_scene_curve", true))
 	var modes := free_screen and not upright and bool(_state.get("screen_curve_modes_available", false))
 	var ratio := "Per-eye ratio" if _state.get("stereo", false) or _state.get("depth_requested", false) else "Video ratio"
 	groups[SCREEN_SHAPE_GROUP] = {"title": "Ratio & curve" if curve else ratio, "icon": "aspect",
 		"preview": [ratio, "Curve mode" if modes else "Screen curve"] if curve else ["Ratio adjustment"],
-		"height": (2 + int(curve) + int(modes)) * SCREEN_ROW + 0.01, "draw": _draw_screen_shape.bind(curve, modes)}
+		"height": (2 + int(curve) + int(modes) + int(not trim_panel.state().is_empty())) * SCREEN_ROW + 0.01, "draw": _draw_screen_shape.bind(curve, modes)}
 
 	var rotate := not fixed and not upright
 	var wrist: bool = rotate and (not free_screen or not _state.get("portrait_requested", false)) and _cast_allowed("screen_rotation")
@@ -4375,6 +4392,9 @@ func _draw_screen_placement(y: float, cinema: bool, spatial_fov: bool) -> void:
 func _draw_screen_shape(y: float, curve: bool, modes: bool) -> void:
 	_draw_video_aspect(y)
 	y -= 0.10 + SCREEN_ROW
+	if not trim_panel.state().is_empty():
+		trim_panel.row(y)
+		y -= SCREEN_ROW
 	if modes:
 		_draw_curve_mode(y)
 		y -= SCREEN_ROW

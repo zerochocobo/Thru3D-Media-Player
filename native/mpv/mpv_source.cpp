@@ -367,6 +367,8 @@ struct Source final {
     // MV-HEVC probe (render thread): views per decoder image once known, and the pair drawing.
     int probe_views = 0; int64_t probe_draw_us = 0; uint64_t probe_draws = 0;
     quest::MvhevcViews probe_view_draw;
+    // FFmpeg patch 0002 parses this stream's Profile 20 RPUs for the view draw (set from its log line).
+    std::atomic<bool> dolby_views{false}; bool dolby_views_missing = false;
     std::atomic<uint64_t> probe_joined_frames{0};
     bool hardware_remembered_abandoned = false; // create(): this open starts in software
     std::atomic<bool> multiview{false}; // this file's video went to the two-view hardware decoder
@@ -470,6 +472,8 @@ struct Source final {
 #endif
     int64_t pending_seek_ms = -1;
     bool pending_seek_exact = true; // commands_mutex; coalesced with the target
+    bool pending_seek_forward = false; // commands_mutex; a speed-mode skip forward (see forward_keyframe_seek)
+    std::atomic<uint64_t> forward_keyframe_seeks{0};
     std::atomic<bool> last_seek_exact{true};
     std::vector<int64_t> audio_track_ids; // commands_mutex; from actual MPV track-list
     int desired_audio_id = -1; double desired_volume = 100; bool desired_mute = false, audio_dirty = false;
@@ -1268,6 +1272,9 @@ struct Source final {
             mpv_get_property(core, "cache-secs", MPV_FORMAT_DOUBLE, &ordinary_cache_seconds);
             mpv_get_property(core, "demuxer-readahead-secs", MPV_FORMAT_DOUBLE, &ordinary_readahead_seconds);
             auto format_deadline = std::chrono::steady_clock::time_point::max();
+            auto format_limit = std::chrono::steady_clock::time_point::max();
+            quest::LeadingAudioWait leading_audio;
+            bool leading_audio_noted = false;
             quest::NetworkSeekPattern network_seeks;
             quest::SeekFrameRetry seek_retry;
             auto next_snapshot = std::chrono::steady_clock::now();
@@ -1281,6 +1288,7 @@ struct Source final {
                 control_call.enter("commands", startup_us());
                 configure_color_conversion(core);
                 bool set_play = false, play = false, set_audio = false, muted = false, set_subtitle = false, seek_exact = true, set_speed = false;
+                bool seek_forward = false;
                 double speed = 1.0, subtitle_delay = 0.0;
                 bool set_listening_cache = false; double listening_cache = 0.0;
                 bool set_read_hold = false, read_hold = false;
@@ -1308,7 +1316,7 @@ struct Source final {
 #ifndef NDEBUG
                         set_step = debug_step_pending; debug_step_pending = false;
 #endif
-                        seek = pending_seek_ms; seek_exact = pending_seek_exact; pending_seek_ms = -1;
+                        seek = pending_seek_ms; seek_exact = pending_seek_exact; seek_forward = pending_seek_forward; pending_seek_ms = -1;
                         set_audio = audio_dirty; audio_dirty = false;
                         set_whisper = whisper_dirty; whisper_dirty = false;
                         requested_whisper = desired_whisper; requested_whisper_serial = whisper_request;
@@ -1431,6 +1439,7 @@ struct Source final {
                                 last_epoch.load(), seek_render_failure_floor.load(), startup_us())) {
                             seek = retry.position_ms;
                             seek_exact = retry.exact;
+                            seek_forward = false;
                             epoch_floor.store(retry.floor + 1);
                             seek_render_retries.fetch_add(1);
                         }
@@ -1439,6 +1448,16 @@ struct Source final {
                         seek_retry_floor.store(seek_retry.floor);
                     }
                     if (seek >= 0) {
+                        // A relative seek queued in MPV adds to one still waiting there; only
+                        // issue one once MPV has taken the previous seek (MPV_EVENT_SEEK). Discs
+                        // and paired MVC/FS3D views keep their own seek handling.
+                        quest::KeyframeSeek keyframe{false, seek / 1000.0};
+                        if (seek_forward && !seek_exact && !awaiting_seek_event && !iso_input && !software_layer) {
+                            double clock = 0.0, duration = 0.0;
+                            const bool clock_known = mpv_get_property(core, "time-pos", MPV_FORMAT_DOUBLE, &clock) >= 0 && std::isfinite(clock);
+                            const bool duration_known = mpv_get_property(core, "duration", MPV_FORMAT_DOUBLE, &duration) >= 0 && std::isfinite(duration);
+                            keyframe = quest::forward_keyframe_seek(seek, clock_known, clock, duration_known, duration);
+                        }
                         // Start a fresh observation window after the jump. The discontinuity
                         // is separate from alternating audio/video reads within a window.
                         network_seeks = quest::NetworkSeekPattern{};
@@ -1446,12 +1465,15 @@ struct Source final {
                         __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Seek %s %lld ms; epoch=%llu floor=%llu mode=%s",
                             retry_seek ? "retry after missing hardware frame" : "request",
                             static_cast<long long>(seek), static_cast<unsigned long long>(last_epoch.load()),
-                            static_cast<unsigned long long>(epoch_floor.load()), seek_exact ? "exact" : "speed");
+                            static_cast<unsigned long long>(epoch_floor.load()),
+                            seek_exact ? "exact" : (keyframe.relative ? "speed forward" : "speed"));
                         seeks_started.fetch_add(1);
                         last_seek_exact.store(seek_exact);
-                        const auto seconds = std::to_string(seek / 1000.0);
-                        const char* command[] = {"seek", seconds.c_str(), seek_exact ? "absolute+exact" : "absolute+keyframes", nullptr};
+                        const auto seconds = std::to_string(keyframe.relative ? keyframe.seconds : seek / 1000.0);
+                        const char* command[] = {"seek", seconds.c_str(),
+                            seek_exact ? "absolute+exact" : (keyframe.relative ? "relative+keyframes" : "absolute+keyframes"), nullptr};
                         checked(mpv_command(core, command), "MPV source seek");
+                        if (keyframe.relative) forward_keyframe_seeks.fetch_add(1);
                         seeks_completed.fetch_add(1);
                     }
                 }
@@ -1507,6 +1529,8 @@ struct Source final {
                         software_decoder = true;
                     if (std::string_view(log->text).rfind("Thru3D Profile 5 RPU enabled", 0) == 0)
                         dolby_rpu_decoders.fetch_add(1);
+                    if (std::string_view(log->text).find("Thru3D Profile 20 RPU enabled") != std::string_view::npos)
+                        dolby_views.store(true);
                     // FFmpeg patch 0009 gave up on a decoder holding every input without a frame. Fixed
                     // text, logged even under playback privacy, so exported logs show the bound fired.
                     if (std::string_view(log->prefix) == "ffmpeg/video" &&
@@ -1620,6 +1644,7 @@ struct Source final {
                     }
                     loaded = true; set_state("ready");
                     format_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+                    format_limit = std::chrono::steady_clock::now() + std::chrono::seconds(quest::LeadingAudioWait::limit_seconds);
                 }
                 else if (event->event_id == MPV_EVENT_VIDEO_RECONFIG) format(core);
                 else if (event->event_id == MPV_EVENT_SEEK) {
@@ -1701,6 +1726,21 @@ struct Source final {
                         if (layer() && !software_layer && !software_fallback.load() && property(core, "hwdec-current") == "no")
                             software_fallback.store(true);
                         format(core);
+                        double cached = 0;
+                        if (network_interleave_compat && dimensions.load() == 0 &&
+                            mpv_get_property(core, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &cached) >= 0 &&
+                            leading_audio.grew(cached)) {
+                            const auto now = std::chrono::steady_clock::now();
+                            // Once, when the ordinary wait would have ended: the cause of a long first picture.
+                            if (!leading_audio_noted && now >= format_limit - std::chrono::seconds(
+                                    quest::LeadingAudioWait::limit_seconds - quest::LeadingAudioWait::wait_seconds)) {
+                                leading_audio_noted = true;
+                                __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource",
+                                    "Leading audio still arriving (%.0f s buffered); output wait follows the read", cached);
+                            }
+                            format_deadline = quest::LeadingAudioWait::extended(format_deadline, now, format_limit,
+                                std::chrono::seconds(quest::LeadingAudioWait::wait_seconds));
+                        }
                         require(dimensions.load() != 0 || std::chrono::steady_clock::now() < format_deadline,
                                 "MPV video output format did not become ready within 15 seconds");
                     }
@@ -1984,7 +2024,15 @@ struct Source final {
                         }
                         const char* reason = "";
                         const int64_t draw_start_us = startup_us();
-                        joined = probe_view_draw.draw(buffer, views, width, height, target->fbo, size.width, size.height, false, &reason);
+                        // Profile 20 on the MV-HEVC decoder: the views are IPT-PQ, converted in this draw.
+                        quest::MvhevcDovi dovi;
+                        const bool convert = dolby_views.load() && quest::mvhevc_dovi(ticket.media_pts_us, &dovi);
+                        if (dolby_views.load() && !convert && !dolby_views_missing) {
+                            dolby_views_missing = true;
+                            __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource", "MV-HEVC views: no Dolby Vision metadata for this frame");
+                        }
+                        joined = probe_view_draw.draw(buffer, views, width, height, target->fbo, size.width, size.height, false, &reason,
+                                                      convert ? &dovi : nullptr);
                         probe_draw_us += startup_us() - draw_start_us;
                         if (++probe_draws % 240 == 0) {
                             __android_log_print(ANDROID_LOG_WARN, "QuestMpvSource", "MV-HEVC probe: %dx%d pair draw %.2f ms average",
@@ -2338,6 +2386,7 @@ struct Source final {
             ",\"last_source_epoch\":" + std::to_string(last_epoch.load()) + ",\"epoch_floor\":" + std::to_string(epoch_floor.load()) +
             ",\"seeks_started\":" + std::to_string(seeks_started.load()) + ",\"seeks_completed\":" + std::to_string(seeks_completed.load()) +
             ",\"seek_mode\":" + quote(last_seek_exact.load() ? "exact" : "speed") +
+            ",\"forward_keyframe_seeks\":" + std::to_string(forward_keyframe_seeks.load()) +
             ",\"startup_native\":{\"scope\":\"elapsed_us_since_source_creation\",\"initialized_us\":" + std::to_string(initialized_us.load()) +
             ",\"renderer_ready_us\":" + std::to_string(renderer_ready_us.load()) + ",\"load_submitted_us\":" + std::to_string(load_submitted_us.load()) +
             ",\"file_loaded_us\":" + std::to_string(file_loaded_us.load()) + ",\"first_published_us\":" + std::to_string(first_published_us.load()) + "}" +
@@ -2372,7 +2421,7 @@ struct Source final {
             ",\"layer_software_fallback\":" + (software_fallback.load() ? "true" : "false") +
             ",\"layer_surface_width\":" + std::to_string(layer_width) +
             ",\"layer_surface_height\":" + std::to_string(layer_height) +
-            ",\"layer_compatible\":" + (!layer() || ((software_layer || hardware_decoding.load() || dimensions.load() == 0) && !dolby_profile5.load() && !software_fallback.load()) ? "true" : "false") +
+            ",\"layer_compatible\":" + (!layer() || ((software_layer || hardware_decoding.load() || dimensions.load() == 0) && !dolby_profile5.load() && !dolby_views.load() && !software_fallback.load()) ? "true" : "false") +
             ",\"details\":" + snapshot + "}";
     }
 };
@@ -2839,7 +2888,8 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setSubtitleDelay(JNIEnv* env
     } catch (const std::exception& failure) { error(env, failure); return 0; }
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_vrpassthroughplayer_plugin_MpvSourceNative_seek(JNIEnv* env, jclass, jlong handle, jlong position, jboolean exact) {
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_seek(JNIEnv* env, jclass, jlong handle, jlong position, jboolean exact,
+                                                         jboolean forward) {
     try {
         require(position >= 0 && position <= std::numeric_limits<int32_t>::max(), "MPV seek position out of range");
         auto source = find(handle); std::lock_guard<std::mutex> lock(source->commands_mutex);
@@ -2847,6 +2897,7 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_seek(JNIEnv* env, jclass, jl
         if (source->live_mirror || source->closing.load() || epoch == 0 || source->epoch_floor.load() > epoch) return JNI_FALSE;
         source->epoch_floor.store(epoch+1); source->core_eof.store(false);
         source->pending_seek_ms = position; source->pending_seek_exact = exact == JNI_TRUE;
+        source->pending_seek_forward = forward == JNI_TRUE;
         source->wake.notify_one(); return JNI_TRUE;
     } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
 }

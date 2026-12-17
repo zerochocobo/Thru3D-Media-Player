@@ -279,6 +279,9 @@ func choose(key: String, value: Variant) -> bool:
 	var binding := wanted(parts[0], parts[1])
 	if value == "__clear":
 		bindings.vacate(binding, context()); save(); return true
+	if value in ["trash_video", "trash_photo"] and bindings.bindings(value).is_empty() and not bindings.clean_binding(binding, value).is_empty():
+		pending = {"id":value, "binding":binding, "conflicts":bindings.conflicts(value, binding), "trash":true}
+		return true
 	var result := bindings.place(value, binding, context())
 	if result.ok: save()
 	# The key also serves another scene: taking it there needs a second look.
@@ -537,13 +540,19 @@ func header(text: String, point: Vector2, width: float = 0.6, translate: bool = 
 func draw_conflict() -> void:
 	var panel: MeshInstance3D = menu._decoration(Vector2(1.12, 0.54), Vector2(0.12, -0.04), menu.PANEL)
 	panel.position.z = 0.034; panel.material_override.render_priority = 30
-	conflict_label(I18n.t("Binding conflict"), 0.16, menu.TEXT_TITLE)
+	var trash: bool = pending.get("trash", false)
+	conflict_label(I18n.t("Quick delete" if trash else "Binding conflict"), 0.16, menu.TEXT_TITLE)
 	conflict_label(I18n.t(bindings.definition(pending.id).title) + " · " + key_label(pending.binding), 0.09, 18)
 	var occupied: String = " / ".join(pending.conflicts.map(func(id): return Bindings.scope_name(bindings.definition(id).scope) + " · " + I18n.t(bindings.definition(id).title)))
-	conflict_label(occupied, 0.025, 18)
-	conflict_label(I18n.t("The other scene loses this key. Continue?"), -0.07, 18)
+	if trash:
+		conflict_label(I18n.t("Moves to .thru3d_deleted without asking."), 0.025, 17)
+		conflict_label(I18n.t("Requires file management. Space is not freed."), -0.042, 16)
+		if not occupied.is_empty(): conflict_label(I18n.t("Replace") + " · " + occupied, -0.11, 16)
+	else:
+		conflict_label(occupied, 0.025, 18)
+		conflict_label(I18n.t("The other scene loses this key. Continue?"), -0.07, 18)
 	for index in 2:
-		menu._button([CANCEL, REPLACE][index], I18n.t(["Cancel", "Replace"][index]), Vector2(-0.09 + index * 0.42, -0.205), Vector2(0.38, 0.065))
+		menu._button([CANCEL, REPLACE][index], I18n.t(["Cancel", "Confirm" if trash else "Replace"][index]), Vector2(-0.09 + index * 0.42, -0.205), Vector2(0.38, 0.065))
 		var button: Dictionary = menu._buttons.back()
 		button.node.position.z = 0.045; button.node.material_override.render_priority = 31
 		var text: Label3D = button.node.get_child(0)

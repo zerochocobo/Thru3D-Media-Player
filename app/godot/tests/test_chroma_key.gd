@@ -37,7 +37,7 @@ class ChromaHost extends RefCounted:
 		return next_id
 	func close_mpv_video(id: int) -> void: calls.append(["close", id])
 	func set_mpv_playing(id: int, playing: bool) -> void: calls.append(["play", id, playing])
-	func revise_mpv_video(id: int, stereo: bool, alpha: bool, profile: String, position: int, depth: bool = false, top_bottom: bool = false, _exact: bool = false) -> int:
+	func revise_mpv_video(id: int, stereo: bool, alpha: bool, profile: String, position: int, depth: bool = false, top_bottom: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int:
 		calls.append(["revise", id, stereo, alpha, profile, position, depth, top_bottom])
 		next_id += 1
 		return next_id

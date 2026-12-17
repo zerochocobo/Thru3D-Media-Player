@@ -44,6 +44,7 @@ var candidate_q := ""
 var candidate_total := 0
 var total := 0
 var loaded_page := 0
+var _skipped_items := 0
 var generation := 0
 var pending := {}
 var _browse_sent := {} # request id -> ticks, for the media_server_browse record
@@ -281,11 +282,12 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 func emby_home() -> bool:
 	return server.get("provider") == "emby" and gallery.home()
 
-func open_home() -> void:
+func open_home(entering_server := false) -> void:
 	var start := Time.get_ticks_usec()
 	cancel(); view = "home"; entries = []; home_data = {}; folder_path = []; history.clear()
 	if server.get("provider") == "emby": _begin_home_stats(start)
 	query = {"page": 1, "q": "", "all_tags": true}; labels.clear(); actor_name = ""; library_id = ""; gallery.library_start = 0; gallery.recent_start = 0; gallery.home_strip = "libraries"; gallery.home_page.reset()
+	if entering_server and shelf.active(): query.restore_shelf = true
 	menu._reset_navigation(); request("home", {"library_id": library_id}); menu.refresh()
 	if not _home_stats.is_empty(): _home_stats.open_ms = (Time.get_ticks_usec() - start) / 1000.0
 
@@ -304,7 +306,7 @@ func browse(reset: bool = true) -> void:
 		query.mode = "library"
 		for library in home_data.get("libraries", []):
 			if str(library.id) == library_id: query.collection_type = str(library.get("collection_type", ""))
-	view = "scenes"; entries = []; loaded_page = 0; end_reached = false
+	view = "scenes"; entries = []; loaded_page = 0; _skipped_items = 0; end_reached = false
 	if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server":
 		entries = _local_favorites_query(); total = entries.size(); end_reached = true
 		menu.status = ""; menu._reset_navigation(); menu.refresh(); return
@@ -341,6 +343,7 @@ func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
 		"filtered": filtered, "state": str(data.get("state", "")), "returned": incoming.size(), "kinds": kinds,
 		"total": int(data.get("total", -1))}
 	if sent >= 0: fields.elapsed_ms = Time.get_ticks_msec() - sent
+	if int(data.get("skipped", 0)) > 0: fields.skipped = int(data.skipped)
 	if data.get("state") != "ready":
 		fields.error = str(data.get("error", "")).left(60)
 		if int(data.get("http_status", 0)) > 0: fields.http_status = int(data.http_status)
@@ -440,11 +443,15 @@ func _receive_data(id: int, data: Variant) -> bool:
 			if not _location_pending.is_empty():
 				var location: Dictionary = _location_pending.duplicate(true); _location_pending.clear()
 				library_id = str(location.get("library_id", "")); folder_path = location.get("folder_path", []).duplicate(true)
-				query = {"page": 1, "q": "", "mode": "library"}
+				query = {"page": 1, "q": "", "mode": shelf.library_mode() if shelf.active() else "library"}
 				for library in home_data.get("libraries", []):
 					if str(library.id) == library_id: query.collection_type = str(library.get("collection_type", ""))
 				if not folder_path.is_empty(): query.parent_id = str(folder_path.back().id); query.mode = "folders"
 				view = "scenes"; browse(); return true
+			# A single Komga library has no library tile. Restore only on entry, never on Home/Back.
+			if shelf.active() and query.erase("restore_shelf") and home_data.get("libraries", []).size() == 1 and not shelf.library_mode("").is_empty():
+				query.mode = shelf.library_mode()
+				browse(); return true
 			entries = []
 			if gallery.home(): _append_unique(entries, home_recent_entries())
 			else: _append_unique(entries, _resume_entries()); _append_unique(entries, home_data.get("recent", []))
@@ -467,12 +474,20 @@ func _receive_data(id: int, data: Variant) -> bool:
 					if ids.has(item_id):
 						end_reached = true; menu.status = "Server query unsupported"; menu.refresh(); return true
 					ids[item_id] = true
-			if page == 1: entries = []; total = int(data.get("total", 0))
-			elif server.get("provider") == "emby": total = int(data.get("total", total))
-			else: total = maxi(total, int(data.get("total", 0)))
+			# Skipped records still occupy server positions. Keep them out of the visible
+			# count while advancing by the number of records the server actually returned.
+			var filtered_out := int(data.get("filtered_out", 0))
+			var skipped := int(data.get("skipped", 0)) + filtered_out
+			if page == 1: entries = []; _skipped_items = 0; total = 0
+			var server_total := int(data.get("total", total + _skipped_items))
+			_skipped_items += skipped
+			var visible_total := maxi(0, server_total - _skipped_items)
+			if page == 1 or server.get("provider") == "emby": total = visible_total
+			else: total = maxi(total - skipped, visible_total)
 			var added := _append_unique(entries, incoming)
 			loaded_page = page; query.page = page
-			end_reached = incoming.size() < 48 or entries.size() >= total or added == 0
+			var fully_filtered := incoming.is_empty() and filtered_out > 0
+			end_reached = incoming.size() + skipped < 48 or entries.size() >= total or (added == 0 and not fully_filtered)
 			if page > 1 and not incoming.is_empty() and added == 0: menu.status = "Server query unsupported"
 		"candidates":
 			var incoming: Array = data.get("entries", [])
@@ -586,11 +601,13 @@ func open_versions() -> void:
 func context_state() -> Dictionary:
 	return {"view": view, "query": query.duplicate(true), "entries": entries.duplicate(true), "candidates": candidates.duplicate(true), "detail": detail.duplicate(true), "kind": kind,
 		"episode_group": episodes.group.duplicate(true) if view == "detail" else {},
+		"skipped_items": _skipped_items,
 		"total": total, "loaded_page": loaded_page, "candidate_page": candidate_page, "candidate_total": candidate_total, "candidate_q": candidate_q, "labels": labels.duplicate(true), "folder_path": folder_path.duplicate(true), "scroll": menu.scroll, "end": end_reached, "candidate_end": candidate_end,
 		"position": menu.capture_position(), "library_id": library_id, "actor_name": actor_name, "gallery": gallery.state()}
 
 func restore_context(previous: Dictionary) -> void:
 	episodes.group = previous.get("episode_group", {})
+	_skipped_items = int(previous.get("skipped_items", 0))
 	view = previous.view; query = previous.query; entries = previous.entries; candidates = previous.candidates; detail = previous.detail; kind = previous.kind
 	total = previous.total; loaded_page = previous.loaded_page; candidate_page = previous.candidate_page; candidate_total = previous.candidate_total; candidate_q = previous.candidate_q
 	labels = previous.labels; folder_path = previous.folder_path; end_reached = previous.end; candidate_end = previous.candidate_end
@@ -899,7 +916,7 @@ func choose(row: Dictionary) -> void:
 		# variant, tag (when supplied) and size. Retry failures on a new visit.
 		if server.get("provider") != "emby": textures.clear()
 		failed_covers.clear()
-		open_home()
+		open_home(true)
 		if server.get("provider") == "emby": return # open_home already refreshed the menu
 	elif row.has("resume"): _play(row.scene, int(row.scene.get("position_ms", -1)))
 	elif row.has("container_node"):
@@ -907,7 +924,7 @@ func choose(row: Dictionary) -> void:
 		_remember(); folder_path.append(row.container_node); query.parent_id = row.container_node.id; query.mode = "folders"; browse()
 	elif row.has("library"):
 		_remember(); library_id = str(row.library.id); actor_name = ""; labels.clear(); folder_path.clear()
-		query = {"page": 1, "q": "", "mode": "library", "collection_type": str(row.library.get("collection_type", ""))}; browse()
+		query = {"page": 1, "q": "", "mode": shelf.library_mode() if shelf.active() else "library", "collection_type": str(row.library.get("collection_type", ""))}; browse()
 	elif row.has("facet") or row.has("detail_filter") or row.has("unclassified"):
 		if row.get("category", "") == "performers" and capabilities.get("artwork", false):
 			open_actor(row.get("detail_filter", row.get("facet", {}))); return
@@ -1114,7 +1131,7 @@ func more() -> void:
 	if busy: return
 	if view == "scenes" and not end_reached and entries.size() < total:
 		var next := query.duplicate(true); next.page = loaded_page + 1
-		if server.get("provider") == "emby": next.start_index = entries.size()
+		if server.get("provider") == "emby": next.start_index = entries.size() + _skipped_items
 		request("browse", next)
 	elif view in ["facets", "candidates"] and not candidate_end and candidates.size() < candidate_total: get_candidates(true)
 
@@ -1133,6 +1150,7 @@ func _navigate(section: String) -> void:
 	query = {"page": 1, "q": "", "all_tags": true}
 	if section == "home": open_home()
 	elif shelf.active():
+		shelf.remember_mode(section)
 		query.mode = section
 		browse()
 	elif section in FILTER_NAMES:
@@ -1696,7 +1714,7 @@ func draw() -> void:
 			var name: String = {"home": "Home", "all": "All", "folders": "Folders"}.get(tabs[i], FILTER_NAMES.get(tabs[i], tabs[i]))
 			if shelf.active(): name = shelf.TABS.get(tabs[i],name)
 			menu._button(ACTION + 100 + i, I18n.t(name), Vector2(-0.37 + i * 0.263, 0.49 if focused() else 0.345), Vector2(0.25, 0.063), view != "filters")
-			menu._lit((view == "home" and tabs[i] == "home") or (view == "scenes" and tabs[i] == (str(query.get("mode","all")) if shelf.active() else ("folders" if query.get("mode", "") == "folders" else "all"))) or (view == "facets" and tabs[i] == kind))
+			menu._lit((view == "home" and tabs[i] == "home") or (view == "scenes" and tabs[i] == (shelf.selected_tab() if shelf.active() else ("folders" if query.get("mode", "") == "folders" else "all"))) or (view == "facets" and tabs[i] == kind))
 		if view not in ["detail", "overview"] or not capabilities.get("artwork", false): _draw_context()
 	chips = []
 	for category in FILTER_NAMES:

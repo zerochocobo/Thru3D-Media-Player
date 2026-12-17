@@ -134,7 +134,7 @@ func accounts(menu: Node3D, platform: Object, custom: bool) -> void:
 	else:
 		panel.action(panel.KEY + 10)
 		check(str(panel.data.fields.name).ends_with("q"), "Original account ray keyboard remains usable")
-	panel.action(panel.FIELD + 2); await process_frame
+	panel.action(panel.FIELD + panel.fields.find("username")); await process_frame
 	if custom:
 		var count: int = platform.edits.size()
 		check(not stale.call("text", "串字段") and platform.edits.size() == count, "Old name callback cannot write to username")
@@ -142,10 +142,10 @@ func accounts(menu: Node3D, platform: Object, custom: bool) -> void:
 		insert(menu.system_text_input, "中文用户", true)
 		check(panel.data.fields.username == "中文用户", "Chinese username reaches native input")
 		stale = Chinese.popup.dispatch
-	panel.action(panel.FIELD + 1); await process_frame
+	panel.action(panel.FIELD + panel.fields.find("host")); await process_frame
 	check(not Chinese.active() and has_key(menu, panel.KEY), "Server address retains original keyboard")
 	if custom: check(not stale.call("text", "旧字段"), "Switch to address revokes custom editor")
-	panel.action(panel.FIELD + 3); await process_frame
+	panel.action(panel.FIELD + panel.fields.find("password")); await process_frame
 	check(not Chinese.active() and has_key(menu, panel.KEY), "Account password retains existing private input path")
 	panel.close()
 	panel.kind = "cloud"; panel.start("cloud", "baidu", "saved-account"); await process_frame

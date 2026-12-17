@@ -143,6 +143,15 @@ internal class LocalLibrary(private val context: () -> Context?, private val emi
         return DEFAULT_FOLDERS.map { File(root, it) }.filter { it.isDirectory }.map { it.absolutePath }
     }
 
+    fun fileMoved(old: String, to: String?, size: Long, modified: Long) = synchronized(lock) {
+        if (closed.get()) return@synchronized
+        val index = index()
+        val next = index.data.moved(old, to, size, modified)
+        if (next === index.data) return@synchronized
+        current = LocalLibraryIndex(next, index.favorites)
+        write("index.json", next.json().toString())
+    }
+
     /** A file deleted or renamed inside the app leaves or moves in the library at once. */
     fun fileChanged(old: String, renamed: String?, folder: Boolean = false) {
         if (closed.get()) return

@@ -45,6 +45,8 @@ const REASONS := {
 	"disc_incomplete": "The DVD folder is incomplete. Play its VOB files instead.",
 	"bluray_incomplete": "The Blu-ray folder is incomplete. Play the M2TS files in its STREAM folder instead.",
 	"network_timeout": "Reading media timed out.",
+	"cloud_timeout": "The cloud drive did not respond in time. Try again later.",
+	"connections_limited": "The cloud drive's download server has too many connections open. Wait a minute or two and open it again; playing or downloading from the same account on other devices also uses connections.",
 	"server_timeout": "The media server did not respond in time. Check the server and try again.",
 	"tls_failed": "Cannot verify the media server's certificate. Check its HTTPS configuration.",
 	"sender_local_address": "The video's segment addresses point to the sending device itself, which this headset cannot reach. Turn off the sender's proxy or cast a direct link.",
@@ -62,6 +64,7 @@ const REASONS := {
 	"decoder_failed": "The video decoder could not be started.",
 	"resolution_unsupported": "The video resolution exceeds what the player supports.",
 	"decoder_capacity_exceeded": "The video exceeds this device's hardware decoding.",
+	"video_profile_unsupported": "This video is HEVC Rext, a professional camera format (such as 4:2:2) that the headset's hardware decoder cannot play. Convert it to standard HEVC or H.264 (4:2:0).",
 	"audio_output_failed": "Audio output could not be initialized.",
 	"video_output_failed": "Video output could not be initialized.",
 	"source_format_changed": "Video output could not be initialized.",
@@ -80,7 +83,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "source_missing",
-	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "media_incomplete", "network_timeout", "tls_failed", "host_not_found", "connection_failed",
+	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "media_incomplete", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
 	"http_error", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]

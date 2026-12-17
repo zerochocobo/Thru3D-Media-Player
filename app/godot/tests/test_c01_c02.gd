@@ -98,7 +98,7 @@ func _check_controller_profiles(action_map: OpenXRActionMap) -> void:
 					"Only Touch and its QIYU twin use a system-button path for an existing menu action")
 	var tested_profiles := ["/interaction_profiles/bytedance/pico_neo3_controller", "/interaction_profiles/khr/simple_controller",
 		"/interaction_profiles/bytedance/pico4_controller", "/interaction_profiles/bytedance/pico4s_controller",
-		touch_profile, generic_profile]
+		touch_profile, generic_profile, "/interaction_profiles/htc/vive_focus3_controller"]
 	var yvr_names := ["/interaction_profiles/yvr/touch_controller", "/interaction_profiles/yvr/touch_controller_yvr"]
 	for path in yvr_names: _check(not profiles.has(path), "Standard player contains a YVR-only profile")
 	var test_map := OS.get_environment("THRU3D_TEST_YVR_MAP")
@@ -120,6 +120,9 @@ func _check_controller_profiles(action_map: OpenXRActionMap) -> void:
 			_check("/user/hand/right/input/menu/click" not in bindings.get("menu_button", []), "Ultra has no right-hand menu button")
 		if path == touch_profile:
 			_check(touch_system_menu in bindings.get("menu_button", []), "Touch keeps its menu shortcut on runtimes exposing the right system button")
+		if path.ends_with("/vive_focus3_controller"):
+			# Focus 3 buttons have no touch components; one such path would reject the whole profile.
+			for action in ["ax_touch", "by_touch"]: _check(not bindings.has(action), "Focus 3 has no button touch paths")
 		var simple: bool = path.ends_with("/simple_controller")
 		var generic: bool = path == generic_profile
 		var yvr: bool = path.begins_with("/interaction_profiles/yvr/")

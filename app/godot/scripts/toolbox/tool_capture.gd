@@ -10,6 +10,10 @@ var kind := ""
 var state := ""
 var problem := ""
 var views := 0
+const MIN_PHOTOS := 12 # scan::Session minimum, independent of stereo depth hits.
+var photo_mode := false
+var can_build: bool:
+	get: return views >= (MIN_PHOTOS if photo_mode else 1)
 var snapshot := {}
 var paused := false
 var coverage := PackedByteArray()
@@ -76,6 +80,10 @@ var _next := 0
 var _finishing := false
 var _fit_control := false
 var fit_percent := 0
+var quality := 0
+var model_quality := 0
+var stopping := false
+var build_failed := false
 var _poll_fit := 0
 var _started := false
 
@@ -86,6 +94,14 @@ func begin(plugin: Object, mode: String, stereo_panorama: bool = false) -> void:
 	if not Methods.supports(plugin,"toolbox_camera_status"):
 		fail("Camera unavailable on this headset")
 		return
+	# Physical Android scans must never fall through to the old voxel exporter.
+	# Desktop synthetic stereo tests can still exercise the guide independently.
+	if kind == "scan" and (OS.has_feature("android") or Methods.supports(plugin,"toolbox_photo_scan_enabled")):
+		photo_mode = Methods.supports(plugin,"toolbox_photo_scan_enabled") and Methods.supports(plugin,"toolbox_photo_scan") \
+			and Methods.supports(plugin,"toolbox_photo_scan_control") and plugin.toolbox_photo_scan_enabled()
+		if not photo_mode:
+			fail("3D reconstruction unavailable on this headset")
+			return
 	_started = true
 	state = "starting"
 	_wait = Time.get_ticks_msec()+20000
@@ -96,13 +112,15 @@ func close() -> void:
 	_started = false
 	if _finishing and _worker and kind=="scan":
 		_scanner.cancel_fit()
-		if _fit_control: _platform.toolbox_scan_control(-1)
+		if _fit_control: _control(-1)
 	if _worker:
 		var last_result: Variant = _worker.wait_to_finish()
 		_worker = null
 		if kind == "scan" and last_result is Dictionary and last_result.has("added"):
 			_accept_scan(last_result,Time.get_ticks_msec())
 	if kind == "scan" and _scanner:
+		if _scanner.photo_scan:
+			_platform.toolbox_photo_scan(0,PackedByteArray(),PackedByteArray())
 		_report_scan("abandoned" if problem.is_empty() else "failed")
 	if kind == "panorama" and Methods.supports(_platform,"toolbox_sphere"):
 		_platform.toolbox_sphere(PackedByteArray(),"clear")
@@ -115,7 +133,7 @@ func close() -> void:
 func fail(message: String) -> void:
 	# A system interruption may close the camera while the user looks away.
 	# Keep completed views available even if live capture can no longer resume.
-	if state == "capture" and ((kind == "scan" and views > 0 and _scanner) or (kind == "panorama" and ring_ready)):
+	if state == "capture" and ((kind == "scan" and can_build and _scanner) or (kind == "panorama" and ring_ready)):
 		if _started: _platform.toolbox_camera_stop()
 		_started = false
 		state = "interrupted"
@@ -127,20 +145,64 @@ func fail(message: String) -> void:
 
 func start(head: Transform3D) -> void:
 	if state != "ready": return
-	if kind == "scan": _scanner = Scan.new()
+	if kind == "scan":
+		_scanner = Scan.new()
+		_scanner.photo_scan = photo_mode
+		if _scanner.photo_scan:
+			_platform.toolbox_photo_scan(0,PackedByteArray(),PackedByteArray())
 	_centre = Basis(Vector3.UP,head.basis.get_euler().y)
 	state = "capture"
 	_next = Time.get_ticks_msec()
 	_wait = 0
 
 func finish_scan() -> void:
-	if state not in ["capture","interrupted"] or kind != "scan" or views == 0: return
+	if state not in ["capture","interrupted"] or kind != "scan" or not can_build: return
 	if _mini_worker: return
 	reviewing = false
 	miniature = {}
-	state = "finishing"
+	original_mini = {}
+	state = "quality" if _scanner.photo_scan else "finishing"
 	if _started: _platform.toolbox_camera_stop()
 	_started = false
+
+# The camera stays off from here on. A draft can be replaced by either
+# full-data option. Only a standard result has an optimizer checkpoint.
+func build_scan(level: int) -> void:
+	if state not in ["quality","proof"] or stopping: return
+	if model_quality == Scan.Quality.STANDARD:
+		if level != Scan.Quality.CONTINUE: return
+	elif level == Scan.Quality.DRAFT:
+		if model_quality != 0: return
+	elif level not in [Scan.Quality.FULL,Scan.Quality.STANDARD]: return
+	quality = level
+	fit_percent = 0
+	_poll_fit = 0
+	build_failed = false
+	state = "finishing"
+
+func _control(action: int) -> int:
+	if photo_mode: return _platform.toolbox_photo_scan_control(action)
+	return _platform.toolbox_scan_control(action)
+
+func stop_build() -> void:
+	if state != "finishing" or quality == 0 or stopping: return
+	if not _finishing:
+		_return_to_choices(false)
+	elif _fit_control:
+		stopping = true
+		_control(-1)
+
+func _return_to_choices(failed: bool) -> void:
+	_finishing = false
+	_fit_control = false
+	stopping = false
+	build_failed = failed
+	state = "quality" if model.is_empty() else "proof"
+
+func use_model() -> void:
+	if state != "proof" or model.is_empty(): return
+	_report_scan("model",model.points.size(),model.fit_stats)
+	state = "model"
 
 func finish_panorama() -> void:
 	if state not in ["capture","interrupted"] or kind != "panorama" or not ring_ready: return
@@ -152,6 +214,7 @@ func finish_panorama() -> void:
 
 func review_scan() -> void:
 	if kind != "scan" or state != "capture" or views == 0 or reviewing: return
+	if photo_mode and snapshot.is_empty(): return
 	set_paused(true)
 	reviewing = true
 
@@ -187,6 +250,7 @@ func set_paused(value: bool) -> void:
 	_wait = 0
 
 func _accept_scan(result: Dictionary, now: int) -> void:
+	if photo_mode: views = result.retained
 	matched_pct = result.matched_pct
 	poor_match = result.added == 0
 	too_far = poor_match and result.get("too_far",false)
@@ -227,7 +291,7 @@ func _accept_scan(result: Dictionary, now: int) -> void:
 	if poor_match:
 		_poor_frames += 1
 		return
-	views += 1
+	if not photo_mode: views += 1
 	if result.get("focus_hits",0)>0:
 		focus_hits += int(result.focus_hits)
 		focus_passes += 1
@@ -265,11 +329,25 @@ func _collect(now: int) -> void:
 				original_mini = miniature
 			if miniature.is_empty(): reviewing = false
 	elif _finishing and kind == "scan":
+		if quality != 0:
+			# A stop can arrive while Godot is decoding a finished native result.
+			if stopping:
+				_return_to_choices(false)
+				return
+			if not result.is_empty():
+				model = result
+				model_quality = quality
+			_return_to_choices(result.is_empty())
+			if not result.is_empty() and quality in [Scan.Quality.FULL,Scan.Quality.CONTINUE]:
+				use_model()
+			return
 		_report_scan("failed" if result.is_empty() else "model",result.get("points",PackedVector3Array()).size(),result.get("fit_stats",{}))
 		if result.is_empty(): fail("No usable depth. Try a textured object in better light.")
 		else:
 			model = result
 			state = "model"
+	elif result.has("photo_error"):
+		fail("Could not read the camera")
 	elif result.has("added"):
 		_accept_scan(result,now)
 	elif result.has("tilted"):
@@ -363,18 +441,19 @@ func tick(head: Variant) -> void:
 		if kind == "scan" and crop is AABB and not _scanner._object_export.is_equal_approx(_crop_basis): crop = null
 		_finishing = true
 		_worker = Thread.new()
-		var fitter := _platform if kind=="scan" and Methods.supports(_platform,"toolbox_scan_refine") else null
-		_fit_control = fitter!=null and Methods.supports(fitter,"toolbox_scan_control")
-		if _fit_control: fitter.toolbox_scan_control(1)
-		var job: Callable = Frames.finish_sphere.bind(_platform,true,stereo_sphere) if kind == "panorama" else _scanner.finalize_scan.bind(crop,fitter)
+		var fitter := _platform if kind=="scan" and (quality != 0 or Methods.supports(_platform,"toolbox_scan_refine")) else null
+		_fit_control = photo_mode or (fitter!=null and Methods.supports(fitter,"toolbox_scan_control"))
+		if _fit_control: _control(1)
+		var job: Callable = Frames.finish_sphere.bind(_platform,true,stereo_sphere) if kind == "panorama" else _scanner.finalize_scan.bind(crop,fitter,quality)
 		if _worker.start(job) != OK:
 			_worker = null
-			fail("Could not save photo" if kind == "panorama" else "Could not build model")
+			if quality != 0: _return_to_choices(true)
+			else: fail("Could not save photo" if kind == "panorama" else "Could not build model")
 		return
 	if state=="finishing" and _fit_control and now>=_poll_fit:
-		fit_percent = clampi(_platform.toolbox_scan_control(0),0,99)
+		fit_percent = clampi(_control(0),0,99)
 		_poll_fit = now+200
-	if state in ["finishing","model","saved","error","interrupted"]: return
+	if state in ["finishing","model","saved","error","interrupted","quality","proof"]: return
 	_status(now)
 	if state != "capture": return
 	# A pending add must finish before reading the same scan volume. Keep

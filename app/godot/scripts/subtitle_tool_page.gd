@@ -204,8 +204,9 @@ func _draw_card(position: int, job: Dictionary, centre: Vector2) -> void:
 	var left := centre.x - BAR_WIDTH * 0.5
 	var title: Label3D = menu._label(menu._fit_title(str(job.get("title", "")), "", BAR_WIDTH, menu.TEXT_BODY), Vector3(left, centre.y + 0.004, 0.004), menu.TEXT_BODY)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var line: Label3D = menu._label(menu._fit_title(detail(job), "", BAR_WIDTH, menu.TEXT_AUX), Vector3(left, centre.y - 0.03, 0.004), menu.TEXT_AUX)
+	var line: Label3D = menu._label("", Vector3(left, centre.y - 0.03, 0.004), menu.TEXT_AUX)
 	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; line.modulate = _tone(job)
+	_write_line(line, detail(job))
 	var track: MeshInstance3D = menu._decoration(Vector2(BAR_WIDTH, 0.005), Vector2(centre.x, centre.y - 0.056), UiTheme.color("preview_track"))
 	track.position.z = 0.004
 	var fill: MeshInstance3D = menu._decoration(Vector2(BAR_WIDTH, 0.005), Vector2(centre.x, centre.y - 0.056), UiTheme.color("danger") if job.get("state", "") == "error" else menu.ACCENT)
@@ -230,6 +231,17 @@ func _draw_card(position: int, job: Dictionary, centre: Vector2) -> void:
 			var button: Dictionary = menu._buttons.back()
 			button.thumbnail_row = {"uri": uri}; button.thumbnail_area = area; button.thumbnail_placeholder = placeholder
 
+## The size a card's state line is written at: one step smaller before anything is cut off.
+func line_size(text: String) -> int:
+	return menu.TEXT_AUX if menu.text_width(text, menu.TEXT_AUX) <= BAR_WIDTH else menu.TEXT_AUX - 1
+
+func _write_line(label: Label3D, text: String) -> bool:
+	var size := line_size(text)
+	var fitted: String = menu._fit_title(text, "", BAR_WIDTH, size)
+	if label.text == fitted and int(label.get_meta("line_size", 0)) == size: return false
+	label.text = fitted; label.set_meta("line_size", size); menu.set_label_size(label, size)
+	return true
+
 func _set_fill(fill: MeshInstance3D, left: float, ratio: float) -> void:
 	fill.visible = ratio > 0.0
 	fill.mesh.size.x = maxf(0.001, BAR_WIDTH * ratio)
@@ -237,7 +249,11 @@ func _set_fill(fill: MeshInstance3D, left: float, ratio: float) -> void:
 
 func _draw_status(state: Dictionary, sheets: int) -> void:
 	var translator := Service.label("film") if Service.config.mode == "llm" else "Microsoft"
+	# A service that was chosen and never finished translates nothing: Microsoft does.
+	var unfinished: bool = Service.config.mode == "llm" and not Service.missing().is_empty()
+	if unfinished: translator = str(Service.Protocol.PRESETS[Service.config.provider].label) + " · " + I18n.t("Not finished")
 	menu._button(SERVICE, menu._fit_title(I18n.t("Translation") + " · " + translator, "", 0.55, menu.TEXT_BODY), Vector2(-0.245, -0.41), Vector2(0.59, 0.07))
+	if unfinished: menu._buttons.back().node.get_child(0).modulate = UiTheme.color("warning")
 	menu._tips[SERVICE] = I18n.t("Translation service")
 	var policy: String = "Only while idle" if state.get("subtitle_task_policy", "playback") == "idle" else "Playback first"
 	menu._button(POLICY, menu._fit_title(I18n.t("Background processing") + " · " + I18n.t(policy), "", 0.49, menu.TEXT_BODY), Vector2(0.335, -0.41), Vector2(0.53, 0.07))
@@ -255,8 +271,7 @@ func update() -> bool:
 	for job: Dictionary in state.get("subtitle_tasks", {}).get("jobs", []):
 		var card: Dictionary = _live.get(str(job.get("id", "")), {})
 		if card.is_empty() or not is_instance_valid(card.line): continue
-		var text: String = menu._fit_title(detail(job), "", BAR_WIDTH, menu.TEXT_AUX)
-		if card.line.text != text: card.line.text = text; changed.append(card.line)
+		if _write_line(card.line, detail(job)): changed.append(card.line)
 		var before: float = card.fill.mesh.size.x
 		_set_fill(card.fill, card.left, progress(job))
 		if not is_equal_approx(before, card.fill.mesh.size.x): changed.append(card.fill)

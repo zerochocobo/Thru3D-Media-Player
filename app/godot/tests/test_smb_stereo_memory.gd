@@ -20,7 +20,7 @@ class Host extends RefCounted:
 	func acknowledge_mpv_pair(_id: int, _token: int) -> bool: return true
 	func detach_mpv_pair(_id: int, _token: int) -> void: pass
 	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, _position: int,
-			_depth: bool = false, _tb: bool = false, _exact: bool = false) -> int: return 0
+			_depth: bool = false, _tb: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int: return 0
 
 class Layers extends "res://scripts/video_layer.gd":
 	func update_session() -> void: pass

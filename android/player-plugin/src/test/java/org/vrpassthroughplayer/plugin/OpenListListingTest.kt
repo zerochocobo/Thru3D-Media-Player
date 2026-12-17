@@ -137,7 +137,7 @@ class OpenListListingTest {
         assertThrows(CloudFailure::class.java) { client.find("/test.mp4") }
     }
 
-    /** A drive without 115's object routes: the generic /directory pages (Quark, WF89HQYR). */
+    /** A drive without 115's object routes: the generic /directory pages (Quark). */
     private fun drive(names: List<String>, ids: List<String>): CloudClient = OpenListBackend.Client(mount, "quark_open") { _, route, body ->
         assertEquals("/directory", route)
         val offset = body!!.getInt("offset")
@@ -157,9 +157,18 @@ class OpenListListingTest {
         assertEquals("cloud_file_ambiguous", assertThrows(CloudFailure::class.java) { twins.find("/film.mp4") }.reason)
         val repeated = assertThrows(CloudFailure::class.java) { drive(listOf("film.mp4", "film.mp4"), listOf("a", "a")).page("/") }
         assertEquals("directory.page: provider repeated a row", repeated.detail)
-        // No object ID at all: the name alone is the identity, as before.
-        assertThrows(CloudFailure::class.java) { drive(listOf("film.mp4", "film.mp4"), listOf("-", "-")).page("/") }
-        assertThrows(CloudFailure::class.java) { drive(listOf("film.mp4", "film.mp4"), listOf("", "")).page("/") }
+    }
+
+    @Test fun repeatedPathOnlyNamesCannotSelectAnArbitraryFileOrHideTheirSiblings() {
+        for (ids in listOf(listOf("-", "-"), listOf("", ""), listOf("", "-", ""))) {
+            val client = drive(List(ids.size) { "film.mp4" } + "other_1.mp4", ids + "")
+            val page = client.page("/")
+            assertEquals(ids.size + 1, page.rawCount)
+            assertEquals(page.rawCount, page.rawIds.toSet().size)
+            assertEquals("other_1.mp4", page.files.single().name)
+            assertEquals("other_1.mp4", client.find("/other_1.mp4").name)
+            assertThrows(CloudFailure::class.java) { client.find("/film.mp4") }
+        }
     }
 
     @Test fun repeatedObjectIdsStillRejectInvalidProviderPages() {

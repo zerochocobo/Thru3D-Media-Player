@@ -19,8 +19,9 @@ internal class PlexClient(private val account: MediaServerAccount, private val h
         sections() // /identity is public: a successful identity request alone does not prove authorization.
         return info.optString("version")
     }
-    private fun sections() = (get("library/sections").optJSONArray("Directory") ?: JSONArray()).objects()
-        .filter { it.optString("type") in setOf("movie", "show") }
+    private fun sections() = (get("library/sections").optJSONArray("Directory") ?: JSONArray()).mediaRows("key") {
+        it.takeIf { row -> row.optString("type") in setOf("movie", "show") && NUMERIC.matches(row.optString("key")) }
+    }
     private fun section(request: JSONObject): JSONObject? {
         val all = sections(); val selected = request.optString("library_id")
         if (selected.isBlank()) return all.firstOrNull()
@@ -36,10 +37,11 @@ internal class PlexClient(private val account: MediaServerAccount, private val h
             .put("recent", JSONArray()).put("resume", JSONArray()).put("recent_opened", JSONArray())
             .put("libraries", JSONArray(all.map(::library))).put("library_id", "")
         try {
-            val watched = nodes(get("library/all", mapOf("type" to "1,4", "sort" to "lastViewedAt:desc",
-                "X-Plex-Container-Start" to 0, "X-Plex-Container-Size" to 16)))
-                .filter { it.optString("type") in VIDEO && (it.optLong("viewOffset") > 0 || it.optInt("viewCount") > 0 || it.optLong("lastViewedAt") > 0) }
-                .take(16).map(::summary)
+            val watched = metadata(get("library/all", mapOf("type" to "1,4", "sort" to "lastViewedAt:desc",
+                "X-Plex-Container-Start" to 0, "X-Plex-Container-Size" to 16))).mediaRows("ratingKey") {
+                if (it.optString("type") in VIDEO && (it.optLong("viewOffset") > 0 || it.optInt("viewCount") > 0 ||
+                    it.optLong("lastViewedAt") > 0)) summary(it) else null
+            }.take(16)
             home.put("recent_opened", JSONArray(watched)).put("resume", JSONArray(watched.filter {
                 it.optLong("position_ms") > 0 && (it.optLong("duration_ms") <= 0 || it.optLong("position_ms") < it.optLong("duration_ms") - 1000)
             }))
@@ -76,8 +78,19 @@ internal class PlexClient(private val account: MediaServerAccount, private val h
         }
         mediaRequire(request.optString("unclassified").isBlank() && FACETS.keys.none { request.optJSONArray("exclude_$it")?.length()?.let { n -> n > 0 } == true }, "Server query unsupported")
         val result = get(path, args)
-        val entries = nodes(result).filter { it.optString("type") in VIDEO || (folder && it.optString("type") in CONTAINERS) }.map(::summary)
-        return JSONObject().put("entries", JSONArray(entries)).put("total", result.optInt("totalSize", result.optInt("size", entries.size))).put("page", page)
+        val rows = metadata(result)
+        val eligible = JSONArray()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i)
+            val type = row?.opt("type") as? String
+            when {
+                // Keep malformed slots for mediaPage's unreadable-page check.
+                type.isNullOrBlank() -> eligible.put(JSONObject.NULL)
+                type in VIDEO || (folder && type in CONTAINERS) -> eligible.put(row)
+            }
+        }
+        val total = result.optInt("totalSize", result.optInt("size", rows.length()))
+        return eligible.mediaPage(total, page, "ratingKey", ::summary).put("filtered_out", rows.length() - eligible.length())
     }
     override fun candidates(request: JSONObject): JSONObject {
         val selected = section(request)
@@ -228,10 +241,12 @@ internal class PlexClient(private val account: MediaServerAccount, private val h
             mediaRequire(value.isNotBlank() && value.length <= 256 && value.none { it == ',' || it.isISOControl() }, "Server query unsupported")
             return value
         }
-        internal fun numeric(id: String): String { mediaRequire(id.matches(Regex("[0-9]{1,20}")), "Invalid media identity"); return id }
+        private val NUMERIC = Regex("[0-9]{1,20}")
+        internal fun numeric(id: String): String { mediaRequire(NUMERIC.matches(id), "Invalid media identity"); return id }
         internal fun container(bytes: ByteArray): JSONObject = try { JSONObject(String(bytes, Charsets.UTF_8)).getJSONObject("MediaContainer") }
             catch (_: Exception) { throw MediaServerFailure("Invalid server response") }
-        private fun nodes(container: JSONObject) = (container.optJSONArray("Metadata") ?: JSONArray()).objects()
+        private fun metadata(container: JSONObject) = container.optJSONArray("Metadata") ?: JSONArray()
+        private fun nodes(container: JSONObject) = metadata(container).objects()
         private fun JSONArray.objectsOrStrings() = (0 until length()).map { getString(it) }
     }
 }

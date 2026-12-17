@@ -2,6 +2,7 @@ extends SceneTree
 ## Video refresh-rate choice: even repeats first, then the fastest panel, within the playback cap.
 const Display := preload("res://scripts/xr_display.gd")
 const Quality := preload("res://scripts/display_quality.gd")
+const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const QUEST3 := [72.0, 80.0, 90.0, 120.0]
 const PICO := [72.0, 90.0]
 const NEO3_120 := [72.0, 90.0, 120.0]
@@ -180,6 +181,19 @@ func _initialize() -> void:
 	display.set_scale_allowed(false)
 	run.call(5.0, 30.0)
 	setting(display.render_fraction() == 1.0, "Eye-buffer media stays full size on non-PICO headsets too")
+	# HTC VIVE Wave: sustained-low left menus at 5-15 fps (issue 23); never below sustained-high.
+	setting(Display.wave_runtime("VIVE WAVE", "WAVE:EYA") and Display.wave_runtime("", "wave:xyz"), "VIVE Wave is recognised by runtime or system name")
+	setting(not Display.wave_runtime("Oculus", "Oculus Quest3") and not Display.wave_runtime("PICO", "PICO 4"), "Other runtimes are not Wave")
+	var browser_layer := preload("res://scripts/web_browser_layer.gd")
+	setting(browser_layer.upside_down_runtime("VIVE WAVE", "WAVE:EYA", false), "Wave pages leave the unflippable layer for the eye buffer")
+	setting(not browser_layer.upside_down_runtime("VIVE WAVE", "WAVE:EYA", true), "Wave keeps its layers once it can flip them")
+	setting(not browser_layer.upside_down_runtime("Oculus", "Oculus Quest3", true) and not browser_layer.upside_down_runtime("PICO", "PICO 4", false)
+		and not browser_layer.upside_down_runtime("Lenovo VR700", "Lenovo VR700", false), "Quest, PICO and VR700 browser layers stay as they were")
+	setting(not browser_layer.unflippable(), "No running session, no change")
+	var vive := Display.new(); vive.wave = true
+	setting(vive.wanted_level() == "sustained_high", "Wave without demand asks for sustained-high")
+	vive.set_performance_demand(true); vive.set_performance_demand(false)
+	setting(vive.wanted_level() == "sustained_high", "Dropping the demand keeps Wave at sustained-high")
 	# At boost and still short, the eye buffer renders smaller: a step per two short seconds.
 	var scaler := Display.new(); scaler.climb_enabled = true
 	var at := [10000000]
@@ -220,6 +234,14 @@ func _initialize() -> void:
 	setting(is_equal_approx(scaler.render_fraction(), .75), "The debug fraction wins")
 	scaler.set_render_fraction(-1.0)
 	setting(scaler.render_fraction() == 1.0, "A negative debug fraction returns to the policy")
+	# QIYU sharp display hands SXR the whole swapchain image: a smaller region warped with the head.
+	QiyuController.sharp = true
+	go.call(8.0, 50.0)
+	setting(scaler.render_fraction() == 1.0, "QIYU sharp display never lowers the scene scale")
+	QiyuController.sharp = false
+	go.call(2.5, 50.0)
+	setting(is_equal_approx(scaler.render_fraction(), .9), "Other headsets still lower it")
+	scaler.set_scene_key("sharp-done")
 	# Space Pro the film and controls are on layers. The user can keep
 	# the scenery at full size without losing the clock boost.
 	space.climb_enabled = true

@@ -34,6 +34,11 @@ func _run() -> void:
 	if main._cinema_scene_active():
 		main._open_toolbox("doodle")
 		var panel: Node = main.doodle.panel
+		for i in 300:
+			if panel.visible: break
+			await process_frame
+			main.doodle.tick(FRAME)
+		check(panel.visible, "Brush preparation finished in the cinema")
 		panel._activate(panel.MUSIC)
 		var music: Node = main.music_menu
 		check(music.visible and main.doodle.music_open, "Drawing opens the music page in the cinema")

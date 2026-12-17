@@ -772,6 +772,42 @@ func _close_menus() -> void:
 		if menu: menu.dismiss()
 	main.player_menu = main.video_menu
 
+## Used by the cabin and attic runners with the real player menu and a synthetic film.
+func _check_room_curve(section: String, degrees: float) -> void:
+	check(is_zero_approx(main.video.screen_curve), "New room starts flat")
+	main._on_menu_action("screen_curve")
+	check(is_equal_approx(main.video.screen_curve, 30.), "Curve shortcut advances by the ordinary first step")
+	main._show_player_menu()
+	var menu: Node3D = main.player_menu
+	menu._activate(menu.SCREEN_SETTINGS)
+	menu._activate(menu.SCREEN_SHAPE_GROUP)
+	var row: Dictionary = menu._adjust_rows.get(menu.SCREEN_CURVE_SLIDER, {})
+	check(not row.is_empty() and row.span == Vector3(0., 180., .1), "Room offers the horizontal curve slider")
+	if not row.is_empty():
+		var surface: Node3D = menu._input_surface(menu.SCREEN_CURVE_SLIDER)
+		var point := surface.to_global(Vector3(row.left + row.width * degrees / 180., row.button.rect.get_center().y, 1.))
+		menu.press_pointer("right_hand", point, -surface.global_basis.z, true)
+		menu.release_pointer("right_hand", point, -surface.global_basis.z, true)
+		main._sync_cinema_screen()
+		var cfg := ConfigFile.new()
+		check(cfg.load(main.settings_path) == OK and is_equal_approx(cfg.get_value(section, "curve_degrees", -1.), degrees)
+			and is_equal_approx(cfg.get_value("screen", "curve_degrees", -1.), 27.), "Slider release saves only the room arc")
+		check(main.video.effective_curve_mode() == "horizontal" and main.video.panel.mesh != main.video._flat
+			and is_equal_approx(main.video._curve_radius(), main.video._flat.size.x / deg_to_rad(degrees)), "Mesh uses the requested arc")
+		var layer := preload("res://scripts/video_layer.gd").new(null)
+		var packed := layer.layer_values(main.video, main.xr_origin)
+		check(packed.size() >= layer.STRIDE and is_equal_approx(packed[13], main.video._curve_radius())
+			and is_equal_approx(packed[14], deg_to_rad(degrees)), "Native cylinder matches the mesh")
+	_close_menus()
+	main.screen_edit_lock.set_locked(true)
+	main._on_playback_adjustment("screen_curve", 12.)
+	main._on_menu_action("screen_curve")
+	check(is_equal_approx(main.video.screen_curve, degrees), "Edit lock blocks both curve controls")
+	main.screen_edit_lock.set_locked(false)
+	main._on_player_setting("screen_curve", 0.)
+	check(main.video.panel.mesh == main.video._flat, "Zero restores the flat mesh")
+	main._on_player_setting("screen_curve", degrees)
+
 func _screen_preferences() -> Dictionary:
 	var result := {}
 	for key in ["distance", "scale", "curve", "curve_degrees", "cinema", "default_view", "default_cinema"]:

@@ -34,7 +34,7 @@ func _run() -> void:
 		"Detailed GT hall with both chair detail levels stays below 28 MiB and 1M stored triangles without raising model resource limits")
 	_check(Loader.MAX_SEATS == 1024 and Loader.MAX_BYTES == 32 * 1024 * 1024 and Loader.MAX_VERTICES == 1000000 and Loader.MAX_AREAS == 4096,
 		"322-seat support retains bounded seats, bytes, vertices and navigation areas")
-	_check(_colored_surfaces_normalized(retained), "Imported COLOR_0 surfaces feed the dual-light seat shader or vertex albedo")
+	_check(_colored_surfaces_normalized(retained), "Imported COLOR_0 carries seat lighting, panel fill or vertex albedo")
 	var cases := [
 		["wrong_schema", ["schema_version"], 2],
 		["string_schema", ["schema_version"], "1"],
@@ -125,7 +125,8 @@ func _set_path(data: Variant, path: Array, value: Variant) -> void:
 	target[path[-1]] = value
 
 func _colored_surfaces_normalized(node: Node) -> bool:
-	var found := false
+	var seats := false
+	var felt := false
 	var nodes := [node]
 	while not nodes.is_empty():
 		var current: Node = nodes.pop_back()
@@ -133,15 +134,25 @@ func _colored_surfaces_normalized(node: Node) -> bool:
 			for surface in current.mesh.get_surface_count():
 				var arrays: Array = current.mesh.surface_get_arrays(surface)
 				if arrays[Mesh.ARRAY_COLOR] != null and not arrays[Mesh.ARRAY_COLOR].is_empty():
-					found = true
-					# Seats read COLOR_0 as dual baked light in their own shader; any
-					# remaining standard material must still use it as albedo.
 					var active: Material = current.get_active_material(surface)
-					if active is ShaderMaterial and active.shader == Loader.SEAT_SHADER: continue
+					if active is ShaderMaterial and active.shader == Loader.SEAT_SHADER:
+						seats = true
+						continue
+					if active is ShaderMaterial and active.shader == Loader.SURFACE_SHADER:
+						var original: Material = current.mesh.surface_get_material(surface)
+						var start: Variant = active.get_shader_parameter("panel_fill_start")
+						if original.resource_name.get_slice(".", 0) == "HallCloud":
+							if start != Loader.VIEWING_LIGHT_LEVELS.soft: return false
+							felt = true
+						else:
+							if start != null and start != 1.0: return false
+							for color: Color in arrays[Mesh.ARRAY_COLOR]:
+								if color != Color.WHITE: return false
+						continue
 					var material := active as StandardMaterial3D
 					if material == null or not material.vertex_color_use_as_albedo: return false
 		for child in current.get_children(): nodes.append(child)
-	return found
+	return seats and felt
 
 func _write_bytes(path: String, bytes: PackedByteArray) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)

@@ -40,6 +40,15 @@ internal class PhotoBridge(
     private var animationId=0
     private var animation: AnimatedPhotoSession?=null
     private var animationDepth: AnimatedPhotoDepth?=null
+    /** [PhotoMemory.fit]: the finer power-of-two decode, scaled down; null when memory refuses it. */
+    private fun decodeFitted(source: File, fit: PhotoMemory.Fit): Bitmap? {
+        val large = try { BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = fit.sample }) }
+            catch (_: OutOfMemoryError) { null } ?: return null
+        if (large.width == fit.width && large.height == fit.height) return large
+        return try { Bitmap.createScaledBitmap(large, fit.width, fit.height, true) }
+            catch (_: OutOfMemoryError) { null }
+            finally { large.recycle() }
+    }
     private fun closeAnimation() {
         animationDepth?.close();animationDepth=null
         animation?.close();animation=null;animationId=0
@@ -296,18 +305,23 @@ internal class PhotoBridge(
                 // Regions are activated only by an explicit full-sphere mode, never by aspect ratio alone.
                 val previewEdge = 8192
                 if (regionSource) metadata.put("region_source", source.path)
-                val pixelBudget=PhotoMemory.snapshot().output/4
+                val memory=PhotoMemory.snapshot()
+                val pixelBudget=memory.output/4
                 require(pixelBudget>0) { "PHOTO_OUT_OF_MEMORY" }
                 var sample = 1
                 while (bounds.outWidth / sample > previewEdge || bounds.outHeight / sample > previewEdge ||
                     bounds.outWidth.toLong() / sample * (bounds.outHeight / sample) > pixelBudget) sample *= 2
+                val fit = PhotoMemory.fit(bounds.outWidth, bounds.outHeight, sample, pixelBudget, previewEdge, memory.native)
                 CrashTrail.mark("photo.decode", "req=$id ${bounds.outWidth}x${bounds.outHeight} ${bounds.outMimeType} sample=$sample " +
-                    "bytes=${source.length()} budget=${pixelBudget / 1_000_000}MP cached=${files.size}")
+                    "bytes=${source.length()} budget=${pixelBudget / 1_000_000}MP cached=${files.size}" +
+                    (fit?.let { " fit=${it.width}x${it.height}" } ?: ""))
+                metadata.put("budget_mp", (pixelBudget / 100_000) / 10.0)
                 var output = source
                 if (sample > 1) {
                     // The viewer gets a bounded preview. Scene import must hash and copy the original.
                     metadata.put("background_original", source.path)
-                    val bitmap = BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: error("PHOTO_DECODE_FAILED")
+                    val bitmap = fit?.let { decodeFitted(source, it) }
+                        ?: BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: error("PHOTO_DECODE_FAILED")
                     try {
                         output = File(directory, "preview.t3di")
                         BitmapTransfer.write(output, bitmap) { checkCurrent(id) }
@@ -332,7 +346,9 @@ internal class PhotoBridge(
                 checkCurrent(id)
                 files[id] = PhotoSource(source)
                 published = true
-                metadata.put("path", output.path).put("sample", sample)
+                // Scaled to fit, the effective sample is not a power of two: logged as the ratio actually kept.
+                val kept = metadata.optInt("decoded_width", bounds.outWidth)
+                metadata.put("path", output.path).put("sample", if (kept == bounds.outWidth) 1.0 else ((bounds.outWidth * 1000.0 / kept).roundToInt()) / 1000.0)
                     .put("cache_bytes",directory.listFiles()?.sumOf { it.length() } ?: source.length())
                 CrashTrail.mark("photo.ready", "req=$id")
                 emit("photo_ready", id, metadata.toString())

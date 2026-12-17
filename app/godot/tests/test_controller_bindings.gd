@@ -518,6 +518,13 @@ func grip_chord_arbitration() -> void:
 		main._on_controller_release("grip_click", hand); menu.dismiss()
 	library.free(); menu.free(); photo.free(); video.free(); main.free()
 
+class TestMover extends RefCounted:
+	signal media_list(id: int, payload: String)
+	var requests: Array[Dictionary] = []
+	func media_file_move(json: String) -> int:
+		requests.append(JSON.parse_string(json))
+		return requests.size()
+
 func combination_media_actions(trigger_first: bool = false) -> void:
 	var directory := ProjectSettings.globalize_path("res://../../build/output/controller-controls/media-actions")
 	DirAccess.make_dir_recursive_absolute(directory)
@@ -536,6 +543,9 @@ func combination_media_actions(trigger_first: bool = false) -> void:
 	root.add_child(photo_menu); photo_menu.set_process(false); main.photo_menu = photo_menu
 	var library := preload("res://scripts/library_menu.gd").new()
 	root.add_child(library); library.set_process(false); main.recent_menu = library
+	var mover := TestMover.new()
+	library.attach_platform(mover)
+	main.quick_media_move.connect_player(main, library)
 	for hand in Bindings.HANDS:
 		main.rays[hand] = [Vector3(0, 1.6, 0), Vector3(3, 0, -1).normalized()]
 		main.controller_bindings.restore_all()
@@ -598,6 +608,22 @@ func combination_media_actions(trigger_first: bool = false) -> void:
 		main.video_queue.clear(); count_before = host.calls.size()
 		media_chord(main, hand, "ax_button"); media_chord(main, hand)
 		check(host.calls.size() == count_before, "Missing browse queue leaves both skip actions inactive")
+		main.controller_bindings.restore_all()
+		main.controller_bindings.assign("trash_video", Bindings.bind(hand, "ax_button", Bindings.MODIFIERS), true)
+		var clip := {"uri":"file:///test/sample.mp4", "title":"sample.mp4", "size":15, "modified":123, "can_delete":true}
+		main.video_queue = [{"uri":clip.uri,"title":clip.title,"metadata":clip}]
+		video.local_uri = clip.uri; video._waiting_first = false; video.media.frame_counter = 1; video.media.state = "playing"
+		main.quick_media_move.blocked_until = 0
+		library.file_actions.set_enabled(true)
+		var sent := mover.requests.size()
+		main._show_player_menu()
+		media_chord(main, hand, "ax_button")
+		check(mover.requests.size() == sent, "An open menu blocks a file chord")
+		menu.dismiss()
+		media_chord(main, hand, "ax_button")
+		check(mover.requests.size() == sent + 1 and mover.requests.back().operation == "trash", "One move request per physical press")
+		mover.media_list.emit(mover.requests.size(), JSON.stringify({"source":"file_move","uri":clip.uri,"state":"error","error":"Move failed. Check the folder"}))
+		check(main.quick_media_move.current.is_empty() and main.video_queue.size() == 1 and video.local_uri == clip.uri, "Failed move reopens the same clip")
 		main.controller_bindings.restore_all()
 		main.controller_bindings.assign("turn_180_video", Bindings.bind(hand, "stick_up", Bindings.MODIFIERS), true)
 		video.geometry = 3; video._apply_geometry(); video.view_yaw = 0.3
@@ -1059,6 +1085,13 @@ func runtime() -> void:
 	check(main.controller_bindings.restore_one("zoom_in") and main.controller_bindings.restore_one("flat_zoom_in"), "Restore both zooms before combination checks")
 	page.layer = "chord"; library.scroll = 0; library.refresh()
 	check(library.choices.targets.is_empty() and page.selection.is_empty(), "Resting combinations also allocate no option controls")
+	check(pick(main, library, "right_hand", "ax_button", "trash_video") and page.pending.get("trash", false)
+		and main.controller_bindings.bindings("trash_video").is_empty(), "First delete binding waits for confirmation")
+	check(tap_ui(main, library, Page.CANCEL) and main.controller_bindings.bindings("trash_video").is_empty(), "Cancelling does not bind delete")
+	check(pick(main, library, "right_hand", "ax_button", "trash_video") and tap_ui(main, library, Page.REPLACE)
+		and not main.controller_bindings.bindings("trash_video").is_empty(), "Confirm the file chord")
+	check(pick(main, library, "right_hand", "by_button", "undo_trash_video") and not main.controller_bindings.bindings("undo_trash_video").is_empty(), "Undo has a separate slot")
+	check(pick(main, library, "right_hand", "ax_button", "__clear") and pick(main, library, "right_hand", "by_button", "__clear"), "Clear both file chords")
 	check(pick(main, library, "right_hand", "by_button", "subtitles"), "A combination key opens one choice dialog")
 	check(pick(main, library, "left_hand", "ax_button", "subtitles"), "An action may take a second combination")
 	var chords: Array = main.controller_bindings.bindings("subtitles").filter(func(binding): return not binding.modifiers.is_empty())

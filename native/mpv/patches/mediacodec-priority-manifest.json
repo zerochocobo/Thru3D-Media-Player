@@ -1,6 +1,6 @@
 {
   "purpose": "MediaCodec KEY_PRIORITY option for real-time video decoding",
-  "dovi_patch_sha256": "ac25f48b5dce159a0cdf5880500dbe13055b8b72bf03fd8763971ddd0367ad3a",
+  "dovi_patch_sha256": "2288b7b19fad121154c952566a491b03a55ccb5d3160217ef613d0e58dc14562",
   "base_files_sha256": {
     "libavcodec/mediacodecdec.c": "5e6011fcee888fb77cc43478bead9a5fedd9f627d599579b700baae4151a20a4"
   },

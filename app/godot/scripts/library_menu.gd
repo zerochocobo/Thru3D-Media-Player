@@ -433,25 +433,24 @@ func set_compact(value: bool, restore_playback: bool = false) -> void:
 	# A resumed layout may reapply the current mode while authentication is open.
 	if account_panel.view == "web" and value == compact and not restore_playback: return
 	if archives.browsing: restore_playback = false
-	if restore_playback and browse_memory.locked(): _playback_context = {}
 	if value:
 		server_browser.sort_query.clear()
 		server_browser.detail_actions = ""
 	var keep_current_visible := _current_file_visible()
 	var anchor := _position_to_restore.duplicate(true) if not _position_to_restore.is_empty() else capture_position()
-	if restore_playback:
-		if _playback_context.is_empty():
-			section = Section.RECENT
-		else:
-			for key in CONTEXT_FIELDS:
-				var stored: Variant = _playback_context[key]
-				set(key, stored.duplicate(true) if stored is Array or stored is Dictionary else stored)
-			cloud_pagination.restore(_playback_context.get("cloud_paging", {}))
-			anchor = _playback_context.anchor.duplicate(true)
-			for key in _playback_context.search:
-				var stored: Variant = _playback_context.search[key]
-				cloud_search.set(key, stored.duplicate(true) if stored is Array or stored is Dictionary else stored)
-			_media_filter_location = _media_filter_scope()
+	# Closing the player returns to the list the film came from. Without a remembered one (cast,
+	# external open, a cleared history) the library stays where it was last browsed, never the home page.
+	# A locked vault does not drop it: protected playback is closed by the lock itself (main.gd).
+	if restore_playback and not _playback_context.is_empty():
+		for key in CONTEXT_FIELDS:
+			var stored: Variant = _playback_context[key]
+			set(key, stored.duplicate(true) if stored is Array or stored is Dictionary else stored)
+		cloud_pagination.restore(_playback_context.get("cloud_paging", {}))
+		anchor = _playback_context.anchor.duplicate(true)
+		for key in _playback_context.search:
+			var stored: Variant = _playback_context.search[key]
+			cloud_search.set(key, stored.duplicate(true) if stored is Array or stored is Dictionary else stored)
+		_media_filter_location = _media_filter_scope()
 	compact = value
 	if compact and section == Section.TOOLBOX: section = Section.RECENT
 	if section == Section.MEDIA_SERVER: server_browser.forget_section()
@@ -702,6 +701,8 @@ func begin_film_picker() -> void:
 func finish_film_picker(films: Array = []) -> void:
 	if not films.is_empty(): _remember_picker_location(FILM_PICKER_SCOPE)
 	_restore_audio_import_context()
+	# The tool asks for no listing of its own: what the picker's last one said would stay on it.
+	status = ""
 	translation_settings.open()
 	if films.is_empty(): refresh()
 	else: setting_changed.emit("subtitle_task_files", films)
@@ -3142,7 +3143,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		row.kind = "scene"; row.icon = "cube"
 	if subtitle:
 		row.kind = "subtitle"; row.icon = "subtitle"
-	for field in ["size", "modified", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title"]:
+	for field in ["size", "modified", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "move_scope", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title"]:
 		if entry.has(field): row[field] = entry[field]
 	if not str(entry.get("cover", "")).is_empty():
 		row["cover"] = str(entry.cover)
@@ -3363,6 +3364,7 @@ func _activate(target: int) -> void:
 	if _subtitle_task_buttons.has(target):
 		setting_changed.emit("subtitle_task_command", _subtitle_task_buttons[target].duplicate()); return
 	if _subtitle_home() and translation_settings.home.action(target): return
+	if section == Section.TOOLBOX and not archives.browsing and translation_settings.form.action(target): return
 	if _audio_preview_rows.has(target):
 		var row: Dictionary = _audio_preview_rows[target]
 		_audio_preview_scope = _audio_preview_scope_key()
@@ -4700,7 +4702,7 @@ func _draw() -> void:
 func _align_folder_tools() -> void:
 	if not browser_content() or (section == Section.RECENT and not archives.browsing): return
 	var tools: Array[Dictionary] = []
-	for target in [local_library.SERVER_MODE, DirectoryMusic.MULTI, Collections.FAVORITE_FOLDER, FileActions.SORT, FileActions.EDIT_MODE, EJECT_STORAGE, USB_STORAGE, ALL_FILES, local_library.SETTINGS_BUTTON, CloudSearch.OPEN, SubtitleFilter.OPEN, EDIT, REFRESH, VIEW_LIST, VIEW_GRID]:
+	for target in [local_library.SERVER_MODE, DirectoryMusic.MULTI, Collections.FAVORITE_FOLDER, FileActions.Move.DELETED, FileActions.SORT, FileActions.EDIT_MODE, EJECT_STORAGE, USB_STORAGE, ALL_FILES, local_library.SETTINGS_BUTTON, CloudSearch.OPEN, SubtitleFilter.OPEN, EDIT, REFRESH, VIEW_LIST, VIEW_GRID]:
 		for button in _buttons:
 			if button.target == target and is_equal_approx(button.rect.get_center().y, 0.445): tools.append(button)
 	var right := 0.845
@@ -4785,6 +4787,7 @@ func _subtitle_home() -> bool:
 
 func _draw_rows() -> void:
 	if _subtitle_home(): translation_settings.home.draw(); return
+	if section == Section.TOOLBOX and not archives.browsing and translation_settings.form.draw(): return
 	if cloud_error.opened: cloud_error.draw_rows(); return
 	if cloud_error.shows_notice(): cloud_error.draw_notice(); return
 	if compact:
@@ -4804,7 +4807,7 @@ func _draw_rows() -> void:
 		else: _draw_row(i)
 	if _max_scroll() > 0:
 		_draw_scrollbar()
-		if section == Section.SETTINGS:
+		if section == Section.SETTINGS or (section == Section.TOOLBOX and translation_settings.opened):
 			# Follow the last visible row, reserving clearance for the entire bob cycle.
 			# Decorative only: no registered button or ray blocker can steal its input.
 			_settings_scroll_hint = _icon("scroll_more", Vector3(0.17, -0.451, 0.006), 0.038, ACCENT)
@@ -5250,9 +5253,11 @@ func _display_rendering_rows(settings: Dictionary) -> Array[Dictionary]:
 	var scale_row := _choice_row("Render scale", "display_quality", int(settings.get("display_quality", Quality.DEFAULT)),
 		quality_choices, true, "Restart to apply" if settings.get("display_quality_pending", false) else "")
 	scale_row.info = Quality.SCALE_INFO; entries.append(scale_row)
-	entries.append({"title": I18n.t("Dynamic resolution"), "key": "dynamic_resolution",
-		"switch": true, "value": bool(settings.get("dynamic_resolution", true)), "choices": [],
-		"hint": "Dynamic resolution", "info": Quality.DYNAMIC_RESOLUTION_INFO})
+	# QIYU sharp display keeps the eye buffer full (xr_display.gd), so the switch would do nothing.
+	if not settings.get("qiyu_sharp_running", false):
+		entries.append({"title": I18n.t("Dynamic resolution"), "key": "dynamic_resolution",
+			"switch": true, "value": bool(settings.get("dynamic_resolution", true)), "choices": [],
+			"hint": "Dynamic resolution", "info": Quality.DYNAMIC_RESOLUTION_INFO})
 	entries.append({"title": I18n.t("Fixed foveated rendering"), "key": "scene_foveation",
 		"switch": true, "value": bool(settings.get("scene_foveation", true)), "choices": [],
 		"hint": "Fixed foveated rendering", "info": Quality.SCENE_FOVEATION_INFO})

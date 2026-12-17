@@ -82,7 +82,7 @@ func ready(id: int, info: Variant) -> bool:
 		if entry.stage == "register":
 			cleanup(entry); entry.erase("spread_path")
 			entry.result.info = info
-			entry.result["magazine_registered"] = true
+			photo.Magazine.remember_spread(entry.result)
 			entry.stage = "done"; entry.decoded = true
 		return true
 	return false
@@ -91,7 +91,14 @@ func decoded(result: Dictionary, job: Dictionary) -> bool:
 	var at := int(job.index)
 	var entry: Dictionary = photo._prefetched.get(at, {})
 	if not entry.has("stage") or int(entry.id) != int(job.id): return false
+	if result.get("wide_second", false):
+		# The first lease was released. Re-plan the neighbour with the new boundary.
+		photo.magazine.note_wide(at + 1)
+		photo._drop_prefetch(at)
+		return true
 	if not result.has("image") or result.image.get_data_size() > IMAGE_BYTES: fail(at); return true
+	if entry.stage == "first" and result.image.get_width() > result.image.get_height():
+		photo.magazine.note_wide(at)
 	if entry.stage == "first" and photo.magazine.active() and photo.magazine.count(at) == 2:
 		entry["first"] = result; entry.stage = "second"
 		photo._release_photo(int(entry.id))
@@ -106,7 +113,7 @@ func decoded(result: Dictionary, job: Dictionary) -> bool:
 		else:
 			entry.stage = "done"
 			# A cached desktop spread must not be composed for a second time on promotion.
-			if result.get("magazine", false): result["magazine_registered"] = true
+			if result.get("magazine", false): photo.Magazine.remember_spread(result)
 	trim()
 	return true
 
@@ -146,6 +153,7 @@ func pump() -> void:
 			if entry.get("stage") == "second":
 				job["magazine_first"] = entry.first.duplicate()
 				job["magazine_rtl"] = photo.magazine.right_to_left
+				job["check_wide_second"] = photo.magazine.check_width(at + 1)
 				if not can_decode(job): return # Retry this partial spread when headroom recovers.
 				if photo.platform:
 					DirAccess.make_dir_recursive_absolute(photo.magazine.cache_directory)

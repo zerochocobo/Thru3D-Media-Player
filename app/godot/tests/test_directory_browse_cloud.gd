@@ -39,6 +39,7 @@ func fresh() -> RefCounted:
 
 func make_menu(memory: RefCounted, platform: RefCounted, account: String = "account") -> Node3D:
 	var menu := Menu.new(); menu.browse_memory = memory
+	menu.experience._catalog.clear()
 	root.add_child(menu); menu.set_process(false); menu.attach_platform(platform)
 	menu.visible = true; menu.section = Menu.Section.CLOUD; menu.view_mode = "list"
 	menu.cloud_pagination.preferences.path = path + ".paging"
@@ -46,10 +47,13 @@ func make_menu(memory: RefCounted, platform: RefCounted, account: String = "acco
 	return menu
 
 func settle(menu: Node3D) -> void:
-	for i in 30:
+	# Row building has a 2 ms budget per tick, so 650 rows can take more than 30 frames.
+	for i in 180:
 		if menu.cloud_pagination.queued: menu.cloud_pagination.queue_at = 0
 		menu.cloud_pagination.tick()
 		await process_frame
+		if menu.cloud_pagination.batch.is_empty() and not menu.cloud_pagination.queued: return
+	failures.append("Cloud row rebuild did not finish")
 
 func load_saved(menu: Node3D, platform: RefCounted) -> void:
 	menu._load_cloud()

@@ -181,6 +181,7 @@ var _subtitle_browse_secondary := false
 var _subtitle_browse_session := 0
 const ViewFollow := preload("res://scripts/view_follow.gd")
 const ControllerBindings := preload("res://scripts/controller_bindings.gd")
+var quick_media_move := preload("res://scripts/quick_media_move.gd").new()
 const ExternalInput := preload("res://scripts/external_input.gd")
 const MousePointer := preload("res://scripts/mouse_pointer.gd")
 const InterfaceMove := preload("res://scripts/interface_move.gd")
@@ -747,6 +748,7 @@ func _ready() -> void:
 	recent_menu.current_file_provider = func(): return _viewer().local_uri
 	recent_menu.file_delete_preparing.connect(_prepare_file_delete)
 	recent_menu.file_deleted.connect(_forget_deleted_file)
+	quick_media_move.connect_player(self, recent_menu)
 	recent_menu.settings_provider = _library_settings
 	ThumbnailCache.whole = str(settings.get_value("library", "thumbnail_fit", "crop")) == "whole"
 	recent_menu.thumbnail_prefetch.configure(bool(settings.get_value("library", "thumbnail_prefetch", true)),
@@ -1922,6 +1924,13 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if not interface_move.capture.is_empty() and interface_move.capture.moved:
 		_controller_consumed[consumed_key] = true; return "blocked.interface_move"
 	var id := controller_bindings.resolve(hand, action, _controller_context())
+	if id in ControllerBindings.FILE_CHORDS:
+		_controller_consumed[consumed_key] = true
+		if not first_press: return "ignored.duplicate_press"
+		if not _is_chord(id, hand, action) or not _shortcut_allowed(id, true, hand): return "blocked.file_shortcut"
+		if interface_move.pending(): interface_move.cancel()
+		quick_media_move.shortcut(id)
+		return "routed.shortcut:" + id
 	if id in ["turn_180_video", "turn_180_photo", "previous_video", "next_video", "mirror_video", "mirror_photo"] and not first_press: return "ignored.duplicate_press"
 	if photo_active and photo.inspect and not (id in ["photo_close", "move_photo"] and _shortcut_allowed(id)):
 		_on_pointer_button(action, hand); return "routed.photo_inspect"
@@ -2075,6 +2084,7 @@ func _shortcut_block_reason(id: String, chord: bool = false, chord_hand: String 
 	if photo_active and ((photo.inspect and id not in ["photo_close", "move_photo"]) or photo.gallery.has_capture() or not photo_hands.owners.is_empty()): return "photo_capture"
 	var menu := _active_menu()
 	if _menu_captured(menu): return "menu_capture"
+	if menu and id in ControllerBindings.FILE_CHORDS: return "menu_owns_playback"
 	if not _grab.is_empty() and (not chord or _grab.hand != chord_hand or _grab.has("inspect") or _grab.has("rotate")): return "picture_capture"
 	if id == "photo_close": return "" if photo_active and photo.gallery.mode in [2, 3] and photo.gallery.focus >= 0 and not photo.gallery.returning and (menu == null or menu == photo_menu) else "photo_close_unavailable"
 	if id.begins_with("move_"): return "binding_editor" if _binding_page() and (not recent_menu.choices.opened.is_empty() or not recent_menu.controls_page.pending.is_empty()) else ""
@@ -2181,6 +2191,9 @@ func _axis_binding(hand: String, input: String) -> Dictionary:
 		id = controller_bindings.resolve(hand, input, _controller_context())
 		controller_bindings.down[hand] = held
 	else: id = controller_bindings.resolve(hand, input, _controller_context())
+	# An unrelated custom binding also routes the default photo stick through this resolver.
+	if id in ["photo_next", "photo_previous"] and _reverse_photo_stick():
+		id = "photo_previous" if id == "photo_next" else "photo_next"
 	if id.is_empty():
 		_stick_diagnostic_routes[hand] = "blocked.chord_modifier" if controller_bindings.modifier_held(hand, _controller_context()) else "ignored.unbound"
 		return {}
@@ -2675,6 +2688,7 @@ func _on_pointer_button(action: String, hand: String) -> void:
 		elif action == "trigger_click": doodle.press(hand)
 		elif action == "grip_click" and not _external_press: doodle.grip(hand)
 		elif action == "ax_button" and not _external_press: doodle.shortcut(hand)
+		elif action == "primary_click" and not _external_press: doodle.toggle_palette(hand)
 		return
 	if toolbox and toolbox.visible:
 		if action in ["by_button","menu_button"]: toolbox.request_close()
@@ -4367,8 +4381,11 @@ func _begin_grab(hand: String, keep_controls: bool = false) -> void:
 		if _cottage_picture_active():
 			# The room can shift a growing picture away from the floor or a wall.
 			# Measure the ray from the original centre throughout this drag.
-			_grab.resize["cottage_plane"] = cottage.room.global_transform.affine_inverse() * video.panel.global_transform
-			_grab.resize["start_factor"] = _cottage_screen.factor
+			var capture := CinemaPictureResize.begin(video, corner, ray, _cottage_screen.shown_factor, 0., video.screen_curve, true)
+			if capture.is_empty(): _grab.erase("resize")
+			else:
+				_grab.resize["cottage_plane"] = cottage.room.global_transform.affine_inverse() * capture.plane
+				_grab.resize["cottage_picture"] = capture
 		elif _free_picture_active():
 			var capture := CinemaPictureResize.begin(video, corner, ray, _free_screen.factor, 0., _free_screen.arc, true)
 			if capture.is_empty(): _grab.erase("resize")
@@ -4377,7 +4394,7 @@ func _begin_grab(hand: String, keep_controls: bool = false) -> void:
 			var cabin := _cabin_picture_active()
 			var shown_size: float = video.screen_scale / _cabin_wall_fit(video._screen_base) if cabin else _cinema_picture_size()
 			var capture := CinemaPictureResize.begin(video, corner, ray, shown_size, 0.0 if cabin else CINEMA_PICTURE_DROP,
-				0.0 if cabin else float(settings.get_value("appearance", _hall_key("cinema_curve_degrees"), video.screen_curve)))
+				video.screen_curve if cabin else float(settings.get_value("appearance", _hall_key("cinema_curve_degrees"), video.screen_curve)), cabin)
 			if capture.is_empty(): _grab.erase("resize")
 			else: _grab.resize["scene_picture"] = capture
 		elif not photo_active and video.cinema.active(video):
@@ -4449,10 +4466,9 @@ func _update_grab() -> void:
 			if not _cottage_picture_active():
 				_grab.clear()
 				return
-			var inverse: Transform3D = (cottage.room.global_transform * _grab.resize.cottage_plane).affine_inverse()
-			var hit: Variant = Plane(Vector3.BACK, 0.).intersects_ray(inverse * Vector3(ray[0]), inverse.basis * Vector3(ray[1]))
-			if hit != null:
-				_sync_cottage_film(float(_grab.resize.start_factor) * Vector2(hit.x, hit.y).length() / float(_grab.resize.start_length))
+			var capture: Dictionary = _grab.resize.cottage_picture
+			capture.plane = cottage.room.global_transform * _grab.resize.cottage_plane
+			_sync_cottage_film(CinemaPictureResize.size_at(capture, ray, _cottage_screen.limits.minimum * .01, _cottage_screen.limits.maximum * .01))
 			return
 		if _grab.resize.has("scene_picture"):
 			if not _cinema_picture_resizable():
@@ -7512,7 +7528,7 @@ func _on_menu_action(operation: String) -> void:
 		if operation == "capture_screenshot": video.captures.screenshot()
 		else: video.captures.toggle()
 		return
-	if operation == "screen_curve" and _cinema_video_locked():
+	if operation == "screen_curve" and (_cinema_video_locked() or _cottage_picture_active()):
 		var next := 0.0
 		for value in _cinema_curve_presets():
 			if value > video.screen_curve + 0.001:
@@ -7590,6 +7606,14 @@ func _on_menu_seek(position_ms: int) -> void:
 	video.seek_absolute(position_ms)
 
 func _on_player_setting(key: String, value: Variant) -> void:
+	if key == "video_trim":
+		if not video or photo_active or not value is Dictionary or value.get("session") != video.media.session_id: return
+		var action := str(value.get("action",""))
+		if action != "cancel" and screen_edit_lock.guard(key): return
+		if video.trim_action(action, value.get("value")) and action in ["off","auto"]:
+			settings.set_value("video", "black_bars", action)
+			settings.save(settings_path)
+		return
 	if key in ["cabin_screen_distance", "cabin_screen_reset"]:
 		if _cabin_picture_active(): _change_cabin_screen(key, value)
 		return
@@ -7682,7 +7706,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		_set_cinema_picture_size(float(value) / 100.0)
 		return
 	if _free_picture_adjustment(key, value): return
-	if key == "screen_curve" and _cinema_video_locked(): _set_cinema_curve(float(value)); return
+	if key == "screen_curve" and (_cinema_video_locked() or _cottage_picture_active()): _set_cinema_curve(float(value)); return
 	if key == "screen_curve_mode":
 		if not _curve_modes_available(): return
 		video.set_curve_modes_available(true)
@@ -7691,6 +7715,12 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		return
 	if _cinema_video_locked() and key.begins_with("screen_"): return
 	if photo_active: return
+	if key == "translation_engine":
+		var engines := preload("res://scripts/translation_service.gd")
+		if value is String and engines.choose(value):
+			engines.save(settings); settings.save(settings_path)
+			video.changed.emit()
+		return
 	if key == "translation_style":
 		var translation := preload("res://scripts/translation_service.gd")
 		if value is String and value in translation.Protocol.STYLE_IDS and value != translation.config.style:
@@ -7957,7 +7987,7 @@ func _menu_state() -> Dictionary:
 		"screen_scene_locked": _cinema_video_locked(),
 		"cottage_film_limits": _cottage_screen.limits if cottage_film else {},
 		"screen_scene_free": free_picture,
-		"screen_scene_curve": free_picture or (not _cabin_picture_active() and _current_hall() != CinemaHalls.VHS),
+		"screen_scene_curve": free_picture or cottage_film or _cabin_picture_active() or _current_hall() != CinemaHalls.VHS,
 		"cabin_screen_distance": _cabin_screen_distance(),
 		"cabin_distance_range": _cabin_distance_range() if _cabin_picture_active() else Vector3.ZERO,
 		"screen_scene_picture": not _beach_active() or free_picture,
@@ -7968,6 +7998,7 @@ func _menu_state() -> Dictionary:
 		"screen_scale": (_free_screen.factor if free_picture else _cottage_screen.factor if cottage_film else video.screen_scale) * 100., "screen_rotation": video.screen_rotation, "playback_speed": video.playback_speed,
 		"video_aspect_preset": video.video_aspect_preset, "video_aspect_factor": video.video_aspect_factor,
 		"video_aspect_locked": video.video_aspect_locked,
+		"black_bars": video.black_bars.ui().merged({"session":video.media.session_id}) if not photo_active and video.trim_available() else {},
 		"alpha_fps": _alpha_fps(), "alpha_fps_default": _alpha_fps_default(), "alpha_feather": _alpha_edge_value("alpha_feather"), "alpha_shrink": _alpha_edge_value("alpha_shrink"), "alpha_mask_blend": _alpha_mask_blend(),
 		"alpha_keep_background": _alpha_keep_background(),
 		"show_status_info": bool(settings.get_value("ui", "show_status_info", true)),
@@ -8125,6 +8156,10 @@ static func usb_takeover_offer(pico: bool, uri: String, picker_error: String, er
 	if not pico or not uri.begins_with("content://com.android.externalstorage.documents/"): return false
 	return "LOCAL_DOCUMENT_PROVIDER_FAILED" in [picker_error, error] 		or (picker_error.is_empty() and str(report.get("reason", "")) == "storage_provider_failed")
 
+func _reverse_photo_stick() -> bool:
+	return photo_active and photo.magazine.active() and photo.magazine.right_to_left \
+		and not controller_bindings.overrides.has("photo_previous") and not controller_bindings.overrides.has("photo_next")
+
 func _apply_stick_actions(actions: Array[Dictionary], delta: float = 1.0 / 72.0) -> void:
 	var mapped: Array[Dictionary] = actions.filter(func(action): return action.operation == "shortcut")
 	for action in mapped:
@@ -8144,7 +8179,8 @@ func _apply_stick_actions(actions: Array[Dictionary], delta: float = 1.0 / 72.0)
 			if action.operation == "zoom":
 				if photo.geometry != Geometry.Geometry.FLAT and not photo.gallery.overview(): _toggle_photo_inspect("left_hand" if action.get("hand") == "left" else "right_hand")
 				else: _zoom_photo(float(action.amount) * ZOOM_SPEED * delta, "right_hand")
-			elif action.operation == "seek" and action.get("hand", "right") == "right" and not photo.inspect: photo.navigate(int(action.direction))
+			elif action.operation == "seek" and action.get("hand", "right") == "right" and not photo.inspect:
+				photo.navigate(-int(action.direction) if _reverse_photo_stick() else int(action.direction))
 		return
 	for action in actions:
 		match action.operation:
@@ -8819,9 +8855,10 @@ func _sync_cottage_film(requested_factor := -1.) -> void:
 	_cottage_screen.front = cottage.screen_front
 	_cottage_screen.opening = cottage.screen_opening
 	_cottage_screen.over = cottage.screen_over
-	_cottage_screen.sync(video, frame, settings, requested_factor)
+	_cottage_screen.sync(video, frame, settings, requested_factor, _room_curve(_cottage_screen.SECTION))
 	cottage.film_pose = frame.affine_inverse() * video.panel.global_transform
 	cottage.film_size = video._flat.size
+	cottage.set_film_curve(video._curve_radius() if video.screen_curve > 0. else 0., video._curve_rotation())
 	if opening: _log_attic_screen("open")
 	if _cottage_screen.flush(settings, settings_path): _log_attic_screen("saved")
 
@@ -9031,15 +9068,18 @@ func _sync_cinema_screen() -> void:
 	video.screen_preset = ""
 	var fit := minf(envelope.x / maxf(dimensions.x, 0.01), envelope.y / maxf(dimensions.y, 0.01))
 	var scale := fit * _cinema_picture_size()
+	var curve := 0.
+	var radius := 0. # In the cabin the surface derives the radius from the final size.
 	if cabin_fixed:
-		var clearance := _cabin_screen_clearance(MagicCottage.SEAT.z - video.screen_distance)
-		scale = minf(scale, minf(clearance.x / maxf(dimensions.x, 0.01), clearance.y / maxf(dimensions.y, 0.01)))
-	# A smaller picture settles a little below the screen centre: 30% of the freed
-	# height above it, 70% below, which is easier on the neck from the seats.
-	if not cabin_fixed: anchor.origin -= anchor.basis.y * (dimensions.y * (fit - scale) * CINEMA_PICTURE_DROP)
-	var width := dimensions.x * scale
-	var curve := 0.0 if cabin_fixed else _cinema_curve(width)
-	var radius := maxf(CinemaPictureResize.MIN_RADIUS, width / deg_to_rad(curve)) if curve > 0.0 else 0.0
+		curve = _room_curve("christmas_cabin")
+		scale = _cabin_fitted_scale(MagicCottage.SEAT.z - video.screen_distance, dimensions, scale, curve)
+	else:
+		# A smaller picture settles a little below the screen centre: 30% of the freed
+		# height above it, 70% below, which is easier on the neck from the seats.
+		anchor.origin -= anchor.basis.y * (dimensions.y * (fit - scale) * CINEMA_PICTURE_DROP)
+		var width := dimensions.x * scale
+		curve = _cinema_curve(width)
+		if curve > 0.: radius = maxf(CinemaPictureResize.MIN_RADIUS, width / deg_to_rad(curve))
 	if not is_equal_approx(video.screen_scale, scale) or video.screen_curve != curve or video.curve_radius != radius or video.screen_rotation != 0:
 		video.screen_scale = scale; video.screen_curve = curve; video.curve_radius = radius; video.screen_rotation = 0.0
 		video._apply_geometry()
@@ -9081,6 +9121,10 @@ func _update_cinema_film_light(delta: float) -> void:
 
 func _sync_screen_styles() -> void:
 	if not video or not display: return
+	video.set_trim_blocked(photo_active or portrait_screen.active or _cinema_scene_active() or _beach_active() \
+		or _cottage_picture_active() or _cabin_picture_active() or _scene_screen_pinned())
+	if video.black_bars.editing and (not player_menu.visible or player_menu._adjustment != "screen" or screen_edit_lock.locked()):
+		video.trim_action("cancel")
 	var transparent: bool = display.applied_passthrough and not display.keep_scenery and not display.preview
 	if screen_style.video_needs_update():
 		var allowed: bool = not photo_active and video.geometry == Geometry.Geometry.FLAT and not portrait_screen.active \
@@ -9100,7 +9144,7 @@ func _update_passthrough_relight(delta: float) -> void:
 		if passthrough_relight: passthrough_relight.suspend()
 		return
 	if not passthrough_relight:
-		if not wanted and page == null: return
+		if not wanted and page == null and not (video and video.trim_available() and video.black_bars.wants_sample()): return
 		passthrough_relight = PassthroughRelight.new(); passthrough_relight.name = "PassthroughRelight"; add_child(passthrough_relight)
 	var floor_y := xr_origin.global_position.y - XrFloor.offset() if xr_origin else 0.0
 	passthrough_relight.set_look(_ambient_value("ambient_range") / 100.0, _ambient_value("ambient_brightness") / 100.0)
@@ -9165,14 +9209,14 @@ func _passthrough_relight_page() -> Node:
 	return best
 
 func _cinema_curve_max(width: float = -1.0) -> float:
-	if _free_picture_active(): return video.MAX_CURVE
+	if _free_picture_active() or _cabin_picture_active(): return video.MAX_CURVE
 	if _current_hall() == CinemaHalls.VHS: return 0.0
 	if width < 0.0: width = video._flat.size.x if video else 32.0
 	# Never bend more tightly than the old Full radius, even with a smaller picture.
 	return rad_to_deg(minf(maxf(width, 0.0), 32.0) / CinemaPictureResize.MIN_RADIUS)
 
 func _cinema_curve_presets() -> Array:
-	if _free_picture_active(): return video.CURVES
+	if _free_picture_active() or _cabin_picture_active() or _cottage_picture_active(): return video.CURVES
 	var width: float = video._flat.size.x if video else 32.0
 	var limit := _cinema_curve_max(width)
 	return [0.0, minf(rad_to_deg(width / 50.0), limit), minf(rad_to_deg(width / 35.0), limit), limit]
@@ -9202,9 +9246,16 @@ func _apply_beach_curve() -> void:
 	_beach_curve_pending = -1.0
 	beach_environment.request_screen({"curve": 1.0 if degrees > .5 else 0.0, "curve_radius": width / deg_to_rad(degrees) if degrees > .5 else 0.0})
 
+func _room_curve(section: String) -> float:
+	var value: Variant = settings.get_value(section, "curve_degrees", 0.)
+	return clampf(value, 0., video.MAX_CURVE) if (value is float or value is int) and is_finite(value) else 0.
+
 func _set_cinema_curve(value: float, persist: bool = true) -> void:
-	if not is_finite(value) or _cabin_picture_active(): return
-	if _free_picture_active():
+	if not is_finite(value): return
+	if _cabin_picture_active() or _cottage_picture_active():
+		var section := "christmas_cabin" if _cabin_picture_active() else _cottage_screen.SECTION
+		settings.set_value(section, "curve_degrees", clampf(value, 0., video.MAX_CURVE))
+	elif _free_picture_active():
 		_free_screen.set_curve(settings, value)
 	elif _current_hall() == CinemaHalls.VHS: return
 	elif _beach_active():
@@ -9257,6 +9308,31 @@ func _change_cabin_screen(key: String, value: Variant) -> void:
 
 func _cabin_wall_fit(dimensions: Vector2) -> float:
 	return minf(CABIN_SCREEN_SIZE.x / maxf(dimensions.x, 0.01), CABIN_SCREEN_SIZE.y / maxf(dimensions.y, 0.01))
+
+## A bent picture occupies the depth from the wall tangent to the two edges.
+## The tree is widest between -4.51 and -3.44. Gift and rack limits tighten toward the seat.
+static func _cabin_fitted_scale(z: float, base: Vector2, requested: float, arc: float) -> float:
+	var clearance := _cabin_screen_clearance(z)
+	if arc <= 0.:
+		return minf(requested, minf(clearance.x / maxf(base.x, .01), clearance.y / maxf(base.y, .01)))
+	var half := deg_to_rad(maxf(arc, .001)) * .5
+	var radius := base.x / (2. * half)
+	var chord := 2. * radius * sin(half)
+	var rise := radius * (1. - cos(half))
+	var low := 0.
+	var high := requested
+	var scale := requested
+	for step in 14:
+		var edge := z + rise * scale
+		var available := _cabin_screen_clearance(edge)
+		available.x = minf(clearance.x, available.x)
+		if z <= -3.44 and edge >= -4.51: available.x = minf(available.x, 4.70)
+		if chord * scale <= available.x and base.y * scale <= available.y:
+			if step == 0: return requested
+			low = scale
+		else: high = scale
+		scale = (low + high) * .5
+	return low
 
 ## Largest clear rectangle at a room-local Z. The tree reaches toward the screen
 ## on the left, and a placed toy can reach 30 cm above the carpet.
@@ -10151,7 +10227,7 @@ func _tick_doodle(delta: float) -> void:
 		if controller_bindings.blocked[hand].is_empty() or not _controller_allowed(hand) or _controller_ray(hand) == null: continue
 		var tracker := _hand_action_tracker(hand)
 		if not tracker: continue
-		for key in ["trigger_click", "grip_click", "ax_button"]:
+		for key in ["trigger_click", "grip_click", "ax_button", "primary_click"]:
 			if not controller_bindings.blocked[hand].has(key): continue
 			var down: Variant = tracker.get_input(key)
 			if down is bool and not down: _on_controller_release(key, hand)
@@ -10519,7 +10595,7 @@ func _on_playback_adjustment(key: String, value: Variant) -> void:
 	if _free_picture_adjustment(key, value): return
 	if key == "screen_curve":
 		if photo_active or video.geometry != Geometry.Geometry.FLAT: return
-		if _cinema_video_locked(): _set_cinema_curve(float(value), false)
+		if _cinema_video_locked() or _cottage_picture_active(): _set_cinema_curve(float(value), false)
 		else: video.set_screen_curve(float(value))
 		return
 	if _cinema_video_locked() and key.begins_with("screen_"): return
@@ -10701,6 +10777,8 @@ func _playback_status_sample() -> Dictionary:
 	return status
 
 func _playback_status_caption() -> Dictionary:
+	if Time.get_ticks_msec() < quick_media_move.until and _input_focused():
+		return {"caption":quick_media_move.caption, "fps_visible":fps_overlay != null and fps_overlay.visible}
 	var lock_caption := screen_edit_lock.caption()
 	if not lock_caption.is_empty():
 		return {"caption": I18n.t(lock_caption), "fps_visible": fps_overlay != null and fps_overlay.visible}
@@ -10770,7 +10848,9 @@ func _submit_stick_seek() -> void:
 		var scrub: bool = seek_feedback.phase == "preview" and not video.bookmark_loop.active and (seek_feedback.requests > 0 or seek_feedback.live)
 		# Install the expected sequence before seek_absolute emits synchronous changed events.
 		seek_feedback.submitted(video.control.sequence + 1, scrub)
-		if not video.seek_absolute(seek_feedback.target_ms, SeekPolicy.SPEED if scrub else ""): seek_feedback.clear()
+		# A forward gesture lands on the keyframe after its target in speed mode: rounding back
+		# left a 3 s step on 8K VR (keyframes ~5 s apart) where it started.
+		if not video.seek_absolute(seek_feedback.target_ms, SeekPolicy.SPEED if scrub else "", false, seek_feedback.step_ms > 0): seek_feedback.clear()
 	else:
 		seek_feedback.settle()
 	_update_seek_feedback(0.0)
@@ -11745,6 +11825,7 @@ func _on_favorites_lock_changed() -> void:
 		if recent_menu.voice_manager.opened: recent_menu.voice_manager.close()
 	if _playing_protected and video and photo:
 		video.close_video(); photo.close_image(); video_queue.clear(); _playing_protected = false
+		recent_menu._playback_context.clear()
 		_show_full_library()
 		recent_menu.section = recent_menu.Section.RECENT; recent_menu.collections.home_tab = 1; recent_menu.refresh()
 	ThumbnailCache.clear_memory()

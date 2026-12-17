@@ -193,8 +193,83 @@ func run() -> void:
 		"The colour reading budget never evicts a neighbour for its prepared 3D pair")
 	photo.close_image(); photo.free()
 	await copy_headroom_checks()
+	await spread_reuse_checks()
+	await mixed_page_checks()
 	print("Reading render cache: %d checks, %d failures" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+func spread_reuse_checks() -> void:
+	var pair := make_photo(true, "pdfpage")
+	var photo: Node3D = pair[0]; var host: Host = pair[1]
+	photo.auto_depth = false; photo.magazine.right_to_left = true
+	photo._select(0); await settle(photo,host)
+	await settle(photo,host,2)
+	var split: Array = photo._display_result.comic_rects
+	# A layer can retain the full picture even if it exceeds the decoded-image budget.
+	photo._full_image = photo._display_result.image
+	photo._display_result = {}
+	photo.navigate(1); await settle(photo,host)
+	var opens := host.opens
+	for i in 4:
+		var to := 0 if i % 2 == 0 else 2
+		check(photo._prefetched.has(to), "Previous registered spread retained")
+		if not photo._prefetched.has(to): break
+		# Also exercise file-only hits after the colour budget was exhausted.
+		if i > 0: photo._prefetched[to].erase("result")
+		photo.navigate(-1 if to == 0 else 1); await settle(photo,host)
+		check(photo.index == to and photo._size == Vector2(162 if to == 0 else 170,120), "A round trip never appends a duplicate page")
+		check(photo._display_result.get("magazine",false) and photo._display_result.comic_rects.size()==2, "Reused spread keeps progress and OCR layout")
+		if i > 0: check(not photo._display_result.has("thumbnail"), "A restored spread is not used as the first page thumbnail")
+		if to == 0: check(photo._display_result.comic_rects == split and photo.queue[0].photo_info.width == 80,"Preserve exact RTL seam and original page metadata")
+		check(host.opens == opens, "Returning to a registered spread never fetches or registers another page")
+	photo.close_image(); photo.free()
+	check(host.held.is_empty(), "Reused layouts do not hold native sources")
+
+func mixed_page_checks() -> void:
+	for prefetch in [false,true]:
+		var pair := make_photo(true, "pdfpage" if prefetch else "comic")
+		var photo: Node3D = pair[0]; var host: Host = pair[1]
+		photo.auto_depth = false; host.available = prefetch
+		photo.magazine.right_to_left = prefetch
+		for at in [3,4]:
+			var scan := Image.create(160,120,false,Image.FORMAT_RGB8)
+			scan.fill(Color.GREEN)
+			scan.save_png(folder.path_join("original-%d.png" % at))
+		photo._select(0); await settle(photo,host)
+		for step in [[2,1,84],[3,1,160],[4,1,160],[5,2,182],[7,1,94],[5,2,182],[4,1,160],[3,1,160],[2,1,84],[0,2,162]]:
+			if prefetch and step[0] > photo.index: await settle(photo,host,int(step[0]))
+			photo.navigate(1 if step[0] > photo.index else -1); await settle(photo,host)
+			check(photo.index == step[0] and photo.snapshot().magazine_pages == step[1] and photo._size.x == step[2],
+				"Portrait, wide scans and following pairs stay reversible at %d, prefetch=%s" % [step[0],prefetch])
+		photo._select(4); await settle(photo,host)
+		photo.magazine.toggle_single(); await settle(photo,host)
+		check(photo._size.x == 250 and photo.magazine.count(4)==2, "Manual pairing can override a wide scan")
+		photo.magazine.toggle_single(); await settle(photo,host)
+		check(photo._size.x == 160 and photo.magazine.count(4)==1, "Wide page can be shown alone again")
+		photo.close_image(); photo.free()
+		check(host.held.is_empty(), "Wide-page turns release all native sources")
+	# When resuming in the middle, either of the two unseen preceding pages may be wide.
+	for wide in [2,3]:
+		var pair := make_photo(true, "pdfpage")
+		var photo: Node3D = pair[0]; var host: Host = pair[1]
+		host.available = false; photo.auto_depth = false
+		Image.create(160,120,false,Image.FORMAT_RGB8).save_png(folder.path_join("original-%d.png" % wide))
+		photo._select(4); await settle(photo,host)
+		photo.navigate(-1); await settle(photo,host)
+		check(photo.index == 3 and photo.snapshot().magazine_pages == 1,"Reverse discovery shows the nearer page without repeating the current one")
+		photo.navigate(-1); await settle(photo,host)
+		check(photo.index == (2 if wide == 2 else 1),"Reverse discovery never skips the other source")
+		photo.close_image(); photo.free()
+	# Returning from single-page mode starts a fresh pairing at the selected page.
+	var resumed := make_photo(true, "comic")
+	var reader: Node3D = resumed[0]; var source: Host = resumed[1]
+	source.available = false; reader.auto_depth = false
+	reader._select(3); await settle(reader,source)
+	reader.set_layout_mode(reader.Gallery.Layout.SINGLE); await settle(reader,source)
+	reader.navigate(-1); await settle(reader,source)
+	reader.set_layout_mode(reader.Gallery.Layout.MAGAZINE); await settle(reader,source)
+	check(reader.index == 2 and reader.snapshot().magazine_pages == 2 and reader._size.x == 170, "Old starts do not split a new pairing after changing layout")
+	reader.close_image(); reader.free()
 
 func copy_headroom_checks() -> void:
 	var pair := make_photo(true, "pdfpage")

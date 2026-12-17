@@ -9,7 +9,7 @@ const NETWORK := "smb://server/films/B.mp4"
 
 class Host extends Existing.Host:
 	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, _position: int,
-		_depth: bool = false, _tb: bool = false, _exact: bool = false) -> int: return 1
+		_depth: bool = false, _tb: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int: return 1
 
 var failures: Array[String] = []
 var checks := 0

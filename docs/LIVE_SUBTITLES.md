@@ -12,6 +12,8 @@ Choose videos from local storage, SMB or a cloud drive, select a recognition mod
 
 Recognition runs on the headset. Online translation sends subtitle text and language choices to Microsoft or to your configured OpenAI-compatible service. The latter can receive nearby lines for context. Failed requests fall back to Microsoft, even when your primary model runs locally. Choose no translation for transcription only. Comic translation continues to use [Microsoft services](COMIC_READING.md).
 
+Open Translation Service to set up a provider. For Ollama or a custom endpoint, choose HTTP or HTTPS and enter the host and port. You can request the model list before testing. Each service keeps its own settings and key after a successful test. Switch saved services from the live subtitle panel. Full-film tasks can use a separate reasoning model and wait longer for a reply. A slow local model may still trigger Microsoft fallback during live translation.
+
 Enter your own key on the headset, import a local configuration or use the temporary HTTP form on a trusted LAN. The form closes after submission or 20 minutes. Delete an imported configuration file after setup. Android stores the key encrypted using Android Keystore. The translation history can keep source and translated text in memory for up to 50 batches. Clear the text or turn off retention in the history view. Statistics and saved subtitle files are separate.
 
 在「工具箱 → 字幕翻译」中批选影片。语音识别在头显上运行。联网翻译会向微软或配置的兼容服务发送字幕文本和语言选择，大模型还可收到相邻字幕作为上下文。即使首选本地模型，请求失败时也会回退至微软翻译。只需转写时可选「不翻译」。手机填写使用临时 HTTP 页面，请在可信局域网内使用。导入配置后请删除含密钥的文件。记录页可关闭文字保留或清除内存中的原文和译文，统计与已保存的字幕文件单独管理。

@@ -177,13 +177,18 @@ func run() -> void:
 	var pages: Array[Dictionary] = []
 	for i in 3:
 		var uri := "comic://recovery/%d" % i
-		host.sources[uri] = entries[i].uri
+		# Portrait originals form a spread. A landscape scan now stands alone.
+		var sheet := Image.create(80,100,false,Image.FORMAT_RGBA8)
+		sheet.fill(Color.RED if i%2==0 else Color.BLUE)
+		var path := folder.path_join("sheet-%d.png" % i)
+		sheet.save_png(path)
+		host.sources[uri] = "file://" + path
 		pages.append({"uri":uri,"title":entries[i].title,"kind":"image"})
 	photo.open_image(pages[0].uri,pages[0].title,pages); await settle(photo,host)
-	check(photo.archive_mode and photo.depth_enabled and photo.can_portrait() and photo._size==Vector2(320,100),"Archive spreads use the same 3D and portrait source registration")
+	check(photo.archive_mode and photo.depth_enabled and photo.can_portrait() and photo._size==Vector2(160,100),"Archive spreads use the same 3D and portrait source registration")
 	photo.set_portrait(true)
 	photo.navigate(1); await settle(photo,host); await process_frame
-	check(photo.index==2 and photo.depth_enabled and photo.can_portrait() and photo._size==Vector2(160,100),"An odd final page keeps 3D and portrait support without a second page")
+	check(photo.index==2 and photo.depth_enabled and photo.can_portrait() and photo._size==Vector2(80,100),"An odd final page keeps 3D and portrait support without a second page")
 	check(photo.portrait_requested and host.portraits.back().id==photo._display_request,"Portrait automatically follows the newly registered odd final archive page")
 	photo.close_image(); photo.open_image(entries[0].uri,entries[0].title,entries); await settle(photo,host)
 	# A native registration error falls back to the readable spread; a late ready cannot resurrect a closed album.

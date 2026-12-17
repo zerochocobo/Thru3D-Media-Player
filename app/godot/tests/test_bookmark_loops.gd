@@ -18,7 +18,7 @@ class Host extends RefCounted:
 	func original_capture_status(_id: int) -> String: return '{"state":"saved","kind":"clip","directory":"Movies/Thru3D","name":"test.mkv"}'
 	func close_mpv_video(_id: int) -> void: pass
 	func set_mpv_playing(_id: int, _playing: bool) -> void: pass
-	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, time: int, _depth: bool, _top_bottom: bool, exact: bool = false) -> int:
+	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, time: int, _depth: bool, _top_bottom: bool, exact: bool = false, forward_keyframe: bool = false) -> int:
 		requests.append([time, exact]); return 100 + requests.size()
 
 func check(ok: bool, message: String) -> void:

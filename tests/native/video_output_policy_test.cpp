@@ -44,9 +44,48 @@ static void check_decoder_slots() {
     assert(slots[2].phase == Phase::acquired);
 }
 
+static void check_forward_keyframe_seek() {
+    using quest::forward_keyframe_seek;
+    // 8K VR: a 3 s skip from 100 s becomes "3 s from MPV's clock", rounded forward by MPV.
+    auto seek = forward_keyframe_seek(103000, true, 100.0, true, 600.0);
+    assert(seek.relative && seek.seconds > 2.999 && seek.seconds < 3.001);
+    // MPV's clock still on the last requested time, at or past this target: move on anyway.
+    seek = forward_keyframe_seek(103000, true, 103.0, true, 600.0);
+    assert(seek.relative && seek.seconds == 0.001);
+    seek = forward_keyframe_seek(103000, true, 105.0, true, 600.0);
+    assert(seek.relative && seek.seconds == 0.001);
+    // Near the end there may be no later keyframe for a forward seek to find.
+    seek = forward_keyframe_seek(591000, true, 588.0, true, 600.0);
+    assert(!seek.relative && seek.seconds == 591.0);
+    assert(forward_keyframe_seek(590000, true, 587.0, true, 600.0).relative);
+    // Without MPV's clock or the duration it stays the absolute keyframe seek.
+    assert(!forward_keyframe_seek(103000, false, 0.0, true, 600.0).relative);
+    assert(!forward_keyframe_seek(103000, true, 100.0, false, 0.0).relative);
+    assert(!forward_keyframe_seek(103000, true, -1.0, true, 600.0).relative);
+    assert(!forward_keyframe_seek(103000, true, 100.0, true, 0.0).relative);
+}
+
+// audio ahead of the video keeps arriving past the 15 s output wait.
+static void check_leading_audio_wait() {
+    using Wait = quest::LeadingAudioWait;
+    Wait wait;
+    assert(!wait.grew(0.0));      // The first reading is only a baseline.
+    assert(wait.grew(60.0));
+    assert(!wait.grew(60.0));     // A stopped read is not progress.
+    assert(!wait.grew(-1.0) && !wait.grew(0.0 / 0.0));
+    assert(wait.grew(120.0));
+    // Seconds since the load: the wait restarts from each growth, never past the limit.
+    assert(Wait::extended(15, 14, 120, 15) == 29);
+    assert(Wait::extended(29, 10, 120, 15) == 29); // Never shortened.
+    assert(Wait::extended(110, 110, 120, 15) == 120);
+    assert(Wait::extended(120, 130, 120, 15) == 120);
+}
+
 int main() {
     check_decoder_slots();
-    // A frame just before zero is shown at zero instead of being refused (Y6RB97HN).
+    check_forward_keyframe_seek();
+    check_leading_audio_wait();
+    // A frame just before zero is shown at zero instead of being refused.
     assert(quest::shown_pts_us(-66733) == 0 && quest::shown_pts_us(0) == 0 && quest::shown_pts_us(33367) == 33367);
     assert(quest::shown_position(-0.066733) == 0.0 && quest::shown_position(291.9) == 291.9);
     // A seek read with the old playing intent still arms; Godot's pause follows it.

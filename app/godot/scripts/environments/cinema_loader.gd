@@ -74,8 +74,10 @@ const VHS_COUNTER_SHADER := preload("res://shaders/cinema_vhs_counter.gdshader")
 const FIXTURE_SHADER := preload("res://shaders/cinema_house_fixture.gdshader")
 const PROJECTOR_SHADER := preload("res://shaders/cinema_projector.gdshader")
 const Halls := preload("res://scripts/environments/cinema_halls.gd")
+const VIEWING_LIGHT_LEVELS := {"low": 0.0, "dim": 0.08, "soft": 0.20}
 
-static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Texture2D = null, screen: Texture2D = null) -> int:
+static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Texture2D = null,
+		screen: Texture2D = null, hall_id: String = Halls.GRAND) -> int:
 	if light == null:
 		return 0
 	var count := 0
@@ -87,6 +89,10 @@ static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Textur
 				continue
 			var material := ShaderMaterial.new()
 			material.shader = SURFACE_SHADER
+			# Only Grand's suspended felt has per-face fill. It starts above
+			# the brightest viewing preset, leaving all playback bakes intact.
+			if hall_id == Halls.GRAND and source.resource_name.get_slice(".", 0) == "HallCloud":
+				material.set_shader_parameter("panel_fill_start", VIEWING_LIGHT_LEVELS.soft)
 			material.set_shader_parameter("surface_texture", source.albedo_texture)
 			material.set_shader_parameter("light_texture", light)
 			material.set_shader_parameter("light_off_texture", light_off if light_off else light)

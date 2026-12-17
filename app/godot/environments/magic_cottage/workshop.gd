@@ -6,6 +6,7 @@ signal pulse(hand: String, strength: float, seconds: float)
 signal style_refused
 ## The room took another style ("" is the attic itself); the player remembers it.
 signal style_changed(style: String)
+const MediaSurface := preload("res://scripts/media_surface.gd")
 const Discovery := preload("discovery.gd")
 const Specimen := preload("specimen.gd")
 const Folio := preload("folio.gd")
@@ -108,6 +109,15 @@ var film_size := Vector2(4.5, 2.55):
 		if value == film_size: return
 		film_size = value
 		if movie and has_landscape: place_balls()
+var film_radius := 0.
+var film_rotation := 0.
+
+func set_film_curve(radius: float, rotation: float) -> void:
+	if film_radius == radius and film_rotation == rotation: return
+	film_radius = radius
+	film_rotation = rotation
+	if movie and has_landscape: place_balls()
+
 ## Packed screen limits for the active interior (film_screen.gd).
 var screen_front := PackedFloat32Array()
 var screen_opening := 0.
@@ -321,11 +331,13 @@ func place_balls() -> void:
 func place_ball(glass: MeshInstance3D, id: String, radius: float, shown: bool) -> void:
 	if shown and movie and has_landscape:
 		var inverse := film_pose.affine_inverse()
+		if film_radius > 0.: inverse = inverse.rotated(Vector3.FORWARD, film_rotation)
 		var center := inverse * glass.position
 		var feet := inverse * Vector3(glass.position.x, 0., glass.position.z)
 		# Project the whole upright into film coordinates, including screen roll.
 		var bounds := AABB(center, Vector3.ZERO).expand(feet).grow(radius)
-		shown = not bounds.intersects(AABB(Vector3(-film_size.x, -film_size.y, 0.) * .5, Vector3(film_size.x, film_size.y, 0.)))
+		if film_radius > 0.: shown = not _arc_crosses(bounds)
+		else: shown = not bounds.intersects(AABB(Vector3(-film_size.x, -film_size.y, 0.) * .5, Vector3(film_size.x, film_size.y, 0.)))
 	if glass.visible != shown:
 		glass.visible = shown
 		for part in glass.get_meta("stand"): part.visible = shown
@@ -335,6 +347,20 @@ func place_ball(glass: MeshInstance3D, id: String, radius: float, shown: bool) -
 		targets[id][0] = glass.position
 	else:
 		targets[id] = [glass.position, radius]
+
+## Check only the slice of the cylinder spanning the stand, not the empty
+## space between the tangent plane and the curved screen.
+func _arc_crosses(bounds: AABB) -> bool:
+	var width := MediaSurface.curve_span(film_size, film_rotation)
+	var height := MediaSurface.curve_span(Vector2(film_size.y, film_size.x), film_rotation)
+	var side := film_radius * sin(.5 * width / film_radius)
+	if bounds.position.y > height * .5 or bounds.end.y < -height * .5: return false
+	if bounds.position.x > side or bounds.end.x < -side: return false
+	var inner := clampf(0., bounds.position.x, bounds.end.x)
+	var outer := minf(side, maxf(absf(bounds.position.x), absf(bounds.end.x)))
+	var square := film_radius * film_radius
+	return bounds.end.z >= film_radius - sqrt(maxf(0., square - inner * inner)) \
+		and bounds.position.z <= film_radius - sqrt(maxf(0., square - outer * outer))
 
 ## Set while a co-watch room fixes the scene: the crystal balls do nothing.
 var style_locked := false
@@ -774,6 +800,10 @@ func set_hover(hand: String, id: String) -> void:
 
 func film_distance(r: Array) -> float:
 	if not movie: return INF
+	if film_radius > 0.:
+		var inverse := film_pose.affine_inverse()
+		var ray := inverse.basis * Vector3(r[1])
+		return MediaSurface.hit_cylinder(film_size, film_radius, film_rotation, inverse * Vector3(r[0]), ray.normalized())
 	return screen_distance_in_ray(r,film_pose,film_size)
 
 func screen_distance_in_ray(r: Array, pose: Transform3D, size: Vector2) -> float:

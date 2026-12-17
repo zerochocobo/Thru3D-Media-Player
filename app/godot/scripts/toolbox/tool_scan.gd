@@ -3,6 +3,8 @@ extends RefCounted
 ## pair with a common pinhole calibration in pixels, baseline in metres and
 ## left camera-to-world pose (Godot, -Z forward). No raw frames are retained.
 const Splat := preload("res://scripts/photo_portrait_splat.gd")
+# Command numbers match scan::Quality in the optional Android photo trainer.
+enum Quality { FULL=2, DRAFT=3, STANDARD=4, CONTINUE=5 }
 const EDGE := 256
 const BORDER := 4
 const SCENE_FAR := 20.0 # Per-view optical depth, not a radius around the first pose.
@@ -14,6 +16,7 @@ const MIN_FOCUS := 8
 const PREVIEW_LIMIT := 3072
 
 var _scene := false
+var photo_scan := false
 var _origin := Transform3D.IDENTITY
 var _object_export := Basis.IDENTITY
 var _has_side := false
@@ -1276,11 +1279,25 @@ func finish(limit: int, crop: Variant = null, use_photos: bool = false) -> Dicti
 	if paint: _photos.paint(points,normals,_object_export,texels)
 	return {"points":points,"bounds":bounds,"image":Image.create_from_data(Splat.WIDTH,rows,false,Image.FORMAT_RGBAF,texels.to_byte_array())}
 
-## Called once in the worker after stopping both cameras. No camera data
+## Called in the worker after stopping both cameras. No camera data
 ## leaves the process. An unavailable native fitter leaves the original
 ## multi-view colours intact, and a preview never consumes observations.
-func finalize_scan(crop: Variant, platform: Object) -> Dictionary:
+func finalize_scan(crop: Variant, platform: Object, quality: int = Quality.FULL) -> Dictionary:
 	var started := Time.get_ticks_msec()
+	if photo_scan:
+		_photos.views.clear()
+		if not platform or _photos.cancel.try_wait(): return {}
+		var transform := Transform3D(_object_export,Vector3.ZERO)*_origin
+		var b := transform.basis
+		var p := transform.origin
+		var box: AABB = crop if crop is AABB else AABB()
+		var meta := PackedFloat32Array([b.x.x,b.y.x,b.z.x,b.x.y,b.y.y,b.z.y,b.x.z,b.y.z,b.z.z,
+			p.x,p.y,p.z,1.0 if crop is AABB else 0.0,box.position.x,box.position.y,box.position.z,box.end.x,box.end.y,box.end.z])
+		var data: PackedByteArray = platform.toolbox_photo_scan(quality,meta.to_byte_array(),PackedByteArray())
+		var trained := preload("res://scripts/model_viewer/gaussian_file.gd").new().from_scan(data)
+		if trained.is_empty(): return {}
+		trained.fit_stats = {"optimized":true,"fit_version":3,"quality":quality,"final":trained.points.size(),"ms":Time.get_ticks_msec()-started}
+		return trained
 	var model := finish(MAX_VOXELS,crop,true)
 	var views := _photos.views.size()
 	var high_res := 0

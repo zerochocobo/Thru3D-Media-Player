@@ -14,8 +14,8 @@ class Video extends Node:
 	func pin_mpv_pair(_id,_token) -> bool:
 		pins += 1
 		return false
-	func request_mpv_layer_thumbnail(_id,_width,_height,_rotation,_crop,w,h) -> int:
-		if blocked or w!=16 or h!=9: return -1
+	func request_mpv_layer_thumbnail(_id,_width,_height,_rotation,_crop,w,h,background) -> int:
+		if blocked or not background or w!=16 or h!=9: return -1
 		calls += 1
 		return calls
 	func get_mpv_layer_thumbnail_state(_id) -> String: return "pending" if pending else "ready"

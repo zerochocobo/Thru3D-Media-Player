@@ -40,7 +40,7 @@ SOURCE = HERE / 'full_hall'
 FINISH_TINTS = {
     'Fabric': (.54, .64, .80),
     'FabricDeep': (.54, .64, .80),
-    'Cloud': (.62, .64, .66),
+    'Cloud': (.20, .205, .215),
     'Carpet': (.47, .60, .79),
     'Tread': (.59, .72, .88),
     'Riser': (.59, .72, .88),
@@ -194,6 +194,15 @@ def add_lights(h):
         obj = study.area('ScreenZone%d' % zone, (x, h.screen_y, h.screen_z + .1), (x, h.screen_y, h.screen_z + 20),
                          0, width, (1, 1, 1), h.screen_h)
         obj['screen_zone'] = zone
+    # A broad, shielded bounce on the felt shows the suspended shapes when
+    # entering. Like the aisle wash it is absent from off and film-zone bakes.
+    for x, z, half_width, drop in h.ceiling_panels():
+        y = h.ceiling(z) - drop
+        watts = 52 * half_width
+        light = study.area('HouseFelt', (x, y - 2.4, z), (x, y, z),
+                           watts, 1.6 * half_width, (1., .81, .63), 2.8)
+        light.data.spread = math.radians(85)
+        light['house_watts'] = watts
     # Repeated ceiling bays use the reviewed study's warm, broad house lighting.
     for row in [2, 5, 8, 11, 14]:
         z = h.first_edge + (row - .5) * h.pitch
@@ -358,6 +367,40 @@ def projection_ports(mesh, slots):
     bm.free()
 
 
+def pack_panel_fill(architecture):
+    """Broad house-only fill on Grand's felt, including its individual bevels.
+
+    Use the same exported attribute name as the chairs but store per corner.
+    The bevel and the underside share positions, not light. Keep the original
+    Cycles bakes untouched: all three viewing levels still use them as-is.
+    """
+    mesh = architecture.data
+    slot = next(i for i, mat in enumerate(mesh.materials) if mat.name.split('.')[0] == 'HallCloud')
+    colors = mesh.color_attributes.new('DualLight', 'BYTE_COLOR', 'CORNER')
+    mesh.color_attributes.active_color = colors
+    # Other architecture keeps its unmodified white vertex colour.
+    values = np.ones((len(mesh.loops), 4), dtype=np.float32)
+    panels = [p for p in mesh.polygons if p.material_index == slot]
+    faces = [p for p in panels if p.loop_total == 8]
+    assert len(faces) == 15 and len(panels) == 15 * 9
+    underside = faces[0].normal.copy()
+    # Raking light from the rear favours the lip facing the seated viewer.
+    key = hall.G(-.30, 0., 1.)
+    for poly in panels:
+        if poly.loop_total == 8:
+            fill = 1.0
+        else:
+            facing = (poly.normal - underside).dot(key)
+            fill = min(1.9, max(.16, .62 + 1.85 * facing))
+        # Linear irradiance in half units. Leave a little headroom for the
+        # brightest bevel and a subtle distinction between the higher centre
+        # and the two lower rows of lamps.
+        strength = fill * (.46 if abs(poly.center.x) < 6 else .5)
+        values[poly.loop_start:poly.loop_start + poly.loop_total, :3] = (
+            strength, strength * .84, strength * .69)
+    colors.data.foreach_set('color', values.ravel())
+
+
 def export_glb(fixtures, image_quality=75):
     # Blender 5.2 reads export_image_quality. Keep Grand's previous effective
     # quality, and let the dark leather in the modern rooms opt in to 96.
@@ -441,6 +484,7 @@ def main():
         if obj.type == 'LIGHT': bpy.data.objects.remove(obj, do_unlink=True)
     # Re-exportable checkpoint is disposable; editable source/inputs stay in tools/.
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'export.blend'))
+    pack_panel_fill(architecture)
     export_glb(fixtures)
     raw = (OUT/'cinema.glb').read_bytes()
     document = json.loads(raw[20:20+struct.unpack_from('<I',raw,12)[0]])

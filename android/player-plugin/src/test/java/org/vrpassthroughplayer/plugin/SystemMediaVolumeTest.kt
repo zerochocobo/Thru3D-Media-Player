@@ -10,8 +10,9 @@ class SystemMediaVolumeTest {
         val writes = mutableListOf<Triple<Int, Boolean, Boolean>>()
         var reject = false
         override fun read(): SystemMediaVolume.Reading { if (reject) error("denied"); return value }
-        override fun write(index: Int, mute: Boolean, showUi: Boolean) {
+        override fun write(index: Int, mute: Boolean, showUi: Boolean, current: () -> Boolean): Boolean {
             writes.add(Triple(index, mute, showUi)); value = value.copy(index = index, muted = mute)
+            return true
         }
     }
     @Test fun readsActualStepsAndNeverWritesOnObservation() {

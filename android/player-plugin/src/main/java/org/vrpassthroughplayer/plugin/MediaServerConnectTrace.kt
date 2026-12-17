@@ -16,6 +16,8 @@ internal class MediaServerConnectTrace(val serial: Int, private val provider: St
     private val shape = JSONObject()
     @Volatile private var result: JSONObject? = null
     var sameLogin = false
+    /** The user typed a client name of their own (the name itself is not recorded). */
+    var customClient = false
     /** The exception this attempt failed with, so the form can show its code beside the message. */
     @Volatile var failure: Throwable? = null; private set
 
@@ -36,6 +38,8 @@ internal class MediaServerConnectTrace(val serial: Int, private val provider: St
                 if (error.redirect.isNotEmpty()) value.put("redirect", error.redirect)
                 if (error.redirectHost.isNotEmpty()) value.put("redirect_host", error.redirectHost)
                 if (error.serverDetail.isNotEmpty()) value.put("server_detail", error.serverDetail)
+                // Already in server_detail, redacted; here only whether the form showed the server's own words.
+                if (error.serverMessage.isNotEmpty()) value.put("server_message_shown", true)
             }
             else -> value.put("error", "exception").put("exception", error.javaClass.simpleName)
         }
@@ -57,7 +61,7 @@ internal class MediaServerConnectTrace(val serial: Int, private val provider: St
     private fun finish(outcome: String) = base(outcome).put("step_ms", clock() - stepStarted)
     @Synchronized private fun base(outcome: String) = JSONObject().put("serial", serial).put("provider", provider)
         .put("outcome", outcome).put("step", step).put("elapsed_ms", clock() - started)
-        .put("same_login", sameLogin).put("address", JSONObject(shape.toString()))
+        .put("same_login", sameLogin).put("custom_client", customClient).put("address", JSONObject(shape.toString()))
 
     companion object {
         /** The address's shape: scheme, whether a port or path prefix was given, and the kind of host. */
@@ -95,10 +99,14 @@ internal class MediaServerConnectTrace(val serial: Int, private val provider: St
         /** What a server said when it refused a sign-in, safe to log: one line, at most 200 characters, with the
          * typed user name and password, addresses and long hex strings (ids, tokens) replaced. */
         fun serverDetail(raw: String, secrets: List<String>): String {
-            var text = raw.map { if (it.isISOControl() || it.isWhitespace()) ' ' else it }.joinToString("")
-            // Longest first, so a password that contains the user name goes whole.
-            secrets.filter { it.length >= 3 }.sortedByDescending { it.length }.forEach { text = text.replace(it, "<hidden>", ignoreCase = true) }
+            val text = hideSecrets(raw.map { if (it.isISOControl() || it.isWhitespace()) ' ' else it }.joinToString(""), secrets)
             return text.replace(addressLike, "<address>").replace(Regex(" {2,}"), " ").trim().take(200)
+        }
+        /** The typed user name and password replaced, longest first, so a password that contains the user name goes whole. */
+        fun hideSecrets(raw: String, secrets: List<String>): String {
+            var text = raw
+            secrets.filter { it.length >= 3 }.sortedByDescending { it.length }.forEach { text = text.replace(it, "<hidden>", ignoreCase = true) }
+            return text
         }
         fun inputScheme(raw: String): String {
             val input = raw.trim()

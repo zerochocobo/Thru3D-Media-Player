@@ -26,7 +26,7 @@ class Host extends RefCounted:
 	func acknowledge_mpv_pair(_id: int, _token: int) -> bool: return true
 	func detach_mpv_pair(_id: int, _token: int) -> void: pass
 	func revise_mpv_video(_id: int, stereo: bool, _alpha: bool, _profile: String, _position: int,
-			depth: bool = false, _tb: bool = false, _exact: bool = false) -> int:
+			depth: bool = false, _tb: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int:
 		serial += 1; revisions.append([stereo, depth]); return serial
 	func set_mpv_audio(_id: int, _track: int, _volume: float, _muted: bool) -> bool: return true
 

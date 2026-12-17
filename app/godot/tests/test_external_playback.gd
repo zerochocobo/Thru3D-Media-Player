@@ -17,9 +17,9 @@ class Host extends "res://tests/test_file_mode_memory.gd".Host:
 		return true
 	func web_video_projection(_uri: String) -> String:
 		return JSON.stringify(projection)
-	func revise_mpv_video(id: int, stereo: bool, alpha: bool, profile: String, position: int, depth: bool = false, top_bottom: bool = false, exact: bool = false) -> int:
+	func revise_mpv_video(id: int, stereo: bool, alpha: bool, profile: String, position: int, depth: bool = false, top_bottom: bool = false, exact: bool = false, forward_keyframe: bool = false) -> int:
 		revisions.append(depth)
-		return super.revise_mpv_video(id, stereo, alpha, profile, position, depth, top_bottom, exact)
+		return super.revise_mpv_video(id, stereo, alpha, profile, position, depth, top_bottom, exact, forward_keyframe)
 
 func check(value: bool, message: String) -> void:
 	checks += 1

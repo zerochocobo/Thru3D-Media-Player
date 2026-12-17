@@ -28,7 +28,28 @@ func _initialize() -> void:
 	check(P.host_class("http://192.168.1.5:11434/v1") == "local" and P.host_class("http://localhost:1234/v1") == "local" and P.host_class("http://10.0.0.2/v1") == "local", "Private addresses are local")
 	check(P.host_class("https://api.deepseek.com") == "public" and P.host_class("http://172.32.0.1/v1") == "public" and P.host_class("") == "none", "Other hosts are public")
 	for id in P.PROVIDERS:
-		check(P.PRESETS.has(id) and (id == "custom" or not P.endpoint(P.PRESETS[id].base).is_empty()), "Preset %s has a usable address" % id)
+		check(P.PRESETS.has(id) and (id in ["custom", "ollama"] or not P.endpoint(P.PRESETS[id].base).is_empty()), "Preset %s has a usable address" % id)
+		check(P.normalize_base(P.PRESETS[id].base, id) == P.PRESETS[id].base, "Preset %s is left as it is written" % id)
+	# What a viewer types for an address is completed, not dropped.
+	check(P.PRESETS.ollama.base.is_empty(), "Ollama starts from no address: a made-up one looks like a setting")
+	for typed in ["192.168.1.5", "192.168.1.5:11434", "http://192.168.1.5:11434", "http://192.168.1.5:11434/v1/", "192.168.1.5/api/chat", "192.168.1.5：11434", "192。168。1。5", " 192.168.1.5 "]:
+		check(P.normalize_base(typed, "ollama") == "http://192.168.1.5:11434/v1", "Ollama at %s" % typed)
+	check(P.normalize_base("my-pc", "ollama") == "http://my-pc:11434/v1" and P.normalize_base("https://ollama.example.com", "ollama") == "https://ollama.example.com/v1", "A name on the home network, and an https front for Ollama")
+	check(P.normalize_base("192.168.1.5:1234", "custom") == "http://192.168.1.5:1234/v1" and P.normalize_base("api.example.com/v1", "custom") == "https://api.example.com/v1" and P.normalize_base("http://192.168.1.5:1234", "custom") == "http://192.168.1.5:1234", "A server at home gets http and /v1, a public name https; a whole URL is taken as written")
+	for typed in ["", "ftp://x", "192.168.1.5:", "192.168.1.5:99999", "not a url", "192.168.1."]:
+		check(P.normalize_base(typed, "custom").is_empty(), "No address: '%s'" % typed)
+	check(P.normalize_base("192.168.1.9", "ollama", {"https": false, "port": "8080", "path": ""}) == "http://192.168.1.9:8080/v1" and P.normalize_base("192.168.1.9", "custom", {"https": true, "port": "", "path": ""}) == "https://192.168.1.9/v1", "The scheme and port already chosen on the form are kept")
+	var parts: Dictionary = P.split_base("https://my.example.com:8443/ollama/v1", "ollama")
+	check(parts == {"https": true, "host": "my.example.com", "port": "8443", "path": "/ollama/v1"} and P.join_base(parts) == "https://my.example.com:8443/ollama/v1", "An address splits into the form's fields and back")
+	check(P.split_base("", "ollama") == {"https": false, "host": "", "port": "", "path": "/v1"} and P.split_base("", "custom").https, "An empty form starts on the service's usual scheme")
+	check(P.default_port({"https": false}, "ollama") == 11434 and P.default_port({"https": true}, "ollama") == 443 and P.default_port({"https": false}, "custom") == 80, "A blank port is the service's own, or the scheme's")
+	check(P.loopback("http://localhost:11434/v1") and P.loopback("http://127.0.0.1/v1") and not P.loopback("http://192.168.1.5/v1") and P.home_network("http://192.168.1.5/v1") and not P.home_network("https://api.deepseek.com"), "localhost and the home network are told apart")
+	check(P.error_text("{\"error\":{\"message\":\"model 'x' not found, key sk-abc\"}}", "sk-abc") == "model 'x' not found, key …" and P.error_text("{\"error\":\"plain words\"}") == "plain words" and P.error_text("<html>") == "", "A service's own words are one short line without the key")
+	var thought: Dictionary = P.parse_reply(JSON.stringify({"choices": [{"message": {"content": "<think>She greets him.</think>\nおはよう"}}]}), [{"text": "Good morning.", "source": "en", "target": "ja"}], true)
+	check(thought.reason == "" and thought.outputs == ["おはよう"], "Thinking left in front of the answer is dropped")
+	var home_body: Dictionary = JSON.parse_string(P.request_body(P.merge_config({}, {"provider": "ollama", "base_url": "192.168.1.5", "model": "q"}), [{"text": "Hi", "source": "en", "target": "ja"}], []))
+	var cloud_body: Dictionary = JSON.parse_string(P.request_body(P.merge_config({}, {"provider": "deepseek"}), [{"text": "Hi", "source": "en", "target": "ja"}], []))
+	check(home_body.max_tokens == P.MAX_OUTPUT_TOKENS and home_body.reasoning_effort == "none" and cloud_body.max_tokens < 200, "A model at home is not held to a few tokens; a paid one still is")
 	# Style
 	check(P.clean_style("  a\r\nb\u0007c  ") == "a\nbc", "Control characters leave a style note")
 	check(P.clean_style("x".repeat(900)).length() == P.STYLE_LIMIT, "A style note is capped")
@@ -102,7 +123,7 @@ func _initialize() -> void:
 	check(wrong.call("{\"provider\":\"deepseek\",\"apikey\":\"sk-1\"}") == "field:apikey", "A misspelt line is named")
 	check(wrong.call("{\"provider\":\"deepseek\",\"model\":5}") == "text:model" and wrong.call("{\"model\":\"x\"}") == "missing:provider", "Values must be text, and the service must be named")
 	check(wrong.call("{\"provider\":\"chatgpt\"}") == "provider:chatgpt" and wrong.call("{\"provider\":\"DeepSeek\"}") == "ok:", "Unknown services are refused; capitals are not a mistake")
-	check(wrong.call("{\"provider\":\"ollama\",\"model\":\"q\"}") == "missing:base_url" and wrong.call("{\"provider\":\"openrouter\"}") == "missing:model" and wrong.call("{\"provider\":\"gemini\",\"base_url\":\"api.x.com\"}") == "address:", "Services without a usual address or model need them written out")
+	check(wrong.call("{\"provider\":\"ollama\",\"model\":\"q\"}") == "missing:base_url" and wrong.call("{\"provider\":\"openrouter\"}") == "missing:model" and wrong.call("{\"provider\":\"gemini\",\"base_url\":\"ftp://api.x.com\"}") == "address:" and wrong.call("{\"provider\":\"ollama\",\"model\":\"q\",\"base_url\":\"192.168.1.7\"}") == "ok:", "Services without a usual address or model need them written out; a bare IP is completed")
 	check(wrong.call("{\"provider\":\"gemini\",\"api_key\":\"%s\"}" % P.KEY_PLACEHOLDER) == "placeholder:" and wrong.call("{\"provider\":\"gemini\",\"api_key\":\"sk 密钥\"}") == "key:" and wrong.call("{\"provider\":\"gemini\",\"proxy\":\"vpn\"}") == "proxy:vpn", "The sample key, a broken key and an unknown route are refused")
 	var sample := P.file_template({"provider": "deepseek", "base_url": P.PRESETS.deepseek.base, "model": P.PRESETS.deepseek.model})
 	check(JSON.parse_string(sample) is Dictionary and wrong.call(sample) == "placeholder:" and not "base_url" in sample and wrong.call(sample.replace(P.KEY_PLACEHOLDER, "sk-real-1")) == "ok:", "The sample the headset writes imports once its key is filled in")

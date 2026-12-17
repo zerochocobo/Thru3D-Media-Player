@@ -336,7 +336,8 @@ func _range_slider(parent: Node3D, row: Dictionary, centre: Vector2, width: floa
 	sliders[target] = {"span": row.span, "left": left, "width": rail_width, "fill": fill, "handles": handles, "bars": bars}
 	var value: Vector2 = capture.value if capture.get("item", {}).get("key", "") == row.key and capture.has("value") else row.value
 	_refresh_range(target, value)
-	menu._tips[target] = menu.I18n.t("Drag either end to trim. Minimum 3 seconds.")
+	if not row.has("tip"): menu._tips[target] = menu.I18n.t("Drag either end to trim. Minimum 3 seconds.")
+	elif not str(row.tip).is_empty(): menu._tips[target] = menu.I18n.t(row.tip)
 
 func _refresh_range(target: int, value: Vector2) -> void:
 	if not sliders.has(target): return

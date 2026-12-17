@@ -1,6 +1,7 @@
 extends RefCounted
 ## Placement is relative to the seated room. Screen size is a fraction of the
 ## picture fitted into the arch, so changing films preserves its proportions.
+const Surface := preload("res://scripts/media_surface.gd")
 const SECTION := "magic_cottage"
 const HOME := Transform3D(Basis.IDENTITY, Vector3(0, 1.75, -4.725))
 const SEAT := Vector3(0, 1.15, 1.82)
@@ -37,6 +38,9 @@ var front := PackedFloat32Array()
 ## Half-width of a known clear opening in the front wall. Earlier rooms use the grid alone.
 var opening := 0.
 var over := PackedFloat32Array()
+var _roof_map := PackedFloat32Array()
+var _roof_cells := Vector4i(-1, -1, -1, -1)
+var _roof_height := OVER_NONE
 var shown_pose := HOME
 ## The size drawn: the chosen size, or less where this room's roof comes down over the picture.
 var shown_factor := 1.
@@ -108,6 +112,49 @@ func headroom(pos: Vector3, right: Vector3, half: float) -> float:
 			low = minf(low, over[row * FRONT_COLS + col])
 	return low
 
+func _roof_limit(pos: Vector3, across: Vector3, extents: Vector3, forward: float) -> float:
+	var height: float
+	if forward < 0.:
+		height = headroom(pos, across, Vector2(extents.x, extents.z).length())
+	else:
+		height = _arc_headroom(pos, extents, forward)
+	return minf(4.64, height - .04)
+
+## The arch and lamps can overhang the middle of an arc as well as its ends.
+## Check the swept floor area once per occupied set of cells, including the same
+## three rows toward the viewer as for the flat screen.
+func _arc_headroom(pos: Vector3, extents: Vector3, forward: float) -> float:
+	if over.size() != FRONT_COLS * OVER_ROWS: return OVER_NONE
+	var cells := Vector4i(front_cell(pos.x - extents.x, FRONT_COLS, FRONT_LEFT),
+		front_cell(pos.x + extents.x, FRONT_COLS, FRONT_LEFT),
+		over_row(pos.z - extents.z), mini(over_row(pos.z + forward) + 3, OVER_ROWS - 1))
+	if cells == _roof_cells and _roof_map == over: return _roof_height
+	_roof_cells = cells
+	_roof_map = over
+	_roof_height = OVER_NONE
+	for row in range(cells.z, cells.w + 1):
+		for col in range(cells.x, cells.y + 1):
+			_roof_height = minf(_roof_height, over[row * FRONT_COLS + col])
+	return _roof_height
+
+## Bend after content rotation, then bank the cylinder with the wrist. Its
+## projection is symmetric in X and Y, while the edges extend toward the seat.
+func _arc_bounds(size: Vector2, shown_angle: float, arc: float, flat: Vector3) -> AABB:
+	var rotation := deg_to_rad(angle)
+	var axis := local_pose.basis * Basis(Vector3.FORWARD, deg_to_rad(shown_angle - angle))
+	var width := Surface.curve_span(size, rotation)
+	var height := Surface.curve_span(Vector2(size.y, size.x), rotation)
+	var half := deg_to_rad(maxf(arc, .001)) * .5
+	var radius := width / (2. * half)
+	var chord := radius * sin(half)
+	var rise := radius * (1. - cos(half))
+	var tangent := axis.x.abs() * chord + axis.y.abs() * (height * .5)
+	# When both rotations apply, also bound displacement from the unbent corners.
+	tangent = tangent.min(flat + axis.x.abs() * (width * .5 - chord))
+	var footprint := tangent + Vector3(absf(axis.z.x) * rise, 0., 0.)
+	var low := -footprint + Vector3.BACK * minf(0., axis.z.z * rise)
+	return AABB(low, footprint * 2. + Vector3.BACK * absf(axis.z.z * rise))
+
 ## The attic's screen always stands upright and only turns about the vertical. A drag that ran into the
 ## walls used to keep the pitch it picked up on the way, so the screen tipped further each time until it
 ## lay on the floor. A screen saved tipped past usefulness turns to face the seat.
@@ -124,7 +171,7 @@ func mark_changed() -> void:
 	dirty = true
 	changed_at = Time.get_ticks_msec()
 
-func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_factor := -1.) -> void:
+func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_factor := -1., arc := 0.) -> void:
 	if not attached: attach(config)
 	var world: Transform3D = video.global_transform * video.flat_pose
 	if attached and last_uri == video.local_uri and last_session == video.media.session_id:
@@ -169,19 +216,30 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 	# on both sides when centred. Its corners still use the measured clearance.
 	shown_pose = local_pose
 	shown_factor = factor
+	var forward := -1. # Flat screens use the original line of roof samples.
+	if arc > 0.:
+		# The curved outline may limit the display, never the saved placement.
+		var bounds := _arc_bounds(base * fit, shown_angle, arc, half_extents)
+		half_extents = -bounds.position
+		forward = bounds.end.z
+		var room_depth := SEAT.z - RANGES.near.x - WALL_STOP
+		shown_factor = minf(factor, minf(2.28 / maxf(.01, half_extents.y), room_depth / maxf(.01, bounds.size.z)))
+		extents = half_extents * shown_factor
 	if opening > SKIN_CORNER:
-		shown_factor = minf(factor, SKIN_CORNER / maxf(.01, half_extents.x))
+		shown_factor = minf(shown_factor, SKIN_CORNER / maxf(.01, half_extents.x))
 		extents = half_extents * shown_factor
 		var travel := maxf(0., SKIN_SIDE - extents.x)
 		shown_pose.origin.x = clampf(pos.x, -travel, travel)
 		pos = shown_pose.origin
+	if arc > 0.:
+		# Keep both wings in the clear aisle, in front of the seat.
+		pos.z = minf(pos.z, SEAT.z - RANGES.near.x - forward * shown_factor)
 	shown_pose.origin.z = maxf(pos.z, front_depth(pos, extents) + extents.z)
 	pos = shown_pose.origin
 	# Under a low roof the picture first comes down, then draws smaller, so its top corners stay in
 	# the room. Like the depth above this is only what is shown: the chosen size comes back elsewhere.
 	var across := oriented.x.normalized()
-	var span := Vector2(half_extents.x, half_extents.z).length()
-	var roof := minf(4.64, headroom(pos, across, span * shown_factor) - .04)
+	var roof := _roof_limit(pos, across, extents, forward * shown_factor)
 	# A float32 corner rounded up at the exact height limit must not trigger
 	# a whole step of the roof-fit search (for example 1.9:1 at 15 degrees).
 	if half_extents.y * shown_factor * 2. > roof - .08 + .000001:
@@ -190,11 +248,12 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 		var fails := shown_factor
 		for attempt in 7:
 			var size_tried := (fits + fails) * .5
-			if half_extents.y * size_tried * 2. <= minf(4.64, headroom(pos, across, span * size_tried) - .04) - .08: fits = size_tried
+			var available := _roof_limit(pos, across, half_extents * size_tried, forward * size_tried)
+			if half_extents.y * size_tried * 2. <= available - .08: fits = size_tried
 			else: fails = size_tried
 		shown_factor = fits
-		roof = minf(4.64, headroom(pos, across, span * fits) - .04)
 		extents = half_extents * shown_factor
+		roof = _roof_limit(pos, across, extents, forward * fits)
 	pos.y = clampf(pos.y, .08 + extents.y, maxf(.08 + extents.y, roof - extents.y))
 	shown_pose.origin = pos
 	last_world = frame * shown_pose
@@ -205,9 +264,9 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 	last_angle = angle
 	video.cinema.enabled = false
 	video.screen_preset = ""
-	if not is_equal_approx(video.base_screen_rotation, angle) or video.screen_curve != 0. or video.curve_radius != 0.:
-		video.screen_rotation = angle
-		video.screen_curve = 0.
+	if not is_equal_approx(video.base_screen_rotation, angle) or video.screen_curve != arc or video.curve_radius != 0.:
+		if not is_equal_approx(video.base_screen_rotation, angle): video.screen_rotation = angle
+		video.screen_curve = arc
 		video.curve_radius = 0.
 		video._apply_geometry()
 	if not is_equal_approx(video.screen_scale, last_scale):

@@ -1,5 +1,15 @@
 [
   {
+    "id": "photo-scan",
+    "name": "3D object scanner · U²-NetP, OpenCV, Khronos OpenCL headers",
+    "license": "Apache-2.0 / MIT",
+    "assets": [
+      "player-licenses/photo-scan.txt",
+      "player-licenses/mnn.txt"
+    ],
+    "credit": "Xuebin Qin et al. · Daniel Gatis · OpenCV team · The Khronos Group"
+  },
+  {
     "id": "panorama",
     "name": "Belfast Sunset (Pure Sky)",
     "license": "CC0-1.0",

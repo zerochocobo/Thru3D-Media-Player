@@ -25,7 +25,7 @@ object WebBrowserServerMedia {
             uri.host.equals(frame.host, true) && port(uri) == port(frame))
         // Emby 4.8+ web direct play requests /videos/{id}/original.{container}; older Emby and
         // Jellyfin use stream[.container]; transcodes use master/main.m3u8.
-        val match = Regex("(?i)^(.*/videos/)([a-z0-9-]{1,64})/(?:(original(?:\\.[a-z0-9]{1,8})?)|stream(?:\\.[a-z0-9]+)?|(?:master|main)\\.m3u8)$").matchEntire(uri.rawPath) ?: return null
+        val match = Regex("(?i)^(.*/videos/)([a-z0-9_-]{1,64})/(?:(original(?:\\.[a-z0-9]{1,8})?)|stream(?:\\.[a-z0-9]+)?|(?:master|main)\\.m3u8)$").matchEntire(uri.rawPath) ?: return null
         val args = uri.rawQuery.orEmpty().split('&').filter(String::isNotEmpty).associate {
             URLDecoder.decode(it.substringBefore('='), "UTF-8").lowercase(Locale.ROOT) to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
         }

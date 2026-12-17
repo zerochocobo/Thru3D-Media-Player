@@ -1,6 +1,6 @@
 extends "res://scripts/ray_menu.gd"
-## The node stays open for navigation while the wrist is down. Only the actual
-## wrist surface participates in ray picking or in the shared XR quad capture.
+## The node stays open for navigation while the palette is tucked away.
+## Only the presented surface participates in ray picking or XR quad capture.
 signal action(command: String, value: Variant)
 
 const Swatches := preload("res://scripts/toolbox/doodle_swatches.gd")
@@ -16,13 +16,13 @@ const COLOR := 510
 const DIAMETER := 520
 enum { UNDO = 530, REDO, MUSIC, MOVE, ADJUST, FINISH, NEW, RESUME, CONFIRM_NEW,
 	SAVE, PLACE, EXPORT, SIMPLIFY, BRING, LARGER, SMALLER, RETURN,
-	SWAP, STRAIGHT, MIRROR, PICK, RESET_POSE }
+	SWAP, STRAIGHT, MIRROR, PICK, RESET_POSE, HIDE_PALETTE }
 const COMMANDS := {UNDO:"undo", REDO:"redo", MUSIC:"music", MOVE:"move", ADJUST:"adjust",
 	BRING:"bring", LARGER:"larger", SMALLER:"smaller", SAVE:"save", PLACE:"place", EXPORT:"export",
 	SWAP:"swap", STRAIGHT:"straight", MIRROR:"mirror", PICK:"pick", RESET_POSE:"reset_pose"}
 const LAYOUT_KEYS := ["brush", "color", "diameter", "undo", "redo", "empty", "can_place",
 	"can_move", "moving", "flying", "adjusting", "busy", "limit", "status", "status_args",
-	"wrist", "straight", "mirror", "picking"]
+	"wrist", "floating", "stick_toggle", "straight", "mirror", "picking"]
 const MUSIC_KEYS := ["audio_current", "audio_title", "audio_paused", "audio_active"]
 const WIDTH := 1.20
 const PALETTE_HEIGHT := .886
@@ -33,6 +33,7 @@ var _before_new := ""
 var _simplify := false
 var _wrist := preload("res://scripts/toolbox/doodle_wrist.gd").new()
 var _present := false
+var _tucked := 0.
 var _scale_label: Label3D
 var _scale_next := 0
 var _track: Label3D
@@ -52,6 +53,7 @@ func composition_visible() -> bool: return presented()
 
 func open(state: Dictionary) -> void:
 	_wrist.reset()
+	_tucked = 0.
 	_present = false
 	_state = state.duplicate()
 	_simplify = false
@@ -67,8 +69,9 @@ func sync(state: Dictionary) -> void:
 	var old := _state
 	_state = state.duplicate()
 	if not visible: return
-	if old.get("wrist", "left_hand") != state.get("wrist", "left_hand"):
+	if old.get("wrist", "left_hand") != state.get("wrist", "left_hand") or old.get("floating") != state.get("floating"):
 		_wrist.reset()
+		_tucked = 0.
 		_present = false
 		clear_pointer_visuals()
 	for key in LAYOUT_KEYS:
@@ -89,12 +92,54 @@ func set_status(text: String, args: Array = []) -> void:
 	_state.status_args = args
 	if visible: refresh()
 
+func show_floating() -> void:
+	_tucked = 0.
+
+func tuck_floating() -> void:
+	if not _state.get("floating", false) or blocked(): return
+	# A simple controller has no stick click. Give it the palette back
+	# automatically after a pause between strokes.
+	_tucked = INF if _state.get("stick_toggle", false) else 1.2
+	if not _present: return
+	_present = false
+	clear_pointer_visuals()
+	_set_surface_visibility()
+
+func _in_view(head: Transform3D) -> bool:
+	var toward := global_position - head.origin
+	var distance := toward.length() / XRServer.world_scale
+	return distance > .35 and distance < 1.7 and toward.normalized().dot(-head.basis.z) > .65
+
+func toggle_floating(head: Transform3D) -> void:
+	if not visible or not _state.get("floating", false): return
+	if _present and not blocked() and _in_view(head):
+		tuck_floating()
+	else:
+		show_floating()
+		clear_pointer_visuals()
+		_present = false
+		tick(head, 0.)
+
+func _floating_pose(head: Variant, delta: float, busy: bool, right: bool) -> Variant:
+	if busy or not head is Transform3D or not head.is_finite(): return null
+	_tucked = maxf(0., _tucked - delta)
+	if _tucked > 0. and not blocked(): return null
+	# Anchor on reveal, never chase the viewer's head while pointing. Keep
+	# the dominant hand's side of the drawing space clear for the first line.
+	if _present and (_state.get("stick_toggle", false) or _in_view(head)): return global_transform
+	var offset := Vector3(0., -.10, -.96) if blocked() else Vector3(.27 if right else -.27, -.22, -.96)
+	var unit := XRServer.world_scale
+	var pose: Transform3D = head.orthonormalized().translated_local(offset * unit)
+	pose.basis = pose.basis.scaled(Vector3.ONE * (.49 * unit))
+	return SurfaceLayout.facing(pose, head.origin, Vector3.ZERO, head.basis.y)
+
 func tick(head: Variant, delta: float, wrist: Variant = null, inking: bool = false) -> void:
 	if not visible: return
 	var right: bool = _state.get("wrist", "left_hand") == "right_hand"
 	var aiming: bool = _hover.get("left_hand" if right else "right_hand", NONE) != NONE
-	var pose: Variant = _wrist.step(head, delta, wrist, inking, right, aiming)
-	if pose != null: global_transform = pose
+	var pose: Variant = _floating_pose(head, delta, inking, right) if _state.get("floating", false) \
+		else _wrist.step(head, delta, wrist, inking, right, aiming)
+	if pose != null and pose != global_transform: global_transform = pose
 	if _present != (pose != null):
 		_present = pose != null
 		if not _present: clear_pointer_visuals()
@@ -126,6 +171,10 @@ func request_close() -> void:
 	else: action.emit("close", null)
 
 func _show(page: String) -> void:
+	if _state.get("floating", false) and page.is_empty() != _page.is_empty():
+		_present = false
+		_tucked = 0.
+		clear_pointer_visuals()
 	_page = page
 	refresh()
 
@@ -133,6 +182,7 @@ func _activate(target: int) -> void:
 	if _state.get("busy", false): return
 	match target:
 		CLOSE: action.emit("close", null)
+		HIDE_PALETTE: tuck_floating()
 		RETURN: request_close()
 		Quick.PLAY:
 			action.emit("music" if str(_state.get("music", {}).get("audio_current", "")).is_empty() else "music_toggle", null)
@@ -239,13 +289,17 @@ func _heading(key: String, y: float, icon := "tool_doodle") -> void:
 	title.font = ui_bold_font()
 	_round(CLOSE, "close", Vector2(.519, y), .098, not _state.get("busy", false), false, I18n.t("Close"))
 
-func _swap(y: float, x: float) -> void:
+func _hand_control(y: float, x: float) -> void:
+	if _state.get("floating", false):
+		if _state.get("stick_toggle", false) and not blocked():
+			_control(HIDE_PALETTE, "Press stick to toggle", "collapse", Vector2(x, y), .285)
+		return
 	_control(SWAP, "Swap hands", "mirror_horizontal", Vector2(x, y), .265)
 	_tips[SWAP] = I18n.t("Palette on right wrist" if _state.get("wrist") == "right_hand" else "Palette on left wrist")
 
 func _palette() -> void:
 	_heading("Spatial drawing", .363)
-	_swap(.363, .042)
+	_hand_control(.363, .042)
 	_round(UNDO, "undo", Vector2(.254, .363), .098, _state.get("undo", false), false, I18n.t("Undo"))
 	_round(REDO, "redo", Vector2(.378, .363), .098, _state.get("redo", false), false, I18n.t("Redo"))
 	var brush := str(_state.get("brush", "round"))
@@ -342,15 +396,20 @@ func _update_track() -> void:
 func _movement() -> void:
 	var flying: bool = _state.get("flying", false)
 	_heading("Fly" if flying else "Free movement", .073, "fly" if flying else "walking")
-	_swap(.073, .288)
+	_hand_control(.073, .288)
 	_music(-.066, .65)
 	_control(RETURN, "Back to drawing", "tool_doodle", Vector2(.34, -.066), .458, true, true)
 
 func _reposition() -> void:
 	_heading("Adjust drawing", .22, "move")
-	_swap(.22, .288)
-	_art(self, "resize", ACCENT, Vector2(-.401, .073), Vector2(.30, .15))
-	_label(I18n.t("Grip or pinch with both hands"), Vector3(.16, .073, .004), 24)
+	_hand_control(.22, .288)
+	if _state.get("floating", false):
+		var hint := I18n.t("Hold trigger to move")
+		_icon("move", Vector3(-.02 - text_width(hint, 23) * .5, .073, .005), .062, ACCENT)
+		_label(hint, Vector3(.04, .073, .004), 23)
+	else:
+		_art(self, "resize", ACCENT, Vector2(-.401, .073), Vector2(.30, .15))
+		_label(I18n.t("Grip or pinch with both hands"), Vector3(.16, .073, .004), 24)
 	_round(SMALLER, "minus", Vector2(-.519, -.073), .098, true, false, I18n.t("Shrink drawing"))
 	_scale_label = _label("", Vector3(-.363, -.073, .004), 25)
 	_scale_label.font = ui_bold_font()
@@ -374,7 +433,7 @@ func _update_scale() -> void:
 func _draft() -> void:
 	var replace := _page == "new"
 	_heading("Replace this draft?" if replace else "Spatial drawing", .073)
-	_swap(.073, .288)
+	_hand_control(.073, .288)
 	_control(RETURN if replace else NEW, "Cancel" if replace else "New drawing", "back" if replace else "plus", Vector2(-.29, -.066), .558)
 	_control(CONFIRM_NEW if replace else RESUME, "New drawing" if replace else "Resume drawing", "plus" if replace else "tool_doodle", Vector2(.29, -.066), .558, true, not replace)
 

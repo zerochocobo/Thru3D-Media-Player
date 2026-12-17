@@ -13,6 +13,21 @@ if (!mnnSource.isPresent() || !mnnLib.isPresent()) { throw new GradleException('
 // include them in a normal player APK (including ordinary Debug builds).
 def includeDiagnostics = providers.gradleProperty('includeDiagnostics').map { it.toBoolean() }.getOrElse(false)
 def distillCandidate = providers.gradleProperty('rvmDistillCandidate').getOrElse('')
+// Both variants consume the verified runtime, never the public replay data.
+def scanSource = file('../../research/object_scan/android')
+def photoScan = file('../../build/object-scan/production')
+def preparePhotoScan = tasks.register('preparePhotoScan', Exec) {
+    def python = file('../../.venv/Scripts/python.exe')
+    commandLine(python.exists() ? python.absolutePath : 'python3', '-B', new File(scanSource, 'prepare_runtime.py').absolutePath)
+    if (!gradle.startParameter.offline) args '--download'
+    inputs.files(fileTree(scanSource) { include 'kernels.py', 'tiles.cl', 'prepare_runtime.py' },
+                 file('../../research/object_scan/fit.cu'), file('../../research/object_scan/surface.cu'))
+    outputs.dir(photoScan)
+}
+tasks.configureEach {
+    if (name.startsWith('configureCMake') || name.startsWith('buildCMake') ||
+        (name.startsWith('merge') && name.endsWith('JniLibFolders'))) dependsOn preparePhotoScan
+}
 // Subtitle narration is included in both normal Debug and Release builds.
 def narrationManifest = new groovy.json.JsonSlurper().parse(file('../../third_party/narration/model.json'))
 def cloneManifest = new groovy.json.JsonSlurper().parse(file('../../third_party/narration/clone_model.json'))
@@ -57,7 +72,8 @@ def validateLicenseCatalog = tasks.register('validateLicenseCatalog') {
 }
 
 def stagePlayerAssets = tasks.register('stagePlayerAssets', Sync) {
-    dependsOn validateLicenseCatalog
+    dependsOn validateLicenseCatalog, preparePhotoScan
+    from(new File(photoScan, 'assets')) { include 'photo-scan/fit.cl', 'photo-scan/u2netp.onnx' }
     from('src/main/assets')
     from('../../third_party')
     exclude 'tiff/*.tar.xz', 'tiff/*.tar.gz'
@@ -113,6 +129,7 @@ android {
     ndkVersion '29.0.14206865'
     buildFeatures { buildConfig true }
     sourceSets.main.assets.setSrcDirs([playerAssets])
+    sourceSets.main.jniLibs.srcDir(new File(photoScan, 'jni'))
     if (distillCandidate) {
         def candidateAssets = layout.buildDirectory.dir('distillDebugAssets')
         def stageCandidate = tasks.register('stageDistillDebugCandidate', Sync) {
@@ -137,8 +154,9 @@ android {
         externalNativeBuild {
             cmake {
                 // Normal playback includes offline subtitle narration.
-                targets 'quest_rvm', 'quest_render_bridge', 'quest_mpv', 'quest_video_layer', 'quest_usb', 'quest_narration', 'quest_listening', 'quest_tiff', 'quest_hdr', 'quest_image', 'quest_airplay', 'quest_pico_input', 'quest_sxr_layer'
+                targets 'quest_rvm', 'quest_render_bridge', 'quest_mpv', 'quest_video_layer', 'quest_photo_scan', 'quest_usb', 'quest_narration', 'quest_listening', 'quest_tiff', 'quest_hdr', 'quest_image', 'quest_airplay', 'quest_pico_input', 'quest_sxr_layer'
                 arguments "-Dncnn_DIR=${ncnnRoot.get().replace('\\', '/')}/lib/cmake/ncnn", '-DANDROID_STL=c++_shared',
+                "-DVRPP_SCAN_ROOT=${photoScan.absolutePath.replace('\\', '/')}",
                 '-DQUEST_NARRATION_ENABLED=ON',
                 "-DQUEST_DIAGNOSTIC_MODELS=${includeDiagnostics ? 'ON' : 'OFF'}",
                 "-DMNN_SOURCE=${mnnSource.get().replace('\\', '/')}", "-DMNN_LIB=${mnnLib.get().replace('\\', '/')}" }

@@ -7,7 +7,7 @@ const SAMPLE := preload("res://shaders/screen_extension_sample.gdshaderinc")
 const DISPLAY := preload("res://shaders/screen_extension.gdshader")
 const COPY_SIZE := Vector2i(320, 180)
 const ROWS := 16
-const LAYER_PARAMS := ["swap_eyes", "viewing_eye", "mirror_axes", "stereo_offset"]
+const LAYER_PARAMS := ["swap_eyes", "viewing_eye", "mirror_axes", "stereo_offset", "video_trim"]
 static var _variants := {}
 var _capture: SubViewport
 var _sample := ShaderMaterial.new()

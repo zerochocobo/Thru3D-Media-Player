@@ -27,7 +27,12 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         /** What this task left beside the film, newest last: only such a file gives way to a new translation. */
         val exports=LinkedHashMap<String,SubtitleExport.Left>()
     }
-    private companion object{const val EXPORTS=16}
+    internal companion object{
+        const val EXPORTS=16
+        /** Recognized to the end and, with a language to translate to, every line translated and stored. */
+        fun finished(cache: ListeningCueCache,spec: ListeningTaskSpec)=cache.complete(spec.duration) &&
+            (spec.target.isEmpty() || cache.translated(spec.target)==cache.count()&&cache.translationsSaved())
+    }
     private val lock=Any()
     private val jobs=linkedMapOf<String,Job>()
     private val worker=Executors.newSingleThreadExecutor{Thread(it,"SubtitleFilm")}
@@ -74,6 +79,9 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             val restored=(0 until rows.length()).map{val row=rows.getJSONObject(it);val spec=ListeningTaskSpec.parse(row.getJSONObject("spec"));Job(row.getString("id"),spec).also{j->j.manual=true;j.state="paused"
                 row.optJSONObject("exports")?.let{saved->saved.keys().asSequence().take(EXPORTS).forEach{name->saved.optJSONObject(name)?.takeIf{left->left.optLong("size")>0&&name.length<=255&&left.optString("hash").length==64}
                     ?.let{left->j.exports[name]=SubtitleExport.Left(left.getLong("size"),left.getString("hash"))}}}}}
+            // A film whose text is all there was finished before the restart: it shows as finished,
+            // not as paused work waiting to be resumed. Reading the stored text needs no media connection.
+            restored.filter{it.spec.durable}.forEach{j->runCatching{if(finished(cache(j),j.spec)){j.state="complete";j.manual=false}}}
             synchronized(lock){restored.filter{it.spec.durable}.forEach{jobs.putIfAbsent(it.id,it)};revision++}
         }
     }
@@ -176,7 +184,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         if(running!=null){if(resourcePressure()){running?.reason="resources";cancelActive()};return@synchronized}
         ListeningWorkGate.delegatedMedia=""
         jobs.values.filter{!it.manual && it.state !in setOf("complete","cancelled","error") && it.cache?.analyzed(it.spec.duration)==true}.forEach{
-            val cache=it.cache!!;it.state=if(cache.complete(it.spec.duration) && (it.spec.target.isEmpty() || cache.translated(it.spec.target)==cache.count()&&cache.translationsSaved()))"complete" else "translating"
+            val cache=it.cache!!;it.state=if(finished(cache,it.spec))"complete" else "translating"
         }
         val job=jobs.values.firstOrNull{it.state !in setOf("complete","cancelled","error") && !it.manual && blocked(it).isEmpty() && it.cache!=null && !it.loading && it.cache?.analyzed(it.spec.duration)!=true}
         if(job==null)return@synchronized
@@ -275,7 +283,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     private fun finishJob(job: Job){
         val cache=job.cache ?: return
         if(!cache.flush(true)){job.state="error";job.reason=cache.error;return}
-        synchronized(lock){if(shouldStop(job))return;job.state=if(cache.complete(job.spec.duration)&&(job.spec.target.isEmpty() || cache.translated(job.spec.target)==cache.count()&&cache.translationsSaved()))"complete" else "translating";revision++}
+        synchronized(lock){if(shouldStop(job))return;job.state=if(finished(cache,job.spec))"complete" else "translating";revision++}
     }
     private fun saveBeside(job: Job){
         val names=ArrayList<String>();val written=HashMap<String,SubtitleExport.Left>();var failed=""
@@ -332,7 +340,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
             val saved=cache.flush(true)
             synchronized(lock){jobs.values.filter{it.cache===cache && !it.manual && it.state !in setOf("error","cancelled")}.forEach{job->
                 if(!saved){job.state="error";job.reason=cache.error}
-                else if(cache.complete(job.spec.duration) && cache.translated(job.spec.target)==cache.count() && cache.translationsSaved())job.state="complete"
+                else if(finished(cache,job.spec))job.state="complete"
             };revision++}
         };return true
     }

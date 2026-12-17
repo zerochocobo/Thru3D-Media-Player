@@ -12,12 +12,13 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The viewer's own translation API key, encrypted with a non-exportable Android
+ * The viewer's own translation API keys, encrypted with a non-exportable Android
  * Keystore key and kept out of backups. Never logged or written anywhere else.
+ * One key is stored as it is; keys for several services as a small JSON map.
  */
 internal object TranslationSecret {
     private const val ALIAS = "thru3d_translation_v1"
-    private const val MAX = 512
+    private const val MAX = 4096
 
     private fun wrapper(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

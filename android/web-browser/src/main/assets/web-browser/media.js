@@ -1189,7 +1189,7 @@
       if (/^#t=[0-9.]{1,16}$/.test(url.hash)) url.hash = '';
       const params = new Map([...url.searchParams].map(([k, v]) => [k.toLowerCase(), v]));
       if (url.origin !== page.origin || url.username || url.password || url.hash ||
-          !/^.*\/videos\/[a-z0-9-]{1,64}\/(?:(?:stream|original)(?:\.[a-z0-9]+)?|(?:master|main)\.m3u8)$/i.test(url.pathname) ||
+          !/^.*\/videos\/[a-z0-9_-]{1,64}\/(?:(?:stream|original)(?:\.[a-z0-9]+)?|(?:master|main)\.m3u8)$/i.test(url.pathname) ||
           !(params.get('api_key') || params.get('apikey')) || !params.get('mediasourceid') || params.get('livestreamid')) return null;
       return { source: url.href, key: url.pathname.replace(/[^/]+$/, '') + params.get('mediasourceid'),
         // HLS and CopyTimestamps retain the original timeline. Only a progressive

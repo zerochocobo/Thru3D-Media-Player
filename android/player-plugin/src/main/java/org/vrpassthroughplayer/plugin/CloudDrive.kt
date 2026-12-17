@@ -8,8 +8,21 @@ internal class CloudFile(val name: String, val folder: Boolean, val size: Long, 
 internal class CloudLink(val url: String, val headers: (URI) -> Map<String, String>)
 internal data class CloudPage(val files: List<CloudFile>, val nextOffset: Int, val total: Int = -1,
     val pageSize: Int = CloudDrive.PAGE_SIZE, val rawCount: Int = files.size,
-    val rawIds: List<String> = files.map { it.objectId.ifEmpty { it.id } },
+    val rawIds: List<String> = files.map { "id:" + it.objectId.ifEmpty { it.id } },
     val freshness: ListingFreshness = ListingFreshness.UNKNOWN)
+
+internal fun JSONObject.cloudObjectId(key: String): String {
+    val value = opt(key)
+    return if (value is String || value is Number) value.toString() else ""
+}
+
+// Only for raw_ids in the load-all cursor. A skipped slot cannot collide with an opaque
+// provider ID or a usable path, and must never become a CloudFile or a file operation target.
+internal fun cloudPageKey(id: String, pathName: String?, offset: Int, index: Int): String = when {
+    id.isNotEmpty() -> "id:$id"
+    pathName != null -> "name:$pathName"
+    else -> "skip:$offset:$index"
+}
 
 internal enum class ListingFreshness(val wire: String) {
     FRESH("fresh"), CACHED("cached"), UNKNOWN("unknown");
@@ -92,19 +105,24 @@ internal class CloudDrive(val provider: String, private val cookie: String, priv
         val items = json.getJSONArray("data")
         if (json.has("offset") && json.getInt("offset") != offset) throw CloudFailure()
         if (items.length() > PAGE_SIZE) throw CloudFailure()
+        val rawIds = ArrayList<String>(items.length())
         for (i in 0 until items.length()) {
-            val item = items.getJSONObject(i)
-            if (!CloudPaths.validName(item.getString("n"))) continue
-            val directory = !item.has("fid") || item.optString("fid").isEmpty()
-            val id = item.get(if (directory) "cid" else "fid").toString()
-            result.add(CloudFile(item.getString("n"), directory, item.optLong("s"), id, item.optString("pc"), item.optLong("te", -1).takeIf { it > 0 }?.times(1000) ?: -1))
+            val item = items.optJSONObject(i)
+            // A malformed file ID must not turn the parent cid into a folder entry.
+            val directory = item == null || item.isNull("fid") || item.opt("fid") == ""
+            val id = item?.cloudObjectId(if (directory) "cid" else "fid").orEmpty()
+            rawIds.add(cloudPageKey(id, null, offset, i))
+            if (item == null || id.isEmpty()) continue
+            val name = item.opt("n") as? String ?: ""
+            if (!CloudPaths.validName(name)) continue
+            result.add(CloudFile(name, directory, item.optLong("s"), id, item.optString("pc"), item.optLong("te", -1).takeIf { it > 0 }?.times(1000) ?: -1))
         }
         val next = offset + items.length()
         val count = json.getInt("count")
         if (items.length() == 0 && offset < count) throw CloudFailure()
         if (count < 0 || offset > count || next > count) throw CloudFailure(detail = "directory.page: inconsistent total or offset")
         return CloudPage(result, if (next < count) next else -1, count,
-            rawCount = items.length(), freshness = ListingFreshness.FRESH)
+            rawCount = items.length(), rawIds = rawIds, freshness = ListingFreshness.FRESH)
     }
     private fun visit(path: String, accept: (List<CloudFile>) -> Boolean) {
         var offset = 0

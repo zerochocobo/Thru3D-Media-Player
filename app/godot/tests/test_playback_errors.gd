@@ -456,6 +456,33 @@ func _run() -> void:
 	check(Errors.message(oversized) == "本机没有可解码视频 AV1 7680×7680 59.94fps 的硬件解码器。", "Missing hardware decoder is named")
 	check("解码器：无硬件解码器 · video/av01 · Quest 2" in Errors.details(oversized), "Details say no hardware decoder")
 	check(Errors.message({"reason": "resolution_unsupported"}) == Errors.REASONS.resolution_unsupported,"Without parameters the fixed reason remains")
+	# HEVC Rext camera footage is named, not reported as a retryable output timeout.
+	var rext := Errors.clean({"reason": "video_profile_unsupported", "stage": "decoding",
+		"video": {"codec": "hevc", "width": 3840, "height": 2160, "fps": 59.58, "profile": "Rext"}})
+	check(rext.video.profile == "Rext", "The profile name reaches the report")
+	check(Errors.message(rext) == Errors.REASONS.video_profile_unsupported, "HEVC Rext names the format: " + Errors.message(rext))
+	check(I18n.t(Errors.message(rext)).begins_with("这是 HEVC Rext 专业相机格式"), "The format message is translated: " + I18n.t(Errors.message(rext)))
+	check(Errors.report_category(rext) == "playback", "HEVC Rext files under playback")
+	# the drive's lookup ran out of time; the panel names it instead of "no specific cause".
+	var drive_late := Errors.clean({"reason": "cloud_timeout", "stage": "resolving", "code": "MPV_LOCAL_SOURCE_FAILED"})
+	check(Errors.message(drive_late) == Errors.MESSAGES.MPV_CLOUD_TIMEOUT, "A cloud timeout uses the cloud message: " + Errors.message(drive_late))
+	check(Errors.report_category(drive_late) == "files_network", "A cloud timeout files under files and network")
+	# 115's connection limit is named, not "access denied", and its numbers reach the report.
+	var busy := Errors.clean({"reason": "connections_limited", "stage": "reading", "code": "MPV_FRAME_PIPELINE_FAILED",
+		"source_code": "cdn_connections_limited", "http_status": 403,
+		"cloud": {"provider": "115_open", "provider_connections": "3-2", "other_reads": 0, "since_read_ms": 4200}})
+	check(Errors.message(busy) == Errors.REASONS.connections_limited, "The connection limit names itself: " + Errors.message(busy))
+	check(I18n.t(Errors.message(busy)).begins_with("网盘下载服务器的同时连接数已满"), "The connection limit is translated: " + I18n.t(Errors.message(busy)))
+	check(Errors.report_category(busy) == "files_network", "The connection limit files under files and network")
+	check(busy.cloud.provider_connections == "3-2" and busy.cloud.other_reads == 0 and busy.cloud.since_read_ms == 4200,
+		"The connection numbers reach the report")
+	# a picture's record says how large it is and how large it was shown; bridge junk is dropped.
+	var photo = load("res://scripts/photo_display.gd")
+	var sized: Dictionary = photo.source_size_record({"width": 7680.0, "height": 3840.0, "decoded_width": 5656.0,
+		"decoded_height": 2828.0, "sample": 1.358, "budget_mp": 16.0, "path": "/private/a.jpg"})
+	check(sized["size"] == [7680, 3840] and sized["decoded"] == [5656, 2828] and is_equal_approx(sized["sample"], 1.358)
+		and is_equal_approx(sized["budget_mp"], 16.0) and sized.keys().size() == 4, "Picture sizes are recorded: " + str(sized))
+	check(photo.source_size_record({"width": "7680", "height": -1, "sample": "x", "budget_mp": INF}).is_empty(), "Malformed sizes are left out")
 	var timed_out := Errors.clean({"reason": "output_timeout", "stage": "output", "output_wait": {"cache_bytes_per_second": 0, "paused_for_cache": false, "path": "/private"}})
 	check(timed_out.output_wait.cache_bytes_per_second == 0 and timed_out.output_wait.paused_for_cache == false, "An output timeout retains the last cache observation")
 	check(not timed_out.output_wait.has("path"), "Only known cache measurements enter the timeout report")

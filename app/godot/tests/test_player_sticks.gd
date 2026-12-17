@@ -10,6 +10,12 @@ class DispatchMain extends "res://scripts/main.gd":
 	func _begin_stick_seek(_hand: String, _input: String, step: int, _id: String = "") -> void:
 		video.calls.append(["seek", step])
 
+class Reader extends "res://scripts/photo_display.gd":
+	var turns := []
+	func navigate(direction: int) -> bool:
+		turns.append(direction)
+		return true
+
 class Trace extends Node3D:
 	var calls: Array = []
 	var geometry := 1
@@ -125,6 +131,25 @@ func _initialize() -> void:
 	check(controls.active_hands.has("left") and controls.active_hands.has("right"), "Fast-path volume and seek hold the correct hands active")
 	controls.poll(Vector2.ZERO, Vector2.ZERO, true)
 	check(controls.active_hands.is_empty(), "Recenter releases fast-path controller activity")
+	main.video = null
+	var reader := Reader.new()
+	main.photo = reader; main.photo_active = true
+	reader.gallery.mode = reader.Gallery.Layout.MAGAZINE
+	for rtl in [false, true]:
+		reader.magazine.right_to_left = rtl
+		for mapped in [false, true]:
+			reader.turns.clear()
+			main.controller_bindings.overrides = {"play":[]} if mapped else {}
+			for stick in [Vector2.LEFT, Vector2.RIGHT]:
+				controls.poll(Vector2.ZERO, Vector2.ZERO)
+				main._apply_stick_actions(controls.poll_mapped(Vector2.ZERO,stick,main._axis_binding) if mapped else controls.poll(Vector2.ZERO,stick,true))
+			check(reader.turns == ([1,-1] if rtl else [-1,1]), "Default stick follows reading order, RTL=%s mapped=%s" % [rtl,mapped])
+	main.controller_bindings.overrides = {"photo_next":[main.ControllerBindings.bind("left_hand","stick_right")]}
+	check(main._axis_binding("left_hand","stick_right").id == "photo_next" and main._axis_binding("right_hand","stick_left").id == "photo_previous","Custom photo bindings remain literal")
+	main.controller_bindings.overrides.clear()
+	reader.gallery.mode = reader.Gallery.Layout.SINGLE
+	check(main._axis_binding("right_hand","stick_right").id == "photo_next","Saved RTL does not reverse normal photos")
+	reader.free()
 	main.free()
 	video.free()
 	for failure in failures:

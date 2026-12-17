@@ -116,6 +116,9 @@ func configure(target_viewport: Viewport, target_environment: Environment, inter
 		status_changed.emit()
 		return false
 	viewport.use_xr = true
+	var info: Dictionary = xr.get_system_info() if xr.has_method("get_system_info") else {}
+	wave = wave_runtime(str(info.get("XRRuntimeName", "")), str(info.get("OpenXRSystemName", "")))
+	if wave: climb_enabled = true
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	for event in ["session_begun", "session_focussed", "session_visible", "session_synchronized", "session_stopping", "session_loss_pending", "instance_exiting"]:
 		if xr.has_signal(event):
@@ -324,7 +327,7 @@ func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
 	if _short_windows < CLIMB_WINDOWS: return
 	_short_windows = 0
 	if not climb_enabled or _base_level() + _climb >= CLIMB_LEVELS.size() - 1:
-		if dynamic_resolution and scale_allowed: _lower_scale(now_usec, fps)
+		if dynamic_resolution and scale_allowed and not QiyuController.sharp: _lower_scale(now_usec, fps)
 		return
 	_climb += 1
 	DiagnosticLog.record("xr_performance_climb", {"fps": snappedf(fps, .1), "refresh": refresh, "level": CLIMB_LEVELS[_base_level() + _climb]})
@@ -342,6 +345,9 @@ func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
 ## SCALE_HOLD_USEC of that doubles the hold, so a scene at its limit settles instead of pumping
 ## (each failed try costs about two seconds near 60 fps). Opening or closing the menus changes the
 ## load: the hold starts again short. Another scene starts again at full size.
+## QIYU sharp display hands Godot's whole swapchain image to SXR, which knows nothing of the
+## render region: a smaller region showed the stale border with it and warped with the head
+## (VR700, 0.20.1). There the eye buffer always stays full.
 const SCALE_STEPS: Array[float] = [1.0, .9, .8, .7]
 const SCALE_GOOD := .97
 const SCALE_HOLD_USEC := 10000000
@@ -403,15 +409,22 @@ func _raise_scale(now_usec: int, fps: float) -> void:
 func _apply_render_region(fps: float = 0.0) -> void:
 	if xr == null or not xr.is_initialized(): return
 	if _render_api == null: _render_api = OpenXRAPIExtension.new()
-	var fraction := clampf(render_fraction(), .5, 1.0)
+	var fraction := 1.0 if QiyuController.sharp else clampf(render_fraction(), .5, 1.0)
 	var full: Vector2 = xr.get_render_target_size()
 	var region := Rect2i() if fraction >= .999 else Rect2i(Vector2i.ZERO, Vector2i((full * fraction).round()))
 	_render_api.set_render_region(region)
 	DiagnosticLog.record("xr_render_scale", {"fraction": fraction, "region": [region.size.x, region.size.y],
 		"fps": snappedf(fps, .1), "hold_s": _scale_hold / 1000000})
 
+## HTC's VIVE Wave runtime (Focus 3, XR Elite...). At sustained-low its menus ran 5-15 fps and the
+## Christmas cabin about 5; at sustained-high 13-26 (GitHub issue 23, 2026-12-16). There the
+## level never drops below sustained-high and climbs to boost like PICO.
+var wave := false
+static func wave_runtime(runtime_name: String, system_name: String) -> bool:
+	return runtime_name.strip_edges().to_upper().begins_with("VIVE WAVE") or system_name.strip_edges().to_upper().begins_with("WAVE:")
+
 func _base_level() -> int:
-	return 1 if performance_demand else 0
+	return 1 if performance_demand or wave else 0
 
 ## The level the policy asks for: sustained-high under demand, sustained-low without, plus any climb.
 func wanted_level() -> String:

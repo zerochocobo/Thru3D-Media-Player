@@ -38,7 +38,7 @@ class Bridge extends "res://tests/test_file_mode_memory.gd".Host:
 	func dlna_receiver_detach() -> void: active = 0; offer = {}; batch.clear()
 	func dlna_receiver_finish(id: int) -> void: active = 0 if active == id else active
 	func dlna_receiver_publish(value: String) -> void: published = JSON.parse_string(value)
-	func revise_mpv_video(_id: int, stereo: bool, alpha: bool, _profile: String, position: int, depth: bool = false, _tb: bool = false, _exact: bool = false) -> int:
+	func revise_mpv_video(_id: int, stereo: bool, alpha: bool, _profile: String, position: int, depth: bool = false, _tb: bool = false, _exact: bool = false, _forward_keyframe: bool = false) -> int:
 		revisions.append({"depth": depth, "alpha": alpha, "stereo": stereo, "position": position}); next_id += 1; return next_id
 	func send(id: int) -> void:
 		offer = {"action": "request", "token": id, "uri": "http://192.168.1.20/movie.mp4", "title": "Phone video", "start_ms": 12000}

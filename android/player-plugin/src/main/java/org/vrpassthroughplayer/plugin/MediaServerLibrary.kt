@@ -21,7 +21,7 @@ internal object MediaServerStore {
         val data = store(context).load()
         return (0 until data.length()).map { data.getJSONObject(it).let { a ->
             MediaServerAccount(a.getString("id"), a.getString("name"), a.getString("base"), a.getString("key"),
-                a.optString("provider", "stash"), a.optString("user_id"), a.optString("username"))
+                a.optString("provider", "stash"), a.optString("user_id"), a.optString("username"), a.optString("client"))
         } }
     }
     fun get(context: Context, id: String) = accounts(context).find { it.id == id } ?: throw MediaServerFailure("Server removed")
@@ -201,7 +201,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
     private fun cover(app: Context, account: MediaServerAccount, client: MediaLibraryClient, http: MediaServerHttp,
         request: JSONObject, generation: Long): JSONObject {
         val id = request.getString("scene_id")
-        mediaRequire(id.matches(Regex("[A-Za-z0-9-]{1,64}")))
+        mediaRequire(MediaLibraryUri.validItemId(id))
         val type = request.optString("image_type", "Primary"); val index = request.optInt("image_index")
         val tag = request.optString("image_tag"); val width = request.optInt("max_width", 512)
         // Validate before consulting the cache, including warm-cache requests.

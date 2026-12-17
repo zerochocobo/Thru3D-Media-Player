@@ -14,14 +14,16 @@ static func _simpler(s: Dictionary) -> Dictionary:
 	var copy := Ink.stroke(s.id, s.brush, s.color, s.diameter)
 	if s.has("reflection"): copy.reflection = s.reflection
 	var pts: PackedVector3Array = s.points
-	Ink.push(copy, pts[0])
+	Ink.push(copy, pts[0], s.widths[0])
 	var j := 1
 	while j < pts.size():
 		# Preserve the initial ribbon axis and the direction at lift-off.
-		if j > 1 and j+2 < pts.size() and s.dirs[j-1].dot(s.dirs[j]) > 0.85:
+		# A straight centreline can still have a narrow waist or a pressure peak.
+		if j > 1 and j+2 < pts.size() and s.dirs[j-1].dot(s.dirs[j]) > 0.85 \
+				and s.widths[j-1] == s.widths[j] and s.widths[j] == s.widths[j+1]:
 			var closest := Geometry3D.get_closest_point_to_segment(pts[j], pts[j-1], pts[j+1])
 			if closest.distance_to(pts[j]) < s.diameter*0.12: j += 1
-		Ink.push(copy, pts[j])
+		Ink.push(copy, pts[j], s.widths[j])
 		j += 1
 	return copy if copy.tris <= s.tris else s
 

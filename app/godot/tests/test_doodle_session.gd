@@ -123,6 +123,52 @@ func wait_output() -> void:
 		await process_frame
 	check(not d.output.busy, "output completed")
 
+func _brush_entry() -> void:
+	point(Vector3(.1,.1,-.4))
+	app._open_toolbox("doodle")
+	check(d.active and not d.panel.visible and not d.canvas.visible, "palette waits for first draw")
+	down()
+	d.tick(.016)
+	check(d._owner.is_empty() and d.canvas.is_empty(), "no invisible ink during preparation")
+	up()
+	app._navigate_back()
+	await process_frame
+	check(not d.active and not d._brushes_ready and not d._brush_samples, "back cancels preparation")
+	app.shader_warmup.settings.set_value("shader_warm", "doodle", app.shader_warmup.signature())
+	app._open_toolbox("doodle")
+	var samples: Node3D = d._brush_samples
+	check(is_instance_valid(samples) and samples.get_child_count() == 6, "disk cache still primes six live brushes")
+	var drawn := {}
+	var until := Time.get_ticks_msec() + 30000
+	while not d.panel.visible and Time.get_ticks_msec() < until:
+		if is_instance_valid(samples):
+			for item in samples.get_children():
+				if item.is_visible_in_tree() and item.layers != 0:
+					check(app.shader_warmup._alpha == 1.0, "sample only visible behind the veil")
+					drawn[item.name] = true
+		await process_frame
+	check(d.panel.visible and d._brushes_ready and drawn.size() == 6, "all brush groups drawn before palette opens")
+	check(d.canvas.is_empty() and not d.canvas.can_undo() and not d.canvas.triangles() and d.store.read().is_empty(), "samples leave no edits")
+	var programs := {}
+	for key in d.canvas._materials:
+		if d.canvas._materials[key] is Shader: programs[key] = d.canvas._materials[key]
+	check(programs.size() == 9, "include both glow passes and star glints")
+	d.panel.request_close()
+	await process_frame
+	check(not is_instance_valid(samples), "sample meshes released")
+	app._open_toolbox("doodle")
+	check(d.panel.visible and not d._brush_samples, "second visit needs no warm-up")
+	d.canvas.color = d.panel.COLORS[3]
+	for kind in d.canvas.Ink.BRUSHES:
+		d.canvas.brush = kind
+		check(d.canvas.begin_stroke(Vector3.ZERO), "first dab " + kind)
+		d.canvas.end_stroke()
+		var snapshot: Dictionary = d.canvas.snapshot()
+		check(d.canvas.restore(snapshot), "restore " + kind)
+		for key in programs:
+			check(d.canvas._materials.get(key) == programs[key], "same shader after restore " + key)
+	d.panel.request_close()
+
 func _flight(at: Vector3) -> void:
 	# Keep real main input, SceneImportController and motion. Only the room
 	# content is a stand-in for a scan without reconstructed ground.
@@ -189,6 +235,7 @@ func _run() -> void:
 	lib.load_catalog()
 	app.background.choice = "dark"
 	app._update_background()
+	await _brush_entry()
 	_flight(Vector3(.1,.1,-.4))
 	var audio: Node = app.background_audio
 	var wav := AudioStreamWAV.new()
@@ -209,19 +256,27 @@ func _run() -> void:
 	eyes._gaze_reported = true
 	eyes._driving[L] = true
 	app.RayMenuScript.eye_rays[L] = [Vector3.ZERO, Vector3.FORWARD]
+	# Start this wrist test with both hands, not the previous flight's lone controller.
+	var a := Vector3(.14, .1, -.54)
+	var raised: Vector3 = app.xr_camera.global_position + Vector3(-.22,-.23,-.44)
+	point(raised,L,"hand")
+	point(a,R,"hand")
 	app._open_toolbox("doodle")
 	await process_frame
 	check(eyes.paused and not eyes.owns_hands() and not eyes.drives(L) and not app.RayMenuScript.eye_rays.has(L), "drawing suppresses stale eye rays")
 	check(d.active and d.space.ready and d.space.can_place(), "ready in the dark background " + str(d.space.key))
 	check(app.xr_origin.global_transform == rig and not app.toolbox.visible, "scene and rig retained")
-	var a := Vector3(.14, .1, -.54)
 	# Real menu hit testing, then leave the button while the pinch is still held.
-	var raised: Vector3 = app.xr_camera.global_position + Vector3(-.22,-.23,-.44)
-	point(raised,L,"hand")
-	point(a,R,"hand")
 	d.tick(.2)
 	check(d.panel.presented() and d.panel.composition_visible() and app.menu_composition.menus.has(d.panel), "raised wrist uses the shared layer")
 	check(d.pen == R and d.wrist == L and d._tips[R].visible and not d._tips[L].visible, "one pen and one wrist")
+	var pen_ray := [a, Vector3.RIGHT]
+	var origin: Vector3 = app.xr_camera.global_position + Vector3(.15,-.08,-.15)
+	var button_ray := [origin, origin.direction_to(button(d.panel.BRUSH+1))]
+	check(app.hand_pointers[R].allow_quick_pinch.call(pen_ray) and not app.hand_pointers[L].allow_quick_pinch.call(pen_ray), "only the pen may repeat")
+	check(not app.hand_pointers[R].allow_quick_pinch.call(button_ray), "no fast re-press on wrist buttons")
+	d.panel._activate(d.panel.BRUSH+4)
+	check(not app.hand_pointers[R].allow_quick_pinch.call(pen_ray), "no fast re-press with eraser")
 	click(d.panel.BRUSH+1)
 	check(d.canvas.brush == "neon" and strokes() == 0, "pinch captured by palette until release")
 	app._dispatch_hand_input({L:{"pressed":true}})
@@ -403,6 +458,7 @@ func _run() -> void:
 	point(a+Vector3.ONE)
 	d.tick(.01)
 	check(d._owner.is_empty() and strokes() == 1, "tracking jump cannot draw a bridge")
+	check(d._interruptions.get("tracking_jump") == 1, "cancelled jump counted for diagnostics")
 	up()
 	app.scene_decor.present(false,true)
 	d.tick(.01)

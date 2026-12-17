@@ -15,7 +15,6 @@ import argparse
 import json
 import math
 import os
-import random
 import sys
 import time
 
@@ -292,12 +291,7 @@ BOOTH_TOP = 4.6
 BOOTH_DEPTH = 0.45
 BOOTH_PORT_X = 1.15
 LENS_RADIUS = 0.07
-# Ceiling pin lights, exit pictograms, row letter plaques.
-STAR_SEED = 23
-STARS_PER_CLOUD = (3, 9)
-STAR_MARGIN = 0.25
-STAR_SPACING = 0.45
-STAR_RADIUS = (0.03, 0.06)
+# Exit pictograms and row letter plaques.
 EXIT_MARK_PROUD = 0.015
 PLAQUE_PROUD = 0.008
 # Screen wall: stage fascia boards, black velvet drapes and the screen border.
@@ -377,7 +371,7 @@ GLOWS = {
     "Sconce": ((1.0, 0.70, 0.42), 9.0, (1.0, 0.78, 0.55)),
     "StageGlow": ((1.0, 0.60, 0.32), 5.0, (0.85, 0.50, 0.26)),
     "Exit": ((0.10, 0.90, 0.40), 4.0, (0.20, 0.95, 0.50)),
-    "Star": ((1.0, 0.85, 0.65), 1.5, (0.62, 0.52, 0.40)),
+    "Star": ((1.0, 0.68, 0.36), 1.5, (0.66, 0.39, 0.16)),
     "Booth": ((0.45, 0.60, 1.0), 2.0, (0.030, 0.040, 0.062)),
     "RowLetter": ((1.0, 0.72, 0.45), 2.0, (0.95, 0.70, 0.45)),
 }
@@ -426,7 +420,7 @@ class Hall:
         self.screen_top = self.screen_y + self.screen_h * 0.5
         self.hall = Builder("Hall")
         self.fix = Builder("Fixtures")
-        self.stars = random.Random(STAR_SEED)
+        self.wall_bays = round((self.back - self.front) / 2.75)
 
     def ceiling(self, z):
         t = (z - self.front) / (self.back - self.front)
@@ -567,8 +561,7 @@ class Hall:
     def build_walls(self):
         h, f = self.hall, self.fix
         W = self.W
-        bay = 2.75
-        bays = int(round((self.back - self.front) / bay))
+        bays = self.wall_bays
         bay = (self.back - self.front) / bays
         for side in (-1.0, 1.0):
             inward = (-side, 0, 0)
@@ -823,44 +816,51 @@ class Hall:
                           (xc + 0.22, y0 + 3.0, z - 0.03), (xc - 0.22, y0 + 3.0, z - 0.03), "Exit", (0, 0, -1))
             self.exit_mark(lambda a, b: (xc + side * (0.22 - a), y0 + 2.8 + b, z - 0.03 - EXIT_MARK_PROUD), (0, 0, -1))
 
-    # -- Ceiling with floating acoustic clouds and pin-point downlights ------------
-    def build_ceiling(self):
-        h, f = self.hall, self.fix
-        W = self.W
-        za, zb = self.front, self.back
-        h.quad_facing((-W, self.ceiling(za), za), (W, self.ceiling(za), za), (W, self.ceiling(zb), zb), (-W, self.ceiling(zb), zb),
-                      "Ceiling", (0, -1, 0))
-        z = self.screen_z + 2.5
-        cloud_depth, gap = 3.4, 0.35
-        while z + cloud_depth < self.back - 1.0:
-            z0, z1 = z, z + cloud_depth
-            y0, y1 = self.ceiling(z0) - 1.1, self.ceiling(z1) - 1.1
-            for column in range(-3, 3):
-                x0 = column * 5.0 + 0.18
-                x1 = x0 + 4.64
-                h.quad_facing((x0, y0, z0), (x1, y0, z0), (x1, y1, z1), (x0, y1, z1), "Cloud", (0, -1, 0))
-                h.quad_facing((x0, y0, z0), (x1, y0, z0), (x1, y0 + 0.14, z0), (x0, y0 + 0.14, z0), "Cloud", (0, 0, -1))
-                h.quad_facing((x0, y1, z1), (x1, y1, z1), (x1, y1 + 0.14, z1), (x0, y1 + 0.14, z1), "Cloud", (0, 0, 1))
-                for px, pz, r in self.star_layout(x0, x1, z0, z1):
-                    py = self.ceiling(pz) - 1.1 - 0.004
-                    f.quad_facing((px - r, py, pz - r), (px + r, py, pz - r), (px + r, py, pz + r),
-                                  (px - r, py, pz + r), "Star", (0, -1, 0))
-            z += cloud_depth + gap
-        # Side walls continue above the cove up to the sloped ceiling (front and rear covered elsewhere).
+    # -- Grand Cinema: three runs of clipped felt rafts on the sloping roof -----
+    def ceiling_panels(self):
+        """Centres, half widths and suspension depths shared with the house wash."""
+        bay = (self.back - self.front) / self.wall_bays
+        for row in range(5):
+            z = self.front + (4 + 2 * row) * bay
+            for lane in (-1, 0, 1):
+                drop = (1.28 if lane else 0.81) + 0.12 * (row % 2)
+                yield lane * 11.05, z, (4.56 if lane else 5.63), drop
 
-    def star_layout(self, x0, x1, z0, z1):
-        """Irregular pin lights on one cloud: a regular grid read as graph paper
-        from the rear rows. Seeded, so every bake places them identically."""
-        count = self.stars.randint(*STARS_PER_CLOUD)
-        placed = []
-        for attempt in range(200):
-            if len(placed) == count:
-                break
-            px = self.stars.uniform(x0 + STAR_MARGIN, x1 - STAR_MARGIN)
-            pz = self.stars.uniform(z0 + STAR_MARGIN, z1 - STAR_MARGIN)
-            if all((px - qx) ** 2 + (pz - qz) ** 2 >= STAR_SPACING ** 2 for qx, qz, _ in placed):
-                placed.append((px, pz, self.stars.uniform(*STAR_RADIUS)))
-        return placed
+    def build_ceiling(self):
+        h = self.hall
+        w, a, b = self.W, self.front, self.back
+        h.quad_facing((-w, self.ceiling(a), a), (w, self.ceiling(a), a),
+                      (w, self.ceiling(b), b), (-w, self.ceiling(b), b), "Ceiling", (0, -1, 0))
+        for panel in self.ceiling_panels():
+            self._ceiling_panel(*panel)
+
+    def _ceiling_panel(self, x, z, w, drop):
+        # Design D (research/grand_ceiling). Each face, bevel and lamp follows
+        # the rake, including the narrow edges facing the rear seats.
+        def point(dx, dz, lift=0.0):
+            return (x + dx, self.ceiling(z + dz) - drop + lift, z + dz)
+
+        corners = [(-w + 1.35, -2.28), (w - 1.35, -2.28), (w, -1.35), (w, 1.40),
+                   (w - 1.16, 2.28), (-w + 1.16, 2.28), (-w, 1.40), (-w, -1.35)]
+        face = [point(dx * .947, dz * .947) for dx, dz in corners]
+        bevel = [point(dx, dz, .09) for dx, dz in corners]
+        rim = [point(dx, dz, .36) for dx, dz in corners]
+        self.hall.poly(face, "Cloud")
+        for i, (dx, dz) in enumerate(corners):
+            j = (i + 1) % len(corners)
+            self.hall.quad_facing(face[i], face[j], bevel[j], bevel[i], "Cloud", (0, -1, 0))
+            self.hall.quad_facing(bevel[i], bevel[j], rim[j], rim[i], "Velvet", (dx, 0, dz))
+
+        # Leave a clear central sightline. Reuse the dimmable fixture surface
+        # used for paired linear lights in build_modern_halls.py. Keep a 30 mm
+        # gap to the backing for oblique views and mobile depth precision.
+        if x:
+            for side in (-1, 1):
+                start = side * (w - 1.16) * .13
+                end = side * (w - 1.16) * .83
+                self.fix.quad_facing(point(start, 2.07, -.03), point(end, 2.07, -.03),
+                                     point(end, 2.14, -.03), point(start, 2.14, -.03),
+                                     "Star", (0, -1, 0))
 
     def exit_mark(self, at, normal):
         """Running figure and arrow on an exit sign, kept clear of its centre.

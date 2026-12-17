@@ -249,6 +249,7 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
 
     private fun browse(server: Server, path: String, subtitlesOnly: Boolean): JSONArray {
         val id = server.id
+        val scope = revision
         val clean = path.trim('/')
         val url = "smb://${server.host}/" + if (clean.isEmpty()) "" else "$clean/"
         return connection(server).read { current ->
@@ -258,6 +259,7 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
                 try {
                     for (child in children.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))) {
                         val name = child.name.trimEnd('/')
+                        if (child.isDirectory && name.startsWith('.')) continue
                         if (clean.isEmpty() && '/' !in server.host && name.endsWith("$")) continue // hidden shares
                         val childPath = if (clean.isEmpty()) name else "$clean/$name"
                         if (child.isDirectory) entries.put(JSONObject().put("id", childPath).put("title", name).put("container", true)
@@ -268,6 +270,7 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
                         else if (if (subtitlesOnly) SidecarSubtitles.supportedFile(name) else MediaKinds.listedFileName(name)) {
                             val kind = MediaKinds.fileNameKind(name)
                             entries.put(JSONObject().put("id", childPath).put("title", name).put("kind", kind)
+                                .put("move_scope", scope)
                                 .put("container", false).put("size", child.length()).put("uri", if (subtitlesOnly) URI("smb", id, "/$childPath", null).mediaAsciiString() else "smb://$id/$childPath")
                                 .put("modified", child.lastModified().takeIf { it > 0 } ?: -1)
                                 .put("can_delete", child.attributes and org.codelibs.jcifs.smb.SmbConstants.ATTR_READONLY == 0 && runCatching { MediaDeletePolicy.smbPath(childPath) }.isSuccess)
@@ -279,6 +282,55 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
             }
             entries
         }
+    }
+
+    fun moveFile(request: JSONObject, authorize: () -> Unit): JSONObject {
+        val rest = request.getString("uri").removePrefix("smb://")
+        val id = rest.substringBefore('/')
+        val source = MediaDeletePolicy.smbPath(rest.substringAfter('/'), forRename = true)
+        val scope = request.getString("move_scope")
+        check(scope == revision) { MediaFileMove.CHANGED }
+        val account = server(id)
+        val context = cifs(account)
+        val share = source.substringBefore('/')
+        fun checkAccount() {
+            authorize()
+            check(scope == revision) { MediaFileMove.CHANGED }
+        }
+        fun remote(path: String, directory: Boolean = false): SmbFile {
+            checkAccount()
+            require(path.substringBefore('/') == share && path.split('/').all { part ->
+                part.isNotEmpty() && !part.endsWith('.') && !part.endsWith(' ') &&
+                    part.none { c -> c in "\\:?*" || c.isISOControl() }
+            })
+            return SmbClientPolicy.file("smb://${account.host}/" + path + if (directory) "/" else "", context)
+        }
+        val store = object : MediaFileMove.Store {
+            override fun uri(path: String) = "smb://$id/$path"
+            override fun directory(path: String, create: Boolean) {
+                var prefix = ""
+                for (part in path.split('/')) {
+                    prefix = if (prefix.isEmpty()) part else "$prefix/$part"
+                    if (create && prefix == path) remote(prefix, true).use { if (!it.exists()) it.mkdir() }
+                    remote(prefix, true).use {
+                        check(it.exists() && it.isDirectory && it.attributes and 0x400 == 0) { MediaFileMove.FAILED }
+                    }
+                }
+            }
+            override fun stamp(path: String) = remote(path).use {
+                if (!it.exists()) null else {
+                    check(it.isFile && it.attributes and 0x401 == 0) { "File is read-only" }
+                    MediaFileMove.Stamp(it.length(), it.lastModified())
+                }
+            }
+            override fun move(from: String, to: String, expected: MediaFileMove.Stamp) {
+                remote(from).use { file -> remote(to).use { destination ->
+                    checkAccount()
+                    file.renameTo(destination, false)
+                } }
+            }
+        }
+        return MediaFileMove.run(store, source, request, ::checkAccount)
     }
 
     fun renameFile(request: JSONObject, prepare: Boolean): JSONObject {

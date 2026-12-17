@@ -214,6 +214,8 @@ internal object CloudLibrary {
     }
     internal fun searchEntry(item: JSONObject, path: String, kind: String): JSONObject? {
         val name = item.getString("name")
+        if (item.getBoolean("is_dir") && name.startsWith('.') ||
+            item.optString("path").substringBeforeLast('/', "").split('/').any { it.startsWith('.') }) return null
         if (kind == "subtitle") {
             if (item.getBoolean("is_dir") || !SidecarSubtitles.supportedFile(name)) return null
         } else if (!item.getBoolean("is_dir") && !MediaKinds.listedFileName(name)) return null
@@ -252,6 +254,7 @@ internal object CloudLibrary {
         var total = -1
         var pageSize = CloudDrive.PAGE_SIZE
         var rawCount = 0
+        var skippedRows = 0
         var rawIds = emptyList<String>()
         var actualOrder = order
         var provider = ""
@@ -276,13 +279,14 @@ internal object CloudLibrary {
             total = page.total
             pageSize = page.pageSize
             rawCount = page.rawCount
+            skippedRows = rawCount - page.files.size
             rawIds = page.rawIds
             freshness = page.freshness
             synchronized(this) {
                 if (identity(credentials(id)) != identity(account)) throw CloudFailure("cloud_login_required")
                 if (Thread.currentThread().isInterrupted || (http as? CloudCancellation)?.cancelled == true) throw CloudFailure()
                 if (!subtitlesOnly) playbackPages.replace(id, identity(account), remote, page.files,
-                    offset == 0 && page.nextOffset < 0, folderId)
+                    offset == 0 && page.nextOffset < 0 && skippedRows == 0, folderId)
             }
             for (file in page.files) {
                 directoryEntry(path, file, client, subtitlesOnly)?.let { entries.put(it) }
@@ -291,7 +295,7 @@ internal object CloudLibrary {
         JSONObject().put("path", path).put("offset", offset).put("order", actualOrder).put("order_fallback", actualOrder != order).put("next_offset", nextOffset)
             .put("total", total).put("page_size", pageSize).put("raw_count", rawCount).put("raw_ids", JSONArray(rawIds))
             .put("freshness", freshness.wire)
-            .put("complete", freshness == ListingFreshness.FRESH && !subtitlesOnly &&
+            .put("complete", freshness == ListingFreshness.FRESH && !subtitlesOnly && skippedRows == 0 &&
                 offset == 0 && nextOffset < 0 && (total < 0 || rawCount == total))
             .put("direct_jump", CloudPaging.direct(provider)).put("entries", entries)
             .apply { if (provider.isNotEmpty()) put("search_scopes", searchScopes(provider)).put("sort_orders", sortOrders(provider)) }
@@ -299,6 +303,7 @@ internal object CloudLibrary {
 
     /** Provider metadata contains literal names, not URLs with query/fragment delimiters. */
     internal fun directoryEntry(path: String, file: CloudFile, client: CloudClient, subtitlesOnly: Boolean = false): JSONObject? {
+        if (file.folder && file.name.startsWith('.')) return null
         if (!file.folder && !(if (subtitlesOnly) SidecarSubtitles.supportedFile(file.name) else MediaKinds.listedFileName(file.name))) return null
         val child = CloudPaths.child(path, file.name)
         return JSONObject().put("id", child).put("title", file.name).put("container", file.folder)

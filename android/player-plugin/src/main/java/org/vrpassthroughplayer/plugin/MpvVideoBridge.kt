@@ -923,7 +923,8 @@ internal class MpvVideoBridge(
     }
     /** Returns a new processing generation without reopening the MPV media/audio core. */
     @Synchronized fun revise(id: Int, stereo: Boolean, alpha: Boolean, profile: String, positionMs: Int = -1,
-                             depth: Boolean = false, topBottom: Boolean = false, exactSeek: Boolean = false): Int {
+                             depth: Boolean = false, topBottom: Boolean = false, exactSeek: Boolean = false,
+                             forwardKeyframe: Boolean = false): Int {
         val old = sessions[id] ?: return -1
         if (!active(old) || liveSessions() >= 2 || profile !in RvmProfiles.keys || (depth && (alpha || stereo))) return -1
         val host = old.host
@@ -932,7 +933,7 @@ internal class MpvVideoBridge(
         // A layer host has no frame images for the shader effects; the owner reopens it instead. The Alpha
         // plan B prototype host fans its frames out to RVM, so it keeps the layer for Alpha.
         if (host.layer && (depth || (alpha && !host.alphaLayer))) return -1
-        if (positionMs >= 0 && (host.handle <= 0 || !MpvSourceNative.seek(host.handle, positionMs.toLong(), exactSeek))) return -1
+        if (positionMs >= 0 && (host.handle <= 0 || !MpvSourceNative.seek(host.handle, positionMs.toLong(), exactSeek, forwardKeyframe))) return -1
         if (positionMs >= 0) host.narration?.transportChanged()
         if (positionMs >= 0) host.listening?.transportChanged()
         val next = gate.replace(id); if (next <= 0) return -1
@@ -2549,11 +2550,12 @@ internal class MpvVideoBridge(
         if (!BuildConfig.DEBUG) return false
         return unpinPair(id, token)
     }
-    /** Library picture of a layer session (see LayerThumbnail); 0 when the session shows no layer. */
-    fun requestLayerThumbnail(id: Int, width: Int, height: Int, rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int): Int {
+    /** Thumbnail or periodic sample of a layer session. Returns 0 when the session shows no layer. */
+    fun requestLayerThumbnail(id: Int, width: Int, height: Int, rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int,
+                              background: Boolean): Int {
         val session = sessions[id] ?: return 0
         if (!active(session) || !session.host.layer) return 0
-        return LayerThumbnail.request(session.host.layerSurface, width, height, rotation, crop, outWidth, outHeight)
+        return LayerThumbnail.request(session.host.layerSurface, width, height, rotation, crop, outWidth, outHeight, background = background)
     }
     /** Automatic stereo focus of a layer session (see StereoFocusProbe); false when nothing was started. */
     fun requestStereoFocus(id: Int, width: Int, height: Int, params: FloatArray): Boolean {

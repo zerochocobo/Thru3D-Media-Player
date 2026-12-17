@@ -38,8 +38,7 @@ internal class XbvrClient(private val account: MediaServerAccount, private val h
             body.put(remote, values)
         }
         val data = get("api/scene/list", body)
-        return JSONObject().put("entries", JSONArray(data.getJSONArray("scenes").objects().map(::summary)))
-            .put("total", data.getInt("results")).put("page", page)
+        return data.getJSONArray("scenes").mediaPage(data.getInt("results"), page, "id", ::summary)
     }
     override fun candidates(request: JSONObject): JSONObject {
         val field = mapOf("tags" to "tags", "performers" to "cast", "studios" to "sites")[request.optString("kind")]

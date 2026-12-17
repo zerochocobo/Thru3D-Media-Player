@@ -145,6 +145,8 @@ func _initialize() -> void:
 			var meshes := _meshes(loaded)
 			var names := meshes.map(func(item: MeshInstance3D): return str(item.name))
 			check("Hall" in names and "Fixtures" in names, "Architecture and light fixtures are separate meshes")
+			if "Hall" in names and "Fixtures" in names:
+				_check_ceiling(meshes[names.find("Hall")], meshes[names.find("Fixtures")], data, flat_z, corner_z)
 			var near := meshes.filter(func(item: MeshInstance3D): return str(item.name).begins_with("Seats_") and str(item.name).ends_with("_near"))
 			var far := meshes.filter(func(item: MeshInstance3D): return str(item.name).begins_with("Seats_") and str(item.name).ends_with("_far"))
 			var chunks := near + far
@@ -257,6 +259,71 @@ func _meshes(node: Node) -> Array:
 	for child in node.get_children():
 		found.append_array(_meshes(child))
 	return found
+
+# Check the exported surfaces, including the rake, rather than just the builder's parameters.
+func _check_ceiling(hall: MeshInstance3D, fixtures: MeshInstance3D, data: Dictionary, flat_z: float, corner_z: float) -> void:
+	var panels := {}
+	var lights := {}
+	var points := PackedVector3Array()
+	var pitch: float = data.room.depth / 7.0
+	for node: MeshInstance3D in [hall, fixtures]:
+		for surface in node.mesh.get_surface_count():
+			var key := node.mesh.surface_get_material(surface).resource_name.get_slice(".", 0)
+			if key not in ["HallCloud", "Star"]: continue
+			var arrays: Array = node.mesh.surface_get_arrays(surface)
+			var vertices: PackedVector3Array = node.transform * arrays[Mesh.ARRAY_VERTEX]
+			if key == "Star":
+				check(node.mesh.surface_get_array_index_len(surface) == 20 * 6, "Only twenty rectangular ceiling lights remain")
+			else:
+				var fill: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+				var lit := false
+				var shaded := false
+				for color in fill:
+					if color.r > .75: lit = true
+					if color.r < .20: shaded = true
+				check(fill.size() == vertices.size() and lit and shaded, "Felt retains lit and shaded bevels after GLB export")
+			points.append_array(vertices)
+			for p: Vector3 in vertices:
+				var z: float = p.z - data.design.room_front
+				var row := roundi(z / pitch) - 2
+				var roof := lerpf(data.room.height, data.design.ceiling_rear, z / data.room.depth)
+				# Measure drop from the sloped roof so bounds do not conflate rake and thickness.
+				var point := Vector3(p.x, roof - p.y, p.z)
+				# The middle panel is wider. Split inside the gap (5.63 to 6.49 m).
+				var lane := 0 if absf(p.x) < 6.0 else int(signf(p.x))
+				var cell := Vector2i(lane, row)
+				if key == "HallCloud":
+					var bounds: AABB = panels.get(cell, AABB(point, Vector3.ZERO))
+					panels[cell] = bounds.expand(point)
+				else:
+					var slot := Vector3i(lane, row, -1 if p.x < lane * 11.05 else 1)
+					var bounds: AABB = lights.get(slot, AABB(point, Vector3.ZERO))
+					lights[slot] = bounds.expand(point)
+	check(panels.size() == 15 and lights.size() == 20, "Five rows of three rafts and twenty outer light strips")
+	for row in 5:
+		var middle: AABB = panels.get(Vector2i(0, row), AABB())
+		check(middle.size.x > 11 and middle.position.z > Blueprint.SCREEN_Z + 7, "Clear apron and wide centre raft %d" % row)
+		for side in [-1, 1]:
+			var outer: AABB = panels.get(Vector2i(side, row), AABB())
+			check(outer.size.x > 9 and outer.position.z > Blueprint.SCREEN_Z + 7 and
+				absf(outer.end.y - middle.end.y - .47) < .005, "Raised centre and clear outer raft %s/%s" % [row, side])
+			for half in [-1, 1]:
+				var strip: AABB = lights.get(Vector3i(side, row, half), AABB())
+				check(strip.size.x > 2 and strip.size.z < .1 and strip.size.y < .002 and absf(strip.get_center().x) > 8
+					and absf(strip.end.y - outer.end.y - .03) < .002, "Paired flush lights clear the felt %s/%s/%s" % [row, side, half])
+
+	# Extend the closest top corner across the whole width. Each vertex must
+	# clear this plane, which also bounds every point of its triangle.
+	var top: float = data.screen.position[1] + data.screen.height * .5
+	for screen_z: float in [flat_z, corner_z]:
+		var clearance := INF
+		for seat: Dictionary in data.seats:
+			var eye := vector(seat.eye_position)
+			var slope := (top - eye.y) / (eye.z - screen_z)
+			for p: Vector3 in points:
+				clearance = minf(clearance, p.y - (eye.y + (eye.z - p.z) * slope))
+		print("Minimum ceiling clearance above sightlines at screen z=%.3f: %.3f m" % [screen_z, clearance])
+		check(clearance > 0.0 and clearance < INF, "All seats see the full upper screen below the suspended panels")
 
 func _seat(data: Dictionary, id: String) -> Dictionary:
 	for item: Dictionary in data.seats:

@@ -231,7 +231,16 @@ func _initialize() -> void:
 	check(film.sent.back().stage == "llm" and film_request.model == "film-pro" and film_user.lines.size() == Llm.FILM_BATCH, "A film batch is long and goes to the film model")
 	check(film_user.earlier == [{"source": "前の台詞", "translation": "앞 대사"}] and film_user.later.size() == Llm.FILM_LATER and film_user.later[0] == "台詞224", "It carries the stored film before and the lines after")
 	check(Service.engine("film") != Service.engine() and not Service.engine("film").is_empty(), "Film lines are marked with the film model's engine")
-	film._llm_reply(HTTPRequest.RESULT_SUCCESS, 500, PackedStringArray(), PackedByteArray())
+	# A model that answers with thinking only gets room for it and the same batch again.
+	var asked := film.sent.size()
+	film._llm_reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify({"choices": [{"finish_reason": "length", "message": {"content": "", "reasoning": "Thinking about the batch"}}]}).to_utf8_buffer())
+	var again: Dictionary = JSON.parse_string(film.sent.back().body)
+	check(Service.thinks and film.sent.size() == asked + 1 and film.sent.back().stage == "llm" and int(again.max_tokens) == Llm.FILM_OUTPUT_TOKENS + Llm.THINKING_TOKENS and JSON.parse_string(again.messages[1].content).lines.size() == Llm.FILM_BATCH, "A model that only thinks is asked again with room to think")
+	# Thinking alone again, with the room: counted as thinking, not as a refusal, and handed on.
+	film._llm_reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify({"choices": [{"finish_reason": "length", "message": {"content": "", "reasoning": "Still thinking"}}], "usage": {"prompt_tokens": 700, "completion_tokens": 8000}}).to_utf8_buffer())
+	var film_totals: Dictionary = Service.stats.engines[Service.label("film")]
+	check(film_totals.fallback.get("thinking", 0) == 1 and not film_totals.fallback.has("refused") and film_totals.tokens_out == 8000 and film._llm_note == "thinking", "A model that keeps thinking is counted as thinking, with its tokens")
+	Service.thinks = false
 	check(film.current.size() == Translator.Protocol.MAX_BATCH and film.jobs[0].size() == Llm.FILM_BATCH - Translator.Protocol.MAX_BATCH and film.sent.back().stage != "llm", "A failed long batch reaches Microsoft eight lines at a time")
 	film.close(); Service.apply({"film_model": ""})
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Service.stats_path))

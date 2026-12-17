@@ -48,7 +48,7 @@ class Host extends RefCounted:
 	func detach_mpv_pair(_id: int, _token: int) -> void: pass
 	func claim_mpv_pair(_id: int, _token: int) -> String: return JSON.stringify(claim)
 	func acknowledge_mpv_pair(_id: int, _token: int) -> bool: return not reject_ack
-	func revise_mpv_video(id: int, _stereo: bool, _alpha: bool, _profile: String, at: int, depth: bool, _tb: bool, exact: bool) -> int:
+	func revise_mpv_video(id: int, _stereo: bool, _alpha: bool, _profile: String, at: int, depth: bool, _tb: bool, exact: bool, forward_keyframe: bool = false) -> int:
 		if at >= 0: seek_targets.append([id, at, exact])
 		revisions.append([id, depth]); return id + 1
 

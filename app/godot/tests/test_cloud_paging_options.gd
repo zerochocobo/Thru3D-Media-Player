@@ -29,13 +29,19 @@ func check(value: bool, name: String) -> void:
 
 func _initialize() -> void: call_deferred("_run")
 
+func make_menu(platform: Platform) -> Menu:
+	var menu := Menu.new()
+	menu.experience._catalog.clear() # Short-lived cloud fixtures do not need background demo extraction.
+	root.add_child(menu); menu.attach_platform(platform)
+	return menu
+
 func _run() -> void:
 	check(Paging.DEFAULTS["123_open"] == 100, "123 defaults to the official 100-row limit")
 	check(Paging.choices("123_open").all(func(choice): return choice.value <= 100), "123 paging options respect official limit")
 	preload("res://scripts/i18n.gd").use("en")
 	var platform := Platform.new()
-	var menu := Menu.new()
-	root.add_child(menu); menu.attach_platform(platform); menu.visible = true; menu.section = Menu.Section.CLOUD
+	var menu := make_menu(platform)
+	menu.visible = true; menu.section = Menu.Section.CLOUD
 	var paging: RefCounted = menu.cloud_pagination
 	paging.preferences.path = "user://test-cloud-paging-%d.cfg" % Time.get_ticks_usec()
 	menu._cloud_stack = [{"id": "/account", "title": "115", "provider": "115_open"}]
@@ -97,6 +103,17 @@ func _run() -> void:
 	paging.start_all(); platform.respond(); paging.tick(); paging.queue_at = 0; paging.tick()
 	platform.respond({"raw_ids": ["0"], "entries": [{"title": "film.mp4", "uri": "cloud://account/film.mp4", "cloud_id": "0"}], "next_offset": -1})
 	check(paging.mode == "partial" and not paging.preferences.contains(key), "Repeated identities cannot be remembered as complete")
+	paging.start_all()
+	platform.respond({"raw_count": 3, "raw_ids": ["skip:0:0", "skip:0:1", "id:skip:0:0"], "total": 6})
+	paging.tick(); paging.queue_at = 0; paging.tick()
+	platform.respond({"raw_count": 3, "raw_ids": ["skip:100:0", "skip:100:1", "name:film100.mp4"], "next_offset": -1, "total": 6})
+	paging.tick()
+	check(paging.mode == "all" and paging.raw_count == 6 and menu._cloud_entries.size() == 2, "Skipped slots advance the cursor without creating files")
+	paging.start_all()
+	platform.respond({"raw_count": 2, "raw_ids": ["skip:0:0", "name:film.mp4"]})
+	paging.tick(); paging.queue_at = 0; paging.tick()
+	platform.respond({"raw_count": 2, "raw_ids": ["skip:100:0", "name:film.mp4"], "next_offset": -1})
+	check(paging.mode == "partial" and not paging.preferences.contains(key), "Skipped slots do not mask a repeated path-only page")
 	paging.start_all(); paging.raw_count = Paging.MAX_RAW
 	platform.respond()
 	check(paging.limited and paging.mode == "partial" and not paging.preferences.contains(key), "Count limit stops safely and never persists all")
@@ -208,7 +225,7 @@ func _run() -> void:
 
 func web_login_browse_case(provider: String, page_size: int) -> void:
 	var platform := Platform.new()
-	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform)
+	var menu := make_menu(platform)
 	menu.visible = true; menu.section = Menu.Section.CLOUD
 	menu.cloud_pagination.preferences.path = "user://test-web-login-paging-%d.cfg" % Time.get_ticks_usec()
 	var path := "/" + provider
@@ -227,7 +244,7 @@ func web_login_browse_case(provider: String, page_size: int) -> void:
 
 func thunder_browse_cases() -> void:
 	var platform := Platform.new()
-	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform)
+	var menu := make_menu(platform)
 	menu.visible = true; menu.section = Menu.Section.CLOUD
 	menu.cloud_pagination.preferences.path = "user://test-thunder-paging-%d.cfg" % Time.get_ticks_usec()
 	menu._choose({"container": {"id": "/thunder", "title": "Thunder", "provider": "thunder", "sort_orders": ["source"]}})

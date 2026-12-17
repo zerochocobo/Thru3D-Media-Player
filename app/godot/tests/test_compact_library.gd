@@ -165,6 +165,19 @@ func check_playback_location() -> void:
 	library.remember_playback_context(); library.dismiss(); library._cloud_page = 0; library._cloud_entries = []
 	library.show_playback_files(true)
 	check(library._cloud_page == 1 and current_button_visible(library, current.uri) and platform.requests.size() == 1, "Playback context restores the cloud page and current file without another request")
+	# A protected vault starts locked after every launch; closing a cloud film must still return to its folder.
+	var Privacy := preload("res://scripts/media_privacy.gd")
+	var previous_vault: RefCounted = Privacy.vault
+	var vault := preload("res://scripts/favorite_store.gd").new(); vault.protected = true; vault.locked = true
+	Privacy.vault = vault
+	library.remember_playback_context(current.uri); library.dismiss(); library.section = Library.Section.RECENT
+	library.show_playback_files(true)
+	check(library.section == Library.Section.CLOUD and library._cloud_page == 1 and current_button_visible(library, current.uri), "A locked vault keeps the cloud folder the film was opened from")
+	Privacy.vault = previous_vault
+	# Without a remembered source the library stays where it was browsed instead of jumping home.
+	library._playback_context.clear(); library.dismiss()
+	library.show_playback_files(true)
+	check(library.section == Library.Section.CLOUD and library._cloud_stack.size() == 1, "Closing without a playback context keeps the browsed cloud folder")
 	library.free(); platform.free()
 	library = Library.new(); root.add_child(library); library.visible = true
 	library.section = Library.Section.MEDIA_SERVER; library.server_browser.view = "scenes"

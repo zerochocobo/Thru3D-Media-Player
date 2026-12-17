@@ -71,8 +71,11 @@ func _run() -> void:
 	app._open_toolbox("doodle")
 	drawing.sample_source = _sample
 	await tree.process_frame
+	var deadline := Time.get_ticks_msec() + 30000
+	while drawing.active and not drawing.panel.visible and Time.get_ticks_msec() < deadline:
+		await tree.process_frame
 	var head: Variant = drawing.head_provider.call()
-	if not drawing.active or head == null or not drawing.space.ready:
+	if not drawing.active or not drawing.panel.visible or head == null or not drawing.space.ready:
 		print("DoodleProbe no drawing space")
 		drawing.sample_source = Callable()
 		drawing.head_provider = app._head_pose
@@ -106,10 +109,12 @@ func _run() -> void:
 			elif brush == 6: p = p.rotated(Vector3.FORWARD, -.45)
 			elif brush >= 2: p = p.rotated(Vector3.RIGHT, 1.24).rotated(Vector3.FORWARD,.35)
 			tip = near.translated_local(p)
-			if step == 0: drawing.press(HAND,kind == "hand")
 			var before := Time.get_ticks_usec()
+			if step == 0: drawing.press(HAND,kind == "hand")
 			await tree.process_frame
 			times.append((Time.get_ticks_usec()-before)*.001)
+			if step == 0:
+				print("DoodleProbe first frame ", drawing.canvas.brush, " ms=", times[-1])
 			if step == 7:
 				_check(not drawing.panel.presented() and not app.menu_composition.snapshot().active, "no menu while drawing")
 		drawing.release(HAND)
@@ -133,7 +138,7 @@ func _run() -> void:
 	drawing.panel._activate(drawing.panel.FINISH)
 	for command in [drawing.panel.EXPORT, drawing.panel.PLACE]:
 		drawing.panel._activate(command)
-		var deadline := Time.get_ticks_msec() + 30000
+		deadline = Time.get_ticks_msec() + 30000
 		while drawing.output.busy and Time.get_ticks_msec() < deadline: await tree.process_frame
 		print("DoodleProbe output ", command, " status=",drawing._status, " active=",drawing.active)
 		if command == drawing.panel.EXPORT:

@@ -11,13 +11,23 @@ const SECTION := "translation_service"
 const FIELDS := ["mode", "provider", "base_url", "model", "film_model", "style", "style_custom", "proxy"]
 const LOG_LIMIT := 50
 const STATS_PATH := "user://translation_stats.json"
-const REASONS := ["timeout", "limit", "refused", "format", "key", "network", "other"]
+const REASONS := ["timeout", "limit", "refused", "thinking", "format", "key", "network", "other"]
 ## Lines about to be shown go to the model only while it answers this fast.
 const URGENT_MEDIAN_MS := 1200
 const SAMPLE_LIMIT := 200
 
 static var config := defaults()
+## The key of the service in `config`; `keys` holds every service's.
 static var key := ""
+## Each service the viewer has set up, as it was last used: its address, model and whole-film
+## model, so going back to it needs nothing typed again. Written to the settings file.
+static var profiles := {}
+## Each service's key, by service. Only in memory and in the plugin's protected store.
+static var keys := {}
+const PROFILE_FIELDS := ["base_url", "model", "film_model"]
+## One encrypted store holds every key; a single key for the service in use is kept as it always
+## was, so an older version still reads it.
+const KEY_STORE_LIMIT := 4096
 static var key_invalid := false
 ## Bumped by every change; clients drop work and cached lines from the old setup.
 static var revision := 0
@@ -31,6 +41,9 @@ static var _stats_dirty_at := 0
 static var disabled := false
 ## The current model answered HTTP 400 to a preset's tuned request; it gets the bare one from then on.
 static var plain := false
+## The current model thinks however it is asked: its requests get room and time for that.
+## Found by the test or by an answer that was only thinking; forgotten with any change.
+static var thinks := false
 ## Whether the log keeps what was said and its translation. The lines can be private and
 ## anyone handed the headset can open the log, so the viewer can turn it off or wipe them.
 static var keep_text := true
@@ -51,37 +64,138 @@ static func load_settings(settings: ConfigFile, owner: Object = null) -> void:
 		if settings.has_section_key(SECTION, field) and settings.get_value(SECTION, field) is String: stored[field] = settings.get_value(SECTION, field)
 	config = Protocol.merge_config(defaults(), stored)
 	config.mode = "llm" if stored.get("mode") == "llm" else "microsoft"
-	key = Protocol.clean_key(str(platform.translation_key_load())) if Methods.supports(platform, "translation_key_load") else key
+	profiles = {}
+	var kept: Variant = settings.get_value(SECTION, "profiles", {}) if settings.has_section_key(SECTION, "profiles") else {}
+	if kept is Dictionary:
+		for id: Variant in kept:
+			if not str(id) in Protocol.PROVIDERS or not kept[id] is Dictionary: continue
+			var fields := {"provider": str(id)}
+			for field: String in PROFILE_FIELDS:
+				if kept[id].get(field) is String: fields[field] = kept[id][field]
+			var merged := Protocol.merge_config(defaults(), fields)
+			profiles[str(id)] = {"base_url": merged.base_url, "model": merged.model, "film_model": merged.film_model}
+	if Methods.supports(platform, "translation_key_load"): keys = read_keys(str(platform.translation_key_load()), str(config.provider))
+	key = str(keys.get(config.provider, ""))
 	# A stored Gemini preset that never had a key was the old starting point, not a choice.
 	var fresh := defaults()
 	if key.is_empty() and fresh.provider != "gemini" and config.provider == "gemini" and config.base_url == Protocol.PRESETS.gemini.base and config.model == Protocol.PRESETS.gemini.model and str(config.film_model).is_empty():
 		for field in ["provider", "base_url", "model"]: config[field] = fresh[field]
+		if profiles.has(config.provider):
+			for field: String in PROFILE_FIELDS: config[field] = profiles[config.provider][field]
+		key = str(keys.get(config.provider, ""))
+	# The address Ollama used to start from was an example, not anybody's computer.
+	if config.provider == "ollama" and config.base_url == "http://192.168.1.2:11434/v1" and str(config.model).is_empty(): config.base_url = ""
+	_remember()
 	keep_text = settings.get_value(SECTION, "log_text", true) != false
-	key_invalid = false; plain = false; revision += 1
+	key_invalid = false; plain = false; thinks = false; revision += 1
 	_load_stats()
 
 static func save(settings: ConfigFile) -> void:
 	for field in FIELDS: settings.set_value(SECTION, field, str(config[field]))
+	settings.set_value(SECTION, "profiles", profiles.duplicate(true))
 	settings.set_value(SECTION, "log_text", keep_text)
 
-## `new_key` null keeps the stored key. Returns false when the key could not be stored.
+## `new_key` is the key of the service `incoming` leaves in use: null keeps the one stored for it,
+## "" forgets it. Another service saved before comes back as it was left. Returns false when the
+## key could not be stored.
 static func apply(incoming: Dictionary, new_key: Variant = null) -> bool:
-	var next := Protocol.merge_config(config, incoming)
+	var start := config
+	var id := str(incoming.get("provider", config.provider)).to_lower()
+	if id != str(config.provider) and profiles.has(id):
+		start = config.duplicate(); start.provider = id
+		for field: String in PROFILE_FIELDS: start[field] = profiles[id][field]
+	var next := Protocol.merge_config(start, incoming)
 	next.mode = str(incoming.get("mode", config.mode))
 	if next.mode not in ["microsoft", "llm"]: next.mode = "microsoft"
 	var stored := true
 	if new_key is String:
 		var cleaned := Protocol.clean_key(new_key)
-		if Methods.supports(platform, "translation_key_save"): stored = bool(platform.translation_key_save(cleaned))
-		if stored: key = cleaned
-	if next != config or (new_key is String and stored):
-		config = next; key_invalid = false; plain = false; revision += 1; _recent_ms.clear()
+		var before := keys.duplicate()
+		if cleaned.is_empty(): keys.erase(next.provider)
+		else: keys[next.provider] = cleaned
+		stored = _store_keys(str(next.provider))
+		if not stored: keys = before
+	var next_key := str(keys.get(next.provider, ""))
+	if next != config or next_key != key or (new_key is String and stored):
+		config = next; key = next_key; key_invalid = false; plain = false; thinks = false; revision += 1; _recent_ms.clear()
+	_remember()
 	return stored
+
+## The keys as they were stored: a map by service, or one key from before there was a map,
+## which belongs to the service that was in use.
+static func read_keys(text: String, current: String) -> Dictionary:
+	var result := {}
+	var raw := text.strip_edges()
+	if raw.begins_with("{"):
+		var data: Variant = JSON.parse_string(raw)
+		var map: Variant = data.get("keys") if data is Dictionary else null
+		if map is Dictionary:
+			for id: Variant in map:
+				var cleaned := Protocol.clean_key(str(map[id])) if map[id] is String else ""
+				if str(id) in Protocol.PROVIDERS and not cleaned.is_empty(): result[str(id)] = cleaned
+		return result
+	var single := Protocol.clean_key(raw)
+	if not single.is_empty(): result[current] = single
+	return result
+
+static func _store_keys(current: String) -> bool:
+	if not Methods.supports(platform, "translation_key_save"): return true
+	var text := ""
+	if keys.size() == 1 and keys.has(current): text = str(keys[current])
+	elif not keys.is_empty(): text = JSON.stringify({"keys": keys})
+	if text.to_utf8_buffer().size() > KEY_STORE_LIMIT: return false
+	return bool(platform.translation_key_save(text))
+
+static func _remember() -> void:
+	var entry := {}
+	for field: String in PROFILE_FIELDS: entry[field] = str(config.get(field, ""))
+	profiles[str(config.provider)] = entry
+
+## A service as it was saved, or as its preset starts.
+static func profile(id: String) -> Dictionary:
+	if profiles.has(id): return profiles[id]
+	return {"base_url": str(Protocol.PRESETS[id].base), "model": str(Protocol.PRESETS[id].model), "film_model": ""}
+
+## What translates live captions now, for the player's listening panel: Microsoft or a service id.
+static func choice() -> String: return str(config.provider) if config.mode == "llm" else "microsoft"
+
+## Microsoft and every service set up to switch to, each with its model; the one chosen but
+## not finished says that Microsoft still translates.
+static func choices() -> Array:
+	var result := [{"value": "microsoft", "label": "Microsoft"}]
+	for id: String in Protocol.PROVIDERS:
+		var current: bool = config.mode == "llm" and id == str(config.provider)
+		if not current and not saved(id): continue
+		var name := I18n.t("Custom") if id == "custom" else str(Protocol.PRESETS[id].label)
+		var model := str(config.model) if current else str(profile(id).model)
+		var label := name + (" · " + model if not model.is_empty() else "")
+		if current and not ready(): label += " · " + I18n.t("Not finished: subtitles go to Microsoft")
+		result.append({"value": id, "label": label})
+	return result
+
+## The player switching services: only to Microsoft or one saved before.
+static func choose(id: String) -> bool:
+	if id == choice(): return false
+	if id == "microsoft": apply({"mode": "microsoft"}); return true
+	if not saved(id): return false
+	apply({"mode": "llm", "provider": id}); return true
+
+## Whether a service has everything it needs to be switched to with one press.
+static func saved(id: String) -> bool:
+	if not profiles.has(id): return false
+	var entry: Dictionary = profiles[id]
+	if Protocol.endpoint(str(entry.base_url)).is_empty() or str(entry.model).is_empty(): return false
+	return not bool(Protocol.PRESETS[id].key) or keys.has(id)
 
 static func needs_key() -> bool: return bool(Protocol.PRESETS[config.provider].key)
 
-static func complete() -> bool:
-	return not Protocol.endpoint(str(config.base_url)).is_empty() and not str(config.model).is_empty() and (not needs_key() or not key.is_empty())
+## What is still to be filled in before the service can be asked: "address", "model", "key" or "".
+static func missing() -> String:
+	if Protocol.endpoint(str(config.base_url)).is_empty(): return "address"
+	if str(config.model).is_empty(): return "model"
+	return "key" if needs_key() and key.is_empty() else ""
+
+static func complete() -> bool: return missing().is_empty()
 
 ## Whether batches go to the viewer's service right now.
 static func ready() -> bool:
@@ -98,8 +212,9 @@ static func engine(use: String = "") -> String: return Protocol.engine(config_fo
 static func label(use: String = "") -> String:
 	return "%s · %s" % [Protocol.PRESETS[config.provider].label, config_for(use).model]
 
-static func key_hint() -> String:
-	return "" if key.is_empty() else "••••" + key.right(4) if key.length() >= 12 else "••••"
+static func key_hint(id: String = "") -> String:
+	var value := str(keys.get(id, "")) if not id.is_empty() else key
+	return "" if value.is_empty() else "••••" + value.right(4) if value.length() >= 12 else "••••"
 
 static func proxy_for(url: String) -> String:
 	if str(config.proxy) == "direct" or not Methods.supports(platform, "translation_proxy_for"): return ""
@@ -214,4 +329,4 @@ static func diagnostics() -> Dictionary:
 		engines[name] = {"requests": row.requests, "ok": row.ok, "lines": row.lines, "fallback": row.fallback,
 			"median_ms": percentile(row.ms, 0.5), "p90_ms": percentile(row.ms, 0.9)}
 	return {"mode": config.mode, "provider": config.provider, "model": config.model, "host": Protocol.host_class(str(config.base_url)),
-		"style": config.style, "proxy": config.proxy, "key": not key.is_empty(), "key_invalid": key_invalid, "engines": engines}
+		"style": config.style, "proxy": config.proxy, "key": not key.is_empty(), "thinks": thinks, "saved": profiles.keys().filter(func(id): return saved(str(id))), "key_invalid": key_invalid, "engines": engines}

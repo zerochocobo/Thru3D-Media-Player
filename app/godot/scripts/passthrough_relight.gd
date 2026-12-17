@@ -13,6 +13,8 @@ extends Node
 
 const Model := preload("res://scripts/passthrough_relight_model.gd")
 const Extension := preload("res://scripts/screen_extension.gd")
+const BlackBars := preload("res://scripts/video_black_bars.gd")
+var _sample_trim := Vector4.ZERO
 const Surround := preload("res://scripts/screen_surround.gd")
 const ScreenEdge := preload("res://scripts/screen_edge_mask.gd")
 const Binding := preload("res://scripts/pair_texture_binding.gd")
@@ -228,8 +230,21 @@ func update(delta: float, video: Node, active: bool, floor_y: float, plain_camer
 		var pair: Dictionary = video.media.last_pair
 		key = [pair.get("session_id"), video._binding.layer, video.stereo_sbs, video.top_bottom, pair.get("surface_rotation_degrees")]
 	_use_source(video, key)
-	if showing and _color_mode == "follow" and not _busy and debug_parts.sample and Time.get_ticks_msec() >= _next_ms:
-		_sample(video)
+	if active and video != null and not video.media.last_pair.is_empty() and video.media.state in ["playing","paused","ended"]:
+		var bars: BlackBars = video.black_bars if "black_bars" in video and video.trim_available() else null
+		var margins := bars.margins() if bars else Vector4.ZERO
+		if _sample_trim != margins:
+			_sample_trim = margins
+			_generation += 1
+			_last_pts = -1
+			_next_ms = 0
+		var now := Time.get_ticks_msec()
+		var lighting := showing and _color_mode == "follow" and bool(debug_parts.sample)
+		if not _busy and (not lighting or now >= _next_ms):
+			# While the seek is pending, last_pair may still be the held old frame.
+			var probe: bool = bars != null and not video._waiting_first and bars.due(now, video.media.state == "playing",
+				int(video.media.last_pair.get("pts_us", -1)), video._binding.layer)
+			if lighting or probe: _sample(video, lighting, probe)
 	var frame := {}
 	var panel: MeshInstance3D = video.panel if video != null and "panel" in video else null
 	if panel != null and is_instance_valid(panel):
@@ -661,24 +676,38 @@ func _ensure_extension() -> void:
 
 ## Keep a packed pair for the outer strips. Only analyse a thumbnail of one
 ## eye for the room tint, as before. Never retain the decoder's surface.
-func _sample_light(image: Image, copy: bool, pair: Dictionary = {}) -> Dictionary:
-	if not _needs_strips() or image == null: return await _analyse(image)
-	_ensure_extension()
-	if copy:
-		_extension.accept_copy(image)
-		var crop := eye_crop(pair)
-		image = image.get_region(Rect2i(Vector2i.ZERO, Vector2i(image.get_width() * crop.z, image.get_height() * crop.w)))
+func _sample_light(image: Image, copy: bool, pair: Dictionary = {}, margins := Vector4.ZERO) -> Dictionary:
+	if image == null: return {}
+	var strips := _needs_strips()
+	if strips:
+		_ensure_extension()
+		if copy:
+			_extension.accept_copy(image)
+			var crop := eye_crop(pair)
+			image = image.get_region(Rect2i(Vector2i.ZERO, Vector2i(image.get_width() * crop.z, image.get_height() * crop.w)))
+	if margins != Vector4.ZERO:
+		var shown := BlackBars.rect(margins)
+		var size := Vector2(image.get_size())
+		var start := (shown.position * size).round()
+		image = image.get_region(Rect2i(Vector2i(start), Vector2i((shown.end * size).round() - start)))
+	if image.get_size() != Model.SAMPLE_SIZE:
 		image.resize(Model.SAMPLE_SIZE.x, Model.SAMPLE_SIZE.y, Image.INTERPOLATE_BILINEAR)
-	return await _analyse(image, true)
+	var result := await _analyse(image, strips and margins == Vector4.ZERO)
+	if strips and margins != Vector4.ZERO: result.inset = Vector2.ZERO
+	return result
 
-func _sample(video: Node) -> void:
+func _sample(video: Node, lighting := true, probe := false) -> void:
 	var pair: Dictionary = video.media.last_pair
 	var layer: bool = video._binding.layer
+	var epoch: int = video.black_bars.epoch if probe else -1
+	var rotation := 0 if layer else int(pair.get("rotation_degrees", 0))
+	var raw := _sample_trim
+	if raw != Vector4.ZERO: raw = BlackBars.turned(BlackBars.mirrored(raw, video.active_mirror()), rotation)
 	if _needs_strips() and layer:
 		# A manual layout change can precede the next decoder ticket.
 		pair = pair.merged({"stereo_sbs":video.stereo_sbs, "top_bottom":video.top_bottom}, true)
 	_next_ms = Time.get_ticks_msec() + (layer_interval_ms if layer else eye_buffer_interval_ms)
-	if not _wants_sample(int(pair.get("pts_us", -1)), layer, video.media.state == "playing"):
+	if not probe and not _wants_sample(int(pair.get("pts_us", -1)), layer, video.media.state == "playing"):
 		_time("same_frame", 1.0)
 		return
 	_last_pts = int(pair.get("pts_us", -1))
@@ -686,11 +715,22 @@ func _sample(video: Node) -> void:
 	var generation := _generation
 	var started := Time.get_ticks_usec()
 	var image: Image
-	if layer: image = await _layer_image(video, pair)
-	else: image = await _eye_buffer_image(video, pair)
+	if layer: image = await _layer_image(video, pair, probe)
+	else: image = await _eye_buffer_image(video, pair, probe)
 	var copied := Time.get_ticks_usec()
 	_time("copy", (copied - started) / 1000.0)
-	var light := await _sample_light(image, layer, pair) if generation == _generation and enabled else {}
+	if probe:
+		var observation := {}
+		if image != null:
+			var task := WorkerThreadPool.add_task(func(): observation.merge(BlackBars.measure(image)))
+			while not WorkerThreadPool.is_task_completed(task): await get_tree().process_frame
+			WorkerThreadPool.wait_for_task_completion(task)
+		if is_instance_valid(video) and video.media.session_id == int(pair.session_id):
+			video.accept_trim(observation, epoch, rotation)
+	if not lighting:
+		_busy = false
+		return
+	var light := await _sample_light(image, layer, pair, raw) if generation == _generation and enabled else {}
 	_time("analyse", (Time.get_ticks_usec() - copied) / 1000.0)
 	_busy = false
 	if generation != _generation or not enabled: return
@@ -764,17 +804,17 @@ static func eye_crop(pair: Dictionary) -> Vector4:
 	return Vector4(0, 0, 1, 1)
 
 
-func _layer_image(video: Node, pair: Dictionary) -> Image:
+func _layer_image(video: Node, pair: Dictionary, probe := false) -> Image:
 	var platform: Object = video.platform
 	if platform == null: return null
 	var crop := Vector4(0,0,1,1) if _needs_strips() else eye_crop(pair)
-	var size := Model.SAMPLE_SIZE
+	var size := BlackBars.SAMPLE if probe else Model.SAMPLE_SIZE
 	if _needs_strips():
 		var eye := eye_crop(pair)
 		size = Vector2i(Extension.COPY_SIZE.x / eye.z, Extension.COPY_SIZE.y / eye.w)
 	var called := Time.get_ticks_usec()
 	var request: int = platform.request_mpv_layer_thumbnail(int(pair.session_id), int(pair.width), int(pair.height),
-		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y)
+		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y, probe)
 	# The request's cost on the frame loop (PixelCopy may run its copy before returning).
 	_time("request", (Time.get_ticks_usec() - called) / 1000.0)
 	if request <= 0: return null
@@ -792,7 +832,7 @@ func _layer_image(video: Node, pair: Dictionary) -> Image:
 	return null
 
 
-func _eye_buffer_image(video: Node, pair: Dictionary) -> Image:
+func _eye_buffer_image(video: Node, pair: Dictionary, probe := false) -> Image:
 	var platform: Object = video.platform
 	if platform == null or not platform.pin_mpv_pair(int(pair.session_id), int(pair.slot_token)): return null
 	var binding := Binding.new()
@@ -803,7 +843,7 @@ func _eye_buffer_image(video: Node, pair: Dictionary) -> Image:
 		var tb := stereo and bool(pair.get("top_bottom", false))
 		var uv_scale: Array = pair.get("color_uv_scale", [1.0, 1.0])
 		image = await _capture_image(binding.color_texture(), str(binding.ticket.get("color_target", "")) == "external",
-			stereo, Vector2(float(uv_scale[0]), float(uv_scale[1])), tb)
+			stereo, Vector2(float(uv_scale[0]), float(uv_scale[1])), tb, probe)
 		binding.unbind()
 	platform.release_mpv_pair_pin(int(pair.session_id), int(pair.slot_token))
 	return image
@@ -813,11 +853,17 @@ func _eye_buffer_image(video: Node, pair: Dictionary) -> Image:
 ## for as long as a video plays, where a thumbnail is drawn once.
 var _capture: SubViewport
 var _capture_material: ShaderMaterial
+var _captures := {}
 
-func _capture_image(color: RID, decoder: bool, stereo: bool, uv_scale: Vector2, top_bottom: bool) -> Image:
-	if _capture == null or not is_instance_valid(_capture):
+func _capture_image(color: RID, decoder: bool, stereo: bool, uv_scale: Vector2, top_bottom: bool, probe := false) -> Image:
+	# Retain both sizes. Resizing a render target at every probe would stall the GPU.
+	var size := BlackBars.SAMPLE if probe else Model.SAMPLE_SIZE
+	if _captures.has(size):
+		_capture = _captures[size][0]
+		_capture_material = _captures[size][1]
+	else:
 		_capture = SubViewport.new()
-		_capture.size = Model.SAMPLE_SIZE
+		_capture.size = size
 		_capture.own_world_3d = true
 		_capture.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		var camera := Camera3D.new()
@@ -833,6 +879,7 @@ func _capture_image(color: RID, decoder: bool, stereo: bool, uv_scale: Vector2, 
 		quad.material_override = _capture_material
 		_capture.add_child(quad)
 		add_child(_capture)
+		_captures[size] = [_capture, _capture_material]
 	var shader: Shader = Thumbnails.SHADER_OES if decoder else Thumbnails.SHADER_2D
 	if _capture_material.shader != shader: _capture_material.shader = shader
 	_capture_material.set_shader_parameter("stereo_sbs", stereo)

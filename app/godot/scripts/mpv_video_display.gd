@@ -96,6 +96,12 @@ var cinema := preload("res://scripts/cinema_placement.gd").new()
 const ScreenPresets := preload("res://scripts/screen_presets.gd")
 var screen_preset := ""
 const VideoAspect := preload("res://scripts/video_aspect.gd")
+const BlackBars := preload("res://scripts/video_black_bars.gd")
+var black_bars := BlackBars.new()
+var trim_blocked := false
+var _trim := Vector4.ZERO
+var _trim_layout := Vector3i.ZERO
+var _trim_overlay: MeshInstance3D
 var video_aspect_preset := "original"
 var video_aspect_factor := 1.0
 var _video_aspect_dirty := false
@@ -849,7 +855,7 @@ func _layer_thumbnail(pair: Dictionary) -> Array:
 		crop.x *= 0.5; crop.z *= 0.5
 	var size := Thumbnails.SIZE
 	var request: int = platform.request_mpv_layer_thumbnail(int(pair.session_id), int(pair.width), int(pair.height),
-		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y)
+		int(pair.get("surface_rotation_degrees", 0)), PackedFloat32Array([crop.x, crop.y, crop.z, crop.w]), size.x, size.y, false)
 	if request <= 0: return [null, "not_requested"]
 	var deadline := Time.get_ticks_msec() + 1500
 	while Time.get_ticks_msec() < deadline:
@@ -1465,6 +1471,10 @@ func close_video() -> void:
 	_reset_subtitle_files()
 	control.close()
 	_remember_file = false
+	if not pip.reopening: black_bars.restore()
+	else: black_bars.cancel()
+	_trim_layout = Vector3i.ZERO
+	if _trim_overlay: _trim_overlay.visible = false
 	if not pip.reopening:
 		_picture_eligible = false
 		_picture_pending = true
@@ -1509,6 +1519,7 @@ func discard_file_settings() -> void:
 		video_aspect_factor = 1.0
 	_video_aspect_dirty = false
 	_mode_user_changed = true
+	black_bars.restore()
 	_apply_geometry()
 	_encoding_choices.clear()
 	# A late successful conversion may remain active, but cannot undo an explicit clear.
@@ -1546,13 +1557,17 @@ func _record_history(force: bool = false) -> void:
 	if not recent_files.save():
 		Log.record("recent_file_save_failed", {"error": recent_files.last_error})
 
-func _request_revision(position_ms: int = -1, mode: String = "", source_reset: bool = false, initial_layout: bool = false) -> void:
+func _request_revision(position_ms: int = -1, mode: String = "", source_reset: bool = false, initial_layout: bool = false,
+		forward_keyframe: bool = false) -> void:
 	if position_ms >= 0: captures.stop()
 	if not platform or not media.accepts(media.session_id):
 		return
 	_pending_revision = {"stereo": stereo_sbs, "alpha": alpha_requested, "profile": profile, "position_ms": position_ms,
 		"depth": depth_requested and not alpha_requested and not stereo_sbs, "top_bottom": stereo_sbs and top_bottom,
 		"seek_mode": SeekPolicy.normalize(seek_mode if mode.is_empty() else mode)}
+	_pending_revision.forward_keyframe = forward_keyframe and position_ms >= 0 and _pending_revision.seek_mode == SeekPolicy.SPEED
+	if position_ms >= 0 and black_bars.automatic and not black_bars.manual:
+		black_bars.seek()
 	if source_reset: _pending_revision.source_reset = true
 	if initial_layout: _pending_revision.initial_layout = true
 	# Exported diagnostics: mode switches only, not the seeks that share this path.
@@ -1665,7 +1680,7 @@ func _try_revision() -> void:
 		_reopen_at(int(request.position_ms), true, "revision_alpha_host")
 		return
 	var id: int = platform.revise_mpv_video(media.session_id, request.stereo, request.alpha, request.profile, request.position_ms,
-		request.depth, request.top_bottom, request.seek_mode == SeekPolicy.EXACT)
+		request.depth, request.top_bottom, request.seek_mode == SeekPolicy.EXACT, bool(request.get("forward_keyframe", false)))
 	if id <= 0:
 		if OS.is_debug_build() and not _revision_refused_logged:
 			_revision_refused_logged = true
@@ -2343,7 +2358,9 @@ func skip_cast_to_end() -> bool:
 	changed.emit()
 	return accepted
 
-func seek_absolute(position_ms: int, mode: String = "", loop_return: bool = false) -> bool:
+## [forward_keyframe]: a skip forward in speed mode lands on the keyframe after the target,
+## so a step shorter than the keyframe spacing still moves on.
+func seek_absolute(position_ms: int, mode: String = "", loop_return: bool = false, forward_keyframe: bool = false) -> bool:
 	if vr_passthrough.active(): return false
 	if not cast_allows("seek"): return false
 	if not platform or not media.accepts(media.session_id):
@@ -2353,7 +2370,7 @@ func seek_absolute(position_ms: int, mode: String = "", loop_return: bool = fals
 	captures.stop()
 	control.seek_absolute(position_ms)
 	server_playback.seek_serial += 1
-	_request_revision(control.target_ms, mode)
+	_request_revision(control.target_ms, mode, false, false, forward_keyframe)
 	return true
 
 ## A server video opened away from its detail page asks the server for its chapters.
@@ -3047,7 +3064,9 @@ func seek_relative(delta_ms: int) -> bool:
 	captures.stop()
 	control.seek_relative(delta_ms)
 	bookmark_loop.manual_seek(control.target_ms)
-	_request_revision(control.target_ms, SeekPolicy.EXACT if bookmark_loop.active else "")
+	# A speed-mode skip forward lands on the keyframe after the target: rounding back to the one
+	# before left a short step on 8K VR stuck where it started.
+	_request_revision(control.target_ms, SeekPolicy.EXACT if bookmark_loop.active else "", false, false, delta_ms > 0)
 	return true
 
 ## A decoded source type, retained until the file is closed.
@@ -3114,6 +3133,7 @@ func load_mode_lock(value: Variant) -> void:
 		"fisheye_fov": int(value.fisheye_fov)}
 
 func load_last_mode_preferences(settings: ConfigFile) -> void:
+	black_bars.automatic = settings.get_value("video", "black_bars", "off") == "auto"
 	reuse_last_mode = bool(settings.get_value("video", "reuse_last_mode", false))
 	last_mode = LastMode.clean(settings.get_value("video", "last_mode", {}))
 	if reuse_last_mode: mode_lock = {}
@@ -3321,6 +3341,9 @@ func set_picture_mirror(axes: Vector2i) -> void:
 	if axes.clampi(0, 1) != axes or axes == active_mirror(): return
 	mirror_horizontal = axes.x != 0
 	mirror_vertical = axes.y != 0
+	if black_bars.automatic and not black_bars.manual:
+		black_bars.reset_tracking(true)
+		_apply_geometry()
 	_apply_stereo_view()
 	_sync_subtitle_surface()
 	_sync_portrait()
@@ -3550,6 +3573,7 @@ func _apply_packed() -> void:
 	alpha_enabled = _rvm_alpha or shown
 
 func _restore_saved_mode(saved: Dictionary) -> void:
+	black_bars.restore(saved.get("manual_trim"))
 	mirror_horizontal = saved.get("mirror_horizontal") is bool and saved.mirror_horizontal
 	mirror_vertical = saved.get("mirror_vertical") is bool and saved.mirror_vertical
 	var aspect_preset: Variant = saved.get("video_aspect_preset", "original")
@@ -3670,6 +3694,9 @@ func _remember_mode(user_change: bool = true) -> void:
 	if _multiview_uri == local_uri or bool(mode_memory.lookup(local_uri).get("multiview", false)): mode.multiview = true
 	if mirror_horizontal: mode.mirror_horizontal = true
 	if mirror_vertical: mode.mirror_vertical = true
+	if black_bars.manual:
+		var m := black_bars.saved
+		mode.manual_trim = [m.x, m.y, m.z, m.w]
 	if mode_memory.remember(local_uri, mode) and not mode_memory.save():
 		Log.record("file_mode_save_failed", {"error": mode_memory.last_error})
 
@@ -4648,6 +4675,7 @@ func _apply_flat_pose() -> void:
 	if cinema.active(self): screen_rotation = 0.0
 	cinema.constrain(self)
 	super._apply_flat_pose()
+	_position_trim()
 	if caption and caption.visible: _place_caption()
 	_sync_subtitle_surface()
 
@@ -4811,7 +4839,8 @@ func portrait_depth_status() -> String:
 
 func screen_frame_height() -> float:
 	var preset: Dictionary = ScreenPresets.find(screen_preset)
-	return float(preset.size.y) if not preset.is_empty() else _flat.size.y
+	if not preset.is_empty(): return float(preset.size.y)
+	return _screen_base.y * screen_scale if _trim != Vector4.ZERO else _flat.size.y
 
 func corner_at(origin: Vector3, direction: Vector3) -> int:
 	if alpha_wanted() or chroma.wanted(): return -1
@@ -4821,7 +4850,121 @@ func corner_at(origin: Vector3, direction: Vector3) -> int:
 func _show_handles(index: int) -> void:
 	super._show_handles(-1 if alpha_wanted() or chroma.wanted() else index)
 
+func trim_available() -> bool:
+	return not trim_blocked and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not depth_requested \
+		and not _binding.warped and not alpha_requested and not packed_file and not chroma.wanted() \
+		and not disc.menu_session and not local_uri.is_empty() and not vr_passthrough.active()
+
+func set_trim_blocked(blocked: bool) -> void:
+	if trim_blocked == blocked: return
+	trim_blocked = blocked
+	black_bars.cancel()
+	black_bars.reset_tracking()
+	if panel and not local_uri.is_empty(): _apply_geometry()
+
+func trim_action(action: String, value: Variant = null) -> bool:
+	if not trim_available() and action != "cancel": return false
+	match action:
+		"manual": black_bars.begin_edit()
+		"cancel":
+			if not black_bars.editing: return false
+			black_bars.cancel()
+		"done":
+			if not black_bars.editing: return false
+			var m := black_bars.draft
+			var saved := [m.x, m.y, m.z, m.w]
+			if not BlackBars.valid(saved): return false
+			black_bars.restore(saved)
+			_remember_mode()
+		"auto", "off", "follow":
+			var had_override := black_bars.manual
+			if action != "follow": black_bars.automatic = action == "auto"
+			black_bars.restore()
+			if had_override: _remember_mode()
+		_:
+			if not black_bars.edit(action, value): return false
+			if action == "estimate":
+				# A stalled source may never provide a thumbnail.
+				get_tree().create_timer(2.0).timeout.connect(_trim_timeout.bind(black_bars.epoch))
+			_show_trim_preview()
+			return true
+	_apply_geometry()
+	return true
+
+func _trim_timeout(generation: int) -> void:
+	if black_bars.estimating and generation == black_bars.epoch:
+		accept_trim({}, generation, 0)
+
+func accept_trim(result: Dictionary, generation: int, rotation: int) -> void:
+	if generation != black_bars.epoch or not trim_available(): return
+	var once := black_bars.estimating
+	black_bars.accept(result, generation, rotation, active_mirror())
+	if once:
+		_show_trim_preview()
+		changed.emit()
+	elif _trim != black_bars.margins():
+		_apply_geometry()
+
+func layer_trim(turn: int) -> Rect2:
+	return BlackBars.rect(BlackBars.turned(BlackBars.mirrored(_trim, active_mirror()), turn))
+
+func _curve_radius() -> float:
+	if _trim == Vector4.ZERO: return super._curve_radius()
+	var full := _screen_base * screen_scale
+	if effective_curve_mode() == "spherical":
+		return full.length() / deg_to_rad(maxf(screen_curve, 0.001)) if screen_curve > 0.0 else INF
+	return curve_radius_for(full, _curve_rotation())
+
+## Keep retained pixels in place, including a one-sided trim on a cylinder.
+func _position_trim() -> void:
+	if _trim == Vector4.ZERO: return
+	var offset := (BlackBars.rect(_trim).get_center() - Vector2(0.5, 0.5)) * _screen_base * screen_scale
+	var at := Vector3(offset.x, -offset.y, 0)
+	var x := surface_tangent(at, Vector3.RIGHT)
+	var y := surface_tangent(at, Vector3.UP)
+	var frame := Basis(x, y, x.cross(y)).orthonormalized()
+	panel.transform = panel.transform * Transform3D(frame, surface_point(at))
+
+func _shape_screen() -> void:
+	var before := _trim
+	_trim = black_bars.margins() if trim_available() else Vector4.ZERO
+	if before != _trim: material.set_shader_parameter("video_trim", _trim)
+	if geometry == Geometry.Geometry.FLAT and (before != Vector4.ZERO or _trim != Vector4.ZERO):
+		_flat.size = _screen_base * screen_scale * BlackBars.rect(_trim).size
+		super._apply_flat_pose()
+		_position_trim()
+	super._shape_screen()
+	_show_trim_preview()
+
+func _show_trim_preview() -> void:
+	if not black_bars.editing or not trim_available():
+		if _trim_overlay: _trim_overlay.visible = false
+		return
+	if not _trim_overlay:
+		_trim_overlay = MeshInstance3D.new()
+		_trim_overlay.name = "TrimPreview"
+		_trim_overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var preview := ShaderMaterial.new()
+		preview.shader = preload("res://shaders/video_trim_preview.gdshader")
+		preview.render_priority = 5
+		_trim_overlay.material_override = preview
+		panel.add_child(_trim_overlay)
+	_trim_overlay.mesh = panel.mesh
+	_trim_overlay.visible = true
+	_trim_overlay.material_override.set_shader_parameter("margins", black_bars.draft)
+	_trim_overlay.material_override.set_shader_parameter("selected_edge", black_bars.edge)
+
 func _apply_geometry() -> void:
+	if black_bars.editing and not trim_available(): black_bars.cancel()
+	if black_bars.automatic or black_bars.editing:
+		var layout := Vector3i(int(media.format.get("width",0)), int(media.format.get("height",0)), int(media.format.get("source_rotation_degrees",0)))
+		if layout.x > 0 and layout.y > 0 and layout != _trim_layout:
+			_trim_layout = layout
+			black_bars.reset_tracking(true)
+	if geometry != Geometry.Geometry.FLAT and _trim != Vector4.ZERO:
+		_trim = Vector4.ZERO
+		material.set_shader_parameter("video_trim", _trim)
+	if not black_bars.editing and _trim_overlay: _trim_overlay.visible = false
 	super._apply_geometry()
 	var stream_mesh_active := _stream_mesh_active()
 	if stream_mesh_active: panel.mesh = _stream_mesh
