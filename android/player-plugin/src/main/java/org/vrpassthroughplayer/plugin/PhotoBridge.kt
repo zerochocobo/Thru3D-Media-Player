@@ -705,8 +705,14 @@ internal class PhotoBridge(
                 snapshot=job.source.effectSnapshot(::checkJob)
                 val app = context() ?: error("PHOTO_UNAVAILABLE")
                 val file = snapshot?:job.source.file
-                val result = if (job.layout >= 0) PhotoPortrait.prepareNative(app, file, job.layout, token, ::checkJob)
-                    else PhotoPortrait.prepare(app, file, job.strength, token, ::checkJob,job.rotation)
+                fun progress(reason: String) {
+                    if (background) return
+                    checkJob()
+                    emit("photo_portrait", id, JSONObject().put("token", token).put("state", "preparing")
+                        .put("matte_warmup", reason).toString())
+                }
+                val result = if (job.layout >= 0) PhotoPortrait.prepareNative(app, file, job.layout, token, ::checkJob, ::progress)
+                    else PhotoPortrait.prepare(app, file, job.strength, token, ::checkJob, job.rotation, ::progress)
                 synchronized(PhotoCache.lock) {
                     checkJob()
                     emit(if (background) "photo_preload_portrait" else "photo_portrait", id, result.put("token",token).put("state","ready")

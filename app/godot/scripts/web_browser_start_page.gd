@@ -70,9 +70,10 @@ func draw(host: Node) -> void:
 			var card: Node3D = host._buttons.back().node
 			var icon := str(item.get("icon", "bookmark"))
 			host._icon(icon, Vector3(-width * 0.5 + 0.035, 0, 0.006), 0.038, UiTheme.site_icon_color(icon, item.get("color", host.ACCENT)), card)
-			var label: Label3D = host._label(host._fit_title(title, "", width - 0.085, 20), Vector3(-width * 0.5 + 0.065, 0, 0.006), 20, card)
+			var netflix: bool = section == 0 and browser.netflix.matches(item.url)
+			var label: Label3D = host._label(host._fit_title(title, "", width - (0.125 if netflix else 0.085), 20), Vector3(-width * 0.5 + 0.065, 0, 0.006), 20, card)
 			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			host._tips[target] = str(item.url)
+			host._tips[target] = browser.netflix.badge(host, host._buttons.back(), width * 0.5 - 0.032) if netflix else str(item.url)
 			links[host.window_id][target] = str(item.url)
 func action(target: int) -> bool:
 	if target < BASE or target >= BASE + 22: return false
@@ -87,5 +88,7 @@ func action(target: int) -> bool:
 		state[key] += -1 if (target - BASE) % 2 == 0 else 1
 		pages[id] = state; browser.refresh_windows()
 	elif links.get(id, {}).has(target):
-		browser._navigate(str(links[id][target]))
+		var url := str(links[id][target])
+		if target < BASE + 10 + PAGE_SIZE and browser.netflix.matches(url): browser.netflix.open()
+		else: browser._navigate(url)
 	return true

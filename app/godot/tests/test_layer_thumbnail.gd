@@ -2,6 +2,7 @@ extends SceneTree
 ## Library pictures of videos shown on the compositor layer (copied from the decoder surface).
 ## godot --headless --xr-mode off --path app/godot --script res://tests/test_layer_thumbnail.gd
 
+const Extension := preload("res://scripts/screen_extension.gd")
 const Video := preload("res://scripts/mpv_video_display.gd")
 const Thumbnails := preload("res://scripts/thumbnail_cache.gd")
 const Geometry := preload("res://scripts/video_geometry.gd")
@@ -24,14 +25,18 @@ class BridgeProbe extends RefCounted:
 	func request_mpv_layer_thumbnail(id: int, width: int, height: int, rotation: int, crop: PackedFloat32Array, w: int, h: int, background: bool) -> int:
 		requests.append({"id": id, "width": width, "height": height, "rotation": rotation, "crop": crop, "size": Vector2i(w, h), "background":background})
 		return requests.size()
+	func request_mpv_layer_edges(id: int, lines: PackedInt32Array, stride: int) -> int:
+		requests.append({"id":id, "lines":lines, "size":Vector2i(stride,lines.size()/4)})
+		return requests.size()
 	func get_mpv_layer_thumbnail_state(_request: int) -> String:
 		if pending > 0:
 			pending -= 1
 			return "pending"
 		return outcome
-	func take_mpv_layer_thumbnail(_request: int) -> PackedByteArray:
+	func take_mpv_layer_thumbnail(request: int) -> PackedByteArray:
 		var pixels := PackedByteArray()
-		pixels.resize(Thumbnails.SIZE.x * Thumbnails.SIZE.y * 4)
+		var size: Vector2i = requests[request-1].size
+		pixels.resize(size.x * size.y * 4)
 		pixels.fill(shade)
 		return pixels
 	func pin_mpv_pair(_id: int, _token: int) -> bool:
@@ -91,9 +96,26 @@ func _initialize() -> void:
 	check(video._thumb_after_ms < 0, "A stored picture ends the attempts")
 	var lamp := preload("res://scripts/passthrough_relight.gd").new()
 	root.add_child(lamp)
-	var probe := await lamp._layer_image(video,video.media.last_pair,true)
+	var probe := await lamp._layer_image(video, video.media.last_pair.merged({"stereo_sbs":false}, true), true)
 	check(probe != null and bridge.requests.back().size == request.size and bridge.requests.back().background,
 		"Same size black bar probe explicitly starts in background")
+	for tb in [false, true]:
+		probe = await lamp._layer_image(video, video.media.last_pair.merged({"top_bottom":tb}, true), true)
+		check(probe != null and probe.get_size() == (Vector2i(320,360) if tb else Vector2i(640,180))
+			and bridge.requests.back().background and near(bridge.requests.back().crop, [0,0,1,1]),
+			"Stereo probe requests both full eyes in one background copy")
+	var margins := Vector4(.1,.2,.2,.1)
+	var mono := Extension.layer_lines(Vector2i(100,50),0,false,false,margins,Vector2.ZERO)
+	check(mono == PackedInt32Array([0,10,99,10,0,44,99,44,10,0,10,49,79,0,79,49]), "Four asymmetric one-pixel lines")
+	var plan := lamp._request_edges(video, video.media.last_pair.merged({"width":100,"height":50,"surface_rotation_degrees":90,"stereo_sbs":false},true),margins)
+	var edges := await lamp._take_copy(bridge,plan.request,plan.size)
+	check(edges.get_size() == Vector2i(100,4) and bridge.requests.back().lines == PackedInt32Array(
+		[10,99,10,0,44,99,44,0,0,89,49,89,0,20,49,20]), "Rotated edge requests keep display order")
+	for tb in [false,true]:
+		var size := Vector2i(100,100) if tb else Vector2i(200,50)
+		var lines := Extension.layer_lines(size,0,true,tb,margins,Vector2(.1,.2))
+		check(lines.size() == 32 and lines[5] == 39 and lines[12] == 74 and lines[17] == (65 if tb else 15)
+			and lines[24] == (15 if tb else 115), "Stereo lines stay within each shifted crop, TB=%s" % tb)
 	lamp.queue_free()
 	video.queue_free()
 

@@ -177,20 +177,31 @@ func run() -> void:
 	check(main.calls.has("cinema_lights_cycle") and main.calls.has("cinema_move_toggle"), "Scene controls use existing shared operations")
 	press(window,footer,footer.SEAT_POSTURE)
 	press(window,footer,footer.VIEW_TILT,"left_hand",false)
-	check(window.has_pointer_capture() and main.tilt > 0, "Browser window starts tilt from the global footer")
+	check(window.has_pointer_capture() and main.tilt == 0, "Pressing the browser tilt slider leaves the view still")
 	var rail: Dictionary = footer._tilt_fields.sliders[footer.VIEW_TILT]
 	var end: Vector3 = rail.node.to_global(Vector3(rail.left + rail.width, 0, .3))
 	window.update_pointer("left_hand",end,-footer.global_basis.z,true)
+	check(rail.label.text == "90°" and main.tilt == 0, "The browser previews the angle only on the slider")
 	window.release_pointer("left_hand",end,-footer.global_basis.z,true)
 	check(not window.has_pointer_capture() and main.tilt == 90, "Window routes tilt drag and release")
+	press(window,footer,footer.VIEW_TILT,"left_hand",false)
+	window.release_pointer("left_hand",Vector3.ZERO,Vector3.ZERO,false)
+	check(not window.has_pointer_capture() and main.tilt == 90 and footer._tilt_fields.sliders[footer.VIEW_TILT].label.text == "90°",
+		"An untracked release restores the previously applied nonzero angle")
 	press(window,footer,footer.VIEW_TILT + 1)
 	check(main.tilt == 0, "Window reset levels the view")
+	press(window,footer,footer.VIEW_TILT,"left_hand",false)
+	window.cancel_pointer("left_hand")
+	check(not window.has_pointer_capture() and main.tilt == 0 and footer._tilt_fields.sliders[footer.VIEW_TILT].label.text == "0°",
+		"Cancelling the browser pointer discards the preview")
 	press(window,footer,Actions.STATUS)
 	check(button(footer,footer.VIEW_TILT).is_empty() and footer.app_actions.expanded, "Status popup and tilt never overlap")
 	press(window,footer,footer.SEAT_POSTURE)
 	check(not footer.app_actions.expanded and not button(footer,footer.VIEW_TILT).is_empty(), "Reopening tilt closes status actions")
+	press(window,footer,footer.VIEW_TILT,"left_hand",false)
 	main.hall = false; footer.sync(now)
-	check(button(footer,footer.VIEW_TILT).is_empty(), "No slider outside the seated cinema")
+	check(button(footer,footer.VIEW_TILT).is_empty() and not window.has_pointer_capture() and main.tilt == 0,
+		"Leaving the cinema removes the slider without applying the pending tilt")
 	check(button(footer,footer.CINEMA_LIGHTS).is_empty() and button(footer,footer.FOLLOW).enabled, "Leaving scene removes conditional controls")
 	platform.browser.windows[0].url = "https://example.test/2"; browser.next_poll = 0; browser.tick()
 	for screen in [{"position":[0,3,-12],"width":10.0,"height":5.625}, {"position":[2,2,-7],"width":6.0,"height":3.4,"yaw":.2}]:

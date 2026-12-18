@@ -36,7 +36,7 @@ static func _ensure() -> void:
 
 ## What is known of this file, or {}. size and modified come from the listing (-1 when unknown).
 static func lookup(uri: String, size: int = -1, modified: int = -1) -> Dictionary:
-	if uri.is_empty() or Privacy.protected_uri(uri): return {}
+	if uri.is_empty(): return {}
 	_ensure()
 	var entry: Dictionary = _entries.get(uri, {})
 	if entry.is_empty(): return {}
@@ -46,7 +46,7 @@ static func lookup(uri: String, size: int = -1, modified: int = -1) -> Dictionar
 
 ## Adds what was learned to what is known; a changed size or modified time starts the entry over.
 static func remember(uri: String, facts: Dictionary) -> bool:
-	if uri.is_empty() or Privacy.protected_uri(uri): return false
+	if uri.is_empty(): return false
 	if int(facts.get("width", 0)) <= 0 and float(facts.get("fps", 0.0)) <= 0.0: return false
 	_ensure()
 	var entry: Dictionary = _entries.get(uri, {}).duplicate()
@@ -87,7 +87,7 @@ static func relocate(old_uri: String, new_uri: String) -> void:
 	var entry: Dictionary = _entries[old_uri]
 	_entries.erase(old_uri)
 	entry.p = Privacy.cache_allowed(new_uri)
-	if not Privacy.protected_uri(new_uri): _entries[new_uri] = entry
+	_entries[new_uri] = entry
 	revision += 1
 	_save_at = Time.get_ticks_msec() + SAVE_DELAY_MS
 

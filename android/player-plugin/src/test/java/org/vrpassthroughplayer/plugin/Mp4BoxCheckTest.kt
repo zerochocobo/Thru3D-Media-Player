@@ -43,7 +43,7 @@ class Mp4BoxCheckTest {
     }
 
     @Test fun zeroFilledTailIsAnIncompleteFile() {
-        // JW3WUMWV: the data ends, then zeros to the end of the file where the index should be.
+        // the data ends, then zeros to the end of the file where the index should be.
         val result = Mp4BoxCheck.walk("loopback", memory(box("ftyp", 32) + box("mdat", 4000) + ByteArray(5000)))
         assertTrue(result.line, result.incomplete && !result.index)
         assertTrue(result.line, result.line.contains("zero@4032:to_end index=no end=zero_fill tail_zero_percent=100"))

@@ -7,10 +7,13 @@
   let nextId = 0;
   let spatialDeclaration = null;
   let spatialPrepareToken = 0;
-  const spatialDocument = () => typeof Thru3DSpatialPlayer !== 'undefined' &&
-    Thru3DSpatialPlayer.detail(location.href) && window === window.top;
-  const currentVideo = video => video.isConnected || (spatialDocument() &&
-    video === Thru3DSpatialPlayer.contentVideo(document.querySelectorAll('dl8-video')));
+  // A live collection also covers players added after navigation without
+  // scanning every mutation on pages which never use this component.
+  const spatialPlayers = typeof Thru3DSpatialPlayer !== 'undefined' && typeof window !== 'undefined' &&
+    window === window.top && location.href.startsWith('https://') ? document.getElementsByTagName('dl8-video') : [];
+  let spatialGesture = null;
+  const currentVideo = video => video.isConnected || (spatialPlayers.length === 1 &&
+    video === Thru3DSpatialPlayer.contentVideo(spatialPlayers));
   let closed = false;
   let scheduled = false;
   let suspended = false;
@@ -168,6 +171,9 @@
   // position. Preserve that return intent through buffering, until a real gesture.
   for(const name of ['pointerdown','mousedown','touchstart','keydown'])addEventListener(name,event=>{
     directReturn.gesture(event);
+    if (event.isTrusted && spatialPlayers.length === 1 && event.composedPath?.().includes(spatialPlayers[0])) {
+      spatialGesture = {player: spatialPlayers[0], page: location.href, at: performance.now()};
+    }
     if(event.isTrusted){bilibiliReturnPause=null;iqiyiReturnPause=null;douyinReturnPause=null;niconicoReturnPause=null;tencentReturnPause=null;tiktokReturnPause=null;instagramReturnPause=null;instagramRestore=null;tedReturnPause=null;redbullReturnPause=null;streamableReturnPause=null;redditReturnPause=null;naverReturnPause=null;archiveReturnPause=null;odyseeReturnPause=null;dailymotionReturnPause=null;}
   },true);
   const sameHeldPage = (left, right) => left === right || typeof Thru3DTwitch !== 'undefined' &&
@@ -1060,7 +1066,8 @@
   };
   // The first detail request can precede Android's policy reply. Observation is
   // limited to this verified official document; native handoff still revalidates.
-  let douyinEnabled = typeof Thru3DDouyin !== 'undefined' && Thru3DDouyin.documentPage(location.href), douyinData = [];
+  const douyinDocument = typeof Thru3DDouyin !== 'undefined' && Thru3DDouyin.documentPage(location.href);
+  let douyinEnabled = douyinDocument, douyinData = [];
   let douyinPlaybackLog = false;
   // At document_start, ahead of the player's own scripts.
   if (douyinEnabled && typeof window !== 'undefined') {
@@ -1217,6 +1224,7 @@
   const syncNetworkPage = () => {
     if (networkPage === location.href) return false;
     spatialDeclaration = null;
+    spatialGesture = null;
     odyseeReturnPause = null;
     if (pauseLease && !sameHeldPage(pauseLease.page, location.href)) pauseLease = null;
     if (twitchEnabled && sameHeldPage(networkPage, location.href)) {
@@ -1255,8 +1263,7 @@
       bilibiliInitial = Thru3DBilibili.initial(document, location.href);
     }
     const items = [];
-    const spatialPage = spatialDocument();
-    const spatialPlayers = spatialPage ? document.querySelectorAll('dl8-video') : [];
+    const spatialPage = spatialPlayers.length === 1;
     if (spatialPlayers.length === 1) observeShadow(spatialPlayers[0].openOrClosedShadowRoot || spatialPlayers[0].shadowRoot);
     const spatialContent = spatialPage ? Thru3DSpatialPlayer.contentVideo(spatialPlayers) : null;
     if (spatialContent && !videos.has(spatialContent)) observe(spatialContent);
@@ -1608,7 +1615,8 @@
         layout: spatialPage ? spatial?.layout || Thru3DSpatialPlayer.manifestLayout(video, spatialPlayers, requests) : owner?.getAttribute("format") || "",
         spatial_file: !!spatial?.immersiveFile && video.readyState >= 1 && video.videoWidth > 0 && video.videoHeight > 0,
         spatial_playing: !!spatial?.immersiveFile && !document.hidden && !video.paused && !video.ended &&
-          video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0,
+          video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
+          Thru3DSpatialPlayer.autoPlay(spatialPlayers[0], spatialGesture),
         time: (Number.isFinite(video.currentTime) ? video.currentTime : 0) + (resource && Number.isFinite(resource.offset) ? resource.offset : 0),
         duration: Number.isFinite(video.duration) ? video.duration : 0,
         playback: (() => {
@@ -1707,8 +1715,16 @@
     scheduled = true;
     setTimeout(send, 250);
   };
+  // Without a click listener, touch targeting can snap a hit on Douyin's thin track
+  // to a nearby button. Mark it as clickable without consuming any site events.
+  // Reuse the listener when a feed card is reinserted.
+  const douyinProgressClick = () => {};
   const observe = (root) => {
     if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
+    if (douyinDocument) {
+      if (root.localName === 'xg-progress') root.addEventListener('click', douyinProgressClick, {passive:true});
+      for (const bar of root.querySelectorAll('xg-progress')) bar.addEventListener('click', douyinProgressClick, {passive:true});
+    }
     const found = root.matches?.("video") ? [root] : [];
     found.push(...root.querySelectorAll("video"));
     let added = false;
@@ -1767,7 +1783,7 @@
   };
   const mutation = new MutationObserver((records) => {
     for (const record of records) for (const node of record.addedNodes) observe(node);
-    if (spatialDocument() && records.some(record => record.target?.closest?.('dl8-video') ||
+    if (spatialPlayers.length && records.some(record => record.target?.closest?.('dl8-video') ||
       [...record.addedNodes].some(node => node.matches?.('dl8-video') || node.querySelector?.('dl8-video')))) changed();
     directReturn.sync();
   });
@@ -1809,6 +1825,10 @@
     event.stopImmediatePropagation();
   };
   for (const type of ["click", "auxclick", "dblclick"]) addEventListener(type, pickBlock, true);
+  if (douyinDocument && typeof Thru3DDouyinCurrent !== 'undefined') {
+    Thru3DDouyinCurrent.watchProgress(globalThis, video => !closed && !suspended && !pauseLease && !pickMode &&
+      !document.hidden && videos.has(video) && !encrypted.has(video));
+  }
   // Pick mode's click: the picture, video or link under a point given as a fraction of the visible page.
   // Same-origin frames are entered; a background picture counts when nothing else is there.
   const pickAt = (fx, fy) => {
@@ -1856,13 +1876,12 @@
     sendDocumentStatus(); // a bfcache reconnect keeps the document's status
     port.onMessage.addListener((message) => {
     if (message?.action === "prepare_spatial") {
-      if (!spatialDocument() || message.page !== location.href || !networkEnabled || suspended || pauseLease || document.hidden ||
+      if (spatialPlayers.length !== 1 || message.page !== location.href || !networkEnabled || suspended || pauseLease || document.hidden ||
           !Number.isSafeInteger(message.token) || message.token <= spatialPrepareToken) return;
-      const players = document.querySelectorAll('dl8-video');
-      if (players.length !== 1 || players[0] !== spatialDeclaration?.player ||
-          !Thru3DSpatialPlayer.declared(players[0], network) ||
+      const player = spatialPlayers[0];
+      if (player !== spatialDeclaration?.player || !Thru3DSpatialPlayer.declared(player, network) ||
           [...videos.keys()].some(v => encrypted.has(v) || v.mediaKeys || (currentVideo(v) && v.currentSrc))) return;
-      if (Thru3DSpatialPlayer.startCover(players[0], document)) spatialPrepareToken = message.token;
+      if (Thru3DSpatialPlayer.startCover(player, document)) spatialPrepareToken = message.token;
     } else if (message?.action === "page_beta_visibility") {
       // Presentation only: never change network policy, media epochs or ready state.
       if (typeof Thru3DPlayButton !== 'undefined') Thru3DPlayButton.setPresentationVisible(message.visible === true);

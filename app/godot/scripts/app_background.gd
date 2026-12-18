@@ -94,8 +94,11 @@ func is_loading_custom() -> bool:
 	return _thread != null
 
 func _owns_custom(path: String) -> bool:
+	return owns_file(path, directory)
+
+static func owns_file(path: String, folder: String) -> bool:
 	var clean := path.simplify_path()
-	return clean.get_base_dir() == directory.simplify_path() and clean.get_file().begins_with("custom_") and clean.ends_with(".image")
+	return clean.get_base_dir() == folder.simplify_path() and clean.get_file().begins_with("custom_") and clean.ends_with(".image")
 
 func set_library_asset(path: String, title: String, orientation: int) -> void:
 	# The shared catalog owns deletion. This consumer only holds a selectable texture.

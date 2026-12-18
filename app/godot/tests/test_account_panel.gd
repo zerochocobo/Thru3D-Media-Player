@@ -2,6 +2,16 @@ extends SceneTree
 const Menu := preload("res://scripts/library_menu.gd")
 const Accounts := preload("res://scripts/account_panel.gd")
 const Platform := preload("res://tests/test_cloud_accounts.gd").Platform
+class HiddenPlatform extends Platform:
+	var unlocked_account := ""
+	var private_page := {}
+	func account_hidden115_active(id: String) -> bool: return not id.is_empty() and id == unlocked_account
+	func account_action(id: int, action: String, json: String) -> void:
+		super(id, action, json)
+		if action == "hidden_key" and not unlocked_account.is_empty():
+			account_sessions[id].state = "hidden115"
+			account_sessions[id].result = private_page.duplicate(true)
+			account_sessions[id].revision += 1
 var checks := 0
 var failures: Array[String] = []
 class JavaMethods extends Object:
@@ -17,7 +27,7 @@ func check_case(menu: Node, upper: bool, context: String) -> void:
 	check((button(menu, Accounts.BASE + 1).base_color == menu.ACCENT) == upper, context + ": Shift visibly reflects its state")
 func _initialize() -> void: call_deferred("_run")
 func _run() -> void:
-	var platform := Platform.new()
+	var platform := HiddenPlatform.new()
 	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform); menu.visible = true
 	menu.section = Menu.Section.CLOUD
 	var panel: RefCounted = menu.account_panel
@@ -39,6 +49,121 @@ func _run() -> void:
 	check(range(menu.rows.size()).all(func(i): return menu._buttons.any(func(b): return b.target == Menu.ROW_BASE + i and b.node.is_visible_in_tree())), "Every cloud provider is visible on one page as an icon card")
 	check(menu._tips.get(Menu.ROW_BASE + 6, "") == menu.I18n.t("Beta. Unofficial integration; may be unstable."), "Visible Thunder entry retains its beta tooltip")
 	check(menu._tips.get(Menu.ROW_BASE + 8, "") == menu.I18n.t("Beta. Free accounts can play about 5 GB per day in other apps."), "PikPak entry explains its beta daily quota")
+	var open_provider := "115_open"
+	panel.start("cloud", open_provider)
+	check(menu._buttons.any(func(b): return b.target == Accounts.BASE + 35), "One 115 card offers both sign-in methods")
+	check(menu.text_snapshot().contains(menu.I18n.t("Supports hidden mode")), "Client has visible hidden-mode caption")
+	check(not button(menu, Accounts.BASE+7).rect.intersects(button(menu, Accounts.BASE+35).rect), "Distinct 115 sign-in targets")
+	panel.data.fields.name = "Living room"
+	panel.action(Accounts.BASE + 35)
+	check(platform.account_calls.back()[4].get("name") == "Living room", "Changing 115 login keeps the chosen account name")
+	check(panel.provider == "115_client" and panel.fields == ["name"], "Client uses the website login")
+	panel.action(Accounts.BASE + 37)
+	check(platform.account_calls.back() == [panel.session, "web_sms", {}], "SMS opens the official SMS page")
+	panel.start("cloud", "115_open", "test")
+	check(not menu._buttons.any(func(b): return b.target == Accounts.BASE + 35), "Existing Open account keeps authorization")
+	panel.close()
+	var switch_id := Menu.CloudAccountActions.HIDDEN_MODE
+	menu._cloud_stack.assign([{"id":"/test","title":"115","provider":"115_open"}])
+	menu.refresh()
+	check(not menu._buttons.any(func(b): return b.target == switch_id), "No private control on Open")
+	menu._cloud_stack.assign([{"id":"/test","title":"115","provider":"115_client"},{"id":"/test/Sample","title":"Sample"}])
+	menu._cloud_busy = false; menu.refresh()
+	var control: Dictionary = button(menu, switch_id)
+	check(control.enabled and menu._tips[switch_id] == menu.I18n.t("View hidden files"), "Client starts with private items hidden")
+	check(not menu._buttons.any(func(b): return b.target != switch_id and b.rect.intersects(control.rect)), "No collisions in folder actions")
+	menu._activate(switch_id)
+	check(platform.account_calls.back() == [panel.session, "hidden_key", {"path":"/Sample"}], "Unlock from current folder")
+	var private_form: Dictionary = platform.account_sessions[panel.session]
+	private_form.state = "hidden_key"; private_form.revision += 1; panel.poll()
+	for digit in [1, 2, 3, 4, 5, 6]: panel.action(Accounts.BASE + 40 + digit)
+	check(int(panel.data.password_length) == 6 and not panel.revealed and not menu.text_snapshot().contains("123456"), "Security key stays masked")
+	panel.action(Accounts.BASE + 51)
+	check(platform.account_calls.back() == [panel.session, "hidden_unlock", {}], "Key not in action payload")
+	private_form.state = "hidden115"; private_form.revision += 1
+	private_form.result = {"parent": false, "items": [{"id":"9", "name":"Confidential", "folder":true, "hidden":true}, {"id":"10", "name":"Normal", "folder":true,"hidden":false}], "total":2, "offset":0}
+	panel.poll()
+	check(menu.rows.size() == 2 and menu.rows[0].get("hidden_id") == "9" and menu.rows[0].hidden_item and not menu.rows[1].hidden_item, "Only marked folders have the closed eye")
+	check(menu._tips[switch_id] == menu.I18n.t("Hide private files"), "Second press hides the private items")
+	check(control.rect.get_center().is_equal_approx(button(menu, switch_id).rect.get_center()), "Switch stays under the ray after unlocking")
+	for mode in ["grid", "list"]:
+		menu.set_view_mode(mode)
+		var private_row: Dictionary = button(menu,Menu.ROW_BASE)
+		var normal_row: Dictionary = button(menu,Menu.ROW_BASE+1)
+		check(menu._grid() == (mode == "grid") and private_row.node.get_child_count() == normal_row.node.get_child_count()+1, "Closed-eye badge in " + mode)
+	platform.unlocked_account = "test"
+	platform.private_page = private_form.result.duplicate(true)
+	var first_session: int = panel.session
+	panel.lifecycle("pause"); panel.lifecycle("resume")
+	check(panel.session == first_session and panel.view == "hidden115" and menu.rows.size() == 2, "Background retains a verified session")
+	check(menu.capture_position().is_empty(), "Private names do not become browse anchors")
+	menu.dismiss()
+	check(not panel.active() and panel.items.is_empty() and panel.data.is_empty(), "Dismissal clears rendered private data")
+	menu.toggle()
+	check(panel.session != first_session and panel.view == "hidden115" and menu.rows[0].hidden_item, "Reopen without password")
+	menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
+	menu._activate(Menu.NAV_BASE + Menu.Section.CLOUD)
+	check(panel.view == "hidden115" and not menu._cloud_busy, "Switching sources resumes without an ordinary listing")
+	panel.action(Accounts.BASE)
+	check(not panel.active() and menu._cloud_stack.is_empty() and not platform.account_calls.any(func(c): return c[1] == "hidden_close"), "Back at the root keeps the unlock")
+	platform.answer([{"id":"/test","title":"115","provider":"115_client","container":true}, {"id":"/other","title":"115","provider":"115_client","container":true}])
+	menu._choose(menu.rows[1])
+	check(not panel.active(), "A same-name account cannot inherit the unlocked session")
+	menu._cloud_stack.assign([{"id":"/test","title":"115","provider":"115_client"}])
+	menu._load_cloud(); menu.refresh()
+	panel.choose(menu.rows[0])
+	check(platform.account_calls.back() == [panel.session,"hidden_pick",{"id":"9"}], "Only the selected ID is submitted")
+	private_form = platform.account_sessions[panel.session]
+	menu.collections.selected_location = {"type":"local","path":"/previous"}
+	menu.collections.selected_entry = {"uri":"file:///previous/film.mp4"}
+	var played: Array[Dictionary] = []
+	menu.chosen.connect(func(uri: String, name: String): played.append({"uri":uri,"title":name}))
+	var history := preload("res://scripts/recent_files.gd").new()
+	private_form.state = "hidden_play"; private_form.revision += 1
+	private_form.result = {"uri":"cloud://hidden115-random/Private.iso"}
+	panel.poll()
+	check(not menu.visible and not panel.active() and not str(menu._playback_context).contains("Confidential"), "Playback only remembers public location")
+	menu.visible = true; menu.set_compact(true, true)
+	check(panel.view == "hidden115" and menu.rows[0].hidden_item and button(menu,switch_id).enabled, "During playback the compact view retains private browsing")
+	menu.set_compact(false, true)
+	check(panel.view == "hidden115" and menu.rows[0].hidden_item, "Closing playback returns without another key")
+	check(played.size() == 1 and played[0].title == menu.I18n.t("Private video") and not history.opened(played[0].uri, played[0].title, true), "Hidden item stays anonymous and out of history")
+	check(menu.collections.selected_entry.is_empty() and menu.collections.selected_location.is_empty(), "Private selection cannot reuse previous film details")
+	var visible_uri := "cloud://test/Movies/Ordinary.iso"
+	private_form = platform.account_sessions[panel.session]
+	private_form.state = "hidden_play"; private_form.revision += 1
+	private_form.result = {"uri":visible_uri,"title":"Ordinary.iso"}
+	panel.poll()
+	check(played.size() == 2 and played.back() == {"uri":visible_uri,"title":"Ordinary.iso"}, "Ordinary video uses the same title and URI while unlocked")
+	check(menu._playback_context.uri == visible_uri and not str(menu._playback_context).contains("Confidential"), "Public video retains no private directory listing")
+	check(menu.collections.selected_entry.uri == visible_uri and menu.collections.selected_location.path == "/test/Movies", "Ordinary video records its actual parent folder")
+	check(history.opened(played.back().uri, played.back().title, true) and history.progress(visible_uri, 42000, 3600000), "Visible video gets history and progress")
+	check(history.opened(visible_uri, "Ordinary.iso", true) and history.lookup(visible_uri).get("position_ms") == 42000 and history.list_recent().size() == 1, "Same resume point after returning to ordinary mode")
+	menu.visible = true; menu.set_compact(true, true); menu.set_compact(false, true)
+	check(platform.account_calls.filter(func(c): return c[1] == "hidden_unlock").size() == 1, "Only one password submission")
+	menu._activate(switch_id)
+	check(platform.account_calls.back() == [panel.session, "hidden_close", {}], "Turning on hidden mode relocks without key")
+	platform.unlocked_account = ""
+	private_form = platform.account_sessions[panel.session]
+	private_form.state = "hidden_closed"; private_form.revision += 1; private_form.result = {}; panel.poll()
+	check(not panel.active() and menu._cloud_busy and not menu.text_snapshot().contains("Confidential"), "Manual lock returns to ordinary browsing")
+	menu._cancel_cloud(); menu._cloud_stack.clear()
+	panel.start("cloud", "115_client", "test")
+	private_form = platform.account_sessions[panel.session]
+	private_form.state = "hidden115"; private_form.revision += 1
+	private_form.result = {"parent": true, "items": [{"id":"8", "name":"Secret.ISO", "folder":false}, {"id":"7", "name":"Note.txt", "folder":false}], "total":2, "offset":0}
+	panel.poll()
+	check(menu.rows.size() == 1 and menu.rows[0].get("hidden_id") == "8", "Hidden picker offers folders and playable files")
+	panel.action(Accounts.BASE)
+	check(platform.account_calls.back() == [panel.session, "hidden_parent", {}], "Back navigates to parent inside private mode")
+	private_form.state = "hidden_lock"; private_form.result = {}; private_form.busy = true; private_form.revision += 1; panel.poll()
+	check(menu.rows.is_empty() and not menu.text_snapshot().contains("Secret.ISO"), "Rows disappear before the server confirms the lock")
+	platform.account_sessions.erase(panel.session); panel.poll()
+	check(not panel.active() and panel.items.is_empty() and not menu.text_snapshot().contains("Secret.ISO") and not menu.rows.any(func(row): return row.has("hidden_id")), "Native session loss removes private rows")
+	var private_uri := "cloud://hidden115-random/Private.iso"
+	var privacy := preload("res://scripts/media_privacy.gd")
+	check(not privacy.cache_allowed(private_uri) and not privacy.persist_allowed(private_uri) and not privacy.record_allowed(private_uri), "No history or disk cache for hidden videos")
+	panel.open("cloud")
 	var original_locale: String = menu.I18n.choice
 	for locale in ["zh", "zh_Hant", "en", "ja"]:
 		menu.I18n.use(locale); menu.refresh()

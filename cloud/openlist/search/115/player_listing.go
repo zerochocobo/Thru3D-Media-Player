@@ -1,0 +1,428 @@
+package _115
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
+	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	sdk "github.com/SheltonZhu/115driver/pkg/driver"
+	"golang.org/x/text/unicode/norm"
+)
+
+// IDs frequently exceed the precision of JSON float64 and may be quoted.
+type id115 string
+
+func (i *id115) UnmarshalJSON(raw []byte) error {
+	if string(raw) == "null" || string(raw) == `""` {
+		*i = ""
+		return nil
+	}
+	var num json.Number
+	if json.Unmarshal(raw, &num) != nil {
+		return invalidRow
+	}
+	*i = id115(num)
+	return nil
+}
+
+type raw115 struct {
+	FID, CID, PID, AID id115
+	S, TE, TP          json.Number
+	N, PC, Sha         string
+	HDF                any
+}
+
+var invalidRow = errors.New("invalid 115 directory entry")
+var privateBusy = errors.New("115 hidden mode active")
+var unexpectedHidden = errors.New("115 hidden item locked")
+
+func (item raw115) marked() bool {
+	return fmt.Sprint(item.HDF) == "1" || item.HDF == true
+}
+
+func (item raw115) object(private bool) (*FileObj, error) {
+	id, parent := string(item.FID), string(item.CID)
+	folder := id == "" || id == "0"
+	if folder {
+		id, parent = string(item.CID), string(item.PID)
+	}
+	if !validID(id) || (parent != "0" && !validID(parent)) || !validName(item.N) || (item.AID != "" && item.AID != "1") {
+		return nil, invalidRow
+	}
+	if !private && item.marked() {
+		return nil, unexpectedHidden
+	}
+	size, err := item.S.Int64()
+	if size < 0 || (!folder && err != nil) {
+		return nil, invalidRow
+	}
+	f := &FileObj{sdk.File{FileID: id, ParentID: parent, IsDirectory: folder, Name: item.N, Size: size, PickCode: item.PC, Sha1: item.Sha}}
+	if sec, _ := item.TE.Int64(); sec > 0 {
+		f.UpdateTime = time.Unix(sec, 0)
+	}
+	if sec, _ := item.TP.Int64(); sec > 0 {
+		f.File.CreateTime = time.Unix(sec, 0)
+	}
+	return f, nil
+}
+func (d *Player115) page(ctx context.Context, id string, offset int64, size int, order, query, kind string, private bool) ([]model.Obj, int64, result115, error) {
+	rows, total, out, err := d.readPage(ctx, id, offset, size, order, query, kind, private)
+	if !private && errors.Is(err, unexpectedHidden) {
+		// A killed process cannot run Drop. With normal readers holding
+		// privateMu.RLock, no live unlock can race this recovery. Discard
+		// the whole response and retry once, only after a confirmed reset.
+		if _, _, e := d.request(ctx, switchURL, nil, url.Values{"show": {"0"}}); e != nil {
+			return nil, 0, result115{}, e
+		}
+		return d.readPage(ctx, id, offset, size, order, query, kind, false)
+	}
+	return rows, total, out, err
+}
+func (d *Player115) readPage(ctx context.Context, id string, offset int64, size int, order, query, kind string, private bool) ([]model.Obj, int64, result115, error) {
+	var out result115
+	invalid := errors.New("invalid directory page response; refresh the folder")
+	if id != "0" && !validID(id) || offset < 0 || offset > 2147483647 || size < 1 || size > 200 {
+		return nil, 0, out, invalid
+	}
+	q := url.Values{"cid": {id}, "offset": {strconv.FormatInt(offset, 10)}, "limit": {strconv.Itoa(size)}, "format": {"json"}, "show_dir": {"1"}, "count_folders": {"1"}}
+	endpoint := sdk.ApiFileList
+	if query != "" {
+		endpoint = sdk.ApiFileSearch
+		q.Set("search_value", query)
+		q.Set("aid", "1")
+		switch kind {
+		case "video":
+			q.Set("type", "4")
+		case "image":
+			q.Set("type", "2")
+		case "folder":
+			q.Set("fc", "1")
+		}
+	} else {
+		q.Set("cur", "1")
+		q.Set("fc_mix", "0")
+		q.Set("custom_order", "1")
+		if strings.HasPrefix(order, "mixed_") {
+			q.Set("fc_mix", "1")
+			q.Set("custom_order", "2")
+		}
+		switch strings.TrimPrefix(order, "mixed_") {
+		case "", "source", "name_asc", "name_desc":
+			q.Set("o", "file_name")
+		case "size_asc", "size_desc":
+			q.Set("o", "file_size")
+		case "modified_asc", "modified_desc":
+			q.Set("o", "user_utime")
+		default:
+			return nil, 0, out, invalid
+		}
+		q.Set("asc", "1")
+		if strings.HasSuffix(order, "_desc") {
+			q.Set("asc", "0")
+		}
+	}
+	out, _, err := d.request(ctx, endpoint, q, nil)
+	if err != nil {
+		return nil, 0, out, err
+	}
+	total, e1 := out.Count.Int64()
+	at, e2 := out.Offset.Int64()
+	if query != "" && offset == 0 && out.Offset == "" {
+		at, e2 = 0, nil // Only the first search page may omit its offset.
+	}
+	var raw []raw115
+	if e1 != nil || e2 != nil || at != offset || query == "" && out.CID != "" && string(out.CID) != id ||
+		json.Unmarshal(out.Data, &raw) != nil || raw == nil || len(raw) > size || offset+int64(len(raw)) > total || len(raw) == 0 && offset < total {
+		return nil, 0, out, invalid
+	}
+	seen := map[string]bool{}
+	rows := make([]model.Obj, 0, len(raw))
+	for _, item := range raw {
+		f, e := item.object(private)
+		if e != nil {
+			return nil, 0, out, e
+		}
+		if seen[f.FileID] || query == "" && f.ParentID != id {
+			return nil, 0, out, invalid
+		}
+		seen[f.FileID] = true
+		if private {
+			rows = append(rows, &hiddenItem{f, item.marked()})
+		} else {
+			rows = append(rows, f)
+		}
+	}
+	return rows, total, out, nil
+}
+func (d *Player115) PlayerListPageSized(ctx context.Context, dir model.Obj, offset int64, order string, size int) ([]model.Obj, int64, error) {
+	if dir == nil || !dir.IsDir() {
+		return nil, 0, invalidRow
+	}
+	d.privateMu.RLock()
+	defer d.privateMu.RUnlock()
+	if d.privateDirty {
+		return nil, 0, privateBusy
+	}
+	rows, total, _, err := d.page(ctx, dir.GetID(), offset, size, order, "", "", false)
+	return rows, total, err
+}
+func (d *Player115) PlayerListPage(ctx context.Context, dir model.Obj, offset int64, order string) ([]model.Obj, int64, error) {
+	return d.PlayerListPageSized(ctx, dir, offset, order, 48)
+}
+func (d *Player115) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([]model.Obj, error) {
+	var all []model.Obj
+	for len(all) < 20000 {
+		rows, total, err := d.PlayerListPageSized(ctx, dir, int64(len(all)), "source", 200)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, rows...)
+		if int64(len(all)) == total {
+			return all, nil
+		}
+	}
+	return nil, errors.New("directory metadata limit")
+}
+
+func (d *Player115) PlayerSearchParent(ctx context.Context, id string) (string, error) {
+	if id == "0" {
+		return "/", ctx.Err()
+	}
+	d.privateMu.RLock()
+	defer d.privateMu.RUnlock()
+	if d.privateDirty {
+		return "", privateBusy
+	}
+	_, _, out, err := d.page(ctx, id, 0, 1, "source", "", "", false)
+	if err != nil {
+		return "", err
+	}
+	return checked115Path(out, id)
+}
+
+func checked115Path(out result115, id string) (string, error) {
+	parent, remote := "0", "/"
+	for i, entry := range out.Path {
+		if i == 0 && entry.CID == "0" {
+			continue
+		}
+		if !validName(entry.Name) || !validID(string(entry.CID)) || string(entry.PID) != parent {
+			return "", invalidRow
+		}
+		remote = path.Join(remote, entry.Name)
+		parent = string(entry.CID)
+	}
+	if parent != id {
+		return "", invalidRow
+	}
+	return remote, nil
+}
+
+func (d *Player115) PlayerFolder(ctx context.Context, remote, id string) (model.Obj, error) {
+	if !validRemote(remote) {
+		return nil, invalidRow
+	}
+	if remote == "/" {
+		return &model.Object{ID: "0", IsFolder: true}, ctx.Err()
+	}
+	if id == "" {
+		// Search indexing can lag behind folder creation. Use the authoritative
+		// path endpoint and verify the resulting hierarchy instead of guessing.
+		d.privateMu.RLock()
+		if d.privateDirty {
+			d.privateMu.RUnlock()
+			return nil, privateBusy
+		}
+		out, _, err := d.request(ctx, sdk.ApiDirName2CID, url.Values{"path": {remote}}, nil)
+		d.privateMu.RUnlock()
+		if err != nil {
+			return nil, err
+		}
+		id = string(out.ID)
+		if !validID(id) {
+			return nil, errs.ObjectNotFound
+		}
+		actual, err := d.PlayerSearchParent(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if remote != actual {
+			return nil, errors.New("cloud parent changed")
+		}
+	}
+	if !validID(id) {
+		return nil, invalidRow
+	}
+	return &model.Object{ID: id, Name: path.Base(remote), IsFolder: true}, ctx.Err()
+}
+func (d *Player115) PlayerLookup(ctx context.Context, remote string) (model.Obj, error) {
+	if !validRemote(remote) {
+		return nil, invalidRow
+	}
+	if remote == "/" {
+		return d.PlayerFolder(ctx, "/", "")
+	}
+	parent := "0"
+	if path.Dir(remote) != "/" {
+		d.privateMu.RLock()
+		if d.privateDirty {
+			d.privateMu.RUnlock()
+			return nil, privateBusy
+		}
+		out, _, err := d.request(ctx, sdk.ApiDirName2CID, url.Values{"path": {path.Dir(remote)}}, nil)
+		d.privateMu.RUnlock()
+		if err != nil {
+			return nil, err
+		}
+		parent = string(out.ID)
+		if !validID(parent) {
+			return nil, errs.ObjectNotFound
+		}
+	}
+	return d.PlayerLookupChild(ctx, &model.Object{ID: parent, IsFolder: true}, path.Base(remote))
+}
+func (d *Player115) PlayerLookupChild(ctx context.Context, dir model.Obj, name string) (model.Obj, error) {
+	rows, err := d.PlayerMatches(ctx, dir, name)
+	if err != nil {
+		return nil, err
+	}
+	var match model.Obj
+	for _, f := range rows {
+		if f.GetName() == name {
+			if match != nil {
+				return nil, errors.New("ambiguous cloud file")
+			}
+			match = f
+		}
+	}
+	if match != nil {
+		return match, nil
+	}
+	// Recently added files can appear in their folder before the search index.
+	// Bound the fallback and refuse partial or shifting results. A miss must
+	// never resolve to a same-named descendant or the first of two siblings.
+	seen := make(map[string]bool)
+	var count int64 = -1
+	for offset := int64(0); ; {
+		rows, total, e := d.PlayerListPageSized(ctx, dir, offset, "name_asc", 200)
+		if e != nil {
+			return nil, e
+		}
+		if total > 1000 || count >= 0 && count != total {
+			return nil, errors.New("cloud path lookup incomplete")
+		}
+		count = total
+		for _, f := range rows {
+			if seen[f.GetID()] {
+				return nil, invalidRow
+			}
+			seen[f.GetID()] = true
+			if f.GetName() == name {
+				if match != nil {
+					return nil, errors.New("ambiguous cloud file")
+				}
+				match = f
+			}
+		}
+		offset += int64(len(rows))
+		if offset == total {
+			if match == nil {
+				return nil, errs.ObjectNotFound
+			}
+			return match, ctx.Err()
+		}
+	}
+}
+
+func (d *Player115) info(ctx context.Context, id string) (*FileObj, error) {
+	if !validID(id) {
+		return nil, invalidRow
+	}
+	d.privateMu.RLock()
+	defer d.privateMu.RUnlock()
+	if d.privateDirty {
+		return nil, privateBusy
+	}
+	out, _, err := d.request(ctx, sdk.ApiFileInfo, url.Values{"file_id": {id}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var raw []raw115
+	if json.Unmarshal(out.Data, &raw) != nil {
+		return nil, invalidRow
+	}
+	if len(raw) == 0 {
+		return nil, errs.ObjectNotFound
+	}
+	f, err := raw[0].object(false)
+	if err != nil || len(raw) != 1 || f.GetID() != id {
+		return nil, invalidRow
+	}
+	return f, nil
+}
+func (d *Player115) PlayerObjectExists(ctx context.Context, id string) (bool, error) {
+	_, err := d.info(ctx, id)
+	if errors.Is(err, errs.ObjectNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+func (d *Player115) PlayerVerifyTarget(ctx context.Context, p, id string) (model.Obj, error) {
+	if !validRemote(p) || p == "/" {
+		return nil, invalidRow
+	}
+	f, err := d.info(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := d.PlayerSearchParent(ctx, f.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	if path.Join(actual, f.Name) != p {
+		return nil, errors.New("cloud file changed")
+	}
+	return f, nil
+}
+func (d *Player115) PlayerPlaybackTarget(ctx context.Context, p, id string) (model.Obj, error) {
+	if id == "" {
+		obj, err := d.PlayerLookup(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		id = obj.GetID()
+	}
+	if !validRemote(p) || p == "/" {
+		return nil, invalidRow
+	}
+	f, err := d.info(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if f.IsDir() || f.GetSize() <= 0 || f.PickCode == "" {
+		return nil, invalidRow
+	}
+	parent, err := d.PlayerSearchParent(ctx, f.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	// Preserve the spelling from the listing when the metadata endpoint
+	// escapes HTML entities or composes Unicode differently. Writes stay strict.
+	equal := func(a, b string) bool {
+		return a == b || norm.NFC.String(html.UnescapeString(a)) == norm.NFC.String(html.UnescapeString(b))
+	}
+	if !equal(parent, path.Dir(p)) || !equal(f.Name, path.Base(p)) {
+		return nil, errors.New("cloud file changed")
+	}
+	f.Name = path.Base(p)
+	return f, ctx.Err()
+}

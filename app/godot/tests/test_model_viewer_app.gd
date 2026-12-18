@@ -123,7 +123,7 @@ func _run() -> void:
 	check(cards.has("wireframe") and cards.has("belfast") and cards.has("passthrough"), "It offers the line-drawn space, panoramas and passthrough")
 	check(not cards.has("cinema") and not cards.has("magic_cottage") and not cards.has("private_beach"), "It offers no 3D scenes")
 	check(not menu._buttons.any(func(item: Dictionary) -> bool: return item.target == menu.DECOR), "No decorating from the viewer")
-	check(not menu._buttons.any(func(item: Dictionary) -> bool: return item.target == menu.MODE), "No mode tabs in the viewer's scene menu")
+	check(menu.text_snapshot().contains(menu.I18n.t("Model viewer")) and not menu.text_snapshot().contains(menu.I18n.t("Global")), "No mode tabs in the viewer's scene menu")
 	main.scenery.select("model", "dark")
 	check(await _until(func() -> bool: return main.model_background.choice == "dark"), "A plain background can be chosen")
 	check(not main.model_viewer_floor_shown(), "Away from its space the floor is not drawn")
@@ -132,7 +132,7 @@ func _run() -> void:
 	check(not menu.visible and main.model_viewer_bar.visible, "Closing the scene menu brings the viewer's menu back")
 	menu.open("global")
 	check(not menu._cards.any(func(card: Dictionary) -> bool: return str(card.id) == "wireframe"), "The line-drawn space is not offered outside the viewer")
-	check(not menu._buttons.any(func(item: Dictionary) -> bool: return item.target == menu.MODE + 2), "No tab for the viewer's mode elsewhere")
+	check(not menu.text_snapshot().contains(menu.I18n.t("Model viewer")), "No tab for the viewer's mode elsewhere")
 	menu.dismiss()
 
 	# A tap in empty space hides and shows the menu; the menu key does the same.

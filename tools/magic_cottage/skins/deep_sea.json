@@ -24,7 +24,7 @@
     "Steam copper": [0.46, 0.22, 0.12],
     "Mahogany": [0.62, 0.27, 0.16],
     "Oxblood damask": [0.66, 0.12, 0.10],
-    "Parquet": [0.49, 0.45, 0.37],
+    "Parquet": [0.48, 0.335, 0.217],
     "Saloon carpet": [0.16, 0.50, 0.54],
     "Carpet border": [0.50, 0.37, 0.14],
     "Cognac leather": [0.50, 0.21, 0.08],
@@ -35,6 +35,6 @@
     "Woad-blue salt glaze": [0.48, 0.25, 0.13]
   },
   "light": {"ambient": [0.043, 0.08, 0.097], "exposure": 4.5},
-  "textures": {"rock": "rock.jpg", "oak": "oak.jpg", "floor": "floor.jpg", "fabric": "fabric.jpg"},
+  "textures": {"rock": "rock.jpg", "oak": "oak.jpg", "floor": "oak.jpg", "fabric": "fabric.jpg"},
   "targets": ["Jug", "Plant"]
 }

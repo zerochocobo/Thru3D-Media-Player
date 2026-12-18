@@ -8,7 +8,9 @@ import bpy
 from mathutils import Matrix, Vector
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
+sys.path.append(str(Path(__file__).resolve().parent))
 from skin_kit import *  # noqa: F401,F403
+import deep_sea_fittings as fittings
 
 TAU = math.tau
 TO_X = Matrix.Rotation(math.pi / 2, 3, "Y")
@@ -185,7 +187,7 @@ def sconce(at, out):
 
 room("Fabric | pressure gallery")
 FORE, AFT, WIDTH = 5.92, -3.48, 5.96
-sheet("Deck",(-WIDTH,AFT,0),(WIDTH*2,0,0),(0,FORE-AFT,0),parquet_mat,.336)
+fittings.deck(soup,parquet_mat,brass_mat,iron_mat,WIDTH,AFT,FORE)
 sheet("Rear pressure wall",(-WIDTH,AFT,0),(2*WIDTH,0,0),(0,0,6.94),plate_mat,.43)
 
 # The barrel roof and side walls are continuous glass between steel frames.
@@ -229,6 +231,7 @@ for sign in (-1,1):
 block("Bow",(0,FORE,.20),(11.9,.29,.41),mahogany_mat,.035)
 block("Brass lip",(0,FORE,.431),(11.9,.33,.075),brass_mat,.023)
 block("Footlight",(0,FORE-.154,.135),(11.56,.032,.021),specimen_mat)
+fittings.sill(soup,brass_mat,mahogany_mat,iron_mat,flame_mat,FORE)
 for i in range(13):
     x=(i-6)*.865
     block("Buttress",(x,FORE-.191,.21),(.066,.092,.42),iron_mat)
@@ -357,6 +360,7 @@ for m in range(-10, 11):
 for k in range(39):
     soup(brass_mat).stud((-1.14 + k * 0.06, -1.38, 0.105), 0.012, (0, 1, 0))
 
+fittings.stations(soup,room)
 room(None)
 window_light("Bow daylight",(0,5.41,2.73),(8.2,4.7),378,(.155,.86,.92))
 window_light("Shaft",(1.2,1.05,6.4),(8.,6.),541,(.26,.85,.96),(0.,0.,0.))

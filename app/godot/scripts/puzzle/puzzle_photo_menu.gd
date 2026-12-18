@@ -10,7 +10,6 @@ func _bar_action_x(target: int) -> float:
 
 func _draw_bar() -> void:
 	super._draw_bar()
-	if _scenery_open: return
 	_round(PHOTO_PUZZLE,"puzzle",Vector2(_bar_action_x(PHOTO_PUZZLE),0.215),0.08,
 		true,puzzle_mode_provider.is_valid() and bool(puzzle_mode_provider.call()),I18n.t("Puzzle mode"))
 	_expand_bar_action_hits()

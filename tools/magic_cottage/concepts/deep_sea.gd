@@ -5,6 +5,7 @@ const X := Vector3.RIGHT
 const Y := Vector3.UP
 const Z := Vector3.BACK
 var rng := RandomNumberGenerator.new()
+var root_height := 0.
 var k
 
 func build(kit) -> void:
@@ -84,37 +85,107 @@ func _shelf() -> void:
 			else:
 				for i in 5:
 					var foot := p + X*rng.randf_range(-.46,.46)
-					var h := rng.randf_range(.93,2.63)
+					var h := rng.randf_range(.62,1.69)
 					var tip := foot+Y*h+X*.26
 					var mid := foot+Y*h*.58-X*.14
 					k.tri_colors(foot,mid-X*.13,tip,Color("032433"),Color("14645a"),Color("5c9964"))
 					k.tri_colors(foot,mid+X*.08,tip,Color("032433"),Color("125149"),Color("50794d"))
 
 func _rock(p: Vector3, r: float) -> void:
-	var last := p+X*r
-	for i in range(1,10):
+	# A crumbling rim over a darker, undercut column. Use the same two
+	# draws per sector as before so the fish, wreck and bubble seeds stay put.
+	var rim: Array[Vector3] = []
+	var light: Array[Color] = []
+	var foot: Array[Vector3] = []
+	k.layer = 7
+	for i in 9:
 		var a := TAU*i/9.
-		var q := p+Vector3(cos(a)*r,rng.randf_range(-.35,.24),sin(a)*r)
-		if i==9: q = p+X*r
+		var rough := rng.randf()
+		var split := rng.randf()
+		var v := Vector3(cos(a),0,sin(a))*r
+		rim.append(p+v*(.73+.41*rough)+Y*(split*.67-.35))
+		foot.append(p+v*(.51+.41*split)-Y*(.45+.28*rough))
+		light.append(Color("16545b").lerp(Color("4f9984"),split*.63+rough*.36))
+	for i in 9:
+		var j := (i+1)%9
 		var peak := p+Y*.36
-		var side := Color("052032").lightened(rng.randf_range(0.,.035))
-		k.tri_colors(peak,last,q,Color("32867f"),Color("124652"),Color("0c3a47"))
-		k.tri_colors(last,q,p-Y*8.,side,side,Color("03111e"))
-		last = q
+		var middle := peak.lerp(rim[i],.70)+Y*(.16*sin(i*3.21+p.x))
+		var end := peak.lerp(rim[j],.70)+Y*(.16*sin(j*3.21+p.x))
+		var shade := Color("0b2e3f")
+		k.tri_colors(peak,middle,end,Color("27675f"),light[i],light[j])
+		k.tri_colors(middle,rim[i],rim[j],light[i],light[i].darkened(.48),light[j].darkened(.32))
+		k.tri_colors(middle,rim[j],end,light[i],light[j].darkened(.32),light[j])
+		k.tri_colors(rim[i],foot[i],rim[j],light[i].darkened(.49),shade,light[j].darkened(.64))
+		k.tri_colors(rim[j],foot[i],foot[j],light[j].darkened(.65),shade,shade)
+		k.tri_colors(foot[i],foot[j],p-Y*8.,shade,shade,Color("041523"))
+	k.layer = 0
 
 func _fan(p: Vector3, h: float, tilt: float) -> void:
-	var right := X.rotated(Y,tilt+.73)
-	var red := Color("c65b49").lerp(Color("cd8c43"),rng.randf())
+	var right := Vector3(1.82-p.z,0.,p.x).normalized().rotated(Y,.53*tilt)
+	var red := Color("b33739").lerp(Color("d77836"),rng.randf())
+	var dense := p.length()<13.7 and p.z<1.6 and h>1.18
+	root_height = p.y
 	for i in 7:
-		var u := (i-3)*.29
-		var a := p+Y*h*.29+right*u*.10*h
-		var b := a+(Y*cos(u)+right*sin(u))*h*.49
-		var c := b+(Y*cos(u)+right*sin(u))*h*rng.randf_range(.18,.44)
-		k.tri_colors(p-right*.067,p+right*.067,a,Color("3f3541"),red,red)
-		k.quad(a-right*.031,a+right*.031,b+right*.024,b-right*.024,red)
-		k.tri(b-right*.045,b+right*.045,c,red.lightened(.12))
-		for s: float in [-1.,1.]:
-			k.tri(b+right*.031,b-right*.031,b+(Y+right*s)*h*.18,red.lightened(.24))
+		var length := h*rng.randf_range(.64,.86)
+		var a := (i-3)*.42+.068*sin(i*8.2+p.z)
+		var q := p + Y*.21*h + right*.07*h*sin(a)
+		_twig(p,q,right,.041*h,.018*h,Color("533341"),red)
+		_branch(q,right,red,length,a,.018*h,3 if dense else 1,i*7.31+p.x)
+
+func _twig(a: Vector3, b: Vector3, right: Vector3, low: float, high: float, dark: Color, light: Color) -> void:
+	# Alpha 32..224 carries height above the root for the current. Neighbouring
+	# fork ends have the same weight, and the foot stays in the rock.
+	dark.a = (32.+clampf((a.y-root_height)*68.,0.,192.))/255.
+	light.a = (32.+clampf((b.y-root_height)*68.,0.,192.))/255.
+	var d := (b-a).normalized()
+	var w := (right*d.y-Y*d.dot(right)).normalized()
+	k.tri_colors(a-w*low,a+w*low,b+w*high,dark,dark,light)
+	k.tri_colors(b+w*high,b-w*high,a-w*low,light,light,dark)
+
+func _branch(p: Vector3, right: Vector3, red: Color, length: float, angle: float, radius: float, depth: int, seed_value: float) -> void:
+	# Sweep the forks back toward the light. A slight twist separates the
+	# silhouettes under translation without facing the mesh toward the camera.
+	var a := angle+.16*cos(seed_value)
+	var direction := Y*cos(a)+right*sin(a)+right.cross(Y)*.23*sin(seed_value)
+	var q := p+direction*length*.36
+	var color := red.lerp(Color("ff9c46"),.23)
+	_twig(p,q,right,radius,radius*.72,red,color)
+	if depth==0:
+		var v := direction*length*.29
+		var curl := right*length*.12*cos(seed_value)
+		_twig(q,q+v+curl,right,radius*.76,radius*.49,color,Color("ffcf90"))
+		if p.length()<11.8:
+			_twig(q,q+Y*.21*length-curl,right,radius*.67,radius*.46,color,Color("ffb477"))
+		return
+	for s: float in [-1.,1.]:
+		var bend := .31+.19*sin(seed_value*4.15+s*2.32)
+		_branch(q,right,color,length*(.66+.085*s*cos(seed_value)),a*.74+s*bend,radius*.73,depth-1,seed_value*1.39+4.74*s)
+
+func _plates(p: Vector3, s: float, scale: float, warm: bool) -> void:
+	var top := Color("df7041") if warm else Color("83b761")
+	var lip := Color("ffd78b") if warm else Color("d6df91")
+	var toward := Vector3(-s,0.,.19).normalized()
+	k.layer = 16
+	for j in 4:
+		var base := p+Y*j*.264*scale+toward*(1.25+.16*cos(4.8*j)-.166*j)
+		var hub := base+Vector3(0,0,.41*sin(p.z+j*4.))*scale
+		var radius := (.87+.14*sin(j*5.+p.z)-.056*j)*scale
+		var last := Vector3.ZERO
+		var prev := Vector3.ZERO
+		for i in 19:
+			var a := TAU*i/18.
+			var r := radius*(1.+.11*cos(5.*a+j)+.06*sin(7.*a))
+			var delta := Vector3(cos(a),.088+.064*sin(a*3.+j)+.12*s*cos(a),sin(a))*r
+			var edge := hub+delta
+			var inner := hub+delta*.91-Y*.037
+			if i:
+				k.tri_colors(hub,prev,inner,top.darkened(.61),top,top)
+				k.tri_colors(prev,last,edge,top,lip,lip)
+				k.tri_colors(prev,edge,inner,top,lip,top)
+				k.tri_colors(last,hub-Y*.31*scale,edge,top.darkened(.26),Color("192d3a"),top.darkened(.28))
+			last = edge
+			prev = inner
+	k.layer = 0
 
 func _wreck() -> void:
 	var base := Vector3(-10.02,-.14,-16.07)
@@ -297,7 +368,17 @@ func _reef() -> void:
 					var red := Color("d57f55").lerp(Color("f2af59"),.5+.5*cos(a))
 					k.tri_colors(b+v*.75,b+w*.75,tip+w,Color("29404a"),Color("464045"),red)
 					k.tri_colors(b+v*.75,tip+w,tip+v,Color("29404a"),red,red)
-					k.tri(tip+v,tip+w,tip-Y*.118,Color("7b4a45"))
+					k.tri_colors(tip+v,tip+w,tip-Y*.118,Color("ffca67"),Color("ffcc82"),Color("70252c"))
+	# Foreground colonies sit on separate outcrops. Preserve the blue channel
+	# between them, the distant wreck and the trajectories of the moving shoals.
+	var animals := rng.state
+	for s: float in [-1.,1.]:
+		for j in 3:
+			var p := Vector3(9.28*s,1.46+.68*sin(j*4.14+s),-1.86-3.4*j+.22*s)
+			_rock(p,1.49)
+			_plates(p-Y*.48,s,.97+.09*j,j!=1)
+			_fan(p+Y*.26,1.68+.52*sin(j*1.97+s),s*.43)
+	rng.state = animals
 	# The warm water over the fracture feeds chains of escaping bubbles.
 	for j in 14:
 		var s := -1. if j%2 else 1.

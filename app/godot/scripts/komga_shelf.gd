@@ -5,6 +5,7 @@ const FORMAT := ["", "EPUB", "PDF", "DIVINA"]
 const READING := ["", "IN_PROGRESS", "UNREAD", "READ"]
 const TABS := {"home":"Home", "all":"Books", "series":"Book series", "readlists":"Read lists", "collections":"Collections"}
 var inspecting := false
+var stars: RefCounted
 var awaiting_return := false
 var _opened_id := ""
 var _opened_server := ""
@@ -18,6 +19,7 @@ var menu: Node:
 
 func _init(host: RefCounted) -> void:
 	_owner = weakref(host)
+	stars = preload("res://scripts/komga_favorites.gd").new(host)
 
 func active() -> bool:
 	return browser.server.get("provider") == "komga"
@@ -52,6 +54,7 @@ func browse_group(item: Dictionary) -> void:
 	browser.browse()
 
 func fixed_order() -> bool:
+	if stars.listed(): return true
 	var parent := str(browser.query.get("parent_id",""))
 	return parent.begins_with("r-") or parent.begins_with("c-") or browser.query.get("mode") in ["ondeck","collections","readlists"]
 
@@ -75,7 +78,7 @@ func toggle_skip_details() -> void:
 
 func open(item: Dictionary) -> void:
 	if skip_details() and not inspecting and item.get("ready", false):
-		_read(item)
+		_read(item, stars.listed() and item.get("reading",{}).get("mode") == "book")
 		return
 	inspecting = false
 	browser._remember()
@@ -148,6 +151,7 @@ func info(item: Dictionary) -> Dictionary:
 	return {"card_detail":description,"subtitle":description,"ratio":ratio}
 
 func tile(card: MeshInstance3D, target: int, item: Dictionary, size: Vector2) -> void:
+	stars.star_button(stars.STAR_ROW+target-menu.ROW_BASE,item,Vector2(card.position.x,card.position.y)+size*0.5-Vector2(0.047,0.045),menu._list)
 	var lines: Array = browser.wrapped_lines(str(item.title),size.x - 0.028,17)
 	if lines.size() > 2: lines[1] = menu._fit_title(str(lines[1]) + "…","",size.x - 0.028,17)
 	var bottom := -size.y / 2
@@ -159,8 +163,34 @@ func tile(card: MeshInstance3D, target: int, item: Dictionary, size: Vector2) ->
 	menu._progress_on(card, data.ratio, Vector2(0,bottom + 0.096),size.x - 0.024)
 	menu._tips[target] = str(item.title) + "\n" + str(data.subtitle)
 
+func can_sample() -> bool:
+	return browser.view == "home" or (browser.view == "scenes" and browser.query.get("mode","all") in ["all","series","library"] and str(browser.query.get("parent_id","")).is_empty())
+
+func draw_header(top: float) -> void:
+	if browser.view not in ["home","scenes"]: return
+	menu._button(browser.ACTION+84,"",Vector2(0.43,top),Vector2(0.09,0.07),not browser.busy,"star_filled" if stars.listed() else "star")
+	menu._tips[browser.ACTION+84] = I18n.t("Favorites")
+	if can_sample():
+		menu._button(browser.ACTION+90,"",Vector2(0.31,top),Vector2(0.09,0.07),not browser.busy,"shuffle")
+		menu._lit(browser.query.get("sample",false))
+		menu._tips[browser.ACTION+90] = I18n.t("Random batch" if browser.query.get("sample",false) else "Random")
+	elif not browser.folder_path.is_empty():
+		stars.star_button(browser.ACTION+88,browser.folder_path.back(),Vector2(0.31,top))
+
+func sample() -> void:
+	if not can_sample() or browser.busy: return
+	var again: bool = browser.query.get("sample",false)
+	if not again: browser._remember()
+	if browser.view == "home": browser.query = {"mode":"all","q":""}
+	if not browser.query.has("mode"): browser.query.mode = "all"
+	browser.query.previous = browser.entries.map(func(item):return item.id) if again else []
+	browser.query.sample = true
+	browser.browse()
+
 func action(target: int) -> bool:
+	if stars.action(target): return true
 	match target - browser.ACTION:
+		90, 91: sample()
 		17:
 			if skip_details() and browser.view in ["home", "scenes"]:
 				inspecting = not inspecting
@@ -178,6 +208,9 @@ func action(target: int) -> bool:
 func draw_info() -> void:
 	var item: Dictionary = browser.detail
 	if item.is_empty(): return
+	stars.star_button(browser.ACTION+87,item,Vector2(0.43,0.62 if browser.focused() else 0.46))
+	if not str(item.get("series_id","")).is_empty():
+		menu._button(browser.ACTION+89,I18n.t("Open series"),Vector2(0.64,0.62 if browser.focused() else 0.46),Vector2(0.26,0.07),not browser.busy)
 	browser.gallery._picture(item, Vector2(-0.26,0.0), Vector2(0.40,0.60))
 	var lines: Array = browser.wrapped_lines(str(item.title),0.78,24)
 	var title: Label3D = menu._label("\n".join(lines.slice(0,3)), Vector3(0.01,0.30,0.007),24)

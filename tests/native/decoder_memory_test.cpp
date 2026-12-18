@@ -4,7 +4,7 @@
 
 int main() {
     using namespace quest;
-    // UND3H467: the line MPV printed when the MPEG-4 MediaCodec decoder held every input without a frame.
+    // the line MPV printed when the MPEG-4 MediaCodec decoder held every input without a frame.
     assert(hardware_decoder_abandoned("vd", "Attempting next decoding method after failure of mpeg4_mediacodec-mediacodec."));
     assert(!hardware_decoder_abandoned("vd", "Attempting next decoding method after failure of h264-vaapi."));
     assert(!hardware_decoder_abandoned("cplayer", "Attempting next decoding method after failure of mpeg4_mediacodec-mediacodec."));
@@ -13,6 +13,14 @@ int main() {
 
     assert(software_can_carry(1280, 720) && software_can_carry(1920, 1088) && software_can_carry(1080, 1920));
     assert(!software_can_carry(3840, 2160) && !software_can_carry(0, 0) && !software_can_carry(-1, 720));
+
+    // cloud AVI on Android 10 headsets.
+    const char* cloud = "http://127.0.0.1:41000/stream/1";
+    assert(remote_avi_in_software(cloud, 29, "avi", 640, 480) && remote_avi_in_software(cloud, 29, "avi", 1920, 1080));
+    assert(!remote_avi_in_software(cloud, 32, "avi", 640, 480));          // Quest, PICO 4 Ultra, Space Pro
+    assert(!remote_avi_in_software("/storage/a.avi", 29, "avi", 640, 480));  // Local files keep the memory below.
+    assert(!remote_avi_in_software(cloud, 29, "mov,mp4,m4a,3gp,3g2,mj2", 640, 480));
+    assert(!remote_avi_in_software(cloud, 29, "avi", 3840, 2160) && !remote_avi_in_software(cloud, 29, "avi", 0, 0));
 
     AbandonedHardware memory(2);
     assert(!memory.contains("/storage/a.avi"));

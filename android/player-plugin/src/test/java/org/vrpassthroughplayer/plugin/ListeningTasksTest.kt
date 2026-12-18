@@ -16,7 +16,7 @@ class ListeningTasksTest {
         assertEquals("",blocked(spec(false),front()))
         assertEquals("playback_priority",blocked(spec(false),front(network=false),"idle"))
         assertEquals("playback_priority",blocked(spec(false),front(network=false).put("buffering",true)))
-        assertEquals("privacy_locked",blocked(spec(false),front(network=false).put("protected_locked",true)))
+        assertEquals("",blocked(spec(false),front(network=false).put("protected_locked",true)))
     }
     @Test fun asrDelegationRequiresMatchingFilmLanguageTrackAndPlaylist() {
         val s=spec();val f=front(s.media).put("listening",true).put("language","ja").put("track",1).put("playlist",-1)
@@ -126,7 +126,7 @@ class ListeningTasksTest {
             assertEquals("Privacy downgrade removes persistent descriptors",0,rows().length())
             assertTrue(queue.enqueue(spec().copy(persist=false)))
             queue.command(JSONObject().put("operation","context").put("protected_locked",true))
-            assertEquals("Locked protected queue cannot expose session titles",0,rows().length())
+            assertEquals("A legacy favorites lock must not remove a session task",1,rows().length())
         }
     }
 }

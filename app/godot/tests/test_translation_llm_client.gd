@@ -137,10 +137,10 @@ func _initialize() -> void:
 	check(refused.text == "차" and refused.engine == Service.engine() + "~" and Service.log[0].result == "refused", "A refused line shows Bing's text and is marked as tried by this setup")
 	# Miscounted reply: halve, then give up after three
 	client.observe_sentences(cues(4, 50), "ja", "ko"); go(client)
-	answer(client, ok(["only one"]))
+	answer(client, plain("{\"lines\": [oops"))
 	check(client.jobs.size() == 2 and client.jobs[0].size() == 2 and client.current.is_empty() and int(client._cooldown.LLM) == 0, "A miscounted reply halves the batch")
-	go(client); answer(client, ok(["x"]))
-	go(client); answer(client, ok(["y", "z"]))
+	go(client); answer(client, plain("{\"lines\": [oops"))
+	go(client); answer(client, plain("{\"lines\": [oops"))
 	check(client.sent.back().stage == "bing" and int(client._cooldown.LLM) > Time.get_ticks_msec(), "Three miscounted replies in a row rest the model")
 	client.reset(true); client.enabled = true
 	# Wrong key: stop asking until the settings change
@@ -243,6 +243,33 @@ func _initialize() -> void:
 	Service.thinks = false
 	check(film.current.size() == Translator.Protocol.MAX_BATCH and film.jobs[0].size() == Llm.FILM_BATCH - Translator.Protocol.MAX_BATCH and film.sent.back().stage != "llm", "A failed long batch reaches Microsoft eight lines at a time")
 	film.close(); Service.apply({"film_model": ""})
+	# A batch the model answered only in part: the answers stay, each missed line goes alone as plain text.
+	var patchy := fresh(owner); patchy.use = "film"; patchy.priority = 0
+	patchy.observe_sentences(cues(30, 400), "ja", "ko"); go(patchy)
+	var patchy_batch: Array = patchy.current.duplicate()
+	var answered := []
+	for i in patchy_batch.size():
+		if i not in [2, 6]: answered.append({"id": str(i + 1), "text": "번역%d" % i})
+	patchy._llm_reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify({"choices": [{"finish_reason": "stop", "message": {"content": JSON.stringify({"lines": answered})}}],
+		"usage": {"prompt_tokens": 900, "completion_tokens": 300}}).to_utf8_buffer())
+	check(patchy.cache.size() == Llm.FILM_BATCH - 2 and str(patchy.cache[patchy_batch[0].key].engine) == Service.engine("film") and not patchy.cache.has(patchy_batch[2].key), "The lines it answered are kept as the model's")
+	check(patchy.jobs[0] == [patchy_batch[2]] and patchy.jobs[1] == [patchy_batch[6]], "Each missed line waits alone at the front")
+	var partial_row: Dictionary = Service.log[0]
+	check(partial_row.result == "partial" and partial_row.problem == "missing" and partial_row.missing == 2 and partial_row.lines == Llm.FILM_BATCH - 2, "The log says two lines were missed")
+	check(not Service.text_kept() or "번역0" in str(partial_row.reply), "What the model wrote is kept beside the lines")
+	go(patchy)
+	var lone: Dictionary = JSON.parse_string(patchy.sent.back().body)
+	check(patchy.sent.back().stage == "llm" and lone.messages[1].content == str(patchy_batch[2].text) and "translation only" in lone.messages[0].content, "A missed line is asked on its own, without JSON")
+	patchy._llm_reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), plain("빠진 줄"))
+	check(str(patchy.cache[patchy_batch[2].key].text) == "빠진 줄" and not patchy._alone.has(patchy_batch[2].key), "Its answer joins the others")
+	# Nothing usable at all: the batch is still halved, and the log says why.
+	go(patchy); patchy._llm_reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), plain("翻訳します"))
+	go(patchy)
+	var whole_batch: int = patchy.current.size()
+	patchy._llm_reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), plain("{\"lines\": oops"))
+	check(whole_batch > 1 and patchy.current.is_empty() and patchy.jobs[0].size() == whole_batch / 2 and Service.log[0].result == "format" and Service.log[0].problem == "not_json", "Broken JSON still halves the batch and is named")
+	check(Service.log[0].service == "" and Service.log[0].chain == Service.label("film"), "The failed row keeps the service it asked")
+	patchy.close()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Service.stats_path))
 	client.close(); other.close(); third.close(); owner.free()
 	print("Translation LLM client: %d checks, %d failures" % [checks, failures.size()])

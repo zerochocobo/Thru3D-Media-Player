@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** In-process account workflows, independent of Android windows and the Godot render loop.
  * A snapshot survives focus loss; cancelled sessions cannot commit late authentication results. */
 internal class AccountManager(private val host: () -> Activity?) {
+    private val hidden = CloudLibrary.hiddenSessions
     private val ids = AtomicInteger()
     private val connectSerials = AtomicInteger()
     private val worker = Executors.newFixedThreadPool(2) { Thread(it, "PlayerAccount") }
@@ -46,6 +47,8 @@ internal class AccountManager(private val host: () -> Activity?) {
         var answer: Cloud115Auth.Answer? = null
         var retry = "password"
         var result = JSONObject()
+        lateinit var privateAccess: Hidden115Sessions.Access
+        var privateFolder = "/"
         var auth: Cloud115Auth? = null
         var thunder: ThunderAuth? = null
         @Volatile var http: MediaServerHttp? = null
@@ -87,7 +90,8 @@ internal class AccountManager(private val host: () -> Activity?) {
                 val all = CloudLibrary.accounts()
                 val old = (0 until all.length()).map(all::getJSONObject).find { it.getString("id") == accountId }
                 require(accountId.isEmpty() || old?.optString("provider") == provider)
-                s.set("name", old?.getString("name") ?: CloudDrive.providerName(provider))
+                s.set("name", old?.getString("name") ?: if (CloudDrive.direct115(provider))
+                    data.optString("name", CloudDrive.providerName(provider)) else CloudDrive.providerName(provider))
                 s.auth = if (provider == CloudDrive.P115) Cloud115Auth() else null
                 s.thunder = if (provider == CloudDrive.THUNDER) ThunderAuth() else null
                 if (provider == CloudDrive.WEBDAV) {
@@ -154,6 +158,7 @@ internal class AccountManager(private val host: () -> Activity?) {
     fun input(id: Int, field: String, action: String, text: String) {
         val s = session?.takeIf { it.id == id } ?: return
         if (action == "paste") {
+            if (s.state.startsWith("hidden")) return
             val activity = host() ?: return
             synchronized(s) {
                 if (s.cancelled || s.busy || field !in s.inputs) return
@@ -179,6 +184,8 @@ internal class AccountManager(private val host: () -> Activity?) {
         synchronized(s) {
             if (s.cancelled || s.busy || text.length > 4096) return
             val input = s.inputs[field] ?: return
+            if (s.state == "hidden_key" && (field != "password" || action !in setOf("append", "backspace", "clear") ||
+                    action == "append" && (text.length != 1 || text[0] !in '0'..'9' || input.length >= 6))) return
             if (field == "port" && action == "append" && text.any { it !in '0'..'9' }) return
             when (action) {
                 "append" -> input.append(text)
@@ -217,6 +224,73 @@ internal class AccountManager(private val host: () -> Activity?) {
         val s = session?.takeIf { it.id == id && !it.cancelled } ?: return
         if (raw.length > 4096) return
         val data = runCatching { if (raw.isEmpty()) JSONObject() else JSONObject(raw) }.getOrNull() ?: return
+        if (action.startsWith("hidden_")) {
+            if (s.kind != "cloud" || s.provider != CloudDrive.CLIENT115 || s.accountId.isEmpty()) return
+            val op = if (action == "hidden_key") {
+                val mount = CloudLibrary.client115Mount(s.accountId) ?: return
+                synchronized(s) {
+                    if (s.busy || s.cancelled || s.state != "form") return
+                    s.inputs.getValue("password").clear()
+                    s.privateFolder = data.optString("path", "/")
+                    val saved = hidden.current(s.accountId, mount)
+                    s.privateAccess = saved ?: Hidden115Sessions.Access(s.accountId, mount, UUID.randomUUID().toString())
+                    s.error = ""; s.revision++
+                    if (saved == null) { s.state = "hidden_key"; return }
+                    if (saved.locking) {
+                        s.state = "hidden_lock"; s.error = "Could not confirm hidden mode. Try again."
+                        return
+                    }
+                    s.state = "hidden115"
+                }
+                "resume"
+            } else action.removePrefix("hidden_")
+            if (op == "close") {
+                synchronized(s) {
+                    if (s.busy || s.state !in setOf("hidden115", "hidden_lock")) return
+                    // Remove names before waiting for the network. The UI may retry
+                    // a failed close, but cannot continue browsing in this state.
+                    hidden.locking(s.privateAccess)
+                    s.state = "hidden_lock"; s.result = JSONObject(); s.revision++
+                }
+                task(s) {
+                    try {
+                        lockHidden(s.privateAccess)
+                        commit(s) { s.state = "hidden_closed" }
+                    } catch (_: Exception) {
+                        if (!s.cancelled) commit(s) { s.error = "Could not confirm hidden mode. Try again." }
+                    }
+                }
+                return
+            }
+            if (op !in setOf("unlock", "resume", "pick", "parent", "prev", "next")) return
+            if (s.state != (if (op == "unlock") "hidden_key" else "hidden115")) return
+            task(s) {
+                val secret = synchronized(s) {
+                    val value = s.value("password")
+                    s.inputs.getValue("password").clear()
+                    value
+                }
+                var approved = false
+                try {
+                    val item = if (op == "unlock") s.privateFolder else data.optString("id")
+                    val result = CloudLibrary.hidden115(s.privateAccess, op, secret, item)
+                    commit(s) {
+                        s.result = result
+                        if (op == "unlock") { hidden.opened(s.privateAccess); approved = true }
+                        s.state = if (result.has("uri")) "hidden_play" else "hidden115"
+                    }
+                } catch (e: Exception) {
+                    if (!s.cancelled) commit(s) {
+                        s.error = if (op == "unlock") "Could not unlock. Check your 115 security key." else "Could not open this item."
+                    }
+                } finally {
+                    // A cancelled password prompt must not grant access after it disappears.
+                    if (op == "unlock" && s.cancelled && !approved) closeHidden(s.privateAccess)
+                }
+            }
+            return
+        }
+        if (s.state.startsWith("hidden")) return
         if (action == "scheme") {
             synchronized(s) {
                 if (s.busy || s.kind != "server" || s.state != "form") return
@@ -224,9 +298,9 @@ internal class AccountManager(private val host: () -> Activity?) {
             }
             return
         }
-        if (action == "web") {
+        if (action == "web" || action == "web_sms" && s.provider == CloudDrive.CLIENT115) {
             synchronized(s) {
-                if (s.busy || s.kind != "cloud" || (s.provider != CloudDrive.P115 && s.provider != CloudDrive.GUANGYA &&
+                if (s.busy || s.kind != "cloud" || (!CloudDrive.cookie115(s.provider) && s.provider != CloudDrive.GUANGYA &&
                     s.provider != CloudDrive.PIKPAK && !CloudDrive.isWebSession(s.provider) && !OpenListAuth.supported(s.provider))) return
                 s.error = ""; s.errorCode = ""; s.state = "web"; s.revision++
                 if (s.web == null) {
@@ -263,7 +337,7 @@ internal class AccountManager(private val host: () -> Activity?) {
                         }
                     })
                     else if (OpenListAuth.supported(s.provider)) CloudWebLogin(host, s.provider, authorized)
-                        else InAppWebLogin(host, s.provider, { cookie -> task(s) { connect(s, cookie) } }, authorized)
+                        else InAppWebLogin(host, s.provider, { cookie -> task(s) { connect(s, cookie) } }, authorized, sms115 = action == "web_sms")
                 }
                 s.web!!.open()
             }
@@ -340,7 +414,7 @@ internal class AccountManager(private val host: () -> Activity?) {
     }
 
     private fun connect(s: Session, cookie: String) {
-        CloudLibrary.connect(s.provider, s.value("name").ifBlank { if (s.provider == CloudDrive.P115) "115" else CloudDrive.PROVIDERS.getValue(s.provider) }, cookie,
+        CloudLibrary.connect(s.provider, s.value("name").ifBlank { if (s.provider == CloudDrive.P115) "115" else CloudDrive.providerName(s.provider) }, cookie,
             s.accountId.ifEmpty { null }, { block -> commit(s, block) })
         commit(s) { s.state = "done"; s.inputs.values.forEach { it.clear() }; s.challenge = null }
         s.web?.close()
@@ -559,14 +633,40 @@ internal class AccountManager(private val host: () -> Activity?) {
             s.web?.action(action, x, y, text)
         }
     }
-    fun pause(paused: Boolean) { session?.web?.pause(paused) }
+    fun hiddenActive(account: String): Boolean {
+        val mount = CloudLibrary.client115Mount(account) ?: return false
+        return !closed && hidden.current(account, mount) != null
+    }
+    private fun lockHidden(access: Hidden115Sessions.Access) {
+        CloudLibrary.hidden115(access, "close")
+        hidden.locked(access)
+    }
+    private fun closeHidden(access: Hidden115Sessions.Access, done: () -> Unit = {}) {
+        Thread({ try { runCatching { lockHidden(access) } } finally { done() } }, "Close115Hidden")
+            .apply { isDaemon = true; start() }
+    }
+    fun pause(paused: Boolean) {
+        val s = session ?: return
+        if (paused && s.state == "hidden_key") cancel(s.id) else s.web?.pause(paused)
+    }
     @Synchronized fun cancel(id: Int) {
         val s = session?.takeIf { it.id == id } ?: return
         s.cancelSession { s.inputs.values.forEach { it.clear() }; s.challenge = null; s.result = JSONObject() }
+        if (s.state == "hidden_lock" && !closed) closeHidden(s.privateAccess)
         s.plexServers = emptyList(); s.plexPin = null; s.plexToken = null
         s.auth?.close(); s.thunder?.close(); s.http?.close(); s.discovery?.close(); s.web?.close(); s.plex?.close()
         session = null
     }
-    @Synchronized fun close() { closed = true; cancel(session?.id ?: 0); worker.shutdownNow() }
+    @Synchronized fun close(done: () -> Unit = {}) {
+        closed = true
+        cancel(session?.id ?: 0)
+        worker.shutdownNow()
+        val active = hidden.drain()
+        if (active.isEmpty()) { done(); return }
+        val remaining = AtomicInteger(active.size)
+        active.forEach { access ->
+            closeHidden(access) { if (remaining.decrementAndGet() == 0) done() }
+        }
+    }
     private fun providerName(provider: String) = mapOf("komga" to "Komga", "stash" to "Stash", "emby" to "Emby", "jellyfin" to "Jellyfin", "fnos" to "FN Media", "xbvr" to "XBVR", "plex" to "Plex")[provider] ?: provider
 }

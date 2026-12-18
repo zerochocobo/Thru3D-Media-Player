@@ -12,25 +12,34 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Observes keys, gamepads and mice as they reach the activity window, before Godot or the
- *  system fallback (volume) sees them; never consumes an event. Evidence is codes and device
+ *  system fallback (volume) sees them. Only the gamepad assigned to a PC can consume events.
+ *  Evidence is codes and device
  *  classes only: printing keys are withheld and external device names are never recorded. */
 internal class ExternalInputProbe private constructor(
-    private val inner: Window.Callback, private val emit: (String) -> Unit) : Window.Callback by inner {
+    private val inner: Window.Callback, private val gamepad: PcGamepad, private val emit: (String) -> Unit) : Window.Callback by inner {
     private val axes = HashMap<String, Int>()
     private val hovered = HashMap<Int, Long>()
     private val positions = HashMap<Int, Pair<Float, Float>>()
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (gamepad.capture(event)) return true
         if (event.repeatCount == 0) runCatching { emit(key(event).toString()) }
         return inner.dispatchKeyEvent(event)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (gamepad.capture(event)) return true
         runCatching { motion(event) }
         return inner.dispatchGenericMotionEvent(event)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) gamepad.reset()
+        inner.onWindowFocusChanged(hasFocus)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (gamepad.ownsDevice(event.deviceId)) return true
         runCatching { if (event.isFromSource(InputDevice.SOURCE_MOUSE)) mouse(event) }
         return inner.dispatchTouchEvent(event)
     }
@@ -150,19 +159,25 @@ internal class ExternalInputProbe private constructor(
             return record
         }
 
-        fun install(activity: Activity, emit: (String) -> Unit) = activity.runOnUiThread {
+        fun install(activity: Activity, gamepad: PcGamepad, emit: (String) -> Unit) = activity.runOnUiThread {
             val window = activity.window ?: return@runOnUiThread
             val current = window.callback ?: return@runOnUiThread
             if (current is ExternalInputProbe) return@runOnUiThread
-            window.callback = ExternalInputProbe(current, emit)
+            window.callback = ExternalInputProbe(current, gamepad, emit)
             val input = activity.getSystemService(InputManager::class.java) ?: return@runOnUiThread
-            for (id in input.inputDeviceIds) input.getInputDevice(id)?.let { runCatching { emit(device(it, "present").toString()) } }
+            fun note(id: Int, action: String) {
+                val pad = input.getInputDevice(id) ?: return
+                gamepad.device(id,PcGamepad.eligible(pad.isExternal,pad.isVirtual,pad.sources))
+                runCatching { emit(device(pad,action).toString()) }
+            }
+            for (id in input.inputDeviceIds) note(id,"present")
             val watch = object : InputManager.InputDeviceListener {
-                override fun onInputDeviceAdded(id: Int) { input.getInputDevice(id)?.let { runCatching { emit(device(it, "added").toString()) } } }
+                override fun onInputDeviceAdded(id: Int) = note(id,"added")
                 override fun onInputDeviceRemoved(id: Int) {
+                    gamepad.device(id,false)
                     runCatching { emit(JSONObject().put("kind", "device").put("layer", "android").put("event", "removed").put("device", id).toString()) }
                 }
-                override fun onInputDeviceChanged(id: Int) { input.getInputDevice(id)?.let { runCatching { emit(device(it, "changed").toString()) } } }
+                override fun onInputDeviceChanged(id: Int) = note(id,"changed")
             }
             input.registerInputDeviceListener(watch, Handler(Looper.getMainLooper()))
             listener = watch

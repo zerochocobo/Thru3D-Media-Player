@@ -8,7 +8,7 @@ import java.util.Locale
 
 /**
  * What cast senders did this session, for the diagnostic log. Kept apart from logcat, whose ring buffer
- * had already dropped the whole attempt in a "connected but no picture" report (6B98PEKM).
+ * had already dropped the whole attempt in a "connected but no picture" report.
  *
  * Senders are numbered instead of named. Never pass a media address, title, PIN, key or device name.
  */

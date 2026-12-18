@@ -11,10 +11,25 @@ internal fun mediaQuery(values: Map<String, Any>): String = values.entries.joinT
     URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value.toString(), "UTF-8")
 }
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+/** An optional list inside an item: an entry that is not an object is left out instead of costing the whole item. */
+internal fun JSONArray?.records(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+/** Android's optString reads a JSON null as the word "null". */
+private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
 
 /** User-scoped Emby/Jellyfin APIs mapped to the common VR browsing contract. */
 internal class EmbyClient(private val account: MediaServerAccount, private val http: MediaServerHttp) : MediaLibraryClient {
     private fun user() = mediaId(account.userId)
+    /** An item id from the server as the app carries it. Only Emby's is wrapped: servers made to look like one are
+     * the ones seen with other ids. [rawId] and [pathId] give a query value and a path segment back. */
+    private fun appId(raw: String) = if (account.provider == "emby") MediaLibraryUri.wrapItemId(raw) else mediaId(raw)
+    private fun appId(data: JSONObject): String {
+        val id = data.opt("Id")
+        if (id !is String && id !is Number) throw org.json.JSONException("Id")
+        return appId(id.toString())
+    }
+    private fun appIdOrNull(raw: String) = if (raw.isBlank()) null else runCatching { appId(raw) }.getOrNull()
+    private fun rawId(id: String) = if (account.provider == "emby") MediaLibraryUri.serverItemId(id) else mediaId(id)
+    private fun pathId(id: String) = URLEncoder.encode(rawId(id), "UTF-8").replace("+", "%20")
     private fun get(path: String, args: Map<String, Any> = emptyMap(), body: JSONObject? = null,
         method: String = if (body == null) "GET" else "POST", form: String? = null,
         errorDetail: Boolean = false): JSONObject {
@@ -127,7 +142,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         for (library in libraries.take(12)) {
             val items = try {
                 val raw = String(http.bytes(account.endpoint("Users/${user()}/Items/Latest?" + mediaQuery(linkedMapOf(
-                    "ParentId" to library.getString("id"), "Limit" to 16, "GroupItems" to true, "EnableUserData" to true,
+                    "ParentId" to rawId(library.getString("id")), "Limit" to 16, "GroupItems" to true, "EnableUserData" to true,
                     "Fields" to "MediaSources,MediaStreams,PrimaryImageAspectRatio,Overview,ProductionYear",
                     "EnableImageTypes" to "Primary,Backdrop,Thumb", "ImageTypeLimit" to 1))), 4 * 1024 * 1024), Charsets.UTF_8)
                 // fnOS lists library folders among a library's newest items; they are not titles.
@@ -149,10 +164,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val page = request.getInt("page")
         mediaRequire(page in 1..4000, "Invalid server request")
         val first = (page - 1) * 25 + 1
-        val path = "Shows/$series/Episodes"
+        val path = "Shows/${pathId(series)}/Episodes"
         fun read(offset: Int, limit: Int, minimum: Int? = null): JSONObject {
             val args = linkedMapOf<String, Any>(
-                "UserId" to user(), "SeasonId" to season, "StartIndex" to offset, "Limit" to limit,
+                "UserId" to user(), "SeasonId" to rawId(season), "StartIndex" to offset, "Limit" to limit,
                 "EnableTotalRecordCount" to true, "EnableImages" to false, "EnableUserData" to (limit > 1))
             if (minimum != null) args["MinIndexNumber"] = minimum
             val result = get(path, args)
@@ -180,10 +195,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         for (raw in rows) {
             val number = raw.optInt("IndexNumber")
             if (number !in first..minOf(first + 24, last) || raw.optString("Type") != "Episode" ||
-                raw.optString("SeasonId", season) != season || raw.optString("SeriesId", series) != series ||
+                raw.optString("SeasonId", rawId(season)) != rawId(season) || raw.optString("SeriesId", rawId(series)) != rawId(series) ||
                 raw.optBoolean("IsMissing") || raw.optBoolean("IsVirtualItem") || raw.optString("LocationType") == "Virtual") continue
-            val id = raw.optString("Id")
-            if (!MediaLibraryUri.validItemId(id) || !seen.add(number)) continue
+            val id = appIdOrNull(raw.optString("Id"))
+            if (id == null || !seen.add(number)) continue
             val progress = raw.optJSONObject("UserData")
             entries.put(JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
                 .put("kind", "video").put("type", "Episode").put("episode_number", number)
@@ -236,7 +251,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             args["GroupItemsIntoCollections"] = false
         }
         val parent = if (request.optBoolean("all_libraries")) "" else request.optString("parent_id").ifBlank { request.optString("library_id") }
-        if (parent.isNotBlank()) args["ParentId"] = mediaId(parent)
+        if (parent.isNotBlank()) args["ParentId"] = rawId(parent)
         val q = request.optString("q").take(200)
         if (q.isNotBlank()) args["SearchTerm"] = q
         if (request.has("watched")) args["IsPlayed"] = request.getBoolean("watched")
@@ -266,13 +281,31 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             mediaRequire(missing in setOf("genres", "tags"), "Server query unsupported")
             return unclassified(args, missing, page)
         }
-        val result = get("Users/${user()}/Items", args)
+        val (result, lean) = listing(args)
         return result.getJSONArray("Items").mediaPage(result.getInt("TotalRecordCount"), page, "Id", ::summary)
+            .apply { if (lean) put("lean", true) }
+    }
+    /** a NAS gave no byte within 15 seconds for a folder it lists by reading the disk; the sources and
+     * streams asked for make it open every file. After a timeout a folder is asked once more for names alone, and
+     * so are its later pages. An item's own page still asks for everything. */
+    private fun listing(args: Map<String, Any>): Pair<JSONObject, Boolean> {
+        val path = "Users/${user()}/Items"
+        if (args["Recursive"] != false) return get(path, args) to false
+        val folder = "${account.id}/${args["ParentId"]}"
+        if (folder !in slowFolders) try { return get(path, args) to false } catch (error: Exception) {
+            val timeout = error is java.net.SocketTimeoutException ||
+                (error as? MediaServerFailure)?.transportError == "SocketTimeoutException"
+            if (!timeout) throw error
+        }
+        val result = get(path, args + ("Fields" to "Path,ParentId"))
+        if (slowFolders.size >= 256) slowFolders.clear()
+        slowFolders.add(folder)
+        return result to true
     }
     private fun fnosChildren(request: JSONObject, page: Int): JSONObject {
-        val parent = mediaId(request.getString("parent_id"))
+        val parent = rawId(request.getString("parent_id"))
         val seasons = request.getString("parent_type") == "Series"
-        val series = if (seasons) parent else mediaId(request.getString("series_id"))
+        val series = if (seasons) parent else rawId(request.getString("series_id"))
         val args = linkedMapOf<String, Any>("UserId" to user())
         val start = (page - 1) * 48
         if (!seasons) {
@@ -294,7 +327,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
     }
     override fun folderArtwork(id: String): JSONObject {
-        val result = get("Users/${user()}/Items", mapOf("ParentId" to mediaId(id), "Recursive" to false,
+        val result = get("Users/${user()}/Items", mapOf("ParentId" to rawId(id), "Recursive" to false,
             "Limit" to 2, "EnableTotalRecordCount" to true, "EnableImages" to true))
         val items = result.getJSONArray("Items").objects()
         val images = JSONObject()
@@ -332,7 +365,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val kind = request.optString("kind")
         if (kind == "tags" && account.provider == "jellyfin") {
             val args = linkedMapOf<String, Any>("UserId" to user(), "IncludeItemTypes" to "Movie,Episode,Video")
-            request.optString("library_id").takeIf { it.isNotBlank() }?.let { args["ParentId"] = mediaId(it) }
+            request.optString("library_id").takeIf { it.isNotBlank() }?.let { args["ParentId"] = rawId(it) }
             val tags = get("Items/Filters2", args).optJSONArray("Tags") ?: throw MediaServerFailure("Invalid server response")
             val q = request.optString("q").take(200)
             val names = (0 until tags.length()).map { tags.getString(it).take(256) }.filter { it.isNotBlank() }
@@ -349,7 +382,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             "IncludeItemTypes" to "Movie,Episode,Video", "StartIndex" to (page - 1) * 48, "Limit" to 48,
             "SortBy" to "SortName", "SortOrder" to "Ascending", "Fields" to "ItemCounts")
         val parent = request.optString("library_id")
-        if (parent.isNotBlank()) args["ParentId"] = mediaId(parent)
+        if (parent.isNotBlank()) args["ParentId"] = rawId(parent)
         val q = request.optString("q").take(200)
         if (q.isNotBlank()) args["SearchTerm"] = q
         val result = get(path, args)
@@ -362,73 +395,72 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     }
     override fun favorite(request: JSONObject): JSONObject {
         val id = mediaId(request.getString("scene_id")); val selected = request.getBoolean("favorite")
-        val data = get("Users/${user()}/FavoriteItems/$id", method = if (selected) "POST" else "DELETE")
+        val data = get("Users/${user()}/FavoriteItems/${pathId(id)}", method = if (selected) "POST" else "DELETE")
         return JSONObject().put("scene_id", id).put("favorite", data.optBoolean("IsFavorite", selected))
     }
-    private fun item(id: String) = get("Users/${user()}/Items/${mediaId(id)}")
+    private fun item(id: String) = get("Users/${user()}/Items/${pathId(id)}")
     private fun facets(data: JSONObject, objects: String, strings: String, nameIdentity: Boolean): JSONArray {
-        val nodes = (data.optJSONArray(objects) ?: JSONArray()).objects().take(100).mapNotNull {
-            val name = it.optString("Name").take(256)
-            val id = if (nameIdentity) name else it.optString("Id")
+        val nodes = data.optJSONArray(objects).records().take(100).mapNotNull {
+            val name = it.text("Name").take(256)
+            val id = if (nameIdentity) name else it.text("Id")
             if (name.isBlank() || id.isBlank()) null else JSONObject().put("id", id).put("name", name).apply {
                 if (objects == "People") {
-                    put("role", it.optString("Role").take(150)); put("type", it.optString("Type"))
+                    put("role", it.text("Role").take(150)); put("type", it.text("Type"))
                     // fnOS tags every person "Person" and answers 404 for the picture: the name's initial shows instead.
-                    val portrait = it.optString("PrimaryImageTag")
-                    if (portrait.isNotBlank() && !(account.provider == "fnos" && portrait == "Person")) put("cover_image", imageNode(id, "Primary", 0, portrait))
+                    val portrait = it.text("PrimaryImageTag"); val person = appIdOrNull(id)
+                    if (person != null && portrait.isNotBlank() && !(account.provider == "fnos" && portrait == "Person")) put("cover_image", imageNode(person, "Primary", 0, portrait))
                     put("has_cover", has("cover_image"))
                 }
             }
         }
         if (nodes.isNotEmpty()) return JSONArray(nodes)
         val values = data.optJSONArray(strings) ?: JSONArray()
-        return JSONArray((0 until minOf(100, values.length())).map { values.getString(it).take(256) }
+        return JSONArray((0 until minOf(100, values.length())).mapNotNull { (values.opt(it) as? String)?.take(256) }
             .filter { it.isNotBlank() }.map { JSONObject().put("id", it).put("name", it) })
     }
     private fun summary(data: JSONObject): JSONObject {
-        val id = mediaId(data.getString("Id"))
+        val id = appId(data)
         val sources = data.optJSONArray("MediaSources") ?: JSONArray()
         val source = directSource(sources) ?: JSONObject()
-        val video = (source.optJSONArray("MediaStreams") ?: data.optJSONArray("MediaStreams") ?: JSONArray()).objects().firstOrNull { it.optString("Type") == "Video" }
+        val video = (source.optJSONArray("MediaStreams") ?: data.optJSONArray("MediaStreams")).records().firstOrNull { it.optString("Type") == "Video" }
+        val file = basename(source.text("Path").ifBlank { data.text("Path").ifBlank { data.text("FileName") } })
         val container = data.optBoolean("IsFolder") || data.optString("Type") in setOf("CollectionFolder", "Folder", "PhotoAlbum", "Series", "Season", "BoxSet", "Playlist")
         val photo = !container && (data.optString("MediaType").equals("Photo", true) || data.optString("Type").equals("Photo", true))
         val userData = data.optJSONObject("UserData") ?: JSONObject()
         val result = JSONObject().put("id", id).put("kind", if (container) "container" else if (photo) "image" else "video").put("container", container)
-            .put("title", data.optString("Name", "Video").take(256)).put("duration_ms", data.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
-            .put("basename", basename(source.optString("Path").ifBlank { data.optString("Path").ifBlank { data.optString("FileName") } }))
+            .put("title", data.text("Name").ifBlank { file }.ifBlank { "Video" }.take(256)).put("duration_ms", data.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
+            .put("basename", file)
             .put("width", if (photo) data.optInt("Width") else video?.optInt("Width") ?: 0)
             .put("height", if (photo) data.optInt("Height") else video?.optInt("Height") ?: 0)
-            .put("description", data.optString("Overview").take(2000)).put("rating", (data.optDouble("CommunityRating", 0.0) * 10).toInt())
+            .put("description", data.text("Overview").take(2000)).put("rating", (data.optDouble("CommunityRating", 0.0) * 10).toInt())
             .put("year", data.optInt("ProductionYear")).put("type", data.optString("Type"))
-            .put("collection_type", data.optString("CollectionType"))
+            .put("collection_type", data.text("CollectionType"))
             .put("part_count", data.optInt("PartCount", 1).coerceAtLeast(1))
-            .put("video_3d_format", source.optString("Video3DFormat").ifBlank { data.optString("Video3DFormat") })
+            .put("video_3d_format", source.text("Video3DFormat").ifBlank { data.text("Video3DFormat") })
             .put("child_count", data.optInt("ChildCount", -1)).put("favorite", userData.optBoolean("IsFavorite"))
             .put("watched", userData.optBoolean("Played")).put("position_ms", userData.optLong("PlaybackPositionTicks").coerceAtLeast(0) / 10000)
             .put("genres", facets(data, "GenreItems", "Genres", true)).put("tags", facets(data, "TagItems", "Tags", true))
             .put("performers", facets(data, "People", "", false)).put("studios", facets(data, "Studios", "", false))
         val tags = data.optJSONObject("ImageTags") ?: JSONObject()
         for ((input, output) in mapOf("ParentId" to "parent_id", "SeasonId" to "season_id", "SeriesId" to "series_id")) {
-            data.optString(input).takeIf { it.isNotBlank() }?.let { raw ->
-                runCatching { mediaId(raw) }.getOrNull()?.let { result.put(output, it) }
-            }
+            appIdOrNull(data.text(input))?.let { result.put(output, it) }
         }
-        if (data.optString("SeriesName").isNotBlank()) result.put("series_title", data.optString("SeriesName").take(256))
+        if (data.text("SeriesName").isNotBlank()) result.put("series_title", data.text("SeriesName").take(256))
         if (account.provider == "emby" && data.optString("Type") == "Episode" && data.optInt("ParentIndexNumber", -1) != 0) {
             val number = data.optInt("IndexNumber")
             if (number in 1..99999) result.put("episode_number", number)
         }
         val variants = JSONObject()
         for (type in listOf("Primary", "Thumb", "Backdrop")) {
-            val tag = if (type == "Backdrop") data.optJSONArray("BackdropImageTags")?.optString(0).orEmpty() else tags.optString(type)
+            val tag = if (type == "Backdrop") data.optJSONArray("BackdropImageTags")?.optString(0).orEmpty() else tags.text(type)
             if (tag.isNotBlank()) variants.put(type, imageNode(id, type, 0, tag))
         }
         // Emby can assign a folder another item's primary image instead of ImageTags.Primary.
         // Follow the server's explicit reference, including for multi-video folders.
-        val primaryTag = data.optString("PrimaryImageTag")
+        val primaryTag = data.text("PrimaryImageTag")
         if (!variants.has("Primary") && primaryTag.isNotBlank()) {
-            val primaryId = data.optString("PrimaryImageItemId").ifBlank { id }
-            runCatching { mediaId(primaryId) }.getOrNull()?.let {
+            val primaryId = data.text("PrimaryImageItemId")
+            (if (primaryId.isBlank()) id else appIdOrNull(primaryId))?.let {
                 variants.put("Primary", imageNode(it, "Primary", 0, primaryTag))
             }
         }
@@ -456,9 +488,19 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             .put("images", artwork).put("backdrops", backdrops(data, artwork))
             .put("preview_backdrops", JSONArray(artwork.objects().filter { it.optString("image_type") == "Backdrop" }))
         var hasAdditionalParts = false
-        if (account.provider != "fnos" && (result.optInt("part_count") > 1 || partMarker.containsMatchIn(result.optString("basename")))) {
-            val additional = additionalParts(id)
-            hasAdditionalParts = additional.any { it.getString("Id") != id }
+        var partsUnknown = false
+        val additional = if (account.provider != "fnos" && (result.optInt("part_count") > 1 || partMarker.containsMatchIn(result.optString("basename")))) {
+            try { additionalParts(id).onEach { appId(it) } } catch (error: Exception) {
+                // Asked only because of a name such as "part1": a server that cannot answer (one made to look like
+                // Emby may not have the request at all) still opens the item itself. When the server counts several
+                // parts, opening one of them silently would hide the rest.
+                if (result.optInt("part_count") > 1 || (error as? MediaServerFailure)?.code == "Request cancelled") throw error
+                partsUnknown = true
+                null
+            }
+        } else null
+        if (additional != null) {
+            hasAdditionalParts = additional.any { it.getString("Id") != rawId(id) }
             val parts = (listOf(data) + additional).distinctBy { it.getString("Id") }.map { raw ->
                 playableDetail(raw).apply {
                     val thumb = raw.optJSONObject("ImageTags")?.optString("Thumb").orEmpty()
@@ -481,7 +523,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }
         if (account.provider == "emby" && data.opt("CanDelete") == true && result.optString("kind") == "video") {
             try {
-                val plan = deletePlan(id, data, hasAdditionalParts)
+                // Deleting one file of an unknown set is never offered.
+                val plan = if (partsUnknown) null else deletePlan(id, data, hasAdditionalParts)
                 if (plan != null) result.put("delete_plan", JSONObject().put("token", plan.first).put("filename", plan.second))
             } catch (error: MediaServerFailure) {
                 if (error.code == "Request cancelled") throw error
@@ -493,12 +536,13 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return result.put("actors", JSONArray(result.getJSONArray("performers").objects().filter { it.optString("type") in setOf("", "Actor", "GuestStar") }))
     }
     private fun additionalParts(id: String): List<JSONObject> {
-        val parts = get("Videos/${mediaId(id)}/AdditionalParts", mapOf("UserId" to user(),
+        val parts = get("Videos/${pathId(id)}/AdditionalParts", mapOf("UserId" to user(),
             "Fields" to "MediaSources,MediaStreams,Path,Chapters", "EnableImages" to true)).getJSONArray("Items").objects()
         mediaRequire(parts.size <= 128, "Server response too large")
         return parts
     }
 
+    /** A wrapped id never equals the server's, so an item named in such a way is never offered for deletion. */
     private fun deletePlan(id: String, data: JSONObject, hasAdditionalParts: Boolean? = null): Pair<String, String>? {
         if (account.provider != "emby" || data.optString("Id") != id || data.opt("CanDelete") != true ||
             data.optBoolean("IsFolder") || data.optString("Type") !in setOf("Movie", "Episode", "Video") ||
@@ -551,17 +595,17 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         if (sources.length() <= 1) return result
         mediaRequire(sources.length() <= 128, "Server response too large")
         val defaultId = directSource(sources)?.optString("Id").orEmpty()
-        val versions = sources.objects().filter { it.optString("Id").isNotBlank() }.distinctBy { it.getString("Id") }.mapIndexed { index, source ->
+        val versions = sources.records().filter { it.text("Id").isNotBlank() && it.text("Id").length <= MediaLibraryUri.SOURCE_MAX }.distinctBy { it.getString("Id") }.mapIndexed { index, source ->
             val sourceId = source.getString("Id")
-            val name = source.optString("Name").take(256).ifBlank { basename(source.optString("Path")) }.ifBlank { "${index + 1}" }
-            val video = (source.optJSONArray("MediaStreams") ?: JSONArray()).objects().firstOrNull { it.optString("Type") == "Video" }
+            val name = source.text("Name").take(256).ifBlank { basename(source.text("Path")) }.ifBlank { "${index + 1}" }
+            val video = source.optJSONArray("MediaStreams").records().firstOrNull { it.optString("Type") == "Video" }
             JSONObject().put("id", result.getString("id")).put("source_id", sourceId).put("version_name", name)
                 .put("uri", MediaLibraryUri.scene(account.id, result.getString("id"), sourceId))
                 .put("title", result.getString("title") + " · " + name).put("default_version", sourceId == defaultId)
-                .put("basename", basename(source.optString("Path").ifBlank { source.optString("FileName") }))
+                .put("basename", basename(source.text("Path").ifBlank { source.text("FileName") }))
                 .put("duration_ms", source.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
                 .put("width", video?.optInt("Width") ?: 0).put("height", video?.optInt("Height") ?: 0)
-                .put("video_3d_format", source.optString("Video3DFormat")).put("markers", chapterMarkers(source, source.optString("ItemId").ifBlank { sourceId }))
+                .put("video_3d_format", source.optString("Video3DFormat")).put("markers", chapterMarkers(source, appIdOrNull(source.text("ItemId").ifBlank { sourceId }).orEmpty()))
                 // The item's server progress does not identify which version was watched.
                 .put("position_ms", 0)
         }
@@ -569,7 +613,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return result
     }
     // A chapter image is addressed by its position in the item's chapter list.
-    private fun chapterMarkers(data: JSONObject, itemId: String) = JSONArray((data.optJSONArray("Chapters") ?: JSONArray()).objects().take(500).mapIndexed { index, chapter ->
+    private fun chapterMarkers(data: JSONObject, itemId: String) = JSONArray(data.optJSONArray("Chapters").records().take(500).mapIndexed { index, chapter ->
         JSONObject().put("title", chapter.optString("Name").take(150)).put("position_ms", chapter.optLong("StartPositionTicks").coerceAtLeast(0) / 10000).apply {
             val tag = chapter.optString("ImageTag")
             if (tag.isNotBlank() && itemId.isNotBlank()) put("image", imageNode(itemId, "Chapter", chapter.optInt("ChapterIndex", index), tag))
@@ -585,7 +629,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val parent = data.optString("ParentBackdropItemId")
         val tags = data.optJSONArray("ParentBackdropImageTags") ?: JSONArray()
         if (parent.isNotBlank() && tags.length() > 0) {
-            val id = runCatching { mediaId(parent) }.getOrNull()
+            val id = appIdOrNull(parent)
             val inherited = if (id != null) (0 until minOf(12, tags.length())).mapNotNull { index ->
                 tags.optString(index).takeIf { it.isNotBlank() }?.let { imageNode(id, "Backdrop", index, it) }
             } else emptyList()
@@ -598,7 +642,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             it.optInt("width") > it.optInt("height") && it.optInt("height") > 0 }.take(12))
     }
     private fun images(data: JSONObject): JSONArray {
-        val id = mediaId(data.getString("Id")); val tags = data.optJSONObject("ImageTags") ?: JSONObject()
+        val id = appId(data); val tags = data.optJSONObject("ImageTags") ?: JSONObject()
         val images = linkedMapOf<String, JSONObject>()
         fun add(type: String, index: Int) {
             if (type !in setOf("Primary", "Thumb", "Backdrop", "Screenshot", "Art", "Banner") || index !in 0..9999) return
@@ -627,13 +671,13 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         }.distinctBy { it.getInt("image_index") })
     }
     private fun imageList(id: String): List<JSONObject> {
-        val raw = http.bytes(account.endpoint("Items/$id/Images"), 1024 * 1024)
+        val raw = http.bytes(account.endpoint("Items/${pathId(id)}/Images"), 1024 * 1024)
         return JSONArray(String(raw, Charsets.UTF_8)).objects().take(128)
     }
     override fun preview(request: JSONObject): JSONObject {
         val id = mediaId(request.getString("scene_id")); val source = request.optString("source_id")
         val position = request.optLong("position_ms").coerceAtLeast(0)
-        mediaRequire(source.length <= 128, "Invalid server request")
+        mediaRequire(source.length <= MediaLibraryUri.SOURCE_MAX, "Invalid server request")
         return when (account.provider) {
             "jellyfin" -> tilePreview(id, source, position)
             "emby" -> bifPreview(id, source, position)
@@ -666,7 +710,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     private fun bifPreview(id: String, source: String, position: Long): JSONObject {
         // Each version of an Emby video is an item of its own, named in the version's source id.
         val item = if (source.isEmpty()) id else Regex("mediasource_(\\d{1,20})").matchEntire(source)?.groupValues?.get(1) ?: return MediaServerPreview.unavailable()
-        val uri = account.endpoint("Videos/$item/index.bif?Width=${MediaServerPreview.WIDTH}")
+        val uri = account.endpoint("Videos/${pathId(item)}/index.bif?Width=${MediaServerPreview.WIDTH}")
         val bif = previewSet("${account.id}/bif/$item") {
             val (count, interval) = slice(uri, 0, MediaServerPreview.BIF_HEADER)?.let(MediaServerPreview::bifHeader) ?: return@previewSet null
             if (count == 0) return@previewSet null
@@ -699,19 +743,19 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val jpeg = MediaServerPreview.crop(bytes, cell % tiles.columns * tiles.width, cell / tiles.columns * tiles.height, tiles.width, tiles.height)
         return MediaServerPreview.frame(index, tiles.count, index * tiles.interval, (index + 1) * tiles.interval, jpeg)
     }
-    override fun cover(id: String): URI = account.endpoint("Items/${mediaId(id)}/Images/Primary?maxWidth=512&quality=85")
+    override fun cover(id: String): URI = account.endpoint("Items/${pathId(id)}/Images/Primary?maxWidth=512&quality=85")
     override fun image(id: String, type: String, index: Int, tag: String, width: Int, original: Boolean): URI {
         mediaRequire(type in setOf("Primary", "Thumb", "Backdrop", "Screenshot", "Art", "Banner", "Chapter") && index in 0..9999, "Cover unavailable")
         mediaRequire(tag.length <= 256 && width in 64..1024, "Invalid server request")
         val args = if (original) linkedMapOf<String, Any>() else linkedMapOf<String, Any>("maxWidth" to width, "maxHeight" to width, "quality" to 85)
         if (tag.isNotBlank()) args["tag"] = tag
         val suffix = if (account.provider == "fnos" && index == 0) "" else "/$index"
-        return account.endpoint("Items/${mediaId(id)}/Images/$type$suffix?" + mediaQuery(args))
+        return account.endpoint("Items/${pathId(id)}/Images/$type$suffix?" + mediaQuery(args))
     }
     private fun basename(path: String): String = if (path.startsWith("http://", true) || path.startsWith("https://", true))
         mediaAddress(path)?.path.orEmpty().substringAfterLast('/')
         else path.substringAfterLast('/').substringAfterLast('\\')
-    private fun directSource(sources: JSONArray): JSONObject? = sources.objects().firstOrNull {
+    private fun directSource(sources: JSONArray): JSONObject? = sources.records().firstOrNull {
         it.optBoolean("SupportsDirectPlay", true) && it.optString("Protocol", "File").lowercase() in setOf("file", "http", "https") && !it.optBoolean("RequiresOpening") && !it.optBoolean("IsInfiniteStream")
     }
     override fun photo(id: String): MediaStreamLink {
@@ -719,7 +763,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         mediaRequire(!data.optBoolean("IsFolder") &&
             (data.optString("MediaType").equals("Photo", true) || data.optString("Type").equals("Photo", true)), "Photo unavailable")
         // Fetch the original bytes: artwork endpoints resize/re-encode and can lose stereo/EXIF/alpha metadata.
-        return MediaStreamLink(account.endpoint("Items/${mediaId(id)}/File"),
+        return MediaStreamLink(account.endpoint("Items/${pathId(id)}/File"),
             "photo:$id:" + data.optString("Etag") + ":" + data.optString("DateModified"),
             basename = basename(data.optString("Path")))
     }
@@ -728,16 +772,16 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val data = playbackInfo(id, sourceId, user())
         val sources = data.optJSONArray("MediaSources") ?: throw MediaServerFailure("Video unavailable")
         // Direct play preserves the file and enables true byte seeking through our proxy.
-        val candidates = if (sourceId.isEmpty()) sources else JSONArray(sources.objects().filter { it.optString("Id") == sourceId })
+        val candidates = if (sourceId.isEmpty()) sources else JSONArray(sources.records().filter { it.optString("Id") == sourceId })
         val source = directSource(candidates)
             ?: throw MediaServerFailure("Original stream unavailable")
         val selectedId = source.getString("Id")
-        mediaRequire(selectedId.length in 1..256)
-        val playback = MediaServerPlaybackContext(mediaId(id), selectedId,
+        mediaRequire(selectedId.length in 1..1024)
+        val playback = MediaServerPlaybackContext(rawId(id), selectedId,
             data.optString("PlaySessionId").ifBlank { UUID.randomUUID().toString().replace("-", "") },
-            (source.optJSONArray("MediaStreams") ?: JSONArray()).objects().filter { it.optString("Type") == "Audio" && !it.optBoolean("IsExternal") }
+            source.optJSONArray("MediaStreams").records().filter { it.optString("Type") == "Audio" && !it.optBoolean("IsExternal") }
                 .mapNotNull { it.optInt("Index", -1).takeIf { index -> index >= 0 } }.toSet(),
-            (source.optJSONArray("MediaStreams") ?: JSONArray()).objects().filter { it.optString("Type") == "Subtitle" && !it.optBoolean("IsExternal") }
+            source.optJSONArray("MediaStreams").records().filter { it.optString("Type") == "Subtitle" && !it.optBoolean("IsExternal") }
                 .mapNotNull { it.optInt("Index", -1).takeIf { index -> index >= 0 } }.toSet())
         val protocol = source.optString("Protocol", "File").lowercase()
         val remote = protocol in setOf("http", "https") || source.optBoolean("IsRemote")
@@ -753,7 +797,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             .substringAfterLast('/').substringAfterLast('\\').ifBlank {
                 if (source.optString("Container").equals("iso", true)) "video.iso" else ""
             }
-        val server = MediaStreamLink(account.endpoint("Videos/${mediaId(id)}/stream?" + mediaQuery(streamArgs)),
+        val server = MediaStreamLink(account.endpoint("Videos/${pathId(id)}/stream?" + mediaQuery(streamArgs)),
             identity, subtitles, audio, basename, playback = playback, refusal = refusal)
         if (url != null && refusal.isEmpty()) {
             val headerData = source.optJSONObject("RequiredHttpHeaders") ?: JSONObject()
@@ -791,11 +835,11 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val args = linkedMapOf<String, Any>()
         if (userId.isNotEmpty()) args["UserId"] = userId
         if (sourceId.isNotEmpty()) args["MediaSourceId"] = sourceId
-        // WGSAJFBQ: the server took over 15 seconds to answer while its browsing was fine; it probes
+        // the server took over 15 seconds to answer while its browsing was fine; it probes
         // the file on this request. Ask once more before reporting it.
-        return try { get("Items/${mediaId(id)}/PlaybackInfo", args) } catch (error: MediaServerFailure) {
+        return try { get("Items/${pathId(id)}/PlaybackInfo", args) } catch (error: MediaServerFailure) {
             if (error.transportError != "SocketTimeoutException") throw error
-            get("Items/${mediaId(id)}/PlaybackInfo", args)
+            get("Items/${pathId(id)}/PlaybackInfo", args)
         }
     }
 
@@ -817,8 +861,12 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             val index = caption.getInt("Index")
             val title = caption.optString("DisplayTitle").ifBlank { caption.optString("Title") }
                 .ifBlank { caption.optString("Language").ifBlank { "SRT ${index + 1}" } }.take(150)
-            MediaSubtitleLink(account.endpoint("Videos/${mediaId(id)}/$segment/Subtitles/$index/Stream.srt"), title,
+            MediaSubtitleLink(account.endpoint("Videos/${pathId(id)}/$segment/Subtitles/$index/Stream.srt"), title,
                 language = caption.optString("Language").take(80))
         }
+    }
+    private companion object {
+        /** Folders that timed out with every field, for this run of the app. */
+        val slowFolders: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     }
 }

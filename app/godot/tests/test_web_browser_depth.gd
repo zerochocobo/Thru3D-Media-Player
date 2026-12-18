@@ -66,11 +66,11 @@ func run() -> void:
 	host.release_pointer("left",resize_start,page_direction,true)
 	host.page_size=old_size;host.global_transform=old_pose;host.refresh();footer.sync()
 	host._activate(browser.BASE + 17)
-	check(host.depth_settings and not host.depth_expanded and host.depth_choices.sliders.keys().map(func(t): return host.depth_choices.targets[t].key) == ["web_curve", "web_window_size"],
+	check(host.depth_settings and host.settings_tab == host.GENERAL_TAB and host.depth_choices.sliders.keys().map(func(t): return host.depth_choices.targets[t].key) == ["web_curve", "web_window_size"],
 		"Settings open on the General tab")
 	var general_height: float = host._pointer_panels.filter(func(p): return p.material_override.render_priority == 30)[0].mesh.size.y
 	host._activate(host.DEPTH_GROUP)
-	check(host.depth_expanded and host.depth_choices.sliders.keys().map(func(t): return host.depth_choices.targets[t].key) == ["strength", "position", "foreground"],
+	check(host.settings_tab == host.DEPTH_GROUP and host.depth_choices.sliders.keys().map(func(t): return host.depth_choices.targets[t].key) == ["strength", "position", "foreground"],
 		"The 2D to 3D tab holds strength, convergence and foreground scale")
 	check(is_equal_approx(host._pointer_panels.filter(func(p): return p.material_override.render_priority == 30)[0].mesh.size.y, general_height), "Switching tabs keeps the popup's size")
 	var settings_panel: MeshInstance3D = host._pointer_panels.filter(func(p): return p.material_override.render_priority == 30)[0]
@@ -191,6 +191,22 @@ func run() -> void:
 	platform.browser.url=original_url;browser.next_poll=0;browser.tick()
 	host.depth.enabled = false
 	check(browser.person_passthrough_active(), "Person passthrough can run independently of 2D to 3D")
+	footer.near_hands.clear(); footer.capture_hand = ""
+	host.depth.preparing_matte({"state":"preparing", "matte_warmup":"first"})
+	footer.sync(6000); footer.sync(6200); footer.sync(7500)
+	check(footer.visible and is_instance_valid(footer.matte_ring) and footer.matte_ring.is_visible_in_tree() and not footer.busy_ring.visible, "Web portrait warmup stays visible without a ray or 3D")
+	check(footer._labels.any(func(label): return label.text == I18n.t("First use: warming up the portrait model")), "A first compilation identifies portrait warmup")
+	host.depth.preparing_matte({"state":"preparing", "matte_warmup":"updated"})
+	footer.sync(7600)
+	check(footer._labels.any(func(label): return label.text == I18n.t("Portrait model updated. Warming up again…")), "New weights show an update before a mask exists")
+	host.depth.preparing_matte({"state":"ready"})
+	footer.sync(7800)
+	check(footer._labels.any(func(label): return label.text == I18n.t("Preparing portrait")), "After compilation only first-mask preparation remains")
+	host.depth.matte_status = ""
+	footer.sync(8000); footer.sync(8900)
+	check(not footer.visible and not is_instance_valid(footer.matte_ring), "After a mask arrives the portrait notice releases the bar")
+	host.depth.preparing_matte({"state":"preparing", "matte_warmup":""})
+	check(host.depth.matte_caption().is_empty(), "CPU and cached starts do not report recompilation")
 	host.depth.enabled = true
 	var saved := preload("res://scripts/web_browser_depth.gd").new()
 	saved.config_path = host.depth.config_path; saved.load_preferences()

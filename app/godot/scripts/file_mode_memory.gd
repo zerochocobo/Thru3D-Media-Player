@@ -18,6 +18,9 @@ var dirty := false
 var read_only := false
 var last_error := OK
 var identity_aliases: Dictionary = {}
+# Ignore an old encrypted preference after the user resets it, even if favorites
+# were locked at the time. Only scopes and existing one-way file keys go here.
+var _legacy_skip := {}
 
 func _init(path: String = "user://settings") -> void:
 	directory = path
@@ -25,6 +28,10 @@ func _init(path: String = "user://settings") -> void:
 static func key_for(uri: String) -> String:
 	if uri.is_empty() or uri.length() > 8192:
 		return ""
+	# A kept model may have no public file (for example, a drawing saved to My items).
+	if uri.begins_with("model://"):
+		var id := uri.trim_prefix("model://")
+		return uri.sha256_text() if id.length() == 32 and id.is_valid_hex_number(false) else ""
 	# Network library URIs are stable (smb://<server id>/..., DLNA http media URLs); the
 	# loopback SMB proxy URL is per run and never stored.
 	var network := uri.begins_with("dlna://") or uri.begins_with("smb://") or uri.begins_with("cloud://") or uri.begins_with("medialib://") or ((uri.begins_with("http://") or uri.begins_with("https://")) 		and not uri.begins_with("http://127.0.0.1"))
@@ -123,10 +130,12 @@ func _read_bank(path: String) -> Dictionary:
 			continue
 		result[key] = {_value_field(): recovered, "updated": int(updated)}
 		if entry.get("network") is bool: result[key].network = entry.network
-	return {"sequence": int(serial), "entries": result}
+	var skip: Variant = payload.get("legacy_skip", {})
+	return {"sequence": int(serial), "entries": result, "legacy_skip": skip if skip is Dictionary else {}}
 
 func load_saved() -> void:
 	entries = {}
+	_legacy_skip = {}
 	sequence = 0
 	active_bank = -1
 	dirty = false
@@ -139,17 +148,23 @@ func load_saved() -> void:
 		if not value.is_empty() and int(value.sequence) > sequence:
 			sequence = int(value.sequence)
 			entries = value.entries
+			_legacy_skip = value.get("legacy_skip", {})
 			active_bank = bank
 
 func lookup(uri: String) -> Dictionary:
 	if not Privacy.settings_allowed(uri): return {}
-	if Privacy.protected_uri(uri): return Privacy.private_lookup(uri, directory.get_file() + "/" + _value_field())
-	var value: Dictionary = entries.get(entry_key(uri), {})
+	var key := entry_key(uri)
+	var value: Dictionary = entries.get(key, {})
+	# An old encrypted setting is a read-only fallback. Unlocking never copies
+	# the contents of the collection into the ordinary settings banks.
+	if value.is_empty() and not key.is_empty() and not _legacy_skip.has(key) and not _legacy_skip.has("all") \
+			and Privacy.vault and Privacy.vault.protected and not Privacy.vault.locked \
+			and (not _legacy_skip.has("network") or Privacy.is_local(uri)):
+		return Privacy.vault.private_lookup(uri, directory.get_file() + "/" + _value_field())
 	return value.get(_value_field(), {}).duplicate(true)
 
 func remember(uri: String, mode: Dictionary) -> bool:
 	if not Privacy.settings_allowed(uri): return false
-	if Privacy.protected_uri(uri): return Privacy.private_remember(uri, directory.get_file() + "/" + _value_field(), mode) if _valid_value(mode) else false
 	var key := entry_key(uri)
 	if key.is_empty() or not _valid_value(mode):
 		return false
@@ -167,6 +182,16 @@ func remember(uri: String, mode: Dictionary) -> bool:
 
 func entry_key(uri: String) -> String:
 	return key_for(str(identity_aliases.get(uri, uri)))
+
+func skip_legacy_settings(network_only: bool) -> void:
+	if not network_only: _legacy_skip.clear()
+	_legacy_skip["network" if network_only else "all"] = true
+
+func skip_legacy_key(key: String) -> bool:
+	if key.is_empty() or not Privacy.vault or not Privacy.vault.protected or _legacy_skip.has("all") or _legacy_skip.has(key): return false
+	_legacy_skip[key] = true
+	if _legacy_skip.size() > LIMIT: skip_legacy_settings(false)
+	return true
 
 func _max_bytes() -> int: return MAX_BYTES
 
@@ -202,7 +227,9 @@ func relocate(old_uri: String, new_uri: String, title: String = "") -> bool:
 	return true
 
 func _payload(serial: int) -> Dictionary:
-	return {"sequence": serial, "entries": entries}
+	var result := {"sequence": serial, "entries": entries}
+	if not _legacy_skip.is_empty(): result.legacy_skip = _legacy_skip
+	return result
 
 func save() -> bool:
 	if not dirty:

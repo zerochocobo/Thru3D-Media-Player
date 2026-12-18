@@ -15,6 +15,60 @@ class KomgaClientTest {
         .put("media",JSONObject().put("mediaProfile",format).put("status",status).put("pagesCount",9))
         .put("metadata",JSONObject().put("title","中文").put("number","2"))
         .put("readProgress",JSONObject().put("page",4))
+    @Test fun starsMergeIndependentEditsAcrossDevices() {
+        fun request(ids: List<String>, known: List<String>) = JSONObject()
+            .put("local",org.json.JSONArray(ids)).put("known",org.json.JSONArray(known))
+        val settings = JSONObject().put("unrelated","untouched")
+        val a = KomgaStars.merge(request(listOf("b-A"),emptyList()),settings)
+        val b = KomgaStars.merge(request(listOf("s-B"),emptyList()),settings)
+        assertEquals(1,a.patch.length())
+        for (patch in listOf(a.patch,b.patch)) for (key in patch.keys()) settings.put(key,patch.get(key))
+        val firstKey = a.patch.keys().next()
+        val hashes = listOf(firstKey.substringAfterLast('.'),b.patch.keys().next().substringAfterLast('.'))
+        val reconnect = KomgaStars.merge(request(listOf("b-A"),hashes.take(1)),settings)
+        assertEquals(listOf("s-B"),reconnect.fetch)
+        assertEquals(0,reconnect.patch.length())
+        val removed = KomgaStars.merge(request(listOf("s-B"),hashes),settings)
+        assertEquals(1,removed.patch.length())
+        settings.put(firstKey,removed.patch.get(firstKey))
+        val stale = KomgaStars.merge(request(listOf("b-A","s-B"),hashes),settings)
+        assertEquals(listOf("b-A"),stale.removed)
+        assertEquals(0,stale.patch.length())
+        assertEquals("untouched",settings.getString("unrelated"))
+        assertEquals(listOf("s-B"),KomgaStars.merge(request(emptyList(),emptyList()),settings).fetch)
+    }
+
+    @Test fun randomBatchesKeepFiltersAndAvoidPreviousWhenPossible() {
+        val calls = CopyOnWriteArrayList<Pair<String,String>>()
+        Fixture { path,_,body ->
+            calls.add(path to body)
+            val page = path.substringAfter("page=").substringBefore("&").toInt()
+            val size = path.substringAfter("size=").takeWhile { it.isDigit() }.toInt()
+            val series = "/series/list" in path
+            val total = if (series) 12 else 800
+            val rows = org.json.JSONArray()
+            for (i in (page*size) until minOf(total,(page+1)*size)) rows.put(raw().put("id","ID$i"))
+            reply(JSONObject().put("content",rows).put("totalElements",total).toString())
+        }.use { server ->
+            val a = account(server.url)
+            MediaServerHttp(a).use {
+                val client = KomgaClient(a,it)
+                val q = JSONObject().put("sample",true).put("mode","all").put("q","hero")
+                    .put("reading","UNREAD").put("format","PDF").put("ready",true).put("library_id","L")
+                val page = client.browse(q)
+                val books = page.getJSONArray("entries")
+                assertEquals(6,page.getInt("total"))
+                assertEquals(6,(0 until books.length()).map { books.getJSONObject(it).getString("id") }.toSet().size)
+                assertTrue(calls.size in 1..9)
+                for ((_,body) in calls) for (term in listOf("hero","UNREAD","PDF","READY","libraryId")) assertTrue(body.contains(term))
+                val previous = (0..5).map { n -> "s-ID$n" }
+                val groups = client.browse(q.put("mode","series").put("previous",org.json.JSONArray(previous))).getJSONArray("entries")
+                assertEquals(6,groups.length())
+                for (i in 0..5) assertFalse(groups.getJSONObject(i).getString("id") in previous)
+            }
+        }
+    }
+
     @Test fun loginReusesSessionOnlyWithinAccountAndRetriesOnceOnExpiration() {
         val seen = CopyOnWriteArrayList<Map<String,String>>()
         Fixture { request,h,_ ->

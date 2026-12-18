@@ -17,7 +17,7 @@ import (
 
 var diagnosticURL = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
 var diagnosticHeader = regexp.MustCompile(`(?im)(cookie|set-cookie|authorization|addition|user[_-]platform)["']?\s*[:=][^\r\n]*`)
-var diagnosticSecret = regexp.MustCompile(`(?i)("?(?:access_token|refresh_token|token|password|passwd|client_secret|secret|cookie|authorization|sign|signature|UID|CID|SEID|KID)"?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}&]+)`)
+var diagnosticSecret = regexp.MustCompile(`(?i)("?(?:access_token|refresh_token|token|safe_pwd|password|passwd|client_secret|secret|cookie|authorization|sign|signature|UID|CID|SEID|KID)"?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}&]+)`)
 
 // Keep provider codes/messages, never request bodies, headers or signed links.
 func cloudDiagnosticText(value string) string {

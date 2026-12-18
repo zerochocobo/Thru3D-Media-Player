@@ -90,6 +90,9 @@ internal object MediaServerPosterCache {
             .flatMap { directory -> directory.listFiles().orEmpty().filter { it.isFile && (it.extension == "jpg" || it.extension == "anim") } }
 }
 
+/** How an address answered a byte range it did not serve (see HttpRangeStreamSource.rangeAnswer). */
+private val rangeAnswer = Regex("status=[0-9]{3} accept_ranges=(absent|bytes|none|other) length=(known|unknown)")
+
 internal class MediaServerLibrary(private val context: () -> Context?, private val streams: () -> LocalStreamServer,
     private val nextId: () -> Int,
     private val accounts: () -> List<MediaServerAccount> = {
@@ -132,8 +135,9 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
     fun playbackPaused() = reports.pause()
     fun playbackReportInterval(value: Int) = reports.setIntervalMs(value)
     fun request(raw: String): Int {
-        if (closed || raw.length > 32768) return -1
+        if (closed || raw.length > 1024 * 1024) return -1
         val req = runCatching { JSONObject(raw) }.getOrNull() ?: return -1
+        if (raw.length > 32768 && req.optString("action") != "komga_stars") return -1
         val posterGeneration = MediaServerPosterCache.generation
         val id = nextId(); val job = Job(if (req.optString("action") == "remove") "" else req.optString("server_id")); jobs[id] = job
         val task = FutureTask<Unit> {
@@ -157,6 +161,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                         val client = mediaClient(account, http)
                         when (req.optString("action")) {
                             "home" -> client.home(req)
+                            "komga_stars" -> (client as? KomgaClient ?: throw MediaServerFailure("Server query unsupported")).syncStars(req)
                             "book_info" -> (client as? KomgaClient ?: throw MediaServerFailure("Server query unsupported")).info(req)
                             "book_refresh" -> JSONObject().put("book",
                                 (client as? KomgaClient ?: throw MediaServerFailure("Server query unsupported")).detail(req.getString("scene_id")))
@@ -187,6 +192,9 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                 JSONObject().put("state", "error").put("error", if (e is MediaServerFailure) e.code else "Server unavailable").apply {
                     // The status number only, so a diagnostic log can tell a refusal from an outage.
                     if (e is MediaServerFailure && e.httpStatus > 0) put("http_status", e.httpStatus)
+                    // every row of a page was unreadable; which part of their ids, in numbers only.
+                    if (e is MediaServerFailure && e.code == "Invalid server response" && e.serverDetail.startsWith("{"))
+                        runCatching { put("id_check", JSONObject(e.serverDetail)) }
                 }
             }
             if (jobs.remove(id, job) && !closed && !Thread.currentThread().isInterrupted)
@@ -211,10 +219,11 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             .digest("$type/$index/$tag/$width".toByteArray()).take(12).joinToString("") { "%02x".format(it) }
         mediaRequire(generation == MediaServerPosterCache.generation, "Request cancelled")
         val directory = File(app.cacheDir, MediaServerPosterCache.DIRECTORY + "/" + account.id).apply { mkdirs() }
-        val file = File(directory, "$id$variant." + if (animation) "anim" else "jpg")
+        val stem = MediaLibraryUri.fileStem(id)
+        val file = File(directory, "$stem$variant." + if (animation) "anim" else "jpg")
         val result = JSONObject().put("scene_id", id)
         if (!file.isFile || System.currentTimeMillis() - file.lastModified() > 86400000) {
-            val temporary = File(directory, "$id.${UUID.randomUUID()}.tmp")
+            val temporary = File(directory, "$stem.${UUID.randomUUID()}.tmp")
             try {
                 if (animation) {
                     val connection = http.open(image, accept = "image/webp,image/png,image/jpeg,*/*;q=0.5")
@@ -281,13 +290,16 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             val redirected = error.redirectHost.isNotEmpty() && error.transportError.isNotEmpty()
             // The server itself gave no HTTP answer: say how, so the report is not "no specific cause".
             val unanswered = !redirected && error.httpStatus == 0 && error.transportError.isNotEmpty()
-            if (error.httpStatus != 404 && refusal.isEmpty() && !remote && !redirected && !unanswered) throw error
+            // the address answered, but not with a byte range (see [rangeAnswer]).
+            val rangeless = error.code == "Server does not support seeking"
+            if (error.httpStatus != 404 && refusal.isEmpty() && !remote && !redirected && !unanswered && !rangeless) throw error
             // Only fixed labels and flags leave the account scope in playback diagnostics.
             // A redirect that lands on 404 points at a rewriting proxy or a storage link, not the item.
             val context = JSONObject().put("provider", account.provider).put("request", request)
                 .put("redirect", error.redirect.ifEmpty { "unknown" })
                 .put("explicit_version", sourceId.isNotEmpty())
             if (refusal.isNotEmpty()) context.put("remote_address", refusal)
+            if (rangeless && rangeAnswer.matches(error.serverDetail)) context.put("range_answer", error.serverDetail)
             if (redirected) context.put("redirect_host", error.redirectHost)
                 .put("redirect_transport", MediaServerConnectTrace.transportCategory(error.transportError).ifEmpty { "other" })
                 .put("redirect_exception", error.transportError.take(64))

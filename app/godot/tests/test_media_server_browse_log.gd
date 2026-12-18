@@ -72,6 +72,28 @@ func _run() -> void:
 	b.browse(); var dropped := request_id(platform, "browse"); b.cancel()
 	platform.answer(dropped, {"entries": [], "total": 0, "page": 1})
 	check(events().size() == 2, "A cancelled page leaves no record")
+
+	# every row of a page was unreadable; the record says which part of the ids, as counts only.
+	b.browse()
+	platform.answer(request_id(platform, "browse"), {"state": "error", "error": "Invalid server response",
+		"id_check": {"rows": 12, "missing": 0, "long": 0, "chars": 12, "longest": 90, "sample": "Secret id"}})
+	logged = events()
+	check(logged.size() == 3 and logged[2].get("id_check") is Dictionary and int(logged[2].id_check.chars) == 12
+		and int(logged[2].id_check.longest) == 90 and not "Secret" in JSON.stringify(logged[2]), "An unreadable page says why, without an id")
+
+	# A folder that timed out and was listed again by name only says so; an ordinary page has no such field.
+	b.browse()
+	platform.answer(request_id(platform, "browse"), {"entries": [], "total": 0, "page": 1, "lean": true})
+	b.browse()
+	platform.answer(request_id(platform, "browse"), {"entries": [], "total": 0, "page": 1})
+	logged = events()
+	check(logged.size() == 5 and logged[3].get("lean") == true and not logged[4].has("lean"), "A lean folder listing is marked")
+
+	# An Emby id the app had to rewrite is longer than 64 characters; a saved place keeps it whole.
+	var long_id := "id64-" + "aB3_".repeat(300)
+	var place: Dictionary = preload("res://scripts/media_location.gd").clean({"type": "server", "server_id": "nas",
+		"folder_path": [{"id": long_id, "title": "S", "type": "Season", "series_id": long_id}]})
+	check(place.folder_path[0].id == long_id and place.folder_path[0].series_id == long_id, "A saved place keeps long ids whole")
 	menu.free(); platform.free()
 	for failure in failures: push_error(failure)
 	print("media server browse log checks=%d failures=%d" % [checks, failures.size()])

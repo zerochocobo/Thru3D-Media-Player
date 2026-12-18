@@ -57,6 +57,8 @@ internal class BookBridge(private val context: () -> Context?, private val ready
                 }
                 val name = Uri.parse(uri).lastPathSegment ?: uri
                 var restored: String? = null
+                val wantCover = settings.optBoolean("reading_cover") && !uri.startsWith("medialib://")
+                var cover: String? = null
                 val pages = if (serverPages) {
                     val stream = KomgaReading.pages(context() ?: error("BOOK_UNAVAILABLE"), uri, next.cancellation)
                     next.komga = stream.komga
@@ -76,6 +78,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
                     BookPages(web,look,null,web.index..web.index)
                 } else if (pdf(file)) PdfSheets(file, name.substringAfterLast('/').substringBeforeLast('.'), look)
                     else Books.open(file, name).let { book ->
+                        if (wantCover) cover = runCatching { ReadingCover.book(book) }.getOrNull()
                         val saved = layouts(uri, file, look.key + (book as? MobiBook)?.layoutKey.orEmpty())
                         if (uri.startsWith("medialib://")) {
                             val chapters = KomgaChapters(book.chapters)
@@ -90,7 +93,9 @@ internal class BookBridge(private val context: () -> Context?, private val ready
                         } catch (error: Throwable) { book.close(); throw error }
                     }
                 next.pages = pages
+                if (wantCover && pages is PdfSheets) cover = runCatching { pages.cover() }.getOrNull()
                 pages.describe().put("state", "ready").put("session", id).put("open_ms", (System.nanoTime() - started) / 1_000_000)
+                    .put("cover_jpg",cover)
                     .put("komga_at",restored).apply {
                         next.streamed?.let { web ->
                             put("komga_chapter",web.index).put("komga_count",web.chapters.size).put("partial",false)

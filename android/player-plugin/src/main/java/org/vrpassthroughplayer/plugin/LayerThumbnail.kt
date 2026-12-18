@@ -2,6 +2,7 @@ package org.vrpassthroughplayer.plugin
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.PixelCopy
@@ -56,6 +57,67 @@ internal object LayerThumbnail {
                 return 0
             }
         } else startCopy(id, results, surface, copyWidth, copyHeight, rotation, crop, outWidth, outHeight)
+        return id
+    }
+
+    /** Copy only the requested one-pixel lines, in display order. Each row in the
+     * result has the same stride. The shader addresses the native-width prefix.
+     * Issue the whole batch on the copy thread, never on the XR frame thread. */
+    fun edges(surface: Surface?, lines: IntArray, stride: Int): Int {
+        if (surface == null || !surface.isValid || stride !in 1..8192 || (lines.size != 16 && lines.size != 32)) return 0
+        val rows = lines.size / 4
+        val id = results.reserve()
+        if (id == 0) return 0
+        if (!handler.post {
+                if (results.state(id) != "pending") return@post
+                val rgba = ByteBuffer.allocate(stride * rows * 4)
+                var remaining = rows
+                // All callbacks and the submission loop run on the same looper.
+                fun fail() {
+                    remaining = 0
+                    results.complete(id, "failed:edge_copy")
+                }
+                for (row in 0 until rows) {
+                    val i = row * 4
+                    val x = lines[i]
+                    val y = lines[i + 1]
+                    val endX = lines[i + 2]
+                    val endY = lines[i + 3]
+                    val area = Rect(min(x, endX), min(y, endY), max(x, endX) + 1, max(y, endY) + 1)
+                    val length = max(area.width(), area.height())
+                    if (area.left < 0 || area.top < 0 || min(area.width(), area.height()) != 1 || length !in 1..stride) {
+                        fail()
+                        break
+                    }
+                    val bitmap = try {
+                        Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ARGB_8888)
+                    } catch (_: Throwable) { fail(); break }
+                    try {
+                        PixelCopy.request(surface, area, bitmap, { status ->
+                            try {
+                                if (remaining > 0 && status == PixelCopy.SUCCESS) {
+                                    val pixels = IntArray(length)
+                                    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                                    rgba.position(row * stride * 4)
+                                    val reverse = x > endX || y > endY
+                                    for (n in pixels.indices) {
+                                        val argb = pixels[if (reverse) length - n - 1 else n]
+                                        rgba.putInt(Integer.rotateLeft(argb, 8)) // big endian RGBA
+                                    }
+                                    if (--remaining == 0) results.complete(id, rgba.array())
+                                } else if (remaining > 0) fail()
+                            } catch (_: Throwable) { fail() } finally { bitmap.recycle() }
+                        }, handler)
+                    } catch (_: Throwable) {
+                        bitmap.recycle()
+                        fail()
+                        break
+                    }
+                }
+            }) {
+            results.cancel(id)
+            return 0
+        }
         return id
     }
 

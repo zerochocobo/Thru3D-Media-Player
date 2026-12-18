@@ -43,14 +43,6 @@ func load_image(window: Node3D, uri: String, document: Dictionary = {}) -> void:
 func active() -> bool:
 	return not windows.is_empty()
 
-func close_protected_documents(store: RefCounted) -> void:
-	for window in windows.values().duplicate():
-		var documents: Array = [window.pdf_document]
-		if is_instance_valid(images):
-			for job in images.waiting + [images.active]:
-				if not job.is_empty() and job.window.get_ref() == window: documents.append(job.get("document", {}))
-		if documents.any(func(doc): return not doc.is_empty() and store.has_container_record(str(doc.get("source", {}).get("uri", "")))): close(window.slot)
-
 func identify(slots: Array) -> void:
 	for slot in windows: windows[slot].set_identified(slots.has(slot))
 

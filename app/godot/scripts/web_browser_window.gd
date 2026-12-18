@@ -51,10 +51,10 @@ var selecting := false
 var picking := false
 var depth := preload("res://scripts/web_browser_depth.gd").new()
 var depth_settings := false
-## The settings popup's 2D to 3D group, collapsed whenever the popup opens (like the player's).
-const DEPTH_GROUP := 986040 # the settings popup's 2D to 3D tab (depth_expanded)
+const DEPTH_GROUP := 986040
 const GENERAL_TAB := 986041
-var depth_expanded := false
+const MATTE_TAB := 986042
+var settings_tab := GENERAL_TAB
 var picture_settings := false
 var depth_choices := preload("res://scripts/choice_fields.gd").new(self)
 var SELECTED: Color:
@@ -706,7 +706,7 @@ func _draw() -> void:
 	_backdrop.visible = not chrome_hidden()
 	if browser and (not page_input_blocked() or on_screen()): browser.draw_window(self)
 	depth_choices.begin("browser_depth_" + str(window_id))
-	if depth_settings and not chrome_hidden(): _draw_depth_settings()
+	if depth_settings and (not chrome_hidden() or page_input_blocked()): _draw_depth_settings()
 	# The footer's picture button stays when the frame is hidden, so its menu shows then too.
 	elif picture_settings: _draw_picture_settings()
 	if browser:
@@ -714,8 +714,8 @@ func _draw() -> void:
 		_pointer_panels.append(_feedback.get_node("background"))
 	if page_input_blocked():
 		_feedback.visible = false
-		_pointer_panels.assign(_pointer_panels.filter(func(panel): return panel in _picture_nodes))
-		if not on_screen(): _ray_blockers.assign(_ray_blockers.filter(func(blocker): return blocker.node in _picture_nodes))
+		_pointer_panels.assign(_pointer_panels.filter(func(panel): return panel in _hold_nodes))
+		if not on_screen(): _ray_blockers.assign(_ray_blockers.filter(func(blocker): return blocker.node in _hold_nodes))
 	# Disabled controls still occlude other windows and the header drag surface.
 	for button in _buttons: button.hover_disabled = true
 	# Above the distant page's alpha hole (25) yet below MenuComposition.POPUP_PRIORITY (30):
@@ -758,6 +758,11 @@ func _activate(target: int) -> void:
 	browser.focus_window(window_id)
 	if depth_choices.action(target): return
 	if target == effect_controls.CHROME:
+		if page_input_blocked() and not on_screen():
+			depth_settings = not depth_settings
+			picture_settings = false
+			settings_tab = MATTE_TAB
+			depth_choices.reset(); refresh(); effect_controls.refresh(); return
 		if not on_screen(): _fullscreen_restore = null
 		set_toolbar_shown(not toolbar_shown); return
 	if target == effect_controls.PICTURE:
@@ -778,9 +783,9 @@ func _activate(target: int) -> void:
 		if effect_controls: effect_controls.set_strength_open(depth.enabled)
 		refresh(); return
 	if target == browser.BASE + 17:
-		depth_settings = not depth_settings; picture_settings = false; depth_expanded = false; depth_choices.reset(); refresh(); effect_controls.refresh(); return
-	if target in [DEPTH_GROUP, GENERAL_TAB]:
-		depth_expanded = target == DEPTH_GROUP; depth_choices.reset(); refresh(); return
+		depth_settings = not depth_settings; picture_settings = false; settings_tab = GENERAL_TAB; depth_choices.reset(); refresh(); effect_controls.refresh(); return
+	if target in [DEPTH_GROUP, GENERAL_TAB, MATTE_TAB]:
+		settings_tab = target; depth_choices.reset(); refresh(); return
 	browser.action(target)
 
 func _depth_preview(key: String, value: Variant) -> void:
@@ -806,7 +811,7 @@ func _depth_changed(key: String, value: Variant) -> void:
 		# Kept with the saved passwords in the browser's own sealed store.
 		browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_offer", "window": window_id, "on": bool(value)}))
 		browser.data["login_offer"] = bool(value); browser.next_poll = 0; refresh(); return
-	if key in ["web_clarity", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", DepthBackend.KEY, DepthMotion.KEY]:
+	if key in ["web_clarity", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", "alpha_keep_background", DepthBackend.KEY, DepthMotion.KEY]:
 		browser.menu.setting_changed.emit(key, value); refresh(); return
 	depth.change(key, float(value) / 100.0 if key == "strength" else value)
 	if key == "auto_3d_hidden":
@@ -818,8 +823,8 @@ func _depth_changed(key: String, value: Variant) -> void:
 	refresh()
 	browser.effects_changed.emit()
 
-## The settings popup: the page's own settings, and 2D to 3D on a second tab, so it stays shorter than
-## the page instead of running past it. A floating page shows it over its upper part, lifted
+## The settings popup shares one tab bar for page, depth and portrait controls.
+## A floating page shows it over its upper part, lifted
 ## clear of the effect bar under a short page; on the cinema screen it opens above the near bar.
 const SETTINGS_SIZE_X := 0.86
 const SETTINGS_PITCH := 0.08
@@ -852,6 +857,11 @@ func _settings_field(row: Dictionary, x: float, y: float, width: float, align_ri
 func _draw_depth_settings() -> void:
 	var first_node := get_child_count()
 	var rows: Array = depth.rows()
+	var portrait: Dictionary = rows[4]
+	portrait.merge({"switch":true,"hint":"AI passthrough"})
+	var matte_fields := [["AI passthrough",portrait],
+		["Keep background during passthrough",{"key":"alpha_keep_background","value":browser.keep_background,
+			"switch":true,"choices":[],"hint":"Keep background during passthrough"}]]
 	var depth_fields := [["3D strength", rows[0]], [depth.Position.TITLE, rows[1]], [depth.Foreground.TITLE, rows[2]], ["3D rendering", rows[3]],
 		["3D when menus hide", {"key":"auto_3d_hidden", "value":depth.auto_3d_hidden, "switch":true,
 			"choices":[{"value":false,"label":"Off"},{"value":true,"label":"On"}],
@@ -884,11 +894,14 @@ func _draw_depth_settings() -> void:
 	const TITLE_H := 0.10
 	const TABS_H := 0.10
 	var pending := 0.035 if browser.clarity_pending() else 0.0
-	# One height for both pages, so switching tabs does not move the popup.
-	var rows_n := maxf(depth_fields.size(), page_fields.size() + pending / SETTINGS_PITCH)
+	# Keep the tab bar in place when switching between pages.
+	var rows_n := maxf(maxi(depth_fields.size(),matte_fields.size()), page_fields.size() + pending / SETTINGS_PITCH)
 	var height := TITLE_H + TABS_H + SETTINGS_PITCH * rows_n + PAD * 0.5
 	var area := settings_rect(height)
 	var top := area.end.y
+	if settings_tab == MATTE_TAB:
+		area.size.y = TITLE_H + TABS_H + SETTINGS_PITCH * matte_fields.size() + PAD * 0.5
+		area.position.y = top - area.size.y
 	var panel := _quad(area.size, Vector3(area.get_center().x, area.get_center().y, 0.028), PANEL, 30)
 	add_child(panel); _decorations.append(panel); _pointer_panels.append(panel)
 	var title := _label(I18n.t("Settings"), Vector3(area.position.x + PAD, top - TITLE_H / 2 - 0.005, 0.04), 22)
@@ -896,20 +909,21 @@ func _draw_depth_settings() -> void:
 	_button(browser.BASE + 17, "", Vector2(area.end.x - PAD - 0.03, top - TITLE_H / 2 - 0.005), Vector2(0.07, 0.07), true, "close")
 	_buttons.back().node.position.z = 0.04
 	_depth_overlay_priority(_buttons.back().node)
-	# General first; 2D to 3D on a page of its own.
 	var x := area.position.x + PAD
 	var inner := area.size.x - PAD * 2
 	var tab_y := top - TITLE_H - TABS_H / 2 + 0.01
-	var tab_w := (inner - 0.014) / 2
-	for tab in [[GENERAL_TAB, "General", not depth_expanded], [DEPTH_GROUP, "2D to 3D", depth_expanded]]:
-		var index := 0 if tab[0] == GENERAL_TAB else 1
+	var tabs := [[GENERAL_TAB,"General",page_fields],[DEPTH_GROUP,"2D to 3D",depth_fields],[MATTE_TAB,"AI passthrough",matte_fields]]
+	var tab_w := (inner - 0.014 * (tabs.size()-1)) / tabs.size()
+	var fields: Array = page_fields
+	for index in tabs.size():
+		var tab: Array = tabs[index]
 		_button(tab[0], I18n.t(tab[1]), Vector2(x + tab_w / 2 + index * (tab_w + 0.014), tab_y), Vector2(tab_w, 0.065))
 		var tab_button: Dictionary = _buttons.back()
-		if tab[2]:
+		if tab[0] == settings_tab:
+			fields = tab[2]
 			tab_button.base_color = SELECTED
 			tab_button.node.material_override.set_shader_parameter("surface_color", SELECTED)
 		tab_button.node.position.z += 0.038; _depth_overlay_priority(tab_button.node)
-	var fields: Array = depth_fields if depth_expanded else page_fields
 	var label_w := 0.30
 	var control_x: float = x + label_w + 0.02
 	var control_w: float = inner - label_w - 0.02
@@ -1040,8 +1054,8 @@ func _activate_hit(hit: Dictionary) -> void:
 func local_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	# Include the whole visible frame before choosing the nearest window. Otherwise
 	# the secondary's empty chrome is invisible to both the ray and trigger routing.
-	# A blocked page leaves only the picture menu for the ray.
-	var hit := {} if page_input_blocked() and not on_screen() and not picture_settings else _pointer_hit_over(origin, direction, super.ray_hit(origin, direction))
+	# Keep the settings and picture popups interactive without re-enabling page clicks.
+	var hit := {} if page_input_blocked() and not on_screen() and not (picture_settings or depth_settings) else _pointer_hit_over(origin, direction, super.ray_hit(origin, direction))
 	if effect_controls:
 		var footer: Dictionary = effect_controls.ray_hit(origin,direction)
 		if not footer.is_empty() and (hit.is_empty() or footer.distance < hit.distance):

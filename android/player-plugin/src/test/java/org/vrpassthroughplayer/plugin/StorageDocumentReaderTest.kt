@@ -8,7 +8,7 @@ import java.io.IOException
 
 class StorageDocumentReaderTest {
     @Test fun aFailedOpenIsLoggedAsOneOfAFewKindsNeverItsMessage() {
-        // SMWVMCAA: only "IllegalArgumentException" was known.
+        // only "IllegalArgumentException" was known.
         val kind = StorageDocumentReader::failureKind
         assertEquals("no_root", kind(IllegalArgumentException("No root for 1A2B-3C4D")))
         assertEquals("no_provider", kind(IllegalArgumentException("Unknown authority com.example.documents")))

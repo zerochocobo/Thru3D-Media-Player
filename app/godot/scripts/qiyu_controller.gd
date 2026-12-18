@@ -10,7 +10,7 @@ const PlatformMethods := preload("res://scripts/platform_methods.gd")
 ## The instance runs on the QIYU factory runtime (it enabled XR_QIYU_passthrough).
 static var runtime := false
 ## QIYU headsets on the community Monado "Lenovo VR700" runtime instead (Dream Pro iQIYI-A7-P / A7-B,
-## memory variants; logs TEJS3GZY, 5C4MDV2Y, 2026-11-30): no XR_QIYU_passthrough, so not [runtime],
+## memory variants; 2026-11-30 reports): no XR_QIYU_passthrough, so not [runtime],
 ## and only the QIYU policies proven there follow this flag. Set from the OpenXR system name.
 static var vr700 := false
 ## The eye images go to Qualcomm SXR as drawn this run (qiyu_sxr.gd): composition layers would not show.
@@ -26,7 +26,7 @@ static var page_decode := true
 ## Decoded pictures may first be lifted by this exponent on their encoded values (black and white stay
 ## put). The decode alone left video dark for one QIYU tester (2026-11-23), and a QIYU streaming client
 ## (moonproX, ALVR on the QiYu SDK) settled on the same 0.65; another user found the lifted picture
-## foggy next to the system player and MoonVR (log 3EWTGMDX, 2026-11-29), so it is a setting, off by default.
+## foggy next to the system player and MoonVR (2026-11-29), so it is a setting, off by default.
 const DISPLAY_GAMMA := 0.65
 const SHADOW_LIFT_KEY := "qiyu_shadow_lift"
 static var shadow_lift := false

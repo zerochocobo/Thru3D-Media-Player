@@ -163,7 +163,7 @@ static func effect_edge_limit(low_end: bool, depth: bool, package_kind: String) 
 	return 1024 if low_end else 1536
 
 func _create_layer() -> void:
-	# No Android-surface swapchains (QIYU factory runtime): the page goes into the eye buffer.
+	# A page can be composited with the scenery or submitted as a native underlay.
 	var menu: Node = target.get_ref() if target else null
 	var page := _eye_page(menu)
 	layer = Page.new() if page else Layer.new()
@@ -190,9 +190,10 @@ func _processed_2d(menu: Node, conversion: bool) -> bool:
 	return not conversion and not menu.picture_failed and (menu.picture_enhanced() or
 		(_passthrough and _screen_edge != Vector2.ZERO)) and not _eye_page(menu)
 
-## The page is drawn in the eye buffer: the runtime has no layer for it.
-static func _eye_page(_menu: Node) -> bool:
-	return Page.needed()
+## A projection hole would erase the scene behind transparent pixels in a native
+## underlay. Composite the masked page into the scene as we do for the PC desktop.
+static func _eye_page(menu: Node) -> bool:
+	return Page.needed() or (menu != null and menu.page_input_blocked() and menu.browser.keep_background)
 
 ## The eye buffer's hole (or eye-buffer page) in the page's shape.
 func _shape_hole(size: Vector2, shape: Dictionary) -> void:
@@ -261,11 +262,13 @@ func _process(_delta: float) -> void:
 		var limit := effect_edge_limit(menu.browser.low_end, menu.depth.enabled, _package_kind)
 		resize_pair = limit != _layer_edge_limit and Layer.pair_pixels(pixels, menu.focus_crop(), limit) != layer.pixels
 	var preparation_pending := false
+	if not matte: menu.depth.matte_status = ""
 	if conversion and (not layer or not layer.stereo or layer.alpha != matte or resize_pair):
 		if not preparation_api: preparation_api = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.WebBrowserDepthBridge")
 		var prepared: Variant = JSON.parse_string(str(preparation_api.prepare(window_id,menu.depth.enabled,matte))) if preparation_api else null
 		if OS.get_name()=="Android": JavaClassWrapper.get_exception()
 		preparation_pending = not prepared is Dictionary or prepared.get("state") != "ready"
+		menu.depth.preparing_matte(prepared)
 		if prepared is Dictionary and prepared.get("state") == "failed":
 			menu.depth.enabled=false;menu.depth.matte=false;menu.depth.state="failed";menu.depth.error="3D unavailable";menu.refresh();menu.browser.effects_changed.emit()
 		elif preparation_pending: menu.depth.state="preparing"
@@ -306,7 +309,9 @@ func _process(_delta: float) -> void:
 		var issue: String = layer.configure_effect(menu.depth.strength, menu.depth.position,
 			str(current.get("tab_id", 0)) + ":" + str(current.get("navigation", 0)), menu.depth.render_mode == "fill", menu.depth.enabled,
 			menu.depth.Foreground.scale(menu.depth.foreground))
-		if menu.depth.state != layer.effect_state:
+		if matte and not preparation_pending and layer.alpha:
+			menu.depth.matte_status = "" if layer.effect_state == "ready" or int(layer.effect_info.get("matte_frames", 0)) > 0 else "extracting"
+		if not preparation_pending and menu.depth.state != layer.effect_state:
 			menu.depth.state = layer.effect_state; menu.refresh()
 		if not issue.is_empty():
 			status = issue; menu.depth.enabled = false; menu.depth.matte = false; menu.depth.error = "3D unavailable"; menu.refresh(); menu.browser.effects_changed.emit(); layer.hide(); hole.visible = false; return

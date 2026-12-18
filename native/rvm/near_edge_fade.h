@@ -30,17 +30,26 @@ constexpr float kNearEdgeStretch = 0.10f;
 /** near: w-wide rows; content {cx, cy, cw, ch} in texels. shift: the parallax between nearest and
  * farthest as a fraction of the picture width. plane: the near value on the screen plane (the
  * convergence). The cone's corner is rounded (a p = 4 soft clamp), so no crease shows where it bites. */
-inline void near_edge_fade(float* near, int w, int cx, int cy, int cw, int ch, float shift, float plane) {
+inline void near_edge_fade(float* near, int w, int cx, int cy, int cw, int ch, float shift, float plane,
+                           float trim_start = 0.f, float trim_end = 0.f) {
     if (!(shift > 0.f) || cw < 2) return;
-    const float slope = 2.f * kNearEdgeStretch / (shift * cw); // near per texel
-    for (int i = 0; i < cw / 2; ++i) {
-        const float limit = slope * (i + 0.5f); // texel centre from the edge
-        if (limit >= 2.5f) break; // |near - plane| <= 1: under 1% left to change
-        for (int y = cy; y < cy + ch; ++y) {
-            float* row = near + static_cast<size_t>(y) * w;
-            for (const int x : {cx + i, cx + cw - 1 - i}) {
-                const float off = row[x] - plane, r = off / limit, r2 = r * r;
-                row[x] = plane + off / std::sqrt(std::sqrt(1.f + r2 * r2));
+    // Parallax is measured in full-picture widths. Move the cone's origin,
+    // not its slope. Keep discarded texels flat too: the inverse search and
+    // the following filters can read just beyond the new edges.
+    const float slope = 2.f * kNearEdgeStretch / (shift * cw);
+    const int middle = std::clamp(static_cast<int>(std::lround((1.f + trim_start - trim_end) * cw * .5f)), 0, cw);
+    for (int side = 0; side < 2; ++side) {
+        const float cut = (side ? trim_end : trim_start) * cw;
+        const int count = side ? cw - middle : middle;
+        for (int i = 0; i < count; ++i) {
+            const float limit = slope * (i + 0.5f - cut);
+            if (limit >= 2.5f) break; // |near - plane| <= 1: under 1% left to change
+            const int x = cx + (side ? cw - 1 - i : i);
+            for (int y = cy; y < cy + ch; ++y) {
+                float& value = near[static_cast<size_t>(y) * w + x];
+                if (limit <= 0.f) { value = plane; continue; }
+                const float off = value - plane, r = off / limit, r2 = r * r;
+                value = plane + off / std::sqrt(std::sqrt(1.f + r2 * r2));
             }
         }
     }

@@ -1,12 +1,27 @@
 extends SceneTree
 const Alpha := preload("res://tests/test_alpha_background.gd")
 const Fixture := preload("res://tests/test_web_browser_panel.gd")
+const Surface := preload("res://scripts/web_browser_surface.gd")
 var checks := 0
 var failures: Array[String] = []
 func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok: failures.append(message)
 func _initialize() -> void: run.call_deferred()
+
+func toggle(host: Node3D, key: String, value: bool) -> void:
+	for target in host.depth_choices.targets:
+		var row: Dictionary = host.depth_choices.targets[target]
+		if row.key != key or row.kind != "choose" or row.value != value: continue
+		for button in host._buttons:
+			if button.target != target: continue
+			var normal: Vector3 = button.node.global_basis.z
+			var origin: Vector3 = button.node.global_position + normal * .4
+			host.press_pointer("left",origin,-normal,true)
+			host.release_pointer("left",origin,-normal,true)
+			return
+	check(false,"Missing switch " + key)
+
 func run() -> void:
 	var output := ProjectSettings.globalize_path("res://../../build/output/browser-effects")
 	DirAccess.make_dir_recursive_absolute(output)
@@ -27,9 +42,25 @@ func run() -> void:
 	host.depth.config_path = output.path_join("scene-browser-test.cfg")
 	main._update_background()
 	check(not main.display.applied_passthrough, "Opening a plain webpage keeps the chosen scenery")
-	host._depth_changed("matte", true)
-	check(main.display.applied_passthrough and main._person_passthrough(), "Actual effects signal switches the scene to camera for a person underlay")
-	check(main.settings.get_value("alpha", "keep_background"), "Browser camera does not overwrite the saved player background policy")
+	host._activate(browser.BASE+17)
+	host._activate(host.MATTE_TAB)
+	check(browser.keep_background and not Surface._eye_page(host), "Saved preference applies only to a masked page")
+	toggle(host,"matte",true)
+	check(host.depth.matte and main._person_passthrough() and not main.display.applied_passthrough, "Person stays over saved scene")
+	check(Surface._eye_page(host), "Transparent pixels in a masked page must preserve the scene behind them")
+	host._activate(browser.BASE+17)
+	host.effect_controls._activate(host.effect_controls.CHROME)
+	check(host.depth_settings and host.settings_tab == host.MATTE_TAB and not host._backdrop.visible, "Borderless portrait can reopen its settings")
+	toggle(host,"alpha_keep_background",false)
+	check(main.display.applied_passthrough and main._person_passthrough() and not Surface._eye_page(host), "Browser switch activates the room without disabling the mask")
+	check(not main._menu_state().alpha_keep_background and not browser.keep_background, "Browser updates the shared player setting")
+	var saved := ConfigFile.new()
+	check(saved.load(main.settings_path)==OK and not saved.get_value("alpha","keep_background",true), "Browser preference persists")
+	main._on_player_setting("alpha_keep_background",true)
+	check(browser.keep_background and not main.display.applied_passthrough and Surface._eye_page(host), "Player switch updates an open browser")
+	toggle(host,"alpha_keep_background",false)
+	check(main.display.applied_passthrough and not browser.keep_background, "Open browser switch tracks external changes")
+	host._activate(browser.BASE+17)
 	check(not host.depth.enabled, "Person-only mode needs no stereo toggle")
 	host.toggle_focus()
 	check(not main.display.applied_passthrough, "Region selection restores the source page and saved scene")

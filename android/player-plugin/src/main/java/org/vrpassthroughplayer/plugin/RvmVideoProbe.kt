@@ -73,6 +73,9 @@ internal class RvmVideoProbe(
 
     /** Do not consume the paused source's only frame while the runtime is still preparing. */
     fun isReady(): Boolean = synchronized(lock) { !closed && runtime != null }
+    @Volatile private var preparing = ""
+    fun warmupReason(): String = if (!vulkan || cpuThreads > 0) "" else
+        preparing.ifEmpty { RvmWarmup.queuedReason(profile) }
 
     fun start() {
         // Queue behind a running warmup compile first (it fills the cache), then build the runtime
@@ -81,11 +84,15 @@ internal class RvmVideoProbe(
             try {
                 if (synchronized(lock) { closed }) return@post
                 val host = context() ?: error("RVM probe activity unavailable")
+                val info = if (vulkan && cpuThreads == 0) RvmWarmup.inspect(host, profile) else null
+                preparing = info?.reason.orEmpty()
                 RvmNative.configureGpu(RvmWarmup.cacheDirectory(host).absolutePath, RvmNative.fp16())
                 val generation = gate.modelGeneration()
                 val began = System.nanoTime()
                 val prepared = RvmRuntime.prepare(host.assets, vulkan, profile,
                     scope.logicalSessionId.toLong(), generation, cpuThreads)
+                preparing = ""
+                info?.completed(host)
                 // Exported diagnostics: how long the model took, and which transport Alpha runs on.
                 android.util.Log.i("QuestRvm", "video alpha model ready ms=%d profile=%s gpu=%b zero_copy=%d cpu_threads=%d".format(java.util.Locale.US,
                     (System.nanoTime() - began) / 1_000_000, profile, vulkan && cpuThreads == 0, if (cpuThreads > 0) 0 else RvmNative.zeroCopySupport(), cpuThreads))

@@ -50,6 +50,39 @@ func verify_grip_rotation(main: Node, photo: Node) -> void:
 	check(photo._stereo_rotation() == 0, "Fine rotation cannot leak an unsupported angle into native stereo generation")
 	photo.set_screen_rotation(0); photo._image_rotations.clear()
 
+func verify_immersive_controls(main: Node, photo: Node) -> void:
+	main.rays = {"right_hand": [main.head_pose.origin, Vector3.FORWARD]}
+	main._on_controller_button("trigger_click", "right_hand")
+	check(not main._grab.is_empty() and not main._grab.get("tap_only", false), "Flat photo still accepts a trigger drag")
+	var start_yaw: float = photo.view_yaw
+	photo.geometry = 3
+	photo._apply_geometry()
+	main.rays.right_hand[1] = Vector3.RIGHT
+	main._update_grab()
+	main._on_controller_release("trigger_click", "right_hand")
+	check(photo.view_yaw == start_yaw and not main.player_menu.visible, "A held flat-photo trigger cannot turn a newly loaded panorama")
+	for projection in [1, 2, 3]:
+		photo.geometry = projection
+		photo._apply_geometry()
+		for hand in ["left_hand", "right_hand"]:
+			var before := Vector2(photo.view_yaw, photo.view_pitch)
+			for showing in [false, true]:
+				# Miss the controls even when the photo bar is open.
+				main.rays = {hand: [main.head_pose.origin, Vector3.RIGHT]}
+				main._on_controller_button("trigger_click", hand)
+				main.rays[hand][1] = Vector3(1, .3, -.4).normalized()
+				main._update_grab()
+				check(Vector2(photo.view_yaw, photo.view_pitch) == before, "Trigger motion leaves immersive photo still: %s/%d" % [hand, projection])
+				main._on_controller_release("trigger_click", hand)
+				check(main.player_menu.visible != showing, "Trigger still toggles photo controls on release")
+			grab(main, hand, main.head_pose.origin + Vector3.FORWARD * 3)
+			main.pose.basis = Basis(Vector3.UP, .2) * main.pose.basis
+			main._update_interface_move()
+			check(not is_equal_approx(photo.view_yaw, before.x), "Grip still turns immersive photo: %s/%d" % [hand, projection])
+			main._on_controller_release("grip_click", hand)
+	photo.geometry = 0
+	photo._apply_geometry()
+
 ## The browser window takes the same Grip + stick ← / → through the production route.
 func verify_browser_grip(main: Node) -> void:
 	main.photo_active = false
@@ -160,6 +193,7 @@ func run() -> void:
 	main._update_grab()
 	check(photo.screen_scale > corner_size, "Dragging the photo corner resizes the actual picture")
 	main._on_controller_release("trigger_click", "right_hand")
+	verify_immersive_controls(main, photo)
 	main.recent_menu.free()
 	main.recent_menu = null
 	push(main, "right_hand", Vector2.ZERO)

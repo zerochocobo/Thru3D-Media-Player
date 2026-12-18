@@ -122,7 +122,7 @@ func _over_layers() -> bool:
 	var photo: Node = app.photo
 	return app.photo_active and photo != null and last.keep == "" and _puzzle() == null and is_instance_valid(photo._hole) and photo._hole.visible
 
-## For the scene menu: `scope` is its "global" or "image" tab.
+## The shared scene menu still edits a photo folder’s own atmosphere while browsing it.
 func snapshot(scope: String) -> Dictionary:
 	var folder: Variant = _folder_theme() if scope == "image" else null
 	var theme := theme_global if scope != "image" else str(folder) if folder is String else theme_photo

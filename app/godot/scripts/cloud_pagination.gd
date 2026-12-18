@@ -4,11 +4,11 @@ extends RefCounted
 const Methods := preload("res://scripts/platform_methods.gd")
 const Preferences := preload("res://scripts/cloud_paging_preferences.gd")
 const DEFAULTS := {
-	"115_open": 200, "baidu": 1000, "aliyun_open": 200, "quark_open": 100, "123_open": 100, "onedrive": 200,
+	"115_open": 200, "115_client": 200, "baidu": 1000, "aliyun_open": 200, "quark_open": 100, "123_open": 100, "onedrive": 200,
 	"thunder": 100, "guangya": 100, "pikpak": 100, "bitqiu": 48, "mobile139": 100, "webdav": 200,
 }
 const NAMES := {
-	"115_open": "115", "baidu": "Baidu", "aliyun_open": "Aliyun", "quark_open": "Quark", "123_open": "123 Cloud Drive", "onedrive": "OneDrive",
+	"115_open": "115", "115_client": "115 Client", "baidu": "Baidu", "aliyun_open": "Aliyun", "quark_open": "Quark", "123_open": "123 Cloud Drive", "onedrive": "OneDrive",
 	"thunder": "Thunder Cloud Drive (Beta)", "guangya": "GuangYaPan", "pikpak": "PikPak (Beta)",
 	"bitqiu": "BitQiu Drive (Beta)", "mobile139": "China Mobile Cloud Drive (Beta)", "webdav": "WebDAV",
 }
@@ -116,7 +116,8 @@ func page_size() -> int:
 func desired_size() -> int:
 	if not supported() or provider().is_empty(): return 48
 	var settings: Dictionary = menu.settings_provider.call() if menu.settings_provider.is_valid() else {}
-	var value := int(settings.get("cloud_page_sizes", {}).get(provider(), 0))
+	var key := "115_open" if provider() == "115_client" else provider()
+	var value := int(settings.get("cloud_page_sizes", {}).get(key, 0))
 	for option in choices(provider()):
 		if int(option.value) == value: return int(DEFAULTS.get(provider(), 200)) if value == 0 else value
 	return int(DEFAULTS.get(provider(), 200))
@@ -187,7 +188,7 @@ func jump(page: int) -> void:
 	cancel(); mode = "paged"; scope = _scope(); directory_key = _key()
 	menu.file_actions.selection.clear(); menu.cloud_error.clear(); menu.status = ""
 	target = page; task = "jump"; restarted = false
-	if provider() in ["115_open", "baidu", "webdav"]:
+	if provider() in ["115_open", "115_client", "baidu", "webdav"]:
 		at_page = page; next_offset = int(offsets.get(page, page * page_size()))
 	else:
 		at_page = 0
@@ -228,7 +229,7 @@ func _send(force: bool) -> void:
 func _queue() -> void:
 	queued = true
 	# Respect existing provider limiters and avoid tight unbounded request chains.
-	queue_at = Time.get_ticks_msec() + (1000 if provider() == "115_open" else 250)
+	queue_at = Time.get_ticks_msec() + (1000 if provider() in ["115_open", "115_client"] else 250)
 
 func receive(id: int, payload: String) -> bool:
 	if id != pending or pending < 0: return false

@@ -32,6 +32,7 @@ var portrait := preload("res://scripts/video_portrait.gd").new()
 var _portrait_auto_explicit := false
 const PlaybackControl := preload("res://scripts/playback_control.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
+const OpenRefusal := preload("res://scripts/open_refusal.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
 const AudioRecovery := preload("res://scripts/audio_track_recovery.gd")
 const DiscTitles := preload("res://scripts/disc_titles.gd")
@@ -100,7 +101,7 @@ const BlackBars := preload("res://scripts/video_black_bars.gd")
 var black_bars := BlackBars.new()
 var trim_blocked := false
 var _trim := Vector4.ZERO
-var _trim_layout := Vector3i.ZERO
+var _trim_layout := Vector4i.ZERO
 var _trim_overlay: MeshInstance3D
 var video_aspect_preset := "original"
 var video_aspect_factor := 1.0
@@ -216,7 +217,7 @@ const DepthPosition := preload("res://scripts/depth_position.gd")
 var depth_position := 0.0
 const DepthForeground := preload("res://scripts/depth_foreground.gd")
 var depth_foreground := 0.0
-var _depth_view_sent := ""
+var _depth_view_sent := []
 ## Debug A/B (perf_tune color_levels): -1 automatic, otherwise the reductions asked for (0..4).
 static var debug_color_levels := -1
 var _color_levels_sent := ""
@@ -365,7 +366,6 @@ var picture_open_id := 0
 signal last_picture_changed(picture: Dictionary, network: bool)
 var reuse_last_picture := false
 var _last_picture := {}
-var _last_picture_uri := ""
 var _last_picture_network := false
 var _picture_committed := {}
 var _picture_eligible := false
@@ -473,6 +473,9 @@ var _output_deadline_ms := 0
 var _buffering_deadline_ms := 0
 var _timeout_tick_ms := 0
 const OPEN_TIMEOUT_MS := 60000
+## The session whose server answered the opening request with 503 and was asked again (native
+## BusyServerRetry). that server takes up to 30 s to say so; the second request gets its own minute.
+var _busy_session := 0
 const OUTPUT_TIMEOUT_MS := 30000
 ## A gap this long between two frames is the headset asleep, not a slow frame.
 const SUSPENSION_GAP_MS := 3000
@@ -1318,7 +1321,9 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	reset_view(false) # Face the new video ahead while keeping its own saved adjustments.
 	_audio_pending = id > 0
 	if id <= 0:
-		picker_error = "Player resources are still closing"
+		picker_error = OpenRefusal.message(uri)
+		if not OpenRefusal.address_problem(uri).is_empty():
+			Log.record("open_address_refused", OpenRefusal.record(uri, {"restore": restore_mode, "cast": cast_token > 0}))
 	else:
 		_waiting_first = true
 		_opening_deadline_ms = Time.get_ticks_msec() + OPEN_TIMEOUT_MS
@@ -1471,9 +1476,14 @@ func close_video() -> void:
 	_reset_subtitle_files()
 	control.close()
 	_remember_file = false
-	if not pip.reopening: black_bars.restore()
-	else: black_bars.cancel()
-	_trim_layout = Vector3i.ZERO
+	if not pip.reopening:
+		black_bars.restore()
+		_trim_layout = Vector4i.ZERO
+	else:
+		# A same-film decoder/layer change keeps the verified frame, including
+		# protected captions. Recheck it on the first real frame of the new session.
+		black_bars.cancel()
+		black_bars.seek()
 	if _trim_overlay: _trim_overlay.visible = false
 	if not pip.reopening:
 		_picture_eligible = false
@@ -1905,7 +1915,9 @@ func set_depth(enabled: bool) -> bool:
 	if enabled and (stereo_sbs or geometry != Geometry.Geometry.FLAT):
 		return false
 	if enabled and chroma.wanted(): _yield_chroma_to_other_mode()
-	if enabled != depth_requested: _unlock_mode()
+	if enabled != depth_requested:
+		_unlock_mode()
+		black_bars.seek()
 	auto_depth = enabled
 	depth_requested = enabled
 	if enabled:
@@ -1943,8 +1955,13 @@ func _send_depth_view() -> void:
 	if not Engine.has_singleton("QuestPlayer") and not platform.has_method("set_mpv_depth_view"): return
 	var strength := depth_strength if depth_requested else 0.0
 	var turns := depth_view_turns()
-	var key := "%d:%f:%f:%f:%d" % [media.session_id, strength, depth_position, depth_foreground, turns]
+	# The renderer owns the full source in coded orientation. A turned view
+	# changes the parallax axis, not the source coordinates of the four cuts.
+	var trim := BlackBars.turned(BlackBars.mirrored(_trim, active_mirror()), int(media.last_pair.get("rotation_degrees", 0)))
+	var key := [media.session_id, strength, depth_position, depth_foreground, turns, trim]
 	if key == _depth_view_sent: return
+	if Engine.has_singleton("QuestPlayer") or platform.has_method("set_mpv_depth_trim"):
+		if not platform.set_mpv_depth_trim(media.session_id, trim.x, trim.y, trim.z, trim.w): return
 	if Engine.has_singleton("QuestPlayer") or platform.has_method("set_mpv_depth_foreground"):
 		platform.set_mpv_depth_foreground(media.session_id, DepthForeground.scale(depth_foreground))
 	# Before the view: a held (paused) frame is redrawn once, with both.
@@ -1953,6 +1970,13 @@ func _send_depth_view() -> void:
 	if platform.set_mpv_depth_view(media.session_id,
 		DEPTH_SHIFT * strength, DepthPosition.convergence(depth_position)):
 		_depth_view_sent = key
+		# The plugin drains the held-pair redraw on the GL draw callback. A
+		# copy taken earlier this frame still contains the old edge pixels.
+		if not RenderingServer.frame_post_draw.is_connected(_depth_view_drawn):
+			RenderingServer.frame_post_draw.connect(_depth_view_drawn, CONNECT_ONE_SHOT)
+
+func _depth_view_drawn() -> void:
+	_binding.warp_revision += 1
 
 ## 2D->3D separates the eyes along the world's horizontal (GitHub issue 18): a turned screen turns the
 ## parallax across the picture with it. In shown UV (after the mirror), one unit being the turned picture's
@@ -1966,7 +1990,9 @@ func depth_view_axis() -> Vector2:
 	if is_equal_approx(screen_rotation, quarter * 90.0): # exact axes, no stray sliver of vertical parallax
 		c = [1.0, 0.0, -1.0, 0.0][posmod(int(quarter), 4)]
 		s = [0.0, 1.0, 0.0, -1.0][posmod(int(quarter), 4)]
+	# depth_parallax operates in original UVs even on a cropped, tilted screen.
 	var size := _flat.size if _flat and _flat.size.x > 0.0 and _flat.size.y > 0.0 else Vector2.ONE
+	if _trim != Vector4.ZERO: size = _screen_base * screen_scale
 	var length := size.x * c * c + size.y * s * s # the picture's extent along the world's horizontal
 	var axis := Vector2(c * length / size.x, -s * length / size.y)
 	var mirror := active_mirror()
@@ -3467,7 +3493,8 @@ func _apply_stereo_view() -> void:
 	# Native stereo only: mono and generated 2D->3D never inherit these corrections.
 	material.set_shader_parameter("swap_eyes", swap_eyes if stereo_sbs else false)
 	material.set_shader_parameter("viewing_eye", viewing_eye if stereo_sbs else 0)
-	material.set_shader_parameter("stereo_offset", stereo_offset_uv() if stereo_sbs else Vector2.ZERO)
+	# The video shader applies alignment after mapping into the original eye.
+	material.set_shader_parameter("stereo_offset", _source_stereo_offset() if stereo_sbs else Vector2.ZERO)
 	material.set_shader_parameter("depth_axis", depth_view_axis())
 	_send_depth_view()
 	_apply_stereo_focus()
@@ -3770,7 +3797,6 @@ func _present_pending() -> void:
 	_apply_packed()
 	material.set_shader_parameter("alpha_enabled", _rvm_alpha)
 	material.set_shader_parameter("alpha_edge", alpha_edge) # a bind may have switched the shader
-	_send_depth_view()
 	var previous_portrait_distance := portrait.distance
 	_apply_geometry()
 	panel.visible = true
@@ -4194,7 +4220,12 @@ func loading_caption() -> String:
 	if buffering and not _waiting_first: status.phase = "buffering"
 	elif _waiting_first and status.get("phase", "") == "reading" and not buffering and not str(media.playback.get("details", {}).get("codec", "")).is_empty():
 		status.phase = "preparing"
-	if _waiting_first and bool(status.get("alpha_model_preparing", false)): return I18n.t("First use: preparing the model" if model_cold() else "Preparing the model")
+	if _waiting_first and bool(media.playback.get("server_busy", false)): status.phase = "busy"
+	if _waiting_first and bool(status.get("alpha_model_preparing", false)):
+		if status.has("matte_warmup"):
+			var notice := preload("res://scripts/matte_model.gd").warmup_caption(str(status.matte_warmup))
+			return I18n.t(notice if not notice.is_empty() else "Preparing portrait")
+		return I18n.t("First use: preparing the model" if model_cold() else "Preparing the model")
 	if not status.has("bytes_per_second"):
 		var speed := str(media.playback.get("details", {}).get("cache_speed", ""))
 		if speed.is_valid_float(): status.bytes_per_second = float(speed)
@@ -4270,6 +4301,10 @@ func _poll_loading(now_ms: int) -> void:
 		var limit := _loading_started_ms + ALPHA_MODEL_WAIT_MS
 		if _opening_deadline_ms > 0: _opening_deadline_ms = maxi(_opening_deadline_ms, mini(now_ms + OPEN_TIMEOUT_MS, limit))
 		if _output_deadline_ms > 0: _output_deadline_ms = maxi(_output_deadline_ms, mini(now_ms + OUTPUT_TIMEOUT_MS, limit))
+	if _waiting_first and bool(media.playback.get("server_busy", false)) and _busy_session != media.session_id:
+		_busy_session = media.session_id
+		if _opening_deadline_ms > 0: _opening_deadline_ms = now_ms + OPEN_TIMEOUT_MS
+		DiagnosticLog.record("open_server_busy", {"session_id": media.session_id, "waited_ms": now_ms - _loading_started_ms})
 	var bytes := int(_loading_status.get("bytes", -1))
 	var progressing := bytes > 0 and bytes > _loading_bytes
 	if not _loading_status.has("bytes"):
@@ -4474,7 +4509,7 @@ func _debug_subtitle_task(tasks: RefCounted, wanted: bool) -> bool:
 	return removed
 
 func _write_debug_report() -> void:
-	if ModeMemory.Privacy.mode != ModeMemory.Privacy.ALL or (ModeMemory.Privacy.vault != null and ModeMemory.Privacy.vault.protected): return
+	if ModeMemory.Privacy.mode != ModeMemory.Privacy.ALL: return
 	if _debug_request <= 0 or not platform:
 		return
 	var now := Time.get_ticks_usec()
@@ -4850,10 +4885,26 @@ func corner_at(origin: Vector3, direction: Vector3) -> int:
 func _show_handles(index: int) -> void:
 	super._show_handles(-1 if alpha_wanted() or chroma.wanted() else index)
 
+## One policy for drawing, sample requests and controls. Immersive media
+## have no flat screen to crop. Other restrictions stay visible in the menu.
+func _trim_reason() -> String:
+	if geometry != Geometry.Geometry.FLAT or local_uri.is_empty() or vr_passthrough.active(): return "hidden"
+	if disc.menu_session: return "disc"
+	if packed_file: return "packed"
+	if chroma.wanted(): return "chroma"
+	if alpha_requested: return "alpha"
+	if trim_blocked: return "scene"
+	return ""
+
 func trim_available() -> bool:
-	return not trim_blocked and geometry == Geometry.Geometry.FLAT and not stereo_sbs and not depth_requested \
-		and not _binding.warped and not alpha_requested and not packed_file and not chroma.wanted() \
-		and not disc.menu_session and not local_uri.is_empty() and not vr_passthrough.active()
+	return _trim_reason().is_empty()
+
+func trim_menu_state() -> Dictionary:
+	var reason := _trim_reason()
+	if reason == "hidden": return {}
+	var info := black_bars.ui() if reason.is_empty() else {"reason": reason}
+	info.session = media.session_id
+	return info
 
 func set_trim_blocked(blocked: bool) -> void:
 	if trim_blocked == blocked: return
@@ -4957,7 +5008,8 @@ func _show_trim_preview() -> void:
 func _apply_geometry() -> void:
 	if black_bars.editing and not trim_available(): black_bars.cancel()
 	if black_bars.automatic or black_bars.editing:
-		var layout := Vector3i(int(media.format.get("width",0)), int(media.format.get("height",0)), int(media.format.get("source_rotation_degrees",0)))
+		var layout := Vector4i(int(media.format.get("width",0)), int(media.format.get("height",0)),
+			int(media.format.get("source_rotation_degrees",0)), 0 if not stereo_sbs else (2 if top_bottom else 1))
 		if layout.x > 0 and layout.y > 0 and layout != _trim_layout:
 			_trim_layout = layout
 			black_bars.reset_tracking(true)
@@ -5205,8 +5257,12 @@ func presented_frames() -> int:
 	var details: Dictionary = media.playback.get("details", {})
 	return maxi(0, str(details.get("estimated_frame_number", "0")).to_int() - str(details.get("vo_frame_drop_count", "0")).to_int())
 
-## The displayed per-eye UV shift of the stereo alignment (as the shader's stereo_offset).
+## The layer and its hole operate on the visible eye rectangle. Keep alignment
+## fixed in source pixels when the black bars change.
 func stereo_offset_uv() -> Vector2:
+	return _source_stereo_offset() / BlackBars.rect(_trim).size
+
+func _source_stereo_offset() -> Vector2:
 	var offset := Vector2(stereo_horizontal, stereo_vertical) * 0.01
 	if is_spatial_video() and spatial_auto_disparity:
 		# Positive Apple disparity moves the left image left (positive sampling UV).
@@ -6029,8 +6085,7 @@ func _open_picture(uri: String, eligible: bool, diagnostic: bool = false) -> voi
 	_picture_pending = true
 	_picture_edited = false
 	var saved := picture_memory.lookup(uri) if _picture_can_remember() else {}
-	var inherited := reuse_last_picture and _picture_can_inherit() and not _last_picture.is_empty() \
-		and not ModeMemory.Privacy.protected_uri(_last_picture_uri)
+	var inherited := reuse_last_picture and _picture_can_inherit() and not _last_picture.is_empty()
 	picture_source = "file" if not saved.is_empty() else "last" if inherited else "default"
 	if not diagnostic:
 		_apply_picture(saved if picture_source == "file" else _last_picture if inherited else picture_defaults)
@@ -6040,14 +6095,13 @@ func _picture_can_remember() -> bool:
 	return _picture_eligible and ModeMemory.Privacy.settings_allowed(local_uri)
 
 func _picture_can_inherit() -> bool:
-	return _picture_eligible and not ModeMemory.Privacy.protected_uri(local_uri)
+	return _picture_eligible
 
 func _remember_last_picture() -> void:
 	if not reuse_last_picture or not _picture_can_inherit() or _picture_pending or not media.accepts(media.session_id): return
 	var network := not ModeMemory.Privacy.is_local(local_uri)
 	var changed_look := _last_picture != _picture_committed or _last_picture_network != network
 	_last_picture = _picture_committed.duplicate(true)
-	_last_picture_uri = local_uri
 	_last_picture_network = network
 	if changed_look: last_picture_changed.emit(_last_picture.duplicate(true), network)
 
@@ -6055,7 +6109,6 @@ func clear_last_picture(network_only: bool = false) -> void:
 	if network_only and not _last_picture_network: return
 	var had := not _last_picture.is_empty()
 	_last_picture.clear()
-	_last_picture_uri = ""
 	_last_picture_network = false
 	if had: last_picture_changed.emit({}, false)
 
@@ -6240,7 +6293,7 @@ func _sync_eye_quality() -> void:
 		_binding.show_original()
 		_eye_quality_stamp = []
 		return
-	var stamp := [media.session_id, int(ticket.get("slot_token", 0)), int(ticket.get("frame_id", 0)), values, size]
+	var stamp := [media.session_id, int(ticket.get("slot_token", 0)), int(ticket.get("frame_id", 0)), _binding.warp_revision, values, size]
 	if stamp == _eye_quality_stamp and _binding.enhanced(): return
 	var external := str(ticket.get("color_target", "")) == "external"
 	var scale: Array = ticket.get("color_uv_scale", [1.0, 1.0]) if external else [1.0, 1.0]
@@ -6300,6 +6353,7 @@ var _depth_upscale_failed := 0 # the session the runtime refused the enlarged pa
 var _pair_timeline: PairInterpolation
 var _pair_session := 0
 var _pair_token := -1
+var _pair_warp_revision := 0
 var _pair_stamp := []
 var _pair_frame := -1
 var _pair_delay_ms := 0.0 # as told to the plugin, which delays the audio as long
@@ -6960,7 +7014,7 @@ func _show_depth_picture(origin: XROrigin3D, extras: Array = []) -> bool:
 		if drawn == PAIR_DRAWN:
 			return video_layer.show(self, origin, VideoLayer.PICTURE, Vector2(_depth_picture_size), 1, Vector2.ZERO, Vector4(0, 0, 1, 1),
 				VideoLayer.OPAQUE, extras)
-	var stamp := [quality, size, look]
+	var stamp := [quality, size, look, _binding.warp_revision]
 	if token != _picture_token or _picture_refresh > 0 or stamp != _depth_picture_look:
 		_picture_refresh = maxi(0, _picture_refresh - 1)
 		var warp := int(ticket.get("warp_texture_id", 0))
@@ -7023,9 +7077,11 @@ func _interpolate_pair(ticket: Dictionary, source: Vector2i, size: Vector2i, loo
 		_pair_delay_ms = 0.0 # the plugin's delay is the session's
 	if _pair_timeline.overloaded: return PAIR_IDLE
 	var direct := size == source and PlatformMethods.supports(platform, "interpolate_pair_show")
-	if direct != _pair_direct and _pair_frame >= 0:
-		_stop_pair_interpolation() # the kept pairs are of the other kind: from this pair on
+	# Do not blend a rewarped pair with copies made for the old visible edges.
+	if _pair_frame >= 0 and (direct != _pair_direct or (not mono and _pair_warp_revision != _binding.warp_revision)):
+		_stop_pair_interpolation()
 	_pair_direct = direct
+	_pair_warp_revision = _binding.warp_revision
 	_pair_frame = Engine.get_process_frames()
 	var grade := _look_grade(look)
 	var token := int(ticket.get("slot_token", 0))

@@ -3,8 +3,9 @@ extends RefCounted
 const Style := preload("res://scripts/screen_style.gd")
 const Mood := preload("res://scripts/passthrough_relight_model.gd")
 const I18n := preload("res://scripts/i18n.gd")
-const TABS := ["Border style", "TV set", "Mood light", "Screen backdrop"]
-const SCOPE := ["video", "web"]
+const TABS := ["Border style", "TV set", "Screen ambient light", "Screen backdrop"]
+const SCOPE := Style.SOURCES
+const LIGHT_LABELS := ["Off","Screen glow","Picture extension","Radial stretch"]
 const FRAMES := {"plain":"Plain screen", "round":"Rounded", "feather":"Edge feather", "line":"Outline", "neon":"Neon",
 	"modern":"Modern TV", "silver":"Silver TV", "retro":"Retro TV", "wood":"Wood TV"}
 const COLORS := ["Ink black", "White", "Warm white", "Coral", "Rose", "Violet", "Sky blue", "Ice blue", "Mint"]
@@ -18,7 +19,7 @@ var scope := "video"
 var _previews := {}
 
 func enter(menu: Node) -> void:
-	scope = "web" if menu._state.mood_light.get("browser_open", false) else "video"
+	scope = "pc" if menu._state.mood_light.get("pc_open", false) else "web" if menu._state.mood_light.get("browser_open", false) else "video"
 	var p: Dictionary = menu._state.mood_light.get(scope, Style.DEFAULTS)
 	tab = 1 if p.frame in Style.TV else 0
 	menu.view = "mood"
@@ -27,14 +28,12 @@ func enter(menu: Node) -> void:
 ## The user can still save a style for the next floating screen. The built-in
 ## video screen, a floating web page and the room's lighting have separate rules.
 func notice(menu: Node) -> String:
+	if scope == "pc" or tab == 2: return ""
 	var scene: String = menu._state.get("choice", "")
 	if scene not in menu.BUILTIN_SCENES or menu._scene_active(): return ""
 	var cinema := scene in ["cinema", "private_beach"]
 	var message: String
-	if tab == 2:
-		if not cinema: return ""
-		message = I18n.t("This scene has its own lighting. Use %s → %s.") % [I18n.t("Adjust"), I18n.t("Screen ambient light")]
-	elif scope == "web":
+	if scope == "web":
 		if not cinema: return ""
 		message = I18n.t("Web styles only apply to floating windows with the toolbar hidden.")
 	else:
@@ -46,17 +45,21 @@ func height(menu: Node) -> float:
 	var has_notice := not notice(menu).is_empty()
 	return _content_height(menu._state.get("mood_light", {}), has_notice) + (NOTICE_HEIGHT if has_notice else 0.)
 
+func _profile_light(state: Dictionary) -> Dictionary:
+	return state.get("lights", {}).get(scope, Style.LIGHT)
+
 func _content_height(state: Dictionary, has_notice: bool) -> float:
+	var light := _profile_light(state)
 	if tab == 2:
-		if not state.get("on", false): return .52
-		return 1.02 + ROW if state.get("light", {}).get("light_style") == "extend" else 1.23 + ROW
+		if light.light_style == "off": return .65
+		return 1.34 if light.light_style == "glow" else 1.11
 	var p: Dictionary = state.get(scope, Style.DEFAULTS)
 	if tab == 3: return {"off":.54, "shade":.74, "board":.86}[p.back]
 	if tab == 1: return .84 if p.frame in Style.TV else .74
 	if p.frame == "feather": return .99 + ROW
 	if p.frame in ["neon","line"]: return .99
 	# The web notice replaces the plain border's toolbar hint.
-	if p.frame == "plain" and (has_notice if scope == "web" else not state.get("on",false)): return .75
+	if p.frame == "plain" and (has_notice if scope == "web" else light.light_style != "glow"): return .75
 	return .87
 
 func activate(menu: Node, target: int) -> bool:
@@ -65,10 +68,10 @@ func activate(menu: Node, target: int) -> bool:
 		tab = target - TAB
 	elif target >= TARGET and target < TARGET + SCOPE.size():
 		scope = SCOPE[target - TARGET]
-	elif target >= CARD and target < CARD + 5:
+	elif target >= CARD and target < CARD + _cards().size():
 		var frame: String = _cards()[target - CARD]
 		if tab == 1 and frame == "plain" and menu._state.mood_light.get(scope, Style.DEFAULTS).frame not in Style.TV: return true
-		menu.command.emit("screen_style", {"scope":scope, "key":"frame", "value":frame})
+		menu.command.emit("screen_style", {"scope":scope, "key":"light_style" if tab == 2 else "frame", "value":frame})
 	else: return false
 	menu.choices.reset()
 	menu.refresh()
@@ -79,7 +82,7 @@ func change(menu: Node, key: String, value: Variant) -> bool:
 	if key == "style_feather_radius":
 		key = "style_feather"
 		value = float(value) * Style.FEATHER_UNITS
-	menu.command.emit("screen_style", {"scope":"light" if tab == 2 else scope, "key":key.trim_prefix("style_"), "value":value})
+	menu.command.emit("screen_style", {"scope":scope, "key":key.trim_prefix("style_"), "value":value})
 	menu.refresh()
 	return true
 
@@ -88,11 +91,10 @@ func draw(menu: Node) -> void:
 	if state.is_empty(): return
 	var profile: Dictionary = state.get(scope, Style.DEFAULTS)
 	var top: float = menu._top
-	if tab != 2:
-		for i in 2:
-			var text := I18n.t("Video" if i == 0 else "Web page")
-			menu._button(TARGET+i, text, Vector2(.26+i*.22,top-.10), Vector2(.205,.065), true, "", scope==SCOPE[i])
-			if i == 1: menu._tips[TARGET+i] = I18n.t("Applies when the browser toolbar is hidden.")
+	for i in SCOPE.size():
+		var text := I18n.t(["Video","Web page","PC"][i])
+		menu._button(TARGET+i, text, Vector2(.04+i*.22,top-.10), Vector2(.205,.065), true, "", scope==SCOPE[i])
+		if i == 1 and tab != 2: menu._tips[TARGET+i] = I18n.t("Applies when the browser toolbar is hidden.")
 	for i in TABS.size():
 		menu._button(TAB+i, I18n.t(TABS[i]), Vector2(-.51+i*.34,top-.218), Vector2(.32,.075), true, "", tab==i)
 	var message := notice(menu)
@@ -101,7 +103,8 @@ func draw(menu: Node) -> void:
 		menu._left(message, Vector2(menu.LEFT+.065, top-.32), menu.TEXT_AUX, 1.27)
 		top -= NOTICE_HEIGHT
 	if tab == 2:
-		_light(menu, state, top-.35)
+		_draw_cards(menu, _profile_light(state), top-.407)
+		_light(menu, state, top-.592)
 		return
 	if tab == 3:
 		_back(menu, profile, top-.35)
@@ -126,24 +129,27 @@ func draw(menu: Node) -> void:
 		_:
 			if profile.frame in Style.TV:
 				menu._left(I18n.t("TV set") + " · " + I18n.t(FRAMES[profile.frame]), Vector2(menu.LEFT,y), menu.TEXT_BODY)
-			elif state.on and scope == "video" and state.get("light", {}).get("light_style") != "extend":
+			elif scope == "video" and _profile_light(state).light_style == "glow":
 				_switch(menu, "ambient_soft_edge", state.get("ambient_soft_edge", false), "Soft picture edge", y,
 					"A video's outer edge fades into the glow, with no border between them. The glow covers that edge and turns it pale. Off keeps the whole picture sharp, with the glow behind the screen.")
 			elif scope == "web" and message.is_empty(): menu._left(I18n.t("Applies when the browser toolbar is hidden."), Vector2(menu.LEFT,y), menu.TEXT_AUX, 1.3, menu.MUTED)
 	_quick(menu, profile, menu._bottom+.153)
 
 func _cards() -> Array:
+	if tab == 2: return Style.OPTIONS.light_style
 	return ["plain"] + Style.TV if tab == 1 else Style.BORDERS
 
 func _draw_cards(menu: Node, profile: Dictionary, y: float) -> void:
 	var frames := _cards()
-	var current: String = profile.frame
+	var current: String = profile.light_style if tab == 2 else profile.frame
 	if tab == 1 and current not in Style.TV: current = "plain"
 	for i in frames.size():
 		var kind: String = frames[i]
 		var selected := kind == current
-		var label := I18n.t("Off" if tab == 1 and kind == "plain" else FRAMES[kind])
-		menu._button(CARD+i, label, Vector2((i-2)*.271,y), Vector2(.254,.218), true, "", selected)
+		var title: String = LIGHT_LABELS[i] if tab == 2 else "Off" if tab == 1 and kind == "plain" else FRAMES[kind]
+		var label := I18n.t(title)
+		var pitch := 1.355 / frames.size()
+		menu._button(CARD+i, label, Vector2((i-(frames.size()-1)*.5)*pitch,y), Vector2(pitch-.017,.218), true, "", selected)
 		var button: Dictionary = menu._buttons.back()
 		button.caption_grown = true
 		var node: Node3D = button.node
@@ -152,11 +158,11 @@ func _draw_cards(menu: Node, profile: Dictionary, y: float) -> void:
 		menu.set_label_size(caption, menu.TEXT_AUX)
 		var picture := MeshInstance3D.new()
 		var quad := QuadMesh.new()
-		quad.size = Vector2(.23,.115)
+		quad.size = Vector2(.265,.1325) if tab == 2 else Vector2(.23,.115)
 		picture.mesh = quad
 		picture.position = Vector3(0,.025,.006)
 		picture.material_override = menu._material(Color.WHITE, 12)
-		picture.material_override.albedo_texture = _preview(kind)
+		picture.material_override.albedo_texture = _preview("light_"+kind if tab == 2 else kind)
 		node.add_child(picture)
 		menu._tips[CARD+i] = label
 
@@ -167,7 +173,7 @@ func _preview(kind: String) -> Texture2D:
 	return _previews[kind]
 
 func _quick(menu: Node, profile: Dictionary, y: float) -> void:
-	# Only the local profile is changed by a preset. Leave the shared light alone.
+	# Only the local profile is changed by a preset. Keep its lighting choice.
 	var options := []
 	for key in Style.PRESETS:
 		options.append({"value":key,"label":Style.PRESETS[key].label})
@@ -182,35 +188,33 @@ func _back(menu: Node, p: Dictionary, y: float) -> void:
 	if p.back == "board": _colors(menu,p,y-3*ROW,"back_color","Panel color")
 
 func _light(menu: Node, state: Dictionary, y: float) -> void:
-	_switch(menu, "mood_light", state.on, "Videos and web pages", y, "The picture's colours glow around the screen. Over passthrough they also tint the room.")
-	if not state.on: return
-	var p: Dictionary = state.get("light", Style.LIGHT)
-	_options(menu,p,y-ROW,"light_style","Light style",["Screen glow","Picture extension"])
-	if p.light_style == "extend":
-		_slider(menu,p,y-2*ROW,"extension_range","Extension range")
-		_slider(menu,p,y-3*ROW,"extension_brightness","Extension brightness")
-		y -= 4*ROW
+	var p := _profile_light(state)
+	if p.light_style == "off": return
+	if p.light_style != "glow":
+		_slider(menu,p,y,"extension_range","Extension range")
+		_slider(menu,p,y-ROW,"extension_brightness","Extension brightness")
+		y -= 2*ROW
 	else:
-		_glow_options(menu,state,p,y-ROW)
-		y -= 6*ROW
-	var wrap_key := "extension_wrap" if p.light_style == "extend" else "glow_wrap"
+		_glow_options(menu,p,y)
+		y -= 4*ROW
+	var wrap_key := "glow_wrap" if p.light_style == "glow" else "extension_wrap"
 	_rail(menu,"style_"+wrap_key,p.get(wrap_key,0.),"Wrap angle",y,Style.RANGES[wrap_key],Style.LIGHT[wrap_key],"°")
 	y -= ROW
 	_switch(menu,"style_floor",p.floor,"Floor shadow",y,"",-.67,-.09)
 	if state.get("tint_supported", true):
 		_switch(menu,"style_tint",p.tint,"Tint room",y,"",.055,.61)
 
-func _glow_options(menu: Node, state: Dictionary, p: Dictionary, y: float) -> void:
-	_options(menu,p,y-ROW,"light_mode","Light source",["Match screen","Fixed light","Breathing"])
+func _glow_options(menu: Node, p: Dictionary, y: float) -> void:
+	_options(menu,p,y,"light_mode","Light source",["Match screen","Fixed light","Breathing"])
 	if p.light_mode == "follow":
-		_switch(menu,"style_gentle",p.gentle,"Slow color changes",y-2*ROW)
+		_switch(menu,"style_gentle",p.gentle,"Slow color changes",y-ROW)
 	else:
-		_colors(menu,p,y-2*ROW,"light_color","Light color")
+		_colors(menu,p,y-ROW,"light_color","Light color")
 	for i in 2:
 		var key: String = ["ambient_range","ambient_brightness"][i]
 		var limits: Vector2 = Mood.PERCENT_LIMITS[key]
 		var default_value: float = Mood.PERCENT_DEFAULTS[key]
-		_rail(menu,key,state[key],["Light range","Light brightness"][i],y-(3+i)*ROW,Vector3(limits.x,limits.y,5),default_value)
+		_rail(menu,"style_"+key,p[key],["Light range","Light brightness"][i],y-(2+i)*ROW,Vector3(limits.x,limits.y,5),default_value)
 
 func _switch(menu: Node, key: String, value: bool, label: String, y: float, hint: String = "", left: float = -.67, right: float = .61) -> void:
 	menu._left(I18n.t(label),Vector2(left,y),menu.TEXT_BODY,right-left-.075)

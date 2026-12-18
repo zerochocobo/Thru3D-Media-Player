@@ -1,6 +1,7 @@
 extends RefCounted
 const I18n := preload("res://scripts/i18n.gd")
-const PHASES := {"connecting": "Connecting…", "reading": "Reading media…", "reading_disc": "Reading disc…", "preparing": "Preparing playback…", "buffering": "Buffering…"}
+const PHASES := {"connecting": "Connecting…", "reading": "Reading media…", "reading_disc": "Reading disc…", "preparing": "Preparing playback…", "buffering": "Buffering…",
+	"busy": "Server busy, trying again…"}
 
 static func remote(uri: String) -> bool:
 	return uri.get_slice(":", 0).to_lower() in ["http", "https", "smb", "cloud", "medialib"]

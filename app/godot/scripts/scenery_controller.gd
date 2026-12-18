@@ -25,8 +25,7 @@ var _migrations := {}
 var _epochs := {}
 var _targets := {}
 var _manager_import := false
-var _current_requests := {}
-var _last_current := ""
+var _current_request := {}
 var use_native_dialogs := not Engine.has_singleton("QuestPlayer")
 
 # The catalogue before the first scene notice. Future additions are discovered
@@ -56,16 +55,16 @@ func mark_builtins_seen(ids: Array) -> bool:
 	if changed: app.settings.set_value("ui", "seen_builtin_scenes", _seen_builtins.duplicate())
 	return changed
 
-func _menu_mode(source: Node3D) -> String:
+func _menu_mode() -> String:
 	if is_instance_valid(app.get("model_viewer")) and app.model_viewer.active: return "model"
-	return "image" if source == app.photo_menu or app.photo_active else "global"
+	return "global"
 
 func show_builtin_notice(source: Node3D) -> bool:
-	return not _new_builtins.is_empty() and source != menu and _menu_mode(source) == "global"
+	return not _new_builtins.is_empty() and source != menu and _menu_mode() == "global"
 
 func setup(owner: Node, target: Node3D, first_run := false) -> void:
 	app=owner; menu=target
-	_targets={"global":app.background,"image":app.photo_background,"model":app.model_background}
+	_targets={"global":app.background,"model":app.model_background}
 	if Engine.has_singleton("QuestPlayer"): library.platform=Engine.get_singleton("QuestPlayer")
 	library.directory=ProjectSettings.globalize_path(app.settings_path.get_base_dir().path_join("background_library")).simplify_path()
 	add_child(library); library.load_catalog()
@@ -102,6 +101,17 @@ func setup(owner: Node, target: Node3D, first_run := false) -> void:
 				library.bind(mode.id,background.choice if library.allowed(mode.id,background.choice) else library.fallback(mode.id),background.yaw,background.brightness)
 		else:
 			library.bind(mode.id,choice if library.allowed(mode.id,choice) else library.fallback(mode.id),background.yaw,background.brightness)
+	_import_legacy_photo()
+
+## Before the shared catalogue, a photo sky could be the only copy inside the player.
+## Keep it as a library item without activating it or reviving an explicitly removed item.
+func _import_legacy_photo() -> void:
+	const SECTION := "photo_background"
+	if app.settings.has_section_key(SECTION, "background_asset_id"): return
+	var path := str(app.settings.get_value(SECTION, "custom_path", ""))
+	if not Background.owns_file(path, "user://photo_backgrounds") or not FileAccess.file_exists(path): return
+	library.import_source({"path":path, "orientation":int(app.settings.get_value(SECTION,"custom_orientation",1)),
+		"geometry":3, "stored_panorama":true}, str(app.settings.get_value(SECTION,"custom_title","Panorama")), "legacy_photo", false)
 
 func watch_scene_library(scenes: Node) -> void:
 	if scenes.catalog_loaded: library.collection.sync_scenes(scenes.catalog_entries())
@@ -131,7 +141,7 @@ func open(_source: Node3D = null) -> void:
 	if app.cinema_environment: app.cinema_environment.suspend()
 	if is_instance_valid(app.get("scene_decor")): app.scene_decor.let_go()
 	app._place_menu(menu,true)
-	menu.open(_menu_mode(_source), _new_builtins)
+	menu.open(_menu_mode(), _new_builtins)
 
 ## A model file pressed in the file browser: the scene menu asks whether it is the scene or a thing in it.
 func offer_model(uri: String,title: String,bytes: int = -1) -> void:
@@ -168,6 +178,10 @@ const ROOM_LOCKED: Array[String] = ["decor_mode", "scene_size", "scene_size_coar
 	"background_yaw", "attic_style", "attic_lift", "beach_hours", "beach_time_mode", "cinema_lights"]
 
 ## In a room the scene cannot change: says so on the scene page and refuses.
+## Room updates may set the shared scene while the local picker and photo shortcut are locked.
+func _scene_locked() -> bool:
+	return app.get("room_scene_changing") == true or (app.has_method("room_scene_allows") and not app.room_scene_allows())
+
 func _room_denied() -> bool:
 	if not app.has_method("room_scene_allows") or app.room_scene_allows(): return false
 	_error="Scene locked while in a room"
@@ -180,15 +194,20 @@ func global_background_id() -> String:
 	if app.background.choice != "custom": return str(app.background.choice)
 	return str(library.bindings.get("global", {}).get("id", ""))
 
+func _importing_current() -> bool:
+	return library.busy and not _current_request.is_empty() and _current_request.id.is_empty() \
+		and _current_request.error.is_empty() and _current_request.token == "activate/global/" + str(_epochs.global)
+
 func global_background_pending() -> bool:
-	return _pending.has("global")
+	# Selecting a 3D scene over an already dark sky must also supersede an in-flight photo.
+	return _pending.has("global") or _importing_current()
 
 func select(mode: String,id: String,advance: bool = true) -> void:
 	if mode=="global" and _room_denied(): return
 	if not library.allowed(mode,id) or not _targets.has(mode) or _delete.has(id): return
-	# An imported scene sits on the dark background; choosing any background ends it.
-	# A queued selection has already notified the importer when requested.
-	if advance and mode=="global" and is_instance_valid(app.get("scene_import")): app.scene_import.background_selected()
+	# Entering a 3D scene selects its dark base synchronously under the importer's guard.
+	# Keep that scene until a replacement panorama has actually loaded and bound.
+	if advance and mode=="global" and id=="dark" and is_instance_valid(app.get("scene_import")): app.scene_import.background_selected()
 	if advance: _epochs[mode]=int(_epochs.get(mode,0))+1
 	_error=""
 	if library.assets.has(id) and not FileAccess.file_exists(library.image_path(id)):
@@ -232,10 +251,12 @@ func _process(_delta: float) -> void:
 		candidate.yaw = fposmod(float(app.settings.get_value(section, "background_yaw", saved_yaw)), 360.0)
 		if failed: _error=candidate.error if not candidate.error.is_empty() else "Background unavailable"; _delete.clear()
 		elif library.bind(mode,str(job.id),candidate.yaw,candidate.brightness):
+			if mode == "global" and job.id != "dark" and is_instance_valid(app.get("scene_import")):
+				app.scene_import.background_selected()
 			_background(mode).adopt(candidate); _persist(mode)
 			app._update_background(); committed=true
 		else: _error="Could not save background"; _delete.clear()
-		if _current_requests.has(mode) and str(_current_requests[mode].get("id",""))==str(job.id): _current_requests[mode].error="" if committed else _error
+		if mode == "global" and _current_request.get("id","") == job.id: _current_request.error = "" if committed else _error
 		candidate.queue_free(); _pending.erase(mode)
 		if menu.visible: menu.refresh()
 		if app.photo_menu.visible: app.photo_menu.refresh_values()
@@ -254,43 +275,48 @@ func _persist(mode: String) -> void:
 	app.settings.save(app.settings_path)
 
 func _imported(id: String,mode: String,activate: bool) -> void:
+	if mode == "legacy_photo":
+		app.settings.set_value("photo_background", "background_asset_id", id)
+		app.settings.save(app.settings_path)
+		return
 	var token:=mode
 	if mode.begins_with("activate/"):
 		var parts:=mode.split("/")
 		if parts.size()!=3 or int(parts[2])!=int(_epochs.get(parts[1],0)): return
 		mode=parts[1]
-	if _current_requests.has(mode) and _current_requests[mode].token==token: _current_requests[mode].id=id
+	if _current_request.get("token","") == token and not token.is_empty():
+		if _scene_locked():
+			_current_request.error = "Scene locked while in a room"
+			return
+		_current_request.id = id
 	if _migrations.has(mode):
 		var expected:=str(_migrations[mode]); _migrations.erase(mode)
 		if _pending.has(mode) or (_background(mode).custom_path!=expected and _background(mode).choice=="custom"): return
 	if activate and library.valid_mode(mode): select(mode,id)
 
-func import_current(source: Dictionary,title: String,mode: String) -> void:
-	if not library.valid_mode(mode) or source.is_empty(): return
-	_epochs[mode]=int(_epochs.get(mode,0))+1
-	var token: String="activate/"+mode+"/"+str(_epochs[mode])
-	_current_requests[mode]={"source":source.duplicate(true),"serial":app.photo._serial,"token":token,"id":"","error":""}; _last_current=mode
-	library.import_source(source,title,token,true)
+func import_current(source: Dictionary, title: String) -> void:
+	if source.is_empty() or _scene_locked(): return
+	_epochs.global = int(_epochs.get("global", 0)) + 1
+	var token := "activate/global/" + str(_epochs.global)
+	_current_request = {"source":source.duplicate(true), "serial":app.photo._serial, "token":token, "id":"", "error":""}
+	library.import_source(source, title, token, true)
 
-func _import_failed(token: String,message: String) -> void:
-	for mode in _current_requests:
-		if _current_requests[mode].token==token: _current_requests[mode].error=message
+func _import_failed(token: String, message: String) -> void:
+	if not token.is_empty() and _current_request.get("token","") == token: _current_request.error = message
 
 func current_image_state(source: Dictionary) -> Dictionary:
-	var result: Dictionary={"background_notice":""}
-	for mode in ["image","global"]:
-		var prefix: String="photo_background" if mode=="image" else "photo_global_background"
-		var request: Dictionary=_current_requests.get(mode,{})
-		var matches: bool=not source.is_empty() and source==request.get("source",{}) and int(request.get("serial",-1))==app.photo._serial
-		var id:=str(request.get("id",""))
-		var saving: bool=matches and str(request.get("error","")).is_empty() and ((id.is_empty() and library.busy and request.get("token","")=="activate/"+mode+"/"+str(_epochs.get(mode,0))) or (not id.is_empty() and str(_pending.get(mode,{}).get("next",""))==id))
-		var applied: bool=matches and not id.is_empty() and str(library.bindings.get(mode,{}).get("id",""))==id and not saving
-		result[prefix+"_applied"]=applied; result[prefix+"_saving"]=saving
-		result[prefix+"_error"]=str(request.get("error","")) if matches else ""
-		if matches and mode==_last_current:
-			if saving: result.background_notice="Saving image background…" if mode=="image" else "Saving global background…"
-			elif not str(request.error).is_empty(): result.background_notice=str(request.error)
-			elif applied: result.background_notice="Image background set" if mode=="image" else "Global background set"
+	var result := {"background_notice":"", "photo_background_applied":false, "photo_background_saving":false, "scene_locked":_scene_locked()}
+	var request := _current_request
+	if source.is_empty() or source != request.get("source",{}) or request.serial != app.photo._serial: return result
+	if not str(request.error).is_empty():
+		result.background_notice = request.error
+	elif _importing_current() \
+			or (not request.id.is_empty() and _pending.get("global",{}).get("next","") == request.id):
+		result.photo_background_saving = true
+		result.background_notice = "Saving…"
+	elif not request.id.is_empty() and global_background_id() == request.id:
+		result.photo_background_applied = true
+		result.background_notice = "Background set"
 	return result
 
 func snapshot(mode: String) -> Dictionary:
@@ -300,7 +326,8 @@ func snapshot(mode: String) -> Dictionary:
 	# redraws the whole menu, which stutters and flickers its buttons while a video plays.
 	state.erase("voice_manager"); state.erase("subtitle_defaults")
 	state["screen_edit_locked"] = app.screen_edit_lock.beach_locked()
-	if mode == "global" and app.has_method("_free_screen_scene"):
+	state["photo_active"] = app.photo_active
+	if mode == "global" and not app.photo_active and app.has_method("_free_screen_scene"):
 		var scene: String = app._free_screen_scene()
 		if not scene.is_empty():
 			state["cinema_free_screen"] = app._free_screen_enabled(scene)
@@ -338,22 +365,21 @@ func snapshot(mode: String) -> Dictionary:
 			status="Move away from the screen to restore it" if "viewer" in str(state.beach_screen_error) or "reachable" in str(state.beach_screen_error) else "Could not move screen"
 		elif background.choice=="private_beach" and app.beach_environment.screen_restore_failed: status="Saved screen placement unavailable"
 		elif background.choice=="private_beach" and app.beach_environment.view_restore_failed: status="Saved viewing position unavailable"
-		elif mode!=("model" if is_instance_valid(app.get("model_viewer")) and app.model_viewer.active else "image" if app.photo_active else "global"): status="Saved for this mode"
 		elif app.temporary_passthrough: status="Temporary passthrough active"
-		elif mode!="model" and ((app.photo_active and app.photo.geometry!=0) or (not app.photo_active and app.video.geometry!=0)): status="Saved; visible after immersive viewing"
+		elif mode!="model" and ((app.photo_active and app.photo.immersive_viewing()) or (not app.photo_active and app.video.geometry!=0)): status="Saved; visible after immersive viewing"
 	# The card the viewer just chose shows its progress until the scene is actually on screen.
 	var pending: String=str(_pending[mode].next) if _pending.has(mode) else ""
 	if pending.is_empty() and background.choice in ["cinema","private_beach"] and app.cinema_environment and not app.cinema_environment.is_ready and app.cinema_environment.error.is_empty():
 		pending=selected
 	state.merge({"selected":selected,"pending":pending,"choice":background.choice,"yaw":background.yaw,"brightness":background.brightness,
 		"busy":library.busy or not _pending.is_empty(),"status":status,"can_import":app.photo_active and app.photo.can_background(),"catalog":library.assets,"reviews":library.reviews,"import_progress":library.import_progress},true)
-	state["scene_locked"] = app.get("room_scene_changing") == true or (app.has_method("room_scene_allows") and not app.room_scene_allows())
+	state["scene_locked"] = _scene_locked()
 	if is_instance_valid(app.get("scene_import")): state["scene_import"]=app.scene_import.snapshot()
 	if is_instance_valid(app.get("scene_decor")) and mode=="global": state["scene_decor"]=app.scene_decor.snapshot()
 	# The model viewer's scene page is backgrounds only: no weather, no decorating.
-	if is_instance_valid(app.get("atmosphere")) and mode!="model": state["atmosphere"]=app.atmosphere.snapshot(mode)
+	if is_instance_valid(app.get("atmosphere")) and mode!="model": state["atmosphere"]=app.atmosphere.snapshot("image" if app.photo_active else "global")
 	# One light for videos and browser pages; pictures have none.
-	if mode=="global" and app.has_method("mood_light_state"): state["mood_light"]=app.mood_light_state()
+	if mode=="global" and not app.photo_active and app.has_method("mood_light_state"): state["mood_light"]=app.mood_light_state()
 	if mode=="global" and is_instance_valid(app.get("co_watch")): state["co_watch"]=app.co_watch.snapshot()
 	return state
 
@@ -368,13 +394,13 @@ func _command(operation: String,value: Variant) -> void:
 		"select": select(str(value.mode),str(value.id))
 		"preview_yaw":
 			if str(value.mode)!="global" or not _room_denied(): _background(str(value.mode)).set_yaw(float(value.value))
-		"atmosphere": app.atmosphere.command(str(value.mode),str(value.key),value.value)
+		"atmosphere": app.atmosphere.command("image" if app.photo_active else "global",str(value.key),value.value)
 		"screen_style":
 			if app.screen_style.change(app.settings, value.scope, value.key, value.value):
 				app.settings.save(app.settings_path)
 		"co_watch":
 			if is_instance_valid(app.get("co_watch")): app.co_watch.command(value)
-		"use_current": import_current(app.photo.background_source(),app.photo.display_name,str(value))
+		"use_current": import_current(app.photo.background_source(), app.photo.display_name)
 		"add": _begin_import()
 		"scene_add": _begin_scene_import()
 		"scene_select":
@@ -396,7 +422,7 @@ func _command(operation: String,value: Variant) -> void:
 		"gallery_cancel": app.scene_import.gallery_cancel(str(value))
 		"gallery_anchor": app.scene_import.gallery_anchor(str(value))
 		"spatial_drawing":
-			if menu.mode == "global" and not _room_denied() and app.get("room_scene_changing") != true:
+			if menu.mode == "global" and not app.photo_active and not _scene_locked():
 				app._open_toolbox("doodle")
 		"drawing_move", "drawing_put_away":
 			if _room_denied(): return
@@ -456,8 +482,6 @@ func _command(operation: String,value: Variant) -> void:
 			if key=="decor_mode":
 				app.scene_decor.set_decorating(bool(value.value))
 				if app.scene_decor.decorating: menu.dismiss()
-			elif key=="mood_light": app._on_setting_changed("passthrough_relight",bool(value.value))
-			elif key in ["ambient_range","ambient_brightness"]: app._on_playback_adjustment(key,float(value.value))
 			elif key=="ambient_soft_edge": app._on_setting_changed(key,bool(value.value))
 			elif key=="scene_screen_light": app.scene_import.set_screen_light(float(value.value))
 			elif key=="scene_bake": app.scene_import.set_bake(float(value.value))

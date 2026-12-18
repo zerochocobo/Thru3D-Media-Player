@@ -461,7 +461,7 @@ func _run() -> void:
 	system_step(system, runtime_pointer, lap, action, look, false, 3)
 	expect(runtime_pointer.provider == "hand_profile" and runtime_pointer.ray != null and angle(runtime_pointer.ray[1], look[1]) < 0.5,
 		"The eyes aim, PICO's click owns the pinch")
-	# KDEABEGK: eight quick pinches the runtime clicked for, the fingers barely moving.
+	# eight quick pinches the runtime clicked for, the fingers barely moving.
 	shape(lap, Vector3(0.15, 0.85, -0.05), 0.3)
 	var taps := 0
 	for i in 8:
@@ -522,7 +522,7 @@ func _run() -> void:
 	own.set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(0.2, 1.3, -0.5)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
 	var beam := Hand.new()
 	var own_presses := 0
-	# KDEABEGK's right hand: the value stays above 0.25 while PICO's click opens and closes 8 times.
+	# Recorded right hand: the value stays above 0.25 while PICO's click opens and closes 8 times.
 	for i in 17:
 		own.set_input("trigger", 0.0 if i == 0 else 0.55)
 		own.set_input("trigger_click", i % 2 == 1)

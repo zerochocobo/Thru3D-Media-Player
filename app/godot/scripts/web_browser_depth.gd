@@ -5,6 +5,22 @@ const Position := preload("res://scripts/depth_position.gd")
 const Foreground := preload("res://scripts/depth_foreground.gd")
 var enabled := false
 var matte := false
+# Per window. A 3D layer can still be ready while the portrait model is compiling.
+var matte_status := ""
+
+func preparing_matte(result: Variant) -> void:
+	if not matte or not result is Dictionary or result.get("state") == "failed":
+		matte_status = ""
+	elif result.get("state") == "ready":
+		matte_status = "extracting"
+	else:
+		matte_status = str(result.get("matte_warmup", ""))
+
+func matte_caption() -> String:
+	if not matte or not error.is_empty(): return ""
+	if matte_status == "extracting": return "Preparing portrait"
+	return preload("res://scripts/matte_model.gd").warmup_caption(matte_status)
+
 var strength := Strength.VIDEO_DEFAULT
 var position := 0.0
 var foreground := 0.0

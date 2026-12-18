@@ -79,12 +79,17 @@ func _run() -> void:
 	check(host.native.size() == 1 and host.native[0].layout == 1 and host.native[0].token == photo._portrait_epoch, "The native cutout is requested once in side-by-side packing")
 	check(photo.geometry == 1 and photo.stereo_sbs, "The VR180 projection stays as it was")
 	check(app._person_passthrough(), "The VR180 cutout shows over passthrough")
+	photo._on_portrait(1, JSON.stringify({"state":"preparing", "token":photo._portrait_epoch,"matte_warmup":"first"}))
+	check(photo.portrait_requested and photo.snapshot().portrait_warmup == "First use: warming up the portrait model", "Native portrait is still pending during GPU preparation")
+	app.photo_menu.visible = false
+	check(app._playback_status_caption().get("caption") == app.I18n.t("First use: warming up the portrait model"), "A hidden toolbar leaves the portrait HUD visible")
 	var payload := {"state":"ready", "token":photo._portrait_epoch, "path":_mask(1024, 512, 1.0), "width":1024, "height":512, "format":"r8_native", "layout":1}
 	var stale := payload.duplicate(); stale.token -= 1
 	photo._on_portrait(1, JSON.stringify(stale)); check(photo._portrait_next.is_empty(), "An old request cannot supply the VR180 mask")
 	check(photo._full_image == null, "Without a compositor layer the full photo is not kept")
 	photo._full_image = image # as when the compositor layer shows the photo
 	await _deliver(photo, payload)
+	check(photo.portrait_warmup_caption().is_empty(), "Native cutout completion clears preparation")
 	check(photo.portrait_enabled and photo._portrait_texture != null and photo._portrait_texture.get_width() == 1024, "The VR180 mask enables the cutout")
 	check(photo._portrait_mask.size() == 400 * 200, "The compositor mask matches the full photo")
 	photo._full_image = null

@@ -178,7 +178,7 @@ This source follows the fixed release input records, not temporary channel overr
 
 ## Dated release archives
 
-Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.20.2 Android source uses versionCode 174. The PICO China store configuration reserves 175.
+Release APK archives default to the build completion date. Use the optional PowerShell parameter -ReleaseDate YYYYMMDD with Release builds to choose the archive date. Standard 0.20.3 Android source uses versionCode 176. The PICO China store configuration reserves 177.
 
 Public-source builds support saving diagnostic logs locally and sharing them on Wi-Fi. Remote diagnostic upload is disabled in this export.
 
@@ -190,7 +190,7 @@ Normal builds retain the pinned official GeckoView artifact. The optional -Douyi
 
 The pinned MIT Anime4K shaders, their license and embedded coefficients are source, not an external model payload. Run tools/anime4k/Generate-Anime4kGlsl.ps1 to recreate native/xr-layer/anime4k_glsl.h. The converter and optional numerical/GPU harnesses use user-supplied images/frames; no test media, model binary or benchmark capture is included. The project GPL license and upstream MIT notice remain separate.
 
-Version 0.20.2 adds standalone 2D cropping, translation service profiles and PICO Space Pro MV-HEVC hardware decoding. Check the source revision when comparing builds. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).
+Version 0.20.3 adds PC streaming, stereo cropping and 115 Client sign-in. Check the source revision when comparing builds. Build completion and archive availability remain channel-specific; this source synchronization does not publish an APK or establish headset acceptance. The earlier mixed-generation 0.19.7 builds retain their [source correspondence](source-snapshots/0.19.7.json).
 
 0.19.10 includes MPV patch 0011 (HLS loopback rebasing), FFmpeg patch 0012 (MediaCodec frame rate and VP9 transfer metadata), their source helpers and the frame-rate manifest. Keep patch hashes and input source receipts together; the existing licensing profile remains GPL mpv/FFmpeg with version3 enabled. PICO builds compile the source-only native/pico-input adapter and use the runtime library already on the headset.
 
@@ -219,3 +219,9 @@ The existing seven-model catalog and optional Debug WebRTC boundaries are unchan
 Both portrait models are required, bringing the [runtime model catalog](MODELS.md) to eight files. Supply the [Christmas Cabin and attic resources](EXTERNAL_RESOURCES.md) before importing the project.
 
 For the shared OpenXR build, `tools/environment/prepare_yvr_openxr.py` obtains the pinned YVR Mobile SDK 2.0.0 archive, checks its SHA-256 and prepares the YVR controller map. Only the OpenXR package includes the device-specific loader and vendor notice. The standard OpenXR loader remains in place. Check the [YVR SDK terms](https://developer.yvrdream.com/#/license) before building or distributing that dependency.
+
+## PC streaming
+
+The standard build prepares AirPlay dependencies first, then runs [prepare_pc_stream.py](../tools/environment/prepare_pc_stream.py). The script downloads the pinned Moonlight client core, ENet, nanors, Expat and Opus archives and verifies their SHA-256 hashes. For a manual build, run the same steps before configuring [the native streaming library](../native/pc-stream/CMakeLists.txt). It uses the OpenSSL headers and library prepared for AirPlay.
+
+For testing, pair with a Moonlight-compatible host on your own LAN. Pairing credentials belong to the device. Keep them out of source control. Resolution and latency depend on the host, network and headset.

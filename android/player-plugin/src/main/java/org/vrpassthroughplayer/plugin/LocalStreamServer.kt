@@ -172,7 +172,7 @@ internal class LocalStreamServer : Closeable {
             is Mp4PlaybackSource -> source.cloudProvider
             else -> null
         }
-        if (provider != CloudDrive.OPEN115 && provider != CloudDrive.P115) return null
+        if (!CloudDrive.direct115(provider) && provider != CloudDrive.P115) return null
         val lease = retain(url) ?: return null
         try {
             val meter = meters[token(lease)!!]
@@ -182,6 +182,27 @@ internal class LocalStreamServer : Closeable {
             revoke(lease)
             throw error
         }
+    }
+    /** The film inside a disc image whose navigation is blank, as its own stream beside the image's lease.
+     * [path] is what the disc preflight read. The image's lease must be released after this one. */
+    fun recoveredDisc(path: String, plan: DiscStreamRecovery.Plan): String? {
+        if (closed) return null
+        val lease = token(path)
+        val source = if (lease != null) RecoveredDiscSource(sources[lease] ?: return null, plan) else {
+            val file = LocalFileSource(java.io.File(if (path.startsWith("fd://")) "/proc/self/fd/" + path.removePrefix("fd://") else path))
+            RecoveredDiscSource(file, plan, file::close)
+        }
+        return publish(source, "disc.m2ts")
+    }
+    private class LocalFileSource(file: java.io.File) : StreamSource {
+        private val input = java.io.RandomAccessFile(file, "r")
+        override val size = input.length()
+        override fun open() = object : StreamSource.Reader {
+            override fun read(offset: Long, buffer: ByteArray, length: Int) =
+                input.channel.read(java.nio.ByteBuffer.wrap(buffer, 0, length), offset)
+            override fun close() {}
+        }
+        override fun close() = input.close()
     }
     fun isoCacheStats(url: String): Map<String, Long>? = token(url)?.let { (sources[it] as? IsoReadCache)?.stats() }
     /** Retain the same read cache while the foreground player changes files. */

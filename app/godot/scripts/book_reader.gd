@@ -396,12 +396,18 @@ func _on_fonts_changed() -> void:
 func _refresh_bar() -> void:
 	if bar.is_node_ready() and bar.visible: bar.refresh()
 
+var _cover_generation := -1
+var origin := {}
+var _cover_jpg := ""
+
 func _style() -> String:
 	var look: Dictionary = PAPERS[paper]
+	_cover_generation = preload("res://scripts/thumbnail_cache.gd").generation
 	_laid_font = font_path()
 	return JSON.stringify({"columns": COLUMNS[font], "paper": look.paper, "ink": look.ink, "faint": look.faint, "font": _laid_font,
 		"picture": PaperPicture.absolute() if picture and PaperPicture.present() else "", "picture_strength": PICTURE_STRENGTH,
 		"spacing": SPACINGS[spacing], "paragraph": PARAGRAPHS[paragraph], "measure": MEASURES[measure],
+		"reading_cover":not uri.begins_with("medialib://") and preload("res://scripts/reading_covers.gd").wanted(uri),
 		"remaining": I18n.t("%d pages left in chapter"), "at": _restore, "komga_saved":_komga_saved,
 		"komga_web":_komga_web, "komga_back":_komga_back, "komga_title":title if uri.begins_with("medialib://") else ""})
 
@@ -409,6 +415,7 @@ func open(path: String, name: String) -> bool:
 	if not Methods.supports(platform, "book_open"): return false
 	if active: _remember()
 	_unrecorded = ""
+	_cover_jpg = ""
 	narration.stop()
 	_release()
 	_retried = false
@@ -463,6 +470,8 @@ func _on_ready(id: int, payload: String) -> void:
 		_fail({"BOOK_PROTECTED": "DRM-protected books are not supported", "BOOK_CACHE_FULL": "Not enough storage",
 			"PDF_PAGE_LIMIT": "This book is too long to open"}.get(code, "Book could not be opened")); return
 	# The chapter being read comes first; the whole book follows and replaces it at the same words.
+	if parsed.has("cover_jpg"):
+		_cover_jpg = str(parsed.cover_jpg); parsed.erase("cover_jpg")
 	var swapped := session == id and count > 0
 	_komga_web = parsed.has("komga_chapter")
 	if not swapped and _komga_saved >= 0.0:
@@ -787,7 +796,7 @@ func _decoded(id: int, generation: int, index: int, path: String, image: Image) 
 	if image == null or image.is_empty(): return
 	_textures[index] = ImageTexture.create_from_image(image)
 	_show()
-	if preload("res://scripts/pdf_pages.gd").komga(uri) and index in open_pages(): _remember()
+	if index in open_pages(): _remember()
 
 func _process(delta: float) -> void:
 	_sync_layers()
@@ -901,7 +910,7 @@ func _drop() -> void:
 func _saved() -> String:
 	# The comic viewer can have advanced the same book since our last in-memory position.
 	var shared := preload("res://scripts/pdf_pages.gd").komga(uri) or title.get_extension().to_lower() == "mobi" or preload("res://scripts/media_uri.gd").filename(uri).get_extension().to_lower() == "mobi"
-	if _memory.has(uri) and not shared: return str(_memory[uri])
+	if _memory.has(uri) and not shared and not preload("res://scripts/pdf_pages.gd").named(uri,title): return str(_memory[uri])
 	if catalog and catalog.has_method("lookup") and Privacy.record_allowed(uri):
 		var saved := str(catalog.lookup(uri).get("book_at", ""))
 		if not saved.is_empty(): return saved
@@ -926,7 +935,7 @@ func _remember() -> void:
 	var places: Array = info.get("at", [])
 	if count <= 0 or first_page() >= places.size(): return
 	# A slow or failed page fetch must not advance local or remote progress.
-	if preload("res://scripts/pdf_pages.gd").komga(uri) and not open_pages().all(func(i): return _textures.has(i)): return
+	if (info.get("fixed",false) or preload("res://scripts/pdf_pages.gd").named(uri,title)) and not open_pages().all(func(i): return _textures.has(i)): return
 	var at := str(places[first_page()])
 	if uri.begins_with("medialib://") and _komga_place != at:
 		if not _komga_place.is_empty() and Privacy.cache_allowed(uri) and Methods.supports(platform,"komga_book_turn"):
@@ -939,7 +948,15 @@ func _remember() -> void:
 	_seconds[uri] = int(reading_seconds)
 	if catalog and catalog.has_method("set_book_position"):
 		catalog.opened(uri, title, false, "book")
+		if not origin.is_empty() and catalog.has_method("set_location"): catalog.set_location(uri,origin)
 		catalog.set_book_position(uri, at)
+		if not _cover_jpg.is_empty():
+			preload("res://scripts/reading_covers.gd").local_cover(uri,_cover_jpg,_cover_generation)
+			_cover_jpg = ""
+		if catalog.has_method("set_reading"):
+			var fixed := preload("res://scripts/pdf_pages.gd").named(uri,title)
+			var chapter := chapter_name(first_page()) if not fixed else ""
+			catalog.set_reading(uri,"book",first_page()+1 if fixed else 0,count,open_pages().size() > 1,false,"",chapter if chapter != title else "")
 		if catalog.has_method("set_book_seconds"): catalog.set_book_seconds(uri, int(reading_seconds))
 
 func _saved_seconds() -> float:

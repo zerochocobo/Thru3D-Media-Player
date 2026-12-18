@@ -114,6 +114,34 @@ func check_external_entry(output: String) -> void:
 	player.layout_head_provider = main._head_pose
 	var library := Main.LibraryMenu.new(); main.add_child(library); library.set_process(false)
 	main.recent_menu = library; library.layout_head_provider = main._head_pose
+	var favorites := Main.Favorites.new(output.path_join("favorites"))
+	main.favorites = favorites; library.collections.store = favorites
+	favorites.lock_changed.connect(main._on_favorites_lock_changed)
+	favorites.protected = true; favorites.lock()
+	library.visible = true; library.collections.modal = "password"
+	host.external_request = {"uri": "externalvideo://https/video", "temporary": true, "source_scheme": "https"}
+	main._external_video_poll_ms = 0; main._poll_external_video()
+	check(not host.external_request.is_empty() and host.opens.is_empty(), "PIN dialog keeps the pending delivery until dismissed")
+	library.collections.modal = ""
+	for scheme in ["https", "content", "file"]:
+		var uri := "file:///entry.mp4" if scheme == "file" else "externalvideo://%s/video" % scheme
+		if scheme != "https": host.external_request = {"uri": uri, "source_scheme": scheme, "temporary": scheme != "file"}
+		var opened := host.opens.size()
+		for attempt in 2:
+			main._external_video_poll_ms = 0; main._poll_external_video()
+		check(video.local_uri == uri and host.opens.size() == opened + 1 and host.external_request.is_empty(), scheme + " opens once while favorites remain locked")
+		check(favorites.locked and favorites.list_favorites().is_empty(), "External delivery never unlocks favorites")
+	var playing := int(video.media.session_id)
+	for from_favorites in [false, true]:
+		favorites.locked = false
+		var row := {"uri": video.local_uri, "title": "Movie", "favorite": true, "from_favorites": from_favorites}
+		favorites.entries[favorites.key_for(video.local_uri)] = row
+		main.video_queue.assign([{"uri": video.local_uri, "metadata": row.duplicate()}])
+		library.collections.selected_entry = row.duplicate()
+		library._playback_context = {"home_tab": int(from_favorites)}
+		favorites.lock()
+		check(video.media.session_id == playing and video.local_uri == "file:///entry.mp4", "Locking favorites cannot interrupt an open favorite")
+		check(main.video_queue.is_empty() == from_favorites and library._playback_context.is_empty() == from_favorites and library.collections.selected_entry.is_empty() == from_favorites, "Only the queue and context copied from favorites are hidden")
 	for enabled in [true, false, true]:
 		main._on_setting_changed("video_auto_3d", enabled)
 		var stored := ConfigFile.new()

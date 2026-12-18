@@ -8,7 +8,6 @@ internal object ListeningTaskPolicy {
         front.optString("backend",ListeningModels.BUILTIN)==spec.backend && front.optString("language")==spec.language && front.optInt("track",-1)==spec.track && front.optInt("playlist",-1)==spec.playlist
     fun blocked(spec: ListeningTaskSpec,front: JSONObject,active: Boolean,paused: Boolean,manual: Boolean,policy: String): String=when {
         !active || paused || manual -> "paused"
-        front.optBoolean("protected_locked") -> "privacy_locked"
         policy=="idle"&&front.optBoolean("playing") -> "playback_priority"
         front.optBoolean("buffering") -> "playback_priority"
         front.optBoolean("listening")&&!delegated(spec,front) -> "playback_priority"

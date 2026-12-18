@@ -16,6 +16,14 @@ static func normalize(value: Variant) -> String:
 static func load_value(settings: ConfigFile) -> String:
 	return normalize(settings.get_value("alpha", KEY, LITE))
 
+## Shared by browser, video and stills. A cache hit or CPU session needs no GPU warmup.
+static func warmup_caption(reason: String) -> String:
+	match reason:
+		"first": return "First use: warming up the portrait model"
+		"updated": return "Portrait model updated. Warming up again…"
+		"warming": return "Warming up the portrait model…"
+	return ""
+
 static func choice(value: String) -> Dictionary:
 	return {"key": KEY, "value": normalize(value), "choices": [
 		{"value": STANDARD, "label": "Standard", "hint": STANDARD_HINT}, {"value": LITE, "label": "New (test)", "hint": LITE_HINT}]}

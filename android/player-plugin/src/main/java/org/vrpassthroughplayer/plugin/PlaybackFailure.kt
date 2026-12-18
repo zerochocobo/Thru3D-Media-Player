@@ -57,8 +57,14 @@ internal data class PlaybackFailure(
                 404 -> "not_found"
                 410 -> "link_expired"
                 416 -> "invalid_range"
+                // a busy server, or one still preparing the film; trying later can work.
+                503 -> "server_busy"
                 else -> "http_error"
             }, stage, "Upstream HTTP $status", httpStatus = status)
+
+        /** A cloud drive's 503 is not the user's own server being busy. */
+        fun cloudHttp(status: Int, stage: String = "reading"): PlaybackFailure =
+            http(status, stage).let { if (it.reason == "server_busy") it.copy(reason = "http_error") else it }
 
         fun from(error: Throwable, stage: String = "opening"): PlaybackFailure {
             val chain = generateSequence(error) { it.cause?.takeIf { next -> next !== it } }.take(8).toList()
@@ -92,7 +98,7 @@ internal data class PlaybackFailure(
                 StorageDocumentReadPolicy.providerFailure(typed) -> "storage_provider_failed"
                 typed is FileNotFoundException && stage in setOf("opening", "resolving", "reading", "parsing") -> "not_found"
                 cloud?.reason == "cloud_login_required" -> "login_required"
-                cloud != null && cloud.httpStatus in 400..599 -> http(cloud.httpStatus).reason
+                cloud != null && cloud.httpStatus in 400..599 -> cloudHttp(cloud.httpStatus).reason
                 cloud?.reason == "cloud_file_missing" -> "source_missing"
                 cloud?.reason == "cloud_file_changed" -> "file_changed"
                 // History opens of a folder the provider can only address by its listed ID.

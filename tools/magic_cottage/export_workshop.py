@@ -128,6 +128,14 @@ pivot={}
 labels={"Fabric":"Shell","Glazing":"Lead","South wall":"Settle","West wall":"Library","Planter":"Planter",
         "East wall | herbalist":"Dresser","East wall | singing":"Coffer","Front wall":"MirrorSeal",
         "Manuscript | Star":"Atlas","Manuscript | Moonbell":"Herbal","Manuscript | Projection":"Journal"}
+saloon=None
+if SKIN.get("name")=="deep_sea":
+    sys.path.insert(0,str(Path(__file__).resolve().parent/"skins"))
+    from deep_sea_light import DESKS, SaloonLight, bake_clear_deck
+    labels.update({desk:desk for desk in DESKS})
+    bake_clear_deck(scene)
+    graph=bpy.context.evaluated_depsgraph_get()
+    saloon=SaloonLight(o for o in scene.objects if shipped(o))
 # The planter and what is fixed to it are their own node: the sitter can lift the pot to look at the plant.
 from mathutils import Vector
 pot=scene.objects.get("Moonbell | thrown planter")
@@ -200,12 +208,27 @@ for obj in scene.objects:
     u=np.where(axis==0,p[:,1],p[:,0])
     v=np.where(axis==2,p[:,1],p[:,2])
     u,v=u*.9,v*.9
-    if kind=="cloth":
+    if saloon and (group in DESKS or name=="Cognac leather"):
+        kind="sheen"
+        if name=="Chart opal": shade[:]=(.5,.36,.16)
+        if name=="Compass enamel": shade[:]=(.39,.32,.19)
+        if name=="Chart vellum": shade[:]=np.minimum(shade,(.43,.35,.23))
+    if kind=="cloth" or (saloon and kind=="floor"):
         uv=np.empty(len(mesh.loops)*2,np.float32)
         mesh.uv_layers.active.data.foreach_get("uv",uv)
         textile_uv=uv.reshape(-1,2)[loop]
         u,v=textile_uv[:,0],1-textile_uv[:,1]
     data=np.column_stack((p[:,0],p[:,2],-p[:,1],n[:,0],n[:,2],-n[:,1],u,v,shade)).astype("<f4")
+    if saloon and kind in ("floor","sheen"):
+        data=np.column_stack((data,saloon.bake(p,group,name,kind=="floor")))
+        if kind=="floor":
+            # Store the unoccluded deck in RGB and diffuse desk attenuation
+            # in alpha. UV2 remains free for the two specular visibility terms.
+            mesh.color_attributes["Clear deck"].data.foreach_get("color",corner)
+            clear=tone(corner.reshape(-1,4)[loop][:,:3])
+            ratio=np.clip(light.mean(axis=1)/clear.mean(axis=1),0.,1.)
+            data[:,8:11]=(rgb*clear).clip(0,1).round(3)
+            data=np.column_stack((data,ratio.round(3)))
     if low.any(): parts[group][floor["kind"]].append(data[low])
     if not low.all(): parts[group][kind].append(data[~low])
     ev.to_mesh_clear()
@@ -243,7 +266,13 @@ for group,surfaces in parts.items():
         data=np.concatenate(arrays)
         data[:,:3]-=centre
         verts,idx=np.unique(data.round(5),axis=0,return_inverse=True)
-        attrs={key:acc(np.ascontiguousarray(verts[:,a:b]),typ,5126,key=="POSITION") for key,a,b,typ in [("POSITION",0,3,"VEC3"),("NORMAL",3,6,"VEC3"),("TEXCOORD_0",6,8,"VEC2"),("COLOR_0",8,11,"VEC3")]}
+        attrs={key:acc(np.ascontiguousarray(verts[:,a:b]),typ,5126,key=="POSITION") for key,a,b,typ in [("POSITION",0,3,"VEC3"),("NORMAL",3,6,"VEC3"),("TEXCOORD_0",6,8,"VEC2")]}
+        if verts.shape[1]==14:
+            attrs["COLOR_0"]=acc(np.ascontiguousarray(verts[:,[8,9,10,13]]),"VEC4",5126)
+        else:
+            attrs["COLOR_0"]=acc(np.ascontiguousarray(verts[:,8:11]),"VEC3",5126)
+        if verts.shape[1]>11:
+            attrs["TEXCOORD_1"]=acc(np.ascontiguousarray(verts[:,11:13]),"VEC2",5126)
         prim.append({"attributes":attrs,"indices":acc(idx.astype("<u4").ravel(),"SCALAR",5125),"material":KINDS.index(kind)})
     doc["scenes"][0]["nodes"].append(len(doc["nodes"]))
     doc["nodes"].append({"name":group,"mesh":len(doc["meshes"]),"translation":centre.tolist()})

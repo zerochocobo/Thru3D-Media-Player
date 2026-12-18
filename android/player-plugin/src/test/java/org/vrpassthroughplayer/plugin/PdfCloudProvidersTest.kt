@@ -52,15 +52,15 @@ class PdfCloudProvidersTest {
             try {
                 val name = "漫画 #?%.PDF"; val path = "/Comics/$name"
                 val url = "http://127.0.0.1:${server.address.port}/book.pdf"
-                val id = if (provider == CloudDrive.OPEN115) "9007199254740994" else "object-pdf"
+                val id = if (provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115)) "9007199254740994" else "object-pdf"
                 val client = OpenListBackend.Client(mount, provider, "parent-id", stream = { error("PDF must not switch video playback") }) { method, route, body ->
                     lookups++
                     assertEquals("POST", method)
-                    assertEquals(if (provider == CloudDrive.OPEN115) "/stat115" else "/archive-stream",route)
+                    assertEquals(if (provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115)) "/stat115" else "/archive-stream",route)
                     assertEquals(path,body!!.getString("path")); assertEquals(mount,body.getString("mount"))
                     assertEquals(if(listed) id else "",body.getString("id"))
                     val data = JSONObject().put("name",name).put("size",bytes.size).put("id",id).put("is_dir",false)
-                    if(provider == CloudDrive.OPEN115) {
+                    if(provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115)) {
                         assertEquals("parent-id",body.getString("folder_id"))
                         JSONObject().put("data",data).put("stream",url)
                     } else JSONObject().put("data",data.put("stream",url))

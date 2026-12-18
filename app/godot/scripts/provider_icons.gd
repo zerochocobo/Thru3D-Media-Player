@@ -1,7 +1,7 @@
 extends RefCounted
 ## Provider marks. Aliases keep old accounts visually consistent.
 const ALIASES := {
-	"115": "115", "115_open": "115", "baidu": "baidu",
+	"115": "115", "115_open": "115", "115_client": "115", "baidu": "baidu",
 	"aliyun": "aliyun", "aliyun_open": "aliyun", "quark": "quark", "quark_open": "quark",
 	"onedrive": "onedrive", "webdav": "webdav", "emby": "emby", "jellyfin": "jellyfin",
 	"plex": "plex", "stash": "stash", "xbvr": "xbvr", "fnos": "fnos", "thunder": "thunder", "guangya": "guangya", "pikpak": "pikpak",
@@ -55,4 +55,5 @@ static func key(provider: String, fallback: String = "cloud") -> String:
 	return "provider_" + name if not name.is_empty() else fallback
 
 static func display_name_key(provider: String) -> String:
+	if provider == "115_client": return "115 · Client login"
 	return DISPLAY_NAMES.get(ALIASES.get(provider, provider), provider)

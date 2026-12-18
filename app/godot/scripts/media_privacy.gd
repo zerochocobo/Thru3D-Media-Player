@@ -20,30 +20,22 @@ static func restore(settings: ConfigFile) -> void:
 	configure_file_settings(str(settings.get_value("privacy", "file_settings", ALL)))
 
 static func is_local(uri: String) -> bool:
+	if uri.begins_with("model://"): return true
 	if uri.begins_with("archive-image://"): return is_local(uri.get_slice("/", 2).uri_decode())
 	if sources.has(uri): return bool(sources[uri])
 	if preload("res://scripts/media_uri.gd").filename(uri).to_lower().ends_with(".strm"): return false
 	return uri.begins_with("file://") or uri.begins_with("usb://") or uri.begins_with("content://media/") or uri.begins_with("content://com.android.externalstorage.documents/")
 
 static func record_allowed(uri: String) -> bool:
-	if preload("res://scripts/pdf_pages.gd").container_page(uri): return false
+	if uri.begins_with("cloud://hidden115-") or preload("res://scripts/pdf_pages.gd").container_page(uri): return false
 	return mode == ALL or (mode == LOCAL and is_local(uri))
 
 static func settings_allowed(uri: String) -> bool:
-	if preload("res://scripts/pdf_pages.gd").container_page(uri): return false
+	if uri.begins_with("cloud://hidden115-") or preload("res://scripts/pdf_pages.gd").container_page(uri): return false
 	return file_settings == ALL or (file_settings == LOCAL and is_local(uri))
 
-static func protected_uri(uri: String) -> bool:
-	return vault != null and vault.protected and (vault.locked or vault.has_record(uri))
-
 static func persist_allowed(uri: String) -> bool:
-	return settings_allowed(uri) and not protected_uri(uri)
+	return settings_allowed(uri) and not uri.begins_with("externalvideo://")
 
 static func cache_allowed(uri: String) -> bool:
-	return record_allowed(uri) and not (vault != null and vault.protected)
-
-static func private_lookup(uri: String, field: String) -> Dictionary:
-	return vault.private_lookup(uri, field) if vault != null and protected_uri(uri) and not vault.locked else {}
-
-static func private_remember(uri: String, field: String, value: Dictionary) -> bool:
-	return vault != null and settings_allowed(uri) and protected_uri(uri) and not vault.locked and vault.private_remember(uri, field, value)
+	return record_allowed(uri) and not uri.begins_with("externalvideo://")

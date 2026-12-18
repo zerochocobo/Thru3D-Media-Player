@@ -5,11 +5,14 @@ const Binding := preload("res://scripts/pair_texture_binding.gd")
 const Surround := preload("res://scripts/screen_surround.gd")
 const SAMPLE := preload("res://shaders/screen_extension_sample.gdshaderinc")
 const DISPLAY := preload("res://shaders/screen_extension.gdshader")
+const RADIAL := preload("res://shaders/screen_radial.gdshader")
 const COPY_SIZE := Vector2i(320, 180)
 const ROWS := 16
 const LAYER_PARAMS := ["swap_eyes", "viewing_eye", "mirror_axes", "stereo_offset", "video_trim"]
 static var _variants := {}
 var _capture: SubViewport
+var _quad := QuadMesh.new()
+var _radial := false
 var _sample := ShaderMaterial.new()
 var _display := ShaderMaterial.new()
 var _band: MeshInstance3D
@@ -18,6 +21,8 @@ var _band_key := []
 var _owner: Node
 var _lease: RefCounted
 var _copy: ImageTexture
+var _lines: ImageTexture
+var _layer_size := Vector2i.ZERO
 var _new_copy := false
 var _using_copy := false
 var _outline := []
@@ -46,6 +51,41 @@ static func picture_inset(image: Image) -> Vector2:
 				if i > 0: inset[axis] = (i + .5) / size[axis]
 				break
 	return inset
+
+## The compositor owns the video texture. Read just the four full-resolution
+## lines of each source eye. Keep the entire length of a line so the same
+## shader can do alignment, mirroring and cropping along it as for a GPU pair.
+static func layer_lines(size: Vector2i, rotation: int, stereo: bool, tb: bool, crop: Vector4, offset: Vector2) -> PackedInt32Array:
+	var eye := size
+	if stereo: eye /= Vector2i(1,2) if tb else Vector2i(2,1)
+	var lines := PackedInt32Array()
+	var lo := Vector2(crop.x, crop.y)
+	var hi := Vector2.ONE - Vector2(crop.z, crop.w)
+	var low := Vector2i((lo * Vector2(eye)).round())
+	var high := Vector2i((hi * Vector2(eye)).round()) - Vector2i.ONE
+	for index in (2 if stereo else 1):
+		var start := Vector2i(0, eye.y * index) if tb else Vector2i(eye.x * index, 0)
+		var shift := offset * (-.5 if index == 0 else .5)
+		# OpenXR imageRect ends one pixel past the last visible sample.
+		var first := Vector2i(((lo + shift) * Vector2(eye)).round()).clamp(low, high)
+		var last := (Vector2i(((hi + shift) * Vector2(eye)).round()) - Vector2i.ONE).clamp(low, high)
+		for p in [Vector2i(0,first.y), Vector2i(eye.x-1,first.y), Vector2i(0,last.y), Vector2i(eye.x-1,last.y),
+				Vector2i(first.x,0), Vector2i(first.x,eye.y-1), Vector2i(last.x,0), Vector2i(last.x,eye.y-1)]:
+			var at: Vector2i = start + p
+			match posmod(rotation, 360):
+				90: at = Vector2i(at.y, size.x - 1 - at.x)
+				180: at = size - Vector2i.ONE - at
+				270: at = Vector2i(size.y - 1 - at.y, at.x)
+			lines.append(at.x)
+			lines.append(at.y)
+	return lines
+
+## Shift belongs to the source eye before any user swap. The layer has
+## already rotated the picture, unlike an external decoder texture.
+static func layer_shift(material: ShaderMaterial) -> Vector2:
+	var shift: Variant = material.get_shader_parameter("stereo_offset")
+	if not shift is Vector2 or material.get_shader_parameter("viewing_eye") in [1,2]: return Vector2.ZERO
+	return -shift if material.get_shader_parameter("swap_eyes") else shift
 
 ## Reuse the player's exact rotation, depth inversion, text protection and grading.
 ## Stop before the PiP/caption path. Nothing in the main video shader changes.
@@ -80,7 +120,6 @@ func _ready() -> void:
 
 func _build() -> void:
 	_capture = SubViewport.new()
-	_capture.size = Vector2i(384, ROWS * 8)
 	_capture.own_world_3d = true
 	_capture.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_capture)
@@ -91,14 +130,26 @@ func _build() -> void:
 	_capture.add_child(cam)
 	for sign_y in [-1.0, 1.0]:
 		var quad := MeshInstance3D.new()
-		quad.mesh = QuadMesh.new()
-		quad.mesh.size = Vector2(2.0 * _capture.size.x / _capture.size.y, 1.0)
+		quad.mesh = _quad
 		quad.material_override = _sample
 		quad.position.y = 0.5 * sign_y
 		_capture.add_child(quad)
-	_display.set_shader_parameter("strips", _capture.get_texture())
-	_display.set_shader_parameter("strip_rows", float(ROWS))
-	if _inside: _inside.set_shader_parameter("strips", _capture.get_texture())
+	_bind_strips(_display)
+	if _inside: _bind_strips(_inside)
+
+func _bind_strips(mat: ShaderMaterial) -> void:
+	mat.shader = RADIAL if _radial else DISPLAY
+	if not _radial: mat.set_shader_parameter("strip_rows", float(ROWS))
+	if _capture: mat.set_shader_parameter("strips", _capture.get_texture())
+
+## A sharp edge needs just one row per side and eye. Keep enough columns
+## for the longer axis of one view, even after a quarter turn.
+func _size_strips(size: Vector2, stereo: bool, tb: bool) -> void:
+	if stereo: size *= Vector2(1, .5) if tb else Vector2(.5, 1)
+	var target := Vector2i(clampi(ceili(maxf(size.x, size.y)), 2, 8192), 8) if _radial else Vector2i(384, ROWS * 8)
+	if target == _capture.size: return
+	_capture.size = target
+	_quad.size = Vector2(2.0 * target.x / target.y, 1.0)
 
 ## Preserve the old response through the default. Above it give the flat
 ## surround enough length to cover peripheral vision without bending it.
@@ -108,7 +159,14 @@ static func distance_for_range(amount: float, extend: bool) -> float:
 
 ## Return the width shared by the strips and the diffuse glow, in screen heights.
 func place(frame: Dictionary, distance_in_short_sides: float, opacity: float, join: Dictionary = {}, peak := 0.0, into_glow := false,
-		wrap_view := Vector2.ZERO) -> float:
+		wrap_view := Vector2.ZERO, radial := false) -> float:
+	if radial != _radial:
+		_radial = radial
+		_last_frame.clear()
+		_outline.clear()
+		_band_key.clear()
+		_bind_strips(_display)
+		if _inside: _bind_strips(_inside)
 	var size: Vector2 = frame.size
 	var bend: Dictionary = frame.get("bend", {})
 	var height := size.y
@@ -131,9 +189,7 @@ func place(frame: Dictionary, distance_in_short_sides: float, opacity: float, jo
 			_band = MeshInstance3D.new()
 			_band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_inside = ShaderMaterial.new()
-			_inside.shader = DISPLAY
-			_inside.set_shader_parameter("strip_rows",float(ROWS))
-			if _capture: _inside.set_shader_parameter("strips",_capture.get_texture())
+			_bind_strips(_inside)
 			_band.material_override = _inside
 			add_child(_band)
 		if _band_key != key + [edge]:
@@ -153,18 +209,19 @@ func place(frame: Dictionary, distance_in_short_sides: float, opacity: float, jo
 	key.append_array([reach, wrapped])
 	if key != _outline:
 		_outline = key
-		if wrapped or spread > 0.0:
-			mesh = Surround.wrap_ring(half, reach, bend, height, 0.0, not wrapped)
+		if wrapped or spread > 0.0 or _radial:
+			mesh = Surround.wrap_ring(half, reach, bend, height, 0.0, not wrapped and not _radial)
 		else:
 			mesh = Surround.ring(half, reach, 1.0, radius, angle, sphere)
 		# The wrapped mesh expands from its anchors in the vertex shader.
-		extra_cull_margin = 128.0 if wrapped else 0.0
+		extra_cull_margin = 128.0 if wrapped or _radial else 0.0
 		_display.set_shader_parameter("half_size", half)
 		_display.set_shader_parameter("reach", reach)
 	_display.set_shader_parameter("wrap_view", wrap_view)
-	_display.set_shader_parameter("spread", spread)
 	_display.set_shader_parameter("strength", opacity)
-	_display.set_shader_parameter("into_glow", into_glow)
+	if not _radial:
+		_display.set_shader_parameter("spread", spread)
+		_display.set_shader_parameter("into_glow", into_glow)
 	_display.set_shader_parameter("edge", edge)
 	_display.set_shader_parameter("overlay_peak",peak if overlay else 0.0)
 	global_transform = frame.transform * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * height),
@@ -186,6 +243,7 @@ func clear() -> void:
 	_detach()
 	_owner = null
 	_copy = null
+	_lines = null
 	_new_copy = false
 	_inset = Vector2.ZERO
 	_candidate = Vector2(-1, -1)
@@ -196,7 +254,14 @@ func clear() -> void:
 func _exit_tree() -> void:
 	clear()
 
-func accept_copy(picture: Image) -> void:
+func accept_copy(picture: Image, lines: Image = null, size := Vector2i.ZERO) -> void:
+	_layer_size = size
+	if not lines:
+		_lines = null
+	elif not _lines or _lines.get_size() != Vector2(lines.get_size()):
+		_lines = ImageTexture.create_from_image(lines)
+	else:
+		_lines.update(lines)
 	if not _copy or _copy.get_size() != Vector2(picture.get_size()):
 		_copy = ImageTexture.create_from_image(picture)
 	else:
@@ -236,9 +301,10 @@ func _process(_delta: float) -> void:
 		# both values, including when a stereo file just preceded a mono file.
 		params.stereo_sbs = _owner.stereo_sbs or binding.warped
 		params.depth_enabled = _owner.depth_enabled and not binding.warped
-		var key := [binding.ticket.get("slot_token"), binding.ticket.get("frame_id"), binding.shown_texture(), binding.alpha_rid, shader, params]
+		var key := [binding.ticket.get("slot_token"), binding.ticket.get("frame_id"), binding.warp_revision, binding.shown_texture(), binding.alpha_rid, shader, params]
 		if key == _last_frame: return
 		_last_frame = key
+		_size_strips(params.get("source_size", Vector2(1920,1080)), params.stereo_sbs, params.get("top_bottom") == true)
 		binding.share_with(_sample, params, false, shader)
 	else:
 		if _lease: _detach()
@@ -259,15 +325,19 @@ func _process(_delta: float) -> void:
 			_reset_material()
 			_sample.shader = sampler(Binding.PAIR_SHADER)
 			_using_copy = true
-		_sample.set_shader_parameter("source_size", _copy.get_size())
-		_sample.set_shader_parameter("color_texture", _copy)
+		var from_lines := _radial and _lines != null
+		var size := Vector2(_layer_size) if from_lines else _copy.get_size()
+		_size_strips(size, stereo, tb)
+		_sample.set_shader_parameter("source_size", size)
+		_sample.set_shader_parameter("layer_lines", from_lines)
+		_sample.set_shader_parameter("color_texture", _lines if from_lines else _copy)
 		_sample.set_shader_parameter("stereo_sbs", stereo)
 		_sample.set_shader_parameter("top_bottom", tb)
 		for param in LAYER_PARAMS:
 			_sample.set_shader_parameter(param, null if _page else _owner.material.get_shader_parameter(param))
-	_sample.set_shader_parameter("extension_inset", _inset)
+	_sample.set_shader_parameter("extension_inset", Vector2.ZERO if _radial else _inset)
 	_sample.set_shader_parameter("feather_span", _feather_span)
-	_sample.set_shader_parameter("strip_rows", float(ROWS))
+	_sample.set_shader_parameter("strip_rows", 1.0 if _radial else float(ROWS))
 	_capture.render_target_update_mode = SubViewport.UPDATE_ONCE
 	visible = true
 

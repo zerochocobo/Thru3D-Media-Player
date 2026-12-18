@@ -22,6 +22,7 @@ internal class MobiComic private constructor(private val book: MobiBook, private
     private class Page(val at: String, val path: String)
     override val pages get() = images.size
     override fun position(page: Int) = images[page].at
+    override fun cover() = ReadingCover.image(book.image(images.first().path))
     override fun validate() = book.validate()
     override fun render(page: Int, edge: Int) = renderReading(page, edge, null)
     override fun renderReading(page: Int, edge: Int, request: CloudCancellation?): File {

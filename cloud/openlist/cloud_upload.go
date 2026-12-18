@@ -54,8 +54,8 @@ func uploadRequest(key, body string, src uploadSource) (string, error) {
 }
 
 type uploadTarget struct {
-	Mount, Driver, Path, FolderID, Name string
-	Size, Modified                      int64
+	Mount, Driver, Path, FolderID, Name, Owner string
+	Size, Modified                             int64
 }
 
 func uploadLocal(c *gin.Context) {
@@ -73,10 +73,24 @@ func uploadLocal(c *gin.Context) {
 		return
 	}
 	switch t.Driver {
-	case "115 Open", "BaiduNetdisk", "123 Open", "AliyundriveOpen", "Onedrive", "WebDav":
+	case "115 Open", "115 Client", "BaiduNetdisk", "123 Open", "AliyundriveOpen", "Onedrive", "WebDav":
 	default:
 		cloudError(c)
 		return
+	}
+	if t.Owner != "" {
+		private, ok := s.(hiddenCopy115)
+		if !ok || t.Driver != "115 Client" {
+			cloudError(c)
+			return
+		}
+		linked, cancel, err := private.PlayerCopyContext(ctx, t.Owner)
+		if err != nil {
+			cloudError(c)
+			return
+		}
+		defer cancel()
+		ctx = linked
 	}
 	defer invalidateCloudPages(t.Mount, "/")
 	defer dropCursorStorage(int(s.GetStorage().ID))
@@ -207,7 +221,7 @@ func copyToCloud(ctx context.Context, s driver.Driver, t uploadTarget, f *os.Fil
 		}
 	}
 	tr, _ := ctx.Value(traceKey{}).(*cloudOperation)
-	if t.Driver == "115 Open" {
+	if player115Driver(t.Driver) {
 		// Supply the digest the 115 driver would otherwise compute itself. This
 		// keeps its progress mapping and lets us verify fresh directory metadata.
 		_, digest, err := stream.CacheFullAndHash(file, &update, utils.SHA1)
@@ -244,7 +258,7 @@ func copyToCloud(ctx context.Context, s driver.Driver, t uploadTarget, f *os.Fil
 		tr.record("upload_metadata_mismatch")
 		return "check"
 	}
-	if t.Driver == "115 Open" {
+	if player115Driver(t.Driver) {
 		if digest := item.GetHash().GetHash(utils.SHA1); digest != "" && !strings.EqualFold(digest, source.GetHash().GetHash(utils.SHA1)) {
 			tr.record("upload_hash_mismatch")
 			return "check"
@@ -259,8 +273,17 @@ func copyToCloud(ctx context.Context, s driver.Driver, t uploadTarget, f *os.Fil
 // duplicate by picking one of the candidates.
 func publishedChild(ctx context.Context, s driver.Driver, dir model.Obj, t uploadTarget) (model.Obj, error) {
 	item, err := uploadChild(ctx, s, dir, t.Name)
-	if t.Driver != "115 Open" || item != nil || errors.Is(err, errUploadFolder) || ctx.Err() != nil {
+	if !player115Driver(t.Driver) || item != nil || errors.Is(err, errUploadFolder) || ctx.Err() != nil {
 		return item, err
+	}
+	if _, private := dir.(*privateCopyFolder); private {
+		// Never retry through a public listing or repeat the write.
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+		return uploadChild(ctx, s, dir, t.Name)
 	}
 	list, ok := s.(sizedCloudDriver)
 	if !ok {
@@ -303,7 +326,57 @@ func publishedChild(ctx context.Context, s driver.Driver, dir model.Obj, t uploa
 
 var errUploadFolder = errors.New("destination changed")
 
+// The private picker bypasses shared directory caches and the search index,
+// which can omit hidden siblings. Validate both ID and path before a write
+// and again on readback, including when creating a new destination.
+type privateCopyFolder struct {
+	model.Object
+	source hiddenCopy115
+	target uploadTarget
+}
+
+func (dir *privateCopyFolder) child(ctx context.Context, name string) (model.Obj, error) {
+	t := dir.target
+	var found model.Obj
+	var count int64 = -1
+	for offset := int64(0); ; {
+		rows, total, err := dir.source.PlayerCopyPage(ctx, t.Owner, t.Path, t.FolderID, offset)
+		if err != nil {
+			return nil, err
+		}
+		if count >= 0 && count != total {
+			return nil, errUploadFolder
+		}
+		count = total
+		item, err := uploadMatch(rows, name)
+		if err != nil || (item != nil && found != nil) {
+			return nil, errUploadFolder
+		}
+		if item != nil {
+			found = item
+		}
+		offset += int64(len(rows))
+		if offset == total {
+			return found, ctx.Err()
+		}
+		if len(rows) == 0 || offset > total {
+			return nil, errUploadFolder
+		}
+	}
+}
+
 func uploadFolder(ctx context.Context, s driver.Driver, t uploadTarget) (model.Obj, error) {
+	if t.Owner != "" {
+		source, ok := s.(hiddenCopy115)
+		if !ok || t.Driver != "115 Client" {
+			return nil, errUploadFolder
+		}
+		id := t.FolderID
+		if t.Path == "/" {
+			id = "0"
+		}
+		return &privateCopyFolder{Object: model.Object{ID: id, Name: path.Base(t.Path), IsFolder: true}, source: source, target: t}, ctx.Err()
+	}
 	if native, ok := s.(cloudNativeMatches); ok {
 		return freshMatchParent(ctx, native, t.Mount, t.Path, t.FolderID)
 	}
@@ -330,6 +403,9 @@ func uploadFolder(ctx context.Context, s driver.Driver, t uploadTarget) (model.O
 }
 
 func uploadChild(ctx context.Context, s driver.Driver, dir model.Obj, name string) (model.Obj, error) {
+	if private, ok := dir.(*privateCopyFolder); ok {
+		return private.child(ctx, name)
+	}
 	if native, ok := s.(cloudNativeMatches); ok {
 		items, err := native.PlayerMatches(ctx, dir, name)
 		if err != nil {

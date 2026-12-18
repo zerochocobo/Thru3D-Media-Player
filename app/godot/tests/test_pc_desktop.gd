@@ -1,0 +1,632 @@
+extends SceneTree
+
+const PC := preload("res://scripts/toolbox/pc_desktop.gd")
+const Cards := preload("res://scripts/toolbox/tool_cards.gd")
+class StreamPage extends RefCounted:
+	var material := ShaderMaterial.new()
+	var effect_state := "preparing"
+	var effect_info := {"frames":0,"matte_frames":0}
+	var available := false
+	var calls := 0
+	func configure_effect(_strength,_position,_identity,_fill,_depth,_foreground) -> String: return ""
+	func input_surface() -> bool: return available
+	func present(_pose,_size,_crop) -> bool:
+		calls += 1
+		return true
+	func destroy() -> void: pass
+
+class StreamingScreen extends "res://scripts/toolbox/pc_screen.gd":
+	func _target(_stereo: bool) -> bool: return true
+	func _create_effect(_matte: bool) -> RefCounted: return StreamPage.new()
+
+class TestLayer extends "res://scripts/web_browser_layer.gd":
+	var crop_sent := Rect2()
+	var bend_sent := {}
+	var submitted := false
+	var fail := false
+	func present(_pose: Transform3D, _size: Vector2, crop: Rect2, shape: Dictionary = {}) -> bool:
+		crop_sent = crop
+		bend_sent = shape
+		submitted = not fail
+		return submitted
+	func hide() -> void: submitted = false
+
+class TestFallback extends "res://scripts/web_browser_page.gd":
+	var received := Rect2()
+	func present(_pose: Transform3D, _size: Vector2, crop: Rect2, _shape: Dictionary = {}) -> bool:
+		received = crop
+		return true
+
+class FakeSurface extends "res://scripts/toolbox/pc_screen.gd":
+	var targets := []
+	func set_mode(mode: int, with_matte := false) -> bool:
+		targets.append([mode,crop])
+		layout = mode
+		matte = with_matte
+		resize()
+		return true
+
+class Host extends Node3D:
+	var settings := ConfigFile.new()
+	var settings_path := ProjectSettings.globalize_path("res://../../build/pc-stream/pc-test.cfg")
+	var command := ""
+	var args: Dictionary
+	var epoch := 0
+	var data := {}
+	var inputs := []
+	var returned := false
+	var left_controller: Node
+	var right_controller: Node
+	var rays := {}
+	var mode := "controller"
+	func pc_input_mode(_hand := "") -> String: return mode
+	var stick := Vector2.ZERO
+	func _input_focused() -> bool: return true
+	func _update_menu_pointer(_hand: String) -> void: pass
+	func _stick(_controller) -> Vector2: return stick
+	func _move_pose(_hand: String) -> Transform3D: return Transform3D.IDENTITY
+	func _ray(hand: String) -> Variant: return rays.get(hand)
+	func aim(view, uv: Vector2, hand := "right_hand") -> void:
+		var pos: Vector3 = view.position_at(uv)
+		pos.z = 0
+		rays[hand] = [Vector3.ZERO, (view.global_transform * pos).normalized()]
+	func aim_local(view, point: Vector3, hand: String) -> void:
+		rays[hand] = [Vector3.ZERO,view.to_global(point).normalized()]
+	func _head_pose() -> Variant: return Transform3D.IDENTITY
+	func _cinema_browser_screen() -> Dictionary: return {}
+	func _clear_vr_passthrough_input() -> void: pass
+	func _show_full_library() -> void: returned = true
+	func pc_command(operation: String, value: String) -> int:
+		command = operation
+		args = JSON.parse_string(value)
+		epoch += 1
+		return epoch
+	func pc_status() -> String: return JSON.stringify(data)
+	func pc_input(id: int, kind: int, x: int, y: int, _value: String) -> void: inputs.append([id,kind,x,y])
+
+func _initialize() -> void: call_deferred("_run")
+func _run() -> void:
+	var host := Host.new()
+	DirAccess.make_dir_recursive_absolute(host.settings_path.get_base_dir())
+	root.add_child(host)
+	var pc := PC.new()
+	host.add_child(pc)
+	await process_frame
+	assert(Cards.ITEMS.size()==6 and Cards.ITEMS.front().kind=="pc" and Cards.ITEMS.front().beta)
+	assert(Cards.ITEMS.front().title=="Connect to PC")
+	PC.I18n.use("zh")
+	assert(PC.I18n.t(Cards.ITEMS.front().title)=="连接电脑")
+	assert(PC.I18n.t(Cards.ITEMS.front().detail)=="连接安装支持Moonlight的电脑")
+	pc.begin(host,false)
+	assert(host.command=="scan")
+	host.data = {"epoch":host.epoch,"state":"list","hosts":[]}
+	pc._poll(1)
+	assert(pc.state=="list")
+	host.data.hosts = [{"name":"PC","paired":true,"ip":"192.168.1.7","port":47989}]
+	pc._poll(2)
+	var more := pc._buttons.filter(func(b): return b.target == 300)
+	assert(more.size() == 1)
+	var origin := Vector3.ZERO
+	var direction: Vector3 = more[0].node.global_position.normalized()
+	assert(pc.press_pointer("right_hand",origin,direction,true))
+	assert(pc.state=="forget")
+	pc._back()
+	pc._activate(4)
+	assert(pc.SITES.size()==5 and pc.SITES.front()[1]=="https://moonlight-stream.org/")
+	assert(PC.I18n.t(pc.SITES.front()[0])=="Moonlight 原版")
+	for entry in pc.SITES: assert(entry[1].begins_with("https://"))
+	assert(pc._buttons.filter(func(b): return b.target in range(80,85)).size()==5)
+	pc._activate(3)
+	for c in "192.168.0.4": pc._activate(30+"123456789.0⌫".find(c))
+	pc._activate(24)
+	assert(host.args.ip=="192.168.0.4" and int(host.args.port)==47989 and host.command=="probe")
+	host.data = {"epoch":host.epoch,"state":"confirm","name":"Test"}
+	pc._poll(2)
+	assert(pc.state=="confirm")
+	pc._activate(25)
+	assert(host.command=="pair")
+	pc._poll(3)
+	assert(pc.state=="checking")
+	host.data = {"epoch":host.epoch,"state":"apps","name":"Test","apps":[{"id":1,"name":"Desktop"}],"running":0}
+	pc._poll(4)
+	assert(pc.state=="apps")
+	pc._activate(11)
+	assert(pc.profile==1)
+	pc._panel("controls")
+	assert(pc._backdrop.mesh.size.x < 1.3 and pc.scene_overlay and not pc.device_status)
+	assert(pc._buttons.all(func(b): return b.target!=61))
+	_check_gamepad(pc,host)
+	pc._activate(75)
+	assert(pc.state=="settings")
+	for i in 4:
+		pc._activate(90+i)
+		assert(pc.tab==i and pc.state=="settings")
+	_check_meter(pc)
+	_toggle_stats(pc)
+	assert(pc.show_stats and host.settings.get_value("pc","show_stats"))
+	pc._live()
+	assert(pc.screen.stats_label.visible and pc.screen.stats_label.text.contains("FPS"))
+	pc._controls()
+	pc._activate(75)
+	pc._activate(93)
+	_toggle_stats(pc)
+	assert(not pc.show_stats and not pc.screen.stats_label.visible)
+	pc._back()
+	assert(pc.state=="controls")
+	var view: MeshInstance3D = pc.screen
+	view.pixels = Vector2i(1920,1080)
+	view.reset_pose(Transform3D.IDENTITY)
+	view.show()
+	pc._live(true)
+	pc._tick_legend(100)
+	assert(view.help.text.is_empty())
+	view.ready_for_input = true
+	pc._tick_legend(200)
+	assert(view.help.text.contains("左键：扳机键") and view.help.text.contains("滚轮：摇杆上下"))
+	pc._tick_legend(200+PC.LEGEND_MS)
+	assert(view.help.text.is_empty() and not view.has_method("corner_hit"))
+	host.settings = ConfigFile.new()
+	assert(host.settings.load(host.settings_path)==OK)
+	pc._live(true)
+	pc._tick_legend(20000)
+	assert(view.help.text.is_empty())
+	assert(view.hit([Vector3.ZERO,Vector3.FORWARD]).is_equal_approx(Vector2(.5,.5)))
+	assert(not view.hit([Vector3.ZERO,Vector3.BACK]).is_finite())
+	view.crop = Rect2(.25,.1,.5,.4)
+	pc._move(Vector2(.3,.25))
+	assert(host.inputs.back()==[host.epoch,0,12000,6000])
+	_check_selection(host,pc,view)
+	_check_mouse(host,pc,view)
+	_check_pinch(host,pc,view)
+	_check_depth_and_scale(host,pc)
+	_check_direct_display(host)
+	_check_matte_start(host,pc)
+	pc._controls()
+	pc._activate(66)
+	pc._activate(72)
+	assert(host.inputs.back()==[host.epoch,3,13,0])
+	pc._stop("exit")
+	host.data = {"epoch":host.epoch,"state":"idle"}
+	pc._poll(5)
+	assert(not pc.active and host.returned)
+	host.queue_free()
+	await process_frame
+	print("PC toolbox tests passed")
+	quit(0)
+
+func _check_gamepad(pc,host) -> void:
+	var original: Dictionary = host.data
+	assert(pc._buttons.all(func(b): return b.target!=77))
+	host.data = {"epoch":host.epoch,"state":"playing","gamepad":PC.Pad.LOCAL}
+	pc._poll(20)
+	assert(pc._buttons.any(func(b): return b.target==77 and b.enabled))
+	pc._activate(77)
+	assert(host.inputs.back()==[host.epoch,8,1,0])
+	assert(pc.gamepad_forwarding() and pc._mouse_hint()==PC.PAD_WAIT)
+	host.inputs.clear()
+	pc._send(0,100,200)
+	assert(host.inputs.is_empty())
+	host.data.gamepad = PC.Pad.WAITING
+	pc._poll(21)
+	assert(pc.state=="controls")
+	host.data.gamepad = PC.Pad.REMOTE
+	pc._poll(22)
+	assert(pc.state=="live" and pc._legend_until>22)
+	assert(pc._mouse_hint()==PC.PAD_RETURN)
+	var view: MeshInstance3D = pc.screen
+	view.pixels = Vector2i(1920,1080)
+	view.reset_pose(Transform3D.IDENTITY)
+	view.show()
+	host.inputs.clear()
+	host.stick = Vector2.UP
+	for i in 90:
+		host.aim(view,Vector2(.2+i*.006,.5))
+		pc._point(1.0/90.0)
+		if i%10==0:
+			for action in ["ax_button","trigger_click"]:
+				pc.press_action("right_hand",action)
+				pc.release_action("right_hand",action)
+	for kind in [0,1,2,6]: pc._send(kind,1,1)
+	assert(host.inputs.is_empty() and pc._buttons_down.is_empty() and not pc._last.is_finite())
+	assert(pc.state=="live")
+	host.stick = Vector2.ZERO
+	pc._send(5)
+	assert(host.inputs==[[host.epoch,5,0,0]])
+	pc._controls()
+	pc._activate(77)
+	assert(host.inputs.back()==[host.epoch,8,0,0])
+	pc._live()
+	host.data.gamepad = PC.Pad.LOCAL
+	pc._poll(23)
+	assert(pc.state=="controls")
+	assert(not pc.gamepad_forwarding() and pc._mouse_hint()==PC.MOUSE_HINT)
+	pc._live()
+	host.aim(view,Vector2(.5,.5))
+	pc._point(.01)
+	assert(host.inputs.back()==[host.epoch,0,15000,15000])
+	pc._controls()
+	host.rays.clear()
+	view.hide()
+	host.data.gamepad = PC.Pad.ABSENT
+	pc._poll(24)
+	assert(pc._buttons.all(func(b): return b.target!=77))
+	host.data = original
+	host.inputs.clear()
+
+func _toggle_stats(pc) -> void:
+	var switches: Array = pc._buttons.filter(func(b): return pc.fields.targets.get(b.target,{}).get("key")=="show_stats")
+	assert(switches.size()==1 and switches[0].node.position.x>0 and switches[0].node.position.y<-.26)
+	assert(pc.fields.action(switches[0].target))
+
+func _check_meter(pc) -> void:
+	var start := [5,4,1,0,0,1920,1080,60,264,15000,-200,600,-1]
+	assert(pc.info.sample(100,start,null))
+	assert(pc.info.values.rtt=="—" and not pc.info.values.has("rate"))
+	var next := [65,63,1,0,0,1920,1080,60,264,15000,999800,250600,4]
+	assert(not pc.info.sample(1099,next,null))
+	assert(pc.info.sample(1100,next,null))
+	assert(pc.info.values.rate.contains("10.0 Mbps") and pc.info.values.frames=="60.0 / 59.0 fps")
+	assert(not pc.info.overlay.contains("RTT") and pc.info.overlay.contains("网络延迟 4 ms"))
+	var before = pc._readouts.rate
+	pc._refresh_info()
+	assert(before == pc._readouts.rate and before.text==pc.info.values.rate)
+	assert(pc.info.sample(2100,next,null))
+	assert(pc.info.values.peak.contains("10.0 Mbps") and pc.info.values.rate.contains("0 kbps"))
+
+func _check_selection(host,pc,view) -> void:
+	const RIGHT := "right_hand"
+	var pose: Transform3D = view.global_transform
+	pc._controls()
+	var region = pc._buttons.filter(func(b): return b.target==60).front()
+	var rect: Rect2 = region.rect
+	assert(region.base_color==pc.ACCENT and region.node.get_child(0).text=="选画面")
+	pc._activate(60)
+	assert(view.crop==PC.Screen.FULL)
+	pc._controls()
+	assert(pc._buttons.any(func(b): return b.target==60 and b.rect==rect and b.base_color==pc.TILE))
+	assert(pc._buttons.all(func(b): return b.target!=61))
+	pc._activate(60)
+	assert(pc.state=="select" and view.crop==PC.Screen.FULL and not view.outline.visible)
+	pc._back()
+	assert(pc.state=="live" and view.crop==PC.Screen.FULL and view.global_transform==pose)
+	pc._controls()
+	pc._activate(60)
+	host.inputs.clear()
+	host.aim(view,Vector2(.1,.1))
+	pc.press_action(RIGHT,"trigger_click")
+	host.aim(view,Vector2(.13,.14))
+	pc.release_action(RIGHT,"trigger_click")
+	assert(pc._too_small and pc._draft==Rect2() and not view.outline.visible)
+	assert(pc._buttons.any(func(b): return b.target==69 and not b.enabled))
+	pc._activate(69)
+	assert(pc.state=="select")
+	host.aim(view,Vector2(.2,.15))
+	pc.press_action(RIGHT,"trigger_click")
+	host.aim(view,Vector2(1.1,.85))
+	pc._point(.01)
+	assert(view.outline.visible and view.dot.visible and view._edges[0].mesh.size.x>1.7)
+	assert(view._edges[0].material_override.render_priority > PC.Screen.VIDEO_PRIORITY)
+	pc.release_action(RIGHT,"trigger_click")
+	assert(pc.state=="select" and view.crop==PC.Screen.FULL and view.outline.visible)
+	assert(is_equal_approx(pc._draft.end.x,1.0))
+	pc.press_action(RIGHT,"ax_button")
+	assert(pc.state=="select")
+	host.aim(view,Vector2(.8,.75),"left_hand")
+	pc.press_action("left_hand","primary_click")
+	assert(not pc._first.is_finite())
+	pc.press_action("left_hand","trigger_click")
+	pc.release_action("left_hand","primary_click")
+	assert(pc._first.is_finite())
+	host.aim(view,Vector2(.2,.25),"left_hand")
+	pc.release_action("left_hand","trigger_click")
+	assert(host.inputs.is_empty())
+	var apply = pc._buttons.filter(func(b): return b.target==69).front()
+	assert(apply.enabled)
+	assert(pc.press_pointer(RIGHT,Vector3.ZERO,apply.node.global_position.normalized(),true))
+	assert(pc.state=="live" and not pc.visible and not view.outline.visible)
+	assert(view.crop.is_equal_approx(Rect2(.2,.25,.6,.5)))
+	assert(host.inputs.all(func(input): return input[1] in [5,7]))
+	pc._controls()
+	assert(pc._buttons.any(func(b): return b.target==60 and b.rect==rect and b.base_color==pc.ACCENT))
+	assert(pc._buttons.all(func(b): return b.target!=61))
+	pc._live()
+
+func _check_mouse(host,pc,view) -> void:
+	view.layout = 1
+	for hand in ["left_hand","right_hand"]:
+		host.rays.clear()
+		pc._release_all()
+		host.inputs.clear()
+		host.aim(view,Vector2(.5,.5),hand)
+		pc._point(.01)
+		assert(host.inputs.back()==[host.epoch,0,15000,15000])
+		host.aim(view,Vector2(.506,.5),hand)
+		pc.press_action(hand,"primary_click")
+		pc.release_action(hand,"primary_click")
+		assert(host.inputs.size()==1)
+		pc.press_action(hand,"trigger_click")
+		assert(host.inputs.size()==2 and host.inputs.back()==[host.epoch,1,1,1])
+		pc._point(.01)
+		pc.release_action(hand,"trigger_click")
+		assert(host.inputs.size()==3 and host.inputs.back()==[host.epoch,1,1,0])
+		pc.press_action(hand,"trigger_click")
+		host.aim(view,Vector2(.75,.5),hand)
+		pc._point(.01,pc._pressed_ms+110)
+		assert(host.inputs.back()==[host.epoch,1,1,1] and not view.dot.visible)
+		pc._point(.01,pc._pressed_ms+170)
+		assert(host.inputs.back()==[host.epoch,0,19500,15000])
+		pc.release_action(hand,"trigger_click")
+		pc.press_action(hand,"trigger_click")
+		host.aim(view,Vector2(.45,.5),hand)
+		pc._point(.01,pc._pressed_ms+225)
+		pc.release_action(hand,"trigger_click")
+		assert(host.inputs[-2]==[host.epoch,1,1,1] and host.inputs[-1]==[host.epoch,1,1,0])
+		pc.press_action(hand,"trigger_click")
+		host.aim(view,Vector2(.79,.5),hand)
+		pc.release_action(hand,"trigger_click")
+		assert(host.inputs[-2]==[host.epoch,1,1,1] and host.inputs[-1]==[host.epoch,1,1,0])
+		pc.press_action(hand,"ax_button")
+		assert(host.inputs.back()==[host.epoch,1,3,1])
+		pc.release_action(hand,"ax_button")
+		assert(host.inputs.back()==[host.epoch,1,3,0])
+		pc.press_action(hand,"by_button")
+		assert(pc.state=="controls" and view.help.text.is_empty())
+		pc.press_action(hand,"by_button")
+		assert(pc.state=="live" and view.help.text.is_empty())
+	pc._controls()
+	assert(pc._buttons.any(func(b): return b.target==66 and b.enabled))
+	view.layout = 0
+
+func _check_pinch(host,pc,view) -> void:
+	view.crop = PC.Screen.FULL
+	for mode in ["eye","hand"]:
+		host.mode = mode
+		pc._input_help(mode)
+		assert(pc.I18n.t(pc._mouse_hint()).contains("长捏"))
+		for hand in ["left_hand","right_hand"]:
+			host.rays.clear()
+			pc._live()
+			host.aim(view,Vector2(.5,.5),hand)
+			pc._point(.01)
+			host.inputs.clear()
+			pc.press_action(hand,"trigger_click")
+			assert(host.inputs.is_empty())
+			pc.release_action(hand,"trigger_click")
+			assert(host.inputs==[[host.epoch,1,1,1],[host.epoch,1,1,0]])
+			host.inputs.clear()
+			pc.press_action(hand,"trigger_click")
+			pc._point(.01,pc._pressed_ms+PC.RIGHT_HOLD_MS-1)
+			assert(host.inputs.is_empty())
+			pc._point(.01,pc._pressed_ms+PC.RIGHT_HOLD_MS)
+			pc._point(.01,pc._pressed_ms+1200)
+			pc.release_action(hand,"trigger_click")
+			assert(host.inputs==[[host.epoch,1,3,1],[host.epoch,1,3,0]])
+			host.inputs.clear()
+			pc.press_action(hand,"trigger_click")
+			host.aim(view,Vector2(.71,.5),hand)
+			pc._point(.01,pc._pressed_ms+140)
+			pc._point(.01,pc._pressed_ms+190)
+			pc.release_action(hand,"trigger_click")
+			assert(host.inputs==[[host.epoch,1,1,1],[host.epoch,0,21300,15000],[host.epoch,1,1,0]])
+			host.inputs.clear()
+			pc.press_action(hand,"trigger_click")
+			pc._release_all()
+			pc.release_action(hand,"trigger_click")
+			assert(host.inputs.all(func(e):return e[1]!=1))
+			host.aim(view,Vector2(1.2,.5),hand)
+			pc.press_action(hand,"trigger_click")
+			assert(pc.state=="controls")
+	host.mode = "controller"
+	pc._input_help(host.mode)
+	assert(pc._mouse_hint()==PC.MOUSE_HINT)
+
+func _check_direct_display(host) -> void:
+	var view := StreamingScreen.new()
+	host.add_child(view)
+	view.pixels = Vector2i(3840,2160)
+	view.reset_pose(Transform3D.IDENTITY)
+	var layer := TestLayer.new()
+	view._direct = layer
+	view._hole = ShaderMaterial.new()
+	view._hole.shader = PC.Screen.HOLE
+	assert(view._desktop_output(true))
+	view.crop = Rect2(.25,.25,.5,.5)
+	view.curve = 45
+	view.resize()
+	assert(view.present()=="" and layer.submitted and view.material_override==view._hole)
+	assert(layer.crop_sent==view.crop and layer.bend_sent==view.shape and layer.bend_sent.mode=="horizontal")
+	for mode in [1,0]:
+		assert(view.set_mode(mode,mode==0))
+		view.depth.available = true
+		view.depth.effect_info.matte_frames = 1
+		assert(view.present()=="" and view.switched and not layer.submitted)
+		assert(view.material_override==view.depth.material)
+		assert(view.set_mode(0,false) and view.present()=="" and layer.submitted)
+		assert(view.material_override==view._hole)
+	var fallback := TestFallback.new()
+	fallback.material = ShaderMaterial.new()
+	view._fallback = fallback
+	layer.fail = true
+	assert(view.present()=="" and view._direct_failed and not layer.submitted)
+	assert(view.desktop==fallback and view.material_override==fallback.material and fallback.received==view.crop)
+	view.close()
+	assert(not layer.submitted and not view.desktop and not view._direct and not view._fallback)
+	view.queue_free()
+
+func _check_matte_start(host,pc) -> void:
+	var previous = pc.screen
+	var view := StreamingScreen.new()
+	host.add_child(view)
+	pc.screen = view
+	view.pixels = Vector2i(3840,2160)
+	view.reset_pose(Transform3D.IDENTITY)
+	view.show()
+	var raw := StreamPage.new()
+	view.desktop = raw
+	pc._poll_due = Time.get_ticks_msec() + 60000
+	var changes := []
+	var watch := func(): changes.append(pc.person_passthrough_active())
+	pc.passthrough_changed.connect(watch)
+	for outcome in ["empty","pending_depth","cancel","timeout"]:
+		host.inputs.clear()
+		pc._mode(1 if outcome in ["timeout","pending_depth"] else 0,true)
+		var effect: RefCounted = view.depth
+		assert(changes.back() and not view.switched and not view.help.text.is_empty())
+		pc.tick(.016)
+		assert(view.layers == 0 and raw.calls == 0 and host.inputs.all(func(x): return x[1]==7))
+		host.inputs.clear()
+		if outcome == "cancel":
+			pc._mode(0)
+		else:
+			effect.available = true
+			pc.tick(.016)
+			assert(view.switched and view.layers == 0 and raw.calls == 0)
+			assert(host.inputs.size()==1 and host.inputs[0][1]==5)
+			if outcome == "timeout":
+				view.preparing_until = 1
+				pc.tick(.016)
+				assert(pc.state == "controls" and not pc._warn.is_empty())
+			else:
+				# A completed all-zero alpha mask is a successful frame.
+				effect.effect_info = {"frames":1,"matte_frames":1}
+				if outcome == "empty": effect.effect_state = "ready"
+				pc.tick(.016)
+				assert(view.layers != 0 and view.material_override == effect.material)
+				assert(raw.calls == 0 and view.help.text.is_empty() and pc.person_passthrough_active())
+				pc._controls()
+				assert(not view.shade.visible)
+				pc._mode(0)
+		assert(not changes.back() and not view.matte and not view.switched)
+		assert(view.layers != 0 and view.material_override == raw.material)
+	assert(changes==[true,false,true,false,true,false,true,false])
+	var previous_data: Dictionary = host.data
+	pc._mode(0,true)
+	assert(pc.person_passthrough_active())
+	host.data = {"epoch":pc.epoch,"state":"error","error":"stream"}
+	pc._poll(Time.get_ticks_msec())
+	assert(not changes.back() and not pc.person_passthrough_active() and view.desktop==null)
+	host.data = previous_data
+	pc.passthrough_changed.disconnect(watch)
+	pc._poll_due = 0
+	pc.screen = previous
+	view.free()
+
+func _check_depth_and_scale(host,pc) -> void:
+	# Use a recording substitute only for the Android-only decoder target switch.
+	var previous = pc.screen
+	var view := FakeSurface.new()
+	host.add_child(view)
+	pc.screen = view
+	view.pixels = Vector2i(1920,1080)
+	view.reset_pose(Transform3D.IDENTITY)
+	view.show()
+	for angle in [30,90,150]:
+		view.window_curve = angle
+		view.apply_style(PC.Screen.Style.DEFAULTS,true)
+		for x in [.02,.5,.98]:
+			var uv := Vector2(x,.65)
+			host.aim_local(view,view.position_at(uv),"right_hand")
+			assert(view.hit(host._ray("right_hand")).distance_to(uv)<.0001)
+	view.apply_style({},false)
+	pc._activate(68)
+	assert(view.layout==1 and not view.matte)
+	pc._controls()
+	assert(pc._buttons.any(func(b): return b.target==68 and b.base_color==pc.ACCENT))
+	pc._activate(74)
+	assert(view.matte and view.layout==1 and pc.person_passthrough_active())
+	view.switched = true
+	assert(pc.person_passthrough_active())
+	host.inputs.clear()
+	pc._point(.1)
+	assert(host.inputs.is_empty())
+	pc._controls()
+	pc._activate(68)
+	assert(view.matte and view.layout==0)
+	pc._controls()
+	pc._activate(60)
+	assert(not view.matte)
+	pc._back()
+	assert(view.matte and view.layout==0)
+	pc._controls()
+	pc._activate(74)
+	assert(not view.matte and view.layout==0)
+	pc._controls()
+	pc._activate(68)
+	for hand in ["right_hand","left_hand"]:
+		host.rays.clear()
+		pc._controls()
+		pc._activate(60)
+		assert(pc.state=="select" and view.layout==0)
+		host.aim(view,Vector2(.15,.25),hand)
+		pc.press_action(hand,"trigger_click")
+		host.aim(view,Vector2(.85,.75),hand)
+		pc.release_action(hand,"trigger_click")
+		pc._activate(69)
+		assert(view.layout==1 and view.targets.back()==[1,view.crop] and view.crop!=PC.Screen.FULL)
+		pc._controls()
+		pc._activate(60)
+		assert(view.layout==1 and view.targets.back()==[1,PC.Screen.FULL])
+		var width := view.width
+		var start := view.global_position
+		host.aim(view,Vector2(.5,.5),hand)
+		host.stick = Vector2(0,1)
+		pc.press_action(hand,"grip_click")
+		host.inputs.clear()
+		pc._point(.1)
+		assert(view.global_position.is_equal_approx(start) and view.width==width)
+		host.stick = Vector2.ZERO
+		pc._point(.1)
+		host.stick = Vector2(.35,1)
+		pc._point(.1)
+		var far := view.global_position
+		assert(far.length()>start.length() and view.width==width)
+		host.stick = Vector2(1,.3)
+		pc._point(.1)
+		assert(view.width>width and far.is_equal_approx(view.global_position))
+		host.stick = Vector2(-1,0)
+		pc._point(.1)
+		assert(is_equal_approx(view.width,width) and far.is_equal_approx(view.global_position))
+		host.stick = Vector2(0,-1)
+		pc._point(.1)
+		assert(start.is_equal_approx(view.global_position) and host.inputs.is_empty())
+		pc.release_action(hand,"grip_click")
+		pc._point(.1)
+		assert(host.inputs.all(func(input): return input[1]!=2))
+		host.stick = Vector2.ZERO
+		pc._point(.1)
+		host.stick = Vector2(0,-1)
+		pc._point(.1)
+		assert(host.inputs.back()==[host.epoch,2,-1,0])
+		host.stick = Vector2.ZERO
+	pc._controls()
+	pc._activate(75)
+	pc._activate(98)
+	pc._scene_key = "room-one"
+	assert(pc.fields.targets.values().all(func(row): return row.kind != "range_slider"))
+	host.settings.set_value("pc","room-one",{"width_range":Vector2(1,3),"distance_range":Vector2(1.2,4)})
+	pc._restore_window()
+	pc._setting("width",4)
+	pc._setting("distance",5)
+	pc._setting("curve",65)
+	pc._scene_key = "room-two"
+	pc._restore_window()
+	assert(view.width==2.2 and view.window_curve==0)
+	pc._scene_key = "room-one"
+	pc._restore_window()
+	assert(view.width==4 and is_equal_approx(view.window_distance(host._head_pose()),5) and view.window_curve==65)
+	for beach in [false,true]:
+		var panel := {"width":16.0,"height":9.0,"viewer":Vector3.ZERO,"anchor":Transform3D(Basis.IDENTITY,Vector3(0,0,-12)),
+			"beach":beach,"free":false,"arc":30.0,"limit":120.0 if beach else 76.0,"reach":12.0}
+		view.project(panel,{})
+		pc.refresh()
+		pc._setting("degrees",90.0)
+		pc._setting("reach",10.0)
+		pc._setting("scale",80.0)
+		assert(is_equal_approx(view.global_position.z,-10))
+		assert(is_equal_approx(view.curve,90.0) if beach else view.curve < 31.0)
+		pc._activate(97)
+		view.apply_style(PC.Screen.Style.DEFAULTS,true)
+		assert(view.cinema.is_empty() and view.curve==65 and view.width==4)
+	pc._scene_key = ""
+	pc.screen = previous
+	view.free()

@@ -58,7 +58,7 @@ class SpatialHtmlParser(HTMLParser):
 def add_spatial_extractor(ydl):
     from yt_dlp.extractor.common import InfoExtractor
     class SpatialPageIE(InfoExtractor):
-        _VALID_URL = r"https?://(?:www\.)?astalavr\.com/videos?/(?P<id>[A-Za-z0-9_-]+)(?:/[^?#]*)?"
+        _VALID_URL = r"https?://(?:www\.)?astalavr\.com/(?:[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*/)?videos?/(?P<id>[A-Za-z0-9_-]+)(?:/[^?#]*)?"
         def _real_extract(self, url):
             video_id = self._match_id(url)
             parser = SpatialHtmlParser(url)

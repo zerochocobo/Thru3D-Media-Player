@@ -11,7 +11,7 @@
   },
   "patch_sha256": "006b2961ddce11da668c45918e3378d3cbfbdaad736ff9d5bf97ec2edded1ab0",
   "inputs_sha256": {
-    "tools/environment/mpv-linux/create_mediacodec_framerate_patch.py": "d0979a09770a3c39b26c4566add41234f94c28f34793435778d9c7e8047bb1ea"
+    "tools/environment/mpv-linux/create_mediacodec_framerate_patch.py": "e396c7b6779c5cf9f4ff389b53d81761d95f56558f20e342831c9dcf0c0704f7"
   },
   "reference_inputs_sha256": {
     "tools/environment/mpv-linux/create_mediacodec_framerate_patch.py": "72247a5107ace01d674e5eb6336030a6fa28936da988d6e454ca9da1fbc4ca38"

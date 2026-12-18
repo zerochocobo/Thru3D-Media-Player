@@ -3,7 +3,7 @@ package org.vrpassthroughplayer.plugin
 import java.io.File
 
 /** Diagnostics: how full the app's data partition is and which of this app's own folders take the space
- * (PC3S99N2: a full disk refused every open and nothing in the log said how full or by what). Numbers and
+ * (a full disk refused every open and nothing in the log said how full or by what). Numbers and
  * this app's own folder names only; never a file name. Walks at most [maxEntries] entries in all, so a huge
  * cache cannot stall the export: a folder cut short is marked with "+". */
 internal object StorageUsage {

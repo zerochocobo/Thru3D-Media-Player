@@ -102,7 +102,7 @@ func run() -> void:
 	check(menu.rows.size() == 1 and menu.rows[0].has("unlock_favorites"), "Folder filter never hides unlock entry")
 	store.locked = false; menu.collections.switch_tab(0)
 	check(menu.media_filter == 0 and not menu._buttons.any(func(button):return button.target == Library.FILTER_BASE + 3), "Recent list has no folder-only category")
-	check(not menu._buttons.any(func(button):return button.target == Library.FILTER_BASE + Library.MODEL_FILTER), "Recent list has no 3D model category")
+	check(menu._buttons.any(func(button):return button.target == Library.FILTER_BASE + Library.MODEL_FILTER), "Recent files include a 3D model category")
 	menu.free(); await process_frame
 	for failure in failures: push_error(failure)
 	print("Directory filter checks=%d failures=%d" % [checks,failures.size()])

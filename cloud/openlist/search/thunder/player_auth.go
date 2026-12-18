@@ -88,7 +88,7 @@ func playerSafeError(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	// The cause as a fixed word: the error's own text may quote an address or a token (KEB96U2A:
+	// The cause as a fixed word: the error's own text may quote an address or a token (for example,
 	// an account that failed to initialise within 5 ms, faster than any exchange, with no cause kept).
 	return fmt.Errorf("thunder request failed (%s); sign in again if the session expired", playerErrorKind(err))
 }

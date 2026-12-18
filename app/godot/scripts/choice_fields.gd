@@ -212,6 +212,7 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 	var field_centre := centre if nudge_sides else centre - Vector2((width - field_width) * 0.5, 0)
 	var rail_width := field_width - (0.03 if nudge_sides or row.get("hide_value", false) else float(row.get("value_width", .15)))
 	var target := _button({"kind": "slider", "key": row.key, "span": row.span}, "", field_centre, Vector2(field_width, height), parent)
+	if row.get("release_only", false): targets[target].release_only = true
 	if row.has("hint"): menu._tips[target] = menu.I18n.t(str(row.hint))
 	if row.has("source_uri"): targets[target].source_uri = row.source_uri
 	if row.has("subtitle_key"): targets[target].subtitle_key = row.subtitle_key
@@ -288,6 +289,7 @@ func _slider(parent: Node3D, row: Dictionary, centre: Vector2, width: float, hei
 func _refresh_slider(target: int, value: float) -> void:
 	if not sliders.has(target): return
 	var slider: Dictionary = sliders[target]
+	slider.value = value
 	var fraction := clampf(inverse_lerp(slider.span.x, slider.span.y, value), 0, 1)
 	slider.fill.visible = fraction > 0
 	slider.fill.mesh.size.x = maxf(0.001, fraction * slider.width)
@@ -297,6 +299,7 @@ func _refresh_slider(target: int, value: float) -> void:
 	slider.label.text = ("%.0f" % value if slider.unit in ["%", " FPS"] else ("%+.0f" % value if slider.unit == "°" and value != 0 else ("%.0f" % value if slider.unit == "°" else "%.1f" % value))) + slider.unit
 	if slider.get("signed", false): slider.label.text = ((("%+.2f" if not is_zero_approx(value) else "%.2f") if slider.get("decimals", 1) == 2 else ("%+.1f" if not is_zero_approx(value) else "%.1f")) % value) + slider.unit
 	if slider.get("decimals", 1) == 0: slider.label.text = (("%+.0f" if slider.get("signed", false) and not is_zero_approx(value) else "%.0f") % value) + slider.unit
+	if slider.get("decimals",1) == 2 and slider.unit == " m": slider.label.text = ("%.2f" % value) + slider.unit
 	# Stepped levels read as their names (Off, Low...) rather than numbers.
 	var names: Array = slider.get("value_labels", [])
 	if not names.is_empty(): slider.label.text = menu.I18n.t(str(names[clampi(roundi((value - slider.span.x) / slider.span.z), 0, names.size() - 1)]))
@@ -381,10 +384,18 @@ func _preview_slider(point: Vector3) -> void:
 	_refresh_slider(int(capture.target), value)
 	previewed.emit(str(capture.item.key), _scoped_value(capture.item, value))
 
-func _finish_slider() -> bool:
+func _finish_slider(released: bool = false) -> bool:
 	if capture.get("item", {}).get("kind", "") not in ["slider", "range_slider"]: return false
 	var request := capture.duplicate(true)
 	capture.clear()
+	# Most sliders keep their last preview on interruption. A release-only slider
+	# rolls back its controls unless its owner actually released it.
+	if not released and request.has("cancel_value"):
+		var slider: Dictionary = sliders.get(request.target, {})
+		if is_instance_valid(slider.get("node")):
+			_refresh_slider(request.target, request.cancel_value)
+			previewed.emit(str(request.item.key), _scoped_value(request.item, request.cancel_value))
+		return true
 	if request.has("value"): changed.emit(str(request.item.key), _scoped_value(request.item, request.value))
 	return true
 
@@ -501,6 +512,7 @@ func press_hit(hand: String, hit: Dictionary) -> bool:
 		var slider: Dictionary = sliders[target]
 		capture.left = slider.left
 		capture.width = slider.width
+		if capture.item.get("release_only", false): capture.cancel_value = slider.value
 		if capture.item.kind == "range_slider":
 			capture.edge = 0 if absf(capture.point.x - slider.handles[0].position.x) <= absf(capture.point.x - slider.handles[1].position.x) else 1
 		_preview_slider(capture.point)
@@ -529,10 +541,11 @@ func _capture_point(origin: Vector3, direction: Vector3) -> Variant:
 
 func release(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if capture.is_empty() or capture.hand != hand: return
-	if _finish_slider(): return
+	var valid_release: bool = tracked and menu.visible and capture.scope == scope
+	if _finish_slider(valid_release): return
 	var request := capture.duplicate(true)
 	capture.clear()
-	if not tracked or not menu.visible or request.scope != scope or request.moved: return
+	if not valid_release or request.moved: return
 	var hit: Dictionary = menu.ray_hit(origin, direction)
 	if int(hit.get("target", -1)) != request.target or targets.get(request.target, {}) != request.item: return
 	var point: Vector3 = menu.control_point(hit)

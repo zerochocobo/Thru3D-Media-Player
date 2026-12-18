@@ -78,7 +78,7 @@ func set_mode(value: int, reason: String = "layout") -> void:
 	_wall_column = -1
 	if photo and photo.material:
 		photo.finish_transition(); photo.close_inspect()
-		photo.material.render_priority = 0; photo.set_target_feedback(0)
+		photo.material.render_priority = 1 if photo.scene_overlay else 0; photo.set_target_feedback(0)
 		if photo._hole_material: photo._hole_material.render_priority = -128
 		if photo._placeholder_material: photo._placeholder_material.render_priority = -10
 		if value in [Layout.SINGLE, Layout.SIDES, Layout.MAGAZINE] and photo._texture != null: photo.panel.visible = true
@@ -131,7 +131,7 @@ func clear(reset_viewing: bool = true) -> void:
 	_wall_column = -1
 	for card in cards.values(): _free_card(card)
 	cards.clear(); previews.clear(); visible = false; _fragment_indices.clear(); _wall_groups.clear(); _wall_group = 0; _swap_phase = 0; _swap_alpha = 1.0
-	if photo and photo.material: photo.material.render_priority = 0
+	if photo and photo.material: photo.material.render_priority = 1 if photo.scene_overlay else 0
 	if photo and photo._hole_material: photo._hole_material.render_priority = -128
 	if photo and photo._placeholder_material: photo._placeholder_material.render_priority = -10
 
@@ -694,7 +694,7 @@ func _refresh_visibility() -> void:
 	if mode in [Layout.SINGLE, Layout.MAGAZINE]: return
 	var focused_ready: bool = focus >= 0 and progress >= 1 and not returning and photo.index == focus and not photo.loading and photo._texture != null
 	var foreground: bool = focus >= 0
-	photo.material.render_priority = 1 if focused_ready else 0
+	photo.material.render_priority = 1 if focused_ready or photo.scene_overlay else 0
 	if photo._hole_material: photo._hole_material.render_priority = 0 if foreground else -128
 	if photo._placeholder_material: photo._placeholder_material.render_priority = 2 if foreground else -10
 	if mode in [Layout.WALL, Layout.FRAGMENTS]: photo.set_target_feedback(0)

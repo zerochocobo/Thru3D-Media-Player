@@ -1,5 +1,5 @@
 extends SceneTree
-## Hand-gesture evidence for exported logs (GSG7JWKE): a real joint recognizer is driven by synthetic
+## Hand-gesture evidence for exported logs: a real joint recognizer is driven by synthetic
 ## pinch ratios; problem pinches, near misses and unarmed pinches are logged, clean ones only counted.
 const Diagnostics := preload("res://scripts/hand_gesture_diagnostics.gd")
 const Hand := preload("res://scripts/hand_pointer.gd")

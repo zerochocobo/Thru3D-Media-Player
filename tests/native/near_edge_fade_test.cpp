@@ -62,6 +62,27 @@ int main() {
         quest::near_edge_fade(narrow.data(), w, 200, cy, 3, ch, shift, plane); // a 3-texel picture
         check(narrow[static_cast<size_t>(cy) * w + 199] == 1.f && narrow[static_cast<size_t>(cy) * w + 203] == 1.f, "a narrow picture stays inside its columns");
     }
+    // An asymmetric crop. Both eyes should meet the new
+    // boundary with the same slope as an uncropped picture.
+    for (const float s : {shift, .04375f}) {
+        auto expected = faded(1.f, s);
+        std::vector<float> cropped(static_cast<size_t>(w) * h, 1.f);
+        quest::near_edge_fade(cropped.data(), w, cx, cy, cw, ch, s, plane, .125f, .25f);
+        const float* r = cropped.data() + static_cast<size_t>(cy) * w;
+        const float* ref = expected.data() + static_cast<size_t>(cy) * w;
+        check(r[63] == plane && r[384] == plane, "discarded regions have no parallax");
+        check(r[64] == ref[0] && r[383] == ref[511], "each edge fades at its own cut");
+        check(r[76] == ref[12] && r[371] == ref[12], "cropping does not increase the slope");
+        check(r[220] == ref[156] && r[220] > .99f, "interior follows the original full-width falloff");
+    }
+    {
+        std::vector<float> narrow(w * h, 0.f);
+        quest::near_edge_fade(narrow.data(), w, 16, cy, 480, ch, shift, plane, .7f, .1f);
+        const float* r = narrow.data() + static_cast<size_t>(cy) * w;
+        check(r[15] == 0.f && r[496] == 0.f && r[351] == plane && r[448] == plane,
+              "asymmetric trim past the centre respects model padding");
+        check(r[352] < plane && r[352] == r[447] && r[400] < .001f, "narrow shifted picture keeps both fades");
+    }
     std::printf("near edge fade checks=%d failures=%d\n", checks, failures);
     return failures ? 1 : 0;
 }

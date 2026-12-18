@@ -35,7 +35,11 @@ func _run() -> void:
 			main._navigate_back()
 		menu._activate(menu.ToolCards.BASE+i)
 		for tick in 3: await process_frame
-		if entry.kind == "doodle":
+		if entry.kind == "pc":
+			if main.pc_desktop.active or main._active_menu() != menu or menu.pc_setup != main.pc_desktop or not menu.visible or main.temporary_passthrough != before:
+				errors += 1
+				push_error("PC connection should keep the toolbox and its input active")
+		elif entry.kind == "doodle":
 			# As in test_doodle_session, the palette opens after the first brush warm-up.
 			var until := Time.get_ticks_msec() + 30000
 			while main.doodle.active and not main.doodle.panel.visible and Time.get_ticks_msec() < until:
@@ -52,7 +56,7 @@ func _run() -> void:
 			push_error("ruler should not need a camera")
 		main._navigate_back()
 		await process_frame
-		if not menu.visible or main.toolbox.visible or main.doodle.active or menu.section != menu.Section.TOOLBOX or main.temporary_passthrough != before:
+		if not menu.visible or menu.pc_setup or main.toolbox.visible or main.doodle.active or menu.section != menu.Section.TOOLBOX or main.temporary_passthrough != before:
 			errors += 1
 			push_error("tool exit "+entry.kind)
 	if targets.has("scan"):

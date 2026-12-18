@@ -1,7 +1,7 @@
 package org.vrpassthroughplayer.plugin
 
 /**
- * How the decoder asks the local proxy for one file (user report 2026-12-12, log 7EVRZUZV: an Emby film got
+ * How the decoder asks the local proxy for one file (user report 2026-12-12: an Emby film got
  * twice its bitrate from the proxy and still ran out of buffer, while another film on the same server read at
  * 32 MB/s). Counts of requests and of jumps away from where the bytes already sent end, and how far the
  * backward jumps reach into bytes sent before. Only counts; no offset leaves this class.

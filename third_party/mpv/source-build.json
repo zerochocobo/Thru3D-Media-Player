@@ -21,8 +21,9 @@
   "mediacodec_skip_patch_sha256": "33052a2eed6835349470c797247f033e4b4bd9e7aec7ecf2f37d1942a4c7dde9",
   "mediacodec_framerate_patch_sha256": "006b2961ddce11da668c45918e3378d3cbfbdaad736ff9d5bf97ec2edded1ab0",
   "mediacodec_mvhevc_patch_sha256": "4edf6afb051ca30a50bbe5d0b29aba62a5382d6ac86d571406a9ed8148152a33",
+  "mediacodec_drain_patch_sha256": "312bc1fc5eb8cebd00ab35a2c029fb3b1eef25e0c98a6c131b2a68bfd118e4b2",
   "open_http_status_patch_sha256": "2d7f9777ab092f38dc250ed3c735117d26faaaba97149e5dc8fda908a82a89c9",
-  "hls_loopback_patch_sha256": "805a2d98dac612a2ab2416a71ccd162f78a040952c06c02fd80436b41464cb10",
+  "hls_loopback_patch_sha256": "00056a96783e13ba9372ae7c5cc3288d8ccc0e9aca65f4e859211d3b118396cb",
   "audio_layout_patch_sha256": "af9a27c12be42c8fe703c722fa53a0c082b172b76e2884229859cdb7861fa52a",
   "audio_layout_manifest_sha256": "fd2ae0d819806e922f65e856f8422e1a1ed2e7e7722c66cce3e62e45db511553",
   "stereo_peak_patch_sha256": "65e1b070d3c5802ccc258c585c1eb82a6041bc6dd1e8b7db46b066a96b6e3bd4",
@@ -90,9 +91,9 @@
     },
     {
       "name": "libavcodec.so",
-      "sha256": "4f5edb1e79cb346c901dacd660620d58bb108f2f78cad52700801c861a623b82",
-      "bytes": 12573128,
-      "built_sha256": "f3b6196f662584760782a18f0baad6c1c0081c536484988e5d6fa7fdf9e9cb98",
+      "sha256": "52c7382b24d4d3e00c518e8b9623a4812c23c5bcb529c25d025d09eb9762f2af",
+      "bytes": 12573784,
+      "built_sha256": "da9b2d6c88bd20befa266a2d2b12abf18612cbc10fc86795e5275787b2c6b81e",
       "needed": [
         "libswresample.so",
         "libavutil.so",
@@ -132,9 +133,9 @@
     },
     {
       "name": "libavformat.so",
-      "sha256": "b8fdf888ec6ffaa5366e62efad43b39290511927f1b3feab34d8b5fc266dde19",
+      "sha256": "7db34e920593ca8a2cbebb156c04ec273088d978289b47e1204d7b23ac442144",
       "bytes": 4577552,
-      "built_sha256": "d32323273e199a4036cfc1b2cb8403d2c30a9901f0b2484ab16ac2476c77336b",
+      "built_sha256": "36065c53652c1f0ea7364b2b472931060b904e2c9f6abde9b12df580a4a183b6",
       "needed": [
         "libavcodec.so",
         "libavutil.so",
@@ -180,7 +181,7 @@
     }
   ],
   "host_packages_sha256": "0d42dd4ec021254111a439214a2681bf37ca44ba2af04a9d97af479f2bd1dd33",
-  "build_receipt_sha256": "1f2da3e73300a7af9ffc2b6872a19e9297c11e418e646b72e2518ebe5b880653",
+  "build_receipt_sha256": "55e004cc89aba14f02b6b01c812ceb88b7f6aacd6b310cd984c9deff911856b1",
   "meson": "1.11.0",
   "ninja": "1.11.1",
   "mvc_inputs_sha256": {
@@ -205,7 +206,7 @@
     "native/mpv/mvc/matroska_mvc.h": "02f44f65329e29e02faa25665137e4c5885a3613afaa2b393c22702f088617ae",
     "native/mpv/mvc/mvc_config.h": "d82033a4f937d3e243fc2c5e7a26d3156fa38a4a137182ecbe06baaf6fe907fa",
     "native/mpv/mvc/mvc_recovery.h": "8ee01cca57e2e807cfcaf5956652dc54b67d3ae5395993277c5ccefb45138fd5",
-    "native/mpv/mvc/ts_mvc_scan.h": "2001692f3395622e802e1db866becf04d29f416cec6ebee8546727b80661e4cf"
+    "native/mpv/mvc/ts_mvc_scan.h": "5436c3fdaa4441dcd07db4b88a5ee43c590e1715456157bb000e4679f0849912"
   },
   "cxx_runtime_policy": "Use the existing Godot/project libc++_shared; do not package a duplicate; device compatibility pending",
   "license_profile": "GPL mpv and FFmpeg with gpl/version3 enabled; used by Debug and Release.",
@@ -233,6 +234,7 @@
     "native/mpv/mvc/matroska_mvc.h": "02f44f65329e29e02faa25665137e4c5885a3613afaa2b393c22702f088617ae",
     "native/mpv/mvc/mvc_config.h": "d82033a4f937d3e243fc2c5e7a26d3156fa38a4a137182ecbe06baaf6fe907fa",
     "native/mpv/mvc/mvc_recovery.h": "8ee01cca57e2e807cfcaf5956652dc54b67d3ae5395993277c5ccefb45138fd5",
-    "native/mpv/mvc/ts_mvc_scan.h": "2001692f3395622e802e1db866becf04d29f416cec6ebee8546727b80661e4cf"
-  }
+    "native/mpv/mvc/ts_mvc_scan.h": "5436c3fdaa4441dcd07db4b88a5ee43c590e1715456157bb000e4679f0849912"
+  },
+  "reference_hls_loopback_patch_sha256": "805a2d98dac612a2ab2416a71ccd162f78a040952c06c02fd80436b41464cb10"
 }

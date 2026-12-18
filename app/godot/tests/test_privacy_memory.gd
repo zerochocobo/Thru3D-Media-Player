@@ -20,6 +20,7 @@ class Photo extends Node3D:
 
 class Vault extends RefCounted:
 	func favorites_vault_save(_path: String, _data: String) -> bool: return true
+	func favorites_vault_lock() -> void: pass
 
 func check(ok: bool, label: String) -> void:
 	checks += 1
@@ -98,7 +99,7 @@ func run() -> void:
 	root.add_child(main.atmosphere); main.atmosphere.set_process(false)
 	# Reading mode's bookmarks are cleared with the other per-file settings (2026-11-26).
 	main.book = preload("res://scripts/book_reader.gd").new()
-	for memory in stores(main) + [photo.grade_memory, photo.mirror_memory, main.atmosphere.memory, main.book.mark_memory, video.recent_files, video.bookmark_store]: memory.directory = directory.path_join(str(memory.get_instance_id()))
+	for memory in stores(main) + [photo.grade_memory, photo.mirror_memory, main.atmosphere.memory, main.book.mark_memory, video.recent_files, video.bookmark_store, video.picture_memory, video.chroma_memory, video.subtitle_encoding]: memory.directory = directory.path_join(str(memory.get_instance_id()))
 	root.add_child(video); video.set_process(false)
 	main.favorites = Favorites.new(directory.path_join("favorites"))
 	var menu := Library.new(); main.recent_menu = menu; root.add_child(menu); menu.set_process(false)
@@ -199,6 +200,36 @@ func run() -> void:
 		and main.favorites.private_lookup(NETWORK, "recent").position_ms == 12345, "Clearing encrypted settings preserves favorite membership and legacy history")
 	for memory in stores(main):
 		check(memory.lookup(NETWORK).is_empty() and not memory.lookup(LOCAL).is_empty(), "Network clear scopes encrypted preferences by source")
+	# A legacy setting remains accessible only after unlock unless superseded.
+	var field := video.mode_memory.directory.get_file() + "/mode"
+	main.favorites.private_remember(NETWORK, field, values(main)[0])
+	check(video.mode_memory.lookup(NETWORK) == values(main)[0] and not video.mode_memory.entries.has(Memory.key_for(NETWORK)), "Legacy preference is a read-only fallback")
+	var before: Dictionary = main.favorites.entries.duplicate(true)
+	main.favorites.lock_changed.connect(main._on_favorites_lock_changed)
+	main.favorites.changed.connect(main._on_favorites_changed)
+	main.favorites.lock()
+	check(video.mode_memory.lookup(NETWORK).is_empty(), "Locked legacy values are never exposed")
+	check(menu.collections.modal.is_empty() and not Thumbnails.clearing() and Thumbnails.has(LOCAL), "A lock does not wipe ordinary thumbnails")
+	seed_settings(main); check_settings(main)
+	seed_history(main)
+	check(Privacy.persist_allowed(NETWORK) and Privacy.cache_allowed(NETWORK), "Ordinary policies permit locked playback data")
+	for uri in ["cloud://hidden115-test/private.mp4", "externalvideo://temporary/video"]:
+		check(not Privacy.persist_allowed(uri) and not Privacy.cache_allowed(uri), "Private and temporary sources remain excluded")
+	Privacy.configure(Privacy.LOCAL); Privacy.configure_file_settings(Privacy.NONE)
+	check(not Privacy.cache_allowed(NETWORK) and Privacy.cache_allowed(LOCAL) and not Privacy.persist_allowed(LOCAL), "Local history and disabled preferences still take precedence")
+	Privacy.configure(Privacy.ALL); Privacy.configure_file_settings(Privacy.ALL)
+	main._clear_file_settings(true); check_settings(main, true)
+	main._clear_private_history(true); await wait_for_thumbnail_clear()
+	check(main.favorites.locked and menu.collections.modal.is_empty() and fresh(video.recent_files).lookup(NETWORK).is_empty(), "Clearing ordinary data does not require a PIN")
+	check(not fresh(video.recent_files).lookup(LOCAL).is_empty() and Thumbnails.has(LOCAL), "Network-only cleanup keeps local playback data")
+	main.favorites.entries = before; main.favorites.locked = false
+	check(fresh(video.mode_memory).lookup(NETWORK).is_empty() and main.favorites.private_lookup(NETWORK, field) == values(main)[0], "Reset while locked cannot resurrect a legacy preference or alter ciphertext")
+	var restarted := fresh(video.recent_files)
+	check(restarted.import_legacy(main.favorites) and restarted.lookup(NETWORK).is_empty() and main.favorites.contains(NETWORK), "Unlock cannot restore cleared network history")
+	main.favorites.lock()
+	main._clear_file_settings(false); main._clear_private_history(false); await wait_for_thumbnail_clear()
+	check_settings(main, true, true)
+	check(main.favorites.locked and menu.collections.modal.is_empty() and fresh(video.recent_files).entries.is_empty(), "Clear all also works with the collection locked")
 	Privacy.vault = null; Privacy.configure(Privacy.ALL); Privacy.configure_file_settings(Privacy.ALL)
 	menu.free(); video.free(); photo.free(); main.atmosphere.free(); main.book.free(); main.free()
 	Thumbnails.finish()

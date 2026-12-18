@@ -26,7 +26,7 @@ import (
 // client keeps idle connections forever and never limits the wait for response headers,
 // so a seek or reopen minutes after a finished range (the MP4 index at the file's end)
 // could reuse a connection the server or the network had silently dropped, and the new
-// range then waited until the player gave up (DFD8UMWN, PYW3WQA3, 5BTCCMEE).
+// range then waited until the player gave up.
 //
 // This path only adds a hedge. The client is configured exactly like OpenList's. The
 // original request is never cancelled: when a reused connection has sent no response

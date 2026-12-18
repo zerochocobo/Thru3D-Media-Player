@@ -71,7 +71,7 @@ func _run() -> void:
 	Privacy.mode = Privacy.ALL
 	trace.button(100001, "left_hand", "grip_click", true, "blocked.test", {})
 	Privacy.vault = Protected.new()
-	expect(trace.snapshot().recording == false and trace.recent.is_empty(), "Protected viewing does not expose an earlier input ring")
+	expect(trace.snapshot().recording and not trace.recent.is_empty(), "A favorites password does not disable controller diagnostics")
 	Privacy.vault = null
 	# External keyboards, gamepads, and the PICO head-control key (vendor code 1001).
 	trace.clear()

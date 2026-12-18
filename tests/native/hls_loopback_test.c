@@ -24,7 +24,7 @@ static void rebased(const char *playlist, const char *ref, const char *expected)
 int main(void)
 {
     const char *lan = "http://192.168.2.4:9978/proxy?do=m3u8&id=1";
-    /* CFY77JG9: same port and path on the sender. */
+    /* same port and path on the sender. */
     rebased(lan, "http://127.0.0.1:9978/proxy?do=ts&n=0", "http://192.168.2.4:9978/proxy?do=ts&n=0");
     rebased(lan, "http://127.0.0.1/seg.ts", "http://192.168.2.4/seg.ts");
     rebased(lan, "http://127.9.8.7:81", "http://192.168.2.4:81");

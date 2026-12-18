@@ -32,9 +32,9 @@ struct BrowserLayer {
     XrCompositionLayerImageLayoutFB layout{};
 };
 // Accessed only on Godot's frame thread, like VideoLayer's provider addresses.
-// Four browser slots, one login surface, and two alternating producers for one AirPlay window.
-std::array<BrowserLayer, 7> layers;
-BrowserLayer* slot(int id) { return id >= 1 && id <= 7 ? &layers[id - 1] : nullptr; }
+// Four browser slots, login, two alternating AirPlay producers, and the 2D PC desktop.
+std::array<BrowserLayer, 8> layers;
+BrowserLayer* slot(int id) { return id >= 1 && id <= 8 ? &layers[id - 1] : nullptr; }
 void release(JNIEnv* env, BrowserLayer& layer, bool destroy) {
     if (destroy && layer.swapchain && layer.destroy) layer.destroy(layer.swapchain);
     if (layer.surface) env->DeleteGlobalRef(layer.surface);
@@ -87,7 +87,7 @@ Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_destroy(JNIEnv* env, j
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_vrpassthroughplayer_plugin_WebBrowserLayerNative_surface(JNIEnv* env, jclass, jint id) {
     auto* layer = slot(id);
-    return id >= 6 && id <= 7 && layer && layer->surface ? env->NewLocalRef(layer->surface) : nullptr;
+    return id >= 6 && id <= 8 && layer && layer->surface ? env->NewLocalRef(layer->surface) : nullptr;
 }
 
 // Android decoder producers can change buffer dimensions without replacing their swapchain.

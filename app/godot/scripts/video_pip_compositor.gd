@@ -197,7 +197,7 @@ static func _chroma_wanted(video: Node3D) -> bool:
 ## AI Alpha on a headset whose compositor does not blend the video layer by a mask layer (LayerAlphaPolicy.picture: PICO
 ## Space Pro's December system) takes the processed main without any window too: one draw a video frame,
 ## its own alpha. The eye buffers sample an 8K source every refresh instead, which left 7-10 video fps and 30-36
-## of 72 there against 30 and 72 this way (log GXKN8BND, 2026-12-08).
+## of 72 there against 30 and 72 this way (2026-12-08).
 ## The eye buffers keep what this draw does not carry: a mirrored picture and monochrome film.
 func alpha_picture() -> bool:
 	var video: Node3D = manager.owner

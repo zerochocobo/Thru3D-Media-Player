@@ -44,15 +44,18 @@ const REASONS := {
 	"location_expired": "Cloud folder location expired. Open it again from its cloud folder.",
 	"disc_incomplete": "The DVD folder is incomplete. Play its VOB files instead.",
 	"bluray_incomplete": "The Blu-ray folder is incomplete. Play the M2TS files in its STREAM folder instead.",
+	"disc_image_incomplete": "The disc image is incomplete: its playback index is missing or blank. Download or upload it again.",
 	"network_timeout": "Reading media timed out.",
 	"cloud_timeout": "The cloud drive did not respond in time. Try again later.",
 	"connections_limited": "The cloud drive's download server has too many connections open. Wait a minute or two and open it again; playing or downloading from the same account on other devices also uses connections.",
+	"download_limited": "The cloud drive is limiting downloads for now: its download traffic may be used up, or it got too many requests. Try again later.",
 	"server_timeout": "The media server did not respond in time. Check the server and try again.",
 	"tls_failed": "Cannot verify the media server's certificate. Check its HTTPS configuration.",
 	"sender_local_address": "The video's segment addresses point to the sending device itself, which this headset cannot reach. Turn off the sender's proxy or cast a direct link.",
 	"host_not_found": "The media server could not be found.",
 	"connection_failed": "Could not connect to the media server.",
 	"http_error": "The media server returned an error.",
+	"server_busy": "The media server is busy or not ready yet. Try again later.",
 	"not_media": "The server returned non-media content.",
 	"range_unsupported": "The server does not support the required byte-range requests.",
 	"invalid_range": "The server returned an invalid byte range.",
@@ -83,8 +86,8 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "source_missing",
-	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "media_incomplete", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
-	"http_error", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
+	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "media_incomplete", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
+	"download_limited", "http_error", "server_busy", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
 

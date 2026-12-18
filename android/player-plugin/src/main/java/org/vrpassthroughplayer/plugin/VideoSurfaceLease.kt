@@ -9,7 +9,7 @@ internal class VideoSurfaceLease<T : Any> {
     enum class Output { WAIT, LAYER, EYE_BUFFER, SLOTS_FULL, SURFACE_TIMEOUT }
 
     /** Both resources share the open deadline. Only the compositor output needs this lease. A Surface
-     * still held at the deadline fails the open: in the field (5YKQKKN4) such a source had wedged the
+     * still held at the deadline fails the open: in the field such a source had wedged the
      * whole process, and eye-buffer opens beside it showed no frame either. */
     fun selectOutput(candidate: T, wantsLayer: Boolean, slotsClosing: Boolean, expired: Boolean): Output {
         if (slotsClosing) return if (expired) Output.SLOTS_FULL else Output.WAIT

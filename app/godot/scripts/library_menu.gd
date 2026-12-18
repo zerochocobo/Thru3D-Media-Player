@@ -35,6 +35,7 @@ signal scene_file_selected(uri: String, title: String, bytes: int)
 signal scene_picker_cancelled
 ## A model or scene file was pressed while browsing: the scene menu asks what to do with it.
 signal model_file_chosen(uri: String, title: String, bytes: int)
+signal recent_model_chosen(row: Dictionary)
 var scene_picker_mode := false
 ## Films for whole-film subtitles: a picker like the others, where several can be ticked.
 var film_picker_mode := false
@@ -109,6 +110,8 @@ const NAV := ["Home", "Local files", "SMB network", "DLNA network", "Cloud drive
 const NAV_ICONS := ["history", "device", "server", "cast", "cloud", "settings", "media_library", "globe", "toolbox"]
 const NAV_ORDER := [Section.RECENT, Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD, Section.WEB, Section.MEDIA_SERVER, Section.TOOLBOX, Section.SETTINGS]
 const ToolCards := preload("res://scripts/toolbox/tool_cards.gd")
+const PcSetup := preload("res://scripts/toolbox/pc_setup.gd")
+var pc_setup: Node
 var web_video := preload("res://scripts/web_video_panel.gd").new(self)
 var web_browser := preload("res://scripts/web_browser_panel.gd").new(self)
 const ServerBrowser := preload("res://scripts/media_server_browser.gd")
@@ -119,6 +122,7 @@ var system_text_input := SystemTextInput.new(self)
 const PicoKeyboardOutside := preload("res://scripts/pico_keyboard_outside.gd")
 const StorageVolume := preload("res://scripts/storage_volume.gd")
 var server_browser: RefCounted = ServerBrowser.new(self)
+var reading_covers := preload("res://scripts/reading_covers.gd").new()
 var local_library := preload("res://scripts/local_library_pages.gd").new(self)
 const CloudAccountActions := preload("res://scripts/cloud_account_actions.gd")
 var cloud_accounts: RefCounted = CloudAccountActions.new(self)
@@ -254,7 +258,7 @@ const MEDIA_FILTERS := ["All", "Video", "Images"]
 const FOLDER_FILTER := 3 # Keep existing video/image filter IDs and saved positions stable.
 const MUSIC_FILTER := 5
 const BOOK_FILTER := 4 # Books open in the reading mode; they are their own kind of file.
-const MODEL_FILTER := 6 # GLB/FBX and other scene files, listed only while browsing folders.
+const MODEL_FILTER := 6 # Model files and recently viewed models.
 const LAST_FILTER := MODEL_FILTER
 const ImageInfo := preload("res://scripts/image_info.gd")
 const DirectoryArtwork := preload("res://scripts/library_directory_artwork.gd")
@@ -420,6 +424,9 @@ const SEARCH_FIELDS := ["active", "editing", "query", "scope", "kind", "path", "
 
 func remember_playback_context(uri: String = "") -> void:
 	_playback_context = {"anchor": capture_position(), "search": {}, "uri":uri, "location":_filter_location(), "photo_directory":photo_directory_context(), "cloud_paging": cloud_pagination.snapshot()}
+	if section == Section.MEDIA_SERVER and server_browser.server.get("provider") == "komga":
+		_playback_context.shelf = server_browser.reading_context()
+	if section == Section.RECENT: _playback_context.home_tab = collections.home_tab
 	for key in CONTEXT_FIELDS:
 		var value: Variant = get(key)
 		_playback_context[key] = value.duplicate(true) if value is Array or value is Dictionary else value
@@ -440,8 +447,9 @@ func set_compact(value: bool, restore_playback: bool = false) -> void:
 	var anchor := _position_to_restore.duplicate(true) if not _position_to_restore.is_empty() else capture_position()
 	# Closing the player returns to the list the film came from. Without a remembered one (cast,
 	# external open, a cleared history) the library stays where it was last browsed, never the home page.
-	# A locked vault does not drop it: protected playback is closed by the lock itself (main.gd).
 	if restore_playback and not _playback_context.is_empty():
+		if _playback_context.has("shelf"): server_browser.restore_reading(_playback_context.shelf)
+		if _playback_context.has("home_tab"): collections.home_tab = _playback_context.home_tab
 		for key in CONTEXT_FIELDS:
 			var stored: Variant = _playback_context[key]
 			set(key, stored.duplicate(true) if stored is Array or stored is Dictionary else stored)
@@ -452,6 +460,7 @@ func set_compact(value: bool, restore_playback: bool = false) -> void:
 			cloud_search.set(key, stored.duplicate(true) if stored is Array or stored is Dictionary else stored)
 		_media_filter_location = _media_filter_scope()
 	compact = value
+	if pc_setup and (compact or section != Section.TOOLBOX): pc_setup.leave_setup()
 	if compact and section == Section.TOOLBOX: section = Section.RECENT
 	if section == Section.MEDIA_SERVER: server_browser.forget_section()
 	_drag = {}; _fling = 0.0; _hover.clear()
@@ -597,7 +606,7 @@ func refresh_background_audio() -> void:
 func toggle() -> void:
 	if visible:
 		dismiss()
-	elif _return_to_experience and experience_open() and not browse_memory.locked():
+	elif _return_to_experience and experience_open():
 		visible = true
 		set_compact(compact, true)
 	else:
@@ -626,6 +635,7 @@ func dismiss() -> void:
 	if account_panel.view == "web":
 		account_panel.web_cancel()
 		return
+	if pc_setup: pc_setup.leave_setup()
 	web_browser.close()
 	if voice_picker_mode: finish_voice_picker(); return
 	archives.hide()
@@ -647,7 +657,7 @@ func dismiss() -> void:
 	collections.selection.clear()
 	if cloud_error.opened: cloud_error.close(); _rebuild_rows()
 	var anchor := capture_position() if browser_content() else {}
-	if visible and browser_content() and _playback_context.get("location", "") == _filter_location():
+	if visible and browser_content() and not _playback_context.has("shelf") and _playback_context.get("location", "") == _filter_location():
 		remember_playback_context(str(_playback_context.get("uri", "")))
 	_save_folder_position()
 	# Manual filters belong to this visit, not the next browser session.
@@ -659,6 +669,7 @@ func dismiss() -> void:
 	account_panel.close()
 	server_browser.cancel()
 	_cancel_cloud()
+	reading_covers.cancel(platform)
 	_position_to_restore = anchor
 	super()
 	if cancel_audio or cancel_subtitle or cancel_image:
@@ -1201,6 +1212,7 @@ func _process(delta: float) -> void:
 	system_text_input.tick(delta)
 	directory_music.tick()
 	server_browser.poll()
+	reading_covers.tick(self)
 	server_browser.artwork.tick(Time.get_ticks_msec())
 	path_menu.tick(Time.get_ticks_msec())
 	Thumbnails.poll()
@@ -1466,7 +1478,7 @@ func _grid() -> bool:
 	if cloud_error.opened: return false
 	if compact: return view_mode == "grid"
 	if cloud_search.active: return not cloud_search.editing and view_mode == "grid"
-	if account_panel.active(): return false
+	if account_panel.active(): return account_panel.view == "hidden115" and view_mode == "grid"
 	if section == Section.CLOUD and not cloud_accounts.mode.is_empty(): return false
 	if section == Section.MEDIA_SERVER: return server_browser.grid()
 	if section == Section.LOCAL and local_library.page(): return false
@@ -1493,10 +1505,14 @@ func load_view_mode(value: Variant) -> void:
 	view_mode = Presentation.mode(value)
 
 func capture_position() -> Dictionary:
+	if account_panel.view.begins_with("hidden"): return {}
 	return Presentation.anchor(rows, scroll, _cols())
 
 func set_view_mode(value: String) -> void:
 	value = Presentation.mode(value)
+	if account_panel.view == "hidden115":
+		# Never capture a private file as a scroll anchor or persist a directory.
+		view_mode = value; scroll = 0.0; refresh(); return
 	if value == view_mode or (not compact and not browser_content()): return
 	var keep_current_visible := _current_file_visible()
 	var anchor := capture_position()
@@ -1549,7 +1565,7 @@ func _lines() -> int:
 	if subtitle_filter.active(): return 6
 	if cloud_search.active: return 2 if _grid() else 5
 	if controls_page.active(): return 6
-	if account_panel.active(): return VISIBLE_ROWS
+	if account_panel.active(): return GRID_LINES if _grid() else VISIBLE_ROWS
 	if section == Section.MEDIA_SERVER: return server_browser.visible_lines()
 	return GRID_LINES if _grid() else VISIBLE_ROWS
 
@@ -1559,7 +1575,7 @@ func _pitch() -> float:
 	if archives.browsing: return GRID_PITCH.y if _grid() else ROW_PITCH
 	if compact: return GRID_PITCH.y if _grid() else ROW_PITCH
 	if controls_page.active(): return 0.10
-	if account_panel.active(): return ROW_PITCH
+	if account_panel.active(): return GRID_PITCH.y if _grid() else ROW_PITCH
 	if section == Section.MEDIA_SERVER: return server_browser.pitch()
 	return GRID_PITCH.y if _grid() else ROW_PITCH
 
@@ -1612,8 +1628,10 @@ func _media_filter_scope() -> String:
 	return str(section)
 
 func _mobi_comic(row: Dictionary) -> bool:
-	if media_filter != 2 or not _file_browsing_plain() or archives.browsing: return false
-	if section not in [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD]: return false
+	if not _file_browsing_plain() or archives.browsing: return false
+	if section == Section.RECENT:
+		if media_filter not in [0,2] or row.get("reading",{}).get("mode") not in ["single","magazine"]: return false
+	elif media_filter != 2 or section not in [Section.LOCAL, Section.SMB, Section.DLNA, Section.CLOUD]: return false
 	if row.get("folder",false) or row.get("kind","") == "folder" or not row.has("uri"): return false
 	return str(row.get("title","")).get_extension().to_lower() == "mobi" or preload("res://scripts/media_uri.gd").filename(str(row.uri)).get_extension().to_lower() == "mobi"
 
@@ -1630,7 +1648,7 @@ func _visible_media_row(row: Dictionary) -> bool:
 	if section in [Section.SETTINGS, Section.MEDIA_SERVER]: return true
 	match media_filter:
 		1: return kind == "video"
-		2: return kind in ["image", "pdf"] or (kind == "archive" and not image_picker_mode) or _mobi_comic(row)
+		2: return kind in ["image", "pdf"] or (kind == "archive" and not image_picker_mode) or _mobi_comic(row) or (kind == "book" and preload("res://scripts/pdf_pages.gd").named(str(row.uri),str(row.title)))
 		BOOK_FILTER: return kind in ["book", "pdf"]
 		MUSIC_FILTER: return kind == "audio"
 		MODEL_FILTER: return kind == "scene"
@@ -1643,7 +1661,10 @@ func _sync_media_filter() -> void:
 	elif not _media_filter_location.is_empty() and _media_filter_location!=_media_filter_scope(): media_filter=0
 	if media_filter == FOLDER_FILTER and not _favorite_folder_filter(): media_filter = 0
 	if media_filter == MUSIC_FILTER and not directory_music.directory() and not _favorite_folder_filter(): media_filter = 0
-	if media_filter == MODEL_FILTER and not (directory_music.directory() or experience_open()): media_filter = 0
+	if media_filter == MODEL_FILTER and not _model_filter_available(): media_filter = 0
+
+func _model_filter_available() -> bool:
+	return directory_music.directory() or experience_open() or (section == Section.RECENT and collections.home_tab == 0 and not archives.browsing)
 
 func _favorite_folder_filter() -> bool:
 	return not archives.browsing and section == Section.RECENT and collections.home_tab == 1
@@ -1812,6 +1833,7 @@ func _footer_status() -> String:
 
 func _clear_history_tip() -> String:
 	var tip := I18n.t(["Clear history", "Clear video history", "Clear image history"][media_filter if media_filter in [1, 2] else 0])
+	if media_filter == MODEL_FILTER: return tip + " · " + I18n.t("3D model")
 	return tip + " · " + I18n.t("Books") if media_filter == BOOK_FILTER else tip
 
 func checkpoint_browse() -> void:
@@ -1847,7 +1869,7 @@ func _saved_cloud_position() -> Dictionary:
 	if saved.is_empty(): return {}
 	if saved.get("offsets") is Array: return saved
 	# Persist an offset hint, not a provider cursor chain. Only offset-based APIs can reuse it.
-	if cloud_pagination.provider() not in ["115_open", "baidu", "webdav"]:
+	if cloud_pagination.provider() not in ["115_open", "115_client", "baidu", "webdav"]:
 		if int(saved.get("page", 0)) > 0:
 			saved.expired_page = true; saved.position = {}; saved.scroll = 0.0
 		saved.page = 0; saved.offset = 0
@@ -1863,7 +1885,6 @@ func _save_folder_position(opened_folder: Dictionary = {}) -> void:
 	if cloud_search.active or subtitle_filter.active() or account_panel.active() or not _editor.is_empty(): return
 	if cloud_pagination.opened or cloud_error.opened or collections.active() or archives.opened or not file_actions.modal.is_empty(): return
 	if section == Section.CLOUD and not cloud_pagination.batch.is_empty(): return
-	if browse_memory.locked(): return
 	var anchor := capture_position() if opened_folder.is_empty() else Presentation.folder_anchor(rows, scroll, _cols(), opened_folder)
 	if not _browse_scope().is_empty():
 		if not opened_folder.is_empty(): _browse_focus = {"scope": _browse_scope(), "scroll": scroll, "anchor": anchor}
@@ -2090,6 +2111,9 @@ func _update_recent_pager() -> bool:
 
 func refresh() -> void:
 	if release_notes.opened: _draw(); return
+	if visible and cloud_accounts.can_resume_hidden():
+		cloud_accounts.open_hidden()
+		return
 	subtitle_filter.prepare()
 	if section == Section.WEB and not Distribution.web_browser_enabled():
 		web_browser.close()
@@ -2288,6 +2312,8 @@ func _on_media_list(id: int, payload: String) -> void:
 		if event is Dictionary and event.get("source") == "medialib" and event.get("server_id") == server_browser.local.SERVER:
 			server_browser.local.event(event); local_library.event(event); return
 		if event is Dictionary and event.get("source") == "medialib" and event.get("state") == "accounts_changed":
+			reading_covers.cancel(platform)
+			if _playback_context.has("shelf"): _playback_context.clear()
 			collections.source_accounts.erase("server")
 			server_browser.setup = false
 			server_browser.forget_section()
@@ -2301,7 +2327,7 @@ func _on_media_list(id: int, payload: String) -> void:
 			return
 	if cloud_pagination.receive(id, payload): return
 	if local_library.receive(id, payload): return
-	if server_browser.receive(id, payload): return
+	if reading_covers.receive(id, payload) or server_browser.receive(id, payload): return
 	if not _pending.has(id):
 		return
 	var kind: String = _pending[id]
@@ -2440,7 +2466,7 @@ func _on_media_list(id: int, payload: String) -> void:
 				cloud_pagination.page_received(result)
 				_reset_navigation()
 				scroll = _cloud_requested_scroll
-				_position_to_restore = {} if browse_memory.locked() else _cloud_requested_position.duplicate(true)
+				_position_to_restore = _cloud_requested_position.duplicate(true)
 			"local":
 				if str(result.get("path", "")) == _local_path():
 					# An old USB session's folder now lives under the current session; later actions use that.
@@ -2963,6 +2989,8 @@ func _cancel_cloud() -> void:
 func _load_cloud(reset: bool = true, force: bool = false, page: int = 0, restoring: bool = false) -> void:
 	_subtitle_cloud_listing = {}
 	_cancel_cloud()
+	# Skip the ordinary list/search cache while the dedicated browser owns this mount.
+	if account_panel.view.begins_with("hidden") or cloud_accounts.can_resume_hidden(): return
 	if reset: _cloud_location = _cloud_path()
 	if not restoring: _browse_cloud_restore = {}
 	if cloud_pagination.before_load(reset, force):
@@ -2987,7 +3015,7 @@ func _load_cloud(reset: bool = true, force: bool = false, page: int = 0, restori
 		_cloud_total = -1
 		_cloud_requested_scroll = float(saved_page.get("scroll", 0.0))
 		_cloud_requested_position = saved_page.get("position", {}).duplicate(true)
-		if not _cloud_requested_position.is_empty() and cloud_pagination.provider() in ["115_open", "baidu", "webdav"]:
+		if not _cloud_requested_position.is_empty() and cloud_pagination.provider() in ["115_open", "115_client", "baidu", "webdav"]:
 			_browse_cloud_restore = {"anchor": _cloud_requested_position.duplicate(true), "origin": page, "tried": [page], "fallback": {}, "scope": _browse_scope(), "revision": browse_memory.revision, "started": Time.get_ticks_msec()}
 	else:
 		_cloud_requested_scroll = scroll if page == _cloud_page else 0.0
@@ -3015,14 +3043,14 @@ func _load_cloud(reset: bool = true, force: bool = false, page: int = 0, restori
 ## Offset hints are verified against identity. Probe at most two pages in either direction.
 func _continue_browse_restore(result: Dictionary) -> Dictionary:
 	var resume := _browse_cloud_restore
-	if resume.scope != _browse_scope() or resume.revision != browse_memory.revision or browse_memory.locked():
+	if resume.scope != _browse_scope() or resume.revision != browse_memory.revision:
 		_browse_cloud_restore = {}; _cloud_requested_position = {}; return result
 	if result.get("state") == "ready":
 		var candidates: Array = result.get("entries", []).map(func(entry): return _entry_row(entry))
 		if Presentation.anchor_index(candidates, resume.anchor) >= 0:
 			_browse_cloud_restore = {}; return result
 		if resume.fallback.is_empty(): resume.fallback = result.duplicate(true); resume.fallback_page = _cloud_requested_page
-	elif result.get("error_reason", "") != "cloud_page_expired" and not (cloud_pagination.provider() == "115_open" and str(result.get("error_detail", "")).contains("invalid directory page response")):
+	elif result.get("error_reason", "") != "cloud_page_expired" and not (cloud_pagination.provider() in ["115_open", "115_client"] and str(result.get("error_detail", "")).contains("invalid directory page response")):
 		_browse_cloud_restore = {}; return result # Authentication/network failures are not missing anchors.
 	var total := int(result.get("total", -1))
 	var next := -1
@@ -3115,6 +3143,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 			"delete_uri": str(entry.get("delete_uri", "")), "can_delete": bool(entry.get("can_delete", false)), "delete_reason": str(entry.get("delete_reason", "File deletion unavailable for this source"))}
 		if section == Section.CLOUD and _cloud_stack.is_empty() and not cloud_search.active:
 			folder_row.icon = Icons.provider(str(entry.get("provider", "")))
+			cloud_accounts.describe_login(folder_row, str(entry.get("provider", "")))
 			if folder_row.icon == "provider_quark": folder_row.hover_tip = AccountPanel.QUARK_SPEED_NOTICE
 		for field in ["size", "modified", "cloud_id", "delete_effect", "child_count", "type", "can_rename"]:
 			if entry.has(field): folder_row[field] = entry[field]
@@ -3286,6 +3315,7 @@ func _enter_tree() -> void:
 	thumbnail_prefetch.attach()
 
 func _exit_tree() -> void:
+	reading_covers.cancel(platform,true)
 	server_browser.artwork.clear()
 	thumbnail_prefetch.close()
 	_folder_covers.finish()
@@ -3337,6 +3367,9 @@ func _clear_storage_cache(category: String) -> void:
 ## Video state changes arrive several times a second: redraw only when the Alpha profiles
 ## (current, compiling, cold) shown on the Alpha tab change.
 func _activate(target: int) -> void:
+	if target >= PcSetup.BASE and target < PcSetup.BASE + 1000:
+		if pc_setup: pc_setup._activate(target - PcSetup.BASE)
+		return
 	if local_library.action(target): return
 	if directory_music.action(target): return
 	if path_menu.action(target): return
@@ -3397,7 +3430,7 @@ func _activate(target: int) -> void:
 	if section == Section.CLOUD and cloud_accounts.action(target): return
 	if section == Section.MEDIA_SERVER and server_browser.action(target): return
 	if section == Section.TOOLBOX and target >= ToolCards.BASE and target < ToolCards.BASE + ToolCards.ITEMS.size():
-		if translation_settings.opened: pass
+		if pc_setup or translation_settings.opened: return
 		elif ToolCards.ITEMS[target - ToolCards.BASE].kind == "translation":
 			if not archives.browsing: translation_settings.open()
 			return
@@ -3417,6 +3450,7 @@ func _activate(target: int) -> void:
 	elif target >= NAV_BASE and target < NAV_BASE + NAV.size():
 		if target == NAV_BASE + Section.WEB and not Distribution.web_browser_enabled(): return
 		if target == NAV_BASE + Section.TOOLBOX and (compact or not _file_browsing_plain()): return
+		if pc_setup: pc_setup.leave_setup()
 		network_settings.leave()
 		translation_settings.leave()
 		_end_editor_input()
@@ -3506,8 +3540,8 @@ func _activate(target: int) -> void:
 	elif target == TAKEOVER_USB:
 		_takeover_usb()
 	elif target == CLEAR_HISTORY:
-		# A video/image filter narrows the clear to what it lists; folder positions stay.
-		if media_filter in [1, 2, BOOK_FILTER]: collections._remove_rows(_filtered_history())
+		# A media filter narrows the clear to what it lists; folder positions stay.
+		if media_filter in [1, 2, BOOK_FILTER, MODEL_FILTER]: collections._remove_rows(_filtered_history())
 		else: collections._remove_rows(catalog.list_recent(), true)
 	elif target >= CRUMB_BASE and target < CRUMB_BASE + 10:
 		_go_to(target - CRUMB_BASE)
@@ -3515,7 +3549,7 @@ func _activate(target: int) -> void:
 		_open_sibling(-1 if target == SIBLING_PREVIOUS else 1)
 	elif target >= FILTER_BASE and target <= FILTER_BASE + LAST_FILTER:
 		if image_picker_mode or voice_picker_mode: return
-		if target == FILTER_BASE + MODEL_FILTER and not (directory_music.directory() or experience_open()): return
+		if target == FILTER_BASE + MODEL_FILTER and not _model_filter_available(): return
 		if target == FILTER_BASE + FOLDER_FILTER and not _favorite_folder_filter(): return
 		if target == FILTER_BASE + BOOK_FILTER and not directory_music.directory() and not preload("res://scripts/book_reader.gd").offered(): return
 		_change_media_filter(target - FILTER_BASE)
@@ -3535,12 +3569,18 @@ func _choose(row: Dictionary) -> void:
 	if section == Section.SETTINGS and tab == NETWORK_TAB and network_settings.activate(row): return
 	if section == Section.TOOLBOX and translation_settings.activate(row): return
 	if row.get("archive_password_book", false): archives.manage(); return
+	if section == Section.RECENT and row.get("kind") == "scene" and _file_browsing_plain():
+		recent_model_chosen.emit(row)
+		return
 	if _mobi_comic(row):
 		_save_folder_position(row)
 		archives.open(row, true)
 		return
 	var pdf_file := preload("res://scripts/pdf_pages.gd").named(str(row.get("uri", "")), str(row.get("title", "")))
-	var book_pdf: bool = pdf_file and _file_browsing_plain() and (media_filter == BOOK_FILTER or (media_filter != 2 and row.get("kind", "") == "book"))
+	var book_pdf: bool = pdf_file and _file_browsing_plain() and (media_filter == BOOK_FILTER or (media_filter != 2 and row.get("reading",{}).get("mode","book" if row.get("kind") == "book" else "") == "book"))
+	if pdf_file and section == Section.RECENT and media_filter == 2 and row.get("reading",{}).get("mode") == "book":
+		row = row.duplicate(true)
+		row.reading.mode = "single"
 	if not book_pdf and (not image_picker_mode or pdf_file) and not voice_picker_mode and not audio_import_mode and not subtitle_picker_mode and not row.get("folder", false) and row.get("kind", "") != "folder" and row.has("uri") and (row.get("kind", "") in ["archive", "pdf"] or archives.named(str(row.uri), str(row.get("title", "")))):
 		_save_folder_position(row); archives.open(row); return
 	_browse_return_restore = false
@@ -3782,6 +3822,7 @@ func navigate_back() -> bool:
 		directory_music.cancel_selection(); refresh_file_selection(); return true
 	if path_menu.present and path_menu.open: path_menu.close(); return true
 	if release_notes.opened: release_notes.close(self); return true
+	if pc_setup: pc_setup._back(); return true
 	if translation_settings.opened and section == Section.TOOLBOX and not archives.browsing:
 		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
 		return translation_settings.back()
@@ -3869,6 +3910,7 @@ func _retire_directory_reads() -> void:
 		if _pending[id] in reads: _pending.erase(id)
 
 func _go_back() -> void:
+	if pc_setup: pc_setup._back(); return
 	if archives.browsing: archives.back(); return
 	if section == Section.TOOLBOX and translation_settings.back(): return
 	if cloud_pagination.opened:
@@ -4247,6 +4289,9 @@ func _is_current_row(row: Dictionary) -> bool:
 func _draw_compact() -> void:
 	_set_backdrop(COMPACT_SIZE)
 	_block_rays(_backdrop, COMPACT_SIZE)
+	if account_panel.view in ["hidden115", "hidden_lock"]:
+		account_panel.draw_compact_hidden()
+		return
 	var crumbs := _crumbs()
 	var path_controls := path_menu.available(crumbs)
 	_button(BACK, "", Vector2(-0.51, 0.36), Vector2(0.075, 0.065), not crumbs.is_empty() or section == Section.MEDIA_SERVER or (cloud_search.active and not archives.browsing), "up")
@@ -4344,6 +4389,9 @@ func _draw_compact_rows() -> void:
 			var first_y := (0.105 if subtitle_filter.active() else 0.265) - height * 0.5
 			var center := Vector2(-0.34 + (k % 3) * 0.34, first_y - (k / 3) * _pitch())
 			_tile(ROW_BASE + k, row, center)
+			if row.has("hidden_action"):
+				if row.get("hidden_item", false): _icon("hidden_item", Vector3(0.097, 0.093, 0.008), 0.059, ACCENT, _buttons.back().node)
+				continue
 			if not archives.browsing: collections.decorate_row(k, row, center, true, _list)
 		else:
 			var centre := Vector2(0, (0.055 if subtitle_filter.active() else 0.215) - k * _pitch())
@@ -4362,6 +4410,15 @@ func _draw_compact_rows() -> void:
 			set_label_size(name, 20)
 			if name.text != str(row.title): _tips[ROW_BASE + k] = str(row.title)
 			_icon(str(row.get("icon", "video")), Vector3(-0.405 if managing else -0.46, 0, 0.005), 0.04, FOLDER if row.has("container") else MUTED, node)
+			if row.has("hidden_action"):
+				name.position.y = 0
+				if row.get("hidden_item", false):
+					name.text = _fit_title(str(row.title), "", 0.77, 20)
+					_icon("hidden_item", Vector3(0.44, 0, 0.007), 0.056, ACCENT, node)
+				continue
+			if row.has("login_provider"):
+				cloud_accounts.draw_login(row, button, false)
+				continue
 			var detail := _label(_fit_title(str(Presentation.info(row, catalog, section == Section.RECENT).subtitle), "", 0.72 if managing else 0.83, 15), Vector3(-0.345 if managing else -0.40, -0.025, 0.004), 15, node)
 			detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; detail.modulate = MUTED
 			directory_music.decorate(button, row)
@@ -4508,7 +4565,8 @@ func _draw() -> void:
 		_draw_editor()
 		return
 	if section == Section.TOOLBOX and not archives.browsing and not translation_settings.opened:
-		ToolCards.draw(self)
+		if pc_setup: PcSetup.new().draw(self, pc_setup)
+		else: ToolCards.draw(self)
 		_draw_storage_stop(Vector2(0.80, 0.46))
 		_update_highlights()
 		return
@@ -4609,7 +4667,7 @@ func _draw() -> void:
 	_decoration(Vector2(1.28, 0.002), Vector2(0.19, 0.405), UiTheme.color("divider"))
 	_cloud_loading_label = null
 	if section == Section.CLOUD and not archives.browsing and not cloud_search.active and cloud_accounts.mode.is_empty():
-		_cloud_loading_label = _label(I18n.t("Loading…"), Vector3(0.13, 0.444, 0.004), 17)
+		_cloud_loading_label = _label(I18n.t("Loading…"), Vector3(-0.43 if cloud_accounts.has_hidden_switch() else 0.13, 0.444, 0.004), 17)
 		_cloud_loading_label.modulate = ACCENT; _cloud_loading_label.visible = _cloud_loading_in_header()
 	subtitle_filter.draw()
 	_draw_rows()
@@ -4669,7 +4727,7 @@ func _draw() -> void:
 		# Folders list their songs; the favourites keep songs too.
 		if directory_music.directory() or _favorite_folder_filter(): filters.insert(filters.find(BOOK_FILTER), MUSIC_FILTER)
 		if not directory_music.directory() and not preload("res://scripts/book_reader.gd").offered(): filters.erase(BOOK_FILTER)
-		if directory_music.directory() or experience_open(): filters.append(MODEL_FILTER)
+		if _model_filter_available(): filters.append(MODEL_FILTER)
 		# File types are icons with tooltips (a row of captions ran long in every language); All keeps its word.
 		for position in filters.size():
 			var i: int = filters[position]
@@ -4702,7 +4760,7 @@ func _draw() -> void:
 func _align_folder_tools() -> void:
 	if not browser_content() or (section == Section.RECENT and not archives.browsing): return
 	var tools: Array[Dictionary] = []
-	for target in [local_library.SERVER_MODE, DirectoryMusic.MULTI, Collections.FAVORITE_FOLDER, FileActions.Move.DELETED, FileActions.SORT, FileActions.EDIT_MODE, EJECT_STORAGE, USB_STORAGE, ALL_FILES, local_library.SETTINGS_BUTTON, CloudSearch.OPEN, SubtitleFilter.OPEN, EDIT, REFRESH, VIEW_LIST, VIEW_GRID]:
+	for target in [local_library.SERVER_MODE, DirectoryMusic.MULTI, Collections.FAVORITE_FOLDER, FileActions.Move.DELETED, FileActions.SORT, FileActions.EDIT_MODE, EJECT_STORAGE, USB_STORAGE, ALL_FILES, local_library.SETTINGS_BUTTON, CloudSearch.OPEN, SubtitleFilter.OPEN, EDIT, REFRESH, CloudAccountActions.HIDDEN_MODE, VIEW_LIST, VIEW_GRID]:
 		for button in _buttons:
 			if button.target == target and is_equal_approx(button.rect.get_center().y, 0.445): tools.append(button)
 	var right := 0.845
@@ -4844,6 +4902,9 @@ func _draw_row(i: int) -> void:
 		else:
 			var center := Vector2(-0.36 + (place % COLS) * GRID_PITCH.x, (0.22 if subtitle_filter.active() else 0.095 if (cloud_search.active and not archives.browsing) else GRID_TOP) - TILE_SIZE.y * 0.5 - (place / COLS) * GRID_PITCH.y)
 			_tile(ROW_BASE + k, row, center)
+			if row.has("hidden_action"):
+				if row.get("hidden_item", false): _icon("hidden_item", Vector3(0.097, 0.093, 0.008), 0.059, ACCENT, _buttons.back().node)
+				return
 			if background_picker_mode or film_picker_mode: _decorate_audio_selection(row)
 			if not archives.browsing: collections.decorate_row(k, row, center, true, _list)
 	else:
@@ -4865,8 +4926,15 @@ func _draw_row(i: int) -> void:
 			_setting_field(row, Vector2(0.17, row_top - k * _pitch()), ROW_BASE + k)
 			return
 		var editing: bool = (row.get("web_video", "") == "edit" and system_text_input.active("web_video")) or row.get("proxy_editing", false)
-		_row_button(ROW_BASE + k, str(row.title), "" if row.get("about_info", false) else str(row.get("detail", "")), str(row.get("icon", "video")),
+		_row_button(ROW_BASE + k, str(row.title), "" if row.get("about_info", false) or row.has("login_provider") else str(row.get("detail", "")), str(row.get("icon", "video")),
 			Vector2(0.17, row_top - k * _pitch()), bool(row.get("selected", false) or row.get("experience_guide", false)), section == Section.WEB or row.has("proxy_field"), editing)
+		if row.has("login_provider"): cloud_accounts.draw_login(row, _buttons.back(), false)
+		if row.has("hidden_action") and row.get("icon") == "folder":
+			var folder_icon: MeshInstance3D = _buttons.back().node.get_child(1)
+			folder_icon.material_override.albedo_color = FOLDER
+			_icon("next", Vector3(0.565, 0, 0.005), 0.032, MUTED, _buttons.back().node)
+		if row.get("hidden_item", false):
+			_icon("hidden_item", Vector3(0.49, 0, 0.007), 0.056, ACCENT, _buttons.back().node)
 		local_library.decorate_row(row, _buttons.back())
 		if row.has("tip"): _tips[ROW_BASE + k] = I18n.t(str(row.tip))
 		if not bool(row.get("enabled", true)):
@@ -5534,7 +5602,7 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 	name.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	name.width = (TILE_SIZE.x - 0.03) / name.pixel_size
 	var folder_art := row.has("folder_thumb_scope")
-	var picture := icon in ["video", "image"] or folder_art or row.has("experience_thumbnail")
+	var picture := icon in ["video", "image"] or folder_art or row.has("experience_thumbnail") or row.has("reading_card") or row.has("model_id")
 	# A picture card gives the name a left edge to line up with. A bare glyph (servers, drives,
 	# accounts, plain folders) has no card, so its name stays centred under it.
 	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if picture else HORIZONTAL_ALIGNMENT_CENTER
@@ -5549,7 +5617,7 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 		_set_thumbnail(area, shown)
 		if shown and section == Section.MEDIA_SERVER and row.has("scene") and not archives.browsing:
 			button["artwork"] = server_browser.artwork.binding(server_browser.cover_node(row), area, shown)
-	var glyph := _icon(icon, Vector3(0, 0.04, 0.005), 0.081 if picture and not folder_art else 0.125 if folder_art else 0.1, FOLDER if folder_art else MUTED if picture else UiTheme.color("text"), node)
+	var glyph := _reading_jacket(row,node) if row.has("reading_card") and not shown else _icon(icon, Vector3(0, 0.04, 0.005), 0.081 if picture and not folder_art else 0.125 if folder_art else 0.1, FOLDER if folder_art else MUTED if picture else UiTheme.color("text"), node)
 	glyph.material_override.render_priority = 13
 	glyph.visible = shown == null
 	directory_music.decorate(button, row)
@@ -5562,6 +5630,10 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 	if file_actions.editing and file_actions.selectable(row):
 		var marker := _icon("check" if file_actions.is_selected(row) else "circle", Vector3(-0.115, 0.095, 0.009), 0.035, ACCENT, node)
 		marker.material_override.render_priority = 14
+	if row.has("login_provider"):
+		glyph.position.y = 0.068
+		cloud_accounts.draw_login(row, button, true)
+		return
 	var detail := str(row.get("detail", ""))
 	if browser_content():
 		var info := Presentation.info(row, catalog, section == Section.RECENT)
@@ -5580,6 +5652,20 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 			backing.material_override.set_shader_parameter("corner_radius", 0.008)
 			backing.material_override.set_shader_parameter("keep_opacity", true)
 			node.add_child(backing)
+
+## A text book or a missing cover still has a recognisable spine. Never sample a text page.
+func _reading_jacket(row: Dictionary, parent: Node3D) -> MeshInstance3D:
+	var jacket := _quad(Vector2(0.104,0.15),Vector3(0,0.04,0.005),Color.from_hsv(float(str(row.title).hash()%360)/360.0,0.48,0.43),13)
+	parent.add_child(jacket)
+	jacket.add_child(_quad(Vector2(0.005,0.143),Vector3(-0.043,0,0.001),Color(1,1,1,0.35),14))
+	var lines: Array[String] = server_browser.wrapped_lines(str(row.title).get_basename(),0.078,13)
+	var name := _label("\n".join(lines.slice(0,3)),Vector3(0.005,0.013,0.002),13,jacket)
+	name.modulate = Color.WHITE; name.render_priority = 15
+	var format := str(row.uri).get_extension().to_upper()
+	if format == "PAGES": format = "Komga"
+	var tag := _label(format.left(6),Vector3(0.005,-0.053,0.002),11,jacket)
+	tag.modulate = Color(1,1,1,0.85); tag.render_priority = 15
+	return jacket
 
 ## Keep one material as pictures load and clear so the cinema overlay can restore its shader.
 const THUMBNAIL := preload("res://shaders/menu_thumbnail.gdshader")
@@ -5689,6 +5775,10 @@ func _thumbnail_matches(row: Dictionary, digest: String) -> bool:
 	return false
 
 func _picture(row: Dictionary, permit_request: bool = true) -> Texture2D:
+	if row.has("reading_card"):
+		var cover_texture := Thumbnails.texture(str(row.uri))
+		if permit_request and not cover_texture: reading_covers.request(row)
+		return cover_texture
 	if row.has("experience_thumbnail"): return experience.thumbnail(row.experience_thumbnail)
 	if row.has("folder_thumb_scope"):
 		var declared := Thumbnails.texture(str(row.get("folder_cover_key", "")))
@@ -5738,16 +5828,16 @@ func _fetch_cover(url: String) -> void:
 		request.queue_free()
 
 func _cancel_covers() -> void:
+	reading_covers.cancel(platform)
 	_folder_covers.cancel()
 	for request in _covers.values():
 		request.cancel_request()
 		request.queue_free()
 	_covers.clear()
 
-## Recent entries of the kinds the active video/image filter lists, on every page.
+## Recent entries of the kinds the active filter lists, on every page.
 func _filtered_history() -> Array:
-	var kinds := ["image", "archive", "pdf"] if media_filter == 2 else ["book", "pdf"] if media_filter == BOOK_FILTER else ["video"]
-	return collections.home_rows().filter(func(row): return row.has("uri") and row.get("kind", "video") in kinds)
+	return collections.home_rows().filter(func(row): return row.has("uri") and _visible_media_row(row))
 
 func _recent_page_count() -> int:
 	return maxi(1, ceili(float(_recent_count) / RECENT_PAGE_SIZE))

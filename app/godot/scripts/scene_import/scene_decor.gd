@@ -387,7 +387,7 @@ func can_place_after_viewer() -> bool:
 	return not _key(false).is_empty()
 
 func set_decorating(on: bool) -> void:
-	on = on and available() and (not app.has_method("room_scene_allows") or app.room_scene_allows())
+	on = on and available() and not app.get("photo_active") and (not app.has_method("room_scene_allows") or app.room_scene_allows())
 	if on == decorating: return
 	decorating = on
 	props.active = on
@@ -662,11 +662,15 @@ func thumbnail(id: String) -> Texture2D:
 	return _thumbnails[id]
 
 ## A model opened in the model viewer gets its card's picture the same way.
-func photograph(item: Dictionary) -> void:
-	_picture(item)
+func photograph(item: Dictionary, ready_picture: Callable = Callable()) -> void:
+	var path: String = library.thumbnail_path(str(item.id))
+	if FileAccess.file_exists(path):
+		if ready_picture.is_valid(): ready_picture.call(Image.load_from_file(path))
+		return
+	_picture(item, ready_picture)
 
 ## Photographs a thing for its card the first time it is out.
-func _picture(item: Dictionary) -> void:
+func _picture(item: Dictionary, ready_picture: Callable = Callable()) -> void:
 	var id := str(item.id)
 	if id.is_empty() or FileAccess.file_exists(library.thumbnail_path(id)): return
 	var image: Image
@@ -732,6 +736,7 @@ func _picture(item: Dictionary) -> void:
 	if image.save_jpg(library.thumbnail_path(id), 0.85) != OK: return
 	_thumbnails.erase(id)
 	_shots += 1
+	if ready_picture.is_valid(): ready_picture.call(image)
 
 ## How to use the hands, shown for a while after decorating starts.
 func caption() -> Array:

@@ -78,9 +78,9 @@ func _check_history_independence(directory: String) -> void:
 	viewer.mode_memory.entries[Memory.key_for(a)] = {"mode":{"geometry":0},"updated":1}
 	viewer.whisper_memory.entries[Memory.key_for(a)] = {"whisper":{"level":2},"updated":1}
 	main.video = viewer; main.photo = photo; main.favorites = store
-	main._migrate_protected_favorites()
+	main._import_legacy_history()
 	check(reloaded.resume_position(a) == 2222 and not reloaded.entries.is_empty() and store.private_lookup(a, "recent").is_empty(), "Main's favorite migration never drains independent recent banks")
-	check(viewer.whisper_memory.entries.is_empty() and store.private_lookup(a, viewer.whisper_memory.directory.get_file() + "/whisper") == {"level":2}, "Whisper preference migrates into the protected favorite vault")
+	check(viewer.whisper_memory.lookup(a).get("boost") == 50 and store.private_lookup(a, viewer.whisper_memory.directory.get_file() + "/whisper").is_empty(), "A favorite does not take ownership of the audio preference")
 	main.free(); viewer.free(); photo.free()
 	store.private_remember(a, "recent", _legacy_recent(a)); store.private_remember(legacy_uri, "recent", _legacy_recent(legacy_uri))
 	var deletions := Recent.new(directory.path_join("deleted-before-unlock")); deletions.opened(a, "Favorite", false); deletions.save()
@@ -243,12 +243,12 @@ func _run() -> void:
 	store.platform = vault; store.protected = true; Privacy.vault = store
 	var private_uri := "file:///private/secret.mp4"
 	check(store.toggle(private_uri, "Private", "video"), "Unlocked protected favorite uses encrypted backend")
-	check(not Privacy.persist_allowed(private_uri), "Protected file cannot enter plaintext storage")
+	check(Privacy.persist_allowed(private_uri) and Privacy.cache_allowed(private_uri), "Playback and cache policy are independent of membership")
 	check(recent.opened(private_uri, "Private", false) and recent.progress(private_uri, 1234, 60000), "Recent playback records favorite media independently")
 	check(recent.entries.has(Memory.key_for(private_uri)) and store.private_lookup(private_uri, "recent").is_empty(), "Recent progress lives in its own banks instead of the favorites vault")
 	store.private_remember(private_uri, "view", {"geometry":0})
 	check(store.remove(private_uri) and not store.contains(private_uri) and recent.lookup(private_uri).position_ms == 1234, "Removing a favorite preserves independent playback history")
-	check(Privacy.protected_uri(private_uri), "Unfavorited encrypted per-file preferences remain protected")
+	check(store.private_lookup(private_uri, "view") == {"geometry":0}, "Unfavoriting does not discard encrypted legacy preferences")
 	store.restore()
 	check(store.remove(private_uri) and store.clear_private_records(false) and not store.restore(), "Privacy clear invalidates undo that could resurrect private history")
 	check(store.restore_favorite({"uri":private_uri,"title":"Private","kind":"video","added":1,"location":{},"private":{"recent":{"uri":private_uri}}}) and store.private_lookup(private_uri, "recent").is_empty(), "Restoring a toggled favorite cannot revive cleared private history")
@@ -257,7 +257,7 @@ func _run() -> void:
 	check(not store.locked, "Default relaxed lock tolerates briefly removing the headset")
 	store.focus_changed(false, 10000); store.tick(10000 + 15 * 60000)
 	check(store.locked and store.entries.is_empty() and vault.is_locked, "Relaxed timeout clears decrypted collection and native key")
-	check(not store.contains(private_uri) and not Privacy.persist_allowed(first), "Locking clears favorite membership and keeps per-file preferences protected")
+	check(not store.contains(private_uri) and Privacy.persist_allowed(first), "Locking hides favorites without blocking per-file settings")
 	store.locked = false; store.lock_level = "manual"; store.focus_changed(false, 0); store.tick(9999999)
 	check(not store.locked, "Manual lock level keeps one unlocked process session")
 	store.away_since = -1; store.lock_level = "balanced"; store.focus_changed(false, 0); store.tick(119999)

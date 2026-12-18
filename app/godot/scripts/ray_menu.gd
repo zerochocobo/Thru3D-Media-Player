@@ -288,7 +288,7 @@ func project_pointer(origin: Vector3, direction: Vector3, plane: Transform3D, mo
 
 func _init() -> void:
 	add_child(app_actions)
-	_tilt_fields.previewed.connect(_tilt_changed)
+	_tilt_fields.previewed.connect(_tilt_previewed)
 	_tilt_fields.changed.connect(_tilt_changed)
 
 func _ready() -> void:
@@ -1150,7 +1150,7 @@ func _draw_view_tilt(right: Vector2, degrees: int) -> void:
 	const WIDTH := .39
 	var title := I18n.t("View tilt")
 	var title_width := text_width(title, TEXT_BODY) + .04
-	_tilt_fields.field(null, {"key": "cinema_tilt", "slider": true, "span": Vector3(0, 90, 1),
+	_tilt_fields.field(null, {"key": "cinema_tilt", "slider": true, "release_only": true, "span": Vector3(0, 90, 1),
 		"value": degrees, "unit": "°", "decimals": 0, "value_width": .09, "reset_value": 0},
 		right - Vector2(WIDTH * .5, 0), WIDTH, FOOTER_DIAMETER)
 	var slider: Dictionary = _tilt_fields.sliders[VIEW_TILT]
@@ -1160,12 +1160,14 @@ func _draw_view_tilt(right: Vector2, degrees: int) -> void:
 	slider.node.add_child(plate)
 	_label(title, Vector3(slider.left - .015 - title_width * .5, 0, .004), TEXT_BODY, slider.node)
 
+func _tilt_previewed(_key: String, _value: Variant) -> void:
+	var slider: Dictionary = _tilt_fields.sliders[VIEW_TILT]
+	_repainted([slider.node, slider.reset.node])
+
 func _tilt_changed(_key: String, value: Variant) -> void:
 	var previous: Variant = _footer_state.get("cinema_tilt")
 	if previous == null or previous == int(value) or not _tilt_fields.sliders.has(VIEW_TILT): return
 	_footer_state.cinema_tilt = int(value)
-	var slider: Dictionary = _tilt_fields.sliders[VIEW_TILT]
-	_repainted([slider.node, slider.reset.node])
 	cinema_tilt_requested.emit(int(value))
 
 func _footer_button(target: int, icon: String, centre: Vector2, active: bool, enabled: bool, tip: String) -> void:

@@ -38,6 +38,11 @@ func _render() -> void:
 	for i in 4: Service.count("Ollama · qwen3.5:4b", 0, 0, "thinking", 660, 1180, true)
 	Service.record({"use": "live", "service": Service.label(), "chain": Service.label(), "lines": 8, "ms": 812, "context": 6, "pairs": [{"source": "おはようございます", "text": "早上好"}, {"source": "今日はいい天気ですね", "text": "今天天气真好"}]})
 	Service.record({"use": "film", "service": "Bing", "chain": Service.label(), "lines": 8, "ms": 1320, "result": "thinking", "pairs": [{"source": "原文", "text": "译文"}]})
+	# A small local model on whole-film batches: one answered in part, one not in JSON at all.
+	Service.record({"use": "film", "service": "Ollama · qwen3.5:4b", "chain": "Ollama · qwen3.5:4b", "lines": 21, "ms": 3870, "result": "partial", "problem": "missing", "missing": 3, "context": 12,
+		"reply": "{\"lines\":[{\"id\":1,\"text\":\"你来了\"}]}", "pairs": [{"source": "来たのか", "text": "你来了"}]})
+	Service.record({"use": "film", "service": "", "chain": "Ollama · qwen3.5:4b", "lines": 12, "ms": 4120, "result": "format", "problem": "not_json", "context": 12,
+		"reply": "好的，以下是翻译：\n{\"lines\":[{\"id\":1,\"text\":\"他说\"走吧\"\"},\n{\"id\":2,\"text\":\"嗯", "pairs": [{"source": "行こうって言った", "text": ""}, {"source": "うん", "text": ""}]})
 	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX)
 	var errors := 0
 	var state := {"subtitle_task_mode": "translated", "listening_target": "zh-Hans", "listening_source": "ja",
@@ -56,7 +61,7 @@ func _render() -> void:
 		menu.translation_settings.open()
 		var form: RefCounted = menu.translation_settings.form
 		form.transport = func(_kind, _url): pass
-		for shot in ["home", "empty", "model", "confirm", "target", "settings", "form", "ollama", "refused", "thinking", "phone", "saved", "options", "log", "file"]:
+		for shot in ["home", "empty", "model", "confirm", "target", "settings", "form", "ollama", "refused", "thinking", "phone", "saved", "options", "log", "logreply", "file"]:
 			if shot == "home": state.subtitle_tasks = filled
 			if shot == "empty": state.subtitle_tasks = {"jobs": [], "adding": 0}
 			if shot == "model": menu._activate(menu.translation_settings.home.MODEL)
@@ -83,7 +88,8 @@ func _render() -> void:
 			if shot == "options": menu._activate(Form.OPTIONS)
 			if shot == "log":
 				menu.navigate_back(); menu._activate(Form.LOG)
-				menu._choose(menu.rows.filter(func(r): return r.get("translation_log") == 1)[0])
+				menu._choose(menu.rows.filter(func(r): return r.get("translation_log") == 0)[0])
+			if shot == "logreply": menu.scroll = 6.0
 			if shot == "file": menu.navigate_back(); menu._activate(Form.IMPORT)
 			menu.refresh()
 			for frame in 3: await RenderingServer.frame_post_draw

@@ -31,7 +31,8 @@ object WebBrowserTextureBridge {
     /** Token of the new producer for [id] (four browser windows and the login surface), or 0. */
     @JvmStatic fun create(id: Int, textureId: Int, width: Int, height: Int): Long {
         val run = render ?: return 0
-        if (id !in 1..5 || textureId <= 0 || width !in 16..4096 || height !in 16..4096 || pages.containsKey(id)) return 0
+        // 8 = PC desktop, 9 = its temporary stereo output. Never alias a browser or login.
+        if ((id !in 1..5 && id !in 8..9) || textureId <= 0 || width !in 16..4096 || height !in 16..4096 || pages.containsKey(id)) return 0
         // No GL here: the consumer first touches the texture when a frame is latched.
         val texture = SurfaceTexture(textureId).apply { setDefaultBufferSize(width, height) }
         val page = Page(tokens.incrementAndGet(), texture, Surface(texture))

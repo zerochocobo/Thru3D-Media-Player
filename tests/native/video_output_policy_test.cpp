@@ -81,10 +81,39 @@ static void check_leading_audio_wait() {
     assert(Wait::extended(120, 130, 120, 15) == 120);
 }
 
+// the search for a resume position keeps seeking a remote file.
+static void check_opening_seek_wait() {
+    quest::OpeningSeekWait seeks;
+    assert(!seeks.searching() && !seeks.searching() && !seeks.searching()); // A resume and an index read.
+    assert(seeks.searching() && seeks.searching());
+    seeks.reset();
+    assert(!seeks.searching());
+    using Wait = quest::LeadingAudioWait;
+    constexpr int limit = quest::OpeningSeekWait::limit_seconds, wait = quest::OpeningSeekWait::wait_seconds;
+    assert(Wait::extended(15, 14, limit, wait) == 29);  // Follows the latest seek...
+    assert(Wait::extended(55, 50, limit, wait) == 60);  // ...but ends a minute after the load.
+}
+
+// a 503 to the opening request is asked again once, unless the headset's own relay said it.
+static void check_busy_server_retry() {
+    quest::BusyServerRetry direct;
+    assert(!direct.take(404, false, "http://192.0.2.8:8200/film.mp4"));
+    assert(!direct.take(503, true, "http://192.0.2.8:8200/film.mp4")); // Already open: not an opening refusal.
+    assert(direct.take(503, false, "http://192.0.2.8:8200/film.mp4"));
+    assert(!direct.take(503, false, "http://192.0.2.8:8200/film.mp4")); // The second refusal is the answer.
+    quest::BusyServerRetry other;
+    for (const char* address : {"http://127.0.0.1:41000/lease/film.mkv", "http://localhost/film.mkv", "http://[::1]:80/film.mkv",
+                                "/storage/emulated/0/film.mkv", "fd://12"})
+        assert(!other.take(503, false, address));
+    assert(other.take(503, false, "https://media.example/film.mkv"));
+}
+
 int main() {
     check_decoder_slots();
     check_forward_keyframe_seek();
     check_leading_audio_wait();
+    check_opening_seek_wait();
+    check_busy_server_retry();
     // A frame just before zero is shown at zero instead of being refused.
     assert(quest::shown_pts_us(-66733) == 0 && quest::shown_pts_us(0) == 0 && quest::shown_pts_us(33367) == 33367);
     assert(quest::shown_position(-0.066733) == 0.0 && quest::shown_position(291.9) == 291.9);

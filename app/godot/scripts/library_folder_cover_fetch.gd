@@ -72,7 +72,7 @@ func tick() -> void:
 
 func _permitted() -> bool:
 	return (menu.visible and not menu.compact and menu.section == menu.Section.DLNA
-		and not menu._dlna_server.is_empty() and not Cache.clearing() and Cache.ready() and not Cache._locked()
+		and not menu._dlna_server.is_empty() and not Cache.clearing() and Cache.ready()
 		and not menu.has_pointer_capture() and absf(menu._fling) <= 0.4 and not menu.file_actions.editing
 		and Time.get_ticks_msec() - menu._stick_ms >= SETTLE_MS
 		and not menu._pending.values().has("dlna_browse"))

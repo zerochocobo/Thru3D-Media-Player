@@ -82,6 +82,8 @@ internal class PdfSheets(file: File, title: String, private val look: BookStyle)
         if (pages > 20000) { close(); error("PDF_PAGE_LIMIT") }
     }
 
+    fun cover() = ReadingCover.pdf(renderer)
+
     /** The printed page as large as it fits on the leaf, drawn in the reader's ink on the reader's paper. */
     override fun render(page: Int, edge: Int): Bitmap {
         val width = (edge * BookPages.WIDTH / BookPages.HEIGHT.toFloat()).roundToInt()

@@ -1,0 +1,175 @@
+package org.vrpassthroughplayer.plugin
+
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** One physical gamepad, local until the user explicitly lends it to this stream.
+ * Window callbacks and the render thread share the same lock, also used before native stop. */
+internal class PcGamepad(
+    private val send: (Int, Int, Int, Int, Int, Int, Int, Int) -> Int =
+        { op, buttons, lt, rt, x, y, rx, ry -> PcNative.gamepad(op,buttons,lt,rt,x,y,rx,ry) }
+) {
+    companion object {
+        const val ABSENT = 0
+        const val LOCAL = 1
+        const val REMOTE = 2
+        const val WAITING = 3
+        const val FAILED = 4
+        private const val BOTH_STICKS = 0xc0
+        private const val RETURN_MS = 1000L
+        private const val LT = 0x10000
+        private const val RT = 0x20000
+
+        fun eligible(external: Boolean, virtual: Boolean, sources: Int): Boolean {
+            fun has(source: Int) = sources and source == source
+            return external && !virtual && (has(InputDevice.SOURCE_GAMEPAD) ||
+                (has(InputDevice.SOURCE_JOYSTICK) && !has(InputDevice.SOURCE_MOUSE)))
+        }
+
+        // The low 16 bits follow the controller flags in Limelight.h.
+        private fun flag(code: Int) = when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> 1
+            KeyEvent.KEYCODE_DPAD_DOWN -> 2
+            KeyEvent.KEYCODE_DPAD_LEFT -> 4
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 8
+            KeyEvent.KEYCODE_BUTTON_START -> 0x10
+            KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BACK -> 0x20
+            KeyEvent.KEYCODE_BUTTON_THUMBL -> 0x40
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> 0x80
+            KeyEvent.KEYCODE_BUTTON_L1 -> 0x100
+            KeyEvent.KEYCODE_BUTTON_R1 -> 0x200
+            KeyEvent.KEYCODE_BUTTON_MODE -> 0x400
+            KeyEvent.KEYCODE_BUTTON_A -> 0x1000
+            KeyEvent.KEYCODE_BUTTON_B -> 0x2000
+            KeyEvent.KEYCODE_BUTTON_X -> 0x4000
+            KeyEvent.KEYCODE_BUTTON_Y -> 0x8000
+            KeyEvent.KEYCODE_BUTTON_L2 -> LT
+            KeyEvent.KEYCODE_BUTTON_R2 -> RT
+            else -> 0
+        }
+        private fun stick(v: Float) = if (v.isFinite()) (v.coerceIn(-1f,1f)*32767).roundToInt() else 0
+        private fun trigger(v: Float) = if (v.isFinite()) (v.coerceIn(0f,1f)*255).roundToInt() else 0
+    }
+
+    private val devices = linkedSetOf<Int>()
+    private var mode = ABSENT
+    private var keys = 0
+    private var hat = 0
+    private var lt = 0
+    private var rt = 0
+    private var x = 0
+    private var y = 0
+    private var rx = 0
+    private var ry = 0
+    private var returnAt = 0L
+
+    // A single Android device may also present as a keyboard or mouse. The
+    // activity must not pass those aliases to the headset's local bindings.
+    @Synchronized fun ownsDevice(id: Int): Boolean =
+        devices.firstOrNull() == id && forwarding()
+
+    @Synchronized fun forwarding(): Boolean = mode == WAITING || mode == REMOTE
+
+    @Synchronized fun device(id: Int, present: Boolean) {
+        if (present) {
+            if (devices.add(id) && devices.size == 1) mode = LOCAL
+        } else {
+            val selected = id == devices.firstOrNull()
+            devices.remove(id)
+            if (selected) reset()
+        }
+    }
+
+    @Synchronized fun reset() {
+        request(false)
+        keys = 0; hat = 0; lt = 0; rt = 0; x = 0; y = 0; rx = 0; ry = 0
+    }
+
+    @Synchronized fun request(remote: Boolean) {
+        if (remote) {
+            if (mode == LOCAL || mode == FAILED) mode = WAITING
+        } else {
+            if (mode == REMOTE) send(0,0,0,0,0,0,0,0)
+            returnAt = 0
+            mode = if (devices.isEmpty()) ABSENT else LOCAL
+        }
+    }
+
+    @Synchronized fun poll(now: Long): Int {
+        // Godot releases its local bindings at handoff. Keep tracking the
+        // selecting trigger here until it is safe to send the first PC frame.
+        if (mode == WAITING && keys == 0 && hat == 0 && lt < 24 && rt < 24 &&
+            abs(x) < 6500 && abs(y) < 6500 && abs(rx) < 6500 && abs(ry) < 6500) {
+            mode = if (send(1,0,0,0,0,0,0,0) == 0) REMOTE else FAILED
+        }
+        if (mode == REMOTE && returnAt != 0L && now >= returnAt) request(false)
+        return mode
+    }
+
+    @Synchronized fun key(id: Int, code: Int, down: Boolean, now: Long, analog: Boolean = false): Boolean {
+        if (devices.firstOrNull() != id) return false
+        val bit = flag(code)
+        if (bit == 0) return forwarding() && when (code) {
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH -> false
+            else -> true
+        }
+        // Android may report a full key press *and* a partial trigger axis on the same squeeze.
+        if (analog && (bit == LT || bit == RT)) return forwarding()
+        val previous = keys
+        keys = if (down) keys or bit else keys and bit.inv()
+        if (mode != REMOTE) return mode == WAITING
+        if (keys != previous) {
+            if (keys and BOTH_STICKS != BOTH_STICKS) returnAt = 0
+            else if (returnAt == 0L) returnAt = now + RETURN_MS
+            update()
+        }
+        return true
+    }
+
+    @Synchronized fun axes(id: Int, leftX: Float, leftY: Float, rightX: Float, rightY: Float,
+                           left: Float, right: Float, hatX: Float, hatY: Float): Boolean {
+        if (devices.firstOrNull() != id) return false
+        x = stick(leftX); y = stick(-leftY); rx = stick(rightX); ry = stick(-rightY)
+        lt = trigger(left); rt = trigger(right)
+        hat = (if (hatX < -.5f) 4 else if (hatX > .5f) 8 else 0) or
+            (if (hatY < -.5f) 1 else if (hatY > .5f) 2 else 0)
+        if (mode != REMOTE) return mode == WAITING
+        update()
+        return true
+    }
+
+    private fun update() {
+        if (send(2, (keys and 0xffff) or hat, if (keys and LT != 0) 255 else lt,
+                if (keys and RT != 0) 255 else rt, x, y, rx, ry) != 0) {
+            request(false)
+            mode = FAILED
+        }
+    }
+
+    fun capture(event: KeyEvent): Boolean {
+        val analog = when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_L2 -> event.device?.let { it.hasAxis(MotionEvent.AXIS_LTRIGGER) || it.hasAxis(MotionEvent.AXIS_BRAKE) }
+            KeyEvent.KEYCODE_BUTTON_R2 -> event.device?.let { it.hasAxis(MotionEvent.AXIS_RTRIGGER) || it.hasAxis(MotionEvent.AXIS_GAS) }
+            else -> false
+        }
+        return key(event.deviceId,event.keyCode,event.action == KeyEvent.ACTION_DOWN && !event.isCanceled,
+            event.eventTime,analog == true)
+    }
+
+    private fun InputDevice.hasAxis(axis: Int) = getMotionRange(axis,InputDevice.SOURCE_JOYSTICK) != null
+
+    fun capture(event: MotionEvent): Boolean {
+        if (event.actionMasked != MotionEvent.ACTION_MOVE || (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) &&
+                !event.isFromSource(InputDevice.SOURCE_GAMEPAD))) return ownsDevice(event.deviceId)
+        val device = event.device ?: return ownsDevice(event.deviceId)
+        fun axis(first: Int, fallback: Int) = event.getAxisValue(if (device.hasAxis(first)) first else fallback)
+        return axes(event.deviceId, event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
+            axis(MotionEvent.AXIS_Z, MotionEvent.AXIS_RX), axis(MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY),
+            axis(MotionEvent.AXIS_LTRIGGER,MotionEvent.AXIS_BRAKE), axis(MotionEvent.AXIS_RTRIGGER,MotionEvent.AXIS_GAS),
+            event.getAxisValue(MotionEvent.AXIS_HAT_X),event.getAxisValue(MotionEvent.AXIS_HAT_Y))
+    }
+}

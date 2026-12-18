@@ -3,7 +3,7 @@
 FFmpeg's MediaCodec video decoder never sets MediaFormat KEY_FRAME_RATE; patch 0007 added the
 operating rate and priority only. PICO OS 6 (Space Pro) asks its system video enhancement policy
 about each decoder it configures and logs the stream's rate as fps=0.00 for every Thru3D video,
-although operating-rate was set (logs UY78PK7T, YAFATXKF, 2026-12): the policy reads frame-rate.
+although operating-rate was set (December 2026 logs): the policy reads frame-rate.
 ExoPlayer sets KEY_FRAME_RATE on every video decoder. The new "frame_rate" option does the same
 when given (zero leaves it unset), and a decoder refusing the configuration is retried once without
 it, together with the operating rate and priority (patch 0007's retry).

@@ -81,7 +81,7 @@
 + * A TVBox-style app on a phone serves its HLS playlist at http://127.0.0.1:9978/proxy and
 + * lists the segments at that same address. Casting it rewrites only the outer address to
 + * the phone's LAN address, so the headset fetches the playlist from the phone and then
-+ * tries every segment on its own loopback, where nothing answers (CFY77JG9).
++ * tries every segment on its own loopback, where nothing answers.
 + *
 + * From this device, a loopback reference inside a playlist fetched from another host can
 + * only fail, or reach a service of this device that the sender has no business reaching.

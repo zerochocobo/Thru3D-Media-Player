@@ -220,7 +220,12 @@ func integration() -> void:
 	guide.sync(main._picture_center_sample(), guide._released_at + 90)
 	check(guide.visible and guide.opacity < 1.0, "Photo grip release fades normally with video guides disabled")
 	bar.visible = false; guide.clear(); main._begin_grab("right_hand", true)
-	check(main._picture_center_sample().get("held", false), "Existing photo trigger positioning also receives centre guidance")
+	check(main._picture_center_sample().is_empty(), "A trigger on an immersive photo never starts alignment feedback")
+	main._grab.clear()
+	main.hand_pointers["right_hand"] = main.HandPointer.new()
+	main.hand_pointers.right_hand.source = "hand"
+	main._begin_grab("right_hand", true)
+	check(main._picture_center_sample().get("held", false), "A bare-hand pinch can still position an immersive photo")
 	main._grab.clear(); guide.sync(main._picture_center_sample(), 4000)
 	check(not guide.visible, "Cancelled photo positioning leaves no guide")
 	main.photo_active = false; main.photo = null; main.photo_menu = null; main.player_menu = null; photo.free(); bar.free()

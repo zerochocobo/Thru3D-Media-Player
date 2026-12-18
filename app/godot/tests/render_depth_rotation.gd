@@ -20,6 +20,9 @@ var material: ShaderMaterial
 
 class Host extends RefCounted:
 	var turns: Array = []
+	var cuts: Array[Vector4] = []
+	func set_mpv_depth_trim(_id: int, left: float, top: float, right: float, bottom: float) -> bool:
+		cuts.append(Vector4(left,top,right,bottom)); return true
 	var views := 0
 	func set_mpv_depth_view(_id: int, _shift: float, _plane: float) -> bool:
 		views += 1; return true
@@ -36,7 +39,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var output := ProjectSettings.globalize_path("res://../../build/output/depth-rotation")
 	DirAccess.make_dir_recursive_absolute(output)
-	_logic()
+	await _logic()
 	viewport = SubViewport.new()
 	viewport.size = Vector2i(VIEW, VIEW)
 	viewport.own_world_3d = true
@@ -67,6 +70,7 @@ func _run() -> void:
 	material.set_shader_parameter("depth_convergence", CONVERGENCE)
 	quad.material_override = material
 	await _axis_math()
+	await _trimmed_edges()
 	await _world_disparity(output)
 	for failure in failures: push_error(failure)
 	print("Depth rotation: %s (%d checks, %d failures). XR multiview, Android and the native pair not tested." % [
@@ -115,6 +119,23 @@ func _logic() -> void:
 	video.mirror_horizontal = true
 	video._apply_stereo_view()
 	check(host.turns.back() == [7, 3] and host.views == count + 1, "A mirror at a quarter turn reverses the bridge's turn and redraws")
+	video.media.last_pair = {"rotation_degrees":90}
+	video._trim = Vector4(.1,.15,.2,.05)
+	video._apply_stereo_view()
+	check(host.cuts.back().is_equal_approx(Vector4(.15,.1,.05,.2)), "Mirrored display trim reaches unturned source")
+	video.screen_rotation = 30.0
+	video._screen_base = SCREEN
+	video._flat.size = SCREEN * Vector2(.7,.8)
+	video.mirror_horizontal = false
+	check(video.depth_view_axis().is_equal_approx(Vector2(c * length / SCREEN.x, -s * length / SCREEN.y)), "Oblique parallax keeps the original UV scale after trim")
+	video._trim = Vector4.ZERO
+	video._apply_stereo_view()
+	check(host.cuts.back() == Vector4.ZERO, "Disabling trim clears native edges")
+	await RenderingServer.frame_post_draw
+	check(video._binding.warp_revision == 1, "Rapid held-frame changes coalesce into a single redraw")
+	video._apply_stereo_view()
+	await RenderingServer.frame_post_draw
+	check(video._binding.warp_revision == 1, "The unchanged paused frame stays cached")
 	video.free()
 
 func _square(screen: Vector2) -> void:
@@ -148,6 +169,41 @@ func _axis_math() -> void:
 				var actual := Vector2(sampled.r - reference.r, sampled.g - reference.g)
 				check((actual - expected).length() < 2.5 / 255.0, "near %.0f axis %s eye %d: source moved %s, expected %s" % [near, axis, eye, actual, expected])
 	material.set_shader_parameter("depth_axis", Vector2(1, 0))
+
+## Strong depth would otherwise read the hidden bars at opposite edges
+## in the two eyes. Test with and without the specialised depth shader.
+func _trimmed_edges() -> void:
+	var original := material.shader
+	var color := Image.create(320, 180, false, Image.FORMAT_RGB8)
+	color.fill(Color.BLACK)
+	color.fill_rect(Rect2i(32,27,224,144),Color.WHITE)
+	var near := Image.create(64,32,false,Image.FORMAT_R8)
+	near.fill(Color.WHITE)
+	for variant in [original, preload("res://scripts/pair_texture_binding.gd").depth_variant(original)]:
+		if not variant:
+			check(false, "Depth variant must build")
+			continue
+		material.shader = variant
+		material.set_shader_parameter("color_texture",ImageTexture.create_from_image(color))
+		material.set_shader_parameter("source_size",Vector2(320,180))
+		material.set_shader_parameter("alpha_texture",ImageTexture.create_from_image(near))
+		material.set_shader_parameter("model_size",Vector2(32,32))
+		material.set_shader_parameter("alpha_enabled",false)
+		material.set_shader_parameter("depth_enabled",true)
+		material.set_shader_parameter("depth_shift",SHIFT)
+		for turn in [0,90]:
+			material.set_shader_parameter("rotation_degrees",turn)
+			material.set_shader_parameter("video_trim",Vector4(.1,.15,.2,.05) if turn == 0 else Vector4(.05,.1,.15,.2))
+			for axis in [Vector2.RIGHT, Vector2.UP]:
+				material.set_shader_parameter("depth_axis",axis)
+				for eye in 2:
+					var image := await _eye_image(eye)
+					for pt in [Vector2i(1,99),Vector2i(198,99),Vector2i(99,1),Vector2i(99,198)]:
+						check(image.get_pixelv(pt).r > .95, "Hidden bar sampled at %s eye %d turn %d axis %s" % [pt,eye,turn,axis])
+	material.shader = original
+	material.set_shader_parameter("rotation_degrees",0)
+	material.set_shader_parameter("video_trim",Vector4.ZERO)
+	material.set_shader_parameter("depth_axis",Vector2.RIGHT)
 
 func _pixel(eye: int, at: Vector2i) -> Color:
 	material.set_shader_parameter("test_eye", eye)

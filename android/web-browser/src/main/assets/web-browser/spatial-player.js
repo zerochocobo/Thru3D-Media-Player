@@ -8,7 +8,13 @@ const Thru3DSpatialPlayer = (() => {
   const sources = player => [...player.querySelectorAll(':scope > source[src]')].filter(source =>
     source.getAttribute('src').trim() && /^https?:\/\//i.test(source.src));
   const layout = (source, player) => source.getAttribute('format') || player.getAttribute('format') || '';
-  const detail = url => /^https:\/\/(?:www\.)?astalavr\.com(?::443)?\/videos?\/[\w-]+(?:\/[^/?#]+)?\/?(?:[?#]|$)/i.test(url);
+
+  // Reuse the component on any site. An autoplaying thumbnail alone should
+  // never take over a feed, even if it is the only playing video.
+  function autoPlay(player, gesture) {
+    if (gesture?.player === player && gesture.page === location.href && performance.now() - gesture.at < 30000) return true;
+    return /^video(?:\.|$)/i.test(document.querySelector('meta[property="og:type"]')?.content?.trim() || '');
+  }
 
   // Delight moves its source nodes onto an off-document video when playback starts.
   // Read the component's reference, then use Gecko's native DOM view for all media operations.
@@ -72,5 +78,5 @@ const Thru3DSpatialPlayer = (() => {
     button.click();
     return true;
   }
-  return {detail, contentVideo, current, declared, manifestLayout, startCover};
+  return {autoPlay, contentVideo, current, declared, manifestLayout, startCover};
 })();

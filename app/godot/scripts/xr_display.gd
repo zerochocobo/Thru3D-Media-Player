@@ -25,6 +25,7 @@ var _plain_color := FALLBACK_COLOR
 var video_layer := false
 var menu_layers := false
 var browser_layer := false
+var pc_layer := false
 ## The reading mode's pages lie on layers beneath the eye buffer too.
 var book_layers := false
 var backdrop: MeshInstance3D
@@ -85,6 +86,11 @@ func set_book_layers(active: bool) -> void:
 func set_browser_layer(active: bool) -> void:
 	if active == browser_layer: return
 	browser_layer = active
+	if environment: _set_background(applied_passthrough)
+
+func set_pc_layer(active: bool) -> void:
+	if active == pc_layer: return
+	pc_layer = active
 	if environment: _set_background(applied_passthrough)
 
 func set_scenery(value: Sky, yaw_degrees: float = 0.0, spatial_backdrop: ShaderMaterial = null, plain_color: Color = FALLBACK_COLOR) -> void:
@@ -181,8 +187,8 @@ func set_keep_scenery(enabled: bool) -> void:
 	if environment: _set_background(applied_passthrough)
 
 func _set_background(transparent: bool) -> void:
-	# Browser pages remain native underlays when their entire menu is hidden.
-	var layer := (video_layer or menu_layers or browser_layer or book_layers) and not preview
+	# Browser pages and PC desktops can remain underlays with every menu hidden.
+	var layer := (video_layer or menu_layers or browser_layer or pc_layer or book_layers) and not preview
 	var keep := transparent and keep_scenery and backdrop != null
 	viewport.transparent_bg = transparent or layer
 	environment.sky = null if transparent or layer else scenery
@@ -599,6 +605,7 @@ func capabilities() -> Dictionary:
 		"render_fraction": render_fraction(),
 		"menu_layers": menu_layers,
 		"browser_layer": browser_layer,
+		"pc_layer": pc_layer,
 		# Vendors can shrink the actual render region without changing the allocated eye buffers.
 		"meta_dynamic_resolution_enabled": bool(ProjectSettings.get_setting("xr/openxr/extensions/meta/dynamic_resolution", true)),
 		"render_target_size_scope": "allocated_eye_buffer",

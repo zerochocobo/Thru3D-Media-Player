@@ -21,7 +21,7 @@ internal object TsMvcPreflight {
             return null
         }
         return Result(value.getInt("width"), value.getInt("height")).also {
-            require(it.width in 2..3840 && it.width % 2 == 0 && it.height in 1..1080)
+            require(it.width in 2..3840 && it.width % 2 == 0 && it.height in 1..1088)
         }
     }
 }

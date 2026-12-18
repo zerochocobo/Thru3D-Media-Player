@@ -7,17 +7,20 @@ const Location := preload("res://scripts/media_location.gd")
 var suppressed := {}
 var undo := {}
 var legacy_pending := true
+var skip_legacy_network := false
 var legacy_ignored := {}
 
 func load_saved() -> void:
 	super()
 	var bank := _read_bank(_bank_path(active_bank)) if active_bank >= 0 else {}
 	legacy_pending = bool(bank.get("legacy_pending", true))
+	skip_legacy_network = bool(bank.get("skip_legacy_network", false))
 	legacy_ignored = bank.get("legacy_ignored", {}).duplicate()
 
 func _payload(serial: int) -> Dictionary:
 	var value := super(serial)
 	value.legacy_pending = legacy_pending; value.legacy_ignored = legacy_ignored.keys()
+	if skip_legacy_network: value.skip_legacy_network = true
 	return value
 
 func _bank_path(bank: int) -> String:
@@ -29,6 +32,12 @@ static func valid_entry(entry: Variant, serial: int) -> bool:
 	if not entry.get("title") is String or entry.title.length() > 256 or not entry.get("persisted") is bool:
 		return false
 	if entry.has("cover") and not valid_cover(entry.cover): return false
+	if entry.get("kind") == "scene":
+		var id: Variant = entry.get("model_id")
+		if not id is String or id.length() != 32 or not id.is_valid_hex_number(false): return false
+		if entry.uri.begins_with("model://") and entry.uri != "model://" + id: return false
+	elif entry.uri.begins_with("model://"): return false
+	if entry.has("reading") and (not entry.reading is Dictionary or entry.reading.get("mode") not in ["magazine","single","book"]): return false
 	for name in ["position_ms", "duration_ms", "opened"]:
 		var number: Variant = entry.get(name)
 		if not (number is int or number is float) or not is_finite(float(number)) or floorf(float(number)) != float(number):
@@ -75,7 +84,8 @@ func _read_bank(path: String) -> Dictionary:
 	for key in ignored_keys:
 		if not key is String or key.length() != 64 or not key.is_valid_hex_number(false): return {}
 		ignored[key] = true
-	return {"sequence": int(serial), "entries": result, "legacy_pending": payload.get("legacy_pending", true), "legacy_ignored": ignored}
+	return {"sequence": int(serial), "entries": result, "legacy_pending": payload.get("legacy_pending", true),
+		"skip_legacy_network": payload.get("skip_legacy_network", false), "legacy_ignored": ignored}
 
 func lookup(uri: String) -> Dictionary:
 	return entries.get(key_for(uri), {}).duplicate(true)
@@ -98,12 +108,13 @@ func opened(uri: String, title: String, persisted: bool, kind: String = "video")
 		return false
 	var old := lookup(uri)
 	entries[key] = {"uri": uri, "title": title.replace("\n", " ").replace("\r", " ").replace("\t", " ").left(256),
-		"kind": kind if kind in ["image", "archive", "pdf", "book"] else "video",
+		"kind": kind if kind in ["image", "archive", "pdf", "book", "scene"] else "video",
 		"persisted": persisted, "position_ms": int(old.get("position_ms", 0)),
 		"duration_ms": int(old.get("duration_ms", -1)), "opened": sequence + 1, "opened_at": Time.get_unix_time_from_system()}
 	if valid_cover(old.get("cover", "")): entries[key]["cover"] = old.cover
 	if old.has("location"): entries[key].location = old.location.duplicate(true)
 	if old.get("book_at") is String: entries[key].book_at = old.book_at
+	if old.get("reading") is Dictionary: entries[key].reading = old.reading
 	if old.get("book_seconds") is float or old.get("book_seconds") is int: entries[key].book_seconds = maxi(0, int(old.book_seconds))
 	# Reserve room for the checksummed JSON envelope and its escaped payload.
 	while entries.size() > RECENT_LIMIT or JSON.stringify(entries).to_utf8_buffer().size() > MAX_BYTES / 3:
@@ -116,6 +127,35 @@ func opened(uri: String, title: String, persisted: bool, kind: String = "video")
 
 static func valid_cover(value: Variant) -> bool:
 	return value is String and value.length() <= 2048 and (value.begins_with("http://") or value.begins_with("https://"))
+
+## Only after the viewer has displayed the model. A shelf selection has just an id.
+## Reuse the original source and its privacy policy, even though the copy is local.
+func opened_model(row: Dictionary, id: String, model: Dictionary) -> String:
+	if id.length() != 32 or not id.is_valid_hex_number(false): return ""
+	var uri := str(row.get("uri", ""))
+	var title := str(row.get("title", ""))
+	if uri.is_absolute_path() and not uri.contains("://"):
+		var path := uri.replace("\\", "/")
+		uri = ("file://" if path.begins_with("/") else "file:///") + path.uri_encode().replace("%2F", "/").replace("%3A", ":")
+	if uri.is_empty():
+		for entry in list_recent():
+			if entry.get("model_id") == id:
+				uri = str(entry.uri)
+				title = str(entry.title)
+				break
+		if uri.is_empty():
+			if not model.get("kept", false): return ""
+			uri = "model://" + id
+	if uri.begins_with("model://"): title = str(model.title)
+	if not opened(uri, title, false, "scene"): return ""
+	# A file opened after its My items copy replaces that local-only shortcut.
+	if not uri.begins_with("model://"): entries.erase(key_for("model://" + id))
+	var saved: Dictionary = entries[key_for(uri)]
+	saved.model_id = id
+	saved.size = int(model.bytes)
+	saved.model_format = str(model.file).get_extension().to_upper()
+	if row.has("location"): set_location(uri, row.location)
+	return uri
 
 ## Called only after a contained image/page has reached the display.
 func opened_container(entry: Dictionary) -> bool:
@@ -188,6 +228,19 @@ func forget(uri: String) -> bool:
 	dirty = true
 	return true
 
+## Store only logical positions, never a temporary page, session or access URL.
+func set_reading(uri: String, mode: String, page := 0, pages := 0, spread := false, rtl := false, member := "", chapter := "") -> void:
+	var key := key_for(uri)
+	if not entries.has(key) or not Privacy.record_allowed(uri): return
+	var reading := {"mode":mode}
+	if page > 0 and page <= pages:
+		reading.merge({"page":page,"pages":pages,"last":mini(pages,page + int(spread))})
+	if mode != "book": reading.rtl = rtl
+	if not chapter.is_empty(): reading.chapter = chapter.left(128)
+	if not member.is_empty() and member.length() <= 2048: reading.member = member
+	if entries[key].get("reading",{}) != reading:
+		entries[key].reading = reading; dirty = true
+
 func resume_position(uri: String) -> int:
 	var value := lookup(uri)
 	if value.is_empty():
@@ -240,6 +293,7 @@ func import_legacy(vault: RefCounted) -> bool:
 		if old.is_empty(): continue
 		var uri := str(favorite.uri)
 		var key := key_for(uri)
+		if skip_legacy_network and not Privacy.is_local(uri): continue
 		if not legacy_pending or legacy_ignored.has(key): cleanup.append(uri); continue
 		if not Privacy.record_allowed(uri): remaining = true; continue
 		var value: Dictionary = old.duplicate(true); value.opened = sequence + 1

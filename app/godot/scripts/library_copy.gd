@@ -83,6 +83,11 @@ func _create() -> void:
 
 func dismiss() -> void:
 	menu.system_text_input.cancel("copy_folder")
+	folder_name = ""
+	if phase == "copy" and stack.size() > 1 and stack[1].get("provider") == "115_client":
+		# The native job already owns the destination. Reopening progress
+		# after a relock must not restore a private folder name or path.
+		stack.resize(1)
 	if phase != "copy":
 		if request_id > 0: menu.platform.media_file_copy_cancel(request_id)
 		request_id = 0; phase = ""; files.clear(); stack.clear()
@@ -204,7 +209,9 @@ func draw() -> void:
 		var path := str(current.get("path", "/"))
 		var account: String = menu._fit_title(_title(stack[1]), "", 0.49, 17)
 		location = account + "  " + (path if menu.text_width(path, 17) < 0.56 else "…/" + path.get_file())
-	menu._label(menu._fit_title(location, "", 1.12, 17), Vector3(0.13, y - 0.082, 0.004), 17).modulate = menu.MUTED
+	var private_path := stack.any(func(entry): return entry.get("hidden", false))
+	if private_path: menu._icon("hidden_item", Vector3(-0.415, y - 0.082, 0.006), 0.054, menu.ACCENT)
+	menu._label(menu._fit_title(location, "", 1.0 if private_path else 1.12, 17), Vector3(0.13, y - 0.082, 0.004), 17).modulate = menu.MUTED
 	if naming:
 		var editing := phase == "input"
 		var shown: String = folder_name if not folder_name.is_empty() else menu.I18n.t("Folder name")
@@ -224,8 +231,11 @@ func draw() -> void:
 		menu._label(menu.I18n.t(notice), Vector3(0.13, 0.035, 0.004), 18)
 	else:
 		for i in mini(PAGE_SIZE, count - current.page * PAGE_SIZE):
-			var title := _title(current.entries[current.page * PAGE_SIZE + i])
-			menu._button(ITEM + i, menu._fit_title(title, "", 1.0, 21), Vector2(0.13, 0.265 - i * 0.109), Vector2(1.08, 0.092))
+			var entry: Dictionary = current.entries[current.page * PAGE_SIZE + i]
+			var title := _title(entry)
+			var marked := bool(entry.get("hidden", false))
+			menu._button(ITEM + i, menu._fit_title(title, "", 0.86 if marked else 1.0, 21), Vector2(0.13, 0.265 - i * 0.109), Vector2(1.08, 0.092))
+			if marked: menu._icon("hidden_item", Vector3(0.477, 0, 0.007), 0.056, menu.ACCENT, menu._buttons.back().node)
 			menu._tips[ITEM + i] = title
 	if phase == "pick" and (count > PAGE_SIZE or current.next >= 0):
 		menu._button(PREVIOUS, "‹", Vector2(-0.07, -0.302), Vector2(0.14, 0.08), current.page > 0)

@@ -6,7 +6,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.nio.file.Files
 
-/** PC3S99N2: a full disk refused the player's own certificate cache and every local open said "file not found". */
+/** a full disk refused the player's own certificate cache and every local open said "file not found". */
 class StorageFullTest {
     @Test fun aRefusedWriteIsNamedStorageFull() {
         val refused = FileNotFoundException("/data/user/0/app/cache/mpv-system-ca.pem.tmp: open failed: ENOSPC (No space left on device)")

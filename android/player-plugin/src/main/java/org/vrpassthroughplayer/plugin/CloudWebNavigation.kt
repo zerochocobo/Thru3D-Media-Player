@@ -13,7 +13,7 @@ internal object CloudWebNavigation {
         return when (provider) {
             CloudDrive.BITQIU -> within("bitqiu.com") || within("stnts.com")
             CloudDrive.MOBILE139 -> within("yun.139.com") || within("10086.cn") || within("cmpassport.com")
-            CloudDrive.P115 -> within("115.com")
+            CloudDrive.P115, CloudDrive.CLIENT115 -> within("115.com")
             CloudDrive.BAIDU -> within("baidu.com")
             else -> false
         }

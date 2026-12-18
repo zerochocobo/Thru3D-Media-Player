@@ -23,7 +23,13 @@ object WebBrowserDepthBridge {
     private val windows = ConcurrentHashMap<Int, Window>()
     private val sessionIds = AtomicLong(1)
     /** [model]: the depth graph it prepared (null without depth); another backend is prepared anew. */
-    private class Preparation(val depth: Boolean,val matte: Boolean,val model: DepthNative.VideoModel?) { @Volatile var state="preparing"; @Volatile var error="" }
+    private const val MATTE_SIZE = 256
+    private class Preparation(val depth: Boolean, val matte: Boolean, val model: DepthNative.VideoModel?,
+                              val portrait: String, val cpu: Boolean, val fp32: Boolean) {
+        @Volatile var state = "preparing"
+        @Volatile var error = ""
+        @Volatile var matteWarmup = ""
+    }
     private val preparations=ConcurrentHashMap<Int,Preparation>()
     private val stopping=ConcurrentHashMap<Int,java.util.concurrent.atomic.AtomicInteger>()
     private val stops=java.util.concurrent.Executors.newSingleThreadExecutor { task -> Thread(task,"BrowserEffectStop").apply { isDaemon=true } }
@@ -31,7 +37,7 @@ object WebBrowserDepthBridge {
     @JvmStatic fun start(id: Int, output: Surface, sourceWidth: Int, sourceHeight: Int,
                          width: Int, height: Int, crop: FloatArray, matte: Boolean): Boolean {
         val host = context ?: return false
-        if (id !in 1..4 || !output.isValid || !WebBrowserDepthGeometry.valid(crop) ||
+        if ((id !in 1..4 && id != 9) || !output.isValid || !WebBrowserDepthGeometry.valid(crop) ||
             sourceWidth !in 256..4096 || sourceHeight !in 256..4096 || !WebBrowserDepthGeometry.validEyeSize(width, height)) return false
         val window = Window(host, output, sourceWidth, sourceHeight, width, height, crop.copyOf(), matte)
         if (windows.putIfAbsent(id, window) != null) { window.stop(); return false }
@@ -44,8 +50,10 @@ object WebBrowserDepthBridge {
         if(id !in 1..4 || !depth && !matte) return "{\"state\":\"failed\",\"error\":\"request\"}"
         var current=preparations[id]
         val spec=if(depth) DepthNative.videoModel() else null
-        if(current==null || current.depth!=depth || current.matte!=matte || current.model!=spec) {
-            val pending=Preparation(depth,matte,spec);preparations[id]=pending;current=pending
+        val portrait = RvmWarmup.selected
+        if(current==null || current.depth!=depth || current.matte!=matte || current.model!=spec ||
+            matte && (current.portrait != portrait || current.cpu != RvmNative.cpu || current.fp32 != RvmNative.fp32)) {
+            val pending=Preparation(depth,matte,spec,portrait,RvmNative.cpu,RvmNative.fp32);preparations[id]=pending;current=pending
             fun failed(error: Throwable) {
                 pending.error=error.message ?: error.javaClass.simpleName
                 pending.state="failed"
@@ -59,17 +67,24 @@ object WebBrowserDepthBridge {
                     }
                     if(matte) RvmWorkers.video.post {
                         try {
+                            val profile = "${MATTE_SIZE}x$MATTE_SIZE"
+                            val threads = RvmNative.cpuThreads()
+                            val info = if (threads == 0) RvmWarmup.inspect(host, profile, portrait) else null
+                            pending.matteWarmup = info?.reason.orEmpty()
                             ModelPreparationGate.run {
                                 RvmNative.configureGpu(RvmWarmup.cacheDirectory(host).absolutePath,RvmNative.fp16())
-                                RvmRuntime.prepare(host.assets,true,"256x256",sessionIds.getAndIncrement(),1L,RvmNative.cpuThreads()).close()
+                                RvmRuntime.prepare(host.assets,true,profile,sessionIds.getAndIncrement(),1L,threads).close()
                             }
+                            if (portrait == RvmWarmup.selected) info?.completed(host)
                             pending.state="ready"
                         } catch(error: Throwable) { failed(error) }
                     } else pending.state="ready"
                 } catch(error: Throwable) { failed(error) }
             }
         }
-        return JSONObject().put("state",current.state).put("error",current.error).toString()
+        val state = current.state
+        return JSONObject().put("state",state).put("error",current.error)
+            .put("matte_warmup", if (state == "preparing") current.matteWarmup else "").toString()
     }
     @JvmStatic fun clearPreparation(id: Int) { preparations.remove(id) }
     @JvmStatic fun requestStop(id: Int) {
@@ -144,7 +159,7 @@ object WebBrowserDepthBridge {
         private var lastMatte = 0L
         private val sessionId = sessionIds.getAndIncrement()
         private val matteLease = WebBrowserMatteLease(sessionId)
-        private val matteSize = 256
+        private val matteSize = MATTE_SIZE
         private val matteRgb = direct(matteSize * matteSize * 12)
         private val matteRightRgb = direct(matteRgb.capacity())
         private val matteLeft = direct(matteSize * matteSize * 4)

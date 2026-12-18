@@ -214,7 +214,7 @@ func _blocked_reason() -> String:
 	if not _source_enabled(): return "source_disabled"
 	if not menu.visible or menu.compact: return "view_inactive"
 	if not Cache.ready(): return "index_loading"
-	if Cache.clearing() or Cache._locked(): return "cache_unavailable"
+	if Cache.clearing(): return "cache_unavailable"
 	if not References.ready(): return "index_loading"
 	if menu._artwork_location().is_empty(): return "scope_unavailable"
 	if (menu.has_pointer_capture() or absf(menu._fling) > 0.4 or menu.file_actions.editing
@@ -463,7 +463,7 @@ func _source_name() -> String:
 	return ""
 
 static func _diagnostics_allowed() -> bool:
-	return Privacy.mode == Privacy.ALL and (Privacy.vault == null or not Privacy.vault.protected)
+	return Privacy.mode == Privacy.ALL
 
 func _note_status(status: String) -> void:
 	if not _diagnostics_allowed() or not menu.visible: return

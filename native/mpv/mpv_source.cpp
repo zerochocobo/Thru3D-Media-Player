@@ -14,6 +14,7 @@
 #include <android/hardware_buffer.h>
 #include <media/NdkImage.h>
 #include <media/NdkMediaCodec.h>
+#include <android/api-level.h>
 #include <sys/system_properties.h>
 #include <dlfcn.h>
 #include <array>
@@ -143,6 +144,24 @@ char mvhevc_hardware() {
 }
 
 std::string property(mpv_handle* core, const char* key);
+
+// The largest real video track of an opened file, before any decoder exists; 0x0 when unknown.
+std::pair<int64_t, int64_t> video_track_size(mpv_handle* core) {
+    int64_t count = 0, width = 0, height = 0;
+    if (mpv_get_property(core, "track-list/count", MPV_FORMAT_INT64, &count) < 0) return {0, 0};
+    for (int64_t i = 0; i < count && i < 64; ++i) {
+        const auto prefix = "track-list/" + std::to_string(i) + "/";
+        if (property(core, (prefix + "type").c_str()) != "video") continue;
+        int albumart = 0;
+        if (mpv_get_property(core, (prefix + "albumart").c_str(), MPV_FORMAT_FLAG, &albumart) >= 0 && albumart) continue;
+        int64_t w = 0, h = 0;
+        if (mpv_get_property(core, (prefix + "demux-w").c_str(), MPV_FORMAT_INT64, &w) >= 0 &&
+            mpv_get_property(core, (prefix + "demux-h").c_str(), MPV_FORMAT_INT64, &h) >= 0 && w * h > width * height) {
+            width = w; height = h;
+        }
+    }
+    return {width, height};
+}
 
 // MediaCodec KEY_OPERATING_RATE for this file: the fastest video track's frame rate, rounded up
 // (59.94 -> 60), as ExoPlayer configures it, plus KEY_FRAME_RATE (exact). Unknown rates leave both
@@ -403,6 +422,7 @@ struct Source final {
     std::atomic<int64_t> decoder_abandoned_us{-1};
     std::atomic<int> abandoned_images_dropped{0};
     std::atomic<bool> interleave_suspect{false};
+    std::atomic<bool> server_busy{false}; // the opening request got a 503 and is being asked again
     std::atomic<bool> color_conversion_ready{false};
     std::atomic<uint64_t> dolby_frames{0};
     std::atomic<bool> cadence_target_ns{false};
@@ -1263,6 +1283,7 @@ struct Source final {
                 checked(mpv_command(core, load), "MPV source loadfile");
             };
             bool open_range_tried = false;
+            quest::BusyServerRetry busy_server;
             if (!closing.load()) {
                 load_source(false);
                 load_submitted_us.store(startup_us());
@@ -1275,6 +1296,9 @@ struct Source final {
             auto format_limit = std::chrono::steady_clock::time_point::max();
             quest::LeadingAudioWait leading_audio;
             bool leading_audio_noted = false;
+            quest::OpeningSeekWait opening_seeks;
+            auto opening_limit = std::chrono::steady_clock::time_point::max();
+            bool opening_seeks_noted = false;
             quest::NetworkSeekPattern network_seeks;
             quest::SeekFrameRetry seek_retry;
             auto next_snapshot = std::chrono::steady_clock::now();
@@ -1511,6 +1535,17 @@ struct Source final {
                             __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "%s", line.c_str());
                         }
                     }
+                    if (loaded && dimensions.load() == 0 && std::string(log->prefix) == "curl" &&
+                        std::string_view(log->text).rfind("stream level seek from", 0) == 0 && opening_seeks.searching()) {
+                        const auto now = std::chrono::steady_clock::now();
+                        if (!opening_seeks_noted) {
+                            opening_seeks_noted = true;
+                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource",
+                                "Opening still searching the remote file; output wait follows the seeks");
+                        }
+                        format_deadline = quest::LeadingAudioWait::extended(format_deadline, now, opening_limit,
+                            std::chrono::seconds(quest::OpeningSeekWait::wait_seconds));
+                    }
                     if (loaded && audio && !network_interleave_compat && !interleave_suspect.load() &&
                         (path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0) &&
                         std::string(log->prefix) == "curl") {
@@ -1578,6 +1613,20 @@ struct Source final {
                     control_call.enter("decoder_rate_hook", startup_us());
                     // The file is open and its decoders do not exist yet.
                     set_decoder_rate(core);
+                    const auto [frame_w, frame_h] = video_track_size(core);
+                    if (hardware && !software_layer && !iso_input && !live_mirror && fs3d.empty() &&
+                        quest::remote_avi_in_software(path, android_get_device_api_level(), property(core, "file-format"), frame_w, frame_h)) {
+                        __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource",
+                            "AVI read through an address on Android 10: decoding in software%s", layer() ? ", off the compositor layer" : "");
+                        mpv_set_property_string(core, "hwdec", "no");
+                        // Software frames cannot enter the layer's decoder surface: the session moves to the
+                        // eye buffers at once, where this same check picks software again.
+                        if (layer()) {
+                            software_fallback.store(true);
+                            mpv_set_property_string(core, "pause", "yes");
+                            next_snapshot = std::chrono::steady_clock::now();
+                        }
+                    }
                     mpv_hook_continue(core, static_cast<const mpv_event_hook*>(event->data)->id);
                 } else if (event->event_id == MPV_EVENT_PROPERTY_CHANGE && event->reply_userdata >= 41 && event->reply_userdata <= 44) {
                     next_snapshot = std::chrono::steady_clock::now();
@@ -1642,9 +1691,11 @@ struct Source final {
                             throw std::runtime_error(quest::kSourceDimensionsExceeded);
                         }
                     }
-                    loaded = true; set_state("ready");
+                    loaded = true; server_busy.store(false); set_state("ready");
                     format_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
                     format_limit = std::chrono::steady_clock::now() + std::chrono::seconds(quest::LeadingAudioWait::limit_seconds);
+                    opening_seeks.reset();
+                    opening_limit = std::chrono::steady_clock::now() + std::chrono::seconds(quest::OpeningSeekWait::limit_seconds);
                 }
                 else if (event->event_id == MPV_EVENT_VIDEO_RECONFIG) format(core);
                 else if (event->event_id == MPV_EVENT_SEEK) {
@@ -1694,6 +1745,16 @@ struct Source final {
                             source_failure = {};
                             __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Range end refused; reopening without one");
                             load_source(true);
+                            continue;
+                        }
+                        if (!live_mirror && !closing.load() && busy_server.take(http_status, loaded, path)) {
+                            source_failure = {};
+                            server_busy.store(true);
+                            __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "Server busy (HTTP 503); asking once more");
+                            const auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(quest::BusyServerRetry::pause_ms);
+                            while (!closing.load() && std::chrono::steady_clock::now() < again)
+                                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                            if (!closing.load()) load_source(open_range_tried);
                             continue;
                         }
                         const auto diagnosis = quest::hls_loopback_failure(quest::playback_end_failure(end->error,
@@ -2417,6 +2478,7 @@ struct Source final {
             ",\"frame_sequential\":" + (fs3d.empty() ? "false" : "true") +
             ",\"network_interleave_compat\":" + (network_interleave_compat ? "true" : "false") +
             ",\"network_interleave_suspect\":" + (interleave_suspect.load() ? "true" : "false") +
+            ",\"server_busy\":" + (server_busy.load() ? "true" : "false") +
             ",\"network_cache_mib\":" + std::to_string(network_cache_mib) +
             ",\"layer_software_fallback\":" + (software_fallback.load() ? "true" : "false") +
             ",\"layer_surface_width\":" + std::to_string(layer_width) +

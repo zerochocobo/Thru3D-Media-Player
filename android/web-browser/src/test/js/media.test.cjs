@@ -14,8 +14,10 @@ function fixture(count = 1, blob = true, options = {}) {
     events: {}, closest() { return null; }, addEventListener(name, f) { (this.events[name] ||= []).push(f); },
     emit(name) { (this.events[name] || []).forEach(f => f()); }, pause() { this.paused = true; },
     play() { this.playCalls = (this.playCalls || 0) + 1; if (!options.deferPlay) { this.paused = false; this.emit('play'); } return Promise.resolve(); } }));
-  const document = { nodeType: 9, querySelector: selector => selector === '#live-player video' && options.biliLive ? videos[0] :
+  const document = { nodeType: 9, querySelector: selector => selector === 'meta[property="og:type"]' ? (options.pageType ? {content: options.pageType} : null) :
+    selector === '#live-player video' && options.biliLive ? videos[0] :
     options.canonical ? {href: options.canonical} : null, querySelectorAll(s) { return s === 'dl8-video' ? options.spatialPlayers || [] : s === 'video' ? videos : s === '*'?options.customHosts||[]:s === 'rbup-video-tv-streaming'?options.shadowHosts||[]:s === 'script:not([src])' ? options.scripts || [] : []; }, fullscreenElement: options.fullscreen === false ? null : videos[0] };
+  document.getElementsByTagName = name => document.querySelectorAll(name);
   if(options.siteState)document.defaultView={wrappedJSObject:options.siteState};
   if(options.elementFromPoint)document.elementFromPoint=options.elementFromPoint;
   if (options.biliLive) {
@@ -84,7 +86,7 @@ function fixture(count = 1, blob = true, options = {}) {
   const navigationEvents = {};
   if (options.twitch || options.mango || options.odysee || options.instagram || options.tiktok || options.iqiyi || options.spatialPlayers) {
     context.window = { navigation: { addEventListener(name, fn) { (navigationEvents[name] ||= []).push(fn); } } };
-    context.window.top = context.window;
+    context.window.top = options.subframe ? {} : context.window;
     context.innerWidth = 1600; context.innerHeight = 1000;
     if (videos[0]) videos[0].getBoundingClientRect = () => ({left:100,top:100,right:900,bottom:700,width:800,height:600});
     for (const site of ['twitch','mango']) if (options[site]) {
@@ -148,7 +150,7 @@ function fixture(count = 1, blob = true, options = {}) {
     emit(name,value={}) { (events[name] || []).forEach(f=>f(value)); } };
 }
 
-test('only a playing declared spatial file on its detail page requests automatic handoff', () => {
+test('a declared spatial file follows the player gesture only on its original page', () => {
   const page = 'https://astalavr.com/videos/demo/example';
   const attrs = {src:'https://cdn.test/movie.mp4', type:'video/mp4; codecs="avc1"', format:'STEREO_180_TB'};
   const source = {src:attrs.src, getAttribute:key => attrs[key] || null};
@@ -156,12 +158,22 @@ test('only a playing declared spatial file on its detail page requests automatic
   const f = fixture(1, false, {page, spatialPlayers:[player], fullscreen:false});
   const current = () => { f.native.onMessage.fire({action:'snapshot'}); return f.report()[0]; };
   assert.equal(current().layout, 'STEREO_180_TB');
+  assert.equal(current().spatial_playing, false);
+  f.emit('pointerdown', {isTrusted:false, composedPath:()=>[player]});
+  assert.equal(current().spatial_playing, false);
+  f.emit('pointerdown', {isTrusted:true, composedPath:()=>[player]});
   assert.equal(current().spatial_playing, true);
   const v = f.videos[0];
   v.paused = true; assert.equal(current().spatial_playing, false); v.paused = false;
   v.mediaKeys = {}; assert.equal(current().spatial_playing, false); v.mediaKeys = null;
   v.currentSrc += '?preview'; assert.equal(current().spatial_playing, false); v.currentSrc = source.src;
   attrs.compatibility = '2d'; assert.equal(current().spatial_playing, false); delete attrs.compatibility;
+  f.location.href = 'https://astalavr.com/ja/videos/Ab123/%E6%98%A0%E7%94%BB?from=home#t=2';
+  assert.equal(current().spatial_playing, false);
+  f.emit('pointerdown', {isTrusted:true, composedPath:()=>[player]});
+  assert.equal(current().spatial_playing, true);
+  f.location.href = 'https://astalavr.com/ja?next=/videos/Ab123/demo';
+  assert.equal(current().spatial_playing, false);
   f.location.href = 'https://astalavr.com/'; assert.equal(current().spatial_playing, false);
   f.location.href = page.replace('.com/', '.com.example/'); assert.equal(current().spatial_playing, false);
 });
@@ -181,15 +193,14 @@ test('a spatial component without a visible video offers its declared HLS for ma
   assert.notEqual(item.id, f.report()[0].id);
 });
 
-test('one toolbar press initializes only the visible play control on the current spatial cover', () => {
-  const page = 'https://astalavr.com/videos/demo/example';
+function checkSpatialCover(page, pageType) {
   const attrs = {src:'https://cdn.test/movie.mp4', type:'video/mp4'};
   const source = {src:attrs.src, getAttribute:k=>attrs[k] || null};
   let clicks = 0, covered = true;
   const button = {getBoundingClientRect:()=>({left:20,top:20,width:50,height:50}),
     contains:target=>target===button, click:()=>clicks++};
   const player = {getAttribute:()=>'STEREO_180_LR', querySelectorAll:s=>s==='button.dl8-play-button'?[button]:[source]};
-  const f = fixture(0, false, {page, spatialPlayers:[player], elementFromPoint:()=>covered?null:button});
+  const f = fixture(0, false, {page, pageType, spatialPlayers:[player], elementFromPoint:()=>covered?null:button});
   const prepare = (url=page)=>f.native.onMessage.fire({action:'prepare_spatial', page:url, token:21});
   prepare();
   f.native.onMessage.fire({action:'network_policy',enabled:true}); f.flush();
@@ -200,6 +211,25 @@ test('one toolbar press initializes only the visible play control on the current
   assert.equal(clicks, 0);
   prepare(); prepare();
   assert.equal(clicks, 1);
+}
+
+test('one toolbar press initializes only the visible play control on the current spatial cover',
+  () => checkSpatialCover('https://astalavr.com/videos/demo/example'));
+test('a localized spatial cover accepts the toolbar action',
+  () => checkSpatialCover('https://astalavr.com/ja/videos/Ab123/example', 'video.movie'));
+test('the toolbar can initialize the same player on an unrelated host without page metadata',
+  () => checkSpatialCover('https://other.test/zh-Hant/watch/Ab123'));
+
+test('automatic VR handoff on a marked video page requires one top-level player', () => {
+  const attrs = {src:'https://cdn.test/movie.mp4', type:'video/mp4'};
+  const player = {getAttribute:()=>'STEREO_180_LR', querySelectorAll:()=>[{src:attrs.src, getAttribute:k=>attrs[k]}]};
+  const playing = (page, pageType, extra={}) => fixture(1, false, {page, pageType, spatialPlayers:[player], ...extra}).report()[0].spatial_playing;
+  assert.equal(playing('https://astalavr.com/fr-CA/watch/Ab123', 'video.movie'), true);
+  assert.equal(playing('https://astalavr.com/ja/videos/trending', 'website'), false);
+  assert.equal(playing('https://other.test/watch?id=Ab123', 'video.movie'), true);
+  assert.equal(playing('https://other.test/watch', 'video.movie', {subframe:true}), false);
+  assert.equal(playing('https://other.test/watch', 'video.movie', {spatialPlayers:[player,player]}), false);
+  assert.equal(playing('http://other.test/watch', 'video.movie'), false);
 });
 
 test('generic segment evidence requires one unprotected blob in its current load epoch',()=>{
@@ -230,7 +260,7 @@ test('Delight keeps playing a detached video with the source nodes moved onto it
     const src = 'https://cdn.test/' + name + '.mp4';
     return {src, getAttribute:key=>({src,type:'video/mp4'})[key] || null};
   });
-  const f = fixture(1, false, {page, spatialPlayers:[player], detachedSpatial:sources, fullscreen:false});
+  const f = fixture(1, false, {page, pageType:'video.movie', spatialPlayers:[player], detachedSpatial:sources, fullscreen:false});
   const video = player.wrappedJSObject.contentElement;
   const item = f.report()[0];
   assert.equal(item.spatial_playing, true);

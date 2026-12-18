@@ -337,7 +337,7 @@ class CloudStreamSourceTest {
         // name resolution failed while fetching the download address; both tries took 7 ms together.
         val waits=CloudStreamSource.LINK_RETRY_WAITS_MS
         CloudStreamSource.LINK_RETRY_WAITS_MS=longArrayOf(30,60)
-        // ZFJGBEHZ: the download server reset the connection twice within 433 ms on the first read.
+        // the download server reset the connection twice within 433 ms on the first read.
         for((at,expected) in listOf("link:dns" to 4,"link:refused" to 4,"link:provider" to 2,"proxy:reset" to 4,"proxy:refused" to 4,"proxy:eof" to 4,"link:eof" to 2,"proxy:timeout" to 2,"link:reset" to 2)) {
             val step=at.substringBefore(':');val error=at.substringAfter(':')
             val requests=AtomicInteger();val times=java.util.concurrent.ConcurrentLinkedQueue<Long>()
@@ -378,6 +378,31 @@ class CloudStreamSourceTest {
             }
             assertEquals(2,requests.get())
         } finally {upstream.stop(0)}
+    }
+
+    /** a refused part now carries the drive's own status: one retry as with the old 502, then its cause. */
+    @Test fun refusedPartIsRetriedOnceAndALimitIsNamed() {
+        for ((status, reason) in listOf(509 to "download_limited", 429 to "download_limited", 500 to "http_error", 502 to "http_error")) {
+            val requests=AtomicInteger()
+            val upstream=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+            upstream.createContext("/file") { exchange ->
+                requests.incrementAndGet()
+                exchange.responseHeaders.add("X-Thru3D-Read-Step","first_part")
+                exchange.responseHeaders.add("X-Thru3D-Read-Error",if(status==502)"range" else "http")
+                exchange.sendResponseHeaders(status,-1);exchange.close()
+            }
+            upstream.start()
+            try {
+                CloudStreamSource(10,{CloudLink("http://127.0.0.1:${upstream.address.port}/file") {emptyMap()}},::localConnection).use { source ->
+                    source.open().use { reader ->
+                        val error=assertThrows(PlaybackFailureException::class.java){reader.read(0,ByteArray(10),10)}
+                        assertEquals(reason,error.failure.reason);assertEquals(status,error.failure.httpStatus)
+                        assertEquals(if(status==502)"range" else "http",error.failure.cloud!!.getString("error"))
+                    }
+                }
+                assertEquals(2,requests.get())
+            } finally {upstream.stop(0)}
+        }
     }
 
     @Test fun aFailedReadReportsItsStepKindTimingAndEarlierSuccess() {

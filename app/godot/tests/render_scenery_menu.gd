@@ -30,7 +30,7 @@ func _run() -> void:
 		await create_timer(.15).timeout; await RenderingServer.frame_post_draw
 		save_frame(viewport,camera,menu,output.path_join(step[0]))
 	first_id=str(library.assets.keys()[0])
-	library.bind("image",first_id)
+	library.bind("global",first_id)
 	for view in ["scene","manage","adjust"]:
 		menu.view=view; menu.refresh()
 		await create_timer(.15).timeout; await RenderingServer.frame_post_draw
@@ -80,9 +80,11 @@ func _run() -> void:
 	menu.modal="delete"; menu.selected=[first_id]; menu.refresh()
 	await create_timer(.15).timeout; await RenderingServer.frame_post_draw
 	save_frame(viewport,camera,menu,output.path_join("delete.png"))
-	menu.open("image")
+	menu.state_provider=func(_mode): return {"selected":first_id, "choice":"custom", "photo_active":true, "can_import":true}
+	menu.open("global")
 	await create_timer(.15).timeout; await RenderingServer.frame_post_draw
 	save_frame(viewport,camera,menu,output.path_join("image.png"))
+	menu.state_provider=plain
 	# Use real unmarked files and real thumbnails for the confirmation-step preview.
 	var unmarked:=output.path_join("unmarked-review.png")
 	var picture:=Image.load_from_file(ProjectSettings.globalize_path("res://backgrounds/belfast_sunset_puresky.jpg"))

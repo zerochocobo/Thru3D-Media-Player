@@ -21,6 +21,7 @@ var cloudID = regexp.MustCompile(`^[1-9][0-9]*$`)
 // These routes are JNI-only. Never register them on the HTTP stream router.
 func deletionRoutes(router *gin.Engine) {
 	router.POST("/list115", list115)
+	router.POST("/hidden115", hidden115)
 	router.POST("/stat115", stat115)
 	router.POST("/companions115", companions115)
 	router.POST("/matches115", matches115)
@@ -41,12 +42,14 @@ type cloudTarget struct {
 	ResolvePath bool `json:"resolve_path"`
 }
 
+func player115Driver(name string) bool { return name == "115 Open" || name == "115 Client" }
+
 func targetStorage(t cloudTarget, deleting bool) (driver.Driver, string, error) {
 	if !cloudMount.MatchString(t.Mount) || !strings.HasPrefix(t.Path, "/") || path.Clean(t.Path) != t.Path || strings.ContainsAny(t.Path, "\x00\\") || len(t.FolderID) > 128 || t.FolderID != "" && !cloudID.MatchString(t.FolderID) || (deleting && (t.Path == "/" || !cloudID.MatchString(t.ID))) {
 		return nil, "", errors.New("invalid cloud target")
 	}
 	s, actual, err := op.GetStorageAndActualPath(t.Mount + t.Path)
-	if err != nil || s == nil || s.GetStorage().MountPath != t.Mount || s.Config().Name != "115 Open" || s.GetStorage().Disabled || actual != t.Path {
+	if err != nil || s == nil || s.GetStorage().MountPath != t.Mount || !player115Driver(s.Config().Name) || s.GetStorage().Disabled || actual != t.Path {
 		return nil, "", errors.New("cloud deletion unavailable")
 	}
 	return s, actual, nil

@@ -444,7 +444,7 @@ func _reflected_light() -> void:
 		var progress := clampf(fire.age/Handheld.SPARKLER_SECONDS,0,1)
 		var height := Handheld.SPARKLER_LENGTH-Handheld.SPARKLER_COATED*progress if spark else Handheld.CANDLE_LENGTH
 		var p: Vector3 = body.node.global_transform*(Vector3.UP*height)
-		var power := .021+.004*sin(_clock*43.0) if spark else .19*maxf(0.0,1.0-(Handheld.CANDLE_INTERVAL-fire.next_shot)*5.5)
+		var power := .021+.004*sin(_clock*43.0) if spark else .19*maxf(0.0,1.0-(fire.interval-fire.next_shot)*5.5)
 		if power <= 0: continue
 		var source := Vector4(p.x,p.y,p.z,power)
 		if first.w == 0.0: first = source

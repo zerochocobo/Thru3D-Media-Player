@@ -43,7 +43,7 @@ func _init() -> void:
 		entry("photo_close", "Close expanded photo", "photo", [bind("right_hand", "ax_button")]),
 		entry("photo_zoom_in", "Zoom in", "photo", [bind("right_hand", "stick_up")], true),
 		entry("photo_zoom_out", "Zoom out", "photo", [bind("right_hand", "stick_down")], true),
-		entry("drag_photo", "Drag picture", "photo", [bind("left_hand", "trigger_click"), bind("right_hand", "trigger_click")], false, true),
+		entry("drag_photo", "Drag flat photo", "photo", [bind("left_hand", "trigger_click"), bind("right_hand", "trigger_click")], false, true),
 		entry("reset_video", "Reset picture", "video", [bind("right_hand", "primary_click")]),
 		entry("reset_photo", "Reset picture", "photo", [bind("right_hand", "primary_click")]),
 		entry("projection_video", "Cycle projection", "video", [bind("left_hand", "primary_click")]),

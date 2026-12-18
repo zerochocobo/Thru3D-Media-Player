@@ -18,7 +18,7 @@ param([string]$ToolRoot = $(if ($env:THRU3D_TOOL_ROOT) { $env:THRU3D_TOOL_ROOT }
     # A separate package keeps emulator Debug diagnostics apart from an installed Release; .probe is the
     # QUEST Debug twin of the Douyin frame probe package. The .cabinbench app uses its own settings
     # for cold starts and idle scene comparisons on QUEST.
-    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing')][string]$DebugApplicationId = '',
+    [ValidateSet('','com.wapok.thru3d.emulator','com.wapok.thru3d.probe','com.wapok.thru3d.cabinbench','com.wapok.thru3d.asrtest','com.wapok.thru3d.filmlight','com.wapok.thru3d.drawing','com.wapok.thru3d.pc')][string]$DebugApplicationId = '',
     # PICO China uses the same identity, with a distinct channel and upload build number.
     [switch]$PicoChinaStore,
     # Optional Meta store identity, separate from the ordinary Quest application.
@@ -93,11 +93,12 @@ $applicationName = if ($QuestStore) { 'Thru3D Media Player XR' } else { 'Thru3D 
 $cabinBenchmark = $DebugApplicationId -eq 'com.wapok.thru3d.cabinbench'
 $asrTest = $DebugApplicationId -eq 'com.wapok.thru3d.asrtest'
 $filmLightTest = $DebugApplicationId -eq 'com.wapok.thru3d.filmlight'
+$pcTest = $DebugApplicationId -eq 'com.wapok.thru3d.pc'
 $drawingTest = $DebugApplicationId -eq 'com.wapok.thru3d.drawing'
-if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest) {
+if ($cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Quest') { throw 'The isolated player tests require QUEST Debug.' }
     $applicationId = $DebugApplicationId
-    $applicationName = if ($asrTest) { 'Thru3D ASR Test' } elseif ($filmLightTest) { 'Thru3D Film Light' } elseif ($drawingTest) { 'Thru3D Drawing Test' } else { 'Thru3D Cabin Benchmark' }
+    $applicationName = if ($asrTest) { 'Thru3D ASR Test' } elseif ($filmLightTest) { 'Thru3D Film Light' } elseif ($pcTest) { 'Thru3D PC Test' } elseif ($drawingTest) { 'Thru3D Drawing Test' } else { 'Thru3D Cabin Benchmark' }
 } elseif ($DebugApplicationId -and -not $probeVerification) {
     if ($BuildType -ne 'Debug' -or $XrVendor -ne 'Pico') { throw 'The emulator application id is limited to PICO Debug builds.' }
     $applicationId = $DebugApplicationId
@@ -152,6 +153,8 @@ if ($DouyinPlaybackLog) {
     $probeRepo = Join-Path $workspace 'build/gecko-frame-maven'
     $probeTool = Join-Path $workspace 'tools/geckoview/stage_engine.py'
     $probeArgs = @($GeckoProbeAar, '--gradle-cache', $env:GRADLE_USER_HOME, '--repository', $probeRepo)
+}
+if ($DouyinPlaybackLog) {
     $coordinate = & (Join-Path $workspace '.venv/Scripts/python.exe') $probeTool @probeArgs
     if ($LASTEXITCODE -ne 0) { throw 'Could not stage diagnostic GeckoView.' }
     $env:THRU3D_PROBE_MAVEN = ([Uri]$probeRepo).AbsoluteUri
@@ -178,6 +181,9 @@ if ($AndroidVersionCode -gt 0 -and $AndroidVersionCode -le $sourceVersionCode) {
 if ($XrVendor -eq 'Pico' -and $BuildType -eq 'Release' -and -not $customApkName) {
     $channelName = if ($PicoChinaStore) { 'PICO-CN-STORE' } else { 'PICO' }
     $ApkName = "Thru3D-$channelName-$appVersion-vc$expectedVersionCode-release-${releaseStamp}.apk"
+}
+if ($pcTest -and -not $customApkName) {
+    $ApkName = "Thru3D-QUEST-$appVersion-pc-debug-${releaseStamp}.apk"
 }
 if ($drawingTest -and -not $customApkName) {
     $ApkName = "Thru3D-QUEST-$appVersion-drawing-test-debug-${releaseStamp}.apk"
@@ -214,7 +220,7 @@ if ($AndroidVersionCode -gt 0) {
 if ($DebugApplicationId -or $QuestStore -or $RvmDistillCandidate) {
     if ($null -eq $originalExportPresets) { $originalExportPresets = [IO.File]::ReadAllBytes($exportPresetsPath) }
     $packagePresets = [IO.File]::ReadAllText($exportPresetsPath).Replace('package/unique_name="com.wapok.thru3d"', 'package/unique_name="' + $applicationId + '"')
-    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest) {
+    if ($QuestStore -or $RvmDistillCandidate -or $cabinBenchmark -or $asrTest -or $filmLightTest -or $drawingTest -or $pcTest) {
         $packagePresets = [regex]::Replace($packagePresets, '(?m)^package/name="[^"]*"', 'package/name="' + $applicationName + '"')
     }
     [IO.File]::WriteAllText($exportPresetsPath, $packagePresets, [Text.UTF8Encoding]::new($false))
@@ -254,6 +260,8 @@ if ($UsePreparedModelAssets) {
 }
 & "$workspace\tools\environment\Prepare-MpvAndroid.ps1" -ToolRoot $ToolRoot -Candidate $MpvCandidate
 & "$workspace\tools\environment\Prepare-Airplay.ps1" -ToolRoot $ToolRoot
+& python "$workspace\tools\environment\prepare_pc_stream.py"
+if ($LASTEXITCODE -ne 0) { throw 'PC streaming dependency check failed.' }
 & "$workspace\tools\environment\Prepare-Narration.ps1"
 & "$workspace\tools\environment\Prepare-NarrationModels.ps1"
 & "$workspace\tools\environment\Prepare-Listening.ps1"
@@ -507,6 +515,11 @@ if ($XrVendor -eq 'OpenXR' -and ($manifestText.Contains('com.oculus.supportedDev
 if ($LASTEXITCODE -ne 0) { throw 'Photo scanner APK verification failed.' }
 $apkArchive = [IO.Compression.ZipFile]::OpenRead($apkPath)
 try {
+    foreach ($asset in @('netflix-debug/manifest.json','netflix-debug/nf-http.js','netflix-debug/nf-eme.js','netflix-debug/nf-events.js','netflix-plain/manifest.json')) {
+        if ($null -ne $apkArchive.GetEntry("assets/$asset")) {
+            throw "Unexpected Netflix diagnostic packaging: $asset"
+        }
+    }
     if ($XrVendor -eq 'OpenXR') {
         if ($manifestText.Contains('android.intent.category.HOME') -or -not $manifestText.Contains('android.intent.category.LAUNCHER') -or
             -not $manifestText.Contains('com.yvr.systemcore') -or $manifestText -notmatch 'com\.yvr\.application\.mode[^\n]*\n[^\n]*"vr_only"') {
@@ -525,6 +538,14 @@ try {
     if ($abis.Count -ne 1 -or $abis[0] -ne 'arm64-v8a') { throw 'APK has unexpected native architectures.' }
     if (@($apkArchive.Entries | Where-Object { $_.FullName -match '^lib/.*/libgodot_android\.so$' }).Count -ne 1) { throw 'APK must contain exactly one Godot engine library.' }
     if (-not $apkArchive.GetEntry('lib/arm64-v8a/libgojni.so')) { throw 'APK is missing the embedded OpenList core.' }
+    # Connect to PC ships in the ordinary app too. Check the finished APK for every channel.
+    foreach ($pcEntry in @('lib/arm64-v8a/libquest_pc_stream.so','assets/player-licenses/pc-stream.txt',
+            'assets/scripts/toolbox/tool_cards.gdc','assets/scripts/toolbox/pc_desktop.gdc',
+            'assets/scripts/toolbox/pc_screen.gdc','assets/scripts/toolbox/pc_stream_info.gdc',
+            'assets/scripts/toolbox/pc_illustration.gdc')) {
+        $entry = $apkArchive.GetEntry($pcEntry)
+        if (-not $entry -or $entry.Length -eq 0) { throw "APK is missing Connect to PC component $pcEntry" }
+    }
     $coWatchLibrary = $apkArchive.Entries | Where-Object { $_.FullName -like 'lib/*/libwebrtc_native*' }
     if ($BuildType -eq 'Release' -and $coWatchLibrary) { throw 'Release APK must not carry the co-watch WebRTC library.' }
     if ($BuildType -ne 'Release' -and (Test-Path -LiteralPath (Join-Path $workspace 'app/godot/addons/webrtc_native/webrtc_native.gdextension')) -and -not $coWatchLibrary) { throw 'Debug APK is missing the co-watch WebRTC library.' }

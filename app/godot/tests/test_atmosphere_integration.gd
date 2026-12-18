@@ -80,7 +80,7 @@ func _run() -> void:
 	await settle(2.0)
 	check(air.last.theme == "" and air.field.opacity == 0.0, "Pictures start without a theme", air.last)
 	main.scenery.open(main.photo_menu)
-	check(menu.mode == "image" and menu._state.atmosphere.folder == true and menu._state.atmosphere.theme == "", "The image tab is scoped to the picture's folder", menu._state.atmosphere)
+	check(menu.mode == "global" and menu._state.atmosphere.folder == true and menu._state.atmosphere.theme == "", "Shared scenes keep the picture folder's own atmosphere", menu._state.atmosphere)
 	menu._activate(menu.ATMOSPHERE + 3)
 	check(air.theme_photo == "" and air.theme_global == "snow", "A folder's choice leaves the defaults alone")
 	check(air.memory.lookup("file://" + folder) == {"theme": "leaves"}, "The folder remembers", air.memory.lookup("file://" + folder))

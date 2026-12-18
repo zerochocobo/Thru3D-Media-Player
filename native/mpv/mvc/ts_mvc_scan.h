@@ -297,11 +297,12 @@ static inline int thru_ts_mvc_scan(const uint8_t *data, size_t size, ThruTsMvc *
     return THRU_TS_MVC_MORE;
 }
 
-/* The decoder's validated range: 8-bit 4:2:0 progressive High, up to 1920x1080 per eye. */
+/* The decoder's validated range: 8-bit 4:2:0 progressive High, up to 1920x1088 per eye
+ * (some discs are coded as 1088 whole macroblock rows, without a crop to 1080). */
 static inline int thru_ts_mvc_supported(const ThruTsMvc *s)
 {
     return s->progressive && s->profile == 100 && s->chroma == 1 && s->depth == 8 &&
-           s->width >= 16 && s->width <= 1920 && s->height >= 16 && s->height <= 1080 &&
+           s->width >= 16 && s->width <= 1920 && s->height >= 16 && s->height <= 1088 &&
            !(s->width & 1) && !(s->height & 1);
 }
 #endif

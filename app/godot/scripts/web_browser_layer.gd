@@ -39,6 +39,7 @@ var _effect_sent := ""
 var _effect_poll := 0
 var _effect_error := ""
 var effect_state := "preparing"
+var effect_info := {}
 ## Picture quality mode on a 2D page: Gecko draws into WebBrowserQualityBridge, which draws into this layer.
 ## A 3D pair takes the mode on its own thread (effects) without this.
 var quality := false
@@ -236,6 +237,7 @@ func configure_effect(strength: float, position: float, identity: String, fill: 
 	var raw := str(effects.status(id))
 	JavaClassWrapper.get_exception()
 	var info: Variant = JSON.parse_string(raw)
+	effect_info = info if info is Dictionary else {}
 	_effect_error = str(info.get("error", "")) if info is Dictionary else ""
 	effect_state = str(info.get("state", "preparing")) if info is Dictionary else "preparing"
 	return _effect_error

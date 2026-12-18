@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SystemVideoPostProcessingTest {
-    // Lines from Space Pro logs UY78PK7T and PEPNW2B9 (2026-12).
+    // Lines from Space Pro logs (2026-12).
     private val log = listOf(
         "12-05 22:59:06.223 19825 21804 I QuestMpvSource: Decoder options priority=0,operating_rate=30",
         "12-05 22:59:06.269 19825 21850 I MediaPostProcPolicy: postproc policy result package=com.wapok.thru3d uid=10167 pid=19825 allowed=0x0 frcInterp=0 reason=global_features_disabled",

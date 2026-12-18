@@ -40,7 +40,7 @@ class EmbyFolderBrowseTest {
                 assertEquals("/Videos/$id/stream", client.stream(id, "source_1").url.path)
                 assertTrue("/Users/user1/Items/$id" in paths && "/Items/$id/PlaybackInfo" in paths)
                 val count = paths.size
-                for (bad in listOf(".", "..", "../x", "a/b", "a\\b", "a?x", "a#x", "a%2fb", "a:b", "a b", "a".repeat(65))) {
+                for (bad in listOf(".", "..", "../x", "a/b", "a\\b", "a?x", "a#x", "a%2fb", "a:b", "a b", "a".repeat(129))) {
                     assertThrows(MediaServerFailure::class.java) { client.browse(request.put("parent_id", bad)) }
                     assertThrows(MediaServerFailure::class.java) { client.stream(bad) }
                     assertThrows(MediaServerFailure::class.java) { client.cover(bad) }
@@ -63,7 +63,7 @@ class EmbyFolderBrowseTest {
             val args = query(request)
             requests.add(args)
             when (args["ParentId"]) {
-                "bad" -> reply(listOf(movie("bad/path")), args)
+                "bad" -> reply(listOf(movie("bad\npath")), args)
                 "empty" -> reply(emptyList(), args)
                 "mixed" -> {
                     val rows = JSONArray().put(movie("ok_1")).put(JSONObject.NULL).put(JSONObject()).put(movie("x").put("Id", JSONObject.NULL))
@@ -88,10 +88,18 @@ class EmbyFolderBrowseTest {
                     (rows.objects() + second.getJSONArray("entries").objects()).map { it.getString("id") })
                 request.put("page", 1)
                 val mixed = client.browse(request.put("parent_id", "mixed"))
-                assertEquals(4, mixed.getInt("skipped"))
-                assertEquals(listOf("ok_1", "ok_2"), mixed.getJSONArray("entries").objects().map { it.getString("id") })
+                // A list inside an item holding something else costs that entry, not the item.
+                assertEquals(3, mixed.getInt("skipped"))
+                assertEquals(listOf("ok_1", "bad", "ok_2"), mixed.getJSONArray("entries").objects().map { it.getString("id") })
                 assertEquals(0, client.browse(request.put("parent_id", "empty")).getJSONArray("entries").length())
-                assertThrows(MediaServerFailure::class.java) { client.browse(request.put("parent_id", "bad")) }
+                val wholly = assertThrows(MediaServerFailure::class.java) { client.browse(request.put("parent_id", "bad")) }
+                // a page of unreadable rows says which part of the ids was wrong, in numbers only.
+                assertEquals("Invalid server response", wholly.code)
+                val check = JSONObject(wholly.serverDetail)
+                assertEquals(1, check.getInt("rows")); assertEquals(1, check.getInt("chars")); assertEquals(8, check.getInt("longest"))
+                assertEquals(0, check.getInt("missing")); assertEquals(0, check.getInt("long"))
+                assertFalse(wholly.serverDetail.contains("bad"))
+                assertEquals(3, mixed.getJSONObject("id_check").getInt("missing"))
             }
         }
     }

@@ -20,9 +20,19 @@ inline bool software_can_carry(long long width, long long height) {
     return width > 0 && height > 0 && width * height <= 1920LL * 1088LL;
 }
 
+// AVI carries no presentation times, and the MediaCodec decoders of the Android 10 headsets (PICO 4, 4 Pro,
+// Neo3) then return no picture: "Input packet is missing PTS" until the output deadline.
+// An HTTP address (cloud, server, SMB or USB through the local proxy) differs on every open, so AbandonedHardware never finds it again:
+// such a file starts in software. Newer headsets were not seen to fail and keep the hardware decoder.
+inline bool remote_avi_in_software(std::string_view path, int device_api, std::string_view format,
+                                   long long width, long long height) {
+    const bool remote = path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0;
+    return remote && device_api > 0 && device_api <= 29 && format == "avi" && software_can_carry(width, height);
+}
+
 // Sources whose hardware decoder was abandoned in this process. A later open of the same source
 // (a mode change reopens it) starts in software instead of waiting on that decoder again: its
-// second stall is not always caught before the output deadline (UND3H467, MPEG-4 ASP in AVI).
+// second stall is not always caught before the output deadline (MPEG-4 ASP in AVI).
 // Process lifetime only; a proxy address that changes per open is simply not found.
 class AbandonedHardware {
 public:

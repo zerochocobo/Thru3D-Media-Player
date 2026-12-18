@@ -163,6 +163,9 @@ static func style_text(config: Dictionary) -> String:
 	var id := str(config.get("style", "general"))
 	return clean_style(str(config.get("style_custom", ""))) if id == "custom" else str(STYLES.get(id, ""))
 
+## What the log keeps of a model's reply.
+const REPLY_LIMIT := 4000
+
 ## Which service, model and wording produced a line. Stored beside saved
 ## translations so that a different setup translates them again.
 static func engine(config: Dictionary) -> String:
@@ -319,9 +322,13 @@ static func _plausible(source: String, output: String) -> bool:
 	return not (source.length() < 20 and output.length() > maxi(80, source.length() * 4))
 
 ## {"outputs": [...]} on success; otherwise {"reason": refused|format|empty}.
-## `usage` is present whenever the service reported it.
+## `usage` is present whenever the service reported it. `reply` is what the model wrote
+## (thinking removed, at most REPLY_LIMIT characters), for the log page only.
+## A batch with some lines usable still has reason "format", with `partial` (index from
+## 0 -> text) and `problem` ({"code": not_json|no_lines|missing|extra|ids|cut, "count": n};
+## cut: the answer stopped at the length limit).
 static func parse_reply(body: String, batch: Array, single: bool) -> Dictionary:
-	var result := {"outputs": [], "reason": "format", "tokens_in": 0, "tokens_out": 0}
+	var result := {"outputs": [], "reason": "format", "tokens_in": 0, "tokens_out": 0, "reply": "", "partial": {}, "problem": {}}
 	var data: Variant = _json(body)
 	if not data is Dictionary: return result
 	var usage: Variant = data.get("usage")
@@ -339,6 +346,7 @@ static func parse_reply(body: String, batch: Array, single: bool) -> Dictionary:
 	if not content is String or str(content).strip_edges().is_empty():
 		result.reason = "refused"; return result
 	var text := _unfence(_unthink(str(content)))
+	result.reply = text.left(REPLY_LIMIT)
 	if text.is_empty():
 		result.reason = "refused"; return result
 	if single:
@@ -352,25 +360,81 @@ static func parse_reply(body: String, batch: Array, single: bool) -> Dictionary:
 		text = text.replace("\n", " ").strip_edges()
 		if not _plausible(str(batch[0].text), text): result.reason = "refused"; return result
 		result.outputs = [text]; result.reason = ""; return result
-	var open := text.find("{"); var close := text.rfind("}")
-	# No JSON at all from a model that otherwise answered: it explained instead of translating.
-	if open < 0 or close <= open: result.reason = "refused"; return result
-	var parsed: Variant = _json(text.substr(open, close - open + 1))
-	if not parsed is Dictionary or not parsed.get("lines") is Array: return result
-	var by_id := {}
-	for row: Variant in parsed.lines:
-		if not row is Dictionary or not row.get("text") is String: return result
-		var id: Variant = row.get("id")
-		if not (id is float or id is int) or float(id) != floorf(float(id)) or by_id.has(int(id)): return result
-		by_id[int(id)] = str(row.text).replace("\n", " ").strip_edges()
-	if by_id.size() != batch.size(): return result
-	var outputs := []
+	var rows: Variant = _rows(text)
+	if rows == null:
+		# No JSON at all from a model that otherwise answered: it explained instead of translating.
+		if not "{" in text and not "[" in text: result.reason = "refused"
+		else: result.problem = {"code": "cut" if str(choice.get("finish_reason", "")) == "length" else "not_json", "count": batch.size()}
+		return result
+	if not rows is Array: result.problem = {"code": "no_lines", "count": batch.size()}; return result
+	var found := _lines(rows, batch.size())
+	var by_index: Dictionary = found.lines
+	var usable := {}
+	var unusable := 0
 	for i in batch.size():
-		if not by_id.has(i + 1): return result
-		if not _plausible(str(batch[i].text), by_id[i + 1]): result.reason = "refused"; return result
-		outputs.append(by_id[i + 1])
-	result.outputs = outputs; result.reason = ""
+		if not by_index.has(i): continue
+		var line := str(by_index[i]).replace("\n", " ").strip_edges()
+		if _plausible(str(batch[i].text), line): usable[i] = line
+		else: unusable += 1
+	if usable.size() == batch.size():
+		for i in batch.size(): result.outputs.append(usable[i])
+		result.reason = ""; return result
+	# Every line it gave was empty or an explanation: the model declined the batch.
+	if usable.is_empty() and unusable > 0 and unusable == by_index.size(): result.reason = "refused"; return result
+	result.partial = usable
+	var missing := batch.size() - usable.size()
+	if bool(found.numbered) and int(found.wrong) > 0: result.problem = {"code": "ids", "count": missing}
+	elif not bool(found.numbered) and rows.size() > batch.size(): result.problem = {"code": "extra", "count": rows.size() - batch.size()}
+	else: result.problem = {"code": "missing", "count": missing}
+	if str(choice.get("finish_reason", "")) == "length": result.problem = {"code": "cut", "count": missing}
 	return result
+
+## The list of answers, however the model wrapped it: {"lines": [...]}, {"translations": [...]},
+## a bare [...], or any of those with words around them. null when there is no JSON in it;
+## an empty Dictionary when there is JSON but no list.
+static func _rows(text: String) -> Variant:
+	var parsed: Variant = _json(text)
+	if parsed == null:
+		# Broken as a whole (cut off, a stray quote): the answers that are whole on their own still count.
+		var whole := []
+		for found: RegExMatch in RegEx.create_from_string("\\{[^{}]*\\}").search_all(text):
+			var row: Variant = _json(found.get_string())
+			if row is Dictionary and row.has("id"): whole.append(row)
+		if not whole.is_empty(): return whole
+	if parsed == null:
+		var open := text.find("{"); var close := text.rfind("}")
+		if open >= 0 and close > open: parsed = _json(text.substr(open, close - open + 1))
+	if parsed == null:
+		var open := text.find("["); var close := text.rfind("]")
+		if open >= 0 and close > open: parsed = _json(text.substr(open, close - open + 1))
+	if parsed == null: return null
+	if parsed is Array: return parsed
+	if parsed is Dictionary:
+		for name: String in ["lines", "translations", "subtitles"]:
+			if parsed.get(name) is Array: return parsed[name]
+	return {}
+
+## Answers by line (index from 0). Numbered rows go by their number ("1" counts as 1; numbers
+## outside the batch, often context it repeated, are left out; a repeated number keeps the
+## first); rows without numbers count only when there are exactly as many as lines.
+static func _lines(rows: Array, count: int) -> Dictionary:
+	var lines := {}; var numbered := false; var wrong := 0; var plain := []
+	for row: Variant in rows:
+		if row is String: plain.append(row); continue
+		if not row is Dictionary: continue
+		var value: Variant = row.get("text", row.get("translation"))
+		if not value is String: value = ""
+		var id: Variant = row.get("id")
+		if id is String and str(id).strip_edges().is_valid_int(): id = int(str(id).strip_edges())
+		if not (id is float or id is int) or float(id) != floorf(float(id)):
+			plain.append(value); continue
+		numbered = true
+		var index := int(id) - 1
+		if index < 0 or index >= count: wrong += 1; continue
+		if not lines.has(index): lines[index] = value
+	if not numbered and plain.size() == count:
+		for i in count: lines[i] = plain[i]
+	return {"lines": lines, "numbered": numbered, "wrong": wrong}
 
 ## Ids from GET /models, for the picker.
 static func parse_models(body: String) -> Array:

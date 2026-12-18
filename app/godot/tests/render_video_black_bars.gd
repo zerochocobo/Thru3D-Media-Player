@@ -31,19 +31,27 @@ func run() -> void:
 	var menu := Menu.new()
 	var bars := Bars.new()
 	bars.restore([0.1,0.15,0.2,0.05])
+	var blocked := {}
 	menu.state_provider = func(): return {"has_video":true,"source_uri":"file:///bars-preview.mp4",
-		"geometry":0,"stereo":false,"screen_distance":2.0,"screen_scale":100.0,
-		"screen_dimensions":Vector2(1.7778,1),"black_bars":bars.ui()}
+		"geometry":0,"stereo":true,"screen_distance":2.0,"screen_scale":100.0,
+		"screen_dimensions":Vector2(1.7778,1),"black_bars":bars.ui() if blocked.is_empty() else blocked}
 	camera.add_child(menu)
 	menu.set_process(false)
 	menu.visible = true
 	menu.position = Vector3(0,-0.5,-1.5)
 	menu._activate(Menu.SCREEN_SETTINGS)
-	menu._activate(Menu.SCREEN_SHAPE_GROUP)
 	for language in ["zh","zh_Hant","en","ja"]:
 		Menu.I18n.use(language)
+		menu._expanded_screen_group = Menu.SCREEN_PLACEMENT_GROUP
+		menu.refresh()
+		await snapshot(language+"-screen")
+		menu._activate(Menu.SCREEN_SHAPE_GROUP)
 		menu.refresh()
 		await snapshot(language+"-mode")
+		blocked.reason = "scene"
+		menu.refresh()
+		await snapshot(language+"-blocked")
+		blocked.clear()
 		bars.begin_edit()
 		menu.refresh()
 		await snapshot(language+"-trim")
@@ -98,6 +106,44 @@ func run() -> void:
 		if probe:
 			if not is_equal_approx(Bars.measure(sample).bars.y, 23.0/180): failures.append("Eye sample lost the original bars")
 		elif sample.get_size() != Vector2i(48,27): failures.append("Ambient sampling size changed")
+	overlay.visible = false
+	for tb in [false,true]:
+		var size := Bars.sample_size(true,tb)
+		var packed := Image.create_empty(size.x,size.y,false,Image.FORMAT_RGBA8)
+		packed.fill(Color.BLACK)
+		var content := Rect2i(32,27,256,126)
+		packed.fill_rect(content,Color.RED)
+		content.position += size-Bars.SAMPLE
+		packed.fill_rect(content,Color.GREEN)
+		var pair := ImageTexture.create_from_image(packed)
+		var sample := await lamp._capture_image(pair.get_rid(),false,true,Vector2.ONE,tb,true)
+		var crop := Vector4(.1,.15,.1,.15)
+		if sample.get_size() != size or not Bars.measure_frame(sample,true,tb).bars.is_equal_approx(crop):
+			failures.append("Lost packed stereo frame in the eye buffer")
+		if sample.get_pixel(160,90).r < .95 or sample.get_pixel(size.x-160,size.y-90).g < .95:
+			failures.append("Stereo probe did not capture distinct eyes")
+		for shader in [Binding.PAIR_SHADER, Binding.plain_variant(Binding.PAIR_SHADER)]:
+			material.shader = shader
+			material.set_shader_parameter("color_texture",pair)
+			material.set_shader_parameter("source_size",Vector2(size))
+			material.set_shader_parameter("stereo_sbs",true)
+			material.set_shader_parameter("top_bottom",tb)
+			material.set_shader_parameter("video_trim",crop)
+			material.set_shader_parameter("alpha_enabled",false)
+			material.set_shader_parameter("stereo_offset",Vector2.ZERO)
+			for eye in [1,2]:
+				material.set_shader_parameter("viewing_eye",eye)
+				var shown_eye := await snapshot("native-%s-%s" % ["tb" if tb else "sbs",eye])
+				for x in [4,320,635]:
+					for y in [4,180,355]:
+						var pixel := shown_eye.get_pixel(x,y)
+						if pixel[eye-1] < .95 or pixel[2-eye] > .05: failures.append("Wrong stereo eye or visible bars")
+			# The discarded part contains real pixels: alignment must still keep it hidden.
+			material.set_shader_parameter("video_trim",Vector4(.2,.15,.1,.15))
+			material.set_shader_parameter("viewing_eye",0)
+			material.set_shader_parameter("stereo_offset",Vector2(.1,0))
+			var aligned := await snapshot("native-aligned")
+			if aligned.get_pixel(22,180).r > .05 or aligned.get_pixel(54,180).r < .95: failures.append("Stereo shift uncovered cropped pixels")
 	lamp.queue_free()
 	viewport.queue_free()
 	await process_frame

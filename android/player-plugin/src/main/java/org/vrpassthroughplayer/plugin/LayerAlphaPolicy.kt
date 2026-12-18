@@ -7,7 +7,7 @@ import android.os.Build
 internal object LayerAlphaPolicy {
     const val SPACE_PRO = "swan"
     /** PICO Space Pro from this system build: users saw the video's own background left over the room in
-     * stereo video, the only Alpha that uses this blend there (logs YAFATXKF and 4KFWG4XZ, 2026-12). It is
+     * stereo video, the only Alpha that uses this blend there (December 2026 logs). It is
      * Build.VERSION.INCREMENTAL, the build's date and time. */
     const val SPACE_PRO_BUILD = 20261204022939L
 

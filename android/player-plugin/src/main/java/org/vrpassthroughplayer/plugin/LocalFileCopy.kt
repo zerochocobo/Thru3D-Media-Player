@@ -8,9 +8,14 @@ import java.util.concurrent.Executors
 
 /** A picker token pins the server revision or the actual cloud mount, not just a display name. */
 internal class CopyEndpoint(val id: String, val title: String, val provider: String, val revision: String,
-    val directShare: Boolean = false) {
+    val directShare: Boolean = false, val access: Hidden115Sessions.Access? = null) {
     val smb get() = provider == "smb"
+    fun validFor(sessions: Hidden115Sessions): Boolean =
+        access?.locking != true && sessions.current(id, revision) == access
 }
+
+// Destination rows belong to the short-lived picker, never to the media library.
+internal class CopyFolderPage(val entries: JSONArray, val nextOffset: Int)
 
 internal class CopyInput(val file: File, val size: Long, val modified: Long) {
     fun unchanged() = MediaDeletePolicy.regular(file) && file.length() == size && file.lastModified() == modified
@@ -53,7 +58,7 @@ internal class LocalFileCopy(
                     }
                     // One unavailable credential store must not hide the other one.
                     val shares = runCatching { smb().copyTargets() }
-                    val accounts = runCatching { startCloud(); CloudLibrary.copyTargets() }
+                    val accounts = runCatching { startCloud(); CloudLibrary.copyTargets(localPicker = true) }
                     shares.getOrNull()?.forEach(::add)
                     accounts.getOrNull()?.forEach(::add)
                     if (rows.length() == 0 && (shares.isFailure || accounts.isFailure)) error("store unavailable")
@@ -67,8 +72,9 @@ internal class LocalFileCopy(
                         "folders" -> {
                             val offset = request.optInt("offset")
                             require(offset >= 0)
-                            val entries = JSONArray()
+                            val entries: JSONArray
                             if (dest.smb) {
+                                entries = JSONArray()
                                 val items = smb().copyFolders(dest, path)
                                 for (i in 0 until items.length()) {
                                     val item = items.getJSONObject(i)
@@ -77,9 +83,7 @@ internal class LocalFileCopy(
                                 }
                             } else {
                                 val page = CloudLibrary.copyFolders(dest, path, folder, offset, stop)
-                                page.files.filter { it.folder }.forEach {
-                                    entries.put(JSONObject().put("title", it.name).put("path", it.id).put("folder", it.objectId))
-                                }
+                                entries = page.entries
                                 result.put("next", page.nextOffset)
                             }
                             result.put("entries", entries).put("can_copy", !dest.smb || dest.directShare || path != "/")
@@ -143,7 +147,7 @@ internal class LocalFileCopy(
     }
 
     companion object {
-        val providers = setOf(CloudDrive.OPEN115, CloudDrive.BAIDU, CloudDrive.ALIYUN, CloudDrive.OPEN123,
+        val providers = setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.BAIDU, CloudDrive.ALIYUN, CloudDrive.OPEN123,
             CloudDrive.ONEDRIVE, CloudDrive.WEBDAV)
 
         fun validFolderName(name: String, smb: Boolean) = CloudPaths.validName(name) && !name.startsWith('.') &&

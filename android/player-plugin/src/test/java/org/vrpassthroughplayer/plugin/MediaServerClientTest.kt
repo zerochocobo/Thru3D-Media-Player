@@ -221,6 +221,66 @@ class MediaServerClientTest {
         }
     }
 
+    /** an address that answers every byte range with the whole file (200). */
+    @Test fun videoWithoutByteRangesPlaysWholeAndDiscsAndOtherFilesStillRefuse() {
+        val film = ByteArray(50_000) { (it % 251).toByte() }
+        Fixture { _, _, _ -> Reply(200, "Accept-Ranges: none\r\n", film) }.use { fixture ->
+            val a = MediaServerAccount("id", "test", fixture.url, "")
+            fun link(name: String) = MediaStreamLink(URI(fixture.url), "id", basename = name)
+            HttpRangeStreamSource(a, serverVideo = true, fallbackLog = {}) { link("film.mp4") }.use { source ->
+                assertEquals(film.size.toLong(), source.size); assertTrue(source.wholeFileResponse)
+                source.open().use { reader ->
+                    val sample = ByteArray(16)
+                    for (offset in listOf(0, 40_000, 100)) { // From the start, then past the part before a seek.
+                        val count = reader.read(offset.toLong(), sample, sample.size)
+                        assertTrue(count > 0)
+                        assertArrayEquals(film.copyOfRange(offset, offset + count), sample.copyOf(count))
+                    }
+                }
+            }
+            // A disc image and everything that is not a video are read all over the file: refused, and why is recorded.
+            for (open in listOf<() -> HttpRangeStreamSource>(
+                { HttpRangeStreamSource(a, serverVideo = true, fallbackLog = {}) { link("film.iso") } },
+                { HttpRangeStreamSource(a, fallbackLog = {}) { link("comic.cbz") } })) {
+                val error = assertThrows(MediaServerFailure::class.java) { open().close() }
+                assertEquals("Server does not support seeking", error.code)
+                assertEquals("status=200 accept_ranges=none length=known", error.serverDetail)
+            }
+        }
+    }
+    @Test fun remoteAddressWithoutByteRangesIsReadThroughTheServerWhenThatHasThem() {
+        val film = ByteArray(50_000) { (it % 251).toByte() }
+        for (serverAnswer in listOf("ranges", "placeholder", "whole", "missing")) {
+            val failed = AtomicInteger()
+            Fixture { request, headers, _ ->
+                val range = headers["range"].orEmpty().removePrefix("bytes=").split('-')
+                val start = range[0].toIntOrNull() ?: 0; val end = range.getOrNull(1)?.toIntOrNull() ?: film.lastIndex
+                when {
+                    request.contains("/remote") || serverAnswer == "whole" -> Reply(200, "", film)
+                    serverAnswer == "ranges" -> Reply(206, "Content-Range: bytes $start-$end/${film.size}\r\n", film.copyOfRange(start, end + 1))
+                    serverAnswer == "placeholder" -> Reply(206, "Content-Range: bytes 0-0/1\r\n", byteArrayOf(1))
+                    else -> Reply(404, "", ByteArray(0))
+                }
+            }.use { fixture ->
+                val a = MediaServerAccount("id", "test", fixture.url, "")
+                HttpRangeStreamSource(a, serverVideo = true, remoteFailed = { failed.incrementAndGet() }, fallbackLog = {}) {
+                    MediaStreamLink(URI(fixture.url + "/remote"), "id", remote = true, basename = "film.mkv",
+                        server = MediaStreamLink(URI(fixture.url + "/server"), "id", basename = "film.mkv"))
+                }.use { source ->
+                    assertEquals(serverAnswer, film.size.toLong(), source.size)
+                    assertEquals(serverAnswer, serverAnswer != "ranges", source.wholeFileResponse)
+                    assertEquals(serverAnswer, serverAnswer == "ranges", !source.original().remote)
+                    assertEquals(1, failed.get())
+                    source.open().use { reader ->
+                        val sample = ByteArray(16)
+                        val count = reader.read(30_000, sample, sample.size)
+                        assertArrayEquals(serverAnswer, film.copyOfRange(30_000, 30_000 + count), sample.copyOf(count))
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun fileLabelledAsTextPlaysAndRefusedPageNamesItsType() {
         // fnOS log a valid ranged answer was refused for its type alone.
         for (type in listOf("text/vnd.trolltech.linguist", "text/plain; charset=utf-8")) {
@@ -750,7 +810,7 @@ class MediaServerClientTest {
         }
     }
 
-    /** TRRBPWEX: the first request for the video, the size probe, gets no response headers in time. */
+    /** the first request for the video, the size probe, gets no response headers in time. */
     private fun silentProbeServer(stalls: Int, probes: java.util.concurrent.atomic.AtomicInteger, body: (String) -> Unit) {
         val bytes = ByteArray(10) { it.toByte() }
         val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))

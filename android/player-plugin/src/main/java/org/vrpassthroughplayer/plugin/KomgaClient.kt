@@ -119,7 +119,11 @@ internal class KomgaClient(private val account: MediaServerAccount, private val 
                     else -> "createdDate"
                 }
                 val direction = if (request.optString("direction") == "ASC") "asc" else "desc"
-                val sort = if (term.isNotEmpty()) "" else "&sort=$order,$direction&sort=name,asc"
+                val sort = when {
+                    series && request.optBoolean("sample") -> "&sort=random,asc"
+                    term.isNotEmpty() -> ""
+                    else -> "&sort=$order,$direction&sort=name,asc"
+                }
                 json("$kind/list?$paging$sort", search)
             }
         }
@@ -127,7 +131,61 @@ internal class KomgaClient(private val account: MediaServerAccount, private val 
             if (kind == "books") book(it) else group(it, kind)
         }
     }
-    override fun browse(request: JSONObject) = list(request, 48)
+    override fun browse(request: JSONObject): JSONObject {
+        if (!request.optBoolean("sample")) return list(request, 48)
+        mediaRequire(request.optString("parent_id").isEmpty() && request.optString("mode") in setOf("all","series","library"))
+        // A stable, filtered index works for both series and books, even on servers that ignore
+        // random book sorting. Keep the first page and reuse it whenever the sampled index fits.
+        val query = JSONObject(request.toString()).put("page", 1)
+        val first = list(query, 48)
+        val total = first.getInt("total").coerceIn(0, 1000001)
+        val pool = objects(first.getJSONArray("entries"))
+        val previous = request.optJSONArray("previous")
+        val avoid = (0 until minOf(6, previous?.length() ?: 0)).map { previous!!.optString(it) }.toSet()
+        val found = linkedMapOf<String,JSONObject>()
+        fun add(item: JSONObject) { found[item.getString("id")] = item }
+        if (total <= 48 || request.optString("mode") == "series") pool.shuffled().forEach(::add)
+        else {
+            val sampled = mutableSetOf<Int>()
+            while (sampled.size < 8 && found.keys.count { it !in avoid } < 6) {
+                val index = kotlin.random.Random.nextInt(total)
+                if (!sampled.add(index)) continue
+                if (index < pool.size) add(pool[index])
+                else objects(list(query.put("page", index+1), 1).getJSONArray("entries")).forEach(::add)
+            }
+            if (found.keys.count { it !in avoid } < 6) pool.shuffled().forEach(::add)
+        }
+        val batch = found.values.sortedBy { it.getString("id") in avoid }.take(6)
+        return JSONObject().put("entries", JSONArray(batch)).put("page",1).put("total",batch.size).put("skipped",0)
+    }
+
+    /** Ordinary users can write their own client settings. One key per star means that
+     * two devices editing different books do not replace each other's lists. */
+    fun syncStars(request: JSONObject): JSONObject {
+        val settings = json("client-settings/user/list")
+        val changes = KomgaStars.merge(request,settings)
+        if (changes.patch.length() > 0) {
+            val connection = http.open(endpoint("client-settings/user"),json=changes.patch,method="PATCH")
+            http.release(connection)
+        }
+        val additions = JSONArray()
+        // Bound the work of opening a shelf. Continue in a new cancellable request.
+        val start = request.optInt("offset",0).coerceIn(0,changes.fetch.size)
+        var unavailable = 0
+        for (id in changes.fetch.drop(start).take(12)) {
+            val node = try {
+                if (id.startsWith("s-")) group(json("series/"+KomgaUri.id(id.drop(2))),"series") else detail(id)
+            } catch (e: MediaServerFailure) {
+                if (e.httpStatus !in listOf(403,404)) throw e
+                unavailable++
+                continue
+            }
+            mediaRequire(node.getString("id") == id)
+            additions.put(node)
+        }
+        return JSONObject().put("added",additions).put("removed",JSONArray(changes.removed))
+            .put("offset",start+unavailable).put("more",changes.fetch.size > start+12)
+    }
 
     override fun home(request: JSONObject): JSONObject {
         val libs = libraries().mediaRows("id") {

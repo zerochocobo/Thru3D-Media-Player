@@ -429,12 +429,10 @@ class DlnaLibraryTest {
     @Test fun playbackDiagnosticsCompareTheServerResponseWithThePlayerMatch() {
         val previousLog = DlnaClient.log
         val previousMode = PlaybackPrivacy.mode
-        val previouslyProtected = PlaybackPrivacy.protectedFavorites
         val messages = mutableListOf<String>()
         DlnaClient.log = { messages.add(it) }
         try {
             PlaybackPrivacy.mode = "all"
-            PlaybackPrivacy.protectedFavorites = false
             CaptionFixture().use { f ->
                 val library = f.library()
                 f.directoryResource = "/private-name.mp4?token=secret-value"
@@ -515,7 +513,6 @@ class DlnaLibraryTest {
         } finally {
             DlnaClient.log = previousLog
             PlaybackPrivacy.mode = previousMode
-            PlaybackPrivacy.protectedFavorites = previouslyProtected
         }
     }
 

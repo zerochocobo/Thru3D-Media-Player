@@ -39,6 +39,7 @@ var value_label: Label3D
 var boost_fill: MeshInstance3D
 var boosted := false
 var busy_ring: MeshInstance3D
+var matte_ring: MeshInstance3D
 var hand_lock_ring: MeshInstance3D
 var strength_open := false
 var global_footer := false
@@ -106,7 +107,7 @@ func sync(now: int = -1) -> void:
 	if busy_ring: busy_ring.visible=depth_preparing()
 	_tips[DEPTH]=_depth_tip()
 	_update_tooltip()
-	var near: bool = has_pointer_capture() or near_hands.values().has(true) or now < _error_until or host.video_missing()
+	var near: bool = has_pointer_capture() or near_hands.values().has(true) or now < _error_until or host.video_missing() or not _matte_caption().is_empty()
 	if near:
 		last_near = now
 		if entered < 0: entered = now
@@ -120,8 +121,8 @@ func _state() -> Array:
 	if not host: return []
 	var cinema: bool = host.on_screen()
 	return [cinema, host.toolbar_shown, cinema and host.cinema_toolbar_required(),
-		host.picture_settings, host.browser.picture_quality, host.depth.enabled, host.depth.matte,
-		host.depth.error, host.selecting, host.is_focused(), host.is_video_focused(), host.locating_video(),
+		host.picture_settings, host.depth_settings, host.browser.picture_quality, host.depth.enabled, host.depth.matte,
+		host.depth.error, _matte_caption(), host.selecting, host.is_focused(), host.is_video_focused(), host.locating_video(),
 		host.video_missing(), host.browser.keyboard_visible(host.window_id), host.browser.hand_locked,
 		host.browser.eyes_point, boosted, strength_open, I18n.language]
 
@@ -196,6 +197,9 @@ func near_menu_bounds() -> Rect2:
 func depth_preparing() -> bool:
 	return host and host.depth.enabled and host.depth.state!="ready" and host.depth.error.is_empty()
 
+func _matte_caption() -> String:
+	return host.depth.matte_caption() if host and not host.selecting else ""
+
 func _depth_tip() -> String:
 	if host and not host.depth.error.is_empty(): return I18n.t(host.depth.error)
 	if depth_preparing(): return I18n.t("First use: preparing the model" if host.browser.depth_cold() else "Starting 3D")
@@ -204,6 +208,7 @@ func _depth_tip() -> String:
 func _draw() -> void:
 	state_key = _state()
 	_clear_layout(); fill = null; knob = null; value_label = null; boost_fill = null; busy_ring = null; hand_lock_ring = null
+	matte_ring = null
 	_backdrop.visible = false
 	if device_status: device_status.visible = global_footer
 	if not host: return
@@ -214,9 +219,16 @@ func _draw() -> void:
 	var video_tip := "No video found" if host.video_missing() else "Cancel" if host.locating_video() else "Exit focus" if host.is_video_focused() else "Focus video"
 	for item in [[CHROME,"browser_frame",-0.375,not host.toolbar_shown,"Hide browser frame" if host.toolbar_shown else "Show browser frame"],[VIDEO_FOCUS,video_icon,-0.225,host.locating_video() or host.is_video_focused(),video_tip],[FOCUS,focus_icon,-0.075,host.selecting or free_focused,focus_tip],[MATTE,"alpha",0.075,host.depth.matte,"Person passthrough"],[DEPTH,"depth",0.225,host.depth.enabled,"2D to 3D effect"]]:
 		var enabled: bool = not host.page_input_blocked() if item[0] in [FOCUS,VIDEO_FOCUS] else true
+		if item[0] == CHROME and host.page_input_blocked() and not host.on_screen():
+			item = [CHROME,"settings",item[2],host.depth_settings,"Settings"]
 		if item[0] == CHROME and host.on_screen(): enabled = not host.cinema_toolbar_required()
 		_button(item[0],"",Vector2(item[2],0),Vector2.ONE*0.12,enabled,item[1],item[3])
 		_tips[item[0]] = I18n.t(item[4])
+		if item[0] == MATTE and not _matte_caption().is_empty():
+			matte_ring = preload("res://scripts/ui_busy_ring.gd").create(_buttons.back().node, 0.096, UiTheme.color("primary_ink"))
+			matte_ring.set_meta("menu_eye_buffer", true)
+			matte_ring.visible = true
+			_tips[MATTE] = ""
 		if item[0]==DEPTH:
 			busy_ring=preload("res://scripts/ui_busy_ring.gd").create(_buttons.back().node,0.12,ACCENT)
 			busy_ring.set_meta("menu_eye_buffer",true) # shader-clock animation stays live
@@ -234,6 +246,16 @@ func _draw() -> void:
 		var issue := _label(I18n.t(host.depth.error), Vector3(0,0.095,0.006), 14)
 		issue.modulate = UiTheme.color("browser_error")
 		_tips[MATTE] = I18n.t(host.depth.error)
+	elif not _matte_caption().is_empty():
+		# The page loses its opaque background on passthrough. Keep the caption
+		# legible over a bright room and clear of the 3D strength rail.
+		var caption := I18n.t(_matte_caption())
+		var x := -0.14 if strength_open else 0.0
+		var plate := _quad(Vector2(text_width(caption, 17) + 0.044, 0.046),
+			Vector3(x, 0.094, 0.003), Color(PANEL, 0.96), 10)
+		plate.material_override.set_shader_parameter("corner_radius", 0.023)
+		add_child(plate); _decorations.append(plate)
+		_label(caption, Vector3(x, 0.094, 0.006), 17)
 	elif host.video_missing():
 		_label(I18n.t("No video found"), Vector3(0,0.095,0.006), 14).modulate = UiTheme.color("browser_error")
 	var keyboard_shown: bool = host.browser.keyboard_visible(host.window_id)

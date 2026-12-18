@@ -155,7 +155,7 @@ func _notification(what: int) -> void:
 func leave_section() -> void:
 	if menu.section != menu.Section.MEDIA_SERVER or not _section_return.is_empty(): return
 	if local.active(): local.forget(); return
-	if view in ["servers", "remove_servers", "confirm_remove"] or menu.browse_memory.locked():
+	if view in ["servers", "remove_servers", "confirm_remove"]:
 		cancel(); return
 	var reads: Array = []
 	for body in pending.values():
@@ -171,7 +171,7 @@ func forget_section() -> void:
 	_section_return.clear()
 
 func open_section() -> void:
-	if _section_return.is_empty() or menu.browse_memory.locked():
+	if _section_return.is_empty():
 		load_servers(); return
 	var previous: Dictionary = _section_return
 	_section_return = {}
@@ -293,6 +293,8 @@ func open_home(entering_server := false) -> void:
 
 func browse(reset: bool = true) -> void:
 	cancel()
+	if shelf.active() and shelf.stars.listed():
+		shelf.stars.fill(); menu.refresh(); return
 	if not query.has("sort"): query.sort = str(_display_settings().get("sort", "created_at"))
 	if str(query.sort) not in available_sorts(): query.sort = "created_at" if "created_at" in available_sorts() else available_sorts().front() if not available_sorts().is_empty() else "created_at"
 	if not query.has("direction"): query.direction = str(_display_settings().get("direction", "ASC" if query.sort == "title" else "DESC"))
@@ -344,12 +346,21 @@ func _record_browse(expected: Dictionary, data: Dictionary, sent: int) -> void:
 		"total": int(data.get("total", -1))}
 	if sent >= 0: fields.elapsed_ms = Time.get_ticks_msec() - sent
 	if int(data.get("skipped", 0)) > 0: fields.skipped = int(data.skipped)
+	if data.get("lean", false): fields.lean = true # the folder timed out and was listed again by name only
+	# why rows were skipped, as counts; never an id.
+	if data.get("id_check") is Dictionary:
+		var check := {}
+		for key in ["rows", "missing", "long", "chars", "longest"]:
+			var value = data.id_check.get(key)
+			if (value is int or value is float) and value >= 0 and value < 1000000: check[key] = int(value)
+		fields.id_check = check
 	if data.get("state") != "ready":
 		fields.error = str(data.get("error", "")).left(60)
 		if int(data.get("http_status", 0)) > 0: fields.http_status = int(data.http_status)
 	Log.record("media_server_browse", fields)
 
 func receive(id: int, payload: String) -> bool:
+	if shelf.stars.receive(id,payload): return true
 	if artwork.receive(id, payload): return true
 	if not pending.has(id): return false
 	var arrived := Time.get_ticks_usec()
@@ -446,7 +457,11 @@ func _receive_data(id: int, data: Variant) -> bool:
 				query = {"page": 1, "q": "", "mode": shelf.library_mode() if shelf.active() else "library"}
 				for library in home_data.get("libraries", []):
 					if str(library.id) == library_id: query.collection_type = str(library.get("collection_type", ""))
-				if not folder_path.is_empty(): query.parent_id = str(folder_path.back().id); query.mode = "folders"
+				if not folder_path.is_empty():
+					query.parent_id = str(folder_path.back().id); query.mode = "folders"
+					if shelf.active() and query.parent_id.begins_with("s-"):
+						folder_path.back().shelf_group = "series"
+						query.merge({"sort":"volume","direction":"ASC"})
 				view = "scenes"; browse(); return true
 			# A single Komga library has no library tile. Restore only on entry, never on Home/Back.
 			if shelf.active() and query.erase("restore_shelf") and home_data.get("libraries", []).size() == 1 and not shelf.library_mode("").is_empty():
@@ -537,6 +552,9 @@ func _receive_data(id: int, data: Variant) -> bool:
 		"folder_artwork": _cache_folder_artwork(str(expected.scene_id), data.get("image_variants", {}))
 		"remove":
 			var removed := str(expected.server_id)
+			if shelf.stars.enabled(removed):
+				shelf.stars._cancel(removed); display_preferences.erase(removed); _save_display_preferences()
+			if menu._playback_context.get("shelf",{}).get("server",{}).get("id") == removed: menu._playback_context.clear()
 			saved = saved.filter(func(item): return item is Dictionary and item.get("server_id") != removed)
 			_save_filters(); favorites.erase(removed); _save_favorites()
 			covers.clear(); textures.clear(); failed_covers.clear(); removing = {}; load_servers()
@@ -598,6 +616,17 @@ func open_versions() -> void:
 	if busy or gallery.versions().size() < 2: return
 	_remember(); cancel(); view = "versions"; menu._reset_navigation(); menu.refresh()
 
+func reading_context() -> Dictionary:
+	return {"page":context_state(),"history":history.duplicate(true),"server":server.duplicate(true),
+		"home":home_data.duplicate(true),"capabilities":capabilities.duplicate(true)}
+
+func restore_reading(saved: Dictionary) -> void:
+	if server.get("id") != saved.server.id and not servers.any(func(s): return s.get("id") == saved.server.id): return
+	cancel()
+	server = saved.server.duplicate(true); capabilities = saved.capabilities.duplicate(true)
+	home_data = saved.home.duplicate(true); history = saved.history.duplicate(true)
+	restore_context(saved.page.duplicate(true))
+
 func context_state() -> Dictionary:
 	return {"view": view, "query": query.duplicate(true), "entries": entries.duplicate(true), "candidates": candidates.duplicate(true), "detail": detail.duplicate(true), "kind": kind,
 		"episode_group": episodes.group.duplicate(true) if view == "detail" else {},
@@ -612,6 +641,7 @@ func restore_context(previous: Dictionary) -> void:
 	total = previous.total; loaded_page = previous.loaded_page; candidate_page = previous.candidate_page; candidate_total = previous.candidate_total; candidate_q = previous.candidate_q
 	labels = previous.labels; folder_path = previous.folder_path; end_reached = previous.end; candidate_end = previous.candidate_end
 	library_id = str(previous.get("library_id", "")); actor_name = str(previous.get("actor_name", "")); gallery.restore(previous.get("gallery", {}))
+	if shelf.active() and shelf.stars.listed(): shelf.stars.fill()
 	menu.scroll = previous.scroll; menu._position_to_restore = previous.get("position", {})
 
 func _remember() -> void:
@@ -1184,6 +1214,8 @@ func action(target: int) -> bool:
 			menu.setting_changed.emit(Reports.INTERVAL_KEY, Reports.normalize_interval(interval))
 		elif target == SKIP_BOOK_DETAILS and shelf.active():
 			shelf.toggle_skip_details()
+		elif target == shelf.stars.SYNC and shelf.active():
+			shelf.stars.toggle_sync()
 		elif target == AUTO_COVERS:
 			artwork.auto_covers = not artwork.auto_covers
 			menu.setting_changed.emit("autoplay_animated_covers", artwork.auto_covers)
@@ -1432,6 +1464,7 @@ func _decode_task(key: String, path: String) -> void:
 ## Each frame: finished decodes become textures and fill their pictures; a page whose covers can
 ## only appear by redrawing redraws once.
 func poll() -> void:
+	shelf.stars.poll()
 	if not _home_stats.is_empty(): _sample_home_frame()
 	if not _home_parsing.is_empty(): _poll_home_parsing()
 	if shelf.awaiting_return: shelf.poll_return()
@@ -1660,6 +1693,8 @@ func wrapped_lines(value: String, width: float, size: int) -> Array[String]:
 func media_row(target: int, row: Dictionary, center: Vector2) -> void:
 	menu._button(target, "", center, Vector2(1.38, 0.112), true, "", false, menu._list)
 	var card: MeshInstance3D = menu._buttons.back().node
+	if shelf.active():
+		shelf.stars.star_button(shelf.stars.STAR_ROW+target-menu.ROW_BASE,cover_node(row),center+Vector2(0.64,0),menu._list)
 	gallery._picture(display_node(row.get("scene", row.get("container_node", {})), "list"), Vector2(-0.62, 0), Vector2(0.085, 0.098), card)
 	var name := str(row.get("title", "")).strip_edges()
 	if name.is_empty(): name = filename(row)
@@ -1689,6 +1724,10 @@ func draw() -> void:
 	var caption := I18n.t("Remove server") if view in ["remove_servers", "confirm_remove"] else str(server.get("name", I18n.t("Media servers")))
 	var heading_x := -0.32 if focused() else -0.43
 	var heading_width := 0.64 if view == "servers" else (0.73 if focused() else 0.77)
+	if shelf.active() and not management:
+		heading_width -= 0.18
+		if shelf.stars.listed(): caption = I18n.t("Favorites") + " · " + caption
+		elif query.get("sample",false): caption = I18n.t("Random") + " · " + caption
 	if not management:
 		menu._icon(menu.Icons.provider(str(server.get("provider", "")), "media_library"), Vector3(heading_x + 0.025, top, 0.004), 0.055, UiTheme.color("provider_ink"))
 		heading_x += 0.070; heading_width -= 0.070
@@ -1703,6 +1742,7 @@ func draw() -> void:
 			menu._button(ACTION + 180, "", Vector2(0.91, top), Vector2(0.09, 0.07), true, "settings"); menu._tips[ACTION + 180] = I18n.t("Settings")
 		if (not shelf.active() or (not shelf.fixed_order() and view in ["home","scenes"])) and (capabilities.get("search", true) or query.get("favorites", false) or view in ["facets", "candidates"]): menu._button(ACTION + 2, "", Vector2(0.55, top), Vector2(0.09, 0.07), view != "filters", "search")
 		if shelf.active():
+			shelf.draw_header(top)
 			if shelf.skip_details() and view in ["home","scenes"]:
 				menu._button(ACTION + 17, "", Vector2(0.67, top), Vector2(0.09,0.07), not busy, "info")
 				menu._lit(shelf.inspecting)
@@ -1733,9 +1773,16 @@ func draw() -> void:
 			menu._tips[ACTION + 163] = I18n.t("Poster size")
 		else: menu.draw_view_modes(0.245, 0.44)
 		menu._button(ACTION + 3, "", Vector2(0.81 if media_content() else 0.79, 0.365 if media_content() else 0.245), Vector2(0.08, 0.06), not busy and (not shelf.active() or not shelf.fixed_order()), "filter"); menu._tips[ACTION + 3] = I18n.t("Filters")
-		menu._button(ACTION + 4, sort_caption(true) if media_content() else "", Vector2(0.045 if media_content() else 0.68, 0.365 if media_content() else 0.245), Vector2(0.37, 0.065) if media_content() else Vector2(0.08, 0.06), not busy and not available_sorts().is_empty(), "" if media_content() else "sort")
-		if media_content(): menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
-		menu._tips[ACTION + 4] = I18n.t("Sort") + " · " + sort_caption()
+		if shelf.active() and shelf.stars.listed():
+			for i in 2:
+				menu._button(ACTION+85+i,I18n.t(["Book series","Individual books"][i]),Vector2(-0.27+i*0.34,0.365),Vector2(0.32,0.065))
+				menu._lit(query.starred == ["series","books"][i])
+		elif shelf.active() and query.get("sample",false):
+			menu._button(ACTION+91,I18n.t("Random batch"),Vector2(0.045,0.365),Vector2(0.37,0.065),not busy)
+		else:
+			menu._button(ACTION + 4, sort_caption(true) if media_content() else "", Vector2(0.045 if media_content() else 0.68, 0.365 if media_content() else 0.245), Vector2(0.37, 0.065) if media_content() else Vector2(0.08, 0.06), not busy and not available_sorts().is_empty(), "" if media_content() else "sort")
+			if media_content(): menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
+			menu._tips[ACTION + 4] = I18n.t("Sort") + " · " + sort_caption()
 		for i in mini(3, chips.size()): menu._button(ACTION + 200 + i, menu._fit_title(str(chips[i].label), "", 0.32, 14) + " ×", Vector2(-0.27 + i * 0.42, -0.595 if media_content() else -0.435), Vector2(0.40, 0.055))
 	if view == "candidates":
 		if kind in capabilities.get("exclude_facets", []): menu._button(ACTION + 7, I18n.t("Exclude" if exclude else "Include"), Vector2(0.1, -0.44), Vector2(0.24, 0.065))
@@ -1746,7 +1793,8 @@ func draw() -> void:
 		menu._label("%d / %d" % [loaded, count], Vector3(-0.36, bottom, 0.004), 15)
 		var has_more := not candidate_end if view in ["facets", "candidates"] else not end_reached
 		if loaded < count and has_more: menu._button(ACTION + 6, I18n.t("More"), Vector2(0.73, bottom), Vector2(0.18, 0.065), not busy)
-		if view == "scenes": menu._button(ACTION + 9, "", Vector2(0.52, bottom), Vector2(0.08, 0.065), not busy, "bookmark_add"); menu._tips[ACTION + 9] = I18n.t("Save search")
+		if view == "scenes" and not (shelf.active() and (shelf.stars.listed() or query.get("sample",false))):
+			menu._button(ACTION + 9, "", Vector2(0.52, bottom), Vector2(0.08, 0.065), not busy, "bookmark_add"); menu._tips[ACTION + 9] = I18n.t("Save search")
 	elif view == "filters": menu._button(ACTION + 11, I18n.t("Apply"), Vector2(0.55, -0.345), Vector2(0.30, 0.065))
 	if not menu.status.is_empty() and menu.status != "Server authentication required":
 		menu._label(I18n.t(menu.status), Vector3(0.15, -0.57, 0.004), 15)
@@ -1804,7 +1852,13 @@ func _draw_settings() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; title.render_priority = 32
 	_dialog_button(ACTION + 181, "", Vector2(0.56, 0.25), Vector2(0.06, 0.06), false, "close")
 	if shelf.active():
-		_draw_settings_toggle(SKIP_BOOK_DETAILS, I18n.t("Skip book details"), 0.075, shelf.skip_details())
+		_draw_settings_toggle(SKIP_BOOK_DETAILS, I18n.t("Skip book details"), 0.14, shelf.skip_details())
+		var private_store: bool = menu.collections.store and menu.collections.store.protected
+		_draw_settings_toggle(shelf.stars.SYNC,I18n.t("Sync Komga favorites"),0.035,shelf.stars.enabled(str(server.id)))
+		if private_store and not shelf.stars.enabled(str(server.id)): menu._buttons.back().enabled = false
+		var hint := I18n.t("Protected favorites stay on this device" if private_store else "Saves IDs to Komga. Server admins may see them.")
+		var notice: Label3D = menu._label(hint,Vector3(-0.325,-0.046,0.043),14)
+		notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; notice.render_priority = 32
 	else:
 		var interval := report_interval_ms()
 		var label: Label3D = menu._label(I18n.t("Playback report interval"), Vector3(-0.325, 0.14, 0.043), 18)

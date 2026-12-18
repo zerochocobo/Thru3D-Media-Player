@@ -149,11 +149,26 @@ func _run() -> void:
 	check(not menu._failure_open, "Starting another source closes the previous failure dialog")
 	video._on_error(20, JSON.stringify(original))
 	check(video.media.error_report.is_empty(), "A late previous-source failure cannot replace current diagnostics")
-	var unavailable := {"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "http_error", "stage": "opening",
+	# the server said 503 once and is being asked again; then it said it twice.
+	video._waiting_first = true; video._loading_status = {"remote": true, "phase": "connecting"}; video._loading_started_ms = Time.get_ticks_msec()
+	video._opening_deadline_ms = 60000; video._loading_poll_ms = 0; video._poll_loading(31000)
+	check(video._opening_deadline_ms == 60000, "An ordinary wait keeps its minute")
+	video.media.playback = {"server_busy": true}; video._poll_loading(32000)
+	check(video._opening_deadline_ms == 32000 + video.OPEN_TIMEOUT_MS, "The second request to a busy server gets its own minute")
+	I18n.use("zh"); check(video.loading_caption().begins_with("服务器正忙，正在重试…"), "The retry is named while it waits: " + video.loading_caption())
+	video.media.playback = {}; video._poll_loading(33000); video.media.playback = {"server_busy": true}; video._poll_loading(34000)
+	check(video._opening_deadline_ms == 32000 + video.OPEN_TIMEOUT_MS, "The extra minute is given once")
+	video._opening_deadline_ms = 0; video._waiting_first = false; video._loading_status = {}; video.media.playback = {}
+	for language in ["en", "zh", "zh_Hant", "ja"]:
+		I18n.use(language)
+		check(Errors.message({"reason": "server_busy"}) == Errors.REASONS.server_busy and (language == "en") == (I18n.t(Errors.REASONS.server_busy) == Errors.REASONS.server_busy), "The busy server text is translated: " + language)
+	I18n.use("zh")
+	var unavailable := {"code": "MPV_FRAME_PIPELINE_FAILED", "reason": "server_busy", "stage": "opening",
 		"http_status": 503, "mpv_code": -13, "detail": "MPV playback: loading failed",
 		"native_detail": "MPV playback: loading failed"}
 	video._on_error(21, JSON.stringify(unavailable))
-	check(menu._info.text.contains(I18n.t(Errors.REASONS.http_error)), "An HTTP 503 shows the media server failure")
+	check(menu._info.text.contains(I18n.t(Errors.REASONS.server_busy)), "An HTTP 503 says the media server is busy")
+	check(Errors.report_category(video.media.error_report) == "files_network", "A busy server files its log with the network failures")
 	check(Errors.details(video.media.error_report).contains("HTTP 503"), "The failed open retains HTTP 503 in its details")
 	for text in ["https://user:pass@nas/video?token=secret", "smb://user:pass@nas/folder/file", "Cookie: secret", "Authorization: Bearer secret", "password=secret", "{\"token\":\"secret\"}"]:
 		check(not Errors.details({"message": text}).contains("secret"), "Details redact credentials: " + text.get_slice(":", 0))
@@ -433,7 +448,7 @@ func _run() -> void:
 	I18n.use("zh")
 	video.picker_error = "LOCAL_DOCUMENT_PROVIDER_FAILED"
 	check(main._menu_error() == "系统文件服务打开失败，请重试。", "Provider preflight failure stays distinct from missing or revoked access")
-	# SMWVMCAA: the native code carries a prefix the menu did not know; the panel showed the code itself.
+	# the native code carries a prefix the menu did not know; the panel showed the code itself.
 	video.picker_error = "LOCAL_DOCUMENT_UNREADABLE"
 	check(main._menu_error() == "无法读取该视频，请选择其他文件。", "An unreadable document is said in words: " + main._menu_error())
 	check(Errors.report_category({}, "LOCAL_DOCUMENT_UNREADABLE") == "files_network", "and its log files with the other file failures")
@@ -476,6 +491,22 @@ func _run() -> void:
 	check(Errors.report_category(busy) == "files_network", "The connection limit files under files and network")
 	check(busy.cloud.provider_connections == "3-2" and busy.cloud.other_reads == 0 and busy.cloud.since_read_ms == 4200,
 		"The connection numbers reach the report")
+	# a drive that limits downloads says so instead of "the media server returned an error".
+	var limited := Errors.clean({"reason": "download_limited", "stage": "reading", "code": "MPV_FRAME_PIPELINE_FAILED", "http_status": 509})
+	check(Errors.message(limited) == Errors.REASONS.download_limited, "A download limit names itself: " + Errors.message(limited))
+	check(I18n.t(Errors.message(limited)).begins_with("网盘暂时限制了下载"), "The download limit is translated: " + I18n.t(Errors.message(limited)))
+	check(Errors.report_category(limited) == "files_network", "A download limit files under files and network")
+	# an address the player cannot open is not "still closing", and its record holds no address.
+	var refusal = load("res://scripts/open_refusal.gd")
+	for uri in ["cloud://a/b.mp4", "file:///x.mp4", "content://x", "http://127.0.0.1/a", "medialib://s/1", "webvideo://capture/abc"]:
+		check(refusal.address_problem(uri).is_empty() and refusal.message(uri) == refusal.CLOSING, "A known address is only busy: " + uri)
+	for pair in [["", "empty"], ["/storage/a.mp4", "absolute_path"], ["Film 2024", "no_scheme"], ["Film: part 2.mkv", "no_scheme"],
+			["ftp://host/a", "unknown_scheme"], ["webvideo://other", "webvideo"]]:
+		check(refusal.address_problem(pair[0]) == pair[1], "Address problem %s: %s" % [pair[1], refusal.address_problem(pair[0])])
+		check(refusal.message(pair[0]) == refusal.UNKNOWN_ADDRESS, "A refused address names the address")
+	check(I18n.t(refusal.UNKNOWN_ADDRESS) == "无法打开媒体，请检查地址和访问权限。", "The address message is translated")
+	var refused_record: Dictionary = refusal.record("Private Film", {"cast": false})
+	check(not "Private" in str(refused_record) and refused_record.length == 12 and refused_record.spaces, "The record keeps no address text")
 	# a picture's record says how large it is and how large it was shown; bridge junk is dropped.
 	var photo = load("res://scripts/photo_display.gd")
 	var sized: Dictionary = photo.source_size_record({"width": 7680.0, "height": 3840.0, "decoded_width": 5656.0,

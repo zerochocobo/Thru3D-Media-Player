@@ -4,6 +4,13 @@ const Bars := preload("res://scripts/video_black_bars.gd")
 const BASE := 987200
 const ACTIONS := ["off","auto","manual","cancel","done","original","estimate","follow","less","more","reset","left","top","right","bottom"]
 const SIDES := ["Left","Top","Right","Bottom"]
+const BLOCKED := {
+	"scene": ["Scene screen", "Switch to a standalone screen to remove black bars."],
+	"alpha": ["AI passthrough on", "Unavailable while AI portrait passthrough is on"],
+	"chroma": ["Chroma key on", "Unavailable while Chroma key passthrough is on"],
+	"packed": ["Alpha video", "Black bar removal is unavailable for videos with transparency."],
+	"disc": ["Disc menu", "Start the film to remove black bars."],
+}
 var menu: Node3D
 var _readout: Label3D
 var _sides := []
@@ -17,9 +24,12 @@ func state() -> Dictionary:
 func editing() -> bool:
 	return state().get("editing", false)
 
+func blocked() -> bool:
+	return state().has("reason")
+
 func key() -> Array:
 	var info := state()
-	return [info.get("mode",""), editing(), info.get("estimating",false), info.get("failed",false), info.get("session",-1)]
+	return [info.get("mode",""), info.get("reason",""), editing(), info.get("estimating",false), info.get("failed",false), info.get("session",-1)]
 
 func _emit(action: String, value: Variant = null) -> void:
 	menu.setting_requested.emit("video_trim", {"action": action, "value": value, "session": state().get("session",-1)})
@@ -32,7 +42,7 @@ func cancel() -> void:
 func activate(target: int) -> bool:
 	if target < BASE or target >= BASE + ACTIONS.size() or menu._adjustment != "screen": return false
 	var index := target - BASE
-	if state().is_empty() or (index >= 3) != editing(): return true
+	if state().is_empty() or blocked() or (index >= 3) != editing(): return true
 	menu.choices.reset()
 	if index >= 11: _emit("edge", index - 11)
 	else: _emit(ACTIONS[index])
@@ -48,14 +58,26 @@ func _button(action: String, text: String, x: float, y: float, width: float, sel
 	return b
 
 func row(y: float) -> void:
+	var info := state()
+	var mode: String = info.get("mode","")
+	var reason: Array = BLOCKED.get(info.get("reason",""), [])
 	var label: Label3D = menu._label(menu.I18n.t("Remove black bars"), Vector3(-0.50, y + 0.012, 0.004), menu.TEXT_BODY)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var scope: Label3D = menu._label(menu.I18n.t("This video" if state().mode == "manual" else "Global"), Vector3(-0.50, y - 0.016, 0.004), menu.TEXT_AUX)
+	var note := "This video" if mode == "manual" else "Global"
+	if not reason.is_empty():
+		label.modulate = menu.MUTED
+		note = reason[0]
+	elif menu._state.get("screen_edit_locked", false):
+		note = "Screen locked"
+	var scope: Label3D = menu._label(menu.I18n.t(note), Vector3(-0.50, y - 0.016, 0.004), menu.TEXT_AUX)
 	scope.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	scope.modulate = menu.MUTED
 	for i in 3:
-		_button(ACTIONS[i], menu.I18n.t(["Off","Auto","Manual"][i]), -0.058 + i * 0.218, y, 0.208, state().mode == ACTIONS[i])
-		menu._tips[BASE+i] = menu.I18n.t("This video" if i == 2 else "Global")
+		var button := _button(ACTIONS[i], menu.I18n.t(["Off","Auto","Manual"][i]), -0.058 + i * 0.218, y, 0.208, mode == ACTIONS[i], reason.is_empty())
+		if reason.is_empty():
+			menu._tips[BASE+i] = menu.I18n.t("This video" if i == 2 else "Global")
+		else:
+			menu._grey_choice(button, menu.I18n.t(reason[1]))
 
 func draw() -> void:
 	var info := state()

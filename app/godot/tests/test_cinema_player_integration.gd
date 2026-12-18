@@ -304,11 +304,10 @@ func _click_scene_target(target: int) -> void:
 func _photo_close_routes() -> void:
 	main.video.close_video()
 	main._on_setting_changed("background", "cinema")
-	main.photo_background.select("morning")
 	var deadline := Time.get_ticks_msec() + 15000
-	while main.photo_background.loading and Time.get_ticks_msec() < deadline:
+	while main.cinema_environment.loading and Time.get_ticks_msec() < deadline:
 		await create_timer(.01).timeout
-	check(main.photo_background.ready_sky() != null, "Photo close fixture has a loaded morning sky")
+	check(main._cinema_scene_active(), "Photo close fixture has a loaded cinema")
 	for route in ["comic", "comic_no_browser", "photo", "delete", "forget", "eject"]:
 		_close_menus()
 		var comic: bool = route.begins_with("comic")
@@ -318,8 +317,7 @@ func _photo_close_routes() -> void:
 		main.photo.geometry = 0; main.photo.archive_mode = comic
 		main.photo.queue.assign([{"uri": uri, "title": "page.png", "kind": "image"}])
 		main.photo.changed.emit()
-		check(not main._cinema_scene_active() and main.display.scenery == main.photo_background.sky,
-			"Reading uses the independent morning background: " + route)
+		check(main._cinema_scene_active() and main._active_background() == main.background, "Reading stays in the cinema: " + route)
 		match route:
 			"delete": main._prepare_file_delete(uri)
 			"forget": main._forget_deleted_file(uri)
@@ -331,10 +329,8 @@ func _photo_close_routes() -> void:
 			"Close exits the photo session: " + route)
 		check(main._cinema_scene_active() and main.cinema_environment._model.visible,
 			"Close immediately restores the actual cinema model: " + route)
-		check(main.display.scenery == main.background.ready_sky() and main.display.scenery != main.photo_background.sky,
-			"Close removes the photo sky: " + route)
-		check(main.background.choice == "cinema" and main.settings.get_value("appearance", "background") == "cinema"
-			and main.photo_background.choice == "morning", "Close preserves both independent background choices: " + route)
+		check(main.display.scenery == main.background.ready_sky(), "Close keeps the shared sky: " + route)
+		check(main.background.choice == "cinema" and main.settings.get_value("appearance", "background") == "cinema", "Close preserves the shared choice: " + route)
 		await process_frame
 		check(main._cinema_scene_active(), "Cinema stays restored on the next frame: " + route)
 	main.background.select("dark")
@@ -454,11 +450,15 @@ func _viewing_brightness_routes() -> void:
 		"Closing settings returns to the exact original darkest playback state")
 
 func _screen_light_routes() -> void:
-	check(main._library_settings().cinema_screen_light == 1.0, "Screen ambient light defaults to the original Medium")
+	check(main._library_settings().cinema_screen_light == 1.0, "The legacy cinema gain defaults to Medium")
 	for legacy in [false, true]:
 		main.settings.set_value("appearance", "cinema_screen_light", legacy)
 		check(main._library_settings().cinema_screen_light == (1.0 if legacy else 0.0), "Old screen light switch loads as Off or Medium")
 	main._update_cinema_film_light(.016)
+	check(not main.cinema_film_light.enabled, "The default Off card suppresses the old cinema gain")
+	main.scenery._command("screen_style", {"scope":"video","key":"light_style","value":"glow"})
+	main._update_cinema_film_light(.016)
+	check(main.cinema_film_light.enabled, "The video glow card also enables the cinema light sampler")
 	check(main.cinema_film_light.fast_layer == main.modern_gpu, "Screen light follows the GPU tier")
 	var colors: Array[Color] = [Color.RED, Color.GREEN, Color.BLUE]
 	main.cinema_film_light.colors = colors
@@ -474,7 +474,7 @@ func _screen_light_routes() -> void:
 		main._on_setting_changed("cinema_screen_light", strength)
 		saved.load(main.settings_path)
 		check(saved.get_value("appearance", "cinema_screen_light") == strength and main._library_settings().cinema_screen_light == strength,
-			"Screen light strength persists and appears in the menu " + str(strength))
+			"Legacy screen light strength persists " + str(strength))
 		check(main.cinema_film_light.enabled and main.cinema_environment.film_light == [Color.RED, Color.GREEN, Color.BLUE],
 			"Changing intensity preserves the sampled colours " + str(strength))
 		if receiver:
@@ -498,6 +498,12 @@ func _screen_light_routes() -> void:
 	# With no film the blank screen throws no light, so re-enabling only resumes sampling.
 	check(main.cinema_film_light.enabled and main.cinema_environment.film_light[0].r < .01,
 		"Re-enabling screen light resumes sampling without lighting a blank screen")
+	main.cinema_film_light.colors = colors
+	main.cinema_environment.set_film_light(colors)
+	main.scenery._command("screen_style", {"scope":"video","key":"light_style","value":"off"})
+	main._update_cinema_film_light(.016)
+	check(not main.cinema_film_light.enabled and main.cinema_environment.film_light.all(func(c): return c == Color.BLACK),
+		"The Off card clears cinema lighting even when the legacy gain is positive")
 	main._on_setting_changed("cinema_lights", "auto")
 
 func _projector_routes() -> void:
@@ -927,6 +933,10 @@ func _view_tilt_routes() -> void:
 	_tap_footer(menu.SEAT_POSTURE)
 	check(menu._tilt_fields.sliders.has(menu.VIEW_TILT), "Tilt slider shares the posture panel")
 	if menu._tilt_fields.sliders.has(menu.VIEW_TILT):
+		var original_view: Transform3D = main.xr_camera.global_transform
+		var requests := []
+		var record := func(degrees: int): requests.append(degrees)
+		menu.cinema_tilt_requested.connect(record)
 		var local_panel: Transform3D = main.xr_origin.global_transform.affine_inverse() * menu.global_transform
 		var rail: Dictionary = menu._tilt_fields.sliders[menu.VIEW_TILT]
 		check(is_equal_approx(rail.knob.position.x, rail.left) and rail.width < .25, "Short tilt rail opens at its left end")
@@ -936,19 +946,34 @@ func _view_tilt_routes() -> void:
 			main.rays.right_hand = [eye, (point - eye).normalized()]
 			if degrees == 45: main._on_controller_button("trigger_click", "right_hand")
 			else: main._update_menu_pointer("right_hand")
-			check(slider.label.text == "%d°" % degrees, "Unsigned tilt readout follows the rail")
-			check(main.xr_camera.global_basis.is_equal_approx(facing * Basis(Vector3.RIGHT, deg_to_rad(90 - degrees))),
-				"Dragging right brings the hall up toward a supine viewer at %d degrees" % degrees)
-			check(menu.footer_captured("right_hand") and menu.has_pointer_capture() and hall.view_tilt_degrees == degrees,
-				"Held footer previews the angle %d" % degrees, hall.view_tilt_degrees)
+			check(slider.label.text == "%d°" % degrees and is_equal_approx(slider.knob.position.x, slider.left + slider.width * degrees / 90.),
+				"Knob and unsigned tilt readout preview %d degrees" % degrees)
+			check(main.xr_camera.global_transform.is_equal_approx(original_view) and hall.view_tilt_degrees == 0 and requests.is_empty(),
+				"Pressing and dragging leave the view still at preview %d" % degrees, requests)
+			check(menu.footer_captured("right_hand") and menu.has_pointer_capture(), "The dragging hand keeps the slider")
 			check((main.xr_origin.global_transform.affine_inverse() * menu.global_transform).is_equal_approx(local_panel),
 				"Dragging does not move the panel out from under the ray")
 			check(main.xr_camera.global_position.is_equal_approx(eye) and (main.video.global_transform * main.video.flat_pose).is_equal_approx(screen),
 				"Tilting never displaces the eye or film relative to the seat")
-			if degrees == 1: menu.refresh()
+			if degrees == 1:
+				menu.refresh()
+				check(menu._tilt_fields.sliders[menu.VIEW_TILT].label.text == "1°", "A redraw keeps the pending tilt")
 		main._on_controller_release("trigger_click", "right_hand")
-		check(not menu.has_pointer_capture() and main.xr_camera.global_basis.is_equal_approx(facing),
-			"A flat viewer faces the screen at the right end of the slider")
+		check(not menu.has_pointer_capture() and requests == [90] and hall.view_tilt_degrees == 90 and main.xr_camera.global_basis.is_equal_approx(facing),
+			"Release applies only the final angle and faces the screen", requests)
+		check((main.xr_origin.global_transform.affine_inverse() * menu.global_transform).is_equal_approx(local_panel)
+			and main.xr_camera.global_position.is_equal_approx(eye) and (main.video.global_transform * main.video.flat_pose).is_equal_approx(screen),
+			"Applying the angle keeps the panel under the ray and preserves the eye and screen positions")
+		rail = menu._tilt_fields.sliders[menu.VIEW_TILT]
+		var right_end: Vector3 = rail.node.to_global(Vector3(rail.left + rail.width, 0, 0))
+		menu.press_pointer("right_hand", eye, (rail.node.global_position - eye).normalized(), true)
+		menu.release_pointer("left_hand", eye, (right_end - eye).normalized(), true)
+		check(menu.footer_captured("right_hand") and rail.label.text != "90°" and requests == [90],
+			"The other hand cannot commit a pending angle")
+		menu.update_pointer("right_hand", eye, (right_end - eye).normalized(), true)
+		menu.release_pointer("right_hand", eye, (right_end - eye).normalized(), true)
+		check(not menu.has_pointer_capture() and rail.label.text == "90°" and requests == [90],
+			"Returning to the applied angle sends no new request")
 		_tap_footer(menu.SCENE_STANCE - 7)
 		check(hall.view_tilt_degrees == 90 and main.xr_camera.global_basis.is_equal_approx(facing), "Re-seat preserves recline compensation")
 		_tap_footer(menu.SEAT_POSTURE)
@@ -958,7 +983,12 @@ func _view_tilt_routes() -> void:
 			var start: Vector3 = menu._tilt_fields.sliders[menu.VIEW_TILT].node.global_position
 			menu.press_pointer("left_hand", eye, (start - eye).normalized(), true)
 			menu.update_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
-			check(hall.view_tilt_degrees > 0 and not menu.has_pointer_capture(), "Tracking loss stops a left-hand drag")
+			var restored: Dictionary = menu._tilt_fields.sliders[menu.VIEW_TILT]
+			check(hall.view_tilt_degrees == 0 and not menu.has_pointer_capture() and requests == [90, 0],
+				"Tracking loss cancels a left-hand drag without tilting the view", requests)
+			check(restored.label.text == "0°" and is_equal_approx(restored.knob.position.x, restored.left) and not restored.reset.enabled,
+				"Tracking loss restores the tilt controls")
+		menu.cinema_tilt_requested.disconnect(record)
 	main._set_cinema_view_tilt(0)
 	main.xr_camera.transform = tracked
 	hall.recenter_view()
@@ -1337,7 +1367,7 @@ func _context_routes() -> void:
 	check(not main._cinema_scene_active(), "Temporary passthrough hides cinema")
 	main.temporary_passthrough = false; main._update_background()
 	main.photo_active = true; main.player_menu = main.photo_menu; main._update_background()
-	check(not main._cinema_scene_active(), "Photo mode temporarily hides cinema")
+	check(main._cinema_scene_active(), "Flat photo mode retains cinema")
 	main.photo_active = false; main.player_menu = main.video_menu; main._update_background()
 	check(main._cinema_scene_active(), "Returning from photo restores cinema")
 	main.puzzle_game.active = true; main._update_background()

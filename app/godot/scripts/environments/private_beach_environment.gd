@@ -277,13 +277,6 @@ func _optional_stream(file: String) -> AudioStream:
 	var path := "res://environments/private_beach/"+file
 	return load(path) if ResourceLoader.exists(path) else null
 
-func _play_pop(at: Vector3) -> void:
-	var pops: Array=handheld.get("sounds",{}).get("pops",[]).filter(func(stream): return stream!=null)
-	if pops.is_empty(): return
-	var player := AudioStreamPlayer3D.new(); player.stream=pops.pick_random(); player.volume_db=-6.0
-	player.pitch_scale=randf_range(.94,1.06); _content.add_child(player); player.global_position=at
-	player.finished.connect(player.queue_free); player.play()
-
 ## A hand takes the item its fingers reach, else the one its ray points at.
 func grab_handheld(hand: String,point: Variant,ray: Variant) -> bool:
 	if handheld.is_empty(): return false
@@ -331,12 +324,8 @@ func _update_night_props(delta := 0.0) -> void:
 	ShoreProps.show(shore_props,_night_mix,_viewer_eye())
 	var mouth: Vector3=viewer_mouth_provider.call() if viewer_mouth_provider.is_valid() else Vector3.INF
 	for event in Handheld.advance(handheld,delta,handheld_poses,_viewer_eye(),_night_mix,mouth):
-		if event.hand.begins_with("~sand"):
-			if event.get("sound","")=="pop" and handheld.held.has(event.hand):
-				_play_pop(handheld.held[event.hand].node.global_position)
-			continue
+		if event.hand.begins_with("~sand"): continue
 		handheld_pulse.emit(event.hand,event.strength)
-		if event.get("sound","")=="pop" and handheld_poses.has(event.hand): _play_pop(handheld_poses[event.hand].origin)
 	ShoreProps.fly(shore_props,_night_mix,elapsed)
 	if beach_study and beach_study.active: beach_study.advance(delta, _viewer_eye(), handheld_poses)
 	elif not crabs.is_empty(): Crabs.advance(crabs,_night_mix,elapsed)
@@ -963,7 +952,8 @@ func _install(loaded: Resource) -> void:
 		return material,navigation.ground)
 	crabs=Crabs.build(_content,navigation.ground) if original_for_comparison else {"nodes":[]}
 	Handheld.Refreshments.add_skewers(handheld,Vector3(GRILL_SPOT.x,navigation.ground(GRILL_SPOT.x,GRILL_SPOT.y)+.955,GRILL_SPOT.y))
-	handheld.sounds={"fizz":_optional_stream("sparkler-fizz.wav"),"pops":["candle-pop-0.wav","candle-pop-1.wav","candle-pop-2.wav"].map(_optional_stream)}
+	handheld.sounds={"fizz":_optional_stream("sparkler-fizz.wav"),"pops":["candle-pop-0.wav","candle-pop-1.wav","candle-pop-2.wav","candle-pop-3.wav"].map(_optional_stream),
+		"fireworks":bundle.firework_streams}
 	for material in _surfaces: material.set_shader_parameter("fire_position",night_props.fire)
 	shore_props=ShoreProps.build(_content,navigation.ground,float(bundle.config.shore.sea_level),func(color: Vector3,roughness: float,wooden: bool) -> ShaderMaterial:
 		var material := _material(GRILL)

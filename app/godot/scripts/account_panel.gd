@@ -5,6 +5,8 @@ const I18n := preload("res://scripts/i18n.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const Focus := preload("res://scripts/web_browser_focus.gd")
 const PointerFilter := preload("res://scripts/web_pointer_filter.gd")
+# Keep the private picker in sync with PlayerHidden's anonymous playback formats.
+const PRIVATE_VIDEO := ["iso", "mkv", "mp4", "m4v", "m2ts", "mov", "ts", "avi", "webm", "wmv", "mpg", "mpeg", "flv", "vob", "mk3d"]
 const BASE := 2000
 const REVEAL := BASE + 32
 ## The media-server address is three parts (user, 2026-12-17): this http/https switch, domain or IP, port.
@@ -81,6 +83,8 @@ func close() -> void:
 			"paused": paused, "busy": bool(data.get("busy", false)),
 			"source": get_stack().slice(0, 5).map(func(frame): return str(frame.get("function", "")))})
 	if active(): menu.scroll = 0.0
+	if view.begins_with("hidden"):
+		menu.rows.clear(); title = ""; _clear_private_labels()
 	web_cancel()
 	if session > 0 and menu.platform: menu.platform.account_cancel(session)
 	session = 0; view = ""; data = {}; items = []; fields.clear(); field = ""
@@ -89,6 +93,10 @@ func close() -> void:
 	license_lines.clear(); revision = -1; challenge_revision = -1; paused = false; _defaults = {}
 	web_focus = Focus.FULL; web_selecting = false; web_selection = Rect2(); web_filters.clear(); _web_navigation = ""
 	_web_surface_status = ""
+
+func _clear_private_labels() -> void:
+	menu._title_cache.clear()
+	menu._hide_tooltip()
 
 func open(source: String, manage: bool = false) -> void:
 	close()
@@ -129,6 +137,8 @@ func start(type: String, selected_provider: String = "", id: String = "", defaul
 	if not field in fields: field = "name"
 	_defaults = {}
 	data = {}; revision = -1; challenge_revision = -1; title = "WebDAV" if type == "dav" else ("Search local network" if type == "discover" else provider_name(provider))
+	if provider == "115_client" and session > 0 and not id.is_empty() and defaults.has("hidden_path"):
+		menu.platform.account_action(session, "hidden_key", JSON.stringify({"path": defaults.hidden_path}))
 	menu.scroll = 0.0; poll(); menu.refresh()
 	_begin_field_input()
 	if not _field_context().is_empty(): menu.refresh()
@@ -139,13 +149,42 @@ func provider_name(value: String) -> String:
 func poll() -> void:
 	if session <= 0 or not menu.platform: return
 	var parsed: Variant = JSON.parse_string(menu.platform.account_snapshot(session))
-	if not parsed is Dictionary or parsed.is_empty(): return
+	if not parsed is Dictionary or parsed.is_empty():
+		if view.begins_with("hidden"):
+			close(); menu._load_section(); menu.refresh()
+		return
 	var previous_wait := int(data.get("sms_wait", 0))
 	var previous_pairing_expired := bool(data.get("pairing_expired", false))
 	data = parsed
 	var attempt: Dictionary = data.get("connect", {})
 	if not attempt.is_empty() and str(attempt.get("outcome", "")) != "running": _record_connect(attempt)
 	var state := str(data.get("state", "form"))
+	if state == "hidden_closed":
+		close(); menu._load_section(); menu.refresh(); return
+	if state == "hidden_play":
+		var video: Dictionary = data.get("result", {})
+		var uri := str(video.get("uri", ""))
+		var anonymous := uri.begins_with("cloud://hidden115-")
+		var video_title := I18n.t("Private video") if anonymous else str(video.get("title", ""))
+		var root := "" if menu._cloud_stack.is_empty() else str(menu._cloud_stack[0].get("id", ""))
+		close()
+		if anonymous or (not root.is_empty() and uri.begins_with("cloud:/" + root + "/") and not video_title.is_empty()):
+			# Native selection has checked the file and all enclosing folders.
+			# Keep only the public video URI, never the unlocked list.
+			menu.collections.selected_entry = {} if anonymous else {"uri":uri, "title":video_title, "kind":"video"}
+			menu.collections.selected_location = {} if anonymous else preload("res://scripts/media_location.gd").infer(uri)
+			menu.remember_playback_context("" if anonymous else uri)
+			menu.dismiss()
+			menu.chosen.emit(uri, video_title)
+		else: menu.refresh()
+		return
+	if state in ["hidden_key", "hidden115", "hidden_lock"]:
+		if view == "hidden115" and view != state: _clear_private_labels()
+		if view != state: menu.scroll = 0.0
+		view = state
+		title = I18n.t("115 hidden mode")
+		field = "password"
+		items = data.get("result", {}).get("items", [])
 	if state == "done":
 		var source := kind
 		close()
@@ -201,6 +240,9 @@ func _record_connect(attempt: Dictionary, outcome: String = "") -> void:
 	preload("res://scripts/diagnostic_log.gd").record("media_server_connect", details)
 
 func lifecycle(state: String) -> void:
+	if state == "pause" and view == "hidden_key":
+		close(); menu._load_section(); menu.refresh()
+		return
 	if state == "pause": revealed = false
 	paused = state == "pause"
 	if paused: _end_field_input(); web_cancel()
@@ -282,8 +324,21 @@ func rows() -> Array[Dictionary]:
 		else:
 			result.append({"title": I18n.t("Search local network"), "icon": "refresh", "account_discover": true})
 			for p in ["emby", "jellyfin", "plex", "stash", "xbvr", "fnos", "komga"]: result.append({"title": provider_name(p), "icon": menu.Icons.provider(p, "server"), "account_provider": p})
+	elif view == "hidden115":
+		var info: Dictionary = data.get("result", {})
+		if int(info.get("offset", 0)) > 0: result.append({"title": I18n.t("Previous 48 items"), "icon": "up", "hidden_action": "hidden_prev"})
+		for item in items:
+			if not item.folder and str(item.name).get_extension().to_lower() not in PRIVATE_VIDEO: continue
+			result.append({"title": str(item.name), "icon": "folder" if item.folder else "play", "hidden_action": "hidden_pick",
+				"hidden_id": str(item.id), "hidden_item": bool(item.get("hidden", false))})
+		if int(info.get("offset", 0)) + items.size() < int(info.get("total", 0)):
+			result.append({"title": I18n.t("Next 48 items"), "icon": "next", "hidden_action": "hidden_next"})
 	elif view == "accounts":
-		for item in items: result.append({"title": str(item.name), "detail": provider_name(str(item.provider)), "icon": menu.Icons.provider(str(item.provider), "server" if kind == "server" else "cloud"), "account_edit": item})
+		for item in items:
+			var source := str(item.provider)
+			var row := {"title": str(item.name), "detail": provider_name(source), "icon": menu.Icons.provider(source, "server" if kind == "server" else "cloud"), "account_edit": item}
+			if kind == "cloud": menu.cloud_accounts.describe_login(row, source)
+			result.append(row)
 	elif view == "discover":
 		for item in items: result.append({"title": str(item.name) if not str(item.name).is_empty() else I18n.t("Server"), "detail": str(item.base), "icon": menu.Icons.provider(str(item.get("provider", "")), "server"), "account_found": item})
 	elif view == "plex_servers":
@@ -295,6 +350,11 @@ func rows() -> Array[Dictionary]:
 
 func choose(row: Dictionary) -> bool:
 	if not active(): return false
+	if row.has("hidden_action") and view == "hidden115":
+		if not data.get("busy", false):
+			menu.scroll = 0.0
+			command(str(row.hidden_action), {"id": str(row.get("hidden_id", ""))})
+		return true
 	if row.has("account_provider"): start(kind, str(row.account_provider), "", _defaults)
 	elif row.has("plex_server"): command("plex_select", {"server_id": str(row.plex_server)})
 	elif row.has("account_edit"): start(kind, str(row.account_edit.provider), str(row.account_edit.id))
@@ -311,6 +371,25 @@ var _defaults := {}
 func action(target: int) -> bool:
 	if not active() or target < BASE: return false
 	if paused: return true
+	if view in ["hidden115", "hidden_lock"] and target in [BASE, menu.CloudAccountActions.HIDDEN_MODE]:
+		if data.get("busy", false): return true
+		if target == BASE and view == "hidden115":
+			if data.get("result", {}).get("parent", false):
+				menu.scroll = 0.0
+				command("hidden_parent")
+			else:
+				# Leaving the drive does not toggle the user's hidden-mode switch.
+				close(); menu._cloud_stack.clear(); menu._cloud_entries.clear()
+				menu._load_section(); menu.refresh()
+		else:
+			command("hidden_close")
+		return true
+	if view == "hidden_key" and target != BASE:
+		if data.get("busy", false): return true
+		if target >= BASE + 40 and target <= BASE + 49: input("append", str(target - BASE - 40))
+		elif target == BASE + 50: input("backspace", "")
+		elif target == BASE + 51 and int(data.get("password_length", 0)) == 6: command("hidden_unlock")
+		return true
 	if target == REVEAL:
 		if view == "form" and fields.has("password") and not data.get("busy", false):
 			revealed = not revealed
@@ -381,6 +460,15 @@ func action(target: int) -> bool:
 			web_selecting = false; web_focus = Focus.FULL; web_filters.clear()
 			web_action("mobile" if data.get("web", {}).get("desktop", false) else "desktop")
 		31: _use_system_keyboard()
+		35, 36:
+			var to_client := target == BASE + 35
+			if provider == ("115_open" if to_client else "115_client") and not _editing_id() and not data.get("busy", false):
+				_end_field_input(true)
+				var name := str(data.get("fields", {}).get("name", ""))
+				var custom := {} if name in ["115", "115 Client", ""] else {"name": name}
+				start("cloud", "115_client" if to_client else "115_open", "", custom)
+		37:
+			if provider == "115_client": command("web_sms")
 		33, 34:
 			if view == "form" and kind == "server" and not data.get("busy", false):
 				command("scheme", {"https": target == SCHEME_HTTPS})
@@ -425,6 +513,23 @@ func _draw_cloud_choices() -> void:
 		menu._icon(str(row.icon), Vector3(0, 0.025, 0.004), 0.085, UiTheme.color("provider_ink"), card)
 		if row.has("tip"): menu._tips[menu.ROW_BASE + i] = I18n.t(str(row.tip))
 
+func draw_compact_hidden() -> void:
+	var enabled := not bool(data.get("busy", false))
+	menu._button(menu.CLOSE, "", Vector2(0.51, 0.36), Vector2(0.075, 0.065), true, "close")
+	menu._button(menu.EXPAND_LIBRARY, "", Vector2(0.49, -0.365), Vector2(0.085, 0.065), true, "expand")
+	var error := str(data.get("error", ""))
+	if view == "hidden_lock":
+		menu._button(menu.CloudAccountActions.HIDDEN_MODE, I18n.t("Retry"), Vector2.ZERO, Vector2(0.45, 0.085), enabled)
+	else:
+		menu._button(BASE, "", Vector2(-0.51, 0.36), Vector2(0.075, 0.065), enabled, "up")
+		menu.cloud_accounts.draw_hidden_switch(Vector2(0.28, 0.36), false, enabled)
+		menu._draw_rows()
+	var heading := str(data.get("result", {}).get("folder_name", ""))
+	if heading.is_empty(): heading = "115"
+	if not error.is_empty(): heading = I18n.t(error)
+	var label: Label3D = menu._label(menu._fit_title(heading, "", 0.55, 19), Vector3(-0.445, 0.36, 0.004), 19)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
 func draw() -> void:
 	if view == "web":
 		draw_web(); return
@@ -433,10 +538,30 @@ func draw() -> void:
 	var actions := 0.10 if compact else -0.51
 	var login_y := 0.10 if compact else 0.012
 	if compact: menu._set_backdrop(Vector2(1.46, 0.68), Vector2(0.13, 0.38))
-	menu._button(BASE, "", Vector2(-0.52, header), Vector2(0.09, 0.07), true, "up")
-	menu._label(I18n.t(title), Vector3(0.13, header, 0.004), 24)
 	var enabled := not bool(data.get("busy", false))
-	if view in ["choose", "accounts", "discover", "license", "plex_servers"]:
+	if view != "hidden_lock":
+		menu._button(BASE, "", Vector2(-0.52, header), Vector2(0.09, 0.07), view != "hidden115" or enabled, "up")
+	if view == "hidden115":
+		var current := str(data.get("result", {}).get("folder_name", ""))
+		if current.is_empty(): current = "115"
+		if enabled and str(data.get("error", "")).is_empty():
+			var heading: Label3D = menu._label(menu._fit_title(current, "", 0.59, 21), Vector3(-0.44, header, 0.004), 21)
+			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		menu.draw_view_modes()
+		menu.cloud_accounts.draw_hidden_switch(Vector2(0.471, 0.445), false, enabled)
+	else: menu._label(I18n.t(title), Vector3(0.13, header, 0.004), 24)
+	if view == "hidden_lock":
+		if enabled: menu._button(menu.CloudAccountActions.HIDDEN_MODE, I18n.t("Retry"), Vector2(0.15, 0.1), Vector2(0.50, 0.09), true, "", true)
+	elif view == "hidden_key":
+		var length := int(data.get("password_length", 0))
+		menu._label(I18n.t("115 security key"), Vector3(0.15, 0.28, 0.006), 21)
+		menu._label("● ".repeat(length) + "○ ".repeat(6 - length), Vector3(0.15, 0.19, 0.006), 25)
+		for i in 9:
+			menu._button(BASE + 41 + i, str(i + 1), Vector2(0.15 + (i % 3 - 1) * 0.18, 0.075 - (i / 3) * 0.11), Vector2(0.16, 0.093), enabled and length < 6)
+		menu._button(BASE + 40, "0", Vector2(0.15, -0.255), Vector2(0.16, 0.093), enabled and length < 6)
+		menu._button(BASE + 50, "⌫", Vector2(0.33, -0.255), Vector2(0.16, 0.093), enabled and length > 0)
+		menu._button(BASE + 51, I18n.t("View hidden files"), Vector2(0.15, -0.40), Vector2(0.60, 0.09), enabled and length == 6, "", true)
+	elif view in ["choose", "accounts", "discover", "license", "plex_servers", "hidden115"]:
 		if view == "choose" and kind == "server": _draw_server_choices()
 		elif view == "choose": _draw_cloud_choices()
 		else: menu._draw_rows()
@@ -462,7 +587,18 @@ func draw() -> void:
 					speed_note.modulate = UiTheme.color("warning")
 					speed_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 					speed_note.width = 1.14 / speed_note.pixel_size
-				if provider == "thunder":
+				if provider == "115_open" and not _editing_id():
+					menu._button(BASE + 7, I18n.t("Authorize (recommended)"), Vector2(-0.12, login_y + 0.135), Vector2(0.54, 0.13), enabled, "", true)
+					menu._button(BASE + 35, I18n.t("Client login"), Vector2(0.46, login_y + 0.135), Vector2(0.54, 0.13), enabled)
+					var client: MeshInstance3D = menu._buttons.back().node
+					client.get_child(0).position.y = 0.023
+					var hint: Label3D = menu._label(I18n.t("Supports hidden mode"), Vector3(0, -0.024, 0.004), 16, client)
+					hint.modulate = menu.ACCENT if enabled else menu.MUTED
+				elif provider == "115_client":
+					menu._button(BASE + 37, I18n.t("SMS login"), Vector2(-0.12, login_y + 0.185), Vector2(0.53, 0.077), enabled, "", true)
+					menu._button(BASE + 7, I18n.t("Sign in on website"), Vector2(0.46, login_y + 0.185), Vector2(0.53, 0.077), enabled)
+					if not _editing_id(): menu._button(BASE + 36, I18n.t("Use authorization instead"), Vector2(0.17, login_y + 0.074), Vector2(0.81, 0.077), enabled)
+				elif provider == "thunder":
 					var note: Label3D = menu._label(I18n.t("Your username and password are used only for this sign-in and are not saved."), Vector3(0.17, 0.22 if compact else 0.069, 0.004), 16)
 					note.modulate = menu.MUTED
 					menu._button(BASE + 6, I18n.t("Sign in"), Vector2(0.17, login_y), Vector2(0.7, 0.077), enabled and not str(data.get("fields", {}).get("username", "")).is_empty() and int(data.get("password_length", 0)) > 0, "", true)
@@ -502,7 +638,7 @@ func draw() -> void:
 	if bool(data.get("busy", false)) and view != "plex_link": error = I18n.t("Connecting…")
 	if not error.is_empty():
 		var label: Label3D = menu._label(error + (" (" + error_code + ")" if not error_code.is_empty() else ""),
-			Vector3(0.15, 0.56 if compact else 0.375, 0.006), 17)
+			Vector3(-0.13 if view == "hidden115" else 0.15, 0.56 if compact else (0.46 if view == "hidden115" else 0.375), 0.006), 17)
 		if not error_code.is_empty(): label.modulate = UiTheme.color("danger")
 		if not server_said.is_empty() and not bool(data.get("busy", false)):
 			# The server's own sentence can be long: two lines over the form's width.

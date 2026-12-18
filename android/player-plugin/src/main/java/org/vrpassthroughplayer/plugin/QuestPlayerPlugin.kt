@@ -37,6 +37,12 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     private val proxyTest = NetworkProxyTestConnection()
     private val systemVolume = SystemMediaVolume(is_space_pro()) { activity?.applicationContext }
     private val keyboardDraft = SystemKeyboardDraft { activity }
+    private val pcConnection = PcConnection { activity?.applicationContext }
+    @UsedByGodot fun pc_command(operation: String, args: String): Int = pcConnection.command(operation, args)
+    @UsedByGodot fun pc_status(): String = pcConnection.poll()
+    @UsedByGodot fun pc_input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
+        pcConnection.input(epoch, type, x, y, text)
+    }
     private val toolboxCamera = ToolboxCamera { activity }
     private val toolSphere = ToolboxPixels.Sphere()
     @androidx.annotation.Keep
@@ -173,14 +179,15 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun favorites_vault_result(id: Int): String = favoritesTasks.take(id)
     /** Settings > Diagnostic log. Sent before [set_playback_privacy], which saves a pending crash report. */
     @UsedByGodot fun set_crash_report_save(enabled: Boolean) { CrashRecords.saveToDownload = enabled }
-    @UsedByGodot fun set_playback_privacy(mode: String, protectedFavorites: Boolean) {
+    // Keep the two-argument JNI signature for existing Godot exports. Only the history policy applies.
+    @Suppress("UNUSED_PARAMETER")
+    @UsedByGodot fun set_playback_privacy(mode: String, legacyProtectedFavorites: Boolean) {
         PlaybackPrivacy.mode = mode.takeIf { it in setOf("all", "local", "none") } ?: "none"
-        PlaybackPrivacy.protectedFavorites = protectedFavorites
         if (!PlaybackPrivacy.networkHistory) komgaProgress.clear()
         if (!PlaybackPrivacy.diagnostics) activity?.let(CloudRequestTrail::clear)
         OpenListBackend.updateDiagnostics()
         sources.serverPlaybackPrivacyChanged()
-        webBrowser.setHistoryEnabled(PlaybackPrivacy.mode == "all" && !protectedFavorites)
+        webBrowser.setHistoryEnabled(PlaybackPrivacy.networkHistory)
         WebBrowserTrail.hosts = PlaybackPrivacy.diagnostics
         runCatching { MpvSourceNative.setPrivacy(!PlaybackPrivacy.diagnostics) }
         playbackPrivacyConfigured = true
@@ -293,15 +300,23 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
     private val webVideoResolver = WebVideoResolver({ activity?.applicationContext }, sources::rememberWebVideo, webBrowser::cookiesForExtraction, webBrowser::mediaForExtraction, webBrowser::mediaForSelectedExtraction, webBrowser::pageForExtraction)
     private val bilibiliDanmaku = BilibiliDanmaku()
+    @UsedByGodot fun quest_netflix_available(): Boolean =
+        !closed.get() && activity?.let { QuestNetflix.available(it) } == true
+    @UsedByGodot fun open_quest_netflix(failure: String): Boolean =
+        !closed.get() && activity?.let { QuestNetflix.open(it, failure) } == true
     @UsedByGodot fun web_browser_navigate(url: String) { if (!closed.get()) webBrowser.navigate(url) }
     @UsedByGodot fun web_browser_status(): String {
         if (closed.get()) return "{}"
         return runCatching {
             JSONObject(webBrowser.snapshot()).also { state ->
                 val page = runCatching { WebVideoPage.parse(state.optString("url")) }.getOrNull()
+                // A top-level player declaration also works for aliases unknown to the URL extractor.
+                val videos = state.optJSONArray("videos")
+                val spatialCover = state.optBoolean("network_capture_enabled") && (page?.site == "web" ||
+                    videos != null && (0 until videos.length()).any { videos.optJSONObject(it)?.optString("id")?.startsWith("spatial-") == true })
                 state.put("native_supported", state.optString("direct_selection").isNotEmpty() ||
-                    state.optBoolean("legacy_capture_available") || page != null)
-                state.put("spatial_cover", page?.site == "web" && state.optBoolean("network_capture_enabled"))
+                    state.optBoolean("legacy_capture_available") || page != null || spatialCover)
+                state.put("spatial_cover", spatialCover)
             }.toString()
         }.getOrDefault("{}")
     }
@@ -430,7 +445,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         sources::releaseMediaStream, sources::sidecarSubtitles, sources::streamProgress, sources::streamFailure,
         sources::subtitleFiles, sources::openSubtitleFile, sources::subtitleIdentity, sources::enableInterleaveCache,
         sources::finishIsoPreflight, sources::voiceReference, sources::openSubtitleUri, sources::playbackView, sources::prepareListening, sources::retainListeningAudio, sources::listeningInput,
-        webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState, sources::subtitleTarget)
+        webBrowser::awaitMediaRelease, airplayReceiver::claimPlayer, sources::streamReadState, sources::subtitleTarget, sources::recoveredDisc)
     private val backgroundAudio = BackgroundAudioImport({ activity?.applicationContext }, sources::audioDownload, sources::releasePhotoStream) { id, json ->
         if (!closed.get()) emitSignal("background_audio_imported", id, json)
     }
@@ -478,6 +493,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun archive_open(uri: String, title: String, password: String, persist: Boolean): Int =
         if (closed.get()) -1 else archives.open(sources.nextId(), uri, title, password, persist)
     @UsedByGodot fun archive_close(session: String) = archives.stop(session)
+    @UsedByGodot fun archive_cover(uri: String): Int =
+        if (closed.get()) -1 else archives.cover(sources.nextId(),uri)
     @UsedByGodot fun archive_passwords(operation: String, value: String): String = archives.passwords(operation, value).toString()
     private val readingPages = ReadingPageCache(
         load = { uri, cancel -> if (uri.startsWith("comic://")) archives.takePage(uri, cancel)
@@ -775,13 +792,25 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun finish_app(restart: Boolean) {
         if (!closed.get()) runOnHostThread {
             val host = activity as? GodotHost ?: return@runOnHostThread
-            webBrowser.shutdownForAppExit {
-                val current = activity
-                if (restart && current != null && RelaunchActivity.preferred() && RelaunchActivity.start(current)) {
-                    // RelaunchActivity kills this process; if it never does, fall back to Godot's restart.
-                    Handler(Looper.getMainLooper()).postDelayed({ host.onGodotRestartRequested(godot) }, RelaunchActivity.FALLBACK_MS)
-                } else if (restart) host.onGodotRestartRequested(godot) else host.onGodotForceQuit(godot)
+            // Godot can kill this process before onMainDestroy. Give active
+            // 115 sessions a chance to relock, without blocking the UI on a network failure.
+            val ui = Handler(Looper.getMainLooper())
+            val ready = AtomicBoolean()
+            val finish = Runnable {
+                if (ready.compareAndSet(false, true)) finishAfterAccounts(host, restart)
             }
+            ui.postDelayed(finish, 2000L)
+            accounts.close { ui.removeCallbacks(finish); ui.post(finish) }
+        }
+    }
+
+    private fun finishAfterAccounts(host: GodotHost, restart: Boolean) {
+        webBrowser.shutdownForAppExit {
+            val current = activity
+            if (restart && current != null && RelaunchActivity.preferred() && RelaunchActivity.start(current)) {
+                // RelaunchActivity kills this process; if it never does, fall back to Godot's restart.
+                Handler(Looper.getMainLooper()).postDelayed({ host.onGodotRestartRequested(godot) }, RelaunchActivity.FALLBACK_MS)
+            } else if (restart) host.onGodotRestartRequested(godot) else host.onGodotForceQuit(godot)
         }
     }
 
@@ -1040,6 +1069,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun account_input_draft(id: Int, field: String): String = if (closed.get()) "" else accounts.inputDraft(id, field)
     @UsedByGodot fun account_input(id: Int, field: String, action: String, text: String) { if (!closed.get()) accounts.input(id, field, action, text) }
     @UsedByGodot fun account_action(id: Int, action: String, json: String) { if (!closed.get()) accounts.action(id, action, json) }
+    @UsedByGodot fun account_hidden115_active(id: String): Boolean = !closed.get() && accounts.hiddenActive(id)
     @UsedByGodot fun account_cancel(id: Int) { accounts.cancel(id) }
     @UsedByGodot fun license_text(id: String): String = activity?.applicationContext?.let { LicenseCatalog.text(it, id) } ?: ""
     @UsedByGodot fun account_web_frame(id: Int): ByteArray = if (closed.get()) ByteArray(0) else accounts.webFrame(id)
@@ -1079,12 +1109,12 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun warm_rvm(profile: String) {
         val host = activity ?: return
         // A CPU model has nothing to compile.
-        if (!closed.get() && RvmNative.cpuThreads() == 0) RvmWarmup.schedule(host, profile, rvmModel) { emitSignal("rvm_warmup", it.toString()) }
+        if (!closed.get() && RvmNative.cpuThreads() == 0) RvmWarmup.schedule(host, profile, RvmWarmup.selected) { emitSignal("rvm_warmup", it.toString()) }
     }
     /** The selected model's kernels for [profile] are compiled; otherwise Alpha waits ~40 s for warm_rvm. */
     @UsedByGodot fun rvm_profile_ready(profile: String): Boolean {
         val host = activity ?: return false
-        return !closed.get() && (RvmNative.cpuThreads() > 0 || RvmWarmup.ready(host, profile, rvmModel))
+        return !closed.get() && (RvmNative.cpuThreads() > 0 || RvmWarmup.ready(host, profile, RvmWarmup.selected))
     }
     /** AI precision: FP32 for AI passthrough and photo portraits started afterwards (slower than FP16). */
     @UsedByGodot fun set_rvm_fp32(enabled: Boolean) { RvmNative.fp32 = enabled }
@@ -1118,12 +1148,11 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         RvmNative.cpu = cpu
     }
     @UsedByGodot fun set_depth_text_protection(enabled: Boolean) { mpv.setTextProtection(enabled) }
-    @Volatile private var rvmModel = "fast"
     /** "fast" (default), "lite" (the single-frame net, matte_model.gd) or "quality"; Alpha sessions opened
      * afterwards use it, on the GPU or CPU threads. */
     @UsedByGodot fun set_rvm_model(model: String): Boolean {
         if (model !in RvmWarmup.models || RvmNative.unavailable != null) return false
-        RvmNative.selectGpuModel(model); rvmModel = model
+        RvmNative.selectGpuModel(model); RvmWarmup.selected = model
         return true
     }
     /** depth: realtime 2D->3D (mono sources only, never with alpha). */
@@ -1466,6 +1495,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         !closed.get() && mpv.setDepthForeground(id, scale)
     @UsedByGodot fun set_mpv_depth_turns(id: Int, turns: Int): Boolean =
         !closed.get() && mpv.setDepthTurns(id, turns)
+    @UsedByGodot fun set_mpv_depth_trim(id: Int, left: Double, top: Double, right: Double, bottom: Double): Boolean =
+        !closed.get() && mpv.setDepthTrim(id, left, top, right, bottom)
     @UsedByGodot fun set_mpv_portrait_depth(id: Int, enabled: Boolean): Boolean =
         !closed.get() && mpv.setPortraitDepth(id, enabled)
     @UsedByGodot fun claim_mpv_pair(id: Int, token: Long): String = if (closed.get()) "" else mpv.claim(id, token)
@@ -1483,6 +1514,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun request_mpv_layer_thumbnail(id: Int, width: Int, height: Int, rotation: Int, crop: FloatArray, outWidth: Int, outHeight: Int,
                                                 background: Boolean): Int =
         if (closed.get()) 0 else mpv.requestLayerThumbnail(id, width, height, rotation, crop, outWidth, outHeight, background)
+    @UsedByGodot fun request_mpv_layer_edges(id: Int, lines: IntArray, stride: Int): Int =
+        if (closed.get()) 0 else mpv.requestLayerEdges(id, lines, stride)
     @UsedByGodot fun get_mpv_layer_thumbnail_state(request: Int): String = LayerThumbnail.state(request)
     @UsedByGodot fun request_mpv_layer_snapshot(id: Int, outWidth: Int, outHeight: Int): Int =
         if (closed.get()) 0 else mpv.requestLayerSnapshot(id, outWidth, outHeight)
@@ -1663,8 +1696,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     // Android can resume before Godot registers the plugin's native signals.
-    override fun onGodotSetupCompleted() { activity?.let { NetworkProxy.initialize(it); CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
-    override fun onMainPause() { toolboxCamera.pause(); synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
+    override fun onGodotSetupCompleted() { activity?.let { NetworkProxy.initialize(it); CrashRecords.start(it); WebBrowserDepthBridge.install(it); ExternalInputProbe.install(it, pcConnection.gamepad) { payload -> if (signalsReady && !closed.get()) emitSignal("external_input", payload) } }; WebBrowserTextureBridge.install { runOnRenderThread(it) }; signalsReady = true; clearPhotoCache(true); runCatching { panoramaOriginals.prepare() } }
+    override fun onMainPause() { pcConnection.pause(); toolboxCamera.pause(); synchronized(heldSignals) { holdSignals = true }; drawWithoutContextMarked = false; artworkPlayer.stop(); CrashRecords.foreground(false); if (!closed.get()) { sources.serverPlaybackPaused(); webBrowser.action("pause"); listeningTasks.foreground(false); readingPages.foreground(false); dlnaForeground(false); systemVolume.foreground(false); musicPlayback.foreground(false); musicPreview.foreground(false); accounts.pause(true); panoramaBrowser.foreground(false); media.pause(); controlled.pause(); mpv.pause(); if (signalsReady) emitSignal("android_lifecycle", "pause") } }
     override fun onMainResume() { toolboxCamera.resume(); CrashRecords.foreground(true); if (!closed.get()) { activity?.volumeControlStream = AudioManager.STREAM_MUSIC; listeningTasks.foreground(true); readingPages.foreground(true); dlnaForeground(true); systemVolume.foreground(true); musicPlayback.foreground(true); musicPreview.foreground(true); accounts.pause(false); panoramaBrowser.foreground(true); media.resume(); controlled.resume(); mpv.resume(); if (signalsReady) { sources.refreshLocalStorage(); emitSignal("android_lifecycle", "resume") } } }
     override fun onMainDestroy() { coWatchVoice.stop(); close() }
     override fun onGodotTerminating() { close() }
@@ -1691,6 +1724,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     private fun close() {
+        pcConnection.close()
         toolboxCamera.close()
         phoneForm.stop()
         keyboardDraft.close()

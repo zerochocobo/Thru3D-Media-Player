@@ -47,8 +47,15 @@ func scenery_ready(app: Node3D) -> void:
 	check(not app.scenery.library.busy and app.scenery._pending.is_empty(),"Scene processing completes")
 
 func scene_card(app: Node3D,id: String) -> void:
-	for i in app.scenery_menu._cards.size():
-		if app.scenery_menu._cards[i].id==id: tap(app.scenery_menu,app.scenery_menu.CARD+i); return
+	var menu: Node3D = app.scenery_menu
+	for i in menu._cards.size():
+		if menu._cards[i].id != id: continue
+		if menu._cards[i].get("builtin", false):
+			var pages: int = i / menu.SCENE_COLUMNS - menu.builtin_page
+			for step in absi(pages): tap(menu, menu.BUILTIN_NEXT if pages > 0 else menu.BUILTIN_PREVIOUS)
+		tap(menu,menu.CARD+i)
+		return
+	check(false, "Scene offered: "+id)
 
 func settle(photo: Node3D) -> void:
 	var until := Time.get_ticks_msec() + 5000
@@ -219,46 +226,39 @@ func app_checks() -> void:
 	var config := ConfigFile.new(); config.set_value("appearance","background","dark"); config.save(app.settings_path)
 	root.add_child(app); app.set_process(false); I18n.use("en"); await process_frame
 	app.photo_active = true; app.player_menu = app.photo_menu
-	app._on_photo_action("photo_scenery_morning")
-	app._on_photo_action("photo_scenery_yaw")
-	app._on_photo_action("photo_scenery_brightness")
-	app._on_photo_action("photo_scenery_cinema")
-	check(app.photo_background.choice == "morning" and "cinema" not in Menu.SCENERIES, "Photo background excludes cinema in both picker and action handler")
-	var yaw: float = app.photo_background.yaw
-	var brightness: float = app.photo_background.brightness
-	check(app.background.choice == "dark" and app.photo_background.choice == "morning", "Photo picker changes only the independent photo background")
-	app._on_setting_changed("background", "belfast")
-	app._on_setting_changed("background_yaw", 180.0)
-	check(app.photo_background.choice == "morning" and app.photo_background.yaw == yaw and app.photo_background.brightness == brightness, "Global scenery settings cannot change photo type, rotation or brightness")
-	check(app._active_background() == app.photo_background, "Photos render their own selected scenery")
+	app.scenery.select("global","morning"); await scenery_ready(app)
+	check(app.background.choice == "morning" and app._active_background() == app.background, "Photos use the shared scene")
+	var yaw := 180.0
+	var brightness := 0.75
+	app.scenery._command("adjust",{"mode":"global","key":"background_yaw","value":yaw})
+	app.scenery._command("adjust",{"mode":"global","key":"background_brightness","value":brightness})
 	app.photo_active = false
-	check(app._active_background() == app.background, "Video returns to global scenery")
+	check(app._active_background().choice == "morning" and app.background.yaw == yaw, "The same scene and direction carry over to video")
 	config.load(app.settings_path)
-	check(config.get_value("photo_background","background") == "morning" and config.get_value("appearance","background") == "belfast", "Independent background choices both persist on disk")
+	check(config.get_value("appearance","background") == "morning" and not config.has_section("photo_background"), "Photo selection persists only once")
 	app.photo_active = true
-	app.photo_background.directory = ProjectSettings.globalize_path(folder.path_join("photo-backgrounds"))
 	app.background.directory = ProjectSettings.globalize_path(folder.path_join("global-backgrounds"))
 	var sky := Image.create(512,256,false,Image.FORMAT_RGB8); sky.fill(Color(.2,.4,.7))
 	var sky_path := ProjectSettings.globalize_path(folder.path_join("sky_360_2D.png")); sky.save_png(sky_path)
 	app.photo.open_image("file://"+sky_path,"sky_360_2D.png"); await settle(app.photo)
 	app.photo_menu.visible = true; app.photo_menu.section = 1; app.photo_menu.refresh()
 	tap(app.photo_menu,app.photo_menu.SCENERY)
-	check(app.scenery_menu.visible and app.scenery_menu.mode=="image","Image settings open the unified scene manager")
+	check(app.scenery_menu.visible and app.scenery_menu.mode=="global","Image settings open the unified scene manager")
 	tap(app.scenery_menu,app.scenery_menu.CURRENT); await scenery_ready(app)
-	var photo_copy: String=app.photo_background.custom_path
-	check(app.photo_background.choice=="custom" and FileAccess.file_exists(photo_copy) and photo_copy!=sky_path,"Image mode uses a persistent private background")
-	check(app.background.choice=="belfast" and app.photo_active and app.photo.panel.visible,"Import preserves the open image and global choice")
-	var asset: String=app.scenery.library.bindings.image.id
-	app.scenery.import_current(app.photo.background_source(),app.photo.display_name,"image"); await scenery_ready(app)
+	var photo_copy: String=app.background.custom_path
+	check(app.background.choice=="custom" and FileAccess.file_exists(photo_copy) and photo_copy!=sky_path,"Image mode uses a persistent private background")
+	check(app.background.choice=="custom" and app.photo_active and app.photo.panel.visible,"Import preserves the open image")
+	var asset: String=app.scenery.library.bindings.global.id
+	app.scenery.import_current(app.photo.background_source(),app.photo.display_name); await scenery_ready(app)
 	check(app.scenery.library.assets.size()==1,"Repeated import does not create duplicate backgrounds")
 	app.scenery.select("global",asset); await scenery_ready(app)
-	check(app.background.custom_path==photo_copy and app.photo_background.custom_path==photo_copy,"Modes share one immutable background file")
+	check(app.background.custom_path==photo_copy,"The panorama keeps one immutable file")
 	app.scenery.select("global","belfast"); await scenery_ready(app)
-	check(app.photo_background.choice=="custom" and FileAccess.file_exists(photo_copy),"Changing global scene preserves the image-mode reference")
+	check(app.background.choice=="belfast" and FileAccess.file_exists(photo_copy),"Changing scene preserves the imported photo")
 	app.scenery_menu.dismiss()
 	app.photo_active = true; app.player_menu = app.photo_menu
 	app.photo.open_image(entries[0].uri,entries[0].title,entries); await settle(app.photo)
-	var menu: Node3D = app.photo_menu; menu.visible = true; menu.section = 0; menu._scenery_open = false; menu.refresh()
+	var menu: Node3D = app.photo_menu; menu.visible = true; menu.section = 0; menu.refresh()
 	tap(menu, Menu.PHOTO_LAYOUT)
 	check(button(menu, Menu.PHOTO_LAYOUT_BASE + 4).rect.position.x > button(menu, Menu.PHOTO_LAYOUT_BASE).rect.position.x and button(menu, Menu.PHOTO_LAYOUT_BASE + 4).rect.position.x < button(menu, Menu.PHOTO_LAYOUT_BASE + 1).rect.position.x, "Magazine follows Single image in the picker")
 	tap(menu, Menu.PHOTO_LAYOUT_BASE + 4)
@@ -284,34 +284,33 @@ func app_checks() -> void:
 	app._on_photo_action("photo_magazine_rtl"); await settle(app.photo)
 	app.favorites.protected = true
 	app.favorites.entries[app.favorites.key_for(entries[1].uri)] = {"uri":entries[1].uri}
-	app._update_favorite_session()
-	check(app._playing_protected, "The second page participates in the protected-favorite lock boundary")
+	var open_page := int(app.photo.index)
 	app.photo.pending_index = 4
-	app._update_favorite_session()
-	check(app._playing_protected, "The previous second page remains protected while a new spread loads")
+	app.favorites.lock()
+	app._on_favorites_lock_changed()
+	check(app.favorites.list_favorites().is_empty() and app.photo.index == open_page and app.photo.pending_index == 4 and app.photo.magazine.active(), "Locking the list leaves an open magazine and pending turn intact")
 	app.photo.pending_index = -1
-	app.favorites.protected = false; app.favorites.entries.clear()
-	app._update_favorite_session()
+	app.favorites.protected = false; app.favorites.locked = false
 	menu.dismiss(); app.recent_menu.dismiss(); app.photo_magazine_controls.sync(); tap(app.photo_magazine_controls, 2); await settle(app.photo)
 	check(app.photo.magazine.single(0), "Real ray activation toggles standalone page")
 	await inline_checks(app)
 	menu.visible=true; menu.refresh(); tap(menu,menu.SCENERY)
 	check(app.scenery_menu.visible and not menu.visible,"Shared footer opens a standalone scene surface")
 	scene_card(app,"night"); await scenery_ready(app)
-	check(app.photo_background.choice=="night" and app.photo_background._builtin.get_size()==Vector2(6000,3000) and app.background.choice=="belfast","Image scope selects the original night panorama independently")
+	check(app.background.choice=="night" and app.background._builtin.get_size()==Vector2(6000,3000),"Shared picker selects the original night panorama")
 	check(app.scenery_menu.find_children("*","Label3D",true,false).any(func(label): return label.text.contains("ESO/S. Brunier")),"Night picker visibly credits its source")
 	tap(app.scenery_menu,app.scenery_menu.ADJUST)
 	check(app.scenery_menu.choices.targets.values().any(func(item): return item.get("key","")=="background_yaw"),"Image panorama retains direction controls")
-	app.scenery._command("adjust",{"mode":"image","key":"background_yaw","value":45})
-	app.scenery._command("adjust",{"mode":"image","key":"background_brightness","value":.75})
+	app.scenery._command("adjust",{"mode":"global","key":"background_yaw","value":45})
+	app.scenery._command("adjust",{"mode":"global","key":"background_brightness","value":.75})
 	var night_saved:=ConfigFile.new(); night_saved.load(app.settings_path)
-	check(night_saved.get_value("photo_background","background")=="night" and night_saved.get_value("photo_background","background_yaw")==45,"Mode choice and direction persist")
-	app.scenery._command("adjust",{"mode":"image","key":"background_yaw","value":yaw})
-	app.scenery._command("adjust",{"mode":"image","key":"background_brightness","value":brightness})
+	check(night_saved.get_value("appearance","background")=="night" and night_saved.get_value("appearance","background_yaw")==45,"Mode choice and direction persist")
+	app.scenery._command("adjust",{"mode":"global","key":"background_yaw","value":yaw})
+	app.scenery._command("adjust",{"mode":"global","key":"background_brightness","value":brightness})
 	app.scenery_menu.navigate_back(); scene_card(app,"dark"); await scenery_ready(app)
-	check(app.photo_background.choice=="dark" and app.background.choice=="belfast","Ray-selected dark background remains independent")
+	check(app.background.choice=="dark","Ray selects shared dark background")
 	app.scenery_menu.dismiss()
-	app.photo.archive_mode = true; menu._scenery_open = false; menu._layout_open = true; menu.refresh()
+	app.photo.archive_mode = true; menu._layout_open = true; menu.refresh()
 	check(not button(menu, Menu.PHOTO_LAYOUT_BASE + 4).is_empty() and button(menu, Menu.PHOTO_LAYOUT_BASE + 2).is_empty(), "Archive picker contains Single and Magazine")
 	app.photo.archive_mode = false
 	app.photo.set_layout_mode(2); app.photo.gallery.set_wall_rows(3); menu._layout_open = false; menu.refresh()
@@ -321,7 +320,7 @@ func app_checks() -> void:
 		check(is_equal_approx(button(menu,top[i]).node.position.x-button(menu,top[i-1]).node.position.x,.14), "Top actions and conditional batch button use equal spacing")
 	app.photo.close_image(); app.free(); await process_frame
 	var restored := Main.new(); restored.settings_path = folder.path_join("app.cfg"); root.add_child(restored); restored.set_process(false)
-	check(restored.photo_background.choice == "dark" and restored.background.choice == "belfast" and restored.photo_background.yaw == yaw, "Photo scenery survives a fresh application instance")
+	check(restored.background.choice == "dark" and restored.background.yaw == yaw, "Photo scenery survives a fresh application instance")
 	check(restored.photo.magazine.right_to_left, "Global reading habit survives a fresh application instance")
 	await archive_checks(restored.photo)
 	check(restored.photo.magazine.right_to_left, "Archive changes and session cleanup preserve the global reading habit")
@@ -329,7 +328,7 @@ func app_checks() -> void:
 	config.load(app_settings_path())
 	config.set_value("photo_background","background","cinema"); config.save(app_settings_path())
 	var invalid := Main.new(); invalid.settings_path = app_settings_path(); root.add_child(invalid); invalid.set_process(false)
-	check(invalid.photo_background.choice == "belfast" and invalid.background.choice == "belfast", "A stale cinema choice cannot enter photo background after restart")
+	check(invalid.background.choice == "dark", "An old image choice cannot override the shared scene after restart")
 	invalid.free(); await process_frame
 
 func app_settings_path() -> String:

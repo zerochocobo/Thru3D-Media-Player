@@ -48,9 +48,8 @@ func clean(value: Variant) -> Dictionary:
 func forget(uri: String) -> bool:
 	if not Privacy.settings_allowed(uri):
 		return false
-	if Privacy.protected_uri(uri):
-		return Privacy.private_remember(uri, directory.get_file() + "/" + _value_field(), {})
 	var key := entry_key(uri)
+	if skip_legacy_key(key): return purge_keys([key])
 	if key.is_empty() or not entries.has(key):
 		return true
 	if active_bank >= 0:

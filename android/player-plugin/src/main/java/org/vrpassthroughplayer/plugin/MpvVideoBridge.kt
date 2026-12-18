@@ -48,6 +48,7 @@ internal class MpvVideoBridge(
     private val openAirplay: (String) -> ParcelFileDescriptor? = { null },
     private val networkReadState: (String) -> Map<String, Long> = { emptyMap() },
     private val subtitleTarget: (String) -> SubtitleExport.Target? = { null },
+    private val recoveredDisc: (String, DiscStreamRecovery.Plan) -> String? = { _, _ -> null },
 ) {
     private val worker = RvmWorkers.video
     private val subtitleWorker = Executors.newSingleThreadExecutor { Thread(it, "QuestSubtitleFiles") }
@@ -253,6 +254,8 @@ internal class MpvVideoBridge(
         @Volatile var mirrorDescriptor: ParcelFileDescriptor? = null
         @Volatile var sidecars: List<ParcelFileDescriptor> = emptyList()
         @Volatile var networkLease: String? = null
+        /** The image a recovered disc stream (networkLease) reads from. */
+        @Volatile var discImageLease: String? = null
         @Volatile var subtitleLeases: List<String> = emptyList()
         val subtitleLocations = ConcurrentHashMap<String, String>() // original filename -> current lease
         val subtitleLanguages = ConcurrentHashMap<String, String>() // lease -> server language metadata
@@ -276,6 +279,7 @@ internal class MpvVideoBridge(
             narration?.close(); narration = null
             subtitleText.close()
             networkLease?.let(releaseNetwork); networkLease = null
+            discImageLease?.let(releaseNetwork); discImageLease = null
             playbackLayout = null
             subtitleLeases.forEach(releaseNetwork); subtitleLeases = emptyList()
             audioLeases.forEach(releaseNetwork); audioLeases = emptyList()
@@ -347,6 +351,8 @@ internal class MpvVideoBridge(
         @Volatile var depthForeground = 0f // -1..1, near_foreground.h
         /** Clockwise quarter turns of the screen (0..3): the pair separates the eyes across the turned picture. */
         @Volatile var depthTurns = 0
+        // Publish all four margins together. The render thread may still be uploading a pair.
+        @Volatile var depthTrim = FloatArray(4)
         /** Reductions Godot asked for (flat QIYU playback minifies the frame); sent to the renderer before a capture. */
         @Volatile var colorLevels = 0
         var colorLevelsSent = 0
@@ -580,7 +586,7 @@ internal class MpvVideoBridge(
                 host.remote = host.remote || source.scheme in setOf("http", "https", "smb", "cloud", "medialib")
                 host.loadingPhase = "reading"
                 if (resolved != uri || source.scheme in setOf("medialib", "cloud", "smb")) host.networkLease = resolved
-                val path = if (mirror) {
+                var path = if (mirror) {
                     val pipe = openAirplay(uri) ?: error("AirPlay source unavailable")
                     synchronized(host) {
                         if (host.closing || stopped) { pipe.close(); return@post }
@@ -600,12 +606,12 @@ internal class MpvVideoBridge(
                 val proxyUrl = NetworkProxy.playback.proxyUrlFor(path)
                 if (proxyUrl.isNotEmpty()) host.subtitleText.useDescriptors { bytes -> NativeSubtitleFile.open(app.cacheDir, bytes) }
                 val documentName = if (source.scheme == "content") StorageDocumentReader.displayName(app.contentResolver, source).orEmpty() else ""
-                val iso = Uri.parse(path).path.orEmpty().lowercase().endsWith(".iso") ||
+                var iso = Uri.parse(path).path.orEmpty().lowercase().endsWith(".iso") ||
                     source.path.orEmpty().lowercase().endsWith(".iso") || documentName.lowercase().endsWith(".iso")
                 if (iso) host.loadingPhase = "reading_disc"
                 val disc = if (iso) {
                     // A menu session is sized and described by the disc's default preflight.
-                    val result = DiscPreflight.probe(uri, path, maxOf(-1, host.discPlaylist)) { input, playlist ->
+                    val result = try { DiscPreflight.probe(uri, path, maxOf(-1, host.discPlaylist)) { input, playlist ->
                         fun once(): String {
                             val probe = synchronized(host) {
                                 check(!host.closing && !stopped) { "Disc probe cancelled" }
@@ -636,15 +642,33 @@ internal class MpvVideoBridge(
                             // Unreadable volume: say what the input actually held (format markers only).
                             val check = DiscVolumeCheck.inspect(input)
                             android.util.Log.w("QuestMpvIso", check)
-                            throw IllegalStateException("${failure.message}; $check" +
-                                (if (host.preflightRetried) "; retried" else ""), failure)
+                            val navigation = if (DiscNavigationCheck.applies(failure.message.orEmpty()))
+                                DiscNavigationCheck.inspect(input) else null
+                            if (navigation != null) android.util.Log.w("QuestMpvIso", navigation.line)
+                            // The cause first: the report keeps only the start of a long detail.
+                            val detail = listOfNotNull(failure.message, navigation?.line, check,
+                                if (host.preflightRetried) "retried" else null).joinToString("; ")
+                            // An image whose end was never written has no titles to open; name it. The film itself may still play (below).
+                            if (navigation?.incomplete == true) throw PlaybackFailureException(
+                                PlaybackFailure("disc_image_incomplete", "parsing", detail), failure)
+                            throw IllegalStateException(detail, failure)
                         }
+                    } } catch (failure: PlaybackFailureException) {
+                        if (failure.failure.reason != "disc_image_incomplete" || host.closing || stopped) throw failure
+                        // No menu, titles or chapters, and the end may be missing, but the film is there to watch.
+                        val plan = DiscStreamRecovery.inspect(path) ?: throw failure
+                        val stream = recoveredDisc(path, plan) ?: throw failure
+                        synchronized(host) { host.discImageLease = host.networkLease; host.networkLease = stream }
+                        android.util.Log.i("QuestMpvIso", "Disc navigation blank; playing the main clip: " +
+                            "${if (plan.views != null) "two views" else "one view"}, ${plan.base.size} extents, ${plan.size} bytes")
+                        path = stream; iso = false
+                        null
                     }
                     // A failed/cancelled reader may still be unwinding network
                     // IO. Do not wait on its metadata lock just to protect a
                     // cache which will never be used for playback.
                     if (host.closing || stopped) return@post
-                    finishIsoPreflight(path)
+                    if (result != null) finishIsoPreflight(path)
                     result
                 } else null
                 val mkv = if (!iso && MkvMvcPreflight.candidate(uri, resolved, path, documentName)) {
@@ -870,7 +894,12 @@ internal class MpvVideoBridge(
                 // Whether a first frame waits on response headers, a stopped body, or a retry.
                 host.networkLease?.let(networkReadState)?.takeIf { it.isNotEmpty() }?.let { put("read", JSONObject(it)) }
                 // A cold Alpha model compiles for 40 s (Quest 3S) to minutes (PICO Neo3) and holds the first frame.
-                if (session.alpha && session.model?.isReady() == false) put("alpha_model_preparing", true)
+                if (session.alpha) session.model?.let { model ->
+                    if (!model.isReady()) {
+                        put("alpha_model_preparing", true)
+                        put("matte_warmup", model.warmupReason())
+                    }
+                }
             }.toString()
     }
     private fun prepareModel(session: Session, depthModel: Pair<Long, String>? = null) {
@@ -2189,6 +2218,7 @@ internal class MpvVideoBridge(
         if (session.depth) {
             check(RenderBridgeNative.foreground(session.renderer, session.depthForeground, session.depthConvergence))
             check(RenderBridgeNative.turns(session.renderer, session.depthTurns))
+            applyDepthTrim(session)
             check(RenderBridgeNative.limitNear(session.renderer, 0L, session.depthShift))
             check(RenderBridgeNative.steadyEdges(session.renderer, depthSteady && depthStretch))
             check(RenderBridgeNative.edgeFade(session.renderer, depthFade, session.depthConvergence))
@@ -2360,6 +2390,19 @@ internal class MpvVideoBridge(
         session.depthTurns = turns
         return setDepthView(id, session.depthShift.toDouble(), session.depthConvergence.toDouble())
     }
+    /** Source-space margins, independent of the scaled size of the stereo pair. */
+    fun setDepthTrim(id: Int, left: Double, top: Double, right: Double, bottom: Double): Boolean {
+        val session = sessions[id] ?: return false
+        val next = floatArrayOf(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+        if (!session.depth || next.any { it !in 0f..1f } || left + right > 0.800001 || top + bottom > 0.800001) return false
+        if (next.contentEquals(session.depthTrim)) return true
+        session.depthTrim = next
+        return setDepthView(id, session.depthShift.toDouble(), session.depthConvergence.toDouble())
+    }
+    private fun applyDepthTrim(session: Session) {
+        val t = session.depthTrim
+        check(RenderBridgeNative.depthTrim(session.renderer, t[0], t[1], t[2], t[3]))
+    }
     /** Flat QIYU playback: [count] (0..4) 2x reductions per copied frame for the shader's minified taps. */
     fun setColorLevels(id: Int, count: Int): Boolean {
         val session = sessions[id] ?: return false
@@ -2384,6 +2427,7 @@ internal class MpvVideoBridge(
                     RenderBridgeNative.edgeFade(session.renderer, depthFade, session.depthConvergence)
                     RenderBridgeNative.foreground(session.renderer, session.depthForeground, session.depthConvergence)
                     RenderBridgeNative.turns(session.renderer, session.depthTurns)
+                    applyDepthTrim(session)
                     RenderBridgeNative.limitNear(session.renderer, token, session.depthShift)
                     if (pair.optInt("warp_texture_id") > 0)
                         stereoPair(session, token)
@@ -2556,6 +2600,11 @@ internal class MpvVideoBridge(
         val session = sessions[id] ?: return 0
         if (!active(session) || !session.host.layer) return 0
         return LayerThumbnail.request(session.host.layerSurface, width, height, rotation, crop, outWidth, outHeight, background = background)
+    }
+    fun requestLayerEdges(id: Int, lines: IntArray, stride: Int): Int {
+        val session = sessions[id] ?: return 0
+        if (!active(session) || !session.host.layer) return 0
+        return LayerThumbnail.edges(session.host.layerSurface, lines, stride)
     }
     /** Automatic stereo focus of a layer session (see StereoFocusProbe); false when nothing was started. */
     fun requestStereoFocus(id: Int, width: Int, height: Int, params: FloatArray): Boolean {

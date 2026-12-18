@@ -248,6 +248,8 @@ func readErrorClass(err error) string {
 		return "storage"
 	case errors.Is(err, errNoPlaybackURL):
 		return "no_url"
+	case errors.Is(err, errPlaybackPart):
+		return "range"
 	}
 	if _, ok := providerCode(err); ok {
 		return "provider"

@@ -15,6 +15,7 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
         val komga: KomgaPlace? get() = null
         val sourceIdentity: JSONObject get() = JSONObject()
         fun position(page: Int): String? = null
+        fun cover(): String? = null
         fun validate() {}
         fun render(page: Int, edge: Int): File
         fun renderReading(page: Int, edge: Int, request: CloudCancellation?) = render(page, edge)
@@ -41,6 +42,7 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
                     else if (uri.startsWith("medialib://")) runCatching { KomgaUri.parse(uri, true) }.isSuccess
                     else URI(uri).scheme in setOf("file", "content", "cloud", "usb")) { "PDF_UNAVAILABLE" }
                 val hint = if (identity.length <= 16384) runCatching { JSONObject(identity) }.getOrDefault(JSONObject()) else JSONObject()
+                val wantCover = hint.remove("reading_cover") == true && !uri.startsWith("medialib://")
                 val renderer = (mobi ?: openRenderer)(uri, session.cancellation, hint)
                 session.renderer = renderer
                 require(renderer.pages in 1..20000) { "PDF_PAGE_LIMIT" }
@@ -51,6 +53,7 @@ internal class PdfDocuments(private val openRenderer: (String, CloudCancellation
                     .put("pdf_page", page).put("pdf_pages", renderer.pages).put("book_at",renderer.position(page)))
                 JSONObject().put("state", "ready").put("session", key).put("entries", entries)
                     .put("source_file", renderer.sourceIdentity)
+                    .put("cover_jpg", if (wantCover) runCatching { renderer.cover() }.getOrNull() else null)
             } catch (error: Exception) {
                 runCatching { session.renderer?.close() }; session.renderer = null
                 session.cancellation.cancel()

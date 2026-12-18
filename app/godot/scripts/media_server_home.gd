@@ -36,6 +36,7 @@ const ARROW_MARGIN := 0.09
 ## would show past the panel and be cut off where the menu layer ends.
 const EDGE_SLACK := 0.03
 const LATEST := 30000 # + section * 100 + card
+const BOOK_STAR := 970000 # offset from the card's own target
 const STRIP_ARROWS := 36000 # + section * 2 (+1 next)
 const LATEST_ALL := 36500 # + section
 const HERO_OPEN := 37000
@@ -418,6 +419,10 @@ func _add_cards(strip: Dictionary, indices: Array, options: Dictionary) -> void:
 		var caption: Label3D = menu._label(menu._fit_title(label, "", image.x - 0.02, 17 if kind == "poster" else 18), Vector3(-image.x / 2 + 0.01, -card_size.y / 2 + TITLE_BAND / 2, 0.008), 17 if kind == "poster" else 18, card)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		menu._tips[base + i] = label
+		if browser.shelf.active() and kind != "library" and menu.collections.store:
+			var target: int = BOOK_STAR + base + i
+			browser.shelf.stars.star_button(target,item,Vector2(-image.x/2 + 0.041,card_size.y/2 - 0.040),card)
+			if menu._buttons.back().target == target: strip.cards.back().star = menu._buttons.back()
 		if browser.shelf.active() and kind == "poster":
 			var data: Dictionary = browser.shelf.info(item)
 			menu._tips[base + i] = label + "\n" + str(data.subtitle)
@@ -452,6 +457,9 @@ func _window_cards(strip: Dictionary, repaint: bool) -> void:
 		var target: int = slot.button.target
 		menu._tips.erase(target)
 		menu._buttons.erase(slot.button)
+		if slot.has("star"):
+			menu._tips.erase(slot.star.target)
+			menu._buttons.erase(slot.star)
 		for hand in menu._hover:
 			if menu._hover[hand] == target:
 				menu._hover[hand] = menu.NONE
@@ -661,6 +669,13 @@ func tick(elapsed: float) -> void:
 ## --- Input ---------------------------------------------------------------------------------
 
 func action(target: int) -> bool:
+	if browser.shelf.active() and target >= BOOK_STAR:
+		for strip in strips.values():
+			var index: int = target-BOOK_STAR-strip.base
+			if index >= 0 and index < strip.items.size():
+				browser.shelf.stars.toggle(strip.items[index])
+				return true
+		return false
 	if target == HERO_OPEN and not hero.is_empty():
 		_point("hero"); browser.choose({"scene": hero.slides[hero_index]}); return true
 	if target == HERO_PLAY and not hero.is_empty():

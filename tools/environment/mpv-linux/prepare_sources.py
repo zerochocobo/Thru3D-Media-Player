@@ -167,9 +167,11 @@ def main():
     from mediacodec_skip_patch import unapply_skip_patch, apply_skip_patch
     from mediacodec_framerate_patch import unapply_framerate_patch, apply_framerate_patch
     from mediacodec_mvhevc_patch import unapply_mvhevc_patch, apply_mvhevc_patch
+    from mediacodec_drain_patch import unapply_drain_patch, apply_drain_patch
     # The priority option edits the Dolby-patched mediacodecdec.c, the stall bound edits that, the
-    # non-reference skip edits that, the frame rate option edits that and the MV-HEVC probe edits
-    # that: lift all five, newest first, before verifying 0002.
+    # non-reference skip edits that, the frame rate option edits that, the MV-HEVC probe edits that
+    # and the drain loop edits that: lift all six, newest first, before verifying 0002.
+    unapply_drain_patch(base/'ffmpeg')
     unapply_mvhevc_patch(base/'ffmpeg')
     unapply_framerate_patch(base/'ffmpeg')
     unapply_skip_patch(base/'ffmpeg')
@@ -181,6 +183,7 @@ def main():
     apply_skip_patch(base/'ffmpeg')
     apply_framerate_patch(base/'ffmpeg')
     apply_mvhevc_patch(base/'ffmpeg')
+    apply_drain_patch(base/'ffmpeg')
     from capture_patch import prepare_base, apply_capture_patch
     from pgs_patch import apply_pgs_patch
     from aaudio_patch import unapply_aaudio_patch, apply_aaudio_patch

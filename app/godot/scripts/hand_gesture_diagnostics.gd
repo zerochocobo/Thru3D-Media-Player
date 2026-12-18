@@ -1,5 +1,5 @@
 extends RefCounted
-## Bounded hand-gesture evidence for exported logs. A PICO log (GSG7JWKE) said hands were hard to use
+## Bounded hand-gesture evidence for exported logs. A PICO log said hands were hard to use
 ## and could not show whether pinches went unrecognized, landed beside a control, slid into a drag or
 ## lost tracking. A "hand_gesture" event for each pinch that went wrong (pressed beside a control, slid
 ## off it, lost tracking, kept by the hand lock, pressed again within 300 ms of a release), each near miss of the joint recognizer and each pinch
@@ -32,7 +32,7 @@ var _summary_ms := -1
 var _summarized := {}
 
 static func enabled() -> bool:
-	return Privacy.mode == Privacy.ALL and not (Privacy.vault != null and Privacy.vault.protected)
+	return Privacy.mode == Privacy.ALL
 
 func clear() -> void:
 	recent.clear(); totals.clear(); _hands.clear(); _pending.clear()

@@ -175,7 +175,7 @@ internal class DlnaReceiver(val udn: String, val name: String = "Thru3D", val re
                 val declared = actions(service).getValue(soap[1]).filter { it.direction == "in" && args.containsKey(it.name) }.associate { it.name to args.getValue(it.name) }
                 // Action names only: URIs and metadata may carry account tokens.
                 if (soap[1] !in setOf("GetPositionInfo", "GetTransportInfo", "GetVolume", "GetMute")) note("action ${soap[1]}" +
-                    // The controller's own name tells which sending app a failed cast came from (CFY77JG9).
+                    // The controller's own name tells which sending app a failed cast came from.
                     if (soap[1] == "SetAVTransportURI") agent?.let { " agent=$it" }.orEmpty() else "")
                 // Status polls and sliders repeat many times a second.
                 if (soap[1].startsWith("Get") || soap[1] in setOf("ListPresets", "SetVolume", "SetMute", "Seek")) trail.seen(peer, if (soap[1].startsWith("Get")) "poll" else soap[1], agent)

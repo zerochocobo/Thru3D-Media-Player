@@ -240,20 +240,22 @@ static func set_keep_text(value: bool) -> void:
 	if not value: forget_text()
 
 static func forget_text() -> void:
-	for row: Dictionary in log: row.pairs = []
+	for row: Dictionary in log: row.pairs = []; row.reply = ""
 
 static func holds_text() -> bool:
-	return log.any(func(row: Dictionary) -> bool: return not row.pairs.is_empty())
+	return log.any(func(row: Dictionary) -> bool: return not row.pairs.is_empty() or not str(row.get("reply", "")).is_empty())
 
 ## One row for each batch, with what the viewer needs to judge the setup.
-## `pairs` (original and translation) stay in memory and are dropped when
-## history is off.
+## `pairs` (original and translation) and `reply` (what the model wrote) stay in
+## memory and are dropped when history is off. `problem` is a fixed code from
+## parse_reply() and `missing` how many lines it cost; neither holds any text.
 static func record(entry: Dictionary) -> void:
 	var row := {"at": Time.get_unix_time_from_system(), "use": str(entry.get("use", "live")), "service": str(entry.get("service", "")),
 		"chain": str(entry.get("chain", "")), "lines": int(entry.get("lines", 0)), "ms": int(entry.get("ms", 0)),
 		"tokens_in": int(entry.get("tokens_in", 0)), "tokens_out": int(entry.get("tokens_out", 0)),
-		"result": str(entry.get("result", "ok")), "context": int(entry.get("context", 0)), "pairs": []}
-	if text_kept(): row.pairs = entry.get("pairs", [])
+		"result": str(entry.get("result", "ok")), "problem": str(entry.get("problem", "")), "missing": int(entry.get("missing", 0)),
+		"context": int(entry.get("context", 0)), "pairs": [], "reply": ""}
+	if text_kept(): row.pairs = entry.get("pairs", []); row.reply = str(entry.get("reply", ""))
 	log.push_front(row)
 	while log.size() > LOG_LIMIT: log.pop_back()
 

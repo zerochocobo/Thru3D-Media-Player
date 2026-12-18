@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @SuppressLint("SetJavaScriptEnabled")
 internal class InAppWebLogin(private val host: () -> Activity?, private val provider: String,
     private val connected: (String) -> Boolean, private val authorized: ((OpenListAuth.Credential) -> Boolean)? = null,
-    private val webSession: ((JSONObject) -> Boolean)? = null) : AccountWebLogin {
+    private val webSession: ((JSONObject) -> Boolean)? = null, sms115: Boolean = false) : AccountWebLogin {
     companion object { const val WIDTH = WebLoginViewport.WIDTH; const val HEIGHT = WebLoginViewport.HEIGHT }
     private val handler = Handler(Looper.getMainLooper())
     private val capturing = AtomicBoolean()
@@ -48,13 +48,15 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     @Volatile private var debugInputs = JSONObject()
     @Volatile private var inputAccepted = false
     private var debugFixture = false
+    private var clientCookiesReady = provider != CloudDrive.CLIENT115
     @Volatile private var debugOAuthProbe = JSONObject()
     @Volatile private var oauthRejected = false
     private val oauth = OpenListAuth.supported(provider)
     private val recoveringOAuth = AtomicBoolean()
     private var oauthSession = if (oauth) OpenListOAuthSession(provider) else null
     private val drive = if (CloudDrive.isWebSession(provider)) CloudWebSession(provider) else null
-    private val start = drive?.start ?: if (oauth) OpenListAuth.requestUrl(provider) else if (provider == CloudDrive.P115) "https://115.com/" else "https://pan.baidu.com/disk/main"
+    private val start = drive?.start ?: if (oauth) OpenListAuth.requestUrl(provider) else if (sms115 && provider == CloudDrive.CLIENT115)
+        "https://aq.115.com/index/login" else if (CloudDrive.cookie115(provider)) "https://115.com/" else "https://pan.baidu.com/disk/main"
 
     private inner class LoginView(context: Context, window: android.view.Window) : RayKeyboardWebView(context, window) {
         override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
@@ -219,7 +221,9 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
             view.setDownloadListener { _, _, _, _, _ -> status = "Page unavailable. Try reloading." }
             val cookies = CookieManager.getInstance()
             cookies.setAcceptCookie(true); cookies.setAcceptThirdPartyCookies(view, true)
-            if (drive != null) clearDriveCookies(cookies, drive) {
+            if (provider == CloudDrive.CLIENT115) clearClient115Cookies(cookies) {
+                if (!closed && web === view) { clientCookiesReady = true; view.loadUrl(start) }
+            } else if (drive != null) clearDriveCookies(cookies, drive) {
                 if (!closed && web === view) view.loadUrl(start)
             } else cookies.removeAllCookies {
                 if (!closed && web === view) { WebStorage.getInstance().deleteAllData(); view.loadUrl(start) }
@@ -253,13 +257,13 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     }
 
     private fun checkSession() {
-        if (closed || drive != null || finished.get() || debugFixture) return
+        if (closed || !clientCookiesReady || drive != null || finished.get() || debugFixture) return
         if (oauth) {
             web?.let { view -> if (!consumeOAuth(view.url.orEmpty())) recoverOAuth(view) }; return
         }
-        val cookie = CookieManager.getInstance().getCookie(start).orEmpty()
+        val cookie = CookieManager.getInstance().getCookie(if (CloudDrive.cookie115(provider)) "https://115.com/" else start).orEmpty()
         val names = cookie.split(';').map { it.substringBefore('=').trim() }.toSet()
-        val valid = if (provider == CloudDrive.P115) names.containsAll(listOf("UID", "CID", "SEID")) else "BDUSS" in names
+        val valid = if (CloudDrive.cookie115(provider)) names.containsAll(listOf("UID", "CID", "SEID")) else "BDUSS" in names
         if (valid && CloudHttp.validCookie(cookie) && finished.compareAndSet(false, true)) {
             status = "Connecting…"
             if (!connected(cookie)) finished.set(false)
@@ -435,17 +439,30 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     }
     // Android WebView shares its default store with the panorama viewer. Expire
     // drive cookies only. Wait for the writes before starting a second account.
+    private fun clearClient115Cookies(cookies: CookieManager, done: () -> Unit) {
+        val hosts = listOf("115.com", "aq.115.com", "passportapi.115.com")
+        var pending = hosts.size
+        for (host in hosts) {
+            clearOrigin(cookies, host, "115.com", setOf("/", "/index", "/index/login")) {
+                if (--pending == 0) done()
+            }
+        }
+    }
+
     private fun clearDriveCookies(cookies: CookieManager, session: CloudWebSession, done: () -> Unit) {
         val root = java.net.URI(session.start)
         val domain = if (provider == CloudDrive.BITQIU) "bitqiu.com" else "139.com"
-        val origin = "https://" + root.host
+        clearOrigin(cookies, root.host, domain, setOf("/", root.path, root.path.trimEnd('/'), java.net.URI(session.cookieUrl).path), done)
+    }
+
+    private fun clearOrigin(cookies: CookieManager, host: String, domain: String, paths: Set<String>, done: () -> Unit) {
+        val origin = "https://$host"
         WebStorage.getInstance().deleteOrigin(origin)
-        val paths = setOf("/", root.path, root.path.trimEnd('/'), java.net.URI(session.cookieUrl).path)
         val names = paths.flatMap { path ->
             cookies.getCookie(origin + path).orEmpty().split(';').map { it.substringBefore('=').trim() }
         }.filter { it.matches(Regex("[a-zA-Z0-9_.-]{1,128}")) }.toSet()
         if (names.isEmpty()) { done(); return }
-        val scopes = listOf("", "; Domain=" + root.host, "; Domain=" + domain)
+        val scopes = setOf("", "; Domain=$host", "; Domain=$domain")
         var pending = names.size * paths.size * scopes.size
         for (name in names) for (path in paths) for (scope in scopes) {
             cookies.setCookie(origin + path, "$name=; Max-Age=0; Secure; HttpOnly; Path=$path$scope") {
@@ -457,7 +474,7 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
     private fun detach() {
         web?.let { view ->
             viewport?.let { (it.parent as? ViewGroup)?.removeView(it) }
-            view.stopLoading(); view.clearHistory(); if (drive == null) view.clearCache(true); view.destroy()
+            view.stopLoading(); view.clearHistory(); if (drive == null && provider != CloudDrive.CLIENT115) view.clearCache(true); view.destroy()
         }
         web = null; viewport = null; geometry = null; editor = null; editing = false; touchActive = false; frameBytes = ByteArray(0)
         bitmap?.recycle(); bitmap = null
@@ -468,7 +485,8 @@ internal class InAppWebLogin(private val host: () -> Activity?, private val prov
         handler.post {
             detach()
             val cookies = CookieManager.getInstance()
-            if (drive != null) clearDriveCookies(cookies, drive) { cookies.flush() }
+            if (provider == CloudDrive.CLIENT115) clearClient115Cookies(cookies) { cookies.flush() }
+            else if (drive != null) clearDriveCookies(cookies, drive) { cookies.flush() }
             else {
                 cookies.removeAllCookies { cookies.flush() }
                 WebStorage.getInstance().deleteAllData()

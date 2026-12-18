@@ -95,8 +95,6 @@ func edited(picture: Dictionary, key: String, value: Variant) -> Dictionary:
 
 func clear_picture(uri: String) -> bool:
 	if not Privacy.settings_allowed(uri): return false
-	if Privacy.protected_uri(uri):
-		# An empty private field is read as absent by the same vault API.
-		return Privacy.private_remember(uri, directory.get_file() + "/" + _value_field(), {})
 	var key := entry_key(uri)
+	if skip_legacy_key(key): return purge_keys([key])
 	return not entries.has(key) or purge_keys([key])

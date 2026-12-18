@@ -52,8 +52,11 @@ vec2 aligned_eye_uv(vec2 uv) {
 }
 
 bool outside_alignment(vec2 p) {
-	return stereo_sbs && viewing_eye == 0 && pip_viewing_eye == 0 && any(notEqual(stereo_offset, vec2(0.0)))
-		&& (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0))));
+	if (!stereo_sbs || viewing_eye != 0 || pip_viewing_eye != 0 || all(equal(stereo_offset, vec2(0.0)))) { return false; }
+	// Alignment must not uncover a trimmed edge, even after mirroring.
+	vec2 lo = mix(video_trim.xy, video_trim.zw, mirror_axes);
+	vec2 hi = vec2(1.0) - mix(video_trim.zw, video_trim.xy, mirror_axes);
+	return any(lessThan(p, lo)) || any(greaterThan(p, hi));
 }
 
 // One view's size in source pixels.

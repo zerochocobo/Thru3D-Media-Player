@@ -12,6 +12,9 @@ internal object CloudLibrary {
     private var saved = JSONArray()
     private var initialized = false
     val providers = CloudDrive.PROVIDERS
+    // Both the account browser and local copy picker live in the same player.
+    // AccountManager drains these on exit. No keys or private pages live here.
+    val hiddenSessions = Hidden115Sessions()
     private val activeStreams = HashMap<String, MutableList<Pair<LocalStreamServer, String>>>()
     private val metadata = HashMap<String, CloudMetadata>()
     private val playbackPages = CloudPlaybackPages()
@@ -47,6 +50,15 @@ internal object CloudLibrary {
 
     fun connect(provider: String, name: String, cookie: String, id: String? = null,
         commit: ((() -> Unit) -> Unit) = { it() }) = safe {
+        if (provider == CloudDrive.CLIENT115) {
+            require(name.isNotBlank())
+            val old = id?.let(::credentials)
+            require(old == null || old.getString("provider") == provider)
+            CloudLoginFailure.at(CloudLoginFailure.Stage.CORE) { OpenListBackend.start(appContext) }
+            val candidate = CloudLoginFailure.at(CloudLoginFailure.Stage.MOUNT) { OpenListBackend.create115Client(cookie) }
+            CloudLoginFailure.at(CloudLoginFailure.Stage.SAVE) { saveMount(candidate, name, id, commit, old?.getString("mount")) }
+            return@safe
+        }
         require(provider == CloudDrive.P115 && id != null && name.isNotBlank() && CloudHttp.validCookie(cookie))
         val account = JSONObject().put("id", id).put("provider", provider)
             .put("name", name.trim().take(80)).put("cookie", cookie)
@@ -178,6 +190,7 @@ internal object CloudLibrary {
         synchronized(sortedPages) { sortedPages.remove(id) }
         playbackCompanions.remove(id)?.cancellation?.cancel()
         if (disconnectDav) playbackPages.remove(id)
+        if (disconnectDav && pending115Video?.access?.account == id) pending115Video = null
         if (disconnectDav) metadata.remove(id)
         activeStreams.remove(id)?.forEach { (server, url) -> server.revoke(url) }
         if (disconnectDav) CloudWebDav.disconnectClients()
@@ -190,7 +203,7 @@ internal object CloudLibrary {
         if (CloudDrive.isWebSession(provider)) return@also
         it.put("current")
         if (provider in setOf(CloudDrive.ONEDRIVE, CloudDrive.BAIDU)) it.put("tree")
-        if (provider in setOf(CloudDrive.OPEN115, CloudDrive.ONEDRIVE, CloudDrive.BAIDU)) it.put("all")
+        if (provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.ONEDRIVE, CloudDrive.BAIDU)) it.put("all")
     }
     fun search(path: String, query: String, scope: String, kind: String, cursor: String, refresh: Boolean, http: CloudTransport = CloudHttp): JSONObject {
         val (id, remote) = split(path)
@@ -243,7 +256,7 @@ internal object CloudLibrary {
     fun sortOrders(provider: String): JSONArray {
         if (sourceOnly(provider)) return JSONArray(listOf("source"))
         val orders = (CloudSortedPages.ORDERS + "source").filter { provider != CloudDrive.QUARK || !it.startsWith("size_") }
-        return JSONArray(if (provider in setOf(CloudDrive.OPEN115, CloudDrive.WEBDAV)) orders + orders.map { "mixed_$it" } else orders)
+        return JSONArray(if (provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.WEBDAV)) orders + orders.map { "mixed_$it" } else orders)
     }
     fun effectiveOrder(provider: String, order: String): String =
         if (sourceOnly(provider)) "source" else if (provider == CloudDrive.QUARK && order.startsWith("size_")) "name_asc" else order
@@ -316,31 +329,54 @@ internal object CloudLibrary {
                 if (!file.folder) put("uri", CloudPaths.uri(child)).put("kind", MediaKinds.fileNameKind(file.name))
             }
     }
-    @Synchronized fun copyTargets(): List<CopyEndpoint> = (0 until saved.length()).mapNotNull { index ->
+    @Synchronized fun copyTargets(localPicker: Boolean = false): List<CopyEndpoint> = (0 until saved.length()).mapNotNull { index ->
         val account = saved.getJSONObject(index)
         val provider = account.getString("provider")
         if (provider !in LocalFileCopy.providers || account.optInt("core_id") <= 0 || !account.has("mount")) null
-        else CopyEndpoint(account.getString("id"), account.getString("name"), provider, account.getString("mount"))
+        else {
+            val id = account.getString("id")
+            val mount = account.getString("mount")
+            val access = if (localPicker && provider == CloudDrive.CLIENT115) hiddenSessions.current(id, mount) else null
+            if (access?.locking == true) null else CopyEndpoint(id, account.getString("name"), provider, mount, access = access)
+        }
     }
 
     private fun copyAccount(dest: CopyEndpoint) = credentials(dest.id).also {
         check(dest.provider in LocalFileCopy.providers && it.getString("provider") == dest.provider &&
             it.getString("mount") == dest.revision && it.getInt("core_id") > 0)
+        if (dest.provider == CloudDrive.CLIENT115) check(dest.validFor(hiddenSessions))
     }
 
-    fun copyFolders(dest: CopyEndpoint, path: String, folder: String, offset: Int, stop: CloudCancellation): CloudPage {
-        val client = drive(copyAccount(dest), stop, folder)
-        return client.page(path, offset, offset == 0).also { copyAccount(dest) }
+    fun copyFolders(dest: CopyEndpoint, path: String, folder: String, offset: Int, stop: CloudCancellation): CopyFolderPage {
+        val account = copyAccount(dest)
+        val page = if (dest.access != null) {
+            OpenListBackend.start(appContext)
+            hiddenSessions.withCopy(dest.access, stop) {
+                OpenListBackend.hiddenCopyFolders(dest.access, path, folder, offset) { body ->
+                    OpenListBackend.request("POST", "/hidden115", body, stop)
+                }
+            }
+        } else {
+            val ordinary = drive(account, stop, folder).page(path, offset, offset == 0)
+            val entries = JSONArray()
+            ordinary.files.filter { it.folder }.forEach {
+                entries.put(JSONObject().put("title", it.name).put("path", it.id).put("folder", it.objectId))
+            }
+            CopyFolderPage(entries, ordinary.nextOffset)
+        }
+        stop.checkActive()
+        copyAccount(dest)
+        return page
     }
 
     fun copyFile(dest: CopyEndpoint, path: String, folder: String, source: CopyInput, stop: CloudCancellation,
                  progress: (Int) -> Unit): String = withCopyAccount(dest, stop) {
-        OpenListBackend.copyFile(it, path, folder, source, stop, progress)
+        OpenListBackend.copyFile(it, path, folder, source, stop, dest.access, progress)
     }
 
     fun createCopyFolder(dest: CopyEndpoint, path: String, folder: String, name: String,
                          stop: CloudCancellation): Pair<String, String> = withCopyAccount(dest, stop) {
-        OpenListBackend.createCopyFolder(it, path, folder, name, stop)
+        OpenListBackend.createCopyFolder(it, path, folder, name, stop, dest.access)
     }
 
     private fun <T> withCopyAccount(dest: CopyEndpoint, stop: CloudCancellation, operation: (JSONObject) -> T): T {
@@ -351,7 +387,7 @@ internal object CloudLibrary {
         try {
             copyAccount(dest)
             stop.checkActive()
-            return operation(account)
+            return hiddenSessions.withCopy(dest.access, stop) { operation(account) }
         } finally {
             CloudAccountChanges.unsubscribe(cancelOnChange)
             synchronized(sortedPages) { sortedPages.remove(dest.id) }
@@ -470,12 +506,77 @@ internal object CloudLibrary {
     private fun <T> preparePlayback(cancellation: CloudCancellation?, work: (CloudCancellation) -> T): T =
         if (cancellation == null) work(CloudCancellation("playback")) else cancellation.prepare(work)
 
+    // One pending selection, never a copy of the unlocked directory.
+    private var pending115Video: Unlocked115Video? = null
+
+    @Synchronized fun client115Mount(id: String): String? {
+        for (i in 0 until saved.length()) {
+            val row = saved.getJSONObject(i)
+            if (row.optString("id") == id && row.optString("provider") == CloudDrive.CLIENT115)
+                return row.optString("mount").takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    fun hidden115(access: Hidden115Sessions.Access, action: String, key: String = "", item: String = ""): JSONObject {
+        val (accountId, mount, owner) = access
+        require(client115Mount(accountId) == mount)
+        OpenListBackend.start(appContext)
+        val request = JSONObject().put("mount", mount).put("owner", owner).put("action", action).put("id", item)
+        if (action == "unlock") request.put("key", key)
+        val response = OpenListBackend.request("POST", "/hidden115", request).getJSONObject("data")
+        if (action == "close") return JSONObject()
+        synchronized(this) {
+            require(credentials(accountId).getString("mount") == mount)
+            if (!response.has("stream")) return response
+            val video = Unlocked115Video(access, response)
+            pending115Video = video
+            return video.selection()
+        }
+    }
+
+    private fun openUnlocked115(video: Unlocked115Video, server: LocalStreamServer, transport: CloudCancellation): String {
+        val (accountId, mount) = video.access
+        val source = CloudStreamSource(video.size, {
+            if (credentials(accountId).optString("mount") != mount) throw CloudFailure("cloud_login_required")
+            CloudLink(video.stream) { emptyMap() }
+        }, linkConnection = OpenListBackend::connection).also { it.provider = CloudDrive.CLIENT115; it.received = OpenListBackend::received }
+        try {
+            source.prepare()
+            synchronized(this) {
+                transport.checkActive()
+                if (credentials(accountId).optString("mount") != mount) throw CloudFailure("cloud_login_required")
+                if (!video.usable(hiddenSessions)) throw CloudFailure("cloud_file_missing")
+                stopStreams()
+                val url = server.publish(source, video.name)
+                activeStreams.getOrPut(accountId) { ArrayList() }.add(server to url)
+                return url
+            }
+        } catch (e: Exception) { source.close(); throw e }
+    }
+
     fun playable(uri: String, server: LocalStreamServer, cancellation: CloudCancellation? = null): String = safe {
         preparePlayback(cancellation) { transport ->
+            val selected = synchronized(this) {
+                pending115Video?.takeIf { it.uri == uri }?.also { pending115Video = null }
+            }
+            if (selected != null && selected.usable(hiddenSessions)) return@preparePlayback openUnlocked115(selected, server, transport)
+            if (uri.startsWith("cloud://hidden115-")) throw CloudFailure("cloud_file_missing")
             // Each step that can wait on the drive leaves a mark: which one a slow open stopped at.
             transport.mark("account")
             val (id, remote) = split(CloudPaths.path(uri))
             val account = credentials(id)
+            if (account.optString("provider") == CloudDrive.CLIENT115) {
+                val access = hiddenSessions.current(id, account.getString("mount"))
+                if (access != null) {
+                    // Recent files use a stable public URI even while ordinary
+                    // listings are isolated from an unlocked 115 session.
+                    val video = Unlocked115Video.replay(access, remote) { body ->
+                        OpenListBackend.request("POST", "/hidden115", body, transport).getJSONObject("data")
+                    }
+                    return@preparePlayback openUnlocked115(video, server, transport)
+                }
+            }
             transport.mark("folder")
             val companions = playbackPages.forVideo(id, identity(account), remote)
             transport.mark("drive")

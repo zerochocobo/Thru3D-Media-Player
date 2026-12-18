@@ -25,7 +25,7 @@ public:
         if (module == "ffmpeg/video" && message.find("_mediacodec: MediaCodec started successfully:") != std::string_view::npos)
             mediacodec_started_ms_ = now_us / 1000;
         // Decode errors, counted only. Bytes that never decode on either decoder, in audio and video
-        // alike, mean damaged or missing file data rather than a decoder limit (P7A8DD4G).
+        // alike, mean damaged or missing file data rather than a decoder limit.
         if (module == "vd" && message.rfind("Error while decoding frame", 0) == 0) {
             if (message.find("(hardware decoding)") != std::string_view::npos) ++video_hardware_errors_;
             else ++video_software_errors_;

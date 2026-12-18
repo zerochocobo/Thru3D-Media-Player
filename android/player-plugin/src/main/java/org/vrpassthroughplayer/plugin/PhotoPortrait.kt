@@ -21,7 +21,25 @@ internal object PhotoPortrait {
         return (value * 255).roundToInt().coerceIn(0,255)
     }
 
-    fun prepare(context: Context, source: File, strength: Float, token: Int, check: () -> Unit, rotation: Int = 0): JSONObject {
+    private fun runtime(context: Context, token: Int, check: () -> Unit, progress: (String) -> Unit): RvmRuntime {
+        val info = RvmWarmup.inspect(context, "512x512")
+        if (info.reason.isNotEmpty()) progress(info.reason)
+        val prepared = ModelPreparationGate.run {
+            check(); RvmRuntime.prepare(context.assets,true,info.profile,token.toLong(),1)
+        }
+        try {
+            check()
+            info.completed(context)
+            if (info.reason.isNotEmpty()) progress("")
+            return prepared
+        } catch (failure: Throwable) {
+            prepared.close()
+            throw failure
+        }
+    }
+
+    fun prepare(context: Context, source: File, strength: Float, token: Int, check: () -> Unit, rotation: Int = 0,
+                progress: (String) -> Unit = {}): JSONObject {
         require(PhotoStereo.validRotation(rotation))
         val nearFile = File(source.parentFile,"depth.bin")
         val depth = JSONObject(File(source.parentFile,"depth.json").readText())
@@ -35,11 +53,7 @@ internal object PhotoPortrait {
             val other = ByteBuffer.allocateDirect(EDGE*EDGE*4).order(ByteOrder.LITTLE_ENDIAN)
             val secondRgb = ByteBuffer.allocateDirect(rgb.capacity()).order(ByteOrder.LITTLE_ENDIAN)
             secondRgb.put(rgb.duplicate()); secondRgb.rewind()
-            RvmNative.configureGpu(RvmWarmup.cacheDirectory(context).absolutePath,RvmNative.fp16())
-            val runtime = ModelPreparationGate.run {
-                check(); RvmRuntime.prepare(context.assets,true,"512x512",token.toLong(),1)
-            }
-            runtime.use {
+            runtime(context, token, check, progress).use {
                 check()
                 val report = it.process(1,0,0,rgb,secondRgb,alpha,other,0,true)
                 require(report.optString("state") == "ready")
@@ -123,7 +137,8 @@ internal object PhotoPortrait {
 
     /** A photo that already holds both eyes, or a VR180/360 picture: each eye is matted from its own
      * pixels. No depth and no generated pair; the mask follows the photo's own packing. */
-    fun prepareNative(context: Context, source: File, layout: Int, token: Int, check: () -> Unit): JSONObject {
+    fun prepareNative(context: Context, source: File, layout: Int, token: Int, check: () -> Unit,
+                      progress: (String) -> Unit = {}): JSONObject {
         val bounds = PhotoBitmap.bounds(source)
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "PHOTO_DECODE_FAILED" }
         val (w,h) = if (PhotoBitmap.orientation(source) in 5..8) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
@@ -135,11 +150,7 @@ internal object PhotoPortrait {
         val inputs = PhotoDepthInput.prepareTiles(source, EDGE, EDGE, plan.tiles)
         val mask = ByteArray(plan.width*plan.height)
         var foreground = 0
-        RvmNative.configureGpu(RvmWarmup.cacheDirectory(context).absolutePath,RvmNative.fp16())
-        val runtime = ModelPreparationGate.run {
-            check(); RvmRuntime.prepare(context.assets,true,"512x512",token.toLong(),1)
-        }
-        runtime.use {
+        runtime(context, token, check, progress).use {
             for (first in inputs.indices step 2) {
                 check()
                 val pair = listOf(first, minOf(first + 1, inputs.size - 1))

@@ -70,9 +70,17 @@ func reveal(rows: Array) -> void:
 func _init(owner: Node) -> void: menu = owner
 func _store_lock_changed() -> void:
 	if not store or not store.locked: return
-	if home_tab == 1: selection.clear(); batch.clear()
-	pending_favorites.clear(); target.clear()
-	selected_entry.clear(); selected_location.clear()
+	pending_favorites.clear()
+	if menu.quick_access.tab == 1:
+		menu.quick_access.rows.clear()
+		menu.quick_access.pages[1] = 0
+	if selected_entry.get("from_favorites", false):
+		selected_entry.clear(); selected_location.clear()
+	if home_return.get("tab", 0) == 1:
+		reveal_pending = false; reveal_uri = ""
+	if home_tab != 1: return
+	selection.clear(); batch.clear(); target.clear()
+	if menu.section != menu.Section.RECENT: menu._recent_all_rows.clear()
 	if modal in ["item", "batch_remove"]: modal = ""; menu.refresh()
 func active() -> bool: return not modal.is_empty()
 func row_target(id: int) -> bool:
@@ -106,23 +114,34 @@ func draw_list_row(slot: int, row: Dictionary, centre: Vector2, parent: Node3D) 
 	var compact: bool = menu.compact
 	var width := 0.71 if compact else 0.90
 	var body := Vector2(-0.05 if compact else 0.10, centre.y)
-	if row.get("kind") in ["folder", "archive", "pdf"]:
+	if row.get("kind") == "folder" or (row.get("kind") in ["archive", "pdf"] and not row.has("reading")):
 		var extra := 0.10 if compact else 0.12
 		width += extra; body.x += extra * 0.5
 	menu._button(menu.ROW_BASE + slot, "", body, Vector2(width, 0.098), true, "", false, parent)
 	menu._lit(selection.has(str(row.uri)) or str(row.uri) == reveal_uri)
 	var node: MeshInstance3D = menu._buttons.back().node
 	var info: Dictionary = menu.Presentation.info(row, menu.catalog, true)
-	var left := -width * 0.5 + 0.085
+	var preview_width := 0.128 if row.has("model_id") else 0.080
+	var left := -width * 0.5 + preview_width + 0.005
+	var text_width := width - preview_width - 0.02
 	var title: Label3D = node.get_child(0)
-	title.text = menu._fit_title(str(row.title), "", width - 0.10, 20)
+	title.text = menu._fit_title(str(row.title), "", text_width, 20)
 	title.position = Vector3(left, 0.021, 0.004); title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	menu.set_label_size(title, 20)
-	menu._icon(str(row.get("icon", "video")), Vector3(-width * 0.5 + 0.038, 0, 0.005), 0.038, menu.MUTED, node)
+	var glyph: MeshInstance3D = menu._icon(str(row.get("icon", "video")), Vector3(-width * 0.5 + 0.038, 0, 0.005), 0.038, menu.MUTED, node)
+	if row.has("reading_card") or row.has("model_id"):
+		var area: MeshInstance3D = menu._thumbnail_frame(Vector2(preview_width, preview_width * 9.0 / 16.0),
+			Vector3(-width * 0.5 + preview_width * 0.5 + 0.002, 0, 0.003))
+		glyph.position.x = area.position.x
+		node.add_child(area)
+		var button: Dictionary = menu._buttons.back()
+		button.thumbnail_row = row; button.thumbnail_area = area; button.thumbnail_placeholder = glyph
+		var shown: Texture2D = menu._picture(row)
+		menu._set_thumbnail(area,shown); glyph.visible = shown == null
 	var source: String = menu.Presentation.badge_icon(row)
 	var inset := 0.034 if not source.is_empty() else 0.0
 	if not source.is_empty(): menu._icon(source, Vector3(left + 0.013, -0.025, 0.005), 0.028, menu.UiTheme.color("label"), node)
-	var detail: Label3D = menu._label(menu._fit_title(str(info.subtitle), "", width - 0.10 - inset, 15), Vector3(left + inset, -0.025, 0.004), 15, node)
+	var detail: Label3D = menu._label(menu._fit_title(str(info.subtitle), "", text_width - inset, 15), Vector3(left + inset, -0.025, 0.004), 15, node)
 	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; detail.modulate = menu.MUTED
 	if title.text != str(row.title): menu._tips[menu.ROW_BASE + slot] = str(row.title)
 	menu._progress_on(node, float(info.ratio), Vector2(0, -0.043), width - 0.03)
@@ -293,14 +312,23 @@ func home_rows() -> Array[Dictionary]:
 	var accounts := source_accounts.duplicate()
 	for entry in entries:
 		var row: Dictionary = entry.duplicate(true)
+		# Playback queues and the quick list need the media, never the encrypted fields.
+		row.erase("private")
+		if home_tab == 1: row.from_favorites = true
 		_set_account_source(row, accounts)
 		row.kind = str(entry.get("kind", "image" if menu.ImageInfo.is_image(str(entry.get("uri", "")), str(entry.get("title", ""))) else "video"))
 		if row.kind == "folder": row.title = Location.folder_title(location_for(row), str(entry.get("title", "")))
 		elif row.kind in ["archive", "pdf"] and location_for(row).get("type") == "archive": row.title = Location.folder_title(location_for(row), str(entry.get("title", "")))
-		row.icon = "folder" if row.kind in ["folder", "archive", "pdf"] else {"image": "image", "book": "book", "audio": "music"}.get(row.kind, "video")
+		row.icon = "folder" if row.kind in ["folder", "archive", "pdf"] else {"image": "image", "book": "book", "audio": "music", "scene": "cube"}.get(row.kind, "video")
+		if row.kind in ["archive","pdf","book"]:
+			row.reading_card = true; row.icon = "book"
+			if home_tab == 1 and menu.catalog:
+				var last: Dictionary = menu.catalog.lookup(str(row.uri))
+				if last.get("reading") is Dictionary: row.reading = last.reading.duplicate()
+			if row.has("reading"): row.title = str(entry.title)
 		row.detail = ""; row.position_ms = int(entry.get("position_ms", 0)); row.duration_ms = int(entry.get("duration_ms", -1))
-		if home_tab == 1 and store.protected:
-			var recent: Dictionary = entry.get("private", {}).get("recent", {})
+		if home_tab == 1 and menu.catalog:
+			var recent: Dictionary = menu.catalog.lookup(str(row.uri))
 			row.position_ms = int(recent.get("position_ms", 0)); row.duration_ms = int(recent.get("duration_ms", -1))
 		rows.append(row)
 	return rows
@@ -345,7 +373,7 @@ func draw_folder_header(compact: bool) -> void:
 func decorate_row(slot: int, row: Dictionary, centre: Vector2, grid: bool, parent: Node3D) -> void:
 	if not managed(row): return
 	var location := location_for(row)
-	var folder: bool = row.get("kind") in ["folder", "archive", "pdf"]
+	var folder: bool = row.get("kind") == "folder" or (row.get("kind") in ["archive", "pdf"] and not row.has("reading"))
 	if grid:
 		_source_chip(row, centre, parent)
 		if row.has("source_label"): menu._tips[menu.ROW_BASE + slot] = str(row.title) + "\n" + str(row.source_label)
@@ -372,7 +400,7 @@ func _source_chip(row: Dictionary, centre: Vector2, parent: Node3D) -> void:
 	var caption: String = menu._fit_title(str(row.get("source_label", "")), "", menu.TILE_SIZE.x - 0.080, 14)
 	var extra: float = menu.text_width(caption, 14) + 0.005 if not caption.is_empty() else 0.0
 	# Thumbnails need a dark plate under the glyph; a folder card's plain face does not.
-	var picture: bool = str(row.get("icon", "video")) in ["video", "image"]
+	var picture: bool = str(row.get("icon", "video")) in ["video", "image"] or row.has("reading_card")
 	if picture:
 		var plate: MeshInstance3D = menu._quad(Vector2(0.052 + extra, 0.044), corner + Vector3(extra * 0.5, 0, 0), Color(0, 0, 0, 0.72), 13)
 		plate.material_override.set_shader_parameter("corner_radius", 0.008)
@@ -424,7 +452,6 @@ func poll() -> void:
 		if was_open: operation = "change"; stage = "new"; text = ""; message = ""; menu.refresh(); return
 	var callback := after_unlock
 	modal = ""; first = ""; text = ""; after_unlock = Callable()
-	menu.setting_changed.emit("favorites_security_changed", true)
 	store.tick(Time.get_ticks_msec())
 	if callback.is_valid() and not store.locked: callback.call()
 	menu.refresh()

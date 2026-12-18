@@ -120,6 +120,10 @@ func run() -> void:
 			var side := await look(-75.)
 			check(absf(centre.get_pixel(480,300).r - .5) < .02 and side.get_pixel(480,300).r > .08,
 				"Curved picture with wrapped surround %s, extend %s" % [mode,extend])
+		lamp.set_extension(true,1.,1.,true)
+		render_wrap(150.)
+		var radial := await look(-75.)
+		check(radial.get_pixel(480,300).r > .45, "Radial stretch follows a wrapped %s screen" % mode)
 	panel.mesh = original
 	frame.erase("bend")
 	frame.flat = true

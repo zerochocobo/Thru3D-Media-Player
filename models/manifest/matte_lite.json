@@ -1,8 +1,8 @@
 {
   "file": "models/source/matte_lite_h4_u8.onnx",
-  "sha256": "1c32a9d785576af68c9c191da976b680642c4f2fb6186d5f87da6cbc555871f9",
+  "sha256": "3bf43e4602fcc4f8633d2bcf8206b104e8cea1a6e6d3f51a56de1d8c45dae307",
   "mnn": "models/source/matte_lite_h4.mnn",
-  "mnn_sha256": "5ed65a208cfc19074cac5cf29b341b2b1a907c8e49ea1bb505d8c4dba82d28ef",
+  "mnn_sha256": "d3fdbf3939ea31eac2e9d4f708549374a2c7ecc56c31cf6654b9f555751676b7",
   "mnn_bytes": 7705064,
   "asset": "rvm-mnn/rvm_lite.mnn",
   "license": "GPL-3.0 (encoder weights start from RVM's)"

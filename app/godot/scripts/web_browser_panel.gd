@@ -195,6 +195,13 @@ var handoff_beta := false
 var pause_on_handoff := false
 ## In the cinema and on the beach, open pages on the big screen instead of a floating window.
 var cinema_screen_default := false
+## Mirror the player's alpha preference for all windows, including newly opened tabs.
+var keep_background := false
+func set_keep_background(value: bool) -> void:
+	keep_background = value
+	for item in windows.values():
+		if item.depth_settings: item.refresh()
+
 ## Where the depth model runs (depth_backend.gd), one setting with the player's. A page converting when it
 ## changes restarts its effect (web_browser_surface.gd compares the layer's own).
 var depth_backend := "gpu"
@@ -229,6 +236,7 @@ var _saved_raw := ""
 var _status_raw := ""
 var library := preload("res://scripts/web_browser_library_panel.gd").new(self)
 var start_page := preload("res://scripts/web_browser_start_page.gd").new(self)
+var netflix := preload("res://scripts/featured_netflix.gd").new()
 var history := preload("res://scripts/web_browser_history_panel.gd").new(self)
 var prompts := preload("res://scripts/web_browser_prompt_panel.gd").new(self)
 ## A few seconds in the address bar when a download starts or ends ({text, until}).
@@ -410,6 +418,7 @@ func set_scene_suspended(value: bool) -> void:
 		next_poll = 0; tick(); menu.refresh()
 
 func tick() -> void:
+	if netflix.active: netflix.tick(Time.get_ticks_msec())
 	sync_effects()
 	_sync_chinese_mode()
 	if menu.visible and menu.section == menu.Section.WEB and supported() and Time.get_ticks_msec() >= saved_poll:

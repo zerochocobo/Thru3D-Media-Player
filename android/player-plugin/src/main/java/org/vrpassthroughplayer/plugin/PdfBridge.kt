@@ -51,6 +51,7 @@ internal class PdfBridge(private val context: () -> Context?,
             }
         object : PdfDocuments.Renderer {
             override val pages = pdf.pageCount
+            override fun cover() = ReadingCover.pdf(pdf)
             override val sourceIdentity = input?.second ?: org.json.JSONObject()
             override fun validate() { proxy?.check() }
             override fun render(page: Int, edge: Int): File {

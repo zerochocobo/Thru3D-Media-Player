@@ -44,9 +44,7 @@ func _run() -> void:
 	for level in ["soft","dim","low"]:
 		tap(menu,target(menu,"cinema_viewing_brightness",level))
 		check(events.back()==["cinema_viewing_brightness",level],"Ray dispatches viewing brightness "+level)
-	for strength in [0.0,0.5,1.6,1.0]:
-		tap(menu,target(menu,"cinema_screen_light",strength))
-		check(events.back()==["cinema_screen_light",strength],"Ray chooses screen light "+str(strength))
+	check(target(menu,"cinema_screen_light",1.0)<0,"Cinema uses the screen style cards for lighting")
 	var before:=events.size(); var move:=target(menu,"cinema_interaction","move"); var point:=origin(menu,move)
 	menu.press_pointer("left_hand",point,-menu.global_basis.z,true)
 	check(events.size()==before,"Choice waits for trigger release")
@@ -74,12 +72,11 @@ func _run() -> void:
 	print("CINEMA_BACKGROUND_MENU checks=%d failures=%d"%[checks,failures.size()]); quit(0 if failures.is_empty() else 1)
 
 func _adjust_buttons(menu: Node3D, state: Dictionary, language: String) -> void:
-	var levels := {0.0:"Off",0.5:"Low",1.0:"Medium",1.6:"High"}
 	var movement := {"watch":"Watch","move":"Free movement"}
 	var scenes := {
 		"cinema":{"cinema_lights":{"auto":"Auto lights","on":"Lights on","off":"Lights off"},
-			"cinema_interaction":movement,"cinema_viewing_brightness":{"soft":"Soft light","dim":"Dim","low":"Low light"},"cinema_screen_light":levels},
-		"private_beach":{"beach_time_mode":{"auto":"Auto","day":"Day","night":"Night"},"cinema_interaction":movement,"beach_screen_light":levels}}
+			"cinema_interaction":movement,"cinema_viewing_brightness":{"soft":"Soft light","dim":"Dim","low":"Low light"}},
+		"private_beach":{"beach_time_mode":{"auto":"Auto","day":"Day","night":"Night"},"cinema_interaction":movement}}
 	state.beach_time_mode = "auto"
 	state.beach_screen_light = 1.0
 	for scene: String in scenes:
@@ -103,12 +100,8 @@ func _adjust_buttons(menu: Node3D, state: Dictionary, language: String) -> void:
 				check(label.text==text and menu.text_width(label.text,int(label.font_size/menu.TEXT_RASTER_SCALE)) <= rect.size.x,"Full label fits "+detail)
 				check(int(menu.ray_hit(origin(menu,id),-menu.global_basis.z).get("target",-1))==id,"Reachable by ray "+detail)
 				check((control.base_color==menu.SELECTED)==(state[key]==value),"Current choice highlighted "+detail)
-		for strength in [0.5,1.6,0.0,1.0]:
-			var key := "cinema_screen_light" if scene=="cinema" else "beach_screen_light"
-			var count := events.size()
-			tap(menu,target(menu,key,strength))
-			check(events.size()==count+1 and events.back()==[key,strength] and menu.choices.opened.is_empty(),"One click selects "+scene+" "+str(strength))
-			check(button(menu,target(menu,key,strength)).get("base_color")==menu.SELECTED,"Selection updates immediately "+scene+" "+str(strength))
+		var light := "cinema_screen_light" if scene=="cinema" else "beach_screen_light"
+		check(target(menu,light,1.0)<0,"Lighting is controlled by screen styles in "+scene)
 	state.choice = "cinema"; state.selected = "cinema"; menu.refresh()
 
 func _seat_chart(menu: Node3D, state: Dictionary) -> void:

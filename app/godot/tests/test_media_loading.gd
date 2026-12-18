@@ -70,7 +70,7 @@ func run() -> void:
 	check(video._opening_deadline_ms == 61902, "Further actual data keeps the request pending")
 	video._check_open_timeout(61901)
 	check(video.media.error.is_empty(), "An active slow read remains pending until its inactivity deadline")
-	# A cold Alpha model holds the first frame while it compiles (UU4VEVGZ: 40 s against a 30 s wait).
+	# A cold Alpha model holds the first frame while it compiles (40 s against a 30 s wait).
 	video.media.begin(9); video._waiting_first = true; video._loading_poll_ms = 0; video._loading_bytes = -1
 	video.local_uri = "file:///sdcard/Movies/test.mp4"; video._opening_deadline_ms = 0
 	video._loading_started_ms = 100000; video._output_deadline_ms = 130000
@@ -78,6 +78,12 @@ func run() -> void:
 	video._poll_loading(129000)
 	check(video._output_deadline_ms == 159000, "A compiling Alpha model keeps the first-frame wait pending")
 	check(video.loading_caption() == I18n.t("Preparing the model"), "The wait says the model is being prepared")
+	video._loading_status.matte_warmup = "first"
+	check(video.loading_caption() == I18n.t("First use: warming up the portrait model"), "First GPU compile names the portrait model")
+	video._loading_status.matte_warmup = "updated"
+	check(video.hud_caption() == I18n.t("Portrait model updated. Warming up again…"), "Video HUD identifies a model upgrade")
+	video._loading_status.matte_warmup = ""
+	check(video.loading_caption() == I18n.t("Preparing portrait"), "Cached or CPU video does not claim recompilation")
 	video._poll_loading(455000)
 	check(video._output_deadline_ms == 100000 + Video.ALPHA_MODEL_WAIT_MS, "The model wait has an upper limit")
 	video._loading_poll_ms = 0; video._poll_loading(470000)
@@ -88,10 +94,23 @@ func run() -> void:
 	video._poll_loading(129000)
 	check(video._output_deadline_ms == 130000, "A ready model leaves the ordinary first-frame wait unchanged")
 	check(video.loading_caption() != I18n.t("Preparing the model"), "No model caption once the model is ready")
-	var photo := Photo.new(); photo.loading = true; photo._loading_status = {"remote": true, "phase": "reading", "bytes_per_second": 2400000}
+	var photo := Photo.new(); root.add_child(photo); photo.set_process(false)
+	photo.loading = true; photo._loading_status = {"remote": true, "phase": "reading", "bytes_per_second": 2400000}
 	photo._loading_started_ms = Time.get_ticks_msec() - 15000
-	var photo_menu := PhotoMenu.new(); photo_menu._state = photo.snapshot()
+	var photo_menu := PhotoMenu.new(); root.add_child(photo_menu); photo_menu.set_process(false)
+	photo_menu._state = photo.snapshot()
 	check(photo_menu._photo_status().contains("2.4 MB/s"), "Remote images use the same visible transfer status")
+	photo.loading = false
+	photo.portrait_requested = true
+	photo._on_portrait(photo._display_request, JSON.stringify({"token":photo._portrait_epoch,"state":"preparing","matte_warmup":"updated"}))
+	photo_menu._state = photo.snapshot()
+	check(photo_menu._photo_status() == I18n.t("Portrait model updated. Warming up again…"), "Photo preparation reports updated weights")
+	photo._on_portrait(photo._display_request, JSON.stringify({"token":photo._portrait_epoch,"state":"preparing","matte_warmup":""}))
+	photo_menu._state = photo.snapshot()
+	check(photo_menu._photo_status() == I18n.t("Preparing portrait") and photo.portrait_requested, "Photo extraction continues after warmup")
+	photo._invalidate_portrait_mask()
+	photo._on_portrait(photo._display_request, JSON.stringify({"token":photo._portrait_epoch-1,"state":"preparing","matte_warmup":"first"}))
+	check(photo.portrait_warmup_caption().is_empty(), "Cancelled photo work cannot restore the old notice")
 	photo.free(); photo_menu.free(); video.free(); menu.free()
 	print("Media loading checks=%d failures=%d" % [checks, failures.size()])
 	for failure in failures: push_error(failure)

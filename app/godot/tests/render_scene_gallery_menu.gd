@@ -290,13 +290,13 @@ func _run() -> void:
 	scenes.active = "s1"
 	installed.clear()
 
-	# Image mode shows panoramas only: none of the viewer's 3D scenes, on the page or when managing, and no gallery.
-	menu.mode = "image"
+	# The model viewer alone has a panorama-only picker.
+	menu.mode = "model"
 	menu.view = "scene"
 	menu.refresh()
-	_check(not menu._cards.any(func(card): return card.get("scene", false)) and not menu._buttons.any(func(button): return button.target == menu.GALLERY), "Image mode offers no 3D scenes and no gallery")
+	_check(not menu._cards.any(func(card): return card.get("scene", false)) and not menu._buttons.any(func(button): return button.target == menu.GALLERY), "Model viewer offers no 3D scenes and no gallery")
 	menu._activate(menu.MANAGE)
-	_check(menu.view == "manage" and not menu._cards.any(func(card): return card.get("scene", false)), "Nor are 3D scenes listed when managing in image mode")
+	_check(menu.view == "manage" and not menu._cards.any(func(card): return card.get("scene", false)), "Nor are 3D scenes listed when managing in the model viewer")
 	menu.mode = "global"
 	menu.refresh()
 	_check(menu._cards.filter(func(card): return card.get("scene", false)).size() == 8, "In global mode managing lists them all")

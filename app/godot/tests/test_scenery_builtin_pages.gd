@@ -10,7 +10,7 @@ var menu := Menu.new()
 var library := FilteredLibrary.new()
 var viewport := SubViewport.new()
 var camera := Camera3D.new()
-var active := {"global":"christmas_cabin","image":"belfast","model":"wireframe"}
+var active := {"global":"christmas_cabin","model":"wireframe"}
 var events: Array = []
 var seen: Array = []
 var failures: Array = []
@@ -101,7 +101,7 @@ func _run() -> void:
 	await process_frame
 	check(seen == ["christmas_cabin","passthrough"], "Another page acknowledges its own new scene")
 	menu.open("image", ["christmas_cabin"])
-	check(visible_ids(true)==["belfast","morning","night","dark"],"Image mode paginates its allowed set")
+	check(menu.mode=="global" and visible_ids(true)==rooms,"An old image entry opens all shared rooms")
 	menu.open("model")
 	check(visible_ids(true)==["wireframe","belfast","morning","night"],"The model viewer retains its own first card")
 	library.allowed_override=["night"]; active.global="night"; menu.open("global")

@@ -599,6 +599,7 @@ uniform ivec2 size;
 uniform int photo_rotation; // Still-only virtual clockwise turns; video always sets zero.
 uniform vec2 footprint; // quarter output pixel in source UV when the pair is scaled down, else zero
 uniform vec2 source_size; // visible source pixels: taps stay half a texel inside (a padded decoder buffer)
+uniform vec4 trim;
 uniform bool source_alpha_enabled;
 uniform sampler2D source_alpha;
 uniform vec4 alpha_content;
@@ -616,7 +617,8 @@ vec4 colour(ivec2 o, vec4 m) {
         vec2 q = clamp(alpha_content.xy + p * alpha_content.zw, half_pixel, 1.0 - half_pixel);
         a = texture(source_alpha, q).r;
     }
-    vec2 lo = vec2(0.5) / source_size, hi = vec2(1.0) - lo;
+    vec2 edge = vec2(0.5) / source_size;
+    vec2 lo = trim.xy + edge, hi = vec2(1.0) - trim.zw - edge;
     vec3 rgb = texture(source, clamp(p, lo, hi) * uv_scale).rgb;
     if (footprint.x > 0.0 || footprint.y > 0.0)
         rgb = 0.25 * (texture(source, clamp(p - footprint, lo, hi) * uv_scale).rgb
@@ -713,6 +715,7 @@ uniform float shift;    // eye-width fraction between nearest and farthest
 uniform float convergence;
 uniform vec2 footprint; // quarter output pixel in source UV when the pair is scaled down, else zero
 uniform vec2 source_size; // visible source pixels: taps stay half a texel inside (a padded decoder buffer)
+uniform vec4 trim;
 uniform bool four_taps;
 uniform int photo_rotation; // Virtual clockwise turns (as warp_frame_body): a still's, or a video screen's (issue 18).
 uniform bool near_upright; // The near map turns with the picture (stills); false: it is the source's (video).
@@ -749,7 +752,8 @@ float near_at(vec2 uv) {
 }
 vec3 colour(vec2 p) {
     p = unturn(p);
-    vec2 lo = vec2(0.5) / source_size, hi = vec2(1.0) - lo;
+    vec2 edge = vec2(0.5) / source_size;
+    vec2 lo = trim.xy + edge, hi = vec2(1.0) - trim.zw - edge;
     if (!four_taps || (footprint.x <= 0.0 && footprint.y <= 0.0)) return texture(source, clamp(p, lo, hi) * uv_scale).rgb;
     return 0.25 * (texture(source, clamp(p - footprint, lo, hi) * uv_scale).rgb
         + texture(source, clamp(p + vec2(footprint.x, -footprint.y), lo, hi) * uv_scale).rgb
@@ -802,13 +806,16 @@ uniform ivec2 model;
 uniform vec4 content;   // model = content.xy + uv * content.zw
 uniform vec2 footprint; // one model texel in picture UV
 uniform vec2 source_size; // visible source pixels: taps stay half a texel inside (a padded decoder buffer)
+uniform vec4 trim;
 out vec4 result;
 void main() {
     vec2 m = gl_FragCoord.xy / vec2(model);
     vec2 p = clamp((m - content.xy) / content.zw, vec2(0.0), vec2(1.0));
+    vec2 edge = vec2(0.5) / source_size;
+    vec2 lo = trim.xy + edge, hi = vec2(1.0) - trim.zw - edge;
     vec3 sum = vec3(0.0);
     for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i)
-        sum += texture(source, clamp(p + (vec2(float(i), float(j)) + 0.5) * footprint * 0.25 - footprint * 0.5, vec2(0.5) / source_size, vec2(1.0) - vec2(0.5) / source_size) * uv_scale).rgb;
+        sum += texture(source, clamp(p + (vec2(float(i), float(j)) + 0.5) * footprint * 0.25 - footprint * 0.5, lo, hi) * uv_scale).rgb;
     float g = dot(sum / 16.0, vec3(0.2126, 0.7152, 0.0722));
     float d = texture(near_map, vec2(m.x * 0.5, m.y)).r;
     result = vec4(g, d, g * g, g * d);
@@ -1254,6 +1261,14 @@ struct Bridge final {
     // Flat frame edges (near_edge_fade.h), optional: with the limit, the map is held near the screen plane
     // (edge_plane, the convergence) at the picture's left and right edges.
     bool edge_fade = false; float edge_plane = 0.35f;
+    // Margins in the unturned source. The decoder and depth coordinates
+    // remain registered to the full picture, including its hidden edges.
+    std::array<float, 4> depth_trim{};
+    void fade_view_edges(float* p, int stride, int x, int y, int w, int h) const {
+        const int axis = view_turns % 2; // along_view_rows transposes odd turns without a flip
+        quest::near_edge_fade(p, stride, x, y, w, h, near_limit_shift, edge_plane,
+                              depth_trim[axis], depth_trim[axis + 2]);
+    }
     // Foreground scale (near_foreground.h), first: the fade and the limit see the curved map.
     float foreground_exponent = 1.f, foreground_table_plane = 0.35f; std::array<float, 256> foreground_table = quest::near_foreground_table(1.f, 0.35f);
     std::vector<unsigned char> limited_near(const std::vector<unsigned char>& packed) const {
@@ -1268,7 +1283,7 @@ struct Bridge final {
         const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
         const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
         along_view_rows(plane, w, h, cx, cy, cw, ch, [&](float* p, int pw, int ph, int x, int y, int xw, int yh) {
-            if (edge_fade) quest::near_edge_fade(p, pw, x, y, xw, yh, near_limit_shift, edge_plane);
+            if (edge_fade) fade_view_edges(p, pw, x, y, xw, yh);
             quest::photo_limit_gradient(p, pw, ph, x, y, xw, yh, half);
         });
         std::vector<unsigned char> result(packed);
@@ -1291,7 +1306,7 @@ struct Bridge final {
             const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
             const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
             along_view_rows(plane, w, h, cx, cy, cw, ch, [&](float* p, int pw, int, int x, int y, int xw, int yh) {
-                quest::near_edge_fade(p, pw, x, y, xw, yh, near_limit_shift, edge_plane);
+                fade_view_edges(p, pw, x, y, xw, yh);
             });
         }
         std::vector<unsigned char> result(packed);
@@ -1868,6 +1883,7 @@ struct Bridge final {
             glUniform4fv(glGetUniformLocation(pack, "content"), 1, content_rect.data());
             glUniform2f(glGetUniformLocation(pack, "footprint"), 1.f / (w * content_rect[2]), 1.f / (h * content_rect[3]));
             glUniform2f(glGetUniformLocation(pack, "source_size"), static_cast<float>(width), static_cast<float>(height));
+            glUniform4fv(glGetUniformLocation(pack, "trim"), 1, depth_trim.data());
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glBindSampler(0, 0);
             // 1-4: the two boxes, twice.
@@ -2134,6 +2150,7 @@ struct Bridge final {
             glUniform1f(glGetUniformLocation(prog, "convergence"), convergence);
             glUniform2f(glGetUniformLocation(prog, "footprint"), W < width ? 0.25f / W : 0.f, H < height ? 0.25f / H : 0.f);
             glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
+            glUniform4fv(glGetUniformLocation(prog, "trim"), 1, depth_trim.data());
             const auto& regions = slot.text_regions;
             glUniform1i(glGetUniformLocation(prog, "text_count"), static_cast<int>(regions.size() / 4));
             if (!regions.empty()) glUniform4fv(glGetUniformLocation(prog, "text_regions"), static_cast<GLsizei>(regions.size() / 4), regions.data());
@@ -2222,6 +2239,8 @@ struct Bridge final {
                 glUniform2f(glGetUniformLocation(prog, "uv_scale"), 1.f, 1.f);
             }
             glUniform1i(glGetUniformLocation(prog, "source"), 0);
+            glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
+            glUniform4fv(glGetUniformLocation(prog, "trim"), 1, depth_trim.data());
         };
         const auto model = [&](GLuint prog) {
             glUniform2i(glGetUniformLocation(prog, "model"), input_width, input_height);
@@ -2314,7 +2333,6 @@ struct Bridge final {
             glUniform2f(glGetUniformLocation(prog, "lifted_size"), static_cast<float>(LW), static_cast<float>(LH));
             glUniform2i(glGetUniformLocation(prog, "size"), W, H);
             glUniform1f(glGetUniformLocation(prog, "shift"), shift); glUniform1f(glGetUniformLocation(prog, "convergence"), convergence);
-            glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
             glUniform1i(glGetUniformLocation(prog, "turns"), turns);
             // 0: every texel, writing the mark. 1: the triangle lies at 0.5, so only marked texels (1) pass.
             glDepthFunc(pass == 0 ? GL_ALWAYS : GL_LESS); glDepthMask(pass == 0 ? GL_TRUE : GL_FALSE);
@@ -2479,6 +2497,7 @@ struct Bridge final {
         glUniform1i(glGetUniformLocation(prog, "four_taps"), 0);
         glUniform2f(glGetUniformLocation(prog, "footprint"), 0.f, 0.f);
         glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
+        glUniform4fv(glGetUniformLocation(prog, "trim"), 1, depth_trim.data());
         glUniform2i(glGetUniformLocation(prog, "size"), width, height);
         glUniform2i(glGetUniformLocation(prog, "model"), input_width, input_height);
         glUniform4fv(glGetUniformLocation(prog, "content"), 1, content_rect.data());
@@ -2695,6 +2714,7 @@ struct Bridge final {
         glUniform1i(glGetUniformLocation(prog, "photo_rotation"), photo_rotation);
         glUniform2f(glGetUniformLocation(prog, "footprint"), W_ < width ? 0.25f / W_ : 0.f, H_ < height ? 0.25f / H_ : 0.f);
         glUniform2f(glGetUniformLocation(prog, "source_size"), static_cast<float>(width), static_cast<float>(height));
+        glUniform4fv(glGetUniformLocation(prog, "trim"), 1, depth_trim.data());
         glUniform1i(glGetUniformLocation(prog, "source_alpha_enabled"), matte ? 1 : 0);
         glUniform1i(glGetUniformLocation(prog, "source_alpha"), 2);
         if (matte) {
@@ -3573,6 +3593,23 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_turns(JNIEnv* env, jclass
         if (bridge.view_turns != turns) {
             bridge.view_turns = turns;
             bridge.map_half = -1.f; // the warp map follows the re-limited texture
+        }
+        return JNI_TRUE;
+    } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_depthTrim(JNIEnv* env, jclass, jlong id,
+                                                               jfloat left, jfloat top, jfloat right, jfloat bottom) {
+    try {
+        const std::array<float, 4> trim{{left, top, right, bottom}};
+        for (float v : trim)
+            if (!(v >= 0.f && v <= 1.f)) throw std::runtime_error("Invalid depth trim");
+        if (left + right > .80001f || top + bottom > .80001f) throw std::runtime_error("Empty depth trim");
+        std::lock_guard<std::mutex> guard(registry_mutex); auto& bridge = find(id);
+        if (trim != bridge.depth_trim) {
+            bridge.depth_trim = trim;
+            bridge.map_half = -1.f;
+            bridge.ease_half = -1.f;
         }
         return JNI_TRUE;
     } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }

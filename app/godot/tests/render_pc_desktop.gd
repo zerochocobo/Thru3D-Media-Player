@@ -1,0 +1,206 @@
+extends SceneTree
+const Desktop := preload("res://scripts/toolbox/pc_desktop.gd")
+const Capture := preload("res://scripts/menu_composition.gd")
+const Display := preload("res://scripts/xr_display.gd")
+class View extends Camera3D:
+	func _cinema_browser_screen() -> Dictionary: return {"width":4.0}
+	func _head_pose() -> Variant: return null
+
+func _initialize() -> void: _render.call_deferred()
+
+# A synthetic, opaque-looking desktop in the same transparent pass as the
+# Android texture. Keep it physically in front of the controls in this test.
+func _sample(pc) -> void:
+	var image := Image.new()
+	image.load_svg_from_string("""<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720">
+	<defs><linearGradient id="sky" x2="0.8" y2="1"><stop stop-color="#1556b0"/><stop offset="1" stop-color="#5dbcf0"/></linearGradient></defs>
+	<rect width="1280" height="720" fill="url(#sky)"/>
+	<path d="M0 580L450 289L790 422L993 283L1280 460V720H0Z" fill="#3252b7"/>
+	<path d="M0 610L408 472L696 550L1130 420L1280 520V720H0Z" fill="#203372"/>
+	<rect x="210" y="102" width="860" height="510" rx="12" fill="#f1f5ff"/>
+	<g fill="#bcc7d8"><circle cx="234" cy="121" r="6"/><circle cx="254" cy="121" r="6"/><circle cx="274" cy="121" r="6"/></g>
+	<rect x="227" y="141" width="826" height="453" rx="6" fill="#84e0e8"/>
+	<circle cx="822" cy="292" r="95" fill="#ffde84"/>
+	<path d="M227 427L500 200L673 375L805 332L1053 460V594H227Z" fill="#4362b0"/>
+	<path d="M227 508L470 401L646 478L876 349L1053 418V594H227Z" fill="#163d73"/>
+	<path d="M227 490L514 546L1053 435V594H227Z" fill="#102752"/>
+	<rect y="678" width="1280" height="42" fill="#141f40"/>
+	</svg>""")
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.render_priority = Desktop.Screen.VIDEO_PRIORITY
+	mat.albedo_texture = ImageTexture.create_from_image(image)
+	pc.screen.material_override = mat
+	pc.screen.pixels = Vector2i(1280,720)
+	pc.screen.reset_pose(null)
+	pc.screen.position.z = -1.0
+	pc.screen.show()
+
+func _render() -> void:
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	viewport.size = Vector2i(1280,884)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var camera := View.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 1.11
+	viewport.add_child(camera)
+	var pc := Desktop.new()
+	pc.move_handle = preload("res://scripts/eye_move_handle.gd").new()
+	viewport.add_child(pc.move_handle)
+	camera.add_child(pc)
+	pc.position = Vector3(0,0,-1.5)
+	pc.active = true
+	await process_frame
+	var path := ProjectSettings.globalize_path("res://../../build/pc-stream")
+	DirAccess.make_dir_recursive_absolute(path)
+	if not await _check_alpha(viewport,pc):
+		push_error("PC stream failed the empty / foreground mask check")
+		quit(1)
+		return
+	for language in ["zh","en","ja","zh_Hant"]:
+		Desktop.I18n.use(language)
+		pc.screen.hide()
+		pc.screen.preview(Rect2())
+		pc.screen.pointer(Vector2.INF)
+		pc.screen.crop = Desktop.Screen.FULL
+		pc.screen.layout = 0
+		pc.position = Vector3(0,0,-1.5)
+		camera.position.y = 0
+		camera.size = .94
+		pc.dismiss()
+		for state in ["empty","list","guide","confirm","pin","manual","apps","live","eye-window","stats","controls","pad-local","pad-remote","eye","hand","general","window","projection","depth","matte","info","crop","select"]:
+			pc._pad = Desktop.Pad.LOCAL if state=="pad-local" else Desktop.Pad.REMOTE if state=="pad-remote" else Desktop.Pad.ABSENT
+			pc.endpoint = {"ip":"192.168.1.10","port":47989}
+			pc.data = {"hosts":[] if state == "empty" else [{"ip":"192.168.1.10","port":47989,"name":"Studio PC","paired":true},{"ip":"192.168.1.15","port":47989,"name":"Living Room","paired":false}],"pin":"1234","name":"Studio PC","apps":[{"id":1,"name":"Desktop"},{"id":2,"name":"Steam Big Picture"}],"running":0}
+			if state == "live":
+				_sample(pc)
+				camera.size = 1.78
+				pc._live()
+			if state == "stats":
+				pc.show_stats = true
+				pc.info.overlay = "60 FPS    %s 4 ms    12.5 Mbps" % pc.I18n.t("Network latency")
+				pc._live()
+			if state in ["controls","pad-local","pad-remote"]:
+				camera.size = 1.61
+				pc._controls()
+			if state == "crop":
+				pc.screen.crop = Rect2(.2,.1,.6,.6)
+				pc.screen.layout = 1
+			if state == "eye-window":
+				pc._input_help("eye")
+				pc.screen.legend(pc.I18n.t(pc._mouse_hint())+"\n"+pc._window_hint(),pc.ui_font())
+				pc.move_handle.place(pc.screen,{},Vector3.ZERO,false)
+				camera.size = 1.94
+			elif state in ["eye","hand"]:
+				pc._input_help(state)
+				pc.move_handle.place(pc,{},Vector3.ZERO,false)
+			elif state=="projection":
+				pc.screen.project({"width":2.2,"height":1.24,"viewer":Vector3.ZERO,"anchor":Transform3D(Basis.IDENTITY,Vector3(0,0,-1)),
+					"beach":true,"free":false,"arc":30.0,"limit":120.0,"reach":1.0},{})
+				pc._panel("settings")
+			elif state in ["general","window","depth","matte","info"]:
+				pc._input_help("controller")
+				if not pc.screen.cinema.is_empty():
+					pc.screen.cinema.clear()
+					pc.screen.curve = 0.0
+					pc.screen.resize()
+				pc.screen.window_curve = 60.0 if state=="window" else 0.0
+				pc.tab = ["general","depth","matte","info","window"].find(state)
+				pc.info.values = {"size":"1920 × 1080","codec":"H.264","fps":"60 fps","frames":"59.9 / 59.8 fps",
+					"bitrate":"15.0 Mbps","rate":"12.5 Mbps (1.6 MB/s)","peak":"18.1 Mbps (2.3 MB/s)","rtt":"4 ms",
+					"link":Desktop.Info.Network.link_text({"transport":"wifi","band":"5","rx_mbps":1200,"rssi_dbm":-49})}
+				pc._panel("settings")
+			elif state == "select":
+				pc.screen.layout = 0
+				pc.screen.crop = Desktop.Screen.FULL
+				pc._pick()
+				pc._draft = Rect2(.177,.196,.646,.629)
+				pc.screen.preview(pc._draft)
+				pc.screen.pointer(pc._draft.end)
+				pc.refresh()
+				camera.size = 1.68
+				pc.screen.position.y += .11
+				pc.position.y += .11
+			elif state not in ["live","stats","controls","pad-local","pad-remote"]: pc._panel("list" if state=="empty" else "controls" if state=="crop" else state)
+			if state == "stats":
+				pc._input_help("controller")
+				camera.size = 1.78
+			if state == "general": pc._hide_move_handle()
+			await process_frame
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			if viewport.get_texture().get_image().save_png(path.path_join("pc-%s-%s.png" % [language,state])) != OK: quit(1); return
+		pc.show_stats = false
+	var passed := await _check_layers(viewport,camera,pc)
+	viewport.queue_free()
+	await process_frame
+	if passed: print("PC previews and menu composition checks passed")
+	else: push_error("PC controls or selection captured below the desktop")
+	quit(0 if passed else 1)
+
+func _check_alpha(viewport: SubViewport, pc: Node3D) -> bool:
+	# Use the real page shader with a desktop 2D sampler in place of Android OES.
+	var shader := Shader.new()
+	shader.code = Desktop.Screen.Page.SHADER.code.replace("samplerExternalOES","sampler2D")
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("stereo",true)
+	mat.set_shader_parameter("matte",true)
+	mat.set_shader_parameter("page_size",Vector2(128,36))
+	var screen: MeshInstance3D = pc.screen
+	screen.pixels = Vector2i(1920,1080)
+	screen.reset_pose(null)
+	screen.material_override = mat
+	var middle := viewport.size / 2
+	var behind := Color.BLACK
+	for step in ["room","empty","subject","gone"]:
+		var mask := Image.create(128,36,false,Image.FORMAT_RGBA8)
+		mask.fill(Color(1,0,0,0))
+		if step == "subject":
+			for x in [24,88]: mask.fill_rect(Rect2i(x,10,16,16),Color.GREEN)
+		mat.set_shader_parameter("page",ImageTexture.create_from_image(mask))
+		screen.visible = step != "room"
+		await process_frame
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var image := viewport.get_texture().get_image()
+		var centre := image.get_pixelv(middle)
+		if step == "room": behind = centre
+		elif step == "subject":
+			if centre.g < .9 or centre.r > .1 or image.get_pixelv(middle+Vector2i(360,0)) != behind: return false
+		elif centre != behind: return false
+	print("PC empty / subject / cleared masks passed")
+	return true
+
+func _check_layers(viewport: SubViewport, camera: Camera3D, pc: Node3D) -> bool:
+	var origin := Node3D.new()
+	viewport.add_child(origin)
+	var display := Display.new()
+	display.configure(viewport,Environment.new(),null,true)
+	var capture := Capture.new()
+	viewport.add_child(capture)
+	capture.configure(origin,camera,display,[],false,true)
+	capture.register_menu(pc)
+	var passed := true
+	for page in ["select","controls","settings","keyboard"]:
+		if page != "select":
+			pc.screen.preview(Rect2())
+			pc.screen.pointer(Vector2.INF)
+			pc._panel(page)
+		capture.update()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		capture.update()
+		var found := false
+		for slot in capture.slots:
+			if not slot.used or not slot.nodes.has(pc._backdrop): continue
+			found = slot.hole.visible and slot.hole.material_override.render_priority > pc.screen.shade.material_override.render_priority
+			found = found and not slot.nodes.has(pc.screen) and not slot.nodes.has(pc.screen.dot)
+		passed = passed and found and capture.active==pc
+		print("PC layer ",page," above desktop=",found)
+	capture.shutdown("test_complete")
+	return passed

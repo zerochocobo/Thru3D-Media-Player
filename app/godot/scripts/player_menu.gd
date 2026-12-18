@@ -571,6 +571,7 @@ static var MUTE_TINT: Color:
 var _icon_tap := {}
 ## Comet arc around the bar's 3D icon while depth is requested but not yet running (cold model compile).
 var _depth_busy: MeshInstance3D
+var _matte_busy: MeshInstance3D
 var _subtitle_open := false
 var _subtitle_detail := ""
 var _subtitle_last_detail := ""
@@ -1055,6 +1056,7 @@ func _draw_menu() -> void:
 	_depth_label = null
 	_depth_boost_fill = null
 	_depth_busy = null
+	_matte_busy = null
 	_narration_busy = null
 	_audio_ids = {}
 	_subtitle_ids = {}
@@ -1363,6 +1365,7 @@ func _draw_bar() -> void:
 	var spatial := bool(_state.get("spatial_video", false))
 	if spatial: _close_depth_slider()
 	_sample_control(104, "alpha", Vector2(0.26 if spatial else 0.23, row), 0.075, _enabled("alpha"), I18n.t("AI portrait passthrough"))
+	_matte_busy = _busy_ring(_buttons.back().node, 0.075)
 	if not spatial:
 		_sample_control(112, "depth", Vector2(0.32, row), 0.075, _enabled("depth"), _depth_tip())
 		_depth_busy = _busy_ring(_buttons.back().node, 0.075)
@@ -3925,6 +3928,9 @@ func _update_highlights() -> void:
 	super._update_highlights()
 	if _depth_busy:
 		_depth_busy.visible = _depth_preparing()
+	if is_instance_valid(_matte_busy):
+		_matte_busy.visible = (_state.get("alpha_requested", false) and not _state.get("alpha_enabled", false) and str(_state.get("error", "")).is_empty()) \
+			or (_state.get("portrait_requested", false) and not _state.get("portrait_enabled", false) and str(_state.get("portrait_error", "")).is_empty())
 	if _narration_busy: _narration_busy.visible = _narration_preparing() or _listening_preparing()
 	_update_subtitle_status()
 	for button in _buttons:
@@ -4328,8 +4334,10 @@ func _flat_screen_groups() -> Dictionary:
 	var curve := free_screen or bool(_state.get("screen_scene_curve", true))
 	var modes := free_screen and not upright and bool(_state.get("screen_curve_modes_available", false))
 	var ratio := "Per-eye ratio" if _state.get("stereo", false) or _state.get("depth_requested", false) else "Video ratio"
+	var shape_preview := [ratio, "Curve mode" if modes else "Screen curve"] if curve else ["Ratio adjustment"]
+	if not trim_panel.state().is_empty(): shape_preview.insert(0, "Remove black bars")
 	groups[SCREEN_SHAPE_GROUP] = {"title": "Ratio & curve" if curve else ratio, "icon": "aspect",
-		"preview": [ratio, "Curve mode" if modes else "Screen curve"] if curve else ["Ratio adjustment"],
+		"preview": shape_preview,
 		"height": (2 + int(curve) + int(modes) + int(not trim_panel.state().is_empty())) * SCREEN_ROW + 0.01, "draw": _draw_screen_shape.bind(curve, modes)}
 
 	var rotate := not fixed and not upright

@@ -185,6 +185,10 @@ func check_main(origin: Vector3, left: Vector3) -> void:
 	photo.set_projection(3)
 	main._dispatch_hand_input({"right_hand":sample(origin, true, true)})
 	check(main._grab.has("hand") and main.photo_hands.mode.is_empty(), "Panorama retains its original hand grab path")
+	var initial_yaw: float = photo.view_yaw
+	main.hand_pointers.right_hand.ray[1] = Vector3.FORWARD
+	main._update_grab()
+	check(not is_equal_approx(photo.view_yaw, initial_yaw), "Moving a bare-hand pinch still turns a panorama")
 	main._dispatch_hand_input({"right_hand":sample(origin, false, false, true)})
 	photo.set_projection(0); main.photo_menu.dismiss()
 	# Complete actual display acceptance to inspect directional transitions and cleanup.

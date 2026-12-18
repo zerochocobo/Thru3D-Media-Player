@@ -145,6 +145,8 @@ var ticket: Dictionary = {}
 ## 2D->3D: the bridge rendered this mono frame's stereo pair (side by side, warp_size); it is shown
 ## instead of the color, with no shader parallax.
 var warped := false
+## Native rewarps can change the pixels of a paused frame without a new ticket.
+var warp_revision := 0
 
 ## Both eyes of a warped pair: large sources are scaled to the bridge's realtime budget.
 static func warp_size(pair: Dictionary) -> Vector2i:

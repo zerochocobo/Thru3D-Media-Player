@@ -21,10 +21,16 @@ uniform int win;       // snap window, model columns
 uniform int reach;     // parallax reach, model columns
 uniform float eps;     // luma contrast across a model column at which a column counts half flat
 uniform int turns;     // clockwise quarter turns of the picture the fill runs on
+uniform vec2 source_size;
+uniform vec4 trim;
 out vec4 result;
 vec2 unturn(vec2 p) { return turns == 1 ? vec2(p.y, 1.0 - p.x) : turns == 2 ? vec2(1.0) - p : turns == 3 ? vec2(1.0 - p.y, p.x) : p; }
 float tap(int x, int y) { return texelFetch(near_map, ivec2(x, y), 0).r; }
-float luma(vec2 uv) { return dot(texture(source, unturn(clamp(uv, vec2(0.0), vec2(1.0))) * uv_scale).rgb, vec3(0.299, 0.587, 0.114)); }
+float luma(vec2 uv) {
+    vec2 edge = vec2(0.5) / source_size;
+    vec2 p = clamp(unturn(uv), trim.xy + edge, vec2(1.0) - trim.zw - edge);
+    return dot(texture(source, p * uv_scale).rgb, vec3(0.299, 0.587, 0.114));
+}
 void main() {
     ivec2 a = ivec2(gl_FragCoord.xy);
     ivec2 lo = ivec2(ceil(content.xy * vec2(model) - 0.5));
@@ -280,6 +286,7 @@ uniform ivec2 size;         // eye width/height of the pair
 uniform float shift;        // eye-width fraction between nearest and farthest
 uniform float convergence;
 uniform vec2 source_size;
+uniform vec4 trim;
 uniform int turns;          // clockwise quarter turns: size is the turned eye, the pair stays in the source's orientation
 vec2 unturn(vec2 p) { return turns == 1 ? vec2(p.y, 1.0 - p.x) : turns == 2 ? vec2(1.0) - p : turns == 3 ? vec2(1.0 - p.y, p.x) : p; }
 out vec4 result;
@@ -301,7 +308,7 @@ float map_row;
 vec4 tap(float x) { return textureLod(lifted, vec2(x, map_row), 0.0); }
 vec3 colour(float x) {
     vec2 edge = vec2(0.5) / source_size;
-    return texture(source, clamp(unturn(vec2(x, line)), edge, vec2(1.0) - edge) * uv_scale).rgb;
+    return texture(source, clamp(unturn(vec2(x, line)), trim.xy + edge, vec2(1.0) - trim.zw - edge) * uv_scale).rgb;
 }
 float px, tx, other, share, found_near, found_flag, found_fold;
 // Where the texel shown at `shown` is read from, searching the map row map_row.

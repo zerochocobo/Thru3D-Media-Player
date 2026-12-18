@@ -18,7 +18,7 @@ internal object MpvTlsTrust {
     @Synchronized fun prepare(context: Context): String {
         cached?.takeIf { it.isFile && it.length() > 0 }?.let { return it.absolutePath }
         val file = File(context.cacheDir, "mpv-system-ca.pem")
-        // Each process used to rewrite it, so a full disk refused every open (PC3S99N2).
+        // Each process used to rewrite it, so a full disk refused every open.
         if (reusable(file, System.currentTimeMillis())) { cached = file; return file.absolutePath }
         val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
         factory.init(null as KeyStore?)

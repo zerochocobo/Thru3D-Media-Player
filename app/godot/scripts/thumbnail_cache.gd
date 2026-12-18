@@ -95,12 +95,12 @@ static func relocate_digest(old: String, new_uri: String) -> void:
 		_track(new_path.get_file(), record)
 
 static func has(key: String) -> bool:
-	if clearing() or key.is_empty() or Privacy.protected_uri(key): return false
+	if clearing() or key.is_empty(): return false
 	if _pending_writes.has(key): return true
 	return has_digest(key.sha1_text(), Privacy.is_local(key), Privacy.cache_allowed(key))
 
 static func has_digest(digest: String, local: bool, can_read_disk: bool = true) -> bool:
-	if clearing() or not _valid_digest(digest) or _locked(): return false
+	if clearing() or not _valid_digest(digest): return false
 	if not can_read_disk or not _disk_policy(local): return _private_images.has(digest)
 	if _misses.has(digest): return false
 	var path := _digest_path(digest)
@@ -114,12 +114,12 @@ static func has_played_picture(key: String) -> bool:
 	return record.get("quality") != "speculative"
 
 static func texture(key: String) -> Texture2D:
-	if clearing() or key.is_empty() or Privacy.protected_uri(key):
+	if clearing() or key.is_empty():
 		return null
 	return texture_by_digest(key.sha1_text(), Privacy.is_local(key), Privacy.cache_allowed(key))
 
 static func texture_by_digest(digest: String, local: bool, can_read_disk: bool = true) -> Texture2D:
-	if clearing() or not _valid_digest(digest) or _locked(): return null
+	if clearing() or not _valid_digest(digest): return null
 	if not can_read_disk or not _disk_policy(local): return _private_images.get(digest)
 	var path := _digest_path(digest)
 	if _textures.has(path):
@@ -200,11 +200,8 @@ static func _invalidate(digest: String) -> void:
 static func _valid_digest(value: String) -> bool:
 	return value.length() == 40 and value.is_valid_hex_number()
 
-static func _locked() -> bool:
-	return Privacy.vault != null and Privacy.vault.protected and Privacy.vault.locked
-
 static func _disk_policy(local: bool) -> bool:
-	return (Privacy.vault == null or not Privacy.vault.protected) and (Privacy.mode == Privacy.ALL or (Privacy.mode == Privacy.LOCAL and local))
+	return Privacy.mode == Privacy.ALL or (Privacy.mode == Privacy.LOCAL and local)
 
 static func _poll_index() -> bool:
 	if not _index_loaded:
@@ -339,7 +336,7 @@ static func _remove_file(name: String) -> bool:
 
 ## Fills SIZE (see fit) and stores it as the picture of [key].
 static func store(key: String, image: Image, speculative: bool = false) -> bool:
-	if clearing() or key.is_empty() or (Privacy.vault != null and Privacy.vault.protected and Privacy.vault.locked) or not image or image.is_empty():
+	if clearing() or key.is_empty() or not image or image.is_empty():
 		return false
 	var picture := fit(image)
 	if not Privacy.cache_allowed(key):
@@ -349,7 +346,7 @@ static func store(key: String, image: Image, speculative: bool = false) -> bool:
 	return true
 
 static func store_transient(key: String, picture: Image, speculative: bool) -> bool:
-	if (clearing() or key.is_empty() or _locked() or Privacy.cache_allowed(key)
+	if (clearing() or key.is_empty() or Privacy.cache_allowed(key)
 			or not picture or picture.get_size() != SIZE): return false
 	var digest := key.sha1_text()
 	if speculative and _private_images.has(digest) and not _private_speculative.get(digest, false): return false
@@ -372,7 +369,6 @@ static func encode(image: Image) -> PackedByteArray:
 ## Stores a picture encode() made off the render thread.
 static func store_encoded(key: String, jpg: PackedByteArray, speculative: bool = false) -> bool:
 	if clearing() or key.is_empty() or jpg.is_empty() or jpg.size() > 512 * 1024: return false
-	if Privacy.vault != null and Privacy.vault.protected and Privacy.vault.locked: return false
 	if not Privacy.cache_allowed(key):
 		var picture := Image.new()
 		return store(key, picture, speculative) if picture.load_jpg_from_buffer(jpg) == OK else false
@@ -459,7 +455,7 @@ static var whole := false
 static func shown_whole(size: Vector2i) -> bool:
 	return whole and size.x * SIZE.y != size.y * SIZE.x
 
-static func fit(image: Image) -> Image:
+static func fit(image: Image, whole := false) -> Image:
 	var picture := image.duplicate() as Image
 	if picture.is_compressed():
 		picture.decompress()
@@ -470,7 +466,7 @@ static func fit(image: Image) -> Image:
 		clampi(roundi(original.x * float(SIZE.y) / SIZE.x), 1, original.y))
 	var filled := picture.get_region(Rect2i((original - cropped) / 2, cropped))
 	filled.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_BILINEAR)
-	if not shown_whole(original): return filled
+	if not whole and not shown_whole(original): return filled
 	filled.resize(BACKDROP.x, BACKDROP.y, Image.INTERPOLATE_BILINEAR)
 	filled.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_CUBIC)
 	filled.adjust_bcs(BACKDROP_BRIGHTNESS, 1.0, 1.0)

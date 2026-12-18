@@ -8,12 +8,12 @@ extends RefCounted
 ## the eyes; controllers keep their own rays. Without a gaze pose (permission refused, eyes not
 ## calibrated) the hands keep their own rays too. Once the eyes were seen they never do: a blink or a lost
 ## frame keeps the last gaze ray for GAZE_HOLD, and a hand without gaze has no pointer, so there is
-## never a hand beam in this mode (log KDEABEGK: gaze in 45% of the first minute). A hand the runtime
-## tracks without joints (low in the lap) is aimed by the eyes too: KDEABEGK's recording shows such a
+## never a hand beam in this mode (gaze in 45% of the first minute). A hand the runtime
+## tracks without joints (low in the lap) is aimed by the eyes too: a recording shows such a
 ## hand on the runtime's aim, which starts at the eye, drawn as a beam with its mark in front of the eye.
 ## PICO decides the pinch: the runtime's click (XR_EXT_hand_interaction, requested with the gaze; the
 ## trigger_click action, with the runtime's own thresholds) is what its system selects with, so a
-## pinch here is the same as everywhere else on the headset. In KDEABEGK that click opened and closed
+## pinch here is the same as everywhere else on the headset. In one session that click opened and closed
 ## for each of eight quick pinches, while the second test build, which read the pinch value with
 ## 4 Ultra's thresholds (release at 0.25), held them as one 7.4 s press. The joints only give the drag
 ## its hand travel, and decide the pinch only where the runtime gives no click.
@@ -21,7 +21,7 @@ extends RefCounted
 ##
 ## Settings saves the choice for later launches. The Space Pro footer changes it for this run only.
 ## While paused a hand uses its own joint ray (hand_pointer.gd) and PICO's click. The runtime's
-## own hand aim still leaves the eye (KDEABEGK), so it cannot serve as the hand ray here.
+## own hand aim still leaves the eye, so it cannot serve as the hand ray here.
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const Pointer := preload("res://scripts/hand_pointer.gd")
@@ -33,7 +33,7 @@ const DRAG_DISTANCE := 1.4
 const DRAG_GAIN := 2.0
 ## Closing the fingers carries the pinch point a centimetre or two. Within DRAG_HOLD of where the pinch
 ## closed the ray stays where the eyes were, so a casual pinch is a click, not a 2.5 cm list drag
-## (log DEDXMST3: 27 of 59 pinches slid off their row before release).
+## (27 of 59 pinches slid off their row before release).
 const DRAG_HOLD := 0.03
 const SUMMARY_SECONDS := 60.0
 const GAZE_HOLD := 1.0
@@ -190,9 +190,9 @@ static func _granted() -> bool: return PERMISSION in OS.get_granted_permissions(
 func enabled() -> bool: return state != OFF
 
 ## Whether a hand that points by itself reads PICO's pinch value with our 0.8 / 0.25 thresholds
-## (hand_pointer.gd runtime_value_pinch, for the 4 Ultra's flickering click, TW55YY5H). Not where
+## (hand_pointer.gd runtime_value_pinch, for the 4 Ultra's flickering click). Not where
 ## gaze is on: there the hands click with PICO's own trigger_click even before the eyes are seen
-## or after eye tracking was refused, as gaze pinches do. KDEABEGK: on Space Pro the click opened
+## or after eye tracking was refused, as gaze pinches do. On Space Pro the click opened
 ## and closed right for 8 quick pinches the value's 0.25 release merged into one long press.
 func runtime_value_pinch(pico: bool) -> bool: return pico and not enabled()
 
@@ -384,7 +384,7 @@ func owns_hands() -> bool: return active() and _gaze_reported
 ## GAZE_HOLD the last one.
 ## `focused` is false while the app has no input focus or no head pose (a system menu, the headset
 ## taken off): no gaze is read then, which is not the eyes failing, so it counts as neither a gap
-## nor a frame without gaze (Y7CW678K: a 6.5 s system overlay logged as the longest gap). The
+## nor a frame without gaze (a 6.5 s system overlay logged as the longest gap). The
 ## old ray is dropped rather than held into the refocus.
 ## `head` is the head's world basis: the smoothing works in it (SMOOTH_SECONDS). `on_button`: the
 ## gaze rested on a menu button last frame (BUTTON_SMOOTH_SECONDS).

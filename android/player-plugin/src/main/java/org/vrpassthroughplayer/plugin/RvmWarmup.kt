@@ -8,6 +8,11 @@ import java.io.File
  * Do it in the background on the prepare worker before playback asks for it; a playback
  * prepare posted meanwhile queues behind it and then hits the fresh cache. */
 internal object RvmWarmup {
+    @Volatile var selected = "fast"
+    // Video sessions can wait behind a compile already running on RvmWorkers.prepare.
+    @Volatile private var compiling: Preparation? = null
+    fun queuedReason(profile: String): String =
+        compiling?.takeIf { it.model == selected && it.profile == profile }?.reason.orEmpty()
     fun cacheDirectory(context: Context) = File(context.cacheDir, "rvm-mnn").apply { mkdirs() }
 
     /** "lite": the single-frame net of the "Matting model" setting (matte_model.gd). */
@@ -19,8 +24,10 @@ internal object RvmWarmup {
         if (profile !in RvmProfiles.keys || selected !in models || RvmNative.unavailable != null) return
         val app = context.applicationContext
         RvmWorkers.prepare.post {
+            val first: Preparation
             try {
-                RvmNative.configureGpu(cacheDirectory(app).absolutePath, RvmNative.fp16())
+                // Resolve upgrades before removing the old profile's cache.
+                first = inspect(app, profile, selected)
                 // Caches are named after model bytes; keep only the models shipped in this build, in
                 // both precisions (switching the AI precision back must not compile again).
                 val keep = models.map { RvmNative.gpuCachePath(app.assets, profile, it) }
@@ -36,7 +43,8 @@ internal object RvmWarmup {
             }
             // The chosen model, then the others of a diagnostic build; an ordinary build compiles the other
             // matting model only once the user chooses it.
-            for (model in listOf(selected) + models.filter { it != selected && BuildConfig.INCLUDE_DIAGNOSTIC_MODELS }) warm(app, profile, model, report)
+            for (model in listOf(selected) + models.filter { it != selected && BuildConfig.INCLUDE_DIAGNOSTIC_MODELS })
+                warm(app, profile, model, first.takeIf { model == selected }, report)
         }
     }
 
@@ -44,20 +52,70 @@ internal object RvmWarmup {
     fun ready(context: Context, profile: String, model: String): Boolean =
         profile in RvmProfiles.keys && model in models && RvmNative.unavailable == null &&
             // The cache of the current AI precision. One under the size of compiled programs only holds the header.
-            File(RvmNative.configureGpu(cacheDirectory(context).absolutePath, RvmNative.fp16())
-                .let { RvmNative.gpuCachePath(context.assets, profile, model) }).length() > 4096
+            gpuCache(context, profile, model).length() > 4096
 
-    private fun warm(app: Context, profile: String, model: String, report: (JSONObject) -> Unit) {
+    fun gpuCache(context: Context, profile: String, model: String): File {
+        RvmNative.configureGpu(cacheDirectory(context).absolutePath, RvmNative.fp16())
+        return File(RvmNative.gpuCachePath(context.assets, profile, model))
+    }
+
+    // The tag identifies weights independently of precision and OpenCL/Vulkan tuning mode.
+    private val cacheTag = Regex("""_fp(?:16|32)_([0-9a-f]{16})(?:_b2|_m\d+)?\.cache$""")
+    fun tag(file: File): String? = cacheTag.find(file.name)?.groupValues?.get(1)
+
+    fun reason(cache: File, model: String, previous: String?): String {
+        if (cache.length() > 4096) return ""
+        val current = tag(cache) ?: return "warming"
+        if (previous != null) return if (previous == current) "warming" else "updated"
+        // 0.20.2 had no record of the last model. Only count a real, compiled
+        // Lite cache, never a file for the standard model or a partial header.
+        val oldLite = "2adfdf45a4e594ba"
+        val files = cache.parentFile?.listFiles().orEmpty().filter { it.name.startsWith("mnn_rvm_") && it.length() > 4096 }
+        val prefix = cache.name.substringBefore("_fp") + "_fp"
+        val tags = files.mapNotNull { tag(it) }
+        return when {
+            model == "lite" && current != oldLite && files.any { it.name.startsWith(prefix) && tag(it) == oldLite } -> "updated"
+            current in tags -> "warming"
+            model == "lite" && oldLite in tags -> "updated"
+            else -> "first"
+        }
+    }
+
+    class Preparation(val profile: String, val model: String, val cache: File, val reason: String) {
+        fun completed(app: Context) {
+            if (cache.length() <= 4096) return
+            val current = tag(cache) ?: return
+            app.getSharedPreferences("web_matte", Context.MODE_PRIVATE).edit()
+                .putString("$model/$profile", current).apply()
+        }
+    }
+
+    /** Only on a worker, once per GPU preparation. Keep earlier web preferences readable. */
+    fun inspect(app: Context, profile: String, model: String = selected): Preparation {
+        val cache = gpuCache(app, profile, model)
+        val prefs = app.getSharedPreferences("web_matte", Context.MODE_PRIVATE)
+        val previous = prefs.getString("$model/$profile", null)
+            ?: if (profile == "256x256") prefs.getString(model, null) else null
+        return Preparation(profile, model, cache, reason(cache, model, previous))
+    }
+
+    private fun warm(app: Context, profile: String, model: String, initial: Preparation?, report: (JSONObject) -> Unit) {
         val base = JSONObject().put("profile_key", profile).put("model", model)
         try {
-            if (ready(app, profile, model)) {
+            val info = initial ?: inspect(app, profile, model)
+            if (info.reason.isEmpty()) {
+                info.completed(app)
                 report(base.put("state", "cached")); return
             }
-            report(JSONObject(base.toString()).put("state", "warming"))
+            compiling = info
+            report(JSONObject(base.toString()).put("state", "warming").put("matte_warmup", info.reason))
             val result = ModelPreparationGate.run { RvmNative.warmupGpu(app.assets, profile, model) }
+            info.completed(app)
             report(JSONObject(result).put("model", model).put("state", "ready"))
         } catch (error: Throwable) {
             report(base.put("state", "failed").put("message", error.message))
+        } finally {
+            compiling = null
         }
     }
 }

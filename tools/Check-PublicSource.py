@@ -49,6 +49,10 @@ def check_files(files):
             errors.append(f'{name}: unsafe path')
         if name in {'app/godot/assets/wands/wands.res', 'app/godot/assets/wands/wands.png', 'app/godot/assets/wands/wands.png.import'}:
             errors.append(f'{name}: excluded wand model or material payload')
+        if (path.name.lower().startswith('paired-pc.bin') or name.startswith('android/web-browser/src/netflixDebug/')
+                or name in {'cloud/openlist/search/115/player_live_test.go', 'android/web-browser/src/test/js/netflix-debug.test.cjs',
+                            'tools/research/Client115Probe.java', 'tools/research/Measure-115Client.ps1'}):
+            errors.append(f'{name}: excluded private pairing data or diagnostic tooling')
         if name.startswith(('tools/pikpak_probe/', 'tools/kodi-samples/')) or name in {'tools/Test-PikPakLive.ps1', 'tools/Test-PikPakCore.ps1'}:
             errors.append(f'{name}: excluded private account/media probe tooling')
         if name in {'app/godot/scripts/library_menu.gd', 'app/godot/tests/test_version_history.gd'}:

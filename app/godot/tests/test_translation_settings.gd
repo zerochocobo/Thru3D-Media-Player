@@ -64,8 +64,8 @@ func _run() -> void:
 	menu.translation_service_changed.connect(func(): saves[0] += 1; Service.save(settings))
 	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX)
 	var page: RefCounted = menu.translation_settings
-	var card: int = Menu.ToolCards.BASE
-	check(Menu.ToolCards.ITEMS.front().kind == "translation" and menu.rows.is_empty(), "subtitle translation is the first tool")
+	var card: int = Menu.ToolCards.BASE + Menu.ToolCards.ITEMS.find_custom(func(item): return item.kind == "translation")
+	check(card == Menu.ToolCards.BASE + 1 and menu.rows.is_empty(), "subtitle translation follows Connect to PC")
 	menu._activate(card)
 	# Home is a tool of its own: add films, one card per task, the translator beneath.
 	check(page.opened and page.page == "home" and page.title() == "Subtitle translation", "the card opens the subtitle home")
@@ -465,6 +465,22 @@ func _run() -> void:
 	check(Service.log[0].pairs.is_empty(), "nothing is kept while it is off")
 	Service.log.remove_at(0); Service.log.remove_at(0)
 	menu._on_choice_changed("translation_log_text", "on")
+	# A reply in the wrong shape: the batch names who was asked, what was wrong, and what the model wrote.
+	Service.record({"use": "film", "service": "Ollama · qwen", "chain": "Ollama · qwen", "lines": 21, "result": "partial", "problem": "missing", "missing": 3,
+		"reply": "{\"lines\":[{\"id\":1,\"text\":\"a\"}]}", "pairs": [{"source": "x", "text": "y"}]})
+	Service.record({"use": "film", "service": "", "chain": "Ollama · qwen", "lines": 12, "result": "format", "problem": "not_json",
+		"reply": "{\"lines\": oops\n" + "z".repeat(100), "pairs": [{"source": "x", "text": ""}]})
+	menu.refresh()
+	var shapeless := row(menu, "translation_log", 0)
+	check(shapeless.title.ends_with("Ollama · qwen") and shapeless.detail.contains("Unexpected reply · Not JSON") and not shapeless.detail.contains("→"), "a batch nobody translated names the service asked and what was wrong")
+	check(row(menu, "translation_log", 1).detail.contains("Missed lines asked again · 3 lines missing"), "a batch answered in part says how many lines were asked again")
+	menu._choose(shapeless)
+	var said := menu.rows.filter(func(r): return r.get("proxy_field", "") == "reply")
+	check(said.size() == 3 and said[0].title == "{\"lines\": oops" and said[0].detail == "Model's reply" and said[1].title == "z".repeat(80) and said[2].title == "z".repeat(20), "the model's own words open under the batch, wrapped")
+	Service.forget_text()
+	check(Service.log[0].reply == "" and not Service.holds_text(), "deleting the kept lines deletes the reply too")
+	Service.log.remove_at(0); Service.log.remove_at(0); page._expanded = -1
+	menu.refresh()
 	menu._choose(row(menu, "translation_action", "reset"))
 	check(not Service.stats.engines.is_empty() and row(menu, "translation_action", "reset").selected, "the first press only arms the reset")
 	menu._choose(row(menu, "translation_action", "reset"))

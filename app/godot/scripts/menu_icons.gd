@@ -127,6 +127,9 @@ const PATHS := {
 	"passthrough": '<path d="M3 8V3H8M16 3H21V8M21 16V21H16M8 21H3V16M4 12Q12 3 20 12Q12 21 4 12Z"/><circle cx="12" cy="12" r="2.5"/>',
 	"eye_pointing": '<path d="M1.5 12Q12 -1 22.5 12Q12 25 1.5 12Z"/><circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="1" fill="white" stroke="none"/><path d="M12 2V5M12 19V22M2 12H5M19 12H22"/>',
 	"hand_pointing": '<path d="M9 12V4a2 2 0 0 1 4 0v5l6 1.5q2 .5 2 3L19 22H9L3 14q-1-3 2-3l4 4Z"/>',
+	"hidden_item": '<path d="M2 8C6 15.5 18 15.5 22 8M5.5 12L3 15.5M9.5 13.5L8.5 17.5M14.5 13.5L15.5 17.5M18.5 12L21 15.5"/>',
+	"switch_on": '<rect x="1" y="6" width="22" height="12" rx="6" fill="white" fill-opacity=".28"/><circle cx="17" cy="12" r="3.7" fill="white" stroke="none"/>',
+	"switch_off": '<rect x="1" y="6" width="22" height="12" rx="6"/><circle cx="7" cy="12" r="3.7" fill="white" stroke="none"/>',
 	"password_visible": '<path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/>',
 	"password_hidden": '<path d="M3 3L21 21M9 5.8Q16 3.5 22 12L19 15.5M5 8L2 12Q9 22 16 18M9 10Q7 16 14 15"/>',
 	# The same eye inside a small dashed frame: only a drawn window shows the room.

@@ -1,6 +1,8 @@
 extends Node3D
 ## Local, per-visit state. The workshop owns the clock, ray routing and film.
 const Conditions = preload("conditions.gd")
+const Ocean = preload("deep_sea/ocean.gd")
+var ocean: Ocean
 var keepsakes := preload("../keepsakes/keepsakes.gd").new()
 var encounter := preload("../encounters/encounter.gd").new()
 var surprise := preload("../encounters/surprise.gd").new()
@@ -62,6 +64,11 @@ func setup(style: String, high: bool, config: ConfigFile, relief: ShaderMaterial
 	audio.setup(id)
 	add_child(encounter)
 	encounter.setup(id,high)
+	if id=="deep_sea":
+		ocean = Ocean.new()
+		add_child(ocean)
+		ocean.setup(exterior,surfaces,encounter.get_child(0))
+		exterior.set_shader_parameter("fine",high)
 	add_child(surprise)
 	surprise.setup(id,high)
 	next_visit = rng.randf_range(8.,14.)
@@ -295,6 +302,7 @@ func quiet() -> void:
 	_response(0.)
 
 func film(active: bool) -> void:
+	if ocean: ocean.visible = false
 	_movie = active
 	if not active: _reset_screen()
 	exterior.set_shader_parameter("fine",_fine and not active)
@@ -326,6 +334,11 @@ func tick(delta: float, clock: float, activity: float, audible: bool) -> bool:
 			changed = true
 	exterior.set_shader_parameter("scene_time",clock)
 	exterior.set_shader_parameter("activity",activity)
+	if ocean and (_movie or encounter.visible):
+		ocean.light(clock,activity)
+		if _movie:
+			ocean.patrol(clock)
+			ocean.visible = true
 	if _movie: return changed
 	if drift.visible: particles.set_shader_parameter("scene_time",clock)
 	keepsakes.tick(delta)

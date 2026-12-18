@@ -174,6 +174,8 @@ func run() -> void:
 			stored.load(main.settings_path)
 			check(Position.load_value(stored, true) == 100 and Position.load_value(stored) == -45, "Photo release saves independent global value")
 		menu.free()
+	# This fixture does not enter the tree. Photo._ready normally owns this node.
+	photo.portrait_model.free()
 	main.free(); photo.free(); video.free()
 	for failure in failures: push_error(failure)
 	print("Depth position: %d checks, %d failures" % [checks,failures.size()])

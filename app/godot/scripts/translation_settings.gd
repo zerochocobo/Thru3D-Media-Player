@@ -27,7 +27,10 @@ const FILE_ERRORS := {
 const STYLE_LABELS := {"general": "General use", "daily": "Everyday", "variety": "Variety show", "anime": "Anime", "intimate": "Late night", "custom": "Custom"}
 const USE_LABELS := {"live": "Live captions", "film": "Whole film", "comic": "Comics"}
 const RESULT_LABELS := {"ok": "OK", "failed": "Failed", "timeout": "Timed out", "limit": "Rate limited", "refused": "Refused", "thinking": "Thinking only",
-	"format": "Unexpected reply", "key": "Key rejected", "network": "No connection", "other": "Service error"}
+	"format": "Unexpected reply", "partial": "Missed lines asked again", "key": "Key rejected", "network": "No connection", "other": "Service error"}
+## What was wrong with a reply in the wrong format; parse_reply()'s codes.
+const PROBLEM_LABELS := {"not_json": "Not JSON", "no_lines": "No list of lines", "missing": "%d lines missing", "extra": "%d lines too many", "ids": "Wrong line numbers", "cut": "Reply cut off"}
+const REPLY_ROWS := 30
 const LIMITS := {"film_model": 120, "style_custom": Protocol.STYLE_LIMIT}
 
 var menu: Node3D
@@ -154,20 +157,56 @@ func _log_rows() -> Array[Dictionary]:
 	for index in Service.log.size():
 		var entry: Dictionary = Service.log[index]
 		var pairs: Array = entry.pairs
-		var head := "%s · %s · %s" % [_clock(float(entry.at)), I18n.t(USE_LABELS.get(entry.use, "Live captions")), entry.service]
+		var reply := str(entry.get("reply", ""))
+		var service := str(entry.service); var chain := str(entry.chain)
+		# A batch no service translated still names the one that was asked.
+		if service.is_empty(): service = chain
+		var head := "%s · %s · %s" % [_clock(float(entry.at)), I18n.t(USE_LABELS.get(entry.use, "Live captions")), service]
 		var detail: String = I18n.t("%d lines · %d ms") % [int(entry.lines), int(entry.ms)]
-		if str(entry.result) != "ok" or not str(entry.chain).is_empty() and str(entry.chain) != str(entry.service):
-			detail += " · " + (str(entry.chain) + " → " if not str(entry.chain).is_empty() and str(entry.chain) != str(entry.service) else "") + I18n.t(RESULT_LABELS.get(entry.result, "Service error"))
+		if str(entry.result) != "ok" or chain != service:
+			detail += " · " + (chain + " → " if not chain.is_empty() and chain != service else "") + I18n.t(RESULT_LABELS.get(entry.result, "Service error"))
+		var problem := _problem(entry)
+		if not problem.is_empty(): detail += " · " + problem
 		if int(entry.context) > 0: detail += " · " + I18n.t("%d lines of context") % int(entry.context)
-		# No arrow on a batch whose lines were not kept (history off): there is nothing to open.
-		result.append({"title": head, "detail": detail, "icon": "info" if pairs.is_empty() else "chevron_down" if index == _expanded else "next", "proxy_field": "log",
-			"translation_log": index, "enabled": not pairs.is_empty(), "selected": index == _expanded})
+		# No arrow on a batch with nothing kept to open (history off).
+		var openable := not pairs.is_empty() or not reply.is_empty()
+		result.append({"title": head, "detail": detail, "icon": "info" if not openable else "chevron_down" if index == _expanded else "next", "proxy_field": "log",
+			"translation_log": index, "enabled": openable, "selected": index == _expanded})
 		if index == _expanded:
 			for pair: Variant in pairs:
 				if not pair is Dictionary: continue
 				var translated := str(pair.get("text", ""))
-				result.append({"title": translated if not translated.is_empty() else I18n.t("No translation"), "detail": str(pair.get("source", "")),
+				result.append({"title": translated if not translated.is_empty() else I18n.t("Not translated"), "detail": str(pair.get("source", "")),
 					"icon": "subtitle", "proxy_field": "pair", "translation_action": "none"})
+			# What the model actually wrote, when its answer did not fit: one row a line of it.
+			if not reply.is_empty() and (str(entry.result) != "ok"):
+				var lines := _reply_lines(reply)
+				for i in lines.size():
+					result.append({"title": lines[i], "detail": I18n.t("Model's reply") if i == 0 else "", "icon": "info", "proxy_field": "reply", "translation_action": "none"})
+	return result
+
+static func _problem(entry: Dictionary) -> String:
+	var code := str(entry.get("problem", ""))
+	if not PROBLEM_LABELS.has(code): return ""
+	var label := I18n.t(PROBLEM_LABELS[code])
+	return label % int(entry.get("missing", 0)) if "%d" in label else label
+
+## A reply laid out to be read on a menu: each answer of a JSON list on its own row,
+## anything else by its lines, long ones wrapped; at most REPLY_ROWS rows.
+static func _reply_lines(reply: String) -> Array:
+	var source := []
+	var json := JSON.new()
+	if json.parse(reply) == OK and json.data is Dictionary and json.data.get("lines") is Array:
+		for row: Variant in json.data.lines: source.append(JSON.stringify(row))
+	elif json.parse(reply) == OK and json.data is Array:
+		for row: Variant in json.data: source.append(JSON.stringify(row))
+	else: source = Array(reply.split("\n", false))
+	var result := []
+	for line: Variant in source:
+		var text := str(line).strip_edges()
+		while not text.is_empty():
+			if result.size() >= REPLY_ROWS: result[-1] = str(result[-1]) + " …"; return result
+			result.append(text.left(80)); text = text.substr(80)
 	return result
 
 func choose(key: String, value: Variant) -> bool:

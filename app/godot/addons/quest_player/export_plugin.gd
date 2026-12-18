@@ -74,7 +74,9 @@ class QuestPlayerExport extends EditorExportPlugin:
 	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
 		# ToolboxCamera asks on demand. Quest needs only passthrough, not the avatar camera.
 		if get_option("xr_features/enable_meta_plugin"):
-			return "    <uses-permission android:name=\"horizonos.permission.HEADSET_CAMERA\" />\n"
+			# Package visibility for the Featured Netflix shortcut. No package enumeration.
+			return "    <uses-permission android:name=\"horizonos.permission.HEADSET_CAMERA\" />\n" \
+				+ "    <queries><package android:name=\"com.oculus.vrshell\" /><package android:name=\"com.oculus.browser\" /></queries>\n"
 		# Both QIYU passthrough (OpenXR) and PICO's XR_PICO_camera_image use CAMERA.
 		var camera := "    <uses-permission android:name=\"android.permission.CAMERA\" />\n" \
 			+ "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n" \

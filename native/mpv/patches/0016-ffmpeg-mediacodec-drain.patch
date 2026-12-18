@@ -1,0 +1,80 @@
+--- a/libavcodec/mediacodecdec.c
++++ b/libavcodec/mediacodecdec.c
+@@ -72,6 +72,8 @@
+     // Thru3D patch 0009: the decoder held every input buffer without a frame past the limit.
+     int quest_stalled;
+     int quest_emulate_stall;
++    // Thru3D patch 0016: this decoder has returned a picture at least once.
++    int quest_output_seen;
+     // Thru3D patch 0010: non-reference pictures MPV asked to skip are not sent to MediaCodec.
+     int quest_max_tid; // the SPS's highest temporal sub-layer, -1 until an SPS was seen
+     int quest_av1_order_bits; // AV1 sequence header: -1 until a supported one was seen
+@@ -83,6 +85,9 @@
+ // Thru3D patch 0009: the feed loop in mediacodec_receive_frame() runs on the caller's thread (MPV's
+ // core). A decoder that holds every input buffer and never returns a frame would block it for good.
+ #define QUEST_FEED_STALL_US INT64_C(3000000)
++
++// Thru3D patch 0016: how long a drain may go without a picture or the end of stream.
++#define QUEST_DRAIN_US INT64_C(3000000)
+ 
+ // Thru3D patch 0010, AV1: header bits, most significant first; reads past the end are zero and leave
+ // bit > end.
+@@ -819,7 +824,39 @@
+                                     MediaCodecContext *s, AVFrame *frame, int wait)
+ {
+     int ret = ff_mediacodec_dec_receive(avctx, s->ctx, frame, wait);
++    if (ret >= 0)
++        s->quest_output_seen = 1;
+     return quest_dovi_frame(&s->quest_dovi, avctx, frame, ret);
++}
++
++// Thru3D patch 0016: after the end of stream is queued there is no more input to send, so EAGAIN
++// (the output format, an empty buffer, one second without output) must not reach the caller: it
++// would wait for a packet that never comes.
++static int quest_mediacodec_drain(AVCodecContext *avctx, MediaCodecContext *s, AVFrame *frame)
++{
++    const int64_t start = av_gettime_relative();
++    int ret;
++
++    do {
++        if (s->quest_emulate_stall) {
++            av_usleep(10000);
++            ret = AVERROR(EAGAIN);
++        } else {
++            ret = quest_mediacodec_receive(avctx, s, frame, true);
++        }
++        if (ret != AVERROR(EAGAIN))
++            return ret;
++    } while (av_gettime_relative() - start < QUEST_DRAIN_US);
++
++    if (!s->quest_output_seen) {
++        av_log(avctx, AV_LOG_ERROR, "MediaCodec returned no frame for %" PRId64 " ms after the end "
++               "of stream; giving up on this decoder\n", (av_gettime_relative() - start) / 1000);
++        s->quest_stalled = 1;
++        return AVERROR_EXTERNAL;
++    }
++    av_log(avctx, AV_LOG_WARNING, "MediaCodec did not finish draining within %" PRId64 " ms; "
++           "ending the stream here\n", (av_gettime_relative() - start) / 1000);
++    return AVERROR_EOF;
+ }
+ 
+ static int mediacodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+@@ -839,6 +876,9 @@
+             return AVERROR(EAGAIN);
+         }
+     }
++
++    if (s->ctx->draining)
++        return quest_mediacodec_drain(avctx, s, frame);
+ 
+     /* poll for new frame */
+     ret = s->quest_emulate_stall ? AVERROR(EAGAIN) : quest_mediacodec_receive(avctx, s, frame, false);
+@@ -919,7 +959,7 @@
+             ret = ff_mediacodec_dec_send(avctx, s->ctx, &null_pkt, true);
+             if (ret < 0)
+                 return ret;
+-            return quest_mediacodec_receive(avctx, s, frame, true);
++            return quest_mediacodec_drain(avctx, s, frame);
+         } else if (ret == AVERROR(EAGAIN) && s->ctx->current_input_buffer < 0) {
+             return quest_mediacodec_receive(avctx, s, frame, true);
+         } else if (ret < 0) {

@@ -29,7 +29,7 @@ internal object HandTrial {
     fun disarm(filesDir: File) { runCatching { File(filesDir, REQUEST).delete() } }
 
     /** Android 16: PICO OS 6 (Space Pro). On PICO 4 / 4 Ultra (Android 14) the trial lost the
-     * controllers and the runtime's pinch flickered (log TW55YY5H), so they are not offered it.
+     * controllers and the runtime's pinch flickered, so they are not offered it.
      * `adb shell setprop debug.vrpp.hand_trial 1` offers it anywhere, `0` nowhere. */
     const val OS6_API = 36
 

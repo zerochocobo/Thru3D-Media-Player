@@ -8,6 +8,10 @@ import java.util.Locale
 /** Stable public identity. Signed CDN locations and request headers never enter Godot/history. */
 internal data class WebVideoPage(val site: String, val id: String, val url: String) {
     companion object {
+        // Before the player loads, distinguish titled details and the site's
+        // five-character share IDs from the untitled video listing routes.
+        private val spatialPath = Regex("/(?:[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*/)?videos?/(?:[A-Za-z0-9_-]+/[^/]+|[A-Za-z0-9]{5})/?")
+
         fun parse(value: String): WebVideoPage {
             require(value.length in 1..8192) { "Invalid video page" }
             val text = value.trim()
@@ -116,7 +120,7 @@ internal data class WebVideoPage(val site: String, val id: String, val url: Stri
                 return page("redbull", path.trim('/'), "https://$host${uri.rawPath}")
             }
             if (host in setOf("astalavr.com", "www.astalavr.com")) {
-                require(Regex("/videos?/[A-Za-z0-9_-]+(?:/[^/]+)?/?").matches(path) && !path.contains("..")) { "Choose a video page" }
+                require(spatialPath.matches(path) && !path.contains("..")) { "Choose a video page" }
                 return page("web", path.trim('/'), "https://$host${uri.rawPath}")
             }
             error("This video site is not supported yet")

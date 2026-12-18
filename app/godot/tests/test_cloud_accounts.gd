@@ -26,6 +26,46 @@ func check(ok: bool, label: String) -> void:
 
 func _initialize() -> void: call_deferred("_run")
 
+func _check_115_labels(menu: Menu, platform: Platform) -> void:
+	var original: String = menu.I18n.language
+	var name := "我的 115 ".repeat(15)
+	platform.answer([{"id": "/one", "provider": "115_open", "title": name, "container": true},
+		{"id": "/two", "provider": "115_client", "title": name, "container": true}])
+	for language in ["zh", "zh_Hant", "en", "ja"]:
+		menu.I18n.use(language)
+		var expected := [menu.I18n.t("Authorization login"), menu.I18n.t("Client login")]
+		if language == "zh": check(expected == ["授权登录", "客户端登录"], "115 Chinese login labels")
+		for editing in [false, true]:
+			if editing:
+				menu._activate(Actions.EDIT)
+				menu.account_panel.items = [{"id": "one", "provider": "115_open", "name": name},
+					{"id": "two", "provider": "115_client", "name": name}]
+			menu.refresh()
+			var colors := []
+			for i in range(2):
+				var button: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.ROW_BASE + i)[0]
+				var labels: Array = button.node.get_children().filter(func(c): return c is Label3D and c.text == expected[i])
+				check(labels.size() == 1, "one 115 login label per account: " + expected[i])
+				if labels.size() != 1: continue
+				var caption: Label3D = labels[0]
+				colors.append(caption.modulate)
+				check(caption.font_size > Menu.TEXT_BODY * Menu.TEXT_RASTER_SCALE, "prominent login label: " + expected[i])
+				var title: Label3D = button.node.get_child(0)
+				if editing:
+					var left := caption.position.x - caption.font.get_string_size(caption.text, HORIZONTAL_ALIGNMENT_LEFT, -1, caption.font_size).x * caption.pixel_size / 2
+					check(title.position.x + menu.text_width(title.text, Menu.TEXT_BODY) < left and menu._tips.get(button.target) == name, "long name leaves room for " + expected[i])
+				else:
+					check(is_zero_approx(caption.position.x) and caption.position.y > title.position.y, "centred login label above name")
+			check(colors.size() == 2 and colors[0] != colors[1], "same-name accounts use distinct label colors")
+		menu.account_panel.close()
+	menu._activate(Actions.REMOVE)
+	check(menu.rows[0].detail == menu.I18n.t("Authorization login"), "115 removal shows login method")
+	menu._choose(menu.rows[1])
+	check(menu.rows[0].detail == menu.I18n.t("Client login"), "115 confirmation preserves the chosen login method")
+	menu._activate(Actions.BACK)
+	menu._activate(Actions.BACK)
+	menu.I18n.use(original)
+
 func _run() -> void:
 	var platform := Platform.new()
 	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform); menu.toggle()
@@ -38,6 +78,8 @@ func _run() -> void:
 		check(menu.account_panel.provider_name("123_open") != "123_open", "123 localized name: " + language)
 	menu.account_panel.close()
 	menu._activate(Menu.NAV_BASE + Menu.Section.CLOUD)
+	_check_115_labels(menu, platform)
+	menu._load_cloud()
 	var quark := {"id": "/quark", "title": "Movies", "provider": "quark_open", "container": true}
 	platform.answer([quark, {"id": "/another", "title": "Baidu", "provider": "baidu", "container": true}])
 	check(menu.rows[0].get("hover_tip") == Menu.AccountPanel.QUARK_SPEED_NOTICE, "Bound Quark account explains its speed policy even after rename")

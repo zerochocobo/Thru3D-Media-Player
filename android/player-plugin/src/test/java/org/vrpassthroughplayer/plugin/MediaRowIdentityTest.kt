@@ -43,6 +43,14 @@ class MediaRowIdentityTest {
         }
     }
 
+    @Test fun longIdsAreAcceptedAndLongerOnesCounted() {
+        val rows = JSONArray()
+        for (id in listOf("a".repeat(65), "b".repeat(128), "c".repeat(129), "with space")) rows.put(JSONObject().put("Id", id))
+        val check = rows.idCheck("Id")
+        assertEquals(listOf(4, 0, 1, 1, 129), listOf("rows", "missing", "long", "chars", "longest").map { check.getInt(it) })
+        assertTrue(MediaLibraryUri.validItemId("b".repeat(128)))
+    }
+
     @Test fun stashSceneIdIsPreservedInDetailArtAndPlaybackQueries() {
         val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
         Fixture { _, _, body ->
@@ -75,7 +83,7 @@ class MediaRowIdentityTest {
     @Test fun openListProvidersPreserveUnderscoresAndCountSkippedRowsTowardsOffsets() {
         val mount = "/12345678-1234-1234-1234-123456789abc"
         for (provider in CloudDrive.PROVIDERS.keys) {
-            val numeric = provider == CloudDrive.OPEN115
+            val numeric = provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115)
             val file = if (numeric) "123" else "file_123"
             val folder = if (numeric) "456" else "folder_456"
             val drive = OpenListBackend.Client(mount, provider, folder) { _, route, body ->

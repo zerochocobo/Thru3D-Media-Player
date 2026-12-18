@@ -138,7 +138,7 @@ func _run() -> void:
 		menu.open("model")
 		await save_frame(viewport, camera, menu, output.path_join("scene-model-%s.png" % language))
 	_check(menu._cards.any(func(card): return str(card.id) == "wireframe") and not menu._cards.any(func(card): return str(card.id) in ["cinema", "magic_cottage"]), "The viewer's scene page has its space and no 3D scenes")
-	_check(not _has(menu, menu.DECOR) and not _has(menu, menu.MODE), "No decorating and no tabs there")
+	_check(not _has(menu, menu.DECOR) and not menu.text_snapshot().contains(I18n.t("Global")), "No decorating and no tabs there")
 	menu.open("global")
 	_check(not menu._cards.any(func(card): return str(card.id) == "wireframe"), "The line-drawn space is not offered elsewhere")
 	I18n.use("zh")

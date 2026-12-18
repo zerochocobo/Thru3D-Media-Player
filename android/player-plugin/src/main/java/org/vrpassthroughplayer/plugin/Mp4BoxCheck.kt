@@ -123,7 +123,7 @@ internal object Mp4BoxCheck {
         return Result(line, false, false)
     }
 
-    private fun reader(path: String, timeoutMs: Int): Pair<String, (Long, Int) -> DiscVolumeCheck.Read>? = when {
+    internal fun reader(path: String, timeoutMs: Int): Pair<String, (Long, Int) -> DiscVolumeCheck.Read>? = when {
         path.startsWith("http://") || path.startsWith("https://") ->
             (if (Regex("^http://(127\\.0\\.0\\.1|localhost)[:/]").containsMatchIn(path)) "loopback" else "http") to
                 { offset: Long, length: Int -> DiscVolumeCheck.http(path, offset, length, timeoutMs) }

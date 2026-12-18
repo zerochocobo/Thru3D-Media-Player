@@ -161,6 +161,108 @@ func (d *uploadDriver) Put(_ context.Context, dir model.Obj, f model.FileStreame
 	return &model.Object{ID: "12"}, err
 }
 
+type privateUpload115 struct {
+	uploadDriver
+	folder model.Obj
+}
+
+type privateDestination struct {
+	model.Object
+}
+
+func (d *privateDestination) PlayerHiddenFlag() bool { return true }
+
+func (d *privateUpload115) PlayerCopyContext(ctx context.Context, owner string) (context.Context, context.CancelFunc, error) {
+	if owner != "verified" {
+		return nil, nil, errUploadFolder
+	}
+	child, cancel := context.WithCancel(ctx)
+	return child, cancel, nil
+}
+func (d *privateUpload115) PlayerCopyPage(ctx context.Context, owner, remote, id string, offset int64) ([]model.Obj, int64, error) {
+	if owner != "verified" || remote != "/dst" || id != "7" || ctx.Err() != nil {
+		return nil, 0, errUploadFolder
+	}
+	if offset == 0 {
+		row := &privateDestination{model.Object{ID: "3", Name: "hidden", IsFolder: true}}
+		return []model.Obj{row}, 2, nil
+	}
+	if offset != 1 {
+		return nil, 0, errUploadFolder
+	}
+	if d.folder != nil {
+		return []model.Obj{d.folder}, 2, nil
+	}
+	name := "other"
+	if d.content != nil || d.collide {
+		name = "中文 #%.mp4"
+	}
+	size := int64(len(d.content))
+	if d.badSize {
+		size++
+	}
+	return []model.Obj{&model.Object{ID: "12", Name: name, Size: size}}, 2, nil
+}
+func (d *privateUpload115) MakeDir(_ context.Context, dir model.Obj, name string) (model.Obj, error) {
+	if dir.GetID() != "7" || d.folder != nil {
+		panic("wrong or duplicate folder")
+	}
+	d.folder = &privateDestination{model.Object{ID: "8", Name: name, IsFolder: true}}
+	return d.folder, nil
+}
+
+func TestPrivate115CopyPickerAndUpload(t *testing.T) {
+	ctx := context.Background()
+	f, body := uploadFixture(t)
+	target := uploadTarget{Mount: "mount", Driver: "115 Client", Owner: "verified", FolderID: "7", Path: "/dst", Name: filepath.Base(f.Name()), Size: int64(len(body)), Modified: uploadTime(t, f)}
+	d := &privateUpload115{}
+	list, err := copyFolders115(ctx, d, target.Owner, target.Path, target.FolderID, 0)
+	encoded, _ := json.Marshal(list)
+	if err != nil || !strings.Contains(string(encoded), `"hidden":true`) || list["next"] != int64(1) || strings.Contains(string(encoded), "verified") {
+		t.Fatal("picker page", err)
+	}
+	list, err = copyFolders115(ctx, d, target.Owner, target.Path, target.FolderID, 1)
+	encoded, _ = json.Marshal(list)
+	if err != nil || strings.Contains(string(encoded), "other") || list["next"] != int64(-1) {
+		t.Fatal("files leaked to picker")
+	}
+	for _, want := range []string{"stale", "moved", "exists", "copied", "check"} {
+		req := target
+		d = &privateUpload115{}
+		expected := want
+		switch want {
+		case "stale":
+			req.Owner = "old"
+			expected = "failed"
+		case "moved":
+			req.Path = "/changed"
+			expected = "failed"
+		case "exists":
+			d.collide = true
+		case "check":
+			d.badSize = true
+		}
+		if got := copyToCloud(ctx, d, req, f, nil); got != expected {
+			t.Fatalf("%s: %s", want, got)
+		}
+		if want == "copied" || want == "check" {
+			if !bytes.Equal(d.content, body) {
+				t.Fatal("wrong bytes")
+			}
+		} else if d.content != nil {
+			t.Fatal("unexpected write")
+		}
+	}
+	d = &privateUpload115{}
+	target.Name = "new"
+	if r := createUploadChild(ctx, d, target); r["result"] != "created" || r["folder"] != "8" {
+		t.Fatal("create private destination", r)
+	}
+	if r := createUploadChild(ctx, d, target); r["result"] != "exists" {
+		t.Fatal("duplicate folder")
+	}
+}
+
 func TestCopyGuardsAndReadback(t *testing.T) {
 	f, body := uploadFixture(t)
 	target := uploadTarget{Driver: "123 Open", Name: filepath.Base(f.Name()), Path: "/dst", FolderID: "7", Size: int64(len(body)), Modified: uploadTime(t, f)}

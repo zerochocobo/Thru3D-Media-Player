@@ -127,7 +127,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
                 foreground=JSONObject(j.toString());policy=j.optString("policy","playback")
                 // Privacy policy changes only reduce an existing job's persistence.
                 val memory=j.optString("memory","all")
-                val remove=jobs.values.filter{(memory=="none"&&it.spec.persist)||(memory=="local"&&it.spec.network&&it.spec.persist)||(j.optBoolean("protected_locked")&&!it.spec.persist)}
+                val remove=jobs.values.filter{(memory=="none"&&it.spec.persist)||(memory=="local"&&it.spec.network&&it.spec.persist)}
                 if(remove.contains(running))cancelActive()
                 if(remove.isNotEmpty()){remove.forEach{jobs.remove(it.id);val cache=it.cache;cache?.invalidate();io.execute{cache?.revoke()}};changed()}
                 running?.let{if(blocked(it).isNotEmpty())cancelActive();delegate(it)}
@@ -172,7 +172,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
         renew()
         // Loading existing text does not need a media connection. In particular,
         // a queued film may translate its cached originals while another film plays.
-        if(active&&!allPaused&&!foreground.optBoolean("protected_locked")&&!resourcePressure()&&jobs.values.none{it.loading}){
+        if(active&&!allPaused&&!resourcePressure()&&jobs.values.none{it.loading}){
             jobs.values.firstOrNull{it.cache==null&&!it.manual&&it.state !in setOf("complete","cancelled","error")}?.let{job->
                 job.loading=true
                 io.execute{
@@ -319,7 +319,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
     }
     /** Returns bounded finalized original lines; callers never enqueue the entire film at once. */
     fun translationWork(): String=synchronized(lock){
-        if(!active || allPaused || closed || foreground.optBoolean("protected_locked"))return@synchronized "{}"
+        if(!active || allPaused || closed)return@synchronized "{}"
         for(job in jobs.values){
             if(job.manual || job.state in setOf("cancelled","complete","error") || job.spec.target.isEmpty())continue
             val cache=job.cache ?: continue

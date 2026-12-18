@@ -20,7 +20,7 @@ import (
 )
 
 // Baidu gave one listener about 1 MB/s on a single connection, less than a 4K film needs
-// (FM5JDV6W). A long read is therefore fetched as consecutive ranges, one for the bytes the
+// in a reported case. A long read is therefore fetched as consecutive ranges, one for the bytes the
 // player wants now and up to playbackPartsAhead for those that follow.
 //
 // OpenList's own downloader (Quark, PikPak) is not used: it accepts any 2xx body for a later

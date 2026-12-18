@@ -71,11 +71,13 @@ func run() -> void:
 	var protected_memory := fresh("protected")
 	var vault := Vault.new(); Privacy.vault = vault
 	protected_memory.remember("protected", false, anchor(8), protected_memory.revision); protected_memory.flush()
-	check(protected_memory.lookup("protected", false).get("index") == 8 and not FileAccess.file_exists(protected_memory.path), "Protected browsing stays memory-only")
+	check(fresh("protected").lookup("protected", false).get("index") == 8, "Setting a favorites password leaves directory history independent")
 	vault.locked = true
-	check(protected_memory.lookup("protected", false).is_empty(), "Locked vault cannot restore positions")
+	check(protected_memory.lookup("protected", false).get("index") == 8, "Locked favorites do not hide ordinary positions")
+	protected_memory.remember("protected", false, anchor(11), protected_memory.revision); protected_memory.flush()
+	check(fresh("protected").lookup("protected", false).get("index") == 11, "Locked favorites do not block saving an ordinary position")
 	vault.locked = false
-	check(protected_memory.lookup("protected", false).get("index") == 8, "Unlock restores same-run continuity")
+	check(protected_memory.lookup("protected", false).get("index") == 11, "Unlock preserves the new position")
 	Privacy.vault = null
 	await menu_cases()
 	await option_cases()

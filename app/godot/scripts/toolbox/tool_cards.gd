@@ -2,6 +2,7 @@ extends RefCounted
 
 const BASE := 28200
 const ITEMS := [
+	{"kind": "pc", "icon": "desktop", "title": "Connect to PC", "detail": "Connect to a PC with a Moonlight-compatible host", "beta": true},
 	{"kind": "translation", "icon": "globe", "title": "Subtitle translation", "detail": "Whole-film subtitles · your own AI model"},
 	{"kind": "ruler", "icon": "tool_rule", "title": "Spatial ruler", "detail": "Measure between two points"},
 	{"kind": "stereo", "icon": "tool_stereo", "title": "Spatial camera", "detail": "Take a 3D photo"},
@@ -26,6 +27,10 @@ static func draw(menu) -> void:
 		title.font = menu.ui_bold_font()
 		menu.set_label_size(title, menu.TEXT_PAGE_TITLE)
 		menu._icon(item.icon, Vector3(0, 0.09, 0.004), 0.12, menu.ACCENT, button.node)
+		if item.get("beta", false):
+			var badge: Label3D = menu._label(menu.I18n.t("Beta"), Vector3(.144,.158,.005), 16, button.node)
+			badge.font = menu.ui_bold_font()
+			badge.modulate = menu.ACCENT
 		var detail: Label3D = menu._label(menu.I18n.t(item.detail), Vector3(0, -0.10, 0.004), menu.TEXT_BODY, button.node)
 		detail.modulate = menu.MUTED.lerp(button.foreground, 0.32)
 		detail.width = 0.39 / detail.pixel_size

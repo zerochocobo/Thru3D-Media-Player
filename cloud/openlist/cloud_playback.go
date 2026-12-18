@@ -282,7 +282,18 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 	if !served && plain && hedgedPlayback(storage) {
 		err = proxyPlaybackBody(writer, c.Request, link, lease.file)
 	} else if !served {
-		err = common.Proxy(writer, c.Request, link, lease.file)
+		proxied, cause := link, &partCause{}
+		if parted && link.RangeReader == nil {
+			size := link.ContentLength
+			if size <= 0 {
+				size = lease.file.GetSize()
+			}
+			proxied = observedParts(link, c.Request.Header, size, cause)
+		}
+		err = common.Proxy(writer, c.Request, proxied, lease.file)
+		if last := cause.last(); last != nil && (err != nil || writer.failed != 0) && c.Request.Context().Err() == nil {
+			err = last // Why, instead of the cancellation or the error page it ended as.
+		}
 	}
 	if err == nil && writer.failed != 0 {
 		err = cloudnet.HttpStatusCodeError(writer.failed)
@@ -303,10 +314,9 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 			status = int(upstream)
 		}
 		reason, message := readDenial(err)
-		// A failed part surfaces only as a cancelled read, so its upstream status
-		// is unknown: drop the ticket and let the client's retry fetch a fresh one.
+		// Whatever refused a part, drop the ticket and let the client's retry fetch a fresh one.
 		// A seek that abandons the read is not a ticket failure.
-		// A connection the download node reset or never accepted (MWHJGPFA) fails the same way
+		// A connection the download node reset or never accepted fails the same way
 		// on the same ticket: the client's one retry asks the provider again, which may name another node.
 		if (parted || unreachedOrigin(err)) && c.Request.Context().Err() == nil || (status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusGone) && reason != "cdn_connections_limited" && reason != "cdn_rate_limited" {
 			lease.invalidate(c.Request.Header, selectedURL)

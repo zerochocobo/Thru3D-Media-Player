@@ -78,26 +78,26 @@ func check_png_backgrounds(main: Node, viewport: SubViewport) -> void:
 		check(buttons.size()==1 and buttons[0].enabled, "Screenshot settings expose an enabled background action %d" % index)
 		field_tap(main.photo_menu,main.photo_menu.SCENERY)
 		field_tap(main.scenery_menu,main.scenery_menu.CURRENT)
-		await settle(main.photo_background)
+		await settle(main.background)
 		main.scenery_menu.dismiss()
-		check(main.photo_background.error.is_empty() and main.photo_background.choice == "custom", "PNG photo background import succeeds %d" % index)
+		check(main.background.error.is_empty() and main.background.choice == "custom", "PNG photo background import succeeds %d" % index)
 		check(main.photo_active and main.player_menu == main.photo_menu and main.photo.panel.visible, "Photo background import retains the current image and controls %d" % index)
-		check(main.background.choice == "passthrough", "Photo import leaves the global background unchanged %d" % index)
-		var saved := str(main.photo_background.custom_path)
+		check(main.scenery.global_background_id() == main.scenery.library.bindings.global.id, "Photo import updates the shared selection %d" % index)
+		var saved := str(main.background.custom_path)
 		var header := preload("res://scripts/image_info.gd").read_header(saved)
 		check(header.width == header.height * 2, "Stored sky is one complete 2:1 eye %d" % index)
 		if item[1] or geometry == 1:
 			check(header.codec == "rgba", "Projected sky persists upload-ready pixels without PNG encoding %d" % index)
 		else:
 			check(FileAccess.get_sha256(saved) == FileAccess.get_sha256(source), "Mono sky keeps the original file bytes %d" % index)
-		var sky_image: Image = main.photo_background._custom.get_image()
+		var sky_image: Image = main.background._custom.get_image()
 		var color := sky_image.get_pixel(sky_image.get_width()/2,sky_image.get_height()/2)
 		check(color.is_equal_approx(Color.BLUE if item[3] else Color.RED), "Sky respects selected left eye and swap %d" % index)
 		var restored := Background.new()
-		restored.directory = main.photo_background.directory; restored.choice = "custom"
-		restored.set_library_asset(saved,main.photo_background.custom_title,main.photo_background.custom_orientation)
+		restored.directory = main.background.directory; restored.choice = "custom"
+		restored.set_library_asset(saved,main.background.custom_title,main.background.custom_orientation)
 		root.add_child(restored); await settle(restored)
-		check(restored.error.is_empty() and restored.ready_sky()!=null and restored._custom.get_size() == main.photo_background._custom.get_size(), "Stored sky reloads without cropping twice %d" % index)
+		check(restored.error.is_empty() and restored.ready_sky()!=null and restored._custom.get_size() == main.background._custom.get_size(), "Stored sky reloads without cropping twice %d" % index)
 		restored.free()
 		check(FileAccess.file_exists(source), "PNG source survives import %d" % index)
 	# Legacy consumer ownership remains safe; modal confirmation is covered by scenery integration.
@@ -236,12 +236,10 @@ func check_first_run_backgrounds() -> void:
 	while main.cinema_environment.loading and Time.get_ticks_msec() < deadline:
 		await create_timer(.01).timeout
 	check(main.cinema_environment.is_ready and main.cinema_environment.active, "Fresh launch loads and presents the bundled cinema")
-	check(main.photo_background.choice == main.photo_menu.SCENERIES[0], "Fresh photo background selects the first panorama independently")
-	await settle(main.photo_background)
 	main.photo_active = true
 	main._update_background()
-	check(not main.cinema_environment.active and main._active_background() == main.photo_background, "Entering photo mode hides the default cinema")
-	check(main.photo_background.ready_sky() != null and main.display.environment.background_mode == Environment.BG_SKY, "Photo mode displays a loaded panorama instead of a black background")
+	check(main.cinema_environment.active and main._active_background() == main.background, "Entering photo mode keeps the default cinema")
+	check(not main._cinema_video_locked(), "The photo is free to move in the cinema")
 	main.photo_active = false
 	main._update_background()
 	check(main.cinema_environment.active and main.background.choice == "cinema", "Leaving photo mode restores the default cinema")
@@ -269,7 +267,6 @@ func _run() -> void:
 	check(main.settings.get_value("alpha", "model") == "fast" and main.video.profile == main.video.AUTOMATIC_PROFILE, "Legacy quality model migrates to the unified playback configuration")
 	main.photo.history_enabled = false
 	main.background.directory = folder.path_join("backgrounds")
-	main.photo_background.directory = folder.path_join("photo-backgrounds")
 	check(main.background.choice == "dark" and main.display.environment.background_mode == Environment.BG_COLOR, "Saved dark background applies at startup")
 	check(main.display.environment.background_color == Color.BLACK, "Saved black background starts at opaque #000000")
 	main._on_setting_changed("background", "belfast")
@@ -448,8 +445,7 @@ func _run() -> void:
 	check(supported.applied_passthrough, "Passthrough stays active after closing video")
 	main.photo_active = true
 	main.photo.local_uri = "file://photo.jpg"
-	check(main.photo_background.choice != "passthrough", "Global passthrough does not overwrite photo scenery")
-	main.photo_background.select("passthrough")
+	check(main._active_background().choice=="passthrough","Photos share the passthrough setting")
 	for geometry in [0, 1, 2, 3]:
 		main.photo.geometry = geometry
 		main._update_background()
@@ -461,7 +457,7 @@ func _run() -> void:
 		check(transparent_frame.get_pixel(80,100).a == 0.0, "Rendered passthrough background has zero alpha")
 	supported._on_session_event("session_begun")
 	check(viewport.transparent_bg and supported.environment.background_color.a == 0.0, "Session resume preserves transparent background")
-	main.photo_background.select("dark")
+	main.background.select("dark")
 	check(not supported.applied_passthrough and not viewport.transparent_bg and supported.environment.background_color == Color.BLACK, "Leaving passthrough restores opaque black in photo mode")
 	await check_black_background(viewport, supported)
 	main.visible = true

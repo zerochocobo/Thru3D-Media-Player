@@ -657,10 +657,11 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         tabs.add(tab); window().tab = tab.id; layoutRevision++
         tab.session.open(engine)
         if (!proxyStartup.ready) proxyStartup.whenReady { dispatch { resumePendingPages() } }
-        engine.webExtensionController.ensureBuiltIn("resource://android/assets/web-browser/", EXTENSION_ID)
+        engine.webExtensionController.ensureBuiltIn(BrowserExperiment.assets(owner), EXTENSION_ID)
             .accept({ installed ->
                 if (!closed.get() && installed != null) {
                     extension = installed
+                    BrowserExperiment.bind(installed)
                     cookies.bind(installed)
                     extensionState = "ready"
                     tabs.forEach(::bindExtension)
@@ -687,7 +688,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                 tab.render.loadFailed(SystemClock.uptimeMillis())
             }
             !proxyStartup.ready || extensionState == "pending" -> tab.pendingUrl = url
-            else -> tab.session.loadUri(url)
+            else -> {
+                BrowserExperiment.navigation(tab.session, url)
+                tab.session.loadUri(url)
+            }
         }
     }
     private fun resumePendingPages() {
@@ -819,6 +823,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
 
             }
+                if (!newWindow) BrowserExperiment.navigation(session, request.uri)
                 // A same-document/hash request may never have onPageStop. Loading follows
                 // real progress callbacks; leaving the start page is immediate and sticky.
                                if (!newWindow && request.uri != "about:blank") { tab.startPage = false; publish()
@@ -977,6 +982,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
 
                 if (perm.permission != GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS) return null
                 val allowed = active && current() === tab && WebBrowserMediaPolicy.permitsKeys(tab.url, perm.uri, perm.thirdPartyOrigin)
+                BrowserExperiment.permission(tab.url, allowed)
                 return GeckoResult.fromValue(if (allowed) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
                     else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
 

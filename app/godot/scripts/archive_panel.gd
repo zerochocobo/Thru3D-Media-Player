@@ -34,6 +34,7 @@ var target := {}
 var entries: Array[Dictionary] = []
 var connected: Object
 var ready_data := {}
+var cover_generation := -1
 var warning := ""
 var _browsing := false
 var suspended := false
@@ -74,7 +75,7 @@ func manage() -> void:
 	book(); menu.refresh()
 
 func open(row: Dictionary, as_mobi := false) -> void:
-	if _browsing and str(target.get("uri", "")) == str(row.get("uri", "")):
+	if _browsing and str(target.get("uri", "")) == str(row.get("uri", "")) and not row.has("reading"):
 		resume()
 		var requested: Dictionary = preload("res://scripts/media_location.gd").clean(row.get("location", {}))
 		if requested.get("type") == "archive":
@@ -120,10 +121,14 @@ func submit() -> void:
 		if not password.is_empty() and book("add", password): password = ""; message = ""
 		menu.refresh(); return
 	if pdf:
+		var hint: Dictionary = target.get("source_file",{}).duplicate()
+		if not menu.image_picker_mode and not Pdf.komga(target.uri) and preload("res://scripts/reading_covers.gd").wanted(target.uri):
+			hint.reading_cover = true
+			cover_generation = menu.Thumbnails.generation
 		if mobi:
-			pending = menu.platform.mobi_open(str(target.uri), JSON.stringify(target.get("source_file", {})))
+			pending = menu.platform.mobi_open(str(target.uri), JSON.stringify(hint))
 		elif menu.PlatformMethods.supports(menu.platform, "pdf_open_at"):
-			pending = menu.platform.pdf_open_at(str(target.get("uri", "")), JSON.stringify(target.get("source_file", {})))
+			pending = menu.platform.pdf_open_at(str(target.get("uri", "")), JSON.stringify(hint))
 		else: pending = menu.platform.pdf_open(str(target.get("uri", "")))
 		_pdf_request = pending
 	else: pending = menu.platform.archive_open(str(target.get("uri", "")), str(target.get("title", "")), password, persist)
@@ -161,6 +166,7 @@ func tick() -> void:
 				menu.collections.selected_location = origin_location.duplicate(true)
 				opened = false; pdf = false; mobi = false
 				target.clear(); parent_context.clear()
+				menu.remember_playback_context(str(row.uri))
 				menu.dismiss()
 				menu.chosen.emit(str(row.uri), str(row.title))
 				return
@@ -186,18 +192,31 @@ func finish_open() -> void:
 	if pdf:
 		target.source_file = preload("res://scripts/media_location.gd").cloud_file(ready_data.get("source_file", target.get("source_file", {})), str(target.get("uri", "")))
 		if menu.collections.store: menu.collections.store.refresh_container_identity(str(target.get("uri", "")), target.source_file)
-	ready_data.clear()
+	ready_data = {"cover_jpg":ready_data.cover_jpg} if ready_data.has("cover_jpg") else {}
 	password = ""; passwords.clear(); opened = false; history = false
 	_browsing = true; suspended = false; browser_section = menu.section; directory = ""; remembered_filter = menu.media_filter
 	if menu.restore_directory_position:
 		var route: Dictionary = menu.browse_memory.lookup(route_scope(), network())
 		var saved := str(route.get("archive_directory", ""))
 		if directory_exists(saved): directory = saved
-	menu.file_actions.reset(); menu.collections.selection.clear(); menu.scroll = 0.0; menu.status = ""
+	menu.file_actions.reset(); menu.collections.selection.clear(); menu.status = ""
 	var requested := preload("res://scripts/media_location.gd").clean(target.get("location", {}))
 	if requested.get("type") == "archive":
 		if directory_exists(str(requested.path)): directory = str(requested.path)
 		else: directory = ""; menu.status = "Folder no longer exists"
+	# Only a reading card resumes directly. Explicit folder and page pickers still browse.
+	var reading: Dictionary = target.get("reading", {})
+	if not menu.image_picker_mode and reading.get("mode") in ["single","magazine"]:
+		for row in image_queue():
+			if (pdf and int(row.get("pdf_page",-1)) == int(reading.get("page",0))-1) or (not pdf and row.archive_path == reading.get("member","")):
+				_browsing = false
+				menu.remember_playback_context(str(target.uri))
+				menu._playback_context.anchor = parent_position.duplicate(true)
+				_transfer_page(row)
+				if pdf: menu.platform.pdf_close(session)
+				_reset_session()
+				return
+	menu.scroll = 0.0
 	menu._browse_activity()
 	menu._position_to_restore = menu.browse_memory.lookup(position_scope(), network()) if menu.restore_directory_position else {}
 	menu.refresh()
@@ -220,6 +239,8 @@ func _open_direct_pages() -> void:
 			at = 0 if metadata.get("completed",false) else remote - 1
 	at = clampi(at,0,entries.size() - 1)
 	var page_row: Dictionary = entries[at]
+	menu.remember_playback_context(str(target.uri))
+	menu._playback_context.anchor = parent_position.duplicate(true)
 	menu.collections.selected_location = origin_location.duplicate(true)
 	menu.collections.selected_entry = target.duplicate(true)
 	opened = false
@@ -292,6 +313,13 @@ func image_queue() -> Array[Dictionary]:
 	return images
 
 func history_entry() -> Dictionary:
+	var entry := _container_entry()
+	if ready_data.has("cover_jpg"):
+		entry.cover_jpg = ready_data.cover_jpg; entry.cover_generation = cover_generation
+	if target.get("reading") is Dictionary: entry.reading = target.reading.duplicate()
+	return entry
+
+func _container_entry() -> Dictionary:
 	if mobi:
 		return {"uri":str(target.uri), "title":str(target.title), "kind":"book", "persisted":target.get("persisted",false), "location":origin_location.duplicate(true)}
 	if Pdf.komga(str(target.get("uri",""))):
@@ -328,9 +356,12 @@ func choose(row: Dictionary) -> void:
 		menu.image_selected.emit(uri, title)
 		menu.selected_pdf.clear(); menu.platform.pdf_close(key)
 		return
+	save_position()
+	_transfer_page(row)
+
+func _transfer_page(row: Dictionary) -> void:
 	menu.collections.selected_location = origin_location.duplicate(true)
 	menu.collections.selected_entry = target.duplicate(true)
-	save_position()
 	menu.dismiss()
 	menu.chosen.emit(str(row.uri), str(row.title))
 
@@ -397,6 +428,9 @@ func close() -> void:
 	if was_browsing:
 		restore_parent()
 		menu._position_to_restore = parent_position.duplicate(true); menu.status = parent_status
+	_reset_session()
+
+func _reset_session() -> void:
 	_browsing = false; suspended = false; directory = ""; entries.clear(); session = ""; parent_context.clear()
 	opened = false; pending = 0; result = ""; password = ""; passwords.clear(); target.clear(); message = ""; warning = ""; ready_data.clear()
 	progress = -1.0; progress_label = null

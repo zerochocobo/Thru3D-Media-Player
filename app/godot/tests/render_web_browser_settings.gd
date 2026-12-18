@@ -29,7 +29,7 @@ func run() -> void:
 		I18n.use(language)
 		for expanded in [false,true]:
 			browser.pause_on_handoff=expanded
-			host.depth_settings=true; host.depth_expanded=expanded; host.refresh()
+			host.depth_settings=true; host.settings_tab=host.DEPTH_GROUP if expanded else host.GENERAL_TAB; host.refresh()
 			var title: String=I18n.t("Pause page while opening player")
 			var width: float=host.ui_font().get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x*0.001
 			# The row's label starts at -0.30 and its switch sits at 0.50.
@@ -37,9 +37,13 @@ func run() -> void:
 			browser.cinema_screen_default=expanded
 			if host.ui_font().get_string_size(I18n.t("Open pages on the big screen"),HORIZONTAL_ALIGNMENT_LEFT,-1,20).x*0.001>0.72: failures.append("Big screen label reaches its switch "+language)
 			await capture("settings-%s-%s"%[language,"expanded" if expanded else "collapsed"])
+		browser.set_keep_background(true)
+		host._activate(host.MATTE_TAB)
+		await capture("settings-%s-matte"%language)
+		browser.set_keep_background(false)
 		# The screen curve slider at 60 degrees.
 		browser.curve=60.0
-		host.depth_settings=true; host.depth_expanded=false; host.refresh()
+		host.depth_settings=true; host.settings_tab=host.GENERAL_TAB; host.refresh()
 		await capture("settings-%s-curve"%language)
 		browser.curve=0.0
 		# On the cinema screen the popup opens above the near bar.

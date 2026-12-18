@@ -19,7 +19,7 @@ var _window_count := 0
 var suppressed := 0
 
 static func enabled() -> bool:
-	return Privacy.mode == Privacy.ALL and not (Privacy.vault != null and Privacy.vault.protected)
+	return Privacy.mode == Privacy.ALL
 
 func clear() -> void:
 	recent.clear(); buttons_seen.clear(); sticks.clear(); _emitted.clear(); external_seen.clear(); _godot_axes.clear()

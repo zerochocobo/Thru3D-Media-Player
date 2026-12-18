@@ -75,6 +75,9 @@ var _llm_mismatches := 0
 var _context_count := 0
 var _batch_at := 0
 var _tokens := [0, 0]
+var _problem := {} # how the model's reply missed this batch: {"code", "count"}
+var _model_reply := "" # what the model wrote, for the log page only
+var _alone := {} # key -> true: lines the model missed in a batch, now asked on their own
 
 func _init(owner: Node3D, visual: bool = true) -> void:
 	photo = owner
@@ -130,6 +133,7 @@ func reset(clear_cache: bool = false) -> void:
 	if clear_cache:
 		cache.clear(); _cookies.clear(); _session.clear(); _expires = 0
 		if is_instance_valid(_transport): _transport.close_all()
+	_alone.clear()
 
 func _cancel_request() -> void:
 	if is_instance_valid(_request):
@@ -229,7 +233,7 @@ func tick(active: bool) -> void:
 	_sample("gate_wait_ms", Time.get_ticks_msec() - _wait_since); _wait_since = -1
 	current = _take_urgent()
 	state = "translating"
-	_llm_note = ""; _tokens = [0, 0]; _context_count = 0; _batch_at = Time.get_ticks_msec()
+	_llm_note = ""; _tokens = [0, 0]; _context_count = 0; _batch_at = Time.get_ticks_msec(); _problem = {}; _model_reply = ""
 	if not current.is_empty():
 		# Lines on screen now go to the viewer's model only while it has been answering quickly.
 		if _llm_ready() and Service.urgent_ok(): _count("urgent_llm"); _llm()
@@ -268,8 +272,10 @@ func _service_changed() -> void:
 	failed.clear(); _signature = ""; _overlay_dirty = true
 
 func _llm() -> void:
-	var film: Dictionary = Llm.film_context(current, entries, cache, film_before, film_after) if use == "film" else {}
-	var context: Array = [] if use == "film" else Llm.context_for(current, entries)
+	# A line the model missed in a batch goes alone, as plain text: no JSON for it to get wrong.
+	var alone := current.size() == 1 and _alone.has(current[0].key)
+	var film: Dictionary = Llm.film_context(current, entries, cache, film_before, film_after) if use == "film" and not alone else {}
+	var context: Array = [] if use == "film" or alone else Llm.context_for(current, entries)
 	_context_count = context.size() + (film.earlier.size() + film.later.size() if not film.is_empty() else 0)
 	_llm_single = current.size() == 1 and context.is_empty() and film.is_empty()
 	var url := Llm.endpoint(str(Service.config.base_url))
@@ -302,6 +308,9 @@ func _llm_reply(result: int, code: int, headers: PackedStringArray, body: Packed
 	# Still only thinking with room to spare: say so, not "refused" (the model never declined).
 	if thinking: parsed.reason = "thinking"
 	_tokens = [int(parsed.tokens_in), int(parsed.tokens_out)]
+	_model_reply = str(parsed.get("reply", "")); _problem = parsed.get("problem", {})
+	if parsed.reason == "format" and current.size() > 1 and not (parsed.partial as Dictionary).is_empty():
+		_llm_partial(parsed, name, elapsed); return
 	if parsed.reason != "":
 		_count("mismatch"); _count("failures", "llm_" + str(parsed.reason))
 		Service.count(name, current.size(), elapsed, str(parsed.reason), _tokens[0], _tokens[1], true)
@@ -318,13 +327,34 @@ func _llm_reply(result: int, code: int, headers: PackedStringArray, body: Packed
 	provider = str(Llm.PRESETS[Service.config.provider].label)
 	_finish(parsed.outputs, Service.engine(use))
 
+## Lines the model answered are kept; each one it missed is asked again on its own.
+func _llm_partial(parsed: Dictionary, name: String, elapsed: int) -> void:
+	var partial: Dictionary = parsed.partial
+	var answered := []; var outputs := []; var missed := []
+	for i in current.size():
+		if partial.has(i): answered.append(current[i]); outputs.append(partial[i])
+		else: missed.append(current[i])
+	_count("llm_partial")
+	# The request did translate: its time and lines count; the missed lines count when asked again.
+	Service.count(name, answered.size(), elapsed, "", _tokens[0], _tokens[1], true)
+	_llm_mismatches = 0
+	provider = str(Llm.PRESETS[Service.config.provider].label)
+	current = answered
+	_finish(outputs, Service.engine(use))
+	missed.reverse()
+	for entry: Dictionary in missed:
+		while _alone.size() >= 256: _alone.erase(_alone.keys()[0])
+		_alone[entry.key] = true; jobs.push_front([entry])
+	_status()
+
 func _record(result: String, outputs: Array = []) -> void:
 	var pairs := []
 	for i in current.size(): pairs.append({"source": str(current[i].text), "text": str(outputs[i]) if i < outputs.size() else ""})
 	var asked := not _llm_note.is_empty() or (result == "ok" and provider not in ["Bing", "Edge"])
 	Service.record({"use": use, "service": provider if result == "ok" else "", "chain": Service.label(use) if asked else "", "lines": current.size(),
 		"ms": Time.get_ticks_msec() - _batch_at, "tokens_in": _tokens[0], "tokens_out": _tokens[1],
-		"result": _llm_note if not _llm_note.is_empty() else result, "context": _context_count, "pairs": pairs})
+		"result": _llm_note if not _llm_note.is_empty() else ("partial" if result == "ok" and not _problem.is_empty() else result),
+		"problem": str(_problem.get("code", "")), "missing": int(_problem.get("count", 0)), "reply": _model_reply, "context": _context_count, "pairs": pairs})
 
 func _headers(form: bool = false) -> PackedStringArray:
 	var result := PackedStringArray(["User-Agent: " + UA])
@@ -520,6 +550,7 @@ func _finish(outputs: Array, engine: String = "") -> void:
 	_record("ok" if outputs.size() == current.size() else "failed", outputs)
 	for i in current.size():
 		var key: String = current[i].key
+		_alone.erase(key)
 		if outputs.size() == current.size():
 			while cache.size() >= cache_limit: cache.erase(cache.keys()[0])
 			cache[key] = {"text": outputs[i], "provider": provider, "engine": engine}

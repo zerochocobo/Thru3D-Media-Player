@@ -201,6 +201,12 @@ func _interpolation(video: Video, host: Host, origin: XROrigin3D) -> void:
 	video._show_depth_picture(origin, [])
 	check(host.between.size() == draws and host.enhanced.size() == plain + 1, "and nothing is drawn while it holds")
 	check(host.delays[-1][1] > 60.0, "The audio keeps its delay through the pause")
+	video._depth_view_drawn()
+	layers.display += layers.period
+	video._show_depth_picture(origin, [])
+	check(host.pushed.size() == kept_pairs + 1 and host.pushed[-1][4] == -1 and host.between.size() == draws,
+		"A paused rewarp replaces the retained copy, with no interpolation across the crop change")
+	kept_pairs = host.pushed.size()
 	# Too large a pair is left alone.
 	video._binding.ticket.warp_width = 7680; video._binding.ticket.warp_height = 2160
 	check(video.picture_interpolation_blocker() == "depth_size", "A 4K pair for each eye is past what the headset draws every refresh")
@@ -211,7 +217,7 @@ func _interpolation(video: Video, host: Host, origin: XROrigin3D) -> void:
 	video._show_depth_picture(origin, [])
 	check(host.enhanced[-1].texture == 80 + token and host.pushed.size() == kept_pairs, "Off: the pair is drawn the plain way and not kept")
 	video._stop_pair_interpolation()
-	check(host.released == 3 and host.delays[-1] == [5, 0.0], "The copies go and the audio comes back: %s" % [host.delays])
+	check(host.released == 4 and host.delays[-1] == [5, 0.0], "The copies go and the audio comes back: %s" % [host.delays])
 	# A GL that cannot do it.
 	video.picture_interpolation = true
 	host.refuse_pairs = true
@@ -265,6 +271,10 @@ func _run() -> void:
 	video._binding.ticket = _pair(2)
 	video._show_depth_picture(origin, [])
 	check(host.enhanced.size() == 3 and host.enhanced[-1].texture == 82, "Every new pair is drawn")
+	video._depth_view_drawn()
+	video._show_depth_picture(origin, [])
+	video._show_depth_picture(origin, [])
+	check(host.enhanced.size() == 4 and host.enhanced[-1].texture == 82, "Redraw the paused layer once after the same pair is rewarped")
 
 	video.picture_upscale = Video.Upscale.MAXIMUM
 	video._binding.ticket = _pair(3)

@@ -141,6 +141,24 @@ func due(now: int, playing: bool, pts: int, layer: bool) -> bool:
 	_last_pts = pts
 	return true
 
+static func sample_size(stereo: bool, top_bottom: bool) -> Vector2i:
+	if not stereo: return SAMPLE
+	return SAMPLE * (Vector2i(1, 2) if top_bottom else Vector2i(2, 1))
+
+## A single readback keeps both eyes on the same frame. The closest picture
+## or subtitle in either eye limits the common crop, regardless of eye order.
+static func measure_frame(image: Image, stereo: bool, top_bottom: bool) -> Dictionary:
+	if not stereo: return measure(image)
+	var size := sample_size(true, top_bottom)
+	if image == null or image.get_size() != size: return {}
+	var first := measure(image.get_region(Rect2i(Vector2i.ZERO, SAMPLE)))
+	var second := measure(image.get_region(Rect2i(size - SAMPLE, SAMPLE)))
+	for field in first:
+		var a: Vector4 = first[field]
+		var b: Vector4 = second[field]
+		first[field] = a.min(b)
+	return first
+
 ## Worker only. The caller supplies the full untrimmed, single-eye RGBA
 ## thumbnail. Check both ends independently. Dark scenes and one-sided
 ## shadows cannot establish a crop. Keep isolated detail for the guard.

@@ -156,7 +156,7 @@ class PlaybackFailureTest {
     @Test fun primaryHttpOpenStatusSurvivesTheFramePipelineReport() {
         val status = JSONObject().put("mpv_code", -13).put("failure_reason", "unknown")
             .put("failure_stage", "opening").put("error", "MPV playback: loading failed")
-        for ((httpStatus, reason) in listOf(503 to "http_error", 403 to "access_denied", 404 to "not_found")) {
+        for ((httpStatus, reason) in listOf(503 to "server_busy", 500 to "http_error", 403 to "access_denied", 404 to "not_found")) {
             val native = PlaybackFailure.native(status.put("http_status", httpStatus))
             val report = PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(native), "output")
             assertEquals(reason, report.getString("reason"))
@@ -167,6 +167,17 @@ class PlaybackFailureTest {
         }
         assertEquals(0, PlaybackFailure.native(status.put("http_status", 200)).httpStatus)
         assertEquals(0, PlaybackFailure.native(status.put("http_status", 503).put("mpv_code", -17)).httpStatus)
+    }
+
+    /** a user's own server saying 503 is busy or not ready; a cloud drive's 503 stays a plain error. */
+    @Test fun onlyTheUsersOwnServerIsReportedBusy() {
+        assertEquals("server_busy", PlaybackFailure.http(503).reason)
+        assertEquals("server_busy", PlaybackFailure.from(MediaServerFailure("Server error", httpStatus = 503)).reason)
+        assertEquals("http_error", PlaybackFailure.from(MediaServerFailure("Server error", httpStatus = 500)).reason)
+        assertEquals("http_error", PlaybackFailure.cloudHttp(503).reason)
+        assertEquals(503, PlaybackFailure.cloudHttp(503).httpStatus)
+        assertEquals("http_error", PlaybackFailure.from(CloudFailure(httpStatus = 503)).reason)
+        assertEquals("access_denied", PlaybackFailure.cloudHttp(403).reason)
     }
 
     @Test fun proxyFailureAddsUpstreamCauseAndRetainsNativeFailure() {
@@ -193,7 +204,7 @@ class PlaybackFailureTest {
             val native = PlaybackFailureException(PlaybackFailure.native(JSONObject().put("mpv_code", -13)
                 .put("http_status", proxyStatus).put("error", "MPV playback: loading failed")))
             val upstream = PlaybackFailure.report("pipeline", native, "output", PlaybackFailure.http(503))
-            assertEquals("http_error", upstream.getString("reason"))
+            assertEquals("server_busy", upstream.getString("reason"))
             assertEquals(503, upstream.getInt("http_status"))
             assertEquals(-13, upstream.getInt("mpv_code"))
             assertEquals("MPV playback: loading failed", upstream.getString("native_detail"))

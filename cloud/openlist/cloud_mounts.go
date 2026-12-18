@@ -241,7 +241,7 @@ func RequestDiagnostics() string {
 }
 func driverLabel(s string) string {
 	switch s {
-	case "115 Open", "BaiduNetdisk", "AliyundriveOpen", "QuarkOpen", "123 Open", "Onedrive", "WebDav", "ThunderPlayer", "GuangyaPlayer", "PikPakPlayer", "BitQiuPlayer", "Mobile139Player":
+	case "115 Open", "115 Client", "BaiduNetdisk", "AliyundriveOpen", "QuarkOpen", "123 Open", "Onedrive", "WebDav", "ThunderPlayer", "GuangyaPlayer", "PikPakPlayer", "BitQiuPlayer", "Mobile139Player":
 		return strings.ReplaceAll(s, " ", "_")
 	}
 	return "other"
@@ -251,7 +251,7 @@ func operationLabel(route string) string {
 	switch s {
 	case "/upload-local":
 		return "upload"
-	case "/list", "/directory", "/list115", "/stat115", "/archive-stream", "/search", "/searchresolve", "/companions115", "/matches115", "/exists115", "/remove115", "/rename115", "/create", "/delete", "/update", "/account", "/accounts", "/comic":
+	case "/list", "/directory", "/list115", "/hidden115", "/stat115", "/archive-stream", "/search", "/searchresolve", "/companions115", "/matches115", "/exists115", "/remove115", "/rename115", "/create", "/delete", "/update", "/account", "/accounts", "/comic":
 		return s[1:]
 	}
 	return "other"

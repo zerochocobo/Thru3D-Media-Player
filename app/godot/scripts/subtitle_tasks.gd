@@ -85,7 +85,7 @@ func tick() -> void:
 		"playing": str(details.get("paused", "yes")) == "no", "buffering": str(details.get("paused_for_cache", "no")) == "yes",
 		"listening": video.listening.active(), "backend": video.listening.backend(), "language": video.listening.source, "track": track,
 		"playlist": int(video.disc.playing), "position": video.listening.playback_position(float(details.get("position_seconds", 0))),
-		"lead": video.listening.lead, "protected_locked": Privacy.vault != null and Privacy.vault.protected and Privacy.vault.locked})
+		"lead": video.listening.lead})
 	var next: Variant = JSON.parse_string(video.platform.subtitle_tasks_status())
 	if next is Dictionary: report = next
 	_translate()
@@ -178,7 +178,7 @@ static func caption(job: Dictionary) -> String:
 	var state := str(job.get("state", "queued"))
 	var reason := str(job.get("reason", ""))
 	var label: String = {"queued": "Queued", "listening": "Transcribing", "translating": "Translating", "paused": "Paused", "complete": "Complete", "cancelled": "Cancelled", "error": "Retry required"}.get(state, "Queued")
-	if reason in ["playback_priority", "resources", "privacy_locked", "paused"]: label = "Waiting for playback" if reason == "playback_priority" else ("Waiting for resources" if reason == "resources" else "Paused")
+	if reason in ["playback_priority", "resources", "paused"]: label = "Waiting for playback" if reason == "playback_priority" else ("Waiting for resources" if reason == "resources" else "Paused")
 	if state == "error": label = {"source_unavailable": "Unable to read audio from the source", "source_incomplete": "Audio ended unexpectedly", "source_changed": "Source changed; add the task again", "model_missing": "Download speech model", "model_changed": "Speech model changed; add the task again", "cache_write_error": "Unable to save subtitle cache", "cache_full": "Subtitle cache is full", "translation_error": "Translation failed; retry"}.get(reason, label)
 	var result := I18n.t(label)
 	if state == "listening" and reason.is_empty():

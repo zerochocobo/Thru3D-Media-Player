@@ -323,7 +323,8 @@ func finish(item: MeshInstance3D, materials: Dictionary) -> int:
 		var arrays := source.surface_get_arrays(s)
 		if not held:
 			turned += face_seat(item, arrays, eyes)
-			if skin.get("landscape", false) and source.surface_get_material(s).resource_name != "sheen":
+			# The deck retains its normals and second UV set for the baked cone of light.
+			if skin.get("landscape", false) and source.surface_get_material(s).resource_name != "sheen" and arrays[Mesh.ARRAY_TEX_UV2] == null:
 				arrays = visible_from_seat(item, arrays)
 		if pivot != item.position:
 			arrays[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY,item.position-pivot) * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)

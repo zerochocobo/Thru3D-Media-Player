@@ -106,6 +106,7 @@ internal object Books {
 }
 
 internal class EpubBook(file: File) : Book {
+    val coverPath: String?
     private val zip = ZipFile(file)
     private val folded = HashMap<String, String>()
     override var title = ""; private set
@@ -122,11 +123,13 @@ internal class EpubBook(file: File) : Book {
             val items = LinkedHashMap<String, Array<String>>() // id -> path, media type, properties
             val spine = ArrayList<String>()
             var tocId = ""
+            var coverId = ""
             var field = ""
             BookMarkup.scan(text(root) ?: error("BOOK_UNAVAILABLE"), { tag ->
                 field = if (tag.closing || tag.empty) "" else tag.name
                 if (tag.closing) return@scan
                 when (tag.name) {
+                    "meta" -> if (tag.attributes["name"].equals("cover", true)) coverId = tag.attributes["content"].orEmpty()
                     "item" -> tag.attributes["id"]?.let { id ->
                         items[id] = arrayOf(Books.join(root, tag.attributes["href"] ?: ""), tag.attributes["media-type"] ?: "", tag.attributes["properties"] ?: "") }
                     "itemref" -> if (!tag.attributes["linear"].equals("no", true)) tag.attributes["idref"]?.let(spine::add)
@@ -138,6 +141,7 @@ internal class EpubBook(file: File) : Book {
                 if (field == "title" && title.isEmpty()) title = clean
                 if (field == "language" && language.isEmpty()) language = clean
             })
+            coverPath = (items.values.firstOrNull { "cover-image" in it[2].split(' ') } ?: items[coverId])?.get(0)
             val documents = spine.mapNotNull { items[it] }.filter {
                 it[1].contains("html", true) || it[0].substringAfterLast('.').lowercase() in setOf("xhtml", "html", "htm", "xml") }
             require(documents.isNotEmpty()) { "BOOK_UNAVAILABLE" }

@@ -14,4 +14,4 @@ Host checks cover search-only ancestors, UTF-8, files/directories, symlink escap
 
 ## Copy to a network destination
 
-Select local files, choose **Copy** and select an SMB share or a connected account on 115 Open, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive, OneDrive or WebDAV. Choose an existing folder or create one at the destination. The destination account must allow writes. The local originals stay in place.
+Select local files, choose **Copy** and select an SMB share or a connected account on 115 Open, 115 Client, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive, OneDrive or WebDAV. Choose an existing folder or create one at the destination. The destination account must allow writes. The local originals stay in place.

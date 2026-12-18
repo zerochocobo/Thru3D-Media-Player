@@ -12,6 +12,8 @@ uniform float decode_gamma = 1.0; // QiyuController.DISPLAY_GAMMA
 // Browser 3D: a side-by-side pair, left eye on the left; matte keeps the producer's alpha.
 uniform bool stereo = false;
 uniform bool matte = false;
+// The default preserves the browser's original alpha.
+uniform vec2 matte_range = vec2(0.0, 1.0);
 
 const int MAX_TAPS = 4;
 
@@ -37,5 +39,6 @@ void fragment() {
 	vec3 color = sum.rgb;
 	if (decode_srgb) { color = pow(max(color, vec3(0.0)), vec3(decode_gamma)); color = mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(0.04045, color)); }
 	ALBEDO = color;
-	ALPHA = (matte ? sum.a : 1.0) * screen_coverage(UV);
+	float opacity = clamp((sum.a - matte_range.x) / max(matte_range.y - matte_range.x, 0.001), 0.0, 1.0);
+	ALPHA = (matte ? opacity : 1.0) * screen_coverage(UV);
 }

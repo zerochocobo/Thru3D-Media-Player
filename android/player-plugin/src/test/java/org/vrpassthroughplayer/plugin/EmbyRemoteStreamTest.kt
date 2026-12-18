@@ -162,7 +162,7 @@ class EmbyRemoteStreamTest {
     }
 
     @Test fun storageHostTheServerRedirectsToThatNeverAnswersIsNamedByKindAndCause() {
-        // ZEZVZYXJ: the server answers, its redirect points at a host nothing answers on.
+        // the server answers, its redirect points at a host nothing answers on.
         val closedPort = java.net.ServerSocket(0).use { it.localPort }
         Fixture { request, _, _ ->
             val target = URI(request.split(' ')[1])
@@ -358,7 +358,7 @@ class EmbyRemoteStreamTest {
         }
     }
 
-    /** UN9QYBG2: the remote address itself answered 502 twice and the server was never asked. */
+    /** the remote address itself answered 502 twice and the server was never asked. */
     @Test fun remoteAddressBehindAFailingGatewayPlaysThroughItsServer() {
         val bytes = ByteArray(4096) { (it % 251).toByte() }
         for (gateway in listOf(502, 503, 504)) for (status in listOf(206, 500)) {
@@ -430,7 +430,7 @@ class EmbyRemoteStreamTest {
         }
     }
 
-    /** WGSAJFBQ: PlaybackInfo outlived the read timeout twice while browsing answered; the report named no cause. */
+    /** PlaybackInfo outlived the read timeout twice while browsing answered; the report named no cause. */
     @Test fun playbackInfoTheServerWasSlowToAnswerIsAskedOnceMore() {
         val source = JSONObject().put("Id", "source").put("Protocol", "File").put("Path", "/films/film.mkv").put("Container", "mkv")
         for (slow in listOf(1, 9)) {

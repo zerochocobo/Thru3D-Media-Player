@@ -77,6 +77,7 @@ class BookSourceTest {
             put("META-INF/container.xml", """<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>""")
             put("OEBPS/content.opf", """<package><metadata><dc:title>样书</dc:title><dc:language>zh-CN</dc:language></metadata>
                 <manifest><item id="b" href="Text/b.xhtml" media-type="application/xhtml+xml"/>
+                <item id="jacket" href="Images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>
                 <item id="a" href="Text/a.xhtml" media-type="application/xhtml+xml"/>
                 <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>
                 <spine toc="ncx"><itemref idref="a"/><itemref idref="b"/></spine></package>""")
@@ -87,6 +88,7 @@ class BookSourceTest {
         }
         Books.open(file, "x.epub").use { book ->
             assertEquals("样书", book.title); assertEquals("zh-CN", book.language)
+            assertEquals("OEBPS/Images/cover.jpg",(book as EpubBook).coverPath)
             assertEquals(listOf("序", "正文"), book.chapters.map { it.title })
             assertEquals(listOf("甲"), texts(book.chapters[0].flow).map { it.text })
             assertEquals(listOf(0 to 0, 1 to 1), book.contents.map { it.depth to it.chapter })

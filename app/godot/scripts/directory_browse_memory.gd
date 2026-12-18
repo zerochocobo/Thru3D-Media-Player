@@ -20,16 +20,11 @@ func load_file(value: String) -> void:
 				persisted[key] = entries[key]
 	_trim(persisted)
 
-func locked() -> bool:
-	return Privacy.vault != null and Privacy.vault.protected and Privacy.vault.locked
-
 func disk_allowed(network: bool) -> bool:
-	# Directory records have no encrypted-vault schema yet. Protected sessions stay in memory.
-	return not (Privacy.vault != null and Privacy.vault.protected) and \
-		(Privacy.mode == Privacy.ALL or (Privacy.mode == Privacy.LOCAL and not network))
+	return Privacy.mode == Privacy.ALL or (Privacy.mode == Privacy.LOCAL and not network)
 
 func lookup(scope: String, network: bool) -> Dictionary:
-	if scope.is_empty() or locked(): return {}
+	if scope.is_empty(): return {}
 	var key := scope.sha256_text()
 	if session.has(key): return session[key].value.duplicate(true)
 	if disk_allowed(network) and persisted.has(key) and persisted[key].get("network", true) == network:
@@ -38,7 +33,7 @@ func lookup(scope: String, network: bool) -> Dictionary:
 	return {}
 
 func remember(scope: String, network: bool, value: Dictionary, ticket: int) -> void:
-	if scope.is_empty() or value.is_empty() or ticket != revision or locked(): return
+	if scope.is_empty() or value.is_empty() or ticket != revision: return
 	var key := scope.sha256_text()
 	var entry := {"network": network, "value": _clean(value), "updated": Time.get_unix_time_from_system()}
 	session.erase(key); session[key] = entry.duplicate(true); _trim(session)

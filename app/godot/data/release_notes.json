@@ -2,6 +2,258 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.3",
+      "date": "2026-12-18",
+      "title": {
+        "zh": "电脑串流、AI 透视与播放改善",
+        "zh_Hant": "電腦串流、AI 透視與播放改善",
+        "en": "PC streaming, AI passthrough, and playback improvements",
+        "ja": "PCストリーミング・AI透過・再生の改善"
+      },
+      "items": [
+        {
+          "id": "pc-streaming",
+          "text": {
+            "zh": "工具箱新增「连接电脑」测试版，局域网发现配对 Sunshine 等 Moonlight 兼容主机，最高可选 4K，支持键鼠、手势、眼动、游戏手柄转发、选区、大屏、曲面、2D 转 3D、AI 透视、串流统计和 2D 合成层清晰显示。",
+            "zh_Hant": "工具箱新增「連接電腦」測試版，區域網路探索配對 Sunshine 等 Moonlight 相容主機，最高可選 4K，支援鍵鼠、手勢、眼動、遊戲控制器轉發、選區、大螢幕、曲面、2D 轉 3D、AI 透視、串流統計和 2D 合成層清晰顯示。",
+            "en": "The toolbox adds Connect to PC (beta), with LAN discovery, pairing and selectable streaming up to 4K from Sunshine or other Moonlight-compatible hosts. Supports mouse and keyboard, hand and eye input, gamepad forwarding, region selection, big screens, curved screens, 2D-to-3D, AI passthrough, streaming statistics, and a clearer composition-layer display for compatible 2D sessions.",
+            "ja": "ツールボックスに「PC接続」（ベータ版）を追加しました。SunshineなどのMoonlight互換ホストをLAN内で検出・ペアリングし、最大4Kまで選択できます。キーボードとマウス、ハンド・アイトラッキング、ゲームパッド転送、範囲選択、大画面、曲面、2Dから3Dへの変換、AI透過、ストリーミング統計、対応する2D表示でのコンポジションレイヤー高精細表示に対応します。"
+          }
+        },
+        {
+          "id": "115-client-hidden-mode",
+          "text": {
+            "zh": "新增 115 客户端登录，密钥解锁隐藏文件至手动隐藏或退出。隐藏影片不记历史，普通影片照常，支持本地复制到网盘。",
+            "zh_Hant": "新增 115 用戶端登入，金鑰解鎖隱藏檔案至手動隱藏或結束。隱藏影片不記錄歷史，普通影片照常，支援本機複製到網盤。",
+            "en": "115 adds Client sign-in. A security key unlocks hidden files until you hide them again or exit the app. Hidden videos stay out of history, regular videos follow normal history settings, and local files can be copied to the drive while unlocked.",
+            "ja": "115にクライアントログインを追加しました。セキュリティキーで隠しファイルを解除でき、再度非表示にするかアプリを終了するまで有効です。非表示動画は履歴に残らず、通常動画は従来の履歴設定に従います。解除中もローカルファイルをクラウドにコピーできます。"
+          }
+        },
+        {
+          "id": "stereo-video-black-bar-removal",
+          "text": {
+            "zh": "去黑边支持 2D 转 3D、原生左右／上下立体影片，双眼同步裁切。",
+            "zh_Hant": "去黑邊支援 2D 轉 3D、原生左右／上下立體影片，雙眼同步裁切。",
+            "en": "Black bar removal now supports 2D-to-3D and native side-by-side or top-bottom videos, with coordinated automatic or manual four-edge cropping for both eyes.",
+            "ja": "黒帯除去が2Dから3Dへの変換と左右・上下方式のネイティブ立体動画に対応し、両目で連動した自動・手動の四辺切り抜きを利用できます。"
+          }
+        },
+        {
+          "id": "radial-screen-lighting",
+          "text": {
+            "zh": "新增「放射拉伸」氛围光，视频、网页、电脑独立设置光效与屏幕外观。",
+            "zh_Hant": "新增「放射拉伸」氛圍光，影片、網頁、電腦獨立設定光效與螢幕外觀。",
+            "en": "Ambient lighting adds Radial stretch, extending the picture outward. Videos, web pages, and PC streams can have independent ambient lighting and screen appearance settings.",
+            "ja": "環境光に「放射状に拡張」を追加し、映像を外側へ伸ばします。動画、Webページ、PCストリームの環境光と画面の外観を個別に設定できます。"
+          }
+        },
+        {
+          "id": "shared-photo-video-scenes",
+          "text": {
+            "zh": "图片、视频共享场景及全景背景，支持影院换座、照片墙和记忆空间。",
+            "zh_Hant": "圖片、影片共享場景及全景背景，支援電影院換座、照片牆和記憶空間。",
+            "en": "Photos and videos share scenes and panoramic backgrounds. View photos in any scene, change cinema seats, and use Photo Wall and Memory Space.",
+            "ja": "写真と動画でシーンと全天球背景を共用します。すべてのシーンで写真を閲覧でき、シアターでの座席変更、フォトウォール、メモリースペースに対応します。"
+          }
+        },
+        {
+          "id": "komga-favorites-random",
+          "text": {
+            "zh": "Komga 新增系列、单本收藏及可选同步、随机选书。",
+            "zh_Hant": "Komga 新增系列、單本收藏及可選同步、隨機選書。",
+            "en": "Komga adds series and book favorites, optional account sync, and random picks within the current filter.",
+            "ja": "Komgaにシリーズと単独書籍のお気に入り、アカウント単位の任意同期、現在の絞り込み条件に沿ったランダム選書を追加しました。"
+          }
+        },
+        {
+          "id": "reading-model-history",
+          "text": {
+            "zh": "最近播放新增 3D 模型记录和预览、书籍漫画封面、进度及续读。",
+            "zh_Hant": "最近播放新增 3D 模型記錄和預覽、書籍漫畫封面、進度及續讀。",
+            "en": "Recent playback adds 3D model viewing history and previews, along with covers, reading progress, and resume reading for books and comics.",
+            "ja": "最近の再生履歴に3Dモデルの閲覧記録とプレビュー、書籍とコミックの表紙、読書進捗、続きから読む機能を追加しました。"
+          }
+        },
+        {
+          "id": "browser-spatial-player-handoff",
+          "text": {
+            "zh": "新增部分网页 VR 播放器识别与嗅探接管，返回保留进度。",
+            "zh_Hant": "新增部分網頁 VR 播放器識別與嗅探接管，返回保留進度。",
+            "en": "The browser recognizes more web VR players. With network sniffing enabled, supported videos can automatically open in the built-in player and return to the page with progress preserved.",
+            "ja": "ブラウザーで一部のWeb VRプレーヤーを新たに認識できるようになりました。ネットワーク検出が有効な場合は内蔵プレーヤーで自動再生し、終了時に再生位置を保持します。"
+          }
+        },
+        {
+          "id": "quest-featured-netflix",
+          "scope": [
+            "quest"
+          ],
+          "text": {
+            "zh": "兼容 Quest 从精选 Netflix 打开 Meta Quest Browser（无 2D 转 3D）。",
+            "zh_Hant": "相容 Quest 從精選 Netflix 開啟 Meta Quest Browser（無 2D 轉 3D）。",
+            "en": "On compatible Quest headsets, the featured Netflix shortcut opens Meta Quest Browser for viewing. 2D-to-3D is unavailable in that window.",
+            "ja": "対応するQuestヘッドセットでは、おすすめサイトのNetflixからMeta Quest Browserを起動して視聴できます（2Dから3Dへの変換は利用できません）。"
+          }
+        },
+        {
+          "id": "beach-aerial-fireworks",
+          "text": {
+            "zh": "私人沙滩新增多款手持升空烟花及对应音效。",
+            "zh_Hant": "私人沙灘新增多款手持升空煙火及對應音效。",
+            "en": "The private beach adds handheld aerial fireworks with distinct visuals and sounds.",
+            "ja": "プライベートビーチに演出と音が異なる手持ち打ち上げ花火を追加しました。"
+          }
+        },
+        {
+          "id": "matte-lite-multi-person",
+          "text": {
+            "zh": "升级自研自训练轻量 AI 人像抠图模型，改善舞台、舞蹈、综艺等多人场景，减少人物和四肢漏抠。",
+            "zh_Hant": "升級自研自訓練輕量 AI 人像去背模型，改善舞台、舞蹈、綜藝等多人場景，減少人物與四肢遺漏。",
+            "en": "Upgraded our in-house developed and trained lightweight AI person segmentation model to reduce missed people and limbs in group scenes such as stage performances, dancing, and variety shows.",
+            "ja": "自社開発・学習の軽量AI人物切り抜きモデルを更新しました。ステージ、ダンス、バラエティ番組など複数人のシーンで人物や手足の切り抜き漏れを減らします。"
+          }
+        },
+        {
+          "id": "shared-person-passthrough-background",
+          "text": {
+            "zh": "AI「透视时保留背景」设置由电脑、网页和播放器共用。",
+            "zh_Hant": "AI「透視時保留背景」設定由電腦、網頁和播放器共用。",
+            "en": "AI passthrough in PC streams, web pages, and video playback shares the Keep background setting, allowing you to see the real room or retain the current scene.",
+            "ja": "PCストリーム、Webページ、動画プレーヤーのAI透過は背景を保持する設定を共用し、実際の部屋を表示するか現在のシーンを残すか選べます。"
+          }
+        },
+        {
+          "id": "deep-sea-scene-details",
+          "text": {
+            "zh": "改善深海观景舱水光、珊瑚、陈设、甲板及鲸鱼。",
+            "zh_Hant": "改善深海觀景艙水光、珊瑚、陳設、甲板及鯨魚。",
+            "en": "Improved the underwater observation cabin with animated water caustics, coral, deck, nautical furnishings, and quiet whale patrols during movies.",
+            "ja": "深海展望室の動く水面光、サンゴ、デッキや航海家具を改善し、映画の再生中もクジラが静かに巡回します。"
+          }
+        },
+        {
+          "id": "keep-partial-model-translations",
+          "text": {
+            "zh": "改善大模型整片字幕，保留成功译文，漏译行单独重试，可查看失败原因和原始回复。",
+            "zh_Hant": "改善大模型整片字幕，保留成功譯文，漏譯行個別重試，可查看失敗原因和原始回覆。",
+            "en": "Improved whole-film subtitle translation using language models. Successful lines are kept, missing lines are retried individually, and you can inspect failure reasons and original model responses.",
+            "ja": "言語モデルによる動画全体の字幕翻訳を改善しました。成功した行を保持し、未翻訳の行を個別に再試行します。失敗理由やモデルの元の応答も確認できます。"
+          }
+        },
+        {
+          "id": "bluetooth-mouse-wheel",
+          "text": {
+            "zh": "蓝牙鼠标滚轮默认调画面大小，文件列表或网格中滚动浏览。",
+            "zh_Hant": "藍牙滑鼠滾輪預設調整畫面大小，檔案清單或網格中捲動瀏覽。",
+            "en": "The Bluetooth mouse wheel adjusts screen size by default and scrolls file lists or grids while browsing.",
+            "ja": "Bluetoothマウスのホイールで画面サイズを調整でき、ファイル一覧やグリッドの表示中はスクロール操作になります。"
+          }
+        },
+        {
+          "id": "cinema-tilt-release",
+          "text": {
+            "zh": "影院视角倾斜松开滑杆后应用，减少眩晕。",
+            "zh_Hant": "電影院視角傾斜放開滑桿後套用，減少暈眩。",
+            "en": "Cinema view tilt is applied on slider release to reduce motion discomfort.",
+            "ja": "シアターの視点傾斜はスライダーを離してから反映し、連続した回転による負担を抑えます。"
+          }
+        },
+        {
+          "id": "bluray-incomplete-image-recovery",
+          "text": {
+            "zh": "蓝光 ISO 导航缺失或为空时尝试播主片及恢复 MVC 立体。",
+            "zh_Hant": "藍光 ISO 導覽缺失或為空時嘗試播放主片及恢復 MVC 立體。",
+            "en": "Improved Blu-ray ISO compatibility. If navigation data is missing or blank, the player attempts to open the main movie and recover MVC stereo playback.",
+            "ja": "Blu-ray ISOの互換性を改善しました。ナビゲーション情報が欠落しているか空の場合は、メイン映像の直接再生とMVC立体再生の復元を試みます。"
+          }
+        },
+        {
+          "id": "server-cloud-startup-compatibility",
+          "text": {
+            "zh": "改善 Emby、极空间特殊 ID、无跳读、分段异常兼容性及 115 超时、PikPak、夸克错误提示。",
+            "zh_Hant": "改善 Emby、極空間特殊 ID、不支援隨機讀取、分段異常相容性及 115 逾時、PikPak、夸克錯誤提示。",
+            "en": "Improved media server folder and video loading, including unusual Emby item IDs, servers without byte-range support, and failures to retrieve additional parts. Improved 115 startup timeouts and PikPak and Quark download errors.",
+            "ja": "EmbyやZspaceなどのメディアサーバーのフォルダーと動画の読み込みを改善しました。特殊な項目ID、範囲指定非対応サーバー、追加パート情報の取得失敗に対応します。115の再生開始タイムアウトとPikPak・Quarkのダウンロードエラー表示も改善しました。"
+          }
+        },
+        {
+          "id": "http-server-busy-retry",
+          "text": {
+            "zh": "DLNA 服务器繁忙（503）时自动重试并提示。",
+            "zh_Hant": "DLNA 伺服器忙碌（503）時自動重試並提示。",
+            "en": "DLNA and other directly accessed HTTP videos retry automatically when the server is busy (503), with a clearer message if the retry fails.",
+            "ja": "DLNAなどのHTTP経由の動画再生でサーバーが混雑している場合（503）は自動で再試行し、失敗時は明確な案内を表示します。"
+          }
+        },
+        {
+          "id": "pico-featured-netflix",
+          "scope": [
+            "pico"
+          ],
+          "text": {
+            "zh": "PICO 国际版精选 Netflix 提示 DRM 限制。",
+            "zh_Hant": "PICO 國際版精選 Netflix 提示 DRM 限制。",
+            "en": "The featured Netflix shortcut on international PICO builds explains the DRM playback limitation.",
+            "ja": "PICO国際版ではおすすめサイトのNetflixにDRMによる再生制限を表示します。"
+          }
+        },
+        {
+          "id": "android-decoder-end-of-stream",
+          "text": {
+            "zh": "修复极短影片及片尾切换模式时画面卡住或超时。",
+            "zh_Hant": "修正極短影片及片尾切換模式時畫面卡住或逾時。",
+            "en": "Fixed playback output stalling or timing out when opening very short videos or switching display modes near the end of a video.",
+            "ja": "非常に短い動画を開く際や動画の終盤で表示モードを変更する際に、映像が止まったりタイムアウトしたりする問題を修正しました。"
+          }
+        },
+        {
+          "id": "favorites-pin-boundary",
+          "text": {
+            "zh": "修复收藏密码拦截播放，密码仅保护收藏夹。",
+            "zh_Hant": "修正收藏密碼攔截播放，密碼僅保護收藏夾。",
+            "en": "Fixed the favorites password interfering with normal playback. The password protects the favorites collection.",
+            "ja": "お気に入りのパスワードが通常の再生に影響する問題を修正しました。パスワードはお気に入りを保護します。"
+          }
+        },
+        {
+          "id": "comic-source-return",
+          "text": {
+            "zh": "修复 Komga 返回位置，续读恢复页码、布局、方向。",
+            "zh_Hant": "修正 Komga 返回位置，續讀恢復頁碼、版面、方向。",
+            "en": "Fixed returning to the wrong location after closing Komga comics. Resume reading restores the saved page, single-page or spread layout, and reading direction.",
+            "ja": "Komgaのコミック終了時に戻る場所がずれる問題を修正しました。続きから読む際は保存したページ、単ページ・見開きのレイアウト、読書方向を復元します。"
+          }
+        },
+        {
+          "id": "immersive-photo-grip",
+          "text": {
+            "zh": "修复沉浸图片扳机误转向，改用握持键或捏合。",
+            "zh_Hant": "修正沉浸圖片扳機誤轉向，改用握持鍵或捏合。",
+            "en": "Fixed controller triggers unintentionally rotating immersive photos. Use the grip button or a hand pinch to turn the view.",
+            "ja": "没入型写真でコントローラーのトリガーが意図せず視点を回転させる問題を修正しました。グリップボタンまたはハンドトラッキングのピンチで向きを変えられます。"
+          }
+        },
+        {
+          "id": "douyin-web-progress",
+          "text": {
+            "zh": "修复抖音网页进度条无法跳转。",
+            "zh_Hant": "修正抖音網頁進度條無法跳轉。",
+            "en": "Fixed unresponsive seek-bar taps and drags on Douyin web detail pages and the recommended feed.",
+            "ja": "DouyinのWeb詳細ページやおすすめフィードでシークバーのタップやドラッグが反応しない問題を修正しました。"
+          }
+        },
+        {
+          "id": "android10-remote-avi",
+          "text": {
+            "zh": "修复 Android 10 头显 1080p 及以下网络 AVI 硬解异常，自动软解。",
+            "zh_Hant": "修正 Android 10 頭戴裝置 1080p 及以下網路 AVI 硬解異常，自動軟解。",
+            "en": "Fixed hardware decoding compatibility for some network AVI videos up to 1080p on Android 10 headsets by automatically using software decoding.",
+            "ja": "Android 10ヘッドセットで1080p以下の一部のネットワークAVI動画のハードウェアデコード互換性を修正し、自動でソフトウェアデコードを使用します。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.2",
       "date": "2026-12-17",
       "title": {

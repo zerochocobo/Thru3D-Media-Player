@@ -79,7 +79,7 @@ func check_motion(style: String) -> void:
 	check(landscape.mesh.get_surface_count() == 2 and w.outdoor_motion != null, style + " requires one moving batch")
 	if w.outdoor_motion == null: return
 	var expected := 2
-	if style == "desert_tent": expected = 3
+	if style in ["desert_tent","deep_sea"]: expected = 3
 	if style == "snow_cabin": expected = 5
 	if style == "sun_temple": expected = 5
 	check(w.vista != null and w.has_relief,style + " missing environment")

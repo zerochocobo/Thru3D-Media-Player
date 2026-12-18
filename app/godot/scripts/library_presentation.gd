@@ -127,6 +127,27 @@ static func local_record(catalog: RefCounted, uri: String) -> Dictionary:
 	return {}
 
 static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = false) -> Dictionary:
+	if row.has("model_id"):
+		var format := str(row.get("model_format", ""))
+		var details := PackedStringArray([I18n.t("3D model")])
+		if not format.is_empty(): details.append(format)
+		if int(row.get("size", 0)) > 0: details.append(size(int(row.size)))
+		if row.has("source_label"): details.append(str(row.source_label))
+		var caption := " · ".join(details)
+		return {"subtitle": caption, "status": "", "ratio": -1.0, "badge": format, "card_detail": caption, "folder": false}
+	if row.has("reading_card"):
+		var reading: Dictionary = row.get("reading",{})
+		var pages := int(reading.get("pages",0))
+		var first := int(reading.get("page",0))
+		var last := int(reading.get("last",first))
+		var badge := str(row.get("uri","")).get_extension().to_upper()
+		if badge == "PAGES": badge = "Komga"
+		var ratio := -1.0
+		if pages >= last and last >= first and first > 0:
+			badge = ("%d–%d" % [first,last] if first < last else str(first)) + " / " + str(pages)
+			ratio = float(last)/pages
+		var caption := str(reading.get("chapter",badge))
+		return {"subtitle":caption,"status":"","ratio":ratio,"badge":badge,"card_detail":caption,"folder":false}
 	if row.has("archive_path"):
 		var directory: bool = row.get("folder", false)
 		var bytes_text := size(int(row.get("size", -1))) if not directory else ""

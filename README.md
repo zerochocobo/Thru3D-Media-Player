@@ -6,7 +6,7 @@
 
 Standalone Android VR/MR media player for Meta Quest and PICO. Play videos and photos, explore media libraries, and combine supported content with passthrough and stereo effects directly on your headset.
 
-Current source version: **0.20.2** (Android versionCode **174**). An experimental standard OpenXR Android export is also available.
+Current source version: **0.20.3** (Android versionCode **176**). An experimental standard OpenXR Android export is also available.
 
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
@@ -14,7 +14,11 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Features
 
-- Remove black bars on standalone 2D screens. Automatic cropping tries to keep burned-in subtitles visible and holds the crop during seeks. Trim each edge manually to save a crop per video. The feature is off by default.
+- Open **Toolbox → Connect to PC (beta)** to pair with Sunshine or another Moonlight-compatible host on your local network. Stream at up to 4K, select a region or use a curved screen. Control the desktop with a mouse, keyboard, hands or gaze, or forward a gamepad. See [build dependencies](docs/BUILD.md#pc-streaming).
+- Sign in to 115 using **Client** to unlock hidden files with your security key. Hidden videos stay out of playback history. Hide the files again or exit the app to end access.
+- Remove black bars from 2D, converted 3D and native side-by-side or top-bottom videos. Automatic cropping tries to keep burned-in subtitles visible. Manual trimming remembers each edge per video. Both eyes use coordinated crops. The feature starts off.
+- Set screen appearance and ambient lighting separately for videos, web pages and PC streams. **Radial stretch** extends colors outward from the picture. AI passthrough shares the **Keep background** setting across all three.
+- View photos in the same scenes and panoramas as videos, change cinema seats or use Photo Wall and Memory Space. Recent playback now includes 3D model previews, book and comic covers, and reading progress.
 - With [file management](docs/LOCAL_FILE_MANAGEMENT.md) enabled, assign controller shortcuts to move local or SMB videos and photos to Deleted and undo the move. Both shortcuts start unassigned.
 - Paste a [media server](docs/MEDIA_SERVERS.md) URL or enter the protocol, host and port separately. Emby, Jellyfin and fnOS also let you set a client name and see why a server declined a connection.
 - Experimental HTC VIVE Wave support in the OpenXR build includes Focus 3 controller bindings and a display fallback for browser and cloud sign-in pages. Headset verification is pending.
@@ -22,12 +26,12 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Draw in space with your hands or controllers. Pick a brush on your wrist, resize or rotate with both hands, save drafts and export GLB files. You can also place Gaussian splat models (SPLAT, SPZ, SOG and PLY) in a scene.
 - Find subtitles by title, season, episode and language, then use the downloaded files offline. [Live subtitles](docs/LIVE_SUBTITLES.md) can also transcribe speech locally with Moonshine or the optional 240 MB SenseVoice model.
 - In **Toolbox → Subtitle translation**, queue local, SMB or cloud videos without starting playback. Pause, retry or translate again using the same transcript. Save downloaded subtitles or separate source and translated SRT files beside the video with file management enabled.
-- Use Microsoft or test and save your own OpenAI-compatible translation services, including Ollama. Switch saved services during live translation or choose a reasoning model for full videos. Failed requests fall back to Microsoft. See [what gets sent and how to clear records](docs/LIVE_SUBTITLES.md).
+- Use Microsoft or test and save your own OpenAI-compatible translation services, including Ollama. Switch saved services during live translation or choose a reasoning model for full videos. Full-video translation keeps successful lines and retries missing ones individually. Unresolved requests fall back to Microsoft. See [what gets sent and how to clear records](docs/LIVE_SUBTITLES.md).
 - Move, resize or curve a **Free screen** in the Private Beach or hidden screening room. Press or hold − and + for fine adjustments to flat-screen size and distance. Dynamic resolution and fixed foveated rendering for supported scenes can be switched independently.
 - [Copy local files](docs/LOCAL_FILE_MANAGEMENT.md) to SMB, WebDAV, 115 Open, Baidu Netdisk, Aliyun Drive, 123 Cloud Drive or OneDrive. Create a destination folder as you copy.
 - In [Settings → Network](docs/MEDIA_SERVERS.md), check connection speed and set separate HTTP proxies for web browsing and playback. You can bypass local networks or specify direct connections. Restart the app to apply proxy changes. Cloud drive downloads use a separate connection.
 - Switch between **Grand**, **Scope** and **Studio** without interrupting playback. Pick a seat on the map in [Halls & seats](docs/EXPERIMENTAL_CINEMA.md). Each hall remembers your seat and screen settings. Tilt the view from 0° to 90° to watch sitting up, reclining or lying down.
-- Find a [Komga bookshelf](docs/MEDIA_SERVERS.md) on your local network, browse series and reading lists, and sync your place in comics, PDFs and EPUBs. Choose comic or book mode.
+- Find a [Komga bookshelf](docs/MEDIA_SERVERS.md) on your local network, browse series and reading lists, and sync your place in comics, PDFs and EPUBs. Choose comic or book mode. Save series or individual books as favorites, optionally sync them to your account, or pick a random book from the current results.
 - Play common audio layouts up to 7.1 with reduced clipping on stereo downmix. The info panel shows both source channels and actual output. Videos can switch tracks if one is unsupported. Standalone playback includes `.opus`, `.mka`, `.ac3` and `.eac3` files.
 - In 3D video, show subtitles in both eyes or just one. On a flat 3D screen, adjust how far the subtitles appear in front of the picture (up to 60%, default 30%). Preview high-contrast text styles and a translucent black background against light and dark scenes.
 - Crop a picture-in-picture image by dragging any edge with the trigger or a pinch. Screenshots and recordings keep the crop. Choose **Restore full image** to undo it.
@@ -47,7 +51,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Depth interpolation for video and web 2D-to-3D: Follow motion, Fit outlines, Blend (default), or Off. This improves depth alignment rather than creating extra video frames, with a processing cost. See [depth behavior and limits](docs/MODELS.md).
 - During network playback, see read speed, buffering and Wi-Fi status. Where available, the player shows upstream and local proxy reads separately.
 
-- AI portrait passthrough defaults to a lightweight in-house model, **New (test)**. Switch back to **Standard** at any time. Video and web matting support CPU and GPU processing. Motion-aware mask interpolation is on by default. The adjustable limit goes up to 60 fps, with actual performance depending on the device and content. See [model requirements](docs/MODELS.md).
+- AI portrait passthrough defaults to a lightweight in-house model, **New (test)**. The latest version improves separation of people in group scenes. Switch back to **Standard** at any time. Video and web matting support CPU and GPU processing. Motion-aware mask interpolation is on by default. The adjustable limit goes up to 60 fps, with actual performance depending on the device and content. See [model requirements](docs/MODELS.md).
 - Media-server and password-based cloud sign-in forms can switch to the headset's system keyboard, including Chinese input, where available. See [account input](docs/MEDIA_SERVERS.md).
 
 - Choose CPU or GPU depth inference for video/web 2D-to-3D and quick photo conversion. With no saved choice, CPU is the default except on PICO Space Pro, which defaults to GPU. CPU video uses a smaller model; quality photo and panorama models retain their GPU paths. See [backend limits](docs/MODELS.md).

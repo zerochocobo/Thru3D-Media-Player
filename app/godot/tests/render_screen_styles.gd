@@ -37,7 +37,8 @@ func run() -> void:
 	root.add_child(view)
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 1.42
+	camera.size = 1.70
+	camera.position.y = -.09
 	camera.position.z = 1.75
 	view.add_child(camera)
 	var library := Library.new()
@@ -47,7 +48,7 @@ func run() -> void:
 	menu.state_provider = func(_mode):
 		return {"selected":scene,"choice":scene,"status":"","busy":false,"mood_light":{"on":true,
 			"ambient_range":75.0,"ambient_brightness":85.0,"ambient_soft_edge":false,
-			"video":style.video,"web":style.web,"light":style.light}}
+			"video":style.video,"web":style.web,"pc":style.pc,"lights":style.lights}}
 	menu.command.connect(func(op, data):
 		if op == "screen_style": style.change(config,data.scope,data.key,data.value))
 	view.add_child(menu)
@@ -56,6 +57,10 @@ func run() -> void:
 	I18n.use("zh")
 	menu.refresh()
 	await save("plain-zh")
+	menu._activate(menu.styles.TARGET+2)
+	menu._activate(menu.styles.CARD+2)
+	await save("pc-zh")
+	menu._activate(menu.styles.TARGET)
 	for locale in ["zh","en","ja","zh_Hant"]:
 		I18n.use(locale)
 		var ui := menu.styles
@@ -66,13 +71,22 @@ func run() -> void:
 		menu._activate(ui.CARD+4)
 		await save("tv-"+locale)
 		menu._activate(ui.TAB+2)
+		menu._activate(ui.TARGET+2)
+		menu._activate(ui.CARD)
+		await save("pc-light-off-"+locale)
+		menu._activate(ui.CARD+3)
+		await save("pc-light-"+locale)
+		menu._activate(ui.TARGET)
+		menu._activate(ui.CARD+1)
 		menu._choice_changed("style_light_mode","breathing")
 		menu._choice_changed("style_glow_wrap",90.)
 		await save("light-"+locale)
-		menu._choice_changed("style_light_style","extend")
+		menu._activate(ui.CARD+2)
 		menu._choice_changed("style_extension_wrap",150.)
 		await save("extension-"+locale)
-		menu._choice_changed("style_light_style","glow")
+		menu._activate(ui.CARD+3)
+		await save("radial-"+locale)
+		menu._activate(ui.CARD+1)
 		menu._activate(ui.TAB+3)
 		menu._activate(ui.TARGET+1)
 		menu._choice_changed("style_back","board")
@@ -90,6 +104,7 @@ func run() -> void:
 		scene = "dark"
 		menu._activate(ui.TARGET)
 	menu.hide()
+	camera.position.y = 0
 	var panel := MeshInstance3D.new()
 	var matte := StandardMaterial3D.new()
 	matte.albedo_texture = PHOTO

@@ -32,7 +32,7 @@ class LocalFileCopyTest {
         assertTrue(LocalFileCopy.validFolderName("旅行 #100%", true))
         assertFalse(LocalFileCopy.validFolderName("ads:name", true))
         assertTrue(LocalFileCopy.validPath("/电影 #?%", false))
-        assertEquals(setOf("webdav","115_open","baidu","123_open","aliyun_open","onedrive"), LocalFileCopy.providers)
+        assertEquals(setOf("webdav","115_open","115_client","baidu","123_open","aliyun_open","onedrive"), LocalFileCopy.providers)
     }
 
     @Test fun chunkingAndCancellationKeepSourceIntact() {

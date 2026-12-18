@@ -78,6 +78,59 @@ const Thru3DDouyinCurrent = (() => {
     return {reason:'ok',id,active};
   };
   const owner=(video,value)=>{const state=ownerState(video,value);return state.reason==='ok'?{id:state.id,active:state.active}:null;};
+  // In the recommendation feed a touch can reach the track but produce no seek.
+  // Give the site first refusal, then use the same video element as on page return.
+  const watchProgress = (scope, available) => {
+    let press = null;
+    const cancel = () => { press = null; };
+    const target = bar => {
+      if (!bar?.isConnected || bar.closest('[aria-disabled="true"],[disabled]')) return null;
+      const videos = bar.closest('.xgplayer')?.querySelectorAll('video');
+      if (videos?.length !== 1) return null;
+      const video = videos[0];
+      // A previous seek can still be buffering when the user picks a new time.
+      // Only a seeking event since this press means the page handled this gesture.
+      if (!available(video) || !video.currentSrc || video.mediaKeys ||
+          !Number.isFinite(video.duration) || video.duration <= 0 || !video.seekable.length) return null;
+      const card = owner(video, scope.location.href);
+      return card?.active ? {video, id:card.id, source:video.currentSrc} : null;
+    };
+    const options = {capture:true, passive:true};
+    scope.addEventListener('pointerdown', e => {
+      if (!e.isTrusted) return;
+      cancel();
+      if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0) return;
+      const bar = e.target.closest?.('xg-progress.xgplayer-progress');
+      const current = target(bar);
+      if (current) press = {...current, bar, page:scope.location.href, pointer:e.pointerId, x:e.clientX, y:e.clientY};
+    }, options);
+    scope.addEventListener('pointercancel', cancel, options);
+    scope.addEventListener('pagehide', cancel, options);
+    scope.addEventListener('seeking', e => { if (e.target === press?.video) cancel(); }, options);
+    scope.addEventListener('pointerup', e => {
+      const start = press;
+      if (!e.isTrusted || !start || start.pointer !== e.pointerId) return;
+      // A vertical swipe changes cards. Only taps and horizontal drags seek.
+      if (Math.abs(e.clientY - start.y) > Math.max(12, Math.abs(e.clientX - start.x))) return cancel();
+      const rect = start.bar.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) return cancel();
+      const fraction = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      scope.setTimeout(() => {
+        if (press !== start) return;
+        cancel();
+        const current = target(start.bar);
+        if (scope.location.href !== start.page || current?.video !== start.video ||
+            current.id !== start.id || current.source !== start.source) return;
+        const video = current.video, time = fraction * video.duration, ranges = video.seekable;
+        for (let i = 0; i < ranges.length; i++) {
+          if (time >= ranges.start(i) && time <= ranges.end(i)) {
+            video.currentTime = time;
+            break;
+          }
+        }
+      }, 120);
+    }, options);
+  };
   const read=(video,value)=>{
     try{
     const selected=owner(video,value);if(!selected||video.mediaKeys||video.seeking||video.ended||video.readyState<2)return null;
@@ -132,5 +185,5 @@ const Thru3DDouyinCurrent = (() => {
     }
     return {observed_files:requests.length,relationships};
   };
-  return {read,bind,capture,owner,normalize,diagnostics,ownerReason:(video,value)=>ownerState(video,value).reason};
+  return {read,bind,capture,owner,watchProgress,normalize,diagnostics,ownerReason:(video,value)=>ownerState(video,value).reason};
 })();

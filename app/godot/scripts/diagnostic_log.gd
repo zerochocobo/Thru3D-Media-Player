@@ -43,7 +43,7 @@ static func trail(stage: String, detail: String = "") -> void:
 
 static func record(event: String, details: Dictionary = {}) -> void:
 	var privacy := preload("res://scripts/media_privacy.gd")
-	if privacy.mode != privacy.ALL or (privacy.vault != null and privacy.vault.protected): return
+	if privacy.mode != privacy.ALL: return
 	var entry := {
 		"schema_version": 1,
 		"event": event,

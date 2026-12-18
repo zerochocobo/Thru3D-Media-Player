@@ -124,6 +124,14 @@ func _run() -> void:
 	scenes.set_interaction("watch")
 	scenes.home()
 	_check(scenes.active_id == a and app.background.choice == "dark", "Stopping flight and going home keep the scene")
+	app.photo_active = true
+	var missing := "a".repeat(64)
+	scenery.library.assets[missing] = {"title":"Missing", "orientation":1}
+	scenery.select("global", missing)
+	await _wait()
+	_check(scenes.active_id == a and scenes.movable(), "Failed photo background selection keeps the imported room")
+	scenery.library.assets.erase(missing)
+	app.photo_active = false
 	app.page.view = "adjust"
 	app.room_scene_locked = true
 	await _exit_scene()

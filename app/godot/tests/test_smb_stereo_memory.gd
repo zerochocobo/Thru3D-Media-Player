@@ -63,7 +63,7 @@ func scenario(directory: String, policy: String, settings_policy: String = Priva
 		vault.protected = true; vault.locked = true; Privacy.vault = vault
 	var a := "smb://saved-pc/CD2/115/影片 A_flat_LRF.mp4"
 	var b := "smb://saved-pc/CD2/115/影片 B_flat_LRF.mp4"
-	var keep := settings_policy == Privacy.ALL and not locked
+	var keep := settings_policy == Privacy.ALL
 	for entry in [[a, Vector2(2.0, -1.0)], [b, Vector2(-0.75, 1.25)]]:
 		check(video.open_library(entry[0], str(entry[0]).get_file()), "SMB library opens a stable file URI")
 		present(video, host)

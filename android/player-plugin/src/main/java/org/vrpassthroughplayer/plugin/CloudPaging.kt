@@ -20,5 +20,5 @@ internal object CloudPaging {
         require(value in 1..cap) { "directory.request: unsupported page size" }
         return value
     }
-    fun direct(provider: String) = provider in setOf(CloudDrive.OPEN115, CloudDrive.BAIDU, CloudDrive.WEBDAV)
+    fun direct(provider: String) = provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.BAIDU, CloudDrive.WEBDAV)
 }

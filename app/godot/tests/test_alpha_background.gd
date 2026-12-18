@@ -152,12 +152,12 @@ func run() -> void:
 	main.photo_active = true; main.player_menu = main.photo_menu
 	main.photo.portrait_requested = true; main.photo.geometry = 0; main.photo.gallery.mode = 0
 	main.photo.local_uri = "file:///alpha-background-photo.png"; main.photo.panel.visible = true; main.photo._apply_geometry()
-	main.photo_background.select("belfast")
+	main.background.select("belfast")
 	deadline = Time.get_ticks_msec() + 20000
-	while not main.photo_background._builtin_requested.is_empty() and Time.get_ticks_msec() < deadline: await create_timer(.01).timeout
-	check(main.photo_background._material.panorama != null, "Photo background loads its independent panorama")
+	while not main.background._builtin_requested.is_empty() and Time.get_ticks_msec() < deadline: await create_timer(.01).timeout
+	check(main.background._material.panorama != null, "Photo background loads the shared panorama")
 	main._update_background()
-	check(not main.display.applied_passthrough and main._active_background() == main.photo_background and main.display.scenery == main.photo_background.sky, "Photo cutout retains its independent panorama")
+	check(not main.display.applied_passthrough and main._active_background() == main.background and main.display.scenery == main.background.sky, "Photo cutout retains the shared panorama")
 	drag(main, main.photo, "Panorama photo portrait")
 	main.photo_menu.section = 1; main.photo_menu.visible = true; main.photo_menu.refresh()
 	main.photo_menu._activate(main.photo_menu.PHOTO_BACKGROUND_GROUP)
@@ -169,13 +169,13 @@ func run() -> void:
 	check(choose(main.photo_menu, true) and not main.display.applied_passthrough, "Photo toggle returns to the same panorama")
 	main.photo.auto_portrait = true; main.photo.portrait_requested = false
 	main._update_background()
-	check(not main.display.applied_passthrough and main.display.scenery == main.photo_background.sky and main._person_passthrough(), "Portrait continuation retains a chosen panorama while no per-image matte is requested")
+	check(not main.display.applied_passthrough and main.display.scenery == main.background.sky and main._person_passthrough(), "Portrait continuation retains a chosen panorama while no per-image matte is requested")
 	main._on_setting_changed("alpha_keep_background", false)
 	check(main.display.applied_passthrough and main._session_controls_state().alpha, "Portrait continuation keeps camera passthrough and its session controls active between images")
 	main._on_session_control("temporary_passthrough")
 	check(main.display.applied_passthrough and not main.temporary_passthrough, "Temporary camera cannot interrupt an active portrait album between images")
 	main.photo.auto_portrait = false; main._update_background()
-	check(not main.display.applied_passthrough and main.display.scenery == main.photo_background.sky, "Explicit portrait exit restores the independently selected photo panorama")
+	check(not main.display.applied_passthrough and main.display.scenery == main.background.sky, "Explicit portrait exit restores the shared panorama")
 	main.photo_menu.dismiss(); main.photo.local_uri = ""; main.photo_active = false; main.photo.portrait_requested = false; main.player_menu = main.video_menu
 	main.video.geometry = 1; main.video.alpha_requested = true
 	main.video._layer_alpha_allowed = true

@@ -20,12 +20,12 @@ func _run() -> void:
 	var image:=Image.create(128,64,false,Image.FORMAT_RGB8); image.fill(Color(.2,.4,.6)); image.save_png(source)
 	var duplicate:=base.path_join("renamed.png"); DirAccess.copy_absolute(source,duplicate)
 	var library:=Catalog.new(); library.directory=base.path_join("library"); root.add_child(library)
-	check(library.visible_modes().map(func(mode): return mode.id)==["global","image","model"],"Reading mode stays hidden")
+	check(library.visible_modes().map(func(mode): return mode.id)==["global","model"],"Reading mode stays hidden")
 	# The model viewer's own mode: the line-drawn space is its alone, and the 3D scenes are not offered there.
 	check(library.allowed("model","wireframe") and not library.allowed("global","wireframe") and not library.allowed("image","wireframe"),"Wireframe space only in the model viewer")
 	check(not library.allowed("model","cinema") and library.allowed("model","belfast") and library.allowed("model","passthrough"),"Model viewer offers panoramas, not 3D scenes")
 	check(library.fallback("model")=="wireframe","Model viewer starts in the wireframe space")
-	check(library.allowed("global","cinema") and not library.allowed("image","cinema"),"Mode capabilities differ")
+	check(library.allowed("global","cinema") and not library.valid_mode("image"),"Photos have no separate binding")
 	library.import_source({"path":source,"geometry":3},"My panorama")
 	await _wait(library)
 	check(library.assets.size()==1,"Explicit panorama imports")
@@ -39,11 +39,19 @@ func _run() -> void:
 	DirAccess.remove_absolute(library.thumbnail_path(id))
 	library.import_source({"path":source,"geometry":3},"Repair preview"); await _wait(library)
 	check(FileAccess.file_exists(library.thumbnail_path(id)) and library.assets.size()==1,"Reimport regenerates a missing thumbnail without duplicating the asset")
-	check(library.bind("global",id) and library.bind("image",id),"One asset binds to multiple modes")
+	check(library.bind("global",id) and library.bind("model",id),"One asset binds to multiple modes")
 	check(library.rename_asset(id,"Renamed panorama"),"Rename saves")
+	# Simulate the old catalogue without using the retired mode to make new bindings.
+	library.bindings.image = {"id":id, "yaw":42, "brightness":.75}
+	library.collection.filters = {"image":"untagged", "global":"favorites"}
+	check(library.save_catalog(), "Prepare an old selection and two filters")
+	library.bindings.erase("image")
+	library.collection.filters.clear()
 	var reloaded:=Catalog.new(); reloaded.directory=library.directory; reloaded.load_catalog()
 	check(reloaded.assets[id].title=="Renamed panorama","Rename persists")
-	check(reloaded.bindings.image.id==id,"Mode references persist")
+	check(reloaded.bindings.model.id==id,"Mode references persist")
+	check(not reloaded.bindings.has("image") and reloaded.bindings.global.id == id
+		and reloaded.collection.filters == {"global":"favorites"}, "Keep only the shared selection and filter for pictures and videos")
 	reloaded.free()
 	image.fill(Color(.7,.3,.2)); image.save_png(duplicate)
 	library.import_source({"path":duplicate},"Unmarked image")
@@ -95,8 +103,8 @@ func _run() -> void:
 	var menu:=Menu.new(); menu.library=library; menu.state_provider=func(_mode): return {"selected":id,"choice":"custom","busy":false}
 	root.add_child(menu); menu.open("image")
 	var scene_height: float=menu._backdrop.mesh.size.y
-	check(menu._cards.all(func(card): return card.id!="cinema"),"Image picker excludes cinema")
-	check(menu.find_children("*","Label3D",true,false).any(func(label): return label.text==menu.I18n.t("Image mode")),"Scope identifies image mode")
+	check(menu.mode=="global" and menu._cards.any(func(card): return card.id=="cinema"),"The shared picker includes cinema")
+	check(not menu.find_children("*","Label3D",true,false).any(func(label): return label.text in [menu.I18n.t("Image mode"),menu.I18n.t("Global")]),"No mode switch in header")
 	check(not menu.find_children("*","Label3D",true,false).any(func(label): return label.text==menu.I18n.t("Reading mode")),"No reading placeholder")
 	menu.view="manage"; menu.refresh()
 	check(menu._backdrop.mesh.size.y<scene_height,"Manager shrinks to its actual card rows")
@@ -132,7 +140,7 @@ func _run() -> void:
 	var Display:=preload("res://scripts/xr_display.gd")
 	check(Display.wrong_package("Oculus",false) and not Display.wrong_package("Oculus",true) and not Display.wrong_package("Pico(XRT) by Pico et al",false) and not Display.wrong_package("Monado(XRT) by Collabora et al",false),"Only a non-Quest package on the Meta runtime is the wrong package")
 	check(library.remove_assets([id]),"Remove selected background")
-	check(library.bindings.global.id==library.fallback("global") and library.bindings.image.id==library.fallback("image"),"All mode references fall back")
+	check(library.bindings.global.id==library.fallback("global") and library.bindings.model.id==library.fallback("model"),"All mode references fall back")
 	check(FileAccess.file_exists(source) and FileAccess.file_exists(duplicate),"Original files remain")
 	check(not FileAccess.file_exists(library.image_path(id)),"Only private asset is removed")
 	check(not library.valid_id("../../source"),"Asset IDs cannot escape library")

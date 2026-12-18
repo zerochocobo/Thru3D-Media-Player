@@ -49,7 +49,7 @@ func check_folded_headers(menu: Node3D, language: String) -> void:
 		var preview_box: Rect2 = menu._caption_box(preview, 1.0)
 		if title_box.end.x >= preview_box.position.x or preview_box.end.x >= button.rect.size.x / 2:
 			failures.append("Folded header text overlaps or overflows: %s/%s" % [language, group[1]])
-		if target == Menu.PHOTO_BACKGROUND_GROUP and title.text != I18n.t("Set as background"):
+		if target == Menu.PHOTO_BACKGROUND_GROUP and (title.text != I18n.t("Background") or not preview.text.contains(I18n.t("Set as background"))):
 			failures.append("Background action missing from header: " + language)
 		if target == Menu.PHOTO_BROWSE_GROUP and preview.text != " · ".join(browsing_options):
 			failures.append("Browsing header should list all three options: " + language)

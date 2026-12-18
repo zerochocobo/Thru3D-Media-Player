@@ -6,7 +6,13 @@ import org.junit.Test
 class WebVideoInternationalPagesTest {
     @Test fun declaredPlayerIdentityIsRestrictedToIndividualVideoPages() {
         assertEquals("https://astalavr.com/videos/example/demo/", WebVideoPage.parse("https://astalavr.com/videos/example/demo/?tracking=discard").url)
-        for (url in listOf("https://astalavr.com/", "https://astalavr.com/account", "https://astalavr.com.evil/videos/example/demo/"))
+        for (path in listOf("/ja/videos/Ab123/%E6%98%A0%E7%94%BB", "/fr-CA/video/a_b-c/sample/", "/zh-Hant-TW/videos/Ab123")) {
+            val url = "https://astalavr.com$path"
+            assertEquals(url, WebVideoPage.parse("$url?from=home#t=2").url)
+        }
+        for (url in listOf("https://astalavr.com/", "https://astalavr.com/account", "https://astalavr.com.evil/videos/example/demo/",
+            "https://astalavr.com/ja", "https://astalavr.com/ja/videos", "https://astalavr.com/ja/videos/trending",
+            "https://astalavr.com/ja/account", "https://astalavr.com/ja/videos/Ab123/%2E%2E"))
             assertThrows(Exception::class.java) { WebVideoPage.parse(url) }
     }
     @Test fun explicitSilentReelsDoNotRelaxMissingSplitAudioValidation() {

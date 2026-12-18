@@ -36,7 +36,7 @@ static func clearing() -> bool:
 	return _clearing
 
 static func _disk_visible() -> bool:
-	return Privacy.mode != Privacy.NONE and (Privacy.vault == null or not Privacy.vault.protected)
+	return Privacy.mode != Privacy.NONE
 
 static func _start_load() -> void:
 	if _load_task < 0 and not _loaded:
@@ -75,16 +75,13 @@ static func _complete_load() -> void:
 	_pending_changes.clear()
 	load_revision += 1
 
-static func _blocked() -> bool:
-	return Privacy.vault != null and Privacy.vault.protected and Privacy.vault.locked
-
 static func _remember(table: Dictionary, key: String, entry: Dictionary, limit: int) -> void:
 	table.erase(key)
 	table[key] = entry
 	if table.size() > limit: table.erase(table.keys()[0])
 
 static func _find(key: String, persistent: Dictionary, transient: Dictionary, limit: int) -> Dictionary:
-	if _blocked() or _clearing: return {}
+	if _clearing: return {}
 	if transient.has(key):
 		var entry: Dictionary = transient[key]
 		_remember(transient, key, entry, MAX_TRANSIENT)
@@ -100,7 +97,7 @@ static func fingerprint(scope: String, identity: String) -> Dictionary:
 
 static func remember_fingerprint(scope: String, identity: String, owner_uri: String, version: String,
 		picture: String = "", failed_until: int = 0, quality: int = 0, failure_policy: int = 0) -> void:
-	if scope.is_empty() or identity.is_empty() or owner_uri.is_empty() or _blocked() or _clearing: return
+	if scope.is_empty() or identity.is_empty() or owner_uri.is_empty() or _clearing: return
 	var key := scope.sha1_text() + ":" + identity.sha1_text()
 	var entry := {"version": version.sha1_text(), "picture": picture.sha1_text() if not picture.is_empty() else "",
 		"local": Privacy.is_local(owner_uri), "failed_until": failed_until, "quality": quality}
@@ -121,7 +118,7 @@ static func cover(scope: String) -> Dictionary:
 	return _find(scope.sha1_text(), _covers, _transient_covers, MAX_COVERS)
 
 static func known(scope: String) -> Dictionary:
-	if _blocked() or _clearing: return {}
+	if _clearing: return {}
 	var prefix := scope.sha1_text() + ":"
 	var result := {}
 	if _disk_visible() and ready():
@@ -133,7 +130,6 @@ static func known(scope: String) -> Dictionary:
 	return result
 
 static func forget_identity(scope: String, identity_digest: String) -> void:
-	if _blocked(): return
 	var key := scope.sha1_text() + ":" + identity_digest
 	_transient.erase(key)
 	_erase_fingerprint(key)
@@ -143,13 +139,13 @@ static func _erase_fingerprint(key: String) -> void:
 
 static func remember_cover(scope: String, directory_uri: String, identity: String, owner_uri: String,
 		picture: String, quality: int, modified: int = -1) -> void:
-	if scope.is_empty() or directory_uri.is_empty() or owner_uri.is_empty() or picture.is_empty() or _blocked(): return
+	if scope.is_empty() or directory_uri.is_empty() or owner_uri.is_empty() or picture.is_empty(): return
 	var entry := {"identity": identity.sha1_text(), "picture": picture.sha1_text(), "quality": quality,
 		"modified": modified, "local": Privacy.is_local(owner_uri)}
 	select_cover(scope, directory_uri, entry)
 
 static func select_cover(scope: String, directory_uri: String, picture: Dictionary) -> void:
-	if scope.is_empty() or directory_uri.is_empty() or _blocked() or _clearing: return
+	if scope.is_empty() or directory_uri.is_empty() or _clearing: return
 	var key := scope.sha1_text()
 	var entry := picture.duplicate()
 	entry.local = Privacy.is_local(directory_uri) and bool(entry.get("local", false))
@@ -166,7 +162,6 @@ static func _store_cover(key: String, entry: Dictionary) -> void:
 	if changed: _dirty()
 
 static func forget_cover(scope: String) -> void:
-	if _blocked(): return
 	var key := scope.sha1_text()
 	_transient_covers.erase(key)
 	_erase_cover(key)

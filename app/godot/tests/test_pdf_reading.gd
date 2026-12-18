@@ -285,8 +285,8 @@ func run() -> void:
 	var favorites := preload("res://scripts/favorite_store.gd").new(folder.path_join("favorites-"+str(Time.get_ticks_usec())))
 	var location: Dictionary=protected_source.location
 	favorites.toggle(preload("res://scripts/media_location.gd").folder_uri(location),"book.PDF","folder",location)
-	video.pip.close_protected_documents(favorites)
-	check(not video.pip.windows.has(2) and not host.refs.has(key),"Lock preparation closes PDF belonging to a protected container favorite")
+	favorites.protected = true; favorites.lock()
+	check(favorites.list_favorites().is_empty() and video.pip.windows.has(2) and host.refs.has(key),"A locked favorite does not revoke a separately opened PDF")
 	video.pip.clear(); video.queue_free(); photo.queue_free(); library.queue_free(); await process_frame
 	check(host.refs.is_empty(),"All document references released at teardown")
 	for failure in failures: push_error(failure)

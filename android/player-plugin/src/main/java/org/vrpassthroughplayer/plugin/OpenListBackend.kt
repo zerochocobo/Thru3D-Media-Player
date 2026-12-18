@@ -1,6 +1,7 @@
 package org.vrpassthroughplayer.plugin
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import org.vrpassthroughplayer.cloudcore.Cloudcore
 import java.io.File
@@ -10,7 +11,7 @@ import java.util.UUID
 
 /** Mount secrets live in the encrypted core database; account IDs keep cloud paths stable. */
 internal object OpenListBackend {
-    private val drivers = OpenListAuth.drivers + (CloudDrive.WEBDAV to "WebDav") +
+    private val drivers = OpenListAuth.drivers + (CloudDrive.CLIENT115 to "115 Client") + (CloudDrive.WEBDAV to "WebDav") +
         (CloudDrive.THUNDER to "ThunderPlayer") + (CloudDrive.GUANGYA to "GuangyaPlayer") + (CloudDrive.PIKPAK to "PikPakPlayer") +
         (CloudDrive.BITQIU to "BitQiuPlayer") + (CloudDrive.MOBILE139 to "Mobile139Player")
     fun supported(provider: String) = provider in drivers
@@ -46,13 +47,44 @@ internal object OpenListBackend {
         catch (error: Exception) { throw CloudDiagnostics.failure("OpenList $route", error) }
         return CloudDiagnostics.checkCore(result, route)
     }
-    private fun copyTarget(account: JSONObject, path: String, folder: String, name: String) =
-        JSONObject().put("mount", account.getString("mount"))
-            .put("driver", drivers.getValue(account.getString("provider"))).put("path", path)
-            .put("folderID", folder).put("name", name)
+    // This call bypasses the normal list, search and thumbnail caches. The opaque
+    // owner is only attached by Android; the renderer supplies a picker token.
+    internal fun hiddenCopyFolders(access: Hidden115Sessions.Access, path: String, folder: String, offset: Int,
+                                  call: (JSONObject) -> JSONObject): CopyFolderPage {
+        require(!access.locking && offset >= 0 && (path == "/") == folder.isEmpty())
+        val data = call(JSONObject().put("mount", access.mount).put("owner", access.owner).put("action", "copy_folders")
+            .put("path", path).put("id", folder).put("offset", offset)).getJSONObject("data")
+        val rows = data.getJSONArray("items")
+        val next = data.getInt("next")
+        require(next == -1 || next > offset)
+        val entries = JSONArray()
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val name = row.getString("name")
+            val id = row.getString("id")
+            require(id.isNotEmpty() && id.all { it in '0'..'9' })
+            entries.put(JSONObject().put("title", name).put("path", CloudPaths.child(path, name))
+                .put("folder", id).put("hidden", row.getBoolean("hidden")))
+        }
+        return CopyFolderPage(entries, next)
+    }
 
-    fun createCopyFolder(account: JSONObject, path: String, folder: String, name: String, stop: CloudCancellation): Pair<String, String> {
-        val body = copyTarget(account, path, folder, name)
+    internal fun copyTarget(account: JSONObject, path: String, folder: String, name: String,
+                            access: Hidden115Sessions.Access? = null): JSONObject {
+        val mount = account.getString("mount")
+        val provider = account.getString("provider")
+        val body = JSONObject().put("mount", mount).put("driver", drivers.getValue(provider)).put("path", path)
+            .put("folderID", folder).put("name", name)
+        if (access != null) {
+            require(provider == CloudDrive.CLIENT115 && !access.locking && access.mount == mount && access.account == account.getString("id"))
+            body.put("owner", access.owner)
+        }
+        return body
+    }
+
+    fun createCopyFolder(account: JSONObject, path: String, folder: String, name: String, stop: CloudCancellation,
+                         access: Hidden115Sessions.Access? = null): Pair<String, String> {
+        val body = copyTarget(account, path, folder, name, access)
         val key = Cloudcore.newTrackedRequest("browse", stop.owner.toLong())
         return try {
             stop.attachAction { Cloudcore.cancelRequest(key) }
@@ -65,8 +97,8 @@ internal object OpenListBackend {
     }
 
     fun copyFile(account: JSONObject, path: String, folder: String, source: CopyInput, stop: CloudCancellation,
-                 progress: (Int) -> Unit): String {
-        val body = copyTarget(account, path, folder, source.file.name)
+                 access: Hidden115Sessions.Access? = null, progress: (Int) -> Unit): String {
+        val body = copyTarget(account, path, folder, source.file.name, access)
             .put("size", source.size).put("modified", source.modified)
         val key = Cloudcore.newTrackedRequest("upload", stop.owner.toLong())
         return try {
@@ -79,6 +111,15 @@ internal object OpenListBackend {
             stop.detachAction()
             Cloudcore.cancelRequest(key)
         }
+    }
+
+    fun create115Client(cookie: String, call: (String, String, JSONObject?) -> JSONObject =
+        { method, route, body -> request(method, route, body) }): JSONObject {
+        require(CloudHttp.validCookie(cookie))
+        val fields = cookie.split(';').map { it.trim() }.filter { it.substringBefore('=') in setOf("UID", "CID", "SEID", "KID") }
+        val names = fields.map { it.substringBefore('=') }
+        require(names.containsAll(listOf("UID", "CID", "SEID")) && names.distinct().size == names.size)
+        return create(CloudDrive.CLIENT115, JSONObject().put("cookie", fields.joinToString("; ")).put("root_folder_id", "0"), call)
     }
 
     fun create(credential: OpenListAuth.Credential) = create(credential.provider, credential.addition())
@@ -158,8 +199,8 @@ internal object OpenListBackend {
         private val stream: (String) -> String = { Cloudcore.stream(it) },
         private val now: () -> Long = { System.nanoTime() / 1_000_000 },
         private val call: (String, String, JSONObject?) -> JSONObject = { method, route, body -> request(method, route, body) }) : CloudClient {
-        override val canDelete = provider == CloudDrive.OPEN115
-        override val canRename = provider == CloudDrive.OPEN115
+        override val canDelete = CloudDrive.direct115(provider)
+        override val canRename = CloudDrive.direct115(provider)
         private data class Found(val file: CloudFile, val expires: Long, val stream: String)
         private var freshlyFound: Found? = null
         init { require(mount.matches(Regex("/[0-9a-f-]{36}"))) }
@@ -178,7 +219,7 @@ internal object OpenListBackend {
         private fun readPage(path: String, offset: Int, refresh: Boolean, order: String, pageSize: Int = CloudDrive.PAGE_SIZE): CloudPage {
             require(offset >= 0 && offset <= Int.MAX_VALUE - pageSize &&
                 (canDelete || offset % pageSize == 0)) { "directory.request: invalid page offset" }
-            require(CloudSortedPages.validOrder(order) && (!order.startsWith("mixed_") || provider in setOf(CloudDrive.OPEN115, CloudDrive.WEBDAV))) { "directory.request: invalid sort order" }
+            require(CloudSortedPages.validOrder(order) && (!order.startsWith("mixed_") || provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.WEBDAV))) { "directory.request: invalid sort order" }
             require(!CloudDrive.isWebSession(provider) || order == "source") { "directory.request: invalid sort order" }
             absolutePath(path)
             val started = System.nanoTime()

@@ -1,5 +1,5 @@
 extends SceneTree
-## Super resolution the headset cannot carry stops for the video (PICO 4, log D7NHRSGV): the slow seconds
+## Super resolution the headset cannot carry stops for the video (PICO 4): the slow seconds
 ## it takes, what resets them, what the copy is then told, the retry and the menu row.
 const Grade := preload("res://scripts/color_grade.gd")
 const Menu := preload("res://scripts/player_menu.gd")

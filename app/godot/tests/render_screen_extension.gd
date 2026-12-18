@@ -47,6 +47,69 @@ func capture() -> Image:
 	await RenderingServer.frame_post_draw
 	return view.get_texture().get_image()
 
+## Single-pixel edges expose any blur, black-bar bleed or accidental row mixing.
+func check_radial(camera: Camera3D) -> void:
+	var ext := lamp._extension
+	var pic := Image.create_empty(1280,720,false,Image.FORMAT_RGBA8)
+	pic.fill(Color.BLACK)
+	pic.fill_rect(Rect2i(128,72,1024,576),Color.WHITE)
+	pic.fill_rect(Rect2i(128,72,1024,1),Color.RED)
+	pic.fill_rect(Rect2i(128,647,1024,1),Color.BLUE)
+	for x in [128,1151]:
+		pic.fill_rect(Rect2i(x,72,1,576),Color.MAGENTA)
+		pic.fill_rect(Rect2i(x,194,1,44),Color.GREEN)
+	for y in [72,647]:
+		pic.fill_rect(Rect2i(879,y,40,1),Color.GREEN)
+		pic.set_pixel(640,y,Color.CYAN)
+	ext.accept_copy(pic)
+	player.material.set_shader_parameter("video_trim",Vector4.ONE * .1)
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = 55.
+	lamp.set_wrap(0.,camera.global_position)
+	lamp.set_extension(true,.8,1.,true)
+	lamp._place(frame,0.)
+	var rays := await capture()
+	rays.save_png(OUTPUT+"radial-flat.png")
+	var atlas := ext._capture.get_texture().get_image()
+	check(atlas.get_size() == Vector2i(1280,8), "Single sharp row per source edge and eye")
+	check(atlas.get_pixel(640,0).g > .99 and atlas.get_pixel(638,0).g < .01, "One-pixel detail survives trim and stretch")
+	check(rays.get_pixel(500,288).a == 0., "Radial stretch leaves the whole picture untouched")
+	for point in [Vector3(.675,.75,0), Vector3(1.33,.375,0), Vector3(-1.33,.375,0), Vector3(.45,-.5,.55)]:
+		var sample := rays.get_pixelv(Vector2i(camera.unproject_position(point)))
+		check(sample.g > .98 and sample.r < .02 and sample.b < .02, "Top and sides radiate, floor follows the column at %s: %s" % [point,sample])
+	# Supply only four native rows and a black thumbnail. The padding on
+	# each short row must never be stretched into the picture.
+	var rows := Image.create_empty(1280,4,false,Image.FORMAT_RGBA8)
+	var lines := Extension.layer_lines(pic.get_size(),0,false,false,Vector4.ONE*.1,Vector2.ZERO)
+	for row in 4:
+		var i := 4 * row
+		var start := Vector2i(lines[i],lines[i+1])
+		var step := Vector2i.RIGHT if row < 2 else Vector2i.DOWN
+		for column in (1280 if row < 2 else 720):
+			rows.set_pixel(column,row,pic.get_pixelv(start + step * column))
+	var thumb := Image.create_empty(320,180,false,Image.FORMAT_RGBA8)
+	thumb.fill(Color.BLACK)
+	ext.accept_copy(thumb,rows,pic.get_size())
+	await capture()
+	var direct := ext._capture.get_texture().get_image()
+	check(direct.get_data() == atlas.get_data(), "Native one-pixel layer lines match the cropped GPU texture")
+	player.material.set_shader_parameter("mirror_axes",Vector2.ONE)
+	await capture()
+	direct = ext._capture.get_texture().get_image()
+	check(direct.get_pixel(200,0).b > .99 and direct.get_pixel(960,2).g > .99, "Both mirror axes on the sharp layer copy")
+	player.material.set_shader_parameter("mirror_axes",Vector2.ZERO)
+	lamp.set_extension(true,.55,.4,true)
+	lamp._place(frame,0.)
+	var dim := await capture()
+	check(absf(dim.get_pixel(440,133).a - .4) < .02, "Radial brightness")
+	lamp.set_extension(true,.55,1.)
+	lamp._place(frame,0.)
+	await capture()
+	check(ext._capture.size == Vector2i(384,128) and ext._display.shader == Extension.DISPLAY, "Paused switch restores filtered rows")
+	player.material.set_shader_parameter("video_trim",Vector4.ZERO)
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.fov = 75.
+
 func run() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUTPUT))
 	view.size = Vector2i(1000,576)
@@ -84,6 +147,7 @@ func run() -> void:
 	check(outside.get_pixel(500,140).r > .8 and outside.get_pixel(500,435).b > .8,"Top and bottom match their sides")
 	check(outside.get_pixel(760,222).r > .8 and outside.get_pixel(240,358).b > .8,"Sides keep a horizontal horizon")
 	check(outside.get_pixel(765,220).a > outside.get_pixel(865,220).a and outside.get_pixel(990,220).a < .01,"Falloff")
+	await check_radial(camera)
 	var boxed := pic.duplicate() as Image
 	boxed.fill_rect(Rect2i(0,0,320,27),Color.BLACK)
 	boxed.fill_rect(Rect2i(0,171,320,9),Color.BLACK)
@@ -109,6 +173,19 @@ func run() -> void:
 	await capture()
 	atlas = ext._capture.get_texture().get_image()
 	check(atlas.get_pixel(192,20).b > .95 and atlas.get_pixel(192,90).r > .95,"Swapped eyes on a paused layer")
+	# Even with a user alignment offset, both eyes' side strips stay in the
+	# common visible rectangle instead of sampling the discarded bands.
+	var stereo_box := pic.duplicate() as Image
+	stereo_box.fill_rect(Rect2i(0,0,64,180),Color.BLACK)
+	stereo_box.fill_rect(Rect2i(288,0,32,180),Color.BLACK)
+	ext.accept_copy(stereo_box)
+	player.material.set_shader_parameter("video_trim",Vector4(.2,0,.1,0))
+	player.material.set_shader_parameter("stereo_offset",Vector2(.1,0))
+	await capture()
+	atlas = ext._capture.get_texture().get_image()
+	check(atlas.get_pixel(192,32).b > .95 and atlas.get_pixel(192,112).r > .95,"Aligned stereo extension respects both trimmed edges")
+	player.material.set_shader_parameter("video_trim",Vector4.ZERO)
+	player.material.set_shader_parameter("stereo_offset",Vector2.ZERO)
 	lamp._use_source(player, ["page"])
 	check(not ext.visible and not ext._copy and not lamp._has_frame, "Drop the previous source immediately")
 	var web := frame.duplicate()
@@ -163,6 +240,40 @@ func run() -> void:
 	atlas = ext._capture.get_texture().get_image()
 	check(atlas.get_pixel(192,24).g > .95 and atlas.get_pixel(192,70).r > .95,"Prewarped left and right")
 	check(player._binding._consumers.has(ext._sample) and not ext._sample.get_shader_parameter("depth_enabled"),"Shares lease with no double warp")
+	pic.fill_rect(Rect2i(0,0,160,180),Color.BLUE)
+	tex.update(pic)
+	player._binding.warp_revision += 1
+	await capture()
+	atlas = ext._capture.get_texture().get_image()
+	check(atlas.get_pixel(192,24).b > .95 and atlas.get_pixel(192,70).r > .95,"Rewarping a paused pair refreshes strips without a new decoder frame")
+	pic.fill_rect(Rect2i(0,0,160,180),Color.GREEN)
+	tex.update(pic)
+	player._binding.warp_revision += 1
+	player.material.set_shader_parameter("video_trim",Vector4(.1,.2,.15,.1))
+	pic.fill_rect(Rect2i(0,0,320,36),Color.BLACK)
+	pic.fill_rect(Rect2i(0,162,320,18),Color.BLACK)
+	for x in [0,160]:
+		pic.fill_rect(Rect2i(x,0,16,180),Color.BLACK)
+		pic.fill_rect(Rect2i(x+136,0,24,180),Color.BLACK)
+	tex.update(pic)
+	lamp.set_extension(true,1.,1.,true)
+	lamp.set_wrap(150.,camera.global_position)
+	lamp._place(frame,0.)
+	await capture()
+	atlas = ext._capture.get_texture().get_image()
+	check(atlas.get_size() == Vector2i(180,8) and atlas.get_pixel(90,1).g > .99 and atlas.get_pixel(90,5).r > .99,
+		"Radial stretch keeps both paused prewarped eyes separate")
+	for row in 4:
+		check(atlas.get_pixel(90,row).g > .99 and atlas.get_pixel(90,row+4).r > .99, "Both generated eyes trim edge %d" % row)
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.rotation.y = deg_to_rad(-75.)
+	var radial_side := await capture()
+	check(radial_side.get_pixel(500,288).g > .9 and radial_side.get_pixel(500,288).r < .01, "Sharp wrapped side uses current eye")
+	lamp.set_extension(true,.55,1.)
+	player.material.set_shader_parameter("video_trim",Vector4.ZERO)
+	pic.fill(Color.GREEN)
+	pic.fill_rect(Rect2i(160,0,160,180),Color.RED)
+	tex.update(pic)
 	# Changing the surround must not disturb the paused 2D-to-3D pair.
 	var samples := lamp.samples
 	lamp.set_wrap(150.,camera.global_position)
@@ -230,6 +341,11 @@ func run() -> void:
 				for y in range(109,160):
 					coverage = minf(coverage,curved.get_pixel(x,y).a)
 			check(coverage > .50, "No transparent seam above the curved screen, minimum alpha %s" % coverage)
+		lamp.set_extension(true,.55,1.,true)
+		lamp.update(.5,player,true,0.)
+		var radial := await capture()
+		radial.save_png(OUTPUT+"radial-%d.png" % angle)
+		check(radial.get_pixel(740,288).a > .1 and ext._display.shader == Extension.RADIAL,"Radial curved perimeter %d" % angle)
 		# Omit the opaque movie to inspect just the part drawn over a
 		# compositor layer. Aim down the local normal near the top edge.
 		panel.visible = false
@@ -237,8 +353,8 @@ func run() -> void:
 		var point := Vector3.ZERO
 		if angle == 180:
 			point = Vector3(sin(-camera.rotation.y), 0, 1.0 - cos(camera.rotation.y)) * radius
-		for extend in [true,false]:
-			lamp.set_extension(extend,.55,1.)
+		for style in ["radial","extend","glow"]:
+			lamp.set_extension(style != "glow",.55,1.,style == "radial")
 			lamp.update(.5,player,true,0.)
 			var overlay := await capture()
 			var weights := []
@@ -246,7 +362,7 @@ func run() -> void:
 				var pixel := camera.unproject_position(point + Vector3.UP * height)
 				weights.append(overlay.get_pixelv(Vector2i(pixel)).a)
 			check(weights[0] > .9 and weights[1] > .9 and absf(weights[2] - .48) < .045 and weights[3] < .01,
-				"Curved fade %d, extend %s: %s" % [angle, extend, weights])
+				"Curved fade %d, %s: %s" % [angle, style, weights])
 		lamp.set_extension(true,.55,1.)
 		panel.visible = true
 		player.feather = 0.

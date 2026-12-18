@@ -812,6 +812,15 @@
     ]
   },
   {
+    "id": "pc-stream",
+    "name": "Moonlight Common C · ENet · nanors · Expat · Opus",
+    "license": "GPL-3.0 / MIT / BSD-3-Clause",
+    "assets": [
+      "player-licenses/pc-stream.txt",
+      "airplay/OpenSSL-LICENSE.txt"
+    ]
+  },
+  {
     "id": "airplay-openssl",
     "name": "OpenSSL 3.5.9",
     "license": "Apache-2.0",

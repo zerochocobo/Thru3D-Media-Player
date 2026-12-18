@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <limits>
+#include <string_view>
 
 namespace quest {
 // A normal head/index round trip does not qualify. Eight alternating stream seeks
@@ -44,5 +45,39 @@ public:
         const Time next = now + wait < limit ? now + wait : limit;
         return next > deadline ? next : deadline;
     }
+};
+
+// Thru3D Media Server (live matting) holds the opening request for up to 30 s and then
+// answers 503 while its encoder keeps going; other servers answer 503 at once when all their slots
+// are taken. Either way the same request a moment later can succeed, so it is asked once more.
+// The headset's own relay already retries its upstream and is left alone.
+class BusyServerRetry {
+    bool tried = false;
+public:
+    static constexpr int pause_ms = 2000;
+    bool take(int http_status, bool loaded, std::string_view address) {
+        if (tried || loaded || http_status != 503) return false;
+        std::string_view host = address;
+        if (host.rfind("http://", 0) == 0) host.remove_prefix(7);
+        else if (host.rfind("https://", 0) == 0) host.remove_prefix(8);
+        else return false;
+        if (host.rfind("127.", 0) == 0 || host.rfind("localhost", 0) == 0 || host.rfind("[::1]", 0) == 0) return false;
+        return tried = true;
+    }
+};
+
+// a 4K MPEG-TS film resumed halfway was located by timestamp bisection: about fifteen
+// stream seeks across tens of gigabytes, each a new connection to the drive (about half a second),
+// so the 15 s output wait ended while every read still moved the search on. While such seeks keep
+// coming before the first picture, the wait restarts from the latest one, within a bound from the load.
+class OpeningSeekWait {
+    unsigned seeks = 0;
+public:
+    static constexpr int wait_seconds = 15;
+    static constexpr int limit_seconds = 60;
+    // A resume or a container index read takes a seek or two; a search takes many.
+    static constexpr unsigned minimum = 4;
+    void reset() { seeks = 0; }
+    bool searching() { return ++seeks >= minimum; }
 };
 }

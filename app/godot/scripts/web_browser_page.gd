@@ -22,6 +22,7 @@ var stereo := false
 var alpha := false
 var source_crop := Rect2(0, 0, 1, 1)
 var effect_state := "preparing"
+var effect_info := {}
 var effects: JavaClass
 var pixels := Vector2i.ZERO
 var _effect_sent := ""
@@ -133,6 +134,7 @@ func configure_effect(strength: float, position: float, identity: String, fill: 
 	var raw := str(effects.status(id))
 	JavaClassWrapper.get_exception()
 	var info: Variant = JSON.parse_string(raw)
+	effect_info = info if info is Dictionary else {}
 	_effect_error = str(info.get("error", "")) if info is Dictionary else ""
 	effect_state = str(info.get("state", "preparing")) if info is Dictionary else "preparing"
 	return _effect_error

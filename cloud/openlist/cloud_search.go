@@ -210,7 +210,7 @@ func searchCloud(c *gin.Context) {
 				objects, session.Capped, err = bounded.PlayerSearchCurrent(ctx, root, req.Query)
 			} else if native, ok := storage.(cloudNativeMatches); ok {
 				objects, err = native.PlayerMatches(ctx, root, req.Query)
-			} else if req.Refresh && storage.Config().Name == "115 Open" {
+			} else if req.Refresh && player115Driver(storage.Config().Name) {
 				objects, err = freshCloudList(c.Request.Context(), storage, req.Path)
 			} else {
 				objects, err = op.List(c.Request.Context(), storage, req.Path, model.ListArgs{Refresh: req.Refresh})
@@ -240,7 +240,7 @@ func searchCloud(c *gin.Context) {
 				session.Local = session.Local[:cloudSearchResultLimit]
 				session.Capped = true
 			}
-		} else if _, ok := storage.(nativeCloudSearcher); !ok || (req.Scope == "tree" && storage.Config().Name == "115 Open") {
+		} else if _, ok := storage.(nativeCloudSearcher); !ok || (req.Scope == "tree" && player115Driver(storage.Config().Name)) {
 			searchError(c, "Search scope unavailable")
 			return
 		}

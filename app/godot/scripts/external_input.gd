@@ -79,8 +79,8 @@ static func defaults() -> Dictionary:
 		"right_hand/stick": ["stick:right"],
 		"left_hand/stick_up": ["key:%d" % KEY_UP],
 		"left_hand/stick_down": ["key:%d" % KEY_DOWN],
-		"right_hand/stick_up": ["joy:%d" % JOY_BUTTON_DPAD_UP],
-		"right_hand/stick_down": ["joy:%d" % JOY_BUTTON_DPAD_DOWN],
+		"right_hand/stick_up": ["joy:%d" % JOY_BUTTON_DPAD_UP, "wheel:up"],
+		"right_hand/stick_down": ["joy:%d" % JOY_BUTTON_DPAD_DOWN, "wheel:down"],
 		"right_hand/stick_left": ["joy:%d" % JOY_BUTTON_DPAD_LEFT, "key:%d" % KEY_LEFT, "key:%d" % KEY_MEDIAPREVIOUS],
 		"right_hand/stick_right": ["joy:%d" % JOY_BUTTON_DPAD_RIGHT, "key:%d" % KEY_RIGHT, "key:%d" % KEY_MEDIANEXT]}
 
@@ -117,7 +117,7 @@ func restore_all() -> void:
 func snapshot() -> Dictionary:
 	return overrides.duplicate(true)
 
-func restore(data: Variant) -> void:
+func restore(data: Variant, legacy_wheel: bool = false) -> void:
 	overrides.clear()
 	if not data is Dictionary: return
 	for slot in data:
@@ -126,16 +126,34 @@ func restore(data: Variant) -> void:
 		for source in data[slot]:
 			if source is String and accepts(str(slot), source) and source not in list: list.append(source)
 		overrides[str(slot)] = list
-	# A mapping saved while right click was unbound may only name its new slot.
-	if not overrides.has("right_hand/grip_click") and overrides.values().any(func(list): return "mouse:2" in list):
-		var grip := sources("right_hand/grip_click")
-		grip.erase("mouse:2")
-		overrides["right_hand/grip_click"] = grip
+	# Older settings may assign right click or the wheel without overriding its new default slot.
+	var base := defaults()
+	for slot in ["right_hand/grip_click", "right_hand/stick_up", "right_hand/stick_down"]:
+		for source in base[slot]:
+			if source not in ["mouse:2", "wheel:up", "wheel:down"]: continue
+			var assigned := overrides.values().any(func(list): return source in list)
+			if assigned and not overrides.has(slot):
+				overrides[slot] = base[slot]
+				overrides[slot].erase(source)
+			# Adding keyboard arrows used to save the whole row, hiding future defaults.
+			elif legacy_wheel and not assigned and source.begins_with("wheel:") and not overrides.get(slot, []).is_empty():
+				overrides[slot].append(source)
 	release_all()
 
 func release_all() -> void:
 	held.clear(); _axes.clear(); _mouse_buttons.clear(); _wheel_until.clear()
 	for stick in _sticks: _sticks[stick] = Vector2.ZERO
+
+## Android will consume the rest of these presses until PC streaming hands the pad back.
+## Leave keyboard, mouse and wheel bindings (including shared slots) intact.
+func release_gamepad() -> Array[Dictionary]:
+	var releases: Array[Dictionary] = []
+	for source: String in held.keys():
+		if source.begins_with("joy:") or source.begins_with("axis:"):
+			_transition(source, false, releases)
+	_axes.clear()
+	for stick in _sticks: _sticks[stick] = Vector2.ZERO
+	return releases
 
 ## The source an event names, for capturing a binding; "" when it names nothing usable.
 func capture_source(event: InputEvent) -> String:
@@ -197,7 +215,14 @@ func feed_mouse(device: int, mask: int, pressed_sources: Array = []) -> Array[Di
 func feed_wheel(vertical: float, horizontal: float, now_ms: int, pressed_sources: Array = []) -> Array[Dictionary]:
 	var changes: Array[Dictionary] = []
 	var turned: Array[String] = []
-	if is_finite(vertical) and vertical != 0.0: turned.append("wheel:up" if vertical > 0.0 else "wheel:down")
+	if is_finite(vertical) and vertical != 0.0:
+		var direction := "up" if vertical > 0.0 else "down"
+		var opposite := "down" if vertical > 0.0 else "up"
+		# A quick reversal must not leave both stick directions held until the first notch expires.
+		if held.get("wheel:" + opposite) == "right_hand/stick_" + opposite and "wheel:" + direction in sources("right_hand/stick_" + direction):
+			_transition("wheel:" + opposite, false, changes)
+			_wheel_until.erase("wheel:" + opposite)
+		turned.append("wheel:" + direction)
 	if is_finite(horizontal) and horizontal != 0.0: turned.append("wheel:right" if horizontal > 0.0 else "wheel:left")
 	for source in turned:
 		pressed_sources.append(source)

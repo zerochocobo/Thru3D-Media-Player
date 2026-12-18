@@ -214,10 +214,37 @@ internal object MediaServerAddressForm {
 internal object MediaLibraryUri {
     private val serverId = Regex("[A-Za-z0-9-]{1,64}")
     // Item IDs are path segments and cover cache filenames. The server ID is a URI host.
-    internal const val ITEM_PATTERN = "[A-Za-z0-9_-]{1,64}"
-    private val itemId = Regex(ITEM_PATTERN)
+    // 64 was enough for every known server; one server's folder items were refused for something about their ids.
+    internal const val ITEM_PATTERN = "[A-Za-z0-9_-]{1,128}"
+    private val plainItemId = Regex(ITEM_PATTERN)
+    private const val WRAPPED = "id64-"
+    private const val WRAPPED_BYTES = 1024
+    private val wrappedItemId = Regex("$WRAPPED[A-Za-z0-9_-]{2,1366}")
+    const val SOURCE_MAX = 512
     fun validServerId(id: String) = serverId.matches(id)
-    fun validItemId(id: String) = itemId.matches(id)
+    fun validItemId(id: String) = plainItemId.matches(id) || wrappedItemId.matches(id)
+    /** a NAS's own Emby-compatible server may name an item with anything, such as its file's path.
+     * An id outside the safe set travels through the app as a prefix and base64url, which fits every rule an
+     * ordinary id meets, and only [serverItemId] turns it back, when a request is built. A path that steps
+     * upwards names something other than the listed item and stays refused. */
+    fun wrapItemId(raw: String): String {
+        if (plainItemId.matches(raw) && !raw.startsWith(WRAPPED)) return raw
+        val bytes = raw.toByteArray(Charsets.UTF_8)
+        mediaRequire(raw.isNotBlank() && raw.split('/', '\\').none { it == "." || it == ".." } && raw.none { it.isISOControl() } &&
+            bytes.size <= WRAPPED_BYTES && String(bytes, Charsets.UTF_8) == raw, "Invalid media identity")
+        return WRAPPED + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+    fun serverItemId(id: String): String {
+        mediaRequire(validItemId(id), "Invalid media identity")
+        if (!id.startsWith(WRAPPED)) return id
+        val raw = try { String(java.util.Base64.getUrlDecoder().decode(id.removePrefix(WRAPPED)), Charsets.UTF_8) }
+            catch (_: IllegalArgumentException) { throw MediaServerFailure("Invalid media identity") }
+        mediaRequire(wrapItemId(raw) == id, "Invalid media identity")
+        return raw
+    }
+    /** A cover's file name: a wrapped id can be longer than a file name may be. */
+    fun fileStem(id: String): String = if (id.length <= 128) id else "long-" +
+        java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
 
     fun photo(server: String, id: String): String {
         mediaRequire(validServerId(server) && validItemId(id))
@@ -233,7 +260,7 @@ internal object MediaLibraryUri {
     }
     fun scene(server: String, id: String, sourceId: String = ""): String {
         mediaRequire(validServerId(server) && validItemId(id))
-        mediaRequire(sourceId.length <= 256 && sourceId.none { it.isISOControl() }, "Invalid media identity")
+        mediaRequire(sourceId.length <= SOURCE_MAX && sourceId.none { it.isISOControl() }, "Invalid media identity")
         return "medialib://$server/scene/$id" + if (sourceId.isEmpty()) "" else "?" + mediaQuery(mapOf("source" to sourceId))
     }
     fun parse(value: String): Pair<String, String> = identity(value).let { it.first to it.second }
@@ -270,10 +297,33 @@ internal fun JSONArray.mediaRows(idKey: String, convert: (JSONObject) -> JSONObj
 
 internal fun JSONArray.mediaPage(total: Int, page: Int, idKey: String, convert: (JSONObject) -> JSONObject): JSONObject {
     val entries = mediaRows(idKey, convert)
+    val skipped = length() - entries.size
     // A wholly unreadable response should remain distinguishable from an empty directory.
-    mediaRequire(length() == 0 || entries.isNotEmpty(), "Invalid server response")
-    return JSONObject().put("entries", JSONArray(entries)).put("total", total).put("page", page)
-        .put("skipped", length() - entries.size)
+    if (length() > 0 && entries.isEmpty()) throw MediaServerFailure("Invalid server response", serverDetail = idCheck(idKey).toString())
+    val result = JSONObject().put("entries", JSONArray(entries)).put("total", total).put("page", page)
+        .put("skipped", skipped)
+    // Also without a skipped row when an id had to be wrapped, so a log shows which servers use such ids.
+    val check = idCheck(idKey)
+    if (skipped > 0 || check.getInt("long") + check.getInt("chars") > 0) result.put("id_check", check)
+    return result
+}
+
+private val plainCharacters = Regex("[A-Za-z0-9_-]+")
+/** What the ids of a page look like, in numbers only: how many are missing, longer than the plain
+ * limit, or hold a character outside the safe set, and the longest id's length. Never an id itself.
+ * An Emby server's long or unusual ids are wrapped; elsewhere such a row is skipped. */
+internal fun JSONArray.idCheck(idKey: String): JSONObject {
+    var missing = 0; var long = 0; var chars = 0; var longest = 0
+    for (index in 0 until length()) {
+        val id = optJSONObject(index)?.opt(idKey)
+        if (id !is String && id !is Number) { missing++; continue }
+        val text = id.toString()
+        longest = maxOf(longest, text.length)
+        if (!text.matches(plainCharacters)) chars++
+        else if (text.length > 128) long++
+    }
+    return JSONObject().put("rows", length()).put("missing", missing).put("long", long).put("chars", chars)
+        .put("longest", longest)
 }
 
 /** A request scope; close disconnects live calls as well as preventing late requests. */
@@ -292,7 +342,10 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
 
     private fun request(uri: URI, range: String?, json: JSONObject?, method: String,
         accept: String?, allowMediaRedirect: Boolean, form: String? = null, errorDetail: Boolean = false): HttpURLConnection {
-        mediaRequire(method in setOf("GET", "POST", "DELETE") || (account.provider == "komga" && method == "PUT" && uri.path.endsWith("/progression")), "Invalid server request")
+        mediaRequire(method in setOf("GET", "POST", "DELETE") || (account.provider == "komga" && (
+            (method == "PUT" && uri.path.endsWith("/progression")) ||
+            (method == "PATCH" && uri == account.endpoint("api/v1/client-settings/user") && json != null)
+        )), "Invalid server request")
         mediaRequire(account.accepts(uri), "Media address differs from server")
         var target = uri
         var sendServerCredentials = true
@@ -402,7 +455,7 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                 throw when {
                     e is MediaServerFailure -> e
                     sendServerCredentials -> MediaServerFailure("Server unavailable", transportError = e.javaClass.simpleName)
-                    // ZEZVZYXJ: the server sent the video to another host and that host never answered.
+                    // the server sent the video to another host and that host never answered.
                     // Say which kind of host and how reaching it failed, never the address.
                     else -> RemoteMediaHttp.transportFailure(e).let { MediaServerFailure(it.code, transportError = it.transportError,
                         redirect = redirectKind(redirects, uri, target), redirectHost = MediaServerConnectTrace.hostKind(target.host)) }

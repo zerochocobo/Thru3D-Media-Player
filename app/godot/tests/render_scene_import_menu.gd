@@ -88,7 +88,7 @@ func _run() -> void:
 	menu._activate(menu.NEXT)
 	_check(menu.page == 1, "A fourth entry goes to a second page")
 	menu._activate(menu.PREVIOUS)
-	menu.mode = "image"
+	menu.mode = "model"
 	menu.refresh()
 	_check(not menu._cards.any(func(card): return card.get("scene", false)), "3D scenes are not offered where they cannot be used")
 	menu.mode = "global"

@@ -341,7 +341,7 @@ func TestPlaybackGatewayStatusIsPreservedWithoutDiscardingAValidLink(t *testing.
 }
 
 func TestPlaybackDroppedConnectionDiscardsTheTicketForTheRetry(t *testing.T) {
-	// MWHJGPFA: the download server took the connection and reset it before any response.
+	// the download server took the connection and reset it before any response.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -629,7 +629,7 @@ func TestPlaybackFailureNamesTheStepAndErrorKind(t *testing.T) {
 		step, kind   string
 	}{
 		{"whole read", "/broken", 0, "fixture-player", "proxy", "http"},
-		{"first part", "/broken", 16, "fixture-player", "first_part", ""},
+		{"first part", "/broken", 16, "fixture-player", "first_part", "http"},
 		{"provider link", "/valid", 0, "other-player", "link", "other"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -652,6 +652,68 @@ func TestPlaybackFailureNamesTheStepAndErrorKind(t *testing.T) {
 	handler, uri, _ := playbackRecoveryHandler(t, d, file)
 	if w := playbackRecoveryRequest(handler, uri); w.Code != 206 || w.Header().Get("X-Thru3D-Read-Step") != "" {
 		t.Fatal("a successful read must not carry a failure label", w.Code)
+	}
+}
+
+// OpenList's multi-part reader reported every refused PikPak part as a cancelled 502.
+func TestRefusedPartsReportTheUpstreamStatus(t *testing.T) {
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 32)
+	for _, test := range []struct {
+		name   string
+		answer func(w http.ResponseWriter)
+		code   int
+		kind   string
+	}{
+		{"forbidden", func(w http.ResponseWriter) { w.WriteHeader(403) }, 403, "http"},
+		{"traffic used up", func(w http.ResponseWriter) { w.WriteHeader(509) }, 509, "http"},
+		{"refusal page instead of the part", func(w http.ResponseWriter) { w.Write([]byte(`{"error":"private"}`)) }, 502, "range"},
+		{"another file's size", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 42-57/99999")
+			w.WriteHeader(206)
+			w.Write(payload[42:58])
+		}, 502, "range"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { test.answer(w) }))
+			defer upstream.Close()
+			d := &playbackProxyFixture{origin: upstream.URL, partSize: 16}
+			file := &model.Object{ID: "9", Name: "film.mp4", Size: int64(len(payload)), Modified: time.Unix(0, 0)}
+			handler, uri, lease := playbackRecoveryHandler(t, d, file)
+			r := httptest.NewRequest("GET", uri, nil)
+			r.Header.Set("User-Agent", "fixture-player")
+			r.Header.Set("Range", "bytes=42-103")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != test.code || w.Header().Get("X-Thru3D-Read-Step") != "first_part" || w.Header().Get("X-Thru3D-Read-Error") != test.kind {
+				t.Fatal("part refusal mislabelled", w.Code, w.Header())
+			}
+			if w.Body.Len() != 0 || len(lease.links) != 0 {
+				t.Fatal("a refused part sent a body or kept its ticket", w.Body.Len(), len(lease.links))
+			}
+		})
+	}
+}
+
+func TestObservedPartsDeliverTheFileWithTheProviderHeaders(t *testing.T) {
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 64)
+	var wrong atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") != "provider-agent" || r.Header.Get("Range") == "" {
+			wrong.Add(1)
+		}
+		http.ServeContent(w, r, "film.mp4", time.Unix(0, 0), bytes.NewReader(payload))
+	}))
+	defer upstream.Close()
+	d := &playbackProxyFixture{origin: upstream.URL, partSize: 64}
+	file := &model.Object{ID: "9", Name: "film.mp4", Size: int64(len(payload)), Modified: time.Unix(0, 0)}
+	handler, uri, _ := playbackRecoveryHandler(t, d, file)
+	r := httptest.NewRequest("GET", uri, nil)
+	r.Header.Set("User-Agent", "fixture-player")
+	r.Header.Set("Range", "bytes=42-903")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != 206 || !bytes.Equal(w.Body.Bytes(), payload[42:904]) || wrong.Load() != 0 {
+		t.Fatal("parts were not reassembled", w.Code, w.Body.Len(), wrong.Load())
 	}
 }
 

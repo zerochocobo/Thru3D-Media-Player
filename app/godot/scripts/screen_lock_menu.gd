@@ -20,7 +20,7 @@ func row(y: float) -> void:
 	menu._tips[TOGGLE] = menu.I18n.t("Unlock screen" if locked else "Lock screen")
 
 func protected_target(target: int) -> bool:
-	if target >= menu.trim_panel.BASE and target < menu.trim_panel.BASE + 3: return true
+	if target >= menu.trim_panel.BASE and target < menu.trim_panel.BASE + 3: return not menu.trim_panel.blocked()
 	if target in [menu.SCREEN_SET_DEFAULT, menu.SCREEN_AUTO_DEFAULT, SAVE, menu.SCREEN_CINEMA, menu.SCREEN_CINEMA_OFF, menu.ROTATION_RESET, menu.SPATIAL_FOV]: return true
 	if target >= menu.ROTATION_PRESET and target < menu.ROTATION_PRESET + menu.ROTATION_ANGLES.size(): return true
 	if target >= menu.SCREEN_PRESET and target < menu.SCREEN_PRESET + menu.ScreenPresets.ITEMS.size(): return true

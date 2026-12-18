@@ -133,6 +133,27 @@ internal class ArchiveBridge(private val context: () -> Context?, private val so
         try { validatePage(uri); return file }
         catch (error: Exception) { file.delete(); throw error }
     }
+    /** A separate transfer ticket keeps the cover out of foreground page selection. */
+    fun cover(id: Int, uri: String): Int {
+        if (closed || !uri.startsWith("comic://")) return -1
+        val serial = generation.get()
+        worker.execute {
+            val cancel = CloudCancellation()
+            cancellation = cancel
+            try {
+                if (closed || serial != generation.get()) return@execute
+                val jpg = runCatching {
+                    val page = takePage(uri, cancel)
+                    try {
+                        if (page.length() in 1L..16L*1024*1024) ReadingCover.image(page.readBytes()) else null
+                    } finally { page.delete() }
+                }.getOrNull()
+                if (!closed && serial == generation.get()) emit(id, JSONObject().put("cover_jpg",jpg).toString())
+            } finally { if (cancellation === cancel) cancellation = null }
+        }
+        return id
+    }
+
     fun stop(expected: String = "") {
         if (expected.isNotEmpty() && expected != session) return
         val serial = generation.incrementAndGet(); cancellation?.cancel(); cancelPage()

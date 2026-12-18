@@ -37,6 +37,111 @@ func drag_direction(app: Node, mode: String, degrees: int) -> void:
 func has_notice(panel: Node3D, target: int) -> bool:
 	return panel._buttons.any(func(button): return button.target == target and button.node.has_node("NewSceneDot"))
 
+func _relative_photo(main: Node) -> Transform3D:
+	return main.xr_camera.global_transform.affine_inverse() * main.photo.global_transform * main.photo.flat_pose
+
+func _photo_rooms(main: Node, directory: String) -> void:
+	main.set_process(false)
+	main.view_follow.set_enabled(false)
+	for menu in [main.recent_menu, main.video_menu, main.photo_menu, main.music_menu, main.scenery_menu]:
+		menu.visible = false
+	var p: Node3D = main.photo
+	p.history_enabled = false
+	main.photo_active = true
+	main.player_menu = main.photo_menu
+	var path := directory.path_join("flat.png")
+	Image.create(320, 240, false, Image.FORMAT_RGB8).save_png(path)
+	check(p.open_image("file://" + path, "flat.png"), "Open a flat photo")
+	var deadline := Time.get_ticks_msec() + 10000
+	while p.loading and Time.get_ticks_msec() < deadline: await process_frame
+	p.finish_transition()
+	p._reveal_seconds = 0.
+	main._update_background()
+	main._place_screen(true)
+	p.gallery.recenter()
+	var initial := _relative_photo(main)
+	check(initial.origin.z < -0.5 and p._texture != null, "Flat photo is in front of the viewer")
+	for id in ["cinema", "private_beach", "dark", "magic_cottage", "christmas_cabin", "cinema"]:
+		main.scenery.select("global", id)
+		await wait_for(main.scenery)
+		check(main.background.choice == id, "Photo scene selection: " + id)
+		if id in ["cinema", "private_beach"]: check(main._cinema_scene_active(), "Visible in photo mode: " + id)
+		if id == "magic_cottage": check(main._cottage_presented, "Attic stays present")
+		if id == "christmas_cabin": check(main._cabin_presented, "Cabin stays present")
+		check(_relative_photo(main).is_equal_approx(initial), "Preserve the picture across entry/exit: " + id + str(_relative_photo(main).origin))
+	var offset := initial
+	offset.origin.x += .3
+	p.set_flat_world_pose(main.xr_camera.global_transform * offset)
+	main._recenter()
+	check(_relative_photo(main).is_equal_approx(initial), "Recenter moves the picture in a cinema")
+	check(main.scenery.snapshot("global").cinema_seats, "Halls and seats are available while looking at photos")
+	p.toggle_inspect()
+	var detail: Transform3D = main.xr_camera.global_transform.affine_inverse() * p._detail.global_transform
+	main.view_follow.set_enabled(true)
+	main._capture_follow_screen(p, main.xr_camera.global_transform)
+	check(main.cinema_environment.take_seat("N12"), "Move to another seat")
+	main.cinema_environment.set_view_tilt(30)
+	main._update_view_follow()
+	check(_relative_photo(main).is_equal_approx(initial), "Following preserves the photo through seat and tilt changes")
+	check(p.inspect and detail.is_equal_approx(main.xr_camera.global_transform.affine_inverse() * p._detail.global_transform), "Magnifier moves with the picture")
+	p.close_inspect()
+	main.view_follow.set_enabled(false)
+	main.cinema_environment.set_view_tilt(0)
+	main.photo_active = false
+	check(main._cinema_request_interaction("move") and main._cinema_interaction_owns(), "Walk before opening the album")
+	main.photo_active = true
+	check(not main._cinema_interaction_owns() and main._shortcut_allowed("photo_next"), "Walking cannot steal photo controls")
+	main._cinema_request_interaction("watch")
+	p.geometry = 3
+	p._apply_geometry()
+	main._update_background()
+	check(not main._cinema_scene_active(), "A panorama hides room geometry")
+	p.portrait_requested = true
+	main.settings.set_value("alpha", "keep_background", true)
+	main._update_background()
+	await process_frame
+	check(main._cinema_scene_active() and p.scene_overlay and p.material.shader.code.contains("depth_test_disabled")
+		and p.material.render_priority > 0 and p.material.get_shader_parameter("photo_texture") == p._texture,
+		"An immersive cutout stays in front of the retained room without losing its photo")
+	p.portrait_requested = false
+	main._update_background()
+	check(not p.scene_overlay and p.material.shader == p.SHADER and not main._cinema_scene_active(), "Restore normal depth after cutout")
+	p.gallery.set_process(false)
+	p.gallery.mode = p.Gallery.Layout.WALL
+	p.queue.assign([{"uri":"file:///panorama.jpg", "title":"panorama.jpg",
+		"photo_info":{"panorama":true, "width":4096, "height":2048}}])
+	p._select_gallery_item(0)
+	p.gallery.focus = 0
+	p.gallery.progress = 1.
+	p.gallery.return_focus()
+	check(main._cinema_scene_active(), "Returning from a panorama brings the room back")
+	p.gallery.clear_focus()
+	main._update_background()
+	check(p.geometry == 3 and p.gallery.overview() and main._cinema_scene_active(), "Remembered panorama geometry cannot hide the album wall's room")
+	var scenes: Node = main.scene_import
+	scenes.library.directory = directory.path_join("scenes")
+	var model := directory.path_join("Home.glb")
+	var fixture := preload("res://tests/test_scene_import_library.gd").new()
+	fixture._glb(model, 2.)
+	fixture.free()
+	main.scenery._command("model_as_scene", {"uri":model, "title":"Home.glb"})
+	deadline = Time.get_ticks_msec() + 15000
+	await process_frame
+	while (scenes.library.busy or not scenes.pending_id.is_empty() or main.scenery.global_background_pending()) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(scenes.movable() and not scenes.active_id.is_empty(), "An imported room can show the wall")
+	var room: String = scenes.active_id
+	p.gallery.focus = 0
+	main._update_background()
+	check(not scenes.movable() and scenes.active_id == room, "A panorama suspends the imported room")
+	p.gallery.clear_focus()
+	main._update_background()
+	check(scenes.movable() and scenes.active_id == room, "Return to the same imported room")
+	# The renderer needs three frames plus its post-draw callback for the new card.
+	if DisplayServer.get_name() != "headless":
+		for frame in 5: await process_frame
+		check(FileAccess.file_exists(scenes.library.thumbnail_path(room)), "Finish capturing the imported scene before closing")
+
 func _run() -> void:
 	var directory:=ProjectSettings.globalize_path("res://../../build/output/scenery-integration-")+str(Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(directory)
@@ -49,7 +154,7 @@ func _run() -> void:
 	main.recent_menu.section=main.LibraryMenu.Section.SETTINGS; main.recent_menu.tab=main.recent_menu.GENERAL_TAB; main.recent_menu.refresh()
 	check(not main.recent_menu._buttons.any(func(item): return item.target==main.recent_menu.TAB_BASE+main.recent_menu.BACKGROUND_TAB),"Global settings no longer expose a Background tab")
 	check(has_notice(main.recent_menu, main.recent_menu.SCENERY), "A saved dark background gets a scene footer marker")
-	check(scenery.show_builtin_notice(main.video_menu) and not scenery.show_builtin_notice(main.photo_menu),
+	check(scenery.show_builtin_notice(main.video_menu) and scenery.show_builtin_notice(main.photo_menu),
 		"Only buttons opening the global picker offer new rooms")
 	scenery.open()
 	main.scenery_menu.show_adjust()
@@ -89,17 +194,15 @@ func _run() -> void:
 	var id:=str(scenery.library.assets.keys()[0])
 	main.photo_active=true; main.player_menu=main.photo_menu
 	main.photo_menu.section=0; main.photo_menu.refresh()
-	check(not main.photo_menu._buttons.any(func(item): return item.target==main.photo_menu.PHOTO_SCENERY),"Image control bar removes its old background entry")
 	scenery.open(main.recent_menu)
-	check(main.scenery_menu.mode=="image","Image context defaults to image mode")
-	main.scenery_menu._activate(main.scenery_menu.MODE)
-	check(main.scenery_menu.mode=="global","User can explicitly choose global scope")
+	check(main.scenery_menu.mode=="global","The photo library opens shared scenes")
 	main.scenery_menu.dismiss(); scenery.open(main.photo_menu)
-	check(main.scenery_menu.mode=="image","Reopening from image controls resets scope to image rather than last global tab")
-	scenery.select("image",id); await wait_for(scenery)
-	check(main.photo_background.choice=="custom" and main.background.choice=="dark","Image choice does not change global background")
-	check(main.photo_background.ready_sky()!=null,"Selected custom image renders")
-	check(scenery.library.bindings.image.id==id,"Mode binding commits after load")
+	check(main.scenery_menu.mode=="global" and main.scenery_menu._cards.any(func(c): return c.id=="cinema"),"Photo controls offer 3D rooms")
+	check(not main.scenery_menu._buttons.any(func(b): return b.target==main.scenery_menu.DECOR),"Photo interaction has priority over decorating")
+	scenery.select("global",id); await wait_for(scenery)
+	check(main.background.choice=="custom" and main._active_background()==main.background,"Images use the shared background")
+	check(main.background.ready_sky()!=null,"Selected custom image renders")
+	check(scenery.library.bindings.global.id==id,"Shared binding commits after load")
 	scenery.use_native_dialogs=false; scenery._begin_import()
 	check(main.recent_menu.background_picker_mode and not main.scenery_menu.visible,"Shared picker temporarily owns input")
 	check(not main.recent_menu._buttons.filter(func(item): return item.target==main.recent_menu.SCENERY)[0].enabled,"Background import cannot recursively open another scene modal")
@@ -114,14 +217,14 @@ func _run() -> void:
 	check(scenery._pending.global.candidate.sky==null,"Preload candidate prepares data without allocating an unused sky")
 	scenery.select("global","dark"); await wait_for(scenery)
 	check(main.background.choice=="dark","Rapid requests commit only latest choice")
-	check(main.photo_background.choice=="custom","Other scope remains intact")
+	check(main.model_background.choice=="wireframe","Model viewer remains independent")
 	var previous: String=main.background.choice
 	scenery.library.assets["a".repeat(64)]={"title":"Missing","orientation":1}
 	scenery.select("global","a".repeat(64)); await wait_for(scenery)
 	check(main.background.choice==previous,"Failed load keeps previous presented scene")
 	check(scenery.library.bindings.global.id=="dark","Failed load keeps previous saved binding")
 	scenery.library.assets.erase("a".repeat(64))
-	scenery.import_current({"path":source,"geometry":3},"Late import","global")
+	scenery.import_current({"path":source,"geometry":3},"Late import")
 	scenery.select("global","dark"); await wait_for(scenery)
 	check(main.background.choice=="dark","Late import cannot override a newer selection")
 	main.scenery_menu.view="manage"; main.scenery_menu.refresh()
@@ -149,7 +252,7 @@ func _run() -> void:
 	main.scenery_menu._activate(more_target)
 	main.scenery_menu._activate(main.scenery_menu.REMOVE)
 	main.scenery_menu._activate(main.scenery_menu.CONFIRM); await wait_for(scenery)
-	check(not scenery.library.assets.has(id) and main.photo_background.choice=="belfast","Confirmed remove restores the referenced mode")
+	check(not scenery.library.assets.has(id) and main.background.choice=="dark","Removing an unused panorama keeps the current background")
 	var sleep_tag: String=scenery.library.collection.tag_named("睡前")
 	check(not scenery.library.collection.favorites.has(panorama_key) and scenery.library.collection.tags[sleep_tag].members.is_empty(),"Removing a panorama clears its favorite and tag membership")
 	check(FileAccess.file_exists(source),"Manager never deletes original image")
@@ -159,6 +262,7 @@ func _run() -> void:
 	check(main.recent_menu.background_picker_mode and main.recent_menu.image_picker_mode,"Batch picker reuses existing image browser")
 	main.recent_menu.dismiss()
 	check(not main.recent_menu.background_picker_mode,"Cancel clears picker state")
+	await _photo_rooms(main, directory)
 	main.free(); await process_frame
 	# Both legacy owned copies migrate to one content identity without removing either source.
 	var legacy_config:=ConfigFile.new(); var legacy_paths: Array=[]
@@ -173,24 +277,24 @@ func _run() -> void:
 	var legacy_settings:=directory.path_join("legacy.cfg"); legacy_config.save(legacy_settings)
 	var migrated:=Main.new(); migrated.settings_path=legacy_settings; root.add_child(migrated)
 	await wait_for(migrated.scenery)
-	check(migrated.background.choice=="custom" and migrated.photo_background.choice=="custom","Both legacy mode selections migrate")
+	check(migrated.background.choice=="custom" and not migrated.scenery.library.bindings.has("image"),"Only the global selection remains active")
 	var presented_sky: Sky=migrated.background.ready_sky()
 	check(presented_sky!=null and migrated.background.ready_sky()==presented_sky,"Displayed panorama creates one reusable sky")
 	check(migrated.scenery.library.assets.size()==1,"Identical legacy copies deduplicate across modes")
-	check(migrated.background.custom_path==migrated.photo_background.custom_path,"Migrated modes share the same immutable asset")
+	check(migrated.background.custom_path==migrated.scenery.library.image_path(migrated.scenery.global_background_id()),"Migration uses the shared immutable asset")
 	check(legacy_paths.all(func(path): return FileAccess.file_exists(path)),"Migration keeps original portable copies")
 	legacy_config.load(legacy_settings)
 	check(legacy_config.get_value("appearance","background_asset_id")==legacy_config.get_value("photo_background","background_asset_id"),"Stable asset references persist per mode")
-	check(migrated.background.yaw == 45 and migrated.photo_background.yaw == 315, "Existing 45-degree presets restore in both modes")
+	check(migrated.background.yaw == 45, "Global angle wins over the photo angle")
 	drag_direction(migrated, "global", 73)
 	migrated.photo_active = true
 	migrated._update_background()
-	drag_direction(migrated, "image", 214)
+	drag_direction(migrated, "global", 214)
 	migrated.free(); await process_frame
 	var restored:=Main.new(); restored.settings_path=legacy_settings; root.add_child(restored)
 	await wait_for(restored.scenery)
-	check(restored.background.choice=="custom" and restored.photo_background.choice=="custom","Catalog and mode bindings restore across restart")
-	check(restored.background.yaw == 73 and restored.photo_background.yaw == 214, "Each mode restores its fine angle for the shared panorama after restart")
+	check(restored.background.choice=="custom" and restored.scenery.library.assets.size()==1,"Catalog and shared choice restore across restart")
+	check(restored.background.yaw == 214, "Photo adjustment persists for video after restart")
 	restored.free(); await process_frame
 	for path in legacy_paths: DirAccess.remove_absolute(path)
 	print("Scenery integration: %d checks, %d failures"%[checks,failures.size()]); quit(0 if failures.is_empty() else 1)

@@ -10,11 +10,9 @@ const Info := preload("res://scripts/image_info.gd")
 const Rules := preload("res://scripts/panorama_background_rules.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
 const MODES := [{"id":"global", "label":"Global", "default":"christmas_cabin", "hidden":false,"section":"appearance","cinema":true},
-	{"id":"image", "label":"Image mode", "default":"belfast", "hidden":false,"section":"photo_background","cinema":false},
 	{"id":"reading", "label":"Reading mode", "default":"", "hidden":true,"section":"reading_background","cinema":false},
-	# Panoramas like image mode, and the line-drawn space no other mode offers. No tab of its own:
-	# it is chosen from inside the model viewer.
-	{"id":"model", "label":"Model viewer", "default":"wireframe", "hidden":false,"section":"model_background","cinema":false,"tab":false}]
+	# Only the model viewer keeps a separate environment.
+	{"id":"model", "label":"Model viewer", "default":"wireframe", "hidden":false,"section":"model_background","cinema":false}]
 var directory := "user://background_library"
 var assets: Dictionary = {}
 var reviews: Dictionary = {}
@@ -138,11 +136,13 @@ func load_catalog() -> void:
 			assets[id] = item.duplicate(true)
 		bindings.clear()
 		for mode in value.bindings:
+			if mode == "image": continue # Retire the selection, never the shared asset.
 			var binding: Variant=value.bindings[mode]
 			if binding is Dictionary and binding.get("id") is String:
 				bindings[str(mode)]={"id":str(binding.id),"yaw":fposmod(float(binding.get("yaw",0)),360),"brightness":clampf(float(binding.get("brightness",1)),.5,1.25)}
 		_recovered=suffix=="catalog.bak"
 		collection.restore(value.get("collection", {}))
+		collection.filters.erase("image")
 		return
 
 func save_catalog() -> bool:

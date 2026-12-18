@@ -11,6 +11,7 @@ extends Node3D
 ## main.gd owns the input and the menus round it; this node only does what it is asked, and says
 ## what it shows through `snapshot` (the bar's state).
 signal closed(origin: String)
+signal model_shown(row: Dictionary, item: Dictionary)
 ## A scene is already importing. A prop can be put down only after the viewer has closed.
 signal gaussian_accepted(prop_id: String)
 const Props := preload("res://scripts/scene_import/scene_props.gd")
@@ -94,6 +95,7 @@ var ray_provider := Callable()
 ## A row asked for and waiting on its copy into the library.
 var _waiting := {}
 var _copying := {}
+var _opening := {}
 var _loading := false
 var _gaussian_thread: Thread
 var _gaussian_request := {}
@@ -156,8 +158,12 @@ func open(row: Dictionary, list: Array = [], from: String = "library") -> void:
 		bar.view = "bar"
 		bar.visible = true
 	source = list if not list.is_empty() else [row]
-	index = maxi(0, source.find_custom(func(entry: Dictionary) -> bool: return _same(entry, row)))
-	_show(row)
+	index = source.find_custom(func(entry: Dictionary) -> bool: return _same(entry, row))
+	# The browser list also carries the original folder and any prior library id.
+	if index >= 0: _show(source[index])
+	else:
+		index = 0
+		_show(row)
 
 func _same(a: Dictionary, b: Dictionary) -> bool:
 	if a.has("id") and b.has("id"): return str(a.id) == str(b.id)
@@ -166,9 +172,13 @@ func _same(a: Dictionary, b: Dictionary) -> bool:
 ## The library's id for a row: its own, or the copy already made of that file.
 func _known(row: Dictionary) -> String:
 	if row.has("id"): return str(row.id) if library.items.has(str(row.id)) else ""
+	if row.has("model_id"):
+		var id := str(row.model_id)
+		return id if library.items.has(id) and not library.visiting.has(id) and FileAccess.file_exists(library.source_path(id)) else ""
 	return library.find(str(row.get("title", "")), int(row.get("bytes", -1)))
 
 func _show(row: Dictionary) -> void:
+	_opening = row
 	_photo_raster = null
 	_photo_cpu_core = null
 	_photo_saved = false
@@ -212,7 +222,8 @@ func _show(row: Dictionary) -> void:
 		_waiting = {}
 		_load(known)
 		return
-	if row.has("id"):
+	if row.has("id") or str(row.get("uri", "")).begins_with("model://"):
+		_waiting = {}
 		status = "Could not open this model"
 		_refresh()
 		return
@@ -320,8 +331,8 @@ func _props_changed() -> void:
 	# Opened at the size it reads best at, turned the way it was last set upright.
 	scale_mode = _default_size(item)
 	_place(item, true)
-	if decor and (item.kind == "model" or library.items.get(current, {}).get("kept", false)):
-		decor.photograph(item)
+	if not is_instance_valid(_photo_raster) and library.items.has(current) and not library.visiting.has(current):
+		model_shown.emit(_opening, item)
 	_refresh()
 
 ## A photo reconstruction has no known physical size. Keep it within reach
@@ -664,7 +675,10 @@ func _resume_animation_pose() -> void:
 
 func _row_of(card: Dictionary) -> Dictionary:
 	if card.has("id"): return {"id": str(card.id), "title": str(card.get("title", ""))}
-	return {"uri": str(card.get("uri", "")), "title": str(card.get("file", card.get("title", ""))), "bytes": int(card.get("bytes", -1))}
+	var row := {"uri": str(card.get("uri", "")), "title": str(card.get("file", card.get("title", ""))), "bytes": int(card.get("bytes", -1))}
+	for key in ["location", "model_id"]:
+		if card.has(key): row[key] = card[key]
+	return row
 
 func _apply_display() -> void:
 	var entry := item()
@@ -687,6 +701,7 @@ func close() -> void:
 	props.visible = false
 	space.visible = false
 	bar.dismiss()
+	_opening = {}
 	_waiting = {}
 	_loading = false
 	_gaussian_token += 1
@@ -927,7 +942,7 @@ func _shelf_rows(tab: String) -> Array:
 
 func _card(row: Dictionary) -> Dictionary:
 	var card := row.duplicate()
-	var id: String = str(row.get("id", "")) if row.has("id") else library.find(str(row.get("title", "")), int(row.get("bytes", -1)))
+	var id := _known(row)
 	if not row.has("id"): card["file"] = str(row.get("title", ""))
 	if not id.is_empty() and library.items.has(id):
 		card["title"] = str(library.items[id].title)

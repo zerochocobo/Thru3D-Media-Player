@@ -227,14 +227,23 @@ void fragment() {
 	vec2 local_uv = raw_eye_uv(shown_uv);
 	int eye = source_eye();
 	vec2 eye_size = projection_uv_packed ? source_size : view_size();
+	// The mono depth path reads the original video even after applying the
+	// eye's offset. Keep the centre and footprint inside the visible source.
+	vec2 lo = vec2(0.5) / source_size;
+	vec2 hi = vec2(1.0) - lo;
+	if (depth_enabled && !stereo_sbs && any(notEqual(video_trim, vec4(0.0)))) {
+		vec2 a = raw_eye_uv(aligned_eye_uv(trimmed_uv(vec2(0.0))));
+		vec2 b = raw_eye_uv(aligned_eye_uv(trimmed_uv(vec2(1.0))));
+		lo += min(a, b);
+		hi -= vec2(1.0) - max(a, b);
+	}
 	vec2 color_p = clamp(local_uv, vec2(0.5) / eye_size, vec2(1.0) - vec2(0.5) / eye_size);
+	if (depth_enabled && !stereo_sbs) { color_p = clamp(color_p, lo, hi); }
 	if (!projection_uv_packed && stereo_sbs && top_bottom) { color_p.y = (color_p.y + float(eye)) * 0.5; }
 	else if (!projection_uv_packed && stereo_sbs) { color_p.x = (color_p.x + float(eye)) * 0.5; }
 	vec3 rgb = texture(color_texture, color_p).rgb;
 	vec2 color_dx = dFdx(color_p);
 	vec2 color_dy = dFdy(color_p);
-	vec2 lo = vec2(0.5) / source_size;
-	vec2 hi = vec2(1.0) - lo;
 	if (stereo_sbs && top_bottom) { lo.y += float(eye) * 0.5; hi.y -= float(1 - eye) * 0.5; }
 	else if (stereo_sbs) { lo.x += float(eye) * 0.5; hi.x -= float(1 - eye) * 0.5; }
 	if (!projection_mesh) { rgb = footprint_color(color_p, color_dx, color_dy, lo, hi, rgb); }

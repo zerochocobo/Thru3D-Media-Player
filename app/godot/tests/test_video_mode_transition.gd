@@ -174,6 +174,12 @@ func run() -> void:
 	check(Transition.snapshot_size(Vector2i(128, 64)) == Vector2i(128, 64), "Small frames retain all pixels")
 	await sbs_seek()
 	var v := player()
+	v.black_bars.automatic = true
+	v._apply_geometry()
+	var margins := Vector4(.06, .10, .06, .10)
+	v.black_bars.detected = margins
+	v._apply_geometry()
+	var cropped := v._flat.size
 	v.depth_requested = true; v.auto_depth = true
 	v._request_revision()
 	check(v.platform.snapshots == [[7, 2048, 1152]] and v.opens.is_empty() and v.panel.visible, "Switching from the Surface keeps its original picture during full-frame capture")
@@ -189,7 +195,10 @@ func run() -> void:
 	check(not v.requested_play, "Reopen preserves the original pause state")
 	v.mode_transition.finish_frame()
 	check(v.mode_transition.active(), "No image or effect-ready event can end the hold before a bound first frame")
-	v._binding.bind(v.material, {"session_id": v.media.session_id, "slot_token": 99})
+	v._binding.bind(v.material, {"session_id": v.media.session_id, "slot_token": 99, "warp_texture_id": 10})
+	v.media.format = {"width": 3840, "height": 2160}
+	v._apply_geometry()
+	check(v._trim == margins and v._flat.size == cropped, "Reopening into a paused generated pair keeps the verified four-edge crop")
 	v.panel.visible = true; v._waiting_first = false
 	v.mode_transition.target_ready(v.media.session_id)
 	v.mode_transition.finish_frame()

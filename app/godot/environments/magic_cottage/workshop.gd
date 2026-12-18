@@ -338,6 +338,9 @@ func place_ball(glass: MeshInstance3D, id: String, radius: float, shown: bool) -
 		var bounds := AABB(center, Vector3.ZERO).expand(feet).grow(radius)
 		if film_radius > 0.: shown = not _arc_crosses(bounds)
 		else: shown = not bounds.intersects(AABB(Vector3(-film_size.x, -film_size.y, 0.) * .5, Vector3(film_size.x, film_size.y, 0.)))
+		if shown and vista and vista.ocean:
+			var stand := AABB(glass.position,Vector3.ZERO).expand(Vector3(glass.position.x,0.,glass.position.z))
+			shown = not vista.ocean.blocks_view(stand.grow(radius),glass.visible)
 	if glass.visible != shown:
 		glass.visible = shown
 		for part in glass.get_meta("stand"): part.visible = shown
@@ -463,8 +466,10 @@ func apply_skin(next: Dictionary) -> void:
 		vista = Vista.new()
 		room.add_child(vista)
 		for receiver: ShaderMaterial in room_shaders.values():
-			if receiver.shader == preload("motion/bounce.gdshader"): vista.receivers.append(receiver)
+			if receiver.shader in [preload("motion/bounce.gdshader"),preload("vistas/deep_sea/deck.gdshader")]:
+				vista.receivers.append(receiver)
 		vista.setup(view,high_quality,scene_settings,models.get_node("Landscape").get_active_material(0),moving_materials)
+		if vista.ocean: vista.ocean.furnish(models)
 		vista.film(movie)
 	for pane in sky_panes: pane.visible = skin.is_empty() or not has_landscape
 	if skin.is_empty() or not has_landscape:
@@ -1191,9 +1196,14 @@ func tick(delta: float, now: int, pose: Variant) -> void:
 		room.position.y = -(seat_lift+spell_drop)
 		for id in homes:
 			# The hearth and its fire stay on the floor; a floating stone plinth read as a mistake.
-			if id in ["Shell","Lead","MirrorSeal","Kettle","Fire","Landscape"]: continue
+			if id in ["Shell","Lead","MirrorSeal","Kettle","Fire","Landscape","PortDesk","StarboardDesk"]: continue
 			var rise := seat_lift+drop*lift if id=="Settle" else (.79+.12*sin(age*1.2+float(str(id).length())))*lift
 			models.get_node(id).position=Vector3(homes[id])+Vector3.UP*rise
+	# Use this frame's lift and spell displacement for both eye rays.
+	if vista and vista.ocean:
+		var observer := room.to_local(eye.origin) if movie and pose!=null else SEAT+Vector3.UP*(seat_lift+spell_drop)
+		if vista.ocean.sync(room.global_transform,film_pose,film_size,film_radius,film_rotation,movie,observer) and movie:
+			place_balls()
 	pot_shift = pot_shift.lerp(pot_goal,1.-exp(-delta*9.))
 	if pot_hand == "" and pot_shift.length_squared() < .000004:
 		pot_shift = Vector3.ZERO
@@ -1295,11 +1305,12 @@ func moving_interior(item: MeshInstance3D, base: BaseMaterial3D) -> ShaderMateri
 
 func _receiver(item: MeshInstance3D, base: BaseMaterial3D, kind: int) -> ShaderMaterial:
 	var lit := ShaderMaterial.new()
-	lit.shader = preload("motion/bounce.gdshader")
+	lit.shader = preload("vistas/deep_sea/deck.gdshader") if kind==1 else preload("motion/bounce.gdshader")
 	lit.set_shader_parameter("detail",base.albedo_texture)
 	lit.set_shader_parameter("gain",Vector3(base.albedo_color.r,base.albedo_color.g,base.albedo_color.b))
-	lit.set_shader_parameter("origin",item.position)
-	lit.set_shader_parameter("kind",kind)
+	if kind!=1:
+		lit.set_shader_parameter("origin",item.position)
+		lit.set_shader_parameter("kind",kind)
 	if kind==12: lit.resource_name = "indirect"
 	return lit
 
@@ -1308,10 +1319,20 @@ func prepare_room_materials(item: MeshInstance3D) -> void:
 	for surface in item.mesh.get_surface_count():
 		var sheen := item.get_active_material(surface) as ShaderMaterial
 		if sheen:
-			if not room_shaders.has(sheen): room_shaders[sheen] = sheen.duplicate()
-			item.set_surface_override_material(surface, room_shaders[sheen])
+			# Packed held and fixed brass have the same lift. One shared
+			# material can follow either model matrix without an extra clock.
+			var brass: bool = sheen.resource_name=="sheen" and skin.get("view","")=="deep_sea"
+			var key: Variant = &"ocean_brass" if brass else sheen
+			if not room_shaders.has(key):
+				var local := sheen.duplicate() as ShaderMaterial
+				room_shaders[key] = local
+				if brass:
+					local.shader = preload("vistas/deep_sea/brass.gdshader")
+					local.set_shader_parameter("lift",sheen.get_shader_parameter("lift"))
+					bind_motion(local)
+			item.set_surface_override_material(surface, room_shaders[key])
 			if sheen.resource_name == "landscape_motion":
-				outdoor_motion = room_shaders[sheen]
+				outdoor_motion = room_shaders[key]
 				bind_motion(outdoor_motion)
 			continue
 		var base := item.get_active_material(surface) as BaseMaterial3D

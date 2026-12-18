@@ -1,6 +1,5 @@
 extends RefCounted
 signal changed
-signal locking
 signal lock_changed
 const Memory := preload("res://scripts/file_mode_memory.gd")
 const Location := preload("res://scripts/media_location.gd")
@@ -97,7 +96,7 @@ func _write_plain(text: String) -> bool:
 	if DirAccess.rename_absolute(_plain() + ".tmp", _plain()) != OK: return false
 	return true
 
-func toggle(uri: String, title: String, kind: String, location: Dictionary = {}) -> bool:
+func toggle(uri: String, title: String, kind: String, location: Dictionary = {}, shelf := {}, reading := {}) -> bool:
 	if contains(uri): return remove(uri)
 	var key := key_for(uri)
 	if key.is_empty(): return false
@@ -106,7 +105,21 @@ func toggle(uri: String, title: String, kind: String, location: Dictionary = {})
 	if record.is_empty(): record = {"private": {}}
 	record.merge({"uri": uri, "title": title.replace("\n", " ").left(256), "kind": kind,
 		"location": Location.clean(location), "added": Time.get_unix_time_from_system(), "favorite": true}, true)
+	if not shelf.is_empty(): record.shelf = shelf.duplicate()
+	if not reading.is_empty(): record.reading = reading.duplicate()
 	proposed[key] = record
+	return _save(proposed)
+
+func apply_shelf_changes(remove: Array, add: Array) -> bool:
+	if protected or locked or busy or read_only: return false
+	if remove.is_empty() and add.is_empty(): return true
+	var proposed := entries.duplicate(true)
+	for uri in remove: proposed.erase(key_for(uri))
+	for entry in add:
+		var key := key_for(entry.uri)
+		if key.is_empty(): return false
+		entry.merge({"favorite":true,"added":Time.get_unix_time_from_system(),"private":{}})
+		proposed[key] = entry
 	return _save(proposed)
 
 func remove(uri: String) -> bool:
@@ -198,7 +211,6 @@ func clear_recent_records(uris: Array) -> bool:
 
 func lock() -> void:
 	if not protected or locked or busy: return
-	locking.emit()
 	entries.clear(); undo.clear(); locked = true; away_since = -1
 	if platform: platform.favorites_vault_lock()
 	revision += 1; lock_changed.emit(); changed.emit()

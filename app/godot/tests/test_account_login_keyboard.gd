@@ -1,6 +1,6 @@
 extends SceneTree
 
-## The account login's in-app keyboard (QIYU 115, Q3FSFFM6): a newer editor connection on the same
+## The account login's in-app keyboard (QIYU 115): a newer editor connection on the same
 ## page replaces the popup without blurring it, and only the popup's own editor accepts its commands.
 const Menu := preload("res://scripts/library_menu.gd")
 const AccountFixture := preload("res://tests/account_platform_fixture.gd")

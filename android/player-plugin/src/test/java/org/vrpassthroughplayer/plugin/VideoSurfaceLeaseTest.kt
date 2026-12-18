@@ -23,7 +23,7 @@ class VideoSurfaceLeaseTest {
         // An eye-buffer open never needs the Surface.
         assertEquals(Output.EYE_BUFFER, lease.selectOutput(next, false, false, false))
         assertEquals(Output.WAIT, lease.selectOutput(next, true, false, false))
-        // No second source at the deadline: a stuck one can wedge the process (5YKQKKN4).
+        // No second source at the deadline: a stuck one can wedge the process.
         assertEquals(Output.SURFACE_TIMEOUT, lease.selectOutput(next, true, false, true))
         assertSame(writing, lease.owner)
         assertFalse(lease.release(next) { fail("A failed open must not destroy the live Surface") })

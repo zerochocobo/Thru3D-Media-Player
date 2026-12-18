@@ -88,7 +88,7 @@ func grouping_supported() -> bool:
 	if menu.archives.browsing: return true
 	# Other cloud APIs do not expose a verified directory-wide grouping switch.
 	# Do not manufacture it by reordering just one API page or crawling all pages.
-	return menu.section != menu.Section.CLOUD or menu.cloud_pagination.provider() in ["", "115_open", "webdav"]
+	return menu.section != menu.Section.CLOUD or menu.cloud_pagination.provider() in ["", "115_open", "115_client", "webdav"]
 
 func save_preferences(value: Dictionary) -> void:
 	if not orders.get("directories") is Dictionary: orders["directories"] = {}

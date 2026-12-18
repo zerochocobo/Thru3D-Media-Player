@@ -69,7 +69,7 @@ internal object StorageDocumentReader {
         if (PlaybackPrivacy.diagnostics) android.util.Log.i("ThruStorage", "document_open stage=$stage" +
             (error?.let { " error=${it.javaClass.simpleName} cause=${it.cause?.javaClass?.simpleName ?: "none"} kind=${failureKind(it)}" } ?: ""))
     }
-    /** SMWVMCAA: an IllegalArgumentException from the resolver said nothing about why. The system's
+    /** an IllegalArgumentException from the resolver said nothing about why. The system's
      * own wording tells a removed volume from an address no provider answers for. */
     internal fun failureKind(error: Throwable): String {
         val text = generateSequence(error) { it.cause }.take(4).joinToString(" ") { it.message.orEmpty() }.lowercase()

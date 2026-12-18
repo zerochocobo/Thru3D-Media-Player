@@ -102,3 +102,4 @@ thru3d-signing.json
 # Local subtitle translation credentials
 thru3d-translation.json
 translation-key.bin*
+paired-pc.bin*

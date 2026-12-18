@@ -41,6 +41,9 @@ var comic := ComicReader.new(self)
 var archive_mode := false
 var _pdf_session := ""
 var archive_origin := ""
+var _cover_request := 0
+var _cover_generation := -1
+var _resume_layout := -1
 var archive_entry := {}
 var _shelf_direction: Variant = null
 var _shelf_last_page := -1
@@ -149,6 +152,7 @@ var _portrait_job := {}
 var _portrait_next := {}
 var _portrait_pending_depth := {}
 var _portrait_sent_epoch := -1
+var _portrait_warmup := ""
 var _stereo_texture: Texture2D
 var _depth_thread: Thread
 var _depth_job := {}
@@ -516,7 +520,15 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 		_archive_previous_layout = gallery.mode
 		if reading_layout < 0:
 			reading_layout = Gallery.Layout.MAGAZINE if _archive_previous_layout == Gallery.Layout.MAGAZINE else Gallery.Layout.SINGLE
-		gallery.set_mode(reading_layout, "open_container")
+		var resume: Dictionary = archive_entry.get("reading", {})
+		var layout := reading_layout
+		if resume.get("mode") in ["single","magazine"]:
+			_resume_layout = reading_layout
+			layout = Gallery.Layout.MAGAZINE if resume.mode == "magazine" else Gallery.Layout.SINGLE
+			if resume.has("rtl"):
+				if _shelf_direction == null: _shelf_direction = magazine.right_to_left
+				magazine.right_to_left = bool(resume.rtl)
+		gallery.set_mode(layout, "open_container")
 	placement_pending = not retain_frame
 	queue.clear()
 	for entry in entries:
@@ -548,7 +560,9 @@ func reorder(entries: Array[Dictionary], context: Dictionary) -> void:
 
 func set_layout_mode(value: int) -> void:
 	if archive_mode and value not in [Gallery.Layout.SINGLE, Gallery.Layout.MAGAZINE]: return
-	if archive_mode: reading_layout = value
+	if archive_mode:
+		reading_layout = value
+		_resume_layout = -1
 	if value not in [0, 1, 2, 3, 4] or value == gallery.mode: return
 	var reload_spread: bool = magazine.active() or value == Gallery.Layout.MAGAZINE
 	_stop_portrait_splat()
@@ -960,6 +974,23 @@ func placeholder_visible() -> bool:
 func portrait_presentation_active() -> bool:
 	return portrait_requested or _portrait_switching
 
+## A wall still remembers its last selected panorama while only the preview cards are showing.
+func immersive_viewing() -> bool:
+	return not local_uri.is_empty() and geometry != Geometry.Geometry.FLAT and not gallery.overview() and not gallery.returning
+
+var _scene_shader: Shader
+var scene_overlay := false
+
+## An immersive cutout is on a 50 m sphere, beyond the walls of the retained scene.
+## Both variants have identical uniforms, so the photo keeps its texture and mask.
+func set_scene_overlay(enabled: bool) -> void:
+	if scene_overlay == enabled or not material: return
+	scene_overlay = enabled
+	if enabled and not _scene_shader:
+		_scene_shader = preload("res://scripts/video_scene_overlay.gd").overlay_shader(SHADER)
+	material.shader = _scene_shader if enabled else SHADER
+	material.render_priority = 1 if enabled else 0
+
 func portrait_session_active() -> bool:
 	# Background policy follows the album choice, including gaps between per-image masks.
 	return auto_portrait or portrait_presentation_active() or portrait_enabled
@@ -1186,6 +1217,9 @@ static func _decode(job: Dictionary) -> Dictionary:
 			thumbnail.resize(maxi(1, int(image.get_width() * ratio)), maxi(1, int(image.get_height() * ratio)), Image.INTERPOLATE_BILINEAR)
 		else: Info.orient(thumbnail, int(info.get("orientation", 1)))
 	var spread := job.has("magazine_first")
+	var cover := PackedByteArray()
+	if job.get("container_cover",false) and not info.has("spread_layout"):
+		cover = Thumbnails.fit(job.magazine_first.image if spread else image,true).save_jpg_to_buffer(0.86)
 	var source_info := info
 	var comic_rects := [Rect2(0, 0, 1, 1)]
 	if spread:
@@ -1228,6 +1262,7 @@ static func _decode(job: Dictionary) -> Dictionary:
 		"source_info": source_info, "magazine": spread, "comic_rects": comic_rects,
 		"decode_ms":(Time.get_ticks_usec() - decode_started) / 1000.0, "spread_encode_ms":spread_encode_ms}
 	Magazine.restore_spread(result)
+	if not cover.is_empty(): result.container_cover = cover
 	if thumbnail: result.merge({"thumbnail": thumbnail, "thumbnail_jpg": Thumbnails.encode(thumbnail)})
 	return result
 
@@ -1313,6 +1348,8 @@ func _process(delta: float) -> void:
 		if foreground: _next_decode = {}
 		else: _prefetch_decode = {}
 		var decode_index := int(_decoding.index)
+		if archive_mode and foreground and decode_index == 0 and not preload("res://scripts/pdf_pages.gd").komga(archive_origin) and not archive_entry.has("cover_jpg") and preload("res://scripts/reading_covers.gd").wanted(archive_origin):
+			_decoding.container_cover = true
 		_decoding["skip_thumbnail"] = decode_index >= 0 and decode_index < queue.size() \
 			and preload("res://scripts/pdf_pages.gd").page(str(queue[decode_index].uri))
 		_thread = Thread.new()
@@ -2069,8 +2106,22 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 					catalog.set_book_position(archive_origin, book_at)
 			else:
 				catalog.opened_container(archive_entry)
+			var source := str(archive_entry.get("uri",archive_origin))
+			if archive_entry.has("cover_jpg"):
+				preload("res://scripts/reading_covers.gd").local_cover(source,archive_entry.cover_jpg,archive_entry.cover_generation)
+				archive_entry.erase("cover_jpg")
+			elif result.has("container_cover") and index == 0 and int(job.get("thumbnail_generation",-1)) == Thumbnails.generation and preload("res://scripts/reading_covers.gd").wanted(source):
+				Thumbnails.store_encoded(source,result.container_cover)
+			elif archive_entry.get("kind") == "archive" and _cover_request == 0 and preload("res://scripts/reading_covers.gd").wanted(source) and Methods.supports(platform,"archive_cover"):
+				_cover_generation = Thumbnails.generation
+				if not platform.is_connected("archive_ready",_archive_cover_ready): platform.connect("archive_ready",_archive_cover_ready)
+				_cover_request = platform.archive_cover(str(queue[0].uri))
+			if catalog.has_method("set_reading"):
+				catalog.set_reading(source, "magazine" if magazine.active() else "single", index+1, queue.size(),
+					bool(result.get("magazine",false)), magazine.right_to_left, "" if archive_entry.get("kind") != "archive" else str(queue[index].get("archive_path","")))
+			if archive_entry.get("kind") == "pdf" and catalog.has_method("set_book_position"):
+				catalog.set_book_position(source, "0/%d/0" % int(queue[index].get("pdf_page",index)))
 			if preload("res://scripts/pdf_pages.gd").komga(archive_origin):
-				catalog.set_book_position(archive_origin, "0/%d/0" % index)
 				# Only a new, displayed page counts. Opening, preloading and re-rendering are read-only.
 				if _shelf_last_page >= 0 and _shelf_last_page != index and preload("res://scripts/media_privacy.gd").cache_allowed(archive_origin) and Methods.supports(platform,"komga_page_turn"):
 					var shown := index + 1
@@ -2918,6 +2969,7 @@ func snapshot() -> Dictionary:
 		"inspect": inspect, "zoom": magnification, "inspect_magnification": inspect_magnification,
 		"screen_distance": screen_distance, "screen_scale": screen_scale, "edge_feather_strength": edge_feather_strength,
 		"portrait_requested": portrait_requested, "portrait_enabled": portrait_enabled, "portrait_available": can_portrait(), "portrait_error": portrait_error,
+		"portrait_warmup": portrait_warmup_caption(),
 		"splat_available": can_photo_splat(), "splat_requested": portrait_splat.requested,
 		"splat_model": portrait_splat.detail_state(self),
 		"depth_requested": depth_requested, "depth_enabled": depth_enabled, "animation_depth":animation.depth_stats if animation.depth_mode else {},
@@ -3218,7 +3270,16 @@ func _release_full_photo(release_runtime: bool = true, release_reading_cache: bo
 	panel.visible = false; _detail.visible = false; loading = false; inspect = false
 	hide_inspect_pointer()
 
+func _archive_cover_ready(id: int, payload: String) -> void:
+	if id == _cover_request: _apply_cover.call_deferred(id,payload)
+
+func _apply_cover(id: int, payload: String) -> void:
+	if id != _cover_request or not history_enabled or not catalog or catalog.lookup(archive_origin).is_empty(): return
+	var data: Variant = JSON.parse_string(payload)
+	if data is Dictionary: preload("res://scripts/reading_covers.gd").local_cover(archive_origin,str(data.get("cover_jpg","")),_cover_generation)
+
 func close_image(notify: bool = true, next_online_uri: String = "") -> void:
+	_cover_request = 0
 	slideshow.clear()
 	autoplay.set_enabled(false)
 	_cancel_rotation_preview()
@@ -3232,7 +3293,8 @@ func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 		magazine.right_to_left = bool(_shelf_direction); _shelf_direction = null
 	var restore_archive_layout := archive_mode
 	if archive_mode:
-		reading_layout = gallery.mode
+		reading_layout = _resume_layout if _resume_layout >= 0 else gallery.mode
+		_resume_layout = -1
 		var key := local_uri.get_slice("/", 2)
 		if key.is_empty() and not queue.is_empty(): key = str(queue[0].uri).get_slice("/", 2)
 		if _pdf_session.is_empty() and not archive_browser_session and not key.is_empty() and Methods.supports(platform, "archive_close"): platform.archive_close(key)
@@ -3304,6 +3366,7 @@ func _native_portrait_layout() -> int:
 	return (2 if top_bottom else 1) if stereo_sbs else 0
 
 func _invalidate_portrait_mask() -> void:
+	_portrait_warmup = ""
 	if Methods.supports(platform,"cancel_photo_portrait"): platform.cancel_photo_portrait(_portrait_epoch)
 	_portrait_epoch += 1; _portrait_next = {}; _portrait_pending_depth = {}; _portrait_sent_epoch = -1
 
@@ -3381,9 +3444,18 @@ func _request_portrait_mask() -> bool:
 			set_portrait(false, true); portrait_error = "Portrait unavailable"; changed.emit(); return false
 	return true
 
+func portrait_warmup_caption() -> String:
+	if not portrait_requested or portrait_enabled or _portrait_warmup.is_empty(): return ""
+	return preload("res://scripts/matte_model.gd").warmup_caption(_portrait_warmup)
+
 func _on_portrait(id: int, payload: String) -> void:
 	var result: Variant = JSON.parse_string(payload)
 	if not result is Dictionary or not portrait_requested or id != _display_request or int(result.get("token",-1)) != _portrait_epoch: return
+	if result.get("state") == "preparing":
+		_portrait_warmup = str(result.get("matte_warmup", ""))
+		changed.emit()
+		return
+	_portrait_warmup = ""
 	if result.get("state") != "ready":
 		set_portrait(false, true); portrait_error = "No person detected" if result.get("error") == "PHOTO_NO_PERSON" else "Portrait unavailable"; changed.emit(); return
 	# The compositor layer premultiplies the photo by a mask of its own size.

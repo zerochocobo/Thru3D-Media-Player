@@ -100,7 +100,6 @@ const PHOTO_CURVE := 409
 const PHOTO_PAGE_BACK := 410
 const PHOTO_PAGE_NEXT := 411
 const PHOTO_BACKGROUND := 412
-const PHOTO_GLOBAL_BACKGROUND := 434
 const PHOTO_ADJUST := 413
 const PHOTO_ADJUST_BACK := 414
 const PHOTO_LAYOUT := 415
@@ -117,23 +116,14 @@ const PHOTO_SPATIAL := 419
 const PHOTO_AUDIO := 430
 const PHOTO_STATIC := 432
 const PHOTO_LAYOUT_BASE := 470
-const PHOTO_SCENERY := 986000
-const PHOTO_SCENERY_BASE := 986010
-const PHOTO_SCENERY_YAW := 986020
-const PHOTO_SCENERY_LIGHT := 986021
-const PHOTO_SCENERY_IMPORT := 986022
-const PHOTO_SCENERY_BACK := 986023
 const PHOTO_MAGAZINE_ORDER := 986050
 const PHOTO_COLOR := 986070
 const PHOTO_GRADE_PRESET := 986071
 const PHOTO_GRADE_PAGE := 986075
 const PHOTO_GRADE_RESET := 986078
 const PHOTO_GRADE_REUSE := 986081
-const SCENERIES := ["belfast", "morning", "night", "dark", "passthrough", "custom", "global_custom"]
-const SCENERY_NAMES := ["Belfast sunset", "Morning sky", "Milky Way panorama", "Dark background", "Passthrough", "Custom panorama", "Global custom panorama"]
 const LAYOUT_ORDER := [0, 4, 1, 2, 3]
 const LAYOUT_ICONS := ["image", "photo_sides", "photo_wall", "memory", "magazine"]
-var _scenery_open := false
 const PHOTO_WALL_ROWS := 490
 var _layout_open := false
 var _wall_rows_open := false
@@ -230,7 +220,6 @@ func _reset_navigation() -> void:
 	_layout_open = false
 	_wall_rows_open = false
 	_magazine_order_open = false
-	_scenery_open = false
 
 func navigate_back() -> bool:
 	if _confirm_detail:
@@ -239,8 +228,7 @@ func navigate_back() -> bool:
 		return true
 	if online.back(): return true
 	if has_pointer_capture() or not choices.opened.is_empty(): return super.navigate_back()
-	if _scenery_open: _scenery_open = false
-	elif _magazine_order_open: _magazine_order_open = false
+	if _magazine_order_open: _magazine_order_open = false
 	elif _wall_rows_open: _wall_rows_open = false
 	elif _layout_open: _layout_open = false
 	elif _gallery_open: _gallery_open = false
@@ -301,7 +289,7 @@ func refresh_values() -> void:
 			layout["splat_model"] = detail
 		# The music clock is not drawn here. Its regular updates must not rebuild
 		# photo buttons and clear the ray hover, pointer dot and tooltip.
-		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "loading_caption", "audio_storage", "audio_position", "audio_duration", "screen_rotation"]:
+		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "portrait_warmup", "loading_caption", "audio_storage", "audio_position", "audio_duration", "screen_rotation"]:
 			old_layout.erase(key); new_layout.erase(key)
 		_state = latest
 		if cutout_changed or old_layout != new_layout:
@@ -332,7 +320,7 @@ func _bar_has_group() -> bool:
 func _bar_action_x(target: int) -> float:
 	var online_x := 0.42 + (0.14 if _bar_has_group() else 0.0)
 	return {PHOTO_AUDIO:-0.56 if _bar_has_return() else -0.42,PHOTO_LAYOUT:-0.28,PHOTO_RETURN:-0.42,
-		107:-0.14,100:0.0,108:0.14,FAVORITE:0.28,PHOTO_SCENERY:0.42,PHOTO_SHUFFLE:0.42,
+		107:-0.14,100:0.0,108:0.14,FAVORITE:0.28,PHOTO_SHUFFLE:0.42,
 		PHOTO_ONLINE:online_x,PHOTO_SAVE:online_x + (0.14 if OnlinePanorama.AVAILABLE else 0.0)}.get(target,0.0)
 
 func _splat_photo(state: Dictionary) -> Array:
@@ -371,8 +359,6 @@ func _draw_splat_controls() -> void:
 		person_tip if cutout else I18n.t("Turn the whole photo into a 3D model without a download"))
 
 func _draw_bar() -> void:
-	if _scenery_open:
-		_draw_scenery(); return
 	if _state.get("archive_mode", false): _gallery_open = false
 	_set_backdrop(Vector2(1.16, 0.27), Vector2.ZERO)
 	_style_control_bar()
@@ -401,6 +387,7 @@ func _draw_bar() -> void:
 	else: _label(counter, Vector3(0, 0.025, 0.004), 16 if pages > 1 else 18)
 	_glyph(PHOTO_NEXT, "next", Vector2(0.14, 0.025), 0.085, _state.get("can_next", false) and not swapping, I18n.t("Next image"))
 	_glyph(PHOTO_PORTRAIT, "alpha", Vector2(0.23, 0.025), 0.075, portrait or _state.get("portrait_available",false), I18n.t("Exit portrait" if portrait else "Portrait passthrough"))
+	_matte_busy = _busy_ring(_buttons.back().node, 0.075)
 	# A whole-sphere panorama in 360 projection converts too (photo_display.panorama_depth).
 	if int(_state.get("geometry", 0)) == 0 or _state.get("depth_panorama", false):
 		_sample_control(PHOTO_DEPTH, "depth", Vector2(DEPTH_X, 0.025), 0.075, _can_depth(), _depth_tip())
@@ -474,36 +461,6 @@ func _draw_layouts() -> void:
 		if i == int(_state.get("layout", 0)):
 			_buttons.back().base_color = SELECTED
 			_icon("check", Vector3(0.105, 0.040, 0.006), 0.028, ACCENT, _buttons.back().node)
-
-func _draw_scenery() -> void:
-	var choices := [0, 1, 2, 3, 4]
-	if _state.get("photo_background_custom", false): choices.append(5)
-	if _state.get("photo_global_custom", false): choices.append(6)
-	var rows := ceili(choices.size() / 2.0)
-	var top := 0.14 + maxi(rows - 3, 0) * 0.13
-	var bottom := top - (rows - 1) * 0.13
-	var sky: bool = _state.get("photo_background", "belfast") in ["belfast", "morning", "night", "custom"]
-	if sky: bottom -= 0.14
-	var can_import: bool = _state.get("can_background", false)
-	if can_import: bottom -= 0.12
-	_set_backdrop(Vector2(1.16, top + 0.23 - bottom + 0.15), Vector2(0, (top + 0.23 + bottom - 0.15) * 0.5))
-	_button(PHOTO_SCENERY_BACK, "", Vector2(-0.49, top + 0.15), Vector2(0.08, 0.065), true, "up")
-	_button(CLOSE, "", Vector2(0.49, top + 0.15), Vector2(0.08, 0.065), true, "close")
-	_label(I18n.t("Photo background"), Vector3(0, top + 0.15, 0.004), TEXT_PAGE_TITLE).font = ui_bold_font()
-	for slot in choices.size():
-		var i: int = choices[slot]
-		_button(PHOTO_SCENERY_BASE + i, I18n.t(SCENERY_NAMES[i]), Vector2(-0.26 + (slot % 2) * 0.52, top - (slot / 2) * 0.13), Vector2(0.49, 0.105), i != 6 or not _state.get("photo_background_loading", false))
-		if _state.get("photo_background", "belfast") == SCENERIES[i]: _buttons.back().base_color = SELECTED
-		if i == 6: _tips[PHOTO_SCENERY_BASE + i] = I18n.t("Copy the global custom panorama for photo viewing. Later changes stay separate.")
-	var controls_y := top - (rows - 1) * 0.13 - 0.14
-	if sky:
-		_button(PHOTO_SCENERY_YAW, I18n.t("Direction") + "  %d°" % int(_state.get("photo_background_yaw", 0)), Vector2(-0.26, controls_y), Vector2(0.49, 0.075))
-		_button(PHOTO_SCENERY_LIGHT, I18n.t("Brightness") + "  %d%%" % roundi(float(_state.get("photo_background_brightness", 1.0)) * 100), Vector2(0.26, controls_y), Vector2(0.49, 0.075))
-	if can_import:
-		_photo_background_button(PHOTO_SCENERY_IMPORT, "Use current panorama", Vector2(0, bottom), Vector2(0.74, 0.075))
-	_status = _label(_photo_status(), Vector3(0, bottom - 0.09, 0.004), 15)
-	_status.modulate = MUTED
-	_place_device_status(Vector2(0, bottom - 0.21))
 
 ## Photo controls keep their full panels in place of the bar.
 func _settings_popup() -> bool:
@@ -662,18 +619,18 @@ func _refresh_adjustments() -> void:
 		row.knob.position.x = 0.03 + fraction * 0.6
 	_refresh_slider_resets()
 
-func _photo_background_button(target: int, caption: String, centre: Vector2, size: Vector2, global_background: bool = false) -> void:
-	var prefix := "photo_global_background" if global_background else "photo_background"
-	var applied: bool = _state.get(prefix + "_applied", false)
-	var busy: bool = _state.get(prefix + "_saving", false)
-	_button(target, I18n.t(("Global background set" if global_background else "Image background set") if applied else ("Saving…" if busy else caption)), centre, size,
-		_state.get("can_background", false) and not applied and not busy, "check" if applied else "image")
-	set_label_size(_buttons.back().node.get_child(0),18)
+func _photo_background_button(y: float) -> void:
+	var applied: bool = _state.get("photo_background_applied", false)
+	var busy: bool = _state.get("photo_background_saving", false)
+	var locked: bool = _state.get("scene_locked", false)
+	var valid: bool = _state.get("can_background", false)
+	_button(PHOTO_BACKGROUND, I18n.t("Background set" if applied else "Saving…" if busy else "Set as background"),
+		Vector2(0, y), Vector2(0.95, 0.075), valid and not applied and not busy and not locked, "check" if applied else "image")
 	if applied: _buttons.back().base_color = SELECTED
 	_buttons.back()["hover_disabled"] = true
-	_tips[target] = I18n.t("Use this panorama for videos and other scenes without changing the image mode background." if global_background else "Use this panorama for all images without changing the global background.")
-	if not _state.get("can_background", false):
-		_tips[target] += "\n" + I18n.t(str(_state.get("background_issue",preload("res://scripts/panorama_background_rules.gd").OPEN)))
+	if locked: _tips[PHOTO_BACKGROUND] = I18n.t("Scene locked while in a room")
+	elif not valid: _tips[PHOTO_BACKGROUND] = I18n.t(str(_state.get("background_issue", preload("res://scripts/panorama_background_rules.gd").OPEN)))
+	else: _tips[PHOTO_BACKGROUND] = I18n.t("Use current panorama")
 
 func _info_page() -> Dictionary:
 	return MediaInfoPage.image_page(_state.get("info_source", {}) if _state.get("info_source", {}) is Dictionary else {})
@@ -712,7 +669,7 @@ const PHOTO_GROUPS := [
 	[PHOTO_PICTURE_GROUP, "Picture", "screen", ["Screen curve", "Upright photo", "Color & brightness"]],
 	[PHOTO_STEREO_GROUP, "Stereo effects", "depth", ["3D depth", "2D to 3D effect"]],
 	[PHOTO_BROWSE_GROUP, "Photo browsing", "photo_autoplay", ["Image transition", "Autoplay interval", "Adjacent cache"]],
-	[PHOTO_BACKGROUND_GROUP, "Set as background", "image", ["Image mode", "Global"]],
+	[PHOTO_BACKGROUND_GROUP, "Background", "image", ["Set as background", "Keep background during passthrough"]],
 	[PHOTO_READING_GROUP, "Comic reading", "comic_voice", ["Read aloud", "Voice"]],
 ]
 const PHOTO_ROW := 0.086
@@ -758,9 +715,7 @@ func _draw_panel() -> void:
 				PHOTO_STEREO_GROUP: y = _draw_photo_depth_rows(y)
 				PHOTO_BROWSE_GROUP: y = _draw_photo_browsing_rows(y)
 				PHOTO_BACKGROUND_GROUP:
-					var size := Vector2(0.46, 0.075)
-					_photo_background_button(PHOTO_BACKGROUND, "Set as image background", Vector2(-0.245, y), size)
-					_photo_background_button(PHOTO_GLOBAL_BACKGROUND, "Set global background", Vector2(0.245, y), size, true)
+					_photo_background_button(y)
 					y -= PHOTO_ROW
 					_keep_background_row(y)
 				PHOTO_READING_GROUP:
@@ -1018,17 +973,6 @@ func _activate(target: int) -> void:
 	if target == PHOTO_COMIC_MANAGE: action_requested.emit("comic_voices"); return
 	if _adjustment in ["comic_voice", "comic_translation"] and target == PHOTO_ADJUST_BACK:
 		choices.reset(); _adjustment = ""; refresh(); return
-	if target == PHOTO_SCENERY_BACK:
-		_scenery_open = false; refresh(); return
-	if target == PHOTO_SCENERY_IMPORT:
-		action_requested.emit("photo_scenery_import"); refresh(); return
-	if target == PHOTO_SCENERY:
-		scenery_requested.emit(); return
-	if target >= PHOTO_SCENERY_BASE and target < PHOTO_SCENERY_BASE + SCENERIES.size():
-		action_requested.emit("photo_scenery_" + SCENERIES[target - PHOTO_SCENERY_BASE]); refresh(); return
-	if target in [PHOTO_SCENERY_YAW, PHOTO_SCENERY_LIGHT]:
-		action_requested.emit("photo_scenery_yaw" if target == PHOTO_SCENERY_YAW else "photo_scenery_brightness"); refresh(); return
-	_scenery_open = false
 	if _state.get("archive_mode", false) and (target in [PHOTO_GALLERY, PHOTO_SHUFFLE] or target in [PHOTO_LAYOUT_BASE + 1, PHOTO_LAYOUT_BASE + 2, PHOTO_LAYOUT_BASE + 3]): return
 	if target in [SPACE_LOCK, MODE_REUSE] or _adjustment == "bar_transparency": super._activate(target); return
 	if target==PHOTO_STATIC:
@@ -1160,8 +1104,7 @@ func _activate(target: int) -> void:
 		PHOTO_CURVE: _adjustment = "photo_curve"
 		PHOTO_PAGE_BACK: _gallery_start -= 5
 		PHOTO_PAGE_NEXT: _gallery_start += 5
-		PHOTO_BACKGROUND: action_requested.emit("photo_background")
-		PHOTO_GLOBAL_BACKGROUND: action_requested.emit("global_background")
+		PHOTO_BACKGROUND: action_requested.emit("global_background")
 		PHOTO_GALLERY:
 			_gallery_open = not _gallery_open; _mode_open = false
 			_gallery_start = maxi(0, int(_state.get("index", 0)) - 2)
@@ -1183,7 +1126,7 @@ func _inspect_tip() -> String:
 func _fitted_photo_status() -> String:
 	if _adjustment == "comic_translation": return _fit_title(_translation_status(), "", 0.78, TEXT_AUX)
 	if _adjustment == "comic_voice": return _fit_title(_photo_status(), "", 0.94, TEXT_AUX)
-	if section == 0 and _adjustment.is_empty() and not _scenery_open: return _fit_title(_photo_status(), "", .63, 15)
+	if section == 0 and _adjustment.is_empty(): return _fit_title(_photo_status(), "", .63, 15)
 	return _photo_status()
 
 func _photo_status() -> String:
@@ -1201,10 +1144,6 @@ func _photo_status() -> String:
 		if _state.get("comic_speech") == "preparing": return I18n.t("Preparing speech…")
 		if _state.get("comic_speech") == "speaking": return I18n.t("Reading dialogue…")
 		if _state.get("comic_speech") == "error": return I18n.t("Unable to read dialogue")
-	if _scenery_open or section == 1:
-		if _state.get("photo_background_loading", false): return I18n.t("Loading…")
-		if not str(_state.get("photo_background_error", "")).is_empty(): return I18n.t(str(_state.photo_background_error))
-		if _scenery_open: return "ESO/S. Brunier · CC BY 4.0" if _state.get("photo_background", "belfast") == "night" else ""
 	if _state.get("comic_enabled", false):
 		if _state.get("comic_state") == "ready" and int(_state.get("comic_ready_audio", 0)) == 0: return I18n.t("Preparing speech…")
 		if _state.get("comic_state") == "ready": return I18n.t("Readable dialogues: %d") % int(_state.get("comic_readable", 0))
@@ -1217,6 +1156,7 @@ func _photo_status() -> String:
 	var saved: Dictionary=_state.get("pictures_save",{})
 	if saved.get("state")=="saving": return I18n.t("Saving original image")
 	if saved.get("state")=="error": return I18n.t("Could not save image")
+	if not str(_state.get("portrait_warmup", "")).is_empty(): return I18n.t(str(_state.portrait_warmup))
 	if not str(_state.get("loading_caption", "")).is_empty(): return str(_state.loading_caption)
 	if not str(_state.get("portrait_error", "")).is_empty(): return I18n.t(str(_state.portrait_error))
 	if _state.get("portrait_requested",false):

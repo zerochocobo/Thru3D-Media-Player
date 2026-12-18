@@ -1,6 +1,6 @@
 extends RefCounted
 ## The picture keeps its original geometry and input coordinates. A style is local to the
-## video or to each floating page. The room has one light shared by both, as before.
+## video, browser or PC. The active source owns its own lighting profile.
 const Surround := preload("res://scripts/screen_surround.gd")
 const SECTION := "screen_style"
 const TV := ["modern", "silver", "retro", "wood"]
@@ -13,13 +13,16 @@ const DEFAULTS := {
 	"frame": "plain", "radius": 5.0, "feather": DEFAULT_FEATHER, "feather_strength": 100.0, "line_width": 1.0, "line_color": 7,
 	"stand": "none", "back": "off", "back_color": 0, "extent": 40.0, "opacity": 70.0
 }
-const LIGHT := {"light_style": "glow", "light_mode": "follow", "light_color": 2, "gentle": false,
+const Mood := preload("res://scripts/passthrough_relight_model.gd")
+const SOURCES := ["video", "web", "pc"]
+const LIGHT := {"light_style": "off", "ambient_range": Mood.PERCENT_DEFAULTS.ambient_range,
+	"ambient_brightness": Mood.PERCENT_DEFAULTS.ambient_brightness, "light_mode": "follow", "light_color": 2, "gentle": false,
 	"floor": true, "tint": true, "extension_range": 55.0, "extension_brightness": 100.0,
 	"glow_wrap": 0.0, "extension_wrap": 0.0}
 const OPTIONS := {
 	"frame": BORDERS + TV,
 	"stand": ["none", "feet", "base"], "back": ["off", "shade", "board"],
-	"light_mode": ["follow", "fixed", "breathing"], "light_style": ["glow", "extend"]
+	"light_mode": ["follow", "fixed", "breathing"], "light_style": ["off", "glow", "extend", "radial"]
 }
 const RANGES := {
 	"glow_wrap": Vector3(0, 180, 5), "extension_wrap": Vector3(0, 180, 5),
@@ -48,7 +51,8 @@ static func preset_of(profile: Dictionary) -> String:
 
 var video := DEFAULTS.duplicate()
 var web := DEFAULTS.duplicate()
-var light := LIGHT.duplicate()
+var pc := DEFAULTS.duplicate()
+var lights := {"video":LIGHT.duplicate(), "web":LIGHT.duplicate(), "pc":LIGHT.duplicate()}
 var _video_used := false
 var _web_used := false
 
@@ -60,29 +64,44 @@ static func _safe(key: String, value: Variant, fallback: Variant) -> Variant:
 	if not (value is int or value is float) or not is_finite(float(value)): return fallback
 	if key.ends_with("_color"):
 		return int(value) if value >= (1 if key == "light_color" else 0) and value < PALETTE.size() else fallback
+	if Mood.PERCENT_LIMITS.has(key):
+		var range_limits: Vector2 = Mood.PERCENT_LIMITS[key]
+		return clampf(float(value), range_limits.x, range_limits.y)
 	var bounds: Vector3 = RANGES[key]
 	return clampf(float(value), bounds.x, bounds.y)
 
 func restore(settings: ConfigFile) -> void:
-	for scope in ["video", "web", "light"]:
-		var defaults := LIGHT if scope == "light" else DEFAULTS
+	for scope in SOURCES:
 		var profile: Dictionary = get(scope)
 		var saved: Variant = settings.get_value(SECTION, scope, {})
-		for key in defaults:
-			profile[key] = _safe(key, saved.get(key), defaults[key]) if saved is Dictionary else defaults[key]
+		for key in DEFAULTS:
+			profile[key] = _safe(key, saved.get(key), DEFAULTS[key]) if saved is Dictionary else DEFAULTS[key]
+		var stored: Variant = settings.get_value(SECTION, scope + "_light", {})
+		# The old explicit video setting survives upgrades. New sources start off.
+		if scope == "video" and not settings.has_section_key(SECTION, "video_light"):
+			var old: Variant = settings.get_value(SECTION, "light", {})
+			stored = old.duplicate() if old is Dictionary else {}
+			stored.light_style = stored.get("light_style","glow") if settings.get_value("video","ambient_light",false) else "off"
+			for key in Mood.PERCENT_DEFAULTS:
+				stored[key] = settings.get_value("video", key, LIGHT[key])
+		for key in LIGHT:
+			lights[scope][key] = _safe(key, stored.get(key), LIGHT[key]) if stored is Dictionary else LIGHT[key]
+
+func lit(scope: String) -> bool:
+	return lights[scope].light_style != "off"
 
 func change(settings: ConfigFile, scope: String, key: String, value: Variant) -> bool:
-	if scope not in ["video", "web", "light"]: return false
-	var profile: Dictionary = get(scope)
-	if key == "preset" and scope != "light" and value is String and PRESETS.has(value):
+	if scope not in SOURCES: return false
+	var lighting := LIGHT.has(key)
+	var profile: Dictionary = lights[scope] if lighting else get(scope)
+	if key == "preset" and value is String and PRESETS.has(value):
 		profile.merge(PRESETS[value].values, true)
-		settings.set_value(SECTION, scope, profile.duplicate())
-		return true
-	if not profile.has(key): return false
-	var next: Variant = _safe(key, value, profile[key])
-	if next == profile[key]: return false
-	profile[key] = next
-	settings.set_value(SECTION, scope, profile.duplicate())
+	else:
+		if not profile.has(key): return false
+		var next: Variant = _safe(key, value, profile[key])
+		if next == profile[key]: return false
+		profile[key] = next
+	settings.set_value(SECTION, scope + "_light" if lighting else scope, profile.duplicate())
 	return true
 
 static func active(profile: Dictionary) -> bool:

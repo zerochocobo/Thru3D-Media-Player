@@ -75,7 +75,7 @@ DA360 Small code is MIT (Insta360 Research Team), weights Apache-2.0; see player
 
 ## Optional Debug co-watch dependencies
 
-Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.20.2 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).
+Tube source retains Koop Myers' MIT notice in [LICENCE.md](../app/godot/addons/tube/LICENCE.md). The optional native WebRTC dependency is not redistributed here; its upstream and component license notices are retained under app/godot/addons/webrtc_native. This is a Debug-only scaffold, outside the 0.20.3 Release feature set; see [dependency scope](../docs/OPTIONAL_DEBUG_ROOMS.md).
 
 ## Play For Dream OpenXR
 
@@ -84,3 +84,7 @@ The OpenXR build helper fetches YVR OpenXR Mobile SDK 2.0.0 separately and packa
 ## Optional portrait depth model
 
 The portrait converter supports Microsoft DAViD Depth Base. See the [model attribution and MIT license](player-licenses/david.txt) for the source and conversion details. Weights are supplied separately.
+
+## PC streaming
+
+The Android streaming library uses Moonlight Common C with ENet and nanors, Expat for XML and Opus for audio. The [source preparation script](../tools/environment/prepare_pc_stream.py) pins revisions and archive checksums. See the [component license texts](player-licenses/pc-stream.txt). OpenSSL uses the existing AirPlay dependency. Sunshine runs separately on the host PC.

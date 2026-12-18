@@ -1,0 +1,464 @@
+extends MeshInstance3D
+## One decoder, one desktop. Switch producer targets only after depth has an input Surface.
+const Page := preload("res://scripts/web_browser_page.gd")
+const Layer := preload("res://scripts/web_browser_layer.gd")
+const HOLE := preload("res://shaders/web_browser_hole.gdshader")
+const Focus := preload("res://scripts/web_browser_focus.gd")
+const WebWindow := preload("res://scripts/web_browser_window.gd")
+const Bend := preload("res://scripts/web_browser_bend.gd")
+const Style := preload("res://scripts/screen_style.gd")
+const Edge := preload("res://scripts/screen_edge_mask.gd")
+const WIDTH_LIMITS := Vector2(.45,6.0)
+const DISTANCE_LIMITS := preload("res://scripts/interface_move.gd").DEPTH_LIMITS
+const FULL := Rect2(0, 0, 1, 1)
+# Keep the stream and its local tools below the standard menu hole (9)
+# and the eye-buffer fallback backdrop (10), including on cinema screens.
+const VIDEO_PRIORITY := 1
+const WIDTHS := [1920, 1280, 2560, 3840]
+var desktop: RefCounted
+var _direct: Layer
+var _fallback: Page
+var _hole: ShaderMaterial
+var _direct_failed := false
+var depth: RefCounted
+var api: JavaClass
+var crop := FULL
+var pixels := Vector2i.ZERO
+var size := Vector2.ZERO
+var width := 2.2
+var layout := 0
+var preferences := preload("res://scripts/web_browser_depth.gd").new()
+var matte := false
+var matte_range := Vector2(0,1)
+var curve := 0.0
+var window_curve := 0.0
+var shape := {}
+var _style_allowed := false
+var _edge := Vector2.ZERO
+var _feather := 1.0
+var _style_cache := []
+var switched := false
+var preparing_until := 0
+var _picture_layers := 1
+var ready_for_input := false
+var cinema := {}
+var dot: MeshInstance3D
+var outline: Node3D
+var shade: MeshInstance3D
+var _bands: Array[MeshInstance3D] = []
+var _edges: Array[MeshInstance3D] = []
+var _corners: Array[MeshInstance3D] = []
+var help: Label3D
+var stats_label: Label3D
+var _legend_back: MeshInstance3D
+
+func _ready() -> void:
+	mesh = QuadMesh.new()
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shade = _surface(self, Color(0, .015, .045, .46), 2)
+	shade.hide()
+	outline = Node3D.new()
+	add_child(outline)
+	for i in 4:
+		_bands.append(_surface(outline, Color(.006,.019,.06,.62), 3))
+		_edges.append(_surface(outline, Color(.03,.93,1), 4))
+		_corners.append(_surface(outline, Color.WHITE, 5))
+	dot = _surface(self, Color.WHITE, 6)
+	dot.mesh.size = Vector2(.028,.028)
+	var marker := Image.new()
+	marker.load_svg_from_string("""<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96">
+		<circle cx="48" cy="48" r="34" fill="none" stroke="#041629" stroke-width="19"/>
+		<circle cx="48" cy="48" r="34" fill="none" stroke="#75faff" stroke-width="9"/>
+		<circle cx="48" cy="48" r="9" fill="white" stroke="#041629" stroke-width="4"/></svg>""")
+	marker.generate_mipmaps()
+	dot.material_override.albedo_texture = ImageTexture.create_from_image(marker)
+	_legend_back = _surface(self, Color(.012,.022,.049,.86), 6)
+	_legend_back.hide()
+	help = Label3D.new()
+	help.render_priority = 7
+	help.no_depth_test = true
+	help.font_size = 32
+	help.outline_size = 2
+	help.pixel_size = 0.001
+	add_child(help)
+	stats_label = Label3D.new()
+	stats_label.render_priority = 7
+	stats_label.no_depth_test = true
+	stats_label.font_size = 32
+	stats_label.outline_size = 4
+	stats_label.outline_modulate = Color(0,0,0,.82)
+	stats_label.modulate = Color(.68,1,.88)
+	stats_label.pixel_size = .001
+	stats_label.hide()
+	add_child(stats_label)
+	outline.hide()
+	dot.hide()
+	hide()
+
+func _surface(parent: Node, color: Color, priority: int) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = QuadMesh.new()
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = true
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.render_priority = priority
+	node.material_override = mat
+	parent.add_child(node)
+	return node
+
+func open(profile: int, head: Variant) -> bool:
+	if not OS.has_feature("android"): return false
+	api = JavaClassWrapper.wrap("org.vrpassthroughplayer.plugin.PcSurface")
+	if JavaClassWrapper.get_exception() or not api: return false
+	var w: int = WIDTHS[profile]
+	pixels = Vector2i(w, w * 9 / 16)
+	_direct_failed = Page.needed()
+	if not _desktop_output(not _direct_failed) and not _desktop_output(false):
+		close()
+		return false
+	reset_pose(head)
+	set_mode(0)
+	return true
+
+func reset_pose(head: Variant) -> void:
+	cinema.clear()
+	width = 2.2
+	global_transform = (head if head is Transform3D else Transform3D.IDENTITY) * Transform3D(Basis.IDENTITY, Vector3(0, 0, -1.85))
+	resize()
+
+func window_distance(head: Variant) -> float:
+	return global_position.distance_to(head.origin) if head is Transform3D else 1.85
+
+func set_distance(value: float, head: Variant) -> void:
+	if not cinema.is_empty() or not head is Transform3D or not is_finite(value): return
+	var direction := global_position - Vector3(head.origin)
+	if direction.is_zero_approx(): direction = -head.basis.z
+	global_position = head.origin + direction.normalized()*clampf(value,DISTANCE_LIMITS.x,DISTANCE_LIMITS.y)
+
+func restore_window(saved: Dictionary, head: Variant) -> void:
+	window_curve = Bend.normalize_degrees(saved.get("curve",0.0))
+	reset_pose(head)
+	set_width(float(saved.get("width",2.2)))
+	set_distance(float(saved.get("distance",1.85)),head)
+
+func project(panel: Dictionary, saved: Dictionary) -> void:
+	cinema = panel.duplicate()
+	cinema.scale = clampf(float(saved.get("scale",1.0)),.1,1.0)
+	cinema.distance = clampf(float(saved.get("distance",cinema.reach)),.3,cinema.reach)
+	cinema.degrees = clampf(float(saved.get("degrees",cinema.arc)),0,cinema.limit)
+	resize()
+
+func projection_limit() -> float:
+	if cinema.free or cinema.beach: return cinema.limit
+	return minf(cinema.limit,rad_to_deg(size.x/preload("res://scripts/environments/cinema_picture_resize.gd").MIN_RADIUS))
+
+func resize() -> void:
+	var ratio := float(pixels.x) / pixels.y * crop.size.x / crop.size.y
+	size = Vector2(width, width / ratio)
+	if crop != FULL and cinema.is_empty():
+		size *= minf(1.0, width * .72 / size.y)
+	if not cinema.is_empty():
+		size *= minf(float(cinema.width) / size.x, float(cinema.height) / size.y)*float(cinema.scale)
+		var pose: Transform3D = cinema.anchor
+		pose.origin = Vector3(cinema.viewer).lerp(pose.origin,cinema.distance/cinema.reach)
+		global_transform = pose
+		curve = minf(cinema.degrees,projection_limit())
+	shape = {}
+	if curve > 0.0:
+		shape = {"radius":Bend.radius(size,curve,"horizontal"),"mode":"horizontal"}
+		mesh = Bend.mesh(size,shape.radius,shape.mode)
+	else:
+		if not mesh is QuadMesh: mesh = QuadMesh.new()
+		mesh.size = size
+	shade.mesh = mesh
+	var factor := size.x / 2.2
+	help.position.y = -size.y * .5 - .073 * factor
+	help.pixel_size = .001 * factor
+	_legend_back.position.y = help.position.y
+	_legend_back.mesh.size = Vector2(size.x,.128 * factor)
+	var scale_factor := minf(factor, size.y/1.24)
+	var at := Vector2(-size.x*.5+.394*scale_factor,size.y*.5-.072*scale_factor)
+	var frame := Transform3D(Basis.IDENTITY,Vector3(at.x,at.y,0)) if shape.is_empty() else Bend.frame(at,shape.radius,shape.mode)
+	stats_label.transform = frame * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*scale_factor),Vector3(0,0,.004))
+
+func statistics(on: bool, text: String, font: Font) -> void:
+	stats_label.visible = on
+	if not on: return
+	stats_label.font = font
+	stats_label.text = text
+	stats_label.pixel_size = minf(.001,.686 / maxf(1.0,font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,32).x))
+
+func allows_style() -> bool:
+	return _style_allowed and visible and cinema.is_empty() and not matte
+
+func apply_style(profile: Dictionary, enabled: bool) -> void:
+	_style_allowed = enabled
+	var style := profile if allows_style() else {}
+	var degrees := window_curve if cinema.is_empty() else minf(cinema.degrees,projection_limit())
+	if not enabled: degrees = 0.0
+	if curve != degrees:
+		curve = degrees
+		resize()
+	var key := [size,curve,style,material_override]
+	if key == _style_cache: return
+	_style_cache = [size,curve,style.duplicate(),material_override]
+	_edge = Style.edge(style) if not style.is_empty() else Vector2.ZERO
+	_feather = float(style.get("feather_strength",100)) * .01
+	if material_override is ShaderMaterial:
+		material_override.set_shader_parameter("screen_edge",Edge.parameters(size.aspect(),_edge))
+		material_override.set_shader_parameter("screen_feather_strength",_feather)
+	Style._surround(self,style,size,shape)
+
+func screen_feather_active() -> bool: return _edge.y > 0.0
+
+func screen_halo(peak: float) -> Dictionary:
+	if peak <= 0.0 or not screen_feather_active(): return {}
+	return {"edge":_edge,"strength":_feather,"overlay":false}
+
+func legend(text: String, font: Font) -> void:
+	help.font = font
+	help.text = text
+	_legend_back.visible = not text.is_empty()
+
+## The middle of the lower edge stays on the window plane even when bent.
+## Keep the dot below the first-use legend.
+func move_dot_point() -> Variant:
+	if not is_visible_in_tree() or not cinema.is_empty() or size.y <= 0: return null
+	var low := -size.y * .5
+	if _legend_back.visible: low = _legend_back.position.y - _legend_back.mesh.size.y * .5
+	return Vector3(0, low - WebWindow.MOVE_DOT_GAP, 0)
+
+func set_width(value: float) -> void:
+	if not cinema.is_empty() or not is_finite(value): return
+	width = clampf(value, WIDTH_LIMITS.x, WIDTH_LIMITS.y)
+	resize()
+
+func grip_zoom(stick_x: float, delta: float) -> void:
+	# Same logarithmic response as the browser, keeping the source pixels intact.
+	var amount := signf(stick_x) * (absf(stick_x)-.2)/.8 * WebWindow.GRIP_ZOOM_RATE * minf(delta,.1)
+	set_width(width * exp(amount))
+
+func _plane_point(ray: Variant, pose: Transform3D) -> Vector2:
+	if ray == null or not visible or not ray[0].is_finite() or not ray[1].is_finite(): return Vector2.INF
+	var inv := pose.affine_inverse()
+	var point: Variant = Plane(Vector3.BACK,0).intersects_ray(inv*ray[0],inv.basis*ray[1])
+	return Vector2(point.x,-point.y) if point != null else Vector2.INF
+
+## As for AirPlay, the decoder writes directly to the OpenXR Android surface.
+## Keep an eye-buffer producer only if the runtime or the current style needs it.
+func _desktop_output(direct: bool) -> bool:
+	if direct and not _direct:
+		_direct = Layer.new()
+		if not _direct.create(8,pixels):
+			_direct = null
+			_direct_failed = true
+			return false
+		_hole = ShaderMaterial.new()
+		_hole.shader = HOLE
+		_hole.render_priority = VIDEO_PRIORITY
+	if not direct and not _fallback:
+		_fallback = Page.new()
+		if not _fallback.create(8,pixels):
+			_fallback.destroy()
+			_fallback = null
+			return false
+		_fallback.material.render_priority = VIDEO_PRIORITY
+	var old := desktop
+	desktop = _direct if direct else _fallback
+	if not _target(false):
+		desktop = old
+		if direct: _direct_failed = true
+		return false
+	if not direct and _direct: _direct.hide()
+	_sync_picture()
+	DiagnosticLog.record("pc_display",{"layer":direct,"width":pixels.x,"height":pixels.y})
+	return true
+
+func _can_use_layer() -> bool:
+	if _direct_failed: return false
+	if not shape.is_empty() and Layer.shape_kind(shape.mode).is_empty(): return false
+	# An opaque decoder surface cannot feather into a transparent camera background.
+	if _edge != Vector2.ZERO and get_parent().has_method("pc_window_scene"):
+		var app := get_parent()
+		if app.temporary_passthrough or app.scenery.choice == "passthrough": return false
+	return true
+
+func _target(stereo: bool) -> bool:
+	var ok: bool = api.target(9 if stereo else 8, 0 if stereo or desktop is Layer else desktop._token)
+	return not JavaClassWrapper.get_exception() and ok
+
+func waiting_for_matte() -> bool:
+	return matte and preparing_until > 0
+
+func native_layer_shown() -> bool:
+	return desktop is Layer and ready_for_input and is_visible_in_tree() and not switched and not waiting_for_matte()
+
+## Keep controls and their hit plane alive, but never draw the unmasked desktop
+## while the matte producer is starting. A fully transparent mask is a valid frame.
+func _sync_picture() -> void:
+	if layers != 0: _picture_layers = layers
+	if waiting_for_matte() and _direct: _direct.hide()
+	layers = 0 if waiting_for_matte() else _picture_layers
+	material_override = depth.material if switched else _hole if desktop is Layer else desktop.material
+
+func _trace_effect(stage: String) -> void:
+	var info: Dictionary = depth.effect_info if depth else {}
+	DiagnosticLog.record("pc_effect", {"stage":stage,"matte":matte,"depth":layout==1,
+		"state":depth.effect_state if depth else "", "frames":info.get("frames",0),
+		"masks":info.get("matte_frames",0),"maps":info.get("maps",0),"backend":info.get("matte_backend","")})
+
+func _create_effect(with_matte: bool) -> RefCounted:
+	var page := Page.new()
+	return page if page.create(9, pixels, true, crop, 1536, with_matte) else null
+
+func set_mode(mode: int, with_matte := false) -> bool:
+	var process := mode == 1 or with_matte
+	var replace := not process or with_matte != matte
+	if switched and replace:
+		if not _target(false): return false
+		switched = false
+	if replace and depth:
+		if waiting_for_matte(): _trace_effect("stopped_before_mask")
+		depth.destroy()
+		depth = null
+		preparing_until = 0
+	if process and not depth:
+		depth = _create_effect(with_matte)
+		if not depth:
+			DiagnosticLog.record("pc_effect", {"stage":"create_failed","matte":with_matte,"depth":mode==1})
+			return false
+		depth.material.render_priority = VIDEO_PRIORITY
+		depth.material.set_shader_parameter("matte_range",matte_range)
+		preparing_until = Time.get_ticks_msec() + 18000
+	layout = mode
+	matte = with_matte
+	_sync_picture()
+	if process: _trace_effect("requested")
+	resize()
+	return true
+
+func present() -> String:
+	if not desktop: return "display"
+	if depth:
+		var p := preferences
+		var problem: String = depth.configure_effect(p.strength,p.position,"pc",
+			p.render_mode == "fill",layout == 1,p.Foreground.scale(p.foreground))
+		if not problem.is_empty():
+			_trace_effect("failed")
+			return "depth"
+		if not switched and depth.input_surface():
+			if not _target(true):
+				_trace_effect("attach_failed")
+				return "depth"
+			switched = true
+			if _direct: _direct.hide()
+			_trace_effect("attached")
+		# In 3D the combined status can still be waiting for its first depth map.
+		# This producer belongs to one PC crop only, so any mask it delivered is current.
+		var can_show: bool = not waiting_for_matte() or depth.effect_state == "ready" or int(depth.effect_info.get("matte_frames",0)) > 0
+		if switched and can_show and depth.present(global_transform, size, FULL):
+			if preparing_until > 0:
+				preparing_until = 0
+				_sync_picture()
+				_trace_effect("shown")
+			ready_for_input = true
+			show()
+			return ""
+		if preparing_until > 0 and Time.get_ticks_msec() > preparing_until:
+			_trace_effect("timeout")
+			return "depth"
+		if matte or (switched and desktop is Layer): return ""
+	if api and not switched:
+		var direct := _can_use_layer()
+		if direct != (desktop is Layer) and not _desktop_output(direct) and not direct: return "display"
+	if desktop is Layer:
+		if desktop.present(global_transform,size,crop,shape):
+			ready_for_input = true
+			show()
+			return ""
+		_direct_failed = true
+		if not _desktop_output(false): return "display"
+	if desktop.present(global_transform, size, crop):
+		ready_for_input = true
+		show()
+	return ""
+
+func hit(ray: Variant, limit := false) -> Vector2:
+	var point := _plane_point(ray,global_transform)
+	if not shape.is_empty() and ray != null and visible:
+		var inv := global_transform.affine_inverse()
+		var at: Variant = Bend.hit(inv*ray[0],inv.basis*ray[1],shape.radius,shape.mode)
+		if at == null: return Vector2.INF
+		point = Vector2(at.x,-at.y)
+	if not point.is_finite(): return Vector2.INF
+	var uv := point / size + Vector2(.5,.5)
+	var bounded := uv.clamp(Vector2.ZERO,Vector2.ONE)
+	return bounded if limit or uv == bounded else Vector2.INF
+
+func position_at(uv: Vector2) -> Vector3:
+	var point := Vector2(uv.x-.5,.5-uv.y)*size
+	if not shape.is_empty(): return Bend.bend(point,shape.radius,shape.mode)
+	return Vector3(point.x,point.y,.005)
+
+func pointer(uv: Vector2) -> void:
+	dot.visible = uv.is_finite()
+	if dot.visible:
+		dot.position = position_at(uv)
+		dot.scale = Vector3.ONE * size.x / 2.2
+
+func preview(area: Rect2) -> void:
+	outline.visible = area.has_area()
+	if not outline.visible: return
+	var a := area.position
+	var b := area.end
+	var corners := [a, Vector2(b.x,a.y), b, Vector2(a.x,b.y)]
+	var bands := [Rect2(0,0,1,a.y), Rect2(b.x,a.y,1-b.x,b.y-a.y),
+		Rect2(0,b.y,1,1-b.y), Rect2(0,a.y,a.x,b.y-a.y)]
+	for i in 4:
+		var band: Rect2 = bands[i]
+		_bands[i].visible = band.has_area()
+		if band.has_area():
+			_bands[i].position = position_at(band.get_center())
+			_bands[i].mesh.size = band.size * size
+		var corner: Vector2 = corners[i]
+		var next: Vector2 = corners[(i+1)%4]
+		_edges[i].position = position_at((corner+next)*.5)
+		_edges[i].mesh.size = (next-corner).abs()*size + Vector2.ONE*.008
+		_corners[i].position = position_at(corner)
+		_corners[i].mesh.size = Vector2.ONE*.023
+
+func close() -> void:
+	hide()
+	stats_label.hide()
+	help.text = ""
+	_legend_back.hide()
+	dot.hide()
+	outline.hide()
+	shade.hide()
+	material_override = null
+	_style_cache.clear()
+	Style._surround(self,{},size,{})
+	shape = {}
+	curve = 0
+	matte = false
+	preparing_until = 0
+	layers = _picture_layers
+	if depth: depth.destroy()
+	if _direct: _direct.destroy()
+	if _fallback: _fallback.destroy()
+	if desktop and desktop != _direct and desktop != _fallback: desktop.destroy()
+	_direct = null
+	_fallback = null
+	_hole = null
+	_direct_failed = false
+	desktop = null
+	depth = null
+	switched = false
+	ready_for_input = false
+	layout = 0
+	crop = FULL
+	cinema = {}

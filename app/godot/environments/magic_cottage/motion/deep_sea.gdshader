@@ -1,6 +1,9 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled;
-#include "common.gdshaderinc"
+#include "../vistas/deep_sea/outside.gdshaderinc"
+uniform vec3 room_light = vec3(1.);
+uniform vec4 passage;
+uniform float response;
 
 void vertex() {
 	float t = scene_time;
@@ -52,4 +55,14 @@ void vertex() {
 		VERTEX.x += .12*sin(centre.x+h*2.1);
 		COLOR.rgb *= .68+activity*.22*sin(h*1.81);
 	}
+	sea_pos = VERTEX;
+	SEA_PROJECTION;
+}
+
+void fragment() {
+	float clear = open_water();
+	float sun = caustic(sea_pos);
+	vec3 base = COLOR.rgb;
+	vec3 lit = base+(base+.04)*vec3(.53,.94,1.04)*sun;
+	ALBEDO = room_light*peripheral(clear,room_light.y)*outside(lit,clear);
 }

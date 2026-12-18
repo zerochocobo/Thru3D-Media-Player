@@ -531,15 +531,17 @@ func _run() -> void:
 	video.chroma_memory.save()
 	check(video.chroma_memory.lookup(local_file).is_empty() and video.chroma_memory.lookup(renamed_local).get("preset", "") == "green",
 		"Relocation moves chroma_memory entry to renamed URI")
-	# Protected favorite migration:
+	# A favorite and a ChromaKey preference keep independent lifetimes.
 	fav.protected = true
 	fav.locked = false
 	fav.toggle(renamed_local, "Green", "video")
-	main._migrate_protected_favorites()
-	check(not video.chroma_memory.entries.has(ChromaMemory.key_for(renamed_local)),
-		"Protected favorite migration purges plaintext chroma_memory entry")
+	main._import_legacy_history()
+	check(video.chroma_memory.entries.has(ChromaMemory.key_for(renamed_local)) and fav.lookup(renamed_local).private.is_empty(),
+		"Adding a favorite leaves ChromaKey in per-file settings")
+	fav.locked = true
 	check(video.chroma_memory.lookup(renamed_local).get("preset", "") == "green",
-		"Protected favorite lookup reads migrated chroma_memory from encrypted vault")
+		"The same file keeps its ChromaKey setting with favorites locked")
+	fav.locked = false
 	# Privacy disallow guard:
 	Privacy.configure_file_settings(Privacy.NONE)
 	check(not video.chroma_memory.remember("file:///private_blocked.mp4", ChromaMemory.defaults()),

@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const root=path.join(__dirname,'../../main/assets/web-browser'),id='6961737553342991651',other='6961737553342991652';
 const first='https://associated.test/first.mp4?signature=synthetic',second='https://associated.test/second.mp4?signature=synthetic';
-function fixture(page='https://www.douyin.com/'){
+function fixture(page='https://www.douyin.com/',progress=[]){
  const signal=()=>({listeners:[],addListener(fn){this.listeners.push(fn)},emit(m){this.listeners.forEach(fn=>fn(m))}});
  const timers=[],ports=[],events={},buttons=[];let ownerId=id;
  const raw=(id,url)=>({awemeId:id,video:{duration:25000,width:1280,height:720,playAddr:[{src:url}]}});
@@ -10,9 +10,10 @@ function fixture(page='https://www.douyin.com/'){
    videoWidth:1280,videoHeight:720,duration:25,currentTime:3,readyState:4,paused:false,ended:false,seeking:false,
    addEventListener(n,f){(listeners[n]??=[]).push(f)},pause(){this.paused=true},play(){this.paused=false;for(const f of listeners.play||[])f();return Promise.resolve()},
    top:0,getBoundingClientRect(){return {left:0,top:this.top,right:1280,bottom:this.top+720,width:1280,height:720}}};
- const body={append(o){o.parentElement=this}},document={nodeType:9,body,querySelectorAll:s=>s==='video'?[video]:[],createElement:()=>({dataset:{},style:{},remove(){this.removed=true}})};
+ let mutation;
+ const body={append(o){o.parentElement=this}},document={nodeType:9,body,querySelectorAll:s=>s==='video'?[video]:s==='xg-progress'?progress:[],createElement:()=>({dataset:{},style:{},remove(){this.removed=true}})};
  const context={URL,document,innerWidth:1600,innerHeight:1000,location:{href:page},navigator:{userAgent:'fixture'},setTimeout(fn){timers.push(fn)},
-   addEventListener(n,f){(events[n]??=[]).push(f)},performance:{now:()=>0,getEntriesByType:()=>[]},MutationObserver:class{observe(){}disconnect(){}},
+   addEventListener(n,f){(events[n]??=[]).push(f)},performance:{now:()=>0,getEntriesByType:()=>[]},MutationObserver:class{constructor(fn){mutation=fn}observe(){}disconnect(){}},
    Thru3DPlayButton:{visible:()=>true,create(doc,overlay,site,clicked){const host={dataset:{},isConnected:true,hidden:false};buttons.push({host,clicked});return {host,interactive:()=>host.isConnected&&!host.hidden,enabled(){},dispose(){host.isConnected=false}}}},
    browser:{runtime:{connect(){const p={onMessage:signal(),onDisconnect:signal(),postMessage(){}};ports.push(p);return p},
      connectNative(){const p={onMessage:signal(),onDisconnect:signal(),messages:[],postMessage(m){this.messages.push(m)}};ports.push(p);return p}}}};
@@ -23,8 +24,68 @@ function fixture(page='https://www.douyin.com/'){
  network.onMessage.emit({type:'network',page:context.location.href,candidates:[{kind:'file',url:first},{kind:'file',url:second}],douyin:[]});flush();
  const latest=()=>native.messages.at(-1).videos[0],snapshot=()=>{native.onMessage.emit({action:'snapshot'});return latest()};
  const click=(host=buttons.at(-1).host,trusted=true)=>{for(const fn of events.click||[])fn({isTrusted:trusted,composedPath:()=>[host],preventDefault(){},stopImmediatePropagation(){}});flush();return latest()};
- return {video,document,native,latest,snapshot,click,buttons,flush,switchOwner(update=true){ownerId=other;if(update)props.awemeInfo=raw(other,second)}};
+ return {video,document,native,latest,snapshot,click,buttons,flush,insert(...addedNodes){mutation([{addedNodes}])},
+   emit(type,event){for(const fn of events[type]||[])fn(event)},
+   switchOwner(update=true){ownerId=other;if(update)props.awemeInfo=raw(other,second)}};
 }
+test('Douyin marks initial and replacement progress tracks as touch targets without handling the seek',()=>{
+ const track=()=>({
+   nodeType:1,localName:'xg-progress',querySelectorAll:()=>[],listeners:new Set(),
+   addEventListener(type,fn,opts){assert.equal(type,'click');assert.equal(opts.passive,true);this.listeners.add(fn)}
+ });
+ const initial=track(),added=track(),nested=track();
+ const f=fixture('https://www.douyin.com/',[initial]);
+ f.native.onMessage.emit({action:'network_policy',douyin:false});
+ f.insert(added,{nodeType:1,localName:'div',querySelectorAll:s=>s==='xg-progress'?[nested]:[]});
+ f.insert(added);
+ for(const bar of [initial,added,nested]){
+   assert.equal(bar.listeners.size,1);
+   for(const fn of bar.listeners)fn({isTrusted:true});
+ }
+ assert.equal(f.video.currentTime,3);
+ assert.equal(f.latest().douyin_request,0);
+ const unrelated=track();
+ fixture('https://www.douyin.com.example/',[unrelated]).insert(unrelated);
+ assert.equal(unrelated.listeners.size,0);
+});
+function feedProgress(){
+ const f=fixture(), player={querySelectorAll:s=>s==='video'?[f.video]:[]};
+ f.video.seekable={length:1,start:()=>0,end:()=>25};
+ const bar={isConnected:true,closest:s=>s==='.xgplayer'?player:null,getBoundingClientRect:()=>({left:100,width:400,height:12})};
+ const hit={closest:s=>s==='xg-progress.xgplayer-progress'?bar:null};
+ const pointer=(type,x,extra={})=>f.emit(type,{isTrusted:true,isPrimary:true,pointerType:'touch',button:0,pointerId:4,
+   target:hit,clientX:x,clientY:200,...extra});
+ return {...f,bar,player,down:extra=>pointer('pointerdown',200,extra),up:(x=200,extra)=>pointer('pointerup',x,extra)};
+}
+test('unhandled taps and horizontal drags seek the active feed video only on release',()=>{
+ const f=feedProgress();
+ f.down();f.flush();assert.equal(f.video.currentTime,3);
+ f.up();f.flush();assert.equal(f.video.currentTime,6.25);
+ f.video.paused=true;f.video.seeking=true;f.down();f.up(400);f.flush();
+ assert.equal(f.video.currentTime,18.75);assert.equal(f.video.paused,true);
+ f.video.seeking=false;f.down();f.up(300);f.down();f.up(260);f.flush();assert.equal(f.video.currentTime,10);
+});
+test('a page seek wins, and an old gesture cannot seek another feed card or hidden video',()=>{
+ for(const interrupt of [
+   f=>f.emit('seeking',{target:f.video}),f=>f.switchOwner(false),f=>{f.video.currentSrc=second},
+   f=>{f.document.hidden=true},f=>{f.bar.isConnected=false},f=>{f.video.mediaKeys={}},
+   f=>{f.video.seekable.end=()=>2},f=>{f.player.querySelectorAll=()=>[f.video,{}]},
+   f=>f.native.onMessage.emit({action:'pick_mode',on:true}),f=>f.emit('pagehide',{isTrusted:false}),
+   f=>{f.video.parentElement.getAttribute=k=>k==='data-e2e-vid'?id:null}
+ ]){
+   const f=feedProgress();f.down();f.up();interrupt(f);f.flush();
+   assert.equal(f.video.currentTime,3,String(interrupt));
+ }
+});
+test('vertical swipes, cancelled, unrelated or synthetic input never trigger feed seeking',()=>{
+ for(const input of [
+   f=>f.down({isTrusted:false}),f=>f.down({pointerType:'mouse'}),f=>f.down({isPrimary:false}),
+   f=>f.down({target:{}}),f=>{f.down();f.emit('pointercancel',{})}
+ ]){
+   const f=feedProgress();input(f);f.up();f.flush();assert.equal(f.video.currentTime,3,String(input));
+ }
+ const f=feedProgress();f.down();f.up(201,{clientY:255});f.flush();assert.equal(f.video.currentTime,3);
+});
 test('trusted current-card click works, preloaded files and same-Blob owner switches cannot reuse an old action',()=>{
  const f=fixture(),before=f.latest();assert.equal(before.douyin_ready,true);assert.equal(before.douyin_request,0);
  assert.equal(f.click(undefined,false).douyin_request,0);assert.equal(f.click().douyin_request,1);

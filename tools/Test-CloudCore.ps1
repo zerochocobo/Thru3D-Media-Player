@@ -17,7 +17,7 @@ $env:GOMODCACHE = "$cache\modules"
 $env:GOCACHE = "$cache\go-build"
 $env:GOTOOLCHAIN = 'local'
 $env:CGO_ENABLED = '0'
-& "$cache\go\bin\go.exe" -C $source test -mod=mod -timeout 180s ./cloudcore ./drivers/pikpak_open ./drivers/115_open ./drivers/123_open ./drivers/bitqiu_web ./drivers/baidu_netdisk ./drivers/aliyundrive_open ./drivers/quark_open ./drivers/onedrive ./drivers/webdav ./pkg/gowebdav -v
+& "$cache\go\bin\go.exe" -C $source test -mod=mod -timeout 180s ./cloudcore ./drivers/pikpak_open ./drivers/115 ./drivers/115_open ./drivers/123_open ./drivers/bitqiu_web ./drivers/baidu_netdisk ./drivers/aliyundrive_open ./drivers/quark_open ./drivers/onedrive ./drivers/webdav ./pkg/gowebdav -v
 if ($LASTEXITCODE) { throw 'Cloud core integration test failed.' }
 & "$cache\go\bin\go.exe" -C $source test -mod=mod -timeout 180s -run '^TestPlayerMobile139' ./drivers/139 -v
 if ($LASTEXITCODE) { throw 'Mobile 139 integration test failed.' }

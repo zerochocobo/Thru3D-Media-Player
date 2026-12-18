@@ -130,9 +130,19 @@ func model() -> void:
 	check(not mouse.assign("left_hand/stick", "mouse:1"), "Mouse buttons do not bind to sticks")
 	# The wheel: each notch holds the right stick up or down briefly, like a flick.
 	var wheel := External.new()
-	check(wheel.feed_wheel(1, 0, 0).is_empty() and wheel.feed_wheel(-1, 0, 0).is_empty() and wheel.stick("right_hand") == Vector2.ZERO, "No default wheel stick")
-	wheel.assign("right_hand/stick_up", "wheel:up")
-	wheel.assign("right_hand/stick_down", "wheel:down")
+	wheel.restore({"right_hand/stick_right": ["wheel:up"], "left_hand/ax_button": ["wheel:down"]}, true)
+	check(wheel.slot_for("wheel:up") == "right_hand/stick_right" and wheel.slot_for("wheel:down") == "left_hand/ax_button", "Saved wheel bindings win even when the default slot comes first")
+	check(wheel.sources("right_hand/stick_up") == ["joy:%d" % JOY_BUTTON_DPAD_UP] and wheel.sources("right_hand/stick_down") == ["joy:%d" % JOY_BUTTON_DPAD_DOWN], "Moving the wheel preserves both D-pad directions")
+	wheel.restore({"right_hand/stick_up": []}, true)
+	check(wheel.feed_wheel(1, 0, 0).is_empty() and wheel.slot_for("wheel:down") == "right_hand/stick_down", "An explicitly cleared direction stays cleared independently")
+	var old_row := {"right_hand/stick_up": ["joy:%d" % JOY_BUTTON_DPAD_UP, "key:%d" % KEY_UP]}
+	wheel.restore(old_row, true)
+	check(wheel.sources("right_hand/stick_up") == old_row["right_hand/stick_up"] + ["wheel:up"], "A keyboard added before wheel defaults does not hide the wheel")
+	wheel.restore(old_row.merged({"left_hand/ax_button": ["wheel:up"]}), true)
+	check(wheel.sources("right_hand/stick_up") == old_row["right_hand/stick_up"], "A keyboard row does not take a previously assigned wheel")
+	wheel.restore(old_row)
+	check(wheel.slot_for("wheel:up").is_empty(), "Removing the wheel after the upgrade sticks across reload")
+	wheel.restore_all()
 	var turned: Array = []
 	check(wheel.feed_wheel(1.0, 0.0, 1000, turned) == [{"slot": "right_hand/stick_up", "pressed": true}] and turned == ["wheel:up"] and wheel.stick("right_hand") == Vector2(0, 1), "A wheel notch away from the user holds the right stick up")
 	check(wheel.expire_wheels(1100).is_empty() and wheel.stick("right_hand") == Vector2(0, 1), "The hold lasts past the frame")
@@ -141,6 +151,8 @@ func model() -> void:
 	check(wheel.expire_wheels(1250) == [{"slot": "right_hand/stick_up", "pressed": false}] and wheel.stick("right_hand") == Vector2.ZERO, "Then it returns to centre")
 	wheel.feed_wheel(-1.0, 0.0, 2000)
 	check(wheel.stick("right_hand") == Vector2(0, -1), "A notch towards the user holds the stick down")
+	wheel.feed_wheel(1.0, 0.0, 2040)
+	check(wheel.stick("right_hand") == Vector2(0, 1) and wheel.expire_wheels(2150).is_empty(), "Reversing quickly changes direction immediately and cancels the old expiry")
 	wheel.expire_wheels(3000)
 	check(wheel.assign("right_hand/trigger_click", "wheel:down") and wheel.feed_wheel(-1.0, 0.0, 4000) == [{"slot": "right_hand/trigger_click", "pressed": true}] and wheel.expire_wheels(4200).size() == 1, "A wheel direction can bind to a button as a click")
 	check(wheel.feed_wheel(0.0, 1.0, 5000).is_empty() and "wheel:down" not in wheel.sources("right_hand/stick_down"), "Tilting sideways is unbound by default; the moved source left its old slot")
@@ -150,6 +162,9 @@ func model() -> void:
 func integration() -> void:
 	var config := ConfigFile.new()
 	config.set_value("ui", "language", "en"); config.set_value("appearance", "background", "dark")
+	config.set_value("input", "external_bindings", {"left_hand/stick_up": [], "left_hand/stick_down": [],
+		"right_hand/stick_up": ["joy:%d" % JOY_BUTTON_DPAD_UP, "key:%d" % KEY_UP],
+		"right_hand/stick_down": ["joy:%d" % JOY_BUTTON_DPAD_DOWN, "key:%d" % KEY_DOWN]})
 	config.save(output.path_join("settings.cfg"))
 	var viewport := SubViewport.new(); viewport.own_world_3d = true; root.add_child(viewport)
 	var main := InputMain.new(); main.settings_path = output.path_join("settings.cfg")
@@ -173,6 +188,10 @@ func integration() -> void:
 	check(main.external_input.held.is_empty() and main.controller_diagnostics.recent.back().get("pressed") == false, "Pause releases every held external input")
 	main.focused = true
 	main.external_input.feed(key(KEY_UP))
+	check(main._stick(main.right_controller) == Vector2(0, 1) and main.external_input.slot_for("wheel:up") == "right_hand/stick_up"
+		and main.external_input.slot_for("wheel:down") == "right_hand/stick_down", "Existing right-hand arrow keys and both wheel directions work together at startup")
+	main.external_input.restore_all()
+	main.external_input.feed(key(KEY_UP))
 	check(main._stick(main.left_controller) == Vector2(0, 1), "Up arrow drives the left stick without a tracked controller")
 	main.external_input.feed(key(KEY_UP, false))
 	main.focused = false
@@ -192,8 +211,10 @@ func integration() -> void:
 	mouse_cursor(main)
 	xr_mouse_cursor(main)
 	await mouse_panels(main)
+	wheel_routing(main)
 	main._on_setting_changed("external_bindings", {"left_hand/ax_button": ["key:%d" % KEY_SPACE]})
 	var saved := ConfigFile.new(); saved.load(main.settings_path)
+	check(saved.get_value("input", "wheel_defaults", false), "Saved mappings no longer need legacy wheel defaults")
 	check(saved.get_value("input", "external_bindings", {}) == {"left_hand/ax_button": ["key:%d" % KEY_SPACE]}, "Mappings persist in the player settings")
 	check(main.external_input.slot_for("key:%d" % KEY_SPACE) == "left_hand/ax_button", "Saved mappings drive input immediately")
 	viewport.queue_free()
@@ -207,6 +228,29 @@ func head_pointer(main: Node) -> void:
 	var ray: Variant = main._ray("right_hand")
 	check(ray is Array and ray[0] == Vector3(0, 1.6, 0) and ray[1].is_equal_approx(Vector3.FORWARD) and main._head_rays.right_hand, "Recent external input aims the right hand from the view centre")
 	check(main._ray("left_hand") == null and not main._head_rays.left_hand, "Only one head pointer is drawn")
+	# The trigger that transfers the pad may still be held when Android takes over.
+	var pc: Node = main.pc_desktop
+	var ext: RefCounted = main.external_input
+	ext.feed(axis(JOY_AXIS_TRIGGER_RIGHT,.9))
+	ext.feed(axis(JOY_AXIS_RIGHT_Y,.8))
+	ext.feed(pad(JOY_BUTTON_A))
+	ext.feed(key(KEY_SPACE))
+	pc.active = true
+	pc.state = "live"
+	pc._pad_status(pc.Pad.WAITING,100)
+	check(ext.held.size()==1 and ext.slot_held("right_hand/ax_button") and ext.stick("right_hand")==Vector2.ZERO,
+		"Handoff clears pad axes and buttons but preserves a keyboard binding on the same slot")
+	check(pc.consumes_gamepad(pad(JOY_BUTTON_A)) and pc.consumes_gamepad(axis(JOY_AXIS_RIGHT_X,.9))
+		and not pc.consumes_gamepad(key(KEY_SPACE)), "No second gamepad route through Godot while switching")
+	pc._pad_status(pc.Pad.REMOTE,110)
+	check(not main._head_pointer_active() and main._ray("right_hand")==null, "No head mouse while the PC owns the pad")
+	pc._pad_status(pc.Pad.LOCAL,120)
+	check(main._head_pointer_active() and not pc.consumes_gamepad(pad(JOY_BUTTON_A)), "Controller return restores local aiming")
+	check(not ext.feed(axis(JOY_AXIS_TRIGGER_RIGHT,.9)).is_empty(),"First trigger after handoff is not stuck")
+	ext.release_all()
+	pc.dismiss()
+	pc.active = false
+	pc.state = ""
 	main._external_used_ms = Time.get_ticks_msec() - main.HEAD_POINTER_IDLE_MS - 1
 	check(main._ray("right_hand") == null, "The head pointer ends after the external input has been idle")
 	main._external_used_ms = Time.get_ticks_msec()
@@ -245,6 +289,38 @@ func head_pointer(main: Node) -> void:
 func mouse_message(main: Node, data: Dictionary) -> void:
 	data["layer"] = "android"; data["device"] = 8
 	main._on_external_input(JSON.stringify(data))
+
+func wheel_routing(main: Node) -> void:
+	var library: Node = main.recent_menu
+	main.player_menu.dismiss()
+	main.video.local_uri = "file:///wheel.mp4"
+	main.video.geometry = main.Geometry.Geometry.FLAT
+	library.visible = true
+	library.section = Library.Section.LOCAL
+	library._local_stack = [{"id": "internal", "title": "Internal", "path": "/sdcard"}]
+	var entries := []
+	for i in 64: entries.append({"title": "Video_%02d.mp4" % i, "uri": "file:///sdcard/Video_%02d.mp4" % i, "size": 1000 + i})
+	library._local_entries = entries
+	var before: float = main.video.screen_scale
+	for mode in ["list", "grid"]:
+		library.view_mode = mode; library.scroll = 0.0; library.refresh()
+		mouse_message(main, {"kind": "mouse_scroll", "vertical": -1.0})
+		main._process_sticks(Vector2.ZERO, main._stick(main.right_controller), 0.05)
+		check(library.scroll > 0.0 and main.video.screen_scale == before, "Wheel down scrolls the file %s without zooming the video" % mode)
+		mouse_message(main, {"kind": "mouse_scroll", "vertical": 1.0})
+		main._process_sticks(Vector2.ZERO, main._stick(main.right_controller), 0.05)
+		check(is_zero_approx(library.scroll) and main.video.screen_scale == before, "Reversing the wheel scrolls the file %s back up without zooming" % mode)
+	library.dismiss()
+	main.external_input.expire_wheels(Time.get_ticks_msec() + 1000)
+	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.05)
+	mouse_message(main, {"kind": "mouse_scroll", "vertical": 1.0})
+	main._process_sticks(Vector2.ZERO, main._stick(main.right_controller), 0.05)
+	check(main.video.screen_scale > before, "Wheel up zooms a flat video like the right stick")
+	mouse_message(main, {"kind": "mouse_scroll", "vertical": -1.0})
+	main._process_sticks(Vector2.ZERO, main._stick(main.right_controller), 0.05)
+	check(is_equal_approx(main.video.screen_scale, before), "Wheel down reverses the zoom")
+	main.external_input.release_all()
+	main.video.local_uri = ""
 
 func mouse_panels(main: Node) -> void:
 	main.display.preview = false
@@ -297,6 +373,7 @@ func mouse_panels(main: Node) -> void:
 		var before_wheel: float = panel.global_position.distance_to(main.head.origin)
 		mouse_message(main, {"kind": "mouse_scroll", "vertical": -1.0})
 		check(panel.global_position.distance_to(main.head.origin) < before_wheel - 0.06, "Wheel pulls a held white handle closer")
+		check(main._stick(main.right_controller) == Vector2.ZERO, "Handle depth consumes the notch without also driving the stick")
 		mouse_message(main, {"kind": "mouse", "action": "up", "buttons": 0})
 		main._update_eye_move_handle()
 		check(main.interface_move.capture.is_empty() and panel.visible and not dot.held, "Release leaves the panel open")
@@ -335,6 +412,7 @@ func mapped_mouse_grip(main: Node) -> void:
 		tracker.set_input("mouse_scroll", Vector2.UP)
 		frame.call(-0.18)
 		check(panel.global_position.distance_to(main.head.origin) < before - 0.07, "Wheel pulls the gripped panel closer")
+		check(main._stick(main.right_controller) == Vector2.ZERO, "Gripping consumes the wheel without leaving a held stick")
 		tracker.set_input("mouse_scroll", Vector2.ZERO)
 		tracker.set_input("mouse_right", false)
 		frame.call(-0.18)
@@ -458,7 +536,7 @@ func xr_mouse_cursor(main: Node) -> void:
 	check(main.external_input.held.is_empty(), "OpenXR release follows press")
 	tracker.set_input("mouse_scroll", Vector2(0, 1))
 	poll.call()
-	check(main.external_input.stick("right_hand") == Vector2.ZERO, "OpenXR wheel has no default action")
+	check(main._stick(main.right_controller) == Vector2(0, 1), "OpenXR wheel up drives the right stick up by default")
 	tracker.set_input("mouse_scroll", Vector2.ZERO)
 	main.external_input.expire_wheels(Time.get_ticks_msec() + 1000)
 	tracker.set_input("mouse_right", true)
@@ -517,8 +595,9 @@ func mouse_cursor(main: Node) -> void:
 	mouse_message(main, {"kind": "mouse_motion", "dx": 0.0, "dy": 0.0, "buttons": 0})
 	check(main._ray("right_hand")[1].is_equal_approx(before), "The next mouse move takes it again where the cursor was")
 	mouse_message(main, {"kind": "mouse_scroll", "vertical": -1.0, "horizontal": 0.0})
-	check(main.external_input.stick("right_hand") == Vector2.ZERO, "The Android wheel leaves the stick centred")
+	check(main._stick(main.right_controller) == Vector2(0, -1) and main._stick(main.left_controller) == Vector2.ZERO, "Android wheel down drives only the right stick down by default")
 	main.external_input.expire_wheels(Time.get_ticks_msec() + 1000)
+	check(main._stick(main.right_controller) == Vector2.ZERO, "The default wheel returns to centre")
 	mouse_message(main, {"kind": "device", "event": "removed"})
 	check(not main.mouse_pointer.owning and not main.external_input.connected("mouse"), "Unplugging the mouse ends its cursor")
 	main.display.preview = true

@@ -149,10 +149,8 @@ class LocalThumbnailPrefetchTest {
 
     @Test fun diagnosticsDescribeTheAttemptWithoutResourceIdentifiersAndFollowPrivacy() {
         val previousMode = PlaybackPrivacy.mode
-        val previousProtected = PlaybackPrivacy.protectedFavorites
         try {
             PlaybackPrivacy.mode = "all"
-            PlaybackPrivacy.protectedFavorites = false
             LocalThumbnailPrefetch({ null }) { work ->
                 work.stage = "video_decode"
                 work.container = "mpegts"
@@ -169,13 +167,11 @@ class LocalThumbnailPrefetchTest {
                 assertFalse(detail.toString().contains("secret") || detail.toString().contains("nas"))
                 PlaybackPrivacy.mode = "none"
                 assertFalse(JSONObject(worker.state(id)).has("diagnostic"))
-                PlaybackPrivacy.mode = "all"
-                PlaybackPrivacy.protectedFavorites = true
+                PlaybackPrivacy.mode = "local"
                 assertFalse(JSONObject(worker.state(id)).has("diagnostic"))
             }
         } finally {
             PlaybackPrivacy.mode = previousMode
-            PlaybackPrivacy.protectedFavorites = previousProtected
         }
     }
 

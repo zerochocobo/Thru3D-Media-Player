@@ -112,6 +112,7 @@ def main():
         'mediacodec_skip_patch_sha256': sha(ROOT/'native/mpv/patches/0010-ffmpeg-mediacodec-skip-nonref.patch'),
         'mediacodec_framerate_patch_sha256': sha(ROOT/'native/mpv/patches/0012-ffmpeg-mediacodec-frame-rate.patch'),
         'mediacodec_mvhevc_patch_sha256': sha(ROOT/'native/mpv/patches/0015-ffmpeg-mediacodec-mvhevc.patch'),
+        'mediacodec_drain_patch_sha256': sha(ROOT/'native/mpv/patches/0016-ffmpeg-mediacodec-drain.patch'),
         'open_http_status_patch_sha256': sha(ROOT/'native/mpv/patches/0008-mpv-open-http-status.patch'),
         'hls_loopback_patch_sha256': sha(ROOT/'native/mpv/patches/0011-mpv-hls-loopback-rebase.patch'),
         'audio_layout_patch_sha256': sha(ROOT/'native/mpv/patches/0013-mpv-audio-layout.patch'),

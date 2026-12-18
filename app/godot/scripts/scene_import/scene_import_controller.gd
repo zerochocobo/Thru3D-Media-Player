@@ -854,6 +854,10 @@ func _process(delta: float) -> void:
 	# A scene restored before the headset tracks takes its height once the head is known.
 	if _shown and not _calibrated and (_gaussian or not motion.moving()): _settle()
 	if not _shown or screen_light <= 0.0 or _gaussian: return
+	var style: Variant = app.get("screen_style")
+	if style and not style.lit("video"):
+		_stop_screen_light()
+		return
 	var video: Node = app.get("video")
 	var playing: bool = video != null and not app.get("photo_active") and video.geometry == Geometry.Geometry.FLAT and video.has_active_presentation()
 	if not playing:

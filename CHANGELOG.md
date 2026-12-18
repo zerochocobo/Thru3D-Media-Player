@@ -4,6 +4,35 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.3 — 2026-12-18
+
+- The toolbox adds Connect to PC (beta), with LAN discovery, pairing and selectable streaming up to 4K from Sunshine or other Moonlight-compatible hosts. Supports mouse and keyboard, hand and eye input, gamepad forwarding, region selection, big screens, curved screens, 2D-to-3D, AI passthrough, streaming statistics, and a clearer composition-layer display for compatible 2D sessions.
+- 115 adds Client sign-in. A security key unlocks hidden files until you hide them again or exit the app. Hidden videos stay out of history, regular videos follow normal history settings, and local files can be copied to the drive while unlocked.
+- Black bar removal now supports 2D-to-3D and native side-by-side or top-bottom videos, with coordinated automatic or manual four-edge cropping for both eyes.
+- Ambient lighting adds Radial stretch, extending the picture outward. Videos, web pages, and PC streams can have independent ambient lighting and screen appearance settings.
+- Photos and videos share scenes and panoramic backgrounds. View photos in any scene, change cinema seats, and use Photo Wall and Memory Space.
+- Komga adds series and book favorites, optional account sync, and random picks within the current filter.
+- Recent playback adds 3D model viewing history and previews, along with covers, reading progress, and resume reading for books and comics.
+- The browser recognizes more web VR players. With network sniffing enabled, supported videos can automatically open in the built-in player and return to the page with progress preserved.
+- On compatible Quest headsets, the featured Netflix shortcut opens Meta Quest Browser for viewing. 2D-to-3D is unavailable in that window.
+- The private beach adds handheld aerial fireworks with distinct visuals and sounds.
+- Upgraded our in-house developed and trained lightweight AI person segmentation model to reduce missed people and limbs in group scenes such as stage performances, dancing, and variety shows.
+- AI passthrough in PC streams, web pages, and video playback shares the Keep background setting, allowing you to see the real room or retain the current scene.
+- Improved the underwater observation cabin with animated water caustics, coral, deck, nautical furnishings, and quiet whale patrols during movies.
+- Improved whole-film subtitle translation using language models. Successful lines are kept, missing lines are retried individually, and you can inspect failure reasons and original model responses.
+- The Bluetooth mouse wheel adjusts screen size by default and scrolls file lists or grids while browsing.
+- Cinema view tilt is applied on slider release to reduce motion discomfort.
+- Improved Blu-ray ISO compatibility. If navigation data is missing or blank, the player attempts to open the main movie and recover MVC stereo playback.
+- Improved media server folder and video loading, including unusual Emby item IDs, servers without byte-range support, and failures to retrieve additional parts. Improved 115 startup timeouts and PikPak and Quark download errors.
+- DLNA and other directly accessed HTTP videos retry automatically when the server is busy (503), with a clearer message if the retry fails.
+- The featured Netflix shortcut on international PICO builds explains the DRM playback limitation.
+- Fixed playback output stalling or timing out when opening very short videos or switching display modes near the end of a video.
+- Fixed the favorites password interfering with normal playback. The password protects the favorites collection.
+- Fixed returning to the wrong location after closing Komga comics. Resume reading restores the saved page, single-page or spread layout, and reading direction.
+- Fixed controller triggers unintentionally rotating immersive photos. Use the grip button or a hand pinch to turn the view.
+- Fixed unresponsive seek-bar taps and drags on Douyin web detail pages and the recommended feed.
+- Fixed hardware decoding compatibility for some network AVI videos up to 1080p on Android 10 headsets by automatically using software decoding.
+
 ## 0.20.2 — 2026-12-17
 
 - Remove black bars from regular 2D videos on standalone screens. Automatic mode tries to preserve burned-in subtitles and keeps the confirmed crop while seeking. Manual mode supports four-edge trimming and per-video memory. Ambient light follows the cropped picture. Off by default.

@@ -86,6 +86,7 @@ internal class MediaSources(
     fun playbackView(uri: String, layout: Mp4PlaybackLayout): String? = server?.let {
         if (it.cloudBacked(uri)) CloudLibrary.playbackView(uri, layout, it) else it.playbackView(uri, layout)
     }
+    fun recoveredDisc(path: String, plan: DiscStreamRecovery.Plan): String? = streams().recoveredDisc(path, plan)
     fun finishIsoPreflight(uri: String) { server?.finishIsoPreflight(uri) }
 
     fun nextId(): Int = ids.incrementAndGet()

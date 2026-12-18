@@ -35,7 +35,7 @@ func run() -> void:
 	var style := main.screen_style
 	var video: Node3D = main.video
 	check(not Style.active(style.video) and not Style.active(style.web), "Ordinary video and web are the defaults")
-	check(main.passthrough_relight.soft_edge and main.relight_wanted and is_equal_approx(main.passthrough_relight.reach,.65), "Existing light preferences survive")
+	check(main.passthrough_relight.soft_edge and main.screen_style.lit("video") and is_equal_approx(main.passthrough_relight.reach,.65), "Existing light preferences survive")
 	check(video.panel.get_node_or_null("ScreenSurround")==null and video._screen_edge==Vector4.ZERO, "Default allocates no border or mask")
 	main.scenery.open(main.recent_menu)
 	var menu: Node = main.scenery_menu
@@ -67,14 +67,28 @@ func run() -> void:
 	menu._choice_changed("style_back_color",5)
 	check(style.web.frame=="round" and style.web.back=="board" and style.video.back=="off", "Web settings stay separate")
 	menu._activate(ui.TAB+2)
-	check(style.light.glow_wrap == 0.0 and style.light.extension_wrap == 0.0, "Existing screens open without extra wrapping")
+	check(Style.SOURCES.all(func(scope): return not Style.new().lit(scope)), "All new profiles start dark")
+	check(not style.lit("web") and not style.lit("pc") and style.lit("video"), "Only video inherits an explicit old switch")
+	check(menu._buttons.filter(func(b): return b.target >= ui.CARD and b.target < ui.CARD+5).size()==4, "Four preview cards")
+	menu._activate(ui.CARD+3)
+	menu._choice_changed("style_extension_range",35)
+	menu._activate(ui.TARGET+2)
+	menu._activate(ui.CARD+1)
+	menu._choice_changed("style_ambient_brightness",40)
+	menu._choice_changed("style_light_mode","fixed")
+	check(style.lights.web.light_style=="radial" and style.lights.web.extension_range==35 and style.lights.pc.ambient_brightness==40,
+		"Browser and PC have independent effect and brightness")
+	menu._activate(ui.CARD)
+	check(not style.lit("pc") and style.lit("web") and style.lit("video"), "Off only affects the chosen screen")
+	menu._activate(ui.TARGET)
+	check(style.lights.video.glow_wrap == 0.0 and style.lights.video.extension_wrap == 0.0, "Existing screens open without extra wrapping")
 	menu._choice_changed("style_glow_wrap",90.)
 	menu._choice_changed("style_light_mode","fixed")
 	menu._choice_changed("style_floor",false)
 	menu._choice_changed("style_tint",false)
-	menu._choice_changed("ambient_brightness",75)
-	check(main.mood_light_state().ambient_brightness==75 and style.light.light_mode=="fixed", "Both old and new light controls apply")
-	menu._choice_changed("style_light_style","extend")
+	menu._choice_changed("style_ambient_brightness",75)
+	check(main.mood_light_state().lights.video.ambient_brightness==75 and style.lights.video.light_mode=="fixed", "Both old and new light controls apply")
+	menu._activate(ui.CARD+2)
 	menu._choice_changed("style_extension_range",80)
 	menu._choice_changed("style_extension_brightness",45)
 	menu._choice_changed("style_extension_wrap",155.)
@@ -82,16 +96,26 @@ func run() -> void:
 	var light: Node = main.passthrough_relight
 	check(light._extend and light._color_mode == "follow" and not light.soft_edge, "Extension only follows the picture")
 	check(is_equal_approx(light._extend_range,.8) and is_equal_approx(light._extend_brightness,.45),"Separate extension sliders")
-	check(light.wrap_angle == 155. and style.light.glow_wrap == 90., "Independent extension angle")
+	check(light.wrap_angle == 155. and style.lights.video.glow_wrap == 90., "Independent extension angle")
 	var stored := ConfigFile.new()
 	var loaded := Style.new()
 	check(stored.load(main.settings_path)==OK, "Extension settings saved")
 	loaded.restore(stored)
-	check(loaded.light==style.light and loaded.light.light_style=="extend", "Extension settings restored")
-	menu._choice_changed("style_light_style","glow")
+	check(loaded.lights==style.lights and loaded.lights.video.light_style=="extend", "Extension settings restored")
+	menu._activate(ui.CARD+3)
 	main._update_passthrough_relight(.016)
+	check(light._radial and light._extend and light._color_mode == "follow" and not light.soft_edge,
+		"Radial stretch follows both eyes without the glow's soft edge")
+	check(light.wrap_angle == 155. and is_equal_approx(light._extend_range,.8) and is_equal_approx(light._extend_brightness,.45),
+		"Radial stretch shares the picture extension controls")
+	check(stored.load(main.settings_path)==OK, "Radial style saved")
+	loaded.restore(stored)
+	check(loaded.lights==style.lights and loaded.lights.video.light_style=="radial", "Radial style survives restart")
+	menu._activate(ui.CARD+1)
+	main._update_passthrough_relight(.016)
+	check(not light._radial, "Glow clears the radial mapping")
 	check(not light._extend and light._color_mode=="fixed" and light.reach==.65 and light.brightness==.75, "Restores light source and previous sliders")
-	check(light.wrap_angle == 90. and style.light.extension_wrap == 155., "Glow restores its own angle")
+	check(light.wrap_angle == 90. and style.lights.video.extension_wrap == 155., "Glow restores its own angle")
 	menu._choice_changed("style_glow_wrap",0.)
 	menu._activate(ui.TARGET)
 	menu._activate(ui.TAB+1)
@@ -103,7 +127,7 @@ func run() -> void:
 	check(saved.load(main.settings_path)==OK, "Menu saved settings")
 	var restored := Style.new()
 	restored.restore(saved)
-	check(restored.video==style.video and restored.web==style.web and restored.light==style.light, "All tabs survive restart")
+	check(restored.video==style.video and restored.web==style.web and restored.lights==style.lights, "All tabs survive restart")
 	saved.set_value(Style.SECTION,"video",{"frame":"feather","feather":90.,"radius":25.})
 	restored.restore(saved)
 	check(Style.edge(restored.video).is_equal_approx(Vector2(.25,.045)) and restored.video.feather_strength==100., "Old settings keep exactly the original fade")
@@ -141,12 +165,11 @@ func _scene_notices(menu: Node) -> void:
 			menu._activate(ui.TARGET + target)
 			for tab in 4:
 				menu._activate(ui.TAB + tab)
-				var expected := cinema if tab == 2 or target == 1 else fixed
+				var expected := false if tab == 2 else cinema if target == 1 else fixed
 				var message: String = ui.notice(menu)
 				check((not message.is_empty()) == expected, "%s tab %d scope %d gives the right restriction" % [scene, tab, target])
 				if expected:
 					check(menu._labels.any(func(label): return label.text == message), "Visible, untruncated notice in " + scene)
-					if tab == 2: check(message.contains(I18n.t("Screen ambient light")), "Room light has an alternative control")
 	state.choice = "cinema"
 	state.scene_import = {"active":"my-room"}
 	menu.refresh()
@@ -166,8 +189,8 @@ func _cutouts(main: Node, menu: Node) -> void:
 	player.media.last_pair = {"pts_us": 42}
 	style.video.frame = "feather"
 	style.video.back = "board"
-	style.light.floor = true
-	style.light.tint = true
+	style.lights.video.floor = true
+	style.lights.video.tint = true
 	main.display.preview = false
 	main.display.applied_passthrough = true
 	for kind in ["AI", "remaining mask", "packed", "chroma"]:
@@ -191,7 +214,7 @@ func _cutouts(main: Node, menu: Node) -> void:
 		check(menu.view == "scene" and not menu._state.mood_light.on and menu._buttons.any(func(b): return b.target == menu.ENTRY_MOOD and not b.enabled),
 			"Scene menu disables styles for " + kind)
 		menu._activate(menu.ENTRY_MOOD)
-		check(menu.view == "scene" and main.relight_wanted, "No entry or preference change during " + kind)
+		check(menu.view == "scene" and main.screen_style.lit("video"), "No entry or preference change during " + kind)
 		player.alpha_requested = false
 		player.alpha_enabled = false
 		player.packed_file = false
@@ -234,8 +257,8 @@ func _cutouts(main: Node, menu: Node) -> void:
 	player.media.state = "closed"
 	player.media.last_pair = {}
 	style.video = saved
-	style.light.floor = false
-	style.light.tint = false
+	style.lights.video.floor = false
+	style.lights.video.tint = false
 
 func _video(main: Node) -> void:
 	var player: Node3D = main.video

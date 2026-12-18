@@ -1,7 +1,7 @@
 """End-to-end check of MPV patch 0011 with a host libmpv (research/hls_loopback/build_host.sh).
 
 The "sender" serves on this machine's LAN address only, so its loopback port has nobody
-listening, as on the headset in CFY77JG9. Its playlist lists the segments at
+listening, as on the headset in the reported case. Its playlist lists the segments at
 http://127.0.0.1:<same port>/proxy?..., the shape a TVBox-style app produces when casting.
 
 Usage (WSL): python3 tests/native/mpv_hls_loopback_test.py /var/tmp/hlsloop/prefix/lib/libmpv.so /var/tmp/hlsloop/prefix/bin/ffmpeg
@@ -162,7 +162,7 @@ def main():
     checks = 0
     try:
         top = f"http://{lan}:{sender.server_port}/proxy?do=m3u8&kind="
-        # CFY77JG9 with the patch: segments come from the sender's LAN address.
+        # With the patch: segments come from the sender's LAN address.
         loaded, restarted, error, notes = play(lib, top + "loopback")
         assert loaded and restarted and error == 0, (loaded, restarted, error)
         assert notes == ["Thru3D HLS loopback reference rebased to the playlist host"], notes
@@ -171,7 +171,7 @@ def main():
         # The kill switch: the old failure, and the fixed text the player turns into a cause.
         before = sender.hits["/proxy?do=ts&n=0"]
         loaded, restarted, error, notes = play(lib, top + "loopback", rebase=False)
-        # Ends either with an error or, as in CFY77JG9, by falling back to the playlist demuxer
+        # Ends either with an error or, as in the reported case, by falling back to the playlist demuxer
         # (a redirect to the same unreachable entries); nothing plays either way.
         assert not loaded and not restarted, (loaded, restarted, error)
         assert notes == ["Thru3D HLS loopback reference left on this device"], notes

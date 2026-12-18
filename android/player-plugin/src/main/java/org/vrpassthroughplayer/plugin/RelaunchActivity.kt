@@ -18,7 +18,7 @@ import java.io.File
  *
  * Godot's ProcessPhoenix starts the launch intent first and kills the old process right after. While
  * the old process is still alive the system can hand the new activity to it, and the kill then takes
- * the new activity with it. PICO OS 6 (Space Pro, Android 16, log FEQS6G48) ended there: both
+ * the new activity with it. PICO OS 6 (Space Pro, Android 16) ended there: both
  * processes gone and nothing relaunched; PICO 4 Ultra came back after 8 s. Here the old process is
  * killed first, and this activity, still visible in its own task, starts the launch intent once the
  * system no longer lists the process.

@@ -45,6 +45,11 @@ internal class HttpRangeStreamSource(
     override val size: Long
     val wholeFileResponse: Boolean
     private var firstBody: HttpURLConnection? = null
+    /** the media server's file came as a whole body (200) whatever range was
+     * asked. It plays from the start; a seek reads past the part before it, as for an external video. */
+    @Volatile private var ignoresRange = false
+    /** The length of the last probe's whole-body answer, or -1 when it was not one this player can use. */
+    private var wholeLength = -1L
     @Volatile private var closed = false
     private val readers = ConcurrentHashMap.newKeySet<RemoteReader>()
     private val origin = OriginReadState()
@@ -82,13 +87,19 @@ internal class HttpRangeStreamSource(
     }
     /**
      * A remote address that never answered (no HTTP status), or whose gateway answered that it could
-     * not reach the media (502, 503, 504: ), is retried through the media server. A status
-     * about the request itself (403, 404) stands.
+     * not reach the media (502, 503, 504), is retried through the media server, as is one that
+     * ignores byte ranges: the server may read it with them. A status about the request itself (403, 404)
+     * stands. When neither gives ranges, the file is read whole, the remote address first.
      */
     private fun probeRemoteOrServer(): Long = try { probeServer() } catch (error: MediaServerFailure) {
         val server = link.server
         val unanswered = error.httpStatus == 0 && error.transportError.isNotEmpty()
-        if (!link.remote || server == null || !(unanswered || error.httpStatus in GATEWAY_STATUSES) || closed) throw error
+        val wholeBody = wholeBody(error)
+        if (!link.remote || server == null || !(unanswered || error.httpStatus in GATEWAY_STATUSES || wholeBody) || closed) {
+            if (wholeBody && !closed) return probeWhole(error)
+            throw error
+        }
+        val remote = link
         remoteFailed(error)
         // Switch to the library's authenticated endpoint. Never retry the original URL without its proxy.
         // MediaServerHttp applies the same policy to the server and any redirects it returns.
@@ -99,8 +110,16 @@ internal class HttpRangeStreamSource(
         record("attempt")
         viaServer = true
         link = server
+        fun backToRemote(): Long {
+            viaServer = false
+            link = remote
+            record("remote_whole")
+            return probeWhole(error)
+        }
         val served = try { probeServer() } catch (e: Exception) {
             record(if (e is MediaServerFailure) failureLabel(e) else "failed")
+            if (wholeBody && !closed) return backToRemote()
+            if (e is MediaServerFailure && wholeBody(e) && !closed) return probeWhole(e)
             throw e
         }
         // the library entry was a one-byte placeholder for an address only the remote host serves.
@@ -108,12 +127,13 @@ internal class HttpRangeStreamSource(
         if (served in 0..PLACEHOLDER_BYTES) {
             takeFirstBody()?.let(::release)
             record("placeholder bytes=$served")
+            if (wholeBody && !closed) return backToRemote()
             throw error
         }
         record("ok")
         served
     }
-    /** TRRBPWEX: an Emby server with a very large library sent no response headers for 15 s to the first
+    /** an Emby server with a very large library sent no response headers for 15 s to the first
      * request for a video. As for the first body read, one timed-out request to the server is
      * asked again on a new connection with the shorter wait. A remote address is not: its fallback is the server. */
     private fun probeServer(): Long = try { probeSize(0) } catch (error: MediaServerFailure) {
@@ -123,10 +143,33 @@ internal class HttpRangeStreamSource(
         http.readTimeoutMs = retryReadTimeoutMs
         try { probeSize(0) } finally { http.readTimeoutMs = usual }
     }
+    private fun wholeBody(error: MediaServerFailure) = serverVideo && error.code == RANGE_UNSUPPORTED && wholeLength > PLACEHOLDER_BYTES
+    /** Read the file as one body from its start, when its address does not do byte ranges. Videos only: a
+     * disc image, like a comic or an archive, is read in small pieces all over the file. */
+    private fun probeWhole(refused: MediaServerFailure): Long {
+        if (link.basename.endsWith(".iso", true)) throw refused
+        ignoresRange = true
+        val c = open(link, "bytes=0-")
+        try {
+            val range = responseRange(c, 0, Long.MAX_VALUE, probe = true)
+            if (range.third <= PLACEHOLDER_BYTES) throw MediaServerFailure(RANGE_UNSUPPORTED, serverDetail = rangeAnswer(c))
+            if (c.responseCode == 200) firstBody = c
+            runCatching { fallbackLog("media_server_whole_file remote=${link.remote} ${rangeAnswer(c)}") }
+            return range.third
+        } catch (e: Exception) {
+            ignoresRange = false
+            throw e
+        } finally { if (firstBody !== c) release(c) }
+    }
     private fun probeSize(end: Long): Long {
         val c = open(link, "bytes=0-$end")
         try {
-            val range = responseRange(c, 0, end, probe = true)
+            wholeLength = if (!externalVideo && c.responseCode == 200 && c.getHeaderField("Content-Range") == null &&
+                (c.contentEncoding.isNullOrBlank() || c.contentEncoding.equals("identity", true))) c.contentLengthLong else -1L
+            val range = try { responseRange(c, 0, end, probe = true) } catch (e: MediaServerFailure) {
+                // Which answer it was: the report had only "does not support seeking".
+                throw if (e.code == RANGE_UNSUPPORTED && e.serverDetail.isEmpty()) e.withDetail(rangeAnswer(c)) else e
+            }
             // A full response may be large or single-use. Hand this very body to the first reader.
             if (c.responseCode == 200) firstBody = c
             return range.third
@@ -136,7 +179,7 @@ internal class HttpRangeStreamSource(
 
     private fun responseRange(c: HttpURLConnection, offset: Long, requestedEnd: Long, probe: Boolean = false): Triple<Long, Long, Long> {
         try {
-            if (externalVideo) {
+            if (externalVideo || ignoresRange) {
                 mediaRequire(c.contentEncoding.isNullOrBlank() || c.contentEncoding.equals("identity", true), "Invalid media response")
                 if (c.responseCode == 200) {
                     validateMediaType(c)
@@ -148,7 +191,7 @@ internal class HttpRangeStreamSource(
             }
             val range = validate(c, offset)
             if (!externalVideo && range.second > requestedEnd)
-                throw MediaServerFailure(if (probe) "Server does not support seeking" else "Invalid byte range")
+                throw MediaServerFailure(if (probe) RANGE_UNSUPPORTED else "Invalid byte range")
             return range
         } catch (error: MediaServerFailure) {
             if (!externalVideo) throw error
@@ -293,13 +336,21 @@ internal class HttpRangeStreamSource(
         private fun failureLabel(error: MediaServerFailure) = if (error.httpStatus in 100..599) "http_${error.httpStatus}"
             else MediaServerConnectTrace.transportCategory(error.transportError).ifEmpty { "failed" }
         private const val PLACEHOLDER_BYTES = 1024L
+        private const val RANGE_UNSUPPORTED = "Server does not support seeking"
+        /** How an address answered a byte range: fixed words and the status, never a header's text. */
+        private fun rangeAnswer(c: HttpURLConnection): String {
+            val ranges = when (c.getHeaderField("Accept-Ranges")?.trim()?.lowercase()) {
+                null -> "absent"; "bytes" -> "bytes"; "none" -> "none"; else -> "other"
+            }
+            return "status=${c.responseCode} accept_ranges=$ranges length=${if (c.contentLengthLong >= 0) "known" else "unknown"}"
+        }
         fun remote(uri: URI): HttpRangeStreamSource = HttpRangeStreamSource(
             // No saved account or token belongs to a standalone remote URL.
             MediaServerAccount("remote", "Remote", "http://127.0.0.1", "")) {
             MediaStreamLink(uri, "remote", remote = true)
         }
         fun validate(c: HttpURLConnection, offset: Long): Triple<Long, Long, Long> {
-            mediaRequire(c.responseCode == 206, "Server does not support seeking")
+            mediaRequire(c.responseCode == 206, RANGE_UNSUPPORTED)
             val m = Regex("bytes (\\d+)-(\\d+)/(\\d+)").matchEntire(c.getHeaderField("Content-Range").orEmpty())
                 ?: throw MediaServerFailure("Invalid byte range")
             val start = m.groupValues[1].toLongOrNull() ?: -1

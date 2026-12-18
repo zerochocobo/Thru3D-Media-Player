@@ -277,7 +277,10 @@ internal class CloudStreamSource(
                         disconnect(); selected = currentLink(selected);refreshed=true;retry=true
                         break
                     }
-                    if (archivePacer == null && status in setOf(502, 503, 504) && reason!="cdn_connections_limited" && !gatewayRetried) {
+                    val step = request.getHeaderField("X-Thru3D-Read-Step"); val failed = request.getHeaderField("X-Thru3D-Read-Error")
+                    // A part's own status replaced the 502 every failed part used to be: one retry as before.
+                    if (archivePacer == null && (status in setOf(502, 503, 504) || step == "first_part" && status >= 400 && status !in setOf(401, 403, 410)) &&
+                        reason!="cdn_connections_limited" && !gatewayRetried) {
                         // A transient proxy failure must not become a corrupt MP4
                         // packet in FFmpeg. Retry this exact range once; keep the
                         // verified link instead of repeating provider metadata work.
@@ -287,9 +290,8 @@ internal class CloudStreamSource(
                     }
                     // the address lookup failed on name resolution or the connection, twice within
                     // milliseconds. The network needs a moment the 200 ms above does not give it: wait and ask twice more.
-                    // ZFJGBEHZ: so does a download server that reset the connection twice within half a second.
-                    // BWHFVNJK: or closed it without a byte (Thunder, a film opened every second).
-                    val step = request.getHeaderField("X-Thru3D-Read-Step"); val failed = request.getHeaderField("X-Thru3D-Read-Error")
+                    // so does a download server that reset the connection twice within half a second.
+                    // or closed it without a byte (Thunder, a film opened every second).
                     if (archivePacer == null && status == 502 && linkRetries < LINK_RETRY_WAITS_MS.size
                         && (step == "link" && failed in setOf("dns", "connect", "refused", "unreachable", "network")
                             || step == "proxy" && failed in setOf("dns", "connect", "refused", "unreachable", "reset", "eof"))) {
@@ -298,9 +300,11 @@ internal class CloudStreamSource(
                         break
                     }
                     if (status !in setOf(200, 206)) {
-                        val refused = PlaybackFailure.http(status).let {
+                        val refused = PlaybackFailure.cloudHttp(status).let {
                             // "access denied" read as a permission problem; the provider was busy.
-                            if (reason == "cdn_connections_limited") it.copy(reason = "connections_limited") else it }
+                            // The provider's own words for a used-up allowance or too many requests (PikPak's daily traffic).
+                            if (reason == "cdn_connections_limited") it.copy(reason = "connections_limited")
+                            else if (status == 429 || status == 509 || reason == "cdn_rate_limited") it.copy(reason = "download_limited") else it }
                         throw PlaybackFailureException(refused.copy(sourceCode=reason,
                             cloud=readContext(request, started, attempts, offset)))
                     }
@@ -362,7 +366,7 @@ internal class CloudStreamSource(
         /** Waits before asking again for an address the network could not fetch; shortened in tests. */
         @Volatile internal var LINK_RETRY_WAITS_MS = longArrayOf(1000, 2000)
         val readSteps = setOf("lease", "storage", "link", "proxy", "first_part", "panic", "legacy")
-        val readErrors = setOf("dns", "timeout", "canceled", "http", "tls", "connect", "refused", "unreachable", "reset", "pipe", "eof", "network", "not_found", "storage", "provider", "no_url", "other")
+        val readErrors = setOf("dns", "timeout", "canceled", "http", "tls", "connect", "refused", "unreachable", "reset", "pipe", "eof", "network", "not_found", "storage", "provider", "no_url", "range", "other")
         private val connectionsDetail = Regex("^(?:pmt=([0-9]{1,3})-([0-9]{1,3}) )?active=([0-9]{1,4}) idle_ms=(-1|[0-9]{1,12})$")
         /** The cloud core's numbers when the provider refused for its connection count: the provider's own
          * count and limit when given, this process's other reads on the drive, and ms since the last ended. */

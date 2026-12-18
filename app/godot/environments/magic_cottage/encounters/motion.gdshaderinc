@@ -26,8 +26,6 @@ void vertex() {
 		float swing = sin(sec*1.61+.47*p.x);
 		p.y += tail*1.04*swing + smoothstep(1.3,3.9,abs(p.z))*.49*sin(sec*1.39+.4*p.z);
 		p.z += tail*.35*cos(sec*1.18);
-		float stripe = sin(p.x*4.9+p.z*3.38+sec*.92+sin(p.y*3.41+sec));
-		COLOR.rgb *= .93+.19*smoothstep(.49,.98,stripe);
 		COLOR.rgb += vec3(.006,.046,.063)*(1.-smoothstep(0.,1.5,p.y));
 	} else if (tag == 2) { // Arc and fluke of the leaping dolphin.
 		p.y += smoothstep(.53,1.63,-p.x)*.29*sin(sec*6.283185+p.x);
@@ -117,4 +115,9 @@ void vertex() {
 		p *= end_mask;
 	}
 	VERTEX = p;
+#ifdef SEA_WHALE
+	UV.y = VERTEX.y;
+	sea_pos = (world_to_sea*MODEL_MATRIX*vec4(p,1.)).xyz;
+	SEA_PROJECTION;
+#endif
 }

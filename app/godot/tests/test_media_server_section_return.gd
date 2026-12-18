@@ -46,6 +46,13 @@ func settings_and_back(menu: Node) -> void:
 	menu.dismiss(); menu.toggle()
 	menu._activate(Menu.NAV_BASE + Menu.Section.MEDIA_SERVER)
 
+func dispose(menu: Node, platform: Object) -> void:
+	# Settings starts a background cache scan on the menu. Let _exit_tree
+	# join it before freeing the menu or its platform fixture.
+	if menu.is_inside_tree(): root.remove_child(menu)
+	menu.free()
+	platform.free()
+
 func run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
 	for provider in ["emby", "jellyfin"]:
@@ -78,7 +85,7 @@ func run() -> void:
 				check(menu.capture_position() == list_position, label + "fractional list position survives")
 				b.back()
 				check(b.view == "scenes" and b.folder_path.is_empty() and b.entries.size() == 1, label + "Back returns to the library parent")
-			menu.free(); platform.free()
+			dispose(menu, platform)
 	test_pending_reads()
 	test_direct_settings()
 	test_invalidations()
@@ -121,7 +128,7 @@ func test_pending_reads() -> void:
 			check(not b.busy and menu.status.is_empty(), action + ": replacement response finishes loading")
 			platform.answer(old, {"entries": page(999, 1), "detail": page(999, 1)[0], "total": 1})
 			check(not b.entries.any(func(item): return item.id == "999") and b.detail.get("id", "") != "999", action + ": late original response remains rejected after return")
-		menu.free(); platform.free()
+		dispose(menu, platform)
 
 func test_direct_settings() -> void:
 	var platform := Fixture.Platform.new()
@@ -145,7 +152,7 @@ func test_direct_settings() -> void:
 	platform.answer(request_id(menu.server_browser, "home"), {"capabilities": Data.CAPS, "recent": [], "libraries": []})
 	menu.server_browser.back()
 	check(menu.server_browser.view == "servers" and request_id(menu.server_browser, "servers") > 0, "Explicit Back from the server home still opens server selection")
-	menu.free(); platform.free()
+	dispose(menu, platform)
 
 func test_invalidations() -> void:
 	for reason in ["accounts", "clear", "clear_network"]:
@@ -159,7 +166,7 @@ func test_invalidations() -> void:
 		check(menu.section == Menu.Section.SETTINGS and platform.next == requests, reason + ": invalidation leaves settings open")
 		menu._activate(Menu.NAV_BASE + Menu.Section.MEDIA_SERVER)
 		check(menu.server_browser.view == "servers" and request_id(menu.server_browser, "servers") > 0 and menu.server_browser.history.is_empty(), reason + ": invalidated pages cannot be restored")
-		menu.free(); platform.free()
+		dispose(menu, platform)
 
 func test_pending_root() -> void:
 	var platform := Fixture.Platform.new()
@@ -173,7 +180,7 @@ func test_pending_root() -> void:
 	if resumed > 0:
 		platform.answer(resumed, {"servers": [{"id": "new", "name": "New NAS", "provider": "emby"}]})
 		check(menu.rows.size() == 1 and menu.rows[0].server_account.id == "new", "Root receives the current accounts after return")
-	menu.free(); platform.free()
+	dispose(menu, platform)
 
 func test_mutations() -> void:
 	var platform := Fixture.Platform.new()
@@ -187,7 +194,7 @@ func test_mutations() -> void:
 	settings_and_back(menu)
 	check(platform.requests.values().filter(func(body): return body.action == "favorite").size() == mutations, "Returning from settings never repeats a favorite mutation")
 	check(not b.busy and menu.status != "Loading…", "Cancelled mutation does not leave the restored detail stuck loading")
-	menu.free(); platform.free()
+	dispose(menu, platform)
 
 func test_privacy_and_layout() -> void:
 	for policy in [Privacy.ALL, Privacy.LOCAL, Privacy.NONE]:
@@ -198,7 +205,7 @@ func test_privacy_and_layout() -> void:
 		var previous: Dictionary = menu.server_browser.context_state()
 		settings_and_back(menu)
 		check(menu.server_browser.view == previous.view and menu.server_browser.entries == previous.entries, policy + ": same-run return works under every history policy")
-		menu.free(); platform.free()
+		dispose(menu, platform)
 	Privacy.configure(Privacy.ALL)
 	var platform := Fixture.Platform.new()
 	var menu := Menu.new()
@@ -215,11 +222,11 @@ func test_privacy_and_layout() -> void:
 	menu._activate(Menu.NAV_BASE + Menu.Section.SETTINGS)
 	Privacy.vault = Vault.new(); Privacy.vault.locked = true
 	menu._activate(Menu.NAV_BASE + Menu.Section.MEDIA_SERVER)
-	check(b.view == "servers" and request_id(b, "servers") > 0, "Locking protected history prevents restoring a suspended page")
+	check(b.view == "detail" and b.detail.id == "53", "A favorites lock leaves the suspended media server detail intact")
 	Privacy.vault = null
-	menu.free(); platform.free()
+	dispose(menu, platform)
 	platform = Fixture.Platform.new(); menu = Menu.new()
 	root.add_child(menu); menu.attach_platform(platform); menu.toggle()
 	menu._activate(Menu.NAV_BASE + Menu.Section.MEDIA_SERVER)
 	check(menu.server_browser.view == "servers" and request_id(menu.server_browser, "servers") > 0, "A new menu starts at account selection rather than restoring a previous run")
-	menu.free(); platform.free()
+	dispose(menu, platform)
